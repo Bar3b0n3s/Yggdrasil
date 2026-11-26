@@ -150,12 +150,25 @@ Items 8 and 9, on `setup/p9s-assets` from main `998121a2`.
 All on the final tree, after the review's fixes:
 - builds: Release Editor (before the change, for the measure, and after it), Debug Tests and Debug Editor, 0 warnings;
 - the three new cases, Debug: passed (49 assertions); the failing-first runs above;
-- the unfiltered Debug unit suite, sharded (`--parallel 4 --timeout 14400`): 5,626 cases passed in 37 shards, 48 skipped, all child-process targets (the `DocExamples` cases among them);
+- the unfiltered Debug unit suite, sharded (`--parallel 4 --timeout 14400`): 5,626 cases passed in 37 shards (the `DocExamples` cases among them), 48 skipped, all child-process targets;
 - automation, Release, `--require-gpu`, filtered to `test_asset`, `test_batch`, `test_meta`, `test_provenance`, `test_perf`, `test_replay` and `test_play`: 80 passed;
 - the engine bake (`Editor --headless --renderer vulkan --bake-engine-assets`, exit 0), then `Scaffold.py --check`: the scaffolds reproduce FeatureTest byte for byte, so the rule moves no `.meta` write and no seeded id (the risk Backlog §3 named for F5B);
 - `Lint.py` (0 findings), `Format.py --check` and `GenerateDocs.py --check --config Debug` (23 references): passed.
 
-Files phase 9's other builders may touch: `EditorContext.{h,cpp}` (three functions, two members, a write-observer line, one line each in `OpenProjectAssets` and `CloseProject`), `AutomationServer.cpp` (`EnterInvocation`, `LeaveInvocation`), `EditorAssetManager.{h,cpp}` (`GetRefreshCount`), `AssetMethodsTests.cpp` (three cases and two helpers), the look page (the Sky recipe's Fog line, which `p9s-sky` may change), `Docs/Backlog.md` §3 and §6.
+Every file the change touches, for phase 9's other builders:
+- `EditorContext.{h,cpp}`: three functions, two members, a write-observer line, one line each in `OpenProjectAssets` and `CloseProject`;
+- `AutomationServer.{h,cpp}`: `EnterInvocation`, `LeaveInvocation` and the class comment;
+- `AssetMethodSupport.{h,cpp}`: `RefreshAssets` and its comments;
+- `EditorAssetManager.{h,cpp}`: `GetRefreshCount` (the `.cpp`'s lines after `:615` move down by one, and seven after `Refresh`);
+- `AssetMethodsTests.cpp`: three cases and two helpers;
+- `Scripts/Perf.py`: `forest_cost` and `forest_ops` changed and `Capture.asset_handle` removed, so the lines after `:704` move up by 7 and the phase 9 ledger's `Perf.py:742` is `:735`;
+- `Tests/Automation/test_perf.py`: the forest case's FakeEditor and mesh set;
+- Architecture §7.3's registry paragraph;
+- the game-building `SKILL.md`'s Batches line;
+- the look page: the Sky recipe's Fog line (which `p9s-sky` may change), the levels-of-detail line and the Wind line;
+- the vehicles page: "The wheels" and "Pulling away";
+- `Docs/Backlog.md` §3 (F5B) and §6;
+- this record.
 
 ## Before phase 9 forks
 

@@ -123,7 +123,8 @@ namespace Engine {
 	//     stale ifRevision, compared with EditorContext::GetRevision of the addressed scene (Conflict, data.currentRevision);
 	//     then, for a dry run, opens an EditorDryRunScope (a copy of the addressed scene) that the context holds;
 	//   - in EnterInvocation sets the write attribution {method, request id, client name, transcript line} on the
-	//     EditorContext, and in LeaveInvocation clears it;
+	//     EditorContext and opens its asset refresh scope (EditorContext::BeginAssetRefreshScope), and in LeaveInvocation
+	//     closes the scope and clears the attribution;
 	//   - in FinishRequest closes the request's dry run, records the response's MetaState while the request's scene target
 	//     scope is still open, then closes the scope; a request that closed the scene it addressed (scene.close) records it
 	//     after the scope closes, so "_meta" reports the now active scene;
@@ -136,8 +137,8 @@ namespace Engine {
 	// Method output files, such as screenshots and test reports, go to the same directory with the same sequence
 	// (WriteOutputFile), so no file of the server ever replaces another.
 	// As the requests' IAssetReferenceResolver (MethodRegistry.h convention 13) it resolves the readable spellings of asset
-	// references in params through the editor's asset manager, refreshing first for a project path (§7.3), and checks the
-	// asset's type against the field's.
+	// references in params through the editor's asset manager, refreshing first for a project path, once per invocation
+	// and again after a write (§7.3, EditorContext::RefreshProjectAssets), and checks the asset's type against the field's.
 	// On a client's disconnect it removes the client from the Dispatcher (cancelling its pending operations) and appends one
 	// AutomationClientDisconnected event (§13.2).
 	class AutomationServer final : private IMethodHost, private IAssetReferenceResolver

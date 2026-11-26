@@ -11,9 +11,9 @@ it over.
 
 - **The wheels.** Author each wheel entity where its centre hangs at full droop, its local X along the axle (its rotation
   gives camber and toe). A wheel rolls along its own entity's -Z, which the engine takes for that wheel's forward, and the
-  chassis drives along its -Z, so the wheel nodes face the chassis's -Z: a model built nose along +Z, put under a chassis
-  turned half round with its wheel nodes unturned, rolls every wheel backwards against the chassis (export the model nose
-  along -Z instead). A wheel's suspension runs along the chassis's -Y from a point `SuspensionMaxLength` above its centre,
+  chassis drives along its -Z, so the wheel nodes face the chassis's -Z: a model built nose along +Z and turned half
+  round under the chassis, its wheel nodes unturned inside it, rolls every wheel backwards against the chassis (export
+  the model nose along -Z instead). A wheel's suspension runs along the chassis's -Y from a point `SuspensionMaxLength` above its centre,
   and it steers about the chassis's +Y up to `MaxSteerAngle` degrees (0 for a wheel that does not steer). `Radius` and
   `Width` are metres, never scaled; `SpringFrequency` (Hz) and `SpringDamping` set the ride; `MaxBrakeTorque` and
   `MaxHandBrakeTorque` (0 for a wheel without a hand brake) the brakes; `LongitudinalFriction` and `LateralFriction` the
