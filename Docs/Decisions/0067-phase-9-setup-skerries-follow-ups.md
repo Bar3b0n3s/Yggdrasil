@@ -150,13 +150,17 @@ So the brief's crawl on Plank02 does not come from the plank's own slope. The co
 
 **Light bodies that joints hold are not debris.**
 - M34's wall and its stair refusal exist so that a character kicks light debris aside instead of climbing it (World Tree's shards, ADR 0049 fact 8).
-- A light body that joints hold in place cannot be kicked aside, so those rules left the character nothing to do but stop.
+- They made no exception for a body that joints hold, such as a bridge's plank hinged to its neighbours and the world, so at the rim they left the character nothing to do but stop.
 - Both rules now keep only loose light bodies.
+- **The rule as the code has it** (stated so after the review's finding 2; the lead's decision keeps it): a light body is held when any live joint, whatever its type and settings, joins it to the world or to a Static or Kinematic body, directly or through a chain of joined Dynamic bodies.
+  - The walk reads only each joint's two bodies. So a light crate on a tether (a `DistanceJoint`, slack included) or a light cart on a rail (a `SliderJoint` with free travel) is held too, and is climbed within `StepHeight` rather than pushed along.
+  - A light body joined only to Dynamic bodies is loose, one joined to a hub whose translation is locked included.
+  - `Docs/Backlog.md` §6's light-body row records both as part of the accepted rule.
 
 **How:**
-- `Detail::IsHeldByJoints` (`PhysicsWorldJoints.cpp`, declared in `PhysicsWorldState.h`) answers whether the world's live joints hold a body in place: joined to the world or to a body that is not Dynamic, directly or through a chain of joined Dynamic bodies. A bridge's middle plank is held through its neighbours. The walk visits each joint once per body it reaches, in creation order.
+- `Detail::IsHeldByJoints` (`PhysicsWorldJoints.cpp`, declared in `PhysicsWorldState.h`) answers whether a body is held, by the rule above. A bridge's middle plank is held through its neighbours. The walk visits each joint once per body it reaches, in creation order.
 - The recorder keeps the answer per body for the update (`CharacterContactRecorder::IsHeldByJoints`). `BeginUpdate` clears it as each `CharacterController::Update` begins, since joints change only between updates. The recorder reads the world's joint records through a documented back-reference, as it reads the bodies through the no-lock interface.
-- `OnContactSolve` keeps Jolt's answer for a held light body's contact.
+- `OnContactSolve` keeps Jolt's answer for a held light body's contact. It asks last, after M48's light-ground return, so a deck's planks are not walked for the next plank's walkable face, which that return already lets through (the review's finding 3).
 - `State::IsStair` counts a held light body's steep face as a stair.
 - So, from any ground, Jolt's slide carries the character up a held light body's walkable faces and low edges, and the controller's stair step climbs its higher edges within `StepHeight`.
 
@@ -168,7 +172,7 @@ So the brief's crawl on Plank02 does not come from the plank's own slope. The co
 
 Every rule for loose light bodies stays as it was, the walk from light body to light body included. No signature changes, and no field, method, setting or format is added.
 
-**Why joints, and not a wider rule.** Measured by two mutations of the held test, each run against the 55 `CharacterController:*` cases:
+**Why joints, and not a wider rule.** Measured by two mutations of the held test, each run against the `CharacterController:*` cases:
 - **Every light body exempt** (the wall and the stair refusal gone). Five cases fail:
   - M34's walk through the shards: the Warden rises 0.210 m through the hulls and 0.184 m through the boxes, against 0.1;
   - M34's light box below `StepHeight`: 0.058 m, against 0.05;
@@ -195,6 +199,8 @@ All the cases are in `CharacterControllerTests.cpp`:
 - "CharacterController: a character walks up the slope of a light Dynamic ramp that a joint holds at its requested speed, as up a heavy one": a wedge 2 m long at Plank02's 12.9 degrees, hinged to the world along its high edge, walked up from the static floor at 4.2 m/s. The 25 kg ramp is climbed in at most a tick more than the 500 kg one, which takes 43 ticks.
 - "CharacterController: a character steps up onto the edge of a light Dynamic beam that a joint holds, from static ground and from another light body": a 25 kg beam hinged to the world, its top 0.2 m above the floor in one block and 0.2 m above a loose 30 kg slab that the character stands on in the other.
 - "CharacterController: a character pushes light Dynamic boxes joined only to each other below StepHeight instead of climbing them": two 0.35 kg boxes 0.25 m high, welded by a `FixedJoint`. It guards the anchored test.
+- "CharacterController: a character steps up onto the edge of a light Dynamic beam held by a Static body, by a Kinematic body and through another joined body, from static ground" (the review's finding 1): the beam case's beam, hinged to a 0.4 m block beyond its far end. The block is Static in one block, Kinematic in another, and in the third a loose 25 kg crate that is hinged to the world.
+- **Never squeezed** (the review's finding 4): `CrossBridge` records whether any update found the character squeezed. The pivoted bridge's crossings, and every block of both beam cases, check that none did.
 - "CharacterController: four bridge crossings end at one pose at Jolt thread counts 0, 1 and 8" runs the pivoted bridge too.
 - **Failing first.** With the fix's two tests reverted (the held test in `OnContactSolve` and in `IsStair`, the rest of the diff kept), the Debug run fails the three cases of the fix and passes the other 52 of the 55:
   - the bridge: crossings 1 and 3 do not arrive within 200 ticks; crossing 1 ends on the left rim at x −0.084, and crossing 3 at x 1.02 on the deck, after a long stall at the rim;
@@ -202,6 +208,11 @@ All the cases are in `CharacterControllerTests.cpp`:
   - the beam: the character stays at x 0.70 against the beam's edge, on the floor (y 0) and on the slab (y 0.1).
 
   The joined boxes pass there, as they must, and fail only under the any-joint mutation above. The thread-count case passes there too.
+- **Each branch of the walk, by mutation** (the review's finding 1; each run against the 56 `CharacterController:*` cases, one mutation at a time):
+  - **No world anchor** (a joint to the world not counted): the pivoted bridge, the ramp, the beam and the three-block case's crate block fail, 4 cases.
+  - **No Static or Kinematic anchor:** only the three-block case fails, in its Static and Kinematic blocks.
+  - **Static bodies only** (`IsStatic` in place of `!IsDynamic`): only the three-block case fails, in its Kinematic block.
+  - **Direct joints only** (no chain through Dynamic bodies): only the three-block case fails, in its crate block.
 
 ### FeatureTest and hashes
 
@@ -248,6 +259,28 @@ On the final tree (2026-11-26):
   - no gpu case or golden, since nothing renders differently;
   - no automation test, since no method or editor behaviour changes;
   - not the games suite (above).
+
+### The review's fixes
+
+The independent review of `a46abf02` (`bin/Reviews/P9/p9s-s19-review.md`) had 0 blockers, 0 majors, 2 minors and 4 nits. It found the fix sound and narrow, its cost fine and the hash move explained. Every finding is fixed:
+1. **The walk's other branches** (minor): the three-block beam case and the four mutations, above.
+2. **The rule as the code has it** (minor): the lead keeps the rule as it is. Architecture §9.6, the characters page, the comments of `CharacterController.h`, `CharacterController.cpp`, `CharacterContactRecorder.h` and `PhysicsWorldState.h`, and this record state it exactly: any live joint, of any type and with any limits, to the world or to a Static or Kinematic body, directly or through joined Dynamic bodies. None of them says "cannot be pushed aside" any more. `Docs/Backlog.md` §6 adds the tethered and rail-mounted crates, and the hub whose translation is locked, as part of the accepted rule. `CharacterController.Mass`'s description already said "joints hold the body to the world or to a body that is not Dynamic", so the references do not change.
+3. **The walk's place** (nit): `OnContactSolve` asks `IsHeldByJoints` after M48's light-ground return. The outcome is the same, since both are early returns of pure tests.
+4. **Never squeezed** (nit): the squeeze checks, above.
+5. **`Update`'s comment** (nit): its paragraph is re-wrapped.
+6. **The missing logs** (nit): the Release `CharacterController:*` run, the GoldenScene case alone and the format check, each through its script, logged in `bin/Reviews/P9/scratch/p9s-s19/`.
+
+**Runs** on the fixes' final tree, each logged in `bin/Reviews/P9/scratch/p9s-s19/` (2026-11-26):
+- **Builds:** Debug and Release, 28 projects each, 0 warnings (`build-fix-debug.log`, `build-fix-release.log`).
+- **`CharacterController:*` through `Test.py`:** 56 passed in Debug and 56 in Release (`fix-unit-debug-character.log`, `fix-unit-release-character.log`).
+- **The four branch mutations:** one temporary switch, built once and removed (`mut-*.log`, with `mut-none.log` the unmutated run).
+- **The GoldenScene case alone through `Test.py`:** passed (`fix-unit-debug-goldenscene.log`).
+- **Unit, Debug, unfiltered** (`--parallel 4 --timeout 14400`): 5,628 of 5,628 cases passed in 78 shards (`fix-unit-full.log`).
+- **The Debug editor**, `--run-tests --filter CharacterMoves --renderer none` on a copy of FeatureTest: five cases passed, `CharacterMoves.replay` at its new hash among them (`fix-replay-debug.log`).
+  - The fixes change no outcome: the walk's new place gives the same answers, and the rest are comments, documents and tests. So FeatureTest is unchanged, and `Scaffold.py` did not run again.
+- **Static checks:**
+  - `GenerateDocs.py --config Debug --check`: 23 references verified (`fix-gendocs-check.log`).
+  - `Format.py --check` and `Lint.py` (0 findings), after the last edit (`fix-format-final.log`, `fix-lint-final.log`).
 
 ## Before phase 9 forks
 

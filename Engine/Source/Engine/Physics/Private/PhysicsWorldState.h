@@ -61,11 +61,13 @@ namespace Engine {
 			PhysicsJointSettings Settings{};
 		};
 
-		// Whether the live joints `joints` hold `body` in place (Docs/Decisions/0067-phase-9-setup-skerries-follow-ups.md, the
-		// p9s-s19 record): a joint joins it to the world or to a body that is not Dynamic, directly or through a chain of
-		// joined Dynamic bodies (a rope bridge's middle plank, held through its neighbours to the world). Bodies joined only
-		// to each other are not held. Reads the bodies' motion types through `locks` (the world's no-lock interface): main
-		// thread, between steps (PhysicsWorldJoints.cpp; CharacterContactRecorder::IsHeldByJoints).
+		// Whether the live joints `joints` hold `body` (Docs/Decisions/0067-phase-9-setup-skerries-follow-ups.md, the p9s-s19
+		// record): one of them, whatever its type and settings (a slider's free travel and a distance joint's slack
+		// included), joins it to the world or to a Static or Kinematic body, directly or through a chain of joined Dynamic
+		// bodies (a rope bridge's middle plank, held through its neighbours to the world). A body joined only to Dynamic
+		// bodies is not held, one whose translation is locked included. Reads the bodies' motion types through `locks` (the
+		// world's no-lock interface): main thread, between steps (PhysicsWorldJoints.cpp;
+		// CharacterContactRecorder::IsHeldByJoints).
 		[[nodiscard]] bool IsHeldByJoints(const std::map<uint32_t, PhysicsJointRecord>& joints, const JPH::BodyLockInterface& locks, const JPH::BodyID& body);
 
 		// One live vehicle of a PhysicsWorld (M44, PhysicsWorldVehicles.cpp). The world owns Jolt's reference-counted objects,

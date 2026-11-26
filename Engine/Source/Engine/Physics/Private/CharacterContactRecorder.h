@@ -47,10 +47,11 @@
 // character stands on, which it moves across as Jolt slides it, and, while the character stands on a light body, on
 // another light body's walkable face, which it walks onto as onto any ground (the next plank of a bridge); and whatever
 // the wall leaves moving into the contact's plane (a fall onto a steep face) slides along the plane, never lifting the
-// character, so the solver never leaves it hanging on the face. A light body that joints hold to the world or to a body
-// that is not Dynamic (a rope bridge's plank, a hinged ramp: the p9s-s19 record) is no debris for the character to push
-// aside, so it is no wall either: Jolt's slide carries the character up its walkable faces and low edges from any
-// ground, and CharacterController's stair step climbs its higher ones (CharacterController.cpp).
+// character, so the solver never leaves it hanging on the face. A held light body (IsHeldByJoints, the p9s-s19 record:
+// any live joint, of any type and with any limits, joins it to the world or to a Static or Kinematic body, directly or
+// through joined Dynamic bodies; a rope bridge's plank, a hinged ramp, a tethered crate, a cart on a rail) is no wall:
+// Jolt's slide carries the character up its walkable faces and low edges from any ground, and CharacterController's
+// stair step climbs its higher ones (CharacterController.cpp).
 //
 // Private to the Physics module. Main thread only: CharacterVirtual calls it synchronously from ExtendedUpdate, in an order
 // that depends only on the world's state, so the records are deterministic.
@@ -78,7 +79,7 @@ namespace Engine {
 
 	// Whether `body` is a Dynamic body lighter than a character of `characterMass` kg (its mass below the character's
 	// CharacterControllerDescription::Mass): such a body moves the character only by supporting it where it stands on it
-	// (M48, see the file comment); the character pushes it, never steps up onto it unless joints hold it in place
+	// (M48, see the file comment); the character pushes it, never steps up onto it unless a joint holds it
 	// (CharacterContactRecorder::IsHeldByJoints, the p9s-s19 record) and puts at most the body's own weight on it
 	// (CharacterController.h, M34). A body whose translation is locked has no finite mass and is never light.
 	[[nodiscard]] bool IsLighterThanCharacter(const JPH::Body& body, float characterMass);
@@ -113,10 +114,11 @@ namespace Engine {
 		// The records since the last Drain, in callback order, and empties the list.
 		[[nodiscard]] std::vector<CharacterContactRecord> Drain();
 
-		// The p9s-s19 record (Docs/Decisions/0067-phase-9-setup-skerries-follow-ups.md): whether joints hold `body` in place
-		// (Detail::IsHeldByJoints: joined to the world or to a body that is not Dynamic, directly or through joined Dynamic
-		// bodies), so that the character climbs it as any ground rather than push it aside (see the file comment). Found
-		// once per body in an update and kept until BeginUpdate. Main thread.
+		// The p9s-s19 record (Docs/Decisions/0067-phase-9-setup-skerries-follow-ups.md): whether `body` is held
+		// (Detail::IsHeldByJoints: any live joint, of any type and with any limits, joins it to the world or to a Static or
+		// Kinematic body, directly or through joined Dynamic bodies), so that the character climbs it as any ground rather
+		// than push it aside (see the file comment). Found once per body in an update and kept until BeginUpdate. Main
+		// thread.
 		[[nodiscard]] bool IsHeldByJoints(const JPH::BodyID& body);
 		// Forgets what IsHeldByJoints found: CharacterController::Update calls it as each update begins, since joints are
 		// created and destroyed only between updates.

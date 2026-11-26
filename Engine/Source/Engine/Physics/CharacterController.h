@@ -30,10 +30,13 @@
 // its velocity as its ground (so standing on one never launches or carries it), is never a stair (the character pushes
 // it along instead of climbing it) and carries at most its own weight from the character. The p9s-s19 record
 // (Docs/Decisions/0067-phase-9-setup-skerries-follow-ups.md; brief S19 on engine 0.9.0) keeps the surface and stair rules
-// to loose light bodies, the debris the character pushes aside: one that joints hold to the world or to a body that is
-// not Dynamic, directly or through other joined bodies (a rope bridge's plank, a hinged ramp), cannot be pushed aside,
-// so the character walks up its walkable slopes and steps onto its edges within StepHeight from any ground, as onto a
-// heavy body, while every other rule above holds for it. Characters still block each other through their inner bodies.
+// to loose light bodies. A light body is held when any live joint, whatever its type and settings (a slider's free
+// travel and a distance joint's slack included), joins it to the world or to a Static or Kinematic body, directly or
+// through joined Dynamic bodies: a rope bridge's plank or a hinged ramp, and also a tethered crate or a cart on a rail.
+// The character walks up a held light body's walkable slopes and steps onto its edges within StepHeight from any ground,
+// as onto a heavy body, and every other rule above holds for it. A light body joined only to Dynamic bodies (to other
+// light bodies, or to a hub whose translation is locked) is loose. Characters still block each other through their
+// inner bodies.
 // What that leaves (§9.6, Docs/Backlog.md §6): a light body moving into a character is stopped by the character's push,
 // and passes into the capsule only when it outruns the character's look-ahead within one tick or is driven harder than
 // the push; a light body that is not yet the character's ground (one it steps onto, or one rising into it from below
@@ -112,9 +115,9 @@ namespace Engine {
 		float StepHeight = 0.3f;
 		// Kilograms in (0, MaxPhysicsMass]: how hard the character pushes Dynamic bodies (at most Mass * 9.81 N, M34), which
 		// Dynamic bodies are light for it (a mass below Mass: they support the character standing on them, M48, and never
-		// push, launch or carry it; the character pushes such a body aside rather than climb it unless joints hold it in
-		// place, the p9s-s19 record; see the file comment), and the weight it puts on a Dynamic body it stands on (at most
-		// that body's own weight, and capped per update so no body's velocity can overflow, see Update).
+		// push, launch or carry it; the character pushes such a body aside rather than climb it unless a joint holds it,
+		// the p9s-s19 record; see the file comment), and the weight it puts on a Dynamic body it stands on (at most that
+		// body's own weight, and capped per update so no body's velocity can overflow, see Update).
 		float Mass = 70.0f;
 		// The project layer of the character and its inner body (< the world's layer count).
 		uint32_t Layer = 0;
@@ -199,16 +202,15 @@ namespace Engine {
 		// "Grounded" is Jolt's OnGround while the character does not move away from the ground faster than 0.1 m/s (else
 		// the step after a jump would cancel it); the ground's velocity is none when the ground is a Dynamic body lighter than
 		// the character (M34), whose walkable surface holds the character on top through its contacts instead (M48, see the
-		// file comment). Then ExtendedUpdate with stick-to-floor (down to StepHeight) and ExtendedUpdate's walk-stairs
-		// step (up to StepHeight), never onto a Dynamic body lighter than the character that no joint holds in place (the
-		// p9s-s19 record, see the file comment), over `deltaTime` seconds, which moves the character and its inner body
-		// and records its contacts; its body filter ignores the inner body and every
-		// body of the character's CollisionGroup. The weight the update puts on a Dynamic body the character stands on
-		// (Mass times the gravity's part along the ground's normal times `deltaTime`, at the contact; at most that body's own
-		// weight when it is lighter than the character) is capped at 1e10 N s. An update that would carry the character
-		// beyond MaxPhysicsCoordinate leaves it where it was with no velocity (a warning is logged once per controller), so
-		// the character always stays where the world places bodies. `deltaTime` > 0 and every vector finite (asserted;
-		// Scene/PhysicsSystem validates script input first).
+		// file comment). Then ExtendedUpdate with stick-to-floor (down to StepHeight) and ExtendedUpdate's walk-stairs step
+		// (up to StepHeight), never onto a Dynamic body lighter than the character that no joint holds (the p9s-s19 record,
+		// see the file comment), over `deltaTime` seconds, which moves the character and its inner body and records its
+		// contacts; its body filter ignores the inner body and every body of the character's CollisionGroup. The weight the
+		// update puts on a Dynamic body the character stands on (Mass times the gravity's part along the ground's normal
+		// times `deltaTime`, at the contact; at most that body's own weight when it is lighter than the character) is capped
+		// at 1e10 N s. An update that would carry the character beyond MaxPhysicsCoordinate leaves it where it was with no
+		// velocity (a warning is logged once per controller), so the character always stays where the world places bodies.
+		// `deltaTime` > 0 and every vector finite (asserted; Scene/PhysicsSystem validates script input first).
 		// M48 (Docs/Decisions/0066-m48-characters-off-the-ground-and-on-light-bodies.md decision 3): `mode` Walk is all of the
 		// above. A Free update that is not grounded (as above) is a free move: the step's velocity is the whole of
 		// `desiredVelocity`, its vertical part included, clamped to MaxCharacterSpeed, with no gravity and with stick-to-floor

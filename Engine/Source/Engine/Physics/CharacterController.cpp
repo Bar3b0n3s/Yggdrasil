@@ -55,9 +55,9 @@
 // recovery hold the character on top within ExtendedUpdate; the lift moves the character and never becomes its
 // velocity, which Update sets before the move as for any ground. The p9s-s19 record
 // (Docs/Decisions/0067-phase-9-setup-skerries-follow-ups.md): the recorder's wall and WalkStairs's refusal apply only to
-// loose light bodies, debris the character pushes aside; a light body that joints hold in place
-// (CharacterContactRecorder::IsHeldByJoints: a rope bridge's plank, a hinged ramp) is walked up and stepped onto as any
-// ground, and keeps every other light-body rule.
+// loose light bodies, debris the character pushes aside; a held light body (CharacterContactRecorder::IsHeldByJoints: any
+// live joint to the world or to a Static or Kinematic body, directly or through joined Dynamic bodies, whatever its type
+// and limits) is walked up and stepped onto as any ground, and keeps every other light-body rule.
 //
 // Contacts. A CharacterContactRecorder records the character's contacts during ExtendedUpdate; Update then appends each as
 // a ContactEvent with FromCharacter, BodyA the inner body, ColliderA 0 (the capsule is the character's only collider) and
@@ -372,7 +372,7 @@ namespace Engine {
 
 		// Whether `contact` of the last update is a stair against a movement at `velocity`: CharacterVirtual::CanWalkStairs's
 		// test (collided and kept, the character pushing into it, a surface too steep to walk), and not a loose light body
-		// (a light body that joints hold in place is a stair as any other body is, the p9s-s19 record).
+		// (a held light body is a stair as any other body is, the p9s-s19 record).
 		[[nodiscard]] bool IsStair(const JPH::CharacterContact& contact, JPH::Vec3Arg velocity) const
 		{
 			const bool steep = contact.mHadCollision && !contact.mWasDiscarded && contact.mSurfaceNormal.Dot(velocity - contact.mLinearVelocity) < 0.0f

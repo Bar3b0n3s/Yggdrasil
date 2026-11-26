@@ -99,20 +99,22 @@ namespace Engine {
 		// last update, walkable): the rule stops a character getting onto a light body, never moving across the one it is on,
 		// such as up a tilted plank. M48 (decision 4): nor does it stop a character standing on a light body walking onto
 		// another light body's walkable face, as onto any ground (the next plank of a bridge, where the deck climbs). The
-		// p9s-s19 record: nor a light body that joints hold in place, which the character's push cannot move aside (a
-		// bridge's end plank whose edge stands above the rim, a hinged ramp), from any ground.
+		// p9s-s19 record: nor a held light body (IsHeldByJoints), from any ground: a bridge's end plank whose edge stands above
+		// the rim, a hinged ramp. The joint walk comes last, since the cheaper tests settle most contacts.
 		const JPH::Vec3 up = character->GetUp();
 		const float upwards = contactNormal.Dot(up);
 		JPH::Vec3 across = contactNormal - upwards * up;
 		const float length = across.Length();
 		if (!(upwards > 0.0f) || !(length > Utils::MinWallNormalLength) || Utils::StandsOn(*character, body)
-			|| !IsLighterThanCharacter(*m_Locks, body, character->GetMass()) || IsHeldByJoints(body))
+			|| !IsLighterThanCharacter(*m_Locks, body, character->GetMass()))
 		{
 			return;
 		}
 		const bool onLightGround = character->GetGroundState() == JPH::CharacterBase::EGroundState::OnGround
 			&& IsLighterThanCharacter(*m_Locks, character->GetGroundBodyID(), character->GetMass());
 		if (onLightGround && !character->IsSlopeTooSteep(contactNormal))
+			return;
+		if (IsHeldByJoints(body))
 			return;
 		across /= length;
 		const float into = characterVelocity.Dot(across);

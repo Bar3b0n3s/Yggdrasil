@@ -328,6 +328,8 @@ namespace Engine {
 			float DeepestSink = -std::numeric_limits<float>::infinity();
 			// The lowest the plank under the character sat below its unloaded height.
 			float LowestUnderfoot = std::numeric_limits<float>::infinity();
+			// Whether any update of the crossing found the character squeezed (GetSqueeze).
+			bool Squeezed = false;
 		};
 
 		// The character walks across `bridge` at 4.2 m/s, towards +X when `forwards`, until its base is 0.5 m onto the far
@@ -342,6 +344,7 @@ namespace Engine {
 			{
 				Walk(world, character, glm::vec3(4.2f * direction, 0.0f, 0.0f), 1);
 				++crossing.Ticks;
+				crossing.Squeezed = crossing.Squeezed || character.GetSqueeze().IsSqueezed;
 				const CharacterGroundState ground = character.GetGroundState();
 				const std::optional<size_t> plank = ground.IsGrounded ? bridge.FindPlank(ground.GroundBody) : std::nullopt;
 				if (!plank.has_value())
@@ -1760,8 +1763,8 @@ namespace Engine {
 		// Ridgeback's bridge with its end planks hinged to the world 0.45 m in from their outer ends, so each pivots as the
 		// deck sags and its outer edge stands above its rim, as Plank01's did 7 cm. Before the fix the character stopped for
 		// good on the rim against that edge: from static ground, a light body's walkable face was M34's wall to the slide,
-		// though the plank's joints held it where the character's push could not move it. A clean walk of a crossing takes
-		// about 187 ticks, as on the bridge whose end planks are hinged at their ends.
+		// joints or not; a light body that a joint holds is no wall now. A clean walk of a crossing takes about 187 ticks, as
+		// on the bridge whose end planks are hinged at their ends.
 		TEST_CASE("CharacterController: a character crosses a bridge of thirteen hinged 25 kg planks whose end planks pivot above the rims four times, each onto the far rim at a clean walk's pace")
 		{
 			Scope<PhysicsWorld> world = CreateCharacterWorld();
@@ -1782,15 +1785,17 @@ namespace Engine {
 				CHECK(crossing.Reached);
 				CHECK(crossing.DeepestSink < 0.03f);
 				CHECK(crossing.LowestUnderfoot < -0.03f);
+				// A light body never squeezes a character, held or not (ADR 0067 decision 1, item 1).
+				CHECK_FALSE(crossing.Squeezed);
 			}
 			// The end planks pivoted: an edge the character stepped onto from a rim stood more than a centimetre above it.
 			CHECK(highestEdge > 0.01f);
 		}
 
-		// The p9s-s19 record: a light body that joints hold to the world is not debris the character pushes aside, so M34's
-		// wall does not stop the character walking up its walkable slope from static ground: it climbs a hinged 25 kg ramp of
-		// Plank02's 12.9 degrees at the pace it climbs a 500 kg one. A loose light ramp stays a wall ("a character does not
-		// walk up a light Dynamic ramp, and walks up a heavy one").
+		// The p9s-s19 record: a light body that a joint holds to the world is held, so M34's wall does not stop the character
+		// walking up its walkable slope from static ground: it climbs a hinged 25 kg ramp of Plank02's 12.9 degrees at the
+		// pace it climbs a 500 kg one. A loose light ramp stays a wall ("a character does not walk up a light Dynamic ramp,
+		// and walks up a heavy one").
 		TEST_CASE("CharacterController: a character walks up the slope of a light Dynamic ramp that a joint holds at its requested speed, as up a heavy one")
 		{
 			const auto climb = [](float mass)
@@ -1867,6 +1872,7 @@ namespace Engine {
 				CHECK(character->GetPose().Position.y > 0.19f);
 				CHECK(character->GetGroundState().GroundBody == beam);
 				CHECK(character->GetPose().Position.x > 1.5f);
+				CHECK_FALSE(character->GetSqueeze().IsSqueezed);
 			}
 			// From a loose 30 kg slab 0.1 m thick that the character stands on: the beam's top 0.3 m up, 0.2 m above the slab.
 			{
@@ -1882,6 +1888,69 @@ namespace Engine {
 				CHECK(character->GetPose().Position.y > 0.29f);
 				CHECK(character->GetGroundState().GroundBody == beam);
 				CHECK(character->GetPose().Position.x > 1.5f);
+				CHECK_FALSE(character->GetSqueeze().IsSqueezed);
+			}
+		}
+
+		// The p9s-s19 review's finding 1: each way a joint holds a light body makes it a stair. The beam case's 25 kg beam,
+		// 0.2 m tall on the static floor, hinged about Z along its far bottom edge (x 3) to a 0.4 m block just beyond it:
+		// a Static block, a Kinematic one, and a loose 25 kg crate that is itself hinged to the world. The character steps
+		// onto the beam from the floor in each.
+		TEST_CASE("CharacterController: a character steps up onto the edge of a light Dynamic beam held by a Static body, by a Kinematic body and through another joined body, from static ground")
+		{
+			enum class Anchor : uint8_t
+			{
+				Static,
+				Kinematic,
+				JoinedCrate
+			};
+			for (const Anchor anchor : { Anchor::Static, Anchor::Kinematic, Anchor::JoinedCrate })
+			{
+				const int anchorIndex = static_cast<int>(anchor);
+				CAPTURE(anchorIndex);
+				Scope<PhysicsWorld> world = CreateCharacterWorld();
+				static_cast<void>(CreateBlock(*world, glm::vec3(0.0f), glm::vec3(20.0f, 0.5f, 20.0f)));
+				const glm::vec3 axis(0.0f, 0.0f, 1.0f);
+				const BodyHandle beam = CreateCrate(*world, glm::vec3(2.0f, 0.0f, 0.0f), glm::vec3(1.0f, 0.1f, 0.6f), 25.0f);
+				// The block's centre, 0.2 m beyond the beam's far end; the hinge's point (3, 0, 0) is (-0.2, -0.1, 0) in its space.
+				const glm::vec3 blockHalf(0.2f, 0.1f, 0.6f);
+				const glm::vec3 blockCentre(3.2f, 0.1f, 0.0f);
+				BodyHandle block{};
+				if (anchor == Anchor::JoinedCrate)
+				{
+					block = CreateCrate(*world, glm::vec3(3.2f, 0.0f, 0.0f), blockHalf, 25.0f);
+					const PhysicsJointDescription toWorld{ .Type = PhysicsJointType::Hinge,
+						.Body = block,
+						.Frame = { .Point = glm::vec3(0.2f, -0.1f, 0.0f), .Axis = axis },
+						.ConnectedFrame = { .Point = glm::vec3(3.4f, 0.0f, 0.0f), .Axis = axis } };
+					Result<JointHandle> joint = world->CreateJoint(toWorld);
+					REQUIRE_MESSAGE(joint.has_value(), joint.error().ToString());
+				}
+				else
+				{
+					Result<Ref<const PhysicsShape>> shape = PhysicsShape::Create({ .Colliders = { ColliderShapeDescription{ .Geometry = BoxShapeGeometry{ .HalfExtents = blockHalf } } } });
+					REQUIRE(shape.has_value());
+					Result<BodyHandle> created = world->CreateBody({ .Shape = *shape,
+						.MotionType = anchor == Anchor::Static ? PhysicsMotionType::Static : PhysicsMotionType::Kinematic,
+						.Pose = { .Position = blockCentre } });
+					REQUIRE_MESSAGE(created.has_value(), created.error().ToString());
+					block = *created;
+				}
+				const PhysicsJointDescription hinge{ .Type = PhysicsJointType::Hinge,
+					.Body = beam,
+					.ConnectedBody = block,
+					.Frame = { .Point = glm::vec3(1.0f, -0.1f, 0.0f), .Axis = axis },
+					.ConnectedFrame = { .Point = glm::vec3(-0.2f, -0.1f, 0.0f), .Axis = axis } };
+				Result<JointHandle> joint = world->CreateJoint(hinge);
+				REQUIRE_MESSAGE(joint.has_value(), joint.error().ToString());
+				Scope<CharacterController> character = CreateCharacter(*world, glm::vec3(0.0f));
+				Walk(*world, *character, glm::vec3(0.0f), 20);
+				Walk(*world, *character, glm::vec3(2.0f, 0.0f, 0.0f), 60);
+				CAPTURE(character->GetPose().Position.x);
+				CHECK(character->GetPose().Position.y > 0.19f);
+				CHECK(character->GetGroundState().GroundBody == beam);
+				CHECK(character->GetPose().Position.x > 1.5f);
+				CHECK_FALSE(character->GetSqueeze().IsSqueezed);
 			}
 		}
 
