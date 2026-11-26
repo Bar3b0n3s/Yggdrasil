@@ -50,13 +50,22 @@ namespace Engine {
 	}
 
 	FogConstants MakeFogConstants(const RenderFog& fog, const CameraData& camera, std::span<const LightData> lights, std::optional<size_t> glowLight,
-		const EnvironmentConstants& environment, bool fogged)
+		const EnvironmentConstants& environment, bool fogged, bool skyLit)
 	{
 		const RenderFog defaults;
 		FogConstants constants;
-		const glm::vec3 ambient = environment.HasEnvironment != 0 ? glm::vec3(environment.IrradianceSH9[0]) * Utils::ShConstantTerm : environment.AmbientColor;
 		const float tint = Utils::ClampFinite(fog.AmbientTint, 0.0f, 1.0f, defaults.AmbientTint);
-		constants.Color = Utils::MakeColorUsable(fog.Color) * glm::mix(glm::vec3(1.0f), Utils::MakeColorUsable(ambient), tint);
+		if (skyLit)
+		{
+			// ADR 0067 item 4: under a Sky the shaders tint the colour by the sky's horizon toward each view ray.
+			constants.Color = Utils::MakeColorUsable(fog.Color);
+			constants.SkyTint = tint;
+		}
+		else
+		{
+			const glm::vec3 ambient = environment.HasEnvironment != 0 ? glm::vec3(environment.IrradianceSH9[0]) * Utils::ShConstantTerm : environment.AmbientColor;
+			constants.Color = Utils::MakeColorUsable(fog.Color) * glm::mix(glm::vec3(1.0f), Utils::MakeColorUsable(ambient), tint);
+		}
 		constants.Density = Utils::ClampFinite(fog.Density, 0.0f, Utils::MaxFogDensity, defaults.Density);
 		const bool positionFinite = std::isfinite(camera.Position.x) && std::isfinite(camera.Position.y) && std::isfinite(camera.Position.z);
 		constants.CameraPosition = positionFinite ? camera.Position : glm::vec3(0.0f);

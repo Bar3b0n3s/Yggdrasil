@@ -23,8 +23,8 @@ namespace Engine {
 		[[nodiscard]] PipelineLayoutDescription MakeSkyCopyReadLayoutDescription();
 
 		// The float4 elements CSTestCopyRead writes: EnvironmentConstants' twelve, FogConstants' first two, then each reflection
-		// probe's AxisScale and Lookup.
-		inline constexpr uint32_t SkyCopyReadbackCount = 14 + 2 * 8;
+		// probe's AxisScale and Lookup, then FogConstants' first and last Horizon samples (ADR 0067 item 4).
+		inline constexpr uint32_t SkyCopyReadbackCount = 14 + 2 * 8 + 2;
 
 	}
 

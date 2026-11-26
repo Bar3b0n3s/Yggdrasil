@@ -1,5 +1,6 @@
 #pragma once
 
+#include "Shared/FogConstants.h"
 #include "Shared/ShaderTypes.h"
 
 #if !defined(ENGINE_SHADER)
@@ -15,20 +16,26 @@ namespace Engine {
 	// buffers after their CPU writes (RecordSkyResultCopies):
 	//   - SkyResultsIrradiance to + 8: the sky's irradiance SH9 times Intensity (EnvironmentConstants::IrradianceSH9's
 	//     convention, w 0), copied over the 144 bytes of EnvironmentConstants::IrradianceSH9;
-	//   - SkyResultsFogColor: the fog's colour tinted by that irradiance (MakeFogConstants' rule, xyz), copied over the 12
-	//     bytes of FogConstants::Color of the view and of each mirror slot;
-	//   - SkyResultsReflectionScales + i, i below MaxViewReflectionProbes: x, reflection probe i's relit intensity, copied over
-	//     the 4 bytes of ProbeConstants::Reflections[i].AxisScale.w.
+	//   - SkyResultsReflectionScales + i, i below MaxViewReflectionProbes (8): x, reflection probe i's relit intensity, copied
+	//     over the 4 bytes of ProbeConstants::Reflections[i].AxisScale.w;
+	//   - SkyResultsFogHorizon + i, i below FogHorizonSamples (ADR 0067 item 4): the camera's sky at the level direction of
+	//     the sky-view LUT's column i times Intensity (xyz), and in the w of i = 0, 1 and 2 the r, g and b of the samples' mean
+	//     (the other w 0), copied over the FogHorizonSamples * 16 bytes of FogConstants::Horizon of the view and of each
+	//     mirror slot.
+	// CSSkyFinalize runs in groups of SkyFinalizeGroupSize threads, FogHorizonSamples in all (a whole number of groups).
 #if defined(ENGINE_SHADER)
 	static const uint SkyResultsIrradiance = 0;
-	static const uint SkyResultsFogColor = 9;
-	static const uint SkyResultsReflectionScales = 10;
-	static const uint SkyResultsCount = 18;
+	static const uint SkyResultsReflectionScales = 9;
+	static const uint SkyResultsFogHorizon = 17;
+	static const uint SkyResultsCount = SkyResultsFogHorizon + FogHorizonSamples;
+	static const uint SkyFinalizeGroupSize = 64;
 #else
 inline constexpr uint32_t SkyResultsIrradiance = 0;
-inline constexpr uint32_t SkyResultsFogColor = 9;
-inline constexpr uint32_t SkyResultsReflectionScales = 10;
-inline constexpr uint32_t SkyResultsCount = 18;
+inline constexpr uint32_t SkyResultsReflectionScales = 9;
+inline constexpr uint32_t SkyResultsFogHorizon = 17;
+inline constexpr uint32_t SkyResultsCount = SkyResultsFogHorizon + FogHorizonSamples;
+inline constexpr uint32_t SkyFinalizeGroupSize = 64;
+static_assert(FogHorizonSamples % SkyFinalizeGroupSize == 0, "CSSkyFinalize's groups must cover the fog's horizon exactly");
 #endif
 
 	// The relit irradiance volumes (W45.3; Renderer/ProbeRelight.h, Passes/Sky.slang's CSProbeRelight):
@@ -102,10 +109,6 @@ inline constexpr uint32_t SkyRelightGroupSize = 64;
 		Float2 CloudOffset;
 		uint32_t HasMoon = 0;
 		uint32_t Padding0 = 0;
-		// The fog's colour and AmbientTint as MakeFogConstants makes them usable (Renderer/Fog.h), from which CSSkyFinalize
-		// tints the colour by the sky's irradiance (SkyResultsFogColor).
-		Float3 FogColor;
-		float FogAmbientTint = 0.0f;
 	};
 
 	// The per-dispatch constants of the sky's computes, their push constants: each entry reads the members its comment names.
@@ -121,10 +124,10 @@ inline constexpr uint32_t SkyRelightGroupSize = 64;
 	};
 
 #if !defined(ENGINE_SHADER)
-	static_assert(sizeof(SkyConstants) == 224, "SkyConstants must match its 224-byte constant-buffer layout");
+	static_assert(sizeof(SkyConstants) == 208, "SkyConstants must match its 208-byte constant-buffer layout");
 	static_assert(offsetof(SkyConstants, MieExtinction) == 48 && offsetof(SkyConstants, SunDirection) == 64
 			&& offsetof(SkyConstants, MoonDirection) == 96 && offsetof(SkyConstants, StarFrame0) == 128 && offsetof(SkyConstants, Stars) == 176
-			&& offsetof(SkyConstants, CloudOffset) == 192 && offsetof(SkyConstants, FogColor) == 208,
+			&& offsetof(SkyConstants, CloudOffset) == 192 && offsetof(SkyConstants, HasMoon) == 200,
 		"SkyConstants members must sit where the constant-buffer layout puts them");
 	static_assert(sizeof(SkyDispatchConstants) == 32 && offsetof(SkyDispatchConstants, Altitude) == 8,
 		"SkyDispatchConstants must match its 32-byte push-constant layout");

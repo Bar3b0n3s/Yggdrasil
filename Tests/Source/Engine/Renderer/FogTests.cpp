@@ -163,6 +163,103 @@ namespace Engine {
 			return true;
 		}
 
+		// ADR 0067 item 4's scene: a 40 km ground plane at Y 0 under a camera 2 m above it looking level along the world azimuth
+		// `heading` (degrees from -Z toward +X), through a narrow lens (1 degree high, HorizonViewWidth x HorizonViewHeight), so
+		// the rows either side of the horizon lie within 0.016 degrees of it, and a Sky (no stars, so the sky's pixels
+		// are its atmosphere) lit by a Sun `sunElevation` degrees up toward -Z and, when `moon`, by a dim Moon light 30 degrees
+		// up toward +Z. The fog is the recipe: a white Color, AmbientTint 1 and a density that fogs the ground at the horizon
+		// completely, FogSkybox off so the sky shows as it is.
+		constexpr uint32_t HorizonViewWidth = 64;
+		constexpr uint32_t HorizonViewHeight = 32;
+
+		RenderSnapshot MakeHorizonSnapshot(Test::SceneRendererIntegrationFixture& fixture, float sunElevation, float heading, bool moon)
+		{
+			RenderSnapshot snapshot = fixture.Snapshot();
+			const glm::vec3 eye(0.0f, 2.0f, 0.0f);
+			const float azimuth = glm::radians(heading);
+			snapshot.Camera.Position = eye;
+			snapshot.Camera.View = glm::lookAt(eye, eye + glm::vec3(std::sin(azimuth), 0.0f, -std::cos(azimuth)), glm::vec3(0.0f, 1.0f, 0.0f));
+			snapshot.Camera.NearClip = 0.5f;
+			snapshot.Camera.FarClip = 50000.0f;
+			snapshot.Camera.Projection = ComputeReverseZProjection(RenderProjection::Perspective, 1.0f, 2.0f, 0.5f, 50000.0f, HorizonViewWidth, HorizonViewHeight);
+			snapshot.Camera.ClearToSkybox = true;
+			snapshot.Meshes.front().World = glm::rotate(glm::mat4(1.0f), glm::radians(-90.0f), glm::vec3(1.0f, 0.0f, 0.0f))
+				* glm::scale(glm::mat4(1.0f), glm::vec3(20000.0f, 20000.0f, 1.0f));
+			snapshot.Meshes.front().CastShadows = false;
+			const float sun = glm::radians(sunElevation);
+			snapshot.Lights.push_back(LightData{ .Type = RenderLightType::Directional,
+				.Color = glm::vec3(1.0f, 0.95f, 0.9f),
+				.Intensity = 6.0f,
+				.Direction = -glm::vec3(0.0f, std::sin(sun), -std::cos(sun)),
+				.LightAngle = 0.53f,
+				.Entity = UUID(77) });
+			snapshot.Sky.Enabled = true;
+			snapshot.Sky.Sun = UUID(77);
+			snapshot.Sky.Stars = 0.0f;
+			snapshot.Sky.DriveLights = false;
+			if (moon)
+			{
+				const float up = glm::radians(30.0f);
+				snapshot.Lights.push_back(LightData{ .Type = RenderLightType::Directional,
+					.Color = glm::vec3(0.75f, 0.82f, 1.0f),
+					.Intensity = 0.05f,
+					.Direction = -glm::vec3(0.0f, std::sin(up), std::cos(up)),
+					.Entity = UUID(78) });
+				snapshot.Sky.Moon = UUID(78);
+			}
+			ResolveSkyLights(snapshot);
+			snapshot.Fog = RenderFog{ .Enabled = true, .Color = glm::vec3(1.0f), .AmbientTint = 1.0f, .Density = 0.2f, .MaxOpacity = 1.0f, .FogSkybox = false };
+			return snapshot;
+		}
+
+		// One column of a horizon render: the sky just above the horizon (the row above the middle) and the fogged ground just
+		// below it (the row below), linear radiance.
+		struct HorizonColumn
+		{
+			glm::dvec3 Sky{};
+			glm::dvec3 Fogged{};
+		};
+
+		std::vector<HorizonColumn> RenderHorizon(Test::HeadlessGpuFixture& gpu, Test::SceneRendererIntegrationFixture& fixture, const RenderSnapshot& snapshot)
+		{
+			fixture.Submit(snapshot);
+			const std::vector<glm::dvec4> texels = ReadSceneColor(gpu.GetDevice(), fixture.Renderer());
+			REQUIRE(texels.size() == static_cast<size_t>(HorizonViewWidth) * HorizonViewHeight);
+			std::vector<HorizonColumn> columns(HorizonViewWidth);
+			for (uint32_t x = 0; x < HorizonViewWidth; ++x)
+			{
+				columns[x].Sky = glm::dvec3(texels[static_cast<size_t>(HorizonViewHeight / 2 - 1) * HorizonViewWidth + x]);
+				columns[x].Fogged = glm::dvec3(texels[static_cast<size_t>(HorizonViewHeight / 2) * HorizonViewWidth + x]);
+			}
+			return columns;
+		}
+
+		// Whether `actual` is within `tolerance` of `expected` relative to each channel's size, however small (a night's).
+		bool IsRelativelyNear(const glm::dvec3& actual, const glm::dvec3& expected, double tolerance)
+		{
+			for (glm::length_t channel = 0; channel < 3; ++channel)
+			{
+				if (std::abs(actual[channel] - expected[channel]) > std::abs(expected[channel]) * tolerance + 1e-7)
+					return false;
+			}
+			return true;
+		}
+
+		// The Rec. 709 luminance of `color`.
+		double GetLuminance(const glm::dvec3& color)
+		{
+			return glm::dot(color, glm::dvec3(0.2126, 0.7152, 0.0722));
+		}
+
+		// The mean of `columns`' fogged ground.
+		glm::dvec3 MeanFogged(const std::vector<HorizonColumn>& columns)
+		{
+			glm::dvec3 sum(0.0);
+			for (const HorizonColumn& column : columns)
+				sum += column.Fogged;
+			return sum / static_cast<double>(columns.size());
+		}
+
 	}
 
 	TEST_SUITE("Renderer")
@@ -181,7 +278,7 @@ namespace Engine {
 				LightData{ .Type = RenderLightType::Directional, .Color = glm::vec3(1.0f), .Intensity = 1.0f, .Direction = glm::vec3(1.0f, 0.0f, 0.0f) },
 			};
 
-			FogConstants constants = MakeFogConstants(fog, camera, lights, 1, environment, true);
+			FogConstants constants = MakeFogConstants(fog, camera, lights, 1, environment, true, false);
 			CHECK(constants.Enabled == 1U);
 			CHECK(constants.FogSkybox == 1U);
 			CHECK(constants.Orthographic == 0U);
@@ -200,26 +297,26 @@ namespace Engine {
 			CHECK(glm::length(constants.SunColor - glm::vec3(0.5f, 1.0f, 1.0f) * 4.0f * fog.SunGlow) < 1e-6f);
 
 			// Not a fogged view, or no fog: disabled, every other member filled.
-			CHECK(MakeFogConstants(fog, camera, lights, 1, environment, false).Enabled == 0U);
+			CHECK(MakeFogConstants(fog, camera, lights, 1, environment, false, false).Enabled == 0U);
 			RenderFog none = fog;
 			none.Enabled = false;
-			constants = MakeFogConstants(none, camera, lights, 1, environment, true);
+			constants = MakeFogConstants(none, camera, lights, 1, environment, true, false);
 			CHECK(constants.Enabled == 0U);
 			CHECK(constants.Density == fog.Density);
 
 			// The ambient tint: the constant ambient without a map, the SH9's mean with one.
 			RenderFog tinted = fog;
 			tinted.AmbientTint = 0.5f;
-			constants = MakeFogConstants(tinted, camera, lights, 1, environment, true);
+			constants = MakeFogConstants(tinted, camera, lights, 1, environment, true, false);
 			CHECK(glm::length(constants.Color - fog.Color * glm::mix(glm::vec3(1.0f), environment.AmbientColor, 0.5f)) < 1e-6f);
 			environment.HasEnvironment = 1;
 			environment.IrradianceSH9[0] = glm::vec4(2.0f, 1.0f, 0.5f, 0.0f);
-			constants = MakeFogConstants(tinted, camera, lights, 1, environment, true);
+			constants = MakeFogConstants(tinted, camera, lights, 1, environment, true, false);
 			const glm::vec3 shMean = glm::vec3(2.0f, 1.0f, 0.5f) * 0.282094791773878f;
 			CHECK(glm::length(constants.Color - fog.Color * glm::mix(glm::vec3(1.0f), shMean, 0.5f)) < 1e-6f);
 
 			// M45: the glow follows the light it is given, here the second directional light.
-			constants = MakeFogConstants(fog, camera, lights, 2, environment, true);
+			constants = MakeFogConstants(fog, camera, lights, 2, environment, true, false);
 			CHECK(glm::length(constants.SunDirection - glm::vec3(-1.0f, 0.0f, 0.0f)) < 1e-6f);
 			CHECK(glm::length(constants.SunColor - glm::vec3(1.0f) * fog.SunGlow) < 1e-6f);
 
@@ -227,7 +324,7 @@ namespace Engine {
 			camera.ProjectionKind = RenderProjection::Orthographic;
 			for (const std::optional<size_t> glow : { std::optional<size_t>(), std::optional<size_t>(0), std::optional<size_t>(3) })
 			{
-				constants = MakeFogConstants(fog, camera, lights, glow, environment, true);
+				constants = MakeFogConstants(fog, camera, lights, glow, environment, true, false);
 				CHECK(constants.SunColor == glm::vec3(0.0f));
 				CHECK(constants.SunDirection == glm::vec3(0.0f, 1.0f, 0.0f));
 				CHECK(constants.Orthographic == 1U);
@@ -248,7 +345,7 @@ namespace Engine {
 			snapshot.Lights.push_back(LightData{ .Type = RenderLightType::Directional, .Color = glm::vec3(1.0f, 0.9f, 0.8f), .Intensity = 5.0f, .Direction = glm::normalize(glm::vec3(1.0f, -1.0f, 0.0f)), .Entity = sun });
 
 			REQUIRE(GetSkyGlowLight(snapshot) == std::optional<size_t>(0));
-			FogConstants constants = MakeFogConstants(snapshot.Fog, snapshot.Camera, snapshot.Lights, GetSkyGlowLight(snapshot), EnvironmentConstants{}, true);
+			FogConstants constants = MakeFogConstants(snapshot.Fog, snapshot.Camera, snapshot.Lights, GetSkyGlowLight(snapshot), EnvironmentConstants{}, true, false);
 			CHECK(glm::length(constants.SunDirection - glm::vec3(0.0f, 1.0f, 0.0f)) < 1e-6f);
 
 			snapshot.Sky.Enabled = true;
@@ -257,14 +354,14 @@ namespace Engine {
 			snapshot.Sky.DriveLights = false;
 			ResolveSkyLights(snapshot);
 			REQUIRE(GetSkyGlowLight(snapshot) == std::optional<size_t>(1));
-			constants = MakeFogConstants(snapshot.Fog, snapshot.Camera, snapshot.Lights, GetSkyGlowLight(snapshot), EnvironmentConstants{}, true);
+			constants = MakeFogConstants(snapshot.Fog, snapshot.Camera, snapshot.Lights, GetSkyGlowLight(snapshot), EnvironmentConstants{}, true, false);
 			CHECK(glm::length(constants.SunDirection - glm::normalize(glm::vec3(-1.0f, 1.0f, 0.0f))) < 1e-6f);
 			CHECK(glm::length(constants.SunColor - glm::vec3(1.0f, 0.9f, 0.8f) * 5.0f * snapshot.Fog.SunGlow) < 1e-5f);
 
 			// With DriveLights, the glow takes the Sun's driven colour: dimmer than authored, and redder (the transmittance).
 			snapshot.Sky.DriveLights = true;
 			ApplySkyLightDriving(snapshot);
-			constants = MakeFogConstants(snapshot.Fog, snapshot.Camera, snapshot.Lights, GetSkyGlowLight(snapshot), EnvironmentConstants{}, true);
+			constants = MakeFogConstants(snapshot.Fog, snapshot.Camera, snapshot.Lights, GetSkyGlowLight(snapshot), EnvironmentConstants{}, true, false);
 			const glm::vec3 authored = glm::vec3(1.0f, 0.9f, 0.8f) * 5.0f * snapshot.Fog.SunGlow;
 			CHECK(constants.SunColor.r < authored.r);
 			CHECK(constants.SunColor.b / authored.b < constants.SunColor.r / authored.r);
@@ -296,7 +393,7 @@ namespace Engine {
 				.SunGlow = -1.0f,
 				.SunGlowExponent = 1e9f };
 			const std::array<LightData, 1> lights = { LightData{ .Type = RenderLightType::Directional, .Intensity = nan, .Direction = glm::vec3(0.0f) } };
-			const FogConstants constants = MakeFogConstants(broken, camera, lights, 0, EnvironmentConstants{}, true);
+			const FogConstants constants = MakeFogConstants(broken, camera, lights, 0, EnvironmentConstants{}, true, false);
 			CHECK(constants.Color == glm::vec3(0.0f, 0.0f, 0.5f));
 			CHECK(constants.Density == 10.0f);
 			CHECK(constants.StartDistance == 0.0f);
@@ -311,6 +408,41 @@ namespace Engine {
 			CHECK(constants.SunColor == glm::vec3(0.0f));
 		}
 
+		TEST_CASE("Fog: under a Sky, MakeFogConstants leaves Color untinted for the sky's horizon, and without one writes no horizon")
+		{
+			// ADR 0067 item 4: in a view a Sky lights, the shaders tint Color by the sky's horizon toward each ray (SkyTint, the
+			// AmbientTint); without one the ambient tint is folded into Color as before, SkyTint is 0 and the horizon is zero, so a
+			// Sky-less view's constants are M32's.
+			CameraData camera;
+			camera.View = glm::lookAt(glm::vec3(0.0f), glm::vec3(0.0f, 0.0f, -1.0f), glm::vec3(0.0f, 1.0f, 0.0f));
+			RenderFog fog = MakeTestFog();
+			fog.AmbientTint = 0.75f;
+			EnvironmentConstants environment;
+			environment.HasEnvironment = 1;
+			environment.IrradianceSH9[0] = glm::vec4(2.0f, 1.0f, 0.5f, 0.0f);
+			const std::array<LightData, 0> lights{};
+
+			const FogConstants underSky = MakeFogConstants(fog, camera, lights, std::nullopt, environment, true, true);
+			CHECK(underSky.Color == fog.Color);
+			CHECK(underSky.SkyTint == 0.75f);
+
+			const FogConstants withoutSky = MakeFogConstants(fog, camera, lights, std::nullopt, environment, true, false);
+			const glm::vec3 shMean = glm::vec3(2.0f, 1.0f, 0.5f) * 0.282094791773878f;
+			CHECK(glm::length(withoutSky.Color - fog.Color * glm::mix(glm::vec3(1.0f), shMean, 0.75f)) < 1e-6f);
+			CHECK(withoutSky.SkyTint == 0.0f);
+			for (const glm::vec4& sample : withoutSky.Horizon)
+				CHECK(sample == glm::vec4(0.0f));
+			// The rest is the same either way.
+			FogConstants rest = underSky;
+			rest.Color = withoutSky.Color;
+			rest.SkyTint = 0.0f;
+			CHECK(std::memcmp(&rest, &withoutSky, sizeof(FogConstants)) == 0);
+
+			// A non-finite tint takes the default (0) under a Sky too.
+			fog.AmbientTint = std::numeric_limits<float>::quiet_NaN();
+			CHECK(MakeFogConstants(fog, camera, lights, std::nullopt, environment, true, true).SkyTint == 0.0f);
+		}
+
 		TEST_CASE("Fog: a fogged mesh shows the reference fog at its view depth, in both projections" * doctest::test_suite(Test::GpuSuite))
 		{
 			Test::HeadlessGpuFixture gpu;
@@ -323,7 +455,7 @@ namespace Engine {
 				const RenderSnapshot snapshot = MakeFogSnapshot(fixture, projection, MakeTestFog());
 				fixture.Submit(snapshot);
 				const std::vector<glm::dvec4> texels = ReadSceneColor(gpu.GetDevice(), fixture.Renderer());
-				const FogConstants fog = MakeFogConstants(snapshot.Fog, snapshot.Camera, snapshot.Lights, GetSkyGlowLight(snapshot), EnvironmentConstants{}, true);
+				const FogConstants fog = MakeFogConstants(snapshot.Fog, snapshot.Camera, snapshot.Lights, GetSkyGlowLight(snapshot), EnvironmentConstants{}, true, false);
 				REQUIRE(fog.Enabled == 1U);
 				size_t compared = 0;
 				size_t mismatched = 0;
@@ -371,7 +503,7 @@ namespace Engine {
 				snapshot.Camera.View = glm::lookAt(snapshot.Camera.Position, glm::vec3(0.0f, 0.0f, -3.0f), glm::vec3(0.0f, 1.0f, 0.0f));
 				fixture.Submit(snapshot);
 				const std::vector<glm::dvec4> texels = ReadSceneColor(gpu.GetDevice(), fixture.Renderer());
-				const FogConstants fog = MakeFogConstants(snapshot.Fog, snapshot.Camera, snapshot.Lights, GetSkyGlowLight(snapshot), EnvironmentConstants{}, true);
+				const FogConstants fog = MakeFogConstants(snapshot.Fog, snapshot.Camera, snapshot.Lights, GetSkyGlowLight(snapshot), EnvironmentConstants{}, true, false);
 				size_t compared = 0;
 				size_t mismatched = 0;
 				double mostFog = 0.0;
@@ -411,7 +543,7 @@ namespace Engine {
 			snapshot.Meshes.push_back(pane);
 			fixture.Submit(snapshot);
 			const std::vector<glm::dvec4> texels = ReadSceneColor(gpu.GetDevice(), fixture.Renderer());
-			const FogConstants fog = MakeFogConstants(snapshot.Fog, snapshot.Camera, snapshot.Lights, GetSkyGlowLight(snapshot), EnvironmentConstants{}, true);
+			const FogConstants fog = MakeFogConstants(snapshot.Fog, snapshot.Camera, snapshot.Lights, GetSkyGlowLight(snapshot), EnvironmentConstants{}, true, false);
 			size_t compared = 0;
 			size_t mismatched = 0;
 			for (uint32_t y = 0; y < snapshot.Camera.ViewportHeight; ++y)
@@ -474,7 +606,7 @@ namespace Engine {
 
 			fixture.Submit(snapshot);
 			std::vector<glm::dvec4> texels = ReadSceneColor(gpu.GetDevice(), fixture.Renderer());
-			const FogConstants fog = MakeFogConstants(snapshot.Fog, snapshot.Camera, snapshot.Lights, GetSkyGlowLight(snapshot), EnvironmentConstants{}, true);
+			const FogConstants fog = MakeFogConstants(snapshot.Fog, snapshot.Camera, snapshot.Lights, GetSkyGlowLight(snapshot), EnvironmentConstants{}, true, false);
 			size_t mismatched = 0;
 			for (uint32_t y = 0; y < snapshot.Camera.ViewportHeight; ++y)
 			{
@@ -495,7 +627,7 @@ namespace Engine {
 			snapshot.Fog.Density = 0.05f;
 			fixture.Submit(snapshot);
 			texels = ReadSceneColor(gpu.GetDevice(), fixture.Renderer());
-			const glm::dvec4 dense = Test::EvaluateSkyFog(MakeFogConstants(snapshot.Fog, snapshot.Camera, snapshot.Lights, GetSkyGlowLight(snapshot), EnvironmentConstants{}, true),
+			const glm::dvec4 dense = Test::EvaluateSkyFog(MakeFogConstants(snapshot.Fog, snapshot.Camera, snapshot.Lights, GetSkyGlowLight(snapshot), EnvironmentConstants{}, true, false),
 				glm::dvec3(0.0, 0.0, -1.0), glm::dvec3(0.0));
 			CHECK(dense.a == doctest::Approx(0.9));
 			CHECK(IsNear(glm::dvec3(texels[32 * 64 + 32]), SkyRadiance * 0.1 + glm::dvec3(dense) * 0.9, 5e-3));
@@ -529,7 +661,7 @@ namespace Engine {
 				snapshot.Fog.HeightDensity = 0.3f;
 				fixture.Submit(snapshot);
 				const std::vector<glm::dvec4> fogged = ReadSceneColor(gpu.GetDevice(), fixture.Renderer());
-				const FogConstants fog = MakeFogConstants(snapshot.Fog, snapshot.Camera, snapshot.Lights, GetSkyGlowLight(snapshot), EnvironmentConstants{}, true);
+				const FogConstants fog = MakeFogConstants(snapshot.Fog, snapshot.Camera, snapshot.Lights, GetSkyGlowLight(snapshot), EnvironmentConstants{}, true, false);
 				size_t compared = 0;
 				size_t mismatched = 0;
 				for (uint32_t y = 0; y < snapshot.Camera.ViewportHeight; ++y)
@@ -603,8 +735,9 @@ namespace Engine {
 			REQUIRE(GetSkyGlowLight(snapshot) == std::optional<size_t>(1));
 			fixture.Submit(snapshot);
 			const std::vector<glm::dvec4> fogged = ReadSceneColor(gpu.GetDevice(), fixture.Renderer());
-			const FogConstants towardSun = MakeFogConstants(snapshot.Fog, snapshot.Camera, snapshot.Lights, GetSkyGlowLight(snapshot), EnvironmentConstants{}, true);
-			const FogConstants towardMoon = MakeFogConstants(snapshot.Fog, snapshot.Camera, snapshot.Lights, std::optional<size_t>(0), EnvironmentConstants{}, true);
+			// The Sky lights the view (skyLit); the fog's AmbientTint is 0, so the sky's horizon does not tint it.
+			const FogConstants towardSun = MakeFogConstants(snapshot.Fog, snapshot.Camera, snapshot.Lights, GetSkyGlowLight(snapshot), EnvironmentConstants{}, true, true);
+			const FogConstants towardMoon = MakeFogConstants(snapshot.Fog, snapshot.Camera, snapshot.Lights, std::optional<size_t>(0), EnvironmentConstants{}, true, true);
 			size_t compared = 0;
 			size_t mismatched = 0;
 			size_t notTowardMoon = 0;
@@ -631,6 +764,138 @@ namespace Engine {
 			CHECK(compared > 1000);
 			CHECK(mismatched == 0);
 			CHECK(notTowardMoon > 200);
+		}
+
+		TEST_CASE("Fog: under a Sky, the fogged far ground takes the sky's horizon toward it, at dawn and at noon" * doctest::test_suite(Test::GpuSuite))
+		{
+			// ADR 0067 item 4: with a white Color and AmbientTint 1, the fogged ground just below the horizon shows the sky just
+			// above it in every column, toward the sun, across it and away from it, so the two meet without a seam; and the fog
+			// follows the sky: at dawn it is brighter toward the sun than away from it, and redder than at noon. Before, it was
+			// one flat colour (Color times the sky's mean ambient light) in every direction.
+			Test::HeadlessGpuFixture gpu;
+			ENGINE_REQUIRE_GPU(gpu);
+			Test::SceneRendererIntegrationFixture fixture(gpu, HorizonViewWidth, HorizonViewHeight);
+			struct Measured
+			{
+				glm::dvec3 TowardSun{};
+				glm::dvec3 AwayFromSun{};
+			};
+			const auto measure = [&gpu, &fixture](float sunElevation)
+			{
+				Measured measured;
+				for (const float heading : { 0.0f, 90.0f, 180.0f })
+				{
+					CAPTURE(sunElevation);
+					CAPTURE(heading);
+					const std::vector<HorizonColumn> columns = RenderHorizon(gpu, fixture, MakeHorizonSnapshot(fixture, sunElevation, heading, false));
+					for (uint32_t x = 0; x < HorizonViewWidth; ++x)
+					{
+						CAPTURE(x);
+						const HorizonColumn& column = columns[x];
+						INFO("sky " << column.Sky.r << " " << column.Sky.g << " " << column.Sky.b << ", fogged " << column.Fogged.r << " " << column.Fogged.g << " "
+									<< column.Fogged.b);
+						CHECK(GetLuminance(column.Sky) > 0.0);
+						CHECK(IsRelativelyNear(column.Fogged, column.Sky, 0.03));
+					}
+					if (heading == 0.0f)
+						measured.TowardSun = MeanFogged(columns);
+					if (heading == 180.0f)
+						measured.AwayFromSun = MeanFogged(columns);
+				}
+				return measured;
+			};
+			const Measured dawn = measure(3.0f);
+			const Measured noon = measure(60.0f);
+			INFO("dawn toward " << dawn.TowardSun.r << " " << dawn.TowardSun.b << ", away " << dawn.AwayFromSun.r << " " << dawn.AwayFromSun.b);
+			INFO("noon toward " << noon.TowardSun.r << " " << noon.TowardSun.b << ", away " << noon.AwayFromSun.r << " " << noon.AwayFromSun.b);
+			CHECK(GetLuminance(dawn.TowardSun) > 1.5 * GetLuminance(dawn.AwayFromSun));
+			CHECK(dawn.TowardSun.r / dawn.TowardSun.b > noon.TowardSun.r / noon.TowardSun.b);
+			CHECK(dawn.AwayFromSun.r / dawn.AwayFromSun.b > noon.AwayFromSun.r / noon.AwayFromSun.b);
+
+			// S03's complaint, the review's finding 2: with FogSkybox the distance fog covers the sky (MaxOpacity 1), and the
+			// fogged sky just above the horizon takes the horizon toward it, not one flat colour: at dawn over 1.5 times as
+			// bright toward the sun as away from it.
+			const auto foggedSky = [&gpu, &fixture](float heading)
+			{
+				RenderSnapshot snapshot = MakeHorizonSnapshot(fixture, 3.0f, heading, false);
+				snapshot.Fog.FogSkybox = true;
+				glm::dvec3 sum(0.0);
+				for (const HorizonColumn& column : RenderHorizon(gpu, fixture, snapshot))
+					sum += column.Sky;
+				return sum / static_cast<double>(HorizonViewWidth);
+			};
+			const glm::dvec3 skyTowardSun = foggedSky(0.0f);
+			const glm::dvec3 skyAwayFromSun = foggedSky(180.0f);
+			INFO("fogged sky toward " << skyTowardSun.r << " " << skyTowardSun.b << ", away " << skyAwayFromSun.r << " " << skyAwayFromSun.b);
+			CHECK(GetLuminance(skyTowardSun) > 1.5 * GetLuminance(skyAwayFromSun));
+		}
+
+		TEST_CASE("Fog: under a Sky, the fogged sky straight up takes one colour, with no pattern by azimuth" * doctest::test_suite(Test::GpuSuite))
+		{
+			// ADR 0067 item 4, the p9s-sky review's finding 1: every azimuth's horizon meets at the zenith, so the fog's horizon
+			// fades to the horizon's mean as a ray steepens. A camera looking straight up at dawn through a lens 4 degrees wide,
+			// with the recipe's fog, distance fog and FogSkybox (the sky fully fogged): the ring of pixels 1 degree from the
+			// zenith lies within 1 % of its mean, where each azimuth's horizon would draw a pinwheel, bright toward the sun.
+			Test::HeadlessGpuFixture gpu;
+			ENGINE_REQUIRE_GPU(gpu);
+			constexpr uint32_t Size = 32;
+			Test::SceneRendererIntegrationFixture fixture(gpu, Size, Size);
+			RenderSnapshot snapshot = MakeHorizonSnapshot(fixture, 3.0f, 0.0f, false);
+			snapshot.Camera.ViewportWidth = Size;
+			snapshot.Camera.ViewportHeight = Size;
+			snapshot.Camera.View = glm::lookAt(snapshot.Camera.Position, snapshot.Camera.Position + glm::vec3(0.0f, 1.0f, 0.0f), glm::vec3(0.0f, 0.0f, -1.0f));
+			snapshot.Camera.Projection = ComputeReverseZProjection(RenderProjection::Perspective, 4.0f, 2.0f, 0.5f, 50000.0f, Size, Size);
+			snapshot.Fog.FogSkybox = true;
+			fixture.Submit(snapshot);
+			const std::vector<glm::dvec4> texels = ReadSceneColor(gpu.GetDevice(), fixture.Renderer());
+			REQUIRE(texels.size() == static_cast<size_t>(Size) * Size);
+			// The pixels whose centres lie 7.5 to 8.5 pixels (0.94 to 1.06 degrees) from the image's centre.
+			std::vector<glm::dvec3> ring;
+			for (uint32_t y = 0; y < Size; ++y)
+			{
+				for (uint32_t x = 0; x < Size; ++x)
+				{
+					const double radius = std::hypot(x + 0.5 - Size / 2.0, y + 0.5 - Size / 2.0);
+					if (radius >= 7.5 && radius <= 8.5)
+						ring.emplace_back(texels[static_cast<size_t>(y) * Size + x]);
+				}
+			}
+			REQUIRE(ring.size() > 40);
+			glm::dvec3 mean(0.0);
+			for (const glm::dvec3& texel : ring)
+				mean += texel;
+			mean /= static_cast<double>(ring.size());
+			CHECK(GetLuminance(mean) > 0.0);
+			for (const glm::dvec3& texel : ring)
+			{
+				INFO("ring " << texel.r << " " << texel.g << " " << texel.b << ", mean " << mean.r << " " << mean.g << " " << mean.b);
+				CHECK(IsRelativelyNear(texel, mean, 0.01));
+			}
+		}
+
+		TEST_CASE("Fog: under a Sky at night, the fogged far ground is no brighter than the sky's horizon" * doctest::test_suite(Test::GpuSuite))
+		{
+			// ADR 0067 item 4: the sun 20 degrees below the horizon and a dim moon up: the fog takes the night sky's horizon in
+			// every column, so it never glows over the sky once auto-exposure lifts the scene, and it is not black either. Before,
+			// it was Color times the sky's mean ambient light, the moonlit ground's included.
+			Test::HeadlessGpuFixture gpu;
+			ENGINE_REQUIRE_GPU(gpu);
+			Test::SceneRendererIntegrationFixture fixture(gpu, HorizonViewWidth, HorizonViewHeight);
+			for (const float heading : { 0.0f, 90.0f, 180.0f })
+			{
+				CAPTURE(heading);
+				const std::vector<HorizonColumn> columns = RenderHorizon(gpu, fixture, MakeHorizonSnapshot(fixture, -20.0f, heading, true));
+				for (uint32_t x = 0; x < HorizonViewWidth; ++x)
+				{
+					CAPTURE(x);
+					const HorizonColumn& column = columns[x];
+					INFO("sky " << column.Sky.r << " " << column.Sky.g << " " << column.Sky.b << ", fogged " << column.Fogged.r << " " << column.Fogged.g << " "
+								<< column.Fogged.b);
+					CHECK(GetLuminance(column.Fogged) > 0.0);
+					CHECK(GetLuminance(column.Fogged) <= 1.03 * GetLuminance(column.Sky));
+					CHECK(IsRelativelyNear(column.Fogged, column.Sky, 0.03));
+				}
+			}
 		}
 
 		TEST_CASE("Fog: the debug views and the wireframe are never fogged" * doctest::test_suite(Test::GpuSuite))

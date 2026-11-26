@@ -618,6 +618,87 @@ namespace Engine {
 			gpu.GetDevice().RunGarbageCollection();
 		}
 
+		// ADR 0067 item 5 (the Skerries game's S03 check): a screenshot (viewport.screenshot, editor.screenshot) renders from a
+		// reset history, whose auto-exposure converges at once to the metered target clamped to [AutoExposureMinEV,
+		// AutoExposureMaxEV] (AdaptExposure's reset). So a capture shows the exposure the live view adapts to: the view's
+		// image once it has settled, and where it is heading while it still adapts. A night (a dark scene) is lifted toward
+		// middle grey up to AutoExposureMaxEV; AutoExposureMinEV lifts only a scene whose metered exposure lies below it, so
+		// lowering it (-6 or -2, both below this night's +6.5) never darkens a night's capture.
+		TEST_CASE("ViewportCapture: a capture shows the exposure its view adapts to, and a night is bounded by AutoExposureMaxEV, not by an "
+				  "AutoExposureMinEV below it"
+			* doctest::test_suite(Test::GpuSuite))
+		{
+			Test::HeadlessGpuFixture gpu;
+			ENGINE_REQUIRE_GPU(gpu);
+			Test::AssetTestFixture assets;
+			{
+				GpuResourceCache cache(gpu.GetDevice(), assets.GetManager());
+				Result<Scope<SceneRendererPipelines>> pipelines = SceneRendererPipelines::Create(gpu.GetDevice(), gpu.GetPipelines());
+				REQUIRE_MESSAGE(pipelines.has_value(), pipelines.error().ToString());
+				Result<Scope<ViewportCapture>> capture = ViewportCapture::CreateForScenes(gpu.GetDevice(), **pipelines, cache, assets.GetManager());
+				REQUIRE_MESSAGE(capture.has_value(), capture.error().ToString());
+				// The live view, as the editor's or the game's: its renderer continues its history from frame to frame.
+				Test::SceneRendererIntegrationFixture live(gpu);
+				uint64_t frame = 700;
+				const auto render = [&live, &frame](RenderSnapshot snapshot)
+				{
+					snapshot.FrameIndex = ++frame;
+					return live.Render(snapshot);
+				};
+				const auto submit = [&live, &frame](RenderSnapshot snapshot)
+				{
+					snapshot.FrameIndex = ++frame;
+					live.Submit(snapshot);
+				};
+				constexpr uint32_t Width = 96;
+				constexpr uint32_t Height = 64;
+				// About 6.5 stops below middle grey, and a day 4 stops above it.
+				constexpr float Night = 0.002f;
+				constexpr float Day = 3.0f;
+				const auto settings = [](RenderSnapshot snapshot, float minEV, float maxEV)
+				{
+					snapshot.Post.AutoExposureMinEV = minEV;
+					snapshot.Post.AutoExposureMaxEV = maxEV;
+					snapshot.Post.BloomEnabled = false;
+					snapshot.Post.AntiAliasing = RenderAntiAliasing::None;
+					return snapshot;
+				};
+				// The night's captured value: AutoExposureMaxEV 12 with AutoExposureMinEV -6 and -2, then 2 with -6 and -2.
+				std::vector<int> nights;
+				for (const float maxEV : { 12.0f, 2.0f })
+				{
+					for (const float minEV : { -6.0f, -2.0f })
+					{
+						CAPTURE(minEV);
+						CAPTURE(maxEV);
+						const RenderSnapshot night = settings(MakeUniformSnapshot(Width, Height, Night), minEV, maxEV);
+						const Result<Image> captured = (*capture)->Capture({ .Width = Width, .Height = Height }, night);
+						REQUIRE_MESSAGE(captured.has_value(), captured.error().ToString());
+						const int value = GetChannel(*captured, Width / 2, Height / 2, 0);
+						CHECK(std::abs(value - PredictEncodedValue(Night, night.Post)) <= 1);
+
+						// The live view comes from the day: a tenth of a second into the night it is still darker than the capture,
+						// and once it has settled it shows the capture's exposure.
+						const RenderSnapshot liveNight = settings(MakeFixtureSnapshot(live, Night), minEV, maxEV);
+						const RenderSnapshot liveDay = settings(MakeFixtureSnapshot(live, Day), minEV, maxEV);
+						submit(liveDay);
+						const Image adapting = render(Continued(liveNight, 0.1f));
+						const Image settled = render(Continued(liveNight, 100.0f));
+						CHECK(GetChannel(adapting, 32, 32, 0) < value - 1);
+						CHECK(std::abs(GetChannel(settled, 32, 32, 0) - value) <= 1);
+						nights.push_back(value);
+					}
+				}
+				REQUIRE(nights.size() == 4);
+				// An AutoExposureMinEV below the night's metered exposure changes nothing; AutoExposureMaxEV 2 holds the night 4.5
+				// stops darker than 12 does.
+				CHECK(std::abs(nights[0] - nights[1]) <= 1);
+				CHECK(std::abs(nights[2] - nights[3]) <= 1);
+				CHECK(nights[2] < nights[0] / 2);
+			}
+			gpu.GetDevice().RunGarbageCollection();
+		}
+
 		// Auto acts as Manual where decision 10 keeps M18's rules: no Exposure row in a debug view, the wireframe or pixel-art
 		// mode, whose image equals the Manual one; a Lit view records the row with its two dispatches.
 		TEST_CASE("SceneRenderer: auto-exposure records the Exposure pass only in a Lit view outside the wireframe and pixel-art mode" * doctest::test_suite(Test::GpuSuite))

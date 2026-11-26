@@ -314,9 +314,10 @@ namespace Engine {
 		{
 			// Decision 3, "The copy": two frames in flight, each CPU-writing the view's static constant buffers as RecordViewSetup
 			// does, then a compute writing a SkyResults buffer, RecordSkyResultCopies over three of the copies' places (the SH9,
-			// the fog's colour of the view and of a mirror slot, three reflection probes' AxisScale.w), and a compute reading the
-			// constant buffers back. The copied bytes, their untouched neighbours and the second frame are checked; the fixture
-			// fails the case on any validation or synchronization validation message (Test.py runs it at API 1.4 and 1.3).
+			// the fog's horizon of the view and of a mirror slot (ADR 0067 item 4), three reflection probes' AxisScale.w), and a
+			// compute reading the constant buffers back. The copied bytes, their untouched neighbours and the second frame are
+			// checked; the fixture fails the case on any validation or synchronization validation message (Test.py runs it at API
+			// 1.4 and 1.3).
 			Test::HeadlessGpuFixture gpu;
 			ENGINE_REQUIRE_GPU(gpu);
 			GraphicsDevice& device = gpu.GetDevice();
@@ -383,7 +384,7 @@ namespace Engine {
 				list.setComputeState(writeState);
 				const SkyDispatchConstants unused{};
 				list.setPushConstants(&unused, sizeof(unused));
-				list.dispatch(1);
+				list.dispatch((SkyResultsCount + 31) / 32); // CSTestCopyWrite's groups of 32
 				const std::array<nvrhi::IBuffer*, 2> fogs = { fog.Get(), mirrorFog.Get() };
 				RecordSkyResultCopies(list, results, environment, fogs, probes, CopiedReflectionProbes);
 				for (size_t view = 0; view < 2; ++view)
@@ -428,10 +429,19 @@ namespace Engine {
 					uint32_t hasEnvironment = 0;
 					std::memcpy(&hasEnvironment, &seen[11].x, sizeof(hasEnvironment));
 					CHECK(hasEnvironment == 1U);
-					// The fog's colour copied, its Density and the rest as the CPU wrote them (the view's and the mirror slot's own).
+					// The fog's horizon copied (its first and last samples, at the end); its Color, Density and the rest as the CPU
+					// wrote them (the view's and the mirror slot's own).
 					const FogConstants& viewFog = view == 0 ? frame.Fog : frame.MirrorFog;
-					CheckVector(seen[12], glm::vec4(GetSkyTestResult(frame.Seed, SkyResultsFogColor, 0), GetSkyTestResult(frame.Seed, SkyResultsFogColor, 1), GetSkyTestResult(frame.Seed, SkyResultsFogColor, 2), viewFog.Density));
+					CheckVector(seen[12], glm::vec4(viewFog.Color, viewFog.Density));
 					CheckVector(seen[13], glm::vec4(viewFog.CameraPosition, viewFog.StartDistance));
+					for (const uint32_t sample : { 0U, FogHorizonSamples - 1 })
+					{
+						CAPTURE(sample);
+						const uint32_t element = SkyResultsFogHorizon + sample;
+						CheckVector(seen[sample == 0 ? 14 + 2 * MaxViewReflectionProbes : 15 + 2 * MaxViewReflectionProbes],
+							glm::vec4(GetSkyTestResult(frame.Seed, element, 0), GetSkyTestResult(frame.Seed, element, 1), GetSkyTestResult(frame.Seed, element, 2),
+								GetSkyTestResult(frame.Seed, element, 3)));
+					}
 					// Each copied reflection probe's AxisScale.w; the other probes' and every Lookup as the CPU wrote them.
 					for (uint32_t probe = 0; probe < MaxViewReflectionProbes; ++probe)
 					{
@@ -457,7 +467,7 @@ namespace Engine {
 			snapshot.Sky.Haze = 2.0f;
 			snapshot.Sky.Overcast = 0.1f;
 			snapshot.Sky.GroundAlbedo = glm::vec3(0.4f, 0.3f, 0.2f);
-			const SkyConstants constants = MakeSkyConstants(snapshot.Sky, snapshot.Lights, snapshot.Camera, snapshot.Fog);
+			const SkyConstants constants = MakeSkyConstants(snapshot.Sky, snapshot.Lights, snapshot.Camera);
 			RunSkyCommands(gpu.GetDevice(), setup, constants, [&setup](nvrhi::ICommandList& commandList)
 			{
 				const Result<uint32_t> recorded = setup.Pass->RecordLuts(commandList, setup.Bindings, setup.Resources, true, 0.001f);
@@ -559,18 +569,27 @@ namespace Engine {
 		TEST_CASE("SkyLighting: a constant sky gives a constant irradiance" * doctest::test_suite(Test::GpuSuite))
 		{
 			// The furnace: a cube of a uniform radiance of 2 prefilters to 2 in every mip and projects to the SH9 of a constant
-			// irradiance (the constant term 2 / Y00, the others zero), times Intensity; the fog's colour takes its tint.
+			// irradiance (the constant term 2 / Y00, the others zero), times Intensity. ADR 0067 item 4: the fog's horizon takes the
+			// camera's sky-view LUT along the level ray at each column's azimuth, times Intensity: a LUT whose texels hold their own
+			// column and row shows where (for a camera on the ground, the level ray is the horizon, between rows 53 and 54).
 			Test::HeadlessGpuFixture gpu;
 			ENGINE_REQUIRE_GPU(gpu);
 			GraphicsDevice& device = gpu.GetDevice();
 			SkyPassSetup setup = MakeSkyPassSetup(gpu);
 			SkyConstants constants{};
 			constants.Intensity = 1.5f;
-			constants.FogColor = glm::vec3(0.5f, 0.25f, 1.0f);
-			constants.FogAmbientTint = 1.0f;
+			constants.BottomRadius = static_cast<float>(SkyBottomRadius);
+			constants.TopRadius = static_cast<float>(SkyTopRadius);
 			const std::vector<uint16_t> face(static_cast<size_t>(SkyCubeSize) * SkyCubeSize * 4, static_cast<uint16_t>(glm::packHalf1x16(2.0f)));
-			RunSkyCommands(device, setup, constants, [&setup, &face](nvrhi::ICommandList& commandList)
+			std::vector<uint16_t> skyView;
+			skyView.reserve(static_cast<size_t>(SkyViewLutWidth) * SkyViewLutHeight * 4);
+			for (uint32_t row = 0; row < SkyViewLutHeight; ++row)
+				for (uint32_t column = 0; column < SkyViewLutWidth; ++column)
+					for (const float value : { static_cast<float>(column), static_cast<float>(row), 1.0f, 1.0f })
+						skyView.push_back(static_cast<uint16_t>(glm::packHalf1x16(value)));
+			RunSkyCommands(device, setup, constants, [&setup, &face, &skyView](nvrhi::ICommandList& commandList)
 			{
+				commandList.writeTexture(setup.Resources.SkyView, 0, 0, skyView.data(), static_cast<size_t>(SkyViewLutWidth) * 4 * sizeof(uint16_t));
 				for (uint32_t layer = 0; layer < 6; ++layer)
 					commandList.writeTexture(setup.Resources.Cube, layer, 0, face.data(), static_cast<size_t>(SkyCubeSize) * 4 * sizeof(uint16_t));
 				const Result<uint32_t> lighting = setup.Pass->RecordCubeLighting(commandList, setup.Bindings, setup.Resources);
@@ -592,9 +611,22 @@ namespace Engine {
 				CAPTURE(index);
 				CHECK(std::abs(results[SkyResultsIrradiance + index].g) < 0.002 * constantTerm);
 			}
-			// The fog's colour: Color times the irradiance's mean (3), clamped at nothing.
-			CHECK(results[SkyResultsFogColor].r == doctest::Approx(0.5 * 3.0).epsilon(0.002));
-			CHECK(results[SkyResultsFogColor].b == doctest::Approx(1.0 * 3.0).epsilon(0.002));
+			// The fog's horizon: sample i is column i, halfway between the rows either side of the horizon, times 1.5; the w of
+			// samples 0, 1 and 2 hold the samples' mean's r, g and b (the columns' mean 95.5, the row, 1, times 1.5), the others 0.
+			const double horizonRow = (SkyViewLutHeight - 1) / 2.0;
+			const std::array<double, 3> mean = { 1.5 * (FogHorizonSamples - 1) / 2.0, 1.5 * horizonRow, 1.5 };
+			for (uint32_t sample = 0; sample < FogHorizonSamples; ++sample)
+			{
+				CAPTURE(sample);
+				const glm::vec4 horizon = results[SkyResultsFogHorizon + sample];
+				CHECK(std::abs(horizon.r - 1.5 * sample) < 0.02);
+				CHECK(std::abs(horizon.g - 1.5 * horizonRow) < 0.1);
+				CHECK(horizon.b == doctest::Approx(1.5));
+				if (sample < 3)
+					CHECK(std::abs(horizon.a - mean[sample]) < 0.1);
+				else
+					CHECK(horizon.a == 0.0f);
+			}
 		}
 
 		// The fixture's snapshot of its quad 3 m ahead, with a Sky lit by a sun `elevation` degrees up toward -Z (behind the quad,
@@ -633,9 +665,11 @@ namespace Engine {
 		TEST_CASE("SkyLighting: the view's ambient light, reflections and fog colour follow the sun" * doctest::test_suite(Test::GpuSuite))
 		{
 			// One scene at noon and at dusk, the quad lit by the sky alone: its image-based light (the diffuse SH9 and the specular
-			// cube's reflection, both the sky's), the sky above it and the fog's colour (a dense fog tinted by the sky's ambient light
-			// over the quad) all dim, and the sky reddens, as the sun sets. The W45.2 review's finding 4: a metallic, smooth quad,
-			// whose colour is the sky's specular cube alone, shows the reflections follow it too.
+			// cube's reflection, both the sky's) and the sky above it dim, and the sky and the fog's colour (a dense fog over the
+			// quad, tinted by the sky) redden, as the sun sets. ADR 0067 item 4: the fog takes the sky's horizon toward the quad,
+			// which lies toward the setting sun, where the horizon stays bright, so its brightness is the Fog cases' ("Fog: under a
+			// Sky, the fogged far ground takes the sky's horizon toward it, at dawn and at noon"). The W45.2 review's finding 4: a
+			// metallic, smooth quad, whose colour is the sky's specular cube alone, shows the reflections follow it too.
 			Test::HeadlessGpuFixture gpu;
 			ENGINE_REQUIRE_GPU(gpu);
 			Test::SceneRendererIntegrationFixture fixture(gpu, 32, 32);
@@ -682,10 +716,10 @@ namespace Engine {
 			CHECK(noon.Reflection.g > 0.0);
 			CHECK(noon.Reflection.g > 2.0 * dusk.Reflection.g);
 			CHECK(noon.Sky.g > 2.0 * dusk.Sky.g);
-			CHECK(noon.Fogged.g > 2.0 * dusk.Fogged.g);
-			// At dusk the light, and its reflection, are redder relative to their blue than at noon.
+			// At dusk the light, its reflection and the fog are redder relative to their blue than at noon.
 			CHECK(dusk.Sky.r / dusk.Sky.b > noon.Sky.r / noon.Sky.b);
 			CHECK(dusk.Reflection.r / dusk.Reflection.b > noon.Reflection.r / noon.Reflection.b);
+			CHECK(dusk.Fogged.r / dusk.Fogged.b > noon.Fogged.r / noon.Fogged.b);
 		}
 
 		TEST_CASE("SkyLighting: the sky's lighting is regenerated only when its key changes" * doctest::test_suite(Test::GpuSuite))
@@ -901,23 +935,45 @@ namespace Engine {
 				mirrored.PlanarReflections.clear();
 				fixture.Submit(mirrored);
 				const std::vector<glm::dvec4> mirrorView = ReadHalfTexels(device, *fixture.Renderer().GetSceneColorTexture());
-				uint32_t mismatched = 0;
-				for (uint32_t y = 18; y < 46; ++y)
+				// The glass's pixels that differ from the mirror camera's view of the sky by more than 2 %.
+				const auto countMismatched = [](const std::vector<glm::dvec4>& glassView, const std::vector<glm::dvec4>& skyView)
 				{
-					for (uint32_t x = 18; x < 46; ++x)
+					uint32_t mismatched = 0;
+					for (uint32_t y = 18; y < 46; ++y)
 					{
-						const glm::dvec3 glass(view[static_cast<size_t>(y) * Size + x]);
-						const glm::dvec3 sky(mirrorView[static_cast<size_t>(y) * Size + (Size - 1 - x)]);
-						const glm::dvec3 difference = glm::abs(glass - sky);
-						if (std::max({ difference.r, difference.g, difference.b }) > 2e-2 * std::max({ sky.r, sky.g, sky.b }) + 1e-3)
-							++mismatched;
+						for (uint32_t x = 18; x < 46; ++x)
+						{
+							const glm::dvec3 glass(glassView[static_cast<size_t>(y) * Size + x]);
+							const glm::dvec3 sky(skyView[static_cast<size_t>(y) * Size + (Size - 1 - x)]);
+							const glm::dvec3 difference = glm::abs(glass - sky);
+							if (std::max({ difference.r, difference.g, difference.b }) > 2e-2 * std::max({ sky.r, sky.g, sky.b }) + 1e-3)
+								++mismatched;
+						}
 					}
-				}
-				CHECK(mismatched <= 8);
+					return mismatched;
+				};
+				CHECK(countMismatched(view, mirrorView) <= 8);
 				// Above the glass's centre it shows the blue sky a few degrees above the horizon behind the camera.
 				const glm::dvec3 above(view[static_cast<size_t>(Size / 2 - 8) * Size + Size / 2]);
 				CHECK(above.b > above.r);
 				CHECK(above.r > 0.0);
+
+				// ADR 0067 item 4 (the p9s-sky review's finding 2): the mirror slot's fog takes the sky's horizon as the view's does.
+				// The recipe's fog with FogSkybox, from 4 m on, leaves the glass (3 m away) clear in the main view, and with distance
+				// fog the sky's fog is MaxOpacity of the horizon toward each ray whatever its start: so the glass shows the mirror
+				// camera's fogged sky only if the slot takes the view's SkyTint and its copy of the horizon.
+				const RenderFog fog{ .Enabled = true, .Color = glm::vec3(1.0f), .AmbientTint = 1.0f, .Density = 0.01f, .StartDistance = 4.0f, .MaxOpacity = 0.5f, .FogSkybox = true };
+				RenderSnapshot fogged = snapshot;
+				fogged.Fog = fog;
+				fixture.Submit(fogged);
+				const std::vector<glm::dvec4> foggedView = ReadHalfTexels(device, *fixture.Renderer().GetSceneColorTexture());
+				RenderSnapshot foggedMirrored = mirrored;
+				foggedMirrored.Fog = fog;
+				fixture.Submit(foggedMirrored);
+				const std::vector<glm::dvec4> foggedMirrorView = ReadHalfTexels(device, *fixture.Renderer().GetSceneColorTexture());
+				CHECK(countMismatched(foggedView, foggedMirrorView) <= 8);
+				// The fog changed the reflected sky: half of it is the horizon's colour now.
+				CHECK(countMismatched(foggedView, mirrorView) > 400);
 
 				// Without the Sky the mirror view draws nothing over its cleared pixels: one draw fewer.
 				RenderSnapshot plain = snapshot;
@@ -1070,7 +1126,7 @@ namespace Engine {
 			REQUIRE(snapshot.Sky.MoonLight.has_value());
 			REQUIRE(snapshot.Sky.HasMoon);
 			snapshot.Sky.SunLight.reset();
-			const SkyConstants moonOnly = MakeSkyConstants(snapshot.Sky, snapshot.Lights, snapshot.Camera, snapshot.Fog);
+			const SkyConstants moonOnly = MakeSkyConstants(snapshot.Sky, snapshot.Lights, snapshot.Camera);
 			CHECK(moonOnly.HasMoon == 1U);
 			CHECK(moonOnly.MoonFraction == 1.0f);
 			CHECK(glm::dot(moonOnly.SunDirection, moonOnly.MoonDirection) == doctest::Approx(-1.0));
@@ -1081,7 +1137,7 @@ namespace Engine {
 			snapshot.Lights.push_back(sunlit.Lights[0]);
 			snapshot.Sky.SunLight = static_cast<uint32_t>(snapshot.Lights.size() - 1);
 			snapshot.Sky.SunLightColor = sunlit.Sky.SunLightColor;
-			const SkyConstants withSun = MakeSkyConstants(snapshot.Sky, snapshot.Lights, snapshot.Camera, snapshot.Fog);
+			const SkyConstants withSun = MakeSkyConstants(snapshot.Sky, snapshot.Lights, snapshot.Camera);
 			const glm::dvec3 toSun = -glm::dvec3(sunlit.Lights[0].Direction);
 			CHECK(withSun.MoonFraction == doctest::Approx(ComputeMoonIlluminatedFraction(glm::normalize(toSun), glm::dvec3(withSun.MoonDirection))).epsilon(1e-5));
 			CHECK(withSun.MoonFraction < 0.5f);
@@ -1153,7 +1209,7 @@ namespace Engine {
 				ortho.Camera.View = view;
 				fixture.Submit(ortho);
 				const std::vector<glm::dvec4> texels = ReadHalfTexels(device, *fixture.Renderer().GetSceneColorTexture());
-				const SkyConstants constants = MakeSkyConstants(ortho.Sky, ortho.Lights, ortho.Camera, ortho.Fog);
+				const SkyConstants constants = MakeSkyConstants(ortho.Sky, ortho.Lights, ortho.Camera);
 				REQUIRE(constants.SunDiscRadiance > 0.0f);
 				INFO("background " << texels[0].g << ", the disc's radiance per unit illuminance " << constants.SunDiscRadiance);
 				for (const glm::dvec4& texel : texels)

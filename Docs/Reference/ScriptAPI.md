@@ -3672,7 +3672,7 @@ The scene's distance and height fog, drawn over every surface, terrain, 3D sprit
 
 `number`
 
-How much the environment's ambient light tints Color: 0 keeps Color, 1 multiplies it by the ambient light.
+How much the environment's ambient light tints Color: 0 keeps Color, 1 multiplies it by the ambient light. Under an enabled Sky the light is the sky's horizon toward each view ray, so with a white Color and 1 the fogged distance meets the sky without a seam and darkens with it.
 
 All modes; Runtime|Test; pure/read; setter mutates.
 
@@ -4688,7 +4688,7 @@ All modes; Runtime|Test; pure/read; setter mutates.
 
 `number`
 
-The darkest and brightest exposure automatic exposure may adapt to, in stops.
+The most exposure automatic exposure may adapt to, in stops: how far it may brighten a dark scene. Lower it to keep a night dark, since the metered exposure lifts any scene toward middle grey.
 
 All modes; Runtime|Test; pure/read; setter mutates.
 
@@ -4696,7 +4696,7 @@ All modes; Runtime|Test; pure/read; setter mutates.
 
 `number`
 
-The darkest and brightest exposure automatic exposure may adapt to, in stops.
+The least exposure automatic exposure may adapt to, in stops: it lifts only a scene whose metered exposure is below it, so lowering it never darkens a night (AutoExposureMaxEV bounds a night's brightening).
 
 All modes; Runtime|Test; pure/read; setter mutates.
 

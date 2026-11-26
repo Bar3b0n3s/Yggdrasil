@@ -45,7 +45,10 @@ namespace Engine {
 			.Flags(ComponentFlags::UniquePerScene)
 			.ColorField("Color", &FogComponent::Color, "The fog's linear colour.", Utils::FogColorRange())
 			.Field("AmbientTint", &FogComponent::AmbientTint,
-				"How much the environment's ambient light tints Color: 0 keeps Color, 1 multiplies it by the ambient light.", { .Min = 0.0, .Max = 1.0 })
+				"How much the environment's ambient light tints Color: 0 keeps Color, 1 multiplies it by the ambient light. Under an enabled Sky "
+				"the light is the sky's horizon toward each view ray, so with a white Color and 1 the fogged distance meets the sky without a "
+				"seam and darkens with it.",
+				{ .Min = 0.0, .Max = 1.0 })
 			.Field("Density", &FogComponent::Density, "The distance fog's density: the share of light it absorbs per metre of view depth, as an exponent.",
 				{ .Min = 0.0, .Max = Utils::MaxFogDensity, .Unit = "1/m" })
 			.Field("StartDistance", &FogComponent::StartDistance, "The view depth, in metres, where fog begins.",

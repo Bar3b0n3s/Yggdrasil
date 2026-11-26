@@ -320,7 +320,7 @@ namespace Engine {
 			snapshot.FrameIndex += 1;
 			fixture.Submit(snapshot);
 			const Image fogged = readSceneColor();
-			const FogConstants fog = MakeFogConstants(snapshot.Fog, snapshot.Camera, snapshot.Lights, GetSkyGlowLight(snapshot), EnvironmentConstants{}, true);
+			const FogConstants fog = MakeFogConstants(snapshot.Fog, snapshot.Camera, snapshot.Lights, GetSkyGlowLight(snapshot), EnvironmentConstants{}, true, false);
 			uint32_t mismatched = 0;
 			for (uint32_t y = 4; y < 60; ++y)
 			{
