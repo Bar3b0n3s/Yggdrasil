@@ -180,7 +180,8 @@ float3 ApplyWind(WindFrame wind, float3 position, float3 origin, float3 normal, 
 	const float3 relative = float3(WindSub(position.x, origin.x), WindSub(position.y, origin.y), WindSub(position.z, origin.z));
 	const float toward = WindAdd(WindMul(leanX, relative.x), WindMul(leanZ, relative.z));
 	const float twist = WindSub(WindMul(leanZ, relative.x), WindMul(leanX, relative.z));
-	const float bendX = WindAdd(WindMul(sinOverAngle, WindMul(leanX, relative.y)), WindMul(versineOverAngle2, WindSub(WindMul(leanZ, twist), WindMul(angle2, relative.x))));
+	const float bendX = WindAdd(WindMul(sinOverAngle, WindMul(leanX, relative.y)),
+		WindMul(versineOverAngle2, WindSub(WindMul(leanZ, twist), WindMul(angle2, relative.x))));
 	const float bendY = WindSub(0.0, WindAdd(WindMul(sinOverAngle, toward), WindMul(versineOverAngle2, WindMul(angle2, relative.y))));
 	const float bendZ = WindAdd(WindMul(sinOverAngle, WindMul(leanZ, relative.y)),
 		WindMul(versineOverAngle2, WindSub(WindSub(0.0, WindMul(leanX, twist)), WindMul(angle2, relative.z))));

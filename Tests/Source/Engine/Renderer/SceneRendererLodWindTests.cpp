@@ -61,6 +61,9 @@ namespace Engine {
 		constexpr AssetHandle RedBladeMaterial{ 0x4646000000000021ULL };   // emissive, wind: Bend BladeBend only
 		constexpr AssetHandle GreenBladeMaterial{ 0x4646000000000022ULL }; // the same, green
 		constexpr AssetHandle BlueBladeMaterial{ 0x4646000000000023ULL };  // the same, blue
+		constexpr AssetHandle Stem{ 0x4646000000000024ULL };               // one tall upright blade in two halves (ADR 0067 item 6)
+		constexpr AssetHandle RedStemMaterial{ 0x4646000000000025ULL };    // emissive, wind: Bend StemBend only
+		constexpr AssetHandle GreenStemMaterial{ 0x4646000000000026ULL };  // the same, green
 		constexpr float LeafBend = 0.25f;
 		constexpr uint32_t Size = 64;
 		// ADR 0067 item 6: the clump's blades, BladeLength m long and BladeWidth m wide, tilted BladeTilts degrees from upright
@@ -73,6 +76,13 @@ namespace Engine {
 		constexpr uint32_t ClumpSize = 512;
 		constexpr glm::vec2 ClumpViewCentre(0.25f, 0.55f);
 		constexpr float ClumpViewHalfSize = 0.7f;
+		// ADR 0067 item 6's bound: the stem, StemLength m long, upright, its materials' Bend StemBend (unorm 255), so a vertex
+		// above 1 / StemBend m turns by WindMaxBend in a gale; the view of it, ClumpSize pixels a side, an orthographic camera
+		// looking along -Z at StemViewCentre, StemViewHalfSize m each way.
+		constexpr float StemLength = 3.0f;
+		constexpr float StemBend = 1.0f;
+		constexpr glm::vec2 StemViewCentre(1.2f, 0.8f);
+		constexpr float StemViewHalfSize = 1.6f;
 
 		// The integration fixture's quad (positions (+-1, +-1, 0), facing +Z) with one further level of index-only triangles
 		// `level`, which takes over below the screen size `switchSize`.
@@ -152,42 +162,56 @@ namespace Engine {
 			return mesh;
 		}
 
-		// ADR 0067 item 6: a clump of BladeTilts.size() blades from its entity's origin in its XY plane, facing +Z, blade i
-		// BladeLength long and BladeWidth wide in 16 segments, tilted BladeTilts[i] degrees from upright toward +X, as submesh i
-		// with its own slot (a dune grass clump's fanned blades, the Skerries brief S04's).
-		Ref<MeshData> MakeClump()
+		// ADR 0067 item 6: appends to `mesh` a blade from `start` to `end` m along the unit direction `along` from its entity's
+		// origin in its XY plane, facing +Z, BladeWidth wide in 16 segments, as a submesh with its own slot.
+		void AppendBlade(MeshData& mesh, const glm::vec2& along, float start, float end)
 		{
 			constexpr uint32_t Segments = 16;
+			const glm::vec2 side(along.y, -along.x);
+			const auto first = static_cast<uint32_t>(mesh.Vertices.size());
+			MeshSubmesh submesh{ .IndexOffset = static_cast<uint32_t>(mesh.Indices.size()), .IndexCount = Segments * 6, .MaterialSlot = static_cast<uint32_t>(mesh.Slots.size()) };
+			for (uint32_t step = 0; step <= Segments; ++step)
+			{
+				const float distance = start + (end - start) * static_cast<float>(step) / static_cast<float>(Segments);
+				for (const float edge : { -0.5f, 0.5f })
+				{
+					const glm::vec3 position(along * distance + side * (edge * BladeWidth), 0.0f);
+					mesh.Vertices.push_back({ .Position = position, .Normal = { 0, 0, 1 }, .Tangent = { 1, 0, 0, 1 }, .TexCoord = { edge + 0.5f, 1.0f - distance / end } });
+					submesh.Bounds.Min = glm::min(submesh.Bounds.Min, position);
+					submesh.Bounds.Max = glm::max(submesh.Bounds.Max, position);
+				}
+			}
+			for (uint32_t step = 0; step < Segments; ++step)
+			{
+				const uint32_t a = first + 2 * step;
+				mesh.Indices.insert(mesh.Indices.end(), { a, a + 1, a + 3, a, a + 3, a + 2 });
+			}
+			mesh.Bounds.Min = glm::min(mesh.Bounds.Min, submesh.Bounds.Min);
+			mesh.Bounds.Max = glm::max(mesh.Bounds.Max, submesh.Bounds.Max);
+			mesh.Submeshes.push_back(submesh);
+			mesh.Slots.push_back({});
+		}
+
+		// ADR 0067 item 6: a clump of BladeTilts.size() blades BladeLength long from its entity's origin, blade i tilted
+		// BladeTilts[i] degrees from upright toward +X, as submesh i (a dune grass clump's fanned blades, the Skerries brief
+		// S04's).
+		Ref<MeshData> MakeClump()
+		{
 			auto mesh = CreateRef<MeshData>();
 			for (const float tilt : BladeTilts)
-			{
-				const glm::vec2 along(std::sin(glm::radians(tilt)), std::cos(glm::radians(tilt)));
-				const glm::vec2 side(along.y, -along.x);
-				const auto first = static_cast<uint32_t>(mesh->Vertices.size());
-				MeshSubmesh submesh{ .IndexOffset = static_cast<uint32_t>(mesh->Indices.size()),
-					.IndexCount = Segments * 6,
-					.MaterialSlot = static_cast<uint32_t>(mesh->Slots.size()) };
-				for (uint32_t step = 0; step <= Segments; ++step)
-				{
-					const float distance = BladeLength * static_cast<float>(step) / static_cast<float>(Segments);
-					for (const float edge : { -0.5f, 0.5f })
-					{
-						const glm::vec3 position(along * distance + side * (edge * BladeWidth), 0.0f);
-						mesh->Vertices.push_back({ .Position = position, .Normal = { 0, 0, 1 }, .Tangent = { 1, 0, 0, 1 }, .TexCoord = { edge + 0.5f, 1.0f - distance / BladeLength } });
-						submesh.Bounds.Min = glm::min(submesh.Bounds.Min, position);
-						submesh.Bounds.Max = glm::max(submesh.Bounds.Max, position);
-					}
-				}
-				for (uint32_t step = 0; step < Segments; ++step)
-				{
-					const uint32_t a = first + 2 * step;
-					mesh->Indices.insert(mesh->Indices.end(), { a, a + 1, a + 3, a, a + 3, a + 2 });
-				}
-				mesh->Bounds.Min = glm::min(mesh->Bounds.Min, submesh.Bounds.Min);
-				mesh->Bounds.Max = glm::max(mesh->Bounds.Max, submesh.Bounds.Max);
-				mesh->Submeshes.push_back(submesh);
-				mesh->Slots.push_back({});
-			}
+				AppendBlade(*mesh, glm::vec2(std::sin(glm::radians(tilt)), std::cos(glm::radians(tilt))), 0.0f, BladeLength);
+			const Status valid = ValidateMeshData(*mesh);
+			REQUIRE_MESSAGE(valid.has_value(), valid.error().ToString());
+			return mesh;
+		}
+
+		// ADR 0067 item 6's bound: an upright blade StemLength long from its entity's origin, its lower half submesh 0 and its
+		// upper half submesh 1.
+		Ref<MeshData> MakeStem()
+		{
+			auto mesh = CreateRef<MeshData>();
+			AppendBlade(*mesh, glm::vec2(0.0f, 1.0f), 0.0f, 0.5f * StemLength);
+			AppendBlade(*mesh, glm::vec2(0.0f, 1.0f), 0.5f * StemLength, StemLength);
 			const Status valid = ValidateMeshData(*mesh);
 			REQUIRE_MESSAGE(valid.has_value(), valid.error().ToString());
 			return mesh;
@@ -220,16 +244,19 @@ namespace Engine {
 			assets.Publish(StillMaterial, MakeMaterial(glm::vec4(1.0f), { .Enabled = false, .Bend = LeafBend, .Branch = 0.0f, .Flutter = 0.0f, .Stiffness = 0.0f }));
 			assets.Publish(BarkMaterial, MakeMaterial(glm::vec4(0.6f, 0.4f, 0.2f, 1.0f), { .Enabled = true, .Bend = 0.05f, .Branch = 0.02f, .Flutter = 0.0f, .Stiffness = 0.8f }));
 			assets.Publish(Clump, MakeClump());
-			const auto blade = [](const glm::vec3& color)
+			assets.Publish(Stem, MakeStem());
+			const auto blade = [](const glm::vec3& color, float bend)
 			{
-				Ref<MaterialData> material = MakeMaterial(glm::vec4(0.0f, 0.0f, 0.0f, 1.0f), { .Enabled = true, .Bend = BladeBend, .Branch = 0.0f, .Flutter = 0.0f, .Stiffness = 0.0f });
+				Ref<MaterialData> material = MakeMaterial(glm::vec4(0.0f, 0.0f, 0.0f, 1.0f), { .Enabled = true, .Bend = bend, .Branch = 0.0f, .Flutter = 0.0f, .Stiffness = 0.0f });
 				material->Emissive = color;
 				material->DoubleSided = true;
 				return material;
 			};
-			assets.Publish(RedBladeMaterial, blade(glm::vec3(1.0f, 0.0f, 0.0f)));
-			assets.Publish(GreenBladeMaterial, blade(glm::vec3(0.0f, 1.0f, 0.0f)));
-			assets.Publish(BlueBladeMaterial, blade(glm::vec3(0.0f, 0.0f, 1.0f)));
+			assets.Publish(RedBladeMaterial, blade(glm::vec3(1.0f, 0.0f, 0.0f), BladeBend));
+			assets.Publish(GreenBladeMaterial, blade(glm::vec3(0.0f, 1.0f, 0.0f), BladeBend));
+			assets.Publish(BlueBladeMaterial, blade(glm::vec3(0.0f, 0.0f, 1.0f), BladeBend));
+			assets.Publish(RedStemMaterial, blade(glm::vec3(1.0f, 0.0f, 0.0f), StemBend));
+			assets.Publish(GreenStemMaterial, blade(glm::vec3(0.0f, 1.0f, 0.0f), StemBend));
 		}
 
 		// A gale of 20 m/s along +X without gusts or turbulence: a Stiffness 0 material's response is exactly 1, so a vertex
@@ -324,6 +351,51 @@ namespace Engine {
 			for (int iteration = 0; iteration < 32; ++iteration)
 				rest = height / std::cos(GaleAngle(LeafBend, rest));
 			return rest * std::sin(GaleAngle(LeafBend, rest));
+		}
+
+		// ADR 0067 item 6: the fixture's orthographic snapshot of a ClumpSize-pixel view along -Z at `centre`, `halfSize` m each
+		// way, with one item `mesh` at the origin drawn with `materials`, under MakeGale.
+		RenderSnapshot MakeGaleView(const Test::SceneRendererIntegrationFixture& fixture, AssetHandle mesh, std::vector<AssetHandle> materials,
+			const glm::vec2& centre, float halfSize)
+		{
+			RenderSnapshot snapshot = fixture.Snapshot(RenderProjection::Orthographic);
+			snapshot.Meshes = { MeshDrawItem{ .World = glm::mat4(1.0f), .Mesh = mesh, .Materials = std::move(materials), .Entity = UUID(40), .PickId = 1 } };
+			snapshot.PickTable = { UUID(40) };
+			snapshot.Camera.OrthographicSize = halfSize;
+			snapshot.Camera.View = glm::lookAt(glm::vec3(centre, 5.0f), glm::vec3(centre, 0.0f), glm::vec3(0.0f, 1.0f, 0.0f));
+			snapshot.Camera.Position = glm::vec3(centre, 5.0f);
+			snapshot.Camera.Projection = ComputeReverseZProjection(RenderProjection::Orthographic, snapshot.Camera.VerticalFov, halfSize, snapshot.Camera.NearClip,
+				snapshot.Camera.FarClip, ClumpSize, ClumpSize);
+			snapshot.Wind = MakeGale();
+			return snapshot;
+		}
+
+		// ADR 0067 item 6: the world point (x, y, at z = 0) of the pixel of `image` (a MakeGaleView at `centre` and `halfSize`)
+		// farthest from the origin among those of colour `channel` alone (that channel above 128, the other two not).
+		glm::dvec2 FarthestOfColour(const Image& image, size_t channel, const glm::vec2& centre, float halfSize)
+		{
+			double farthest = -1.0;
+			glm::dvec2 found(0.0);
+			for (uint32_t y = 0; y < ClumpSize; ++y)
+			{
+				for (uint32_t x = 0; x < ClumpSize; ++x)
+				{
+					bool own = true;
+					for (size_t other = 0; other < 3; ++other)
+						own = own && (Test::SceneRendererIntegrationFixture::Channel(image, x, y, other) > 128) == (other == channel);
+					if (!own)
+						continue;
+					const glm::dvec2 point(static_cast<double>(centre.x) + ((static_cast<double>(x) + 0.5) / ClumpSize * 2.0 - 1.0) * halfSize,
+						static_cast<double>(centre.y) + (1.0 - (static_cast<double>(y) + 0.5) / ClumpSize * 2.0) * halfSize);
+					if (glm::length(point) > farthest)
+					{
+						farthest = glm::length(point);
+						found = point;
+					}
+				}
+			}
+			REQUIRE(farthest >= 0.0);
+			return found;
 		}
 
 		// W46.4 (M43's static path, Renderer/RenderStaticSet.h): the static twin of `snapshot`, its mesh items moved into a static
@@ -803,15 +875,8 @@ namespace Engine {
 			ENGINE_REQUIRE_GPU(gpu);
 			Test::SceneRendererIntegrationFixture fixture(gpu, ClumpSize, ClumpSize);
 			PublishAssets(fixture);
-			RenderSnapshot snapshot = fixture.Snapshot(RenderProjection::Orthographic);
-			snapshot.Meshes = { MeshDrawItem{ .World = glm::mat4(1.0f), .Mesh = Clump, .Materials = { RedBladeMaterial, GreenBladeMaterial, BlueBladeMaterial }, .Entity = UUID(40), .PickId = 1 } };
-			snapshot.PickTable = { UUID(40) };
-			snapshot.Camera.OrthographicSize = ClumpViewHalfSize;
-			snapshot.Camera.View = glm::lookAt(glm::vec3(ClumpViewCentre, 5.0f), glm::vec3(ClumpViewCentre, 0.0f), glm::vec3(0.0f, 1.0f, 0.0f));
-			snapshot.Camera.Position = glm::vec3(ClumpViewCentre, 5.0f);
-			snapshot.Camera.Projection = ComputeReverseZProjection(RenderProjection::Orthographic, snapshot.Camera.VerticalFov, ClumpViewHalfSize, snapshot.Camera.NearClip,
-				snapshot.Camera.FarClip, ClumpSize, ClumpSize);
-			snapshot.Wind = MakeGale();
+			RenderSnapshot snapshot =
+				MakeGaleView(fixture, Clump, { RedBladeMaterial, GreenBladeMaterial, BlueBladeMaterial }, ClumpViewCentre, ClumpViewHalfSize);
 			const Image gale = fixture.Render(snapshot);
 			++snapshot.FrameIndex;
 			CHECK(fixture.Render(MakeStaticTwin(snapshot)).Pixels == gale.Pixels);
@@ -819,27 +884,9 @@ namespace Engine {
 			for (size_t blade = 0; blade < BladeTilts.size(); ++blade)
 			{
 				CAPTURE(BladeTilts[blade]);
-				// The blade's pixels are those of its own colour (channel `blade`) alone; its tip is the one farthest from the origin.
-				double farthest = 0.0;
-				glm::dvec2 tip(0.0);
-				for (uint32_t y = 0; y < ClumpSize; ++y)
-				{
-					for (uint32_t x = 0; x < ClumpSize; ++x)
-					{
-						bool own = true;
-						for (size_t channel = 0; channel < BladeTilts.size(); ++channel)
-							own = own && (Test::SceneRendererIntegrationFixture::Channel(gale, x, y, channel) > 128) == (channel == blade);
-						if (!own)
-							continue;
-						const glm::dvec2 point(static_cast<double>(ClumpViewCentre.x) + ((static_cast<double>(x) + 0.5) / ClumpSize * 2.0 - 1.0) * ClumpViewHalfSize,
-							static_cast<double>(ClumpViewCentre.y) + (1.0 - (static_cast<double>(y) + 0.5) / ClumpSize * 2.0) * ClumpViewHalfSize);
-						if (glm::length(point) > farthest)
-						{
-							farthest = glm::length(point);
-							tip = point;
-						}
-					}
-				}
+				// The blade's tip: its own colour's (channel `blade`) pixel farthest from the origin.
+				const glm::dvec2 tip = FarthestOfColour(gale, blade, ClumpViewCentre, ClumpViewHalfSize);
+				const double farthest = glm::length(tip);
 				const double rest = glm::radians(static_cast<double>(BladeTilts[blade]));
 				const double turned = rest + static_cast<double>(GaleAngle(BladeBend, BladeLength * static_cast<float>(std::cos(rest))));
 				const double measured = std::atan2(tip.x, tip.y);
@@ -848,6 +895,31 @@ namespace Engine {
 				CAPTURE(glm::degrees(turned));
 				CHECK(std::abs(farthest - BladeLength) < 0.02 * BladeLength);
 				CHECK(std::abs(measured - turned) < glm::radians(2.0));
+			}
+		}
+
+		// ADR 0067 item 6's bound: a vertex turns by Bend h radians at most WindMaxBend (1 radian), so a tall plant with a large
+		// Bend leans rigidly above 1 / Bend m instead of folding over. An upright stem 3 m long, Bend 1, its lower half red and
+		// its upper half green, under the 20 m/s gale (a full response): the end of its lower half (1.5 m up, past 1 m) and its
+		// tip each lie within 2 % of their rest distance from the origin and have turned toward +X by WindMaxBend, within 2
+		// degrees. Without the bound they would turn by 1.5 and 3 radians, the tip below the origin.
+		TEST_CASE("Wind: a gale turns a tall plant by at most WindMaxBend" * doctest::test_suite(Test::GpuSuite))
+		{
+			Test::HeadlessGpuFixture gpu;
+			ENGINE_REQUIRE_GPU(gpu);
+			Test::SceneRendererIntegrationFixture fixture(gpu, ClumpSize, ClumpSize);
+			PublishAssets(fixture);
+			const Image gale = fixture.Render(MakeGaleView(fixture, Stem, { RedStemMaterial, GreenStemMaterial }, StemViewCentre, StemViewHalfSize));
+			for (const size_t half : { 0U, 1U })
+			{
+				const double rest = 0.5 * static_cast<double>(StemLength) * static_cast<double>(half + 1);
+				CAPTURE(rest);
+				const glm::dvec2 end = FarthestOfColour(gale, half, StemViewCentre, StemViewHalfSize);
+				const double measured = std::atan2(end.x, end.y);
+				CAPTURE(glm::length(end));
+				CAPTURE(measured);
+				CHECK(std::abs(glm::length(end) - rest) < 0.02 * rest);
+				CHECK(std::abs(measured - static_cast<double>(WindMaxBend)) < glm::radians(2.0));
 			}
 		}
 
