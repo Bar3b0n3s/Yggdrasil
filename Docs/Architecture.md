@@ -2434,6 +2434,11 @@ Every milestone ends with one `python Scripts/CI.py` green on Windows: every sta
 | M46 | Mesh LODs, draw distance and wind (phase 8, after M43) | mesh levels of detail, authored or generated at import (meshoptimizer), cross-faded per view; a `RenderDistance` cull distance; a scene `Wind` that sways plants in every pass alike (ADR 0064) |
 | M47 | Water (phase 8) | a `Water` surface (an ocean or bounded waters) with deterministic waves, height queries, physical buoyancy, refraction, reflections and an underwater view (ADR 0065) |
 | M48 | Characters off the ground and on light bodies (phase 8, last) | `CharacterController:MoveFree` for swimming and climbing, and a light Dynamic body that supports the character standing on it (ADR 0066) |
+| M49 | Scatter (phase 9, fourth) | instances of a few meshes scattered over a terrain without an entity each, painted per terrain layer and by brush (`foliage.edit`), drawn through M43's static path with M46's levels, fades and wind, with static compound colliders that the navigation bake reads; a draw distance set once per model at import (ADR 0068) |
+| M50 | Island scenes in one world (phase 9, second) | island scenes placed into the session's one scene under `SubScene` anchors of a world scene at ticks the simulation fixes, with ids derived from the anchor, the world's scene settings, and the editor's world context (ADR 0069) |
+| M51 | Tiled navigation (phase 9, third) | navmesh format 2: tiles on one world grid with portals, `NavLink` off-mesh links that paths report, a height exclusion for the tide, and a world's bake over its sub-scene islands (ADR 0070) |
+| M52 | Camera targets and render layers (phase 9, last) | cameras that render into texture views inside their view's renderer, render layers and camera masks in every pass, and `UiRawImage` showing a texture or a texture view; engine 0.10.0 (ADR 0071) |
+| M53 | Fonts from text (phase 9, first) | fonts that bake the characters their string tables use, UAX #14 line breaking through libunibreak, and `Loc` lists of a table's locales and keys (ADR 0072) |
 
 ---
 

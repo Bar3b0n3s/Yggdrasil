@@ -68,6 +68,11 @@ The roadmap goes from an empty repository to a finished engine and editor (M15),
 | M46 Mesh LODs, draw distance and wind (phase 8, lands fourth, adapting to M43 at its landing) | phase 7 and the program's setup | M43 to M45, M47, M48 |
 | M47 Water (phase 8, lands fifth) | phase 7 and the program's setup | M43 to M46, M48 |
 | M48 Characters off the ground and on light bodies (phase 8, lands last) | phase 7 and the program's setup | M43 to M47 |
+| M49 Scatter (phase 9, lands fourth) | phase 8 and phase 9's setup | M50 to M53 |
+| M50 Island scenes in one world (phase 9, lands second) | phase 8 and phase 9's setup | M49, M51 to M53 |
+| M51 Tiled navigation (phase 9, lands third, gathering M50's sub-scene islands into the world's bake at its landing) | phase 8 and phase 9's setup | M49, M50, M52, M53 |
+| M52 Camera targets and render layers (phase 9, lands last, adding the `LayerMask` member to M49's item at its landing) | phase 8 and phase 9's setup | M49 to M51, M53 |
+| M53 Fonts from text (phase 9, lands first) | phase 8 and phase 9's setup | M49 to M52 |
 
 Milestones run in phases: the milestones of a phase are developed in parallel, each on its own branch in its own worktree, and their milestone-end `CI.py` runs go one at a time on the one GPU. Phase end: once the phase's last milestone has landed, main is pushed to `origin` as an off-site backup, and the work pauses for the product owner's go-ahead (`Docs/Decisions/0028-backlog-program.md` decision 14). Each phase lands in its merge train (ADR 0028 decision 17): phase 1 M18 and M19 in readiness order, then M20; phase 2 M21 and M22 in readiness order, then M23; phase 3 M24 at any time, M25 before M26, M26 last; phase 5 (M28 to M35, one phase without a hardened gate, `Docs/Decisions/0042-world-tree-engine-program.md` decision 2) M28, M29, M31, M32, M34 and M35 in readiness order, M32 before M33, then M30 and M33 in readiness order, landing in two batch gates (`Docs/Decisions/0051-gates-in-proportion.md`); phase 6 (M36 to M40, `Docs/Decisions/0052-world-tree-phase-6.md`) M36 before M37, and M38, M39 and M40 in readiness order with them, landing in at most two batch gates, the last with the hardening stage (`CI.py --milestone`); phase 7 (`Docs/Decisions/0058-m41-bone-attachments.md`, as amended) M41 then M42, after brief 21's three fixes reach main, in one batch with the hardening stage (`CI.py --milestone`) unless M41 lands ahead of a late M42 with `CI.py --require-clang-cl`. Rolling Ball was M18 until ADR 0028 and M24 in its first version; "M18" in the M16 and M17 sections below and in the ADRs up to 0027 means Rolling Ball, now M27.
 
@@ -1390,3 +1395,294 @@ Its milestone end is phase 8's batch gate: `CI.py --require-clang-cl`.
   - With its planks back at 25 kg, the game's suite is its own check.
 
 **Parallelization**: W48.1 (S17), then W48.2 (S19: the base run before the fix), then W48.3 (coverage and documents). The milestone lands last in phase 8's batch: in PreStep its change is inside item 5, after M44's 4b and M47's 4c. At its merge it sets `EngineVersionString` to 0.9.0 and regenerates FeatureTest.
+
+## M49 — Scatter
+
+**Scope.** Phase 9 of the Skerries program, fourth in its fixed train order (M53, M50, M51, M49, M52), merging over M50's and M51's regions; it owns `ShadowPass`, Prepare, the static path and the snapshot for the phase (`Docs/Decisions/0060-skerries-engine-program.md` decision 2 and its phase 9 ledger; `Docs/Decisions/0068-m49-scatter.md` decisions 2 to 4). Skerries' brief S04, item 2: instances of a few meshes scattered over a terrain without an entity each, painted per terrain layer and by brush, drawn through M43's static path with M46's levels, fade and wind, with static colliders for trees and rocks. With it, S04's 0.9.0 finding: a draw distance set once per model. Delivered in three waves:
+- **W49.1:** the `.foliage` instances asset (`AssetType` 20, a fuzzed reader), the `Foliage` component and its layers, placement and `foliage.edit`, the editor's brush, the per-model draw distance's import setting and cooked mesh version 4, and the validation codes.
+- **W49.2:** the scatter drawn in every mesh view through the static path, its stats and device loss (the GPU half); foliage bodies, hits, characters, the hash part and the navigation bake's obstacles (the CPU half).
+- **W49.3:** stats, the readout, Perf.py's metrics, FeatureTest, the golden, the Python cases and the documents.
+
+Run-time foliage edits and impostors stay out (ADR 0060 decision 1, the owner's answer 6), and GPU-driven rendering stays cut (ADR 0028 decision 2). M52, the later lander of M49 and M52, adds the `LayerMask` member to M49's `FoliageItem` at its merge. Its milestone end is phase 9's batch gate: `CI.py --require-clang-cl`.
+
+**Deliverables**
+- **The asset.** `<name>.foliage`: per layer, instances of 24 bytes (position, a snorm quaternion, a scale) in the terrain's local space, sorted by 32 m cell, so equal sets write equal bytes; `FoliageImporter` 1; made by `asset.create {type: Foliage}` and by `foliage.edit`'s first edit.
+- **The component.** `Foliage` (Terrain, requires `Terrain`): `Instances`, up to 16 `Layers` (mesh, materials, shadows, `RenderDistance`'s four fields, a `FoliageCollider` {None, Capsule, Box, Mesh} with its sizes, and the placement rules: spacing, density per terrain layer, slope and height bounds, scale range, yaw, alignment, sink depth, seed), `CollisionLayer`, `Friction`, `Restitution`.
+- **Placement and editing.** `foliage.edit {entity, tool: Fill | Paint | Place | Erase | Snap | Clear, layer, points?, radius?, strength?}`, one undo step, the scene target, an MCP tool; placement on a seeded jittered grid read through one terrain-sampling function that M54 extends; the scene view's foliage brush and the inspector's Fill and Clear.
+- **Drawing.** `RenderSnapshot::Foliage`; the renderer expands each Foliage into static cells, one per layer and 32 m square, culled per view and per instance, levelled, faded and swaying as static meshes, in the camera, picking, the debug views, mirrors, captures and shadows; selecting the terrain outlines no instance.
+- **Physics.** One static compound body per Foliage and populated cell, in the state hash's foliage part, its origin `PhysicsBodyOrigin::Foliage` (a reviewed change of the frozen `physics.bodyInfo` wire format); rays, contacts and characters meet it as the Foliage's entity; a new version of the instances rebuilds the bodies. The navigation bake takes the colliders as obstacles, after the bodies of the world's gathered islands (M51's tiled bake), so an island's scatter joins the world's mesh.
+- **Per-model draw distance.** `GltfImporter` 5's `CullDistance` setting, carried by cooked mesh 4, taken by every renderer and foliage layer whose own `CullDistance` is 0.
+- **Stats and perf.** `stats.get`'s views' `foliageInstances`, `foliageCells`, `foliageCellsVisible` and `foliageInstancesVisible`; the readout's `FoliageInstances` and `FoliageInstancesVisible`; a Stats panel row; Perf.py's `foliage/Landfall26k/cpuMs` (1.0 ms) and `gpuMs` (3.0 ms), warning-only, in a new part `foliage`.
+- **Validation.** `FOLIAGE_INVALID` (Warning): instances of a layer the component does not define or that has no mesh. `FOLIAGE_OFF_TERRAIN` (Warning): instances a resculpt left off the surface.
+- **Accepted limits** (ADR 0068 decision 1; `Docs/Backlog.md` §2 and §6): a moving Foliage rebuilds its cells and bodies without motion vectors; a pick selects the terrain's entity; layers are identified by position; placement is edit-time only; one physics material per Foliage; `RenderDistance.CullDistance` 0 takes the mesh's distance.
+
+**Acceptance**
+- "FoliageData: a payload reads back equal, and equal instance sets write equal bytes"
+- "FoliageData: a payload out of order, with a non-finite instance or past its limits is refused"
+- "FoliageData: 10,000 seeded mutations of a payload and of a source file never crash"
+- "FoliagePlacement: a stroke places the same instances in every configuration", in Debug and Release
+- "FoliagePlacement: an instance grows only where its terrain layers' density, slope and height allow it"
+- "FoliagePlacement: painting a stroke twice adds nothing, and Erase thins by Strength"
+- "FoliagePlacement: Snap puts every instance back on a resculpted surface"
+- "FoliageEditing: a stroke is one undo step that restores the source's bytes"
+- "FoliageEditing: the first edit of a Foliage without instances creates and assigns its .foliage"
+- "FoliageMethods: foliage.edit applies each tool on the target scene and refuses the play scene"
+- "GltfImporter: the CullDistance setting reaches every mesh the file imports"
+- "MeshData: a version 4 payload keeps its draw distance"
+- "MeshLod: an item without its own CullDistance takes its mesh's"
+- "RenderExtraction: an enabled Foliage reaches the snapshot with its layers at its world matrix"
+- "RenderFoliage: a Foliage's instances form one cell per layer and 32 m square, in key order, at its world matrix"
+- "PhysicsSystem: a Foliage makes one static compound body per populated cell, in cell order"
+- "PhysicsSystem: a ray, a falling body and a character meet a foliage trunk, which names the Foliage's entity"
+- "PhysicsSystem: a new version of a Foliage's instances rebuilds its bodies, and a scene without Foliage hashes as before"
+- "PhysicsSystem: a Foliage whose bodies exceed MaxBodies creates none and reports PHYSICS_LIMIT_EXCEEDED"
+- "PhysicsComposition: every PhysicsBodyOrigin has a name, Foliage included"
+- "NavigationBakeInput: a Foliage's colliders join the bake input after the bodies"
+- "ProjectValidator: FOLIAGE_INVALID reports instances of a layer the Foliage does not define or that has no mesh"
+- "ProjectValidator: FOLIAGE_OFF_TERRAIN reports instances a resculpt left off the surface"
+- "Foliage: a scatter renders the same bytes as its instances placed as static entities"
+- "Foliage: a view culls whole foliage cells and fades instances out before their CullDistance"
+- "Foliage: each shadow face draws one draw per key of its visible foliage casters"
+- "Foliage: mirror views, captures and picking draw the scatter, and the selection outlines none of it"
+- "Foliage: a new version of the instances draws the new instances"
+- "Foliage: a scatter renders the same bytes after a device loss"
+- "MeshLods: a mesh's imported CullDistance culls its renderers and its foliage instances beyond it"
+- M52's, at its merge (phase 9's train order): "Foliage: a camera whose layers exclude a Foliage's render layer draws none of its instances".
+- `Golden: Foliage`, with every other golden byte-identical.
+- `test_foliage.py` passes, and the method coverage gate counts 129.
+- The `Foliage` suite passes in the editor, Release and Dist, and `Foliage.replay` verifies at one hash in Debug, Release and Dist and fails without its input.
+- Perf.py's `foliage/Landfall26k/cpuMs` is within 1.0 ms and `foliage/Landfall26k/gpuMs` within 3.0 ms at the gate's perf capture (warning-only).
+
+**How the game will check it**
+- **Landfall with about 20,000 grass clumps, 2,000 trees and 4,000 rocks within the frame budget, `stats.get` showing the scatter's draws and instances.**
+  - The gate: "Foliage: a view culls whole foliage cells and fades instances out before their CullDistance" and "Foliage: each shadow face draws one draw per key of its visible foliage casters".
+  - The measure: Perf.py's `foliage/Landfall26k/*` on the same counts; `stats.get`'s foliage fields and pass rows, which `test_foliage.py` reads. The Release export's frame time is the game's own check.
+- **Ridgeback's trees visible at 1 km from Landfall's beacon:** a layer without a `CullDistance` on a mesh without one draws to `FarClip` (3,000 m) at M46's coarser levels; `Golden: Foliage`. The screenshot is the game's.
+- **The cartographer collides with trunks placed by the scatter, and a replay through the trees verifies:** "PhysicsSystem: a ray, a falling body and a character meet a foliage trunk, which names the Foliage's entity", the `Foliage` suite, and `Foliage.replay` in Debug, Release and Dist.
+- **Screenshots at wind 0 and in the gale:** the scatter sways as static meshes do; "Foliage: a scatter renders the same bytes as its instances placed as static entities" runs calm and in a gale. The storm's screenshots are the game's.
+- **A draw distance set once per model (0.9.0):** "GltfImporter: the CullDistance setting reaches every mesh the file imports" and "MeshLods: a mesh's imported CullDistance culls its renderers and its foliage instances beyond it"; the game drops its 1,904 per-instance `RenderDistance` components.
+
+## M50 — Island scenes in one world
+
+**Scope.** Phase 9, second in its fixed train order (M53, M50, M51, M49, M52); it owns `Scene`, `PlaySession` and `PlaySessionPhase` for the phase, and M51, M49 and M52 build on it at their merges (`Docs/Decisions/0060-skerries-engine-program.md` decision 2 and its phase 9 ledger; `Docs/Decisions/0069-m50-island-scenes-in-one-world.md` decisions 2 to 4). Skerries' S06 items 1, 3 and 5: island scenes placed into the session's one scene under anchor entities of a persistent world scene, at ticks the simulation fixes, with ids derived from the anchor as a prefab's members' are, and the editor's world context. It amends Architecture §5.6's "additive runtime scenes are not built" and closes `Docs/Backlog.md` §6's one-scene row but for M65's part (asynchronous loading, per-island navigation tiles and asset eviction, phase 12). Delivered in three waves:
+- **W50.1:** the `SubScene` component, placement under the anchor, the `SubScenes` phase (requests, Distance mode, start islands, unloads, the Proxy, the world pause), the world's scene settings rule, the script API and callbacks, the validation codes.
+- **W50.2:** editor play with open islands' unsaved edits, the world context in the scene view, `play.state`'s `subScenes`, `viewport.setOptions {worldContext}`, `stats.get`, the export's strict loading of sub-scenes.
+- **W50.3:** FeatureTest, the Python case, Perf.py's metrics, the four M43 rows' measurement and the documents.
+
+Its milestone end is phase 9's batch gate: `CI.py --require-clang-cl`.
+
+**Deliverables**
+- **The component.** `SubScene {Scene, Mode: Manual | Distance, LoadOnStart, Source, Center, LoadDistance, UnloadDistance, ActivationDelayTicks, Proxy}` (Core), with the engine-written `State` (Unloaded, Preparing, Loaded, Unloading, Failed) and `ActivationTick`, serialized and hashed.
+- **Placement.** An island's entities become the anchor's subtree with ids `Hash64(anchor, id)` and internal references remapped, so the same island loads with the same ids every time; an unload destroys what it placed. A load past the entity cap or of an invalid document fails, leaving the scene as it was.
+- **The phase.** `PlaySessionPhase::SubScenes`, after `UiInput` and before the start flush, a world phase: a request activates at `ActivationTick` (its world tick plus `ActivationDelayTicks`); a Distance anchor loads inside `LoadDistance` and unloads beyond `UnloadDistance`; start islands are created and started with the world. The island's `OnStart`s and bodies come in its activation tick's start flush, before `FixedUpdate`.
+- **The world owns the scene settings.** Placement leaves out an island's unique-per-scene components, an Ocean and a nested `SubScene`, and places its primary camera and listener as not primary.
+- **Scripts.** `SubScene:Load()` and `:Unload()`; `OnSubSceneLoaded` and `OnSubSceneUnloaded` on the anchor's behaviours; the readout's `SubScenesLoaded` and `SubSceneEntities`.
+- **The editor.** Play of a world loads its open islands with their unsaved edits; the scene view's world context (`viewport.setOptions {worldContext}`, the Overlays popup) draws a world's islands around it, or an island's world around the island, read-only, picked as their anchors.
+- **Automation and stats.** `play.state`'s `subScenes`; `stats.get`'s `subScenesLoaded` and `subSceneEntities`. No new method.
+- **Validation.** `SUBSCENE_INVALID` (Warning), `SUBSCENE_NESTED` (Error), `SUBSCENE_SETTINGS_IGNORED` (Warning).
+- **Export.** Pruning follows `SubScene.Scene`; a build scene's sub-scenes load strictly.
+- **Perf.** Perf.py's `subScenes/Activate1500/tickMs` (budget 16.0 ms) and `subScenes/Unload1500/tickMs`, warning-only, in a new capture part `subScenes`.
+- **Accepted limits** (`Docs/Decisions/0069-m50-island-scenes-in-one-world.md` decision 1; `Docs/Backlog.md` §2 and §6): one level of sub-scenes; an activation places the whole island in its tick and an unload leaves its assets loaded until M65; navigation queries use the world's one mesh, which M51's merge bakes over the islands, until M65; the world context is read-only; no origin rebasing (about 8 km); M43's four structural rows kept, with M50's measurement.
+
+**Acceptance**
+- "SubScenes: an island is placed under its anchor with ids derived from the anchor"
+- "SubScenes: references inside an island are remapped and references out of it are kept"
+- "SubScenes: an unload destroys the island and a reload places the same ids and state"
+- "SubScenes: an island loads at its activation tick however the frames group the ticks"
+- "SubScenes: a Distance anchor loads inside LoadDistance and unloads beyond UnloadDistance"
+- "SubScenes: the proxy is disabled while its island is loaded"
+- "SubScenes: an island's scene settings are left out and its primary camera and listener demoted"
+- "SubScenes: a nested SubScene is left out"
+- "SubScenes: a load past the entity cap fails and leaves the scene as it was"
+- "SubScenes: the world pause holds requests and activations"
+- "PlaySession: islands loaded at the start are created and started with the world"
+- "PlaySession: a crossing that loads and unloads islands ends at one state hash in every frame grouping"
+- "PlaySession: Scene.Load replaces the world with its islands"
+- "ScriptEngine: OnSubSceneLoaded runs after the island's OnStart and OnSubSceneUnloaded before its OnDestroy"
+- "SubSceneBindings: Load and Unload set the state and the activation tick the simulation fixes"
+- "PhysicsSystem: an island's bodies come with it and go with it"
+- "AudioSystem: an island's PlayOnStart sources start after its activation and stop at its unload"
+- "ProjectValidator: SUBSCENE_INVALID reports an anchor that can never load"
+- "ProjectValidator: SUBSCENE_NESTED reports a sub-scene that holds a SubScene"
+- "ProjectValidator: SUBSCENE_SETTINGS_IGNORED reports each setting an island leaves to its world"
+- "Exporter: a build scene's sub-scenes load strictly"
+- "EditorPlayController: Play loads an open island with its unsaved edits"
+- "RenderContextExtraction: a world's islands and an island's world join the view, picked as their anchors"
+- "EditorHostViewports: context islands render in the scene view and leave its other images unchanged"
+- The scene and bindings fuzz cases with their new seeds; every golden byte-identical (64), the six editor-UI images included; every committed replay at its hash.
+- `test_sub_scenes.py` passes.
+- The `SubScenes` suite passes in the editor, Release and Dist, and `SubScenes.replay` verifies at one hash in Debug, Release and Dist and fails without its input.
+- Perf.py's `subScenes/Activate1500/tickMs` is within 16.0 ms at the gate's perf capture, and `subScenes/Unload1500/tickMs` is recorded (warning-only).
+
+**How the game will check it**
+- **Sailing from Landfall to Ridgeback in a Dist build with no frame over 33 ms, memory back after Landfall unloads:** M65's (workers, an upload budget, eviction). At M50 the measure is Perf.py's `subScenes/Activate1500/tickMs`, and the game's log of `Application.GetStats` (`SubScenesLoaded`, `SubSceneEntities`) shows each activation and the entities, bodies and voices an unload frees: "SubScenes: an unload destroys the island and a reload places the same ids and state" and "PhysicsSystem: an island's bodies come with it and go with it".
+- **The crossing's autopilot replay verifies with `strictHash` in Debug, Release and Dist:** "PlaySession: a crossing that loads and unloads islands ends at one state hash in every frame grouping", and `SubScenes.replay` in the determinism suite's four runs. No engine hash moves.
+- **Landfall's lit beacon visible from Ridgeback at night:** no engine work beyond the camera's `FarClip`, the per-model draw distance and fog below full opacity; the beacon lives in the world scene or on Landfall's proxy ("SubScenes: the proxy is disabled while its island is loaded").
+
+## M51 — Tiled navigation
+
+**Scope.** Phase 9, third in its fixed train order (M53, M50, M51, M49, M52), merging over M50's regions (`Docs/Decisions/0060-skerries-engine-program.md` decisions 2 and 4 and its phase 9 ledger; `Docs/Decisions/0070-m51-tiled-navigation.md`). Skerries' brief S14, part 1: navigation meshes of any size as tiles on one world grid, which M65's island streaming joins later, off-mesh links that paths use and report, and a run-time exclusion for the tide. Crowds, avoidance and obstacles are M62's (phase 11). Delivered in three waves, and an adaptation at its landing:
+- **W51.1:** navmesh format 2 (tiles on a grid anchored at the origin, portals, links; version 1 still read and answered as before), the tiled bake built as jobs, the run-time mesh on tiles with Detour's cross-tile rules and a virtual query filter, FeatureTest's `Navigation.replay` re-recorded.
+- **W51.2:** `NavLink` off-mesh links, `HeightBands` NavModifier boxes, the `MinY` query option, link crossings in `Navigation.FindPath`, `Navigation.GetAgentTypes()` and `NAV_LINK_INVALID`.
+- **W51.3:** FeatureTest's `NavigationLinks` scene, suite and replay, the Python cases, Perf.py's bake metric and the documents.
+- **W51.4, at its merge over M50:** the world's navigation bake places every `SubScene` anchor's island through M50's `PlaceSubScene`, so an island in a sub-scene keeps its navigation in the world's one mesh until M65.
+
+Carving (DetourTileCache) and DetourCrowd stay out (ADR 0060 decision 1). Its milestone end is phase 9's batch gate: `CI.py --require-clang-cl`.
+
+**Deliverables**
+- **The grid.** Tiles of `NavTileCells` (256) × `CellSize` metres on one world grid anchored at the scene's origin, so an island baked alone in world space gives the tiles the world's bake gives. Detour's 22 bits of tile and polygon references per agent type replace the 4,096-cell cap.
+- **Format 2.** `NavMeshData` holds each agent type's tiles, their portals and off-mesh links, and a link table of entities and kinds; its validation proves every portal on its tile's border and every link's ends within reach. Version 1 sources are read as one tile and answer every query as engine 0.9.0 did. `NavMeshImporter` stays at version 1.
+- **The bake.** One heightfield per tile with Recast's border, built as jobs and assembled in grid order, byte-identical whatever the worker count; the links Detour cannot connect are left out and reported. A world scene's bake reads a bake-only copy of it with each anchor's island placed, so a saved island edit makes the world's mesh stale.
+- **The run-time mesh.** One Detour mesh per agent type over its tiles. `Raycast` and `RandomPoint` follow Detour's portal rules across borders and never read an off-mesh link as an edge. `DT_VIRTUAL_QUERYFILTER` is defined for Detour and every consumer.
+- **Links.** `NavLink {End, Bidirectional, Radius, Cost, AgentTypes, Kind}` (Navigation, hidden from scripts as `NavModifier` is), read by the bake. `Navigation.FindPath` returns a third value, the links it crosses `{Corner, Link, Kind}`; the script plays the leap.
+- **The tide.** A `NavigationQueryOptions {MinY}` on `FindPath`, `ClosestPoint`, `Raycast` and `RandomPoint`: nothing returned lies below `MinY`. `NavModifierKind::HeightBands` splits a box's walkable surface along 0.25 m height contours, so the cut follows a beach's waterline.
+- **Script reads.** `Navigation.GetAgentTypes()`.
+- **Automation and the editor.** `navigation.bake` reports each agent type's tiles and links and the unconnected links; the navigation view draws tiles, portals and links. No new method.
+- **Validation.** `NAV_LINK_INVALID` (Warning): an unknown agent type, ends more than a tile apart, or a link the current mesh does not hold.
+- **Perf.** `navigation/150Agents/tickMs` kept on the tiled mesh; `navigation/Bake1600m/seconds` (budget 300 s, warning-only).
+- **Accepted limits** (`Docs/Decisions/0070-m51-tiled-navigation.md` decision 1; `Docs/Backlog.md` §2 and §6): `MinY` follows polygons outside `HeightBands` boxes; tiles within 16,384 m of the origin; a link spans at most one tile; a version 1 mesh keeps one tile until rebaked.
+
+**Acceptance**
+- "NavMeshData: a version 2 payload and source round-trip their tiles and links byte for byte"
+- "NavMeshData: a version 1 source reads as one tile per agent type at its own bounds"
+- "NavMeshData: tiles off the grid, out of order or past the reach, and portals off their border or without length, are refused"
+- "NavMeshData: links outside their tile's neighbourhood, naming no link or past a tile's cap are refused"
+- "NavMeshData: an agent type past Detour's 22 reference bits is refused with a hint"
+- "NavMeshData: 10,000 seeded mutations of a payload never crash"
+- "NavMeshBuilder: a 1.6 km strip bakes into tiles at 0.2 m cells"
+- "NavMeshBuilder: equal inputs build byte-identical tiled meshes whatever the number of workers"
+- "NavMeshBuilder: an island bakes the same tiles alone as beside another, on one world grid"
+- "NavMeshBuilder: a link joins two ledges for its agent types, and a link whose ends find no polygon is left out and reported"
+- "NavMeshBuilder: a HeightBands box splits the walkable surface along its height contours"
+- "NavMeshBuilder: an input past the tile budget or the grid's reach is refused with a hint"
+- "NavigationBakeInput: the hash follows the links, and a scene without links hashes as before"
+- "NavigationBakeInput: a world's bake gathers each SubScene anchor's island under it, and an island's edit makes the world's mesh stale"
+- "NavigationWorld: a version 1 mesh answers every query as engine 0.9.0 does"
+- "NavigationWorld: paths, raycasts and random points cross tile borders"
+- "NavigationWorld: a raycast across a tile border enters the polygon its portal reaches"
+- "NavigationWorld: a random point around a center never follows a link and stays within its radius across tiles"
+- "NavigationWorld: a path crosses a 1.2 km ridge's tiles and leaps two ledges by their links"
+- "NavigationWorld: a one-way link is never walked back, and a link's cost steers the path"
+- "NavigationWorld: with MinY no polygon below it is entered, and no point or corner returned lies below it"
+- "NavigationWorld: tiles join across their borders at the grid's reach"
+- "ScriptNavigation: FindPath reports each link it crosses with its corner, entity and kind"
+- "ScriptNavigation: every query takes MinY, and options with another key or a bad value raise"
+- "ScriptNavigation: GetAgentTypes lists the mesh's agent types in order, and none without a mesh"
+- "ProjectValidator: NAV_LINK_INVALID reports an unknown agent type, ends more than a tile apart and a link the mesh does not hold"
+- "NavigationMethods: navigation.bake reports each agent type's tiles and links, and the links it could not connect"
+- "NavigationDebugDraw: the view draws each tile's polygons, each portal once, and baked and authored links as arcs"
+- `CheckBuildConfig.py` passes with `DT_VIRTUAL_QUERYFILTER`; every existing navigation case is kept; every golden is byte-identical (64).
+- `test_navigation.py` passes; the `NavigationLinks` suite passes in the editor, Release and Dist; `NavigationLinks.replay` and the re-recorded `Navigation.replay` verify at one hash in Debug, Release and Dist; `Scaffold.py --check` rebakes both meshes byte for byte.
+- Perf.py's `navigation/150Agents/tickMs` is within 8 ms on the tiled mesh, and `navigation/Bake1600m/seconds` is recorded (warning-only).
+
+**How the game will check it**
+- **A goat paths from one end of Ridgeback to the other, leaping two ledges by links:** "NavigationWorld: a path crosses a 1.2 km ridge's tiles and leaps two ledges by their links", the `NavigationLinks` suite and replay; the game's own walk once it rebakes Ridgeback at its fine cells.
+- **Sixty crabs scatter without overlapping; a goat walks round the parked buggy:** M62 (phase 11).
+- **Their replays verify in every configuration:** `NavigationLinks.replay` and `Navigation.replay` in Debug, Release and Dist; the crabs' and the buggy's with M62.
+- **The tide and the world's size (the brief's notes):** "with MinY no polygon below it is entered ...", "a HeightBands box splits ..." and the suite's `MinY` cases; "a 1.6 km strip bakes into tiles" and the budget case. The game drops its goal-height checks and returns to its narrow-ledge cell size.
+
+## M52 — Camera targets and render layers
+
+**Scope.** Phase 9, the last lander of its fixed train order (M53, M50, M51, M49, M52), in one batch with M49 to M51 and M53: at its merge it adds the `LayerMask` member to M49's `FoliageItem` and its filter to M49's and M50's draws, and as the last lander it sets `EngineVersionString` to 0.10.0, regenerates FeatureTest and records the demos' upgrades (`Docs/Decisions/0060-skerries-engine-program.md` decision 2 and its phase 9 ledger; `Docs/Decisions/0071-m52-camera-targets-and-render-layers.md` decisions 2 to 4). Skerries' S07, part 1: a camera that renders into a texture at its own size, rate and path without touching its view's history, render layers that keep an entity out of some cameras' views, and a UI element that shows a texture or a camera's image over a UV rectangle. UI rotation and masks are M58's (phase 10). Delivered in three waves:
+- **W52.1:** `CameraTarget`, `CameraLayers`, `RenderLayer` and `UiRawImage`; the `RenderLayers` settings section; the items' and cameras' layer masks, the texture views and the raw images in extraction; the two validation codes.
+- **W52.2:** texture views as child renderers inside their view's, on a Simple or a Full path, at their interval, at most four a view; the layer filter in every pass; the raw image in the Ui pass; captures, recovery and out-of-memory.
+- **W52.3:** stats, the readout, Perf.py's metrics, FeatureTest, the golden, the Python case and the documents.
+
+Render targets bound by materials and light layers stay out (ADR 0060 decision 1). Its milestone end is phase 9's batch gate: `CI.py --require-clang-cl`.
+
+**Deliverables**
+- **The components.** `CameraTarget {Width, Height (16 to 2048, 256), UpdateInterval (1 to 60), Path: Simple | Full}` and `CameraLayers {Layers}` on a camera; `RenderLayer {Layer}` on an entity, covering its subtree; `UiRawImage {Texture, Camera, UvRect, Color, Filter, RaycastTarget}` on a UI element.
+- **Layers.** The project's `RenderLayers.Layers` (1 to 32 names, the first "Default"), copied by every host; each drawn item takes its entity's nearest `RenderLayer`, each camera its `CameraLayers` (all layers without one), and every pass skips an item outside its view's mask, shadow casters included. Bakes draw the primary camera's layers.
+- **Texture views.** `RenderSnapshot::TextureViews` lists the target cameras a drawn raw image names; each renders through a child `SceneRenderer` of its view's, unregistered and covered by its parent's hooks, in the Deform stage's `TextureViews` declaration (rows `TextureView0` to `TextureView3`), its image copied to an sRGB texture the Ui pass samples. Simple: no shadows, GTAO, SSR, TAA, bloom or FXAA, exposed by its view's exposure; Full: the scene's post-processing with its own history. A camera with a `CameraTarget` is never the primary camera.
+- **Stats and perf.** `stats.get`'s views' `textureViews`, `skippedTextureViews`, `droppedTextureViews` and `textureViewCameras`; the readout's `TextureViews` and `DroppedTextureViews`; `ui.tree`'s `rawImage`; Perf.py's `cameraTarget/Minimap256/gpuMs` (budget 0.5 ms) and `cameraTarget/Minimap256/cpuMs`, warning-only.
+- **Validation.** `RENDER_CAMERA_TARGET_INVALID` and `RENDER_LAYER_UNKNOWN` (Warnings).
+- **Upgrade.** Every tracked project takes the `RenderLayers` key (the demos through a recorded upgrade at the landing); no committed hash moves.
+- **Accepted limits** (`Docs/Backlog.md` §6): a Simple texture view's lights are unshadowed; a texture view deforms skinned meshes again; a Full texture view at an interval above 1 may trail moving objects under TAA; a camera past the cap of four shows its raw images' colour; `viewport.pick`'s CPU ray hits every layer.
+
+**Acceptance**
+- "RenderLayers: an entity takes the nearest RenderLayer on itself or an ancestor, Default without one"
+- "RenderLayers: an undeclared name draws in Default, and a camera ignores it"
+- "RenderExtraction: drawn items carry their entity's layer mask and the camera its CameraLayers' mask"
+- "RenderExtraction: a scene without RenderLayer or CameraLayers extracts as before"
+- "RenderExtraction: a texture view is listed once per camera a drawn raw image names, in canonical order"
+- "RenderExtraction: a camera with a CameraTarget is never the primary camera"
+- "RenderStaticCache: a RenderLayer write rebuilds only the cells of its subtree's static items"
+- "UiExtraction: a raw image draws its texture over its UV rectangle, or its colour without a source"
+- "UiInteraction: a raw image with RaycastTarget catches the pointer"
+- "TextureViews: a texture view renders on its interval's renders, staggered by slot"
+- "ProjectValidator: RENDER_CAMERA_TARGET_INVALID reports a Primary target camera, a raw image's camera without a target and both sources set"
+- "ProjectValidator: RENDER_LAYER_UNKNOWN reports a layer name the project does not declare"
+- "LightingBake: a bake draws only the layers its scene's primary camera draws"
+- "RenderPassDeclarations: the texture views come first in the Deform stage with a row per slot"
+- "TextureViews: a texture view's image equals a capture through its camera"
+- "TextureViews: a raw image of a texture view at 1:1 reads back its texels unchanged"
+- "TextureViews: an entity on a layer the camera leaves out draws in no pass and casts no shadow in its view"
+- "TextureViews: a texture view leaves its view's TAA and exposure history unchanged"
+- "TextureViews: a view keeps a texture view's image between its interval's renders"
+- "TextureViews: a view renders at most four texture views, and a raw image past the cap draws its colour"
+- "TextureViews: a raw image inside a texture view draws its colour"
+- "TextureViews: a Simple texture view is exposed by its view's adapted exposure"
+- "TextureViews: a texture view scene renders the same bytes after a device loss"
+- "TextureViews: a texture view that runs out of memory falls back for the render, which returns the error"
+- "ViewportCapture: two captures of a texture view scene are byte-identical whatever the interval"
+- "Foliage: a camera whose layers exclude a Foliage's render layer draws none of its instances"
+- `Golden: CameraTargets`, with every existing golden byte-identical.
+- `test_camera_targets.py` passes, and the `CameraTargets` suite passes in the editor, Release and Dist.
+- Perf.py's `cameraTarget/Minimap256/gpuMs` is within 0.5 ms, and `cameraTarget/Minimap256/cpuMs` is recorded (warning-only).
+
+**How the game will check it**
+- **A 256 x 256 minimap updated 15 times a second, turning with the camera, with icons only it shows; its cost at 1080p measured; a screenshot.**
+  - The gate: "TextureViews: an entity on a layer the camera leaves out draws in no pass and casts no shadow in its view", "TextureViews: a view keeps a texture view's image between its interval's renders" (interval 4 at 60 fps) and `Golden: CameraTargets`' minimap.
+  - The measure: Perf.py's two `cameraTarget/Minimap256` metrics and `stats.get`'s `TextureView0` row; `test_camera_targets.py`'s screenshot. The minimap turns by turning its target camera; its round frame is M58's `UiMask`.
+- **The chart pans and zooms with the mouse and the stick:** a script writes `UiRawImage.UvRect`; "UiExtraction: a raw image draws its texture over its UV rectangle, or its colour without a source" and the `CameraTargets` suite's pan.
+- **The compass rose, the mask and the rotated widgets** are M58's (phase 10).
+
+## M53 — Fonts from text
+
+**Scope.** Phase 9, first in its fixed train order (M53, M50, M51, M49, M52) (`Docs/Decisions/0060-skerries-engine-program.md` decision 2: any, and its phase 9 ledger; `Docs/Decisions/0072-m53-fonts-from-text.md` decisions 2 to 4). Skerries' S18: a font baked from the characters the game's text uses, line breaking that follows UAX #14 so wrapped Japanese obeys its line-start and line-end rules, and string tables that list their locales and keys. Delivered in three waves:
+- **W53.1:** libunibreak 8.0.1 vendored (approved, ADR 0060 decision 5; the approvals row's pin, amended by the lead before the fork); `FindTextLineBreaks` and UAX #14 breaking in `MeasureText` with today's space handling kept; `ui.tree`'s text lines; the conformance oracle.
+- **W53.2:** FontImporter version 6, gathering a font's characters from string tables, a locale filter and a `Characters` string, rebaked when a table changes; `asset.info`'s cooked size and font atlas; `Loc.GetLocales` and `Loc.GetKeys`.
+- **W53.3:** FeatureTest, the Python case and the documents.
+
+Its milestone end is phase 9's batch gate: `CI.py --require-clang-cl`.
+
+**Deliverables**
+- **Line breaking.** `Renderer/TextLineBreaks.h`'s `FindTextLineBreaks`: UAX #14 (Unicode 17.0, LB1's default resolution, never a locale) through libunibreak, private to Renderer. `UiText`'s `Wrap` breaks at its opportunities: between ideographs, never before `。`, `、`, `！` or a small kana, never after `「`. A break after spaces is taken at the first space, which belongs to neither line, as before; Latin also breaks after a hyphen, a dash or a slash.
+- **Fonts from text.** `FontImportSettings` gains `StringTables`, `Locales` and `Characters`. The bake gathers what `Loc.Get` returns in the chosen locales, with `Characters`, `Ranges`, ASCII and Latin-1, as one sorted set; each table's source is a recorded read, so editing it reimports the font. Unchanged settings bake version 5's payload byte for byte. Missing tables, unknown locales and oversized sets are located Validation errors.
+- **`Loc`.** `Loc.GetLocales(table)` in the table's order, the fallback first; `Loc.GetKeys(table)` in byte order.
+- **Observation.** `ui.tree` entries' `lines`; `asset.info`'s `cookedBytes` and a font's `font {atlasSize, glyphs}`.
+- **Vendoring.** `Vendor/libunibreak/` with its `VENDOR.md`, `UseLibunibreak()`, the `ModuleRules.json` restriction to `Renderer/TextLineBreaks.cpp`, `CheckBuildConfig.py`'s family and precise model with the fixture `FastMathLibunibreak`, the notices (Shipped "yes"); Unicode's `LineBreakTest.txt` as a test fixture.
+- **Accepted limits** (`Docs/Decisions/0072-m53-fonts-from-text.md` decision 1; `Docs/Backlog.md` §6): UAX #14's Latin opportunities; a soft hyphen breaks without a hyphen; ambiguous-width characters break as letters; only a line feed forces a line; a table edit rebakes its fonts.
+
+**Acceptance**
+- "TextLineBreaks: every line of Unicode 17.0's LineBreakTest.txt gives its expected opportunities"
+- "TextLineBreaks: seeded random codepoint sequences give one opportunity per codepoint, the last mandatory"
+- "TextMeasurement: Word breaks between ideographs at the last opportunity whose line fits"
+- "TextMeasurement: no wrapped line starts with a closing mark, an exclamation or a small kana, or ends with an opening bracket"
+- "TextMeasurement: Latin text breaks at its spaces as before, the break space belonging to neither line"
+- "TextMeasurement: a hyphenated word may break after its hyphen"
+- "TextMeasurement: an opportunity inside a shaped cluster is never taken"
+- The two existing pinned measurement digests unchanged in the Debug and Release unit runs.
+- "UiMethods: ui.tree reports each text's lines by their byte ranges"
+- "FontImporter: a font bakes the characters its string tables return in the chosen locales"
+- "FontImporter: Characters, Ranges and the tables' characters bake as one sorted set, each codepoint once"
+- "FontImporter: a font baked from a string table equals one baked from the same Characters"
+- "FontImporter: unchanged settings bake version 5's payload byte for byte"
+- "FontImporter: the import records each table's source as a read and no table as a dependency"
+- "FontImporter: a missing table, a locale no table holds, ill-formed Characters or too many codepoints is a located Validation error"
+- "EditorAssetManager: editing a string table reimports the fonts baked from it"
+- "AssetMethods: asset.info reports an asset's cooked bytes and a font's atlas size and glyphs"
+- "Loc: GetLocales lists a table's locales in its order, the fallback first"
+- "Loc: GetKeys lists a table's keys in byte order"
+- "Loc: GetLocales and GetKeys of an asset that is not a string table raise a located error"
+- `CheckBuildConfig.py` passes on the workspace and fails on `FastMathLibunibreak`.
+- `UiCjk` re-baselined with its recorded reason (its wrapped line now breaks between ideographs); every other golden byte-identical (63 on its branch).
+- The `FontsFromText` suite passes in the editor, Release and Dist.
+- `test_fonts_from_text.py` passes.
+
+**How the game will check it**
+- **`NotoSansJP-Regular.otf` imported from the string table alone, its cooked size a fraction of today's, the language screenshots unchanged.**
+  - The gate: "FontImporter: a font bakes the characters its string tables return in the chosen locales" and "FontImporter: a font baked from a string table equals one baked from the same Characters".
+  - The measure: `test_fonts_from_text.py`'s `cookedBytes` and `font.atlasSize`, through `asset.info` (about a sixteenth of today's 68.7 MB is the estimate; ASCII and Latin-1 stay baked). The screenshots are the game's own check.
+- **A wrapped Japanese journal note, no line starting with `。` or `、`:** "TextMeasurement: no wrapped line starts with a closing mark, an exclamation or a small kana, or ends with an opening bracket", the oracle, and `ui.tree`'s `lines`, which the game reads with `ui_tree` (a suite cannot read lines).
+- **The Language button and the strings suite reading the table:** "Loc: GetLocales lists a table's locales in its order, the fallback first", "Loc: GetKeys lists a table's keys in byte order" and the `FontsFromText` suite in every mode. The keys come in byte order, not the file's.
