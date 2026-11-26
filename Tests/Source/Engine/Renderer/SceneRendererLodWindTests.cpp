@@ -13,6 +13,7 @@
 #include "Engine/Renderer/RenderStaticSet.h"
 #include "Engine/Renderer/RenderStats.h"
 #include "Engine/Renderer/SceneTargetFormats.h"
+#include "Shared/WindConstants.h"
 #include "Support/DeviceLossTest.h"
 #include "Support/HeadlessGpuFixture.h"
 
@@ -21,6 +22,7 @@
 #include <glm/gtc/packing.hpp>
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
@@ -50,13 +52,27 @@ namespace Engine {
 		constexpr AssetHandle PartedGrid{ 0x4646000000000006ULL };      // SweptGrid as two submeshes, its lower and upper halves
 		constexpr AssetHandle WhiteMaterial{ 0x4646000000000010ULL };
 		constexpr AssetHandle RedMaterial{ 0x4646000000000011ULL };
-		constexpr AssetHandle GlassMaterial{ 0x4646000000000012ULL }; // Blend, half transparent, emissive white
-		constexpr AssetHandle LeafMaterial{ 0x4646000000000013ULL };  // wind: Bend 0.25, no branch or flutter
-		constexpr AssetHandle StormMaterial{ 0x4646000000000014ULL }; // wind: every term
-		constexpr AssetHandle StillMaterial{ 0x4646000000000015ULL }; // LeafMaterial's look, wind disabled
-		constexpr AssetHandle BarkMaterial{ 0x4646000000000018ULL };  // wind: stiff, a little bend, no flutter (W46.4)
+		constexpr AssetHandle GlassMaterial{ 0x4646000000000012ULL };      // Blend, half transparent, emissive white
+		constexpr AssetHandle LeafMaterial{ 0x4646000000000013ULL };       // wind: Bend 0.25, no branch or flutter
+		constexpr AssetHandle StormMaterial{ 0x4646000000000014ULL };      // wind: every term
+		constexpr AssetHandle StillMaterial{ 0x4646000000000015ULL };      // LeafMaterial's look, wind disabled
+		constexpr AssetHandle BarkMaterial{ 0x4646000000000018ULL };       // wind: stiff, a little bend, no flutter (W46.4)
+		constexpr AssetHandle Clump{ 0x4646000000000020ULL };              // three blades from one origin (ADR 0067 item 6)
+		constexpr AssetHandle RedBladeMaterial{ 0x4646000000000021ULL };   // emissive, wind: Bend BladeBend only
+		constexpr AssetHandle GreenBladeMaterial{ 0x4646000000000022ULL }; // the same, green
+		constexpr AssetHandle BlueBladeMaterial{ 0x4646000000000023ULL };  // the same, blue
 		constexpr float LeafBend = 0.25f;
 		constexpr uint32_t Size = 64;
+		// ADR 0067 item 6: the clump's blades, BladeLength m long and BladeWidth m wide, tilted BladeTilts degrees from upright
+		// toward +X (upwind, upright and downwind under MakeGale), and their materials' Bend; the view of them, ClumpSize
+		// pixels a side, an orthographic camera looking along -Z at ClumpViewCentre, ClumpViewHalfSize m each way.
+		constexpr float BladeLength = 0.95f;
+		constexpr float BladeWidth = 0.02f;
+		constexpr std::array<float, 3> BladeTilts = { -30.0f, 0.0f, 30.0f };
+		constexpr float BladeBend = 0.6f;
+		constexpr uint32_t ClumpSize = 512;
+		constexpr glm::vec2 ClumpViewCentre(0.25f, 0.55f);
+		constexpr float ClumpViewHalfSize = 0.7f;
 
 		// The integration fixture's quad (positions (+-1, +-1, 0), facing +Z) with one further level of index-only triangles
 		// `level`, which takes over below the screen size `switchSize`.
@@ -136,6 +152,47 @@ namespace Engine {
 			return mesh;
 		}
 
+		// ADR 0067 item 6: a clump of BladeTilts.size() blades from its entity's origin in its XY plane, facing +Z, blade i
+		// BladeLength long and BladeWidth wide in 16 segments, tilted BladeTilts[i] degrees from upright toward +X, as submesh i
+		// with its own slot (a dune grass clump's fanned blades, the Skerries brief S04's).
+		Ref<MeshData> MakeClump()
+		{
+			constexpr uint32_t Segments = 16;
+			auto mesh = CreateRef<MeshData>();
+			for (const float tilt : BladeTilts)
+			{
+				const glm::vec2 along(std::sin(glm::radians(tilt)), std::cos(glm::radians(tilt)));
+				const glm::vec2 side(along.y, -along.x);
+				const auto first = static_cast<uint32_t>(mesh->Vertices.size());
+				MeshSubmesh submesh{ .IndexOffset = static_cast<uint32_t>(mesh->Indices.size()),
+					.IndexCount = Segments * 6,
+					.MaterialSlot = static_cast<uint32_t>(mesh->Slots.size()) };
+				for (uint32_t step = 0; step <= Segments; ++step)
+				{
+					const float distance = BladeLength * static_cast<float>(step) / static_cast<float>(Segments);
+					for (const float edge : { -0.5f, 0.5f })
+					{
+						const glm::vec3 position(along * distance + side * (edge * BladeWidth), 0.0f);
+						mesh->Vertices.push_back({ .Position = position, .Normal = { 0, 0, 1 }, .Tangent = { 1, 0, 0, 1 }, .TexCoord = { edge + 0.5f, 1.0f - distance / BladeLength } });
+						submesh.Bounds.Min = glm::min(submesh.Bounds.Min, position);
+						submesh.Bounds.Max = glm::max(submesh.Bounds.Max, position);
+					}
+				}
+				for (uint32_t step = 0; step < Segments; ++step)
+				{
+					const uint32_t a = first + 2 * step;
+					mesh->Indices.insert(mesh->Indices.end(), { a, a + 1, a + 3, a, a + 3, a + 2 });
+				}
+				mesh->Bounds.Min = glm::min(mesh->Bounds.Min, submesh.Bounds.Min);
+				mesh->Bounds.Max = glm::max(mesh->Bounds.Max, submesh.Bounds.Max);
+				mesh->Submeshes.push_back(submesh);
+				mesh->Slots.push_back({});
+			}
+			const Status valid = ValidateMeshData(*mesh);
+			REQUIRE_MESSAGE(valid.has_value(), valid.error().ToString());
+			return mesh;
+		}
+
 		Ref<MaterialData> MakeMaterial(const glm::vec4& baseColor, const MaterialWind& wind = {})
 		{
 			auto material = CreateRef<MaterialData>();
@@ -162,10 +219,22 @@ namespace Engine {
 			assets.Publish(StormMaterial, MakeMaterial(glm::vec4(1.0f), { .Enabled = true, .Bend = 0.25f, .Branch = 0.4f, .Flutter = 0.2f, .Stiffness = 0.1f }));
 			assets.Publish(StillMaterial, MakeMaterial(glm::vec4(1.0f), { .Enabled = false, .Bend = LeafBend, .Branch = 0.0f, .Flutter = 0.0f, .Stiffness = 0.0f }));
 			assets.Publish(BarkMaterial, MakeMaterial(glm::vec4(0.6f, 0.4f, 0.2f, 1.0f), { .Enabled = true, .Bend = 0.05f, .Branch = 0.02f, .Flutter = 0.0f, .Stiffness = 0.8f }));
+			assets.Publish(Clump, MakeClump());
+			const auto blade = [](const glm::vec3& color)
+			{
+				Ref<MaterialData> material = MakeMaterial(glm::vec4(0.0f, 0.0f, 0.0f, 1.0f), { .Enabled = true, .Bend = BladeBend, .Branch = 0.0f, .Flutter = 0.0f, .Stiffness = 0.0f });
+				material->Emissive = color;
+				material->DoubleSided = true;
+				return material;
+			};
+			assets.Publish(RedBladeMaterial, blade(glm::vec3(1.0f, 0.0f, 0.0f)));
+			assets.Publish(GreenBladeMaterial, blade(glm::vec3(0.0f, 1.0f, 0.0f)));
+			assets.Publish(BlueBladeMaterial, blade(glm::vec3(0.0f, 0.0f, 1.0f)));
 		}
 
-		// A gale of 20 m/s along +X without gusts or turbulence: a Stiffness 0 material's response is exactly 1, so a vertex at
-		// height h leans by Bend h^2 along +X and drops by Bend^2 h^3 / 2 (Common/Wind.slang).
+		// A gale of 20 m/s along +X without gusts or turbulence: a Stiffness 0 material's response is exactly 1, so a vertex
+		// turns about its entity's origin toward +X by min(Bend h, WindMaxBend) radians, h its height above the origin: one
+		// straight above the origin moves by h sin of that angle along +X and drops by h (1 - cos) of it (Common/Wind.slang).
 		RenderWind MakeGale()
 		{
 			return { .Enabled = true, .Direction = glm::vec3(1.0f, 0.0f, 0.0f), .Strength = 20.0f, .GustStrength = 0.0f, .GustFrequency = 0.2f, .Turbulence = 0.0f, .Time = 0.0 };
@@ -240,15 +309,21 @@ namespace Engine {
 			return motion;
 		}
 
-		// The gale's lean (m along +X) of a LeafMaterial vertex whose displaced height above its origin is `height`: the rest
-		// height h with h - Bend^2 h^3 / 2 = height, then Bend h^2, Bend as the record's unorm8 carries it.
+		// The gale's turn (radians, MakeGale) of a vertex at height `height` above its origin of a material whose Bend is `bend`,
+		// Bend as the record's unorm8 carries it.
+		float GaleAngle(float bend, float height)
+		{
+			return std::min(std::round(bend * 255.0f) / 255.0f * height, WindMaxBend);
+		}
+
+		// The gale's lean (m along +X) of a LeafMaterial vertex straight above its origin whose displaced height above it is
+		// `height`: the rest height h with h cos(GaleAngle(h)) = height, then h sin(GaleAngle(h)).
 		float PredictLean(float height)
 		{
-			const float bend = std::round(LeafBend * 255.0f) / 255.0f;
 			float rest = height;
-			for (int iteration = 0; iteration < 16; ++iteration)
-				rest = height + 0.5f * bend * bend * rest * rest * rest;
-			return bend * rest * rest;
+			for (int iteration = 0; iteration < 32; ++iteration)
+				rest = height / std::cos(GaleAngle(LeafBend, rest));
+			return rest * std::sin(GaleAngle(LeafBend, rest));
 		}
 
 		// W46.4 (M43's static path, Renderer/RenderStaticSet.h): the static twin of `snapshot`, its mesh items moved into a static
@@ -586,8 +661,9 @@ namespace Engine {
 		}
 
 		// Decision 3G: a caster outside the camera's view whose shadow falls on the wall leans along the gale, so on a row
-		// high on the grid its shadow's centroid moves along +X by the lean the displacement gives that height (Bend h^2,
-		// projected onto the wall), and on its bottom row it stays; a material without wind casts the shadow it cast calm.
+		// high on the grid its shadow's centroid moves along +X by the lean the displacement gives that height (h sin of
+		// Bend h, about Bend h^2, projected onto the wall), and on its bottom row it stays; a material without wind casts the
+		// shadow it cast calm.
 		TEST_CASE("Wind: a wind-swept caster's shadow sways with it" * doctest::test_suite(Test::GpuSuite))
 		{
 			Test::HeadlessGpuFixture gpu;
@@ -643,9 +719,9 @@ namespace Engine {
 		}
 
 		// Decisions 3G and the motion vectors: after a calm render, a gale bends the grid; the prepass's previous positions take
-		// the previous render's (calm) wind, so a pixel on the grid moves by its point's displacement there (Bend h^2 along +X,
-		// Bend^2 h^3 / 2 down, projected) and its bottom row not at all. The next render under the same gale has no motion,
-		// and a reset history (no previous camera) none either.
+		// the previous render's (calm) wind, so a pixel on the grid moves by its point's displacement there (h sin of Bend h
+		// along +X, h (1 - cos) of it down, projected) and its bottom row not at all. The next render under the same gale has no
+		// motion, and a reset history (no previous camera) none either.
 		TEST_CASE("Wind: the prepass's motion vectors follow the sway" * doctest::test_suite(Test::GpuSuite))
 		{
 			Test::HeadlessGpuFixture gpu;
@@ -671,12 +747,12 @@ namespace Engine {
 				continued.Wind = MakeGale();
 				SubmitAs(fixture, statics, continued);
 				const std::vector<glm::vec2> motion = ReadVelocity(device, fixture.Renderer());
-				const float bend = std::round(LeafBend * 255.0f) / 255.0f;
 				for (const float height : { 1.2f, 1.5f })
 				{
 					CAPTURE(height);
 					const glm::vec3 rest = origin + glm::vec3(0.0f, height, 0.0f);
-					const glm::vec3 swept = rest + glm::vec3(bend * height * height, -0.5f * bend * bend * height * height * height, 0.0f);
+					const float angle = GaleAngle(LeafBend, height);
+					const glm::vec3 swept = rest + glm::vec3(height * std::sin(angle), -height * (1.0f - std::cos(angle)), 0.0f);
 					const glm::vec2 now = ProjectToPixel(continued, swept);
 					const glm::vec2 expected = now - ProjectToPixel(continued, rest);
 					const glm::vec2 measured = motion[static_cast<size_t>(now.y) * Size + static_cast<size_t>(now.x)];
@@ -710,6 +786,68 @@ namespace Engine {
 				{
 					return value == glm::vec2(0.0f);
 				}));
+			}
+		}
+
+		// ADR 0067 item 6 (the Skerries brief S04: in a gale a dune grass clump's blades grew by about a fifth): the bend turns
+		// each vertex about its plant's origin, so a gale bends a blade along an arc and keeps its length. An orthographic view
+		// along -Z shows a clump of three emissive blades (red 30 degrees upwind, green upright, blue 30 degrees downwind, each
+		// BladeLength long) under a 20 m/s gale along +X, to which their Bend 0.6 responds fully. Each blade's farthest pixel
+		// from the origin (its tip) lies within 2 % of BladeLength from it, and the tip has turned toward +X by the angle its
+		// height gives (Bend h radians, h its rest height above the origin), within 2 degrees. A lean of the vertex sideways by
+		// its height with the first-order drop moved the tips of the upwind and downwind blades to about 0.76 and 1.20 times
+		// their length. The static twin renders the same bytes.
+		TEST_CASE("Wind: a gale bends a blade along an arc about its plant's origin, keeping its length" * doctest::test_suite(Test::GpuSuite))
+		{
+			Test::HeadlessGpuFixture gpu;
+			ENGINE_REQUIRE_GPU(gpu);
+			Test::SceneRendererIntegrationFixture fixture(gpu, ClumpSize, ClumpSize);
+			PublishAssets(fixture);
+			RenderSnapshot snapshot = fixture.Snapshot(RenderProjection::Orthographic);
+			snapshot.Meshes = { MeshDrawItem{ .World = glm::mat4(1.0f), .Mesh = Clump, .Materials = { RedBladeMaterial, GreenBladeMaterial, BlueBladeMaterial }, .Entity = UUID(40), .PickId = 1 } };
+			snapshot.PickTable = { UUID(40) };
+			snapshot.Camera.OrthographicSize = ClumpViewHalfSize;
+			snapshot.Camera.View = glm::lookAt(glm::vec3(ClumpViewCentre, 5.0f), glm::vec3(ClumpViewCentre, 0.0f), glm::vec3(0.0f, 1.0f, 0.0f));
+			snapshot.Camera.Position = glm::vec3(ClumpViewCentre, 5.0f);
+			snapshot.Camera.Projection = ComputeReverseZProjection(RenderProjection::Orthographic, snapshot.Camera.VerticalFov, ClumpViewHalfSize, snapshot.Camera.NearClip,
+				snapshot.Camera.FarClip, ClumpSize, ClumpSize);
+			snapshot.Wind = MakeGale();
+			const Image gale = fixture.Render(snapshot);
+			++snapshot.FrameIndex;
+			CHECK(fixture.Render(MakeStaticTwin(snapshot)).Pixels == gale.Pixels);
+
+			for (size_t blade = 0; blade < BladeTilts.size(); ++blade)
+			{
+				CAPTURE(BladeTilts[blade]);
+				// The blade's pixels are those of its own colour (channel `blade`) alone; its tip is the one farthest from the origin.
+				double farthest = 0.0;
+				glm::dvec2 tip(0.0);
+				for (uint32_t y = 0; y < ClumpSize; ++y)
+				{
+					for (uint32_t x = 0; x < ClumpSize; ++x)
+					{
+						bool own = true;
+						for (size_t channel = 0; channel < BladeTilts.size(); ++channel)
+							own = own && (Test::SceneRendererIntegrationFixture::Channel(gale, x, y, channel) > 128) == (channel == blade);
+						if (!own)
+							continue;
+						const glm::dvec2 point(static_cast<double>(ClumpViewCentre.x) + ((static_cast<double>(x) + 0.5) / ClumpSize * 2.0 - 1.0) * ClumpViewHalfSize,
+							static_cast<double>(ClumpViewCentre.y) + (1.0 - (static_cast<double>(y) + 0.5) / ClumpSize * 2.0) * ClumpViewHalfSize);
+						if (glm::length(point) > farthest)
+						{
+							farthest = glm::length(point);
+							tip = point;
+						}
+					}
+				}
+				const double rest = glm::radians(static_cast<double>(BladeTilts[blade]));
+				const double turned = rest + static_cast<double>(GaleAngle(BladeBend, BladeLength * static_cast<float>(std::cos(rest))));
+				const double measured = std::atan2(tip.x, tip.y);
+				CAPTURE(farthest);
+				CAPTURE(glm::degrees(measured));
+				CAPTURE(glm::degrees(turned));
+				CHECK(std::abs(farthest - BladeLength) < 0.02 * BladeLength);
+				CHECK(std::abs(measured - turned) < glm::radians(2.0));
 			}
 		}
 

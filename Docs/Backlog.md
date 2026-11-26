@@ -405,6 +405,7 @@ Limits accepted for v1. A limit that names a milestone is scheduled by ADR 0028 
   - Shadows come from one level, by default one coarser than the view's (`RenderDistance.ShadowLodOffset` 1), and never cross-fade: a caster switches levels sharply in its band's middle, and a coarse caster that lies above the fine surface can shadow it, which `ShadowLodOffset` 0 removes.
   - Mesh colliders, the navigation bake, `scene.raycast` and CPU picking (`viewport.pick`) use a mesh's level 0 without wind, whatever level a view draws and however the wind moves it.
   - Wind displaces positions only: normals and tangents keep their rest direction, so the shading does not follow the bend.
+  - The bend turns a vertex about its entity's origin by at most 1 radian along the wind (`WindMaxBend`, `Docs/Decisions/0067-phase-9-setup-skerries-follow-ups.md` item 6; sqrt(2) radians with the sideways response saturated too), so a tall plant with a large `Bend` leans at most about 57 degrees in a steady gale rather than folding over.
   - A spot or point shadow map that holds a wind caster renders again every frame (its M29 signature hashes the wind's phases), a cost where many swaying plants sit under cached lights.
   - Edit-time images (the editor's scene view, thumbnails and captures of edit scenes) and bakes show the wind at time 0: the lean, without the sway's motion.
   - Inside a cross-fade band, the selection outline follows one level, the one that holds more of the pixels.

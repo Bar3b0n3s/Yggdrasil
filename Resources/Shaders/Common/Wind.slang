@@ -4,10 +4,10 @@
 // product and before the view-projection product. Included by those programs, it declares the view's WindConstants at b8
 // of set 0 (Shared/WindConstants.h).
 // Bit-identical positions: every product and sum is written once here with SPIR-V's NoContraction (as Scene.slang's
-// MultiplyExact), and the other operations are frac, abs, min, max and conversions, all exact; no division and no
-// transcendental function. So every pipeline computes the same bits, the forward pass's GreaterOrEqual test keeps exactly
-// the prepass's surface, and the selection mask's depth test agrees with it. A draw without DrawFlagWind never calls it, so
-// it runs exactly the arithmetic it ran before M46.
+// MultiplyExact), and the other operations are frac, abs, min, max and conversions, all exact; no division, no square root
+// and no transcendental function (the bend's sine and cosine are series in the angle's square). So every pipeline computes
+// the same bits, the forward pass's GreaterOrEqual test keeps exactly the prepass's surface, and the selection mask's depth
+// test agrees with it. A draw without DrawFlagWind never calls it, so it runs exactly the arithmetic it ran before M46.
 // The displacement, from the vertex's world position p, its entity's origin o (World's translation), its normal through
 // World's upper 3 x 3, its _WIND weights (MeshVertexWind: x branch, y phase, z flutter, w bend mask; zeros for a mesh
 // without them) and its record's WindResponse (Bend, Branch, Flutter and Stiffness, InstanceRecord.h):
@@ -17,9 +17,11 @@
 //     [0, 1], W = 2 G - 1);
 //   - the responses: x = clamp(speed (1 - Stiffness) / 10 m/s, -1, 1) and r = x (2 - |x|), so a calm wind gives exactly 0,
 //     a supple plant (Stiffness 0) saturates at 10 m/s and a rigid one (Stiffness 1) never moves;
-//   - the bend: at the height h = max(p.y - o.y, 0) above the origin, the vertex leans by Bend (1 - mask) h^2 times the
-//     responses along and across the wind, and drops by half its lean squared over h (at most h), so its distance from the
-//     origin is nearly kept;
+//   - the bend (Docs/Decisions/0067-phase-9-setup-skerries-follow-ups.md item 6): the vertex turns about the origin, in the
+//     vertical plane along the lean, by the angle k |(r_along, r_across)| with k = min(Bend (1 - mask) h, WindMaxBend) and
+//     h = max(p.y - o.y, 0) its height above the origin, toward the responses along and across the wind, so it keeps its
+//     distance from the origin and a blade bends along an arc (a vertex straight above the origin moves by h sin and drops
+//     by h (1 - cos) of the angle, about Bend h^2 and half that squared over h for a small one);
 //   - the branch sway: weights.x Branch r W(BranchPhase + weights.y - a / 2) along the wind;
 //   - the flutter: weights.z Flutter r W(FlutterPhase + weights.y + c) along the normal.
 
@@ -123,6 +125,21 @@ float WindResponse(float speed, float scale)
 	return WindMul(x, WindSub(2.0, abs(x)));
 }
 
+// The bend's rotation without a sine, a cosine, a square root or a division: of the angle t whose square is `angle2`,
+// sin(t) / t and (1 - cos(t)) / t^2 as their Taylor series in t^2 to t^8, each within 1e-6 of the function up to t^2 = 2
+// (the bend's largest, 2 WindMaxBend^2), by Horner's rule.
+float WindSinOverAngle(float angle2)
+{
+	const float inner = WindAdd(-1.0 / 5040.0, WindMul(angle2, 1.0 / 362880.0));
+	return WindAdd(1.0, WindMul(angle2, WindAdd(-1.0 / 6.0, WindMul(angle2, WindAdd(1.0 / 120.0, WindMul(angle2, inner))))));
+}
+
+float WindVersineOverAngleSquared(float angle2)
+{
+	const float inner = WindAdd(-1.0 / 40320.0, WindMul(angle2, 1.0 / 3628800.0));
+	return WindAdd(0.5, WindMul(angle2, WindAdd(-1.0 / 24.0, WindMul(angle2, WindAdd(1.0 / 720.0, WindMul(angle2, inner))))));
+}
+
 // The world position of the vertex at world position `position` of an instance whose World has the translation `origin`,
 // with its normal through World's upper 3 x 3 `normal`, its _WIND weights `weights` and its record's WindResponse
 // `response`, displaced by the wind `wind` (see the file comment).
@@ -147,14 +164,26 @@ float3 ApplyWind(WindFrame wind, float3 position, float3 origin, float3 normal, 
 	const float alongResponse = WindResponse(alongSpeed, scale);
 	const float acrossResponse = WindResponse(acrossSpeed, scale);
 
-	// The bend: the lean grows with the height's square, and the drop keeps the distance from the origin nearly constant.
+	// The bend: the lean (leanX, leanZ) is k times the responses along and across the wind, its length the angle t, and the
+	// vertex's offset q from the origin turns by the rotation vector w = (leanZ, 0, -leanX), which takes a vertex straight
+	// above the origin toward the lean. Rodrigues' formula, q' = q + A (w x q) + B (w (w . q) - t^2 q), with A = sin(t) / t,
+	// B = (1 - cos(t)) / t^2, w x q = (leanX q.y, -(leanX q.x + leanZ q.z), leanZ q.y) and w . q = leanZ q.x - leanX q.z.
+	// A calm wind's lean is 0, so is the bend.
 	const float height = max(WindSub(position.y, origin.y), 0.0);
 	const float bendScale = WindMul(bend, WindSub(1.0, weights.w));
-	const float lean = WindMul(WindMul(bendScale, height), height);
-	const float leanX = WindMul(WindAdd(WindMul(alongResponse, along.x), WindMul(acrossResponse, across.x)), lean);
-	const float leanZ = WindMul(WindAdd(WindMul(alongResponse, along.y), WindMul(acrossResponse, across.y)), lean);
-	const float responses = WindAdd(WindMul(alongResponse, alongResponse), WindMul(acrossResponse, acrossResponse));
-	const float drop = min(WindMul(WindMul(WindMul(WindMul(WindMul(0.5, bendScale), bendScale), height), WindMul(height, height)), responses), height);
+	const float bendAngle = min(WindMul(bendScale, height), WindMaxBend);
+	const float leanX = WindMul(WindAdd(WindMul(alongResponse, along.x), WindMul(acrossResponse, across.x)), bendAngle);
+	const float leanZ = WindMul(WindAdd(WindMul(alongResponse, along.y), WindMul(acrossResponse, across.y)), bendAngle);
+	const float angle2 = WindAdd(WindMul(leanX, leanX), WindMul(leanZ, leanZ));
+	const float sinOverAngle = WindSinOverAngle(angle2);
+	const float versineOverAngle2 = WindVersineOverAngleSquared(angle2);
+	const float3 relative = float3(WindSub(position.x, origin.x), WindSub(position.y, origin.y), WindSub(position.z, origin.z));
+	const float toward = WindAdd(WindMul(leanX, relative.x), WindMul(leanZ, relative.z));
+	const float twist = WindSub(WindMul(leanZ, relative.x), WindMul(leanX, relative.z));
+	const float bendX = WindAdd(WindMul(sinOverAngle, WindMul(leanX, relative.y)), WindMul(versineOverAngle2, WindSub(WindMul(leanZ, twist), WindMul(angle2, relative.x))));
+	const float bendY = WindSub(0.0, WindAdd(WindMul(sinOverAngle, toward), WindMul(versineOverAngle2, WindMul(angle2, relative.y))));
+	const float bendZ = WindAdd(WindMul(sinOverAngle, WindMul(leanZ, relative.y)),
+		WindMul(versineOverAngle2, WindSub(WindSub(0.0, WindMul(leanX, twist)), WindMul(angle2, relative.z))));
 
 	// The branch sway along the wind and the flutter along the normal.
 	const float branchWave = WindWave(WindSub(WindAdd(wind.BranchPhase, weights.y), WindMul(a, 0.5)));
@@ -162,7 +191,7 @@ float3 ApplyWind(WindFrame wind, float3 position, float3 origin, float3 normal, 
 	const float flutterWave = WindWave(WindAdd(WindAdd(wind.FlutterPhase, weights.y), c));
 	const float flutterScale = WindMul(WindMul(WindMul(weights.z, flutter), alongResponse), flutterWave);
 
-	const float3 offset = float3(WindAdd(WindAdd(leanX, WindMul(sway, along.x)), WindMul(flutterScale, normal.x)),
-		WindSub(WindMul(flutterScale, normal.y), drop), WindAdd(WindAdd(leanZ, WindMul(sway, along.y)), WindMul(flutterScale, normal.z)));
+	const float3 offset = float3(WindAdd(WindAdd(bendX, WindMul(sway, along.x)), WindMul(flutterScale, normal.x)),
+		WindAdd(bendY, WindMul(flutterScale, normal.y)), WindAdd(WindAdd(bendZ, WindMul(sway, along.y)), WindMul(flutterScale, normal.z)));
 	return float3(WindAdd(position.x, offset.x), WindAdd(position.y, offset.y), WindAdd(position.z, offset.z));
 }
