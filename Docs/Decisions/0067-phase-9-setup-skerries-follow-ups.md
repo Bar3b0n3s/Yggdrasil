@@ -486,20 +486,21 @@ Item 7, the flat normal's exact decode, on `setup/p9s-render` rebased onto main 
   - A terrain layer has the same in `TerrainConstants::LayerSurfaces[i].w`, set from `MakeTerrainConstants`' new `normalMaps` mask (a layer whose normal map is set and not `FlatNormal`) and read by `Terrain.slang`'s `DecodeLayerNormal`, which still samples every layer's map so the quad's derivatives stay defined.
   - The flag is positive, as `MaterialFlagEmissiveMap` is, so a material without maps keeps flags 0.
   - **Why not the exact decode** (v * 255 - 128) / 127: glTF defines a normal texture's values as 2 v - 1, so every real map would move off its encoding by up to 0.4 %, and a 0 would decode below -1. The flag changes nothing for a real normal map.
-  - The sprites' normal maps already take the flat normal without a map (`QuadBatcher`'s `HasNormalMap`), and the water's maps are in their own encoding, unchanged.
+  - A sprite without a normal map already writes the exact flat normal (`Quad.slang`'s `HasNormalMap`). A sprite or a Water whose `NormalMap` names FlatNormal keeps the 2 v - 1 decode (for a Water, `DetailNormalStrength` 0 is the flat sea).
+- **It closes** Backlog §6's row on the tilted normal of a map-less surface (deleted) and M45's `SkyProbes` follow-up that found it (the W45.3 review's). The look page's "Light angles" and `Golden: SkyProbes`' comment no longer cite the bias.
 - **The cases.**
   - "SceneRenderer: a surface without a normal map shades with the exact flat normal, so a light in its plane leaves it dark" (`SceneRendererTests.cpp`) and "SceneRenderer: a terrain layer without a normal map shades with the exact flat normal, so a light in its plane leaves it dark" (`TerrainPassTests.cpp`). A directional light of intensity 100 along the surface leaves the map-less surface black, a surface whose own map holds the same texel keeps glTF's decode and catches the light, and the light tilted 3 degrees into the surface lights the map-less one. On main's code both failed (`gpu-item7-failfirst-main.log`: 198 and (84, 145, 93)).
   - "GpuResourceCache: a material's normal map flag marks a normal map of its own, not FlatNormal" checks the flag for no map, a map, and an explicit `FlatNormal`.
   - "TerrainPass: a terrain's constants place its samples and pack its layers" checks the layer's w.
 - **Goldens.** The approved unfiltered golden run on the rebased tree (`golden-all-1.log`) found 16 of 64 cases over the thresholds and 47 cases with any changed pixel. Attribution:
-  - The 47 cases, rendered with main's `Scene.slang` and `Terrain.slang` and this tree's C++, all matched (`golden-attrib-main-shaders.log`), so item 7 is what moved them.
-  - Their candidates rendered with main's shaders and with item 7's, compared byte by byte (`compare-cands.txt`), showed 41 moved by item 7 and 6 identical.
+  - The 47 cases, rendered with main's `Scene.slang` and `Terrain.slang` and this tree's C++, all passed their thresholds (`golden-attrib-main-shaders.log`), so the 16 failures are item 7's.
+  - Byte for byte, 41 moved with item 7 and 6 did not: their candidates rendered with main's shaders and with item 7's (`compare-cands.txt`).
   - **41 re-baselined**, each pair and its amplified diff reviewed by eye (`sheets/`). The reason is the same for each: their map-less lit surfaces (floors, walls, boxes, spheres, sand, the terrain's layers, the planes behind the UI and text) now shade with the exact normal instead of one tilted 0.3 degrees.
-    - **Under a level, no visible change:** AlphaModes, AutoExposure, Bloom, ClusteredLights, DebugDraw, EditorDefaultLayout, EditorDesignSelected1280x720, EditorDesignSelected1600x900, EditorDesignSelected2560x1440-2x, FogHollow, FogPillars, FogSunGlow, FogTransparent, GltfFixture, IblOnly, LitScene, Lut, ManyLights, MaterialGrid, MaterialParameters, MeshLods, ParticleLook, Particles, ParticlesInFog, PlanarReflections, Probes, SkinnedPose, SkyOvercast, SkyProbes, Taa, Terrain, Text, TextureCompression, Tonemappers, UiWorld, Water, WaterUnderwater, WaterWaterline and Wind. The differences are of a few levels: at most 55 at ClusteredLights' and ManyLights' grazing glints, and under 1 % of pixels beyond 2 levels.
+    - **Small differences, no visible change:** AlphaModes, AutoExposure, Bloom, ClusteredLights, DebugDraw, EditorDefaultLayout, EditorDesignSelected1280x720, EditorDesignSelected1600x900, EditorDesignSelected2560x1440-2x, FogHollow, FogPillars, FogSunGlow, FogTransparent, GltfFixture, IblOnly, LitScene, Lut, ManyLights, MaterialGrid, MaterialParameters, MeshLods, ParticleLook, Particles, ParticlesInFog, PlanarReflections, Probes, SkinnedPose, SkyOvercast, SkyProbes, Taa, Terrain, Text, TextureCompression, Tonemappers, UiWorld, Water, WaterUnderwater, WaterWaterline and Wind. The differences are of a few levels: at most 55 at ClusteredLights' and ManyLights' grazing glints, and under 1 % of pixels beyond 2 levels.
     - **`Ssr`** (19.7 % of pixels beyond 2 levels, up to 108): the mirror floor's reflections now mirror exactly. The tilt had bent every SSR ray, which shifted the reflected boxes, sphere and lamp by about a pixel.
     - **`SkyDay`** (4.3 %, up to 38): under the low dawn and dusk sun, the sand and the water plane catch slightly less grazing light, and are a little darker in those tiles.
   - **6 identical with and without item 7**, left as committed: PointShadows, SelectionOutline, ShadowsFar, ShadowsNear, ShadowsOrtho and SpotShadows. The other 17 cases matched exactly.
-  - **Not item 7's.** Main's own render already differs from the committed goldens, within the thresholds, in 18 images: the four editor captures (up to 20 levels), MaterialGrid (up to 6), the six shadow and selection goldens (up to 5), Tonemappers, IblOnly, GltfFixture, ParticleLook, TextureCompression, AlphaModes and ClusteredLights (1 or 2). None of them fails, and none is re-baselined for that reason; the 12 of them that item 7 moved now hold this machine's render.
+  - **Not item 7's.** Main's own render already differs from the committed goldens, within the thresholds, in 18 images: the four editor captures (up to 20 levels), MaterialGrid (up to 6), the six shadow and selection goldens (up to 5), Tonemappers, IblOnly, GltfFixture, ParticleLook, TextureCompression, AlphaModes and ClusteredLights (1 or 2). None of them fails, and none is re-baselined for that reason. The 12 of them that item 7 moved now hold this machine's render: AlphaModes, ClusteredLights, the four editor captures, GltfFixture, IblOnly, MaterialGrid, ParticleLook, TextureCompression and Tonemappers.
 - **Runs** on the rebased tree:
   - `Generate.py` (up to date); the Debug build (every project) and the Release Tests build, 0 warnings.
   - The unit cases `TerrainPass:*`, `Shaders*`, `MaterialData*`, `DocExamples*` and `ObserveMethods: docs.get*`: 33 passed.
@@ -507,6 +508,38 @@ Item 7, the flat normal's exact decode, on `setup/p9s-render` rebased onto main 
   - `GenerateDocs.py --check --config Debug`: 23 verified on the merged references.
   - `Lint.py` on the changed files (0 findings) and `Format.py --check`.
   - Goldens: the unfiltered run, the two candidate runs and the attribution run above. Then the 47 cases again in Release with the re-baselined goldens (`golden-confirm-1.log`), `Golden: Water*`, `Golden: Wind` and `Golden: Sky*` among them: 47 matched, the 41 re-baselined images with no differing pixel and the six left as committed with main's own differences of 1 to 5 levels.
+
+### The review's fixes (item 7)
+
+The review of `db2007f1` (`bin/Reviews/P9/p9s-render-item7-review.md`: 1 blocker, 1 major, 2 minor, 3 nits), fixed in one commit:
+
+1. **FeatureTest's probe bakes (blocker).** Its three committed `lighting.bake` outputs (`Probes.jsonl`, `GoldenProbes.jsonl` and `GoldenSky.jsonl`'s) render map-less, `NormalScale` 1 surfaces through `Scene.slang`, so item 7 moves them.
+   - The Release editor baked the engine assets (`bake-engine-assets.log`), then `Scaffold.py` regenerated FeatureTest (`scaffold-1.log`). It changed exactly the six bake files and their XXH64 entries in `Automation/Provenance.json`, and no `.meta` file: `Assets/Lighting/Scenes/Probes/{b73d7c47fdf24aef.irradiance, ca696813656be018.hdr}`, `.../GoldenProbes/Probes/{b61479d674f9b43b.irradiance, 48ef89721215f626.hdr}` and `.../GoldenSky/SkyProbes/{a6ff3c973e360d5c.irradiance, 293501db2591957b.hdr}`. Their reason is item 7's: the indirect light and the reflection captures of the probes' map-less walls, floors and objects, shaded with the exact normal.
+   - `Golden: Probes` and `Golden: SkyProbes` read the bakes. From the re-bakes they still passed their thresholds (30 and 5 pixels beyond 2 levels, at most 9 and 13; `golden-probes-compare.log`) and were re-baselined from them, each reviewed by eye (`probes-review/sheet.png`). The changes are the re-baked indirect light, faint on the walls, and the chrome sphere's box-projected reflection: 18,434 and 4,912 pixels changed, at most 9 and 13 levels.
+   - Then `Scaffold.py --check` passed: the scaffolds reproduce the project byte for byte outside `Library/` (`scaffold-check-1.log`).
+   - The golden-images skill's "Updating after an intended change" gains step 6: a change to what probe captures render re-bakes FeatureTest's committed bakes, which are reviewed with `Probes` and `SkyProbes`.
+2. **The gate (major).**
+   - The gpu cases `SceneRenderer: each debug view*`, `GpuResourceCache:*`, `SsrPass:*`, `PlanarReflections:*`, `ProbeCapture:*` and `GTAO:*`, with item 7's own terrain and surface cases: 86 of 87 passed under Vulkan 1.4 and under 1.3 (`gpu-item7-review-1.log`).
+   - The 87th, "SceneRenderer: each debug view outputs its quantity", read the map-less +Z face's normal as (127, 127, 255). Its x and y are exactly 0.5 now, which is 127.5 at 8 bits, a tie Vulkan's conversion leaves to the device. Before item 7, FlatNormal's tilt made them 128 exactly. The case now takes 127 or 128 for x and y and says why; z stays 255. It then passed under both caps (`gpu-debugview-1.log`).
+   - The Release build of every project and the Dist build, 0 warnings.
+3. **Three stale descriptions.**
+   - Backlog §6's row is deleted, and "It closes" above says so.
+   - The look page's "Light angles" keeps only its shadow rule.
+   - `Golden: SkyProbes`' comment drops the bias clause.
+   - The unit cases `DocExamples*` and `ObserveMethods: docs.get*` passed.
+4. **The terrain rule's untested branch.** The terrain case renders a fourth layer map, `FlatNormal` named explicitly, and it must stay black. With the mask rewritten as `present && NormalMap.IsValid()` it failed at (84, 145, 93) (`proof4-mask-rewritten.log`), and with the rule restored it passes under both caps.
+5. **Sprites and Water that name FlatNormal.** The record now says they keep the 2 v - 1 decode.
+6. **The attribution and the heading.** The record now says the 16 failures are item 7's and that byte for byte 41 moved with it and 6 did not. The list is headed "Small differences, no visible change", and the 12 drifted goldens that item 7 moved are named.
+7. **`TerrainConstants.h`'s wrap** is joined.
+
+- **Runs** on the fixed tree:
+  - The Debug build (every project), the Release build (every project) and the Dist build, 0 warnings.
+  - The unit cases `TerrainPass:*`, `Shaders*`, `MaterialData*`, `DocExamples*`, `ObserveMethods: docs.get*` and `ObserveMethods: every document*`: 34 passed.
+  - The gpu runs above.
+  - `GenerateDocs.py --check --config Debug`: 23 verified.
+  - `Lint.py` on the changed files (0 findings) and `Format.py --check`.
+  - `Scaffold.py`, then `Scaffold.py --check`, as above.
+  - The goldens `Golden: Water*`, `Golden: Wind`, `Golden: Sky*` and `Golden: Probes` in Release: 8 matched, each with no differing pixel (`golden-final-item7.log`).
 
 ## Before phase 9 forks
 

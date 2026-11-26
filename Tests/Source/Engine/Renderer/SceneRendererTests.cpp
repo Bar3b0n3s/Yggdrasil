@@ -809,7 +809,9 @@ namespace Engine {
 		{
 			// The cube's +Z face fills the centre: base colour (1, 0, 0), metallic 0.25, roughness 0.75, emissive (0, 0.5, 0).
 			// Colour views are encoded (Albedo red 255, Emissive green round(255 * OETF(0.5)) = 188); data views are stored as
-			// round(255 v) (Metallic 64, Roughness 191, the +Z normal (0, 0, 1) as (128, 128, 255)).
+			// round(255 v) (Metallic 64, Roughness 191, the +Z normal (0, 0, 1) as (0.5, 0.5, 1)). The normal's x and y, 0.5,
+			// are 127.5 at 8 bits, a tie whose rounding Vulkan leaves to the device, so either 127 or 128 is right (ADR 0067
+			// item 7: the map-less face's normal is exactly (0, 0, 1); before it, FlatNormal's tilt made them 128 exactly).
 			Test::HeadlessGpuFixture gpu;
 			ENGINE_REQUIRE_GPU(gpu);
 			Test::InMemoryAssetManager assets;
@@ -843,7 +845,9 @@ namespace Engine {
 				CHECK(albedo == glm::ivec3(255, 0, 0));
 				CHECK(metallic == glm::ivec3(64, 64, 64));
 				CHECK(roughness == glm::ivec3(191, 191, 191));
-				CHECK(normals == glm::ivec3(128, 128, 255));
+				CHECK((normals.x == 127 || normals.x == 128));
+				CHECK((normals.y == 127 || normals.y == 128));
+				CHECK(normals.z == 255);
 				CHECK(emissive == glm::ivec3(0, 188, 0));
 			}
 			gpu.GetDevice().RunGarbageCollection();

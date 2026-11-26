@@ -22,8 +22,7 @@ namespace Engine {
 	// coordinates), LayerSurfaces[i] its perceptual Roughness (x) and Metallic (y), z 1 when its normal map holds x and y
 	// only (a BC5 map: z is reconstructed, as MaterialFlagNormalMapTwoChannel does for meshes), and w 1 when it has a normal
 	// map of its own (ADR 0067 item 7: without one, the layer's normal is the exact (0, 0, 1), not FlatNormal's texel, as
-	// MaterialFlagNormalMap does for meshes). InverseSize maps local XZ to
-	// the splat map's coordinates (1 / Size).
+	// MaterialFlagNormalMap does for meshes). InverseSize maps local XZ to the splat map's coordinates (1 / Size).
 	// Flags: TerrainFlag*. PickId: the picking prepass's EntityId. DebugView: RenderDebugView's value, Lit or a material
 	// view (the forward pass outputs that view's quantity, as the Scene program's specialization does).
 #if defined(ENGINE_SHADER)

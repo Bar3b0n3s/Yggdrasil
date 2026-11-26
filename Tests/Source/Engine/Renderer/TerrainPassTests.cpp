@@ -2,6 +2,7 @@
 
 #include "Engine/Renderer/TerrainPass.h"
 
+#include "Engine/Asset/BuiltinAssets.h"
 #include "Engine/Asset/HeightfieldData.h"
 #include "Engine/Asset/TextureData.h"
 #include "Engine/Graphics/GraphicsDevice.h"
@@ -294,7 +295,8 @@ namespace Engine {
 		// 1/255, 1), 0.3 degrees off the terrain's normal toward its tangent (+X) and bitangent; such a layer shades with the
 		// exact (0, 0, 1) instead (LayerSurfaces[i].w). A flat terrain seen straight down, lit only by a strong directional light
 		// along it toward +X, receives none of it; a layer whose own normal map holds the same texel keeps the decode and catches
-		// a little of the light (as both did before), and the light tilted 3 degrees into the ground lights the map-less layer.
+		// a little of the light (as both did before), the light tilted 3 degrees into the ground lights the map-less layer, and a
+		// layer whose map names FlatNormal itself takes the exact normal too, as the empty slot that binds it does.
 		TEST_CASE("SceneRenderer: a terrain layer without a normal map shades with the exact flat normal, so a light in its plane leaves it dark"
 			* doctest::test_suite(Test::GpuSuite))
 		{
@@ -325,9 +327,12 @@ namespace Engine {
 			const glm::ivec3 inPlane = centre(AssetHandle(), glm::vec3(-1.0f, 0.0f, 0.0f));
 			const glm::ivec3 ownMap = centre(FlatTexelHandle, glm::vec3(-1.0f, 0.0f, 0.0f));
 			const glm::ivec3 tilted = centre(AssetHandle(), glm::vec3(-1.0f, -0.05f, 0.0f));
+			const glm::ivec3 explicitFlat = centre(BuiltinAssetHandles::FlatNormalTexture, glm::vec3(-1.0f, 0.0f, 0.0f));
 			INFO("in its plane (", inPlane.x, ", ", inPlane.y, ", ", inPlane.z, "); its own flat map (", ownMap.x, ", ", ownMap.y, ", ", ownMap.z,
-				"); tilted into it (", tilted.x, ", ", tilted.y, ", ", tilted.z, ")");
+				"); tilted into it (", tilted.x, ", ", tilted.y, ", ", tilted.z, "); naming FlatNormal (", explicitFlat.x, ", ", explicitFlat.y, ", ",
+				explicitFlat.z, ")");
 			CHECK(inPlane == glm::ivec3(0));
+			CHECK(explicitFlat == glm::ivec3(0));
 			CHECK(ownMap.y > 10);
 			CHECK(tilted.y > 10);
 		}
