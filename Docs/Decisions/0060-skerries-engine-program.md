@@ -153,7 +153,8 @@ The research notes hold each design with its rejected alternatives. These are th
   - a `.foliage` asset (`AssetType` 20, a fuzzed reader) painted per terrain layer through one function that M54 extends;
   - a `Foliage` component drawn through M43's static set;
   - one static compound body per cell;
-  - a `foliage.edit` brush method.
+  - a `foliage.edit` brush method;
+  - (amended 2026-11-26, `Docs/Decisions/0067-phase-9-setup-skerries-follow-ups.md`) S04's draw distance per model: an import setting beside the mesh levels that every renderer of the model takes, or a `RenderDistance` that covers its subtree as `Static` does, so a scene need not write one per instance; the scatter's instances take it.
 - **M50 (S06 items 1, 3 and 5):**
   - islands load into the session's one scene under an anchor entity, with ids derived from the anchor as a prefab's members are;
   - each island is placed at a fixed tick, and its state is ordinary component data, so the hash and the replay format do not change;
