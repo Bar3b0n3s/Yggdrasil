@@ -19,6 +19,7 @@
 #include "Engine/Reflection/VariantValue.h"
 
 #include <cstddef>
+#include <cstdint>
 #include <optional>
 #include <span>
 #include <string>
@@ -257,13 +258,13 @@ namespace Engine {
 
 		// --- Refresh and imports ---------------------------------------------------------------------------------------
 
-		// project.refreshAssets (§7.3), and the implicit refresh before every automation call that takes a path: rescans
-		// synchronously, writes .meta files for new sources (one batch, the closure rule of the file comment), imports every
-		// main asset the rescan registered that was never imported (so its .meta lists its sub-assets and its import
-		// problems are reported now; a poll's batch starts the same imports on jobs), reimports every asset whose source,
-		// dependency files or referenced assets changed since its last import (and their dependents, in
-		// AssetDependencyGraph::GetReimportOrder), publishes the new versions and returns after all of it (WaitIdle), so a
-		// just-written file never races the watcher.
+		// project.refreshAssets (§7.3), and the implicit refresh of the automation calls that take a path, once per request
+		// (EditorContext::RefreshProjectAssets): rescans synchronously, writes .meta files for new sources (one batch, the
+		// closure rule of the file comment), imports every main asset the rescan registered that was never imported (so its
+		// .meta lists its sub-assets and its import problems are reported now; a poll's batch starts the same imports on
+		// jobs), reimports every asset whose source, dependency files or referenced assets changed since its last import (and
+		// their dependents, in AssetDependencyGraph::GetReimportOrder), publishes the new versions and returns after all of
+		// it (WaitIdle), so a just-written file never races the watcher.
 		//
 		// Every external change Refresh detects takes the same path as one a poll detects, so §7.5's race rules hold
 		// whichever observer sees it first: the path is marked known on the hot reloader's watcher (PollingFileWatcher::
@@ -278,6 +279,9 @@ namespace Engine {
 		// now; the reimports of its dependents are held with the rest. Errors: InvalidState without a project; the scan's
 		// errors. Failed reimports are reported in the result and as diagnostics, not as errors.
 		[[nodiscard]] Result<AssetRefreshReport> Refresh();
+		// The Refresh calls that scanned since the manager was created (one without a project is not counted): how often
+		// automation rescans Assets/ (Docs/Decisions/0067-phase-9-setup-skerries-follow-ups.md decision 1 item 8).
+		[[nodiscard]] uint64_t GetRefreshCount() const;
 
 		// Imports the main asset `handle` again, bypassing the cache, rewrites its .meta when its sub-assets changed, and
 		// publishes the result (a new version of every artifact that changed). Synchronous. A deferred environment bake (the

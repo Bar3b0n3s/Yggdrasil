@@ -103,6 +103,73 @@ They stay on phase 8's follow-up list and in `Docs/Backlog.md`.
 - **The gate.** No `PreCommit.py`. Main is not pushed until phase 9's gate passes on a tree that holds this setup.
 - **The version.** It stays 0.9.0; phase 9's last lander bumps it.
 
+## The p9s-assets record
+
+Items 8 and 9, on `setup/p9s-assets` from main `998121a2`.
+
+### Item 8: asset references by path
+
+- **Why each refresh happens.** §7.3's implicit refresh (`EditorAssetManager::Refresh`: it waits for every pending import, lists all of `Assets/` and compares each file's size and time, reads and hashes the changed ones, writes the `.meta` files of new sources, imports what was never imported and reimports what changed) guarantees that a file written outside the editor since the last refresh is found, registered and current before a call uses it. Its callers, all through `Utils::RefreshAssets`:
+  - every project-path asset reference (`Utils::ResolveAssetReference`): an asset param through `ResolveAssetParam`, and an `AssetRef` value in params through `AutomationServer::ResolveAssetReference` (convention 13), which an `edit.batch`'s ops reach through `MethodRegistry::InvokeNested`; so one refresh per reference, 500 for a batch of 500 ops that each name a mesh;
+  - the refreshes before a call reads `Assets/` or writes into it: `asset.list`, `asset.import`, `asset.create`, `graph.create`, `prefab.create`, `prefab.apply`, `prefab.revert`, `scene.open`, `terrain.importHeightmap`, `play.start`, `input.record`'s start and a test run's preflight;
+  - the refresh after `EditorMethodContext::WriteReplay` writes a replay without its `.meta`.
+
+  `project.refreshAssets`, the exporter and `project.validate` call `Refresh` themselves and are unchanged.
+- **The rule** (Backlog §3's F5B, ADR 0041 decision 5, whose Release prototype skipped 330 of 629 refreshes with no byte changed). `EditorContext::RefreshProjectAssets`, which `Utils::RefreshAssets` now calls, rescans at its first call in an asset refresh scope, then again only after the asset manager's writer wrote, moved or removed a file (the editor's own writes and the manager's `.meta` writes, which the editor's write observer sees) or a project opened or closed. `AutomationServer::EnterInvocation` and `LeaveInvocation` open and close the scope around every handler call and every `Poll` of a pending operation. So:
+  - every invocation sees every file written before it, as before;
+  - a request that names N assets by path, an `edit.batch`'s ops included, rescans `Assets/` once;
+  - an op after a write still sees the write's `.meta` and imports, as before (the refreshes `asset.create` and the other writing methods make before they write are the ones the scope saves, when nothing was written since);
+  - outside a scope (an editor action, a direct caller) every call rescans, as before.
+
+  `EditorAssetManager::GetRefreshCount` counts the scans. The other rules ADR 0067 allowed were not taken: refreshing only when a path is unknown would miss a known file another program changed since the last refresh (a script rewritten outside the editor before `script.check` names it), and the ADR 0041 prototype of that rule changed 131 files of FeatureTest.
+- **Cases** (`Tests/Source/EditorCore/Automation/AssetMethodsTests.cpp`):
+  - "AssetMethods: a request naming many assets by path refreshes the project's assets once": one `entity.create` naming four materials, one 16-op batch (eight `prefab.instantiate` by path and eight `entity.create`, each naming a material), each one scan; the next request one more; two refreshes outside a request, two scans.
+  - "AssetMethods: a path to a file just written resolves in a request that already refreshed the assets": a material written to disk without its `.meta` after a request's refresh; then one batch that names a known material first and the new file after it (its one scan registers it, with its `.meta`), then `asset.create`s a material and names it in its last op (the write makes that op scan again: two scans in all).
+  - "AssetMethods: an unknown path fails NotFound in a request that already refreshed the assets": a batch whose second op names a misspelt path after the first op's scan fails NotFound at `/ops/1/params/components/MeshRenderer/Materials/0` with `failedOp` 1 and the known material as its suggestion, changes nothing and scans once; an `asset.info` of a missing path is NotFound with the suggestion.
+- **Failing first.** Each case run alone in Debug against three mutations, the source restored after each (`bin/Reviews/P9/scratch/p9s-assets/failing_first.py`):
+  - without the scope (`EnterInvocation` opening none: every reference rescans, as before the change), all three fail on their counts: the four-material `entity.create` scanned 4 times, the 16-op batch 16, the written-file batch 4 and the unknown-path batch 2;
+  - with a scope that keeps its scan across invocations (`Begin` and `End` not clearing it), the first case fails (the next request and the batch scan none) and the written-file case fails: the material written to disk after the last scan is NotFound;
+  - with writes not observed (the write observer not clearing the scan), the written-file case fails: its batch scans once, so the op after `asset.create` would not see the write's imports.
+
+  The unknown-path case's NotFound, `failedOp`, pointer and suggestion hold under every mutation: it guards what the change must keep.
+- **The measure** (`bin/Reviews/P9/scratch/p9s-assets/measure_path_ops.py`, the Release editor with `--renderer none` on a copy of FeatureTest, 1,196 files under `Assets/`, every asset imported first; the machine was shared with the other builders' builds and tests, so a refresh took 0.9 to 2.2 s):
+  - before: one `edit.batch` of 500 of the forest's tree ops (Perf.py's `forest_ops`) naming `LodTree.gltf#mesh:0:Tree` by path took 468.7 s, the same ops by handle 0.22 s, one `project.refreshAssets` 0.89 s;
+  - after: the 500 ops by path took 2.47 s (one refresh, 1.94 s at the time, and 0.31 s by handle), and the whole generated forest, 6,005 ops by path in 13 batches of at most 500 (M46's case of more than 20 minutes), 33.7 s.
+
+  Perf.py's forest names its meshes by path again (its workaround, `Capture.asset_handle`, is gone) and `test_perf.py` checks that.
+- **The documents.** Architecture §7.3 states the rule; the game-building skill's batches line says what paths cost and to build big scenes in batches; `EditorAssetManager::Refresh`'s and `Utils::RefreshAssets`'s comments name it. No method description or skill advised naming assets by handle for speed (only Perf.py's comment did). Backlog §3's F5B is closed.
+
+### Item 9: the documents
+
+- **The vehicles page** (`skills/luau-gameplay/vehicles`): "The wheels" says that a wheel rolls along its entity's -Z, which the engine takes for its forward (`MakePhysicsVehicleWheelFrame`), so the wheel nodes face the chassis's -Z, with S02's model built nose along +Z under a chassis turned half round; "Tuning against the numbers" gains "Pulling away": the engine's inertia weighs `EngineInertia × ratio² / Radius²` on the road, with the buggy's numbers (0.5 × 30.4² / 0.4², about 2,900 kg against its 650 kg; 0.1 weighs about 580 kg), beside the ride-height sum.
+- **The look page** (`skills/game-building/look`): the Sky recipe gains "Fog": under a Sky, `AmbientTint` 1 and `FogSkybox` off, as the game found them, for today's engine (`p9s-sky` may change the fog under a Sky; the lead reconciles at landing). The Wind line gains S04's Blender export note (`export_attributes=True` with `export_vertex_color="NONE"` and `export_all_vertex_colors=False`, or the exporter also writes a `FLOAT_COLOR` attribute such as `_WIND` as `COLOR_0` and `COLOR_1`, which the glTF importer reads as a tint), and the levels-of-detail line says that the simplifier never collapses a UV seam or a sharp edge.
+- **Backlog §6** records the generated levels' early stop on low-poly meshes (borders locked at every split vertex, levels above 90 % dropped), with S04's pine.
+
+### Runs
+
+All on the final tree, after the review's fixes:
+- builds: Release Editor (before the change, for the measure, and after it), Debug Tests and Debug Editor, 0 warnings;
+- the three new cases, Debug: passed (49 assertions); the failing-first runs above;
+- the unfiltered Debug unit suite, sharded (`--parallel 4 --timeout 14400`): 5,626 cases passed in 37 shards (the `DocExamples` cases among them), 48 skipped, all child-process targets;
+- automation, Release, `--require-gpu`, filtered to `test_asset`, `test_batch`, `test_meta`, `test_provenance`, `test_perf`, `test_replay` and `test_play`: 80 passed;
+- the engine bake (`Editor --headless --renderer vulkan --bake-engine-assets`, exit 0), then `Scaffold.py --check`: the scaffolds reproduce FeatureTest byte for byte, so the rule moves no `.meta` write and no seeded id (the risk Backlog §3 named for F5B);
+- `Lint.py` (0 findings), `Format.py --check` and `GenerateDocs.py --check --config Debug` (23 references): passed.
+
+Every file the change touches, for phase 9's other builders:
+- `EditorContext.{h,cpp}`: three functions, two members, a write-observer line, one line each in `OpenProjectAssets` and `CloseProject`;
+- `AutomationServer.{h,cpp}`: `EnterInvocation`, `LeaveInvocation` and the class comment;
+- `AssetMethodSupport.{h,cpp}`: `RefreshAssets` and its comments;
+- `EditorAssetManager.{h,cpp}`: `GetRefreshCount` (the `.cpp`'s lines after `:615` move down by one, and seven after `Refresh`);
+- `AssetMethodsTests.cpp`: three cases and two helpers;
+- `Scripts/Perf.py`: `forest_cost` and `forest_ops` changed and `Capture.asset_handle` removed, so the lines after `:704` move up by 7 and the phase 9 ledger's `Perf.py:742` is `:735`;
+- `Tests/Automation/test_perf.py`: the forest case's FakeEditor and mesh set;
+- Architecture §7.3's registry paragraph;
+- the game-building `SKILL.md`'s Batches line;
+- the look page: the Sky recipe's Fog line (which `p9s-sky` may change), the levels-of-detail line and the Wind line;
+- the vehicles page: "The wheels" and "Pulling away";
+- `Docs/Backlog.md` §3 (F5B) and §6;
+- this record.
+
 ## Before phase 9 forks
 
 - [ ] Items 1 to 9 landed on main, each reviewed and its findings fixed.

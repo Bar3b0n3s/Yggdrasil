@@ -4,6 +4,7 @@
 
 #include "EditorCore/EditorContext.h"
 #include "EditorCore/Project/ProjectManager.h"
+#include "Engine/Asset/AssetRegistry.h"
 #include "Engine/Asset/BuiltinAssets.h"
 #include "Engine/Asset/HeightfieldData.h"
 #include "Engine/Asset/TextureData.h"
@@ -130,6 +131,18 @@ namespace Engine {
 				ids[path.substr(path.find('#') + 1)] = JsonReader(subAsset["id"]).ReadString().value_or(std::string());
 			}
 			return ids;
+		}
+
+		// The components value of a MeshRenderer that draws the built-in cube with `materials`, asset references.
+		Json MeshRendererWithMaterials(Json materials)
+		{
+			return Json{ { "MeshRenderer", Json{ { "Mesh", "engine://Meshes/Cube" }, { "Materials", std::move(materials) } } } };
+		}
+
+		// One op of edit.batch's ops.
+		Json BatchOp(std::string_view method, Json params)
+		{
+			return Json{ { "method", std::string(method) }, { "params", std::move(params) } };
 		}
 
 		// The keys of a replace's sub-asset list (keptSubAssets, addedSubAssets or removedSubAssets), in order.
@@ -994,6 +1007,126 @@ namespace Engine {
 			Json same = CallOrFail(setup, "asset.setProperties", ParseAssetMethodJson(R"({"asset": "Assets/Red.material", "values": {"Roughness": 0.5}})"));
 			CHECK(same["undoIndex"] == Json(0));
 			CHECK(setup.GetEditor().GetHistory().GetUndoCount() == undoCount);
+		}
+
+		// Docs/Decisions/0067-phase-9-setup-skerries-follow-ups.md decision 1 item 8 (M46's 6,000 path ops took more than 20
+		// minutes, each refreshing the whole project's assets): a request rescans Assets/ at its first project-path
+		// reference, whether the paths are asset params, values in component data or an edit.batch's ops, and not again until
+		// the editor writes a file; the next request rescans again, and outside a request every refresh rescans.
+		TEST_CASE("AssetMethods: a request naming many assets by path refreshes the project's assets once")
+		{
+			Test::AutomationFixture setup("AssetRefreshOncePerRequest");
+			for (int index = 0; index < 4; ++index)
+				CallOrFail(setup, "asset.create", Json{ { "type", "Material" }, { "path", std::format("Assets/Materials/M{}.material", index) } });
+			CallOrFail(setup, "entity.create", Json{ { "name", "Crate" } });
+			CallOrFail(setup, "prefab.create", Json{ { "entity", "/Crate" }, { "path", "Assets/Prefabs/Crate.prefab" } });
+			EditorContext& editor = setup.GetEditor();
+			const EditorAssetManager& assets = editor.GetAssets();
+
+			// One request naming four materials in its component data.
+			Json materials = Json::array();
+			for (int index = 0; index < 4; ++index)
+				materials.push_back(std::format("Assets/Materials/M{}.material", index));
+			uint64_t before = assets.GetRefreshCount();
+			CallOrFail(setup, "entity.create", Json{ { "name", "Painted" }, { "components", MeshRendererWithMaterials(materials) } });
+			CHECK(assets.GetRefreshCount() == before + 1);
+
+			// One batch of sixteen ops, each naming an asset by path: a prefab param, or a material in component data.
+			Json ops = Json::array();
+			for (int index = 0; index < 8; ++index)
+			{
+				ops.push_back(BatchOp("prefab.instantiate", Json{ { "prefab", "Assets/Prefabs/Crate.prefab" } }));
+				const Json material = Json::array({ std::format("Assets/Materials/M{}.material", index % 4) });
+				ops.push_back(BatchOp("entity.create", Json{ { "name", std::format("Piece{}", index) }, { "components", MeshRendererWithMaterials(material) } }));
+			}
+			before = assets.GetRefreshCount();
+			const Json batch = CallOrFail(setup, "edit.batch", Json{ { "label", "Pieces" }, { "ops", ops } });
+			CHECK(assets.GetRefreshCount() == before + 1);
+			REQUIRE(batch["results"].size() == ops.size());
+			const AssetRecord* last = assets.GetRegistry().FindBySourcePath(VfsPath::Create("project", "Assets/Materials/M3.material").value_or(VfsPath()));
+			REQUIRE(last != nullptr);
+			const Json piece = CallOrFail(setup, "entity.get", Json{ { "entity", "/Piece7" }, { "components", Json::array({ "MeshRenderer" }) } });
+			CHECK(piece["entity"]["components"]["MeshRenderer"]["Materials"] == Json::array({ last->Metadata.Handle.ToString() }));
+
+			// The next request rescans again.
+			before = assets.GetRefreshCount();
+			CallOrFail(setup, "asset.info", Json{ { "asset", "Assets/Materials/M0.material" } });
+			CHECK(assets.GetRefreshCount() == before + 1);
+
+			// Outside a request, every refresh rescans.
+			before = assets.GetRefreshCount();
+			REQUIRE(editor.RefreshProjectAssets().has_value());
+			REQUIRE(editor.RefreshProjectAssets().has_value());
+			CHECK(assets.GetRefreshCount() == before + 2);
+		}
+
+		// Decision 1 item 8 keeps §7.3's guarantee: a file another program wrote since the last refresh resolves by path in the
+		// next request, and a file the request itself writes makes its next path reference rescan again, so the write's
+		// .meta and imports are current for the ops after it.
+		TEST_CASE("AssetMethods: a path to a file just written resolves in a request that already refreshed the assets")
+		{
+			Test::AutomationFixture setup("AssetRefreshFindsWrittenFile");
+			CallOrFail(setup, "asset.create", Json{ { "type", "Material" }, { "path", "Assets/Materials/Known.material" } });
+			CallOrFail(setup, "entity.create", Json{ { "name", "Painted" }, { "components", MeshRendererWithMaterials(Json::array({ "Assets/Materials/Known.material" })) } });
+			EditorContext& editor = setup.GetEditor();
+			const EditorAssetManager& assets = editor.GetAssets();
+
+			// Another program writes a material, without its .meta, after that request's refresh.
+			const std::filesystem::path materials = editor.GetProject().GetRoot() / "Assets/Materials";
+			Result<Buffer> bytes = FileSystem::ReadFile(materials / "Known.material");
+			REQUIRE_MESSAGE(bytes.has_value(), bytes.error().ToString());
+			REQUIRE(FileSystem::WriteFileAtomic(materials / "Outside.material", *bytes).has_value());
+			const VfsPath outside = VfsPath::Create("project", "Assets/Materials/Outside.material").value_or(VfsPath());
+			REQUIRE(assets.GetRegistry().FindBySourcePath(outside) == nullptr);
+
+			// A batch naming the known material first and the new file after it: its one refresh finds the file. Then the
+			// batch's own asset.create writes a material, and the reference after it rescans again.
+			const uint64_t before = assets.GetRefreshCount();
+			Json ops = Json::array();
+			ops.push_back(BatchOp("entity.update", Json{ { "entity", "/Painted" }, { "components", MeshRendererWithMaterials(Json::array({ "Assets/Materials/Known.material" })) } }));
+			ops.push_back(BatchOp("entity.create", Json{ { "name", "Outside" }, { "components", MeshRendererWithMaterials(Json::array({ "Assets/Materials/Outside.material" })) } }));
+			ops.push_back(BatchOp("asset.create", Json{ { "type", "Material" }, { "path", "Assets/Materials/Inside.material" } }));
+			ops.push_back(BatchOp("entity.create", Json{ { "name", "Inside" }, { "components", MeshRendererWithMaterials(Json::array({ "Assets/Materials/Inside.material" })) } }));
+			const Json batch = CallOrFail(setup, "edit.batch", Json{ { "label", "Written" }, { "ops", ops } });
+			REQUIRE(batch["results"].size() == 4);
+			CHECK(assets.GetRefreshCount() == before + 2);
+			const AssetRecord* record = assets.GetRegistry().FindBySourcePath(outside);
+			REQUIRE(record != nullptr);
+			CHECK(FileSystem::Exists(materials / "Outside.material.meta"));
+			const Json written = CallOrFail(setup, "entity.get", Json{ { "entity", "/Outside" }, { "components", Json::array({ "MeshRenderer" }) } });
+			CHECK(written["entity"]["components"]["MeshRenderer"]["Materials"] == Json::array({ record->Metadata.Handle.ToString() }));
+			const AssetRecord* inside = assets.GetRegistry().FindBySourcePath(VfsPath::Create("project", "Assets/Materials/Inside.material").value_or(VfsPath()));
+			REQUIRE(inside != nullptr);
+			const Json created = CallOrFail(setup, "entity.get", Json{ { "entity", "/Inside" }, { "components", Json::array({ "MeshRenderer" }) } });
+			CHECK(created["entity"]["components"]["MeshRenderer"]["Materials"] == Json::array({ inside->Metadata.Handle.ToString() }));
+		}
+
+		// Decision 1 item 8: the request's one refresh does not change what a path that names nothing gets: NotFound at its
+		// value with suggestions among the registered paths, also after an earlier reference refreshed, and the batch changes
+		// nothing.
+		TEST_CASE("AssetMethods: an unknown path fails NotFound in a request that already refreshed the assets")
+		{
+			Test::AutomationFixture setup("AssetRefreshUnknownPath");
+			CallOrFail(setup, "asset.create", Json{ { "type", "Material" }, { "path", "Assets/Materials/Known.material" } });
+			EditorContext& editor = setup.GetEditor();
+			const size_t entities = editor.GetScene().GetEntityCount();
+
+			const uint64_t before = editor.GetAssets().GetRefreshCount();
+			Json ops = Json::array();
+			ops.push_back(BatchOp("entity.create", Json{ { "name", "Known" }, { "components", MeshRendererWithMaterials(Json::array({ "Assets/Materials/Known.material" })) } }));
+			ops.push_back(BatchOp("entity.create", Json{ { "name", "Unknown" }, { "components", MeshRendererWithMaterials(Json::array({ "Assets/Materials/Knwn.material" })) } }));
+			const Json response = setup.Request("edit.batch", Json{ { "label", "Unknown" }, { "ops", ops } });
+			CHECK(response["error"]["code"] == Json(-32001));
+			CHECK(response["error"]["data"]["failedOp"] == Json(1));
+			CHECK(response["error"]["data"]["issues"][0]["pointer"] == Json("/ops/1/params/components/MeshRenderer/Materials/0"));
+			CHECK(response["error"]["data"]["hint"].dump().contains("Assets/Materials/Known.material"));
+			CHECK(editor.GetAssets().GetRefreshCount() == before + 1);
+			CHECK(editor.GetScene().GetEntityCount() == entities);
+
+			// An asset param that names nothing, in a request of its own.
+			const Json info = setup.Request("asset.info", Json{ { "asset", "Assets/Materials/Missing.material" } });
+			CHECK(info["error"]["code"] == Json(-32001));
+			CHECK(info["error"]["data"]["hint"].dump().contains("Assets/Materials/Known.material"));
 		}
 
 		TEST_CASE("AssetMethods: an external change of the open scene is reported in _meta until the scene is reloaded")
