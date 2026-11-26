@@ -28,6 +28,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <cstring>
+#include <optional>
 #include <span>
 #include <utility>
 #include <vector>
@@ -198,6 +199,123 @@ namespace Engine {
 			return glm::vec2((ndc.x * 0.5f + 0.5f) * static_cast<float>(Size), (0.5f - ndc.y * 0.5f) * static_cast<float>(Size));
 		}
 
+		// The far sea's view (ADR 0067 item 3): SeaWidth x SeaHeight pixels, a camera SeaEyeHeight m above a calm Ocean looking
+		// along -Z, pitched down SeaPitch degrees, with a vertical field of view of SeaFov degrees.
+		constexpr uint32_t SeaWidth = 512;
+		constexpr uint32_t SeaHeight = 256;
+		constexpr float SeaEyeHeight = 2.0f;
+		constexpr float SeaPitch = 4.0f;
+		constexpr float SeaFov = 15.0f;
+		// The far band's profile across the view: bins of StripeBin m of world x within StripeHalfWidth m of the axis, and the
+		// running mean it is compared with, StripeSmoothingBins bins each side (4 m in all, the built-in map's tile at the default
+		// DetailScale, over which a pattern of that period averages to its mean).
+		constexpr double StripeBin = 0.125;
+		constexpr double StripeHalfWidth = 12.0;
+		constexpr int StripeSmoothingBins = 16;
+
+		// The point of the base plane y = 0 the ray through the centre of pixel `x`, `y` of a SeaWidth x SeaHeight view through
+		// `inverse` (its inverse view-projection) meets, from `eye`; nullopt for a ray that never meets it.
+		std::optional<glm::dvec3> SeaPoint(const glm::dmat4& inverse, const glm::dvec3& eye, uint32_t x, uint32_t y)
+		{
+			const glm::dvec2 ndc((static_cast<double>(x) + 0.5) / SeaWidth * 2.0 - 1.0, 1.0 - (static_cast<double>(y) + 0.5) / SeaHeight * 2.0);
+			const glm::dvec4 onRay = inverse * glm::dvec4(ndc, 0.5, 1.0);
+			const glm::dvec3 direction = glm::dvec3(onRay) / onRay.w - eye;
+			if (!(direction.y < 0.0))
+				return std::nullopt;
+			return eye + direction * (-eye.y / direction.y);
+		}
+
+		// The luminance of the far sea's view `snapshot` rendered with `water`, row by row, from SceneColor.
+		std::vector<double> RenderSeaLuminance(GraphicsDevice& device, Test::SceneRendererIntegrationFixture& fixture, RenderSnapshot snapshot, const WaterItem& water)
+		{
+			snapshot.Waters = { water };
+			const Status rendered = RenderStatus(device, fixture, snapshot);
+			REQUIRE_MESSAGE(rendered.has_value(), rendered.error().ToString());
+			const Image image = ReadTexture(device, fixture.Renderer().GetSceneColorTexture());
+			std::vector<double> luminance;
+			luminance.reserve(static_cast<size_t>(SeaWidth) * SeaHeight);
+			for (uint32_t y = 0; y < SeaHeight; ++y)
+			{
+				for (uint32_t x = 0; x < SeaWidth; ++x)
+				{
+					const glm::dvec4 texel = HalfTexel(image, x, y, 4);
+					luminance.push_back(0.2126 * texel.r + 0.7152 * texel.g + 0.0722 * texel.b);
+				}
+			}
+			return luminance;
+		}
+
+		// The stripes' energy in the band of the sea from `nearest` to `farthest` m ahead of the camera: the band's pixels binned by
+		// the world x of their point on the sea (SeaPoint), the bins' mean luminances a profile across the view's axis, and the
+		// root mean square of the profile less its running mean, relative to the profile's mean. Stripes along the view's axis
+		// (world lines of constant x, converging on the vanishing point) keep their contrast in the profile, as the rows of the
+		// band all add to it; a pattern that changes along the rays averages away.
+		double MeasureStripes(const std::vector<double>& luminance, const glm::dmat4& inverse, const glm::dvec3& eye, double nearest, double farthest)
+		{
+			const auto bins = static_cast<size_t>(2.0 * StripeHalfWidth / StripeBin);
+			std::vector<double> sums(bins, 0.0);
+			std::vector<uint32_t> counts(bins, 0);
+			for (uint32_t y = 0; y < SeaHeight; ++y)
+			{
+				for (uint32_t x = 0; x < SeaWidth; ++x)
+				{
+					const std::optional<glm::dvec3> point = SeaPoint(inverse, eye, x, y);
+					if (!point.has_value() || -point->z < nearest || -point->z > farthest || std::abs(point->x) >= StripeHalfWidth)
+						continue;
+					const auto bin = static_cast<size_t>((point->x + StripeHalfWidth) / StripeBin);
+					sums[bin] += luminance[static_cast<size_t>(y) * SeaWidth + x];
+					counts[bin] += 1;
+				}
+			}
+			std::vector<double> profile(bins, 0.0);
+			for (size_t bin = 0; bin < bins; ++bin)
+			{
+				REQUIRE(counts[bin] > 0);
+				profile[bin] = sums[bin] / counts[bin];
+			}
+			double mean = 0.0;
+			double energy = 0.0;
+			uint32_t compared = 0;
+			for (size_t bin = StripeSmoothingBins; bin + StripeSmoothingBins < bins; ++bin)
+			{
+				double smoothed = 0.0;
+				for (size_t other = bin - StripeSmoothingBins; other <= bin + StripeSmoothingBins; ++other)
+					smoothed += profile[other];
+				smoothed /= 2.0 * StripeSmoothingBins + 1.0;
+				mean += profile[bin];
+				energy += (profile[bin] - smoothed) * (profile[bin] - smoothed);
+				++compared;
+			}
+			mean /= compared;
+			REQUIRE(mean > 0.0);
+			return std::sqrt(energy / compared) / mean;
+		}
+
+		// The detail in the band of the sea from `nearest` to `farthest` m ahead of the camera: the mean absolute difference of
+		// horizontally adjacent pixels there, relative to the band's mean luminance.
+		double MeasureDetail(const std::vector<double>& luminance, const glm::dmat4& inverse, const glm::dvec3& eye, double nearest, double farthest)
+		{
+			double difference = 0.0;
+			double sum = 0.0;
+			uint32_t compared = 0;
+			for (uint32_t y = 0; y < SeaHeight; ++y)
+			{
+				for (uint32_t x = 0; x + 1 < SeaWidth; ++x)
+				{
+					const std::optional<glm::dvec3> point = SeaPoint(inverse, eye, x, y);
+					if (!point.has_value() || -point->z < nearest || -point->z > farthest)
+						continue;
+					const double here = luminance[static_cast<size_t>(y) * SeaWidth + x];
+					difference += std::abs(luminance[static_cast<size_t>(y) * SeaWidth + x + 1] - here);
+					sum += here;
+					++compared;
+				}
+			}
+			REQUIRE(compared > 0);
+			REQUIRE(sum > 0.0);
+			return difference / sum;
+		}
+
 		// Three gentle Gerstner waves of a swell, for the surface comparison: sum Q k A about 0.05, well under the fold limit.
 		constexpr std::array<WaterWave, 3> SwellWaves = {
 			WaterWave{ .Direction = 20.0f, .Wavelength = 37.0f, .Amplitude = 0.25f, .Steepness = 0.6f, .Speed = 0.0f, .Phase = 30.0f },
@@ -350,6 +468,58 @@ namespace Engine {
 				CHECK(shallow.r > 0.85);
 				CHECK(shallow.r < 0.97);
 				CHECK(deep.r < 0.01);
+			}
+			device.RunGarbageCollection();
+		}
+
+		// ADR 0067 item 3 (the Skerries brief S01's far sea): a camera 2 m above a calm Ocean looks toward the horizon along the
+		// water's Z axis, under a sky-blue ambient and a low sun ahead and to the side. Near the camera the detail normals show
+		// (the neighbouring pixels of the band 4 to 12 m ahead differ by much more than without them), and toward the horizon
+		// they leave no tiling pattern: the band from 60 to 400 m ahead, whose pixels each span half the normal map's 4 m tile
+		// and more along their rays, carries no stripes along the view's axis (MeasureStripes) beyond what the waves' normal
+		// alone gives there (the same view without detail normals, about 0). Before the detail normals faded with the
+		// footprint, the band's stripes measured about 0.021 against 0.0013 without them.
+		TEST_CASE("Water: toward the horizon the detail normals leave no stripes, and near the camera they keep their detail"
+			* doctest::test_suite(Test::GpuSuite))
+		{
+			Test::HeadlessGpuFixture gpu;
+			ENGINE_REQUIRE_GPU(gpu);
+			GraphicsDevice& device = gpu.GetDevice();
+			{
+				Test::SceneRendererIntegrationFixture fixture(gpu, SeaWidth, SeaHeight);
+				RenderSnapshot snapshot = fixture.Snapshot(RenderProjection::Perspective);
+				snapshot.Meshes.clear();
+				snapshot.PickTable.clear();
+				snapshot.Environment = RenderEnvironment{ .Environment = {}, .Intensity = 1.0f, .ShowSkybox = false, .FallbackColor = glm::vec3(0.35f, 0.5f, 0.75f) };
+				snapshot.Post.SsrEnabled = false;
+				const glm::vec3 eye(0.0f, SeaEyeHeight, 0.0f);
+				const glm::vec3 forward(0.0f, -std::sin(glm::radians(SeaPitch)), -std::cos(glm::radians(SeaPitch)));
+				snapshot.Camera.View = glm::lookAt(eye, eye + forward, glm::vec3(0.0f, 1.0f, 0.0f));
+				snapshot.Camera.Position = eye;
+				snapshot.Camera.VerticalFov = SeaFov;
+				snapshot.Camera.FarClip = 3000.0f;
+				snapshot.Camera.Projection = ComputeReverseZProjection(RenderProjection::Perspective, SeaFov, snapshot.Camera.OrthographicSize, snapshot.Camera.NearClip,
+					snapshot.Camera.FarClip, SeaWidth, SeaHeight);
+				snapshot.Lights.push_back({ .Type = RenderLightType::Directional, .Intensity = 2.0f, .Direction = glm::normalize(glm::vec3(0.6f, -0.12f, 1.0f)) });
+				const glm::dmat4 inverse = glm::inverse(glm::dmat4(snapshot.Camera.Projection * snapshot.Camera.View));
+				const glm::dvec3 origin(eye);
+
+				WaterItem water = MakeWater(RenderWaterShape::Ocean, glm::mat4(1.0f), {}, 0.0, 600, 0);
+				water.FoamAmount = 0.0f;
+				const std::vector<double> detailed = RenderSeaLuminance(device, fixture, snapshot, water);
+				CHECK(fixture.Renderer().GetRenderStats().WaterSurfaces == 1);
+				water.DetailNormalStrength = 0.0f;
+				const std::vector<double> plain = RenderSeaLuminance(device, fixture, snapshot, water);
+
+				const double nearDetail = MeasureDetail(detailed, inverse, origin, 4.0, 12.0);
+				const double nearPlain = MeasureDetail(plain, inverse, origin, 4.0, 12.0);
+				const double farStripes = MeasureStripes(detailed, inverse, origin, 60.0, 400.0);
+				const double farPlain = MeasureStripes(plain, inverse, origin, 60.0, 400.0);
+				INFO("near detail " << nearDetail << " (without detail normals " << nearPlain << "); far stripes " << farStripes << " (without " << farPlain << ")");
+				CHECK(nearDetail > 0.02);
+				CHECK(nearDetail > 10.0 * nearPlain);
+				CHECK(farPlain < 0.002);
+				CHECK(farStripes < farPlain + 0.001);
 			}
 			device.RunGarbageCollection();
 		}
