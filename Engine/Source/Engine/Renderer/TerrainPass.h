@@ -110,11 +110,11 @@ namespace Engine {
 
 	// The constants of `terrain` drawn with a heightfield of `resolution` samples a side in `debugView`
 	// (Shared/TerrainConstants.h): its World, its first MaxTerrainShaderLayers layers (one white layer without any) with their
-	// tints, the inverse of their Tiling, their Roughness and Metallic, and z 1 for the layers whose normal map `twoChannel`
-	// flags (bit i for layer i), CellSize and InverseSize from Size, the flags (ReceiveShadows, `splatMap`, and a mirroring
-	// World) and PickId. Pure.
+	// tints, the inverse of their Tiling, their Roughness and Metallic, z 1 for the layers whose normal map `twoChannel` flags
+	// and w 1 for the layers `normalMaps` flags as having a normal map of their own (bit i for layer i in both; ADR 0067 item
+	// 7), CellSize and InverseSize from Size, the flags (ReceiveShadows, `splatMap`, and a mirroring World) and PickId. Pure.
 	[[nodiscard]] TerrainConstants MakeTerrainConstants(const TerrainItem& terrain, uint32_t resolution, RenderDebugView debugView, bool splatMap,
-		uint32_t twoChannel);
+		uint32_t twoChannel, uint32_t normalMaps);
 
 	class TerrainPass
 	{

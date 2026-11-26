@@ -2,6 +2,7 @@
 
 #include "Engine/Renderer/TerrainPass.h"
 
+#include "Engine/Asset/BuiltinAssets.h"
 #include "Engine/Asset/HeightfieldData.h"
 #include "Engine/Asset/TextureData.h"
 #include "Engine/Graphics/GraphicsDevice.h"
@@ -167,7 +168,7 @@ namespace Engine {
 				TerrainLayerItem{ .Tiling = 0.0f, .Roughness = 2.0f, .Metallic = -1.0f } };
 			terrain.ReceiveShadows = false;
 			terrain.PickId = 7;
-			const TerrainConstants reset = MakeTerrainConstants(terrain, 129, RenderDebugView::Albedo, true, 0b10);
+			const TerrainConstants reset = MakeTerrainConstants(terrain, 129, RenderDebugView::Albedo, true, 0b10, 0b10);
 			CHECK(reset.World == terrain.World);
 			CHECK(reset.CellSize == glm::vec2(0.5f, 0.25f));
 			CHECK(reset.InverseSize == glm::vec2(1.0f / 64.0f, 1.0f / 32.0f));
@@ -177,9 +178,9 @@ namespace Engine {
 			CHECK(reset.LayerTints[0] == glm::vec4(0.5f, 0.5f, 0.5f, 0.5f));
 			CHECK(reset.LayerSurfaces[0] == glm::vec4(0.3f, 0.6f, 0.0f, 0.0f));
 			// A Tiling that is not positive takes the default (4 m); Roughness and Metallic are clamped to [0, 1]; the second
-			// layer's normal map is two-channel.
+			// layer has a normal map of its own (ADR 0067 item 7), a two-channel one.
 			CHECK(reset.LayerTints[1] == glm::vec4(1.0f, 1.0f, 1.0f, 0.25f));
-			CHECK(reset.LayerSurfaces[1] == glm::vec4(1.0f, 0.0f, 1.0f, 0.0f));
+			CHECK(reset.LayerSurfaces[1] == glm::vec4(1.0f, 0.0f, 1.0f, 1.0f));
 			CHECK(reset.LayerTints[2] == glm::vec4(0.0f));
 			CHECK(reset.Flags == (TerrainFlagSplatMap | TerrainFlagMirrored));
 			CHECK(reset.PickId == 7);
@@ -188,7 +189,7 @@ namespace Engine {
 			terrain.Layers.clear();
 			terrain.World = glm::mat4(1.0f);
 			terrain.ReceiveShadows = true;
-			const TerrainConstants moved = MakeTerrainConstants(terrain, 33, RenderDebugView::Lit, false, 0);
+			const TerrainConstants moved = MakeTerrainConstants(terrain, 33, RenderDebugView::Lit, false, 0, 0);
 			// Without layers, one white layer of TerrainLayerItem's defaults.
 			CHECK(moved.LayerCount == 1);
 			CHECK(moved.LayerTints[0] == glm::vec4(1.0f, 1.0f, 1.0f, 0.25f));
@@ -288,6 +289,52 @@ namespace Engine {
 			const Image unsplatted = fixture.Render(snapshot);
 			CHECK(GetPixel(unsplatted, 56, 32) == left);
 			CHECK(GetPixel(unsplatted, 8, 32) == left);
+		}
+
+		// ADR 0067 item 7: a layer without a normal map of its own binds FlatNormal, whose (128, 128, 255) decodes to (1/255,
+		// 1/255, 1), 0.3 degrees off the terrain's normal toward its tangent (+X) and bitangent; such a layer shades with the
+		// exact (0, 0, 1) instead (LayerSurfaces[i].w). A flat terrain seen straight down, lit only by a strong directional light
+		// along it toward +X, receives none of it; a layer whose own normal map holds the same texel keeps the decode and catches
+		// a little of the light (as both did before), the light tilted 3 degrees into the ground lights the map-less layer, and a
+		// layer whose map names FlatNormal itself takes the exact normal too, as the empty slot that binds it does.
+		TEST_CASE("SceneRenderer: a terrain layer without a normal map shades with the exact flat normal, so a light in its plane leaves it dark"
+			* doctest::test_suite(Test::GpuSuite))
+		{
+			Test::HeadlessGpuFixture gpu;
+			ENGINE_REQUIRE_GPU(gpu);
+			Test::SceneRendererIntegrationFixture fixture(gpu, 64, 64);
+			constexpr AssetHandle FlatTexelHandle{ 0x9b03 };
+			fixture.Assets().Publish(HeightfieldHandle, CreateRef<HeightfieldData>(MakeFlatHeightfield(33)));
+			TextureData flat;
+			flat.Format = TextureFormat::RGBA8Unorm;
+			flat.Width = 1;
+			flat.Height = 1;
+			flat.Mips.push_back({ .Width = 1, .Height = 1, .Offset = 0, .Size = 4 });
+			flat.Pixels = { std::byte{ 128 }, std::byte{ 128 }, std::byte{ 255 }, std::byte{ 255 } };
+			fixture.Assets().Publish(FlatTexelHandle, CreateRef<TextureData>(std::move(flat)));
+			RenderSnapshot snapshot = MakeTerrainSnapshot(fixture, RenderProjection::Orthographic, glm::vec3(16.0f, 20.0f, 16.0f),
+				glm::vec3(16.0f, 0.0f, 16.0f), 60.0f, 16.0f, 32.0f, 4.0f);
+			snapshot.Environment.FallbackColor = glm::vec3(0.0f);
+			snapshot.Lights.front().Intensity = 100.0f;
+			const auto centre = [&](AssetHandle normalMap, const glm::vec3& direction)
+			{
+				snapshot.Terrains.front().Layers.front().NormalMap = normalMap;
+				snapshot.Lights.front().Direction = glm::normalize(direction);
+				snapshot.FrameIndex += 1;
+				const Image image = fixture.Render(snapshot);
+				return GetPixel(image, 32, 32);
+			};
+			const glm::ivec3 inPlane = centre(AssetHandle(), glm::vec3(-1.0f, 0.0f, 0.0f));
+			const glm::ivec3 ownMap = centre(FlatTexelHandle, glm::vec3(-1.0f, 0.0f, 0.0f));
+			const glm::ivec3 tilted = centre(AssetHandle(), glm::vec3(-1.0f, -0.05f, 0.0f));
+			const glm::ivec3 explicitFlat = centre(BuiltinAssetHandles::FlatNormalTexture, glm::vec3(-1.0f, 0.0f, 0.0f));
+			INFO("in its plane (", inPlane.x, ", ", inPlane.y, ", ", inPlane.z, "); its own flat map (", ownMap.x, ", ", ownMap.y, ", ", ownMap.z,
+				"); tilted into it (", tilted.x, ", ", tilted.y, ", ", tilted.z, "); naming FlatNormal (", explicitFlat.x, ", ", explicitFlat.y, ", ",
+				explicitFlat.z, ")");
+			CHECK(inPlane == glm::ivec3(0));
+			CHECK(explicitFlat == glm::ivec3(0));
+			CHECK(ownMap.y > 10);
+			CHECK(tilted.y > 10);
 		}
 
 		// M32 (Docs/Decisions/0047-m32-fog-ssr.md decision 6): the terrain's forward pass fogs its radiance as the meshes' does.

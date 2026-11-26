@@ -146,10 +146,8 @@ namespace Engine {
 			Test::HeadlessGpuFixture gpu;
 			ENGINE_REQUIRE_GPU(gpu);
 			// The sun shines through the window from the west-northwest at noon, with the moon below the horizon, and is 40 degrees
-			// below the horizon at midnight, with the moon high in the east-northeast. Neither light lies in the plane of a wall: a
-			// surface parallel to a directional light takes a little of it through the flat normal map's bias and bands under its
-			// cascade shadow (Docs/Backlog.md §6), and a second directional light above the horizon is unshadowed (Architecture
-			// §8.7), so by day the moon stays below it.
+			// below the horizon at midnight, with the moon high in the east-northeast. Neither light lies in the plane of a wall, and
+			// a second directional light above the horizon is unshadowed (Architecture §8.7), so by day the moon stays below it.
 			const std::vector<SkyTile> tiles = {
 				{ .Sun = SkyDirection(60.0f, -75.0f), .Moon = SkyDirection(-20.0f, 75.0f) }, // noon
 				{ .Sun = SkyDirection(-40.0f, -60.0f), .Moon = SkyDirection(40.0f, 75.0f) }, // midnight

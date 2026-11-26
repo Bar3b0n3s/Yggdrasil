@@ -31,6 +31,7 @@ A mismatch writes `<Name>-actual.png`, `<Name>-expected.png` and `<Name>-diff.pn
 3. **Review the candidates in the git diff, image by image** (`git diff --stat Tests/Golden`, then view each changed PNG beside its previous version). Revert every candidate the change was not meant to touch: an update run rewrites images whose differences are only noise, and those must not be committed.
 4. Run the golden suite again without `--update-golden`: it must pass.
 5. **Record what changed.** The commit message (or its review record) lists each golden that changed and why ("Tonemappers: AgX curve fix shifts mid-greys"; "EditorDefaultLayout: new panel spacing"). A golden that changed without a recorded reason blocks the commit (`commit-review`).
+6. **Committed probe bakes.** A change to what probe captures render (mesh or terrain shading, lights, materials) also changes FeatureTest's committed `lighting.bake` outputs below `Assets/Lighting/` (from `Probes.jsonl`, `GoldenProbes.jsonl` and `GoldenSky.jsonl`): run `python Scripts/Scaffold.py`, review the re-baked files together with the `Probes` and `SkyProbes` goldens, which read them, re-baseline those two from the new bakes, and run `Scaffold.py --check` (ADR 0067 item 7's review).
 
 Never update goldens to silence a failure you have not explained, and never commit candidates from a device class other than the one whose directory you are updating.
 

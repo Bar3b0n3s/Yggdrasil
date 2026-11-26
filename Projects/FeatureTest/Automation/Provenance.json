@@ -660,7 +660,7 @@
 		},
 		{
 			"Path": "Assets/Lighting/Scenes/GoldenProbes/Probes/48ef89721215f626.hdr",
-			"XXH64": "40d611efdb3967e0",
+			"XXH64": "23e5c72c6a14a86c",
 			"Method": "lighting.bake",
 			"RequestId": 7,
 			"Client": "batch",
@@ -676,7 +676,7 @@
 		},
 		{
 			"Path": "Assets/Lighting/Scenes/GoldenProbes/Probes/b61479d674f9b43b.irradiance",
-			"XXH64": "ef5d5c1f3f628cdf",
+			"XXH64": "8c0b931f7d15164f",
 			"Method": "lighting.bake",
 			"RequestId": 7,
 			"Client": "batch",
@@ -692,7 +692,7 @@
 		},
 		{
 			"Path": "Assets/Lighting/Scenes/GoldenSky/SkyProbes/293501db2591957b.hdr",
-			"XXH64": "d48f081e18f34445",
+			"XXH64": "186d2fc83ab47f4d",
 			"Method": "lighting.bake",
 			"RequestId": 15,
 			"Client": "batch",
@@ -708,7 +708,7 @@
 		},
 		{
 			"Path": "Assets/Lighting/Scenes/GoldenSky/SkyProbes/a6ff3c973e360d5c.irradiance",
-			"XXH64": "12484efbc31e12c0",
+			"XXH64": "6b152faac4b03e29",
 			"Method": "lighting.bake",
 			"RequestId": 15,
 			"Client": "batch",
@@ -724,7 +724,7 @@
 		},
 		{
 			"Path": "Assets/Lighting/Scenes/Probes/b73d7c47fdf24aef.irradiance",
-			"XXH64": "eb668af47448c685",
+			"XXH64": "03d14851ac8bf414",
 			"Method": "lighting.bake",
 			"RequestId": 4,
 			"Client": "batch",
@@ -740,7 +740,7 @@
 		},
 		{
 			"Path": "Assets/Lighting/Scenes/Probes/ca696813656be018.hdr",
-			"XXH64": "50ffee2e2791e3e6",
+			"XXH64": "1b911f31630586d1",
 			"Method": "lighting.bake",
 			"RequestId": 4,
 			"Client": "batch",

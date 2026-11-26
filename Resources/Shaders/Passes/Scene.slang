@@ -374,6 +374,10 @@ Surface EvaluateSurface(VertexOutput input, bool isFrontFace)
 	// and y only: z is reconstructed from them, before NormalScale scales x and y, as glTF's unit normals have it.
 	if ((Material.Flags & MaterialFlagNormalMapTwoChannel) != 0)
 		tangentNormal.z = sqrt(saturate(1.0 - dot(tangentNormal.xy, tangentNormal.xy)));
+	// ADR 0067 item 7: a material without a normal map of its own shades with the exact flat normal, not FlatNormal's
+	// texel, which decodes 0.3 degrees off (Shared/MaterialConstants.h's MaterialFlagNormalMap).
+	if ((Material.Flags & MaterialFlagNormalMap) == 0)
+		tangentNormal = float3(0.0, 0.0, 1.0);
 	const float occlusion = OcclusionMap.Sample(AnisoWrap, GetSurfaceTexCoord(input, MaterialFlagOcclusionUV1)).r;
 	const float3 emissiveMap = EmissiveMap.Sample(AnisoWrap, GetSurfaceTexCoord(input, MaterialFlagEmissiveUV1)).rgb;
 

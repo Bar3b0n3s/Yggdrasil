@@ -809,7 +809,9 @@ namespace Engine {
 		{
 			// The cube's +Z face fills the centre: base colour (1, 0, 0), metallic 0.25, roughness 0.75, emissive (0, 0.5, 0).
 			// Colour views are encoded (Albedo red 255, Emissive green round(255 * OETF(0.5)) = 188); data views are stored as
-			// round(255 v) (Metallic 64, Roughness 191, the +Z normal (0, 0, 1) as (128, 128, 255)).
+			// round(255 v) (Metallic 64, Roughness 191, the +Z normal (0, 0, 1) as (0.5, 0.5, 1)). The normal's x and y, 0.5,
+			// are 127.5 at 8 bits, a tie whose rounding Vulkan leaves to the device, so either 127 or 128 is right (ADR 0067
+			// item 7: the map-less face's normal is exactly (0, 0, 1); before it, FlatNormal's tilt made them 128 exactly).
 			Test::HeadlessGpuFixture gpu;
 			ENGINE_REQUIRE_GPU(gpu);
 			Test::InMemoryAssetManager assets;
@@ -843,7 +845,9 @@ namespace Engine {
 				CHECK(albedo == glm::ivec3(255, 0, 0));
 				CHECK(metallic == glm::ivec3(64, 64, 64));
 				CHECK(roughness == glm::ivec3(191, 191, 191));
-				CHECK(normals == glm::ivec3(128, 128, 255));
+				CHECK((normals.x == 127 || normals.x == 128));
+				CHECK((normals.y == 127 || normals.y == 128));
+				CHECK(normals.z == 255);
 				CHECK(emissive == glm::ivec3(0, 188, 0));
 			}
 			gpu.GetDevice().RunGarbageCollection();
@@ -1432,6 +1436,63 @@ namespace Engine {
 				checkNear(halfScale, expected(glm::dvec3(1.0, 0.0, 0.0), glm::dvec3(0.0, 1.0, 0.0), 0.5));
 				checkNear(rolled, expected(glm::dvec3(0.0, 1.0, 0.0), glm::dvec3(-1.0, 0.0, 0.0), 1.0));
 				CHECK(unrotated != halfScale);
+			}
+			gpu.GetDevice().RunGarbageCollection();
+		}
+
+		// ADR 0067 item 7: an empty normal slot binds FlatNormal, whose (128, 128, 255) glTF's 2 v - 1 decodes to (1/255, 1/255, 1),
+		// 0.3 degrees off the surface's normal toward its tangent and bitangent; a material without a normal map of its own
+		// shades with the exact (0, 0, 1) instead (MaterialFlagNormalMap). The cube's +Z face (tangent +X, bitangent +Y), lit only
+		// by a strong directional light along its plane toward +X and +Y, receives none of it; a material whose own normal map
+		// holds the same texel keeps glTF's decode and catches a little of the light (as both did before), and the light tilted
+		// 3 degrees into the face lights the map-less one.
+		TEST_CASE("SceneRenderer: a surface without a normal map shades with the exact flat normal, so a light in its plane leaves it dark"
+			* doctest::test_suite(Test::GpuSuite))
+		{
+			Test::HeadlessGpuFixture gpu;
+			ENGINE_REQUIRE_GPU(gpu);
+			Test::InMemoryAssetManager assets;
+			constexpr AssetHandle FlatTexelHandle{ 0x9361 };
+			constexpr AssetHandle MapLessHandle{ 0x9362 };
+			constexpr AssetHandle MappedHandle{ 0x9363 };
+			TextureData flat;
+			flat.Format = TextureFormat::RGBA8Unorm;
+			flat.Width = 1;
+			flat.Height = 1;
+			flat.Mips.push_back({ .Width = 1, .Height = 1, .Offset = 0, .Size = 4 });
+			flat.Pixels = { std::byte{ 128 }, std::byte{ 128 }, std::byte{ 255 }, std::byte{ 255 } };
+			assets.Publish(FlatTexelHandle, CreateRef<TextureData>(std::move(flat)));
+			MaterialData mapLess;
+			mapLess.Roughness = 1.0f;
+			MaterialData mapped = mapLess;
+			mapped.NormalMap = TypedAssetHandle<AssetType::Texture>(FlatTexelHandle);
+			assets.Publish(MapLessHandle, CreateRef<MaterialData>(std::move(mapLess)));
+			assets.Publish(MappedHandle, CreateRef<MaterialData>(std::move(mapped)));
+			{
+				GpuResourceCache cache(gpu.GetDevice(), assets);
+				Result<Scope<SceneRendererPipelines>> pipelines = SceneRendererPipelines::Create(gpu.GetDevice(), gpu.GetPipelines());
+				REQUIRE_MESSAGE(pipelines.has_value(), pipelines.error().ToString());
+				Result<Scope<SceneRenderer>> renderer = SceneRenderer::Create(gpu.GetDevice(), **pipelines, cache, assets, { .Width = 32, .Height = 32 });
+				REQUIRE_MESSAGE(renderer.has_value(), renderer.error().ToString());
+				RenderSnapshot snapshot = MakeCubeSnapshot(32, 32, 100.0f);
+				snapshot.Environment.FallbackColor = glm::vec3(0.0f);
+				const auto centre = [&](AssetHandle material, const glm::vec3& direction)
+				{
+					snapshot.Meshes.front().Materials = { material };
+					snapshot.Lights.front().Direction = glm::normalize(direction);
+					snapshot.FrameIndex += 1;
+					const Image image = RenderToImage(gpu.GetDevice(), **renderer, snapshot);
+					return glm::ivec3(GetChannel(image, 16, 16, 0), GetChannel(image, 16, 16, 1), GetChannel(image, 16, 16, 2));
+				};
+				// Each render runs outside its CHECK: the helpers REQUIRE a successful render and readback.
+				const glm::ivec3 inPlane = centre(MapLessHandle, glm::vec3(-1.0f, -1.0f, 0.0f));
+				const glm::ivec3 ownMap = centre(MappedHandle, glm::vec3(-1.0f, -1.0f, 0.0f));
+				const glm::ivec3 tilted = centre(MapLessHandle, glm::vec3(-1.0f, -1.0f, -0.075f));
+				INFO("in its plane (", inPlane.x, ", ", inPlane.y, ", ", inPlane.z, "); its own flat map (", ownMap.x, ", ", ownMap.y, ", ", ownMap.z,
+					"); tilted into it (", tilted.x, ", ", tilted.y, ", ", tilted.z, ")");
+				CHECK(inPlane == glm::ivec3(0));
+				CHECK(ownMap.y > 10);
+				CHECK(tilted.y > 10);
 			}
 			gpu.GetDevice().RunGarbageCollection();
 		}
