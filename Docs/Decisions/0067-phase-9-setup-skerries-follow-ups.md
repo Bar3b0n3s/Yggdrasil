@@ -180,8 +180,9 @@ Every rule for loose light bodies stays as it was, the walk from light body to l
 So only the anchored test keeps every existing case. A wider rule would reverse M34's debris rule. "A character does not walk up a light Dynamic ramp, and walks up a heavy one" (a loose 50 kg wedge, from static ground) runs unchanged, so no existing case changes.
 
 **What it leaves** (`Docs/Backlog.md` §6, the light-body row):
-- A loose light body stays debris from static or heavy ground, and the character pushes it rather than climbs it: a light raft or dinghy that no joint moors, and light bodies joined only to each other.
-- A game moors a raft it wants stepped onto from a jetty with a joint, or makes it heavier than the character.
+- A loose light body stays debris from static or heavy ground, and the character pushes it rather than climbs it: a light raft or dinghy that only buoyancy holds up, with no joint mooring it, and light bodies joined only to each other.
+- **The lead accepted the joint-held rule as item 1's fix, and the limit with it** (2026-11-26). Boarding a floating boat or raft from a beach or from the water belongs to M55 (Riding and seating, phase 10, Skerries' brief S13), which decides it. The Backlog row names M55.
+- Until then a game moors a raft it wants stepped onto from a jetty with a joint, or makes it heavier than the character.
 
 ### Tests
 
