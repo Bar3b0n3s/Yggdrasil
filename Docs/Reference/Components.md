@@ -487,8 +487,8 @@ The scene's exposure (manual or automatic), tone mapping and grading, ambient oc
 |---|---|---|---|---|---|---|
 | `ExposureEV` | `Float` | `0` | -16 to 16 | EV |  | The exposure compensation in stops: the image is multiplied by 2^EV. |
 | `ExposureMode` | `ExposureMode` | `"Manual"` |  |  |  | Manual exposure, or automatic exposure from the image's luminance histogram. |
-| `AutoExposureMinEV` | `Float` | `-6` | -16 to 16 | EV |  | The darkest and brightest exposure automatic exposure may adapt to, in stops. |
-| `AutoExposureMaxEV` | `Float` | `12` | -16 to 16 | EV |  | The darkest and brightest exposure automatic exposure may adapt to, in stops. |
+| `AutoExposureMinEV` | `Float` | `-6` | -16 to 16 | EV |  | The least exposure automatic exposure may adapt to, in stops: it lifts only a scene whose metered exposure is below it, so lowering it never darkens a night (AutoExposureMaxEV bounds a night's brightening). |
+| `AutoExposureMaxEV` | `Float` | `12` | -16 to 16 | EV |  | The most exposure automatic exposure may adapt to, in stops: how far it may brighten a dark scene. Lower it to keep a night dark, since the metered exposure lifts any scene toward middle grey. |
 | `AutoExposureSpeedUp` | `Float` | `3` | 0.01 to 100 | EV/s |  | How many stops per second automatic exposure adapts towards a brighter or a darker exposure. |
 | `AutoExposureSpeedDown` | `Float` | `1` | 0.01 to 100 | EV/s |  | How many stops per second automatic exposure adapts towards a brighter or a darker exposure. |
 | `Tonemap` | `Tonemapper` | `"AgX"` |  |  |  | The tone mapping curve. |
@@ -512,8 +512,8 @@ Script members of `PostProcess`:
 | Member | Kind | Signature | Access | Modes | Description |
 |---|---|---|---|---|---|
 | `AntiAliasing` | proxy field | `AntiAliasing` | read/write | All | How edges are anti-aliased: none, FXAA (the default) or TAA. |
-| `AutoExposureMaxEV` | proxy field | `number` | read/write | All | The darkest and brightest exposure automatic exposure may adapt to, in stops. |
-| `AutoExposureMinEV` | proxy field | `number` | read/write | All | The darkest and brightest exposure automatic exposure may adapt to, in stops. |
+| `AutoExposureMaxEV` | proxy field | `number` | read/write | All | The most exposure automatic exposure may adapt to, in stops: how far it may brighten a dark scene. Lower it to keep a night dark, since the metered exposure lifts any scene toward middle grey. |
+| `AutoExposureMinEV` | proxy field | `number` | read/write | All | The least exposure automatic exposure may adapt to, in stops: it lifts only a scene whose metered exposure is below it, so lowering it never darkens a night (AutoExposureMaxEV bounds a night's brightening). |
 | `AutoExposureSpeedDown` | proxy field | `number` | read/write | All | How many stops per second automatic exposure adapts towards a brighter or a darker exposure. |
 | `AutoExposureSpeedUp` | proxy field | `number` | read/write | All | How many stops per second automatic exposure adapts towards a brighter or a darker exposure. |
 | `BloomEnabled` | proxy field | `boolean` | read/write | All | Whether bright areas bloom. |
@@ -1960,7 +1960,7 @@ The scene's distance and height fog, drawn over every surface, terrain, 3D sprit
 | Field | Type | Default | Range | Unit | Notes | Description |
 |---|---|---|---|---|---|---|
 | `Color` | `Color3` | `[0.5,0.55,0.6]` | 0 to 1 |  |  | The fog's linear colour. |
-| `AmbientTint` | `Float` | `0` | 0 to 1 |  |  | How much the environment's ambient light tints Color: 0 keeps Color, 1 multiplies it by the ambient light. |
+| `AmbientTint` | `Float` | `0` | 0 to 1 |  |  | How much the environment's ambient light tints Color: 0 keeps Color, 1 multiplies it by the ambient light. Under an enabled Sky the light is the sky's horizon toward each view ray, so with a white Color and 1 the fogged distance meets the sky without a seam and darkens with it. |
 | `Density` | `Float` | `0.02` | 0 to 10 | 1/m |  | The distance fog's density: the share of light it absorbs per metre of view depth, as an exponent. |
 | `StartDistance` | `Float` | `0` | 0 to 1e+05 | m |  | The view depth, in metres, where fog begins. |
 | `MaxOpacity` | `Float` | `1` | 0 to 1 |  |  | The most fog any point receives, from none (0) to fully fogged (1). |
@@ -1975,7 +1975,7 @@ Script members of `Fog`:
 
 | Member | Kind | Signature | Access | Modes | Description |
 |---|---|---|---|---|---|
-| `AmbientTint` | proxy field | `number` | read/write | All | How much the environment's ambient light tints Color: 0 keeps Color, 1 multiplies it by the ambient light. |
+| `AmbientTint` | proxy field | `number` | read/write | All | How much the environment's ambient light tints Color: 0 keeps Color, 1 multiplies it by the ambient light. Under an enabled Sky the light is the sky's horizon toward each view ray, so with a white Color and 1 the fogged distance meets the sky without a seam and darkens with it. |
 | `BaseHeight` | proxy field | `number` | read/write | All | The world height, in metres, where the height fog has HeightDensity. |
 | `Color` | proxy field | `Color` | read/write | All | The fog's linear colour. |
 | `Density` | proxy field | `number` | read/write | All | The distance fog's density: the share of light it absorbs per metre of view depth, as an exponent. |

@@ -12,6 +12,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <limits>
+#include <numbers>
 #include <span>
 #include <utility>
 #include <vector>
@@ -628,13 +629,34 @@ namespace Engine {
 			return static_cast<uint16_t>(sign | (static_cast<uint32_t>(biased) << 10U) | (static_cast<uint32_t>(significand) - 1024U));
 		}
 
+		glm::dvec3 GetFogHorizon(const FogConstants& fog, const glm::dvec3& ray)
+		{
+			const glm::dvec3 mean(fog.Horizon[0].w, fog.Horizon[1].w, fog.Horizon[2].w);
+			const double horizontal = ray.x * ray.x + ray.z * ray.z;
+			if (!(horizontal > 1e-12))
+				return mean;
+			const double pi = std::numbers::pi;
+			const double u = std::atan2(ray.x, -ray.z) / (2.0 * pi) + 0.5;
+			const double position = u * FogHorizonSamples - 0.5;
+			const double below = std::floor(position);
+			const double weight = position - below;
+			const auto samples = static_cast<int64_t>(FogHorizonSamples);
+			const auto first = static_cast<size_t>((static_cast<int64_t>(below) % samples + samples) % samples);
+			const size_t second = (first + 1) % FogHorizonSamples;
+			const glm::dvec3 atAzimuth = glm::mix(glm::dvec3(fog.Horizon[first]), glm::dvec3(fog.Horizon[second]), weight);
+			return glm::mix(mean, atAzimuth, std::clamp(horizontal, 0.0, 1.0));
+		}
+
 		namespace {
 
 			// The fog's colour along the unit view ray `ray`.
 			glm::dvec3 GetFogColor(const FogConstants& fog, const glm::dvec3& ray)
 			{
+				glm::dvec3 color(fog.Color);
+				if (fog.SkyTint > 0.0f)
+					color *= glm::mix(glm::dvec3(1.0), GetFogHorizon(fog, ray), static_cast<double>(fog.SkyTint));
 				const double alignment = std::clamp(glm::dot(ray, glm::dvec3(fog.SunDirection)), 0.0, 1.0);
-				return glm::dvec3(fog.Color) + glm::dvec3(fog.SunColor) * std::pow(alignment, static_cast<double>(fog.SunGlowExponent));
+				return color + glm::dvec3(fog.SunColor) * std::pow(alignment, static_cast<double>(fog.SunGlowExponent));
 			}
 
 			// Simpson's rule of `density` over [start, end], 4,096 intervals.

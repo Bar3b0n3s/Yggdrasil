@@ -275,7 +275,7 @@ namespace Engine {
 		slot.View.ReflectionView = 1;
 		slot.View.ClipPlane = clipPlane;
 		slot.View.CascadeDepthPlane = ComputeCascadeDepthPlane(frame.Camera);
-		slot.Fog = MakeFogConstants(snapshot.Fog, slot.Camera, snapshot.Lights, GetSkyGlowLight(snapshot), frame.Environment, frame.Fog.Enabled != 0);
+		slot.Fog = MakeFogConstants(snapshot.Fog, slot.Camera, snapshot.Lights, GetSkyGlowLight(snapshot), frame.Environment, frame.Fog.Enabled != 0, frame.Sky);
 		slot.Fog.SkyIsClearColor = frame.Fog.SkyIsClearColor;
 		return {};
 	}

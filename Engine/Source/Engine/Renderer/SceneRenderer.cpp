@@ -2052,8 +2052,9 @@ namespace Engine {
 		const GpuEnvironment* environment = environmentLit && !frame.Sky ? Cache->GetEnvironment(snapshot.Environment.Environment) : nullptr;
 		frame.Environment = frame.Sky ? Utils::MakeSkyEnvironmentConstants(snapshot.Sky) : Utils::MakeEnvironmentConstants(snapshot.Environment, environment);
 		// M32 (Docs/Decisions/0047-m32-fog-ssr.md decision 5): the view's fog, in the views that light with the environment.
-		// M45: the glow follows a Sky's Sun (with a Sky, the fog's tinted colour is the sky's GPU copy's).
-		frame.Fog = MakeFogConstants(snapshot.Fog, camera, snapshot.Lights, GetSkyGlowLight(snapshot), frame.Environment, environmentLit);
+		// M45: the glow follows a Sky's Sun. ADR 0067 item 4: with a Sky, the fog's colour is tinted by the sky's horizon, which
+		// the sky's GPU copy writes (RecordSkyLighting).
+		frame.Fog = MakeFogConstants(snapshot.Fog, camera, snapshot.Lights, GetSkyGlowLight(snapshot), frame.Environment, environmentLit, frame.Sky);
 		frame.EnvironmentSpecular = frame.Sky ? SkyResources->Specular : (environment != nullptr ? environment->Specular : Pipelines->BlackCube);
 		frame.EnvironmentSkybox = environment != nullptr ? environment->Skybox : nvrhi::TextureHandle();
 		// M32's milestone review: a view whose cleared pixels no skybox draws over has its clear colour for a sky, which the

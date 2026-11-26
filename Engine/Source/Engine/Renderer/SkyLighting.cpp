@@ -30,6 +30,11 @@ namespace Engine {
 
 	namespace Utils {
 
+		// ADR 0067 item 4: the fog's horizon samples are the sky-view LUT's columns, and CSSkyFinalize's first group sums them
+		// three a thread.
+		static_assert(FogHorizonSamples == SkyViewLutWidth, "the fog's horizon takes one sample per column of the sky-view LUT");
+		static_assert(FogHorizonSamples == 3 * SkyFinalizeGroupSize, "CSSkyFinalize's first group sums the fog's horizon three samples a thread");
+
 		constexpr std::string_view SkyComputeProgram = "Sky";
 		// The Sky program's compute registers (Passes/Sky.slang).
 		constexpr uint32_t SkyComputeConstantsSlot = 1;
@@ -103,7 +108,8 @@ namespace Engine {
 				case SkyEntry::SkyFinalize:
 					name = "SkyFinalize";
 					function = "CSSkyFinalize";
-					layout.bindings = { BindingLayoutItem::ConstantBuffer(SkyComputeConstantsSlot), BindingLayoutItem::StructuredBuffer_SRV(SkyComputeTotalsSlot),
+					layout.bindings = { BindingLayoutItem::ConstantBuffer(SkyComputeConstantsSlot), BindingLayoutItem::Texture_SRV(SkyComputeSkyViewSlot),
+						BindingLayoutItem::Sampler(SkyComputeLinearWrapUSlot), BindingLayoutItem::StructuredBuffer_SRV(SkyComputeTotalsSlot),
 						BindingLayoutItem::StructuredBuffer_UAV(SkyComputeResultsSlot) };
 					break;
 				default:
@@ -249,7 +255,7 @@ namespace Engine {
 		return Utils::WrapCloudOffset(speed * stepped);
 	}
 
-	SkyConstants MakeSkyConstants(const RenderSky& sky, std::span<const LightData> lights, const CameraData& camera, const RenderFog& fog)
+	SkyConstants MakeSkyConstants(const RenderSky& sky, std::span<const LightData> lights, const CameraData& camera)
 	{
 		SkyConstants constants;
 		const SkyAtmosphere atmosphere = MakeSkyAtmosphere(sky.Haze, sky.Overcast, sky.GroundAlbedo);
@@ -312,8 +318,6 @@ namespace Engine {
 		constants.CloudCoverage = Utils::ClampSkyFloat(sky.Clouds, 0.0f, 1.0f, 0.0f);
 		constants.CloudHeight = SkyCloudHeight;
 		constants.CloudOffset = ComputeSkyCloudOffset(sky.CloudSpeed, sky.SimulationTime, 0.0);
-		constants.FogColor = Utils::MakeSkyColorUsable(fog.Color);
-		constants.FogAmbientTint = Utils::ClampSkyFloat(fog.AmbientTint, 0.0f, 1.0f, 0.0f);
 		return constants;
 	}
 
@@ -324,9 +328,7 @@ namespace Engine {
 		// The image-based light is taken at sea level and with the stepped clouds: the camera and the live drift are not in it.
 		key.Constants.CameraAltitude = 0.0f;
 		key.Constants.CloudOffset = glm::vec2(0.0f);
-		// The fog's colour and the Intensity are the finalize's, every frame (and the shaders' EnvironmentConstants::Intensity).
-		key.Constants.FogColor = glm::vec3(0.0f);
-		key.Constants.FogAmbientTint = 0.0f;
+		// The Intensity is the finalize's, every frame (and the shaders' EnvironmentConstants::Intensity).
 		key.Constants.Intensity = 0.0f;
 		// The update draws no disc and no star, and the overcast reaches it through the Mie terms alone (the W45.2 review's
 		// finding 2): what only the Sky pass reads is not in the key.
@@ -594,11 +596,14 @@ namespace Engine {
 	Status SkyLightingPass::RecordFinalize(nvrhi::ICommandList& commandList, PassBindingCache& bindings, const SkyViewResources& resources)
 	{
 		using nvrhi::BindingSetItem;
+		// ADR 0067 item 4: the camera's sky-view LUT (RecordLuts' every-frame one) holds the horizon the fog takes.
 		return Dispatch(commandList, bindings, m_State->Sky[static_cast<size_t>(Utils::SkyEntry::SkyFinalize)],
 			{ .bindings = { BindingSetItem::ConstantBuffer(Utils::SkyComputeConstantsSlot, resources.Constants),
+				  BindingSetItem::Texture_SRV(Utils::SkyComputeSkyViewSlot, resources.SkyView),
+				  BindingSetItem::Sampler(Utils::SkyComputeLinearWrapUSlot, m_State->LinearWrapU),
 				  BindingSetItem::StructuredBuffer_SRV(Utils::SkyComputeTotalsSlot, resources.Totals),
 				  BindingSetItem::StructuredBuffer_UAV(Utils::SkyComputeResultsSlot, resources.Results) } },
-			nullptr, 0, glm::uvec3(1, 1, 1));
+			nullptr, 0, glm::uvec3(FogHorizonSamples / SkyFinalizeGroupSize, 1, 1));
 	}
 
 	Status SkyLightingPass::RecordProbeRelight(nvrhi::ICommandList& commandList, PassBindingCache& bindings, const SkyViewResources& resources, nvrhi::IBuffer& relight,
@@ -656,7 +661,7 @@ namespace Engine {
 				sizeof(EnvironmentConstants::IrradianceSH9));
 		for (nvrhi::IBuffer* fog : fogs)
 			if (fog != nullptr)
-				commandList.copyBuffer(fog, offsetof(FogConstants, Color), results, SkyResultsFogColor * Element, sizeof(FogConstants::Color));
+				commandList.copyBuffer(fog, offsetof(FogConstants, Horizon), results, SkyResultsFogHorizon * Element, sizeof(FogConstants::Horizon));
 		if (probes == nullptr)
 			return;
 		const uint32_t count = std::min(reflectionProbes, MaxViewReflectionProbes);

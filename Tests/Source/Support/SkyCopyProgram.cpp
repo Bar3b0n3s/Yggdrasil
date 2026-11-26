@@ -10,7 +10,8 @@ namespace Engine {
 
 	namespace Test {
 
-		static_assert(SkyCopyReadbackCount == 14 + 2 * MaxViewReflectionProbes, "CSTestCopyRead writes each reflection probe's two vectors");
+		static_assert(SkyCopyReadbackCount == 14 + 2 * MaxViewReflectionProbes + 2,
+			"CSTestCopyRead writes each reflection probe's two vectors, then the fog's first and last horizon samples");
 
 		PipelineLayoutDescription MakeSkyCopyWriteLayoutDescription()
 		{

@@ -11,7 +11,9 @@
 // HeightDensity e^(-k (h_low - BaseHeight)) L G(k |dH|), where k is HeightFalloff, h_low the lower of the path's heights at
 // StartDistance and at z, dH its rise over L and G(x) = (1 - e^(-x)) / x. The fog amount is
 // min(1 - e^(-depth), MaxOpacity) and its colour Fog.Color plus the sun glow, SunColor * max(dot(ray, SunDirection), 0) ^
-// SunGlowExponent along the view ray. A blended colour becomes c (1 - a) + F a, an additive one c (1 - a). The sky, at
+// SunGlowExponent along the view ray; under an enabled Sky (ADR 0067 item 4) Fog.Color is tinted by the sky's horizon toward
+// the ray's azimuth, Color * lerp(1, horizon, SkyTint), so the fogged distance meets the sky at the horizon without a seam
+// and darkens with it. A blended colour becomes c (1 - a) + F a, an additive one c (1 - a). The sky, at
 // infinite depth, takes the limit: MaxOpacity with distance fog, else the height fog's integral to infinity, which converges
 // only for a ray that climbs. The density's exponent is clamped to FogMaxExponent, so no term overflows, and a camera high
 // above a thin layer of height fog still sees it below (a path's density read at its top would underflow to 0).
@@ -21,6 +23,7 @@
 
 // The largest exponent a fog term takes: e^80 is about 5.5e34, far inside binary32's range.
 static const float FogMaxExponent = 80.0;
+static const float FogPi = 3.14159265358979;
 
 // G(x) = (1 - e^(-x)) / x for x >= 0, the share of a path's length that a density falling at the rate x over it, from its
 // value at the path's start, weighs: 1 at 0, in (0, 1].
@@ -37,10 +40,39 @@ float GetFogHeightDensity(float height)
 	return Fog.HeightDensity * exp(min(-Fog.HeightFalloff * (height - Fog.BaseHeight), FogMaxExponent));
 }
 
-// The fog's colour along the unit view ray `ray`: Fog.Color plus the sun glow.
+// ADR 0067 item 4: the sky's horizon toward the unit world direction `ray`: Fog.Horizon at the ray's azimuth, interpolated as
+// the sky-view LUT is (linearly between its columns' centres, wrapping in azimuth, u = atan2(x, -z) / 2 pi + 0.5,
+// Common/Atmosphere.slang's GetSkyViewLutUv), faded toward the horizon's mean (the w of Horizon[0], [1] and [2]) by the
+// square of the ray's horizontal length, 1 - y^2 (the squared cosine of its elevation): a level ray takes its azimuth's
+// horizon, and toward the zenith and the nadir, where every azimuth meets, the mean takes over, so a ray steeply up or down
+// shows no pattern by azimuth (1 degree from the zenith, 0.03 % of its azimuth's horizon remains).
+float3 GetFogHorizon(float3 ray)
+{
+	const float3 mean = float3(Fog.Horizon[0].w, Fog.Horizon[1].w, Fog.Horizon[2].w);
+	const float horizontal = dot(ray.xz, ray.xz);
+	if (!(horizontal > 1e-12))
+		return mean;
+	const float u = atan2(ray.x, -ray.z) / (2.0 * FogPi) + 0.5;
+	const float position = u * float(FogHorizonSamples) - 0.5;
+	const float below = floor(position);
+	const float weight = position - below;
+	int first = int(below);
+	if (first < 0)
+		first += int(FogHorizonSamples);
+	int second = first + 1;
+	if (second >= int(FogHorizonSamples))
+		second -= int(FogHorizonSamples);
+	return lerp(mean, lerp(Fog.Horizon[first].rgb, Fog.Horizon[second].rgb, weight), saturate(horizontal));
+}
+
+// The fog's colour along the unit view ray `ray`: Fog.Color, under an enabled Sky tinted by its horizon toward the ray
+// (SkyTint), plus the sun glow.
 float3 GetFogColor(float3 ray)
 {
-	return Fog.Color + Fog.SunColor * pow(saturate(dot(ray, Fog.SunDirection)), Fog.SunGlowExponent);
+	float3 color = Fog.Color;
+	if (Fog.SkyTint > 0.0)
+		color *= lerp(float3(1.0, 1.0, 1.0), GetFogHorizon(ray), Fog.SkyTint);
+	return color + Fog.SunColor * pow(saturate(dot(ray, Fog.SunDirection)), Fog.SunGlowExponent);
 }
 
 // The fog of the world point `worldPosition` fogged from the view depth `startDistance` on: rgb its colour, a its amount.

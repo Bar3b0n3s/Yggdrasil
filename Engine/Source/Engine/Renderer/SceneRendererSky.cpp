@@ -43,7 +43,7 @@ namespace Engine {
 			SkyResources = std::move(*created);
 		}
 		frame.Sky = true;
-		frame.SkyView = MakeSkyConstants(snapshot.Sky, snapshot.Lights, camera, snapshot.Fog);
+		frame.SkyView = MakeSkyConstants(snapshot.Sky, snapshot.Lights, camera);
 		frame.SkyLuts = SkyLutKey{ .Haze = snapshot.Sky.Haze, .Overcast = snapshot.Sky.Overcast, .GroundAlbedo = snapshot.Sky.GroundAlbedo };
 		frame.SkyLighting = MakeSkyLightingKey(frame.SkyView, snapshot.Sky);
 		frame.SkyLutUpdate = SkyResources->LutKey != frame.SkyLuts;
@@ -96,7 +96,7 @@ namespace Engine {
 			if (recorded)
 			{
 				++dispatches;
-				// The view's fog and each drawn mirror slot's; the reflection probes' scales follow in the ProbeRelight row.
+				// The view's fog's horizon and each drawn mirror slot's; the reflection probes' scales follow in the ProbeRelight row.
 				std::array<nvrhi::IBuffer*, 1 + MaxPlanarReflectionsPerView> fogs{};
 				size_t fogCount = 0;
 				fogs[fogCount++] = FogConstantsBuffer.Get();

@@ -136,13 +136,19 @@ namespace Engine {
 
 		// --- Fog (M32, Docs/Decisions/0047-m32-fog-ssr.md decision 3) ------------------------------------------------------
 
+		// ADR 0067 item 4: the sky's horizon toward the unit world direction `ray` under `fog`: its Horizon samples interpolated
+		// linearly between their azimuths ((i + 0.5) / FogHorizonSamples of a turn from -pi, atan2(x, -z)), wrapping, then faded
+		// toward their mean (the w of Horizon[0], [1] and [2]) by the square of the ray's horizontal length, x^2 + z^2; a vertical
+		// ray takes the mean.
+		[[nodiscard]] glm::dvec3 GetFogHorizon(const FogConstants& fog, const glm::dvec3& ray);
+
 		// The fog of the world point `position` under `fog` (Shared/FogConstants.h's members; Enabled is not read): rgb the fog's
-		// colour, Color plus SunColor times max(dot(ray, SunDirection), 0)^SunGlowExponent along the unit view ray, and a its
-		// amount, min(1 - e^(-tau), MaxOpacity). tau integrates Density plus HeightDensity e^(-HeightFalloff (h - BaseHeight))
-		// over the view depths t from StartDistance to the point's depth z, h moving linearly from the eye point's height (t =
-		// 0) to the point's (t = z); the eye point is CameraPosition, or for an orthographic fog the point moved back along
-		// ViewForward to the camera's plane. Integrated numerically (Simpson's rule, 4,096 intervals), not by the shaders'
-		// closed form.
+		// colour, Color (times lerp(1, GetFogHorizon, SkyTint) when SkyTint is positive) plus SunColor times max(dot(ray,
+		// SunDirection), 0)^SunGlowExponent along the unit view ray, and a its amount, min(1 - e^(-tau), MaxOpacity). tau
+		// integrates Density plus HeightDensity e^(-HeightFalloff (h - BaseHeight)) over the view depths t from StartDistance to
+		// the point's depth z, h moving linearly from the eye point's height (t = 0) to the point's (t = z); the eye point is
+		// CameraPosition, or for an orthographic fog the point moved back along ViewForward to the camera's plane. Integrated
+		// numerically (Simpson's rule, 4,096 intervals), not by the shaders' closed form.
 		[[nodiscard]] glm::dvec4 EvaluateFog(const FogConstants& fog, const glm::dvec3& position);
 		// The fog of the sky along the unit world `direction` from the eye point `eye`: the same colour, and an amount of
 		// MaxOpacity with distance fog (Density > 0) or a ray that does not climb, else the height fog integrated to infinite

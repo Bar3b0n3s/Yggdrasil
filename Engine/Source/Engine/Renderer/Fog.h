@@ -25,11 +25,14 @@ namespace Engine {
 	// The view's FogConstants (Shared/FogConstants.h) for `fog`, seen by `camera`, with `lights[glowLight]` as the sun (M45,
 	// Docs/Decisions/0063-m45-sky-and-time-of-day.md decision 3: GetSkyGlowLight, Renderer/SkyAtmosphere.h, an enabled Sky's Sun
 	// light, else the first directional light of `lights`) and `environment` (the view's EnvironmentConstants) as the ambient
-	// light:
+	// light, in a view an enabled Sky lights when `skyLit` (SceneRenderer's PrepareSky took it):
 	//   - Enabled: `fogged` (the view applies fog: a Lit view with a camera, outside the wireframe) and fog.Enabled; every other
 	//     member is filled either way;
 	//   - Color: fog.Color times lerp(1, ambient, AmbientTint), ambient being the environment's mean SH9 irradiance / pi
 	//     (IrradianceSH9[0] times the SH basis' constant term, 0.282095) with an environment map, its AmbientColor without;
+	//     when `skyLit`, fog.Color alone, and SkyTint the AmbientTint: the shaders tint it by the sky's horizon toward each view
+	//     ray instead (ADR 0067 item 4; Common/Fog.slang's GetFogColor), from Horizon, which the sky's GPU copy writes
+	//     (RecordSkyResultCopies) and which is zero here. Without `skyLit`, SkyTint is 0;
 	//   - CameraPosition and ViewForward: camera.Position and the camera's -Z axis in world space (from camera.View, normalized;
 	//     -Z when the matrix holds none); Orthographic for an orthographic projection;
 	//   - SunDirection and SunColor: toward the glow light (its -Direction, normalized) and fog.SunGlow times its Color times its
@@ -43,6 +46,6 @@ namespace Engine {
 	//     whose cleared pixels no skybox draws over (M32's milestone review).
 	// Pure, thread-safe.
 	[[nodiscard]] FogConstants MakeFogConstants(const RenderFog& fog, const CameraData& camera, std::span<const LightData> lights,
-		std::optional<size_t> glowLight, const EnvironmentConstants& environment, bool fogged);
+		std::optional<size_t> glowLight, const EnvironmentConstants& environment, bool fogged, bool skyLit);
 
 }

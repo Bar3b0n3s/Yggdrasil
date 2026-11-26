@@ -7,7 +7,8 @@
 //   - CSSkyCube: the image-based light's cube, level 0, from the sea-level LUT and the clouds at their stepped offset (no
 //     discs, no stars), the ground below the horizon;
 //   - CSSkyFinalize: the reduced radiance SH9 (EnvironmentBake's CSProjectIrradiance and CSReduceIrradiance) to the
-//     irradiance SH9 times Intensity and the fog's tinted colour, into SkyResults;
+//     irradiance SH9 times Intensity, and the camera's horizon times Intensity for the fog (ADR 0067 item 4), into
+//     SkyResults;
 //   - CSProbeRelight: the relit irradiance volumes and the reflection probes' relit intensities (ProbeRelight);
 //   - VSMain, PSMain: the Sky pass, a fullscreen triangle at depth 0 as the Skybox's.
 // Every value is radiance in §8.5's artist units: the lights' authored Color times Intensity scatter.
@@ -53,7 +54,6 @@ static const float SkyMaxHalf = 65504.0;
 static const uint SkyShTerms = 10;
 // EnvironmentData::IrradianceShWindow, the Hanning window's width in bands.
 static const float SkyIrradianceShWindow = 4.0;
-static const float SkyShConstantTerm = 0.282094791773878;
 
 float3 ClampHalf(float3 value)
 {
@@ -413,30 +413,58 @@ void CSSkyCube(uint3 id : SV_DispatchThreadID)
 	CubeDestination[id] = float4(ClampHalf(radiance), 1.0);
 }
 
-// The irradiance SH9 of the sky's radiance totals (EnvironmentBaker's MakeIrradianceSH9 on the GPU: normalized by the solid
-// angle, the clamped cosine's lobe per band, the Hanning window) times Intensity, and the fog's colour tinted by its constant
-// term (MakeFogConstants' rule), into SkyResults. One thread.
-[shader("compute")]
-[numthreads(1, 1, 1)]
-void CSSkyFinalize(uint3 id : SV_DispatchThreadID)
+// ADR 0067 item 4: the fog's horizon sample `index`: the camera's sky-view LUT (SampleSkyView, as the Sky pass samples it)
+// along the level direction of column `index`'s azimuth, times Intensity, clamped as the Sky pass clamps its radiance. Level,
+// not the atmosphere's own horizon (which dips below it with the camera's altitude): a flat world's far ground meets the sky
+// along the level ray.
+float3 GetSkyFogHorizonSample(uint index)
 {
+	const float azimuth = ((float(index) + 0.5) / float(FogHorizonSamples) - 0.5) * 2.0 * AtmospherePi;
+	const float3 level = float3(sin(azimuth), 0.0, -cos(azimuth));
+	return min(SampleSkyView(level, Sky.BottomRadius + Sky.CameraAltitude) * Sky.Intensity, float3(SkyMaxHalf, SkyMaxHalf, SkyMaxHalf));
+}
+
+// The first group's sums of the fog's horizon samples, which it reduces to their mean.
+groupshared float3 SkyFogHorizonSums[64]; // SkyFinalizeGroupSize
+
+// The irradiance SH9 of the sky's radiance totals (EnvironmentBaker's MakeIrradianceSH9 on the GPU: normalized by the solid
+// angle, the clamped cosine's lobe per band, the Hanning window) times Intensity (thread 0), and the fog's horizon (ADR 0067
+// item 4) into SkyResults: thread i writes sample i (GetSkyFogHorizonSample) in xyz; the first group also sums the samples,
+// each of its threads three (i, i + 64 and i + 128), reduces the sums in a fixed order and writes their mean's r, g and b in
+// the w of samples 0, 1 and 2 (the other w 0), so no two threads write one element. FogHorizonSamples threads in groups of
+// SkyFinalizeGroupSize (static_asserted three).
+[shader("compute")]
+[numthreads(64, 1, 1)] // SkyFinalizeGroupSize
+void CSSkyFinalize(uint3 id : SV_DispatchThreadID, uint3 group : SV_GroupID, uint lane : SV_GroupIndex)
+{
+	const float3 horizon = GetSkyFogHorizonSample(id.x);
+	float mean = 0.0;
+	if (group.x == 0)
+	{
+		SkyFogHorizonSums[lane] = horizon + GetSkyFogHorizonSample(lane + 64) + GetSkyFogHorizonSample(lane + 128);
+		GroupMemoryBarrierWithGroupSync();
+		for (uint stride = 32; stride > 0; stride /= 2)
+		{
+			if (lane < stride)
+				SkyFogHorizonSums[lane] += SkyFogHorizonSums[lane + stride];
+			GroupMemoryBarrierWithGroupSync();
+		}
+		if (lane < 3)
+			mean = SkyFogHorizonSums[0][lane] / float(FogHorizonSamples);
+	}
+	Results[SkyResultsFogHorizon + id.x] = float4(horizon, mean);
 	if (id.x != 0)
 		return;
 	const float solidAngle = RadianceTotals[SkyShTerms - 1].x;
 	const float normalization = solidAngle > 0.0 ? 4.0 * AtmospherePi / solidAngle : 0.0;
 	const float lobes[3] = { 1.0, 2.0 / 3.0, 0.25 };
-	float3 constantTerm = float3(0.0, 0.0, 0.0);
 	for (uint index = 0; index < 9; ++index)
 	{
 		const uint band = index == 0 ? 0u : (index < 4 ? 1u : 2u);
 		const float window = (1.0 + cos(AtmospherePi * float(band) / SkyIrradianceShWindow)) * 0.5;
 		const float3 coefficient = RadianceTotals[index].xyz * (normalization * lobes[band] * window * Sky.Intensity);
 		Results[SkyResultsIrradiance + index] = float4(coefficient, 0.0);
-		if (index == 0)
-			constantTerm = coefficient;
 	}
-	const float3 ambient = max(constantTerm * SkyShConstantTerm, float3(0.0, 0.0, 0.0));
-	Results[SkyResultsFogColor] = float4(Sky.FogColor * lerp(float3(1.0, 1.0, 1.0), ambient, Sky.FogAmbientTint), 0.0);
 }
 
 // The largest scale a reflection probe inside a relit volume takes (Renderer/ProbeRelight.h's MaxReflectionRelightScale).
@@ -585,7 +613,7 @@ void CSTestCopyWrite(uint3 dispatchThreadID : SV_DispatchThreadID)
 
 // The constant buffers as the passes see them: EnvironmentConstants' members in order (the nine SH9, then AmbientColor with
 // Intensity, the rotation with the lods, and the flag's bits), FogConstants' Color with Density and CameraPosition with
-// StartDistance, then each reflection probe's AxisScale and Lookup.
+// StartDistance, then each reflection probe's AxisScale and Lookup, then FogConstants' first and last Horizon samples.
 [shader("compute")]
 [numthreads(1, 1, 1)]
 void CSTestCopyRead(uint3 dispatchThreadID : SV_DispatchThreadID)
@@ -604,4 +632,6 @@ void CSTestCopyRead(uint3 dispatchThreadID : SV_DispatchThreadID)
 		TestReadback[14 + 2 * probe] = Probes.Reflections[probe].AxisScale;
 		TestReadback[15 + 2 * probe] = Probes.Reflections[probe].Lookup;
 	}
+	TestReadback[14 + 2 * MaxViewReflectionProbes] = Fog.Horizon[0];
+	TestReadback[15 + 2 * MaxViewReflectionProbes] = Fog.Horizon[FogHorizonSamples - 1];
 }

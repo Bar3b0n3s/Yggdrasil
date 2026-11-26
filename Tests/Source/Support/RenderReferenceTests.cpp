@@ -511,6 +511,59 @@ namespace Engine {
 			fog.HeightDensity = 0.0f;
 			CHECK(Test::EvaluateSkyFog(fog, up, glm::dvec3(0.0, 1.0, 0.0)).a == 0.0);
 		}
+
+		TEST_CASE("RenderReference: the fog's horizon interpolates its samples by azimuth, wrapping, fades to their mean toward the zenith "
+				  "and the nadir, and tints Color by SkyTint")
+		{
+			// ADR 0067 item 4: sample i lies at the azimuth atan2(x, -z) = (i + 0.5) / FogHorizonSamples of a turn from -pi; the w
+			// of samples 0, 1 and 2 hold the mean's r, g and b.
+			FogConstants fog;
+			for (uint32_t sample = 0; sample < FogHorizonSamples; ++sample)
+				fog.Horizon[sample] = glm::vec4(static_cast<float>(sample), 1.0f, 2.0f, 0.0f);
+			const glm::dvec3 mean(100.0, 1.0, 2.0);
+			fog.Horizon[0].w = 100.0f;
+			fog.Horizon[1].w = 1.0f;
+			fog.Horizon[2].w = 2.0f;
+			const auto toward = [](double turns)
+			{
+				const double azimuth = (turns - 0.5) * 2.0 * glm::pi<double>();
+				return glm::dvec3(std::sin(azimuth), 0.0, -std::cos(azimuth));
+			};
+			const double centre = 1.0 / FogHorizonSamples;
+			CHECK(Test::GetFogHorizon(fog, toward(10.5 * centre)).r == doctest::Approx(10.0));
+			CHECK(Test::GetFogHorizon(fog, toward(11.0 * centre)).r == doctest::Approx(10.5));
+			// A raised or lowered ray fades toward the mean by its horizontal length squared, 1 - y^2: 1/5 at y = 2/sqrt(5).
+			for (const double up : { 2.0, -2.0 })
+			{
+				CAPTURE(up);
+				const glm::dvec3 steep = glm::normalize(toward(11.0 * centre) + glm::dvec3(0.0, up, 0.0));
+				const glm::dvec3 horizon = Test::GetFogHorizon(fog, steep);
+				CHECK(horizon.r == doctest::Approx(100.0 + (10.5 - 100.0) / 5.0));
+				CHECK(horizon.g == doctest::Approx(1.0));
+			}
+			// Toward -Z (turns 0.5) lies halfway between the middle samples; across the seam behind, between the last and the first.
+			const double last = static_cast<double>(FogHorizonSamples - 1);
+			CHECK(Test::GetFogHorizon(fog, glm::dvec3(0.0, 0.0, -1.0)).r == doctest::Approx(last / 2.0));
+			CHECK(Test::GetFogHorizon(fog, toward(0.0)).r == doctest::Approx(last / 2.0));
+			CHECK(Test::GetFogHorizon(fog, toward(0.25 * centre)).r == doctest::Approx(last * 0.25));
+			// A vertical ray, up or down, takes the mean.
+			CHECK(Test::GetFogHorizon(fog, glm::dvec3(0.0, -1.0, 0.0)) == mean);
+			CHECK(Test::GetFogHorizon(fog, glm::dvec3(0.0, 1.0, 0.0)) == mean);
+
+			// The colour: Color times lerp(1, horizon, SkyTint), a distance fog seen along a ray toward sample 10's azimuth.
+			fog.Color = glm::vec3(0.5f, 0.25f, 1.0f);
+			fog.Density = 1.0f;
+			fog.MaxOpacity = 1.0f;
+			fog.ViewForward = glm::vec3(0.0f, 0.0f, -1.0f);
+			fog.SunGlowExponent = 1.0f;
+			fog.SkyTint = 0.5f;
+			const glm::dvec4 fogged = Test::EvaluateSkyFog(fog, toward(10.5 * centre), glm::dvec3(0.0));
+			CHECK(fogged.r == doctest::Approx(0.5 * (0.5 + 0.5 * 10.0)));
+			CHECK(fogged.g == doctest::Approx(0.25 * (0.5 + 0.5 * 1.0)));
+			CHECK(fogged.b == doctest::Approx(1.0 * (0.5 + 0.5 * 2.0)));
+			fog.SkyTint = 0.0f;
+			CHECK(Test::EvaluateSkyFog(fog, toward(10.5 * centre), glm::dvec3(0.0)).r == doctest::Approx(0.5));
+		}
 	}
 
 }

@@ -341,10 +341,12 @@ namespace Engine {
 				{ .Min = -Utils::MaxExposureEV, .Max = Utils::MaxExposureEV, .Unit = "EV" })
 			.Field("ExposureMode", &PostProcessComponent::ExposureMode, "Manual exposure, or automatic exposure from the image's luminance histogram.")
 			.Field("AutoExposureMinEV", &PostProcessComponent::AutoExposureMinEV,
-				"The darkest and brightest exposure automatic exposure may adapt to, in stops.",
+				"The least exposure automatic exposure may adapt to, in stops: it lifts only a scene whose metered exposure is below it, so "
+				"lowering it never darkens a night (AutoExposureMaxEV bounds a night's brightening).",
 				{ .Min = -Utils::MaxExposureEV, .Max = Utils::MaxExposureEV, .Unit = "EV" })
 			.Field("AutoExposureMaxEV", &PostProcessComponent::AutoExposureMaxEV,
-				"The darkest and brightest exposure automatic exposure may adapt to, in stops.",
+				"The most exposure automatic exposure may adapt to, in stops: how far it may brighten a dark scene. Lower it to keep a night "
+				"dark, since the metered exposure lifts any scene toward middle grey.",
 				{ .Min = -Utils::MaxExposureEV, .Max = Utils::MaxExposureEV, .Unit = "EV" })
 			.Field("AutoExposureSpeedUp", &PostProcessComponent::AutoExposureSpeedUp,
 				"How many stops per second automatic exposure adapts towards a brighter or a darker exposure.",

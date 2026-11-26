@@ -24,7 +24,8 @@
 //     horizon), its mip chain, the GGX prefilter into the specular cube and the radiance SH9's projection and reduction, with
 //     EnvironmentBake's CSDownsampleCube, CSPrefilterSpecular, CSProjectIrradiance and CSReduceIrradiance and their layouts
 //     (EnvironmentBaker::GetLayoutDescriptions), the same SPIR-V, so every import bake stays byte-identical. Then, every frame,
-//     CSSkyFinalize (the irradiance SH9 times Intensity and the fog's tinted colour into SkyResults) and RecordSkyResultCopies.
+//     CSSkyFinalize (the irradiance SH9 times Intensity, and the camera's horizon times Intensity for the fog, ADR 0067 item 4,
+//     into SkyResults) and RecordSkyResultCopies.
 //   - ProbeRelight (decision 3's "Relit probes", Renderer/ProbeRelight.h): when the view shades a relightable irradiance volume
 //     and its light changed or its probes were copied again, CSProbeRelight writes each such volume's relit probes into the
 //     view's IrradianceProbes copy (t13); then, every frame the view has a reflection probe, each reflection probe's relit
@@ -71,7 +72,7 @@ namespace Engine {
 
 	// The image-based light's key (decision 3): the view's SkyConstants with what the update does not read cleared (the
 	// camera's altitude and the live cloud offset, since the light is taken at sea level with the clouds at their stepped
-	// offset; the fog and Intensity, which the finalize applies every frame; the discs, the stars and Overcast, whose Mie
+	// offset; Intensity, which the finalize applies every frame; the discs, the stars and Overcast, whose Mie
 	// terms stay; and the moon's direction, fraction and flag while no Moon light lights it), and the clouds' offset at
 	// SkyCloudLightingStep while they cover anything. Equal keys give the same light.
 	struct SkyLightingKey
@@ -102,14 +103,14 @@ namespace Engine {
 		std::optional<SkyLightingKey> LightingKey{}; // the light the cubes and totals hold
 	};
 
-	// The view's SkyConstants for its enabled `sky`, the snapshot's `lights`, its `camera` and its `fog` (Shared/SkyConstants.h's
+	// The view's SkyConstants for its enabled `sky`, the snapshot's `lights` and its `camera` (Shared/SkyConstants.h's
 	// members): MakeSkyAtmosphere's coefficients, ComputeSkyCameraAltitude, the Sun (toward it from its light, +Y without one;
 	// the illuminance it scatters: SunLightColor times its light's Intensity, zero without one; the disc: half its LightAngle
 	// and SunDisc over the disc's solid angle, 0 for a LightAngle of 0), the Moon (MoonDirection; half MoonSize; MoonLightColor
 	// times its light's Intensity, zero without a Moon light; ComputeMoonIlluminatedFraction), ComputeSkyStarFrame's rows, the
-	// clouds (the live offset ComputeSkyCloudOffset with no step), and the fog's Color and AmbientTint made usable as
-	// MakeFogConstants makes them. Non-finite or out-of-range values take the component's range or default. Pure; DetMath.
-	[[nodiscard]] SkyConstants MakeSkyConstants(const RenderSky& sky, std::span<const LightData> lights, const CameraData& camera, const RenderFog& fog);
+	// clouds (the live offset ComputeSkyCloudOffset with no step). Non-finite or out-of-range values take the component's range
+	// or default. Pure; DetMath.
+	[[nodiscard]] SkyConstants MakeSkyConstants(const RenderSky& sky, std::span<const LightData> lights, const CameraData& camera);
 
 	// CloudSpeed (each component clamped to [-100, 100], a non-finite one 0) times `simulationTime` (0 when negative or not
 	// finite), floored to a multiple of `step` seconds when `step` is positive, in double, wrapped to the cloud noise's period
@@ -169,7 +170,8 @@ namespace Engine {
 		// resources.Totals. Returns the dispatches recorded. Errors: as above.
 		[[nodiscard]] Result<uint32_t> RecordCubeLighting(nvrhi::ICommandList& commandList, PassBindingCache& bindings, const SkyViewResources& resources);
 
-		// The SkyIbl row's every-frame part: CSSkyFinalize into resources.Results. Errors: as above.
+		// The SkyIbl row's every-frame part: CSSkyFinalize into resources.Results, reading resources.SkyView (the camera's sky-view
+		// LUT RecordLuts recorded) for the fog's horizon. Errors: as above.
 		[[nodiscard]] Status RecordFinalize(nvrhi::ICommandList& commandList, PassBindingCache& bindings, const SkyViewResources& resources);
 
 		// The ProbeRelight row's relight of one volume (W45.3): CSProbeRelight's SkyRelightModeVolume over `probeCount` probes of
@@ -197,9 +199,9 @@ namespace Engine {
 
 	// Records the copies of `results` (SkyResultsCount float4 elements, Shared/SkyConstants.h) into the view's constant buffers,
 	// after the command list's CPU writes of them: the irradiance (SkyResultsIrradiance, 144 bytes) over
-	// EnvironmentConstants::IrradianceSH9 of `environment`; the fog's colour (SkyResultsFogColor, 12 bytes) over
-	// FogConstants::Color of each of `fogs` (the view's, then each drawn mirror slot's); and, for each i below
-	// `reflectionProbes` (at most MaxViewReflectionProbes), SkyResultsReflectionScales + i's x (4 bytes) over
+	// EnvironmentConstants::IrradianceSH9 of `environment`; the fog's horizon (SkyResultsFogHorizon, FogHorizonSamples * 16
+	// bytes; ADR 0067 item 4) over FogConstants::Horizon of each of `fogs` (the view's, then each drawn mirror slot's); and, for
+	// each i below `reflectionProbes` (at most MaxViewReflectionProbes), SkyResultsReflectionScales + i's x (4 bytes) over
 	// ProbeConstants::Reflections[i].AxisScale.w of `probes`; the destinations first move to ConstantBuffer (see the file
 	// comment). A null `environment` or `probes` and a null entry of `fogs` are skipped; `results` is never null (asserted).
 	// Main thread, outside a render pass.
