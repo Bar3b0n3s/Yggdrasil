@@ -49,6 +49,16 @@ inline constexpr uint32_t MaterialFlagEmissiveUV1 = 32;
 inline constexpr uint32_t MaterialFlagNormalMapTwoChannel = 64;
 #endif
 
+	// Docs/Decisions/0067-phase-9-setup-skerries-follow-ups.md item 7: MaterialFlagNormalMap marks a material with a normal map
+	// of its own (MaterialData::NormalMap set, and not engine://Textures/FlatNormal). An empty normal slot binds FlatNormal
+	// (§8.4), whose (128, 128, 255) decodes with glTF's v * 2 - 1 to (1/255, 1/255, 1), a 0.3-degree tilt, so without the bit
+	// the shader takes the exact tangent-space normal (0, 0, 1) instead of the map's texel; a real map keeps its decode.
+#if defined(ENGINE_SHADER)
+	static const uint MaterialFlagNormalMap = 128;
+#else
+inline constexpr uint32_t MaterialFlagNormalMap = 128;
+#endif
+
 	// The per-material constants: b0 of descriptor set 1 (§8.4), one buffer per material mirror (GpuResourceCache::GetMaterial,
 	// written once per material version). The factors of the glTF 2.0 metallic-roughness model (§8.5, MaterialData), each
 	// multiplied in the shader with its map of set 1 (an empty slot binds White, FlatNormal or Black, so the factor alone

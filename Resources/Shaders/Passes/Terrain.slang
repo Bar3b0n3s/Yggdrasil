@@ -256,12 +256,15 @@ TerrainPrepassVertexOutput VSPrepass(TerrainVertexInput input)
 	return output;
 }
 
-// The tangent-space normal of a layer's normal map texel (z reconstructed from x and y for a two-channel map).
+// The tangent-space normal of a layer's normal map texel (z reconstructed from x and y for a two-channel map), or the exact
+// (0, 0, 1) for a layer without a normal map of its own (ADR 0067 item 7: FlatNormal's texel decodes 0.3 degrees off).
 float3 DecodeLayerNormal(float4 texel, uint layer)
 {
 	float3 normal = texel.xyz * 2.0 - 1.0;
 	if (Terrain.LayerSurfaces[layer].z != 0.0)
 		normal.z = sqrt(saturate(1.0 - dot(normal.xy, normal.xy)));
+	if (Terrain.LayerSurfaces[layer].w == 0.0)
+		normal = float3(0.0, 0.0, 1.0);
 	return normal;
 }
 

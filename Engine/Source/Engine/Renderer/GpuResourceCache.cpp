@@ -314,6 +314,9 @@ namespace Engine {
 			constants.UVOffset = material.UVOffset;
 			constants.AlphaMode = static_cast<uint32_t>(std::to_underlying(material.AlphaMode));
 			constants.Flags = material.EmissiveMap.IsValid() ? MaterialFlagEmissiveMap : 0U;
+			// ADR 0067 item 7: a normal map of its own; without one the shader takes the exact flat normal, not FlatNormal's texel.
+			if (material.NormalMap.IsValid() && material.NormalMap.GetHandle() != BuiltinAssetHandles::FlatNormalTexture)
+				constants.Flags |= MaterialFlagNormalMap;
 			// M23 (Material version 2, decision 10): the maps that sample the second UV set.
 			const std::array<std::pair<TextureCoordinateSet, uint32_t>, 5> uvSets = {
 				std::pair(material.BaseColorUVSet, MaterialFlagBaseColorUV1),

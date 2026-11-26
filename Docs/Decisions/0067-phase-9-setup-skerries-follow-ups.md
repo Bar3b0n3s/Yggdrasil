@@ -476,6 +476,38 @@ The recipe for a seamless fog under a Sky is a white `Color` and `AmbientTint` 1
 
 **The case.** "ViewportCapture: a capture shows the exposure its view adapts to, and a night is bounded by AutoExposureMaxEV, not by an AutoExposureMinEV below it": a night at 6.5 stops below middle grey captured with `AutoExposureMinEV` -6 and -2 and `AutoExposureMaxEV` 12 and 2; a live renderer coming from a day is darker than the capture a tenth of a second into the night and shows the capture's value once settled. Nothing to fix, so no failing-first proof: this change leaves the exposure code as it was, so the case states main's behaviour.
 
+## The p9s-render record: item 7
+
+Item 7, the flat normal's exact decode, on `setup/p9s-render` rebased onto main `813bced1` (every other setup change landed; logs in `bin/Reviews/P9/scratch/p9s-render/`).
+
+- **The cause.** An empty normal slot binds the built-in `FlatNormal` (§8.4), whose texel (128, 128, 255) the mesh and terrain shaders decode with glTF's 2 v - 1 to (1/255, 1/255, 1). Every surface without a normal map therefore shaded with its normal tilted 0.3 degrees toward its tangent and bitangent. A strong light along such a surface's plane lit it: the cases' cube face to 198 of 255, the terrain to (84, 145, 93).
+- **The fix: a flag, not a decode.**
+  - `Shared/MaterialConstants.h`'s `MaterialFlagNormalMap` (128) marks a material with a normal map of its own (`MaterialData::NormalMap` set and not `FlatNormal`; `GpuResourceCache`'s `MakeMaterialConstants`). `Scene.slang` takes the exact (0, 0, 1) without it.
+  - A terrain layer has the same in `TerrainConstants::LayerSurfaces[i].w`, set from `MakeTerrainConstants`' new `normalMaps` mask (a layer whose normal map is set and not `FlatNormal`) and read by `Terrain.slang`'s `DecodeLayerNormal`, which still samples every layer's map so the quad's derivatives stay defined.
+  - The flag is positive, as `MaterialFlagEmissiveMap` is, so a material without maps keeps flags 0.
+  - **Why not the exact decode** (v * 255 - 128) / 127: glTF defines a normal texture's values as 2 v - 1, so every real map would move off its encoding by up to 0.4 %, and a 0 would decode below -1. The flag changes nothing for a real normal map.
+  - The sprites' normal maps already take the flat normal without a map (`QuadBatcher`'s `HasNormalMap`), and the water's maps are in their own encoding, unchanged.
+- **The cases.**
+  - "SceneRenderer: a surface without a normal map shades with the exact flat normal, so a light in its plane leaves it dark" (`SceneRendererTests.cpp`) and "SceneRenderer: a terrain layer without a normal map shades with the exact flat normal, so a light in its plane leaves it dark" (`TerrainPassTests.cpp`). A directional light of intensity 100 along the surface leaves the map-less surface black, a surface whose own map holds the same texel keeps glTF's decode and catches the light, and the light tilted 3 degrees into the surface lights the map-less one. On main's code both failed (`gpu-item7-failfirst-main.log`: 198 and (84, 145, 93)).
+  - "GpuResourceCache: a material's normal map flag marks a normal map of its own, not FlatNormal" checks the flag for no map, a map, and an explicit `FlatNormal`.
+  - "TerrainPass: a terrain's constants place its samples and pack its layers" checks the layer's w.
+- **Goldens.** The approved unfiltered golden run on the rebased tree (`golden-all-1.log`) found 16 of 64 cases over the thresholds and 47 cases with any changed pixel. Attribution:
+  - The 47 cases, rendered with main's `Scene.slang` and `Terrain.slang` and this tree's C++, all matched (`golden-attrib-main-shaders.log`), so item 7 is what moved them.
+  - Their candidates rendered with main's shaders and with item 7's, compared byte by byte (`compare-cands.txt`), showed 41 moved by item 7 and 6 identical.
+  - **41 re-baselined**, each pair and its amplified diff reviewed by eye (`sheets/`). The reason is the same for each: their map-less lit surfaces (floors, walls, boxes, spheres, sand, the terrain's layers, the planes behind the UI and text) now shade with the exact normal instead of one tilted 0.3 degrees.
+    - **Under a level, no visible change:** AlphaModes, AutoExposure, Bloom, ClusteredLights, DebugDraw, EditorDefaultLayout, EditorDesignSelected1280x720, EditorDesignSelected1600x900, EditorDesignSelected2560x1440-2x, FogHollow, FogPillars, FogSunGlow, FogTransparent, GltfFixture, IblOnly, LitScene, Lut, ManyLights, MaterialGrid, MaterialParameters, MeshLods, ParticleLook, Particles, ParticlesInFog, PlanarReflections, Probes, SkinnedPose, SkyOvercast, SkyProbes, Taa, Terrain, Text, TextureCompression, Tonemappers, UiWorld, Water, WaterUnderwater, WaterWaterline and Wind. The differences are of a few levels: at most 55 at ClusteredLights' and ManyLights' grazing glints, and under 1 % of pixels beyond 2 levels.
+    - **`Ssr`** (19.7 % of pixels beyond 2 levels, up to 108): the mirror floor's reflections now mirror exactly. The tilt had bent every SSR ray, which shifted the reflected boxes, sphere and lamp by about a pixel.
+    - **`SkyDay`** (4.3 %, up to 38): under the low dawn and dusk sun, the sand and the water plane catch slightly less grazing light, and are a little darker in those tiles.
+  - **6 identical with and without item 7**, left as committed: PointShadows, SelectionOutline, ShadowsFar, ShadowsNear, ShadowsOrtho and SpotShadows. The other 17 cases matched exactly.
+  - **Not item 7's.** Main's own render already differs from the committed goldens, within the thresholds, in 18 images: the four editor captures (up to 20 levels), MaterialGrid (up to 6), the six shadow and selection goldens (up to 5), Tonemappers, IblOnly, GltfFixture, ParticleLook, TextureCompression, AlphaModes and ClusteredLights (1 or 2). None of them fails, and none is re-baselined for that reason; the 12 of them that item 7 moved now hold this machine's render.
+- **Runs** on the rebased tree:
+  - `Generate.py` (up to date); the Debug build (every project) and the Release Tests build, 0 warnings.
+  - The unit cases `TerrainPass:*`, `Shaders*`, `MaterialData*`, `DocExamples*` and `ObserveMethods: docs.get*`: 33 passed.
+  - The gpu cases above with `SceneRenderer: a terrain*` and `SceneRenderer: a normal map*`: 11 passed under Vulkan 1.4 and 11 under 1.3 (`gpu-item7-2.log`).
+  - `GenerateDocs.py --check --config Debug`: 23 verified on the merged references.
+  - `Lint.py` on the changed files (0 findings) and `Format.py --check`.
+  - Goldens: the unfiltered run, the two candidate runs and the attribution run above. Then the 47 cases again in Release with the re-baselined goldens (`golden-confirm-1.log`), `Golden: Water*`, `Golden: Wind` and `Golden: Sky*` among them: 47 matched, the 41 re-baselined images with no differing pixel and the six left as committed with main's own differences of 1 to 5 levels.
+
 ## Before phase 9 forks
 
 - [ ] Items 1 to 9 landed on main, each reviewed and its findings fixed.

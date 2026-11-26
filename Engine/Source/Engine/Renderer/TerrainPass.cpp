@@ -180,7 +180,8 @@ namespace Engine {
 
 	}
 
-	TerrainConstants MakeTerrainConstants(const TerrainItem& terrain, uint32_t resolution, RenderDebugView debugView, bool splatMap, uint32_t twoChannel)
+	TerrainConstants MakeTerrainConstants(const TerrainItem& terrain, uint32_t resolution, RenderDebugView debugView, bool splatMap, uint32_t twoChannel,
+		uint32_t normalMaps)
 	{
 		TerrainConstants constants{};
 		constants.World = terrain.World;
@@ -201,7 +202,8 @@ namespace Engine {
 			const float roughness = std::isfinite(layer.Roughness) ? std::clamp(layer.Roughness, 0.0f, 1.0f) : whiteLayer.Roughness;
 			const float metallic = std::isfinite(layer.Metallic) ? std::clamp(layer.Metallic, 0.0f, 1.0f) : whiteLayer.Metallic;
 			constants.LayerTints[index] = glm::vec4(layer.Tint, 1.0f / tiling);
-			constants.LayerSurfaces[index] = glm::vec4(roughness, metallic, (twoChannel & (1U << index)) != 0 ? 1.0f : 0.0f, 0.0f);
+			constants.LayerSurfaces[index] = glm::vec4(roughness, metallic, (twoChannel & (1U << index)) != 0 ? 1.0f : 0.0f,
+				(normalMaps & (1U << index)) != 0 ? 1.0f : 0.0f);
 		}
 		const auto cells = static_cast<float>(resolution > 1 ? resolution - 1 : 1);
 		constants.CellSize = terrain.Size / cells;
@@ -361,11 +363,15 @@ namespace Engine {
 			std::array<nvrhi::TextureHandle, MaxTerrainShaderLayers> baseColors{};
 			std::array<nvrhi::TextureHandle, MaxTerrainShaderLayers> normals{};
 			uint32_t twoChannel = 0;
+			uint32_t normalMaps = 0;
 			for (uint32_t layer = 0; layer < MaxTerrainShaderLayers; ++layer)
 			{
 				const bool present = layer < terrain.Layers.size();
 				const AssetHandle baseColor = present && terrain.Layers[layer].BaseColorMap.IsValid() ? terrain.Layers[layer].BaseColorMap : BuiltinAssetHandles::WhiteTexture;
 				const AssetHandle normal = present && terrain.Layers[layer].NormalMap.IsValid() ? terrain.Layers[layer].NormalMap : BuiltinAssetHandles::FlatNormalTexture;
+				// ADR 0067 item 7: a layer with a normal map of its own; any other takes the exact flat normal.
+				if (normal != BuiltinAssetHandles::FlatNormalTexture)
+					normalMaps |= 1U << layer;
 				baseColors[layer] = cache.GetTexture(baseColor).Texture;
 				const GpuTexture& normalMirror = cache.GetTexture(normal);
 				normals[layer] = normalMirror.Texture;
@@ -401,7 +407,7 @@ namespace Engine {
 				resources.Constants.push_back(std::move(*created));
 			}
 			const nvrhi::BufferHandle& constantsBuffer = resources.Constants[slot];
-			const TerrainConstants constants = MakeTerrainConstants(terrain, resolution, inputs.DebugView, splatMap, twoChannel);
+			const TerrainConstants constants = MakeTerrainConstants(terrain, resolution, inputs.DebugView, splatMap, twoChannel, normalMaps);
 			commandList.writeBuffer(constantsBuffer, &constants, sizeof(constants));
 
 			nvrhi::BindingSetDesc desc;

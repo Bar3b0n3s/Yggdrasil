@@ -266,6 +266,41 @@ namespace Engine {
 			}
 		}
 
+		// ADR 0067 item 7: MaterialFlagNormalMap marks a material with a normal map of its own, so the shader decodes that map; a
+		// material without one, or whose normal map is the built-in FlatNormal an empty slot binds anyway, gets constants
+		// without it and shades with the exact flat normal.
+		TEST_CASE("GpuResourceCache: a material's normal map flag marks a normal map of its own, not FlatNormal" * doctest::test_suite(Test::GpuSuite))
+		{
+			Test::HeadlessGpuFixture gpu;
+			ENGINE_REQUIRE_GPU(gpu);
+			Test::InMemoryAssetManager assets;
+			const AssetHandle normalMap(0x7E57F1A700000001ULL);
+			const AssetHandle mapLess(0x7E57F1A700000002ULL);
+			const AssetHandle mapped(0x7E57F1A700000003ULL);
+			const AssetHandle flat(0x7E57F1A700000004ULL);
+			auto texture = CreateRef<TextureData>();
+			texture->Format = TextureFormat::RGBA8Unorm;
+			texture->Width = 1;
+			texture->Height = 1;
+			texture->Mips = { { .Width = 1, .Height = 1, .Offset = 0, .Size = 4 } };
+			texture->Pixels = { std::byte{ 200 }, std::byte{ 128 }, std::byte{ 230 }, std::byte{ 255 } };
+			assets.Publish(normalMap, texture);
+			assets.Publish(mapLess, CreateRef<MaterialData>());
+			auto withMap = CreateRef<MaterialData>();
+			withMap->NormalMap = TypedAssetHandle<AssetType::Texture>(normalMap);
+			assets.Publish(mapped, withMap);
+			auto withFlat = CreateRef<MaterialData>();
+			withFlat->NormalMap = TypedAssetHandle<AssetType::Texture>(BuiltinAssetHandles::FlatNormalTexture);
+			assets.Publish(flat, withFlat);
+			{
+				GpuResourceCache cache(gpu.GetDevice(), assets);
+				CHECK((cache.GetMaterial(mapLess).Flags & MaterialFlagNormalMap) == 0);
+				CHECK((cache.GetMaterial(mapped).Flags & MaterialFlagNormalMap) != 0);
+				CHECK((cache.GetMaterial(flat).Flags & MaterialFlagNormalMap) == 0);
+			}
+			gpu.GetDevice().RunGarbageCollection();
+		}
+
 		// M23 (decisions 7, 10 and 15, stream X): a quad emitting a BC7 sRGB texture and lit through a BC5 normal map, on a
 		// device with BC and through the decode fallback. The cache's BC mirrors (BC7_UNORM_SRGB, BC5_UNORM) and the fallback's
 		// decompressed ones (SRGBA8_UNORM, RGBA8_UNORM) are asset mirrors of the placement rule's place 3, released with the
