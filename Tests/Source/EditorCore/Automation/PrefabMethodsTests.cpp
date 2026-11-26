@@ -19,8 +19,10 @@
 #include <nlohmann/json.hpp>
 
 #include <algorithm>
+#include <cstddef>
 #include <filesystem>
 #include <format>
+#include <iterator>
 #include <optional>
 #include <string>
 #include <system_error>
@@ -570,6 +572,45 @@ return Script.Define("Brick", Brick)
 			const Result<Json> wrongLevel = setup.Call("prefab.apply", ParsePrefabMethodJson(R"({"instance": "/Room", "level": "/Room2/Lamp"})"));
 			REQUIRE_FALSE(wrongLevel.has_value());
 			CHECK(wrongLevel.error().GetCode() == ErrorCode::InvalidArgument);
+		}
+
+		// The review of p9s-s21, finding 2: prefab.apply at a level writes the overrides within the level into the level's
+		// prefab, and one that prefab cannot hold was left out with nothing said. Here the Room's document gives its nested
+		// Lamp a RigidBody that Lamp.prefab lacks, so the Lamp's Buoyancy cannot be written there. The result's
+		// rebuildDiagnostics now name it: a PREFAB_STALE_OVERRIDE located at the outermost root's record.
+		TEST_CASE("PrefabMethods: prefab.apply at a level reports each override the level's prefab cannot hold")
+		{
+			Test::AutomationFixture setup("PrefabApplyLevelDrops");
+			EditorContext& editor = setup.GetEditor();
+			CallOrFail(setup, "entity.create", Json{ { "name", "Room" } });
+			CallOrFail(setup, "entity.create", Json{ { "name", "Lamp" }, { "parent", "/Room" } });
+			CallOrFail(setup, "prefab.create", Json{ { "entity", "/Room/Lamp" }, { "path", "Assets/Prefabs/Lamp.prefab" }, { "replaceWithInstance", true } });
+			CallOrFail(setup, "entity.update", Json{ { "entity", "/Room/Lamp" }, { "components", Json{ { "RigidBody", Json{ { "Type", "Kinematic" } } } } } });
+			CallOrFail(setup, "prefab.create", Json{ { "entity", "/Room" }, { "path", "Assets/Prefabs/Room.prefab" }, { "replaceWithInstance", true } });
+			CallOrFail(setup, "entity.update", Json{ { "entity", "/Room/Lamp" }, { "components", Json{ { "Buoyancy", Json::object() } } } });
+			CallOrFail(setup, "scene.save", Json{ { "path", "Assets/Scenes/Hall.scene" } });
+			const Json record = CaptureEntity(editor, "/Room")["Components"]["Prefab"]["Overrides"];
+			const auto buoyancy = std::ranges::find_if(record, [](const Json& entry)
+			{
+				return entry["Component"] == Json("Buoyancy");
+			});
+			REQUIRE(buoyancy != record.end());
+			const std::ptrdiff_t index = std::distance(record.begin(), buoyancy);
+
+			const Json applied = CallOrFail(setup, "prefab.apply", Json{ { "instance", "/Room/Lamp" }, { "level", "/Room/Lamp" } });
+			const Json room = CallOrFail(setup, "entity.get", Json{ { "entity", "/Room" } })["entity"]["id"];
+			REQUIRE(applied["rebuildDiagnostics"].size() == 1);
+			const Json& dropped = applied["rebuildDiagnostics"][0];
+			CHECK(dropped["code"] == Json("PREFAB_STALE_OVERRIDE"));
+			CHECK(dropped["severity"] == Json("Warning"));
+			CHECK(dropped["entity"] == room);
+			CHECK(dropped["pointer"] == Json(std::format("/Components/Prefab/Overrides/{}", index)));
+			CHECK(dropped["scene"] == Json("Assets/Scenes/Hall.scene"));
+			const Result<std::string> lamp = FileSystem::ReadText(setup.GetEditorFixture().GetProjectRoot() / "Assets/Prefabs/Lamp.prefab");
+			REQUIRE(lamp.has_value());
+			CHECK_FALSE(lamp->contains("Buoyancy"));
+			// The instance keeps it: the outermost root still records it, over the RigidBody the Room's document gives.
+			CHECK(CaptureEntity(editor, "/Room/Lamp")["Components"].contains("Buoyancy"));
 		}
 
 		// Docs/Decisions/0031-m20-contract.md decision 9: prefab.apply's level is one of the instance's levels, the outermost

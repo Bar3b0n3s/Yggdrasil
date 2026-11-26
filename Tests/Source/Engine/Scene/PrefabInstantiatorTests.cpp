@@ -37,6 +37,8 @@
 #include <cstdint>
 #include <format>
 #include <iterator>
+#include <span>
+#include <string>
 #include <string_view>
 #include <vector>
 
@@ -249,7 +251,7 @@ namespace Engine {
 		                "Components": { "Transform": {}, "Environment": {} } } ]
 	})";
 
-	// Skerries' brief S21 (Docs/Decisions/0067-phase-9-setup-skerries-follow-ups.md decision 2): a boat's body, a Dynamic
+	// Skerries' brief S21 (Docs/Decisions/0067-phase-9-setup-skerries-follow-ups.md decision 1, item 2): a boat's body, a Dynamic
 	// RigidBody with Buoyancy and MassProperties, added to `entity` as entity.update adds them, each requirement first.
 	static void AddFloatingBody(Entity entity)
 	{
@@ -292,6 +294,7 @@ namespace Engine {
 
 		// Three test components that require one another in the reverse of their names' order (S21's chain): ChainA
 		// requires ChainB, which requires ChainC, so a record sorted by name holds each before the component it requires.
+		// ChainD and ChainE require each other, a cycle no registered component forms.
 		struct ChainAComponent
 		{
 			int32_t Links = 0;
@@ -307,9 +310,19 @@ namespace Engine {
 			int32_t Links = 0;
 		};
 
+		struct ChainDComponent
+		{
+			int32_t Links = 0;
+		};
+
+		struct ChainEComponent
+		{
+			int32_t Links = 0;
+		};
+
 	}
 
-	// The built-in components and the chain ChainA -> ChainB -> ChainC, frozen.
+	// The built-in components, the chain ChainA -> ChainB -> ChainC and the cycle ChainD <-> ChainE, frozen.
 	static Scope<TypeRegistry> CreateChainRegistry()
 	{
 		Scope<TypeRegistry> registry = CreateScope<TypeRegistry>();
@@ -328,6 +341,16 @@ namespace Engine {
 			.Version(1)
 			.Requires<ChainBComponent>()
 			.Field("Links", &ChainAComponent::Links, "A value its override carries.");
+		RegisterComponent<ChainDComponent>(*registry, "ChainD", "One half of the test cycle: requires ChainE.")
+			.Category("Tests")
+			.Version(1)
+			.Requires<ChainEComponent>()
+			.Field("Links", &ChainDComponent::Links, "A value its override carries.");
+		RegisterComponent<ChainEComponent>(*registry, "ChainE", "The other half of the test cycle: requires ChainD.")
+			.Category("Tests")
+			.Version(1)
+			.Requires<ChainDComponent>()
+			.Field("Links", &ChainEComponent::Links, "A value its override carries.");
 		registry->Freeze();
 		return registry;
 	}
@@ -341,6 +364,45 @@ namespace Engine {
 			{ "ID": "0000000000520002", "Name": "Hull", "Parent": "0000000000520001", "Active": true, "Tags": [], "Components": { "Transform": {} } }
 		]
 	})";
+
+	// A torch whose Flame carries a ParticleEmitter and the ParticleLook that requires it (S21's removals).
+	constexpr std::string_view TorchPrefab = R"({
+		"Format": "Prefab", "Version": 1, "Name": "Torch", "Root": "0000000000530001", "ComponentVersions": {},
+		"Entities": [
+			{ "ID": "0000000000530001", "Name": "Torch", "Parent": null, "Active": true, "Tags": [], "Components": { "Transform": {} } },
+			{ "ID": "0000000000530002", "Name": "Flame", "Parent": "0000000000530001", "Active": true, "Tags": [],
+			  "Components": { "Transform": {}, "ParticleEmitter": {}, "ParticleLook": {} } }
+		]
+	})";
+
+	// A buggy: a Dynamic RigidBody with the WheeledVehicle that requires it (S21's mixed record).
+	constexpr std::string_view BuggyPrefab = R"({
+		"Format": "Prefab", "Version": 1, "Name": "Buggy", "Root": "0000000000540001", "ComponentVersions": {},
+		"Entities": [
+			{ "ID": "0000000000540001", "Name": "Buggy", "Parent": null, "Active": true, "Tags": [],
+			  "Components": { "Transform": {}, "RigidBody": { "Type": "Dynamic", "Mass": 900 }, "WheeledVehicle": {} } }
+		]
+	})";
+
+	// A loop whose Ring carries ChainD and ChainE, which require each other (CreateChainRegistry's cycle).
+	constexpr std::string_view LoopPrefab = R"({
+		"Format": "Prefab", "Version": 1, "Name": "Loop", "Root": "0000000000550001", "ComponentVersions": {},
+		"Entities": [
+			{ "ID": "0000000000550001", "Name": "Loop", "Parent": null, "Active": true, "Tags": [], "Components": { "Transform": {} } },
+			{ "ID": "0000000000550002", "Name": "Ring", "Parent": "0000000000550001", "Active": true, "Tags": [],
+			  "Components": { "Transform": {}, "ChainD": { "Links": 4 }, "ChainE": { "Links": 5 } } }
+		]
+	})";
+
+	// The JSON pointers of `diagnostics`, sorted.
+	static std::vector<std::string> SortedPointers(std::span<const LoadDiagnostic> diagnostics)
+	{
+		std::vector<std::string> pointers;
+		for (const LoadDiagnostic& diagnostic : diagnostics)
+			pointers.push_back(diagnostic.JsonPointer);
+		std::sort(pointers.begin(), pointers.end());
+		return pointers;
+	}
 
 	TEST_SUITE("Scene")
 	{
@@ -773,7 +835,7 @@ namespace Engine {
 			CHECK(sizeKept[0].Field == "Size");
 		}
 
-		// Skerries' brief S21 (Docs/Decisions/0067-phase-9-setup-skerries-follow-ups.md decision 2): a boat instance's root
+		// Skerries' brief S21 (Docs/Decisions/0067-phase-9-setup-skerries-follow-ups.md decision 1, item 2): a boat instance's root
 		// added RigidBody, Buoyancy and MassProperties in one update, which the record holds in name order, so the rebuild of
 		// the next scene.open applied Buoyancy and MassProperties before the RigidBody they require and dropped both: the scene
 		// opened dirty with its boats sinking, and saving kept the loss. Each now applies after the overrides adding what it
@@ -1007,18 +1069,257 @@ namespace Engine {
 				const Json& components = entity["Components"];
 				return components.contains("RigidBody") && components.contains("Buoyancy") && components.contains("MassProperties");
 			};
-			const Result<Prefab> atBlock = PrefabInstantiator::ApplyOverrides(nested, nested, block, PrefabOptions{});
+			LoadReport atBlockReport;
+			const Result<Prefab> atBlock = PrefabInstantiator::ApplyOverrides(nested, nested, block, PrefabOptions{}, atBlockReport);
 			REQUIRE_MESSAGE(atBlock.has_value(), (atBlock ? std::string() : atBlock.error().ToString()));
+			CHECK(SelectDiagnostics(atBlockReport, PrefabStaleOverrideCode).empty());
 			const Json* blockRoot = atBlock->FindEntity(UUID(0x00000000000b0001));
 			REQUIRE(blockRoot != nullptr);
 			CHECK(holdsFloatingBody(*blockRoot));
 
-			const Result<Prefab> atShelf = PrefabInstantiator::ApplyOverrides(nested, *root, shelf, PrefabOptions{});
+			LoadReport atShelfReport;
+			const Result<Prefab> atShelf = PrefabInstantiator::ApplyOverrides(nested, *root, shelf, PrefabOptions{}, atShelfReport);
 			REQUIRE_MESSAGE(atShelf.has_value(), (atShelf ? std::string() : atShelf.error().ToString()));
+			CHECK(SelectDiagnostics(atShelfReport, PrefabStaleOverrideCode).empty());
 			const Json* shelfNested = atShelf->FindEntity(UUID(0x7a7a));
 			REQUIRE(shelfNested != nullptr);
 			CHECK(holdsFloatingBody(*shelfNested));
 			CHECK(GetDocumentInstance(*atShelf, UUID(0x7a7a))["Overrides"].size() == 4);
+		}
+
+		// The review of p9s-s21, finding 2: prefab.apply at a level writes into the level's prefab what that prefab can hold.
+		// The Shelf's document gives its nested Block root a RigidBody, which Block.prefab lacks, so the Buoyancy the scene's
+		// instance adds there cannot be written into Block.prefab: it is left out with a warning located at the outermost
+		// root's record, which keeps it. Written into the Shelf's document, beside that RigidBody, it is held.
+		TEST_CASE("PrefabInstantiator: apply at a level reports each override the level's prefab cannot hold, at the outermost root's record")
+		{
+			Test::SceneTestFixture setup;
+			Scene& scene = setup.GetScene();
+			const Prefab block = LoadBlockPrefab(setup.GetRegistry());
+			// The Shelf around a Block instance whose root the Shelf's document gives a Kinematic RigidBody.
+			const Scope<Scene> source = setup.CreateEmptyScene();
+			const Entity shelfRoot = source->CreateEntityWithID(UUID(0x7979), "Shelf");
+			PrefabInstantiateOptions nestedOptions = MakeOptions(UUID(0x7a7a));
+			nestedOptions.Parent = shelfRoot;
+			LoadReport report;
+			const Result<Entity> placed = PrefabInstantiator::Instantiate(*source, block, nestedOptions, PrefabOptions{}, report);
+			REQUIRE(placed.has_value());
+			const Json kinematic = Json{ { "Type", "Kinematic" } };
+			REQUIRE(ComponentAccess::AddComponent(*placed, "RigidBody", &kinematic).has_value());
+			REQUIRE(PrefabInstantiator::RefreshOverrides(*placed, block, PrefabOptions{}).has_value());
+			const Result<Prefab> shelf = Prefab::CreateFromEntity(shelfRoot, "Shelf");
+			REQUIRE(shelf.has_value());
+
+			const UUID rootID(0x5340);
+			const Result<Entity> root = PrefabInstantiator::Instantiate(scene, *shelf, MakeOptions(rootID), PrefabOptions{}, report);
+			REQUIRE(root.has_value());
+			const Entity nested = scene.FindEntityByID(PrefabInstantiator::DeriveInstanceID(rootID, UUID(0x7a7a)));
+			REQUIRE(nested.IsValid());
+			REQUIRE(nested.HasComponent<RigidBodyComponent>());
+			const Json buoyancy = Json{ { "BuoyancyScale", 0.75 } };
+			REQUIRE(ComponentAccess::AddComponent(nested, "Buoyancy", &buoyancy).has_value());
+			REQUIRE(PrefabInstantiator::RefreshOverrides(*root, *shelf, PrefabOptions{}).has_value());
+			const std::vector<PrefabOverride> record = root->GetComponent<PrefabInstanceComponent>().Overrides;
+			const auto added = std::find_if(record.begin(), record.end(), [](const PrefabOverride& entry)
+			{
+				return entry.Kind == PrefabOverrideKind::AddComponent && entry.Component == "Buoyancy";
+			});
+			REQUIRE(added != record.end());
+
+			LoadReport atBlockReport;
+			const Result<Prefab> atBlock = PrefabInstantiator::ApplyOverrides(nested, nested, block, PrefabOptions{}, atBlockReport);
+			REQUIRE_MESSAGE(atBlock.has_value(), (atBlock ? std::string() : atBlock.error().ToString()));
+			const std::vector<LoadDiagnostic> dropped = SelectDiagnostics(atBlockReport, PrefabStaleOverrideCode);
+			REQUIRE(dropped.size() == 1);
+			CHECK(dropped[0].JsonPointer == std::format("/Components/Prefab/Overrides/{}", added - record.begin()));
+			CHECK(dropped[0].Entity == rootID);
+			const Json* blockRoot = atBlock->FindEntity(UUID(0x00000000000b0001));
+			REQUIRE(blockRoot != nullptr);
+			CHECK_FALSE((*blockRoot)["Components"].contains("Buoyancy"));
+			CHECK(root->GetComponent<PrefabInstanceComponent>().Overrides.size() == record.size());
+
+			LoadReport atShelfReport;
+			const Result<Prefab> atShelf = PrefabInstantiator::ApplyOverrides(nested, *root, *shelf, PrefabOptions{}, atShelfReport);
+			REQUIRE_MESSAGE(atShelf.has_value(), (atShelf ? std::string() : atShelf.error().ToString()));
+			CHECK(SelectDiagnostics(atShelfReport, PrefabStaleOverrideCode).empty());
+			const Json* shelfNested = atShelf->FindEntity(UUID(0x7a7a));
+			REQUIRE(shelfNested != nullptr);
+			CHECK((*shelfNested)["Components"].contains("Buoyancy"));
+		}
+
+		// S21's removal half (the review of p9s-s21, finding 1): an unlit torch removes its Flame's ParticleLook and the
+		// ParticleEmitter it requires, dependents first as entity.update removes them. The record holds them in name order,
+		// ParticleEmitter first, so the rebuild refused that removal (ParticleLook still required it) and the flame came back
+		// with the default look. Removals now apply each after those of its entity that remove a component requiring it. A
+		// removal is still dropped when the prefab has since given the component a requirer that the instance keeps.
+		TEST_CASE("PrefabInstantiator: removed components that require one another stay removed through a save, a load and a rebuild")
+		{
+			Test::SceneTestFixture setup;
+			Scene& scene = setup.GetScene();
+			const Prefab prefab = ParsePrefab(setup.GetRegistry(), TorchPrefab);
+			LoadReport report;
+			const UUID rootID(0x5310);
+			const Result<Entity> root = PrefabInstantiator::Instantiate(scene, prefab, MakeOptions(rootID), PrefabOptions{}, report);
+			REQUIRE(root.has_value());
+			const UUID flame(0x0000000000530002);
+			const UUID flameID = PrefabInstantiator::DeriveInstanceID(rootID, flame);
+			REQUIRE(ComponentAccess::RemoveComponent(scene.FindEntityByID(flameID), "ParticleLook").has_value());
+			REQUIRE(ComponentAccess::RemoveComponent(scene.FindEntityByID(flameID), "ParticleEmitter").has_value());
+			REQUIRE(PrefabInstantiator::RefreshOverrides(*root, prefab, PrefabOptions{}).has_value());
+			const std::vector<PrefabOverride> recorded = root->GetComponent<PrefabInstanceComponent>().Overrides;
+			REQUIRE(recorded.size() == 2);
+			// The record is in name order: the required component's removal before its requirer's.
+			CHECK(recorded[0].Kind == PrefabOverrideKind::RemoveComponent);
+			CHECK(recorded[0].Component == "ParticleEmitter");
+			CHECK(recorded[1].Kind == PrefabOverrideKind::RemoveComponent);
+			CHECK(recorded[1].Component == "ParticleLook");
+			const Result<std::string> saved = SceneSerializer::SaveToString(scene);
+			REQUIRE(saved.has_value());
+
+			// The load, then the rebuild from the unchanged prefab that scene.open runs, and its refresh of the record.
+			const Scope<Scene> loaded = setup.CreateEmptyScene();
+			LoadReport loadReport;
+			REQUIRE(SceneSerializer::LoadFromString(*loaded, *saved, LoadOptions{}, loadReport).has_value());
+			const Entity reopened = loaded->FindEntityByID(rootID);
+			REQUIRE(reopened.IsValid());
+			LoadReport rebuild;
+			REQUIRE(PrefabInstantiator::UpdateInstance(*loaded, reopened, prefab, PrefabOptions{}, rebuild).has_value());
+			REQUIRE(PrefabInstantiator::RefreshOverrides(reopened, prefab, PrefabOptions{}).has_value());
+			CHECK(SelectDiagnostics(rebuild, PrefabStaleOverrideCode).empty());
+			const ConstEntity unlit = std::as_const(*loaded).FindEntityByID(flameID);
+			REQUIRE(unlit.IsValid());
+			CHECK_FALSE(HasNamedComponent(unlit, "ParticleEmitter"));
+			CHECK_FALSE(HasNamedComponent(unlit, "ParticleLook"));
+			CHECK(reopened.GetComponent<PrefabInstanceComponent>().Overrides.size() == 2);
+			const Result<std::string> resaved = SceneSerializer::SaveToString(*loaded);
+			REQUIRE(resaved.has_value());
+			CHECK(*resaved == *saved);
+
+			// A torch that removed its emitter while its prefab had no look: once the prefab gives the flame a ParticleLook,
+			// which the instance keeps, the removal is stale and dropped with a warning at its record.
+			Result<Json> document = prefab.ToJson();
+			REQUIRE(document.has_value());
+			(*document)["Entities"][1]["Components"].erase("ParticleLook");
+			LoadReport bareReport;
+			const Result<Prefab> bare = Prefab::FromJson(*document, setup.GetRegistry(), LoadOptions{}, bareReport);
+			REQUIRE(bare.has_value());
+			const UUID bareRootID(0x5311);
+			const Result<Entity> bareRoot = PrefabInstantiator::Instantiate(scene, *bare, MakeOptions(bareRootID), PrefabOptions{}, report);
+			REQUIRE(bareRoot.has_value());
+			const UUID bareFlameID = PrefabInstantiator::DeriveInstanceID(bareRootID, flame);
+			REQUIRE(ComponentAccess::RemoveComponent(scene.FindEntityByID(bareFlameID), "ParticleEmitter").has_value());
+			REQUIRE(PrefabInstantiator::RefreshOverrides(*bareRoot, *bare, PrefabOptions{}).has_value());
+			REQUIRE(bareRoot->GetComponent<PrefabInstanceComponent>().Overrides.size() == 1);
+			LoadReport stale;
+			REQUIRE(PrefabInstantiator::UpdateInstance(scene, *bareRoot, prefab, PrefabOptions{}, stale).has_value());
+			const std::vector<LoadDiagnostic> dropped = SelectDiagnostics(stale, PrefabStaleOverrideCode);
+			REQUIRE(dropped.size() == 1);
+			CHECK(dropped[0].JsonPointer == "/Components/Prefab/Overrides/0");
+			CHECK(dropped[0].Entity == bareRootID);
+			CHECK(HasNamedComponent(scene.FindEntityByID(bareFlameID), "ParticleEmitter"));
+			CHECK(HasNamedComponent(scene.FindEntityByID(bareFlameID), "ParticleLook"));
+			CHECK(bareRoot->GetComponent<PrefabInstanceComponent>().Overrides.empty());
+		}
+
+		// S21 with a record of removals and an addition (the review of p9s-s21, finding 1): a buggy parked as scenery takes a
+		// CharacterController in place of its body. Its record removes the RigidBody and the WheeledVehicle that requires it,
+		// and adds the CharacterController that RigidBody excludes. In name order the RigidBody's removal was refused, and the
+		// CharacterController then with it. Removals apply dependents first, and every add after every removal.
+		TEST_CASE("PrefabInstantiator: a record that removes components and adds one they exclude applies whatever their names")
+		{
+			Test::SceneTestFixture setup;
+			Scene& scene = setup.GetScene();
+			const Prefab prefab = ParsePrefab(setup.GetRegistry(), BuggyPrefab);
+			LoadReport report;
+			const UUID rootID(0x5320);
+			const Result<Entity> root = PrefabInstantiator::Instantiate(scene, prefab, MakeOptions(rootID), PrefabOptions{}, report);
+			REQUIRE(root.has_value());
+			const Json controller = Json{ { "Height", 1.5 } };
+			REQUIRE(ComponentAccess::RemoveComponent(*root, "WheeledVehicle").has_value());
+			REQUIRE(ComponentAccess::RemoveComponent(*root, "RigidBody").has_value());
+			REQUIRE(ComponentAccess::AddComponent(*root, "CharacterController", &controller).has_value());
+			REQUIRE(PrefabInstantiator::RefreshOverrides(*root, prefab, PrefabOptions{}).has_value());
+			const std::vector<PrefabOverride> recorded = root->GetComponent<PrefabInstanceComponent>().Overrides;
+			REQUIRE(recorded.size() == 3);
+			CHECK(recorded[0].Kind == PrefabOverrideKind::AddComponent);
+			CHECK(recorded[0].Component == "CharacterController");
+			CHECK(recorded[1].Kind == PrefabOverrideKind::RemoveComponent);
+			CHECK(recorded[1].Component == "RigidBody");
+			CHECK(recorded[2].Kind == PrefabOverrideKind::RemoveComponent);
+			CHECK(recorded[2].Component == "WheeledVehicle");
+			const Result<std::string> saved = SceneSerializer::SaveToString(scene);
+			REQUIRE(saved.has_value());
+
+			const Scope<Scene> loaded = setup.CreateEmptyScene();
+			LoadReport loadReport;
+			REQUIRE(SceneSerializer::LoadFromString(*loaded, *saved, LoadOptions{}, loadReport).has_value());
+			const Entity reopened = loaded->FindEntityByID(rootID);
+			REQUIRE(reopened.IsValid());
+			LoadReport rebuild;
+			REQUIRE(PrefabInstantiator::UpdateInstance(*loaded, reopened, prefab, PrefabOptions{}, rebuild).has_value());
+			REQUIRE(PrefabInstantiator::RefreshOverrides(reopened, prefab, PrefabOptions{}).has_value());
+			CHECK(SelectDiagnostics(rebuild, PrefabStaleOverrideCode).empty());
+			CHECK_FALSE(HasNamedComponent(reopened, "RigidBody"));
+			CHECK_FALSE(HasNamedComponent(reopened, "WheeledVehicle"));
+			CHECK(HasNamedComponent(reopened, "CharacterController"));
+			CHECK(reopened.GetComponent<PrefabInstanceComponent>().Overrides.size() == 3);
+			const Result<std::string> resaved = SceneSerializer::SaveToString(*loaded);
+			REQUIRE(resaved.has_value());
+			CHECK(*resaved == *saved);
+		}
+
+		// S21's rule on a requirement cycle (the review of p9s-s21, nit 7): ChainD and ChainE require each other, which only a
+		// registry of the tests' own forms. The walk reaches each override once, so the rebuild ends, and it drops every
+		// override on the cycle, as entity.update refuses the whole update: added, neither finds the other when it applies;
+		// removed, each is still required by the other.
+		TEST_CASE("PrefabInstantiator: a requirement cycle among an instance's added or removed components drops every override on it")
+		{
+			const Scope<TypeRegistry> registry = CreateChainRegistry();
+			UUIDGenerator ids = UUIDGenerator::CreateDeterministic(1);
+			const Scope<Scene> scene = Scene::Create({ .Name = "Cycle", .Registry = registry.get(), .IdGenerator = &ids });
+			LoadReport report;
+
+			// Added: both dropped, each with a warning at its record.
+			const Prefab block = LoadBlockPrefab(*registry);
+			const UUID addRootID(0x5330);
+			const Result<Entity> added = PrefabInstantiator::Instantiate(*scene, block, MakeOptions(addRootID), PrefabOptions{}, report);
+			REQUIRE(added.has_value());
+			const UUID visual(0x00000000000b0002);
+			added->Patch<PrefabInstanceComponent>([visual](PrefabInstanceComponent& instance)
+			{
+				instance.Overrides = { MakeOverride(visual, PrefabOverrideKind::AddComponent, "ChainD", "", Json{ { "Links", 4 } }),
+					MakeOverride(visual, PrefabOverrideKind::AddComponent, "ChainE", "", Json{ { "Links", 5 } }) };
+			});
+			LoadReport addRebuild;
+			REQUIRE(PrefabInstantiator::UpdateInstance(*scene, *added, block, PrefabOptions{}, addRebuild).has_value());
+			CHECK(SortedPointers(SelectDiagnostics(addRebuild, PrefabStaleOverrideCode))
+				== std::vector<std::string>{ "/Components/Prefab/Overrides/0", "/Components/Prefab/Overrides/1" });
+			const ConstEntity addedVisual = std::as_const(*scene).FindEntityByID(PrefabInstantiator::DeriveInstanceID(addRootID, visual));
+			REQUIRE(addedVisual.IsValid());
+			CHECK_FALSE(addedVisual.HasComponent<ChainDComponent>());
+			CHECK_FALSE(addedVisual.HasComponent<ChainEComponent>());
+			CHECK(added->GetComponent<PrefabInstanceComponent>().Overrides.empty());
+
+			// Removed: both dropped, and the Ring keeps both.
+			const Prefab loop = ParsePrefab(*registry, LoopPrefab);
+			const UUID removeRootID(0x5331);
+			const Result<Entity> removed = PrefabInstantiator::Instantiate(*scene, loop, MakeOptions(removeRootID), PrefabOptions{}, report);
+			REQUIRE(removed.has_value());
+			const UUID ring(0x0000000000550002);
+			removed->Patch<PrefabInstanceComponent>([ring](PrefabInstanceComponent& instance)
+			{
+				instance.Overrides = { MakeOverride(ring, PrefabOverrideKind::RemoveComponent, "ChainD", "", Json()),
+					MakeOverride(ring, PrefabOverrideKind::RemoveComponent, "ChainE", "", Json()) };
+			});
+			LoadReport removeRebuild;
+			REQUIRE(PrefabInstantiator::UpdateInstance(*scene, *removed, loop, PrefabOptions{}, removeRebuild).has_value());
+			CHECK(SortedPointers(SelectDiagnostics(removeRebuild, PrefabStaleOverrideCode))
+				== std::vector<std::string>{ "/Components/Prefab/Overrides/0", "/Components/Prefab/Overrides/1" });
+			const ConstEntity kept = std::as_const(*scene).FindEntityByID(PrefabInstantiator::DeriveInstanceID(removeRootID, ring));
+			REQUIRE(kept.IsValid());
+			CHECK(kept.HasComponent<ChainDComponent>());
+			CHECK(kept.HasComponent<ChainEComponent>());
+			CHECK(removed->GetComponent<PrefabInstanceComponent>().Overrides.empty());
 		}
 
 		TEST_CASE("PrefabInstantiator: members whose prefab entity is gone disappear and their user children move up")
@@ -1816,7 +2117,8 @@ namespace Engine {
 			CHECK(*levels == std::vector<Entity>{ *root, nested });
 
 			// At the Block level: the tag and the Visual's edit, never the name or the move.
-			const Result<Prefab> atBlock = PrefabInstantiator::ApplyOverrides(nested, nested, block, PrefabOptions{});
+			LoadReport atBlockReport;
+			const Result<Prefab> atBlock = PrefabInstantiator::ApplyOverrides(nested, nested, block, PrefabOptions{}, atBlockReport);
 			REQUIRE_MESSAGE(atBlock.has_value(), (atBlock ? std::string() : atBlock.error().ToString()));
 			const Json* blockRoot = atBlock->FindEntity(UUID(0x00000000000b0001));
 			const Json* blockVisual = atBlock->FindEntity(UUID(0x00000000000b0002));
@@ -1830,7 +2132,8 @@ namespace Engine {
 
 			// At the Shelf level for the nested instance: written into the shelf's document, where the nested root's own record
 			// gains the tag and the Visual's edit beside the record it had; its name and move are the shelf's own data.
-			const Result<Prefab> atShelf = PrefabInstantiator::ApplyOverrides(nested, *root, shelf, PrefabOptions{});
+			LoadReport atShelfReport;
+			const Result<Prefab> atShelf = PrefabInstantiator::ApplyOverrides(nested, *root, shelf, PrefabOptions{}, atShelfReport);
 			REQUIRE_MESSAGE(atShelf.has_value(), (atShelf ? std::string() : atShelf.error().ToString()));
 			const Json* shelfNested = atShelf->FindEntity(UUID(0x7a7a));
 			REQUIRE(shelfNested != nullptr);
@@ -1851,7 +2154,8 @@ namespace Engine {
 			CHECK_FALSE(reloadedVisual.GetComponent<MeshRendererComponent>().Visible);
 
 			// A level that is not one of the instance's is refused.
-			const Result<Prefab> wrong = PrefabInstantiator::ApplyOverrides(nested, visual, block, PrefabOptions{});
+			LoadReport wrongReport;
+			const Result<Prefab> wrong = PrefabInstantiator::ApplyOverrides(nested, visual, block, PrefabOptions{}, wrongReport);
 			REQUIRE_FALSE(wrong.has_value());
 			CHECK(wrong.error().GetCode() == ErrorCode::InvalidArgument);
 		}
@@ -2355,7 +2659,8 @@ namespace Engine {
 			}
 
 			// At the Block level: Block's prefab gains the sticker below its Visual.
-			const Result<Prefab> atBlock = PrefabInstantiator::ApplyOverrides(nested, nested, block, options);
+			LoadReport atBlockReport;
+			const Result<Prefab> atBlock = PrefabInstantiator::ApplyOverrides(nested, nested, block, options, atBlockReport);
 			REQUIRE_MESSAGE(atBlock.has_value(), (atBlock ? std::string() : atBlock.error().ToString()));
 			CHECK(atBlock->GetEntityIDs() == std::vector<UUID>{ UUID(0x00000000000b0001), UUID(0x00000000000b0002), stickerID });
 			CHECK((*atBlock->FindEntity(stickerID))["Parent"] == "00000000000b0002");
@@ -2383,10 +2688,12 @@ namespace Engine {
 			aim.Script = TypedAssetHandle<AssetType::Script>(AssetHandle(Test::FixtureSchemaSource::DefaultOwner.GetValue()));
 			aim.Fields["Goal"] = VariantValue(Json(decal.GetUUID().ToString()));
 			static_cast<void>(root->AddComponent<ScriptComponent>(ScriptComponent{ { aim } }));
-			const Result<Prefab> refused = PrefabInstantiator::ApplyOverrides(nested, nested, *atBlock, options);
+			LoadReport refusedReport;
+			const Result<Prefab> refused = PrefabInstantiator::ApplyOverrides(nested, nested, *atBlock, options, refusedReport);
 			CHECK(GetErrorCode(refused) == ErrorCode::InvalidState);
 			CHECK(refused.error().GetLocation().Entity == rootID);
-			const Result<Prefab> atShelf = PrefabInstantiator::ApplyOverrides(nested, *root, *rewritten, options);
+			LoadReport atShelfReport;
+			const Result<Prefab> atShelf = PrefabInstantiator::ApplyOverrides(nested, *root, *rewritten, options, atShelfReport);
 			REQUIRE_MESSAGE(atShelf.has_value(), (atShelf ? std::string() : atShelf.error().ToString()));
 			const Json* shelfDecal = atShelf->FindEntity(decal.GetUUID());
 			REQUIRE(shelfDecal != nullptr);

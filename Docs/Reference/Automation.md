@@ -2201,7 +2201,7 @@ Writes an instance's overrides into a .prefab asset, by default its outermost in
 | `updatedPrefabs` | `Array<AssetSummary>` | The prefab assets nesting the applied prefab that were rewritten, in nesting order. |
 | `addedEntities` | `Array<EntitySummary>` | The entities added below the instance that the prefab now holds (the top of each added subtree), as the members they became, with new ids; empty when none was added. |
 | `undoIndex` | `UInt32` | The undo index; 0 in a batch. |
-| `rebuildDiagnostics` | `Array<PrefabRebuildDiagnostic>` | The diagnostics of the rebuilds of the open scenes' instances, every override they dropped among them (also logged). |
+| `rebuildDiagnostics` | `Array<PrefabRebuildDiagnostic>` | With level, first each override within the level that its prefab cannot hold, left out of it (one that needs what only an enclosing level gives, such as a Buoyancy whose RigidBody the prefab nesting the level adds), which the outermost instance root keeps recording (PREFAB_STALE_OVERRIDE, located at that root's /Components/Prefab/Overrides/\<i>); then the diagnostics of the rebuilds of the open scenes' instances, every override they dropped among them. All are also logged. |
 
 Example: Make the cell's edits, and the entities added below it, the prefab's.
 

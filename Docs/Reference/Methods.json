@@ -21545,7 +21545,7 @@
 						"maximum": 4294967295
 					},
 					"rebuildDiagnostics": {
-						"description": "The diagnostics of the rebuilds of the open scenes' instances, every override they dropped among them (also logged).",
+						"description": "With level, first each override within the level that its prefab cannot hold, left out of it (one that needs what only an enclosing level gives, such as a Buoyancy whose RigidBody the prefab nesting the level adds), which the outermost instance root keeps recording (PREFAB_STALE_OVERRIDE, located at that root's /Components/Prefab/Overrides/<i>); then the diagnostics of the rebuilds of the open scenes' instances, every override they dropped among them. All are also logged.",
 						"type": "array",
 						"items": {
 							"$ref": "#/$defs/PrefabRebuildDiagnostic"
