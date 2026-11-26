@@ -615,6 +615,7 @@ namespace Engine {
 		AssetWriter Writer;
 		std::optional<OpenProjectState> OpenProject;
 		uint64_t ProjectSerial = 0; // changes at every open and close, so completions of a closed project are dropped
+		uint64_t RefreshCount = 0;  // GetRefreshCount
 
 		std::map<AssetHandle, LoadedArtifact> Loaded; // project artifacts and File/Generated built-ins
 		std::map<AssetHandle, ImportRecord> Imports;  // by source handle
@@ -2520,6 +2521,7 @@ namespace Engine {
 	{
 		if (!m_State->OpenProject.has_value())
 			return MakeError(ErrorCode::InvalidState, "no project is open");
+		++m_State->RefreshCount;
 		// Earlier work first, so the comparison below sees every publication.
 		if (!m_State->DryRun.has_value())
 			WaitIdle();
@@ -2534,6 +2536,11 @@ namespace Engine {
 			}
 		}
 		return m_State->ProcessChanges(changes, true);
+	}
+
+	uint64_t EditorAssetManager::GetRefreshCount() const
+	{
+		return m_State->RefreshCount;
 	}
 
 	Result<AssetImportOutcome> EditorAssetManager::Reimport(AssetHandle handle)

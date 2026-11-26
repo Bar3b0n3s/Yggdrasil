@@ -672,9 +672,9 @@ class Capture:
         level makes it a warning."""
         try:
             self.call(client, "scene.new", {"path": FOREST_SCENE, "template": "Empty", "discardChanges": True})
-            # The meshes by handle: an op naming a project path refreshes the project's assets before it resolves it,
-            # which 6,000 ops would repeat.
-            ops = forest_ops(self.asset_handle(client, FOREST_TREE_MESH), self.asset_handle(client, FOREST_ROCK_MESH))
+            # The meshes by path: a batch refreshes the project's assets once, at its first project path
+            # (Docs/Decisions/0067-phase-9-setup-skerries-follow-ups.md decision 1 item 8).
+            ops = forest_ops()
             for start in range(0, len(ops), FOREST_BATCH_OPS):
                 self.call(client, "edit.batch", {"label": "Perf: forest", "ops": ops[start:start + FOREST_BATCH_OPS]},
                           timeout=STEP_TIMEOUT_SECONDS)
@@ -697,13 +697,6 @@ class Capture:
         self.metrics.append(metric)
         self.console.print(f"  {FOREST_METRIC}: median {metric.median:.3f} ms at {LOOK_WIDTH} x {LOOK_HEIGHT}, draws "
                            f"per level {draws}, {view.get('lodCrossFades', 0)} cross-fades")
-
-    def asset_handle(self, client: Any, reference: str) -> str:
-        """The 16-hex handle asset.info names for `reference`, or `reference` itself when it names none."""
-        info = self.call(client, "asset.info", {"asset": reference})
-        asset = info.get("asset") if isinstance(info, dict) else None
-        handle = asset.get("id") if isinstance(asset, dict) else None
-        return handle if isinstance(handle, str) and handle else reference
 
     def set_glossy_tiles(self, client: Any, glossy: int) -> None:
         """Gives the floor's first `glossy` tiles (in ssr_tile_names' order) the glossy material and the rest the
@@ -1050,11 +1043,11 @@ def forest_jitter(column: int, row: int, scale: float) -> float:
     return ((column * 37 + row * 91) % 17 - 8) / 8.0 * scale
 
 
-def forest_ops(tree_mesh: str = FOREST_TREE_MESH, rock_mesh: str = FOREST_ROCK_MESH) -> list[dict[str, Any]]:
+def forest_ops() -> list[dict[str, Any]]:
     """edit.batch ops of the forest: a perspective camera at (0, 14, 520) looking across it down -Z, a sun with
     cascades, a gale, the Sky environment, a FOREST_EXTENT plane, then FOREST_TREE_COLUMNS x FOREST_TREE_ROWS trees
     (2,000) and FOREST_ROCK_COLUMNS x FOREST_ROCK_ROWS rocks (4,000) on jittered grids over the plane, each turned and
-    the rocks scaled from 0.4 to 0.8; `tree_mesh` and `rock_mesh` name the meshes (paths or handles)."""
+    the rocks scaled from 0.4 to 0.8, naming FOREST_TREE_MESH and FOREST_ROCK_MESH by path."""
     half = FOREST_EXTENT / 2
     ops: list[dict[str, Any]] = [
         {"method": "entity.create", "params": {"name": "Rendering", "components": {
@@ -1078,7 +1071,7 @@ def forest_ops(tree_mesh: str = FOREST_TREE_MESH, rock_mesh: str = FOREST_ROCK_M
             "Transform": {"Translation": [-half + (column + 0.5) * tree_x + forest_jitter(column, row, tree_x * 0.3), 0,
                                           -half + (row + 0.5) * tree_z + forest_jitter(row, column, tree_z * 0.3)],
                           "EulerAngles": [0, (index * 47) % 360, 0]},
-            "MeshRenderer": {"Mesh": tree_mesh}}}})
+            "MeshRenderer": {"Mesh": FOREST_TREE_MESH}}}})
     rock_x = FOREST_EXTENT / FOREST_ROCK_COLUMNS
     rock_z = FOREST_EXTENT / FOREST_ROCK_ROWS
     for index in range(FOREST_ROCK_COLUMNS * FOREST_ROCK_ROWS):
@@ -1088,7 +1081,7 @@ def forest_ops(tree_mesh: str = FOREST_TREE_MESH, rock_mesh: str = FOREST_ROCK_M
             "Transform": {"Translation": [-half + (column + 0.5) * rock_x + forest_jitter(row, column, rock_x * 0.4), 0,
                                           -half + (row + 0.5) * rock_z + forest_jitter(column, row, rock_z * 0.4)],
                           "EulerAngles": [0, (index * 29) % 360, 0], "Scale": [scale, scale, scale]},
-            "MeshRenderer": {"Mesh": rock_mesh}}}})
+            "MeshRenderer": {"Mesh": FOREST_ROCK_MESH}}}})
     return ops
 
 

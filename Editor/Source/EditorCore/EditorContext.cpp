@@ -699,6 +699,9 @@ namespace Engine {
 		// (Docs/Decisions/0026-m16-contract.md decision 10); every other write gets the current attribution.
 		m_Assets->SetWriteObserver([this](const AssetWriteEvent& event)
 		{
+			// A written, moved or removed file may need the next path-taking call's refresh (RefreshProjectAssets): a source
+			// without its .meta, an import the write scheduled.
+			m_AssetsRefreshedInScope = false;
 			if (IsDryRun() || !m_Provenance.has_value())
 				return;
 			VirtualFileSystem& vfs = GetVfs();
@@ -1556,6 +1559,7 @@ namespace Engine {
 		if (!m_Project->IsReadOnly() && !vfs.Exists(assetsRoot))
 			ENGINE_TRY(Utils::ToEditorFileStatus(vfs.CreateDirectories(assetsRoot)));
 		ENGINE_TRY(RefreshScriptServices());
+		m_AssetsRefreshedInScope = false;
 		return m_Assets->OpenProject(AssetProjectSpecification{
 			.AssetsRoot = assetsRoot,
 			.CacheRoot = cacheRoot,
@@ -1694,6 +1698,7 @@ namespace Engine {
 			m_AudioPreview->Stop();
 		// The manager's jobs and hot reload use project:// and cache://: they stop before the mounts go.
 		m_Assets->CloseProject();
+		m_AssetsRefreshedInScope = false;
 		m_Assets->SetScriptDiagnosticsProvider(nullptr);
 		m_ScriptService.reset();
 		m_ScriptChecker.reset();
@@ -2296,6 +2301,29 @@ namespace Engine {
 			ENGINE_TRY(Utils::ToEditorFileStatus(writer.CreateDirectories(parent)));
 		ENGINE_TRY(Utils::ToEditorFileStatus(writer.Write(path, data)));
 		return provenance.Take();
+	}
+
+	Status EditorContext::RefreshProjectAssets()
+	{
+		if (m_AssetRefreshScope && m_AssetsRefreshedInScope)
+			return {};
+		ENGINE_TRY_ASSIGN(const AssetRefreshReport report, m_Assets->Refresh());
+		static_cast<void>(report);
+		// The writes the refresh made itself (the new sources' .meta files, its imports' publications) are what it found.
+		m_AssetsRefreshedInScope = m_AssetRefreshScope;
+		return {};
+	}
+
+	void EditorContext::BeginAssetRefreshScope()
+	{
+		m_AssetRefreshScope = true;
+		m_AssetsRefreshedInScope = false;
+	}
+
+	void EditorContext::EndAssetRefreshScope()
+	{
+		m_AssetRefreshScope = false;
+		m_AssetsRefreshedInScope = false;
 	}
 
 	void EditorContext::SetWriteAttribution(std::optional<WriteAttribution> attribution)

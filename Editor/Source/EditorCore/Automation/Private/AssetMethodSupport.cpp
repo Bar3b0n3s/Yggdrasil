@@ -137,9 +137,7 @@ namespace Engine {
 
 		Status RefreshAssets(EditorContext& editor)
 		{
-			ENGINE_TRY_ASSIGN(const AssetRefreshReport report, editor.GetAssets().Refresh());
-			static_cast<void>(report);
-			return {};
+			return editor.RefreshProjectAssets();
 		}
 
 		Result<AssetHandle> ResolveAssetReference(EditorContext& editor, std::string_view reference)

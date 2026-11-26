@@ -572,10 +572,14 @@ namespace Engine {
 			.Client = request.ClientName,
 			.TranscriptLine = request.TranscriptLine,
 		});
+		// The invocation's path-taking calls share one refresh of the project's assets (EditorContext::RefreshProjectAssets;
+		// Docs/Decisions/0067-phase-9-setup-skerries-follow-ups.md decision 1 item 8).
+		m_Editor->BeginAssetRefreshScope();
 	}
 
 	void AutomationServer::LeaveInvocation(MethodContext& /*context*/)
 	{
+		m_Editor->EndAssetRefreshScope();
 		m_Editor->SetWriteAttribution(std::nullopt);
 	}
 

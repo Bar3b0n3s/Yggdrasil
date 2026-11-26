@@ -472,9 +472,6 @@ class PerfTests(unittest.TestCase):
                 self.meshes: set[str] = set()
 
             def call(self, method: str, params: dict[str, Any], timeout: float) -> dict[str, Any]:
-                if method == "asset.info":
-                    handle = "000000000000a001" if params["asset"] == Perf.FOREST_TREE_MESH else "000000000000a002"
-                    return {"asset": {"id": handle, "path": params["asset"], "type": "Mesh"}}
                 if method == "edit.batch":
                     self.batches.append(len(params["ops"]))
                     self.meshes |= {op["params"]["components"]["MeshRenderer"]["Mesh"] for op in params["ops"]
@@ -493,11 +490,11 @@ class PerfTests(unittest.TestCase):
         self.assertEqual(capture.warnings, [])
         self.assertEqual([metric.name for metric in capture.metrics], [Perf.FOREST_METRIC])
         self.assertEqual(capture.metrics[0].median, 2.0)
-        # The forest's ops go in batches of at most FOREST_BATCH_OPS, naming the meshes by the handles asset.info gives
-        # (an op naming a project path would refresh the project's assets).
+        # The forest's ops go in batches of at most FOREST_BATCH_OPS, naming the meshes by path (a batch refreshes the
+        # project's assets once, Docs/Decisions/0067-phase-9-setup-skerries-follow-ups.md decision 1 item 8).
         self.assertEqual(sum(editor.batches), len(Perf.forest_ops()))
         self.assertLessEqual(max(editor.batches), Perf.FOREST_BATCH_OPS)
-        self.assertEqual(editor.meshes, {"engine://Meshes/Plane", "000000000000a001", "000000000000a002"})
+        self.assertEqual(editor.meshes, {"engine://Meshes/Plane", Perf.FOREST_TREE_MESH, Perf.FOREST_ROCK_MESH})
         finest = FixedSamples(Console(json_mode=True), engine_client, "vulkan")
         finest.draws = [4500, 0, 0, 0, 0]
         finest.forest_cost(FakeEditor())

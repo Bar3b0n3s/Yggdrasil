@@ -261,6 +261,20 @@ namespace Engine {
 		// The editor's asset manager (see the class comment); valid for the editor's lifetime.
 		[[nodiscard]] EditorAssetManager& GetAssets() { return *m_Assets; }
 		[[nodiscard]] const EditorAssetManager& GetAssets() const { return *m_Assets; }
+		// §7.3's implicit refresh, which every automation call that takes a project path or names an asset by one makes first,
+		// so a file written outside the editor since the last refresh is found: EditorAssetManager::Refresh, its report dropped
+		// (failed reimports are recorded as diagnostics). Inside an asset refresh scope (BeginAssetRefreshScope) it rescans
+		// the first time only, and again only after the asset manager's writer wrote, moved or removed a file (the editor's
+		// own writes and the manager's .meta writes, so the calls after a write see its .meta and its imports) or a project
+		// opened or closed: a request that names N assets by path, an edit.batch's ops included, rescans Assets/ once
+		// (Docs/Decisions/0067-phase-9-setup-skerries-follow-ups.md decision 1 item 8). Outside a scope every call rescans.
+		// Errors: those of Refresh, after which the next call rescans.
+		[[nodiscard]] Status RefreshProjectAssets();
+		// Open and close RefreshProjectAssets's scope: AutomationServer::EnterInvocation and LeaveInvocation, around every
+		// handler call and every Poll of a pending operation, so each invocation sees every file written before it. Begin
+		// inside an open scope starts it again (its next call rescans); End closes it.
+		void BeginAssetRefreshScope();
+		void EndAssetRefreshScope();
 		// M13: borrowed main-thread service, null without an open project and while its asset scan is deferred
 		// (IsAssetScanDeferred). The context owns its diagnostics provider
 		// and shares that provider with imports. Before replacing configuration, drain jobs, then recreate both borrowed
@@ -847,6 +861,10 @@ namespace Engine {
 		};
 		std::map<uint64_t, WriteContextEntry> m_WriteContexts;
 		uint64_t m_LastWriteContextId = 0;
+		// RefreshProjectAssets's scope is open (BeginAssetRefreshScope), and it rescanned in the scope with no write, move,
+		// removal or project change since.
+		bool m_AssetRefreshScope = false;
+		bool m_AssetsRefreshedInScope = false;
 		// OpenProject deferred the asset scan (EditorContextSpecification::DeferAssetScan) and OpenDeferredAssets has not run it
 		// yet (IsAssetScanDeferred).
 		bool m_AssetScanDeferred = false;

@@ -10,7 +10,10 @@ it over.
 ## Making one
 
 - **The wheels.** Author each wheel entity where its centre hangs at full droop, its local X along the axle (its rotation
-  gives camber and toe). Its suspension runs along the chassis's -Y from a point `SuspensionMaxLength` above that centre,
+  gives camber and toe). A wheel rolls along its own entity's -Z, which the engine takes for that wheel's forward, and the
+  chassis drives along its -Z, so the wheel nodes face the chassis's -Z: a model built nose along +Z, put under a chassis
+  turned half round with its wheel nodes unturned, rolls every wheel backwards against the chassis (export the model nose
+  along -Z instead). A wheel's suspension runs along the chassis's -Y from a point `SuspensionMaxLength` above its centre,
   and it steers about the chassis's +Y up to `MaxSteerAngle` degrees (0 for a wheel that does not steer). `Radius` and
   `Width` are metres, never scaled; `SpringFrequency` (Hz) and `SpringDamping` set the ride; `MaxBrakeTorque` and
   `MaxHandBrakeTorque` (0 for a wheel without a hand brake) the brakes; `LongitudinalFriction` and `LateralFriction` the
@@ -89,6 +92,11 @@ to an agent (`skills/game-debugging`).
   mass, so a long or narrow chassis sits lower than its mass alone says). The rest length is `SuspensionMaxLength` less
   the share of the weight over that stiffness. `Ray` casts meet it to the millimetre; a `Cylinder`'s deepest contact lies
   off the wheel's centre plane, which shares the weight a few per cent unevenly between left and right.
+- **Pulling away.** The engine's inertia weighs through the gears: on the road it adds `EngineInertia × ratio² /
+  Radius²` to the vehicle's mass, the ratio being the gear's times its differential's `Ratio` (the overall ratio). At an
+  overall ratio of 30.4 on 0.4 m wheels, the default `EngineInertia` of 0.5 kg m² weighs like 2,900 kg (0.5 × 30.4² /
+  0.4²), so a 650 kg buggy pulled away at only 1.6 m/s²; an `EngineInertia` of 0.1 (about 580 kg at that ratio) and a
+  smaller overall ratio fixed it.
 - **Rolling over.** A full-lock turn rolls the chassis when its centre of mass stands high over a narrow track: lower it
   with `MassProperties` (below the axles is allowed), widen the track, or stiffen the `AntiRollBars`. `MaxPitchRollAngle`
   (degrees, 180 off) holds the chassis from tilting further, for an arcade vehicle.

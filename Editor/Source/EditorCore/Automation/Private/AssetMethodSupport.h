@@ -39,15 +39,16 @@ namespace Engine {
 		// An AssetDiagnostic as asset results report it.
 		[[nodiscard]] AssetDiagnosticInfo MakeAssetDiagnosticInfo(const AssetDiagnostic& diagnostic);
 
-		// EditorAssetManager::Refresh, its report dropped (failed reimports are recorded as diagnostics): §7.3 "every
-		// automation call that takes a path refreshes first". Errors: those of Refresh.
+		// EditorContext::RefreshProjectAssets: §7.3 "every automation call that takes a path refreshes first", once per
+		// request and again after the editor wrote a file (Docs/Decisions/0067-phase-9-setup-skerries-follow-ups.md
+		// decision 1 item 8). Errors: those of EditorAssetManager::Refresh.
 		[[nodiscard]] Status RefreshAssets(EditorContext& editor);
 
 		// The handle an asset reference names (§7.1): 16 hex digits, "Assets/..." with an optional "#<key>", or an engine
-		// path; a project path refreshes the registry first. Errors (not located): InvalidArgument for an empty or malformed
-		// reference (ParseAssetReference's message and hint); NotFound for one that names nothing, with "did you mean"
-		// suggestions among the registered paths (among the built-in paths for an engine path, M17 friction F02); the
-		// refresh's errors.
+		// path; a project path refreshes the registry first (RefreshAssets). Errors (not located): InvalidArgument for an
+		// empty or malformed reference (ParseAssetReference's message and hint); NotFound for one that names nothing, with
+		// "did you mean" suggestions among the registered paths (among the built-in paths for an engine path, M17 friction
+		// F02); the refresh's errors.
 		[[nodiscard]] Result<AssetHandle> ResolveAssetReference(EditorContext& editor, std::string_view reference);
 
 		// ResolveAssetReference for an asset param, its errors located at `pointer`.
