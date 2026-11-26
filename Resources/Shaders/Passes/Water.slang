@@ -8,21 +8,23 @@
 // takes this frame's point as its previous one, so a still water under a still camera has exactly zero motion.
 //   - The Ocean's mask: an Ocean's fragment inside any Rectangle's volume (IsInWaterVolume) writes zero coverage, so a
 //     cave lake below the sea's level shows under a Headroom that reaches its ceiling.
-//   - PSSurface shades above (a front face) or below (a back face, the normals flipped; W47.3's Underwater pass adds the
-//     view under the surface): the wave normal, two layers of the normal map drifting by DetailOffset in the water's local
-//     X and Z, the forward pass's specular inputs with F0 0.02 and geometric specular anti-aliasing, the view's lights
-//     (Common/LightLoop.slang: the sun's glint, the clustered lights, the shadows), the environment's or the probes'
-//     irradiance and specular, and fog. Under the surface it shows WaterRefraction (the caller's copy of SceneColor) at the
-//     pixel moved by the view-space normal times RefractionStrength (WaterRefractionOffset of the view's height at 1), or
-//     at the pixel itself where the moved one's opaque depth (ViewDepth, the depth pyramid's linear depth) lies in front
-//     of the surface; it is absorbed over the water column (the opaque depth behind the surface less the surface's, along
-//     the view ray) by Beer-Lambert, T = exp(-column / Clarity), and the water's body scatters lerp(DeepColor,
-//     ShallowColor, T) in its place, lit as a diffuse surface. Foam (FoamAmount) covers the shallows (the column below
-//     ShoreFoamDepth) and the crests (the Jacobian below WaterCrestFoamStart), broken up by the foam map: a white diffuse
-//     surface over the body. Fog: the water's own terms are fogged, the fog's colour weighted by its opacity, and the
-//     refraction, already fogged by the passes that drew it, is added after. The specular term is SSR's input:
-//     SceneRoughness word 0 holds its multiplier and roughness, word 1 the occlusion 1 (x) and the water flag 1 (y), so
-//     SSR's composite takes the water's own occlusion, not the seabed's GTAO.
+//   - PSSurface shades above (a front face) or below (a back face, the normals flipped; W47.3's Underwater pass adds
+//     the view under the surface): the wave normal, two layers of the normal map drifting by DetailOffset in the
+//     water's local X and Z, each fading out toward the wave normal where a pixel's footprint spans a large share of
+//     its tile (ADR 0067 item 3, GetWaterDetailFade), the forward pass's specular inputs with F0 0.02 and geometric
+//     specular anti-aliasing, the view's lights (Common/LightLoop.slang: the sun's glint, the clustered lights, the
+//     shadows), the environment's or the probes' irradiance and specular, and fog. Under the surface it shows
+//     WaterRefraction (the caller's copy of SceneColor) at the pixel moved by the view-space normal times
+//     RefractionStrength (WaterRefractionOffset of the view's height at 1), or at the pixel itself where the moved
+//     one's opaque depth (ViewDepth, the depth pyramid's linear depth) lies in front of the surface; it is absorbed
+//     over the water column (the opaque depth behind the surface less the surface's, along the view ray) by
+//     Beer-Lambert, T = exp(-column / Clarity), and the water's body scatters lerp(DeepColor, ShallowColor, T) in its
+//     place, lit as a diffuse surface. Foam (FoamAmount) covers the shallows (the column below ShoreFoamDepth) and the
+//     crests (the Jacobian below WaterCrestFoamStart), broken up by the foam map: a white diffuse surface over the
+//     body. Fog: the water's own terms are fogged, the fog's colour weighted by its opacity, and the refraction,
+//     already fogged by the passes that drew it, is added after. The specular term is SSR's input: SceneRoughness word
+//     0 holds its multiplier and roughness, word 1 the occlusion 1 (x) and the water flag 1 (y), so SSR's composite
+//     takes the water's own occlusion, not the seabed's GTAO.
 //   - PSPicking adds the water's pick id (EntityId) as SV_Target4.
 // Set 0 is the mesh forward passes' (Passes/Scene.slang, Private/ForwardPipelines.h), bound with SceneNormals and the ambient
 // occlusion swapped for neutral textures: the program declares all of it, M42's planar reflections included, though it reads
@@ -109,6 +111,11 @@ static const float WaterFoamAlbedo = 0.85;
 static const float WaterDetailSecondScale = 1.7;
 static const float WaterDetailSecondDrift = 0.75;
 static const float2 WaterDetailSecondTurn = float2(0.8, 0.6);
+// ADR 0067 item 3: the detail layers' fade (GetWaterDetailFade). A layer is whole while a pixel's footprint along its longer
+// axis spans at most WaterDetailFadeStart of the layer's tile (8 of the built-in map's 128 texels) and gone from
+// WaterDetailFadeEnd of it (32 texels).
+static const float WaterDetailFadeStart = 0.0625;
+static const float WaterDetailFadeEnd = 0.25;
 // The foam map's tiling, in DetailScale.
 static const float WaterFoamTiling = 2.0;
 // W47.3: water's refractive index against air (Snell's window from below). The planar reflection's sampling offset is
@@ -195,6 +202,13 @@ float3 DecodeWaterNormal(float4 texel)
 	return float3(xy, sqrt(saturate(1.0 - dot(xy, xy))));
 }
 
+// ADR 0067 item 3: the share of a detail layer kept at a pixel whose footprint's longer axis spans `footprint` of the layer's
+// tile: exactly 1 up to WaterDetailFadeStart, falling linearly to 0 at WaterDetailFadeEnd.
+float GetWaterDetailFade(float footprint)
+{
+	return saturate((WaterDetailFadeEnd - footprint) / (WaterDetailFadeEnd - WaterDetailFadeStart));
+}
+
 // What the surface writes at a fragment.
 struct WaterShading
 {
@@ -222,6 +236,10 @@ WaterShading ShadeWater(WaterVertexOutput input, bool isFrontFace)
 	shading.Coverage = masked ? 0u : 0xFFFFFFFFu;
 
 	// The waves' normal and Jacobian at the fragment's rest point, then two layers of detail drifting in the water's frame.
+	// ADR 0067 item 3: a periodic map filtered along a grazing ray whose footprint spans a large share of its tile averages
+	// into stripes that converge on the vanishing point, so each layer fades out toward the wave normal as the footprint's
+	// longer axis (the larger screen derivative of the water's local coordinates, in the layer's tiles) grows from
+	// WaterDetailFadeStart to WaterDetailFadeEnd. A pixel whose layers are both whole shades exactly as before.
 	const WaterWaveSample waves = EvaluateWaterWaves(record, input.Rest, false);
 	const float2 axisX = record.AxisX;
 	const float2 frame = input.Rest - record.FrameOrigin;
@@ -234,7 +252,12 @@ WaterShading ShadeWater(WaterVertexOutput input, bool isFrontFace)
 	const float3 first = DecodeWaterNormal(WaterNormalMap.Sample(AnisoWrap, firstUv));
 	const float3 second = DecodeWaterNormal(WaterNormalMap.Sample(AnisoWrap, secondUv));
 	const float foamTexel = WaterFoamMap.Sample(AnisoWrap, firstUv / WaterFoamTiling).r;
-	const float3 detail = SafeNormalize(float3((first.xy + second.xy) * record.Look.w, first.z * second.z));
+	const float2 footprintX = ddx(local);
+	const float2 footprintY = ddy(local);
+	const float footprint = sqrt(max(dot(footprintX, footprintX), dot(footprintY, footprintY))) / detailScale;
+	const float firstFade = GetWaterDetailFade(footprint);
+	const float secondFade = GetWaterDetailFade(footprint / WaterDetailSecondScale);
+	const float3 detail = SafeNormalize(float3((first.xy * firstFade + second.xy * secondFade) * record.Look.w, first.z * second.z));
 	const float3 waveNormal = waves.Normal;
 	const float3 axis = float3(axisX.x, 0.0, axisX.y);
 	const float3 tangent = SafeNormalize(axis - waveNormal * dot(waveNormal, axis));

@@ -80,8 +80,9 @@ namespace Engine {
 					"How a material's surface moves in the scene's Wind: its vertices lean, sway and flutter alike in every pass (Material version 3).")
 			.Field("Enabled", &MaterialWind::Enabled, "Whether meshes drawn with the material move in the wind; off, they stand still.")
 			.Field("Bend", &MaterialWind::Bend,
-				"How far the whole plant leans along the wind: about Bend metres at 1 m of height in a 10 m/s wind, growing with the square of the "
-				"height above its entity's origin. A vertex's _WIND bend mask (w) holds it still.",
+				"How far the whole plant bends along the wind: each vertex turns about its entity's origin by Bend h radians times the plant's "
+				"response to the wind (h its height above the origin; the response is 1 for a supple plant in a gale), at most 1 radian, keeping its "
+				"distance from the origin: about Bend metres of lean at 1 m of height in a 10 m/s wind. A vertex's _WIND bend mask (w) holds it still.",
 				Utils::UnitRange())
 			.Field("Branch", &MaterialWind::Branch, "How far branches sway with the gusts, times the mesh's _WIND branch weight (x).",
 				{ .Min = 0.0, .Max = 1.0, .Unit = "m" })

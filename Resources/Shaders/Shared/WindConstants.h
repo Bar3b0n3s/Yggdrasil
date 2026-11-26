@@ -68,6 +68,16 @@ inline constexpr double WindFlutterFrequency = 2.5;
 inline constexpr float WindFlutterRange = 0.25f;
 #endif
 
+	// The bend's bound (Docs/Decisions/0067-phase-9-setup-skerries-follow-ups.md item 6; Common/Wind.slang): a vertex turns
+	// about its entity's origin by Bend (1 - its bend mask) h radians per unit of the wind's response, h its height above the
+	// origin, at most WindMaxBend radians per unit (so at most WindMaxBend along the wind, and sqrt(2) WindMaxBend with the
+	// sideways response saturated too).
+#if defined(ENGINE_SHADER)
+	static const float WindMaxBend = 1.0;
+#else
+inline constexpr float WindMaxBend = 1.0f;
+#endif
+
 #if !defined(ENGINE_SHADER)
 	static_assert(sizeof(WindConstants) == 96, "WindConstants must match its 96-byte constant-buffer layout");
 	static_assert(offsetof(WindConstants, Strength) == 8 && offsetof(WindConstants, Turbulence) == 16 && offsetof(WindConstants, GustPhase) == 24

@@ -200,7 +200,7 @@
 					"type": "boolean"
 				},
 				"Bend": {
-					"description": "How far the whole plant leans along the wind: about Bend metres at 1 m of height in a 10 m/s wind, growing with the square of the height above its entity's origin. A vertex's _WIND bend mask (w) holds it still.",
+					"description": "How far the whole plant bends along the wind: each vertex turns about its entity's origin by Bend h radians times the plant's response to the wind (h its height above the origin; the response is 1 for a supple plant in a gale), at most 1 radian, keeping its distance from the origin: about Bend metres of lean at 1 m of height in a 10 m/s wind. A vertex's _WIND bend mask (w) holds it still.",
 					"type": "number",
 					"minimum": 0,
 					"maximum": 1
