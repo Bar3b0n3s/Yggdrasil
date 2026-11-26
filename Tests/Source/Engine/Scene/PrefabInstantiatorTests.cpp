@@ -4,11 +4,17 @@
 
 #include "Engine/Core/Hash.h"
 #include "Engine/Core/Json/JsonReader.h"
+#include "Engine/Core/UUIDGenerator.h"
 #include "Engine/Scene/ChangeTracker.h"
 #include "Engine/Scene/ComponentAccess.h"
+#include "Engine/Scene/ComponentRegistration.h"
+#include "Engine/Scene/Components/BuiltinComponents.h"
+#include "Engine/Scene/Components/BuoyancyComponent.h"
 #include "Engine/Scene/Components/EnvironmentComponent.h"
+#include "Engine/Scene/Components/MassPropertiesComponent.h"
 #include "Engine/Scene/Components/MeshRendererComponent.h"
 #include "Engine/Scene/Components/PrefabLinkComponent.h"
+#include "Engine/Scene/Components/RigidBodyComponent.h"
 #include "Engine/Scene/Components/RuntimeComponents.h"
 #include "Engine/Scene/Components/ScriptComponent.h"
 #include "Engine/Scene/Components/SphereColliderComponent.h"
@@ -25,6 +31,14 @@
 #include "Support/TestData.h"
 
 #include <nlohmann/json.hpp>
+
+#include <algorithm>
+#include <array>
+#include <cstdint>
+#include <format>
+#include <iterator>
+#include <string_view>
+#include <vector>
 
 namespace Engine {
 
@@ -233,6 +247,99 @@ namespace Engine {
 		"Format": "Prefab", "Version": 1, "Name": "Sky", "Root": "0000000000010001", "ComponentVersions": {},
 		"Entities": [ { "ID": "0000000000010001", "Name": "Sky", "Parent": null, "Active": true, "Tags": [],
 		                "Components": { "Transform": {}, "Environment": {} } } ]
+	})";
+
+	// Skerries' brief S21 (Docs/Decisions/0067-phase-9-setup-skerries-follow-ups.md decision 2): a boat's body, a Dynamic
+	// RigidBody with Buoyancy and MassProperties, added to `entity` as entity.update adds them, each requirement first.
+	static void AddFloatingBody(Entity entity)
+	{
+		const Json body = Json{ { "Type", "Dynamic" }, { "Mass", 400 } };
+		const Json buoyancy = Json{ { "BuoyancyScale", 1.25 } };
+		const Json mass = Json{ { "CenterOfMassOffset", Json::array({ 0, -0.5, 0 }) } };
+		REQUIRE(ComponentAccess::AddComponent(entity, "RigidBody", &body).has_value());
+		REQUIRE(ComponentAccess::AddComponent(entity, "Buoyancy", &buoyancy).has_value());
+		REQUIRE(ComponentAccess::AddComponent(entity, "MassProperties", &mass).has_value());
+	}
+
+	// Whether `entity` holds the floating body AddFloatingBody gives it, with its values.
+	static bool HasFloatingBody(ConstEntity entity)
+	{
+		const RigidBodyComponent* body = entity.TryGetComponent<RigidBodyComponent>();
+		const BuoyancyComponent* buoyancy = entity.TryGetComponent<BuoyancyComponent>();
+		const MassPropertiesComponent* mass = entity.TryGetComponent<MassPropertiesComponent>();
+		return body != nullptr && buoyancy != nullptr && mass != nullptr && body->Type == BodyType::Dynamic && body->Mass == 400.0f
+			&& buoyancy->BuoyancyScale == 1.25f && mass->CenterOfMassOffset == glm::vec3(0.0f, -0.5f, 0.0f);
+	}
+
+	// Whether `entity` holds the component registered as `name`.
+	static bool HasNamedComponent(ConstEntity entity, std::string_view name)
+	{
+		return ComponentAccess::GetComponentJson(entity, name).has_value();
+	}
+
+	// The diagnostics of `report` with `code`.
+	static std::vector<LoadDiagnostic> SelectDiagnostics(const LoadReport& report, std::string_view code)
+	{
+		std::vector<LoadDiagnostic> selected;
+		std::copy_if(report.Diagnostics.begin(), report.Diagnostics.end(), std::back_inserter(selected), [code](const LoadDiagnostic& diagnostic)
+		{
+			return diagnostic.Code == code;
+		});
+		return selected;
+	}
+
+	namespace {
+
+		// Three test components that require one another in the reverse of their names' order (S21's chain): ChainA
+		// requires ChainB, which requires ChainC, so a record sorted by name holds each before the component it requires.
+		struct ChainAComponent
+		{
+			int32_t Links = 0;
+		};
+
+		struct ChainBComponent
+		{
+			int32_t Links = 0;
+		};
+
+		struct ChainCComponent
+		{
+			int32_t Links = 0;
+		};
+
+	}
+
+	// The built-in components and the chain ChainA -> ChainB -> ChainC, frozen.
+	static Scope<TypeRegistry> CreateChainRegistry()
+	{
+		Scope<TypeRegistry> registry = CreateScope<TypeRegistry>();
+		RegisterBuiltinComponents(*registry);
+		RegisterComponent<ChainCComponent>(*registry, "ChainC", "The end of the test chain.")
+			.Category("Tests")
+			.Version(1)
+			.Field("Links", &ChainCComponent::Links, "A value its override carries.");
+		RegisterComponent<ChainBComponent>(*registry, "ChainB", "The middle of the test chain: requires ChainC.")
+			.Category("Tests")
+			.Version(1)
+			.Requires<ChainCComponent>()
+			.Field("Links", &ChainBComponent::Links, "A value its override carries.");
+		RegisterComponent<ChainAComponent>(*registry, "ChainA", "The start of the test chain: requires ChainB.")
+			.Category("Tests")
+			.Version(1)
+			.Requires<ChainBComponent>()
+			.Field("Links", &ChainAComponent::Links, "A value its override carries.");
+		registry->Freeze();
+		return registry;
+	}
+
+	// A raft whose root carries a Dynamic RigidBody, with a plain Hull below it (S21's stale override).
+	constexpr std::string_view RaftPrefab = R"({
+		"Format": "Prefab", "Version": 1, "Name": "Raft", "Root": "0000000000520001", "ComponentVersions": { "Transform": 1, "RigidBody": 1 },
+		"Entities": [
+			{ "ID": "0000000000520001", "Name": "Raft", "Parent": null, "Active": true, "Tags": [],
+			  "Components": { "Transform": {}, "RigidBody": { "Type": "Dynamic" } } },
+			{ "ID": "0000000000520002", "Name": "Hull", "Parent": "0000000000520001", "Active": true, "Tags": [], "Components": { "Transform": {} } }
+		]
 	})";
 
 	TEST_SUITE("Scene")
@@ -664,6 +771,254 @@ namespace Engine {
 			const std::vector<PrefabOverride>& sizeKept = fourth.GetComponent<PrefabInstanceComponent>().Overrides;
 			REQUIRE(sizeKept.size() == 1);
 			CHECK(sizeKept[0].Field == "Size");
+		}
+
+		// Skerries' brief S21 (Docs/Decisions/0067-phase-9-setup-skerries-follow-ups.md decision 2): a boat instance's root
+		// added RigidBody, Buoyancy and MassProperties in one update, which the record holds in name order, so the rebuild of
+		// the next scene.open applied Buoyancy and MassProperties before the RigidBody they require and dropped both: the scene
+		// opened dirty with its boats sinking, and saving kept the loss. Each now applies after the overrides adding what it
+		// requires, so the instance loads and rebuilds as it was saved.
+		TEST_CASE("PrefabInstantiator: added components that require one another survive a save, a load and a rebuild")
+		{
+			Test::SceneTestFixture setup;
+			Scene& scene = setup.GetScene();
+			const Prefab prefab = LoadBlockPrefab(setup.GetRegistry());
+			LoadReport report;
+			const UUID rootID(0x5210);
+			const Result<Entity> root = PrefabInstantiator::Instantiate(scene, prefab, MakeOptions(rootID), PrefabOptions{}, report);
+			REQUIRE(root.has_value());
+			AddFloatingBody(*root);
+			REQUIRE(PrefabInstantiator::RefreshOverrides(*root, prefab, PrefabOptions{}).has_value());
+			const std::vector<PrefabOverride> recorded = root->GetComponent<PrefabInstanceComponent>().Overrides;
+			REQUIRE(recorded.size() == 3);
+			// The record is in name order: each requirement after the components that require it.
+			CHECK(recorded[0].Component == "Buoyancy");
+			CHECK(recorded[1].Component == "MassProperties");
+			CHECK(recorded[2].Component == "RigidBody");
+			const Result<std::string> saved = SceneSerializer::SaveToString(scene);
+			REQUIRE(saved.has_value());
+
+			// The load, then the rebuild from the unchanged prefab that scene.open runs, and its refresh of the record.
+			const Scope<Scene> loaded = setup.CreateEmptyScene();
+			LoadReport loadReport;
+			REQUIRE(SceneSerializer::LoadFromString(*loaded, *saved, LoadOptions{}, loadReport).has_value());
+			const Entity reopened = loaded->FindEntityByID(rootID);
+			REQUIRE(reopened.IsValid());
+			LoadReport rebuild;
+			REQUIRE(PrefabInstantiator::UpdateInstance(*loaded, reopened, prefab, PrefabOptions{}, rebuild).has_value());
+			REQUIRE(PrefabInstantiator::RefreshOverrides(reopened, prefab, PrefabOptions{}).has_value());
+			CHECK(SelectDiagnostics(rebuild, PrefabStaleOverrideCode).empty());
+			CHECK(HasFloatingBody(reopened));
+			CHECK(reopened.GetComponent<PrefabInstanceComponent>().Overrides.size() == 3);
+			// Nothing changed: the scene saves to the text it was loaded from.
+			const Result<std::string> resaved = SceneSerializer::SaveToString(*loaded);
+			REQUIRE(resaved.has_value());
+			CHECK(*resaved == *saved);
+		}
+
+		// S21 beyond one level: ChainA requires ChainB, which requires ChainC, so the record's name order is the reverse of the
+		// order they can apply in.
+		TEST_CASE("PrefabInstantiator: a chain of added components that require one another applies its requirements first, whatever their names")
+		{
+			const Scope<TypeRegistry> registry = CreateChainRegistry();
+			UUIDGenerator ids = UUIDGenerator::CreateDeterministic(1);
+			const Scope<Scene> scene = Scene::Create({ .Name = "Chain", .Registry = registry.get(), .IdGenerator = &ids });
+			const Prefab prefab = LoadBlockPrefab(*registry);
+			LoadReport report;
+			const UUID rootID(0x5220);
+			const Result<Entity> root = PrefabInstantiator::Instantiate(*scene, prefab, MakeOptions(rootID), PrefabOptions{}, report);
+			REQUIRE(root.has_value());
+			const UUID visualID = PrefabInstantiator::DeriveInstanceID(rootID, UUID(0x00000000000b0002));
+			const Json end = Json{ { "Links", 3 } };
+			const Json middle = Json{ { "Links", 2 } };
+			const Json start = Json{ { "Links", 1 } };
+			REQUIRE(ComponentAccess::AddComponent(scene->FindEntityByID(visualID), "ChainC", &end).has_value());
+			REQUIRE(ComponentAccess::AddComponent(scene->FindEntityByID(visualID), "ChainB", &middle).has_value());
+			REQUIRE(ComponentAccess::AddComponent(scene->FindEntityByID(visualID), "ChainA", &start).has_value());
+			REQUIRE(PrefabInstantiator::RefreshOverrides(*root, prefab, PrefabOptions{}).has_value());
+			const std::vector<PrefabOverride> recorded = root->GetComponent<PrefabInstanceComponent>().Overrides;
+			REQUIRE(recorded.size() == 3);
+			CHECK(recorded[0].Component == "ChainA");
+			CHECK(recorded[1].Component == "ChainB");
+			CHECK(recorded[2].Component == "ChainC");
+
+			LoadReport rebuild;
+			REQUIRE(PrefabInstantiator::UpdateInstance(*scene, *root, prefab, PrefabOptions{}, rebuild).has_value());
+			CHECK(SelectDiagnostics(rebuild, PrefabStaleOverrideCode).empty());
+			const Entity visual = scene->FindEntityByID(visualID);
+			REQUIRE(visual.IsValid());
+			REQUIRE(visual.HasComponent<ChainAComponent>());
+			REQUIRE(visual.HasComponent<ChainBComponent>());
+			REQUIRE(visual.HasComponent<ChainCComponent>());
+			CHECK(visual.GetComponent<ChainAComponent>().Links == 1);
+			CHECK(visual.GetComponent<ChainBComponent>().Links == 2);
+			CHECK(visual.GetComponent<ChainCComponent>().Links == 3);
+			CHECK(root->GetComponent<PrefabInstanceComponent>().Overrides.size() == 3);
+		}
+
+		// S21's other half: an override is still dropped when its requirement is missing once every override has applied. The
+		// raft's root adds Buoyancy over the prefab's RigidBody and its Hull adds the boat's three; when the prefab loses its
+		// RigidBody, the root's Buoyancy is stale and dropped with a warning at its record, while the Hull's three, whose
+		// RigidBody another override adds, stay.
+		TEST_CASE("PrefabInstantiator: an added component whose requirement the prefab no longer has is dropped with a warning, and only it")
+		{
+			Test::SceneTestFixture setup;
+			Scene& scene = setup.GetScene();
+			const Prefab prefab = ParsePrefab(setup.GetRegistry(), RaftPrefab);
+			LoadReport report;
+			const UUID rootID(0x5230);
+			const Result<Entity> root = PrefabInstantiator::Instantiate(scene, prefab, MakeOptions(rootID), PrefabOptions{}, report);
+			REQUIRE(root.has_value());
+			const UUID raft(0x0000000000520001);
+			const UUID hull(0x0000000000520002);
+			const UUID hullID = PrefabInstantiator::DeriveInstanceID(rootID, hull);
+			const Json buoyancy = Json{ { "BuoyancyScale", 0.5 } };
+			REQUIRE(ComponentAccess::AddComponent(*root, "Buoyancy", &buoyancy).has_value());
+			AddFloatingBody(scene.FindEntityByID(hullID));
+			REQUIRE(PrefabInstantiator::RefreshOverrides(*root, prefab, PrefabOptions{}).has_value());
+			const std::vector<PrefabOverride> recorded = root->GetComponent<PrefabInstanceComponent>().Overrides;
+			REQUIRE(recorded.size() == 4);
+			const auto stale = std::find_if(recorded.begin(), recorded.end(), [raft](const PrefabOverride& entry)
+			{
+				return entry.Path == std::vector<UUID>{ raft } && entry.Component == "Buoyancy";
+			});
+			REQUIRE(stale != recorded.end());
+
+			// The prefab loses its RigidBody.
+			Result<Json> document = prefab.ToJson();
+			REQUIRE(document.has_value());
+			(*document)["Entities"][0]["Components"].erase("RigidBody");
+			LoadReport editReport;
+			const Result<Prefab> edited = Prefab::FromJson(*document, setup.GetRegistry(), LoadOptions{}, editReport);
+			REQUIRE(edited.has_value());
+
+			LoadReport rebuild;
+			REQUIRE(PrefabInstantiator::UpdateInstance(scene, *root, *edited, PrefabOptions{}, rebuild).has_value());
+			const std::vector<LoadDiagnostic> dropped = SelectDiagnostics(rebuild, PrefabStaleOverrideCode);
+			REQUIRE(dropped.size() == 1);
+			CHECK(dropped[0].JsonPointer == std::format("/Components/Prefab/Overrides/{}", stale - recorded.begin()));
+			CHECK(dropped[0].Entity == rootID);
+			CHECK_FALSE(root->HasComponent<RigidBodyComponent>());
+			CHECK_FALSE(root->HasComponent<BuoyancyComponent>());
+			CHECK(HasFloatingBody(scene.FindEntityByID(hullID)));
+			const std::vector<PrefabOverride>& kept = root->GetComponent<PrefabInstanceComponent>().Overrides;
+			CHECK(kept.size() == 3);
+			CHECK(std::all_of(kept.begin(), kept.end(), [hull](const PrefabOverride& entry)
+			{
+				return entry.Path == std::vector<UUID>{ hull };
+			}));
+		}
+
+		// S21's order is the record's alone: each AddComponent override after those adding what it requires, the record's order
+		// deciding the rest. Every order of the boat's three overrides rebuilds the same root, and of two overrides that exclude
+		// each other the one first in the record wins, in every rebuild.
+		TEST_CASE("PrefabInstantiator: added components apply in an order their record alone decides, requirements first")
+		{
+			Test::SceneTestFixture setup;
+			Scene& scene = setup.GetScene();
+			const Prefab prefab = LoadBlockPrefab(setup.GetRegistry());
+			LoadReport report;
+			const UUID rootID(0x5240);
+			const Result<Entity> root = PrefabInstantiator::Instantiate(scene, prefab, MakeOptions(rootID), PrefabOptions{}, report);
+			REQUIRE(root.has_value());
+			const UUID block(0x00000000000b0001);
+			const UUID visual(0x00000000000b0002);
+			const UUID visualID = PrefabInstantiator::DeriveInstanceID(rootID, visual);
+			// Rebuilds the instance from a reverted one with `overrides` as its record; returns the overrides it dropped.
+			const auto rebuild = [&scene, &prefab, &root](const std::vector<PrefabOverride>& overrides)
+			{
+				LoadReport reverted;
+				REQUIRE(PrefabInstantiator::Revert(scene, *root, prefab, PrefabOptions{}, reverted).has_value());
+				root->Patch<PrefabInstanceComponent>([&overrides](PrefabInstanceComponent& instance)
+				{
+					instance.Overrides = overrides;
+				});
+				LoadReport rebuilt;
+				REQUIRE(PrefabInstantiator::UpdateInstance(scene, *root, prefab, PrefabOptions{}, rebuilt).has_value());
+				return SelectDiagnostics(rebuilt, PrefabStaleOverrideCode);
+			};
+
+			// Every order of the boat's three, the record's own (by name) first: the same root, nothing dropped.
+			const std::array<PrefabOverride, 3> boat = {
+				MakeOverride(block, PrefabOverrideKind::AddComponent, "Buoyancy", "", Json{ { "BuoyancyScale", 1.25 } }),
+				MakeOverride(block, PrefabOverrideKind::AddComponent, "MassProperties", "", Json{ { "CenterOfMassOffset", Json::array({ 0, -0.5, 0 }) } }),
+				MakeOverride(block, PrefabOverrideKind::AddComponent, "RigidBody", "", Json{ { "Type", "Dynamic" }, { "Mass", 400 } }),
+			};
+			std::array<size_t, 3> order = { 0, 1, 2 };
+			Json first;
+			size_t orders = 0;
+			do
+			{
+				INFO("order " << order[0] << order[1] << order[2]);
+				CHECK(rebuild({ boat[order[0]], boat[order[1]], boat[order[2]] }).empty());
+				CHECK(HasFloatingBody(*root));
+				const Result<Json> built = SceneSerializer::EntityToJson(*root);
+				REQUIRE(built.has_value());
+				if (orders == 0)
+					first = *built;
+				CHECK(*built == first);
+				++orders;
+			} while (std::next_permutation(order.begin(), order.end()));
+			CHECK(orders == 6);
+
+			// UiButton and UiToggle exclude each other and both require UiRect, which the third override adds: the one the
+			// record lists first wins and the other is dropped, the same in every rebuild.
+			const PrefabOverride button = MakeOverride(visual, PrefabOverrideKind::AddComponent, "UiButton", "", Json::object());
+			const PrefabOverride rect = MakeOverride(visual, PrefabOverrideKind::AddComponent, "UiRect", "", Json::object());
+			const PrefabOverride toggle = MakeOverride(visual, PrefabOverrideKind::AddComponent, "UiToggle", "", Json::object());
+			for (int pass = 0; pass < 2; ++pass)
+			{
+				const std::vector<LoadDiagnostic> byName = rebuild({ button, rect, toggle });
+				REQUIRE(byName.size() == 1);
+				CHECK(byName[0].JsonPointer == "/Components/Prefab/Overrides/2");
+				CHECK(HasNamedComponent(scene.FindEntityByID(visualID), "UiRect"));
+				CHECK(HasNamedComponent(scene.FindEntityByID(visualID), "UiButton"));
+				CHECK_FALSE(HasNamedComponent(scene.FindEntityByID(visualID), "UiToggle"));
+
+				const std::vector<LoadDiagnostic> reversed = rebuild({ toggle, rect, button });
+				REQUIRE(reversed.size() == 1);
+				CHECK(reversed[0].JsonPointer == "/Components/Prefab/Overrides/2");
+				CHECK(HasNamedComponent(scene.FindEntityByID(visualID), "UiRect"));
+				CHECK(HasNamedComponent(scene.FindEntityByID(visualID), "UiToggle"));
+				CHECK_FALSE(HasNamedComponent(scene.FindEntityByID(visualID), "UiButton"));
+			}
+		}
+
+		// S21 through prefab.apply at a level, which applies the record to the level prefab's document as a rebuild applies it
+		// to an instance: the nested Block's root adds the boat's three components, and both the Block written at its level and
+		// the Shelf's document, where they become the nested instance's own record, hold all three.
+		TEST_CASE("PrefabInstantiator: apply at a level writes added components that require one another")
+		{
+			Test::SceneTestFixture setup;
+			Scene& scene = setup.GetScene();
+			const Prefab block = LoadBlockPrefab(setup.GetRegistry());
+			const Prefab shelf = MakeShelfPrefab(setup, block);
+			LoadReport report;
+			const UUID rootID(0x5250);
+			const Result<Entity> root = PrefabInstantiator::Instantiate(scene, shelf, MakeOptions(rootID), PrefabOptions{}, report);
+			REQUIRE(root.has_value());
+			const Entity nested = scene.FindEntityByID(PrefabInstantiator::DeriveInstanceID(rootID, UUID(0x7a7a)));
+			REQUIRE(nested.IsValid());
+			AddFloatingBody(nested);
+			REQUIRE(PrefabInstantiator::RefreshOverrides(*root, shelf, PrefabOptions{}).has_value());
+
+			const auto holdsFloatingBody = [](const Json& entity)
+			{
+				const Json& components = entity["Components"];
+				return components.contains("RigidBody") && components.contains("Buoyancy") && components.contains("MassProperties");
+			};
+			const Result<Prefab> atBlock = PrefabInstantiator::ApplyOverrides(nested, nested, block, PrefabOptions{});
+			REQUIRE_MESSAGE(atBlock.has_value(), (atBlock ? std::string() : atBlock.error().ToString()));
+			const Json* blockRoot = atBlock->FindEntity(UUID(0x00000000000b0001));
+			REQUIRE(blockRoot != nullptr);
+			CHECK(holdsFloatingBody(*blockRoot));
+
+			const Result<Prefab> atShelf = PrefabInstantiator::ApplyOverrides(nested, *root, shelf, PrefabOptions{});
+			REQUIRE_MESSAGE(atShelf.has_value(), (atShelf ? std::string() : atShelf.error().ToString()));
+			const Json* shelfNested = atShelf->FindEntity(UUID(0x7a7a));
+			REQUIRE(shelfNested != nullptr);
+			CHECK(holdsFloatingBody(*shelfNested));
+			CHECK(GetDocumentInstance(*atShelf, UUID(0x7a7a))["Overrides"].size() == 4);
 		}
 
 		TEST_CASE("PrefabInstantiator: members whose prefab entity is gone disappear and their user children move up")

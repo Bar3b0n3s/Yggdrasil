@@ -1263,8 +1263,11 @@ namespace Engine {
 		// value is no longer valid there, is dropped with a PREFAB_STALE_OVERRIDE warning. Returns the overrides that were
 		// applied, sorted. RemoveEntity overrides were applied when the targets were chosen (`removed`), so only their problems are
 		// reported here, and an override of a removed entity is dropped. RemoveComponent overrides go first so that an added
-		// component may replace one the prefab excludes it with. Unique-per-scene components are checked against `taken`
-		// and the other targets when `checkUnique` (an instance in a scene; a prefab's document does not limit them).
+		// component may replace one the prefab excludes it with. AddComponent overrides apply in the record's order, each after
+		// those of its entity that add a component it requires (OrderAddComponents), so an override is dropped for a missing
+		// requirement only when that requirement is still missing once every override has been applied. Unique-per-scene
+		// components are checked against `taken` and the other targets when `checkUnique` (an instance in a scene; a prefab's
+		// document does not limit them).
 		class OverrideApplier
 		{
 		public:
@@ -1298,11 +1301,9 @@ namespace Engine {
 						ApplyFields(overrides, applied);
 						continue;
 					}
-					for (size_t index = 0; index < overrides.size(); ++index)
+					for (const size_t index : phase == PrefabOverrideKind::AddComponent ? OrderAddComponents(overrides) : SelectKind(overrides, phase))
 					{
 						const PrefabOverride& prefabOverride = overrides[index];
-						if (prefabOverride.Kind != phase)
-							continue;
 						const std::string problem = prefabOverride.Kind == PrefabOverrideKind::RemoveEntity ? m_Removed.Problems[index]
 																											: ApplyOne(prefabOverride);
 						if (problem.empty())
@@ -1317,6 +1318,70 @@ namespace Engine {
 				return applied;
 			}
 		private:
+			// The AddComponent overrides that add each component to each entity: (Path, Component) -> their indices in the
+			// record. Lookup only.
+			using AddedComponentIndex = std::map<std::pair<OverridePath, std::string_view>, std::vector<size_t>>;
+
+			// The indices of the overrides of `kind`, in the record's order.
+			[[nodiscard]] static std::vector<size_t> SelectKind(std::span<const PrefabOverride> overrides, PrefabOverrideKind kind)
+			{
+				std::vector<size_t> indices;
+				for (size_t index = 0; index < overrides.size(); ++index)
+				{
+					if (overrides[index].Kind == kind)
+						indices.push_back(index);
+				}
+				return indices;
+			}
+
+			// The indices of the AddComponent overrides in the order they apply (Skerries' brief S21,
+			// Docs/Decisions/0067-phase-9-setup-skerries-follow-ups.md decision 2): the record's order, each override preceded
+			// by the AddComponent overrides of its entity that add a component it requires, theirs first in turn. The record is
+			// sorted by component name, so before this a Buoyancy and a MassProperties were applied before the RigidBody they
+			// require and dropped. Requirements are pulled ahead of the override rather than the override deferred, so the
+			// record's order still decides between overrides that conflict (an exclusion, a unique component). A requirement
+			// cycle, which no registered component forms, applies in the order the walk reaches it, and one of its overrides
+			// then finds its requirement missing, as entity.update would refuse to add it.
+			[[nodiscard]] std::vector<size_t> OrderAddComponents(std::span<const PrefabOverride> overrides) const
+			{
+				AddedComponentIndex adding;
+				for (size_t index = 0; index < overrides.size(); ++index)
+				{
+					if (overrides[index].Kind == PrefabOverrideKind::AddComponent)
+						adding[{ overrides[index].Path, overrides[index].Component }].push_back(index);
+				}
+				std::vector<size_t> order;
+				std::vector<bool> reached(overrides.size(), false);
+				for (size_t index = 0; index < overrides.size(); ++index)
+				{
+					if (overrides[index].Kind == PrefabOverrideKind::AddComponent)
+						AppendAfterRequirements(overrides, adding, index, reached, order);
+				}
+				return order;
+			}
+
+			// Appends the AddComponent override `index` to `order` once, after the overrides of its entity that add a component
+			// it requires (OrderAddComponents).
+			void AppendAfterRequirements(std::span<const PrefabOverride> overrides, const AddedComponentIndex& adding, size_t index,
+				std::vector<bool>& reached, std::vector<size_t>& order) const
+			{
+				if (reached[index])
+					return;
+				reached[index] = true;
+				if (const ComponentInfo* info = m_Registry.FindComponent(overrides[index].Component))
+				{
+					for (const ComponentInfo* required : info->GetRequires())
+					{
+						const auto found = adding.find({ overrides[index].Path, required->GetName() });
+						if (found == adding.end())
+							continue;
+						for (const size_t requirement : found->second)
+							AppendAfterRequirements(overrides, adding, requirement, reached, order);
+					}
+				}
+				order.push_back(index);
+			}
+
 			// Appends the PREFAB_STALE_OVERRIDE warning of the dropped override `index`, located at its record.
 			void ReportDropped(size_t index, const PrefabOverride& prefabOverride, std::string_view problem)
 			{

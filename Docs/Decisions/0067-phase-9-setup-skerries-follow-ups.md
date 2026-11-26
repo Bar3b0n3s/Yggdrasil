@@ -103,6 +103,40 @@ They stay on phase 8's follow-up list and in `Docs/Backlog.md`.
 - **The gate.** No `PreCommit.py`. Main is not pushed until phase 9's gate passes on a tree that holds this setup.
 - **The version.** It stays 0.9.0; phase 9's last lander bumps it.
 
+## The p9s-s21 record
+
+Item 2 (S21), built on `setup/p9s-s21` from main `998121a2`.
+
+- **The order rule.** A rebuild applies an instance's `AddComponent` overrides in the record's order, each preceded by the `AddComponent` overrides of the same entity (the same `Path`) that add a component it requires, theirs first in turn: one walk of the record that pulls requirements ahead (`OverrideApplier::OrderAddComponents`, `Scene/PrefabInstantiator.cpp`). The record is sorted by component name within each entity, which put `Buoyancy` and `MassProperties` before their `RigidBody`.
+  - **Why requirements first, not "add everything, then check".** Each add keeps its checks where they were, against the components present when it applies: requirements, exclusions, the unique-per-scene check and the value's validation. This is also how `entity.update` adds components (`Utils::WriteComponents`). Checking after everything would need a fixed point to drop the dependents of a dropped component. It would also refuse a valid override for an exclusion with a component that is dropped later.
+  - **Why pull requirements ahead, not defer the dependent.** Deferring (Kahn's order, lowest index first) would let a later override overtake an earlier one. Pulling requirements ahead keeps the record's order deciding between overrides that conflict: two components that exclude each other, or a unique one.
+  - **A requirement cycle** (no registered component forms one) applies in the order the walk reaches it, so one of its overrides finds its requirement missing and is dropped. `entity.update` would refuse to add it too.
+  - RemoveComponent overrides apply before, and Field overrides after, and neither adds a component. So an override is dropped for a missing requirement only when that requirement is still missing after every override: the prefab no longer has it, and no override of the instance adds it or the one that adds it was dropped itself.
+- **The open's result.** The dirty state and `rebuiltInstances` already showed a drop: the rebuild shrinks the record, so the instance changes and the scene opens dirty. The `PREFAB_STALE_OVERRIDE` in `diagnostics` named the instance root. But nothing in the instance's entry said that the change was a loss, and the field's description named only a changed prefab or a record that no longer matched. Each `ScenePrefabRebuild` now has `droppedOverrides` (uint32): how many of that instance's overrides the rebuild dropped. Each one is a `PREFAB_STALE_OVERRIDE` of `diagnostics` whose entity is the instance root. The method's and the fields' descriptions say so.
+- **The other paths.** Every path that applies a record goes through the one `OverrideApplier`, so one fix covers them all:
+  - `scene.open`'s rebuild;
+  - every prefab sync through `EditorContext::UpdatePrefabInstances`: the update commands of `prefab.apply`, `prefab.revert`, `asset.import`, `asset.reimport` and `asset.setImportSettings`, and the rebuilds of the other open scenes after an undo or redo of a prefab write;
+  - the rewrite of the prefabs that nest a changed one (`UpdateNestedPrefabInstances`);
+  - `prefab.apply` at a level (`WriteOverridesToDocument`), which on main wrote the level's prefab without the `Buoyancy` and `MassProperties`.
+
+  The other paths apply no record:
+  - `prefab.instantiate {components}` writes through `Utils::WriteComponents`, which already adds requirements first, and the commit then records the overrides;
+  - undo and redo replay recorded entity states;
+  - a play copy, the Runtime and an export load the expanded instances as saved.
+- **The cases.** With the two `.cpp` files of the fix reverted to main and the tests in place, all six C++ cases failed (38 of 154 assertions), and so did the Python test:
+  - "PrefabInstantiator: added components that require one another survive a save, a load and a rebuild" (the brief's case): Buoyancy and MassProperties were dropped, and the re-save differed from the save;
+  - "PrefabInstantiator: a chain of added components that require one another applies its requirements first, whatever their names" (ChainA requires ChainB, which requires ChainC; test components);
+  - "PrefabInstantiator: an added component whose requirement the prefab no longer has is dropped with a warning, and only it": 3 drops, not 1;
+  - "PrefabInstantiator: added components apply in an order their record alone decides, requirements first": of the 6 orders of the boat's record, only the two with RigidBody first kept all three, and of UiButton and UiToggle the one later in the record won;
+  - "PrefabInstantiator: apply at a level writes added components that require one another";
+  - "SceneMethods: scene.open keeps an instance's added components that require one another and counts the overrides its rebuild drops", and `test_prefab.py`'s `test_scene_open_keeps_added_components_that_require_one_another` (the game's check, then a drop counted): on main the reopen listed `/Boat` in `rebuiltInstances`.
+- **The runs.**
+  - Builds: Debug Tests and Release Editor, 0 warnings.
+  - Unit (Debug): the six cases (194 assertions) and the unfiltered suite in 37 shards, 4 at a time (5,629 cases, 1,894 s), all passed. After the review's one fix, `SceneMethods*`, `PrefabInstantiator*` and `Prefab:*` (79 cases) passed again.
+  - Automation (Release): `test_prefab` (12 tests), before and after the fix, and the MCP bridge's `test_schemas` and `test_conformance` (12 tests) passed.
+  - Static: Lint (0 findings, and again on the fixed file), `Format.py --check` and `GenerateDocs.py --check` (`Automation.md`, `Methods.json` and `catalog.json` regenerated) passed.
+  - No gpu, golden or FeatureTest run: nothing renders differently and no hash moves.
+
 ## Before phase 9 forks
 
 - [ ] Items 1 to 9 landed on main, each reviewed and its findings fixed.

@@ -30973,7 +30973,7 @@
 		{
 			"name": "scene.open",
 			"domain": "scene",
-			"description": "Opens the scene at path in place of the active scene, which needs save or discardChanges when it has unsaved changes; keepOpen adds it as another open scene instead. reload reads an open scene again; repair loads a damaged file with reported repairs. Prefab instances are rebuilt from their prefabs' current versions: a scene opened after its prefab changed opens unsaved, and rebuiltInstances lists each instance that changed with its prefab, so check them, then save the scene.",
+			"description": "Opens the scene at path in place of the active scene, which needs save or discardChanges when it has unsaved changes; keepOpen adds it as another open scene instead. reload reads an open scene again; repair loads a damaged file with reported repairs. Prefab instances are rebuilt from their prefabs' current versions: a scene opened after its prefab changed opens unsaved, and rebuiltInstances lists each instance that changed with its prefab and the overrides it dropped, so check them, then save the scene.",
 			"exposeAsTool": true,
 			"mutates": false,
 			"supportsDryRun": false,
@@ -31057,7 +31057,7 @@
 						"maximum": 4294967295
 					},
 					"rebuiltInstances": {
-						"description": "The outermost prefab instances the load rebuilt with a change from their prefab's current version, in scene order: their prefab, or a prefab it nests, changed since the scene was saved (or their recorded overrides no longer matched it). The scene then opens unsaved (dirty): check these instances, then save the scene. Empty when the load changed none.",
+						"description": "The outermost prefab instances the load rebuilt with a change from their prefab's current version, in scene order: their prefab, or a prefab it nests, changed since the scene was saved (or their recorded overrides no longer matched it), or the rebuild dropped overrides it could no longer apply (droppedOverrides). The scene then opens unsaved (dirty): check these instances, then save the scene. Empty when the load changed none.",
 						"type": "array",
 						"items": {
 							"$ref": "#/$defs/ScenePrefabRebuild"
@@ -31169,6 +31169,12 @@
 							"prefab": {
 								"description": "The prefab it was rebuilt from.",
 								"$ref": "#/$defs/AssetSummary"
+							},
+							"droppedOverrides": {
+								"description": "How many of the instance's overrides the rebuild dropped, each a PREFAB_STALE_OVERRIDE entry of diagnostics whose entity is this instance root: the scene changed because they were lost, and saving keeps the loss. 0 when it dropped none.",
+								"type": "integer",
+								"minimum": 0,
+								"maximum": 4294967295
 							}
 						},
 						"additionalProperties": false

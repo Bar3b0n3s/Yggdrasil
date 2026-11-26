@@ -489,6 +489,58 @@ class PrefabTests(AutomationTestCase):
         kept = client.call("entity.get", {"entity": armature})["entity"]["components"]["Animator"]["Layers"][0]
         self.assertAlmostEqual(kept["Speed"], 0.8, places=6)
 
+    def test_scene_open_keeps_added_components_that_require_one_another(self) -> None:
+        # Skerries' brief S21 (Docs/Decisions/0067-phase-9-setup-skerries-follow-ups.md decision 2): one entity_update
+        # gave a boat instance's root a Dynamic RigidBody, Buoyancy and MassProperties, which its record holds in name
+        # order, and the scene_open after the save dropped Buoyancy and MassProperties as stale, applying them before
+        # the RigidBody they require: the scene opened dirty with its boat sinking. The game's check: save, open another
+        # scene, then the boat's again; nothing is rebuilt or dropped. An override whose requirement the prefab lost is
+        # still dropped, and its instance's rebuiltInstances entry counts it.
+        client, _ = self.open_editor_with_scene()
+        client.call("entity.create", {"name": "Boat"})
+        client.call("entity.create", {"name": "Mast", "parent": "/Boat",
+                                      "components": {"RigidBody": {"Type": "Kinematic"}}})
+        client.call("prefab.create", {"entity": "/Boat", "path": "Assets/Prefabs/Boat.prefab",
+                                      "replaceWithInstance": True})
+        body = {"RigidBody": {"Type": "Dynamic", "Mass": 400}, "Buoyancy": {"BuoyancyScale": 1.25},
+                "MassProperties": {"CenterOfMassOffset": [0, -0.5, 0]}}
+        client.call("entity.update", {"entity": "/Boat", "components": body})
+        client.call("entity.update", {"entity": "/Boat/Mast", "components": {"Buoyancy": {}}})
+        client.call("scene.save")
+
+        def stale(opened: dict[str, Any]) -> list[str]:
+            return [row["entity"] for row in opened["diagnostics"] if row["code"] == "PREFAB_STALE_OVERRIDE"]
+
+        def boat_components() -> dict[str, Any]:
+            return client.call("entity.get", {"entity": "/Boat", "components": list(body)})["entity"]["components"]
+
+        client.call("scene.new", {"path": "Assets/Scenes/Harbour.scene"})
+        reopened = client.call("scene.open", {"path": "Assets/Scenes/Main.scene"})
+        self.assertEqual(reopened["rebuiltInstances"], [])
+        self.assertEqual(stale(reopened), [])
+        self.assertFalse(reopened["scene"]["dirty"])
+        kept = boat_components()
+        self.assertEqual(kept["RigidBody"]["Type"], "Dynamic")
+        self.assertEqual(kept["Buoyancy"]["BuoyancyScale"], 1.25)
+        self.assertEqual(kept["MassProperties"]["CenterOfMassOffset"], [0, -0.5, 0])
+
+        # The prefab's Mast loses its RigidBody through Harbour's instance while Main is closed: Main's next open drops
+        # the Mast's Buoyancy and counts it on the boat's entry, the boat's own three kept.
+        client.call("scene.open", {"path": "Assets/Scenes/Harbour.scene"})
+        client.call("prefab.instantiate", {"prefab": "Assets/Prefabs/Boat.prefab", "name": "Boat"})
+        client.call("entity.update", {"entity": "/Boat/Mast", "removeComponents": ["RigidBody"]})
+        client.call("prefab.apply", {"instance": "/Boat"})
+        client.call("scene.save")
+        rebuilt = client.call("scene.open", {"path": "Assets/Scenes/Main.scene"})
+        self.assertTrue(rebuilt["scene"]["dirty"])
+        entries = rebuilt["rebuiltInstances"]
+        self.assertEqual([(entry["instance"]["path"], entry["droppedOverrides"]) for entry in entries], [("/Boat", 1)])
+        self.assertEqual(stale(rebuilt), [entries[0]["instance"]["id"]])
+        self.assertEqual(sorted(boat_components()), sorted(body))
+        mast = client.call("entity.get", {"entity": "/Boat/Mast", "components": "all"})["entity"]["components"]
+        self.assertNotIn("RigidBody", mast)
+        self.assertNotIn("Buoyancy", mast)
+
     def test_prefab_errors_and_dry_run(self) -> None:
         client, root = self.open_editor_with_scene()
         client.call("entity.create", {"name": "Plain"})

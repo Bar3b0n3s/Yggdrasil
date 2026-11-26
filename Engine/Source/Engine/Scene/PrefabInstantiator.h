@@ -149,12 +149,14 @@ namespace Engine {
 		// as ComponentAccess validates a write (relations, uniqueness, field metadata, type-level rules): an entity's Field
 		// overrides of one component as one write (M35, Docs/Decisions/0050-m35-pause-entity-state.md decision 9: the write's
 		// error drops the overrides it locates and the rest are written again; after one that locates none, the rest are
-		// written one at a time over the component so far and only those invalid there are dropped), the
-		// others each on its own,
-		// with script field overrides resolved against the member's own script slot and, as in a file read, unresolvable
-		// Variant values kept; overrides that no longer match a field, component or entity key, or whose value is no longer
-		// valid there, overrides of a removed entity, and RemoveEntity overrides of an entity the prefab no longer has, of
-		// its root or of an entity below another removed one, are dropped with a PREFAB_STALE_OVERRIDE warning appended to
+		// written one at a time over the component so far and only those invalid there are dropped), the others each on its
+		// own (AddComponent overrides in the record's order, each after those of its entity that add a component it requires,
+		// so one is dropped for a missing requirement only when that requirement is still missing after every override:
+		// Skerries' brief S21, Docs/Decisions/0067-phase-9-setup-skerries-follow-ups.md decision 2), with script field
+		// overrides resolved against the member's own script slot and, as in a file read, unresolvable Variant values kept;
+		// overrides that no longer match a field, component or entity key, or whose value is no longer valid there,
+		// overrides of a removed entity, and RemoveEntity overrides of an entity the prefab no longer has, of its root or of
+		// an entity below another removed one, are dropped with a PREFAB_STALE_OVERRIDE warning appended to
 		// `report`; user children (which keep their local transform when their member disappears), the root's Name,
 		// Transform and Parent, and external references into the instance are preserved. Member children follow the
 		// prefab's sibling order, user children keep their places among them; unknown components take the prefab's data
