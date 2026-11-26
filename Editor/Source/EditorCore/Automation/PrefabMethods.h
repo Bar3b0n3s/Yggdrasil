@@ -121,7 +121,9 @@ namespace Engine {
 		std::vector<EntitySummary> AddedEntities{};
 		uint32_t UndoIndex = 0;
 		// M35 (Docs/Decisions/0050-m35-pause-entity-state.md decision 10): the diagnostics of the rebuilds of the open scenes'
-		// instances, every override they dropped among them (also logged).
+		// instances, every override they dropped among them (also logged). With a level, the review of p9s-s21 puts first each
+		// override within the level that its prefab cannot hold, left out of it and still recorded by the outermost root
+		// (PREFAB_STALE_OVERRIDE, located at that root's record).
 		std::vector<PrefabRebuildDiagnostic> RebuildDiagnostics{};
 	};
 

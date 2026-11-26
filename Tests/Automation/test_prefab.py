@@ -489,6 +489,87 @@ class PrefabTests(AutomationTestCase):
         kept = client.call("entity.get", {"entity": armature})["entity"]["components"]["Animator"]["Layers"][0]
         self.assertAlmostEqual(kept["Speed"], 0.8, places=6)
 
+    def test_scene_open_keeps_added_components_that_require_one_another(self) -> None:
+        # Skerries' brief S21 (Docs/Decisions/0067-phase-9-setup-skerries-follow-ups.md decision 1, item 2): one
+        # entity_update gave a boat instance's root a Dynamic RigidBody, Buoyancy and MassProperties, which its record
+        # holds in name order, and the scene_open after the save dropped Buoyancy and MassProperties as stale, applying
+        # them before the RigidBody they require: the scene opened dirty with its boat sinking. The game's check: save,
+        # open another scene, then the boat's again; nothing is rebuilt or dropped. An override whose requirement the
+        # prefab lost is still dropped, and its instance's rebuiltInstances entry counts it; the Dinghy, another
+        # instance that drops nothing, counts none.
+        client, _ = self.open_editor_with_scene()
+        client.call("entity.create", {"name": "Boat"})
+        client.call("entity.create", {"name": "Mast", "parent": "/Boat",
+                                      "components": {"RigidBody": {"Type": "Kinematic"}}})
+        client.call("prefab.create", {"entity": "/Boat", "path": "Assets/Prefabs/Boat.prefab",
+                                      "replaceWithInstance": True})
+        body = {"RigidBody": {"Type": "Dynamic", "Mass": 400}, "Buoyancy": {"BuoyancyScale": 1.25},
+                "MassProperties": {"CenterOfMassOffset": [0, -0.5, 0]}}
+        client.call("entity.update", {"entity": "/Boat", "components": body})
+        client.call("entity.update", {"entity": "/Boat/Mast", "components": {"Buoyancy": {}}})
+        client.call("prefab.instantiate", {"prefab": "Assets/Prefabs/Boat.prefab", "name": "Dinghy"})
+        client.call("scene.save")
+
+        def stale(opened: dict[str, Any]) -> list[str]:
+            return [row["entity"] for row in opened["diagnostics"] if row["code"] == "PREFAB_STALE_OVERRIDE"]
+
+        def boat_components() -> dict[str, Any]:
+            return client.call("entity.get", {"entity": "/Boat", "components": list(body)})["entity"]["components"]
+
+        client.call("scene.new", {"path": "Assets/Scenes/Harbour.scene"})
+        reopened = client.call("scene.open", {"path": "Assets/Scenes/Main.scene"})
+        self.assertEqual(reopened["rebuiltInstances"], [])
+        self.assertEqual(stale(reopened), [])
+        self.assertFalse(reopened["scene"]["dirty"])
+        kept = boat_components()
+        self.assertEqual(kept["RigidBody"]["Type"], "Dynamic")
+        self.assertEqual(kept["Buoyancy"]["BuoyancyScale"], 1.25)
+        self.assertEqual(kept["MassProperties"]["CenterOfMassOffset"], [0, -0.5, 0])
+
+        # The prefab's Mast loses its RigidBody through Harbour's instance while Main is closed: Main's next open drops
+        # the Mast's Buoyancy and counts it on the boat's entry, the boat's own three kept, and rebuilds the Dinghy with
+        # nothing dropped.
+        client.call("scene.open", {"path": "Assets/Scenes/Harbour.scene"})
+        client.call("prefab.instantiate", {"prefab": "Assets/Prefabs/Boat.prefab", "name": "Boat"})
+        client.call("entity.update", {"entity": "/Boat/Mast", "removeComponents": ["RigidBody"]})
+        client.call("prefab.apply", {"instance": "/Boat"})
+        client.call("scene.save")
+        rebuilt = client.call("scene.open", {"path": "Assets/Scenes/Main.scene"})
+        self.assertTrue(rebuilt["scene"]["dirty"])
+        entries = rebuilt["rebuiltInstances"]
+        self.assertEqual([(entry["instance"]["path"], entry["droppedOverrides"]) for entry in entries],
+                         [("/Boat", 1), ("/Dinghy", 0)])
+        self.assertEqual(stale(rebuilt), [entries[0]["instance"]["id"]])
+        self.assertEqual(sorted(boat_components()), sorted(body))
+        mast = client.call("entity.get", {"entity": "/Boat/Mast", "components": "all"})["entity"]["components"]
+        self.assertNotIn("RigidBody", mast)
+        self.assertNotIn("Buoyancy", mast)
+
+    def test_prefab_apply_at_a_level_reports_the_overrides_its_prefab_cannot_hold(self) -> None:
+        # The review of p9s-s21, finding 2: prefab_apply at a level left out of the level's prefab, with nothing said,
+        # an override that prefab cannot hold. Here the Room's document gives its nested Lamp a RigidBody that
+        # Lamp.prefab lacks, so the Lamp's Buoyancy cannot be written there; the result's rebuildDiagnostics name it,
+        # located at the outermost root's record, and the instance keeps it.
+        client, root = self.open_editor_with_scene()
+        client.call("entity.create", {"name": "Room"})
+        client.call("entity.create", {"name": "Lamp", "parent": "/Room"})
+        client.call("prefab.create", {"entity": "/Room/Lamp", "path": "Assets/Prefabs/Lamp.prefab",
+                                      "replaceWithInstance": True})
+        client.call("entity.update", {"entity": "/Room/Lamp", "components": {"RigidBody": {"Type": "Kinematic"}}})
+        client.call("prefab.create", {"entity": "/Room", "path": "Assets/Prefabs/Room.prefab",
+                                      "replaceWithInstance": True})
+        client.call("entity.update", {"entity": "/Room/Lamp", "components": {"Buoyancy": {}}})
+        room = client.call("entity.get", {"entity": "/Room"})["entity"]
+        record = room["components"]["Prefab"]["Overrides"]
+        index = next(position for position, entry in enumerate(record) if entry["Component"] == "Buoyancy")
+
+        applied = client.call("prefab.apply", {"instance": "/Room/Lamp", "level": "/Room/Lamp"})
+        self.assertEqual([(row["code"], row["entity"], row["pointer"]) for row in applied["rebuildDiagnostics"]],
+                         [("PREFAB_STALE_OVERRIDE", room["id"], f"/Components/Prefab/Overrides/{index}")])
+        self.assertNotIn("Buoyancy", (root / "Assets" / "Prefabs" / "Lamp.prefab").read_text(encoding="utf-8"))
+        lamp = client.call("entity.get", {"entity": "/Room/Lamp", "components": ["Buoyancy"]})["entity"]["components"]
+        self.assertIn("Buoyancy", lamp)
+
     def test_prefab_errors_and_dry_run(self) -> None:
         client, root = self.open_editor_with_scene()
         client.call("entity.create", {"name": "Plain"})

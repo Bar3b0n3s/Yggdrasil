@@ -20,6 +20,9 @@
 
 #include <nlohmann/json.hpp>
 
+#include <algorithm>
+#include <cstddef>
+#include <cstdint>
 #include <limits>
 #include <map>
 #include <optional>
@@ -302,12 +305,20 @@ namespace Engine {
 			if (Result<bool> updated = editor.UpdatePrefabInstances(*scene, {}, &rebuilt, &rebuildReport); updated)
 			{
 				dirty = dirty || *updated;
-				// ADR 0038, friction F14: which instances changed, so a caller knows why a freshly opened scene is dirty.
+				// ADR 0038, friction F14: which instances changed, so a caller knows why a freshly opened scene is dirty; S21: and
+				// how many overrides each lost, which changed it whether or not its prefab did.
 				for (const auto& [rootID, prefab] : rebuilt)
 				{
 					const ConstEntity root = scene->FindEntityByID(rootID);
-					if (root.IsValid())
-						result.RebuiltInstances.push_back({ .Instance = Utils::SummarizeEntity(root), .Prefab = Utils::MakeAssetSummary(editor.GetAssets(), prefab) });
+					if (!root.IsValid())
+						continue;
+					const std::ptrdiff_t dropped = std::ranges::count_if(rebuildReport.Diagnostics, [rootID](const LoadDiagnostic& diagnostic)
+					{
+						return diagnostic.Code == PrefabStaleOverrideCode && diagnostic.Entity == rootID;
+					});
+					result.RebuiltInstances.push_back({ .Instance = Utils::SummarizeEntity(root),
+						.Prefab = Utils::MakeAssetSummary(editor.GetAssets(), prefab),
+						.DroppedOverrides = static_cast<uint32_t>(dropped) });
 				}
 			}
 			else
@@ -560,7 +571,10 @@ namespace Engine {
 
 		registry.Struct<ScenePrefabRebuild>("ScenePrefabRebuild", "A prefab instance scene.open rebuilt with a change from the current version of its prefab.")
 			.Field("instance", &ScenePrefabRebuild::Instance, "The instance root, with its path in the opened scene.")
-			.Field("prefab", &ScenePrefabRebuild::Prefab, "The prefab it was rebuilt from.");
+			.Field("prefab", &ScenePrefabRebuild::Prefab, "The prefab it was rebuilt from.")
+			.Field("droppedOverrides", &ScenePrefabRebuild::DroppedOverrides,
+				"How many of the instance's overrides the rebuild dropped, each a PREFAB_STALE_OVERRIDE entry of diagnostics whose entity is "
+				"this instance root: the scene changed because they were lost, and saving keeps the loss. 0 when it dropped none.");
 
 		registry.Struct<SceneOpenResult>("SceneOpenResult", "The opened scene and what loading it reported.")
 			.Field("scene", &SceneOpenResult::Scene, "The open scene.")
@@ -570,8 +584,9 @@ namespace Engine {
 			.Field("id", &SceneOpenResult::Id, "The scene's open-scene id, which the scene target accepts.")
 			.Field("rebuiltInstances", &SceneOpenResult::RebuiltInstances,
 				"The outermost prefab instances the load rebuilt with a change from their prefab's current version, in scene order: their prefab, "
-				"or a prefab it nests, changed since the scene was saved (or their recorded overrides no longer matched it). The scene then "
-				"opens unsaved (dirty): check these instances, then save the scene. Empty when the load changed none.");
+				"or a prefab it nests, changed since the scene was saved (or their recorded overrides no longer matched it), or the rebuild "
+				"dropped overrides it could no longer apply (droppedOverrides). The scene then opens unsaved (dirty): check these instances, then "
+				"save the scene. Empty when the load changed none.");
 
 		registry.Struct<SceneSaveParams>("SceneSaveParams", "The params of scene.save.")
 			.Field("path", &SceneSaveParams::Path, "Where to save, project-relative; empty for the scene's own file.");
@@ -642,8 +657,8 @@ namespace Engine {
 				.Description = "Opens the scene at path in place of the active scene, which needs save or discardChanges when it has unsaved "
 							   "changes; keepOpen adds it as another open scene instead. reload reads an open scene again; repair loads a damaged "
 							   "file with reported repairs. Prefab instances are rebuilt from their prefabs' current versions: a scene opened "
-							   "after its prefab changed opens unsaved, and rebuiltInstances lists each instance that changed with its prefab, so "
-							   "check them, then save the scene.",
+							   "after its prefab changed opens unsaved, and rebuiltInstances lists each instance that changed with its prefab and the "
+							   "overrides it dropped, so check them, then save the scene.",
 				.RequiredParams = { "path" },
 				.ExposeAsTool = true,
 				.Examples = { { .Description = "Save the open scene, then open Level1.", .Params = openExample } },

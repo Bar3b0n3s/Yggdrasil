@@ -17,6 +17,7 @@
 #include "Engine/AssetPipeline/Importers/PrefabImporter.h"
 #include "Engine/Automation/Protocol/MethodRegistry.h"
 #include "Engine/Core/Json/JsonReader.h"
+#include "Engine/Core/Log.h"
 #include "Engine/Core/UUIDGenerator.h"
 #include "Engine/Core/VirtualFileSystem.h"
 #include "Engine/Reflection/ComponentInfo.h"
@@ -36,10 +37,14 @@
 #include <nlohmann/json.hpp>
 
 #include <algorithm>
+#include <format>
+#include <iterator>
 #include <map>
 #include <optional>
 #include <span>
+#include <string>
 #include <string_view>
+#include <utility>
 #include <vector>
 
 namespace Engine {
@@ -121,12 +126,14 @@ namespace Engine {
 
 		// The prefab of `level`, one of `levels` (the levels of the instance root `root`), with the overrides prefab.apply
 		// writes back (decision 9): an outermost root applied to its own prefab is the two-argument ApplyOverrides, and every
-		// other level re-bases the overrides' paths onto its prefab. Errors: those of PrefabInstantiator::ApplyOverrides.
-		Result<Prefab> ApplyToLevel(Entity root, std::span<const Entity> levels, Entity level, const Prefab& levelPrefab, const PrefabOptions& options)
+		// other level re-bases the overrides' paths onto its prefab, appending to `report` each the prefab cannot hold (the
+		// review of p9s-s21). Errors: those of PrefabInstantiator::ApplyOverrides.
+		Result<Prefab> ApplyToLevel(Entity root, std::span<const Entity> levels, Entity level, const Prefab& levelPrefab, const PrefabOptions& options,
+			LoadReport& report)
 		{
 			if (levels.size() == 1)
 				return PrefabInstantiator::ApplyOverrides(root, levelPrefab, options);
-			return PrefabInstantiator::ApplyOverrides(root, level, levelPrefab, options);
+			return PrefabInstantiator::ApplyOverrides(root, level, levelPrefab, options, report);
 		}
 
 		// `created`, a prefab Prefab::CreateFromEntity wrote, with the record of every instance it keeps live recomputed against
@@ -525,7 +532,10 @@ namespace Engine {
 			addedIDs.reserve(added.size());
 			for (const Entity entity : added)
 				addedIDs.push_back(entity.GetUUID());
-			ENGINE_TRY_ASSIGN(const Prefab applied, ApplyToLevel(root, levels, level, current, prefabOptions));
+			// The overrides the level's prefab cannot hold (the review of p9s-s21), reported once the apply has succeeded.
+			LoadReport written;
+			ENGINE_TRY_ASSIGN(const Prefab applied, ApplyToLevel(root, levels, level, current, prefabOptions, written));
+			const std::string rootPath = scene->GetEntityPath(root);
 			ENGINE_TRY_ASSIGN(const std::string text, applied.SaveToString());
 			Result<std::string> before = editor.GetVfs().ReadText(source);
 			if (!before)
@@ -558,8 +568,21 @@ namespace Engine {
 			PrefabRebuildCollector rebuilds(editor);
 			ENGINE_TRY_ASSIGN(const Utils::PrefabVersionUpdate update, Utils::UpdatePrefabVersion(editor, handle, current, std::move(write), nesting, label));
 
+			// The review of p9s-s21: first each override the written prefab could not hold, which the outermost root keeps.
+			const std::string scenePath = editor.GetScenePath().has_value() ? std::string(editor.GetScenePath()->GetPath()) : std::string();
+			const std::string prefabPath = Utils::ToProjectRelative(source);
+			std::vector<PrefabRebuildIssue> issues;
+			for (LoadDiagnostic& diagnostic : written.Diagnostics)
+			{
+				diagnostic.Message = std::format("left out of '{}': {}", prefabPath, diagnostic.Message);
+				ENGINE_WARN("Applying '{}': {}{}", rootPath, diagnostic.Message,
+					diagnostic.JsonPointer.empty() ? std::string() : std::format(" at {}", diagnostic.JsonPointer));
+				issues.push_back({ .Scene = scenePath, .Diagnostic = std::move(diagnostic) });
+			}
+			std::vector<PrefabRebuildIssue> rebuilt = rebuilds.Take();
+			issues.insert(issues.end(), std::make_move_iterator(rebuilt.begin()), std::make_move_iterator(rebuilt.end()));
 			PrefabApplyResult result;
-			result.RebuildDiagnostics = Utils::MakeRebuildDiagnostics(rebuilds.Take());
+			result.RebuildDiagnostics = Utils::MakeRebuildDiagnostics(issues);
 			result.Prefab = Utils::MakeAssetSummary(assets, handle);
 			result.UpdatedInstances = ToAutomationCounter(update.UpdatedInstances);
 			result.UpdatedPrefabs.reserve(update.UpdatedPrefabs.size());
@@ -730,7 +753,10 @@ namespace Engine {
 				"with new ids; empty when none was added.")
 			.Field("undoIndex", &PrefabApplyResult::UndoIndex, "The undo index; 0 in a batch.")
 			.Field("rebuildDiagnostics", &PrefabApplyResult::RebuildDiagnostics,
-				"The diagnostics of the rebuilds of the open scenes' instances, every override they dropped among them (also logged).");
+				"With level, first each override within the level that its prefab cannot hold, left out of it (one that needs what only an "
+				"enclosing level gives, such as a Buoyancy whose RigidBody the prefab nesting the level adds), which the outermost instance "
+				"root keeps recording (PREFAB_STALE_OVERRIDE, located at that root's /Components/Prefab/Overrides/<i>); then the diagnostics "
+				"of the rebuilds of the open scenes' instances, every override they dropped among them. All are also logged.");
 
 		registry.Struct<PrefabRevertParams>("PrefabRevertParams", "The params of prefab.revert.")
 			.Field("instance", &PrefabRevertParams::Instance,

@@ -2201,7 +2201,7 @@ Writes an instance's overrides into a .prefab asset, by default its outermost in
 | `updatedPrefabs` | `Array<AssetSummary>` | The prefab assets nesting the applied prefab that were rewritten, in nesting order. |
 | `addedEntities` | `Array<EntitySummary>` | The entities added below the instance that the prefab now holds (the top of each added subtree), as the members they became, with new ids; empty when none was added. |
 | `undoIndex` | `UInt32` | The undo index; 0 in a batch. |
-| `rebuildDiagnostics` | `Array<PrefabRebuildDiagnostic>` | The diagnostics of the rebuilds of the open scenes' instances, every override they dropped among them (also logged). |
+| `rebuildDiagnostics` | `Array<PrefabRebuildDiagnostic>` | With level, first each override within the level that its prefab cannot hold, left out of it (one that needs what only an enclosing level gives, such as a Buoyancy whose RigidBody the prefab nesting the level adds), which the outermost instance root keeps recording (PREFAB_STALE_OVERRIDE, located at that root's /Components/Prefab/Overrides/\<i>); then the diagnostics of the rebuilds of the open scenes' instances, every override they dropped among them. All are also logged. |
 
 Example: Make the cell's edits, and the entities added below it, the prefab's.
 
@@ -2859,7 +2859,7 @@ Example: Create the main scene.
 
 ### scene.open
 
-Opens the scene at path in place of the active scene, which needs save or discardChanges when it has unsaved changes; keepOpen adds it as another open scene instead. reload reads an open scene again; repair loads a damaged file with reported repairs. Prefab instances are rebuilt from their prefabs' current versions: a scene opened after its prefab changed opens unsaved, and rebuiltInstances lists each instance that changed with its prefab, so check them, then save the scene.
+Opens the scene at path in place of the active scene, which needs save or discardChanges when it has unsaved changes; keepOpen adds it as another open scene instead. reload reads an open scene again; repair loads a damaged file with reported repairs. Prefab instances are rebuilt from their prefabs' current versions: a scene opened after its prefab changed opens unsaved, and rebuiltInstances lists each instance that changed with its prefab and the overrides it dropped, so check them, then save the scene.
 
 - Flags: tool `scene_open`
 - Timeout: 60 s
@@ -2881,7 +2881,7 @@ Opens the scene at path in place of the active scene, which needs save or discar
 | `diagnostics` | `Array<SceneLoadIssue>` | The load warnings, also logged, then the warnings of the rebuild of its prefab instances: each override the rebuild dropped (PREFAB_STALE_OVERRIDE, located at the instance root's /Components/Prefab/Overrides/\<i>, entity the instance root). |
 | `repairs` | `Array<SceneLoadRepair>` | The repairs a repair load applied. |
 | `id` | `UInt32` | The scene's open-scene id, which the scene target accepts. |
-| `rebuiltInstances` | `Array<ScenePrefabRebuild>` | The outermost prefab instances the load rebuilt with a change from their prefab's current version, in scene order: their prefab, or a prefab it nests, changed since the scene was saved (or their recorded overrides no longer matched it). The scene then opens unsaved (dirty): check these instances, then save the scene. Empty when the load changed none. |
+| `rebuiltInstances` | `Array<ScenePrefabRebuild>` | The outermost prefab instances the load rebuilt with a change from their prefab's current version, in scene order: their prefab, or a prefab it nests, changed since the scene was saved (or their recorded overrides no longer matched it), or the rebuild dropped overrides it could no longer apply (droppedOverrides). The scene then opens unsaved (dirty): check these instances, then save the scene. Empty when the load changed none. |
 
 Example: Save the open scene, then open Level1.
 

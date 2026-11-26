@@ -8,6 +8,9 @@
 #include "Engine/Core/FileSystem.h"
 #include "Engine/Core/Json/JsonReader.h"
 #include "Engine/Scene/Components/AnimatorComponent.h"
+#include "Engine/Scene/Components/BuoyancyComponent.h"
+#include "Engine/Scene/Components/MassPropertiesComponent.h"
+#include "Engine/Scene/Components/RigidBodyComponent.h"
 #include "Engine/Scene/Components/SkinnedMeshComponent.h"
 #include "Engine/Scene/Entity.h"
 #include "Engine/Scene/Scene.h"
@@ -288,6 +291,7 @@ namespace Engine {
 			CHECK(instance["prefab"]["path"] == Json("Assets/Prefabs/HUD.prefab"));
 			CHECK(instance["prefab"]["id"] == created["prefab"]["id"]);
 			CHECK(instance["prefab"]["type"] == Json("Prefab"));
+			CHECK(instance["droppedOverrides"] == Json(0));
 			const Entity hud = setup.GetEditor().GetScene().FindEntityByPath("/HUD");
 			REQUIRE(hud.IsValid());
 			CHECK(instance["instance"]["id"] == Json(hud.GetUUID().ToString()));
@@ -362,6 +366,91 @@ namespace Engine {
 			const Json reopened = call("scene.open", Json{ { "path", "Assets/Scenes/Main.scene" }, { "reload", true } });
 			CHECK(reopened["rebuiltInstances"] == Json::array());
 			CHECK(reopened["scene"]["dirty"] == Json(false));
+		}
+
+		// Skerries' brief S21 (Docs/Decisions/0067-phase-9-setup-skerries-follow-ups.md decision 1, item 2): a boat instance's root took
+		// a Dynamic RigidBody, Buoyancy and MassProperties in one entity.update, and the scene.open after its save rebuilt the
+		// instance with Buoyancy and MassProperties dropped, as they come before the RigidBody they require in the record, so the
+		// scene opened dirty with its boat sinking and warnings as the only sign. The boat now opens as it was saved. An override
+		// whose requirement is gone (the prefab's Mast lost its RigidBody) is still dropped, and the instance's rebuiltInstances
+		// entry counts it beside its warning; the Dinghy, another instance of the boat that dropped nothing, counts none.
+		TEST_CASE("SceneMethods: scene.open keeps an instance's added components that require one another and counts the overrides its rebuild drops")
+		{
+			Test::AutomationFixture setup("SceneOpenAddedRequirements");
+			const auto call = [&setup](std::string_view method, const Json& params)
+			{
+				Result<Json> result = setup.Call(method, params);
+				REQUIRE_MESSAGE(result.has_value(), (std::string(method) + ": " + (result ? std::string() : result.error().ToString())));
+				return std::move(*result);
+			};
+			const auto staleEntities = [](const Json& opened)
+			{
+				std::vector<Json> entities;
+				for (const Json& diagnostic : opened["diagnostics"])
+				{
+					if (diagnostic["code"] == Json("PREFAB_STALE_OVERRIDE"))
+						entities.push_back(diagnostic["entity"]);
+				}
+				return entities;
+			};
+			call("entity.create", Json{ { "name", "Boat" } });
+			call("entity.create", Json{ { "name", "Mast" }, { "parent", "/Boat" }, { "components", Json{ { "RigidBody", Json{ { "Type", "Kinematic" } } } } } });
+			call("prefab.create", Json{ { "entity", "/Boat" }, { "path", "Assets/Prefabs/Boat.prefab" }, { "replaceWithInstance", true } });
+			const Json body = Json{ { "RigidBody", Json{ { "Type", "Dynamic" }, { "Mass", 400 } } }, { "Buoyancy", Json{ { "BuoyancyScale", 1.25 } } },
+				{ "MassProperties", Json{ { "CenterOfMassOffset", Json::array({ 0, -0.5, 0 }) } } } };
+			call("entity.update", Json{ { "entity", "/Boat" }, { "components", body } });
+			call("entity.update", Json{ { "entity", "/Boat/Mast" }, { "components", Json{ { "Buoyancy", Json::object() } } } });
+			call("prefab.instantiate", Json{ { "prefab", "Assets/Prefabs/Boat.prefab" }, { "name", "Dinghy" } });
+			call("scene.save", Json::object());
+			const auto checkBoat = [&setup]()
+			{
+				const Entity boat = setup.GetEditor().GetScene().FindEntityByPath("/Boat");
+				REQUIRE(boat.IsValid());
+				REQUIRE(boat.HasComponent<RigidBodyComponent>());
+				CHECK(boat.GetComponent<RigidBodyComponent>().Type == BodyType::Dynamic);
+				REQUIRE(boat.HasComponent<BuoyancyComponent>());
+				CHECK(boat.GetComponent<BuoyancyComponent>().BuoyancyScale == 1.25f);
+				REQUIRE(boat.HasComponent<MassPropertiesComponent>());
+				CHECK(boat.GetComponent<MassPropertiesComponent>().CenterOfMassOffset == glm::vec3(0.0f, -0.5f, 0.0f));
+			};
+
+			// Another scene, then the boat's again: nothing rebuilt, nothing dropped, the scene clean and the boat whole.
+			call("scene.new", Json{ { "path", "Assets/Scenes/Harbour.scene" } });
+			const Json reopened = call("scene.open", Json{ { "path", "Assets/Scenes/Main.scene" } });
+			CHECK(reopened["rebuiltInstances"] == Json::array());
+			CHECK(staleEntities(reopened).empty());
+			CHECK(reopened["scene"]["dirty"] == Json(false));
+			checkBoat();
+			const Entity mast = setup.GetEditor().GetScene().FindEntityByPath("/Boat/Mast");
+			REQUIRE(mast.IsValid());
+			CHECK(mast.HasComponent<BuoyancyComponent>());
+
+			// The prefab's Mast loses its RigidBody through Harbour's instance, while Main is closed.
+			call("scene.open", Json{ { "path", "Assets/Scenes/Harbour.scene" } });
+			call("prefab.instantiate", Json{ { "prefab", "Assets/Prefabs/Boat.prefab" }, { "name", "Boat" } });
+			call("entity.update", Json{ { "entity", "/Boat/Mast" }, { "removeComponents", Json::array({ "RigidBody" }) } });
+			call("prefab.apply", Json{ { "instance", "/Boat" } });
+			call("scene.save", Json::object());
+
+			// Main's rebuild drops the Mast's Buoyancy, whose RigidBody no override adds, and keeps the boat's three; the Dinghy
+			// changes with its prefab and drops nothing.
+			const Json rebuilt = call("scene.open", Json{ { "path", "Assets/Scenes/Main.scene" } });
+			CHECK(rebuilt["scene"]["dirty"] == Json(true));
+			REQUIRE(rebuilt["rebuiltInstances"].size() == 2);
+			const Json& entry = rebuilt["rebuiltInstances"][0];
+			CHECK(entry["instance"]["path"] == Json("/Boat"));
+			REQUIRE(entry.contains("droppedOverrides"));
+			CHECK(entry["droppedOverrides"] == Json(1));
+			const Json& dinghy = rebuilt["rebuiltInstances"][1];
+			CHECK(dinghy["instance"]["path"] == Json("/Dinghy"));
+			REQUIRE(dinghy.contains("droppedOverrides"));
+			CHECK(dinghy["droppedOverrides"] == Json(0));
+			CHECK(staleEntities(rebuilt) == std::vector<Json>{ entry["instance"]["id"] });
+			checkBoat();
+			const Entity bareMast = setup.GetEditor().GetScene().FindEntityByPath("/Boat/Mast");
+			REQUIRE(bareMast.IsValid());
+			CHECK_FALSE(bareMast.HasComponent<RigidBodyComponent>());
+			CHECK_FALSE(bareMast.HasComponent<BuoyancyComponent>());
 		}
 
 		// Decision 14: scene.activate switches the active scene by path or id, and scene.close closes the addressed scene with

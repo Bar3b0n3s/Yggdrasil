@@ -91,7 +91,10 @@ namespace Engine {
 	// (EditorContext::UpdatePrefabInstances, §5.5), so an externally changed prefab is adopted too; the scene then opens
 	// dirty when that changed it. The result's rebuiltInstances (ADR 0038, friction F14) lists the outermost instances the
 	// rebuild changed, each with the prefab it was rebuilt from: their prefab, or a prefab it nests, changed since the
-	// scene was saved (or the records of their overrides no longer matched it), which is why the scene opens dirty.
+	// scene was saved (or the records of their overrides no longer matched it), which is why the scene opens dirty. Each
+	// entry also counts the overrides the rebuild dropped from that instance (Skerries' brief S21,
+	// Docs/Decisions/0067-phase-9-setup-skerries-follow-ups.md decision 1, item 2), each a PREFAB_STALE_OVERRIDE of the
+	// diagnostics whose entity is its root, so the result says when the scene changed because overrides were lost.
 	// M20 (decision 14): without keepOpen the loaded scene replaces the active scene in its tab position, the other open
 	// scenes untouched. keepOpen (bool, default false) keeps every open scene open and adds the loaded one at the end of the
 	// tab order as the active scene (save and discardChanges are then not needed, and giving either is InvalidArgument;
@@ -116,6 +119,9 @@ namespace Engine {
 	{
 		EntitySummary Instance{}; // the instance root, its path in the opened scene
 		AssetSummary Prefab{};    // the prefab it was rebuilt from (the instance root's Prefab component)
+		// The overrides the rebuild dropped from the instance (S21), each a PREFAB_STALE_OVERRIDE diagnostic of the result
+		// whose entity is the instance root; 0 when it dropped none.
+		uint32_t DroppedOverrides = 0;
 	};
 
 	struct SceneOpenResult

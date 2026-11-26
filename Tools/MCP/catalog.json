@@ -2936,7 +2936,7 @@
 		{
 			"name": "scene_open",
 			"method": "scene.open",
-			"description": "Opens the scene at path in place of the active scene, which needs save or discardChanges when it has unsaved changes; keepOpen adds it as another open scene instead. reload reads an open scene again; repair loads a damaged file with reported repairs. Prefab instances are rebuilt from their prefabs' current versions: a scene opened after its prefab changed opens unsaved, and rebuiltInstances lists each instance that changed with its prefab, so check them, then save the scene.",
+			"description": "Opens the scene at path in place of the active scene, which needs save or discardChanges when it has unsaved changes; keepOpen adds it as another open scene instead. reload reads an open scene again; repair loads a damaged file with reported repairs. Prefab instances are rebuilt from their prefabs' current versions: a scene opened after its prefab changed opens unsaved, and rebuiltInstances lists each instance that changed with its prefab and the overrides it dropped, so check them, then save the scene.",
 			"inputSchema": {
 				"$schema": "https://json-schema.org/draft/2020-12/schema",
 				"title": "SceneOpenParams",

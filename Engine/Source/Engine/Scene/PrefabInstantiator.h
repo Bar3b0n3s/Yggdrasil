@@ -149,12 +149,15 @@ namespace Engine {
 		// as ComponentAccess validates a write (relations, uniqueness, field metadata, type-level rules): an entity's Field
 		// overrides of one component as one write (M35, Docs/Decisions/0050-m35-pause-entity-state.md decision 9: the write's
 		// error drops the overrides it locates and the rest are written again; after one that locates none, the rest are
-		// written one at a time over the component so far and only those invalid there are dropped), the
-		// others each on its own,
-		// with script field overrides resolved against the member's own script slot and, as in a file read, unresolvable
-		// Variant values kept; overrides that no longer match a field, component or entity key, or whose value is no longer
-		// valid there, overrides of a removed entity, and RemoveEntity overrides of an entity the prefab no longer has, of
-		// its root or of an entity below another removed one, are dropped with a PREFAB_STALE_OVERRIDE warning appended to
+		// written one at a time over the component so far and only those invalid there are dropped), the others each on its
+		// own (RemoveComponent and AddComponent overrides in the record's order, a removal after those of its entity that
+		// remove a component requiring it and an add after those that add a component it requires, so one is dropped for a
+		// requirement only when it still holds after every override: Skerries' brief S21,
+		// Docs/Decisions/0067-phase-9-setup-skerries-follow-ups.md decision 1, item 2), with script field overrides resolved
+		// against the member's own script slot and, as in a file read, unresolvable Variant values kept;
+		// overrides that no longer match a field, component or entity key, or whose value is no longer valid there,
+		// overrides of a removed entity, and RemoveEntity overrides of an entity the prefab no longer has, of its root or of
+		// an entity below another removed one, are dropped with a PREFAB_STALE_OVERRIDE warning appended to
 		// `report`; user children (which keep their local transform when their member disappears), the root's Name,
 		// Transform and Parent, and external references into the instance are preserved. Member children follow the
 		// prefab's sibling order, user children keep their places among them; unknown components take the prefab's data
@@ -260,8 +263,14 @@ namespace Engine {
 		// (RemoveAddedEntities), rewrites the prefab assets nesting it and updates their instances. Errors: InvalidArgument when
 		// `instance` is not an instance root, `level` is not one of its levels or `levelPrefab` is empty; InvalidState for a
 		// reference that ComputeOverrides rejects, for an added entity referenced as above, and for an added entity whose ID
-		// `levelPrefab` already uses; Validation when the written-back document fails to load as a prefab.
-		[[nodiscard]] static Result<Prefab> ApplyOverrides(Entity instance, Entity level, const Prefab& levelPrefab, const PrefabOptions& options);
+		// `levelPrefab` already uses; Validation when the written-back document fails to load as a prefab. An override that
+		// `levelPrefab` cannot hold (one that needs what only an enclosing level gives, as a Buoyancy needs the RigidBody the
+		// prefab nesting the level adds) is left out of it with a PREFAB_STALE_OVERRIDE warning appended to `report`, located
+		// at the outermost root's record (/Components/Prefab/Overrides/<i>, entity the outermost root), which keeps it (the
+		// review of p9s-s21, Docs/Decisions/0067-phase-9-setup-skerries-follow-ups.md). The outermost case, as the
+		// two-argument ApplyOverrides, writes the members whole and drops nothing.
+		[[nodiscard]] static Result<Prefab> ApplyOverrides(Entity instance, Entity level, const Prefab& levelPrefab, const PrefabOptions& options,
+			LoadReport& report);
 
 		// --- Script slots (M20, S-MULTI; Docs/Decisions/0031-m20-contract.md decision 19) ----------------------------------
 

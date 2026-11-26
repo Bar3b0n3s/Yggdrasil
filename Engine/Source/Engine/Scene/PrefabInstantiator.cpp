@@ -992,6 +992,24 @@ namespace Engine {
 			return rebased;
 		}
 
+		// The index in `record` of the override that RebaseOverrides re-bases onto the level whose path is `prefix` (its root at
+		// `levelRootID`) as `rebased`: the same kind, component and field, at the same path once re-based; nullopt for none.
+		static std::optional<size_t> FindRebasedRecord(std::span<const PrefabOverride> record, const PrefabOverride& rebased, std::span<const UUID> prefix,
+			UUID levelRootID)
+		{
+			for (size_t index = 0; index < record.size(); ++index)
+			{
+				const PrefabOverride& entry = record[index];
+				if (entry.Kind != rebased.Kind || entry.Component != rebased.Component || entry.Field != rebased.Field || !StartsWith(entry.Path, prefix))
+					continue;
+				const std::span<const UUID> rest = std::span<const UUID>(entry.Path).subspan(prefix.size());
+				const bool samePath = rest.empty() ? rebased.Path == OverridePath{ levelRootID } : std::ranges::equal(rest, rebased.Path);
+				if (samePath)
+					return index;
+			}
+			return std::nullopt;
+		}
+
 		// The record `record` of an instance (its overrides relative to its own prefab) composed with `changes`, overrides of
 		// the same instance in the same space that describe what changed on top of the record's result (a nested instance's
 		// record in a document, after prefab.apply wrote an edit of it there, decision 9): a change replaces the record's
@@ -1263,14 +1281,20 @@ namespace Engine {
 		// value is no longer valid there, is dropped with a PREFAB_STALE_OVERRIDE warning. Returns the overrides that were
 		// applied, sorted. RemoveEntity overrides were applied when the targets were chosen (`removed`), so only their problems are
 		// reported here, and an override of a removed entity is dropped. RemoveComponent overrides go first so that an added
-		// component may replace one the prefab excludes it with. Unique-per-scene components are checked against `taken`
-		// and the other targets when `checkUnique` (an instance in a scene; a prefab's document does not limit them).
+		// component may replace one the prefab excludes it with. Both apply in the record's order, a removal after those of
+		// its entity that remove a component requiring it and an add after those that add a component it requires
+		// (OrderComponentOverrides), so an override is dropped for a requirement only when it still holds once every override
+		// has been applied. Unique-per-scene components are checked against `taken` and the other targets when `checkUnique`
+		// (an instance in a scene; a prefab's document does not limit them). A dropped override's warning is located at its
+		// record: /Components/Prefab/Overrides/<i> of `recordRoot`, <i> its index in the overrides given, or
+		// `recordIndices`[<i>] when that is not empty (an empty pointer for an override it gives no index).
 		class OverrideApplier
 		{
 		public:
 			OverrideApplier(const TypeRegistry& registry, const PrefabOptions& options, const PrefabDocument& document,
 				const EntityRefRemapper& toInstance, std::vector<MemberTarget>& targets, const std::unordered_set<const ComponentInfo*>& taken,
-				const RemovedEntities& removed, UUID instanceRoot, bool checkUnique, LoadReport& report)
+				const RemovedEntities& removed, UUID recordRoot, bool checkUnique, LoadReport& report,
+				std::span<const std::optional<size_t>> recordIndices = {})
 				: m_Registry(registry),
 				  m_Options(options),
 				  m_Document(document),
@@ -1278,7 +1302,8 @@ namespace Engine {
 				  m_Targets(targets),
 				  m_Taken(taken),
 				  m_Removed(removed),
-				  m_InstanceRoot(instanceRoot),
+				  m_RecordIndices(recordIndices),
+				  m_RecordRoot(recordRoot),
 				  m_CheckUnique(checkUnique),
 				  m_Report(report)
 			{
@@ -1298,11 +1323,10 @@ namespace Engine {
 						ApplyFields(overrides, applied);
 						continue;
 					}
-					for (size_t index = 0; index < overrides.size(); ++index)
+					const bool component = phase == PrefabOverrideKind::RemoveComponent || phase == PrefabOverrideKind::AddComponent;
+					for (const size_t index : component ? OrderComponentOverrides(overrides, phase) : SelectKind(overrides, phase))
 					{
 						const PrefabOverride& prefabOverride = overrides[index];
-						if (prefabOverride.Kind != phase)
-							continue;
 						const std::string problem = prefabOverride.Kind == PrefabOverrideKind::RemoveEntity ? m_Removed.Problems[index]
 																											: ApplyOne(prefabOverride);
 						if (problem.empty())
@@ -1317,13 +1341,91 @@ namespace Engine {
 				return applied;
 			}
 		private:
-			// Appends the PREFAB_STALE_OVERRIDE warning of the dropped override `index`, located at its record.
+			// Each entity's overrides of one kind: Path -> their indices in the record, in its order. Lookup only.
+			using EntityOverrideIndex = std::map<OverridePath, std::vector<size_t>>;
+
+			// The indices of the overrides of `kind`, in the record's order.
+			[[nodiscard]] static std::vector<size_t> SelectKind(std::span<const PrefabOverride> overrides, PrefabOverrideKind kind)
+			{
+				std::vector<size_t> indices;
+				for (size_t index = 0; index < overrides.size(); ++index)
+				{
+					if (overrides[index].Kind == kind)
+						indices.push_back(index);
+				}
+				return indices;
+			}
+
+			// The indices of the RemoveComponent or AddComponent overrides (`kind`) in the order they apply (Skerries' brief S21,
+			// Docs/Decisions/0067-phase-9-setup-skerries-follow-ups.md decision 1, item 2): the record's order, each override
+			// preceded by the overrides of its entity and kind that must go first (MustPrecede), theirs first in turn, as
+			// entity.update removes dependents first and adds requirements first. The record is sorted by component name within
+			// each entity, so before this a Buoyancy was added before the RigidBody it requires, and a ParticleEmitter removed
+			// before the ParticleLook requiring it, and both were dropped. Between overrides that conflict (an exclusion, a
+			// unique component) the record's order decides, an override pulled ahead counting at the place of the first override
+			// that needs it. The walk reaches each override once, so a requirement cycle, which no registered component forms,
+			// ends, and every override on it is dropped (an add finds its requirement missing, a removal its component still
+			// required), as entity.update refuses the whole update.
+			[[nodiscard]] std::vector<size_t> OrderComponentOverrides(std::span<const PrefabOverride> overrides, PrefabOverrideKind kind) const
+			{
+				EntityOverrideIndex byEntity;
+				for (size_t index = 0; index < overrides.size(); ++index)
+				{
+					if (overrides[index].Kind == kind)
+						byEntity[overrides[index].Path].push_back(index);
+				}
+				std::vector<size_t> order;
+				std::vector<bool> reached(overrides.size(), false);
+				for (size_t index = 0; index < overrides.size(); ++index)
+				{
+					if (overrides[index].Kind == kind)
+						AppendAfterPrecedents(overrides, byEntity, index, reached, order);
+				}
+				return order;
+			}
+
+			// Whether `first` must apply before `second`, two overrides of one entity and kind (OrderComponentOverrides): adds,
+			// `second` adds a component that requires the one `first` adds; removals, `first` removes a component that requires
+			// the one `second` removes.
+			[[nodiscard]] bool MustPrecede(const PrefabOverride& first, const PrefabOverride& second) const
+			{
+				const ComponentInfo* earlier = m_Registry.FindComponent(first.Component);
+				const ComponentInfo* later = m_Registry.FindComponent(second.Component);
+				if (earlier == nullptr || later == nullptr || earlier == later)
+					return false;
+				const bool adds = second.Kind == PrefabOverrideKind::AddComponent;
+				const ComponentInfo& requirer = adds ? *later : *earlier;
+				const ComponentInfo* required = adds ? earlier : later;
+				return std::ranges::find(requirer.GetRequires(), required) != requirer.GetRequires().end();
+			}
+
+			// Appends the override `index` to `order` once, after the overrides of its entity and kind that must go first.
+			void AppendAfterPrecedents(std::span<const PrefabOverride> overrides, const EntityOverrideIndex& byEntity, size_t index,
+				std::vector<bool>& reached, std::vector<size_t>& order) const
+			{
+				if (reached[index])
+					return;
+				reached[index] = true;
+				if (const auto entity = byEntity.find(overrides[index].Path); entity != byEntity.end())
+				{
+					for (const size_t other : entity->second)
+					{
+						if (other != index && MustPrecede(overrides[other], overrides[index]))
+							AppendAfterPrecedents(overrides, byEntity, other, reached, order);
+					}
+				}
+				order.push_back(index);
+			}
+
+			// Appends the PREFAB_STALE_OVERRIDE warning of the dropped override `index`, located at its record (the class
+			// comment).
 			void ReportDropped(size_t index, const PrefabOverride& prefabOverride, std::string_view problem)
 			{
+				const std::optional<size_t> recorded = m_RecordIndices.empty() ? std::optional<size_t>(index) : m_RecordIndices[index];
 				m_Report.Diagnostics.push_back(LoadDiagnostic{ DiagnosticSeverity::Warning, std::string(PrefabStaleOverrideCode),
 					std::format("dropped the {} override {}at path {}: {}", GetKindName(m_Registry, prefabOverride.Kind),
 						DescribeTarget(prefabOverride), FormatPath(prefabOverride.Path), problem),
-					std::format("/Components/Prefab/Overrides/{}", index), m_InstanceRoot });
+					recorded.has_value() ? std::format("/Components/Prefab/Overrides/{}", *recorded) : std::string(), m_RecordRoot });
 			}
 
 			// The Field overrides, an entity's overrides of one component (the same Path and Component) as one write (M35,
@@ -1671,9 +1773,10 @@ namespace Engine {
 			std::vector<MemberTarget>& m_Targets;
 			const std::unordered_set<const ComponentInfo*>& m_Taken;
 			const RemovedEntities& m_Removed;
-			std::unordered_map<UUID, size_t> m_TargetIndex; // document ID -> index in m_Targets; lookup only
+			std::span<const std::optional<size_t>> m_RecordIndices; // where each override is recorded (the caller's, outliving the applier)
+			std::unordered_map<UUID, size_t> m_TargetIndex;         // document ID -> index in m_Targets; lookup only
 			const ComponentInfo* m_Transform = nullptr;
-			UUID m_InstanceRoot;
+			UUID m_RecordRoot;
 			bool m_CheckUnique = true;
 			LoadReport& m_Report;
 		};
@@ -2196,15 +2299,16 @@ namespace Engine {
 		}
 
 		// `prefab` with `overrides` (paths and values in its own space) written into its document (the prefab.apply of a level,
-		// decision 9): applied to its entities' JSON as an update applies them, dropping the stale ones with a warning into
-		// `report`, a RemoveEntity removing its entity with its descendants; an override that targets an instance nested in
-		// the document, or the nested root itself (but its Name and Transform), also becomes that instance's own override in
-		// its record (MergeNestedRecord). `carried`, the entities added below the instance applied (MakeCarriedEntities, with
-		// their unknown components' versions `carriedVersions`), join the document at their places. Errors: Validation when
-		// the result fails to load as a prefab; those of the reads.
+		// decision 9): applied to its entities' JSON as an update applies them, dropping those it cannot hold with a warning
+		// into `report`, located at the record of `recordRoot` (`recordIndices`, OverrideApplier), a RemoveEntity removing its
+		// entity with its descendants; an override that targets an instance nested in the document, or the nested root itself
+		// (but its Name and Transform), also becomes that instance's own override in its record (MergeNestedRecord).
+		// `carried`, the entities added below the instance applied (MakeCarriedEntities, with their unknown components'
+		// versions `carriedVersions`), join the document at their places. Errors: Validation when the result fails to load as
+		// a prefab; those of the reads.
 		static Result<Prefab> WriteOverridesToDocument(const TypeRegistry& registry, const Prefab& prefab, std::span<const PrefabOverride> overrides,
 			const PrefabOptions& options, std::vector<CarriedEntity> carried, std::span<const std::pair<std::string, uint32_t>> carriedVersions,
-			LoadReport& report)
+			UUID recordRoot, std::span<const std::optional<size_t>> recordIndices, LoadReport& report)
 		{
 			ENGINE_TRY_ASSIGN(const PrefabComponentInfos infos, FindPrefabComponents(registry));
 			const PrefabDocument document(prefab, *infos.Link, *infos.Instance);
@@ -2216,7 +2320,7 @@ namespace Engine {
 			for (const DocumentEntity& entity : document.GetEntities())
 				targets.push_back(MemberTarget{ entity.ID, entity.ID, entity.Parent, *entity.Object });
 			const std::unordered_set<const ComponentInfo*> taken;
-			OverrideApplier applier(registry, options, document, unchanged, targets, taken, removed, prefab.GetRootID(), false, report);
+			OverrideApplier applier(registry, options, document, unchanged, targets, taken, removed, recordRoot, false, report, recordIndices);
 			const std::vector<PrefabOverride> applied = applier.Apply(overrides);
 
 			// The applied overrides of each outermost-in-document nested instance, re-based onto it, with the document IDs of
@@ -2765,7 +2869,8 @@ namespace Engine {
 		return path;
 	}
 
-	Result<Prefab> PrefabInstantiator::ApplyOverrides(Entity instance, Entity level, const Prefab& levelPrefab, const PrefabOptions& options)
+	Result<Prefab> PrefabInstantiator::ApplyOverrides(Entity instance, Entity level, const Prefab& levelPrefab, const PrefabOptions& options,
+		LoadReport& report)
 	{
 		ENGINE_TRY(Utils::RequireInstanceRoot(instance));
 		ENGINE_TRY(Utils::RequirePrefab(levelPrefab));
@@ -2851,8 +2956,15 @@ namespace Engine {
 			}
 			ENGINE_TRY_ASSIGN(carried, Utils::MakeCarriedEntities(added, references, written, Utils::CollectPrefabIDs(levelPrefab), options, carriedVersions));
 		}
-		LoadReport report;
-		return Utils::WriteOverridesToDocument(registry, levelPrefab, rebased, options, std::move(carried), carriedVersions, report);
+		// Where each written override is recorded, so that one the level's prefab cannot hold is reported at the outermost
+		// root's record.
+		const std::vector<PrefabOverride>& stored = outermost.GetComponent<PrefabInstanceComponent>().Overrides;
+		std::vector<std::optional<size_t>> recordIndices;
+		recordIndices.reserve(rebased.size());
+		for (const PrefabOverride& entry : rebased)
+			recordIndices.push_back(Utils::FindRebasedRecord(stored, entry, levelPath, levelPrefab.GetRootID()));
+		return Utils::WriteOverridesToDocument(registry, levelPrefab, rebased, options, std::move(carried), carriedVersions, outermost.GetUUID(),
+			recordIndices, report);
 	}
 
 	Result<std::vector<Entity>> PrefabInstantiator::GetAddedEntities(Entity instance)
