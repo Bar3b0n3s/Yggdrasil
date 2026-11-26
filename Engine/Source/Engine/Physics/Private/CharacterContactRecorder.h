@@ -11,6 +11,9 @@
 #include <Jolt/Physics/Character/CharacterVirtual.h>
 #include <Jolt/Physics/Collision/Shape/SubShapeID.h>
 
+#include <cstdint>
+#include <map>
+#include <utility>
 #include <vector>
 
 // The character's CharacterContactListener (Architecture §9.6): it records the contacts a CharacterVirtual begins and ends
@@ -26,8 +29,9 @@
 // with other characters do not arise (no CharacterVsCharacterCollision is installed).
 //
 // Light bodies (M34, Docs/Decisions/0049-m34-characters-input.md decision 2; M48,
-// Docs/Decisions/0066-m48-characters-off-the-ground-and-on-light-bodies.md decisions 3 and 4): a Dynamic body lighter
-// than the character (IsLighterThanCharacter) never pushes it, so the recorder turns
+// Docs/Decisions/0066-m48-characters-off-the-ground-and-on-light-bodies.md decisions 3 and 4; the p9s-s19 record of
+// Docs/Decisions/0067-phase-9-setup-skerries-follow-ups.md): a Dynamic body lighter than the character
+// (IsLighterThanCharacter) never pushes it, so the recorder turns
 // CharacterContactSettings::mCanPushCharacter off for one in OnContactAdded and OnContactPersisted, but for a contact
 // of the body the character stands on (its walkable ground of the last update) whose normal is walkable: that body
 // supports the character, Jolt's contact plane and penetration recovery holding it on the surface, so a deck rising
@@ -37,18 +41,27 @@
 // reads the ground this update found; Jolt reuses it for that collider's later meetings. A box or a convex hull is one
 // collider and meets the capsule in one contact a pass, so a compound's walkable floor supports the character while its
 // wall, a steep face, is met with no push and no recovery, as if the body stood still. The character still pushes every
-// light body (mCanReceiveImpulses stays on). Nor does the character climb one by sliding up a surface of it that faces
-// upwards: OnContactSolve meets such a contact as a vertical wall, so the character's motion into the body stops and
-// its vertical motion stays as it was, except on the body the character stands on, which it moves across as Jolt slides
-// it, and, while the character stands on a light body, on another light body's walkable face, which it walks onto as
-// onto any ground (the next plank of a bridge); and whatever the wall leaves moving into the contact's plane (a fall
-// onto a steep face) slides along the plane, never lifting the character, so the solver never leaves it hanging on the
-// face.
+// light body (mCanReceiveImpulses stays on). Nor does the character climb a loose light body, one that no joint holds
+// (IsHeldByJoints), by sliding up a surface of it that faces upwards: OnContactSolve meets such a contact as a vertical
+// wall, so the character's motion into the body stops and its vertical motion stays as it was, except on the body the
+// character stands on, which it moves across as Jolt slides it, and, while the character stands on a light body, on
+// another light body's walkable face, which it walks onto as onto any ground (the next plank of a bridge); and whatever
+// the wall leaves moving into the contact's plane (a fall onto a steep face) slides along the plane, never lifting the
+// character, so the solver never leaves it hanging on the face. A light body that joints hold to the world or to a body
+// that is not Dynamic (a rope bridge's plank, a hinged ramp: the p9s-s19 record) is no debris for the character to push
+// aside, so it is no wall either: Jolt's slide carries the character up its walkable faces and low edges from any
+// ground, and CharacterController's stair step climbs its higher ones (CharacterController.cpp).
 //
 // Private to the Physics module. Main thread only: CharacterVirtual calls it synchronously from ExtendedUpdate, in an order
 // that depends only on the world's state, so the records are deterministic.
 
 namespace Engine {
+
+	namespace Detail {
+
+		struct PhysicsJointRecord;
+
+	}
 
 	// One contact of a character that began or ended.
 	struct CharacterContactRecord
@@ -65,8 +78,9 @@ namespace Engine {
 
 	// Whether `body` is a Dynamic body lighter than a character of `characterMass` kg (its mass below the character's
 	// CharacterControllerDescription::Mass): such a body moves the character only by supporting it where it stands on it
-	// (M48, see the file comment); the character pushes it, never steps up onto it and puts at most the body's own weight
-	// on it (CharacterController.h, M34). A body whose translation is locked has no finite mass and is never light.
+	// (M48, see the file comment); the character pushes it, never steps up onto it unless joints hold it in place
+	// (CharacterContactRecorder::IsHeldByJoints, the p9s-s19 record) and puts at most the body's own weight on it
+	// (CharacterController.h, M34). A body whose translation is locked has no finite mass and is never light.
 	[[nodiscard]] bool IsLighterThanCharacter(const JPH::Body& body, float characterMass);
 	// The same for the body `body` read through `locks`; false for a body that no longer exists. Main thread, between
 	// steps: the character's update reads through the world's no-lock interface, as CharacterVirtual's own pushes do.
@@ -76,8 +90,9 @@ namespace Engine {
 	{
 	public:
 		// `locks` (a documented back-reference to the world's no-lock interface, which outlives the recorder) reads the mass
-		// of the bodies the character touches.
-		explicit CharacterContactRecorder(const JPH::BodyLockInterface& locks);
+		// of the bodies the character touches; `joints` (a documented back-reference to the world's live joints, which
+		// outlive it too) tells which of them joints hold (IsHeldByJoints).
+		CharacterContactRecorder(const JPH::BodyLockInterface& locks, const std::map<uint32_t, Detail::PhysicsJointRecord>& joints);
 
 		CharacterContactRecorder(const CharacterContactRecorder&) = delete;
 		CharacterContactRecorder& operator=(const CharacterContactRecorder&) = delete;
@@ -89,7 +104,7 @@ namespace Engine {
 		// A light body cannot push the character but where it supports it (see the file comment); nothing is recorded.
 		void OnContactPersisted(const JPH::CharacterVirtual* character, const JPH::CharacterContact& contact,
 			JPH::CharacterContactSettings& settings) override;
-		// A light body's upward-facing surface is a vertical wall to the character (see the file comment).
+		// A loose light body's upward-facing surface is a vertical wall to the character (see the file comment).
 		void OnContactSolve(const JPH::CharacterVirtual* character, const JPH::BodyID& body, const JPH::SubShapeID& subShape,
 			JPH::RVec3Arg contactPosition, JPH::Vec3Arg contactNormal, JPH::Vec3Arg contactVelocity, const JPH::PhysicsMaterial* contactMaterial,
 			JPH::Vec3Arg characterVelocity, JPH::Vec3& newCharacterVelocity) override;
@@ -97,12 +112,24 @@ namespace Engine {
 
 		// The records since the last Drain, in callback order, and empties the list.
 		[[nodiscard]] std::vector<CharacterContactRecord> Drain();
+
+		// The p9s-s19 record (Docs/Decisions/0067-phase-9-setup-skerries-follow-ups.md): whether joints hold `body` in place
+		// (Detail::IsHeldByJoints: joined to the world or to a body that is not Dynamic, directly or through joined Dynamic
+		// bodies), so that the character climbs it as any ground rather than push it aside (see the file comment). Found
+		// once per body in an update and kept until BeginUpdate. Main thread.
+		[[nodiscard]] bool IsHeldByJoints(const JPH::BodyID& body);
+		// Forgets what IsHeldByJoints found: CharacterController::Update calls it as each update begins, since joints are
+		// created and destroyed only between updates.
+		void BeginUpdate();
 	private:
 		// Turns mCanPushCharacter off for a light body, but for the walkable surface of the one the character stands on.
 		void ApplyLightBodyRule(const JPH::CharacterVirtual& character, const JPH::CharacterContact& contact, JPH::CharacterContactSettings& settings) const;
 	private:
 		const JPH::BodyLockInterface* m_Locks = nullptr;
+		const std::map<uint32_t, Detail::PhysicsJointRecord>* m_Joints = nullptr;
 		std::vector<CharacterContactRecord> m_Records;
+		// IsHeldByJoints' answers in this update, in the order asked.
+		std::vector<std::pair<JPH::BodyID, bool>> m_Held;
 	};
 
 }

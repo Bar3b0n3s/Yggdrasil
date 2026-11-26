@@ -196,6 +196,9 @@ namespace Engine {
 		// with the deck's ends at y 0. The deck hangs as authored: the first plank 15 degrees down, each next one 2.5 degrees
 		// less, the last 15 degrees up, an 11.6 m span that sags 1.05 m at the middle. The deck's left end is at x 0, 8 cm from
 		// its rim's edge.
+		// Docs/Decisions/0067-phase-9-setup-skerries-follow-ups.md (the p9s-s19 record; brief S19 on engine 0.9.0): with
+		// `endHingeInset` above 0, each end plank's world hinge lies that far in from its outer end along its top edge, so the
+		// end plank pivots on it as Ridgeback's Plank01 does: as the deck sags, its outer edge rises above the rim.
 		class RopeBridge
 		{
 		public:
@@ -206,7 +209,7 @@ namespace Engine {
 			// The gap between a rim and the deck's end, so the end plank's lower edge clears the rim as it swings.
 			static constexpr float RimGap = 0.08f;
 
-			explicit RopeBridge(PhysicsWorld& world)
+			explicit RopeBridge(PhysicsWorld& world, float endHingeInset = 0.0f)
 				: m_World(&world)
 			{
 				const glm::vec3 axis(0.0f, 0.0f, 1.0f);
@@ -221,6 +224,7 @@ namespace Engine {
 					points.push_back(points.back() + turns.back() * glm::vec3(PlankLength, 0.0f, 0.0f));
 				}
 				m_RightEnd = points.back().x;
+				m_RightTop = points.back().y;
 				static_cast<void>(CreateBlock(world, glm::vec3(-RimGap - 2.0f, 0.0f, 0.0f), glm::vec3(2.0f, 0.5f, 1.5f)));
 				static_cast<void>(CreateBlock(world, glm::vec3(m_RightEnd + RimGap + 2.0f, points.back().y, 0.0f), glm::vec3(2.0f, 0.5f, 1.5f)));
 
@@ -242,20 +246,21 @@ namespace Engine {
 				{
 					return PhysicsJointFrame{ .Point = point, .Axis = axis, .Normal = glm::inverse(turns[plank]) * up };
 				};
+				const glm::vec3 inset(endHingeInset, 0.0f, 0.0f);
 				for (size_t index = 0; index <= PlankCount; ++index)
 				{
 					PhysicsJointDescription joint{ .Type = PhysicsJointType::Hinge, .Priority = static_cast<uint32_t>(index) };
 					if (index == 0)
 					{
 						joint.Body = m_Planks.front();
-						joint.Frame = frame(0, leftEdge);
-						joint.ConnectedFrame = PhysicsJointFrame{ .Point = points.front(), .Axis = axis, .Normal = up };
+						joint.Frame = frame(0, leftEdge + inset);
+						joint.ConnectedFrame = PhysicsJointFrame{ .Point = points.front() + turns.front() * inset, .Axis = axis, .Normal = up };
 					}
 					else if (index == PlankCount)
 					{
 						joint.Body = m_Planks.back();
-						joint.Frame = frame(PlankCount - 1, rightEdge);
-						joint.ConnectedFrame = PhysicsJointFrame{ .Point = points.back(), .Axis = axis, .Normal = up };
+						joint.Frame = frame(PlankCount - 1, rightEdge - inset);
+						joint.ConnectedFrame = PhysicsJointFrame{ .Point = points.back() - turns.back() * inset, .Axis = axis, .Normal = up };
 					}
 					else
 					{
@@ -295,11 +300,21 @@ namespace Engine {
 					heights.push_back(m_World->GetPose(plank).Position.y);
 				return heights;
 			}
+
+			// How far the outer top edge of the left end plank (the right one when `right`) stands above its rim now.
+			[[nodiscard]] float GetEdgeAboveRim(bool right) const
+			{
+				const PhysicsPose pose = m_World->GetPose(right ? m_Planks.back() : m_Planks.front());
+				const glm::vec3 edge(right ? 0.5f * PlankLength : -0.5f * PlankLength, 0.5f * PlankThickness, 0.0f);
+				return (pose.Position + pose.Rotation * edge).y - (right ? m_RightTop : 0.0f);
+			}
 		private:
 			// A documented back-reference: the world outlives the bridge (both live in one test case).
 			PhysicsWorld* m_World = nullptr;
 			std::vector<BodyHandle> m_Planks;
 			float m_RightEnd = 0.0f;
+			// The right rim's top (the deck's right end as authored).
+			float m_RightTop = 0.0f;
 		};
 
 		// What one crossing of a RopeBridge measured (CrossBridge).
@@ -1741,6 +1756,166 @@ namespace Engine {
 			}
 		}
 
+		// Docs/Decisions/0067-phase-9-setup-skerries-follow-ups.md (the p9s-s19 record; Skerries' brief S19 on engine 0.9.0):
+		// Ridgeback's bridge with its end planks hinged to the world 0.45 m in from their outer ends, so each pivots as the
+		// deck sags and its outer edge stands above its rim, as Plank01's did 7 cm. Before the fix the character stopped for
+		// good on the rim against that edge: from static ground, a light body's walkable face was M34's wall to the slide,
+		// though the plank's joints held it where the character's push could not move it. A clean walk of a crossing takes
+		// about 187 ticks, as on the bridge whose end planks are hinged at their ends.
+		TEST_CASE("CharacterController: a character crosses a bridge of thirteen hinged 25 kg planks whose end planks pivot above the rims four times, each onto the far rim at a clean walk's pace")
+		{
+			Scope<PhysicsWorld> world = CreateCharacterWorld();
+			const RopeBridge bridge(*world, 0.45f);
+			Scope<CharacterController> character = CreateCharacter(*world, glm::vec3(-1.0f, 0.05f, 0.0f));
+			Walk(*world, *character, glm::vec3(0.0f), 120);
+			REQUIRE(character->GetGroundState().IsGrounded);
+			const std::vector<float> unloaded = bridge.GetHeights();
+			float highestEdge = -std::numeric_limits<float>::infinity();
+			for (uint32_t index = 0; index < 4; ++index)
+			{
+				CAPTURE(index);
+				// The edge this crossing steps onto from its rim.
+				highestEdge = std::max(highestEdge, bridge.GetEdgeAboveRim(index % 2 != 0));
+				const BridgeCrossing crossing = CrossBridge(*world, *character, bridge, index % 2 == 0, unloaded, 200);
+				CAPTURE(crossing.End.x);
+				CAPTURE(crossing.End.y);
+				CHECK(crossing.Reached);
+				CHECK(crossing.DeepestSink < 0.03f);
+				CHECK(crossing.LowestUnderfoot < -0.03f);
+			}
+			// The end planks pivoted: an edge the character stepped onto from a rim stood more than a centimetre above it.
+			CHECK(highestEdge > 0.01f);
+		}
+
+		// The p9s-s19 record: a light body that joints hold to the world is not debris the character pushes aside, so M34's
+		// wall does not stop the character walking up its walkable slope from static ground: it climbs a hinged 25 kg ramp of
+		// Plank02's 12.9 degrees at the pace it climbs a 500 kg one. A loose light ramp stays a wall ("a character does not
+		// walk up a light Dynamic ramp, and walks up a heavy one").
+		TEST_CASE("CharacterController: a character walks up the slope of a light Dynamic ramp that a joint holds at its requested speed, as up a heavy one")
+		{
+			const auto climb = [](float mass)
+			{
+				Scope<PhysicsWorld> world = CreateCharacterWorld();
+				static_cast<void>(CreateBlock(*world, glm::vec3(0.0f), glm::vec3(20.0f, 0.5f, 20.0f)));
+				// A wedge 2 m long and 1.2 m wide rising 12.9 degrees to 0.458 m, its low edge 0.55 m ahead of the capsule, hinged
+				// to the world about Z along its high top edge.
+				const float rise = 2.0f * std::tan(glm::radians(12.9f));
+				const std::vector<glm::vec3> points = { glm::vec3(0.0f, 0.0f, -0.6f), glm::vec3(0.0f, 0.0f, 0.6f), glm::vec3(2.0f, 0.0f, -0.6f),
+					glm::vec3(2.0f, 0.0f, 0.6f), glm::vec3(2.0f, rise, -0.6f), glm::vec3(2.0f, rise, 0.6f) };
+				Result<Ref<const PhysicsShape>> shape = PhysicsShape::Create({ .Colliders = { ColliderShapeDescription{ .Geometry = ConvexHullShapeGeometry{ .Points = points } } } });
+				REQUIRE_MESSAGE(shape.has_value(), shape.error().ToString());
+				Result<BodyHandle> ramp = world->CreateBody({ .Shape = *shape, .MotionType = PhysicsMotionType::Dynamic, .Pose = { .Position = glm::vec3(0.85f, 0.0f, 0.0f) }, .Mass = mass });
+				REQUIRE_MESSAGE(ramp.has_value(), ramp.error().ToString());
+				const PhysicsJointDescription hinge{ .Type = PhysicsJointType::Hinge,
+					.Body = *ramp,
+					.Frame = { .Point = glm::vec3(2.0f, rise, 0.0f), .Axis = glm::vec3(0.0f, 0.0f, 1.0f) },
+					.ConnectedFrame = { .Point = glm::vec3(2.85f, rise, 0.0f), .Axis = glm::vec3(0.0f, 0.0f, 1.0f) } };
+				Result<JointHandle> joint = world->CreateJoint(hinge);
+				REQUIRE_MESSAGE(joint.has_value(), joint.error().ToString());
+				Scope<CharacterController> character = CreateCharacter(*world, glm::vec3(0.0f));
+				Walk(*world, *character, glm::vec3(0.0f), 20);
+				REQUIRE(character->GetGroundState().IsGrounded);
+				// Ticks at 4.2 m/s until the base is over the ramp's high end (x 2.85), at most 120.
+				uint32_t ticks = 0;
+				while (ticks < 120 && character->GetPose().Position.x < 2.85f)
+				{
+					Walk(*world, *character, glm::vec3(4.2f, 0.0f, 0.0f), 1);
+					++ticks;
+				}
+				CAPTURE(mass);
+				CAPTURE(character->GetPose().Position.x);
+				CHECK(character->GetPose().Position.y > rise - 0.05f);
+				CHECK(character->GetGroundState().GroundBody == *ramp);
+				return ticks;
+			};
+			const uint32_t heavy = climb(500.0f);
+			const uint32_t light = climb(25.0f);
+			CAPTURE(heavy);
+			// 2.85 m at 4.2 m/s, less what the slope takes from the horizontal speed: about 43 ticks.
+			REQUIRE(heavy < 50);
+			CHECK(light <= heavy + 1);
+		}
+
+		// The p9s-s19 record: the stair step climbs the edge of a light body that joints hold to the world, within StepHeight,
+		// as it climbs any other stair: from the static floor, and from a light slab the character stands on. M34's stair
+		// rule keeps every loose light body ("a character pushes a light Dynamic body below StepHeight instead of climbing it,
+		// and climbs a heavy one").
+		TEST_CASE("CharacterController: a character steps up onto the edge of a light Dynamic beam that a joint holds, from static ground and from another light body")
+		{
+			// A 25 kg beam 2 m long, 1.2 m wide and `height` tall with its near end at x 1, lying on the floor and hinged to the
+			// world about Z along its far bottom edge.
+			const auto createBeam = [](PhysicsWorld& world, float height)
+			{
+				const BodyHandle beam = CreateCrate(world, glm::vec3(2.0f, 0.0f, 0.0f), glm::vec3(1.0f, 0.5f * height, 0.6f), 25.0f);
+				const PhysicsJointDescription hinge{ .Type = PhysicsJointType::Hinge,
+					.Body = beam,
+					.Frame = { .Point = glm::vec3(1.0f, -0.5f * height, 0.0f), .Axis = glm::vec3(0.0f, 0.0f, 1.0f) },
+					.ConnectedFrame = { .Point = glm::vec3(3.0f, 0.0f, 0.0f), .Axis = glm::vec3(0.0f, 0.0f, 1.0f) } };
+				Result<JointHandle> joint = world.CreateJoint(hinge);
+				REQUIRE_MESSAGE(joint.has_value(), joint.error().ToString());
+				return beam;
+			};
+			// From the static floor: the beam's top 0.2 m up, below the default StepHeight of 0.3 m.
+			{
+				Scope<PhysicsWorld> world = CreateCharacterWorld();
+				static_cast<void>(CreateBlock(*world, glm::vec3(0.0f), glm::vec3(20.0f, 0.5f, 20.0f)));
+				const BodyHandle beam = createBeam(*world, 0.2f);
+				Scope<CharacterController> character = CreateCharacter(*world, glm::vec3(0.0f));
+				Walk(*world, *character, glm::vec3(0.0f), 20);
+				Walk(*world, *character, glm::vec3(2.0f, 0.0f, 0.0f), 60);
+				CAPTURE(character->GetPose().Position.x);
+				CHECK(character->GetPose().Position.y > 0.19f);
+				CHECK(character->GetGroundState().GroundBody == beam);
+				CHECK(character->GetPose().Position.x > 1.5f);
+			}
+			// From a loose 30 kg slab 0.1 m thick that the character stands on: the beam's top 0.3 m up, 0.2 m above the slab.
+			{
+				Scope<PhysicsWorld> world = CreateCharacterWorld();
+				static_cast<void>(CreateBlock(*world, glm::vec3(0.0f), glm::vec3(20.0f, 0.5f, 20.0f)));
+				const BodyHandle slab = CreateCrate(*world, glm::vec3(-0.55f, 0.0f, 0.0f), glm::vec3(1.5f, 0.05f, 1.0f), 30.0f);
+				const BodyHandle beam = createBeam(*world, 0.3f);
+				Scope<CharacterController> character = CreateCharacter(*world, glm::vec3(0.0f, 0.12f, 0.0f));
+				Walk(*world, *character, glm::vec3(0.0f), 30);
+				REQUIRE(character->GetGroundState().GroundBody == slab);
+				Walk(*world, *character, glm::vec3(2.0f, 0.0f, 0.0f), 60);
+				CAPTURE(character->GetPose().Position.x);
+				CHECK(character->GetPose().Position.y > 0.29f);
+				CHECK(character->GetGroundState().GroundBody == beam);
+				CHECK(character->GetPose().Position.x > 1.5f);
+			}
+		}
+
+		// The p9s-s19 record: only joints that hold a light body to the world (or to a body that is not Dynamic) make it a
+		// stair and a slope the character walks onto; two light boxes joined to each other alone are loose debris, pushed
+		// along below StepHeight instead of climbed.
+		TEST_CASE("CharacterController: a character pushes light Dynamic boxes joined only to each other below StepHeight instead of climbing them")
+		{
+			Scope<PhysicsWorld> world = CreateCharacterWorld();
+			static_cast<void>(CreateBlock(*world, glm::vec3(0.0f), glm::vec3(20.0f, 0.5f, 20.0f)));
+			// Two 0.35 kg boxes 0.25 m high, side by side across the character's way half a metre ahead, held together by a
+			// FixedJoint.
+			const BodyHandle left = CreateCrate(*world, glm::vec3(1.0f, 0.0f, -0.3f), glm::vec3(0.25f, 0.125f, 0.3f), 0.35f);
+			const BodyHandle right = CreateCrate(*world, glm::vec3(1.0f, 0.0f, 0.3f), glm::vec3(0.25f, 0.125f, 0.3f), 0.35f);
+			const PhysicsJointDescription weld{ .Type = PhysicsJointType::Fixed,
+				.Body = right,
+				.ConnectedBody = left,
+				.Frame = { .Point = glm::vec3(0.0f, 0.0f, -0.3f) },
+				.ConnectedFrame = { .Point = glm::vec3(0.0f, 0.0f, 0.3f) } };
+			Result<JointHandle> joint = world->CreateJoint(weld);
+			REQUIRE_MESSAGE(joint.has_value(), joint.error().ToString());
+			Scope<CharacterController> warden = CreateWarden(*world, glm::vec3(0.0f));
+			Walk(*world, *warden, glm::vec3(0.0f), 10);
+			float highest = -std::numeric_limits<float>::infinity();
+			for (uint32_t tick = 0; tick < 60; ++tick)
+			{
+				Walk(*world, *warden, glm::vec3(2.0f, 0.0f, 0.0f), 1);
+				highest = std::max(highest, warden->GetPose().Position.y);
+			}
+			CHECK(highest < 0.05f);
+			CHECK(world->GetPose(left).Position.x > 2.0f);
+			CHECK(world->GetPose(right).Position.x > 2.0f);
+		}
+
 		// A plank hinged to the world at one end and driven up about the hinge by its motor lifts a character standing near
 		// its free end along its surface; the character's velocity never takes the plank's, so it is not thrown when the
 		// plank stops.
@@ -1908,38 +2083,43 @@ namespace Engine {
 		}
 
 		// The bridge's simulation, the character's support on the light deck included, is the same whatever Jolt's thread count
-		// (§9.1).
+		// (§9.1). The p9s-s19 record adds the bridge whose end planks pivot above the rims, which the character steps onto
+		// from the rims' static ground.
 		TEST_CASE("CharacterController: four bridge crossings end at one pose at Jolt thread counts 0, 1 and 8")
 		{
-			const auto run = [](uint32_t threads)
+			for (const float endHingeInset : { 0.0f, 0.45f })
 			{
-				const Test::ScopedWorkerThreadCount scoped(threads);
-				Scope<PhysicsWorld> world = CreateCharacterWorld();
-				const RopeBridge bridge(*world);
-				Scope<CharacterController> character = CreateCharacter(*world, glm::vec3(-1.0f, 0.05f, 0.0f));
-				Walk(*world, *character, glm::vec3(0.0f), 120);
-				const std::vector<float> unloaded = bridge.GetHeights();
-				for (uint32_t index = 0; index < 4; ++index)
-					static_cast<void>(CrossBridge(*world, *character, bridge, index % 2 == 0, unloaded, 200));
-				std::vector<PhysicsPose> poses{ character->GetPose() };
-				for (const BodyHandle plank : bridge.GetPlanks())
-					poses.push_back(world->GetPose(plank));
-				return poses;
-			};
-			const std::vector<PhysicsPose> none = run(0);
-			const std::vector<PhysicsPose> one = run(1);
-			const std::vector<PhysicsPose> eight = run(8);
-			REQUIRE(none.size() == RopeBridge::PlankCount + 1);
-			for (size_t index = 0; index < none.size(); ++index)
-			{
-				CAPTURE(index);
-				CHECK(one[index].Position == none[index].Position);
-				CHECK(one[index].Rotation == none[index].Rotation);
-				CHECK(eight[index].Position == none[index].Position);
-				CHECK(eight[index].Rotation == none[index].Rotation);
+				CAPTURE(endHingeInset);
+				const auto run = [endHingeInset](uint32_t threads)
+				{
+					const Test::ScopedWorkerThreadCount scoped(threads);
+					Scope<PhysicsWorld> world = CreateCharacterWorld();
+					const RopeBridge bridge(*world, endHingeInset);
+					Scope<CharacterController> character = CreateCharacter(*world, glm::vec3(-1.0f, 0.05f, 0.0f));
+					Walk(*world, *character, glm::vec3(0.0f), 120);
+					const std::vector<float> unloaded = bridge.GetHeights();
+					for (uint32_t index = 0; index < 4; ++index)
+						static_cast<void>(CrossBridge(*world, *character, bridge, index % 2 == 0, unloaded, 200));
+					std::vector<PhysicsPose> poses{ character->GetPose() };
+					for (const BodyHandle plank : bridge.GetPlanks())
+						poses.push_back(world->GetPose(plank));
+					return poses;
+				};
+				const std::vector<PhysicsPose> none = run(0);
+				const std::vector<PhysicsPose> one = run(1);
+				const std::vector<PhysicsPose> eight = run(8);
+				REQUIRE(none.size() == RopeBridge::PlankCount + 1);
+				for (size_t index = 0; index < none.size(); ++index)
+				{
+					CAPTURE(index);
+					CHECK(one[index].Position == none[index].Position);
+					CHECK(one[index].Rotation == none[index].Rotation);
+					CHECK(eight[index].Position == none[index].Position);
+					CHECK(eight[index].Rotation == none[index].Rotation);
+				}
+				// It crossed: four crossings end back on the left rim.
+				CHECK(none.front().Position.x < -0.5f);
 			}
-			// It crossed: four crossings end back on the left rim.
-			CHECK(none.front().Position.x < -0.5f);
 		}
 	}
 

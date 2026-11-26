@@ -53,7 +53,11 @@
 // M48 (Docs/Decisions/0066-m48-characters-off-the-ground-and-on-light-bodies.md decisions 3 and 4): the recorder lets
 // the walkable surface of the light body the character stands on push it, so Jolt's contact plane and penetration
 // recovery hold the character on top within ExtendedUpdate; the lift moves the character and never becomes its
-// velocity, which Update sets before the move as for any ground.
+// velocity, which Update sets before the move as for any ground. The p9s-s19 record
+// (Docs/Decisions/0067-phase-9-setup-skerries-follow-ups.md): the recorder's wall and WalkStairs's refusal apply only to
+// loose light bodies, debris the character pushes aside; a light body that joints hold in place
+// (CharacterContactRecorder::IsHeldByJoints: a rope bridge's plank, a hinged ramp) is walked up and stepped onto as any
+// ground, and keeps every other light-body rule.
 //
 // Contacts. A CharacterContactRecorder records the character's contacts during ExtendedUpdate; Update then appends each as
 // a ContactEvent with FromCharacter, BodyA the inner body, ColliderA 0 (the capsule is the character's only collider) and
@@ -367,17 +371,18 @@ namespace Engine {
 		}
 
 		// Whether `contact` of the last update is a stair against a movement at `velocity`: CharacterVirtual::CanWalkStairs's
-		// test (collided and kept, the character pushing into it, a surface too steep to walk), and not a light body.
+		// test (collided and kept, the character pushing into it, a surface too steep to walk), and not a loose light body
+		// (a light body that joints hold in place is a stair as any other body is, the p9s-s19 record).
 		[[nodiscard]] bool IsStair(const JPH::CharacterContact& contact, JPH::Vec3Arg velocity) const
 		{
 			const bool steep = contact.mHadCollision && !contact.mWasDiscarded && contact.mSurfaceNormal.Dot(velocity - contact.mLinearVelocity) < 0.0f
 				&& Character->IsSlopeTooSteep(contact.mSurfaceNormal);
-			return steep && !(contact.mMotionTypeB == JPH::EMotionType::Dynamic && IsLightBody(contact.mBodyB));
+			return steep && !(contact.mMotionTypeB == JPH::EMotionType::Dynamic && IsLightBody(contact.mBodyB) && !Contacts->IsHeldByJoints(contact.mBodyB));
 		}
 
 		// The stair step of CharacterVirtual::ExtendedUpdate, which Update runs with its own stairs off: when the update
 		// moved the character less far along `desired` than it asked and a stair (IsStair) holds it back, WalkStairs up to
-		// StepHeight towards the stair that opposes the movement most. A light body is never a stair, so the character
+		// StepHeight towards the stair that opposes the movement most. A loose light body is never a stair, so the character
 		// pushes it instead of climbing it.
 		void WalkStairs(float deltaTime, JPH::Vec3Arg desired, JPH::RVec3Arg previousPosition, const JPH::CharacterVirtual::ExtendedUpdateSettings& settings,
 			const JPH::BroadPhaseLayerFilter& broadPhaseFilter, const JPH::ObjectLayerFilter& objectLayerFilter, const JPH::BodyFilter& bodyFilter,
@@ -617,7 +622,7 @@ namespace Engine {
 		// The character's ID only matters between characters, which never collide here; it is the inner body's, so it is
 		// deterministic too.
 		settings.mID = JPH::CharacterID(inner->GetValue());
-		state.Contacts = CreateScope<CharacterContactRecorder>(world.m_State->System->GetBodyLockInterfaceNoLock());
+		state.Contacts = CreateScope<CharacterContactRecorder>(world.m_State->System->GetBodyLockInterfaceNoLock(), world.m_State->Joints);
 		state.Character = CreateScope<JPH::CharacterVirtual>(&settings, Detail::ToJolt(description.Pose.Position), Detail::ToJoltRotation(rotation),
 			description.UserData, world.m_State->System.get());
 		state.Character->SetListener(state.Contacts.get());
@@ -633,6 +638,8 @@ namespace Engine {
 
 		State& state = *m_State;
 		JPH::CharacterVirtual& character = *state.Character;
+		// The world's joints may have changed since the last update.
+		state.Contacts->BeginUpdate();
 		// A gravity so weak that its squared length underflows counts as none: PushGround divides by its length.
 		const glm::vec3 effectiveGravity = glm::dot(gravity, gravity) < Utils::MinGravityLengthSq ? glm::vec3(0.0f) : gravity;
 
@@ -680,7 +687,7 @@ namespace Engine {
 		state.LastMove = free ? CharacterMoveMode::Free : CharacterMoveMode::Walk;
 
 		// Stick to the floor over steps and slopes down to StepHeight, but in a free move; the stairs up to it are the
-		// controller's own step (State::WalkStairs), which leaves light bodies out.
+		// controller's own step (State::WalkStairs), which leaves loose light bodies out.
 		JPH::CharacterVirtual::ExtendedUpdateSettings update;
 		update.mWalkStairsStepUp = JPH::Vec3::sZero();
 		update.mStickToFloorStepDown = free ? JPH::Vec3::sZero() : -up * state.StepHeight;

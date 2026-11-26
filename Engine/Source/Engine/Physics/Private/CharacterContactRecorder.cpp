@@ -1,6 +1,8 @@
 #include "EnginePCH.h"
 #include "Engine/Physics/Private/CharacterContactRecorder.h"
 
+#include "Engine/Physics/Private/PhysicsWorldState.h"
+
 #include <Jolt/Physics/Body/BodyLock.h>
 #include <Jolt/Physics/Body/MotionProperties.h>
 
@@ -43,9 +45,27 @@ namespace Engine {
 		return lock.SucceededAndIsInBroadPhase() && IsLighterThanCharacter(lock.GetBody(), characterMass);
 	}
 
-	CharacterContactRecorder::CharacterContactRecorder(const JPH::BodyLockInterface& locks)
-		: m_Locks(&locks)
+	CharacterContactRecorder::CharacterContactRecorder(const JPH::BodyLockInterface& locks, const std::map<uint32_t, Detail::PhysicsJointRecord>& joints)
+		: m_Locks(&locks), m_Joints(&joints)
 	{
+	}
+
+	bool CharacterContactRecorder::IsHeldByJoints(const JPH::BodyID& body)
+	{
+		const auto found = std::find_if(m_Held.begin(), m_Held.end(), [&body](const std::pair<JPH::BodyID, bool>& entry)
+		{
+			return entry.first == body;
+		});
+		if (found != m_Held.end())
+			return found->second;
+		const bool held = Detail::IsHeldByJoints(*m_Joints, *m_Locks, body);
+		m_Held.emplace_back(body, held);
+		return held;
+	}
+
+	void CharacterContactRecorder::BeginUpdate()
+	{
+		m_Held.clear();
 	}
 
 	bool CharacterContactRecorder::OnContactValidate(const JPH::CharacterVirtual* /*character*/, const JPH::CharacterContact& contact)
@@ -78,13 +98,15 @@ namespace Engine {
 		// Jolt's answer, which never lifts the character, and so does the body the character stands on (its ground of the
 		// last update, walkable): the rule stops a character getting onto a light body, never moving across the one it is on,
 		// such as up a tilted plank. M48 (decision 4): nor does it stop a character standing on a light body walking onto
-		// another light body's walkable face, as onto any ground (the next plank of a bridge, where the deck climbs).
+		// another light body's walkable face, as onto any ground (the next plank of a bridge, where the deck climbs). The
+		// p9s-s19 record: nor a light body that joints hold in place, which the character's push cannot move aside (a
+		// bridge's end plank whose edge stands above the rim, a hinged ramp), from any ground.
 		const JPH::Vec3 up = character->GetUp();
 		const float upwards = contactNormal.Dot(up);
 		JPH::Vec3 across = contactNormal - upwards * up;
 		const float length = across.Length();
 		if (!(upwards > 0.0f) || !(length > Utils::MinWallNormalLength) || Utils::StandsOn(*character, body)
-			|| !IsLighterThanCharacter(*m_Locks, body, character->GetMass()))
+			|| !IsLighterThanCharacter(*m_Locks, body, character->GetMass()) || IsHeldByJoints(body))
 		{
 			return;
 		}

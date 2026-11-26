@@ -28,12 +28,17 @@
 // included) or carry it up a surface of its own (but the one the character stands on, which it walks across, and, while
 // the character stands on a light body, another light body's walkable surface, which it walks onto), gives it none of
 // its velocity as its ground (so standing on one never launches or carries it), is never a stair (the character pushes
-// it along instead of climbing it) and carries at most its own weight from the character. Characters still block each
-// other through their inner bodies. What that leaves (§9.6, Docs/Backlog.md §6): a light body moving into a character
-// is stopped by the character's push, and passes into the capsule only when it outruns the character's look-ahead
-// within one tick or is driven harder than the push; a light body that is not yet the character's ground (one it steps
-// onto, or one rising into it from below while it stands elsewhere) passes into the capsule until an update stands on
-// it; a heavy body shoves the character, and overlaps it only when it is pinned or under the body.
+// it along instead of climbing it) and carries at most its own weight from the character. The p9s-s19 record
+// (Docs/Decisions/0067-phase-9-setup-skerries-follow-ups.md; brief S19 on engine 0.9.0) keeps the surface and stair rules
+// to loose light bodies, the debris the character pushes aside: one that joints hold to the world or to a body that is
+// not Dynamic, directly or through other joined bodies (a rope bridge's plank, a hinged ramp), cannot be pushed aside,
+// so the character walks up its walkable slopes and steps onto its edges within StepHeight from any ground, as onto a
+// heavy body, while every other rule above holds for it. Characters still block each other through their inner bodies.
+// What that leaves (§9.6, Docs/Backlog.md §6): a light body moving into a character is stopped by the character's push,
+// and passes into the capsule only when it outruns the character's look-ahead within one tick or is driven harder than
+// the push; a light body that is not yet the character's ground (one it steps onto, or one rising into it from below
+// while it stands elsewhere) passes into the capsule until an update stands on it; a heavy body shoves the character,
+// and overlaps it only when it is pinned or under the body.
 //
 // ECS-agnostic, like PhysicsWorld; Scene/PhysicsSystem owns one per CharacterControllerComponent and drives it from
 // PreStep. Main thread only. Determinism: the same calls in the same order give the same results; the inner body is
@@ -67,7 +72,8 @@
 // Update and the inner body, reviewed as a change to a frozen interface (ADR 0049 decision 1); M36 adds the ground's body,
 // collider and surface velocity and the squeeze, reviewed as such a change too (ADR 0053 decisions 4 and 12); M48 adds
 // CharacterMoveMode, Update's mode and GetLastMove and changes what it documents of light bodies, reviewed as such a
-// change too (ADR 0066 decisions 3 and 4 and its W48.1 record).
+// change too (ADR 0066 decisions 3 and 4 and its W48.1 record); the p9s-s19 record of ADR 0067 changes what it documents
+// of light bodies that joints hold, with no signature changed.
 
 namespace Engine {
 
@@ -106,8 +112,9 @@ namespace Engine {
 		float StepHeight = 0.3f;
 		// Kilograms in (0, MaxPhysicsMass]: how hard the character pushes Dynamic bodies (at most Mass * 9.81 N, M34), which
 		// Dynamic bodies are light for it (a mass below Mass: they support the character standing on them, M48, and never
-		// push, launch or carry it, see the file comment), and the weight it puts on a Dynamic body it stands on (at most that
-		// body's own weight, and capped per update so no body's velocity can overflow, see Update).
+		// push, launch or carry it; the character pushes such a body aside rather than climb it unless joints hold it in
+		// place, the p9s-s19 record; see the file comment), and the weight it puts on a Dynamic body it stands on (at most
+		// that body's own weight, and capped per update so no body's velocity can overflow, see Update).
 		float Mass = 70.0f;
 		// The project layer of the character and its inner body (< the world's layer count).
 		uint32_t Layer = 0;
@@ -193,8 +200,9 @@ namespace Engine {
 		// the step after a jump would cancel it); the ground's velocity is none when the ground is a Dynamic body lighter than
 		// the character (M34), whose walkable surface holds the character on top through its contacts instead (M48, see the
 		// file comment). Then ExtendedUpdate with stick-to-floor (down to StepHeight) and ExtendedUpdate's walk-stairs
-		// step (up to StepHeight), never onto a Dynamic body lighter than the character, over `deltaTime` seconds, which
-		// moves the character and its inner body and records its contacts; its body filter ignores the inner body and every
+		// step (up to StepHeight), never onto a Dynamic body lighter than the character that no joint holds in place (the
+		// p9s-s19 record, see the file comment), over `deltaTime` seconds, which moves the character and its inner body
+		// and records its contacts; its body filter ignores the inner body and every
 		// body of the character's CollisionGroup. The weight the update puts on a Dynamic body the character stands on
 		// (Mass times the gravity's part along the ground's normal times `deltaTime`, at the contact; at most that body's own
 		// weight when it is lighter than the character) is capped at 1e10 N s. An update that would carry the character

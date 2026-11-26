@@ -591,7 +591,7 @@ declare extern type CharacterController with
 	IsSqueezed: (self: CharacterController) -> boolean
 	-- Physics layer name from project settings. A value a script writes holds at most 4096 bytes of text. [All modes; Runtime|Test; pure/read; setter mutates]
 	Layer: string
-	-- The character's mass in kilograms, used when it pushes bodies; a Dynamic body lighter than it supports the character where it stands on it, and never pushes, launches or carries it. [All modes; Runtime|Test; pure/read; setter mutates]
+	-- The character's mass in kilograms, used when it pushes bodies; a Dynamic body lighter than it supports the character where it stands on it, and never pushes, launches or carries it. The character pushes such a body aside rather than climb it, unless joints hold the body to the world or to a body that is not Dynamic: then it walks up and steps onto it as onto any ground. [All modes; Runtime|Test; pure/read; setter mutates]
 	Mass: number
 	-- The steepest slope the character can walk up, in degrees. [All modes; Runtime|Test; pure/read; setter mutates]
 	MaxSlopeAngle: number

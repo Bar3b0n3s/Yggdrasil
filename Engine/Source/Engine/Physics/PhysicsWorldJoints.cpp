@@ -10,6 +10,7 @@
 #include <Jolt/Jolt.h>
 #include <Jolt/Physics/Body/Body.h>
 #include <Jolt/Physics/Body/BodyInterface.h>
+#include <Jolt/Physics/Body/BodyLock.h>
 #include <Jolt/Physics/Body/BodyLockInterface.h>
 #include <Jolt/Physics/Constraints/DistanceConstraint.h>
 #include <Jolt/Physics/Constraints/FixedConstraint.h>
@@ -24,6 +25,7 @@
 #include <cmath>
 #include <string_view>
 #include <utility>
+#include <vector>
 
 // The physics world's joints (M37, Docs/Decisions/0054-m37-joints.md decision 2; PhysicsWorld.h's joints section). Every
 // value is checked before it reaches Jolt (§9.1): the asserts content could reach (equal hinge or slider limits without a
@@ -341,6 +343,33 @@ namespace Engine {
 			return std::sqrt(x * x + y * y + z * z);
 		}
 
+	}
+
+	bool Detail::IsHeldByJoints(const std::map<uint32_t, PhysicsJointRecord>& joints, const JPH::BodyLockInterface& locks, const JPH::BodyID& body)
+	{
+		// The Dynamic bodies reached through joints so far, `body` first; each is walked once, in the order reached.
+		std::vector<JPH::BodyID> reached{ body };
+		for (size_t next = 0; next < reached.size(); ++next)
+		{
+			const JPH::BodyID current = reached[next];
+			for (const auto& [handle, record] : joints)
+			{
+				if (record.Body != current && record.ConnectedBody != current)
+					continue;
+				const JPH::BodyID other = record.Body == current ? record.ConnectedBody : record.Body;
+				if (other.IsInvalid())
+					return true; // joined to the world
+				if (std::find(reached.begin(), reached.end(), other) != reached.end())
+					continue;
+				const JPH::BodyLockRead lock(locks, other);
+				if (!lock.SucceededAndIsInBroadPhase())
+					continue;
+				if (!lock.GetBody().IsDynamic())
+					return true; // joined to a Static or Kinematic body
+				reached.push_back(other);
+			}
+		}
+		return false;
 	}
 
 	void PhysicsWorld::State::DestroyJointsOf(const JPH::BodyID& body)
