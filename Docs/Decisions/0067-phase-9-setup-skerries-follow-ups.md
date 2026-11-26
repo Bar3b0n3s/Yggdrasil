@@ -249,6 +249,185 @@ Item 2 (S21), built on `setup/p9s-s21` from main `998121a2`: `bc961247`, then th
   - The review's fixes: the Debug Tests, Debug Editor, Release Editor and Dist builds (25 projects), 0 warnings. The unit cases `*Prefab*`, `SceneMethods*`, `AssetMethods*`, `EditMethods*`, `HotReload*`, `EditorContext*` and `SceneEdit*` (320 cases), and `test_prefab`, `test_schemas` and `test_conformance` (25 tests) in the Release editor, all passed. So did Lint (0 findings), `Format.py --check` and `GenerateDocs.py --check`, with `Automation.md` and `Methods.json` regenerated for `prefab.apply`'s `rebuildDiagnostics`.
   - No gpu, golden or FeatureTest run: nothing renders differently and no hash moves. The committed records hold one `RemoveComponent` (FeatureTest's `Prefabs.scene`, `Text`), which nothing requires, so every committed scene rebuilds as before.
 
+## The p9s-s19 record
+
+Item 1, S19's stall: builder `p9s-s19`, branch `setup/p9s-s19`.
+
+### The reproduction, on main
+
+- **The bridge.** The brief names the pivot of Plank01 on its world hinge, not where the hinge lies. M48's unit bridge (`RopeBridge` in `CharacterControllerTests.cpp`) therefore gains one dimension: each end plank's world hinge lies 0.45 m in from its outer end, along its top edge.
+  - The rest is M48's bridge: thirteen 25 kg box planks 0.9 m long, hinged end to end along their top edges, the end planks hinged to the world, and two static rims. The character is a default one (70 kg, `Radius` 0.3, `StepHeight` 0.3) walking at 4.2 m/s and turning back at once at each rim.
+  - The end plank pivots as Plank01 did. As the deck sags under the walk, its outer edge rises above the rim: from 1.8 to 7.7 cm at the crossings' ends in a run on main (the brief's 7 cm).
+  - Other shapes stall the same way on main. Each spends 385 to 389 of its first crossing's 400 ticks at under half its speed, against the end plank at the left rim:
+    - world hinges 0.3 m in;
+    - world hinges at the ends, with the deck's ends 7 cm above the rims;
+    - world hinges 0.3 m in, with the deck's ends 3 cm above the rims;
+    - world hinges 0.45 m in on a shallower authored sag (the end planks at 9.3 degrees, Plank01's authored angle).
+
+    M48's bridge and the shallower sag with the hinges at the ends do not stall.
+- **On main** the character stops for good on the rim. Crossing 1 ends after its 200 ticks at x −0.084, on the left rim, against the end plank's edge, which stands about 2 cm above the rim there. Given 400 ticks, it spends 378 of them at under half speed at the rim before it gets onto the end plank. A clean walk of a crossing takes about 187 ticks.
+
+### The cause
+
+**M34's wall** (`CharacterContactRecorder::OnContactSolve`), met from static ground. A temporary trace in the recorder (removed), on the bridge with its world hinges 0.3 m in, shows each tick on main:
+- The character's ground is the static rim.
+- Its capsule meets the end plank's outer top edge with the contact normal (−0.368, 0.930), 21.6 degrees from the vertical. That is a walkable contact, which Jolt's slide answers with the velocity (3.63, 1.44), up over the edge.
+- The plank is light (25 kg against 70), faces upwards and is not the character's ground, and the ground is not light. So neither M34's ground exemption nor M48's walk from light body to light body (ADR 0066 decision 4, question 8) applies.
+- The wall replaces Jolt's answer with (0, 0).
+
+The other candidates take no part:
+- **The stair step** is never asked: the edge meets the capsule with a walkable normal. Its refusal of light bodies matters only for an edge above the capsule's walkable reach, about 9 cm for a 0.3 m radius.
+- **M48's per-face push decision** leaves the plank's contact with its push off, since the plank is not the ground. That only zeroes the contact's constraint velocity.
+- **No other contact** changes the character's velocity in the update.
+
+**The slope's crawl.** Walking up a sagged light plank that the character stands on is clean on main in every shape tried:
+- from mid-deck to the rim, 6.6 m in 99 ticks, where a clean walk takes about 95;
+- M48's bridge, 187 to 193 ticks a crossing;
+- M34's "a character standing on a tilted light Dynamic plank walks up along it".
+
+So the brief's crawl on Plank02 does not come from the plank's own slope. The code gives one path to it, the same wall met while the terrain was the character's ground; this is unverified in a unit case, and the game's check after the landing confirms it or not.
+- Jolt takes as the character's ground the supporting contact whose surface normal points most upwards (`CharacterVirtual::UpdateSupportingContact`).
+- The rim's terrain (normal (0.141, 0.990)) points more upwards than Plank02 (0.223, 0.975) or Plank01.
+- Ridgeback's terrain cuts through the end planks. By the brief's numbers, Plank01's top lies 0.7 cm under the terrain where the character stopped, and its corner stands 3.5 cm above the terrain under it.
+- So in every update whose ground was the terrain under the capsule, the walkable face of the plank ahead was M34's wall, and the character moved only in the other updates.
+- At the end it stood on the terrain for good, against Plank01's top rising out of it.
+
+### The fix
+
+**Light bodies that joints hold are not debris.**
+- M34's wall and its stair refusal exist so that a character kicks light debris aside instead of climbing it (World Tree's shards, ADR 0049 fact 8).
+- They made no exception for a body that joints hold, such as a bridge's plank hinged to its neighbours and the world, so at the rim they left the character nothing to do but stop.
+- Both rules now keep only loose light bodies.
+- **The rule as the code has it** (stated so after the review's finding 2; the lead's decision keeps it): a light body is held when any live joint, whatever its type and settings, joins it to the world or to a Static or Kinematic body, directly or through a chain of joined Dynamic bodies.
+  - The walk reads only each joint's two bodies. So a light crate on a tether (a `DistanceJoint`, slack included) or a light cart on a rail (a `SliderJoint` with free travel) is held too, and is climbed within `StepHeight` rather than pushed along.
+  - A light body joined only to Dynamic bodies is loose, one joined to a hub whose translation is locked included.
+  - `Docs/Backlog.md` §6's light-body row records both as part of the accepted rule.
+
+**How:**
+- `Detail::IsHeldByJoints` (`PhysicsWorldJoints.cpp`, declared in `PhysicsWorldState.h`) answers whether a body is held, by the rule above. A bridge's middle plank is held through its neighbours. The walk visits each joint once per body it reaches, in creation order.
+- The recorder keeps the answer per body for the update (`CharacterContactRecorder::IsHeldByJoints`). `BeginUpdate` clears it as each `CharacterController::Update` begins, since joints change only between updates. The recorder reads the world's joint records through a documented back-reference, as it reads the bodies through the no-lock interface.
+- `OnContactSolve` keeps Jolt's answer for a held light body's contact. It asks last, after M48's light-ground return, so a deck's planks are not walked for the next plank's walkable face, which that return already lets through (the review's finding 3).
+- `State::IsStair` counts a held light body's steep face as a stair.
+- So, from any ground, Jolt's slide carries the character up a held light body's walkable faces and low edges, and the controller's stair step climbs its higher edges within `StepHeight`.
+
+**What stays M34's and M48's**, for held light bodies too:
+- the support: only the walkable surface of the light ground the character stands on pushes it (`ApplyLightBodyRule`); no other light-body contact pushes it;
+- no ground velocity, so a light body never launches or carries the character;
+- the weight cap (`PushGround`) and no squeeze (`FindSqueeze`);
+- the walk's push, with at most `Mass` × 9.81 N.
+
+Every rule for loose light bodies stays as it was, the walk from light body to light body included. No signature changes, and no field, method, setting or format is added.
+
+**Why joints, and not a wider rule.** Measured by two mutations of the held test, each run against the `CharacterController:*` cases:
+- **Every light body exempt** (the wall and the stair refusal gone). Five cases fail:
+  - M34's walk through the shards: the Warden rises 0.210 m through the hulls and 0.184 m through the boxes, against 0.1;
+  - M34's light box below `StepHeight`: 0.058 m, against 0.05;
+  - M34's light ramp: 0.209 m;
+  - M48's per-face case;
+  - the new joined-boxes case.
+- **Any joint counts** (bodies joined only to each other held). Only the new joined-boxes case fails: the Warden climbs to 0.251 m, and the boxes move 0.07 m where they should move more than 1 m.
+
+So only the anchored test keeps every existing case. A wider rule would reverse M34's debris rule. "A character does not walk up a light Dynamic ramp, and walks up a heavy one" (a loose 50 kg wedge, from static ground) runs unchanged, so no existing case changes.
+
+**What it leaves** (`Docs/Backlog.md` §6, the light-body row):
+- A loose light body stays debris from static or heavy ground, and the character pushes it rather than climbs it: a light raft or dinghy that only buoyancy holds up, with no joint mooring it, and light bodies joined only to each other.
+- **The lead accepted the joint-held rule as item 1's fix, and the limit with it** (2026-11-26). Boarding a floating boat or raft from a beach or from the water belongs to M55 (Riding and seating, phase 10, Skerries' brief S13), which decides it. The Backlog row names M55.
+- Until then a game moors a raft it wants stepped onto from a jetty with a joint, or makes it heavier than the character.
+
+### Tests
+
+All the cases are in `CharacterControllerTests.cpp`:
+- `RopeBridge` gains `endHingeInset`, where 0 keeps M48's bridge bit for bit, and `GetEdgeAboveRim`.
+- "CharacterController: a character crosses a bridge of thirteen hinged 25 kg planks whose end planks pivot above the rims four times, each onto the far rim at a clean walk's pace": the world hinges 0.45 m in.
+  - Each crossing arrives within 200 ticks; with the fix they take 192, 187, 188 and 188.
+  - M48's sink and deck checks hold: under 3 cm of sink, and the deck at least 3 cm lower underfoot.
+  - An edge that a crossing steps onto from its rim stands more than 1 cm above the rim.
+- "CharacterController: a character walks up the slope of a light Dynamic ramp that a joint holds at its requested speed, as up a heavy one": a wedge 2 m long at Plank02's 12.9 degrees, hinged to the world along its high edge, walked up from the static floor at 4.2 m/s. The 25 kg ramp is climbed in at most a tick more than the 500 kg one, which takes 43 ticks.
+- "CharacterController: a character steps up onto the edge of a light Dynamic beam that a joint holds, from static ground and from another light body": a 25 kg beam hinged to the world, its top 0.2 m above the floor in one block and 0.2 m above a loose 30 kg slab that the character stands on in the other.
+- "CharacterController: a character pushes light Dynamic boxes joined only to each other below StepHeight instead of climbing them": two 0.35 kg boxes 0.25 m high, welded by a `FixedJoint`. It guards the anchored test.
+- "CharacterController: a character steps up onto the edge of a light Dynamic beam held by a Static body, by a Kinematic body and through another joined body, from static ground" (the review's finding 1): the beam case's beam, hinged to a 0.4 m block beyond its far end. The block is Static in one block, Kinematic in another, and in the third a loose 25 kg crate that is hinged to the world.
+- **Never squeezed** (the review's finding 4): `CrossBridge` records whether any update found the character squeezed. The pivoted bridge's crossings, and every block of both beam cases, check that none did.
+- "CharacterController: four bridge crossings end at one pose at Jolt thread counts 0, 1 and 8" runs the pivoted bridge too.
+- **Failing first.** With the fix's two tests reverted (the held test in `OnContactSolve` and in `IsStair`, the rest of the diff kept), the Debug run fails the three cases of the fix and passes the other 52 of the 55:
+  - the bridge: crossings 1 and 3 do not arrive within 200 ticks; crossing 1 ends on the left rim at x −0.084, and crossing 3 at x 1.02 on the deck, after a long stall at the rim;
+  - the ramp: the character stays at its toe (x 0.82, on the floor) for all 120 ticks;
+  - the beam: the character stays at x 0.70 against the beam's edge, on the floor (y 0) and on the slab (y 0.1).
+
+  The joined boxes pass there, as they must, and fail only under the any-joint mutation above. The thread-count case passes there too.
+- **Each branch of the walk, by mutation** (the review's finding 1; each run against the 56 `CharacterController:*` cases, one mutation at a time):
+  - **No world anchor** (a joint to the world not counted): the pivoted bridge, the ramp, the beam and the three-block case's crate block fail, 4 cases.
+  - **No Static or Kinematic anchor:** only the three-block case fails, in its Static and Kinematic blocks.
+  - **Static bodies only** (`IsStatic` in place of `!IsDynamic`): only the three-block case fails, in its Kinematic block.
+  - **Direct joints only** (no chain through Dynamic bodies): only the three-block case fails, in its crate block.
+
+### FeatureTest and hashes
+
+- **`Scaffold.py`** (the Release editor, after the engine assets' bake) regenerated FeatureTest, and only `CharacterMoves.replay` moved, with its `Provenance.json` entry:
+  - `FinalStateHash` 57aaced8d5030613 became 2f4ee2c2dc8bf8bf, at the same `FinalTick` 488;
+  - every checkpoint moved, from tick 60 on;
+  - the recording's release of L comes at tick 223 instead of 224.
+
+  Every other replay that the scaffolds record came out byte for byte as committed.
+- **Why it moved.** The bridge's planks are the only light bodies that joints hold which a committed replay's character meets, so the move is the `Walker`'s: it reaches the far rim a tick sooner. The unit bridge of M48's shape moves the same way: its first crossing, which also starts on the rim, takes 192 ticks where main took 193, with one tick fewer at under half speed. Read from the rule rather than traced in the replay: on main, a plank's walkable face that met the `Walker` while the static rim was its ground was M34's wall for that tick, and it is no wall now.
+- **Other hashes hold.**
+  - The rule acts only in a character's update, against a light body that joints hold.
+  - Of FeatureTest's character scenes, only `CharacterMoves.scene` holds joints. `CharacterDebris`, `Components`, `Physics`, `Scripting` and `Surfaces` hold none, and their replays were recorded again byte for byte.
+  - No tracked demo holds a `CharacterController`: Tetris, RollingBall, Breakout and NativeTest. So their replays cannot move, and the games suite was not run.
+- **The determinism cases.**
+  - The thread-count case holds both bridges at one pose at 0, 1 and 8 Jolt threads, in Debug and Release.
+  - The Debug editor (`--run-tests --filter CharacterMoves --renderer none`, on a copy of the regenerated FeatureTest) verifies `CharacterMoves.replay`, which the Release editor recorded, at its new hash, and passes `Physics.CharacterMoves` (three cases) and `Record.CharacterMoves`.
+- **The suite's bridge.** `Physics.CharacterMoves` passes with the fix, so the scene and the suite need no change.
+
+### Documents
+
+- Architecture §9.6, "Characters and Dynamic bodies": the rule for light bodies that joints hold, and the new bridge case.
+- The comments of `CharacterController.h` (the light-body paragraph, the frozen list, `Mass`, `Update`), `CharacterController.cpp` and `CharacterContactRecorder.h`.
+- `CharacterController.Mass`'s description (`PhysicsRegistration.cpp`), and the references regenerated from it: `Components.md`, `ScriptAPI.md`, `Methods.json`, the scene and prefab schemas, and `Engine.d.luau`.
+- The luau-gameplay skill's `characters-and-input` page, its light-body and `Mass` bullets.
+- `Docs/Backlog.md` §6, the light-body row.
+
+### Runs
+
+On the final tree (2026-11-26):
+- **Builds:** Debug and Release, 28 projects each, 0 warnings.
+- **Unit, Debug, targeted:**
+  - `CharacterController:*`: 55 passed, also in Release, with the same 16,026 assertions.
+  - `PhysicsSystem:*` without its seeded fuzz case, `PhysicsWorld:*`, "Physics: trigger detects a character through its inner body", `PhysicsBindings:*`, `DocExamples*` and `Joint*`: 228 passed.
+  - The fuzz case, run directly at its full count on the loaded machine, ran past its 120 s limit and was stopped; it passed in the sharded suite below, at `Test.py`'s Debug scale. Its worlds hold no joints, so the held test never walks a joint there.
+  - The two mutations and the failing-first run above.
+- **Unit, Debug, unfiltered** (`Test.py --parallel 4 --timeout 14400`): 5,626 of 5,627 cases passed in 78 shards.
+  - The one failure, "GoldenScene: the scaffold's sources and their imported copies are the Tests/Data fixtures", read FeatureTest in the minutes that `Scaffold.py` rewrote it (the race M34's record names).
+  - It passed when run alone afterwards.
+- **FeatureTest:** the engine assets' bake (`Editor --headless --renderer vulkan --bake-engine-assets`, Release), `Scaffold.py` and `Scaffold.py --check` under one GPU hold: passed, the check byte for byte outside `Library/`.
+- **The Debug editor** on copies of FeatureTest (`--run-tests --renderer none`): `Physics.CharacterMoves` passed before `Scaffold.py` (three cases), and `--filter CharacterMoves` passed after it (five cases, the replay at its new hash among them).
+- **Static checks:** `Lint.py` (0 findings), `Format.py --check` and `GenerateDocs.py --config Debug --check` (23 references verified): passed.
+- **Not run:**
+  - no gpu case or golden, since nothing renders differently;
+  - no automation test, since no method or editor behaviour changes;
+  - not the games suite (above).
+
+### The review's fixes
+
+The independent review of `a46abf02` (`bin/Reviews/P9/p9s-s19-review.md`) had 0 blockers, 0 majors, 2 minors and 4 nits. It found the fix sound and narrow, its cost fine and the hash move explained. Every finding is fixed:
+1. **The walk's other branches** (minor): the three-block beam case and the four mutations, above.
+2. **The rule as the code has it** (minor): the lead keeps the rule as it is. Architecture §9.6, the characters page, the comments of `CharacterController.h`, `CharacterController.cpp`, `CharacterContactRecorder.h` and `PhysicsWorldState.h`, and this record state it exactly: any live joint, of any type and with any limits, to the world or to a Static or Kinematic body, directly or through joined Dynamic bodies. None of them says "cannot be pushed aside" any more. `Docs/Backlog.md` §6 adds the tethered and rail-mounted crates, and the hub whose translation is locked, as part of the accepted rule. `CharacterController.Mass`'s description already said "joints hold the body to the world or to a body that is not Dynamic", so the references do not change.
+3. **The walk's place** (nit): `OnContactSolve` asks `IsHeldByJoints` after M48's light-ground return. The outcome is the same, since both are early returns of pure tests.
+4. **Never squeezed** (nit): the squeeze checks, above.
+5. **`Update`'s comment** (nit): its paragraph is re-wrapped.
+6. **The missing logs** (nit): the Release `CharacterController:*` run, the GoldenScene case alone and the format check, each through its script, logged in `bin/Reviews/P9/scratch/p9s-s19/`.
+
+**Runs** on the fixes' final tree, each logged in `bin/Reviews/P9/scratch/p9s-s19/` (2026-11-26):
+- **Builds:** Debug and Release, 28 projects each, 0 warnings (`build-fix-debug.log`, `build-fix-release.log`).
+- **`CharacterController:*` through `Test.py`:** 56 passed in Debug and 56 in Release (`fix-unit-debug-character.log`, `fix-unit-release-character.log`).
+- **The four branch mutations:** one temporary switch, built once and removed (`mut-*.log`, with `mut-none.log` the unmutated run).
+- **The GoldenScene case alone through `Test.py`:** passed (`fix-unit-debug-goldenscene.log`).
+- **Unit, Debug, unfiltered** (`--parallel 4 --timeout 14400`): 5,628 of 5,628 cases passed in 78 shards (`fix-unit-full.log`).
+- **The Debug editor**, `--run-tests --filter CharacterMoves --renderer none` on a copy of FeatureTest: five cases passed, `CharacterMoves.replay` at its new hash among them (`fix-replay-debug.log`).
+  - The fixes change no outcome: the walk's new place gives the same answers, and the rest are comments, documents and tests. So FeatureTest is unchanged, and `Scaffold.py` did not run again.
+- **Static checks:**
+  - `GenerateDocs.py --config Debug --check`: 23 references verified (`fix-gendocs-check.log`).
+  - `Format.py --check` and `Lint.py` (0 findings), after the last edit (`fix-format-final.log`, `fix-lint-final.log`).
+
 ## Before phase 9 forks
 
 - [ ] Items 1 to 9 landed on main, each reviewed and its findings fixed.

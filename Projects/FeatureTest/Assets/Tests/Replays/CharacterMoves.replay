@@ -379,7 +379,7 @@
 			"Key": "W"
 		},
 		{
-			"Tick": 224,
+			"Tick": 223,
 			"Type": "Key",
 			"State": "Up",
 			"Key": "L"
@@ -430,37 +430,37 @@
 	"Checkpoints": [
 		{
 			"Tick": 60,
-			"StateHash": "9351c4acf5222e36"
+			"StateHash": "f150a86f08b32cf6"
 		},
 		{
 			"Tick": 120,
-			"StateHash": "15d44763c6158aa0"
+			"StateHash": "467ccbe14aeca498"
 		},
 		{
 			"Tick": 180,
-			"StateHash": "904b221647c71d1e"
+			"StateHash": "1a0004fbeea6c62f"
 		},
 		{
 			"Tick": 240,
-			"StateHash": "d2731c5675d71440"
+			"StateHash": "a852883de71038f1"
 		},
 		{
 			"Tick": 300,
-			"StateHash": "51001bf66438ffa0"
+			"StateHash": "f5671b8a7c5f3ea3"
 		},
 		{
 			"Tick": 360,
-			"StateHash": "298943ddcd2d40f0"
+			"StateHash": "4154823860d66893"
 		},
 		{
 			"Tick": 420,
-			"StateHash": "39bc5b1351aef649"
+			"StateHash": "fb76e3a51e796ed1"
 		},
 		{
 			"Tick": 480,
-			"StateHash": "8340fdd16f257a18"
+			"StateHash": "75cab593e604954a"
 		}
 	],
 	"FinalTick": 488,
-	"FinalStateHash": "57aaced8d5030613"
+	"FinalStateHash": "2f4ee2c2dc8bf8bf"
 }

@@ -133,7 +133,8 @@ namespace Engine {
 				{ .Min = 0.0, .Unit = "m" })
 			.Field("Mass", &CharacterControllerComponent::Mass,
 				"The character's mass in kilograms, used when it pushes bodies; a Dynamic body lighter than it supports the character where it "
-				"stands on it, and never pushes, launches or carries it.",
+				"stands on it, and never pushes, launches or carries it. The character pushes such a body aside rather than climb it, unless "
+				"joints hold the body to the world or to a body that is not Dynamic: then it walks up and steps onto it as onto any ground.",
 				{ .Min = Utils::MinPhysicsMass, .Max = static_cast<double>(MaxPhysicsMass), .Unit = "kg" })
 			.Field("GravityFactor", &CharacterControllerComponent::GravityFactor, "The multiplier of the project's gravity for the character.")
 			.Field("Layer", &CharacterControllerComponent::Layer, "Physics layer name from project settings.")

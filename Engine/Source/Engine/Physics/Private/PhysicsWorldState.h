@@ -13,6 +13,8 @@
 #include <Jolt/Jolt.h>
 #include <Jolt/Core/Reference.h>
 #include <Jolt/Core/TempAllocator.h>
+#include <Jolt/Physics/Body/BodyID.h>
+#include <Jolt/Physics/Body/BodyLockInterface.h>
 #include <Jolt/Physics/Collision/Shape/Shape.h>
 #include <Jolt/Physics/Constraints/TwoBodyConstraint.h>
 #include <Jolt/Physics/PhysicsSystem.h>
@@ -58,6 +60,15 @@ namespace Engine {
 			JPH::BodyID ConnectedBody{};
 			PhysicsJointSettings Settings{};
 		};
+
+		// Whether the live joints `joints` hold `body` (Docs/Decisions/0067-phase-9-setup-skerries-follow-ups.md, the p9s-s19
+		// record): one of them, whatever its type and settings (a slider's free travel and a distance joint's slack
+		// included), joins it to the world or to a Static or Kinematic body, directly or through a chain of joined Dynamic
+		// bodies (a rope bridge's middle plank, held through its neighbours to the world). A body joined only to Dynamic
+		// bodies is not held, one whose translation is locked included. Reads the bodies' motion types through `locks` (the
+		// world's no-lock interface): main thread, between steps (PhysicsWorldJoints.cpp;
+		// CharacterContactRecorder::IsHeldByJoints).
+		[[nodiscard]] bool IsHeldByJoints(const std::map<uint32_t, PhysicsJointRecord>& joints, const JPH::BodyLockInterface& locks, const JPH::BodyID& body);
 
 		// One live vehicle of a PhysicsWorld (M44, PhysicsWorldVehicles.cpp). The world owns Jolt's reference-counted objects,
 		// each embedded so the system's references never delete it. Members are destroyed in reverse order: the constraint

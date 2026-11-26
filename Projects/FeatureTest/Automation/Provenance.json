@@ -8292,7 +8292,7 @@
 		},
 		{
 			"Path": "Assets/Tests/Replays/CharacterMoves.replay",
-			"XXH64": "043928ae4fd8e1a9",
+			"XXH64": "00d51e2bd822ddfd",
 			"Method": "test.run",
 			"RequestId": 4,
 			"Client": "batch",
