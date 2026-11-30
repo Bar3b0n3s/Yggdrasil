@@ -952,7 +952,7 @@ The shared integration files (`premake5.lua`, `Dependencies.lua`, `ModuleRules.j
 | `Tests/Data/Scenes/AllComponents.scene`, `ScriptBindingFuzzTests.cpp`, `SceneSerializerTests.cpp` (the fuzz case) | append | M50, then M49, then M52 (`AllComponents.scene`); M50 alone in the other two. |
 | `Tests/Data/Project/AllSettings.eproj`, `Tests/Data/CoverageGaps/Gate8/AllSettings.eproj`, the `ProjectSerializer` seed, FeatureTest's baseline `.eproj` and the demos' `.eproj` | M52 alone | The demos' at the landing, by recorded upgrade. |
 | `RenderPassDeclarationTests.cpp`, `SceneRendererTests.cpp` | M52 alone | 52 rows, 91 pipelines. |
-| `Scripts/Perf.py`, `Scripts/Lib/perf.py`, `Tests/Automation/test_perf.py` | append | M50, then M51 (the `navigation` part, `Perf.py:742`), then M49, then M52 (the `look` part). |
+| `Scripts/Perf.py`, `Scripts/Lib/perf.py`, `Tests/Automation/test_perf.py` | append | M50, then M51 (the `navigation` part, `Perf.py:742`), then M49, then M52 (the `look` part). (Amended 2026-11-30, M52's W52.3 review:) M49 splits the shared `mean_zone_ms` into `zone_durations_ms(trace, name)`; M52 adds its `category=None` parameter at its merge. M50 adds `import bisect` to the shared imports. |
 | FeatureTest `Scaffold/Scaffolds.json` and `Suites.jsonl` | append in train order | `Replays.jsonl` is never touched. |
 | `Engine/Source/Engine/Core/BuildId.h` | M52 | 0.10.0. |
 | Architecture, the Roadmap, `Docs/Backlog.md`, the skills, AGENTS.md (the lead's lists) | merged by hand | As "Tooling and documents". |
