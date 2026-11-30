@@ -3,6 +3,9 @@
 
 #include "EditorCore/Navigation/NavMeshBuilder.h"
 #include "Engine/Asset/NavMeshData.h"
+#include "Engine/Core/BinaryWriter.h"
+#include "Engine/Core/FileSystem.h"
+#include "Engine/Core/Hash.h"
 #include "Engine/Core/Random.h"
 #include "Engine/Navigation/NavigationRuntime.h"
 #include "Engine/Scene/Components/BoxColliderComponent.h"
@@ -12,12 +15,14 @@
 #include "Support/AssetTestFixture.h"
 #include "Support/NavigationTestScene.h"
 #include "Support/SceneTestFixture.h"
+#include "Support/TestData.h"
 
 #include <doctest/doctest.h>
 
 #include <glm/glm.hpp>
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <cstdint>
 #include <limits>
@@ -141,6 +146,70 @@ namespace Engine {
 			mesh.Agents.push_back(std::move(agent));
 			REQUIRE(ValidateNavMeshData(mesh).has_value());
 			return mesh;
+		}
+
+		// Appends a query's point (a presence byte, then its coordinates' bits) to a digest.
+		void WriteDigestPoint(BinaryWriter& digest, const std::optional<glm::vec3>& point)
+		{
+			digest.WriteU8(point.has_value() ? 1 : 0);
+			if (point.has_value())
+			{
+				for (glm::length_t axis = 0; axis < 3; ++axis)
+					digest.WriteF32((*point)[axis]);
+			}
+		}
+
+		// The XXH64 of every query's answer on `world` (each of `agents` agent types) from a fixed lattice of positions over
+		// the 22 x 22 m square around the origin at two heights: closest points at two distances, raycasts and paths (with
+		// and without a corner cap) toward three targets, and seeded random points anywhere and around each position. Every
+		// float is written as its bits, so any change of a polygon, a reference's order or a filter's answer moves it.
+		uint64_t DigestQueries(NavigationWorld& world, size_t agents)
+		{
+			BinaryWriter digest;
+			const std::array<glm::vec3, 3> targets = { glm::vec3(8.0f, 2.0f, 7.0f), glm::vec3(-8.0f, 0.0f, -8.0f), glm::vec3(9.0f, 0.0f, -9.0f) };
+			for (size_t agent = 0; agent < agents; ++agent)
+			{
+				Random random(0x5131 + agent);
+				for (const float y : { 0.0f, 2.0f })
+				{
+					for (int row = 0; row < 9; ++row)
+					{
+						for (int column = 0; column < 9; ++column)
+						{
+							const glm::vec3 position(-11.0f + 2.75f * static_cast<float>(column), y, -11.0f + 2.75f * static_cast<float>(row));
+							WriteDigestPoint(digest, world.FindClosestPoint(agent, position, 2.0f));
+							WriteDigestPoint(digest, world.FindClosestPoint(agent, position, 0.5f));
+							for (const glm::vec3& target : targets)
+							{
+								const std::optional<NavigationRaycast> ray = world.Raycast(agent, position, target);
+								digest.WriteU8(ray.has_value() ? 1 : 0);
+								if (ray.has_value())
+								{
+									digest.WriteU8(ray->Clear ? 1 : 0);
+									WriteDigestPoint(digest, ray->Point);
+									WriteDigestPoint(digest, ray->Normal);
+									digest.WriteF32(ray->Fraction);
+								}
+								for (const size_t corners : { size_t{ 256 }, size_t{ 3 } })
+								{
+									const std::optional<NavigationPath> path = world.FindPath(agent, position, target, corners);
+									digest.WriteU8(path.has_value() ? 1 : 0);
+									if (!path.has_value())
+										continue;
+									digest.WriteU8(path->Complete ? 1 : 0);
+									digest.WriteU32(static_cast<uint32_t>(path->Corners.size()));
+									for (const glm::vec3& corner : path->Corners)
+										WriteDigestPoint(digest, corner);
+								}
+							}
+							WriteDigestPoint(digest, world.FindRandomPointAround(agent, position, 3.0f, random));
+						}
+					}
+				}
+				for (int draw = 0; draw < 64; ++draw)
+					WriteDigestPoint(digest, world.FindRandomPoint(agent, random));
+			}
+			return XXH64(digest.TakeBuffer());
 		}
 
 	}
@@ -503,6 +572,22 @@ namespace Engine {
 				CHECK(GetLiveNavigationAllocationCount() > 0);
 			}
 			CHECK(GetLiveNavigationAllocationCount() == 0);
+		}
+
+		// M51 (Docs/Decisions/0070-m51-tiled-navigation.md decisions 3F and 4.12): a game that does not rebake keeps its
+		// hashes, so a version 1 mesh answers every query bit for bit as engine 0.9.0 does. The fixture is FeatureTest's
+		// Navigation.navmesh as engine 0.9.0 baked it (Tests/Data/Navigation/NavigationV1.navmesh: the arena of Navigation.scene,
+		// agent types Small and Large, 0.25 m cells), and the digest was recorded on the base, main beffde51, before any
+		// query code changed. A drift is a bug of the version 1 path, never a digest to update.
+		TEST_CASE("NavigationWorld: a version 1 mesh answers every query as engine 0.9.0 does")
+		{
+			const Result<Buffer> source = FileSystem::ReadFile(Test::GetTestDataPath("Navigation/NavigationV1.navmesh"));
+			REQUIRE_MESSAGE(source.has_value(), source.error().ToString());
+			const Result<NavMeshData> mesh = ReadNavMeshSource(*source);
+			REQUIRE_MESSAGE(mesh.has_value(), mesh.error().ToString());
+			REQUIRE(mesh->Agents.size() == 2);
+			Scope<NavigationWorld> world = CreateWorld(*mesh);
+			CHECK(DigestQueries(*world, mesh->Agents.size()) == 0x0ea1d64ab2d25e0eULL);
 		}
 	}
 

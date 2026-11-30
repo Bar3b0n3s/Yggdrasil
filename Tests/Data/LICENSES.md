@@ -188,6 +188,14 @@ from frame to frame (M33, Docs/Decisions/0048-m33-particle-look.md decision 8); 
 | Origin | First-party: the `bin/TestResults/Fuzz-Release-Asan.xml` that `Scripts/Hardening.py`'s fuzz step wrote in M17's milestone gate (`CI.py --milestone`, 2026-10-19) on the reference machine, copied verbatim except for LF line endings: the 35 targets of `Tests/Data/Fuzz/Targets.json` at 1,000,000 iterations each in 18 shards, each target's time summed over the shards (58,583.848 s in all; the step took 3,312 s). Recorded data, so no generator reproduces it; `Tests/Automation/test_hardening.py` sizes the fuzz step from it, and `Scripts/Hardening.py`'s fuzz step reads it until the machine keeps a full, passing run's measurement of its own (`Docs/Decisions/0028-backlog-program.md` decision 16, T-FUZZMODEL) |
 | License | First-party: the same terms as the repository's code; no third-party rights |
 
+## Recorded navigation mesh (`Navigation/NavigationV1.navmesh`)
+
+| | |
+|---|---|
+| Files | `Tests/Data/Navigation/NavigationV1.navmesh` (5,974 bytes, SHA-256 `a75305796b1361b0a0ed4a2738de1bc98269025c21e815e10247fc3b2fefa500`) |
+| Origin | First-party: FeatureTest's `Assets/Navigation/Scenes/Navigation.navmesh` copied verbatim from main `beffde51` (engine 0.9.0), the version 1 mesh `navigation.bake` wrote for `Navigation.scene` (its arena, agent types Small and Large, 0.25 m cells). Recorded data, frozen on purpose: no generator reproduces it, since the bake writes version 2 from M51 on. "NavigationWorld: a version 1 mesh answers every query as engine 0.9.0 does" reads it and compares the digest of its queries with the one recorded on that base (`Docs/Decisions/0070-m51-tiled-navigation.md` decision 3F) |
+| License | First-party: the same terms as the repository's code; no third-party rights |
+
 ## OpenType font fixture (`Assets/Fonts/Inter-Regular.otf`)
 
 | | |
