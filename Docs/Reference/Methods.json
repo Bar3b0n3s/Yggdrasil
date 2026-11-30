@@ -5984,7 +5984,7 @@
 								"enum": ["Top", "Middle", "Bottom"]
 							},
 							"Wrap": {
-								"description": "Whether lines break at spaces to fit the rectangle's width.",
+								"description": "Whether lines break at UAX #14's line-break opportunities, such as between words and between ideographs, to fit the rectangle's width.",
 								"type": "boolean"
 							},
 							"LineSpacing": {
@@ -11852,7 +11852,7 @@
 								"enum": ["Top", "Middle", "Bottom"]
 							},
 							"Wrap": {
-								"description": "Whether lines break at spaces to fit the rectangle's width.",
+								"description": "Whether lines break at UAX #14's line-break opportunities, such as between words and between ideographs, to fit the rectangle's width.",
 								"type": "boolean"
 							},
 							"LineSpacing": {
@@ -24312,7 +24312,7 @@
 								"enum": ["Top", "Middle", "Bottom"]
 							},
 							"Wrap": {
-								"description": "Whether lines break at spaces to fit the rectangle's width.",
+								"description": "Whether lines break at UAX #14's line-break opportunities, such as between words and between ideographs, to fit the rectangle's width.",
 								"type": "boolean"
 							},
 							"LineSpacing": {
@@ -35085,6 +35085,13 @@
 							"presentationText": {
 								"description": "The play session's presentation text of its UiText (UiText:SetPresentationText), cut as text is, which it draws in place of text (textBounds measures what it draws); empty when none is set and in the edit scene. Never serialized or hashed.",
 								"type": "string"
+							},
+							"lines": {
+								"description": "The lines of the text it draws (its presentationText when set) as laid out in rect, each line's bytes cut as text is: without the line feed or the space the line broke at, so lines wrapped at UAX #14's other opportunities (between ideographs, after a hyphen) join to the text; empty when it draws none (as textBounds).",
+								"type": "array",
+								"items": {
+									"type": "string"
+								}
 							}
 						},
 						"additionalProperties": false

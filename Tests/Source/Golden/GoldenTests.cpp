@@ -284,7 +284,8 @@ namespace Engine {
 		TEST_CASE("Golden: UiCjk")
 		{
 			// Japanese in kanji, hiragana and katakana at three alignments, a line mixing Latin, digits and kanji, and a centred
-			// line of Japanese and Latin wrapped at a space.
+			// line of Japanese and Latin wrapped at UAX #14's last opportunity that fits, between ideographs (M53,
+			// Docs/Decisions/0072-m53-fonts-from-text.md decision 6: re-baselined when it stopped breaking at the space).
 			CheckGoldenScene("UiCjk");
 		}
 

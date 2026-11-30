@@ -7168,7 +7168,7 @@ All modes; Runtime|Test; pure/read; setter mutates.
 
 `boolean`
 
-Whether lines break at spaces to fit the rectangle's width.
+Whether lines break at UAX #14's line-break opportunities, such as between words and between ideographs, to fit the rectangle's width.
 
 All modes; Runtime|Test; pure/read; setter mutates.
 

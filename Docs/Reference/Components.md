@@ -1351,7 +1351,7 @@ Draws text in a UI element's rectangle, wrapped and aligned in it.
 | `Color` | `Color4` | `[1,1,1,1]` | 0 to 1 |  |  | The linear text colour with opacity in the fourth component. |
 | `Alignment` | `TextAlignment` | `"Left"` |  |  |  | How each line is aligned within the rectangle's width. |
 | `VerticalAlignment` | `UiTextVerticalAlignment` | `"Top"` |  |  |  | Where the text block sits in the rectangle's height. |
-| `Wrap` | `Bool` | `true` |  |  |  | Whether lines break at spaces to fit the rectangle's width. |
+| `Wrap` | `Bool` | `true` |  |  |  | Whether lines break at UAX #14's line-break opportunities, such as between words and between ideographs, to fit the rectangle's width. |
 | `LineSpacing` | `Float` | `1` | 0.1 to 10 |  |  | Multiplies the font's line height. |
 | `RaycastTarget` | `Bool` | `true` |  |  |  | Whether the text catches the pointer for its nearest widget; false lets the pointer pass through it. |
 
@@ -1369,7 +1369,7 @@ Script members of `UiText`:
 | `Size` | proxy field | `number` | read/write | All | The em size in canvas units. |
 | `Text` | proxy field | `string` | read/write | All | The UTF-8 text; a line feed starts a new line. Scripts read localized strings with Loc.Get. A value a script writes holds at most 4096 bytes of text. |
 | `VerticalAlignment` | proxy field | `UiTextVerticalAlignment` | read/write | All | Where the text block sits in the rectangle's height. |
-| `Wrap` | proxy field | `boolean` | read/write | All | Whether lines break at spaces to fit the rectangle's width. |
+| `Wrap` | proxy field | `boolean` | read/write | All | Whether lines break at UAX #14's line-break opportunities, such as between words and between ideographs, to fit the rectangle's width. |
 
 ## UiLayout
 

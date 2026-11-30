@@ -1996,7 +1996,7 @@ declare extern type UiText with
 	Text: string
 	-- Where the text block sits in the rectangle's height. [All modes; Runtime|Test; pure/read; setter mutates]
 	VerticalAlignment: UiTextVerticalAlignment
-	-- Whether lines break at spaces to fit the rectangle's width. [All modes; Runtime|Test; pure/read; setter mutates]
+	-- Whether lines break at UAX #14's line-break opportunities, such as between words and between ideographs, to fit the rectangle's width. [All modes; Runtime|Test; pure/read; setter mutates]
 	Wrap: boolean
 end
 

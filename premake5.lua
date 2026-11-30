@@ -91,6 +91,7 @@ group "Dependencies"
 	include "Vendor/Recast"
 	include "Vendor/Detour"
 	include "Vendor/meshoptimizer"
+	include "Vendor/libunibreak"
 
 group "Engine"
 	include "Engine"

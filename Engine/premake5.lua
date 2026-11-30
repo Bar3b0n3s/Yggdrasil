@@ -118,6 +118,7 @@ project "Engine"
 	UseTinyExr()
 	UseDetour()
 	UseMeshOptimizer()
+	UseLibunibreak()
 
 	if UseShadersProject then
 		dependson { "Shaders" }

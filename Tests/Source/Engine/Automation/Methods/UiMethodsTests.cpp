@@ -721,6 +721,89 @@ namespace Engine {
 			REQUIRE(setup.Call("play.stop", Json::object()).has_value());
 		}
 
+		// M53 (Docs/Decisions/0072-m53-fonts-from-text.md decision 3H): each text's lines, by the byte ranges of the measurement
+		// the Ui pass lays it out with: a text wrapped at its spaces, a text split at its line feeds (a carriage return stays on
+		// its line, an empty line is an empty string), a line cut as text is, and no lines for an element that draws no text.
+		TEST_CASE("UiMethods: ui.tree reports each text's lines by their byte ranges")
+		{
+			// The Default font measures the texts: the fixture mounts the engine's resources.
+			Test::AutomationFixture setup("UiTreeTextLines", true, std::nullopt, true);
+			Json batch = ParseUiMethodJson(R"({"label":"Texts","ops":[
+				{"method":"entity.create","params":{"name":"Hud","components":{"UiCanvas":{}}}},
+				{"method":"entity.create","params":{"name":"Wrapped","parent":{"$ref":"0.entity.id"},"components":{
+					"UiRect":{"AnchorMin":[0,0],"AnchorMax":[0,0],"Pivot":[0,0],"Position":[10,10],"Size":[60,80]},
+					"UiText":{"Text":"A label that wraps over several lines","Size":10,"Wrap":true}}}},
+				{"method":"entity.create","params":{"name":"Feeds","parent":{"$ref":"0.entity.id"},"components":{
+					"UiRect":{"AnchorMin":[0,0],"AnchorMax":[0,0],"Pivot":[0,0],"Position":[80,10],"Size":[60,80]},
+					"UiText":{"Text":"One\nTwo\r\n\nThree","Size":10,"Wrap":false}}}},
+				{"method":"entity.create","params":{"name":"Long","parent":{"$ref":"0.entity.id"},"components":{
+					"UiRect":{"AnchorMin":[0,0],"AnchorMax":[0,0],"Pivot":[0,0],"Position":[10,100],"Size":[60,20]},
+					"UiText":{"Size":4,"Wrap":false}}}},
+				{"method":"entity.create","params":{"name":"Empty","parent":{"$ref":"0.entity.id"},"components":{
+					"UiRect":{"AnchorMin":[0,0],"AnchorMax":[0,0],"Pivot":[0,0],"Position":[150,10],"Size":[40,20]},"UiText":{"Text":""}}}},
+				{"method":"entity.create","params":{"name":"Panel","parent":{"$ref":"0.entity.id"},"components":{
+					"UiRect":{"AnchorMin":[0,0],"AnchorMax":[0,0],"Pivot":[0,0],"Position":[150,40],"Size":[40,20]},"UiImage":{}}}}]})");
+			batch["ops"][3]["params"]["components"]["UiText"]["Text"] = std::string(300, 'x');
+			REQUIRE(setup.Call("edit.batch", batch).has_value());
+			AssetManager& assets = setup.GetEditor().GetAssets();
+
+			Result<Json> listed = setup.Call("ui.tree", Json{ { "format", "Json" }, { "width", 240 }, { "height", 160 } });
+			REQUIRE_MESSAGE(listed.has_value(), listed.error().ToString());
+			std::map<std::string, std::vector<std::string>> lines;
+			std::string wrappedId;
+			for (const Json& element : (*listed)["elements"])
+			{
+				std::vector<std::string> texts;
+				for (const Json& line : element["lines"])
+					texts.push_back(JsonReader(line).ReadString().value_or(std::string()));
+				const std::string name = JsonReader(element["name"]).ReadString().value_or(std::string());
+				if (name == "Wrapped")
+					wrappedId = JsonReader(element["id"]).ReadString().value_or(std::string());
+				lines[name] = std::move(texts);
+			}
+
+			// The wrapped text's lines are its measurement's byte ranges (as the Ui pass measures its draw item), each break space
+			// on neither line, so they join with spaces to its text.
+			const Scene& scene = setup.GetEditor().GetScene();
+			UiDrawList list;
+			AppendUiDrawItems(scene, ComputeUiLayout(scene, glm::uvec2(240, 160)), list);
+			const auto wrapped = std::ranges::find_if(list.Items, [&wrappedId](const UiDrawItem& item)
+			{
+				return item.Kind == UiDrawKind::Text && item.Entity.ToString() == wrappedId;
+			});
+			REQUIRE(wrapped != list.Items.end());
+			std::vector<AssetRef<FontData>> chain;
+			std::vector<const FontData*> fonts;
+			for (const AssetHandle handle : BuildUiFontChain(wrapped->Font, assets))
+			{
+				chain.push_back(assets.GetOrPlaceholder<FontData>(handle));
+				REQUIRE(chain.back() != nullptr);
+				fonts.push_back(chain.back().get());
+			}
+			const TextMeasurement measured = MeasureText(fonts, wrapped->Text,
+				{ .Size = wrapped->FontSize, .LineSpacing = wrapped->LineSpacing, .Wrap = TextWrap::Word, .MaxWidth = wrapped->Max.x - wrapped->Min.x });
+			REQUIRE(measured.Lines.size() > 1);
+			std::vector<std::string> expected;
+			std::string joined;
+			for (const TextMeasuredLine& line : measured.Lines)
+			{
+				expected.push_back(wrapped->Text.substr(line.ByteBegin, line.ByteEnd - line.ByteBegin));
+				joined += (joined.empty() ? "" : " ") + expected.back();
+			}
+			CHECK(lines["Wrapped"] == expected);
+			CHECK(joined == "A label that wraps over several lines");
+			// Line feeds split the lines and belong to none; a carriage return stays on its line.
+			CHECK(lines["Feeds"] == std::vector<std::string>{ "One", "Two\r", "", "Three" });
+			// A line is cut to 256 bytes with an ellipsis, as text is.
+			CHECK(lines["Long"] == std::vector<std::string>{ std::string(256, 'x') + "\xE2\x80\xA6" });
+			// No text drawn, no lines.
+			for (const std::string_view name : { "Hud", "Empty", "Panel" })
+			{
+				CAPTURE(name);
+				CHECK(lines[std::string(name)].empty());
+			}
+		}
+
 		// M25's friction F11 (Docs/Decisions/0036-m25-tetris-pixel-art.md): every entry reports the scale of its canvas, the
 		// scene pixels per canvas unit that turn its pixel measurements into the canvas units UiRect takes, an element its own
 		// canvas's: a constant-pixel-size canvas's, a match-height canvas's at the resolution laid out at, and a canvas nested

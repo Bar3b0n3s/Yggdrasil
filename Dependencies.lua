@@ -88,6 +88,7 @@ IncludeDir["tinyexr"] = RepositoryRoot .. "/Vendor/tinyexr"
 IncludeDir["Recast"] = RepositoryRoot .. "/Vendor/Recast/Include"
 IncludeDir["Detour"] = RepositoryRoot .. "/Vendor/Detour/Include"
 IncludeDir["meshoptimizer"] = RepositoryRoot .. "/Vendor/meshoptimizer/src"
+IncludeDir["libunibreak"] = RepositoryRoot .. "/Vendor/libunibreak/src"
 
 -- Project kinds that produce a linked binary and therefore link libraries.
 local LinkingKinds = "kind:ConsoleApp or WindowedApp or SharedLib"
@@ -542,6 +543,20 @@ function UseMeshOptimizer()
 	filter {}
 end
 
+-- libunibreak (Vendor/libunibreak/VENDOR.md): the Unicode line breaking algorithm (UAX #14) of the text-measurement layer's
+-- word wrapping (M53, Docs/Decisions/0072-m53-fonts-from-text.md decision 3). No defines: the UNIBREAK_ and UB_ families
+-- stay empty for the library and every consumer. Engine takes the include directory (its Renderer/TextLineBreaks.cpp alone
+-- includes linebreak.h, Scripts/ModuleRules.json), and every executable links it (UseRuntimeDependencies too): the
+-- Runtime's UI text is measured with it.
+function UseLibunibreak()
+	externalincludedirs { IncludeDir.libunibreak }
+
+	filter { LinkingKinds }
+		links { "libunibreak" }
+
+	filter {}
+end
+
 -- The libraries the Runtime's code is compiled against (and, in an executable, linked with): the RuntimeCore library
 -- and the Runtime executable (Runtime/premake5.lua), and a game's native module and the Runtime linked with it
 -- (Scripts/Premake/NativeModule.lua; Docs/Decisions/0030-m19-contract.md decision 30), so a module's code compiles with
@@ -559,6 +574,7 @@ function UseRuntimeDependencies()
 	UseSheenBidi()
 	UseCMPCore()
 	UseDetour()
+	UseLibunibreak()
 end
 
 -- The Runtime executable (Docs/Architecture.md §2.2, §14.3): RuntimeMain.cpp linked with the RuntimeCore and Engine

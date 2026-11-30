@@ -244,7 +244,7 @@ namespace Engine {
 			.ColorField("Color", &UiTextComponent::Color, "The linear text colour with opacity in the fourth component.", Utils::UiColorRange())
 			.Field("Alignment", &UiTextComponent::Alignment, "How each line is aligned within the rectangle's width.")
 			.Field("VerticalAlignment", &UiTextComponent::VerticalAlignment, "Where the text block sits in the rectangle's height.")
-			.Field("Wrap", &UiTextComponent::Wrap, "Whether lines break at spaces to fit the rectangle's width.")
+			.Field("Wrap", &UiTextComponent::Wrap, "Whether lines break at UAX #14's line-break opportunities, such as between words and between ideographs, to fit the rectangle's width.")
 			.Field("LineSpacing", &UiTextComponent::LineSpacing, "Multiplies the font's line height.",
 				{ .Min = Utils::MinUiLineSpacing, .Max = Utils::MaxUiLineSpacing })
 			.Field("RaycastTarget", &UiTextComponent::RaycastTarget,

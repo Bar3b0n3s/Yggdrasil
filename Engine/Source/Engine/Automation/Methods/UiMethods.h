@@ -81,6 +81,11 @@ namespace Engine {
 		// text of the element's UiText (UiText:SetPresentationText), cut as Text is, which the element draws in place of its
 		// Text (TextBounds measures what it draws); empty when none is set and in the edit scene.
 		std::string PresentationText{};
+		// M53 (Docs/Decisions/0072-m53-fonts-from-text.md decision 3H; registered after PresentationText): the lines of the text
+		// the element draws (its presentation text when set) as the Ui pass lays them out, each the text of its
+		// TextMeasuredLine's [ByteBegin, ByteEnd), cut as Text is: without the line feed or the space a line broke at, so a text
+		// wrapped only at UAX #14's other opportunities joins to its text. Empty when it draws no text (as TextBounds).
+		std::vector<std::string> Lines{};
 	};
 
 	// M25's F02: how far a text's box may reach beyond its rectangle before ui.tree reports it as overflowing, in pixels: the
