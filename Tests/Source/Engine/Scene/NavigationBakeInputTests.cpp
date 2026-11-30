@@ -511,6 +511,51 @@ namespace Engine {
 			CHECK(hash() != costlier);
 		}
 
+		// The W49.3 review (finding 2): a Mesh layer's collider in the bake input is the layer mesh's level 0 placed at each
+		// instance (the path without the session's shape cache, which project.validate's checks also take): the built-in cube at
+		// scale 2 is its triangles with every vertex a corner one metre from the instance's base on each axis.
+		TEST_CASE("NavigationBakeInput: a Foliage's Mesh colliders are its mesh at each instance's scale")
+		{
+			Test::InMemoryAssetManager assets;
+			Test::SceneTestFixture fixture;
+			Scene& scene = fixture.GetScene();
+			AddNavigation(scene);
+			Entity grove = scene.CreateEntity("Grove");
+			grove.Patch<TransformComponent>([](TransformComponent& transform)
+			{
+				transform.Translation = glm::vec3(10.0f, 0.0f, 0.0f);
+			});
+			grove.AddComponent<TerrainComponent>();
+			constexpr AssetHandle Blocks{ 0xf011a6e000000003ull };
+			Ref<FoliageData> data = CreateRef<FoliageData>();
+			FoliageInstance block;
+			block.Position = glm::vec3(40.0f, 0.0f, 40.0f);
+			block.Scale = 2.0f;
+			data->Layers = { { block } };
+			assets.Publish(Blocks, data, "Assets/Terrain/Blocks.foliage");
+			FoliageLayer layer;
+			layer.Mesh = TypedAssetHandle<AssetType::Mesh>(BuiltinAssetHandles::CubeMesh);
+			layer.Collider = FoliageCollider::Mesh;
+			FoliageComponent foliage;
+			foliage.Instances = TypedAssetHandle<AssetType::Foliage>(Blocks);
+			foliage.Layers = { layer };
+			grove.AddComponent<FoliageComponent>(foliage);
+
+			const Result<NavigationBakeInput> input = CollectNavigationBakeInput(scene, MakeLayers(), assets);
+			REQUIRE_MESSAGE(input.has_value(), input.error().ToString());
+			CHECK(input->SkippedBodies.empty());
+			REQUIRE(input->Indices.size() == 36);
+			REQUIRE(input->Vertices.size() >= 8);
+			for (const glm::vec3& vertex : input->Vertices)
+			{
+				CAPTURE(vertex);
+				const glm::vec3 offset = glm::abs(vertex - glm::vec3(50.0f, 0.0f, 40.0f));
+				CHECK(std::abs(offset.x - 1.0f) < 1.0e-4f);
+				CHECK(std::abs(offset.y - 1.0f) < 1.0e-4f);
+				CHECK(std::abs(offset.z - 1.0f) < 1.0e-4f);
+			}
+		}
+
 		// M49 (Docs/Decisions/0068-m49-scatter.md decision 3H): an effectively enabled Foliage's colliders, on a layer the
 		// Navigation reads, after the bodies, in cell order, triangulated as body colliders are; one whose instances do not load
 		// is skipped.

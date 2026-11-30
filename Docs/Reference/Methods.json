@@ -34532,7 +34532,7 @@
 								"type": "boolean"
 							},
 							"foliageInstances": {
-								"description": "Instances of the frame's scatter: those of every Foliage the view's snapshot holds whose instances loaded, in the cells of its layers with a mesh. They draw through the static set's cells but never count in staticItems, staticCells or staticCellsVisible.",
+								"description": "Instances of the frame's scatter: those of every Foliage the view's snapshot holds whose instances loaded, in the cells of its layers with a mesh. They draw through the static set's cells but never count in staticItems, staticCells, staticCellsVisible or visibleMeshes.",
 								"type": "integer",
 								"minimum": 0,
 								"maximum": 4294967295
@@ -34550,7 +34550,7 @@
 								"maximum": 4294967295
 							},
 							"foliageInstancesVisible": {
-								"description": "Foliage instances the view drew a submesh of. The scatter's draws and their cost are the pass rows'; its instances also count in meshLodDraws, lodCrossFades and distanceCulledMeshes, as static items do.",
+								"description": "Foliage instances the view drew a submesh of. The scatter's draws and their cost are the pass rows'; its instances also count in meshLodDraws, lodCrossFades, distanceCulledMeshes and culledSubmeshes (a whole culled cell's submeshes included), as static items do.",
 								"type": "integer",
 								"minimum": 0,
 								"maximum": 4294967295

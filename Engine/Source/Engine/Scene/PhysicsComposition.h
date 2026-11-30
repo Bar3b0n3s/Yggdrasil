@@ -256,4 +256,13 @@ namespace Engine {
 	[[nodiscard]] Result<std::vector<FoliageColliderCell>> DescribeFoliageColliders(ConstEntity entity, const FoliageData& instances, AssetManager* assets,
 		PhysicsMeshShapeCache* meshShapes = nullptr);
 
+	// The checks of DescribeFoliageColliders and of the shapes it leads to, building no geometry (project.validate's, so a
+	// Mesh layer's triangles are never copied per instance; the W49.3 review's finding 3): every instance's placement
+	// decomposes; a Capsule's (or its sphere's) and a Box's size at the instance's scale is at least
+	// PhysicsShape::MinColliderSize; a Mesh layer's mesh (loaded through `assets`, GetOrPlaceholder) has a largest extent
+	// within [MinColliderSize, MaxColliderSize] at scale 1, where play builds its shared shape, and at each instance's largest
+	// scale, where the navigation bake's uncached shapes are made. Errors as DescribeFoliageColliders', the first instance or
+	// layer refused.
+	[[nodiscard]] Status CheckFoliageColliders(ConstEntity entity, const FoliageData& instances, AssetManager& assets);
+
 }

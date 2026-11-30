@@ -245,6 +245,7 @@ FOLIAGE_FIRST_RENDER_FRAMES = 30
 FOLIAGE_SETTLE_FRAMES = 4
 FOLIAGE_VIEW_WAIT_SECONDS = 120.0
 FOLIAGE_VIEWS = ("scene", "game")
+FOLIAGE_PLAY_STARTS = 5  # warm (Landfall26k, empty scene) pairs of lockstep play.start round trips, after one discarded
 FOLIAGE_WALKER = "Assets/Perf/LandfallWalker.luau"
 FOLIAGE_WALKER_SOURCE = """--!strict
 -- Walks Landfall26k's Walker across the island at 6 m/s, through its rocks and trees (Scripts/Perf.py's foliage part:
@@ -787,7 +788,7 @@ class Capture:
         except (engine_client.ConnectionClosed, engine_client.ProtocolError, TimeoutError, OSError) as error:
             raise CaptureError(f"profiler.capture: {error}") from error
 
-    def first_render(self, client: Any, instances: int) -> tuple[list[float], dict[str, Any], float]:
+    def first_render(self, client: Any, instances: int) -> tuple[list[float], dict[str, Any]]:
         """With both views showing the active empty scene (the scatter's cells and mirror released by then), opens
         FOLIAGE_SCENE under a profiler.capture of FOLIAGE_FIRST_RENDER_FRAMES frames that a second client sent first.
         Returns the trace's FOLIAGE_PREPARE_ZONE durations in ms (each view's first render of the scatter among them),
@@ -795,8 +796,7 @@ class Capture:
         opened."""
         if self.connect_second is None:
             raise ValueError("the first render needs a second client of the editor")
-        empty = self.wait_for_views(client, lambda view: view.get("foliageCells", 0) == 0, "an empty frame")
-        before = float(empty.get("processHeapCommittedBytes", 0.0))
+        self.wait_for_views(client, lambda view: view.get("foliageCells", 0) == 0, "an empty frame")
         second = self.connect_second()
         try:
             request = {"jsonrpc": "2.0", "id": 1, "method": "profiler.capture",
@@ -812,7 +812,7 @@ class Capture:
         zones = zone_durations_ms(Path(response["result"]["path"]), FOLIAGE_PREPARE_ZONE)
         drawn = self.wait_for_views(client, lambda view: view.get("foliageInstances") == instances,
                                     f"the scatter's {instances} instances")
-        return zones, drawn, before
+        return zones, drawn
 
     def foliage_samples(self, client: Any) -> tuple[list[float], list[float], dict[str, Any]]:
         """In the playing lockstep session, after LOOK_WARM_UP_TICKS rendered ticks: the game view's CPU recording
@@ -841,6 +841,9 @@ class Capture:
         try:
             self.call(client, "scene.new", {"path": FOLIAGE_EMPTY_SCENE, "template": "Empty", "discardChanges": True})
             self.call(client, "scene.save", {})
+            # The heap's baseline before any view has drawn a foliage scene (the W49.3 review's finding 4).
+            baseline = self.wait_for_views(client, lambda view: view.get("foliageCells", 0) == 0, "an empty frame")
+            heap_before = float(baseline.get("processHeapCommittedBytes", 0.0))
             self.call(client, "asset.create", {"type": "Heightfield", "path": FOLIAGE_HEIGHTFIELD})
             self.call(client, "script.write", {"path": FOLIAGE_WALKER, "source": FOLIAGE_WALKER_SOURCE})
             self.call(client, "scene.new", {"path": FOLIAGE_SCENE, "template": "Empty", "discardChanges": True})
@@ -854,17 +857,28 @@ class Capture:
                                    timeout=STEP_TIMEOUT_SECONDS)
                 instances += int(filled.get("added", 0))
             self.call(client, "scene.save", {}, timeout=STEP_TIMEOUT_SECONDS)
-            empty_start = self.play_start_milliseconds(client, FOLIAGE_EMPTY_SCENE)
-            zones, drawn, heap_before = self.first_render(client, instances)
-            started = time.perf_counter()
+            self.call(client, "scene.open", {"path": FOLIAGE_EMPTY_SCENE, "discardChanges": True},
+                      timeout=STEP_TIMEOUT_SECONDS)
+            zones, drawn = self.first_render(client, instances)
             self.call(client, "play.start", {"lockstep": True}, timeout=STEP_TIMEOUT_SECONDS)
-            play_start = (time.perf_counter() - started) * 1000.0
             try:
                 cpu, gpu, view = self.foliage_samples(client)
                 # The Risks' character contacts: the play tick without a render, the Walker among the rocks and trees.
                 walking = self.step_chunks(client, "None")
             finally:
                 self.call(client, "play.stop", {})
+            # Decision 3G's measure, warm against warm (the W49.3 review's finding 4): one start discarded, then
+            # FOLIAGE_PLAY_STARTS alternating pairs.
+            self.play_start_milliseconds(client, FOLIAGE_EMPTY_SCENE)
+            landfall_starts: list[float] = []
+            empty_starts: list[float] = []
+            for _ in range(FOLIAGE_PLAY_STARTS):
+                landfall_starts.append(self.play_start_milliseconds(client, FOLIAGE_SCENE))
+                empty_starts.append(self.play_start_milliseconds(client, FOLIAGE_EMPTY_SCENE))
+            play_start = perf.summarize("landfallStart", "ms", landfall_starts).median
+            empty_start = perf.summarize("emptyStart", "ms", empty_starts).median
+            self.call(client, "scene.open", {"path": FOLIAGE_SCENE, "discardChanges": True},
+                      timeout=STEP_TIMEOUT_SECONDS)
         except (self.engine_client.EngineError, ValueError) as error:
             detail = (f"{error.method}: {error.detail}" if isinstance(error, self.engine_client.EngineError)
                       else str(error))
@@ -889,12 +903,14 @@ class Capture:
                            f"shadow draws")
         self.console.print(f"  {FOLIAGE_SCENE}: {records} static records shared by both views (derived), "
                            f"{records * FOLIAGE_RECORD_BYTES / mebibyte:.2f} MiB; the process heap "
-                           f"{heap_before / mebibyte:.1f} MiB before the scene opened, {heap_after / mebibyte:.1f} MiB "
-                           f"once both views drew it")
+                           f"{heap_before / mebibyte:.1f} MiB before any foliage scene was drawn, "
+                           f"{heap_after / mebibyte:.1f} MiB once both views drew it (with the three Fill steps' undo "
+                           f"bytes)")
         self.console.print(f"  {FOLIAGE_SCENE}: the first renders' {FOLIAGE_PREPARE_ZONE} zones {firsts} ms, median "
-                           f"{median:.3f} ms over {len(zones)} zones; play.start {play_start:.1f} ms, an empty scene's "
-                           f"{empty_start:.1f} ms; the play tick without a render, its Walker among the foliage "
-                           f"bodies, median {perf.summarize('walking', 'ms', walking).median:.3f} ms")
+                           f"{median:.3f} ms over {len(zones)} zones; warm play.start medians of {FOLIAGE_PLAY_STARTS} "
+                           f"{play_start:.1f} ms, an empty scene's {empty_start:.1f} ms (the bodies' "
+                           f"{play_start - empty_start:.1f} ms); the play tick without a render, its Walker among the "
+                           f"foliage bodies, median {perf.summarize('walking', 'ms', walking).median:.3f} ms")
         try:
             started = time.perf_counter()
             baked = self.call(client, "navigation.bake", {}, timeout=BAKE_TIMEOUT_SECONDS)

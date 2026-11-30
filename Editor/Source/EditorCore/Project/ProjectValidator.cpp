@@ -12,6 +12,7 @@
 #include "Engine/App/EngineContext.h"
 #include "Engine/Asset/AssetMetadata.h"
 #include "Engine/Asset/AssetRegistry.h"
+#include "Engine/Asset/FoliageData.h"
 #include "Engine/Asset/ScriptData.h"
 #include "Engine/Asset/SpriteSheetData.h"
 #include "Engine/Asset/TilemapData.h"
@@ -42,10 +43,10 @@
 #include "Engine/Scene/Components/AudioListenerComponent.h"
 #include "Engine/Scene/Components/CameraComponent.h"
 #include "Engine/Scene/Components/DirectionalLightComponent.h"
+#include "Engine/Scene/Components/FoliageComponent.h"
 #include "Engine/Scene/Components/PointLightComponent.h"
 #include "Engine/Scene/Components/PrefabInstanceComponent.h"
 #include "Engine/Scene/Components/RigidBodyComponent.h"
-#include "Engine/Scene/Components/FoliageComponent.h"
 #include "Engine/Scene/Components/RuntimeComponents.h"
 #include "Engine/Scene/Components/ScriptComponent.h"
 #include "Engine/Scene/Components/SpotLightComponent.h"
@@ -57,7 +58,6 @@
 #include "Engine/Scene/Components/UiTextInputComponent.h"
 #include "Engine/Scene/Components/UiToggleComponent.h"
 #include "Engine/Scene/Entity.h"
-#include "Engine/Asset/FoliageData.h"
 #include "Engine/Scene/FoliageValidation.h"
 #include "Engine/Scene/LoadReport.h"
 #include "Engine/Scene/Migrations.h"
@@ -1550,7 +1550,8 @@ namespace Engine {
 			}
 			// The foliage bodies' run-time refusals at edit time, with their codes (PhysicsValidation.h's promise that edit time
 			// and run time agree; the W49.2 CPU review's finding 4): a colliding Foliage's undeclared CollisionLayer and the
-			// colliders DescribeFoliageColliders refuses, as PhysicsSystemFoliage.cpp's MakeFoliageBodies reports them in play.
+			// colliders CheckFoliageColliders refuses (DescribeFoliageColliders' rules, building no geometry), as
+			// PhysicsSystemFoliage.cpp's MakeFoliageBodies reports them in play.
 			checked.Target->ForEachCanonical([&checked, assets, &diagnostics](ConstEntity entity)
 			{
 				const FoliageComponent* foliage = entity.TryGetComponent<FoliageComponent>();
@@ -1575,12 +1576,12 @@ namespace Engine {
 				const AssetRef<FoliageData> instances = loaded.has_value() ? AssetCast<FoliageData>(*loaded) : nullptr;
 				if (instances == nullptr)
 					return;
-				const Result<std::vector<FoliageColliderCell>> cells = DescribeFoliageColliders(entity, *instances, assets, nullptr);
-				if (!cells)
+				const Status colliders = CheckFoliageColliders(entity, *instances, *assets);
+				if (!colliders)
 				{
 					site.Field = "Instances";
 					diagnostics.push_back(MakeDiagnostic(PhysicsInvalidShapeCode, DiagnosticSeverity::Error,
-						std::format("the foliage bodies of '{}' cannot be made: {}", entity.GetName(), cells.error().GetMessageText()), site,
+						std::format("the foliage bodies of '{}' cannot be made: {}", entity.GetName(), colliders.error().GetMessageText()), site,
 						"give the colliding layers colliders of at least 2 mm at the instances' scales, or Snap or replace the instances that are too small",
 						false));
 				}

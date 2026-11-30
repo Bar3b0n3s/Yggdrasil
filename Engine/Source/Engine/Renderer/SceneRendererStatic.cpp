@@ -111,26 +111,27 @@ namespace Engine {
 
 	}
 
-	void SceneRenderer::State::PrepareFoliageCells(Detail::SceneRendererFrame& frame, std::vector<Ref<const RenderStaticCell>>& cells)
+	void SceneRenderer::State::PrepareFoliageCells(Detail::SceneRendererFrame& frame)
 	{
 		// The cache's cells (decision 3L), shared with every renderer that draws the same scatter, so an unchanged one keeps its
 		// cell objects, preparations and record ranges. A build is taken once a frame, known by its first cell object (the
 		// cache's pointer to a build moves when it adds another): the set holds each cell once, since a cell's record range is
 		// keyed by the cell (the W49.2 CPU review's finding 1).
-		std::vector<const RenderStaticCell*> taken;
+		TakenFoliageBuilds.clear();
 		for (const FoliageItem& item : frame.Snapshot->Foliage)
 		{
 			const std::vector<Ref<const RenderStaticCell>>* built = Cache->GetFoliageCells(item);
 			if (built == nullptr || built->empty())
 				continue; // reported by the cache (the scatter draws nothing), or nothing to draw
-			if (std::ranges::find(taken, built->front().get()) != taken.end())
+			if (std::ranges::find(TakenFoliageBuilds, built->front().get()) != TakenFoliageBuilds.end())
 				continue;
-			taken.push_back(built->front().get());
+			TakenFoliageBuilds.push_back(built->front().get());
 			frame.FoliageCellCount += static_cast<uint32_t>(built->size());
 			for (const Ref<const RenderStaticCell>& cell : *built)
 				frame.FoliageInstances += static_cast<uint32_t>(cell->Items.size());
-			cells.insert(cells.end(), built->begin(), built->end());
+			CombinedStaticSet.Cells.insert(CombinedStaticSet.Cells.end(), built->begin(), built->end());
 		}
+		TakenFoliageBuilds.clear();
 	}
 
 	void SceneRenderer::State::PrepareStaticSet(Detail::SceneRendererFrame& frame)
@@ -140,23 +141,22 @@ namespace Engine {
 		const RenderSnapshot& snapshot = *frame.Snapshot;
 		const RenderStaticSet* staticSet = snapshot.StaticSet.get();
 		const size_t staticCells = staticSet != nullptr ? staticSet->Cells.size() : 0;
-		// M49 (decision 3F): the Foliage items' cells after the static set's, as one set; a render without them hands the
-		// snapshot's set on as it is.
-		std::vector<Ref<const RenderStaticCell>> foliageCells;
-		PrepareFoliageCells(frame, foliageCells);
-		RenderStaticSet combined;
-		if (!foliageCells.empty())
+		// M49 (decision 3F): the Foliage items' cells after the static set's, as one set in the renderer's storage, emptied
+		// (its capacity kept) when this function returns, so no cell reference outlives the frame; a render without them hands
+		// the snapshot's set on as it is.
+		if (!snapshot.Foliage.empty())
 		{
-			combined.Cells.reserve(staticCells + foliageCells.size());
 			if (staticSet != nullptr)
-				combined.Cells = staticSet->Cells;
-			combined.Cells.insert(combined.Cells.end(), foliageCells.begin(), foliageCells.end());
+				CombinedStaticSet.Cells.assign(staticSet->Cells.begin(), staticSet->Cells.end());
+			PrepareFoliageCells(frame);
 		}
-		const RenderStaticSet* set = foliageCells.empty() ? staticSet : &combined;
+		const bool foliage = CombinedStaticSet.Cells.size() > staticCells;
+		const RenderStaticSet* set = foliage ? &CombinedStaticSet : staticSet;
 		if (set == nullptr || set->Cells.empty())
 		{
 			// Nothing static: the cells and the keys go, with every GPU object they hold.
 			ClearStaticKeys();
+			CombinedStaticSet.Cells.clear();
 			return;
 		}
 		frame.StaticCellCount = static_cast<uint32_t>(staticCells);
@@ -175,6 +175,7 @@ namespace Engine {
 			frame.KeepFirstError(std::unexpected(std::move(firsts).error().WithContext(
 				std::format("while writing the {} records of the static set's {} cells and the scatter's {} instances in {} cells; none is drawn this render",
 					frame.StaticItems, frame.StaticCellCount, frame.FoliageInstances, frame.FoliageCellCount))));
+			CombinedStaticSet.Cells.clear();
 			return;
 		}
 		frame.StaticInstances = Cache->GetStaticRecordBuffer();
@@ -237,6 +238,7 @@ namespace Engine {
 		}
 		if (StaticBuckets.size() < StaticKeys.size())
 			StaticBuckets.resize(StaticKeys.size());
+		CombinedStaticSet.Cells.clear();
 	}
 
 	Detail::SceneRendererStaticCell SceneRenderer::State::PrepareStaticCell(const Ref<const RenderStaticCell>& cell)

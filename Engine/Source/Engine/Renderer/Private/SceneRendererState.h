@@ -1129,10 +1129,15 @@ namespace Engine {
 		// cells as one set (the records of both acquired together), each reference marked Foliage.
 		void PrepareStaticSet(Detail::SceneRendererFrame& frame);
 		// M49 (decisions 3F and 3L): the cells of the snapshot's Foliage items whose instances load, the cache's
-		// (GpuResourceCache::GetFoliageCells: built once per instances version, World bits and layers, and shared by the
-		// renderers). Appends them to `cells` in snapshot order and counts them and their instances into frame
-		// (FoliageCellCount, FoliageInstances).
-		void PrepareFoliageCells(Detail::SceneRendererFrame& frame, std::vector<Ref<const RenderStaticCell>>& cells);
+		// (GpuResourceCache::GetFoliageCells: built once per instances version, entity, World bits and layers, and shared by the
+		// renderers), each build once. Appends them to CombinedStaticSet in snapshot order and counts them and their instances
+		// into frame (FoliageCellCount, FoliageInstances).
+		void PrepareFoliageCells(Detail::SceneRendererFrame& frame);
+		// M49 (the W49.3 review's finding 9): PrepareStaticSet's storage, kept with its capacity across frames and emptied at
+		// its end, so no cell reference outlives the frame: the snapshot's static cells then the foliage cells, as one set, and
+		// the first cell of each foliage build taken this frame.
+		RenderStaticSet CombinedStaticSet{};
+		std::vector<const RenderStaticCell*> TakenFoliageBuilds{};
 		// M43: `cell` prepared for this renderer: its items' camera draws (PrepareViewDraws' rule: the submeshes with indices,
 		// each with its material's variants), its shadow casters (ShadowPass::AppendStaticItemCasters), its boxes and the
 		// mirrors it reads, the keys interned into StaticKeys and StaticCasterKeys; an item whose mesh morphs by its default

@@ -260,9 +260,24 @@ namespace Engine {
 			INFO(DescribeDiagnostics(*fixed));
 			CHECK(FindDiagnostic(*fixed, PhysicsUnknownLayerCode) == nullptr);
 			CHECK(FindDiagnostic(*fixed, PhysicsInvalidShapeCode) == nullptr);
+			// The W49.3 review (finding 3): a Mesh layer is checked by its mesh's bounds, no geometry built: the unit cube at
+			// scale 1 collides, at a millimetre's scale it does not.
+			entity.Patch<FoliageComponent>([](FoliageComponent& component)
+			{
+				component.Layers[0].Collider = FoliageCollider::Mesh;
+			});
+			const Result<ValidationReport> meshed = ProjectValidator::Validate(editor, ValidationScope::Scene);
+			REQUIRE(meshed.has_value());
+			INFO(DescribeDiagnostics(*meshed));
+			CHECK(FindDiagnostic(*meshed, PhysicsInvalidShapeCode) == nullptr);
 			instances.Layers[0][0].Scale = 1.0e-3f;
 			REQUIRE(editor.WriteProjectFile(*grove, WriteFoliageSource(instances)).has_value());
 			REQUIRE(editor.GetAssets().Refresh().has_value());
+			const Result<ValidationReport> tiny = ProjectValidator::Validate(editor, ValidationScope::Scene);
+			REQUIRE(tiny.has_value());
+			const ProjectDiagnostic* tinyMesh = FindDiagnostic(*tiny, PhysicsInvalidShapeCode);
+			REQUIRE(tinyMesh != nullptr);
+			CHECK(tinyMesh->Field == "Instances");
 			entity.Patch<FoliageComponent>([](FoliageComponent& component)
 			{
 				component.CollisionLayer = "Trees";

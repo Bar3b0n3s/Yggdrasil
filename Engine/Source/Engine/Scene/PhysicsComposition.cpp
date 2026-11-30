@@ -904,4 +904,70 @@ namespace Engine {
 		return result;
 	}
 
+	Status CheckFoliageColliders(ConstEntity entity, const FoliageData& instances, AssetManager& assets)
+	{
+		const FoliageComponent& foliage = entity.GetComponent<FoliageComponent>();
+		const glm::mat4 bakedScale = glm::scale(glm::mat4(1.0f), TransformSystem::GetWorldScale(entity));
+		const size_t layerCount = std::min(foliage.Layers.size(), instances.Layers.size());
+		const auto within = [](float size)
+		{
+			return size >= PhysicsShape::MinColliderSize && size <= PhysicsShape::MaxColliderSize;
+		};
+		for (size_t layerIndex = 0; layerIndex < layerCount; ++layerIndex)
+		{
+			const FoliageLayer& layer = foliage.Layers[layerIndex];
+			if (!layer.Mesh.IsValid() || layer.Collider == FoliageCollider::None)
+				continue;
+			glm::mat4 frame = glm::translate(glm::mat4(1.0f), layer.ColliderOffset);
+			// A Mesh layer: its mesh's largest extent at scale 1, where play builds the layer's one shape.
+			float meshExtent = 0.0f;
+			if (layer.Collider == FoliageCollider::Mesh)
+			{
+				frame = glm::mat4(1.0f);
+				const AssetRef<MeshData> mesh = assets.GetOrPlaceholder<MeshData>(layer.Mesh.GetHandle());
+				const glm::vec3 size = mesh->Bounds.IsEmpty() ? glm::vec3(0.0f) : mesh->Bounds.Max - mesh->Bounds.Min;
+				meshExtent = std::max({ size.x, size.y, size.z });
+				if (!within(meshExtent))
+				{
+					return Utils::MakeShapeError(entity.GetUUID(),
+						std::format("the mesh of layer {} of the Foliage of {} is {} m across at scale 1, where its collider's shape is built; a collider needs "
+									"{} m to {} m",
+							layerIndex, Utils::DescribeEntity(entity), meshExtent, PhysicsShape::MinColliderSize, PhysicsShape::MaxColliderSize));
+				}
+			}
+			const std::vector<FoliageInstance>& layerInstances = instances.Layers[layerIndex];
+			for (size_t index = 0; index < layerInstances.size(); ++index)
+			{
+				const Result<TransformDecomposition> decomposed = Utils::DecomposePlacement(bakedScale * GetFoliageInstanceMatrix(layerInstances[index]) * frame);
+				if (!decomposed)
+				{
+					return Utils::MakeShapeError(entity.GetUUID(),
+						std::format("instance {} of layer {} of the Foliage of {} cannot be placed in its body: {}", index, layerIndex,
+							Utils::DescribeEntity(entity), decomposed.error().GetMessageText()));
+				}
+				const glm::vec3 scale = glm::abs(decomposed->Scale);
+				const float largest = std::max({ scale.x, scale.y, scale.z });
+				// DescribeFoliageColliders' size rule: a sphere or a capsule at its largest axis, a box at its smallest side.
+				float extent = PhysicsShape::MinColliderSize;
+				switch (layer.Collider)
+				{
+					case FoliageCollider::None:
+						break;
+					case FoliageCollider::Capsule: extent = 2.0f * layer.ColliderRadius * largest; break;
+					case FoliageCollider::Box:
+						extent = 2.0f * std::min({ layer.ColliderHalfExtents.x * scale.x, layer.ColliderHalfExtents.y * scale.y, layer.ColliderHalfExtents.z * scale.z });
+						break;
+					case FoliageCollider::Mesh: extent = meshExtent * largest; break;
+				}
+				if (!(extent >= PhysicsShape::MinColliderSize) || (layer.Collider == FoliageCollider::Mesh && !within(extent)))
+				{
+					return Utils::MakeShapeError(entity.GetUUID(),
+						std::format("instance {} of layer {} of the Foliage of {} cannot collide: its collider is {} m across, and a collider needs {} m to {} m",
+							index, layerIndex, Utils::DescribeEntity(entity), extent, PhysicsShape::MinColliderSize, PhysicsShape::MaxColliderSize));
+				}
+			}
+		}
+		return {};
+	}
+
 }

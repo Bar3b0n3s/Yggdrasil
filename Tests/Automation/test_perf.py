@@ -295,7 +295,7 @@ class PerfTests(unittest.TestCase):
         self.assertEqual(perf.BUDGETS[Perf.STATIC_METRIC], 2.0)
         self.assertNotIn(Perf.STATE_HASH_METRIC, perf.BUDGETS)
         # The parts phase 8 added, in train order (ADR 0060's ledger): M43's staticScenery, then M47's water, which
-        # phase 9's # parts follow.
+        # phase 9's parts follow.
         self.assertEqual(Perf.CAPTURE_PARTS[5:7], ("staticScenery", "water"))
 
     def test_the_static_scenery_is_captured_only_when_the_game_view_drew_its_static_set_alone(self) -> None:
@@ -508,8 +508,8 @@ class PerfTests(unittest.TestCase):
 
     def test_the_foliage_part_fills_a_1km_island_with_three_layers_against_its_budgets(self) -> None:
         # M49 (Docs/Decisions/0068-m49-scatter.md decision 3K): Landfall26k is a 1 km terrain whose Foliage fills one
-        # # instance in every cell of each layer's grid (about S04's 20,000 grass, 2,000 trees and 4,000 rocks), under
-        # a gale # and a shadowed sun; its CPU budget 1 ms, its GPU budget (the DepthNormal, Shadows and ForwardOpaque
+        # instance in every cell of each layer's grid (about S04's 20,000 grass, 2,000 trees and 4,000 rocks), under
+        # a gale and a shadowed sun; its CPU budget 1 ms, its GPU budget (the DepthNormal, Shadows and ForwardOpaque
         # rows) 3 ms.
         self.assertEqual(Perf.CAPTURE_PARTS[-1], "foliage")
         self.assertEqual(perf.BUDGETS[Perf.FOLIAGE_CPU_METRIC], 1.0)
@@ -554,10 +554,13 @@ class PerfTests(unittest.TestCase):
         class FixedSamples(Perf.Capture):
             drawn = 4200
 
-            def first_render(self, client: Any, instances: int) -> tuple[list[float], dict[str, Any], float]:
+            def wait_for_views(self, client: Any, condition: Any, what: str) -> dict[str, Any]:
+                return {"processHeapCommittedBytes": 2.0e8, "views": []}
+
+            def first_render(self, client: Any, instances: int) -> tuple[list[float], dict[str, Any]]:
                 stats = {"processHeapCommittedBytes": 3.0e8,
                          "views": [{"name": "game", "staticItems": 0, "foliageInstances": instances}]}
-                return [40.0, 1.0, 12.0, 1.5, 1.25], stats, 2.0e8
+                return [40.0, 1.0, 12.0, 1.5, 1.25], stats
 
             def foliage_samples(self, client: Any) -> tuple[list[float], list[float], dict[str, Any]]:
                 return [0.5, 0.75, 0.625], [2.0, 2.5, 1.5], {"foliageInstances": 25875,
@@ -572,6 +575,8 @@ class PerfTests(unittest.TestCase):
         self.assertEqual(editor.calls.count("foliage.edit"), 3)
         self.assertEqual(editor.calls[-1], "navigation.bake")
         self.assertIn("play.stop", editor.calls)
+        # One discarded warm start, then FOLIAGE_PLAY_STARTS pairs, each start stopped again.
+        self.assertEqual(editor.calls.count("play.start"), 2 + 2 * Perf.FOLIAGE_PLAY_STARTS)
         hidden = FixedSamples(Console(json_mode=True), engine_client, "vulkan")
         hidden.drawn = 0
         hidden.foliage_cost(FakeEditor())

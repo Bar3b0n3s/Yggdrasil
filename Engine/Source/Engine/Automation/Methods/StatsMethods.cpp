@@ -241,8 +241,8 @@ namespace Engine {
 				"Underwater row).")
 			.Field("foliageInstances", &StatsViewSummary::FoliageInstances,
 				"Instances of the frame's scatter: those of every Foliage the view's snapshot holds whose instances loaded, in the cells of its "
-				"layers with a mesh. They draw through the static set's cells but never count in staticItems, staticCells or "
-				"staticCellsVisible.")
+				"layers with a mesh. They draw through the static set's cells but never count in staticItems, staticCells, "
+				"staticCellsVisible or visibleMeshes.")
 			.Field("foliageCells", &StatsViewSummary::FoliageCells,
 				"Cells of the frame's scatter: one per Foliage layer with a mesh and 32 m square of the terrain's local XZ plane holding its "
 				"instances.")
@@ -251,7 +251,8 @@ namespace Engine {
 				"distance.")
 			.Field("foliageInstancesVisible", &StatsViewSummary::FoliageInstancesVisible,
 				"Foliage instances the view drew a submesh of. The scatter's draws and their cost are the pass rows'; its instances also count "
-				"in meshLodDraws, lodCrossFades and distanceCulledMeshes, as static items do.");
+				"in meshLodDraws, lodCrossFades, distanceCulledMeshes and culledSubmeshes (a whole culled cell's submeshes included), as "
+				"static items do.");
 		registry.Struct<StatsGetResult>("StatsGetResult", "A nonblocking copy of host observations; unavailable services are identified explicitly.")
 			.Field("fps", &StatsGetResult::Fps, "Approximate observed host frames per second.")
 			.Field("cpuMilliseconds", &StatsGetResult::CpuMilliseconds, "Approximate observed host CPU frame time in milliseconds.")
