@@ -45,11 +45,14 @@
 // written past those signals (through a mutable reference; no engine path writes these components so) is missed, which the
 // Debug check below reports. Dirty marks beyond four an entity of the scene (at least 4,096) between two refreshes are
 // dropped for a full pass, as an overflowed world-change list is. M52 (Docs/Decisions/0071-m52-camera-targets-and-render-layers.md
-// decision 3C): a RenderLayer's on_construct, on_update or on_destroy, on any entity, and a refresh whose layer list differs
-// from the last one's while the scene holds a RenderLayer, make the next refresh a full pass, which rebuilds only the cells
-// whose items' masks changed; a refresh after the structure revision moved in a scene that holds a RenderLayer resolves
-// every held item's mask again (a walk up its ancestors an item) and dirties the cells whose masks changed. A scene without
-// a RenderLayer does none of it.
+// decision 3C, as the lead's decision on the W52.1 review's follow-up 1 amends it): a RenderLayer's on_construct, on_update
+// or on_destroy records its entity (at most the dirty marks' bound between two refreshes; beyond it, a full pass), and the
+// next refresh resolves again the mask of each held item in a recorded entity's subtree (a destroyed entity's subtree
+// leaves through the structural change), dirtying only the cells whose masks changed; a refresh whose layer list differs
+// from the last one's while the scene holds a RenderLayer, and one where the scene came to hold a RenderLayer or ceased to,
+// is a full pass, which rebuilds only the cells whose items' masks changed; a refresh after the structure revision moved in
+// a scene that holds a RenderLayer resolves every held item's mask again (a walk up its ancestors an item) and dirties the
+// cells whose masks changed. A scene without a RenderLayer does none of it.
 //
 // Refresh. Each dirty entity's membership and item are computed again; an item whose cell, matrix bits or content changed
 // marks its old and new cells dirty, and an item written to the same bits rebuilds nothing. When the scene's structure
@@ -131,8 +134,11 @@ namespace Engine {
 
 		// The listener of every connected signal: marks `entity` dirty.
 		void OnChanged(entt::registry& registry, entt::entity entity);
-		// M52: the listener of RenderLayer's signals: the next refresh evaluates everything.
+		// M52: the listener of RenderLayer's signals: records `entity` for the next refresh (a full pass beyond the bound).
 		void OnRenderLayerChanged(entt::registry& registry, entt::entity entity);
+		// M52: resolves again the mask of each held item in the recorded entities' subtrees, dirtying the cells whose masks
+		// changed, and clears the record.
+		void RefreshChangedLayers();
 		// M52: resolves every held item's mask again after a structural change, dirtying the cells whose masks changed.
 		void RefreshLayerMasks();
 		// Computes `entity`'s membership and item again and updates its slot and cells.
@@ -173,6 +179,8 @@ namespace Engine {
 		// M52: the layer list of the last refresh, and whether the scene held a RenderLayer then (items resolve masks only then).
 		std::vector<std::string> m_RenderLayers;
 		bool m_Layered = false;
+		// M52: the entities whose RenderLayer was constructed, written or removed since the last refresh (OnRenderLayerChanged).
+		std::vector<entt::entity> m_LayerChanges;
 	};
 
 }

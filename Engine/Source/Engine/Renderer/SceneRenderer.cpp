@@ -942,6 +942,10 @@ namespace Engine {
 			const MeshDrawItem& item = snapshot.Meshes[index];
 			if (!item.Mesh.IsValid())
 				continue; // a null handle draws nothing
+			// M52 (decision 3I): an item on a layer the camera leaves out draws nothing in its view (a mirror view's camera keeps
+			// its view's mask), before it resolves through the cache.
+			if (!Detail::IsDrawnByLayers(item.LayerMask, camera.LayerMask))
+				continue;
 			// M42: a reflection never draws its own glass.
 			if (mirror != nullptr && item.Entity.IsValid() && item.Entity == mirror->Excluded)
 				continue;
@@ -1307,6 +1311,7 @@ namespace Engine {
 		state.TimingSubmissions.resize(device.GetFramesInFlight(), 0);
 		state.ViewWidth = specification.Width;
 		state.ViewHeight = specification.Height;
+		state.TextureViewsEveryRender = specification.TextureViewsEveryRender; // M52 (decision 3H)
 		// The per-view buffers and the targets of the size, which the device's recovery creates again the same way.
 		ENGINE_TRY(renderer->RecreateGpuObjects());
 		// M18 (C18.3, decisions 26 and 27): released with its per-view objects, which it creates again.
@@ -1326,6 +1331,7 @@ namespace Engine {
 		hooks.TrimUnused = [owner]()
 		{
 			owner->m_State->TargetPool->TrimUnused();
+			owner->m_State->TrimTextureViews(); // M52 (decision 3F): then its texture views' children's pools
 		};
 		state.Recreation = device.GetRecreation().Register(std::move(hooks));
 		return renderer;
@@ -1385,6 +1391,9 @@ namespace Engine {
 		// M42: the planar reflections' targets from the pool, with the rest of their slots, which the next Render creates again.
 		state.ReflectionSlots = {};
 		state.ReflectionScratch.clear();
+		// M52 (decision 3L): the texture views' slots (each child with its targets, and its image), which the next Render
+		// creates again.
+		state.TextureViewSlots = {};
 		state.ClearTargetBindings();
 		// What the pool holds that nothing pending uses goes at once: the released targets are free now, and those an
 		// EndFrame stamped with a completed submission are released (no wait).
@@ -1405,7 +1414,11 @@ namespace Engine {
 		if (state.Pipelines->PipelineCount == 0)
 			return MakeError(ErrorCode::InvalidState, "the renderer's pipeline set was released by a device loss and not created again");
 		const double started = Utils::SceneRendererNowSeconds();
-		RenderDebugView debugView = snapshot.DebugView;
+		// M52 (Docs/Decisions/0071-m52-camera-targets-and-render-layers.md decision 3F): a child renderer of a texture view renders
+		// its parent's snapshot as its override says: Lit, without flags, at the default output stage, through the override's
+		// camera and post-processing.
+		const Detail::TextureViewOverride* textureView = state.TextureViewOverride;
+		RenderDebugView debugView = textureView != nullptr ? RenderDebugView::Lit : snapshot.DebugView;
 		if (static_cast<size_t>(debugView) >= RenderDebugViewCount)
 			return MakeError(ErrorCode::InvalidArgument, "debug view {} has no pipelines", std::to_underlying(debugView));
 		// A debug view's pipelines are created the first time it is asked for, before anything is recorded or uploaded. M18
@@ -1467,22 +1480,27 @@ namespace Engine {
 		Detail::SceneRendererFrame frame;
 		frame.Snapshot = &snapshot;
 		frame.CommandList = &commandList;
-		frame.Output = ComputeRenderOutputMapping(state.ViewWidth, state.ViewHeight, snapshot.Output);
-		state.OutputSettings = snapshot.Output;
+		const RenderOutputSettings output = textureView != nullptr ? RenderOutputSettings{} : snapshot.Output;
+		frame.Output = ComputeRenderOutputMapping(state.ViewWidth, state.ViewHeight, output);
+		state.OutputSettings = output;
+		frame.TextureView = textureView;
+		frame.Flags = textureView != nullptr ? RenderViewFlags::None : snapshot.Flags;
+		frame.Post = textureView != nullptr ? &textureView->Post : &snapshot.Post;
 		frame.DebugView = debugView;
 		frame.IsLit = debugView == RenderDebugView::Lit;
 		frame.IsDataView = debugView >= RenderDebugView::AO;
 		frame.IsOverdraw = debugView == RenderDebugView::Overdraw;
-		frame.Wireframe = frame.IsLit && HasFlag(snapshot.Flags, RenderViewFlags::Wireframe);
-		frame.Picking = HasFlag(snapshot.Flags, RenderViewFlags::Picking);
-		frame.Selection = !frame.IsDataView && snapshot.HasCamera && HasFlag(snapshot.Flags, RenderViewFlags::EditorOverlays)
-			&& HasFlag(snapshot.Flags, RenderViewFlags::Selection) && !snapshot.SelectedEntities.empty();
-		frame.PixelArt = snapshot.Output.PixelArt;
+		frame.Wireframe = frame.IsLit && HasFlag(frame.Flags, RenderViewFlags::Wireframe);
+		frame.Picking = HasFlag(frame.Flags, RenderViewFlags::Picking);
+		frame.Selection = !frame.IsDataView && snapshot.HasCamera && HasFlag(frame.Flags, RenderViewFlags::EditorOverlays)
+			&& HasFlag(frame.Flags, RenderViewFlags::Selection) && !snapshot.SelectedEntities.empty();
+		frame.PixelArt = output.PixelArt;
 		// A debug-view switch that failed alone is the render's first partial error (decision 44).
 		frame.FirstError = std::move(debugViewError);
 
 		// M26 (W26.2's review): the renders since the view's history started afresh (RenderStats::HistoryFrames).
-		const bool continuesHistory = snapshot.HasCamera && snapshot.Camera.PreviousViewProjection.has_value();
+		const bool continuesHistory = textureView != nullptr ? textureView->Camera.PreviousViewProjection.has_value()
+															 : snapshot.HasCamera && snapshot.Camera.PreviousViewProjection.has_value();
 		state.HistoryFrames = continuesHistory ? state.HistoryFrames + (state.HistoryFrames < std::numeric_limits<uint32_t>::max() ? 1U : 0U) : 0U;
 		RenderStats stats{ .Available = true,
 			.FrameIndex = snapshot.FrameIndex,
@@ -1499,7 +1517,8 @@ namespace Engine {
 		state.PendingSsrArea = {};
 		GpuTimingFrame completedTiming;
 		std::optional<RenderSsrAreaSample> completedSsrArea;
-		if (state.TimingSubmissions[slot] <= state.Device->GetCompletedSubmissionID())
+		// M52 (decision 3F): a child records no profiler zone of its own; its parent's TextureView<k> row times its whole render.
+		if (textureView == nullptr && state.TimingSubmissions[slot] <= state.Device->GetCompletedSubmissionID())
 		{
 			state.Profiler->BeginFrame(slot, snapshot.FrameIndex);
 			completedTiming = state.Profiler->GetLastFrameResult();
@@ -1527,6 +1546,7 @@ namespace Engine {
 				Renderer->PendingSubmission = false;
 				Renderer->PendingTimingSlot.reset();
 				Renderer->Profiler = CreateScope<GpuProfiler>(*Renderer->Device, Renderer->Device->GetFramesInFlight());
+				Renderer->AbandonTextureViews(); // M52: the children it recorded await no OnSubmitted either
 			}
 		};
 		const AbandonOnUnwind abandonOnUnwind{ .Renderer = &state };
@@ -1534,10 +1554,14 @@ namespace Engine {
 		frame.Recording = &recording;
 
 		// The stages (decision 1), each between the GPU-zone hook's BeginStage and EndStage (decision 4). The Prepare stage's
-		// error is one of Render's errors before recording: nothing is recorded.
-		recording.BeginStage(RenderStage::Prepare, nullptr);
+		// error is one of Render's errors before recording: nothing is recorded. M52 (decision 3F): a child's stages are no
+		// zones (its parent's row is its one), so profiler.capture and Perf.py count a frame's stages once.
+		const bool stageZones = textureView == nullptr;
+		if (stageZones)
+			recording.BeginStage(RenderStage::Prepare, nullptr);
 		const Status prepared = state.RecordPrepareStage(frame);
-		recording.EndStage();
+		if (stageZones)
+			recording.EndStage();
 		if (!prepared.has_value())
 			return prepared;
 		state.PendingSubmission = true;
@@ -1556,11 +1580,13 @@ namespace Engine {
 		state.FinalTarget = 0;
 		commandList.beginMarker("SceneRenderer");
 		state.RecordViewSetup(frame);
-		const auto recordStage = [&state, &frame, &recording, &commandList](RenderStage stage, void (State::*record)(Detail::SceneRendererFrame&))
+		const auto recordStage = [&state, &frame, &recording, &commandList, stageZones](RenderStage stage, void (State::*record)(Detail::SceneRendererFrame&))
 		{
-			recording.BeginStage(stage, &commandList);
+			if (stageZones)
+				recording.BeginStage(stage, &commandList);
 			(state.*record)(frame);
-			recording.EndStage();
+			if (stageZones)
+				recording.EndStage();
 		};
 		recordStage(RenderStage::Deform, &State::RecordDeformStage);
 		recordStage(RenderStage::Shadows, &State::RecordShadowsStage);
@@ -1632,6 +1658,11 @@ namespace Engine {
 		// M47 (Docs/Decisions/0065-m47-water.md decision 3): the waters the Water pass drew.
 		stats.WaterSurfaces = frame.WaterSurfaces;
 		stats.Underwater = frame.Underwater;
+		// M52 (Docs/Decisions/0071-m52-camera-targets-and-render-layers.md decision 3M): the TextureViews rows' slots.
+		stats.TextureViews = frame.TextureViewsRendered;
+		stats.SkippedTextureViews = frame.SkippedTextureViews;
+		stats.DroppedTextureViews = frame.DroppedTextureViews;
+		stats.TextureViewCameras = std::move(frame.TextureViewCameras);
 		for (const RenderPassStats& pass : stats.Passes)
 			if (pass.Name == "DirectionalShadows" || pass.Name == "SpotShadows" || pass.Name == "PointShadows")
 				stats.ShadowDraws += pass.DrawCalls;
@@ -1766,27 +1797,35 @@ namespace Engine {
 		}
 		const RenderSnapshot& snapshot = *frame.Snapshot;
 		RenderRecordingContext& recording = *frame.Recording;
-		frame.HasCamera = snapshot.HasCamera;
-		if (frame.HasCamera && (!Utils::IsFinite(snapshot.Camera.View) || !Utils::IsFinite(snapshot.Camera.Projection) || !Utils::IsFinite(snapshot.Camera.Position)))
+		// M52 (decision 3F): a child's camera is its texture view's.
+		const CameraData& viewCamera = frame.TextureView != nullptr ? frame.TextureView->Camera : snapshot.Camera;
+		frame.HasCamera = frame.TextureView != nullptr || snapshot.HasCamera;
+		if (frame.HasCamera && (!Utils::IsFinite(viewCamera.View) || !Utils::IsFinite(viewCamera.Projection) || !Utils::IsFinite(viewCamera.Position)))
 		{
 			frame.KeepFirstError(MakeError(ErrorCode::InvalidArgument, "the camera of the render snapshot (entity {}) has a matrix that is not finite; the view is cleared",
-				snapshot.Camera.Entity));
+				viewCamera.Entity));
 			frame.HasCamera = false;
 		}
 		const bool hasCamera = frame.HasCamera;
-		frame.Camera = hasCamera ? snapshot.Camera : CameraData{};
+		frame.Camera = hasCamera ? viewCamera : CameraData{};
 		frame.Camera.ViewportWidth = Targets.Width;
 		frame.Camera.ViewportHeight = Targets.Height;
 		const CameraData& camera = frame.Camera;
-		const PostProcessSettings& post = snapshot.Post;
+		const PostProcessSettings& post = *frame.Post;
 		frame.Ao = hasCamera && ((frame.IsLit && !frame.Wireframe) || frame.DebugView == RenderDebugView::AO) && post.SsaoEnabled;
 		frame.HalfAo = snapshot.Quality.SsaoHalfResolution || post.SsaoQuality == RenderSsaoQuality::Low;
 		// M26 (stream X-D, decision 18): SSR in the Lit view's shaded image only.
 		frame.Ssr = hasCamera && frame.IsLit && !frame.Wireframe && post.SsrEnabled;
 		frame.HalfSsr = snapshot.Quality.SsrHalfResolution;
 		// M47 (Docs/Decisions/0065-m47-water.md decision 3): the waters in the Lit view's shaded image only (SSR's condition).
-		frame.Water = hasCamera && frame.IsLit && !frame.Wireframe && !snapshot.Waters.empty();
-		const bool shadows = hasCamera && ((frame.IsLit && !frame.Wireframe) || frame.DebugView == RenderDebugView::ShadowCascades);
+		// M52 (decision 3I): the waters the camera's layers draw.
+		frame.Water = hasCamera && frame.IsLit && !frame.Wireframe && std::ranges::any_of(snapshot.Waters, [&camera](const WaterItem& water)
+		{
+			return Detail::IsDrawnByLayers(water.LayerMask, camera.LayerMask);
+		});
+		// M52 (decision 3G): a Simple texture view plans no shadow (its lights shade unshadowed).
+		const bool simpleTextureView = frame.TextureView != nullptr && frame.TextureView->Path == RenderTextureViewPath::Simple;
+		const bool shadows = hasCamera && ((frame.IsLit && !frame.Wireframe) || frame.DebugView == RenderDebugView::ShadowCascades) && !simpleTextureView;
 		// The Lit view follows Post; the debug views and the 2D colour path (decision 7) fix exposure 1 and no dither.
 		const bool tonemapped = frame.IsLit && !frame.PixelArt;
 
@@ -2004,6 +2043,9 @@ namespace Engine {
 			for (size_t index = 0; index < snapshot.Meshes.size(); ++index)
 			{
 				const MeshDrawItem& item = snapshot.Meshes[index];
+				// M52 (decision 3I): an item on a layer the camera leaves out casts no shadow in its view.
+				if (!Detail::IsDrawnByLayers(item.LayerMask, camera.LayerMask))
+					continue;
 				if (!Utils::IsFinite(item.World))
 					continue;
 				if (item.CastShadows && item.Mesh.IsValid())
@@ -2034,7 +2076,9 @@ namespace Engine {
 			for (size_t index = 0; index < snapshot.Meshes.size(); ++index)
 			{
 				const MeshDrawItem& item = snapshot.Meshes[index];
-				if (item.Entity.IsValid() && std::ranges::find(snapshot.SelectedEntities, item.Entity) != snapshot.SelectedEntities.end())
+				// M52 (decision 3I): nor is its selection outline drawn (SelectionPass::PrepareDraws tests it too).
+				if (Detail::IsDrawnByLayers(item.LayerMask, camera.LayerMask) && item.Entity.IsValid()
+					&& std::ranges::find(snapshot.SelectedEntities, item.Entity) != snapshot.SelectedEntities.end())
 					selected.push_back(index);
 			}
 			std::vector<DeformedVertexSource> sources(snapshot.Meshes.size());
@@ -2325,6 +2369,9 @@ namespace Engine {
 	// passes draw them.
 	void SceneRenderer::State::RecordDeformStage(Detail::SceneRendererFrame& frame)
 	{
+		// M52 (Docs/Decisions/0071-m52-camera-targets-and-render-layers.md decision 3F): the TextureViews rows first, before
+		// Skinning (SceneRendererTextureViews.cpp).
+		RecordTextureViews(frame);
 		if (frame.Deforms.empty())
 			return;
 		const RenderSnapshot& snapshot = *frame.Snapshot;
@@ -2535,7 +2582,7 @@ namespace Engine {
 			frame.Water = frame.Water && depth.has_value();
 			if (depth && frame.Ao)
 			{
-				auto result = Pipelines->Gtao->Record(commandList, recording, GtaoBindings, { .Camera = frame.Camera, .Post = frame.Snapshot->Post, .HalfResolution = frame.HalfAo, .ViewDepth = Targets.ViewDepth, .SceneNormals = Targets.SceneNormals, .Occlusion = Targets.Occlusion, .Scratch = Targets.AoScratch });
+				auto result = Pipelines->Gtao->Record(commandList, recording, GtaoBindings, { .Camera = frame.Camera, .Post = *frame.Post, .HalfResolution = frame.HalfAo, .ViewDepth = Targets.ViewDepth, .SceneNormals = Targets.SceneNormals, .Occlusion = Targets.Occlusion, .Scratch = Targets.AoScratch });
 				if (result)
 				{
 					frame.Occlusion = *result;
@@ -2849,14 +2896,25 @@ namespace Engine {
 		};
 		const Status recorded = Pipelines->Water->RecordSurface(commandList, *Cache, WaterResources, inputs, counters);
 		recording.EndPass(counters);
-		frame.WaterSurfaces = recorded ? static_cast<uint32_t>(frame.Snapshot->Waters.size()) : 0U;
+		// M52 (decision 3I): the waters the camera's layers draw (WaterPass::RecordSurface leaves the others out).
+		const uint32_t mask = frame.Camera.LayerMask;
+		frame.WaterSurfaces = recorded ? static_cast<uint32_t>(std::ranges::count_if(frame.Snapshot->Waters, [mask](const WaterItem& water)
+		{
+			return Detail::IsDrawnByLayers(water.LayerMask, mask);
+		}))
+									   : 0U;
 		frame.WaterViewSet = recorded ? *set : nullptr;
 		frame.KeepFirstError(recorded);
 	}
 
 	void SceneRenderer::State::RecordUnderwater(Detail::SceneRendererFrame& frame)
 	{
-		if (frame.WaterSurfaces == 0 || frame.WaterViewSet == nullptr || !IsNearPlaneUnderWater(frame.Snapshot->Waters, frame.Camera))
+		if (frame.WaterSurfaces == 0 || frame.WaterViewSet == nullptr)
+			return;
+		// M52 (decision 3I): under the waters the camera's layers draw.
+		std::vector<WaterItem> drawnWaters;
+		const std::span<const WaterItem> waters = Detail::FilterByLayers(std::span<const WaterItem>(frame.Snapshot->Waters), frame.Camera.LayerMask, drawnWaters);
+		if (!IsNearPlaneUnderWater(waters, frame.Camera))
 			return;
 		if (Targets.UnderwaterFramebuffer == nullptr)
 		{
@@ -2934,7 +2992,7 @@ namespace Engine {
 			.LinearViewDepth = frame.LinearDepth,
 			.EnvironmentSpecular = frame.EnvironmentSpecular,
 			.ReflectionProbeCubes = !frame.Probes.Cubes.empty() ? ProbeResources.Cubes.Get() : Pipelines->EmptyReflectionProbeCubes.Get(),
-			.Post = frame.Snapshot->Post,
+			.Post = *frame.Post,
 			.HalfResolution = frame.HalfSsr,
 		};
 		recording.BeginPass("SSR", &commandList);
@@ -3015,12 +3073,19 @@ namespace Engine {
 		const auto appendTilemapsBefore = [this, &frame, &snapshot, &viewProjection, &resolveSheet, &nextTilemap](size_t position)
 		{
 			for (; nextTilemap < snapshot.Tilemaps.size() && snapshot.Tilemaps[nextTilemap].DrawPosition <= position; ++nextTilemap)
-				AppendTilemapQuads(frame, snapshot.Tilemaps[nextTilemap], viewProjection, resolveSheet);
+			{
+				// M52 (decision 3I): a tilemap on a layer the camera leaves out draws nothing in its view.
+				if (Detail::IsDrawnByLayers(snapshot.Tilemaps[nextTilemap].LayerMask, frame.Camera.LayerMask))
+					AppendTilemapQuads(frame, snapshot.Tilemaps[nextTilemap], viewProjection, resolveSheet);
+			}
 		};
 		for (size_t spriteIndex = 0; spriteIndex < snapshot.Sprites.size(); ++spriteIndex)
 		{
 			appendTilemapsBefore(spriteIndex);
 			const SpriteItem& sprite = snapshot.Sprites[spriteIndex];
+			// M52 (decision 3I): nor does a sprite.
+			if (!Detail::IsDrawnByLayers(sprite.LayerMask, frame.Camera.LayerMask))
+				continue;
 			if (!Utils::IsFinite(sprite.World))
 			{
 				frame.KeepFirstError(MakeError(ErrorCode::InvalidArgument,
@@ -3132,9 +3197,13 @@ namespace Engine {
 			frame.KeepFirstError(MakeError(ErrorCode::InvalidState, "the scene renderer's pipelines have no Particles pass; the particles are not drawn"));
 			return;
 		}
-		ResolveParticleFlipbooks(snapshot.ParticleEmitters);
+		// M52 (decision 3I): the emitters the camera's layers draw.
+		std::vector<ParticleEmitterItem> drawnEmitters;
+		const std::span<const ParticleEmitterItem> emitters =
+			Detail::FilterByLayers(std::span<const ParticleEmitterItem>(snapshot.ParticleEmitters), frame.Camera.LayerMask, drawnEmitters);
+		ResolveParticleFlipbooks(emitters);
 		const glm::mat4 viewProjection = frame.Camera.Projection * frame.Camera.View;
-		frame.KeepFirstError(PlanParticlePass(snapshot.ParticleEmitters, snapshot.Particles, ParticleFlipbooks, frame.Camera.View, viewProjection, ParticlePlan));
+		frame.KeepFirstError(PlanParticlePass(emitters, snapshot.Particles, ParticleFlipbooks, frame.Camera.View, viewProjection, ParticlePlan));
 		if (!ParticlePlan.Quads.empty())
 		{
 			nvrhi::ICommandList& commandList = *frame.CommandList;
@@ -3550,7 +3619,7 @@ namespace Engine {
 		// M47 (Docs/Decisions/0065-m47-water.md decision 3): the view under a water first, so TAA resolves it.
 		RecordUnderwater(frame);
 		RecordTaa(frame);
-		const PostProcessSettings& post = frame.Snapshot->Post;
+		const PostProcessSettings& post = *frame.Post;
 		frame.Bloom = nullptr;
 		frame.BloomIntensity = std::isfinite(post.BloomIntensity) ? std::clamp(post.BloomIntensity, 0.0f, 1.0f) : 0.0f;
 		// The debug views and the 2D colour path (decision 7: a bloom of any intensity changes texels) draw no bloom.
@@ -3629,7 +3698,7 @@ namespace Engine {
 
 	void SceneRenderer::State::RecordExposure(Detail::SceneRendererFrame& frame)
 	{
-		const PostProcessSettings& post = frame.Snapshot->Post;
+		const PostProcessSettings& post = *frame.Post;
 		frame.AdaptedExposure = nullptr;
 		// ExposureMode Auto acts as Manual in the debug views, the wireframe (no lit image to meter) and the 2D colour path
 		// (decision 10: pixel-art mode keeps exposure 1), as bloom does.
@@ -3662,7 +3731,7 @@ namespace Engine {
 
 	void SceneRenderer::State::RecordTonemapStage(Detail::SceneRendererFrame& frame)
 	{
-		const PostProcessSettings& post = frame.Snapshot->Post;
+		const PostProcessSettings& post = *frame.Post;
 		nvrhi::ICommandList& commandList = *frame.CommandList;
 		RenderRecordingContext& recording = *frame.Recording;
 		// Dedicated data views bypass all tone/color transforms; Tonemap names the final output stage in every view.
@@ -3714,7 +3783,11 @@ namespace Engine {
 			// follows Post; never on the 2D colour path, which delivers a sprite's texels unchanged. A LUT that does not load or
 			// upload grades nothing (GpuResourceCache::GetLut reports why).
 			const GpuLut* lut = tonemapped && post.Lut.IsValid() ? Cache->GetLut(post.Lut) : nullptr;
-			TonemapPassInputs inputs{ .ViewConstants = ViewConstantsBuffer, .SceneColor = Targets.SceneColor, .Bloom = frame.Bloom, .BloomIntensity = frame.Bloom != nullptr ? frame.BloomIntensity : 0.0f, .BlueNoise = frame.BlueNoise, .LdrColor = Targets.Ldr[0], .Settings = settings, .AdaptedExposure = frame.AdaptedExposure };
+			// M52 (decision 3G): a Simple texture view is exposed by its parent's adapted exposure (its override's), as its view is.
+			nvrhi::IBuffer* adaptedExposure = frame.TextureView != nullptr && frame.TextureView->Path == RenderTextureViewPath::Simple
+				? frame.TextureView->AdaptedExposure
+				: frame.AdaptedExposure;
+			TonemapPassInputs inputs{ .ViewConstants = ViewConstantsBuffer, .SceneColor = Targets.SceneColor, .Bloom = frame.Bloom, .BloomIntensity = frame.Bloom != nullptr ? frame.BloomIntensity : 0.0f, .BlueNoise = frame.BlueNoise, .LdrColor = Targets.Ldr[0], .Settings = settings, .AdaptedExposure = adaptedExposure };
 			if (lut != nullptr)
 			{
 				inputs.Lut = lut->Texture;
@@ -3731,7 +3804,7 @@ namespace Engine {
 
 	void SceneRenderer::State::RecordLdrPostStage(Detail::SceneRendererFrame& frame)
 	{
-		const PostProcessSettings& post = frame.Snapshot->Post;
+		const PostProcessSettings& post = *frame.Post;
 		// FXAA blends texels across edges: never in a debug view, the wireframe or the 2D colour path (decision 7).
 		if (!frame.IsLit || frame.Wireframe || frame.PixelArt || post.AntiAliasing != RenderAntiAliasing::Fxaa)
 			return;

@@ -1162,7 +1162,7 @@ All modes; Runtime|Test; pure/read.
 
 `() -> Entity?`
 
-Returns the first active Primary camera in canonical order, or nil.
+Returns the first active Primary camera in canonical order without a CameraTarget (a target camera never renders the game view), or nil.
 
 All modes; Runtime|Test; pure/read.
 
@@ -2372,7 +2372,7 @@ The render layers the entity's camera draws; a camera without one draws every la
 
 `{string}`
 
-Names of the project's RenderLayers the camera draws, at most 32; an undeclared name adds none (RENDER_LAYER_UNKNOWN). A value a script writes holds at most 4096 bytes of text.
+Names of the project's RenderLayers the camera draws, at most 32; an undeclared name adds none (RENDER_LAYER_UNKNOWN), so an empty list, or one of undeclared names, draws nothing. A value a script writes holds at most 4096 bytes of text.
 
 All modes; Runtime|Test; pure/read; setter mutates.
 

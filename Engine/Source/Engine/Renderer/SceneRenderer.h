@@ -145,6 +145,18 @@
 // host trims after the frame and renders again at the next frame (decision 44). The set's CreatePipelines at startup and in
 // a recovery stays fatal on out-of-memory; ReloadShaders keeps returning it. ReleaseTargets drops a renderer's
 // size-dependent targets for an owner whose image nothing displays between renders (ViewportCapture, decision 43).
+//
+// M52 (Docs/Decisions/0071-m52-camera-targets-and-render-layers.md decisions 3F to 3L; Architecture §8.3 "Texture views"):
+// texture views and render layers. A view renders the snapshot's TextureViews (the target cameras its drawn raw images name)
+// first in its Deform stage, the first MaxTextureViewsPerView of them (Renderer/TextureViews.h), each due one through a child
+// SceneRenderer of its state (SceneRendererTextureViews.cpp) at its target's size, under the row TextureView<k>: the child
+// renders the same snapshot through the texture view's camera, on its Simple or Full path, Lit, without flags, Screen
+// canvases, screen texts, debug draw or editor overlays, and its image is copied into the slot's sRGB image, which the view's
+// Ui pass samples for those raw images. The children are not registered with the recreation registry: the view's Release
+// drops them with its state, its next Render creates them again, its TrimUnused trims their pools, and its ReleaseTargets
+// drops them. Every pass of every view leaves out an item whose LayerMask shares no bit with its camera's (CameraData::
+// LayerMask), first, before the item resolves through the cache; a scene without layers passes every item, so it renders as
+// before.
 
 namespace Engine {
 
@@ -157,6 +169,10 @@ namespace Engine {
 		// The size of the targets, both >= 1 (asserted).
 		uint32_t Width = 1;
 		uint32_t Height = 1;
+		// M52 (Docs/Decisions/0071-m52-camera-targets-and-render-layers.md decision 3H): every texture view of the snapshot renders
+		// on every Render, whatever its UpdateInterval, so two captures of a texture view scene are byte-identical
+		// (ViewportCapture's renderer sets it); otherwise each renders on its interval's renders (Renderer/TextureViews.h).
+		bool TextureViewsEveryRender = false;
 	};
 
 	// The legacy draw summary of the last Render; GetRenderStats supplies the per-pass detail.

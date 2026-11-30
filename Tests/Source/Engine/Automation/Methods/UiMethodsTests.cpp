@@ -7,7 +7,9 @@
 #include "Engine/Asset/BuiltinAssets.h"
 #include "Engine/Asset/FontData.h"
 #include "Engine/AssetPipeline/EditorAssetManager.h"
+#include "Engine/Core/FileSystem.h"
 #include "Engine/Core/Json/JsonReader.h"
+#include "Engine/Graphics/Image.h"
 #include "Engine/Project/ProjectSettings.h"
 #include "Engine/Renderer/TextMeasurement.h"
 #include "Engine/Renderer/UiDrawList.h"
@@ -25,6 +27,7 @@
 #include <nlohmann/json.hpp>
 
 #include <algorithm>
+#include <format>
 #include <map>
 #include <optional>
 #include <string>
@@ -551,6 +554,43 @@ namespace Engine {
 			Result<Json> text = setup.Call("ui.tree", Json::object());
 			REQUIRE(text.has_value());
 			CHECK(JsonReader((*text)["text"]).ReadString().value_or(std::string()).contains("UiRawImage(MapCamera, uv 0.25,0.5 0.5x0.25)"));
+
+			// The W52.1 review's finding 6: a texture source (its reference path, the outline's without "Assets/"), neither source
+			// ("none"), and a camera the scene does not hold (the outline's first 8 digits of its id).
+			EditorContext& editor = setup.GetEditor();
+			auto pixels = CreateImage(4, 4, nvrhi::Format::RGBA8_UNORM);
+			REQUIRE(pixels);
+			REQUIRE(FileSystem::CreateDirectories(editor.GetProject().GetRoot() / "Assets/Textures"));
+			REQUIRE(WritePng(editor.GetProject().GetRoot() / "Assets/Textures/Chart.png", *pixels));
+			REQUIRE(editor.GetAssets().Refresh());
+			editor.GetAssets().WaitIdle();
+			const auto chart = editor.GetAssets().Resolve("Assets/Textures/Chart.png");
+			REQUIRE(chart);
+			const std::string lost = UUID(0x1234abcd5678ef90ull).ToString();
+			const std::string hud = editor.GetScene().FindEntityByPath("/Hud").GetUUID().ToString();
+			const auto create = [&setup, &hud](std::string_view name, Json rawImage)
+			{
+				REQUIRE(setup.Call("entity.create", Json{ { "name", name }, { "parent", hud }, { "components", Json{ { "UiRect", Json{ { "AnchorMin", Json::array({ 0, 0 }) }, { "AnchorMax", Json::array({ 0, 0 }) }, { "Size", Json::array({ 8, 8 }) } } }, { "UiRawImage", std::move(rawImage) } } } })
+						.has_value());
+			};
+			create("Chart", Json{ { "Texture", chart->ToString() } });
+			create("Blank", Json::object());
+			create("Lost", Json{ { "Camera", lost } });
+			listed = setup.Call("ui.tree", Json{ { "format", "Json" }, { "width", 200 }, { "height", 100 } });
+			REQUIRE_MESSAGE(listed.has_value(), listed.error().ToString());
+			std::map<std::string, Json> byName;
+			for (const Json& element : (*listed)["elements"])
+				byName[JsonReader(element["name"]).ReadString().value_or(std::string())] = element;
+			const Json whole = Json::array({ 0.0, 0.0, 1.0, 1.0 });
+			CHECK(byName["Chart"]["rawImage"] == Json{ { "texture", "Assets/Textures/Chart.png" }, { "camera", "" }, { "uvRect", whole } });
+			CHECK(byName["Blank"]["rawImage"] == Json{ { "texture", "" }, { "camera", "" }, { "uvRect", whole } });
+			CHECK(byName["Lost"]["rawImage"] == Json{ { "texture", "" }, { "camera", lost }, { "uvRect", whole } });
+			text = setup.Call("ui.tree", Json::object());
+			REQUIRE(text.has_value());
+			const std::string outline = JsonReader((*text)["text"]).ReadString().value_or(std::string());
+			CHECK(outline.contains("UiRawImage(Textures/Chart.png, uv 0,0 1x1)"));
+			CHECK(outline.contains("UiRawImage(none, uv 0,0 1x1)"));
+			CHECK(outline.contains(std::format("UiRawImage({}, uv 0,0 1x1)", lost.substr(0, 8))));
 		}
 
 		// C22.3 (decision 53; stream W): a World canvas in ui.tree, in its own pixels, whatever the scene resolution.

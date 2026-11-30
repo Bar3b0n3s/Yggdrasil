@@ -58,7 +58,10 @@ namespace Engine {
 	Result<Scope<ViewportCapture>> ViewportCapture::CreateForScenes(GraphicsDevice& device, SceneRendererPipelines& pipelines,
 		GpuResourceCache& cache, AssetManager& assets)
 	{
-		ENGINE_TRY_ASSIGN(Scope<SceneRenderer> renderer, SceneRenderer::Create(device, pipelines, cache, assets, { .Width = 1, .Height = 1 }));
+		// M52 (Docs/Decisions/0071-m52-camera-targets-and-render-layers.md decision 3H): every texture view renders on every
+		// warm-up render, so two captures are byte-identical whatever its interval.
+		ENGINE_TRY_ASSIGN(Scope<SceneRenderer> renderer,
+			SceneRenderer::Create(device, pipelines, cache, assets, { .Width = 1, .Height = 1, .TextureViewsEveryRender = true }));
 		ENGINE_TRY_ASSIGN(nvrhi::CommandListHandle commandList, Utils::CreateCaptureCommandList(device));
 
 		Scope<ViewportCapture> capture = CreateScope<ViewportCapture>(ConstructionKey());

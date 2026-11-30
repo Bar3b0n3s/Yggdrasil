@@ -560,7 +560,7 @@ end
 
 -- The render layers the entity's camera draws; a camera without one draws every layer.
 declare extern type CameraLayers with
-	-- Names of the project's RenderLayers the camera draws, at most 32; an undeclared name adds none (RENDER_LAYER_UNKNOWN). A value a script writes holds at most 4096 bytes of text. [All modes; Runtime|Test; pure/read; setter mutates]
+	-- Names of the project's RenderLayers the camera draws, at most 32; an undeclared name adds none (RENDER_LAYER_UNKNOWN), so an empty list, or one of undeclared names, draws nothing. A value a script writes holds at most 4096 bytes of text. [All modes; Runtime|Test; pure/read; setter mutates]
 	Layers: {string}
 end
 
@@ -2595,7 +2595,7 @@ declare Scene: {
 	GetLoadParameters: () -> {[string]: any},
 	-- Returns the scene name. [All modes; Runtime|Test; pure/read]
 	GetName: () -> string,
-	-- Returns the first active Primary camera in canonical order, or nil. [All modes; Runtime|Test; pure/read]
+	-- Returns the first active Primary camera in canonical order without a CameraTarget (a target camera never renders the game view), or nil. [All modes; Runtime|Test; pure/read]
 	GetPrimaryCamera: () -> Entity?,
 	-- Instantiates through the shared prefab path and invokes OnCreate for the complete subtree before returning. A position that cannot be represented under the parent raises a located error before anything is created. Its OnStart callbacks and physics bodies follow Scene.CreateEntity's rule: the bodies exist from OnStart on. [All modes; Runtime|Test; mutates]
 	Instantiate: (prefab: AssetRef, position: vector?, rotation: Quat?, parent: Entity?) -> Entity,

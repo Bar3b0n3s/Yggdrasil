@@ -336,17 +336,28 @@ namespace Engine {
 		ENGINE_TRY(Utils::OverlayValidateCamera(snapshot.Camera));
 		DebugDrawList pending = output;
 		const glm::dvec3 towardCamera = glm::dvec3(glm::inverse(glm::dmat4(snapshot.Camera.View))[2]);
-		// M43 (Docs/Decisions/0061-m43-static-scenery.md decision 3): the dynamic items, then the static set's, cell by cell.
+		// M43 (Docs/Decisions/0061-m43-static-scenery.md decision 3): the dynamic items, then the static set's, cell by cell. M52
+		// (Docs/Decisions/0071-m52-camera-targets-and-render-layers.md decision 3I): only those on a layer the camera draws (a
+		// static cell none of whose items' layers it draws skipped whole).
+		const uint32_t layerMask = snapshot.Camera.LayerMask;
 		std::vector<const MeshDrawItem*> items;
 		items.reserve(snapshot.Meshes.size());
 		for (const MeshDrawItem& item : snapshot.Meshes)
-			items.push_back(&item);
+		{
+			if ((item.LayerMask & layerMask) != 0)
+				items.push_back(&item);
+		}
 		if (snapshot.StaticSet != nullptr)
 		{
 			for (const Ref<const RenderStaticCell>& cell : snapshot.StaticSet->Cells)
 			{
+				if ((cell->LayerMask & layerMask) == 0)
+					continue;
 				for (const MeshDrawItem& item : cell->Items)
-					items.push_back(&item);
+				{
+					if ((item.LayerMask & layerMask) != 0)
+						items.push_back(&item);
+				}
 			}
 		}
 		for (const MeshDrawItem* drawn : items)

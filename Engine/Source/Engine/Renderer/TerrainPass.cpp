@@ -342,6 +342,10 @@ namespace Engine {
 		for (size_t index = 0; index < snapshot.Terrains.size(); ++index)
 		{
 			const TerrainItem& terrain = snapshot.Terrains[index];
+			// M52 (Docs/Decisions/0071-m52-camera-targets-and-render-layers.md decision 3I): first, a terrain on a layer the camera
+			// leaves out draws nothing in its view (a mirror view's camera keeps its view's mask).
+			if ((terrain.LayerMask & camera.LayerMask) == 0)
+				continue;
 			if (!terrain.Heightfield.IsValid())
 				continue; // nothing to draw (extraction lists none)
 			if (!Utils::IsDrawable(terrain))

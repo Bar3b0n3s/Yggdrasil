@@ -662,6 +662,43 @@ namespace Engine {
 			return count > 0 ? sum / static_cast<double>(count) : sum;
 		}
 
+		TEST_CASE("SkyLighting: a view's first image-based light projects the sky's irradiance with no timer query before it" * doctest::test_suite(Test::GpuSuite))
+		{
+			// A texture view's child renderer records no GPU profiler scope (M52), so only the sky's own barriers separate a view's
+			// first image-based light from the work recorded before it. The LUTs, the image-based light and the finalize of new
+			// resources, in one command list as RecordSkyLighting records them, give the SH9 that the same commands give recorded
+			// again from the resources' kept state: the sunlit sky's, never the black of a cube level read back black (M52's W52.2).
+			Test::HeadlessGpuFixture gpu;
+			ENGINE_REQUIRE_GPU(gpu);
+			GraphicsDevice& device = gpu.GetDevice();
+			SkyPassSetup setup = MakeSkyPassSetup(gpu);
+			const RenderSnapshot snapshot = MakeSkySnapshot(30.0f);
+			const SkyConstants constants = MakeSkyConstants(snapshot.Sky, snapshot.Lights, snapshot.Camera);
+			std::array<std::vector<glm::vec4>, 2> irradiance;
+			for (std::vector<glm::vec4>& run : irradiance)
+			{
+				RunSkyCommands(device, setup, constants, [&setup, &constants](nvrhi::ICommandList& commandList)
+				{
+					const Result<uint32_t> luts = setup.Pass->RecordLuts(commandList, setup.Bindings, setup.Resources, true, constants.CameraAltitude);
+					REQUIRE_MESSAGE(luts.has_value(), luts.error().ToString());
+					const Result<uint32_t> lighting = setup.Pass->RecordImageBasedLight(commandList, setup.Bindings, setup.Resources, glm::vec2(0.0f));
+					REQUIRE_MESSAGE(lighting.has_value(), lighting.error().ToString());
+					const Status finalized = setup.Pass->RecordFinalize(commandList, setup.Bindings, setup.Resources);
+					REQUIRE_MESSAGE(finalized.has_value(), finalized.error().ToString());
+				});
+				run = ReadVectors(device, *setup.Resources.Results, 9);
+			}
+			// The constant term of a sunlit sky is positive in every channel.
+			CHECK(irradiance[1][SkyResultsIrradiance].x > 0.0f);
+			CHECK(irradiance[1][SkyResultsIrradiance].y > 0.0f);
+			CHECK(irradiance[1][SkyResultsIrradiance].z > 0.0f);
+			for (uint32_t index = 0; index < 9; ++index)
+			{
+				CAPTURE(index);
+				CHECK(irradiance[0][SkyResultsIrradiance + index] == irradiance[1][SkyResultsIrradiance + index]);
+			}
+		}
+
 		TEST_CASE("SkyLighting: the view's ambient light, reflections and fog colour follow the sun" * doctest::test_suite(Test::GpuSuite))
 		{
 			// One scene at noon and at dusk, the quad lit by the sky alone: its image-based light (the diffuse SH9 and the specular

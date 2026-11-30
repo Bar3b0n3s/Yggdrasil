@@ -7,6 +7,7 @@
 #include "Engine/Reflection/TypeRegistry.h"
 #include "Engine/Scene/ComponentHostOps.h"
 #include "Engine/Scene/Components/CameraComponent.h"
+#include "Engine/Scene/Components/CameraTargetComponent.h"
 #include "Engine/Scene/Components/UnknownComponentsComponent.h"
 #include "Engine/Scene/Entity.h"
 #include "Engine/Scene/Scene.h"
@@ -237,7 +238,9 @@ namespace Engine {
 			for (const entt::entity handle : cameras)
 			{
 				const ConstEntity entity(handle, &scene);
-				if (entity.IsActive() && entity.GetComponent<CameraComponent>().Primary)
+				// M52 (Docs/Decisions/0071-m52-camera-targets-and-render-layers.md decision 3D): a camera with a CameraTarget never
+				// renders the game view, so it is never the primary camera (FindPrimaryCamera's rule).
+				if (entity.IsActive() && entity.GetComponent<CameraComponent>().Primary && !entity.HasComponent<CameraTargetComponent>())
 				{
 					Lua::Push(call, ScriptEntityIdentity{ entity.GetUUID(), host.GetSceneGeneration() });
 					return 1;
@@ -323,7 +326,7 @@ namespace Engine {
 				.Function("FindByTag", &Utils::SceneFind<true, false>, "(tag: string) -> Entity?", "Returns the first tagged entity in canonical scene order, or nil.", read)
 				.Function("FindAllByTag", &Utils::SceneFind<true, true>, "(tag: string) -> {Entity}", "Returns all tagged entities in canonical scene order.", read)
 				.Function("FindAllWithComponent", &Utils::SceneFindComponent, "(name: string) -> {Entity}", "Returns every entity carrying a script-visible component; unknown names raise a located error.", read)
-				.Function("GetPrimaryCamera", &Utils::SceneCamera, "() -> Entity?", "Returns the first active Primary camera in canonical order, or nil.", read)
+				.Function("GetPrimaryCamera", &Utils::SceneCamera, "() -> Entity?", "Returns the first active Primary camera in canonical order without a CameraTarget (a target camera never renders the game view), or nil.", read)
 				.Function("GetName", &Utils::SceneName, "() -> string", "Returns the scene name.", read)
 				.Function("GetEntityCount", &Utils::SceneCount, "() -> number", "Returns the number of live entities, excluding pending destruction.", read)
 				.Function("Load", &Utils::SceneLoad, "(scene: AssetRef, parameters: {[string]: any}?) -> ()", "Requests a scene/VM replacement with copied JSON parameters; never destroys the calling VM inline. Requested in a fixed step (OnFixedUpdate, an OnStart there, a physics, animation or UI callback, a task, a test case), it applies after that tick: the frame runs no further fixed step and replaces the scene at its end, whatever the frame rate; requested by a scene's startup OnCreate or OnStart, after the next tick; requested in OnUpdate or OnLateUpdate, at that frame's end. Until then another Scene.Load or Scene.Reload raises InvalidState: keep a flag once a transition is requested (two behaviours may request in one tick) and request nothing more.")

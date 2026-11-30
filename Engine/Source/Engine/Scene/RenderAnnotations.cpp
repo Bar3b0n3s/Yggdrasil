@@ -178,9 +178,11 @@ namespace Engine {
 		return {};
 	}
 
-	Result<RenderSceneValidation> EvaluateRenderSceneValidation(const Scene& scene, AssetManager& assets)
+	Result<RenderSceneValidation> EvaluateRenderSceneValidation(const Scene& scene, AssetManager& assets, std::span<const std::string> renderLayers)
 	{
-		ENGINE_TRY_ASSIGN(const RenderSnapshot snapshot, ExtractRenderSnapshot(scene, {}));
+		RenderExtractionRequest request;
+		request.RenderLayers.assign(renderLayers.begin(), renderLayers.end());
+		ENGINE_TRY_ASSIGN(const RenderSnapshot snapshot, ExtractRenderSnapshot(scene, request));
 		RenderSceneValidation result;
 		bool illumination = false;
 		for (const LightData& light : snapshot.Lights)

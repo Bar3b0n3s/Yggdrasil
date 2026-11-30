@@ -473,6 +473,17 @@ namespace Engine {
 	{
 		using nvrhi::BindingSetItem;
 		State& state = *m_State;
+		// M52 (Docs/Decisions/0071-m52-camera-targets-and-render-layers.md, the W52.2 record): every texture of the view's sky
+		// is first held in its kept state (ShaderResource) as a whole, so the LUTs' and the image-based light's dispatches move it
+		// out of a defined state, after the work recorded before them, never a level at a time out of the undefined layout of a
+		// texture created since its last command list. From the undefined layout, a view's first image-based light projected a
+		// black cube level into its SH9 (no diffuse sky light) on NVIDIA whenever no GPU profiler scope's timer queries came
+		// before its row, as in a texture view's child renderer. A texture an earlier command list used is in that state already,
+		// so this records nothing then.
+		for (nvrhi::ITexture* texture : { resources.Transmittance.Get(), resources.MultipleScattering.Get(), resources.SkyView.Get(),
+				 resources.SeaLevelSkyView.Get(), resources.Cube.Get(), resources.Specular.Get() })
+			commandList.setTextureState(texture, nvrhi::AllSubresources, nvrhi::ResourceStates::ShaderResource);
+		commandList.commitBarriers();
 		uint32_t dispatches = 0;
 		if (atmosphere)
 		{

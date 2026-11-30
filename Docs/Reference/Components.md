@@ -343,13 +343,13 @@ The render layers the entity's camera draws; a camera without one draws every la
 
 | Field | Type | Default | Range | Unit | Notes | Description |
 |---|---|---|---|---|---|---|
-| `Layers` | `Array<String>` | `["Default"]` |  |  |  | Names of the project's RenderLayers the camera draws, at most 32; an undeclared name adds none (RENDER_LAYER_UNKNOWN). |
+| `Layers` | `Array<String>` | `["Default"]` |  |  |  | Names of the project's RenderLayers the camera draws, at most 32; an undeclared name adds none (RENDER_LAYER_UNKNOWN), so an empty list, or one of undeclared names, draws nothing. |
 
 Script members of `CameraLayers`:
 
 | Member | Kind | Signature | Access | Modes | Description |
 |---|---|---|---|---|---|
-| `Layers` | proxy field | `{string}` | read/write | All | Names of the project's RenderLayers the camera draws, at most 32; an undeclared name adds none (RENDER_LAYER_UNKNOWN). A value a script writes holds at most 4096 bytes of text. |
+| `Layers` | proxy field | `{string}` | read/write | All | Names of the project's RenderLayers the camera draws, at most 32; an undeclared name adds none (RENDER_LAYER_UNKNOWN), so an empty list, or one of undeclared names, draws nothing. A value a script writes holds at most 4096 bytes of text. |
 
 ## RenderLayer
 

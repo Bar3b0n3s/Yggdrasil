@@ -1566,7 +1566,7 @@ namespace Engine {
 			return canvas.RenderMode == UiCanvasRenderMode::World;
 		});
 		if (hasWorldCanvas)
-			frame.Ray = ComputeUiPointerRay(*RuntimeScene, frame.Pointer, GetUiSceneResolution());
+			frame.Ray = ComputeUiPointerRay(*RuntimeScene, frame.Pointer, GetUiSceneResolution(), Project.RenderLayers.Layers); // M52: its layers
 		if (!Project.Ui.Navigation)
 			return frame;
 

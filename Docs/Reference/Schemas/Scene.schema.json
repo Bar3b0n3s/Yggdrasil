@@ -348,7 +348,7 @@
 			"type": "object",
 			"properties": {
 				"Layers": {
-					"description": "Names of the project's RenderLayers the camera draws, at most 32; an undeclared name adds none (RENDER_LAYER_UNKNOWN).",
+					"description": "Names of the project's RenderLayers the camera draws, at most 32; an undeclared name adds none (RENDER_LAYER_UNKNOWN), so an empty list, or one of undeclared names, draws nothing.",
 					"type": "array",
 					"items": {
 						"type": "string"

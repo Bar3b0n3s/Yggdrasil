@@ -12,6 +12,8 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <limits>
+#include <span>
 #include <vector>
 
 // The Ui pass (M22, C22.1, R-UI-RENDER; Docs/Decisions/0033-m22-contract.md decision 7): the snapshot's UI draw list
@@ -53,6 +55,16 @@
 //     afterwards"). World Text, recorded in the Text row before the Ui row and depth-tested without depth writes like World
 //     canvases, never hides a World canvas: where they overlap the canvas draws over it, whichever is nearer (an accepted
 //     limit, decision 51, Backlog §6).
+//
+// M52 (Docs/Decisions/0071-m52-camera-targets-and-render-layers.md decisions 3I and 3J):
+//   - Raw images (UiDrawKind::RawImage): one quad over the item's rectangle sampling its UvRect, TexCoordMin (x, y) to
+//     TexCoordMax (x + width, y + height), clamped to the edge outside [0, 1] by the batcher's samplers: a texture view's image
+//     (UiPassQuad::TextureView, RecordUiPass's UiPassInputs::TextureViews), or its Texture through the GpuResourceCache, or
+//     neither, a plain rectangle of its Color. A Texture that does not load draws nothing (SkippedItems), reported as a
+//     sheet is; a texture view without an image this render (none in a texture view's own renderer, past the cap, not
+//     rendered yet, failed) draws the Color.
+//   - The filter (UiPassFilter): a texture view's renderer plans no Screen canvas and no annotation, and every view plans only
+//     the World canvases whose LayerMask shares a bit with its camera's.
 
 namespace Engine {
 
@@ -81,6 +93,9 @@ namespace Engine {
 		UiDrawFilter Filter = UiDrawFilter::Point;
 		// C22.3: UiScreenCanvas, or the World canvas (UiDrawList::WorldCanvases) whose pixels Min and Max are in.
 		uint32_t WorldCanvas = UiScreenCanvas;
+		// M52 (decision 3J): UiNoTextureView, or the texture view (an index of RenderSnapshot::TextureViews) whose image the quad
+		// samples in Texture's place (a raw image's): RecordUiPass's UiPassInputs::TextureViews, the white texel without one.
+		uint32_t TextureView = UiNoTextureView;
 
 		bool operator==(const UiPassQuad&) const = default;
 	};
@@ -127,6 +142,15 @@ namespace Engine {
 		bool operator==(const UiPassPlan&) const = default;
 	};
 
+	// M52 (decision 3I): what PlanUiPass plans of a list: with ScreenCanvases, the Screen canvases' items and the annotations
+	// (false in a texture view's renderer, which draws the World canvases alone); and the World canvases whose LayerMask shares a
+	// bit with LayerMask (the view's camera's CameraData::LayerMask; every canvas by default).
+	struct UiPassFilter
+	{
+		bool ScreenCanvases = true;
+		uint32_t LayerMask = std::numeric_limits<uint32_t>::max();
+	};
+
 	// Plans `list` (decision 7 has every rule):
 	//   - Items in order, then the annotations, unclipped: an Outline as four one-pixel quads of its Color with the white texel
 	//     inside its rectangle (its top and bottom rows across its width, then its left and right columns between them), then
@@ -154,8 +178,9 @@ namespace Engine {
 	//     inside [Min.x, Max.x] (none when it is inside; its left edge at Min.x when the quad is wider than the rectangle),
 	//     so the caret stays visible in a text wider than its rectangle, whatever its alignment. World canvases' items as
 	//     the file comment says (stream W).
+	//   - M52: RawImage as the file comment says; only the items and annotations `filter` keeps.
 	// Main thread (the asset manager).
-	[[nodiscard]] UiPassPlan PlanUiPass(const UiDrawList& list, AssetManager& assets);
+	[[nodiscard]] UiPassPlan PlanUiPass(const UiDrawList& list, AssetManager& assets, const UiPassFilter& filter = {});
 
 	// C22.3 (decision 42; stream F): the font chain a text with font `font` lays out with: the font itself (null: the
 	// Default font, BuiltinAssetHandles::DefaultFont; missing or failed: its placeholder, as before C22.3), then its
@@ -181,6 +206,10 @@ namespace Engine {
 		bool HasCamera = false;
 		glm::mat4 View = glm::mat4(1.0f);
 		glm::mat4 ViewProjection = glm::mat4(1.0f);
+		// M52 (decision 3J): the texture views' images, by RenderSnapshot::TextureViews index (TextureViewImageFormat, the sRGB
+		// view of a display-encoded image); a quad of an index without an image (past its end, or null) samples the white texel,
+		// so its raw image draws its Color. Empty in a texture view's own renderer.
+		std::span<nvrhi::ITexture* const> TextureViews{};
 	};
 
 	// Records `inputs.Plan`'s runs in order under the caller's stats row ("Ui"): a Quads run through QuadBatcher::Record
@@ -190,8 +219,8 @@ namespace Engine {
 	// `textBindings`, adding the draws and triangles to `counters`. Returns the plan's DrawnItems when every run recorded.
 	// C22.3 (stream W): the World canvases' runs first, as the file comment orders them (with a camera only): a Quads run
 	// through QuadBatchTarget::LdrDepth, its quads' corners placed by their canvas's World matrix and ViewProjection as the
-	// transform, without a scissor; a Glyphs run with TextGlyphRun::World. Asserts the inputs. Errors: the first error of a
-	// record (Gpu); the later runs still record.
+	// transform, without a scissor; a Glyphs run with TextGlyphRun::World. M52: a quad of a texture view samples its image in
+	// `inputs.TextureViews`. Asserts the inputs. Errors: the first error of a record (Gpu); the later runs still record.
 	[[nodiscard]] Result<uint32_t> RecordUiPass(nvrhi::ICommandList& commandList, PassBindingCache& quadBindings, PassBindingCache& textBindings,
 		const UiPassInputs& inputs, RenderPassCounters& counters);
 

@@ -155,6 +155,20 @@ namespace Engine {
 				return planned.Font.get();
 			}
 
+			// M52 (decision 3J): whether the texture `handle` (valid) of a raw image loads: a missing or failed one, or an asset of
+			// another type, draws nothing (there is no placeholder image for it, as for a sheet), reported once per plan.
+			[[nodiscard]] bool LoadsTexture(AssetHandle handle)
+			{
+				if (const auto found = std::ranges::find(m_Textures, handle, &std::pair<AssetHandle, bool>::first); found != m_Textures.end())
+					return found->second;
+				const Result<AssetRef<Asset>> loaded = m_Assets->Load(handle);
+				const bool loads = loaded.has_value() && AssetCast<TextureData>(*loaded) != nullptr;
+				if (!loads)
+					ReportUnavailableAsset(*m_Assets, handle, loaded.has_value() ? nullptr : &loaded.error(), AssetType::Texture, "the UI raw image draws nothing");
+				m_Textures.emplace_back(handle, loads);
+				return loads;
+			}
+
 			// The chain of a text in the font `handle` (C22.3, decision 42): BuildUiFontChain's fonts, each resolved by
 			// FindFont, the text's own font by `handle` itself (so null stays the Default font's placeholder, as before).
 			[[nodiscard]] const PlannedChain& FindChain(AssetHandle handle)
@@ -181,6 +195,7 @@ namespace Engine {
 			std::vector<PlannedSheet> m_Sheets{};
 			std::vector<PlannedFont> m_Fonts{};
 			std::vector<PlannedChain> m_Chains{};
+			std::vector<std::pair<AssetHandle, bool>> m_Textures{}; // M52: each raw image texture's LoadsTexture
 		};
 
 	}
@@ -401,6 +416,46 @@ namespace Engine {
 				item.Clipped, item.Clip, item.HasCaret ? std::optional<uint32_t>(item.CaretByte) : std::nullopt);
 		}
 
+		// M52 (decision 3J): plans a raw image item (not clipped away); returns whether it drew its quad: a texture view's image,
+		// its Texture's (one that does not load draws nothing, counted in SkippedItems), or neither, the white texel, over its
+		// rectangle with UvRect's texture coordinates.
+		static bool PlanRawImage(const UiDrawItem& item, UiPlanResolver& resolver, UiPassPlan& plan)
+		{
+			const bool textureView = item.TextureView != UiNoTextureView;
+			if (!textureView && item.Texture.IsValid() && !resolver.LoadsTexture(item.Texture))
+			{
+				++plan.SkippedItems;
+				return false;
+			}
+			const glm::vec2 size = item.Max - item.Min;
+			const glm::vec2 uvMin(item.UvRect.x, item.UvRect.y);
+			const glm::vec2 uvMax = uvMin + glm::vec2(item.UvRect.z, item.UvRect.w);
+			if (!IsFinite(item.Min) || !IsFinite(item.Max) || !IsPositive(size.x) || !IsPositive(size.y) || !IsFinite(uvMin) || !IsFinite(uvMax))
+				return false;
+			const UiPassQuad quad{ .Min = item.Min,
+				.Max = item.Max,
+				.TexCoordMin = uvMin,
+				.TexCoordMax = uvMax,
+				.Color = item.Color,
+				.Texture = textureView ? AssetHandle{} : item.Texture,
+				.Filter = item.Filter,
+				.TextureView = item.TextureView };
+			AppendQuad(plan, quad, item.Clipped, item.Clip);
+			return true;
+		}
+
+		// An item's plan by its kind (Image, Text, M52's RawImage).
+		static bool PlanItem(const UiDrawItem& item, UiPlanResolver& resolver, UiPassPlan& plan)
+		{
+			switch (item.Kind)
+			{
+				case UiDrawKind::Image:    return PlanImage(item, resolver, plan);
+				case UiDrawKind::Text:     return PlanText(item, resolver, plan);
+				case UiDrawKind::RawImage: return PlanRawImage(item, resolver, plan);
+			}
+			return false;
+		}
+
 		// C22.3 (decision 51): a World canvas item's clip on the CPU, in its canvas pixels: the canvas's rectangle, (0, 0) to its
 		// Size (the canvas is drawn only inside it), cut by the item's clip when it is clipped (its pixels [MinX, MaxX) x
 		// [MinY, MaxY) as the rectangle they cover).
@@ -553,7 +608,7 @@ namespace Engine {
 
 	}
 
-	UiPassPlan PlanUiPass(const UiDrawList& list, AssetManager& assets)
+	UiPassPlan PlanUiPass(const UiDrawList& list, AssetManager& assets, const UiPassFilter& filter)
 	{
 		UiPassPlan plan;
 		UiPlanResolver resolver(assets);
@@ -567,20 +622,25 @@ namespace Engine {
 				continue;
 			if (item.WorldCanvas != UiScreenCanvas)
 			{
-				// An index the list does not hold names no canvas: the item draws nothing.
-				if (item.WorldCanvas >= plan.WorldCanvases.size())
+				// An index the list does not hold names no canvas: the item draws nothing. M52: nor does a canvas the filter's layers
+				// leave out.
+				if (item.WorldCanvas >= plan.WorldCanvases.size() || (plan.WorldCanvases[item.WorldCanvas].LayerMask & filter.LayerMask) == 0)
 					continue;
 				worldItem = UiPassPlan{};
-				const bool planned = item.Kind == UiDrawKind::Image ? Utils::PlanImage(item, resolver, worldItem) : Utils::PlanText(item, resolver, worldItem);
+				const bool planned = Utils::PlanItem(item, resolver, worldItem);
 				plan.SkippedItems += worldItem.SkippedItems;
 				const bool drew = planned && Utils::AppendUiWorldItem(plan, worldItem, item, item.WorldCanvas);
 				plan.DrawnItems += drew ? 1U : 0U;
 				continue;
 			}
-			const bool drew = item.Kind == UiDrawKind::Image ? Utils::PlanImage(item, resolver, plan) : Utils::PlanText(item, resolver, plan);
+			if (!filter.ScreenCanvases)
+				continue;
+			const bool drew = Utils::PlanItem(item, resolver, plan);
 			plan.DrawnItems += drew ? 1U : 0U;
 		}
-		for (const UiAnnotation& annotation : list.Annotations)
+		// M52: the annotations are the Screen canvases' (a texture view's renderer plans none).
+		const std::span<const UiAnnotation> annotations = filter.ScreenCanvases ? std::span<const UiAnnotation>(list.Annotations) : std::span<const UiAnnotation>();
+		for (const UiAnnotation& annotation : annotations)
 		{
 			if (!Utils::IsFinite(annotation.Min) || !Utils::IsFinite(annotation.Max))
 				continue;
@@ -655,7 +715,10 @@ namespace Engine {
 				for (const UiPassQuad& quad : std::span<const UiPassQuad>(plan.Quads).subspan(run.First, run.Count))
 				{
 					nvrhi::ITexture* texture = nullptr;
-					if (quad.Texture.IsValid())
+					// M52 (decision 3J): a texture view's image, or the white texel without one (its raw image's Color).
+					if (quad.TextureView != UiNoTextureView)
+						texture = quad.TextureView < inputs.TextureViews.size() ? inputs.TextureViews[quad.TextureView] : nullptr;
+					else if (quad.Texture.IsValid())
 					{
 						texture = resolveTexture(quad.Texture);
 						// Not even the placeholder's mirror could be created: the quad is skipped rather than drawn white.

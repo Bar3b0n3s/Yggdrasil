@@ -6,6 +6,8 @@
 #include "Engine/Renderer/RenderSnapshot.h"
 
 #include <cstdint>
+#include <span>
+#include <string>
 #include <string_view>
 
 namespace Engine {
@@ -66,6 +68,10 @@ namespace Engine {
 	// Run identically for the open scene and scratch-loaded project scenes. Separate asset errors remain unchanged.
 	// InvalidArgument for nonfinite material/environment values that prevent illumination classification; malformed
 	// light values do not contribute, matching CullLights. Missing assets use placeholders, not a helper failure.
-	[[nodiscard]] Result<RenderSceneValidation> EvaluateRenderSceneValidation(const Scene& scene, AssetManager& assets);
+	// M52 (Docs/Decisions/0071-m52-camera-targets-and-render-layers.md, the W52.1 review's finding 2): `renderLayers`, the
+	// project's RenderLayers.Layers, the list the scene's views extract with (RenderExtractionRequest::RenderLayers), so a
+	// layered scene's static cache keeps its list and rebuilds nothing; empty for a scene no view extracts (the tests).
+	[[nodiscard]] Result<RenderSceneValidation> EvaluateRenderSceneValidation(const Scene& scene, AssetManager& assets,
+		std::span<const std::string> renderLayers = {});
 
 }

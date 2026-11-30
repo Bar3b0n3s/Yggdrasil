@@ -448,6 +448,47 @@ namespace Engine {
 			CHECK(rejected.error().GetLocation().JsonPointer == "/SortingLayers/Layers/0");
 		}
 
+		// M52 (Docs/Decisions/0071-m52-camera-targets-and-render-layers.md decision 3B; the W52.1 review's finding 5): the render
+		// layers follow the sorting layers' rules, with RenderLayersSettings::MaxRenderLayers names.
+		TEST_CASE("ProjectSettings: render layers are 1 to 32 unique non-empty names starting with Default")
+		{
+			const Scope<TypeRegistry> registry = Test::CreateBuiltinRegistry();
+			const auto pointersOf = [&registry](std::vector<std::string> layers)
+			{
+				return ValidationErrorPointers(*registry, RenderLayersSettings{ .Layers = std::move(layers) });
+			};
+			CHECK(ValidationErrorPointers(*registry, RenderLayersSettings{}).empty());
+			CHECK(pointersOf({ "Default", "Minimap", "Monitor" }).empty());
+			CHECK(pointersOf({}) == std::vector<std::string>{ "/Layers" });
+			CHECK(pointersOf({ "Minimap", "Default" }) == std::vector<std::string>{ "/Layers/0" });
+			CHECK(pointersOf({ "Default", "Map", "", "Map" }) == std::vector<std::string>{ "/Layers/2", "/Layers/3" });
+
+			static_assert(RenderLayersSettings::MaxRenderLayers == 32);
+			std::vector<std::string> full = { "Default" };
+			for (uint32_t layer = 1; layer < RenderLayersSettings::MaxRenderLayers; ++layer)
+				full.push_back(std::format("Layer{}", layer));
+			CHECK(pointersOf(full).empty());
+			full.push_back("OneTooMany");
+			CHECK(pointersOf(full) == std::vector<std::string>{ "/Layers" });
+
+			// The section is registered after Ui, so a project without it (every .eproj before M52's upgrade) loads with the
+			// default list.
+			ProjectLoadReport report;
+			const Result<ProjectSettings> older = ProjectSerializer::LoadFromString(R"({ "Format": "Project", "Version": 1 })", *registry, ProjectLoadOptions{}, report);
+			REQUIRE_MESSAGE(older.has_value(), older.error().ToString());
+			CHECK(older->RenderLayers.Layers == std::vector<std::string>{ "Default" });
+			const Result<ProjectSettings> loaded =
+				ProjectSerializer::LoadFromString(R"({ "Format": "Project", "Version": 1, "RenderLayers": { "Layers": ["Default", "Minimap"] } })", *registry,
+					ProjectLoadOptions{}, report);
+			REQUIRE_MESSAGE(loaded.has_value(), loaded.error().ToString());
+			CHECK(loaded->RenderLayers.Layers == std::vector<std::string>{ "Default", "Minimap" });
+			const Result<ProjectSettings> rejected =
+				ProjectSerializer::LoadFromString(R"({ "Format": "Project", "Version": 1, "RenderLayers": { "Layers": ["Minimap"] } })", *registry,
+					ProjectLoadOptions{}, report);
+			REQUIRE_FALSE(rejected.has_value());
+			CHECK(rejected.error().GetLocation().JsonPointer == "/RenderLayers/Layers/0");
+		}
+
 		TEST_CASE("ProjectSettings: each physics gravity component is at most MaxPhysicsGravity in magnitude")
 		{
 			// The physics world refuses a stronger gravity (ADR 0014 decision 34); the settings stop it at every write.

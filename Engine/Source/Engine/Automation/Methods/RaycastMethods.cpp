@@ -4,7 +4,9 @@
 #include "Engine/Automation/Methods/Private/RenderQuerySupport.h"
 #include "Engine/Automation/Methods/SharedMethodSupport.h"
 #include "Engine/Automation/Protocol/MethodRegistry.h"
+#include "Engine/Project/ProjectSettings.h"
 #include "Engine/Reflection/TypeRegistry.h"
+#include "Engine/Scene/RenderExtraction.h"
 
 #include <cmath>
 
@@ -28,7 +30,12 @@ namespace Engine {
 		if (assets == nullptr)
 			return MakeError(ErrorCode::Unsupported, "this host has no asset manager for visual queries");
 		ENGINE_TRY_ASSIGN(const PhysicsLayerTable layers, Utils::GetQueryLayers(context));
-		ENGINE_TRY_ASSIGN(const RenderSnapshot view, Utils::ExtractQueryView(context, *scene, {}));
+		// M52 (Docs/Decisions/0071-m52-camera-targets-and-render-layers.md, the W52.1 review's finding 2): the project's render
+		// layers (GetQueryLayers checked the settings exist), the list the scene's views extract with, so a layered scene's static
+		// cache keeps its list and rebuilds nothing.
+		RenderExtractionRequest request;
+		request.RenderLayers = context.GetProjectSettings()->RenderLayers.Layers;
+		ENGINE_TRY_ASSIGN(const RenderSnapshot view, Utils::ExtractQueryView(context, *scene, request));
 		ENGINE_TRY_ASSIGN(const auto hit, RaycastScene(*scene, *assets, layers, { .Ray = { params.Origin, params.Direction }, .MaxDistance = params.MaxDistance, .LayerMask = params.LayerMask, .Alpha = view.Alpha }));
 		return Utils::SummarizeVisualHit(context, *scene, hit);
 	}

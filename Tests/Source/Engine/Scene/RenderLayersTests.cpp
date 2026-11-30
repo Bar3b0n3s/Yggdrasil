@@ -21,10 +21,12 @@
 #include "Engine/Scene/Components/UiRectComponent.h"
 #include "Engine/Scene/Components/WaterComponent.h"
 #include "Engine/Scene/Entity.h"
+#include "Engine/Scene/RenderAnnotations.h"
 #include "Engine/Scene/RenderExtraction.h"
 #include "Engine/Scene/RenderStaticCache.h"
 #include "Engine/Scene/Scene.h"
 #include "Engine/Scene/TransformSystem.h"
+#include "Support/InMemoryAssetManager.h"
 #include "Support/SceneTestFixture.h"
 
 #include <glm/glm.hpp>
@@ -425,6 +427,87 @@ namespace Engine {
 			icons.RemoveComponent<RenderLayerComponent>();
 			static_cast<void>(scene.RefreshStaticSet(Layers));
 			CHECK(scene.GetStaticCache()->GetLastCellRebuilds() == 0);
+		}
+
+		// The lead's decision on the W52.1 review's follow-up 1: a RenderLayer's change re-resolves only its entity's subtree. In a
+		// layered scene of three static cells, a spawned icon root with a RenderLayer and a cube under it rebuilds the cube's cell
+		// alone; a RenderLayer added to the root of a held item rebuilds that item's cell alone; and the icon's destruction
+		// rebuilds its cell alone, the other cells kept, every mask as the Debug full-rebuild check computes it.
+		TEST_CASE("RenderStaticCache: spawning and destroying a RenderLayer entity rebuilds only the cells its subtree touches")
+		{
+			Test::SceneTestFixture fixture;
+			Scene& scene = fixture.GetScene();
+			Entity marker = scene.CreateEntity("Marker");
+			marker.AddComponent<RenderLayerComponent>(RenderLayerComponent{ .Layer = "Monitor" }); // the scene is layered throughout
+			Entity island = scene.CreateEntity("Island");
+			island.AddComponent<StaticComponent>();
+			Entity west = scene.CreateEntity("West", island);
+			static_cast<void>(CreateCube(scene, "Rock", west, glm::vec3(1.0f, 0.0f, 1.0f)));
+			static_cast<void>(CreateCube(scene, "Tree", island, glm::vec3(40.0f, 0.0f, 1.0f)));
+			TransformSystem::Update(scene);
+			static_cast<void>(scene.RefreshStaticSet(Layers));
+			const uint64_t before = scene.GetStaticCache()->GetStaticCellRebuilds();
+
+			// Spawned: a root with a RenderLayer and a static cube under it, in a cell of its own.
+			Entity icon = scene.CreateEntity("Icon", island);
+			icon.AddComponent<RenderLayerComponent>(RenderLayerComponent{ .Layer = "Minimap" });
+			static_cast<void>(CreateCube(scene, "Dot", icon, glm::vec3(70.0f, 0.0f, 1.0f)));
+			TransformSystem::Update(scene);
+			const Ref<const RenderStaticSet> spawned = scene.RefreshStaticSet(Layers);
+			CHECK(scene.GetStaticCache()->GetLastCellRebuilds() == 1);
+			CHECK(scene.GetStaticCache()->GetStaticCellRebuilds() == before + 1);
+			REQUIRE(spawned->Cells.size() == 3);
+			CHECK(spawned->Cells[2]->LayerMask == MinimapBit);
+
+			// A RenderLayer added to the rock's parent: the rock's cell alone.
+			west.AddComponent<RenderLayerComponent>(RenderLayerComponent{ .Layer = "Minimap" });
+			const Ref<const RenderStaticSet> marked = scene.RefreshStaticSet(Layers);
+			CHECK(scene.GetStaticCache()->GetLastCellRebuilds() == 1);
+			CHECK(marked->Cells[0]->LayerMask == MinimapBit);
+			CHECK(marked->Cells[1] == spawned->Cells[1]);
+			CHECK(marked->Cells[2] == spawned->Cells[2]);
+
+			// The icon destroyed: its cell alone (the scene stays layered).
+			scene.DestroyEntity(icon);
+			TransformSystem::Update(scene);
+			const Ref<const RenderStaticSet> destroyed = scene.RefreshStaticSet(Layers);
+			CHECK(scene.GetStaticCache()->GetLastCellRebuilds() == 1);
+			REQUIRE(destroyed->Cells.size() == 2);
+			CHECK(destroyed->Cells[0] == marked->Cells[0]);
+			CHECK(destroyed->Cells[1] == marked->Cells[1]);
+			CHECK(scene.GetStaticCache()->GetStaticCellRebuilds() == before + 3);
+		}
+
+		// The W52.1 review's finding 2: a project validation of a layered scene extracts with the project's list, so the static
+		// cache keeps its list and rebuilds nothing between the views' refreshes.
+		TEST_CASE("RenderStaticCache: a render validation with the project's layers rebuilds no cell")
+		{
+			Test::SceneTestFixture fixture;
+			Test::InMemoryAssetManager assets;
+			Scene& scene = fixture.GetScene();
+			Entity island = scene.CreateEntity("Island");
+			island.AddComponent<StaticComponent>();
+			Entity icons = scene.CreateEntity("Icons", island);
+			icons.AddComponent<RenderLayerComponent>(RenderLayerComponent{ .Layer = "Minimap" });
+			static_cast<void>(CreateCube(scene, "Beacon", icons, glm::vec3(1.0f, 0.0f, 1.0f)));
+			TransformSystem::Update(scene);
+			static_cast<void>(scene.RefreshStaticSet(Layers));
+			const uint64_t before = scene.GetStaticCache()->GetStaticCellRebuilds();
+			REQUIRE(EvaluateRenderSceneValidation(scene, assets, Layers).has_value());
+			static_cast<void>(scene.RefreshStaticSet(Layers));
+			CHECK(scene.GetStaticCache()->GetStaticCellRebuilds() == before);
+			// An empty list (the default, for a scene no view extracts) would drop the masks and rebuild the cell, twice.
+			REQUIRE(EvaluateRenderSceneValidation(scene, assets).has_value());
+			static_cast<void>(scene.RefreshStaticSet(Layers));
+			CHECK(scene.GetStaticCache()->GetStaticCellRebuilds() == before + 2);
+		}
+
+		// The W52.1 review's finding 3: a cell built without the cache (a test's, a renderer's own) of items that keep their
+		// default mask carries their mask.
+		TEST_CASE("RenderStaticCache: a default cell's mask is a default item's")
+		{
+			CHECK(RenderStaticCell{}.LayerMask == MeshDrawItem{}.LayerMask);
+			CHECK(RenderStaticCell{}.LayerMask == DefaultRenderLayerMask);
 		}
 	}
 

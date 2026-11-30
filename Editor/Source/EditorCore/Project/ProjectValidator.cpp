@@ -600,7 +600,7 @@ namespace Engine {
 			ValidationCodeInfo{ RenderLayerUnknownCode, "Warning", false,
 				"A RenderLayer's Layer, or a name in a CameraLayers' Layers, is not one of the project's RenderLayers.Layers: the entity draws in "
 				"Default, and the camera ignores the name.",
-				"Declare the layer with project.setSettings {RenderLayers: {Layers: [...]}}, or correct the name." },
+				"Declare the layer with project.setSettings {patch: {RenderLayers: {Layers: [...]}}}, or correct the name." },
 		};
 
 		// The code documentation lists exactly the codes, in order.
@@ -908,22 +908,27 @@ namespace Engine {
 				&& info.GetHostOps() != nullptr;
 		}
 
+		// M52 (Docs/Decisions/0071-m52-camera-targets-and-render-layers.md decision 3E): whether `entity` is a camera the scene's
+		// view can render through, a Camera without a CameraTarget (a target camera never renders the view). CheckCameras and the
+		// Primary cameras' fixes both count these alone, so the two cannot disagree; RENDER_CAMERA_TARGET_INVALID reports a
+		// Primary target camera, which neither touches.
+		static bool IsViewCamera(ConstEntity entity)
+		{
+			return entity.HasComponent<CameraComponent>() && !entity.HasComponent<CameraTargetComponent>();
+		}
+
 		static void CheckCameras(const CheckedScene& checked, std::vector<CollectedDiagnostic>& diagnostics)
 		{
 			const Scene& scene = *checked.Target;
 			std::vector<ConstEntity> cameras;
 			std::vector<ConstEntity> primaries;
-			// M52 (Docs/Decisions/0071-m52-camera-targets-and-render-layers.md decision 3E): a camera with a CameraTarget never
-			// renders the scene's view, so the Primary rules count only the cameras that can (RENDER_CAMERA_TARGET_INVALID reports a
-			// Primary target camera).
 			scene.ForEachCanonical([&cameras, &primaries](ConstEntity entity)
 			{
-				if (const CameraComponent* camera = entity.TryGetComponent<CameraComponent>(); camera != nullptr && !entity.HasComponent<CameraTargetComponent>())
-				{
-					cameras.push_back(entity);
-					if (camera->Primary)
-						primaries.push_back(entity);
-				}
+				if (!IsViewCamera(entity))
+					return;
+				cameras.push_back(entity);
+				if (entity.GetComponent<CameraComponent>().Primary)
+					primaries.push_back(entity);
 			});
 
 			DiagnosticSite site;
@@ -1553,7 +1558,8 @@ namespace Engine {
 
 		static Status CheckRenderScene(const EditorContext& editor, const CheckedScene& checked, std::vector<CollectedDiagnostic>& diagnostics)
 		{
-			const auto render = EvaluateRenderSceneValidation(*checked.Target, *editor.GetEngine().GetAssetManager());
+			// M52 (the W52.1 review's finding 2): with the project's render layers, the list the scene's views extract with.
+			const auto render = EvaluateRenderSceneValidation(*checked.Target, *editor.GetEngine().GetAssetManager(), editor.GetProject().GetSettings().RenderLayers.Layers);
 			if (!render)
 				return std::unexpected(Error(render.error()).WithContext(std::format("validating rendering in scene '{}'", checked.File)));
 			DiagnosticSite site;
@@ -3000,10 +3006,11 @@ namespace Engine {
 				const std::string& code = collected->Diagnostic.Code;
 				if (code != SceneMultiplePrimaryCamerasCode && code != SceneNoPrimaryCameraCode)
 					continue;
+				// The cameras CheckCameras counts (M52: a target camera's Primary stays as its author left it).
 				std::vector<Entity> cameras;
 				scene.ForEachCanonical([&cameras](Entity entity)
 				{
-					if (entity.HasComponent<CameraComponent>())
+					if (IsViewCamera(entity))
 						cameras.push_back(entity);
 				});
 				// Several Primary cameras: the first in canonical order stays Primary. No Primary camera: the only one becomes it

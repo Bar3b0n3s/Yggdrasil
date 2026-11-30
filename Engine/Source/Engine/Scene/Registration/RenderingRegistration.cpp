@@ -271,7 +271,8 @@ namespace Engine {
 			.Version(1)
 			.Requires<CameraComponent>()
 			.Field("Layers", &CameraLayersComponent::Layers,
-				"Names of the project's RenderLayers the camera draws, at most 32; an undeclared name adds none (RENDER_LAYER_UNKNOWN).")
+				"Names of the project's RenderLayers the camera draws, at most 32; an undeclared name adds none (RENDER_LAYER_UNKNOWN), so an "
+				"empty list, or one of undeclared names, draws nothing.")
 			.Validate(&Utils::ValidateCameraLayers)
 			.Generate(&Utils::MakeCameraLayersValid);
 

@@ -216,6 +216,69 @@ namespace Engine {
 			CHECK_FALSE(assets.HasErrorDiagnostics());
 		}
 
+		// M52 (Docs/Decisions/0071-m52-camera-targets-and-render-layers.md decision 3J): a raw image is one quad over its rectangle
+		// with its UvRect as texture coordinates: a texture view's (its index, no texture), a texture's, or the white texel without
+		// a source; a texture that is missing or of another type draws nothing, counted and reported once a plan.
+		TEST_CASE("UiPass: a raw image samples its texture view or texture over its UV rectangle, and a texture that does not load draws nothing")
+		{
+			Test::InMemoryAssetManager assets;
+			PublishUiAssets(assets);
+			constexpr AssetHandle Missing{ 0xDEAD };
+			UiDrawList list;
+			const glm::vec4 tint(0.25f, 0.5f, 1.0f, 0.75f);
+			list.Items.push_back(UiDrawItem{ .Kind = UiDrawKind::RawImage, .Min = glm::vec2(0.0f), .Max = glm::vec2(16.0f, 8.0f), .Color = tint, .Filter = UiDrawFilter::Linear, .TextureView = 2, .UvRect = glm::vec4(0.25f, 0.25f, 0.5f, 0.5f) });
+			list.Items.push_back(UiDrawItem{ .Kind = UiDrawKind::RawImage, .Min = glm::vec2(16.0f, 0.0f), .Max = glm::vec2(32.0f, 8.0f), .Texture = SheetTexture, .UvRect = glm::vec4(-1.0f, 0.0f, 3.0f, 1.0f) });
+			list.Items.push_back(UiDrawItem{ .Kind = UiDrawKind::RawImage, .Min = glm::vec2(32.0f, 0.0f), .Max = glm::vec2(40.0f, 8.0f), .Color = tint });
+			list.Items.push_back(UiDrawItem{ .Kind = UiDrawKind::RawImage, .Min = glm::vec2(0.0f), .Max = glm::vec2(8.0f), .Texture = Missing });
+			list.Items.push_back(UiDrawItem{ .Kind = UiDrawKind::RawImage, .Min = glm::vec2(0.0f), .Max = glm::vec2(8.0f), .Texture = Sheet }); // a sheet
+			Test::ExpectLog missing(LogLevel::Error, std::string(AssetMissingCode));
+			Test::ExpectLog mismatch(LogLevel::Error, std::string(AssetTypeMismatchCode));
+			for (int frame = 0; frame < 2; ++frame)
+			{
+				CAPTURE(frame);
+				const UiPassPlan plan = PlanUiPass(list, assets);
+				REQUIRE(plan.Quads.size() == 3);
+				CHECK(plan.Quads[0]
+					== UiPassQuad{ .Min = glm::vec2(0.0f), .Max = glm::vec2(16.0f, 8.0f), .TexCoordMin = glm::vec2(0.25f), .TexCoordMax = glm::vec2(0.75f), .Color = tint, .Texture = AssetHandle{}, .Filter = UiDrawFilter::Linear, .TextureView = 2 });
+				CHECK(plan.Quads[1]
+					== UiPassQuad{ .Min = glm::vec2(16.0f, 0.0f), .Max = glm::vec2(32.0f, 8.0f), .TexCoordMin = glm::vec2(-1.0f, 0.0f), .TexCoordMax = glm::vec2(2.0f, 1.0f), .Texture = SheetTexture });
+				CHECK(plan.Quads[2] == UiPassQuad{ .Min = glm::vec2(32.0f, 0.0f), .Max = glm::vec2(40.0f, 8.0f), .Color = tint });
+				CHECK(plan.DrawnItems == 3);
+				CHECK(plan.SkippedItems == 2);
+			}
+			CHECK(missing.GetMatchCount() == 1);
+			CHECK(mismatch.GetMatchCount() == 1);
+		}
+
+		// M52 (decision 3I): a texture view's renderer plans no Screen canvas and no annotation, and every view only the World
+		// canvases whose layers its camera draws.
+		TEST_CASE("UiPass: a filter leaves out the Screen canvases and the World canvases of layers the view does not draw")
+		{
+			Test::InMemoryAssetManager assets;
+			UiDrawList list;
+			list.WorldCanvases.push_back(UiWorldCanvas{ .Canvas = UUID(5), .Size = glm::uvec2(32), .LayerMask = 1U << 1 });
+			UiDrawItem world = MakeImage(glm::vec2(0.0f), glm::vec2(8.0f));
+			world.WorldCanvas = 0;
+			list.Items.push_back(world);
+			list.Items.push_back(MakeImage(glm::vec2(0.0f), glm::vec2(8.0f)));
+			list.Annotations.push_back(UiAnnotation{ .Min = glm::vec2(0.0f), .Max = glm::vec2(4.0f), .Outline = true });
+			const UiPassPlan all = PlanUiPass(list, assets);
+			CHECK(all.DrawnItems == 2);
+			CHECK(all.Quads.size() == 2 + 4);
+			const UiPassPlan worldOnly = PlanUiPass(list, assets, { .ScreenCanvases = false });
+			CHECK(worldOnly.DrawnItems == 1);
+			REQUIRE(worldOnly.Quads.size() == 1);
+			CHECK(worldOnly.Quads[0].WorldCanvas == 0);
+			const UiPassPlan defaultLayer = PlanUiPass(list, assets, { .LayerMask = 1U });
+			CHECK(defaultLayer.DrawnItems == 1);
+			CHECK(defaultLayer.Quads.size() == 1 + 4);
+			CHECK(std::ranges::none_of(defaultLayer.Quads, [](const UiPassQuad& quad)
+			{
+				return quad.WorldCanvas != UiScreenCanvas;
+			}));
+			CHECK(PlanUiPass(list, assets, { .ScreenCanvases = false, .LayerMask = 1U }).Quads.empty());
+		}
+
 		TEST_CASE("UiPass: an item clipped away or without area draws nothing, and a sheet without a texture samples white")
 		{
 			Test::InMemoryAssetManager assets;

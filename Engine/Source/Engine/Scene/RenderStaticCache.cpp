@@ -236,13 +236,15 @@ namespace Engine {
 		const entt::registry& registry = scene.GetRegistry();
 		m_LastCellRebuilds = 0;
 
-		// M52: a new layer list in a scene that holds a RenderLayer may change any item's mask.
+		// M52: a new layer list in a scene that holds a RenderLayer may change any item's mask, as may the scene's coming to hold
+		// a RenderLayer or ceasing to.
 		const bool layered = HasRenderLayers(scene);
 		if (!std::ranges::equal(renderLayers, m_RenderLayers))
 		{
 			m_RenderLayers.assign(renderLayers.begin(), renderLayers.end());
 			m_RebuildAll = m_RebuildAll || layered;
 		}
+		m_RebuildAll = m_RebuildAll || layered != m_Layered;
 		m_Layered = layered;
 
 		// What may have changed: the dirty entities, those of the world changes that are static or held, and those still on
@@ -271,6 +273,9 @@ namespace Engine {
 					m_Dirty.push_back(entity);
 			}
 		}
+		// A full pass resolves every item's mask; otherwise the recorded RenderLayer changes' subtrees are resolved again below.
+		if (m_RebuildAll)
+			m_LayerChanges.clear();
 		m_RebuildAll = false;
 		m_Dirty.insert(m_Dirty.end(), m_ChainMatrixEntities.begin(), m_ChainMatrixEntities.end());
 		m_ChainMatrixEntities.clear();
@@ -279,6 +284,7 @@ namespace Engine {
 		for (const entt::entity entity : m_Dirty)
 			Evaluate(entity);
 		m_Dirty.clear();
+		RefreshChangedLayers(); // M52
 
 		// Only a reparent or a sibling move reorders entities that stay, and neither need change a matrix. M52: either may move
 		// an item under another RenderLayer.
@@ -352,10 +358,61 @@ namespace Engine {
 		m_Dirty.push_back(entity);
 	}
 
-	void RenderStaticCache::OnRenderLayerChanged(entt::registry& /*registry*/, entt::entity /*entity*/)
+	void RenderStaticCache::OnRenderLayerChanged(entt::registry& /*registry*/, entt::entity entity)
 	{
-		m_Dirty = {};
-		m_RebuildAll = true;
+		// The lead's decision on the W52.1 review's follow-up 1: the entity, for its subtree's items; bounded as the dirty marks
+		// are, an overflow making the next refresh a full pass.
+		if (m_RebuildAll)
+			return;
+		const size_t capacity = std::max(Utils::MinStaticDirtyEntries, Utils::StaticDirtyEntriesPerEntity * m_Scene->GetEntityCount());
+		if (m_LayerChanges.size() >= capacity)
+		{
+			m_LayerChanges = {};
+			m_Dirty = {};
+			m_RebuildAll = true;
+			return;
+		}
+		m_LayerChanges.push_back(entity);
+	}
+
+	void RenderStaticCache::RefreshChangedLayers()
+	{
+		if (m_LayerChanges.empty())
+			return;
+		const Scene& scene = *m_Scene;
+		const entt::registry& registry = scene.GetRegistry();
+		std::ranges::sort(m_LayerChanges);
+		m_LayerChanges.erase(std::unique(m_LayerChanges.begin(), m_LayerChanges.end()), m_LayerChanges.end());
+		// Each recorded entity's subtree, depth first; an entity in several recorded subtrees is resolved once a subtree, which
+		// gives the same mask.
+		std::vector<ConstEntity> pending;
+		for (const entt::entity root : m_LayerChanges)
+		{
+			if (!registry.valid(root))
+				continue; // destroyed: its subtree left through the structural change
+			pending.emplace_back(root, &scene);
+			while (!pending.empty())
+			{
+				const ConstEntity entity = pending.back();
+				pending.pop_back();
+				if (const EntitySlot* slot = FindSlot(entity.GetHandle()); slot != nullptr && slot->Item != NoItem)
+				{
+					const uint32_t mask = m_Layered ? ResolveRenderLayerMask(entity, m_RenderLayers) : DefaultRenderLayerMask;
+					MeshDrawItem& item = m_Items[slot->Item];
+					if (item.LayerMask != mask)
+					{
+						item.LayerMask = mask;
+						MarkCellDirty(slot->Cell);
+					}
+				}
+				for (const UUID child : entity.GetChildren())
+				{
+					if (const ConstEntity found = scene.FindEntityByID(child); found.IsValid())
+						pending.push_back(found);
+				}
+			}
+		}
+		m_LayerChanges.clear();
 	}
 
 	void RenderStaticCache::RefreshLayerMasks()
@@ -497,13 +554,14 @@ namespace Engine {
 		published->Version = ++m_LastVersion;
 		published->Items.reserve(cell.Entities.size());
 		published->PickTable.reserve(cell.Entities.size());
+		published->LayerMask = 0; // M52: the OR of its items' masks
 		for (const entt::entity entity : cell.Entities)
 		{
 			const MeshDrawItem& item = m_Items[FindSlot(entity)->Item];
 			published->Items.push_back(item);
 			published->PickTable.push_back(item.Entity);
 			published->Dissolving = published->Dissolving || item.Parameters.DissolveAmount > 0.0f;
-			published->LayerMask |= item.LayerMask; // M52
+			published->LayerMask |= item.LayerMask;
 		}
 		cell.Published = std::move(published);
 	}
