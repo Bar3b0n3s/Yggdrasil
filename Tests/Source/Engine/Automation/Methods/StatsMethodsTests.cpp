@@ -50,6 +50,11 @@ namespace Engine {
 			stats.CulledPlanarReflections = 6;
 			stats.WaterSurfaces = 3; // M47
 			stats.Underwater = true;
+			// M52 (Docs/Decisions/0071-m52-camera-targets-and-render-layers.md decision 3M): the texture views.
+			stats.TextureViews = 2;
+			stats.SkippedTextureViews = 1;
+			stats.DroppedTextureViews = 3;
+			stats.TextureViewCameras = { UUID(0x31), UUID(0x32), UUID(0x33) };
 			stats.PlanarReflectionEntities = { UUID(0x2a), UUID(0x17) };
 			// M43 (Docs/Decisions/0061-m43-static-scenery.md decision 3): the static set, its cells seen, the dynamic items.
 			stats.StaticItems = 20000;
@@ -94,6 +99,10 @@ namespace Engine {
 			CHECK(summary.CulledPlanarReflections == 6);
 			CHECK(summary.WaterSurfaces == 3);
 			CHECK(summary.Underwater);
+			CHECK(summary.TextureViews == 2);
+			CHECK(summary.SkippedTextureViews == 1);
+			CHECK(summary.DroppedTextureViews == 3);
+			CHECK(summary.TextureViewCameras == std::vector<std::string>{ UUID(0x31).ToString(), UUID(0x32).ToString(), UUID(0x33).ToString() });
 			CHECK(summary.PlanarReflectionEntities == std::vector<std::string>{ UUID(0x2a).ToString(), UUID(0x17).ToString() });
 			CHECK(summary.StaticItems == 20000);
 			CHECK(summary.StaticCells == 64);
@@ -152,6 +161,8 @@ namespace Engine {
 			CHECK(unavailable.FoliageCells == 0);
 			CHECK(unavailable.FoliageCellsVisible == 0);
 			CHECK(unavailable.FoliageInstancesVisible == 0);
+			CHECK(unavailable.TextureViews == 0);
+			CHECK(unavailable.TextureViewCameras.empty());
 		}
 
 		TEST_CASE("StatsGet: play reports the live script heap and limits without advancing time")

@@ -20,6 +20,7 @@
 #include "Engine/Scene/Components/ReflectionProbeComponent.h"
 #include "Engine/Scene/Entity.h"
 #include "Engine/Scene/RenderExtraction.h"
+#include "Engine/Scene/RenderLayers.h"
 #include "Engine/Scene/Scene.h"
 #include "Engine/Scene/TransformSystem.h"
 
@@ -60,32 +61,6 @@ namespace Engine {
 			Buffer Bytes{};
 			bool Relightable = false;
 		};
-
-		// The scene's snapshot as every capture renders it (the camera is the capture's own): the scene's meshes, lights,
-		// environment and post-processing at the project's rendering quality, cleared to black where no environment's skybox
-		// draws, so a probe sees the scene's light and nothing an editor's clear colour adds. The scene's world matrices are
-		// current (BakeLighting updates them first).
-		[[nodiscard]] static Result<RenderSnapshot> ExtractBakeSnapshot(EditorContext& editor, const Scene& scene)
-		{
-			const ProjectSettings& settings = editor.GetProject().GetSettings();
-			RenderExtractionRequest request;
-			request.Camera = RenderCameraSource::Explicit;
-			request.ExplicitCamera.NearClip = ProbeNearClip;
-			request.ExplicitCamera.FarClip = ProbeFarClip;
-			request.ExplicitCamera.ClearColor = glm::vec3(0.0f);
-			request.Width = IrradianceProbeFaceSize;
-			request.Height = IrradianceProbeFaceSize;
-			request.Quality = { .ShadowMapSize = settings.Rendering.ShadowMapSize,
-				.SsaoHalfResolution = settings.Rendering.SsaoHalfResolution,
-				.MaxShadedLights = settings.Rendering.MaxShadedLights,
-				.SsrHalfResolution = settings.Rendering.SsrHalfResolution };
-			request.SortingLayers = settings.SortingLayers.Layers;
-			ENGINE_TRY_ASSIGN(RenderSnapshot snapshot, ExtractRenderSnapshot(scene, request));
-			snapshot.Camera.ClearColor = glm::vec3(0.0f);
-			snapshot.Camera.ClearToSkybox = true;
-			snapshot.SceneRevision = scene.GetRevision();
-			return snapshot;
-		}
 
 		// The probes of `scene` the options select, in canonical entity order, effectively enabled ones only.
 		[[nodiscard]] static std::vector<PendingProbe> CollectProbes(const Scene& scene, const LightingBakeOptions& options)
@@ -262,6 +237,31 @@ namespace Engine {
 
 	}
 
+	Result<RenderSnapshot> ExtractLightingBakeSnapshot(EditorContext& editor, const Scene& scene)
+	{
+		const ProjectSettings& settings = editor.GetProject().GetSettings();
+		RenderExtractionRequest request;
+		request.Camera = RenderCameraSource::Explicit;
+		request.ExplicitCamera.NearClip = Utils::ProbeNearClip;
+		request.ExplicitCamera.FarClip = Utils::ProbeFarClip;
+		request.ExplicitCamera.ClearColor = glm::vec3(0.0f);
+		request.Width = Utils::IrradianceProbeFaceSize;
+		request.Height = Utils::IrradianceProbeFaceSize;
+		request.Quality = { .ShadowMapSize = settings.Rendering.ShadowMapSize,
+			.SsaoHalfResolution = settings.Rendering.SsaoHalfResolution,
+			.MaxShadedLights = settings.Rendering.MaxShadedLights,
+			.SsrHalfResolution = settings.Rendering.SsrHalfResolution };
+		request.SortingLayers = settings.SortingLayers.Layers;
+		request.RenderLayers = settings.RenderLayers.Layers;
+		if (const ConstEntity primary = FindPrimaryCamera(scene); primary.IsValid())
+			request.ExplicitCamera.LayerMask = ComputeCameraLayerMask(primary, request.RenderLayers);
+		ENGINE_TRY_ASSIGN(RenderSnapshot snapshot, ExtractRenderSnapshot(scene, request));
+		snapshot.Camera.ClearColor = glm::vec3(0.0f);
+		snapshot.Camera.ClearToSkybox = true;
+		snapshot.SceneRevision = scene.GetRevision();
+		return snapshot;
+	}
+
 	Result<LightingBakeResult> BakeLighting(EditorContext& editor, OpenSceneId scene, const LightingBakeOptions& options)
 	{
 		if (!editor.HasProject())
@@ -301,7 +301,7 @@ namespace Engine {
 					.WithHint("bake in a rendering editor: start it without --renderer none"));
 		}
 
-		ENGINE_TRY_ASSIGN(const RenderSnapshot snapshot, Utils::ExtractBakeSnapshot(editor, bakedScene));
+		ENGINE_TRY_ASSIGN(const RenderSnapshot snapshot, ExtractLightingBakeSnapshot(editor, bakedScene));
 		ENGINE_TRY_ASSIGN(const VfsPath folder, Utils::GetBakeFolder(*scenePath));
 		// M45: under an enabled Sky, the volumes' probes are relight captures of this snapshot.
 		std::optional<RenderSnapshot> relight;

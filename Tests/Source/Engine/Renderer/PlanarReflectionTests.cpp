@@ -1411,6 +1411,60 @@ namespace Engine {
 			device.RunGarbageCollection();
 		}
 
+		// M52 (Docs/Decisions/0071-m52-camera-targets-and-render-layers.md decision 3I; the W52.2 review's finding 3): a mirror view
+		// keeps its view's layers. On the Minimap layer, which the view's camera leaves out: an emitter with a particle in front of
+		// the camera and one with two behind it (which only the mirror sees), a blue icon behind the camera and the wavy terrain
+		// under the mirror. Neither the view nor its mirror view draws them, so the scene colour is the one without them; a camera
+		// of every layer draws them, and the glass shows the first particle's orange.
+		TEST_CASE("PlanarReflections: a mirror view leaves out the particles, meshes and terrains of layers its view's camera leaves out"
+			* doctest::test_suite(Test::GpuSuite))
+		{
+			Test::HeadlessGpuFixture gpu;
+			ENGINE_REQUIRE_GPU(gpu);
+			GraphicsDevice& device = gpu.GetDevice();
+			{
+				Test::SceneRendererIntegrationFixture fixture(gpu, Size, Size);
+				PublishAssets(fixture);
+				constexpr uint32_t Minimap = 1U << 1;
+				RenderSnapshot without = MakeMirrorScene(fixture);
+				without.Lights = { LightData{ .Type = RenderLightType::Directional, .Intensity = 1.0f, .Direction = glm::normalize(glm::vec3(0.3f, -1.0f, 0.2f)) } };
+				without.Camera.LayerMask = DefaultRenderLayerMask;
+				RenderSnapshot with = without;
+				const std::array<ParticleItem, 3> particles = { ParticleItem{ .Position = glm::vec3(0.6f, -0.4f, -1.5f), .Size = 0.3f, .Color = glm::vec4(0.2f, 1.0f, 0.4f, 1.0f) },
+					ParticleItem{ .Position = glm::vec3(-0.3f, 0.2f, 1.2f), .Size = 0.6f, .Color = glm::vec4(1.0f, 0.5f, 0.2f, 1.0f) },
+					ParticleItem{ .Position = glm::vec3(0.3f, -0.1f, 1.6f), .Size = 0.5f, .Color = glm::vec4(0.2f, 0.6f, 1.0f, 0.7f) } };
+				with.ParticleEmitters.push_back(ParticleEmitterItem{ .Texture = ParticleTextureHandle, .First = 0, .Count = 1, .Entity = UUID(70), .LayerMask = Minimap });
+				with.ParticleEmitters.push_back(ParticleEmitterItem{ .Texture = ParticleTextureHandle, .First = 1, .Count = 2, .Entity = UUID(71), .LayerMask = Minimap });
+				with.Particles.insert(with.Particles.end(), particles.begin(), particles.end());
+				with.Meshes.push_back(MeshDrawItem{ .World = glm::translate(glm::mat4(1.0f), glm::vec3(0.0f, 0.7f, 2.0f)) * glm::scale(glm::mat4(1.0f), glm::vec3(0.3f)),
+					.Mesh = QuadMeshHandle,
+					.Materials = { BlueMaterialHandle },
+					.Entity = UUID(72),
+					.LayerMask = Minimap });
+				TerrainItem terrain;
+				terrain.World = glm::translate(glm::mat4(1.0f), glm::vec3(-4.0f, -1.6f, -2.5f));
+				terrain.Heightfield = HeightfieldHandle;
+				terrain.Size = glm::vec2(8.0f);
+				terrain.HeightScale = 0.3f;
+				terrain.Layers = { TerrainLayerItem{ .Tint = glm::vec3(0.2f, 0.7f, 0.25f), .Tiling = 3.0f, .Roughness = 0.8f } };
+				terrain.Entity = UUID(73);
+				terrain.LayerMask = Minimap;
+				with.Terrains.push_back(std::move(terrain));
+				const std::vector<glm::dvec4> reference = RenderSceneColor(device, fixture, without);
+				const std::vector<glm::dvec4> filtered = RenderSceneColor(device, fixture, with);
+				CHECK(fixture.Renderer().GetRenderStats().PlanarReflections == 1);
+				CHECK(filtered == reference);
+				RenderSnapshot all = with;
+				all.Camera.LayerMask = AllRenderLayers;
+				const std::vector<glm::dvec4> unfiltered = RenderSceneColor(device, fixture, all);
+				CHECK(unfiltered != reference);
+				const glm::dvec3 orange = Texel(unfiltered, 30, 30);
+				CHECK(orange.r > 0.8);
+				CHECK(orange.b < 0.4);
+			}
+			device.RunGarbageCollection();
+		}
+
 		// An emitting floor that crosses the glass's plane, at heights that move the junction across a pixel: the prepass and
 		// the forward passes clip it at the plane with the same exact distance (Common/ClipPlane.slang), so its reflection meets
 		// the floor with no pixel of the reflection's clear colour between them.

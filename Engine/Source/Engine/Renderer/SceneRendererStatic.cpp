@@ -26,6 +26,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <format>
+#include <iterator>
 #include <map>
 #include <optional>
 #include <ranges>
@@ -567,6 +568,13 @@ namespace Engine {
 		for (const Detail::SceneRendererStaticCellRef& reference : frame.StaticCells)
 		{
 			const Detail::SceneRendererStaticCell& cell = *reference.Prepared;
+			// M52 (Docs/Decisions/0071-m52-camera-targets-and-render-layers.md decision 3I): first, a cell none of whose items'
+			// layers the camera draws is skipped whole (a mirror view's camera keeps its view's mask), and in a mixed cell (some of
+			// whose items' layers it leaves out) each item is tested below; a cell it draws whole tests none.
+			const uint32_t cellLayers = cell.Cell->LayerMask;
+			if (!Detail::IsDrawnByLayers(cellLayers, camera.LayerMask))
+				continue;
+			const bool mixedLayers = (cellLayers & ~camera.LayerMask) != 0;
 			if (cell.NonFinite.has_value() && status.has_value())
 			{
 				status = MakeError(ErrorCode::InvalidArgument, "the world matrix of entity {} in the render snapshot's static set is not finite; its draw is skipped",
@@ -630,6 +638,8 @@ namespace Engine {
 			for (uint32_t itemIndex = 0; itemIndex < cell.Items.size(); ++itemIndex)
 			{
 				const Detail::SceneRendererStaticItem& item = cell.Items[itemIndex];
+				if (mixedLayers && !Detail::IsDrawnByLayers(cell.Cell->Items[itemIndex].LayerMask, camera.LayerMask))
+					continue; // M52
 				if (!item.Finite || !item.Drawable)
 					continue;
 				// M46 (decision 3D): the item's levels in this view; an item at or beyond its CullDistance draws nothing.
@@ -715,12 +725,43 @@ namespace Engine {
 	void SceneRenderer::State::PrepareStaticShadows(Detail::SceneRendererFrame& frame, const ShadowCasterView& view)
 	{
 		frame.StaticShadowCells.clear();
+		// M52 (Docs/Decisions/0071-m52-camera-targets-and-render-layers.md decision 3I; the lead's answer of 2026-11-30): the
+		// casters of the items whose layers the camera draws, before the faces' buckets, so a face's M29 signature hashes only the
+		// casters it draws. A cell it draws whole keeps its prepared casters (no copy: every scene without layers); a cell it
+		// draws none of is left out; a mixed cell's drawn casters are copied, by value (no pointer into the cell), into a list
+		// the frame owns for the render, which outlives the Shadows stage's recording. The lists are filled first, then the
+		// cells borrow them, so no span points into a list that grows.
+		const uint32_t layerMask = frame.Camera.LayerMask;
+		const auto isMixed = [layerMask](const Detail::SceneRendererStaticCell& cell)
+		{
+			return (cell.Cell->LayerMask & ~layerMask) != 0 && Detail::IsDrawnByLayers(cell.Cell->LayerMask, layerMask);
+		};
+		frame.StaticShadowCasterLists.clear();
 		for (const Detail::SceneRendererStaticCellRef& reference : frame.StaticCells)
 		{
 			const Detail::SceneRendererStaticCell& cell = *reference.Prepared;
-			if (cell.Casters.empty())
+			if (cell.Casters.empty() || !isMixed(cell))
 				continue;
-			frame.StaticShadowCells.push_back({ .Box = cell.CasterBox, .Unbounded = cell.CastersUnbounded, .FirstRecord = reference.FirstRecord, .Casters = cell.Casters });
+			std::vector<StaticShadowCaster>& drawn = frame.StaticShadowCasterLists.emplace_back();
+			std::ranges::copy_if(cell.Casters, std::back_inserter(drawn), [&cell, layerMask](const StaticShadowCaster& caster)
+			{
+				return Detail::IsDrawnByLayers(cell.Cell->Items[caster.Item].LayerMask, layerMask);
+			});
+		}
+		size_t list = 0;
+		for (const Detail::SceneRendererStaticCellRef& reference : frame.StaticCells)
+		{
+			const Detail::SceneRendererStaticCell& cell = *reference.Prepared;
+			if (cell.Casters.empty() || !Detail::IsDrawnByLayers(cell.Cell->LayerMask, layerMask))
+				continue;
+			std::span<const StaticShadowCaster> casters = cell.Casters;
+			if (isMixed(cell))
+			{
+				casters = frame.StaticShadowCasterLists[list++];
+				if (casters.empty())
+					continue;
+			}
+			frame.StaticShadowCells.push_back({ .Box = cell.CasterBox, .Unbounded = cell.CastersUnbounded, .FirstRecord = reference.FirstRecord, .Casters = casters });
 		}
 		if (frame.StaticShadowCells.empty())
 			return;

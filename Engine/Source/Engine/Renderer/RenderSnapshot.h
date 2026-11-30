@@ -55,8 +55,12 @@
 // ApplySkyLightDriving). M47's contract (C47, Docs/Decisions/0065-m47-water.md decisions 2 and 3; phase 8's ledger) added
 // the waters (MaxWaterWaves, RenderWaterShape, WaterWaveItem, WaterItem, Waters). M49 (Docs/Decisions/0068-m49-scatter.md
 // decision 3E; phase 9's ledger, which gives M49 the snapshot for the phase) added the scatter (FoliageLayerItem, FoliageItem,
-// Foliage) last: one item per Foliage, which the renderer expands into static cells (Renderer/RenderFoliage.h), since
-// extraction never reads an asset. Additions are frozen-header changes reviewed by their contract owner; no member here
+// Foliage): one item per Foliage, which the renderer expands into static cells (Renderer/RenderFoliage.h), since extraction
+// never reads an asset. M52 (Docs/Decisions/0071-m52-camera-targets-and-render-layers.md decision 3D; ADR 0060's phase-9
+// ledger: after M49) added the render layers (MaxRenderLayers, DefaultRenderLayerMask, AllRenderLayers; CameraData::LayerMask
+// and a LayerMask last in the mesh, text, sprite, tilemap, particle emitter, terrain and water items) and the texture views
+// (the bounds, RenderTextureViewPath, TextureViewItem, TextureViews) last. Additions are frozen-header changes reviewed by
+// their contract owner; no member here
 // changes meaning.
 // A plain value type: copyable, movable, thread-compatible.
 //
@@ -68,9 +72,9 @@
 // resource. SelectedEntities (a handful of UUIDs, copied from the host's selection) and the nested containers (a mesh
 // item's Materials, JointPalette and MorphWeights, a text's Text, the annotations' label list, a terrain item's Layers)
 // keep the default allocator; M26's ParticleEmitters, Particles, IrradianceVolumes, ReflectionProbes and Terrains, M42's
-// PlanarReflections, M47's Waters and M49's Foliage are the snapshot's own containers and follow the rule (a foliage item's
-// Layers keep the default allocator). M43's StaticSet is no container of the snapshot's: it is shared, immutable data
-// (Ref<const RenderStaticSet>) that snapshots of the same scene hold together.
+// PlanarReflections, M47's Waters, M49's Foliage and M52's TextureViews are the snapshot's own containers and follow the rule
+// (a foliage item's Layers keep the default allocator). M43's StaticSet is no container of the snapshot's: it is shared,
+// immutable data (Ref<const RenderStaticSet>) that snapshots of the same scene hold together.
 //
 // The output stage (M18, decisions 5 to 8): a view renders its scene at the scene resolution of RenderOutputSettings (the
 // view's size by default, which renders exactly as before the output stage), then the output stage upscales the scene image
@@ -268,6 +272,15 @@ namespace Engine {
 		End
 	};
 
+	// M52 (Docs/Decisions/0071-m52-camera-targets-and-render-layers.md decision 3C): render layers. An item draws in a view only
+	// when its LayerMask and the camera's share a bit (the layer filter, Architecture §8.3): bit i is the project's
+	// RenderLayers.Layers[i] (Scene/RenderLayers.h resolves the masks), at most MaxRenderLayers of them, the first "Default".
+	// An item without a RenderLayer above its entity is in Default; a camera without CameraLayers draws every layer.
+	inline constexpr uint32_t MaxRenderLayers = 32;
+	inline constexpr uint32_t DefaultRenderLayerMask = 1u;
+	inline constexpr uint32_t AllRenderLayers = 0xFFFFFFFFu;
+	static_assert(DefaultRenderLayerMask == 1u, "UiWorldCanvas::LayerMask's default (UiDrawList.h, included above) spells it");
+
 	// The view's camera (§8.2 "view, projection (reverse-Z), position, viewport, exposure").
 	struct CameraData
 	{
@@ -299,6 +312,10 @@ namespace Engine {
 		std::optional<glm::mat4> PreviousViewProjection{};
 		glm::vec2 Jitter = glm::vec2(0.0f);
 		float DeltaTime = 0.0f;
+		// M52 (decision 3D; ADR 0060's phase-9 ledger: after DeltaTime): the render layers the view draws, the camera's
+		// CameraLayers resolved (ComputeCameraLayerMask) for the Primary and Entity sources, ExplicitRenderCamera::LayerMask
+		// for Explicit (every layer by default).
+		uint32_t LayerMask = AllRenderLayers;
 	};
 
 	// M31 (Docs/Decisions/0046-m31-material-parameters.md decisions 2 and 3): an item's per-entity material parameters, its
@@ -390,6 +407,8 @@ namespace Engine {
 		MeshMaterialParameters Parameters{};
 		// M46 (decision 3C; ADR 0060's phase-8 ledger: appended): the entity's RenderDistance, or its defaults.
 		MeshDrawDistance Distance{};
+		// M52 (decision 3D; ADR 0060's phase-9 ledger: last): the entity's render layer (ResolveRenderLayerMask).
+		uint32_t LayerMask = DefaultRenderLayerMask;
 	};
 
 	// One light (§8.2: directional, point, spot). The renderer culls them on the CPU and lights with at most
@@ -508,6 +527,7 @@ namespace Engine {
 		bool Billboard = false;
 		glm::mat4 World = glm::mat4(1.0f); // World: the entity's rendered world matrix (§5.2); unused for Screen
 		UUID Entity{};
+		uint32_t LayerMask = DefaultRenderLayerMask; // M52 (decision 3D): the entity's render layer, Screen and World texts alike
 	};
 
 	// The output stage of one view (M18, C18.1, R-2D-PIXEL; Docs/Decisions/0029-m18-contract.md decisions 5 to 8). Its
@@ -588,6 +608,7 @@ namespace Engine {
 		// flat normal. Unlit sprites ignore it.
 		AssetHandle NormalMap{};
 		UUID Entity{};
+		uint32_t LayerMask = DefaultRenderLayerMask; // M52 (decision 3D): the entity's render layer
 	};
 
 	// M21 (C21.2; Docs/Decisions/0032-m21-contract.md decision 20): what a 2D light lights (Light2DComponent's Light2DType).
@@ -630,6 +651,7 @@ namespace Engine {
 		// entity order). Tilemaps of one DrawPosition draw in their order in Tilemaps.
 		uint32_t DrawPosition = 0;
 		UUID Entity{};
+		uint32_t LayerMask = DefaultRenderLayerMask; // M52 (decision 3D): the entity's render layer
 	};
 
 	// M26 (C26.1, C-PART; Docs/Decisions/0037-m26-contract.md decision 7): how a ParticleEmitter's particles are blended
@@ -715,6 +737,7 @@ namespace Engine {
 		glm::vec3 PlaneUp = glm::vec3(0.0f, 0.0f, -1.0f);
 		float FrameCycles = 1.0f;
 		uint64_t Incarnation = 0;
+		uint32_t LayerMask = DefaultRenderLayerMask; // M52 (decision 3D): the emitter entity's render layer
 	};
 
 	// One IrradianceVolume to light with (M26, C26.1, R-GI-PROBE; decision 16), from render extraction: every effectively
@@ -774,7 +797,8 @@ namespace Engine {
 		bool ReceiveShadows = true;
 		float LodBias = 1.0f;
 		UUID Entity{};
-		uint32_t PickId = 0; // 0: not pickable; otherwise PickTable[PickId - 1] is Entity, as a mesh item's
+		uint32_t PickId = 0;                         // 0: not pickable; otherwise PickTable[PickId - 1] is Entity, as a mesh item's
+		uint32_t LayerMask = DefaultRenderLayerMask; // M52 (decision 3D): the entity's render layer
 	};
 
 	// M32 (Docs/Decisions/0047-m32-fog-ssr.md decisions 3 and 4): the scene's FogComponent, from render extraction: the first
@@ -950,6 +974,35 @@ namespace Engine {
 		std::optional<std::array<float, MaxWaterWaves>> PreviousPhases{};
 		UUID Entity{};
 		uint32_t PickId = 0; // 0: not pickable; otherwise PickTable[PickId - 1] is Entity, after the terrains'
+		// M52 (decision 3D): the entity's render layer; a water the view's camera leaves out is no planar candidate either.
+		uint32_t LayerMask = DefaultRenderLayerMask;
+	};
+
+	// M52 (Docs/Decisions/0071-m52-camera-targets-and-render-layers.md decisions 3A and 3D; ADR 0060's phase-9 ledger: after
+	// M49's foliage types): the bounds of a CameraTarget, shared by its registration and the renderer: a texture view's width
+	// and height in pixels, and the largest UpdateInterval.
+	inline constexpr uint32_t MinTextureViewSize = 16;
+	inline constexpr uint32_t MaxTextureViewSize = 2048;
+	inline constexpr uint32_t MaxTextureViewInterval = 60;
+
+	// M52 (decision 3G): CameraTargetPath, without including Scene.
+	enum class RenderTextureViewPath : uint8_t
+	{
+		Simple, // the view's post without GTAO, SSR, bloom, TAA or FXAA; no shadows or planar reflections
+		Full    // the view's post with the texture view's own TAA and exposure history, shadows and planar reflections
+	};
+
+	// M52 (decision 3D): one texture view of the snapshot: a camera with a CameraTarget whose image a drawn raw image shows
+	// (UiDrawItem::TextureView indexes it). Camera is the target camera's CameraData at its rendered pose, made for Width x
+	// Height with its LayerMask, its temporal inputs empty (the renderer's texture view keeps its own camera history). A
+	// renderer draws the first MaxTextureViewsPerView of them (Renderer/TextureViews.h), each on its interval.
+	struct TextureViewItem
+	{
+		CameraData Camera{};
+		uint32_t Width = 256;        // MinTextureViewSize to MaxTextureViewSize
+		uint32_t Height = 256;       // MinTextureViewSize to MaxTextureViewSize
+		uint32_t UpdateInterval = 1; // 1 to MaxTextureViewInterval
+		RenderTextureViewPath Path = RenderTextureViewPath::Simple;
 	};
 
 	// M49 (Docs/Decisions/0068-m49-scatter.md decision 3E): one layer of a Foliage as its instances draw: the FoliageLayer's
@@ -1076,6 +1129,11 @@ namespace Engine {
 		// item per effectively enabled Foliage with Instances, in canonical order; the renderer draws their instances as static
 		// cells (Renderer/RenderFoliage.h), so they take static pick ids and no entry of PickTable.
 		std::pmr::vector<FoliageItem> Foliage{};
+		// M52 (Docs/Decisions/0071-m52-camera-targets-and-render-layers.md decision 3D; ADR 0060's phase-9 ledger: after M49's
+		// Foliage, the last member): one item per effectively enabled camera with a CameraTarget that a drawn raw image names
+		// (UiDrawItem::TextureView indexes it), in canonical order of the cameras, each once. The renderer renders the first
+		// four into images its Ui pass samples (Renderer/TextureViews.h); a camera nothing shows renders nothing.
+		std::pmr::vector<TextureViewItem> TextureViews{};
 	};
 
 	// World ray through pixel centre (x + 0.5, y + 0.5), top-left origin, in Camera.ViewportWidth/Height: scene pixels (M18:

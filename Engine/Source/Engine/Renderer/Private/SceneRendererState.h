@@ -43,6 +43,7 @@
 #include "Engine/Renderer/TaaPass.h"
 #include "Engine/Renderer/TerrainPass.h"
 #include "Engine/Renderer/TextRenderer.h"
+#include "Engine/Renderer/TextureViews.h"
 #include "Engine/Renderer/TonemapPass.h"
 #include "Engine/Renderer/UpscalePass.h"
 #include "Engine/Renderer/WaterPass.h"
@@ -56,10 +57,12 @@
 #include "Shared/ViewConstants.h"
 #include "Shared/WindConstants.h"
 
+#include <algorithm>
 #include <array>
 #include <cstddef>
 #include <cstdint>
 #include <functional>
+#include <iterator>
 #include <limits>
 #include <map>
 #include <optional>
@@ -513,6 +516,47 @@ namespace Engine {
 			ParticlePassPlan ParticlePlan{};
 		};
 
+		// M52 (Docs/Decisions/0071-m52-camera-targets-and-render-layers.md decisions 3F and 3G): what a child renderer renders its
+		// parent's snapshot as (SceneRenderer::State::TextureViewOverride, set by the parent around the child's Render), read in
+		// place of the snapshot's camera, post-processing and flags: Camera, the texture view's (TextureViewItem::Camera with the
+		// slot's camera history: its previous unjittered view-projection, its jitter and the delta time since its last render);
+		// Path; Post, the snapshot's (Full) or the Simple path's (no GTAO, SSR, bloom, TAA or FXAA, Manual exposure); and, for a
+		// Simple view, AdaptedExposure, the parent's adapted exposure of its last render (its ExposureStateBuffer) when the
+		// parent exposes by Auto and continues its history, else null (ExposureEV alone). A child draws Lit with no flags, at
+		// the default output stage, with no Screen canvas, screen text, debug draw, annotation or editor overlay, and renders
+		// no texture view of its own.
+		struct TextureViewOverride
+		{
+			CameraData Camera{};
+			RenderTextureViewPath Path = RenderTextureViewPath::Simple;
+			PostProcessSettings Post{};
+			nvrhi::IBuffer* AdaptedExposure = nullptr;
+		};
+
+		// M52 (decisions 3F to 3H and 3L): one texture view slot of a view (SceneRenderer::State::TextureViewSlots,
+		// SceneRendererTextureViews.cpp): the camera it renders (its entity), its child renderer at the target's size (created
+		// without a recreation registration: the parent's hooks cover it, GpuRecreation.h), its image (TextureViewImageFormat at
+		// the target's size: the child's final image copied after each of its renders, kept between them; HasImage once one was
+		// copied), and the camera history its child renders with: the previous unjittered view-projection (empty before its
+		// first render and after a reset), the jitter's frame, the delta time summed since its last render, and the projection
+		// kind and size the history was made for. TextureViewImageFormat: the image's format, the sRGB view of the child's final
+		// image (LdrColorFormat), so the Ldr quads that sample it decode the display-encoded bytes the copy reinterprets and
+		// encode them again unchanged (decision 3F).
+		inline constexpr nvrhi::Format TextureViewImageFormat = nvrhi::Format::SRGBA8_UNORM;
+		struct SceneRendererTextureViewSlot
+		{
+			UUID Camera{};
+			Scope<SceneRenderer> Renderer{};
+			nvrhi::TextureHandle Image{};
+			bool HasImage = false;
+			std::optional<glm::mat4> PreviousViewProjection{};
+			uint32_t JitterFrame = 0;
+			float DeltaTime = 0.0f;
+			RenderProjection ProjectionKind = RenderProjection::Perspective;
+			uint32_t Width = 0;
+			uint32_t Height = 0;
+		};
+
 		// M18 (C18.1, decision 1): what the stage functions of one Render share (SceneRenderer::State's Record*Stage). Render
 		// fills the first group before the Prepare stage; each later group is filled by the stage it names and read by the
 		// stages after it. These members are the frozen hand-over between stream A (Prepare to LdrPost) and stream F
@@ -688,6 +732,24 @@ namespace Engine {
 			uint32_t FoliageInstancesVisible = 0;
 			StaticShadowSet StaticShadows{};
 			std::vector<StaticShadowCell> StaticShadowCells{};
+			// M52 (Docs/Decisions/0071-m52-camera-targets-and-render-layers.md decisions 3F and 3I; ADR 0060's phase-9 ledger: after
+			// M49's frame foliage range). Set by Render before the Prepare stage: the texture view this render draws as a child
+			// renderer (null for a view's own render), and what every stage reads in place of the snapshot's members: Flags (the
+			// snapshot's; none in a child) and Post (the snapshot's, or the child's path's; never null once Render set it). Set by
+			// the Prepare stage (PrepareStaticShadows): the shadow casters of a mixed static cell's items that the camera's layers
+			// draw (a cell some of whose items' layers the camera leaves out), which StaticShadowCells' spans borrow for the
+			// render. Set by the Deform stage's TextureViews rows (RecordTextureViews): the image each slot shows this render
+			// (null for a slot without one: its raw images draw their Color), which the Ui pass samples, and RenderStats' four
+			// texture-view fields.
+			const TextureViewOverride* TextureView = nullptr;
+			RenderViewFlags Flags = RenderViewFlags::None;
+			const PostProcessSettings* Post = nullptr;
+			std::vector<std::vector<StaticShadowCaster>> StaticShadowCasterLists{};
+			std::array<nvrhi::ITexture*, MaxTextureViewsPerView> TextureViewImages{};
+			uint32_t TextureViewsRendered = 0;
+			uint32_t SkippedTextureViews = 0;
+			uint32_t DroppedTextureViews = 0;
+			std::vector<UUID> TextureViewCameras{};
 
 			// Keeps `result` when it is the render's first error.
 			void KeepFirstError(Status result)
@@ -719,6 +781,29 @@ namespace Engine {
 		[[nodiscard]] AssetHandle SelectSubmeshMaterial(const MeshDrawItem& item, std::span<const AssetHandle> defaults, uint32_t slot);
 		// M43: whether every element of `matrix` is finite (SceneRenderer.cpp's test of an item's world matrix).
 		[[nodiscard]] bool IsFiniteMatrix(const glm::mat4& matrix);
+		// M52 (Docs/Decisions/0071-m52-camera-targets-and-render-layers.md decision 3I): whether a view whose camera draws the
+		// render layers `cameraMask` (CameraData::LayerMask) draws an item of the layers `itemMask`: the layer filter's one test,
+		// which every pass makes first, before the item resolves through the cache. A scene without layers passes every item
+		// (its items' Default bit against a camera of every layer).
+		[[nodiscard]] constexpr bool IsDrawnByLayers(uint32_t itemMask, uint32_t cameraMask)
+		{
+			return (itemMask & cameraMask) != 0;
+		}
+		// M52: `items` as a camera of `cameraMask` draws them: `items` itself when it draws all of them (no copy: the path of
+		// every scene without layers), else the ones it draws, in order, copied into `drawn`, which the span then borrows.
+		template<typename Item>
+		[[nodiscard]] std::span<const Item> FilterByLayers(std::span<const Item> items, uint32_t cameraMask, std::vector<Item>& drawn)
+		{
+			const auto isDrawn = [cameraMask](const Item& item)
+			{
+				return IsDrawnByLayers(item.LayerMask, cameraMask);
+			};
+			if (std::ranges::all_of(items, isDrawn))
+				return items;
+			drawn.clear();
+			std::ranges::copy_if(items, std::back_inserter(drawn), isDrawn);
+			return drawn;
+		}
 
 	}
 
@@ -1059,6 +1144,17 @@ namespace Engine {
 		nvrhi::BufferHandle InstanceIndexBuffer{};
 		std::vector<StaticPickRange> ImageStaticPicks{};
 		std::set<UUID> StaticMorphLogged{};
+		// M52 (Docs/Decisions/0071-m52-camera-targets-and-render-layers.md decisions 3F, 3H and 3L; ADR 0060's phase-9 ledger:
+		// after M49's): the texture views (the placement rule's place 2, SceneRendererTextureViews.cpp): the slots, each with its
+		// child renderer and image, which a device loss's release drops with the state; the view's renders the slots' rate
+		// counts (IsTextureViewDue's renderIndex); whether the texture views past MaxTextureViewsPerView were logged (once per
+		// renderer, kept across a device loss); the specification's TextureViewsEveryRender (kept across a device loss); and, in
+		// a child renderer only, the override its parent sets for the duration of the child's Render (null otherwise).
+		std::array<Detail::SceneRendererTextureViewSlot, MaxTextureViewsPerView> TextureViewSlots{};
+		uint64_t TextureViewRenders = 0;
+		bool TextureViewLimitLogged = false;
+		bool TextureViewsEveryRender = false;
+		const Detail::TextureViewOverride* TextureViewOverride = nullptr;
 
 		// The targets of `width` x `height` with their framebuffers.
 		[[nodiscard]] Result<Detail::SceneRendererTargets> CreateTargets(uint32_t width, uint32_t height) const;
@@ -1374,7 +1470,9 @@ namespace Engine {
 		void RecordTonemapStage(Detail::SceneRendererFrame& frame);
 		// FXAA, never with frame.PixelArt or a debug view.
 		void RecordLdrPostStage(Detail::SceneRendererFrame& frame);
-		// Game Text (world, then screen), then M22's Ui (UiPass.h), at the scene resolution into the scene LDR target.
+		// Game Text (world, then screen), then M22's Ui (UiPass.h), at the scene resolution into the scene LDR target. M52: in a
+		// child renderer the world texts and the World canvases only; in every view only the texts and World canvases whose
+		// LayerMask shares a bit with the camera's.
 		void RecordSceneOverlayStage(Detail::SceneRendererFrame& frame);
 		// The upscale when frame.Output is not the identity (UpscalePass); sets frame's ViewColor, ViewOverlayFramebuffer and
 		// ViewOverlayConstants either way.
@@ -1387,6 +1485,33 @@ namespace Engine {
 		// "Letterbox" row, UpscalePass::RecordLetterbox) gives the bars their letterbox colour again, which clips the
 		// overlays to the rectangle as its scissor, intersected with the view, would.
 		void RecordEditorOverlayStage(Detail::SceneRendererFrame& frame);
+
+		// M52 (Docs/Decisions/0071-m52-camera-targets-and-render-layers.md decisions 3F to 3H and 3L;
+		// SceneRendererTextureViews.cpp): the TextureViews rows, first in the Deform stage of a view's own render (never a
+		// child's) that draws UI (not a data view): the snapshot's first MaxTextureViewsPerView texture views take the slots in
+		// list order (a slot keeps its camera's renderer and history when the list's order moves it), the rest are dropped
+		// (logged once per renderer); each due slot (IsTextureViewDue, a slot without an image, a reset history, or every slot
+		// with TextureViewsEveryRender) renders its child under its row TextureView<k> and copies the child's image into its own;
+		// the slots the snapshot does not list are dropped. Fills frame's TextureViewImages and texture-view counts. A child or
+		// image that cannot be created, or a child's render that fails before recording, leaves its slot without an image this
+		// render (counted as dropped) and keeps the error as the render's.
+		void RecordTextureViews(Detail::SceneRendererFrame& frame);
+		// M52: slot `slot`'s child render of `view` (its row open), its history starting afresh with `reset`; returns the child's
+		// Render status and sets `recorded` when the child recorded (a partial error keeps its image).
+		[[nodiscard]] Status RenderTextureView(Detail::SceneRendererFrame& frame, uint32_t slot, const TextureViewItem& view, bool reset, bool& recorded);
+		// M52: slot `slot` ready for `view`: its child created, or resized, at the target's size and its image created at that
+		// size, each only when missing or of another size. Errors: those of the creations (Gpu), the slot left without what failed.
+		[[nodiscard]] Status EnsureTextureViewSlot(uint32_t slot, const TextureViewItem& view);
+		// M52: a child renderer of `width` x `height`: SceneRenderer::Create's renderer, without its recreation registration
+		// (decision 3F: a registration cannot be dropped while the registry runs, so the parent's Release could not drop a
+		// registered child; the parent's hooks cover it instead). Errors: those of its per-view objects' creation (Gpu).
+		[[nodiscard]] Result<Scope<SceneRenderer>> CreateTextureViewRenderer(uint32_t width, uint32_t height) const;
+		// M52: OnSubmitted forwarded to every child awaiting it (SceneRendererQueries.cpp).
+		void SubmitTextureViews(uint64_t frameIndex, uint64_t submissionId);
+		// M52: the children of a render that an exception unwinds await no OnSubmitted either (Render's AbandonOnUnwind).
+		void AbandonTextureViews();
+		// M52: each child's RenderTargetPool trimmed (the registration's TrimUnused hook, after the parent's own).
+		void TrimTextureViews();
 	};
 
 }

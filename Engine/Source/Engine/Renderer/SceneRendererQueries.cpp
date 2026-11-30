@@ -131,6 +131,8 @@ namespace Engine {
 		}
 		state.PendingTimingSlot.reset();
 		state.PendingSsrArea = {};
+		// M52 (Docs/Decisions/0071-m52-camera-targets-and-render-layers.md decision 3F): the texture views' children it recorded.
+		state.SubmitTextureViews(frameIndex, submissionId);
 		state.PendingSubmission = false;
 		state.SubmittedPicking = state.RecordedPicking && state.ImageGeneration == state.Generation;
 	}

@@ -392,6 +392,9 @@ namespace Engine {
 			snapshot.PlanarReflections.clear();
 			// M47 (Docs/Decisions/0065-m47-water.md decision 3): the sea is out of the bakes, as the fog is.
 			snapshot.Waters.clear();
+			// M52 (Docs/Decisions/0071-m52-camera-targets-and-render-layers.md decision 3K): no UI, so no texture view; every face
+			// keeps the source camera's LayerMask (a bake's, its scene's primary camera's: LightingBake.cpp).
+			snapshot.TextureViews.clear();
 			return snapshot;
 		}
 

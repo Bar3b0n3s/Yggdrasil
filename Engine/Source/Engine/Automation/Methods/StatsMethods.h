@@ -110,6 +110,13 @@ namespace Engine {
 		uint32_t FoliageCells = 0;
 		uint32_t FoliageCellsVisible = 0;
 		uint32_t FoliageInstancesVisible = 0;
+		// M52 (Docs/Decisions/0071-m52-camera-targets-and-render-layers.md decision 3M; phase 9's ledger: after M47's fields and
+		// M49's): RenderStats::TextureViews, SkippedTextureViews, DroppedTextureViews and TextureViewCameras (UUID text, slot
+		// order).
+		uint32_t TextureViews = 0;
+		uint32_t SkippedTextureViews = 0;
+		uint32_t DroppedTextureViews = 0;
+		std::vector<std::string> TextureViewCameras{};
 	};
 
 	struct StatsGetResult

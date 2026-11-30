@@ -155,8 +155,9 @@ namespace Engine {
 		[[nodiscard]] uint32_t GetPipelineCount() const;
 
 		// The SkyLuts row: with `atmosphere`, the transmittance and multiple-scattering LUTs; then the camera's sky-view LUT at
-		// `altitude` km. `resources.Constants` holds the view's SkyConstants. Returns the dispatches recorded. Errors: those of
-		// creating a binding set (Gpu).
+		// `altitude` km. `resources.Constants` holds the view's SkyConstants. It first holds every texture of `resources` in its
+		// kept state as a whole (M52), so no later dispatch of the view's sky moves a level of a new texture out of the undefined
+		// layout. Returns the dispatches recorded. Errors: those of creating a binding set (Gpu).
 		[[nodiscard]] Result<uint32_t> RecordLuts(nvrhi::ICommandList& commandList, PassBindingCache& bindings, const SkyViewResources& resources, bool atmosphere,
 			float altitude);
 

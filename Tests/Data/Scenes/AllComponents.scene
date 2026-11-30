@@ -10,6 +10,9 @@
 		"SubScene": 1,
 		"MeshRenderer": 1,
 		"Camera": 1,
+		"CameraTarget": 1,
+		"CameraLayers": 1,
+		"RenderLayer": 1,
 		"DirectionalLight": 1,
 		"PointLight": 2,
 		"SpotLight": 1,
@@ -25,6 +28,8 @@
 		"AudioSource": 1,
 		"AudioListener": 1,
 		"Script": 2,
+		"UiRect": 1,
+		"UiRawImage": 1,
 		"Terrain": 1,
 		"Foliage": 1,
 		"Water": 1,
@@ -582,6 +587,86 @@
 					"CollisionLayer": "Default",
 					"Friction": 0.6,
 					"Restitution": 0.1
+				}
+			}
+		},
+		{
+			"ID": "2b0000000000000e",
+			"Name": "MinimapCamera",
+			"Parent": null,
+			"Active": true,
+			"Tags": [],
+			"Components": {
+				"Transform": {
+					"Translation": [0, 60, 0],
+					"Rotation": [-0.7071068, 0, 0, 0.7071068],
+					"Scale": [1, 1, 1]
+				},
+				"Camera": {
+					"Projection": "Orthographic",
+					"VerticalFov": 60,
+					"OrthographicSize": 40,
+					"NearClip": 0.1,
+					"FarClip": 1000,
+					"Primary": false,
+					"Clear": "Skybox",
+					"ClearColor": [0.05, 0.05, 0.06]
+				},
+				"CameraTarget": {
+					"Width": 128,
+					"Height": 96,
+					"UpdateInterval": 4,
+					"Path": "Full"
+				},
+				"CameraLayers": {
+					"Layers": ["Default", "Minimap"]
+				}
+			}
+		},
+		{
+			"ID": "2b0000000000000f",
+			"Name": "Icons",
+			"Parent": null,
+			"Active": true,
+			"Tags": [],
+			"Components": {
+				"Transform": {
+					"Translation": [0, 0, 0],
+					"Rotation": [0, 0, 0, 1],
+					"Scale": [1, 1, 1]
+				},
+				"RenderLayer": {
+					"Layer": "Minimap"
+				}
+			}
+		},
+		{
+			"ID": "2b00000000000010",
+			"Name": "Chart",
+			"Parent": null,
+			"Active": true,
+			"Tags": [],
+			"Components": {
+				"Transform": {
+					"Translation": [0, 0, 0],
+					"Rotation": [0, 0, 0, 1],
+					"Scale": [1, 1, 1]
+				},
+				"UiRect": {
+					"AnchorMin": [0, 0],
+					"AnchorMax": [0, 0],
+					"Pivot": [0, 0],
+					"Position": [16, 16],
+					"Size": [256, 256],
+					"ClipChildren": false
+				},
+				"UiRawImage": {
+					"Texture": null,
+					"Camera": "2b0000000000000e",
+					"UvRect": [0.25, 0.25, 0.5, 0.5],
+					"Color": [1, 1, 1, 0.9],
+					"Filter": "Linear",
+					"RaycastTarget": false
 				}
 			}
 		}

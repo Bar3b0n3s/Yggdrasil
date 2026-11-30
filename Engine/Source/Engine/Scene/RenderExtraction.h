@@ -129,6 +129,10 @@ namespace Engine {
 		float NearClip = 0.1f;
 		float FarClip = 1000.0f;
 		glm::vec3 ClearColor = glm::vec3(0.05f, 0.05f, 0.06f); // linear
+		// M52 (Docs/Decisions/0071-m52-camera-targets-and-render-layers.md decision 3D): the render layers the view draws
+		// (CameraData::LayerMask): every layer, so the editor's scene view and thumbnails show every entity. A bake takes its
+		// scene's primary camera's (ComputeCameraLayerMask), so what only a map camera shows never bakes into probes.
+		uint32_t LayerMask = AllRenderLayers;
 	};
 
 	struct RenderExtractionRequest
@@ -153,6 +157,10 @@ namespace Engine {
 		// copies as it copies Quality; a sprite's sorting layer is its name's index here (SpriteItem::SortingLayer), 0 for a
 		// name it lacks (SPRITE_UNKNOWN_SORTING_LAYER). Empty: every sprite is in layer 0.
 		std::vector<std::string> SortingLayers{};
+		// M52 (Docs/Decisions/0071-m52-camera-targets-and-render-layers.md decision 3B): the project's RenderLayers.Layers, which
+		// every host copies after SortingLayers: bit i of a layer mask is its name i (Scene/RenderLayers.h). Empty: every item
+		// is in Default and every camera draws every layer.
+		std::vector<std::string> RenderLayers{};
 		// M22 (C22.2, Docs/Decisions/0033-m22-contract.md decision 25): the play session's UI interaction state, whose widget
 		// states pick the UI's tints (AppendUiDrawItems, Scene/UiExtraction.h); a borrowed pointer valid for the call. The
 		// session sets it for its game view and its views between ticks (PlaySession's RenderExtraction phase and
@@ -175,7 +183,8 @@ namespace Engine {
 
 	// The scene's primary camera: the first entity in canonical order (§5.1) that is effectively enabled (no
 	// HierarchyDisabledTag) and has a CameraComponent with Primary set (§5.3; the validator reports SCENE_NO_PRIMARY_CAMERA
-	// and SCENE_MULTIPLE_PRIMARY_CAMERAS). An invalid handle when there is none.
+	// and SCENE_MULTIPLE_PRIMARY_CAMERAS), M52: and no CameraTarget (a target camera renders into a texture view, never the
+	// game view; RENDER_CAMERA_TARGET_INVALID). An invalid handle when there is none.
 	[[nodiscard]] ConstEntity FindPrimaryCamera(const Scene& scene);
 
 	// The rendered world matrix of `entity` (valid, asserted) at `alpha` in [0, 1] (asserted): the interpolation rule of the
@@ -211,7 +220,8 @@ namespace Engine {
 	//     RenderDistanceComponent copied into Distance, the defaults without one. M43: except the MeshRenderers the scene's
 	//     static set holds (StaticSet below).
 	//   - StaticSet (M43, Docs/Decisions/0061-m43-static-scenery.md decision 3): the scene's static set refreshed
-	//     (Scene::RefreshStaticSet; Scene/RenderStaticCache.h), the same Ref for every view until the scene changes it; null
+	//     (Scene::RefreshStaticSet with request.RenderLayers; Scene/RenderStaticCache.h), the same Ref for every view until the
+	//     scene changes it; null
 	//     for a scene that never held a Static. Its items are the static entities' meshes at their current world matrices,
 	//     with no PickId (the renderer gives static items theirs, StaticPickIdBase); M46: each with its Distance as above.
 	//   - Lights: every effectively enabled DirectionalLight, PointLight and SpotLight, at its rendered world pose (position
@@ -276,6 +286,20 @@ namespace Engine {
 	// (UiCanvasComponent::RenderMode) draw in every view that draws the world, the editor's scene view included
 	// (AppendUiDrawItems' worldOnly for the Explicit source), at their render pose at request.Alpha, as the meshes (the
 	// milestone review); Screen canvases still draw in the Primary and Entity views only.
+	// M52 (Docs/Decisions/0071-m52-camera-targets-and-render-layers.md decisions 3C and 3D): render layers and texture views.
+	//   - Camera.LayerMask: ComputeCameraLayerMask of the camera entity against request.RenderLayers for the Primary and Entity
+	//     sources, ExplicitCamera.LayerMask for Explicit; every layer for a view without a camera.
+	//   - LayerMask of every mesh, text, sprite, tilemap, particle emitter, terrain and water item, of each static item (the
+	//     cache's) and of each World canvas (UiWorldCanvas, its canvas entity's): ResolveRenderLayerMask of its entity against
+	//     request.RenderLayers, resolved only in a scene that holds a RenderLayer (HasRenderLayers), DefaultRenderLayerMask
+	//     otherwise, so a scene without RenderLayer extracts as before.
+	//   - Ui's raw images (UiDrawKind::RawImage, AppendUiDrawItems) and TextureViews: one TextureViewItem per effectively
+	//     enabled camera with a Camera and a CameraTarget that a drawn raw image's Camera names (a raw image of a World canvas
+	//     the camera's layers leave out is not drawn), in canonical order of the cameras, each once: the camera's CameraData
+	//     at its rendered pose at request.Alpha, made for the target's Width x Height (its PixelPerfectCamera not applied),
+	//     with its own ComputeCameraLayerMask and empty temporal inputs, and the target's UpdateInterval and Path. Each such
+	//     raw image's item names its view (UiDrawItem::TextureView); a raw image whose Camera names any other entity keeps
+	//     UiNoTextureView and draws its Color.
 	// Asset-dependent overlays are appended afterwards with AppendRenderAnnotations at the snapshot's Alpha.
 	// Errors: InvalidArgument for a zero Width or Height, an Alpha that is not finite or outside [0, 1] or (M31) a
 	// SimulationTime that is not finite or is negative; NotFound for an

@@ -344,6 +344,42 @@ namespace Engine {
 			context.PopKey();
 		}
 
+		// RenderLayers.Layers (M52, Docs/Decisions/0071-m52-camera-targets-and-render-layers.md decision 3B): SortingLayers'
+		// rules, with RenderLayersSettings::MaxRenderLayers names.
+		static void ValidateRenderLayers(const RenderLayersSettings& render, ValidationContext& context)
+		{
+			const std::vector<std::string>& layers = render.Layers;
+			if (layers.empty() || layers.size() > RenderLayersSettings::MaxRenderLayers)
+				context.Error("Layers", std::format("must declare 1 to {} render layers (got {})", RenderLayersSettings::MaxRenderLayers, layers.size()));
+
+			context.PushKey("Layers");
+			for (size_t index = 0; index < layers.size(); ++index)
+			{
+				const std::string key = std::to_string(index);
+				const auto previous = layers.begin() + static_cast<std::ptrdiff_t>(index);
+				if (index == 0 && layers[index] != DefaultLayer)
+					context.Error(key, std::format("the first render layer must be '{}' (got '{}')", DefaultLayer, layers[index]));
+				else if (layers[index].empty())
+					context.Error(key, "a render layer name must not be empty");
+				else if (std::find(layers.begin(), previous, layers[index]) != previous)
+					context.Error(key, std::format("the render layer '{}' is declared twice", layers[index]));
+			}
+			context.PopKey();
+		}
+
+		static void GenerateRenderLayers(RenderLayersSettings& render, Random& /*random*/)
+		{
+			std::vector<std::string> layers = { std::string(DefaultLayer) };
+			for (const std::string& layer : render.Layers)
+			{
+				if (layers.size() == RenderLayersSettings::MaxRenderLayers)
+					break;
+				if (!layer.empty() && std::find(layers.begin(), layers.end(), layer) == layers.end())
+					layers.push_back(layer);
+			}
+			render.Layers = std::move(layers);
+		}
+
 		static void GenerateSortingLayers(SortingLayersSettings& sorting, Random& /*random*/)
 		{
 			std::vector<std::string> layers = { std::string(DefaultLayer) };
@@ -427,6 +463,7 @@ namespace Engine {
 		// The Company field's description names the bound.
 		static_assert(ExportSettings::MaxCompanyBytes == 32000, "update the Company description below");
 		static_assert(SortingLayersSettings::MaxSortingLayers == 32, "update the SortingLayers description below");
+		static_assert(RenderLayersSettings::MaxRenderLayers == 32, "update the RenderLayers description below");
 
 		registry.Enum<InputActionSettings::ActionType>("InputActionType", "How an input action reads its controls.")
 			.Entry(InputActionSettings::ActionType::Button, "Button", "Pressed or released, driven by the action's Bindings.")
@@ -593,6 +630,14 @@ namespace Engine {
 			.Validate(&Utils::ValidateUi)
 			.Generate(&Utils::GenerateUi);
 
+		// M52 (Docs/Decisions/0071-m52-camera-targets-and-render-layers.md decision 3B).
+		registry.Struct<RenderLayersSettings>("RenderLayersSettings", "The render layers entities draw in and cameras draw.")
+			.Field("Layers", &RenderLayersSettings::Layers,
+				"Render layer names, unique and non-empty: 1 to 32, the first one \"Default\". A RenderLayer names the layer its entity "
+				"draws in and a CameraLayers the layers its camera draws; an undeclared name draws in the first.")
+			.Validate(&Utils::ValidateRenderLayers)
+			.Generate(&Utils::GenerateRenderLayers);
+
 		registry.Struct<ProjectSettings>("ProjectSettings", "The settings of a project: the .eproj file below its header.")
 			.Field("Name", &ProjectSettings::Name, "Display name of the game; exported games name their user-data folder after it.")
 			.Field("StartScene", &ProjectSettings::StartScene, "Project-relative scene the game starts with; empty while none is chosen.")
@@ -609,7 +654,9 @@ namespace Engine {
 			.Field("Physics2D", &ProjectSettings::Physics2D, "The 2D physics world's gravity.")
 			// M22 (Docs/Decisions/0033-m22-contract.md decisions 11 and 30): after M21's sections, in landing order.
 			.Field("Localization", &ProjectSettings::Localization, "Localized strings (M22).")
-			.Field("Ui", &ProjectSettings::Ui, "The game UI's navigation (M22).");
+			.Field("Ui", &ProjectSettings::Ui, "The game UI's navigation (M22).")
+			// M52 (Docs/Decisions/0071-m52-camera-targets-and-render-layers.md decision 3B): after Ui, in ADR 0060's phase-9 ledger.
+			.Field("RenderLayers", &ProjectSettings::RenderLayers, "The render layers of entities and cameras (M52).");
 	}
 
 }

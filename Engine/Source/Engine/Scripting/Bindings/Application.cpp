@@ -81,7 +81,7 @@ namespace Engine {
 			if (!read)
 				return Lua::RaiseError(call, read.error());
 			const ScriptPerformanceStats& stats = *read;
-			lua_createtable(call.State, 0, 37);
+			lua_createtable(call.State, 0, 39);
 			const auto field = [&call](const char* name, const auto& value)
 			{
 				Lua::Push(call, value);
@@ -124,6 +124,8 @@ namespace Engine {
 			field("SubSceneEntities", stats.SubSceneEntities);
 			field("FoliageInstances", stats.FoliageInstances); // M49
 			field("FoliageInstancesVisible", stats.FoliageInstancesVisible);
+			field("TextureViews", stats.TextureViews); // M52
+			field("DroppedTextureViews", stats.DroppedTextureViews);
 			return 1;
 		}
 
@@ -278,7 +280,8 @@ namespace Engine {
 				"CachedSpotShadows: number, SsrTiles: number, SsrTracedTiles: number, SsrTracedPixels: number, PlanarReflections: number, "
 				"DroppedPlanarReflections: number, TransformsUpdated: number, EntitiesVisited: number, StaticCellRebuilds: number, "
 				"StaticItems: number, StaticCellsVisible: number, SkyUpdates: number, LodCrossFades: number, DistanceCulledMeshes: number, WaterSurfaces: number, "
-				"SubScenesLoaded: number, SubSceneEntities: number, FoliageInstances: number, FoliageInstancesVisible: number}",
+				"SubScenesLoaded: number, SubSceneEntities: number, FoliageInstances: number, FoliageInstancesVisible: number, TextureViews: number, "
+				"DroppedTextureViews: number}",
 				"The performance readout of Application.GetStats: frame-paced observations, never simulation state."));
 			ENGINE_TRY(api.RegisterAlias("DisplayMode", "{Width: number, Height: number, RefreshRate: number}", "One video mode of the monitor: its size in pixels and refresh rate in Hz."));
 			ENGINE_TRY(api.RegisterAlias("DisplaySettings", "{WindowMode: \"Windowed\" | \"Borderless\" | \"Exclusive\", Width: number, Height: number, RefreshRate: number, VSync: boolean}",
@@ -311,8 +314,11 @@ namespace Engine {
 					"4 or whose GPU objects, or the view's probe constants, could not be created; SkyUpdates, 1 when it regenerated its "
 					"Sky's image-based light, else 0; LodCrossFades, the mesh items it drew cross-fading two levels of detail, "
 					"DistanceCulledMeshes those beyond their RenderDistance's CullDistance; WaterSurfaces, the water surfaces it "
-					"drew; and FoliageInstances, the scatter's instances in its frame, FoliageInstancesVisible those it drew), all 0 "
-					"without a renderer; and the session's live Particles, its physics Bodies and ActiveBodies (both worlds), "
+					"drew; FoliageInstances, the scatter's instances in its frame, FoliageInstancesVisible those it drew; and "
+					"TextureViews, the texture views (cameras with a CameraTarget a drawn UiRawImage shows) it rendered, "
+					"DroppedTextureViews those it could not render, past the cap of 4 or whose renderer or image could not be created (a "
+					"texture view waiting for its UpdateInterval is in neither)), all 0 without a renderer; and the session's live "
+					"Particles, its physics Bodies and ActiveBodies (both worlds), "
 					"its Entities and the script heap in bytes; and the static scenery's counters: TransformsUpdated, the world matrices "
 					"the last tick recomputed (the subtrees of the transforms written, physics' write-back of awake or parented dynamic "
 					"bodies and of characters included; 0 for a tick that writes no transform), EntitiesVisited, the entities its "

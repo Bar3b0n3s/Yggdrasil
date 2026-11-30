@@ -4,6 +4,7 @@
 #include "Engine/Scene/Components/TextComponent.h"
 #include "Engine/Scene/Components/UiCanvasComponent.h"
 #include "Engine/Scene/Components/UiImageComponent.h"
+#include "Engine/Scene/Components/UiRawImageComponent.h"
 #include "Engine/Scene/Components/UiTextComponent.h"
 #include "Engine/Scene/Components/UiTextInputComponent.h"
 #include "Engine/Scene/Entity.h"
@@ -242,6 +243,24 @@ namespace Engine {
 						.ImageType = Utils::ToUiDrawImageType(image->Type),
 						.BorderScale = image->BorderScale * canvas.Scale,
 						.Filter = Utils::ToUiDrawFilter(image->Filter),
+					});
+				}
+				// M52 (Docs/Decisions/0071-m52-camera-targets-and-render-layers.md decision 3D): a raw image (which excludes UiImage)
+				// takes no widget tint. Its Camera wins over its Texture: render extraction names the camera's texture view
+				// (UiDrawItem::TextureView), or leaves none and the item draws its Color.
+				else if (const UiRawImageComponent* raw = entity.TryGetComponent<UiRawImageComponent>())
+				{
+					list.Items.push_back(UiDrawItem{
+						.Kind = UiDrawKind::RawImage,
+						.Entity = node.Entity,
+						.Min = node.Min,
+						.Max = node.Max,
+						.Color = raw->Color,
+						.Clipped = node.Clipped,
+						.Clip = node.Clip,
+						.Filter = Utils::ToUiDrawFilter(raw->Filter),
+						.Texture = raw->Camera.IsValid() ? AssetHandle() : raw->Texture.GetHandle(),
+						.UvRect = raw->UvRect,
 					});
 				}
 				const UiTextComponent* text = entity.TryGetComponent<UiTextComponent>();

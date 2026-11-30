@@ -44,7 +44,9 @@
 // passes (87 pipelines), and W45.3 the relight's (10, 88 pipelines). M47's contract (C47, Docs/Decisions/0065-m47-water.md
 // decision 2) declares Water (after Sky, before Ssr) and Underwater (first in HdrPost, before Taa) M26's way, with their rows
 // and without pipelines until W47.2's render stream (Water's two) and W47.3 (Underwater's one) set them, both of the program
-// Water (91 pipelines).
+// Water (91 pipelines). Phase 9's (ADR 0060's ledger) add no stage: M52's TextureViews first in Deform, before Skinning (rows
+// TextureView0 to TextureView3, after Prepare in the stats order), with no pipeline, program or target
+// (Docs/Decisions/0071-m52-camera-targets-and-render-layers.md decision 3F).
 
 namespace Engine {
 
@@ -65,6 +67,8 @@ namespace Engine {
 	namespace Detail {
 
 		inline constexpr std::array<std::string_view, 1> PrepareRows = { "Prepare" };
+		// M52 (Docs/Decisions/0071-m52-camera-targets-and-render-layers.md decision 3F): one row a texture view slot.
+		inline constexpr std::array<std::string_view, 4> TextureViewsRows = { "TextureView0", "TextureView1", "TextureView2", "TextureView3" };
 		inline constexpr std::array<std::string_view, 1> SkinningPrograms = { "Skinning" };
 		inline constexpr std::array<std::string_view, 1> SkinningRows = { "Skinning" };
 		inline constexpr std::array<std::string_view, 1> ShadowPrograms = { "Shadow" };
@@ -188,6 +192,11 @@ namespace Engine {
 	// M32 (Docs/Decisions/0047-m32-fog-ssr.md decisions 10 and 14) adds Ssr's classification 1: 74.
 	inline constexpr std::array ScenePassDeclarations = std::to_array<RenderPassDeclaration>({
 		{ .Name = "Prepare", .Stage = RenderStage::Prepare, .StatsRows = Detail::PrepareRows },
+		// M52 (Docs/Decisions/0071-m52-camera-targets-and-render-layers.md decision 3F; ADR 0060's phase-9 ledger): the view's
+		// texture views, first in the Deform stage: each slot's child renderer renders its whole frame inside its row
+		// (TextureView0 to TextureView3), recording no profiler zone of its own (Renderer/TextureViews.h); no pipeline, program
+		// or target of its own.
+		{ .Name = "TextureViews", .Stage = RenderStage::Deform, .StatsRows = Detail::TextureViewsRows },
 		// M23 (C23.3, Docs/Decisions/0034-m23-contract.md decision 27): the skinned and morphed meshes' vertices, deformed by
 		// SkinningPass's compute pipeline of the program Skinning into each deformed item's own vertex buffer before the
 		// shadow casters, the prepass and the forward passes draw them; no target (the vertices are buffers). One pipeline.

@@ -4,10 +4,12 @@
 #include "Engine/Core/Json/JsonReader.h"
 #include "Engine/Core/Random.h"
 #include "Engine/Reflection/TypeRegistry.h"
+#include "Engine/Renderer/RenderSnapshot.h"
 #include "Engine/Scene/ComponentRegistration.h"
 
 #include <nlohmann/json.hpp>
 
+#include <format>
 #include <optional>
 #include <utility>
 
@@ -71,6 +73,20 @@ namespace Engine {
 				std::swap(camera.NearClip, camera.FarClip);
 			if (camera.FarClip == camera.NearClip)
 				camera.FarClip = camera.NearClip + 1.0f;
+		}
+
+		// M52 (Docs/Decisions/0071-m52-camera-targets-and-render-layers.md decision 3A): a camera draws at most MaxRenderLayers
+		// layers, which is every layer a project declares.
+		static void ValidateCameraLayers(const CameraLayersComponent& layers, ValidationContext& context)
+		{
+			if (layers.Layers.size() > MaxRenderLayers)
+				context.Error("Layers", std::format("must hold at most {} layer names, not {}", MaxRenderLayers, layers.Layers.size()));
+		}
+
+		static void MakeCameraLayersValid(CameraLayersComponent& layers, Random& /*random*/)
+		{
+			if (layers.Layers.size() > MaxRenderLayers)
+				layers.Layers.resize(MaxRenderLayers);
 		}
 
 		// The light fades from full strength at the inner cone to zero at the outer one, so the inner cone is strictly
@@ -157,6 +173,14 @@ namespace Engine {
 			.Entry(ClearMode::Skybox, "Skybox", "The scene's Sky, or its Environment skybox (its fallback colour when none is shown).")
 			.Entry(ClearMode::Color, "Color", "The camera's ClearColor.");
 
+		// M52 (Docs/Decisions/0071-m52-camera-targets-and-render-layers.md decision 3G).
+		registry.Enum<CameraTargetPath>("CameraTargetPath", "How a camera target's texture view is post-processed.")
+			.Entry(CameraTargetPath::Simple, "Simple",
+				"The scene's tonemapper and grading LUT, exposed as the view that shows it; no ambient occlusion, reflections, bloom, "
+				"anti-aliasing or shadows.")
+			.Entry(CameraTargetPath::Full, "Full",
+				"The scene's PostProcess with the texture view's own TAA and exposure history, its own shadows and planar reflections.");
+
 		registry.Enum<Tonemapper>("Tonemapper", "The curve that maps HDR scene colours to the display.")
 			.Entry(Tonemapper::AgX, "AgX", "AgX: filmic, hue-preserving highlight roll-off (the default).")
 			.Entry(Tonemapper::ACES, "ACES", "The ACES filmic approximation: higher contrast and saturation.")
@@ -216,11 +240,49 @@ namespace Engine {
 				{ .Min = Utils::MinRenderLength, .Unit = "m" })
 			.Field("FarClip", &CameraComponent::FarClip, "The far clipping distance, in metres; beyond it nothing is drawn or culled in.",
 				{ .Min = Utils::MinRenderLength, .Unit = "m" })
-			.Field("Primary", &CameraComponent::Primary, "Whether this is the scene's primary camera (exactly one active camera should be).")
+			.Field("Primary", &CameraComponent::Primary,
+				"Whether this is the scene's primary camera (exactly one active camera should be); a camera with a CameraTarget never renders the "
+				"game view.")
 			.Field("Clear", &CameraComponent::Clear, "What the camera draws behind the scene.")
 			.ColorField("ClearColor", &CameraComponent::ClearColor, "The linear background colour when Clear is Color.", Utils::ColorRange())
 			.Validate(&Utils::ValidateCamera)
 			.Generate(&Utils::MakeCameraValid);
+
+		// M52 (Docs/Decisions/0071-m52-camera-targets-and-render-layers.md decision 3A; ADR 0060's phase-9 ledger): after the
+		// Camera, in this order.
+		RegisterComponent<CameraTargetComponent>(registry, "CameraTarget",
+			"Renders the entity's camera into a texture view that UI raw images show, instead of the game view.")
+			.Category("Rendering")
+			.Version(1)
+			.Requires<CameraComponent>()
+			.Field("Width", &CameraTargetComponent::Width, "The texture view's width in pixels.",
+				{ .Min = static_cast<double>(MinTextureViewSize), .Max = static_cast<double>(MaxTextureViewSize), .Unit = "px" })
+			.Field("Height", &CameraTargetComponent::Height, "The texture view's height in pixels.",
+				{ .Min = static_cast<double>(MinTextureViewSize), .Max = static_cast<double>(MaxTextureViewSize), .Unit = "px" })
+			.Field("UpdateInterval", &CameraTargetComponent::UpdateInterval,
+				"Renders on every Nth render of the view that shows it (4 at 60 frames a second is 15 a second); between renders its raw "
+				"images show its last image.",
+				{ .Min = 1.0, .Max = static_cast<double>(MaxTextureViewInterval), .Unit = "frames" })
+			.Field("Path", &CameraTargetComponent::Path, "How the texture view is post-processed: Simple (cheap) or Full (its own TAA, exposure and shadows).");
+
+		RegisterComponent<CameraLayersComponent>(registry, "CameraLayers",
+			"The render layers the entity's camera draws; a camera without one draws every layer.")
+			.Category("Rendering")
+			.Version(1)
+			.Requires<CameraComponent>()
+			.Field("Layers", &CameraLayersComponent::Layers,
+				"Names of the project's RenderLayers the camera draws, at most 32; an undeclared name adds none (RENDER_LAYER_UNKNOWN), so an "
+				"empty list, or one of undeclared names, draws nothing.")
+			.Validate(&Utils::ValidateCameraLayers)
+			.Generate(&Utils::MakeCameraLayersValid);
+
+		RegisterComponent<RenderLayerComponent>(registry, "RenderLayer",
+			"The render layer the entity and its descendants down to the next RenderLayer draw in.")
+			.Category("Rendering")
+			.Version(1)
+			.Field("Layer", &RenderLayerComponent::Layer,
+				"A name of the project's RenderLayers; a camera draws the entity only when its CameraLayers name it, and an undeclared name "
+				"draws in Default (RENDER_LAYER_UNKNOWN).");
 
 		RegisterComponent<DirectionalLightComponent>(registry, "DirectionalLight", "A sun-like light shining down the entity's local -Z axis.")
 			.Category("Rendering")

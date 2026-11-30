@@ -1593,6 +1593,7 @@ namespace Engine {
 			.MaxShadedLights = quality.MaxShadedLights,
 			.SsrHalfResolution = quality.SsrHalfResolution };
 		request.SortingLayers = state.Session->GetProjectSettings().SortingLayers.Layers;
+		request.RenderLayers = state.Session->GetProjectSettings().RenderLayers.Layers; // M52
 		Result<RenderSnapshot> snapshot = state.Session->ExtractView(request);
 		Result<Image> image = snapshot.has_value() ? state.Capture->Capture({ .Width = width, .Height = height, .MaxDimension = 0 }, *snapshot)
 												   : Result<Image>(std::unexpected(snapshot.error()));

@@ -78,6 +78,11 @@ namespace Engine {
 		// the game view's frame and those it drew a submesh of (RenderStats' FoliageInstances and FoliageInstancesVisible).
 		uint32_t FoliageInstances = 0;
 		uint32_t FoliageInstancesVisible = 0;
+		// M52 (Docs/Decisions/0071-m52-camera-targets-and-render-layers.md decision 3M; phase 9's ledger: after M50's and M49's
+		// members): the texture views the frame rendered and those it could not render (past the cap, or not created):
+		// RenderStats' TextureViews and DroppedTextureViews; a texture view waiting for its interval is in neither.
+		uint32_t TextureViews = 0;
+		uint32_t DroppedTextureViews = 0;
 	};
 
 }

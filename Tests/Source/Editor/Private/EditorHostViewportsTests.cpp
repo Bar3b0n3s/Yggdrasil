@@ -358,6 +358,40 @@ return vector.magnitude(direction - vector.create(0, 0, -1)) < 0.001)")
 			REQUIRE(client.Call("play.stop", Json::object()).has_value());
 		}
 
+		// M52 (Docs/Decisions/0071-m52-camera-targets-and-render-layers.md decision 3B; the W52.1 review's finding 6): the scene
+		// and game views extract with the project's render layers, in edit and in play: a sprite under RenderLayer "Monitor",
+		// the project's third layer, carries bit 2; the Scene view's camera draws every layer.
+		TEST_CASE("EditorHostViewports: scene and game extraction carry the project's render layers")
+		{
+			Test::EditorTestFixture fixture("HostRenderLayers");
+			fixture.CreateAndOpenProject();
+			fixture.CreateAndOpenScene();
+			auto& editor = fixture.GetEditor();
+			editor.GetScene().CreateEntity("Camera").AddComponent<CameraComponent>(CameraComponent{ .Primary = true });
+			Test::AutomationTestClient client(editor);
+			REQUIRE(client.Call("project.setSettings", Json{ { "patch", Json{ { "RenderLayers", Json{ { "Layers", Json::array({ "Default", "Minimap", "Monitor" }) } } } } } }).has_value());
+			const Result<Json> screen = client.Call("entity.create",
+				Json{ { "name", "Screen" }, { "components", Json{ { "SpriteRenderer", Json::object() }, { "RenderLayer", Json{ { "Layer", "Monitor" } } } } } });
+			REQUIRE(screen.has_value());
+			GizmoController gizmos(editor);
+			EditorHostViewports host(editor, gizmos);
+			for (const bool playing : { false, true })
+			{
+				CAPTURE(playing);
+				if (playing)
+					REQUIRE(client.Call("play.start", Json{ { "paused", true } }).has_value());
+				for (const ViewportView view : { ViewportView::Scene, ViewportView::Game })
+				{
+					const auto snapshot = host.Extract(view, 160, 90);
+					REQUIRE(snapshot.has_value());
+					REQUIRE(snapshot->Sprites.size() == 1);
+					CHECK(snapshot->Sprites[0].LayerMask == 1U << 2);
+					CHECK(snapshot->Camera.LayerMask == AllRenderLayers);
+				}
+			}
+			REQUIRE(client.Call("play.stop", Json::object()).has_value());
+		}
+
 		// M20 (Docs/Decisions/0031-m20-contract.md decisions 13 and 23): while a session plays one open scene, another tab's
 		// scene view shows that tab's edit scene, as its hierarchy does, and the game view keeps showing the session; the
 		// played scene's tab shows the play scene in both views.

@@ -10,8 +10,10 @@
 #include <limits>
 #include <map>
 #include <optional>
+#include <span>
 #include <string>
 #include <string_view>
+#include <vector>
 
 // UI interaction (M22, C22.2, R-UI-INPUT and R-UI-DET; Docs/Decisions/0033-m22-contract.md decisions 22 to 24 and 29): the
 // data the UiInput phase reads and keeps, the events it raises, and the pure functions it hit-tests and navigates with. The
@@ -24,8 +26,8 @@
 // latched step input). Scene is on the simulation path's lint scope (§4.12). Main thread.
 //
 // Pointer targets (decision 22). An element of a layout table is a pointer target when it is Visible (UiLayoutNode) and
-// holds a widget component (UiButton, UiToggle, UiSlider, UiScrollView, and C22.3's UiTextInput), or a UiImage or UiText
-// whose RaycastTarget is set.
+// holds a widget component (UiButton, UiToggle, UiSlider, UiScrollView, and C22.3's UiTextInput), or a UiImage, (M52) a
+// UiRawImage or a UiText whose RaycastTarget is set.
 // A point is over a target when it lies in the target's rectangle (Min <= p < Max on both axes) and, when the target is
 // Clipped, in its clip (the pixel rectangle [X0, X1) x [Y0, Y1) of UiClipRect, compared with the point as is). The
 // topmost target over a point is the last such element in the table's draw order (its canvases in draw order, each
@@ -137,12 +139,20 @@ namespace Engine {
 	// MinDistance and MaxDistance (added by W22.3's review) bound the ray parameters, in world units along Direction from
 	// Origin, at which the camera draws, inclusive: a World canvas is hit only where the ray meets it between them, so a
 	// canvas the camera clips takes no pointer. The defaults bound nothing beyond the origin.
+	// M52 (Docs/Decisions/0071-m52-camera-targets-and-render-layers.md, the lead's decision on the W52.1 review's follow-up 3):
+	// LayerMask, the render layers the camera draws (ComputeCameraLayerMask against RenderLayers, the project's list the
+	// session passes), so a World canvas the game view does not draw takes no pointer: HitTestUiPointer leaves out a canvas
+	// whose entity's mask (ResolveRenderLayerMask against RenderLayers, in a scene that holds a RenderLayer; Default otherwise)
+	// shares no bit with it. ComputeUiPointerRay copies the list only for a camera that leaves a layer out (RenderLayers stays
+	// empty for one of every layer, which tests no canvas). The defaults draw every layer.
 	struct UiPointerRay
 	{
 		glm::vec3 Origin = glm::vec3(0.0f);
 		glm::vec3 Direction = glm::vec3(0.0f, 0.0f, -1.0f); // unit length
 		float MinDistance = 0.0f;
 		float MaxDistance = std::numeric_limits<float>::infinity();
+		uint32_t LayerMask = std::numeric_limits<uint32_t>::max();
+		std::vector<std::string> RenderLayers{};
 
 		bool operator==(const UiPointerRay&) const = default;
 	};
@@ -291,8 +301,10 @@ namespace Engine {
 	// projection as render extraction draws it, whatever the Camera's own Projection and OrthographicSize: Orthographic,
 	// with ComputePixelPerfectView's half height (ReferenceHeight / (2 PixelsPerUnit)), from the position it snaps the
 	// simulated position to, `sceneSize` then being its reference resolution (the session's ComputeGameViewOutputMapping).
-	// nullopt without a primary camera. Pure.
-	[[nodiscard]] std::optional<UiPointerRay> ComputeUiPointerRay(const Scene& scene, glm::vec2 pointer, glm::uvec2 sceneSize);
+	// nullopt without a primary camera. M52: `renderLayers`, the project's RenderLayers.Layers, into the ray with the camera's
+	// LayerMask (empty, the default: every layer). Pure.
+	[[nodiscard]] std::optional<UiPointerRay> ComputeUiPointerRay(const Scene& scene, glm::vec2 pointer, glm::uvec2 sceneSize,
+		std::span<const std::string> renderLayers = {});
 
 	// Where the pointer is in a canvas's pixels (MapUiPointerToCanvas).
 	struct UiCanvasPointer
@@ -324,7 +336,7 @@ namespace Engine {
 	// The file comment's world-canvas rule: HitTestUi's target among the Screen canvases at `point` when there is one;
 	// otherwise, among the World canvases the pointer maps onto (MapUiPointerToCanvas), the target of the one with the
 	// smallest Distance that has a target at its point (the later in draw order on a tie), hit-tested by HitTestUi's rule
-	// within that canvas. Pure.
+	// within that canvas; M52: never a World canvas on a layer the ray's camera leaves out (UiPointerRay). Pure.
 	[[nodiscard]] UiPointerHit HitTestUiPointer(const Scene& scene, const UiLayoutTable& table, glm::vec2 point,
 		const std::optional<UiPointerRay>& ray);
 

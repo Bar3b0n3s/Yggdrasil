@@ -286,6 +286,27 @@ namespace Engine {
 			CHECK(moved.Pixels != image.Pixels);
 		}
 
+		// M52 (Docs/Decisions/0071-m52-camera-targets-and-render-layers.md decision 3I; the W52.2 review's finding 3): a tilemap on
+		// a layer its camera leaves out draws no tile, the image the one without it; a camera of every layer draws it.
+		TEST_CASE("Tilemaps: a tilemap on a layer the camera leaves out draws no tile" * doctest::test_suite(Test::GpuSuite))
+		{
+			Test::HeadlessGpuFixture gpu;
+			ENGINE_REQUIRE_GPU(gpu);
+			Test::SceneRendererIntegrationFixture setup(gpu);
+			PublishTiles(setup, MakeTilemap(true));
+			RenderSnapshot snapshot = MakeTileSnapshot(setup);
+			snapshot.Camera.LayerMask = DefaultRenderLayerMask;
+			const Image without = setup.Render(snapshot);
+			snapshot.Tilemaps.push_back(TilemapItem{ .Tilemap = TilemapHandle, .PixelsPerUnit = 2.0f, .Entity = UUID(90), .LayerMask = 1U << 1 });
+			snapshot.FrameIndex += 1;
+			CHECK(setup.Render(snapshot).Pixels == without.Pixels);
+			CHECK(SpriteTriangles(setup) == 0);
+			snapshot.Camera.LayerMask = AllRenderLayers;
+			snapshot.FrameIndex += 1;
+			CHECK(setup.Render(snapshot).Pixels != without.Pixels);
+			CHECK(SpriteTriangles(setup) == 26);
+		}
+
 		// Decision 24: the tilemaps and the sprites form one draw order, each tilemap drawn before Sprites[DrawPosition], so a
 		// sprite over a tile shows when the tilemap draws before it and the tile when the tilemap draws after it.
 		TEST_CASE("Tilemaps: a tilemap draws among the sprites at its DrawPosition" * doctest::test_suite(Test::GpuSuite))

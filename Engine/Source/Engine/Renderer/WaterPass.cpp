@@ -28,6 +28,7 @@
 #include <string>
 #include <string_view>
 #include <utility>
+#include <vector>
 
 // The Water program (Passes/Water.slang) draws every clipmap level of every water with one of two pipelines (the surface, and
 // the surface with EntityId); a level's draw binds the view's forward set variant (set 0), its water's set 1 and its level's
@@ -272,9 +273,17 @@ namespace Engine {
 			return MakeError(ErrorCode::InvalidArgument, "the water pass needs a snapshot, a camera, a framebuffer, a view set, the refraction and the depth pyramid");
 		State& state = *m_State;
 		const RenderSnapshot& snapshot = *inputs.Snapshot;
-		if (snapshot.Waters.empty())
+		// M52 (Docs/Decisions/0071-m52-camera-targets-and-render-layers.md decision 3I): the waters the camera's layers draw, in
+		// order: a water on a layer it leaves out has no record, no set and no draw in its view (the records' indices, which
+		// the shader reads by WaterCount, count the drawn waters alone).
+		const uint32_t layerMask = inputs.Camera->LayerMask;
+		const auto isDrawn = [layerMask](const WaterItem& water)
+		{
+			return (water.LayerMask & layerMask) != 0;
+		};
+		const auto count = static_cast<uint32_t>(std::ranges::count_if(snapshot.Waters, isDrawn));
+		if (count == 0)
 			return {};
-		const auto count = static_cast<uint32_t>(snapshot.Waters.size());
 
 		// The view's records, around the camera's levels.
 		const glm::dvec2 camera(static_cast<double>(inputs.Camera->Position.x), static_cast<double>(inputs.Camera->Position.z));
@@ -285,6 +294,8 @@ namespace Engine {
 		records.reserve(count);
 		for (const WaterItem& water : snapshot.Waters)
 		{
+			if (!isDrawn(water))
+				continue;
 			const auto slot = std::ranges::find(inputs.PlanarReflectionSlots, water.Entity);
 			const uint32_t planarSlot = slot == inputs.PlanarReflectionSlots.end() || !water.Entity.IsValid()
 				? WaterNoPlanarSlot
@@ -311,6 +322,8 @@ namespace Engine {
 		sets.reserve(count);
 		for (const WaterItem& water : snapshot.Waters)
 		{
+			if (!isDrawn(water))
+				continue;
 			nvrhi::BindingSetDesc desc;
 			desc.bindings = {
 				nvrhi::BindingSetItem::StructuredBuffer_SRV(Utils::WaterRecordsRegister, resources.Records),
@@ -329,9 +342,13 @@ namespace Engine {
 		// Each water's levels, then the skirt; a Rectangle draws only those that meet its footprint.
 		const GraphicsPipeline& pipeline = inputs.Picking ? state.Picking : state.Surface;
 		const nvrhi::Viewport viewport = inputs.Framebuffer->getFramebufferInfo().getViewport();
-		for (uint32_t water = 0; water < count; ++water)
+		// The drawn waters again, in order, each with its record's index (the records hold the drawn waters alone).
+		uint32_t water = 0;
+		for (const WaterItem& item : snapshot.Waters)
 		{
-			const WaterSquare footprint = GetWaterFootprintBounds(snapshot.Waters[water]);
+			if (!isDrawn(item))
+				continue;
+			const WaterSquare footprint = GetWaterFootprintBounds(item);
 			for (uint32_t level = 0; level <= WaterLevelCount; ++level)
 			{
 				const WaterSquare square = GetWaterLevelSquare(levels, level);
@@ -357,6 +374,7 @@ namespace Engine {
 				++counters.DrawCalls;
 				counters.Triangles += mesh.IndexCount / 3;
 			}
+			++water;
 		}
 		return {};
 	}

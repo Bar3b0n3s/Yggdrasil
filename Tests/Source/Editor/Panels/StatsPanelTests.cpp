@@ -257,6 +257,28 @@ namespace Engine {
 			REQUIRE(water != std::string::npos);
 			CHECK(text.find("Foliage", water) != std::string::npos);
 		}
+
+		TEST_CASE("StatsPanel: a displayed view shows its texture views rendered, skipped and dropped")
+		{
+			// M52 (Docs/Decisions/0071-m52-camera-targets-and-render-layers.md decision 3M): the Texture views row, after Water.
+			Test::UtilityPanelFixture fixture;
+			fixture.SetHostViews({ StatsViewSummary{ .Name = "game",
+				.Available = true,
+				.Frame = "12",
+				.Width = 640,
+				.Height = 360,
+				.TextureViews = 2,
+				.SkippedTextureViews = 1,
+				.DroppedTextureViews = 3 } });
+			fixture.OpenProject();
+			StatsPanel panel;
+			fixture.Draw(panel);
+			fixture.Pump();
+			const std::string text = fixture.Draw(panel);
+			INFO(text);
+			CHECK(Utils::HasStatsTextRow(text, "Texture views", "2 rendered / 1 skipped / 3 dropped"));
+			CHECK(text.find("Water") < text.find("Texture views"));
+		}
 	}
 
 }

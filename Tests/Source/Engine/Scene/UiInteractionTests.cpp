@@ -2,12 +2,16 @@
 
 #include "Engine/Scene/UiInteraction.h"
 
+#include "Engine/Renderer/RenderSnapshot.h"
 #include "Engine/Scene/Components/CameraComponent.h"
+#include "Engine/Scene/Components/CameraLayersComponent.h"
 #include "Engine/Scene/Components/PixelPerfectCameraComponent.h"
+#include "Engine/Scene/Components/RenderLayerComponent.h"
 #include "Engine/Scene/Components/TransformComponent.h"
 #include "Engine/Scene/Components/UiButtonComponent.h"
 #include "Engine/Scene/Components/UiCanvasComponent.h"
 #include "Engine/Scene/Components/UiImageComponent.h"
+#include "Engine/Scene/Components/UiRawImageComponent.h"
 #include "Engine/Scene/Components/UiRectComponent.h"
 #include "Engine/Scene/Components/UiTextComponent.h"
 #include "Engine/Scene/Components/UiToggleComponent.h"
@@ -21,7 +25,9 @@
 
 #include <limits>
 #include <optional>
+#include <string>
 #include <string_view>
+#include <vector>
 
 // UI interaction's pure functions (M22, C22.2, R-UI-INPUT; Docs/Decisions/0033-m22-contract.md decisions 22 and 23): the hit
 // test of pointer targets, directional and sequential navigation and the stick's direction, on tables ComputeUiLayout lays out
@@ -138,6 +144,38 @@ namespace Engine {
 			CHECK(GetUiWidgetType(scene, label.GetUUID()) == UiWidgetType::None);
 			CHECK(IsUiInteractable(scene, play.GetUUID()));
 			CHECK_FALSE(IsUiInteractable(scene, blocker.GetUUID()));
+		}
+
+		// M52 (Docs/Decisions/0071-m52-camera-targets-and-render-layers.md decision 3A): a raw image is a pointer target as an
+		// image is: with RaycastTarget it catches the pointer for its nearest widget, without it the pointer passes through.
+		TEST_CASE("UiInteraction: a raw image with RaycastTarget catches the pointer")
+		{
+			Test::SceneTestFixture fixture;
+			Scene& scene = fixture.GetScene();
+			Entity canvas = AddInteractionCanvas(scene);
+			const Entity chart = AddInteractionButton(scene, "Chart", canvas, glm::vec2(10.0f, 10.0f), glm::vec2(100.0f, 60.0f));
+			Entity map = AddInteractionElement(scene, "Map", chart, glm::vec2(0.0f), glm::vec2(100.0f, 60.0f));
+			map.AddComponent<UiRawImageComponent>(UiRawImageComponent{});
+			const Entity background = AddInteractionButton(scene, "Background", canvas, glm::vec2(120.0f, 10.0f), glm::vec2(60.0f, 60.0f));
+			Entity glass = AddInteractionElement(scene, "Glass", canvas, glm::vec2(120.0f, 10.0f), glm::vec2(60.0f, 60.0f));
+			glass.AddComponent<UiRawImageComponent>(UiRawImageComponent{ .RaycastTarget = false });
+			const UiLayoutTable table = ComputeUiLayout(scene, glm::uvec2(200, 100));
+
+			UiHit hit = HitTestUi(scene, table, glm::vec2(50.0f, 40.0f));
+			CHECK(hit.Target == map.GetUUID());
+			CHECK(hit.Widget == chart.GetUUID());
+			// The glass lets the pointer through to the button under it.
+			hit = HitTestUi(scene, table, glm::vec2(150.0f, 40.0f));
+			CHECK(hit.Target == background.GetUUID());
+			CHECK(hit.Widget == background.GetUUID());
+			// Without a widget above it, a raw image still blocks the pointer.
+			glass.Patch<UiRawImageComponent>([](UiRawImageComponent& image)
+			{
+				image.RaycastTarget = true;
+			});
+			hit = HitTestUi(scene, table, glm::vec2(150.0f, 40.0f));
+			CHECK(hit.Target == glass.GetUUID());
+			CHECK_FALSE(hit.Widget.IsValid());
 		}
 
 		// Decision 23: the smallest along-distance plus twice the across-distance among the focusable elements ahead; a
@@ -400,6 +438,54 @@ namespace Engine {
 			CHECK(hit.Hit.Target == screenButton.GetUUID());
 			CHECK(hit.Canvas == screen.GetUUID());
 			CHECK(HitTestUi(scene, table, glm::vec2(50.0f)).Target.IsValid() == false);
+		}
+
+		// M52 (Docs/Decisions/0071-m52-camera-targets-and-render-layers.md; the lead's decision on the W52.1 review's follow-up 3):
+		// what the game view does not draw cannot be clicked. A World canvas under RenderLayer "Monitor" takes the pointer of a
+		// primary camera whose CameraLayers name it, and of one without CameraLayers, never of one whose layers leave it out.
+		TEST_CASE("UiInteraction: a World canvas on a layer the primary camera leaves out takes no pointer")
+		{
+			Test::SceneTestFixture fixture;
+			Scene& scene = fixture.GetScene();
+			const std::vector<std::string> layers = { "Default", "Minimap", "Monitor" };
+			Entity camera = scene.CreateEntity("Camera");
+			camera.AddComponent<CameraComponent>(CameraComponent{ .Primary = true });
+			camera.Patch<TransformComponent>([](TransformComponent& transform)
+			{
+				transform.Translation = glm::vec3(0.0f, 0.0f, 10.0f);
+			});
+			Entity board = scene.CreateEntity("Board");
+			board.AddComponent<UiCanvasComponent>(
+				UiCanvasComponent{ .RenderMode = UiCanvasRenderMode::World, .WorldWidth = 100, .WorldHeight = 100, .PixelsPerUnit = 10.0f });
+			board.AddComponent<RenderLayerComponent>(RenderLayerComponent{ .Layer = "Monitor" });
+			Entity button = AddInteractionButton(scene, "Button", board, glm::vec2(0.0f), glm::vec2(100.0f));
+			TransformSystem::Update(scene);
+			const UiLayoutTable table = ComputeUiLayout(scene, glm::uvec2(100, 100));
+			// The ray through the middle of a 100 x 100 view meets the board's middle.
+			const auto hitWith = [&scene, &table, &layers]()
+			{
+				const std::optional<UiPointerRay> ray = ComputeUiPointerRay(scene, glm::vec2(50.0f), glm::uvec2(100, 100), layers);
+				REQUIRE(ray.has_value());
+				return HitTestUiPointer(scene, table, glm::vec2(-1.0f), ray).Hit.Target;
+			};
+			CHECK(hitWith() == button.GetUUID()); // no CameraLayers: every layer
+			// A camera of every layer tests no canvas, so its ray carries no copy of the list.
+			const std::optional<UiPointerRay> everyLayer = ComputeUiPointerRay(scene, glm::vec2(50.0f), glm::uvec2(100, 100), layers);
+			REQUIRE(everyLayer.has_value());
+			CHECK(everyLayer->RenderLayers.empty());
+			camera.AddComponent<CameraLayersComponent>(CameraLayersComponent{ .Layers = { "Default", "Monitor" } });
+			CHECK(hitWith() == button.GetUUID());
+			camera.Patch<CameraLayersComponent>([](CameraLayersComponent& cameraLayers)
+			{
+				cameraLayers.Layers = { "Default", "Minimap" };
+			});
+			CHECK_FALSE(hitWith().IsValid());
+			// Without the project's list the camera draws every layer (ComputeCameraLayerMask's empty-list rule), so the canvas,
+			// which resolves to Default, takes the pointer.
+			const std::optional<UiPointerRay> unlisted = ComputeUiPointerRay(scene, glm::vec2(50.0f), glm::uvec2(100, 100));
+			REQUIRE(unlisted.has_value());
+			CHECK(unlisted->LayerMask == AllRenderLayers);
+			CHECK(HitTestUiPointer(scene, table, glm::vec2(-1.0f), unlisted).Hit.Target == button.GetUUID());
 		}
 
 		TEST_CASE("UiInteraction: a World canvas takes the pointer only inside its rectangle")

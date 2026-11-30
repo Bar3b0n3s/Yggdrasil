@@ -9,6 +9,7 @@
 #include "Engine/Scene/BoneAttachments.h"
 #include "Engine/Scene/Components/AnimationPoseComponent.h"
 #include "Engine/Scene/Components/CameraComponent.h"
+#include "Engine/Scene/Components/CameraTargetComponent.h"
 #include "Engine/Scene/Components/DirectionalLightComponent.h"
 #include "Engine/Scene/Components/EnvironmentComponent.h"
 #include "Engine/Scene/Components/FogComponent.h"
@@ -33,6 +34,7 @@
 #include "Engine/Scene/Components/TerrainComponent.h"
 #include "Engine/Scene/Components/TextComponent.h"
 #include "Engine/Scene/Components/TilemapRendererComponent.h"
+#include "Engine/Scene/Components/UiRawImageComponent.h"
 #include "Engine/Scene/Components/WaterComponent.h"
 #include "Engine/Scene/Components/WindComponent.h"
 #include "Engine/Scene/Entity.h"
@@ -41,6 +43,7 @@
 #include "Engine/Scene/Private/AnimationTargets.h"
 #include "Engine/Scene/Private/SpriteDrawing.h"
 #include "Engine/Scene/Private/TilemapDrawing.h"
+#include "Engine/Scene/RenderLayers.h"
 #include "Engine/Scene/RenderStaticCache.h"
 #include "Engine/Scene/Scene.h"
 #include "Engine/Scene/SkyExtraction.h"
@@ -427,8 +430,9 @@ namespace Engine {
 		// position ComputePixelPerfectView snaps to the pixel grid, orthographic with its half height at the reference
 		// resolution's aspect whatever the Camera's own Projection and OrthographicSize, with the reference resolution as the
 		// viewport (the scene resolution), and `output` set to the view's output stage; otherwise `output` is left as it is.
+		// M52: a texture view's camera (`pixelPerfect` false) ignores the PixelPerfectCamera and keeps its target's size.
 		static CameraData MakeEntityCameraData(ConstEntity entity, const CameraComponent& camera, const glm::mat4& world, uint32_t width,
-			uint32_t height, RenderOutputSettings& output)
+			uint32_t height, RenderOutputSettings& output, bool pixelPerfect = true)
 		{
 			CameraData data;
 			data.Position = glm::vec3(world[3]);
@@ -437,9 +441,9 @@ namespace Engine {
 			data.OrthographicSize = camera.OrthographicSize;
 			data.ViewportWidth = width;
 			data.ViewportHeight = height;
-			if (const PixelPerfectCameraComponent* pixelPerfect = entity.TryGetComponent<PixelPerfectCameraComponent>())
+			if (const PixelPerfectCameraComponent* pixelCamera = pixelPerfect ? entity.TryGetComponent<PixelPerfectCameraComponent>() : nullptr)
 			{
-				const PixelPerfectView view = ComputePixelPerfectView(*pixelPerfect, data.Position);
+				const PixelPerfectView view = ComputePixelPerfectView(*pixelCamera, data.Position);
 				data.Position = view.Position;
 				data.ProjectionKind = RenderProjection::Orthographic;
 				data.OrthographicSize = view.OrthographicSize;
@@ -721,6 +725,7 @@ namespace Engine {
 						return {}; // a game view without a primary camera: no camera, the default clear colour
 					snapshot.Camera = MakeEntityCameraData(camera, camera.GetComponent<CameraComponent>(), ComputeRenderedWorldMatrix(camera, request.Alpha),
 						request.Width, request.Height, snapshot.Output);
+					snapshot.Camera.LayerMask = ComputeCameraLayerMask(camera, request.RenderLayers); // M52
 					snapshot.HasCamera = true;
 					return {};
 				}
@@ -738,6 +743,7 @@ namespace Engine {
 					}
 					snapshot.Camera = MakeEntityCameraData(camera, *component, ComputeRenderedWorldMatrix(camera, request.Alpha), request.Width,
 						request.Height, snapshot.Output);
+					snapshot.Camera.LayerMask = ComputeCameraLayerMask(camera, request.RenderLayers); // M52
 					snapshot.HasCamera = true;
 					return {};
 				}
@@ -750,11 +756,77 @@ namespace Engine {
 							camera.Position.x, camera.Position.y, camera.Position.z);
 					}
 					snapshot.Camera = MakeExplicitCameraData(camera, request.Width, request.Height);
+					snapshot.Camera.LayerMask = camera.LayerMask; // M52
 					snapshot.HasCamera = true;
 					return {};
 				}
 			}
 			return MakeError(ErrorCode::InvalidArgument, "unknown camera source {}", std::to_underlying(request.Camera));
+		}
+
+		// M52 (Docs/Decisions/0071-m52-camera-targets-and-render-layers.md decision 3D): the World canvases' render layers, in a
+		// scene that holds a RenderLayer (their DefaultRenderLayerMask otherwise).
+		static void ResolveWorldCanvasLayers(const Scene& scene, const RenderExtractionRequest& request, UiDrawList& ui)
+		{
+			for (UiWorldCanvas& canvas : ui.WorldCanvases)
+			{
+				if (const ConstEntity entity = scene.FindEntityByID(canvas.Canvas); entity.IsValid())
+					canvas.LayerMask = ResolveRenderLayerMask(entity, request.RenderLayers);
+			}
+		}
+
+		// M52 (decision 3D): RenderSnapshot::TextureViews from the drawn raw images (ExtractRenderSnapshot's M52 paragraph), and
+		// each such raw image's UiDrawItem::TextureView.
+		static void ExtractTextureViews(const Scene& scene, const RenderExtractionRequest& request, RenderSnapshot& snapshot)
+		{
+			UiDrawList& ui = snapshot.Ui;
+			std::vector<std::pair<size_t, entt::entity>> shown; // a raw image's item and the target camera it names
+			std::vector<entt::entity> cameras;
+			for (size_t index = 0; index < ui.Items.size(); ++index)
+			{
+				const UiDrawItem& item = ui.Items[index];
+				if (item.Kind != UiDrawKind::RawImage)
+					continue;
+				if (item.WorldCanvas != UiScreenCanvas
+					&& (item.WorldCanvas >= ui.WorldCanvases.size() || (ui.WorldCanvases[item.WorldCanvas].LayerMask & snapshot.Camera.LayerMask) == 0))
+					continue;
+				const ConstEntity element = scene.FindEntityByID(item.Entity);
+				const UiRawImageComponent* image = element.IsValid() ? element.TryGetComponent<UiRawImageComponent>() : nullptr;
+				if (image == nullptr || !image->Camera.IsValid())
+					continue;
+				const ConstEntity camera = scene.FindEntityByID(image->Camera);
+				if (!camera.IsValid() || !IsEffectivelyEnabled(camera) || !camera.HasComponent<CameraComponent>() || !camera.HasComponent<CameraTargetComponent>())
+					continue;
+				shown.emplace_back(index, camera.GetHandle());
+				cameras.push_back(camera.GetHandle());
+			}
+			if (cameras.empty())
+				return;
+			std::ranges::sort(cameras);
+			cameras.erase(std::unique(cameras.begin(), cameras.end()), cameras.end());
+			scene.SortCanonical(cameras);
+			snapshot.TextureViews.reserve(cameras.size());
+			for (const entt::entity handle : cameras)
+			{
+				const ConstEntity camera(handle, &scene);
+				const CameraTargetComponent& target = camera.GetComponent<CameraTargetComponent>();
+				RenderOutputSettings unused;
+				TextureViewItem view{
+					.Camera = MakeEntityCameraData(camera, camera.GetComponent<CameraComponent>(), ComputeRenderedWorldMatrix(camera, request.Alpha),
+						target.Width, target.Height, unused, false),
+					.Width = target.Width,
+					.Height = target.Height,
+					.UpdateInterval = target.UpdateInterval,
+					.Path = target.Path == CameraTargetPath::Full ? RenderTextureViewPath::Full : RenderTextureViewPath::Simple,
+				};
+				view.Camera.LayerMask = ComputeCameraLayerMask(camera, request.RenderLayers);
+				snapshot.TextureViews.push_back(std::move(view));
+			}
+			for (const auto& [index, handle] : shown)
+			{
+				const auto found = std::ranges::find(cameras, handle);
+				ui.Items[index].TextureView = static_cast<uint32_t>(found - cameras.begin());
+			}
 		}
 
 	}
@@ -768,7 +840,8 @@ namespace Engine {
 		for (const entt::entity handle : cameras)
 		{
 			const ConstEntity entity(handle, &scene);
-			if (Utils::IsEffectivelyEnabled(entity) && entity.GetComponent<CameraComponent>().Primary)
+			// M52 (decision 3D): a camera with a CameraTarget renders into a texture view, never the game view.
+			if (Utils::IsEffectivelyEnabled(entity) && entity.GetComponent<CameraComponent>().Primary && !entity.HasComponent<CameraTargetComponent>())
 				return entity;
 		}
 		return {};
@@ -904,13 +977,17 @@ namespace Engine {
 		// every view, and the entities the pass below visits: the holders of what it draws or lights from, in canonical order
 		// (CollectExtractedEntities), never the static set's. canonicalPosition counts the entities the pass visits: it rises
 		// in canonical order as the whole-scene walk's count did, and the 2D draw order only compares positions.
-		snapshot.StaticSet = scene.RefreshStaticSet();
+		snapshot.StaticSet = scene.RefreshStaticSet(request.RenderLayers);
 		const RenderStaticCache* staticCache = scene.GetStaticCache();
 		std::vector<entt::entity> extracted;
 		Utils::CollectExtractedEntities(scene, staticCache, extracted);
 		uint32_t canonicalPosition = 0;
 		bool ocean = false; // M47: whether the scene's first Ocean was extracted
-		const auto extractEntity = [&snapshot, &environment, &post, &fog, &request, &spriteKeys, &tilemapPositions, &canonicalPosition, staticCache, &ocean](ConstEntity entity)
+		// M52 (Docs/Decisions/0071-m52-camera-targets-and-render-layers.md decision 3C): items resolve their entities' layers
+		// only in a scene that holds a RenderLayer.
+		const bool layered = HasRenderLayers(scene);
+		const auto extractEntity = [&snapshot, &environment, &post, &fog, &request, &spriteKeys, &tilemapPositions, &canonicalPosition, staticCache, &ocean,
+									   layered](ConstEntity entity)
 		{
 			if (!Utils::IsEffectivelyEnabled(entity))
 				return;
@@ -923,6 +1000,16 @@ namespace Engine {
 				if (!world.has_value())
 					world = ComputeRenderedWorldMatrix(entity, request.Alpha);
 				return *world;
+			};
+			// M52: the entity's render layer, resolved once and only for entities that draw, beside the rendered matrix.
+			std::optional<uint32_t> layer;
+			const auto getLayer = [&layer, entity, &request, layered]() -> uint32_t
+			{
+				if (!layered)
+					return DefaultRenderLayerMask;
+				if (!layer.has_value())
+					layer = ResolveRenderLayerMask(entity, request.RenderLayers);
+				return *layer;
 			};
 
 			// M43: a MeshRenderer the static set holds is drawn from there.
@@ -947,6 +1034,7 @@ namespace Engine {
 				{
 					item.Distance = MeshDrawDistance{ .CullDistance = distance->CullDistance, .LodBias = distance->LodBias, .ShadowLodOffset = distance->ShadowLodOffset, .FadeWidth = distance->FadeWidth };
 				}
+				item.LayerMask = getLayer(); // M52
 				snapshot.PickTable.push_back(id);
 				item.PickId = static_cast<uint32_t>(snapshot.PickTable.size());
 				snapshot.Meshes.push_back(std::move(item));
@@ -1011,6 +1099,7 @@ namespace Engine {
 					.Billboard = text->Billboard,
 					.World = getWorld(),
 					.Entity = id,
+					.LayerMask = getLayer(), // M52
 				});
 			}
 			if (const EnvironmentComponent* component = entity.TryGetComponent<EnvironmentComponent>(); component != nullptr && !environment.has_value())
@@ -1048,6 +1137,7 @@ namespace Engine {
 			if (const SpriteRendererComponent* sprite = entity.TryGetComponent<SpriteRendererComponent>())
 			{
 				snapshot.Sprites.push_back(Utils::MakeSpriteItem(*sprite, getWorld(), id, request.SortingLayers));
+				snapshot.Sprites.back().LayerMask = getLayer(); // M52
 				const SpriteItem& item = snapshot.Sprites.back();
 				spriteKeys.push_back(Utils::SpriteDrawKey{ .SortingLayer = item.SortingLayer, .OrderInLayer = item.OrderInLayer, .Canonical = position });
 			}
@@ -1070,6 +1160,7 @@ namespace Engine {
 			if (const TilemapRendererComponent* tilemap = entity.TryGetComponent<TilemapRendererComponent>(); tilemap != nullptr && tilemap->Tilemap.IsValid())
 			{
 				snapshot.Tilemaps.push_back(Utils::MakeTilemapItem(*tilemap, getWorld(), id, request.SortingLayers));
+				snapshot.Tilemaps.back().LayerMask = getLayer(); // M52
 				tilemapPositions.push_back(position);
 			}
 			// M26 (C26.1, C-PART; Docs/Decisions/0037-m26-contract.md decision 7): an emitter with a runtime state (a play scene's,
@@ -1081,7 +1172,10 @@ namespace Engine {
 				{
 					const ParticleLookComponent* look = entity.TryGetComponent<ParticleLookComponent>();
 					const bool posed = emitter->SimulationSpace == ParticleSimulationSpace::Local || (look != nullptr && look->Alignment == ParticleAlignment::Flat);
+					const size_t emitters = snapshot.ParticleEmitters.size();
 					Utils::AppendParticleItems(*emitter, look, *particles, posed ? getWorld() : glm::mat4(1.0f), request.Alpha, id, snapshot);
+					for (size_t index = emitters; index < snapshot.ParticleEmitters.size(); ++index)
+						snapshot.ParticleEmitters[index].LayerMask = getLayer(); // M52
 				}
 			}
 			// M26 (C26.1, R-GI-PROBE; Docs/Decisions/0037-m26-contract.md decision 16): the baked probes, in canonical order, in
@@ -1108,13 +1202,17 @@ namespace Engine {
 			// M26 (C26.1, C-TERR; Docs/Decisions/0037-m26-contract.md decision 22): a terrain with a heightfield, in canonical
 			// order, in every view (an edit scene's included: terrain is edited in the scene view).
 			if (const TerrainComponent* terrain = entity.TryGetComponent<TerrainComponent>(); terrain != nullptr && terrain->Heightfield.IsValid())
+			{
 				snapshot.Terrains.push_back(Utils::MakeTerrainItem(*terrain, getWorld(), id));
+				snapshot.Terrains.back().LayerMask = getLayer(); // M52
+			}
 			// M47 (Docs/Decisions/0065-m47-water.md decision 3): a water in canonical order, in every view (an edit scene's
 			// included, at time 0), but an Ocean after the scene's first, which is neither drawn nor sampled (WATER_INVALID).
 			if (const WaterComponent* water = entity.TryGetComponent<WaterComponent>(); water != nullptr && (water->Shape != WaterShape::Ocean || !ocean))
 			{
 				ocean = ocean || water->Shape == WaterShape::Ocean;
 				snapshot.Waters.push_back(Utils::MakeWaterItem(*water, getWorld(), id, request.SimulationTime));
+				snapshot.Waters.back().LayerMask = getLayer(); // M52
 				// The planar opt-in (decision 3, W47.3): a PlanarReflection on a drawn water reflects in its base plane, level at
 				// its rendered position (the water draws level whatever its entity's pitch or roll), Normal +Y and Offset 0: the
 				// component's Normal and Offset are not read, its ResolutionScale is.
@@ -1160,6 +1258,11 @@ namespace Engine {
 		const RenderOutputMapping mapping = ComputeRenderOutputMapping(request.Width, request.Height, snapshot.Output);
 		AppendUiDrawItems(scene, ComputeUiLayout(scene, glm::uvec2(mapping.SceneWidth, mapping.SceneHeight)), snapshot.Ui, request.UiInteraction,
 			request.Camera == RenderCameraSource::Explicit, request.Alpha, request.UiPresentation);
+		// M52 (Docs/Decisions/0071-m52-camera-targets-and-render-layers.md decision 3D): the World canvases' layers, then the
+		// texture views the drawn raw images name.
+		if (layered)
+			Utils::ResolveWorldCanvasLayers(scene, request, snapshot.Ui);
+		Utils::ExtractTextureViews(scene, request, snapshot);
 		// Moved, so the containers keep `resource` (a copy would allocate from the default resource).
 		return Result<RenderSnapshot>(std::move(snapshot));
 	}

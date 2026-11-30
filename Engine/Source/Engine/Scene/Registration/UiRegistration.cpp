@@ -6,6 +6,7 @@
 #include "Engine/Scene/ComponentRegistration.h"
 #include "Engine/Scene/UiTextInput.h"
 
+#include <algorithm>
 #include <utility>
 
 // The Ui category (M22, C22.1; Docs/Decisions/0033-m22-contract.md decision 2): canvases, element rectangles, images, text and
@@ -70,6 +71,24 @@ namespace Engine {
 				std::swap(rect.AnchorMin.x, rect.AnchorMax.x);
 			if (rect.AnchorMin.y > rect.AnchorMax.y)
 				std::swap(rect.AnchorMin.y, rect.AnchorMax.y);
+		}
+
+		// M52 (Docs/Decisions/0071-m52-camera-targets-and-render-layers.md decision 3A): a raw image's UV rectangle. Its corner
+		// lies in [-MaxUiRawImageUv, MaxUiRawImageUv] (the field's range) and its size in [MinUiRawImageUvSize,
+		// MaxUiRawImageUv].
+		constexpr double MaxUiRawImageUv = 16.0;
+		constexpr float MinUiRawImageUvSize = 1.0f / 4096.0f;
+
+		static void ValidateUiRawImage(const UiRawImageComponent& image, ValidationContext& context)
+		{
+			if (!(image.UvRect.z >= MinUiRawImageUvSize) || !(image.UvRect.w >= MinUiRawImageUvSize))
+				context.Error("UvRect", "must have a width and a height (its z and w) of at least 1/4096");
+		}
+
+		static void MakeUiRawImageValid(UiRawImageComponent& image, Random& /*random*/)
+		{
+			image.UvRect.z = std::max(image.UvRect.z, MinUiRawImageUvSize);
+			image.UvRect.w = std::max(image.UvRect.w, MinUiRawImageUvSize);
 		}
 
 		// C22.2 (decision 21): a slider's range is not empty. Its Value may lie outside it: readers clamp it
@@ -232,7 +251,34 @@ namespace Engine {
 				{ .Min = Utils::MinUiBorderScale, .Max = Utils::MaxUiBorderScale })
 			.Field("Filter", &UiImageComponent::Filter, "How the frame's texture is sampled.")
 			.Field("RaycastTarget", &UiImageComponent::RaycastTarget,
-				"Whether the image catches the pointer for its nearest widget; false lets the pointer pass through it.");
+				"Whether the image catches the pointer for its nearest widget; false lets the pointer pass through it.")
+			// M52 (decision 3A): UiRawImage names the exclusion back.
+			.Excludes<UiRawImageComponent>();
+
+		// M52 (Docs/Decisions/0071-m52-camera-targets-and-render-layers.md decision 3A; ADR 0060's phase-9 ledger): after the
+		// UiImage.
+		RegisterComponent<UiRawImageComponent>(registry, "UiRawImage",
+			"Draws a texture, a camera's texture view or a plain colour over a UI element's rectangle, through a UV rectangle.")
+			.Category("Ui")
+			.Version(1)
+			.Requires<UiRectComponent>()
+			.Excludes<UiImageComponent>()
+			.Field("Texture", &UiRawImageComponent::Texture, "The texture drawn; one that does not load draws nothing. Camera wins over it.")
+			.Field("Camera", &UiRawImageComponent::Camera,
+				"A camera with a CameraTarget whose texture view is drawn; without an image this render (no target, past a view's four) "
+				"the element draws Color.")
+			.Field("UvRect", &UiRawImageComponent::UvRect,
+				"The texture rectangle drawn, in normalized texture coordinates: x and y its corner (-16 to 16), z and w its width and "
+				"height (1/4096 to 16), clamped to the edge outside 0 to 1.",
+				{ .Min = -Utils::MaxUiRawImageUv, .Max = Utils::MaxUiRawImageUv })
+			.ColorField("Color", &UiRawImageComponent::Color,
+				"The linear tint multiplied with the texels, with opacity in the fourth component; the colour drawn without a source.",
+				Utils::UiColorRange())
+			.Field("Filter", &UiRawImageComponent::Filter, "How the texture is sampled.")
+			.Field("RaycastTarget", &UiRawImageComponent::RaycastTarget,
+				"Whether the image catches the pointer for its nearest widget; false lets the pointer pass through it.")
+			.Validate(&Utils::ValidateUiRawImage)
+			.Generate(&Utils::MakeUiRawImageValid);
 
 		RegisterComponent<UiTextComponent>(registry, "UiText", "Draws text in a UI element's rectangle, wrapped and aligned in it.")
 			.Category("Ui")

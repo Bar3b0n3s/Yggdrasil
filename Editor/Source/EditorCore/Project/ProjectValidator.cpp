@@ -38,10 +38,12 @@
 #include "Engine/Scene/AnimationValidation.h"
 #include "Engine/Scene/AudioSystem.h"
 #include "Engine/Scene/BoneAttachments.h"
+#include "Engine/Scene/CameraTargetValidation.h"
 #include "Engine/Scene/ComponentAccess.h"
 #include "Engine/Scene/ComponentHostOps.h"
 #include "Engine/Scene/Components/AudioListenerComponent.h"
 #include "Engine/Scene/Components/CameraComponent.h"
+#include "Engine/Scene/Components/CameraTargetComponent.h"
 #include "Engine/Scene/Components/DirectionalLightComponent.h"
 #include "Engine/Scene/Components/FoliageComponent.h"
 #include "Engine/Scene/Components/PointLightComponent.h"
@@ -271,6 +273,11 @@ namespace Engine {
 			// (FoliageDiagnosticCodes).
 			FoliageInvalidCode,
 			FoliageOffTerrainCode,
+			// M52 (Scene/CameraTargetValidation.h, Docs/Decisions/0071-m52-camera-targets-and-render-layers.md decision 3E),
+			// appended in train order (ADR 0060's phase-9 ledger: after M47's codes and the earlier phase 9 landers'), an array of
+			// its own (CameraTargetDiagnosticCodes).
+			RenderCameraTargetInvalidCode,
+			RenderLayerUnknownCode,
 		};
 
 		// The documentation of every code, in ValidatorCodes order (M14, ADR 0022 decision 10): Docs/Reference/Validation.md, the
@@ -634,6 +641,15 @@ namespace Engine {
 				"Some instances of a Foliage layer stand outside the terrain, or more than 1 cm off its surface less the layer's SinkDepth: a resculpt "
 				"left them where they were, so they float or sink.",
 				"Snap them back onto the surface with foliage.edit {tool: \"Snap\", layer}, or erase them." },
+			ValidationCodeInfo{ RenderCameraTargetInvalidCode, "Warning", false,
+				"A CameraTarget is on a Primary camera (a target camera never renders the game view), a UiRawImage's Camera names an entity "
+				"without a Camera and a CameraTarget (it draws its Color), or a UiRawImage has both a Texture and a Camera (the Camera wins).",
+				"Clear Primary on the target camera and give the scene another primary camera; point the raw image at a camera with a "
+				"CameraTarget; clear the raw image's Texture or its Camera." },
+			ValidationCodeInfo{ RenderLayerUnknownCode, "Warning", false,
+				"A RenderLayer's Layer, or a name in a CameraLayers' Layers, is not one of the project's RenderLayers.Layers: the entity draws in "
+				"Default, and the camera ignores the name.",
+				"Declare the layer with project.setSettings {patch: {RenderLayers: {Layers: [...]}}}, or correct the name." },
 		};
 
 		// The code documentation lists exactly the codes, in order.
@@ -941,6 +957,15 @@ namespace Engine {
 				&& info.GetHostOps() != nullptr;
 		}
 
+		// M52 (Docs/Decisions/0071-m52-camera-targets-and-render-layers.md decision 3E): whether `entity` is a camera the scene's
+		// view can render through, a Camera without a CameraTarget (a target camera never renders the view). CheckCameras and the
+		// Primary cameras' fixes both count these alone, so the two cannot disagree; RENDER_CAMERA_TARGET_INVALID reports a
+		// Primary target camera, which neither touches.
+		static bool IsViewCamera(ConstEntity entity)
+		{
+			return entity.HasComponent<CameraComponent>() && !entity.HasComponent<CameraTargetComponent>();
+		}
+
 		static void CheckCameras(const CheckedScene& checked, std::vector<CollectedDiagnostic>& diagnostics)
 		{
 			const Scene& scene = *checked.Target;
@@ -948,12 +973,11 @@ namespace Engine {
 			std::vector<ConstEntity> primaries;
 			scene.ForEachCanonical([&cameras, &primaries](ConstEntity entity)
 			{
-				if (const CameraComponent* camera = entity.TryGetComponent<CameraComponent>())
-				{
-					cameras.push_back(entity);
-					if (camera->Primary)
-						primaries.push_back(entity);
-				}
+				if (!IsViewCamera(entity))
+					return;
+				cameras.push_back(entity);
+				if (entity.GetComponent<CameraComponent>().Primary)
+					primaries.push_back(entity);
 			});
 
 			DiagnosticSite site;
@@ -1702,9 +1726,26 @@ namespace Engine {
 			});
 		}
 
+		// The camera target and render layer checks of §13.7 (M52, Scene/CameraTargetValidation.h): RENDER_CAMERA_TARGET_INVALID
+		// and RENDER_LAYER_UNKNOWN against the project's RenderLayers.Layers. Not fixable.
+		static void CheckCameraTargets(const EditorContext& editor, const CheckedScene& checked, std::vector<CollectedDiagnostic>& diagnostics)
+		{
+			const std::vector<std::string>& layers = editor.GetProject().GetSettings().RenderLayers.Layers;
+			for (CameraTargetSceneIssue& issue : FindCameraTargetIssues(*checked.Target, layers))
+			{
+				DiagnosticSite site;
+				site.File = checked.File;
+				site.Entity = FormatOptionalUUID(issue.Entity);
+				site.Component = std::move(issue.Component);
+				site.Field = std::move(issue.Field);
+				diagnostics.push_back(MakeDiagnostic(issue.Code, issue.Severity, std::move(issue.Message), site, std::move(issue.Hint), false));
+			}
+		}
+
 		static Status CheckRenderScene(const EditorContext& editor, const CheckedScene& checked, std::vector<CollectedDiagnostic>& diagnostics)
 		{
-			const auto render = EvaluateRenderSceneValidation(*checked.Target, *editor.GetEngine().GetAssetManager());
+			// M52 (the W52.1 review's finding 2): with the project's render layers, the list the scene's views extract with.
+			const auto render = EvaluateRenderSceneValidation(*checked.Target, *editor.GetEngine().GetAssetManager(), editor.GetProject().GetSettings().RenderLayers.Layers);
 			if (!render)
 				return std::unexpected(Error(render.error()).WithContext(std::format("validating rendering in scene '{}'", checked.File)));
 			DiagnosticSite site;
@@ -2009,6 +2050,8 @@ namespace Engine {
 			CheckSubScenes(editor, checked, diagnostics);
 			// M49 (phase 9's ledger: after M47's CheckWater and M50's CheckSubScenes).
 			CheckFoliage(editor, checked, diagnostics);
+			// M52 (ADR 0060's phase-9 ledger: after CheckWater and the earlier phase 9 landers' checks).
+			CheckCameraTargets(editor, checked, diagnostics);
 			return CheckRenderScene(editor, checked, diagnostics);
 		}
 
@@ -3153,10 +3196,11 @@ namespace Engine {
 				const std::string& code = collected->Diagnostic.Code;
 				if (code != SceneMultiplePrimaryCamerasCode && code != SceneNoPrimaryCameraCode)
 					continue;
+				// The cameras CheckCameras counts (M52: a target camera's Primary stays as its author left it).
 				std::vector<Entity> cameras;
 				scene.ForEachCanonical([&cameras](Entity entity)
 				{
-					if (entity.HasComponent<CameraComponent>())
+					if (IsViewCamera(entity))
 						cameras.push_back(entity);
 				});
 				// Several Primary cameras: the first in canonical order stays Primary. No Primary camera: the only one becomes it

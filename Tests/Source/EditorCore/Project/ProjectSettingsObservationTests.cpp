@@ -363,6 +363,9 @@ namespace Engine {
 			// the lower OrderInLayer, so only the declared layers draw Back (Background) before it (Foreground).
 			const auto& sprites = session->GetLastExtraction().Sprites;
 			observe("/SortingLayers/Layers", sprites.size() == 2 && sprites[0].Entity == UUID(0x0b5e000000000006) && sprites[0].SortingLayer == 1 && sprites[1].Entity == UUID(0x0b5e000000000005) && sprites[1].SortingLayer == 2);
+			// M52 (Docs/Decisions/0071-m52-camera-targets-and-render-layers.md decision 3B): the Back sprite's RenderLayer names
+			// Monitor, the third declared layer, so the play session's extraction request carried the project's layers.
+			observe("/RenderLayers/Layers", sprites.size() == 2 && sprites[0].LayerMask == (1u << 2) && sprites[1].LayerMask == DefaultRenderLayerMask);
 			REQUIRE(session->GetScripts() != nullptr);
 			observe("/Scripting/MemoryLimitMB", session->GetScripts()->GetMemoryState().SoftLimitBytes == settings.Scripting.MemoryLimitMB * MiB);
 			// The session's VM reads string tables in the project's locale (Loc.GetLocale, M22).

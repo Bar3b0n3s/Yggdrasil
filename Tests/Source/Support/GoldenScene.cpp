@@ -239,12 +239,14 @@ namespace Engine {
 					return MakeError(ErrorCode::Validation, "the golden project settings load with diagnostics");
 
 				// The game view at the requested size, as viewport.screenshot {view: "game"} extracts it, sprites in the project's
-				// sorting layers (M21, Docs/Decisions/0032-m21-contract.md decision 4).
+				// sorting layers (M21, Docs/Decisions/0032-m21-contract.md decision 4) and items in its render layers (M52,
+				// Docs/Decisions/0071-m52-camera-targets-and-render-layers.md decision 3B).
 				RenderExtractionRequest request{
 					.Width = options.Width,
 					.Height = options.Height,
 					.Quality = { .ShadowMapSize = settings.Rendering.ShadowMapSize, .SsaoHalfResolution = settings.Rendering.SsaoHalfResolution, .SsrHalfResolution = settings.Rendering.SsrHalfResolution },
 					.SortingLayers = settings.SortingLayers.Layers,
+					.RenderLayers = settings.RenderLayers.Layers,
 				};
 				if (!options.Camera.empty())
 				{

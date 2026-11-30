@@ -49,8 +49,9 @@ namespace Engine {
 			// (Docs/Decisions/0065-m47-water.md decision 3) 73; phase 9's in train order: M50's SubScene
 			// (Docs/Decisions/0069-m50-island-scenes-in-one-world.md decision 3A) 74, then M51's NavLink
 			// (Docs/Decisions/0070-m51-tiled-navigation.md decision 3D) 75, then M49's Foliage (Docs/Decisions/0068-m49-scatter.md
-			// decision 3B) 76.
-			static_assert(BuiltinComponents::Size == 76);
+			// decision 3B) 76, then M52's CameraTarget, CameraLayers, RenderLayer and UiRawImage
+			// (Docs/Decisions/0071-m52-camera-targets-and-render-layers.md decision 3A) 80.
+			static_assert(BuiltinComponents::Size == 80);
 			size_t count = 0;
 			ForEachType(BuiltinComponents{}, [&count]<typename T>()
 			{
@@ -487,7 +488,8 @@ namespace Engine {
 		// the generated reference), so both components of an exclusion declare it: RigidBody and CharacterController, UiCanvas
 		// and UiRect (the C22.1 review, Docs/Decisions/0033-m22-contract.md decision 2), and each pair of C22.2's four widgets
 		// (decision 21) and C22.3's text input (decision 45): five widgets, 20 ordered pairs; M37's four joints
-		// (Docs/Decisions/0054-m37-joints.md decision 1): 12 more.
+		// (Docs/Decisions/0054-m37-joints.md decision 1): 12 more; M52's UiImage and UiRawImage
+		// (Docs/Decisions/0071-m52-camera-targets-and-render-layers.md decision 3A): 2 more.
 		TEST_CASE("BuiltinComponents: every exclusion is declared by both components")
 		{
 			const Scope<TypeRegistry> registry = Test::CreateBuiltinRegistry();
@@ -501,7 +503,7 @@ namespace Engine {
 					++exclusions;
 				}
 			}
-			CHECK(exclusions == 36);
+			CHECK(exclusions == 38);
 			const ComponentInfo* canvas = registry->FindComponent<UiCanvasComponent>();
 			const ComponentInfo* rect = registry->FindComponent<UiRectComponent>();
 			REQUIRE(canvas != nullptr);
@@ -802,6 +804,10 @@ namespace Engine {
 				"SubScene",
 				"MeshRenderer",
 				"Camera",
+				// M52 (Docs/Decisions/0071-m52-camera-targets-and-render-layers.md decision 3A): after the Camera.
+				"CameraTarget",
+				"CameraLayers",
+				"RenderLayer",
 				"DirectionalLight",
 				"PointLight",
 				"SpotLight",
@@ -838,6 +844,7 @@ namespace Engine {
 				"UiCanvas",
 				"UiRect",
 				"UiImage",
+				"UiRawImage", // M52, after the UiImage
 				"UiText",
 				"UiLayout",
 				"UiLayoutElement",

@@ -72,6 +72,8 @@ namespace Engine {
 		stats.WaterSurfaces = view.WaterSurfaces;
 		stats.FoliageInstances = view.FoliageInstances; // M49
 		stats.FoliageInstancesVisible = view.FoliageInstancesVisible;
+		stats.TextureViews = view.TextureViews; // M52
+		stats.DroppedTextureViews = view.DroppedTextureViews;
 		if (view.SsrAreaAvailable)
 		{
 			stats.SsrTiles = view.SsrTiles;

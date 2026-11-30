@@ -19,12 +19,14 @@
 
 #include <algorithm>
 #include <format>
+#include <iterator>
 #include <optional>
 #include <span>
 #include <string>
 #include <string_view>
 #include <utility>
 #include <variant>
+#include <vector>
 
 // The scene renderer's last three stages (SceneRenderer.h; Docs/Decisions/0029-m18-contract.md decisions 1 and 6): the
 // scene-resolution overlays (game Text, then M22's Ui, ADR 0033 decision 7), the output stage's integer upscale with its
@@ -139,10 +141,11 @@ namespace Engine {
 		static bool HasEditorOverlays(const Detail::SceneRendererFrame& frame)
 		{
 			const RenderSnapshot& snapshot = *frame.Snapshot;
-			if (!frame.HasCamera)
+			// M52 (decision 3F): a texture view's child draws no editor overlay, debug line or annotation.
+			if (!frame.HasCamera || frame.TextureView != nullptr)
 				return false;
-			const bool editorGlyphs = HasFlag(snapshot.Flags, RenderViewFlags::EditorOverlays)
-				&& (HasFlag(snapshot.Flags, RenderViewFlags::Grid) || HasFlag(snapshot.Flags, RenderViewFlags::Icons));
+			const bool editorGlyphs = HasFlag(frame.Flags, RenderViewFlags::EditorOverlays)
+				&& (HasFlag(frame.Flags, RenderViewFlags::Grid) || HasFlag(frame.Flags, RenderViewFlags::Icons));
 			return frame.Wireframe || frame.Selection || !snapshot.AnnotationDraw.GetCommands().empty()
 				|| (!frame.IsDataView && (editorGlyphs || !snapshot.DebugDraw.GetCommands().empty()));
 		}
@@ -221,11 +224,26 @@ namespace Engine {
 			return;
 		nvrhi::ICommandList& commandList = *frame.CommandList;
 		RenderRecordingContext& recording = *frame.Recording;
-		if (!snapshot.Texts.empty())
+		// M52 (Docs/Decisions/0071-m52-camera-targets-and-render-layers.md decisions 3F and 3I): the texts the camera's layers
+		// draw, and in a texture view's child the world texts only (no screen text); a copy only when one is left out.
+		const uint32_t layerMask = frame.Camera.LayerMask;
+		const bool child = frame.TextureView != nullptr;
+		const auto isDrawnText = [layerMask, child](const TextItem& text)
+		{
+			return Detail::IsDrawnByLayers(text.LayerMask, layerMask) && (!child || text.Space == RenderTextSpace::World);
+		};
+		std::vector<TextItem> drawnTexts;
+		std::span<const TextItem> texts(snapshot.Texts);
+		if (!std::ranges::all_of(texts, isDrawnText))
+		{
+			std::ranges::copy_if(texts, std::back_inserter(drawnTexts), isDrawnText);
+			texts = drawnTexts;
+		}
+		if (!texts.empty())
 		{
 			recording.BeginPass("Text", &commandList);
 			RenderPassCounters counters;
-			const TextRenderInputs inputs{ .Texts = std::span<const TextItem>(snapshot.Texts),
+			const TextRenderInputs inputs{ .Texts = texts,
 				.DebugDraw = nullptr,
 				.Assets = Assets,
 				.Framebuffer = Targets.OverlayFramebuffers[frame.SceneTarget],
@@ -245,7 +263,9 @@ namespace Engine {
 		// in scene pixels). The "Ui" row appears only when the plan holds a run the pass draws: a view without a camera draws
 		// no World canvas (C22.3), so a plan of World canvases' runs alone records no row there (the milestone review). The
 		// glyph runs share the Text pass's binding sets (the same atlases and ViewConstants).
-		if (snapshot.Ui.Items.empty() && snapshot.Ui.Annotations.empty())
+		// M52: a texture view's child draws the World canvases alone (no Screen canvas, no annotation), and every view only the
+		// World canvases the camera's layers draw (UiPassFilter); its raw images showing a texture view draw their Color there.
+		if ((snapshot.Ui.Items.empty() && snapshot.Ui.Annotations.empty()) || (child && snapshot.Ui.WorldCanvases.empty()))
 			return;
 		ENGINE_CORE_ASSERT(Pipelines->Quads != nullptr, "the pipeline set has no QuadBatcher");
 		if (Pipelines->Quads == nullptr)
@@ -253,7 +273,7 @@ namespace Engine {
 			frame.KeepFirstError(MakeError(ErrorCode::InvalidState, "the scene renderer's pipelines have no QuadBatcher for the UI"));
 			return;
 		}
-		const UiPassPlan plan = PlanUiPass(snapshot.Ui, *Assets);
+		const UiPassPlan plan = PlanUiPass(snapshot.Ui, *Assets, { .ScreenCanvases = !child, .LayerMask = layerMask });
 		const bool drawsRun = std::ranges::any_of(plan.Runs, [&frame](const UiPassRun& run)
 		{
 			return frame.HasCamera || run.WorldCanvas == UiScreenCanvas;
@@ -272,7 +292,9 @@ namespace Engine {
 			// C22.3 (decision 51): the view's camera, for the World canvases (none is drawn without one).
 			.HasCamera = frame.HasCamera,
 			.View = frame.Camera.View,
-			.ViewProjection = frame.Camera.Projection * frame.Camera.View };
+			.ViewProjection = frame.Camera.Projection * frame.Camera.View,
+			// M52 (decision 3J): the texture views' images this render (none in a child: no recursion).
+			.TextureViews = frame.TextureViewImages };
 		const Result<uint32_t> recorded = RecordUiPass(commandList, UiQuadBindings, TextBindings, inputs, counters);
 		if (!recorded)
 			frame.KeepFirstError(std::unexpected(recorded.error()));
@@ -369,8 +391,8 @@ namespace Engine {
 	void SceneRenderer::State::RecordEditorOverlayStage(Detail::SceneRendererFrame& frame)
 	{
 		// Every editor overlay needs a camera; at a mapping other than the identity the Output stage gave them a target only
-		// when one draws (Utils::HasEditorOverlays).
-		if (!frame.HasCamera || frame.ViewOverlayFramebuffer == nullptr || frame.ViewOverlayConstants == nullptr)
+		// when one draws (Utils::HasEditorOverlays). M52 (decision 3F): a texture view's child draws none.
+		if (!frame.HasCamera || frame.TextureView != nullptr || frame.ViewOverlayFramebuffer == nullptr || frame.ViewOverlayConstants == nullptr)
 			return;
 		const RenderSnapshot& snapshot = *frame.Snapshot;
 		nvrhi::ICommandList& commandList = *frame.CommandList;

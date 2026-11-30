@@ -10,6 +10,8 @@
 #include "Engine/Scene/Components/BoxColliderComponent.h"
 #include "Engine/Scene/Components/BuoyancyComponent.h"
 #include "Engine/Scene/Components/CameraComponent.h"
+#include "Engine/Scene/Components/CameraLayersComponent.h"
+#include "Engine/Scene/Components/CameraTargetComponent.h"
 #include "Engine/Scene/Components/CapsuleColliderComponent.h"
 #include "Engine/Scene/Components/CharacterControllerComponent.h"
 #include "Engine/Scene/Components/CircleCollider2DComponent.h"
@@ -44,6 +46,7 @@
 #include "Engine/Scene/Components/ReflectionProbeComponent.h"
 #include "Engine/Scene/Components/RelationshipComponent.h"
 #include "Engine/Scene/Components/RenderDistanceComponent.h"
+#include "Engine/Scene/Components/RenderLayerComponent.h"
 #include "Engine/Scene/Components/RigidBody2DComponent.h"
 #include "Engine/Scene/Components/RigidBodyComponent.h"
 #include "Engine/Scene/Components/ScriptComponent.h"
@@ -68,6 +71,7 @@
 #include "Engine/Scene/Components/UiImageComponent.h"
 #include "Engine/Scene/Components/UiLayoutComponent.h"
 #include "Engine/Scene/Components/UiLayoutElementComponent.h"
+#include "Engine/Scene/Components/UiRawImageComponent.h"
 #include "Engine/Scene/Components/UiRectComponent.h"
 #include "Engine/Scene/Components/UiScrollViewComponent.h"
 #include "Engine/Scene/Components/UiSliderComponent.h"
@@ -94,9 +98,12 @@ namespace Engine {
 		IDComponent, NameComponent, TagsComponent, RelationshipComponent, TransformComponent, PrefabInstanceComponent,
 		PrefabLinkComponent, StaticComponent, SubSceneComponent,
 		// Rendering (Registration/RenderingRegistration.cpp). M45's Sky follows the Environment
-		// (Docs/Decisions/0063-m45-sky-and-time-of-day.md decision 3; ADR 0060's phase-8 ledger, the components row).
-		MeshRendererComponent, CameraComponent, DirectionalLightComponent, PointLightComponent, SpotLightComponent,
-		EnvironmentComponent, SkyComponent, PostProcessComponent, TextComponent,
+		// (Docs/Decisions/0063-m45-sky-and-time-of-day.md decision 3; ADR 0060's phase-8 ledger, the components row). M52's
+		// CameraTarget, CameraLayers and RenderLayer follow the Camera (Docs/Decisions/0071-m52-camera-targets-and-render-layers.md
+		// decision 3A; ADR 0060's phase-9 ledger, the components row).
+		MeshRendererComponent, CameraComponent, CameraTargetComponent, CameraLayersComponent, RenderLayerComponent,
+		DirectionalLightComponent, PointLightComponent, SpotLightComponent, EnvironmentComponent, SkyComponent, PostProcessComponent,
+		TextComponent,
 		// Physics (Registration/PhysicsRegistration.cpp). M36's ColliderSurface follows CharacterController
 		// (Docs/Decisions/0053-m36-contact-surfaces.md decision 1; ADR 0052's phase-6 ledger, the categories row), and M44's
 		// MassProperties follows it (Docs/Decisions/0062-m44-wheeled-vehicles.md decision 3; ADR 0060's phase-8 ledger).
@@ -113,9 +120,10 @@ namespace Engine {
 		RigidBody2DComponent, BoxCollider2DComponent, CircleCollider2DComponent, PolygonCollider2DComponent, TilemapColliderComponent,
 		// Ui (Registration/UiRegistration.cpp; M22, Docs/Decisions/0033-m22-contract.md decision 2: phase 2's categories go
 		// after Scripting in landing order, ADR 0028's phase-2 ledger, so after M21's; C22.2's widgets appended, decision 21;
-		// C22.3's text input appended, decision 45)
-		UiCanvasComponent, UiRectComponent, UiImageComponent, UiTextComponent, UiLayoutComponent, UiLayoutElementComponent,
-		UiButtonComponent, UiToggleComponent, UiSliderComponent, UiScrollViewComponent, UiTextInputComponent,
+		// C22.3's text input appended, decision 45). M52's UiRawImage follows the UiImage (ADR 0071 decision 3A; ADR 0060's
+		// phase-9 ledger).
+		UiCanvasComponent, UiRectComponent, UiImageComponent, UiRawImageComponent, UiTextComponent, UiLayoutComponent,
+		UiLayoutElementComponent, UiButtonComponent, UiToggleComponent, UiSliderComponent, UiScrollViewComponent, UiTextInputComponent,
 		// Animation (Registration/AnimationRegistration.cpp; M23, Docs/Decisions/0034-m23-contract.md decision 28). ADR 0028's
 		// phase-2 ledger: a milestone's new components go in categories of their own after Scripting, appended in landing
 		// order, so M23, the last lander, appended this category after M21's and M22's at its merge. M41's BoneAttachment

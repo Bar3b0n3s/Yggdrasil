@@ -274,6 +274,20 @@ namespace Engine {
 		bool StickNavigation = true;
 	};
 
+	// Registry struct "RenderLayersSettings" (§6.1 "RenderLayers"; M52, Docs/Decisions/0071-m52-camera-targets-and-render-layers.md
+	// decision 3B): the render layers entities draw in (RenderLayer) and cameras draw (CameraLayers). Layers: 1 to
+	// MaxRenderLayers unique non-empty names, the first "Default", SortingLayers' rules; bit i of a layer mask is Layers[i]
+	// (Scene/RenderLayers.h). Registered as the section "RenderLayers" after Ui (ADR 0060's phase-9 ledger); every host
+	// copies Layers into its RenderExtractionRequest::RenderLayers, and project.validate checks the components' names against
+	// it (RENDER_LAYER_UNKNOWN).
+	struct RenderLayersSettings
+	{
+		// The most render layers a project declares: the bits of a layer mask (MaxRenderLayers, Renderer/RenderSnapshot.h).
+		static constexpr uint32_t MaxRenderLayers = 32;
+
+		std::vector<std::string> Layers = { "Default" };
+	};
+
 	// Registry struct "ProjectSettings": the whole .eproj below its "Format"/"Version" header (§6.1). Name is the game's
 	// display name (exported games use it for their user-data folder, §14.1); StartScene is the project-relative scene the
 	// game starts with (empty: none yet).
@@ -296,12 +310,15 @@ namespace Engine {
 		// (ADR 0028's phase-2 ledger: landing order).
 		LocalizationSettings Localization;
 		UiSettings Ui;
+		// M52 (Docs/Decisions/0071-m52-camera-targets-and-render-layers.md decision 3B): the section "RenderLayers", after Ui
+		// (ADR 0060's phase-9 ledger).
+		RenderLayersSettings RenderLayers;
 	};
 
 	// Registers the enums and structs above (InputActionType, TestPauseOnError, TestIsolation, TestMode, WindowSettings,
 	// SimulationSettings, PhysicsSettings, InputAction, InputSettings, RenderingSettings, ScriptingSettings,
 	// ExportSettings, TestSuiteOverrides, TestSuite, TestingSettings, SortingLayersSettings, Physics2DSettings,
-	// LocalizationSettings, UiSettings, ProjectSettings) with their field metadata, the type-level validators of the rules
+	// LocalizationSettings, UiSettings, RenderLayersSettings, ProjectSettings) with their field metadata, the type-level validators of the rules
 	// in the comments above and, for each validated type, the Generate hook that turns random field values into valid
 	// settings (FieldBuilder::Generate). Call once per registry, before Freeze.
 	void RegisterProjectSettingsTypes(TypeRegistry& registry);

@@ -670,10 +670,10 @@ namespace Engine {
 		return true;
 	}
 
-	Ref<const RenderStaticSet> Scene::RefreshStaticSet() const
+	Ref<const RenderStaticSet> Scene::RefreshStaticSet(std::span<const std::string> renderLayers) const
 	{
 		AssertMainThread();
-		return m_StaticCache != nullptr ? m_StaticCache->Refresh() : nullptr;
+		return m_StaticCache != nullptr ? m_StaticCache->Refresh(renderLayers) : nullptr;
 	}
 
 	uint64_t Scene::GetStaticCellRebuilds() const

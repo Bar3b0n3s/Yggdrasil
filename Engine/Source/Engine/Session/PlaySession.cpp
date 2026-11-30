@@ -1610,6 +1610,7 @@ namespace Engine {
 				.MaxShadedLights = Project.Rendering.MaxShadedLights,
 				.SsrHalfResolution = Project.Rendering.SsrHalfResolution },
 			.SortingLayers = Project.SortingLayers.Layers,
+			.RenderLayers = Project.RenderLayers.Layers, // M52
 			// M22 (C22.2, decision 25): the widgets' tints follow the session's interaction state.
 			.UiInteraction = &Ui.GetInteraction(),
 			.UiPresentation = &Ui.GetPresentationTexts() };
@@ -1647,7 +1648,7 @@ namespace Engine {
 			return canvas.RenderMode == UiCanvasRenderMode::World;
 		});
 		if (hasWorldCanvas)
-			frame.Ray = ComputeUiPointerRay(*RuntimeScene, frame.Pointer, GetUiSceneResolution());
+			frame.Ray = ComputeUiPointerRay(*RuntimeScene, frame.Pointer, GetUiSceneResolution(), Project.RenderLayers.Layers); // M52: its layers
 		if (!Project.Ui.Navigation)
 			return frame;
 

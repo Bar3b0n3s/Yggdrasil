@@ -16,7 +16,8 @@
 // the standard library only, so Scene includes it without reaching the GPU. M49 (Docs/Decisions/0068-m49-scatter.md decision
 // 3F): the renderer builds the scatter's cells of this type too (Renderer/RenderFoliage.h), one per Foliage layer and 32 m
 // square of the terrain's local plane, their Key that local square and every PickTable entry the Foliage's entity, and
-// prepares and draws them with the static set's.
+// prepares and draws them with the static set's. M52 (Docs/Decisions/0071-m52-camera-targets-and-render-layers.md decision
+// 3C; after M49) added the cell's LayerMask after Dissolving.
 
 namespace Engine {
 
@@ -52,6 +53,11 @@ namespace Engine {
 		// Whether any item dissolves (its Parameters.DissolveAmount above 0), computed once per cell, so a renderer that
 		// looks up the dissolve noise only while something dissolves scans cells, not items.
 		bool Dissolving = false;
+		// M52 (Docs/Decisions/0071-m52-camera-targets-and-render-layers.md decision 3C): the OR of its items' LayerMask,
+		// computed once per cell as Dissolving is, so a view whose camera draws none of its layers skips the cell whole, and one
+		// that draws all of them tests none of its items. Its default is the Default layer's, the OR of items that keep
+		// MeshDrawItem's default mask (a cell built of them without the cache).
+		uint32_t LayerMask = DefaultRenderLayerMask;
 	};
 
 	// The static set of a scene: its cells in key order (x, then z), and a Version that moves whenever a cell is added,

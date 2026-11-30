@@ -78,6 +78,11 @@ namespace Engine {
 		state.ProbeFormatLogged = released.ProbeFormatLogged;
 		state.PlanarReflectionLimitLogged = released.PlanarReflectionLimitLogged; // M42: the dropped reflections' once-per-renderer flag
 		state.StaticMorphLogged = std::move(released.StaticMorphLogged);          // M43: the default-morphed static items reported once each
+		// M52 (Docs/Decisions/0071-m52-camera-targets-and-render-layers.md decisions 3H and 3L): the dropped texture views'
+		// once-per-renderer flag and the specification's rate; the slots, with their unregistered children and images, go with
+		// the released state.
+		state.TextureViewLimitLogged = released.TextureViewLimitLogged;
+		state.TextureViewsEveryRender = released.TextureViewsEveryRender;
 		// M18 (C18.4, decision 44): the mode a failed debug-view switch falls back to, and its once-per-view log flags.
 		state.RenderedDebugView = released.RenderedDebugView;
 		state.DebugViewFailureLogged = released.DebugViewFailureLogged;

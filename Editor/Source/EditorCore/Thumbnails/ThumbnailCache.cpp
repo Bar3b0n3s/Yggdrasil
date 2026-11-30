@@ -19,6 +19,7 @@
 #include <algorithm>
 #include <charconv>
 #include <deque>
+#include <initializer_list>
 #include <map>
 #include <set>
 #include <span>
@@ -167,7 +168,8 @@ namespace Engine {
 		}
 
 		// The render quality captures use: the bound project's Rendering settings. Every setting reaching the captures belongs
-		// in QualityKey: the quality's fields (GetRenderQuality) and the sorting layers (GetSortingLayers).
+		// in QualityKey: the quality's fields (GetRenderQuality), the sorting layers (GetSortingLayers) and (M52) the render
+		// layers (GetRenderLayers).
 		[[nodiscard]] RenderQualitySettings GetRenderQuality() const
 		{
 			if (!Context.HasProject())
@@ -188,9 +190,19 @@ namespace Engine {
 			return Context.GetProject().GetSettings().SortingLayers.Layers;
 		}
 
+		// M52 (Docs/Decisions/0071-m52-camera-targets-and-render-layers.md decision 3B): the project's render layers, which
+		// captures extract with (EditorHostThumbnails): a texture view's camera draws its CameraLayers in them. None without a
+		// project.
+		[[nodiscard]] std::span<const std::string> GetRenderLayers() const
+		{
+			if (!Context.HasProject())
+				return {};
+			return Context.GetProject().GetSettings().RenderLayers.Layers;
+		}
+
 		// What an image of `asset` depends on besides its asset inputs: for a captured type, the settings its capture
-		// renders with, the render quality and the sorting layers (each layer's length, then its bytes), hashed, with the
-		// low bit set so it is never 0; 0 otherwise.
+		// renders with, the render quality, the sorting layers and (M52) the render layers (each list's length, then each
+		// layer's length and bytes), hashed, with the low bit set so it is never 0; 0 otherwise.
 		[[nodiscard]] uint64_t QualityKey(AssetHandle asset) const
 		{
 			if (!IsCaptured(Context.GetAssets().GetAssetType(asset)))
@@ -201,12 +213,14 @@ namespace Engine {
 			hasher.UpdateU64(quality.SsaoHalfResolution ? 1u : 0u);
 			hasher.UpdateU64(quality.MaxShadedLights);
 			hasher.UpdateU64(quality.SsrHalfResolution ? 1u : 0u);
-			const std::span<const std::string> layers = GetSortingLayers();
-			hasher.UpdateU64(layers.size());
-			for (const std::string& layer : layers)
+			for (const std::span<const std::string> layers : { GetSortingLayers(), GetRenderLayers() })
 			{
-				hasher.UpdateU64(layer.size());
-				hasher.Update(std::string_view(layer));
+				hasher.UpdateU64(layers.size());
+				for (const std::string& layer : layers)
+				{
+					hasher.UpdateU64(layer.size());
+					hasher.Update(std::string_view(layer));
+				}
 			}
 			return hasher.Digest() | 1u;
 		}

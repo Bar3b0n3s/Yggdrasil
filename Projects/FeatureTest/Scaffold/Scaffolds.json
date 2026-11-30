@@ -747,6 +747,20 @@
 			]
 		},
 		{
+			"File": "CameraTargets.jsonl",
+			"IdSeed": 4901,
+			"Renderer": "none"
+		},
+		{
+			"File": "GoldenCameraTargets.jsonl",
+			"IdSeed": 4902,
+			"Renderer": "none",
+			"GoldenDirectories": [
+				"Assets/Materials/GoldenCameraTargets",
+				"Assets/Scenes/GoldenCameraTargets"
+			]
+		},
+		{
 			"File": "Suites.jsonl",
 			"IdSeed": 1515,
 			"Renderer": "none"

@@ -2,12 +2,14 @@
 #include "Engine/Scene/UiInteraction.h"
 
 #include "Engine/Core/DetMath.h"
+#include "Engine/Renderer/RenderSnapshot.h"
 #include "Engine/Scene/Components/CameraComponent.h"
 #include "Engine/Scene/Components/PixelPerfectCameraComponent.h"
 #include "Engine/Scene/Components/RuntimeComponents.h"
 #include "Engine/Scene/Components/UiButtonComponent.h"
 #include "Engine/Scene/Components/UiCanvasComponent.h"
 #include "Engine/Scene/Components/UiImageComponent.h"
+#include "Engine/Scene/Components/UiRawImageComponent.h"
 #include "Engine/Scene/Components/UiScrollViewComponent.h"
 #include "Engine/Scene/Components/UiSliderComponent.h"
 #include "Engine/Scene/Components/UiTextComponent.h"
@@ -16,6 +18,7 @@
 #include "Engine/Scene/Entity.h"
 #include "Engine/Scene/PixelPerfectCamera.h"
 #include "Engine/Scene/RenderExtraction.h"
+#include "Engine/Scene/RenderLayers.h"
 #include "Engine/Scene/Scene.h"
 #include "Engine/Scene/TransformSystem.h"
 
@@ -76,7 +79,8 @@ namespace Engine {
 			return widget.Type != UiWidgetType::None && widget.Interactable && widget.Focusable;
 		}
 
-		// A pointer target: a Visible element holding a widget, or a UiImage or UiText whose RaycastTarget is set.
+		// A pointer target: a Visible element holding a widget, or a UiImage, (M52) UiRawImage or UiText whose RaycastTarget is
+		// set.
 		static bool IsUiPointerTarget(const Scene& scene, const UiLayoutNode& node)
 		{
 			if (!node.Visible)
@@ -87,8 +91,9 @@ namespace Engine {
 			if (ReadUiWidget(entity).Type != UiWidgetType::None)
 				return true;
 			const UiImageComponent* image = entity.TryGetComponent<UiImageComponent>();
+			const UiRawImageComponent* raw = entity.TryGetComponent<UiRawImageComponent>();
 			const UiTextComponent* text = entity.TryGetComponent<UiTextComponent>();
-			return (image != nullptr && image->RaycastTarget) || (text != nullptr && text->RaycastTarget);
+			return (image != nullptr && image->RaycastTarget) || (raw != nullptr && raw->RaycastTarget) || (text != nullptr && text->RaycastTarget);
 		}
 
 		// Whether `point` lies in the node's rectangle (Min <= p < Max on both axes) and, when it is Clipped, in its clip.
@@ -346,7 +351,7 @@ namespace Engine {
 	// computed in double from the float inputs (IEEE-exact operations, square roots and DetMath only), then rounded to float
 	// once, so a canvas point that lands on a whole canvas pixel in exact arithmetic lands on it here too.
 
-	std::optional<UiPointerRay> ComputeUiPointerRay(const Scene& scene, glm::vec2 pointer, glm::uvec2 sceneSize)
+	std::optional<UiPointerRay> ComputeUiPointerRay(const Scene& scene, glm::vec2 pointer, glm::uvec2 sceneSize, std::span<const std::string> renderLayers)
 	{
 		ENGINE_CORE_ASSERT(sceneSize.x >= 1 && sceneSize.y >= 1, "ComputeUiPointerRay needs a scene image of at least 1 x 1, got {} x {}", sceneSize.x,
 			sceneSize.y);
@@ -384,6 +389,11 @@ namespace Engine {
 		const double y = 1.0 - 2.0 * static_cast<double>(pointer.y) / size.y;
 		const double aspect = size.x / size.y;
 		UiPointerRay ray;
+		// M52: the layers the camera draws, and the list the World canvases' layers resolve against only when it leaves one out
+		// (HitTestUiPointer reads it only then), so a camera of every layer copies nothing.
+		ray.LayerMask = ComputeCameraLayerMask(camera, renderLayers);
+		if (ray.LayerMask != AllRenderLayers)
+			ray.RenderLayers.assign(renderLayers.begin(), renderLayers.end());
 		if (perspective)
 		{
 			const double tangent = DetMath::Tan(static_cast<double>(component.VerticalFov) * Utils::UiRayDegreesToRadians * 0.5);
@@ -457,10 +467,21 @@ namespace Engine {
 		// point outside the canvas's rectangle hits nothing on it: the canvas is drawn only inside it (UiPass.h).
 		UiPointerHit best{};
 		float bestDistance = 0.0f;
+		// M52 (the lead's decision on the W52.1 review's follow-up 3): a canvas on a layer the camera leaves out is not drawn in
+		// its view (render extraction's UiWorldCanvas::LayerMask), so it takes no pointer.
+		const bool filtered = ray->LayerMask != AllRenderLayers;
+		const bool layered = filtered && HasRenderLayers(scene);
 		for (const UiCanvasLayout& canvas : table.Canvases)
 		{
 			if (canvas.RenderMode != UiCanvasRenderMode::World)
 				continue;
+			if (filtered)
+			{
+				const ConstEntity entity = scene.FindEntityByID(canvas.Canvas);
+				const uint32_t mask = layered && entity.IsValid() ? ResolveRenderLayerMask(entity, ray->RenderLayers) : DefaultRenderLayerMask;
+				if ((mask & ray->LayerMask) == 0)
+					continue;
+			}
 			const std::optional<UiCanvasPointer> mapped = MapUiPointerToCanvas(canvas, point, ray);
 			if (!mapped.has_value() || (best.Hit.Target.IsValid() && mapped->Distance > bestDistance))
 				continue;

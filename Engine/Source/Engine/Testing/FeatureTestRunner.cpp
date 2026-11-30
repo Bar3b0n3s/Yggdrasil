@@ -1494,6 +1494,7 @@ namespace Engine {
 			.MaxShadedLights = rendering.MaxShadedLights,
 			.SsrHalfResolution = rendering.SsrHalfResolution };
 		request.SortingLayers = session.GetProjectSettings().SortingLayers.Layers;
+		request.RenderLayers = session.GetProjectSettings().RenderLayers.Layers; // M52
 		return request;
 	}
 

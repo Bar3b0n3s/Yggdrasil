@@ -2,8 +2,18 @@
 
 #include "Engine/Core/Random.h"
 #include "Engine/Reflection/TypeRegistry.h"
+#include "Engine/Renderer/RenderSnapshot.h"
 #include "Engine/Scene/Components/BuiltinComponents.h"
 #include "Support/SceneTestFixture.h"
+
+#include <glm/glm.hpp>
+
+#include <algorithm>
+#include <cstdint>
+#include <format>
+#include <limits>
+#include <string>
+#include <vector>
 
 namespace Engine {
 
@@ -208,6 +218,56 @@ namespace Engine {
 			CHECK(light.InnerConeAngle == 0.0f);
 			CHECK(light.OuterConeAngle == 89.0f);
 			CHECK(ValidateRendering(*registry, spotType, &light).empty());
+		}
+
+		// M52 (Docs/Decisions/0071-m52-camera-targets-and-render-layers.md decision 3A; the W52.1 review's finding 5): a camera
+		// draws at most MaxRenderLayers names, refused past it and cut to it by Generate.
+		TEST_CASE("RenderingRegistration: a camera's layers hold at most 32 names")
+		{
+			const Scope<TypeRegistry> registry = Test::CreateBuiltinRegistry();
+			const ComponentInfo& layersType = FindRenderingComponent(*registry, "CameraLayers");
+			CameraLayersComponent layers;
+			CHECK(ValidateRendering(*registry, layersType, &layers).empty());
+			layers.Layers.clear();
+			CHECK(ValidateRendering(*registry, layersType, &layers).empty()); // an empty list draws nothing, and is valid
+			for (uint32_t index = 0; index < MaxRenderLayers; ++index)
+				layers.Layers.push_back(std::format("Layer{}", index));
+			CHECK(ValidateRendering(*registry, layersType, &layers).empty());
+			layers.Layers.push_back("OneTooMany");
+			CHECK(ValidateRendering(*registry, layersType, &layers) == std::vector<std::string>{ "/Layers" });
+			Random random(3);
+			layersType.Generate(&layers, random);
+			CHECK(layers.Layers.size() == MaxRenderLayers);
+			CHECK(ValidateRendering(*registry, layersType, &layers).empty());
+		}
+
+		// M52 (decision 3A; the W52.1 review's finding 5): a raw image's UV rectangle is at least 1/4096 wide and high; a NaN
+		// size is refused, and Generate raises a size to the minimum.
+		TEST_CASE("UiRegistration: a raw image's UV rectangle is at least 1/4096 wide and high")
+		{
+			const Scope<TypeRegistry> registry = Test::CreateBuiltinRegistry();
+			const ComponentInfo& imageType = FindRenderingComponent(*registry, "UiRawImage");
+			UiRawImageComponent image;
+			CHECK(ValidateRendering(*registry, imageType, &image).empty());
+			image.UvRect = glm::vec4(0.5f, 0.5f, 1.0f / 4096.0f, 1.0f / 4096.0f);
+			CHECK(ValidateRendering(*registry, imageType, &image).empty());
+			for (const glm::vec2 size : { glm::vec2(1.0f / 8192.0f, 1.0f), glm::vec2(1.0f, 0.0f), glm::vec2(-0.5f, 1.0f), glm::vec2(1.0f, std::numeric_limits<float>::quiet_NaN()) })
+			{
+				CAPTURE(size.x);
+				CAPTURE(size.y);
+				image.UvRect = glm::vec4(0.0f, 0.0f, size.x, size.y);
+				const std::vector<std::string> pointers = ValidateRendering(*registry, imageType, &image);
+				CHECK_FALSE(pointers.empty());
+				CHECK(std::ranges::all_of(pointers, [](const std::string& pointer)
+				{
+					return pointer.starts_with("/UvRect");
+				}));
+			}
+			image.UvRect = glm::vec4(0.0f, 0.0f, 0.0f, 1.0f / 8192.0f);
+			Random random(5);
+			imageType.Generate(&image, random);
+			CHECK(image.UvRect.z == 1.0f / 4096.0f);
+			CHECK(image.UvRect.w == 1.0f / 4096.0f);
 		}
 
 		TEST_CASE("RenderingRegistration: a camera's near clip is closer than its far clip")

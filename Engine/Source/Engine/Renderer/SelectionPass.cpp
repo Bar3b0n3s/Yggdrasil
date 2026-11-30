@@ -245,6 +245,10 @@ namespace Engine {
 		for (size_t itemIndex = 0; itemIndex < snapshot.Meshes.size() + staticItems.size(); ++itemIndex)
 		{
 			const MeshDrawItem& item = itemIndex < snapshot.Meshes.size() ? snapshot.Meshes[itemIndex] : staticItems[itemIndex - snapshot.Meshes.size()];
+			// M52 (Docs/Decisions/0071-m52-camera-targets-and-render-layers.md decision 3I): first, an item on a layer the camera
+			// leaves out draws no outline (a static one's copy carries its mask).
+			if ((item.LayerMask & snapshot.Camera.LayerMask) == 0)
+				continue;
 			// M23 (C23.3): a deformed item's vertices (SkinningPass.h).
 			const DeformedVertexSource source = itemIndex < sources.size() ? sources[itemIndex] : DeformedVertexSource{};
 			if (!item.Mesh.IsValid() || !item.Entity.IsValid() || std::ranges::find(snapshot.SelectedEntities, item.Entity) == snapshot.SelectedEntities.end()

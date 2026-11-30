@@ -38,6 +38,7 @@
 #include <format>
 #include <iterator>
 #include <optional>
+#include <span>
 #include <string_view>
 #include <utility>
 #include <vector>
@@ -110,13 +111,15 @@ namespace Engine {
 		for (Detail::SceneRendererReflectionScratch& scratch : ReflectionScratch)
 			scratch.Used = false;
 		frame.PlanarReflections = PlanarReflectionConstants{};
-		frame.PlanarReflections.SsrMaxRoughness = std::isfinite(snapshot.Post.SsrMaxRoughness) ? snapshot.Post.SsrMaxRoughness : 0.0f;
+		frame.PlanarReflections.SsrMaxRoughness = std::isfinite(frame.Post->SsrMaxRoughness) ? frame.Post->SsrMaxRoughness : 0.0f;
 		if (snapshot.PlanarReflections.empty())
 			return;
 
 		// The candidates: in a view that draws reflections (SSR's: a Lit view with a camera outside the wireframe), the
 		// reflections with a finite plane facing the camera whose glass a draw of the main view shows.
-		const bool drawable = frame.HasCamera && frame.IsLit && !frame.Wireframe;
+		// M52 (Docs/Decisions/0071-m52-camera-targets-and-render-layers.md decision 3G): a Simple texture view draws none.
+		const bool simpleTextureView = frame.TextureView != nullptr && frame.TextureView->Path == RenderTextureViewPath::Simple;
+		const bool drawable = frame.HasCamera && frame.IsLit && !frame.Wireframe && !simpleTextureView;
 		std::vector<PlanarReflectionCandidate> candidates;
 		std::vector<PlanarReflectionPlane> planes(snapshot.PlanarReflections.size());
 		std::vector<PlanarReflectionScreenRect> rects(snapshot.PlanarReflections.size());
@@ -130,6 +133,10 @@ namespace Engine {
 			// covers its surface alone (ComputeWaterPlanarReflectionScreenRect: a Rectangle's footprint widened by the sampling
 			// offset and its waves' reach, an Ocean's base plane below the horizon), never its entity's own meshes.
 			const auto water = std::ranges::find(snapshot.Waters, item.Entity, &WaterItem::Entity);
+			// M52 (decision 3I): a water the camera's layers leave out is no candidate (a mirror's glass is one only through its
+			// mesh's draw, which the layer filter already decided).
+			if (water != snapshot.Waters.end() && !Detail::IsDrawnByLayers(water->LayerMask, frame.Camera.LayerMask))
+				continue;
 			std::optional<PlanarReflectionScreenRect> rect;
 			if (water != snapshot.Waters.end())
 				rect = ComputeWaterPlanarReflectionScreenRect(*water, frame.Camera);
@@ -505,8 +512,12 @@ namespace Engine {
 				frame.KeepFirstError(std::unexpected(std::move(forwardSet).error()));
 			if (!snapshot.Particles.empty() && Pipelines->Particles != nullptr)
 			{
-				ResolveParticleFlipbooks(snapshot.ParticleEmitters);
-				frame.KeepFirstError(PlanParticlePass(snapshot.ParticleEmitters, snapshot.Particles, ParticleFlipbooks, slot.Camera.View,
+				// M52 (decision 3I): the emitters the view's layers draw (the mirror camera keeps its view's mask).
+				std::vector<ParticleEmitterItem> drawnEmitters;
+				const std::span<const ParticleEmitterItem> emitters =
+					Detail::FilterByLayers(std::span<const ParticleEmitterItem>(snapshot.ParticleEmitters), slot.Camera.LayerMask, drawnEmitters);
+				ResolveParticleFlipbooks(emitters);
+				frame.KeepFirstError(PlanParticlePass(emitters, snapshot.Particles, ParticleFlipbooks, slot.Camera.View,
 					slot.Camera.Projection * slot.Camera.View, slot.ParticlePlan));
 				if (!slot.ParticlePlan.Quads.empty())
 				{
