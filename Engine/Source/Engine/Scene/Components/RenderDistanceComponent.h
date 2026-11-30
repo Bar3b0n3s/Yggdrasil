@@ -11,8 +11,10 @@ namespace Engine {
 	// MeshRenderer on its entity draws, in a category of its own. A MeshRenderer without one takes these defaults, so a mesh
 	// with levels switches without it. Not a MeshRenderer field: every MeshRenderer field is written in every scene, which
 	// the state hash hashes. Per view, by that view's camera (Renderer/MeshLod.h):
-	//   - CullDistance: beyond this distance from the camera, in metres, the item draws and casts nothing; 0 only FarClip
-	//     culls. The drawn level fades out across the last FadeWidth of it.
+	//   - CullDistance: beyond this distance from the camera, in metres, the item draws and casts nothing; 0 takes the mesh's
+	//     own draw distance (M49: GltfImporter's CullDistance setting, MeshData::CullDistance), and 0 on both leaves only
+	//     FarClip. The drawn level fades out across the last FadeWidth of it. A renderer that must outdraw its model sets a
+	//     larger value.
 	//   - LodBias: multiplies the item's screen size before the levels' switch sizes compare it (2 keeps each level until
 	//     half its switch size).
 	//   - ShadowLodOffset: a shadow caster draws its view's level plus this, clamped to the last level.

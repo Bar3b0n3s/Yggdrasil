@@ -1421,7 +1421,7 @@ end
 
 -- How far and in which level of detail the MeshRenderer on this entity draws: a cull distance, a bias on its mesh's level switches, the shadow's coarser level and the width of the cross-fades. A MeshRenderer without one takes the defaults.
 declare extern type RenderDistance with
-	-- Beyond this distance from a view's camera, in metres, the mesh draws and casts nothing in that view, fading out across the last FadeWidth of it; 0 leaves only the camera's FarClip. [All modes; Runtime|Test; pure/read; setter mutates]
+	-- Beyond this distance from a view's camera, in metres, the mesh draws and casts nothing in that view, fading out across the last FadeWidth of it; 0 takes the mesh's own draw distance (its import setting CullDistance), and 0 on both leaves only the camera's FarClip. [All modes; Runtime|Test; pure/read; setter mutates]
 	CullDistance: number
 	-- The band around each level switch, and before CullDistance, as a share of the switch size or the distance, across which two levels cross-fade by dither (or the last fades out); 0 switches sharply. [All modes; Runtime|Test; pure/read; setter mutates]
 	FadeWidth: number

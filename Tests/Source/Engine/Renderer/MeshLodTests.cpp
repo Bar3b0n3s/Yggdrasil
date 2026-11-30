@@ -284,6 +284,37 @@ namespace Engine {
 			CHECK(standard.ShadowLodOffset == expected.ShadowLodOffset);
 			CHECK(standard.FadeWidth == expected.FadeWidth);
 		}
+
+		// M49 (Docs/Decisions/0068-m49-scatter.md decision 3D): the per-model draw distance.
+		TEST_CASE("MeshLod: an item without its own CullDistance takes its mesh's")
+		{
+			const MeshDrawDistance own{ .CullDistance = 30.0f, .LodBias = 2.0f, .ShadowLodOffset = 0, .FadeWidth = 0.3f };
+			// The item's own wins, whatever the mesh's.
+			CHECK(ResolveMeshDrawDistance(own, 80.0f) == own);
+			CHECK(ResolveMeshDrawDistance(own, 0.0f) == own);
+			// 0 takes the mesh's, and keeps the other fields.
+			const MeshDrawDistance none{ .CullDistance = 0.0f, .LodBias = 2.0f, .ShadowLodOffset = 0, .FadeWidth = 0.3f };
+			const MeshDrawDistance resolved = ResolveMeshDrawDistance(none, 80.0f);
+			CHECK(resolved.CullDistance == 80.0f);
+			CHECK(resolved.LodBias == 2.0f);
+			CHECK(resolved.ShadowLodOffset == 0u);
+			CHECK(resolved.FadeWidth == 0.3f);
+			// 0 on both: only the camera's FarClip culls.
+			CHECK(ResolveMeshDrawDistance(none, 0.0f).CullDistance == 0.0f);
+			CHECK(ResolveMeshDrawDistance(MeshDrawDistance{}, 0.0f) == MeshDrawDistance{});
+			// A selection then culls an item without its own distance beyond its mesh's, and draws it before.
+			const Aabb quad{ .Min = glm::vec3(-1.0f, -1.0f, 0.0f), .Max = glm::vec3(1.0f, 1.0f, 0.0f) };
+			CameraData camera;
+			camera.Position = glm::vec3(0.0f);
+			camera.Projection = glm::perspective(glm::radians(60.0f), 1.0f, 0.1f, 1000.0f);
+			const auto at = [](float distance)
+			{
+				return glm::translate(glm::mat4(1.0f), glm::vec3(0.0f, 0.0f, -distance));
+			};
+			CHECK(SelectViewMeshLod({}, quad, at(90.0f), ResolveMeshDrawDistance(MeshDrawDistance{}, 80.0f), camera).DrawCount == 0);
+			CHECK(SelectViewMeshLod({}, quad, at(50.0f), ResolveMeshDrawDistance(MeshDrawDistance{}, 80.0f), camera).DrawCount == 1);
+			CHECK(SelectViewMeshLod({}, quad, at(90.0f), MeshDrawDistance{}, camera).DrawCount == 1);
+		}
 	}
 
 }

@@ -90,6 +90,13 @@ namespace Engine {
 	// The selection parameters of a snapshot item's RenderDistance (MeshDrawItem::Distance).
 	[[nodiscard]] MeshLodParameters ToMeshLodParameters(const MeshDrawDistance& distance);
 
+	// M49 (Docs/Decisions/0068-m49-scatter.md decision 3D): the per-model draw distance. `distance` with its CullDistance
+	// resolved against its mesh's own (`meshCullDistance`, MeshData::CullDistance, GltfImporter's CullDistance setting): an
+	// item's or a foliage layer's CullDistance above 0 wins, 0 takes the mesh's, and 0 on both leaves only the camera's
+	// FarClip. Prepare resolves every item where its distance meets its mesh (PrepareViewDraws, the static cells, the dynamic
+	// casters and the selection mask), before any of the selections above reads it. Pure.
+	[[nodiscard]] MeshDrawDistance ResolveMeshDrawDistance(const MeshDrawDistance& distance, float meshCullDistance);
+
 	// What `camera`'s view draws of an item placed by `world`, whose mesh's level 0 bounds are `bounds` and whose
 	// further levels switch at `switchSizes`: ComputeMeshLodSphere, then ComputeMeshScreenSize with the camera's distance to
 	// the sphere's centre and |Projection[1][1]|, then SelectMeshLod with `distance`'s parameters. Pure.

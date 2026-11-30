@@ -2373,7 +2373,7 @@ How far and in which level of detail the MeshRenderer on this entity draws: a cu
 
 | Field | Type | Default | Range | Unit | Notes | Description |
 |---|---|---|---|---|---|---|
-| `CullDistance` | `Float` | `0` | 0 to 1e+05 | m |  | Beyond this distance from a view's camera, in metres, the mesh draws and casts nothing in that view, fading out across the last FadeWidth of it; 0 leaves only the camera's FarClip. |
+| `CullDistance` | `Float` | `0` | 0 to 1e+05 | m |  | Beyond this distance from a view's camera, in metres, the mesh draws and casts nothing in that view, fading out across the last FadeWidth of it; 0 takes the mesh's own draw distance (its import setting CullDistance), and 0 on both leaves only the camera's FarClip. |
 | `LodBias` | `Float` | `1` | 0.01 to 100 |  |  | Multiplies the mesh's screen size before its levels' switch sizes compare it: 2 keeps each finer level until half its switch size, 0.5 switches to coarser levels twice as early. |
 | `ShadowLodOffset` | `UInt32` | `1` | 0 to 4 |  |  | How many levels coarser than its view's level the mesh's shadow draws, clamped to its last level; 0 casts from the drawn level. |
 | `FadeWidth` | `Float` | `0.1` | 0 to 0.5 |  |  | The band around each level switch, and before CullDistance, as a share of the switch size or the distance, across which two levels cross-fade by dither (or the last fades out); 0 switches sharply. |
@@ -2382,7 +2382,7 @@ Script members of `RenderDistance`:
 
 | Member | Kind | Signature | Access | Modes | Description |
 |---|---|---|---|---|---|
-| `CullDistance` | proxy field | `number` | read/write | All | Beyond this distance from a view's camera, in metres, the mesh draws and casts nothing in that view, fading out across the last FadeWidth of it; 0 leaves only the camera's FarClip. |
+| `CullDistance` | proxy field | `number` | read/write | All | Beyond this distance from a view's camera, in metres, the mesh draws and casts nothing in that view, fading out across the last FadeWidth of it; 0 takes the mesh's own draw distance (its import setting CullDistance), and 0 on both leaves only the camera's FarClip. |
 | `FadeWidth` | proxy field | `number` | read/write | All | The band around each level switch, and before CullDistance, as a share of the switch size or the distance, across which two levels cross-fade by dither (or the last fades out); 0 switches sharply. |
 | `LodBias` | proxy field | `number` | read/write | All | Multiplies the mesh's screen size before its levels' switch sizes compare it: 2 keeps each finer level until half its switch size, 0.5 switches to coarser levels twice as early. |
 | `ShadowLodOffset` | proxy field | `number` | read/write | All | How many levels coarser than its view's level the mesh's shadow draws, clamped to its last level; 0 casts from the drawn level. |

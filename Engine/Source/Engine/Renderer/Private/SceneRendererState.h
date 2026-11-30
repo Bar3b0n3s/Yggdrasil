@@ -240,11 +240,28 @@ namespace Engine {
 			bool Used = false; // the render being prepared holds it
 		};
 
-		// M43: a cell of the render's static set: its preparation and its first record in the static record buffer.
+		// M43: a cell of the render's static set: its preparation and its first record in the static record buffer. M49
+		// (Docs/Decisions/0068-m49-scatter.md decision 3F): Foliage marks a cell of a FoliageItem's (Renderer/RenderFoliage.h),
+		// which the selection never copies and the static counters never count (the foliage counters do).
 		struct SceneRendererStaticCellRef
 		{
 			const SceneRendererStaticCell* Prepared = nullptr;
 			uint32_t FirstRecord = 0;
+			bool Foliage = false;
+		};
+
+		// M49 (decision 3F): the cells this renderer expanded from one FoliageItem, kept while they still match it: the
+		// instances' mirror version (GpuFoliage::Version), the item's World bits and layers; built again when one of them
+		// changes, else reused, so their preparations and records stay.
+		struct SceneRendererFoliage
+		{
+			AssetHandle Handle{};
+			uint64_t Version = 0;
+			glm::mat4 World = glm::mat4(1.0f);
+			std::vector<FoliageLayerItem> Layers{};
+			std::vector<Ref<const RenderStaticCell>> Cells{};
+			uint32_t InstanceCount = 0;
+			bool Used = false;
 		};
 
 		// A material of the frame, resolved once per render: its set, or null when its draws are skipped.
@@ -678,6 +695,11 @@ namespace Engine {
 			uint32_t StaticCellCount = 0;
 			uint32_t StaticCellsVisible = 0;
 			uint32_t StaticVisibleItems = 0;
+			// M49 (decision 3K): the foliage cells' counters, as the static set's above (RenderStats' Foliage fields).
+			uint32_t FoliageInstances = 0;
+			uint32_t FoliageCellCount = 0;
+			uint32_t FoliageCellsVisible = 0;
+			uint32_t FoliageInstancesVisible = 0;
 			StaticShadowSet StaticShadows{};
 			std::vector<StaticShadowCell> StaticShadowCells{};
 
@@ -1037,6 +1059,11 @@ namespace Engine {
 		// default weights, which this renderer reported once each (kept across a device loss, as the other once-per-renderer
 		// reports).
 		std::map<const RenderStaticCell*, Detail::SceneRendererStaticCell> StaticCells{};
+		// M49 (Docs/Decisions/0068-m49-scatter.md decision 3F): the cells expanded from the snapshots' Foliage items, by the
+		// item's entity and its occurrence among the snapshot's items of that entity (one, but for a hand-built snapshot), kept
+		// while they match (PrepareFoliageCells); and the next Version a built foliage cell takes (unique within this renderer).
+		std::map<std::pair<UUID, uint32_t>, Detail::SceneRendererFoliage> FoliageCells{};
+		uint64_t NextFoliageCellVersion = 1;
 		std::vector<Detail::SceneRendererStaticKey> StaticKeys{};
 		std::map<RenderStaticDrawKey, uint32_t> StaticKeyIndex{};
 		std::vector<uint32_t> StaticKeyUses{};
@@ -1117,7 +1144,14 @@ namespace Engine {
 		// prepared for this renderer when it was not or a mirror it depends on changed (PrepareStaticCell), into
 		// frame.StaticCells; the cells the set no longer holds released. Without a set, or when its records cannot be
 		// acquired (the error kept in frame), nothing static is drawn.
+		// M49 (decision 3F): the snapshot's Foliage items' cells, in snapshot order then cell order, appended after the static set's
+		// cells as one set (the records of both acquired together), each reference marked Foliage.
 		void PrepareStaticSet(Detail::SceneRendererFrame& frame);
+		// M49 (decision 3F): the cells of the snapshot's Foliage items whose instances load (GpuResourceCache::GetFoliage), kept
+		// in FoliageCells from an earlier render while the instances' version, the World bits and the layers are the same, else
+		// built again (BuildFoliageCells); the entries the snapshot no longer holds dropped. Appends the cells to `cells` in
+		// snapshot order and counts them and their instances into frame (FoliageCellCount, FoliageInstances).
+		void PrepareFoliageCells(Detail::SceneRendererFrame& frame, std::vector<Ref<const RenderStaticCell>>& cells);
 		// M43: `cell` prepared for this renderer: its items' camera draws (PrepareViewDraws' rule: the submeshes with indices,
 		// each with its material's variants), its shadow casters (ShadowPass::AppendStaticItemCasters), its boxes and the
 		// mirrors it reads, the keys interned into StaticKeys and StaticCasterKeys; an item whose mesh morphs by its default

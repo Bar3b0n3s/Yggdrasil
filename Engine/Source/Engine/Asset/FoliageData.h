@@ -95,6 +95,21 @@ namespace Engine {
 	// The instances of every layer together.
 	[[nodiscard]] size_t CountFoliageInstances(const FoliageData& foliage);
 
+	// M49 (W49.2; Docs/Decisions/0068-m49-scatter.md decision 3F): one cell's run of a layer's instances: the instances
+	// [First, First + Count) of the layer, all in the cell Key (GetFoliageCell).
+	struct FoliageCellRange
+	{
+		glm::ivec2 Key = glm::ivec2(0);
+		uint32_t First = 0;
+		uint32_t Count = 0;
+
+		bool operator==(const FoliageCellRange&) const = default;
+	};
+
+	// Per layer of `foliage` (in canonical order, so each cell's instances are consecutive), its runs of one cell in key
+	// order: what the renderers' foliage mirror buckets the instances by (GpuResourceCache::GetFoliage). Pure.
+	[[nodiscard]] std::vector<std::vector<FoliageCellRange>> GetFoliageCellRanges(const FoliageData& foliage);
+
 	// The int16 snorm of a rotation (normalized first, its sign flipped when w < 0, each component rounded to nearest). Pure.
 	[[nodiscard]] std::array<int16_t, 4> EncodeFoliageRotation(const glm::dquat& rotation);
 
@@ -102,6 +117,12 @@ namespace Engine {
 	// Asserts a non-zero rotation. Pure; IEEE-exact operations and sqrt only, so physics and drawing decode it alike in every
 	// configuration.
 	[[nodiscard]] glm::dquat DecodeFoliageRotation(const std::array<int16_t, 4>& rotation);
+
+	// An instance's matrix in its Foliage's space: T(Position) R(Rotation) S(Scale), the decoded rotation as a float quaternion,
+	// formed as TransformSystem::ComputeLocalMatrix forms a Transform's (the rotation's columns times the uniform scale, the
+	// position last), so an instance draws (Renderer/RenderFoliage.h) and collides (Scene/FoliageColliders.h) bit for bit as a
+	// child entity with that Transform would. Pure.
+	[[nodiscard]] glm::mat4 GetFoliageInstanceMatrix(const FoliageInstance& instance);
 
 	// The invariants every producer guarantees and every reader re-checks on untrusted data: at most MaxFoliageLayers layers and
 	// MaxFoliageInstances instances; every Position finite and within MaxFoliageCoordinate; every Rotation's w >= 0 and its

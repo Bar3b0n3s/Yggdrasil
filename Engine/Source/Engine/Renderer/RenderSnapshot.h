@@ -53,8 +53,11 @@
 // scene's static entities, which Meshes then leaves out. M45 (Docs/Decisions/0063-m45-sky-and-time-of-day.md decision 3;
 // ADR 0060's phase-8 ledger: after M43's StaticSet) added the sky (RenderSky, Sky) and its two functions (ResolveSkyLights,
 // ApplySkyLightDriving). M47's contract (C47, Docs/Decisions/0065-m47-water.md decisions 2 and 3; phase 8's ledger) added
-// the waters (MaxWaterWaves, RenderWaterShape, WaterWaveItem, WaterItem, Waters) last. Additions are frozen-header changes
-// reviewed by their contract owner; no member here changes meaning.
+// the waters (MaxWaterWaves, RenderWaterShape, WaterWaveItem, WaterItem, Waters). M49 (Docs/Decisions/0068-m49-scatter.md
+// decision 3E; phase 9's ledger, which gives M49 the snapshot for the phase) added the scatter (FoliageLayerItem, FoliageItem,
+// Foliage) last: one item per Foliage, which the renderer expands into static cells (Renderer/RenderFoliage.h), since
+// extraction never reads an asset. Additions are frozen-header changes reviewed by their contract owner; no member here
+// changes meaning.
 // A plain value type: copyable, movable, thread-compatible.
 //
 // Containers (M18, R-ARENA): the snapshot's own containers that grow with the scene (Meshes, Lights, Texts, PickTable,
@@ -65,7 +68,8 @@
 // resource. SelectedEntities (a handful of UUIDs, copied from the host's selection) and the nested containers (a mesh
 // item's Materials, JointPalette and MorphWeights, a text's Text, the annotations' label list, a terrain item's Layers)
 // keep the default allocator; M26's ParticleEmitters, Particles, IrradianceVolumes, ReflectionProbes and Terrains, M42's
-// PlanarReflections and M47's Waters are the snapshot's own containers and follow the rule. M43's StaticSet is no container
+// PlanarReflections, M47's Waters and M49's Foliage are the snapshot's own containers and follow the rule (a foliage item's
+// Layers keep the default allocator). M43's StaticSet is no container
 // of the snapshot's: it is shared, immutable data (Ref<const RenderStaticSet>) that snapshots of the same scene hold
 // together.
 //
@@ -949,6 +953,32 @@ namespace Engine {
 		uint32_t PickId = 0; // 0: not pickable; otherwise PickTable[PickId - 1] is Entity, after the terrains'
 	};
 
+	// M49 (Docs/Decisions/0068-m49-scatter.md decision 3E): one layer of a Foliage as its instances draw: the FoliageLayer's
+	// look and distance (Scene/Components/FoliageComponent.h), its placement rules and collider left out. A null Mesh draws
+	// nothing.
+	struct FoliageLayerItem
+	{
+		AssetHandle Mesh{};
+		std::vector<AssetHandle> Materials{}; // one slot per submesh; a missing or null slot uses the mesh's default
+		bool CastShadows = true;
+		bool ReceiveShadows = true;
+		MeshDrawDistance Distance{}; // the layer's CullDistance (0: the mesh's own), LodBias, ShadowLodOffset and FadeWidth
+
+		bool operator==(const FoliageLayerItem&) const = default;
+	};
+
+	// M49 (decision 3E): one Foliage to draw, from render extraction: every effectively enabled Foliage with Instances, in
+	// canonical entity order, in every view, at its entity's rendered world matrix. Instances names the .foliage asset of its
+	// instances in the terrain's local space; the renderer reads it through its GpuResourceCache (GetFoliage) and draws layer
+	// k's instances with Layers[k] (a layer the item lacks draws none).
+	struct FoliageItem
+	{
+		UUID Entity{};
+		AssetHandle Instances{};
+		glm::mat4 World = glm::mat4(1.0f);
+		std::vector<FoliageLayerItem> Layers{};
+	};
+
 	// One view's render snapshot (§8.2). Vectors are in canonical entity order (§5.1), so a snapshot of a deterministic scene
 	// is deterministic; Sprites (M21) are in draw order instead.
 	struct RenderSnapshot
@@ -1039,10 +1069,14 @@ namespace Engine {
 		RenderSky Sky{};
 		// M46 (decision 3G; ADR 0060's phase-8 ledger: after M43's StaticSet and M45's Sky): the scene's wind.
 		RenderWind Wind{};
-		// M47 (Docs/Decisions/0065-m47-water.md decision 3; phase 8's ledger: after M46's Wind, the last member): the waters of
-		// the view, drawn by the Forward stage's Water pass and fogged under by HdrPost's Underwater pass in a Lit view with a
-		// camera outside the wireframe. A pickable water's PickId follows the terrains' in PickTable.
+		// M47 (Docs/Decisions/0065-m47-water.md decision 3; phase 8's ledger: after M46's Wind): the waters of the view, drawn
+		// by the Forward stage's Water pass and fogged under by HdrPost's Underwater pass in a Lit view with a camera outside the
+		// wireframe. A pickable water's PickId follows the terrains' in PickTable.
 		std::pmr::vector<WaterItem> Waters{};
+		// M49 (Docs/Decisions/0068-m49-scatter.md decision 3E; phase 9's ledger: after M47's Waters): the scene's scatters, one
+		// item per effectively enabled Foliage with Instances, in canonical order; the renderer draws their instances as static
+		// cells (Renderer/RenderFoliage.h), so they take static pick ids and no entry of PickTable.
+		std::pmr::vector<FoliageItem> Foliage{};
 	};
 
 	// World ray through pixel centre (x + 0.5, y + 0.5), top-left origin, in Camera.ViewportWidth/Height: scene pixels (M18:

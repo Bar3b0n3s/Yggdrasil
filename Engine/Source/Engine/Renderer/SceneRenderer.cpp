@@ -981,7 +981,8 @@ namespace Engine {
 			// the main view counts them (RenderStats): an item it culls by distance, an item of which it draws two levels and
 			// each draw per level.
 			const CameraData& lodCamera = mirror != nullptr && mirror->View != nullptr ? *mirror->View : camera;
-			const MeshLodSelection lods = SelectViewMeshLod(mesh.LodScreenSizes, mesh.Bounds, item.World, item.Distance, lodCamera);
+			// M49 (decision 3D): the item's distance resolved against its mesh's own.
+			const MeshLodSelection lods = SelectViewMeshLod(mesh.LodScreenSizes, mesh.Bounds, item.World, ResolveMeshDrawDistance(item.Distance, mesh.CullDistance), lodCamera);
 			if (lods.DrawCount == 0)
 			{
 				if (mirror == nullptr)
@@ -1632,6 +1633,12 @@ namespace Engine {
 		// M47 (Docs/Decisions/0065-m47-water.md decision 3): the waters the Water pass drew.
 		stats.WaterSurfaces = frame.WaterSurfaces;
 		stats.Underwater = frame.Underwater;
+		// M49 (Docs/Decisions/0068-m49-scatter.md decision 3K): the scatter's instances and cells, and those the camera's view
+		// drew.
+		stats.FoliageInstances = frame.FoliageInstances;
+		stats.FoliageCells = frame.FoliageCellCount;
+		stats.FoliageCellsVisible = frame.FoliageCellsVisible;
+		stats.FoliageInstancesVisible = frame.FoliageInstancesVisible;
 		for (const RenderPassStats& pass : stats.Passes)
 			if (pass.Name == "DirectionalShadows" || pass.Name == "SpotShadows" || pass.Name == "PointShadows")
 				stats.ShadowDraws += pass.DrawCalls;

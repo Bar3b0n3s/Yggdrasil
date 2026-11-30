@@ -255,7 +255,8 @@ namespace Engine {
 			if (!mesh.VertexBuffer || !mesh.IndexBuffer || !mesh.AttributeBuffer || !mesh.WindBuffer)
 				continue;
 			// M46 (decision 3E): the level the camera's view draws most of the item's pixels with; nothing beyond its CullDistance.
-			const MeshLodSelection lods = SelectViewMeshLod(mesh.LodScreenSizes, mesh.Bounds, item.World, item.Distance, snapshot.Camera);
+			// M49 (Docs/Decisions/0068-m49-scatter.md decision 3D): the item's distance resolved against its mesh's own.
+			const MeshLodSelection lods = SelectViewMeshLod(mesh.LodScreenSizes, mesh.Bounds, item.World, ResolveMeshDrawDistance(item.Distance, mesh.CullDistance), snapshot.Camera);
 			if (lods.DrawCount == 0)
 				continue;
 			const uint32_t level = lods.Level;

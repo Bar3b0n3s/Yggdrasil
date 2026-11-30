@@ -109,6 +109,24 @@ namespace Engine {
 		return count;
 	}
 
+	std::vector<std::vector<FoliageCellRange>> GetFoliageCellRanges(const FoliageData& foliage)
+	{
+		std::vector<std::vector<FoliageCellRange>> layers(foliage.Layers.size());
+		for (size_t layer = 0; layer < foliage.Layers.size(); ++layer)
+		{
+			const std::vector<FoliageInstance>& instances = foliage.Layers[layer];
+			std::vector<FoliageCellRange>& ranges = layers[layer];
+			for (uint32_t index = 0; index < instances.size(); ++index)
+			{
+				const glm::ivec2 key = GetFoliageCell(instances[index].Position);
+				if (ranges.empty() || ranges.back().Key != key)
+					ranges.push_back(FoliageCellRange{ .Key = key, .First = index, .Count = 0 });
+				++ranges.back().Count;
+			}
+		}
+		return layers;
+	}
+
 	std::array<int16_t, 4> EncodeFoliageRotation(const glm::dquat& rotation)
 	{
 		const double length = std::sqrt(rotation.x * rotation.x + rotation.y * rotation.y + rotation.z * rotation.z + rotation.w * rotation.w);
@@ -132,6 +150,19 @@ namespace Engine {
 		const double length = std::sqrt(x * x + y * y + z * z + w * w);
 		ENGINE_CORE_ASSERT(length > 0.0, "DecodeFoliageRotation is given a zero rotation");
 		return glm::dquat(w / length, x / length, y / length, z / length);
+	}
+
+	glm::mat4 GetFoliageInstanceMatrix(const FoliageInstance& instance)
+	{
+		const glm::dquat decoded = DecodeFoliageRotation(instance.Rotation);
+		const glm::quat rotation(static_cast<float>(decoded.w), static_cast<float>(decoded.x), static_cast<float>(decoded.y), static_cast<float>(decoded.z));
+		const glm::mat3 basis = glm::mat3_cast(rotation);
+		glm::mat4 local(1.0f);
+		local[0] = glm::vec4(basis[0] * instance.Scale, 0.0f);
+		local[1] = glm::vec4(basis[1] * instance.Scale, 0.0f);
+		local[2] = glm::vec4(basis[2] * instance.Scale, 0.0f);
+		local[3] = glm::vec4(instance.Position, 1.0f);
+		return local;
 	}
 
 	Status ValidateFoliageData(const FoliageData& foliage)

@@ -74,6 +74,12 @@
 // (Scene/WaterQueries.h's ResolveWater, Physics/WaterWaves.h), with their phases at request.SimulationTime (0 in an edit view,
 // so an edit scene shows the waves at time 0), and its detail drift at that time wrapped by its DetailScale.
 //
+// Foliage (M49, Docs/Decisions/0068-m49-scatter.md decision 3E; phase 9's ledger): every effectively enabled Foliage with
+// Instances gives one FoliageItem, in canonical order, in every view (an edit scene's included), at its entity's rendered
+// world matrix, with its layers' look and distance as they are; extraction never reads the instances, which the renderer
+// expands into static cells (Renderer/RenderFoliage.h). The pass runs after the Wind, over the Foliage components alone, so a
+// scene without one extracts exactly as before.
+//
 // Static scenery (M43, Docs/Decisions/0061-m43-static-scenery.md decision 3, W43.2). Extraction visits, in canonical order,
 // only the entities that hold a component it draws or lights from (the holders of MeshRenderer, the three lights, Text,
 // Environment, PostProcess, Fog, SpriteRenderer, Light2D, TilemapRenderer, ParticleEmitter, IrradianceVolume,
