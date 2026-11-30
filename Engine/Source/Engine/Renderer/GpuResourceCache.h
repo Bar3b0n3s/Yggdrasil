@@ -1,6 +1,7 @@
 #pragma once
 
 #include "Engine/Asset/AssetHandle.h"
+#include "Engine/Asset/FoliageData.h"
 #include "Engine/Asset/MaterialData.h"
 #include "Engine/Asset/MeshData.h"
 #include "Engine/Asset/MeshDeform.h"
@@ -30,6 +31,8 @@ namespace Engine {
 
 	class AssetManager;
 	class GraphicsDevice;
+	struct FoliageItem;
+	struct RenderStaticCell;
 	struct RenderStaticSet;
 
 	// One submesh of a GPU mesh (MeshSubmesh without the CPU data). M46 (Docs/Decisions/0064-m46-mesh-lods-draw-distance-and-wind.md
@@ -64,6 +67,9 @@ namespace Engine {
 		// strictly decreasing, empty for a mesh without levels), their ranges each GpuSubmesh's Lods.
 		nvrhi::BufferHandle WindBuffer{};
 		std::vector<float> LodScreenSizes{};
+		// M49 (Docs/Decisions/0068-m49-scatter.md decision 3D): the mesh's own draw distance (MeshData::CullDistance), which an
+		// item or foliage layer without its own CullDistance takes (Renderer/MeshLod.h's ResolveMeshDrawDistance); 0: none.
+		float CullDistance = 0.0f;
 		// M23 (C23.3, C-SKEL, C-MORPH; Docs/Decisions/0034-m23-contract.md decision 27; stream C): the mesh's skin (a raw
 		// buffer of VertexCount MeshSkinVertex, 24 bytes each) and morph deltas (a raw buffer of MorphTargetCount x VertexCount
 		// MeshMorphDelta, 36 bytes each, target by target), which the Skinning pass reads, null for a mesh without them; their
@@ -185,6 +191,17 @@ namespace Engine {
 		uint64_t Version = 0;
 	};
 
+	// M49 (Docs/Decisions/0068-m49-scatter.md decision 3F): a foliage asset's mirror, the CPU data the renderers expand into
+	// static cells (Renderer/RenderFoliage.h): the loaded instances, each layer's runs of one cell (GetFoliageCellRanges) and
+	// the asset version they are of. It holds no GPU object: the instances' records live in the static record buffer
+	// (AcquireStaticRecords), as every static cell's.
+	struct GpuFoliage
+	{
+		AssetRef<FoliageData> Data{};
+		std::vector<std::vector<FoliageCellRange>> Cells{};
+		uint64_t Version = 0;
+	};
+
 	struct GpuResourceCacheStats
 	{
 		size_t MeshCount = 0; // live mirrors, placeholders included
@@ -203,6 +220,8 @@ namespace Engine {
 		size_t StaticCellCount = 0;
 		size_t StaticRecordCount = 0;
 		size_t StaticRecordCapacity = 0;
+		// M49 (Docs/Decisions/0068-m49-scatter.md decision 3F): the live foliage mirrors.
+		size_t FoliageCount = 0;
 	};
 
 	// Owns every asset GPU mirror (§8.14 item 1), keyed by (handle, version): a hot reload bumps the asset's version, the
@@ -277,6 +296,21 @@ namespace Engine {
 		[[nodiscard]] const GpuIrradianceVolume* GetIrradianceVolume(AssetHandle handle);
 		[[nodiscard]] const GpuLut* GetLut(AssetHandle handle);
 		[[nodiscard]] const GpuHeightfield* GetHeightfield(AssetHandle handle);
+		// M49 (Docs/Decisions/0068-m49-scatter.md decision 3F; §8.14's third place, beside the heightfields): the mirror of the
+		// foliage instances `handle` at its current version, or nullptr for a null handle or an asset that cannot be loaded as
+		// Foliage (no placeholder: its scatter is not drawn), each failure reported once per (handle, version) through
+		// AssetManager::ReportDiagnostic with GetOrPlaceholder's codes, as GetHeightfield's. Renderers share it; the pointer
+		// stays valid until the next call that uploads, CollectStale, Clear, ReleaseGpuObjects or TrimUnused, which release it
+		// with the other mirrors.
+		[[nodiscard]] const GpuFoliage* GetFoliage(AssetHandle handle);
+		// M49 (decision 3L): the cells of `item` over its instances' mirror (GetFoliage; Renderer/RenderFoliage.h's
+		// BuildFoliageCells), built once per (instances version, entity, World bits, layers) and kept with the mirror, so every
+		// renderer that draws the same scatter (the editor's views, captures and probes) shares the cell objects and therefore
+		// their record ranges (AcquireStaticRecords keys a range by its cell), as the renderers of one scene share its static
+		// set's; nullptr when the mirror failed (reported by GetFoliage). A build no call asked for since the previous
+		// CollectStale is released by it; the cells go with their mirror. The pointer stays valid until the next
+		// GetFoliageCells, CollectStale, Clear, ReleaseGpuObjects or TrimUnused.
+		[[nodiscard]] const std::vector<Ref<const RenderStaticCell>>* GetFoliageCells(const FoliageItem& item);
 
 		// M43 (Docs/Decisions/0061-m43-static-scenery.md decision 3; §8.14's third place): the GPU-resident instance records of
 		// the static sets the renderers draw (Renderer/RenderStaticSet.h), in one device-local structured buffer of

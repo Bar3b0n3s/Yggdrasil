@@ -86,6 +86,14 @@ namespace Engine {
 		return static_cast<uint32_t>(std::min<uint64_t>(level, switchSizes.size()));
 	}
 
+	MeshDrawDistance ResolveMeshDrawDistance(const MeshDrawDistance& distance, float meshCullDistance)
+	{
+		MeshDrawDistance resolved = distance;
+		if (!(resolved.CullDistance > 0.0f) && meshCullDistance > 0.0f)
+			resolved.CullDistance = meshCullDistance;
+		return resolved;
+	}
+
 	MeshLodParameters ToMeshLodParameters(const MeshDrawDistance& distance)
 	{
 		return { .CullDistance = distance.CullDistance, .LodBias = distance.LodBias, .ShadowLodOffset = distance.ShadowLodOffset, .FadeWidth = distance.FadeWidth };

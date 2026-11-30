@@ -182,7 +182,7 @@ namespace Engine {
 		// is the render's error, as a dynamic item's), and its draws (Draws[FirstDraw, FirstDraw + DrawCount)). M46 (W46.4):
 		// whether its mesh's buffers exist (Drawable: what the dynamic path measures, culls by distance and counts), and what
 		// chooses its levels in a view (SelectViewMeshLod: its mesh's switch sizes, LodCount of them, its mesh's level 0 bounds
-		// and its RenderDistance).
+		// and its RenderDistance resolved against its mesh's own (M49: ResolveMeshDrawDistance, by PrepareStaticCell)).
 		struct SceneRendererStaticItem
 		{
 			glm::mat4 World = glm::mat4(1.0f);
@@ -240,11 +240,14 @@ namespace Engine {
 			bool Used = false; // the render being prepared holds it
 		};
 
-		// M43: a cell of the render's static set: its preparation and its first record in the static record buffer.
+		// M43: a cell of the render's static set: its preparation and its first record in the static record buffer. M49
+		// (Docs/Decisions/0068-m49-scatter.md decision 3F): Foliage marks a cell of a FoliageItem's (Renderer/RenderFoliage.h),
+		// which the selection never copies and the static counters never count (the foliage counters do).
 		struct SceneRendererStaticCellRef
 		{
 			const SceneRendererStaticCell* Prepared = nullptr;
 			uint32_t FirstRecord = 0;
+			bool Foliage = false;
 		};
 
 		// A material of the frame, resolved once per render: its set, or null when its draws are skipped.
@@ -678,6 +681,11 @@ namespace Engine {
 			uint32_t StaticCellCount = 0;
 			uint32_t StaticCellsVisible = 0;
 			uint32_t StaticVisibleItems = 0;
+			// M49 (decision 3K): the foliage cells' counters, as the static set's above (RenderStats' Foliage fields).
+			uint32_t FoliageInstances = 0;
+			uint32_t FoliageCellCount = 0;
+			uint32_t FoliageCellsVisible = 0;
+			uint32_t FoliageInstancesVisible = 0;
 			StaticShadowSet StaticShadows{};
 			std::vector<StaticShadowCell> StaticShadowCells{};
 
@@ -1117,7 +1125,19 @@ namespace Engine {
 		// prepared for this renderer when it was not or a mirror it depends on changed (PrepareStaticCell), into
 		// frame.StaticCells; the cells the set no longer holds released. Without a set, or when its records cannot be
 		// acquired (the error kept in frame), nothing static is drawn.
+		// M49 (decision 3F): the snapshot's Foliage items' cells, in snapshot order then cell order, appended after the static set's
+		// cells as one set (the records of both acquired together), each reference marked Foliage.
 		void PrepareStaticSet(Detail::SceneRendererFrame& frame);
+		// M49 (decisions 3F and 3L): the cells of the snapshot's Foliage items whose instances load, the cache's
+		// (GpuResourceCache::GetFoliageCells: built once per instances version, entity, World bits and layers, and shared by the
+		// renderers), each build once. Appends them to CombinedStaticSet in snapshot order and counts them and their instances
+		// into frame (FoliageCellCount, FoliageInstances).
+		void PrepareFoliageCells(Detail::SceneRendererFrame& frame);
+		// M49 (the W49.3 review's finding 9): PrepareStaticSet's storage, kept with its capacity across frames and emptied at
+		// its end, so no cell reference outlives the frame: the snapshot's static cells then the foliage cells, as one set, and
+		// the first cell of each foliage build taken this frame.
+		RenderStaticSet CombinedStaticSet{};
+		std::vector<const RenderStaticCell*> TakenFoliageBuilds{};
 		// M43: `cell` prepared for this renderer: its items' camera draws (PrepareViewDraws' rule: the submeshes with indices,
 		// each with its material's variants), its shadow casters (ShadowPass::AppendStaticItemCasters), its boxes and the
 		// mirrors it reads, the keys interned into StaticKeys and StaticCasterKeys; an item whose mesh morphs by its default

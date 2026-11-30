@@ -2237,6 +2237,8 @@ namespace Engine {
 				mesh.Bounds.Extend(vertex.Position);
 			if (mesh.Vertices.size() > std::numeric_limits<uint32_t>::max() || mesh.Indices.size() > std::numeric_limits<uint32_t>::max())
 				return std::unexpected(Fail(std::format("the mesh '{}' has more vertices or indices than a mesh can hold", key)));
+			// M49 (version 5): every mesh of the file takes the CullDistance setting.
+			mesh.CullDistance = m_Settings.CullDistance;
 			const Status valid = ValidateMeshData(mesh);
 			if (!valid)
 				return std::unexpected(Error(valid.error()).WithContext(std::format("while cooking the mesh '{}' of '{}'", key, m_DisplayPath)));
@@ -3905,6 +3907,11 @@ namespace Engine {
 				"Lods Generate: how far a generated level may move the surface, relative to the mesh's extent; simplification stops there.",
 				{ .Min = 0.0, .Max = 1.0 })
 			.Field("Wind", &GltfImportSettings::Wind, "The wind block every imported material takes (Material version 3; disabled by default).")
+			.Field("CullDistance", &GltfImportSettings::CullDistance,
+				"The draw distance of every mesh the file imports, in metres: beyond it a view draws and casts none of the mesh, fading it out across "
+				"the last FadeWidth; a renderer's RenderDistance.CullDistance or a foliage layer's CullDistance above 0 replaces it, and 0 leaves only "
+				"the camera's FarClip.",
+				{ .Min = 0.0, .Max = static_cast<double>(MaxMeshCullDistance), .Unit = "m" })
 			.Validate(&Utils::ValidateGltfImportSettings)
 			.Generate(&Utils::GenerateGltfImportSettings);
 	}

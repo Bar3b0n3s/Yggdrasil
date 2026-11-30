@@ -4,7 +4,7 @@
 	"Handle": "c622d56ee9bd1010",
 	"Type": "Prefab",
 	"Importer": "Gltf",
-	"ImporterVersion": 4,
+	"ImporterVersion": 5,
 	"Settings": {
 		"Scale": 1,
 		"GenerateMissingTangents": true,
@@ -21,7 +21,8 @@
 			"Branch": 0.35,
 			"Flutter": 0.1,
 			"Stiffness": 0.3
-		}
+		},
+		"CullDistance": 0
 	},
 	"SubAssets": [
 		{

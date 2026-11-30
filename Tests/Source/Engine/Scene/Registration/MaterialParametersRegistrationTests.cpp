@@ -24,7 +24,12 @@ namespace Engine {
 			const ComponentInfo* info = registry->FindComponent("MaterialParameters");
 			REQUIRE(collider != nullptr);
 			REQUIRE(info != nullptr);
-			CHECK(info->GetIndex() == collider->GetIndex() + 1);
+			// After the Terrain category, which M49's Foliage ends after the TerrainCollider (Docs/Decisions/0068-m49-scatter.md
+			// decision 3B).
+			const ComponentInfo* foliage = registry->FindComponent("Foliage");
+			REQUIRE(foliage != nullptr);
+			CHECK(foliage->GetIndex() == collider->GetIndex() + 1);
+			CHECK(info->GetIndex() == foliage->GetIndex() + 1);
 			CHECK(info->GetCategory() == "MaterialParameters");
 			CHECK(info->GetVersion() == 1);
 			REQUIRE(info->GetRequires().size() == 1);

@@ -518,6 +518,11 @@ namespace Engine {
 				// (the seeds include the LodTree, LodRock, LodSphere and LodMismatch fixtures).
 				constexpr std::array<std::string_view, 3> LodSources = { "None", "FromGltf", "Generate" };
 				settings["Lods"] = std::string(LodSources[static_cast<size_t>(random.RangeInt(0, 2))]);
+				// M49 (version 5): a draw distance, 0 or within its range, so every cooked mesh carries one (two statements, so the
+				// draws come in one order on every compiler).
+				const int64_t keepDistance = random.RangeInt(0, 1);
+				const int64_t distance = random.RangeInt(1, 100000);
+				settings["CullDistance"] = static_cast<double>(keepDistance * distance);
 				AssetMetadata metadata = MakeGltfMetadata(AssetHandle(0x617f000000000001ull));
 				metadata.Settings = VariantValue(settings);
 				ImportContext context({
@@ -1513,7 +1518,7 @@ namespace Engine {
 		{
 			const GltfImporter importer;
 			CHECK(importer.GetId() == "Gltf");
-			CHECK(importer.GetVersion() == 4);
+			CHECK(importer.GetVersion() == 5);
 			CHECK(importer.GetMainType() == AssetType::Prefab);
 			CHECK(importer.GetSettingsTypeName() == "GltfImportSettings");
 			CHECK_FALSE(importer.RequiresMainThread());
@@ -1533,7 +1538,7 @@ namespace Engine {
 			CHECK(defaults.dump() == R"({"Scale":1.0,"GenerateMissingTangents":true,"ImportMaterials":true,"MergeMeshes":false,"AnimationEvents":[],)"
 									 R"("Lods":"None","LodScreenSizes":[0.5,0.25,0.125,0.0625],"LodTriangleRatios":[0.5,0.25,0.125,0.0625],)"
 									 R"("LodMaxError":0.05000000074505806,"Wind":{"Enabled":false,"Bend":0.10000000149011612,"Branch":0.10000000149011612,)"
-									 R"("Flutter":0.019999999552965164,"Stiffness":0.5}})");
+									 R"("Flutter":0.019999999552965164,"Stiffness":0.5},"CullDistance":0.0})");
 			// Scale must be positive.
 			for (const double scale : { 0.0, -1.0 })
 			{
@@ -1603,6 +1608,27 @@ namespace Engine {
 			REQUIRE(settings->FromJson(&generate, JsonReader(levels), ReadContext{}).has_value());
 			CHECK(generate.Lods == GltfLodSource::Generate);
 			CHECK(generate.LodTriangleRatios == std::vector<float>{ 0.2f, 0.1f });
+
+			// M49 (version 5): CullDistance, after Wind; a version 4 settings object reads 0, and the distance lies in
+			// [0, MaxMeshCullDistance].
+			Json version4 = defaults;
+			version4.erase("CullDistance");
+			GltfImportSettings fromVersion4;
+			REQUIRE(settings->FromJson(&fromVersion4, JsonReader(version4), ReadContext{ .Schemas = nullptr, .Strict = true, .Diagnostics = nullptr }).has_value());
+			CHECK(fromVersion4.CullDistance == 0.0f);
+			for (const double distance : { -1.0, static_cast<double>(MaxMeshCullDistance) * 2.0 })
+			{
+				CAPTURE(distance);
+				Json bad = defaults;
+				bad["CullDistance"] = distance;
+				GltfImportSettings rejected;
+				CHECK_FALSE(settings->FromJson(&rejected, JsonReader(bad), ReadContext{}).has_value());
+			}
+			Json distant = defaults;
+			distant["CullDistance"] = 140.0;
+			GltfImportSettings distantSettings;
+			REQUIRE(settings->FromJson(&distantSettings, JsonReader(distant), ReadContext{}).has_value());
+			CHECK(distantSettings.CullDistance == 140.0f);
 		}
 
 		// M23 (C23.3, C-SKEL, C-MORPH; Docs/Decisions/0034-m23-contract.md decision 25, stream A): version 3 imports the
@@ -1611,8 +1637,8 @@ namespace Engine {
 		// Skeleton, an AnimationClip and the mesh's skin and morph sections.
 		TEST_CASE("GltfImporter: skins, animations and morph targets import as a Skeleton, AnimationClips and the mesh's skin and morph sections")
 		{
-			// Version 4 (M46) keeps version 3's skins, animations and morph targets.
-			CHECK(GltfImporter::Version == 4);
+			// Version 4 (M46) and version 5 (M49) keep version 3's skins, animations and morph targets.
+			CHECK(GltfImporter::Version == 5);
 			Test::AssetTestFixture fixture;
 			CopyGltfFixtures(fixture);
 			Result<ImportResult> imported = ImportGltf(fixture, "Assets/Models/Skinned.gltf", MakeGltfMetadata(AssetHandle(0x5c1)));
@@ -2781,7 +2807,12 @@ namespace Engine {
 				CHECK(lod.Submeshes[0].IndexCount * 10 <= previous * 9);
 				previous = lod.Submeshes[0].IndexCount;
 			}
-			const uint64_t checksum = XXH64(SerializeMeshPayload(*sphere));
+			// M49: the checksum is of the payload without MeshData version 4's draw distance (the 4 bytes at offset 24, 0 here),
+			// so it stays version 3's.
+			CHECK(sphere->CullDistance == 0.0f);
+			Buffer payload = SerializeMeshPayload(*sphere);
+			payload.erase(payload.begin() + 24, payload.begin() + 28);
+			const uint64_t checksum = XXH64(payload);
 			CAPTURE(std::format("{:#018x}", checksum));
 			CHECK(checksum == 0xd9b7ba2902b0d787ull);
 			// A second import gives the same bytes; Lods None gives level 0 alone.
@@ -2804,7 +2835,8 @@ namespace Engine {
 
 		// M46: version 4's level 0 of every fixture version 3 imported, without levels and _WIND, is version 3's mesh byte for
 		// byte: the payload layout is unchanged for a mesh without the wind stream and levels (MeshData.h), and the
-		// checksums below are version 3's, computed at the base.
+		// checksums below are version 3's, computed at the base. M49: version 5's mesh payload (MeshData version 4) inserts the
+		// draw distance's word at offset 24, 0 at the default CullDistance; without that word it is version 3's byte for byte.
 		TEST_CASE("GltfImporter: an import without levels gives each fixture's mesh as version 3 did")
 		{
 			static constexpr std::array<BaseMeshChecksum, 24> BaseChecksums = { {
@@ -2848,13 +2880,59 @@ namespace Engine {
 					const AssetRef<MeshData> mesh = LoadMesh(&artifact);
 					CHECK(mesh->Lods.empty());
 					CHECK(mesh->Wind.empty());
-					computed.push_back(std::format("{}|{}|{:#018x}", name, artifact.SubAssetKey, XXH64(SerializeMeshPayload(*mesh))));
+					CHECK(mesh->CullDistance == 0.0f);
+					Buffer payload = SerializeMeshPayload(*mesh);
+					constexpr ptrdiff_t CullDistanceOffset = 24;
+					payload.erase(payload.begin() + CullDistanceOffset, payload.begin() + CullDistanceOffset + 4);
+					computed.push_back(std::format("{}|{}|{:#018x}", name, artifact.SubAssetKey, XXH64(payload)));
 				}
 			}
 			std::vector<std::string> expected;
 			for (const BaseMeshChecksum& base : BaseChecksums)
 				expected.push_back(std::format("{}|{}|{:#018x}", base.Fixture, base.Key, base.Checksum));
 			CHECK(computed == expected);
+		}
+
+		// M49 (version 5; Docs/Decisions/0068-m49-scatter.md decision 3D): the CullDistance setting is the draw distance of
+		// every mesh the file imports: each mesh of a file, each skin variant, the merged mesh and a mesh with generated levels.
+		TEST_CASE("GltfImporter: the CullDistance setting reaches every mesh the file imports")
+		{
+			Test::AssetTestFixture fixture;
+			CopyGltfFixtures(fixture);
+			const auto checkDistances = [](const ImportResult& imported, float distance, size_t expectedMeshes)
+			{
+				size_t meshes = 0;
+				for (const ImportedArtifact& artifact : imported.Artifacts)
+				{
+					if (artifact.Type != AssetType::Mesh)
+						continue;
+					CAPTURE(artifact.SubAssetKey);
+					CHECK(LoadMesh(&artifact)->CullDistance == distance);
+					++meshes;
+				}
+				CHECK(meshes == expectedMeshes);
+			};
+			Result<ImportResult> rigs = ImportGltf(fixture, "Assets/Models/SkinnedRigs.gltf", MakeGltfMetadata(AssetHandle(0x10e1), "CullDistance", 75.0));
+			REQUIRE_MESSAGE(rigs.has_value(), rigs.error().ToString());
+			checkDistances(*rigs, 75.0f, 2);
+			Result<ImportResult> shared = ImportGltf(fixture, "Assets/Models/SharedSkins.gltf", MakeGltfMetadata(AssetHandle(0x10e2), "CullDistance", 60.0));
+			REQUIRE_MESSAGE(shared.has_value(), shared.error().ToString());
+			checkDistances(*shared, 60.0f, 3);
+			Result<ImportResult> merged = ImportGltf(fixture, "Assets/Models/Hierarchy.gltf",
+				MakeLodMetadata(AssetHandle(0x10e3), "None", { { "MergeMeshes", true }, { "CullDistance", 40.0 } }));
+			REQUIRE_MESSAGE(merged.has_value(), merged.error().ToString());
+			REQUIRE(FindArtifact(*merged, "mesh:merged") != nullptr);
+			checkDistances(*merged, 40.0f, 1);
+			Result<ImportResult> generated = ImportGltf(fixture, "Assets/Models/LodSphere.gltf",
+				MakeLodMetadata(AssetHandle(0x10e4), "Generate", { { "CullDistance", 220.0 } }));
+			REQUIRE_MESSAGE(generated.has_value(), generated.error().ToString());
+			const AssetRef<MeshData> sphere = LoadMesh(FindArtifact(*generated, "mesh:0:Sphere"));
+			CHECK_FALSE(sphere->Lods.empty());
+			CHECK(sphere->CullDistance == 220.0f);
+			// The default is 0: only the camera's FarClip culls.
+			Result<ImportResult> plain = ImportGltf(fixture, "Assets/Models/Box.gltf", MakeGltfMetadata(AssetHandle(0x10e5)));
+			REQUIRE(plain.has_value());
+			checkDistances(*plain, 0.0f, 1);
 		}
 
 		// M46: LodTree.gltf's crowns carry _WIND (normalized unsigned bytes on level 0, floats on the levels), the trunks none.

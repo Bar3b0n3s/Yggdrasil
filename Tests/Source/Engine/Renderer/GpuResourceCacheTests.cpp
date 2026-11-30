@@ -8,6 +8,7 @@
 #include "Engine/Asset/BuiltinMeshes.h"
 #include "Engine/Asset/BuiltinTextures.h"
 #include "Engine/Asset/EnvironmentData.h"
+#include "Engine/Asset/FoliageData.h"
 #include "Engine/Asset/FontData.h"
 #include "Engine/Asset/HeightfieldData.h"
 #include "Engine/Asset/IrradianceVolumeData.h"
@@ -1399,22 +1400,37 @@ namespace Engine {
 			assets.Publish(kept, MakeTexture(10));
 			assets.Publish(replaced, MakeTexture(20));
 			assets.Publish(removed, MakeTexture(30));
+			// M49 (the W49.2 review, finding 5): foliage mirrors, kept, replaced and unloaded alike.
+			const AssetHandle keptFoliage(0x7e57'0000'0000'0014);
+			const AssetHandle replacedFoliage(0x7e57'0000'0000'0015);
+			const AssetHandle removedFoliage(0x7e57'0000'0000'0016);
+			for (const AssetHandle foliage : { keptFoliage, replacedFoliage, removedFoliage })
+				assets.Publish(foliage, CreateRef<FoliageData>());
 			{
 				GpuResourceCache cache(gpu.GetDevice(), assets);
 				REQUIRE(cache.GetTexture(kept).Texture != nullptr);
 				REQUIRE(cache.GetTexture(replaced).Texture != nullptr);
 				REQUIRE(cache.GetTexture(removed).Texture != nullptr);
 				static_cast<void>(cache.GetMesh(AssetHandle())); // the placeholder (Cube) mirror
+				for (const AssetHandle foliage : { keptFoliage, replacedFoliage, removedFoliage })
+					REQUIRE(cache.GetFoliage(foliage) != nullptr);
 				assets.Publish(replaced, MakeTexture(21));
 				REQUIRE(cache.GetTexture(replaced).Version == 2);
 				assets.Remove(removed);
+				assets.Publish(replacedFoliage, CreateRef<FoliageData>());
+				REQUIRE(cache.GetFoliage(replacedFoliage) != nullptr);
+				assets.Remove(removedFoliage);
 				REQUIRE(cache.GetStats().TextureCount == 4);
+				REQUIRE(cache.GetStats().FoliageCount == 4);
 
 				const nvrhi::TextureHandle current = cache.GetTexture(kept).Texture;
+				const GpuFoliage* keptMirror = cache.GetFoliage(keptFoliage);
 				cache.TrimUnused();
 				CHECK(cache.GetStats().TextureCount == 2); // the kept asset and the replaced asset's current version
 				CHECK(cache.GetStats().MeshCount == 1);    // the placeholder stays
 				CHECK(cache.GetTexture(kept).Texture == current);
+				CHECK(cache.GetStats().FoliageCount == 2); // the kept set and the replaced set's current version
+				CHECK(cache.GetFoliage(keptFoliage) == keptMirror);
 
 				// A dropped mirror is uploaded again by its next Get.
 				assets.Publish(removed, MakeTexture(31));

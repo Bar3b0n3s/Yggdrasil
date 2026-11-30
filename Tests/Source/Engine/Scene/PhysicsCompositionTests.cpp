@@ -51,12 +51,15 @@ namespace Engine {
 
 	TEST_SUITE("Scene")
 	{
-		TEST_CASE("PhysicsBodyOrigin: every origin has its enumerator name")
+		// Its enumerator's name for every origin (M49 appends Foliage, Docs/Decisions/0068-m49-scatter.md decision 3G; the case
+		// was "PhysicsBodyOrigin: every origin has its enumerator name").
+		TEST_CASE("PhysicsComposition: every PhysicsBodyOrigin has a name, Foliage included")
 		{
 			CHECK(PhysicsBodyOriginToString(PhysicsBodyOrigin::RigidBody) == "RigidBody");
 			CHECK(PhysicsBodyOriginToString(PhysicsBodyOrigin::ImplicitStatic) == "ImplicitStatic");
 			CHECK(PhysicsBodyOriginToString(PhysicsBodyOrigin::ImplicitSensor) == "ImplicitSensor");
 			CHECK(PhysicsBodyOriginToString(PhysicsBodyOrigin::Character) == "Character");
+			CHECK(PhysicsBodyOriginToString(PhysicsBodyOrigin::Foliage) == "Foliage");
 		}
 
 		TEST_CASE("PhysicsComposition: a RigidBody gathers its collider-only descendants into one compound")

@@ -1,0 +1,399 @@
+{
+	"Format": "Scene",
+	"Version": 1,
+	"Name": "Foliage",
+	"Seed": 0,
+	"ComponentVersions": {
+		"Transform": 1,
+		"MeshRenderer": 1,
+		"Camera": 1,
+		"DirectionalLight": 1,
+		"Environment": 1,
+		"PostProcess": 2,
+		"RigidBody": 1,
+		"SphereCollider": 1,
+		"CharacterController": 1,
+		"Script": 2,
+		"Terrain": 1,
+		"TerrainCollider": 1,
+		"Foliage": 1,
+		"Wind": 1
+	},
+	"Entities": [
+		{
+			"ID": "a2486ed3176c3508",
+			"Name": "Rendering",
+			"Parent": null,
+			"Active": true,
+			"Tags": [],
+			"Components": {
+				"Transform": {
+					"Translation": [0, 0, 0],
+					"Rotation": [0, 0, 0, 1],
+					"Scale": [1, 1, 1]
+				},
+				"Environment": {
+					"Environment": "0000000000000202",
+					"Intensity": 0.8,
+					"Rotation": 0,
+					"ShowSkybox": true,
+					"SkyboxBlur": 0,
+					"FallbackColor": [0.2, 0.22, 0.25]
+				},
+				"PostProcess": {
+					"ExposureEV": 0,
+					"ExposureMode": "Manual",
+					"AutoExposureMinEV": -6,
+					"AutoExposureMaxEV": 12,
+					"AutoExposureSpeedUp": 3,
+					"AutoExposureSpeedDown": 1,
+					"Tonemap": "AgX",
+					"Lut": null,
+					"LutIntensity": 1,
+					"SsaoEnabled": false,
+					"SsaoRadius": 0.5,
+					"SsaoIntensity": 1,
+					"SsaoQuality": "Medium",
+					"SsrEnabled": false,
+					"SsrIntensity": 1,
+					"SsrMaxDistance": 50,
+					"SsrThickness": 0.2,
+					"SsrMaxRoughness": 0.6,
+					"BloomEnabled": false,
+					"BloomIntensity": 0.04,
+					"AntiAliasing": "Fxaa"
+				}
+			}
+		},
+		{
+			"ID": "3ed39f351cf23760",
+			"Name": "Camera",
+			"Parent": null,
+			"Active": true,
+			"Tags": [],
+			"Components": {
+				"Transform": {
+					"Translation": [0, 6, 45],
+					"Rotation": [-0.087155744, 0, 0, 0.9961947],
+					"Scale": [1, 1, 1]
+				},
+				"Camera": {
+					"Projection": "Perspective",
+					"VerticalFov": 60,
+					"OrthographicSize": 10,
+					"NearClip": 0.1,
+					"FarClip": 3000,
+					"Primary": true,
+					"Clear": "Skybox",
+					"ClearColor": [0.05, 0.05, 0.06]
+				}
+			}
+		},
+		{
+			"ID": "f83ee855f65ff493",
+			"Name": "Sun",
+			"Parent": null,
+			"Active": true,
+			"Tags": [],
+			"Components": {
+				"Transform": {
+					"Translation": [0, 0, 0],
+					"Rotation": [-0.33036608, 0.24321035, 0.088521324, 0.90767336],
+					"Scale": [1, 1, 1]
+				},
+				"DirectionalLight": {
+					"Color": [1, 1, 1],
+					"Intensity": 2.5,
+					"CastShadows": true,
+					"ShadowDistance": 100,
+					"CascadeCount": 4,
+					"CascadeSplitLambda": 0.75,
+					"LightAngle": 1,
+					"DepthBias": 1,
+					"NormalBias": 1
+				}
+			}
+		},
+		{
+			"ID": "d8a4e0d5b9b2a554",
+			"Name": "Breeze",
+			"Parent": null,
+			"Active": true,
+			"Tags": [],
+			"Components": {
+				"Transform": {
+					"Translation": [0, 0, 0],
+					"Rotation": [0, 0, 0, 1],
+					"Scale": [1, 1, 1]
+				},
+				"Wind": {
+					"Direction": [1, 0, 0.3],
+					"Strength": 6,
+					"GustStrength": 2,
+					"GustFrequency": 0.2,
+					"Turbulence": 0.25
+				}
+			}
+		},
+		{
+			"ID": "f37dcb3dc8c2c777",
+			"Name": "Island",
+			"Parent": null,
+			"Active": true,
+			"Tags": [],
+			"Components": {
+				"Transform": {
+					"Translation": [-48, 0, -48],
+					"Rotation": [0, 0, 0, 1],
+					"Scale": [1, 1, 1]
+				},
+				"Terrain": {
+					"Heightfield": "ed26cbde37358cb3",
+					"Size": [96, 96],
+					"HeightScale": 8,
+					"Layers": [
+						{
+							"BaseColorMap": null,
+							"NormalMap": null,
+							"Tint": [0.3, 0.5, 0.2],
+							"Tiling": 4,
+							"Roughness": 0.9,
+							"Metallic": 0
+						},
+						{
+							"BaseColorMap": null,
+							"NormalMap": null,
+							"Tint": [0.28, 0.22, 0.16],
+							"Tiling": 4,
+							"Roughness": 0.95,
+							"Metallic": 0
+						}
+					],
+					"SplatMap": "25580db2ee6e31e3",
+					"ReceiveShadows": true,
+					"LodBias": 1
+				},
+				"TerrainCollider": {
+					"Layer": "Track",
+					"Friction": 0.5,
+					"Restitution": 0
+				},
+				"Foliage": {
+					"Instances": "62225044bcc6854d",
+					"Layers": [
+						{
+							"Mesh": "0000000000000107",
+							"Materials": ["bddaa25ba214d817"],
+							"CastShadows": false,
+							"ReceiveShadows": true,
+							"CullDistance": 30,
+							"LodBias": 1,
+							"ShadowLodOffset": 1,
+							"FadeWidth": 0.25,
+							"Collider": "None",
+							"ColliderRadius": 0.25,
+							"ColliderHeight": 2,
+							"ColliderHalfExtents": [0.5, 0.5, 0.5],
+							"ColliderOffset": [0, 1, 0],
+							"Spacing": 1.5,
+							"LayerDensities": [0.9],
+							"MinSlope": 0,
+							"MaxSlope": 35,
+							"MinHeight": 0,
+							"MaxHeight": 50,
+							"MinScale": 0.4,
+							"MaxScale": 0.7,
+							"RandomYaw": true,
+							"AlignToNormal": 0,
+							"SinkDepth": 0,
+							"Seed": 7
+						},
+						{
+							"Mesh": "5d46f1fedfb1d007",
+							"Materials": [],
+							"CastShadows": true,
+							"ReceiveShadows": true,
+							"CullDistance": 0,
+							"LodBias": 1.5,
+							"ShadowLodOffset": 1,
+							"FadeWidth": 0.1,
+							"Collider": "Capsule",
+							"ColliderRadius": 0.2,
+							"ColliderHeight": 3,
+							"ColliderHalfExtents": [0.5, 0.5, 0.5],
+							"ColliderOffset": [0, 1.5, 0],
+							"Spacing": 6,
+							"LayerDensities": [0, 0.4],
+							"MinSlope": 0,
+							"MaxSlope": 90,
+							"MinHeight": 0,
+							"MaxHeight": 1e+05,
+							"MinScale": 1,
+							"MaxScale": 1.25,
+							"RandomYaw": true,
+							"AlignToNormal": 0,
+							"SinkDepth": 0,
+							"Seed": 11
+						},
+						{
+							"Mesh": "21f1cc95eb3a86a7",
+							"Materials": ["d802fa3b4010d2e4"],
+							"CastShadows": true,
+							"ReceiveShadows": false,
+							"CullDistance": 0,
+							"LodBias": 1,
+							"ShadowLodOffset": 2,
+							"FadeWidth": 0.1,
+							"Collider": "Mesh",
+							"ColliderRadius": 0.25,
+							"ColliderHeight": 2,
+							"ColliderHalfExtents": [0.5, 0.5, 0.5],
+							"ColliderOffset": [0, 1, 0],
+							"Spacing": 3,
+							"LayerDensities": [1],
+							"MinSlope": 3,
+							"MaxSlope": 90,
+							"MinHeight": 0.3,
+							"MaxHeight": 1e+05,
+							"MinScale": 0.9,
+							"MaxScale": 1.1,
+							"RandomYaw": true,
+							"AlignToNormal": 0.6,
+							"SinkDepth": 0.15,
+							"Seed": 3
+						},
+						{
+							"Mesh": "7c8d28c52adc1690",
+							"Materials": [],
+							"CastShadows": true,
+							"ReceiveShadows": true,
+							"CullDistance": 0,
+							"LodBias": 1,
+							"ShadowLodOffset": 1,
+							"FadeWidth": 0.1,
+							"Collider": "Box",
+							"ColliderRadius": 0.25,
+							"ColliderHeight": 2,
+							"ColliderHalfExtents": [0.7, 0.9, 0.7],
+							"ColliderOffset": [0, 1, 0],
+							"Spacing": 5,
+							"LayerDensities": [0, 0.3],
+							"MinSlope": 0,
+							"MaxSlope": 90,
+							"MinHeight": 0,
+							"MaxHeight": 1e+05,
+							"MinScale": 0.3,
+							"MaxScale": 0.5,
+							"RandomYaw": false,
+							"AlignToNormal": 0,
+							"SinkDepth": 0,
+							"Seed": 5
+						}
+					],
+					"CollisionLayer": "Track",
+					"Friction": 0.7,
+					"Restitution": 0.1
+				}
+			}
+		},
+		{
+			"ID": "7110190f6b08cbd2",
+			"Name": "FarPebble",
+			"Parent": null,
+			"Active": true,
+			"Tags": [],
+			"Components": {
+				"Transform": {
+					"Translation": [0, 0, -10],
+					"Rotation": [0, 0, 0, 1],
+					"Scale": [0.5, 0.5, 0.5]
+				},
+				"MeshRenderer": {
+					"Mesh": "7c8d28c52adc1690",
+					"Materials": [],
+					"CastShadows": true,
+					"ReceiveShadows": true,
+					"Visible": true
+				}
+			}
+		},
+		{
+			"ID": "8057b41077edc0ec",
+			"Name": "Walker",
+			"Parent": null,
+			"Active": true,
+			"Tags": [],
+			"Components": {
+				"Transform": {
+					"Translation": [-14, 0.02, 20],
+					"Rotation": [0, 0, 0, 1],
+					"Scale": [1, 1, 1]
+				},
+				"CharacterController": {
+					"Height": 1.8,
+					"Radius": 0.3,
+					"MaxSlopeAngle": 45,
+					"StepHeight": 0.3,
+					"Mass": 70,
+					"GravityFactor": 1,
+					"Layer": "Default",
+					"InheritGroundVelocity": false
+				},
+				"Script": {
+					"Scripts": [
+						{
+							"Script": "302c18ef21b6eb4b",
+							"Fields": {},
+							"ExecutionOrder": 0
+						}
+					]
+				}
+			}
+		},
+		{
+			"ID": "91f8a1fa1d6df0ef",
+			"Name": "Ball",
+			"Parent": null,
+			"Active": true,
+			"Tags": [],
+			"Components": {
+				"Transform": {
+					"Translation": [12, 3.2, 30],
+					"Rotation": [0, 0, 0, 1],
+					"Scale": [1, 1, 1]
+				},
+				"MeshRenderer": {
+					"Mesh": "0000000000000102",
+					"Materials": [],
+					"CastShadows": true,
+					"ReceiveShadows": true,
+					"Visible": true
+				},
+				"RigidBody": {
+					"Type": "Dynamic",
+					"Mass": 1,
+					"Friction": 0.5,
+					"Restitution": 0,
+					"LinearDamping": 0.05,
+					"AngularDamping": 0.05,
+					"GravityFactor": 1,
+					"MotionQuality": "Discrete",
+					"AllowSleeping": true,
+					"LockTranslation": [false, false, false],
+					"LockRotation": [false, false, false],
+					"Layer": "Default",
+					"MaxLinearVelocity": 500,
+					"MaxAngularVelocity": 47.12,
+					"EnhancedInternalEdgeRemoval": false,
+					"InitialLinearVelocity": [0, 0, 0],
+					"InitialAngularVelocity": [0, 0, 0]
+				},
+				"SphereCollider": {
+					"Radius": 0.5,
+					"Offset": [0, 0, 0],
+					"IsTrigger": false
+				}
+			}
+		}
+	]
+}

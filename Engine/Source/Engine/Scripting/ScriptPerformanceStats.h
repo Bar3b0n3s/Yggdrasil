@@ -74,6 +74,10 @@ namespace Engine {
 		// (SubSceneSystem::CountLoaded and CountPlacedEntities); deterministic, in every mode.
 		uint32_t SubScenesLoaded = 0;
 		uint32_t SubSceneEntities = 0;
+		// M49 (Docs/Decisions/0068-m49-scatter.md decision 3J; phase 9's ledger: after M50's members): the scatter's instances in
+		// the game view's frame and those it drew a submesh of (RenderStats' FoliageInstances and FoliageInstancesVisible).
+		uint32_t FoliageInstances = 0;
+		uint32_t FoliageInstancesVisible = 0;
 	};
 
 }

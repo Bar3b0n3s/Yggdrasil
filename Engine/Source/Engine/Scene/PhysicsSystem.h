@@ -217,6 +217,35 @@
 //     after them at its entity's rank among the vehicles, so no two constraints share a priority; both are refreshed whenever
 //     either set in force changes.
 //
+// M49 (Docs/Decisions/0068-m49-scatter.md decision 3G; Architecture §9.13; the work in Scene/PhysicsSystemFoliage.cpp): the
+// foliage bodies.
+//   - Bodies. Every Foliage whose entity is effectively enabled and whose Instances load gets one Static body per 32 m cell of
+//     its instances holding a collider (PhysicsComposition.h's foliage colliders, PhysicsBodyOrigin::Foliage), at its
+//     entity's world pose, on its CollisionLayer (an unknown name: layer 0 with PHYSICS_UNKNOWN_LAYER) with its Friction and
+//     Restitution. They are made after every composed body, in canonical order of the Foliage entities and then cell order,
+//     each Foliage's as one batch (PhysicsWorld::CreateBodies, all or none), and kept apart from the composition's bodies:
+//     physics.bodyInfo of a Foliage's entity reports its composed body, never a cell's. A Foliage whose bodies do not all
+//     fit MaxBodies beside the bodies the world holds makes none and reports PHYSICS_LIMIT_EXCEEDED (Subject "bodies") on its
+//     entity, and is made again at each synchronization at which they fit, in canonical order; bodies composed later in a
+//     session that the world refuses follow MaxBodies' first-come rule, as every body does. One whose instances do not load
+//     or whose cell shape is refused makes none and reports PHYSICS_INVALID_SHAPE.
+//   - Synchronization. After the vehicles of every rebuild, in SynchronizeBodies whenever it runs (a component, joint,
+//     vehicle or Foliage change), and in PreStep: each visits every Foliage when one changed or the scene's structure revision
+//     or the asset manager's version revision moved, and otherwise the Foliage refused for MaxBodies whose bodies now fit and,
+//     in PreStep, the Foliage entities whose world matrix changed. A visited Foliage is compared with what its bodies were
+//     made of (its Instances and their version, its layers' collider fields and a Mesh collider's mesh version, its layer,
+//     material and world scale): a difference makes them again (a new version of the instances at the next tick, as a mesh
+//     collider's mesh rebuilds), and a world matrix that alone changed teleports them, as an implicit static body's write
+//     does. A Foliage's signals mark the foliage bodies, never the composed ones. A Foliage whose entity is leaving play keeps
+//     its bodies until FlushDestroyed, which closes their pairs and removes them. The visits count in
+//     Scene::AddEntitiesVisited; a visit of every Foliage that an asset event alone caused counts what the pass without it
+//     would have visited, so the count is a rendering session's and a headless one's alike (M43's rule).
+//   - Hits and contacts. A ray, a cast, an overlap, a contact and a character's ground on a foliage body name the Foliage's
+//     entity as both Entity and Body (the collider and the body owner).
+//   - The state hash's foliage part, after the vehicle part: per Foliage entity in canonical order, each body in cell order,
+//     its owner, cell and pose. The block's early return also requires no foliage body, so a scene without Foliage hashes
+//     as before.
+//
 // Determinism (§9.1): bodies, characters, write-back, events and the state hash all follow canonical order or UUID order;
 // nothing iterates an unordered container to produce output; results do not depend on the worker thread count.
 //
@@ -230,8 +259,8 @@
 // above), M44 appends PhysicsBodyReport::CenterOfMass and its vehicles (the M44 paragraph above; Docs/Decisions/
 // 0062-m44-wheeled-vehicles.md decision 3), M47 appends PhysicsBodyReport::Buoyancy and item 4c (Docs/Decisions/
 // 0065-m47-water.md decision 3), and M48 adds MoveCharacter's mode and PhysicsCharacterState's LastMove
-// (Docs/Decisions/0066-m48-characters-off-the-ground-and-on-light-bodies.md decision 3), each reviewed as a change to a
-// frozen interface.
+// (Docs/Decisions/0066-m48-characters-off-the-ground-and-on-light-bodies.md decision 3), and M49 appends its foliage bodies
+// (the M49 paragraph above; Docs/Decisions/0068-m49-scatter.md decision 3G), each reviewed as a change to a frozen interface.
 
 namespace Engine {
 

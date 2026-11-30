@@ -12,6 +12,7 @@
 #include "Engine/Scene/Components/DirectionalLightComponent.h"
 #include "Engine/Scene/Components/EnvironmentComponent.h"
 #include "Engine/Scene/Components/FogComponent.h"
+#include "Engine/Scene/Components/FoliageComponent.h"
 #include "Engine/Scene/Components/IrradianceVolumeComponent.h"
 #include "Engine/Scene/Components/Light2DComponent.h"
 #include "Engine/Scene/Components/MaterialParametersComponent.h"
@@ -662,6 +663,34 @@ namespace Engine {
 			return item;
 		}
 
+		// M49 (decision 3E): one FoliageItem per effectively enabled Foliage with Instances, in canonical order, at its entity's
+		// rendered world matrix: its layers' look and distance, never its placement rules or colliders.
+		static void AppendFoliageItems(const Scene& scene, const RenderExtractionRequest& request, RenderSnapshot& snapshot)
+		{
+			if (scene.GetRegistry().view<FoliageComponent>().empty())
+				return;
+			std::vector<entt::entity> holders;
+			scene.CollectCanonical<FoliageComponent>(holders);
+			for (const entt::entity handle : holders)
+			{
+				const ConstEntity entity(handle, &scene);
+				const FoliageComponent& foliage = entity.GetComponent<FoliageComponent>();
+				if (!IsEffectivelyEnabled(entity) || !foliage.Instances.IsValid())
+					continue;
+				FoliageItem item{ .Entity = entity.GetUUID(), .Instances = foliage.Instances.GetHandle(), .World = ComputeRenderedWorldMatrix(entity, request.Alpha), .Layers = {} };
+				item.Layers.reserve(foliage.Layers.size());
+				for (const FoliageLayer& layer : foliage.Layers)
+				{
+					FoliageLayerItem drawn{ .Mesh = layer.Mesh.GetHandle(), .Materials = {}, .CastShadows = layer.CastShadows, .ReceiveShadows = layer.ReceiveShadows, .Distance = MeshDrawDistance{ .CullDistance = layer.CullDistance, .LodBias = layer.LodBias, .ShadowLodOffset = layer.ShadowLodOffset, .FadeWidth = layer.FadeWidth } };
+					drawn.Materials.reserve(layer.Materials.size());
+					for (const TypedAssetHandle<AssetType::Material>& material : layer.Materials)
+						drawn.Materials.push_back(material.GetHandle());
+					item.Layers.push_back(std::move(drawn));
+				}
+				snapshot.Foliage.push_back(std::move(item));
+			}
+		}
+
 		// M47 (decision 3): each water's PickId after the terrains' (RenderSnapshot::Waters), by AssignTerrainPickIds' rule.
 		static void AssignWaterPickIds(RenderSnapshot& snapshot)
 		{
@@ -1118,6 +1147,9 @@ namespace Engine {
 		{
 			snapshot.Wind = RenderWind{ .Enabled = true, .Direction = wind->Direction, .Strength = wind->Strength, .GustStrength = wind->GustStrength, .GustFrequency = wind->GustFrequency, .Turbulence = wind->Turbulence, .Time = request.SimulationTime };
 		}
+		// M49 (Docs/Decisions/0068-m49-scatter.md decision 3E; phase 9's ledger: after M46's Wind): the scatters, in canonical
+		// order, each at its entity's rendered world matrix.
+		Utils::AppendFoliageItems(scene, request, snapshot);
 		Utils::SortSpritesForDrawing(snapshot.Sprites);
 		Utils::PlaceTilemapsForDrawing(snapshot.Tilemaps, tilemapPositions, std::move(spriteKeys));
 		// M22 (C22.1, Docs/Decisions/0033-m22-contract.md decision 7): the view's UI, laid out at the scene resolution of the

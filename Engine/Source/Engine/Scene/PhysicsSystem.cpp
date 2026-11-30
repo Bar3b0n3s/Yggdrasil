@@ -554,6 +554,8 @@ namespace Engine {
 		ConnectJointSignals(registry);
 		// M44: the vehicle components mark the vehicles, never the bodies (PhysicsSystemVehicles.cpp).
 		ConnectVehicleSignals(registry);
+		// M49: a Foliage marks the foliage bodies, never the composed ones (PhysicsSystemFoliage.cpp).
+		ConnectFoliageSignals(registry);
 	}
 
 	void PhysicsSystem::State::DisconnectSignals()
@@ -576,6 +578,7 @@ namespace Engine {
 		registry.on_construct<HierarchyDisabledTag>().disconnect(this);
 		DisconnectJointSignals(registry);
 		DisconnectVehicleSignals(registry);
+		DisconnectFoliageSignals(registry);
 	}
 
 	void PhysicsSystem::State::OnComponentChanged(entt::registry& registry, entt::entity entity)
@@ -661,6 +664,8 @@ namespace Engine {
 		std::string component;
 		if (plan.Origin == PhysicsBodyOrigin::Character)
 			component = "CharacterController";
+		else if (plan.Origin == PhysicsBodyOrigin::Foliage)
+			component = "Foliage"; // M49: a Foliage's bodies (PhysicsSystemFoliage.cpp)
 		else if (plan.Origin == PhysicsBodyOrigin::RigidBody && !fieldComponent.empty())
 			component = std::string(fieldComponent);
 		else if (plan.Origin == PhysicsBodyOrigin::RigidBody && (code != PhysicsInvalidShapeCode || !carriesCode || !field.empty()))
@@ -689,8 +694,10 @@ namespace Engine {
 		diagnostic.Entity = entity;
 		diagnostic.Component = std::move(component);
 		diagnostic.Field = std::string(field);
-		diagnostic.Message = std::format("the {} of '{}' ({}) is not created: {}", plan.Origin == PhysicsBodyOrigin::Character ? "character" : "body",
-			ownerName, plan.Owner, reason);
+		const bool isFoliage = plan.Origin == PhysicsBodyOrigin::Foliage;
+		diagnostic.Message = std::format("the {} of '{}' ({}) {} not created: {}",
+			plan.Origin == PhysicsBodyOrigin::Character ? "character" : (isFoliage ? "foliage bodies" : "body"), ownerName, plan.Owner, isFoliage ? "are" : "is",
+			reason);
 		diagnostic.Hint = error.GetHint().empty() ? std::string("fix the component values the message names; the rest of the scene keeps simulating")
 												  : error.GetHint();
 		if (code == PhysicsLimitExceededCode)
@@ -1463,6 +1470,7 @@ namespace Engine {
 
 	void PhysicsSystem::State::Rebuild(bool hierarchyChanged, std::set<UUID>& woken)
 	{
+		ENGINE_PROFILE_SCOPE("PhysicsSystem::Rebuild");
 		ENGINE_PROFILE_SCOPE("PhysicsSystem::Compose");
 		Scene& scene = *Specification.RuntimeScene;
 		const PhysicsComposition composition = ComposePhysicsBodies(scene, Layers, Specification.Limits.MaxBodies);
@@ -1570,9 +1578,10 @@ namespace Engine {
 		MeshShapes.Prune();
 
 		// M37: the joints after every body of the pass, over this composition (PhysicsSystemJoints.cpp); M44: then the vehicles
-		// (PhysicsSystemVehicles.cpp).
+		// (PhysicsSystemVehicles.cpp); M49: then every Foliage's bodies, after every composed body (PhysicsSystemFoliage.cpp).
 		SynchronizeJointsAfterRebuild(composition);
 		SynchronizeVehiclesAfterRebuild();
+		SynchronizeFoliage(true, false, woken);
 	}
 
 	void PhysicsSystem::State::RefreshShapes(const std::set<UUID>& owners, std::set<UUID>& woken)
@@ -1606,13 +1615,14 @@ namespace Engine {
 			state.DisconnectSignals();
 			state.Specification.RuntimeScene->CloseWorldChangeList(state.WorldChanges);
 		}
-		// Characters first (their inner bodies live in the world), then (M44) the vehicles and (M37) the joints, then the
-		// bodies, then the world; no events.
+		// Characters first (their inner bodies live in the world), then (M44) the vehicles and (M37) the joints, then (M49) the
+		// foliage bodies and the bodies, then the world; no events.
 		state.Characters.clear();
 		if (state.World != nullptr)
 		{
 			state.DestroyAllVehicles();
 			state.DestroyAllJoints();
+			state.DestroyAllFoliage();
 			for (const auto& [handle, entry] : state.Bodies)
 				state.World->DestroyBody(entry.Handle);
 		}
@@ -1692,9 +1702,11 @@ namespace Engine {
 		// M36: the collider surfaces written since the last PreStep (PhysicsSystemSurfaces.cpp).
 		state.RefreshSurfaces();
 		// M37: the joints, when a joint component changed or a body was created or removed (a rebuild did it already); M44: then
-		// the vehicles.
+		// the vehicles; M49: then the foliage bodies, of a changed Foliage or of a Foliage entity whose world matrix changed
+		// (PhysicsSystemFoliage.cpp).
 		state.SynchronizeJoints();
 		state.SynchronizeVehicles();
+		state.SynchronizeFoliage(false, true, woken);
 
 		// 3-4. Kinematic moves and teleports, in canonical order of the owners; entities pending destruction or disabled keep
 		// their bodies as they are until FlushDestroyed. M43: the kinematic bodies' owners and the owners whose transforms
@@ -1884,7 +1896,7 @@ namespace Engine {
 	{
 		State& state = *m_State;
 		ENGINE_CORE_ASSERT(!state.Dispatching, "PhysicsSystem::SynchronizeBodies was called from a physics listener callback");
-		if (!state.ComponentsChanged && !state.JointsChanged && !state.VehiclesChanged)
+		if (!state.ComponentsChanged && !state.JointsChanged && !state.VehiclesChanged && !state.FoliageChanged)
 			return;
 		// PreStep's items 1 and 2: a hierarchy change seen here is consumed with the rebuild, as PreStep consumes it.
 		std::set<UUID> woken;
@@ -1892,9 +1904,11 @@ namespace Engine {
 			state.Rebuild(state.HasHierarchyChanged(), woken);
 		state.ComponentsChanged = false;
 		state.ChangedEntities.clear();
-		// M37: a joint change alone is synchronized here too (a rebuild did it already); M44: and a vehicle change.
+		// M37: a joint change alone is synchronized here too (a rebuild did it already); M44: and a vehicle change; M49: and a
+		// Foliage change.
 		state.SynchronizeJoints();
 		state.SynchronizeVehicles();
+		state.SynchronizeFoliage(false, false, woken);
 		state.WakeOwners(woken);
 		state.DeliverPendingDiagnostics();
 	}
@@ -1986,6 +2000,9 @@ namespace Engine {
 			}
 			if (const auto inner = state.InnerBodies.find(handle.GetValue()); inner != state.InnerBodies.end())
 				return ResolvedBody{ .Owner = inner->second, .Collider = inner->second };
+			// M49: a foliage body names its Foliage's entity on both counts (PhysicsSystemFoliage.cpp).
+			if (const UUID foliage = state.FindFoliageOwner(handle); foliage.IsValid())
+				return ResolvedBody{ .Owner = foliage, .Collider = foliage };
 			return std::nullopt;
 		};
 
@@ -2409,7 +2426,8 @@ namespace Engine {
 				{
 					return state.FindOwnedBody(candidate, origin) != nullptr;
 				});
-				if (ownsBody || state.Characters.contains(candidate) || state.PairsByOwner.contains(candidate))
+				// M49: or foliage bodies.
+				if (ownsBody || state.Characters.contains(candidate) || state.PairsByOwner.contains(candidate) || state.Foliage.contains(candidate))
 					gone.push_back(candidate);
 			}
 			if (gone.empty())
@@ -2484,6 +2502,7 @@ namespace Engine {
 						state.RemoveBody(entry->Handle.GetValue(), woken);
 				}
 				state.RemoveCharacter(owner, woken);
+				state.RemoveFoliage(owner, woken); // M49
 			}
 			for (const UUID owner : gone)
 				woken.erase(owner);
@@ -2797,8 +2816,8 @@ namespace Engine {
 	{
 		const State& state = *m_State;
 		// M37: kept joint frames outlive their bodies while an entity is disabled, so they alone keep the block; M44: kept wheel
-		// frames too.
-		if (state.Bodies.empty() && state.Characters.empty() && !state.HasKeptJointFrames() && !state.HasKeptVehicleFrames())
+		// frames too; M49: and foliage bodies, so a scene without Foliage hashes as before.
+		if (state.Bodies.empty() && state.Characters.empty() && !state.HasKeptJointFrames() && !state.HasKeptVehicleFrames() && state.FoliageBodies.empty())
 			return;
 
 		const Scene& scene = *state.Specification.RuntimeScene;
@@ -2848,9 +2867,10 @@ namespace Engine {
 				append(id, controller.GetPose(), controller.GetVelocity(), glm::vec3(0.0f), false);
 			}
 		}
-		// M37: the joint part, after the bodies and characters; M44: the vehicle part after it.
+		// M37: the joint part, after the bodies and characters; M44: the vehicle part after it; M49: the foliage part last.
 		state.AppendJointHash(bytes);
 		state.AppendVehicleHash(bytes);
+		state.AppendFoliageHash(bytes);
 		hasher.Update(bytes);
 	}
 

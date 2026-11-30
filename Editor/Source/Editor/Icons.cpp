@@ -175,6 +175,15 @@ namespace Engine {
 					path({ { 0.55f, 0.15f }, { 0.9f, 0.4f }, { 0.8f, 0.9f }, { 0.45f, 0.85f } });
 					path({ { 0.22f, 0.65f }, { 0.48f, 0.5f }, { 0.75f, 0.7f } });
 					break;
+				case EditorIcon::Foliage:
+					// A small tree (a triangle of crown on a trunk) beside a tuft of three grass blades on a ground line: a scatter.
+					path({ { 0.1f, 0.85f }, { 0.9f, 0.85f } });
+					path({ { 0.3f, 0.15f }, { 0.5f, 0.55f }, { 0.1f, 0.55f }, { 0.3f, 0.15f } });
+					path({ { 0.3f, 0.55f }, { 0.3f, 0.85f } });
+					path({ { 0.62f, 0.85f }, { 0.58f, 0.55f } });
+					path({ { 0.72f, 0.85f }, { 0.74f, 0.45f } });
+					path({ { 0.82f, 0.85f }, { 0.88f, 0.58f } });
+					break;
 			}
 			return segments;
 		}
@@ -217,6 +226,7 @@ namespace Engine {
 			case AssetType::Lut:              return EditorIcon::Lut;
 			case AssetType::Heightfield:      return EditorIcon::Heightfield;
 			case AssetType::NavMesh:          return EditorIcon::NavMesh;
+			case AssetType::Foliage:          return EditorIcon::Foliage;
 		}
 		return EditorIcon::Folder;
 	}

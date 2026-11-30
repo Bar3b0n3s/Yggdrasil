@@ -60,6 +60,11 @@ namespace Engine {
 		std::vector<float> LodTriangleRatios{ 0.5f, 0.25f, 0.125f, 0.0625f };
 		float LodMaxError = 0.05f;
 		MaterialWind Wind{};
+		// M49 (version 5; Docs/Decisions/0068-m49-scatter.md decision 3D), registered after Wind, so an earlier .meta reads 0:
+		// the draw distance, in metres in [0, MaxMeshCullDistance], of every mesh the file imports (MeshData::CullDistance,
+		// mesh version 4). A renderer without its own RenderDistance.CullDistance and a foliage layer without its own take it;
+		// 0 leaves only the camera's FarClip.
+		float CullDistance = 0.0f;
 	};
 
 	// glTF 2.0 (.gltf, .glb; Architecture §7.4), parsed with cgltf from memory (cgltf_parse, then an overflow-safe bounds
@@ -190,6 +195,9 @@ namespace Engine {
 	//         another group ("nodes[<i>].extensions.MSFT_lod.ids[<k>]", the id skipped), and an MSFT_screencoverage that
 	//         is not such a list ("nodes[<i>].extras.MSFT_screencoverage", LodScreenSizes used). Without levels and _WIND,
 	//         every mesh's level 0 is version 3's import byte for byte, and sub-asset keys are unchanged.
+	//   - M49 (version 5, MeshData version 4; Docs/Decisions/0068-m49-scatter.md decision 3D): the CullDistance setting is
+	//     every imported mesh's draw distance (each skin variant's and "mesh:merged"'s included); with 0, every mesh is
+	//     version 4's import but for its mesh version.
 	//   Names in keys are the glTF names with every character outside [A-Za-z0-9_-] replaced by '_' (empty: no name part).
 	//
 	// Buffers and images may be embedded (.glb binary chunk, bufferView images), data URIs, or relative external files. The
@@ -231,8 +239,8 @@ namespace Engine {
 		// M23: version 2 imports TEXCOORD_1 and COLOR_0 (MeshData version 2) and each map's UV set (Material version 2);
 		// version 3 (C23.3, ADR 0028's phase-2 ledger) skins, animations and morph targets, and the AnimationEvents setting;
 		// version 4 (M46) levels of detail, _WIND and the Lods, LodScreenSizes, LodTriangleRatios, LodMaxError and Wind
-		// settings (MeshData and Material version 3).
-		static constexpr uint32_t Version = 4;
+		// settings (MeshData and Material version 3); version 5 (M49) the CullDistance setting (MeshData version 4).
+		static constexpr uint32_t Version = 5;
 
 		[[nodiscard]] std::string_view GetId() const override { return Id; }
 		[[nodiscard]] uint32_t GetVersion() const override { return Version; }

@@ -36,6 +36,8 @@ namespace Engine {
 			snapshot.PlanarReflections.push_back(PlanarReflectionItem{});
 			// M47 (Docs/Decisions/0065-m47-water.md decision 3).
 			snapshot.Waters.push_back(WaterItem{});
+			// M49 (Docs/Decisions/0068-m49-scatter.md decision 3E).
+			snapshot.Foliage.push_back(FoliageItem{});
 			snapshot.DebugDraw.AddLine(glm::vec3(0.0f), glm::vec3(1.0f), glm::vec4(1.0f));
 			snapshot.AnnotationDraw.AddLine(glm::vec3(0.0f), glm::vec3(1.0f), glm::vec4(1.0f));
 			CHECK(snapshot.Meshes.get_allocator().resource() == &arena);
@@ -53,6 +55,7 @@ namespace Engine {
 			CHECK(snapshot.Terrains.get_allocator().resource() == &arena);
 			CHECK(snapshot.PlanarReflections.get_allocator().resource() == &arena);
 			CHECK(snapshot.Waters.get_allocator().resource() == &arena);
+			CHECK(snapshot.Foliage.get_allocator().resource() == &arena);
 			CHECK(snapshot.DebugDraw.GetMemoryResource() == &arena);
 			CHECK(snapshot.AnnotationDraw.GetMemoryResource() == &arena);
 

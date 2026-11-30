@@ -127,7 +127,7 @@
 		{
 			"name": "asset.create",
 			"domain": "asset",
-			"description": "Creates a material, a sound effect, a sprite sheet, a tilemap or a string table (with values over the defaults), an empty scene, a prefab of one empty root entity (no values: prefab.create saves a built entity as a prefab), a flat heightfield (no values: terrain.importHeightmap converts a heightmap into one and terrain.edit sculpts it) or a folder below Assets/, with its .meta and any missing parent folders, as one undoable command. A folder that already exists succeeds without a command (created: false), so a Folder op is needed only for an empty folder.",
+			"description": "Creates a material, a sound effect, a sprite sheet, a tilemap or a string table (with values over the defaults), an empty scene, a prefab of one empty root entity (no values: prefab.create saves a built entity as a prefab), a flat heightfield (no values: terrain.importHeightmap converts a heightmap into one and terrain.edit sculpts it), an empty foliage instance set (no values: foliage.edit places its instances) or a folder below Assets/, with its .meta and any missing parent folders, as one undoable command. A folder that already exists succeeds without a command (created: false), so a Folder op is needed only for an empty folder.",
 			"exposeAsTool": true,
 			"mutates": true,
 			"supportsDryRun": true,
@@ -144,14 +144,14 @@
 				"properties": {
 					"type": {
 						"description": "What to create.",
-						"enum": ["Material", "Scene", "Prefab", "SoundEffect", "Folder", "SpriteSheet", "Tilemap", "StringTable", "Heightfield"]
+						"enum": ["Material", "Scene", "Prefab", "SoundEffect", "Folder", "SpriteSheet", "Tilemap", "StringTable", "Heightfield", "Foliage"]
 					},
 					"path": {
-						"description": "The project-relative path below Assets/, with the type's extension (.material, .scene, .prefab, .sfx, .spritesheet, .tilemap, .stringtable; none for a folder); missing parent folders are created with it.",
+						"description": "The project-relative path below Assets/, with the type's extension (.material, .scene, .prefab, .sfx, .spritesheet, .tilemap, .stringtable, .heightfield, .foliage; none for a folder); missing parent folders are created with it.",
 						"type": "string"
 					},
 					"values": {
-						"description": "A Material's, a SoundEffect's, a SpriteSheet's, a Tilemap's or a StringTable's fields over the defaults (registry names, such as Roughness, Layers, which a sound effect needs, a sheet's Texture, Frames and Clips, whose frames must lie inside a texture that loads, a tilemap's CellSize, ChunkSize, Palette and Chunks, or a table's Locales and Entries; a material's maps, a sheet's Texture and a palette entry's Sheet take any asset reference: a handle, an Assets/ path or an engine:// path; a sheet's imported Texture is set to Compression None in the same step, so sprite art is never block-compressed). A Scene, a Prefab, a Heightfield and a Folder take no values and refuse them: a prefab is created with one empty root entity, and prefab.create saves an entity built in a scene, its components and children, as a prefab; a heightfield is created flat, and terrain.importHeightmap converts a heightmap into one and terrain.edit sculpts it."
+						"description": "A Material's, a SoundEffect's, a SpriteSheet's, a Tilemap's or a StringTable's fields over the defaults (registry names, such as Roughness, Layers, which a sound effect needs, a sheet's Texture, Frames and Clips, whose frames must lie inside a texture that loads, a tilemap's CellSize, ChunkSize, Palette and Chunks, or a table's Locales and Entries; a material's maps, a sheet's Texture and a palette entry's Sheet take any asset reference: a handle, an Assets/ path or an engine:// path; a sheet's imported Texture is set to Compression None in the same step, so sprite art is never block-compressed). A Scene, a Prefab, a Heightfield, a Foliage and a Folder take no values and refuse them: a prefab is created with one empty root entity, and prefab.create saves an entity built in a scene, its components and children, as a prefab; a heightfield is created flat, and terrain.importHeightmap converts a heightmap into one and terrain.edit sculpts it; a foliage instance set is created empty, and foliage.edit places its instances."
 					},
 					"dryRun": {
 						"description": "Validate and return the would-be result without applying anything.",
@@ -216,7 +216,7 @@
 							},
 							"type": {
 								"description": "Its type.",
-								"enum": ["None", "Scene", "Prefab", "Mesh", "Material", "Texture", "Environment", "AudioClip", "Script", "Font", "Replay", "SpriteSheet", "Tilemap", "StringTable", "Skeleton", "AnimationClip", "IrradianceVolume", "Lut", "Heightfield", "NavMesh"]
+								"enum": ["None", "Scene", "Prefab", "Mesh", "Material", "Texture", "Environment", "AudioClip", "Script", "Font", "Replay", "SpriteSheet", "Tilemap", "StringTable", "Skeleton", "AnimationClip", "IrradianceVolume", "Lut", "Heightfield", "NavMesh", "Foliage"]
 							}
 						},
 						"additionalProperties": false
@@ -416,7 +416,7 @@
 							},
 							"type": {
 								"description": "Its type.",
-								"enum": ["None", "Scene", "Prefab", "Mesh", "Material", "Texture", "Environment", "AudioClip", "Script", "Font", "Replay", "SpriteSheet", "Tilemap", "StringTable", "Skeleton", "AnimationClip", "IrradianceVolume", "Lut", "Heightfield", "NavMesh"]
+								"enum": ["None", "Scene", "Prefab", "Mesh", "Material", "Texture", "Environment", "AudioClip", "Script", "Font", "Replay", "SpriteSheet", "Tilemap", "StringTable", "Skeleton", "AnimationClip", "IrradianceVolume", "Lut", "Heightfield", "NavMesh", "Foliage"]
 							}
 						},
 						"additionalProperties": false
@@ -506,7 +506,7 @@
 							},
 							"type": {
 								"description": "Its type.",
-								"enum": ["None", "Scene", "Prefab", "Mesh", "Material", "Texture", "Environment", "AudioClip", "Script", "Font", "Replay", "SpriteSheet", "Tilemap", "StringTable", "Skeleton", "AnimationClip", "IrradianceVolume", "Lut", "Heightfield", "NavMesh"]
+								"enum": ["None", "Scene", "Prefab", "Mesh", "Material", "Texture", "Environment", "AudioClip", "Script", "Font", "Replay", "SpriteSheet", "Tilemap", "StringTable", "Skeleton", "AnimationClip", "IrradianceVolume", "Lut", "Heightfield", "NavMesh", "Foliage"]
 							}
 						},
 						"additionalProperties": false
@@ -592,7 +592,7 @@
 							},
 							"type": {
 								"description": "Its type.",
-								"enum": ["None", "Scene", "Prefab", "Mesh", "Material", "Texture", "Environment", "AudioClip", "Script", "Font", "Replay", "SpriteSheet", "Tilemap", "StringTable", "Skeleton", "AnimationClip", "IrradianceVolume", "Lut", "Heightfield", "NavMesh"]
+								"enum": ["None", "Scene", "Prefab", "Mesh", "Material", "Texture", "Environment", "AudioClip", "Script", "Font", "Replay", "SpriteSheet", "Tilemap", "StringTable", "Skeleton", "AnimationClip", "IrradianceVolume", "Lut", "Heightfield", "NavMesh", "Foliage"]
 							}
 						},
 						"additionalProperties": false
@@ -752,7 +752,7 @@
 							},
 							"type": {
 								"description": "Its type.",
-								"enum": ["None", "Scene", "Prefab", "Mesh", "Material", "Texture", "Environment", "AudioClip", "Script", "Font", "Replay", "SpriteSheet", "Tilemap", "StringTable", "Skeleton", "AnimationClip", "IrradianceVolume", "Lut", "Heightfield", "NavMesh"]
+								"enum": ["None", "Scene", "Prefab", "Mesh", "Material", "Texture", "Environment", "AudioClip", "Script", "Font", "Replay", "SpriteSheet", "Tilemap", "StringTable", "Skeleton", "AnimationClip", "IrradianceVolume", "Lut", "Heightfield", "NavMesh", "Foliage"]
 							}
 						},
 						"additionalProperties": false
@@ -798,7 +798,7 @@
 							},
 							"type": {
 								"description": "Its type.",
-								"enum": ["None", "Scene", "Prefab", "Mesh", "Material", "Texture", "Environment", "AudioClip", "Script", "Font", "Replay", "SpriteSheet", "Tilemap", "StringTable", "Skeleton", "AnimationClip", "IrradianceVolume", "Lut", "Heightfield", "NavMesh"]
+								"enum": ["None", "Scene", "Prefab", "Mesh", "Material", "Texture", "Environment", "AudioClip", "Script", "Font", "Replay", "SpriteSheet", "Tilemap", "StringTable", "Skeleton", "AnimationClip", "IrradianceVolume", "Lut", "Heightfield", "NavMesh", "Foliage"]
 							}
 						},
 						"additionalProperties": false
@@ -992,7 +992,7 @@
 							},
 							"type": {
 								"description": "Its type.",
-								"enum": ["None", "Scene", "Prefab", "Mesh", "Material", "Texture", "Environment", "AudioClip", "Script", "Font", "Replay", "SpriteSheet", "Tilemap", "StringTable", "Skeleton", "AnimationClip", "IrradianceVolume", "Lut", "Heightfield", "NavMesh"]
+								"enum": ["None", "Scene", "Prefab", "Mesh", "Material", "Texture", "Environment", "AudioClip", "Script", "Font", "Replay", "SpriteSheet", "Tilemap", "StringTable", "Skeleton", "AnimationClip", "IrradianceVolume", "Lut", "Heightfield", "NavMesh", "Foliage"]
 							}
 						},
 						"additionalProperties": false
@@ -1059,7 +1059,7 @@
 					},
 					"type": {
 						"description": "Only assets of this type; None lists every type.",
-						"enum": ["None", "Scene", "Prefab", "Mesh", "Material", "Texture", "Environment", "AudioClip", "Script", "Font", "Replay", "SpriteSheet", "Tilemap", "StringTable", "Skeleton", "AnimationClip", "IrradianceVolume", "Lut", "Heightfield", "NavMesh"]
+						"enum": ["None", "Scene", "Prefab", "Mesh", "Material", "Texture", "Environment", "AudioClip", "Script", "Font", "Replay", "SpriteSheet", "Tilemap", "StringTable", "Skeleton", "AnimationClip", "IrradianceVolume", "Lut", "Heightfield", "NavMesh", "Foliage"]
 					},
 					"recursive": {
 						"description": "Also list the folders below dir.",
@@ -1136,7 +1136,7 @@
 							},
 							"type": {
 								"description": "Its type.",
-								"enum": ["None", "Scene", "Prefab", "Mesh", "Material", "Texture", "Environment", "AudioClip", "Script", "Font", "Replay", "SpriteSheet", "Tilemap", "StringTable", "Skeleton", "AnimationClip", "IrradianceVolume", "Lut", "Heightfield", "NavMesh"]
+								"enum": ["None", "Scene", "Prefab", "Mesh", "Material", "Texture", "Environment", "AudioClip", "Script", "Font", "Replay", "SpriteSheet", "Tilemap", "StringTable", "Skeleton", "AnimationClip", "IrradianceVolume", "Lut", "Heightfield", "NavMesh", "Foliage"]
 							}
 						},
 						"additionalProperties": false
@@ -1243,7 +1243,7 @@
 							},
 							"type": {
 								"description": "Its type.",
-								"enum": ["None", "Scene", "Prefab", "Mesh", "Material", "Texture", "Environment", "AudioClip", "Script", "Font", "Replay", "SpriteSheet", "Tilemap", "StringTable", "Skeleton", "AnimationClip", "IrradianceVolume", "Lut", "Heightfield", "NavMesh"]
+								"enum": ["None", "Scene", "Prefab", "Mesh", "Material", "Texture", "Environment", "AudioClip", "Script", "Font", "Replay", "SpriteSheet", "Tilemap", "StringTable", "Skeleton", "AnimationClip", "IrradianceVolume", "Lut", "Heightfield", "NavMesh", "Foliage"]
 							}
 						},
 						"additionalProperties": false
@@ -1348,7 +1348,7 @@
 							},
 							"type": {
 								"description": "Its type.",
-								"enum": ["None", "Scene", "Prefab", "Mesh", "Material", "Texture", "Environment", "AudioClip", "Script", "Font", "Replay", "SpriteSheet", "Tilemap", "StringTable", "Skeleton", "AnimationClip", "IrradianceVolume", "Lut", "Heightfield", "NavMesh"]
+								"enum": ["None", "Scene", "Prefab", "Mesh", "Material", "Texture", "Environment", "AudioClip", "Script", "Font", "Replay", "SpriteSheet", "Tilemap", "StringTable", "Skeleton", "AnimationClip", "IrradianceVolume", "Lut", "Heightfield", "NavMesh", "Foliage"]
 							}
 						},
 						"additionalProperties": false
@@ -1512,7 +1512,7 @@
 							},
 							"type": {
 								"description": "Its type.",
-								"enum": ["None", "Scene", "Prefab", "Mesh", "Material", "Texture", "Environment", "AudioClip", "Script", "Font", "Replay", "SpriteSheet", "Tilemap", "StringTable", "Skeleton", "AnimationClip", "IrradianceVolume", "Lut", "Heightfield", "NavMesh"]
+								"enum": ["None", "Scene", "Prefab", "Mesh", "Material", "Texture", "Environment", "AudioClip", "Script", "Font", "Replay", "SpriteSheet", "Tilemap", "StringTable", "Skeleton", "AnimationClip", "IrradianceVolume", "Lut", "Heightfield", "NavMesh", "Foliage"]
 							}
 						},
 						"additionalProperties": false
@@ -1645,7 +1645,7 @@
 							},
 							"type": {
 								"description": "Its type.",
-								"enum": ["None", "Scene", "Prefab", "Mesh", "Material", "Texture", "Environment", "AudioClip", "Script", "Font", "Replay", "SpriteSheet", "Tilemap", "StringTable", "Skeleton", "AnimationClip", "IrradianceVolume", "Lut", "Heightfield", "NavMesh"]
+								"enum": ["None", "Scene", "Prefab", "Mesh", "Material", "Texture", "Environment", "AudioClip", "Script", "Font", "Replay", "SpriteSheet", "Tilemap", "StringTable", "Skeleton", "AnimationClip", "IrradianceVolume", "Lut", "Heightfield", "NavMesh", "Foliage"]
 							}
 						},
 						"additionalProperties": false
@@ -1925,7 +1925,7 @@
 							},
 							"type": {
 								"description": "Its type.",
-								"enum": ["None", "Scene", "Prefab", "Mesh", "Material", "Texture", "Environment", "AudioClip", "Script", "Font", "Replay", "SpriteSheet", "Tilemap", "StringTable", "Skeleton", "AnimationClip", "IrradianceVolume", "Lut", "Heightfield", "NavMesh"]
+								"enum": ["None", "Scene", "Prefab", "Mesh", "Material", "Texture", "Environment", "AudioClip", "Script", "Font", "Replay", "SpriteSheet", "Tilemap", "StringTable", "Skeleton", "AnimationClip", "IrradianceVolume", "Lut", "Heightfield", "NavMesh", "Foliage"]
 							}
 						},
 						"additionalProperties": false
@@ -3668,6 +3668,9 @@
 							},
 							"TerrainCollider": {
 								"$ref": "#/$defs/TerrainCollider"
+							},
+							"Foliage": {
+								"$ref": "#/$defs/Foliage"
 							},
 							"MaterialParameters": {
 								"$ref": "#/$defs/MaterialParameters"
@@ -7011,6 +7014,42 @@
 						},
 						"additionalProperties": false
 					},
+					"Foliage": {
+						"description": "A terrain's scatter: instances of a few meshes placed by foliage.edit, drawn instanced and culled by cell without an entity each, with optional static colliders.",
+						"type": "object",
+						"properties": {
+							"Instances": {
+								"description": "The .foliage asset holding where each layer's instances stand, in the terrain's local space; null draws and collides nothing (foliage.edit makes one at the first edit).",
+								"type": ["string", "null"],
+								"pattern": "^([0-9a-fA-F]{16}|Assets/.+|engine://.+)$",
+								"x-assetType": "Foliage"
+							},
+							"Layers": {
+								"description": "At most sixteen layers; layer k draws and collides the instances' layer k, so reordering or removing layers reassigns or drops their instances.",
+								"type": "array",
+								"items": {
+									"$ref": "#/$defs/FoliageLayer"
+								}
+							},
+							"CollisionLayer": {
+								"description": "Physics layer name from project settings, of every foliage body of the entity.",
+								"type": "string"
+							},
+							"Friction": {
+								"description": "The friction coefficient of every foliage body of the entity; a contact uses the geometric mean of its two sides' values.",
+								"type": "number",
+								"minimum": 0,
+								"maximum": 1000
+							},
+							"Restitution": {
+								"description": "The bounciness of every foliage body of the entity, from 0 to 1; a contact uses the larger of its two sides' values.",
+								"type": "number",
+								"minimum": 0,
+								"maximum": 1
+							}
+						},
+						"additionalProperties": false
+					},
 					"MaterialParameters": {
 						"description": "Per-entity overrides on top of every material of the entity's MeshRenderer: a tint, an added glow, a texture offset and scroll, a dissolve with a glowing edge, and a dithered fade; they keep instancing and work on skinned meshes.",
 						"type": "object",
@@ -8041,7 +8080,7 @@
 						"type": "object",
 						"properties": {
 							"CullDistance": {
-								"description": "Beyond this distance from a view's camera, in metres, the mesh draws and casts nothing in that view, fading out across the last FadeWidth of it; 0 leaves only the camera's FarClip.",
+								"description": "Beyond this distance from a view's camera, in metres, the mesh draws and casts nothing in that view, fading out across the last FadeWidth of it; 0 takes the mesh's own draw distance (its import setting CullDistance), and 0 on both leaves only the camera's FarClip.",
 								"type": "number",
 								"minimum": 0,
 								"maximum": 100000
@@ -8753,6 +8792,193 @@
 								"type": "number",
 								"minimum": 0,
 								"maximum": 1
+							}
+						},
+						"additionalProperties": false
+					},
+					"FoliageLayer": {
+						"description": "One layer of a Foliage: the mesh its instances draw, how far, their collider and the rules foliage.edit places them by.",
+						"type": "object",
+						"properties": {
+							"Mesh": {
+								"description": "The mesh every instance of the layer draws; null draws and collides nothing.",
+								"type": ["string", "null"],
+								"pattern": "^([0-9a-fA-F]{16}|Assets/.+|engine://.+)$",
+								"x-assetType": "Mesh"
+							},
+							"Materials": {
+								"description": "One material per submesh; an empty list or a null slot uses the mesh's default material for that submesh.",
+								"type": "array",
+								"items": {
+									"type": ["string", "null"],
+									"pattern": "^([0-9a-fA-F]{16}|Assets/.+|engine://.+)$",
+									"x-assetType": "Material"
+								}
+							},
+							"CastShadows": {
+								"description": "Whether the instances cast shadows.",
+								"type": "boolean"
+							},
+							"ReceiveShadows": {
+								"description": "Whether shadows fall on the instances.",
+								"type": "boolean"
+							},
+							"CullDistance": {
+								"description": "Beyond this distance from a view's camera, in metres, an instance draws and casts nothing in that view, fading out across the last FadeWidth of it; 0 takes the mesh's own draw distance (its import setting), and 0 on both leaves only the camera's FarClip.",
+								"type": "number",
+								"minimum": 0,
+								"maximum": 100000
+							},
+							"LodBias": {
+								"description": "Multiplies an instance's screen size before its mesh's level switches compare it: 2 keeps each finer level until half its switch size.",
+								"type": "number",
+								"minimum": 0.01,
+								"maximum": 100
+							},
+							"ShadowLodOffset": {
+								"description": "How many levels coarser than its view's level an instance's shadow draws, clamped to the mesh's last level.",
+								"type": "integer",
+								"minimum": 0,
+								"maximum": 4
+							},
+							"FadeWidth": {
+								"description": "The band around each level switch, and before the cull distance, as a share of it, across which two levels cross-fade by dither (or the last fades out); 0 switches sharply.",
+								"type": "number",
+								"minimum": 0,
+								"maximum": 0.5
+							},
+							"Collider": {
+								"description": "The static collider of each instance in the Foliage's physics bodies.",
+								"enum": ["None", "Capsule", "Box", "Mesh"]
+							},
+							"ColliderRadius": {
+								"description": "A Capsule collider's radius at the instance's scale 1, in metres.",
+								"type": "number",
+								"minimum": 0.001,
+								"maximum": 1000
+							},
+							"ColliderHeight": {
+								"description": "A Capsule collider's height in all, its hemispheres included, at the instance's scale 1, in metres; below twice the radius the capsule is a sphere.",
+								"type": "number",
+								"minimum": 0.001,
+								"maximum": 1000
+							},
+							"ColliderHalfExtents": {
+								"description": "A Box collider's half extents at the instance's scale 1, in metres.",
+								"type": "array",
+								"prefixItems": [
+									{
+										"type": "number",
+										"minimum": 0.001,
+										"maximum": 1000
+									},
+									{
+										"type": "number",
+										"minimum": 0.001,
+										"maximum": 1000
+									},
+									{
+										"type": "number",
+										"minimum": 0.001,
+										"maximum": 1000
+									}
+								],
+								"minItems": 3,
+								"maxItems": 3
+							},
+							"ColliderOffset": {
+								"description": "The Capsule's or the Box's centre in the instance's frame at its scale 1, in metres (above its base along its up axis by default).",
+								"type": "array",
+								"prefixItems": [
+									{
+										"type": "number",
+										"minimum": -1000,
+										"maximum": 1000
+									},
+									{
+										"type": "number",
+										"minimum": -1000,
+										"maximum": 1000
+									},
+									{
+										"type": "number",
+										"minimum": -1000,
+										"maximum": 1000
+									}
+								],
+								"minItems": 3,
+								"maxItems": 3
+							},
+							"Spacing": {
+								"description": "foliage.edit's Fill and Paint: the step of the jittered grid candidates are placed on, in metres; at most one instance a grid cell.",
+								"type": "number",
+								"minimum": 0.05,
+								"maximum": 100
+							},
+							"LayerDensities": {
+								"description": "foliage.edit's Fill and Paint: per terrain layer (at most four), the share of grid cells that grow an instance where that layer covers the terrain, each from 0 to 1; a missing entry is 0, and the terrain's splat map weighs the entries.",
+								"type": "array",
+								"items": {
+									"type": "number"
+								}
+							},
+							"MinSlope": {
+								"description": "foliage.edit's Fill and Paint: the gentlest slope an instance grows on, in degrees from level.",
+								"type": "number",
+								"minimum": 0,
+								"maximum": 90
+							},
+							"MaxSlope": {
+								"description": "foliage.edit's Fill and Paint: the steepest slope an instance grows on, in degrees from level.",
+								"type": "number",
+								"minimum": 0,
+								"maximum": 90
+							},
+							"MinHeight": {
+								"description": "foliage.edit's Fill and Paint: the lowest surface an instance grows on, in metres above the terrain's origin.",
+								"type": "number",
+								"minimum": 0,
+								"maximum": 100000
+							},
+							"MaxHeight": {
+								"description": "foliage.edit's Fill and Paint: the highest surface an instance grows on, in metres above the terrain's origin.",
+								"type": "number",
+								"minimum": 0,
+								"maximum": 100000
+							},
+							"MinScale": {
+								"description": "foliage.edit's Fill, Paint and Place: the smallest uniform scale an instance takes.",
+								"type": "number",
+								"minimum": 0.001,
+								"maximum": 100
+							},
+							"MaxScale": {
+								"description": "foliage.edit's Fill, Paint and Place: the largest uniform scale an instance takes.",
+								"type": "number",
+								"minimum": 0.001,
+								"maximum": 100
+							},
+							"RandomYaw": {
+								"description": "foliage.edit's Fill, Paint and Place: whether each instance takes a seeded turn about its up axis.",
+								"type": "boolean"
+							},
+							"AlignToNormal": {
+								"description": "foliage.edit's Fill, Paint, Place and Snap: how far an instance's up axis leans from the terrain's up towards the surface's normal, from 0 (upright) to 1.",
+								"type": "number",
+								"minimum": 0,
+								"maximum": 1
+							},
+							"SinkDepth": {
+								"description": "foliage.edit: how deep an instance's base sits below the surface, in metres (negative lifts it).",
+								"type": "number",
+								"minimum": -10,
+								"maximum": 10
+							},
+							"Seed": {
+								"description": "foliage.edit's Fill, Paint and Place: the seed of the layer's jitter, keep test, yaw, scale and tilt.",
+								"type": "integer",
+								"minimum": 0,
+								"maximum": 4294967295
 							}
 						},
 						"additionalProperties": false
@@ -9660,6 +9886,9 @@
 							},
 							"TerrainCollider": {
 								"$ref": "#/$defs/TerrainCollider"
+							},
+							"Foliage": {
+								"$ref": "#/$defs/Foliage"
 							},
 							"MaterialParameters": {
 								"$ref": "#/$defs/MaterialParameters"
@@ -13010,6 +13239,42 @@
 						},
 						"additionalProperties": false
 					},
+					"Foliage": {
+						"description": "A terrain's scatter: instances of a few meshes placed by foliage.edit, drawn instanced and culled by cell without an entity each, with optional static colliders.",
+						"type": "object",
+						"properties": {
+							"Instances": {
+								"description": "The .foliage asset holding where each layer's instances stand, in the terrain's local space; null draws and collides nothing (foliage.edit makes one at the first edit).",
+								"type": ["string", "null"],
+								"pattern": "^([0-9a-fA-F]{16}|Assets/.+|engine://.+)$",
+								"x-assetType": "Foliage"
+							},
+							"Layers": {
+								"description": "At most sixteen layers; layer k draws and collides the instances' layer k, so reordering or removing layers reassigns or drops their instances.",
+								"type": "array",
+								"items": {
+									"$ref": "#/$defs/FoliageLayer"
+								}
+							},
+							"CollisionLayer": {
+								"description": "Physics layer name from project settings, of every foliage body of the entity.",
+								"type": "string"
+							},
+							"Friction": {
+								"description": "The friction coefficient of every foliage body of the entity; a contact uses the geometric mean of its two sides' values.",
+								"type": "number",
+								"minimum": 0,
+								"maximum": 1000
+							},
+							"Restitution": {
+								"description": "The bounciness of every foliage body of the entity, from 0 to 1; a contact uses the larger of its two sides' values.",
+								"type": "number",
+								"minimum": 0,
+								"maximum": 1
+							}
+						},
+						"additionalProperties": false
+					},
 					"MaterialParameters": {
 						"description": "Per-entity overrides on top of every material of the entity's MeshRenderer: a tint, an added glow, a texture offset and scroll, a dissolve with a glowing edge, and a dithered fade; they keep instancing and work on skinned meshes.",
 						"type": "object",
@@ -14040,7 +14305,7 @@
 						"type": "object",
 						"properties": {
 							"CullDistance": {
-								"description": "Beyond this distance from a view's camera, in metres, the mesh draws and casts nothing in that view, fading out across the last FadeWidth of it; 0 leaves only the camera's FarClip.",
+								"description": "Beyond this distance from a view's camera, in metres, the mesh draws and casts nothing in that view, fading out across the last FadeWidth of it; 0 takes the mesh's own draw distance (its import setting CullDistance), and 0 on both leaves only the camera's FarClip.",
 								"type": "number",
 								"minimum": 0,
 								"maximum": 100000
@@ -14756,6 +15021,193 @@
 						},
 						"additionalProperties": false
 					},
+					"FoliageLayer": {
+						"description": "One layer of a Foliage: the mesh its instances draw, how far, their collider and the rules foliage.edit places them by.",
+						"type": "object",
+						"properties": {
+							"Mesh": {
+								"description": "The mesh every instance of the layer draws; null draws and collides nothing.",
+								"type": ["string", "null"],
+								"pattern": "^([0-9a-fA-F]{16}|Assets/.+|engine://.+)$",
+								"x-assetType": "Mesh"
+							},
+							"Materials": {
+								"description": "One material per submesh; an empty list or a null slot uses the mesh's default material for that submesh.",
+								"type": "array",
+								"items": {
+									"type": ["string", "null"],
+									"pattern": "^([0-9a-fA-F]{16}|Assets/.+|engine://.+)$",
+									"x-assetType": "Material"
+								}
+							},
+							"CastShadows": {
+								"description": "Whether the instances cast shadows.",
+								"type": "boolean"
+							},
+							"ReceiveShadows": {
+								"description": "Whether shadows fall on the instances.",
+								"type": "boolean"
+							},
+							"CullDistance": {
+								"description": "Beyond this distance from a view's camera, in metres, an instance draws and casts nothing in that view, fading out across the last FadeWidth of it; 0 takes the mesh's own draw distance (its import setting), and 0 on both leaves only the camera's FarClip.",
+								"type": "number",
+								"minimum": 0,
+								"maximum": 100000
+							},
+							"LodBias": {
+								"description": "Multiplies an instance's screen size before its mesh's level switches compare it: 2 keeps each finer level until half its switch size.",
+								"type": "number",
+								"minimum": 0.01,
+								"maximum": 100
+							},
+							"ShadowLodOffset": {
+								"description": "How many levels coarser than its view's level an instance's shadow draws, clamped to the mesh's last level.",
+								"type": "integer",
+								"minimum": 0,
+								"maximum": 4
+							},
+							"FadeWidth": {
+								"description": "The band around each level switch, and before the cull distance, as a share of it, across which two levels cross-fade by dither (or the last fades out); 0 switches sharply.",
+								"type": "number",
+								"minimum": 0,
+								"maximum": 0.5
+							},
+							"Collider": {
+								"description": "The static collider of each instance in the Foliage's physics bodies.",
+								"enum": ["None", "Capsule", "Box", "Mesh"]
+							},
+							"ColliderRadius": {
+								"description": "A Capsule collider's radius at the instance's scale 1, in metres.",
+								"type": "number",
+								"minimum": 0.001,
+								"maximum": 1000
+							},
+							"ColliderHeight": {
+								"description": "A Capsule collider's height in all, its hemispheres included, at the instance's scale 1, in metres; below twice the radius the capsule is a sphere.",
+								"type": "number",
+								"minimum": 0.001,
+								"maximum": 1000
+							},
+							"ColliderHalfExtents": {
+								"description": "A Box collider's half extents at the instance's scale 1, in metres.",
+								"type": "array",
+								"prefixItems": [
+									{
+										"type": "number",
+										"minimum": 0.001,
+										"maximum": 1000
+									},
+									{
+										"type": "number",
+										"minimum": 0.001,
+										"maximum": 1000
+									},
+									{
+										"type": "number",
+										"minimum": 0.001,
+										"maximum": 1000
+									}
+								],
+								"minItems": 3,
+								"maxItems": 3
+							},
+							"ColliderOffset": {
+								"description": "The Capsule's or the Box's centre in the instance's frame at its scale 1, in metres (above its base along its up axis by default).",
+								"type": "array",
+								"prefixItems": [
+									{
+										"type": "number",
+										"minimum": -1000,
+										"maximum": 1000
+									},
+									{
+										"type": "number",
+										"minimum": -1000,
+										"maximum": 1000
+									},
+									{
+										"type": "number",
+										"minimum": -1000,
+										"maximum": 1000
+									}
+								],
+								"minItems": 3,
+								"maxItems": 3
+							},
+							"Spacing": {
+								"description": "foliage.edit's Fill and Paint: the step of the jittered grid candidates are placed on, in metres; at most one instance a grid cell.",
+								"type": "number",
+								"minimum": 0.05,
+								"maximum": 100
+							},
+							"LayerDensities": {
+								"description": "foliage.edit's Fill and Paint: per terrain layer (at most four), the share of grid cells that grow an instance where that layer covers the terrain, each from 0 to 1; a missing entry is 0, and the terrain's splat map weighs the entries.",
+								"type": "array",
+								"items": {
+									"type": "number"
+								}
+							},
+							"MinSlope": {
+								"description": "foliage.edit's Fill and Paint: the gentlest slope an instance grows on, in degrees from level.",
+								"type": "number",
+								"minimum": 0,
+								"maximum": 90
+							},
+							"MaxSlope": {
+								"description": "foliage.edit's Fill and Paint: the steepest slope an instance grows on, in degrees from level.",
+								"type": "number",
+								"minimum": 0,
+								"maximum": 90
+							},
+							"MinHeight": {
+								"description": "foliage.edit's Fill and Paint: the lowest surface an instance grows on, in metres above the terrain's origin.",
+								"type": "number",
+								"minimum": 0,
+								"maximum": 100000
+							},
+							"MaxHeight": {
+								"description": "foliage.edit's Fill and Paint: the highest surface an instance grows on, in metres above the terrain's origin.",
+								"type": "number",
+								"minimum": 0,
+								"maximum": 100000
+							},
+							"MinScale": {
+								"description": "foliage.edit's Fill, Paint and Place: the smallest uniform scale an instance takes.",
+								"type": "number",
+								"minimum": 0.001,
+								"maximum": 100
+							},
+							"MaxScale": {
+								"description": "foliage.edit's Fill, Paint and Place: the largest uniform scale an instance takes.",
+								"type": "number",
+								"minimum": 0.001,
+								"maximum": 100
+							},
+							"RandomYaw": {
+								"description": "foliage.edit's Fill, Paint and Place: whether each instance takes a seeded turn about its up axis.",
+								"type": "boolean"
+							},
+							"AlignToNormal": {
+								"description": "foliage.edit's Fill, Paint, Place and Snap: how far an instance's up axis leans from the terrain's up towards the surface's normal, from 0 (upright) to 1.",
+								"type": "number",
+								"minimum": 0,
+								"maximum": 1
+							},
+							"SinkDepth": {
+								"description": "foliage.edit: how deep an instance's base sits below the surface, in metres (negative lifts it).",
+								"type": "number",
+								"minimum": -10,
+								"maximum": 10
+							},
+							"Seed": {
+								"description": "foliage.edit's Fill, Paint and Place: the seed of the layer's jitter, keep test, yaw, scale and tilt.",
+								"type": "integer",
+								"minimum": 0,
+								"maximum": 4294967295
+							}
+						},
+						"additionalProperties": false
+					},
 					"NavAgentType": {
 						"description": "One kind of agent the scene's navigation mesh is baked for, which queries name.",
 						"type": "object",
@@ -15160,6 +15612,184 @@
 			]
 		},
 		{
+			"name": "foliage.edit",
+			"domain": "foliage",
+			"description": "Fills, paints, places, erases, snaps or clears one layer of an edit scene's Foliage with one stroke, exactly as the editor's foliage brush does: rewrites the Foliage's .foliage instances (making them at the first edit) and records one undo step.",
+			"exposeAsTool": true,
+			"mutates": true,
+			"supportsDryRun": false,
+			"availableInRuntime": false,
+			"availableInLauncher": false,
+			"pending": false,
+			"timeoutSeconds": 60,
+			"requiredParams": ["entity", "tool", "layer"],
+			"params": {
+				"$schema": "https://json-schema.org/draft/2020-12/schema",
+				"title": "FoliageEditParams",
+				"description": "The params of foliage.edit.",
+				"type": "object",
+				"properties": {
+					"entity": {
+						"description": "The entity whose Foliage to edit (it holds its Terrain): its id, a unique id prefix or its path.",
+						"type": "string"
+					},
+					"tool": {
+						"description": "The stroke's tool.",
+						"enum": ["Fill", "Paint", "Place", "Erase", "Snap", "Clear"]
+					},
+					"layer": {
+						"description": "The Foliage's layer the stroke edits, from 0; it must have a Mesh.",
+						"type": "integer",
+						"minimum": 0,
+						"maximum": 15
+					},
+					"points": {
+						"description": "The brush's centres (Place's points) in world space, in stroke order; their height above the terrain is ignored. Paint, Place and Erase take 1 to 4,096, Snap at most 4,096 (none snaps the whole layer), Fill and Clear none.",
+						"type": "array",
+						"items": {
+							"type": "array",
+							"prefixItems": [
+								{
+									"type": "number"
+								},
+								{
+									"type": "number"
+								},
+								{
+									"type": "number"
+								}
+							],
+							"minItems": 3,
+							"maxItems": 3
+						}
+					},
+					"radius": {
+						"description": "The brush's radius in metres in the terrain's local space.",
+						"type": "number",
+						"minimum": 0.001,
+						"maximum": 1000
+					},
+					"strength": {
+						"description": "The stroke's strength, from 0 to 1: Fill's and Paint's share of the density, Erase's chance of removing each instance.",
+						"type": "number",
+						"minimum": 0,
+						"maximum": 1
+					},
+					"ifRevision": {
+						"description": "Optimistic concurrency: fail with Conflict unless the revision (_meta.revision) of the scene the request addresses (in the editor, the open scene its scene target names, else the active one) still equals this value.",
+						"type": "integer",
+						"minimum": 0
+					},
+					"scene": {
+						"description": "The open scene this request addresses: its project path or its id from scene.list; absent, the active scene.",
+						"type": ["string", "integer"],
+						"minimum": 1,
+						"maximum": 4294967295
+					}
+				},
+				"additionalProperties": false,
+				"required": ["entity", "tool", "layer"],
+				"$defs": {}
+			},
+			"result": {
+				"$schema": "https://json-schema.org/draft/2020-12/schema",
+				"title": "FoliageEditMethodResult",
+				"description": "What foliage.edit wrote.",
+				"type": "object",
+				"properties": {
+					"entity": {
+						"description": "The edited Foliage's entity.",
+						"$ref": "#/$defs/EntitySummary"
+					},
+					"path": {
+						"description": "The rewritten instances' source, project-relative.",
+						"type": "string"
+					},
+					"createdInstances": {
+						"description": "Whether the stroke made and assigned the Foliage's Instances.",
+						"type": "boolean"
+					},
+					"added": {
+						"description": "The instances the stroke added to its layer.",
+						"type": "integer",
+						"minimum": 0,
+						"maximum": 4294967295
+					},
+					"removed": {
+						"description": "The instances the stroke removed from its layer.",
+						"type": "integer",
+						"minimum": 0,
+						"maximum": 4294967295
+					},
+					"moved": {
+						"description": "Snap: the instances whose height or tilt changed.",
+						"type": "integer",
+						"minimum": 0,
+						"maximum": 4294967295
+					},
+					"instances": {
+						"description": "The instances of every layer after the stroke.",
+						"type": "integer",
+						"minimum": 0,
+						"maximum": 4294967295
+					},
+					"_meta": {
+						"description": "The diagnostics delta every response carries: revision, dirty, undoLabel, tick, playState, diagnostics. The editor's revision advances with every change to the open scene or the project settings; asset and script files are outside it, so writing one alone leaves it unchanged. The Runtime's is its play scene's.",
+						"type": "object"
+					},
+					"dryRun": {
+						"description": "Present and true when the call was a dry run.",
+						"type": "boolean"
+					}
+				},
+				"additionalProperties": false,
+				"$defs": {
+					"EntitySummary": {
+						"description": "An entity's canonical id with its readable name and path.",
+						"type": "object",
+						"properties": {
+							"id": {
+								"description": "The entity's id: 16 lowercase hex digits.",
+								"type": "string"
+							},
+							"name": {
+								"description": "The entity's name.",
+								"type": "string"
+							},
+							"path": {
+								"description": "The entity's path from the scene root, such as \"/Game/Board\".",
+								"type": "string"
+							}
+						},
+						"additionalProperties": false
+					}
+				}
+			},
+			"examples": [
+				{
+					"description": "Fill the terrain with its first layer's grass.",
+					"params": {
+						"entity": "/Terrain",
+						"tool": "Fill",
+						"layer": 0
+					}
+				},
+				{
+					"description": "Paint pines along a ridge.",
+					"params": {
+						"entity": "/Terrain",
+						"tool": "Paint",
+						"layer": 1,
+						"points": [
+							[40, 0, 32],
+							[48, 0, 36]
+						],
+						"radius": 6
+					}
+				}
+			]
+		},
+		{
 			"name": "graph.addNode",
 			"domain": "graph",
 			"description": "Adds a node of a kind to a graph, with literals for its inputs, as one undoable edit; returns its id.",
@@ -15265,7 +15895,7 @@
 							},
 							"type": {
 								"description": "Its type.",
-								"enum": ["None", "Scene", "Prefab", "Mesh", "Material", "Texture", "Environment", "AudioClip", "Script", "Font", "Replay", "SpriteSheet", "Tilemap", "StringTable", "Skeleton", "AnimationClip", "IrradianceVolume", "Lut", "Heightfield", "NavMesh"]
+								"enum": ["None", "Scene", "Prefab", "Mesh", "Material", "Texture", "Environment", "AudioClip", "Script", "Font", "Replay", "SpriteSheet", "Tilemap", "StringTable", "Skeleton", "AnimationClip", "IrradianceVolume", "Lut", "Heightfield", "NavMesh", "Foliage"]
 							}
 						},
 						"additionalProperties": false
@@ -15392,7 +16022,7 @@
 							},
 							"type": {
 								"description": "Its type.",
-								"enum": ["None", "Scene", "Prefab", "Mesh", "Material", "Texture", "Environment", "AudioClip", "Script", "Font", "Replay", "SpriteSheet", "Tilemap", "StringTable", "Skeleton", "AnimationClip", "IrradianceVolume", "Lut", "Heightfield", "NavMesh"]
+								"enum": ["None", "Scene", "Prefab", "Mesh", "Material", "Texture", "Environment", "AudioClip", "Script", "Font", "Replay", "SpriteSheet", "Tilemap", "StringTable", "Skeleton", "AnimationClip", "IrradianceVolume", "Lut", "Heightfield", "NavMesh", "Foliage"]
 							}
 						},
 						"additionalProperties": false
@@ -15533,7 +16163,7 @@
 							},
 							"type": {
 								"description": "Its type.",
-								"enum": ["None", "Scene", "Prefab", "Mesh", "Material", "Texture", "Environment", "AudioClip", "Script", "Font", "Replay", "SpriteSheet", "Tilemap", "StringTable", "Skeleton", "AnimationClip", "IrradianceVolume", "Lut", "Heightfield", "NavMesh"]
+								"enum": ["None", "Scene", "Prefab", "Mesh", "Material", "Texture", "Environment", "AudioClip", "Script", "Font", "Replay", "SpriteSheet", "Tilemap", "StringTable", "Skeleton", "AnimationClip", "IrradianceVolume", "Lut", "Heightfield", "NavMesh", "Foliage"]
 							}
 						},
 						"additionalProperties": false
@@ -15653,7 +16283,7 @@
 							},
 							"type": {
 								"description": "Its type.",
-								"enum": ["None", "Scene", "Prefab", "Mesh", "Material", "Texture", "Environment", "AudioClip", "Script", "Font", "Replay", "SpriteSheet", "Tilemap", "StringTable", "Skeleton", "AnimationClip", "IrradianceVolume", "Lut", "Heightfield", "NavMesh"]
+								"enum": ["None", "Scene", "Prefab", "Mesh", "Material", "Texture", "Environment", "AudioClip", "Script", "Font", "Replay", "SpriteSheet", "Tilemap", "StringTable", "Skeleton", "AnimationClip", "IrradianceVolume", "Lut", "Heightfield", "NavMesh", "Foliage"]
 							}
 						},
 						"additionalProperties": false
@@ -15789,7 +16419,7 @@
 							},
 							"type": {
 								"description": "Its type.",
-								"enum": ["None", "Scene", "Prefab", "Mesh", "Material", "Texture", "Environment", "AudioClip", "Script", "Font", "Replay", "SpriteSheet", "Tilemap", "StringTable", "Skeleton", "AnimationClip", "IrradianceVolume", "Lut", "Heightfield", "NavMesh"]
+								"enum": ["None", "Scene", "Prefab", "Mesh", "Material", "Texture", "Environment", "AudioClip", "Script", "Font", "Replay", "SpriteSheet", "Tilemap", "StringTable", "Skeleton", "AnimationClip", "IrradianceVolume", "Lut", "Heightfield", "NavMesh", "Foliage"]
 							}
 						},
 						"additionalProperties": false
@@ -16007,7 +16637,7 @@
 							},
 							"type": {
 								"description": "Its type.",
-								"enum": ["None", "Scene", "Prefab", "Mesh", "Material", "Texture", "Environment", "AudioClip", "Script", "Font", "Replay", "SpriteSheet", "Tilemap", "StringTable", "Skeleton", "AnimationClip", "IrradianceVolume", "Lut", "Heightfield", "NavMesh"]
+								"enum": ["None", "Scene", "Prefab", "Mesh", "Material", "Texture", "Environment", "AudioClip", "Script", "Font", "Replay", "SpriteSheet", "Tilemap", "StringTable", "Skeleton", "AnimationClip", "IrradianceVolume", "Lut", "Heightfield", "NavMesh", "Foliage"]
 							}
 						},
 						"additionalProperties": false
@@ -16265,7 +16895,7 @@
 							},
 							"type": {
 								"description": "Its type.",
-								"enum": ["None", "Scene", "Prefab", "Mesh", "Material", "Texture", "Environment", "AudioClip", "Script", "Font", "Replay", "SpriteSheet", "Tilemap", "StringTable", "Skeleton", "AnimationClip", "IrradianceVolume", "Lut", "Heightfield", "NavMesh"]
+								"enum": ["None", "Scene", "Prefab", "Mesh", "Material", "Texture", "Environment", "AudioClip", "Script", "Font", "Replay", "SpriteSheet", "Tilemap", "StringTable", "Skeleton", "AnimationClip", "IrradianceVolume", "Lut", "Heightfield", "NavMesh", "Foliage"]
 							}
 						},
 						"additionalProperties": false
@@ -16662,7 +17292,7 @@
 							},
 							"type": {
 								"description": "Its type.",
-								"enum": ["None", "Scene", "Prefab", "Mesh", "Material", "Texture", "Environment", "AudioClip", "Script", "Font", "Replay", "SpriteSheet", "Tilemap", "StringTable", "Skeleton", "AnimationClip", "IrradianceVolume", "Lut", "Heightfield", "NavMesh"]
+								"enum": ["None", "Scene", "Prefab", "Mesh", "Material", "Texture", "Environment", "AudioClip", "Script", "Font", "Replay", "SpriteSheet", "Tilemap", "StringTable", "Skeleton", "AnimationClip", "IrradianceVolume", "Lut", "Heightfield", "NavMesh", "Foliage"]
 							}
 						},
 						"additionalProperties": false
@@ -16922,7 +17552,7 @@
 							},
 							"type": {
 								"description": "Its type.",
-								"enum": ["None", "Scene", "Prefab", "Mesh", "Material", "Texture", "Environment", "AudioClip", "Script", "Font", "Replay", "SpriteSheet", "Tilemap", "StringTable", "Skeleton", "AnimationClip", "IrradianceVolume", "Lut", "Heightfield", "NavMesh"]
+								"enum": ["None", "Scene", "Prefab", "Mesh", "Material", "Texture", "Environment", "AudioClip", "Script", "Font", "Replay", "SpriteSheet", "Tilemap", "StringTable", "Skeleton", "AnimationClip", "IrradianceVolume", "Lut", "Heightfield", "NavMesh", "Foliage"]
 							}
 						},
 						"additionalProperties": false
@@ -17057,7 +17687,7 @@
 							},
 							"type": {
 								"description": "Its type.",
-								"enum": ["None", "Scene", "Prefab", "Mesh", "Material", "Texture", "Environment", "AudioClip", "Script", "Font", "Replay", "SpriteSheet", "Tilemap", "StringTable", "Skeleton", "AnimationClip", "IrradianceVolume", "Lut", "Heightfield", "NavMesh"]
+								"enum": ["None", "Scene", "Prefab", "Mesh", "Material", "Texture", "Environment", "AudioClip", "Script", "Font", "Replay", "SpriteSheet", "Tilemap", "StringTable", "Skeleton", "AnimationClip", "IrradianceVolume", "Lut", "Heightfield", "NavMesh", "Foliage"]
 							}
 						},
 						"additionalProperties": false
@@ -17901,7 +18531,7 @@
 							},
 							"type": {
 								"description": "Its type.",
-								"enum": ["None", "Scene", "Prefab", "Mesh", "Material", "Texture", "Environment", "AudioClip", "Script", "Font", "Replay", "SpriteSheet", "Tilemap", "StringTable", "Skeleton", "AnimationClip", "IrradianceVolume", "Lut", "Heightfield", "NavMesh"]
+								"enum": ["None", "Scene", "Prefab", "Mesh", "Material", "Texture", "Environment", "AudioClip", "Script", "Font", "Replay", "SpriteSheet", "Tilemap", "StringTable", "Skeleton", "AnimationClip", "IrradianceVolume", "Lut", "Heightfield", "NavMesh", "Foliage"]
 							}
 						},
 						"additionalProperties": false
@@ -19091,7 +19721,7 @@
 							},
 							"type": {
 								"description": "Its type.",
-								"enum": ["None", "Scene", "Prefab", "Mesh", "Material", "Texture", "Environment", "AudioClip", "Script", "Font", "Replay", "SpriteSheet", "Tilemap", "StringTable", "Skeleton", "AnimationClip", "IrradianceVolume", "Lut", "Heightfield", "NavMesh"]
+								"enum": ["None", "Scene", "Prefab", "Mesh", "Material", "Texture", "Environment", "AudioClip", "Script", "Font", "Replay", "SpriteSheet", "Tilemap", "StringTable", "Skeleton", "AnimationClip", "IrradianceVolume", "Lut", "Heightfield", "NavMesh", "Foliage"]
 							}
 						},
 						"additionalProperties": false
@@ -19188,7 +19818,7 @@
 					},
 					"origin": {
 						"description": "Why the body exists.",
-						"enum": ["RigidBody", "ImplicitStatic", "ImplicitSensor", "Character"]
+						"enum": ["RigidBody", "ImplicitStatic", "ImplicitSensor", "Character", "Foliage"]
 					},
 					"type": {
 						"description": "How the body moves; a Static RigidBody whose colliders are triggers is Kinematic.",
@@ -19841,8 +20471,8 @@
 						"$ref": "#/$defs/EntitySummary"
 					},
 					"origin": {
-						"description": "Why the 2D body exists, the entries meaning the 2D components: RigidBody is the owner's RigidBody2D, ImplicitStatic the solid 2D colliders without a RigidBody2D above them, ImplicitSensor the trigger 2D colliders of an entity without its own RigidBody2D; never Character.",
-						"enum": ["RigidBody", "ImplicitStatic", "ImplicitSensor", "Character"]
+						"description": "Why the 2D body exists, the entries meaning the 2D components: RigidBody is the owner's RigidBody2D, ImplicitStatic the solid 2D colliders without a RigidBody2D above them, ImplicitSensor the trigger 2D colliders of an entity without its own RigidBody2D; never Character or Foliage.",
+						"enum": ["RigidBody", "ImplicitStatic", "ImplicitSensor", "Character", "Foliage"]
 					},
 					"type": {
 						"description": "How the body moves; a Static RigidBody2D whose colliders are triggers is Kinematic.",
@@ -22082,7 +22712,7 @@
 							},
 							"type": {
 								"description": "Its type.",
-								"enum": ["None", "Scene", "Prefab", "Mesh", "Material", "Texture", "Environment", "AudioClip", "Script", "Font", "Replay", "SpriteSheet", "Tilemap", "StringTable", "Skeleton", "AnimationClip", "IrradianceVolume", "Lut", "Heightfield", "NavMesh"]
+								"enum": ["None", "Scene", "Prefab", "Mesh", "Material", "Texture", "Environment", "AudioClip", "Script", "Font", "Replay", "SpriteSheet", "Tilemap", "StringTable", "Skeleton", "AnimationClip", "IrradianceVolume", "Lut", "Heightfield", "NavMesh", "Foliage"]
 							}
 						},
 						"additionalProperties": false
@@ -22250,7 +22880,7 @@
 							},
 							"type": {
 								"description": "Its type.",
-								"enum": ["None", "Scene", "Prefab", "Mesh", "Material", "Texture", "Environment", "AudioClip", "Script", "Font", "Replay", "SpriteSheet", "Tilemap", "StringTable", "Skeleton", "AnimationClip", "IrradianceVolume", "Lut", "Heightfield", "NavMesh"]
+								"enum": ["None", "Scene", "Prefab", "Mesh", "Material", "Texture", "Environment", "AudioClip", "Script", "Font", "Replay", "SpriteSheet", "Tilemap", "StringTable", "Skeleton", "AnimationClip", "IrradianceVolume", "Lut", "Heightfield", "NavMesh", "Foliage"]
 							}
 						},
 						"additionalProperties": false
@@ -22497,6 +23127,9 @@
 							},
 							"TerrainCollider": {
 								"$ref": "#/$defs/TerrainCollider"
+							},
+							"Foliage": {
+								"$ref": "#/$defs/Foliage"
 							},
 							"MaterialParameters": {
 								"$ref": "#/$defs/MaterialParameters"
@@ -25836,6 +26469,42 @@
 						},
 						"additionalProperties": false
 					},
+					"Foliage": {
+						"description": "A terrain's scatter: instances of a few meshes placed by foliage.edit, drawn instanced and culled by cell without an entity each, with optional static colliders.",
+						"type": "object",
+						"properties": {
+							"Instances": {
+								"description": "The .foliage asset holding where each layer's instances stand, in the terrain's local space; null draws and collides nothing (foliage.edit makes one at the first edit).",
+								"type": ["string", "null"],
+								"pattern": "^([0-9a-fA-F]{16}|Assets/.+|engine://.+)$",
+								"x-assetType": "Foliage"
+							},
+							"Layers": {
+								"description": "At most sixteen layers; layer k draws and collides the instances' layer k, so reordering or removing layers reassigns or drops their instances.",
+								"type": "array",
+								"items": {
+									"$ref": "#/$defs/FoliageLayer"
+								}
+							},
+							"CollisionLayer": {
+								"description": "Physics layer name from project settings, of every foliage body of the entity.",
+								"type": "string"
+							},
+							"Friction": {
+								"description": "The friction coefficient of every foliage body of the entity; a contact uses the geometric mean of its two sides' values.",
+								"type": "number",
+								"minimum": 0,
+								"maximum": 1000
+							},
+							"Restitution": {
+								"description": "The bounciness of every foliage body of the entity, from 0 to 1; a contact uses the larger of its two sides' values.",
+								"type": "number",
+								"minimum": 0,
+								"maximum": 1
+							}
+						},
+						"additionalProperties": false
+					},
 					"MaterialParameters": {
 						"description": "Per-entity overrides on top of every material of the entity's MeshRenderer: a tint, an added glow, a texture offset and scroll, a dissolve with a glowing edge, and a dithered fade; they keep instancing and work on skinned meshes.",
 						"type": "object",
@@ -26866,7 +27535,7 @@
 						"type": "object",
 						"properties": {
 							"CullDistance": {
-								"description": "Beyond this distance from a view's camera, in metres, the mesh draws and casts nothing in that view, fading out across the last FadeWidth of it; 0 leaves only the camera's FarClip.",
+								"description": "Beyond this distance from a view's camera, in metres, the mesh draws and casts nothing in that view, fading out across the last FadeWidth of it; 0 takes the mesh's own draw distance (its import setting CullDistance), and 0 on both leaves only the camera's FarClip.",
 								"type": "number",
 								"minimum": 0,
 								"maximum": 100000
@@ -27582,6 +28251,193 @@
 						},
 						"additionalProperties": false
 					},
+					"FoliageLayer": {
+						"description": "One layer of a Foliage: the mesh its instances draw, how far, their collider and the rules foliage.edit places them by.",
+						"type": "object",
+						"properties": {
+							"Mesh": {
+								"description": "The mesh every instance of the layer draws; null draws and collides nothing.",
+								"type": ["string", "null"],
+								"pattern": "^([0-9a-fA-F]{16}|Assets/.+|engine://.+)$",
+								"x-assetType": "Mesh"
+							},
+							"Materials": {
+								"description": "One material per submesh; an empty list or a null slot uses the mesh's default material for that submesh.",
+								"type": "array",
+								"items": {
+									"type": ["string", "null"],
+									"pattern": "^([0-9a-fA-F]{16}|Assets/.+|engine://.+)$",
+									"x-assetType": "Material"
+								}
+							},
+							"CastShadows": {
+								"description": "Whether the instances cast shadows.",
+								"type": "boolean"
+							},
+							"ReceiveShadows": {
+								"description": "Whether shadows fall on the instances.",
+								"type": "boolean"
+							},
+							"CullDistance": {
+								"description": "Beyond this distance from a view's camera, in metres, an instance draws and casts nothing in that view, fading out across the last FadeWidth of it; 0 takes the mesh's own draw distance (its import setting), and 0 on both leaves only the camera's FarClip.",
+								"type": "number",
+								"minimum": 0,
+								"maximum": 100000
+							},
+							"LodBias": {
+								"description": "Multiplies an instance's screen size before its mesh's level switches compare it: 2 keeps each finer level until half its switch size.",
+								"type": "number",
+								"minimum": 0.01,
+								"maximum": 100
+							},
+							"ShadowLodOffset": {
+								"description": "How many levels coarser than its view's level an instance's shadow draws, clamped to the mesh's last level.",
+								"type": "integer",
+								"minimum": 0,
+								"maximum": 4
+							},
+							"FadeWidth": {
+								"description": "The band around each level switch, and before the cull distance, as a share of it, across which two levels cross-fade by dither (or the last fades out); 0 switches sharply.",
+								"type": "number",
+								"minimum": 0,
+								"maximum": 0.5
+							},
+							"Collider": {
+								"description": "The static collider of each instance in the Foliage's physics bodies.",
+								"enum": ["None", "Capsule", "Box", "Mesh"]
+							},
+							"ColliderRadius": {
+								"description": "A Capsule collider's radius at the instance's scale 1, in metres.",
+								"type": "number",
+								"minimum": 0.001,
+								"maximum": 1000
+							},
+							"ColliderHeight": {
+								"description": "A Capsule collider's height in all, its hemispheres included, at the instance's scale 1, in metres; below twice the radius the capsule is a sphere.",
+								"type": "number",
+								"minimum": 0.001,
+								"maximum": 1000
+							},
+							"ColliderHalfExtents": {
+								"description": "A Box collider's half extents at the instance's scale 1, in metres.",
+								"type": "array",
+								"prefixItems": [
+									{
+										"type": "number",
+										"minimum": 0.001,
+										"maximum": 1000
+									},
+									{
+										"type": "number",
+										"minimum": 0.001,
+										"maximum": 1000
+									},
+									{
+										"type": "number",
+										"minimum": 0.001,
+										"maximum": 1000
+									}
+								],
+								"minItems": 3,
+								"maxItems": 3
+							},
+							"ColliderOffset": {
+								"description": "The Capsule's or the Box's centre in the instance's frame at its scale 1, in metres (above its base along its up axis by default).",
+								"type": "array",
+								"prefixItems": [
+									{
+										"type": "number",
+										"minimum": -1000,
+										"maximum": 1000
+									},
+									{
+										"type": "number",
+										"minimum": -1000,
+										"maximum": 1000
+									},
+									{
+										"type": "number",
+										"minimum": -1000,
+										"maximum": 1000
+									}
+								],
+								"minItems": 3,
+								"maxItems": 3
+							},
+							"Spacing": {
+								"description": "foliage.edit's Fill and Paint: the step of the jittered grid candidates are placed on, in metres; at most one instance a grid cell.",
+								"type": "number",
+								"minimum": 0.05,
+								"maximum": 100
+							},
+							"LayerDensities": {
+								"description": "foliage.edit's Fill and Paint: per terrain layer (at most four), the share of grid cells that grow an instance where that layer covers the terrain, each from 0 to 1; a missing entry is 0, and the terrain's splat map weighs the entries.",
+								"type": "array",
+								"items": {
+									"type": "number"
+								}
+							},
+							"MinSlope": {
+								"description": "foliage.edit's Fill and Paint: the gentlest slope an instance grows on, in degrees from level.",
+								"type": "number",
+								"minimum": 0,
+								"maximum": 90
+							},
+							"MaxSlope": {
+								"description": "foliage.edit's Fill and Paint: the steepest slope an instance grows on, in degrees from level.",
+								"type": "number",
+								"minimum": 0,
+								"maximum": 90
+							},
+							"MinHeight": {
+								"description": "foliage.edit's Fill and Paint: the lowest surface an instance grows on, in metres above the terrain's origin.",
+								"type": "number",
+								"minimum": 0,
+								"maximum": 100000
+							},
+							"MaxHeight": {
+								"description": "foliage.edit's Fill and Paint: the highest surface an instance grows on, in metres above the terrain's origin.",
+								"type": "number",
+								"minimum": 0,
+								"maximum": 100000
+							},
+							"MinScale": {
+								"description": "foliage.edit's Fill, Paint and Place: the smallest uniform scale an instance takes.",
+								"type": "number",
+								"minimum": 0.001,
+								"maximum": 100
+							},
+							"MaxScale": {
+								"description": "foliage.edit's Fill, Paint and Place: the largest uniform scale an instance takes.",
+								"type": "number",
+								"minimum": 0.001,
+								"maximum": 100
+							},
+							"RandomYaw": {
+								"description": "foliage.edit's Fill, Paint and Place: whether each instance takes a seeded turn about its up axis.",
+								"type": "boolean"
+							},
+							"AlignToNormal": {
+								"description": "foliage.edit's Fill, Paint, Place and Snap: how far an instance's up axis leans from the terrain's up towards the surface's normal, from 0 (upright) to 1.",
+								"type": "number",
+								"minimum": 0,
+								"maximum": 1
+							},
+							"SinkDepth": {
+								"description": "foliage.edit: how deep an instance's base sits below the surface, in metres (negative lifts it).",
+								"type": "number",
+								"minimum": -10,
+								"maximum": 10
+							},
+							"Seed": {
+								"description": "foliage.edit's Fill, Paint and Place: the seed of the layer's jitter, keep test, yaw, scale and tilt.",
+								"type": "integer",
+								"minimum": 0,
+								"maximum": 4294967295
+							}
+						},
+						"additionalProperties": false
+					},
 					"NavAgentType": {
 						"description": "One kind of agent the scene's navigation mesh is baked for, which queries name.",
 						"type": "object",
@@ -27805,7 +28661,7 @@
 							},
 							"type": {
 								"description": "Its type.",
-								"enum": ["None", "Scene", "Prefab", "Mesh", "Material", "Texture", "Environment", "AudioClip", "Script", "Font", "Replay", "SpriteSheet", "Tilemap", "StringTable", "Skeleton", "AnimationClip", "IrradianceVolume", "Lut", "Heightfield", "NavMesh"]
+								"enum": ["None", "Scene", "Prefab", "Mesh", "Material", "Texture", "Environment", "AudioClip", "Script", "Font", "Replay", "SpriteSheet", "Tilemap", "StringTable", "Skeleton", "AnimationClip", "IrradianceVolume", "Lut", "Heightfield", "NavMesh", "Foliage"]
 							}
 						},
 						"additionalProperties": false
@@ -31849,7 +32705,7 @@
 							},
 							"type": {
 								"description": "Its type.",
-								"enum": ["None", "Scene", "Prefab", "Mesh", "Material", "Texture", "Environment", "AudioClip", "Script", "Font", "Replay", "SpriteSheet", "Tilemap", "StringTable", "Skeleton", "AnimationClip", "IrradianceVolume", "Lut", "Heightfield", "NavMesh"]
+								"enum": ["None", "Scene", "Prefab", "Mesh", "Material", "Texture", "Environment", "AudioClip", "Script", "Font", "Replay", "SpriteSheet", "Tilemap", "StringTable", "Skeleton", "AnimationClip", "IrradianceVolume", "Lut", "Heightfield", "NavMesh", "Foliage"]
 							}
 						},
 						"additionalProperties": false
@@ -32725,7 +33581,7 @@
 							},
 							"type": {
 								"description": "Its type.",
-								"enum": ["None", "Scene", "Prefab", "Mesh", "Material", "Texture", "Environment", "AudioClip", "Script", "Font", "Replay", "SpriteSheet", "Tilemap", "StringTable", "Skeleton", "AnimationClip", "IrradianceVolume", "Lut", "Heightfield", "NavMesh"]
+								"enum": ["None", "Scene", "Prefab", "Mesh", "Material", "Texture", "Environment", "AudioClip", "Script", "Font", "Replay", "SpriteSheet", "Tilemap", "StringTable", "Skeleton", "AnimationClip", "IrradianceVolume", "Lut", "Heightfield", "NavMesh", "Foliage"]
 							}
 						},
 						"additionalProperties": false
@@ -33157,7 +34013,7 @@
 							},
 							"type": {
 								"description": "Its type.",
-								"enum": ["None", "Scene", "Prefab", "Mesh", "Material", "Texture", "Environment", "AudioClip", "Script", "Font", "Replay", "SpriteSheet", "Tilemap", "StringTable", "Skeleton", "AnimationClip", "IrradianceVolume", "Lut", "Heightfield", "NavMesh"]
+								"enum": ["None", "Scene", "Prefab", "Mesh", "Material", "Texture", "Environment", "AudioClip", "Script", "Font", "Replay", "SpriteSheet", "Tilemap", "StringTable", "Skeleton", "AnimationClip", "IrradianceVolume", "Lut", "Heightfield", "NavMesh", "Foliage"]
 							}
 						},
 						"additionalProperties": false
@@ -33279,7 +34135,7 @@
 							},
 							"type": {
 								"description": "Its type.",
-								"enum": ["None", "Scene", "Prefab", "Mesh", "Material", "Texture", "Environment", "AudioClip", "Script", "Font", "Replay", "SpriteSheet", "Tilemap", "StringTable", "Skeleton", "AnimationClip", "IrradianceVolume", "Lut", "Heightfield", "NavMesh"]
+								"enum": ["None", "Scene", "Prefab", "Mesh", "Material", "Texture", "Environment", "AudioClip", "Script", "Font", "Replay", "SpriteSheet", "Tilemap", "StringTable", "Skeleton", "AnimationClip", "IrradianceVolume", "Lut", "Heightfield", "NavMesh", "Foliage"]
 							}
 						},
 						"additionalProperties": false
@@ -33396,7 +34252,7 @@
 							},
 							"type": {
 								"description": "Its type.",
-								"enum": ["None", "Scene", "Prefab", "Mesh", "Material", "Texture", "Environment", "AudioClip", "Script", "Font", "Replay", "SpriteSheet", "Tilemap", "StringTable", "Skeleton", "AnimationClip", "IrradianceVolume", "Lut", "Heightfield", "NavMesh"]
+								"enum": ["None", "Scene", "Prefab", "Mesh", "Material", "Texture", "Environment", "AudioClip", "Script", "Font", "Replay", "SpriteSheet", "Tilemap", "StringTable", "Skeleton", "AnimationClip", "IrradianceVolume", "Lut", "Heightfield", "NavMesh", "Foliage"]
 							}
 						},
 						"additionalProperties": false
@@ -34323,6 +35179,30 @@
 							"underwater": {
 								"description": "Whether the frame recorded the Underwater pass: the camera's near plane may lie under a water's surface (its cost is the Underwater row).",
 								"type": "boolean"
+							},
+							"foliageInstances": {
+								"description": "Instances of the frame's scatter: those of every Foliage the view's snapshot holds whose instances loaded, in the cells of its layers with a mesh. They draw through the static set's cells but never count in staticItems, staticCells, staticCellsVisible or visibleMeshes.",
+								"type": "integer",
+								"minimum": 0,
+								"maximum": 4294967295
+							},
+							"foliageCells": {
+								"description": "Cells of the frame's scatter: one per Foliage layer with a mesh and 32 m square of the terrain's local XZ plane holding its instances.",
+								"type": "integer",
+								"minimum": 0,
+								"maximum": 4294967295
+							},
+							"foliageCellsVisible": {
+								"description": "Foliage cells the view's camera did not cull whole, neither outside its frustum nor wholly beyond their instances' draw distance.",
+								"type": "integer",
+								"minimum": 0,
+								"maximum": 4294967295
+							},
+							"foliageInstancesVisible": {
+								"description": "Foliage instances the view drew a submesh of. The scatter's draws and their cost are the pass rows'; its instances also count in meshLodDraws, lodCrossFades, distanceCulledMeshes and culledSubmeshes (a whole culled cell's submeshes included), as static items do.",
+								"type": "integer",
+								"minimum": 0,
+								"maximum": 4294967295
 							}
 						},
 						"additionalProperties": false
@@ -34616,7 +35496,7 @@
 							},
 							"type": {
 								"description": "Its type.",
-								"enum": ["None", "Scene", "Prefab", "Mesh", "Material", "Texture", "Environment", "AudioClip", "Script", "Font", "Replay", "SpriteSheet", "Tilemap", "StringTable", "Skeleton", "AnimationClip", "IrradianceVolume", "Lut", "Heightfield", "NavMesh"]
+								"enum": ["None", "Scene", "Prefab", "Mesh", "Material", "Texture", "Environment", "AudioClip", "Script", "Font", "Replay", "SpriteSheet", "Tilemap", "StringTable", "Skeleton", "AnimationClip", "IrradianceVolume", "Lut", "Heightfield", "NavMesh", "Foliage"]
 							}
 						},
 						"additionalProperties": false
@@ -35326,7 +36206,7 @@
 							},
 							"type": {
 								"description": "Its type.",
-								"enum": ["None", "Scene", "Prefab", "Mesh", "Material", "Texture", "Environment", "AudioClip", "Script", "Font", "Replay", "SpriteSheet", "Tilemap", "StringTable", "Skeleton", "AnimationClip", "IrradianceVolume", "Lut", "Heightfield", "NavMesh"]
+								"enum": ["None", "Scene", "Prefab", "Mesh", "Material", "Texture", "Environment", "AudioClip", "Script", "Font", "Replay", "SpriteSheet", "Tilemap", "StringTable", "Skeleton", "AnimationClip", "IrradianceVolume", "Lut", "Heightfield", "NavMesh", "Foliage"]
 							}
 						},
 						"additionalProperties": false

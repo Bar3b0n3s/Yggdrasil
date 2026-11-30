@@ -25,6 +25,8 @@
 		"AudioSource": 1,
 		"AudioListener": 1,
 		"Script": 2,
+		"Terrain": 1,
+		"Foliage": 1,
 		"Water": 1,
 		"Buoyancy": 1
 	},
@@ -522,6 +524,64 @@
 					"BuoyancyScale": 1.2,
 					"LinearDrag": 0.8,
 					"AngularDrag": 0.1
+				}
+			}
+		},
+		{
+			"ID": "2b0000000000000d",
+			"Name": "Meadow",
+			"Parent": null,
+			"Active": true,
+			"Tags": [],
+			"Components": {
+				"Transform": {
+					"Translation": [-20, 0, -20],
+					"Rotation": [0, 0, 0, 1],
+					"Scale": [1, 1, 1]
+				},
+				"Terrain": {
+					"Heightfield": null,
+					"Size": [16, 16],
+					"HeightScale": 4,
+					"Layers": [],
+					"SplatMap": null,
+					"ReceiveShadows": true,
+					"LodBias": 1
+				},
+				"Foliage": {
+					"Instances": null,
+					"Layers": [
+						{
+							"Mesh": "0000000000000103",
+							"Materials": [],
+							"CastShadows": false,
+							"ReceiveShadows": true,
+							"CullDistance": 140,
+							"LodBias": 1.5,
+							"ShadowLodOffset": 2,
+							"FadeWidth": 0.2,
+							"Collider": "Capsule",
+							"ColliderRadius": 0.3,
+							"ColliderHeight": 4,
+							"ColliderHalfExtents": [0.5, 0.5, 0.5],
+							"ColliderOffset": [0, 2, 0],
+							"Spacing": 3,
+							"LayerDensities": [0.6, 0.2],
+							"MinSlope": 0,
+							"MaxSlope": 35,
+							"MinHeight": 0.5,
+							"MaxHeight": 50,
+							"MinScale": 0.8,
+							"MaxScale": 1.3,
+							"RandomYaw": true,
+							"AlignToNormal": 0.25,
+							"SinkDepth": 0.1,
+							"Seed": 9
+						}
+					],
+					"CollisionLayer": "Default",
+					"Friction": 0.6,
+					"Restitution": 0.1
 				}
 			}
 		}

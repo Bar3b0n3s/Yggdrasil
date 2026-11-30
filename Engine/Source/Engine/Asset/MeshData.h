@@ -86,6 +86,9 @@ namespace Engine {
 	// M46 (MeshData version 3): the levels of detail a mesh holds, level 0 (the mesh's own Indices and Submeshes) included,
 	// so a mesh has at most MaxMeshLods - 1 further levels (MeshData::Lods).
 	inline constexpr uint32_t MaxMeshLods = 5;
+	// M49 (MeshData version 4; Docs/Decisions/0068-m49-scatter.md decision 3D): the farthest draw distance a mesh carries, in
+	// metres, RenderDistance.CullDistance's own bound.
+	inline constexpr float MaxMeshCullDistance = 100000.0f;
 
 	// M46 (MeshData version 3): one submesh's index range in a further level, into MeshData::LodIndices. A level's submesh i
 	// draws with level 0's submesh i's material slot.
@@ -185,7 +188,9 @@ namespace Engine {
 		// meshes are cache artifacts that GltfImporter version 2 rebuilds, so no reader keeps version 1. M46
 		// (Docs/Decisions/0064-m46-mesh-lods-draw-distance-and-wind.md decision 3A): version 3, the wind stream and the
 		// further levels; GltfImporter version 4 and the format check rebuild every cooked mesh, so no reader keeps version 2.
-		static constexpr uint16_t FormatVersion = 3;
+		// M49 (Docs/Decisions/0068-m49-scatter.md decision 3D): version 4, the mesh's draw distance (CullDistance); GltfImporter
+		// version 5 and the format check rebuild every cooked mesh, so no reader keeps version 3.
+		static constexpr uint16_t FormatVersion = 4;
 
 		MeshData()
 			: Asset(StaticType)
@@ -222,6 +227,11 @@ namespace Engine {
 		std::vector<MeshVertexAttributes> LodAttributes{};
 		std::vector<MeshVertexWind> LodWind{};
 		std::vector<uint32_t> LodIndices{}; // uint32 triangle-list indices of every further level, each below Vertices.size() + LodVertices.size()
+		// M49 (MeshData version 4; decision 3D): the model's draw distance in metres, [0, MaxMeshCullDistance], GltfImporter's
+		// CullDistance setting. A renderer without its own RenderDistance.CullDistance (0) and a foliage layer without its own
+		// take it (Renderer/MeshLod.h's ResolveMeshDrawDistance); 0 on both leaves only the camera's FarClip. Only the renderer
+		// reads it.
+		float CullDistance = 0.0f;
 	};
 
 	// Checks the invariants every producer guarantees and every reader re-checks on untrusted data: at least one vertex,
@@ -238,18 +248,19 @@ namespace Engine {
 	// entry below Vertices.size() + LodVertices.size(); LodVertices empty for a skinned or morphed mesh and for a mesh
 	// without levels, each one as Vertices' are checked; LodAttributes one per LodVertex with the attribute stream (else
 	// empty), each as Attributes' are checked, and LodWind one per LodVertex with the wind stream (else empty); LodIndices
-	// empty without levels.
+	// empty without levels. M49 (version 4): CullDistance finite in [0, MaxMeshCullDistance].
 	[[nodiscard]] Status ValidateMeshData(const MeshData& mesh);
 
 	// The streams `mesh` carries (MeshStreams::Attributes when Attributes is not empty; since C23.3, Skin when Skin is not
 	// empty and Morph when MorphTargets is not empty; since M46, Wind when Wind is not empty): the payload's Streams word.
 	[[nodiscard]] MeshStreams GetMeshStreams(const MeshData& mesh);
 
-	// The cooked mesh payload (FormatVersion 3; Docs/Decisions/0034-m23-contract.md "Data formats", M46's
-	// Docs/Decisions/0064-m46-mesh-lods-draw-distance-and-wind.md decision 3A), little-endian:
+	// The cooked mesh payload (FormatVersion 4; Docs/Decisions/0034-m23-contract.md "Data formats", M46's
+	// Docs/Decisions/0064-m46-mesh-lods-draw-distance-and-wind.md decision 3A, M49's Docs/Decisions/0068-m49-scatter.md
+	// decision 3D), little-endian:
 	//     uint32 VertexCount; uint32 IndexCount; uint32 SubmeshCount; uint32 SlotCount;
 	//     uint32 Streams (MeshStreams bits: 1 Attributes, 2 Skin, 4 Morph, 8 Wind); uint32 LodCount (0 to MaxMeshLods - 1);
-	//     f32x3 BoundsMin; f32x3 BoundsMax;
+	//     f32 CullDistance (version 4); f32x3 BoundsMin; f32x3 BoundsMax;
 	//     SubmeshCount x { uint32 IndexOffset; uint32 IndexCount; uint32 MaterialSlot; f32x3 Min; f32x3 Max; }
 	//     SlotCount x { uint32 NameLength; UTF-8 Name; uint64 DefaultMaterial (0 = none); }
 	//     VertexCount x MeshVertex (48 bytes); IndexCount x uint32
@@ -263,7 +274,8 @@ namespace Engine {
 	//         LodVertexCount x MeshVertex; [Streams & Attributes] LodVertexCount x MeshVertexAttributes;
 	//         [Streams & Wind] LodVertexCount x MeshVertexWind; LodIndexCount x uint32
 	// The optional sections follow the indices in bit order, then the levels' section. Version 2's Reserved word (always 0)
-	// became LodCount, so a version 2 payload's layout is a version 3 payload without wind and levels. Asserts
+	// became LodCount, so a version 2 payload's layout is a version 3 payload without wind and levels; version 4 inserts
+	// CullDistance after LodCount. Asserts
 	// ValidateMeshData. Pure; identical meshes give identical bytes. The Skin and Morph sections are C23.3's
 	// (Docs/Decisions/0034-m23-contract.md decision 25).
 	[[nodiscard]] Buffer SerializeMeshPayload(const MeshData& mesh);

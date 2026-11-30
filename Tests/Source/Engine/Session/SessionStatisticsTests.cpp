@@ -90,7 +90,11 @@ namespace Engine {
 			view.SkyUpdates = 1;         // M45
 			view.LodCrossFades = 6;      // M46
 			view.DistanceCulledMeshes = 8;
-			view.WaterSurfaces = 2; // M47
+			view.WaterSurfaces = 2;        // M47
+			view.FoliageInstances = 26000; // M49
+			view.FoliageInstancesVisible = 3120;
+			view.FoliageCells = 410;
+			view.FoliageCellsVisible = 57;
 			view.Passes.push_back({ .Name = "Forward", .CpuMilliseconds = 1.0, .GpuMilliseconds = 2.0, .GpuAvailable = true, .DrawCalls = 10, .Dispatches = 0, .Triangles = 300 });
 			view.Passes.push_back({ .Name = "Shadows", .CpuMilliseconds = 1.0, .GpuMilliseconds = 0.5, .GpuAvailable = false, .DrawCalls = 4, .Dispatches = 0, .Triangles = 120 });
 			view.Passes.push_back({ .Name = "Skinning", .CpuMilliseconds = 1.0, .GpuMilliseconds = 0.25, .GpuAvailable = true, .DrawCalls = 0, .Dispatches = 5, .Triangles = 0 });
@@ -108,6 +112,8 @@ namespace Engine {
 			CHECK(stats.LodCrossFades == 6);
 			CHECK(stats.DistanceCulledMeshes == 8);
 			CHECK(stats.WaterSurfaces == 2);
+			CHECK(stats.FoliageInstances == 26000);
+			CHECK(stats.FoliageInstancesVisible == 3120);
 			CHECK(stats.DrawCalls == 14);
 			CHECK(stats.Triangles == 420);
 			// Only the passes with a GPU sample add to the GPU time.
@@ -189,7 +195,9 @@ return Script.Define("Readout", Readout)
 			host.View.SsrTiles = 80;
 			host.View.SsrTracedTiles = 12;
 			host.View.SsrTracedPixels = 700;
-			host.View.SkyUpdates = 1; // M45 (Docs/Decisions/0063-m45-sky-and-time-of-day.md decision 3)
+			host.View.SkyUpdates = 1;           // M45 (Docs/Decisions/0063-m45-sky-and-time-of-day.md decision 3)
+			host.View.FoliageInstances = 26000; // M49 (Docs/Decisions/0068-m49-scatter.md decision 3J)
+			host.View.FoliageInstancesVisible = 3120;
 			PlaySessionSpecification specification{};
 			specification.Registry = &fixture.GetTypes();
 			specification.Assets = &fixture.GetAssetManager();
@@ -223,6 +231,10 @@ return Script.Define("Readout", Readout)
 			const auto sky = session->GetScripts()->Evaluate("return Application.GetStats().SkyUpdates", {});
 			REQUIRE(sky);
 			CHECK(sky->Value.Get() == Json(1));
+			// M49's scatter counters reach the readout.
+			const auto foliage = session->GetScripts()->Evaluate("local s = Application.GetStats() return {s.FoliageInstances, s.FoliageInstancesVisible}", {});
+			REQUIRE(foliage);
+			CHECK(foliage->Value.Get() == Json::array({ 26000, 3120 }));
 		}
 
 		TEST_CASE("PlaySession: the performance readout without a host reports the session's counters with no render")
@@ -249,6 +261,10 @@ return Script.Define("Readout", Readout)
 				"local s = Application.GetStats() return {s.TransformsUpdated, s.EntitiesVisited, s.StaticCellRebuilds, s.StaticItems, s.StaticCellsVisible}", {});
 			REQUIRE(staticCounters);
 			CHECK(staticCounters->Value.Get() == Json::array({ 0, 0, 0, 0, 0 }));
+			// M49 (Docs/Decisions/0068-m49-scatter.md decision 3J): no renderer: the scatter's counters are 0.
+			const auto foliageCounters = session->GetScripts()->Evaluate("local s = Application.GetStats() return {s.FoliageInstances, s.FoliageInstancesVisible}", {});
+			REQUIRE(foliageCounters);
+			CHECK(foliageCounters->Value.Get() == Json::array({ 0, 0 }));
 		}
 
 		// M43 (Docs/Decisions/0061-m43-static-scenery.md decision 3): the readout's StaticItems is the session scene's static

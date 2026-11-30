@@ -50,7 +50,10 @@ namespace Engine {
 		Heightfield,
 		// M30 (Docs/Decisions/0045-m30-navigation.md decision 4): 19, a scene's baked navigation mesh, phase 5's one new type
 		// (ADR 0042's phase-5 reservation ledger).
-		NavMesh
+		NavMesh,
+		// M49 (Docs/Decisions/0068-m49-scatter.md decision 3A): 20, a terrain's foliage instances, phase 9's one new type
+		// (ADR 0060's phase 9 ledger).
+		Foliage
 	};
 
 	// The PascalCase name of `type` ("AudioClip"), the spelling used in .meta files, reflected AssetFilter metadata, the
@@ -80,6 +83,7 @@ namespace Engine {
 			case AssetType::Lut:              return "Lut";
 			case AssetType::Heightfield:      return "Heightfield";
 			case AssetType::NavMesh:          return "NavMesh";
+			case AssetType::Foliage:          return "Foliage";
 		}
 		return "None";
 	}
@@ -109,6 +113,7 @@ namespace Engine {
 			AssetType::Lut,
 			AssetType::Heightfield,
 			AssetType::NavMesh,
+			AssetType::Foliage,
 		};
 		for (const AssetType type : Types)
 		{

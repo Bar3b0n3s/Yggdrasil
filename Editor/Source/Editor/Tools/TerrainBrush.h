@@ -41,6 +41,13 @@ namespace Engine {
 	[[nodiscard]] std::optional<glm::vec3> IntersectTerrainSurface(const RenderRay& ray, const glm::mat4& world, const HeightfieldData& heightfield,
 		const TerrainExtent& extent);
 
+	// Draws a brush's circle of `radius` metres around the world point `centre`, laid on the surface of a terrain whose entity
+	// has the world matrix `world`, over the displayed image `image` in `rectangle`; nothing for an empty image or a circle
+	// behind the camera. The terrain brush's and, since M49, the foliage brush's (Editor/Tools/FoliageBrush.h). Main thread
+	// inside ImGui.
+	void DrawTerrainBrushCircle(const EditorViewportRect& rectangle, const EditorViewportImage& image, const glm::mat4& world, const HeightfieldData& heightfield,
+		const TerrainExtent& extent, const glm::vec3& centre, float radius);
+
 	// What one stroke of the brush does: terrain.edit's tool, radius, strength, height and layer.
 	struct TerrainBrushSettings
 	{
@@ -86,6 +93,9 @@ namespace Engine {
 		[[nodiscard]] bool IsArmed() const;
 		// Whether a stroke holds the pointer.
 		[[nodiscard]] bool IsStroking() const { return m_Stroke.has_value(); }
+		// Turns the tool off (M49: arming the foliage brush disarms the terrain brush, Editor/Tools/FoliageBrush.h); a stroke in
+		// progress is cancelled at the next Update.
+		void Disarm() { m_Active = false; }
 		// Begins, extends and ends strokes and draws the brush's circle; call it once per frame after the image item, with
 		// `rectangle` and `image` the displayed image's. Returns a finished stroke's terrain.edit params for the caller to
 		// submit, nullopt otherwise. Errors: those of the image's ray (ComputeOutputPixelRayInterval); Conflict for a stroke

@@ -16,6 +16,7 @@
 #include "Engine/Core/VirtualFileSystem.h"
 #include "Engine/Scene/Components/CameraComponent.h"
 #include "Engine/Scene/Components/EnvironmentComponent.h"
+#include "Engine/Scene/Components/FoliageComponent.h"
 #include "Engine/Scene/Components/MeshRendererComponent.h"
 #include "Engine/Scene/Components/PixelPerfectCameraComponent.h"
 #include "Engine/Scene/Components/SpriteRendererComponent.h"
@@ -33,6 +34,8 @@
 #include <algorithm>
 #include <cmath>
 #include <cstddef>
+#include <cstdlib>
+#include <format>
 #include <functional>
 #include <optional>
 #include <span>
@@ -1449,6 +1452,127 @@ namespace Engine {
 			CHECK(editor.GetHistory().GetUndoCount() == painted + 1);
 			CHECK(editor.GetVfs().ReadText(tilemap).value_or(std::string()) != cells);
 			CHECK(sourceHolds(before));
+		}
+
+		// M49 (Docs/Decisions/0068-m49-scatter.md decision 3J; the W49.1 review, finding 6): the foliage brush beside the terrain
+		// brush. Armed, it hides the gizmo and a left stroke queues one foliage.edit (one undo step); arming either brush disarms
+		// the other, so a stroke goes to the brush armed last.
+		TEST_CASE("SceneViewportPanel: an armed foliage brush hides the gizmo and a left stroke queues one foliage.edit, and arming either brush disarms the other")
+		{
+			ScenePanelHarness test("SceneFoliageBrush");
+			EditorContext& editor = test.GetEditor();
+			Test::AutomationFixture& automation = test.GetAutomation();
+			// The terrain brush case's raised terrain, with a Foliage of one cube layer on a 1 m grid.
+			Buffer raw;
+			for (size_t sample = 0; sample < static_cast<size_t>(33) * 33; ++sample)
+			{
+				raw.push_back(std::byte{ 0x00 });
+				raw.push_back(std::byte{ 0x80 });
+			}
+			const VfsPath heightmap = VfsPath::Create("project", "Heightmaps/Raised.raw").value_or(VfsPath());
+			REQUIRE(editor.CreateProjectDirectory(heightmap.GetParent()).has_value());
+			REQUIRE(editor.WriteProjectFile(heightmap, raw).has_value());
+			REQUIRE(automation.Call("terrain.importHeightmap", Json{ { "source", "Heightmaps/Raised.raw" }, { "path", "Assets/Terrain/Raised.heightfield" } }).has_value());
+			const Json layers = Json::array({ Json{ { "Mesh", "engine://Meshes/Cube" }, { "Spacing", 1 } } });
+			const auto created = automation.Call("entity.create",
+				Json{ { "name", "Field" },
+					{ "components", Json{ { "Terrain", Json{ { "Heightfield", "Assets/Terrain/Raised.heightfield" } } }, { "Foliage", Json{ { "Layers", layers } } } } } });
+			REQUIRE_MESSAGE(created.has_value(), (created ? std::string() : created.error().ToString()));
+			const auto field = JsonReader((*created)["entity"]["id"]).ReadUUID();
+			REQUIRE(field.has_value());
+			REQUIRE(editor.GetViewportState().SetCamera(ExplicitRenderCamera{ .Position = glm::vec3(40.0f, 30.0f, 70.0f), .Target = glm::vec3(0.0f) }).has_value());
+			REQUIRE(editor.SetSelection({ *field }, SceneTarget::Edit).has_value());
+			test.RefreshCamera();
+			test.FrameOk();
+			const VfsPath heightfield = VfsPath::Create("project", "Assets/Terrain/Raised.heightfield").value_or(VfsPath());
+			// The first edit's instances (FoliageEditing.h: next to the heightfield, named after it and the entity).
+			const VfsPath instances = VfsPath::Create("project", std::format("Assets/Terrain/Raised.{}.foliage", field->ToString())).value_or(VfsPath());
+			const auto read = [&editor](const VfsPath& path)
+			{
+				return editor.GetVfs().ReadFile(path).value_or(Buffer());
+			};
+			const auto translation = [&editor, &field]()
+			{
+				return editor.GetScene().FindEntityByID(*field).GetComponent<TransformComponent>().Translation;
+			};
+			// The terrain brush case's picker and stroke.
+			const auto pick = [&test](const char* id, int steps)
+			{
+				test.FrameOk([id]()
+				{
+					ImGuiWindow* window = ScenePanelHarness::SceneWindow();
+					REQUIRE(window != nullptr);
+					ImGui::SetWindowFocus(Utils::EditorWindowTitle(EditorPanel::SceneViewport));
+					ImGui::SetNavID(window->GetID(id), ImGuiNavLayer_Main, window->NavRootFocusScopeId, ImRect());
+					ImGui::SetNavCursorVisible(true);
+				});
+				// The opened combo's cursor starts on its current entry: `steps` entries down from it, or up when negative.
+				std::vector<ImGuiKey> keys{ ImGuiKey_Space };
+				for (int step = 0; step < std::abs(steps); ++step)
+					keys.push_back(steps > 0 ? ImGuiKey_DownArrow : ImGuiKey_UpArrow);
+				keys.push_back(ImGuiKey_Space);
+				for (const ImGuiKey key : keys)
+				{
+					ImGui::GetIO().AddKeyEvent(key, true);
+					test.FrameOk();
+					ImGui::GetIO().AddKeyEvent(key, false);
+					test.FrameOk();
+				}
+			};
+			const auto stroke = [&test]()
+			{
+				test.MoveTo(test.Center());
+				ImGui::GetIO().AddMouseButtonEvent(ImGuiMouseButton_Left, true);
+				test.FrameOk();
+				test.MoveTo(ImVec2(test.Center().x + 80.0f, test.Center().y + 10.0f));
+				ImGui::GetIO().AddMouseButtonEvent(ImGuiMouseButton_Left, false);
+				test.FrameOk();
+				test.GetContext().Actions.Pump();
+				test.FrameOk();
+			};
+
+			test.MoveTo(test.Center());
+			test.FrameOk();
+			REQUIRE(ImGuizmo::IsOver());
+			// The foliage picker's first tool, Paint: the stroke goes to the brush, not the gizmo, and is one foliage.edit that
+			// makes and assigns the instances.
+			pick("##FoliageBrushTool", 1);
+			const size_t history = editor.GetHistory().GetUndoCount();
+			stroke();
+			CHECK_FALSE(test.GetContext().Gizmos.IsDragging());
+			CHECK(test.Viewport.Clicks.empty());
+			CHECK(translation() == glm::vec3(0.0f));
+			CHECK(editor.GetHistory().GetUndoCount() == history + 1);
+			CHECK(editor.GetScene().FindEntityByID(*field).GetComponent<FoliageComponent>().Instances.IsValid());
+			const Buffer painted = read(instances);
+			REQUIRE_FALSE(painted.empty());
+
+			// Arming the terrain brush (Raise) disarms the foliage brush: the stroke raises the heightfield and keeps the instances.
+			const Buffer flat = read(heightfield);
+			pick("##TerrainBrushTool", 1);
+			const size_t raised = editor.GetHistory().GetUndoCount();
+			stroke();
+			CHECK(editor.GetHistory().GetUndoCount() == raised + 1);
+			CHECK(read(heightfield) != flat);
+			CHECK(read(instances) == painted);
+			// The W49.2 CPU review (finding 6): the foliage brush is disarmed, not merely ignored while the terrain brush captures
+			// the strokes: with the terrain brush Off no brush is armed, so the gizmo shows again at the centre.
+			pick("##TerrainBrushTool", -1); // from Raise up to Off
+			test.MoveTo(test.Center());
+			test.FrameOk();
+			CHECK(ImGuizmo::IsOver());
+			pick("##TerrainBrushTool", 1);
+
+			// Arming the foliage brush again (Erase, the third tool) disarms the terrain brush: the stroke thins the instances and
+			// keeps the heightfield.
+			const Buffer raisedBytes = read(heightfield);
+			pick("##FoliageBrushTool", 3);
+			const size_t erased = editor.GetHistory().GetUndoCount();
+			stroke();
+			CHECK(editor.GetHistory().GetUndoCount() == erased + 1);
+			CHECK(read(instances) != painted);
+			CHECK(read(heightfield) == raisedBytes);
+			CHECK(translation() == glm::vec3(0.0f));
 		}
 
 		// M22 (decision 34; the review of W22.2): over the UI preview, a click on the selected element's body keeps it

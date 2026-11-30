@@ -64,6 +64,11 @@ namespace Engine {
 			stats.MeshLodDraws = { 12, 7, 0, 2, 1 };
 			stats.LodCrossFades = 4;
 			stats.DistanceCulledMeshes = 9;
+			// M49 (Docs/Decisions/0068-m49-scatter.md decision 3K): the scatter's instances and cells, held and drawn.
+			stats.FoliageInstances = 26000;
+			stats.FoliageCells = 410;
+			stats.FoliageCellsVisible = 57;
+			stats.FoliageInstancesVisible = 3120;
 			stats.Passes.push_back({ .Name = "Prepare", .CpuMilliseconds = 2.5, .GpuMilliseconds = 7.0, .GpuAvailable = false });
 			stats.Passes.push_back({ .Name = "Opaque", .CpuMilliseconds = 1.5, .GpuMilliseconds = 3.0, .GpuAvailable = true, .DrawCalls = 9 });
 			const auto summary = MakeStatsViewSummary("scene", stats);
@@ -99,6 +104,10 @@ namespace Engine {
 			CHECK(summary.MeshLodDraws == std::vector<uint32_t>{ 12, 7, 0, 2, 1 });
 			CHECK(summary.LodCrossFades == 4);
 			CHECK(summary.DistanceCulledMeshes == 9);
+			CHECK(summary.FoliageInstances == 26000);
+			CHECK(summary.FoliageCells == 410);
+			CHECK(summary.FoliageCellsVisible == 57);
+			CHECK(summary.FoliageInstancesVisible == 3120);
 			REQUIRE(summary.Passes.size() == 2);
 			CHECK_FALSE(summary.Passes[0].GpuAvailable);
 			CHECK(summary.Passes[0].GpuMilliseconds == 0.0f);
@@ -139,6 +148,10 @@ namespace Engine {
 			CHECK(unavailable.RelitIrradianceVolumes == 0);
 			CHECK(unavailable.WaterSurfaces == 0);
 			CHECK_FALSE(unavailable.Underwater);
+			CHECK(unavailable.FoliageInstances == 0);
+			CHECK(unavailable.FoliageCells == 0);
+			CHECK(unavailable.FoliageCellsVisible == 0);
+			CHECK(unavailable.FoliageInstancesVisible == 0);
 		}
 
 		TEST_CASE("StatsGet: play reports the live script heap and limits without advancing time")

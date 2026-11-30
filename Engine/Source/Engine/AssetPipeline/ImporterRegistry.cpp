@@ -4,6 +4,7 @@
 #include "Engine/AssetPipeline/Graph/GraphDocument.h"
 #include "Engine/AssetPipeline/Importers/AudioImporter.h"
 #include "Engine/AssetPipeline/Importers/EnvironmentImporter.h"
+#include "Engine/AssetPipeline/Importers/FoliageImporter.h"
 #include "Engine/AssetPipeline/Importers/FontImporter.h"
 #include "Engine/AssetPipeline/Importers/GltfImporter.h"
 #include "Engine/AssetPipeline/Importers/GraphImporter.h"
@@ -138,6 +139,8 @@ namespace Engine {
 		registry.Register(CreateScope<HeightfieldImporter>());
 		// M30 (Docs/Decisions/0045-m30-navigation.md decision 4): navigation.bake's navigation meshes.
 		registry.Register(CreateScope<NavMeshImporter>());
+		// M49 (Docs/Decisions/0068-m49-scatter.md decision 3A): foliage.edit's instances.
+		registry.Register(CreateScope<FoliageImporter>());
 	}
 
 	void RegisterAssetPipelineTypes(TypeRegistry& registry)

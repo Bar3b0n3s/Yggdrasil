@@ -5,6 +5,7 @@
 #include "Engine/Asset/AssetManager.h"
 #include "Engine/Asset/BuiltinAssets.h"
 #include "Engine/Asset/EnvironmentData.h"
+#include "Engine/Asset/FoliageData.h"
 #include "Engine/Asset/HeightfieldData.h"
 #include "Engine/Asset/IrradianceVolumeData.h"
 #include "Engine/Asset/LutData.h"
@@ -15,7 +16,9 @@
 #include "Engine/Graphics/CommandListRecording.h"
 #include "Engine/Graphics/GpuOutOfMemory.h"
 #include "Engine/Graphics/GraphicsDevice.h"
+#include "Engine/Renderer/RenderFoliage.h"
 #include "Engine/Renderer/RenderPrepare.h"
+#include "Engine/Renderer/RenderSnapshot.h"
 #include "Engine/Renderer/RenderStaticSet.h"
 #include "Shared/DrawConstants.h"
 #include "Shared/InstanceRecord.h"
@@ -28,6 +31,7 @@
 #include <array>
 #include <bit>
 #include <compare>
+#include <cstring>
 #include <format>
 #include <limits>
 #include <map>
@@ -762,6 +766,7 @@ namespace Engine {
 				mirror.LodScreenSizes.reserve(mesh.Lods.size());
 				for (const MeshLod& lod : mesh.Lods)
 					mirror.LodScreenSizes.push_back(lod.ScreenSize);
+				mirror.CullDistance = mesh.CullDistance; // M49
 				mirror.DefaultMaterials.reserve(mesh.Slots.size());
 				for (const MeshMaterialSlot& slot : mesh.Slots)
 					mirror.DefaultMaterials.push_back(slot.DefaultMaterial);
@@ -1036,6 +1041,28 @@ namespace Engine {
 			bool IsUsed = false;
 		};
 
+		// M49 (decision 3L): one build of a Foliage item's cells over a mirror: the entity, World and layers it was built for
+		// (the entity names every PickTable slot and item of its cells; World compared bit for bit, the layers by value), its
+		// cells, and whether a GetFoliageCells asked for it since the previous CollectStale.
+		struct FoliageCellsEntry
+		{
+			UUID Entity{};
+			glm::mat4 World = glm::mat4(1.0f);
+			std::vector<FoliageLayerItem> Layers{};
+			std::vector<Ref<const RenderStaticCell>> Cells{};
+			bool IsUsed = false;
+		};
+
+		// M49 (Docs/Decisions/0068-m49-scatter.md decision 3F): one foliage mirror, or the remembered failure of its (handle,
+		// version), as a heightfield's, with its items' cells (decision 3L).
+		struct FoliageEntry
+		{
+			GpuFoliage Value{};
+			bool IsValid = false; // the instances loaded
+			bool IsUsed = false;
+			std::vector<FoliageCellsEntry> Cells{};
+		};
+
 		// Removes the entries of `entries` (materials, environments, irradiance volumes, LUTs or heightfields) whose version is
 		// no longer their asset's, and with `releaseUnused` those not used since the previous call, then starts the next
 		// period.
@@ -1063,6 +1090,8 @@ namespace Engine {
 		std::map<MirrorKey, IrradianceVolumeEntry> IrradianceVolumes; // M26 (stream Q-B)
 		std::map<MirrorKey, LutEntry> Luts;                           // M26, stream X-B
 		std::map<MirrorKey, HeightfieldEntry> Heightfields;           // M26, stream T-C
+		std::map<MirrorKey, FoliageEntry> Foliage;                    // M49
+		uint64_t NextFoliageCellVersion = 1;                          // M49: the foliage cells' Version, unique in the cache
 		size_t UploadFailures = 0;
 		uint64_t NextGeneration = 1; // GpuMaterial::Generation: only increases
 		// M23 (decision 9): the shared default attribute stream of the meshes without one. Dropped with every mirror (Clear,
@@ -1395,6 +1424,18 @@ namespace Engine {
 		CollectStaleEntries(m_State->IrradianceVolumes, *m_State->Assets, releaseUnused);
 		CollectStaleEntries(m_State->Luts, *m_State->Assets, releaseUnused);
 		CollectStaleEntries(m_State->Heightfields, *m_State->Assets, releaseUnused);
+		CollectStaleEntries(m_State->Foliage, *m_State->Assets, releaseUnused);
+		// M49 (decision 3L): the cells no GetFoliageCells asked for since the previous collection go (a moved or edited Foliage
+		// left them behind); the rest start the next period.
+		for (FoliageEntry& foliage : m_State->Foliage | std::views::values)
+		{
+			std::erase_if(foliage.Cells, [](const FoliageCellsEntry& cells)
+			{
+				return !cells.IsUsed;
+			});
+			for (FoliageCellsEntry& cells : foliage.Cells)
+				cells.IsUsed = false;
+		}
 		m_State->Meshes.CollectStale(*m_State->Assets, releaseUnused);
 		m_State->Textures.CollectStale(*m_State->Assets, releaseUnused);
 		m_State->ReleaseUnboundDefaultAttributes();
@@ -1421,6 +1462,7 @@ namespace Engine {
 		m_State->IrradianceVolumes.clear();
 		m_State->Luts.clear();
 		m_State->Heightfields.clear();
+		m_State->Foliage.clear();
 		m_State->Meshes.Clear();
 		m_State->Textures.Clear();
 		m_State->DefaultAttributes = {};
@@ -1462,6 +1504,10 @@ namespace Engine {
 		{
 			return IsTrimmable(assets, item.first, false);
 		});
+		std::erase_if(m_State->Foliage, [&assets](const auto& item)
+		{
+			return IsTrimmable(assets, item.first, false);
+		});
 		m_State->Meshes.TrimUnused(assets);
 		m_State->Textures.TrimUnused(assets);
 		m_State->ReleaseUnboundDefaultAttributes();
@@ -1484,6 +1530,7 @@ namespace Engine {
 			.StaticCellCount = m_State->StaticRanges.size(),
 			.StaticRecordCount = m_State->CountStaticRecords(),
 			.StaticRecordCapacity = m_State->StaticCapacity,
+			.FoliageCount = m_State->Foliage.size(),
 		};
 	}
 
@@ -1845,6 +1892,91 @@ namespace Engine {
 		entry.Value.Version = key.Version;
 		HeightfieldEntry& inserted = state.Heightfields.insert_or_assign(key, std::move(entry)).first->second;
 		return inserted.IsValid ? &inserted.Value : nullptr;
+	}
+
+	const GpuFoliage* GpuResourceCache::GetFoliage(AssetHandle handle)
+	{
+		// M49 (decision 3F): kept as GetHeightfield keeps heightfields; the instances have no placeholder, so a failure draws no
+		// scatter. The mirror holds only CPU data: the loaded instances and their cells.
+		if (!handle.IsValid())
+			return nullptr;
+		State& state = *m_State;
+		AssetManager& assets = *state.Assets;
+		const Result<AssetRef<Asset>> loaded = assets.Load(handle);
+		const MirrorKey key = { .Handle = handle, .Version = assets.GetVersion(handle) };
+		if (const auto found = state.Foliage.find(key); found != state.Foliage.end())
+		{
+			found->second.IsUsed = true;
+			return found->second.IsValid ? &found->second.Value : nullptr;
+		}
+
+		FoliageEntry entry;
+		entry.IsUsed = true;
+		const std::string id = handle.ToString();
+		if (!loaded.has_value())
+		{
+			const Error& error = loaded.error();
+			if (error.GetCode() == ErrorCode::NotFound)
+			{
+				state.ReportMirrorFailure(handle, std::string(AssetMissingCode), std::format("foliage instances {} are missing; their scatter is not drawn", id),
+					"restore the asset, or clear the Foliage's Instances");
+			}
+			else if (error.GetCode() == ErrorCode::InvalidArgument)
+			{
+				state.ReportMirrorFailure(handle, std::string(AssetTypeMismatchCode),
+					std::format("asset {} cannot be used as Foliage instances; its scatter is not drawn", id), "assign an asset of type Foliage");
+			}
+			else
+			{
+				state.ReportMirrorFailure(handle, std::string(AssetImportFailedCode),
+					std::format("foliage instances {} failed to load; their scatter is not drawn: {}", id, Error(error).WithHint(std::string()).ToString()),
+					error.GetHint());
+			}
+		}
+		else if (const AssetRef<FoliageData> foliage = AssetCast<FoliageData>(*loaded))
+		{
+			entry.Value.Data = foliage;
+			entry.Value.Cells = GetFoliageCellRanges(*foliage);
+			entry.IsValid = true;
+		}
+		else
+		{
+			state.ReportMirrorFailure(handle, std::string(AssetTypeMismatchCode),
+				std::format("asset {} is a {}, not Foliage instances; its scatter is not drawn", id, AssetTypeToString(assets.GetAssetType(handle))),
+				"assign an asset of type Foliage");
+		}
+		entry.Value.Version = key.Version;
+		FoliageEntry& inserted = state.Foliage.insert_or_assign(key, std::move(entry)).first->second;
+		return inserted.IsValid ? &inserted.Value : nullptr;
+	}
+
+	const std::vector<Ref<const RenderStaticCell>>* GpuResourceCache::GetFoliageCells(const FoliageItem& item)
+	{
+		const GpuFoliage* mirror = GetFoliage(item.Instances);
+		if (mirror == nullptr)
+			return nullptr;
+		State& state = *m_State;
+		const auto found = state.Foliage.find(MirrorKey{ .Handle = item.Instances, .Version = mirror->Version });
+		if (found == state.Foliage.end())
+			return nullptr;
+		std::vector<FoliageCellsEntry>& builds = found->second.Cells;
+		const auto build = std::ranges::find_if(builds, [&item](const FoliageCellsEntry& cells)
+		{
+			return cells.Entity == item.Entity && std::memcmp(&cells.World, &item.World, sizeof(glm::mat4)) == 0 && cells.Layers == item.Layers;
+		});
+		if (build != builds.end())
+		{
+			build->IsUsed = true;
+			return &build->Cells;
+		}
+		FoliageCellsEntry& made = builds.emplace_back();
+		made.Entity = item.Entity;
+		made.World = item.World;
+		made.Layers = item.Layers;
+		made.Cells = BuildFoliageCells(item, *mirror->Data, mirror->Cells, state.NextFoliageCellVersion);
+		state.NextFoliageCellVersion += made.Cells.size();
+		made.IsUsed = true;
+		return &made.Cells;
 	}
 
 }

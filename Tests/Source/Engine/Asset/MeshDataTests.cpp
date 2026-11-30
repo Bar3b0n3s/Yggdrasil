@@ -8,6 +8,7 @@
 
 #include <algorithm>
 #include <array>
+#include <cstring>
 #include <limits>
 #include <string>
 
@@ -89,9 +90,9 @@ namespace Engine {
 			const MeshData quad = MakeQuad();
 			REQUIRE(ValidateMeshData(quad).has_value());
 			const Buffer payload = SerializeMeshPayload(quad);
-			// 4 counts (16) + Streams and Reserved (8) + bounds (24) + 1 submesh (36) + 1 slot (4 + 7 + 8) + 4 vertices (192) + 6
-			// indices (24).
-			CHECK(payload.size() == 16 + 8 + 24 + 36 + 19 + 192 + 24);
+			// 4 counts (16) + Streams and Reserved (8) + M49's CullDistance (4) + bounds (24) + 1 submesh (36) + 1 slot (4 + 7 + 8)
+			// + 4 vertices (192) + 6 indices (24).
+			CHECK(payload.size() == 16 + 8 + 4 + 24 + 36 + 19 + 192 + 24);
 			Result<MeshData> read = DeserializeMeshPayload(payload);
 			REQUIRE_MESSAGE(read.has_value(), read.error().ToString());
 			CHECK(read->Vertices == quad.Vertices);
@@ -112,13 +113,14 @@ namespace Engine {
 		TEST_CASE("MeshData: a version 2 payload round-trips the attribute stream and refuses the reserved bits")
 		{
 			const MeshData quad = MakeColoredQuad();
-			// M46: version 3 keeps version 2's layout for a mesh without the wind stream and levels.
-			CHECK(MeshData::FormatVersion == 3);
+			// M46: version 3 keeps version 2's layout for a mesh without the wind stream and levels; M49's version 4 inserts the
+			// draw distance after LodCount.
+			CHECK(MeshData::FormatVersion == 4);
 			REQUIRE(ValidateMeshData(quad).has_value());
 			CHECK(GetMeshStreams(quad) == MeshStreams::Attributes);
 			const Buffer payload = SerializeMeshPayload(quad);
-			// Version 1's 311 bytes, the Streams and Reserved words (8) and 4 attribute vertices (96).
-			CHECK(payload.size() == 311 + 8 + 96);
+			// Version 1's 311 bytes, the Streams and Reserved words (8), M49's CullDistance (4) and 4 attribute vertices (96).
+			CHECK(payload.size() == 311 + 8 + 4 + 96);
 			const Result<MeshData> read = DeserializeMeshPayload(payload);
 			REQUIRE_MESSAGE(read.has_value(), read.error().ToString());
 			CHECK(read->Attributes == quad.Attributes);
@@ -176,8 +178,9 @@ namespace Engine {
 			REQUIRE(ValidateMeshData(quad).has_value());
 			CHECK(GetMeshStreams(quad) == (MeshStreams::Attributes | MeshStreams::Skin | MeshStreams::Morph));
 			const Buffer payload = SerializeMeshPayload(quad);
-			// The attribute stream's 415 bytes, the skin section (4 + 4 x 24) and the morph section (4 + 4 + 5 + 4 + 4 x 36).
-			CHECK(payload.size() == 415 + 100 + 161);
+			// The attribute stream's 419 bytes (M49's CullDistance included), the skin section (4 + 4 x 24) and the morph section
+			// (4 + 4 + 5 + 4 + 4 x 36).
+			CHECK(payload.size() == 419 + 100 + 161);
 			const Result<MeshData> read = DeserializeMeshPayload(payload);
 			REQUIRE_MESSAGE(read.has_value(), read.error().ToString());
 			CHECK(read->SkinJointCount == 3);
@@ -212,9 +215,10 @@ namespace Engine {
 			REQUIRE_MESSAGE(ValidateMeshData(quad).has_value(), ValidateMeshData(quad).error().ToString());
 			CHECK(GetMeshStreams(quad) == (MeshStreams::Attributes | MeshStreams::Wind));
 			const Buffer payload = SerializeMeshPayload(quad);
-			// The attribute stream's 415 bytes, the wind section (4 x 4), the two counts (8), two level records (2 x (4 + 8)),
-			// three level vertices with their attributes and wind (3 x (48 + 24 + 4)) and six level indices (24).
-			CHECK(payload.size() == 415 + 16 + 8 + 24 + 228 + 24);
+			// The attribute stream's 419 bytes (M49's CullDistance included), the wind section (4 x 4), the two counts (8), two
+			// level records (2 x (4 + 8)), three level vertices with their attributes and wind (3 x (48 + 24 + 4)) and six level
+			// indices (24).
+			CHECK(payload.size() == 419 + 16 + 8 + 24 + 228 + 24);
 			const Result<MeshData> read = DeserializeMeshPayload(payload);
 			REQUIRE_MESSAGE(read.has_value(), read.error().ToString());
 			CHECK(read->Wind == quad.Wind);
@@ -281,6 +285,41 @@ namespace Engine {
 			for (const MeshData* invalid : { &shortWind, &shortLevelWind, &strayAttributes, &rising, &beyondOne, &zero, &noRange, &partial, &pastTheEnd,
 					 &skinned, &fifth })
 				CHECK_FALSE(ValidateMeshData(*invalid).has_value());
+		}
+
+		// M49 (MeshData version 4; Docs/Decisions/0068-m49-scatter.md decision 3D): the model's draw distance, an f32 after
+		// LodCount, reads back; a distance outside [0, MaxMeshCullDistance] or not finite is refused.
+		TEST_CASE("MeshData: a version 4 payload keeps its draw distance")
+		{
+			MeshData quad = MakeLodQuad();
+			CHECK(quad.CullDistance == 0.0f);
+			quad.CullDistance = 140.0f;
+			REQUIRE(ValidateMeshData(quad).has_value());
+			const Buffer payload = SerializeMeshPayload(quad);
+			// The f32 at offset 24, after the four counts, the Streams word and LodCount.
+			float stored = 0.0f;
+			std::memcpy(&stored, payload.data() + 24, sizeof(float));
+			CHECK(stored == 140.0f);
+			const Result<MeshData> read = DeserializeMeshPayload(payload);
+			REQUIRE_MESSAGE(read.has_value(), read.error().ToString());
+			CHECK(read->CullDistance == 140.0f);
+			CHECK(SerializeMeshPayload(*read) == payload);
+			const Result<AssetRef<MeshData>> cooked = LoadCookedMesh(CookMesh(quad, 5));
+			REQUIRE_MESSAGE(cooked.has_value(), cooked.error().ToString());
+			CHECK((*cooked)->CullDistance == 140.0f);
+			for (const float bad : { -1.0f, MaxMeshCullDistance * 2.0f, std::numeric_limits<float>::quiet_NaN(), std::numeric_limits<float>::infinity() })
+			{
+				CAPTURE(bad);
+				MeshData invalid = MakeQuad();
+				invalid.CullDistance = bad;
+				CHECK(ValidateMeshData(invalid).error().GetCode() == ErrorCode::Validation);
+				Buffer written = SerializeMeshPayload(MakeQuad());
+				std::memcpy(written.data() + 24, &bad, sizeof(float));
+				CHECK(DeserializeMeshPayload(written).error().GetCode() == ErrorCode::Validation);
+			}
+			MeshData farthest = MakeQuad();
+			farthest.CullDistance = MaxMeshCullDistance;
+			CHECK(ValidateMeshData(farthest).has_value());
 		}
 
 		TEST_CASE("MeshData: a payload whose level addresses a vertex beyond the mesh is refused")
@@ -436,11 +475,14 @@ namespace Engine {
 		// the Streams word are mutated too (Docs/Decisions/0034-m23-contract.md decision 19); since C23.3 another from the
 		// skinned and morphed quad, so they reach the skin and morph sections' counts, joint indices, names and deltas
 		// (decision 24); since M46 another from a version 3 payload with the wind stream and levels, so they reach the wind
-		// section, the LodCount word and the levels' counts, screen sizes, ranges, vertices and indices.
+		// section, the LodCount word and the levels' counts, screen sizes, ranges, vertices and indices; since M49 another from a
+		// version 4 payload with a draw distance, so they reach its word.
 		TEST_CASE("MeshData: 10,000 seeded mutations of a payload never crash" * doctest::test_suite(Test::FuzzSuite))
 		{
-			const std::array<Buffer, 4> payloads = { SerializeMeshPayload(MakeQuad()), SerializeMeshPayload(MakeColoredQuad()),
-				SerializeMeshPayload(MakeSkinnedQuad()), SerializeMeshPayload(MakeLodQuad()) };
+			MeshData distant = MakeLodQuad();
+			distant.CullDistance = 220.0f;
+			const std::array<Buffer, 5> payloads = { SerializeMeshPayload(MakeQuad()), SerializeMeshPayload(MakeColoredQuad()),
+				SerializeMeshPayload(MakeSkinnedQuad()), SerializeMeshPayload(MakeLodQuad()), SerializeMeshPayload(distant) };
 			const Test::FuzzRun run = Test::RunFuzzCase(0x3E54, 10000, [&payloads](Random& random, uint64_t index)
 			{
 				Buffer mutated = payloads[index % payloads.size()];

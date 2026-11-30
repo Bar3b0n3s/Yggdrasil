@@ -77,7 +77,7 @@ namespace Engine {
 		bool IsTrigger = false;
 	};
 
-	// One 2D body the scene makes; its members mean PhysicsBodyPlan's (Origin is never Character).
+	// One 2D body the scene makes; its members mean PhysicsBodyPlan's (Origin is never Character or Foliage).
 	struct Physics2DBodyPlan
 	{
 		UUID Owner{};

@@ -66,6 +66,7 @@ Every component of the type registry, in canonical component order: the order of
 | `PlanarReflection` | Probes | Serializable, ScriptVisible, EditorVisible, Removable | Makes the flat surface this entity's MeshRenderer draws a true mirror: each view renders the scene again from its camera mirrored in the plane, clipped at the plane, and the surface reflects that image in place of its probe and screen-space reflections, blurred by its roughness. At most 4 mirrors a view render, the largest on screen first; the others, and those out of view or seen from behind, reflect the probes and screen-space reflections as before. On an entity with a Water, the water reflects in its base plane (its Normal and Offset are not read). |
 | `Terrain` | Terrain | Serializable, ScriptVisible, EditorVisible, Removable | A heightfield laid out under the entity and drawn with up to four material layers blended by a splat map; sculpt and paint it with terrain.edit. |
 | `TerrainCollider` | Terrain | Serializable, ScriptVisible, EditorVisible, Removable | The entity's Terrain as a static height field in the physics world, colliding with exactly the surface that is drawn. |
+| `Foliage` | Terrain | Serializable, ScriptVisible, EditorVisible, Removable | A terrain's scatter: instances of a few meshes placed by foliage.edit, drawn instanced and culled by cell without an entity each, with optional static colliders. |
 | `MaterialParameters` | MaterialParameters | Serializable, ScriptVisible, EditorVisible, Removable | Per-entity overrides on top of every material of the entity's MeshRenderer: a tint, an added glow, a texture offset and scroll, a dissolve with a glowing edge, and a dithered fade; they keep instancing and work on skinned meshes. |
 | `Fog` | Fog | Serializable, ScriptVisible, EditorVisible, Removable, UniquePerScene | The scene's distance and height fog, drawn over every surface, terrain, 3D sprite and, optionally, the skybox by view depth (one per scene). |
 | `Navigation` | Navigation | Serializable, EditorVisible, Removable, UniquePerScene | The scene's navigation mesh (one per scene): its agent types and bake settings, and the mesh navigation.bake builds from the scene's static colliders for the Navigation script namespace's queries. |
@@ -1951,6 +1952,34 @@ Script members of `TerrainCollider`:
 | `Layer` | proxy field | `string` | read/write | All | Physics layer name from project settings, of the terrain's own static body (unused when the terrain joins another body: a RigidBody on or above the entity, or a collider-only ancestor's). A value a script writes holds at most 4096 bytes of text. |
 | `Restitution` | proxy field | `number` | read/write | All | The bounciness of the terrain's own static body, from 0 to 1 (unused when the terrain joins another body, as Layer, and replaced by a ColliderSurface on the entity); a contact uses the larger of its two sides' values. |
 
+## Foliage
+
+A terrain's scatter: instances of a few meshes placed by foliage.edit, drawn instanced and culled by cell without an entity each, with optional static colliders.
+
+- Category: Terrain
+- Version: 1
+- Flags: Serializable, ScriptVisible, EditorVisible, Removable
+- Requires: `Terrain`
+- Excludes: none
+
+| Field | Type | Default | Range | Unit | Notes | Description |
+|---|---|---|---|---|---|---|
+| `Instances` | `AssetRef(Foliage)` | `null` |  |  |  | The .foliage asset holding where each layer's instances stand, in the terrain's local space; null draws and collides nothing (foliage.edit makes one at the first edit). |
+| `Layers` | `Array<FoliageLayer>` | `[]` |  |  |  | At most sixteen layers; layer k draws and collides the instances' layer k, so reordering or removing layers reassigns or drops their instances. |
+| `CollisionLayer` | `String` | `"Default"` |  |  |  | Physics layer name from project settings, of every foliage body of the entity. |
+| `Friction` | `Float` | `0.5` | 0 to 1000 |  |  | The friction coefficient of every foliage body of the entity; a contact uses the geometric mean of its two sides' values. |
+| `Restitution` | `Float` | `0` | 0 to 1 |  |  | The bounciness of every foliage body of the entity, from 0 to 1; a contact uses the larger of its two sides' values. |
+
+Script members of `Foliage`:
+
+| Member | Kind | Signature | Access | Modes | Description |
+|---|---|---|---|---|---|
+| `CollisionLayer` | proxy field | `string` | read/write | All | Physics layer name from project settings, of every foliage body of the entity. A value a script writes holds at most 4096 bytes of text. |
+| `Friction` | proxy field | `number` | read/write | All | The friction coefficient of every foliage body of the entity; a contact uses the geometric mean of its two sides' values. |
+| `Instances` | proxy field | `AssetRef?` | read/write | All | The .foliage asset holding where each layer's instances stand, in the terrain's local space; null draws and collides nothing (foliage.edit makes one at the first edit). |
+| `Layers` | proxy field | `{{Mesh: AssetRef?, Materials: {AssetRef?}, CastShadows: boolean, ReceiveShadows: boolean, CullDistance: number, LodBias: number, ShadowLodOffset: number, FadeWidth: number, Collider: FoliageCollider, ColliderRadius: number, ColliderHeight: number, ColliderHalfExtents: vector, ColliderOffset: vector, Spacing: number, LayerDensities: {number}, MinSlope: number, MaxSlope: number, MinHeight: number, MaxHeight: number, MinScale: number, MaxScale: number, RandomYaw: boolean, AlignToNormal: number, SinkDepth: number, Seed: number}}` | read/write | All | At most sixteen layers; layer k draws and collides the instances' layer k, so reordering or removing layers reassigns or drops their instances. |
+| `Restitution` | proxy field | `number` | read/write | All | The bounciness of every foliage body of the entity, from 0 to 1; a contact uses the larger of its two sides' values. |
+
 ## MaterialParameters
 
 Per-entity overrides on top of every material of the entity's MeshRenderer: a tint, an added glow, a texture offset and scroll, a dissolve with a glowing edge, and a dithered fade; they keep instancing and work on skinned meshes.
@@ -2407,7 +2436,7 @@ How far and in which level of detail the MeshRenderer on this entity draws: a cu
 
 | Field | Type | Default | Range | Unit | Notes | Description |
 |---|---|---|---|---|---|---|
-| `CullDistance` | `Float` | `0` | 0 to 1e+05 | m |  | Beyond this distance from a view's camera, in metres, the mesh draws and casts nothing in that view, fading out across the last FadeWidth of it; 0 leaves only the camera's FarClip. |
+| `CullDistance` | `Float` | `0` | 0 to 1e+05 | m |  | Beyond this distance from a view's camera, in metres, the mesh draws and casts nothing in that view, fading out across the last FadeWidth of it; 0 takes the mesh's own draw distance (its import setting CullDistance), and 0 on both leaves only the camera's FarClip. |
 | `LodBias` | `Float` | `1` | 0.01 to 100 |  |  | Multiplies the mesh's screen size before its levels' switch sizes compare it: 2 keeps each finer level until half its switch size, 0.5 switches to coarser levels twice as early. |
 | `ShadowLodOffset` | `UInt32` | `1` | 0 to 4 |  |  | How many levels coarser than its view's level the mesh's shadow draws, clamped to its last level; 0 casts from the drawn level. |
 | `FadeWidth` | `Float` | `0.1` | 0 to 0.5 |  |  | The band around each level switch, and before CullDistance, as a share of the switch size or the distance, across which two levels cross-fade by dither (or the last fades out); 0 switches sharply. |
@@ -2416,7 +2445,7 @@ Script members of `RenderDistance`:
 
 | Member | Kind | Signature | Access | Modes | Description |
 |---|---|---|---|---|---|
-| `CullDistance` | proxy field | `number` | read/write | All | Beyond this distance from a view's camera, in metres, the mesh draws and casts nothing in that view, fading out across the last FadeWidth of it; 0 leaves only the camera's FarClip. |
+| `CullDistance` | proxy field | `number` | read/write | All | Beyond this distance from a view's camera, in metres, the mesh draws and casts nothing in that view, fading out across the last FadeWidth of it; 0 takes the mesh's own draw distance (its import setting CullDistance), and 0 on both leaves only the camera's FarClip. |
 | `FadeWidth` | proxy field | `number` | read/write | All | The band around each level switch, and before CullDistance, as a share of the switch size or the distance, across which two levels cross-fade by dither (or the last fades out); 0 switches sharply. |
 | `LodBias` | proxy field | `number` | read/write | All | Multiplies the mesh's screen size before its levels' switch sizes compare it: 2 keeps each finer level until half its switch size, 0.5 switches to coarser levels twice as early. |
 | `ShadowLodOffset` | proxy field | `number` | read/write | All | How many levels coarser than its view's level the mesh's shadow draws, clamped to its last level; 0 casts from the drawn level. |
@@ -2557,6 +2586,38 @@ One layer of an Animator's blend stack: a clip played at a time, speed and weigh
 | `Speed` | `Float` | `1` | 0 to 100 |  |  | How fast the layer's time advances; 0 holds it. |
 | `Weight` | `Float` | `1` | 0 to 1 |  |  | How much the layer's animated joints override the layers before it, from 0 (none) to 1 (fully). |
 | `Loop` | `Bool` | `true` |  |  |  | Whether the clip starts again at its end; otherwise its last pose holds. |
+
+### FoliageLayer
+
+One layer of a Foliage: the mesh its instances draw, how far, their collider and the rules foliage.edit places them by.
+
+| Field | Type | Default | Range | Unit | Notes | Description |
+|---|---|---|---|---|---|---|
+| `Mesh` | `AssetRef(Mesh)` | `null` |  |  |  | The mesh every instance of the layer draws; null draws and collides nothing. |
+| `Materials` | `Array<AssetRef(Material)>` | `[]` |  |  |  | One material per submesh; an empty list or a null slot uses the mesh's default material for that submesh. |
+| `CastShadows` | `Bool` | `true` |  |  |  | Whether the instances cast shadows. |
+| `ReceiveShadows` | `Bool` | `true` |  |  |  | Whether shadows fall on the instances. |
+| `CullDistance` | `Float` | `0` | 0 to 1e+05 | m |  | Beyond this distance from a view's camera, in metres, an instance draws and casts nothing in that view, fading out across the last FadeWidth of it; 0 takes the mesh's own draw distance (its import setting), and 0 on both leaves only the camera's FarClip. |
+| `LodBias` | `Float` | `1` | 0.01 to 100 |  |  | Multiplies an instance's screen size before its mesh's level switches compare it: 2 keeps each finer level until half its switch size. |
+| `ShadowLodOffset` | `UInt32` | `1` | 0 to 4 |  |  | How many levels coarser than its view's level an instance's shadow draws, clamped to the mesh's last level. |
+| `FadeWidth` | `Float` | `0.1` | 0 to 0.5 |  |  | The band around each level switch, and before the cull distance, as a share of it, across which two levels cross-fade by dither (or the last fades out); 0 switches sharply. |
+| `Collider` | `FoliageCollider` | `"None"` |  |  |  | The static collider of each instance in the Foliage's physics bodies. |
+| `ColliderRadius` | `Float` | `0.25` | 0.001 to 1000 | m |  | A Capsule collider's radius at the instance's scale 1, in metres. |
+| `ColliderHeight` | `Float` | `2` | 0.001 to 1000 | m |  | A Capsule collider's height in all, its hemispheres included, at the instance's scale 1, in metres; below twice the radius the capsule is a sphere. |
+| `ColliderHalfExtents` | `Vec3` | `[0.5,0.5,0.5]` | 0.001 to 1000 | m |  | A Box collider's half extents at the instance's scale 1, in metres. |
+| `ColliderOffset` | `Vec3` | `[0,1,0]` | -1000 to 1000 | m |  | The Capsule's or the Box's centre in the instance's frame at its scale 1, in metres (above its base along its up axis by default). |
+| `Spacing` | `Float` | `2` | 0.05 to 100 | m |  | foliage.edit's Fill and Paint: the step of the jittered grid candidates are placed on, in metres; at most one instance a grid cell. |
+| `LayerDensities` | `Array<Float>` | `[1]` |  |  |  | foliage.edit's Fill and Paint: per terrain layer (at most four), the share of grid cells that grow an instance where that layer covers the terrain, each from 0 to 1; a missing entry is 0, and the terrain's splat map weighs the entries. |
+| `MinSlope` | `Float` | `0` | 0 to 90 | deg |  | foliage.edit's Fill and Paint: the gentlest slope an instance grows on, in degrees from level. |
+| `MaxSlope` | `Float` | `90` | 0 to 90 | deg |  | foliage.edit's Fill and Paint: the steepest slope an instance grows on, in degrees from level. |
+| `MinHeight` | `Float` | `0` | 0 to 1e+05 | m |  | foliage.edit's Fill and Paint: the lowest surface an instance grows on, in metres above the terrain's origin. |
+| `MaxHeight` | `Float` | `1e+05` | 0 to 1e+05 | m |  | foliage.edit's Fill and Paint: the highest surface an instance grows on, in metres above the terrain's origin. |
+| `MinScale` | `Float` | `1` | 0.001 to 100 |  |  | foliage.edit's Fill, Paint and Place: the smallest uniform scale an instance takes. |
+| `MaxScale` | `Float` | `1` | 0.001 to 100 |  |  | foliage.edit's Fill, Paint and Place: the largest uniform scale an instance takes. |
+| `RandomYaw` | `Bool` | `true` |  |  |  | foliage.edit's Fill, Paint and Place: whether each instance takes a seeded turn about its up axis. |
+| `AlignToNormal` | `Float` | `0` | 0 to 1 |  |  | foliage.edit's Fill, Paint, Place and Snap: how far an instance's up axis leans from the terrain's up towards the surface's normal, from 0 (upright) to 1. |
+| `SinkDepth` | `Float` | `0` | -10 to 10 | m |  | foliage.edit: how deep an instance's base sits below the surface, in metres (negative lifts it). |
+| `Seed` | `UInt32` | `0` |  |  |  | foliage.edit's Fill, Paint and Place: the seed of the layer's jitter, keep test, yaw, scale and tilt. |
 
 ### NavAgentType
 
@@ -2763,6 +2824,17 @@ How the image is exposed.
 |---|---|
 | `Manual` | The image is multiplied by 2^ExposureEV. |
 | `Auto` | A histogram of the image's luminance adapts the exposure towards middle grey, ExposureEV added as compensation. |
+
+### FoliageCollider
+
+The static collider each instance of a foliage layer gives its Foliage's physics bodies.
+
+| Value | Description |
+|---|---|
+| `None` | The layer collides with nothing. |
+| `Capsule` | A capsule along the instance's up axis, ColliderRadius wide and ColliderHeight tall in all, centred at ColliderOffset: a trunk. |
+| `Box` | A box of ColliderHalfExtents centred at ColliderOffset. |
+| `Mesh` | The layer mesh's full-detail triangles, exactly as drawn at level 0: a rock. |
 
 ### JointMotorMode
 

@@ -56,6 +56,8 @@ namespace Engine {
 				{ ".heightfield", "Heightfield", AssetType::Heightfield },
 				// M30 (Docs/Decisions/0045-m30-navigation.md decision 4).
 				{ ".navmesh", "NavMesh", AssetType::NavMesh },
+				// M49 (Docs/Decisions/0068-m49-scatter.md decision 3A).
+				{ ".foliage", "Foliage", AssetType::Foliage },
 			};
 			for (const Expected& entry : expected)
 			{
@@ -76,7 +78,8 @@ namespace Engine {
 			CHECK(importers.FindForExtension(".CUBE") == importers.FindById("Lut"));
 			CHECK(importers.FindForExtension(".HeightField") == importers.FindById("Heightfield"));
 			CHECK(importers.FindForExtension(".NavMesh") == importers.FindById("NavMesh"));
-			CHECK(importers.GetImporters().size() == 19);
+			CHECK(importers.FindForExtension(".Foliage") == importers.FindById("Foliage"));
+			CHECK(importers.GetImporters().size() == 20);
 		}
 
 		TEST_CASE("ImporterRegistry: Describe lists ids, main types and extensions sorted by id")
@@ -84,7 +87,7 @@ namespace Engine {
 			ImporterRegistry importers;
 			RegisterBuiltinImporters(importers);
 			const std::vector<AssetImporterDescription> descriptions = importers.Describe();
-			REQUIRE(descriptions.size() == 19);
+			REQUIRE(descriptions.size() == 20);
 			CHECK(descriptions.front().Id == "Audio");
 			CHECK(descriptions.back().Id == "Tilemap");
 			for (size_t index = 1; index < descriptions.size(); ++index)

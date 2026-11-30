@@ -48,8 +48,9 @@ namespace Engine {
 			// (Docs/Decisions/0064-m46-mesh-lods-draw-distance-and-wind.md decisions 3C and 3F) 71, then M47's Water and Buoyancy
 			// (Docs/Decisions/0065-m47-water.md decision 3) 73; phase 9's in train order: M50's SubScene
 			// (Docs/Decisions/0069-m50-island-scenes-in-one-world.md decision 3A) 74, then M51's NavLink
-			// (Docs/Decisions/0070-m51-tiled-navigation.md decision 3D) 75.
-			static_assert(BuiltinComponents::Size == 75);
+			// (Docs/Decisions/0070-m51-tiled-navigation.md decision 3D) 75, then M49's Foliage (Docs/Decisions/0068-m49-scatter.md
+			// decision 3B) 76.
+			static_assert(BuiltinComponents::Size == 76);
 			size_t count = 0;
 			ForEachType(BuiltinComponents{}, [&count]<typename T>()
 			{
@@ -602,6 +603,46 @@ namespace Engine {
 			CHECK(collider.Restitution == 0.0f);
 		}
 
+		// M49 (Docs/Decisions/0068-m49-scatter.md decision 3B): a Foliage draws and collides nothing until it has instances, and
+		// a layer's defaults are RenderDistance's, an upright unscaled placement and no collider.
+		TEST_CASE("BuiltinComponents: foliage defaults follow the component table")
+		{
+			const FoliageComponent foliage;
+			CHECK_FALSE(foliage.Instances.GetHandle().IsValid());
+			CHECK(foliage.Layers.empty());
+			CHECK(foliage.CollisionLayer == "Default");
+			CHECK(foliage.Friction == 0.5f);
+			CHECK(foliage.Restitution == 0.0f);
+
+			const FoliageLayer layer;
+			const RenderDistanceComponent distance;
+			CHECK_FALSE(layer.Mesh.GetHandle().IsValid());
+			CHECK(layer.Materials.empty());
+			CHECK(layer.CastShadows);
+			CHECK(layer.ReceiveShadows);
+			CHECK(layer.CullDistance == distance.CullDistance);
+			CHECK(layer.LodBias == distance.LodBias);
+			CHECK(layer.ShadowLodOffset == distance.ShadowLodOffset);
+			CHECK(layer.FadeWidth == distance.FadeWidth);
+			CHECK(layer.Collider == FoliageCollider::None);
+			CHECK(layer.ColliderRadius == 0.25f);
+			CHECK(layer.ColliderHeight == 2.0f);
+			CHECK(layer.ColliderHalfExtents == glm::vec3(0.5f));
+			CHECK(layer.ColliderOffset == glm::vec3(0.0f, 1.0f, 0.0f));
+			CHECK(layer.Spacing == 2.0f);
+			CHECK(layer.LayerDensities == std::vector<float>{ 1.0f });
+			CHECK(layer.MinSlope == 0.0f);
+			CHECK(layer.MaxSlope == 90.0f);
+			CHECK(layer.MinHeight == 0.0f);
+			CHECK(layer.MaxHeight == 100000.0f);
+			CHECK(layer.MinScale == 1.0f);
+			CHECK(layer.MaxScale == 1.0f);
+			CHECK(layer.RandomYaw);
+			CHECK(layer.AlignToNormal == 0.0f);
+			CHECK(layer.SinkDepth == 0.0f);
+			CHECK(layer.Seed == 0u);
+		}
+
 		// M31 (Docs/Decisions/0046-m31-material-parameters.md decision 1): the defaults are neutral, so they draw as no
 		// component (RenderExtraction's ResolveMaterialParameters).
 		TEST_CASE("BuiltinComponents: material parameter defaults follow the component table")
@@ -821,6 +862,8 @@ namespace Engine {
 				"PlanarReflection",
 				"Terrain",
 				"TerrainCollider",
+				// M49 (Docs/Decisions/0068-m49-scatter.md decision 3B): after the TerrainCollider in Terrain.
+				"Foliage",
 				// M31 (Docs/Decisions/0046-m31-material-parameters.md decision 1): ADR 0042's phase-5 ledger's categories after
 				// Terrain, in landing order.
 				"MaterialParameters",

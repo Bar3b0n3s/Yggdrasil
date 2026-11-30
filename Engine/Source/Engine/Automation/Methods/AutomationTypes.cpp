@@ -78,7 +78,10 @@ namespace Engine {
 				"A terrain's heightfield (.heightfield): a square grid of at most 1025 x 1025 16-bit height samples that a Terrain lays out.")
 			.Entry(AssetType::NavMesh, "NavMesh",
 				"A scene's baked navigation mesh (.navmesh, written by navigation.bake): each agent type's walkable polygons, which the Navigation script "
-				"namespace's queries read.");
+				"namespace's queries read.")
+			.Entry(AssetType::Foliage, "Foliage",
+				"A terrain's foliage instances (.foliage, written by foliage.edit): per layer of its Foliage component, where each instance stands, its "
+				"rotation and its scale.");
 
 		registry.Struct<AssetSummary>("AssetSummary", "An asset's canonical id with its readable path and type.")
 			.Field("id", &AssetSummary::Id, "The asset's handle: 16 lowercase hex digits.")

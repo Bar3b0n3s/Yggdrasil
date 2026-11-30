@@ -1,0 +1,270 @@
+{
+	"Format": "Scene",
+	"Version": 1,
+	"Name": "Foliage",
+	"Seed": 0,
+	"ComponentVersions": {
+		"Transform": 1,
+		"Camera": 1,
+		"DirectionalLight": 1,
+		"Environment": 1,
+		"PostProcess": 2,
+		"Terrain": 1,
+		"Foliage": 1,
+		"Wind": 1
+	},
+	"Entities": [
+		{
+			"ID": "b7bb8ee88348094d",
+			"Name": "Rendering",
+			"Parent": null,
+			"Active": true,
+			"Tags": [],
+			"Components": {
+				"Transform": {
+					"Translation": [0, 0, 0],
+					"Rotation": [0, 0, 0, 1],
+					"Scale": [1, 1, 1]
+				},
+				"Environment": {
+					"Environment": "0000000000000202",
+					"Intensity": 0.8,
+					"Rotation": 0,
+					"ShowSkybox": true,
+					"SkyboxBlur": 0,
+					"FallbackColor": [0.2, 0.22, 0.25]
+				},
+				"PostProcess": {
+					"ExposureEV": 0,
+					"ExposureMode": "Manual",
+					"AutoExposureMinEV": -6,
+					"AutoExposureMaxEV": 12,
+					"AutoExposureSpeedUp": 3,
+					"AutoExposureSpeedDown": 1,
+					"Tonemap": "AgX",
+					"Lut": null,
+					"LutIntensity": 1,
+					"SsaoEnabled": false,
+					"SsaoRadius": 0.5,
+					"SsaoIntensity": 1,
+					"SsaoQuality": "Medium",
+					"SsrEnabled": false,
+					"SsrIntensity": 1,
+					"SsrMaxDistance": 50,
+					"SsrThickness": 0.2,
+					"SsrMaxRoughness": 0.6,
+					"BloomEnabled": false,
+					"BloomIntensity": 0.04,
+					"AntiAliasing": "Fxaa"
+				}
+			}
+		},
+		{
+			"ID": "6bc852d1e7f73472",
+			"Name": "Camera",
+			"Parent": null,
+			"Active": true,
+			"Tags": [],
+			"Components": {
+				"Transform": {
+					"Translation": [0, 3.2, 14],
+					"Rotation": [-0.0784591, 0, 0, 0.9969173],
+					"Scale": [1, 1, 1]
+				},
+				"Camera": {
+					"Projection": "Perspective",
+					"VerticalFov": 55,
+					"OrthographicSize": 10,
+					"NearClip": 0.1,
+					"FarClip": 3000,
+					"Primary": true,
+					"Clear": "Skybox",
+					"ClearColor": [0.05, 0.05, 0.06]
+				}
+			}
+		},
+		{
+			"ID": "2e3471b6caf07207",
+			"Name": "Sun",
+			"Parent": null,
+			"Active": true,
+			"Tags": [],
+			"Components": {
+				"Transform": {
+					"Translation": [0, 0, 0],
+					"Rotation": [-0.28678823, 0.28678823, 0.09042398, 0.909576],
+					"Scale": [1, 1, 1]
+				},
+				"DirectionalLight": {
+					"Color": [1, 1, 1],
+					"Intensity": 2.5,
+					"CastShadows": true,
+					"ShadowDistance": 100,
+					"CascadeCount": 4,
+					"CascadeSplitLambda": 0.75,
+					"LightAngle": 1,
+					"DepthBias": 1,
+					"NormalBias": 1
+				}
+			}
+		},
+		{
+			"ID": "018f50504cbd2d38",
+			"Name": "Gale",
+			"Parent": null,
+			"Active": true,
+			"Tags": [],
+			"Components": {
+				"Transform": {
+					"Translation": [0, 0, 0],
+					"Rotation": [0, 0, 0, 1],
+					"Scale": [1, 1, 1]
+				},
+				"Wind": {
+					"Direction": [1, 0, 0.25],
+					"Strength": 20,
+					"GustStrength": 6,
+					"GustFrequency": 0.25,
+					"Turbulence": 0.3
+				}
+			}
+		},
+		{
+			"ID": "11255442f0d38192",
+			"Name": "Glade",
+			"Parent": null,
+			"Active": true,
+			"Tags": [],
+			"Components": {
+				"Transform": {
+					"Translation": [-32, 0, -50],
+					"Rotation": [0, 0, 0, 1],
+					"Scale": [1, 1, 1]
+				},
+				"Terrain": {
+					"Heightfield": "66f0d16a7ff35107",
+					"Size": [64, 64],
+					"HeightScale": 8,
+					"Layers": [
+						{
+							"BaseColorMap": null,
+							"NormalMap": null,
+							"Tint": [0.3, 0.5, 0.2],
+							"Tiling": 4,
+							"Roughness": 0.9,
+							"Metallic": 0
+						},
+						{
+							"BaseColorMap": null,
+							"NormalMap": null,
+							"Tint": [0.26, 0.22, 0.17],
+							"Tiling": 4,
+							"Roughness": 0.95,
+							"Metallic": 0
+						},
+						{
+							"BaseColorMap": null,
+							"NormalMap": null,
+							"Tint": [0.5, 0.48, 0.44],
+							"Tiling": 4,
+							"Roughness": 0.9,
+							"Metallic": 0
+						}
+					],
+					"SplatMap": "52aab5b024227ebf",
+					"ReceiveShadows": true,
+					"LodBias": 1
+				},
+				"Foliage": {
+					"Instances": "a30c394c19d2d4b1",
+					"Layers": [
+						{
+							"Mesh": "0000000000000107",
+							"Materials": ["cd7b2c6f13b6d274"],
+							"CastShadows": false,
+							"ReceiveShadows": true,
+							"CullDistance": 16,
+							"LodBias": 1,
+							"ShadowLodOffset": 1,
+							"FadeWidth": 0.3,
+							"Collider": "None",
+							"ColliderRadius": 0.25,
+							"ColliderHeight": 2,
+							"ColliderHalfExtents": [0.5, 0.5, 0.5],
+							"ColliderOffset": [0, 1, 0],
+							"Spacing": 0.8,
+							"LayerDensities": [1],
+							"MinSlope": 0,
+							"MaxSlope": 90,
+							"MinHeight": 0,
+							"MaxHeight": 1e+05,
+							"MinScale": 0.35,
+							"MaxScale": 0.6,
+							"RandomYaw": true,
+							"AlignToNormal": 0,
+							"SinkDepth": 0,
+							"Seed": 21
+						},
+						{
+							"Mesh": "b6f1ad5ac4f6bc3c",
+							"Materials": [],
+							"CastShadows": true,
+							"ReceiveShadows": true,
+							"CullDistance": 0,
+							"LodBias": 1,
+							"ShadowLodOffset": 1,
+							"FadeWidth": 0.1,
+							"Collider": "None",
+							"ColliderRadius": 0.25,
+							"ColliderHeight": 2,
+							"ColliderHalfExtents": [0.5, 0.5, 0.5],
+							"ColliderOffset": [0, 1, 0],
+							"Spacing": 3.5,
+							"LayerDensities": [0, 0.8],
+							"MinSlope": 0,
+							"MaxSlope": 90,
+							"MinHeight": 0,
+							"MaxHeight": 1e+05,
+							"MinScale": 0.9,
+							"MaxScale": 1.3,
+							"RandomYaw": true,
+							"AlignToNormal": 0,
+							"SinkDepth": 0,
+							"Seed": 22
+						},
+						{
+							"Mesh": "f4b3a4c1d549c46a",
+							"Materials": ["138ee60173e24b09"],
+							"CastShadows": true,
+							"ReceiveShadows": true,
+							"CullDistance": 0,
+							"LodBias": 1,
+							"ShadowLodOffset": 1,
+							"FadeWidth": 0.1,
+							"Collider": "None",
+							"ColliderRadius": 0.25,
+							"ColliderHeight": 2,
+							"ColliderHalfExtents": [0.5, 0.5, 0.5],
+							"ColliderOffset": [0, 1, 0],
+							"Spacing": 1.5,
+							"LayerDensities": [0, 0, 0.8],
+							"MinSlope": 0,
+							"MaxSlope": 90,
+							"MinHeight": 0,
+							"MaxHeight": 1e+05,
+							"MinScale": 0.3,
+							"MaxScale": 0.6,
+							"RandomYaw": true,
+							"AlignToNormal": 0.5,
+							"SinkDepth": 0.1,
+							"Seed": 23
+						}
+					],
+					"CollisionLayer": "Default",
+					"Friction": 0.5,
+					"Restitution": 0
+				}
+			}
+		}
+	]
+}

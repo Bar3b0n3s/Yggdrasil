@@ -128,6 +128,16 @@ namespace Engine {
 		// whether the Underwater pass recorded (the camera's near plane may lie under a water and the Water pass drew).
 		uint32_t WaterSurfaces = 0;
 		bool Underwater = false;
+		// M49 (Docs/Decisions/0068-m49-scatter.md decision 3K; phase 9's ledger: after M47's fields): the scatter
+		// (Renderer/RenderFoliage.h). FoliageInstances and FoliageCells: the instances and cells of the render's Foliage items;
+		// FoliageCellsVisible: the foliage cells the camera's view did not cull; FoliageInstancesVisible: the instances it drew a
+		// submesh of. Foliage instances also count in MeshLodDraws, LodCrossFades, DistanceCulledMeshes and CulledSubmeshes (a
+		// whole culled cell's submeshes included), as static items do, and never in StaticItems, StaticCells, StaticCellsVisible
+		// or VisibleMeshes.
+		uint32_t FoliageInstances = 0;
+		uint32_t FoliageCells = 0;
+		uint32_t FoliageCellsVisible = 0;
+		uint32_t FoliageInstancesVisible = 0;
 	};
 
 	// M32 (decision 13): the SSR area of one completed frame, which RenderStatsHistory::PublishSsrArea merges into the

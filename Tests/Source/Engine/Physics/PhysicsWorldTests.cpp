@@ -17,6 +17,7 @@
 #include <format>
 #include <limits>
 #include <optional>
+#include <span>
 #include <tuple>
 #include <vector>
 
@@ -888,6 +889,159 @@ namespace Engine {
 			CHECK_FALSE(world->IsSleeping(box));
 			StepWorld(*world, 30);
 			CHECK(world->GetPose(box).Position.y < 0.0f);
+		}
+
+		// M49 (Docs/Decisions/0068-m49-scatter.md decision 3G): a batch joins the broad phase as one subtree, and is otherwise
+		// what a CreateBody call for each of its bodies in turn makes.
+		TEST_CASE("PhysicsWorld: CreateBodies makes a batch with CreateBody's handles, hits and wakes, all or none")
+		{
+			// Six static boxes in a row, a kinematic box and a dynamic ball above the first box, made one by one in one world
+			// and as one batch in another, each beside a ground made first.
+			const Ref<const PhysicsShape> box = CreateShape(BoxShapeGeometry{ .HalfExtents = glm::vec3(0.5f) });
+			const Ref<const PhysicsShape> ball = CreateShape(SphereShapeGeometry{ .Radius = 0.25f });
+			std::vector<BodyDescription> descriptions;
+			for (uint64_t index = 0; index < 6; ++index)
+			{
+				descriptions.push_back({ .Shape = box,
+					.MotionType = PhysicsMotionType::Static,
+					.Pose = { .Position = glm::vec3(2.0f * static_cast<float>(index), 0.5f, 0.0f) },
+					.UserData = index });
+			}
+			descriptions.push_back({ .Shape = box, .MotionType = PhysicsMotionType::Kinematic, .Pose = { .Position = glm::vec3(0.0f, 0.5f, 6.0f) }, .UserData = 6 });
+			descriptions.push_back({ .Shape = ball, .MotionType = PhysicsMotionType::Dynamic, .Pose = { .Position = glm::vec3(0.0f, 3.0f, 0.0f) }, .UserData = 7 });
+			Scope<PhysicsWorld> single = CreateWorld();
+			Scope<PhysicsWorld> batched = CreateWorld();
+			static_cast<void>(CreateGround(*single));
+			static_cast<void>(CreateGround(*batched));
+			std::vector<BodyHandle> handles;
+			for (const BodyDescription& description : descriptions)
+			{
+				Result<BodyHandle> body = single->CreateBody(description);
+				REQUIRE_MESSAGE(body.has_value(), body.error().ToString());
+				handles.push_back(*body);
+			}
+			Result<std::vector<BodyHandle>> batch = batched->CreateBodies(descriptions);
+			REQUIRE_MESSAGE(batch.has_value(), batch.error().ToString());
+			CHECK(*batch == handles);
+			CHECK(batched->GetStats().BodyCount == single->GetStats().BodyCount);
+			CHECK(batched->GetStats().ActiveBodyCount == 2);
+			for (size_t index = 0; index < handles.size(); ++index)
+			{
+				CAPTURE(index);
+				CHECK(batched->GetUserData(handles[index]) == index);
+				CHECK(batched->GetMotionType(handles[index]) == descriptions[index].MotionType);
+			}
+			// Each static box answers a ray straight down as its twin does; the ball lands on the first box in both worlds.
+			for (size_t index = 0; index < 6; ++index)
+			{
+				CAPTURE(index);
+				const PhysicsRay ray{ .Origin = glm::vec3(2.0f * static_cast<float>(index) + 0.25f, 10.0f, 0.25f),
+					.Direction = glm::vec3(0.0f, -1.0f, 0.0f),
+					.MaxDistance = 20.0f };
+				const std::optional<PhysicsQueryHit> hit = batched->Raycast(ray, {});
+				REQUIRE(hit.has_value());
+				CHECK(hit->Body == handles[index]);
+				CHECK(hit->Distance == doctest::Approx(9.0f));
+			}
+			StepWorld(*single, 90);
+			StepWorld(*batched, 90);
+			CHECK(batched->GetPose(handles[7]).Position.y == doctest::Approx(1.25f).epsilon(0.01));
+			CHECK(batched->GetPose(handles[7]).Position.y == doctest::Approx(single->GetPose(handles[7]).Position.y).epsilon(1.0e-4));
+
+			// A box asleep on the ground: a batch of static boxes away from it leaves it asleep, one of which overlaps it wakes it.
+			Scope<PhysicsWorld> world = CreateWorld();
+			static_cast<void>(CreateGround(*world));
+			const BodyHandle sleeper = CreateDynamic(*world, BoxShapeGeometry{ .HalfExtents = glm::vec3(0.5f) }, glm::vec3(0.0f, 0.5f, 0.0f));
+			StepWorld(*world, 300);
+			REQUIRE(world->IsSleeping(sleeper));
+			const auto staticBox = [&box](const glm::vec3& position)
+			{
+				return BodyDescription{ .Shape = box, .MotionType = PhysicsMotionType::Static, .Pose = { .Position = position } };
+			};
+			REQUIRE(world->CreateBodies(std::vector<BodyDescription>{ staticBox(glm::vec3(20.0f, 0.5f, 0.0f)), staticBox(glm::vec3(24.0f, 0.5f, 0.0f)) }).has_value());
+			CHECK(world->IsSleeping(sleeper));
+			REQUIRE(world->CreateBodies(std::vector<BodyDescription>{ staticBox(glm::vec3(30.0f, 0.5f, 0.0f)), staticBox(glm::vec3(0.0f, 1.25f, 0.0f)) }).has_value());
+			CHECK_FALSE(world->IsSleeping(sleeper));
+
+			// All or none: a batch with one body CreateBody refuses, or more bodies than the limit leaves room for, makes none.
+			Scope<PhysicsWorld> small = CreateWorld({ .Limits = { .MaxBodies = 4 } });
+			const uint32_t live = PhysicsEngine::GetLiveBodyCount();
+			Result<std::vector<BodyHandle>> missing = small->CreateBodies(std::vector<BodyDescription>{ staticBox(glm::vec3(0.0f)), staticBox(glm::vec3(2.0f)), {} });
+			REQUIRE_FALSE(missing.has_value());
+			CHECK(missing.error().GetCode() == ErrorCode::InvalidArgument);
+			Result<std::vector<BodyHandle>> trigger = small->CreateBodies(std::vector<BodyDescription>{ staticBox(glm::vec3(0.0f)),
+				{ .Shape = box, .MotionType = PhysicsMotionType::Dynamic, .IsSensor = true } });
+			REQUIRE_FALSE(trigger.has_value());
+			CHECK(GetPhysicsDiagnosticCode(trigger.error()) == PhysicsDynamicTriggerCode);
+			const std::vector<BodyDescription> five(5, staticBox(glm::vec3(0.0f)));
+			Result<std::vector<BodyHandle>> tooMany = small->CreateBodies(five);
+			REQUIRE_FALSE(tooMany.has_value());
+			CHECK(GetPhysicsDiagnosticCode(tooMany.error()) == PhysicsLimitExceededCode);
+			CHECK(small->GetStats().BodyCount == 0);
+			CHECK(PhysicsEngine::GetLiveBodyCount() == live);
+			Result<std::vector<BodyHandle>> none = small->CreateBodies({});
+			REQUIRE(none.has_value());
+			CHECK(none->empty());
+			Result<std::vector<BodyHandle>> four = small->CreateBodies(std::span<const BodyDescription>(five).first(4));
+			REQUIRE_MESSAGE(four.has_value(), four.error().ToString());
+			CHECK(four->size() == 4);
+			CHECK(small->GetStats().BodyCount == 4);
+			Result<std::vector<BodyHandle>> full = small->CreateBodies(std::span<const BodyDescription>(five).first(1));
+			REQUIRE_FALSE(full.has_value());
+			CHECK(GetPhysicsDiagnosticCode(full.error()) == PhysicsLimitExceededCode);
+			CHECK(PhysicsEngine::GetLiveBodyCount() == live + 4);
+		}
+
+		// The W49.3b review (the lead's decision): a batch activates its non-static bodies in the order given, as a CreateBody call
+		// for each in turn does; Jolt's batch add alone would activate them in the order it leaves its array in (sorted by
+		// broad-phase layer, then partitioned in space as it builds the subtree). On one Jolt thread a step's first contact
+		// records follow the active list.
+		TEST_CASE("PhysicsWorld: CreateBodies activates a batch's moving bodies in the order given")
+		{
+			const Test::ScopedWorkerThreadCount threads(0);
+			// 48 boxes resting on the ground in a row, each touching only the ground, described out of their order along the row (the
+			// order Jolt's batch builds its subtree in).
+			const Ref<const PhysicsShape> box = CreateShape(BoxShapeGeometry{ .HalfExtents = glm::vec3(0.25f) });
+			std::vector<BodyDescription> descriptions;
+			for (uint64_t index = 0; index < 48; ++index)
+			{
+				descriptions.push_back({ .Shape = box,
+					.MotionType = PhysicsMotionType::Dynamic,
+					.Pose = { .Position = glm::vec3(static_cast<float>((index * 29) % 48), 0.25f, 0.0f) },
+					.AllowSleeping = false,
+					.UserData = index });
+			}
+			// The boxes in the order the step's contact records with the ground first name them.
+			const auto contactOrder = [](PhysicsWorld& world, BodyHandle ground)
+			{
+				REQUIRE(world.Step(FixedDelta, 1).has_value());
+				std::vector<BodyHandle> order;
+				for (const ContactEvent& event : world.DrainContactEvents())
+				{
+					const BodyHandle other = event.BodyA == ground ? event.BodyB : event.BodyA;
+					if (event.Kind == ContactEventKind::Added && std::find(order.begin(), order.end(), other) == order.end())
+						order.push_back(other);
+				}
+				return order;
+			};
+			Scope<PhysicsWorld> single = CreateWorld();
+			const BodyHandle singleGround = CreateGround(*single);
+			std::vector<BodyHandle> handles;
+			for (const BodyDescription& description : descriptions)
+			{
+				Result<BodyHandle> body = single->CreateBody(description);
+				REQUIRE_MESSAGE(body.has_value(), body.error().ToString());
+				handles.push_back(*body);
+			}
+			Scope<PhysicsWorld> batched = CreateWorld();
+			const BodyHandle batchedGround = CreateGround(*batched);
+			Result<std::vector<BodyHandle>> batch = batched->CreateBodies(descriptions);
+			REQUIRE_MESSAGE(batch.has_value(), batch.error().ToString());
+			REQUIRE(*batch == handles);
+			const std::vector<BodyHandle> singleOrder = contactOrder(*single, singleGround);
+			REQUIRE(singleOrder.size() == handles.size());
+			CHECK(singleOrder == handles);
+			CHECK(contactOrder(*batched, batchedGround) == singleOrder);
 		}
 
 		TEST_CASE("PhysicsWorld: stats count the bodies, the active ones and the last step's contacts")

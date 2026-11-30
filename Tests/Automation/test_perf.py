@@ -297,7 +297,8 @@ class PerfTests(unittest.TestCase):
         self.assertEqual([op for batch in batches for op in batch], ops)
         self.assertEqual(perf.BUDGETS[Perf.STATIC_METRIC], 2.0)
         self.assertNotIn(Perf.STATE_HASH_METRIC, perf.BUDGETS)
-        # The parts phase 8 added, in train order (ADR 0060's ledger): M43's staticScenery, then M47's water.
+        # The parts phase 8 added, in train order (ADR 0060's ledger): M43's staticScenery, then M47's water, which
+        # phase 9's parts follow.
         self.assertEqual(Perf.CAPTURE_PARTS[5:7], ("staticScenery", "water"))
 
     def test_the_static_scenery_is_captured_only_when_the_game_view_drew_its_static_set_alone(self) -> None:
@@ -474,6 +475,9 @@ class PerfTests(unittest.TestCase):
             trace = Path(directory) / "trace.json"
             trace.write_text(json.dumps({"traceEvents": events}), encoding="utf-8")
             self.assertAlmostEqual(Perf.mean_zone_ms(trace, "ExtractRenderSnapshot"), 0.05)
+            # M49: the foliage part's first renders are the largest of the trace's Stage:Prepare zones, in its order.
+            self.assertEqual(Perf.zone_durations_ms(trace, "Stage:Prepare"), [0.9])
+            self.assertEqual(Perf.zone_durations_ms(trace, "ExtractRenderSnapshot"), [0.04, 0.06])
             with self.assertRaises(ValueError):
                 Perf.mean_zone_ms(trace, "FrameLoop::Render")
             with self.assertRaises(ValueError):
@@ -609,6 +613,84 @@ class PerfTests(unittest.TestCase):
         self.assertEqual(finest.metrics, [])
         self.assertEqual(len(finest.warnings), 1)
         self.assertIn("no coarser level", finest.warnings[0])
+
+    def test_the_foliage_part_fills_a_1km_island_with_three_layers_against_its_budgets(self) -> None:
+        # M49 (Docs/Decisions/0068-m49-scatter.md decision 3K): Landfall26k is a 1 km terrain whose Foliage fills one
+        # instance in every cell of each layer's grid (about S04's 20,000 grass, 2,000 trees and 4,000 rocks), under
+        # a gale and a shadowed sun; its CPU budget 1 ms, its GPU budget (the DepthNormal, Shadows and ForwardOpaque
+        # rows) 3 ms.
+        self.assertEqual(Perf.CAPTURE_PARTS[-1], "foliage")
+        self.assertEqual(perf.BUDGETS[Perf.FOLIAGE_CPU_METRIC], 1.0)
+        self.assertEqual(perf.BUDGETS[Perf.FOLIAGE_GPU_METRIC], 3.0)
+        self.assertEqual(Perf.FOLIAGE_PASSES, Perf.FOREST_PASSES)
+        ops = Perf.landfall_ops()
+        components = {op["params"]["name"]: op["params"]["components"] for op in ops}
+        self.assertEqual(len(components), len(ops))
+        landfall = components[Perf.FOLIAGE_ENTITY.removeprefix("/")]
+        self.assertEqual(landfall["Terrain"]["Size"], [Perf.FOLIAGE_EXTENT, Perf.FOLIAGE_EXTENT])
+        self.assertEqual(landfall["Terrain"]["Heightfield"], Perf.FOLIAGE_HEIGHTFIELD)
+        self.assertIn("TerrainCollider", landfall)
+        grass, trees, rocks = landfall["Foliage"]["Layers"]
+        counts = [round(Perf.FOLIAGE_EXTENT / layer["Spacing"]) ** 2 for layer in (grass, trees, rocks)]
+        self.assertEqual(counts, [19881, 2025, 3969])
+        self.assertAlmostEqual(sum(counts) / 26000, 1.0, delta=0.01)
+        self.assertEqual((grass["CastShadows"], grass["CullDistance"]), (False, 140.0))
+        self.assertEqual((trees["Mesh"], trees["Collider"]), (Perf.FOREST_TREE_MESH, "Capsule"))
+        self.assertEqual((rocks["Mesh"], rocks["Collider"]), (Perf.FOREST_ROCK_MESH, "Mesh"))
+        self.assertTrue(components["Sun"]["DirectionalLight"]["CastShadows"])
+        self.assertIn("Wind", components["Gale"])
+        self.assertEqual(components["Walker"]["Script"]["Scripts"][0]["Script"], Perf.FOLIAGE_WALKER)
+        self.assertIn("CharacterController", components["Walker"])
+        # The bake's grid stays within its 4,096 cells a side.
+        self.assertLessEqual(Perf.FOLIAGE_EXTENT / components["Navigation"]["Navigation"]["CellSize"], 4096)
+
+    def test_the_foliage_cost_is_captured_only_when_the_game_view_drew_part_of_the_scatter(self) -> None:
+        class FakeEditor:
+            def __init__(self) -> None:
+                self.calls: list[str] = []
+
+            def call(self, method: str, params: dict[str, Any], timeout: float) -> dict[str, Any]:
+                self.calls.append(method)
+                if method == "foliage.edit":
+                    return {"added": (19881, 2025, 3969)[params["layer"]]}
+                if method == "navigation.bake":
+                    return {"agents": [{"name": "Default", "polygons": 900, "vertices": 2100}], "skippedBodies": []}
+                if method == "play.step":
+                    return {"ticks": params["ticks"]}
+                return {}
+
+        class FixedSamples(Perf.Capture):
+            drawn = 4200
+
+            def wait_for_views(self, client: Any, condition: Any, what: str) -> dict[str, Any]:
+                return {"processHeapCommittedBytes": 2.0e8, "views": []}
+
+            def first_render(self, client: Any, instances: int) -> tuple[list[float], dict[str, Any]]:
+                stats = {"processHeapCommittedBytes": 3.0e8,
+                         "views": [{"name": "game", "staticItems": 0, "foliageInstances": instances}]}
+                return [40.0, 1.0, 12.0, 1.5, 1.25], stats
+
+            def foliage_samples(self, client: Any) -> tuple[list[float], list[float], dict[str, Any]]:
+                return [0.5, 0.75, 0.625], [2.0, 2.5, 1.5], {"foliageInstances": 25875,
+                                                              "foliageInstancesVisible": self.drawn}
+
+        capture = FixedSamples(Console(json_mode=True), engine_client, "vulkan")
+        editor = FakeEditor()
+        capture.foliage_cost(editor)
+        self.assertEqual(capture.warnings, [])
+        self.assertEqual([(metric.name, metric.median) for metric in capture.metrics],
+                         [(Perf.FOLIAGE_CPU_METRIC, 0.625), (Perf.FOLIAGE_GPU_METRIC, 2.0)])
+        self.assertEqual(editor.calls.count("foliage.edit"), 3)
+        self.assertEqual(editor.calls[-1], "navigation.bake")
+        self.assertIn("play.stop", editor.calls)
+        # One discarded warm start, then FOLIAGE_PLAY_STARTS pairs, each start stopped again.
+        self.assertEqual(editor.calls.count("play.start"), 2 + 2 * Perf.FOLIAGE_PLAY_STARTS)
+        hidden = FixedSamples(Console(json_mode=True), engine_client, "vulkan")
+        hidden.drawn = 0
+        hidden.foliage_cost(FakeEditor())
+        self.assertEqual(hidden.metrics, [])
+        self.assertEqual(len(hidden.warnings), 1)
+        self.assertIn("foliage instances", hidden.warnings[0])
 
     def test_the_capture_reads_scene_names_gpu_passes_and_the_device_line(self) -> None:
         self.assertEqual(Perf.scene_name("Assets/Scenes/Golden/Bloom.scene"), "Golden/Bloom")

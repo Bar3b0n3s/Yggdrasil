@@ -238,6 +238,25 @@ namespace Engine {
 				CHECK(Utils::HasStatsTextRow(text, "Planar reflections", "1 drawn / 0 dropped"));
 			}
 		}
+
+		TEST_CASE("StatsPanel: a displayed view shows its foliage instances and cells, drawn of those it held")
+		{
+			// M49 (Docs/Decisions/0068-m49-scatter.md decision 3K): the view metrics' Foliage row, after Water, reads the scatter's
+			// instances and cells the view drew of those its frame held (RenderStats' four Foliage fields).
+			Test::UtilityPanelFixture fixture;
+			fixture.SetHostViews({ StatsViewSummary{ .Name = "scene", .Available = true, .Frame = "12", .Width = 640, .Height = 360, .WaterSurfaces = 1, .FoliageInstances = 26000, .FoliageCells = 410, .FoliageCellsVisible = 57, .FoliageInstancesVisible = 3120 } });
+			fixture.OpenProject();
+			StatsPanel panel;
+			fixture.Draw(panel);
+			fixture.Pump();
+			const std::string text = fixture.Draw(panel);
+			INFO(text);
+			CHECK(Utils::HasStatsTextRow(text, "Foliage", "3120 / 26000 instances, 57 / 410 cells"));
+			CHECK(Utils::HasStatsTextRow(text, "Water", "1 surfaces"));
+			const size_t water = text.find("Water");
+			REQUIRE(water != std::string::npos);
+			CHECK(text.find("Foliage", water) != std::string::npos);
+		}
 	}
 
 }

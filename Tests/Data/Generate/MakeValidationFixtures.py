@@ -41,6 +41,10 @@ Special cases (also in Tests/Data/Validation/README.md, which this generator wri
   Docs/Decisions/0069-m50-island-scenes-in-one-world.md decision 3I): the main scene is a world whose SubScene names
   an island scene (Assets/Scenes/Island.scene) or the main scene itself, and the codes are reported on the island's
   entities.
+- FOLIAGE_INVALID and FOLIAGE_OFF_TERRAIN copy the generated foliage instances and heightfield of
+  Tests/Data/Assets/Foliage (MakeFoliageFixtures.py): Meadow.foliage under a Foliage that gives its layer 0 a mesh,
+  layer 1 none and defines no layer 2, and Stranded.foliage over Raised.heightfield, whose raised half strands two of
+  layer 0's instances (M49, Docs/Decisions/0068-m49-scatter.md decision 3I).
 - GRAPH_INVALID and GRAPH_UNREACHABLE_NODE hold a .graph source (a Script asset whose importer is Graph,
   Docs/Decisions/0035-m24-contract.md decision 5), which the validator reads itself; a graph reported GRAPH_INVALID is
   never also ASSET_IMPORT_FAILED for the same cause.
@@ -88,8 +92,8 @@ COMPONENT_ORDER = [
     "BoxCollider2D", "CircleCollider2D", "PolygonCollider2D", "TilemapCollider", "UiCanvas", "UiRect", "UiImage",
     "UiText", "UiLayout", "UiLayoutElement", "UiButton", "UiToggle", "UiSlider", "UiScrollView", "UiTextInput",
     "Animator", "SkinnedMesh", "BoneAttachment", "ParticleEmitter", "ParticleLook", "IrradianceVolume",
-    "ReflectionProbe", "PlanarReflection", "Terrain", "TerrainCollider", "MaterialParameters", "Fog", "Navigation",
-    "NavModifier", "NavLink",
+    "ReflectionProbe", "PlanarReflection", "Terrain", "TerrainCollider", "Foliage", "MaterialParameters", "Fog",
+    "Navigation", "NavModifier", "NavLink",
     "HingeJoint", "SliderJoint", "DistanceJoint", "FixedJoint", "WheeledVehicle", "VehicleWheel", "RenderDistance",
     "Wind", "Water", "Buoyancy", "ValidatorTarget",
     "ValidatorFollower",
@@ -1177,6 +1181,31 @@ return Script.Define("Jumper", Jumper)
     item.entities.append(entity("e000000000000043", "Leap", {
         "Transform": transform(0, 1, 0), "NavLink": {"AgentTypes": ["Goat"]}}))
 
+    # M49 (Docs/Decisions/0068-m49-scatter.md decision 3I): a Foliage whose instances hold a layer without a mesh and a
+    # layer it does not define, and a Foliage over a terrain a resculpt raised under two of its instances.
+    item = fixture("FOLIAGE_INVALID")
+    item.add("Project/Assets/Terrain/Flat.heightfield", heightfield(17))
+    item.add_json("Project/Assets/Terrain/Flat.heightfield.meta",
+                  meta("3a7e000000000017", "Heightfield", "Heightfield"))
+    item.copy_asset("Foliage/Meadow.foliage", "Project/Assets/Terrain/Meadow.foliage")
+    item.add_json("Project/Assets/Terrain/Meadow.foliage.meta", meta("3a7e000000000018", "Foliage", "Foliage"))
+    item.entities.append(entity("e000000000000043", "Meadow", {
+        "Transform": transform(),
+        "Terrain": {"Heightfield": "3a7e000000000017", "Size": [16, 16]},
+        "Foliage": {"Instances": "3a7e000000000018", "Layers": [{"Mesh": CUBE_MESH}, {"Mesh": None}]}}))
+
+    item = fixture("FOLIAGE_OFF_TERRAIN")
+    item.copy_asset("Foliage/Raised.heightfield", "Project/Assets/Terrain/Raised.heightfield")
+    item.add_json("Project/Assets/Terrain/Raised.heightfield.meta",
+                  meta("3a7e000000000019", "Heightfield", "Heightfield"))
+    item.copy_asset("Foliage/Stranded.foliage", "Project/Assets/Terrain/Stranded.foliage")
+    item.add_json("Project/Assets/Terrain/Stranded.foliage.meta", meta("3a7e00000000001a", "Foliage", "Foliage"))
+    item.entities.append(entity("e000000000000044", "Dunes", {
+        "Transform": transform(),
+        "Terrain": {"Heightfield": "3a7e000000000019", "Size": [16, 16], "HeightScale": 8},
+        "Foliage": {"Instances": "3a7e00000000001a",
+                    "Layers": [{"Mesh": CUBE_MESH, "SinkDepth": 0.5}, {"Mesh": CUBE_MESH}]}}))
+
     return fixtures
 
 
@@ -1210,6 +1239,9 @@ reports: `ASSET_VERTEX_COLORS_IGNORED` since GltfImporter version 2 imports `COL
 - `SUBSCENE_NESTED` and `SUBSCENE_SETTINGS_IGNORED` name other scenes of their project (M50): the main scene is a world
   whose `SubScene` names an island scene (`Assets/Scenes/Island.scene`) or the main scene itself, and the codes are
   reported on the island's entities, in the island's file.
+- `FOLIAGE_INVALID` and `FOLIAGE_OFF_TERRAIN` copy the generated `.foliage` instances and `.heightfield` of
+  `Tests/Data/Assets/Foliage` (`MakeFoliageFixtures.py`): a layer without a mesh and one the Foliage does not define,
+  and instances a raised terrain left off its surface.
 - `GRAPH_INVALID` and `GRAPH_UNREACHABLE_NODE` hold a `.graph` source (a Script asset whose importer is Graph),
   which the validator reads itself; a graph reported `GRAPH_INVALID` is never also `ASSET_IMPORT_FAILED` for the same
   cause.

@@ -3,6 +3,7 @@
 
 #include "Engine/Asset/AssetManager.h"
 #include "Engine/Asset/DocumentData.h"
+#include "Engine/Asset/FoliageData.h"
 #include "Engine/Asset/MeshData.h"
 #include "Engine/Asset/NavMeshData.h"
 #include "Engine/Core/BinaryWriter.h"
@@ -11,6 +12,7 @@
 #include "Engine/Core/UUIDGenerator.h"
 #include "Engine/Physics/PhysicsLayers.h"
 #include "Engine/Physics/PhysicsShape.h"
+#include "Engine/Scene/Components/FoliageComponent.h"
 #include "Engine/Scene/Components/MeshColliderComponent.h"
 #include "Engine/Scene/Components/MeshRendererComponent.h"
 #include "Engine/Scene/Components/NavLinkComponent.h"
@@ -396,6 +398,50 @@ namespace Engine {
 					{
 						return std::unexpected(Error(ErrorCode::Validation,
 							std::format("the static body of {} is placed where a coordinate is not finite: its world transform overflows", plan.Owner.ToString()))
+								.WithHint("keep the entity's and its parents' translations and scales within float's range"));
+					}
+				}
+			}
+
+			// M49 (Docs/Decisions/0068-m49-scatter.md decision 3H): every effectively enabled Foliage's colliders, after the bodies.
+			std::vector<entt::entity> foliageHolders;
+			scene.CollectCanonical<FoliageComponent>(foliageHolders);
+			for (const entt::entity handle : foliageHolders)
+			{
+				const ConstEntity owner(handle, &scene);
+				const FoliageComponent& foliage = owner.GetComponent<FoliageComponent>();
+				if (!owner.IsActive() || !foliage.Instances.IsValid() || !HasFoliageColliders(foliage))
+					continue;
+				if (!readLayers.empty() && !readLayers.contains(layers.FindLayer(foliage.CollisionLayer).value_or(0)))
+					continue;
+				const Result<AssetRef<Asset>> loaded = assets.Load(foliage.Instances.GetHandle());
+				const AssetRef<FoliageData> instances = loaded.has_value() ? AssetCast<FoliageData>(*loaded) : nullptr;
+				if (instances == nullptr)
+				{
+					input.SkippedBodies.push_back(owner.GetUUID());
+					continue;
+				}
+				const Result<std::vector<FoliageColliderCell>> cells = DescribeFoliageColliders(owner, *instances, &assets);
+				if (!cells.has_value())
+				{
+					input.SkippedBodies.push_back(owner.GetUUID());
+					continue;
+				}
+				const glm::vec3 position(TransformSystem::ComputeWorldMatrix(owner)[3]);
+				const glm::quat rotation = TransformSystem::GetWorldRotation(owner);
+				const size_t first = input.Vertices.size();
+				for (const FoliageColliderCell& cell : *cells)
+				{
+					// A foliage collider is never a convex hull, the one geometry whose triangulation reads its body's plan.
+					for (const ColliderShapeDescription& shape : cell.Shape.Colliders)
+						Utils::AppendPlaced(input, Utils::TriangulateCollider(scene, PhysicsBodyPlan{}, shape, assets), shape, position, rotation);
+				}
+				for (size_t vertex = first; vertex < input.Vertices.size(); ++vertex)
+				{
+					if (!Utils::IsFinite(input.Vertices[vertex]))
+					{
+						return std::unexpected(Error(ErrorCode::Validation,
+							std::format("the foliage of {} is placed where a coordinate is not finite: its world transform overflows", owner.GetUUID().ToString()))
 								.WithHint("keep the entity's and its parents' translations and scales within float's range"));
 					}
 				}

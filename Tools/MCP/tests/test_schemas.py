@@ -24,8 +24,8 @@ from engine_mcp import server  # noqa: E402
 # animation_preview (Docs/Decisions/0034-m23-contract.md decision 32), M24's graph tools (Docs/Decisions/
 # 0035-m24-contract.md decisions 12 and 14), M26's lighting_bake, terrain_edit and terrain_import_heightmap
 # (Docs/Decisions/0037-m26-contract.md decisions 8, 20 and 23), M28's savedata_get, savedata_set and savedata_clear
-# (Docs/Decisions/0043-m28-game-services.md decision 8) and M30's navigation_bake (Docs/Decisions/
-# 0045-m30-navigation.md decision 8).
+# (Docs/Decisions/0043-m28-game-services.md decision 8), M30's navigation_bake (Docs/Decisions/
+# 0045-m30-navigation.md decision 8) and M49's foliage_edit (Docs/Decisions/0068-m49-scatter.md decision 3C).
 PROXIED_TOOLS = {
     "project_create", "project_open", "project_save", "project_get_settings", "project_set_settings",
     "project_validate", "project_export", "project_upgrade",
@@ -49,6 +49,7 @@ PROXIED_TOOLS = {
     "terrain_edit", "terrain_import_heightmap",
     "savedata_get", "savedata_set", "savedata_clear",
     "navigation_bake",
+    "foliage_edit",
 }
 MAX_SCHEMA_BYTES = 4096
 

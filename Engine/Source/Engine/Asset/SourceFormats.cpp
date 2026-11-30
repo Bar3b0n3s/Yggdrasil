@@ -18,6 +18,7 @@ namespace Engine {
 			{ .Importer = "Audio", .Extension = ".wav", .MainType = AssetType::AudioClip, .Importable = true },
 			{ .Importer = "Environment", .Extension = ".exr", .MainType = AssetType::Environment, .Importable = true },
 			{ .Importer = "Environment", .Extension = ".hdr", .MainType = AssetType::Environment, .Importable = true },
+			{ .Importer = "Foliage", .Extension = ".foliage", .MainType = AssetType::Foliage, .Importable = true },
 			{ .Importer = "Font", .Extension = ".otf", .MainType = AssetType::Font, .Importable = true },
 			{ .Importer = "Font", .Extension = ".ttf", .MainType = AssetType::Font, .Importable = true },
 			{ .Importer = "Gltf", .Extension = ".glb", .MainType = AssetType::Prefab, .Importable = true },

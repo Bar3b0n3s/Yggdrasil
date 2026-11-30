@@ -93,8 +93,28 @@ rest of the tick); each M43 row's share of it (decision 3N): the canonical copy 
 (ScriptEngine::RebuildSceneLookup), the physics record and recomposition (PhysicsSystem::RecordHierarchy,
 PhysicsSystem::Compose) and the static order check (RenderStaticCache::CheckOrder); the preparation's own tick (the
 ticks that hold a SubScenes::Prepare zone) with the preparation's share; and a tick that holds none of the three.
---only selects some of the parts (playCopy, scenes, navigation, replay, look, staticScenery, water, subScenes), a
-development aid for one measurement.
+Then (M49, Docs/Decisions/0068-m49-scatter.md decision 3K and its W49.3 record; the "foliage" part) another
+--headless-game-view editor at 1920 x 1080 generates Assets/Perf/Landfall26k.scene: a 1 km terrain whose Foliage
+foliage.edit fills with 19,881 grass cones without shadows fading out before 140 m, 2,025 of LodTree.gltf's trees with
+capsule trunks and 3,969 of LodSphere.gltf's rocks with mesh colliders (one instance in every cell of each layer's grid,
+about S04's 20,000, 2,000 and 4,000), under a gale and a sun with cascades, seen across the island by the forest's
+camera, and measures:
+  - foliage/Landfall26k/cpuMs (budget 1.0 ms): the game view's CPU recording time (stats.get's cpuMilliseconds) after
+    each of 8 calls of 30 rendered ticks of a lockstep session, after a rendered warm-up;
+  - foliage/Landfall26k/gpuMs (budget 3.0 ms): the game view's DepthNormal row, the Shadows pass's rows and its
+    ForwardOpaque row after the same calls;
+captured only when the game view drew part of the scatter's instances; and it prints, without a metric, the measures
+decisions 3L and 3G and the plan's Risks leave to it: the play tick without a render while a character script walks a
+CharacterController through the rocks and trees, the static records the scene and game views share (derived: one per
+static item and foliage instance, the game view's staticItems and foliageInstances, at 208 bytes each; the gpu case
+"Foliage: a new version of the instances draws the new instances" pins that a second view adds none), the process
+heap's committed bytes (stats.get's processHeapCommittedBytes) before the scene opens and once both views have drawn
+it, the two views' first Stage:Prepare zones of a profiler.capture that a second client starts before the scene opens,
+against the zones' median, the medians of FOLIAGE_PLAY_STARTS warm pairs of lockstep play.start round trips of the scene
+and an empty scene, after one discarded, and the seconds and polygons of one navigation.bake of the scene (cells of
+0.5 m).
+--only selects some of the parts (playCopy, scenes, navigation, replay, look, staticScenery, water, subScenes, foliage),
+a development aid for one measurement.
 
 The numbers are warning-only: an over-budget metric, a scene whose calls failed, or a capture without a Vulkan device
 (--gpu-optional: no frame or GPU times) makes the step a warning. Only a capture that cannot run fails it: a missing
@@ -122,7 +142,7 @@ import sys
 import tempfile
 import time
 from pathlib import Path
-from typing import Any
+from typing import Any, Callable
 
 from Lib import locks, paths, perf, process
 from Lib.process import ToolNotFoundError, child_environment, run_captured
@@ -155,7 +175,7 @@ NAVIGATION_METRIC = "navigation/150Agents/tickMs"
 NAVIGATION_BAKE_METRIC = "navigation/Bake1600m/seconds"
 NAVIGATION_BAKE_SCENE = "Assets/Perf/NavigationBake1600m.scene"
 NAVIGATION_BAKE_TIMEOUT_SECONDS = 600.0
-CAPTURE_PARTS = ("playCopy", "scenes", "navigation", "replay", "look", "staticScenery", "water", "subScenes")
+CAPTURE_PARTS = ("playCopy", "scenes", "navigation", "replay", "look", "staticScenery", "water", "subScenes", "foliage")
 # M47 (Docs/Decisions/0065-m47-water.md decision 3; phase 8's ledger: the part water, after M43's staticScenery): 64
 # boats of four pontoons each with a Buoyancy on a swell, in a --renderer none editor's lockstep ticks.
 WATER_BUOYANCY_METRIC = "water/Buoyancy64/tickMs"
@@ -327,6 +347,41 @@ WATER_UNDERWATER_PASSES = ("Underwater",)
 WATER_LOOK_CAMERA = "/Camera"
 WATER_ABOVE_POSE = {"Translation": [0, 6, 0], "EulerAngles": [-50, 0, 0]}
 WATER_UNDER_POSE = {"Translation": [0, -2.5, 0], "EulerAngles": [-10, 0, 0]}
+# M49 (Docs/Decisions/0068-m49-scatter.md decision 3K; the "foliage" part).
+FOLIAGE_SCENE = "Assets/Perf/Landfall26k.scene"
+FOLIAGE_EMPTY_SCENE = "Assets/Perf/Landfall26kEmpty.scene"
+FOLIAGE_HEIGHTFIELD = "Assets/Perf/Landfall26k.heightfield"
+FOLIAGE_ENTITY = "/Landfall"
+FOLIAGE_CPU_METRIC = "foliage/Landfall26k/cpuMs"
+FOLIAGE_GPU_METRIC = "foliage/Landfall26k/gpuMs"
+FOLIAGE_PASSES = ("DepthNormal", "DirectionalShadows", "SpotShadows", "ForwardOpaque")
+FOLIAGE_EXTENT = 1000.0  # metres: the terrain's side
+FOLIAGE_GRID = (141, 45, 63)  # each layer's cells a side, one instance each: 19,881 grass, 2,025 trees, 3,969 rocks
+FOLIAGE_GRASS_CULL_DISTANCE = 140.0
+FOLIAGE_NAVIGATION_CELL = 0.5  # metres: 2,000 cells a side, within the bake's 4,096
+FOLIAGE_RECORD_BYTES = 208  # an InstanceRecord: each static item's and foliage instance's in the static record buffer
+FOLIAGE_PREPARE_ZONE = "Stage:Prepare"
+FOLIAGE_FIRST_RENDER_FRAMES = 30
+FOLIAGE_SETTLE_FRAMES = 4
+FOLIAGE_VIEW_WAIT_SECONDS = 120.0
+FOLIAGE_VIEWS = ("scene", "game")
+FOLIAGE_PLAY_STARTS = 5  # warm (Landfall26k, empty scene) pairs of lockstep play.start round trips, after one discarded
+FOLIAGE_WALKER = "Assets/Perf/LandfallWalker.luau"
+FOLIAGE_WALKER_SOURCE = """--!strict
+-- Walks Landfall26k's Walker across the island at 6 m/s, through its rocks and trees (Scripts/Perf.py's foliage part:
+-- the play tick with a character's contacts among the foliage bodies).
+local LandfallWalker = {}
+
+function LandfallWalker.OnFixedUpdate(self: ScriptInstance, dt: number)
+	local character = self.Entity.CharacterController
+	if character ~= nil then
+		character:Move(vector.create(0.5, 0, -6))
+	end
+end
+
+return Script.Define("LandfallWalker", LandfallWalker)
+"""
+BAKE_TIMEOUT_SECONDS = 3600.0
 DEVICE_PROBE_TIMEOUT_SECONDS = 120.0
 CALL_TIMEOUT_SECONDS = 120.0
 STEP_TIMEOUT_SECONDS = 600.0
@@ -405,6 +460,8 @@ class Capture:
         self.metrics: list[perf.MetricSummary] = []
         self.scenes: list[dict[str, Any]] = []
         self.warnings: list[str] = []
+        # A second client of the running editor, which run_editor sets while its work runs: the foliage part's profiler.
+        self.connect_second: Callable[[], Any] | None = None
 
     def call(self, client: Any, method: str, params: dict[str, Any], timeout: float = CALL_TIMEOUT_SECONDS) -> Any:
         """client.call; a dropped connection, a protocol error or a timeout ends the capture (CaptureError), an engine
@@ -816,6 +873,178 @@ class Capture:
         self.console.print(f"  {FOREST_METRIC}: median {metric.median:.3f} ms at {LOOK_WIDTH} x {LOOK_HEIGHT}, draws "
                            f"per level {draws}, {view.get('lodCrossFades', 0)} cross-fades")
 
+    def wait_for_views(self, client: Any, condition: Callable[[dict[str, Any]], bool], what: str) -> dict[str, Any]:
+        """The stats.get result once the scene and the game view have each rendered FOLIAGE_SETTLE_FRAMES frames for
+        which `condition` held, polled; FOLIAGE_VIEW_WAIT_SECONDS bounds only a failure (ValueError naming `what`)."""
+        deadline = time.monotonic() + FOLIAGE_VIEW_WAIT_SECONDS
+        first: dict[str, int] = {}
+        while True:
+            stats = self.call(client, "stats.get", {})
+            views = {view.get("name"): view for view in stats.get("views", []) if isinstance(view, dict)}
+            settled = True
+            for name in FOLIAGE_VIEWS:
+                view = views.get(name, {})
+                if not view.get("available") or not condition(view):
+                    first.pop(name, None)
+                    settled = False
+                    continue
+                frame = int(view.get("frame") or 0)
+                first.setdefault(name, frame)
+                settled = settled and frame - first[name] >= FOLIAGE_SETTLE_FRAMES
+            if settled:
+                return stats
+            if time.monotonic() > deadline:
+                raise ValueError(f"the scene and game views did not report {what} within "
+                                 f"{FOLIAGE_VIEW_WAIT_SECONDS:.0f} s")
+
+    def receive_response(self, client: Any, request_id: int) -> dict[str, Any]:
+        """The response to the request `request_id` that was sent raw on `client`, skipping its notifications."""
+        engine_client = self.engine_client
+        try:
+            while True:
+                message = client.receive_message(STEP_TIMEOUT_SECONDS)
+                if message.get("id") == request_id and ("result" in message or "error" in message):
+                    return message
+        except (engine_client.ConnectionClosed, engine_client.ProtocolError, TimeoutError, OSError) as error:
+            raise CaptureError(f"profiler.capture: {error}") from error
+
+    def first_render(self, client: Any, instances: int) -> tuple[list[float], dict[str, Any]]:
+        """With both views showing the active empty scene (the scatter's cells and mirror released by then), opens
+        FOLIAGE_SCENE under a profiler.capture of FOLIAGE_FIRST_RENDER_FRAMES frames that a second client sent first.
+        Returns the trace's FOLIAGE_PREPARE_ZONE durations in ms (each view's first render of the scatter among them),
+        the stats once both views drew its `instances`, and the process heap's committed bytes before the scene
+        opened."""
+        if self.connect_second is None:
+            raise ValueError("the first render needs a second client of the editor")
+        self.wait_for_views(client, lambda view: view.get("foliageCells", 0) == 0, "an empty frame")
+        second = self.connect_second()
+        try:
+            request = {"jsonrpc": "2.0", "id": 1, "method": "profiler.capture",
+                       "params": {"frames": FOLIAGE_FIRST_RENDER_FRAMES}}
+            second.send_raw(self.engine_client.encode_frame(json.dumps(request).encode("utf-8")))
+            self.call(client, "scene.open", {"path": FOLIAGE_SCENE, "discardChanges": True},
+                      timeout=STEP_TIMEOUT_SECONDS)
+            response = self.receive_response(second, 1)
+        finally:
+            second.close()
+        if "error" in response:
+            raise ValueError(f"profiler.capture: {response['error'].get('message')}")
+        zones = zone_durations_ms(Path(response["result"]["path"]), FOLIAGE_PREPARE_ZONE)
+        drawn = self.wait_for_views(client, lambda view: view.get("foliageInstances") == instances,
+                                    f"the scatter's {instances} instances")
+        return zones, drawn
+
+    def foliage_samples(self, client: Any) -> tuple[list[float], list[float], dict[str, Any]]:
+        """In the playing lockstep session, after LOOK_WARM_UP_TICKS rendered ticks: the game view's CPU recording
+        time and the summed GPU time of its FOLIAGE_PASSES after each of SCENE_CHUNKS calls of SCENE_CHUNK_TICKS
+        rendered ticks (a sample only where the view has it), and the last stats' game view."""
+        self.call(client, "play.step", {"ticks": LOOK_WARM_UP_TICKS, "render": "Every"}, timeout=STEP_TIMEOUT_SECONDS)
+        cpu: list[float] = []
+        gpu: list[float] = []
+        view: dict[str, Any] = {}
+        for _ in range(SCENE_CHUNKS):
+            self.call(client, "play.step", {"ticks": SCENE_CHUNK_TICKS, "render": "Every"},
+                      timeout=STEP_TIMEOUT_SECONDS)
+            view = game_view(self.call(client, "stats.get", {}))
+            if view.get("available"):
+                cpu.append(float(view.get("cpuMilliseconds", 0.0)))
+            total = summed_gpu_time(view, FOLIAGE_PASSES)
+            if total is not None:
+                gpu.append(total)
+        return cpu, gpu, view
+
+    def foliage_cost(self, client: Any) -> None:
+        """foliage/Landfall26k/cpuMs and foliage/Landfall26k/gpuMs, and the printed measures (module docstring); an
+        engine error, or a game view that did not draw part of the scatter, makes the metrics a warning, and a failed
+        bake a warning of its own."""
+        both = f"{FOLIAGE_CPU_METRIC} and {FOLIAGE_GPU_METRIC} not captured"
+        try:
+            self.call(client, "scene.new", {"path": FOLIAGE_EMPTY_SCENE, "template": "Empty", "discardChanges": True})
+            self.call(client, "scene.save", {})
+            # The heap's baseline before any view has drawn a foliage scene (the W49.3 review's finding 4).
+            baseline = self.wait_for_views(client, lambda view: view.get("foliageCells", 0) == 0, "an empty frame")
+            heap_before = float(baseline.get("processHeapCommittedBytes", 0.0))
+            self.call(client, "asset.create", {"type": "Heightfield", "path": FOLIAGE_HEIGHTFIELD})
+            self.call(client, "script.write", {"path": FOLIAGE_WALKER, "source": FOLIAGE_WALKER_SOURCE})
+            self.call(client, "scene.new", {"path": FOLIAGE_SCENE, "template": "Empty", "discardChanges": True})
+            # The meshes by path: a batch refreshes the project's assets once, at its first project path
+            # (Docs/Decisions/0067-phase-9-setup-skerries-follow-ups.md decision 1 item 8).
+            self.call(client, "edit.batch", {"label": "Perf: landfall", "ops": landfall_ops()},
+                      timeout=STEP_TIMEOUT_SECONDS)
+            instances = 0
+            for layer in range(len(FOLIAGE_GRID)):
+                filled = self.call(client, "foliage.edit", {"entity": FOLIAGE_ENTITY, "tool": "Fill", "layer": layer},
+                                   timeout=STEP_TIMEOUT_SECONDS)
+                instances += int(filled.get("added", 0))
+            self.call(client, "scene.save", {}, timeout=STEP_TIMEOUT_SECONDS)
+            self.call(client, "scene.open", {"path": FOLIAGE_EMPTY_SCENE, "discardChanges": True},
+                      timeout=STEP_TIMEOUT_SECONDS)
+            zones, drawn = self.first_render(client, instances)
+            self.call(client, "play.start", {"lockstep": True}, timeout=STEP_TIMEOUT_SECONDS)
+            try:
+                cpu, gpu, view = self.foliage_samples(client)
+                # The Risks' character contacts: the play tick without a render, the Walker among the rocks and trees.
+                walking = self.step_chunks(client, "None")
+            finally:
+                self.call(client, "play.stop", {})
+            # Decision 3G's measure, warm against warm (the W49.3 review's finding 4): one start discarded, then
+            # FOLIAGE_PLAY_STARTS alternating pairs.
+            self.play_start_milliseconds(client, FOLIAGE_EMPTY_SCENE)
+            landfall_starts: list[float] = []
+            empty_starts: list[float] = []
+            for _ in range(FOLIAGE_PLAY_STARTS):
+                landfall_starts.append(self.play_start_milliseconds(client, FOLIAGE_SCENE))
+                empty_starts.append(self.play_start_milliseconds(client, FOLIAGE_EMPTY_SCENE))
+            play_start = perf.summarize("landfallStart", "ms", landfall_starts).median
+            empty_start = perf.summarize("emptyStart", "ms", empty_starts).median
+            self.call(client, "scene.open", {"path": FOLIAGE_SCENE, "discardChanges": True},
+                      timeout=STEP_TIMEOUT_SECONDS)
+        except (self.engine_client.EngineError, ValueError) as error:
+            detail = (f"{error.method}: {error.detail}" if isinstance(error, self.engine_client.EngineError)
+                      else str(error))
+            self.warnings.append(f"{both}: {detail}")
+            return
+        if view.get("foliageInstances") != instances or not view.get("foliageInstancesVisible"):
+            self.warnings.append(f"{both}: the game view drew {view.get('foliageInstancesVisible', 0)} of "
+                                 f"{view.get('foliageInstances', 0)} foliage instances, not part of the scatter's "
+                                 f"{instances}")
+            return
+        self.look_metric(FOLIAGE_CPU_METRIC, cpu)
+        self.look_metric(FOLIAGE_GPU_METRIC, gpu)
+        drawn_game = game_view(drawn)
+        records = int(drawn_game.get("staticItems", 0)) + int(drawn_game.get("foliageInstances", 0))
+        heap_after = float(drawn.get("processHeapCommittedBytes", 0.0))
+        firsts = ", ".join(f"{zone:.2f}" for zone in sorted(zones, reverse=True)[:len(FOLIAGE_VIEWS)])
+        median = perf.summarize("prepare", "ms", zones).median
+        mebibyte = 1024.0 * 1024.0
+        self.console.print(f"  {FOLIAGE_SCENE}: {instances} instances, {view.get('foliageInstancesVisible', 0)} drawn, "
+                           f"{view.get('foliageCellsVisible', 0)} of {view.get('foliageCells', 0)} cells visible, "
+                           f"{view.get('distanceCulledMeshes', 0)} culled by distance, {view.get('shadowDraws', 0)} "
+                           f"shadow draws")
+        self.console.print(f"  {FOLIAGE_SCENE}: {records} static records shared by both views (derived), "
+                           f"{records * FOLIAGE_RECORD_BYTES / mebibyte:.2f} MiB; the process heap "
+                           f"{heap_before / mebibyte:.1f} MiB before any foliage scene was drawn, "
+                           f"{heap_after / mebibyte:.1f} MiB once both views drew it (with the three Fill steps' undo "
+                           f"bytes)")
+        self.console.print(f"  {FOLIAGE_SCENE}: the first renders' {FOLIAGE_PREPARE_ZONE} zones {firsts} ms, median "
+                           f"{median:.3f} ms over {len(zones)} zones; warm play.start medians of {FOLIAGE_PLAY_STARTS} "
+                           f"{play_start:.1f} ms, an empty scene's {empty_start:.1f} ms (a difference of "
+                           f"{play_start - empty_start:.1f} ms: the whole scene's start, which a loaded machine "
+                           f"spreads by hundreds of ms; the bodies' share is SynchronizeFoliage's profile zone); the "
+                           f"play tick without a render, its Walker among the foliage bodies, median "
+                           f"{perf.summarize('walking', 'ms', walking).median:.3f} ms")
+        try:
+            started = time.perf_counter()
+            baked = self.call(client, "navigation.bake", {}, timeout=BAKE_TIMEOUT_SECONDS)
+            seconds = time.perf_counter() - started
+        except self.engine_client.EngineError as error:
+            self.warnings.append(f"{FOLIAGE_SCENE}: navigation.bake: {error.detail}; not measured")
+            return
+        agents = ", ".join(f"{agent.get('name')}: {agent.get('polygons')} polygons, {agent.get('vertices')} vertices"
+                           for agent in baked.get("agents", []) if isinstance(agent, dict))
+        self.console.print(f"  {FOLIAGE_SCENE}: navigation.bake {seconds:.1f} s ({agents}; "
+                           f"{len(baked.get('skippedBodies', []))} skipped bodies)")
+
     def set_glossy_tiles(self, client: Any, glossy: int) -> None:
         """Gives the floor's first `glossy` tiles (in ssr_tile_names' order) the glossy material and the rest the
         rough."""
@@ -1070,9 +1299,9 @@ def summed_gpu_time(view: dict[str, Any], passes: tuple[str, ...]) -> float | No
                if isinstance(entry, dict) and entry.get("name") in passes and entry.get("gpuAvailable"))
 
 
-def mean_zone_ms(trace: Path, name: str) -> float:
-    """The mean duration, in ms, of the complete CPU zones named `name` of a profiler.capture trace (Chrome trace JSON).
-    Raises ValueError for a trace that cannot be read or holds no such zone."""
+def zone_durations_ms(trace: Path, name: str) -> list[float]:
+    """The durations, in ms and in the trace's order, of the complete CPU zones named `name` of a profiler.capture trace
+    (Chrome trace JSON). Raises ValueError for a trace that cannot be read or holds no such zone."""
     try:
         document = json.loads(trace.read_text(encoding="utf-8"))
     except (OSError, ValueError) as error:
@@ -1083,6 +1312,13 @@ def mean_zone_ms(trace: Path, name: str) -> float:
                  and isinstance(event.get("dur"), (int, float))]
     if not durations:
         raise ValueError(f"the profiler trace {trace} holds no {name} zone")
+    return durations
+
+
+def mean_zone_ms(trace: Path, name: str) -> float:
+    """The mean duration, in ms, of the complete CPU zones named `name` of a profiler.capture trace (Chrome trace JSON).
+    Raises ValueError for a trace that cannot be read or holds no such zone."""
+    durations = zone_durations_ms(trace, name)
     return sum(durations) / len(durations)
 
 
@@ -1494,6 +1730,45 @@ def forest_ops() -> list[dict[str, Any]]:
     return ops
 
 
+def landfall_ops() -> list[dict[str, Any]]:
+    """edit.batch ops of Landfall26k: the forest's camera, sun with cascades, gale and Sky environment, a Navigation
+    of FOLIAGE_NAVIGATION_CELL cells, and the Landfall terrain, FOLIAGE_EXTENT a side at (-500, 0, -500) over the flat
+    FOLIAGE_HEIGHTFIELD, with a TerrainCollider and a Foliage of three layers whose Spacing gives FOLIAGE_GRID cells a
+    side at density 1, one instance in each: grass cones without shadows that fade out before
+    FOLIAGE_GRASS_CULL_DISTANCE, the forest's trees with capsule trunks, and its rocks with mesh colliders scaled 0.4
+    to 0.8, the meshes named by path."""
+    half = FOLIAGE_EXTENT / 2
+    grass, trees, rocks = (FOLIAGE_EXTENT / cells for cells in FOLIAGE_GRID)
+    layers = [
+        {"Mesh": "engine://Meshes/Cone", "CastShadows": False, "CullDistance": FOLIAGE_GRASS_CULL_DISTANCE,
+         "Spacing": grass, "MinScale": 0.4, "MaxScale": 0.7, "Seed": 1},
+        {"Mesh": FOREST_TREE_MESH, "Collider": "Capsule", "ColliderRadius": 0.15, "ColliderHeight": 2, "Spacing": trees,
+         "Seed": 2},
+        {"Mesh": FOREST_ROCK_MESH, "Collider": "Mesh", "Spacing": rocks, "MinScale": 0.4, "MaxScale": 0.8, "Seed": 3},
+    ]
+    return [
+        {"method": "entity.create", "params": {"name": "Rendering", "components": {
+            "Environment": {"Environment": "engine://Environments/Sky", "Intensity": 0.8}}}},
+        {"method": "entity.create", "params": {"name": "Camera", "components": {
+            "Transform": {"Translation": [0, 14, half + 20], "EulerAngles": [-6, 0, 0]},
+            "Camera": {"Primary": True, "Projection": "Perspective", "VerticalFov": 50, "FarClip": 3000}}}},
+        {"method": "entity.create", "params": {"name": "Sun", "components": {
+            "Transform": {"EulerAngles": [-40, 30, 0]}, "DirectionalLight": {"Intensity": 2.5, "CastShadows": True}}}},
+        {"method": "entity.create", "params": {"name": "Gale", "components": {
+            "Wind": {"Direction": [1, 0, 0.3], "Strength": 20, "GustStrength": 6}}}},
+        {"method": "entity.create", "params": {"name": "Walker", "components": {
+            "Transform": {"Translation": [0, 0.02, half - 80]}, "CharacterController": {},
+            "Script": {"Scripts": [{"Script": FOLIAGE_WALKER}]}}}},
+        {"method": "entity.create", "params": {"name": "Navigation", "components": {
+            "Navigation": {"CellSize": FOLIAGE_NAVIGATION_CELL, "CellHeight": FOLIAGE_NAVIGATION_CELL / 2}}}},
+        {"method": "entity.create", "params": {"name": "Landfall", "components": {
+            "Transform": {"Translation": [-half, 0, -half]},
+            "Terrain": {"Heightfield": FOLIAGE_HEIGHTFIELD, "Size": [FOLIAGE_EXTENT, FOLIAGE_EXTENT],
+                        "HeightScale": 50},
+            "TerrainCollider": {}, "Foliage": {"Layers": layers}}}},
+    ]
+
+
 def run_editor(capture: Capture, editor: Path, project_file: Path, renderer: str, user_data: Path, work: Any,
                extra_arguments: tuple[str, ...] = ()) -> None:
     """Starts a headless editor with `renderer` (and `extra_arguments`) on `project_file`, runs `work(client, pid)`
@@ -1512,10 +1787,13 @@ def run_editor(capture: Capture, editor: Path, project_file: Path, renderer: str
         except (engine_client.ConnectionClosed, engine_client.ProtocolError, TimeoutError, OSError) as error:
             raise CaptureError(f"{editor.name} could not be reached: {error}") from error
         with client:
+            capture.connect_second = lambda: editor_process.connect("perf-second", call_log=engine_client.CallLog(None))
             try:
                 work(client, editor_process.process.pid)
             except CaptureError as error:
                 raise CaptureError(f"{error}\n{editor_process.output()}") from error
+            finally:
+                capture.connect_second = None
             try:
                 client.call("session.shutdown", {"force": True}, timeout=SHUTDOWN_TIMEOUT_SECONDS)
             except (engine_client.EngineError, engine_client.ConnectionClosed, TimeoutError, OSError):
@@ -1604,6 +1882,14 @@ def capture_perf(config: str, output: Path, gpu_optional: bool, console: Console
                     capture.sub_scenes(client)
 
                 run_editor(capture, editor, project_file, renderer, root / "SubScenesUserData", sub_scenes,
+                           ("--headless-game-view",))
+            if "foliage" in parts and renderer == "vulkan":
+                def foliage(client: Any, _pid: int) -> None:
+                    capture.call(client, "project.setSettings",
+                                 {"patch": {"Window": {"Width": LOOK_WIDTH, "Height": LOOK_HEIGHT}}})
+                    capture.foliage_cost(client)
+
+                run_editor(capture, editor, project_file, renderer, root / "FoliageUserData", foliage,
                            ("--headless-game-view",))
     except CaptureError as error:
         return Step(name, Status.FAILED, f"the capture could not run: {error}", time.perf_counter() - started,

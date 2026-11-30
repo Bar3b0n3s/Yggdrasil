@@ -1,0 +1,267 @@
+{
+	"Format": "Replay",
+	"Version": 5,
+	"Scene": {
+		"Handle": "625fa1d4567c2d89",
+		"Path": "Assets/Scenes/Foliage.scene"
+	},
+	"Parameters": {},
+	"Seed": 1414,
+	"FixedHz": 64,
+	"EngineVersion": "0.9.0",
+	"Config": "Editor",
+	"SaveData": {},
+	"Locale": "fr-CA",
+	"Fingerprint": {
+		"Entities": [
+			{
+				"Id": "3ed39f351cf23760",
+				"Path": "/Camera",
+				"Hash": "1ee9b02745bf1168",
+				"Components": {
+					"Transform": "c9f0ac32ca93630d",
+					"Camera": "83bba12e34a6826f"
+				}
+			},
+			{
+				"Id": "7110190f6b08cbd2",
+				"Path": "/FarPebble",
+				"Hash": "1fb36d0f852d88fb",
+				"Components": {
+					"Transform": "168627bce68ae7c3",
+					"MeshRenderer": "e6ea0b352d72c939"
+				}
+			},
+			{
+				"Id": "8057b41077edc0ec",
+				"Path": "/Walker",
+				"Hash": "4bb0866be4687b75",
+				"Components": {
+					"Transform": "65f9ec5b5be54b64",
+					"CharacterController": "ef82fcf96ed4251a",
+					"Script": "57df8e6fda412843"
+				}
+			},
+			{
+				"Id": "91f8a1fa1d6df0ef",
+				"Path": "/Ball",
+				"Hash": "9bc5a1d4d9cb1049",
+				"Components": {
+					"Transform": "b329aac86df8f5b0",
+					"MeshRenderer": "f433c3ab9a1171d2",
+					"RigidBody": "0d8db2325a9ad74f",
+					"SphereCollider": "9cd09cbe54c4e3b3"
+				}
+			},
+			{
+				"Id": "a2486ed3176c3508",
+				"Path": "/Rendering",
+				"Hash": "7ff730cccf144326",
+				"Components": {
+					"Transform": "82125f902860db21",
+					"Environment": "7586b358e68ddc60",
+					"PostProcess": "8a0da1673d97fdb6"
+				}
+			},
+			{
+				"Id": "d8a4e0d5b9b2a554",
+				"Path": "/Breeze",
+				"Hash": "7d2e4ee596c70778",
+				"Components": {
+					"Transform": "82125f902860db21",
+					"Wind": "9fd9122545750847"
+				}
+			},
+			{
+				"Id": "f37dcb3dc8c2c777",
+				"Path": "/Island",
+				"Hash": "fbb8b35007dc2aa9",
+				"Components": {
+					"Transform": "a1ae873a176f09da",
+					"Terrain": "29c1128e05642f71",
+					"TerrainCollider": "09e2020dfade94e3",
+					"Foliage": "750752d25009eb0c"
+				}
+			},
+			{
+				"Id": "f83ee855f65ff493",
+				"Path": "/Sun",
+				"Hash": "e0a80bf95fb4b6d9",
+				"Components": {
+					"Transform": "bc04203b80466696",
+					"DirectionalLight": "a097c37b57c06fa5"
+				}
+			}
+		],
+		"Assets": [
+			{
+				"Handle": "0000000000000202",
+				"Path": "engine://Environments/Sky",
+				"Type": "Environment",
+				"Hash": "326cd6c99922bd8b"
+			},
+			{
+				"Handle": "21f1cc95eb3a86a7",
+				"Path": "Assets/Models/Foliage/LodRock.gltf#mesh:0:Rock0",
+				"Type": "Mesh",
+				"Hash": "b1e67b7e1d7924a2"
+			},
+			{
+				"Handle": "25580db2ee6e31e3",
+				"Path": "Assets/Heightfields/Foliage/Foliage.f37dcb3dc8c2c777.splat.png",
+				"Type": "Texture",
+				"Hash": "2c5e3ec714d9a980"
+			},
+			{
+				"Handle": "302c18ef21b6eb4b",
+				"Path": "Assets/Scripts/Foliage/ForestWalker.luau",
+				"Type": "Script",
+				"Hash": "7ad1d8ecab0b9d27"
+			},
+			{
+				"Handle": "5d46f1fedfb1d007",
+				"Path": "Assets/Models/Foliage/LodTree.gltf#mesh:0:Tree",
+				"Type": "Mesh",
+				"Hash": "a8b62cb1eb89d791"
+			},
+			{
+				"Handle": "62225044bcc6854d",
+				"Path": "Assets/Heightfields/Foliage/Foliage.f37dcb3dc8c2c777.foliage",
+				"Type": "Foliage",
+				"Hash": "d3bcd47c50f0ee54"
+			},
+			{
+				"Handle": "7c8d28c52adc1690",
+				"Path": "Assets/Models/Foliage/Pebble.gltf#mesh:0:Sphere",
+				"Type": "Mesh",
+				"Hash": "57c26d18737d8062"
+			},
+			{
+				"Handle": "bddaa25ba214d817",
+				"Path": "Assets/Materials/Foliage/Grass.material",
+				"Type": "Material",
+				"Hash": "0c3e4af7bee96c83"
+			},
+			{
+				"Handle": "d802fa3b4010d2e4",
+				"Path": "Assets/Materials/Foliage/Rock.material",
+				"Type": "Material",
+				"Hash": "6ce233d701fe840b"
+			},
+			{
+				"Handle": "ed26cbde37358cb3",
+				"Path": "Assets/Heightfields/Foliage/Foliage.heightfield",
+				"Type": "Heightfield",
+				"Hash": "35c129a2d7df23b5"
+			}
+		]
+	},
+	"Events": [
+		{
+			"Tick": 17,
+			"Type": "Key",
+			"State": "Down",
+			"Key": "D"
+		},
+		{
+			"Tick": 114,
+			"Type": "Key",
+			"State": "Up",
+			"Key": "D"
+		},
+		{
+			"Tick": 114,
+			"Type": "Key",
+			"State": "Down",
+			"Key": "W"
+		},
+		{
+			"Tick": 163,
+			"Type": "Key",
+			"State": "Up",
+			"Key": "W"
+		},
+		{
+			"Tick": 163,
+			"Type": "Key",
+			"State": "Down",
+			"Key": "D"
+		},
+		{
+			"Tick": 382,
+			"Type": "Key",
+			"State": "Up",
+			"Key": "D"
+		},
+		{
+			"Tick": 382,
+			"Type": "Key",
+			"State": "Down",
+			"Key": "S"
+		},
+		{
+			"Tick": 454,
+			"Type": "Key",
+			"State": "Up",
+			"Key": "S"
+		},
+		{
+			"Tick": 454,
+			"Type": "Key",
+			"State": "Down",
+			"Key": "D"
+		},
+		{
+			"Tick": 511,
+			"Type": "Key",
+			"State": "Up",
+			"Key": "D"
+		}
+	],
+	"Expect": [
+		{
+			"Tick": 560,
+			"Luau": "local walker = Scene.FindByName(\"Walker\").Transform.WorldPosition\nreturn walker.x > 7.9 and math.abs(walker.z - 20) < 0.3"
+		}
+	],
+	"Checkpoints": [
+		{
+			"Tick": 60,
+			"StateHash": "044282aa830fab98"
+		},
+		{
+			"Tick": 120,
+			"StateHash": "11e10e23496da2cb"
+		},
+		{
+			"Tick": 180,
+			"StateHash": "0381e9d1f2db8ea3"
+		},
+		{
+			"Tick": 240,
+			"StateHash": "62678d7d63ba6fc1"
+		},
+		{
+			"Tick": 300,
+			"StateHash": "8fa25349f2625dbb"
+		},
+		{
+			"Tick": 360,
+			"StateHash": "b10f501df33c68e6"
+		},
+		{
+			"Tick": 420,
+			"StateHash": "00791bb6324296ad"
+		},
+		{
+			"Tick": 480,
+			"StateHash": "fe412b4be2a5ce63"
+		},
+		{
+			"Tick": 540,
+			"StateHash": "3fc59c582ff33494"
+		}
+	],
+	"FinalTick": 577,
+	"FinalStateHash": "9b89aa1033463266"
+}

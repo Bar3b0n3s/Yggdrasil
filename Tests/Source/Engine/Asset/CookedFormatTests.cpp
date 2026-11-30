@@ -93,6 +93,7 @@ namespace Engine {
 			CHECK(value > std::to_underlying(AssetType::AnimationClip));
 			CHECK(value > std::to_underlying(AssetType::Heightfield));
 			CHECK(value > std::to_underlying(AssetType::NavMesh));
+			CHECK(value > std::to_underlying(AssetType::Foliage));
 			Buffer artifact = WriteCookedArtifact(AssetType::Texture, 1, 1, payload);
 			constexpr size_t TypeOffset = 6; // the little-endian uint16 after the magic and the format version
 			for (const uint16_t unknown : { uint16_t{ 0 }, value, uint16_t{ 0xFFFF } })

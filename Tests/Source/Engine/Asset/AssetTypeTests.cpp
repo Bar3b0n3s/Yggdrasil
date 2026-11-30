@@ -29,6 +29,7 @@ namespace Engine {
 				AssetType::Lut,
 				AssetType::Heightfield,
 				AssetType::NavMesh,
+				AssetType::Foliage,
 			};
 			for (const AssetType type : Types)
 			{
@@ -70,6 +71,7 @@ namespace Engine {
 			// M30's navigation meshes (Docs/Decisions/0045-m30-navigation.md decision 4): 19, phase 5's one new type (ADR 0042's
 			// phase-5 reservation ledger).
 			static_assert(std::to_underlying(AssetType::NavMesh) == 19);
+			static_assert(std::to_underlying(AssetType::Foliage) == 20);
 			CHECK(AssetTypeToString(static_cast<AssetType>(999)) == "None");
 		}
 	}

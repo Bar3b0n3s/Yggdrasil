@@ -152,7 +152,8 @@ namespace Engine {
 		ShadowBox Box{};
 		uint64_t Signature = 0;
 		// M46 (W46.4): what chooses the caster's level in a view (SelectViewShadowLod with the view's camera, as a dynamic caster's:
-		// its mesh's switch sizes, LodCount of them, its mesh's level 0 bounds and its item's RenderDistance), its key and
+		// its mesh's switch sizes, LodCount of them, its mesh's level 0 bounds and its item's RenderDistance resolved against its
+		// mesh's own (M49: ResolveMeshDrawDistance, by SceneRenderer's PrepareStaticCell)), its key and
 		// signature at each further level (Levels[level - 1]; Key and Signature above are level 0's), and whether it is a wind
 		// caster, whose face hashes the render's wind.
 		std::array<float, MaxMeshLods - 1> LodScreenSizes{};

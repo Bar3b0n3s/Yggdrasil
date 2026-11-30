@@ -172,6 +172,18 @@ domain lines (M26, Docs/Decisions/0037-m26-contract.md decision 15).
 from frame to frame (M33, Docs/Decisions/0048-m33-particle-look.md decision 8); FeatureTest's scaffolds import a copy from
 `Projects/FeatureTest/Scaffold/Sources/Particles/`.
 
+## Generated foliage fixtures (`Assets/Foliage/`)
+
+| | |
+|---|---|
+| Files | `Tests/Data/Assets/Foliage/Meadow.foliage`, `Tests/Data/Assets/Foliage/Raised.heightfield`, `Tests/Data/Assets/Foliage/Stranded.foliage` |
+| Origin | First-party: written by `Tests/Data/Generate/MakeFoliageFixtures.py` from the formats of `Engine/Source/Engine/Asset/FoliageData.h` and `HeightfieldData.h`, with the Python standard library only. Every instance and sample is an integer or float constant of the script; no third-party data or tool output is included. |
+| License | First-party: the same terms as the repository's code; no third-party rights |
+| Reproduce | `python Tests/Data/Generate/MakeFoliageFixtures.py` writes them; `--check` verifies that the committed files are byte-identical to a fresh generation |
+
+`Tests/Data/Generate/MakeValidationFixtures.py` copies them into the `FOLIAGE_INVALID` and `FOLIAGE_OFF_TERRAIN` fixtures of
+`Tests/Data/Validation/` (M49, Docs/Decisions/0068-m49-scatter.md decision 3I).
+
 ## Recorded soak samples (`Hardening/`)
 
 | | |

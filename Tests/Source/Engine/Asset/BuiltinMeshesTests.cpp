@@ -40,9 +40,10 @@ namespace Engine {
 		{
 			// Recorded once; DetMath and IEEE-exact arithmetic make them hold in Debug and Release and on every platform
 			// (Roadmap rule 1: a hash recorded in one configuration verifies in all of them). Recorded again for MeshData version
-			// 2 (M23), whose payload adds the Streams and Reserved words after the counts.
-			constexpr std::array<uint64_t, 7> RecordedHashes = { 0x2a1c8424f0faba7eull, 0xc4eba03e98e3e907ull, 0x26e1693f6154006full,
-				0x790fd092dcc08d2aull, 0xb8fb8ce59823a450ull, 0x6415c74d0878d24eull, 0xe50a8f67468e9537ull };
+			// 2 (M23), whose payload adds the Streams and Reserved words after the counts, and for version 4 (M49,
+			// Docs/Decisions/0068-m49-scatter.md decision 3D), whose payload adds the CullDistance word after LodCount.
+			constexpr std::array<uint64_t, 7> RecordedHashes = { 0x2c1a0e7c71556aabull, 0x9fa9435c14cb25a0ull, 0x3ffa73e132426cf0ull,
+				0x3ff1d548f38a38c4ull, 0xe1e7e0126ed25822ull, 0x493edeaf1741489bull, 0xb8cd87acd7c08afaull };
 			for (size_t index = 0; index < Meshes.size(); ++index)
 			{
 				CAPTURE(std::string(BuiltinMeshToString(Meshes[index])));

@@ -13,7 +13,10 @@
 // scene's effectively static entities (Scene/Components/StaticComponent.h), kept by the scene's RenderStaticCache between
 // frames and handed to every view through RenderSnapshot::StaticSet, so extraction does not visit them and the renderer
 // prepares them once per cell version. A snapshot header (Scripts/ModuleRules.json's SnapshotHeaders): Core, Asset, glm and
-// the standard library only, so Scene includes it without reaching the GPU.
+// the standard library only, so Scene includes it without reaching the GPU. M49 (Docs/Decisions/0068-m49-scatter.md decision
+// 3F): the renderer builds the scatter's cells of this type too (Renderer/RenderFoliage.h), one per Foliage layer and 32 m
+// square of the terrain's local plane, their Key that local square and every PickTable entry the Foliage's entity, and
+// prepares and draws them with the static set's.
 
 namespace Engine {
 

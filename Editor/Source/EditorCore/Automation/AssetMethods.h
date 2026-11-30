@@ -200,7 +200,7 @@ namespace Engine {
 	};
 
 	// Registry enum "AssetCreateType" (§13.5 asset.create {type: Material|Scene|Prefab|SoundEffect|Folder|SpriteSheet|Tilemap|
-	// StringTable|Heightfield}).
+	// StringTable|Heightfield|Foliage}).
 	enum class AssetCreateType : uint8_t
 	{
 		Material,
@@ -211,7 +211,8 @@ namespace Engine {
 		SpriteSheet, // M18: a .spritesheet sprite sheet (§6.9; Docs/Decisions/0029-m18-contract.md decision 18)
 		Tilemap,     // M21: a .tilemap tilemap (§6.9; Docs/Decisions/0032-m21-contract.md decision 23)
 		StringTable, // M22: a .stringtable string table (§6; Docs/Decisions/0033-m22-contract.md decision 10)
-		Heightfield  // M26: a .heightfield heightfield (§6, §6.8; Docs/Decisions/0037-m26-contract.md decision 20)
+		Heightfield, // M26: a .heightfield heightfield (§6, §6.8; Docs/Decisions/0037-m26-contract.md decision 20)
+		Foliage      // M49: a .foliage instance set (§6.14; Docs/Decisions/0068-m49-scatter.md decision 3A)
 	};
 
 	// asset.create {type, path, values?}: creates a native asset at project-relative `path` (below Assets/, with the type's
@@ -245,6 +246,9 @@ namespace Engine {
 	// 129 x 129 samples at height 0 (MakeFlatHeightfield, written with WriteHeightfieldSource: a binary source, not JSON) and
 	// takes no values; terrain.importHeightmap converts a heightmap instead, and terrain.edit sculpts it. Its type is
 	// Heightfield.
+	// M49 (additive; Docs/Decisions/0068-m49-scatter.md decision 3A): a Foliage (.foliage) is an empty instance set (no layer,
+	// written with WriteFoliageSource: a binary source) and takes no values; foliage.edit places its instances. Its type is
+	// Foliage.
 	struct AssetCreateParams
 	{
 		AssetCreateType Type = AssetCreateType::Material;

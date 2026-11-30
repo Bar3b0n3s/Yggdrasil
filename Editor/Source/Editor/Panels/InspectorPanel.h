@@ -68,6 +68,8 @@ namespace Engine {
 	// selected entity, read through graph.liveValues once a frame (GraphLiveView).
 	// M26 (Docs/Decisions/0037-m26-contract.md decision 20): a Terrain of one selected edit-scene entity shows the Import Heightmap
 	// action above its fields (Editor/Tools/TerrainHeightmapImport.h: terrain.importHeightmap, then the assignment).
+	// M49 (Docs/Decisions/0068-m49-scatter.md decision 3J): a Foliage of one selected edit-scene entity shows each layer's
+	// instance count with a Fill and a Clear action above its fields (Editor/Tools/FoliageBrush.h), each one foliage.edit.
 	// Main thread inside ImGui. Retains only UI presentation state, no entity/component/asset pointers across frames.
 	class InspectorPanel
 	{

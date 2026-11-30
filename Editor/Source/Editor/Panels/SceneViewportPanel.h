@@ -1,5 +1,6 @@
 #pragma once
 
+#include "Editor/Tools/FoliageBrush.h"
 #include "Editor/Tools/TerrainBrush.h"
 #include "Editor/Ui/UiAuthoringOverlay.h"
 #include "Editor/Viewport/TilemapBrush.h"
@@ -36,6 +37,9 @@ namespace Engine {
 	// right strokes, each one tilemap.paint (Editor/Viewport/TilemapBrush.h; M21, decision 26). M26 (Docs/Decisions/
 	// 0037-m26-contract.md decision 23): with one edit-scene entity holding a Terrain selected, the toolbar shows the terrain
 	// brush's controls and an armed brush takes the image's left strokes, each one terrain.edit (Editor/Tools/TerrainBrush.h).
+	// M49 (Docs/Decisions/0068-m49-scatter.md decision 3J): with one edit-scene entity holding a Foliage and a Terrain
+	// selected, the toolbar also shows the foliage brush's controls, and an armed foliage brush takes the image's left strokes,
+	// each one foliage.edit (Editor/Tools/FoliageBrush.h); arming either brush disarms the other.
 	// M22 (Docs/Decisions/0033-m22-contract.md decisions 33 and 34): the Overlays popup's "UI preview" (EditorViewportOptions::
 	// UiPreview) shows the game frame letterboxed in the view (UiPreview.h) under the UI authoring overlay (UiAuthoringOverlay.h),
 	// whose item takes the image's presses; the camera's controls, the gizmo, Frame and mesh picking are off meanwhile.
@@ -59,6 +63,7 @@ namespace Engine {
 		GizmoSettings m_GizmoSettings{};
 		TilemapBrush m_TilemapBrush{};
 		TerrainBrush m_TerrainBrush{}; // M26
+		FoliageBrush m_FoliageBrush{}; // M49
 		uint64_t m_ClickSequence = 0;
 		std::vector<uint64_t> m_ActionTickets{};
 		std::vector<UUID> m_DragSelection{};

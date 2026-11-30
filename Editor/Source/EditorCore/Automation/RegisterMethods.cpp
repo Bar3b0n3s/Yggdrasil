@@ -10,6 +10,7 @@
 #include "EditorCore/Automation/EditorMethods.h"
 #include "EditorCore/Automation/EntityMethods.h"
 #include "EditorCore/Automation/ExportMethods.h"
+#include "EditorCore/Automation/FoliageMethods.h"
 #include "EditorCore/Automation/GraphMethods.h"
 #include "EditorCore/Automation/LightingMethods.h"
 #include "EditorCore/Automation/NativeMethods.h"
@@ -82,6 +83,8 @@ namespace Engine {
 		RegisterSaveDataMethodTypes(registry); // M28, Docs/Decisions/0043-m28-game-services.md decision 8
 		// M30 (Docs/Decisions/0045-m30-navigation.md decision 8): navigation.bake; phase 5 appends in landing order (after M28's).
 		RegisterNavigationMethodTypes(registry);
+		// M49 (Docs/Decisions/0068-m49-scatter.md decision 3C): foliage.edit; phase 9 appends in train order.
+		RegisterFoliageMethodTypes(registry);
 	}
 
 	void RegisterEditorMethods(MethodRegistry& methods, const EditorMethodOptions& options)
@@ -114,6 +117,7 @@ namespace Engine {
 		RegisterTerrainMethods(methods);        // M26, Docs/Decisions/0037-m26-contract.md decisions 20 and 23
 		RegisterSaveDataMethods(methods);       // M28, Docs/Decisions/0043-m28-game-services.md decision 8
 		RegisterNavigationMethods(methods);     // M30, Docs/Decisions/0045-m30-navigation.md decision 8
+		RegisterFoliageMethods(methods);        // M49, Docs/Decisions/0068-m49-scatter.md decision 3C
 		if (options.TestHooks)
 			RegisterDebugMethods(methods);
 	}

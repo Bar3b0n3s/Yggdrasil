@@ -9,6 +9,7 @@
 
 #include <nlohmann/json.hpp>
 
+#include <algorithm>
 #include <set>
 #include <string>
 #include <vector>
@@ -231,13 +232,15 @@ namespace Engine {
 			// document, Docs/Decisions/0035-m24-contract.md decision 11; M26's irradiance volumes, LUTs and heightfields,
 			// Docs/Decisions/0037-m26-contract.md decision 24; M28's user://Display.json and save-data store,
 			// Docs/Decisions/0043-m28-game-services.md decision 12; M30's navigation meshes, Docs/Decisions/0045-m30-navigation.md
-			// decision 4); Targets.json may list more.
-			const std::vector<std::string> required = { "AnimationClipData", "AssetMetadata", "AudioClipData", "AudioDecoder", "AudioDecoderOpus",
-				"AutosaveRecovery", "BinaryReader", "BuiltinAssetCatalog", "Bindings", "CookedFormat", "DecodePng", "DisplaySettings", "EditorPreferences", "EnvironmentData",
-				"EnvironmentImporter", "EnvironmentImporterExr", "FontData", "FontImporter", "Framing", "GameManifest", "GltfImporter", "GraphDocument",
+			// decision 4; M49's foliage instances, Docs/Decisions/0068-m49-scatter.md decision 3A); Targets.json may list more. The
+			// list is sorted (M49 closed Backlog §3's row), as Targets.json is.
+			const std::vector<std::string> required = { "AnimationClipData", "AssetMetadata", "AudioClipData", "AudioDecoder", "AudioDecoderOpus", "AutosaveRecovery",
+				"BinaryReader", "Bindings", "BuiltinAssetCatalog", "CookedFormat", "DecodePng", "DisplaySettings", "EditorPreferences", "EnvironmentData",
+				"EnvironmentImporter", "EnvironmentImporterExr", "FoliageData", "FontData", "FontImporter", "Framing", "GameManifest", "GltfImporter", "GraphDocument",
 				"HeightfieldData", "IrradianceVolumeData", "JsonReader", "JsonRpc", "LutData", "MaterialData", "MeshData", "NavMeshData", "PakReader", "PakToc",
-				"PlayInputEventCodec", "Prefab", "ProjectLock", "ProjectSerializer", "ReplayData", "SaveDataStore",
-				"SceneSerializer", "ScriptCompiler", "ScriptData", "ShaderReflection", "SkeletonData", "SoundEffect", "TextureData", "TextureImporter" };
+				"PlayInputEventCodec", "Prefab", "ProjectLock", "ProjectSerializer", "ReplayData", "SaveDataStore", "SceneSerializer", "ScriptCompiler", "ScriptData",
+				"ShaderReflection", "SkeletonData", "SoundEffect", "TextureData", "TextureImporter" };
+			CHECK(std::ranges::is_sorted(required));
 			const Json& listed = (*targets)["Targets"];
 			REQUIRE(listed.is_array());
 			for (const std::string& reader : required)

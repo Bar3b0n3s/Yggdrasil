@@ -39,8 +39,8 @@ namespace Engine {
 			"asset.import", "asset.info", "asset.list", "asset.move", "asset.reimport", "asset.setImportSettings", "asset.setProperties",
 			"audio.stats", "component.list", "component.schema", "docs.get", "edit.batch", "edit.getSelection", "edit.history", "edit.redo", "edit.select",
 			"edit.undo", "editor.screenshot", "editor.state", "entity.bounds", "entity.create", "entity.destroy", "entity.duplicate", "entity.get",
-			"entity.reparent", "entity.update", "events.read", "graph.addNode", "graph.connect", "graph.create", "graph.disconnect", "graph.liveValues",
-			"graph.moveNodes", "graph.nodes", "graph.read", "graph.removeNodes", "graph.setMembers", "graph.setValues", "input.inject", "input.readReplay",
+			"entity.reparent", "entity.update", "events.read", "foliage.edit", "graph.addNode", "graph.connect", "graph.create", "graph.disconnect",
+			"graph.liveValues", "graph.moveNodes", "graph.nodes", "graph.read", "graph.removeNodes", "graph.setMembers", "graph.setValues", "input.inject", "input.readReplay",
 			"input.record", "input.replay", "lighting.bake", "log.read",
 			"native.build", "native.getComponents", "native.load", "native.read", "native.setComponents", "native.status", "native.write",
 			"navigation.bake", "physics.bodyInfo", "physics.jointInfo", "physics.vehicleInfo", "physics2d.bodyInfo", "physics2d.overlap", "physics2d.raycast", "play.pause", "play.resume",
@@ -129,7 +129,8 @@ namespace Engine {
 				"session.info", "session.shutdown" };
 			const std::vector<std::string> tools = { "animation.preview", "asset.create", "asset.delete", "asset.getProperties", "asset.import", "asset.list", "asset.move",
 				"asset.setProperties", "component.list", "component.schema", "docs.get", "edit.batch", "edit.redo", "edit.undo", "editor.screenshot",
-				"entity.bounds", "entity.create", "entity.destroy", "entity.duplicate", "entity.get", "entity.reparent", "entity.update", "graph.addNode",
+				"entity.bounds", "entity.create", "entity.destroy", "entity.duplicate", "entity.get", "entity.reparent", "entity.update", "foliage.edit",
+				"graph.addNode",
 				"graph.connect", "graph.create", "graph.disconnect", "graph.liveValues", "graph.nodes", "graph.read", "graph.removeNodes", "graph.setMembers",
 				"graph.setValues", "input.inject", "input.readReplay", "input.record", "input.replay", "lighting.bake", "log.read", "native.build",
 				"native.getComponents", "native.load", "native.read",
@@ -311,8 +312,9 @@ namespace Engine {
 			// tools, every one but graph.moveNodes (Docs/Decisions/0035-m24-contract.md decision 12), and graph_live_values (decision
 			// 14), M26's lighting_bake, terrain_edit and terrain_import_heightmap (Docs/Decisions/0037-m26-contract.md decisions 8,
 			// 20 and 23), M28's savedata_get, savedata_set and savedata_clear (Docs/Decisions/0043-m28-game-services.md decision
-			// 8) and M30's navigation_bake (Docs/Decisions/0045-m30-navigation.md decision 8).
-			CHECK(catalog["Tools"].size() == 86);
+			// 8), M30's navigation_bake (Docs/Decisions/0045-m30-navigation.md decision 8) and M49's foliage_edit
+			// (Docs/Decisions/0068-m49-scatter.md decision 3C).
+			CHECK(catalog["Tools"].size() == 87);
 			for (Json& tool : catalog["Tools"])
 			{
 				INFO(tool["name"].dump());

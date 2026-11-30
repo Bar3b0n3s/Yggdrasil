@@ -2,15 +2,18 @@
 #include "Engine/Scene/PhysicsComposition.h"
 
 #include "Engine/Asset/AssetManager.h"
+#include "Engine/Asset/FoliageData.h"
 #include "Engine/Asset/HeightfieldData.h"
 #include "Engine/Asset/MeshData.h"
 #include "Engine/Asset/TerrainGeometry.h"
 #include "Engine/Core/Assert.h"
+#include "Engine/Core/Profiler.h"
 #include "Engine/Reflection/FuzzySuggest.h"
 #include "Engine/Scene/Components/BoxColliderComponent.h"
 #include "Engine/Scene/Components/CapsuleColliderComponent.h"
 #include "Engine/Scene/Components/CharacterControllerComponent.h"
 #include "Engine/Scene/Components/DisabledTag.h"
+#include "Engine/Scene/Components/FoliageComponent.h"
 #include "Engine/Scene/Components/MeshColliderComponent.h"
 #include "Engine/Scene/Components/MeshRendererComponent.h"
 #include "Engine/Scene/Components/RelationshipComponent.h"
@@ -37,6 +40,7 @@
 #include <tuple>
 #include <unordered_map>
 #include <utility>
+#include <variant>
 
 // The composition rules of PhysicsComposition.h in one canonical walk (parents before children, Architecture §5.1): every
 // entity inherits from its parent what the rules need (its nearest RigidBody or CharacterController, the layer implicit
@@ -765,10 +769,207 @@ namespace Engine {
 			case PhysicsBodyOrigin::ImplicitStatic: return "ImplicitStatic";
 			case PhysicsBodyOrigin::ImplicitSensor: return "ImplicitSensor";
 			case PhysicsBodyOrigin::Character:      return "Character";
+			case PhysicsBodyOrigin::Foliage:        return "Foliage";
 		}
 
 		ENGINE_CORE_ASSERT(false, "Unknown PhysicsBodyOrigin {}", std::to_underlying(origin));
 		return "Unknown";
+	}
+
+	static_assert(MaxFoliageInstances <= (1u << FoliageColliderIndexBits), "a foliage collider's index bits hold every instance");
+	static_assert(MaxFoliageLayers <= (1u << (32u - FoliageColliderIndexBits)), "a foliage collider's layer bits hold every layer");
+
+	bool HasFoliageColliders(const FoliageComponent& foliage)
+	{
+		return std::any_of(foliage.Layers.begin(), foliage.Layers.end(), [](const FoliageLayer& layer)
+		{
+			return layer.Mesh.IsValid() && layer.Collider != FoliageCollider::None;
+		});
+	}
+
+	Result<std::vector<FoliageColliderCell>> DescribeFoliageColliders(ConstEntity entity, const FoliageData& instances, AssetManager* assets,
+		PhysicsMeshShapeCache* meshShapes)
+	{
+		ENGINE_PROFILE_SCOPE("DescribeFoliageColliders");
+		const FoliageComponent& foliage = entity.GetComponent<FoliageComponent>();
+		const glm::mat4 bakedScale = glm::scale(glm::mat4(1.0f), TransformSystem::GetWorldScale(entity));
+		std::map<std::pair<int32_t, int32_t>, std::vector<ColliderShapeDescription>> cells;
+		const size_t layerCount = std::min(foliage.Layers.size(), instances.Layers.size());
+		for (size_t layerIndex = 0; layerIndex < layerCount; ++layerIndex)
+		{
+			const FoliageLayer& layer = foliage.Layers[layerIndex];
+			if (!layer.Mesh.IsValid() || layer.Collider == FoliageCollider::None)
+				continue;
+			// The layer's geometry, and its frame within an instance's.
+			PhysicsShapeGeometry geometry;
+			glm::mat4 frame = glm::translate(glm::mat4(1.0f), layer.ColliderOffset);
+			bool round = false;
+			switch (layer.Collider)
+			{
+				case FoliageCollider::None:
+					break;
+				case FoliageCollider::Capsule:
+				{
+					round = true;
+					const float halfHeight = std::max(layer.ColliderHeight * 0.5f - layer.ColliderRadius, 0.0f);
+					if (halfHeight > 0.0f)
+						geometry = CapsuleShapeGeometry{ .HalfHeight = halfHeight, .Radius = layer.ColliderRadius };
+					else
+						geometry = SphereShapeGeometry{ .Radius = layer.ColliderRadius };
+					break;
+				}
+				case FoliageCollider::Box:
+					geometry = BoxShapeGeometry{ .HalfExtents = layer.ColliderHalfExtents };
+					break;
+				case FoliageCollider::Mesh:
+				{
+					frame = glm::mat4(1.0f);
+					const AssetHandle mesh = layer.Mesh.GetHandle();
+					if (assets == nullptr)
+					{
+						return Utils::MakeShapeError(entity.GetUUID(),
+							std::format("layer {} of the Foliage of {} cannot load its mesh {} without an asset manager", layerIndex, Utils::DescribeEntity(entity),
+								mesh));
+					}
+					if (meshShapes != nullptr)
+					{
+						Result<Ref<const PhysicsShape>> cached = meshShapes->GetOrCreate(*assets, mesh, false, glm::vec3(1.0f));
+						if (!cached)
+						{
+							return std::unexpected(std::move(cached)
+									.error()
+									.WithLocation(Utils::AtEntity(entity.GetUUID()))
+									.WithContext(std::format("while building layer {} of the Foliage of {}", layerIndex, Utils::DescribeEntity(entity))));
+						}
+						geometry = SharedShapeGeometry{ .Shape = std::move(*cached) };
+					}
+					else
+					{
+						geometry = Utils::MakeMeshGeometry(*assets->GetOrPlaceholder<MeshData>(mesh), false);
+					}
+					break;
+				}
+			}
+
+			const std::vector<FoliageInstance>& layerInstances = instances.Layers[layerIndex];
+			for (size_t index = 0; index < layerInstances.size(); ++index)
+			{
+				const FoliageInstance& instance = layerInstances[index];
+				const Result<TransformDecomposition> decomposed = Utils::DecomposePlacement(bakedScale * GetFoliageInstanceMatrix(instance) * frame);
+				if (!decomposed)
+				{
+					return Utils::MakeShapeError(entity.GetUUID(),
+						std::format("instance {} of layer {} of the Foliage of {} cannot be placed in its body: {}", index, layerIndex,
+							Utils::DescribeEntity(entity), decomposed.error().GetMessageText()));
+				}
+				ColliderShapeDescription shape;
+				shape.Geometry = geometry;
+				shape.Position = decomposed->Translation;
+				shape.Rotation = decomposed->Rotation;
+				shape.Scale = decomposed->Scale;
+				// §9.2: a sphere or a capsule takes the largest axis of its scale.
+				if (round)
+				{
+					const glm::vec3 magnitude = glm::abs(shape.Scale);
+					shape.Scale = glm::vec3(std::max({ magnitude.x, magnitude.y, magnitude.z }));
+				}
+				// A collider too small for a shape (a hand-made .foliage may hold any positive scale, subnormals included) is refused
+				// here, naming its instance, before any shape is made (a mesh's extent is PhysicsShape::Create's to check).
+				float extent = PhysicsShape::MinColliderSize;
+				if (const CapsuleShapeGeometry* capsule = std::get_if<CapsuleShapeGeometry>(&shape.Geometry))
+					extent = 2.0f * capsule->Radius * shape.Scale.x;
+				else if (const SphereShapeGeometry* sphere = std::get_if<SphereShapeGeometry>(&shape.Geometry))
+					extent = 2.0f * sphere->Radius * shape.Scale.x;
+				else if (const BoxShapeGeometry* box = std::get_if<BoxShapeGeometry>(&shape.Geometry))
+					extent = 2.0f * std::min({ box->HalfExtents.x * std::abs(shape.Scale.x), box->HalfExtents.y * std::abs(shape.Scale.y), box->HalfExtents.z * std::abs(shape.Scale.z) });
+				if (!(extent >= PhysicsShape::MinColliderSize))
+				{
+					return Utils::MakeShapeError(entity.GetUUID(),
+						std::format("instance {} of layer {} of the Foliage of {} is too small to collide: its collider is {} m across, below the {} m a collider "
+									"needs",
+							index, layerIndex, Utils::DescribeEntity(entity), extent, PhysicsShape::MinColliderSize));
+				}
+				shape.UserData = MakeFoliageColliderUserData(static_cast<uint32_t>(layerIndex), static_cast<uint32_t>(index));
+				const glm::ivec2 key = GetFoliageCell(instance.Position);
+				cells[{ key.x, key.y }].push_back(std::move(shape));
+			}
+		}
+
+		std::vector<FoliageColliderCell> result;
+		result.reserve(cells.size());
+		for (auto& [key, colliders] : cells)
+		{
+			FoliageColliderCell& cell = result.emplace_back();
+			cell.Key = glm::ivec2(key.first, key.second);
+			cell.Shape.Colliders = std::move(colliders);
+		}
+		return result;
+	}
+
+	Status CheckFoliageColliders(ConstEntity entity, const FoliageData& instances, AssetManager& assets)
+	{
+		const FoliageComponent& foliage = entity.GetComponent<FoliageComponent>();
+		const glm::mat4 bakedScale = glm::scale(glm::mat4(1.0f), TransformSystem::GetWorldScale(entity));
+		const size_t layerCount = std::min(foliage.Layers.size(), instances.Layers.size());
+		const auto within = [](float size)
+		{
+			return size >= PhysicsShape::MinColliderSize && size <= PhysicsShape::MaxColliderSize;
+		};
+		for (size_t layerIndex = 0; layerIndex < layerCount; ++layerIndex)
+		{
+			const FoliageLayer& layer = foliage.Layers[layerIndex];
+			if (!layer.Mesh.IsValid() || layer.Collider == FoliageCollider::None)
+				continue;
+			glm::mat4 frame = glm::translate(glm::mat4(1.0f), layer.ColliderOffset);
+			// A Mesh layer: its mesh's largest extent at scale 1, where play builds the layer's one shape.
+			float meshExtent = 0.0f;
+			if (layer.Collider == FoliageCollider::Mesh)
+			{
+				frame = glm::mat4(1.0f);
+				const AssetRef<MeshData> mesh = assets.GetOrPlaceholder<MeshData>(layer.Mesh.GetHandle());
+				const glm::vec3 size = mesh->Bounds.IsEmpty() ? glm::vec3(0.0f) : mesh->Bounds.Max - mesh->Bounds.Min;
+				meshExtent = std::max({ size.x, size.y, size.z });
+				if (!within(meshExtent))
+				{
+					return Utils::MakeShapeError(entity.GetUUID(),
+						std::format("the mesh of layer {} of the Foliage of {} is {} m across at scale 1, where its collider's shape is built; a collider needs "
+									"{} m to {} m",
+							layerIndex, Utils::DescribeEntity(entity), meshExtent, PhysicsShape::MinColliderSize, PhysicsShape::MaxColliderSize));
+				}
+			}
+			const std::vector<FoliageInstance>& layerInstances = instances.Layers[layerIndex];
+			for (size_t index = 0; index < layerInstances.size(); ++index)
+			{
+				const Result<TransformDecomposition> decomposed = Utils::DecomposePlacement(bakedScale * GetFoliageInstanceMatrix(layerInstances[index]) * frame);
+				if (!decomposed)
+				{
+					return Utils::MakeShapeError(entity.GetUUID(),
+						std::format("instance {} of layer {} of the Foliage of {} cannot be placed in its body: {}", index, layerIndex,
+							Utils::DescribeEntity(entity), decomposed.error().GetMessageText()));
+				}
+				const glm::vec3 scale = glm::abs(decomposed->Scale);
+				const float largest = std::max({ scale.x, scale.y, scale.z });
+				// DescribeFoliageColliders' size rule: a sphere or a capsule at its largest axis, a box at its smallest side.
+				float extent = PhysicsShape::MinColliderSize;
+				switch (layer.Collider)
+				{
+					case FoliageCollider::None:
+						break;
+					case FoliageCollider::Capsule: extent = 2.0f * layer.ColliderRadius * largest; break;
+					case FoliageCollider::Box:
+						extent = 2.0f * std::min({ layer.ColliderHalfExtents.x * scale.x, layer.ColliderHalfExtents.y * scale.y, layer.ColliderHalfExtents.z * scale.z });
+						break;
+					case FoliageCollider::Mesh: extent = meshExtent * largest; break;
+				}
+				if (!(extent >= PhysicsShape::MinColliderSize) || (layer.Collider == FoliageCollider::Mesh && !within(extent)))
+				{
+					return Utils::MakeShapeError(entity.GetUUID(),
+						std::format("instance {} of layer {} of the Foliage of {} cannot collide: its collider is {} m across, and a collider needs {} m to {} m",
+							index, layerIndex, Utils::DescribeEntity(entity), extent, PhysicsShape::MinColliderSize, PhysicsShape::MaxColliderSize));
+				}
+			}
+		}
+		return {};
 	}
 
 }

@@ -133,7 +133,7 @@ namespace Engine {
 	struct Physics2DBodyReport
 	{
 		UUID Owner{};
-		PhysicsBodyOrigin Origin = PhysicsBodyOrigin::RigidBody;  // never Character
+		PhysicsBodyOrigin Origin = PhysicsBodyOrigin::RigidBody;  // never Character or Foliage
 		PhysicsMotionType MotionType = PhysicsMotionType::Static; // as simulated (GetMotionType's rule)
 		bool IsSensor = false;
 		uint32_t Layer = 0;

@@ -246,7 +246,10 @@ namespace Engine {
 			.Entry(PhysicsBodyOrigin::ImplicitStatic, "ImplicitStatic", "Solid colliders without a RigidBody above them: a static body.")
 			.Entry(PhysicsBodyOrigin::ImplicitSensor, "ImplicitSensor",
 				"Trigger colliders on an entity without its own RigidBody: a kinematic sensor that follows the entity.")
-			.Entry(PhysicsBodyOrigin::Character, "Character", "The owner's CharacterController; its body is the controller's inner capsule.");
+			.Entry(PhysicsBodyOrigin::Character, "Character", "The owner's CharacterController; its body is the controller's inner capsule.")
+			.Entry(PhysicsBodyOrigin::Foliage, "Foliage",
+				"One 32 m cell of a Foliage's instance colliders: a static compound body beside the composition's, which physics.bodyInfo never "
+				"reports.");
 
 		registry.Struct<PhysicsBodyInfoParams>("PhysicsBodyInfoParams", "The params of physics.bodyInfo.")
 			.Field("entity", &PhysicsBodyInfoParams::Entity, "An entity of the play scene: 16 hex digits, a unique id prefix or a path.");

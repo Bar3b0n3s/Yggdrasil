@@ -111,21 +111,57 @@ namespace Engine {
 
 	}
 
+	void SceneRenderer::State::PrepareFoliageCells(Detail::SceneRendererFrame& frame)
+	{
+		// The cache's cells (decision 3L), shared with every renderer that draws the same scatter, so an unchanged one keeps its
+		// cell objects, preparations and record ranges. A build is taken once a frame, known by its first cell object (the
+		// cache's pointer to a build moves when it adds another): the set holds each cell once, since a cell's record range is
+		// keyed by the cell (the W49.2 CPU review's finding 1).
+		TakenFoliageBuilds.clear();
+		for (const FoliageItem& item : frame.Snapshot->Foliage)
+		{
+			const std::vector<Ref<const RenderStaticCell>>* built = Cache->GetFoliageCells(item);
+			if (built == nullptr || built->empty())
+				continue; // reported by the cache (the scatter draws nothing), or nothing to draw
+			if (std::ranges::find(TakenFoliageBuilds, built->front().get()) != TakenFoliageBuilds.end())
+				continue;
+			TakenFoliageBuilds.push_back(built->front().get());
+			frame.FoliageCellCount += static_cast<uint32_t>(built->size());
+			for (const Ref<const RenderStaticCell>& cell : *built)
+				frame.FoliageInstances += static_cast<uint32_t>(cell->Items.size());
+			CombinedStaticSet.Cells.insert(CombinedStaticSet.Cells.end(), built->begin(), built->end());
+		}
+		TakenFoliageBuilds.clear();
+	}
+
 	void SceneRenderer::State::PrepareStaticSet(Detail::SceneRendererFrame& frame)
 	{
 		frame.StaticCells.clear();
 		frame.StaticInstances = nullptr;
 		const RenderSnapshot& snapshot = *frame.Snapshot;
-		const RenderStaticSet* set = snapshot.StaticSet.get();
+		const RenderStaticSet* staticSet = snapshot.StaticSet.get();
+		const size_t staticCells = staticSet != nullptr ? staticSet->Cells.size() : 0;
+		// M49 (decision 3F): the Foliage items' cells after the static set's, as one set in the renderer's storage, emptied
+		// (its capacity kept) when this function returns, so no cell reference outlives the frame; a render without them hands
+		// the snapshot's set on as it is.
+		if (!snapshot.Foliage.empty())
+		{
+			if (staticSet != nullptr)
+				CombinedStaticSet.Cells.assign(staticSet->Cells.begin(), staticSet->Cells.end());
+			PrepareFoliageCells(frame);
+		}
+		const bool foliage = CombinedStaticSet.Cells.size() > staticCells;
+		const RenderStaticSet* set = foliage ? &CombinedStaticSet : staticSet;
 		if (set == nullptr || set->Cells.empty())
 		{
 			// Nothing static: the cells and the keys go, with every GPU object they hold.
 			ClearStaticKeys();
+			CombinedStaticSet.Cells.clear();
 			return;
 		}
-		frame.StaticCellCount = static_cast<uint32_t>(set->Cells.size());
-		for (const Ref<const RenderStaticCell>& cell : set->Cells)
-			frame.StaticItems += static_cast<uint32_t>(cell->Items.size());
+		frame.StaticCellCount = static_cast<uint32_t>(staticCells);
+		for (size_t index = 0; index < staticCells; ++index)
+			frame.StaticItems += static_cast<uint32_t>(set->Cells[index]->Items.size());
 
 		// The key tables start afresh once they hold more than twice the keys in use and the slack (cells prepared again with
 		// other keys leave theirs behind, unused), every cell prepared again with them.
@@ -136,9 +172,10 @@ namespace Engine {
 		Result<std::vector<uint32_t>> firsts = Cache->AcquireStaticRecords(*set);
 		if (!firsts.has_value())
 		{
-			frame.KeepFirstError(std::unexpected(
-				std::move(firsts).error().WithContext(std::format("while writing the {} records of the static set's {} cells; its items are not drawn this render",
-					frame.StaticItems, frame.StaticCellCount))));
+			frame.KeepFirstError(std::unexpected(std::move(firsts).error().WithContext(
+				std::format("while writing the {} records of the static set's {} cells and the scatter's {} instances in {} cells; none is drawn this render",
+					frame.StaticItems, frame.StaticCellCount, frame.FoliageInstances, frame.FoliageCellCount))));
+			CombinedStaticSet.Cells.clear();
 			return;
 		}
 		frame.StaticInstances = Cache->GetStaticRecordBuffer();
@@ -187,7 +224,7 @@ namespace Engine {
 				found->second = std::move(prepared);
 			}
 			found->second.Used = true;
-			frame.StaticCells.push_back({ .Prepared = &found->second, .FirstRecord = (*firsts)[index] });
+			frame.StaticCells.push_back({ .Prepared = &found->second, .FirstRecord = (*firsts)[index], .Foliage = index >= staticCells });
 		}
 		for (auto entry = StaticCells.begin(); entry != StaticCells.end();)
 		{
@@ -201,6 +238,7 @@ namespace Engine {
 		}
 		if (StaticBuckets.size() < StaticKeys.size())
 			StaticBuckets.resize(StaticKeys.size());
+		CombinedStaticSet.Cells.clear();
 	}
 
 	Detail::SceneRendererStaticCell SceneRenderer::State::PrepareStaticCell(const Ref<const RenderStaticCell>& cell)
@@ -279,13 +317,16 @@ namespace Engine {
 			entry.LodCount = static_cast<uint32_t>(std::min<size_t>(mirror.LodScreenSizes.size(), entry.LodScreenSizes.size()));
 			std::copy_n(mirror.LodScreenSizes.begin(), entry.LodCount, entry.LodScreenSizes.begin());
 			entry.MeshBounds = mirror.Bounds;
-			entry.Distance = item.Distance;
+			// M49 (decision 3D): the item's distance resolved against its mesh's own, so the cell's distance cull, the views'
+			// levels and the casters' read the same distance; a reimport changes the mirror's version, which prepares the cell
+			// again.
+			entry.Distance = ResolveMeshDrawDistance(item.Distance, mirror.CullDistance);
 			++prepared.DrawableItems;
 			prepared.Centres.Extend(ComputeMeshLodSphere(entry.MeshBounds, item.World).Center);
-			if (item.Distance.CullDistance > 0.0f)
+			if (entry.Distance.CullDistance > 0.0f)
 			{
 				++prepared.DistanceItems;
-				prepared.MaxCullDistance = std::max(prepared.MaxCullDistance, item.Distance.CullDistance);
+				prepared.MaxCullDistance = std::max(prepared.MaxCullDistance, entry.Distance.CullDistance);
 			}
 			else
 				prepared.MaxCullDistance = std::numeric_limits<float>::infinity();
@@ -582,7 +623,10 @@ namespace Engine {
 				continue;
 			}
 			if (main)
-				++frame.StaticCellsVisible;
+			{
+				// M49 (decision 3K): a foliage cell counts in the scatter's counters, never the static set's.
+				++(reference.Foliage ? frame.FoliageCellsVisible : frame.StaticCellsVisible);
+			}
 			for (uint32_t itemIndex = 0; itemIndex < cell.Items.size(); ++itemIndex)
 			{
 				const Detail::SceneRendererStaticItem& item = cell.Items[itemIndex];
@@ -647,7 +691,7 @@ namespace Engine {
 				}
 				if (drawn && main)
 				{
-					++frame.StaticVisibleItems;
+					++(reference.Foliage ? frame.FoliageInstancesVisible : frame.StaticVisibleItems);
 					if (lods.CrossFade)
 						++Stats.LodCrossFades;
 				}
@@ -692,6 +736,9 @@ namespace Engine {
 		std::vector<uint32_t> items;
 		for (const Detail::SceneRendererStaticCellRef& reference : frame.StaticCells)
 		{
+			// M49 (decision 3F): selecting a Foliage's entity outlines none of its instances (a kept limit, Backlog §6).
+			if (reference.Foliage)
+				continue;
 			const Detail::SceneRendererStaticCell& cell = *reference.Prepared;
 			items.clear();
 			for (const UUID& entity : snapshot.SelectedEntities)
@@ -757,6 +804,8 @@ namespace Engine {
 		frame.StaticShadows = {};
 		frame.StaticCellsVisible = 0;
 		frame.StaticVisibleItems = 0;
+		frame.FoliageCellsVisible = 0;
+		frame.FoliageInstancesVisible = 0;
 		InstanceIndices.clear();
 	}
 

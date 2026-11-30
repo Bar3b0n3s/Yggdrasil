@@ -41,6 +41,7 @@
 #include "Engine/Scene/Components/SpotLightComponent.h"
 #include "Engine/Scene/Components/StaticComponent.h"
 #include "Engine/Scene/Entity.h"
+#include "Engine/Scene/FoliageValidation.h"
 #include "Engine/Scene/LoadReport.h"
 #include "Engine/Scene/NavigationValidation.h"
 #include "Engine/Scene/Physics2DValidation.h"
@@ -1393,12 +1394,13 @@ end
 			// BoneAttachmentDiagnosticCodes, then M42's PlanarReflectionDiagnosticCodes), and phase 8's in train order (M43's
 			// StaticSceneryDiagnosticCodes, then M44's PhysicsMassDiagnosticCodes and PhysicsVehicleDiagnosticCodes, then M45's
 			// SkyDiagnosticCodes, then M47's WaterDiagnosticCodes), and phase 9's in train order (M50's SubSceneDiagnosticCodes, then
-			// M51's NavLinkDiagnosticCodes); M46's ASSET_LOD_INVALID, an asset code (Asset/AssetDiagnostic.h), counted in the constant.
+			// M51's NavLinkDiagnosticCodes, then M49's FoliageDiagnosticCodes); M46's ASSET_LOD_INVALID, an asset code
+			// (Asset/AssetDiagnostic.h), counted in the constant.
 			CHECK(codes.size()
 				== 60 + PhysicsDiagnosticCodes.size() + Physics2DDiagnosticCodes.size() + PhysicsSurfaceDiagnosticCodes.size() + PhysicsJointDiagnosticCodes.size()
 					+ BoneAttachmentDiagnosticCodes.size() + PlanarReflectionDiagnosticCodes.size() + StaticSceneryDiagnosticCodes.size()
 					+ PhysicsMassDiagnosticCodes.size() + PhysicsVehicleDiagnosticCodes.size() + SkyDiagnosticCodes.size()
-					+ WaterDiagnosticCodes.size() + SubSceneDiagnosticCodes.size() + NavLinkDiagnosticCodes.size());
+					+ WaterDiagnosticCodes.size() + SubSceneDiagnosticCodes.size() + NavLinkDiagnosticCodes.size() + FoliageDiagnosticCodes.size());
 			std::vector<std::string_view> sorted(codes.begin(), codes.end());
 			std::sort(sorted.begin(), sorted.end());
 			CHECK(std::adjacent_find(sorted.begin(), sorted.end()) == sorted.end());
@@ -1464,8 +1466,9 @@ end
 			// (Docs/Decisions/0062-m44-wheeled-vehicles.md decision 3), then M45's SKY_LIGHT_INVALID, SKY_ENVIRONMENT_IGNORED and
 			// PROBE_NOT_RELIGHTABLE (Docs/Decisions/0063-m45-sky-and-time-of-day.md decision 3), then M46's ASSET_LOD_INVALID
 			// (Docs/Decisions/0064-m46-mesh-lods-draw-distance-and-wind.md decision 3I), then M47's WATER_INVALID,
-			// WATER_WAVES_TOO_STEEP and PHYSICS_BUOYANCY_INVALID (Docs/Decisions/0065-m47-water.md decision 3), the last lander's
-			// block ending the list.
+			// WATER_WAVES_TOO_STEEP and PHYSICS_BUOYANCY_INVALID (Docs/Decisions/0065-m47-water.md decision 3), then phase 9's in
+			// train order: M49's FOLIAGE_INVALID and FOLIAGE_OFF_TERRAIN (Docs/Decisions/0068-m49-scatter.md decision 3I), the last
+			// lander's block ending the list.
 			CHECK(position(NavMeshStaleCode) + 1 == position(PhysicsSurfaceUnusedCode));
 			CHECK(position(PhysicsSurfaceUnusedCode) + 1 == position(PhysicsJointInvalidCode));
 			CHECK(position(PhysicsJointInvalidCode) + 1 == position(AnimationAttachmentInvalidCode));
@@ -1484,7 +1487,9 @@ end
 			CHECK(position(SubSceneInvalidCode) + 1 == position(SubSceneNestedCode));
 			CHECK(position(SubSceneNestedCode) + 1 == position(SubSceneSettingsIgnoredCode));
 			CHECK(position(SubSceneSettingsIgnoredCode) + 1 == position(NavLinkInvalidCode));
-			CHECK(codes.back() == NavLinkInvalidCode);
+			CHECK(position(NavLinkInvalidCode) + 1 == position(FoliageInvalidCode));
+			CHECK(position(FoliageInvalidCode) + 1 == position(FoliageOffTerrainCode));
+			CHECK(codes.back() == FoliageOffTerrainCode);
 			CHECK(position(AudioNoListenerCode) + 1 == position(AudioMultiplePrimaryListenersCode));
 			CHECK(position(AudioMultiplePrimaryListenersCode) < position(RenderLightLimitExceededCode));
 			CHECK(position(RenderLightLimitExceededCode) < position(BuildStartSceneMissingCode));

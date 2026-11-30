@@ -57,11 +57,14 @@ PERF_REPORT_NAME = "Perf.json"
 # underwater view and its 64 floating boats, Skerries' brief S01's cost check, Docs/Decisions/0065-m47-water.md decision
 # 3; M50's activation tick of a 1,500-entity island beside a 6,000-entity world, a 60 Hz frame's 16 ms, Skerries' brief
 # S06, Docs/Decisions/0069-m50-island-scenes-in-one-world.md decision 3K; M51's tiled bake of a 1.6 km field, half its
-# call's 600 s timeout, Docs/Decisions/0070-m51-tiled-navigation.md decision 3K). Exceeding one is a warning.
+# call's 600 s timeout, Docs/Decisions/0070-m51-tiled-navigation.md decision 3K; M49's scatter of about 26,000
+# instances on a 1 km island at 1920 x 1080, the Skerries brief S04's Landfall, its CPU and its GPU,
+# Docs/Decisions/0068-m49-scatter.md decision 3K). Exceeding one is a warning.
 BUDGETS = {"playCopy/1000Entities": 30.0, "fog/Fog/gpuCostMs": 0.5, "navigation/150Agents/tickMs": 8.0,
            "reflections/Mirrors3/gpuMs": 2.0, "staticScenery/20000Entities/cpuMs": 2.0, "sky/Static/gpuMs": 0.3,
            "sky/Turning/gpuMs": 0.6, "lod/Forest/gpuMs": 3.0, "water/Ocean/gpuMs": 1.0, "water/Underwater/gpuMs": 0.3,
-           "water/Buoyancy64/tickMs": 1.0, "subScenes/Activate1500/tickMs": 16.0, "navigation/Bake1600m/seconds": 300.0}
+           "water/Buoyancy64/tickMs": 1.0, "subScenes/Activate1500/tickMs": 16.0, "navigation/Bake1600m/seconds": 300.0,
+           "foliage/Landfall26k/cpuMs": 1.0, "foliage/Landfall26k/gpuMs": 3.0}
 
 _CAPTURE_MEMBERS = {"format": str, "version": int, "commit": str, "config": str, "host": dict, "metrics": list,
                     "scenes": list, "warnings": list}

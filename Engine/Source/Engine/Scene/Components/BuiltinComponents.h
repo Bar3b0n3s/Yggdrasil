@@ -18,6 +18,7 @@
 #include "Engine/Scene/Components/DistanceJointComponent.h"
 #include "Engine/Scene/Components/EnvironmentComponent.h"
 #include "Engine/Scene/Components/FixedJointComponent.h"
+#include "Engine/Scene/Components/FoliageComponent.h"
 #include "Engine/Scene/Components/FogComponent.h"
 #include "Engine/Scene/Components/HingeJointComponent.h"
 #include "Engine/Scene/Components/IDComponent.h"
@@ -125,9 +126,10 @@ namespace Engine {
 		// ledger: M26's components go in categories of their own after Animation, in that order; M24 adds none. M33's
 		// ParticleLook follows the ParticleEmitter in Particles (Docs/Decisions/0048-m33-particle-look.md decision 1; ADR 0042's
 		// phase-5 ledger, the ParticleEmitter and categories rows). M42's PlanarReflection follows the ReflectionProbe in Probes
-		// (Docs/Decisions/0059-m42-planar-reflections.md decision 3; its ledger's BuiltinComponents row).
+		// (Docs/Decisions/0059-m42-planar-reflections.md decision 3; its ledger's BuiltinComponents row). M49's Foliage follows the
+		// TerrainCollider in Terrain (Docs/Decisions/0068-m49-scatter.md decision 3B; ADR 0060's phase 9 ledger, the components row).
 		ParticleEmitterComponent, ParticleLookComponent, IrradianceVolumeComponent, ReflectionProbeComponent, PlanarReflectionComponent,
-		TerrainComponent, TerrainColliderComponent,
+		TerrainComponent, TerrainColliderComponent, FoliageComponent,
 		// MaterialParameters (Registration/MaterialParametersRegistration.cpp; M31, Docs/Decisions/0046-m31-material-parameters.md
 		// decision 1). ADR 0042's phase-5 ledger: phase 5's categories (M30's Navigation, M31's MaterialParameters, M32's Fog)
 		// are appended after Terrain in landing order.

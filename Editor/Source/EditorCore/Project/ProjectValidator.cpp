@@ -12,6 +12,7 @@
 #include "Engine/App/EngineContext.h"
 #include "Engine/Asset/AssetMetadata.h"
 #include "Engine/Asset/AssetRegistry.h"
+#include "Engine/Asset/FoliageData.h"
 #include "Engine/Asset/ScriptData.h"
 #include "Engine/Asset/SpriteSheetData.h"
 #include "Engine/Asset/TilemapData.h"
@@ -42,6 +43,7 @@
 #include "Engine/Scene/Components/AudioListenerComponent.h"
 #include "Engine/Scene/Components/CameraComponent.h"
 #include "Engine/Scene/Components/DirectionalLightComponent.h"
+#include "Engine/Scene/Components/FoliageComponent.h"
 #include "Engine/Scene/Components/PointLightComponent.h"
 #include "Engine/Scene/Components/PrefabInstanceComponent.h"
 #include "Engine/Scene/Components/RigidBodyComponent.h"
@@ -57,6 +59,7 @@
 #include "Engine/Scene/Components/UiTextInputComponent.h"
 #include "Engine/Scene/Components/UiToggleComponent.h"
 #include "Engine/Scene/Entity.h"
+#include "Engine/Scene/FoliageValidation.h"
 #include "Engine/Scene/LoadReport.h"
 #include "Engine/Scene/Migrations.h"
 #include "Engine/Scene/NavigationValidation.h"
@@ -263,6 +266,11 @@ namespace Engine {
 			// (ADR 0060's phase 9 ledger: after M50's three), an array of its own (NavLinkDiagnosticCodes), checked inside
 			// CheckNavigation after the mesh's codes.
 			NavLinkInvalidCode,
+			// M49 (Scene/FoliageValidation.h, Docs/Decisions/0068-m49-scatter.md decision 3I), appended in train order (phase 9's
+			// ledger: after phase 8's PHYSICS_BUOYANCY_INVALID and the earlier phase 9 landers' codes), an array of its own
+			// (FoliageDiagnosticCodes).
+			FoliageInvalidCode,
+			FoliageOffTerrainCode,
 		};
 
 		// The documentation of every code, in ValidatorCodes order (M14, ADR 0022 decision 10): Docs/Reference/Validation.md, the
@@ -618,6 +626,14 @@ namespace Engine {
 				"none of its agent types because the bake could not join an end to the mesh.",
 				"Name the Navigation component's agent types, keep both ends within 16,384 m of the origin, bring End within a tile of the "
 				"entity, and put both ends on the mesh within the link's Radius and the agent types' MaxStep; then bake again." },
+			ValidationCodeInfo{ FoliageInvalidCode, "Warning", false,
+				"A Foliage's instances hold a layer the component does not define (past its Layers), or a layer whose Mesh is null: those instances "
+				"draw and collide nothing.",
+				"Add the missing layer to the Foliage or set the layer's Mesh; or clear the layer's instances with foliage.edit {tool: \"Clear\"}." },
+			ValidationCodeInfo{ FoliageOffTerrainCode, "Warning", false,
+				"Some instances of a Foliage layer stand outside the terrain, or more than 1 cm off its surface less the layer's SinkDepth: a resculpt "
+				"left them where they were, so they float or sink.",
+				"Snap them back onto the surface with foliage.edit {tool: \"Snap\", layer}, or erase them." },
 		};
 
 		// The code documentation lists exactly the codes, in order.
@@ -1629,6 +1645,63 @@ namespace Engine {
 			}
 		}
 
+		// The foliage checks of §13.7 (M49, Scene/FoliageValidation.h): FOLIAGE_INVALID and FOLIAGE_OFF_TERRAIN on each Foliage
+		// they name, its instances and its terrain's heightfield loaded through the editor's asset manager. Neither is fixable.
+		static void CheckFoliage(const EditorContext& editor, const CheckedScene& checked, std::vector<CollectedDiagnostic>& diagnostics)
+		{
+			AssetManager* assets = editor.GetEngine().GetAssetManager();
+			if (assets == nullptr)
+				return;
+			for (FoliageSceneIssue& issue : FindFoliageIssues(*checked.Target, *assets))
+			{
+				DiagnosticSite site;
+				site.File = checked.File;
+				site.Entity = FormatOptionalUUID(issue.Entity);
+				site.Component = issue.Component;
+				site.Field = issue.Field;
+				diagnostics.push_back(MakeDiagnostic(issue.Code, issue.Severity, std::move(issue.Message), site, std::move(issue.Hint), false));
+			}
+			// The foliage bodies' run-time refusals at edit time, with their codes (PhysicsValidation.h's promise that edit time
+			// and run time agree; the W49.2 CPU review's finding 4): a colliding Foliage's undeclared CollisionLayer and the
+			// colliders CheckFoliageColliders refuses (DescribeFoliageColliders' rules, building no geometry), as
+			// PhysicsSystemFoliage.cpp's MakeFoliageBodies reports them in play.
+			checked.Target->ForEachCanonical([&checked, assets, &diagnostics](ConstEntity entity)
+			{
+				const FoliageComponent* foliage = entity.TryGetComponent<FoliageComponent>();
+				if (foliage == nullptr || entity.HasComponent<HierarchyDisabledTag>() || !foliage->Instances.IsValid() || !HasFoliageColliders(*foliage))
+					return;
+				DiagnosticSite site;
+				site.File = checked.File;
+				site.Entity = FormatOptionalUUID(entity.GetUUID());
+				site.Component = "Foliage";
+				if (checked.Layers != nullptr && !checked.Layers->FindLayer(foliage->CollisionLayer).has_value())
+				{
+					site.Field = "CollisionLayer";
+					diagnostics.push_back(MakeDiagnostic(PhysicsUnknownLayerCode, DiagnosticSeverity::Error,
+						std::format("the Foliage of '{}' names the layer '{}', which the project's physics settings do not declare; its bodies use layer '{}'",
+							entity.GetName(), foliage->CollisionLayer, DefaultPhysicsLayerName),
+						site, "declare the layer in Physics.Layers with project.setSettings, or name a declared layer", false));
+				}
+				const AssetHandle handle = foliage->Instances.GetHandle();
+				if (assets->GetAssetType(handle) != AssetType::Foliage)
+					return;
+				const Result<AssetRef<Asset>> loaded = assets->Load(handle);
+				const AssetRef<FoliageData> instances = loaded.has_value() ? AssetCast<FoliageData>(*loaded) : nullptr;
+				if (instances == nullptr)
+					return;
+				const Status colliders = CheckFoliageColliders(entity, *instances, *assets);
+				if (!colliders)
+				{
+					site.Field = "Instances";
+					diagnostics.push_back(MakeDiagnostic(PhysicsInvalidShapeCode, DiagnosticSeverity::Error,
+						std::format("the foliage bodies of '{}' cannot be made: {}", entity.GetName(), colliders.error().GetMessageText()), site,
+						"give the colliding layers colliders of at least 2 mm at the instances' scales, or Snap or replace the instances that are too small; a Mesh "
+						"layer's model must be 2 mm to 100 km across at scale 1, where play builds its shape: use another model, or a Capsule or Box collider",
+						false));
+				}
+			});
+		}
+
 		static Status CheckRenderScene(const EditorContext& editor, const CheckedScene& checked, std::vector<CollectedDiagnostic>& diagnostics)
 		{
 			const auto render = EvaluateRenderSceneValidation(*checked.Target, *editor.GetEngine().GetAssetManager());
@@ -1934,6 +2007,8 @@ namespace Engine {
 			CheckWater(checked, diagnostics);
 			// M50 (phase 9's ledger: after M47's CheckWater, the first of the phase's checks).
 			CheckSubScenes(editor, checked, diagnostics);
+			// M49 (phase 9's ledger: after M47's CheckWater and M50's CheckSubScenes).
+			CheckFoliage(editor, checked, diagnostics);
 			return CheckRenderScene(editor, checked, diagnostics);
 		}
 

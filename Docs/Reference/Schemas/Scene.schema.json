@@ -3259,6 +3259,42 @@
 			},
 			"additionalProperties": false
 		},
+		"Foliage": {
+			"description": "A terrain's scatter: instances of a few meshes placed by foliage.edit, drawn instanced and culled by cell without an entity each, with optional static colliders.",
+			"type": "object",
+			"properties": {
+				"Instances": {
+					"description": "The .foliage asset holding where each layer's instances stand, in the terrain's local space; null draws and collides nothing (foliage.edit makes one at the first edit).",
+					"type": ["string", "null"],
+					"pattern": "^([0-9a-fA-F]{16}|Assets/.+|engine://.+)$",
+					"x-assetType": "Foliage"
+				},
+				"Layers": {
+					"description": "At most sixteen layers; layer k draws and collides the instances' layer k, so reordering or removing layers reassigns or drops their instances.",
+					"type": "array",
+					"items": {
+						"$ref": "#/$defs/FoliageLayer"
+					}
+				},
+				"CollisionLayer": {
+					"description": "Physics layer name from project settings, of every foliage body of the entity.",
+					"type": "string"
+				},
+				"Friction": {
+					"description": "The friction coefficient of every foliage body of the entity; a contact uses the geometric mean of its two sides' values.",
+					"type": "number",
+					"minimum": 0,
+					"maximum": 1000
+				},
+				"Restitution": {
+					"description": "The bounciness of every foliage body of the entity, from 0 to 1; a contact uses the larger of its two sides' values.",
+					"type": "number",
+					"minimum": 0,
+					"maximum": 1
+				}
+			},
+			"additionalProperties": false
+		},
 		"MaterialParameters": {
 			"description": "Per-entity overrides on top of every material of the entity's MeshRenderer: a tint, an added glow, a texture offset and scroll, a dissolve with a glowing edge, and a dithered fade; they keep instancing and work on skinned meshes.",
 			"type": "object",
@@ -4289,7 +4325,7 @@
 			"type": "object",
 			"properties": {
 				"CullDistance": {
-					"description": "Beyond this distance from a view's camera, in metres, the mesh draws and casts nothing in that view, fading out across the last FadeWidth of it; 0 leaves only the camera's FarClip.",
+					"description": "Beyond this distance from a view's camera, in metres, the mesh draws and casts nothing in that view, fading out across the last FadeWidth of it; 0 takes the mesh's own draw distance (its import setting CullDistance), and 0 on both leaves only the camera's FarClip.",
 					"type": "number",
 					"minimum": 0,
 					"maximum": 100000
@@ -5005,6 +5041,193 @@
 			},
 			"additionalProperties": false
 		},
+		"FoliageLayer": {
+			"description": "One layer of a Foliage: the mesh its instances draw, how far, their collider and the rules foliage.edit places them by.",
+			"type": "object",
+			"properties": {
+				"Mesh": {
+					"description": "The mesh every instance of the layer draws; null draws and collides nothing.",
+					"type": ["string", "null"],
+					"pattern": "^([0-9a-fA-F]{16}|Assets/.+|engine://.+)$",
+					"x-assetType": "Mesh"
+				},
+				"Materials": {
+					"description": "One material per submesh; an empty list or a null slot uses the mesh's default material for that submesh.",
+					"type": "array",
+					"items": {
+						"type": ["string", "null"],
+						"pattern": "^([0-9a-fA-F]{16}|Assets/.+|engine://.+)$",
+						"x-assetType": "Material"
+					}
+				},
+				"CastShadows": {
+					"description": "Whether the instances cast shadows.",
+					"type": "boolean"
+				},
+				"ReceiveShadows": {
+					"description": "Whether shadows fall on the instances.",
+					"type": "boolean"
+				},
+				"CullDistance": {
+					"description": "Beyond this distance from a view's camera, in metres, an instance draws and casts nothing in that view, fading out across the last FadeWidth of it; 0 takes the mesh's own draw distance (its import setting), and 0 on both leaves only the camera's FarClip.",
+					"type": "number",
+					"minimum": 0,
+					"maximum": 100000
+				},
+				"LodBias": {
+					"description": "Multiplies an instance's screen size before its mesh's level switches compare it: 2 keeps each finer level until half its switch size.",
+					"type": "number",
+					"minimum": 0.01,
+					"maximum": 100
+				},
+				"ShadowLodOffset": {
+					"description": "How many levels coarser than its view's level an instance's shadow draws, clamped to the mesh's last level.",
+					"type": "integer",
+					"minimum": 0,
+					"maximum": 4
+				},
+				"FadeWidth": {
+					"description": "The band around each level switch, and before the cull distance, as a share of it, across which two levels cross-fade by dither (or the last fades out); 0 switches sharply.",
+					"type": "number",
+					"minimum": 0,
+					"maximum": 0.5
+				},
+				"Collider": {
+					"description": "The static collider of each instance in the Foliage's physics bodies.",
+					"enum": ["None", "Capsule", "Box", "Mesh"]
+				},
+				"ColliderRadius": {
+					"description": "A Capsule collider's radius at the instance's scale 1, in metres.",
+					"type": "number",
+					"minimum": 0.001,
+					"maximum": 1000
+				},
+				"ColliderHeight": {
+					"description": "A Capsule collider's height in all, its hemispheres included, at the instance's scale 1, in metres; below twice the radius the capsule is a sphere.",
+					"type": "number",
+					"minimum": 0.001,
+					"maximum": 1000
+				},
+				"ColliderHalfExtents": {
+					"description": "A Box collider's half extents at the instance's scale 1, in metres.",
+					"type": "array",
+					"prefixItems": [
+						{
+							"type": "number",
+							"minimum": 0.001,
+							"maximum": 1000
+						},
+						{
+							"type": "number",
+							"minimum": 0.001,
+							"maximum": 1000
+						},
+						{
+							"type": "number",
+							"minimum": 0.001,
+							"maximum": 1000
+						}
+					],
+					"minItems": 3,
+					"maxItems": 3
+				},
+				"ColliderOffset": {
+					"description": "The Capsule's or the Box's centre in the instance's frame at its scale 1, in metres (above its base along its up axis by default).",
+					"type": "array",
+					"prefixItems": [
+						{
+							"type": "number",
+							"minimum": -1000,
+							"maximum": 1000
+						},
+						{
+							"type": "number",
+							"minimum": -1000,
+							"maximum": 1000
+						},
+						{
+							"type": "number",
+							"minimum": -1000,
+							"maximum": 1000
+						}
+					],
+					"minItems": 3,
+					"maxItems": 3
+				},
+				"Spacing": {
+					"description": "foliage.edit's Fill and Paint: the step of the jittered grid candidates are placed on, in metres; at most one instance a grid cell.",
+					"type": "number",
+					"minimum": 0.05,
+					"maximum": 100
+				},
+				"LayerDensities": {
+					"description": "foliage.edit's Fill and Paint: per terrain layer (at most four), the share of grid cells that grow an instance where that layer covers the terrain, each from 0 to 1; a missing entry is 0, and the terrain's splat map weighs the entries.",
+					"type": "array",
+					"items": {
+						"type": "number"
+					}
+				},
+				"MinSlope": {
+					"description": "foliage.edit's Fill and Paint: the gentlest slope an instance grows on, in degrees from level.",
+					"type": "number",
+					"minimum": 0,
+					"maximum": 90
+				},
+				"MaxSlope": {
+					"description": "foliage.edit's Fill and Paint: the steepest slope an instance grows on, in degrees from level.",
+					"type": "number",
+					"minimum": 0,
+					"maximum": 90
+				},
+				"MinHeight": {
+					"description": "foliage.edit's Fill and Paint: the lowest surface an instance grows on, in metres above the terrain's origin.",
+					"type": "number",
+					"minimum": 0,
+					"maximum": 100000
+				},
+				"MaxHeight": {
+					"description": "foliage.edit's Fill and Paint: the highest surface an instance grows on, in metres above the terrain's origin.",
+					"type": "number",
+					"minimum": 0,
+					"maximum": 100000
+				},
+				"MinScale": {
+					"description": "foliage.edit's Fill, Paint and Place: the smallest uniform scale an instance takes.",
+					"type": "number",
+					"minimum": 0.001,
+					"maximum": 100
+				},
+				"MaxScale": {
+					"description": "foliage.edit's Fill, Paint and Place: the largest uniform scale an instance takes.",
+					"type": "number",
+					"minimum": 0.001,
+					"maximum": 100
+				},
+				"RandomYaw": {
+					"description": "foliage.edit's Fill, Paint and Place: whether each instance takes a seeded turn about its up axis.",
+					"type": "boolean"
+				},
+				"AlignToNormal": {
+					"description": "foliage.edit's Fill, Paint, Place and Snap: how far an instance's up axis leans from the terrain's up towards the surface's normal, from 0 (upright) to 1.",
+					"type": "number",
+					"minimum": 0,
+					"maximum": 1
+				},
+				"SinkDepth": {
+					"description": "foliage.edit: how deep an instance's base sits below the surface, in metres (negative lifts it).",
+					"type": "number",
+					"minimum": -10,
+					"maximum": 10
+				},
+				"Seed": {
+					"description": "foliage.edit's Fill, Paint and Place: the seed of the layer's jitter, keep test, yaw, scale and tilt.",
+					"type": "integer",
+					"minimum": 0,
+					"maximum": 4294967295
+				}
+			},
+			"additionalProperties": false
+		},
 		"NavAgentType": {
 			"description": "One kind of agent the scene's navigation mesh is baked for, which queries name.",
 			"type": "object",
@@ -5362,6 +5585,9 @@
 						},
 						"TerrainCollider": {
 							"$ref": "#/$defs/TerrainCollider"
+						},
+						"Foliage": {
+							"$ref": "#/$defs/Foliage"
 						},
 						"MaterialParameters": {
 							"$ref": "#/$defs/MaterialParameters"

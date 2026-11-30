@@ -25,8 +25,14 @@
 #include <Jolt/Physics/EPhysicsUpdateError.h>
 
 #include <algorithm>
+#include <array>
 #include <bit>
+#include <format>
 #include <limits>
+#include <span>
+#include <string_view>
+#include <utility>
+#include <vector>
 
 // The world's queries are in PhysicsWorldQueries.cpp.
 
@@ -39,6 +45,17 @@ namespace Engine {
 		{
 			JPH::BodyID ID{};
 			JPH::EMotionType MotionType = JPH::EMotionType::Static;
+		};
+
+		// A body CreateBodies is about to make (Utils::PrepareBody): its Jolt settings, the record the world keeps of it (its ID
+		// set once Jolt made it) and the starting velocities it takes before it joins the broad phase.
+		struct PreparedBody
+		{
+			JPH::BodyCreationSettings Settings{};
+			Detail::PhysicsBodyRecord Record{};
+			bool IsStatic = false;
+			JPH::Vec3 LinearVelocity = JPH::Vec3::sZero();
+			JPH::Vec3 AngularVelocity = JPH::Vec3::sZero();
 		};
 
 	}
@@ -306,6 +323,148 @@ namespace Engine {
 			return text;
 		}
 
+		// CreateBody's checks of `description` after its shape's, and the body it gives (`shape` is its PhysicsShape's Jolt
+		// shape, `hasMesh` whether that holds a triangle mesh or a height field, `collider` its first collider's user data):
+		// BodyDescription's safety rules applied (PhysicsWorld.h), every value Jolt would assert on refused or made safe.
+		[[nodiscard]] static Result<PreparedBody> PrepareBody(const PhysicsWorldSpecification& specification, const Detail::PhysicsCollisionGroups& groups,
+			const BodyDescription& description, const JPH::Shape& shape, bool hasMesh, uint32_t collider)
+		{
+			if (!IsKnownMotionType(description.MotionType))
+				return MakeError(ErrorCode::InvalidArgument, "unknown motion type {}", std::to_underlying(description.MotionType));
+			if (!IsKnownMotionQuality(description.MotionQuality))
+				return MakeError(ErrorCode::InvalidArgument, "unknown motion quality {}", std::to_underlying(description.MotionQuality));
+			if (!Detail::IsFinite(description.Pose.Position))
+				return MakeError(ErrorCode::InvalidArgument, "the position ({}, {}, {}) is not finite", description.Pose.Position.x, description.Pose.Position.y,
+					description.Pose.Position.z);
+			if (!IsWithinPhysicsRange(description.Pose.Position))
+			{
+				return MakeError(ErrorCode::InvalidArgument, "the position ({}, {}, {}) is out of range: each coordinate must be at most {} m", description.Pose.Position.x,
+					description.Pose.Position.y, description.Pose.Position.z, MaxPhysicsCoordinate);
+			}
+			if (!IsPhysicsUnitRotation(description.Pose.Rotation))
+				return MakeError(ErrorCode::InvalidArgument, "the rotation is not a finite unit quaternion");
+			if (description.Layer >= specification.Layers.GetLayerCount())
+				return MakeError(ErrorCode::InvalidArgument, "layer {} is not one of the world's {} layers", description.Layer, specification.Layers.GetLayerCount());
+			if ((std::to_underlying(description.AllowedDofs) & ~std::to_underlying(PhysicsDofs::All)) != 0)
+				return MakeError(ErrorCode::InvalidArgument, "AllowedDofs holds unknown flags 0x{:02x}", std::to_underlying(description.AllowedDofs));
+
+			const std::array<std::pair<std::string_view, float>, 8> scalars = { {
+				{ "Mass", description.Mass },
+				{ "Friction", description.Friction },
+				{ "Restitution", description.Restitution },
+				{ "LinearDamping", description.LinearDamping },
+				{ "AngularDamping", description.AngularDamping },
+				{ "GravityFactor", description.GravityFactor },
+				{ "MaxLinearVelocity", description.MaxLinearVelocity },
+				{ "MaxAngularVelocity", description.MaxAngularVelocity },
+			} };
+			for (const auto& [name, value] : scalars)
+			{
+				if (!Detail::IsFinite(value))
+					return MakeError(ErrorCode::InvalidArgument, "{} is not finite", name);
+			}
+			if (!Detail::IsFinite(description.LinearVelocity) || !Detail::IsFinite(description.AngularVelocity))
+				return MakeError(ErrorCode::InvalidArgument, "the starting velocities are not finite");
+			if (description.Friction < 0.0f || description.Friction > MaxPhysicsFriction)
+				return MakeError(ErrorCode::InvalidArgument, "Friction must be in [0, {}] (got {})", MaxPhysicsFriction, description.Friction);
+			if (description.Restitution < 0.0f || description.Restitution > 1.0f)
+				return MakeError(ErrorCode::InvalidArgument, "Restitution must be in [0, 1] (got {})", description.Restitution);
+			if (description.LinearDamping < 0.0f || description.AngularDamping < 0.0f)
+				return MakeError(ErrorCode::InvalidArgument, "damping must be >= 0 (got {} and {})", description.LinearDamping, description.AngularDamping);
+			if (description.MaxLinearVelocity < 0.0f || description.MaxAngularVelocity < 0.0f)
+				return MakeError(ErrorCode::InvalidArgument, "the maximum velocities must be >= 0 (got {} and {})", description.MaxLinearVelocity,
+					description.MaxAngularVelocity);
+
+			const bool isDynamic = description.MotionType == PhysicsMotionType::Dynamic;
+			JPH::MassProperties dynamicMass;
+			// M44: a Dynamic body with a centre-of-mass offset holds its shape inside an OffsetCenterOfMassShape.
+			JPH::RefConst<JPH::Shape> bodyShape = &shape;
+			if (isDynamic)
+			{
+				if (description.IsSensor)
+					return MakeError(ErrorCode::Validation, "{}: a Dynamic body cannot be a trigger; triggers are Kinematic sensors", PhysicsDynamicTriggerCode);
+				ENGINE_TRY_ASSIGN(dynamicMass, Detail::GetDynamicMassProperties(shape, hasMesh, description.Mass, description.AllowedDofs, description.MassOverride));
+				if (description.SpheresAsDiscs)
+					Detail::AddDiscInertiaAboutZ(shape, dynamicMass);
+				ENGINE_TRY_ASSIGN(bodyShape, Detail::MakeDynamicBodyShape(shape, description.MassOverride));
+			}
+
+			// §9.2 "Body settings", with the rules that keep Jolt's asserts unreachable (BodyDescription).
+			PreparedBody prepared;
+			const PhysicsObjectKind kind = description.IsSensor
+				? PhysicsObjectKind::Sensor
+				: (description.MotionType == PhysicsMotionType::Static ? PhysicsObjectKind::Static : PhysicsObjectKind::Moving);
+			JPH::BodyCreationSettings& settings = prepared.Settings;
+			settings.SetShape(bodyShape.GetPtr());
+			settings.mPosition = Detail::ToJolt(description.Pose.Position);
+			settings.mRotation = Detail::ToJoltRotation(description.Pose.Rotation);
+			settings.mMotionType = ToJoltMotionType(description.MotionType);
+			settings.mObjectLayer = MakePhysicsObjectLayer(description.Layer, kind);
+			settings.mCollisionGroup = groups.MakeCollisionGroup(description.CollisionGroup, hasMesh);
+			settings.mIsSensor = description.IsSensor;
+			settings.mCollideKinematicVsNonDynamic = description.CollideKinematicVsNonDynamic;
+			const bool wantsLinearCast = description.MotionQuality == PhysicsMotionQuality::LinearCast;
+			settings.mMotionQuality = GetMotionQuality(wantsLinearCast, *bodyShape);
+			settings.mAllowedDOFs = isDynamic ? static_cast<JPH::EAllowedDOFs>(std::to_underlying(description.AllowedDofs)) : JPH::EAllowedDOFs::All;
+			settings.mEnhancedInternalEdgeRemoval = description.EnhancedInternalEdgeRemoval;
+			// Sensors are kept active so they see sleeping bodies (§9.2 "Triggers").
+			settings.mAllowSleeping = description.IsSensor ? false : description.AllowSleeping;
+			settings.mFriction = description.Friction;
+			settings.mRestitution = description.Restitution;
+			settings.mLinearDamping = description.LinearDamping;
+			settings.mAngularDamping = description.AngularDamping;
+			const float maxLinearVelocity = std::min(description.MaxLinearVelocity, MaxBodySpeed);
+			const float maxAngularVelocity = std::min(description.MaxAngularVelocity, MaxBodySpeed);
+			settings.mMaxLinearVelocity = maxLinearVelocity;
+			settings.mMaxAngularVelocity = maxAngularVelocity;
+			settings.mGravityFactor = std::clamp(description.GravityFactor, -MaxGravityFactor, MaxGravityFactor);
+			settings.mUserData = description.UserData;
+			if (isDynamic)
+			{
+				settings.mOverrideMassProperties = JPH::EOverrideMassProperties::MassAndInertiaProvided;
+				settings.mMassPropertiesOverride = dynamicMass;
+			}
+			else if (description.MotionType == PhysicsMotionType::Kinematic)
+			{
+				settings.mOverrideMassProperties = JPH::EOverrideMassProperties::MassAndInertiaProvided;
+				settings.mMassPropertiesOverride.mMass = KinematicMass;
+				settings.mMassPropertiesOverride.mInertia = JPH::Mat44::sScale(KinematicInertia);
+			}
+
+			prepared.IsStatic = description.MotionType == PhysicsMotionType::Static;
+			// Starting velocities go in clamped to just below the maxima, as BodyInterface::SetLinearVelocity clamps (Jolt asserts
+			// on a longer starting velocity in BodyCreationSettings).
+			if (!prepared.IsStatic)
+			{
+				prepared.LinearVelocity = ClampVelocity(Detail::ToJolt(description.LinearVelocity), maxLinearVelocity);
+				prepared.AngularVelocity = ClampVelocity(Detail::ToJolt(description.AngularVelocity), maxAngularVelocity);
+			}
+			prepared.Record = Detail::PhysicsBodyRecord{ .ID = JPH::BodyID(),
+				.Shape = description.Shape,
+				.Mass = isDynamic ? description.Mass : 0.0f,
+				.CollisionGroup = description.CollisionGroup,
+				.Collider = collider,
+				.IsSensor = description.IsSensor,
+				.WantsLinearCast = wantsLinearCast,
+				.SpheresAsDiscs = isDynamic && description.SpheresAsDiscs,
+				.MassOverride = isDynamic ? description.MassOverride : PhysicsMassOverride{} };
+			return prepared;
+		}
+
+		// Adds `bodies` (made, not yet in the broad phase) to the broad phase as one batch, activating none: Jolt's
+		// AddBodiesPrepare builds one subtree of them, which AddBodiesFinalize joins to the tree, instead of the node a body
+		// that one AddBody call after another stacks on the tree's root.
+		static void AddBodyBatch(JPH::BodyInterface& bodyInterface, std::vector<JPH::BodyID> bodies)
+		{
+			if (bodies.empty())
+				return;
+			// AddBodiesPrepare reorders the array it is given (by broad-phase layer, then as it builds the subtree), which
+			// AddBodiesFinalize then takes unchanged: this function's own copy.
+			const int count = static_cast<int>(bodies.size());
+			const JPH::BodyInterface::AddState added = bodyInterface.AddBodiesPrepare(bodies.data(), count);
+			bodyInterface.AddBodiesFinalize(bodies.data(), count, added, JPH::EActivation::DontActivate);
+		}
+
 	}
 
 	PhysicsWorld::PhysicsWorld(ConstructionKey /*key*/)
@@ -384,152 +543,101 @@ namespace Engine {
 
 	Result<BodyHandle> PhysicsWorld::CreateBody(const BodyDescription& description)
 	{
+		ENGINE_TRY_ASSIGN(const std::vector<BodyHandle> bodies, CreateBodies(std::span<const BodyDescription>(&description, 1)));
+		return bodies.front();
+	}
+
+	Result<std::vector<BodyHandle>> PhysicsWorld::CreateBodies(std::span<const BodyDescription> descriptions)
+	{
 		State& state = *m_State;
-		if (description.Shape == nullptr || description.Shape->m_State->Shape == nullptr)
-			return MakeError(ErrorCode::InvalidArgument, "a body needs a shape");
-		if (!Utils::IsKnownMotionType(description.MotionType))
-			return MakeError(ErrorCode::InvalidArgument, "unknown motion type {}", std::to_underlying(description.MotionType));
-		if (!Utils::IsKnownMotionQuality(description.MotionQuality))
-			return MakeError(ErrorCode::InvalidArgument, "unknown motion quality {}", std::to_underlying(description.MotionQuality));
-		if (!Detail::IsFinite(description.Pose.Position))
-			return MakeError(ErrorCode::InvalidArgument, "the position ({}, {}, {}) is not finite", description.Pose.Position.x, description.Pose.Position.y,
-				description.Pose.Position.z);
-		if (!IsWithinPhysicsRange(description.Pose.Position))
+		if (descriptions.empty())
+			return std::vector<BodyHandle>();
+		// Every body checked and prepared before any is made, so a refused batch leaves nothing behind.
+		std::vector<PreparedBody> prepared;
+		prepared.reserve(descriptions.size());
+		for (size_t index = 0; index < descriptions.size(); ++index)
 		{
-			return MakeError(ErrorCode::InvalidArgument, "the position ({}, {}, {}) is out of range: each coordinate must be at most {} m", description.Pose.Position.x,
-				description.Pose.Position.y, description.Pose.Position.z, MaxPhysicsCoordinate);
-		}
-		if (!IsPhysicsUnitRotation(description.Pose.Rotation))
-			return MakeError(ErrorCode::InvalidArgument, "the rotation is not a finite unit quaternion");
-		if (description.Layer >= state.Specification.Layers.GetLayerCount())
-			return MakeError(ErrorCode::InvalidArgument, "layer {} is not one of the world's {} layers", description.Layer, state.Specification.Layers.GetLayerCount());
-		if ((std::to_underlying(description.AllowedDofs) & ~std::to_underlying(PhysicsDofs::All)) != 0)
-			return MakeError(ErrorCode::InvalidArgument, "AllowedDofs holds unknown flags 0x{:02x}", std::to_underlying(description.AllowedDofs));
-
-		const std::array<std::pair<std::string_view, float>, 8> scalars = { {
-			{ "Mass", description.Mass },
-			{ "Friction", description.Friction },
-			{ "Restitution", description.Restitution },
-			{ "LinearDamping", description.LinearDamping },
-			{ "AngularDamping", description.AngularDamping },
-			{ "GravityFactor", description.GravityFactor },
-			{ "MaxLinearVelocity", description.MaxLinearVelocity },
-			{ "MaxAngularVelocity", description.MaxAngularVelocity },
-		} };
-		for (const auto& [name, value] : scalars)
-		{
-			if (!Detail::IsFinite(value))
-				return MakeError(ErrorCode::InvalidArgument, "{} is not finite", name);
-		}
-		if (!Detail::IsFinite(description.LinearVelocity) || !Detail::IsFinite(description.AngularVelocity))
-			return MakeError(ErrorCode::InvalidArgument, "the starting velocities are not finite");
-		if (description.Friction < 0.0f || description.Friction > MaxPhysicsFriction)
-			return MakeError(ErrorCode::InvalidArgument, "Friction must be in [0, {}] (got {})", MaxPhysicsFriction, description.Friction);
-		if (description.Restitution < 0.0f || description.Restitution > 1.0f)
-			return MakeError(ErrorCode::InvalidArgument, "Restitution must be in [0, 1] (got {})", description.Restitution);
-		if (description.LinearDamping < 0.0f || description.AngularDamping < 0.0f)
-			return MakeError(ErrorCode::InvalidArgument, "damping must be >= 0 (got {} and {})", description.LinearDamping, description.AngularDamping);
-		if (description.MaxLinearVelocity < 0.0f || description.MaxAngularVelocity < 0.0f)
-			return MakeError(ErrorCode::InvalidArgument, "the maximum velocities must be >= 0 (got {} and {})", description.MaxLinearVelocity,
-				description.MaxAngularVelocity);
-
-		const PhysicsShape::State& shape = *description.Shape->m_State;
-		const bool isDynamic = description.MotionType == PhysicsMotionType::Dynamic;
-		JPH::MassProperties dynamicMass;
-		// M44: a Dynamic body with a centre-of-mass offset holds its shape inside an OffsetCenterOfMassShape.
-		JPH::RefConst<JPH::Shape> bodyShape = shape.Shape;
-		if (isDynamic)
-		{
-			if (description.IsSensor)
-				return MakeError(ErrorCode::Validation, "{}: a Dynamic body cannot be a trigger; triggers are Kinematic sensors", PhysicsDynamicTriggerCode);
-			ENGINE_TRY_ASSIGN(dynamicMass,
-				Detail::GetDynamicMassProperties(*shape.Shape, shape.HasMesh, description.Mass, description.AllowedDofs, description.MassOverride));
-			if (description.SpheresAsDiscs)
-				Detail::AddDiscInertiaAboutZ(*shape.Shape, dynamicMass);
-			ENGINE_TRY_ASSIGN(bodyShape, Detail::MakeDynamicBodyShape(*shape.Shape, description.MassOverride));
+			const BodyDescription& description = descriptions[index];
+			const PhysicsShape::State* shape = description.Shape != nullptr ? description.Shape->m_State.get() : nullptr;
+			Result<PreparedBody> body = shape != nullptr && shape->Shape != nullptr
+				? Utils::PrepareBody(state.Specification, state.CollisionGroups, description, *shape->Shape, shape->HasMesh,
+					  shape->ColliderUserData.empty() ? 0 : shape->ColliderUserData.front())
+				: Result<PreparedBody>(MakeError(ErrorCode::InvalidArgument, "a body needs a shape"));
+			if (!body)
+			{
+				if (descriptions.size() == 1)
+					return std::unexpected(std::move(body).error());
+				return std::unexpected(std::move(body).error().WithContext(std::format("body {} of a batch of {}", index, descriptions.size())));
+			}
+			prepared.push_back(std::move(*body));
 		}
 
 		const uint32_t limit = state.Specification.Limits.MaxBodies;
-		if (state.System->GetNumBodies() >= limit)
-			return MakeError(ErrorCode::InvalidState, "{}: the physics world already holds its limit of {} bodies", PhysicsLimitExceededCode, limit);
-
-		// §9.2 "Body settings", with the rules that keep Jolt's asserts unreachable (BodyDescription).
-		const PhysicsObjectKind kind = description.IsSensor
-			? PhysicsObjectKind::Sensor
-			: (description.MotionType == PhysicsMotionType::Static ? PhysicsObjectKind::Static : PhysicsObjectKind::Moving);
-		JPH::BodyCreationSettings settings;
-		settings.SetShape(bodyShape.GetPtr());
-		settings.mPosition = Detail::ToJolt(description.Pose.Position);
-		settings.mRotation = Detail::ToJoltRotation(description.Pose.Rotation);
-		settings.mMotionType = Utils::ToJoltMotionType(description.MotionType);
-		settings.mObjectLayer = MakePhysicsObjectLayer(description.Layer, kind);
-		settings.mCollisionGroup = state.CollisionGroups.MakeCollisionGroup(description.CollisionGroup, shape.HasMesh);
-		settings.mIsSensor = description.IsSensor;
-		settings.mCollideKinematicVsNonDynamic = description.CollideKinematicVsNonDynamic;
-		const bool wantsLinearCast = description.MotionQuality == PhysicsMotionQuality::LinearCast;
-		settings.mMotionQuality = Utils::GetMotionQuality(wantsLinearCast, *bodyShape);
-		settings.mAllowedDOFs = isDynamic ? static_cast<JPH::EAllowedDOFs>(std::to_underlying(description.AllowedDofs)) : JPH::EAllowedDOFs::All;
-		settings.mEnhancedInternalEdgeRemoval = description.EnhancedInternalEdgeRemoval;
-		// Sensors are kept active so they see sleeping bodies (§9.2 "Triggers").
-		settings.mAllowSleeping = description.IsSensor ? false : description.AllowSleeping;
-		settings.mFriction = description.Friction;
-		settings.mRestitution = description.Restitution;
-		settings.mLinearDamping = description.LinearDamping;
-		settings.mAngularDamping = description.AngularDamping;
-		const float maxLinearVelocity = std::min(description.MaxLinearVelocity, Utils::MaxBodySpeed);
-		const float maxAngularVelocity = std::min(description.MaxAngularVelocity, Utils::MaxBodySpeed);
-		settings.mMaxLinearVelocity = maxLinearVelocity;
-		settings.mMaxAngularVelocity = maxAngularVelocity;
-		settings.mGravityFactor = std::clamp(description.GravityFactor, -Utils::MaxGravityFactor, Utils::MaxGravityFactor);
-		settings.mUserData = description.UserData;
-		if (isDynamic)
+		const uint32_t held = state.System->GetNumBodies();
+		if (held >= limit || descriptions.size() > limit - held)
 		{
-			settings.mOverrideMassProperties = JPH::EOverrideMassProperties::MassAndInertiaProvided;
-			settings.mMassPropertiesOverride = dynamicMass;
-		}
-		else if (description.MotionType == PhysicsMotionType::Kinematic)
-		{
-			settings.mOverrideMassProperties = JPH::EOverrideMassProperties::MassAndInertiaProvided;
-			settings.mMassPropertiesOverride.mMass = Utils::KinematicMass;
-			settings.mMassPropertiesOverride.mInertia = JPH::Mat44::sScale(Utils::KinematicInertia);
+			return MakeError(ErrorCode::InvalidState, "{}: the physics world holds {} bodies of its limit of {}, no room for {} more", PhysicsLimitExceededCode, held,
+				limit, descriptions.size());
 		}
 
+		// Each body made in the order given, so its ID (and handle) is the one a CreateBody call for each in turn gives.
 		JPH::BodyInterface& bodyInterface = state.System->GetBodyInterface();
-		JPH::Body* body = bodyInterface.CreateBody(settings);
-		if (body == nullptr)
-			return MakeError(ErrorCode::InvalidState, "{}: the physics world cannot hold another body", PhysicsLimitExceededCode);
-
-		// Starting velocities go in clamped to just below the maxima, as BodyInterface::SetLinearVelocity clamps (Jolt asserts
-		// on a longer starting velocity in BodyCreationSettings), before the body joins the broad phase.
-		if (description.MotionType != PhysicsMotionType::Static)
+		std::vector<JPH::BodyID> made;
+		made.reserve(prepared.size());
+		for (const PreparedBody& body : prepared)
 		{
-			body->SetLinearVelocity(Utils::ClampVelocity(Detail::ToJolt(description.LinearVelocity), maxLinearVelocity));
-			body->SetAngularVelocity(Utils::ClampVelocity(Detail::ToJolt(description.AngularVelocity), maxAngularVelocity));
+			JPH::Body* created = bodyInterface.CreateBody(body.Settings);
+			if (created == nullptr)
+			{
+				// None of them: the ones made so far are not in the broad phase yet.
+				if (!made.empty())
+					bodyInterface.DestroyBodies(made.data(), static_cast<int>(made.size()));
+				return MakeError(ErrorCode::InvalidState, "{}: the physics world cannot hold another body", PhysicsLimitExceededCode);
+			}
+			// Before the body joins the broad phase.
+			if (!body.IsStatic)
+			{
+				created->SetLinearVelocity(body.LinearVelocity);
+				created->SetAngularVelocity(body.AngularVelocity);
+			}
+			made.push_back(created->GetID());
 		}
-		const JPH::BodyID id = body->GetID();
-		const bool isStatic = description.MotionType == PhysicsMotionType::Static;
-		bodyInterface.AddBody(id, isStatic ? JPH::EActivation::DontActivate : JPH::EActivation::Activate);
-		// A sleeping body that a new static body now overlaps would rest inside it: the world wakes what the new body
-		// touches (Jolt wakes no neighbour itself). Bodies that are not static join awake and find their contacts.
-		if (isStatic)
-			Utils::WakeBodiesIn(*state.System, bodyInterface.GetTransformedShape(id).GetWorldSpaceBounds());
 
-		const uint32_t slot = id.GetIndex();
-		if (slot >= state.Bodies.size())
-			state.Bodies.resize(slot + 1);
-		state.Bodies[slot] = Detail::PhysicsBodyRecord{ .ID = id,
-			.Shape = description.Shape,
-			.Mass = isDynamic ? description.Mass : 0.0f,
-			.CollisionGroup = description.CollisionGroup,
-			.Collider = shape.ColliderUserData.empty() ? 0 : shape.ColliderUserData.front(),
-			.IsSensor = description.IsSensor,
-			.WantsLinearCast = wantsLinearCast,
-			.SpheresAsDiscs = isDynamic && description.SpheresAsDiscs,
-			.MassOverride = isDynamic ? description.MassOverride : PhysicsMassOverride{} };
+		// Into the broad phase: the static bodies and the others, each kind as one batch (M49,
+		// Docs/Decisions/0068-m49-scatter.md decision 3G). Then the others are activated in the order given, as a CreateBody
+		// call for each in turn activates them: Jolt's batch would activate them in the order its add leaves its array in (the
+		// W49.3b review, the lead's decision).
+		std::vector<JPH::BodyID> asleep;
+		std::vector<JPH::BodyID> awake;
+		for (size_t index = 0; index < made.size(); ++index)
+			(prepared[index].IsStatic ? asleep : awake).push_back(made[index]);
+		Utils::AddBodyBatch(bodyInterface, std::move(asleep));
+		Utils::AddBodyBatch(bodyInterface, awake);
+		if (!awake.empty())
+			bodyInterface.ActivateBodies(awake.data(), static_cast<int>(awake.size()));
+
+		std::vector<BodyHandle> handles;
+		handles.reserve(made.size());
+		for (size_t index = 0; index < made.size(); ++index)
+		{
+			const JPH::BodyID id = made[index];
+			// A sleeping body that a new static body now overlaps would rest inside it: once the whole batch has joined, the world
+			// wakes what each new static body touches, in the order given (Jolt wakes no neighbour itself). Bodies that are not
+			// static join awake and find their contacts.
+			if (prepared[index].IsStatic)
+				Utils::WakeBodiesIn(*state.System, bodyInterface.GetTransformedShape(id).GetWorldSpaceBounds());
+
+			const uint32_t slot = id.GetIndex();
+			if (slot >= state.Bodies.size())
+				state.Bodies.resize(slot + 1);
+			state.Bodies[slot] = std::move(prepared[index].Record);
+			state.Bodies[slot].ID = id;
+			handles.push_back(Detail::ToBodyHandle(id));
+		}
 
 		Utils::WarnWhenNearLimit(state.HasWarnedBodies, state.System->GetNumBodies(), limit, "bodies", "PhysicsWorldLimits::MaxBodies",
 			"no further body is created");
-		return Detail::ToBodyHandle(id);
+		return handles;
 	}
 
 	void PhysicsWorld::DestroyBody(BodyHandle body)

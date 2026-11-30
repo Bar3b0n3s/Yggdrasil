@@ -85,6 +85,9 @@ namespace Engine {
 		// M46 (MeshData version 3): the checks ValidateMeshData makes of the wind stream and the further levels (MeshData.h).
 		static Status ValidateLods(const MeshData& mesh)
 		{
+			// M49 (version 4): the model's draw distance.
+			if (!std::isfinite(mesh.CullDistance) || mesh.CullDistance < 0.0f || mesh.CullDistance > MaxMeshCullDistance)
+				return MakeError(ErrorCode::Validation, "the mesh's draw distance is {} m, outside [0, {}]", mesh.CullDistance, MaxMeshCullDistance);
 			if (!mesh.Wind.empty() && mesh.Wind.size() != mesh.Vertices.size())
 			{
 				return MakeError(ErrorCode::Validation, "the mesh has {} wind vertices for its {} vertices; the wind stream has one per vertex",
@@ -221,6 +224,7 @@ namespace Engine {
 				return MakeError(ErrorCode::Parse, "mesh payload declares {} further levels, more than the {} a mesh may have", lodCount, MaxMeshLods - 1);
 
 			MeshData mesh;
+			ENGINE_TRY_ASSIGN(mesh.CullDistance, reader.ReadF32());
 			ENGINE_TRY_ASSIGN(mesh.Bounds, ReadBounds(reader));
 
 			ENGINE_TRY(CheckRecordCount(reader, submeshCount, SubmeshRecordSize, "submeshes"));
@@ -501,6 +505,7 @@ namespace Engine {
 		writer.WriteU32(static_cast<uint32_t>(mesh.Slots.size()));
 		writer.WriteU32(std::to_underlying(GetMeshStreams(mesh)));
 		writer.WriteU32(static_cast<uint32_t>(mesh.Lods.size())); // LodCount (version 2's Reserved word)
+		writer.WriteF32(mesh.CullDistance);                       // version 4
 		Utils::WriteVector(writer, mesh.Bounds.Min);
 		Utils::WriteVector(writer, mesh.Bounds.Max);
 		for (const MeshSubmesh& submesh : mesh.Submeshes)

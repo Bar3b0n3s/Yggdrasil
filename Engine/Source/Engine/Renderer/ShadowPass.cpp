@@ -659,7 +659,8 @@ namespace Engine {
 				continue;
 			// M46 (decision 3E): the caster's level for the view's camera, never faded; beyond its CullDistance it casts nothing.
 			const std::optional<uint32_t> level =
-				view.Camera != nullptr ? SelectViewShadowLod(mesh.LodScreenSizes, mesh.Bounds, item.World, item.Distance, *view.Camera) : std::optional<uint32_t>(0U);
+				view.Camera != nullptr ? SelectViewShadowLod(mesh.LodScreenSizes, mesh.Bounds, item.World, ResolveMeshDrawDistance(item.Distance, mesh.CullDistance), *view.Camera)
+									   : std::optional<uint32_t>(0U);
 			if (!level.has_value())
 				continue;
 			Utils::AppendCasterCandidates(cache, mesh, item, source, *level, view.Wind != nullptr, view.Wind, candidates);
