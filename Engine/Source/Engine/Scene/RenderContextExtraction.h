@@ -47,10 +47,10 @@ namespace Engine {
 	// current. The world's tab: each effectively enabled anchor of `world` with a Scene, in canonical order, its island at the
 	// anchor's world matrix, picked and salted as the anchor. An island's tab, `activeAsset` its scene asset: when an effectively
 	// enabled anchor of `world` names it (the first in canonical order), the world at that anchor's inverse world matrix, lending
-	// its settings, salted as that anchor, the Proxies of that anchor and of every other drawn anchor hidden, then every other such anchor's island that
-	// is not `activeAsset`, relative to it, none of them pickable; nothing otherwise. `findIsland` gives an island's scene by its
-	// asset, null when it has none to draw (the world's own asset, a nested SubScene, is never asked for). Pure but for
-	// `findIsland`.
+	// its settings, salted as that anchor, the Proxies of that anchor and of every other drawn anchor hidden, then every other
+	// such anchor's island that is not `activeAsset`, relative to it, none of them pickable; nothing otherwise. `findIsland`
+	// gives an island's scene by its asset, null when it has none to draw (the world's own asset, a nested SubScene, is never
+	// asked for). Pure but for `findIsland`.
 	[[nodiscard]] std::vector<RenderContextScene> PlanRenderContext(const Scene& world, AssetHandle worldAsset, bool activeIsWorld, AssetHandle activeAsset,
 		const std::function<const Scene*(AssetHandle)>& findIsland);
 
@@ -73,16 +73,17 @@ namespace Engine {
 	};
 
 	// What AppendRenderContext keeps between a view's extractions (the review of W50.2, finding 7): which of the context's static
-	// cells join by reference, decided again only when the view's scene changes (its revision), or when the view's or a
-	// context scene's static cells, a placement's identity or the hidden entities change. It holds every cell it decided for,
-	// so no cell's object is reused while the decisions name it. One a view; empty to start.
+	// cells join by reference, decided again only when the view's scene or a context scene changes (its revision: an edit of a
+	// context scene can move a static entity into a hidden subtree without changing a cell; the review of W50.3, finding 3), or
+	// when the view's or a context scene's static cells, a placement's identity or the hidden roots change. It holds every cell
+	// it decided for, so no cell's object is reused while the decisions name it. One a view; empty to start.
 	struct RenderContextCache
 	{
 		const Scene* ViewScene = nullptr; // identity only; never dereferenced
 		uint64_t ViewRevision = 0;
 		std::vector<Ref<const RenderStaticCell>> Considered{}; // the view's cells, then each context scene's, in visiting order
-		std::vector<uint64_t> Shape{};                         // per context scene: the identity placement, the cells and hidden counts
-		std::vector<UUID> Hidden{};                            // every context scene's hidden entities, in plan order
+		std::vector<uint64_t> Shape{};                         // per context scene: its revision, the identity placement, the cells and hidden counts
+		std::vector<UUID> Hidden{};                            // every context scene's hidden roots, in plan order
 		std::vector<uint8_t> ByReference{};                    // per context cell visited: 1 when it joins by reference
 	};
 

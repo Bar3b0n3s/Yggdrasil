@@ -1,9 +1,9 @@
 """Island scenes in one world through automation (Docs/Decisions/0069-m50-island-scenes-in-one-world.md decisions 3G,
 3H, 3I, 3J and 3L; Docs/Architecture.md §5.5 "Sub-scenes", §5.6, §12.1, §13.5, §13.7): an anchor authored with
-entity.update,
-its engine-written fields refused; play.state's subScenes and stats.get's counters across a lockstep crossing; Play of a
-world with an open island's unsaved edits; the scene view's world context, its item counts and viewport.pick through it;
-the three validation codes; and a pruned export that packages the island a world's anchor names.
+entity.update, its engine-written fields refused; play.state's subScenes and stats.get's counters across a lockstep
+crossing; Play of a world with an open island's unsaved edits; the scene view's world context, its item counts and
+viewport.pick through it; the three validation codes; and a pruned export that packages the island a world's anchor
+names.
 
 The Scene view renders at the editor's frames, so the rendering test waits, bounded by FRAME_WAIT_SECONDS, for the frame
 after a change to reach stats.get; no passing outcome depends on how long that takes.

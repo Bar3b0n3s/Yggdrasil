@@ -210,6 +210,9 @@ namespace Engine {
 			const size_t before = considered.size();
 			if (source.StaticSet != nullptr)
 				considered.insert(considered.end(), source.StaticSet->Cells.begin(), source.StaticSet->Cells.end());
+			// The review of W50.3 (finding 3): the hidden items are the hidden roots' subtrees, which an edit of the context scene
+			// can change without changing a cell or a root, so its revision is in the key.
+			shape.push_back(extracted ? context.Source->GetRevision() : 0);
 			shape.push_back(extracted && context.Placement == glm::mat4(1.0f) ? 1 : 0);
 			shape.push_back(considered.size() - before);
 			shape.push_back(context.Hidden.size());

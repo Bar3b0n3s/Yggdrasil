@@ -10,7 +10,9 @@ In play an island's entities are ordinary entities of the session's scene, addre
 
 - `anchor.SubScene:Load()` asks for the island: an `Unloaded` or `Failed` anchor goes `Preparing` with `ActivationTick`
   the world's tick now plus `ActivationDelayTicks` (120 by default), and the `SubScenes` phase of that tick places it. A
-  load while `Unloading` keeps the island; `Preparing` and `Loaded` anchors are unchanged.
+  load while `Unloading` keeps the island; `Preparing` and `Loaded` anchors are unchanged. The island's file is read
+  and checked at the first `SubScenes` phase that sees the request (the next tick's, for a script's `Load`), a hitch
+  of its own until M65's workers prepare it.
 - `anchor.SubScene:Unload()` releases it: a `Loaded` anchor goes `Unloading` and the next phase destroys the island; a
   `Preparing` one is cancelled to `Unloaded`.
 - `Mode = "Distance"` does it by itself: the anchor loads when its `Source` (the boat, the player) comes within
@@ -80,7 +82,9 @@ return Script.Define("Harbour", Harbour)
   `Scene.Instantiate(prefab, nil, nil, parent)` under one of the island's entities, prefab instances included, leaves
   with it, so a script that spawns on each load cannot pile entities up. So does one a native system creates under an
   island's entity, and one `entity.create` makes in the play scene with an island's entity as its `parent`. Entities
-  created at the world's root or under world entities are the world's.
+  created at the world's root or under world entities are the world's, and so are the copies `entity.duplicate` and
+  `prefab.instantiate` make in play, even under an island's entity: the unload keeps them, moving such a copy to the
+  world's root.
 - **A world entity never dies with an island:** a world entity a script parented under an island entity (the player on
   an island's raft) moves to the world's root at the unload, keeping its world transform.
 - **To keep something an island holds,** instantiate a copy at the world's root (or under a world entity) before the
@@ -92,17 +96,19 @@ return Script.Define("Harbour", Harbour)
 
 ## Pitfalls and their remedies
 
-- **One Proxy for two anchors.** The Proxy's state is saved per anchor, so two islands loaded at overlapping times
-  leave a shared Proxy disabled after both unload. Give each anchor its own Proxy.
-- **A world file that already holds an island's entities** (a scene saved from a play session's copy, an entity
-  duplicated out of a loaded island) makes every start load of that island fail with "derived id in use". Save worlds
-  from the editor's scene, and delete such entities.
+- **One Proxy for two anchors.** The Proxy's state is saved per anchor, so for two islands loaded at overlapping
+  times a shared Proxy ends disabled after both unload when the island loaded first unloads first, and meanwhile shows
+  over the island still loaded. Give each anchor its own Proxy.
+- **A world file that already holds an island's entities** (a scene saved from a play session's copy) makes every load
+  of that island fail with "derived id in use". Save worlds from the editor's scene, and delete such entities.
 - **The entity cap.** Validation and the export cannot add a world and its islands against `Simulation.MaxEntities`:
   a load past the cap fails as `Failed` and is logged. Keep the largest crossing's world and loaded islands under the
   cap, or raise it.
-- **An activation costs its tick:** the whole island is created in one fixed step (about 23 ms in Release for a
-  1,500-entity island beside a 6,000-entity world, Perf.py's `subScenes` part). Keep islands' scenery `Static` and
-  their anchors at the world's root.
+- **A load costs two ticks:** the island's file is read at the first `SubScenes` phase that sees the request (about
+  6 ms in Release for a 1,500-entity island, Perf.py's `subScenes` part), and the whole island is created in its
+  activation tick (about 17 ms beside a 6,000-entity world: its creation, its bodies and the scripts' name index).
+  Keep islands small and their scenery `Static`, their anchors at the world's root, and load them where a hitch is
+  acceptable, until M65.
 
 ## Counters
 

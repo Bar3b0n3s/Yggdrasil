@@ -7,6 +7,7 @@
 #include "Engine/Renderer/RenderSnapshot.h"
 #include "Engine/Renderer/RenderStaticSet.h"
 #include "Engine/Scene/Components/DirectionalLightComponent.h"
+#include "Engine/Scene/Components/EnvironmentComponent.h"
 #include "Engine/Scene/Components/FogComponent.h"
 #include "Engine/Scene/Components/MeshRendererComponent.h"
 #include "Engine/Scene/Components/SkyComponent.h"
@@ -336,9 +337,11 @@ namespace Engine {
 		}
 
 		// The W50.2 review (findings 4, 6d, 6e and 11): in an island's tab the world lends what the island lacks as Play shows the
-		// island placed: its sky with the sun's role resolved and driven over the view's lights, its wind turned and its fog's base
-		// moved with the placement, and its waters, unless the island holds its own Ocean (a pond does not hide the sea). A static
-		// Proxy's cell is copied without the Proxy. A second anchor naming the island being edited draws nothing.
+		// island placed: its sky with the sun's role resolved and driven over the view's lights, its wind and its environment's
+		// rotation turned and its fog's base moved with the placement (the environment's rotation: the W50.3 review's finding 2),
+		// and its waters, unless the island holds its own Ocean (a pond does not hide the sea). An island's own Environment keeps
+		// its rotation. A static Proxy's cell is copied without the Proxy. A second anchor naming the island being edited draws
+		// nothing.
 		TEST_CASE("RenderContextExtraction: an island's view borrows the world's sky, wind, fog and waters, placed, unless it holds its own")
 		{
 			const Scope<TypeRegistry> registry = Test::CreateBuiltinRegistry();
@@ -357,6 +360,7 @@ namespace Engine {
 			world->CreateEntity("Sky").AddComponent<SkyComponent>(SkyComponent{ .Sun = sun.GetUUID() });
 			world->CreateEntity("Weather").AddComponent<WindComponent>(WindComponent{ .Direction = glm::vec3(1.0f, 0.0f, 0.0f) });
 			world->CreateEntity("Haze").AddComponent<FogComponent>(FogComponent{ .BaseHeight = 2.0f });
+			world->CreateEntity("Lighting").AddComponent<EnvironmentComponent>(EnvironmentComponent{ .Environment = {}, .Rotation = 30.0f });
 			static_cast<void>(AddWater(*world, "Sea", WaterShape::Ocean, glm::vec3(0.0f)));
 			static_cast<void>(AddWater(*world, "Lagoon", WaterShape::Rectangle, glm::vec3(30.0f, 0.0f, 0.0f)));
 			// Landfall's Proxy is static scenery beside the world's static lighthouse, in one cell.
@@ -378,6 +382,7 @@ namespace Engine {
 			static_cast<void>(AddWater(*landfallIsland, "RockPool", WaterShape::Rectangle, glm::vec3(1.0f, 0.0f, 0.0f)));
 			const Scope<Scene> ridgebackIsland = makeScene("Ridgeback");
 			static_cast<void>(AddWater(*ridgebackIsland, "OwnSea", WaterShape::Ocean, glm::vec3(0.0f)));
+			ridgebackIsland->CreateEntity("OwnLighting").AddComponent<EnvironmentComponent>(EnvironmentComponent{ .Environment = {}, .Rotation = 15.0f });
 			for (Scene* scene : { world.get(), landfallIsland.get(), ridgebackIsland.get() })
 				static_cast<void>(TransformSystem::Update(*scene));
 			const auto findIsland = [&](AssetHandle handle) -> const Scene*
@@ -410,10 +415,12 @@ namespace Engine {
 			const glm::vec3 driven = islandView->Lights[*islandView->Sky.SunLight].Color;
 			const glm::vec3 worldDriven = worldView->Lights[*worldView->Sky.SunLight].Color;
 			CHECK(glm::all(glm::epsilonEqual(driven, worldDriven, 1e-4f)));
-			// The wind and the sun turned by the inverse of the anchor's yaw, the fog's base 10 m lower.
+			// The wind, the sun and the environment turned by the inverse of the anchor's yaw (-90 degrees about +Y), the fog's
+			// base 10 m lower.
 			const glm::mat3 turn(plan[0].Placement);
 			const glm::vec3 wind = glm::normalize(turn * glm::vec3(1.0f, 0.0f, 0.0f));
 			CHECK(glm::all(glm::epsilonEqual(islandView->Wind.Direction, wind, 1e-5f)));
+			CHECK(islandView->Environment.Rotation == doctest::Approx(30.0f - 90.0f));
 			CHECK(islandView->Fog.Enabled);
 			CHECK(islandView->Fog.BaseHeight == doctest::Approx(-8.0f));
 			// The Proxy's static cell is copied without it: the lighthouse is drawn, the Proxy is not.
@@ -428,6 +435,69 @@ namespace Engine {
 			REQUIRE(ridgebackView.has_value());
 			static_cast<void>(AppendRenderContext(*ridgebackView, *ridgebackIsland, PlanRenderContext(*world, WorldHandle, false, RidgebackHandle, findIsland), request));
 			CHECK(ridgebackView->Waters.size() == 1); // its own sea alone
+			// Its own Environment keeps its own rotation.
+			CHECK(ridgebackView->Environment.Rotation == doctest::Approx(15.0f));
+		}
+
+		// The W50.3 review (finding 3): the static decisions AppendRenderContext keeps read the hidden roots' subtrees, so an edit of
+		// a context scene that moves a static entity under a hidden Proxy decides them again, though no cell, hidden root or
+		// placement changed: the moved entity's cell, joined by reference before, is copied without it after.
+		TEST_CASE("RenderContextExtraction: the kept static decisions are made again when a context scene changes")
+		{
+			const Scope<TypeRegistry> registry = Test::CreateBuiltinRegistry();
+			UUIDGenerator ids = UUIDGenerator::CreateDeterministic(0xc0e1);
+			const Scope<Scene> world = Scene::Create({ .Name = "World", .Seed = 0, .Registry = registry.get(), .IdGenerator = &ids, .Runtime = false });
+			// The lighthouse and Landfall's Proxy are static scenery in two cells.
+			const Entity scenery = AddEntity(*world, "Scenery", glm::vec3(0.0f));
+			scenery.AddComponent<StaticComponent>();
+			const Entity lighthouse = AddMesh(*world, "Lighthouse", glm::vec3(8.0f, 0.0f, 8.0f));
+			REQUIRE(world->SetParent(lighthouse, scenery).has_value());
+			const Entity far = AddMesh(*world, "LandfallFar", glm::vec3(100.0f, 0.0f, 100.0f));
+			REQUIRE(world->SetParent(far, scenery).has_value());
+			const Entity landfall = AddAnchor(*world, "Landfall", LandfallHandle, glm::vec3(0.0f), far.GetUUID());
+			const Scope<Scene> landfallIsland = Scene::Create({ .Name = "Landfall", .Seed = 0, .Registry = registry.get(), .IdGenerator = &ids, .Runtime = false });
+			static_cast<void>(AddMesh(*landfallIsland, "Quay", glm::vec3(1.0f, 0.0f, 0.0f)));
+			for (Scene* scene : { world.get(), landfallIsland.get() })
+				static_cast<void>(TransformSystem::Update(*scene));
+			const auto findIsland = [&landfallIsland](AssetHandle handle) -> const Scene*
+			{
+				return handle == LandfallHandle ? landfallIsland.get() : nullptr;
+			};
+			const RenderExtractionRequest request{ .Camera = RenderCameraSource::Explicit, .Width = 64, .Height = 64, .Flags = RenderViewFlags::Picking };
+			const Ref<const RenderStaticSet> worldCells = world->RefreshStaticSet();
+			REQUIRE(worldCells->Cells.size() == 2);
+			const auto lighthouseCell = std::ranges::find_if(worldCells->Cells, [&lighthouse](const Ref<const RenderStaticCell>& cell)
+			{
+				return std::ranges::find(cell->PickTable, lighthouse.GetUUID()) != cell->PickTable.end();
+			});
+			REQUIRE(lighthouseCell != worldCells->Cells.end());
+			const Ref<const RenderStaticCell> kept = *lighthouseCell;
+
+			// Landfall's tab: the lighthouse's cell joins by reference and the decision is kept.
+			RenderContextCache cache;
+			const std::vector<RenderContextScene> plan = PlanRenderContext(*world, WorldHandle, false, LandfallHandle, findIsland);
+			REQUIRE(plan.size() == 1);
+			CHECK(plan[0].Hidden == std::vector<UUID>{ far.GetUUID() });
+			Result<RenderSnapshot> before = ExtractRenderSnapshot(*landfallIsland, request);
+			REQUIRE(before.has_value());
+			static_cast<void>(AppendRenderContext(*before, *landfallIsland, plan, request, &cache));
+			CHECK(HoldsCell(*before, kept));
+
+			// An edit of the world (in its tab) moves the lighthouse under the Proxy where it stands: its cell is the same object.
+			REQUIRE(world->SetParent(lighthouse, far).has_value());
+			static_cast<void>(TransformSystem::Update(*world));
+			const Ref<const RenderStaticSet> movedCells = world->RefreshStaticSet();
+			REQUIRE(movedCells->Cells == worldCells->Cells);
+			const std::vector<RenderContextScene> again = PlanRenderContext(*world, WorldHandle, false, LandfallHandle, findIsland);
+			REQUIRE(again.size() == 1);
+			REQUIRE(again[0].Hidden == plan[0].Hidden);
+
+			// The lighthouse is now the Proxy's, hidden with it: its cell is copied without it.
+			Result<RenderSnapshot> after = ExtractRenderSnapshot(*landfallIsland, request);
+			REQUIRE(after.has_value());
+			static_cast<void>(AppendRenderContext(*after, *landfallIsland, again, request, &cache));
+			CHECK_FALSE(HoldsCell(*after, kept));
+			CHECK(FindEntityItem(*after, DeriveSubSceneEntityID(landfall.GetUUID(), lighthouse.GetUUID())) == nullptr);
 		}
 	}
 

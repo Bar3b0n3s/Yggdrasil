@@ -361,7 +361,9 @@ class PerfTests(unittest.TestCase):
         # M50 (Docs/Decisions/0069-m50-island-scenes-in-one-world.md decisions 3K and 3N): the island is 1,500 entities
         # under its Static root but for its light, the world 6,000 static meshes under its Static root beside its
         # camera, sun, mover and anchor, each child made after its parent, in edit.batch calls of at most 1,000 ops; the
-        # activation's budget is 16 ms, the unload has none, and the part is phase 9's first (ADR 0060's ledger).
+        # anchor's delay puts the island's preparation and its activation on different ticks within the cycler's 16-tick
+        # period (the W50.3 review, finding 1); the activation's budget is 16 ms, the unload has none, and the part is
+        # phase 9's first, the eighth (ADR 0060's ledger; a later lander's part follows it).
         for ops, count, root in ((Perf.sub_scenes_island_ops(), 1500, "/IslandRoot"),
                                  (Perf.sub_scenes_world_ops(), 6005, "/Scenery")):
             self.assertEqual(len(ops), count)
@@ -382,26 +384,36 @@ class PerfTests(unittest.TestCase):
         world = Perf.sub_scenes_world_ops()
         self.assertEqual(sum(1 for op in world if op["params"].get("parent") == "/Scenery"), 6000)
         anchor = next(op["params"] for op in world if op["params"]["name"] == "Island")
-        self.assertEqual(anchor["components"]["SubScene"], {"Scene": Perf.SUB_SCENES_ISLAND, "ActivationDelayTicks": 1})
+        self.assertEqual(anchor["components"]["SubScene"], {"Scene": Perf.SUB_SCENES_ISLAND, "ActivationDelayTicks": 8})
+        self.assertEqual(Perf.SUB_SCENES_ACTIVATION_DELAY_TICKS, 8)
+        self.assertIn("% 16 ~= 0", Perf.SUB_SCENES_CYCLER_SOURCE)
         self.assertEqual(perf.BUDGETS[Perf.SUB_SCENES_ACTIVATE_METRIC], 16.0)
         self.assertNotIn(Perf.SUB_SCENES_UNLOAD_METRIC, perf.BUDGETS)
-        self.assertEqual(Perf.CAPTURE_PARTS[-1], "subScenes")
+        self.assertEqual(Perf.CAPTURE_PARTS[7], "subScenes")
 
     def test_a_sub_scene_tick_is_its_fixed_step_and_frame_phase_with_each_rows_own_time(self) -> None:
         # M50: a tick whose fixed step holds a placement is that step plus the frame phase after it on its thread; each
-        # row's zones inside either are summed without the canonical copies nested in them (those count as their own
-        # row). Durations in us; another thread's zones and a step without a placement count nothing.
+        # part's and row's zones inside either are summed without the canonical copies nested in them (those count as
+        # their own row), and the parts, the canonical copies and the rest add up to the tick (the W50.3 review, finding
+        # 1). A tick that holds a preparation is the preparation's; one that holds no preparation, placement or unload
+        # is the world's. Durations in us; another thread's zones and a step without the marker count nothing.
         def zone(name: str, ts: float, dur: float, tid: int = 1) -> dict[str, Any]:
             return {"ph": "X", "name": name, "ts": ts, "dur": dur, "tid": tid}
 
         events = [
             zone("PlaySession::FixedStep", 0, 1000), zone("PlaySession::FrameUpdate", 1100, 400),
-            zone("PlaySession::FixedStep", 2000, 5000), zone("SubScenes::Place", 2100, 1000),
-            zone("Scene::CanonicalOrder", 2200, 100), zone("ScriptEngine::RebuildSceneLookup", 3200, 300),
+            zone("PlaySession::FixedStep", 2000, 5000), zone("PlaySession::SubScenes", 2050, 1100),
+            zone("SubScenes::Place", 2100, 1000), zone("Scene::CanonicalOrder", 2200, 100),
+            zone("PlaySession::StartFlush", 3150, 1500), zone("ScriptEngine::RebuildSceneLookup", 3200, 300),
             zone("Scene::CanonicalOrder", 3250, 50), zone("PhysicsSystem::Compose", 4000, 600),
-            zone("PlaySession::FrameUpdate", 7100, 900), zone("RenderStaticCache::CheckOrder", 7200, 200),
+            zone("PlaySession::Physics", 4700, 200),
+            zone("PlaySession::FrameUpdate", 7100, 900), zone("ExtractRenderSnapshot", 7150, 400),
+            zone("RenderStaticCache::CheckOrder", 7200, 200),
             zone("PlaySession::FixedStep", 2000, 5000, tid=2), zone("SubScenes::Place", 2100, 1000, tid=3),
             zone("PlaySession::FixedStep", 9000, 800), zone("SubScenes::Unload", 9100, 100),
+            zone("PlaySession::FrameUpdate", 9900, 200),
+            zone("PlaySession::FixedStep", 10000, 2000), zone("PlaySession::SubScenes", 10100, 1500),
+            zone("SubScenes::Prepare", 10200, 1200), zone("PlaySession::FrameUpdate", 12100, 300),
         ]
         activations = Perf.sub_scene_ticks(events, Perf.SUB_SCENES_PLACE_ZONE)
         self.assertEqual(len(activations), 1)
@@ -413,9 +425,42 @@ class PerfTests(unittest.TestCase):
         self.assertAlmostEqual(tick["RenderStaticCache::CheckOrder"], 0.2)
         self.assertAlmostEqual(tick["PhysicsSystem::RecordHierarchy"], 0.0)
         self.assertAlmostEqual(tick["SubScenes::Place"], 0.9)
+        self.assertAlmostEqual(tick["SubScenes::Prepare"], 0.0)
+        self.assertAlmostEqual(tick["PlaySession::SubScenes"], 1.0)
+        self.assertAlmostEqual(tick["PlaySession::StartFlush"], 1.45)
+        self.assertAlmostEqual(tick["PlaySession::Physics"], 0.2)
+        self.assertAlmostEqual(tick["ExtractRenderSnapshot"], 0.4)
+        self.assertAlmostEqual(Perf.sub_scene_rest_ms(tick), 5.9 - (1.0 + 1.45 + 0.2 + 0.4) - 0.15)
         unloads = Perf.sub_scene_ticks(events, Perf.SUB_SCENES_UNLOAD_ZONE)
         self.assertEqual(len(unloads), 1)
-        self.assertAlmostEqual(unloads[0]["tickMs"], 0.8)
+        self.assertAlmostEqual(unloads[0]["tickMs"], 1.0)
+        preparations = Perf.sub_scene_ticks(events, Perf.SUB_SCENES_PREPARE_ZONE)
+        self.assertEqual(len(preparations), 1)
+        self.assertAlmostEqual(preparations[0]["tickMs"], 2.3)
+        self.assertAlmostEqual(preparations[0]["SubScenes::Prepare"], 1.2)
+        self.assertAlmostEqual(preparations[0]["SubScenes::Place"], 0.0)
+        self.assertAlmostEqual(Perf.sub_scene_rest_ms(preparations[0]), 0.8)
+        # The world's ticks: the first step and the other thread's step, which has no frame phase on its thread.
+        self.assertEqual([other["tickMs"] for other in Perf.sub_scene_ticks(events, None)], [1.4, 5.0])
+
+    def test_a_frames_extraction_sums_its_extraction_zones(self) -> None:
+        # M50 (the W50.3 review, finding 9): the Scene view's frame and its extraction with the world context off and
+        # on are medians over the frames, the extraction the sum of the zones inside each frame on its thread (the
+        # view's and the context scenes'), so a context that adds cheaper extractions never lowers it. Durations in us.
+        def zone(name: str, ts: float, dur: float, tid: int = 1) -> dict[str, Any]:
+            return {"ph": "X", "name": name, "ts": ts, "dur": dur, "tid": tid}
+
+        events = [
+            zone("FrameLoop::RunFrame", 0, 1000), zone("ExtractRenderSnapshot", 100, 50),
+            zone("ExtractRenderSnapshot", 300, 30), zone("FrameLoop::RunFrame", 2000, 3000),
+            zone("ExtractRenderSnapshot", 2100, 100), zone("ExtractRenderSnapshot", 2150, 900, tid=2),
+            zone("FrameLoop::RunFrame", 6000, 2000), zone("ExtractRenderSnapshot", 9000, 40),
+        ]
+        frame, extraction = Perf.frame_medians(events, "FrameLoop::RunFrame", "ExtractRenderSnapshot")
+        self.assertAlmostEqual(frame, 2.0)
+        self.assertAlmostEqual(extraction, 0.08)
+        with self.assertRaises(ValueError):
+            Perf.frame_medians(events, "FrameLoop::Render", "ExtractRenderSnapshot")
 
     def test_a_profiler_traces_zone_has_its_mean_duration(self) -> None:
         # M43: the static scenery's extraction part, from a profiler.capture trace (Chrome trace JSON, durations in us).
