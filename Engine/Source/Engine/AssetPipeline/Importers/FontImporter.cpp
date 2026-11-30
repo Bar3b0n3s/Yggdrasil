@@ -109,8 +109,8 @@ namespace Engine {
 		}
 
 		// The codepoints gathered from string tables (decision 3E), as a fixed set of U+0000 to U+10FFFF marked while each string
-		// is decoded, so the work and memory stay bounded whatever the tables hold (about 136 KiB) and the result comes out
-		// sorted and unique without a sort.
+		// is decoded, each listed the first time it is marked: the memory stays bounded whatever the tables hold (the set's
+		// 136 KiB and one entry per distinct codepoint), and the work is the strings' length plus sorting the distinct ones.
 		class GatheredCodepoints
 		{
 		public:
@@ -125,22 +125,24 @@ namespace Engine {
 				m_Scratch.clear();
 				AppendTextCodepoints(text, m_Scratch);
 				for (const uint32_t codepoint : m_Scratch)
-					m_Present[codepoint] = true;
+				{
+					if (!m_Present[codepoint])
+					{
+						m_Present[codepoint] = true;
+						m_Marked.push_back(codepoint);
+					}
+				}
 			}
 
-			// The marked codepoints in ascending order.
-			[[nodiscard]] std::vector<uint32_t> TakeSorted() const
+			// The marked codepoints in ascending order, taken from the set (it holds none afterwards).
+			[[nodiscard]] std::vector<uint32_t> TakeSorted()
 			{
-				std::vector<uint32_t> codepoints;
-				for (size_t codepoint = 0; codepoint < m_Present.size(); ++codepoint)
-				{
-					if (m_Present[codepoint])
-						codepoints.push_back(static_cast<uint32_t>(codepoint));
-				}
-				return codepoints;
+				std::ranges::sort(m_Marked);
+				return std::move(m_Marked);
 			}
 		private:
 			std::vector<bool> m_Present;
+			std::vector<uint32_t> m_Marked;  // each marked codepoint once, in the order first marked
 			std::vector<uint32_t> m_Scratch; // one string's codepoints
 		};
 
@@ -403,6 +405,9 @@ namespace Engine {
 		// read, under /Locales/<index> for a locale no listed table holds.
 		[[nodiscard]] static Result<std::vector<uint32_t>> GatherTableCodepoints(ImportContext& context, const FontImportSettings& settings)
 		{
+			// Without tables there is nothing to gather (the Validate hook refuses Locales then).
+			if (settings.StringTables.empty())
+				return std::vector<uint32_t>{};
 			GatheredCodepoints gathered;
 			std::vector<bool> held(settings.Locales.size(), false);
 			// Whether every table resolved, read and parsed: only then is a locale no table holds an error of its own.
@@ -476,7 +481,7 @@ namespace Engine {
 			validation.PushKey("Locales");
 			for (size_t index = 0; index < settings.Locales.size(); ++index)
 			{
-				if (allRead && !held[index] && !settings.StringTables.empty())
+				if (allRead && !held[index])
 					validation.Error(std::to_string(index), std::format("chooses the locale '{}', which no listed string table holds", settings.Locales[index]));
 			}
 			validation.PopKey();

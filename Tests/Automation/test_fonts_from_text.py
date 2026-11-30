@@ -17,6 +17,9 @@ TABLE = "Assets/Text/Journal.stringtable"
 RANGES_FONT = "Assets/Fonts/Ranges/NotoSansJP-Regular.otf"
 TABLE_FONT = "Assets/Fonts/Table/NotoSansJP-Regular.otf"
 MAX_RANGES = 64
+# How long each asset.import may take, the whole bake of a CJK font in a Debug editor among them (a bound on failure
+# only: the client's default is 60 s).
+IMPORT_DEADLINE_SECONDS = 600.0
 # How long a reimport that a table edit starts may take before the test gives up (a bound on failure only).
 REIMPORT_DEADLINE_SECONDS = 120.0
 
@@ -80,9 +83,10 @@ class FontsFromTextTests(AutomationTestCase):
         self.assertGreater(covered, 4 * len([codepoint for codepoint in gathered if codepoint > 0xFF]))
 
         client.call("asset.import", {"source": str(JAPANESE_FONT), "destDir": "Assets/Fonts/Ranges",
-                                     "settings": {"Ranges": ranges}})
+                                     "settings": {"Ranges": ranges}}, timeout=IMPORT_DEADLINE_SECONDS)
         client.call("asset.import", {"source": str(JAPANESE_FONT), "destDir": "Assets/Fonts/Table",
-                                     "settings": {"StringTables": [table_id], "Locales": ["ja"]}})
+                                     "settings": {"StringTables": [table_id], "Locales": ["ja"]}},
+                    timeout=IMPORT_DEADLINE_SECONDS)
         # A canvas whose label draws a wrapped journal page in the table's font, so the fonts are loaded and measured.
         page = "".join(entry["Values"]["ja"] for entry in entries[:4])
         def label(name: str, x: int, font: str) -> dict:

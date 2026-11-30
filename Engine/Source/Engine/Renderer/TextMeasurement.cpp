@@ -62,9 +62,11 @@
 //     origin of the cluster after it in visual order, or to the line's end, so a kerning pair narrows the earlier cluster.
 //   - Codepoints no font has (skipped) take no part in the bidirectional algorithm or shaping: the drawn codepoints are
 //     read as one text, which is what lets kerning and joining cross a skipped one. They take no part in line breaking
-//     either, except a zero-width space (U+200B), which draws nothing: a skipped one gives the opportunity after the drawn
-//     codepoint before it, unless a space follows, as UAX #14 gives one after a zero-width space (M53, ADR 0072's W53.3
-//     record).
+//     either, except a zero-width space (U+200B), which draws nothing: the algorithm reads a skipped one after the drawn
+//     codepoint before it, so its opportunities are those of a font that bakes it (LB8's after it and its spaces before
+//     the rules that would forbid one there). At a paragraph's start, before any drawn codepoint, a skipped one gives
+//     none, where a baked one is a drawn cluster that can end a line drawing nothing else (M53, ADR 0072's W53.3 record
+//     and its review-fix section).
 
 namespace Engine {
 
@@ -78,7 +80,8 @@ namespace Engine {
 			uint32_t ByteEnd = 0; // ByteBegin plus its sequence's length
 			uint32_t Font = 0;
 			const FontGlyph* Glyph = nullptr; // its glyph in Font (FindGlyph)
-			// M53 (ADR 0072's W53.3 record): a zero-width space no font draws follows it, so a line may end after it.
+			// M53 (ADR 0072's W53.3 record): a zero-width space no font draws follows it, which the line-break algorithm
+			// reads after it.
 			bool ZeroWidthSpaceAfter = false;
 		};
 
@@ -652,6 +655,8 @@ namespace Engine {
 		const TextShaper shaper(fonts);
 		const std::vector<TextParagraph> paragraphs = Utils::DecodeText(fonts, measured, result.SkippedCodepoints);
 		std::vector<uint32_t> codepoints;
+		// The line-break algorithm's input: the drawn codepoints with each skipped zero-width space put back.
+		std::vector<uint32_t> breakInput;
 		std::vector<TextLineBreak> breaks;
 		std::vector<float> spacePens;
 		// M38 (decision 11): whether each line's paragraph resolved right to left, for Start and End.
@@ -667,13 +672,29 @@ namespace Engine {
 			breaks.clear();
 			if (wrap)
 			{
-				breaks = FindTextLineBreaks(codepoints);
-				// A zero-width space no font draws takes no part in the algorithm, but is still the opportunity rule LB8 gives
-				// after it: after the codepoint before it, unless a space follows (whose run then takes the break, ZW SP* ÷).
-				for (size_t index = 0; index + 1 < paragraph.Codepoints.size(); ++index)
+				// A zero-width space no font draws is put back after the drawn codepoint before it, so the algorithm sees what a
+				// font that bakes it gives: each drawn codepoint takes the opportunity after its zero-width space when one
+				// follows it (LB7 forbids a break before one, so its own is never lost) and its own otherwise.
+				breakInput.clear();
+				for (const DrawnCodepoint& drawn : paragraph.Codepoints)
 				{
-					if (paragraph.Codepoints[index].ZeroWidthSpaceAfter && paragraph.Codepoints[index + 1].Codepoint != Utils::SpaceCodepoint)
-						breaks[index] = TextLineBreak::Allowed;
+					breakInput.push_back(drawn.Codepoint);
+					if (drawn.ZeroWidthSpaceAfter)
+						breakInput.push_back(Utils::ZeroWidthSpaceCodepoint);
+				}
+				breaks = FindTextLineBreaks(breakInput);
+				if (breakInput.size() != paragraph.Codepoints.size())
+				{
+					// In place: a drawn codepoint's opportunity is never before its own index in `breaks`.
+					size_t position = 0;
+					for (size_t index = 0; index < paragraph.Codepoints.size(); ++index)
+					{
+						if (paragraph.Codepoints[index].ZeroWidthSpaceAfter)
+							++position;
+						breaks[index] = breaks[position];
+						++position;
+					}
+					breaks.resize(paragraph.Codepoints.size());
 				}
 			}
 

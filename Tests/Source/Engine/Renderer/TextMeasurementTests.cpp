@@ -444,8 +444,8 @@ namespace Engine {
 			CHECK(MeasureLineRanges(chain, "\xE3\x81\x82\xE3\x81\x84 \xEF\xBC\x81\xE3\x81\x86", 30.0f) == LineRanges{ { 0, 3 }, { 3, 10 }, { 10, 13 } });
 		}
 
-		// M53 (the lead's decision at the W53.1 review; ADR 0072's W53.3 record): a zero-width space draws nothing, so it is the
-		// opportunity UAX #14 gives after it whether or not a font of the chain bakes it.
+		// M53 (the lead's decision at the W53.1 review; ADR 0072's W53.3 record and its review-fix section): a zero-width space
+		// draws nothing, so it gives the opportunities UAX #14 gives after it whether or not a font of the chain bakes it.
 		TEST_CASE("TextMeasurement: a zero-width space is an opportunity whether or not a font bakes it")
 		{
 			// "AB<U+200B>ABAB" within 20 pixels: the line ends at the zero-width space (after "AB", 10 pixels), not between
@@ -464,6 +464,31 @@ namespace Engine {
 			CHECK(MeasureLineRanges(withChain, text, 20.0f) == LineRanges{ { 0, 5 }, { 5, 9 } });
 			// Followed by a space, the space run takes the break (rule LB8: ZW SP* ÷): "AB<U+200B> AB" within 12.
 			CHECK(MeasureLineRanges(withoutChain, "AB\xE2\x80\x8B AB", 12.0f) == LineRanges{ { 0, 5 }, { 6, 8 } });
+			CHECK(MeasureLineRanges(withChain, "AB\xE2\x80\x8B AB", 12.0f) == LineRanges{ { 0, 5 }, { 6, 8 } });
+			// LB8 comes before the rules that forbid a break after spaces (LB13's before a closing mark or an exclamation, LB14,
+			// LB16 and LB17): "あい<U+200B> ！う" within 30 pixels breaks after the space, before ！, with and without the glyph,
+			// where "あい ！う" has no opportunity there.
+			const std::string closing = "\xE3\x81\x82\xE3\x81\x84\xE2\x80\x8B \xEF\xBC\x81\xE3\x81\x86";
+			const FontData cjk = MakeCjkFont();
+			const std::array<const FontData*, 1> cjkChain = { &cjk };
+			CHECK(MeasureLineRanges(cjkChain, closing, 30.0f) == LineRanges{ { 0, 9 }, { 10, 16 } });
+			FontData cjkWith = MakeCjkFont();
+			cjkWith.Glyphs.push_back(FontGlyph{ .Codepoint = 0x200B, .Advance = 0.0f });
+			std::ranges::sort(cjkWith.Glyphs, {}, &FontGlyph::Codepoint);
+			REQUIRE(ValidateFontData(cjkWith).has_value());
+			const std::array<const FontData*, 1> cjkWithChain = { &cjkWith };
+			CHECK(MeasureLineRanges(cjkWithChain, closing, 30.0f) == LineRanges{ { 0, 9 }, { 10, 16 } });
+			// At a paragraph's start, at its end, right after a line feed, and alone: its bytes stay on their line.
+			CHECK(MeasureLineRanges(withoutChain, "\xE2\x80\x8B"
+												  "ABAB",
+					  20.0f)
+				== LineRanges{ { 0, 7 } });
+			CHECK(MeasureLineRanges(withoutChain, "ABAB\xE2\x80\x8B", 20.0f) == LineRanges{ { 0, 7 } });
+			CHECK(MeasureLineRanges(withoutChain, "AB\n\xE2\x80\x8B"
+												  "AB",
+					  20.0f)
+				== LineRanges{ { 0, 2 }, { 3, 8 } });
+			CHECK(MeasureLineRanges(withoutChain, "\xE2\x80\x8B", 20.0f) == LineRanges{ { 0, 3 } });
 			// Unwrapped, nothing changes.
 			CHECK(MeasureText(withoutChain, text, { .Size = 10.0f, .MaxWidth = 20.0f }).Lines.size() == 1u);
 		}
