@@ -13,6 +13,7 @@
 #include "Engine/Asset/AssetMetadata.h"
 #include "Engine/Asset/AssetReference.h"
 #include "Engine/Asset/BuiltinAssets.h"
+#include "Engine/Asset/FontData.h"
 #include "Engine/Asset/HeightfieldData.h"
 #include "Engine/Asset/MaterialData.h"
 #include "Engine/Asset/ScriptData.h"
@@ -1577,6 +1578,10 @@ namespace Engine {
 			result.Asset = Utils::MakeAssetSummary(assets, handle);
 			result.State = assets.GetState(handle);
 			result.Version = ToAutomationCounter(assets.GetVersion(handle));
+			// M53 (decision 3I): what is published now, never importing.
+			result.CookedBytes = ToAutomationCounter(assets.GetCookedSize(handle));
+			if (const AssetRef<FontData> font = AssetCast<FontData>(assets.FindPublished(handle)); font != nullptr)
+				result.Font = VariantValue(Json{ { "atlasSize", font->AtlasWidth }, { "glyphs", static_cast<uint32_t>(font->IndexedGlyphs.size()) } });
 			for (const AssetHandle dependency : assets.GetDependencyGraph().GetDependencies(handle))
 				result.Dependencies.push_back(Utils::MakeAssetSummary(assets, dependency));
 			for (const AssetHandle dependent : assets.GetDependencyGraph().GetDependents(handle))
@@ -2019,7 +2024,13 @@ namespace Engine {
 			.Field("dependencyFiles", &AssetInfoResult::DependencyFiles, "Its dependency files (a glTF's buffers and images), project-relative, sorted.")
 			.Field("diagnostics", &AssetInfoResult::Diagnostics, "Its diagnostics.")
 			.Field("state", &AssetInfoResult::State, "Whether it is loaded.")
-			.Field("version", &AssetInfoResult::Version, "Its version: 0 until loaded, +1 for every reload.");
+			.Field("version", &AssetInfoResult::Version, "Its version: 0 until loaded, +1 for every reload.")
+			.Field("cookedBytes", &AssetInfoResult::CookedBytes,
+				"The size of its published cooked artifact in bytes, saturating at 4294967295 (asset.info never imports): 0 for a procedural "
+				"built-in, or an asset not imported yet or whose import failed with nothing published.")
+			.Field("font", &AssetInfoResult::Font,
+				"A published font's atlas, {atlasSize, glyphs}: its side in pixels (atlases are square) and the glyphs baked (one per codepoint of its "
+				"character set the font has, and those only shaping reaches); null for every other asset and for a font not imported yet.");
 
 		registry.Struct<AssetImportParams>("AssetImportParams", "The params of asset.import.")
 			.Field("source", &AssetImportParams::Source, "The file to import: an absolute native path, or a project path.")

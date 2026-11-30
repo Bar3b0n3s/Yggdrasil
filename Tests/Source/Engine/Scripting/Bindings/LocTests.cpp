@@ -102,6 +102,7 @@ return Script.Define("Listener", L)
 local menu = Assets.Load("Assets/Text/Menu.stringtable")
 assert(Loc.GetLocale() == "pt-BR")
 assert(Loc.Get(menu, "Menu.Start") == "Iniciar")
+assert(#Loc.GetLocales(menu) == 3 and #Loc.GetKeys(menu) == 2)
 return Loc.Has(menu, "Menu.Quit") and not Loc.Has(menu, "Menu.Missing")
 )");
 				REQUIRE_MESSAGE(result.has_value(), (result ? "" : result.error().ToString()));
@@ -250,6 +251,96 @@ return {}
 				const auto unloaded = fixture.Evaluate(chunk);
 				fixture.OnHostRequest = {};
 				CHECK_FALSE(unloaded.has_value());
+			}
+		}
+
+		// M53 (Docs/Decisions/0072-m53-fonts-from-text.md decision 3G; Roadmap M53's acceptance): listing a table, read-only in
+		// every mode (the coverage scenario above calls both in each).
+		TEST_CASE("Loc: GetLocales lists a table's locales in its order, the fallback first")
+		{
+			Test::ScriptTestFixture fixture({ .Locale = "fr" });
+			// The table's order is not sorted: "pt-BR" first (the fallback), then "en" and "de".
+			auto table = MakeMenuTable();
+			table->Locales = { "pt-BR", "en", "de" };
+			table->Entries = { StringTableEntry{ .Key = "Menu.Start", .Values = { { "pt-BR", "Iniciar" }, { "en", "Start" } } } };
+			fixture.GetAssetManager().Publish(MenuTableHandle, table, "Assets/Text/Menu.stringtable");
+			REQUIRE(fixture.Start().has_value());
+			const auto result = fixture.Evaluate(R"(
+local locales = Loc.GetLocales(Assets.Load("Assets/Text/Menu.stringtable"))
+return table.concat(locales, ",")
+)");
+			REQUIRE_MESSAGE(result.has_value(), result.error().ToString());
+			CHECK(result->Value.Get() == Json("pt-BR,en,de"));
+			// A new array each call: a caller's edit never reaches the table.
+			const auto fresh = fixture.Evaluate(R"(
+local menu = Assets.Load("Assets/Text/Menu.stringtable")
+local first = Loc.GetLocales(menu)
+first[1] = "xx"
+return Loc.GetLocales(menu)[1]
+)");
+			REQUIRE_MESSAGE(fresh.has_value(), fresh.error().ToString());
+			CHECK(fresh->Value.Get() == Json("pt-BR"));
+		}
+
+		TEST_CASE("Loc: GetKeys lists a table's keys in byte order")
+		{
+			Test::ScriptTestFixture fixture;
+			// A loaded table's entries, sorted by key bytes as its cooked form keeps them: upper case before lower case, "a.b"
+			// before "a_b", and a two-byte character after every ASCII key.
+			auto table = MakeMenuTable();
+			table->Entries = {
+				StringTableEntry{ .Key = "Menu.Quit", .Values = { { "en", "Quit" } } },
+				StringTableEntry{ .Key = "a.b", .Values = { { "en", "1" } } },
+				StringTableEntry{ .Key = "a_b", .Values = { { "en", "2" } } },
+				StringTableEntry{ .Key = "menu.quit", .Values = { { "en", "quit" } } },
+				StringTableEntry{ .Key = "\xC3\xA9t\xC3\xA9", .Values = { { "en", "summer" } } },
+			};
+			fixture.GetAssetManager().Publish(MenuTableHandle, table, "Assets/Text/Menu.stringtable");
+			REQUIRE(fixture.Start().has_value());
+			const auto result = fixture.Evaluate(R"(return table.concat(Loc.GetKeys(Assets.Load("Assets/Text/Menu.stringtable")), ","))");
+			REQUIRE_MESSAGE(result.has_value(), result.error().ToString());
+			CHECK(result->Value.Get() == Json("Menu.Quit,a.b,a_b,menu.quit,\xC3\xA9t\xC3\xA9"));
+			// An empty table lists no key.
+			auto empty = CreateRef<StringTableData>();
+			fixture.GetAssetManager().Publish(AssetHandle(0x57AB0002), empty, "Assets/Text/Empty.stringtable");
+			const auto none = fixture.Evaluate(R"(return #Loc.GetKeys(Assets.Load("Assets/Text/Empty.stringtable")))");
+			REQUIRE_MESSAGE(none.has_value(), none.error().ToString());
+			CHECK(none->Value.Get() == Json(0));
+		}
+
+		TEST_CASE("Loc: GetLocales and GetKeys of an asset that is not a string table raise a located error")
+		{
+			Test::ScriptTestFixture fixture;
+			fixture.GetAssetManager().Publish(MenuTableHandle, MakeMenuTable(), "Assets/Text/Menu.stringtable");
+			REQUIRE(fixture.AddScript(AssetHandle(0x5C1), "Assets/Scripts/Probe.luau", "return Script.Define(\"Probe\", {})").has_value());
+			REQUIRE(fixture.Start().has_value());
+			const Test::ExpectLog raised(LogLevel::Error, "Loc.");
+			for (const std::string_view function : { "GetLocales", "GetKeys" })
+			{
+				CAPTURE(function);
+				// A script asset: its path and type named.
+				const auto wrongType = fixture.Evaluate(std::format(R"(return Loc.{}(Assets.Load("Assets/Scripts/Probe.luau")))", function));
+				REQUIRE_FALSE(wrongType.has_value());
+				CHECK(wrongType.error().ToString().contains("Assets/Scripts/Probe.luau"));
+				CHECK(wrongType.error().ToString().contains("not a StringTable"));
+				// A table that fails to load: the chunk's entity request removes the table it already holds.
+				const std::string chunk = std::format(R"(
+local menu = Assets.Load("Assets/Text/Menu.stringtable")
+Scene.CreateEntity("Probe")
+return Loc.{}(menu)
+)",
+					function);
+				fixture.GetAssetManager().Publish(MenuTableHandle, MakeMenuTable(), "Assets/Text/Menu.stringtable");
+				const auto kept = fixture.Evaluate(chunk);
+				REQUIRE_MESSAGE(kept.has_value(), kept.error().ToString());
+				fixture.OnHostRequest = [&fixture](std::string_view /*request*/)
+				{
+					fixture.GetAssetManager().Remove(MenuTableHandle);
+				};
+				const auto unloaded = fixture.Evaluate(chunk);
+				fixture.OnHostRequest = {};
+				REQUIRE_FALSE(unloaded.has_value());
+				CHECK(unloaded.error().ToString().contains("string table"));
 			}
 		}
 

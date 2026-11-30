@@ -6,6 +6,7 @@
 #include "Engine/Asset/CookedFormat.h"
 #include "Engine/Asset/DocumentData.h"
 #include "Engine/Asset/EnvironmentData.h"
+#include "Engine/Asset/FontData.h"
 #include "Engine/Asset/IEnvironmentBaker.h"
 #include "Engine/Asset/MaterialData.h"
 #include "Engine/Asset/MeshData.h"
@@ -14,6 +15,8 @@
 #include "Engine/AssetPipeline/AssetHotReloader.h"
 #include "Engine/AssetPipeline/IAssetImporter.h"
 #include "Engine/AssetPipeline/Importers/EnvironmentImporter.h"
+#include "Engine/AssetPipeline/Importers/FontImporter.h"
+#include "Engine/AssetPipeline/Importers/StringTableImporter.h"
 #include "Engine/AssetPipeline/Importers/TextureImporter.h"
 #include "Engine/Core/FileSystem.h"
 #include "Engine/Core/Hash.h"
@@ -29,6 +32,7 @@
 #include <array>
 #include <cmath>
 #include <cstring>
+#include <format>
 #include <initializer_list>
 #include <map>
 #include <mutex>
@@ -494,6 +498,75 @@ namespace Engine {
 			const Result<uint64_t> failed = fixture.GetManager().GetCookedHash(broken);
 			REQUIRE_FALSE(failed.has_value());
 			CHECK(failed.error().ToString().find("Assets/Broken.png") != std::string::npos);
+		}
+
+		// M53 (Docs/Decisions/0072-m53-fonts-from-text.md decisions 3E and 3I; Roadmap M53's acceptance): a font that gathers
+		// its characters from a string table reads the table's source through its import, so a refresh after the table
+		// changes reimports the font, whose published artifact (GetCookedSize, FindPublished) then holds the new character.
+		TEST_CASE("EditorAssetManager: editing a string table reimports the fonts baked from it")
+		{
+			Test::AssetTestFixture fixture;
+			const AssetHandle tableHandle(0x5D1A000000000010ull);
+			const AssetHandle fontHandle(0x5D1A000000000011ull);
+			const auto tableText = [](std::string_view hebrew)
+			{
+				return std::format(R"({{"Format": "StringTable", "Version": 1, "Locales": ["en", "he"], "Entries": [{{"Key": "Title", "Values": {{"en": "Title", "he": "{}"}}}}]}})",
+					hebrew);
+			};
+			fixture.WriteProjectText("Assets/Text/Menu.stringtable", tableText("\xD7\x90")); // alef
+			AssetMetadata table;
+			table.Handle = tableHandle;
+			table.Type = AssetType::StringTable;
+			table.Importer = std::string(StringTableImporter::Id);
+			fixture.WriteProjectText("Assets/Text/Menu.stringtable.meta", SerializeAssetMetadata(table));
+			Result<Buffer> hebrew = FileSystem::ReadFile(Test::GetTestDataPath("Assets/Fonts") / "NotoSansHebrew-Regular.ttf");
+			REQUIRE_MESSAGE(hebrew.has_value(), hebrew.error().ToString());
+			fixture.WriteProjectFile("Assets/Fonts/NotoSansHebrew-Regular.ttf", *hebrew);
+			Json patch = Json::object();
+			patch["StringTables"] = Json::array({ std::format("{}", tableHandle) });
+			patch["Locales"] = Json::array({ "he" });
+			const Result<VariantValue> settings = fixture.GetManager().MergeImportSettings(FontImporter::Id, VariantValue(), patch);
+			REQUIRE_MESSAGE(settings.has_value(), settings.error().ToString());
+			AssetMetadata font;
+			font.Handle = fontHandle;
+			font.Type = AssetType::Font;
+			font.Importer = std::string(FontImporter::Id);
+			font.ImporterVersion = FontImporter::Version;
+			font.Settings = *settings;
+			fixture.WriteProjectText("Assets/Fonts/NotoSansHebrew-Regular.ttf.meta", SerializeAssetMetadata(font));
+			fixture.OpenProject(false);
+
+			// Nothing is published before the font's first load, and the table is never imported by the font's import.
+			CHECK(fixture.GetManager().GetCookedSize(fontHandle) == 0u);
+			CHECK(fixture.GetManager().FindPublished(fontHandle) == nullptr);
+			const Result<AssetRef<Asset>> first = fixture.GetManager().Load(fontHandle);
+			REQUIRE_MESSAGE(first.has_value(), first.error().ToString());
+			const AssetRef<FontData> before = AssetCast<FontData>(*first);
+			REQUIRE(before != nullptr);
+			CHECK(FindGlyph(*before, 0x05D0) != nullptr);
+			CHECK(FindGlyph(*before, 0x05D1) == nullptr);
+			CHECK(fixture.GetManager().GetVersion(fontHandle) == 1);
+			const uint64_t firstSize = fixture.GetManager().GetCookedSize(fontHandle);
+			CHECK(firstSize > 0u);
+			CHECK(fixture.GetManager().FindPublished(fontHandle) == *first);
+			CHECK(fixture.GetManager().GetCookedSize(tableHandle) == 0u);
+
+			// The table gains bet: the refresh reimports the font, which now draws it.
+			fixture.WriteProjectText("Assets/Text/Menu.stringtable", tableText("\xD7\x90\xD7\x91"));
+			const Result<AssetRefreshReport> refreshed = fixture.GetManager().Refresh();
+			REQUIRE_MESSAGE(refreshed.has_value(), refreshed.error().ToString());
+			CHECK(std::ranges::find(refreshed->Changed, fontHandle) != refreshed->Changed.end());
+			CHECK(fixture.GetManager().GetVersion(fontHandle) == 2);
+			const Result<AssetRef<Asset>> second = fixture.GetManager().Load(fontHandle);
+			REQUIRE_MESSAGE(second.has_value(), second.error().ToString());
+			const AssetRef<FontData> after = AssetCast<FontData>(*second);
+			REQUIRE(after != nullptr);
+			CHECK(FindGlyph(*after, 0x05D1) != nullptr);
+			CHECK(fixture.GetManager().GetCookedSize(fontHandle) > firstSize);
+			// An unchanged table reimports nothing.
+			const Result<AssetRefreshReport> again = fixture.GetManager().Refresh();
+			REQUIRE(again.has_value());
+			CHECK(again->Changed.empty());
 		}
 
 		TEST_CASE("EditorAssetManager: refresh reimports a changed source and bumps its version")

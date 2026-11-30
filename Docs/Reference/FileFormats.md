@@ -1065,8 +1065,8 @@ The files the editor imports from `Assets/`, by importer and extension (§7.4). 
 | Audio | `.wav` | AudioClip | 2 | `AudioImportSettings` | yes |
 | Environment | `.exr` | Environment | 2 | `EnvironmentImportSettings` | yes |
 | Environment | `.hdr` | Environment | 2 | `EnvironmentImportSettings` | yes |
-| Font | `.otf` | Font | 5 | `FontImportSettings` | yes |
-| Font | `.ttf` | Font | 5 | `FontImportSettings` | yes |
+| Font | `.otf` | Font | 6 | `FontImportSettings` | yes |
+| Font | `.ttf` | Font | 6 | `FontImportSettings` | yes |
 | Gltf | `.glb` | Prefab | 4 | `GltfImportSettings` | yes |
 | Gltf | `.gltf` | Prefab | 4 | `GltfImportSettings` | yes |
 | Graph | `.graph` | Script | 1 | none | yes |

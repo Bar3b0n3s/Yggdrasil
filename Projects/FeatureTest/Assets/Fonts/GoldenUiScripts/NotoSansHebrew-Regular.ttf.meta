@@ -4,7 +4,7 @@
 	"Handle": "0624859da8fd69e2",
 	"Type": "Font",
 	"Importer": "Font",
-	"ImporterVersion": 5,
+	"ImporterVersion": 6,
 	"Settings": {
 		"PixelSize": 48,
 		"Spread": 8,
@@ -14,7 +14,10 @@
 				"Last": 1535
 			}
 		],
-		"Fallbacks": []
+		"Fallbacks": [],
+		"StringTables": [],
+		"Locales": [],
+		"Characters": ""
 	},
 	"SubAssets": []
 }

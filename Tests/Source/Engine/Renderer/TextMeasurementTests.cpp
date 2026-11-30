@@ -438,6 +438,27 @@ namespace Engine {
 			}
 			// The prohibitions did move breaks (a break between any two glyphs would never shorten a line).
 			CHECK(shortened > 0u);
+
+			// Spaces before a closing mark, an exclamation or a slash, or after an opening bracket, are no break (rules LB13 and
+			// LB14): "あい ！う" within 30 pixels breaks before い, not at the space, so no line starts with ！.
+			CHECK(MeasureLineRanges(chain, "\xE3\x81\x82\xE3\x81\x84 \xEF\xBC\x81\xE3\x81\x86", 30.0f) == LineRanges{ { 0, 3 }, { 3, 10 }, { 10, 13 } });
+		}
+
+		// Decision 3C: a mandatory opportunity inside a paragraph (after U+2029, class BK) is read as allowed, so a wrapped
+		// paragraph takes it only when its line would not fit, and only a line feed forces a line.
+		TEST_CASE("TextMeasurement: a mandatory break inside a wrapped paragraph is an ordinary opportunity")
+		{
+			const FontData font = MakeBidiFont();
+			const std::array<const FontData*, 1> chain = { &font };
+			// "A<U+2029>B": A 5 pixels, the separator 2.5, B 6.
+			CHECK(MeasureLineRanges(chain, "A\xE2\x80\xA9"
+										   "B",
+					  100.0f)
+				== LineRanges{ { 0, 5 } });
+			CHECK(MeasureLineRanges(chain, "A\xE2\x80\xA9"
+										   "B",
+					  8.0f)
+				== LineRanges{ { 0, 4 }, { 4, 5 } });
 		}
 
 		TEST_CASE("TextMeasurement: Latin text breaks at its spaces as before, the break space belonging to neither line")

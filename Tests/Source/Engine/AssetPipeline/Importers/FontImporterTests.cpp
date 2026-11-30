@@ -2,7 +2,9 @@
 
 #include "Engine/AssetPipeline/Importers/FontImporter.h"
 
+#include "Engine/Asset/CookedFormat.h"
 #include "Engine/Asset/FontData.h"
+#include "Engine/Core/Buffer.h"
 #include "Engine/Core/FileSystem.h"
 #include "Engine/Core/Hash.h"
 #include "Support/AssetTestFixture.h"
@@ -18,6 +20,9 @@
 #include <cstddef>
 #include <cstring>
 #include <format>
+#include <span>
+#include <string>
+#include <string_view>
 #include <utility>
 #include <vector>
 
@@ -37,6 +42,10 @@ namespace Engine {
 		// deliberately. Stream S, which implements version 5, recorded the value its Debug run baked, and its Release run
 		// baked the same.
 		constexpr uint64_t InterTrueTypeShapingAtlasHash = 0x5b79309044d6d4e8ull;
+		// M53 (Docs/Decisions/0072-m53-fonts-from-text.md decision 3E): the digest of the cooked FontData payloads of
+		// UnchangedSettingsFonts, measured from FontImporter version 5 (the tree before M53's bake changed, its Debug run) so
+		// version 6 must bake every one byte for byte.
+		constexpr uint64_t Version5PayloadsHash = 0xc19d9c8922343b29ull;
 
 		// The committed Inter-Regular.ttf (Resources/Fonts, SIL OFL).
 		Buffer ReadInter()
@@ -214,6 +223,98 @@ namespace Engine {
 			settings["PixelSize"] = 48.0;
 			settings["Spread"] = 8.0;
 			return ImportFont(fixture, "Inter-Regular.ttf", ReadInter(), settings);
+		}
+
+		// M53 (Docs/Decisions/0072-m53-fonts-from-text.md decision 3E): a string table of the project an import can gather
+		// from, and what one import with them read and looked up.
+		struct ProjectStringTable
+		{
+			AssetHandle Handle{};
+			std::string Path{}; // project-relative
+			AssetType Type = AssetType::StringTable;
+			AssetMetaKind Kind = AssetMetaKind::Asset;
+		};
+
+		struct TableImport
+		{
+			Result<ImportResult> Imported{};
+			std::vector<ImportDependencyRead> Reads{};
+			std::vector<ImportAssetLookup> Lookups{};
+		};
+
+		// The Dialogue fixture's handle in the cases below, and a second table's.
+		constexpr AssetHandle DialogueTableHandle{ 0x5D1A0001ull };
+		constexpr AssetHandle MenuTableHandle{ 0x5D1A0002ull };
+
+		// The Dialogue fixture (Tests/Data/Assets/StringTables: en-US, de and ja; "Hud.Score" without ja, "Hud.Empty" en-US
+		// alone) as project text.
+		std::string ReadDialogueTable()
+		{
+			Result<Buffer> text = FileSystem::ReadFile(Test::GetTestDataPath("Assets/StringTables") / "Dialogue.stringtable");
+			REQUIRE_MESSAGE(text.has_value(), text.error().ToString());
+			return std::string(AsStringView(*text));
+		}
+
+		// Imports `font` as project://Assets/Fonts/<name> with `settings`, the project's registered assets being `tables`
+		// (each written to the project with its text from `texts`, in order; an entry without text is registered only).
+		TableImport ImportFontWithTables(Test::AssetTestFixture& fixture, std::string_view name, std::span<const std::byte> font, const Json& settings,
+			std::span<const ProjectStringTable> tables, std::span<const std::string> texts)
+		{
+			std::vector<ImportAssetLookupEntry> assets;
+			for (size_t index = 0; index < tables.size(); ++index)
+			{
+				if (index < texts.size() && !texts[index].empty())
+					fixture.WriteProjectText(tables[index].Path, texts[index]);
+				assets.push_back({ .SourcePath = fixture.ProjectPath(tables[index].Path),
+					.Handle = tables[index].Handle,
+					.Kind = tables[index].Kind,
+					.Type = tables[index].Kind == AssetMetaKind::Asset ? tables[index].Type : AssetType::None,
+					.Owner = tables[index].Kind == AssetMetaKind::Asset ? AssetHandle() : ImportedFontHandle });
+			}
+			std::ranges::sort(assets, {}, &ImportAssetLookupEntry::SourcePath);
+			const std::string relative = std::string("Assets/Fonts/") + std::string(name);
+			fixture.WriteProjectFile(relative, font);
+			const Buffer bytes = fixture.ReadProjectFile(relative);
+			AssetMetadata metadata;
+			metadata.Handle = ImportedFontHandle;
+			metadata.Type = AssetType::Font;
+			metadata.Importer = std::string(FontImporter::Id);
+			metadata.ImporterVersion = FontImporter::Version;
+			metadata.Settings = VariantValue(settings);
+			ImportContext context({
+				.Vfs = &fixture.GetVfs(),
+				.SourcePath = fixture.ProjectPath(relative),
+				.SourceBytes = bytes,
+				.Settings = VariantValue(settings),
+				.Registry = &fixture.GetRegistry(),
+				.Assets = assets,
+				.EnvironmentBaker = nullptr,
+				.ScriptDiagnostics = nullptr,
+			});
+			TableImport result{ .Imported = FontImporter().Import(context, metadata) };
+			result.Reads = context.GetDependencyReads();
+			result.Lookups = context.GetLookups();
+			return result;
+		}
+
+		// The Dialogue table alone, at Assets/Text/Dialogue.stringtable.
+		TableImport ImportWithDialogue(Test::AssetTestFixture& fixture, std::string_view name, std::span<const std::byte> font, const Json& settings)
+		{
+			const std::array<ProjectStringTable, 1> tables = { ProjectStringTable{ .Handle = DialogueTableHandle, .Path = "Assets/Text/Dialogue.stringtable" } };
+			const std::array<std::string, 1> texts = { ReadDialogueTable() };
+			return ImportFontWithTables(fixture, name, font, settings, tables, texts);
+		}
+
+		// The codepoints above Latin-1 that `font` baked a glyph for, in its glyph order.
+		std::vector<uint32_t> GetBakedCodepointsBeyondLatin1(const FontData& font)
+		{
+			std::vector<uint32_t> codepoints;
+			for (const FontGlyph& glyph : font.Glyphs)
+			{
+				if (glyph.Codepoint > 0xFF)
+					codepoints.push_back(glyph.Codepoint);
+			}
+			return codepoints;
 		}
 
 		AssetRef<FontData> LoadFont(const ImportResult& result)
@@ -1265,7 +1366,9 @@ namespace Engine {
 			const Result<ImportResult> imported = ImportFont(fixture, "NotoSansArabic-Regular.ttf", ReadFontFixture("NotoSansArabic-Regular.ttf"), settings);
 			REQUIRE_MESSAGE(imported.has_value(), imported.error().ToString());
 			const AssetRef<FontData> font = LoadFont(*imported);
-			CHECK(FontImporter::Version == 5u);
+			// M53 moved the version to 6 (StringTables, Locales and Characters), baking version 5's payloads for unchanged
+			// settings ("FontImporter: unchanged settings bake version 5's payload byte for byte").
+			CHECK(FontImporter::Version == 6u);
 			CHECK(font->UnitsPerEm == 1000u);
 			CHECK_FALSE(font->ShapingSource.empty());
 			// Every codepoint glyph is indexed with its own glyph index, and shaping adds Beh's initial and medial forms, which
@@ -1300,6 +1403,240 @@ namespace Engine {
 			}) > 0);
 			CHECK(HashGlyphFields(*interFont) == InterTrueTypeFieldsHash);
 			CHECK(XXH64(interFont->AtlasPixels) == InterTrueTypeShapingAtlasHash);
+		}
+
+		// M53 (Docs/Decisions/0072-m53-fonts-from-text.md decisions 3D to 3F; Roadmap M53's acceptance): fonts from string
+		// tables, on the Japanese fixture and the Dialogue table ("こんにちは！" in ja, Hud.Score's fallback "Score:\t{score}").
+		TEST_CASE("FontImporter: a font bakes the characters its string tables return in the chosen locales")
+		{
+			Test::AssetTestFixture fixture;
+			const Buffer japanese = ReadFontFixture("NotoSansJP-Regular.otf");
+			const std::vector<uint32_t> greeting = { 0x3053, 0x3061, 0x306B, 0x306F, 0x3093, 0xFF01 }; // こちにはん！, sorted
+			Json settings = Json::object();
+			settings["StringTables"] = Json::array({ std::format("{}", DialogueTableHandle) });
+			settings["Locales"] = Json::array({ "JA" }); // a tag matches ignoring ASCII case
+			const TableImport ja = ImportWithDialogue(fixture, "NotoSansJP-Regular.otf", japanese, settings);
+			REQUIRE_MESSAGE(ja.Imported.has_value(), ja.Imported.error().ToString());
+			const AssetRef<FontData> jaFont = LoadFont(*ja.Imported);
+			CHECK(GetBakedCodepointsBeyondLatin1(*jaFont) == greeting);
+			// ASCII and Latin-1 stay: the fallback's Latin text, and every other character of the base set.
+			CHECK(FindGlyph(*jaFont, 'S') != nullptr);
+			CHECK(FindGlyph(*jaFont, 0xE9) != nullptr);
+			CHECK(FindGlyph(*jaFont, 0x65E5) == nullptr); // 日, which no string holds
+
+			// German alone gathers nothing beyond Latin-1; every locale gathers the Japanese too.
+			settings["Locales"] = Json::array({ "de" });
+			const TableImport de = ImportWithDialogue(fixture, "NotoSansJP-Regular.otf", japanese, settings);
+			REQUIRE_MESSAGE(de.Imported.has_value(), de.Imported.error().ToString());
+			CHECK(GetBakedCodepointsBeyondLatin1(*LoadFont(*de.Imported)).empty());
+			settings.erase("Locales");
+			const TableImport all = ImportWithDialogue(fixture, "NotoSansJP-Regular.otf", japanese, settings);
+			REQUIRE_MESSAGE(all.Imported.has_value(), all.Imported.error().ToString());
+			CHECK(GetBakedCodepointsBeyondLatin1(*LoadFont(*all.Imported)) == greeting);
+		}
+
+		TEST_CASE("FontImporter: Characters, Ranges and the tables' characters bake as one sorted set, each codepoint once")
+		{
+			Test::AssetTestFixture fixture;
+			const Buffer japanese = ReadFontFixture("NotoSansJP-Regular.otf");
+			// こ and ん in all three, 日 and 本 in Characters only, ぁ in Ranges only, ！ from the table alone; a control in
+			// Characters bakes nothing.
+			Json settings = Json::object();
+			settings["StringTables"] = Json::array({ std::format("{}", DialogueTableHandle) });
+			settings["Locales"] = Json::array({ "ja" });
+			settings["Characters"] = "\xE6\x9C\xAC\xE3\x81\x93\t\xE6\x97\xA5\xE3\x82\x93\xE3\x81\x93";
+			settings["Ranges"] = Json::array({ Json{ { "First", 0x3093 }, { "Last", 0x3093 } }, Json{ { "First", 0x3041 }, { "Last", 0x3041 } },
+				Json{ { "First", 0x3053 }, { "Last", 0x3053 } } });
+			const TableImport imported = ImportWithDialogue(fixture, "NotoSansJP-Regular.otf", japanese, settings);
+			REQUIRE_MESSAGE(imported.Imported.has_value(), imported.Imported.error().ToString());
+			const AssetRef<FontData> font = LoadFont(*imported.Imported);
+			CHECK(GetBakedCodepointsBeyondLatin1(*font) == std::vector<uint32_t>{ 0x3041, 0x3053, 0x3061, 0x306B, 0x306F, 0x3093, 0x65E5, 0x672C, 0xFF01 });
+			CHECK(std::ranges::is_sorted(font->Glyphs, {}, &FontGlyph::Codepoint));
+			CHECK(std::ranges::adjacent_find(font->Glyphs, {}, &FontGlyph::Codepoint) == font->Glyphs.end());
+
+			// Order-free: the same characters in another order, and Ranges reordered, bake the same bytes.
+			Json reordered = settings;
+			reordered["Characters"] = "\xE3\x82\x93\xE6\x97\xA5\xE6\x9C\xAC\xE3\x81\x93";
+			reordered["Ranges"] = Json::array({ Json{ { "First", 0x3041 }, { "Last", 0x3041 } } });
+			const TableImport again = ImportWithDialogue(fixture, "NotoSansJP-Regular.otf", japanese, reordered);
+			REQUIRE_MESSAGE(again.Imported.has_value(), again.Imported.error().ToString());
+			CHECK(again.Imported->Artifacts.front().Cooked == imported.Imported->Artifacts.front().Cooked);
+		}
+
+		TEST_CASE("FontImporter: a font baked from a string table equals one baked from the same Characters")
+		{
+			Test::AssetTestFixture fixture;
+			const Buffer japanese = ReadFontFixture("NotoSansJP-Regular.otf");
+			Json fromTable = Json::object();
+			fromTable["StringTables"] = Json::array({ std::format("{}", DialogueTableHandle) });
+			fromTable["Locales"] = Json::array({ "ja" });
+			const TableImport table = ImportWithDialogue(fixture, "NotoSansJP-Regular.otf", japanese, fromTable);
+			REQUIRE_MESSAGE(table.Imported.has_value(), table.Imported.error().ToString());
+			// What Loc.Get returns in ja: the greeting, Hud.Score's and Hud.Empty's fallback (en-US) strings.
+			Json fromCharacters = Json::object();
+			fromCharacters["Characters"] = "\xE3\x81\x93\xE3\x82\x93\xE3\x81\xAB\xE3\x81\xA1\xE3\x81\xAF\xEF\xBC\x81Score:\t{score}";
+			const Result<ImportResult> characters = ImportFont(fixture, "NotoSansJP-Regular.otf", japanese, fromCharacters);
+			REQUIRE_MESSAGE(characters.has_value(), characters.error().ToString());
+			CHECK(table.Imported->Artifacts.front().Cooked == characters->Artifacts.front().Cooked);
+			// The static Bake takes the gathered codepoints as Import does.
+			FontImportSettings settings;
+			settings.Characters = "Score:{score}";
+			const std::array<uint32_t, 6> gathered = { 0x3053, 0x3093, 0x306B, 0x3061, 0x306F, 0xFF01 };
+			FontBakeReport report;
+			const Result<FontData> baked = FontImporter::Bake(japanese, settings, "NotoSansJP-Regular.otf", report, gathered);
+			REQUIRE_MESSAGE(baked.has_value(), baked.error().ToString());
+			CHECK(CookFont(*baked, FontImporter::Version) == characters->Artifacts.front().Cooked);
+		}
+
+		TEST_CASE("FontImporter: the import records each table's source as a read and no table as a dependency")
+		{
+			Test::AssetTestFixture fixture;
+			const std::array<ProjectStringTable, 2> tables = {
+				ProjectStringTable{ .Handle = DialogueTableHandle, .Path = "Assets/Text/Dialogue.stringtable" },
+				ProjectStringTable{ .Handle = MenuTableHandle, .Path = "Assets/Text/Menu.stringtable" },
+			};
+			const std::string menu = R"({"Format": "StringTable", "Version": 1, "Locales": ["en"], "Entries": [{"Key": "Menu.Start", "Values": {"en": "Start"}}]})";
+			const std::array<std::string, 2> texts = { ReadDialogueTable(), menu };
+			Json settings = Json::object();
+			settings["StringTables"] = Json::array({ std::format("{}", MenuTableHandle), std::format("{}", DialogueTableHandle) });
+			settings["Fallbacks"] = Json::array({ std::format("{}", AssetHandle(0x7A9A)) });
+			const TableImport imported = ImportFontWithTables(fixture, "Inter-Regular.ttf", ReadInter(), settings, tables, texts);
+			REQUIRE_MESSAGE(imported.Imported.has_value(), imported.Imported.error().ToString());
+			// Both sources read, each with the XXH64 of its bytes, sorted by path; both handles looked up.
+			REQUIRE(imported.Reads.size() == 2);
+			CHECK(imported.Reads[0].Path == fixture.ProjectPath("Assets/Text/Dialogue.stringtable"));
+			CHECK(imported.Reads[0].Hash == XXH64(texts[0]));
+			CHECK(imported.Reads[1].Path == fixture.ProjectPath("Assets/Text/Menu.stringtable"));
+			CHECK(imported.Reads[1].Hash == XXH64(texts[1]));
+			const auto lookedUp = [&imported](AssetHandle handle)
+			{
+				return std::ranges::any_of(imported.Lookups, [handle](const ImportAssetLookup& lookup)
+				{
+					return lookup.RequestedHandle == handle;
+				});
+			};
+			CHECK(lookedUp(DialogueTableHandle));
+			CHECK(lookedUp(MenuTableHandle));
+			// The cooked font references its fallback alone: no table is a dependency, and no table is a dependency file.
+			CHECK(imported.Imported->Dependencies == std::vector<AssetHandle>{ AssetHandle(0x7A9A) });
+			const Buffer inter = ReadInter();
+			const Result<std::vector<VfsPath>> files = FontImporter().ListDependencyFiles(inter, fixture.ProjectPath("Assets/Fonts/Inter-Regular.ttf"));
+			REQUIRE(files.has_value());
+			CHECK(files->empty());
+		}
+
+		TEST_CASE("FontImporter: a missing table, a locale no table holds, ill-formed Characters or too many codepoints is a located Validation error")
+		{
+			Test::AssetTestFixture fixture;
+			const Buffer inter = ReadInter();
+			const auto firstPointer = [](const Result<ImportResult>& result)
+			{
+				REQUIRE_FALSE(result.has_value());
+				CHECK(result.error().GetCode() == ErrorCode::Validation);
+				REQUIRE_FALSE(result.error().GetIssues().empty());
+				return result.error().GetIssues().front().JsonPointer;
+			};
+			Json settings = Json::object();
+			settings["StringTables"] = Json::array({ std::format("{}", DialogueTableHandle) });
+
+			// A table no asset is, a table that is a script, a table that is another source's dependency file, and a table
+			// whose source does not parse (its own error in the message): each under /StringTables/<index>.
+			const std::array<ProjectStringTable, 1> none = { ProjectStringTable{ .Handle = MenuTableHandle, .Path = "Assets/Text/Menu.stringtable" } };
+			CHECK(firstPointer(ImportFontWithTables(fixture, "Inter-Regular.ttf", inter, settings, none, {}).Imported) == "/StringTables/0");
+			const std::array<ProjectStringTable, 1> script = { ProjectStringTable{ .Handle = DialogueTableHandle, .Path = "Assets/Scripts/Probe.luau", .Type = AssetType::Script } };
+			const std::array<std::string, 1> scriptText = { "return {}" };
+			CHECK(firstPointer(ImportFontWithTables(fixture, "Inter-Regular.ttf", inter, settings, script, scriptText).Imported) == "/StringTables/0");
+			const std::array<ProjectStringTable, 1> dependency = { ProjectStringTable{ .Handle = DialogueTableHandle, .Path = "Assets/Text/Data.bin", .Kind = AssetMetaKind::Dependency } };
+			CHECK(firstPointer(ImportFontWithTables(fixture, "Inter-Regular.ttf", inter, settings, dependency, {}).Imported) == "/StringTables/0");
+			const std::array<ProjectStringTable, 1> broken = { ProjectStringTable{ .Handle = DialogueTableHandle, .Path = "Assets/Text/Dialogue.stringtable" } };
+			const std::array<std::string, 1> brokenText = { R"({"Format": "StringTable", "Version": 1, "Locales": ["en"], "Entries": [{"Key": ""}]})" };
+			const TableImport unparsed = ImportFontWithTables(fixture, "Inter-Regular.ttf", inter, settings, broken, brokenText);
+			CHECK(firstPointer(unparsed.Imported) == "/StringTables/0");
+			CHECK(unparsed.Imported.error().ToString().contains("Assets/Text/Dialogue.stringtable"));
+			// A null table is the settings' own error.
+			Json withNull = Json::object();
+			withNull["StringTables"] = Json::array({ nullptr });
+			CHECK(firstPointer(ImportFont(fixture, "Inter-Regular.ttf", inter, withNull)) == "/StringTables/0");
+
+			// A locale no listed table holds, and locales without tables.
+			Json unknownLocale = settings;
+			unknownLocale["Locales"] = Json::array({ "ja", "fr" });
+			CHECK(firstPointer(ImportWithDialogue(fixture, "Inter-Regular.ttf", inter, unknownLocale).Imported) == "/Locales/1");
+			Json orphanLocales = Json::object();
+			orphanLocales["Locales"] = Json::array({ "ja" });
+			CHECK(firstPointer(ImportFont(fixture, "Inter-Regular.ttf", inter, orphanLocales)) == "/Locales");
+			Json badTag = settings;
+			badTag["Locales"] = Json::array({ "ja", "J A" });
+			CHECK(firstPointer(ImportWithDialogue(fixture, "Inter-Regular.ttf", inter, badTag).Imported) == "/Locales/1");
+			Json repeated = settings;
+			repeated["Locales"] = Json::array({ "ja", "JA" });
+			CHECK(firstPointer(ImportWithDialogue(fixture, "Inter-Regular.ttf", inter, repeated).Imported) == "/Locales/1");
+
+			// Ill-formed and oversized Characters.
+			Json illFormed = Json::object();
+			illFormed["Characters"] = std::string("A\xFF");
+			CHECK(firstPointer(ImportFont(fixture, "Inter-Regular.ttf", inter, illFormed)) == "/Characters");
+			Json oversized = Json::object();
+			oversized["Characters"] = std::string(MaxFontCharacterBytes + 1, 'a');
+			CHECK(firstPointer(ImportFont(fixture, "Inter-Regular.ttf", inter, oversized)) == "/Characters");
+
+			// More than MaxFontRangeCodepoints beyond ASCII and Latin-1: Ranges at the limit and one character more, located
+			// under /Characters without tables and under /StringTables with them; no glyph is rasterized first.
+			Json tooMany = Json::object();
+			tooMany["Ranges"] = Json::array({ Json{ { "First", 0x10000 }, { "Last", 0x1FFFF } } });
+			tooMany["Characters"] = "\xE6\x97\xA5";
+			CHECK(firstPointer(ImportFont(fixture, "Inter-Regular.ttf", inter, tooMany)) == "/Characters");
+			tooMany["StringTables"] = Json::array({ std::format("{}", DialogueTableHandle) });
+			tooMany.erase("Characters");
+			CHECK(firstPointer(ImportWithDialogue(fixture, "Inter-Regular.ttf", inter, tooMany).Imported) == "/StringTables");
+			// Within the limit, the same Ranges import (Inter has none of their glyphs).
+			tooMany.erase("StringTables");
+			const Result<ImportResult> atLimit = ImportFont(fixture, "Inter-Regular.ttf", inter, tooMany);
+			CHECK_MESSAGE(atLimit.has_value(), atLimit.error().ToString());
+		}
+
+		// M53 (Docs/Decisions/0072-m53-fonts-from-text.md decisions 3E and 6; Roadmap M53's acceptance): Inter at its defaults
+		// and the importer's other settings, the CFF Inter, the generated Glyphs.ttf, and Noto fonts with Ranges and
+		// Fallbacks: version 6 bakes version 5's payloads, and only the cooked header's importer version is new.
+		TEST_CASE("FontImporter: unchanged settings bake version 5's payload byte for byte")
+		{
+			Test::AssetTestFixture fixture;
+			struct UnchangedSettingsFont
+			{
+				std::string_view Name{};
+				Buffer Source{};
+				Json Settings{};
+			};
+			Json small = Json::object();
+			small["PixelSize"] = 24.0;
+			small["Spread"] = 4.0;
+			Json japanese = Json::object();
+			japanese["Ranges"] = Json::array({ Json{ { "First", 0x3041 }, { "Last", 0x3096 } }, Json{ { "First", 0x65E5 }, { "Last", 0x65E5 } } });
+			Json arabic = Json::object();
+			arabic["Ranges"] = Json::array({ Json{ { "First", 0x0621 }, { "Last", 0x064A } } });
+			arabic["Fallbacks"] = Json::array({ std::format("{}", AssetHandle(0x7A9A)) });
+			const std::vector<UnchangedSettingsFont> fonts = {
+				{ "Inter-Regular.ttf", ReadInter(), Json() },
+				{ "Inter-Regular.ttf", ReadInter(), small },
+				{ "Inter-Regular.otf", ReadFontFixture("Inter-Regular.otf"), Json() },
+				{ "Glyphs.ttf", ReadFontFixture("Glyphs.ttf"), Json() },
+				{ "NotoSansJP-Regular.otf", ReadFontFixture("NotoSansJP-Regular.otf"), japanese },
+				{ "NotoSansArabic-Regular.ttf", ReadFontFixture("NotoSansArabic-Regular.ttf"), arabic },
+			};
+			XXH64Hasher hasher;
+			for (const UnchangedSettingsFont& font : fonts)
+			{
+				CAPTURE(font.Name);
+				const Result<ImportResult> imported = ImportFont(fixture, font.Name, font.Source, font.Settings);
+				REQUIRE_MESSAGE(imported.has_value(), imported.error().ToString());
+				REQUIRE(imported->Artifacts.size() == 1);
+				const Result<CookedArtifactView> cooked = ReadCookedArtifact(imported->Artifacts.front().Cooked);
+				REQUIRE_MESSAGE(cooked.has_value(), cooked.error().ToString());
+				CHECK(cooked->Header.ImporterVersion == FontImporter::Version);
+				CHECK(cooked->Header.FormatVersion == FontData::FormatVersion);
+				hasher.UpdateU64(XXH64(cooked->Payload));
+			}
+			CHECK(hasher.Digest() == Version5PayloadsHash);
 		}
 
 		// C22.3 (decision 42; stream F, after stream S: the cooked Fallbacks are read only from FontData format 2, which

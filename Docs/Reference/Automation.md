@@ -266,6 +266,8 @@ Reports an asset's source, importer, import settings, sub-assets, dependencies, 
 | `diagnostics` | `Array<AssetDiagnosticInfo>` | Its diagnostics. |
 | `state` | `AssetState` | Whether it is loaded. |
 | `version` | `UInt32` | Its version: 0 until loaded, +1 for every reload. |
+| `cookedBytes` | `UInt32` | The size of its published cooked artifact in bytes, saturating at 4294967295 (asset.info never imports): 0 for a procedural built-in, or an asset not imported yet or whose import failed with nothing published. |
+| `font` | `Variant` | A published font's atlas, {atlasSize, glyphs}: its side in pixels (atlases are square) and the glyphs baked (one per codepoint of its character set the font has, and those only shaping reaches); null for every other asset and for a font not imported yet. |
 
 Example: Inspect a glTF model.
 

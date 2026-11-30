@@ -9,7 +9,11 @@
 #include "Engine/Scripting/ScriptEngine.h"
 #include "Engine/Scripting/ScriptHost.h"
 
+#include <lua.h>
+
+#include <algorithm>
 #include <format>
+#include <span>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -151,6 +155,42 @@ namespace Engine {
 			return 0;
 		}
 
+		// Pushes `strings` as a new array (a Luau table indexed from 1).
+		static void PushStringArray(ScriptCall& call, std::span<const std::string> strings)
+		{
+			lua_createtable(call.State, static_cast<int>(strings.size()), 0);
+			for (size_t index = 0; index < strings.size(); ++index)
+			{
+				Lua::PushString(call, strings[index]);
+				lua_rawseti(call.State, -2, static_cast<int>(index + 1));
+			}
+		}
+
+		// M53 (Docs/Decisions/0072-m53-fonts-from-text.md decision 3G): the table's locales in its order, the fallback first.
+		static int LocGetLocales(ScriptCall& call)
+		{
+			const AssetHandle handle = Lua::Check<AssetHandle>(call, 1);
+			const CheckedStringTable table = LoadStringTable(call, handle);
+			PushStringArray(call, table.Table->Locales);
+			return 1;
+		}
+
+		// M53 (decision 3G): every key of the table, sorted by its bytes (a loaded table's order, its cooked payload's).
+		static int LocGetKeys(ScriptCall& call)
+		{
+			const AssetHandle handle = Lua::Check<AssetHandle>(call, 1);
+			const CheckedStringTable table = LoadStringTable(call, handle);
+			std::vector<std::string> keys;
+			keys.reserve(table.Table->Entries.size());
+			for (const StringTableEntry& entry : table.Table->Entries)
+				keys.push_back(entry.Key);
+			// Loaded tables are sorted already (FindStringTableEntry's precondition); sorting again keeps the order whatever
+			// produced the table.
+			std::ranges::sort(keys);
+			PushStringArray(call, keys);
+			return 1;
+		}
+
 	}
 
 	namespace ScriptBindings {
@@ -179,7 +219,15 @@ namespace Engine {
 					"Sets the session's locale, which Get and GetLocale read from the next call and which lasts through Scene.Load and "
 					"Scene.Reload: empty (every table's fallback) or a tag such as de, ar or pt-BR, else a located error. Before it returns, "
 					"OnLocaleChanged(locale, previous) reaches every started behaviour that defines it, in execution order; the locale in force "
-					"changes nothing, and a call inside OnLocaleChanged raises. A game restores its player's saved choice with it at startup.");
+					"changes nothing, and a call inside OnLocaleChanged raises. A game restores its player's saved choice with it at startup.")
+				.Function("GetLocales", &Utils::LocGetLocales, "(table: AssetRef) -> {string}",
+					"Returns the string table's locales in its order, its fallback locale first, such as for a language menu. An asset that is not "
+					"a string table, or a table that fails to load, raises a located error naming it, as in Get.",
+					read)
+				.Function("GetKeys", &Utils::LocGetKeys, "(table: AssetRef) -> {string}",
+					"Returns every key of the string table, sorted by their bytes (not the file's order). An asset that is not a string table, or "
+					"a table that fails to load, raises a located error naming it, as in Get.",
+					read);
 			return {};
 		}
 

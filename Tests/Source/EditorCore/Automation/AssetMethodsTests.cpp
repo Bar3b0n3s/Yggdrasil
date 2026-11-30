@@ -6,10 +6,13 @@
 #include "EditorCore/Project/ProjectManager.h"
 #include "Engine/Asset/AssetRegistry.h"
 #include "Engine/Asset/BuiltinAssets.h"
+#include "Engine/Asset/FontData.h"
 #include "Engine/Asset/HeightfieldData.h"
 #include "Engine/Asset/TextureData.h"
 #include "Engine/Asset/TilemapData.h"
 #include "Engine/AssetPipeline/EditorAssetManager.h"
+#include "Engine/AssetPipeline/Importers/FontImporter.h"
+#include "Engine/Core/Buffer.h"
 #include "Engine/Core/FileSystem.h"
 #include "Engine/Core/Json/JsonReader.h"
 #include "Engine/Core/VirtualFileSystem.h"
@@ -489,6 +492,67 @@ namespace Engine {
 			const Json component = setup.Request("entity.create", ParseAssetMethodJson(R"({"name": "Box", "components": {"MeshRenderer": {"Mesh": "engine://Meshes/Cub"}}})"));
 			REQUIRE_MESSAGE(component.contains("error"), component.dump());
 			CHECK(component.dump().find("did you mean 'engine://Meshes/Cube'") != std::string::npos);
+		}
+
+		// M53 (Docs/Decisions/0072-m53-fonts-from-text.md decision 3I; Roadmap M53's acceptance): asset.info reads what the
+		// asset manager published and never imports.
+		TEST_CASE("AssetMethods: asset.info reports an asset's cooked bytes and a font's atlas size and glyphs")
+		{
+			Test::AutomationFixture setup("AssetInfoCooked");
+			for (const std::string_view file : { "Textured.gltf", "Textured.bin", "Textures/Checker.png" })
+			{
+				Result<Buffer> bytes = FileSystem::ReadFile(Test::GetTestDataPath("Assets/Gltf/" + std::string(file)));
+				REQUIRE(bytes.has_value());
+				const VfsPath path = VfsPath::Create("project", "Assets/Models/" + std::string(file)).value_or(VfsPath());
+				REQUIRE(setup.GetEditor().CreateProjectDirectory(path.GetParent()).has_value());
+				REQUIRE(setup.GetEditor().WriteProjectFile(path, *bytes).has_value());
+			}
+			Result<Buffer> glyphs = FileSystem::ReadFile(Test::GetTestDataPath("Assets/Fonts") / "Glyphs.ttf");
+			REQUIRE(glyphs.has_value());
+			const VfsPath fontPath = VfsPath::Create("project", "Assets/Fonts/Glyphs.ttf").value_or(VfsPath());
+			REQUIRE(setup.GetEditor().CreateProjectDirectory(fontPath.GetParent()).has_value());
+			REQUIRE(setup.GetEditor().WriteProjectFile(fontPath, *glyphs).has_value());
+			// A font whose import fails has nothing published: no bytes, no atlas.
+			const Test::ExpectLog failed(LogLevel::Error, "Assets/Fonts/Broken.ttf");
+			const VfsPath brokenPath = VfsPath::Create("project", "Assets/Fonts/Broken.ttf").value_or(VfsPath());
+			REQUIRE(setup.GetEditor().WriteProjectFile(brokenPath, AsBytes("not a font")).has_value());
+			CallOrFail(setup, "project.refreshAssets", Json::object());
+			const AssetHandle broken = setup.GetEditor().GetAssets().Resolve("Assets/Fonts/Broken.ttf").value_or(AssetHandle());
+			REQUIRE(broken.IsValid());
+			CHECK_FALSE(setup.GetEditor().GetAssets().Load(broken).has_value());
+			Json unpublished = CallOrFail(setup, "asset.info", Json{ { "asset", "Assets/Fonts/Broken.ttf" } });
+			CHECK(unpublished["cookedBytes"] == Json(0));
+			CHECK(unpublished["font"].is_null());
+			const AssetHandle font = setup.GetEditor().GetAssets().Resolve("Assets/Fonts/Glyphs.ttf").value_or(AssetHandle());
+			const Result<AssetRef<Asset>> loaded = setup.GetEditor().GetAssets().Load(font);
+			REQUIRE_MESSAGE(loaded.has_value(), loaded.error().ToString());
+			const AssetRef<FontData> fontData = AssetCast<FontData>(*loaded);
+			REQUIRE(fontData != nullptr);
+
+			// Published: the cooked artifact's size, which a bake of the same source and settings reproduces, and the atlas.
+			FontBakeReport report;
+			const Result<FontData> baked = FontImporter::Bake(*glyphs, {}, "Glyphs.ttf", report);
+			REQUIRE_MESSAGE(baked.has_value(), baked.error().ToString());
+			Json info = CallOrFail(setup, "asset.info", Json{ { "asset", "Assets/Fonts/Glyphs.ttf" } });
+			CHECK(info["cookedBytes"] == Json(CookFont(*baked, FontImporter::Version).size()));
+			CHECK(info["font"]["atlasSize"] == Json(fontData->AtlasWidth));
+			CHECK(info["font"]["atlasSize"] == Json(report.AtlasSize));
+			CHECK(info["font"]["glyphs"] == Json(fontData->IndexedGlyphs.size()));
+			CHECK(info["font"]["glyphs"] == Json(report.Glyphs));
+
+			// Another type: its bytes, no font; a procedural built-in: nothing.
+			const AssetHandle prefab = setup.GetEditor().GetAssets().Resolve("Assets/Models/Textured.gltf").value_or(AssetHandle());
+			REQUIRE(setup.GetEditor().GetAssets().Load(prefab).has_value());
+			Json model = CallOrFail(setup, "asset.info", Json{ { "asset", "Assets/Models/Textured.gltf" } });
+			CHECK(JsonReader(model["cookedBytes"]).ReadInt64().value_or(0) > 0);
+			CHECK(model["font"].is_null());
+			const std::vector<const AssetRecord*> dependencies = setup.GetEditor().GetAssets().GetRegistry().GetDependencyRecords(prefab);
+			REQUIRE_FALSE(dependencies.empty());
+			// asset.info names no dependency file (a handle of one is no asset), whose cooked size is 0.
+			CHECK(setup.GetEditor().GetAssets().GetCookedSize(dependencies.front()->Metadata.Handle) == 0u);
+			REQUIRE(setup.GetEditor().GetAssets().Load(BuiltinAssetHandles::CubeMesh).has_value());
+			Json cube = CallOrFail(setup, "asset.info", Json{ { "asset", "engine://Meshes/Cube" } });
+			CHECK(cube["cookedBytes"] == Json(0));
 		}
 
 		TEST_CASE("AssetMethods: asset.list and asset.info report sub-assets, dependencies and diagnostics")

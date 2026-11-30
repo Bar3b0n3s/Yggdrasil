@@ -82,6 +82,15 @@ namespace Engine {
 		std::vector<AssetDiagnosticInfo> Diagnostics{};
 		AssetState State = AssetState::Unloaded; // registry enum "AssetState"
 		uint32_t Version = 0;                    // AssetManager::GetVersion (saturating, ADR 0008 decision 8)
+		// M53 (decision 3I; registered after Version): the size of the cooked artifact published for the asset
+		// (EditorAssetManager::GetCookedSize; asset.info never imports), saturating at the uint32 range as Version does: 0 for
+		// a procedural built-in, or an asset not imported yet or whose import failed with nothing published (a dependency
+		// file is no asset asset.info names).
+		uint32_t CookedBytes = 0;
+		// A published font's atlas, {"atlasSize": FontData::AtlasWidth (atlases are square), "glyphs": the size of
+		// FontData::IndexedGlyphs (the codepoint glyphs and those only shaping reaches)}; null for every other asset and for a
+		// font with nothing published (a Variant, as session.info's scene: the registry has no optional struct field).
+		VariantValue Font{};
 	};
 
 	// asset.import {source, destDir, settings?, replace?} (§13.2 "Paths", §13.5): copies `source` into project-relative

@@ -83,20 +83,25 @@ namespace Engine {
 
 		// A codepoint of each line-break class of Unicode 17.0 (LineBreak.txt), several for the classes the kinsoku and the
 		// number and quotation rules read, in this order: BK (U+000B, U+2028), CR, LF, NL, SP, ZW, ZWJ, CM (U+0301, U+0300), WJ, GL
-		// (U+00A0, U+202F), BA (a tab, a soft hyphen, U+2010, the ideographic space), BB, B2, HY, CB, CL (、。} 」), CP (U+0029,
-		// U+005D), EX (! ? ！), IN, NS (ー 々 ・ ゛), OP (( 「 （), QU (" ' « » ‘ ’ “ ”), IS (, . :), NU (0 9 U+0660), PO (% °), PR
-		// ($ £), SY, AI, AL (A a), CJ (ぁ ッ), EB, EM, H2, H3, HL, ID (一 あ), JL, JV, JT, RI, SA and XX (a private-use codepoint).
-		constexpr auto ClassSamples = std::to_array<uint32_t>({ 0x000B, 0x2028, 0x000D, 0x000A, 0x0085, 0x0020, 0x200B, 0x200D, 0x0301, 0x0300, 0x2060, 0x00A0, 0x202F, 0x0009, 0x00AD, 0x2010, 0x3000, 0x00B4, 0x2014, 0x002D, 0xFFFC, 0x3001, 0x3002, 0x007D, 0x300D, 0x0029, 0x005D, 0x0021, 0x003F, 0xFF01, 0x2026, 0x30FC, 0x3005, 0x30FB, 0x309B, 0x0028, 0x300C, 0xFF08, 0x0022, 0x0027, 0x00AB, 0x00BB, 0x2018, 0x2019, 0x201C, 0x201D, 0x002C, 0x002E, 0x003A, 0x0030, 0x0039, 0x0660, 0x0025, 0x00B0, 0x0024, 0x00A3, 0x002F, 0x00A7, 0x0041, 0x0061, 0x3041, 0x30C3, 0x1F466, 0x1F3FB, 0xAC00, 0xAC01, 0x05D0, 0x4E00, 0x3042, 0x1100, 0x1160, 0x11A8, 0x1F1E6, 0x0E01, 0xE000 });
+		// (U+00A0, U+202F), BA (a tab, a soft hyphen, the ideographic space), HH (U+2010), BB, B2, HY, CB, CL (、。} 」), CP
+		// (U+0029, U+005D), EX (! ? ！), IN, NS (々 ・ ゛), OP (( 「 （), QU (" ' « » ‘ ’ “ ”), IS (, . :), NU (0 9 U+0660), PO (% °),
+		// PR ($ £), SY, AI, AL (A a), CJ (ぁ ッ ー), EB, EM, H2, H3, HL, ID (一 あ), JL, JV, JT, RI, SA, XX (a private-use
+		// codepoint), and the Brahmic classes of rule LB28a: AK (U+1B05), AP (U+11003), AS (U+1B50), VF (U+1BF2), VI (U+1B44) and
+		// U+25CC, which LB28a reads as an aksara.
+		constexpr auto ClassSamples = std::to_array<uint32_t>({ 0x000B, 0x2028, 0x000D, 0x000A, 0x0085, 0x0020, 0x200B, 0x200D, 0x0301, 0x0300, 0x2060, 0x00A0, 0x202F, 0x0009, 0x00AD, 0x2010, 0x3000, 0x00B4, 0x2014, 0x002D, 0xFFFC, 0x3001, 0x3002, 0x007D, 0x300D, 0x0029, 0x005D, 0x0021, 0x003F, 0xFF01, 0x2026, 0x30FC, 0x3005, 0x30FB, 0x309B, 0x0028, 0x300C, 0xFF08, 0x0022, 0x0027, 0x00AB, 0x00BB, 0x2018, 0x2019, 0x201C, 0x201D, 0x002C, 0x002E, 0x003A, 0x0030, 0x0039, 0x0660, 0x0025, 0x00B0, 0x0024, 0x00A3, 0x002F, 0x00A7, 0x0041, 0x0061, 0x3041, 0x30C3, 0x1F466, 0x1F3FB, 0xAC00, 0xAC01, 0x05D0, 0x4E00, 0x3042, 0x1100, 0x1160, 0x11A8, 0x1F1E6, 0x0E01, 0xE000, 0x1B05, 0x11003, 0x1B50, 0x1BF2, 0x1B44, 0x25CC });
 
-		// Quotation and decimal-mark sequences, the kind libunibreak 8.0.1's fix of an out-of-bounds write names, each also
-		// embedded in random context below (the sanitized unit run checks every write).
-		const std::array<std::vector<uint32_t>, 6> FixSequences = {
+		// Quotation and decimal-mark sequences, the kind libunibreak 8.0.1's fix of an out-of-bounds write names, and two of
+		// rule LB28a's sequences, whose sub-rule 4 looks ahead with the same pending-break revert: each also embedded in random
+		// context below (the sanitized unit run checks every write).
+		const std::array<std::vector<uint32_t>, 8> FixSequences = {
 			std::vector<uint32_t>{ 0x0022, 0x002E, 0x0031, 0x0022 },
 			std::vector<uint32_t>{ 0x201C, 0x002C, 0x0032, 0x002E, 0x0033, 0x201D, 0x0025 },
 			std::vector<uint32_t>{ 0x0024, 0x0028, 0x002E, 0x0035, 0x0029, 0x00BB },
 			std::vector<uint32_t>{ 0x00AB, 0x0020, 0x002E, 0x002E, 0x0020, 0x00BB },
 			std::vector<uint32_t>{ 0x0027, 0x0031, 0x002C, 0x0027, 0x002E },
 			std::vector<uint32_t>{ 0x0022, 0x0020, 0x0022, 0x002E },
+			std::vector<uint32_t>{ 0x1B05, 0x1B05, 0x1BF2 },
+			std::vector<uint32_t>{ 0x11003, 0x1B05, 0x1B44, 0x1B05 },
 		};
 
 	}
@@ -196,7 +201,7 @@ namespace Engine {
 					else if (kind == 16)
 						codepoints.push_back(static_cast<uint32_t>(random.RangeInt(0xD800, 0xDFFF)));
 					else if (kind == 17)
-						codepoints.push_back(random.NextU32() | 0x80000000U); // beyond U+10FFFF, 0xFFFFFFFF included
+						codepoints.push_back(random.NextU32() | 0x80000000U); // beyond U+10FFFF (0xFFFFFFFF is the case after the loop)
 					else
 					{
 						const std::vector<uint32_t>& sequence = FixSequences[static_cast<size_t>(random.RangeInt(0, static_cast<int64_t>(FixSequences.size()) - 1))];
@@ -205,9 +210,10 @@ namespace Engine {
 				}
 				check(codepoints);
 			}
-			// The end-of-string value libunibreak uses internally is an ordinary codepoint here.
+			// The end-of-string value libunibreak uses internally is an ordinary codepoint here, read as U+FFFD.
 			const std::array<uint32_t, 3> endMarker = { 0x0041, 0xFFFFFFFF, 0x0042 };
-			CHECK(FindTextLineBreaks(endMarker).size() == 3u);
+			const std::array<uint32_t, 3> replaced = { 0x0041, 0xFFFD, 0x0042 };
+			CHECK(FindTextLineBreaks(endMarker) == FindTextLineBreaks(replaced));
 		}
 	}
 
