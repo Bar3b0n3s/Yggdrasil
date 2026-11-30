@@ -752,6 +752,22 @@ cross-check finding 1), as the landing builder's adaptation checkpoint after the
   outside `Library/`); the automation suite's `test_navigation` and `test_perf` in Release (29 passed); `Format.py
   --check` and `Lint.py`. The determinism suite runs on the final merged tree (the landing brief).
 
+### The last-fixes recheck's fixes (at the landing)
+
+The lead's recheck of `dbb0281c` (`bin/Reviews/P9/P9-lastfixes-review.md`, 2026-11-30): approved but for one minor finding
+and one nit, both fixed at the landing (`landing/phase9`, the checkpoint "Landing: the last-fixes recheck's fixes (phase
+9)"):
+1. **(minor) The reach had no test of its own.** "NavigationWorld: a payload of no step keeps its portal and its link
+   across tiles whose heights round apart" failed without the clamp only through Detour's `walkableClimb`: with both tiles'
+   detail vertices a cell up, each link end landed 0.05 m below its lifted point, inside the old reach of `MaxStep` and a
+   cell (0.1 m). Tile 1's detail vertices now lie at its polygon (tile 0 keeps Recast's form, so the lifted start stays
+   stored): the end lands 0.15 m below its lifted point, inside the reach of one climb and a cell (0.2 m) and outside the
+   old one. With only `MarkConnectedLinks(agent, linkCount, source.MaxStep + source.CellHeight)` restored, the case failed
+   at `IsLinkConnected(0, 0)` alone (`bin/Reviews/P9/scratch/LAND9/m52/nav-case-without.log`, 1 case); with the fix it
+   passes (`nav-case-with2.log`).
+2. **(nit) Two comments re-wrapped:** `NavigationDebugDraw.h`'s `AppendNavigationDebugDraw` paragraph and
+   `NavigationValidation.h`'s `FindNavigationSceneIssues` paragraph, at the blocks' width.
+
 ## Before milestone completion
 
 - [x] W51.1 committed, its first checkpoint fixing the grid and format 2; [x] the lead's review pass taken and every finding fixed.

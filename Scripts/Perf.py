@@ -93,8 +93,7 @@ ticks and unloads it 16 ticks after, ActivationDelayTicks SUB_SCENES_ACTIVATION_
 falls on the tick after the request and its activation on a tick of its own). In edit mode, with the world's tab active,
 it profiles the Scene view's frames with the world context off and on (printed: the median FrameLoop::RunFrame zone and
 the median, over those frames, of the summed ExtractRenderSnapshot zones inside each, every view's and the context
-scenes');
-then it plays the world in real time and takes a profiler.capture of SUB_SCENES_PROFILE_FRAMES frames:
+scenes'); then it plays the world in real time and takes a profiler.capture of SUB_SCENES_PROFILE_FRAMES frames:
   - subScenes/Activate1500/tickMs (budget 16.0 ms): over every tick whose PlaySession::FixedStep zone holds a
     SubScenes::Place zone, that fixed step plus the frame phase after it (the next PlaySession::FrameUpdate zone, whose
     render extraction refreshes the static set);

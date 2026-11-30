@@ -38,17 +38,18 @@ namespace Engine {
 	// mesh may hold; a border edge (no polygon across it) at full opacity, an edge between two polygons at 40 %.
 	[[nodiscard]] glm::vec4 GetNavigationDebugColor(size_t agent, bool border);
 
-	// Appends the edges of every agent type's polygons of the NavMesh of `scene`'s first Navigation component (canonical
-	// order) on an effectively enabled entity, as debug lines (duration 0, DepthMode Tested) in GetNavigationDebugColor: one
-	// line per edge, an edge shared by two polygons of a tile drawn once (from the polygon of the lower index), a portal to a
-	// tile the agent type holds drawn once, from the lower of the two tiles in grid order (M51), as an edge between two
-	// polygons, and a portal to a tile it does not hold drawn as a border, each end NavigationDebugLift above its vertex, in
-	// agent, tile, polygon and edge order; then each baked link of each agent type's tiles as an arc in its agent type's
-	// colour (opaque), with an arrowhead when one-way, in agent, tile and link order; then (M51) every effectively enabled
-	// NavLink of the scene, in canonical order, as a white arc from the entity to its End (NavigationDebugAuthoredLinkColor),
-	// with its arrowhead when one-way, so a link the bake did not join shows. The mesh's part is left out for a scene without such a component, without a
-	// NavMesh, or whose mesh does not load (NAV_MESH_NOT_BAKED reports it). Returns the number of lines appended (the list
-	// drops those past its MaxCommands, counting them). Arithmetic and square roots only. Main thread.
+	// Appends the edges of every agent type's polygons of the NavMesh of `scene`'s first Navigation component
+	// (canonical order) on an effectively enabled entity, as debug lines (duration 0, DepthMode Tested) in
+	// GetNavigationDebugColor: one line per edge, an edge shared by two polygons of a tile drawn once (from the polygon
+	// of the lower index), a portal to a tile the agent type holds drawn once, from the lower of the two tiles in grid
+	// order (M51), as an edge between two polygons, and a portal to a tile it does not hold drawn as a border, each end
+	// NavigationDebugLift above its vertex, in agent, tile, polygon and edge order; then each baked link of each agent
+	// type's tiles as an arc in its agent type's colour (opaque), with an arrowhead when one-way, in agent, tile and
+	// link order; then (M51) every effectively enabled NavLink of the scene, in canonical order, as a white arc from
+	// the entity to its End (NavigationDebugAuthoredLinkColor), with its arrowhead when one-way, so a link the bake did
+	// not join shows. The mesh's part is left out for a scene without such a component, without a NavMesh, or whose
+	// mesh does not load (NAV_MESH_NOT_BAKED reports it). Returns the number of lines appended (the list drops those
+	// past its MaxCommands, counting them). Arithmetic and square roots only. Main thread.
 	size_t AppendNavigationDebugDraw(const Scene& scene, AssetManager& assets, DebugDrawList& debug);
 
 }

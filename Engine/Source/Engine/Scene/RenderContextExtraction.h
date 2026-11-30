@@ -82,9 +82,10 @@ namespace Engine {
 		const Scene* ViewScene = nullptr; // identity only; never dereferenced
 		uint64_t ViewRevision = 0;
 		std::vector<Ref<const RenderStaticCell>> Considered{}; // the view's cells, then each context scene's, in visiting order
-		std::vector<uint64_t> Shape{};                         // per context scene: its revision, the identity placement, the cells and hidden counts
-		std::vector<UUID> Hidden{};                            // every context scene's hidden roots, in plan order
-		std::vector<uint8_t> ByReference{};                    // per context cell visited: 1 when it joins by reference
+		// Per context scene: its revision, the identity placement, the cells and hidden counts.
+		std::vector<uint64_t> Shape{};
+		std::vector<UUID> Hidden{};         // every context scene's hidden roots, in plan order
+		std::vector<uint8_t> ByReference{}; // per context cell visited: 1 when it joins by reference
 	};
 
 	// Each context scene extracted with `request` (the view's, without its selection) and its mesh and terrain items added to

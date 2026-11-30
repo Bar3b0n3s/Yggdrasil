@@ -1011,7 +1011,10 @@ namespace Engine {
 
 		// The W51.3 review: a gridded payload the bake did not make may step less than one cell; its tiles' heights, equal on the
 		// lattice, round apart in float where their bottoms differ, and Detour joins a portal within twice the climb, which a
-		// gridded tile keeps at one CellHeight at least, as the links' reach does.
+		// gridded tile keeps at one CellHeight at least, as the links' reach does. The last-fixes recheck (finding 1):
+		// tile 1's detail surface lies at its polygon (tile 0's a cell above, Recast's form, keeps the lifted start
+		// stored), so the link's end lands 0.15 m below its lifted point: inside the reach of one climb and a cell
+		// (0.2 m), outside the reach of MaxStep and a cell (0.1 m).
 		TEST_CASE("NavigationWorld: a payload of no step keeps its portal and its link across tiles whose heights round apart")
 		{
 			NavMeshData mesh = Test::MakeGriddedTestMesh(0, 0, 2, true, 0.0f, 0.1f);
@@ -1027,11 +1030,12 @@ namespace Engine {
 				tile.BoundsMax.y = tile.BoundsMin.y + static_cast<float>(cells) * agent.CellHeight;
 				for (size_t vertex = 0; vertex < tile.GetVertexCount(); ++vertex)
 					tile.Vertices[vertex * 3 + 1] = cells;
-				// Recast's form: the detail vertices a cell above the polygon.
+				// Tile 0 in Recast's form, its detail vertices a cell above the polygon; tile 1's at the polygon.
+				const float lift = index == 0 ? agent.CellHeight : 0.0f;
 				tile.DetailVertices.clear();
 				for (size_t vertex = 0; vertex < tile.GetVertexCount(); ++vertex)
 				{
-					const glm::vec3 position = GetNavMeshVertexPosition(agent, tile, vertex) + glm::vec3(0.0f, agent.CellHeight, 0.0f);
+					const glm::vec3 position = GetNavMeshVertexPosition(agent, tile, vertex) + glm::vec3(0.0f, lift, 0.0f);
 					tile.DetailVertices.insert(tile.DetailVertices.end(), { position.x, position.y, position.z });
 				}
 			}

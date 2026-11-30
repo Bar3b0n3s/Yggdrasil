@@ -63,7 +63,8 @@ namespace Engine {
 	// for each effectively enabled NavLink, in canonical order, the first of: an agent type the Navigation component lacks
 	// (Field AgentTypes, with the names close to it), an end beyond the navigation grid's reach, MaxNavTileReach along X or Z
 	// (Field End), ends more than one tile apart along X or Z on the grid of its CellSize (Field End), and, when the mesh
-	// loaded and neither of the mesh's codes was reported, an entity the mesh's link table does not name. Loads the mesh and the colliders' meshes and heightfields; main thread.
+	// loaded and neither of the mesh's codes was reported, an entity the mesh's link table does not name. Loads the mesh
+	// and the colliders' meshes and heightfields; main thread.
 	[[nodiscard]] std::vector<NavigationSceneIssue> FindNavigationSceneIssues(const Scene& scene, AssetManager& assets, const PhysicsLayerTable* layers);
 
 }
