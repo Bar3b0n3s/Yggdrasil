@@ -1891,6 +1891,7 @@ Param: none.
 | `worldSounds` | `WorldPauseSounds` | The world pause's choice for the world's voices: Pause or Finish. |
 | `worldTick` | `UInt32` | The world's clock: the ticks the world ran (tick less the ticks the world pause held), what Time.GetTick reads. |
 | `locale` | `String` | The session's locale, which Loc.Get reads: the one it started in (play.start's locale, the project's Localization.Locale) or the last Loc.SetLocale's; empty in Edit and for the empty locale. |
+| `subScenes` | `Array<PlaySubSceneSummary>` | The play scene's SubScene anchors in canonical order, each with its island's scene, state and activation tick; empty in Edit. |
 
 Example: Pause.
 
@@ -1928,6 +1929,7 @@ Param: none.
 | `worldSounds` | `WorldPauseSounds` | The world pause's choice for the world's voices: Pause or Finish. |
 | `worldTick` | `UInt32` | The world's clock: the ticks the world ran (tick less the ticks the world pause held), what Time.GetTick reads. |
 | `locale` | `String` | The session's locale, which Loc.Get reads: the one it started in (play.start's locale, the project's Localization.Locale) or the last Loc.SetLocale's; empty in Edit and for the empty locale. |
+| `subScenes` | `Array<PlaySubSceneSummary>` | The play scene's SubScene anchors in canonical order, each with its island's scene, state and activation tick; empty in Edit. |
 
 Example: Resume.
 
@@ -1968,6 +1970,7 @@ Sets the time scale of the play session (0 to 100, 1 is real time). Returns the 
 | `worldSounds` | `WorldPauseSounds` | The world pause's choice for the world's voices: Pause or Finish. |
 | `worldTick` | `UInt32` | The world's clock: the ticks the world ran (tick less the ticks the world pause held), what Time.GetTick reads. |
 | `locale` | `String` | The session's locale, which Loc.Get reads: the one it started in (play.start's locale, the project's Localization.Locale) or the last Loc.SetLocale's; empty in Edit and for the empty locale. |
+| `subScenes` | `Array<PlaySubSceneSummary>` | The play scene's SubScene anchors in canonical order, each with its island's scene, state and activation tick; empty in Edit. |
 
 Example: Half speed.
 
@@ -2009,6 +2012,7 @@ Pauses or resumes the play session's world from its next tick on, as Time.PauseW
 | `worldSounds` | `WorldPauseSounds` | The world pause's choice for the world's voices: Pause or Finish. |
 | `worldTick` | `UInt32` | The world's clock: the ticks the world ran (tick less the ticks the world pause held), what Time.GetTick reads. |
 | `locale` | `String` | The session's locale, which Loc.Get reads: the one it started in (play.start's locale, the project's Localization.Locale) or the last Loc.SetLocale's; empty in Edit and for the empty locale. |
+| `subScenes` | `Array<PlaySubSceneSummary>` | The play scene's SubScene anchors in canonical order, each with its island's scene, state and activation tick; empty in Edit. |
 
 Example: Pause the world, holding its sounds.
 
@@ -2056,6 +2060,7 @@ Starts a play session of the open scene (or of scene) through the serializer cop
 | `worldSounds` | `WorldPauseSounds` | The world pause's choice for the world's voices: Pause or Finish. |
 | `worldTick` | `UInt32` | The world's clock: the ticks the world ran (tick less the ticks the world pause held), what Time.GetTick reads. |
 | `locale` | `String` | The session's locale, which Loc.Get reads: the one it started in (play.start's locale, the project's Localization.Locale) or the last Loc.SetLocale's; empty in Edit and for the empty locale. |
+| `subScenes` | `Array<PlaySubSceneSummary>` | The play scene's SubScene anchors in canonical order, each with its island's scene, state and activation tick; empty in Edit. |
 
 Example: Play in lockstep with seed 42.
 
@@ -2093,6 +2098,7 @@ Param: none.
 | `worldSounds` | `WorldPauseSounds` | The world pause's choice for the world's voices: Pause or Finish. |
 | `worldTick` | `UInt32` | The world's clock: the ticks the world ran (tick less the ticks the world pause held), what Time.GetTick reads. |
 | `locale` | `String` | The session's locale, which Loc.Get reads: the one it started in (play.start's locale, the project's Localization.Locale) or the last Loc.SetLocale's; empty in Edit and for the empty locale. |
+| `subScenes` | `Array<PlaySubSceneSummary>` | The play scene's SubScene anchors in canonical order, each with its island's scene, state and activation tick; empty in Edit. |
 
 Example: Read the play state.
 
@@ -3322,6 +3328,8 @@ Reads host and displayed-view statistics without waiting for the GPU or advancin
 | `transformsUpdated` | `UInt32` | World matrices the play session's last tick and the frame phase after it recomputed: the subtrees of the transforms written since the previous update, physics' write-back of every awake or parented dynamic body and every character included; 0 for a tick that writes no transform; 0 without a session. |
 | `entitiesVisited` | `UInt32` | Entities the per-tick passes of the play session's last tick visited, summed: the owners of kinematic, dynamic and character bodies, the bodies whose transforms were written, scripted entities, audio sources, animators, skinned meshes, emitters, sprite animators, bone attachments and UI canvas trees. Static scenery adds none, so the count does not grow with the static entities; 0 without a session. |
 | `staticCellRebuilds` | `UInt32` | Static cells the play session's scene rebuilt or removed during its last tick (a write to a static entity rebuilds its cell at the next extraction): its frame phase's extraction, or a script's capture inside the tick; 0 when nothing in the tick extracted; an extraction between ticks (an editor view's, a capture's or a query's) never counts; 0 without a session. |
+| `subScenesLoaded` | `UInt32` | SubScene anchors of the play scene whose island is Loaded (Application.GetStats' SubScenesLoaded); 0 without a session. |
+| `subSceneEntities` | `UInt32` | Entities the loaded islands' placements created, counted at each placement (Application.GetStats' SubSceneEntities); 0 without a session. |
 
 Example: Inspect current host and renderer observations.
 
@@ -3709,6 +3717,7 @@ Patches the scene viewport's overlays, debug view and 2D mode and the Game view'
 | `mode2D` | `Bool` |  | `false` | The scene view's 2D mode: turning it on makes the scene camera orthographic, looking down -Z at its target's X and Y; it then pans and zooms only, and its gizmos move in X and Y, rotate about Z and scale in X and Y. Turning it off keeps the camera. |
 | `uiPreview` | `Bool` |  | `false` | Show the scene view as the game frames it, through its primary camera with its UI, for UI authoring. |
 | `navMesh` | `Bool` |  | `false` | Show the scene's baked navigation mesh as polygon edges. |
+| `worldContext` | `String` |  | `""` | The world context: a world scene's project path, whose SubScene islands the scene view draws read-only around the world's tab, or the world and its other islands around an island's tab, in edit mode; "" turns it off. |
 
 | Result | Type | Description |
 |---|---|---|
@@ -3722,6 +3731,7 @@ Patches the scene viewport's overlays, debug view and 2D mode and the Game view'
 | `mode2D` | `Bool` | Whether the scene view is in its 2D mode. |
 | `uiPreview` | `Bool` | Show the scene view as the game frames it, through its primary camera with its UI, for UI authoring. |
 | `navMesh` | `Bool` | Whether the scene's baked navigation mesh is shown. |
+| `worldContext` | `String` | The world context's world scene path; empty while it is off. |
 
 Example: Show colliders.
 

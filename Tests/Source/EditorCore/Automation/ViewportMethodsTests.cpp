@@ -115,6 +115,32 @@ namespace Engine {
 			CHECK((*hidden)["navMesh"] == false);
 		}
 
+		// M50 (Docs/Decisions/0069-m50-island-scenes-in-one-world.md decision 3H): the world context names a scene of the project,
+		// off by default and with "", and another path is refused at /worldContext with nothing changed.
+		TEST_CASE("ViewportMethods: setOptions sets the world context to a project scene and refuses any other path")
+		{
+			Test::M10MethodFixture setup;
+			REQUIRE(setup.Call("scene.save", Json::object()));
+			REQUIRE(setup.Call("project.refreshAssets", Json::object()));
+			const auto before = setup.Call("viewport.setOptions", Json::object());
+			REQUIRE(before.has_value());
+			CHECK((*before)["worldContext"] == Json(""));
+			const auto set = setup.Call("viewport.setOptions", Json{ { "worldContext", "Assets/Scenes/Main.scene" } });
+			REQUIRE_MESSAGE(set.has_value(), (set ? "" : set.error().ToString()));
+			CHECK((*set)["worldContext"] == Json("Assets/Scenes/Main.scene"));
+			CHECK(setup.Fixture.GetEditor().GetViewportState().GetOptions().WorldContext == "Assets/Scenes/Main.scene");
+			for (std::string_view name : { "grid", "gizmos", "colliders", "icons", "wireframe", "navMesh" })
+				CHECK((*set)[name] == (*before)[name]);
+			const auto refused = setup.Call("viewport.setOptions", Json{ { "worldContext", "Assets/Scenes/Missing.scene" } });
+			REQUIRE_FALSE(refused.has_value());
+			CHECK(refused.error().GetCode() == ErrorCode::InvalidArgument);
+			CHECK(refused.error().GetLocation().JsonPointer == std::optional<std::string>("/worldContext"));
+			CHECK(setup.Fixture.GetEditor().GetViewportState().GetOptions().WorldContext == "Assets/Scenes/Main.scene");
+			const auto off = setup.Call("viewport.setOptions", Json{ { "worldContext", "" } });
+			REQUIRE(off.has_value());
+			CHECK(setup.Fixture.GetEditor().GetViewportState().GetOptions().WorldContext.empty());
+		}
+
 		TEST_CASE("ViewportMethods: methods work headless without a GPU")
 		{
 			Test::M10MethodFixture setup;

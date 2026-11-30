@@ -162,6 +162,24 @@ namespace Engine {
 		return SubSceneSettingRule::Kept;
 	}
 
+	std::vector<AssetHandle> FindSubSceneAssets(const Json& document)
+	{
+		std::vector<AssetHandle> islands;
+		const std::optional<JsonReader> entities = JsonReader(document).FindMember("Entities");
+		const size_t count = entities.has_value() && entities->IsArray() ? entities->GetArraySize().value_or(0) : 0;
+		for (size_t index = 0; index < count; ++index)
+		{
+			const Result<JsonReader> entity = entities->GetElement(index);
+			const std::optional<JsonReader> components = entity.has_value() ? entity->FindMember("Components") : std::nullopt;
+			const std::optional<JsonReader> subScene = components.has_value() ? components->FindMember("SubScene") : std::nullopt;
+			const std::optional<JsonReader> scene = subScene.has_value() ? subScene->FindMember("Scene") : std::nullopt;
+			const Result<UUID> handle = scene.has_value() ? scene->ReadUUID() : Result<UUID>(UUID());
+			if (handle.has_value() && handle->IsValid() && std::ranges::find(islands, AssetHandle(*handle)) == islands.end())
+				islands.emplace_back(*handle);
+		}
+		return islands;
+	}
+
 	UUID DeriveSubSceneEntityID(UUID anchor, UUID islandEntity)
 	{
 		return UUID(Hash64(anchor.GetValue(), islandEntity.GetValue()));

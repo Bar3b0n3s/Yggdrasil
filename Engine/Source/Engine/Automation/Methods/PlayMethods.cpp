@@ -1,6 +1,7 @@
 #include "EnginePCH.h"
 #include "Engine/Automation/Methods/PlayMethods.h"
 
+#include "Engine/Asset/AssetManager.h"
 #include "Engine/Asset/StringTableData.h"
 #include "Engine/Automation/Methods/AutomationMethodContext.h"
 #include "Engine/Automation/Methods/Private/PlayMethodSupport.h"
@@ -10,7 +11,10 @@
 #include "Engine/Core/Assert.h"
 #include "Engine/Core/EventLog.h"
 #include "Engine/Platform/Input/InputState.h"
+#include "Engine/Reflection/EnumInfo.h"
 #include "Engine/Reflection/TypeRegistry.h"
+#include "Engine/Scene/Components/SubSceneComponent.h"
+#include "Engine/Scene/Entity.h"
 #include "Engine/Scene/Scene.h"
 #include "Engine/Scripting/ScriptCompiler.h"
 #include "Engine/Scripting/ScriptEngine.h"
@@ -289,6 +293,30 @@ namespace Engine {
 			result.WorldSounds = session->GetWorldPauseSounds();
 			result.WorldTick = ToAutomationCounter(session->GetWorldTick());
 			result.Locale = std::string(session->GetLocale());
+			// M50 (decision 3H): the anchors in canonical order.
+			const Scene& scene = session->GetScene();
+			const TypeRegistry& types = scene.GetTypeRegistry();
+			const EnumInfo* states = types.FindEnum<SubSceneState>();
+			std::vector<entt::entity> anchors;
+			scene.CollectCanonical<SubSceneComponent>(anchors);
+			for (const entt::entity handle : anchors)
+			{
+				const ConstEntity anchor(handle, &scene);
+				const SubSceneComponent& subScene = anchor.GetComponent<SubSceneComponent>();
+				PlaySubSceneSummary summary;
+				summary.Anchor = anchor.GetUUID().ToString();
+				summary.Path = scene.GetEntityPath(anchor);
+				if (subScene.Scene.IsValid())
+				{
+					const AssetManager* assets = session->GetAssets();
+					const std::string path = assets != nullptr ? assets->GetReferencePath(subScene.Scene.GetHandle()) : std::string();
+					summary.Scene = path.empty() ? subScene.Scene.GetHandle().ToString() : path;
+				}
+				const EnumEntry* state = states != nullptr ? states->FindByValue(std::to_underlying(subScene.State)) : nullptr;
+				summary.State = state != nullptr ? state->Name : std::string();
+				summary.ActivationTick = subScene.ActivationTick;
+				result.SubScenes.push_back(std::move(summary));
+			}
 			return result;
 		}
 
@@ -503,6 +531,15 @@ namespace Engine {
 				"(every string table's fallback); absent: the project's Localization.Locale. Check a language's texts with ui.tree {target: \"Play\"} "
 				"without editing the project.");
 
+		// M50 (decision 3H).
+		registry.Struct<PlaySubSceneSummary>("PlaySubSceneSummary", "One SubScene anchor of the play scene and where its island is.")
+			.Field("anchor", &PlaySubSceneSummary::Anchor, "The anchor's id (16 lowercase hex digits).")
+			.Field("path", &PlaySubSceneSummary::Path, "The anchor's entity path; the island's entities are below it (/Landfall/Harbour/Beacon).")
+			.Field("scene", &PlaySubSceneSummary::Scene, "The island's scene asset by its path; empty when the anchor names none.")
+			.Field("state", &PlaySubSceneSummary::State, "Unloaded, Preparing, Loaded, Unloading or Failed (SubScene.State).")
+			.Field("activationTick", &PlaySubSceneSummary::ActivationTick,
+				"The world tick the pending or last load places, or placed, the island at (SubScene.ActivationTick).");
+
 		registry.Struct<PlayStateResult>("PlayStateResult", "A play session's state (play.state, and the result of play.start, pause, resume and setTimeScale).")
 			.Field("state", &PlayStateResult::State, "Edit, Play, Simulate or Paused (as _meta.playState).")
 			.Field("mode", &PlayStateResult::Mode, "Play or Simulate; tells them apart while Paused.")
@@ -522,7 +559,8 @@ namespace Engine {
 			.Field("worldPaused", &PlayStateResult::WorldPaused, "The world pause the next tick runs with (Time.PauseWorld, play.setWorldPaused): the world's physics, animation, particles and native systems hold and only behaviours that run while the world is paused update, while the session, its input and UI run on. Not the run state's Paused.")
 			.Field("worldSounds", &PlayStateResult::WorldSounds, "The world pause's choice for the world's voices: Pause or Finish.")
 			.Field("worldTick", &PlayStateResult::WorldTick, "The world's clock: the ticks the world ran (tick less the ticks the world pause held), what Time.GetTick reads.")
-			.Field("locale", &PlayStateResult::Locale, "The session's locale, which Loc.Get reads: the one it started in (play.start's locale, the project's Localization.Locale) or the last Loc.SetLocale's; empty in Edit and for the empty locale.");
+			.Field("locale", &PlayStateResult::Locale, "The session's locale, which Loc.Get reads: the one it started in (play.start's locale, the project's Localization.Locale) or the last Loc.SetLocale's; empty in Edit and for the empty locale.")
+			.Field("subScenes", &PlayStateResult::SubScenes, "The play scene's SubScene anchors in canonical order, each with its island's scene, state and activation tick; empty in Edit.");
 
 		registry.Struct<PlayStopResult>("PlayStopResult", "Where a stopped play session ended.")
 			.Field("tick", &PlayStopResult::Tick, "The ticks the session ran.")

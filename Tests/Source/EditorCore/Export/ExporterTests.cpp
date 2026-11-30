@@ -37,6 +37,7 @@
 #include "Engine/Scene/Components/AudioSourceComponent.h"
 #include "Engine/Scene/Components/EnvironmentComponent.h"
 #include "Engine/Scene/Components/MeshRendererComponent.h"
+#include "Engine/Scene/Components/SubSceneComponent.h"
 #include "Engine/Scene/Components/ScriptComponent.h"
 #include "Engine/Scene/Entity.h"
 #include "Engine/Scene/Scene.h"
@@ -832,6 +833,54 @@ namespace Engine {
 			CHECK(error.GetIssues().front().Message.find(std::string(MainScene)) != std::string::npos);
 			std::error_code exists;
 			CHECK_FALSE(std::filesystem::exists(fixture.GetProjectRoot() / "Build", exists));
+		}
+
+		// M50 (Docs/Decisions/0069-m50-island-scenes-in-one-world.md decision 3J): the islands a build scene's SubScenes name load
+		// strictly with the build scenes (§14.2 step 1), as the Runtime places them, and one that does not fails the export, named as
+		// a sub-scene.
+		TEST_CASE("Exporter: a build scene's sub-scenes load strictly")
+		{
+			Test::EditorTestFixture fixture;
+			MakeExportableProject(fixture);
+			EditorContext& editor = fixture.GetEditor();
+			// Two entities with one id: a structural defect a strict load refuses.
+			constexpr std::string_view BrokenIsland = R"({
+	"Format": "Scene",
+	"Version": 1,
+	"Name": "Island",
+	"Seed": 0,
+	"ComponentVersions": {},
+	"Entities": [
+		{ "ID": "1a00000000000001", "Name": "Quay", "Parent": null, "Active": true, "Tags": [], "Components": {} },
+		{ "ID": "1a00000000000001", "Name": "Pier", "Parent": null, "Active": true, "Tags": [], "Components": {} }
+	]
+}
+)";
+			constexpr std::string_view IslandMeta = R"({ "Format": "AssetMeta", "Version": 1, "Handle": "5ca1e000000000aa", "Type": "Scene", "Importer": "Scene", "ImporterVersion": 1, "Settings": null, "SubAssets": [] })";
+			const Result<VfsPath> islandPath = VfsPath::Parse("project://Assets/Scenes/Island.scene");
+			const Result<VfsPath> metaPath = VfsPath::Parse("project://Assets/Scenes/Island.scene.meta");
+			REQUIRE(islandPath.has_value());
+			REQUIRE(metaPath.has_value());
+			REQUIRE(editor.WriteProjectFile(*islandPath, AsBytes(BrokenIsland)).has_value());
+			REQUIRE(editor.WriteProjectFile(*metaPath, AsBytes(IslandMeta)).has_value());
+			SubSceneComponent subScene{};
+			subScene.Scene.SetHandle(AssetHandle(0x5ca1e000000000aaull));
+			editor.GetScene().CreateEntity("Landfall").AddComponent<SubSceneComponent>(subScene);
+			SaveScene(editor);
+			REQUIRE(editor.GetAssets().Refresh().has_value());
+			const Test::TempDirectory binaries("ExportSubSceneBinaries");
+			Result<Scope<Exporter>> exporter = Exporter::Start(editor, MakeSpecification(MakeRealBinaryRoot(binaries)));
+			REQUIRE(exporter.has_value());
+			const std::optional<Result<ExportReport>> outcome = RunToEnd(**exporter);
+			REQUIRE(outcome.has_value());
+			REQUIRE_FALSE(outcome->has_value());
+			const Error& error = outcome->error();
+			INFO(error.ToString());
+			CHECK(error.GetCode() == ErrorCode::Validation);
+			CHECK(std::ranges::any_of(error.GetIssues(), [](const ErrorIssue& issue)
+			{
+				return issue.Message.starts_with("the sub-scene 'Assets/Scenes/Island.scene' does not load strictly");
+			}));
 		}
 
 		// Docs/Decisions/0030-m19-contract.md decision 20 (stream D): a scene's Script field values are references too, read

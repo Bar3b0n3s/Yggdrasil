@@ -62,6 +62,10 @@ namespace Engine {
 	// object). Pure.
 	[[nodiscard]] SubSceneSettingRule GetSubSceneSettingRule(const ComponentInfo& component, const Json& value);
 
+	// The scene assets the SubScenes of the scene document `document` name (its entities' "Components"."SubScene"."Scene"), each
+	// once, in document order; a document that is not one gives none. Pure.
+	[[nodiscard]] std::vector<AssetHandle> FindSubSceneAssets(const Json& document);
+
 	// The id the island entity `islandEntity` gets under the anchor `anchor`: UUID(Hash64(anchor, islandEntity)), the prefab
 	// rule (PrefabInstantiator::DeriveInstanceID). Pure.
 	[[nodiscard]] UUID DeriveSubSceneEntityID(UUID anchor, UUID islandEntity);

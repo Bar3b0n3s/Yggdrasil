@@ -316,9 +316,30 @@ W50.1, placement and the session, on `milestone/m50` from main `beffde51`. Decis
 
 **Fuzz seeds:** the `SceneSerializer` fuzz case places each mutated document that loads under an anchor and checks it is placed whole or not at all; `Tests/Data/Scenes/AllComponents.scene`'s `World` gains a `SubScene` (null `Scene`, so its dependencies are unchanged); the `Bindings` fuzz corpus gains `SubScene:Load`, `:Unload`, a wrong receiver for each and writes of the two read-only fields, on a disabled anchor (no phase prepares it).
 
+**Files beyond decision 8's list:** `Scene/ComponentAccess.{h,cpp}` and `ComponentAccessTests.cpp`, `Scripting/Private/ScriptEngineState.h`, `PlaySessionTests.cpp`, `PlaySession2DTests.cpp`, `ScriptProxyTests.cpp`, `ScriptInstanceLifecycleTests.cpp` and `ScriptApiRegistryTests.cpp`, entered in phase 9's ledger as M50's alone by the lead's amendment on main (`f7a2edc3`).
+
 **Tests changed as decision 3C records:** the phase-order cases ("PlaySession: step order matches the documented sequence", "PlaySession: Simulate mode skips the script and audio phases", "PlaySession: UiInput follows ApplyInput and UiEvents follows StartFlush, and Simulate drops the UI events", "PlaySession: SpriteAnimation runs before the transform update and the 2D phases after the 3D post-step, in Simulate too") take `SubScenes` after `UiInput` (a fixed step is 21 phases), "PlaySessionPhase: every phase has its enumerator name" its name, the callback count 30 and `BuiltinComponents` 74; "ScriptProxy: every read member reads an entity pending destruction and every write refuses it" classifies `SubScene.Load` and `.Unload` as writes; the coverage scenarios run `Test::RunSubSceneCoverage` (Session/PlaySessionSubScenesTests.cpp) in each mode.
 
 **Runs:** Debug build; the Debug unit suite unfiltered (`--parallel 4`), then the cases it found and the cases changed since, alone; the fixture generator's `--check`; `GenerateDocs.py --config Debug` then `--check`; `Format.py --check`; `Lint.py`.
+
+## The W50.2 record
+
+W50.2, the editor, automation and export, in two checkpoint commits: the session's editor side (this part) and the world context (the part after it).
+
+**Play and recording** (`EditorCore/Play/EditorPlayController.cpp`):
+- `PrepareSession` fills `PlaySessionSpecification::SubSceneDocuments` with the canonical document (`SceneSerializer::ToJson`) of every open tab whose saved scene asset a `SubScene` of the played document names (`FindSubSceneAssets`, `Scene/SubScenes.h`: each entity's `Components.SubScene.Scene`, once each, in document order), keyed by that asset's handle (the registry's record of the tab's path). So Play, Simulate and `play.start` place an open island with its unsaved edits; every other island loads from its asset. A tab never saved names no asset and is not used.
+- `StartRecording` reads the recorded scene's file and refuses, InvalidState naming the island's path, while an open tab of an island it names has unsaved changes (the replay loads every island from its file), with the hint to save it; a saved open island records. A recording's islands still come from the open tabs, whose documents then equal their files.
+
+**Automation** (no new method: 128 methods, 86 tools):
+- `play.state` appends `subScenes` after `locale` (20 fields): `[{anchor, path, scene, state, activationTick}]` (`PlaySubSceneSummary`), the anchors in canonical order; `anchor` the id's 16 hex digits, `path` the entity path, `scene` the island's asset reference path (the handle's hex when the manager has none, empty for a null `Scene`), `state` the `SubSceneState` name; empty in Edit.
+- `stats.get` appends `subScenesLoaded` and `subSceneEntities` after `staticCellRebuilds` (23 fields), `SessionStatistics`' members; 0 without a session.
+- `viewport.setOptions` and its result append `worldContext` (`EditorViewportOptions::WorldContext`, a project path): absent unchanged, `""` off, otherwise a registered Scene asset of the project (`InvalidArgument` at `/worldContext`, nothing changed). The scene view's Overlays popup gains a "World context" combo of "None" and the project's scenes (a closed popup in every editor-UI golden).
+
+**Export** (`EditorCore/Export/Exporter.cpp`): the scenes the strict step loads (§14.2 step 1: the start scene, the build scenes and a testing export's suite scenes) gain the islands their `SubScene`s name, one level, each that the registry knows as a Scene; a failure is named "the sub-scene '<path>' does not load strictly". A missing or excluded island stays `ASSET_MISSING`'s and `CheckReferences`'.
+
+**Tests:** "EditorPlayController: Play loads an open island with its unsaved edits" (with `play.state`'s `subScenes` and `stats.get`'s counters), "EditorPlayController: a recording refuses an open island with unsaved changes", "Exporter: a build scene's sub-scenes load strictly", "ViewportMethods: setOptions sets the world context to a project scene and refuses any other path".
+
+**The validator cases moved:** W50.1's three `ProjectValidator: SUBSCENE_*` cases moved, unchanged, from `ProjectValidatorTests.cpp` to `Tests/Source/EditorCore/Project/ProjectValidatorSubSceneTests.cpp` (M50's alone), at the lead's request: `ProjectValidatorTests.cpp` is at MSVC's section limit and the landing's merge of three branches' cases would fail with C1128. `ProjectValidatorTests.cpp` keeps only the ledger's code count and order lines.
 
 ## Before milestone completion
 

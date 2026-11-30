@@ -25,7 +25,9 @@
 #include <cmath>
 #include <limits>
 #include <optional>
+#include <string>
 #include <utility>
+#include <vector>
 
 namespace Engine {
 
@@ -237,6 +239,26 @@ namespace Engine {
 			ImGui::Checkbox("Wireframe", &options.Wireframe);
 			ImGui::Checkbox("Navigation mesh", &options.NavMesh); // M30 (Docs/Decisions/0045-m30-navigation.md decision 12)
 			DrawUiPreviewOption(options);                         // M22 (decision 33)
+			// M50 (Docs/Decisions/0069-m50-island-scenes-in-one-world.md decision 3G): the world context, one of the project's
+			// scenes (viewport.setOptions {worldContext}).
+			if (ImGui::BeginCombo("World context", options.WorldContext.empty() ? "None" : options.WorldContext.c_str()))
+			{
+				if (ImGui::Selectable("None", options.WorldContext.empty()))
+					options.WorldContext.clear();
+				std::vector<std::string> scenes;
+				for (const AssetRecord* asset : context.Editor.GetAssets().GetRegistry().GetRecords())
+				{
+					if (asset->Metadata.Kind == AssetMetaKind::Asset && asset->Metadata.Type == AssetType::Scene)
+						scenes.emplace_back(asset->SourcePath.GetPath());
+				}
+				std::ranges::sort(scenes);
+				for (const std::string& scene : scenes)
+				{
+					if (ImGui::Selectable(scene.c_str(), scene == options.WorldContext))
+						options.WorldContext = scene;
+				}
+				ImGui::EndCombo();
+			}
 			state.SetOptions(options);
 			ImGui::Separator();
 			ExplicitRenderCamera camera = state.GetCamera();

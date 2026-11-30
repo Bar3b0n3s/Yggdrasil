@@ -102,6 +102,17 @@ namespace Engine {
 		std::string Locale{};
 	};
 
+	// M50 (Docs/Decisions/0069-m50-island-scenes-in-one-world.md decision 3H): one SubScene anchor of the play scene, as play.state
+	// lists it.
+	struct PlaySubSceneSummary
+	{
+		std::string Anchor{};        // the anchor's id, 16 lowercase hex digits
+		std::string Path{};          // the anchor's entity path
+		std::string Scene{};         // the island's scene asset by its reference path (its handle's hex when the manager has none); empty for none
+		std::string State{};         // the SubSceneState name: Unloaded, Preparing, Loaded, Unloading or Failed
+		uint32_t ActivationTick = 0; // the world tick its pending or last load places, or placed, the island at
+	};
+
 	// play.state's result, and the result of play.start, play.pause, play.resume and play.setTimeScale (the state after the
 	// call).
 	struct PlayStateResult
@@ -135,6 +146,9 @@ namespace Engine {
 		// M38 (Docs/Decisions/0055-m38-runtime-locale.md decision 7): the session's locale (PlaySession::GetLocale), what
 		// Loc.Get reads; empty in Edit and for the empty locale.
 		std::string Locale{};
+		// M50 (decision 3H; phase 9's ledger: after M38's locale): the play scene's SubScene anchors in canonical order; empty in
+		// Edit.
+		std::vector<PlaySubSceneSummary> SubScenes{};
 	};
 
 	// play.stop's result: where the session ended.

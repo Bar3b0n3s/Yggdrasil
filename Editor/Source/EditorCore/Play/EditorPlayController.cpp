@@ -2,6 +2,7 @@
 #include "EditorCore/Play/EditorPlayController.h"
 
 #include "EditorCore/EditorContext.h"
+#include "EditorCore/Private/OpenScenes.h"
 #include "EditorCore/Native/NativeModuleHost.h"
 #include "EditorCore/Scripting/EditorScriptService.h"
 #include "EditorCore/Viewport/EditorViewportState.h"
@@ -26,6 +27,7 @@
 #include "Engine/Platform/Window.h"
 #include "Engine/Scene/Scene.h"
 #include "Engine/Scene/SceneSerializer.h"
+#include "Engine/Scene/SubScenes.h"
 #include "Engine/Scripting/ScriptApiRegistry.h"
 #include "Engine/Scripting/ScriptEngine.h"
 #include "Engine/Session/PlaySession.h"
@@ -43,6 +45,23 @@
 namespace Engine {
 
 	namespace Utils {
+
+		// The open scenes (tabs) whose scene asset `document`'s SubScenes name, with the asset each was saved as.
+		static std::vector<std::pair<AssetHandle, OpenSceneState>> FindOpenIslands(const EditorContext& editor, const Json& document)
+		{
+			std::vector<std::pair<AssetHandle, OpenSceneState>> open;
+			// M50 (Docs/Decisions/0069-m50-island-scenes-in-one-world.md decision 3G).
+			const std::vector<AssetHandle> islands = FindSubSceneAssets(document);
+			if (islands.empty())
+				return open;
+			for (OpenSceneState& tab : ListOpenScenes(editor))
+			{
+				const AssetRecord* record = tab.Path.has_value() ? editor.GetAssets().GetRegistry().FindBySourcePath(*tab.Path) : nullptr;
+				if (record != nullptr && std::ranges::find(islands, record->Metadata.Handle) != islands.end())
+					open.emplace_back(record->Metadata.Handle, std::move(tab));
+			}
+			return open;
+		}
 
 		using MixerVolumes = std::array<float, AudioGroupCount>;
 
@@ -443,6 +462,16 @@ namespace Engine {
 		specification.Host = scratch ? nullptr : m_State.get();
 		// M19 (Docs/Decisions/0030-m19-contract.md decision 28): every session runs the loaded native module, if any.
 		specification.Native = editor.GetNativeModule().GetLoadedTypes();
+		// M50 (Docs/Decisions/0069-m50-island-scenes-in-one-world.md decision 3G): every open tab holding an island the played
+		// document's SubScenes name plays with its unsaved edits, as the played document does; other islands load from disk.
+		for (const auto& [handle, tab] : Utils::FindOpenIslands(editor, document))
+		{
+			const Scene* island = editor.FindScene(tab.Id);
+			if (island == nullptr)
+				continue;
+			ENGINE_TRY_ASSIGN(Json islandDocument, SceneSerializer::ToJson(*island));
+			specification.SubSceneDocuments[handle] = CreateRef<const Json>(std::move(islandDocument));
+		}
 		PreparedSession result;
 		result.FixedView = fixedView;
 		result.Header.Parameters = options.Parameters.Get().is_null() ? VariantValue(Json::object()) : options.Parameters;
@@ -1064,6 +1093,22 @@ namespace Engine {
 						.WithHint("save the scene with scene.save, then start the recording"));
 			}
 			recording.ScenePath = std::string(editor.GetScenePath()->GetPath());
+		}
+		// M50 (decision 3G): the replay loads every island from its file too, so a recording refuses an open island its scene's
+		// SubScenes name while that island has unsaved changes, as it refuses the scene's own.
+		{
+			ENGINE_TRY_ASSIGN(const VfsPath recordedPath, Utils::ResolvePlayScenePath(recording.ScenePath));
+			ENGINE_TRY_ASSIGN(const std::string text, editor.GetVfs().ReadText(recordedPath));
+			ENGINE_TRY_ASSIGN(const Json recordedDocument, JsonReader::Parse(text));
+			for (const auto& [handle, tab] : Utils::FindOpenIslands(editor, recordedDocument))
+			{
+				if (!tab.Dirty)
+					continue;
+				return std::unexpected(Error(ErrorCode::InvalidState,
+					std::format("the open island '{}' has unsaved changes: a recording starts from the saved scenes its replay loads",
+						tab.Path.has_value() ? tab.Path->GetPath() : std::string_view(tab.Name)))
+						.WithHint("save the island with scene.save (scene.activate it first), then start the recording"));
+			}
 		}
 		ENGINE_TRY(ValidatePlayRequest(recording));
 		ENGINE_TRY(CheckPlayScripts(editor.GetProject().GetSettings()));

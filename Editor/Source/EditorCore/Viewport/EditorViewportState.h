@@ -8,6 +8,7 @@
 
 #include <cstdint>
 #include <optional>
+#include <string>
 
 namespace Engine {
 
@@ -38,6 +39,10 @@ namespace Engine {
 		// M30 (Docs/Decisions/0045-m30-navigation.md decision 12): the scene's baked navigation mesh as polygon edges
 		// (RenderViewFlags::Navigation), in edit and play alike.
 		bool NavMesh = false;
+		// M50 (Docs/Decisions/0069-m50-island-scenes-in-one-world.md decision 3G): the world context, a world scene's project path
+		// ("Assets/Scenes/World.scene"); empty: off. In edit mode the scene view draws, read-only, the world's islands around the
+		// world's tab, or the world and its other islands around an island's tab (Scene/RenderContextExtraction.h).
+		std::string WorldContext{};
 	};
 
 	// UI display rectangle in logical screen coordinates; ImageSize is the displayed texture's actual pixel size.
