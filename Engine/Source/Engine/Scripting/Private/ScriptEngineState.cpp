@@ -3,6 +3,7 @@
 
 #include "Engine/Core/Assert.h"
 #include "Engine/Core/Log.h"
+#include "Engine/Core/Profiler.h"
 #include "Engine/Scene/Components/NameComponent.h"
 #include "Engine/Scene/Components/TagsComponent.h"
 #include "Engine/Scene/Entity.h"
@@ -167,6 +168,7 @@ namespace Engine {
 		ENGINE_CORE_ASSERT(Lookup.Connected == &scene, "The script engine's host changed its scene; the VM's scene is fixed");
 		if (Lookup.Dirty || Lookup.StructureRevision != scene.GetStructureRevision())
 		{
+			ENGINE_PROFILE_SCOPE("ScriptEngine::RebuildSceneLookup");
 			// An entity is listed once under each key it holds, so a bucket's last entry tells whether it is listed already.
 			const auto add = [](std::map<std::string, std::vector<UUID>, std::less<>>& index, std::string_view key, UUID id)
 			{

@@ -3,6 +3,8 @@
 
 #include "Engine/Asset/DocumentData.h"
 #include "Engine/Core/UUIDGenerator.h"
+#include "Engine/Native/NativeApi.h"
+#include "Engine/Native/NativeModule.h"
 #include "Engine/Scene/Components/ScriptComponent.h"
 #include "Engine/Scene/Components/SubSceneComponent.h"
 #include "Engine/Scene/Entity.h"
@@ -24,9 +26,30 @@
 #include <vector>
 
 // The play session's sub-scenes (M50, Docs/Decisions/0069-m50-island-scenes-in-one-world.md decision 3C): start islands, a
-// crossing's one hash in every frame grouping, and Scene.Load and Scene.Reload with islands (Support/SubSceneTestWorld.h).
+// crossing's one hash in every frame grouping, Scene.Load and Scene.Reload with islands, and a native system's entities
+// made inside an island (Support/SubSceneTestWorld.h).
 
 namespace Engine {
+
+	namespace {
+
+		// At the world's tick 2, a native system makes Shell under the island's Quay and Driftwood at the world's root.
+		void SpawnOnTheQuay(INativeStepContext& context)
+		{
+			if (context.GetTick() != 2)
+				return;
+			const NativeEntity quay = context.FindEntity("/Landfall/Quay");
+			CHECK(context.IsValid(quay));
+			CHECK(context.IsValid(context.CreateEntity("Shell", quay)));
+			CHECK(context.IsValid(context.CreateEntity("Driftwood", NativeEntity{})));
+		}
+
+		void RegisterSpawningModule(INativeRegistrar& registrar)
+		{
+			registrar.AddSystem({ .Name = "SpawnOnTheQuay", .Description = "Makes an entity on the island's quay once.", .Run = &SpawnOnTheQuay });
+		}
+
+	}
 
 	TEST_SUITE("Session")
 	{
@@ -192,6 +215,38 @@ return Script.Define("Sail", S)
 			{
 				return entry.starts_with("Ridgeback:loaded:miss@");
 			}));
+		}
+
+		// The lead's W50.2 review decisions (finding 1): every play-time creation path joins the parent's island, a native system's
+		// CreateEntity (NativeWorld, through PlaySession::CreateEntity) as a script's does, so an entity a native system makes under
+		// an island's member leaves with the island at its unload; one it makes at the world's root stays.
+		TEST_CASE("PlaySession: an entity a native system creates under an island's entity leaves with the island")
+		{
+			Test::SubSceneSessionWorld world;
+			world.PublishIsland(Test::SubSceneIsland, "Assets/Scenes/Quay.scene", Test::BuildSubSceneQuay);
+			world.AddAnchor("Landfall", Test::SubSceneIsland, SubSceneComponent{ .LoadOnStart = true }, false);
+			Result<Ref<const NativeModuleTypes>> types = BuildNativeModuleTypes({ .ApiVersion = NativeApiVersion, .Register = &RegisterSpawningModule }, nullptr);
+			REQUIRE_MESSAGE(types.has_value(), (types ? "" : types.error().ToString()));
+			PlaySessionSpecification specification = world.MakeSpecification();
+			specification.Native = std::move(*types);
+			Result<Scope<PlaySession>> started = PlaySession::CreateFromScene(specification, world.Fixture.GetScene());
+			REQUIRE_MESSAGE(started.has_value(), (started ? "" : started.error().ToString()));
+			PlaySession& session = **started;
+			session.SetExtractionEnabled(false);
+			Test::RunTicks(session, 4);
+			REQUIRE_FALSE(session.GetFatalError().has_value());
+			Scene& scene = session.GetScene();
+			const UUID shell = scene.FindEntityByPath("/Landfall/Quay/Shell").GetUUID();
+			const UUID driftwood = scene.FindEntityByPath("/Driftwood").GetUUID();
+			REQUIRE(shell.IsValid());
+			REQUIRE(driftwood.IsValid());
+			// The shell, moved to the world's root, still goes with the island: it is the island's member.
+			REQUIRE(scene.SetParent(scene.FindEntityByID(shell), Entity()).has_value());
+			Test::EvaluateInSubSceneSession(session, R"(Scene.FindByPath("/Landfall").SubScene:Unload())");
+			Test::RunTicks(session, 1);
+			CHECK(Test::GetSessionSubScene(session, "/Landfall").State == SubSceneState::Unloaded);
+			CHECK_FALSE(scene.FindEntityByID(shell).IsValid());
+			CHECK(scene.FindEntityByID(driftwood).IsValid());
 		}
 	}
 

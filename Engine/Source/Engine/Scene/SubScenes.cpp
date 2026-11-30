@@ -7,6 +7,7 @@
 #include "Engine/Core/Hash.h"
 #include "Engine/Core/Json/JsonReader.h"
 #include "Engine/Core/Log.h"
+#include "Engine/Core/Profiler.h"
 #include "Engine/Reflection/ComponentInfo.h"
 #include "Engine/Reflection/TypeRegistry.h"
 #include "Engine/Scene/Components/PrefabLinkComponent.h"
@@ -210,6 +211,7 @@ namespace Engine {
 	Result<SubScenePlacement> PlaceSubScene(Scene& scene, Entity anchor, const SubSceneDocument& document, const SubScenePlacementOptions& options,
 		LoadReport& report)
 	{
+		ENGINE_PROFILE_SCOPE("SubScenes::Place");
 		if (!anchor.IsValid() || anchor.GetScene() != &scene || !anchor.HasComponent<SubSceneComponent>())
 			return MakeError(ErrorCode::InvalidArgument, "a sub-scene is placed under a live entity of the scene with a SubScene component");
 		const TypeRegistry& registry = scene.GetTypeRegistry();
@@ -316,6 +318,7 @@ namespace Engine {
 
 	size_t UnloadSubScene(Scene& scene, Entity anchor, const std::map<UUID, bool>& proxyStates)
 	{
+		ENGINE_PROFILE_SCOPE("SubScenes::Unload");
 		ENGINE_CORE_ASSERT(anchor.IsValid() && anchor.GetScene() == &scene && anchor.HasComponent<SubSceneComponent>(),
 			"UnloadSubScene needs a live SubScene anchor of the scene");
 		const UUID anchorID = anchor.GetUUID();
@@ -465,6 +468,7 @@ namespace Engine {
 
 	Result<Ref<const SubSceneDocument>> SubSceneSystem::Prepare(const Scene& scene, AssetHandle handle) const
 	{
+		ENGINE_PROFILE_SCOPE("SubScenes::Prepare");
 		if (!handle.IsValid())
 			return MakeError(ErrorCode::InvalidArgument, "the SubScene names no scene");
 		const std::string path = m_Specification.Assets != nullptr ? m_Specification.Assets->GetReferencePath(handle) : std::string();

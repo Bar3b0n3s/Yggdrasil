@@ -10,6 +10,7 @@
 #include "Engine/Platform/Events.h"
 #include "Engine/Renderer/SceneRenderer.h"
 #include "Engine/Renderer/TemporalHistory.h"
+#include "Engine/Scene/RenderContextExtraction.h"
 
 #include <array>
 #include <cstddef>
@@ -154,8 +155,8 @@ namespace Engine {
 			// M21: the sprite the click's pixel shows in the clicked image (PickSpriteAt when the pick was requested), the
 			// invalid UUID for none; selected before the mesh the GPU pick reads.
 			UUID Sprite{};
-			// M50: the clicked image's world-context picks (View::ContextPicks).
-			std::map<UUID, UUID> ContextPicks{};
+			// M50: the clicked image's world-context cells (View::ContextCells).
+			std::vector<RenderContextCell> ContextCells{};
 		};
 		struct View
 		{
@@ -185,9 +186,9 @@ namespace Engine {
 			// delta time is the time since its previous render.
 			RenderViewHistory History{};
 			std::optional<double> LastRenderSeconds{};
-			// M50: the displayed image's world-context picks (RenderContextResult::Picks): each context entity a static pick can
-			// name, with what a click on it selects (invalid: nothing). Empty without a context.
-			std::map<UUID, UUID> ContextPicks{};
+			// M50: the displayed image's world-context cells (RenderContextResult::Cells), held by reference in its static set, each
+			// with what a click on one of its items selects (invalid: nothing). Empty without a context.
+			std::vector<RenderContextCell> ContextCells{};
 		};
 		// M50: one preview scene of the world context, made from a scene asset that no open tab holds.
 		struct ContextPreview
@@ -221,7 +222,7 @@ namespace Engine {
 		[[nodiscard]] std::vector<std::string> GetSortingLayers() const;
 		[[nodiscard]] Status RenderView(size_t index, RenderContext& context, bool sceneChanged, ViewportCapture* capture);
 		// M50: the world context added to `snapshot`, the extraction of `viewScene` (the active edit scene, or the gizmo's preview
-		// of it) with `request`, its picks kept in m_ExtractedContextPicks; the previews it no longer draws released.
+		// of it) with `request`, its cells kept in m_ExtractedContextCells; the previews it no longer draws released.
 		void AppendWorldContext(RenderSnapshot& snapshot, const Scene& viewScene, const RenderExtractionRequest& request);
 		// M50: the preview scene of the scene asset `handle`, its world matrices current, made or made again from its loaded
 		// asset; null when it does not load as a scene or the previews are at their bound.
@@ -248,9 +249,12 @@ namespace Engine {
 		GpuRecreationRegistration m_Recreation{}; // from Initialize until Retire
 		// M50: the world context's preview scenes by asset, the generator of their repairs' ids, the picks of the last Extract
 		// of the Scene view (RenderView moves them to the view), and whether the previews' bound was reported.
-		std::map<AssetHandle, ContextPreview> m_ContextPreviews{};
+		// Declared before the previews, whose scenes hold it (SceneSpecification::IdGenerator), so it outlives them.
 		UUIDGenerator m_ContextIds = UUIDGenerator::CreateDeterministic(0);
-		std::map<UUID, UUID> m_ExtractedContextPicks{};
+		std::map<AssetHandle, ContextPreview> m_ContextPreviews{};
+		std::vector<RenderContextCell> m_ExtractedContextCells{};
+		// The Scene view's static decisions between its extractions (RenderContextCache).
+		RenderContextCache m_ContextCache{};
 		bool m_ContextBoundWarned = false;
 	};
 

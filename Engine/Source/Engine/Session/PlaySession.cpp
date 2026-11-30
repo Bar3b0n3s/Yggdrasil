@@ -11,6 +11,7 @@
 #include "Engine/Core/Hash.h"
 #include "Engine/Core/Json/JsonReader.h"
 #include "Engine/Core/Log.h"
+#include "Engine/Core/Profiler.h"
 #include "Engine/Native/NativeComponents.h"
 #include "Engine/Navigation/NavigationWorld.h"
 #include "Engine/Platform/Input/InputActionMap.h"
@@ -904,8 +905,6 @@ namespace Engine {
 		if (parent.IsValid() && !parentEntity.IsValid())
 			return MakeError(ErrorCode::NotFound, "No parent entity {}", parent);
 		ENGINE_TRY_ASSIGN(const Entity entity, parentEntity ? Session.CreateEntity(name, parentEntity) : Session.CreateEntity(name));
-		// M50 (the lead's W50.2 review decision): made under an island's member, it is the island's and leaves with it.
-		JoinParentSubScene(*RuntimeScene, entity);
 		return entity.GetUUID();
 	}
 
@@ -1469,6 +1468,7 @@ namespace Engine {
 
 	void PlaySession::State::StepPhysics(PlaySession& session, uint64_t tick, const SimStep& step)
 	{
+		ENGINE_PROFILE_SCOPE("PlaySession::Physics");
 		PhysicsSystem& physics = *Physics;
 		Physics2DSystem& physics2D = *Physics2D;
 		EnterPhase(session, PlaySessionPhase::PhysicsPreStep, tick);
@@ -2065,6 +2065,8 @@ namespace Engine {
 		// A transition requested in a completed tick ends the frame's steps (EndsFrameSteps): no further step runs before it.
 		if (state.FatalStop || state.QuitRequest.has_value() || EndsFrameSteps())
 			return;
+		// M50 (decision 3N): the fixed step's zones, which Scripts/Perf.py's subScenes part reads.
+		ENGINE_PROFILE_SCOPE("PlaySession::FixedStep");
 		const ScopedFlag inFixedStep(state.InFixedStep);
 		const uint64_t tick = state.Tick;
 		const SimStep step = SimStep::FromTick(tick, state.FixedDelta);
@@ -2114,15 +2116,19 @@ namespace Engine {
 		// start flush, so an activation's island has its bodies and has started before this tick's OnFixedUpdate.
 		if (!worldPaused)
 		{
+			ENGINE_PROFILE_SCOPE("PlaySession::SubScenes");
 			state.EnterPhase(*this, PlaySessionPhase::SubScenes, tick);
 			state.RunSubScenes(play);
 		}
 		if (play)
 		{
-			state.EnterPhase(*this, PlaySessionPhase::StartFlush, tick);
-			state.Scripts->StartPending();
-			// M50 (decision 3C): the SubScenes phase's callbacks, at the end of the start flush.
-			state.DeliverSubSceneEvents();
+			{
+				ENGINE_PROFILE_SCOPE("PlaySession::StartFlush");
+				state.EnterPhase(*this, PlaySessionPhase::StartFlush, tick);
+				state.Scripts->StartPending();
+				// M50 (decision 3C): the SubScenes phase's callbacks, at the end of the start flush.
+				state.DeliverSubSceneEvents();
+			}
 			// M22 (C22.2, Docs/Decisions/0033-m22-contract.md decision 27): the UI events UiInput (and Ui.SetFocus since the
 			// last UiEvents phase) queued, after OnStart and before OnFixedUpdate, bubbling from their elements.
 			state.EnterPhase(*this, PlaySessionPhase::UiEvents, tick);
@@ -2196,6 +2202,7 @@ namespace Engine {
 			frame.Alpha);
 		ENGINE_CORE_ASSERT(std::isfinite(frame.DeltaTime) && frame.DeltaTime >= 0.0, "PlaySession::FrameUpdate: delta {} is not a duration",
 			frame.DeltaTime);
+		ENGINE_PROFILE_SCOPE("PlaySession::FrameUpdate");
 		m_State->RunFramePhase(*this, frame);
 		m_State->LastFrameFromTick = false;
 	}
@@ -2547,6 +2554,9 @@ namespace Engine {
 		ENGINE_TRY(CheckEntityCapacity(1));
 		const Entity entity = m_State->RuntimeScene->CreateEntity(name, parent);
 		m_State->RuntimeScene->GetRegistry().emplace_or_replace<InterpolationResetTag>(entity.GetHandle());
+		// M50 (the lead's W50.2 review decisions): made under an island's member, by a script or a native system, it is the
+		// island's and leaves with it.
+		JoinParentSubScene(*m_State->RuntimeScene, entity);
 		return entity;
 	}
 

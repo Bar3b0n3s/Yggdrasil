@@ -133,10 +133,12 @@ namespace Engine {
 	// Returns the entities destroyed (each with its subtree), the nested islands' included.
 	size_t UnloadSubScene(Scene& scene, Entity anchor, const std::map<UUID, bool>& proxyStates = {});
 
-	// The lead's W50.2 review decision: `entity` (a live entity of `scene`, just created with its subtree, by a script's
-	// Scene.CreateEntity or Scene.Instantiate) joins the island of its parent when the parent is an island's member: each entity
-	// of its subtree gets the parent's SubSceneMemberTag Anchor, never Root, so what is made inside an island leaves with it at
-	// its unload. An entity created at the world's root or under a world entity stays the world's. Main thread.
+	// The lead's W50.2 review decisions: `entity` (a live entity of `scene`, just created with its subtree: by a script's
+	// Scene.CreateEntity or Scene.Instantiate, a native system's CreateEntity, or entity.create in the play scene) joins the
+	// island of its parent when the parent is an island's member: each entity of its subtree gets the parent's
+	// SubSceneMemberTag Anchor, never Root, so what is made inside an island leaves with it at its unload. An entity created at
+	// the world's root or under a world entity stays the world's, and an edit scene, which holds no member, is unchanged.
+	// Main thread.
 	void JoinParentSubScene(Scene& scene, Entity entity);
 
 	// One anchor's change in a SubScenes phase or a start (SubSceneSystem): an island placed (Loaded, with the entities it

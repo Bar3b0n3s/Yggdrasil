@@ -2,6 +2,7 @@
 #include "Engine/Scene/Scene.h"
 
 #include "Engine/Core/Assert.h"
+#include "Engine/Core/Profiler.h"
 #include "Engine/Core/UUIDGenerator.h"
 #include "Engine/Reflection/FuzzySuggest.h"
 #include "Engine/Reflection/TypeRegistry.h"
@@ -875,6 +876,7 @@ namespace Engine {
 
 	void Scene::RebuildCanonicalOrder() const
 	{
+		ENGINE_PROFILE_SCOPE("Scene::CanonicalOrder");
 		// M43: the segments in root order, each rebuilt alone when its tree changed.
 		RefreshCanonicalSegments();
 		m_CanonicalOrder.clear();

@@ -250,6 +250,22 @@ namespace Engine {
 			CHECK(sea->PickId == 0);
 			CHECK(island.Lights.size() == 1);
 
+			// A stale context draws nothing (the W50.2 review, finding 6c): a second world naming the island, set as the context and
+			// then deleted, leaves the island's tab with its own scene alone.
+			REQUIRE(setup.Call("scene.new", Json{ { "path", "Assets/Scenes/Other.scene" }, { "keepOpen", true } }));
+			AddCube(setup, "Pier", glm::vec3(0.0f, -30.0f, 0.0f));
+			REQUIRE(setup.Call("entity.create", Json{ { "name", "Cove" }, { "components", Json{ { "SubScene", Json{ { "Scene", IslandPath } } } } } }));
+			REQUIRE(setup.Call("scene.close", Json{ { "save", true } }));
+			REQUIRE(setup.Call("project.refreshAssets", Json::object()));
+			Activate(setup, IslandPath);
+			SetWorldContext(setup, "Assets/Scenes/Other.scene");
+			const RenderSnapshot other = ExtractSceneView(host);
+			CHECK(other.Meshes.size() == 3); // the quay, the unsaved cube and the other world's pier
+			REQUIRE(setup.Call("asset.delete", Json{ { "asset", "Assets/Scenes/Other.scene" } }));
+			const RenderSnapshot stale = ExtractSceneView(host);
+			CHECK(stale.Meshes.size() == 2);
+			CHECK(stale.Lights.empty());
+
 			// Turned off, each view shows its own scene alone.
 			SetWorldContext(setup, "");
 			const RenderSnapshot off = ExtractSceneView(host);
@@ -309,6 +325,43 @@ namespace Engine {
 					REQUIRE(harness.Frame(frame++).has_value());
 				CHECK(editor.GetSelectionTarget() == SceneTarget::Edit);
 				CHECK(std::vector<UUID>(editor.GetSelection().begin(), editor.GetSelection().end()) == std::vector<UUID>{ landfall });
+
+				// The W50.2 review, finding 6a: the static Rock, framed at the view's centre, is a static context item; a click on it
+				// also selects Landfall.
+				REQUIRE(editor.SetSelection({}, SceneTarget::Edit).has_value());
+				const auto clickCentre = [&harness, &host, &frame](uint64_t sequence)
+				{
+					REQUIRE(harness.Frame(frame++).has_value());
+					REQUIRE(harness.Frame(frame++).has_value());
+					const EditorViewportImage shown = host.GetImage(ViewportView::Scene);
+					const EditorViewportClick centre{ .View = ViewportView::Scene,
+						.Pixel = { shown.Width / 2, shown.Height / 2 },
+						.FrameIndex = frame,
+						.SceneRevision = shown.SceneRevision,
+						.Sequence = sequence,
+						.ViewGeneration = shown.Generation };
+					REQUIRE(harness.Frame(frame++, centre).has_value());
+					for (int wait = 0; wait < 3; ++wait)
+						REQUIRE(harness.Frame(frame++).has_value());
+				};
+				ExplicitRenderCamera rockView;
+				rockView.Position = { 3.0f, 0.0f, 6.0f };
+				rockView.Target = { 3.0f, 0.0f, 0.0f };
+				REQUIRE(editor.GetViewportState().SetCamera(rockView));
+				clickCentre(2);
+				CHECK(std::vector<UUID>(editor.GetSelection().begin(), editor.GetSelection().end()) == std::vector<UUID>{ landfall });
+
+				// Finding 6b: in the island's tab the world's sea is context, which a click selects nothing of: the selection empties.
+				REQUIRE(setup.Call("scene.open", Json{ { "path", IslandPath }, { "keepOpen", true } }));
+				const UUID quay = editor.GetScene().FindEntityByPath("/Quay").GetUUID();
+				REQUIRE(quay.IsValid());
+				REQUIRE(editor.SetSelection({ quay }, SceneTarget::Edit).has_value());
+				ExplicitRenderCamera seaView;
+				seaView.Position = { 0.0f, -20.0f, 6.0f };
+				seaView.Target = { 0.0f, -20.0f, 0.0f };
+				REQUIRE(editor.GetViewportState().SetCamera(seaView));
+				clickCentre(3);
+				CHECK(editor.GetSelection().empty());
 			}
 		}
 	}

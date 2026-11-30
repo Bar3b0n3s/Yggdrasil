@@ -76,10 +76,11 @@ return Script.Define("Harbour", Harbour)
 ## What an unload takes
 
 - **Every entity of the island goes,** wherever a script moved it, so the next load finds its ids free.
-- **What a script makes inside an island is the island's:** an entity created with `Scene.CreateEntity(name, parent)`
-  or `Scene.Instantiate(prefab, nil, nil, parent)` under one of the island's entities, prefab instances included,
-  leaves with it, so a script that spawns on each load cannot pile entities up. Entities created at the world's root or
-  under world entities are the world's.
+- **What is made inside an island is the island's:** an entity created with `Scene.CreateEntity(name, parent)` or
+  `Scene.Instantiate(prefab, nil, nil, parent)` under one of the island's entities, prefab instances included, leaves
+  with it, so a script that spawns on each load cannot pile entities up. So does one a native system creates under an
+  island's entity, and one `entity.create` makes in the play scene with an island's entity as its `parent`. Entities
+  created at the world's root or under world entities are the world's.
 - **A world entity never dies with an island:** a world entity a script parented under an island entity (the player on
   an island's raft) moves to the world's root at the unload, keeping its world transform.
 - **To keep something an island holds,** instantiate a copy at the world's root (or under a world entity) before the

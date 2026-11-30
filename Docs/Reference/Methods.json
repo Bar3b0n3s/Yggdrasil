@@ -35884,7 +35884,7 @@
 		{
 			"name": "viewport.pick",
 			"domain": "viewport",
-			"description": "Queries what a viewport pixel shows without a GPU, clipping to the camera's near and far planes: the last-drawn sprite or tile whose quad covers it, in the project's sorting layers (a tile names its tilemap's entity), else the nearest mesh or terrain triangle. Returns the hit without changing selection.",
+			"description": "Queries what a viewport pixel shows without a GPU, clipping to the camera's near and far planes: the last-drawn sprite or tile whose quad covers it, in the project's sorting layers (a tile names its tilemap's entity), else the nearest mesh or terrain triangle. With the world context on, the scene view picks through its context as a click does: a world's island item as its anchor, nothing around an island. Returns the hit without changing selection.",
 			"exposeAsTool": false,
 			"mutates": false,
 			"supportsDryRun": true,
@@ -35956,7 +35956,7 @@
 						"maximum": 4294967295
 					},
 					"raycast": {
-						"description": "The sprite or tile the pixel shows (the last drawn whose quad covers it: submesh 0, triangle 0 or 1 of the quad; a tile is reported as its tilemap's entity), else the nearest mesh or terrain triangle, in the camera's near-to-far interval.",
+						"description": "The sprite or tile the pixel shows (the last drawn whose quad covers it: submesh 0, triangle 0 or 1 of the quad; a tile is reported as its tilemap's entity), else the nearest mesh or terrain triangle, in the camera's near-to-far interval. In the scene view of an edit scene with the world context on, an island or world item nearer than the scene's own is reported as a click there selects: as its SubScene anchor in the world's tab (its position, normal and triangle the item's), and as no hit in an island's tab.",
 						"$ref": "#/$defs/SceneRaycastResult"
 					},
 					"_meta": {
@@ -36388,7 +36388,7 @@
 						"type": "boolean"
 					},
 					"worldContext": {
-						"description": "The world context's world scene path; empty while it is off.",
+						"description": "The world scene path set for the world context, empty while it is off; a path that no longer names a scene of the project (moved or deleted) is kept but draws nothing until it is set again.",
 						"type": "string"
 					},
 					"_meta": {

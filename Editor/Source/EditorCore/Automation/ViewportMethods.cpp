@@ -318,7 +318,9 @@ namespace Engine {
 			.Field("uiPreview", &ViewportSetOptionsResult::UiPreview,
 				"Show the scene view as the game frames it, through its primary camera with its UI, for UI authoring.")
 			.Field("navMesh", &ViewportSetOptionsResult::NavMesh, "Whether the scene's baked navigation mesh is shown.")
-			.Field("worldContext", &ViewportSetOptionsResult::WorldContext, "The world context's world scene path; empty while it is off.");
+			.Field("worldContext", &ViewportSetOptionsResult::WorldContext,
+				"The world scene path set for the world context, empty while it is off; a path that no longer names a scene of the project "
+				"(moved or deleted) is kept but draws nothing until it is set again.");
 	}
 
 	void RegisterViewportMethods(MethodRegistry& methods)

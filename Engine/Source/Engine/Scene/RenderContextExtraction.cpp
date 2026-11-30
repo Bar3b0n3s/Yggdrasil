@@ -1,6 +1,7 @@
 #include "EnginePCH.h"
 #include "Engine/Scene/RenderContextExtraction.h"
 
+#include "Engine/Core/DetMath.h"
 #include "Engine/Core/Hash.h"
 #include "Engine/Renderer/RenderSnapshot.h"
 #include "Engine/Renderer/RenderStaticSet.h"
@@ -44,6 +45,19 @@ namespace Engine {
 			return std::ranges::any_of(holders, [&scene](entt::entity holder)
 			{
 				return ConstEntity(holder, &scene).IsActive();
+			});
+		}
+
+		// True when `scene` has an effectively enabled Water whose Shape is Ocean: what placement leaves out of an island (decision
+		// 3D), so the world's waters do not show around it.
+		static bool HasEnabledOcean(const Scene& scene)
+		{
+			std::vector<entt::entity> holders;
+			scene.CollectCanonical<WaterComponent>(holders);
+			return std::ranges::any_of(holders, [&scene](entt::entity holder)
+			{
+				const ConstEntity water(holder, &scene);
+				return water.IsActive() && water.GetComponent<WaterComponent>().Shape == WaterShape::Ocean;
 			});
 		}
 
@@ -138,7 +152,7 @@ namespace Engine {
 		if (first == anchors.end())
 			return plan;
 		const glm::mat4 toIsland = glm::inverse(Utils::GetContextWorldMatrix(world, first->GetHandle()));
-		plan.push_back(RenderContextScene{ .Source = &world, .Placement = toIsland, .PickAs = UUID(), .Salt = UUID(), .LendsSettings = true, .Hidden = {} });
+		plan.push_back(RenderContextScene{ .Source = &world, .Placement = toIsland, .PickAs = UUID(), .Salt = first->GetUUID(), .LendsSettings = true, .Hidden = {} });
 		Utils::AddContextProxy(*first, plan.front().Hidden);
 		for (const ConstEntity anchor : anchors)
 		{
@@ -160,7 +174,7 @@ namespace Engine {
 	}
 
 	RenderContextResult AppendRenderContext(RenderSnapshot& view, const Scene& viewScene, std::span<const RenderContextScene> scenes,
-		const RenderExtractionRequest& request)
+		const RenderExtractionRequest& request, RenderContextCache* cache)
 	{
 		RenderContextResult result;
 		RenderExtractionRequest contextRequest = request;
@@ -169,15 +183,94 @@ namespace Engine {
 		if (view.StaticSet != nullptr)
 			cells = view.StaticSet->Cells;
 		const size_t viewCells = cells.size();
+		std::vector<RenderSnapshot> sources;
+		std::vector<std::set<UUID>> hiddenSets;
+		sources.reserve(scenes.size());
+		hiddenSets.reserve(scenes.size());
+		// What the static decisions depend on (RenderContextCache): the cells in visiting order, each scene's shape, the hidden.
+		std::vector<Ref<const RenderStaticCell>> considered(cells.begin(), cells.end());
+		std::vector<uint64_t> shape;
+		std::vector<UUID> hiddenRoots;
 		for (const RenderContextScene& context : scenes)
 		{
-			if (context.Source == nullptr)
-				continue;
-			Result<RenderSnapshot> extracted = ExtractRenderSnapshot(*context.Source, contextRequest);
+			// A context scene that does not extract is left out (an empty snapshot); the view's own scene draws as before.
+			bool extracted = false;
+			if (context.Source != nullptr)
+			{
+				if (Result<RenderSnapshot> snapshot = ExtractRenderSnapshot(*context.Source, contextRequest); snapshot)
+				{
+					sources.push_back(std::move(*snapshot));
+					extracted = true;
+				}
+			}
 			if (!extracted)
-				continue; // a context scene that does not extract is left out; the view's own scene draws as before
-			const RenderSnapshot& source = *extracted;
-			const std::set<UUID> hidden = Utils::CollectHiddenSubtrees(*context.Source, context.Hidden);
+				sources.emplace_back();
+			hiddenSets.push_back(extracted ? Utils::CollectHiddenSubtrees(*context.Source, context.Hidden) : std::set<UUID>{});
+			const RenderSnapshot& source = sources.back();
+			const size_t before = considered.size();
+			if (source.StaticSet != nullptr)
+				considered.insert(considered.end(), source.StaticSet->Cells.begin(), source.StaticSet->Cells.end());
+			shape.push_back(extracted && context.Placement == glm::mat4(1.0f) ? 1 : 0);
+			shape.push_back(considered.size() - before);
+			shape.push_back(context.Hidden.size());
+			hiddenRoots.insert(hiddenRoots.end(), context.Hidden.begin(), context.Hidden.end());
+		}
+		const bool cached = cache != nullptr && cache->ViewScene == &viewScene && cache->ViewRevision == viewScene.GetRevision()
+			&& cache->Considered == considered && cache->Shape == shape && cache->Hidden == hiddenRoots;
+		std::vector<uint8_t> byReference;
+		if (cached)
+			byReference = cache->ByReference;
+		else
+		{
+			// A context cell joins by reference under the identity placement unless it holds a hidden item, an entity of the view's
+			// scene or one of a cell joined before it: its entities then name one scene, so a static pick of one resolves to it.
+			std::set<const RenderStaticCell*> present;
+			for (const Ref<const RenderStaticCell>& cell : cells)
+				present.insert(cell.get());
+			std::set<UUID> joined;
+			for (size_t index = 0; index < scenes.size(); ++index)
+			{
+				const RenderSnapshot& source = sources[index];
+				if (source.StaticSet == nullptr)
+					continue;
+				const bool identity = scenes[index].Placement == glm::mat4(1.0f);
+				for (const Ref<const RenderStaticCell>& cell : source.StaticSet->Cells)
+				{
+					if (cell == nullptr)
+					{
+						byReference.push_back(0);
+						continue;
+					}
+					const bool shared = std::ranges::any_of(cell->PickTable, [&viewScene, &joined, &hidden = hiddenSets[index]](UUID entity)
+					{
+						return hidden.contains(entity) || joined.contains(entity) || viewScene.FindEntityByID(entity).IsValid();
+					});
+					const bool reference = identity && (present.contains(cell.get()) || !shared);
+					byReference.push_back(reference ? 1 : 0);
+					if (reference && present.insert(cell.get()).second)
+						joined.insert(cell->PickTable.begin(), cell->PickTable.end());
+				}
+			}
+			if (cache != nullptr)
+			{
+				cache->ViewScene = &viewScene;
+				cache->ViewRevision = viewScene.GetRevision();
+				cache->Considered = std::move(considered);
+				cache->Shape = std::move(shape);
+				cache->Hidden = std::move(hiddenRoots);
+				cache->ByReference = byReference;
+			}
+		}
+
+		std::set<const RenderStaticCell*> inSet;
+		for (const Ref<const RenderStaticCell>& cell : cells)
+			inSet.insert(cell.get());
+		size_t decision = 0;
+		for (size_t index = 0; index < scenes.size(); ++index)
+		{
+			const RenderContextScene& context = scenes[index];
+			const RenderSnapshot& source = sources[index];
+			const std::set<UUID>& hidden = hiddenSets[index];
 			const uint32_t pickId = context.PickAs.IsValid() ? Utils::GetContextPickId(view, context.PickAs) : 0;
 			const auto addMesh = [&view, &context, &result, &hidden, pickId](const MeshDrawItem& item)
 			{
@@ -206,24 +299,18 @@ namespace Engine {
 			}
 			if (source.StaticSet != nullptr)
 			{
-				// By reference under the identity placement, as the renderer keys a cell by its object; copied otherwise, and
-				// when the cell holds a hidden item.
-				const bool identity = context.Placement == glm::mat4(1.0f);
 				for (const Ref<const RenderStaticCell>& cell : source.StaticSet->Cells)
 				{
+					const bool reference = decision < byReference.size() && byReference[decision] != 0;
+					++decision;
 					if (cell == nullptr)
 						continue;
-					const bool holdsHidden = !hidden.empty() && std::ranges::any_of(cell->PickTable, [&hidden](UUID entity)
+					if (reference)
 					{
-						return hidden.contains(entity);
-					});
-					if (identity && !holdsHidden)
-					{
-						if (std::ranges::find(cells, cell) != cells.end())
+						if (!inSet.insert(cell.get()).second)
 							continue;
 						cells.push_back(cell);
-						for (const UUID entity : cell->PickTable)
-							result.Picks.emplace(entity, context.PickAs);
+						result.Cells.push_back(RenderContextCell{ .Cell = cell, .PickAs = context.PickAs });
 						result.Items += static_cast<uint32_t>(std::min<size_t>(cell->Items.size(), std::numeric_limits<uint32_t>::max()));
 						continue;
 					}
@@ -231,18 +318,38 @@ namespace Engine {
 						addMesh(item);
 				}
 			}
-			if (!context.LendsSettings)
+			if (!context.LendsSettings || context.Source == nullptr)
 				continue;
-			// The world's settings where the island has none, as Play shows the island placed in its world (decision 3D).
+			// The world's settings where the island has none, as Play shows the island placed in its world (decision 3D), turned
+			// and moved with the placement (the review of W50.2, finding 11).
+			const glm::mat3 rotation(context.Placement);
+			const auto turn = [&rotation](const glm::vec3& direction)
+			{
+				const glm::vec3 turned = rotation * direction;
+				return glm::dot(turned, turned) > 0.0f ? glm::normalize(turned) : direction;
+			};
 			if (!Utils::HasEnabled<EnvironmentComponent>(viewScene))
+			{
 				view.Environment = source.Environment;
+				// The placement's yaw (about +Y) turns the environment as it turns the lights.
+				const glm::vec3 x = rotation[0];
+				view.Environment.Rotation += glm::degrees(DetMath::ATan2(-x.z, x.x));
+			}
 			if (!Utils::HasEnabled<PostProcessComponent>(viewScene))
 				view.Post = source.Post;
 			if (!Utils::HasEnabled<FogComponent>(viewScene))
+			{
 				view.Fog = source.Fog;
+				view.Fog.BaseHeight += context.Placement[3].y;
+			}
 			if (!Utils::HasEnabled<WindComponent>(viewScene))
+			{
 				view.Wind = source.Wind;
-			if (!Utils::HasEnabled<WaterComponent>(viewScene))
+				view.Wind.Direction = turn(source.Wind.Direction);
+			}
+			// Waters are not one a scene: placement leaves out only an island's Ocean, so the world's waters show around an island
+			// unless the island has its own Ocean (the review of W50.2, finding 4).
+			if (!Utils::HasEnabledOcean(viewScene))
 			{
 				for (const WaterItem& item : source.Waters)
 				{
@@ -252,29 +359,24 @@ namespace Engine {
 					placed.World = context.Placement * item.World;
 					placed.PreviousWorld.reset();
 					placed.PreviousPhases.reset();
+					placed.Entity = Utils::SaltContextEntity(context.Salt, item.Entity);
 					placed.PickId = 0;
 					view.Waters.push_back(std::move(placed));
 				}
 			}
-			const glm::mat3 rotation(context.Placement);
-			const auto turn = [&rotation](const glm::vec3& direction)
-			{
-				const glm::vec3 turned = rotation * direction;
-				return glm::dot(turned, turned) > 0.0f ? glm::normalize(turned) : direction;
-			};
 			const bool lendsLights = !Utils::HasEnabled<DirectionalLightComponent>(viewScene);
 			if (lendsLights)
 			{
 				// With their authored colours: the sky's roles are resolved and driven again below.
-				for (size_t index = 0; index < source.Lights.size(); ++index)
+				for (size_t light = 0; light < source.Lights.size(); ++light)
 				{
-					const LightData& light = source.Lights[index];
-					if (light.Type != RenderLightType::Directional || hidden.contains(light.Entity))
+					const LightData& data = source.Lights[light];
+					if (data.Type != RenderLightType::Directional || hidden.contains(data.Entity))
 						continue;
-					LightData placed = light;
-					placed.Position = glm::vec3(context.Placement * glm::vec4(light.Position, 1.0f));
-					placed.Direction = turn(light.Direction);
-					const uint32_t sourceIndex = static_cast<uint32_t>(index);
+					LightData placed = data;
+					placed.Position = glm::vec3(context.Placement * glm::vec4(data.Position, 1.0f));
+					placed.Direction = turn(data.Direction);
+					const uint32_t sourceIndex = static_cast<uint32_t>(light);
 					if (source.Sky.SunLight == sourceIndex)
 						placed.Color = source.Sky.SunLightColor;
 					else if (source.Sky.MoonLight == sourceIndex)
@@ -317,6 +419,16 @@ namespace Engine {
 			view.StaticSet = merged;
 		}
 		return result;
+	}
+
+	std::optional<UUID> ResolveRenderContextPick(std::span<const RenderContextCell> cells, UUID entity)
+	{
+		for (const RenderContextCell& cell : cells)
+		{
+			if (cell.Cell != nullptr && std::ranges::find(cell.Cell->PickTable, entity) != cell.Cell->PickTable.end())
+				return cell.PickAs;
+		}
+		return std::nullopt;
 	}
 
 }

@@ -3627,7 +3627,7 @@ Example: Frame the board.
 
 ### viewport.pick
 
-Queries what a viewport pixel shows without a GPU, clipping to the camera's near and far planes: the last-drawn sprite or tile whose quad covers it, in the project's sorting layers (a tile names its tilemap's entity), else the nearest mesh or terrain triangle. Returns the hit without changing selection.
+Queries what a viewport pixel shows without a GPU, clipping to the camera's near and far planes: the last-drawn sprite or tile whose quad covers it, in the project's sorting layers (a tile names its tilemap's entity), else the nearest mesh or terrain triangle. With the world context on, the scene view picks through its context as a click does: a world's island item as its anchor, nothing around an island. Returns the hit without changing selection.
 
 - Flags: dry run, batch
 - Timeout: 60 s
@@ -3645,7 +3645,7 @@ Queries what a viewport pixel shows without a GPU, clipping to the camera's near
 | `view` | `ViewportView` | The viewport queried. |
 | `width` | `UInt32` | Actual framebuffer width used for the projection. |
 | `height` | `UInt32` | Actual framebuffer height used for the projection. |
-| `raycast` | `SceneRaycastResult` | The sprite or tile the pixel shows (the last drawn whose quad covers it: submesh 0, triangle 0 or 1 of the quad; a tile is reported as its tilemap's entity), else the nearest mesh or terrain triangle, in the camera's near-to-far interval. |
+| `raycast` | `SceneRaycastResult` | The sprite or tile the pixel shows (the last drawn whose quad covers it: submesh 0, triangle 0 or 1 of the quad; a tile is reported as its tilemap's entity), else the nearest mesh or terrain triangle, in the camera's near-to-far interval. In the scene view of an edit scene with the world context on, an island or world item nearer than the scene's own is reported as a click there selects: as its SubScene anchor in the world's tab (its position, normal and triangle the item's), and as no hit in an island's tab. |
 
 Example: Query the centre of the default scene viewport.
 
@@ -3731,7 +3731,7 @@ Patches the scene viewport's overlays, debug view and 2D mode and the Game view'
 | `mode2D` | `Bool` | Whether the scene view is in its 2D mode. |
 | `uiPreview` | `Bool` | Show the scene view as the game frames it, through its primary camera with its UI, for UI authoring. |
 | `navMesh` | `Bool` | Whether the scene's baked navigation mesh is shown. |
-| `worldContext` | `String` | The world context's world scene path; empty while it is off. |
+| `worldContext` | `String` | The world scene path set for the world context, empty while it is off; a path that no longer names a scene of the project (moved or deleted) is kept but draws nothing until it is set again. |
 
 Example: Show colliders.
 

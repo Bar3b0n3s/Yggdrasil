@@ -192,6 +192,36 @@ namespace Engine {
 			CHECK((*edit)["subScenes"].empty());
 		}
 
+		// The lead's W50.2 review decision (finding 1; ledger cc6046af): entity.create in the play scene under an island's member makes
+		// an entity of that island, as a script's Scene.CreateEntity does, so the unload takes it; one made at the world's root
+		// stays, and an edit-scene creation is unchanged.
+		TEST_CASE("EditorPlayController: entity.create in play under an island's entity makes an entity of the island")
+		{
+			Test::AutomationFixture setup("PlayCreateInIsland");
+			static_cast<void>(MakeWorldWithOpenIsland(setup));
+			const Result<Json> started = setup.Call("play.start", Json{ { "lockstep", true } });
+			REQUIRE_MESSAGE(started, (started ? "" : started.error().ToString()));
+			PlaySession* session = setup.GetEditor().GetPlay().GetSession();
+			REQUIRE(session != nullptr);
+			const Result<Json> crate = setup.Call("entity.create", Json{ { "name", "Crate" }, { "parent", "/Landfall/Harbour" }, { "target", "play" } });
+			REQUIRE_MESSAGE(crate, (crate ? "" : crate.error().ToString()));
+			const Result<Json> buoy = setup.Call("entity.create", Json{ { "name", "Buoy" }, { "target", "play" } });
+			REQUIRE_MESSAGE(buoy, (buoy ? "" : buoy.error().ToString()));
+			Scene& scene = session->GetScene();
+			const UUID crateId = scene.FindEntityByPath("/Landfall/Harbour/Crate").GetUUID();
+			const UUID buoyId = scene.FindEntityByPath("/Buoy").GetUUID();
+			REQUIRE(crateId.IsValid());
+			REQUIRE(buoyId.IsValid());
+			const Result<Json> released = setup.Call("script.eval", Json{ { "context", "play" }, { "code", "Scene.FindByPath('/Landfall').SubScene:Unload()" } });
+			REQUIRE_MESSAGE(released, (released ? "" : released.error().ToString()));
+			const Result<Json> stepped = setup.Call("play.step", Json{ { "ticks", 1 }, { "render", "None" } });
+			REQUIRE_MESSAGE(stepped, (stepped ? "" : stepped.error().ToString()));
+			CHECK(scene.FindEntityByPath("/Landfall").GetComponent<SubSceneComponent>().State == SubSceneState::Unloaded);
+			CHECK_FALSE(scene.FindEntityByID(crateId).IsValid());
+			CHECK(scene.FindEntityByID(buoyId).IsValid());
+			REQUIRE(setup.Call("play.stop", Json::object()));
+		}
+
 		// Decision 3G: a replay loads every island from its file, so input.record refuses an open island with unsaved changes as
 		// it refuses the recorded scene's own; once the island is saved the recording starts.
 		TEST_CASE("EditorPlayController: a recording refuses an open island with unsaved changes")

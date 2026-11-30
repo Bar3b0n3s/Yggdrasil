@@ -6,12 +6,11 @@
 #include "EditorCore/Play/EditorPlayController.h"
 #include "EditorCore/Viewport/EditorGrid2D.h"
 #include "EditorCore/Viewport/GizmoController.h"
+#include "EditorCore/Viewport/WorldContextPlan.h"
 #include "Engine/App/EngineContext.h"
-#include "Engine/Asset/AssetRegistry.h"
 #include "Engine/Asset/DocumentData.h"
 #include "Engine/AssetPipeline/EditorAssetManager.h"
 #include "Engine/Core/Log.h"
-#include "Engine/Core/VfsPath.h"
 #include "Engine/Graphics/GpuOutOfMemory.h"
 #include "Engine/Graphics/GraphicsDevice.h"
 #include "Engine/Graphics/RenderContext.h"
@@ -24,7 +23,6 @@
 #include "Engine/Scene/RenderAnnotations.h"
 #include "Engine/Scene/RenderContextExtraction.h"
 #include "Engine/Scene/Scene.h"
-#include "Engine/Scene/SceneSerializer.h"
 #include "Engine/Scene/SpritePicking.h"
 #include "Engine/Scene/TransformSystem.h"
 #include "Engine/Session/PlaySession.h"
@@ -32,7 +30,6 @@
 #include <algorithm>
 #include <chrono>
 #include <cmath>
-#include <set>
 #include <string>
 #include <utility>
 
@@ -107,7 +104,7 @@ namespace Engine {
 			view.Image = {};
 			view.Sprites.clear();
 			view.Tilemaps.clear();
-			view.ContextPicks.clear();
+			view.ContextCells.clear();
 			view.RegisteredTexture = nullptr;
 			view.HoldsSceneResources = false;
 		}
@@ -316,7 +313,7 @@ namespace Engine {
 		ENGINE_TRY_ASSIGN(RenderSnapshot snapshot, session && !preview ? session->ExtractView(request) : ExtractRenderSnapshot(*scene, request));
 		snapshot.SceneRevision = scene->GetRevision();
 		// M50 (Docs/Decisions/0069-m50-island-scenes-in-one-world.md decision 3G): the world context around an edit scene.
-		m_ExtractedContextPicks.clear();
+		m_ExtractedContextCells.clear();
 		if (view == ViewportView::Scene && !session && !uiPreview)
 			AppendWorldContext(snapshot, *scene, request);
 		if (view == ViewportView::Scene && !uiPreview)
@@ -338,67 +335,23 @@ namespace Engine {
 	}
 	void EditorHostViewports::AppendWorldContext(RenderSnapshot& snapshot, const Scene& viewScene, const RenderExtractionRequest& request)
 	{
-		const std::string& context = m_Editor.GetViewportState().GetOptions().WorldContext;
-		const Result<VfsPath> worldPath = VfsPath::Create("project", context);
-		if (context.empty() || !m_Editor.HasProject() || !worldPath)
+		// Off, stale or without a project: nothing drawn and no preview kept.
+		const WorldContextPlan plan = PlanWorldContext(m_Editor, viewScene, [this](AssetHandle handle)
 		{
-			ReleaseContextPreviews();
-			return;
-		}
-		const AssetRegistry& registry = m_Editor.GetAssets().GetRegistry();
-		// The scene asset registered for `path`, the null handle for none.
-		const auto findSceneAsset = [&registry](const VfsPath& path)
-		{
-			const AssetRecord* record = registry.FindBySourcePath(path);
-			const bool scene = record != nullptr && record->Metadata.Kind == AssetMetaKind::Asset && record->Metadata.Type == AssetType::Scene;
-			return scene ? record->Metadata.Handle : AssetHandle();
-		};
-		// The open tab holding the file `path`, its world matrices brought up to date; null when none does.
-		const auto findOpen = [this](const VfsPath& path) -> const Scene*
-		{
-			const OpenSceneId id = m_Editor.FindOpenScene(path);
-			Scene* open = id != NoOpenScene ? m_Editor.FindScene(id) : nullptr;
-			if (open != nullptr)
-				static_cast<void>(TransformSystem::Update(*open));
-			return open;
-		};
-		// A stale context (a path that no longer names a scene of the project: moved, deleted) draws nothing and picks nothing.
-		const AssetHandle worldAsset = findSceneAsset(*worldPath);
-		if (!worldAsset.IsValid())
-		{
-			ReleaseContextPreviews();
-			return;
-		}
-		const std::optional<VfsPath>& activePath = m_Editor.GetScenePath();
-		const bool activeIsWorld = activePath.has_value() && *activePath == *worldPath;
-		const AssetHandle activeAsset = activePath.has_value() ? findSceneAsset(*activePath) : AssetHandle();
-		std::set<AssetHandle> drawn; // the previews this extraction draws: the others go
-		const auto findIsland = [this, &registry, &findOpen, &drawn, activeAsset](AssetHandle handle) -> const Scene*
-		{
-			const AssetRecord* record = handle.IsValid() ? registry.Find(handle) : nullptr;
-			if (record == nullptr || record->Metadata.Kind != AssetMetaKind::Asset || record->Metadata.Type != AssetType::Scene || handle == activeAsset)
-				return nullptr;
-			if (const Scene* open = findOpen(record->SourcePath))
-				return open;
-			drawn.insert(handle);
 			return FindContextPreview(handle);
-		};
-		const Scene* world = activeIsWorld ? &viewScene : findOpen(*worldPath);
-		if (world == nullptr)
-		{
-			drawn.insert(worldAsset);
-			world = FindContextPreview(worldAsset);
-		}
-		std::vector<RenderContextScene> plan;
-		if (world != nullptr)
-			plan = PlanRenderContext(*world, worldAsset, activeIsWorld, activeAsset, findIsland);
-		std::erase_if(m_ContextPreviews, [&drawn](const auto& entry)
-		{
-			return !drawn.contains(entry.first);
 		});
-		if (plan.empty())
+		if (!plan.Active)
+		{
+			ReleaseContextPreviews();
 			return;
-		m_ExtractedContextPicks = AppendRenderContext(snapshot, viewScene, plan, request).Picks;
+		}
+		std::erase_if(m_ContextPreviews, [&plan](const auto& entry)
+		{
+			return !plan.Loaded.contains(entry.first);
+		});
+		if (plan.Scenes.empty())
+			return;
+		m_ExtractedContextCells = AppendRenderContext(snapshot, viewScene, plan.Scenes, request, &m_ContextCache).Cells;
 	}
 	const Scene* EditorHostViewports::FindContextPreview(AssetHandle handle)
 	{
@@ -425,33 +378,24 @@ namespace Engine {
 			return nullptr;
 		}
 		const AssetRef<SceneData> data = AssetCast<SceneData>(*loaded);
-		if (data == nullptr || data->Document == nullptr)
+		if (data == nullptr)
 		{
 			ENGINE_WARN("The world context leaves out '{}': it is not a scene", path);
 			return nullptr;
 		}
-		SceneSpecification specification;
-		specification.Name = path;
-		specification.Registry = &m_Editor.GetTypeRegistry();
-		specification.IdGenerator = &m_ContextIds;
-		Scope<Scene> scene = Scene::Create(specification);
-		LoadOptions options;
-		options.Mode = LoadMode::Repair;
-		options.RepairIdGenerator = &m_ContextIds;
-		options.SourcePath = path;
-		LoadReport report;
-		if (const Status read = SceneSerializer::FromJson(*scene, *data->Document, options, report); !read)
+		Result<Scope<Scene>> scene = MakeWorldContextScene(m_Editor, *data, path, m_ContextIds);
+		if (!scene)
 		{
-			ENGINE_WARN("The world context leaves out '{}': {}", path, read.error());
+			ENGINE_WARN("The world context leaves out '{}': {}", path, scene.error());
 			return nullptr;
 		}
-		static_cast<void>(TransformSystem::Update(*scene));
-		preview.SceneObject = std::move(scene);
+		preview.SceneObject = std::move(*scene);
 		return preview.SceneObject.get();
 	}
 	void EditorHostViewports::ReleaseContextPreviews()
 	{
 		m_ContextPreviews.clear();
+		m_ContextCache = {};
 		m_ContextBoundWarned = false;
 	}
 	Status EditorHostViewports::RequestPick(const EditorViewportClick& click)
@@ -491,7 +435,7 @@ namespace Engine {
 			const PickResult picked = **result;
 			const EditorViewportClick click = item->Click;
 			const UUID sprite = item->Sprite;
-			const std::map<UUID, UUID> contextPicks = std::move(item->ContextPicks);
+			const std::vector<RenderContextCell> contextCells = std::move(item->ContextCells);
 			item = view.Pending.erase(item);
 			// The scene the view shows (GetShownSession), which the pick's image rendered: a pick in another open scene's tab
 			// while a session plays selects in that tab's edit scene.
@@ -511,8 +455,11 @@ namespace Engine {
 			// clicked image's context gives it (the anchor in the world's tab, nothing in an island's); a dynamic one's pick id is
 			// its anchor's already, or none.
 			UUID hit = sprite.IsValid() ? sprite : picked.Entity;
-			if (const auto context = contextPicks.find(hit); !sprite.IsValid() && context != contextPicks.end())
-				hit = context->second;
+			if (!sprite.IsValid())
+			{
+				if (const std::optional<UUID> context = ResolveRenderContextPick(contextCells, hit); context.has_value())
+					hit = *context;
+			}
 			std::vector<UUID> selection;
 			if (hit.IsValid())
 			{
@@ -588,7 +535,7 @@ namespace Engine {
 			view.Image = {};
 			view.Sprites.clear();
 			view.Tilemaps.clear();
-			view.ContextPicks.clear();
+			view.ContextCells.clear();
 			view.RegisteredTexture = nullptr;
 			// A hidden view renders nothing, so its renderer would never drop the bindings that keep the previous scene's
 			// textures alive (they go one render after their last use): release it and recreate it when displayed again.
@@ -690,7 +637,7 @@ namespace Engine {
 		view.Image.Alpha = snapshot.Alpha;
 		view.Sprites.assign(snapshot.Sprites.begin(), snapshot.Sprites.end());
 		view.Tilemaps.assign(snapshot.Tilemaps.begin(), snapshot.Tilemaps.end());
-		view.ContextPicks = std::exchange(m_ExtractedContextPicks, {});
+		view.ContextCells = std::exchange(m_ExtractedContextCells, {});
 		// A frame forced while minimized renders the images for the UI capture only (ADR 0018: screenshot captures do not
 		// publish viewport extents); the views stay unavailable until the window is restored.
 		if (!m_Unavailable)
@@ -735,7 +682,7 @@ namespace Engine {
 					failure = ticket.error();
 				continue;
 			}
-			view.Pending.push_back({ .Ticket = *ticket, .Click = click, .Sprite = *sprite, .ContextPicks = view.ContextPicks });
+			view.Pending.push_back({ .Ticket = *ticket, .Click = click, .Sprite = *sprite, .ContextCells = view.ContextCells });
 		}
 		// M18 (C18.4, decision 44): after the frame's submission and the views' notifications, the trim an out-of-memory view
 		// render asked for. It waits for the device's last submission before any owner drops what it can rebuild, and does

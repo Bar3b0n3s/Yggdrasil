@@ -2,6 +2,7 @@
 #include "Engine/Scene/RenderStaticCache.h"
 
 #include "Engine/Core/Assert.h"
+#include "Engine/Core/Profiler.h"
 #include "Engine/Scene/Components/IDComponent.h"
 #include "Engine/Scene/Components/MaterialParametersComponent.h"
 #include "Engine/Scene/Components/MeshRendererComponent.h"
@@ -262,6 +263,7 @@ namespace Engine {
 		// Only a reparent or a sibling move reorders entities that stay, and neither need change a matrix.
 		if (scene.GetStructureRevision() != m_StructureRevision)
 		{
+			ENGINE_PROFILE_SCOPE("RenderStaticCache::CheckOrder");
 			m_StructureRevision = scene.GetStructureRevision();
 			for (auto& [key, cell] : m_Cells)
 			{
