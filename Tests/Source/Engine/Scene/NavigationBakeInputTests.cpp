@@ -2,12 +2,14 @@
 #include "Engine/Scene/NavigationBakeInput.h"
 
 #include "Engine/Asset/BuiltinAssets.h"
+#include "Engine/Asset/FoliageData.h"
 #include "Engine/Asset/HeightfieldData.h"
 #include "Engine/Asset/TerrainGeometry.h"
 #include "Engine/Physics/PhysicsLayers.h"
 #include "Engine/Scene/Components/BoxColliderComponent.h"
 #include "Engine/Scene/Components/CapsuleColliderComponent.h"
 #include "Engine/Scene/Components/CharacterControllerComponent.h"
+#include "Engine/Scene/Components/FoliageComponent.h"
 #include "Engine/Scene/Components/MeshColliderComponent.h"
 #include "Engine/Scene/Components/RigidBodyComponent.h"
 #include "Engine/Scene/Components/SphereColliderComponent.h"
@@ -507,6 +509,100 @@ namespace Engine {
 				settings.AgentTypes[1].Radius = 1.2f;
 			});
 			CHECK(hash() != costlier);
+		}
+
+		// M49 (Docs/Decisions/0068-m49-scatter.md decision 3H): an effectively enabled Foliage's colliders, on a layer the
+		// Navigation reads, after the bodies, in cell order, triangulated as body colliders are; one whose instances do not load
+		// is skipped.
+		TEST_CASE("NavigationBakeInput: a Foliage's colliders join the bake input after the bodies")
+		{
+			Test::InMemoryAssetManager assets;
+			Test::SceneTestFixture fixture;
+			Scene& scene = fixture.GetScene();
+			AddNavigation(scene);
+			// The Foliage's entity comes before the wall's in canonical order; its Foliage is added below.
+			Entity grove = scene.CreateEntity("Grove");
+			grove.Patch<TransformComponent>([](TransformComponent& transform)
+			{
+				transform.Translation = glm::vec3(10.0f, 0.0f, 0.0f);
+			});
+			grove.AddComponent<TerrainComponent>();
+			static_cast<void>(Test::AddBoxBody(scene, "Wall", glm::vec3(0.0f), glm::vec3(1.0f), std::nullopt));
+			const Result<NavigationBakeInput> walls = CollectNavigationBakeInput(scene, MakeLayers(), assets);
+			REQUIRE_MESSAGE(walls.has_value(), walls.error().ToString());
+			REQUIRE(walls->Indices.size() == 36);
+			const uint64_t wallsHash = HashNavigationBakeInput(*walls);
+
+			// Two rocks (boxes 2 x 1 x 2 m on their bases) in cells (1, 0) and (0, 0) of the Grove's Foliage.
+			constexpr AssetHandle Rocks{ 0xf011a6e000000002ull };
+			Ref<FoliageData> data = CreateRef<FoliageData>();
+			FoliageInstance distant;
+			distant.Position = glm::vec3(40.0f, 0.0f, 1.0f);
+			FoliageInstance close;
+			close.Position = glm::vec3(2.0f, 0.0f, 3.0f);
+			data->Layers = { { distant, close } };
+			CanonicalizeFoliageData(*data);
+			assets.Publish(Rocks, data, "Assets/Terrain/Rocks.foliage");
+			FoliageLayer rock;
+			rock.Mesh = TypedAssetHandle<AssetType::Mesh>(BuiltinAssetHandles::CubeMesh);
+			rock.Collider = FoliageCollider::Box;
+			rock.ColliderHalfExtents = glm::vec3(1.0f, 0.5f, 1.0f);
+			rock.ColliderOffset = glm::vec3(0.0f, 0.5f, 0.0f);
+			FoliageComponent foliage;
+			foliage.Instances = TypedAssetHandle<AssetType::Foliage>(Rocks);
+			foliage.Layers = { rock };
+			grove.AddComponent<FoliageComponent>(foliage);
+
+			const Result<NavigationBakeInput> input = CollectNavigationBakeInput(scene, MakeLayers(), assets);
+			REQUIRE_MESSAGE(input.has_value(), input.error().ToString());
+			REQUIRE(input->Indices.size() == 3 * 36);
+			REQUIRE(input->Vertices.size() == 3 * 8);
+			CHECK(std::equal(walls->Vertices.begin(), walls->Vertices.end(), input->Vertices.begin()));
+			CHECK(std::equal(walls->Indices.begin(), walls->Indices.end(), input->Indices.begin()));
+			// After the wall's: the close rock's cell first, then the distant one's, each its box's corners about its centre.
+			const auto holdsBox = [&input](size_t first, const glm::vec3& centre)
+			{
+				for (size_t vertex = first; vertex < first + 8; ++vertex)
+				{
+					const glm::vec3 offset = glm::abs(input->Vertices[vertex] - centre);
+					if (std::abs(offset.x - 1.0f) > 1.0e-4f || std::abs(offset.y - 0.5f) > 1.0e-4f || std::abs(offset.z - 1.0f) > 1.0e-4f)
+						return false;
+				}
+				return true;
+			};
+			CHECK(holdsBox(8, glm::vec3(12.0f, 0.5f, 3.0f)));
+			CHECK(holdsBox(16, glm::vec3(50.0f, 0.5f, 1.0f)));
+			CHECK(HashNavigationBakeInput(*input) != wallsHash);
+			CHECK(input->SkippedBodies.empty());
+
+			// On a layer the Navigation does not read, the rocks are left out; so are they while the Foliage's entity is disabled.
+			scene.FindEntityByPath("/Navigation").Patch<NavigationComponent>([](NavigationComponent& settings)
+			{
+				settings.Layers = { "Default" };
+			});
+			grove.Patch<FoliageComponent>([](FoliageComponent& component)
+			{
+				component.CollisionLayer = "Props";
+			});
+			const Result<NavigationBakeInput> unread = CollectNavigationBakeInput(scene, MakeLayers(), assets);
+			REQUIRE(unread.has_value());
+			CHECK(unread->Indices == walls->Indices);
+			grove.Patch<FoliageComponent>([](FoliageComponent& component)
+			{
+				component.CollisionLayer = "Default";
+			});
+			grove.SetActive(false);
+			const Result<NavigationBakeInput> disabled = CollectNavigationBakeInput(scene, MakeLayers(), assets);
+			REQUIRE(disabled.has_value());
+			CHECK(HashNavigationBakeInput(*disabled) == HashNavigationBakeInput(*unread));
+			grove.SetActive(true);
+
+			// Instances that do not load add no triangle and name the Foliage's entity among the skipped.
+			assets.Remove(Rocks);
+			const Result<NavigationBakeInput> missing = CollectNavigationBakeInput(scene, MakeLayers(), assets);
+			REQUIRE(missing.has_value());
+			CHECK(missing->Indices == walls->Indices);
+			CHECK(missing->SkippedBodies == std::vector<UUID>{ grove.GetUUID() });
 		}
 	}
 

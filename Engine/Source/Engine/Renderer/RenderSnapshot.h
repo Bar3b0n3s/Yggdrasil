@@ -69,9 +69,8 @@
 // item's Materials, JointPalette and MorphWeights, a text's Text, the annotations' label list, a terrain item's Layers)
 // keep the default allocator; M26's ParticleEmitters, Particles, IrradianceVolumes, ReflectionProbes and Terrains, M42's
 // PlanarReflections, M47's Waters and M49's Foliage are the snapshot's own containers and follow the rule (a foliage item's
-// Layers keep the default allocator). M43's StaticSet is no container
-// of the snapshot's: it is shared, immutable data (Ref<const RenderStaticSet>) that snapshots of the same scene hold
-// together.
+// Layers keep the default allocator). M43's StaticSet is no container of the snapshot's: it is shared, immutable data
+// (Ref<const RenderStaticSet>) that snapshots of the same scene hold together.
 //
 // The output stage (M18, decisions 5 to 8): a view renders its scene at the scene resolution of RenderOutputSettings (the
 // view's size by default, which renders exactly as before the output stage), then the output stage upscales the scene image
@@ -340,7 +339,7 @@ namespace Engine {
 	// chooses the item's level of detail and cull by its own camera (Renderer/MeshLod.h).
 	struct MeshDrawDistance
 	{
-		float CullDistance = 0.0f; // metres from the view's camera; 0: only FarClip culls
+		float CullDistance = 0.0f; // metres from the view's camera; 0: the mesh's own (MeshLod.h's ResolveMeshDrawDistance), only FarClip without one
 		float LodBias = 1.0f;
 		uint32_t ShadowLodOffset = 1;
 		float FadeWidth = 0.1f;

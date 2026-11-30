@@ -8984,6 +8984,8 @@ Why a physics body exists (§5.3 composition rules).
 
 - `Character`: The owner's CharacterController; its body is the controller's inner capsule.
 
+- `Foliage`: One 32 m cell of a Foliage's instance colliders: a static compound body beside the composition's, which physics.bodyInfo never reports.
+
 ## PlayMode
 
 How a play session runs (§5.6).

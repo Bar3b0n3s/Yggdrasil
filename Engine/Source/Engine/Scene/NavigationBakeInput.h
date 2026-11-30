@@ -34,6 +34,11 @@
 //     placement mirrors it (a negative scale) has its triangles' winding turned back. A body whose shape cannot be described
 //     (PHYSICS_INVALID_SHAPE, which the validator reports and a play session never creates) adds no triangle and is listed
 //     in SkippedBodies.
+//   - M49 (Docs/Decisions/0068-m49-scatter.md decision 3H), after the bodies: every effectively enabled Foliage's colliders
+//     (PhysicsComposition.h's DescribeFoliageColliders, the play session's foliage bodies) on its CollisionLayer (an unknown
+//     name reads as layer 0) when the component's Layers read it, in canonical order of the Foliage entities, then cell,
+//     layer and instance order, triangulated and placed at the entity's world pose as a body's colliders are. A Foliage
+//     whose Instances do not load or whose colliders cannot be described adds no triangle and is listed in SkippedBodies.
 //   - The modifiers: every effectively enabled entity's NavModifier, in canonical order: its box's four corners in the XZ
 //     plane (the entity's world position, its world rotation's yaw, its world scale's magnitude times HalfExtents) and its
 //     vertical extent.
@@ -72,7 +77,9 @@ namespace Engine {
 		std::vector<glm::vec3> Vertices{};
 		std::vector<uint32_t> Indices{}; // 3 per triangle, each below Vertices.size()
 		std::vector<NavBakeModifier> Modifiers{};
-		std::vector<UUID> SkippedBodies{}; // owners of bodies whose shape could not be described, in canonical order
+		// Owners of bodies whose shape could not be described, in canonical order, then (M49) the Foliage entities whose colliders
+		// could not be, in canonical order.
+		std::vector<UUID> SkippedBodies{};
 	};
 
 	// The bake input of `scene` (see the file comment), its layer names resolved against `layers` and its colliders' meshes

@@ -66,12 +66,17 @@
 // Determinism: a pure function of the scene and its arguments; canonical order throughout. Main thread (the scene).
 //
 // Frozen by the M11 contract (Docs/Decisions/0014-m11-decisions.md decision 10); M26, which owns PhysicsComposition in
-// phase 3 (ADR 0028's phase-3 ledger), appends the TerrainCollider (stream T-B).
+// phase 3 (ADR 0028's phase-3 ledger), appends the TerrainCollider (stream T-B); M49, which owns it in phase 9 (ADR 0060's
+// phase 9 ledger), appends PhysicsBodyOrigin::Foliage and the foliage colliders (Docs/Decisions/0068-m49-scatter.md
+// decisions 3G and 3H), each reviewed as a change to a frozen interface.
 
 namespace Engine {
 
 	class AssetManager;
+	class ConstEntity;
 	class Scene;
+	struct FoliageComponent;
+	struct FoliageData;
 
 	// Why a body exists.
 	enum class PhysicsBodyOrigin : uint8_t
@@ -79,7 +84,11 @@ namespace Engine {
 		RigidBody,      // the owner's RigidBodyComponent
 		ImplicitStatic, // solid colliders without a RigidBody above them (§5.3)
 		ImplicitSensor, // trigger colliders on an entity without its own RigidBody (§5.3)
-		Character       // the owner's CharacterControllerComponent (§9.6); its body is the controller's inner body
+		Character,      // the owner's CharacterControllerComponent (§9.6); its body is the controller's inner body
+		// M49 (Docs/Decisions/0068-m49-scatter.md decision 3G): one 32 m cell of a Foliage's instance colliders, a static
+		// compound body the play session makes beside the composition's (Scene/PhysicsSystemFoliage.cpp). The composition never
+		// plans one, and physics.bodyInfo of a Foliage's entity reports its composed body, never a cell's.
+		Foliage
 	};
 
 	// The collider component a collider comes from.
@@ -201,7 +210,50 @@ namespace Engine {
 	[[nodiscard]] Result<BodyShapeDescription> DescribePhysicsBodyShape(const Scene& scene, const PhysicsBodyPlan& plan, AssetManager* assets,
 		PhysicsMeshShapeCache* meshShapes = nullptr);
 
-	// "RigidBody", "ImplicitStatic", "ImplicitSensor" or "Character".
+	// "RigidBody", "ImplicitStatic", "ImplicitSensor", "Character" or "Foliage".
 	[[nodiscard]] std::string_view PhysicsBodyOriginToString(PhysicsBodyOrigin origin);
+
+	// --- M49: the foliage colliders (Docs/Decisions/0068-m49-scatter.md decisions 3G and 3H; Architecture §9.13) -----------
+	// What a Foliage's instances collide as, for the play session's foliage bodies (Scene/PhysicsSystemFoliage.cpp) and the
+	// navigation bake input (Scene/NavigationBakeInput.h), so the two read one rule:
+	//   - One body per FoliageCellSize square of the instances' local XZ (GetFoliageCell, the drawing's cells) that holds a
+	//     collider of any layer, in key order (X, then Z); its colliders in layer order, then each layer's instance order.
+	//   - A collider for each instance of a layer the component defines whose Mesh is set and whose Collider is not None: a
+	//     Capsule of ColliderRadius and ColliderHeight in all (a sphere of the radius when the height is at most twice it) or
+	//     a Box of ColliderHalfExtents, centred at ColliderOffset in the instance's frame, or the layer mesh's level 0
+	//     triangles in the instance's frame (Mesh: never convex, so static only).
+	//   - Each placed relative to the Foliage entity's origin with its world scale baked in, as DescribePhysicsBodyShape bakes
+	//     an owner's: the world scale times the instance's matrix (GetFoliageInstanceMatrix) times the collider's offset, taken
+	//     along the collider's axes; a capsule or a sphere takes the largest component of its scale.
+
+	// The low bits of a foliage collider's user data: its instance's index within its layer (MaxFoliageInstances fits). The
+	// layer index sits above them.
+	inline constexpr uint32_t FoliageColliderIndexBits = 18;
+
+	// A foliage collider's user data, its body's sub-shape user data (PhysicsShape.h): its layer and its instance's index.
+	[[nodiscard]] constexpr uint32_t MakeFoliageColliderUserData(uint32_t layer, uint32_t index)
+	{
+		return (layer << FoliageColliderIndexBits) | index;
+	}
+
+	// One foliage body's colliders: those of the instances in the cell Key (GetFoliageCell).
+	struct FoliageColliderCell
+	{
+		glm::ivec2 Key = glm::ivec2(0);
+		BodyShapeDescription Shape{};
+	};
+
+	// Whether a layer of `foliage` gives its instances a collider: a Mesh set and a Collider other than None.
+	[[nodiscard]] bool HasFoliageColliders(const FoliageComponent& foliage);
+
+	// The colliders of the Foliage of `entity`, whose Instances asset holds `instances`, by cell under the rules above (none
+	// when no layer collides). A Mesh collider's mesh loads through `assets` (GetOrPlaceholder, as a MeshCollider's); with
+	// `meshShapes` (the session's cache) it is a SharedShapeGeometry of meshShapes->GetOrCreate(*assets, mesh, false, 1)
+	// scaled by its placement, so the instances share one BVH, else a MeshShapeGeometry of the mesh's triangles. Errors:
+	// Validation "PHYSICS_INVALID_SHAPE: ..." located at `entity` for a Mesh collider without an asset manager, for an
+	// instance whose placement cannot be decomposed and for a cached mesh shape Jolt refuses. Other shapes Jolt refuses are
+	// found by PhysicsShape::Create on a cell's shape.
+	[[nodiscard]] Result<std::vector<FoliageColliderCell>> DescribeFoliageColliders(ConstEntity entity, const FoliageData& instances, AssetManager* assets,
+		PhysicsMeshShapeCache* meshShapes = nullptr);
 
 }

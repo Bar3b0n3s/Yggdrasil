@@ -10,7 +10,6 @@
 #include "Engine/Renderer/PlanarReflections.h"
 #include "Engine/Renderer/Private/ForwardPipelines.h"
 #include "Engine/Renderer/Private/SceneRendererState.h"
-#include "Engine/Renderer/RenderFoliage.h"
 #include "Engine/Renderer/RenderPrepare.h"
 #include "Engine/Renderer/RenderStaticDraws.h"
 #include "Engine/Renderer/RenderStaticSet.h"
@@ -26,7 +25,6 @@
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
-#include <cstring>
 #include <format>
 #include <map>
 #include <optional>
@@ -115,38 +113,18 @@ namespace Engine {
 
 	void SceneRenderer::State::PrepareFoliageCells(Detail::SceneRendererFrame& frame, std::vector<Ref<const RenderStaticCell>>& cells)
 	{
-		for (Detail::SceneRendererFoliage& entry : FoliageCells | std::views::values)
-			entry.Used = false;
-		std::map<UUID, uint32_t> occurrences;
+		// The cache's cells (decision 3L), shared with every renderer that draws the same scatter, so an unchanged one keeps its
+		// cell objects, preparations and record ranges.
 		for (const FoliageItem& item : frame.Snapshot->Foliage)
 		{
-			const GpuFoliage* mirror = Cache->GetFoliage(item.Instances);
-			if (mirror == nullptr || mirror->Data == nullptr)
+			const std::vector<Ref<const RenderStaticCell>>* built = Cache->GetFoliageCells(item);
+			if (built == nullptr)
 				continue; // reported by the cache; the scatter draws nothing
-			const auto [entryIt, inserted] = FoliageCells.try_emplace(std::pair(item.Entity, occurrences[item.Entity]++));
-			Detail::SceneRendererFoliage& entry = entryIt->second;
-			if (inserted || entry.Handle != item.Instances || entry.Version != mirror->Version || std::memcmp(&entry.World, &item.World, sizeof(glm::mat4)) != 0
-				|| entry.Layers != item.Layers)
-			{
-				entry.Handle = item.Instances;
-				entry.Version = mirror->Version;
-				entry.World = item.World;
-				entry.Layers = item.Layers;
-				entry.Cells = BuildFoliageCells(item, *mirror->Data, mirror->Cells, NextFoliageCellVersion);
-				NextFoliageCellVersion += entry.Cells.size();
-				entry.InstanceCount = 0;
-				for (const Ref<const RenderStaticCell>& cell : entry.Cells)
-					entry.InstanceCount += static_cast<uint32_t>(cell->Items.size());
-			}
-			entry.Used = true;
-			frame.FoliageCellCount += static_cast<uint32_t>(entry.Cells.size());
-			frame.FoliageInstances += entry.InstanceCount;
-			cells.insert(cells.end(), entry.Cells.begin(), entry.Cells.end());
+			frame.FoliageCellCount += static_cast<uint32_t>(built->size());
+			for (const Ref<const RenderStaticCell>& cell : *built)
+				frame.FoliageInstances += static_cast<uint32_t>(cell->Items.size());
+			cells.insert(cells.end(), built->begin(), built->end());
 		}
-		std::erase_if(FoliageCells, [](const auto& entry)
-		{
-			return !entry.second.Used;
-		});
 	}
 
 	void SceneRenderer::State::PrepareStaticSet(Detail::SceneRendererFrame& frame)

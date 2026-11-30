@@ -146,6 +146,9 @@ namespace Engine {
 		}
 		if (const UUID character = FindCharacterOwner(body); character.IsValid() && IsPresent(character))
 			return PhysicsOverlapHit{ .Entity = character, .Body = character };
+		// M49: a foliage body's hit names its Foliage's entity on both counts (PhysicsSystemFoliage.cpp).
+		if (const UUID foliage = FindFoliageOwner(body); foliage.IsValid() && IsPresent(foliage))
+			return PhysicsOverlapHit{ .Entity = foliage, .Body = foliage };
 		return std::nullopt;
 	}
 

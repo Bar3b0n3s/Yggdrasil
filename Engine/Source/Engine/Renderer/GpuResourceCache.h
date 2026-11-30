@@ -31,6 +31,8 @@ namespace Engine {
 
 	class AssetManager;
 	class GraphicsDevice;
+	struct FoliageItem;
+	struct RenderStaticCell;
 	struct RenderStaticSet;
 
 	// One submesh of a GPU mesh (MeshSubmesh without the CPU data). M46 (Docs/Decisions/0064-m46-mesh-lods-draw-distance-and-wind.md
@@ -301,6 +303,14 @@ namespace Engine {
 		// stays valid until the next call that uploads, CollectStale, Clear, ReleaseGpuObjects or TrimUnused, which release it
 		// with the other mirrors.
 		[[nodiscard]] const GpuFoliage* GetFoliage(AssetHandle handle);
+		// M49 (decision 3L): the cells of `item` over its instances' mirror (GetFoliage; Renderer/RenderFoliage.h's
+		// BuildFoliageCells), built once per (instances version, World bits, layers) and kept with the mirror, so every renderer
+		// that draws the same scatter (the editor's views, captures and probes) shares the cell objects and therefore their
+		// record ranges (AcquireStaticRecords keys a range by its cell), as the renderers of one scene share its static set's;
+		// nullptr when the mirror failed (reported by GetFoliage). A build no call asked for since the previous CollectStale is
+		// released by it; the cells go with their mirror. The pointer stays valid until the next GetFoliageCells, CollectStale,
+		// Clear, ReleaseGpuObjects or TrimUnused.
+		[[nodiscard]] const std::vector<Ref<const RenderStaticCell>>* GetFoliageCells(const FoliageItem& item);
 
 		// M43 (Docs/Decisions/0061-m43-static-scenery.md decision 3; §8.14's third place): the GPU-resident instance records of
 		// the static sets the renderers draw (Renderer/RenderStaticSet.h), in one device-local structured buffer of

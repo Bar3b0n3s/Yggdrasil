@@ -19528,7 +19528,7 @@
 					},
 					"origin": {
 						"description": "Why the body exists.",
-						"enum": ["RigidBody", "ImplicitStatic", "ImplicitSensor", "Character"]
+						"enum": ["RigidBody", "ImplicitStatic", "ImplicitSensor", "Character", "Foliage"]
 					},
 					"type": {
 						"description": "How the body moves; a Static RigidBody whose colliders are triggers is Kinematic.",
@@ -20182,7 +20182,7 @@
 					},
 					"origin": {
 						"description": "Why the 2D body exists, the entries meaning the 2D components: RigidBody is the owner's RigidBody2D, ImplicitStatic the solid 2D colliders without a RigidBody2D above them, ImplicitSensor the trigger 2D colliders of an entity without its own RigidBody2D; never Character.",
-						"enum": ["RigidBody", "ImplicitStatic", "ImplicitSensor", "Character"]
+						"enum": ["RigidBody", "ImplicitStatic", "ImplicitSensor", "Character", "Foliage"]
 					},
 					"type": {
 						"description": "How the body moves; a Static RigidBody2D whose colliders are triggers is Kinematic.",

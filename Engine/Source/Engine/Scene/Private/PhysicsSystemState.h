@@ -11,6 +11,7 @@
 #include "Engine/Physics/PhysicsTypes.h"
 #include "Engine/Physics/PhysicsVehicle.h"
 #include "Engine/Physics/PhysicsWorld.h"
+#include "Engine/Scene/Components/FoliageComponent.h"
 #include "Engine/Scene/Components/TransformComponent.h"
 #include "Engine/Scene/Components/WheeledVehicleComponent.h"
 #include "Engine/Scene/PhysicsComposition.h"
@@ -39,8 +40,9 @@
 // The state of a PhysicsSystem (Architecture §9.2 to §9.6), shared by the system's .cpp files: PhysicsSystem.cpp
 // (composition, sync, events, exits, body control, observability, and the characters' lifecycle within the step),
 // PhysicsSystemQueries.cpp (queries and bounds), PhysicsSystemCharacters.cpp (MoveCharacter and GetCharacterState), from
-// M36 PhysicsSystemSurfaces.cpp (the collider surfaces), from M37 PhysicsSystemJoints.cpp (joints) and from M44
-// PhysicsSystemVehicles.cpp (vehicles).
+// M36 PhysicsSystemSurfaces.cpp (the collider surfaces), from M37 PhysicsSystemJoints.cpp (joints), from M44
+// PhysicsSystemVehicles.cpp (vehicles), from M47 PhysicsSystemBuoyancy.cpp (buoyancy) and from M49 PhysicsSystemFoliage.cpp
+// (the foliage bodies).
 // Private to Scene, so it changes without the contract owner's review (Docs/Decisions/0014-m11-decisions.md decision 17).
 // The entry structs are at namespace scope, not nested: Clang with libstdc++ cannot default-construct a nested struct with
 // default member initializers inside its enclosing class (ADR 0012 decision 24).
@@ -295,6 +297,55 @@ namespace Engine {
 		UUID Entity{};
 		glm::vec3 Translation = glm::vec3(0.0f);
 		glm::quat Rotation = glm::quat(1.0f, 0.0f, 0.0f, 0.0f);
+	};
+
+	// M49: one layer's part of what a Foliage's bodies are made of (PhysicsFoliageKey): its collider fields, and the asset
+	// version of a Mesh collider's mesh (0 for any other).
+	struct PhysicsFoliageLayerKey
+	{
+		AssetHandle Mesh{};
+		FoliageCollider Collider = FoliageCollider::None;
+		float Radius = 0.0f;
+		float Height = 0.0f;
+		glm::vec3 HalfExtents = glm::vec3(0.0f);
+		glm::vec3 Offset = glm::vec3(0.0f);
+		uint64_t MeshVersion = 0;
+
+		bool operator==(const PhysicsFoliageLayerKey&) const = default;
+	};
+
+	// M49: what a Foliage's bodies are made of, compared at each synchronization (Scene/PhysicsSystemFoliage.cpp): any
+	// difference makes them again. The instances asset and its version, the layers' collider fields, the resolved
+	// CollisionLayer, the material and the entity's world scale (baked into the colliders).
+	struct PhysicsFoliageKey
+	{
+		AssetHandle Instances{};
+		uint64_t Version = 0;
+		std::vector<PhysicsFoliageLayerKey> Layers{};
+		uint32_t Layer = 0;
+		float Friction = 0.0f;
+		float Restitution = 0.0f;
+		glm::vec3 WorldScale = glm::vec3(1.0f);
+
+		bool operator==(const PhysicsFoliageKey&) const = default;
+	};
+
+	// M49: one foliage body: a cell of its owner's instances (FoliageColliderCell::Key).
+	struct PhysicsFoliageBody
+	{
+		glm::ivec2 Cell = glm::ivec2(0);
+		BodyHandle Handle{};
+	};
+
+	// M49: one Foliage entity the session knows: what its bodies were made of and where they stand.
+	struct PhysicsFoliageEntry
+	{
+		PhysicsFoliageKey Key{};
+		// In cell order; empty when no layer collides or when the last making was refused (its diagnostic raised; made again
+		// when the key changes).
+		std::vector<PhysicsFoliageBody> Bodies{};
+		// The owner's world matrix the bodies were made or last teleported at (compared bit for bit).
+		glm::mat4 PlacedMatrix = glm::mat4(1.0f);
 	};
 
 	struct PhysicsPair
@@ -616,6 +667,45 @@ namespace Engine {
 		// PreStep item 4c: floats every effectively enabled Buoyancy's Dynamic body, in canonical order of the owners, on the
 		// planes its colliders' waters give at `step`'s world time; reports one that cannot float (PHYSICS_BUOYANCY_INVALID).
 		void ApplyBuoyancyItem(const SimStep& step);
+
+		// --- Foliage (M49, Docs/Decisions/0068-m49-scatter.md decision 3G; Scene/PhysicsSystemFoliage.cpp) --------------------
+		// The Foliage entities the session knows, by UUID, and the owner of each foliage body by its handle value: kept apart
+		// from Bodies and BodiesByOwner (a foliage body has no composition plan and no collider table), so a contact or a
+		// query hit on one resolves to its owner through FindFoliageOwner.
+		std::map<UUID, PhysicsFoliageEntry> Foliage;
+		std::map<uint32_t, UUID> FoliageBodies;
+		// A Foliage changed, was added or removed: SynchronizeFoliage visits every Foliage.
+		bool FoliageChanged = false;
+		// The structure revision and the asset manager's version revision of the last visit of every Foliage (none before the
+		// first): a move of either visits every Foliage again.
+		std::optional<uint64_t> FoliageStructure{};
+		std::optional<uint64_t> FoliageAssets{};
+
+		void OnFoliageChanged(entt::registry& registry, entt::entity entity);
+		void ConnectFoliageSignals(entt::registry& registry);
+		void DisconnectFoliageSignals(entt::registry& registry);
+		// Brings the foliage bodies in step with the scene (PhysicsSystem.h's M49 paragraph): every Foliage, in canonical order,
+		// when `all`, a Foliage changed, or the structure or an asset version moved; otherwise, when `transforms` (PreStep), the
+		// Foliages whose entity's world matrix changed (ChangedTransforms). A Foliage whose key changed gets its bodies made
+		// again, one whose world matrix alone changed has them teleported; the visits are added to Scene::AddEntitiesVisited.
+		// Bodies removed wake their partners into `woken`.
+		void SynchronizeFoliage(bool all, bool transforms, std::set<UUID>& woken);
+		// SynchronizeFoliage's work for one Foliage entity `handle` (live): nothing while it is leaving play (pending destruction
+		// or disabled: it keeps what it has until FlushDestroyed); its bodies made again when its key changed, else teleported
+		// when its world matrix changed (a pose beyond the physics range is not applied: the bodies stay).
+		void SynchronizeFoliageOwner(entt::entity handle, std::set<UUID>& woken);
+		// The bodies of the Foliage of `handle` at `world`, on project layer `layer`: none when no layer collides, and none, with
+		// the diagnostic raised, when its instances do not load, a cell's shape is refused, they do not fit MaxBodies beside the
+		// bodies the world holds (PHYSICS_LIMIT_EXCEEDED) or the world refuses one.
+		[[nodiscard]] std::vector<PhysicsFoliageBody> MakeFoliageBodies(entt::entity handle, uint32_t layer, const glm::mat4& world);
+		// Destroys `owner`'s foliage bodies (their contacts purged, their partners added to `woken`) and forgets its entry.
+		void RemoveFoliage(UUID owner, std::set<UUID>& woken);
+		// The owner of the foliage body `body`; the invalid UUID when `body` is no foliage body.
+		[[nodiscard]] UUID FindFoliageOwner(BodyHandle body) const;
+		// The foliage part of the state hash (AppendStateHash), after the vehicle part.
+		void AppendFoliageHash(std::vector<std::byte>& bytes) const;
+		// Destroys every foliage body (the session's end, before the other bodies).
+		void DestroyAllFoliage();
 	};
 
 }

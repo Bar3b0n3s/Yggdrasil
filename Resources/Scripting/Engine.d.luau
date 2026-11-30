@@ -153,7 +153,7 @@ export type ParticleSimulationSpace = "World" | "Local"
 export type Physics2DQueryShape = "Circle" | "Box"
 
 -- Why a physics body exists (§5.3 composition rules).
-export type PhysicsBodyOrigin = "RigidBody" | "ImplicitStatic" | "ImplicitSensor" | "Character"
+export type PhysicsBodyOrigin = "RigidBody" | "ImplicitStatic" | "ImplicitSensor" | "Character" | "Foliage"
 
 -- How a play session runs (§5.6).
 export type PlayMode = "Play" | "Simulate"

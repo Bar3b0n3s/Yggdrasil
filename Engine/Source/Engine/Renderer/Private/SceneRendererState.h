@@ -182,7 +182,7 @@ namespace Engine {
 		// is the render's error, as a dynamic item's), and its draws (Draws[FirstDraw, FirstDraw + DrawCount)). M46 (W46.4):
 		// whether its mesh's buffers exist (Drawable: what the dynamic path measures, culls by distance and counts), and what
 		// chooses its levels in a view (SelectViewMeshLod: its mesh's switch sizes, LodCount of them, its mesh's level 0 bounds
-		// and its RenderDistance).
+		// and its RenderDistance resolved against its mesh's own (M49: ResolveMeshDrawDistance, by PrepareStaticCell)).
 		struct SceneRendererStaticItem
 		{
 			glm::mat4 World = glm::mat4(1.0f);
@@ -248,20 +248,6 @@ namespace Engine {
 			const SceneRendererStaticCell* Prepared = nullptr;
 			uint32_t FirstRecord = 0;
 			bool Foliage = false;
-		};
-
-		// M49 (decision 3F): the cells this renderer expanded from one FoliageItem, kept while they still match it: the
-		// instances' mirror version (GpuFoliage::Version), the item's World bits and layers; built again when one of them
-		// changes, else reused, so their preparations and records stay.
-		struct SceneRendererFoliage
-		{
-			AssetHandle Handle{};
-			uint64_t Version = 0;
-			glm::mat4 World = glm::mat4(1.0f);
-			std::vector<FoliageLayerItem> Layers{};
-			std::vector<Ref<const RenderStaticCell>> Cells{};
-			uint32_t InstanceCount = 0;
-			bool Used = false;
 		};
 
 		// A material of the frame, resolved once per render: its set, or null when its draws are skipped.
@@ -1059,11 +1045,6 @@ namespace Engine {
 		// default weights, which this renderer reported once each (kept across a device loss, as the other once-per-renderer
 		// reports).
 		std::map<const RenderStaticCell*, Detail::SceneRendererStaticCell> StaticCells{};
-		// M49 (Docs/Decisions/0068-m49-scatter.md decision 3F): the cells expanded from the snapshots' Foliage items, by the
-		// item's entity and its occurrence among the snapshot's items of that entity (one, but for a hand-built snapshot), kept
-		// while they match (PrepareFoliageCells); and the next Version a built foliage cell takes (unique within this renderer).
-		std::map<std::pair<UUID, uint32_t>, Detail::SceneRendererFoliage> FoliageCells{};
-		uint64_t NextFoliageCellVersion = 1;
 		std::vector<Detail::SceneRendererStaticKey> StaticKeys{};
 		std::map<RenderStaticDrawKey, uint32_t> StaticKeyIndex{};
 		std::vector<uint32_t> StaticKeyUses{};
@@ -1147,10 +1128,10 @@ namespace Engine {
 		// M49 (decision 3F): the snapshot's Foliage items' cells, in snapshot order then cell order, appended after the static set's
 		// cells as one set (the records of both acquired together), each reference marked Foliage.
 		void PrepareStaticSet(Detail::SceneRendererFrame& frame);
-		// M49 (decision 3F): the cells of the snapshot's Foliage items whose instances load (GpuResourceCache::GetFoliage), kept
-		// in FoliageCells from an earlier render while the instances' version, the World bits and the layers are the same, else
-		// built again (BuildFoliageCells); the entries the snapshot no longer holds dropped. Appends the cells to `cells` in
-		// snapshot order and counts them and their instances into frame (FoliageCellCount, FoliageInstances).
+		// M49 (decisions 3F and 3L): the cells of the snapshot's Foliage items whose instances load, the cache's
+		// (GpuResourceCache::GetFoliageCells: built once per instances version, World bits and layers, and shared by the
+		// renderers). Appends them to `cells` in snapshot order and counts them and their instances into frame
+		// (FoliageCellCount, FoliageInstances).
 		void PrepareFoliageCells(Detail::SceneRendererFrame& frame, std::vector<Ref<const RenderStaticCell>>& cells);
 		// M43: `cell` prepared for this renderer: its items' camera draws (PrepareViewDraws' rule: the submeshes with indices,
 		// each with its material's variants), its shadow casters (ShadowPass::AppendStaticItemCasters), its boxes and the

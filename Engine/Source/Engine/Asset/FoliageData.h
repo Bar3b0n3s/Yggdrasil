@@ -120,8 +120,9 @@ namespace Engine {
 
 	// An instance's matrix in its Foliage's space: T(Position) R(Rotation) S(Scale), the decoded rotation as a float quaternion,
 	// formed as TransformSystem::ComputeLocalMatrix forms a Transform's (the rotation's columns times the uniform scale, the
-	// position last), so an instance draws (Renderer/RenderFoliage.h) and collides (Scene/FoliageColliders.h) bit for bit as a
-	// child entity with that Transform would. Pure.
+	// position last), so an instance draws (Renderer/RenderFoliage.h) and collides (Scene/PhysicsComposition.h's
+	// DescribeFoliageColliders, the foliage bodies of Scene/PhysicsSystemFoliage.cpp) bit for bit as a child entity with that
+	// Transform would. Pure.
 	[[nodiscard]] glm::mat4 GetFoliageInstanceMatrix(const FoliageInstance& instance);
 
 	// The invariants every producer guarantees and every reader re-checks on untrusted data: at most MaxFoliageLayers layers and

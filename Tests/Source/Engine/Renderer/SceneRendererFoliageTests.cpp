@@ -11,6 +11,7 @@
 #include "Engine/Graphics/Readback.h"
 #include "Engine/Graphics/RenderTargetPool.h"
 #include "Engine/Renderer/GpuResourceCache.h"
+#include "Engine/Renderer/MeshLod.h"
 #include "Engine/Renderer/PlanarReflections.h"
 #include "Engine/Renderer/Private/SceneRendererIntegrationFixture.h"
 #include "Engine/Renderer/ProbeCapture.h"
@@ -58,6 +59,8 @@ namespace Engine {
 		constexpr AssetHandle WindMaterialHandle{ 0x4f11000000000005ull };
 		constexpr AssetHandle DistantMeshHandle{ 0x4f11000000000006ull };
 		constexpr AssetHandle MirrorMaterialHandle{ 0x4f11000000000007ull };
+		constexpr AssetHandle LodQuadHandle{ 0x4f11000000000008ull };
+		constexpr float LodSwitchSize = 0.1f;
 		constexpr AssetHandle QuadMeshHandle{ 8910 }; // the fixture's 2 x 2 quad facing +Z
 		constexpr uint64_t FoliageEntity = 500;
 
@@ -233,6 +236,27 @@ namespace Engine {
 			return snapshot;
 		}
 
+		// The fixture's quad with one further level, a single triangle, taking over below LodSwitchSize.
+		Ref<MeshData> MakeLodQuad()
+		{
+			auto mesh = CreateRef<MeshData>();
+			mesh->Vertices = {
+				{ .Position = { -1, -1, 0 }, .Normal = { 0, 0, 1 }, .Tangent = { 1, 0, 0, 1 }, .TexCoord = { 0, 1 } },
+				{ .Position = { 1, -1, 0 }, .Normal = { 0, 0, 1 }, .Tangent = { 1, 0, 0, 1 }, .TexCoord = { 1, 1 } },
+				{ .Position = { 1, 1, 0 }, .Normal = { 0, 0, 1 }, .Tangent = { 1, 0, 0, 1 }, .TexCoord = { 1, 0 } },
+				{ .Position = { -1, 1, 0 }, .Normal = { 0, 0, 1 }, .Tangent = { 1, 0, 0, 1 }, .TexCoord = { 0, 0 } },
+			};
+			mesh->Indices = { 0, 1, 2, 0, 2, 3 };
+			mesh->Bounds = { { -1, -1, 0 }, { 1, 1, 0 } };
+			mesh->Submeshes = { { .IndexCount = 6, .Bounds = mesh->Bounds } };
+			mesh->Slots = { {} };
+			mesh->LodIndices = { 0, 1, 2 };
+			mesh->Lods = { { .ScreenSize = LodSwitchSize, .Submeshes = { { .IndexOffset = 0, .IndexCount = 3 } } } };
+			const Status valid = ValidateMeshData(*mesh);
+			REQUIRE_MESSAGE(valid.has_value(), valid.error().ToString());
+			return mesh;
+		}
+
 		Status RenderStatus(GraphicsDevice& device, Test::SceneRendererIntegrationFixture& fixture, RenderSnapshot& snapshot)
 		{
 			snapshot.FrameIndex += 1;
@@ -284,30 +308,68 @@ namespace Engine {
 			GraphicsDevice& device = gpu.GetDevice();
 			{
 				Test::SceneRendererIntegrationFixture fixture(gpu, Width, Height);
-				const FoliageData instances = MakeInstances();
+				// The W49.2 review (finding 2): a fourth layer of quads with a further level, its instances along the view at level 0,
+				// inside the cross-fade band and at level 1, as SelectViewMeshLod finds them from the fixture's camera.
+				FoliageData instances = MakeInstances();
+				FoliageItem item = MakeFoliageItem();
+				item.Layers.push_back(FoliageLayerItem{ .Mesh = LodQuadHandle, .Materials = { GreenMaterialHandle }, .CastShadows = true, .ReceiveShadows = true, .Distance = MeshDrawDistance{ .CullDistance = 0.0f, .LodBias = 1.0f, .ShadowLodOffset = 1, .FadeWidth = 0.2f } });
+				const Ref<MeshData> lodQuad = MakeLodQuad();
+				instances.Layers.resize(4);
+				{
+					const CameraData camera = MakeBase(fixture, Calm).Camera;
+					const std::array<float, 1> switches = { LodSwitchSize };
+					bool fine = false;
+					bool fading = false;
+					bool coarse = false;
+					for (int step = 0; step < 112; ++step)
+					{
+						const FoliageInstance candidate = MakeInstance(glm::vec3(8.0f, 0.5f, -3.0f - 0.25f * static_cast<float>(step)), 0.0, 0.4f);
+						const MeshLodSelection selection =
+							SelectViewMeshLod(switches, lodQuad->Bounds, GetFoliageWorld() * GetFoliageInstanceMatrix(candidate), item.Layers[3].Distance, camera);
+						bool& found = selection.CrossFade ? fading : (selection.Level == 0 ? fine : coarse);
+						if (!found && selection.DrawCount > 0)
+						{
+							instances.Layers[3].push_back(candidate);
+							found = true;
+						}
+					}
+					REQUIRE(fine);
+					REQUIRE(fading);
+					REQUIRE(coarse);
+				}
+				CanonicalizeFoliageData(instances);
 				PublishAssets(fixture, instances);
+				fixture.Assets().Publish(LodQuadHandle, lodQuad);
 				for (const RenderWind& wind : { Calm, Gale })
 				{
 					CAPTURE(wind.Enabled);
 					const RenderSnapshot base = MakeBase(fixture, wind);
-					const Image twin = RenderImage(device, fixture, WithTwin(base, instances));
+					RenderSnapshot twinSnapshot = base;
+					twinSnapshot.StaticSet = MakeStaticSet(MakeTwinItems(item, instances));
+					const Image twin = RenderImage(device, fixture, twinSnapshot);
 					const RenderStats twinStats = fixture.Renderer().GetRenderStats();
-					const Image scatter = RenderImage(device, fixture, WithFoliage(base));
+					RenderSnapshot scatterSnapshot = base;
+					scatterSnapshot.Foliage.push_back(item);
+					const Image scatter = RenderImage(device, fixture, scatterSnapshot);
 					const RenderStats stats = fixture.Renderer().GetRenderStats();
 					CHECK(CountDifferences(scatter, twin) == 0);
 					CHECK(CountDifferences(scatter, RenderImage(device, fixture, base)) > 0);
-					// The scatter counts in its own counters, never the static set's; the levels' and distance culls' counters as the
-					// twin's.
-					CHECK(stats.FoliageInstances == 16);
-					CHECK(stats.FoliageCells == 4);
-					CHECK(stats.FoliageCellsVisible == 3);
+					// The scatter counts in its own counters, never the static set's; the levels' and the culls' counters as the
+					// twin's. The quads' cell is the cubes' (0, -1).
+					CHECK(stats.FoliageInstances == 19);
+					CHECK(stats.FoliageCells == 5);
+					CHECK(stats.FoliageCellsVisible == 4);
 					CHECK(stats.FoliageInstancesVisible == twinStats.VisibleMeshes - 1);
 					CHECK(stats.StaticItems == 0);
 					CHECK(stats.StaticCells == 0);
-					CHECK(twinStats.StaticItems == 16);
+					CHECK(twinStats.StaticItems == 19);
 					CHECK(stats.DistanceCulledMeshes == twinStats.DistanceCulledMeshes);
 					CHECK(stats.DistanceCulledMeshes >= 1);
+					CHECK(stats.CulledSubmeshes == twinStats.CulledSubmeshes);
 					CHECK(stats.MeshLodDraws == twinStats.MeshLodDraws);
+					CHECK(stats.MeshLodDraws[1] > 0);
+					CHECK(stats.LodCrossFades == twinStats.LodCrossFades);
+					CHECK(stats.LodCrossFades >= 1);
 					CHECK(GetPassDraws(stats, "ForwardOpaque") == GetPassDraws(twinStats, "ForwardOpaque"));
 					CHECK(GetPassDraws(stats, "DirectionalShadows") == GetPassDraws(twinStats, "DirectionalShadows"));
 				}
@@ -493,14 +555,37 @@ namespace Engine {
 				const RenderSnapshot scatter = WithFoliage(MakeBase(fixture, Calm));
 				const Image before = RenderImage(device, fixture, scatter);
 				CHECK(fixture.Renderer().GetRenderStats().FoliageInstances == 16);
-				// The same item again keeps its cells (no record is written again).
+				// The W49.2 review (findings 1 and 4): the same item again keeps its cells, so no cell takes a new range (the fixture
+				// collects nothing, so a rebuild would hold the old ranges beside new ones), and a second renderer over the same
+				// cache draws the cache's cells, sharing their records.
+				const GpuResourceCacheStats used = fixture.Cache().GetStats();
+				CHECK(used.StaticCellCount == 4);
+				CHECK(used.StaticRecordCount == 16);
 				static_cast<void>(RenderImage(device, fixture, scatter));
+				CHECK(fixture.Cache().GetStats().StaticCellCount == used.StaticCellCount);
+				CHECK(fixture.Cache().GetStats().StaticRecordCount == used.StaticRecordCount);
+				{
+					Result<Scope<SceneRenderer>> other = SceneRenderer::Create(device, fixture.Pipelines(), fixture.Cache(), fixture.Assets(), { Width, Height });
+					REQUIRE_MESSAGE(other.has_value(), other.error().ToString());
+					RenderSnapshot again = scatter;
+					again.FrameIndex = 1000;
+					Result<nvrhi::CommandListHandle> list = device.CreateCommandList();
+					REQUIRE(list.has_value());
+					(*list)->open();
+					const Status rendered = (*other)->Render(**list, again);
+					(*list)->close();
+					(*other)->OnSubmitted(again.FrameIndex, device.ExecuteCommandList(**list));
+					REQUIRE_MESSAGE(rendered.has_value(), rendered.error().ToString());
+					CHECK((*other)->GetRenderStats().FoliageInstances == 16);
+					CHECK(fixture.Cache().GetStats().StaticRecordCount == used.StaticRecordCount);
+				}
 				// A new version with the spheres' layer cleared: the next render draws the remaining instances only, as their twin.
 				FoliageData second = first;
 				second.Layers[1].clear();
 				fixture.Assets().Publish(InstancesHandle, CreateRef<FoliageData>(second));
 				const Image after = RenderImage(device, fixture, scatter);
 				CHECK(fixture.Renderer().GetRenderStats().FoliageInstances == 12);
+				CHECK(fixture.Cache().GetStats().StaticCellCount > used.StaticCellCount);
 				CHECK(CountDifferences(after, before) > 0);
 				CHECK(CountDifferences(after, RenderImage(device, fixture, WithTwin(MakeBase(fixture, Calm), second))) == 0);
 			}
@@ -606,6 +691,33 @@ namespace Engine {
 				const RenderStats own = fixture.Renderer().GetRenderStats();
 				CHECK(own.FoliageInstancesVisible == 1);
 				CHECK(own.DistanceCulledMeshes == 0);
+
+				// The W49.2 review (finding 3): the dynamic casters and the selection mask resolve the distance too. Under the sun
+				// the renderer casts within 10 m and not beyond (the floor and the foliage layer cast nothing); selected, it is
+				// outlined within 10 m and not beyond.
+				const auto lit = [&make](float distance)
+				{
+					RenderSnapshot snapshot = make(distance);
+					snapshot.Lights = { MakeSun(2) };
+					return snapshot;
+				};
+				static_cast<void>(RenderImage(device, fixture, MakeBase(fixture, Calm)));
+				const uint32_t baseCasters = GetPassDraws(fixture.Renderer().GetRenderStats(), "DirectionalShadows");
+				static_cast<void>(RenderImage(device, fixture, lit(14.0f)));
+				CHECK(GetPassDraws(fixture.Renderer().GetRenderStats(), "DirectionalShadows") == baseCasters);
+				static_cast<void>(RenderImage(device, fixture, lit(6.0f)));
+				CHECK(GetPassDraws(fixture.Renderer().GetRenderStats(), "DirectionalShadows") > baseCasters);
+				const auto selected = [&make](float distance)
+				{
+					RenderSnapshot snapshot = make(distance);
+					snapshot.Flags = RenderViewFlags::EditorOverlays | RenderViewFlags::Selection;
+					snapshot.SelectedEntities = { UUID(2) };
+					return snapshot;
+				};
+				static_cast<void>(RenderImage(device, fixture, selected(14.0f)));
+				CHECK(GetPassDraws(fixture.Renderer().GetRenderStats(), "SelectionMask") == 0);
+				static_cast<void>(RenderImage(device, fixture, selected(6.0f)));
+				CHECK(GetPassDraws(fixture.Renderer().GetRenderStats(), "SelectionMask") == 1);
 			}
 			device.RunGarbageCollection();
 		}
