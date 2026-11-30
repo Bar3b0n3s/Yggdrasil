@@ -484,11 +484,22 @@ namespace Engine {
 			return &migrated;
 		}
 
-		// The whole load of a scene or prefab document after the report was reset (FromJson, Utils::LoadEntityDocument).
-		// A prefab document has "Root" (checked by StructuralValidator) instead of "Seed", so the scene's seed stays 0.
-		static Status LoadDocument(Scene& scene, const Json& document, DocumentKind kind, const LoadOptions& options, LoadReport& report)
+		// What ReadDocument reads of a scene or prefab document besides its validated form: every entity read and validated,
+		// not created, and the document's name and seed.
+		struct DocumentRead
 		{
-			const TypeRegistry& registry = scene.GetTypeRegistry();
+			std::vector<PendingEntity> Pending{};
+			std::string Name{};
+			uint32_t Seed = 0;
+		};
+
+		// The read of a scene or prefab document after the report was reset, creating nothing (LoadDocument, then
+		// SceneSerializer::ReadDocument for M50's placement): header, migration, structural validation into `validated` (which
+		// `read`'s pending components point into, so it outlives them), then every entity read and validated. A prefab document
+		// has "Root" (checked by StructuralValidator) instead of "Seed", so its seed stays 0.
+		static Status ReadDocument(const TypeRegistry& registry, const Json& document, DocumentKind kind, const LoadOptions& options, LoadReport& report,
+			Json& validated, DocumentRead& read)
+		{
 			const bool isScene = kind == DocumentKind::Scene;
 			const std::string_view format = isScene ? SceneSerializer::FormatName : Prefab::FormatName;
 			ENGINE_TRY_ASSIGN(const uint32_t fileVersion,
@@ -535,7 +546,7 @@ namespace Engine {
 			// Structure, then every entity's contents (in file order, so diagnostics are in document order) before any
 			// entity is created.
 			const size_t firstRepair = report.Repairs.size();
-			ENGINE_TRY_ASSIGN(const Json validated, StructuralValidator::Validate(migrated, kind, registry, options, report));
+			ENGINE_TRY_ASSIGN(validated, StructuralValidator::Validate(migrated, kind, registry, options, report));
 			// Without a map, each entity is at its input position (KeepsInputPositions).
 			const std::unordered_map<UUID, InputPosition> positions = KeepsInputPositions(migrated, validated)
 				? std::unordered_map<UUID, InputPosition>()
@@ -544,7 +555,9 @@ namespace Engine {
 			const auto entitiesMember = validated.find("Entities");
 			const Json* entities = entitiesMember != validated.end() ? &*entitiesMember : nullptr;
 			const size_t count = entities != nullptr ? entities->size() : 0;
-			std::vector<PendingEntity> pending(count);
+			std::vector<PendingEntity>& pending = read.Pending;
+			pending.clear();
+			pending.resize(count);
 			std::vector<std::pair<size_t, size_t>> readOrder; // input index, canonical position
 			readOrder.reserve(count);
 			for (size_t position = 0; position < count; ++position)
@@ -575,6 +588,19 @@ namespace Engine {
 			ENGINE_TRY(reader.ToStatus());
 			UnpackMembersOfLostRoots(registry, reader, pending, readOrder);
 			ENGINE_TRY(reader.ToStatus());
+			read.Name = std::move(name);
+			read.Seed = seed;
+			return {};
+		}
+
+		// The whole load of a scene or prefab document after the report was reset (FromJson, Utils::LoadEntityDocument):
+		// ReadDocument, then every entity created.
+		static Status LoadDocument(Scene& scene, const Json& document, DocumentKind kind, const LoadOptions& options, LoadReport& report)
+		{
+			Json validated;
+			DocumentRead read;
+			ENGINE_TRY(ReadDocument(scene.GetTypeRegistry(), document, kind, options, report, validated, read));
+			std::vector<PendingEntity>& pending = read.Pending;
 
 			// Creation in canonical order, which puts every parent before its children. Nothing below can fail.
 			for (PendingEntity& entity : pending)
@@ -585,8 +611,8 @@ namespace Engine {
 														: scene.CreateEntityWithID(entity.ID, entity.Name);
 				ApplyNewEntityContents(created, entity);
 			}
-			scene.SetName(std::move(name));
-			scene.SetSeed(seed);
+			scene.SetName(std::move(read.Name));
+			scene.SetSeed(read.Seed);
 			return {};
 		}
 
@@ -1184,6 +1210,17 @@ namespace Engine {
 	Status SceneSerializer::FromJson(Scene& scene, const Json& document, const LoadOptions& options, LoadReport& report)
 	{
 		return Utils::LoadEntityDocument(scene, document, DocumentKind::Scene, options, report);
+	}
+
+	Result<Json> SceneSerializer::ReadDocument(const TypeRegistry& registry, const Json& document, const LoadOptions& options, LoadReport& report)
+	{
+		ENGINE_CORE_ASSERT(options.Mode == LoadMode::Strict, "SceneSerializer::ReadDocument reads strictly");
+		report = LoadReport{};
+		Json validated;
+		Utils::DocumentRead read;
+		if (Status status = Utils::ReadDocument(registry, document, DocumentKind::Scene, options, report, validated, read); !status)
+			return std::unexpected(Utils::WithSourceFile(std::move(status).error(), options.SourcePath));
+		return validated;
 	}
 
 	Status SceneSerializer::LoadFromString(Scene& scene, std::string_view text, const LoadOptions& options, LoadReport& report)

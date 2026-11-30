@@ -69,6 +69,11 @@ namespace Engine {
 		// M47 (Docs/Decisions/0065-m47-water.md decision 3; phase 8's ledger: after M46's members): the water surfaces the frame
 		// drew (RenderStats' WaterSurfaces).
 		uint32_t WaterSurfaces = 0;
+		// M50 (Docs/Decisions/0069-m50-island-scenes-in-one-world.md decision 3E; phase 9's ledger: the first of the phase's
+		// members): the SubScene anchors whose island is Loaded, and the entities those islands' placements created
+		// (SubSceneSystem::CountLoaded and CountPlacedEntities); deterministic, in every mode.
+		uint32_t SubScenesLoaded = 0;
+		uint32_t SubSceneEntities = 0;
 	};
 
 }

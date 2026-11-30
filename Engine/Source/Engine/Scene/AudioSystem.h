@@ -20,8 +20,9 @@
 
 // Components to voices (Architecture §10.2): the AudioSystem of one play session, the listener rule and the audio
 // validation codes. Frozen by the M12 contract (Docs/Decisions/0015-m12-decisions.md); PlaySession owns one AudioSystem per
-// Play session (none in Simulate mode, §5.6, and none without an AudioEngine) and calls it at the points the contract wired
-// (Session/PlaySession.cpp).
+// session scene, replaced at each Scene.Load and Scene.Reload (none in Simulate mode, §5.6, and none without an AudioEngine;
+// M50, Docs/Decisions/0069-m50-island-scenes-in-one-world.md decision 3F: an island's sources are that scene's), and calls it
+// at the points the contract wired (Session/PlaySession.cpp).
 
 namespace Engine {
 

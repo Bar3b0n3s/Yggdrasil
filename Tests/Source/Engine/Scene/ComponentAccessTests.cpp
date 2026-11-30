@@ -10,8 +10,10 @@
 #include "Engine/Scene/Components/PrefabInstanceComponent.h"
 #include "Engine/Scene/Components/PrefabLinkComponent.h"
 #include "Engine/Scene/Components/RigidBodyComponent.h"
+#include "Engine/Scene/Components/SubSceneComponent.h"
 #include "Engine/Scene/Components/TransformComponent.h"
 #include "Engine/Scene/Entity.h"
+#include "Engine/Scene/SceneSerializer.h"
 #include "Support/GlmApprox.h"
 #include "Support/SceneTestFixture.h"
 
@@ -252,6 +254,58 @@ namespace Engine {
 			const Status readOnly = ComponentAccess::SetFieldValue(child, "Transform", "WorldScale", Value::FromVec3(glm::vec3(2.0f)));
 			REQUIRE_FALSE(readOnly.has_value());
 			CHECK(readOnly.error().GetCode() == ErrorCode::InvalidState);
+		}
+
+		// M50 (Docs/Decisions/0069-m50-island-scenes-in-one-world.md decision 3A): SubScene's State and ActivationTick, the first
+		// stored read-only fields of a script-visible component, are written by the engine only: every reflected write path that
+		// would change one is refused, one that names its current value (a round trip of the component's JSON) writes the rest,
+		// a write that omits it keeps it, and the loader and the engine's own writes set it.
+		TEST_CASE("ComponentAccess: a write that would change a read-only field is refused, and the loader reads it")
+		{
+			Test::SceneTestFixture fixture;
+			const Entity anchor = fixture.GetScene().CreateEntity("Landfall");
+			const Json changed = ParseAccessJson(R"({ "State": "Loaded" })");
+			CHECK(ComponentAccess::AddComponent(anchor, "SubScene", &changed).error().GetCode() == ErrorCode::InvalidState);
+			CHECK_FALSE(anchor.HasComponent<SubSceneComponent>());
+			const Json initial = ParseAccessJson(R"({ "LoadDistance": 50, "UnloadDistance": 70, "State": "Unloaded", "ActivationTick": 0 })");
+			REQUIRE(ComponentAccess::AddComponent(anchor, "SubScene", &initial).has_value());
+			anchor.Patch<SubSceneComponent>([](SubSceneComponent& subScene)
+			{
+				subScene.State = SubSceneState::Preparing;
+				subScene.ActivationTick = 42;
+			});
+
+			CHECK(ComponentAccess::PatchComponentJson(anchor, "SubScene", ParseAccessJson(R"({ "ActivationTick": 7 })")).error().GetCode() == ErrorCode::InvalidState);
+			CHECK(ComponentAccess::SetFieldValue(anchor, "SubScene", "State", Value::FromEnum(2)).error().GetCode() == ErrorCode::InvalidState);
+			Result<Json> current = ComponentAccess::GetComponentJson(anchor, "SubScene");
+			REQUIRE(current.has_value());
+			(*current)["State"] = "Unloaded";
+			CHECK(ComponentAccess::SetComponentJson(anchor, "SubScene", *current).error().GetCode() == ErrorCode::InvalidState);
+			CHECK(anchor.GetComponent<SubSceneComponent>().State == SubSceneState::Preparing);
+
+			// A round trip writes; an omitted read-only field keeps its value.
+			(*current)["State"] = "Preparing";
+			(*current)["LoadDistance"] = 60;
+			REQUIRE(ComponentAccess::SetComponentJson(anchor, "SubScene", *current).has_value());
+			REQUIRE(ComponentAccess::SetComponentJson(anchor, "SubScene", ParseAccessJson(R"({ "LoadDistance": 65, "UnloadDistance": 90 })")).has_value());
+			REQUIRE(ComponentAccess::PatchComponentJson(anchor, "SubScene", ParseAccessJson(R"({ "UnloadDistance": 95 })")).has_value());
+			const SubSceneComponent& subScene = anchor.GetComponent<SubSceneComponent>();
+			CHECK(subScene.LoadDistance == 65.0f);
+			CHECK(subScene.UnloadDistance == 95.0f);
+			CHECK(subScene.State == SubSceneState::Preparing);
+			CHECK(subScene.ActivationTick == 42);
+			// A distance rule spans the fields: UnloadDistance below LoadDistance is refused.
+			CHECK(ComponentAccess::PatchComponentJson(anchor, "SubScene", ParseAccessJson(R"({ "UnloadDistance": 10 })")).error().GetCode() == ErrorCode::Validation);
+
+			// The loader reads them, so a saved anchor round-trips.
+			const Result<Json> entity = SceneSerializer::EntityToJson(anchor);
+			REQUIRE(entity.has_value());
+			Test::SceneTestFixture other;
+			LoadReport report;
+			const Result<Entity> loaded = SceneSerializer::EntityFromJson(other.GetScene(), JsonReader(*entity), std::nullopt, {}, report);
+			REQUIRE_MESSAGE(loaded.has_value(), loaded.error().ToString());
+			CHECK(loaded->GetComponent<SubSceneComponent>().State == SubSceneState::Preparing);
+			CHECK(loaded->GetComponent<SubSceneComponent>().ActivationTick == 42);
 		}
 	}
 

@@ -1,0 +1,9 @@
+{
+	"Format": "ValidationFixture",
+	"Version": 1,
+	"Scope": "Project",
+	"Codes": ["SUBSCENE_NESTED", "SUBSCENE_SETTINGS_IGNORED"],
+	"TestComponents": false,
+	"Expand": [],
+	"NonCanonical": []
+}

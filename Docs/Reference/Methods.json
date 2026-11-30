@@ -3504,6 +3504,9 @@
 							"Static": {
 								"$ref": "#/$defs/Static"
 							},
+							"SubScene": {
+								"$ref": "#/$defs/SubScene"
+							},
 							"MeshRenderer": {
 								"$ref": "#/$defs/MeshRenderer"
 							},
@@ -3950,6 +3953,80 @@
 							"Scope": {
 								"description": "What the component covers: the entity and its descendants, the entity alone, or nothing below it (an opt-out inside a static subtree).",
 								"enum": ["Subtree", "EntityOnly", "NotStatic"]
+							}
+						},
+						"additionalProperties": false
+					},
+					"SubScene": {
+						"description": "An anchor whose island, another scene, a play session places under it at a tick the simulation fixes, by script, by distance or at the start, and destroys again at an unload; the island's entities get ids derived from the anchor's.",
+						"type": "object",
+						"properties": {
+							"Scene": {
+								"description": "The island: a scene authored in world space, placed under this anchor (keep the anchor's transform the identity).",
+								"type": ["string", "null"],
+								"pattern": "^([0-9a-fA-F]{16}|Assets/.+|engine://.+)$",
+								"x-assetType": "Scene"
+							},
+							"Mode": {
+								"description": "What loads the island: scripts (Manual) or the Source entity's distance (Distance).",
+								"enum": ["Manual", "Distance"]
+							},
+							"LoadOnStart": {
+								"description": "A Manual anchor's island is placed at the session's start, with the world.",
+								"type": "boolean"
+							},
+							"Source": {
+								"description": "Distance's moving entity (the boat, the player), whose world position is measured.",
+								"type": ["string", "null"],
+								"pattern": "^([0-9a-fA-F]{6,16}|/.+)$"
+							},
+							"Center": {
+								"description": "The point Distance measures to, in the anchor's space.",
+								"type": "array",
+								"prefixItems": [
+									{
+										"type": "number"
+									},
+									{
+										"type": "number"
+									},
+									{
+										"type": "number"
+									}
+								],
+								"minItems": 3,
+								"maxItems": 3
+							},
+							"LoadDistance": {
+								"description": "Distance loads the island when Source comes within this distance of Center.",
+								"type": "number",
+								"minimum": 0
+							},
+							"UnloadDistance": {
+								"description": "Distance unloads the island when Source goes beyond this distance of Center; at least LoadDistance.",
+								"type": "number",
+								"minimum": 0
+							},
+							"ActivationDelayTicks": {
+								"description": "World ticks from a load request to the island's placement: the window its preparation has.",
+								"type": "integer",
+								"minimum": 1,
+								"maximum": 36000
+							},
+							"Proxy": {
+								"description": "The island's far silhouette, which the engine disables while the island is loaded; null for none.",
+								"type": ["string", "null"],
+								"pattern": "^([0-9a-fA-F]{6,16}|/.+)$"
+							},
+							"State": {
+								"description": "Where the island is; written by the engine only.",
+								"enum": ["Unloaded", "Preparing", "Loaded", "Unloading", "Failed"]
+							},
+							"ActivationTick": {
+								"description": "The world tick the pending or last load placed, or places, the island at; written by the engine only.",
+								"type": "integer",
+								"minimum": 0,
+								"maximum": 4294967295
 							}
 						},
 						"additionalProperties": false
@@ -9365,6 +9442,9 @@
 							"Static": {
 								"$ref": "#/$defs/Static"
 							},
+							"SubScene": {
+								"$ref": "#/$defs/SubScene"
+							},
 							"MeshRenderer": {
 								"$ref": "#/$defs/MeshRenderer"
 							},
@@ -9818,6 +9898,80 @@
 							"Scope": {
 								"description": "What the component covers: the entity and its descendants, the entity alone, or nothing below it (an opt-out inside a static subtree).",
 								"enum": ["Subtree", "EntityOnly", "NotStatic"]
+							}
+						},
+						"additionalProperties": false
+					},
+					"SubScene": {
+						"description": "An anchor whose island, another scene, a play session places under it at a tick the simulation fixes, by script, by distance or at the start, and destroys again at an unload; the island's entities get ids derived from the anchor's.",
+						"type": "object",
+						"properties": {
+							"Scene": {
+								"description": "The island: a scene authored in world space, placed under this anchor (keep the anchor's transform the identity).",
+								"type": ["string", "null"],
+								"pattern": "^([0-9a-fA-F]{16}|Assets/.+|engine://.+)$",
+								"x-assetType": "Scene"
+							},
+							"Mode": {
+								"description": "What loads the island: scripts (Manual) or the Source entity's distance (Distance).",
+								"enum": ["Manual", "Distance"]
+							},
+							"LoadOnStart": {
+								"description": "A Manual anchor's island is placed at the session's start, with the world.",
+								"type": "boolean"
+							},
+							"Source": {
+								"description": "Distance's moving entity (the boat, the player), whose world position is measured.",
+								"type": ["string", "null"],
+								"pattern": "^([0-9a-fA-F]{6,16}|/.+)$"
+							},
+							"Center": {
+								"description": "The point Distance measures to, in the anchor's space.",
+								"type": "array",
+								"prefixItems": [
+									{
+										"type": "number"
+									},
+									{
+										"type": "number"
+									},
+									{
+										"type": "number"
+									}
+								],
+								"minItems": 3,
+								"maxItems": 3
+							},
+							"LoadDistance": {
+								"description": "Distance loads the island when Source comes within this distance of Center.",
+								"type": "number",
+								"minimum": 0
+							},
+							"UnloadDistance": {
+								"description": "Distance unloads the island when Source goes beyond this distance of Center; at least LoadDistance.",
+								"type": "number",
+								"minimum": 0
+							},
+							"ActivationDelayTicks": {
+								"description": "World ticks from a load request to the island's placement: the window its preparation has.",
+								"type": "integer",
+								"minimum": 1,
+								"maximum": 36000
+							},
+							"Proxy": {
+								"description": "The island's far silhouette, which the engine disables while the island is loaded; null for none.",
+								"type": ["string", "null"],
+								"pattern": "^([0-9a-fA-F]{6,16}|/.+)$"
+							},
+							"State": {
+								"description": "Where the island is; written by the engine only.",
+								"enum": ["Unloaded", "Preparing", "Loaded", "Unloading", "Failed"]
+							},
+							"ActivationTick": {
+								"description": "The world tick the pending or last load placed, or places, the island at; written by the engine only.",
+								"type": "integer",
+								"minimum": 0,
+								"maximum": 4294967295
 							}
 						},
 						"additionalProperties": false
@@ -21836,6 +21990,9 @@
 							"Static": {
 								"$ref": "#/$defs/Static"
 							},
+							"SubScene": {
+								"$ref": "#/$defs/SubScene"
+							},
 							"MeshRenderer": {
 								"$ref": "#/$defs/MeshRenderer"
 							},
@@ -22278,6 +22435,80 @@
 							"Scope": {
 								"description": "What the component covers: the entity and its descendants, the entity alone, or nothing below it (an opt-out inside a static subtree).",
 								"enum": ["Subtree", "EntityOnly", "NotStatic"]
+							}
+						},
+						"additionalProperties": false
+					},
+					"SubScene": {
+						"description": "An anchor whose island, another scene, a play session places under it at a tick the simulation fixes, by script, by distance or at the start, and destroys again at an unload; the island's entities get ids derived from the anchor's.",
+						"type": "object",
+						"properties": {
+							"Scene": {
+								"description": "The island: a scene authored in world space, placed under this anchor (keep the anchor's transform the identity).",
+								"type": ["string", "null"],
+								"pattern": "^([0-9a-fA-F]{16}|Assets/.+|engine://.+)$",
+								"x-assetType": "Scene"
+							},
+							"Mode": {
+								"description": "What loads the island: scripts (Manual) or the Source entity's distance (Distance).",
+								"enum": ["Manual", "Distance"]
+							},
+							"LoadOnStart": {
+								"description": "A Manual anchor's island is placed at the session's start, with the world.",
+								"type": "boolean"
+							},
+							"Source": {
+								"description": "Distance's moving entity (the boat, the player), whose world position is measured.",
+								"type": ["string", "null"],
+								"pattern": "^([0-9a-fA-F]{6,16}|/.+)$"
+							},
+							"Center": {
+								"description": "The point Distance measures to, in the anchor's space.",
+								"type": "array",
+								"prefixItems": [
+									{
+										"type": "number"
+									},
+									{
+										"type": "number"
+									},
+									{
+										"type": "number"
+									}
+								],
+								"minItems": 3,
+								"maxItems": 3
+							},
+							"LoadDistance": {
+								"description": "Distance loads the island when Source comes within this distance of Center.",
+								"type": "number",
+								"minimum": 0
+							},
+							"UnloadDistance": {
+								"description": "Distance unloads the island when Source goes beyond this distance of Center; at least LoadDistance.",
+								"type": "number",
+								"minimum": 0
+							},
+							"ActivationDelayTicks": {
+								"description": "World ticks from a load request to the island's placement: the window its preparation has.",
+								"type": "integer",
+								"minimum": 1,
+								"maximum": 36000
+							},
+							"Proxy": {
+								"description": "The island's far silhouette, which the engine disables while the island is loaded; null for none.",
+								"type": ["string", "null"],
+								"pattern": "^([0-9a-fA-F]{6,16}|/.+)$"
+							},
+							"State": {
+								"description": "Where the island is; written by the engine only.",
+								"enum": ["Unloaded", "Preparing", "Loaded", "Unloading", "Failed"]
+							},
+							"ActivationTick": {
+								"description": "The world tick the pending or last load placed, or places, the island at; written by the engine only.",
+								"type": "integer",
+								"minimum": 0,
+								"maximum": 4294967295
 							}
 						},
 						"additionalProperties": false

@@ -26,6 +26,10 @@ namespace Engine {
 		uint32_t EntitiesVisited = 0;
 		uint32_t StaticCellRebuilds = 0;
 		uint32_t StaticItems = 0;
+		// M50 (Docs/Decisions/0069-m50-island-scenes-in-one-world.md decision 3E): the anchors whose island is Loaded and the
+		// entities their placements created (PlaySession::GetSubScenes).
+		uint32_t SubScenesLoaded = 0;
+		uint32_t SubSceneEntities = 0;
 	};
 
 	// The counters of `session` now. Main thread; reads only.

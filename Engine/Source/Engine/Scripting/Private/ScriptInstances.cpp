@@ -442,6 +442,11 @@ namespace Engine {
 		Invoke(key, "OnJointBreak", nullptr, false, nullptr, nullptr, &jointBreak);
 	}
 
+	void ScriptEngine::State::InvokeSubScene(InstanceKey key, bool loaded)
+	{
+		Invoke(key, loaded ? "OnSubSceneLoaded" : "OnSubSceneUnloaded");
+	}
+
 	void ScriptEngine::State::DeliverPhysics(const PhysicsEvent& event, bool is2D)
 	{
 		AssertOwner();
@@ -632,8 +637,10 @@ namespace Engine {
 					InvokePhysics(key, physics->Event, physics->Is2D);
 				else if (const AnimationEventRecord* animation = std::get_if<AnimationEventRecord>(&event))
 					InvokeAnimation(key, *animation);
+				else if (const PhysicsJointBreak* jointBreak = std::get_if<PhysicsJointBreak>(&event))
+					InvokeJointBreak(key, *jointBreak);
 				else
-					InvokeJointBreak(key, std::get<PhysicsJointBreak>(event));
+					InvokeSubScene(key, std::get<Detail::HeldSubSceneEvent>(event).Loaded);
 			}
 		}
 	}

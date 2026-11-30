@@ -5,6 +5,7 @@
 #include "Engine/Core/Random.h"
 #include "Engine/Scene/Components/CharacterControllerComponent.h"
 #include "Engine/Scene/Components/TransformComponent.h"
+#include "Engine/Scene/Components/SubSceneComponent.h"
 #include "Engine/Scene/Components/WaterComponent.h"
 #include "Engine/Scene/Entity.h"
 #include "Engine/Core/Json/JsonReader.h"
@@ -99,6 +100,15 @@ namespace Engine {
 			AddFuzzFamily(cases, "Water:SampleHeight", "water:SampleHeight(@)", invalidVectors, finiteVectors);
 			AddFuzzFamily(cases, "Water:IsUnderwater", "water:IsUnderwater(vector.zero, @)", invalidTimes, finiteTimes);
 			AddFuzzFamily(cases, "CharacterController:MoveFree", "character:MoveFree(@)", invalidVectors, finiteVectors);
+			// M50 (Docs/Decisions/0069-m50-island-scenes-in-one-world.md decision 6): the Island anchor's requests, whatever the
+			// order (a load leaves it Preparing, an unload cancels it), and its receiver and read-only fields refused. The anchor is
+			// disabled, so no SubScenes phase prepares it.
+			cases.push_back({ "SubScene:Load", "anchor:Load(); assert(anchor.State == 'Preparing')", {}, true });
+			cases.push_back({ "SubScene:Unload", "anchor:Unload(); assert(anchor.State == 'Unloaded')", {}, true });
+			cases.push_back({ "wrong sub-scene receiver", "anchor.Load(dynamic)", "SubScene:Load" });
+			cases.push_back({ "wrong sub-scene table", "anchor.Unload({})", "SubScene:Unload" });
+			cases.push_back({ "read-only sub-scene state", "anchor.State = 'Loaded'", "State" });
+			cases.push_back({ "read-only activation tick", "anchor.ActivationTick = 1", "ActivationTick" });
 			AddFuzzFamily(cases, "Time.SetTimeScale", "Time.SetTimeScale(@); assert(Time.GetTimeScale() == @)", invalidNumbers, durations);
 			AddFuzzFamily(cases, "Task.Delay", "local task = Task.Delay(@, function() end); Task.Cancel(task)", invalidNumbers, durations);
 			AddFuzzFamily(cases, "Input.IsGamepadConnected", "Input.IsGamepadConnected(@)", invalidNumbers, durations);
@@ -152,7 +162,7 @@ namespace Engine {
 							   "local kinematic = Scene.FindByName('Kinematic').RigidBody\n"
 							   "local fixed = Scene.FindByName('Fixed').RigidBody\n"
 							   "local character = Scene.FindByName('Character').CharacterController\n"
-							   "local saved = Scene.FindByName('Keeper'):GetScript(); local k = {} / 4; local water = Scene.FindByName('Pool').Water\n"
+							   "local saved = Scene.FindByName('Keeper'):GetScript(); local k = {} / 4; local water = Scene.FindByName('Pool').Water; local anchor = Scene.FindByName('Island').SubScene\n"
 							   "{}\nreturn true",
 				magnitude, item.Statement);
 		}
@@ -340,6 +350,10 @@ return true
 			// M47: the water proxy's receiver, a Rectangle at the origin with the default 20 x 20 m footprint, 5 m deep with 10 m
 			// of headroom, whose volume holds Fixed and, on its boundary, Dynamic (it floats nothing: no entity has a Buoyancy).
 			edit.CreateEntity("Pool").AddComponent<WaterComponent>(WaterComponent{ .Shape = WaterShape::Rectangle });
+			// M50: the sub-scene proxy's receiver, a disabled Manual anchor, which no SubScenes phase prepares.
+			const Entity island = edit.CreateEntity("Island");
+			island.AddComponent<SubSceneComponent>();
+			island.SetActive(false);
 			Test::AddBoxBody(edit, "FuzzBody", glm::vec3(120, 0, 0), glm::vec3(0.5f), BodyType::Dynamic);
 			REQUIRE(fixture.Call("prefab.create", Json{ { "entity", "/FuzzBody" }, { "path", "Assets/Prefabs/FuzzBody.prefab" }, { "replaceWithInstance", false } }));
 			REQUIRE(fixture.Call("entity.destroy", Json{ { "entities", Json::array({ "/FuzzBody" }) } }));

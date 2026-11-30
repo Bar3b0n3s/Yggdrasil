@@ -18,6 +18,7 @@ namespace Engine {
 	class ConstEntity;
 	class Entity;
 	class Scene;
+	class TypeRegistry;
 	class VirtualFileSystem;
 
 	// Scene files (Architecture §6, §6.2) and the one scene-copy path (§1.3: the play copy, the exported Runtime and undo all
@@ -70,6 +71,14 @@ namespace Engine {
 		// structural defect (an unrepairable one in Repair mode too); UnsupportedVersion; on error the scene is left
 		// empty.
 		[[nodiscard]] static Status FromJson(Scene& scene, const Json& document, const LoadOptions& options, LoadReport& report);
+
+		// M50 (Docs/Decisions/0069-m50-island-scenes-in-one-world.md decision 3B): `document` read exactly as a strict FromJson
+		// reads it (header, migration, structural validation, every entity's contents read and validated; `options` is Strict,
+		// asserted) but creating nothing: the validated document, migrated, with its "Entities" in canonical order, which a
+		// placement then creates one entity at a time (Scene/SubScenes.h). `report` is reset and receives what FromJson's would.
+		// Errors: as FromJson; nothing is created either way. Pure.
+		[[nodiscard]] static Result<Json> ReadDocument(const TypeRegistry& registry, const Json& document, const LoadOptions& options,
+			LoadReport& report);
 
 		// JsonReader::Parse then FromJson. Errors: Parse for invalid JSON (with line and column), and as FromJson.
 		[[nodiscard]] static Status LoadFromString(Scene& scene, std::string_view text, const LoadOptions& options, LoadReport& report);

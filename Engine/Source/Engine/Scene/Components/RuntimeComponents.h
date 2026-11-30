@@ -1,6 +1,7 @@
 #pragma once
 
 #include "Engine/Core/Base.h"
+#include "Engine/Core/UUID.h"
 
 #include <glm/glm.hpp>
 
@@ -45,6 +46,15 @@ namespace Engine {
 	// (EntityOnly is passed by). Kept by the scene on every structural change and Static write, as HierarchyDisabledTag is.
 	struct HierarchyStaticTag
 	{
+	};
+
+	// M50 (Docs/Decisions/0069-m50-island-scenes-in-one-world.md decision 3B): the entity is a root of an island that
+	// PlaceSubScene placed under the SubScene anchor `Anchor` (Scene/SubScenes.h), so the anchor's unload finds it wherever a
+	// script moved it since. Set by the placement only; never serialized, hashed or copied, so a play copy or a scene saved
+	// from play holds the island's entities as ordinary ones.
+	struct SubSceneRootTag
+	{
+		UUID Anchor{};
 	};
 
 	// Scene::DestroyEntity on a runtime scene: the entity is no longer valid (Entity::IsValid is false) and is destroyed at

@@ -42,15 +42,22 @@ namespace Engine {
 			bool Is2D = false;
 		};
 
+		// M50 (Docs/Decisions/0069-m50-island-scenes-in-one-world.md decision 3E): OnSubSceneLoaded (Loaded) or
+		// OnSubSceneUnloaded held for an anchor's instance that has not started.
+		struct HeldSubSceneEvent
+		{
+			bool Loaded = false;
+		};
+
 	}
 
 	struct ScriptEngine::State
 	{
 		using InstanceKey = Detail::ScriptInstanceKey;
 		// A fixed-step callback an instance holds until it has started: a physics callback of either world (M21), an
-		// animation event (M23, Docs/Decisions/0034-m23-contract.md decision 31), or a joint's break (M37,
-		// Docs/Decisions/0054-m37-joints.md decision 8).
-		using HeldEvent = std::variant<Detail::HeldPhysicsEvent, AnimationEventRecord, PhysicsJointBreak>;
+		// animation event (M23, Docs/Decisions/0034-m23-contract.md decision 31), a joint's break (M37,
+		// Docs/Decisions/0054-m37-joints.md decision 8), or an anchor's island placed or destroyed (M50).
+		using HeldEvent = std::variant<Detail::HeldPhysicsEvent, AnimationEventRecord, PhysicsJointBreak, Detail::HeldSubSceneEvent>;
 		// M38 (Docs/Decisions/0055-m38-runtime-locale.md decision 2): OnLocaleChanged's arguments after self.
 		struct LocaleChange
 		{
@@ -209,6 +216,8 @@ namespace Engine {
 		void InvokePhysics(InstanceKey key, const PhysicsEvent& event, bool is2D = false);
 		void InvokeAnimation(InstanceKey key, const AnimationEventRecord& event);
 		void InvokeJointBreak(InstanceKey key, const PhysicsJointBreak& jointBreak);
+		// M50: OnSubSceneLoaded (`loaded`) or OnSubSceneUnloaded, with no argument but self.
+		void InvokeSubScene(InstanceKey key, bool loaded);
 		// OnPhysicsEvent's and OnPhysics2DEvent's delivery: every instance of the receiving entity, in slot order.
 		void DeliverPhysics(const PhysicsEvent& event, bool is2D);
 		// OnPhysicsDiagnostic's and OnPhysics2DDiagnostic's script error, its callback `callback`.

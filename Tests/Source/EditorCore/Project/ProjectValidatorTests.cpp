@@ -40,6 +40,7 @@
 #include "Engine/Scene/Components/ScriptComponent.h"
 #include "Engine/Scene/Components/SpotLightComponent.h"
 #include "Engine/Scene/Components/StaticComponent.h"
+#include "Engine/Scene/Components/SubSceneComponent.h"
 #include "Engine/Scene/Entity.h"
 #include "Engine/Scene/LoadReport.h"
 #include "Engine/Scene/NavigationValidation.h"
@@ -55,6 +56,7 @@
 #include "Engine/Scene/SkyValidation.h"
 #include "Engine/Scene/SpriteValidation.h"
 #include "Engine/Scene/StaticScenery.h"
+#include "Engine/Scene/SubSceneValidation.h"
 #include "Engine/Scene/TerrainValidation.h"
 #include "Engine/Scene/WaterValidation.h"
 #include "Engine/Scripting/ScriptAssetLoads.h"
@@ -1391,13 +1393,13 @@ end
 			// arrays of their own (M36's PhysicsSurfaceDiagnosticCodes, then M37's PhysicsJointDiagnosticCodes), and phase 7's (M41's
 			// BoneAttachmentDiagnosticCodes, then M42's PlanarReflectionDiagnosticCodes), and phase 8's in train order (M43's
 			// StaticSceneryDiagnosticCodes, then M44's PhysicsMassDiagnosticCodes and PhysicsVehicleDiagnosticCodes, then M45's
-			// SkyDiagnosticCodes, then M47's WaterDiagnosticCodes); M46's ASSET_LOD_INVALID, an asset code
-			// (Asset/AssetDiagnostic.h), counted in the constant.
+			// SkyDiagnosticCodes, then M47's WaterDiagnosticCodes), and phase 9's in train order (M50's SubSceneDiagnosticCodes);
+			// M46's ASSET_LOD_INVALID, an asset code (Asset/AssetDiagnostic.h), counted in the constant.
 			CHECK(codes.size()
 				== 60 + PhysicsDiagnosticCodes.size() + Physics2DDiagnosticCodes.size() + PhysicsSurfaceDiagnosticCodes.size() + PhysicsJointDiagnosticCodes.size()
 					+ BoneAttachmentDiagnosticCodes.size() + PlanarReflectionDiagnosticCodes.size() + StaticSceneryDiagnosticCodes.size()
 					+ PhysicsMassDiagnosticCodes.size() + PhysicsVehicleDiagnosticCodes.size() + SkyDiagnosticCodes.size()
-					+ WaterDiagnosticCodes.size());
+					+ WaterDiagnosticCodes.size() + SubSceneDiagnosticCodes.size());
 			std::vector<std::string_view> sorted(codes.begin(), codes.end());
 			std::sort(sorted.begin(), sorted.end());
 			CHECK(std::adjacent_find(sorted.begin(), sorted.end()) == sorted.end());
@@ -1479,7 +1481,10 @@ end
 			CHECK(position(AssetLodInvalidCode) + 1 == position(WaterInvalidCode));
 			CHECK(position(WaterInvalidCode) + 1 == position(WaterWavesTooSteepCode));
 			CHECK(position(WaterWavesTooSteepCode) + 1 == position(PhysicsBuoyancyInvalidCode));
-			CHECK(codes.back() == PhysicsBuoyancyInvalidCode);
+			CHECK(position(PhysicsBuoyancyInvalidCode) + 1 == position(SubSceneInvalidCode));
+			CHECK(position(SubSceneInvalidCode) + 1 == position(SubSceneNestedCode));
+			CHECK(position(SubSceneNestedCode) + 1 == position(SubSceneSettingsIgnoredCode));
+			CHECK(codes.back() == SubSceneSettingsIgnoredCode);
 			CHECK(position(AudioNoListenerCode) + 1 == position(AudioMultiplePrimaryListenersCode));
 			CHECK(position(AudioMultiplePrimaryListenersCode) < position(RenderLightLimitExceededCode));
 			CHECK(position(RenderLightLimitExceededCode) < position(BuildStartSceneMissingCode));
@@ -3348,6 +3353,174 @@ end
 			CHECK(computed.front().Line > 0);
 			CHECK(computed.front().Severity == DiagnosticSeverity::Warning);
 			CHECK_FALSE(computed.front().AutoFixable);
+		}
+
+		// M50 (Scene/SubSceneValidation.h, Docs/Decisions/0069-m50-island-scenes-in-one-world.md decision 3I): an anchor without a
+		// scene, a Distance anchor without a Source and one whose Proxy is its parent are reported once each, on their fields; an
+		// anchor that can load is not.
+		TEST_CASE("ProjectValidator: SUBSCENE_INVALID reports an anchor that can never load")
+		{
+			Test::EditorTestFixture fixture("ValidatorSubScenes");
+			fixture.CreateAndOpenProject();
+			fixture.CreateAndOpenScene();
+			EditorContext& editor = fixture.GetEditor();
+			{
+				SceneEdit edit(editor, "Anchors");
+				Scene& scene = editor.GetScene();
+				const Entity boat = scene.CreateEntity("Boat");
+				SubSceneComponent loads{};
+				loads.Scene.SetHandle(AssetHandle(0x51));
+				loads.Mode = SubSceneMode::Distance;
+				loads.Source = boat.GetUUID();
+				scene.CreateEntity("Loads").AddComponent<SubSceneComponent>(loads);
+				scene.CreateEntity("NoScene").AddComponent<SubSceneComponent>();
+				SubSceneComponent noSource = loads;
+				noSource.Source = UUID();
+				scene.CreateEntity("NoSource").AddComponent<SubSceneComponent>(noSource);
+				const Entity group = scene.CreateEntity("Group");
+				SubSceneComponent hidden{};
+				hidden.Scene.SetHandle(AssetHandle(0x51));
+				hidden.Proxy = group.GetUUID();
+				scene.CreateEntity("Hidden", group).AddComponent<SubSceneComponent>(hidden);
+				REQUIRE(edit.Commit().has_value());
+			}
+			const Result<ValidationReport> report = ProjectValidator::Validate(editor, ValidationScope::Scene);
+			REQUIRE(report.has_value());
+			INFO(DescribeDiagnostics(*report));
+			std::set<std::pair<std::string, std::string>> found;
+			for (const ProjectDiagnostic& diagnostic : report->Diagnostics)
+			{
+				if (diagnostic.Code != SubSceneInvalidCode)
+					continue;
+				CHECK(diagnostic.Severity == DiagnosticSeverity::Warning);
+				CHECK(diagnostic.Component == "SubScene");
+				CHECK_FALSE(diagnostic.AutoFixable);
+				CHECK(found.emplace(diagnostic.Entity, diagnostic.Field).second);
+			}
+			const auto id = [&editor](std::string_view path)
+			{
+				return editor.GetScene().FindEntityByPath(path).GetUUID().ToString();
+			};
+			CHECK(found
+				== std::set<std::pair<std::string, std::string>>{ { id("/NoScene"), "Scene" }, { id("/NoSource"), "Source" }, { id("/Group/Hidden"), "Proxy" } });
+		}
+
+		// The validation fixture of SUBSCENE_SETTINGS_IGNORED (a world whose anchor names Assets/Scenes/Island.scene) copied with
+		// `island` as the island's file, opened in a fresh editor and validated with the project scope: its diagnostics.
+		static std::vector<ProjectDiagnostic> ValidateSubSceneProject(std::string_view island)
+		{
+			Test::EditorTestFixture fixture("ValidatorSubSceneIslands");
+			const std::filesystem::path project = fixture.GetDirectory().GetPath() / "Project";
+			std::error_code error;
+			std::filesystem::copy(Test::GetTestDataPath("Validation/SUBSCENE_SETTINGS_IGNORED/Project"), project, std::filesystem::copy_options::recursive, error);
+			REQUIRE_MESSAGE(!error, error.message());
+			REQUIRE(FileSystem::WriteFileAtomic(project / "Assets" / "Scenes" / "Island.scene", std::as_bytes(std::span(island.data(), island.size()))).has_value());
+			EditorContext& editor = fixture.GetEditor();
+			auto opened = ProjectManager::OpenProject(project / "Validation.eproj", {}, editor.GetTypeRegistry());
+			REQUIRE_MESSAGE(opened.has_value(), opened.error().ToString());
+			REQUIRE(editor.OpenProject(std::move(*opened)).has_value());
+			const Result<ValidationReport> report = ProjectValidator::Validate(editor, ValidationScope::Project);
+			REQUIRE_MESSAGE(report.has_value(), report.error().ToString());
+			return report->Diagnostics;
+		}
+
+		// An island that holds a SubScene is SUBSCENE_NESTED (an Error) on that entity in the island's file; so is a world named by
+		// a SubScene, here the island's own, on the world's anchor.
+		TEST_CASE("ProjectValidator: SUBSCENE_NESTED reports a sub-scene that holds a SubScene")
+		{
+			const std::vector<ProjectDiagnostic> diagnostics = ValidateSubSceneProject(R"({
+	"Format": "Scene",
+	"Version": 1,
+	"Name": "Island",
+	"Seed": 0,
+	"ComponentVersions": {
+		"SubScene": 1
+	},
+	"Entities": [
+		{
+			"ID": "e000000000000201",
+			"Name": "Inner",
+			"Parent": null,
+			"Active": true,
+			"Tags": [],
+			"Components": {
+				"SubScene": {
+					"Scene": "5ca1e00000000001"
+				}
+			}
+		}
+	]
+}
+)");
+			std::set<std::pair<std::string, std::string>> sites;
+			for (const ProjectDiagnostic& diagnostic : diagnostics)
+			{
+				if (diagnostic.Code != SubSceneNestedCode)
+					continue;
+				CHECK(diagnostic.Severity == DiagnosticSeverity::Error);
+				CHECK(diagnostic.Component == "SubScene");
+				sites.emplace(diagnostic.File, diagnostic.Entity);
+			}
+			// The island's inner anchor (the island named from Main.scene), and Main.scene's anchor (Main.scene named from the
+			// island's anchor).
+			CHECK(sites
+				== std::set<std::pair<std::string, std::string>>{ { "Assets/Scenes/Island.scene", "e000000000000201" }, { "Assets/Scenes/Main.scene", "e000000000000042" } });
+		}
+
+		// Each setting an island leaves to its world is one finding on its component, in the island's file: the left-out
+		// Environment and Fog, and the demoted primary Camera and AudioListener (on Primary); a Rectangle Water is kept.
+		TEST_CASE("ProjectValidator: SUBSCENE_SETTINGS_IGNORED reports each setting an island leaves to its world")
+		{
+			const std::vector<ProjectDiagnostic> diagnostics = ValidateSubSceneProject(R"({
+	"Format": "Scene",
+	"Version": 1,
+	"Name": "Island",
+	"Seed": 0,
+	"ComponentVersions": {
+		"Camera": 1,
+		"DirectionalLight": 1,
+		"Environment": 1,
+		"AudioListener": 1,
+		"Fog": 1,
+		"Water": 1
+	},
+	"Entities": [
+		{
+			"ID": "e000000000000201",
+			"Name": "IslandCamera",
+			"Parent": null,
+			"Active": true,
+			"Tags": [],
+			"Components": {
+				"Camera": {
+					"Primary": true
+				},
+				"DirectionalLight": {},
+				"Environment": {},
+				"AudioListener": {
+					"Primary": true
+				},
+				"Fog": {},
+				"Water": {
+					"Shape": "Rectangle"
+				}
+			}
+		}
+	]
+}
+)");
+			std::set<std::pair<std::string, std::string>> findings;
+			for (const ProjectDiagnostic& diagnostic : diagnostics)
+			{
+				if (diagnostic.Code != SubSceneSettingsIgnoredCode)
+					continue;
+				CHECK(diagnostic.Severity == DiagnosticSeverity::Warning);
+				CHECK(diagnostic.File == "Assets/Scenes/Island.scene");
+				CHECK(diagnostic.Entity == "e000000000000201");
+				CHECK(findings.emplace(diagnostic.Component, diagnostic.Field).second);
+			}
+			CHECK(findings
+				== std::set<std::pair<std::string, std::string>>{ { "Camera", "Primary" }, { "Environment", "" }, { "AudioListener", "Primary" }, { "Fog", "" } });
 		}
 	}
 

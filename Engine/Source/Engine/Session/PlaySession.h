@@ -20,6 +20,7 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <map>
 #include <optional>
 #include <string>
 #include <string_view>
@@ -48,6 +49,7 @@ namespace Engine {
 	class ReplayRecorder;
 	class SaveDataStore;
 	class Scene;
+	class SubSceneSystem;
 	class ScriptApiRegistry;
 	class ScriptEngine;
 	class ScriptFieldSchemaSource;
@@ -70,8 +72,8 @@ namespace Engine {
 	// The documented step order (§5.7), one value per phase in the order a tick runs them. A tick is one fixed step; the
 	// frame phase runs once per frame, and once per tick in lockstep and with a ManualClock (Tick()). M35
 	// (Docs/Decisions/0050-m35-pause-entity-state.md decision 2) classifies each phase as the world's or the UI's: while the
-	// world is paused the world's phases (NativeStep, SpriteAnimation, AnimationSystem, PhysicsPreStep to Physics2DPostStep,
-	// Particles) do not run, FixedUpdate, Tasks, Update and LateUpdate run only for the behaviours that run while the world
+	// world is paused the world's phases (M50's SubScenes, NativeStep, SpriteAnimation, AnimationSystem, PhysicsPreStep to
+	// Physics2DPostStep, Particles) do not run, FixedUpdate, Tasks, Update and LateUpdate run only for the behaviours that run while the world
 	// is paused, and every other phase (the UI's) runs as always; a phase added later is classified when it lands.
 	enum class PlaySessionPhase : uint8_t
 	{
@@ -89,6 +91,13 @@ namespace Engine {
 								 //     Simulate, with or without a canvas (without one it reads no input and keeps the interaction
 								 //     state empty). C22.3 (decisions 47 and 50) adds the step's text and editing keys and, while
 								 //     the layout holds a World canvas, the pointer's ray through the primary camera
+		SubScenes,               // 1c: SubSceneSystem::Step (M50, Docs/Decisions/0069-m50-island-scenes-in-one-world.md decision
+								 //     3C; Scene/SubScenes.h): over the SubScene anchors in canonical order, Distance's requests,
+								 //     each request's first preparation, the unloads, then the activations whose ActivationTick
+								 //     has come, the placed entities' OnCreate run (ScriptEngine::NotifyCreated); their bodies and
+								 //     OnStart come in the start flush, whose end delivers OnSubSceneLoaded and OnSubSceneUnloaded
+								 //     in canonical order of the anchors. A world phase, in Play and Simulate (Simulate runs no
+								 //     callback); it visits nothing in a scene without anchors
 		StartFlush,              // 2: the start flush (M13; empty), the only one in a tick (the frame phase runs none; the
 								 //    session's and a scene transition's startup run their own, followed by a destroy flush):
 								 //    in rounds until no instance waits, the physics bodies of changed components synchronized
@@ -335,6 +344,10 @@ namespace Engine {
 		// native block holds. Simulate ignores it, as it ignores scripts. Null: no NativeStep, no native block, every "Native."
 		// component kept as written.
 		Ref<const NativeModuleTypes> Native{};
+		// M50 (Docs/Decisions/0069-m50-island-scenes-in-one-world.md decision 3G): the documents that replace their scene
+		// assets' when a SubScene places them (the editor's open island tabs, copied at Play with their unsaved edits); every
+		// other island loads from its asset. Shared and immutable; empty in the Runtime.
+		std::map<AssetHandle, Ref<const Json>> SubSceneDocuments{};
 	};
 
 	// M43 (Docs/Decisions/0061-m43-static-scenery.md decision 3): the work of the last tick, deterministic counters of what a
@@ -435,8 +448,9 @@ namespace Engine {
 	// is paused. Scripts (Time.PauseWorld, Time.ResumeWorld) and automation (play.setWorldPaused) request it
 	// (RequestWorldPause), and each fixed step applies the latest request before anything of it runs, so a tick runs wholly
 	// paused or wholly not. While it holds:
-	//   - the world's phases do not run: NativeStep, SpriteAnimation, AnimationSystem, PhysicsPreStep to Physics2DPostStep
-	//     (so bodies keep their velocities for the resume) and the frame's Particles phase;
+	//   - the world's phases do not run: SubScenes (M50: a request waits, Preparing, and no island is placed or destroyed),
+	//     NativeStep, SpriteAnimation, AnimationSystem, PhysicsPreStep to Physics2DPostStep (so bodies keep their velocities
+	//     for the resume) and the frame's Particles phase;
 	//   - FixedUpdate, Tasks, Update and LateUpdate reach only the behaviours whose class sets RunsWhileWorldPaused (and a
 	//     test case and the tasks without an instance owner): ScriptFrameState::WorldPaused;
 	//   - the world's clock (GetWorldTick; Time.GetTick and Time.GetTime) holds, while GetTick counts on, and a world
@@ -676,6 +690,11 @@ namespace Engine {
 		// next scene transition replaces it.
 		[[nodiscard]] NavigationWorld* GetNavigation();
 		[[nodiscard]] const NavigationWorld* GetNavigation() const;
+
+		// M50 (Docs/Decisions/0069-m50-island-scenes-in-one-world.md decision 3C): the current scene's sub-scenes (Scene/SubScenes.h),
+		// the SubScenes phase's system, which a scene transition replaces with the new scene's; never null once the session is
+		// prepared.
+		[[nodiscard]] const SubSceneSystem& GetSubScenes() const;
 
 		// The state hash (§13.7, §5.1): XXH64 (seed 0) over the scene's minified canonical serialization
 		// (SceneSerializer::SaveToString, JsonStyle::Minified), followed by the tick, the Random state and the UUIDGenerator's

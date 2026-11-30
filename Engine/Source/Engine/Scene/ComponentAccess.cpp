@@ -152,6 +152,39 @@ namespace Engine {
 			}, &copy);
 		}
 
+		// M50 (Docs/Decisions/0069-m50-island-scenes-in-one-world.md decision 3A): the component's own read-only stored fields
+		// (SubScene's State and ActivationTick, which the engine writes) in a write of its JSON `written`: each keeps `kept`'s
+		// value (the current component's, or the default for an added one), and a value `written` names for one that differs
+		// from it is refused (InvalidState), so a round trip of the component's JSON still writes, while no write path changes
+		// what only the engine may.
+		static Status KeepReadOnlyFields(const ComponentInfo& info, const void* kept, void* candidate, const Json& written)
+		{
+			const auto isKept = [](const Scope<FieldInfo>& field)
+			{
+				return field->IsStored() && field->GetMeta().ReadOnly;
+			};
+			if (std::none_of(info.GetFields().begin(), info.GetFields().end(), isKept))
+				return {};
+			ObjectPtr keptCopy = info.CreateDefault();
+			info.GetType().GetOps().Copy(keptCopy.get(), kept);
+			for (const Scope<FieldInfo>& field : info.GetFields())
+			{
+				if (!isKept(field))
+					continue;
+				if (written.is_object() && written.contains(field->GetName()))
+				{
+					FieldContext keptContext;
+					keptContext.Object = keptCopy.get();
+					FieldContext candidateContext;
+					candidateContext.Object = candidate;
+					if (!(field->GetValue(candidateContext) == field->GetValue(keptContext)))
+						return MakeError(ErrorCode::InvalidState, "field '{}.{}' is read-only", info.GetName(), field->GetName());
+				}
+				field->GetType().GetOps().Copy(field->GetAddress(candidate), field->GetAddress(keptCopy.get()));
+			}
+			return {};
+		}
+
 		// A new object holding a copy of the entity's current component value.
 		static ObjectPtr CopyCurrentValue(const ComponentInfo& info, const void* current)
 		{
@@ -231,6 +264,8 @@ namespace Engine {
 			if (!reader.IsObject())
 				return MakeError(ErrorCode::Validation, "the initial value of '{}' must be an object of its fields", info->GetName());
 			ENGINE_TRY(info->FromJson(value.get(), reader, Utils::MakeWriteContext(schemas)));
+			const ObjectPtr defaults = info->CreateDefault();
+			ENGINE_TRY(Utils::KeepReadOnlyFields(*info, defaults.get(), value.get(), *initial));
 		}
 
 		static_cast<void>(ops.Add(entity));
@@ -281,6 +316,7 @@ namespace Engine {
 
 		ObjectPtr object = info->CreateDefault();
 		ENGINE_TRY(info->FromJson(object.get(), reader, Utils::MakeWriteContext(schemas)));
+		ENGINE_TRY(Utils::KeepReadOnlyFields(*info, info->GetHostOps()->GetConst(entity), object.get(), value));
 		Utils::PatchFromCopy(*info, entity, object.get());
 		return {};
 	}
@@ -297,6 +333,7 @@ namespace Engine {
 
 		ObjectPtr object = Utils::CopyCurrentValue(*info, current);
 		ENGINE_TRY(info->ApplyMergePatch(object.get(), JsonReader(patch), Utils::MakeWriteContext(schemas)));
+		ENGINE_TRY(Utils::KeepReadOnlyFields(*info, current, object.get(), patch));
 		Utils::PatchFromCopy(*info, entity, object.get());
 		return {};
 	}

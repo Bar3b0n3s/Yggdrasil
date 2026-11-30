@@ -72,7 +72,9 @@ namespace Engine {
 				// M38 (Docs/Decisions/0055-m38-runtime-locale.md decision 2), appended in landing order.
 				"OnLocaleChanged",
 				// M37 (Docs/Decisions/0054-m37-joints.md decision 8): a joint's break, appended in landing order.
-				"OnJointBreak" };
+				"OnJointBreak",
+				// M50 (Docs/Decisions/0069-m50-island-scenes-in-one-world.md decision 3E): an anchor's island, appended in landing order.
+				"OnSubSceneLoaded", "OnSubSceneUnloaded" };
 			return name.starts_with("__") || std::find(std::begin(Reserved), std::end(Reserved), name) != std::end(Reserved);
 		}
 

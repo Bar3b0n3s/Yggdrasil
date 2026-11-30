@@ -209,6 +209,12 @@ export type SsaoQuality = "Low" | "Medium" | "High"
 -- The part of the hierarchy a Static component covers.
 export type StaticScope = "Subtree" | "EntityOnly" | "NotStatic"
 
+-- What loads a SubScene anchor's island.
+export type SubSceneMode = "Manual" | "Distance"
+
+-- Where a SubScene anchor's island is; written by the engine only.
+export type SubSceneState = "Unloaded" | "Preparing" | "Loaded" | "Unloading" | "Failed"
+
 -- What a terrain stroke does.
 export type TerrainTool = "Raise" | "Lower" | "Smooth" | "Flatten" | "Paint"
 
@@ -315,7 +321,7 @@ export type MusicState = {Clip: AssetRef, Intro: AssetRef?, Volume: number, Loop
 export type NavigationRaycast = {Clear: boolean, Point: vector, Normal: vector, Fraction: number}
 
 -- The performance readout of Application.GetStats: frame-paced observations, never simulation state.
-export type PerformanceStats = {RenderAvailable: boolean, GpuAvailable: boolean, Fps: number, CpuMilliseconds: number, GpuMilliseconds: number, VisibleLights: number, DroppedLights: number, ShadowedLights: number, DrawCalls: number, Triangles: number, Particles: number, SkinnedMeshes: number, Bodies: number, ActiveBodies: number, Entities: number, ScriptHeapBytes: number, MaxShadedLights: number, CachedPointShadows: number, CachedSpotShadows: number, SsrTiles: number, SsrTracedTiles: number, SsrTracedPixels: number, PlanarReflections: number, DroppedPlanarReflections: number, TransformsUpdated: number, EntitiesVisited: number, StaticCellRebuilds: number, StaticItems: number, StaticCellsVisible: number, SkyUpdates: number, LodCrossFades: number, DistanceCulledMeshes: number, WaterSurfaces: number}
+export type PerformanceStats = {RenderAvailable: boolean, GpuAvailable: boolean, Fps: number, CpuMilliseconds: number, GpuMilliseconds: number, VisibleLights: number, DroppedLights: number, ShadowedLights: number, DrawCalls: number, Triangles: number, Particles: number, SkinnedMeshes: number, Bodies: number, ActiveBodies: number, Entities: number, ScriptHeapBytes: number, MaxShadedLights: number, CachedPointShadows: number, CachedSpotShadows: number, SsrTiles: number, SsrTracedTiles: number, SsrTracedPixels: number, PlanarReflections: number, DroppedPlanarReflections: number, TransformsUpdated: number, EntitiesVisited: number, StaticCellRebuilds: number, StaticItems: number, StaticCellsVisible: number, SkyUpdates: number, LodCrossFades: number, DistanceCulledMeshes: number, WaterSurfaces: number, SubScenesLoaded: number, SubSceneEntities: number}
 
 -- A query hit distinguishes the collider entity from its body owner.
 export type RaycastHit = {Entity: Entity, Body: Entity, Point: vector, Normal: vector, Distance: number}
@@ -455,6 +461,10 @@ declare extern type Behaviour with
 	OnLocaleChanged: (self: ScriptInstance, locale: string, previous: string) -> ()
 	-- Called once before the instance's first update, in a start flush: for a scene's entities after every OnCreate when the session or a Scene.Load or Scene.Reload starts the scene; for an entity created during the session at the next fixed step's start flush, before that tick's OnFixedUpdate (or in the running start flush, when an OnStart, or an OnCreate run by a start flush or a scene's startup, creates it), never in the frame phase, so it reads the tick's input and fixed delta whatever the frame rate. Its physics bodies exist from then on. While no tick runs (time scale 0) an entity created meanwhile gets no OnStart, and so no OnUpdate, until the first tick after the scale returns. [All modes; Runtime|Test; mutates]
 	OnStart: (self: ScriptInstance) -> ()
+	-- Called on this SubScene anchor's behaviours in the fixed step whose SubScenes phase placed its island (or at the start, for a start island), after the island's OnStart and with its bodies made, before that tick's OnFixedUpdate, in canonical order of the anchors. [All modes; Runtime|Test; mutates]
+	OnSubSceneLoaded: (self: ScriptInstance) -> ()
+	-- Called on this SubScene anchor's behaviours in the fixed step whose SubScenes phase destroyed its island, before the island's OnDestroy at that tick's destroy flush, in canonical order of the anchors. [All modes; Runtime|Test; mutates]
+	OnSubSceneUnloaded: (self: ScriptInstance) -> ()
 	-- Called when the corresponding collision or trigger transition occurs. [All modes; Runtime|Test; mutates]
 	OnTriggerEnter: (self: ScriptInstance, other: Entity) -> ()
 	-- Called when the corresponding 2D collision or trigger transition occurs. [All modes; Runtime|Test; mutates]
@@ -747,6 +757,7 @@ declare extern type Entity with
 	-- Get a component proxy, or nil when absent. [All modes; Runtime|Test; pure/read]
 	function GetComponent(self, name: "Transform"): Transform?
 	function GetComponent(self, name: "Static"): Static?
+	function GetComponent(self, name: "SubScene"): SubScene?
 	function GetComponent(self, name: "MeshRenderer"): MeshRenderer?
 	function GetComponent(self, name: "Camera"): Camera?
 	function GetComponent(self, name: "DirectionalLight"): DirectionalLight?
@@ -894,6 +905,8 @@ declare extern type Entity with
 	SpriteRenderer: SpriteRenderer?
 	-- The entity's Static component, or nil when absent. [All modes; Runtime|Test; pure/read]
 	Static: Static?
+	-- The entity's SubScene component, or nil when absent. [All modes; Runtime|Test; pure/read]
+	SubScene: SubScene?
 	-- The entity's Terrain component, or nil when absent. [All modes; Runtime|Test; pure/read]
 	Terrain: Terrain?
 	-- The entity's TerrainCollider component, or nil when absent. [All modes; Runtime|Test; pure/read]
@@ -1702,6 +1715,36 @@ declare extern type Static with
 	Scope: StaticScope
 end
 
+-- An anchor whose island, another scene, a play session places under it at a tick the simulation fixes, by script, by distance or at the start, and destroys again at an unload; the island's entities get ids derived from the anchor's.
+declare extern type SubScene with
+	-- World ticks from a load request to the island's placement: the window its preparation has. [All modes; Runtime|Test; pure/read; setter mutates]
+	ActivationDelayTicks: number
+	-- The world tick the pending or last load placed, or places, the island at; written by the engine only. [All modes; Runtime|Test; pure/read]
+	ActivationTick: number
+	-- The point Distance measures to, in the anchor's space. [All modes; Runtime|Test; pure/read; setter mutates]
+	Center: vector
+	-- Request this anchor's island: an Unloaded or Failed anchor goes Preparing with ActivationTick the world's tick now plus ActivationDelayTicks, and the SubScenes phase of that tick places it (OnSubSceneLoaded then follows); a load while Unloading keeps the island. Preparing and Loaded anchors are unchanged. Works in a play session. [All modes; Runtime|Test; mutates]
+	Load: (self: SubScene) -> ()
+	-- Distance loads the island when Source comes within this distance of Center. [All modes; Runtime|Test; pure/read; setter mutates]
+	LoadDistance: number
+	-- A Manual anchor's island is placed at the session's start, with the world. [All modes; Runtime|Test; pure/read; setter mutates]
+	LoadOnStart: boolean
+	-- What loads the island: scripts (Manual) or the Source entity's distance (Distance). [All modes; Runtime|Test; pure/read; setter mutates]
+	Mode: SubSceneMode
+	-- The island's far silhouette, which the engine disables while the island is loaded; null for none. [All modes; Runtime|Test; pure/read; setter mutates]
+	Proxy: Entity?
+	-- The island: a scene authored in world space, placed under this anchor (keep the anchor's transform the identity). [All modes; Runtime|Test; pure/read; setter mutates]
+	Scene: AssetRef?
+	-- Distance's moving entity (the boat, the player), whose world position is measured. [All modes; Runtime|Test; pure/read; setter mutates]
+	Source: Entity?
+	-- Where the island is; written by the engine only. [All modes; Runtime|Test; pure/read]
+	State: SubSceneState
+	-- Release this anchor's island: a Loaded anchor goes Unloading and the next SubScenes phase destroys the island (OnSubSceneUnloaded then follows); a Preparing one is cancelled to Unloaded. Unloaded, Unloading and Failed anchors are unchanged. Works in a play session. [All modes; Runtime|Test; mutates]
+	Unload: (self: SubScene) -> ()
+	-- Distance unloads the island when Source goes beyond this distance of Center; at least LoadDistance. [All modes; Runtime|Test; pure/read; setter mutates]
+	UnloadDistance: number
+end
+
 -- An opaque coroutine handle owned by one script VM.
 declare extern type TaskHandle with
 end
@@ -2222,7 +2265,7 @@ declare Application: {
 	GetDisplaySettings: () -> DisplaySettings,
 	-- Returns the host platform name. [All modes; Runtime|Test; pure/read]
 	GetPlatform: () -> string,
-	-- Returns the performance readout, in every configuration, Dist included: the frame loop's Fps and CPU frame time in milliseconds; the game view's last rendered frame (RenderAvailable; its GPU time summed over the passes with a GPU sample, GpuAvailable; the lights it shaded, VisibleLights at most MaxShadedLights, the cap it rendered with, DroppedLights beyond it, ShadowedLights the shadowed spot and point lights, CachedPointShadows and CachedSpotShadows those whose shadow maps it reused; its DrawCalls and Triangles; SkinnedMeshes, the meshes with a skin it deformed; and the area the SSR trace covered in the last completed frame that traced, SsrTiles, SsrTracedTiles and SsrTracedPixels; and PlanarReflections, the planar reflections it drew, DroppedPlanarReflections those past the cap of 4 or whose GPU objects, or the view's probe constants, could not be created; SkyUpdates, 1 when it regenerated its Sky's image-based light, else 0; LodCrossFades, the mesh items it drew cross-fading two levels of detail, DistanceCulledMeshes those beyond their RenderDistance's CullDistance; and WaterSurfaces, the water surfaces it drew), all 0 without a renderer; and the session's live Particles, its physics Bodies and ActiveBodies (both worlds), its Entities and the script heap in bytes; and the static scenery's counters: TransformsUpdated, the world matrices the last tick recomputed (the subtrees of the transforms written, physics' write-back of awake or parented dynamic bodies and of characters included; 0 for a tick that writes no transform), EntitiesVisited, the entities its per-tick passes visited (body owners, characters, scripted entities, audio sources, animators, emitters and UI trees, never static scenery), StaticCellRebuilds, the static cells its frame phase's extraction rebuilt (an editor view's extraction never counts), StaticItems, the static items of the last extraction's set (these four in every mode), and StaticCellsVisible, the static cells the game view's camera did not cull whole (0 without a renderer). Frame-paced, like ParticleEmitter:GetParticleCount: a fixed-step gameplay callback (OnFixedUpdate, a task, a physics, animation or UI event) raises an error; read it in OnUpdate, OnLateUpdate or a test case, and never keep it in hashed state. An edit-scene evaluation, which has no play session, raises. [All modes; Runtime|Test; pure/read]
+	-- Returns the performance readout, in every configuration, Dist included: the frame loop's Fps and CPU frame time in milliseconds; the game view's last rendered frame (RenderAvailable; its GPU time summed over the passes with a GPU sample, GpuAvailable; the lights it shaded, VisibleLights at most MaxShadedLights, the cap it rendered with, DroppedLights beyond it, ShadowedLights the shadowed spot and point lights, CachedPointShadows and CachedSpotShadows those whose shadow maps it reused; its DrawCalls and Triangles; SkinnedMeshes, the meshes with a skin it deformed; and the area the SSR trace covered in the last completed frame that traced, SsrTiles, SsrTracedTiles and SsrTracedPixels; and PlanarReflections, the planar reflections it drew, DroppedPlanarReflections those past the cap of 4 or whose GPU objects, or the view's probe constants, could not be created; SkyUpdates, 1 when it regenerated its Sky's image-based light, else 0; LodCrossFades, the mesh items it drew cross-fading two levels of detail, DistanceCulledMeshes those beyond their RenderDistance's CullDistance; and WaterSurfaces, the water surfaces it drew), all 0 without a renderer; and the session's live Particles, its physics Bodies and ActiveBodies (both worlds), its Entities and the script heap in bytes; and the static scenery's counters: TransformsUpdated, the world matrices the last tick recomputed (the subtrees of the transforms written, physics' write-back of awake or parented dynamic bodies and of characters included; 0 for a tick that writes no transform), EntitiesVisited, the entities its per-tick passes visited (body owners, characters, scripted entities, audio sources, animators, emitters and UI trees, never static scenery), StaticCellRebuilds, the static cells its frame phase's extraction rebuilt (an editor view's extraction never counts), StaticItems, the static items of the last extraction's set (these four in every mode), and StaticCellsVisible, the static cells the game view's camera did not cull whole (0 without a renderer); and the sub-scenes' SubScenesLoaded, the SubScene anchors whose island is Loaded, and SubSceneEntities, the entities those islands' placements created (both in every mode). Frame-paced, like ParticleEmitter:GetParticleCount: a fixed-step gameplay callback (OnFixedUpdate, a task, a physics, animation or UI event) raises an error; read it in OnUpdate, OnLateUpdate or a test case, and never keep it in hashed state. An edit-scene evaluation, which has no play session, raises. [All modes; Runtime|Test; pure/read]
 	GetStats: () -> PerformanceStats,
 	-- Returns the running engine version. [All modes; Runtime|Test; pure/read]
 	GetVersion: () -> string,

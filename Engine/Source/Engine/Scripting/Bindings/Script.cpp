@@ -648,6 +648,14 @@ namespace Engine {
 			behaviour.Callback("OnJointBreak", "(self: ScriptInstance, force: number, torque: number) -> ()",
 				"Called in the fixed step when this entity's HingeJoint, SliderJoint, DistanceJoint or FixedJoint breaks, after the physics step's "
 				"collision and trigger callbacks, with the force (N) and torque (N m) of the last collision step that broke it; Broken is true by then.");
+			// M50 (Docs/Decisions/0069-m50-island-scenes-in-one-world.md decision 3E): an anchor's island placed and destroyed,
+			// appended after M37's.
+			behaviour.Callback("OnSubSceneLoaded", "(self: ScriptInstance) -> ()",
+				"Called on this SubScene anchor's behaviours in the fixed step whose SubScenes phase placed its island (or at the start, for a start "
+				"island), after the island's OnStart and with its bodies made, before that tick's OnFixedUpdate, in canonical order of the anchors.");
+			behaviour.Callback("OnSubSceneUnloaded", "(self: ScriptInstance) -> ()",
+				"Called on this SubScene anchor's behaviours in the fixed step whose SubScenes phase destroyed its island, before the island's "
+				"OnDestroy at that tick's destroy flush, in canonical order of the anchors.");
 			return {};
 		}
 

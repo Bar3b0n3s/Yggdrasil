@@ -65,6 +65,9 @@ namespace Engine {
 		// M47 (Docs/Decisions/0065-m47-water.md decision 3): the Water proxy's methods and Physics.SampleWater
 		// (Bindings/WaterTests.cpp).
 		void RunWaterBindingsCoverage(RunModes mode, std::vector<ScriptApiCoverage>& snapshots);
+		// M50 (Docs/Decisions/0069-m50-island-scenes-in-one-world.md decision 3E): SubScene:Load and :Unload and their callbacks
+		// (Session/PlaySessionSubScenesTests.cpp).
+		void RunSubSceneCoverage(RunModes mode, std::vector<ScriptApiCoverage>& snapshots);
 
 	}
 
@@ -193,7 +196,8 @@ namespace Engine {
 				&Test::RunJointsBindingsCoverage,
 				&Test::RunVehiclesBindingsCoverage,
 				&Test::RunWindBindingsCoverage,
-				&Test::RunWaterBindingsCoverage
+				&Test::RunWaterBindingsCoverage,
+				&Test::RunSubSceneCoverage
 			};
 			Test::ScriptTestFixture catalog;
 			REQUIRE(catalog.Start());
@@ -831,8 +835,9 @@ return true
 					// then M22's six UI callbacks and C22.3's OnUiTextChanged and OnUiSubmit (Docs/Decisions/0033-m22-contract.md
 					// decisions 27 and 47), then M23's OnAnimationEvent (Docs/Decisions/0034-m23-contract.md decision 31), then, in
 					// phase 6's landing order, M38's OnLocaleChanged (Docs/Decisions/0055-m38-runtime-locale.md decision 2) and M37's
-					// OnJointBreak (Docs/Decisions/0054-m37-joints.md decision 8).
-					REQUIRE(group.Members.size() == 28);
+					// OnJointBreak (Docs/Decisions/0054-m37-joints.md decision 8), then phase 9's M50 OnSubSceneLoaded and
+					// OnSubSceneUnloaded (Docs/Decisions/0069-m50-island-scenes-in-one-world.md decision 3E).
+					REQUIRE(group.Members.size() == 30);
 					for (const auto& member : group.Members)
 					{
 						CHECK(member.Kind == ScriptApiMemberKind::Callback);

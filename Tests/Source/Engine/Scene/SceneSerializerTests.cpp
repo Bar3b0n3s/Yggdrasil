@@ -21,10 +21,12 @@
 #include "Engine/Scene/Components/ScriptComponent.h"
 #include "Engine/Scene/Components/SphereColliderComponent.h"
 #include "Engine/Scene/Components/StaticComponent.h"
+#include "Engine/Scene/Components/SubSceneComponent.h"
 #include "Engine/Scene/Components/TransformComponent.h"
 #include "Engine/Scene/Components/UnknownComponentsComponent.h"
 #include "Engine/Scene/Entity.h"
 #include "Engine/Scene/Prefab.h"
+#include "Engine/Scene/SubScenes.h"
 #include "Engine/Session/PlaySession.h"
 #include "Support/FixtureSchemaSource.h"
 #include "Support/Fuzz.h"
@@ -430,6 +432,20 @@ namespace Engine {
 				// A scene that loads saves again.
 				const Result<std::string> saved = SceneSerializer::SaveToString(*scene);
 				CHECK_MESSAGE(saved.has_value(), saved.error().ToString());
+				// M50 (Docs/Decisions/0069-m50-island-scenes-in-one-world.md decision 6): and a document that loads is also placed as an
+				// island under an anchor of a world, which either places it whole or changes nothing.
+				if (const Result<Json> document = JsonReader::Parse(mutated))
+				{
+					const Scope<Scene> world = setup.CreateEmptyScene();
+					const Entity anchor = world->CreateEntity("Anchor");
+					anchor.AddComponent<SubSceneComponent>();
+					LoadReport placementReport;
+					const Result<SubScenePlacement> placed = PlaceSubScene(*world, anchor, *document, {}, placementReport);
+					if (placed.has_value())
+						CHECK(world->GetEntityCount() == 1 + placed->Entities.size());
+					else
+						CHECK(world->GetEntityCount() == 1);
+				}
 				return true;
 			});
 			if (Test::IsFuzzSample(run.Range))

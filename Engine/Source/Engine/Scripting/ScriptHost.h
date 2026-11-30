@@ -258,6 +258,14 @@ namespace Engine {
 		// records requests only), and every other host (the edit evaluation, test fixtures without a session) keeps the
 		// default, null, for which those calls raise "audio is unavailable".
 		[[nodiscard]] virtual SessionMusic* GetMusic() { return nullptr; }
+		// M50 (Docs/Decisions/0069-m50-island-scenes-in-one-world.md decision 3E): SubScene:Load (`load`) and SubScene:Unload of
+		// the anchor `anchor`, at the world's clock (SubSceneSystem::Request: Preparing with ActivationTick, Unloading, or a
+		// cancel). A play session's host forwards it to its sub-scenes; every other host (the edit evaluation, test fixtures
+		// without a session) keeps the default, Unsupported.
+		[[nodiscard]] virtual Status RequestSubScene(UUID /*anchor*/, bool /*load*/)
+		{
+			return MakeError(ErrorCode::Unsupported, "this host has no sub-scenes: SubScene:Load and SubScene:Unload work in a play session");
+		}
 	private:
 		static constexpr std::string_view NoSaveDataReason = "this host has no save data: SaveData works in a play session";
 	};
