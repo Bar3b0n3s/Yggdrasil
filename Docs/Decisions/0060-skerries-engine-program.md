@@ -955,7 +955,8 @@ The shared integration files (`premake5.lua`, `Dependencies.lua`, `ModuleRules.j
 | FeatureTest `Scaffold/Scaffolds.json` and `Suites.jsonl` | append in train order | `Replays.jsonl` is never touched. |
 | `Engine/Source/Engine/Core/BuildId.h` | M52 | 0.10.0. |
 | Architecture, the Roadmap, `Docs/Backlog.md`, the skills, AGENTS.md (the lead's lists) | merged by hand | As "Tooling and documents". |
-| `Scene/RenderAnnotations.cpp`, `Scripting/Bindings/Physics.cpp`, `PhysicsWorld.{h,cpp}` (but as M49's row says), `Physics2DWorld.h`, the pak format, `Migrations`, `Lint.py`, `Scene.slang`, `Shadow.slang`, `Terrain.slang`, `ForwardPipelines.{h,cpp}`, `RenderPrepare.{h,cpp}` | none | No phase 9 milestone changes them. One that finds it must takes an amendment here on main. |
+| `Scene/RenderAnnotations.{h,cpp}` | M52 alone (amended 2026-11-30, M52's W52.1 review) | `EvaluateRenderSceneValidation` takes the project's render-layer list and extracts with it, as `CheckRenderScene` passes it from the project's settings: an empty list would turn a layered scene's static cache to a full pass and back at every `project.validate`. |
+| `Scripting/Bindings/Physics.cpp`, `PhysicsWorld.{h,cpp}` (but as M49's row says), `Physics2DWorld.h`, the pak format, `Migrations`, `Lint.py`, `Scene.slang`, `Shadow.slang`, `Terrain.slang`, `ForwardPipelines.{h,cpp}`, `RenderPrepare.{h,cpp}` | none | No phase 9 milestone changes them. A milestone that must change one takes an amendment here on main first. |
 
 ### The merge train, the landing and the gate
 
