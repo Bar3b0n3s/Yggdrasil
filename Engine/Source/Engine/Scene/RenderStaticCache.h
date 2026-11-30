@@ -136,11 +136,10 @@ namespace Engine {
 			Ref<const RenderStaticCell> Published{};
 			bool Dirty = false;
 		};
-		// M52: RefreshLayerMasks' memo entry of an entity index (entt::to_entity): the entity's resolved mask while Pass is
-		// m_MaskPass and Handle the entity's (a recycled index is another entity).
+		// M52: RefreshLayerMasks' memo entry of an entity index (entt::to_entity): the entity's resolved mask, valid while Pass
+		// is m_MaskPass. Nothing is created or destroyed during a pass, so a recycled index meets only an earlier pass's entry.
 		struct MaskMemoEntry
 		{
-			entt::entity Handle{ entt::null };
 			uint32_t Pass = 0;
 			uint32_t Mask = 0;
 		};

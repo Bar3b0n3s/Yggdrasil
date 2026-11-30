@@ -488,8 +488,9 @@ namespace Engine {
 		// item's mask again in one pass, each item taking its own RenderLayer or its parent's mask, an ancestor resolved once a
 		// pass (RefreshLayerMasks' memo) and a sibling taking its predecessor's parent's mask. Every item's mask is
 		// ResolveRenderLayerMask's, across several passes: a reparent under another layer (a stale memo entry of the pass
-		// before must not count), siblings under one parent, an item with its own RenderLayer, an undeclared name, an ancestor
-		// three levels up, and an entity index the scene reuses after a destruction.
+		// before must not count), siblings under one parent, an item with its own RenderLayer, an undeclared name and an ancestor
+		// three levels up; last, a cube made after a destruction checks the item path of an index the scene may reuse (the
+		// static cache's slots key an item by its handle; the memo records ancestors only, never this leaf).
 		TEST_CASE("RenderStaticCache: a structural change resolves every static item's layer as ResolveRenderLayerMask does")
 		{
 			Test::SceneTestFixture fixture;
@@ -542,7 +543,7 @@ namespace Engine {
 			TransformSystem::Update(scene);
 			CHECK(checkMasks() == 6);
 			// The Monitor branch moves under the Minimap root (its own RenderLayer still decides) and the loose cube is destroyed;
-			// then an entity made after it may reuse its index.
+			// then a cube made after it may reuse its index, which checks the cache's item path, not the memo.
 			REQUIRE(scene.SetParent(monitor, minimap));
 			scene.DestroyEntity(loose);
 			TransformSystem::Update(scene);

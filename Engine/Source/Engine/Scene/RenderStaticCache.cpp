@@ -470,7 +470,7 @@ namespace Engine {
 		{
 			const entt::entity handle = current.GetHandle();
 			const auto index = static_cast<size_t>(entt::to_entity(handle));
-			if (index < m_MaskMemo.size() && m_MaskMemo[index].Pass == m_MaskPass && m_MaskMemo[index].Handle == handle)
+			if (index < m_MaskMemo.size() && m_MaskMemo[index].Pass == m_MaskPass)
 			{
 				mask = m_MaskMemo[index].Mask;
 				break;
@@ -488,7 +488,7 @@ namespace Engine {
 			const auto index = static_cast<size_t>(entt::to_entity(handle));
 			if (index >= m_MaskMemo.size())
 				m_MaskMemo.resize(index + 1);
-			m_MaskMemo[index] = { .Handle = handle, .Pass = m_MaskPass, .Mask = mask };
+			m_MaskMemo[index] = { .Pass = m_MaskPass, .Mask = mask };
 		}
 		return mask;
 	}
