@@ -3,6 +3,7 @@
 
 #include "Engine/Asset/AssetManager.h"
 #include "Engine/Asset/FoliageData.h"
+#include "Engine/Core/Profiler.h"
 #include "Engine/Scene/Components/FoliageComponent.h"
 #include "Engine/Scene/Components/IDComponent.h"
 #include "Engine/Scene/Components/RuntimeComponents.h"
@@ -118,6 +119,7 @@ namespace Engine {
 
 	void PhysicsSystem::State::SynchronizeFoliage(bool all, bool transforms, std::set<UUID>& woken)
 	{
+		ENGINE_PROFILE_SCOPE("PhysicsSystem::SynchronizeFoliage");
 		Scene& scene = *Specification.RuntimeScene;
 		const uint64_t structure = scene.GetStructureRevision();
 		const uint64_t assets = Specification.Assets != nullptr ? Specification.Assets->GetVersionRevision() : 0;
@@ -303,45 +305,47 @@ namespace Engine {
 					.WithHint("thin the Foliage's colliding layers, give fewer layers a Collider, or remove bodies elsewhere in the scene"));
 			return {};
 		}
-		std::vector<Ref<const PhysicsShape>> shapes;
-		shapes.reserve(cells->size());
-		for (const FoliageColliderCell& cell : *cells)
+		// Each cell's shape, then the cells' bodies made as one batch in cell order (decision 3G): all of them or none, so the
+		// Foliage collides as a whole or not at all.
+		BodyDescription body;
+		body.MotionType = PhysicsMotionType::Static;
+		body.Pose = Utils::GetFoliageWorldPose(entity, world);
+		body.Layer = layer;
+		body.Friction = foliage.Friction;
+		body.Restitution = foliage.Restitution;
+		body.UserData = id.GetValue();
+		std::vector<BodyDescription> descriptions(cells->size(), body);
 		{
-			Result<Ref<const PhysicsShape>> shape = PhysicsShape::Create(cell.Shape);
-			if (!shape)
+			ENGINE_PROFILE_SCOPE("PhysicsFoliage::Shapes");
+			for (size_t index = 0; index < cells->size(); ++index)
 			{
-				RaiseBodyError(plan, std::move(shape).error().WithContext(std::format("in the foliage cell ({}, {})", cell.Key.x, cell.Key.y)));
-				return {};
-			}
-			shapes.push_back(std::move(*shape));
-		}
-
-		BodyDescription description;
-		description.MotionType = PhysicsMotionType::Static;
-		description.Pose = Utils::GetFoliageWorldPose(entity, world);
-		description.Layer = layer;
-		description.Friction = foliage.Friction;
-		description.Restitution = foliage.Restitution;
-		description.UserData = id.GetValue();
-		std::vector<PhysicsFoliageBody> bodies;
-		bodies.reserve(cells->size());
-		for (size_t index = 0; index < cells->size(); ++index)
-		{
-			description.Shape = shapes[index];
-			const Result<BodyHandle> body = World->CreateBody(description);
-			if (!body)
-			{
-				// None of them, so the Foliage collides as a whole or not at all.
-				for (const PhysicsFoliageBody& made : bodies)
+				const FoliageColliderCell& cell = (*cells)[index];
+				Result<Ref<const PhysicsShape>> shape = PhysicsShape::Create(cell.Shape);
+				if (!shape)
 				{
-					World->DestroyBody(made.Handle);
-					FoliageBodies.erase(made.Handle.GetValue());
+					RaiseBodyError(plan, std::move(shape).error().WithContext(std::format("in the foliage cell ({}, {})", cell.Key.x, cell.Key.y)));
+					return {};
 				}
-				RaiseBodyError(plan, body.error());
-				return {};
+				descriptions[index].Shape = std::move(*shape);
 			}
-			bodies.push_back(PhysicsFoliageBody{ .Cell = (*cells)[index].Key, .Handle = *body });
-			FoliageBodies[body->GetValue()] = id;
+		}
+		const Result<std::vector<BodyHandle>> made = [this, &descriptions]()
+		{
+			ENGINE_PROFILE_SCOPE("PhysicsFoliage::Bodies");
+			return World->CreateBodies(descriptions);
+		}();
+		if (!made)
+		{
+			RaiseBodyError(plan, made.error());
+			return {};
+		}
+		std::vector<PhysicsFoliageBody> bodies;
+		bodies.reserve(made->size());
+		for (size_t index = 0; index < made->size(); ++index)
+		{
+			const BodyHandle cellBody = (*made)[index];
+			bodies.push_back(PhysicsFoliageBody{ .Cell = (*cells)[index].Key, .Handle = cellBody });
+			FoliageBodies[cellBody.GetValue()] = id;
 		}
 		return bodies;
 	}

@@ -7,6 +7,7 @@
 #include "Engine/Asset/MeshData.h"
 #include "Engine/Asset/TerrainGeometry.h"
 #include "Engine/Core/Assert.h"
+#include "Engine/Core/Profiler.h"
 #include "Engine/Reflection/FuzzySuggest.h"
 #include "Engine/Scene/Components/BoxColliderComponent.h"
 #include "Engine/Scene/Components/CapsuleColliderComponent.h"
@@ -789,6 +790,7 @@ namespace Engine {
 	Result<std::vector<FoliageColliderCell>> DescribeFoliageColliders(ConstEntity entity, const FoliageData& instances, AssetManager* assets,
 		PhysicsMeshShapeCache* meshShapes)
 	{
+		ENGINE_PROFILE_SCOPE("DescribeFoliageColliders");
 		const FoliageComponent& foliage = entity.GetComponent<FoliageComponent>();
 		const glm::mat4 bakedScale = glm::scale(glm::mat4(1.0f), TransformSystem::GetWorldScale(entity));
 		std::map<std::pair<int32_t, int32_t>, std::vector<ColliderShapeDescription>> cells;

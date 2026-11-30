@@ -223,12 +223,12 @@
 //     its instances holding a collider (PhysicsComposition.h's foliage colliders, PhysicsBodyOrigin::Foliage), at its
 //     entity's world pose, on its CollisionLayer (an unknown name: layer 0 with PHYSICS_UNKNOWN_LAYER) with its Friction and
 //     Restitution. They are made after every composed body, in canonical order of the Foliage entities and then cell order,
-//     and kept apart from the composition's bodies: physics.bodyInfo of a Foliage's entity reports its composed body, never a
-//     cell's. A Foliage whose bodies do not all fit MaxBodies beside the bodies the world holds makes none and reports
-//     PHYSICS_LIMIT_EXCEEDED (Subject "bodies") on its entity, and is made again at each synchronization at which they fit,
-//     in canonical order; bodies composed later in a session that the world refuses follow MaxBodies' first-come rule, as
-//     every body does. One whose instances do not load or whose cell shape is refused makes none and reports
-//     PHYSICS_INVALID_SHAPE.
+//     each Foliage's as one batch (PhysicsWorld::CreateBodies, all or none), and kept apart from the composition's bodies:
+//     physics.bodyInfo of a Foliage's entity reports its composed body, never a cell's. A Foliage whose bodies do not all
+//     fit MaxBodies beside the bodies the world holds makes none and reports PHYSICS_LIMIT_EXCEEDED (Subject "bodies") on its
+//     entity, and is made again at each synchronization at which they fit, in canonical order; bodies composed later in a
+//     session that the world refuses follow MaxBodies' first-come rule, as every body does. One whose instances do not load
+//     or whose cell shape is refused makes none and reports PHYSICS_INVALID_SHAPE.
 //   - Synchronization. After the vehicles of every rebuild, in SynchronizeBodies whenever it runs (a component, joint,
 //     vehicle or Foliage change), and in PreStep: each visits every Foliage when one changed or the scene's structure revision
 //     or the asset manager's version revision moved, and otherwise the Foliage refused for MaxBodies whose bodies now fit and,
