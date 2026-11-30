@@ -1,0 +1,267 @@
+{
+	"Format": "Replay",
+	"Version": 5,
+	"Scene": {
+		"Handle": "f24c762c53943093",
+		"Path": "Assets/Scenes/SubScenes.scene"
+	},
+	"Parameters": {},
+	"Seed": 1414,
+	"FixedHz": 64,
+	"EngineVersion": "0.9.0",
+	"Config": "Editor",
+	"SaveData": {},
+	"Locale": "fr-CA",
+	"Fingerprint": {
+		"Entities": [
+			{
+				"Id": "0cb9811dfddc3361",
+				"Path": "/Ferry",
+				"Hash": "7913bbd4a80b8b94",
+				"Components": {
+					"Transform": "7adb02671c81fad3",
+					"MeshRenderer": "f3111dc3c6cae010",
+					"Script": "fd5403bd17ea700f"
+				}
+			},
+			{
+				"Id": "24370ad5fad4f38a",
+				"Path": "/Landing",
+				"Hash": "e37aa53ba65caa5a",
+				"Components": {
+					"Transform": "33ef92b39d0ecc42",
+					"SubScene": "fd4914cac5ad2435",
+					"Script": "18c6a147885f6ffb"
+				}
+			},
+			{
+				"Id": "4c0960605aa018b5",
+				"Path": "/Landing/Rocks",
+				"Hash": "edaabfe923603c1f",
+				"Components": {
+					"Transform": "82125f902860db21",
+					"Static": "7a2083cfe4edccd9"
+				}
+			},
+			{
+				"Id": "605187665316f4ea",
+				"Path": "/Sun",
+				"Hash": "34cf9e17ebaf5ae5",
+				"Components": {
+					"Transform": "a410a125b219ba59",
+					"DirectionalLight": "60bab90e2cb40d0e"
+				}
+			},
+			{
+				"Id": "74420d574bdb6c7e",
+				"Path": "/Landing/Overlook",
+				"Hash": "df8ee810fc0f4b36",
+				"Components": {
+					"Transform": "28bd8f333a2e1532",
+					"Camera": "388a42eb3c102748"
+				}
+			},
+			{
+				"Id": "7e0cb019f95cef86",
+				"Path": "/Camera",
+				"Hash": "fc77570fbe2de4ef",
+				"Components": {
+					"Transform": "e65c5869d2565341",
+					"Camera": "8509390a2ff98dfc"
+				}
+			},
+			{
+				"Id": "963c45d43f8e4814",
+				"Path": "/Sea",
+				"Hash": "6220c1c7d5afe9cb",
+				"Components": {
+					"Transform": "82125f902860db21",
+					"Water": "06e7e2da7e724347"
+				}
+			},
+			{
+				"Id": "ac3bc7193f7eb105",
+				"Path": "/Sky",
+				"Hash": "2d6c4dbb8526dc2d",
+				"Components": {
+					"Transform": "82125f902860db21",
+					"Sky": "96b765d007984179"
+				}
+			},
+			{
+				"Id": "c766f51b2e1efdc0",
+				"Path": "/IslandAProxy",
+				"Hash": "a4d89549f5e552b6",
+				"Components": {
+					"Transform": "d3feb7c7fa73f752",
+					"MeshRenderer": "f433c3ab9a1171d2"
+				}
+			},
+			{
+				"Id": "e1c83a6984287b4f",
+				"Path": "/Landing/Totem",
+				"Hash": "c8a0950390e0074f",
+				"Components": {
+					"Transform": "1bbdcc0d124e41ee",
+					"MeshRenderer": "f3111dc3c6cae010",
+					"AudioSource": "61256cd2fcd17549",
+					"Script": "721459585222cafe"
+				}
+			},
+			{
+				"Id": "e3dbc66be1eec654",
+				"Path": "/Landing/Rocks/Stone",
+				"Hash": "39ebb7ac46784443",
+				"Components": {
+					"Transform": "18118e4587f143f7",
+					"MeshRenderer": "f433c3ab9a1171d2"
+				}
+			},
+			{
+				"Id": "f044e5e97f346898",
+				"Path": "/IslandB",
+				"Hash": "cc0deed17d8f334d",
+				"Components": {
+					"Transform": "82125f902860db21",
+					"SubScene": "df4f0060d94e1220",
+					"Script": "18c6a147885f6ffb"
+				}
+			},
+			{
+				"Id": "fd07f93dfc35bb4d",
+				"Path": "/IslandA",
+				"Hash": "1bb9e872cacd1e65",
+				"Components": {
+					"Transform": "82125f902860db21",
+					"SubScene": "4c8e8c74ed9eedfa",
+					"Script": "18c6a147885f6ffb"
+				}
+			},
+			{
+				"Id": "fe68390597b1174d",
+				"Path": "/Landing/Rocks/Ledge",
+				"Hash": "3f3057fa8cc723b3",
+				"Components": {
+					"Transform": "e3ee5d143ce715e4",
+					"MeshRenderer": "f3111dc3c6cae010",
+					"RigidBody": "cea9cf4aa5bfe949",
+					"BoxCollider": "5c8184944c7a623b"
+				}
+			}
+		],
+		"Assets": [
+			{
+				"Handle": "0e67c63d013c17d5",
+				"Path": "Assets/Scenes/SubScenes/IslandA.scene",
+				"Type": "Scene",
+				"Hash": "41637d5415012194"
+			},
+			{
+				"Handle": "3a85473d2e04e084",
+				"Path": "Assets/Scripts/SubScenes/Harbour.luau",
+				"Type": "Script",
+				"Hash": "98c9cb13c49f3798"
+			},
+			{
+				"Handle": "4fb2737cd09f3b8c",
+				"Path": "Assets/Scripts/SubScenes/Ferry.luau",
+				"Type": "Script",
+				"Hash": "51fa29ed9d794e9c"
+			},
+			{
+				"Handle": "57e9754aa8546eed",
+				"Path": "Assets/Audio/Beep.sfx",
+				"Type": "AudioClip",
+				"Hash": "fad483954f94cf0b"
+			},
+			{
+				"Handle": "bf79c45a92d98d7b",
+				"Path": "Assets/Scenes/SubScenes/IslandB.scene",
+				"Type": "Scene",
+				"Hash": "ddee4546cceb25b1"
+			},
+			{
+				"Handle": "dc64a954b7f36871",
+				"Path": "Assets/Scripts/SubScenes/Islander.luau",
+				"Type": "Script",
+				"Hash": "73bbb807311a41fd"
+			}
+		]
+	},
+	"Events": [
+		{
+			"Tick": 9,
+			"Type": "Key",
+			"State": "Down",
+			"Key": "D"
+		},
+		{
+			"Tick": 180,
+			"Type": "Key",
+			"State": "Up",
+			"Key": "D"
+		},
+		{
+			"Tick": 184,
+			"Type": "Key",
+			"State": "Down",
+			"Key": "F"
+		},
+		{
+			"Tick": 185,
+			"Type": "Key",
+			"State": "Up",
+			"Key": "F"
+		},
+		{
+			"Tick": 193,
+			"Type": "Key",
+			"State": "Down",
+			"Key": "A"
+		},
+		{
+			"Tick": 276,
+			"Type": "Key",
+			"State": "Up",
+			"Key": "A"
+		}
+	],
+	"Expect": [
+		{
+			"Tick": 60,
+			"Luau": "local ferry = Scene.FindByName(\"Ferry\")\nlocal x = ferry.Transform.WorldPosition.x\nreturn ferry:GetScript().Autopilot == false and x > -20 and x < -10\n\tand Scene.FindByName(\"IslandA\").SubScene.State == \"Unloaded\""
+		},
+		{
+			"Tick": 240,
+			"Luau": "local x = Scene.FindByName(\"Ferry\").Transform.WorldPosition.x\nreturn Scene.FindByName(\"IslandA\").SubScene.State == \"Loaded\"\n\tand Scene.FindByName(\"IslandB\").SubScene.State == \"Loaded\" and x < -3 and x > -11.9"
+		},
+		{
+			"Tick": 300,
+			"Luau": "local harbour = Scene.FindByName(\"IslandA\"):GetScript()\nreturn Scene.FindByName(\"IslandA\").SubScene.State == \"Unloaded\" and harbour.Loads == 1\n\tand harbour.Unloads == 1 and Scene.FindByName(\"IslandB\").SubScene.State == \"Loaded\"\n\tand Scene.FindByName(\"Ferry\"):GetScript().Calls == 1 and Scene.FindByName(\"IslandAProxy\"):IsActive()"
+		}
+	],
+	"Checkpoints": [
+		{
+			"Tick": 60,
+			"StateHash": "214b174abd2768b1"
+		},
+		{
+			"Tick": 120,
+			"StateHash": "01a519c7e2cae1b2"
+		},
+		{
+			"Tick": 180,
+			"StateHash": "c5754e91ff8235ad"
+		},
+		{
+			"Tick": 240,
+			"StateHash": "0280f16def3832d2"
+		},
+		{
+			"Tick": 300,
+			"StateHash": "21232f91149ef05d"
+		}
+	],
+	"FinalTick": 316,
+	"FinalStateHash": "451e3fa816af5ac5"
+}

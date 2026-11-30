@@ -100,7 +100,8 @@ return Script.Define("Harbour", Harbour)
 - **The entity cap.** Validation and the export cannot add a world and its islands against `Simulation.MaxEntities`:
   a load past the cap fails as `Failed` and is logged. Keep the largest crossing's world and loaded islands under the
   cap, or raise it.
-- **An activation costs its tick:** the whole island is created in one fixed step. Keep islands' scenery `Static` and
+- **An activation costs its tick:** the whole island is created in one fixed step (about 23 ms in Release for a
+  1,500-entity island beside a 6,000-entity world, Perf.py's `subScenes` part). Keep islands' scenery `Static` and
   their anchors at the world's root.
 
 ## Counters

@@ -295,7 +295,7 @@ class PerfTests(unittest.TestCase):
         self.assertEqual(perf.BUDGETS[Perf.STATIC_METRIC], 2.0)
         self.assertNotIn(Perf.STATE_HASH_METRIC, perf.BUDGETS)
         # The parts phase 8 added, in train order (ADR 0060's ledger): M43's staticScenery, then M47's water.
-        self.assertEqual(Perf.CAPTURE_PARTS[-2:], ("staticScenery", "water"))
+        self.assertEqual(Perf.CAPTURE_PARTS[5:7], ("staticScenery", "water"))
 
     def test_the_static_scenery_is_captured_only_when_the_game_view_drew_its_static_set_alone(self) -> None:
         # The frame per rendered tick of the generated scene, and its play.state round trip less the median of an empty
@@ -356,6 +356,66 @@ class PerfTests(unittest.TestCase):
                 self.assertEqual(dropped.metrics, [])
                 self.assertEqual(len(dropped.warnings), 1)
                 self.assertIn("not captured", dropped.warnings[0])
+
+    def test_the_sub_scenes_part_cycles_a_1500_entity_island_beside_a_6000_entity_world(self) -> None:
+        # M50 (Docs/Decisions/0069-m50-island-scenes-in-one-world.md decisions 3K and 3N): the island is 1,500 entities
+        # under its Static root but for its light, the world 6,000 static meshes under its Static root beside its
+        # camera, sun, mover and anchor, each child made after its parent, in edit.batch calls of at most 1,000 ops; the
+        # activation's budget is 16 ms, the unload has none, and the part is phase 9's first (ADR 0060's ledger).
+        for ops, count, root in ((Perf.sub_scenes_island_ops(), 1500, "/IslandRoot"),
+                                 (Perf.sub_scenes_world_ops(), 6005, "/Scenery")):
+            self.assertEqual(len(ops), count)
+            made: set[str] = set()
+            for op in ops:
+                params = op["params"]
+                parent = params.get("parent")
+                if parent is not None:
+                    self.assertIn(parent, made)
+                    self.assertTrue(parent.startswith(root))
+                made.add(f"{parent or ''}/{params['name']}")
+            batches = Perf.batches(ops)
+            self.assertTrue(all(0 < len(batch) <= Perf.EDIT_BATCH_OPS for batch in batches))
+            self.assertEqual([op for batch in batches for op in batch], ops)
+        island = Perf.sub_scenes_island_ops()
+        self.assertEqual(sum(1 for op in island if "RigidBody" in op["params"]["components"]), 50)
+        self.assertEqual(sum(1 for op in island if "Script" in op["params"]["components"]), 20)
+        world = Perf.sub_scenes_world_ops()
+        self.assertEqual(sum(1 for op in world if op["params"].get("parent") == "/Scenery"), 6000)
+        anchor = next(op["params"] for op in world if op["params"]["name"] == "Island")
+        self.assertEqual(anchor["components"]["SubScene"], {"Scene": Perf.SUB_SCENES_ISLAND, "ActivationDelayTicks": 1})
+        self.assertEqual(perf.BUDGETS[Perf.SUB_SCENES_ACTIVATE_METRIC], 16.0)
+        self.assertNotIn(Perf.SUB_SCENES_UNLOAD_METRIC, perf.BUDGETS)
+        self.assertEqual(Perf.CAPTURE_PARTS[-1], "subScenes")
+
+    def test_a_sub_scene_tick_is_its_fixed_step_and_frame_phase_with_each_rows_own_time(self) -> None:
+        # M50: a tick whose fixed step holds a placement is that step plus the frame phase after it on its thread; each
+        # row's zones inside either are summed without the canonical copies nested in them (those count as their own
+        # row). Durations in us; another thread's zones and a step without a placement count nothing.
+        def zone(name: str, ts: float, dur: float, tid: int = 1) -> dict[str, Any]:
+            return {"ph": "X", "name": name, "ts": ts, "dur": dur, "tid": tid}
+
+        events = [
+            zone("PlaySession::FixedStep", 0, 1000), zone("PlaySession::FrameUpdate", 1100, 400),
+            zone("PlaySession::FixedStep", 2000, 5000), zone("SubScenes::Place", 2100, 1000),
+            zone("Scene::CanonicalOrder", 2200, 100), zone("ScriptEngine::RebuildSceneLookup", 3200, 300),
+            zone("Scene::CanonicalOrder", 3250, 50), zone("PhysicsSystem::Compose", 4000, 600),
+            zone("PlaySession::FrameUpdate", 7100, 900), zone("RenderStaticCache::CheckOrder", 7200, 200),
+            zone("PlaySession::FixedStep", 2000, 5000, tid=2), zone("SubScenes::Place", 2100, 1000, tid=3),
+            zone("PlaySession::FixedStep", 9000, 800), zone("SubScenes::Unload", 9100, 100),
+        ]
+        activations = Perf.sub_scene_ticks(events, Perf.SUB_SCENES_PLACE_ZONE)
+        self.assertEqual(len(activations), 1)
+        tick = activations[0]
+        self.assertAlmostEqual(tick["tickMs"], 5.9)
+        self.assertAlmostEqual(tick["Scene::CanonicalOrder"], 0.15)
+        self.assertAlmostEqual(tick["ScriptEngine::RebuildSceneLookup"], 0.25)
+        self.assertAlmostEqual(tick["PhysicsSystem::Compose"], 0.6)
+        self.assertAlmostEqual(tick["RenderStaticCache::CheckOrder"], 0.2)
+        self.assertAlmostEqual(tick["PhysicsSystem::RecordHierarchy"], 0.0)
+        self.assertAlmostEqual(tick["SubScenes::Place"], 0.9)
+        unloads = Perf.sub_scene_ticks(events, Perf.SUB_SCENES_UNLOAD_ZONE)
+        self.assertEqual(len(unloads), 1)
+        self.assertAlmostEqual(unloads[0]["tickMs"], 0.8)
 
     def test_a_profiler_traces_zone_has_its_mean_duration(self) -> None:
         # M43: the static scenery's extraction part, from a profiler.capture trace (Chrome trace JSON, durations in us).
