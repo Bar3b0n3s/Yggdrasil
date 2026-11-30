@@ -418,7 +418,7 @@
 		},
 		{
 			"Name": "AbiMacroInSource",
-			"Description": "#define and #undef of ABI-relevant configuration macros (Jolt, vulkan.hpp, glm) in a source file; IMGUI_DEFINE_MATH_OPERATORS is the allowed control.",
+			"Description": "#define and #undef of ABI-relevant configuration macros (Jolt, vulkan.hpp, glm, meshoptimizer, libunibreak) in a source file; IMGUI_DEFINE_MATH_OPERATORS is the allowed control.",
 			"Steps": [
 				"includes",
 				"banned"
@@ -443,6 +443,21 @@
 					"Code": "banned-abi-macro",
 					"File": "Engine/Source/Engine/Physics/Private/JoltBody.cpp",
 					"Line": 6
+				},
+				{
+					"Code": "banned-abi-macro",
+					"File": "Engine/Source/Engine/Physics/Private/JoltBody.cpp",
+					"Line": 7
+				},
+				{
+					"Code": "banned-abi-macro",
+					"File": "Engine/Source/Engine/Physics/Private/JoltBody.cpp",
+					"Line": 8
+				},
+				{
+					"Code": "banned-abi-macro",
+					"File": "Engine/Source/Engine/Physics/Private/JoltBody.cpp",
+					"Line": 9
 				}
 			]
 		},

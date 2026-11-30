@@ -4,6 +4,9 @@
 #undef JPH_PROFILE_ENABLED
 #define VULKAN_HPP_NO_EXCEPTIONS
 #define GLM_FORCE_LEFT_HANDED
+#define MESHOPTIMIZER_NO_SIMD
+#define UNIBREAK_UTF_TYPES_DEFINED
+#undef UB_LB25_OPT_HACK
 // Control: a per-translation-unit operator switch is allowed.
 #define IMGUI_DEFINE_MATH_OPERATORS
 
