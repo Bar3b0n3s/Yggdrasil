@@ -293,10 +293,11 @@ namespace Engine {
 		// an item under another RenderLayer.
 		if (scene.GetStructureRevision() != m_StructureRevision)
 		{
-			ENGINE_PROFILE_SCOPE("RenderStaticCache::CheckOrder");
 			m_StructureRevision = scene.GetStructureRevision();
 			if (m_Layered)
 				RefreshLayerMasks();
+			// M50's zone (W50.3) times the order check alone, never M52's layer pass above (M52's W52.3 review).
+			ENGINE_PROFILE_SCOPE("RenderStaticCache::CheckOrder");
 			for (auto& [key, cell] : m_Cells)
 			{
 				if (!cell.Dirty && IsOutOfOrder(cell))

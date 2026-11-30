@@ -260,7 +260,8 @@ namespace Engine {
 
 		TEST_CASE("StatsPanel: a displayed view shows its texture views rendered, skipped and dropped")
 		{
-			// M52 (Docs/Decisions/0071-m52-camera-targets-and-render-layers.md decision 3M): the Texture views row, after Water.
+			// M52 (Docs/Decisions/0071-m52-camera-targets-and-render-layers.md decision 3M): the Texture views row,
+			// after Water and M49's Foliage (phase 9's ledger, the stats row's train order).
 			Test::UtilityPanelFixture fixture;
 			fixture.SetHostViews({ StatsViewSummary{ .Name = "game",
 				.Available = true,
@@ -278,6 +279,7 @@ namespace Engine {
 			INFO(text);
 			CHECK(Utils::HasStatsTextRow(text, "Texture views", "2 rendered / 1 skipped / 3 dropped"));
 			CHECK(text.find("Water") < text.find("Texture views"));
+			CHECK(text.find("Foliage") < text.find("Texture views"));
 		}
 	}
 

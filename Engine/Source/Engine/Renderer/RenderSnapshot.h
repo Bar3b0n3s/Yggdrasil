@@ -58,9 +58,9 @@
 // Foliage): one item per Foliage, which the renderer expands into static cells (Renderer/RenderFoliage.h), since extraction
 // never reads an asset. M52 (Docs/Decisions/0071-m52-camera-targets-and-render-layers.md decision 3D; ADR 0060's phase-9
 // ledger: after M49) added the render layers (MaxRenderLayers, DefaultRenderLayerMask, AllRenderLayers; CameraData::LayerMask
-// and a LayerMask last in the mesh, text, sprite, tilemap, particle emitter, terrain and water items) and the texture views
-// (the bounds, RenderTextureViewPath, TextureViewItem, TextureViews) last. Additions are frozen-header changes reviewed by
-// their contract owner; no member here
+// and a LayerMask last in the mesh, text, sprite, tilemap, particle emitter, terrain and water items, and at its merge in
+// M49's foliage item, the ledger's LayerMask rule) and the texture views (the bounds, RenderTextureViewPath,
+// TextureViewItem, TextureViews) last. Additions are frozen-header changes reviewed by their contract owner; no member here
 // changes meaning.
 // A plain value type: copyable, movable, thread-compatible.
 //
@@ -1029,6 +1029,12 @@ namespace Engine {
 		AssetHandle Instances{};
 		glm::mat4 World = glm::mat4(1.0f);
 		std::vector<FoliageLayerItem> Layers{};
+		// M52, at its merge (the LayerMask rule, ADR 0060 decision 2;
+		// Docs/Decisions/0071-m52-camera-targets-and-render-layers.md decision 7): the Foliage entity's render layer
+		// (ResolveRenderLayerMask), which every instance takes: the renderer sets it on each of the item's cells and
+		// their items (Renderer/RenderFoliage.h), so the layer filter of the static path leaves the whole scatter out
+		// of a camera whose layers miss it.
+		uint32_t LayerMask = DefaultRenderLayerMask;
 	};
 
 	// One view's render snapshot (§8.2). Vectors are in canonical entity order (§5.1), so a snapshot of a deterministic scene

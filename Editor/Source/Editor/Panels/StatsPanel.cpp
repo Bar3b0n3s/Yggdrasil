@@ -195,7 +195,8 @@ namespace Engine {
 				// M49 (Docs/Decisions/0068-m49-scatter.md decision 3K; phase 9's ledger: the first phase 9 row, after M47's): the
 				// scatter's instances and cells, drawn of those the frame held.
 				Utils::DrawSupportingMetric("Foliage", std::format("{} / {} instances, {} / {} cells", view.FoliageInstancesVisible, view.FoliageInstances, view.FoliageCellsVisible, view.FoliageCells));
-				// M52 (Docs/Decisions/0071-m52-camera-targets-and-render-layers.md decision 3M): the texture views' slots.
+				// M52 (Docs/Decisions/0071-m52-camera-targets-and-render-layers.md decision 3M; phase 9's ledger: after
+				// M49's row): the texture views' slots.
 				Utils::DrawSupportingMetric("Texture views",
 					std::format("{} rendered / {} skipped / {} dropped", view.TextureViews, view.SkippedTextureViews, view.DroppedTextureViews));
 				Utils::DrawSupportingMetric("Shadow draws", std::to_string(view.ShadowDraws));

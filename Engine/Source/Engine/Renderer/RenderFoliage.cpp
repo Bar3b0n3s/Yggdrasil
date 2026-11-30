@@ -33,6 +33,7 @@ namespace Engine {
 				Ref<RenderStaticCell> cell = CreateRef<RenderStaticCell>();
 				cell->Key = range.Key;
 				cell->Version = firstVersion + cells.size();
+				cell->LayerMask = item.LayerMask; // M52's merge: the OR of its items' masks, every one the Foliage's
 				cell->Items.reserve(range.Count);
 				cell->PickTable.assign(range.Count, item.Entity);
 				for (uint32_t index = range.First; index < range.First + range.Count && index < instances.size(); ++index)
@@ -45,6 +46,7 @@ namespace Engine {
 					draw.ReceiveShadows = layer.ReceiveShadows;
 					draw.Entity = item.Entity;
 					draw.Distance = layer.Distance;
+					draw.LayerMask = item.LayerMask;
 					cell->Items.push_back(std::move(draw));
 				}
 				cell->PickTable.resize(cell->Items.size(), item.Entity);

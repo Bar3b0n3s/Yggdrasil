@@ -502,9 +502,9 @@ class PerfTests(unittest.TestCase):
     def test_the_minimap_is_3000_static_props_with_icons_only_its_256_target_at_interval_4_draws(self) -> None:
         # M52 (Docs/Decisions/0071-m52-camera-targets-and-render-layers.md decision 3M): cameraTarget/Minimap256/gpuMs
         # (budget 0.5 ms) and cameraTarget/Minimap256/cpuMs (no budget) read the TextureView0 row of a generated island:
-        # 3,000 props under a Static root, a Sky, a Rectangle sea and 16 icons on the Minimap layer, which the main
-        # camera leaves out and the minimap camera's 256 x 256 Simple target at interval 4 draws; a Screen canvas's raw
-        # image shows it.
+        # 3,000 props under a Static root, M49's Foliage of 2,000 instances (joined at the landing), a Sky, a Rectangle
+        # sea and 16 icons on the Minimap layer, which the main camera leaves out and the minimap camera's 256 x 256
+        # Simple target at interval 4 draws; a Screen canvas's raw image shows it.
         self.assertEqual(perf.BUDGETS[Perf.MINIMAP_GPU_METRIC], 0.5)
         self.assertNotIn(Perf.MINIMAP_CPU_METRIC, perf.BUDGETS)
         ops = Perf.minimap_ops()
@@ -517,6 +517,15 @@ class PerfTests(unittest.TestCase):
         self.assertEqual(by_name["Sea"]["components"]["Water"]["Shape"], "Rectangle")
         self.assertEqual(by_name["Icons"]["components"]["RenderLayer"], {"Layer": "Minimap"})
         self.assertEqual(sum(1 for op in ops if op["params"].get("parent") == Perf.MINIMAP_ICONS_ROOT), 16)
+        # The Foliage on Default, which both cameras draw: one instance in each 2 m cell of its terrain, 2,000 in all.
+        meadow = by_name[Perf.MINIMAP_FOLIAGE_ENTITY.lstrip("/")]["components"]
+        self.assertNotIn("RenderLayer", meadow)
+        self.assertEqual(meadow["Terrain"]["Heightfield"], Perf.MINIMAP_FOLIAGE_HEIGHTFIELD)
+        (layer,) = meadow["Foliage"]["Layers"]
+        self.assertFalse(layer["CastShadows"])
+        cells = [round(size / layer["Spacing"]) for size in meadow["Terrain"]["Size"]]
+        self.assertEqual(cells[0] * cells[1], Perf.MINIMAP_FOLIAGE_INSTANCES)
+        self.assertEqual(Perf.MINIMAP_FOLIAGE_INSTANCES, 2000)
         self.assertEqual(by_name["Camera"]["components"]["CameraLayers"], {"Layers": ["Default"]})
         minimap = by_name["MinimapCamera"]["components"]
         self.assertNotIn("Primary", minimap["Camera"])
@@ -560,10 +569,11 @@ class PerfTests(unittest.TestCase):
         self.assertEqual(capture.warnings, [])
         self.assertEqual([(metric.name, metric.median, metric.budget) for metric in capture.metrics],
                          [(Perf.MINIMAP_GPU_METRIC, 0.375, 0.5), (Perf.MINIMAP_CPU_METRIC, 0.25, None)])
-        # The settings, the spawner's script, the scene in bounded batches, then the spawner joins the open scene and
-        # the icons lose their layer, unsaved.
-        self.assertEqual(editor.calls[:3], ["project.setSettings", "script.write", "scene.new"])
+        # The settings, the Foliage's heightfield, the spawner's script, the scene in bounded batches and its Foliage
+        # filled, then the spawner joins the open scene and the icons lose their layer, unsaved.
+        self.assertEqual(editor.calls[:4], ["project.setSettings", "asset.create", "script.write", "scene.new"])
         self.assertEqual(editor.calls.count("edit.batch"), len(Perf.minimap_batches()))
+        self.assertEqual(editor.calls.index("foliage.edit"), 4 + len(Perf.minimap_batches()))
         self.assertEqual(editor.calls[-2:], ["entity.update", "entity.update"])
         self.assertEqual(editor.calls.count("scene.save"), 1)
         for views, reason in (([{"textureViews": 1, "skippedTextureViews": 0}], "skipped it 0 times"),

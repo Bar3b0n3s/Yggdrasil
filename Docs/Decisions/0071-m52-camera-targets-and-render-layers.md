@@ -531,11 +531,28 @@ The lead's review of `4485ed10..3527feef` (`bin/Reviews/P9/M52-W3-review.md`, 20
 
 **Runs** (`bin/Reviews/P9/scratch/M52-builder/w523/`): the Debug build of every project, 0 warnings (`build-dbg8.log`); unit, Debug, `RenderStaticCache:*` (the memo's equivalence case among them), `RenderLayers*`, `Application*`, `SessionStatistics*` and `StatsMethods*`: 44 passed, 7 child targets skipped (`unit-w3fix.log`); `GenerateDocs.py --config Debug` (2 references updated) then `--check`; `Format.py --check`; and `Lint.py` on the whole tree last, 0 findings (`lint3.log`).
 
+## The landing's adaptations
+
+M52 lands last in phase 9's train (`landing/phase9`, the merge `a1907710` over M53, M50, M51 and M49; ADR 0060's phase 9 ledger, "The merge train, the landing and the gate"). Its merge's adaptations (decision 7):
+- **The `LayerMask` rule on M49's scatter** (ADR 0060 decision 2; the ledger's "Members of existing types" row):
+  - `FoliageItem::LayerMask` (`RenderSnapshot.h`, last, default `DefaultRenderLayerMask`), filled from the Foliage's entity by `ResolveRenderLayerMask` in M49's `AppendFoliageItems`, only in a scene that holds a `RenderLayer` (C);
+  - every foliage cell and its items take it in `RenderFoliage.cpp`, so the static path's cell test and its casters' (I), which M49's foliage cells already pass through, leave a whole `Foliage` out of a camera whose layers miss it, in the view and its shadow faces;
+  - the mask joins the key of M49's shared foliage cells (`GpuResourceCache::GetFoliageCells`, M49's W49.2 CPU review), so a Foliage moved to another layer is built again.
+  - Cases: "Foliage: a camera whose layers exclude a Foliage's render layer draws none of its instances" (gpu): the item on the Minimap layer draws nothing under a Default camera (no visible cell or instance, no shadow draw, the image of the scene without it) and draws as on Default under a camera of both. Run without the key's mask (`proof-without.log`, 1 case) it failed at all four exclusion checks: the cells built for Default were reused. "RenderExtraction: a Foliage's item takes its entity's render layer" (its own `RenderLayer`, an ancestor's, an undeclared name and no list).
+- **M50's world context.** `AppendRenderContext` extracts each context scene with the view's request, which carries `RenderLayers`, and `EditorHostViewports::Extract` sets the request's `RenderLayers` before it extracts and appends the world context, so the context scenes' items, static cells and Foliage carry their own scenes' masks with no further change. Case: "RenderContextExtraction: a context island's items, static cells and Foliage carry its own render layers".
+- **`ui.tree`'s `rawImage`** after M53's `lines`, in `UiTreeEntry` and its registration.
+- **M50's `RenderStaticCache::CheckOrder` zone** opens after `RefreshLayerMasks()`, so it times the order check alone (the W52.3 review's landing item).
+- **Perf.py's minimap island** gains decision 3M's Foliage: `Meadow`, a 100 m x 80 m flat terrain 5 cm under the ground whose one layer of cones without shadows `foliage.edit` fills at a 2 m spacing, 2,000 instances, on Default, which both cameras draw; `test_perf.py`'s two minimap cases check it.
+- **The stats rows** in train order (M49's, then M52's): the Stats panel's "Texture views" row after M49's "Foliage" (its case checks the order), `stats.get`'s fields, `PerformanceStats` and `Application.GetStats`' table (pre-size 39).
+- **The documents:** Architecture §8.3's "Render layers" (the scatter's mask and the world context) and the `Application` row (M50's and M49's readout members beside M52's); Backlog §1's M52 row; `Tests/Data/Validation`'s fixtures and the generated references.
+
+**Runs** (`bin/Reviews/P9/scratch/LAND9/m52/`): the Debug build after `Generate.py`, every project, 0 warnings (`build-debug.log` for the merge, `build-debug2.log` after the adaptations); the gpu case alone without the key's mask (`build-without.log`, `proof-without.log`: 1 case, failed); unit, Debug, filtered (`ProjectValidator*`, `BuiltinComponents*`, the stats, `UiMethods*`, `SceneSerializer*`, `RenderExtraction*`, `RenderContextExtraction*`, `RenderLayers*`, `RenderStaticCache*`, `Foliage*`, `TextureView*`, `DocExamples*`, `Physics*`, `Navigation*` and more, `units2.log`): 976 passed, the 7 skips child targets; gpu, Debug, filtered (`Foliage*`, `TextureViews*`, `SceneRenderer:*`, `StaticScenery*`, `Water*`, `EditorHostViewports*` and more, `gpu.log`): 330 passed at Vulkan 1.4 and 330 at 1.3; `test_perf` (27); `MakeValidationFixtures.py` (six fixtures' `.eproj` gain the key) and `--check`; `GenerateDocs.py --config Debug` (4 of 23 updated); `Format.py` (0 files changed); `Lint.py` on the whole tree.
+
 ## Before milestone completion
 
 - [x] W52.1 committed; [x] the lead's review pass taken and every finding fixed.
 - [x] W52.2 committed; [x] the lead's review pass taken and every finding fixed.
-- [x] W52.3 committed; [ ] the lead's review pass taken and every finding fixed.
+- [x] W52.3 committed; [x] the lead's review pass taken and every finding fixed.
 - [ ] The landing: phase 9's batch in the ledger's train order, the `LayerMask` rule with M49 applied, the merge review's findings fixed, the demos' recorded upgrades and audits, FeatureTest regenerated, every golden byte-identical against main's build, `CI.py --require-clang-cl` green, main fast-forwarded and pushed.
 - [ ] Architecture, the Roadmap, the skills, the Backlog (§2, §6) and the generated references describe what landed.
 - [ ] S07 part 1's "How the game will check it" met in the cases, suites and metrics above, and reported to the Skerries session through the product owner, with the corrections above.

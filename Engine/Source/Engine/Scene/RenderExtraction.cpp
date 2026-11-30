@@ -668,11 +668,14 @@ namespace Engine {
 		}
 
 		// M49 (decision 3E): one FoliageItem per effectively enabled Foliage with Instances, in canonical order, at its entity's
-		// rendered world matrix: its layers' look and distance, never its placement rules or colliders.
+		// rendered world matrix: its layers' look and distance, never its placement rules or colliders. M52, at its
+		// merge (the LayerMask rule, ADR 0060 decision 2): with its entity's render layer, resolved only in a scene
+		// that holds a RenderLayer (Default otherwise), as the other items' are.
 		static void AppendFoliageItems(const Scene& scene, const RenderExtractionRequest& request, RenderSnapshot& snapshot)
 		{
 			if (scene.GetRegistry().view<FoliageComponent>().empty())
 				return;
+			const bool layered = HasRenderLayers(scene);
 			std::vector<entt::entity> holders;
 			scene.CollectCanonical<FoliageComponent>(holders);
 			for (const entt::entity handle : holders)
@@ -691,6 +694,7 @@ namespace Engine {
 						drawn.Materials.push_back(material.GetHandle());
 					item.Layers.push_back(std::move(drawn));
 				}
+				item.LayerMask = layered ? ResolveRenderLayerMask(entity, request.RenderLayers) : DefaultRenderLayerMask;
 				snapshot.Foliage.push_back(std::move(item));
 			}
 		}

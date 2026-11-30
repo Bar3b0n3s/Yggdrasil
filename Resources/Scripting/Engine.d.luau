@@ -35,6 +35,9 @@ export type AudioTimeSource = "Device" | "Simulation" | "Host"
 -- How a rigid body moves.
 export type BodyType = "Static" | "Kinematic" | "Dynamic"
 
+-- How a camera target's texture view is post-processed.
+export type CameraTargetPath = "Simple" | "Full"
+
 -- What a camera draws behind the scene's geometry.
 export type ClearMode = "Skybox" | "Color"
 
@@ -336,7 +339,7 @@ export type NavigationQueryOptions = {MinY: number?}
 export type NavigationRaycast = {Clear: boolean, Point: vector, Normal: vector, Fraction: number}
 
 -- The performance readout of Application.GetStats: frame-paced observations, never simulation state.
-export type PerformanceStats = {RenderAvailable: boolean, GpuAvailable: boolean, Fps: number, CpuMilliseconds: number, GpuMilliseconds: number, VisibleLights: number, DroppedLights: number, ShadowedLights: number, DrawCalls: number, Triangles: number, Particles: number, SkinnedMeshes: number, Bodies: number, ActiveBodies: number, Entities: number, ScriptHeapBytes: number, MaxShadedLights: number, CachedPointShadows: number, CachedSpotShadows: number, SsrTiles: number, SsrTracedTiles: number, SsrTracedPixels: number, PlanarReflections: number, DroppedPlanarReflections: number, TransformsUpdated: number, EntitiesVisited: number, StaticCellRebuilds: number, StaticItems: number, StaticCellsVisible: number, SkyUpdates: number, LodCrossFades: number, DistanceCulledMeshes: number, WaterSurfaces: number, SubScenesLoaded: number, SubSceneEntities: number, FoliageInstances: number, FoliageInstancesVisible: number}
+export type PerformanceStats = {RenderAvailable: boolean, GpuAvailable: boolean, Fps: number, CpuMilliseconds: number, GpuMilliseconds: number, VisibleLights: number, DroppedLights: number, ShadowedLights: number, DrawCalls: number, Triangles: number, Particles: number, SkinnedMeshes: number, Bodies: number, ActiveBodies: number, Entities: number, ScriptHeapBytes: number, MaxShadedLights: number, CachedPointShadows: number, CachedSpotShadows: number, SsrTiles: number, SsrTracedTiles: number, SsrTracedPixels: number, PlanarReflections: number, DroppedPlanarReflections: number, TransformsUpdated: number, EntitiesVisited: number, StaticCellRebuilds: number, StaticItems: number, StaticCellsVisible: number, SkyUpdates: number, LodCrossFades: number, DistanceCulledMeshes: number, WaterSurfaces: number, SubScenesLoaded: number, SubSceneEntities: number, FoliageInstances: number, FoliageInstancesVisible: number, TextureViews: number, DroppedTextureViews: number}
 
 -- A query hit distinguishes the collider entity from its body owner.
 export type RaycastHit = {Entity: Entity, Body: Entity, Point: vector, Normal: vector, Distance: number}
@@ -566,7 +569,7 @@ declare extern type Camera with
 	NearClip: number
 	-- Half the visible height of the orthographic projection, in metres. [All modes; Runtime|Test; pure/read; setter mutates]
 	OrthographicSize: number
-	-- Whether this is the scene's primary camera (exactly one active camera should be). [All modes; Runtime|Test; pure/read; setter mutates]
+	-- Whether this is the scene's primary camera (exactly one active camera should be); a camera with a CameraTarget never renders the game view. [All modes; Runtime|Test; pure/read; setter mutates]
 	Primary: boolean
 	-- Perspective or orthographic projection. [All modes; Runtime|Test; pure/read; setter mutates]
 	Projection: ProjectionType
@@ -578,6 +581,24 @@ declare extern type Camera with
 	VerticalFov: number
 	-- Project to top-left pixel coordinates and reverse-Z depth using the rendered camera pose; under a PixelPerfectCamera through its snapped reference view and the output mapping. [All modes; Runtime|Test; pure/read]
 	WorldToScreen: (self: Camera, point: vector) -> vector
+end
+
+-- The render layers the entity's camera draws; a camera without one draws every layer.
+declare extern type CameraLayers with
+	-- Names of the project's RenderLayers the camera draws, at most 32; an undeclared name adds none (RENDER_LAYER_UNKNOWN), so an empty list, or one of undeclared names, draws nothing. A value a script writes holds at most 4096 bytes of text. [All modes; Runtime|Test; pure/read; setter mutates]
+	Layers: {string}
+end
+
+-- Renders the entity's camera into a texture view that UI raw images show, instead of the game view.
+declare extern type CameraTarget with
+	-- The texture view's height in pixels. [All modes; Runtime|Test; pure/read; setter mutates]
+	Height: number
+	-- How the texture view is post-processed: Simple (cheap) or Full (its own TAA, exposure and shadows). [All modes; Runtime|Test; pure/read; setter mutates]
+	Path: CameraTargetPath
+	-- Renders on every Nth render of the view that shows it (4 at 60 frames a second is 15 a second); between renders its raw images show its last image. [All modes; Runtime|Test; pure/read; setter mutates]
+	UpdateInterval: number
+	-- The texture view's width in pixels. [All modes; Runtime|Test; pure/read; setter mutates]
+	Width: number
 end
 
 -- A capsule-shaped collider along the local Y axis.
@@ -745,6 +766,10 @@ declare extern type Entity with
 	Buoyancy: Buoyancy?
 	-- The entity's Camera component, or nil when absent. [All modes; Runtime|Test; pure/read]
 	Camera: Camera?
+	-- The entity's CameraLayers component, or nil when absent. [All modes; Runtime|Test; pure/read]
+	CameraLayers: CameraLayers?
+	-- The entity's CameraTarget component, or nil when absent. [All modes; Runtime|Test; pure/read]
+	CameraTarget: CameraTarget?
 	-- The entity's CapsuleCollider component, or nil when absent. [All modes; Runtime|Test; pure/read]
 	CapsuleCollider: CapsuleCollider?
 	-- The entity's CharacterController component, or nil when absent. [All modes; Runtime|Test; pure/read]
@@ -777,6 +802,9 @@ declare extern type Entity with
 	function GetComponent(self, name: "SubScene"): SubScene?
 	function GetComponent(self, name: "MeshRenderer"): MeshRenderer?
 	function GetComponent(self, name: "Camera"): Camera?
+	function GetComponent(self, name: "CameraTarget"): CameraTarget?
+	function GetComponent(self, name: "CameraLayers"): CameraLayers?
+	function GetComponent(self, name: "RenderLayer"): RenderLayer?
 	function GetComponent(self, name: "DirectionalLight"): DirectionalLight?
 	function GetComponent(self, name: "PointLight"): PointLight?
 	function GetComponent(self, name: "SpotLight"): SpotLight?
@@ -808,6 +836,7 @@ declare extern type Entity with
 	function GetComponent(self, name: "UiCanvas"): UiCanvas?
 	function GetComponent(self, name: "UiRect"): UiRect?
 	function GetComponent(self, name: "UiImage"): UiImage?
+	function GetComponent(self, name: "UiRawImage"): UiRawImage?
 	function GetComponent(self, name: "UiText"): UiText?
 	function GetComponent(self, name: "UiLayout"): UiLayout?
 	function GetComponent(self, name: "UiLayoutElement"): UiLayoutElement?
@@ -899,6 +928,8 @@ declare extern type Entity with
 	RemoveTag: (self: Entity, tag: string) -> ()
 	-- The entity's RenderDistance component, or nil when absent. [All modes; Runtime|Test; pure/read]
 	RenderDistance: RenderDistance?
+	-- The entity's RenderLayer component, or nil when absent. [All modes; Runtime|Test; pure/read]
+	RenderLayer: RenderLayer?
 	-- The entity's RigidBody component, or nil when absent. [All modes; Runtime|Test; pure/read]
 	RigidBody: RigidBody?
 	-- The entity's RigidBody2D component, or nil when absent. [All modes; Runtime|Test; pure/read]
@@ -947,6 +978,8 @@ declare extern type Entity with
 	UiLayout: UiLayout?
 	-- The entity's UiLayoutElement component, or nil when absent. [All modes; Runtime|Test; pure/read]
 	UiLayoutElement: UiLayoutElement?
+	-- The entity's UiRawImage component, or nil when absent. [All modes; Runtime|Test; pure/read]
+	UiRawImage: UiRawImage?
 	-- The entity's UiRect component, or nil when absent. [All modes; Runtime|Test; pure/read]
 	UiRect: UiRect?
 	-- The entity's UiScrollView component, or nil when absent. [All modes; Runtime|Test; pure/read]
@@ -1451,6 +1484,12 @@ declare extern type RenderDistance with
 	LodBias: number
 	-- How many levels coarser than its view's level the mesh's shadow draws, clamped to its last level; 0 casts from the drawn level. [All modes; Runtime|Test; pure/read; setter mutates]
 	ShadowLodOffset: number
+end
+
+-- The render layer the entity and its descendants down to the next RenderLayer draw in.
+declare extern type RenderLayer with
+	-- A name of the project's RenderLayers; a camera draws the entity only when its CameraLayers name it, and an undeclared name draws in Default (RENDER_LAYER_UNKNOWN). A value a script writes holds at most 4096 bytes of text. [All modes; Runtime|Test; pure/read; setter mutates]
+	Layer: string
 end
 
 -- Simulates the entity with Jolt physics.
@@ -1991,6 +2030,22 @@ declare extern type UiLayoutElement with
 	Shrink: number
 end
 
+-- Draws a texture, a camera's texture view or a plain colour over a UI element's rectangle, through a UV rectangle.
+declare extern type UiRawImage with
+	-- A camera with a CameraTarget whose texture view is drawn; without an image this render (no target, past a view's four) the element draws Color. [All modes; Runtime|Test; pure/read; setter mutates]
+	Camera: Entity?
+	-- The linear tint multiplied with the texels, with opacity in the fourth component; the colour drawn without a source. [All modes; Runtime|Test; pure/read; setter mutates]
+	Color: Color
+	-- How the texture is sampled. [All modes; Runtime|Test; pure/read; setter mutates]
+	Filter: UiImageFilter
+	-- Whether the image catches the pointer for its nearest widget; false lets the pointer pass through it. [All modes; Runtime|Test; pure/read; setter mutates]
+	RaycastTarget: boolean
+	-- The texture drawn; one that does not load draws nothing. Camera wins over it. [All modes; Runtime|Test; pure/read; setter mutates]
+	Texture: AssetRef?
+	-- The texture rectangle drawn, in normalized texture coordinates: x and y its corner (-16 to 16), z and w its width and height (1/4096 to 16), clamped to the edge outside 0 to 1. [All modes; Runtime|Test; pure/read; setter mutates]
+	UvRect: Color
+end
+
 -- A UI element's rectangle in its parent's (or its canvas's), in canvas units, x right and y down.
 declare extern type UiRect with
 	-- The anchor rectangle's bottom-right corner, normalized in the parent's rectangle; equal to AnchorMin for a fixed-size element. [All modes; Runtime|Test; pure/read; setter mutates]
@@ -2297,7 +2352,7 @@ declare Application: {
 	GetDisplaySettings: () -> DisplaySettings,
 	-- Returns the host platform name. [All modes; Runtime|Test; pure/read]
 	GetPlatform: () -> string,
-	-- Returns the performance readout, in every configuration, Dist included: the frame loop's Fps and CPU frame time in milliseconds; the game view's last rendered frame (RenderAvailable; its GPU time summed over the passes with a GPU sample, GpuAvailable; the lights it shaded, VisibleLights at most MaxShadedLights, the cap it rendered with, DroppedLights beyond it, ShadowedLights the shadowed spot and point lights, CachedPointShadows and CachedSpotShadows those whose shadow maps it reused; its DrawCalls and Triangles; SkinnedMeshes, the meshes with a skin it deformed; and the area the SSR trace covered in the last completed frame that traced, SsrTiles, SsrTracedTiles and SsrTracedPixels; and PlanarReflections, the planar reflections it drew, DroppedPlanarReflections those past the cap of 4 or whose GPU objects, or the view's probe constants, could not be created; SkyUpdates, 1 when it regenerated its Sky's image-based light, else 0; LodCrossFades, the mesh items it drew cross-fading two levels of detail, DistanceCulledMeshes those beyond their RenderDistance's CullDistance; WaterSurfaces, the water surfaces it drew; and FoliageInstances, the scatter's instances in its frame, FoliageInstancesVisible those it drew), all 0 without a renderer; and the session's live Particles, its physics Bodies and ActiveBodies (both worlds), its Entities and the script heap in bytes; and the static scenery's counters: TransformsUpdated, the world matrices the last tick recomputed (the subtrees of the transforms written, physics' write-back of awake or parented dynamic bodies and of characters included; 0 for a tick that writes no transform), EntitiesVisited, the entities its per-tick passes visited (body owners, characters, scripted entities, audio sources, animators, emitters and UI trees, never static scenery), StaticCellRebuilds, the static cells its frame phase's extraction rebuilt (an editor view's extraction never counts), StaticItems, the static items of the last extraction's set (these four in every mode), and StaticCellsVisible, the static cells the game view's camera did not cull whole (0 without a renderer); and the sub-scenes' SubScenesLoaded, the SubScene anchors whose island is Loaded, and SubSceneEntities, the entities those islands' placements created (both in every mode). Frame-paced, like ParticleEmitter:GetParticleCount: a fixed-step gameplay callback (OnFixedUpdate, a task, a physics, animation or UI event) raises an error; read it in OnUpdate, OnLateUpdate or a test case, and never keep it in hashed state. An edit-scene evaluation, which has no play session, raises. [All modes; Runtime|Test; pure/read]
+	-- Returns the performance readout, in every configuration, Dist included: the frame loop's Fps and CPU frame time in milliseconds; the game view's last rendered frame (RenderAvailable; its GPU time summed over the passes with a GPU sample, GpuAvailable; the lights it shaded, VisibleLights at most MaxShadedLights, the cap it rendered with, DroppedLights beyond it, ShadowedLights the shadowed spot and point lights, CachedPointShadows and CachedSpotShadows those whose shadow maps it reused; its DrawCalls and Triangles; SkinnedMeshes, the meshes with a skin it deformed; and the area the SSR trace covered in the last completed frame that traced, SsrTiles, SsrTracedTiles and SsrTracedPixels; and PlanarReflections, the planar reflections it drew, DroppedPlanarReflections those past the cap of 4 or whose GPU objects, or the view's probe constants, could not be created; SkyUpdates, 1 when it regenerated its Sky's image-based light, else 0; LodCrossFades, the mesh items it drew cross-fading two levels of detail, DistanceCulledMeshes those beyond their RenderDistance's CullDistance; WaterSurfaces, the water surfaces it drew; FoliageInstances, the scatter's instances in its frame, FoliageInstancesVisible those it drew; and TextureViews, the texture views (cameras with a CameraTarget a drawn UiRawImage shows) it rendered, DroppedTextureViews those it could not render, past the cap of 4 or whose renderer or image could not be created (a texture view waiting for its UpdateInterval is in neither)), all 0 without a renderer; and the session's live Particles, its physics Bodies and ActiveBodies (both worlds), its Entities and the script heap in bytes; and the static scenery's counters: TransformsUpdated, the world matrices the last tick recomputed (the subtrees of the transforms written, physics' write-back of awake or parented dynamic bodies and of characters included; 0 for a tick that writes no transform), EntitiesVisited, the entities its per-tick passes visited (body owners, characters, scripted entities, audio sources, animators, emitters and UI trees, never static scenery), StaticCellRebuilds, the static cells its frame phase's extraction rebuilt (an editor view's extraction never counts), StaticItems, the static items of the last extraction's set (these four in every mode), and StaticCellsVisible, the static cells the game view's camera did not cull whole (0 without a renderer); and the sub-scenes' SubScenesLoaded, the SubScene anchors whose island is Loaded, and SubSceneEntities, the entities those islands' placements created (both in every mode). Frame-paced, like ParticleEmitter:GetParticleCount: a fixed-step gameplay callback (OnFixedUpdate, a task, a physics, animation or UI event) raises an error; read it in OnUpdate, OnLateUpdate or a test case, and never keep it in hashed state. An edit-scene evaluation, which has no play session, raises. [All modes; Runtime|Test; pure/read]
 	GetStats: () -> PerformanceStats,
 	-- Returns the running engine version. [All modes; Runtime|Test; pure/read]
 	GetVersion: () -> string,
@@ -2621,7 +2676,7 @@ declare Scene: {
 	GetLoadParameters: () -> {[string]: any},
 	-- Returns the scene name. [All modes; Runtime|Test; pure/read]
 	GetName: () -> string,
-	-- Returns the first active Primary camera in canonical order, or nil. [All modes; Runtime|Test; pure/read]
+	-- Returns the first active Primary camera in canonical order without a CameraTarget (a target camera never renders the game view), or nil. [All modes; Runtime|Test; pure/read]
 	GetPrimaryCamera: () -> Entity?,
 	-- Instantiates through the shared prefab path and invokes OnCreate for the complete subtree before returning. A position that cannot be represented under the parent raises a located error before anything is created. Its OnStart callbacks and physics bodies follow Scene.CreateEntity's rule: the bodies exist from OnStart on. [All modes; Runtime|Test; mutates]
 	Instantiate: (prefab: AssetRef, position: vector?, rotation: Quat?, parent: Entity?) -> Entity,

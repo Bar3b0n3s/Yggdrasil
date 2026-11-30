@@ -18,7 +18,9 @@
 // square of the terrain's local XZ plane: its Key is that local square (the renderer derives its box from its items), its
 // items the layer's instances there in the asset's order, each a MeshDrawItem of the layer's mesh, materials, shadows and
 // distance at World x Translate(Position) x Rotate x Scale, never skinned, morphed or tinted (neutral parameters), and its
-// PickTable names the Foliage's entity for every item, so a static pick id of an instance resolves to the terrain.
+// PickTable names the Foliage's entity for every item, so a static pick id of an instance resolves to the terrain. At M52's
+// merge (the LayerMask rule, ADR 0060 decision 2) every item and the cell take the item's LayerMask, the Foliage's render
+// layer, so the static path's layer filter leaves the scatter out of a camera whose layers miss it.
 
 namespace Engine {
 

@@ -3522,6 +3522,15 @@
 							"Camera": {
 								"$ref": "#/$defs/Camera"
 							},
+							"CameraTarget": {
+								"$ref": "#/$defs/CameraTarget"
+							},
+							"CameraLayers": {
+								"$ref": "#/$defs/CameraLayers"
+							},
+							"RenderLayer": {
+								"$ref": "#/$defs/RenderLayer"
+							},
 							"DirectionalLight": {
 								"$ref": "#/$defs/DirectionalLight"
 							},
@@ -3614,6 +3623,9 @@
 							},
 							"UiImage": {
 								"$ref": "#/$defs/UiImage"
+							},
+							"UiRawImage": {
+								"$ref": "#/$defs/UiRawImage"
 							},
 							"UiText": {
 								"$ref": "#/$defs/UiText"
@@ -4110,7 +4122,7 @@
 								"minimum": 0.001
 							},
 							"Primary": {
-								"description": "Whether this is the scene's primary camera (exactly one active camera should be).",
+								"description": "Whether this is the scene's primary camera (exactly one active camera should be); a camera with a CameraTarget never renders the game view.",
 								"type": "boolean"
 							},
 							"Clear": {
@@ -4139,6 +4151,60 @@
 								],
 								"minItems": 3,
 								"maxItems": 3
+							}
+						},
+						"additionalProperties": false
+					},
+					"CameraTarget": {
+						"description": "Renders the entity's camera into a texture view that UI raw images show, instead of the game view.",
+						"type": "object",
+						"properties": {
+							"Width": {
+								"description": "The texture view's width in pixels.",
+								"type": "integer",
+								"minimum": 16,
+								"maximum": 2048
+							},
+							"Height": {
+								"description": "The texture view's height in pixels.",
+								"type": "integer",
+								"minimum": 16,
+								"maximum": 2048
+							},
+							"UpdateInterval": {
+								"description": "Renders on every Nth render of the view that shows it (4 at 60 frames a second is 15 a second); between renders its raw images show its last image.",
+								"type": "integer",
+								"minimum": 1,
+								"maximum": 60
+							},
+							"Path": {
+								"description": "How the texture view is post-processed: Simple (cheap) or Full (its own TAA, exposure and shadows).",
+								"enum": ["Simple", "Full"]
+							}
+						},
+						"additionalProperties": false
+					},
+					"CameraLayers": {
+						"description": "The render layers the entity's camera draws; a camera without one draws every layer.",
+						"type": "object",
+						"properties": {
+							"Layers": {
+								"description": "Names of the project's RenderLayers the camera draws, at most 32; an undeclared name adds none (RENDER_LAYER_UNKNOWN), so an empty list, or one of undeclared names, draws nothing.",
+								"type": "array",
+								"items": {
+									"type": "string"
+								}
+							}
+						},
+						"additionalProperties": false
+					},
+					"RenderLayer": {
+						"description": "The render layer the entity and its descendants down to the next RenderLayer draw in.",
+						"type": "object",
+						"properties": {
+							"Layer": {
+								"description": "A name of the project's RenderLayers; a camera draws the entity only when its CameraLayers name it, and an undeclared name draws in Default (RENDER_LAYER_UNKNOWN).",
+								"type": "string"
 							}
 						},
 						"additionalProperties": false
@@ -6010,6 +6076,88 @@
 							},
 							"Filter": {
 								"description": "How the frame's texture is sampled.",
+								"enum": ["Point", "Linear"]
+							},
+							"RaycastTarget": {
+								"description": "Whether the image catches the pointer for its nearest widget; false lets the pointer pass through it.",
+								"type": "boolean"
+							}
+						},
+						"additionalProperties": false
+					},
+					"UiRawImage": {
+						"description": "Draws a texture, a camera's texture view or a plain colour over a UI element's rectangle, through a UV rectangle.",
+						"type": "object",
+						"properties": {
+							"Texture": {
+								"description": "The texture drawn; one that does not load draws nothing. Camera wins over it.",
+								"type": ["string", "null"],
+								"pattern": "^([0-9a-fA-F]{16}|Assets/.+|engine://.+)$",
+								"x-assetType": "Texture"
+							},
+							"Camera": {
+								"description": "A camera with a CameraTarget whose texture view is drawn; without an image this render (no target, past a view's four) the element draws Color.",
+								"type": ["string", "null"],
+								"pattern": "^([0-9a-fA-F]{6,16}|/.+)$"
+							},
+							"UvRect": {
+								"description": "The texture rectangle drawn, in normalized texture coordinates: x and y its corner (-16 to 16), z and w its width and height (1/4096 to 16), clamped to the edge outside 0 to 1.",
+								"type": "array",
+								"prefixItems": [
+									{
+										"type": "number",
+										"minimum": -16,
+										"maximum": 16
+									},
+									{
+										"type": "number",
+										"minimum": -16,
+										"maximum": 16
+									},
+									{
+										"type": "number",
+										"minimum": -16,
+										"maximum": 16
+									},
+									{
+										"type": "number",
+										"minimum": -16,
+										"maximum": 16
+									}
+								],
+								"minItems": 4,
+								"maxItems": 4
+							},
+							"Color": {
+								"description": "The linear tint multiplied with the texels, with opacity in the fourth component; the colour drawn without a source.",
+								"type": "array",
+								"prefixItems": [
+									{
+										"type": "number",
+										"minimum": 0,
+										"maximum": 1
+									},
+									{
+										"type": "number",
+										"minimum": 0,
+										"maximum": 1
+									},
+									{
+										"type": "number",
+										"minimum": 0,
+										"maximum": 1
+									},
+									{
+										"type": "number",
+										"minimum": 0,
+										"maximum": 1
+									}
+								],
+								"minItems": 4,
+								"maxItems": 4
+							},
+							"Filter": {
+								"description": "How the texture is sampled.",
 								"enum": ["Point", "Linear"]
 							},
 							"RaycastTarget": {
@@ -9740,6 +9888,15 @@
 							"Camera": {
 								"$ref": "#/$defs/Camera"
 							},
+							"CameraTarget": {
+								"$ref": "#/$defs/CameraTarget"
+							},
+							"CameraLayers": {
+								"$ref": "#/$defs/CameraLayers"
+							},
+							"RenderLayer": {
+								"$ref": "#/$defs/RenderLayer"
+							},
 							"DirectionalLight": {
 								"$ref": "#/$defs/DirectionalLight"
 							},
@@ -9832,6 +9989,9 @@
 							},
 							"UiImage": {
 								"$ref": "#/$defs/UiImage"
+							},
+							"UiRawImage": {
+								"$ref": "#/$defs/UiRawImage"
 							},
 							"UiText": {
 								"$ref": "#/$defs/UiText"
@@ -10335,7 +10495,7 @@
 								"minimum": 0.001
 							},
 							"Primary": {
-								"description": "Whether this is the scene's primary camera (exactly one active camera should be).",
+								"description": "Whether this is the scene's primary camera (exactly one active camera should be); a camera with a CameraTarget never renders the game view.",
 								"type": "boolean"
 							},
 							"Clear": {
@@ -10364,6 +10524,60 @@
 								],
 								"minItems": 3,
 								"maxItems": 3
+							}
+						},
+						"additionalProperties": false
+					},
+					"CameraTarget": {
+						"description": "Renders the entity's camera into a texture view that UI raw images show, instead of the game view.",
+						"type": "object",
+						"properties": {
+							"Width": {
+								"description": "The texture view's width in pixels.",
+								"type": "integer",
+								"minimum": 16,
+								"maximum": 2048
+							},
+							"Height": {
+								"description": "The texture view's height in pixels.",
+								"type": "integer",
+								"minimum": 16,
+								"maximum": 2048
+							},
+							"UpdateInterval": {
+								"description": "Renders on every Nth render of the view that shows it (4 at 60 frames a second is 15 a second); between renders its raw images show its last image.",
+								"type": "integer",
+								"minimum": 1,
+								"maximum": 60
+							},
+							"Path": {
+								"description": "How the texture view is post-processed: Simple (cheap) or Full (its own TAA, exposure and shadows).",
+								"enum": ["Simple", "Full"]
+							}
+						},
+						"additionalProperties": false
+					},
+					"CameraLayers": {
+						"description": "The render layers the entity's camera draws; a camera without one draws every layer.",
+						"type": "object",
+						"properties": {
+							"Layers": {
+								"description": "Names of the project's RenderLayers the camera draws, at most 32; an undeclared name adds none (RENDER_LAYER_UNKNOWN), so an empty list, or one of undeclared names, draws nothing.",
+								"type": "array",
+								"items": {
+									"type": "string"
+								}
+							}
+						},
+						"additionalProperties": false
+					},
+					"RenderLayer": {
+						"description": "The render layer the entity and its descendants down to the next RenderLayer draw in.",
+						"type": "object",
+						"properties": {
+							"Layer": {
+								"description": "A name of the project's RenderLayers; a camera draws the entity only when its CameraLayers name it, and an undeclared name draws in Default (RENDER_LAYER_UNKNOWN).",
+								"type": "string"
 							}
 						},
 						"additionalProperties": false
@@ -12235,6 +12449,88 @@
 							},
 							"Filter": {
 								"description": "How the frame's texture is sampled.",
+								"enum": ["Point", "Linear"]
+							},
+							"RaycastTarget": {
+								"description": "Whether the image catches the pointer for its nearest widget; false lets the pointer pass through it.",
+								"type": "boolean"
+							}
+						},
+						"additionalProperties": false
+					},
+					"UiRawImage": {
+						"description": "Draws a texture, a camera's texture view or a plain colour over a UI element's rectangle, through a UV rectangle.",
+						"type": "object",
+						"properties": {
+							"Texture": {
+								"description": "The texture drawn; one that does not load draws nothing. Camera wins over it.",
+								"type": ["string", "null"],
+								"pattern": "^([0-9a-fA-F]{16}|Assets/.+|engine://.+)$",
+								"x-assetType": "Texture"
+							},
+							"Camera": {
+								"description": "A camera with a CameraTarget whose texture view is drawn; without an image this render (no target, past a view's four) the element draws Color.",
+								"type": ["string", "null"],
+								"pattern": "^([0-9a-fA-F]{6,16}|/.+)$"
+							},
+							"UvRect": {
+								"description": "The texture rectangle drawn, in normalized texture coordinates: x and y its corner (-16 to 16), z and w its width and height (1/4096 to 16), clamped to the edge outside 0 to 1.",
+								"type": "array",
+								"prefixItems": [
+									{
+										"type": "number",
+										"minimum": -16,
+										"maximum": 16
+									},
+									{
+										"type": "number",
+										"minimum": -16,
+										"maximum": 16
+									},
+									{
+										"type": "number",
+										"minimum": -16,
+										"maximum": 16
+									},
+									{
+										"type": "number",
+										"minimum": -16,
+										"maximum": 16
+									}
+								],
+								"minItems": 4,
+								"maxItems": 4
+							},
+							"Color": {
+								"description": "The linear tint multiplied with the texels, with opacity in the fourth component; the colour drawn without a source.",
+								"type": "array",
+								"prefixItems": [
+									{
+										"type": "number",
+										"minimum": 0,
+										"maximum": 1
+									},
+									{
+										"type": "number",
+										"minimum": 0,
+										"maximum": 1
+									},
+									{
+										"type": "number",
+										"minimum": 0,
+										"maximum": 1
+									},
+									{
+										"type": "number",
+										"minimum": 0,
+										"maximum": 1
+									}
+								],
+								"minItems": 4,
+								"maxItems": 4
+							},
+							"Filter": {
+								"description": "How the texture is sampled.",
 								"enum": ["Point", "Linear"]
 							},
 							"RaycastTarget": {
@@ -22981,6 +23277,15 @@
 							"Camera": {
 								"$ref": "#/$defs/Camera"
 							},
+							"CameraTarget": {
+								"$ref": "#/$defs/CameraTarget"
+							},
+							"CameraLayers": {
+								"$ref": "#/$defs/CameraLayers"
+							},
+							"RenderLayer": {
+								"$ref": "#/$defs/RenderLayer"
+							},
 							"DirectionalLight": {
 								"$ref": "#/$defs/DirectionalLight"
 							},
@@ -23073,6 +23378,9 @@
 							},
 							"UiImage": {
 								"$ref": "#/$defs/UiImage"
+							},
+							"UiRawImage": {
+								"$ref": "#/$defs/UiRawImage"
 							},
 							"UiText": {
 								"$ref": "#/$defs/UiText"
@@ -23565,7 +23873,7 @@
 								"minimum": 0.001
 							},
 							"Primary": {
-								"description": "Whether this is the scene's primary camera (exactly one active camera should be).",
+								"description": "Whether this is the scene's primary camera (exactly one active camera should be); a camera with a CameraTarget never renders the game view.",
 								"type": "boolean"
 							},
 							"Clear": {
@@ -23594,6 +23902,60 @@
 								],
 								"minItems": 3,
 								"maxItems": 3
+							}
+						},
+						"additionalProperties": false
+					},
+					"CameraTarget": {
+						"description": "Renders the entity's camera into a texture view that UI raw images show, instead of the game view.",
+						"type": "object",
+						"properties": {
+							"Width": {
+								"description": "The texture view's width in pixels.",
+								"type": "integer",
+								"minimum": 16,
+								"maximum": 2048
+							},
+							"Height": {
+								"description": "The texture view's height in pixels.",
+								"type": "integer",
+								"minimum": 16,
+								"maximum": 2048
+							},
+							"UpdateInterval": {
+								"description": "Renders on every Nth render of the view that shows it (4 at 60 frames a second is 15 a second); between renders its raw images show its last image.",
+								"type": "integer",
+								"minimum": 1,
+								"maximum": 60
+							},
+							"Path": {
+								"description": "How the texture view is post-processed: Simple (cheap) or Full (its own TAA, exposure and shadows).",
+								"enum": ["Simple", "Full"]
+							}
+						},
+						"additionalProperties": false
+					},
+					"CameraLayers": {
+						"description": "The render layers the entity's camera draws; a camera without one draws every layer.",
+						"type": "object",
+						"properties": {
+							"Layers": {
+								"description": "Names of the project's RenderLayers the camera draws, at most 32; an undeclared name adds none (RENDER_LAYER_UNKNOWN), so an empty list, or one of undeclared names, draws nothing.",
+								"type": "array",
+								"items": {
+									"type": "string"
+								}
+							}
+						},
+						"additionalProperties": false
+					},
+					"RenderLayer": {
+						"description": "The render layer the entity and its descendants down to the next RenderLayer draw in.",
+						"type": "object",
+						"properties": {
+							"Layer": {
+								"description": "A name of the project's RenderLayers; a camera draws the entity only when its CameraLayers name it, and an undeclared name draws in Default (RENDER_LAYER_UNKNOWN).",
+								"type": "string"
 							}
 						},
 						"additionalProperties": false
@@ -25465,6 +25827,88 @@
 							},
 							"Filter": {
 								"description": "How the frame's texture is sampled.",
+								"enum": ["Point", "Linear"]
+							},
+							"RaycastTarget": {
+								"description": "Whether the image catches the pointer for its nearest widget; false lets the pointer pass through it.",
+								"type": "boolean"
+							}
+						},
+						"additionalProperties": false
+					},
+					"UiRawImage": {
+						"description": "Draws a texture, a camera's texture view or a plain colour over a UI element's rectangle, through a UV rectangle.",
+						"type": "object",
+						"properties": {
+							"Texture": {
+								"description": "The texture drawn; one that does not load draws nothing. Camera wins over it.",
+								"type": ["string", "null"],
+								"pattern": "^([0-9a-fA-F]{16}|Assets/.+|engine://.+)$",
+								"x-assetType": "Texture"
+							},
+							"Camera": {
+								"description": "A camera with a CameraTarget whose texture view is drawn; without an image this render (no target, past a view's four) the element draws Color.",
+								"type": ["string", "null"],
+								"pattern": "^([0-9a-fA-F]{6,16}|/.+)$"
+							},
+							"UvRect": {
+								"description": "The texture rectangle drawn, in normalized texture coordinates: x and y its corner (-16 to 16), z and w its width and height (1/4096 to 16), clamped to the edge outside 0 to 1.",
+								"type": "array",
+								"prefixItems": [
+									{
+										"type": "number",
+										"minimum": -16,
+										"maximum": 16
+									},
+									{
+										"type": "number",
+										"minimum": -16,
+										"maximum": 16
+									},
+									{
+										"type": "number",
+										"minimum": -16,
+										"maximum": 16
+									},
+									{
+										"type": "number",
+										"minimum": -16,
+										"maximum": 16
+									}
+								],
+								"minItems": 4,
+								"maxItems": 4
+							},
+							"Color": {
+								"description": "The linear tint multiplied with the texels, with opacity in the fourth component; the colour drawn without a source.",
+								"type": "array",
+								"prefixItems": [
+									{
+										"type": "number",
+										"minimum": 0,
+										"maximum": 1
+									},
+									{
+										"type": "number",
+										"minimum": 0,
+										"maximum": 1
+									},
+									{
+										"type": "number",
+										"minimum": 0,
+										"maximum": 1
+									},
+									{
+										"type": "number",
+										"minimum": 0,
+										"maximum": 1
+									}
+								],
+								"minItems": 4,
+								"maxItems": 4
+							},
+							"Filter": {
+								"description": "How the texture is sampled.",
 								"enum": ["Point", "Linear"]
 							},
 							"RaycastTarget": {
@@ -29675,6 +30119,10 @@
 							"Ui": {
 								"description": "The game UI's navigation (M22).",
 								"$ref": "#/$defs/UiSettings"
+							},
+							"RenderLayers": {
+								"description": "The render layers of entities and cameras (M52).",
+								"$ref": "#/$defs/RenderLayersSettings"
 							}
 						},
 						"additionalProperties": false
@@ -30044,6 +30492,20 @@
 							"StickNavigation": {
 								"description": "Whether a connected gamepad's left stick moves focus.",
 								"type": "boolean"
+							}
+						},
+						"additionalProperties": false
+					},
+					"RenderLayersSettings": {
+						"description": "The render layers entities draw in and cameras draw.",
+						"type": "object",
+						"properties": {
+							"Layers": {
+								"description": "Render layer names, unique and non-empty: 1 to 32, the first one \"Default\". A RenderLayer names the layer its entity draws in and a CameraLayers the layers its camera draws; an undeclared name draws in the first.",
+								"type": "array",
+								"items": {
+									"type": "string"
+								}
 							}
 						},
 						"additionalProperties": false
@@ -30739,6 +31201,10 @@
 							"Ui": {
 								"description": "The game UI's navigation (M22).",
 								"$ref": "#/$defs/UiSettings"
+							},
+							"RenderLayers": {
+								"description": "The render layers of entities and cameras (M52).",
+								"$ref": "#/$defs/RenderLayersSettings"
 							}
 						},
 						"additionalProperties": false
@@ -31108,6 +31574,20 @@
 							"StickNavigation": {
 								"description": "Whether a connected gamepad's left stick moves focus.",
 								"type": "boolean"
+							}
+						},
+						"additionalProperties": false
+					},
+					"RenderLayersSettings": {
+						"description": "The render layers entities draw in and cameras draw.",
+						"type": "object",
+						"properties": {
+							"Layers": {
+								"description": "Render layer names, unique and non-empty: 1 to 32, the first one \"Default\". A RenderLayer names the layer its entity draws in and a CameraLayers the layers its camera draws; an undeclared name draws in the first.",
+								"type": "array",
+								"items": {
+									"type": "string"
+								}
 							}
 						},
 						"additionalProperties": false
@@ -35171,7 +35651,7 @@
 								"maximum": 4294967295
 							},
 							"waterSurfaces": {
-								"description": "Water surfaces the frame drew: every effectively enabled Water of the view's snapshot (one Ocean at most) in a Lit view with a camera outside the wireframe; 0 in data and debug views, the wireframe and a frame whose Water pass failed. Their cost is the WaterRefraction and Water rows.",
+								"description": "Water surfaces the frame drew: every effectively enabled Water of the view's snapshot (one Ocean at most) on a layer the camera draws, in a Lit view with a camera outside the wireframe; 0 in data and debug views, the wireframe and a frame whose Water pass failed. Their cost is the WaterRefraction and Water rows.",
 								"type": "integer",
 								"minimum": 0,
 								"maximum": 4294967295
@@ -35203,6 +35683,31 @@
 								"type": "integer",
 								"minimum": 0,
 								"maximum": 4294967295
+							},
+							"textureViews": {
+								"description": "Texture views the frame rendered: cameras with a CameraTarget that a drawn UiRawImage shows, each a child render of the view's snapshot timed by its TextureView<k> row; at most four a view, none in data views.",
+								"type": "integer",
+								"minimum": 0,
+								"maximum": 4294967295
+							},
+							"skippedTextureViews": {
+								"description": "Texture views waiting for their UpdateInterval this frame: their raw images show the image of their last render.",
+								"type": "integer",
+								"minimum": 0,
+								"maximum": 4294967295
+							},
+							"droppedTextureViews": {
+								"description": "Texture views not rendered this frame: past the view's four, or whose child renderer or image could not be created or whose render recorded nothing; their raw images draw their Color.",
+								"type": "integer",
+								"minimum": 0,
+								"maximum": 4294967295
+							},
+							"textureViewCameras": {
+								"description": "The cameras of the view's texture view slots (entity UUID text), in slot order: the snapshot's first four texture views.",
+								"type": "array",
+								"items": {
+									"type": "string"
+								}
 							}
 						},
 						"additionalProperties": false
@@ -36621,6 +37126,9 @@
 								"items": {
 									"type": "string"
 								}
+							},
+							"rawImage": {
+								"description": "Its UiRawImage as {texture, camera, uvRect}: the texture's reference path (empty for none), the id of the camera whose texture view it shows (empty for none; it wins over texture) and the texture rectangle [x, y, width, height]; null without one."
 							}
 						},
 						"additionalProperties": false

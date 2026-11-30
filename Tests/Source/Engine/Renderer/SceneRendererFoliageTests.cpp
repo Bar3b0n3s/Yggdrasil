@@ -741,6 +741,57 @@ namespace Engine {
 			}
 			device.RunGarbageCollection();
 		}
+
+		// M52's merge over M49 (the LayerMask rule, ADR 0060 decision 2;
+		// Docs/Decisions/0071-m52-camera-targets-and-render-layers.md decision 7): a foliage instance takes its
+		// Foliage's render layer, which its cells and their items carry, so the layer filter of the static path leaves
+		// a whole Foliage out of a camera whose layers miss it, in the view and in its shadow faces, as if the scatter
+		// were absent; a camera of both layers draws it as before. The mask is part of the cells' key
+		// (GpuResourceCache::GetFoliageCells): the same Foliage on another layer is built again, never drawn from cells
+		// of the first.
+		TEST_CASE("Foliage: a camera whose layers exclude a Foliage's render layer draws none of its instances" * doctest::test_suite(Test::GpuSuite))
+		{
+			Test::HeadlessGpuFixture gpu;
+			ENGINE_REQUIRE_GPU(gpu);
+			GraphicsDevice& device = gpu.GetDevice();
+			{
+				Test::SceneRendererIntegrationFixture fixture(gpu, Width, Height);
+				constexpr uint32_t MinimapLayer = 1u << 1;
+				const FoliageData instances = MakeInstances();
+				PublishAssets(fixture, instances);
+				const RenderSnapshot base = MakeBase(fixture, Calm);
+				const Image bare = RenderImage(device, fixture, base);
+				const uint32_t bareShadowDraws = GetPassDraws(fixture.Renderer().GetRenderStats(), "DirectionalShadows");
+				// On Default, the item's own layer by default: every camera draws it.
+				RenderSnapshot onDefault = WithFoliage(base);
+				onDefault.Camera.LayerMask = DefaultRenderLayerMask;
+				const Image drawn = RenderImage(device, fixture, onDefault);
+				const RenderStats drawnStats = fixture.Renderer().GetRenderStats();
+				REQUIRE(drawnStats.FoliageInstancesVisible > 0);
+				REQUIRE(GetPassDraws(drawnStats, "DirectionalShadows") > bareShadowDraws);
+				REQUIRE(CountDifferences(drawn, bare) > 0);
+
+				// The same Foliage on the Minimap layer: a camera of Default alone draws neither its instances nor
+				// their shadows.
+				RenderSnapshot onMinimap = WithFoliage(base);
+				onMinimap.Foliage[0].LayerMask = MinimapLayer;
+				onMinimap.Camera.LayerMask = DefaultRenderLayerMask;
+				const Image excluded = RenderImage(device, fixture, onMinimap);
+				const RenderStats excludedStats = fixture.Renderer().GetRenderStats();
+				CHECK(excludedStats.FoliageInstances == drawnStats.FoliageInstances);
+				CHECK(excludedStats.FoliageCells == drawnStats.FoliageCells);
+				CHECK(excludedStats.FoliageCellsVisible == 0);
+				CHECK(excludedStats.FoliageInstancesVisible == 0);
+				CHECK(GetPassDraws(excludedStats, "DirectionalShadows") == bareShadowDraws);
+				CHECK(CountDifferences(excluded, bare) == 0);
+
+				// A camera of both layers draws it as on Default.
+				onMinimap.Camera.LayerMask = DefaultRenderLayerMask | MinimapLayer;
+				CHECK(CountDifferences(RenderImage(device, fixture, onMinimap), drawn) == 0);
+				CHECK(fixture.Renderer().GetRenderStats().FoliageInstancesVisible == drawnStats.FoliageInstancesVisible);
+			}
+			device.RunGarbageCollection();
+		}
 	}
 
 }

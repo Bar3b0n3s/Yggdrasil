@@ -3,7 +3,9 @@
 #include "Engine/Scene/RenderExtraction.h"
 
 #include "Engine/Asset/BuiltinAssets.h"
+#include "Engine/Renderer/RenderSnapshot.h"
 #include "Engine/Scene/Components/FoliageComponent.h"
+#include "Engine/Scene/Components/RenderLayerComponent.h"
 #include "Engine/Scene/Components/TerrainComponent.h"
 #include "Engine/Scene/Components/TransformComponent.h"
 #include "Engine/Scene/Entity.h"
@@ -13,7 +15,12 @@
 
 #include <glm/glm.hpp>
 
+#include <algorithm>
 #include <cstring>
+#include <string>
+#include <string_view>
+#include <utility>
+#include <vector>
 
 // The scatter's extraction (M49, Docs/Decisions/0068-m49-scatter.md decision 3E), beside RenderExtractionTests.cpp, which is
 // at MSVC's section limit: one FoliageItem per effectively enabled Foliage with Instances, in canonical order, at its entity's
@@ -84,6 +91,61 @@ namespace Engine {
 			CHECK(grass.ReceiveShadows);
 			CHECK(grass.Distance == MeshDrawDistance{ .CullDistance = 140.0f, .LodBias = 0.5f, .ShadowLodOffset = 3, .FadeWidth = 0.25f });
 			CHECK(meadow.Layers[1] == FoliageLayerItem{});
+		}
+
+		// M52's merge over M49 (the LayerMask rule, ADR 0060 decision 2;
+		// Docs/Decisions/0071-m52-camera-targets-and-render-layers.md decision 7): a Foliage's item takes its entity's
+		// render layer, the nearest RenderLayer on it or an ancestor, Default for an undeclared name, without a list
+		// and in a scene that holds no RenderLayer.
+		TEST_CASE("RenderExtraction: a Foliage's item takes its entity's render layer")
+		{
+			Test::SceneTestFixture setup;
+			Scene& scene = setup.GetScene();
+			const auto addFoliage = [&scene](std::string_view name, Entity parent)
+			{
+				Entity entity = scene.CreateEntity(std::string(name), parent);
+				entity.AddComponent<TerrainComponent>();
+				FoliageComponent foliage;
+				foliage.Instances = TypedAssetHandle<AssetType::Foliage>(AssetHandle(0xf01));
+				entity.AddComponent<FoliageComponent>(foliage);
+				return entity;
+			};
+			const auto extract = [&scene](std::vector<std::string> layers)
+			{
+				RenderExtractionRequest request{ .Width = 8, .Height = 8 };
+				request.RenderLayers = std::move(layers);
+				Result<RenderSnapshot> snapshot = ExtractRenderSnapshot(scene, request);
+				REQUIRE_MESSAGE(snapshot.has_value(), snapshot.error().ToString());
+				return std::move(*snapshot);
+			};
+			const auto maskOf = [](const RenderSnapshot& snapshot, const Entity& entity)
+			{
+				const auto found = std::ranges::find(snapshot.Foliage, entity.GetUUID(), &FoliageItem::Entity);
+				REQUIRE(found != snapshot.Foliage.end());
+				return found->LayerMask;
+			};
+			const std::vector<std::string> layers = { "Default", "Minimap" };
+			constexpr uint32_t MinimapBit = 1u << 1;
+			const Entity plain = addFoliage("Plain", {});
+			TransformSystem::Update(scene);
+			CHECK(maskOf(extract(layers), plain) == DefaultRenderLayerMask);
+
+			Entity map = scene.CreateEntity("Map");
+			map.AddComponent<RenderLayerComponent>(RenderLayerComponent{ .Layer = "Minimap" });
+			const Entity inherited = addFoliage("Inherited", map);
+			Entity own = addFoliage("Own", {});
+			own.AddComponent<RenderLayerComponent>(RenderLayerComponent{ .Layer = "Minimap" });
+			Entity undeclared = addFoliage("Undeclared", {});
+			undeclared.AddComponent<RenderLayerComponent>(RenderLayerComponent{ .Layer = "Radar" });
+			TransformSystem::Update(scene);
+			const RenderSnapshot layered = extract(layers);
+			REQUIRE(layered.Foliage.size() == 4);
+			CHECK(maskOf(layered, plain) == DefaultRenderLayerMask);
+			CHECK(maskOf(layered, inherited) == MinimapBit);
+			CHECK(maskOf(layered, own) == MinimapBit);
+			CHECK(maskOf(layered, undeclared) == DefaultRenderLayerMask);
+			// Without the project's list every layer is Default.
+			CHECK(maskOf(extract({}), inherited) == DefaultRenderLayerMask);
 		}
 	}
 

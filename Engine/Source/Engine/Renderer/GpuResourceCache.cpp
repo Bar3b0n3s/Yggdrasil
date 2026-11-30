@@ -1043,12 +1043,15 @@ namespace Engine {
 
 		// M49 (decision 3L): one build of a Foliage item's cells over a mirror: the entity, World and layers it was built for
 		// (the entity names every PickTable slot and item of its cells; World compared bit for bit, the layers by value), its
-		// cells, and whether a GetFoliageCells asked for it since the previous CollectStale.
+		// cells, and whether a GetFoliageCells asked for it since the previous CollectStale. M52's merge (the LayerMask
+		// rule): the item's LayerMask, which its cells and their items carry, is part of the key, so a Foliage moved to
+		// another render layer is built again.
 		struct FoliageCellsEntry
 		{
 			UUID Entity{};
 			glm::mat4 World = glm::mat4(1.0f);
 			std::vector<FoliageLayerItem> Layers{};
+			uint32_t LayerMask = DefaultRenderLayerMask;
 			std::vector<Ref<const RenderStaticCell>> Cells{};
 			bool IsUsed = false;
 		};
@@ -1962,7 +1965,8 @@ namespace Engine {
 		std::vector<FoliageCellsEntry>& builds = found->second.Cells;
 		const auto build = std::ranges::find_if(builds, [&item](const FoliageCellsEntry& cells)
 		{
-			return cells.Entity == item.Entity && std::memcmp(&cells.World, &item.World, sizeof(glm::mat4)) == 0 && cells.Layers == item.Layers;
+			return cells.Entity == item.Entity && std::memcmp(&cells.World, &item.World, sizeof(glm::mat4)) == 0 && cells.Layers == item.Layers
+				&& cells.LayerMask == item.LayerMask;
 		});
 		if (build != builds.end())
 		{
@@ -1973,6 +1977,7 @@ namespace Engine {
 		made.Entity = item.Entity;
 		made.World = item.World;
 		made.Layers = item.Layers;
+		made.LayerMask = item.LayerMask;
 		made.Cells = BuildFoliageCells(item, *mirror->Data, mirror->Cells, state.NextFoliageCellVersion);
 		state.NextFoliageCellVersion += made.Cells.size();
 		made.IsUsed = true;

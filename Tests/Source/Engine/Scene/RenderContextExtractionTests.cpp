@@ -11,6 +11,7 @@
 #include "Engine/Scene/Components/FogComponent.h"
 #include "Engine/Scene/Components/FoliageComponent.h"
 #include "Engine/Scene/Components/MeshRendererComponent.h"
+#include "Engine/Scene/Components/RenderLayerComponent.h"
 #include "Engine/Scene/Components/SkyComponent.h"
 #include "Engine/Scene/Components/StaticComponent.h"
 #include "Engine/Scene/Components/SubSceneComponent.h"
@@ -557,6 +558,77 @@ namespace Engine {
 			REQUIRE(around.size() == 1);
 			static_cast<void>(AppendRenderContext(*islandView, *island, around, request));
 			CHECK(islandView->Foliage.size() == 1);
+		}
+
+		// M52's merge over M50 (ADR 0060's phase 9 ledger, the layer filter: "M50's context items carry their own
+		// scenes' masks"): a context scene extracts with the view's request and its layer list, so its dynamic items,
+		// its static cells (joined by reference under the identity placement) and its Foliage carry the layers of its
+		// own entities, which the view's camera filters as its own scene's.
+		TEST_CASE("RenderContextExtraction: a context island's items, static cells and Foliage carry its own render layers")
+		{
+			const Scope<TypeRegistry> registry = Test::CreateBuiltinRegistry();
+			UUIDGenerator ids = UUIDGenerator::CreateDeterministic(0x1a7e);
+			const auto makeScene = [&registry, &ids](std::string_view name)
+			{
+				return Scene::Create({ .Name = std::string(name), .Seed = 0, .Registry = registry.get(), .IdGenerator = &ids, .Runtime = false });
+			};
+			const auto onMinimap = [](Entity entity)
+			{
+				entity.AddComponent<RenderLayerComponent>(RenderLayerComponent{ .Layer = "Minimap" });
+			};
+			constexpr uint32_t MinimapBit = 1u << 1;
+			const Scope<Scene> world = makeScene("World");
+			const Entity sea = AddMesh(*world, "Sea", glm::vec3(0.0f, -1.0f, 0.0f));
+			const Entity landfall = AddAnchor(*world, "Landfall", LandfallHandle, glm::vec3(0.0f));
+			const Scope<Scene> island = makeScene("Landfall");
+			const Entity icons = AddEntity(*island, "Icons", glm::vec3(0.0f));
+			onMinimap(icons);
+			const Entity beacon = island->CreateEntity("Beacon", icons);
+			AddCube(beacon);
+			const Entity quay = AddMesh(*island, "Quay", glm::vec3(1.0f, 0.0f, 0.0f));
+			const Entity rock = AddMesh(*island, "Rock", glm::vec3(5.0f, 0.0f, 0.0f));
+			rock.AddComponent<StaticComponent>();
+			onMinimap(rock);
+			const Entity meadow = AddEntity(*island, "Meadow", glm::vec3(2.0f, 0.0f, 0.0f));
+			FoliageLayer layer;
+			layer.Mesh.SetHandle(BuiltinAssetHandles::CubeMesh);
+			FoliageComponent foliage;
+			foliage.Instances.SetHandle(MeadowHandle);
+			foliage.Layers = { layer };
+			meadow.AddComponent<FoliageComponent>(foliage);
+			onMinimap(meadow);
+			for (Scene* scene : { world.get(), island.get() })
+				static_cast<void>(TransformSystem::Update(*scene));
+			const auto findIsland = [&island](AssetHandle handle) -> const Scene*
+			{
+				return handle == LandfallHandle ? island.get() : nullptr;
+			};
+			RenderExtractionRequest request{ .Camera = RenderCameraSource::Explicit, .Width = 64, .Height = 64, .Flags = RenderViewFlags::Picking };
+			request.RenderLayers = { "Default", "Minimap" };
+
+			Result<RenderSnapshot> view = ExtractRenderSnapshot(*world, request);
+			REQUIRE(view.has_value());
+			const std::vector<RenderContextScene> islands = PlanRenderContext(*world, WorldHandle, true, AssetHandle(), findIsland);
+			REQUIRE(islands.size() == 1);
+			const RenderContextResult added = AppendRenderContext(*view, *world, islands, request);
+			const MeshDrawItem* placedBeacon = FindEntityItem(*view, DeriveSubSceneEntityID(landfall.GetUUID(), beacon.GetUUID()));
+			const MeshDrawItem* placedQuay = FindEntityItem(*view, DeriveSubSceneEntityID(landfall.GetUUID(), quay.GetUUID()));
+			const MeshDrawItem* ownSea = FindEntityItem(*view, sea.GetUUID());
+			REQUIRE(placedBeacon != nullptr);
+			REQUIRE(placedQuay != nullptr);
+			REQUIRE(ownSea != nullptr);
+			CHECK(placedBeacon->LayerMask == MinimapBit);
+			CHECK(placedQuay->LayerMask == DefaultRenderLayerMask);
+			CHECK(ownSea->LayerMask == DefaultRenderLayerMask);
+			// The rock's cell joins by reference, with its island's mask.
+			REQUIRE(added.Cells.size() == 1);
+			CHECK(HoldsCell(*view, added.Cells[0].Cell));
+			CHECK(added.Cells[0].Cell->LayerMask == MinimapBit);
+			REQUIRE(added.Cells[0].Cell->Items.size() == 1);
+			CHECK(added.Cells[0].Cell->Items[0].LayerMask == MinimapBit);
+			REQUIRE(view->Foliage.size() == 1);
+			CHECK(view->Foliage[0].Entity == DeriveSubSceneEntityID(landfall.GetUUID(), meadow.GetUUID()));
+			CHECK(view->Foliage[0].LayerMask == MinimapBit);
 		}
 	}
 

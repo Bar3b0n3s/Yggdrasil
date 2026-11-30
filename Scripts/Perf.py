@@ -52,21 +52,21 @@ up looking 50 degrees down, so the sea fills the view (budget 1.0 ms), captured 
 water/Underwater/gpuMs, the Underwater row with the camera 2.5 m under the surface (budget 0.3 ms), captured only when
 the view recorded the Underwater pass; and (M52, Docs/Decisions/0071-m52-camera-targets-and-render-layers.md decision
 3M) the minimap of a generated island (Assets/Perf/Minimap.scene, with the copy's RenderLayers {Default, Minimap}: 3,000
-built-in cubes and spheres under a Static root on a ground, a Rectangle water, a Sky naming a shadowed sun, 16 map icons
-under a RenderLayer "Minimap" root that the main camera's CameraLayers {Default} leave out, and a top-down orthographic
-camera with a 256 x 256 Simple CameraTarget at UpdateInterval 4 and CameraLayers {Default, Minimap}, which a Screen
-canvas's 256 x 256 UiRawImage shows): cameraTarget/Minimap256/gpuMs, the TextureView0 row's GPU time on the frames it
-renders (its GPU zones in a 64-frame profiler.capture of a running session; budget 0.5 ms), and
-cameraTarget/Minimap256/cpuMs, its CPU time there (stats.get's TextureView0 row in the distinct renders a running
-session's stats.get reads, at most 2,000 reads, until 8 renders recorded the row; no budget), both captured only when
-the game view rendered the minimap's texture view, skipped it between its renders and dropped none; then, with a script
-that creates an entity, destroys the one before and toggles an icon every frame (Assets/Perf/MinimapSpawner.luau), so
-every frame changes the scene's structure, it prints the ExtractRenderSnapshot time a frame (every view's extractions
-summed) of a 64-frame profiler.capture of a running session with the icons' RenderLayer and without it: the cost of
-re-resolving every static item's render layer after a structural change (ADR 0071's departure 1, informational, no
-metric); then (M43,
-Docs/Decisions/0061-m43-static-scenery.md decision 3 and its W43.3 record; the "staticScenery" part) another
---headless-game-view editor at 1920 x 1080, with the copy's
+built-in cubes and spheres under a Static root on a ground, M49's Foliage of 2,000 cones without shadows that
+foliage.edit fills on a flat terrain under the ground (decision 3M, joined at the landing), a Rectangle water, a Sky
+naming a shadowed sun, 16 map icons under a RenderLayer "Minimap" root that the main camera's CameraLayers {Default}
+leave out, and a top-down orthographic camera with a 256 x 256 Simple CameraTarget at UpdateInterval 4 and CameraLayers
+{Default, Minimap}, which a Screen canvas's 256 x 256 UiRawImage shows): cameraTarget/Minimap256/gpuMs, the TextureView0
+row's GPU time on the frames it renders (its GPU zones in a 64-frame profiler.capture of a running session; budget 0.5
+ms), and cameraTarget/Minimap256/cpuMs, its CPU time there (stats.get's TextureView0 row in the distinct renders a
+running session's stats.get reads, at most 2,000 reads, until 8 renders recorded the row; no budget), both captured only
+when the game view rendered the minimap's texture view, skipped it between its renders and dropped none; then, with a
+script that creates an entity, destroys the one before and toggles an icon every frame
+(Assets/Perf/MinimapSpawner.luau), so every frame changes the scene's structure, it prints the ExtractRenderSnapshot
+time a frame (every view's extractions summed) of a 64-frame profiler.capture of a running session with the icons'
+RenderLayer and without it: the cost of re-resolving every static item's render layer after a structural change (ADR
+0071's departure 1, informational, no metric); then (M43, Docs/Decisions/0061-m43-static-scenery.md decision 3 and its
+W43.3 record; the "staticScenery" part) another --headless-game-view editor at 1920 x 1080, with the copy's
 Simulation.MaxEntities raised to 32,768, measures on a generated Assets/Perf/StaticScenery.scene (10,000 pairs of a root
 and its built-in cube or sphere child, a 100 x 100 grid of 2 m under one Static root, so 20,000 static entities in 49
 cells, which a perspective camera sees whole, under a shadowed sun):
@@ -409,6 +409,12 @@ MINIMAP_PROP_COLUMNS = 60
 MINIMAP_PROP_ROWS = 50  # 3,000 static props
 MINIMAP_PROP_SPACING = 2.0
 MINIMAP_ICONS = 16
+# M49's Foliage on the island (decision 3M, joined at the landing): one cone in each cell of a 50 x 40 grid of 2 m.
+MINIMAP_FOLIAGE_ENTITY = "/Meadow"
+MINIMAP_FOLIAGE_HEIGHTFIELD = "Assets/Perf/Minimap.heightfield"
+MINIMAP_FOLIAGE_SIZE = (100.0, 80.0)  # metres: the terrain's X and Z
+MINIMAP_FOLIAGE_SPACING = 2.0
+MINIMAP_FOLIAGE_INSTANCES = 2000
 MINIMAP_RENDERS = 8  # the minimap's renders the CPU metric samples
 MINIMAP_POLLS = 2000  # the stats.get reads that look for them
 MINIMAP_PROFILE_FRAMES = 64
@@ -896,12 +902,17 @@ class Capture:
         both = f"{MINIMAP_GPU_METRIC} and {MINIMAP_CPU_METRIC} not captured"
         try:
             self.call(client, "project.setSettings", {"patch": {"RenderLayers": {"Layers": MINIMAP_LAYERS}}})
+            self.call(client, "asset.create", {"type": "Heightfield", "path": MINIMAP_FOLIAGE_HEIGHTFIELD})
             self.call(client, "script.write", {"path": MINIMAP_SPAWNER, "source": MINIMAP_SPAWNER_SOURCE})
             self.call(client, "scene.new", {"path": MINIMAP_SCENE, "template": "Empty", "discardChanges": True})
             for index, ops in enumerate(minimap_batches()):
                 self.call(client, "edit.batch", {"label": f"Perf: minimap {index + 1}", "ops": ops},
                           timeout=STEP_TIMEOUT_SECONDS)
+            filled = self.call(client, "foliage.edit", {"entity": MINIMAP_FOLIAGE_ENTITY, "tool": "Fill", "layer": 0},
+                               timeout=STEP_TIMEOUT_SECONDS)
             self.call(client, "scene.save", {}, timeout=STEP_TIMEOUT_SECONDS)
+            self.console.print(f"  the minimap's island holds {int(filled.get('added', 0))} foliage instances "
+                               f"({MINIMAP_FOLIAGE_INSTANCES} planned)")
             cpu, views = self.minimap_cpu_samples(client)
             gpu, _ = self.running_zones(client, MINIMAP_ROW, "gpu")
             # The spawner joins the open scene, unsaved, as the sky's turner does; then the icons lose their layer.
@@ -1923,8 +1934,11 @@ def minimap_ops() -> list[dict[str, Any]]:
     camera (CameraLayers {Default}) looking across the island, the minimap camera straight above it (orthographic,
     its CameraTarget MINIMAP_SIZE square at MINIMAP_INTERVAL on the Simple path, CameraLayers MINIMAP_LAYERS), a
     shadowed sun and a Sky naming it, a Rectangle sea, the Static root Island with its ground and MINIMAP_PROP_COLUMNS x
-    MINIMAP_PROP_ROWS props, the RenderLayer "Minimap" root Icons with MINIMAP_ICONS icons, the spawner's entity (its
-    script comes later) and the Screen canvas Hud whose raw image shows the minimap camera in the top right corner."""
+    MINIMAP_PROP_ROWS props, the Meadow (M49's Foliage: a flat terrain of MINIMAP_FOLIAGE_SIZE 5 cm under the ground,
+    over MINIMAP_FOLIAGE_HEIGHTFIELD, with one layer of cones without shadows whose Spacing gives
+    MINIMAP_FOLIAGE_INSTANCES cells at density 1, which foliage.edit fills later), the RenderLayer "Minimap" root Icons
+    with MINIMAP_ICONS icons, the spawner's entity (its script comes later) and the Screen canvas Hud whose raw image
+    shows the minimap camera in the top right corner."""
     half_x = (MINIMAP_PROP_COLUMNS - 1) * MINIMAP_PROP_SPACING / 2.0
     half_z = (MINIMAP_PROP_ROWS - 1) * MINIMAP_PROP_SPACING / 2.0
     ops: list[dict[str, Any]] = [
@@ -1961,6 +1975,12 @@ def minimap_ops() -> list[dict[str, Any]]:
                                           -half_z + row * MINIMAP_PROP_SPACING],
                           "EulerAngles": [0, (index * 37) % 360, 0]},
             "MeshRenderer": {"Mesh": mesh}}}})
+    size_x, size_z = MINIMAP_FOLIAGE_SIZE
+    ops.append({"method": "entity.create", "params": {"name": MINIMAP_FOLIAGE_ENTITY.lstrip("/"), "components": {
+        "Transform": {"Translation": [-size_x / 2.0, 0.35, -size_z / 2.0]},
+        "Terrain": {"Heightfield": MINIMAP_FOLIAGE_HEIGHTFIELD, "Size": [size_x, size_z]},
+        "Foliage": {"Layers": [{"Mesh": "engine://Meshes/Cone", "CastShadows": False,
+                                "Spacing": MINIMAP_FOLIAGE_SPACING, "MinScale": 0.6, "MaxScale": 1.0, "Seed": 7}]}}}})
     ops.append({"method": "entity.create", "params": {"name": "Icons", "components": {
         "Transform": {"Translation": [0, 20, 0]}, "RenderLayer": {"Layer": "Minimap"}}}})
     for index in range(MINIMAP_ICONS):
