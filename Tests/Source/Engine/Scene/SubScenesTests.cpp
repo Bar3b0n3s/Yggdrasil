@@ -36,6 +36,7 @@
 #include <doctest/doctest.h>
 
 #include <functional>
+#include <optional>
 #include <string>
 #include <string_view>
 #include <utility>
@@ -174,8 +175,10 @@ namespace Engine {
 			CHECK(anchor.GetChildren().size() == 3);
 			CHECK(world.FindEntityByID(anchor.GetChildren()[0]).GetName() == "Existing");
 			CHECK(harbour.GetComponent<TransformComponent>().Translation == glm::vec3(100.0f, 0.0f, 0.0f));
-			CHECK(world.GetRegistry().get<SubSceneRootTag>(harbour.GetHandle()).Anchor == anchor.GetUUID());
-			CHECK_FALSE(world.GetRegistry().all_of<SubSceneRootTag>(beacon.GetHandle()));
+			CHECK(world.GetRegistry().get<SubSceneMemberTag>(harbour.GetHandle()).Anchor == anchor.GetUUID());
+			CHECK(world.GetRegistry().get<SubSceneMemberTag>(harbour.GetHandle()).Root);
+			CHECK(world.GetRegistry().get<SubSceneMemberTag>(beacon.GetHandle()).Anchor == anchor.GetUUID());
+			CHECK_FALSE(world.GetRegistry().get<SubSceneMemberTag>(beacon.GetHandle()).Root);
 			CHECK(anchor.GetComponent<SubSceneComponent>().State == SubSceneState::Loaded);
 			std::vector<entt::entity> roots;
 			CollectSubSceneRoots(world, anchor.GetUUID(), roots);
@@ -392,6 +395,170 @@ namespace Engine {
 			const Result<Json> reloadedState = SceneSerializer::EntityToJson(scene.FindEntityByID(harbour));
 			REQUIRE(reloadedState.has_value());
 			CHECK(*reloadedState == *placedState);
+		}
+
+		// The lead's W50.1 review, finding 1: an island entity a script moved out of its root's subtree goes at the unload too, so the
+		// reload places every id again (it failed with "derived id in use" before).
+		TEST_CASE("SubScenes: an unload destroys an island entity a script moved out of its root, and the reload places every id")
+		{
+			SubSceneWorld world;
+			PublishIsland(world.Fixture.GetAssetManager(), IslandHandle, MakeIslandDocument(world.Fixture.GetTypes(), BuildHarbour));
+			AddAnchor(world.Fixture.GetScene(), "Landfall", IslandHandle, SubSceneComponent{ .ActivationDelayTicks = 1 });
+			const Scope<PlaySession> session = world.Start();
+			Scene& scene = session->GetScene();
+			RequestFromScript(*session, "/Landfall", true);
+			Test::RunTicks(*session, 2);
+			REQUIRE(GetSubScene(*session, "/Landfall").State == SubSceneState::Loaded);
+			const UUID beacon = scene.FindEntityByPath("/Landfall/Harbour/Beacon").GetUUID();
+			const UUID harbour = scene.FindEntityByPath("/Landfall/Harbour").GetUUID();
+			REQUIRE(scene.SetParent(scene.FindEntityByID(beacon), Entity()).has_value());
+			RequestFromScript(*session, "/Landfall", false);
+			Test::RunTicks(*session, 1);
+			CHECK_FALSE(scene.FindEntityByID(beacon).IsValid());
+			RequestFromScript(*session, "/Landfall", true);
+			Test::RunTicks(*session, 2);
+			CHECK(GetSubScene(*session, "/Landfall").State == SubSceneState::Loaded);
+			CHECK(scene.FindEntityByPath("/Landfall/Harbour/Beacon").GetUUID() == beacon);
+			CHECK(scene.FindEntityByPath("/Landfall/Harbour").GetUUID() == harbour);
+		}
+
+		// The lead's W50.1 review, finding 1: a world entity never dies with an island; one parented under an island entity moves to
+		// the world's root at the unload, keeping its world transform.
+		TEST_CASE("SubScenes: a world entity parented under an island entity survives the unload at its world transform")
+		{
+			SubSceneWorld world;
+			PublishIsland(world.Fixture.GetAssetManager(), IslandHandle, MakeIslandDocument(world.Fixture.GetTypes(), BuildHarbour));
+			AddAnchor(world.Fixture.GetScene(), "Landfall", IslandHandle, SubSceneComponent{ .ActivationDelayTicks = 1 });
+			static_cast<void>(world.Fixture.GetScene().CreateEntity("Player"));
+			const Scope<PlaySession> session = world.Start();
+			Scene& scene = session->GetScene();
+			RequestFromScript(*session, "/Landfall", true);
+			Test::RunTicks(*session, 2);
+			const Entity player = scene.FindEntityByPath("/Player");
+			const UUID playerId = player.GetUUID();
+			player.Patch<TransformComponent>([](TransformComponent& transform)
+			{
+				transform.Translation = glm::vec3(3.0f, 0.0f, 0.0f);
+			});
+			REQUIRE(scene.SetParent(player, scene.FindEntityByPath("/Landfall/Harbour"), std::nullopt, false).has_value());
+			Test::RunTicks(*session, 1);
+			const glm::vec3 before = Test::GetWorldPosition(*session, "/Landfall/Harbour/Player");
+			CHECK(before == glm::vec3(103.0f, 0.0f, 0.0f));
+			RequestFromScript(*session, "/Landfall", false);
+			Test::RunTicks(*session, 1);
+			const Entity survived = scene.FindEntityByID(playerId);
+			REQUIRE(survived.IsValid());
+			CHECK_FALSE(survived.GetParent().IsValid());
+			CHECK(Test::GetWorldPosition(*session, "/Player") == before);
+			CHECK_FALSE(scene.FindEntityByPath("/Landfall/Harbour").IsValid());
+		}
+
+		// The lead's W50.1 review, finding 2: an anchor a script made inside an island goes with the island; when both unload in one
+		// tick, the inner one is passed by.
+		TEST_CASE("SubScenes: an anchor inside an island that unloads in the same tick is passed by")
+		{
+			SubSceneWorld world;
+			PublishIsland(world.Fixture.GetAssetManager(), IslandHandle, MakeIslandDocument(world.Fixture.GetTypes(), BuildHarbour));
+			AddAnchor(world.Fixture.GetScene(), "Landfall", IslandHandle, SubSceneComponent{ .ActivationDelayTicks = 1 });
+			const Scope<PlaySession> session = world.Start();
+			Scene& scene = session->GetScene();
+			RequestFromScript(*session, "/Landfall", true);
+			Test::RunTicks(*session, 2);
+			SubSceneComponent inner{ .State = SubSceneState::Unloading };
+			inner.Scene.SetHandle(IslandHandle);
+			scene.FindEntityByPath("/Landfall/Harbour").AddComponent<SubSceneComponent>(inner);
+			RequestFromScript(*session, "/Landfall", false);
+			Test::RunTicks(*session, 1);
+			CHECK(GetSubScene(*session, "/Landfall").State == SubSceneState::Unloaded);
+			CHECK_FALSE(scene.FindEntityByPath("/Landfall/Harbour").IsValid());
+		}
+
+		// Decision 3C (the lead's W50.1 review, finding 3b): the phase passes by an effectively disabled anchor, so its request waits,
+		// Preparing, until it is enabled again.
+		TEST_CASE("SubScenes: a disabled anchor's request waits until the anchor is enabled")
+		{
+			SubSceneWorld world;
+			PublishIsland(world.Fixture.GetAssetManager(), IslandHandle, MakeIslandDocument(world.Fixture.GetTypes(), BuildHarbour));
+			AddAnchor(world.Fixture.GetScene(), "Landfall", IslandHandle, SubSceneComponent{ .ActivationDelayTicks = 1 });
+			const Scope<PlaySession> session = world.Start();
+			RequestFromScript(*session, "/Landfall", true);
+			session->GetScene().FindEntityByPath("/Landfall").SetActive(false);
+			Test::RunTicks(*session, 5);
+			CHECK(GetSubScene(*session, "/Landfall").State == SubSceneState::Preparing);
+			session->GetScene().FindEntityByPath("/Landfall").SetActive(true);
+			Test::RunTicks(*session, 1);
+			CHECK(GetSubScene(*session, "/Landfall").State == SubSceneState::Loaded);
+		}
+
+		// The lead's W50.1 review (its follow-up decisions): State and ActivationTick are runtime state, so an anchor a document
+		// holds Loaded (a hand edit, an entity.duplicate of a Loaded anchor in play) starts Unloaded at 0 and loads.
+		TEST_CASE("SubScenes: every anchor of a document starts Unloaded, whatever the document holds")
+		{
+			SubSceneWorld world;
+			PublishIsland(world.Fixture.GetAssetManager(), IslandHandle, MakeIslandDocument(world.Fixture.GetTypes(), BuildHarbour));
+			AddAnchor(world.Fixture.GetScene(), "Landfall", IslandHandle, SubSceneComponent{ .ActivationDelayTicks = 1, .State = SubSceneState::Loaded, .ActivationTick = 7 });
+			AddAnchor(world.Fixture.GetScene(), "Cove", IslandHandle, SubSceneComponent{ .LoadOnStart = true, .State = SubSceneState::Failed, .ActivationTick = 9 });
+			const Scope<PlaySession> session = world.Start();
+			CHECK(GetSubScene(*session, "/Landfall").State == SubSceneState::Unloaded);
+			CHECK(GetSubScene(*session, "/Landfall").ActivationTick == 0);
+			CHECK(GetSubScene(*session, "/Cove").State == SubSceneState::Loaded);
+			CHECK(GetSubScene(*session, "/Cove").ActivationTick == 0);
+			RequestFromScript(*session, "/Landfall", true);
+			Test::RunTicks(*session, 2);
+			CHECK(GetSubScene(*session, "/Landfall").State == SubSceneState::Loaded);
+		}
+
+		// The lead's W50.1 review (its follow-up decisions; a change of W50.1's choice): a Failed Distance anchor returns to Unloaded
+		// once its Source is beyond UnloadDistance, so coming back retries it without a script.
+		TEST_CASE("SubScenes: a Failed Distance anchor retries once its Source has left and come back")
+		{
+			SubSceneWorld world;
+			Scene& edit = world.Fixture.GetScene();
+			const Entity boat = edit.CreateEntity("Boat");
+			AddAnchor(edit, "Nowhere", AssetHandle(),
+				SubSceneComponent{ .Mode = SubSceneMode::Distance, .Source = boat.GetUUID(), .LoadDistance = 10.0f, .UnloadDistance = 20.0f, .ActivationDelayTicks = 1 });
+			std::optional<Test::ExpectLog> failed;
+			failed.emplace(LogLevel::Error, "names no scene");
+			const Scope<PlaySession> session = world.Start();
+			Test::RunTicks(*session, 2);
+			CHECK(GetSubScene(*session, "/Nowhere").State == SubSceneState::Failed);
+			const auto moveBoat = [&session](float x)
+			{
+				session->GetScene().FindEntityByPath("/Boat").Patch<TransformComponent>([x](TransformComponent& transform)
+				{
+					transform.Translation.x = x;
+				});
+			};
+			moveBoat(15.0f); // inside the hysteresis band: still Failed
+			Test::RunTicks(*session, 2);
+			CHECK(GetSubScene(*session, "/Nowhere").State == SubSceneState::Failed);
+			moveBoat(25.0f);
+			Test::RunTicks(*session, 1);
+			CHECK(GetSubScene(*session, "/Nowhere").State == SubSceneState::Unloaded);
+			CHECK(failed->GetMatchCount() == 1);
+			moveBoat(0.0f);
+			Test::RunTicks(*session, 2);
+			CHECK(GetSubScene(*session, "/Nowhere").State == SubSceneState::Failed);
+			CHECK(failed->GetMatchCount() == 2);
+		}
+
+		// The lead's W50.1 review (its follow-up decisions): the unload restores the Proxy's own state from before the load, so a
+		// Proxy the game had disabled stays disabled.
+		TEST_CASE("SubScenes: the unload restores the proxy's own state from before the load")
+		{
+			SubSceneWorld world;
+			PublishIsland(world.Fixture.GetAssetManager(), IslandHandle, MakeIslandDocument(world.Fixture.GetTypes(), BuildHarbour));
+			Scene& edit = world.Fixture.GetScene();
+			const Entity proxy = edit.CreateEntity("LandfallFar");
+			proxy.SetActive(false);
+			AddAnchor(edit, "Landfall", IslandHandle, SubSceneComponent{ .ActivationDelayTicks = 1, .Proxy = proxy.GetUUID() });
+			const Scope<PlaySession> session = world.Start();
+			RequestFromScript(*session, "/Landfall", true);
+			Test::RunTicks(*session, 2);
+			REQUIRE(GetSubScene(*session, "/Landfall").State == SubSceneState::Loaded);
+			RequestFromScript(*session, "/Landfall", false);
+			Test::RunTicks(*session, 1);
+			CHECK_FALSE(session->GetScene().FindEntityByPath("/LandfallFar").IsActiveSelf());
 		}
 
 		// Decision 3C: a fixed-step request at world tick W activates at W + ActivationDelayTicks, and the run ends at one hash,

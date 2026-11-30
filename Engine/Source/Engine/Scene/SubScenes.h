@@ -12,6 +12,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <map>
+#include <optional>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -31,10 +32,11 @@
 // root, its prefab-local ids kept: a placement never rebuilds a prefab instance. The island's roots become the anchor's last
 // children, in the document's root order, with their local transforms as written (an island is authored in world space under
 // an identity anchor, and the anchor's transform moves it as a parent's does), each carrying the runtime-only
-// SubSceneRootTag. The scene settings are the world's (decision 3D, GetSubSceneSettingRule): the island's UniquePerScene
+// SubSceneMemberTag (every placed entity carries it, its roots marked Root). The scene settings are the world's (decision 3D, GetSubSceneSettingRule): the island's UniquePerScene
 // components (Environment, Sky, PostProcess, Fog, Navigation, Wind), an Ocean Water and a nested SubScene are left out, and a
 // Camera or AudioListener whose Primary is true is placed with Primary false, whatever the canonical or UUID order. A
-// successful placement then disables the anchor's Proxy (when it names an entity of the scene) and sets State to Loaded; its
+// successful placement then disables the anchor's Proxy (when it names an entity of the scene that is neither the anchor nor
+// one of its ancestors, SUBSCENE_INVALID's case) and sets State to Loaded; its
 // ActivationTick is the caller's. A failure (a document the strict read refuses, a derived id already used, the entity cap)
 // creates nothing and changes nothing: the caller records it (State Failed in a session).
 //
@@ -98,6 +100,9 @@ namespace Engine {
 	{
 		std::vector<UUID> Entities{}; // every placed entity, in the island's canonical order (its roots' subtrees in turn)
 		std::vector<UUID> Roots{};    // the island's roots, now the anchor's last children, in root order
+		// The Proxy's own active state before the placement disabled it (Entity::IsActiveSelf); nullopt without a Proxy. A
+		// session restores it at the unload.
+		std::optional<bool> ProxyWasActive{};
 	};
 
 	// Places the island `document` (an island scene's document as the export loads it, read here) under `anchor`, an entity of
@@ -110,14 +115,21 @@ namespace Engine {
 	[[nodiscard]] Result<SubScenePlacement> PlaceSubScene(Scene& scene, Entity anchor, const SubSceneDocument& document,
 		const SubScenePlacementOptions& options, LoadReport& report);
 
-	// The live roots of the island placed under `anchor` (SubSceneRootTag), wherever scripts moved them since, in canonical
-	// order: `roots` replaced.
+	// The live members (`rootsOnly`: the roots) of the island placed under `anchor` (SubSceneMemberTag), wherever scripts moved
+	// them since, in canonical order: `members` replaced.
+	void CollectSubSceneMembers(const Scene& scene, UUID anchor, bool rootsOnly, std::vector<entt::entity>& members);
 	void CollectSubSceneRoots(const Scene& scene, UUID anchor, std::vector<entt::entity>& roots);
 
-	// The unload (decision 3C step 3): every root of `anchor`'s island destroyed with its subtree (Scene::DestroyEntity, so in a
-	// runtime scene at the next flush, with OnDisable, OnDestroy, bodies and voices), then the Proxy enabled and State set to
-	// Unloaded. `anchor` is a valid entity of `scene` with a SubScene (asserted). Returns the roots destroyed.
-	size_t UnloadSubScene(Scene& scene, Entity anchor);
+	// The unload (decision 3C step 3; the lead's W50.1 review, finding 1). A world entity never dies with an island: first each
+	// entity that is not a member of `anchor`'s island but whose parent is one (the player standing on an island's raft, a world
+	// object a script parented under an island entity) moves to the world's root, keeping its world transform (its local one when
+	// the root cannot hold it), in canonical order. Then every member goes (Scene::DestroyEntity, so in a runtime scene at the
+	// next flush, with OnDisable, OnDestroy, bodies and voices): the roots in canonical order with their subtrees, then each
+	// member a script moved out of them, so a reload never finds its derived ids in use; to keep an island's entity, a script
+	// instantiates a copy. Then the Proxy's active state is set to `proxyActive` (the state it had before the load, which the
+	// session keeps) and State to Unloaded. `anchor` is a valid entity of `scene` with a SubScene (asserted). Returns the
+	// entities destroyed (each with its subtree).
+	size_t UnloadSubScene(Scene& scene, Entity anchor, bool proxyActive = true);
 
 	// One anchor's change in a SubScenes phase or a start (SubSceneSystem): an island placed (Loaded, with the entities it
 	// created, for the scripts' OnCreate) or destroyed (Unloaded).
@@ -158,14 +170,18 @@ namespace Engine {
 		// The SubScenes phase of the world tick `worldTick` over the effectively enabled anchors in canonical order (each
 		// counted in Scene::AddEntitiesVisited): Distance requests (an Unloaded anchor whose Source is within LoadDistance of
 		// Center goes Preparing, a Loaded or Preparing one beyond UnloadDistance unloads or cancels; squared distances of the
-		// world matrices as the phase finds them), then each request's first preparation (its document loaded and read; a
-		// failure sets Failed), then the unloads, then the activations of the Preparing anchors whose ActivationTick has come.
-		// `events` receives each placement and unload, in canonical order of their anchors.
+		// world matrices as the phase finds them; a Failed one beyond UnloadDistance returns to Unloaded, so leaving and coming
+		// back retries), then each request's first preparation (its document loaded and read; a failure sets Failed), then the
+		// unloads, then the activations of the Preparing anchors whose ActivationTick has come (an anchor an earlier unload of
+		// the phase destroyed is passed by). An unload restores the Proxy's state from before the load. `events` receives each
+		// placement and unload, in canonical order of their anchors.
 		void Step(Scene& scene, uint64_t worldTick, std::vector<SubSceneEvent>& events);
 
-		// The start islands of a scene just loaded (a session's start document, a transition's): every effectively enabled
-		// Unloaded anchor that is Manual with LoadOnStart, or Distance with its Source within LoadDistance (world matrices
-		// current, the caller's), prepared and placed now in canonical order, ActivationTick 0. `events` receives the
+		// The start islands of a scene just loaded (a session's start document, a transition's). First every anchor's State and
+		// ActivationTick return to their defaults (Unloaded, 0): they are runtime state, so a document holding others (a hand
+		// edit, a scene saved from an entity.duplicate of a Loaded anchor in play) cannot block a load. Then every effectively
+		// enabled anchor that is Manual with LoadOnStart, or Distance with its Source within LoadDistance (world matrices
+		// current, the caller's), is prepared and placed now in canonical order, ActivationTick 0. `events` receives the
 		// placements.
 		void PlaceStartIslands(Scene& scene, std::vector<SubSceneEvent>& events);
 
@@ -190,6 +206,7 @@ namespace Engine {
 		SubSceneSystemSpecification m_Specification{};
 		std::map<UUID, Prepared> m_Prepared{}; // by anchor: the Preparing anchors' read documents (lookup only)
 		std::map<UUID, uint32_t> m_Placed{};   // by anchor: the entities its island's placement created (lookup only)
+		std::map<UUID, bool> m_ProxyActive{};  // by anchor: its Proxy's own active state before the placement (lookup only)
 	};
 
 }

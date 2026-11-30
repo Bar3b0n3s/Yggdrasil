@@ -48,13 +48,14 @@ namespace Engine {
 	{
 	};
 
-	// M50 (Docs/Decisions/0069-m50-island-scenes-in-one-world.md decision 3B): the entity is a root of an island that
-	// PlaceSubScene placed under the SubScene anchor `Anchor` (Scene/SubScenes.h), so the anchor's unload finds it wherever a
-	// script moved it since. Set by the placement only; never serialized, hashed or copied, so a play copy or a scene saved
-	// from play holds the island's entities as ordinary ones.
-	struct SubSceneRootTag
+	// M50 (Docs/Decisions/0069-m50-island-scenes-in-one-world.md decision 3B; the lead's W50.1 review, finding 1): the entity is
+	// a member of the island that PlaceSubScene placed under the SubScene anchor `Anchor` (Scene/SubScenes.h), one of the island's
+	// roots when `Root`, so the anchor's unload finds every member wherever a script moved it since. Set by the placement only;
+	// never serialized, hashed or copied, so a play copy or a scene saved from play holds the island's entities as ordinary ones.
+	struct SubSceneMemberTag
 	{
 		UUID Anchor{};
+		bool Root = false;
 	};
 
 	// Scene::DestroyEntity on a runtime scene: the entity is no longer valid (Entity::IsValid is false) and is destroyed at

@@ -73,8 +73,9 @@ namespace Engine {
 	// frame phase runs once per frame, and once per tick in lockstep and with a ManualClock (Tick()). M35
 	// (Docs/Decisions/0050-m35-pause-entity-state.md decision 2) classifies each phase as the world's or the UI's: while the
 	// world is paused the world's phases (M50's SubScenes, NativeStep, SpriteAnimation, AnimationSystem, PhysicsPreStep to
-	// Physics2DPostStep, Particles) do not run, FixedUpdate, Tasks, Update and LateUpdate run only for the behaviours that run while the world
-	// is paused, and every other phase (the UI's) runs as always; a phase added later is classified when it lands.
+	// Physics2DPostStep, Particles) do not run, FixedUpdate, Tasks, Update and LateUpdate run only for the behaviours that run
+	// while the world is paused, and every other phase (the UI's) runs as always; a phase added later is classified when it
+	// lands.
 	enum class PlaySessionPhase : uint8_t
 	{
 		// Fixed step.

@@ -66,8 +66,8 @@ namespace Engine {
 			static_assert(!TypeListContains<PreviousWorldTransformComponent, BuiltinComponents>);
 			static_assert(!TypeListContains<InterpolationResetTag, BuiltinComponents>);
 			static_assert(!TypeListContains<HierarchyStaticTag, BuiltinComponents>);
-			// M50 (Docs/Decisions/0069-m50-island-scenes-in-one-world.md decision 3B): an island root's anchor is runtime state.
-			static_assert(!TypeListContains<SubSceneRootTag, BuiltinComponents>);
+			// M50 (Docs/Decisions/0069-m50-island-scenes-in-one-world.md decision 3B): an island member's anchor is runtime state.
+			static_assert(!TypeListContains<SubSceneMemberTag, BuiltinComponents>);
 			static_assert(!TypeListContains<HierarchyDisabledTag, BuiltinComponents>);
 			static_assert(!TypeListContains<PendingDestroyTag, BuiltinComponents>);
 			// M23 (C23.3, Docs/Decisions/0034-m23-contract.md decision 29): an Animator's sampled pose is runtime state.

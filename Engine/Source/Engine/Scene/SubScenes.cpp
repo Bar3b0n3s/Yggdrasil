@@ -281,49 +281,95 @@ namespace Engine {
 				return std::unexpected(Utils::WithSourceFile(std::move(created).error(), document.SourcePath));
 			}
 			placement.Entities.push_back(created->GetUUID());
+			scene.GetRegistry().emplace<SubSceneMemberTag>(created->GetHandle(), SubSceneMemberTag{ .Anchor = anchorID, .Root = root });
 			if (root)
 			{
-				scene.GetRegistry().emplace<SubSceneRootTag>(created->GetHandle(), SubSceneRootTag{ .Anchor = anchorID });
 				roots.push_back(*created);
 				placement.Roots.push_back(created->GetUUID());
 			}
 		}
 
 		if (const Entity proxy = Utils::FindProxy(scene, anchor))
+		{
+			placement.ProxyWasActive = proxy.IsActiveSelf();
 			proxy.SetActive(false);
+		}
 		Utils::SetSubSceneState(anchor, SubSceneState::Loaded);
 		return placement;
 	}
 
-	void CollectSubSceneRoots(const Scene& scene, UUID anchor, std::vector<entt::entity>& roots)
+	void CollectSubSceneMembers(const Scene& scene, UUID anchor, bool rootsOnly, std::vector<entt::entity>& members)
 	{
-		roots.clear();
-		for (const auto [entity, tag] : scene.GetRegistry().view<const SubSceneRootTag>(entt::exclude<PendingDestroyTag>).each())
+		members.clear();
+		for (const auto [entity, tag] : scene.GetRegistry().view<const SubSceneMemberTag>(entt::exclude<PendingDestroyTag>).each())
 		{
-			if (tag.Anchor == anchor)
-				roots.push_back(entity);
+			if (tag.Anchor == anchor && (tag.Root || !rootsOnly))
+				members.push_back(entity);
 		}
-		scene.SortCanonical(roots);
+		scene.SortCanonical(members);
 	}
 
-	size_t UnloadSubScene(Scene& scene, Entity anchor)
+	void CollectSubSceneRoots(const Scene& scene, UUID anchor, std::vector<entt::entity>& roots)
+	{
+		CollectSubSceneMembers(scene, anchor, true, roots);
+	}
+
+	size_t UnloadSubScene(Scene& scene, Entity anchor, bool proxyActive)
 	{
 		ENGINE_CORE_ASSERT(anchor.IsValid() && anchor.GetScene() == &scene && anchor.HasComponent<SubSceneComponent>(),
 			"UnloadSubScene needs a live SubScene anchor of the scene");
-		std::vector<entt::entity> roots;
-		CollectSubSceneRoots(scene, anchor.GetUUID(), roots);
+		const UUID anchorID = anchor.GetUUID();
+		const auto isMember = [&scene, anchorID](entt::entity entity)
+		{
+			const SubSceneMemberTag* tag = scene.GetRegistry().try_get<SubSceneMemberTag>(entity);
+			return tag != nullptr && tag->Anchor == anchorID;
+		};
+		// A world entity never dies with an island: each entity that is not the island's but whose parent is one of its members
+		// (the player on an island's raft, a world object a script parented there) moves to the world's root first, keeping its
+		// world transform, in canonical order.
+		std::vector<entt::entity> members;
+		CollectSubSceneMembers(scene, anchorID, false, members);
+		std::vector<entt::entity> guests;
+		for (const entt::entity member : members)
+		{
+			for (const UUID child : Entity(member, &scene).GetChildren())
+			{
+				const Entity entity = scene.FindEntityByID(child);
+				if (entity.IsValid() && !isMember(entity.GetHandle()))
+					guests.push_back(entity.GetHandle());
+			}
+		}
+		scene.SortCanonical(guests);
+		for (const entt::entity guest : guests)
+		{
+			const Entity entity(guest, &scene);
+			// A world matrix the root cannot hold as a local transform (a degenerate scale) keeps the local one instead.
+			if (!scene.SetParent(entity, Entity(), std::nullopt, true).has_value())
+				static_cast<void>(scene.SetParent(entity, Entity(), std::nullopt, false));
+		}
+		// Every member goes: the roots in canonical order with their subtrees, then each member a script moved out of them.
 		size_t destroyed = 0;
+		std::vector<entt::entity> roots;
+		CollectSubSceneRoots(scene, anchorID, roots);
 		for (const entt::entity handle : roots)
 		{
-			// A root a script moved below another root of the island went with it.
 			const Entity root(handle, &scene);
 			if (!root.IsValid())
 				continue;
 			scene.DestroyEntity(root);
 			++destroyed;
 		}
+		CollectSubSceneMembers(scene, anchorID, false, members);
+		for (const entt::entity handle : members)
+		{
+			const Entity member(handle, &scene);
+			if (!member.IsValid())
+				continue;
+			scene.DestroyEntity(member);
+			++destroyed;
+		}
 		if (const Entity proxy = Utils::FindProxy(scene, anchor))
-			proxy.SetActive(true);
+			proxy.SetActive(proxyActive);
 		Utils::SetSubSceneState(anchor, SubSceneState::Unloaded);
 		return destroyed;
 	}
@@ -416,6 +462,10 @@ namespace Engine {
 		}
 		m_Prepared.erase(anchor.GetUUID());
 		m_Placed[anchor.GetUUID()] = static_cast<uint32_t>(std::min<size_t>(placed->Entities.size(), std::numeric_limits<uint32_t>::max()));
+		if (placed->ProxyWasActive.has_value())
+			m_ProxyActive[anchor.GetUUID()] = *placed->ProxyWasActive;
+		else
+			m_ProxyActive.erase(anchor.GetUUID());
 		event = SubSceneEvent{ .Anchor = anchor.GetUUID(), .Loaded = true, .Created = std::move(placed->Entities) };
 		return true;
 	}
@@ -445,6 +495,12 @@ namespace Engine {
 				continue;
 			const double load = subScene.LoadDistance;
 			const double unload = subScene.UnloadDistance;
+			// The lead's W50.1 review: a Failed anchor beyond UnloadDistance returns to Unloaded, so coming back retries it.
+			if (subScene.State == SubSceneState::Failed && *distanceSquared > unload * unload)
+			{
+				Utils::SetSubSceneState(anchor, SubSceneState::Unloaded);
+				continue;
+			}
 			const bool request = subScene.State == SubSceneState::Unloaded && *distanceSquared <= load * load;
 			const bool release = (subScene.State == SubSceneState::Loaded || subScene.State == SubSceneState::Preparing) && *distanceSquared > unload * unload;
 			if (request || release)
@@ -478,15 +534,20 @@ namespace Engine {
 		for (size_t index = 0; index < anchors.size(); ++index)
 		{
 			const Entity anchor = anchors[index];
-			if (anchor.GetComponent<SubSceneComponent>().State != SubSceneState::Unloading)
+			// An anchor inside an island an earlier unload of this phase destroyed went with it.
+			if (!anchor.IsValid() || anchor.GetComponent<SubSceneComponent>().State != SubSceneState::Unloading)
 				continue;
-			UnloadSubScene(scene, anchor);
+			const auto proxy = m_ProxyActive.find(anchor.GetUUID());
+			UnloadSubScene(scene, anchor, proxy == m_ProxyActive.end() || proxy->second);
 			m_Placed.erase(anchor.GetUUID());
+			m_ProxyActive.erase(anchor.GetUUID());
 			ordered.emplace_back(index, SubSceneEvent{ .Anchor = anchor.GetUUID(), .Loaded = false, .Created = {} });
 		}
 		for (size_t index = 0; index < anchors.size(); ++index)
 		{
 			const Entity anchor = anchors[index];
+			if (!anchor.IsValid())
+				continue;
 			const SubSceneComponent& subScene = anchor.GetComponent<SubSceneComponent>();
 			if (subScene.State != SubSceneState::Preparing || subScene.ActivationTick > worldTick)
 				continue;
@@ -518,6 +579,8 @@ namespace Engine {
 			const SubSceneComponent* subScene = anchor.IsValid() ? anchor.TryGetComponent<SubSceneComponent>() : nullptr;
 			entry = subScene == nullptr || subScene->State != SubSceneState::Loaded ? m_Placed.erase(entry) : std::next(entry);
 		}
+		for (auto entry = m_ProxyActive.begin(); entry != m_ProxyActive.end();)
+			entry = m_Placed.contains(entry->first) ? std::next(entry) : m_ProxyActive.erase(entry);
 	}
 
 	void SubSceneSystem::PlaceStartIslands(Scene& scene, std::vector<SubSceneEvent>& events)
@@ -525,6 +588,19 @@ namespace Engine {
 		std::vector<entt::entity> handles;
 		scene.CollectCanonical<SubSceneComponent>(handles);
 		scene.AddEntitiesVisited(handles.size());
+		// State and ActivationTick are runtime state: every anchor of a document starts Unloaded at 0 (the lead's W50.1 review).
+		for (const entt::entity handle : handles)
+		{
+			const Entity anchor(handle, &scene);
+			const SubSceneComponent& subScene = anchor.GetComponent<SubSceneComponent>();
+			if (subScene.State == SubSceneState::Unloaded && subScene.ActivationTick == 0)
+				continue;
+			anchor.Patch<SubSceneComponent>([](SubSceneComponent& component)
+			{
+				component.State = SubSceneState::Unloaded;
+				component.ActivationTick = 0;
+			});
+		}
 		// Decided from the world as it loaded, before any island joins it.
 		std::vector<Entity> starts;
 		for (const entt::entity handle : handles)

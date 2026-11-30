@@ -322,6 +322,23 @@ W50.1, placement and the session, on `milestone/m50` from main `beffde51`. Decis
 
 **Runs:** Debug build; the Debug unit suite unfiltered (`--parallel 4`), then the cases it found and the cases changed since, alone; the fixture generator's `--check`; `GenerateDocs.py --config Debug` then `--check`; `Format.py --check`; `Lint.py`.
 
+**The lead's review of W50.1 and its fixes** (`e709cbe3`, W50.1's commit with its message amended: the trailer and the Co-Authored-By line; the review `bin/Reviews/P9/M50-W1-review.md`: 0 blocker, 1 major, 5 minor, 4 nit, each fixed in this pass):
+1. **(major) Every member goes at the unload.** The placement tags every placed entity `SubSceneMemberTag {UUID Anchor; bool Root}` (`RuntimeComponents.h`; the ledger's `SubSceneRootTag` renamed, since it now marks every member). The unload (3C step 3, `UnloadSubScene`) first moves each non-member entity whose parent is a member to the world's root, keeping its world transform, in canonical order (a world entity never dies with an island: the player on an island's raft, a world object a script parented there), then destroys the roots in canonical order and every member not yet pending, so a member a script moved out of its root no longer survives with its derived id and blocks every later load. To keep an island's entity a script instantiates a copy (`sub-scenes.md`, W50.3). Cases "SubScenes: an unload destroys an island entity a script moved out of its root, and the reload places every id" (it fails without the fix) and "SubScenes: a world entity parented under an island entity survives the unload at its world transform".
+2. **(minor)** `Step`'s unload and activation loops pass by an anchor an earlier unload of the phase destroyed. Case "SubScenes: an anchor inside an island that unloads in the same tick is passed by".
+3. **(minor, tests)** A transition's start island delivers `OnSubSceneLoaded` after the island's `OnStart` (asserted after `Scene.Reload` and `Scene.Load`, the second world's anchor traced); "SubScenes: a disabled anchor's request waits until the anchor is enabled"; `SubSceneBindings:` asserts the Unsupported refusal of a host without a session.
+4. **(minor, ledger)** The start islands' place (after the start document's checks, each placement checking the cap; a transition's after its checks) is the ledger's since the lead's amendment `53980838`.
+5. **(minor)** W50.1's commit message amended (`e709cbe3`, the tree unchanged).
+6. **(minor)** The validation fixtures' generated `README.md` gains the special case its generator's comment states.
+7. **(nit, ledger)** `Session/SessionStatistics.h` is in the stats row (`53980838`).
+8. **(nit)** `PlaySession.h`'s phase paragraph re-wrapped.
+9. **(nit)** `SubScenes.h` states the Proxy's exception (the anchor or an ancestor).
+10. **(nit)** The `SubSceneBindings:` and `ScriptEngine:` cases moved to `Tests/Source/Engine/Scripting/Bindings/SubScenesTests.cpp` (the Scripting suite) with `Test::RunSubSceneCoverage`; the shared world is `Tests/Source/Support/SubSceneTestWorld.h`.
+
+**The lead's decisions on the review's follow-ups, made here:**
+- **A document's anchors start Unloaded:** `PlaceStartIslands` resets every anchor's `State` and `ActivationTick` to their defaults before it places the start islands (the session's start, a transition), as they are runtime state; an island's own anchors are left out by its placement. Case "SubScenes: every anchor of a document starts Unloaded, whatever the document holds".
+- **A Failed Distance anchor retries** (a change of W50.1's choice): it returns to Unloaded once its Source is beyond `UnloadDistance`, so leaving and coming back retries it without a script; within `UnloadDistance` it stays Failed, so a broken island is not retried every tick. Case "SubScenes: a Failed Distance anchor retries once its Source has left and come back".
+- **The Proxy's state is restored** at the unload: `SubScenePlacement::ProxyWasActive` (the Proxy's own active state before the placement) is kept by the session's `SubSceneSystem` per anchor (runtime only), and `UnloadSubScene(scene, anchor, proxyActive)` sets it back (enabled by default, M51's bake has no unload). Case "SubScenes: the unload restores the proxy's own state from before the load".
+
 ## The W50.2 record
 
 W50.2, the editor, automation and export, in two checkpoint commits: the session's editor side (this part) and the world context (the part after it).
@@ -343,7 +360,7 @@ W50.2, the editor, automation and export, in two checkpoint commits: the session
 
 ## Before milestone completion
 
-- [x] W50.1 committed; [ ] the lead's review pass taken and every finding fixed.
+- [x] W50.1 committed; [x] the lead's review pass taken and every finding fixed.
 - [ ] W50.2 committed; [ ] the lead's review pass taken and every finding fixed.
 - [ ] W50.3 committed; [ ] the lead's review pass taken and every finding fixed.
 - [ ] The landing: in phase 9's batch in the ledger's train order, the merge review's findings fixed, FeatureTest regenerated, every golden byte-identical against main's build, `CI.py --require-clang-cl` green, main fast-forwarded and pushed.
