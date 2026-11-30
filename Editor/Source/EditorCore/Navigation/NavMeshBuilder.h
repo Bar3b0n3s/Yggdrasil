@@ -24,15 +24,20 @@
 //      order with the agent type's step as the span-merge threshold, then Recast's three span filters (low-hanging obstacles,
 //      ledges, low headroom) and the compact heightfield.
 //   3. The modifiers: each NotWalkable box cut out (rcMarkConvexPolyArea with the null area) before the walkable area is
-//      eroded by the agent type's radius, so agents keep their radius from it as from a wall; then each Cost box, in
-//      ascending order of cost (canonical order among equal costs), so the highest cost wins where boxes overlap, as area
-//      1 + i of the mesh's AreaCosts, the distinct costs sorted.
+//      eroded by the agent type's radius, so agents keep their radius from it as from a wall; then (M51) each HeightBands
+//      box's walkable spans in bands of NavHeightBandStep metres of world height, alternating the mesh's two band areas,
+//      so the regions and polygons follow the height contours; then each Cost box, in ascending order of cost (canonical
+//      order among equal costs), so the highest cost wins where boxes overlap, as area 1 + i of the mesh's AreaCosts, the
+//      distinct costs (the Cost boxes' and the links') sorted, the bands' two areas after them.
 //   4. The mesh: the distance field and the watershed regions (the border's spans left out, MinRegionArea / CellSize^2 cells
 //      as the smallest region, NavBakeMergeRegionCells as the size below which regions merge), the contours (which remove
 //      the border; NavBakeMaxEdgeError cells of simplification, edges at most NavBakeMaxEdgeLength metres), the polygons
 //      (NavMeshMaxVerticesPerPolygon vertices each; an edge on the tile's border that continues into the next tile is a
 //      portal) and the detail mesh (samples NavBakeDetailSampleCells cells apart, NavBakeDetailMaxErrorCells cells of height
 //      error). A tile left without polygons is not stored.
+//   5. The links (M51 decision 3D): each NavLink in its start's tile for each agent type it serves, the tiles built into a
+//      NavigationWorld, and only the links Detour joined at both ends kept (the link table renumbered); the others are left
+//      out, so navigation.bake reports them.
 // Tiles are independent, so they are built as jobs (values in and out, one Recast context each), on the job system given
 // or inline without one, and assembled in grid order (Z, then X): equal inputs build byte-identical meshes whatever the
 // number of workers. The agent type's settings in voxels: walkable height ceil(Height / CellHeight), climb
@@ -69,6 +74,10 @@ namespace Engine {
 	inline constexpr float NavBakeDetailSampleCells = 6.0f;
 	inline constexpr float NavBakeDetailMaxErrorCells = 1.0f;
 	inline constexpr int NavBakeTileBorderMarginCells = 3;
+	// M51 (Docs/Decisions/0070-m51-tiled-navigation.md decision 3E): a HeightBands box's bands, each NavHeightBandStep metres of
+	// world height (anchored at 0), alternate two areas of cost 1, which a mesh with bands holds after its costs' areas.
+	inline constexpr float NavHeightBandStep = 0.25f;
+	inline constexpr size_t NavHeightBandAreas = 2;
 	inline constexpr int MaxNavBakeGridCells = 4096;
 	inline constexpr int MaxNavBakeHeightCells = 8191;
 	inline constexpr double MaxNavBakeModifierReachCells = 1073741824.0;
@@ -90,7 +99,8 @@ namespace Engine {
 	// grid order) and when the built mesh is outside the format's limits (ValidateNavMeshData's message: too many vertices or
 	// polygons in a tile, Detour's reference bits; the hint names a larger CellSize); OutOfMemory when Recast cannot allocate
 	// its working data (one of its objects, the heightfield's columns, or an allocation a step logs as out of memory).
-	// Recast's working data is freed on every path. Any thread that may wait for `jobs` (Recast's hooks are thread-safe).
+	// Recast's working data is freed on every path. Any thread that may wait for `jobs` (Recast's hooks are thread-safe); an
+	// input with links needs the process context's Navigation step too (step 5's NavigationWorld, whose Detour hooks are).
 	[[nodiscard]] Result<NavMeshData> BuildNavMesh(const NavigationBakeInput& input, JobSystem* jobs = nullptr);
 
 	// Sets Recast's allocator and assert hooks. A second call without RemoveNavMeshBuildHooks is a programmer error

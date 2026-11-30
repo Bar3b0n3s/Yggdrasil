@@ -6,20 +6,32 @@
 #include "Engine/Navigation/NavigationWorld.h"
 #include "Engine/Scripting/LuaHelpers.h"
 #include "Engine/Scripting/ScriptEngine.h"
+#include "Engine/Scripting/ScriptHost.h"
 #include "Engine/Scripting/ScriptLimits.h"
+#include "Engine/Scripting/ScriptProxy.h"
 
+#include <lua.h>
+#include <lualib.h>
+
+#include <cmath>
 #include <format>
 #include <optional>
 #include <string>
+#include <string_view>
 
 // The Navigation script namespace (M30, Docs/Decisions/0045-m30-navigation.md decision 10; World Tree's brief 1): queries of
 // the play session's navigation mesh (Navigation/NavigationWorld.h), usable in every callback, the fixed step's included.
 // Every argument is checked before any query, so a call raises the same errors whether or not the scene has a mesh; a
 // scene without one (no Navigation component, no bake, or a mesh that did not load: NAV_MESH_NOT_BAKED) finds nothing.
+// M51 (Docs/Decisions/0070-m51-tiled-navigation.md decision 3G): each query takes NavigationQueryOptions last (the tide's
+// MinY), FindPath also returns the off-mesh links its path crosses, and GetAgentTypes lists the mesh's agent types.
 
 namespace Engine {
 
 	namespace Utils {
+
+		// The longest unknown NavigationQueryOptions key an error quotes (bytes); a longer one is named by its length.
+		constexpr size_t MaxShownNavigationOptionKeyBytes = 64;
 
 		// The navigation world and the agent type a query names.
 		struct ScriptNavigationTarget
@@ -71,6 +83,44 @@ namespace Engine {
 			return ScriptNavigationTarget{ .World = world, .Agent = *agent };
 		}
 
+		// NavigationQueryOptions (argument `index`, M51 decision 3G): nil, or a table holding only MinY, a finite number within
+		// MaxNavigationCoordinate of the origin. Raises for another key, a value of another type and one out of range.
+		static NavigationQueryOptions CheckNavigationOptions(ScriptCall& call, int index)
+		{
+			NavigationQueryOptions options;
+			if (Lua::IsNoneOrNil(call, index))
+				return options;
+			if (!lua_istable(call.State, index))
+				Lua::RaiseError(call, std::format("argument #{} expected NavigationQueryOptions table, got {}", index, luaL_typename(call.State, index)));
+			lua_pushnil(call.State);
+			while (lua_next(call.State, index) != 0)
+			{
+				if (lua_type(call.State, -2) != LUA_TSTRING)
+					Lua::RaiseError(call, std::format("options has a {} key; NavigationQueryOptions keys are MinY", luaL_typename(call.State, -2)));
+				size_t length = 0;
+				const char* text = lua_tolstring(call.State, -2, &length);
+				const std::string_view key(text, length);
+				if (key != "MinY")
+				{
+					const std::string shown = length <= MaxShownNavigationOptionKeyBytes ? std::string(key) : std::format("a key of {} bytes", length);
+					Lua::RaiseError(call, std::format("unknown NavigationQueryOptions key '{}': expected MinY", shown));
+				}
+				lua_pop(call.State, 1);
+			}
+			lua_rawgetfield(call.State, index, "MinY");
+			if (!lua_isnil(call.State, -1))
+			{
+				if (lua_type(call.State, -1) != LUA_TNUMBER)
+					Lua::RaiseError(call, std::format("options.MinY expected number, got {}", luaL_typename(call.State, -1)));
+				const double minY = lua_tonumber(call.State, -1);
+				if (!std::isfinite(minY) || std::abs(minY) > static_cast<double>(MaxNavigationCoordinate))
+					Lua::RaiseError(call, std::format("options.MinY must be finite and within {} metres of the origin", MaxNavigationCoordinate));
+				options.MinY = static_cast<float>(minY);
+			}
+			lua_pop(call.State, 1);
+			return options;
+		}
+
 		static int PushNavigationPoint(ScriptCall& call, const std::optional<glm::vec3>& point)
 		{
 			if (point.has_value())
@@ -85,9 +135,10 @@ namespace Engine {
 			const glm::vec3 from = CheckNavigationPosition(call, 1);
 			const glm::vec3 to = CheckNavigationPosition(call, 2);
 			const std::optional<ScriptNavigationTarget> target = CheckNavigationAgent(call, 3);
+			const NavigationQueryOptions options = CheckNavigationOptions(call, 4);
 			std::optional<NavigationPath> path;
 			if (target.has_value())
-				path = target->World->FindPath(target->Agent, from, to, MaxScriptNavigationPathCorners);
+				path = target->World->FindPath(target->Agent, from, to, MaxScriptNavigationPathCorners, options);
 			if (!path.has_value())
 			{
 				Lua::PushNil(call);
@@ -102,7 +153,24 @@ namespace Engine {
 				lua_rawseti(call.State, -2, slot++);
 			}
 			Lua::Push(call, path->Complete);
-			return 2;
+			if (path->Crossings.empty())
+				return 2;
+			// The links crossed, each {Corner, Link, Kind}: corners[Corner] starts it, corners[Corner + 1] ends it.
+			lua_createtable(call.State, static_cast<int>(path->Crossings.size()), 0);
+			int crossing = 1;
+			for (const NavigationLinkCrossing& crossed : path->Crossings)
+			{
+				const NavMeshLink& link = target->World->GetLink(crossed.Link);
+				lua_createtable(call.State, 0, 3);
+				Lua::Push(call, static_cast<double>(crossed.Corner + 1));
+				lua_setfield(call.State, -2, "Corner");
+				Lua::Push(call, ScriptEntityIdentity{ link.Entity, call.Engine->GetHost().GetSceneGeneration() });
+				lua_setfield(call.State, -2, "Link");
+				Lua::Push(call, link.Kind);
+				lua_setfield(call.State, -2, "Kind");
+				lua_rawseti(call.State, -2, crossing++);
+			}
+			return 3;
 		}
 
 		static int ScriptNavigationClosestPoint(ScriptCall& call)
@@ -110,9 +178,10 @@ namespace Engine {
 			const glm::vec3 position = CheckNavigationPosition(call, 1);
 			const float maxDistance = CheckNavigationDistance(call, 2, NavigationEndpointSearchDistance);
 			const std::optional<ScriptNavigationTarget> target = CheckNavigationAgent(call, 3);
+			const NavigationQueryOptions options = CheckNavigationOptions(call, 4);
 			if (!target.has_value())
 				return PushNavigationPoint(call, std::nullopt);
-			return PushNavigationPoint(call, target->World->FindClosestPoint(target->Agent, position, maxDistance));
+			return PushNavigationPoint(call, target->World->FindClosestPoint(target->Agent, position, maxDistance, options));
 		}
 
 		static int ScriptNavigationRaycast(ScriptCall& call)
@@ -120,9 +189,10 @@ namespace Engine {
 			const glm::vec3 from = CheckNavigationPosition(call, 1);
 			const glm::vec3 to = CheckNavigationPosition(call, 2);
 			const std::optional<ScriptNavigationTarget> target = CheckNavigationAgent(call, 3);
+			const NavigationQueryOptions options = CheckNavigationOptions(call, 4);
 			std::optional<NavigationRaycast> ray;
 			if (target.has_value())
-				ray = target->World->Raycast(target->Agent, from, to);
+				ray = target->World->Raycast(target->Agent, from, to, options);
 			if (!ray.has_value())
 			{
 				Lua::PushNil(call);
@@ -157,6 +227,7 @@ namespace Engine {
 			}
 			const std::optional<ScriptNavigationTarget> target = CheckNavigationAgent(call, 3);
 			Random* random = Lua::IsNoneOrNil(call, 4) ? nullptr : &Lua::CheckRandomStorage(call, 4);
+			const NavigationQueryOptions options = CheckNavigationOptions(call, 5);
 			if (!target.has_value())
 				return PushNavigationPoint(call, std::nullopt);
 			if (random == nullptr)
@@ -168,8 +239,34 @@ namespace Engine {
 				random = &call.Engine->GetHost().GetRandom();
 			}
 			if (center.has_value())
-				return PushNavigationPoint(call, target->World->FindRandomPointAround(target->Agent, *center, radius, *random));
-			return PushNavigationPoint(call, target->World->FindRandomPoint(target->Agent, *random));
+				return PushNavigationPoint(call, target->World->FindRandomPointAround(target->Agent, *center, radius, *random, options));
+			return PushNavigationPoint(call, target->World->FindRandomPoint(target->Agent, *random, options));
+		}
+
+		// Navigation.GetAgentTypes (M51): the mesh's agent types in order, each {Name, Radius, Height, MaxSlope, MaxStep}; an
+		// empty table without a mesh.
+		static int ScriptNavigationGetAgentTypes(ScriptCall& call)
+		{
+			NavigationWorld* world = call.Engine->GetHost().GetNavigation();
+			const size_t count = world == nullptr ? 0 : world->GetAgentCount();
+			lua_createtable(call.State, static_cast<int>(count), 0);
+			for (size_t agent = 0; agent < count; ++agent)
+			{
+				const NavigationAgentType& type = world->GetAgentType(agent);
+				lua_createtable(call.State, 0, 5);
+				Lua::Push(call, type.Name);
+				lua_setfield(call.State, -2, "Name");
+				Lua::Push(call, static_cast<double>(type.Radius));
+				lua_setfield(call.State, -2, "Radius");
+				Lua::Push(call, static_cast<double>(type.Height));
+				lua_setfield(call.State, -2, "Height");
+				Lua::Push(call, static_cast<double>(type.MaxSlope));
+				lua_setfield(call.State, -2, "MaxSlope");
+				Lua::Push(call, static_cast<double>(type.MaxStep));
+				lua_setfield(call.State, -2, "MaxStep");
+				lua_rawseti(call.State, -2, static_cast<int>(agent + 1));
+			}
+			return 1;
 		}
 
 	}
@@ -182,21 +279,34 @@ namespace Engine {
 			ENGINE_TRY(api.RegisterAlias("NavigationRaycast", "{Clear: boolean, Point: vector, Normal: vector, Fraction: number}",
 				"A walk along the navigation surface: Clear when nothing blocks it, Point where it ends on the surface, the blocking edge's horizontal Normal "
 				"(pointing back along the walk; zero when Clear) and the Fraction of the way it got in XZ."));
+			ENGINE_TRY(api.RegisterAlias("NavigationQueryOptions", "{MinY: number?}",
+				"A navigation query's options: MinY leaves out every polygon of the surface that dips below it (a tide's water line), so nothing the query "
+				"returns lies below it."));
+			ENGINE_TRY(api.RegisterAlias("NavigationLinkCrossing", "{Corner: number, Link: Entity, Kind: string}",
+				"An off-mesh link a path crosses: corners[Corner] is where it starts and corners[Corner + 1] where it ends, Link the NavLink's entity and Kind "
+				"its Kind (Jump, Leap, Drop), so the script plays the leap."));
+			ENGINE_TRY(api.RegisterAlias("NavigationAgentType", "{Name: string, Radius: number, Height: number, MaxSlope: number, MaxStep: number}",
+				"An agent type of the scene's navigation mesh as it was baked: its name, clearance, headroom, steepest slope (degrees) and highest step, in metres."));
 			api.Module("Navigation", "Queries of the play session's baked navigation mesh (the scene's Navigation component), deterministic and usable in every callback.")
-				.Function("FindPath", Utils::ScriptNavigationFindPath, "(from: vector, to: vector, agent: string?) -> ({vector}?, boolean)",
-					"The path's corners (at most 256) from from's point on the mesh to to's, and whether it reaches to: an unreachable goal gives the partial path "
-					"to the closest reachable point. nil and false when either end is more than 2 m from the mesh or the scene has no mesh. agent names an agent "
-					"type of the Navigation component (default: its first).",
+				.Function("FindPath", Utils::ScriptNavigationFindPath,
+					"(from: vector, to: vector, agent: string?, options: NavigationQueryOptions?) -> ({vector}?, boolean, {NavigationLinkCrossing}?)",
+					"The path's corners (at most 256) from from's point on the mesh to to's, whether it reaches to, and the off-mesh links it crosses (nil when "
+					"none): an unreachable goal gives the partial path to the closest reachable point. nil and false when either end is more than 2 m from the "
+					"mesh or the scene has no mesh. agent names an agent type of the Navigation component (default: its first).",
 					read)
-				.Function("ClosestPoint", Utils::ScriptNavigationClosestPoint, "(position: vector, maxDistance: number?, agent: string?) -> vector?",
+				.Function("ClosestPoint", Utils::ScriptNavigationClosestPoint,
+					"(position: vector, maxDistance: number?, agent: string?, options: NavigationQueryOptions?) -> vector?",
 					"The point of the agent type's surface nearest to position within maxDistance metres (default 2, at most 10,000), or nil.", read)
-				.Function("Raycast", Utils::ScriptNavigationRaycast, "(from: vector, to: vector, agent: string?) -> NavigationRaycast?",
+				.Function("Raycast", Utils::ScriptNavigationRaycast, "(from: vector, to: vector, agent: string?, options: NavigationQueryOptions?) -> NavigationRaycast?",
 					"A straight walk along the surface from from's point on the mesh toward to's XZ: whether it is clear, where it stops and the blocking edge's normal; "
 					"nil when from is more than 2 m from the mesh.",
 					read)
-				.Function("RandomPoint", Utils::ScriptNavigationRandomPoint, "(center: vector?, radius: number?, agent: string?, generator: RandomGenerator?) -> vector?",
+				.Function("RandomPoint", Utils::ScriptNavigationRandomPoint,
+					"(center: vector?, radius: number?, agent: string?, generator: RandomGenerator?, options: NavigationQueryOptions?) -> vector?",
 					"A random point of the surface, uniform over its area: anywhere, or within radius metres (in XZ) of center on polygons reachable from it. Draws "
-					"from generator, or from the session's Random stream when omitted; nil, without a draw, when there is no area to draw from.");
+					"from generator, or from the session's Random stream when omitted; nil, without a draw, when there is no area to draw from.")
+				.Function("GetAgentTypes", Utils::ScriptNavigationGetAgentTypes, "() -> {NavigationAgentType}",
+					"The agent types of the scene's navigation mesh in its order, each as it was baked; empty when the scene has no mesh.", read);
 			return {};
 		}
 

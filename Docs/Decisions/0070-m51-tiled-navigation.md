@@ -451,10 +451,91 @@ checkpoint commits on `milestone/m51`:
   `Lint.py` on the changed files and `Format.py --check`, passed; `Scaffold.py` after the engine assets' bake, then
   `Scaffold.py --check`, passed.
 
+## The W51.2 record
+
+W51.2 makes decisions 3D, 3E, 3G, 3H's links and 3I exact, and 3F's links and `MinY`, as one checkpoint commit on
+`milestone/m51`:
+
+- **`NavLink` (3D, `Scene/Components/NavLinkComponent.h`):** version 1, category Navigation after `NavModifier` (the
+  phase 9 ledger; `BuiltinComponents` 74), requires Transform, not script-visible; `End` (0, 0, 2) m, `Bidirectional`
+  true, `Radius` 0.5 m in [0.05, 10], `Cost` 1 in [1, 10,000], `AgentTypes` (empty: every one), `Kind` "Jump" (1 to 32
+  bytes). Its `Validate` refuses a `Kind` outside 1 to 32 bytes and an empty or repeated agent type name; its `Generate`
+  restores both.
+- **The bake input:** `NavBakeLink {Entity, Start, End, Radius, Bidirectional, Cost, AgentTypes, Kind}`, collected after
+  the modifiers' loop (the ledger's region; M49's foliage colliders append after it), each effectively enabled `NavLink` in
+  canonical order, its start the entity's world position and its end `End` through its world transform. A placement that
+  is not finite is refused naming the entity, as a modifier's is; so are a `Radius`, `Cost` or `Kind` outside the
+  component's ranges (**addition:** the bake input is a pure function of the scene, which a scene file edited by hand can
+  put outside them). The hash writes the links' block only when there are links: the arena hashes to the base's
+  `0x6ea4736411297b22`.
+- **The bake (3D, `NavMeshBuilder.cpp`'s step 5):** the link table holds one entry a `NavLink` in canonical order; each link
+  goes into its start's tile (`FindNavTileCoordinate`, the tile found by binary search) for each agent type it serves,
+  left out when that tile holds no polygons or its end lies more than one tile away. A link costs its `Cost` times its
+  length: the walkable area at 1, else the area of its cost, shared with the `Cost` boxes (the distinct costs of both,
+  sorted). Then the tiles are built into a `NavigationWorld` and only the links `IsLinkConnected` reports are kept, the
+  table renumbered in order without the entries no tile names; the world is rebuilt after a removal, to confirm.
+  **Choice:** a tile past its link cap (1,024, or its vertices plus two a link past 0xffff) refuses the bake with a hint,
+  naming the link, rather than leaving links out silently. With links the bake needs the process context's Navigation
+  step (the world's Detour hooks); `navigation.bake` and the tests have it.
+- **`HeightBands` (3E):** `NavModifierKind` value 2. After the erosion and before the `Cost` boxes, each band box marks the
+  walkable spans of the columns and the vertical range `rcMarkConvexPolyArea` would mark (its column centres inside the
+  box by the same crossing rule), each span's band `floor(its floor's world height / NavHeightBandStep)`, 0.25 m, its
+  parity choosing one of two areas of cost 1 appended after the costs' areas (`NavHeightBandAreas` 2), so the regions,
+  contours and polygons follow the band contours; a `Cost` box inside wins. The area budget counts them: at most 60
+  distinct costs beside bands.
+- **`navigation.bake` (3D):** each agent's `tiles` and `links`, and `unconnectedLinks` (the input's links whose entity the
+  table does not name, in canonical order), appended to M30's wire format (`Methods.json` regenerated; the MCP catalog
+  holds no result fields, so it is unchanged).
+- **The world (3F):** `Utils::NavigationQueryFilter` derives from Detour's virtual filter: Detour's flags and costs, and
+  with `MinY` a ground polygon passes only when its lowest detail height (its vertices and its detail triangles' vertices,
+  kept per polygon) is at least `MinY`, an off-mesh link only when its lower end is. `IsLinkConnected` is each stored
+  connection that links to a land polygon at both ends and whose start polygon (and, bidirectional, end polygon) links
+  back to it; a link Detour did not store is not connected, so the bake leaves it out and reports it. **Additions (the
+  ends' heights):** `dtCreateNavMeshData` stores a link only when its start lies within the agent's step of the tile's
+  detail heights, which Recast lifts one `CellHeight` above the polygons (`rcBuildPolyMeshDetail`), so a link authored
+  on the walkable surface was dropped for an agent of a small step (the ridge's Crab, a 0.2 m step at 0.1 m cells, by
+  2e-7 m): every end Detour reads is lifted by that `CellHeight`. And Detour's search for an end's polygon clamps its
+  vertical window to the tile's bounds, so it landed an end hanging 5 m above the tile's top polygons (the same Crab):
+  `IsLinkConnected` also requires each end's land point (where Detour moved the connection's vertex) within the agent's
+  step and one `CellHeight` of the lifted end vertically. `GetLinkCount`, `GetLink` and
+  `GetAgentType`. `FindPath` lists `Crossings` from `findStraightPath`'s off-mesh flag and reference
+  (`getOffMeshConnectionByRef`'s user id, the table entry), each only when its end corner is on the path.
+  `NavigationQueryOptions {MinY}` is the last argument of the five queries; `FindRandomPoint` with `MinY` draws over a
+  second table of the polygons by lowest height (ties in polygon order): one `NextDouble` and a binary search over the
+  suffix at or above `MinY`, then the same two `NextFloat`, nothing drawn when the suffix has no area. Without options
+  every query is unchanged: the version 1 digest holds.
+- **The script API (3G):** the aliases `NavigationQueryOptions {MinY: number?}`, `NavigationLinkCrossing {Corner, Link,
+  Kind}` and `NavigationAgentType {Name, Radius, Height, MaxSlope, MaxStep}`; options checked before any query (nil or a
+  table of `MinY` only, a finite number within `MaxNavigationCoordinate`; another key raises, quoted up to 64 bytes, as
+  `MusicOptions` does); `FindPath`'s third value (nil when it crosses none, so existing callers see two values), each
+  `Link` the `NavLink`'s entity in the play scene; `GetAgentTypes()`, a read.
+- **The view (3H):** each baked link as an arc of `NavigationDebugArcSegments` (8) lines rising a quarter of its length (at
+  least 0.5 m) at its middle, in its agent type's opaque colour, with a two-line arrowhead when one-way, in agent, tile and
+  link order; then every effectively enabled `NavLink` as a white arc, so an unbaked or unconnected link shows.
+  Arithmetic and square roots only.
+- **Validation (3I):** `NAV_LINK_INVALID` (`NavLinkDiagnosticCodes`, appended after M47's codes in both of
+  `ProjectValidator.cpp`'s tables, where M50's land before it), one finding a link, the first of: an agent type the
+  `Navigation` lacks (field `AgentTypes`, `FuzzySuggest`'s close names); ends more than a tile apart along X or Z (field
+  `End`); with the mesh loaded and neither of its codes reported, an entity its link table does not name (field `End`).
+  The fixture `Tests/Data/Validation/NAV_LINK_INVALID/` from `MakeValidationFixtures.py`; the code's row in the
+  `game-debugging` skill's `validation-codes.md`.
+- **Tests** (the Acceptance names verbatim): the builder's link and `HeightBands` cases, and M30's "modifiers of more
+  distinct costs than a mesh holds are refused" extended to its widened rule (the bands' two areas, the links' costs),
+  every assertion it had kept; the bake input's links hash; the world's ridge (19 tiles, two leaps in order), one-way and cost, and `MinY`
+  cases; the script API's crossings, options and agent types; the validator's case (in `ProjectValidatorTests.cpp`, through
+  `project.validate`); the method's fields; the view's arcs; the fuzz case's links. The test scenes `AddNavigationRidge`,
+  `AddNavigationRamp`, `AddNavigationBeach` and `AddNavLink` (`Tests/Source/Support/NavigationTestScene`).
+- **Runs** (the checkpoint's, on its final tree): `Build.py` of the Debug Tests and Editor (no warning); `Test.py --suite
+  unit --config Debug` over the navigation filter (217 cases: W51.1's and the component, type registry, schema,
+  description and method-type cases) and the validator's `GetCodes`, diagnostic-id and `DocExamples` cases (12), passed;
+  `GenerateDocs.py --config Debug`, then `--check`, passed; `MakeValidationFixtures.py --check`, `Lint.py` on the changed
+  files and `Format.py --check`, passed. FeatureTest is W51.3's: until it lands, its coverage gates 1 and 1b lack
+  `NavLink` and `HeightBands`.
+
 ## Before milestone completion
 
 - [x] W51.1 committed, its first checkpoint fixing the grid and format 2; [ ] the lead's review pass taken and every finding fixed.
-- [ ] W51.2 committed; [ ] the lead's review pass taken and every finding fixed.
+- [x] W51.2 committed; [ ] the lead's review pass taken and every finding fixed.
 - [ ] W51.3 committed; [ ] the lead's review pass taken and every finding fixed.
 - [ ] W51.4 committed at the merge over M50 (the world's islands in its bake); [ ] reviewed in the merge review and every finding fixed.
 - [ ] The landing: phase 9's batch in the ledger's train order, the contended files' earlier hunks kept, FeatureTest regenerated (`Navigation.replay` re-recorded with its reason), every golden byte-identical, the merge review's findings fixed, `CI.py --require-clang-cl` green, main fast-forwarded and pushed.

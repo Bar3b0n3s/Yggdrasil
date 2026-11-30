@@ -4,6 +4,7 @@
 #include "Engine/Core/Assert.h"
 #include "Engine/Core/DetMath.h"
 #include "Engine/Core/Jobs/JobSystem.h"
+#include "Engine/Navigation/NavigationWorld.h"
 #include "Engine/Scene/NavigationBakeInput.h"
 
 #include <Recast.h>
@@ -15,11 +16,13 @@ static_assert(Engine::MaxNavBakeHeightCells == RC_SPAN_MAX_HEIGHT, "a bake's hei
 #include <glm/gtc/constants.hpp>
 
 #include <algorithm>
+#include <array>
 #include <atomic>
 #include <cfloat>
 #include <cmath>
 #include <cstdlib>
 #include <format>
+#include <limits>
 #include <map>
 #include <memory>
 #include <optional>
@@ -112,7 +115,8 @@ namespace Engine {
 			void operator()(rcPolyMeshDetail* mesh) const { rcFreePolyMeshDetail(mesh); }
 		};
 
-		// The input's geometry as Recast reads it, and the area ids of its Cost modifiers.
+		// The input's geometry as Recast reads it, the area ids of its Cost modifiers' and links' costs, and its HeightBands
+		// boxes' two areas.
 		struct BuildGeometry
 		{
 			std::vector<float> Vertices{}; // x, y, z per vertex
@@ -121,6 +125,7 @@ namespace Engine {
 			float BoundsMin[3] = { 0.0f, 0.0f, 0.0f };
 			float BoundsMax[3] = { 0.0f, 0.0f, 0.0f };
 			std::map<float, uint8_t> CostAreas{}; // a cost's area id (1 + its index among the sorted distinct costs)
+			std::array<uint8_t, 2> BandAreas{};   // after the costs' areas, each costing 1 (when the input has HeightBands)
 		};
 
 		// What every tile job of one agent type reads: shared and immutable (Ref<const AgentBakeData>), so a job takes it by
@@ -138,8 +143,10 @@ namespace Engine {
 			Ref<const BuildGeometry> Geometry{}; // the input's, shared by every agent type
 			std::vector<unsigned char> Areas{};  // per triangle: Recast's walkable area for this agent type, or its null area
 			std::vector<NavBakeModifier> NotWalkable{};
+			std::vector<NavBakeModifier> Bands{};  // HeightBands boxes (M51), canonical order
 			std::vector<NavBakeModifier> Costly{}; // ascending cost, canonical order among equal costs
 			std::map<float, uint8_t> CostAreas{};
+			std::array<uint8_t, 2> BandAreas{}; // the bands' two areas, alternating (with Bands only)
 		};
 
 		// One tile's job: its grid place and the triangles that meet its bounds grown by the border, in input order.
@@ -175,6 +182,67 @@ namespace Engine {
 				corners[corner * 3 + 2] = modifier.Corners[corner].y;
 			}
 			rcMarkConvexPolyArea(&context, corners, 4, modifier.MinY, modifier.MaxY, area, heightfield);
+		}
+
+		// Whether the XZ point (x, z) lies inside the convex quad `corners` (going around it), by the crossing rule
+		// rcMarkConvexPolyArea applies to a column's centre.
+		[[nodiscard]] static bool IsInsideBox(const std::array<glm::vec2, 4>& corners, float x, float z)
+		{
+			bool inside = false;
+			for (size_t current = 0, previous = corners.size() - 1; current < corners.size(); previous = current++)
+			{
+				const glm::vec2& a = corners[current];
+				const glm::vec2& b = corners[previous];
+				if ((a.y > z) != (b.y > z) && x < (b.x - a.x) * (z - a.y) / (b.y - a.y) + a.x)
+					inside = !inside;
+			}
+			return inside;
+		}
+
+		// M51 (decision 3E): a HeightBands box's walkable spans, after the erosion and before the Cost boxes, in bands of
+		// NavHeightBandStep metres of world height (anchored at 0), alternating `areas`: the columns and the vertical range
+		// rcMarkConvexPolyArea would mark, each span's band from its floor's world height.
+		static void MarkHeightBands(const NavBakeModifier& modifier, const std::array<uint8_t, 2>& areas, rcCompactHeightfield& heightfield)
+		{
+			glm::vec2 low = modifier.Corners[0];
+			glm::vec2 high = modifier.Corners[0];
+			for (const glm::vec2& corner : modifier.Corners)
+			{
+				low = glm::min(low, corner);
+				high = glm::max(high, corner);
+			}
+			int minX = static_cast<int>((low.x - heightfield.bmin[0]) / heightfield.cs);
+			const int minY = static_cast<int>((modifier.MinY - heightfield.bmin[1]) / heightfield.ch);
+			int minZ = static_cast<int>((low.y - heightfield.bmin[2]) / heightfield.cs);
+			int maxX = static_cast<int>((high.x - heightfield.bmin[0]) / heightfield.cs);
+			const int maxY = static_cast<int>((modifier.MaxY - heightfield.bmin[1]) / heightfield.ch);
+			int maxZ = static_cast<int>((high.y - heightfield.bmin[2]) / heightfield.cs);
+			if (maxX < 0 || minX >= heightfield.width || maxZ < 0 || minZ >= heightfield.height)
+				return;
+			minX = std::max(minX, 0);
+			maxX = std::min(maxX, heightfield.width - 1);
+			minZ = std::max(minZ, 0);
+			maxZ = std::min(maxZ, heightfield.height - 1);
+			for (int z = minZ; z <= maxZ; ++z)
+			{
+				for (int x = minX; x <= maxX; ++x)
+				{
+					const rcCompactCell& cell = heightfield.cells[x + z * heightfield.width];
+					const float centerX = heightfield.bmin[0] + (static_cast<float>(x) + 0.5f) * heightfield.cs;
+					const float centerZ = heightfield.bmin[2] + (static_cast<float>(z) + 0.5f) * heightfield.cs;
+					for (unsigned int span = cell.index; span < cell.index + cell.count; ++span)
+					{
+						const rcCompactSpan& compact = heightfield.spans[span];
+						if (heightfield.areas[span] == RC_NULL_AREA || static_cast<int>(compact.y) < minY || static_cast<int>(compact.y) > maxY)
+							continue;
+						if (!IsInsideBox(modifier.Corners, centerX, centerZ))
+							continue;
+						const double floor = static_cast<double>(heightfield.bmin[1]) + static_cast<double>(compact.y) * static_cast<double>(heightfield.ch);
+						const int64_t band = static_cast<int64_t>(std::floor(floor / static_cast<double>(NavHeightBandStep)));
+						heightfield.areas[span] = areas[static_cast<size_t>(band & 1)];
+					}
+				}
+			}
 		}
 
 		// One tile of one agent type (the file comment's steps 2 to 4 over the tile and its border): a tile without polygons
@@ -243,6 +311,8 @@ namespace Engine {
 				MarkModifier(context, modifier, RC_NULL_AREA, *compact);
 			if (!rcErodeWalkableArea(&context, data.WalkableRadius, *compact))
 				return std::unexpected(MakeStepError("rcErodeWalkableArea", data.Name, context));
+			for (const NavBakeModifier& modifier : data.Bands)
+				MarkHeightBands(modifier, data.BandAreas, *compact);
 			for (const NavBakeModifier& modifier : data.Costly)
 				MarkModifier(context, modifier, data.CostAreas.at(modifier.Cost), *compact);
 
@@ -304,6 +374,13 @@ namespace Engine {
 					finite = finite && std::isfinite(corner.x) && std::isfinite(corner.y);
 				if (!finite)
 					return MakeError(ErrorCode::Validation, "the NavModifier of {} has a box or a cost that is not finite", modifier.Entity.ToString());
+			}
+			for (const NavBakeLink& link : input.Links)
+			{
+				const bool finite = std::isfinite(link.Start.x) && std::isfinite(link.Start.y) && std::isfinite(link.Start.z) && std::isfinite(link.End.x)
+					&& std::isfinite(link.End.y) && std::isfinite(link.End.z) && std::isfinite(link.Radius) && std::isfinite(link.Cost);
+				if (!finite)
+					return MakeError(ErrorCode::Validation, "the NavLink of {} has an end, a radius or a cost that is not finite", link.Entity.ToString());
 			}
 			return {};
 		}
@@ -441,12 +518,15 @@ namespace Engine {
 					data->NotWalkable.push_back(modifier);
 				else if (modifier.Kind == NavModifierKind::Cost)
 					data->Costly.push_back(modifier);
+				else if (modifier.Kind == NavModifierKind::HeightBands)
+					data->Bands.push_back(modifier);
 			}
 			std::stable_sort(data->Costly.begin(), data->Costly.end(), [](const NavBakeModifier& a, const NavBakeModifier& b)
 			{
 				return a.Cost < b.Cost;
 			});
 			data->CostAreas = geometry->CostAreas;
+			data->BandAreas = geometry->BandAreas;
 			return data;
 		}
 
@@ -479,6 +559,111 @@ namespace Engine {
 			for (auto& [key, triangles] : tiles)
 				jobs.push_back(TileBakeJob{ .X = key.second, .Z = key.first, .Triangles = std::move(triangles) });
 			return jobs;
+		}
+
+		// The area of a link of `cost` (M51 decision 3D): the walkable area for a cost of 1, else its cost's area, shared with
+		// the Cost boxes.
+		[[nodiscard]] static uint8_t GetLinkArea(const BuildGeometry& geometry, float cost)
+		{
+			return cost == 1.0f ? NavMeshWalkableArea : geometry.CostAreas.at(cost);
+		}
+
+		// Whether `link` serves `agent` (its AgentTypes names it, or is empty).
+		[[nodiscard]] static bool ServesAgent(const NavBakeLink& link, const std::string& agent)
+		{
+			return link.AgentTypes.empty() || std::find(link.AgentTypes.begin(), link.AgentTypes.end(), agent) != link.AgentTypes.end();
+		}
+
+		// The links (M51 decision 3D): the table (one entry per NavLink, in canonical order), then each link in its start's
+		// tile for each agent type it serves, where that tile holds polygons and its end lies in the tile or a neighbour
+		// (otherwise it is left out, so it is reported). Errors: Validation when a tile would hold more links or link ends than
+		// its caps (naming the NavLink).
+		[[nodiscard]] static Status PlaceLinks(const NavigationBakeInput& input, const BuildGeometry& geometry, NavMeshData& mesh)
+		{
+			for (const NavBakeLink& link : input.Links)
+				mesh.Links.push_back(NavMeshLink{ .Entity = link.Entity, .Kind = link.Kind });
+			for (NavMeshAgent& agent : mesh.Agents)
+			{
+				for (size_t index = 0; index < input.Links.size(); ++index)
+				{
+					const NavBakeLink& link = input.Links[index];
+					if (!ServesAgent(link, agent.Name))
+						continue;
+					const int64_t x = FindNavTileCoordinate(link.Start.x, agent.CellSize);
+					const int64_t z = FindNavTileCoordinate(link.Start.z, agent.CellSize);
+					// The tiles are in grid order (Z, then X).
+					const auto tile = std::lower_bound(agent.Tiles.begin(), agent.Tiles.end(), std::pair(z, x), [](const NavMeshTile& candidate, const std::pair<int64_t, int64_t>& key)
+					{
+						return std::pair<int64_t, int64_t>(candidate.Z, candidate.X) < key;
+					});
+					if (tile == agent.Tiles.end() || tile->X != x || tile->Z != z)
+						continue;
+					const int64_t endX = FindNavTileCoordinate(link.End.x, agent.CellSize);
+					const int64_t endZ = FindNavTileCoordinate(link.End.z, agent.CellSize);
+					if (std::abs(endX - x) > 1 || std::abs(endZ - z) > 1)
+						continue;
+					if (tile->Links.size() >= MaxNavMeshTileLinks || tile->GetVertexCount() + 2 * (tile->Links.size() + 1) > NavMeshNullIndex)
+					{
+						return std::unexpected(Error(ErrorCode::Validation,
+							std::format("the NavLink of {} starts in tile ({}, {}) of the agent type '{}', which holds the most links a tile holds ({})", link.Entity.ToString(),
+								x, z, agent.Name, MaxNavMeshTileLinks))
+								.WithHint("spread the links over more tiles, or raise the Navigation component's CellSize"));
+					}
+					tile->Links.push_back(NavMeshTileLink{ .Start = link.Start,
+						.End = link.End,
+						.Radius = link.Radius,
+						.Bidirectional = link.Bidirectional,
+						.Area = GetLinkArea(geometry, link.Cost),
+						.Link = static_cast<uint32_t>(index) });
+				}
+			}
+			return {};
+		}
+
+		// Keeps the links Detour joined at both ends (NavigationWorld::IsLinkConnected), the world rebuilt after a removal until
+		// every link left is joined (removing a link should never unjoin another, as each link's budget is its own, so the
+		// second build only confirms it), then drops the table's entries no tile names and renumbers the rest in order.
+		// Errors: those of NavigationWorld::Create.
+		[[nodiscard]] static Status KeepConnectedLinks(NavMeshData& mesh)
+		{
+			for (;;)
+			{
+				ENGINE_TRY_ASSIGN(const Scope<NavigationWorld> world, NavigationWorld::Create(mesh));
+				bool removed = false;
+				for (size_t agent = 0; agent < mesh.Agents.size(); ++agent)
+				{
+					for (NavMeshTile& tile : mesh.Agents[agent].Tiles)
+					{
+						const size_t before = tile.Links.size();
+						std::erase_if(tile.Links, [&world, agent](const NavMeshTileLink& link)
+						{
+							return !world->IsLinkConnected(agent, link.Link);
+						});
+						removed = removed || tile.Links.size() != before;
+					}
+				}
+				if (!removed)
+					break;
+			}
+			std::vector<uint32_t> renumbered(mesh.Links.size(), std::numeric_limits<uint32_t>::max());
+			for (const NavMeshAgent& agent : mesh.Agents)
+				for (const NavMeshTile& tile : agent.Tiles)
+					for (const NavMeshTileLink& link : tile.Links)
+						renumbered[link.Link] = 0;
+			std::vector<NavMeshLink> kept;
+			for (size_t index = 0; index < mesh.Links.size(); ++index)
+			{
+				if (renumbered[index] == std::numeric_limits<uint32_t>::max())
+					continue;
+				renumbered[index] = static_cast<uint32_t>(kept.size());
+				kept.push_back(std::move(mesh.Links[index]));
+			}
+			mesh.Links = std::move(kept);
+			for (NavMeshAgent& agent : mesh.Agents)
+				for (NavMeshTile& tile : agent.Tiles)
+					for (NavMeshTileLink& link : tile.Links)
+						link.Link = renumbered[link.Link];
+			return {};
 		}
 
 		// rcAssertFailFunc: a failed Recast assert is a programmer error, reported to the engine's assert handler (which ends
@@ -525,20 +710,37 @@ namespace Engine {
 
 		NavMeshData mesh;
 		mesh.InputHash = HashNavigationBakeInput(input);
+		bool bands = false;
 		for (const NavBakeModifier& modifier : input.Modifiers)
 		{
 			if (modifier.Kind == NavModifierKind::Cost)
 				geometry.CostAreas.emplace(modifier.Cost, uint8_t{ 0 });
+			bands = bands || modifier.Kind == NavModifierKind::HeightBands;
 		}
-		if (geometry.CostAreas.size() > MaxNavMeshAreaCosts)
+		for (const NavBakeLink& link : input.Links)
 		{
-			return MakeError(ErrorCode::Validation, "the scene's NavModifiers have {} distinct costs; a navigation mesh holds at most {}", geometry.CostAreas.size(),
-				MaxNavMeshAreaCosts);
+			if (link.Cost != 1.0f)
+				geometry.CostAreas.emplace(link.Cost, uint8_t{ 0 });
+		}
+		// The HeightBands boxes' two areas take two of the mesh's area costs (M51 decision 3E).
+		const size_t areaCosts = geometry.CostAreas.size() + (bands ? NavHeightBandAreas : 0);
+		if (areaCosts > MaxNavMeshAreaCosts)
+		{
+			return MakeError(ErrorCode::Validation, "the scene's NavModifiers and NavLinks have {} distinct costs{}; a navigation mesh holds at most {}",
+				geometry.CostAreas.size(), bands ? std::format(" and its HeightBands boxes {} areas", NavHeightBandAreas) : std::string(), MaxNavMeshAreaCosts);
 		}
 		for (auto& [cost, area] : geometry.CostAreas)
 		{
 			mesh.AreaCosts.push_back(cost);
 			area = static_cast<uint8_t>(mesh.AreaCosts.size());
+		}
+		if (bands)
+		{
+			for (uint8_t& area : geometry.BandAreas)
+			{
+				mesh.AreaCosts.push_back(1.0f);
+				area = static_cast<uint8_t>(mesh.AreaCosts.size());
+			}
 		}
 
 		const Ref<const Utils::BuildGeometry> shared = CreateRef<const Utils::BuildGeometry>(std::move(geometry));
@@ -602,6 +804,14 @@ namespace Engine {
 		}
 		if (failure.has_value())
 			return std::unexpected(std::move(*failure));
+		if (!input.Links.empty())
+		{
+			ENGINE_TRY(Utils::PlaceLinks(input, *shared, mesh));
+			// Detour builds the tiles from the payload, which must hold its rules first (a tile's polygons, the reference
+			// bits).
+			if (const Status placed = ValidateNavMeshData(mesh); placed.has_value())
+				ENGINE_TRY(Utils::KeepConnectedLinks(mesh));
+		}
 		const Status valid = ValidateNavMeshData(mesh);
 		if (!valid.has_value())
 		{

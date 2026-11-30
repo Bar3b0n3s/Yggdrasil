@@ -21,6 +21,7 @@
 #include "Engine/Scene/NavigationBakeInput.h"
 #include "Engine/Scene/Scene.h"
 
+#include <algorithm>
 #include <format>
 #include <optional>
 #include <string>
@@ -125,9 +126,27 @@ namespace Engine {
 		for (const NavMeshAgent& agent : mesh.Agents)
 		{
 			size_t vertices = 0;
+			size_t links = 0;
 			for (const NavMeshTile& tile : agent.Tiles)
+			{
 				vertices += tile.GetVertexCount();
-			result.Agents.push_back({ .Name = agent.Name, .Polygons = static_cast<uint32_t>(agent.GetPolygonCount()), .Vertices = static_cast<uint32_t>(vertices) });
+				links += tile.Links.size();
+			}
+			result.Agents.push_back({ .Name = agent.Name,
+				.Polygons = static_cast<uint32_t>(agent.GetPolygonCount()),
+				.Vertices = static_cast<uint32_t>(vertices),
+				.Tiles = static_cast<uint32_t>(agent.Tiles.size()),
+				.Links = static_cast<uint32_t>(links) });
+		}
+		// The links the bake left out: those of the input its link table does not name.
+		for (const NavBakeLink& link : input.Links)
+		{
+			const bool kept = std::any_of(mesh.Links.begin(), mesh.Links.end(), [&link](const NavMeshLink& baked)
+			{
+				return baked.Entity == link.Entity;
+			});
+			if (!kept)
+				result.UnconnectedLinks.push_back(link.Entity);
 		}
 		ENGINE_TRY(Utils::CommitNavMeshFile(editor, path, WriteNavMeshSource(mesh), result));
 		editor.GetAssets().WaitIdle();

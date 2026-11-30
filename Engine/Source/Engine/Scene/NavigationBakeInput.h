@@ -4,6 +4,7 @@
 #include "Engine/Core/Buffer.h"
 #include "Engine/Core/Result.h"
 #include "Engine/Core/UUID.h"
+#include "Engine/Scene/Components/NavLinkComponent.h"
 #include "Engine/Scene/Components/NavModifierComponent.h"
 #include "Engine/Scene/Components/NavigationComponent.h"
 
@@ -11,6 +12,7 @@
 
 #include <array>
 #include <cstdint>
+#include <string>
 #include <vector>
 
 // The navigation bake's input (M30, Docs/Decisions/0045-m30-navigation.md decision 6): a pure function of a scene that
@@ -37,6 +39,9 @@
 //   - The modifiers: every effectively enabled entity's NavModifier, in canonical order: its box's four corners in the XZ
 //     plane (the entity's world position, its world rotation's yaw, its world scale's magnitude times HalfExtents) and its
 //     vertical extent.
+//   - The links (M51, Docs/Decisions/0070-m51-tiled-navigation.md decision 3D): every effectively enabled entity's NavLink,
+//     in canonical order: its start at the entity's world position, its end at End through the entity's world transform,
+//     and its fields (Radius, Bidirectional, Cost, AgentTypes, Kind), checked against the component's ranges.
 // Determinism: canonical order throughout, IEEE operations and DetMath only, so the input, and its hash, are identical in
 // every configuration. Main thread (the scene and the asset manager).
 
@@ -52,6 +57,19 @@ namespace Engine {
 	// The version of the hash's layout (HashNavigationBakeInput), raised whenever what the bake reads or how it is laid out
 	// changes, so every committed mesh reads as stale until baked again.
 	inline constexpr uint32_t NavigationBakeInputVersion = 1;
+
+	// One NavLink, in world space (M51).
+	struct NavBakeLink
+	{
+		UUID Entity{};
+		glm::vec3 Start{ 0.0f };
+		glm::vec3 End{ 0.0f };
+		float Radius = 0.5f;
+		bool Bidirectional = true;
+		float Cost = 1.0f;
+		std::vector<std::string> AgentTypes{}; // empty: every agent type
+		std::string Kind{};
+	};
 
 	// One NavModifier's box, in world space.
 	struct NavBakeModifier
@@ -72,6 +90,7 @@ namespace Engine {
 		std::vector<glm::vec3> Vertices{};
 		std::vector<uint32_t> Indices{}; // 3 per triangle, each below Vertices.size()
 		std::vector<NavBakeModifier> Modifiers{};
+		std::vector<NavBakeLink> Links{};  // M51, in canonical order
 		std::vector<UUID> SkippedBodies{}; // owners of bodies whose shape could not be described, in canonical order
 	};
 
@@ -79,14 +98,17 @@ namespace Engine {
 	// and heightfields loaded through `assets`. Errors: NotFound when no effectively enabled entity holds a Navigation
 	// component (the hint names the component); Validation naming the Navigation entity for settings outside the component's
 	// ranges (an agent type count, name or size, a cell size, MinRegionArea) and for a layer name the project does not
-	// define, and naming the body's owner or the NavModifier's entity for a placement that is not finite (a world transform
-	// that overflows float's range, which Recast cannot voxelize).
+	// define, naming the body's owner, the NavModifier's or the NavLink's entity for a placement that is not finite (a world
+	// transform that overflows float's range, which Recast cannot voxelize), and naming the NavLink's entity for its Radius,
+	// Cost or Kind outside the component's ranges.
 	[[nodiscard]] Result<NavigationBakeInput> CollectNavigationBakeInput(const Scene& scene, const PhysicsLayerTable& layers, AssetManager& assets);
 
 	// The bytes the hash covers, little-endian, floats as their bits: NavigationBakeInputVersion; the settings (each agent
 	// type's name, radius, height, maximum slope and step; the layer names; CellSize, CellHeight and MinRegionArea); the
-	// vertices and the indices; the modifiers (kind, a Cost box's cost, corners, vertical extent). Not the Navigation entity,
-	// the skipped bodies, NavMesh or a NotWalkable box's Cost, which the bake never reads. Pure.
+	// vertices and the indices; the modifiers (kind, a Cost box's cost, corners, vertical extent); and, only when the input
+	// has links (M51), their block (each link's entity, ends, radius, direction, cost, agent types and kind), so a scene
+	// without links hashes as before. Not the Navigation entity, the skipped bodies, NavMesh or a NotWalkable or HeightBands
+	// box's Cost, which the bake never reads. Pure.
 	[[nodiscard]] Buffer SerializeNavigationBakeInput(const NavigationBakeInput& input);
 
 	// XXH64 of SerializeNavigationBakeInput: the NavMesh asset's InputHash. Pure.

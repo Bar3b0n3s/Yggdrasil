@@ -32,12 +32,14 @@ namespace Engine {
 
 	class EditorContext;
 
-	// One agent type's baked mesh, by its counts.
+	// One agent type's baked mesh, by its counts (M51: its tiles and the links its tiles hold).
 	struct NavigationBakeAgentSummary
 	{
 		std::string Name{};
 		uint32_t Polygons = 0;
 		uint32_t Vertices = 0;
+		uint32_t Tiles = 0;
+		uint32_t Links = 0;
 	};
 
 	struct NavigationBakeResult
@@ -49,6 +51,9 @@ namespace Engine {
 		uint64_t InputHash = 0;                           // the bake input's hash, which the mesh stores (NAV_MESH_STALE compares it)
 		std::vector<NavigationBakeAgentSummary> Agents{}; // in the component's order
 		std::vector<UUID> SkippedBodies{};                // owners of bodies whose shape could not be described
+		// M51: the NavLinks the mesh holds for none of their agent types (an end that found no polygon within its radius, an
+		// end more than a tile away, or no agent type served), in canonical order; the bake leaves them out.
+		std::vector<UUID> UnconnectedLinks{};
 	};
 
 	// Bakes the open edit scene `scene` (see the file comment). Errors: InvalidState without a project, for the play scene and

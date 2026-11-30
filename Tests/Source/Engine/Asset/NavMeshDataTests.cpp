@@ -969,7 +969,8 @@ namespace Engine {
 					CHECK(again->Agents == read->Agents);
 				}
 				// Detour builds its mesh from every accepted payload (dtCreateNavMeshData, then the tiles and their joins), and
-				// every query runs on it without reading outside its arrays or looping (the review of W30.1).
+				// every query runs on it, with and without MinY, without reading outside its arrays or looping (the review of
+				// W30.1).
 				Result<Scope<NavigationWorld>> world = NavigationWorld::Create(*read);
 				REQUIRE_MESSAGE(world.has_value(), world.error().ToString());
 				Random queries(index);
@@ -990,11 +991,20 @@ namespace Engine {
 					static_cast<void>((*world)->FindClosestPoint(agent, center, 1.0f));
 					static_cast<void>((*world)->FindRandomPoint(agent, queries));
 					static_cast<void>((*world)->FindRandomPointAround(agent, center, 1.0f, queries));
+					// M51: every query with MinY too, at the middle of the bounds.
+					const NavigationQueryOptions options{ .MinY = center.y };
+					static_cast<void>((*world)->FindPath(agent, low, high, 16, options));
+					static_cast<void>((*world)->Raycast(agent, center, high, options));
+					static_cast<void>((*world)->FindClosestPoint(agent, center, 1.0f, options));
+					static_cast<void>((*world)->FindRandomPoint(agent, queries, options));
+					static_cast<void>((*world)->FindRandomPointAround(agent, center, 1.0f, queries, options));
 					for (const NavMeshTile& tile : baked.Tiles)
 					{
 						for (const NavMeshTileLink& link : tile.Links)
 							static_cast<void>((*world)->FindPath(agent, link.Start, link.End, 16));
 					}
+					for (uint32_t link = 0; link < (*world)->GetLinkCount(); ++link)
+						static_cast<void>((*world)->IsLinkConnected(agent, link));
 				}
 				return true;
 			});

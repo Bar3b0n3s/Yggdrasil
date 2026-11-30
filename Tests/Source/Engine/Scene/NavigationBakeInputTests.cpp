@@ -9,6 +9,7 @@
 #include "Engine/Scene/Components/CapsuleColliderComponent.h"
 #include "Engine/Scene/Components/CharacterControllerComponent.h"
 #include "Engine/Scene/Components/MeshColliderComponent.h"
+#include "Engine/Scene/Components/NavLinkComponent.h"
 #include "Engine/Scene/Components/RigidBodyComponent.h"
 #include "Engine/Scene/Components/SphereColliderComponent.h"
 #include "Engine/Scene/Components/TerrainColliderComponent.h"
@@ -26,6 +27,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <functional>
 #include <optional>
 #include <string>
 #include <vector>
@@ -513,6 +515,108 @@ namespace Engine {
 				settings.AgentTypes[1].Radius = 1.2f;
 			});
 			CHECK(hash() != costlier);
+		}
+
+		// M51 (Docs/Decisions/0070-m51-tiled-navigation.md decision 3D): the links join the hash in a block of their own, written
+		// only when the scene has links, so the arena hashes as the bake input of engine 0.9.0 did (the constant recorded on the
+		// base's code, W51.1) and every committed mesh stays current; each of a link's fields moves it.
+		TEST_CASE("NavigationBakeInput: the hash follows the links, and a scene without links hashes as before")
+		{
+			Test::AssetTestFixture assets;
+			assets.OpenProject();
+			Test::SceneTestFixture fixture;
+			Scene& scene = fixture.GetScene();
+			static_cast<void>(Test::AddNavigationArena(scene));
+			const auto collect = [&scene, &assets]()
+			{
+				Result<NavigationBakeInput> input = CollectNavigationBakeInput(scene, MakeLayers(), assets.GetManager());
+				REQUIRE_MESSAGE(input.has_value(), input.error().ToString());
+				return std::move(*input);
+			};
+			CHECK(HashNavigationBakeInput(collect()) == ArenaBakeInputHash);
+			// A disabled link reads nothing either.
+			Entity link = Test::AddNavLink(scene, "Leap", glm::vec3(-6.0f, 0.0f, 2.0f), glm::vec3(-6.0f, 0.0f, 5.0f), NavLinkComponent{});
+			link.SetActive(false);
+			CHECK(HashNavigationBakeInput(collect()) == ArenaBakeInputHash);
+			link.SetActive(true);
+			const NavigationBakeInput input = collect();
+			REQUIRE(input.Links.size() == 1);
+			const NavBakeLink& baked = input.Links[0];
+			CHECK(baked.Entity == link.GetUUID());
+			CHECK(baked.Start == glm::vec3(-6.0f, 0.0f, 2.0f));
+			CHECK(baked.End == glm::vec3(-6.0f, 0.0f, 5.0f));
+			CHECK(baked.Kind == "Jump");
+			uint64_t previous = HashNavigationBakeInput(input);
+			CHECK(previous != ArenaBakeInputHash);
+			// Each field moves it: the start, End, Bidirectional, Radius, Cost, AgentTypes and Kind.
+			const std::vector<std::function<void()>> edits = {
+				[&link]()
+			{
+				link.Patch<TransformComponent>([](TransformComponent& transform)
+				{
+					transform.Translation.x += 1.0f;
+				});
+			},
+				[&link]()
+			{
+				link.Patch<NavLinkComponent>([](NavLinkComponent& component)
+				{
+					component.End.z += 1.0f;
+				});
+			},
+				[&link]()
+			{
+				link.Patch<NavLinkComponent>([](NavLinkComponent& component)
+				{
+					component.Bidirectional = false;
+				});
+			},
+				[&link]()
+			{
+				link.Patch<NavLinkComponent>([](NavLinkComponent& component)
+				{
+					component.Radius = 0.75f;
+				});
+			},
+				[&link]()
+			{
+				link.Patch<NavLinkComponent>([](NavLinkComponent& component)
+				{
+					component.Cost = 3.0f;
+				});
+			},
+				[&link]()
+			{
+				link.Patch<NavLinkComponent>([](NavLinkComponent& component)
+				{
+					component.AgentTypes = { "Small" };
+				});
+			},
+				[&link]()
+			{
+				link.Patch<NavLinkComponent>([](NavLinkComponent& component)
+				{
+					component.Kind = "Leap";
+				});
+			},
+			};
+			for (size_t edit = 0; edit < edits.size(); ++edit)
+			{
+				CAPTURE(edit);
+				edits[edit]();
+				const uint64_t next = HashNavigationBakeInput(collect());
+				CHECK(next != previous);
+				previous = next;
+			}
+			// A link's fields outside the component's ranges are refused, naming its entity.
+			link.Patch<NavLinkComponent>([](NavLinkComponent& component)
+			{
+				component.Kind.clear();
+			});
+			const Result<NavigationBakeInput> refused = CollectNavigationBakeInput(scene, MakeLayers(), assets.GetManager());
+			REQUIRE_FALSE(refused.has_value());
+			CHECK(refused.error().GetCode() == ErrorCode::Validation);
+			CHECK(refused.error().GetMessageText().contains(link.GetUUID().ToString()));
 		}
 	}
 

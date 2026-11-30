@@ -748,7 +748,7 @@ Queries of the play session's baked navigation mesh (the scene's Navigation comp
 
 ### Navigation.ClosestPoint
 
-`(position: vector, maxDistance: number?, agent: string?) -> vector?`
+`(position: vector, maxDistance: number?, agent: string?, options: NavigationQueryOptions?) -> vector?`
 
 The point of the agent type's surface nearest to position within maxDistance metres (default 2, at most 10,000), or nil.
 
@@ -756,15 +756,23 @@ All modes; Runtime|Test; pure/read.
 
 ### Navigation.FindPath
 
-`(from: vector, to: vector, agent: string?) -> ({vector}?, boolean)`
+`(from: vector, to: vector, agent: string?, options: NavigationQueryOptions?) -> ({vector}?, boolean, {NavigationLinkCrossing}?)`
 
-The path's corners (at most 256) from from's point on the mesh to to's, and whether it reaches to: an unreachable goal gives the partial path to the closest reachable point. nil and false when either end is more than 2 m from the mesh or the scene has no mesh. agent names an agent type of the Navigation component (default: its first).
+The path's corners (at most 256) from from's point on the mesh to to's, whether it reaches to, and the off-mesh links it crosses (nil when none): an unreachable goal gives the partial path to the closest reachable point. nil and false when either end is more than 2 m from the mesh or the scene has no mesh. agent names an agent type of the Navigation component (default: its first).
+
+All modes; Runtime|Test; pure/read.
+
+### Navigation.GetAgentTypes
+
+`() -> {NavigationAgentType}`
+
+The agent types of the scene's navigation mesh in its order, each as it was baked; empty when the scene has no mesh.
 
 All modes; Runtime|Test; pure/read.
 
 ### Navigation.RandomPoint
 
-`(center: vector?, radius: number?, agent: string?, generator: RandomGenerator?) -> vector?`
+`(center: vector?, radius: number?, agent: string?, generator: RandomGenerator?, options: NavigationQueryOptions?) -> vector?`
 
 A random point of the surface, uniform over its area: anywhere, or within radius metres (in XZ) of center on polygons reachable from it. Draws from generator, or from the session's Random stream when omitted; nil, without a draw, when there is no area to draw from.
 
@@ -772,7 +780,7 @@ All modes; Runtime|Test; mutates.
 
 ### Navigation.Raycast
 
-`(from: vector, to: vector, agent: string?) -> NavigationRaycast?`
+`(from: vector, to: vector, agent: string?, options: NavigationQueryOptions?) -> NavigationRaycast?`
 
 A straight walk along the surface from from's point on the mesh toward to's XZ: whether it is clear, where it stops and the blocking edge's normal; nil when from is more than 2 m from the mesh.
 
@@ -8834,6 +8842,8 @@ What a NavModifier does to the navigation mesh inside its box.
 
 - `Cost`: Walkable at Cost times the distance, so paths avoid it unless no cheaper way exists.
 
+- `HeightBands`: Walkable as around it, its polygons cut along height contours every 0.25 m, so a query's MinY (a tide's line) follows the surface closely.
+
 ## ParticleAlignment
 
 How a particle's quad is laid in the world.
@@ -9407,6 +9417,24 @@ Audio.PlayMusic's options: Volume, the music's linear level (0 to 1; default 1; 
 `{Clip: AssetRef, Intro: AssetRef?, Volume: number, Loop: boolean}`
 
 The session's music as scripts last asked for it with Audio.PlayMusic: its clip, intro, Volume and Loop.
+
+## NavigationAgentType
+
+`{Name: string, Radius: number, Height: number, MaxSlope: number, MaxStep: number}`
+
+An agent type of the scene's navigation mesh as it was baked: its name, clearance, headroom, steepest slope (degrees) and highest step, in metres.
+
+## NavigationLinkCrossing
+
+`{Corner: number, Link: Entity, Kind: string}`
+
+An off-mesh link a path crosses: corners[Corner] is where it starts and corners[Corner + 1] where it ends, Link the NavLink's entity and Kind its Kind (Jump, Leap, Drop), so the script plays the leap.
+
+## NavigationQueryOptions
+
+`{MinY: number?}`
+
+A navigation query's options: MinY leaves out every polygon of the surface that dips below it (a tide's water line), so nothing the query returns lies below it.
 
 ## NavigationRaycast (type)
 

@@ -2,12 +2,14 @@
 
 #include "Engine/Asset/NavMeshData.h"
 #include "Engine/Core/Base.h"
+#include "Engine/Scene/Components/NavLinkComponent.h"
 #include "Engine/Scene/Entity.h"
 
 #include <glm/glm.hpp>
 
 #include <cstdint>
 #include <string_view>
+#include <vector>
 
 // The navigation tests' arena (M30, Docs/Decisions/0045-m30-navigation.md; World Tree's brief 1, "How the game will check
 // it"): a 20 x 20 m floor whose top is at y = 0, a pillar, a ramp up to a raised platform, a lava channel marked not walkable
@@ -53,6 +55,32 @@ namespace Engine {
 		// tiles beside it when `joined` (borders otherwise), with a detail mesh of its two triangles. Valid within the grid's reach
 		// (ValidateNavMeshData is the caller's).
 		[[nodiscard]] NavMeshData MakeGriddedTestMesh(int32_t firstX, int32_t z, int32_t count, bool joined, float height = 0.0f, float cellSize = 0.25f);
+
+		// M51: a ridge of terraces along +X over z in [2, 12] m, terrace i from ledges[i] to ledges[i + 1] with its top
+		// NavRidgeStepHeight x i above y = 0, so each ledge is a wall no agent steps up (implicit static boxes Terrace0, ...),
+		// under a Navigation component of two agent types, "Goat" (0.35 m radius, 1.2 m tall, 42 degrees, 0.4 m steps) and
+		// "Crab" (0.2 m, 0.4 m tall, 30 degrees, 0.2 m steps), at 0.25 m cells (64 m tiles) and 0.1 m cell heights. Returns
+		// the Navigation entity.
+		inline constexpr float NavRidgeStepHeight = 2.0f;
+		Entity AddNavigationRidge(Scene& scene, const std::vector<float>& ledges);
+
+		// A ramp from `from` to `to` (rising along X, at their Z), `halfWidth` metres either side along Z: an implicit static
+		// slab 0.2 m thick whose top face runs between them.
+		void AddNavigationRamp(Scene& scene, const glm::vec3& from, const glm::vec3& to, float halfWidth);
+
+		// A NavLink entity `name` at `start` whose End reaches `end` (both in world space; the entity is a root), with
+		// `link`'s other fields.
+		Entity AddNavLink(Scene& scene, std::string_view name, const glm::vec3& start, const glm::vec3& end, NavLinkComponent link);
+
+		// M51: a tide's beach: dry sand over x in [-20, 0] at y = 0 (z in [-10, 10]), and from x = 0 a beach sloping
+		// NavBeachSlope degrees down along +X for 20 m, under a HeightBands NavModifier, with a Navigation component of one
+		// agent type, "Crab" (0.2 m radius, 0.4 m tall, 30 degrees, 0.2 m steps), at 0.25 m cells and 0.05 m cell heights.
+		// Returns the Navigation entity.
+		inline constexpr float NavBeachSlope = 10.0f; // degrees
+		// A point of the dry sand and one of the wet sand, 10 m down the beach (its surface about 1.76 m below 0).
+		inline constexpr float NavBeachDryX = -10.0f;
+		inline constexpr float NavBeachWetX = 10.0f;
+		Entity AddNavigationBeach(Scene& scene);
 
 	}
 

@@ -3470,7 +3470,7 @@
 			"properties": {
 				"Kind": {
 					"description": "Whether the box is not walkable or walkable at Cost.",
-					"enum": ["NotWalkable", "Cost"]
+					"enum": ["NotWalkable", "Cost", "HeightBands"]
 				},
 				"Cost": {
 					"description": "How many times the distance a path inside the box costs (Kind Cost).",
@@ -3500,6 +3500,57 @@
 					],
 					"minItems": 3,
 					"maxItems": 3
+				}
+			},
+			"additionalProperties": false
+		},
+		"NavLink": {
+			"description": "An off-mesh link from the entity to End (a jump, a drop) that the next bake joins to the navigation mesh, which paths take and Navigation.FindPath reports so a script plays the leap.",
+			"type": "object",
+			"properties": {
+				"End": {
+					"description": "The link's far end in the entity's space, in metres; its near end is the entity's position.",
+					"type": "array",
+					"prefixItems": [
+						{
+							"type": "number"
+						},
+						{
+							"type": "number"
+						},
+						{
+							"type": "number"
+						}
+					],
+					"minItems": 3,
+					"maxItems": 3
+				},
+				"Bidirectional": {
+					"description": "Whether paths take the link both ways; false: from the entity to End only.",
+					"type": "boolean"
+				},
+				"Radius": {
+					"description": "How far each end looks for the navigation mesh horizontally, in metres.",
+					"type": "number",
+					"minimum": 0.05,
+					"maximum": 10
+				},
+				"Cost": {
+					"description": "How many times its length the link costs a path that takes it.",
+					"type": "number",
+					"minimum": 1,
+					"maximum": 10000
+				},
+				"AgentTypes": {
+					"description": "The Navigation component's agent types the link serves, by name; empty serves every one.",
+					"type": "array",
+					"items": {
+						"type": "string"
+					}
+				},
+				"Kind": {
+					"description": "What the link is to scripts (Jump, Leap, Drop), reported with each crossing; 1 to 32 bytes.",
+					"type": "string"
 				}
 			},
 			"additionalProperties": false
@@ -5246,6 +5297,9 @@
 						},
 						"NavModifier": {
 							"$ref": "#/$defs/NavModifier"
+						},
+						"NavLink": {
+							"$ref": "#/$defs/NavLink"
 						},
 						"HingeJoint": {
 							"$ref": "#/$defs/HingeJoint"

@@ -8,6 +8,7 @@
 #include "Engine/Physics/PhysicsLayers.h"
 #include "Engine/Renderer/DebugDrawList.h"
 #include "Engine/Scene/Components/CameraComponent.h"
+#include "Engine/Scene/Components/NavLinkComponent.h"
 #include "Engine/Scene/Components/NavigationComponent.h"
 #include "Engine/Scene/Components/TransformComponent.h"
 #include "Engine/Scene/Entity.h"
@@ -22,7 +23,9 @@
 
 #include <nlohmann/json.hpp>
 
+#include <algorithm>
 #include <cstddef>
+#include <cstdint>
 #include <span>
 #include <variant>
 #include <vector>
@@ -200,6 +203,91 @@ namespace Engine {
 			RenderExtractionRequest unknown{ .Width = 64, .Height = 48 };
 			unknown.Flags = static_cast<RenderViewFlags>(1U << 8);
 			CHECK_FALSE(ExtractRenderSnapshot(scene, unknown).has_value());
+		}
+
+		// M51 (Docs/Decisions/0070-m51-tiled-navigation.md decision 3H): after the polygons (each tile's, a portal once), each
+		// baked link as an arc of 8 segments in its agent type's colour (two more lines of an arrowhead when one-way), then each
+		// authored NavLink as a white arc, so a link the bake left out still shows.
+		TEST_CASE("NavigationDebugDraw: the view draws each tile's polygons, each portal once, and baked and authored links as arcs")
+		{
+			Test::AutomationFixture setup("NavigationDebugDrawLinks");
+			Scene& scene = setup.GetEditor().GetScene();
+			static_cast<void>(Test::AddNavigationRidge(scene, { 0.0f, 64.0f, 128.0f }));
+			static_cast<void>(Test::AddNavLink(scene, "Leap", glm::vec3(62.0f, 0.0f, 7.0f), glm::vec3(66.0f, 2.0f, 7.0f), NavLinkComponent{ .Kind = "Leap" }));
+			static_cast<void>(Test::AddNavLink(scene, "Drop", glm::vec3(66.0f, 2.0f, 9.0f), glm::vec3(62.0f, 0.0f, 9.0f),
+				NavLinkComponent{ .Bidirectional = false, .AgentTypes = { "Goat" }, .Kind = "Drop" }));
+			static_cast<void>(Test::AddNavLink(scene, "Floating", glm::vec3(62.0f, 0.0f, 5.0f), glm::vec3(66.0f, 7.0f, 5.0f), NavLinkComponent{}));
+			const Result<Json> baked = setup.Call("navigation.bake", Json::object());
+			REQUIRE_MESSAGE(baked.has_value(), baked.error().ToString());
+			const AssetHandle handle = scene.FindEntityByPath("/Navigation").GetComponent<NavigationComponent>().NavMesh.GetHandle();
+			const Result<AssetRef<Asset>> loaded = setup.GetEditor().GetAssets().Load(handle);
+			REQUIRE(loaded.has_value());
+			const AssetRef<NavMeshData> mesh = AssetCast<NavMeshData>(*loaded);
+			REQUIRE(mesh != nullptr);
+			// The polygons' lines: every border, half the edges between polygons of a tile, each portal to a held tile once.
+			size_t polygonLines = 0;
+			size_t bakedArcLines = 0;
+			for (const NavMeshAgent& agent : mesh->Agents)
+			{
+				size_t shared = 0;
+				for (const NavMeshTile& tile : agent.Tiles)
+				{
+					for (size_t polygon = 0; polygon < tile.GetPolygonCount(); ++polygon)
+					{
+						for (uint32_t edge = 0; edge < GetNavMeshPolygonVertexCount(tile, polygon); ++edge)
+						{
+							const uint16_t neighbour = tile.Polygons[polygon * 2 * tile.VerticesPerPolygon + tile.VerticesPerPolygon + edge];
+							if (neighbour == NavMeshNullIndex)
+								++polygonLines;
+							else if (!IsNavMeshPortal(neighbour))
+								++shared;
+							else
+							{
+								const uint16_t side = static_cast<uint16_t>(neighbour & ~NavMeshPortalFlag);
+								const int32_t x = tile.X + (side == NavMeshPortalMinusX ? -1 : (side == NavMeshPortalPlusX ? 1 : 0));
+								const int32_t z = tile.Z + (side == NavMeshPortalMinusZ ? -1 : (side == NavMeshPortalPlusZ ? 1 : 0));
+								const bool held = std::any_of(agent.Tiles.begin(), agent.Tiles.end(), [x, z](const NavMeshTile& other)
+								{
+									return other.X == x && other.Z == z;
+								});
+								const bool facesLower = side == NavMeshPortalMinusX || side == NavMeshPortalMinusZ;
+								polygonLines += !held || !facesLower ? 1 : 0;
+							}
+						}
+					}
+					for (const NavMeshTileLink& link : tile.Links)
+						bakedArcLines += NavigationDebugArcSegments + (link.Bidirectional ? 0 : 2);
+				}
+				polygonLines += shared / 2;
+			}
+			// Goat: Leap and Drop; Crab: Leap.
+			CHECK(bakedArcLines == 3 * NavigationDebugArcSegments + 2);
+			// Authored: Leap, Drop (one-way) and Floating.
+			const size_t authoredLines = 3 * NavigationDebugArcSegments + 2;
+			DebugDrawList debug;
+			const size_t lines = AppendNavigationDebugDraw(scene, setup.GetEditor().GetAssets(), debug);
+			CHECK(lines == polygonLines + bakedArcLines + authoredLines);
+			REQUIRE(debug.GetSize() == lines);
+			// The last lines are the authored arcs, white; the first of them starts at Leap's entity, lifted.
+			const std::span<const DebugDrawCommand> commands = debug.GetCommands();
+			const DebugLine* authored = std::get_if<DebugLine>(&commands[lines - authoredLines].Shape);
+			REQUIRE(authored != nullptr);
+			CHECK(commands[lines - authoredLines].Color == NavigationDebugAuthoredLinkColor);
+			CHECK(authored->From == glm::vec3(62.0f, NavigationDebugLift, 7.0f));
+			// The arc rises above the line between its ends at its middle.
+			const DebugLine* middle = std::get_if<DebugLine>(&commands[lines - authoredLines + NavigationDebugArcSegments / 2].Shape);
+			REQUIRE(middle != nullptr);
+			CHECK(middle->From.y > 1.0f + NavigationDebugLift + 0.25f);
+			// The baked arcs are in their agent type's colour.
+			const DebugDrawCommand& firstBaked = commands[polygonLines];
+			CHECK(glm::vec3(firstBaked.Color) == glm::vec3(GetNavigationDebugColor(0, true)));
+			// Without a mesh the authored arcs still show.
+			scene.FindEntityByPath("/Navigation").Patch<NavigationComponent>([](NavigationComponent& navigation)
+			{
+				navigation.NavMesh.SetHandle(AssetHandle{});
+			});
+			DebugDrawList unbaked;
+			CHECK(AppendNavigationDebugDraw(scene, setup.GetEditor().GetAssets(), unbaked) == authoredLines);
 		}
 	}
 

@@ -85,7 +85,7 @@ COMPONENT_ORDER = [
     "UiText", "UiLayout", "UiLayoutElement", "UiButton", "UiToggle", "UiSlider", "UiScrollView", "UiTextInput",
     "Animator", "SkinnedMesh", "BoneAttachment", "ParticleEmitter", "ParticleLook", "IrradianceVolume",
     "ReflectionProbe", "PlanarReflection", "Terrain", "TerrainCollider", "MaterialParameters", "Fog", "Navigation",
-    "NavModifier",
+    "NavModifier", "NavLink",
     "HingeJoint", "SliderJoint", "DistanceJoint", "FixedJoint", "WheeledVehicle", "VehicleWheel", "RenderDistance",
     "Wind", "Water", "Buoyancy", "ValidatorTarget",
     "ValidatorFollower",
@@ -1141,6 +1141,14 @@ return Script.Define("Jumper", Jumper)
     raft["Components"]["Buoyancy"] = {}
     raft["Components"] = {key: raft["Components"][key] for key in COMPONENT_ORDER if key in raft["Components"]}
     item.entities.append(raft)
+
+    # M51 (Docs/Decisions/0070-m51-tiled-navigation.md decision 3I): a NavLink naming an agent type the scene's
+    # Navigation component (never baked, so NAV_MESH_NOT_BAKED too) lacks.
+    item = fixture("NAV_LINK_INVALID", ["NAV_LINK_INVALID", "NAV_MESH_NOT_BAKED"])
+    item.entities.append(entity("e000000000000042", "Navigation", {
+        "Transform": transform(), "Navigation": {"NavMesh": None}}))
+    item.entities.append(entity("e000000000000043", "Leap", {
+        "Transform": transform(0, 1, 0), "NavLink": {"AgentTypes": ["Goat"]}}))
 
     return fixtures
 

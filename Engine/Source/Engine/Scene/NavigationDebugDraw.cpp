@@ -4,14 +4,20 @@
 #include "Engine/Asset/AssetManager.h"
 #include "Engine/Asset/NavMeshData.h"
 #include "Engine/Renderer/DebugDrawList.h"
+#include "Engine/Scene/Components/NavLinkComponent.h"
+#include "Engine/Scene/Entity.h"
 #include "Engine/Scene/NavigationValidation.h"
+#include "Engine/Scene/Scene.h"
+#include "Engine/Scene/TransformSystem.h"
 
 #include <algorithm>
 #include <array>
+#include <cmath>
 #include <cstdint>
 #include <utility>
 
-// The navigation view (NavigationDebugDraw.h; Docs/Decisions/0045-m30-navigation.md decision 12).
+// The navigation view (NavigationDebugDraw.h; Docs/Decisions/0045-m30-navigation.md decision 12,
+// Docs/Decisions/0070-m51-tiled-navigation.md decision 3H).
 
 namespace Engine {
 
@@ -27,6 +33,91 @@ namespace Engine {
 			return found != agent.Tiles.end() && found->X == x && found->Z == z;
 		}
 
+		// An off-mesh link from `start` to `end` as NavigationDebugArcSegments lines of a parabola rising above the line
+		// between them, lifted as the mesh's edges are, and, `oneWay`, the two lines of an arrowhead at `end`. Returns the
+		// lines appended. Arithmetic and a square root only.
+		static size_t AddLinkArc(DebugDrawList& debug, const glm::vec3& start, const glm::vec3& end, bool oneWay, const glm::vec4& color)
+		{
+			const glm::vec3 lift(0.0f, NavigationDebugLift, 0.0f);
+			const float length = std::sqrt(glm::dot(end - start, end - start));
+			const float height = std::max(NavigationDebugArcMinimumHeight, NavigationDebugArcRise * length);
+			const auto at = [&start, &end, &lift, height](float t)
+			{
+				return start + (end - start) * t + glm::vec3(0.0f, 4.0f * height * t * (1.0f - t), 0.0f) + lift;
+			};
+			for (uint32_t segment = 0; segment < NavigationDebugArcSegments; ++segment)
+			{
+				const float from = static_cast<float>(segment) / static_cast<float>(NavigationDebugArcSegments);
+				const float to = static_cast<float>(segment + 1) / static_cast<float>(NavigationDebugArcSegments);
+				debug.AddLine(at(from), at(to), color);
+			}
+			if (!oneWay)
+				return NavigationDebugArcSegments;
+			// The arrowhead: from the tip, half way back along the last segment, a quarter of it to either side in XZ.
+			const glm::vec3 tip = at(1.0f);
+			const glm::vec3 back = (at(1.0f - 1.0f / static_cast<float>(NavigationDebugArcSegments)) - tip) * 0.5f;
+			const glm::vec3 side(-back.z * 0.5f, 0.0f, back.x * 0.5f);
+			debug.AddLine(tip, tip + back + side, color);
+			debug.AddLine(tip, tip + back - side, color);
+			return NavigationDebugArcSegments + 2;
+		}
+
+		// The lines of `mesh`: each tile's polygon edges (a shared one once, a portal to a held tile once, from the lower tile),
+		// then each baked link as an arc in its agent type's colour.
+		static size_t AppendMeshLines(const NavMeshData& mesh, DebugDrawList& debug)
+		{
+			size_t lines = 0;
+			const glm::vec3 lift(0.0f, NavigationDebugLift, 0.0f);
+			for (size_t agentIndex = 0; agentIndex < mesh.Agents.size(); ++agentIndex)
+			{
+				const NavMeshAgent& agent = mesh.Agents[agentIndex];
+				for (const NavMeshTile& tile : agent.Tiles)
+				{
+					const size_t slots = tile.VerticesPerPolygon;
+					for (size_t polygon = 0; polygon < tile.GetPolygonCount(); ++polygon)
+					{
+						const uint16_t* values = tile.Polygons.data() + polygon * 2 * slots;
+						const uint32_t count = GetNavMeshPolygonVertexCount(tile, polygon);
+						for (uint32_t edge = 0; edge < count; ++edge)
+						{
+							const uint16_t neighbour = values[slots + edge];
+							bool border = neighbour == NavMeshNullIndex;
+							if (IsNavMeshPortal(neighbour))
+							{
+								// A portal to a baked tile is drawn once, from the lower of its two tiles in grid order; one whose
+								// neighbour holds no tile is a border.
+								const uint16_t side = static_cast<uint16_t>(neighbour & ~NavMeshPortalFlag);
+								const bool facesLower = side == NavMeshPortalMinusX || side == NavMeshPortalMinusZ;
+								const int64_t x = tile.X + (side == NavMeshPortalMinusX ? -1 : (side == NavMeshPortalPlusX ? 1 : 0));
+								const int64_t z = tile.Z + (side == NavMeshPortalMinusZ ? -1 : (side == NavMeshPortalPlusZ ? 1 : 0));
+								border = !HasTile(agent, x, z);
+								if (!border && facesLower)
+									continue;
+							}
+							// An edge between two polygons of a tile is drawn once, from the polygon of the lower index.
+							else if (!border && neighbour < polygon)
+							{
+								continue;
+							}
+							const glm::vec4 color = GetNavigationDebugColor(agentIndex, border);
+							debug.AddLine(GetNavMeshVertexPosition(agent, tile, values[edge]) + lift,
+								GetNavMeshVertexPosition(agent, tile, values[(edge + 1) % count]) + lift, color);
+							++lines;
+						}
+					}
+				}
+			}
+			for (size_t agentIndex = 0; agentIndex < mesh.Agents.size(); ++agentIndex)
+			{
+				for (const NavMeshTile& tile : mesh.Agents[agentIndex].Tiles)
+				{
+					for (const NavMeshTileLink& link : tile.Links)
+						lines += AddLinkArc(debug, link.Start, link.End, !link.Bidirectional, GetNavigationDebugColor(agentIndex, true));
+				}
+			}
+			return lines;
+		}
+
 	}
 
 	glm::vec4 GetNavigationDebugColor(size_t agent, bool border)
@@ -38,57 +129,27 @@ namespace Engine {
 
 	size_t AppendNavigationDebugDraw(const Scene& scene, AssetManager& assets, DebugDrawList& debug)
 	{
-		const AssetHandle handle = FindSceneNavMesh(scene);
-		if (!handle.IsValid())
-			return 0;
-		const Result<AssetRef<Asset>> loaded = assets.Load(handle);
-		if (!loaded.has_value())
-			return 0;
-		const AssetRef<NavMeshData> mesh = AssetCast<NavMeshData>(*loaded);
-		if (mesh == nullptr)
-			return 0;
-
 		size_t lines = 0;
-		const glm::vec3 lift(0.0f, NavigationDebugLift, 0.0f);
-		for (size_t agentIndex = 0; agentIndex < mesh->Agents.size(); ++agentIndex)
+		const AssetHandle handle = FindSceneNavMesh(scene);
+		if (handle.IsValid())
 		{
-			const NavMeshAgent& agent = mesh->Agents[agentIndex];
-			for (const NavMeshTile& tile : agent.Tiles)
-			{
-				const size_t slots = tile.VerticesPerPolygon;
-				for (size_t polygon = 0; polygon < tile.GetPolygonCount(); ++polygon)
-				{
-					const uint16_t* values = tile.Polygons.data() + polygon * 2 * slots;
-					const uint32_t count = GetNavMeshPolygonVertexCount(tile, polygon);
-					for (uint32_t edge = 0; edge < count; ++edge)
-					{
-						const uint16_t neighbour = values[slots + edge];
-						bool border = neighbour == NavMeshNullIndex;
-						if (IsNavMeshPortal(neighbour))
-						{
-							// A portal to a baked tile is drawn once, from the lower of its two tiles in grid order; one whose
-							// neighbour holds no tile is a border.
-							const uint16_t side = static_cast<uint16_t>(neighbour & ~NavMeshPortalFlag);
-							const bool facesLower = side == NavMeshPortalMinusX || side == NavMeshPortalMinusZ;
-							const int64_t x = tile.X + (side == NavMeshPortalMinusX ? -1 : (side == NavMeshPortalPlusX ? 1 : 0));
-							const int64_t z = tile.Z + (side == NavMeshPortalMinusZ ? -1 : (side == NavMeshPortalPlusZ ? 1 : 0));
-							border = !Utils::HasTile(agent, x, z);
-							if (!border && facesLower)
-								continue;
-						}
-						// An edge between two polygons of a tile is drawn once, from the polygon of the lower index.
-						else if (!border && neighbour < polygon)
-						{
-							continue;
-						}
-						const glm::vec4 color = GetNavigationDebugColor(agentIndex, border);
-						debug.AddLine(GetNavMeshVertexPosition(agent, tile, values[edge]) + lift,
-							GetNavMeshVertexPosition(agent, tile, values[(edge + 1) % count]) + lift, color);
-						++lines;
-					}
-				}
-			}
+			const Result<AssetRef<Asset>> loaded = assets.Load(handle);
+			const AssetRef<NavMeshData> mesh = loaded.has_value() ? AssetCast<NavMeshData>(*loaded) : nullptr;
+			if (mesh != nullptr)
+				lines += Utils::AppendMeshLines(*mesh, debug);
 		}
+		// M51: every authored link, joined or not, white.
+		scene.ForEachCanonical([&debug, &lines](ConstEntity entity)
+		{
+			if (!entity.IsActive())
+				return;
+			if (const NavLinkComponent* link = entity.TryGetComponent<NavLinkComponent>())
+			{
+				const glm::mat4 world = TransformSystem::ComputeWorldMatrix(entity);
+				lines += Utils::AddLinkArc(debug, glm::vec3(world[3]), glm::vec3(world * glm::vec4(link->End, 1.0f)), !link->Bidirectional,
+					NavigationDebugAuthoredLinkColor);
+			}
+		});
 		return lines;
 	}
 

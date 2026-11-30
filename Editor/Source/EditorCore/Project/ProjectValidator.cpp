@@ -251,6 +251,10 @@ namespace Engine {
 			WaterInvalidCode,
 			WaterWavesTooSteepCode,
 			PhysicsBuoyancyInvalidCode,
+			// M51 (Scene/NavigationValidation.h, Docs/Decisions/0070-m51-tiled-navigation.md decision 3I), appended in train order
+			// (ADR 0060's phase 9 ledger: after M50's three), an array of its own (NavLinkDiagnosticCodes), checked inside
+			// CheckNavigation after the mesh's codes.
+			NavLinkInvalidCode,
 		};
 
 		// The documentation of every code, in ValidatorCodes order (M14, ADR 0022 decision 10): Docs/Reference/Validation.md, the
@@ -585,6 +589,11 @@ namespace Engine {
 				"with a Water. At run time the physics skips it and reports it once.",
 				"Make the RigidBody Dynamic with a box, sphere, capsule or convex mesh collider that is not a trigger, and set Water to an entity "
 				"with a Water component or to null." },
+			ValidationCodeInfo{ NavLinkInvalidCode, "Warning", false,
+				"A NavLink names an agent type the scene's Navigation component lacks, its ends lie more than one navigation tile apart, or "
+				"the scene's current navigation mesh holds it for none of its agent types because the bake could not join an end to the mesh.",
+				"Name the Navigation component's agent types, bring End within a tile of the entity, and put both ends on the mesh within "
+				"the link's Radius and the agent types' MaxStep; then bake again." },
 		};
 
 		// The code documentation lists exactly the codes, in order.

@@ -16,6 +16,7 @@
 #include <algorithm>
 #include <cfloat>
 #include <cmath>
+#include <cstddef>
 #include <format>
 #include <optional>
 #include <string>
@@ -28,12 +29,56 @@
 
 namespace Engine {
 
+	namespace Utils {
+
+		// The engine's query filter (M51, Docs/Decisions/0070-m51-tiled-navigation.md decision 3F; Detour's virtual filter,
+		// DT_VIRTUAL_QUERYFILTER): Detour's own flags and area costs, and the query's MinY, which passes a ground polygon only
+		// when its lowest detail height is at least MinY and an off-mesh link only when its lower end is. Pure: equal calls
+		// answer alike. Its agent type's bookkeeping it reads (documented back-references, Architecture §4.7): the filter is a
+		// member of the agent type it reads, which never moves (NavigationWorld::Agent is neither copied nor moved).
+		class NavigationQueryFilter final : public dtQueryFilter
+		{
+		public:
+			void Bind(const std::vector<float>& lowestHeights, const std::vector<uint32_t>& firstPolygons)
+			{
+				m_LowestHeights = &lowestHeights;
+				m_FirstPolygons = &firstPolygons;
+			}
+
+			// Set by each query from its options before Detour reads the filter.
+			void SetMinY(const std::optional<float>& minY) { m_MinY = minY; }
+
+			bool passFilter(const dtPolyRef ref, const dtMeshTile* tile, const dtPoly* poly) const override
+			{
+				if (!dtQueryFilter::passFilter(ref, tile, poly))
+					return false;
+				if (!m_MinY.has_value())
+					return true;
+				return GetLowestHeight(*tile, *poly) >= *m_MinY;
+			}
+
+			// The lowest height of `poly`'s surface: a ground polygon's lowest detail height (FirstPolygons by the tile's user
+			// id, its payload index), an off-mesh link's lower end.
+			[[nodiscard]] float GetLowestHeight(const dtMeshTile& tile, const dtPoly& poly) const
+			{
+				if (poly.getType() == DT_POLYTYPE_OFFMESH_CONNECTION)
+					return std::min(tile.verts[poly.verts[0] * 3 + 1], tile.verts[poly.verts[1] * 3 + 1]);
+				return (*m_LowestHeights)[(*m_FirstPolygons)[tile.header->userId] + static_cast<size_t>(&poly - tile.polys)];
+			}
+		private:
+			const std::vector<float>* m_LowestHeights = nullptr;
+			const std::vector<uint32_t>* m_FirstPolygons = nullptr;
+			std::optional<float> m_MinY{};
+		};
+
+	}
+
 	struct NavigationWorld::Agent
 	{
-		std::string Name{};
+		NavigationAgentType Type{};
 		glm::vec3 BoundsMin{ 0.0f }; // the union of its tiles' bounds
 		glm::vec3 BoundsMax{ 0.0f };
-		dtQueryFilter Filter{};
+		Utils::NavigationQueryFilter Filter{};
 		// Null for an agent type without polygons.
 		dtNavMesh* Mesh = nullptr;
 		dtNavMeshQuery* Query = nullptr;
@@ -45,6 +90,14 @@ namespace Engine {
 		// Each polygon's area in XZ (its triangle fan, never below zero), and the running sum in polygon order.
 		std::vector<double> Areas{};
 		std::vector<double> CumulativeAreas{};
+		// M51: each polygon's lowest detail height (the filter's MinY), and for RandomPoint with MinY the polygons in order of
+		// their lowest height (ties in polygon order) with those heights and the running sum of their areas in that order.
+		std::vector<float> LowestHeights{};
+		std::vector<uint32_t> PolygonsByHeight{};
+		std::vector<float> SortedHeights{};
+		std::vector<double> CumulativeAreasByHeight{};
+		// Whether Detour joined each link of the mesh's table at both ends (IsLinkConnected).
+		std::vector<uint8_t> ConnectedLinks{};
 		// FindPath's corridor (scratch, MaxNavigationPathPolygons).
 		std::vector<dtPolyRef> Corridor{};
 
@@ -76,6 +129,12 @@ namespace Engine {
 		{
 			return std::isfinite(position.x) && std::isfinite(position.y) && std::isfinite(position.z)
 				&& !glm::any(glm::greaterThan(glm::abs(position), glm::vec3(MaxNavigationCoordinate)));
+		}
+
+		// Read only by the queries' ENGINE_CORE_ASSERTs: a MinY is finite and within MaxNavigationCoordinate.
+		[[maybe_unused]] [[nodiscard]] static bool IsQueryOptions(const NavigationQueryOptions& options)
+		{
+			return !options.MinY.has_value() || (std::isfinite(*options.MinY) && std::abs(*options.MinY) <= MaxNavigationCoordinate);
 		}
 
 		[[nodiscard]] static glm::vec3 ToVector(const float* values)
@@ -180,6 +239,44 @@ namespace Engine {
 			return crossing >= low && crossing <= high;
 		}
 
+		// The lowest height of ground polygon `polygon`'s surface as Detour's queries read it: its own vertices and every
+		// vertex of its detail triangles (a polygon vertex or one of its extra detail vertices).
+		[[nodiscard]] static float GetLowestDetailHeight(const dtMeshTile& tile, int polygon)
+		{
+			const dtPoly& poly = tile.polys[polygon];
+			const dtPolyDetail& detail = tile.detailMeshes[polygon];
+			float lowest = FLT_MAX;
+			for (int corner = 0; corner < static_cast<int>(poly.vertCount); ++corner)
+				lowest = std::min(lowest, tile.verts[poly.verts[corner] * 3 + 1]);
+			for (int triangle = 0; triangle < static_cast<int>(detail.triCount); ++triangle)
+			{
+				const unsigned char* indices = &tile.detailTris[(detail.triBase + static_cast<unsigned int>(triangle)) * 4];
+				for (int corner = 0; corner < 3; ++corner)
+				{
+					const unsigned char index = indices[corner];
+					const float height = index < poly.vertCount ? tile.verts[poly.verts[index] * 3 + 1]
+																: tile.detailVerts[(detail.vertBase + index - poly.vertCount) * 3 + 1];
+					lowest = std::min(lowest, height);
+				}
+			}
+			return lowest;
+		}
+
+		// Whether `polygon` (of `tile`) holds a link to `target`.
+		[[nodiscard]] static bool HasLinkTo(const dtNavMesh& mesh, dtPolyRef polygon, dtPolyRef target)
+		{
+			const dtMeshTile* tile = nullptr;
+			const dtPoly* poly = nullptr;
+			if (dtStatusFailed(mesh.getTileAndPolyByRef(polygon, &tile, &poly)))
+				return false;
+			for (unsigned int link = poly->firstLink; link != DT_NULL_LINK; link = tile->links[link].next)
+			{
+				if (tile->links[link].ref == target)
+					return true;
+			}
+			return false;
+		}
+
 	}
 
 	namespace {
@@ -197,6 +294,7 @@ namespace Engine {
 				const double area = Utils::GetPolygonArea(tile, tile.polys[polygon]);
 				agent.Areas.push_back(area);
 				agent.CumulativeAreas.push_back((agent.CumulativeAreas.empty() ? 0.0 : agent.CumulativeAreas.back()) + area);
+				agent.LowestHeights.push_back(Utils::GetLowestDetailHeight(tile, polygon));
 			}
 			agent.PolygonCount += tile.header->offMeshBase;
 			agent.BoundsMin = first ? source.BoundsMin : glm::min(agent.BoundsMin, source.BoundsMin);
@@ -215,9 +313,10 @@ namespace Engine {
 			return static_cast<size_t>(found - source.Tiles.begin());
 		}
 
-		// Detour's off-mesh connections, as dtNavMeshCreateParams reads them.
+		// Detour's off-mesh connections, as dtNavMeshCreateParams reads them, each end lifted by Lift (see GatherDetourLinks).
 		struct DetourLinks
 		{
+			float Lift = 0.0f;
 			std::vector<float> Vertices{}; // start, then end
 			std::vector<float> Radii{};
 			std::vector<unsigned short> Flags{};
@@ -227,7 +326,7 @@ namespace Engine {
 
 			void Add(const glm::vec3& start, const glm::vec3& end, const NavMeshTileLink& link)
 			{
-				Vertices.insert(Vertices.end(), { start.x, start.y, start.z, end.x, end.y, end.z });
+				Vertices.insert(Vertices.end(), { start.x, start.y + Lift, start.z, end.x, end.y + Lift, end.z });
 				Radii.push_back(link.Radius);
 				Flags.push_back(1);
 				Areas.push_back(link.Area);
@@ -244,7 +343,12 @@ namespace Engine {
 		[[nodiscard]] DetourLinks GatherDetourLinks(const NavMeshAgent& source, size_t index)
 		{
 			const NavMeshTile& tile = source.Tiles[index];
+			// dtCreateNavMeshData stores a link only when its start lies within the agent's step of the tile's detail heights,
+			// which Recast lifts one CellHeight above the polygons (rcBuildPolyMeshDetail): every end Detour reads is lifted by
+			// the same CellHeight, so a link whose ends lie on the walkable surface is stored whatever the step, and
+			// MarkConnectedLinks measures each end's reach from there.
 			DetourLinks links;
+			links.Lift = source.CellHeight;
 			for (const NavMeshTileLink& link : tile.Links)
 				links.Add(link.Start, link.End, link);
 			for (const NavMeshTileLink& link : tile.Links)
@@ -329,11 +433,52 @@ namespace Engine {
 			return Error(ErrorCode::Validation, std::format("Detour refused the navigation mesh of agent type '{}' (status {:#x})", agent, status));
 		}
 
+		// Marks in `agent.ConnectedLinks` (one entry per link of a table of `linkCount`) each link Detour joined at both ends:
+		// a stored connection whose polygon links to a land polygon at its start (edge 0) and at its end (edge 1), whose start
+		// polygon links back to it, and, bidirectional, whose end polygon does too, each end's land point (where Detour moved
+		// the connection's vertex) within `reach` of the lifted end vertically. Detour checks the radius in XZ, but its search
+		// clamps the vertical window to the tile's bounds, so it lands an end that hangs high above the tile's top polygons.
+		void MarkConnectedLinks(NavigationWorld::Agent& agent, size_t linkCount, float reach)
+		{
+			agent.ConnectedLinks.assign(linkCount, 0);
+			const dtNavMesh& mesh = *agent.Mesh;
+			for (int slot = 0; slot < mesh.getMaxTiles(); ++slot)
+			{
+				const dtMeshTile* tile = mesh.getTile(slot);
+				if (tile == nullptr || tile->header == nullptr)
+					continue;
+				const dtPolyRef base = mesh.getPolyRefBase(tile);
+				for (int connection = 0; connection < tile->header->offMeshConCount; ++connection)
+				{
+					const dtOffMeshConnection& link = tile->offMeshCons[connection];
+					const dtPolyRef self = base | static_cast<dtPolyRef>(link.poly);
+					const dtPoly& poly = tile->polys[link.poly];
+					dtPolyRef start = 0;
+					dtPolyRef end = 0;
+					for (unsigned int next = poly.firstLink; next != DT_NULL_LINK; next = tile->links[next].next)
+					{
+						const dtLink& candidate = tile->links[next];
+						if (candidate.edge == 0)
+							start = candidate.ref;
+						else if (candidate.edge == 1)
+							end = candidate.ref;
+					}
+					const float startLand = tile->verts[poly.verts[0] * 3 + 1];
+					const float endLand = tile->verts[poly.verts[1] * 3 + 1];
+					const bool reached = std::abs(link.pos[1] - startLand) <= reach && std::abs(link.pos[4] - endLand) <= reach;
+					const bool joined = start != 0 && end != 0 && reached && Utils::HasLinkTo(mesh, start, self)
+						&& ((link.flags & DT_OFFMESH_CON_BIDIR) == 0 || Utils::HasLinkTo(mesh, end, self));
+					if (joined && link.userId < linkCount)
+						agent.ConnectedLinks[link.userId] = 1;
+				}
+			}
+		}
+
 		// Builds `agent`'s Detour mesh and query from `source` (validated, with tiles): a version 1 mesh's one ungridded tile
 		// through the single-tile init, as engine 0.9.0 did (its own origin and width, so the same references); a gridded
 		// mesh's tiles on the world grid (origin 0, tiles W wide, the payload's tile count and largest tile's polygons and links,
 		// which Detour rounds up to powers of two for its reference bits), added in payload order.
-		[[nodiscard]] Status BuildDetourMesh(const NavMeshAgent& source, NavigationWorld::Agent& agent)
+		[[nodiscard]] Status BuildDetourMesh(const NavMeshAgent& source, size_t linkCount, NavigationWorld::Agent& agent)
 		{
 			agent.Mesh = dtAllocNavMesh();
 			if (agent.Mesh == nullptr)
@@ -386,6 +531,25 @@ namespace Engine {
 					AddTileBookkeeping(agent, mesh, *built, tile, index == 0);
 				}
 			}
+			// RandomPoint's order by lowest height, ties in polygon order.
+			agent.PolygonsByHeight.resize(agent.LowestHeights.size());
+			for (size_t polygon = 0; polygon < agent.PolygonsByHeight.size(); ++polygon)
+				agent.PolygonsByHeight[polygon] = static_cast<uint32_t>(polygon);
+			std::stable_sort(agent.PolygonsByHeight.begin(), agent.PolygonsByHeight.end(), [&agent](uint32_t a, uint32_t b)
+			{
+				return agent.LowestHeights[a] < agent.LowestHeights[b];
+			});
+			double total = 0.0;
+			for (const uint32_t polygon : agent.PolygonsByHeight)
+			{
+				agent.SortedHeights.push_back(agent.LowestHeights[polygon]);
+				total += agent.Areas[polygon];
+				agent.CumulativeAreasByHeight.push_back(total);
+			}
+			agent.Filter.Bind(agent.LowestHeights, agent.FirstPolygons);
+			// A link's ends reach the agent's step vertically, and a cell for Recast's detail lift.
+			MarkConnectedLinks(agent, linkCount, source.MaxStep + source.CellHeight);
+
 			agent.Query = dtAllocNavMeshQuery();
 			if (agent.Query == nullptr || dtStatusFailed(agent.Query->init(agent.Mesh, static_cast<int>(MaxNavigationQueryNodes))))
 				return MakeError(ErrorCode::OutOfMemory, "Detour could not allocate the navigation query of agent type '{}'", source.Name);
@@ -457,6 +621,21 @@ namespace Engine {
 			return index;
 		}
 
+		// PickByArea over the entries of `cumulative` from `first` on (their area, the running sum less the one before
+		// `first`, greater than 0): one NextDouble, then the first entry whose running sum exceeds it.
+		[[nodiscard]] size_t PickByAreaFrom(const std::vector<double>& cumulative, size_t first, Random& random)
+		{
+			const double below = first == 0 ? 0.0 : cumulative[first - 1];
+			const double target = below + random.NextDouble() * (cumulative.back() - below);
+			size_t index = static_cast<size_t>(std::upper_bound(cumulative.begin() + static_cast<std::ptrdiff_t>(first), cumulative.end(), target) - cumulative.begin());
+			if (index < cumulative.size())
+				return index;
+			index = cumulative.size() - 1;
+			while (index > first && cumulative[index - 1] == cumulative[index])
+				--index;
+			return index;
+		}
+
 	}
 
 	NavigationWorld::NavigationWorld(ConstructionKey /*key*/)
@@ -470,15 +649,17 @@ namespace Engine {
 		ENGINE_CORE_ASSERT(IsNavigationRuntimeInitialized(), "NavigationWorld::Create needs the process context's Navigation step");
 		ENGINE_TRY(WithContext(ValidateNavMeshData(mesh), "while building the navigation world"));
 		Scope<NavigationWorld> world = CreateScope<NavigationWorld>(ConstructionKey{});
+		world->m_Links = mesh.Links;
 		world->m_Agents.reserve(mesh.Agents.size());
 		for (const NavMeshAgent& source : mesh.Agents)
 		{
 			Scope<Agent> agent = CreateScope<Agent>();
-			agent->Name = source.Name;
+			agent->Type = NavigationAgentType{ .Name = source.Name, .Radius = source.Radius, .Height = source.Height, .MaxSlope = source.MaxSlope, .MaxStep = source.MaxStep };
+			agent->ConnectedLinks.assign(mesh.Links.size(), 0);
 			for (size_t cost = 0; cost < mesh.AreaCosts.size(); ++cost)
 				agent->Filter.setAreaCost(static_cast<int>(1 + cost), mesh.AreaCosts[cost]);
 			if (!source.Tiles.empty())
-				ENGINE_TRY(WithContext(BuildDetourMesh(source, *agent), "while building the navigation world"));
+				ENGINE_TRY(WithContext(BuildDetourMesh(source, mesh.Links.size(), *agent), "while building the navigation world"));
 			world->m_Agents.push_back(std::move(agent));
 		}
 		return world;
@@ -491,24 +672,50 @@ namespace Engine {
 
 	std::string_view NavigationWorld::GetAgentName(size_t agent) const
 	{
+		return GetAgentType(agent).Name;
+	}
+
+	const NavigationAgentType& NavigationWorld::GetAgentType(size_t agent) const
+	{
 		ENGINE_CORE_ASSERT(agent < m_Agents.size(), "Navigation agent index {} of {}", agent, m_Agents.size());
-		return m_Agents[agent]->Name;
+		return m_Agents[agent]->Type;
 	}
 
 	std::optional<size_t> NavigationWorld::FindAgent(std::string_view name) const
 	{
 		for (size_t index = 0; index < m_Agents.size(); ++index)
-			if (m_Agents[index]->Name == name)
+			if (m_Agents[index]->Type.Name == name)
 				return index;
 		return std::nullopt;
 	}
 
-	std::optional<NavigationPath> NavigationWorld::FindPath(size_t agentIndex, const glm::vec3& from, const glm::vec3& to, size_t maxCorners)
+	size_t NavigationWorld::GetLinkCount() const
+	{
+		return m_Links.size();
+	}
+
+	const NavMeshLink& NavigationWorld::GetLink(uint32_t link) const
+	{
+		ENGINE_CORE_ASSERT(link < m_Links.size(), "Navigation link {} of {}", link, m_Links.size());
+		return m_Links[link];
+	}
+
+	bool NavigationWorld::IsLinkConnected(size_t agent, uint32_t link) const
+	{
+		ENGINE_CORE_ASSERT(agent < m_Agents.size(), "Navigation agent index {} of {}", agent, m_Agents.size());
+		ENGINE_CORE_ASSERT(link < m_Links.size(), "Navigation link {} of {}", link, m_Links.size());
+		return m_Agents[agent]->ConnectedLinks[link] != 0;
+	}
+
+	std::optional<NavigationPath> NavigationWorld::FindPath(size_t agentIndex, const glm::vec3& from, const glm::vec3& to, size_t maxCorners,
+		const NavigationQueryOptions& options)
 	{
 		ENGINE_CORE_ASSERT(agentIndex < m_Agents.size(), "Navigation agent index {} of {}", agentIndex, m_Agents.size());
 		ENGINE_CORE_ASSERT(Utils::IsNavigationQueryPosition(from) && Utils::IsNavigationQueryPosition(to), "FindPath's ends are finite and in range");
 		ENGINE_CORE_ASSERT(maxCorners >= 1, "FindPath returns at least one corner");
+		ENGINE_CORE_ASSERT(Utils::IsQueryOptions(options), "FindPath's MinY is finite and in range");
 		Agent& agent = *m_Agents[agentIndex];
+		agent.Filter.SetMinY(options.MinY);
 		const std::optional<Utils::NavigationSurfacePoint> start = FindNearest(agent, from, NavigationEndpointSearchDistance);
 		if (!start.has_value())
 			return std::nullopt;
@@ -526,38 +733,54 @@ namespace Engine {
 		const glm::vec3 end = complete ? goal->Point : ClosestPointOnPolygon(agent, agent.Corridor[static_cast<size_t>(corridorSize) - 1], goal->Point);
 
 		std::vector<float> corners(maxCorners * 3);
+		std::vector<unsigned char> flags(maxCorners);
+		std::vector<dtPolyRef> entered(maxCorners);
 		int cornerCount = 0;
-		const dtStatus straightened = agent.Query->findStraightPath(&start->Point.x, &end.x, agent.Corridor.data(), corridorSize, corners.data(), nullptr, nullptr,
-			&cornerCount, static_cast<int>(maxCorners), 0);
+		const dtStatus straightened = agent.Query->findStraightPath(&start->Point.x, &end.x, agent.Corridor.data(), corridorSize, corners.data(), flags.data(),
+			entered.data(), &cornerCount, static_cast<int>(maxCorners), 0);
 		if (dtStatusFailed(straightened) || cornerCount <= 0)
 			return std::nullopt;
 
 		NavigationPath path;
 		path.Corners.reserve(static_cast<size_t>(cornerCount));
 		for (int corner = 0; corner < cornerCount; ++corner)
+		{
 			path.Corners.push_back(Utils::ToVector(&corners[static_cast<size_t>(corner) * 3]));
+			// A corner that starts an off-mesh link (M51): the link's table entry by its connection's user id; listed only when
+			// its end, the next corner, is on the path too.
+			if ((flags[static_cast<size_t>(corner)] & DT_STRAIGHTPATH_OFFMESH_CONNECTION) == 0 || corner + 1 >= cornerCount)
+				continue;
+			const dtOffMeshConnection* link = agent.Mesh->getOffMeshConnectionByRef(entered[static_cast<size_t>(corner)]);
+			if (link != nullptr && link->userId < m_Links.size())
+				path.Crossings.push_back(NavigationLinkCrossing{ .Corner = static_cast<size_t>(corner), .Link = link->userId });
+		}
 		// Detour reports a full corner buffer even when the corner that filled it is the end (the review of W30.2), so the
 		// path reaches its goal when its last corner is the goal's point, which Detour appends unchanged.
 		path.Complete = complete && path.Corners.back() == end;
 		return path;
 	}
 
-	std::optional<glm::vec3> NavigationWorld::FindClosestPoint(size_t agentIndex, const glm::vec3& position, float maxDistance)
+	std::optional<glm::vec3> NavigationWorld::FindClosestPoint(size_t agentIndex, const glm::vec3& position, float maxDistance, const NavigationQueryOptions& options)
 	{
 		ENGINE_CORE_ASSERT(agentIndex < m_Agents.size(), "Navigation agent index {} of {}", agentIndex, m_Agents.size());
 		ENGINE_CORE_ASSERT(Utils::IsNavigationQueryPosition(position), "FindClosestPoint's position is finite and in range");
 		ENGINE_CORE_ASSERT(maxDistance > 0.0f && maxDistance <= MaxNavigationSearchDistance, "FindClosestPoint's distance is in range");
-		const std::optional<Utils::NavigationSurfacePoint> nearest = FindNearest(*m_Agents[agentIndex], position, maxDistance);
+		ENGINE_CORE_ASSERT(Utils::IsQueryOptions(options), "FindClosestPoint's MinY is finite and in range");
+		Agent& agent = *m_Agents[agentIndex];
+		agent.Filter.SetMinY(options.MinY);
+		const std::optional<Utils::NavigationSurfacePoint> nearest = FindNearest(agent, position, maxDistance);
 		if (!nearest.has_value())
 			return std::nullopt;
 		return nearest->Point;
 	}
 
-	std::optional<NavigationRaycast> NavigationWorld::Raycast(size_t agentIndex, const glm::vec3& from, const glm::vec3& to)
+	std::optional<NavigationRaycast> NavigationWorld::Raycast(size_t agentIndex, const glm::vec3& from, const glm::vec3& to, const NavigationQueryOptions& options)
 	{
 		ENGINE_CORE_ASSERT(agentIndex < m_Agents.size(), "Navigation agent index {} of {}", agentIndex, m_Agents.size());
 		ENGINE_CORE_ASSERT(Utils::IsNavigationQueryPosition(from) && Utils::IsNavigationQueryPosition(to), "Raycast's ends are finite and in range");
+		ENGINE_CORE_ASSERT(Utils::IsQueryOptions(options), "Raycast's MinY is finite and in range");
 		Agent& agent = *m_Agents[agentIndex];
+		agent.Filter.SetMinY(options.MinY);
 		const std::optional<Utils::NavigationSurfacePoint> start = FindNearest(agent, from, NavigationEndpointSearchDistance);
 		if (!start.has_value())
 			return std::nullopt;
@@ -631,22 +854,41 @@ namespace Engine {
 		return result;
 	}
 
-	std::optional<glm::vec3> NavigationWorld::FindRandomPoint(size_t agentIndex, Random& random)
+	std::optional<glm::vec3> NavigationWorld::FindRandomPoint(size_t agentIndex, Random& random, const NavigationQueryOptions& options)
 	{
 		ENGINE_CORE_ASSERT(agentIndex < m_Agents.size(), "Navigation agent index {} of {}", agentIndex, m_Agents.size());
-		const Agent& agent = *m_Agents[agentIndex];
-		if (agent.Mesh == nullptr || agent.CumulativeAreas.back() <= 0.0)
+		ENGINE_CORE_ASSERT(Utils::IsQueryOptions(options), "FindRandomPoint's MinY is finite and in range");
+		Agent& agent = *m_Agents[agentIndex];
+		agent.Filter.SetMinY(options.MinY);
+		if (agent.Mesh == nullptr)
 			return std::nullopt;
-		const size_t polygon = PickByArea(agent.CumulativeAreas, random);
+		if (!options.MinY.has_value())
+		{
+			if (agent.CumulativeAreas.back() <= 0.0)
+				return std::nullopt;
+			const size_t polygon = PickByArea(agent.CumulativeAreas, random);
+			return DrawPointInPolygon(agent, Utils::GetPolygonRef(agent, polygon), random);
+		}
+		// The polygons at or above MinY: a suffix of the order by lowest height.
+		const size_t first = static_cast<size_t>(std::lower_bound(agent.SortedHeights.begin(), agent.SortedHeights.end(), *options.MinY) - agent.SortedHeights.begin());
+		if (first == agent.SortedHeights.size())
+			return std::nullopt;
+		const double below = first == 0 ? 0.0 : agent.CumulativeAreasByHeight[first - 1];
+		if (agent.CumulativeAreasByHeight.back() - below <= 0.0)
+			return std::nullopt;
+		const size_t polygon = agent.PolygonsByHeight[PickByAreaFrom(agent.CumulativeAreasByHeight, first, random)];
 		return DrawPointInPolygon(agent, Utils::GetPolygonRef(agent, polygon), random);
 	}
 
-	std::optional<glm::vec3> NavigationWorld::FindRandomPointAround(size_t agentIndex, const glm::vec3& center, float radius, Random& random)
+	std::optional<glm::vec3> NavigationWorld::FindRandomPointAround(size_t agentIndex, const glm::vec3& center, float radius, Random& random,
+		const NavigationQueryOptions& options)
 	{
 		ENGINE_CORE_ASSERT(agentIndex < m_Agents.size(), "Navigation agent index {} of {}", agentIndex, m_Agents.size());
 		ENGINE_CORE_ASSERT(Utils::IsNavigationQueryPosition(center), "FindRandomPointAround's center is finite and in range");
 		ENGINE_CORE_ASSERT(radius > 0.0f && radius <= MaxNavigationSearchDistance, "FindRandomPointAround's radius is in range");
-		const Agent& agent = *m_Agents[agentIndex];
+		ENGINE_CORE_ASSERT(Utils::IsQueryOptions(options), "FindRandomPointAround's MinY is finite and in range");
+		Agent& agent = *m_Agents[agentIndex];
+		agent.Filter.SetMinY(options.MinY);
 		const std::optional<Utils::NavigationSurfacePoint> start = FindNearest(agent, center, radius);
 		if (!start.has_value())
 			return std::nullopt;

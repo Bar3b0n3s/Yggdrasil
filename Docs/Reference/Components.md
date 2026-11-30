@@ -69,6 +69,7 @@ Every component of the type registry, in canonical component order: the order of
 | `Fog` | Fog | Serializable, ScriptVisible, EditorVisible, Removable, UniquePerScene | The scene's distance and height fog, drawn over every surface, terrain, 3D sprite and, optionally, the skybox by view depth (one per scene). |
 | `Navigation` | Navigation | Serializable, EditorVisible, Removable, UniquePerScene | The scene's navigation mesh (one per scene): its agent types and bake settings, and the mesh navigation.bake builds from the scene's static colliders for the Navigation script namespace's queries. |
 | `NavModifier` | Navigation | Serializable, EditorVisible, Removable | A box around the entity that marks the navigation mesh at the next bake: not walkable, or walkable at a cost that paths avoid. |
+| `NavLink` | Navigation | Serializable, EditorVisible, Removable | An off-mesh link from the entity to End (a jump, a drop) that the next bake joins to the navigation mesh, which paths take and Navigation.FindPath reports so a script plays the leap. |
 | `HingeJoint` | Joints | Serializable, ScriptVisible, EditorVisible, Removable | Joins the body of the RigidBody at or above the entity to another body or the world so it only turns about an axis, like a door or a trap door, with optional limits, motor and breaking. |
 | `SliderJoint` | Joints | Serializable, ScriptVisible, EditorVisible, Removable | Joins the body of the RigidBody at or above the entity to another body or the world so it only moves along an axis without turning, like a piston or a rail, with optional limits, motor and breaking. |
 | `DistanceJoint` | Joints | Serializable, ScriptVisible, EditorVisible, Removable | Keeps a point of the body of the RigidBody at or above the entity between a minimum and a maximum distance from a point of another body or of the world, like a rope, a chain link or a rod, with an optional spring and breaking. |
@@ -2022,6 +2023,25 @@ A box around the entity that marks the navigation mesh at the next bake: not wal
 | `Cost` | `Float` | `4` | 1 to 10000 |  |  | How many times the distance a path inside the box costs (Kind Cost). |
 | `HalfExtents` | `Vec3` | `[0.5,0.5,0.5]` | 0.01 to 10000 | m |  | Half the box's size along the entity's axes, in metres; the entity's scale applies and its rotation's yaw turns it. |
 
+## NavLink
+
+An off-mesh link from the entity to End (a jump, a drop) that the next bake joins to the navigation mesh, which paths take and Navigation.FindPath reports so a script plays the leap.
+
+- Category: Navigation
+- Version: 1
+- Flags: Serializable, EditorVisible, Removable
+- Requires: `Transform`
+- Excludes: none
+
+| Field | Type | Default | Range | Unit | Notes | Description |
+|---|---|---|---|---|---|---|
+| `End` | `Vec3` | `[0,0,2]` |  | m |  | The link's far end in the entity's space, in metres; its near end is the entity's position. |
+| `Bidirectional` | `Bool` | `true` |  |  |  | Whether paths take the link both ways; false: from the entity to End only. |
+| `Radius` | `Float` | `0.5` | 0.05 to 10 | m |  | How far each end looks for the navigation mesh horizontally, in metres. |
+| `Cost` | `Float` | `1` | 1 to 10000 |  |  | How many times its length the link costs a path that takes it. |
+| `AgentTypes` | `Array<String>` | `[]` |  |  |  | The Navigation component's agent types the link serves, by name; empty serves every one. |
+| `Kind` | `String` | `"Jump"` |  |  |  | What the link is to scripts (Jump, Leap, Drop), reported with each crossing; 1 to 32 bytes. |
+
 ## HingeJoint
 
 Joins the body of the RigidBody at or above the entity to another body or the world so it only turns about an axis, like a door or a trap door, with optional limits, motor and breaking.
@@ -2737,6 +2757,7 @@ What a NavModifier does to the navigation mesh inside its box.
 |---|---|
 | `NotWalkable` | No agent walks there: the box cuts a hole in the navigation mesh. |
 | `Cost` | Walkable at Cost times the distance, so paths avoid it unless no cheaper way exists. |
+| `HeightBands` | Walkable as around it, its polygons cut along height contours every 0.25 m, so a query's MinY (a tide's line) follows the surface closely. |
 
 ### ParticleAlignment
 

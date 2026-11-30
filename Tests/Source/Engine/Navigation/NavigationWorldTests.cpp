@@ -758,6 +758,158 @@ namespace Engine {
 			}
 		}
 
+		// S14's check, "a goat paths from one end of Ridgeback to the other, leaping two ledges by links" (M51 decision 3F): a
+		// 1.2 km ridge of three terraces 2 m apart in height (19 tiles of 64 m at 0.25 m cells), its ledges at x = 448 m and
+		// 896 m on tile borders, each crossed by a "Leap"; the path crosses every tile and reports both crossings in order,
+		// each corner pair the link's snapped ends.
+		TEST_CASE("NavigationWorld: a path crosses a 1.2 km ridge's tiles and leaps two ledges by their links")
+		{
+			Test::AssetTestFixture assets;
+			assets.OpenProject();
+			Test::SceneTestFixture fixture;
+			Scene& scene = fixture.GetScene();
+			static_cast<void>(Test::AddNavigationRidge(scene, { 0.0f, 448.0f, 896.0f, 1200.0f }));
+			const Entity lower = Test::AddNavLink(scene, "LowerLeap", glm::vec3(446.0f, 0.0f, 7.0f), glm::vec3(450.0f, 2.0f, 7.0f), NavLinkComponent{ .Kind = "Leap" });
+			const Entity upper = Test::AddNavLink(scene, "UpperLeap", glm::vec3(894.0f, 2.0f, 7.0f), glm::vec3(898.0f, 4.0f, 7.0f), NavLinkComponent{ .Kind = "Leap" });
+			const NavMeshData mesh = Test::BakeNavigationScene(scene, assets.GetManager());
+			const NavMeshAgent& goat = mesh.Agents[0];
+			REQUIRE(goat.Tiles.size() == 19);
+			Scope<NavigationWorld> world = CreateWorld(mesh);
+			const glm::vec3 from(10.0f, 0.0f, 7.0f);
+			const glm::vec3 to(1190.0f, 4.0f, 7.0f);
+			const std::optional<NavigationPath> path = world->FindPath(0, from, to, AnyCorners);
+			REQUIRE(path.has_value());
+			CHECK(path->Complete);
+			REQUIRE(path->Crossings.size() == 2);
+			for (size_t index = 0; index < 2; ++index)
+			{
+				const NavigationLinkCrossing& crossing = path->Crossings[index];
+				REQUIRE(crossing.Corner + 1 < path->Corners.size());
+				CHECK(world->GetLink(crossing.Link).Entity == (index == 0 ? lower : upper).GetUUID());
+				CHECK(world->GetLink(crossing.Link).Kind == "Leap");
+				// The link's ends on the terraces below and above its ledge.
+				const glm::vec3 start = path->Corners[crossing.Corner];
+				const glm::vec3 end = path->Corners[crossing.Corner + 1];
+				const float ledge = index == 0 ? 448.0f : 896.0f;
+				CHECK(start.x < ledge);
+				CHECK(end.x > ledge);
+				CHECK(end.y - start.y == doctest::Approx(Test::NavRidgeStepHeight).epsilon(0.05));
+			}
+			CHECK(path->Crossings[0].Corner < path->Crossings[1].Corner);
+			// Without the links the ridge's terraces are islands.
+			const NavMeshData apart = [&]()
+			{
+				Test::SceneTestFixture without;
+				static_cast<void>(Test::AddNavigationRidge(without.GetScene(), { 0.0f, 448.0f, 896.0f, 1200.0f }));
+				return Test::BakeNavigationScene(without.GetScene(), assets.GetManager());
+			}();
+			Scope<NavigationWorld> islands = CreateWorld(apart);
+			const std::optional<NavigationPath> blocked = islands->FindPath(0, from, to, AnyCorners);
+			REQUIRE(blocked.has_value());
+			CHECK_FALSE(blocked->Complete);
+			CHECK(blocked->Crossings.empty());
+		}
+
+		// Two terraces 2 m apart in height, joined along their +Z side by a ramp from x = 0 to 40 (a detour of about 12 m), and
+		// by a one-way "Drop" from the upper terrace to the lower: the drop is taken down, never up; a bidirectional link of
+		// cost 1 in its place is taken both ways, while one of the largest cost loses to the ramp both ways.
+		TEST_CASE("NavigationWorld: a one-way link is never walked back, and a link's cost steers the path")
+		{
+			Test::AssetTestFixture assets;
+			assets.OpenProject();
+			const auto bake = [&assets](bool bidirectional, float cost)
+			{
+				Test::SceneTestFixture fixture;
+				Scene& scene = fixture.GetScene();
+				static_cast<void>(Test::AddNavigationRidge(scene, { 0.0f, 20.0f, 40.0f }));
+				Test::AddNavigationRamp(scene, glm::vec3(0.0f, 0.0f, 13.0f), glm::vec3(40.0f, 2.0f, 13.0f), 1.0f);
+				static_cast<void>(Test::AddNavLink(scene, "Link", glm::vec3(22.0f, 2.0f, 7.0f), glm::vec3(18.0f, 0.0f, 7.0f),
+					NavLinkComponent{ .Bidirectional = bidirectional, .Cost = cost, .Kind = bidirectional ? "Leap" : "Drop" }));
+				return Test::BakeNavigationScene(scene, assets.GetManager());
+			};
+			const glm::vec3 low(5.0f, 0.0f, 7.0f);
+			const glm::vec3 high(35.0f, 2.0f, 7.0f);
+			const auto crossings = [](NavigationWorld& world, const glm::vec3& from, const glm::vec3& to)
+			{
+				const std::optional<NavigationPath> path = world.FindPath(0, from, to, AnyCorners);
+				REQUIRE(path.has_value());
+				CHECK(path->Complete);
+				return path->Crossings.size();
+			};
+			Scope<NavigationWorld> drop = CreateWorld(bake(false, 1.0f));
+			CHECK(crossings(*drop, high, low) == 1);
+			CHECK(crossings(*drop, low, high) == 0);
+			Scope<NavigationWorld> cheap = CreateWorld(bake(true, 1.0f));
+			CHECK(crossings(*cheap, high, low) == 1);
+			CHECK(crossings(*cheap, low, high) == 1);
+			Scope<NavigationWorld> costly = CreateWorld(bake(true, MaxNavAreaCost));
+			CHECK(crossings(*costly, high, low) == 0);
+			CHECK(crossings(*costly, low, high) == 0);
+		}
+
+		// The tide (M51 decisions 3E and 3G): a beach sloping 10 degrees into the sea under a HeightBands box; with MinY at the
+		// water line no polygon below it is entered, so every query's points and corners lie at or above it, while without it
+		// the same queries reach below.
+		TEST_CASE("NavigationWorld: with MinY no polygon below it is entered, and no point or corner returned lies below it")
+		{
+			Test::AssetTestFixture assets;
+			assets.OpenProject();
+			Test::SceneTestFixture fixture;
+			static_cast<void>(Test::AddNavigationBeach(fixture.GetScene()));
+			const NavMeshData mesh = Test::BakeNavigationScene(fixture.GetScene(), assets.GetManager());
+			Scope<NavigationWorld> world = CreateWorld(mesh);
+			constexpr float Tide = -0.75f;
+			const NavigationQueryOptions options{ .MinY = Tide };
+			const glm::vec3 dry(Test::NavBeachDryX, 0.0f, 0.0f);
+			const glm::vec3 wet(Test::NavBeachWetX, -2.0f, 0.0f);
+			// Without MinY the wet sand is on the mesh.
+			const std::optional<glm::vec3> below = world->FindClosestPoint(0, wet, 2.0f);
+			REQUIRE(below.has_value());
+			CHECK(below->y < Tide);
+			// With it: no closest point below the tide, the path toward the sea stops above it, and so does a walk.
+			const std::optional<glm::vec3> above = world->FindClosestPoint(0, wet, 10.0f, options);
+			REQUIRE(above.has_value());
+			CHECK(above->y >= Tide);
+			CHECK_FALSE(world->FindClosestPoint(0, wet, 0.5f, options).has_value());
+			// The goal lies below the tide, farther than NavigationEndpointSearchDistance from every polygon left: no path.
+			const std::optional<NavigationPath> path = world->FindPath(0, dry, wet, AnyCorners, options);
+			CHECK_FALSE(path.has_value());
+			const glm::vec3 shore = *above;
+			const std::optional<NavigationPath> toShore = world->FindPath(0, dry, shore, AnyCorners, options);
+			REQUIRE(toShore.has_value());
+			for (const glm::vec3& corner : toShore->Corners)
+				CHECK(corner.y >= Tide);
+			const std::optional<NavigationRaycast> walk = world->Raycast(0, dry, wet, options);
+			REQUIRE(walk.has_value());
+			CHECK_FALSE(walk->Clear);
+			CHECK(walk->Point.y >= Tide);
+			const std::optional<NavigationRaycast> wading = world->Raycast(0, dry, wet);
+			REQUIRE(wading.has_value());
+			CHECK(wading->Point.y < walk->Point.y);
+			// Random points, anywhere and around the shore: never below; without MinY some are.
+			Random random(0x71de);
+			bool belowWithout = false;
+			for (int draw = 0; draw < 300; ++draw)
+			{
+				const std::optional<glm::vec3> point = world->FindRandomPoint(0, random, options);
+				REQUIRE(point.has_value());
+				CHECK(point->y >= Tide);
+				const std::optional<glm::vec3> around = world->FindRandomPointAround(0, shore, 4.0f, random, options);
+				REQUIRE(around.has_value());
+				CHECK(around->y >= Tide);
+				const std::optional<glm::vec3> any = world->FindRandomPoint(0, random);
+				REQUIRE(any.has_value());
+				belowWithout = belowWithout || any->y < Tide;
+			}
+			CHECK(belowWithout);
+			// A MinY above the whole mesh finds nothing and draws nothing.
+			const NavigationQueryOptions sky{ .MinY = 100.0f };
+			const Random::State state = random.GetState();
+			CHECK_FALSE(world->FindRandomPoint(0, random, sky).has_value());
+			CHECK(random.GetState() == state);
+			CHECK_FALSE(world->FindClosestPoint(0, dry, 10.0f, sky).has_value());
+		}
+
 		// M51 (Docs/Decisions/0070-m51-tiled-navigation.md decisions 3F and 4.12): a game that does not rebake keeps its
 		// hashes, so a version 1 mesh answers every query bit for bit as engine 0.9.0 does. The fixture is FeatureTest's
 		// Navigation.navmesh as engine 0.9.0 baked it (Tests/Data/Navigation/NavigationV1.navmesh: the arena of Navigation.scene,

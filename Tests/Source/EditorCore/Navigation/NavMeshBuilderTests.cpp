@@ -8,6 +8,7 @@
 #include "Engine/Physics/PhysicsLayers.h"
 #include "Engine/Scene/Components/BoxColliderComponent.h"
 #include "Engine/Scene/Components/NavigationComponent.h"
+#include "Engine/Scene/Components/NavLinkComponent.h"
 #include "Engine/Scene/Components/NavModifierComponent.h"
 #include "Engine/Scene/Components/TransformComponent.h"
 #include "Engine/Scene/NavigationBakeInput.h"
@@ -27,6 +28,7 @@
 
 #include <algorithm>
 #include <atomic>
+#include <cfloat>
 #include <cmath>
 #include <cstdlib>
 #include <limits>
@@ -622,6 +624,8 @@ namespace Engine {
 			CHECK(FindAreaAt(agent, glm::vec2(7.0f, 7.0f)) == std::optional<uint8_t>(NavMeshWalkableArea));
 		}
 
+		// M51 rewrites the case to its rule (Docs/Decisions/0070-m51-tiled-navigation.md decision 7): the 62 areas a mesh holds
+		// count a HeightBands box's two areas and the costs of the links beside the boxes'.
 		TEST_CASE("NavMeshBuilder: modifiers of more distinct costs than a mesh holds are refused")
 		{
 			NavigationBakeInput input;
@@ -633,10 +637,28 @@ namespace Engine {
 			// A repeated cost adds no area; one more distinct cost is refused.
 			input.Modifiers.push_back(NavBakeModifier{ .Kind = NavModifierKind::Cost, .Cost = 1.0f });
 			CHECK(BuildNavMesh(input).has_value());
-			input.Modifiers.push_back(NavBakeModifier{ .Kind = NavModifierKind::Cost, .Cost = 100.0f });
-			const Result<NavMeshData> refused = BuildNavMesh(input);
+			NavigationBakeInput more = input;
+			more.Modifiers.push_back(NavBakeModifier{ .Kind = NavModifierKind::Cost, .Cost = 100.0f });
+			const Result<NavMeshData> refused = BuildNavMesh(more);
 			REQUIRE_FALSE(refused.has_value());
 			CHECK(refused.error().GetCode() == ErrorCode::Validation);
+			// A HeightBands box takes two areas: 60 distinct costs and the bands fit, 61 do not.
+			NavigationBakeInput banded;
+			for (uint32_t cost = 1; cost <= MaxNavMeshAreaCosts - NavHeightBandAreas; ++cost)
+				banded.Modifiers.push_back(NavBakeModifier{ .Kind = NavModifierKind::Cost, .Cost = static_cast<float>(cost) });
+			banded.Modifiers.push_back(NavBakeModifier{ .Kind = NavModifierKind::HeightBands });
+			const Result<NavMeshData> bands = BuildNavMesh(banded);
+			REQUIRE_MESSAGE(bands.has_value(), bands.error().ToString());
+			CHECK(bands->AreaCosts.size() == MaxNavMeshAreaCosts);
+			CHECK(bands->AreaCosts.back() == 1.0f);
+			banded.Modifiers.push_back(NavBakeModifier{ .Kind = NavModifierKind::Cost, .Cost = 500.0f });
+			CHECK_FALSE(BuildNavMesh(banded).has_value());
+			// A link's cost other than 1 takes an area too; a link of cost 1 takes the walkable area.
+			NavigationBakeInput linked = input;
+			linked.Links.push_back(NavBakeLink{ .Cost = 1.0f, .Kind = "Jump" });
+			CHECK(BuildNavMesh(linked).has_value());
+			linked.Links.push_back(NavBakeLink{ .Cost = 250.0f, .Kind = "Jump" });
+			CHECK_FALSE(BuildNavMesh(linked).has_value());
 		}
 
 		// Recast's allocation failures are OutOfMemory, as BuildNavMesh documents, never a Validation error that sends an
@@ -665,6 +687,117 @@ namespace Engine {
 			}
 			CHECK(AreNavMeshBuildHooksInstalled());
 			CHECK(BuildNavMesh(input).has_value());
+		}
+
+		// M51 (Docs/Decisions/0070-m51-tiled-navigation.md decision 3D): a link is stored in its start's tile for each agent type
+		// it serves and kept where Detour joins both ends to the mesh; one whose end finds no polygon is left out of the mesh and
+		// its table, so navigation.bake reports it.
+		TEST_CASE("NavMeshBuilder: a link joins two ledges for its agent types, and a link whose ends find no polygon is left out and reported")
+		{
+			Test::AssetTestFixture assets;
+			assets.OpenProject();
+			Test::SceneTestFixture fixture;
+			Scene& scene = fixture.GetScene();
+			// Two terraces 2 m apart in height, their ledge on the tile border x = 64 m.
+			static_cast<void>(Test::AddNavigationRidge(scene, { 0.0f, 64.0f, 128.0f }));
+			const Entity leap = Test::AddNavLink(scene, "Leap", glm::vec3(62.0f, 0.0f, 7.0f), glm::vec3(66.0f, 2.0f, 7.0f), NavLinkComponent{ .Kind = "Leap" });
+			const Entity goatOnly = Test::AddNavLink(scene, "GoatOnly", glm::vec3(62.0f, 0.0f, 9.0f), glm::vec3(66.0f, 2.0f, 9.0f),
+				NavLinkComponent{ .Bidirectional = false, .AgentTypes = { "Goat" }, .Kind = "Drop" });
+			// Its end 5 m above the upper terrace, past every agent type's step: never joined.
+			const Entity floating = Test::AddNavLink(scene, "Floating", glm::vec3(62.0f, 0.0f, 5.0f), glm::vec3(66.0f, 7.0f, 5.0f), NavLinkComponent{});
+			const NavigationBakeInput input = CollectInput(scene, assets.GetManager());
+			REQUIRE(input.Links.size() == 3);
+			const Result<NavMeshData> built = BuildNavMesh(input);
+			REQUIRE_MESSAGE(built.has_value(), built.error().ToString());
+			// The table holds the joined links in canonical order; the floating one is left out.
+			REQUIRE(built->Links.size() == 2);
+			CHECK(built->Links[0].Entity == leap.GetUUID());
+			CHECK(built->Links[0].Kind == "Leap");
+			CHECK(built->Links[1].Entity == goatOnly.GetUUID());
+			const auto links = [](const NavMeshAgent& agent)
+			{
+				std::vector<NavMeshTileLink> found;
+				for (const NavMeshTile& tile : agent.Tiles)
+				{
+					for (const NavMeshTileLink& link : tile.Links)
+					{
+						CHECK(tile.X == 0);
+						found.push_back(link);
+					}
+				}
+				return found;
+			};
+			const std::vector<NavMeshTileLink> goat = links(FindAgent(*built, "Goat"));
+			const std::vector<NavMeshTileLink> crab = links(FindAgent(*built, "Crab"));
+			REQUIRE(goat.size() == 2);
+			CHECK(goat[0].Link == 0);
+			CHECK(goat[0].Bidirectional);
+			CHECK(goat[1].Link == 1);
+			CHECK_FALSE(goat[1].Bidirectional);
+			// The Crab is served by the Leap only.
+			REQUIRE(crab.size() == 1);
+			CHECK(crab[0].Link == 0);
+			Result<Scope<NavigationWorld>> world = NavigationWorld::Create(*built);
+			REQUIRE_MESSAGE(world.has_value(), world.error().ToString());
+			for (size_t agent = 0; agent < built->Agents.size(); ++agent)
+				for (uint32_t link = 0; link < (*world)->GetLinkCount(); ++link)
+					CHECK((*world)->IsLinkConnected(agent, link) == (link == 0 || agent == 0));
+			static_cast<void>(floating);
+			CHECK(GetLiveNavMeshBuildAllocationCount() == 0);
+		}
+
+		// M51 (decision 3E): a HeightBands box marks its walkable spans in bands of 0.25 m of world height, alternating the
+		// mesh's two band areas after the costs', so the polygons follow the contours: on a slope no polygon spans more than a
+		// band, and the rest of the floor keeps the walkable area.
+		TEST_CASE("NavMeshBuilder: a HeightBands box splits the walkable surface along its height contours")
+		{
+			Test::AssetTestFixture assets;
+			assets.OpenProject();
+			Test::SceneTestFixture fixture;
+			Scene& scene = fixture.GetScene();
+			AddFloor(scene);
+			// A beach sloping 10 degrees down along +X from the floor's +X edge (its top's upper edge at (10, 0)) for 12 m.
+			Entity beach = Test::AddBoxBody(scene, "Beach", glm::vec3(15.9f, -1.14f, 0.0f), glm::vec3(6.0f, 0.1f, 4.0f), std::nullopt);
+			beach.Patch<TransformComponent>([](TransformComponent& transform)
+			{
+				transform.Rotation = glm::angleAxis(glm::radians(-10.0f), glm::vec3(0.0f, 0.0f, 1.0f));
+			});
+			Entity tide = scene.CreateEntity("Tide");
+			tide.Patch<TransformComponent>([](TransformComponent& transform)
+			{
+				transform.Translation = glm::vec3(16.0f, -1.0f, 0.0f);
+			});
+			tide.AddComponent<NavModifierComponent>(NavModifierComponent{ .Kind = NavModifierKind::HeightBands, .HalfExtents = glm::vec3(6.5f, 3.0f, 3.0f) });
+			AddModifier(scene, "Mud", glm::vec2(-6.0f, -6.0f), glm::vec2(1.0f), NavModifierKind::Cost, 3.0f);
+			const Result<NavMeshData> built = BuildNavMesh(CollectInput(scene, assets.GetManager()));
+			REQUIRE_MESSAGE(built.has_value(), built.error().ToString());
+			// The costs first, then the bands' two areas, each costing 1.
+			REQUIRE(built->AreaCosts == std::vector<float>{ 3.0f, 1.0f, 1.0f });
+			const NavMeshAgent& agent = built->Agents[0];
+			size_t banded = 0;
+			for (const NavMeshTile& tile : agent.Tiles)
+			{
+				for (size_t polygon = 0; polygon < tile.GetPolygonCount(); ++polygon)
+				{
+					const uint8_t area = tile.Areas[polygon];
+					if (area != 2 && area != 3)
+						continue;
+					++banded;
+					// A banded polygon's vertices lie within a band and a cell of each other in height.
+					float lowest = FLT_MAX;
+					float highest = -FLT_MAX;
+					for (uint32_t corner = 0; corner < GetNavMeshPolygonVertexCount(tile, polygon); ++corner)
+					{
+						const float y = GetNavMeshVertexPosition(agent, tile, tile.Polygons[polygon * 2 * tile.VerticesPerPolygon + corner]).y;
+						lowest = std::min(lowest, y);
+						highest = std::max(highest, y);
+					}
+					CHECK(highest - lowest <= NavHeightBandStep + 2.0f * agent.CellHeight + 0.05f);
+				}
+			}
+			CHECK(banded > 4);
+			CHECK(FindAreaAt(agent, glm::vec2(-6.0f, 6.0f)) == std::optional<uint8_t>(NavMeshWalkableArea));
+			CHECK(FindAreaAt(agent, glm::vec2(-6.0f, -6.0f)) == std::optional<uint8_t>(1));
 		}
 	}
 

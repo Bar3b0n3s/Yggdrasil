@@ -5,6 +5,7 @@
 #include "Engine/Core/UUID.h"
 #include "Engine/Reflection/ValidationContext.h"
 
+#include <array>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -26,13 +27,19 @@ namespace Engine {
 	// Warning, not fixable: the scene's static colliders, NavModifiers or Navigation settings changed after its navigation mesh
 	// was baked (the bake input's hash differs from the one the mesh stores), or its input can no longer be read.
 	inline constexpr std::string_view NavMeshStaleCode = "NAV_MESH_STALE";
+	// M51 (Docs/Decisions/0070-m51-tiled-navigation.md decision 3I; ADR 0060's phase 9 ledger: appended after M50's codes in
+	// both of ProjectValidator.cpp's tables, an array of its own). Warning, not fixable: a NavLink names an agent type the
+	// scene's Navigation component lacks, its ends lie more than one tile apart along X or Z, or, with the scene's mesh baked
+	// and current, the mesh holds it for none of its agent types (the bake could not join an end to the mesh).
+	inline constexpr std::string_view NavLinkInvalidCode = "NAV_LINK_INVALID";
+	inline constexpr std::array<std::string_view, 1> NavLinkDiagnosticCodes = { NavLinkInvalidCode };
 
 	// One navigation validation finding.
 	struct NavigationSceneIssue
 	{
-		std::string Code{}; // NavMeshNotBakedCode or NavMeshStaleCode
+		std::string Code{}; // NavMeshNotBakedCode, NavMeshStaleCode or NavLinkInvalidCode
 		DiagnosticSeverity Severity = DiagnosticSeverity::Warning;
-		UUID Entity{}; // the Navigation component's entity
+		UUID Entity{}; // the Navigation component's entity (a NavLink's for NAV_LINK_INVALID)
 		std::string Component = "Navigation";
 		std::string Field = "NavMesh";
 		std::string Message{};
@@ -50,8 +57,11 @@ namespace Engine {
 	// effectively enabled entity; none without one): NAV_MESH_NOT_BAKED when its NavMesh is null or does not load as a NavMesh
 	// through `assets`; otherwise NAV_MESH_STALE when CollectNavigationBakeInput with `layers` fails (an unknown layer, settings
 	// out of range) or its HashNavigationBakeInput differs from the mesh's InputHash. Without `layers` (the project's physics
-	// layers give no table, which the validator reports itself) the staleness check is skipped. Loads the mesh and the
-	// colliders' meshes and heightfields; main thread.
+	// layers give no table, which the validator reports itself) the staleness check is skipped. Then (M51) NAV_LINK_INVALID
+	// for each effectively enabled NavLink, in canonical order, the first of: an agent type the Navigation component lacks
+	// (Field AgentTypes, with the names close to it), ends more than one tile apart along X or Z on the grid of its CellSize
+	// (Field End), and, when the mesh loaded and neither of the mesh's codes was reported, an entity the mesh's link table
+	// does not name. Loads the mesh and the colliders' meshes and heightfields; main thread.
 	[[nodiscard]] std::vector<NavigationSceneIssue> FindNavigationSceneIssues(const Scene& scene, AssetManager& assets, const PhysicsLayerTable* layers);
 
 }

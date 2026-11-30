@@ -6,6 +6,7 @@
 #include "Engine/AssetPipeline/EditorAssetManager.h"
 #include "Engine/Core/Random.h"
 #include "Engine/Navigation/NavigationWorld.h"
+#include "Engine/Scene/Components/NavLinkComponent.h"
 #include "Engine/Scene/Components/NavigationComponent.h"
 #include "Engine/Scene/Entity.h"
 #include "Engine/Scene/Scene.h"
@@ -107,6 +108,9 @@ assert(hit ~= nil and not hit.Clear and hit.Normal.x < -0.95)
 assert(Navigation.RandomPoint(nil, nil, nil, Random.New(4)) ~= nil)
 assert(Navigation.RandomPoint(vector.create(-6, 0, 2), 3) ~= nil)
 assert(not pcall(function() return Navigation.FindPath(vector.zero, vector.zero, "Huge") end))
+local types = Navigation.GetAgentTypes()
+assert(#types == 2 and types[1].Name == "Small" and types[2].Name == "Large")
+assert(Navigation.ClosestPoint(vector.create(0, 0.9, 0), nil, nil, {MinY = -1}) ~= nil)
 return true
 )");
 			REQUIRE_MESSAGE(result.has_value(), result.error().ToString());
@@ -256,6 +260,124 @@ return true
 			CallOrFail(setup, "script.eval", Json{ { "context", "play" }, { "code", "Scene.Load(Assets.Load('Assets/Scenes/Other.scene'), {})" } });
 			CallOrFail(setup, "play.step", Json{ { "ticks", 1 } });
 			CHECK(Evaluate(setup, "local _, complete = Navigation.FindPath(vector.create(-6, 0, -8), vector.create(-6, 0, -2)) return complete") == Json(true));
+			CallOrFail(setup, "play.stop", Json::object());
+		}
+
+		// M51 (Docs/Decisions/0070-m51-tiled-navigation.md decision 3G): FindPath's third value lists each link its path
+		// crosses, {Corner, Link, Kind}, corners[Corner] its start and corners[Corner + 1] its end, Link the NavLink's entity in
+		// the play scene; nil when the path crosses none.
+		TEST_CASE("ScriptNavigation: FindPath reports each link it crosses with its corner, entity and kind")
+		{
+			Test::AutomationFixture setup("ScriptNavigationLinks");
+			Scene& scene = setup.GetEditor().GetScene();
+			static_cast<void>(Test::AddNavigationRidge(scene, { 0.0f, 20.0f, 40.0f }));
+			const Entity leap = Test::AddNavLink(scene, "Leap", glm::vec3(18.0f, 0.0f, 7.0f), glm::vec3(22.0f, 2.0f, 7.0f), NavLinkComponent{ .Kind = "Leap" });
+			CallOrFail(setup, "navigation.bake", Json::object());
+			CallOrFail(setup, "scene.save", Json::object());
+			CallOrFail(setup, "play.start", Json{ { "lockstep", true } });
+			const Json crossed = Evaluate(setup, R"(
+local path, complete, crossings = Navigation.FindPath(vector.create(5, 0, 7), vector.create(35, 2, 7), "Goat")
+assert(path and complete and crossings and #crossings == 1)
+local crossing = crossings[1]
+local start, finish = path[crossing.Corner], path[crossing.Corner + 1]
+return {crossing.Kind, crossing.Link == Scene.FindByName("Leap"), start.x < 20 and finish.x > 20, math.abs(finish.y - start.y - 2) < 0.1}
+)");
+			REQUIRE(crossed.is_array());
+			CHECK(crossed[0] == "Leap");
+			CHECK(crossed[1] == true);
+			CHECK(crossed[2] == true);
+			CHECK(crossed[3] == true); // the link rises the terrace's 2 m
+			// A path on one terrace crosses nothing: the third value is nil, so existing callers see two values.
+			const Json none = Evaluate(setup, R"(
+local path, complete, crossings = Navigation.FindPath(vector.create(5, 0, 7), vector.create(15, 0, 7))
+return {path ~= nil, complete, crossings == nil, select("#", Navigation.FindPath(vector.create(5, 0, 7), vector.create(15, 0, 7)))}
+)");
+			CHECK(none == Json::array({ true, true, true, 2 }));
+			static_cast<void>(leap);
+			CallOrFail(setup, "play.stop", Json::object());
+		}
+
+		// Every query takes NavigationQueryOptions last; MinY leaves out what lies below it; a key other than MinY, a MinY of
+		// another type or out of range, and options that are not a table raise.
+		TEST_CASE("ScriptNavigation: every query takes MinY, and options with another key or a bad value raise")
+		{
+			Test::AutomationFixture setup("ScriptNavigationOptions");
+			Scene& scene = setup.GetEditor().GetScene();
+			static_cast<void>(Test::AddNavigationBeach(scene));
+			CallOrFail(setup, "navigation.bake", Json::object());
+			CallOrFail(setup, "scene.save", Json::object());
+			CallOrFail(setup, "play.start", Json{ { "lockstep", true } });
+			const Json answers = Evaluate(setup, R"(
+local options = {MinY = -0.75}
+local wet = vector.create(10, -1.76, 0)
+local dry = vector.create(-10, 0, 0)
+local closest = Navigation.ClosestPoint(wet, 10, nil, options)
+local path = Navigation.FindPath(dry, closest, nil, options)
+local lowest = math.huge
+for _, corner in path do lowest = math.min(lowest, corner.y) end
+local ray = Navigation.Raycast(dry, wet, nil, options)
+local generator = Random.New(5)
+local drawn = math.huge
+for _ = 1, 50 do
+	drawn = math.min(drawn, Navigation.RandomPoint(nil, nil, nil, generator, options).y)
+	drawn = math.min(drawn, Navigation.RandomPoint(closest, 3, nil, generator, options).y)
+end
+return {closest.y >= -0.75, lowest >= -0.75, ray.Point.y >= -0.75 and not ray.Clear, drawn >= -0.75, Navigation.ClosestPoint(wet, 2).y < -0.75}
+)");
+			CHECK(answers == Json::array({ true, true, true, true, true }));
+			// Each bad options value raises (caught here, so nothing is logged): another key (named), a MinY of another type,
+			// one not finite or out of range, and options that are not a table.
+			const Json raised = Evaluate(setup, R"(
+local results = {}
+for _, call in {
+	function() return Navigation.FindPath(vector.zero, vector.zero, nil, {MinZ = 1} :: any) end,
+	function() return Navigation.ClosestPoint(vector.zero, nil, nil, {MinY = "low"} :: any) end,
+	function() return Navigation.Raycast(vector.zero, vector.one, nil, {MinY = 0/0}) end,
+	function() return Navigation.RandomPoint(nil, nil, nil, nil, {MinY = 2e9}) end,
+	function() return Navigation.FindPath(vector.zero, vector.one, nil, 3 :: any) end,
+} do
+	local ok, message = pcall(call)
+	table.insert(results, {ok, string.find(tostring(message), "MinZ", 1, true) ~= nil})
+end
+return results
+)");
+			CHECK(raised == Json::array({ Json::array({ false, true }), Json::array({ false, false }), Json::array({ false, false }), Json::array({ false, false }), Json::array({ false, false }) }));
+			CallOrFail(setup, "play.stop", Json::object());
+		}
+
+		TEST_CASE("ScriptNavigation: GetAgentTypes lists the mesh's agent types in order, and none without a mesh")
+		{
+			Test::AutomationFixture setup("ScriptNavigationAgentTypes");
+			static_cast<void>(PlayArena(setup));
+			const Json types = Evaluate(setup, R"(
+local types = Navigation.GetAgentTypes()
+local function near(value, expected) return math.abs(value - expected) < 1e-6 end
+local listed = {}
+for _, agent in types do
+	table.insert(listed, {agent.Name, near(agent.Radius, 0.4) or near(agent.Radius, 1), near(agent.Height, 1.8) or near(agent.Height, 2),
+		near(agent.MaxSlope, 45), near(agent.MaxStep, 0.4)})
+end
+return {listed, near(types[1].Radius, 0.4), near(types[2].Radius, 1), near(types[1].Height, 1.8), near(types[2].Height, 2)}
+)");
+			REQUIRE(types.is_array());
+			REQUIRE(types.size() == 5);
+			REQUIRE(types[0].size() == 2);
+			CHECK(types[0][0] == Json::array({ "Small", true, true, true, true }));
+			CHECK(types[0][1] == Json::array({ "Large", true, true, true, true }));
+			// Each agent type's own settings (the arena's Small: 0.4 m by 1.8 m; Large: 1 m by 2 m).
+			CHECK(types[1] == true);
+			CHECK(types[2] == true);
+			CHECK(types[3] == true);
+			CHECK(types[4] == true);
+			CallOrFail(setup, "play.stop", Json::object());
+			// A scene without a mesh lists none.
+			setup.GetEditor().GetScene().FindEntityByPath("/Navigation").Patch<NavigationComponent>([](NavigationComponent& navigation)
+			{
+				navigation.NavMesh.SetHandle(AssetHandle{});
+			});
+			CallOrFail(setup, "scene.save", Json::object());
+			CallOrFail(setup, "play.start", Json{ { "lockstep", true } });
+			CHECK(Evaluate(setup, "return #Navigation.GetAgentTypes()") == 0);
 			CallOrFail(setup, "play.stop", Json::object());
 		}
 	}

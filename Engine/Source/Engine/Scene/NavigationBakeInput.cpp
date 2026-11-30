@@ -11,6 +11,7 @@
 #include "Engine/Physics/PhysicsShape.h"
 #include "Engine/Scene/Components/MeshColliderComponent.h"
 #include "Engine/Scene/Components/MeshRendererComponent.h"
+#include "Engine/Scene/Components/NavLinkComponent.h"
 #include "Engine/Scene/Entity.h"
 #include "Engine/Scene/PhysicsComposition.h"
 #include "Engine/Scene/Scene.h"
@@ -27,7 +28,8 @@
 #include <utility>
 #include <variant>
 
-// The navigation bake's input (NavigationBakeInput.h; Docs/Decisions/0045-m30-navigation.md decision 6).
+// The navigation bake's input (NavigationBakeInput.h; Docs/Decisions/0045-m30-navigation.md decision 6,
+// Docs/Decisions/0070-m51-tiled-navigation.md decision 3D).
 
 namespace Engine {
 
@@ -227,6 +229,19 @@ namespace Engine {
 			return std::isfinite(value.x) && std::isfinite(value.y) && std::isfinite(value.z);
 		}
 
+		// A NavLink's fields within the component's ranges (NavLinkComponent.h), so the bake's payload holds them.
+		[[nodiscard]] static Status CheckLink(const NavBakeLink& link)
+		{
+			const std::string entity = link.Entity.ToString();
+			if (!(link.Radius >= MinNavLinkRadius && link.Radius <= MaxNavLinkRadius))
+				return MakeError(ErrorCode::Validation, "the NavLink of {} has the Radius {}; a link's radius is in [{}, {}] metres", entity, link.Radius, MinNavLinkRadius, MaxNavLinkRadius);
+			if (!(link.Cost >= 1.0f && link.Cost <= MaxNavAreaCost))
+				return MakeError(ErrorCode::Validation, "the NavLink of {} has the Cost {}; a link's cost is in [1, {}]", entity, link.Cost, MaxNavAreaCost);
+			if (link.Kind.empty() || link.Kind.size() > MaxNavLinkKindLength)
+				return MakeError(ErrorCode::Validation, "the NavLink of {} has a Kind of {} bytes; a Kind has 1 to {}", entity, link.Kind.size(), MaxNavLinkKindLength);
+			return {};
+		}
+
 		// Whether every corner and the vertical extent of `modifier` are finite.
 		[[nodiscard]] static bool IsFinite(const NavBakeModifier& modifier)
 		{
@@ -386,6 +401,39 @@ namespace Engine {
 				std::format("the NavModifier of {} is placed where a coordinate is not finite: its world transform overflows", unplaced->ToString()))
 					.WithHint("keep the entity's and its parents' translations and scales within float's range"));
 		}
+
+		// M51: every effectively enabled NavLink, in canonical order, its start at the entity's world position and its end
+		// through its world transform.
+		std::optional<UUID> unplacedLink;
+		scene.ForEachCanonical([&input, &unplacedLink](ConstEntity entity)
+		{
+			if (unplacedLink.has_value() || !entity.IsActive())
+				return;
+			if (const NavLinkComponent* link = entity.TryGetComponent<NavLinkComponent>())
+			{
+				const glm::mat4 world = TransformSystem::ComputeWorldMatrix(entity);
+				NavBakeLink baked;
+				baked.Entity = entity.GetUUID();
+				baked.Start = glm::vec3(world[3]);
+				baked.End = glm::vec3(world * glm::vec4(link->End, 1.0f));
+				baked.Radius = link->Radius;
+				baked.Bidirectional = link->Bidirectional;
+				baked.Cost = link->Cost;
+				baked.AgentTypes = link->AgentTypes;
+				baked.Kind = link->Kind;
+				if (!Utils::IsFinite(baked.Start) || !Utils::IsFinite(baked.End))
+					unplacedLink = entity.GetUUID();
+				input.Links.push_back(std::move(baked));
+			}
+		});
+		if (unplacedLink.has_value())
+		{
+			return std::unexpected(Error(ErrorCode::Validation,
+				std::format("the NavLink of {} is placed where a coordinate is not finite: its world transform overflows", unplacedLink->ToString()))
+					.WithHint("keep the entity's and its parents' translations and scales within float's range"));
+		}
+		for (const NavBakeLink& link : input.Links)
+			ENGINE_TRY(Utils::CheckLink(link));
 		return input;
 	}
 
@@ -419,7 +467,7 @@ namespace Engine {
 		for (const NavBakeModifier& modifier : input.Modifiers)
 		{
 			writer.WriteU8(static_cast<uint8_t>(modifier.Kind));
-			// A NotWalkable box's Cost is never read by the bake, so it never makes a mesh stale.
+			// A NotWalkable or HeightBands box's Cost is never read by the bake, so it never makes a mesh stale.
 			if (modifier.Kind == NavModifierKind::Cost)
 				writer.WriteF32(modifier.Cost);
 			for (const glm::vec2& corner : modifier.Corners)
@@ -429,6 +477,28 @@ namespace Engine {
 			}
 			writer.WriteF32(modifier.MinY);
 			writer.WriteF32(modifier.MaxY);
+		}
+		// The links (M51), a block written only when the scene has links, so a scene without links hashes as before and its
+		// committed mesh stays current (NavigationBakeInputVersion stays 1).
+		if (!input.Links.empty())
+		{
+			writer.WriteU32(static_cast<uint32_t>(input.Links.size()));
+			for (const NavBakeLink& link : input.Links)
+			{
+				writer.WriteU64(link.Entity.GetValue());
+				for (const glm::vec3& end : { link.Start, link.End })
+				{
+					for (glm::length_t axis = 0; axis < 3; ++axis)
+						writer.WriteF32(end[axis]);
+				}
+				writer.WriteF32(link.Radius);
+				writer.WriteU8(link.Bidirectional ? 1 : 0);
+				writer.WriteF32(link.Cost);
+				writer.WriteU32(static_cast<uint32_t>(link.AgentTypes.size()));
+				for (const std::string& agent : link.AgentTypes)
+					writer.WriteString(agent);
+				writer.WriteString(link.Kind);
+			}
 		}
 		return writer.TakeBuffer();
 	}

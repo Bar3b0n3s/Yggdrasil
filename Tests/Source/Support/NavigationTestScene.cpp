@@ -4,6 +4,7 @@
 #include "EditorCore/Navigation/NavMeshBuilder.h"
 #include "Engine/Physics/PhysicsLayers.h"
 #include "Engine/Scene/Components/BoxColliderComponent.h"
+#include "Engine/Scene/Components/NavLinkComponent.h"
 #include "Engine/Scene/Components/NavModifierComponent.h"
 #include "Engine/Scene/Components/NavigationComponent.h"
 #include "Engine/Scene/Components/TransformComponent.h"
@@ -15,6 +16,7 @@
 #include <glm/gtc/quaternion.hpp>
 
 #include <cmath>
+#include <format>
 #include <utility>
 
 namespace Engine {
@@ -85,6 +87,68 @@ namespace Engine {
 		bool IsInsideFootprint(const glm::vec3& point, const glm::vec3& center, const glm::vec3& halfExtents, float margin)
 		{
 			return std::abs(point.x - center.x) < halfExtents.x + margin && std::abs(point.z - center.z) < halfExtents.z + margin;
+		}
+
+		Entity AddNavigationRidge(Scene& scene, const std::vector<float>& ledges)
+		{
+			// Terrace i spans x in [ledges[i], ledges[i + 1]] with its top at y = 2i; z in [2, 12].
+			for (size_t terrace = 0; terrace + 1 < ledges.size(); ++terrace)
+			{
+				const float top = NavRidgeStepHeight * static_cast<float>(terrace);
+				const float start = ledges[terrace];
+				const float end = ledges[terrace + 1];
+				static_cast<void>(AddBox(scene, std::format("Terrace{}", terrace), glm::vec3((start + end) * 0.5f, top - 1.0f, 7.0f), glm::vec3((end - start) * 0.5f, 1.0f, 5.0f)));
+			}
+			Entity navigation = scene.CreateEntity("Navigation");
+			NavigationComponent settings;
+			settings.AgentTypes = { NavAgentType{ .Name = "Goat", .Radius = 0.35f, .Height = 1.2f, .MaxSlope = 42.0f, .MaxStep = 0.4f },
+				NavAgentType{ .Name = "Crab", .Radius = 0.2f, .Height = 0.4f, .MaxSlope = 30.0f, .MaxStep = 0.2f } };
+			settings.CellSize = 0.25f;
+			settings.CellHeight = 0.1f;
+			navigation.AddComponent<NavigationComponent>(settings);
+			return navigation;
+		}
+
+		Entity AddNavLink(Scene& scene, std::string_view name, const glm::vec3& start, const glm::vec3& end, NavLinkComponent link)
+		{
+			Entity entity = scene.CreateEntity(name);
+			entity.Patch<TransformComponent>([&start](TransformComponent& transform)
+			{
+				transform.Translation = start;
+			});
+			link.End = end - start;
+			entity.AddComponent<NavLinkComponent>(link);
+			return entity;
+		}
+
+		void AddNavigationRamp(Scene& scene, const glm::vec3& from, const glm::vec3& to, float halfWidth)
+		{
+			const glm::vec2 run(to.x - from.x, to.y - from.y);
+			const float length = std::sqrt(run.x * run.x + run.y * run.y);
+			const glm::quat rotation = glm::angleAxis(std::atan2(run.y, run.x), glm::vec3(0.0f, 0.0f, 1.0f));
+			const glm::vec3 topMiddle = (from + to) * 0.5f;
+			static_cast<void>(AddBox(scene, "Ramp", topMiddle - rotation * glm::vec3(0.0f, 0.1f, 0.0f), glm::vec3(length * 0.5f, 0.1f, halfWidth), rotation));
+		}
+
+		Entity AddNavigationBeach(Scene& scene)
+		{
+			// The dry sand: x in [-20, 0] at y = 0.
+			static_cast<void>(AddBox(scene, "Dunes", glm::vec3(-10.0f, -0.5f, 0.0f), glm::vec3(10.0f, 0.5f, 10.0f)));
+			// The beach: a slab whose top runs from (0, 0) down NavBeachSlope degrees along +X for 20 m, its middle half a
+			// thickness below the top face's middle.
+			const float angle = glm::radians(NavBeachSlope);
+			const glm::quat rotation = glm::angleAxis(-angle, glm::vec3(0.0f, 0.0f, 1.0f));
+			const glm::vec3 topMiddle(10.0f * std::cos(angle), -10.0f * std::sin(angle), 0.0f);
+			static_cast<void>(AddBox(scene, "Beach", topMiddle - rotation * glm::vec3(0.0f, 0.1f, 0.0f), glm::vec3(10.0f, 0.1f, 10.0f), rotation));
+			// The tide's box over the whole beach, from above its top to below its foot.
+			AddModifier(scene, "Tide", glm::vec3(10.0f, -2.0f, 0.0f), glm::vec3(10.5f, 3.0f, 10.5f), NavModifierKind::HeightBands, 1.0f);
+			Entity navigation = scene.CreateEntity("Navigation");
+			NavigationComponent settings;
+			settings.AgentTypes = { NavAgentType{ .Name = "Crab", .Radius = 0.2f, .Height = 0.4f, .MaxSlope = 30.0f, .MaxStep = 0.2f } };
+			settings.CellSize = 0.25f;
+			settings.CellHeight = 0.05f;
+			navigation.AddComponent<NavigationComponent>(settings);
+			return navigation;
 		}
 
 		NavMeshData MakeGriddedTestMesh(int32_t firstX, int32_t z, int32_t count, bool joined, float height, float cellSize)
