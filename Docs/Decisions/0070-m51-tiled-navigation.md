@@ -1,7 +1,7 @@
 # 0070 — M51 Tiled navigation
 
 - **Status:** accepted, the milestone's plan and record, in phase 9 of the Skerries program (`Docs/Decisions/0060-skerries-engine-program.md`).
-  - **The record.** M51's builder amends this record on `milestone/m51` as each wave lands, in "The W51.1 record" to "The W51.3 record", making decision 3 exact where it leaves a choice to the milestone. The lead's reviews and the landing follow.
+  - **The record.** M51's builder amends this record on `milestone/m51` as each wave lands, in "The W51.1 record" to "The W51.3 record" (and the landing builder in "The W51.4 record"), making decision 3 exact where it leaves a choice to the milestone. The lead's reviews and the landing follow.
   - **Amends** ADR 0045 decisions 4 (format 2: tiles, portals, links), 7 (the tiled bake), 10 (the queries across tiles) and 15 (its first limit), and `Vendor/Detour/VENDOR.md`'s build configuration (`DT_VIRTUAL_QUERYFILTER`, decision 3F).
   - Lead-owned.
 - **Date:** 2026-11-26.
@@ -706,12 +706,58 @@ validator case's move, as one checkpoint commit on `milestone/m51`:
     --require-gpu` (6, the view's links among them, none skipped), passed; `GenerateDocs.py --config Debug`, then
     `--check`, passed; `Lint.py` on the changed files and `Format.py --check`, passed.
 
+## The W51.4 record
+
+W51.4 lands decision 3C's world islands at M51's merge into `landing/phase9`, over M50 (ADR 0060's phase 9 ledger,
+cross-check finding 1), as the landing builder's adaptation checkpoint after the merge commit:
+
+- **The gathering (3C).** `CollectNavigationBakeInput` (`Scene/NavigationBakeInput.cpp`) finds every effectively enabled
+  entity whose `SubScene` names a scene, in canonical order. A scene with none, or without an effectively enabled
+  `Navigation` (the world's own: a placement leaves an island's out), is read as it is, so its input and hash are those
+  of W51.3 (the arena's recorded hash unchanged). Otherwise the input is read from a bake-only copy of the scene
+  (`SceneSerializer::ToJson`, then a strict `FromJson` into an edit scene of the same registry, name and seed) in which
+  each anchor's island is placed by M50's `PlaceSubScene` from the island's saved scene asset (`AssetManager::Load`, a
+  `SceneData` document, as an export loads it): ids derived from the anchor, the anchor's transform, the settings rule
+  that leaves the island's `Navigation` out. The rest of the function, now `Utils::CollectSceneBakeInput`, reads the
+  copy, so the islands' static colliders, modifiers and links join the world's in canonical order and the hash; the
+  scene itself is never changed. An island that does not load, an asset that is not a scene and a placement error fail
+  the bake with the anchor named (`the island of the SubScene of <id>`), which `NAV_MESH_STALE` reports as an input that
+  cannot be read. Play needs no change: the session's navigation is the world's one mesh.
+- **Choice (a failing island).** The bake fails rather than skip an island it cannot place: a world mesh silently
+  missing an island would read as current. `SUBSCENE_INVALID` already reports an anchor with no scene, which the
+  gathering passes by.
+- **`NAV_MESH_STALE`** (the lead's landing item, M51's W51.3 review): its `ValidationCodeInfo`, the game-debugging
+  `validation-codes` row, `NavigationValidation.h`'s comment, the staleness message and Architecture §13.7 name the
+  `NavLink`s and a world's saved `SubScene` islands among the bake input's parts; `Docs/Reference/Validation.md`
+  regenerated. Architecture §6.13 gains "A world's islands"; the game-building navigation page says a world's bake reads
+  its saved islands.
+- **Tests.** "NavigationBakeInput: a world's bake gathers each SubScene anchor's island under it, and an island's edit
+  makes the world's mesh stale": a world with a Navigation and a seabed, and an island (a quay, a NotWalkable rock, a
+  jetty `NavLink` and a Navigation of its own) published as a scene asset under an anchor 40 m east; the input holds the
+  seabed's 12 triangles and then the quay's under the anchor, the rock's modifier and the jetty's link with ids derived
+  from the anchor, the world's Navigation and settings, and the world is unchanged; a disabled anchor and an anchor
+  naming no scene gather nothing; a mesh with the gathered hash is current until the island is saved with its quay
+  raised, then `NAV_MESH_STALE`; a removed island fails the bake naming the anchor. With the gathering disabled the case
+  fails (`gatheredHash != alone` and the triangle count). `test_navigation.py`'s
+  `test_a_world_whose_island_is_a_sub_scene_bakes_a_path_across_the_island`: an island saved and closed, a world with a
+  Navigation and a `Manual` anchor 40 m east, `navigation.bake`, then in play a complete path across the island while it
+  is not loaded (`Unloaded`), then the island's quay moved and saved and the world's mesh `NAV_MESH_STALE`.
+- **Runs.** On the merged tree (`landing/phase9` after the M51 merge `6a1a6c08`), logs in
+  `bin/Reviews/P9/scratch/LAND9/`: the Debug build (29 projects, 0 warnings) and the Release editor (0 warnings); the
+  case alone (176 assertions) and, with the gathering disabled, failing (`w514-without.log`, 1 case run); the navigation
+  unit filter of M51's runs with `ProjectValidator*`, `SubScenes*`, `DocExamples*` and `StatsMethods*` (325 passed, the
+  one child target skipped); `MakeValidationFixtures.py --check`; `GenerateDocs.py --config Debug` (`Validation.md`
+  updated); the engine assets baked, `Scaffold.py` (every scaffold passed, FeatureTest unchanged: `Navigation.navmesh`,
+  `Navigation.replay` and the merged suites as the branches recorded them) and `Scaffold.py --check` (byte for byte
+  outside `Library/`); the automation suite's `test_navigation` and `test_perf` in Release (29 passed); `Format.py
+  --check` and `Lint.py`. The determinism suite runs on the final merged tree (the landing brief).
+
 ## Before milestone completion
 
-- [x] W51.1 committed, its first checkpoint fixing the grid and format 2; [ ] the lead's review pass taken and every finding fixed.
-- [x] W51.2 committed; [ ] the lead's review pass taken and every finding fixed.
-- [x] W51.3 committed; [ ] the lead's review pass taken and every finding fixed.
-- [ ] W51.4 committed at the merge over M50 (the world's islands in its bake); [ ] reviewed in the merge review and every finding fixed.
+- [x] W51.1 committed, its first checkpoint fixing the grid and format 2; [x] the lead's review pass taken and every finding fixed.
+- [x] W51.2 committed; [x] the lead's review pass taken and every finding fixed.
+- [x] W51.3 committed; [x] the lead's review pass taken and every finding fixed.
+- [x] W51.4 committed at the merge over M50 (the world's islands in its bake); [ ] reviewed in the merge review and every finding fixed.
 - [ ] The landing: phase 9's batch in the ledger's train order, the contended files' earlier hunks kept, FeatureTest regenerated (`Navigation.replay` re-recorded with its reason), every golden byte-identical, the merge review's findings fixed, `CI.py --require-clang-cl` green, main fast-forwarded and pushed.
 - [ ] Architecture (§2.2, §5.3, §6.13, §7, §8.10, §11.5, §13.5, §13.7, §15.5, §18), the Roadmap, the Backlog (§2's row 88 narrowed, §6's rows 351 and 353, decision 1's rows), `Vendor/Detour/VENDOR.md`, the skills and the generated references describe what landed.
 - [ ] S14's part 1 checks met in the cases, suite and replays above, and reported to the Skerries session through the product owner, with the corrections above and the crab and buggy checks named as M62's.

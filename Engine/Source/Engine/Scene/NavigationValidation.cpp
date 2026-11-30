@@ -189,7 +189,7 @@ namespace Engine {
 		else if (HashNavigationBakeInput(*input) != mesh->InputHash)
 		{
 			issues.push_back(Utils::MakeNavigationIssue(NavMeshStaleCode, *owner,
-				std::format("the navigation mesh of scene '{}' is stale: its static colliders, NavModifiers, NavLinks or Navigation settings changed after the bake",
+				std::format("the navigation mesh of scene '{}' is stale: its static colliders, NavModifiers, NavLinks, sub-scene islands or Navigation settings changed after the bake",
 					scene.GetName())));
 		}
 		Utils::AppendNavLinkIssues(scene, settings, issues.empty() ? mesh.get() : nullptr, issues);

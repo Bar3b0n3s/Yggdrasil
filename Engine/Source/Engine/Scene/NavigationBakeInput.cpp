@@ -2,23 +2,29 @@
 #include "Engine/Scene/NavigationBakeInput.h"
 
 #include "Engine/Asset/AssetManager.h"
+#include "Engine/Asset/DocumentData.h"
 #include "Engine/Asset/MeshData.h"
 #include "Engine/Asset/NavMeshData.h"
 #include "Engine/Core/BinaryWriter.h"
 #include "Engine/Core/DetMath.h"
 #include "Engine/Core/Hash.h"
+#include "Engine/Core/UUIDGenerator.h"
 #include "Engine/Physics/PhysicsLayers.h"
 #include "Engine/Physics/PhysicsShape.h"
 #include "Engine/Scene/Components/MeshColliderComponent.h"
 #include "Engine/Scene/Components/MeshRendererComponent.h"
 #include "Engine/Scene/Components/NavLinkComponent.h"
+#include "Engine/Scene/Components/SubSceneComponent.h"
 #include "Engine/Scene/Entity.h"
 #include "Engine/Scene/PhysicsComposition.h"
 #include "Engine/Scene/Scene.h"
+#include "Engine/Scene/SceneSerializer.h"
+#include "Engine/Scene/SubScenes.h"
 #include "Engine/Scene/TransformSystem.h"
 
 #include <glm/gtc/constants.hpp>
 #include <glm/gtc/quaternion.hpp>
+#include <nlohmann/json.hpp>
 
 #include <cmath>
 #include <format>
@@ -27,6 +33,7 @@
 #include <string_view>
 #include <utility>
 #include <variant>
+#include <vector>
 
 // The navigation bake's input (NavigationBakeInput.h; Docs/Decisions/0045-m30-navigation.md decision 6,
 // Docs/Decisions/0070-m51-tiled-navigation.md decision 3D).
@@ -325,133 +332,207 @@ namespace Engine {
 
 	}
 
-	Result<NavigationBakeInput> CollectNavigationBakeInput(const Scene& scene, const PhysicsLayerTable& layers, AssetManager& assets)
-	{
-		NavigationBakeInput input;
-		bool found = false;
-		scene.ForEachCanonical([&input, &found](ConstEntity entity)
-		{
-			if (found || !entity.IsActive())
-				return;
-			if (const NavigationComponent* navigation = entity.TryGetComponent<NavigationComponent>())
-			{
-				input.NavigationEntity = entity.GetUUID();
-				input.Settings = *navigation;
-				found = true;
-			}
-		});
-		if (!found)
-		{
-			return std::unexpected(Error(ErrorCode::NotFound, std::format("scene '{}' has no Navigation component on an enabled entity", scene.GetName()))
-					.WithHint("add a Navigation component (entity.update {components: {Navigation: {}}}) to an entity of the scene"));
-		}
-		const std::string navigationEntity = input.NavigationEntity.ToString();
-		ENGINE_TRY(WithContext(Utils::CheckSettings(input.Settings), std::format("the Navigation component of {}", navigationEntity)));
+	namespace Utils {
 
-		std::set<uint32_t> readLayers;
-		for (const std::string& name : input.Settings.Layers)
+		// The bake input of `scene` itself (the file comment's list, without the gathering of its islands).
+		static Result<NavigationBakeInput> CollectSceneBakeInput(const Scene& scene, const PhysicsLayerTable& layers, AssetManager& assets)
 		{
-			const std::optional<uint32_t> index = layers.FindLayer(name);
-			if (!index.has_value())
+			NavigationBakeInput input;
+			bool found = false;
+			scene.ForEachCanonical([&input, &found](ConstEntity entity)
 			{
-				return std::unexpected(
-					Error(ErrorCode::Validation, std::format("the Navigation component of {} names the layer '{}', which the project does not define", navigationEntity, name))
-						.WithHint("name layers of the project's Physics.Layers settings, or leave Layers empty to read every layer"));
-			}
-			readLayers.insert(*index);
-		}
-
-		const PhysicsComposition composition = ComposePhysicsBodies(scene, layers);
-		for (const PhysicsBodyPlan& plan : composition.Bodies)
-		{
-			if (!plan.IsCreatable || plan.IsSensor || plan.MotionType != PhysicsMotionType::Static || plan.Origin == PhysicsBodyOrigin::Character)
-				continue;
-			if (!readLayers.empty() && !readLayers.contains(plan.Layer))
-				continue;
-			const Result<BodyShapeDescription> description = DescribePhysicsBodyShape(scene, plan, &assets);
-			if (!description.has_value())
-			{
-				input.SkippedBodies.push_back(plan.Owner);
-				continue;
-			}
-			const ConstEntity owner = scene.FindEntityByID(plan.Owner);
-			const glm::vec3 position(TransformSystem::ComputeWorldMatrix(owner)[3]);
-			const glm::quat rotation = TransformSystem::GetWorldRotation(owner);
-			const size_t first = input.Vertices.size();
-			for (const ColliderShapeDescription& shape : description->Colliders)
-				Utils::AppendPlaced(input, Utils::TriangulateCollider(scene, plan, shape, assets), shape, position, rotation);
-			for (size_t vertex = first; vertex < input.Vertices.size(); ++vertex)
-			{
-				if (!Utils::IsFinite(input.Vertices[vertex]))
+				if (found || !entity.IsActive())
+					return;
+				if (const NavigationComponent* navigation = entity.TryGetComponent<NavigationComponent>())
 				{
-					return std::unexpected(Error(ErrorCode::Validation,
-						std::format("the static body of {} is placed where a coordinate is not finite: its world transform overflows", plan.Owner.ToString()))
-							.WithHint("keep the entity's and its parents' translations and scales within float's range"));
+					input.NavigationEntity = entity.GetUUID();
+					input.Settings = *navigation;
+					found = true;
+				}
+			});
+			if (!found)
+			{
+				return std::unexpected(Error(ErrorCode::NotFound, std::format("scene '{}' has no Navigation component on an enabled entity", scene.GetName()))
+						.WithHint("add a Navigation component (entity.update {components: {Navigation: {}}}) to an entity of the scene"));
+			}
+			const std::string navigationEntity = input.NavigationEntity.ToString();
+			ENGINE_TRY(WithContext(Utils::CheckSettings(input.Settings), std::format("the Navigation component of {}", navigationEntity)));
+
+			std::set<uint32_t> readLayers;
+			for (const std::string& name : input.Settings.Layers)
+			{
+				const std::optional<uint32_t> index = layers.FindLayer(name);
+				if (!index.has_value())
+				{
+					return std::unexpected(
+						Error(ErrorCode::Validation, std::format("the Navigation component of {} names the layer '{}', which the project does not define", navigationEntity, name))
+							.WithHint("name layers of the project's Physics.Layers settings, or leave Layers empty to read every layer"));
+				}
+				readLayers.insert(*index);
+			}
+
+			const PhysicsComposition composition = ComposePhysicsBodies(scene, layers);
+			for (const PhysicsBodyPlan& plan : composition.Bodies)
+			{
+				if (!plan.IsCreatable || plan.IsSensor || plan.MotionType != PhysicsMotionType::Static || plan.Origin == PhysicsBodyOrigin::Character)
+					continue;
+				if (!readLayers.empty() && !readLayers.contains(plan.Layer))
+					continue;
+				const Result<BodyShapeDescription> description = DescribePhysicsBodyShape(scene, plan, &assets);
+				if (!description.has_value())
+				{
+					input.SkippedBodies.push_back(plan.Owner);
+					continue;
+				}
+				const ConstEntity owner = scene.FindEntityByID(plan.Owner);
+				const glm::vec3 position(TransformSystem::ComputeWorldMatrix(owner)[3]);
+				const glm::quat rotation = TransformSystem::GetWorldRotation(owner);
+				const size_t first = input.Vertices.size();
+				for (const ColliderShapeDescription& shape : description->Colliders)
+					Utils::AppendPlaced(input, Utils::TriangulateCollider(scene, plan, shape, assets), shape, position, rotation);
+				for (size_t vertex = first; vertex < input.Vertices.size(); ++vertex)
+				{
+					if (!Utils::IsFinite(input.Vertices[vertex]))
+					{
+						return std::unexpected(Error(ErrorCode::Validation,
+							std::format("the static body of {} is placed where a coordinate is not finite: its world transform overflows", plan.Owner.ToString()))
+								.WithHint("keep the entity's and its parents' translations and scales within float's range"));
+					}
 				}
 			}
+
+			std::optional<UUID> unplaced;
+			scene.ForEachCanonical([&input, &unplaced](ConstEntity entity)
+			{
+				if (unplaced.has_value() || !entity.IsActive())
+					return;
+				if (const NavModifierComponent* modifier = entity.TryGetComponent<NavModifierComponent>())
+				{
+					input.Modifiers.push_back(Utils::MakeModifier(entity, *modifier));
+					if (!Utils::IsFinite(input.Modifiers.back()))
+						unplaced = entity.GetUUID();
+				}
+			});
+			if (unplaced.has_value())
+			{
+				return std::unexpected(Error(ErrorCode::Validation,
+					std::format("the NavModifier of {} is placed where a coordinate is not finite: its world transform overflows", unplaced->ToString()))
+						.WithHint("keep the entity's and its parents' translations and scales within float's range"));
+			}
+
+			// M51: every effectively enabled NavLink, in canonical order, its start at the entity's world position and its end
+			// through its world transform.
+			std::optional<UUID> unplacedLink;
+			std::optional<UUID> farLink;
+			scene.ForEachCanonical([&input, &unplacedLink, &farLink](ConstEntity entity)
+			{
+				if (unplacedLink.has_value() || farLink.has_value() || !entity.IsActive())
+					return;
+				if (const NavLinkComponent* link = entity.TryGetComponent<NavLinkComponent>())
+				{
+					const glm::mat4 world = TransformSystem::ComputeWorldMatrix(entity);
+					NavBakeLink baked;
+					baked.Entity = entity.GetUUID();
+					baked.Start = glm::vec3(world[3]);
+					baked.End = glm::vec3(world * glm::vec4(link->End, 1.0f));
+					baked.Radius = link->Radius;
+					baked.Bidirectional = link->Bidirectional;
+					baked.Cost = link->Cost;
+					baked.AgentTypes = link->AgentTypes;
+					baked.Kind = link->Kind;
+					if (!Utils::IsFinite(baked.Start) || !Utils::IsFinite(baked.End))
+						unplacedLink = entity.GetUUID();
+					else if (!Utils::IsWithinNavReach(baked.Start) || !Utils::IsWithinNavReach(baked.End))
+						farLink = entity.GetUUID();
+					input.Links.push_back(std::move(baked));
+				}
+			});
+			if (unplacedLink.has_value())
+			{
+				return std::unexpected(Error(ErrorCode::Validation,
+					std::format("the NavLink of {} is placed where a coordinate is not finite: its world transform overflows", unplacedLink->ToString()))
+						.WithHint("keep the entity's and its parents' translations and scales within float's range"));
+			}
+			if (farLink.has_value())
+			{
+				return std::unexpected(Error(ErrorCode::Validation,
+					std::format("the NavLink of {} lies beyond {} metres of the origin along X or Z, past the navigation grid's reach", farLink->ToString(), MaxNavTileReach))
+						.WithHint("move the NavLink and its End to the walkable geometry within 16,384 m of the origin"));
+			}
+			for (const NavBakeLink& link : input.Links)
+				ENGINE_TRY(Utils::CheckLink(link));
+			return input;
 		}
 
-		std::optional<UUID> unplaced;
-		scene.ForEachCanonical([&input, &unplaced](ConstEntity entity)
+		// Whether `scene` holds a Navigation component on an effectively enabled entity (the world's own: a placement leaves an
+		// island's out).
+		static bool HasNavigation(const Scene& scene)
 		{
-			if (unplaced.has_value() || !entity.IsActive())
-				return;
-			if (const NavModifierComponent* modifier = entity.TryGetComponent<NavModifierComponent>())
+			bool found = false;
+			scene.ForEachCanonical([&found](ConstEntity entity)
 			{
-				input.Modifiers.push_back(Utils::MakeModifier(entity, *modifier));
-				if (!Utils::IsFinite(input.Modifiers.back()))
-					unplaced = entity.GetUUID();
-			}
-		});
-		if (unplaced.has_value())
-		{
-			return std::unexpected(Error(ErrorCode::Validation,
-				std::format("the NavModifier of {} is placed where a coordinate is not finite: its world transform overflows", unplaced->ToString()))
-					.WithHint("keep the entity's and its parents' translations and scales within float's range"));
+				found = found || (entity.IsActive() && entity.HasComponent<NavigationComponent>());
+			});
+			return found;
 		}
 
-		// M51: every effectively enabled NavLink, in canonical order, its start at the entity's world position and its end
-		// through its world transform.
-		std::optional<UUID> unplacedLink;
-		std::optional<UUID> farLink;
-		scene.ForEachCanonical([&input, &unplacedLink, &farLink](ConstEntity entity)
+		// The SubScene anchors whose islands a world's bake gathers (M51's W51.4, Docs/Decisions/0070-m51-tiled-navigation.md
+		// decision 3C): every effectively enabled entity whose SubScene names a scene, in canonical order.
+		static std::vector<UUID> FindIslandAnchors(const Scene& scene)
 		{
-			if (unplacedLink.has_value() || farLink.has_value() || !entity.IsActive())
-				return;
-			if (const NavLinkComponent* link = entity.TryGetComponent<NavLinkComponent>())
+			std::vector<UUID> anchors;
+			scene.ForEachCanonical([&anchors](ConstEntity entity)
 			{
-				const glm::mat4 world = TransformSystem::ComputeWorldMatrix(entity);
-				NavBakeLink baked;
-				baked.Entity = entity.GetUUID();
-				baked.Start = glm::vec3(world[3]);
-				baked.End = glm::vec3(world * glm::vec4(link->End, 1.0f));
-				baked.Radius = link->Radius;
-				baked.Bidirectional = link->Bidirectional;
-				baked.Cost = link->Cost;
-				baked.AgentTypes = link->AgentTypes;
-				baked.Kind = link->Kind;
-				if (!Utils::IsFinite(baked.Start) || !Utils::IsFinite(baked.End))
-					unplacedLink = entity.GetUUID();
-				else if (!Utils::IsWithinNavReach(baked.Start) || !Utils::IsWithinNavReach(baked.End))
-					farLink = entity.GetUUID();
-				input.Links.push_back(std::move(baked));
+				if (!entity.IsActive())
+					return;
+				if (const SubSceneComponent* subScene = entity.TryGetComponent<SubSceneComponent>(); subScene != nullptr && subScene->Scene.GetHandle().IsValid())
+					anchors.push_back(entity.GetUUID());
+			});
+			return anchors;
+		}
+
+		// Places the island of each of `anchors` in `world`, a bake-only copy of the scene, from the island's saved scene asset
+		// (as an export loads it) through M50's PlaceSubScene: ids derived from the anchor, the anchor's transform, and the
+		// settings rule that leaves the island's Navigation out. Errors, naming the anchor: the asset's load error, an asset that
+		// is not a scene, and the placement's errors.
+		static Status PlaceIslands(Scene& world, const std::vector<UUID>& anchors, AssetManager& assets)
+		{
+			for (const UUID id : anchors)
+			{
+				const Entity anchor = world.FindEntityByID(id);
+				const AssetHandle handle = anchor.GetComponent<SubSceneComponent>().Scene.GetHandle();
+				const std::string context = std::format("the island of the SubScene of {}", id.ToString());
+				ENGINE_TRY_ASSIGN(const AssetRef<Asset> loaded, WithContext(assets.Load(handle), context));
+				const AssetRef<SceneData> island = AssetCast<SceneData>(loaded);
+				if (island == nullptr || island->Document == nullptr)
+				{
+					return std::unexpected(Error(ErrorCode::Validation, std::format("{}: the asset {} is not a scene", context, handle))
+							.WithHint("name a scene in the SubScene's Scene field"));
+				}
+				SubScenePlacementOptions options;
+				options.SourcePath = assets.GetReferencePath(handle);
+				LoadReport report;
+				ENGINE_TRY(WithContext(PlaceSubScene(world, anchor, *island->Document, options, report), context));
 			}
-		});
-		if (unplacedLink.has_value())
-		{
-			return std::unexpected(Error(ErrorCode::Validation,
-				std::format("the NavLink of {} is placed where a coordinate is not finite: its world transform overflows", unplacedLink->ToString()))
-					.WithHint("keep the entity's and its parents' translations and scales within float's range"));
+			return {};
 		}
-		if (farLink.has_value())
-		{
-			return std::unexpected(Error(ErrorCode::Validation,
-				std::format("the NavLink of {} lies beyond {} metres of the origin along X or Z, past the navigation grid's reach", farLink->ToString(), MaxNavTileReach))
-					.WithHint("move the NavLink and its End to the walkable geometry within 16,384 m of the origin"));
-		}
-		for (const NavBakeLink& link : input.Links)
-			ENGINE_TRY(Utils::CheckLink(link));
-		return input;
+
+	}
+
+	Result<NavigationBakeInput> CollectNavigationBakeInput(const Scene& scene, const PhysicsLayerTable& layers, AssetManager& assets)
+	{
+		const std::vector<UUID> anchors = Utils::FindIslandAnchors(scene);
+		if (anchors.empty() || !Utils::HasNavigation(scene))
+			return Utils::CollectSceneBakeInput(scene, layers, assets);
+		// A world scene (M51's W51.4, decision 3C): the input is read from a bake-only copy of the scene with every anchor's
+		// island placed, so the world's one mesh covers its islands and an island's saved edit makes it stale.
+		ENGINE_TRY_ASSIGN(const Json document, SceneSerializer::ToJson(scene));
+		UUIDGenerator ids = UUIDGenerator::CreateDeterministic(scene.GetSeed());
+		const Scope<Scene> world = Scene::Create({ .Name = scene.GetName(), .Seed = scene.GetSeed(), .Registry = &scene.GetTypeRegistry(), .IdGenerator = &ids });
+		LoadReport report;
+		ENGINE_TRY(WithContext(SceneSerializer::FromJson(*world, document, LoadOptions{}, report), std::format("the bake-only copy of scene '{}'", scene.GetName())));
+		ENGINE_TRY(Utils::PlaceIslands(*world, anchors, assets));
+		return Utils::CollectSceneBakeInput(*world, layers, assets);
 	}
 
 	Buffer SerializeNavigationBakeInput(const NavigationBakeInput& input)

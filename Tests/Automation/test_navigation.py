@@ -6,7 +6,7 @@ and a scene without a Navigation component are refused; a play session's scripts
 Navigation namespace; and the navigation view (viewport.setOptions navMesh, viewport.screenshot annotate.navMesh) draws
 the mesh's polygon edges. M51 (Docs/Decisions/0070-m51-tiled-navigation.md decisions 3D to 3G): navigation.bake reports
 each agent type's tiles and links and the NavLinks it could not join, and Navigation.FindPath reports the links a path
-crosses."""
+crosses. W51.4 (decision 3C, at M51's merge over M50): a world's bake gathers its SubScene islands."""
 
 from __future__ import annotations
 
@@ -223,6 +223,54 @@ class NavigationViewTests(AutomationTestCase):
         repeated = Path(client.call("viewport.screenshot", params)["path"])
         self.assertNotEqual(linked.read_bytes(), unlinked.read_bytes())
         self.assertEqual(repeated.read_bytes(), unlinked.read_bytes())
+
+
+WORLD = "Assets/Scenes/Main.scene"
+ISLAND = "Assets/Scenes/Landfall.scene"
+
+
+def open_scene_id(client: engine_client.EngineClient, path: str) -> int:
+    """The open-scene id of the open scene whose file is `path`."""
+    return next(entry["id"] for entry in client.call("scene.list")["scenes"] if entry["scene"]["path"] == path)
+
+
+class NavigationWorldTests(AutomationTestCase):
+    def test_a_world_whose_island_is_a_sub_scene_bakes_a_path_across_the_island(self) -> None:
+        # M51's W51.4 (decision 3C, at M51's merge over M50): the world's bake places each SubScene anchor's island from
+        # its saved scene in a bake-only copy, so the world's one mesh covers the island and a play session's path
+        # crosses it with the island not loaded; a saved edit of the island makes the world's mesh stale.
+        client, _ = self.open_editor_with_scene()
+        client.call("scene.save")
+        island = client.call("scene.new", {"path": ISLAND, "keepOpen": True})
+        client.call("entity.create", {"name": "Quay", "components": {
+            "Transform": {"Translation": [0, -0.5, 0]}, "BoxCollider": {"HalfExtents": [10, 0.5, 6]}}})
+        client.call("scene.save")
+        client.call("project.refreshAssets")
+        client.call("scene.close", {"scene": island["id"]})
+        client.call("scene.activate", {"scene": open_scene_id(client, WORLD)})
+        client.call("entity.create", {"name": "Navigation", "components": {"Navigation": {"AgentTypes": [
+            {"Name": "Walker", "Radius": 0.4, "Height": 1.8, "MaxSlope": 45, "MaxStep": 0.4}]}}})
+        client.call("entity.create", {"name": "Landfall", "components": {
+            "Transform": {"Translation": [40, 0, 0]}, "SubScene": {"Scene": ISLAND}}})
+        client.call("scene.save")
+
+        baked = client.call("navigation.bake")
+        self.assertGreater(baked["agents"][0]["polygons"], 0)
+        self.assertEqual(navigation_codes(client), [])
+        client.call("scene.save")
+        client.call("play.start", {"lockstep": True})
+        crossed = client.call("script.eval", {"context": "play", "code": (
+            "local path, complete = Navigation.FindPath(vector.create(32, 0, 0), vector.create(48, 0, 4)) "
+            "return {complete, Scene.FindByName('Landfall').SubScene.State}")})["value"]
+        self.assertEqual(crossed, [True, "Unloaded"])
+        client.call("play.stop")
+
+        client.call("scene.open", {"path": ISLAND, "keepOpen": True})
+        client.call("entity.update", {"entity": "/Quay", "components": {"Transform": {"Translation": [0, -1, 0]}}})
+        client.call("scene.save")
+        client.call("project.refreshAssets")
+        client.call("scene.activate", {"scene": open_scene_id(client, WORLD)})
+        self.assertEqual(navigation_codes(client), ["NAV_MESH_STALE"])
 
 
 if __name__ == "__main__":

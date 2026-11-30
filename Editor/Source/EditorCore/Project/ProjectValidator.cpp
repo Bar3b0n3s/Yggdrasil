@@ -506,8 +506,9 @@ namespace Engine {
 				"A scene's Navigation component has no NavMesh, or its NavMesh does not load; every navigation query finds nothing.",
 				"Bake the scene's navigation with navigation.bake (the editor's Bake Navigation) and save the scene." },
 			ValidationCodeInfo{ NavMeshStaleCode, "Warning", false,
-				"A scene's static colliders, NavModifiers or Navigation settings changed after its navigation mesh was baked, or its bake "
-				"input can no longer be read (an unknown layer, a setting out of range); queries follow the old mesh.",
+				"A scene's static colliders, NavModifiers, NavLinks or Navigation settings, or a world scene's saved SubScene islands, "
+				"changed after its navigation mesh was baked, or its bake input can no longer be read (an unknown layer, a setting out of "
+				"range, an island that does not load); queries follow the old mesh.",
 				"Bake the scene's navigation again with navigation.bake (the editor's Bake Navigation) and save the scene." },
 			ValidationCodeInfo{ PhysicsSurfaceUnusedCode, "Warning", false,
 				"A ColliderSurface applies to no collider: its entity holds no solid collider of a body the scene creates (no collider "

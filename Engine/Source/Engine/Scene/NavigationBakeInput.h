@@ -41,6 +41,12 @@
 //   - The links (M51, Docs/Decisions/0070-m51-tiled-navigation.md decision 3D): every effectively enabled entity's NavLink,
 //     in canonical order: its start at the entity's world position, its end at End through the entity's world transform,
 //     and its fields (Radius, Bidirectional, Cost, AgentTypes, Kind), checked against the component's ranges.
+//   - The islands (M51's W51.4, Docs/Decisions/0070-m51-tiled-navigation.md decision 3C): in a world scene, every effectively
+//     enabled entity whose SubScene names a scene has its island placed under it in a bake-only copy of the scene, by
+//     PlaceSubScene (Scene/SubScenes.h) from the island's saved scene asset as an export loads it (ids derived from the anchor,
+//     the anchor's transform, the island's Navigation left out), and everything above is read from the copy: the islands'
+//     static colliders, modifiers and links join the world's in canonical order, so the world's one mesh covers its islands
+//     and a saved island edit moves the hash. A scene without such an anchor is read as it is, so its input is unchanged.
 // Determinism: canonical order throughout, IEEE operations and DetMath only, so the input, and its hash, are identical in
 // every configuration. Main thread (the scene and the asset manager).
 
@@ -99,7 +105,8 @@ namespace Engine {
 	// ranges (an agent type count, name or size, a cell size, MinRegionArea) and for a layer name the project does not
 	// define, naming the body's owner, the NavModifier's or the NavLink's entity for a placement that is not finite (a world
 	// transform that overflows float's range, which Recast cannot voxelize), and naming the NavLink's entity for its Radius,
-	// Cost or Kind outside the component's ranges.
+	// Cost or Kind outside the component's ranges. In a world scene, naming the anchor: its island's load error, Validation
+	// for an island asset that is not a scene, and PlaceSubScene's errors.
 	[[nodiscard]] Result<NavigationBakeInput> CollectNavigationBakeInput(const Scene& scene, const PhysicsLayerTable& layers, AssetManager& assets);
 
 	// The bytes the hash covers, little-endian, floats as their bits: NavigationBakeInputVersion; the settings (each agent

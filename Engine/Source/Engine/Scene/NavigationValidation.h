@@ -24,8 +24,9 @@ namespace Engine {
 	// Warning, not fixable: the scene's Navigation component has no NavMesh, or its NavMesh does not load; every query finds
 	// nothing.
 	inline constexpr std::string_view NavMeshNotBakedCode = "NAV_MESH_NOT_BAKED";
-	// Warning, not fixable: the scene's static colliders, NavModifiers, NavLinks (M51) or Navigation settings changed after its
-	// navigation mesh was baked (the bake input's hash differs from the one the mesh stores), or its input can no longer be read.
+	// Warning, not fixable: the scene's static colliders, NavModifiers, NavLinks (M51) or Navigation settings, or a world scene's
+	// saved SubScene islands (M51's W51.4), changed after its navigation mesh was baked (the bake input's hash differs from the
+	// one the mesh stores), or its input can no longer be read.
 	inline constexpr std::string_view NavMeshStaleCode = "NAV_MESH_STALE";
 	// M51 (Docs/Decisions/0070-m51-tiled-navigation.md decision 3I; ADR 0060's phase 9 ledger: appended after M50's codes in
 	// both of ProjectValidator.cpp's tables, an array of its own). Warning, not fixable: a NavLink names an agent type the

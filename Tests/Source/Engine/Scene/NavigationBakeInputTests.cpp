@@ -2,8 +2,11 @@
 #include "Engine/Scene/NavigationBakeInput.h"
 
 #include "Engine/Asset/BuiltinAssets.h"
+#include "Engine/Asset/DocumentData.h"
 #include "Engine/Asset/HeightfieldData.h"
+#include "Engine/Asset/NavMeshData.h"
 #include "Engine/Asset/TerrainGeometry.h"
+#include "Engine/Core/UUIDGenerator.h"
 #include "Engine/Physics/PhysicsLayers.h"
 #include "Engine/Scene/Components/BoxColliderComponent.h"
 #include "Engine/Scene/Components/CapsuleColliderComponent.h"
@@ -12,10 +15,14 @@
 #include "Engine/Scene/Components/NavLinkComponent.h"
 #include "Engine/Scene/Components/RigidBodyComponent.h"
 #include "Engine/Scene/Components/SphereColliderComponent.h"
+#include "Engine/Scene/Components/SubSceneComponent.h"
 #include "Engine/Scene/Components/TerrainColliderComponent.h"
 #include "Engine/Scene/Components/TerrainComponent.h"
 #include "Engine/Scene/Components/TransformComponent.h"
+#include "Engine/Scene/NavigationValidation.h"
 #include "Engine/Scene/Scene.h"
+#include "Engine/Scene/SceneSerializer.h"
+#include "Engine/Scene/SubScenes.h"
 #include "Engine/Scene/TransformSystem.h"
 #include "Support/AssetTestFixture.h"
 #include "Support/InMemoryAssetManager.h"
@@ -43,6 +50,10 @@ namespace Engine {
 		// Docs/Decisions/0070-m51-tiled-navigation.md decision 3D: a scene without links hashes as before, so committed meshes
 		// stay current; NavigationBakeInput.cpp was unchanged from the base when it was recorded).
 		constexpr uint64_t ArenaBakeInputHash = 0x6ea4736411297b22ULL;
+
+		// The island scene and the world's navigation mesh of the world-islands case (M51's W51.4).
+		constexpr AssetHandle IslandHandle{ 0x5104000000000001 };
+		constexpr AssetHandle MeshHandle{ 0x5104000000000002 };
 
 		// A Navigation component on its own entity, with `layers`.
 		void AddNavigation(Scene& scene, std::vector<std::string> layers = {})
@@ -674,6 +685,131 @@ namespace Engine {
 					transform.Translation = glm::vec3(1.0e30f, 0.0f, 0.0f);
 				});
 			});
+		}
+
+		// M51's W51.4 (Docs/Decisions/0070-m51-tiled-navigation.md decision 3C; ADR 0060's phase 9 ledger, at M51's merge over
+		// M50): a world scene's bake reads a copy of it with each effectively enabled anchor's island placed by PlaceSubScene
+		// from the island's saved scene asset, the island's Navigation left out, and the scene itself unchanged; a world without
+		// a gathered island reads as before, an island that does not load fails naming its anchor, and a saved island edit moves
+		// the hash, so the world's mesh is NAV_MESH_STALE.
+		TEST_CASE("NavigationBakeInput: a world's bake gathers each SubScene anchor's island under it, and an island's edit makes the world's mesh stale")
+		{
+			Test::InMemoryAssetManager assets;
+			Test::SceneTestFixture fixture;
+			Scene& world = fixture.GetScene();
+			AddNavigation(world);
+			static_cast<void>(Test::AddBoxBody(world, "Seabed", glm::vec3(0.0f, -1.0f, 0.0f), glm::vec3(10.0f, 0.5f, 10.0f), std::nullopt));
+			const PhysicsLayerTable layers = MakeLayers();
+			const auto collect = [&world, &layers, &assets]()
+			{
+				Result<NavigationBakeInput> input = CollectNavigationBakeInput(world, layers, assets);
+				REQUIRE_MESSAGE(input.has_value(), input.error().ToString());
+				return std::move(*input);
+			};
+			const uint64_t alone = HashNavigationBakeInput(collect());
+
+			// The island, authored in world space around its origin: a quay, a NotWalkable rock on it, a link off its edge and a
+			// Navigation of its own, which a placement leaves out.
+			UUID rockId{};
+			UUID linkId{};
+			const auto publishIsland = [&fixture, &assets, &rockId, &linkId](float quayHeight)
+			{
+				UUIDGenerator ids = UUIDGenerator::CreateDeterministic(51);
+				const Scope<Scene> island = Scene::Create({ .Name = "Island", .Registry = &fixture.GetRegistry(), .IdGenerator = &ids });
+				AddNavigation(*island, { "Props" });
+				static_cast<void>(Test::AddBoxBody(*island, "Quay", glm::vec3(0.0f, quayHeight, 0.0f), glm::vec3(4.0f, 0.5f, 4.0f), std::nullopt));
+				Entity rock = island->CreateEntity("Rock");
+				rock.Patch<TransformComponent>([](TransformComponent& transform)
+				{
+					transform.Translation = glm::vec3(2.0f, 1.0f, 2.0f);
+				});
+				rock.AddComponent<NavModifierComponent>(NavModifierComponent{ .Kind = NavModifierKind::NotWalkable, .Cost = 4.0f, .HalfExtents = glm::vec3(1.0f) });
+				rockId = rock.GetUUID();
+				linkId = Test::AddNavLink(*island, "Jetty", glm::vec3(3.0f, 0.5f, 0.0f), glm::vec3(6.0f, -0.5f, 0.0f), NavLinkComponent{}).GetUUID();
+				Result<Json> document = SceneSerializer::ToJson(*island);
+				REQUIRE_MESSAGE(document.has_value(), document.error().ToString());
+				const Ref<SceneData> data = CreateRef<SceneData>();
+				data->Document = CreateRef<const Json>(std::move(*document));
+				assets.Publish(IslandHandle, data, "Assets/Scenes/Island.scene");
+			};
+			publishIsland(0.0f);
+
+			// The anchor 40 m east of the origin.
+			Entity anchor = world.CreateEntity("Landfall");
+			anchor.Patch<TransformComponent>([](TransformComponent& transform)
+			{
+				transform.Translation = glm::vec3(40.0f, 0.0f, 0.0f);
+			});
+			SubSceneComponent subScene;
+			subScene.Scene.SetHandle(IslandHandle);
+			anchor.AddComponent<SubSceneComponent>(subScene);
+			const size_t entities = world.GetEntityCount();
+
+			const NavigationBakeInput gathered = collect();
+			const uint64_t gatheredHash = HashNavigationBakeInput(gathered);
+			CHECK(gatheredHash != alone);
+			// The placement is in a bake-only copy: the world is unchanged.
+			CHECK(world.GetEntityCount() == entities);
+			CHECK(anchor.GetComponent<SubSceneComponent>().State == SubSceneState::Unloaded);
+			// The world's Navigation and settings, never the island's.
+			CHECK(gathered.NavigationEntity == world.FindEntityByPath("/Navigation").GetUUID());
+			CHECK(gathered.Settings.Layers.empty());
+			// The seabed's 12 triangles, then the quay's, placed under the anchor.
+			REQUIRE(gathered.Indices.size() == 2 * 12 * 3);
+			for (size_t index = 12 * 3; index < gathered.Indices.size(); ++index)
+			{
+				const glm::vec3& vertex = gathered.Vertices[gathered.Indices[index]];
+				CHECK(vertex.x >= 36.0f);
+				CHECK(vertex.x <= 44.0f);
+				CHECK(std::abs(vertex.y) <= 0.5f);
+				CHECK(std::abs(vertex.z) <= 4.0f);
+			}
+			// The rock's modifier and the jetty's link, under the anchor with ids derived from it.
+			REQUIRE(gathered.Modifiers.size() == 1);
+			CHECK(gathered.Modifiers[0].Entity == DeriveSubSceneEntityID(anchor.GetUUID(), rockId));
+			CHECK(gathered.Modifiers[0].MinY == 0.0f);
+			CHECK(gathered.Modifiers[0].MaxY == 2.0f);
+			CHECK((gathered.Modifiers[0].Corners[0] + gathered.Modifiers[0].Corners[2]) * 0.5f == glm::vec2(42.0f, 2.0f));
+			REQUIRE(gathered.Links.size() == 1);
+			CHECK(gathered.Links[0].Entity == DeriveSubSceneEntityID(anchor.GetUUID(), linkId));
+			CHECK(gathered.Links[0].Start == glm::vec3(43.0f, 0.5f, 0.0f));
+			CHECK(gathered.Links[0].End == glm::vec3(46.0f, -0.5f, 0.0f));
+			CHECK(HashNavigationBakeInput(collect()) == gatheredHash);
+
+			// A disabled anchor, and an anchor naming no scene, gather nothing.
+			anchor.SetActive(false);
+			CHECK(HashNavigationBakeInput(collect()) == alone);
+			anchor.SetActive(true);
+			Entity unnamed = world.CreateEntity("Unnamed");
+			unnamed.AddComponent<SubSceneComponent>(SubSceneComponent{});
+			CHECK(HashNavigationBakeInput(collect()) == gatheredHash);
+
+			// The world's mesh, baked from the gathered input, is current; a saved island edit (the quay raised) makes it stale.
+			const Ref<NavMeshData> mesh = CreateRef<NavMeshData>();
+			mesh->InputHash = gatheredHash;
+			assets.Publish(MeshHandle, mesh, "Assets/Navigation/World.navmesh");
+			world.FindEntityByPath("/Navigation").Patch<NavigationComponent>([](NavigationComponent& navigation)
+			{
+				navigation.NavMesh.SetHandle(MeshHandle);
+			});
+			const auto stale = [&world, &assets, &layers]()
+			{
+				const std::vector<NavigationSceneIssue> issues = FindNavigationSceneIssues(world, assets, &layers);
+				return std::ranges::any_of(issues, [](const NavigationSceneIssue& issue)
+				{
+					return issue.Code == NavMeshStaleCode;
+				});
+			};
+			CHECK_FALSE(stale());
+			publishIsland(0.5f);
+			CHECK(HashNavigationBakeInput(collect()) != gatheredHash);
+			CHECK(stale());
+
+			// An island that does not load fails the bake, naming its anchor.
+			assets.Remove(IslandHandle);
+			const Result<NavigationBakeInput> missing = CollectNavigationBakeInput(world, layers, assets);
+			REQUIRE_FALSE(missing.has_value());
+			CHECK(missing.error().ToString().find(anchor.GetUUID().ToString()) != std::string::npos);
 		}
 	}
 
