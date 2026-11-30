@@ -136,5 +136,8 @@
 		"Right": ["Key.Right", "Gamepad.DPadRight"],
 		"Next": ["Key.Tab"],
 		"StickNavigation": true
+	},
+	"RenderLayers": {
+		"Layers": ["Default"]
 	}
 }

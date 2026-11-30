@@ -404,3 +404,7 @@
 {"type":"response","time":"2026-11-25T13:21:51.185Z","client":"cli","id":1,"requestLine":403,"ok":true,"summary":"ok"}
 {"type":"request","time":"2026-11-25T13:21:51.187Z","client":"cli","id":2,"method":"project.upgrade","params":{}}
 {"type":"response","time":"2026-11-25T13:21:51.237Z","client":"cli","id":2,"requestLine":405,"ok":true,"summary":"ok"}
+{"type":"request","time":"2026-11-30T18:06:12.012Z","client":"cli","id":1,"method":"project.refreshAssets","params":{}}
+{"type":"response","time":"2026-11-30T18:06:12.160Z","client":"cli","id":1,"requestLine":407,"ok":true,"summary":"ok"}
+{"type":"request","time":"2026-11-30T18:06:12.162Z","client":"cli","id":2,"method":"project.upgrade","params":{}}
+{"type":"response","time":"2026-11-30T18:06:12.202Z","client":"cli","id":2,"requestLine":409,"ok":true,"summary":"ok"}

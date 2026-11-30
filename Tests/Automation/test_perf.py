@@ -180,6 +180,44 @@ class PerfTests(unittest.TestCase):
             self.assertEqual(mirror["params"]["components"]["MeshRenderer"]["Mesh"], "engine://Meshes/Quad")
         self.assertEqual(perf.BUDGETS[Perf.MIRROR_METRIC], 2.0)
 
+    def test_the_replay_part_ends_the_session_its_replays_leave_paused(self) -> None:
+        # The lead's ordering fix at phase 9's landing: input.replay leaves its session paused at the replay's end, and
+        # the water part's play.start after it was refused while that session was active, so the replay part ends it.
+        class FakeEditor:
+            def __init__(self, fail: bool) -> None:
+                self.calls: list[str] = []
+                self.fail = fail
+                self.session = False
+
+            def call(self, method: str, params: dict[str, Any], timeout: float) -> dict[str, Any]:
+                self.calls.append(method)
+                if method == "input.replay":
+                    if self.fail:
+                        raise engine_client.EngineError(method, -32000, "the replay cannot be read", {})
+                    self.session = True
+                    return {"finalTick": 400}
+                if method == "play.stop":
+                    if not self.session:
+                        raise engine_client.EngineError(method, -32000, "no play session", {})
+                    self.session = False
+                return {}
+
+        capture = Perf.Capture(Console(json_mode=True), engine_client, "none")
+        editor = FakeEditor(fail=False)
+        capture.replay(editor)
+        self.assertEqual(editor.calls, ["input.replay"] * Perf.REPLAY_RUNS + ["play.stop"])
+        self.assertFalse(editor.session)
+        self.assertEqual([metric.name for metric in capture.metrics], ["replay/Determinism/tickMs"])
+        self.assertEqual(capture.warnings, [])
+        # A replay that fails before it starts a session: its warning alone, the stop that finds none not reported.
+        failed = Perf.Capture(Console(json_mode=True), engine_client, "none")
+        editor = FakeEditor(fail=True)
+        failed.replay(editor)
+        self.assertEqual(editor.calls, ["input.replay", "play.stop"])
+        self.assertEqual(failed.metrics, [])
+        self.assertEqual(len(failed.warnings), 1)
+        self.assertIn("the replay cannot be read", failed.warnings[0])
+
     def test_the_water_part_floats_64_four_pontoon_boats_against_its_budget(self) -> None:
         """M47 (Docs/Decisions/0065-m47-water.md decision 3): water/Buoyancy64/tickMs's scene and budget."""
         self.assertIn("water", Perf.CAPTURE_PARTS)

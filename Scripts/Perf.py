@@ -1422,21 +1422,32 @@ class Capture:
                                f"{other.median:.3f} ms over {other.samples} ticks")
 
     def replay(self, client: Any) -> None:
-        """replay/Determinism/tickMs (module docstring)."""
+        """replay/Determinism/tickMs (module docstring). input.replay leaves its play session paused where the replay
+        ended, and a later part's play.start (the water part's) is refused while a session is active, so the part ends
+        it with play.stop; a failed stop is a warning only after a replay ran (a replay that failed early started
+        none)."""
         samples: list[float] = []
-        for _ in range(REPLAY_RUNS):
-            started = time.perf_counter()
+        try:
+            for _ in range(REPLAY_RUNS):
+                started = time.perf_counter()
+                try:
+                    result = self.call(client, "input.replay", {"path": DETERMINISM_REPLAY},
+                                       timeout=STEP_TIMEOUT_SECONDS)
+                except self.engine_client.EngineError as error:
+                    self.warnings.append(f"replay {DETERMINISM_REPLAY}: {error.detail}; its numbers are not captured")
+                    return
+                elapsed = time.perf_counter() - started
+                ticks = int(result.get("finalTick", 0))
+                if ticks <= 0:
+                    self.warnings.append(f"replay {DETERMINISM_REPLAY} ran no tick; its numbers are not captured")
+                    return
+                samples.append(elapsed * 1000.0 / ticks)
+        finally:
             try:
-                result = self.call(client, "input.replay", {"path": DETERMINISM_REPLAY}, timeout=STEP_TIMEOUT_SECONDS)
+                self.call(client, "play.stop", {})
             except self.engine_client.EngineError as error:
-                self.warnings.append(f"replay {DETERMINISM_REPLAY}: {error.detail}; its numbers are not captured")
-                return
-            elapsed = time.perf_counter() - started
-            ticks = int(result.get("finalTick", 0))
-            if ticks <= 0:
-                self.warnings.append(f"replay {DETERMINISM_REPLAY} ran no tick; its numbers are not captured")
-                return
-            samples.append(elapsed * 1000.0 / ticks)
+                if samples:
+                    self.warnings.append(f"replay {DETERMINISM_REPLAY}: play.stop failed: {error.detail}")
         metric = perf.summarize("replay/Determinism/tickMs", "ms", samples)
         self.metrics.append(metric)
         self.console.print(f"  replay/Determinism/tickMs: median {metric.median:.3f} ms per tick")
