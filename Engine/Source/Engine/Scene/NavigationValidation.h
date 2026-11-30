@@ -58,18 +58,20 @@ namespace Engine {
 
 	// The navigation checks over `scene`, on the Navigation component the bake reads (the first, in canonical order, on an
 	// effectively enabled entity; none without one): NAV_MESH_NOT_BAKED when its NavMesh is null or does not load as a NavMesh
-	// through `assets`; otherwise NAV_MESH_STALE when CollectNavigationBakeInput with `layers` fails (an unknown layer, settings
-	// out of range) or its HashNavigationBakeInput differs from the mesh's InputHash. Without `layers` (the project's physics
-	// layers give no table, which the validator reports itself) the staleness check is skipped. Then (M51) NAV_LINK_INVALID
-	// for each effectively enabled NavLink, in canonical order, the first of: an agent type the Navigation component lacks
-	// (Field AgentTypes, with the names close to it), an end beyond the navigation grid's reach, MaxNavTileReach along X or Z
-	// (Field End), ends more than one tile apart along X or Z on the grid of its CellSize (Field End), and, when the mesh
-	// loaded and neither of the mesh's codes was reported, an entity the mesh's link table does not name. Then, in a world
-	// scene (M51's W51.4), the same for each island's NavLinks as NavigationBakeScene places them, in canonical order of the
-	// anchors and then of each island, against the world's Navigation and mesh: each on its anchor (Component SubScene,
-	// Field Scene), the message naming the island's scene and the link's path in it. The islands are placed once for the
-	// staleness check and the links; a placement that fails leaves the islands' links unchecked (NAV_MESH_STALE names it
-	// when the mesh loads). Loads the mesh, the islands and the colliders' meshes and heightfields; main thread.
+	// through `assets`; otherwise NAV_MESH_STALE when CollectNavigationBakeInput with `layers` fails (an unknown layer,
+	// settings out of range) or its HashNavigationBakeInput differs from the mesh's InputHash. Without `layers` (the project's
+	// physics layers give no table, which the validator reports itself) the staleness check is skipped. Then (M51)
+	// NAV_LINK_INVALID for each NavLink the bake reads, in canonical order (effectively enabled in NavigationBakeScene's scene,
+	// so in a world whose islands are placed a link under an anchor's Proxy is left out), the first of: an agent type the
+	// Navigation component lacks (Field AgentTypes, with the names close to it), an end beyond the navigation grid's reach,
+	// MaxNavTileReach along X or Z (Field End), ends more than one tile apart along X or Z on the grid of its CellSize (Field
+	// End), and, when the mesh loaded and neither of the mesh's codes was reported, an entity the mesh's link table does not
+	// name. Then, in a world scene (M51's W51.4), the same for each island's NavLinks as NavigationBakeScene places them, in
+	// canonical order of the anchors and then of each island, against the world's Navigation and mesh: each on its anchor
+	// (Component SubScene, Field Scene), the message naming the island's scene and the link's path in it. The islands are
+	// placed once for the staleness check and the links; a placement that fails leaves the islands' links unchecked
+	// (NAV_MESH_STALE names it when the mesh loads). Loads the mesh, the islands and the colliders' meshes and heightfields;
+	// main thread.
 	[[nodiscard]] std::vector<NavigationSceneIssue> FindNavigationSceneIssues(const Scene& scene, AssetManager& assets, const PhysicsLayerTable* layers);
 
 }

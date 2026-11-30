@@ -156,6 +156,75 @@ namespace Engine {
 			CHECK(isIslandLink(after[2], "/Pier/Floating"));
 			CHECK(after[2].Message.contains("holds the NavLink of '/Pier/Floating'"));
 			CHECK(isIslandLink(after[3], "/Far"));
+
+			// The recheck of the merge review's fixes (finding 1): an island that cannot be placed (its asset gone) leaves the
+			// islands' links unchecked, and NAV_MESH_STALE, on the world's Navigation, names the failure and its anchor.
+			assets.Remove(IslandHandle);
+			const std::vector<Finding> unplaced = findings();
+			REQUIRE(unplaced.size() == 1);
+			CHECK(unplaced[0].Entity == ferry.GetUUID());
+			CHECK(unplaced[0].Field == "AgentTypes");
+			std::vector<NavigationSceneIssue> stale;
+			for (const NavigationSceneIssue& issue : FindNavigationSceneIssues(world, assets, &layers))
+			{
+				if (issue.Code == NavMeshStaleCode)
+					stale.push_back(issue);
+			}
+			REQUIRE(stale.size() == 1);
+			CHECK(stale[0].Entity == world.FindEntityByPath("/Navigation").GetUUID());
+			CHECK(stale[0].Message.contains("cannot be read"));
+			CHECK(stale[0].Message.contains(std::format("the island of the SubScene of {}", anchor.GetUUID().ToString())));
+		}
+
+		// The recheck of the merge review's fixes (follow-up 1): the world's own NavLinks are checked as the bake reads them, in
+		// the world's copy, where a placed island's anchor has its Proxy disabled, so a link under the Proxy, which the bake
+		// leaves out, is never reported; with the anchor disabled (no island placed) the Proxy is in play and its link is.
+		TEST_CASE("NavigationValidation: a NavLink under an anchor's Proxy is left out while its island is placed, as the bake leaves it out")
+		{
+			Test::InMemoryAssetManager assets;
+			Test::SceneTestFixture fixture;
+			Scene& world = fixture.GetScene();
+			world.CreateEntity("Navigation").AddComponent<NavigationComponent>();
+			const std::vector<std::string> layerNames = { "Default" };
+			const std::vector<std::vector<std::string>> collisions = { { "Default", "Default" } };
+			Result<PhysicsLayerTable> table = PhysicsLayerTable::Create(layerNames, collisions);
+			REQUIRE_MESSAGE(table.has_value(), table.error().ToString());
+			const PhysicsLayerTable layers = std::move(*table);
+
+			UUIDGenerator ids = UUIDGenerator::CreateDeterministic(53);
+			const Scope<Scene> island = Scene::Create({ .Name = "Island", .Registry = &fixture.GetRegistry(), .IdGenerator = &ids });
+			static_cast<void>(Test::AddBoxBody(*island, "Quay", glm::vec3(0.0f), glm::vec3(4.0f, 0.5f, 4.0f), std::nullopt));
+			Result<Json> document = SceneSerializer::ToJson(*island);
+			REQUIRE_MESSAGE(document.has_value(), document.error().ToString());
+			const Ref<SceneData> data = CreateRef<SceneData>();
+			data->Document = CreateRef<const Json>(std::move(*document));
+			assets.Publish(IslandHandle, data, "Assets/Scenes/Island.scene");
+
+			// The anchor's Proxy, a raft standing in for the island, holds a link for an agent type the world lacks.
+			const Entity raft = world.CreateEntity("Raft");
+			const Entity plank = world.CreateEntity("Plank", raft);
+			plank.AddComponent<NavLinkComponent>(NavLinkComponent{ .End = glm::vec3(2.0f, 0.0f, 0.0f), .AgentTypes = { "Boat" } });
+			Entity anchor = world.CreateEntity("Landfall");
+			SubSceneComponent subScene;
+			subScene.Scene.SetHandle(IslandHandle);
+			subScene.Proxy = raft.GetUUID();
+			anchor.AddComponent<SubSceneComponent>(subScene);
+			const auto linkFindings = [&world, &assets, &layers]()
+			{
+				std::vector<UUID> found;
+				for (const NavigationSceneIssue& issue : FindNavigationSceneIssues(world, assets, &layers))
+				{
+					if (issue.Code == NavLinkInvalidCode)
+						found.push_back(issue.Entity);
+				}
+				return found;
+			};
+
+			CHECK(linkFindings().empty());
+			// The world itself still holds the raft enabled: only the bake's copy disables it.
+			CHECK(raft.IsActive());
+			anchor.SetActive(false);
+			CHECK(linkFindings() == std::vector<UUID>{ plank.GetUUID() });
 		}
 	}
 

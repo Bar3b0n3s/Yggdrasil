@@ -284,7 +284,8 @@ namespace Engine {
 				"returns lies below it."));
 			ENGINE_TRY(api.RegisterAlias("NavigationLinkCrossing", "{Corner: number, Link: Entity, Kind: string}",
 				"An off-mesh link a path crosses: corners[Corner] is where it starts and corners[Corner + 1] where it ends, Link the NavLink's entity and Kind "
-				"its Kind (Jump, Leap, Drop), so the script plays the leap."));
+				"its Kind (Jump, Leap, Drop), so the script plays the leap. A link of a world's SubScene island, which the world's bake joins, names the id "
+				"its placement under the anchor gives it, an entity that exists only while the island is loaded."));
 			ENGINE_TRY(api.RegisterAlias("NavigationAgentType", "{Name: string, Radius: number, Height: number, MaxSlope: number, MaxStep: number}",
 				"An agent type of the scene's navigation mesh as it was baked: its name, clearance, headroom, steepest slope (degrees) and highest step, in metres."));
 			api.Module("Navigation", "Queries of the play session's baked navigation mesh (the scene's Navigation component), deterministic and usable in every callback.")

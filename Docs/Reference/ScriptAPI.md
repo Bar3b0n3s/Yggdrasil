@@ -9836,7 +9836,7 @@ An agent type of the scene's navigation mesh as it was baked: its name, clearanc
 
 `{Corner: number, Link: Entity, Kind: string}`
 
-An off-mesh link a path crosses: corners[Corner] is where it starts and corners[Corner + 1] where it ends, Link the NavLink's entity and Kind its Kind (Jump, Leap, Drop), so the script plays the leap.
+An off-mesh link a path crosses: corners[Corner] is where it starts and corners[Corner + 1] where it ends, Link the NavLink's entity and Kind its Kind (Jump, Leap, Drop), so the script plays the leap. A link of a world's SubScene island, which the world's bake joins, names the id its placement under the anchor gives it, an entity that exists only while the island is loaded.
 
 ## NavigationQueryOptions
 

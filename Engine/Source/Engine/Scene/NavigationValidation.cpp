@@ -3,6 +3,7 @@
 
 #include "Engine/Asset/AssetManager.h"
 #include "Engine/Asset/NavMeshData.h"
+#include "Engine/Core/Error.h"
 #include "Engine/Reflection/FuzzySuggest.h"
 #include "Engine/Scene/Components/NavLinkComponent.h"
 #include "Engine/Scene/Components/NavigationComponent.h"
@@ -39,6 +40,16 @@ namespace Engine {
 			issue.Message = std::move(message);
 			issue.Hint = std::string(NavigationBakeHint);
 			return issue;
+		}
+
+		// `error`'s message and then its contexts, innermost first (Error::ToString's order), so a failed island names its
+		// anchor ("the island of the SubScene of <id>").
+		[[nodiscard]] static std::string DescribeFailure(const Error& error)
+		{
+			std::string text = error.GetMessageText();
+			for (const std::string& context : error.GetContexts())
+				text += std::format("; {}", context);
+			return text;
 		}
 
 		// The first NAV_LINK_INVALID finding of the NavLink `link` on `entity` (see FindNavigationSceneIssues), `subject` naming
@@ -141,9 +152,9 @@ namespace Engine {
 			return std::format("/{}{}", segment, path.substr(rootPath.size()));
 		}
 
-		// NAV_LINK_INVALID for each effectively enabled NavLink of `scene`, on its entity, then for those of each island `read`
-		// placed, on its anchor (see FindNavigationSceneIssues): against the Navigation component `settings` and, when `mesh` is
-		// current, its link table.
+		// NAV_LINK_INVALID for each NavLink of `scene` that the bake reads (effectively enabled in `read`'s scene), on its
+		// entity, then for those of each island `read` placed, on its anchor (see FindNavigationSceneIssues): against the
+		// Navigation component `settings` and, when `mesh` is current, its link table.
 		static void AppendNavLinkIssues(const Scene& scene, const NavigationBakeScene* read, const NavigationComponent& settings,
 			const NavMeshData* mesh, std::vector<NavigationSceneIssue>& issues)
 		{
@@ -159,13 +170,18 @@ namespace Engine {
 				std::sort(held.begin(), held.end());
 			}
 			const std::vector<uint64_t>* current = mesh != nullptr ? &held : nullptr;
-			scene.ForEachCanonical([&scene, &names, &settings, current, &issues](ConstEntity entity)
+			// The world's own links as the bake reads them (the recheck of the merge review's fixes, follow-up 1): in a world's
+			// copy, where a placed island's anchor has its Proxy disabled, so a link under a Proxy is left out as the bake leaves
+			// it out; the paths are the world's own.
+			const Scene& checked = read != nullptr ? read->GetScene() : scene;
+			scene.ForEachCanonical([&scene, &checked, &names, &settings, current, &issues](ConstEntity entity)
 			{
-				const NavLinkComponent* link = entity.IsActive() ? entity.TryGetComponent<NavLinkComponent>() : nullptr;
+				const ConstEntity asBaked = &checked == &scene ? entity : checked.FindEntityByID(entity.GetUUID());
+				const NavLinkComponent* link = asBaked.IsValid() && asBaked.IsActive() ? asBaked.TryGetComponent<NavLinkComponent>() : nullptr;
 				if (link == nullptr)
 					return;
 				const std::string subject = std::format("the NavLink of '{}'", scene.GetEntityPath(entity));
-				std::optional<NavigationSceneIssue> issue = CheckNavLink(entity, *link, subject, scene.GetName(), settings, names, current);
+				std::optional<NavigationSceneIssue> issue = CheckNavLink(asBaked, *link, subject, scene.GetName(), settings, names, current);
 				if (!issue.has_value())
 					return;
 				issue->Entity = entity.GetUUID();
@@ -265,7 +281,7 @@ namespace Engine {
 		{
 			issues.push_back(Utils::MakeNavigationIssue(NavMeshStaleCode, *owner,
 				std::format("the navigation mesh of scene '{}' cannot be checked against the scene, whose bake input cannot be read: {}", scene.GetName(),
-					input.error().GetMessageText())));
+					Utils::DescribeFailure(input.error()))));
 		}
 		else if (HashNavigationBakeInput(*input) != mesh->InputHash)
 		{

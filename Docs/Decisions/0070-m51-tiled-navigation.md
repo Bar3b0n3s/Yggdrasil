@@ -796,6 +796,25 @@ the validation as the lead decided (the landing's checkpoint "Landing: the merge
   island's floating link as `NAV_LINK_INVALID` on the anchor, naming the island and `/Floating`, where it asserted an
   empty report.
 
+### The recheck's nits and the review's follow-ups (at the landing)
+
+The lead's recheck of the merge review's fixes (`bin/Reviews/P9/LAND9-fixes-recheck.md`, 2026-11-30: 3 nits) and the merge
+review's out-of-scope follow-ups, in the landing's checkpoint "Landing: the recheck's nits and the review's follow-ups
+(phase 9)":
+- **An island that cannot be placed.** The new validation case removes the island at its end: the islands' links go
+  unchecked and the world's `NAV_MESH_STALE` names the failure. Its message now carries the failure's contexts after its
+  message (`Error::ToString`'s order), so it names the anchor ("the island of the SubScene of <id>"), as the W51.4 record
+  says; before, it carried the innermost message alone.
+- **A `NavLink` under an anchor's `Proxy`** (the recheck's follow-up 1). The world's own links are checked in
+  `NavigationBakeScene`'s scene, the bake-only copy where a placed island's anchor has its `Proxy` disabled, so such a link,
+  which the bake leaves out, is no longer reported as one the mesh does not hold; its path is still the world's. Case:
+  "NavigationValidation: a NavLink under an anchor's Proxy is left out while its island is placed, as the bake leaves it
+  out" (not reported with the island placed, reported with the anchor disabled).
+- **The documents.** The game-debugging skill's `SKILL.md` gains M51's entry (tiles, `NavLink`, `unconnectedLinks`, the
+  `MaxStep` refusal); `NavigationLinkCrossing`'s description and the luau-gameplay navigation page say that an island's link
+  crossing names the link's placed id, which exists only while the island is loaded; Backlog §6 records that no Perf scene
+  measures W51.4's copy and placement.
+
 ## Before milestone completion
 
 - [x] W51.1 committed, its first checkpoint fixing the grid and format 2; [x] the lead's review pass taken and every finding fixed.

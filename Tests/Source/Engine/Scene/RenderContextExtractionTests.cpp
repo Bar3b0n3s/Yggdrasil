@@ -727,6 +727,23 @@ namespace Engine {
 			CHECK(maskOf(*ridgebackView, DeriveSubSceneEntityID(landfall.GetUUID(), quay.GetUUID())) == IslandsBit);
 			CHECK(maskOf(*ridgebackView, DeriveSubSceneEntityID(landfall.GetUUID(), lighthouse.GetUUID())) == MinimapBit);
 			CHECK(maskOf(*ridgebackView, DeriveSubSceneEntityID(ridgeback.GetUUID(), sea.GetUUID())) == DefaultRenderLayerMask);
+
+			// The recheck of the merge review's fixes (finding 2): the mask an island inherits is part of the cache's key, since the
+			// project's layer list changes with no scene edit. With Islands undeclared the anchor resolves Default and the rock's
+			// cell joins by reference; declared, a second extraction through the same cache copies the cell with the anchor's mask.
+			RenderContextCache cache;
+			RenderExtractionRequest undeclared = request;
+			undeclared.RenderLayers = { "Default", "Minimap" };
+			Result<RenderSnapshot> before = ExtractRenderSnapshot(*world, undeclared);
+			REQUIRE(before.has_value());
+			const RenderContextResult beforeAdded = AppendRenderContext(*before, *world, islands, undeclared, &cache);
+			CHECK(beforeAdded.Cells.size() == 2);
+			CHECK(maskOf(*before, DeriveSubSceneEntityID(landfall.GetUUID(), rock.GetUUID())) == 0u);
+			Result<RenderSnapshot> after = ExtractRenderSnapshot(*world, request);
+			REQUIRE(after.has_value());
+			const RenderContextResult afterAdded = AppendRenderContext(*after, *world, islands, request, &cache);
+			CHECK(afterAdded.Cells.size() == 1);
+			CHECK(maskOf(*after, DeriveSubSceneEntityID(landfall.GetUUID(), rock.GetUUID())) == IslandsBit);
 		}
 	}
 
