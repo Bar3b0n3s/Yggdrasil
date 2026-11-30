@@ -242,6 +242,14 @@ namespace Engine {
 			return {};
 		}
 
+		// Whether `point` lies within the navigation grid's reach along X and Z (MaxNavTileReach, in double), as a NavLink's
+		// ends must before their tiles are computed.
+		[[nodiscard]] static bool IsWithinNavReach(const glm::vec3& point)
+		{
+			return std::abs(static_cast<double>(point.x)) <= static_cast<double>(MaxNavTileReach)
+				&& std::abs(static_cast<double>(point.z)) <= static_cast<double>(MaxNavTileReach);
+		}
+
 		// Whether every corner and the vertical extent of `modifier` are finite.
 		[[nodiscard]] static bool IsFinite(const NavBakeModifier& modifier)
 		{
@@ -405,9 +413,10 @@ namespace Engine {
 		// M51: every effectively enabled NavLink, in canonical order, its start at the entity's world position and its end
 		// through its world transform.
 		std::optional<UUID> unplacedLink;
-		scene.ForEachCanonical([&input, &unplacedLink](ConstEntity entity)
+		std::optional<UUID> farLink;
+		scene.ForEachCanonical([&input, &unplacedLink, &farLink](ConstEntity entity)
 		{
-			if (unplacedLink.has_value() || !entity.IsActive())
+			if (unplacedLink.has_value() || farLink.has_value() || !entity.IsActive())
 				return;
 			if (const NavLinkComponent* link = entity.TryGetComponent<NavLinkComponent>())
 			{
@@ -423,6 +432,8 @@ namespace Engine {
 				baked.Kind = link->Kind;
 				if (!Utils::IsFinite(baked.Start) || !Utils::IsFinite(baked.End))
 					unplacedLink = entity.GetUUID();
+				else if (!Utils::IsWithinNavReach(baked.Start) || !Utils::IsWithinNavReach(baked.End))
+					farLink = entity.GetUUID();
 				input.Links.push_back(std::move(baked));
 			}
 		});
@@ -431,6 +442,12 @@ namespace Engine {
 			return std::unexpected(Error(ErrorCode::Validation,
 				std::format("the NavLink of {} is placed where a coordinate is not finite: its world transform overflows", unplacedLink->ToString()))
 					.WithHint("keep the entity's and its parents' translations and scales within float's range"));
+		}
+		if (farLink.has_value())
+		{
+			return std::unexpected(Error(ErrorCode::Validation,
+				std::format("the NavLink of {} lies beyond {} metres of the origin along X or Z, past the navigation grid's reach", farLink->ToString(), MaxNavTileReach))
+					.WithHint("move the NavLink and its End to the walkable geometry within 16,384 m of the origin"));
 		}
 		for (const NavBakeLink& link : input.Links)
 			ENGINE_TRY(Utils::CheckLink(link));

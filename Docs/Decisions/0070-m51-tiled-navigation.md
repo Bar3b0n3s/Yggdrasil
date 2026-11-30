@@ -376,8 +376,8 @@ checkpoint commits on `milestone/m51`:
   - **Departure (the heights):** decision 3C has every tile's heightfield "over the input's whole Y range (every tile
     quantizes heights alike)". Each tile's heightfield instead spans the heights of the triangles that meet it, on the
     world's `CellHeight` lattice anchored at 0 (from `floor(lowest / CellHeight)` cells to `ceil(highest / CellHeight)`,
-    at least one cell). Every tile still quantizes heights alike, on one lattice, and a tile's bytes then depend only on the
-    geometry that meets it: decision 3A's "an island baked alone in world space gives the tiles the world's bake gives"
+    at least one cell). Every tile still quantizes heights on one lattice, up to float rounding at the tiles' different
+    bottoms (the W51.1 review fixes, below), and a tile's bytes then depend only on the geometry that meets it: decision 3A's "an island baked alone in world space gives the tiles the world's bake gives"
     holds for islands of any height, which the input's whole range breaks whenever another island lies lower or higher
     (the acceptance case's two islands stand at 1.5 m and 37 m). The height limit stays the input's (`CheckHeight`).
   - **Choice (area numbering):** the area ids number the distinct costs of the whole input, so an island's tiles equal the
@@ -449,7 +449,40 @@ checkpoint commits on `milestone/m51`:
   `Test.py --suite unit --config Debug` over the navigation filter (170 cases: every navigation file's and those that read
   its data, the importers', the validator's, the cooked format's and the script API's), passed; `CheckBuildConfig.py`,
   `Lint.py` on the changed files and `Format.py --check`, passed; `Scaffold.py` after the engine assets' bake, then
-  `Scaffold.py --check`, passed.
+  `Scaffold.py --check`, passed. They did not cover all the wave touched (the review's finding 1): the runs that do,
+  on W51.3's final code, are in the review fixes below.
+- **The W51.1 review fixes** (`bin/Reviews/P9/M51-W1-review.md`: 1 major, 3 minor, 3 nits; every finding fixed with
+  W51.3, the departures accepted):
+  - **Runs (major).** The checkpoint's runs did not cover what the wave touched; on W51.3's final code, which holds
+    W51.1: (a) the Debug feature suite (`Test.py --suite feature --config Debug --junit --require-gpu`), FeatureTest's
+    `Navigation` suite among it: passed, the six gates green and the project unchanged; (b) `Test.py --suite unit
+    --config Release` over NavMeshData, NavigationWorld, NavMeshBuilder, ScriptNavigation, NavigationDebugDraw and
+    NavigationBakeInput (87 cases, the version 1 digest and the fuzz case's 10,000 iterations among them): passed; (c)
+    `Test.py --suite automation --filter test_navigation,test_perf --require-gpu`: 24 passed; (d) the Debug unit suite
+    unfiltered (`--parallel 4 --timeout 14400`): 5,677 cases in 67 shards, every shard complete, passed (48 skipped, all
+    child-process targets).
+  - **The reversed copies (minor):** "NavigationWorld: every link of a tile that lands in the next tile joins, however
+    few edges the tile has", five one-way links from one square tile into five unjoined rectangles of the next; with
+    `GatherDetourLinks`' reversed copies removed it failed (the fifth link not connected, its path not complete).
+  - **`FindRandomPointAround`'s flags (minor):** a per-agent scratch `Reached`, sized once in `BuildDetourMesh` and left
+    clear by each call (it clears the flags it set), so a call costs the polygons it reaches, not the world's.
+  - **Heights across tiles (minor):** each tile's heightfield starts at its own lowest cell, so a height can round apart
+    in two tiles' Detour vertices (float rounding, or a cell), and Detour joins a portal only within twice the climb
+    (`overlapSlabs`): at `MaxStep` 0 the join was lost ("NavMeshBuilder: tiles whose heightfields start at different
+    heights stay joined ...", a flat floor across x = 0 beside a block 1.3 to 11.3 m deep in one tile, failed at every
+    depth). The lead's decision (with W51.2's finding 2): **the bake refuses an agent type whose `MaxStep` is below one
+    `CellHeight`**, with a hint naming both values ("NavMeshBuilder: an agent type that steps less than one CellHeight
+    is refused with a hint"), and the joins case now bakes the smallest step it takes, one cell, at the five depths. A
+    gridded tile's climb for Detour is also at least one `CellHeight` (`max(MaxStep, CellHeight)`, a no-op for a baked
+    mesh; a payload built otherwise keeps its joins; a version 1 tile keeps 0.9.0's). Departure (a)'s sentence now says
+    the heights lie on one lattice up to float rounding at the tiles' different bottoms; `Docs/Backlog.md` §6's tiles
+    row records it.
+  - **Nits:** the fuzz case's outer `baked` is `fixture` (GCC's `-Wshadow`); `Vendor/Detour/VENDOR.md`'s consumer bullet
+    re-wrapped; "NavigationDebugDraw: a portal to a tile the mesh does not hold is drawn as a border" (a two-tile mesh
+    without its second tile, then joined).
+  - **The lead's decisions:** FeatureTest's `Navigation` suite walks a cell off the tile borders (the pillar's raycast
+    at z = 0.25, the open one at x = 0.25; `Navigation.jsonl`), the split-border unit case stays on its border; the
+    follow-ups `FindNearest`'s search box at fine cells and Detour's dropped portal links are `Docs/Backlog.md` §6 rows.
 
 ## The W51.2 record
 
@@ -511,7 +544,8 @@ W51.2 makes decisions 3D, 3E, 3G, 3H's links and 3I exact, and 3F's links and `M
   `Link` the `NavLink`'s entity in the play scene; `GetAgentTypes()`, a read.
 - **The view (3H):** each baked link as an arc of `NavigationDebugArcSegments` (8) lines rising a quarter of its length (at
   least 0.5 m) at its middle, in its agent type's opaque colour, with a two-line arrowhead when one-way, in agent, tile and
-  link order; then every effectively enabled `NavLink` as a white arc, so an unbaked or unconnected link shows.
+  link order; then every effectively enabled `NavLink` as a white arc, with its arrowhead when one-way, so an unbaked or
+  unconnected link shows.
   Arithmetic and square roots only.
 - **Validation (3I):** `NAV_LINK_INVALID` (`NavLinkDiagnosticCodes`, appended after M47's codes in both of
   `ProjectValidator.cpp`'s tables, where M50's land before it), one finding a link, the first of: an agent type the
@@ -521,7 +555,8 @@ W51.2 makes decisions 3D, 3E, 3G, 3H's links and 3I exact, and 3F's links and `M
   `game-debugging` skill's `validation-codes.md`.
 - **Tests** (the Acceptance names verbatim): the builder's link and `HeightBands` cases, and M30's "modifiers of more
   distinct costs than a mesh holds are refused" extended to its widened rule (the bands' two areas, the links' costs),
-  every assertion it had kept; the bake input's links hash; the world's ridge (19 tiles, two leaps in order), one-way and cost, and `MinY`
+  every assertion it had kept; the bake input's links hash; the world's ridge (19 tiles, two leaps in order), one-way
+  and cost, and `MinY`
   cases; the script API's crossings, options and agent types; the validator's case (in `ProjectValidatorTests.cpp`, through
   `project.validate`); the method's fields; the view's arcs; the fuzz case's links. The test scenes `AddNavigationRidge`,
   `AddNavigationRamp`, `AddNavigationBeach` and `AddNavLink` (`Tests/Source/Support/NavigationTestScene`).
@@ -529,14 +564,105 @@ W51.2 makes decisions 3D, 3E, 3G, 3H's links and 3I exact, and 3F's links and `M
   unit --config Debug` over the navigation filter (217 cases: W51.1's and the component, type registry, schema,
   description and method-type cases) and the validator's `GetCodes`, diagnostic-id and `DocExamples` cases (12), passed;
   `GenerateDocs.py --config Debug`, then `--check`, passed; `MakeValidationFixtures.py --check`, `Lint.py` on the changed
-  files and `Format.py --check`, passed. FeatureTest is W51.3's: until it lands, its coverage gates 1 and 1b lack
-  `NavLink` and `HeightBands`.
+  files and `Format.py --check`, passed. FeatureTest is W51.3's: until W51.3 lands, the feature suite's gates 1
+  (`NavLink` and its fields), 1b (`HeightBands`) and 2 (`Navigation.GetAgentTypes`) name them as uncovered in every mode,
+  as M47's W47.2 left its own; gate 6 is met by the fixture, gate 7 by the descriptions.
+- **The W51.2 review fixes** (`bin/Reviews/P9/M51-W2-review.md`: 1 major, 6 minor, 5 nits; every finding fixed with
+  W51.3, departures (a) to (d) accepted):
+  - **Runs (major).** The wave changed Scene's shared component list, so the Debug unit suite ran unfiltered and sharded
+    once on the tree that holds both reviews' fixes and W51.3: `Test.py --suite unit --config Debug --junit --parallel 4
+    --timeout 14400`: 5,677 cases in 67 shards, four at a time, every shard complete, passed in 1,502 s (48 skipped, all
+    child-process targets).
+  - **The lifted ends (minor), the lead's decision:** the bake refuses an agent type whose `MaxStep` is below one
+    `CellHeight`, with a hint naming both values (W51.1's finding 4 too). Detour stores a link's start only within the
+    climb of the tile's detail heights, which lie up to two cells above the authored surface (the rasterizer's rounding
+    up and `rcBuildPolyMeshDetail`'s lift), so a start lifted one cell tied at a step of one cell. Every end Detour
+    reads is now lifted **one and a half `CellHeight`s**: for a climb of at least one cell a start on the walkable
+    surface clears the window by half a cell (it cannot tie), the window's top by half a cell, and its land point lies
+    within one and a half cells of it, inside the reach `MaxStep` + one cell. "NavMeshBuilder: a link on the walkable
+    surface joins for an agent type that steps exactly one cell" bakes it at four heights off the lattice (0, 0.02,
+    0.05, 0.08 m); the commit's and the record's "whatever the step" is corrected here: from one cell of step.
+  - **A link beyond the grid's reach (minor):** the bake input refuses a NavLink whose start or end lies beyond
+    `MaxNavTileReach` (16,384 m) along X or Z, measured in double, naming it; `BuildNavMesh` refuses such a hand-built
+    link before a tile coordinate is computed; `NAV_LINK_INVALID` reports it on `End` before the tile-distance rule; and
+    `FindNavTileCoordinate` states and asserts its precondition (finite, within the reach).
+  - **Failure paths tested (minor):** the tile link cap (1,025 links in one tile refused with a hint naming the NavLink;
+    1,024 fit) and the link table's (65,536 NavLinks refused before the bake) in "NavMeshBuilder: a tile past its link
+    cap, and more NavLinks than a mesh holds, are refused with a hint"; the bake input's Radius, Cost, a world transform
+    that overflows and a link beyond the reach in "NavigationBakeInput: a NavLink outside its ranges, not finite or
+    beyond the grid's reach is refused, naming it"; `BuildNavMesh`'s own refusal of a hand-built link that is not finite
+    or beyond the reach; a Cost box inside the `HeightBands` box wins (its area at the box).
+  - **The validator case (minor)** checks the quoted close name `'Goat'`, and a link far beyond the reach.
+  - **The interim gap (minor):** the W51.2 record's Runs bullet now names gates 1, 1b and 2.
+  - **NavModifier's descriptions (minor):** the component's and its `Kind`'s name `HeightBands`; the references
+    regenerated.
+  - **Nits:** the tile cap's refusal names the cap only (a tile whose vertices and links' ends pass 0xffff indices is
+    `ValidateNavMeshData`'s, whose message names them and whose hint, a larger `CellSize`, cures it), and more than
+    `MaxNavMeshLinks` NavLinks are refused before the bake with the hint "remove NavLinks"; `NavigationBakeInput.h`
+    drops `NavLinkComponent.h`; the view's header, the record and Architecture name the authored one-way arc's
+    arrowhead; `unconnectedLinks` and the validator's held rule search a sorted table; the worker-count case bakes the
+    arena with a link from the floor to the platform, which every worker count keeps.
+
+## The W51.3 record
+
+W51.3 makes decisions 3K and 3L exact and lands the documents, with the W51.1 review's fixes (its record, above) and the
+validator case's move, as one checkpoint commit on `milestone/m51`:
+
+- **FeatureTest (3L).** `Scaffold/NavigationLinks.jsonl` (IdSeed 4801) makes `NavigationLinks.scene`: three terraces 2 m
+  apart in height (x from -60 to 60 m, z from -30 to 30 m) across the four 64 m tiles that meet at the origin (0.25 m
+  cells, 0.1 m cell heights), a beach sloping 10 degrees down along +Z from the low terrace under a `HeightBands`
+  `NavModifier` (`Tide`, gate 1b), a bidirectional `Leap` for every agent type from the low terrace to the middle one
+  and a one-way `Drop` for the Goat alone from the high terrace to the middle one with every `NavLink` field non-default
+  (gate 1), under a `Navigation` of the Goat (0.35 m, 1.2 m, 42 degrees, 0.4 m) and the Crab (0.2 m, 0.4 m, 30 degrees,
+  0.2 m), baked into `Assets/Navigation/Scenes/NavigationLinks.navmesh`. Its suite `NavigationLinks.test.luau` (every
+  mode): the committed bake loads; `GetAgentTypes` (gate 2); a Goat path from the high terrace to the low one that
+  crosses the tile border and reports the drop, then the leap, each with its entity, kind and ledge; the Crab finds no
+  way down and no crossing; the drop is never walked back; and every query with `MinY` on the beach stays above the
+  tide. `Scaffold/NavigationLinksReplay.jsonl` (IdSeed 4802) adds `LinkGuide.luau` (moved by `MoveX` and `MoveY` over
+  the terraces) and `LinkGoat.luau` (a path to the guide every 24 fixed steps, never while on a link, each crossing
+  played as one straight move, counters only) and records `Assets/Tests/Replays/NavigationLinks.replay` (1,400 ticks):
+  the goat drops, then leaps, and ends on the low terrace beside the guide; without its input the guide stands beside
+  the goat on the high terrace and the expectation fails. `Scaffolds.json` lists both before `Suites.jsonl`, and
+  `Suites.jsonl`'s `Testing.Suites` gains the suite last (the replays' glob already takes the replay).
+- **Perf (3K):** `navigation/Bake1600m/seconds`, `navigation.bake` of a generated scene
+  (`Assets/Perf/NavigationBake1600m.scene`: a 1,600 x 400 m floor of static boxes with 200 pillars, two agent types at
+  0.2 m cells) timed once in the navigation part's `--renderer none` editor; budget 300 s in `Scripts/Lib/perf.py`
+  (`test_perf.py` checks it). Measured once on this checkpoint (Release, a machine shared with four builders): 0.8 s for
+  512 tiles (two agent types of 256), within its budget; `navigation/150Agents/tickMs` 3.30 ms on the tiled
+  `Navigation.scene` (budget 8 ms).
+- **Python:** `test_navigation.py`'s "the bake joins a link and reports the one it cannot, and paths report their
+  crossings" (two terraces on the tile border x = 64 m: each agent type's tiles and links, `unconnectedLinks`,
+  `NAV_LINK_INVALID`, and a play session's crossing with its kind and entity).
+- **The validator's case** moved to `Tests/Source/EditorCore/Project/ProjectValidatorNavigationTests.cpp` (the lead's
+  word: `ProjectValidatorTests.cpp` is at MSVC's section limit, and three phase 9 branches add to it), which keeps only
+  the ledger's table entries.
+- **Documents:** Architecture §2.2 (`UseDetour()`'s define), §5.3 (`NavModifier`'s `HeightBands`, `NavLink`), §6.8
+  (format 2), §6.13 (the tiled bake, the links, the run-time tiles), §7.4 (the importer's versions), §8.10 (the view),
+  §11.5 (the options, crossings and `GetAgentTypes`), §13.5 (`navigation.bake`'s fields), §13.7 (`NAV_LINK_INVALID`) and
+  §15.5 (`Navigation.scene`'s tiles, `NavigationLinks.scene`); the Roadmap's accepted limits; `Docs/Backlog.md` §2's
+  navigation row (links and the tide done), §6's tiles row (links, `MinY`, the climb) and two §6 rows (the search box at
+  fine cells, Detour's portal links); the skills `luau-gameplay` (`navigation`: options, crossings, `GetAgentTypes`, the
+  tide) and `game-building` (`navigation`: tiles, `NavLink`, `HeightBands`).
+- **Runs** (the checkpoint's, on its final tree): `Build.py` of the Debug and Release Tests, the editors with them (no
+  warning); `Test.py --suite unit --config Debug` over the navigation filter (224 cases), passed once the cap case's
+  starts lay in one tile (its rerun passed); the same cases' two reviewed fixes shown failing without them (the
+  five-link case and the joins case at `MaxStep` 0); the Debug unit suite unfiltered and sharded (5,677 cases, 67
+  shards, every one complete), passed; `Test.py --suite unit --config Release` over the navigation cases (87, the digest
+  and the fuzz case's 10,000 iterations among them), passed; `Scaffold.py` (120 scaffolds) after the engine assets'
+  bake, then `Scaffold.py --check`, passed (the first run found the suite's options untyped, `{ MinY: number }` where
+  `NavigationQueryOptions?` was expected, and `local options: NavigationQueryOptions` fixed it); `Test.py --suite
+  feature --config Debug --require-gpu`, passed with every gate green; `Test.py --suite automation --filter
+  test_navigation,test_perf --require-gpu`, 24 passed; `Perf.py --config Release` once (two warnings outside this wave:
+  `playCopy` over budget on the loaded machine, and `water/Buoyancy64` not captured, its `play.start` finding a session
+  still active after the replay part that precedes it, which this wave does not change); `GenerateDocs.py --config
+  Debug`, then `--check`, passed; `MakeValidationFixtures.py --check`, `Lint.py` on the changed files and `Format.py
+  --check`, passed.
 
 ## Before milestone completion
 
 - [x] W51.1 committed, its first checkpoint fixing the grid and format 2; [ ] the lead's review pass taken and every finding fixed.
 - [x] W51.2 committed; [ ] the lead's review pass taken and every finding fixed.
-- [ ] W51.3 committed; [ ] the lead's review pass taken and every finding fixed.
+- [x] W51.3 committed; [ ] the lead's review pass taken and every finding fixed.
 - [ ] W51.4 committed at the merge over M50 (the world's islands in its bake); [ ] reviewed in the merge review and every finding fixed.
 - [ ] The landing: phase 9's batch in the ledger's train order, the contended files' earlier hunks kept, FeatureTest regenerated (`Navigation.replay` re-recorded with its reason), every golden byte-identical, the merge review's findings fixed, `CI.py --require-clang-cl` green, main fast-forwarded and pushed.
 - [ ] Architecture (§2.2, §5.3, §6.13, §7, §8.10, §11.5, §13.5, §13.7, §15.5, §18), the Roadmap, the Backlog (§2's row 88 narrowed, §6's rows 351 and 353, decision 1's rows), `Vendor/Detour/VENDOR.md`, the skills and the generated references describe what landed.

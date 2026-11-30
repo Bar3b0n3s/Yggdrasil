@@ -3464,11 +3464,11 @@
 			"additionalProperties": false
 		},
 		"NavModifier": {
-			"description": "A box around the entity that marks the navigation mesh at the next bake: not walkable, or walkable at a cost that paths avoid.",
+			"description": "A box around the entity that marks the navigation mesh at the next bake: not walkable, walkable at a cost that paths avoid, or cut into height bands that a query's MinY follows.",
 			"type": "object",
 			"properties": {
 				"Kind": {
-					"description": "Whether the box is not walkable or walkable at Cost.",
+					"description": "Whether the box is not walkable, walkable at Cost, or cut into HeightBands.",
 					"enum": ["NotWalkable", "Cost", "HeightBands"]
 				},
 				"Cost": {

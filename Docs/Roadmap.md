@@ -1540,7 +1540,7 @@ Carving (DetourTileCache) and DetourCrowd stay out (ADR 0060 decision 1). Its mi
 - **Automation and the editor.** `navigation.bake` reports each agent type's tiles and links and the unconnected links; the navigation view draws tiles, portals and links. No new method.
 - **Validation.** `NAV_LINK_INVALID` (Warning): an unknown agent type, ends more than a tile apart, or a link the current mesh does not hold.
 - **Perf.** `navigation/150Agents/tickMs` kept on the tiled mesh; `navigation/Bake1600m/seconds` (budget 300 s, warning-only).
-- **Accepted limits** (`Docs/Decisions/0070-m51-tiled-navigation.md` decision 1; `Docs/Backlog.md` §2 and §6): `MinY` follows polygons outside `HeightBands` boxes; tiles within 16,384 m of the origin; a link spans at most one tile; a version 1 mesh keeps one tile until rebaked.
+- **Accepted limits** (`Docs/Decisions/0070-m51-tiled-navigation.md` decision 1 and its wave records; `Docs/Backlog.md` §2 and §6): `MinY` follows polygons outside `HeightBands` boxes; tiles within 16,384 m of the origin; a link spans at most one tile and its ends reach the agent type's `MaxStep` and a cell vertically; a bake refuses an agent type whose `MaxStep` is below one `CellHeight`; a version 1 mesh keeps one tile until rebaked.
 
 **Acceptance**
 - "NavMeshData: a version 2 payload and source round-trip their tiles and links byte for byte"

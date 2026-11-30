@@ -381,6 +381,18 @@ namespace Engine {
 					&& std::isfinite(link.End.y) && std::isfinite(link.End.z) && std::isfinite(link.Radius) && std::isfinite(link.Cost);
 				if (!finite)
 					return MakeError(ErrorCode::Validation, "the NavLink of {} has an end, a radius or a cost that is not finite", link.Entity.ToString());
+				// Measured in double before a tile coordinate is computed (FindNavTileCoordinate's int64 conversion).
+				const auto inReach = [](float value)
+				{
+					return std::abs(static_cast<double>(value)) <= static_cast<double>(MaxNavTileReach);
+				};
+				if (!inReach(link.Start.x) || !inReach(link.Start.z) || !inReach(link.End.x) || !inReach(link.End.z))
+				{
+					return std::unexpected(
+						Error(ErrorCode::Validation,
+							std::format("the NavLink of {} lies beyond {} metres of the origin along X or Z, past the navigation grid's reach", link.Entity.ToString(), MaxNavTileReach))
+							.WithHint("move the NavLink and its End to the walkable geometry within 16,384 m of the origin"));
+				}
 			}
 			return {};
 		}
@@ -602,7 +614,8 @@ namespace Engine {
 					const int64_t endZ = FindNavTileCoordinate(link.End.z, agent.CellSize);
 					if (std::abs(endX - x) > 1 || std::abs(endZ - z) > 1)
 						continue;
-					if (tile->Links.size() >= MaxNavMeshTileLinks || tile->GetVertexCount() + 2 * (tile->Links.size() + 1) > NavMeshNullIndex)
+					// The link cap; a tile whose vertices and links' ends pass 0xffff indices is ValidateNavMeshData's, which names them.
+					if (tile->Links.size() >= MaxNavMeshTileLinks)
 					{
 						return std::unexpected(Error(ErrorCode::Validation,
 							std::format("the NavLink of {} starts in tile ({}, {}) of the agent type '{}', which holds the most links a tile holds ({})", link.Entity.ToString(),
@@ -683,6 +696,26 @@ namespace Engine {
 		{
 			return MakeError(ErrorCode::Validation, "the scene's static colliders make {} triangles of {} vertices; a bake reads at most {} triangles", triangleCount,
 				input.Vertices.size(), MaxNavBakeTriangles);
+		}
+		// M51 (the W51.2 review, the lead's decision): a step below one cell of height. Each tile's heights round apart from its
+		// neighbours' by float rounding or a cell, which Detour joins within twice the step, and a link's start is stored
+		// within the step of the tile's detail heights, which Recast lifts a cell: both hold from one CellHeight of step.
+		for (const NavAgentType& type : input.Settings.AgentTypes)
+		{
+			if (type.MaxStep < input.Settings.CellHeight)
+			{
+				return std::unexpected(Error(ErrorCode::Validation,
+					std::format("the agent type '{}' steps {} metres, below the Navigation component's CellHeight of {} metres", type.Name, type.MaxStep,
+						input.Settings.CellHeight))
+						.WithHint(std::format("raise the agent type's MaxStep to at least {} m, or lower the CellHeight to at most {} m", input.Settings.CellHeight,
+							type.MaxStep)));
+			}
+		}
+		if (input.Links.size() > MaxNavMeshLinks)
+		{
+			return std::unexpected(
+				Error(ErrorCode::Validation, std::format("the scene has {} NavLinks; a navigation mesh holds at most {}", input.Links.size(), MaxNavMeshLinks))
+					.WithHint("remove NavLinks"));
 		}
 
 		ENGINE_TRY(Utils::CheckFinite(input));

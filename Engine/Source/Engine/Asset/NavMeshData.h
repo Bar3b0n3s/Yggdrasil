@@ -241,7 +241,8 @@ namespace Engine {
 	[[nodiscard]] NavTileBounds GetNavTileBounds(int64_t x, int64_t z, float cellSize);
 
 	// The grid coordinate (along one axis) of the tile whose half-open bounds (GetNavTileBounds) hold `coordinate`, for cells
-	// of `cellSize`. Pure; `coordinate` finite.
+	// of `cellSize`. Pure; `coordinate` finite and within MaxNavTileReach of the origin (asserted), so the tile's coordinate
+	// converts to int64 (callers check external input first, in double).
 	[[nodiscard]] int64_t FindNavTileCoordinate(float coordinate, float cellSize);
 
 	// The invariants every producer guarantees and every reader re-checks on untrusted data (the file comment's layout):

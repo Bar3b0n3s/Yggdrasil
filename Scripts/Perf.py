@@ -18,6 +18,10 @@ then a --renderer none editor measures:
     tick), half of them the Small agent type and half the Large; in a lockstep session, the play.step time per tick of
     8 calls of 30 ticks with render "None", after a warm-up. The metric is captured only when every one of the 150
     found a path that reaches the Warden;
+  - navigation/Bake1600m/seconds (M51, Docs/Decisions/0070-m51-tiled-navigation.md decision 3K; Skerries' brief S14, a
+    world past 1,700 m): navigation.bake of a generated scene (Assets/Perf/NavigationBake1600m.scene), a 1.6 km x 0.4 km
+    floor of static boxes with 200 pillars on it, at 0.2 m cells for two agent types (256 tiles each), its wall-clock
+    seconds once; budget 300 s, half the call's 600 s timeout (unverified until measured);
   - replay/Determinism/tickMs: Assets/Tests/Replays/Determinism.replay replayed 3 times;
 and (M32, Docs/Decisions/0047-m32-fog-ssr.md Acceptance 5 and 6; the "look" part) a --headless-game-view editor whose
 game view renders at 1920 x 1080 measures, over LOOK_SAMPLES single rendered ticks each, the GPU time fog adds to the
@@ -123,6 +127,10 @@ for index = 0, 149 do
 end
 return stuck"""
 NAVIGATION_METRIC = "navigation/150Agents/tickMs"
+# M51 (Docs/Decisions/0070-m51-tiled-navigation.md decision 3K): the tiled bake of a generated 1.6 km x 0.4 km field.
+NAVIGATION_BAKE_METRIC = "navigation/Bake1600m/seconds"
+NAVIGATION_BAKE_SCENE = "Assets/Perf/NavigationBake1600m.scene"
+NAVIGATION_BAKE_TIMEOUT_SECONDS = 600.0
 CAPTURE_PARTS = ("playCopy", "scenes", "navigation", "replay", "look", "staticScenery", "water")
 # M47 (Docs/Decisions/0065-m47-water.md decision 3; phase 8's ledger: the part water, after M43's staticScenery): 64
 # boats of four pontoons each with a Buoyancy on a swell, in a --renderer none editor's lockstep ticks.
@@ -776,6 +784,25 @@ class Capture:
         self.metrics.append(metric)
         self.console.print(f"  {NAVIGATION_METRIC}: median {metric.median:.3f} ms per tick")
 
+    def navigation_bake(self, client: Any) -> None:
+        """navigation/Bake1600m/seconds (module docstring); an engine error makes it a warning."""
+        try:
+            self.call(client, "scene.new", {"path": NAVIGATION_BAKE_SCENE, "template": "Empty", "discardChanges": True},
+                      timeout=STEP_TIMEOUT_SECONDS)
+            self.call(client, "edit.batch", {"label": "Perf: a 1.6 km navigation field", "ops": navigation_bake_ops()},
+                      timeout=STEP_TIMEOUT_SECONDS)
+            self.call(client, "scene.save", {})
+            started = time.perf_counter()
+            baked = self.call(client, "navigation.bake", {}, timeout=NAVIGATION_BAKE_TIMEOUT_SECONDS)
+            seconds = time.perf_counter() - started
+        except self.engine_client.EngineError as error:
+            self.warnings.append(f"{NAVIGATION_BAKE_METRIC}: {error.method}: {error.detail}; not captured")
+            return
+        metric = perf.summarize(NAVIGATION_BAKE_METRIC, "s", [seconds])
+        self.metrics.append(metric)
+        tiles = [int(agent.get("tiles", 0)) for agent in baked.get("agents", []) if isinstance(agent, dict)]
+        self.console.print(f"  {NAVIGATION_BAKE_METRIC}: {seconds:.1f} s for {sum(tiles)} tiles")
+
     def water(self, client: Any) -> None:
         """water/Buoyancy64/tickMs (module docstring); an engine error makes it a warning."""
         ops = water_buoyancy_ops()
@@ -889,6 +916,26 @@ def ssr_floor_ops() -> list[dict[str, Any]]:
         ops.append({"method": "entity.create", "params": {"name": f"Column{index}", "components": {
             "Transform": {"Translation": [-4.0 + index * 2.5, 1.5, -3.0], "Scale": [0.6, 3, 0.6]},
             "MeshRenderer": {"Mesh": BUILTIN_CUBE_MESH, "Materials": ["Assets/Perf/Rough.material"]}}}})
+    return ops
+
+
+def navigation_bake_ops() -> list[dict[str, Any]]:
+    """navigation/Bake1600m/seconds' scene (module docstring): a 1,600 x 400 m floor of static boxes, 200 pillars of 2 m
+    on it (40 along X, 5 along Z), and a Navigation of two agent types at 0.2 m cells."""
+    def box(name: str, translation: list[float], scale: list[float]) -> dict[str, Any]:
+        return {"method": "entity.create",
+                "params": {"name": name, "components": {"Transform": {"Translation": translation, "Scale": scale},
+                                                        "BoxCollider": {}}}}
+    ops = [box("Floor", [0.0, -0.5, 0.0], [1600.0, 1.0, 400.0])]
+    for column in range(40):
+        for row in range(5):
+            translation = [-780.0 + 40.0 * column, 1.0, -160.0 + 80.0 * row]
+            ops.append(box(f"Pillar{column:02}{row}", translation, [2.0, 2.0, 2.0]))
+    agents = [{"Name": "Small", "Radius": 0.4, "Height": 1.8, "MaxSlope": 45, "MaxStep": 0.4},
+              {"Name": "Large", "Radius": 1.0, "Height": 2.0, "MaxSlope": 45, "MaxStep": 0.4}]
+    ops.append({"method": "entity.create",
+                "params": {"name": "Navigation",
+                           "components": {"Navigation": {"AgentTypes": agents, "CellSize": 0.2, "CellHeight": 0.1}}}})
     return ops
 
 
@@ -1157,6 +1204,7 @@ def capture_perf(config: str, output: Path, gpu_optional: bool, console: Console
             def measure_cpu(client: Any, _pid: int) -> None:
                 if "navigation" in parts:
                     capture.navigation(client)
+                    capture.navigation_bake(client)
                 if "replay" in parts:
                     capture.replay(client)
                 if "water" in parts:

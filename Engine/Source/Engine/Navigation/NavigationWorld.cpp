@@ -100,6 +100,9 @@ namespace Engine {
 		std::vector<uint8_t> ConnectedLinks{};
 		// FindPath's corridor (scratch, MaxNavigationPathPolygons).
 		std::vector<dtPolyRef> Corridor{};
+		// FindRandomPointAround's reached flags (scratch, one per polygon, all clear between calls: each call clears the ones
+		// it set, so its cost follows the polygons it reaches, not the world's).
+		std::vector<uint8_t> Reached{};
 
 		Agent() = default;
 		~Agent()
@@ -343,12 +346,13 @@ namespace Engine {
 		[[nodiscard]] DetourLinks GatherDetourLinks(const NavMeshAgent& source, size_t index)
 		{
 			const NavMeshTile& tile = source.Tiles[index];
-			// dtCreateNavMeshData stores a link only when its start lies within the agent's step of the tile's detail heights,
-			// which Recast lifts one CellHeight above the polygons (rcBuildPolyMeshDetail): every end Detour reads is lifted by
-			// the same CellHeight, so a link whose ends lie on the walkable surface is stored whatever the step, and
-			// MarkConnectedLinks measures each end's reach from there.
+			// dtCreateNavMeshData stores a link only when its start lies within the climb of the tile's detail heights, which lie
+			// up to two cells above the authored surface (the rasterizer rounds a span's top up a cell, and rcBuildPolyMeshDetail
+			// lifts its vertices another): every end Detour reads is lifted by one and a half CellHeights, so for a climb of at
+			// least one cell (the bake refuses a smaller step) a start on the walkable surface passes with half a cell to spare
+			// and cannot tie, and MarkConnectedLinks measures each end's reach from there.
 			DetourLinks links;
-			links.Lift = source.CellHeight;
+			links.Lift = 1.5f * source.CellHeight;
 			for (const NavMeshTileLink& link : tile.Links)
 				links.Add(link.Start, link.End, link);
 			for (const NavMeshTileLink& link : tile.Links)
@@ -408,7 +412,11 @@ namespace Engine {
 			parameters.tileY = tile.Z;
 			parameters.walkableHeight = source.Height;
 			parameters.walkableRadius = source.Radius;
-			parameters.walkableClimb = source.MaxStep;
+			// A gridded tile's heightfield starts at its own triangles' lowest cell (the bake's per-tile heights), so the same
+			// height can round apart by float rounding, or a cell, in two tiles' Detour vertices; Detour joins a portal only
+			// within twice the climb (overlapSlabs), so a gridded tile's climb is at least one CellHeight and an agent type of
+			// a smaller step (0 included) keeps its joins. A version 1 tile keeps engine 0.9.0's climb.
+			parameters.walkableClimb = source.IsGridded() ? std::max(source.MaxStep, source.CellHeight) : source.MaxStep;
 			for (int axis = 0; axis < 3; ++axis)
 			{
 				parameters.bmin[axis] = tile.BoundsMin[axis];
@@ -547,13 +555,15 @@ namespace Engine {
 				agent.CumulativeAreasByHeight.push_back(total);
 			}
 			agent.Filter.Bind(agent.LowestHeights, agent.FirstPolygons);
-			// A link's ends reach the agent's step vertically, and a cell for Recast's detail lift.
+			// A link's ends reach the agent's step vertically and a cell: a land point lies between the authored surface and two
+			// cells above it, so a surface end lifted one and a half cells lies within one and a half cells of it.
 			MarkConnectedLinks(agent, linkCount, source.MaxStep + source.CellHeight);
 
 			agent.Query = dtAllocNavMeshQuery();
 			if (agent.Query == nullptr || dtStatusFailed(agent.Query->init(agent.Mesh, static_cast<int>(MaxNavigationQueryNodes))))
 				return MakeError(ErrorCode::OutOfMemory, "Detour could not allocate the navigation query of agent type '{}'", source.Name);
 			agent.Corridor.resize(MaxNavigationPathPolygons);
+			agent.Reached.assign(static_cast<size_t>(agent.PolygonCount), 0);
 			return {};
 		}
 
@@ -897,7 +907,7 @@ namespace Engine {
 		// Detour's findRandomPointAroundCircle walks: never into an off-mesh link, and across a tile's border by the part of
 		// the edge its link covers.
 		const float radiusSquared = radius * radius;
-		std::vector<uint8_t> reachedFlags(static_cast<size_t>(agent.PolygonCount), 0);
+		std::vector<uint8_t>& reachedFlags = agent.Reached;
 		std::vector<dtPolyRef> reached{ start->Ref };
 		std::vector<size_t> reachedIndices;
 		{
@@ -938,6 +948,8 @@ namespace Engine {
 				reachedIndices.push_back(neighbour);
 			}
 		}
+		for (const size_t polygon : reachedIndices)
+			reachedFlags[polygon] = 0;
 
 		std::vector<double> cumulative;
 		cumulative.reserve(reached.size());

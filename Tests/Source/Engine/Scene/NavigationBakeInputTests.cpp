@@ -618,6 +618,63 @@ namespace Engine {
 			CHECK(refused.error().GetCode() == ErrorCode::Validation);
 			CHECK(refused.error().GetMessageText().contains(link.GetUUID().ToString()));
 		}
+
+		// M51 (the W51.2 review): the bake input refuses a NavLink whose Radius or Cost lies outside the component's ranges,
+		// one placed where a coordinate is not finite, and one beyond the navigation grid's reach, each naming the entity.
+		TEST_CASE("NavigationBakeInput: a NavLink outside its ranges, not finite or beyond the grid's reach is refused, naming it")
+		{
+			Test::AssetTestFixture assets;
+			assets.OpenProject();
+			const auto refused = [&assets](const std::function<void(Entity&)>& edit)
+			{
+				Test::SceneTestFixture fixture;
+				Scene& scene = fixture.GetScene();
+				static_cast<void>(Test::AddNavigationArena(scene));
+				Entity link = Test::AddNavLink(scene, "Leap", glm::vec3(-6.0f, 0.0f, 2.0f), glm::vec3(-6.0f, 0.0f, 5.0f), NavLinkComponent{});
+				edit(link);
+				const Result<NavigationBakeInput> input = CollectNavigationBakeInput(scene, MakeLayers(), assets.GetManager());
+				REQUIRE_FALSE(input.has_value());
+				CHECK(input.error().GetCode() == ErrorCode::Validation);
+				CHECK(input.error().GetMessageText().contains(link.GetUUID().ToString()));
+			};
+			refused([](Entity& link)
+			{
+				link.Patch<NavLinkComponent>([](NavLinkComponent& component)
+				{
+					component.Radius = 0.01f;
+				});
+			});
+			refused([](Entity& link)
+			{
+				link.Patch<NavLinkComponent>([](NavLinkComponent& component)
+				{
+					component.Cost = 0.5f;
+				});
+			});
+			// Two far translations that add up past float's range in the link's world transform.
+			refused([](Entity& link)
+			{
+				Scene& scene = *link.GetScene();
+				Entity parent = scene.CreateEntity("Far");
+				parent.Patch<TransformComponent>([](TransformComponent& transform)
+				{
+					transform.Translation = glm::vec3(3.0e38f, 0.0f, 0.0f);
+				});
+				REQUIRE(scene.SetParent(link, parent, std::nullopt, false).has_value());
+				link.Patch<TransformComponent>([](TransformComponent& transform)
+				{
+					transform.Translation = glm::vec3(3.0e38f, 0.0f, 0.0f);
+				});
+			});
+			// A finite position far beyond the grid's reach.
+			refused([](Entity& link)
+			{
+				link.Patch<TransformComponent>([](TransformComponent& transform)
+				{
+					transform.Translation = glm::vec3(1.0e30f, 0.0f, 0.0f);
+				});
+			});
+		}
 	}
 
 }

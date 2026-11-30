@@ -4,7 +4,9 @@ colliders without a renderer, writes it beside the scene, assigns it in one undo
 byte-identical files; project.validate reports a scene not baked and a bake made stale by a moved wall; a playing editor
 and a scene without a Navigation component are refused; a play session's scripts query the baked mesh through the
 Navigation namespace; and the navigation view (viewport.setOptions navMesh, viewport.screenshot annotate.navMesh) draws
-the mesh's polygon edges."""
+the mesh's polygon edges. M51 (Docs/Decisions/0070-m51-tiled-navigation.md decisions 3D to 3G): navigation.bake reports
+each agent type's tiles and links and the NavLinks it could not join, and Navigation.FindPath reports the links a path
+crosses."""
 
 from __future__ import annotations
 
@@ -126,6 +128,46 @@ class NavigationQueryTests(AutomationTestCase):
                        "return {hit.Clear, hit.Point}")
         self.assertFalse(hit[0])
         self.assertLess(hit[1][0], -4.5)
+        client.call("play.stop")
+
+
+def build_terraces(client: engine_client.EngineClient) -> None:
+    """Two terraces 2 m apart in height whose ledge is the tile border x = 64 m (0.25 m cells), a bidirectional Leap for
+    every agent type across it, and a link whose end hangs 5 m above the upper terrace."""
+    for name, center, height in (("Low", [32, -1, 7], 2), ("High", [96, 0, 7], 4)):
+        client.call("entity.create", {"name": name, "components": {
+            "Transform": {"Translation": center}, "BoxCollider": {"HalfExtents": [32, height / 2, 5]}}})
+    client.call("entity.create", {"name": "Leap", "components": {
+        "Transform": {"Translation": [62, 0, 7]}, "NavLink": {"End": [4, 2, 0], "Kind": "Leap"}}})
+    client.call("entity.create", {"name": "Floating", "components": {
+        "Transform": {"Translation": [62, 0, 5]}, "NavLink": {"End": [4, 7, 0]}}})
+    client.call("entity.create", {"name": "Navigation", "components": {"Navigation": {"AgentTypes": [
+        {"Name": "Goat", "Radius": 0.35, "Height": 1.2, "MaxSlope": 42, "MaxStep": 0.4},
+        {"Name": "Crab", "Radius": 0.2, "Height": 0.4, "MaxSlope": 30, "MaxStep": 0.2}],
+        "CellSize": 0.25, "CellHeight": 0.1}}})
+    client.call("scene.save")
+
+
+class NavigationLinkTests(AutomationTestCase):
+    def test_the_bake_joins_a_link_and_reports_the_one_it_cannot_and_paths_report_their_crossings(self) -> None:
+        # M51 decisions 3D and 3F: the bake stores each NavLink in its start's tile for each agent type and keeps only
+        # those Detour joins at both ends, so the floating one is reported; its tiles lie on the world grid. Decision
+        # 3G: a play session's path across the ledge reports the Leap it crosses, its entity and its kind.
+        client, _ = self.open_editor_with_scene()
+        build_terraces(client)
+        baked = client.call("navigation.bake")
+        self.assertEqual([agent["name"] for agent in baked["agents"]], ["Goat", "Crab"])
+        self.assertEqual([agent["tiles"] for agent in baked["agents"]], [2, 2])
+        self.assertEqual([agent["links"] for agent in baked["agents"]], [1, 1])
+        self.assertEqual([link["name"] for link in baked["unconnectedLinks"]], ["Floating"])
+        self.assertIn("NAV_LINK_INVALID", navigation_codes(client))
+        client.call("scene.save")
+        client.call("play.start", {"lockstep": True})
+        crossed = client.call("script.eval", {"context": "play", "code": (
+            "local path, complete, crossings = Navigation.FindPath(vector.create(10, 0, 7), vector.create(120, 2, 7)) "
+            "return {complete, #crossings, crossings[1].Kind, crossings[1].Link == Scene.FindByName('Leap')}")})
+        crossed = crossed["value"]
+        self.assertEqual(crossed, [True, 1, "Leap", True])
         client.call("play.stop")
 
 

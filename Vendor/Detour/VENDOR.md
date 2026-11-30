@@ -88,9 +88,9 @@ picks a random point first-party from a seeded generator (decision 10).
 
 - `UseDetour()` in `Dependencies.lua`: `externalincludedirs { Vendor/Detour/Include }`, `defines { "DT_VIRTUAL_QUERYFILTER" }`
   (the library's define, above) and, for linking projects, `links { "Detour" }`. Engine, EditorCore, Editor and Tests call
-  it, and the Runtime's projects through `UseRuntimeDependencies()`. `Scripts/CheckBuildConfig.py` compares the `DT_` family (its `VENDOR_ABI_FAMILIES` entry: `DT_VIRTUAL_QUERYFILTER` alike for
-  the library and every consumer) and `NDEBUG`, and `Scripts/Lint.py` bans defining a `DT_` macro in first-party
-  source (`banned-abi-macro`).
+  it, and the Runtime's projects through `UseRuntimeDependencies()`. `Scripts/CheckBuildConfig.py` compares the `DT_`
+  family (its `VENDOR_ABI_FAMILIES` entry: `DT_VIRTUAL_QUERYFILTER` alike for the library and every consumer) and
+  `NDEBUG`, and `Scripts/Lint.py` bans defining a `DT_` macro in first-party source (`banned-abi-macro`).
 - Include as `#include <DetourNavMesh.h>` (and the other headers of `Include/`).
 - Process-level hooks (Architecture §3 rule 5; decision 2): the ProcessContext's Navigation step calls
   `InitializeNavigationRuntime` (`Navigation/NavigationRuntime.h`), which sets `dtAllocSetCustom` (the C runtime's heap,

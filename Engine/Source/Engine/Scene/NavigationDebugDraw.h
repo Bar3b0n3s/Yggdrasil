@@ -45,7 +45,7 @@ namespace Engine {
 	// polygons, and a portal to a tile it does not hold drawn as a border, each end NavigationDebugLift above its vertex, in
 	// agent, tile, polygon and edge order; then each baked link of each agent type's tiles as an arc in its agent type's
 	// colour (opaque), with an arrowhead when one-way, in agent, tile and link order; then (M51) every effectively enabled
-	// NavLink of the scene, in canonical order, as a white arc from the entity to its End (NavigationDebugAuthoredLinkColor),
+	// NavLink of the scene, in canonical order, as a white arc from the entity to its End (NavigationDebugAuthoredLinkColor), with its arrowhead when one-way,
 	// so a link the bake did not join shows. The mesh's part is left out for a scene without such a component, without a
 	// NavMesh, or whose mesh does not load (NAV_MESH_NOT_BAKED reports it). Returns the number of lines appended (the list
 	// drops those past its MaxCommands, counting them). Arithmetic and square roots only. Main thread.

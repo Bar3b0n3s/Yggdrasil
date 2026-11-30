@@ -68,7 +68,7 @@ Every component of the type registry, in canonical component order: the order of
 | `MaterialParameters` | MaterialParameters | Serializable, ScriptVisible, EditorVisible, Removable | Per-entity overrides on top of every material of the entity's MeshRenderer: a tint, an added glow, a texture offset and scroll, a dissolve with a glowing edge, and a dithered fade; they keep instancing and work on skinned meshes. |
 | `Fog` | Fog | Serializable, ScriptVisible, EditorVisible, Removable, UniquePerScene | The scene's distance and height fog, drawn over every surface, terrain, 3D sprite and, optionally, the skybox by view depth (one per scene). |
 | `Navigation` | Navigation | Serializable, EditorVisible, Removable, UniquePerScene | The scene's navigation mesh (one per scene): its agent types and bake settings, and the mesh navigation.bake builds from the scene's static colliders for the Navigation script namespace's queries. |
-| `NavModifier` | Navigation | Serializable, EditorVisible, Removable | A box around the entity that marks the navigation mesh at the next bake: not walkable, or walkable at a cost that paths avoid. |
+| `NavModifier` | Navigation | Serializable, EditorVisible, Removable | A box around the entity that marks the navigation mesh at the next bake: not walkable, walkable at a cost that paths avoid, or cut into height bands that a query's MinY follows. |
 | `NavLink` | Navigation | Serializable, EditorVisible, Removable | An off-mesh link from the entity to End (a jump, a drop) that the next bake joins to the navigation mesh, which paths take and Navigation.FindPath reports so a script plays the leap. |
 | `HingeJoint` | Joints | Serializable, ScriptVisible, EditorVisible, Removable | Joins the body of the RigidBody at or above the entity to another body or the world so it only turns about an axis, like a door or a trap door, with optional limits, motor and breaking. |
 | `SliderJoint` | Joints | Serializable, ScriptVisible, EditorVisible, Removable | Joins the body of the RigidBody at or above the entity to another body or the world so it only moves along an axis without turning, like a piston or a rail, with optional limits, motor and breaking. |
@@ -2009,7 +2009,7 @@ The scene's navigation mesh (one per scene): its agent types and bake settings, 
 
 ## NavModifier
 
-A box around the entity that marks the navigation mesh at the next bake: not walkable, or walkable at a cost that paths avoid.
+A box around the entity that marks the navigation mesh at the next bake: not walkable, walkable at a cost that paths avoid, or cut into height bands that a query's MinY follows.
 
 - Category: Navigation
 - Version: 1
@@ -2019,7 +2019,7 @@ A box around the entity that marks the navigation mesh at the next bake: not wal
 
 | Field | Type | Default | Range | Unit | Notes | Description |
 |---|---|---|---|---|---|---|
-| `Kind` | `NavModifierKind` | `"NotWalkable"` |  |  |  | Whether the box is not walkable or walkable at Cost. |
+| `Kind` | `NavModifierKind` | `"NotWalkable"` |  |  |  | Whether the box is not walkable, walkable at Cost, or cut into HeightBands. |
 | `Cost` | `Float` | `4` | 1 to 10000 |  |  | How many times the distance a path inside the box costs (Kind Cost). |
 | `HalfExtents` | `Vec3` | `[0.5,0.5,0.5]` | 0.01 to 10000 | m |  | Half the box's size along the entity's axes, in metres; the entity's scale applies and its rotation's yaw turns it. |
 

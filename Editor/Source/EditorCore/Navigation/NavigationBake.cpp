@@ -138,14 +138,15 @@ namespace Engine {
 				.Tiles = static_cast<uint32_t>(agent.Tiles.size()),
 				.Links = static_cast<uint32_t>(links) });
 		}
-		// The links the bake left out: those of the input its link table does not name.
+		// The links the bake left out: those of the input its link table does not name (sorted once, searched per link).
+		std::vector<uint64_t> kept;
+		kept.reserve(mesh.Links.size());
+		for (const NavMeshLink& link : mesh.Links)
+			kept.push_back(link.Entity.GetValue());
+		std::sort(kept.begin(), kept.end());
 		for (const NavBakeLink& link : input.Links)
 		{
-			const bool kept = std::any_of(mesh.Links.begin(), mesh.Links.end(), [&link](const NavMeshLink& baked)
-			{
-				return baked.Entity == link.Entity;
-			});
-			if (!kept)
+			if (!std::binary_search(kept.begin(), kept.end(), link.Entity.GetValue()))
 				result.UnconnectedLinks.push_back(link.Entity);
 		}
 		ENGINE_TRY(Utils::CommitNavMeshFile(editor, path, WriteNavMeshSource(mesh), result));

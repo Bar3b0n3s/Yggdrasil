@@ -61,6 +61,9 @@ class PerfTests(unittest.TestCase):
         # M30: the navigation case's budget, about half of FeatureTest's 64 Hz fixed step.
         self.assertEqual(perf.summarize("navigation/150Agents/tickMs", "ms", [4.0]).budget, 8.0)
         self.assertTrue(perf.summarize("navigation/150Agents/tickMs", "ms", [7.0, 9.0, 10.0]).over_budget)
+        # M51: the tiled bake of a 1.6 km field, half the call's 600 s timeout.
+        self.assertEqual(perf.summarize("navigation/Bake1600m/seconds", "s", [40.0]).budget, 300.0)
+        self.assertTrue(perf.summarize("navigation/Bake1600m/seconds", "s", [320.0]).over_budget)
         with self.assertRaises(ValueError):
             perf.summarize("x", "ms", [1.0, math.inf])
 

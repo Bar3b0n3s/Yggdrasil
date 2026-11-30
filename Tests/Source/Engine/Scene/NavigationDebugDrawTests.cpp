@@ -5,6 +5,7 @@
 #include "Engine/Asset/AssetManager.h"
 #include "Engine/Asset/NavMeshData.h"
 #include "Engine/AssetPipeline/EditorAssetManager.h"
+#include "Engine/Core/FileSystem.h"
 #include "Engine/Physics/PhysicsLayers.h"
 #include "Engine/Renderer/DebugDrawList.h"
 #include "Engine/Scene/Components/CameraComponent.h"
@@ -26,7 +27,9 @@
 #include <algorithm>
 #include <cstddef>
 #include <cstdint>
+#include <filesystem>
 #include <span>
+#include <utility>
 #include <variant>
 #include <vector>
 
@@ -288,6 +291,49 @@ namespace Engine {
 			});
 			DebugDrawList unbaked;
 			CHECK(AppendNavigationDebugDraw(scene, setup.GetEditor().GetAssets(), unbaked) == authoredLines);
+		}
+
+		// The review of W51.1 (Docs/Decisions/0070-m51-tiled-navigation.md decision 3H): a portal whose neighbouring tile the agent
+		// type does not hold is drawn as a border, in the border colour; with that tile held, the shared edge is drawn once, from
+		// the lower tile, in the interior colour.
+		TEST_CASE("NavigationDebugDraw: a portal to a tile the mesh does not hold is drawn as a border")
+		{
+			Test::AutomationFixture setup("NavigationDebugDrawMissingTile");
+			static_cast<void>(BakeArena(setup));
+			const std::filesystem::path file = setup.GetEditorFixture().GetProjectRoot() / "Assets/Navigation/Scenes/Main.navmesh";
+			// The mesh written over the scene's bake: the number of lines drawn, and the colours of those along x = 64 m.
+			const auto draw = [&setup, &file](const NavMeshData& mesh)
+			{
+				REQUIRE(FileSystem::WriteFileAtomic(file, WriteNavMeshSource(mesh), {}).has_value());
+				const Result<Json> reimported = setup.Call("asset.reimport", Json{ { "asset", "Assets/Navigation/Scenes/Main.navmesh" } });
+				REQUIRE_MESSAGE(reimported.has_value(), reimported.error().ToString());
+				DebugDrawList debug;
+				const size_t lines = AppendNavigationDebugDraw(setup.GetEditor().GetScene(), setup.GetEditor().GetAssets(), debug);
+				std::vector<glm::vec4> colors;
+				for (const DebugDrawCommand& command : debug.GetCommands())
+				{
+					const DebugLine* line = std::get_if<DebugLine>(&command.Shape);
+					REQUIRE(line != nullptr);
+					if (line->From.x == 64.0f && line->To.x == 64.0f)
+						colors.push_back(command.Color);
+				}
+				return std::pair(lines, colors);
+			};
+			// Tile (0, 0) alone: its +X portal faces no tile, so its four edges are borders.
+			NavMeshData alone = Test::MakeGriddedTestMesh(0, 0, 2, true);
+			alone.Agents[0].Tiles.pop_back();
+			REQUIRE(ValidateNavMeshData(alone).has_value());
+			const auto [aloneLines, aloneColors] = draw(alone);
+			CHECK(aloneLines == 4);
+			REQUIRE(aloneColors.size() == 1);
+			CHECK(aloneColors[0] == GetNavigationDebugColor(0, true));
+			// Both tiles: the portal once, from tile (0, 0), between polygons.
+			const NavMeshData joined = Test::MakeGriddedTestMesh(0, 0, 2, true);
+			REQUIRE(ValidateNavMeshData(joined).has_value());
+			const auto [joinedLines, joinedColors] = draw(joined);
+			CHECK(joinedLines == 7);
+			REQUIRE(joinedColors.size() == 1);
+			CHECK(joinedColors[0] == GetNavigationDebugColor(0, false));
 		}
 	}
 

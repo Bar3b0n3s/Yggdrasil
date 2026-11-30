@@ -684,6 +684,8 @@ namespace Engine {
 
 	int64_t FindNavTileCoordinate(float coordinate, float cellSize)
 	{
+		ENGINE_CORE_ASSERT(std::isfinite(coordinate) && std::abs(static_cast<double>(coordinate)) <= static_cast<double>(MaxNavTileReach),
+			"FindNavTileCoordinate's coordinate {} is finite and within the grid's reach", coordinate);
 		int64_t tile = static_cast<int64_t>(std::floor(static_cast<double>(coordinate) / GetNavTileWidth(cellSize)));
 		// The bounds are rounded to float: the tile whose float bounds hold the coordinate, one either side of the quotient's.
 		if (coordinate < GetNavTileBounds(tile, 0, cellSize).Min.x)

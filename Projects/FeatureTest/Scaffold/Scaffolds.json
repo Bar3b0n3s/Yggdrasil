@@ -701,6 +701,16 @@
 			"Renderer": "none"
 		},
 		{
+			"File": "NavigationLinks.jsonl",
+			"IdSeed": 4801,
+			"Renderer": "none"
+		},
+		{
+			"File": "NavigationLinksReplay.jsonl",
+			"IdSeed": 4802,
+			"Renderer": "none"
+		},
+		{
 			"File": "Suites.jsonl",
 			"IdSeed": 1515,
 			"Renderer": "none"

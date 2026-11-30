@@ -137,12 +137,13 @@ namespace Engine {
 			.Generate(&Utils::MakeNavigationValid);
 
 		RegisterComponent<NavModifierComponent>(registry, "NavModifier",
-			"A box around the entity that marks the navigation mesh at the next bake: not walkable, or walkable at a cost that paths avoid.")
+			"A box around the entity that marks the navigation mesh at the next bake: not walkable, walkable at a cost that paths avoid, or cut into "
+			"height bands that a query's MinY follows.")
 			.Category("Navigation")
 			.Version(1)
 			.RemoveFlags(ComponentFlags::ScriptVisible)
 			.Requires<TransformComponent>()
-			.Field("Kind", &NavModifierComponent::Kind, "Whether the box is not walkable or walkable at Cost.")
+			.Field("Kind", &NavModifierComponent::Kind, "Whether the box is not walkable, walkable at Cost, or cut into HeightBands.")
 			.Field("Cost", &NavModifierComponent::Cost, "How many times the distance a path inside the box costs (Kind Cost).",
 				{ .Min = 1.0, .Max = static_cast<double>(MaxNavAreaCost) })
 			.Field("HalfExtents", &NavModifierComponent::HalfExtents,

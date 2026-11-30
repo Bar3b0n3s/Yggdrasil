@@ -940,9 +940,9 @@ namespace Engine {
 		TEST_CASE("NavMeshData: 10,000 seeded mutations of a payload never crash" * doctest::test_suite(Test::FuzzSuite))
 		{
 			const std::vector<Buffer> payloads = { SerializeNavMeshPayload(MakeMesh()), SerializeNavMeshPayload(MakeLinkedMesh()) };
-			const Result<Buffer> baked = FileSystem::ReadFile(Test::GetTestDataPath("Navigation/NavigationV1.navmesh"));
-			REQUIRE_MESSAGE(baked.has_value(), baked.error().ToString());
-			const std::vector<Buffer> sources = { WriteVersion1Source(MakeMesh(), false), *baked };
+			const Result<Buffer> fixture = FileSystem::ReadFile(Test::GetTestDataPath("Navigation/NavigationV1.navmesh"));
+			REQUIRE_MESSAGE(fixture.has_value(), fixture.error().ToString());
+			const std::vector<Buffer> sources = { WriteVersion1Source(MakeMesh(), false), *fixture };
 			for (const Buffer& payload : payloads)
 				REQUIRE(DeserializeNavMeshPayload(payload).has_value());
 			for (const Buffer& source : sources)

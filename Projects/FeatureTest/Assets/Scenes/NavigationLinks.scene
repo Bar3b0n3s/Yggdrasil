@@ -1,0 +1,339 @@
+{
+	"Format": "Scene",
+	"Version": 1,
+	"Name": "NavigationLinks",
+	"Seed": 0,
+	"ComponentVersions": {
+		"Transform": 1,
+		"MeshRenderer": 1,
+		"Camera": 1,
+		"DirectionalLight": 1,
+		"BoxCollider": 1,
+		"Script": 2,
+		"Navigation": 1,
+		"NavModifier": 1,
+		"NavLink": 1
+	},
+	"Entities": [
+		{
+			"ID": "2d0599e0f98863ee",
+			"Name": "Camera",
+			"Parent": null,
+			"Active": true,
+			"Tags": [],
+			"Components": {
+				"Transform": {
+					"Translation": [0, 70, 95],
+					"Rotation": [-0.32556817, 0, 0, 0.94551855],
+					"Scale": [1, 1, 1]
+				},
+				"Camera": {
+					"Projection": "Perspective",
+					"VerticalFov": 60,
+					"OrthographicSize": 10,
+					"NearClip": 0.1,
+					"FarClip": 1000,
+					"Primary": true,
+					"Clear": "Color",
+					"ClearColor": [0.2, 0.22, 0.26]
+				}
+			}
+		},
+		{
+			"ID": "d074a82a03c5a1bf",
+			"Name": "Sun",
+			"Parent": null,
+			"Active": true,
+			"Tags": [],
+			"Components": {
+				"Transform": {
+					"Translation": [0, 0, 0],
+					"Rotation": [-0.45080334, 0.19198428, 0.099940695, 0.86598516],
+					"Scale": [1, 1, 1]
+				},
+				"DirectionalLight": {
+					"Color": [1, 1, 1],
+					"Intensity": 2,
+					"CastShadows": false,
+					"ShadowDistance": 100,
+					"CascadeCount": 4,
+					"CascadeSplitLambda": 0.75,
+					"LightAngle": 1,
+					"DepthBias": 1,
+					"NormalBias": 1
+				}
+			}
+		},
+		{
+			"ID": "bed2e2c34f012dc3",
+			"Name": "LowTerrace",
+			"Parent": null,
+			"Active": true,
+			"Tags": [],
+			"Components": {
+				"Transform": {
+					"Translation": [-40, -1, 0],
+					"Rotation": [0, 0, 0, 1],
+					"Scale": [40, 2, 60]
+				},
+				"MeshRenderer": {
+					"Mesh": "0000000000000101",
+					"Materials": [],
+					"CastShadows": true,
+					"ReceiveShadows": true,
+					"Visible": true
+				},
+				"BoxCollider": {
+					"HalfExtents": [0.5, 0.5, 0.5],
+					"Offset": [0, 0, 0],
+					"Rotation": [0, 0, 0, 1],
+					"IsTrigger": false
+				}
+			}
+		},
+		{
+			"ID": "3ac002e4120205a3",
+			"Name": "MidTerrace",
+			"Parent": null,
+			"Active": true,
+			"Tags": [],
+			"Components": {
+				"Transform": {
+					"Translation": [0, 0, 0],
+					"Rotation": [0, 0, 0, 1],
+					"Scale": [40, 4, 60]
+				},
+				"MeshRenderer": {
+					"Mesh": "0000000000000101",
+					"Materials": [],
+					"CastShadows": true,
+					"ReceiveShadows": true,
+					"Visible": true
+				},
+				"BoxCollider": {
+					"HalfExtents": [0.5, 0.5, 0.5],
+					"Offset": [0, 0, 0],
+					"Rotation": [0, 0, 0, 1],
+					"IsTrigger": false
+				}
+			}
+		},
+		{
+			"ID": "57303834b0c8319d",
+			"Name": "HighTerrace",
+			"Parent": null,
+			"Active": true,
+			"Tags": [],
+			"Components": {
+				"Transform": {
+					"Translation": [40, 1, 0],
+					"Rotation": [0, 0, 0, 1],
+					"Scale": [40, 6, 60]
+				},
+				"MeshRenderer": {
+					"Mesh": "0000000000000101",
+					"Materials": [],
+					"CastShadows": true,
+					"ReceiveShadows": true,
+					"Visible": true
+				},
+				"BoxCollider": {
+					"HalfExtents": [0.5, 0.5, 0.5],
+					"Offset": [0, 0, 0],
+					"Rotation": [0, 0, 0, 1],
+					"IsTrigger": false
+				}
+			}
+		},
+		{
+			"ID": "3d6a4c5c301e202f",
+			"Name": "Beach",
+			"Parent": null,
+			"Active": true,
+			"Tags": [],
+			"Components": {
+				"Transform": {
+					"Translation": [-40, -0.966722, 34.906673],
+					"Rotation": [0.087155744, 0, 0, 0.9961947],
+					"Scale": [40, 0.2, 10]
+				},
+				"MeshRenderer": {
+					"Mesh": "0000000000000101",
+					"Materials": [],
+					"CastShadows": true,
+					"ReceiveShadows": true,
+					"Visible": true
+				},
+				"BoxCollider": {
+					"HalfExtents": [0.5, 0.5, 0.5],
+					"Offset": [0, 0, 0],
+					"Rotation": [0, 0, 0, 1],
+					"IsTrigger": false
+				}
+			}
+		},
+		{
+			"ID": "aeaf89c1eacb037b",
+			"Name": "Tide",
+			"Parent": null,
+			"Active": true,
+			"Tags": [],
+			"Components": {
+				"Transform": {
+					"Translation": [-40, -1, 35],
+					"Rotation": [0, 0, 0, 1],
+					"Scale": [1, 1, 1]
+				},
+				"NavModifier": {
+					"Kind": "HeightBands",
+					"Cost": 4,
+					"HalfExtents": [20, 2, 6]
+				}
+			}
+		},
+		{
+			"ID": "c0f5edfc12243882",
+			"Name": "Leap",
+			"Parent": null,
+			"Active": true,
+			"Tags": [],
+			"Components": {
+				"Transform": {
+					"Translation": [-22, 0, 10],
+					"Rotation": [0, 0, 0, 1],
+					"Scale": [1, 1, 1]
+				},
+				"NavLink": {
+					"End": [4, 2, 0],
+					"Bidirectional": true,
+					"Radius": 0.5,
+					"Cost": 1,
+					"AgentTypes": [],
+					"Kind": "Leap"
+				}
+			}
+		},
+		{
+			"ID": "f822dbbab20f0e12",
+			"Name": "Drop",
+			"Parent": null,
+			"Active": true,
+			"Tags": [],
+			"Components": {
+				"Transform": {
+					"Translation": [22, 4, -10],
+					"Rotation": [0, 0, 0, 1],
+					"Scale": [1, 1, 1]
+				},
+				"NavLink": {
+					"End": [-4, -2, 0],
+					"Bidirectional": false,
+					"Radius": 0.75,
+					"Cost": 2,
+					"AgentTypes": ["Goat"],
+					"Kind": "Drop"
+				}
+			}
+		},
+		{
+			"ID": "14819abc66f928a2",
+			"Name": "Navigation",
+			"Parent": null,
+			"Active": true,
+			"Tags": [],
+			"Components": {
+				"Transform": {
+					"Translation": [0, 0, 0],
+					"Rotation": [0, 0, 0, 1],
+					"Scale": [1, 1, 1]
+				},
+				"Navigation": {
+					"NavMesh": "4de4b50146d66f58",
+					"AgentTypes": [
+						{
+							"Name": "Goat",
+							"Radius": 0.35,
+							"Height": 1.2,
+							"MaxSlope": 42,
+							"MaxStep": 0.4
+						},
+						{
+							"Name": "Crab",
+							"Radius": 0.2,
+							"Height": 0.4,
+							"MaxSlope": 30,
+							"MaxStep": 0.2
+						}
+					],
+					"Layers": [],
+					"CellSize": 0.25,
+					"CellHeight": 0.1,
+					"MinRegionArea": 1
+				}
+			}
+		},
+		{
+			"ID": "7bd53c818698b7ad",
+			"Name": "Guide",
+			"Parent": null,
+			"Active": true,
+			"Tags": [],
+			"Components": {
+				"Transform": {
+					"Translation": [38, 4, 0],
+					"Rotation": [0, 0, 0, 1],
+					"Scale": [1, 1, 1]
+				},
+				"MeshRenderer": {
+					"Mesh": "0000000000000102",
+					"Materials": [],
+					"CastShadows": true,
+					"ReceiveShadows": true,
+					"Visible": true
+				},
+				"Script": {
+					"Scripts": [
+						{
+							"Script": "02f81c9a5ac62b67",
+							"Fields": {},
+							"ExecutionOrder": 0
+						}
+					]
+				}
+			}
+		},
+		{
+			"ID": "21636cf9497d37fa",
+			"Name": "Goat",
+			"Parent": null,
+			"Active": true,
+			"Tags": [],
+			"Components": {
+				"Transform": {
+					"Translation": [40, 4, 4],
+					"Rotation": [0, 0, 0, 1],
+					"Scale": [1, 1, 1]
+				},
+				"MeshRenderer": {
+					"Mesh": "0000000000000101",
+					"Materials": [],
+					"CastShadows": true,
+					"ReceiveShadows": true,
+					"Visible": true
+				},
+				"Script": {
+					"Scripts": [
+						{
+							"Script": "bfee4a828ebbe730",
+							"Fields": {
+								"RepathTicks": 24,
+								"Speed": 6.5
+							},
+							"ExecutionOrder": 0
+						}
+					]
+				}
+			}
+		}
+	]
+}

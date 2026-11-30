@@ -925,6 +925,64 @@ namespace Engine {
 			Scope<NavigationWorld> world = CreateWorld(*mesh);
 			CHECK(DigestQueries(*world, mesh->Agents.size()) == 0x0ea1d64ab2d25e0eULL);
 		}
+
+		// The review of W51.1 (Docs/Decisions/0070-m51-tiled-navigation.md departure (c)): a connection that lands in another
+		// tile takes three links in its own tile, of which Detour budgets two; five from one square tile, each into its own
+		// unjoined rectangle of the next tile, all join only because the tile's Detour data also reads each of them reversed
+		// (without it the fifth finds no link for its end: 4 edges + 5 x 2 links budgeted, 15 used).
+		TEST_CASE("NavigationWorld: every link of a tile that lands in the next tile joins, however few edges the tile has")
+		{
+			NavMeshData mesh = Test::MakeGriddedTestMesh(0, 0, 2, false);
+			NavMeshAgent& agent = mesh.Agents[0];
+			NavMeshTile& strips = agent.Tiles[1];
+			constexpr uint16_t N = NavMeshNullIndex;
+			constexpr uint16_t T = static_cast<uint16_t>(NavTileCells);
+			constexpr std::array<uint16_t, 6> Edges = { 0, 51, 102, 153, 204, T };
+			strips.Vertices.clear();
+			strips.Polygons.clear();
+			strips.Areas.clear();
+			strips.DetailMeshes.clear();
+			strips.DetailVertices.clear();
+			strips.DetailTriangles.clear();
+			for (const uint16_t z : Edges)
+				strips.Vertices.insert(strips.Vertices.end(), { 0, 0, z, T, 0, z });
+			std::vector<float> middles;
+			for (uint16_t strip = 0; strip + 1 < Edges.size(); ++strip)
+			{
+				// Corners (0, z0), (0, z1), (T, z1), (T, z0) as the square's, every edge a border.
+				const uint16_t low = static_cast<uint16_t>(2 * strip);
+				const uint16_t high = static_cast<uint16_t>(2 * strip + 2);
+				const std::array<uint16_t, 4> corners = { low, high, static_cast<uint16_t>(high + 1), static_cast<uint16_t>(low + 1) };
+				strips.Polygons.insert(strips.Polygons.end(), { corners[0], corners[1], corners[2], corners[3], N, N, N, N, N, N, N, N });
+				strips.Areas.push_back(NavMeshWalkableArea);
+				strips.DetailMeshes.insert(strips.DetailMeshes.end(), { 4u * strip, 4u, 2u * strip, 2u });
+				for (const uint16_t vertex : corners)
+				{
+					const glm::vec3 position = GetNavMeshVertexPosition(agent, strips, vertex);
+					strips.DetailVertices.insert(strips.DetailVertices.end(), { position.x, position.y, position.z });
+				}
+				strips.DetailTriangles.insert(strips.DetailTriangles.end(), { 0, 1, 2, 0x05, 0, 2, 3, 0x14 });
+				const float z = 0.5f * agent.CellSize * static_cast<float>(Edges[strip] + Edges[strip + 1]);
+				middles.push_back(z);
+				mesh.Links.push_back(NavMeshLink{ .Entity = UUID(100 + strip), .Kind = "Leap" });
+				agent.Tiles[0].Links.push_back(
+					NavMeshTileLink{ .Start = glm::vec3(60.0f, 0.0f, z), .End = glm::vec3(68.0f, 0.0f, z), .Bidirectional = false, .Link = strip });
+			}
+			const Status valid = ValidateNavMeshData(mesh);
+			REQUIRE_MESSAGE(valid.has_value(), valid.error().ToString());
+			Scope<NavigationWorld> world = CreateWorld(mesh);
+			for (uint32_t strip = 0; strip < middles.size(); ++strip)
+			{
+				CAPTURE(strip);
+				CHECK(world->IsLinkConnected(0, strip));
+				const std::optional<NavigationPath> path =
+					world->FindPath(0, glm::vec3(30.0f, 0.0f, middles[strip]), glm::vec3(100.0f, 0.0f, middles[strip]), AnyCorners);
+				REQUIRE(path.has_value());
+				CHECK(path->Complete);
+				REQUIRE(path->Crossings.size() == 1);
+				CHECK(path->Crossings[0].Link == strip);
+			}
+		}
 	}
 
 }

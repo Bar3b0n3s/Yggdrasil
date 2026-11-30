@@ -4,7 +4,6 @@
 #include "Engine/Core/Buffer.h"
 #include "Engine/Core/Result.h"
 #include "Engine/Core/UUID.h"
-#include "Engine/Scene/Components/NavLinkComponent.h"
 #include "Engine/Scene/Components/NavModifierComponent.h"
 #include "Engine/Scene/Components/NavigationComponent.h"
 

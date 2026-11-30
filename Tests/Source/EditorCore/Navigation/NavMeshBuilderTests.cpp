@@ -361,10 +361,13 @@ namespace Engine {
 			assets.OpenProject();
 			Test::SceneTestFixture fixture;
 			static_cast<void>(Test::AddNavigationArena(fixture.GetScene()));
+			// M51 (the W51.2 review): with a link from the floor to the platform, which every worker count keeps.
+			static_cast<void>(Test::AddNavLink(fixture.GetScene(), "Hop", glm::vec3(6.0f, 0.0f, 1.0f), glm::vec3(6.0f, 2.0f, 4.0f), NavLinkComponent{ .Kind = "Hop" }));
 			const NavigationBakeInput input = CollectInput(fixture.GetScene(), assets.GetManager());
 			const Result<NavMeshData> alone = BuildNavMesh(input);
 			REQUIRE_MESSAGE(alone.has_value(), alone.error().ToString());
 			REQUIRE(alone->Agents[0].Tiles.size() == 4);
+			REQUIRE(alone->Links.size() == 1);
 			const Buffer expected = WriteNavMeshSource(*alone);
 			MainThreadQueue queue;
 			for (const uint32_t workers : { 0U, 1U, 4U })
@@ -581,6 +584,24 @@ namespace Engine {
 				const Result<NavMeshData> unmarked = BuildNavMesh(modifier);
 				REQUIRE_FALSE(unmarked.has_value());
 				CHECK(unmarked.error().GetCode() == ErrorCode::Validation);
+				// M51: a link's end, radius or cost.
+				NavigationBakeInput link = input;
+				link.Links.push_back(NavBakeLink{ .Entity = UUID(7), .Start = glm::vec3(0.2f, 0.0f, 0.2f), .End = glm::vec3(bad, 0.0f, 0.2f), .Kind = "Jump" });
+				const Result<NavMeshData> unlinked = BuildNavMesh(link);
+				REQUIRE_FALSE(unlinked.has_value());
+				CHECK(unlinked.error().GetCode() == ErrorCode::Validation);
+				CHECK(unlinked.error().GetMessageText().contains(UUID(7).ToString()));
+			}
+			// M51 (the W51.2 review): a finite link end beyond the grid's reach is refused before its tile is computed.
+			for (const float far : { 16385.0f, -1.0e30f })
+			{
+				CAPTURE(far);
+				NavigationBakeInput link = input;
+				link.Links.push_back(NavBakeLink{ .Entity = UUID(8), .Start = glm::vec3(0.2f, 0.0f, 0.2f), .End = glm::vec3(0.2f, 0.0f, far), .Kind = "Jump" });
+				const Result<NavMeshData> refused = BuildNavMesh(link);
+				REQUIRE_FALSE(refused.has_value());
+				CHECK(refused.error().GetCode() == ErrorCode::Validation);
+				CHECK_FALSE(refused.error().GetHint().empty());
 			}
 			CHECK(GetLiveNavMeshBuildAllocationCount() == 0);
 		}
@@ -769,10 +790,17 @@ namespace Engine {
 			});
 			tide.AddComponent<NavModifierComponent>(NavModifierComponent{ .Kind = NavModifierKind::HeightBands, .HalfExtents = glm::vec3(6.5f, 3.0f, 3.0f) });
 			AddModifier(scene, "Mud", glm::vec2(-6.0f, -6.0f), glm::vec2(1.0f), NavModifierKind::Cost, 3.0f);
+			// A Cost box inside the bands' box, over the beach: it wins (decision 3E).
+			Entity pool = scene.CreateEntity("Pool");
+			pool.Patch<TransformComponent>([](TransformComponent& transform)
+			{
+				transform.Translation = glm::vec3(15.0f, -1.0f, 0.0f);
+			});
+			pool.AddComponent<NavModifierComponent>(NavModifierComponent{ .Kind = NavModifierKind::Cost, .Cost = 5.0f, .HalfExtents = glm::vec3(1.5f, 1.0f, 1.5f) });
 			const Result<NavMeshData> built = BuildNavMesh(CollectInput(scene, assets.GetManager()));
 			REQUIRE_MESSAGE(built.has_value(), built.error().ToString());
 			// The costs first, then the bands' two areas, each costing 1.
-			REQUIRE(built->AreaCosts == std::vector<float>{ 3.0f, 1.0f, 1.0f });
+			REQUIRE(built->AreaCosts == std::vector<float>{ 3.0f, 5.0f, 1.0f, 1.0f });
 			const NavMeshAgent& agent = built->Agents[0];
 			size_t banded = 0;
 			for (const NavMeshTile& tile : agent.Tiles)
@@ -780,7 +808,7 @@ namespace Engine {
 				for (size_t polygon = 0; polygon < tile.GetPolygonCount(); ++polygon)
 				{
 					const uint8_t area = tile.Areas[polygon];
-					if (area != 2 && area != 3)
+					if (area != 3 && area != 4)
 						continue;
 					++banded;
 					// A banded polygon's vertices lie within a band and a cell of each other in height.
@@ -798,6 +826,138 @@ namespace Engine {
 			CHECK(banded > 4);
 			CHECK(FindAreaAt(agent, glm::vec2(-6.0f, 6.0f)) == std::optional<uint8_t>(NavMeshWalkableArea));
 			CHECK(FindAreaAt(agent, glm::vec2(-6.0f, -6.0f)) == std::optional<uint8_t>(1));
+			CHECK(FindAreaAt(agent, glm::vec2(15.0f, 0.0f)) == std::optional<uint8_t>(2));
+		}
+
+		// The reviews of W51.1 and W51.2: each tile's heightfield starts at its own lowest cell, so a floor's height can round
+		// apart in two tiles' Detour vertices by float rounding or a cell; Detour joins a portal within twice the climb, so an
+		// agent type of the smallest step a bake takes, one CellHeight, still crosses a flat floor's tile border beside a deep
+		// block in one tile.
+		TEST_CASE("NavMeshBuilder: tiles whose heightfields start at different heights stay joined for an agent type that steps one cell")
+		{
+			Test::AssetTestFixture assets;
+			assets.OpenProject();
+			for (const float depth : { 1.3f, 2.7f, 5.9f, 7.8f, 11.3f })
+			{
+				CAPTURE(depth);
+				Test::SceneTestFixture fixture;
+				Scene& scene = fixture.GetScene();
+				// A floor across the tile border x = 0, and in tile 0 only a block whose bottom lies `depth` below the floor's.
+				static_cast<void>(Test::AddBoxBody(scene, "Floor", glm::vec3(0.0f, -0.5f, 10.0f), glm::vec3(20.0f, 0.5f, 8.0f), std::nullopt));
+				static_cast<void>(Test::AddBoxBody(scene, "Block", glm::vec3(40.0f, -0.5f - depth, 10.0f), glm::vec3(0.5f), std::nullopt));
+				Entity navigation = scene.CreateEntity("Navigation");
+				NavigationComponent settings;
+				settings.AgentTypes = { NavAgentType{ .Name = "Flat", .Radius = 0.3f, .Height = 1.0f, .MaxSlope = 30.0f, .MaxStep = 0.1f } };
+				settings.CellSize = 0.25f;
+				settings.CellHeight = 0.1f;
+				navigation.AddComponent<NavigationComponent>(settings);
+				const Result<NavMeshData> built = BuildNavMesh(CollectInput(scene, assets.GetManager()));
+				REQUIRE_MESSAGE(built.has_value(), built.error().ToString());
+				const NavMeshAgent& agent = built->Agents[0];
+				REQUIRE(agent.Tiles.size() == 2);
+				CHECK(agent.Tiles[0].BoundsMin.y != agent.Tiles[1].BoundsMin.y);
+				Result<Scope<NavigationWorld>> world = NavigationWorld::Create(*built);
+				REQUIRE_MESSAGE(world.has_value(), world.error().ToString());
+				const std::optional<NavigationPath> path = (*world)->FindPath(0, glm::vec3(-10.0f, 0.0f, 10.0f), glm::vec3(10.0f, 0.0f, 10.0f), 64);
+				REQUIRE(path.has_value());
+				CHECK(path->Complete);
+			}
+		}
+
+		// M51 (the W51.2 review, the lead's decision): a step below one CellHeight is refused, naming both values in the hint,
+		// and a step of exactly one cell bakes.
+		TEST_CASE("NavMeshBuilder: an agent type that steps less than one CellHeight is refused with a hint")
+		{
+			Test::AssetTestFixture assets;
+			assets.OpenProject();
+			for (const float step : { 0.0f, 0.05f, 0.1f })
+			{
+				CAPTURE(step);
+				Test::SceneTestFixture fixture;
+				AddFloor(fixture.GetScene(), NavAgentType{ .Name = "Low", .MaxStep = step });
+				const Result<NavMeshData> built = BuildNavMesh(CollectInput(fixture.GetScene(), assets.GetManager()));
+				if (step < NavigationComponent{}.CellHeight)
+				{
+					REQUIRE_FALSE(built.has_value());
+					CHECK(built.error().GetCode() == ErrorCode::Validation);
+					CHECK_FALSE(built.error().GetHint().empty());
+				}
+				else
+				{
+					REQUIRE_MESSAGE(built.has_value(), built.error().ToString());
+					CHECK(FindAgent(*built, "Low").GetPolygonCount() > 0);
+				}
+			}
+		}
+
+		// M51 (the W51.2 review): Detour stores a link's start within the climb of its tile's detail heights, which lie up to
+		// two cells above the authored surface; the ends Detour reads are lifted a cell and a half, so a link on the floor joins
+		// for the smallest step a bake takes, one cell, whatever its height on the lattice.
+		TEST_CASE("NavMeshBuilder: a link on the walkable surface joins for an agent type that steps exactly one cell")
+		{
+			Test::AssetTestFixture assets;
+			assets.OpenProject();
+			for (const float lift : { 0.0f, 0.02f, 0.05f, 0.08f })
+			{
+				CAPTURE(lift);
+				Test::SceneTestFixture fixture;
+				Scene& scene = fixture.GetScene();
+				// Two terraces 2 m apart in height, their tops `lift` above the lattice, their ledge on the tile border x = 64 m.
+				static_cast<void>(Test::AddBoxBody(scene, "Low", glm::vec3(32.0f, lift - 1.0f, 7.0f), glm::vec3(32.0f, 1.0f, 5.0f), std::nullopt));
+				static_cast<void>(Test::AddBoxBody(scene, "High", glm::vec3(96.0f, lift, 7.0f), glm::vec3(32.0f, 2.0f, 5.0f), std::nullopt));
+				const Entity leap = Test::AddNavLink(scene, "Leap", glm::vec3(62.0f, lift, 7.0f), glm::vec3(66.0f, lift + 2.0f, 7.0f), NavLinkComponent{ .Kind = "Leap" });
+				Entity navigation = scene.CreateEntity("Navigation");
+				NavigationComponent settings;
+				settings.AgentTypes = { NavAgentType{ .Name = "Step", .Radius = 0.2f, .Height = 0.4f, .MaxSlope = 30.0f, .MaxStep = 0.1f } };
+				settings.CellSize = 0.25f;
+				settings.CellHeight = 0.1f;
+				navigation.AddComponent<NavigationComponent>(settings);
+				const Result<NavMeshData> built = BuildNavMesh(CollectInput(scene, assets.GetManager()));
+				REQUIRE_MESSAGE(built.has_value(), built.error().ToString());
+				REQUIRE(built->Links.size() == 1);
+				CHECK(built->Links[0].Entity == leap.GetUUID());
+				Result<Scope<NavigationWorld>> world = NavigationWorld::Create(*built);
+				REQUIRE_MESSAGE(world.has_value(), world.error().ToString());
+				CHECK((*world)->IsLinkConnected(0, 0));
+				const std::optional<NavigationPath> path = (*world)->FindPath(0, glm::vec3(30.0f, lift, 7.0f), glm::vec3(100.0f, lift + 2.0f, 7.0f), 64);
+				REQUIRE(path.has_value());
+				CHECK(path->Complete);
+				CHECK(path->Crossings.size() == 1);
+			}
+		}
+
+		// M51 (the W51.2 review): a tile holds at most MaxNavMeshTileLinks links, and a mesh MaxNavMeshLinks: more is refused
+		// with a hint, naming the NavLink that does not fit.
+		TEST_CASE("NavMeshBuilder: a tile past its link cap, and more NavLinks than a mesh holds, are refused with a hint")
+		{
+			Test::AssetTestFixture assets;
+			assets.OpenProject();
+			Test::SceneTestFixture fixture;
+			AddFloor(fixture.GetScene());
+			const NavigationBakeInput floor = CollectInput(fixture.GetScene(), assets.GetManager());
+			NavigationBakeInput capped = floor;
+			for (uint32_t index = 0; index <= MaxNavMeshTileLinks; ++index)
+			{
+				// Every start in tile (0, 0): the floor's quarter of z in [0.5, 8] m at its 51.2 m tiles.
+				const float z = 0.5f + 7.5f * static_cast<float>(index) / static_cast<float>(MaxNavMeshTileLinks);
+				capped.Links.push_back(NavBakeLink{ .Entity = UUID(1000 + index), .Start = glm::vec3(1.0f, 0.0f, z), .End = glm::vec3(3.0f, 0.0f, z), .Kind = "Jump" });
+			}
+			const Result<NavMeshData> refused = BuildNavMesh(capped);
+			REQUIRE_FALSE(refused.has_value());
+			CHECK(refused.error().GetCode() == ErrorCode::Validation);
+			CHECK_FALSE(refused.error().GetHint().empty());
+			CHECK(refused.error().GetMessageText().contains(UUID(1000 + MaxNavMeshTileLinks).ToString()));
+			// The cap less one fits in the tile.
+			capped.Links.pop_back();
+			const Result<NavMeshData> fits = BuildNavMesh(capped);
+			REQUIRE_MESSAGE(fits.has_value(), fits.error().ToString());
+			// More NavLinks than the link table holds are refused before the bake.
+			NavigationBakeInput many = floor;
+			many.Links.resize(MaxNavMeshLinks + 1, NavBakeLink{ .Start = glm::vec3(1.0f, 0.0f, 1.0f), .End = glm::vec3(3.0f, 0.0f, 1.0f), .Kind = "Jump" });
+			const Result<NavMeshData> crowded = BuildNavMesh(many);
+			REQUIRE_FALSE(crowded.has_value());
+			CHECK(crowded.error().GetCode() == ErrorCode::Validation);
+			CHECK_FALSE(crowded.error().GetHint().empty());
 		}
 	}
 

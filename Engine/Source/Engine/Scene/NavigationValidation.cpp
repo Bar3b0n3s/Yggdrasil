@@ -46,7 +46,15 @@ namespace Engine {
 			std::vector<std::string> names;
 			for (const NavAgentType& agent : settings.AgentTypes)
 				names.push_back(agent.Name);
-			scene.ForEachCanonical([&scene, &names, &settings, mesh, &issues](ConstEntity entity)
+			// The link table's entities, sorted once and searched per link.
+			std::vector<uint64_t> held;
+			if (mesh != nullptr)
+			{
+				for (const NavMeshLink& link : mesh->Links)
+					held.push_back(link.Entity.GetValue());
+				std::sort(held.begin(), held.end());
+			}
+			scene.ForEachCanonical([&scene, &names, &settings, mesh, &held, &issues](ConstEntity entity)
 			{
 				if (!entity.IsActive())
 					return;
@@ -75,7 +83,21 @@ namespace Engine {
 				const glm::mat4 world = TransformSystem::ComputeWorldMatrix(entity);
 				const glm::vec3 start(world[3]);
 				const glm::vec3 end(world * glm::vec4(link->End, 1.0f));
+				// Within the navigation grid's reach first, in double: FindNavTileCoordinate converts to int64.
+				const auto inReach = [](float value)
+				{
+					return std::isfinite(value) && std::abs(static_cast<double>(value)) <= static_cast<double>(MaxNavTileReach);
+				};
 				const bool finite = std::isfinite(start.x) && std::isfinite(start.z) && std::isfinite(end.x) && std::isfinite(end.z);
+				if (finite && (!inReach(start.x) || !inReach(start.z) || !inReach(end.x) || !inReach(end.z)))
+				{
+					issue.Field = "End";
+					issue.Message = std::format("the NavLink of '{}' lies beyond {} metres of the origin along X or Z, past the navigation grid's reach", path,
+						MaxNavTileReach);
+					issue.Hint = "Move the NavLink and its End to the walkable geometry within 16,384 m of the origin.";
+					issues.push_back(std::move(issue));
+					return;
+				}
 				if (finite
 					&& (std::abs(FindNavTileCoordinate(end.x, settings.CellSize) - FindNavTileCoordinate(start.x, settings.CellSize)) > 1
 						|| std::abs(FindNavTileCoordinate(end.z, settings.CellSize) - FindNavTileCoordinate(start.z, settings.CellSize)) > 1))
@@ -89,11 +111,7 @@ namespace Engine {
 				}
 				if (mesh == nullptr)
 					return;
-				const bool held = std::any_of(mesh->Links.begin(), mesh->Links.end(), [&entity](const NavMeshLink& baked)
-				{
-					return baked.Entity == entity.GetUUID();
-				});
-				if (held)
+				if (std::binary_search(held.begin(), held.end(), entity.GetUUID().GetValue()))
 					return;
 				issue.Field = "End";
 				issue.Message = std::format("the navigation mesh of scene '{}' holds the NavLink of '{}' for none of its agent types: the bake could not join one of its "
