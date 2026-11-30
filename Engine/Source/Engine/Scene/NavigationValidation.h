@@ -32,7 +32,8 @@ namespace Engine {
 	// both of ProjectValidator.cpp's tables, an array of its own). Warning, not fixable: a NavLink names an agent type the
 	// scene's Navigation component lacks, lies beyond the navigation grid's reach (16,384 m from the origin along X or Z), has
 	// ends more than one tile apart along X or Z, or, with the scene's mesh baked and current, is held by the mesh for none of
-	// its agent types (the bake could not join an end to the mesh).
+	// its agent types (the bake could not join an end to the mesh). A world scene's islands' NavLinks, which its bake gathers,
+	// are checked as it places them and reported on their anchors (the merge review of phase 9's landing, finding 1).
 	inline constexpr std::string_view NavLinkInvalidCode = "NAV_LINK_INVALID";
 	inline constexpr std::array<std::string_view, 1> NavLinkDiagnosticCodes = { NavLinkInvalidCode };
 
@@ -41,7 +42,7 @@ namespace Engine {
 	{
 		std::string Code{}; // NavMeshNotBakedCode, NavMeshStaleCode or NavLinkInvalidCode
 		DiagnosticSeverity Severity = DiagnosticSeverity::Warning;
-		UUID Entity{}; // the Navigation component's entity (a NavLink's for NAV_LINK_INVALID)
+		UUID Entity{}; // the Navigation component's entity (for NAV_LINK_INVALID the NavLink's, or an island's link's anchor)
 		std::string Component = "Navigation";
 		std::string Field = "NavMesh";
 		std::string Message{};
@@ -63,8 +64,12 @@ namespace Engine {
 	// for each effectively enabled NavLink, in canonical order, the first of: an agent type the Navigation component lacks
 	// (Field AgentTypes, with the names close to it), an end beyond the navigation grid's reach, MaxNavTileReach along X or Z
 	// (Field End), ends more than one tile apart along X or Z on the grid of its CellSize (Field End), and, when the mesh
-	// loaded and neither of the mesh's codes was reported, an entity the mesh's link table does not name. Loads the mesh
-	// and the colliders' meshes and heightfields; main thread.
+	// loaded and neither of the mesh's codes was reported, an entity the mesh's link table does not name. Then, in a world
+	// scene (M51's W51.4), the same for each island's NavLinks as NavigationBakeScene places them, in canonical order of the
+	// anchors and then of each island, against the world's Navigation and mesh: each on its anchor (Component SubScene,
+	// Field Scene), the message naming the island's scene and the link's path in it. The islands are placed once for the
+	// staleness check and the links; a placement that fails leaves the islands' links unchecked (NAV_MESH_STALE names it
+	// when the mesh loads). Loads the mesh, the islands and the colliders' meshes and heightfields; main thread.
 	[[nodiscard]] std::vector<NavigationSceneIssue> FindNavigationSceneIssues(const Scene& scene, AssetManager& assets, const PhysicsLayerTable* layers);
 
 }

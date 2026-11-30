@@ -630,6 +630,104 @@ namespace Engine {
 			CHECK(view->Foliage[0].Entity == DeriveSubSceneEntityID(landfall.GetUUID(), meadow.GetUUID()));
 			CHECK(view->Foliage[0].LayerMask == MinimapBit);
 		}
+
+		// The landing's merge review (finding 5): in play an island's roots are its anchor's children, so an island entity with no
+		// RenderLayer on itself or an island ancestor draws in the layer its anchor resolves (the anchor's own or an ancestor's),
+		// and the world's tab draws it so: its dynamic items, its Foliage and its static items (the cell copied into the view, not
+		// joined: the island's own cell keeps the island's masks) carry the anchor's mask. An island entity with a RenderLayer
+		// above it keeps its own, and a static cell whose items all have one still joins by reference. In another island's tab,
+		// the island drawn around it inherits its anchor's layer too, while the world keeps its own.
+		TEST_CASE("RenderContextExtraction: a context island's entities without a render layer of their own take the one their anchor resolves")
+		{
+			const Scope<TypeRegistry> registry = Test::CreateBuiltinRegistry();
+			UUIDGenerator ids = UUIDGenerator::CreateDeterministic(0x1a7f);
+			const auto makeScene = [&registry, &ids](std::string_view name)
+			{
+				return Scene::Create({ .Name = std::string(name), .Seed = 0, .Registry = registry.get(), .IdGenerator = &ids, .Runtime = false });
+			};
+			const auto onLayer = [](Entity entity, std::string_view layer)
+			{
+				entity.AddComponent<RenderLayerComponent>(RenderLayerComponent{ .Layer = std::string(layer) });
+			};
+			constexpr uint32_t MinimapBit = 1u << 1;
+			constexpr uint32_t IslandsBit = 1u << 2;
+			const Scope<Scene> world = makeScene("World");
+			const Entity sea = AddMesh(*world, "Sea", glm::vec3(0.0f, -1.0f, 0.0f));
+			const Entity archipelago = AddEntity(*world, "Archipelago", glm::vec3(0.0f));
+			onLayer(archipelago, "Islands");
+			const Entity landfall = AddAnchor(*world, "Landfall", LandfallHandle, glm::vec3(0.0f));
+			REQUIRE(world->SetParent(landfall, archipelago).has_value());
+			const Entity ridgeback = AddAnchor(*world, "Ridgeback", RidgebackHandle, glm::vec3(100.0f, 0.0f, 0.0f));
+			const Scope<Scene> landfallIsland = makeScene("Landfall");
+			const Entity quay = AddMesh(*landfallIsland, "Quay", glm::vec3(1.0f, 0.0f, 0.0f));
+			const Entity icons = AddEntity(*landfallIsland, "Icons", glm::vec3(0.0f));
+			onLayer(icons, "Minimap");
+			const Entity beacon = landfallIsland->CreateEntity("Beacon", icons);
+			AddCube(beacon);
+			const Entity rock = AddMesh(*landfallIsland, "Rock", glm::vec3(5.0f, 0.0f, 0.0f));
+			rock.AddComponent<StaticComponent>();
+			// In the next static cell (StaticCellSize), on a layer of its own.
+			const Entity lighthouse = AddMesh(*landfallIsland, "Lighthouse", glm::vec3(40.0f, 0.0f, 0.0f));
+			lighthouse.AddComponent<StaticComponent>();
+			onLayer(lighthouse, "Minimap");
+			const Entity meadow = AddEntity(*landfallIsland, "Meadow", glm::vec3(2.0f, 0.0f, 0.0f));
+			FoliageLayer layer;
+			layer.Mesh.SetHandle(BuiltinAssetHandles::CubeMesh);
+			FoliageComponent foliage;
+			foliage.Instances.SetHandle(MeadowHandle);
+			foliage.Layers = { layer };
+			meadow.AddComponent<FoliageComponent>(foliage);
+			const Scope<Scene> ridgebackIsland = makeScene("Ridgeback");
+			const Entity gull = AddMesh(*ridgebackIsland, "Gull", glm::vec3(2.0f, 0.0f, 0.0f));
+			for (Scene* scene : { world.get(), landfallIsland.get(), ridgebackIsland.get() })
+				static_cast<void>(TransformSystem::Update(*scene));
+			const auto findIsland = [&landfallIsland, &ridgebackIsland](AssetHandle handle) -> const Scene*
+			{
+				return handle == LandfallHandle ? landfallIsland.get() : handle == RidgebackHandle ? ridgebackIsland.get()
+																								   : nullptr;
+			};
+			RenderExtractionRequest request{ .Camera = RenderCameraSource::Explicit, .Width = 64, .Height = 64, .Flags = RenderViewFlags::Picking };
+			request.RenderLayers = { "Default", "Minimap", "Islands" };
+			// The layer mask of the mesh item of `entity` in `snapshot`; 0 without one.
+			const auto maskOf = [](const RenderSnapshot& snapshot, UUID entity)
+			{
+				const MeshDrawItem* item = FindEntityItem(snapshot, entity);
+				return item != nullptr ? item->LayerMask : 0u;
+			};
+
+			// The world's tab: Landfall's anchor resolves Islands, from the Archipelago above it; Ridgeback's resolves nothing.
+			Result<RenderSnapshot> view = ExtractRenderSnapshot(*world, request);
+			REQUIRE(view.has_value());
+			const std::vector<RenderContextScene> islands = PlanRenderContext(*world, WorldHandle, true, AssetHandle(), findIsland);
+			REQUIRE(islands.size() == 2);
+			CHECK(islands[0].AnchorLayer == std::optional<std::string>("Islands"));
+			CHECK_FALSE(islands[1].AnchorLayer.has_value());
+			const RenderContextResult added = AppendRenderContext(*view, *world, islands, request);
+			CHECK(maskOf(*view, DeriveSubSceneEntityID(landfall.GetUUID(), quay.GetUUID())) == IslandsBit);
+			CHECK(maskOf(*view, DeriveSubSceneEntityID(landfall.GetUUID(), beacon.GetUUID())) == MinimapBit);
+			CHECK(maskOf(*view, DeriveSubSceneEntityID(landfall.GetUUID(), rock.GetUUID())) == IslandsBit);
+			CHECK(maskOf(*view, DeriveSubSceneEntityID(ridgeback.GetUUID(), gull.GetUUID())) == DefaultRenderLayerMask);
+			CHECK(maskOf(*view, sea.GetUUID()) == DefaultRenderLayerMask);
+			// Only the lighthouse's cell joins by reference, with the island's own mask.
+			REQUIRE(added.Cells.size() == 1);
+			CHECK(added.Cells[0].Cell->LayerMask == MinimapBit);
+			REQUIRE(added.Cells[0].Cell->Items.size() == 1);
+			CHECK(added.Cells[0].Cell->Items[0].Entity == lighthouse.GetUUID());
+			REQUIRE(view->Foliage.size() == 1);
+			CHECK(view->Foliage[0].Entity == DeriveSubSceneEntityID(landfall.GetUUID(), meadow.GetUUID()));
+			CHECK(view->Foliage[0].LayerMask == IslandsBit);
+
+			// Ridgeback's tab: Landfall around it still takes its anchor's layer; the world's own items keep theirs.
+			Result<RenderSnapshot> ridgebackView = ExtractRenderSnapshot(*ridgebackIsland, request);
+			REQUIRE(ridgebackView.has_value());
+			const std::vector<RenderContextScene> around = PlanRenderContext(*world, WorldHandle, false, RidgebackHandle, findIsland);
+			REQUIRE(around.size() == 2);
+			CHECK_FALSE(around[0].AnchorLayer.has_value());
+			static_cast<void>(AppendRenderContext(*ridgebackView, *ridgebackIsland, around, request));
+			CHECK(maskOf(*ridgebackView, DeriveSubSceneEntityID(landfall.GetUUID(), quay.GetUUID())) == IslandsBit);
+			CHECK(maskOf(*ridgebackView, DeriveSubSceneEntityID(landfall.GetUUID(), lighthouse.GetUUID())) == MinimapBit);
+			CHECK(maskOf(*ridgebackView, DeriveSubSceneEntityID(ridgeback.GetUUID(), sea.GetUUID())) == DefaultRenderLayerMask);
+		}
 	}
 
 }

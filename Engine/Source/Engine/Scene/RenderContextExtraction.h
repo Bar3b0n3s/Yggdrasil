@@ -11,6 +11,7 @@
 #include <functional>
 #include <optional>
 #include <span>
+#include <string>
 #include <vector>
 
 // The world context of the editor's scene view (M50, Docs/Decisions/0069-m50-island-scenes-in-one-world.md decision 3G;
@@ -20,9 +21,10 @@
 // scene holds its islands itself.
 //
 // The interface phase 9's later landers extend at their merges (ADR 0060's phase 9 ledger): M49 added each context scene's
-// foliage items at its placement in AppendRenderContext, beside its mesh items (salted as its other items); M52 gives the context scenes' extraction and
-// their static sets its layer list, through the request AppendRenderContext extracts them with. A RenderSnapshot member the
-// merge needs is a ledger amendment.
+// foliage items at its placement in AppendRenderContext, beside its mesh items (salted as its other items); M52 gave the
+// context scenes' extraction and their static sets its layer list, through the request AppendRenderContext extracts them
+// with; the landing's merge review gave an island the render layer its anchor resolves (RenderContextScene::AnchorLayer). A
+// RenderSnapshot member the merge needs is a ledger amendment.
 
 namespace Engine {
 
@@ -41,6 +43,10 @@ namespace Engine {
 		// Entities of Source whose items are left out with their subtrees' (the Proxies of the anchors whose islands the context
 		// draws, as Play disables them while their islands are loaded), in canonical order of the anchors.
 		std::vector<UUID> Hidden{};
+		// An island's: the Layer of the nearest RenderLayer on its anchor or an ancestor of the anchor in the world, which its
+		// entities without a RenderLayer on themselves or an island ancestor inherit, as Play's placement makes the island's
+		// roots the anchor's children (the landing's merge review, finding 5); none for the world and below an unlayered anchor.
+		std::optional<std::string> AnchorLayer{};
 	};
 
 	// The context of a view of the world scene's island or of the world itself (`activeIsWorld`), `world`'s world matrices
@@ -48,9 +54,9 @@ namespace Engine {
 	// anchor's world matrix, picked and salted as the anchor. An island's tab, `activeAsset` its scene asset: when an effectively
 	// enabled anchor of `world` names it (the first in canonical order), the world at that anchor's inverse world matrix, lending
 	// its settings, salted as that anchor, the Proxies of that anchor and of every other drawn anchor hidden, then every other
-	// such anchor's island that is not `activeAsset`, relative to it, none of them pickable; nothing otherwise. `findIsland`
-	// gives an island's scene by its asset, null when it has none to draw (the world's own asset, a nested SubScene, is never
-	// asked for). Pure but for `findIsland`.
+	// such anchor's island that is not `activeAsset`, relative to it, none of them pickable; nothing otherwise. Each island's
+	// AnchorLayer is its anchor's. `findIsland` gives an island's scene by its asset, null when it has none to draw (the world's
+	// own asset, a nested SubScene, is never asked for). Pure but for `findIsland`.
 	[[nodiscard]] std::vector<RenderContextScene> PlanRenderContext(const Scene& world, AssetHandle worldAsset, bool activeIsWorld, AssetHandle activeAsset,
 		const std::function<const Scene*(AssetHandle)>& findIsland);
 
@@ -69,40 +75,44 @@ namespace Engine {
 		// joined. No two hold one entity, and none holds an entity of the view's scene, so an entity a static pick names belongs
 		// to one scene. Lookup only.
 		std::vector<RenderContextCell> Cells{};
-		uint32_t Items = 0; // the mesh and terrain items the context added, those of its static cells included
+		uint32_t Items = 0; // the mesh, terrain and Foliage items the context added, those of its static cells included
 	};
 
 	// What AppendRenderContext keeps between a view's extractions (the review of W50.2, finding 7): which of the context's static
 	// cells join by reference, decided again only when the view's scene or a context scene changes (its revision: an edit of a
 	// context scene can move a static entity into a hidden subtree without changing a cell; the review of W50.3, finding 3), or
-	// when the view's or a context scene's static cells, a placement's identity or the hidden roots change. It holds every cell
-	// it decided for, so no cell's object is reused while the decisions name it. One a view; empty to start.
+	// when the view's or a context scene's static cells, a placement's identity, the hidden roots or the mask an island inherits
+	// change. It holds every cell it decided for, so no cell's object is reused while the decisions name it. One a view; empty
+	// to start.
 	struct RenderContextCache
 	{
 		const Scene* ViewScene = nullptr; // identity only; never dereferenced
 		uint64_t ViewRevision = 0;
 		std::vector<Ref<const RenderStaticCell>> Considered{}; // the view's cells, then each context scene's, in visiting order
-		// Per context scene: its revision, the identity placement, the cells and hidden counts.
+		// Per context scene: its revision, the identity placement, the cells and hidden counts, and the mask its island inherits.
 		std::vector<uint64_t> Shape{};
 		std::vector<UUID> Hidden{};         // every context scene's hidden roots, in plan order
 		std::vector<uint8_t> ByReference{}; // per context cell visited: 1 when it joins by reference
 	};
 
-	// Each context scene extracted with `request` (the view's, without its selection) and its mesh and terrain items added to
-	// `view`, the snapshot of `viewScene`, at its placement, but for its Hidden subtrees': dynamic items copied with the
-	// placement applied, the scene's PickAs as their pick (one PickTable entry an anchor, the view's own when it holds one) or
-	// none, and salted entities. Its static cells join the view's static set by reference (the renderer keys a cell by its
-	// object) under the identity placement when the cell holds no hidden item, no entity of `viewScene` and no entity of a cell
-	// joined before it (ids are unique only within a scene: a scene saved as a copy keeps its ids); a cell already in the set is
-	// not added twice. Every other cell is copied as dynamic items, as above. Never its point and spot lights, cameras, texts,
-	// UI, sprites, tilemaps, particles, probes, icons or annotations. A scene that lends its settings gives the view its
-	// Environment, PostProcess, Fog, Sky and Wind, each where `viewScene` has no effectively enabled component of the kind, its
-	// directional lights where it has no DirectionalLight, and its Waters unless it has its own Ocean (an effectively enabled
-	// Water whose Shape is Ocean, which placement leaves out of an island, decision 3D): placed (the lights, the moon and the
-	// wind turned, the environment's rotation turned by the placement's yaw, the fog's base raised by its height), salted and
-	// not pickable. The merged static set lists the view's cells, then the context's, so it is in no one key order, and its
-	// Version combines its cells' (change detection only). A context scene that does not extract is left out. `cache` (none:
-	// decided afresh) keeps the static decisions between extractions of one view. Main thread.
+	// Each context scene extracted with `request` (the view's, without its selection) and its mesh, terrain and Foliage items
+	// added to `view`, the snapshot of `viewScene`, at its placement, but for its Hidden subtrees': dynamic items copied with
+	// the placement applied, the scene's PickAs as their pick (one PickTable entry an anchor, the view's own when it holds one)
+	// or none, and salted entities. An island's item whose entity has no RenderLayer on itself or an ancestor in the island
+	// takes the mask of its AnchorLayer, resolved against request.RenderLayers as ResolveRenderLayerMask resolves the anchor's
+	// (an item with a RenderLayer above it keeps its own). Its static cells join the view's static set by reference (the
+	// renderer keys a cell by its object) under the identity placement when the cell holds no hidden item, no item taking a
+	// mask its island inherits, no entity of `viewScene` and no entity of a cell joined before it (ids are unique only within a
+	// scene: a scene saved as a copy keeps its ids); a cell already in the set is not added twice. Every other cell is copied
+	// as dynamic items, as above. Never its point and spot lights, cameras, texts, UI, sprites, tilemaps, particles, probes,
+	// icons or annotations. A scene that lends its settings gives the view its Environment, PostProcess, Fog, Sky and Wind,
+	// each where `viewScene` has no effectively enabled component of the kind, its directional lights where it has no
+	// DirectionalLight, and its Waters unless it has its own Ocean (an effectively enabled Water whose Shape is Ocean, which
+	// placement leaves out of an island, decision 3D): placed (the lights, the moon and the wind turned, the environment's
+	// rotation turned by the placement's yaw, the fog's base raised by its height), salted and not pickable. The merged static
+	// set lists the view's cells, then the context's, so it is in no one key order, and its Version combines its cells' (change
+	// detection only). A context scene that does not extract is left out. `cache` (none: decided afresh) keeps the static
+	// decisions between extractions of one view. Main thread.
 	[[nodiscard]] RenderContextResult AppendRenderContext(RenderSnapshot& view, const Scene& viewScene, std::span<const RenderContextScene> scenes,
 		const RenderExtractionRequest& request, RenderContextCache* cache = nullptr);
 

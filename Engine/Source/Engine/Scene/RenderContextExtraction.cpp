@@ -9,6 +9,7 @@
 #include "Engine/Scene/Components/EnvironmentComponent.h"
 #include "Engine/Scene/Components/FogComponent.h"
 #include "Engine/Scene/Components/PostProcessComponent.h"
+#include "Engine/Scene/Components/RenderLayerComponent.h"
 #include "Engine/Scene/Components/SkyComponent.h"
 #include "Engine/Scene/Components/SubSceneComponent.h"
 #include "Engine/Scene/Components/TransformComponent.h"
@@ -16,12 +17,15 @@
 #include "Engine/Scene/Components/WindComponent.h"
 #include "Engine/Scene/Entity.h"
 #include "Engine/Scene/RenderExtraction.h"
+#include "Engine/Scene/RenderLayers.h"
 #include "Engine/Scene/Scene.h"
 #include "Engine/Scene/SubScenes.h"
 
 #include <algorithm>
 #include <limits>
+#include <optional>
 #include <set>
+#include <string>
 #include <utility>
 #include <vector>
 
@@ -104,6 +108,43 @@ namespace Engine {
 			return hidden;
 		}
 
+		// The nearest RenderLayer on `entity` or an ancestor (ResolveRenderLayerMask's walk), null without one.
+		static const RenderLayerComponent* FindNearestRenderLayer(ConstEntity entity)
+		{
+			for (ConstEntity current = entity; current.IsValid(); current = current.GetParent())
+			{
+				if (const RenderLayerComponent* layer = current.TryGetComponent<RenderLayerComponent>())
+					return layer;
+			}
+			return nullptr;
+		}
+
+		// The layer the island of `anchor` inherits (RenderContextScene::AnchorLayer).
+		static std::optional<std::string> FindAnchorLayer(ConstEntity anchor)
+		{
+			const RenderLayerComponent* layer = FindNearestRenderLayer(anchor);
+			return layer != nullptr ? std::optional<std::string>(layer->Layer) : std::nullopt;
+		}
+
+		// The mask an island's entities without a RenderLayer of their own inherit from its anchor's layer `layer` against the
+		// project's list `layers`, as ResolveRenderLayerMask resolves the anchor's: DefaultRenderLayerMask without a layer and
+		// for a name the list does not declare.
+		static uint32_t ResolveAnchorLayerMask(const std::optional<std::string>& layer, std::span<const std::string> layers)
+		{
+			const uint32_t bit = layer.has_value() ? FindRenderLayerBit(*layer, layers) : 0;
+			return bit != 0 ? bit : DefaultRenderLayerMask;
+		}
+
+		// Whether the item of `entity`, an entity of the context scene `scene`, takes the mask its island inherits: no RenderLayer
+		// on it or an ancestor in `scene` (`layered`: whether `scene` holds a RenderLayer at all, HasRenderLayers).
+		static bool InheritsAnchorLayer(const Scene& scene, bool layered, UUID entity)
+		{
+			if (!layered)
+				return true;
+			const ConstEntity found = scene.FindEntityByID(entity);
+			return found.IsValid() && FindNearestRenderLayer(found) == nullptr;
+		}
+
 		// `entity` salted by `salt` (when valid), so the items of two placements of one scene have distinct entities.
 		static UUID SaltContextEntity(UUID salt, UUID entity)
 		{
@@ -139,7 +180,8 @@ namespace Engine {
 					.PickAs = anchor.GetUUID(),
 					.Salt = anchor.GetUUID(),
 					.LendsSettings = false,
-					.Hidden = {} });
+					.Hidden = {},
+					.AnchorLayer = Utils::FindAnchorLayer(anchor) });
 			}
 			return plan;
 		}
@@ -152,7 +194,13 @@ namespace Engine {
 		if (first == anchors.end())
 			return plan;
 		const glm::mat4 toIsland = glm::inverse(Utils::GetContextWorldMatrix(world, first->GetHandle()));
-		plan.push_back(RenderContextScene{ .Source = &world, .Placement = toIsland, .PickAs = UUID(), .Salt = first->GetUUID(), .LendsSettings = true, .Hidden = {} });
+		plan.push_back(RenderContextScene{ .Source = &world,
+			.Placement = toIsland,
+			.PickAs = UUID(),
+			.Salt = first->GetUUID(),
+			.LendsSettings = true,
+			.Hidden = {},
+			.AnchorLayer = std::nullopt });
 		Utils::AddContextProxy(*first, plan.front().Hidden);
 		for (const ConstEntity anchor : anchors)
 		{
@@ -168,7 +216,8 @@ namespace Engine {
 				.PickAs = UUID(),
 				.Salt = anchor.GetUUID(),
 				.LendsSettings = false,
-				.Hidden = {} });
+				.Hidden = {},
+				.AnchorLayer = Utils::FindAnchorLayer(anchor) });
 		}
 		return plan;
 	}
@@ -185,8 +234,15 @@ namespace Engine {
 		const size_t viewCells = cells.size();
 		std::vector<RenderSnapshot> sources;
 		std::vector<std::set<UUID>> hiddenSets;
+		// Per context scene: the mask its island's entities without a RenderLayer of their own inherit (the landing's merge review,
+		// finding 5: in play they are the anchor's children), and, for an island that inherits a layer, whether it holds a
+		// RenderLayer at all (HasRenderLayers; 0 otherwise, where it is never read).
+		std::vector<uint32_t> inherited;
+		std::vector<uint8_t> layeredScenes;
 		sources.reserve(scenes.size());
 		hiddenSets.reserve(scenes.size());
+		inherited.reserve(scenes.size());
+		layeredScenes.reserve(scenes.size());
 		// What the static decisions depend on (RenderContextCache): the cells in visiting order, each scene's shape, the hidden.
 		std::vector<Ref<const RenderStaticCell>> considered(cells.begin(), cells.end());
 		std::vector<uint64_t> shape;
@@ -206,6 +262,8 @@ namespace Engine {
 			if (!extracted)
 				sources.emplace_back();
 			hiddenSets.push_back(extracted ? Utils::CollectHiddenSubtrees(*context.Source, context.Hidden) : std::set<UUID>{});
+			inherited.push_back(Utils::ResolveAnchorLayerMask(context.AnchorLayer, request.RenderLayers));
+			layeredScenes.push_back(extracted && inherited.back() != DefaultRenderLayerMask && HasRenderLayers(*context.Source) ? 1 : 0);
 			const RenderSnapshot& source = sources.back();
 			const size_t before = considered.size();
 			if (source.StaticSet != nullptr)
@@ -216,6 +274,7 @@ namespace Engine {
 			shape.push_back(extracted && context.Placement == glm::mat4(1.0f) ? 1 : 0);
 			shape.push_back(considered.size() - before);
 			shape.push_back(context.Hidden.size());
+			shape.push_back(inherited.back());
 			hiddenRoots.insert(hiddenRoots.end(), context.Hidden.begin(), context.Hidden.end());
 		}
 		const bool cached = cache != nullptr && cache->ViewScene == &viewScene && cache->ViewRevision == viewScene.GetRevision()
@@ -225,8 +284,9 @@ namespace Engine {
 			byReference = cache->ByReference;
 		else
 		{
-			// A context cell joins by reference under the identity placement unless it holds a hidden item, an entity of the view's
-			// scene or one of a cell joined before it: its entities then name one scene, so a static pick of one resolves to it.
+			// A context cell joins by reference under the identity placement unless it holds a hidden item, an item taking the mask
+			// its island inherits (the cell is the island's own, with its own masks), an entity of the view's scene or one of a cell
+			// joined before it: its entities then name one scene, so a static pick of one resolves to it.
 			std::set<const RenderStaticCell*> present;
 			for (const Ref<const RenderStaticCell>& cell : cells)
 				present.insert(cell.get());
@@ -237,6 +297,9 @@ namespace Engine {
 				if (source.StaticSet == nullptr)
 					continue;
 				const bool identity = scenes[index].Placement == glm::mat4(1.0f);
+				const bool inherits = inherited[index] != DefaultRenderLayerMask;
+				const Scene* island = scenes[index].Source;
+				const bool layered = layeredScenes[index] != 0;
 				for (const Ref<const RenderStaticCell>& cell : source.StaticSet->Cells)
 				{
 					if (cell == nullptr)
@@ -248,7 +311,11 @@ namespace Engine {
 					{
 						return hidden.contains(entity) || joined.contains(entity) || viewScene.FindEntityByID(entity).IsValid();
 					});
-					const bool reference = identity && (present.contains(cell.get()) || !shared);
+					const bool relayered = inherits && std::ranges::any_of(cell->Items, [island, layered](const MeshDrawItem& item)
+					{
+						return Utils::InheritsAnchorLayer(*island, layered, item.Entity);
+					});
+					const bool reference = identity && !relayered && (present.contains(cell.get()) || !shared);
 					byReference.push_back(reference ? 1 : 0);
 					if (reference && present.insert(cell.get()).second)
 						joined.insert(cell->PickTable.begin(), cell->PickTable.end());
@@ -275,13 +342,20 @@ namespace Engine {
 			const RenderSnapshot& source = sources[index];
 			const std::set<UUID>& hidden = hiddenSets[index];
 			const uint32_t pickId = context.PickAs.IsValid() ? Utils::GetContextPickId(view, context.PickAs) : 0;
-			const auto addMesh = [&view, &context, &result, &hidden, pickId](const MeshDrawItem& item)
+			// The mask of an item of `entity` whose own is `own`: the one its island inherits where no RenderLayer is above it there.
+			const auto layerOf = [&context, inheritedMask = inherited[index], layered = layeredScenes[index] != 0](UUID entity, uint32_t own)
+			{
+				const bool inherits = inheritedMask != DefaultRenderLayerMask && Utils::InheritsAnchorLayer(*context.Source, layered, entity);
+				return inherits ? inheritedMask : own;
+			};
+			const auto addMesh = [&view, &context, &result, &hidden, &layerOf, pickId](const MeshDrawItem& item)
 			{
 				if (hidden.contains(item.Entity))
 					return;
 				MeshDrawItem placed = item;
 				placed.World = context.Placement * item.World;
 				placed.PreviousWorld.reset();
+				placed.LayerMask = layerOf(item.Entity, item.LayerMask);
 				placed.Entity = Utils::SaltContextEntity(context.Salt, item.Entity);
 				placed.PickId = pickId;
 				view.Meshes.push_back(std::move(placed));
@@ -295,6 +369,7 @@ namespace Engine {
 					continue;
 				TerrainItem placed = item;
 				placed.World = context.Placement * item.World;
+				placed.LayerMask = layerOf(item.Entity, item.LayerMask);
 				placed.Entity = Utils::SaltContextEntity(context.Salt, item.Entity);
 				placed.PickId = pickId;
 				view.Terrains.push_back(std::move(placed));
@@ -309,6 +384,7 @@ namespace Engine {
 					continue;
 				FoliageItem placed = item;
 				placed.World = context.Placement * item.World;
+				placed.LayerMask = layerOf(item.Entity, item.LayerMask);
 				placed.Entity = Utils::SaltContextEntity(context.Salt, item.Entity);
 				view.Foliage.push_back(std::move(placed));
 				++result.Items;

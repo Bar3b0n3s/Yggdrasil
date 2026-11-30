@@ -11,6 +11,7 @@
 
 #include <array>
 #include <cstdint>
+#include <span>
 #include <string>
 #include <vector>
 
@@ -52,6 +53,7 @@
 //     the anchor's transform, the island's Navigation left out), and everything above is read from the copy: the islands'
 //     static colliders, modifiers and links join the world's in canonical order, so the world's one mesh covers its islands
 //     and a saved island edit moves the hash. A scene without such an anchor is read as it is, so its input is unchanged.
+//     NavigationBakeScene is that placement, which project.validate also reads for the islands' links (NAV_LINK_INVALID).
 // Determinism: canonical order throughout, IEEE operations and DetMath only, so the input, and its hash, are identical in
 // every configuration. Main thread (the scene and the asset manager).
 
@@ -60,6 +62,7 @@ namespace Engine {
 	class AssetManager;
 	class PhysicsLayerTable;
 	class Scene;
+	class UUIDGenerator;
 
 	// The tessellation of spheres and capsules (see the file comment).
 	inline constexpr uint32_t NavBakeSphereSegments = 16;
@@ -106,15 +109,56 @@ namespace Engine {
 		std::vector<UUID> SkippedBodies{};
 	};
 
+	// One island a world scene's bake gathers (M51's W51.4): its anchor, its scene and what its placement made in the copy.
+	struct NavBakeIsland
+	{
+		UUID Anchor{};
+		std::string Path{};           // the island scene's path (AssetManager::GetReferencePath of the anchor's SubScene Scene)
+		std::vector<UUID> Entities{}; // the placed entities, in the island's canonical order (SubScenePlacement::Entities)
+		std::vector<UUID> Roots{};    // the island's roots, the anchor's last children in the copy, in root order
+	};
+
+	// A scene as its navigation bake reads it (M51's W51.4, decision 3C; the file comment's islands): for a world scene (an
+	// effectively enabled Navigation and an effectively enabled entity whose SubScene names a scene), a bake-only copy of it
+	// with each such anchor's island placed under it, in canonical order of the anchors; for any other scene, the scene
+	// itself. One placement serves the input and project.validate's checks of the islands' links. Main thread.
+	class NavigationBakeScene
+	{
+	public:
+		~NavigationBakeScene();
+
+		// Moved, never assigned: an assignment would free a copy's id generator before the copy.
+		NavigationBakeScene(NavigationBakeScene&& other) noexcept;
+		NavigationBakeScene& operator=(NavigationBakeScene&& other) = delete;
+
+		// The scene the bake reads: the copy, or the scene itself.
+		[[nodiscard]] const Scene& GetScene() const;
+
+		// The islands placed in the copy, in canonical order of their anchors; none for a scene read as it is.
+		[[nodiscard]] std::span<const NavBakeIsland> GetIslands() const { return m_Islands; }
+
+		// `scene`, which outlives the result, as its bake reads it. Errors, naming the anchor for a world scene: the copy's
+		// read, its island's load error, Validation for an island asset that is not a scene, and PlaceSubScene's errors.
+		[[nodiscard]] static Result<NavigationBakeScene> Create(const Scene& scene, AssetManager& assets);
+	private:
+		NavigationBakeScene();
+	private:
+		const Scene* m_Source = nullptr; // back-reference: the scene Create was given, which outlives this
+		Scope<UUIDGenerator> m_Ids{};    // the copy's id generator, which outlives the copy (declared first)
+		Scope<Scene> m_Copy{};           // null: the scene is read as it is
+		std::vector<NavBakeIsland> m_Islands{};
+	};
+
 	// The bake input of `scene` (see the file comment), its layer names resolved against `layers` and its colliders' meshes
 	// and heightfields loaded through `assets`. Errors: NotFound when no effectively enabled entity holds a Navigation
 	// component (the hint names the component); Validation naming the Navigation entity for settings outside the component's
 	// ranges (an agent type count, name or size, a cell size, MinRegionArea) and for a layer name the project does not
 	// define, naming the body's owner, the NavModifier's or the NavLink's entity for a placement that is not finite (a world
 	// transform that overflows float's range, which Recast cannot voxelize), and naming the NavLink's entity for its Radius,
-	// Cost or Kind outside the component's ranges. In a world scene, naming the anchor: its island's load error, Validation
-	// for an island asset that is not a scene, and PlaceSubScene's errors.
+	// Cost or Kind outside the component's ranges. In a world scene, NavigationBakeScene::Create's errors.
 	[[nodiscard]] Result<NavigationBakeInput> CollectNavigationBakeInput(const Scene& scene, const PhysicsLayerTable& layers, AssetManager& assets);
+	// The same over a scene NavigationBakeScene::Create placed already, so a caller that also reads the islands places them once.
+	[[nodiscard]] Result<NavigationBakeInput> CollectNavigationBakeInput(const NavigationBakeScene& scene, const PhysicsLayerTable& layers, AssetManager& assets);
 
 	// The bytes the hash covers, little-endian, floats as their bits: NavigationBakeInputVersion; the settings (each agent
 	// type's name, radius, height, maximum slope and step; the layer names; CellSize, CellHeight and MinRegionArea); the

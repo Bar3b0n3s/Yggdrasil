@@ -239,7 +239,8 @@ class NavigationWorldTests(AutomationTestCase):
         # M51's W51.4 (decision 3C, at M51's merge over M50): the world's bake places each SubScene anchor's island from
         # its saved scene in a bake-only copy, so the world's one mesh covers the island and a play session's path
         # crosses it with the island not loaded; a saved edit of the island makes the world's mesh stale. An island's
-        # link the bake could not join is reported by its placed id.
+        # link the bake could not join is reported by its placed id, and project.validate reports it on its anchor,
+        # naming the island and the link's path in it (the merge review of phase 9's landing, finding 1).
         client, _ = self.open_editor_with_scene()
         client.call("scene.save")
         island = client.call("scene.new", {"path": ISLAND, "keepOpen": True})
@@ -253,8 +254,8 @@ class NavigationWorldTests(AutomationTestCase):
         client.call("scene.activate", {"scene": open_scene_id(client, WORLD)})
         client.call("entity.create", {"name": "Navigation", "components": {"Navigation": {"AgentTypes": [
             {"Name": "Walker", "Radius": 0.4, "Height": 1.8, "MaxSlope": 45, "MaxStep": 0.4}]}}})
-        client.call("entity.create", {"name": "Landfall", "components": {
-            "Transform": {"Translation": [40, 0, 0]}, "SubScene": {"Scene": ISLAND}}})
+        landfall = client.call("entity.create", {"name": "Landfall", "components": {
+            "Transform": {"Translation": [40, 0, 0]}, "SubScene": {"Scene": ISLAND}}})["entity"]
         client.call("scene.save")
 
         baked = client.call("navigation.bake")
@@ -263,7 +264,12 @@ class NavigationWorldTests(AutomationTestCase):
         self.assertEqual(len(baked["unconnectedLinks"]), 1, baked)
         self.assertEqual(len(baked["unconnectedLinks"][0]["id"]), 16)
         self.assertEqual((baked["unconnectedLinks"][0]["name"], baked["unconnectedLinks"][0]["path"]), ("", ""))
-        self.assertEqual(navigation_codes(client), [])
+        self.assertEqual(navigation_codes(client), ["NAV_LINK_INVALID"])
+        unjoined = next(diagnostic for diagnostic in client.call("project.validate")["diagnostics"]
+                        if diagnostic["code"] == "NAV_LINK_INVALID")
+        self.assertEqual((unjoined["entity"], unjoined["component"], unjoined["field"]),
+                         (landfall["id"], "SubScene", "Scene"))
+        self.assertIn(f"the NavLink of '/Floating' in the island '{ISLAND}' of '/Landfall'", unjoined["message"])
         client.call("scene.save")
         client.call("play.start", {"lockstep": True})
         crossed = client.call("script.eval", {"context": "play", "code": (

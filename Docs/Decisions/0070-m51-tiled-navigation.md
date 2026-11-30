@@ -768,12 +768,40 @@ and one nit, both fixed at the landing (`landing/phase9`, the checkpoint "Landin
 2. **(nit) Two comments re-wrapped:** `NavigationDebugDraw.h`'s `AppendNavigationDebugDraw` paragraph and
    `NavigationValidation.h`'s `FindNavigationSceneIssues` paragraph, at the blocks' width.
 
+### The merge review's fixes (at the landing)
+
+The lead's merge review of phase 9's landing (`bin/Reviews/P9/LAND9-review.md`, 2026-11-30), finding 1 (minor), fixed in
+the validation as the lead decided (the landing's checkpoint "Landing: the merge review's fixes (phase 9)"):
+- **An island's link was never checked.** W51.4 put each island's `NavLink`s into the world's bake input, but
+  `NAV_LINK_INVALID` walked only the world scene's own entities, and an island's file has no `Navigation` to check them
+  against, so `project.validate` stayed clean while `navigation.bake` listed the island's unjoined link by its placed id.
+  Now the placement is one type, `NavigationBakeScene` (`Scene/NavigationBakeInput.h`): `Create` gives the scene itself
+  or a world's bake-only copy with its islands placed, with each island's anchor, path, placed entities and roots, and
+  `CollectNavigationBakeInput` reads it (the bake's input and hash are unchanged). `FindNavigationSceneIssues` places
+  the islands once, for the staleness check and the links: after the world's own links it checks each island's, as the
+  copy places them, against the world's `Navigation` (agent types, reach, tiles) and, when current, the mesh's link
+  table (the placed ids), and reports each finding on the anchor (component `SubScene`, field `Scene`), its message
+  naming the island's scene and the link's path in it (its root's segment counted among the island's roots alone, as a
+  world child of the anchor may share its name). A placement that fails leaves the islands' links unchecked, as
+  `NAV_MESH_STALE` names the failure when the mesh loads.
+- **The documents:** `NAV_LINK_INVALID`'s `ValidationCodeInfo` (`Docs/Reference/Validation.md` regenerated), the
+  game-debugging `validation-codes` row, `NavigationValidation.h` and Architecture §13.7. `unconnectedLinks`' description
+  and the game-building navigation page already said so.
+- **Tests.** "NavigationValidation: an island's NavLink is checked as the world's bake places it and reported on its
+  anchor": a world link with an unknown agent type, then an island's link for the island's own agent type (which the
+  world lacks) and one whose ends lie three tiles apart, both on the anchor with their island paths (the first under a
+  root that shares its name with the anchor's own child), and, once the mesh is current and joins the island's jetty by
+  its placed id, its floating link too. Without the islands' check it failed
+  (`bin/Reviews/P9/scratch/LAND9/fixes/nav-without.log`, 1 case). `test_navigation.py`'s world case now expects the
+  island's floating link as `NAV_LINK_INVALID` on the anchor, naming the island and `/Floating`, where it asserted an
+  empty report.
+
 ## Before milestone completion
 
 - [x] W51.1 committed, its first checkpoint fixing the grid and format 2; [x] the lead's review pass taken and every finding fixed.
 - [x] W51.2 committed; [x] the lead's review pass taken and every finding fixed.
 - [x] W51.3 committed; [x] the lead's review pass taken and every finding fixed.
-- [x] W51.4 committed at the merge over M50 (the world's islands in its bake); [ ] reviewed in the merge review and every finding fixed.
+- [x] W51.4 committed at the merge over M50 (the world's islands in its bake); [x] reviewed in the merge review and every finding fixed.
 - [ ] The landing: phase 9's batch in the ledger's train order, the contended files' earlier hunks kept, FeatureTest regenerated (`Navigation.replay` re-recorded with its reason), every golden byte-identical, the merge review's findings fixed, `CI.py --require-clang-cl` green, main fast-forwarded and pushed.
 - [ ] Architecture (§2.2, §5.3, §6.13, §7, §8.10, §11.5, §13.5, §13.7, §15.5, §18), the Roadmap, the Backlog (§2's row 88 narrowed, §6's rows 351 and 353, decision 1's rows), `Vendor/Detour/VENDOR.md`, the skills and the generated references describe what landed.
 - [ ] S14's part 1 checks met in the cases, suite and replays above, and reported to the Skerries session through the product owner, with the corrections above and the crab and buggy checks named as M62's.

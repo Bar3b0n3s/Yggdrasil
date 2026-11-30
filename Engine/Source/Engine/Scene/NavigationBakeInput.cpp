@@ -539,9 +539,9 @@ namespace Engine {
 
 		// Places the island of each of `anchors` in `world`, a bake-only copy of the scene, from the island's saved scene asset
 		// (as an export loads it) through M50's PlaceSubScene: ids derived from the anchor, the anchor's transform, and the
-		// settings rule that leaves the island's Navigation out. Errors, naming the anchor: the asset's load error, an asset that
-		// is not a scene, and the placement's errors.
-		static Status PlaceIslands(Scene& world, const std::vector<UUID>& anchors, AssetManager& assets)
+		// settings rule that leaves the island's Navigation out. `islands` receives each placement. Errors, naming the anchor:
+		// the asset's load error, an asset that is not a scene, and the placement's errors.
+		static Status PlaceIslands(Scene& world, const std::vector<UUID>& anchors, AssetManager& assets, std::vector<NavBakeIsland>& islands)
 		{
 			for (const UUID id : anchors)
 			{
@@ -558,27 +558,53 @@ namespace Engine {
 				SubScenePlacementOptions options;
 				options.SourcePath = assets.GetReferencePath(handle);
 				LoadReport report;
-				ENGINE_TRY(WithContext(PlaceSubScene(world, anchor, *island->Document, options, report), context));
+				ENGINE_TRY_ASSIGN(SubScenePlacement placement, WithContext(PlaceSubScene(world, anchor, *island->Document, options, report), context));
+				islands.push_back(NavBakeIsland{ .Anchor = id,
+					.Path = std::move(options.SourcePath),
+					.Entities = std::move(placement.Entities),
+					.Roots = std::move(placement.Roots) });
 			}
 			return {};
 		}
 
 	}
 
-	Result<NavigationBakeInput> CollectNavigationBakeInput(const Scene& scene, const PhysicsLayerTable& layers, AssetManager& assets)
+	NavigationBakeScene::NavigationBakeScene() = default;
+	NavigationBakeScene::~NavigationBakeScene() = default;
+	NavigationBakeScene::NavigationBakeScene(NavigationBakeScene&& other) noexcept = default;
+
+	const Scene& NavigationBakeScene::GetScene() const
 	{
+		return m_Copy != nullptr ? *m_Copy : *m_Source;
+	}
+
+	Result<NavigationBakeScene> NavigationBakeScene::Create(const Scene& scene, AssetManager& assets)
+	{
+		NavigationBakeScene read;
+		read.m_Source = &scene;
 		const std::vector<UUID> anchors = Utils::FindIslandAnchors(scene);
 		if (anchors.empty() || !Utils::HasNavigation(scene))
-			return Utils::CollectSceneBakeInput(scene, layers, assets);
-		// A world scene (M51's W51.4, decision 3C): the input is read from a bake-only copy of the scene with every anchor's
-		// island placed, so the world's one mesh covers its islands and an island's saved edit makes it stale.
+			return read;
+		// A world scene (M51's W51.4, decision 3C): a bake-only copy of the scene with every anchor's island placed, so the
+		// world's one mesh covers its islands and an island's saved edit makes it stale.
 		ENGINE_TRY_ASSIGN(const Json document, SceneSerializer::ToJson(scene));
-		UUIDGenerator ids = UUIDGenerator::CreateDeterministic(scene.GetSeed());
-		const Scope<Scene> world = Scene::Create({ .Name = scene.GetName(), .Seed = scene.GetSeed(), .Registry = &scene.GetTypeRegistry(), .IdGenerator = &ids });
+		read.m_Ids = CreateScope<UUIDGenerator>(UUIDGenerator::CreateDeterministic(scene.GetSeed()));
+		read.m_Copy = Scene::Create({ .Name = scene.GetName(), .Seed = scene.GetSeed(), .Registry = &scene.GetTypeRegistry(), .IdGenerator = read.m_Ids.get() });
 		LoadReport report;
-		ENGINE_TRY(WithContext(SceneSerializer::FromJson(*world, document, LoadOptions{}, report), std::format("the bake-only copy of scene '{}'", scene.GetName())));
-		ENGINE_TRY(Utils::PlaceIslands(*world, anchors, assets));
-		return Utils::CollectSceneBakeInput(*world, layers, assets);
+		ENGINE_TRY(WithContext(SceneSerializer::FromJson(*read.m_Copy, document, LoadOptions{}, report), std::format("the bake-only copy of scene '{}'", scene.GetName())));
+		ENGINE_TRY(Utils::PlaceIslands(*read.m_Copy, anchors, assets, read.m_Islands));
+		return read;
+	}
+
+	Result<NavigationBakeInput> CollectNavigationBakeInput(const Scene& scene, const PhysicsLayerTable& layers, AssetManager& assets)
+	{
+		ENGINE_TRY_ASSIGN(const NavigationBakeScene read, NavigationBakeScene::Create(scene, assets));
+		return CollectNavigationBakeInput(read, layers, assets);
+	}
+
+	Result<NavigationBakeInput> CollectNavigationBakeInput(const NavigationBakeScene& scene, const PhysicsLayerTable& layers, AssetManager& assets)
+	{
+		return Utils::CollectSceneBakeInput(scene.GetScene(), layers, assets);
 	}
 
 	Buffer SerializeNavigationBakeInput(const NavigationBakeInput& input)

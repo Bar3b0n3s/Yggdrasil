@@ -630,7 +630,8 @@ namespace Engine {
 			ValidationCodeInfo{ NavLinkInvalidCode, "Warning", false,
 				"A NavLink names an agent type the scene's Navigation component lacks, lies beyond the navigation grid's reach (16,384 m from "
 				"the origin along X or Z), has ends more than one navigation tile apart, or the scene's current navigation mesh holds it for "
-				"none of its agent types because the bake could not join an end to the mesh.",
+				"none of its agent types because the bake could not join an end to the mesh. A world scene's bake gathers its SubScene islands' "
+				"NavLinks, so each is checked as the bake places it and reported on its anchor, naming the island and the link's path in it.",
 				"Name the Navigation component's agent types, keep both ends within 16,384 m of the origin, bring End within a tile of the "
 				"entity, and put both ends on the mesh within the link's Radius and the agent types' MaxStep; then bake again." },
 			ValidationCodeInfo{ FoliageInvalidCode, "Warning", false,
