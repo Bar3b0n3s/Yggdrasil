@@ -201,6 +201,29 @@ class NavigationViewTests(AutomationTestCase):
                       if before[pixel:pixel + 4] != after[pixel:pixel + 4])
         self.assertGreater(changed, 100)
 
+    def test_the_navigation_view_draws_the_links(self) -> None:
+        # M51 decision 3H (decision 3L's Python case): annotate.navMesh draws each baked link as an arc and each
+        # authored NavLink as a white arc, so a capture over the ledge with its links differs from one without them
+        # (both NavLinks destroyed and the scene baked again: the same polygons), and the same capture twice gives the
+        # same image.
+        if not self.require_gpu():
+            return
+        client, _ = self.open_editor_with_scene(renderer="vulkan")
+        build_terraces(client)
+        client.call("navigation.bake")
+        client.call("entity.create", {"name": "Camera", "components": {
+            "Transform": {"Translation": [64, 12, 7.001], "EulerAngles": [-90, 0, 0]},
+            "Camera": {"Primary": True, "Clear": "Color", "ClearColor": [0, 0, 0]}}})
+        params = {"view": "game", "width": 160, "height": 120, "annotate": {"navMesh": True}}
+        linked = Path(client.call("viewport.screenshot", params)["path"])
+        client.call("entity.destroy", {"entities": ["/Leap", "/Floating"]})
+        client.call("scene.save")
+        client.call("navigation.bake")
+        unlinked = Path(client.call("viewport.screenshot", params)["path"])
+        repeated = Path(client.call("viewport.screenshot", params)["path"])
+        self.assertNotEqual(linked.read_bytes(), unlinked.read_bytes())
+        self.assertEqual(repeated.read_bytes(), unlinked.read_bytes())
+
 
 if __name__ == "__main__":
     unittest.main()

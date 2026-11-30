@@ -3450,7 +3450,7 @@
 					"maximum": 10
 				},
 				"CellHeight": {
-					"description": "The height of the bake's voxels, in metres: the precision of steps and slopes.",
+					"description": "The height of the bake's voxels, in metres: the precision of steps and slopes; at most every agent type's MaxStep.",
 					"type": "number",
 					"minimum": 0.01,
 					"maximum": 10
@@ -4958,7 +4958,7 @@
 					"maximum": 85
 				},
 				"MaxStep": {
-					"description": "The highest ledge the agent steps onto, in metres.",
+					"description": "The highest ledge the agent steps onto, in metres; a bake refuses one below the Navigation component's CellHeight.",
 					"type": "number",
 					"minimum": 0,
 					"maximum": 10

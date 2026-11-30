@@ -983,6 +983,71 @@ namespace Engine {
 				CHECK(path->Crossings[0].Link == strip);
 			}
 		}
+
+		// The W51.3 review: Detour stores a link's start within the climb of its tile's detail heights, which a bake's tile holds
+		// up to two cells above its polygons; a hand-made tile's a little more than two cells above, at a step of one cell,
+		// stores a start on the polygon only with the one and a half cells the ends are lifted (one cell leaves it out).
+		TEST_CASE("NavigationWorld: a link's start on the floor is stored under detail heights two cells above it, at a step of one cell")
+		{
+			NavMeshData mesh = Test::MakeGriddedTestMesh(0, 0, 2, false);
+			NavMeshAgent& agent = mesh.Agents[0];
+			agent.MaxStep = agent.CellHeight;
+			NavMeshTile& tile = agent.Tiles[0];
+			const float raised = 2.0f * agent.CellHeight + 0.01f;
+			for (size_t vertex = 0; vertex < tile.DetailVertices.size() / 3; ++vertex)
+				tile.DetailVertices[vertex * 3 + 1] += raised;
+			// The tile's bounds hold its detail heights, as a bake's do.
+			tile.BoundsMax.y = raised;
+			mesh.Links.push_back(NavMeshLink{ .Entity = UUID(31), .Kind = "Leap" });
+			tile.Links.push_back(NavMeshTileLink{ .Start = glm::vec3(60.0f, 0.0f, 32.0f), .End = glm::vec3(68.0f, 0.0f, 32.0f), .Link = 0 });
+			const Status valid = ValidateNavMeshData(mesh);
+			REQUIRE_MESSAGE(valid.has_value(), valid.error().ToString());
+			Scope<NavigationWorld> world = CreateWorld(mesh);
+			CHECK(world->IsLinkConnected(0, 0));
+			const std::optional<NavigationPath> path = world->FindPath(0, glm::vec3(30.0f, 0.0f, 32.0f), glm::vec3(100.0f, 0.0f, 32.0f), AnyCorners);
+			REQUIRE(path.has_value());
+			CHECK(path->Complete);
+		}
+
+		// The W51.3 review: a gridded payload the bake did not make may step less than one cell; its tiles' heights, equal on the
+		// lattice, round apart in float where their bottoms differ, and Detour joins a portal within twice the climb, which a
+		// gridded tile keeps at one CellHeight at least, as the links' reach does.
+		TEST_CASE("NavigationWorld: a payload of no step keeps its portal and its link across tiles whose heights round apart")
+		{
+			NavMeshData mesh = Test::MakeGriddedTestMesh(0, 0, 2, true, 0.0f, 0.1f);
+			NavMeshAgent& agent = mesh.Agents[0];
+			agent.MaxStep = 0.0f;
+			// The floor at 23 cells above tile 0's bottom (0 m) and 13 above tile 1's (1 m): 2.3 m both, 0.0f + 23 x 0.1f and
+			// 1.0f + 13 x 0.1f apart in float.
+			for (size_t index = 0; index < 2; ++index)
+			{
+				NavMeshTile& tile = agent.Tiles[index];
+				const uint16_t cells = index == 0 ? 23 : 13;
+				tile.BoundsMin.y = index == 0 ? 0.0f : 1.0f;
+				tile.BoundsMax.y = tile.BoundsMin.y + static_cast<float>(cells) * agent.CellHeight;
+				for (size_t vertex = 0; vertex < tile.GetVertexCount(); ++vertex)
+					tile.Vertices[vertex * 3 + 1] = cells;
+				// Recast's form: the detail vertices a cell above the polygon.
+				tile.DetailVertices.clear();
+				for (size_t vertex = 0; vertex < tile.GetVertexCount(); ++vertex)
+				{
+					const glm::vec3 position = GetNavMeshVertexPosition(agent, tile, vertex) + glm::vec3(0.0f, agent.CellHeight, 0.0f);
+					tile.DetailVertices.insert(tile.DetailVertices.end(), { position.x, position.y, position.z });
+				}
+			}
+			REQUIRE(GetNavMeshVertexPosition(agent, agent.Tiles[0], 0).y != GetNavMeshVertexPosition(agent, agent.Tiles[1], 0).y);
+			mesh.Links.push_back(NavMeshLink{ .Entity = UUID(32), .Kind = "Hop" });
+			agent.Tiles[0].Links.push_back(NavMeshTileLink{ .Start = glm::vec3(24.0f, 2.3f, 6.4f), .End = glm::vec3(27.0f, 2.3f, 6.4f), .Link = 0 });
+			const Status valid = ValidateNavMeshData(mesh);
+			REQUIRE_MESSAGE(valid.has_value(), valid.error().ToString());
+			Scope<NavigationWorld> world = CreateWorld(mesh);
+			const std::optional<NavigationPath> path = world->FindPath(0, glm::vec3(10.0f, 2.3f, 12.8f), glm::vec3(40.0f, 2.3f, 12.8f), AnyCorners);
+			REQUIRE(path.has_value());
+			CHECK(path->Complete);
+			// Across the portal, not by the link.
+			CHECK(path->Crossings.empty());
+			CHECK(world->IsLinkConnected(0, 0));
+		}
 	}
 
 }

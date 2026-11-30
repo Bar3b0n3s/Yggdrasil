@@ -316,6 +316,16 @@ namespace Engine {
 			return static_cast<size_t>(found - source.Tiles.begin());
 		}
 
+		// The climb Detour reads for `source`'s tiles: a gridded tile's heightfield starts at its own triangles' lowest cell, so
+		// the same height can round apart by float rounding, or a cell, in two tiles' Detour vertices, and Detour joins a portal
+		// only within twice the climb (overlapSlabs): a gridded agent type's climb is at least one CellHeight, so one of a
+		// smaller step (a payload the bake did not make: the bake refuses it) keeps its joins, and the links' reach follows
+		// the same climb. A version 1 tile keeps engine 0.9.0's climb.
+		[[nodiscard]] float GetDetourClimb(const NavMeshAgent& source)
+		{
+			return source.IsGridded() ? std::max(source.MaxStep, source.CellHeight) : source.MaxStep;
+		}
+
 		// Detour's off-mesh connections, as dtNavMeshCreateParams reads them, each end lifted by Lift (see GatherDetourLinks).
 		struct DetourLinks
 		{
@@ -412,11 +422,7 @@ namespace Engine {
 			parameters.tileY = tile.Z;
 			parameters.walkableHeight = source.Height;
 			parameters.walkableRadius = source.Radius;
-			// A gridded tile's heightfield starts at its own triangles' lowest cell (the bake's per-tile heights), so the same
-			// height can round apart by float rounding, or a cell, in two tiles' Detour vertices; Detour joins a portal only
-			// within twice the climb (overlapSlabs), so a gridded tile's climb is at least one CellHeight and an agent type of
-			// a smaller step (0 included) keeps its joins. A version 1 tile keeps engine 0.9.0's climb.
-			parameters.walkableClimb = source.IsGridded() ? std::max(source.MaxStep, source.CellHeight) : source.MaxStep;
+			parameters.walkableClimb = GetDetourClimb(source);
 			for (int axis = 0; axis < 3; ++axis)
 			{
 				parameters.bmin[axis] = tile.BoundsMin[axis];
@@ -555,9 +561,10 @@ namespace Engine {
 				agent.CumulativeAreasByHeight.push_back(total);
 			}
 			agent.Filter.Bind(agent.LowestHeights, agent.FirstPolygons);
-			// A link's ends reach the agent's step vertically and a cell: a land point lies between the authored surface and two
-			// cells above it, so a surface end lifted one and a half cells lies within one and a half cells of it.
-			MarkConnectedLinks(agent, linkCount, source.MaxStep + source.CellHeight);
+			// A link's ends reach the climb Detour reads (GetDetourClimb) and a cell vertically: a land point lies between the
+			// authored surface and a cell above it, so a surface end lifted one and a half cells lies within one and a half
+			// cells of it.
+			MarkConnectedLinks(agent, linkCount, GetDetourClimb(source) + source.CellHeight);
 
 			agent.Query = dtAllocNavMeshQuery();
 			if (agent.Query == nullptr || dtStatusFailed(agent.Query->init(agent.Mesh, static_cast<int>(MaxNavigationQueryNodes))))

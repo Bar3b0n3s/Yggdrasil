@@ -657,6 +657,54 @@ validator case's move, as one checkpoint commit on `milestone/m51`:
   still active after the replay part that precedes it, which this wave does not change); `GenerateDocs.py --config
   Debug`, then `--check`, passed; `MakeValidationFixtures.py --check`, `Lint.py` on the changed files and `Format.py
   --check`, passed.
+- **Departure (the replay's recording):** `NavigationLinks.replay` is recorded by `input.record` and `play.step` with
+  planned input, as `NavigationReplay.jsonl` records `Navigation.replay`, not by the recording suite
+  `Record.NavigationLinks` decision 3L names: the replay re-records from its own events (`input.readReplay`), and its
+  guide and goat are the scene's autopilot and agent, so no suite is bound and the ledger's suites row counts it as
+  unbound (125 at the landing, not 126).
+- **The W51.3 review fixes** (`bin/Reviews/P9/M51-W3-review.md`: 8 minor, 2 nits; every finding fixed, the rechecked
+  W51.1 and W51.2 fixes otherwise holding):
+  - **The lift's test (minor).** "a link on the walkable surface joins for an agent type that steps exactly one cell"
+    bakes tops at 0 (on the lattice, not off it as the W51.2 fixes said) and 0.02, 0.05 and 0.08 m, none of which
+    reaches the tie, so it passes with a lift of one cell. "NavigationWorld: a link's start on the floor is stored under
+    detail heights two cells above it, at a step of one cell" (a hand-made tile whose detail vertices lie 2 x
+    `CellHeight` + 0.01 m above its polygon, its bounds holding them as a bake's do, a link starting on the polygon,
+    `MaxStep` = `CellHeight`) failed with `Lift = CellHeight` (the link not connected, the path not complete) and passes
+    with one and a half cells.
+  - **One climb (minor).** `GetDetourClimb` (`max(MaxStep, CellHeight)` for a gridded tile, 0.9.0's `MaxStep` for a
+    version 1 tile) is both Detour's `walkableClimb` and, with a cell, the links' reach, which used the unclamped step.
+    "NavigationWorld: a payload of no step keeps its portal and its link across tiles whose heights round apart" (two
+    joined tiles of `MaxStep` 0 at 0.1 m cells, their floor 2.3 m on the lattice as `0.0f + 23 x 0.1f` and `1.0f + 13 x
+    0.1f`, detail vertices a cell up as Recast's are) failed without the clamp (the path not complete, the link not
+    connected). The joins case at one cell of step passes with or without the clamp, as the bake's refusal makes it a
+    no-op for a baked mesh; its failing proof is its earlier `MaxStep` 0 form (`units-w1fix-without.log`), kept as the
+    history, and W51.3's trailer's "the joins case failing without its fix" means that form.
+  - **The link table's test (minor):** it asserts the early refusal's own hint ("remove NavLinks"), which the first
+    tile's cap would not give; without the early check it failed.
+  - **The view's links in Python (minor):** `test_navigation.py`'s "the navigation view draws the links" (a rendering
+    editor, `require_gpu`): an annotated capture over the ledge differs once both NavLinks are destroyed and the scene
+    baked again, and repeats exactly.
+  - **The replay's departure (minor):** recorded above.
+  - **The codes' documents (minor):** `NAV_LINK_INVALID`'s far rule in `NavigationValidation.h` (the code's comment and
+    `FindNavigationSceneIssues`' list), its `ValidationCodeInfo` (with "keep both ends within 16,384 m of the origin"),
+    `Docs/Reference/Validation.md`, the `game-debugging` skill's row and Architecture §13.7; the NavLinks among
+    `NAV_MESH_STALE`'s inputs in `NavMeshStaleCode`'s comment and §6.13. Its `ValidationCodeInfo` and skill row lie
+    outside M51's regions of those contended files: routed to the lead.
+  - **The game-building page (minor):** its Limits bullet (tiles, a tile's heightfield at most 4,096 cells a side, the
+    8,191 cells of height, no run-time rebakes, crowds or avoidance) and "Declare it" (`NavLink` with `NavModifier`; the
+    `MaxStep` rule and its remedy).
+  - **MaxStep's and CellHeight's descriptions (minor)** state the refusal (the references regenerated); the refusal's
+    hint offers a lower `CellHeight` only for a step of at least `MinNavCellSize`, and "an agent type that steps less
+    than one CellHeight is refused with a hint" checks it at 0, 0.05 and 0.1 m.
+  - **Nits:** Architecture §6.13's hash list, §13.5's bake inputs and §7.4's cooking (format 2, a version 1 source as
+    one ungridded tile per agent type), and Perf.py's measured 0.8 s; `NavigationDebugDraw.h`'s comment re-wrapped.
+  - **Runs:** `Build.py` Debug and Release Tests with their editors (no warning); the three new or sharpened cases shown
+    failing without their fixes (`units-w3fix-without.log`: the lift case with `Lift = CellHeight` once its tile's
+    bounds held its detail heights, `units-w3fix-lift.log`; the link table's hint; `units-w3fix-without2.log`: the
+    clamp); `Test.py --suite unit --config Debug` over the navigation filter (226 cases), passed; `Test.py --suite unit
+    --config Release` over the navigation cases (89), passed; `Test.py --suite automation --filter test_navigation
+    --require-gpu` (6, the view's links among them, none skipped), passed; `GenerateDocs.py --config Debug`, then
+    `--check`, passed; `Lint.py` on the changed files and `Format.py --check`, passed.
 
 ## Before milestone completion
 

@@ -704,11 +704,14 @@ namespace Engine {
 		{
 			if (type.MaxStep < input.Settings.CellHeight)
 			{
+				// Lowering the CellHeight is a remedy only for a step a CellHeight can reach (MinNavCellSize).
+				const std::string hint = type.MaxStep >= MinNavCellSize
+					? std::format("raise the agent type's MaxStep to at least {} m, or lower the CellHeight to at most {} m", input.Settings.CellHeight, type.MaxStep)
+					: std::format("raise the agent type's MaxStep to at least {} m", input.Settings.CellHeight);
 				return std::unexpected(Error(ErrorCode::Validation,
 					std::format("the agent type '{}' steps {} metres, below the Navigation component's CellHeight of {} metres", type.Name, type.MaxStep,
 						input.Settings.CellHeight))
-						.WithHint(std::format("raise the agent type's MaxStep to at least {} m, or lower the CellHeight to at most {} m", input.Settings.CellHeight,
-							type.MaxStep)));
+						.WithHint(hint));
 			}
 		}
 		if (input.Links.size() > MaxNavMeshLinks)

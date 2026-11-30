@@ -880,7 +880,9 @@ namespace Engine {
 				{
 					REQUIRE_FALSE(built.has_value());
 					CHECK(built.error().GetCode() == ErrorCode::Validation);
-					CHECK_FALSE(built.error().GetHint().empty());
+					CHECK(built.error().GetHint().contains("MaxStep"));
+					// Lowering the CellHeight is offered only for a step a CellHeight can reach (MinNavCellSize), never for 0.
+					CHECK(built.error().GetHint().contains("CellHeight") == (step >= MinNavCellSize));
 				}
 				else
 				{
@@ -957,7 +959,8 @@ namespace Engine {
 			const Result<NavMeshData> crowded = BuildNavMesh(many);
 			REQUIRE_FALSE(crowded.has_value());
 			CHECK(crowded.error().GetCode() == ErrorCode::Validation);
-			CHECK_FALSE(crowded.error().GetHint().empty());
+			// Refused before the bake, as the link table's cap (not the first tile's cap, which would refuse the 1,025th).
+			CHECK(crowded.error().GetHint().contains("remove NavLinks"));
 		}
 	}
 

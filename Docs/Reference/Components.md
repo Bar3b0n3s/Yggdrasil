@@ -2004,7 +2004,7 @@ The scene's navigation mesh (one per scene): its agent types and bake settings, 
 | `AgentTypes` | `Array<NavAgentType>` | `[{"Name":"Default","Radius":0.4,"Height":1.8,"MaxSlope":45,"MaxStep":0.4}]` |  |  |  | One to four agent types, each baked into a mesh of its own. |
 | `Layers` | `Array<String>` | `[]` |  |  |  | The physics layers whose static colliders the bake reads, by name from project settings; empty reads every layer. |
 | `CellSize` | `Float` | `0.2` | 0.01 to 10 | m |  | The width of the bake's voxels, in metres: smaller follows walls more closely and bakes more slowly. |
-| `CellHeight` | `Float` | `0.1` | 0.01 to 10 | m |  | The height of the bake's voxels, in metres: the precision of steps and slopes. |
+| `CellHeight` | `Float` | `0.1` | 0.01 to 10 | m |  | The height of the bake's voxels, in metres: the precision of steps and slopes; at most every agent type's MaxStep. |
 | `MinRegionArea` | `Float` | `1` | 0 to 10000 | m2 |  | Walkable islands smaller than this many square metres are left out of the mesh (a table top, a narrow ledge). |
 
 ## NavModifier
@@ -2525,7 +2525,7 @@ One kind of agent the scene's navigation mesh is baked for, which queries name.
 | `Radius` | `Float` | `0.4` | 0.05 to 10 | m |  | The clearance the agent's paths keep from walls and edges, in metres. |
 | `Height` | `Float` | `1.8` | 0.1 to 20 | m |  | The headroom the agent needs to pass under an obstacle, in metres. |
 | `MaxSlope` | `Float` | `45` | 0 to 85 | deg |  | The steepest slope the agent walks up, in degrees. |
-| `MaxStep` | `Float` | `0.4` | 0 to 10 | m |  | The highest ledge the agent steps onto, in metres. |
+| `MaxStep` | `Float` | `0.4` | 0 to 10 | m |  | The highest ledge the agent steps onto, in metres; a bake refuses one below the Navigation component's CellHeight. |
 
 ### ParticleColorKey
 

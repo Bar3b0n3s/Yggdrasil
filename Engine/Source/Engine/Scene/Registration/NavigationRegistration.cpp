@@ -111,7 +111,8 @@ namespace Engine {
 				{ .Min = static_cast<double>(MinNavAgentHeight), .Max = static_cast<double>(MaxNavAgentHeight), .Unit = "m" })
 			.Field("MaxSlope", &NavAgentType::MaxSlope, "The steepest slope the agent walks up, in degrees.",
 				{ .Min = 0.0, .Max = static_cast<double>(MaxNavAgentSlope), .Unit = "deg" })
-			.Field("MaxStep", &NavAgentType::MaxStep, "The highest ledge the agent steps onto, in metres.",
+			.Field("MaxStep", &NavAgentType::MaxStep,
+				"The highest ledge the agent steps onto, in metres; a bake refuses one below the Navigation component's CellHeight.",
 				{ .Min = 0.0, .Max = static_cast<double>(MaxNavAgentStep), .Unit = "m" });
 
 		RegisterComponent<NavigationComponent>(registry, "Navigation",
@@ -128,7 +129,8 @@ namespace Engine {
 			.Field("CellSize", &NavigationComponent::CellSize,
 				"The width of the bake's voxels, in metres: smaller follows walls more closely and bakes more slowly.",
 				{ .Min = static_cast<double>(MinNavCellSize), .Max = static_cast<double>(MaxNavCellSize), .Unit = "m" })
-			.Field("CellHeight", &NavigationComponent::CellHeight, "The height of the bake's voxels, in metres: the precision of steps and slopes.",
+			.Field("CellHeight", &NavigationComponent::CellHeight,
+				"The height of the bake's voxels, in metres: the precision of steps and slopes; at most every agent type's MaxStep.",
 				{ .Min = static_cast<double>(MinNavCellSize), .Max = static_cast<double>(MaxNavCellSize), .Unit = "m" })
 			.Field("MinRegionArea", &NavigationComponent::MinRegionArea,
 				"Walkable islands smaller than this many square metres are left out of the mesh (a table top, a narrow ledge).",

@@ -21,7 +21,7 @@ then a --renderer none editor measures:
   - navigation/Bake1600m/seconds (M51, Docs/Decisions/0070-m51-tiled-navigation.md decision 3K; Skerries' brief S14, a
     world past 1,700 m): navigation.bake of a generated scene (Assets/Perf/NavigationBake1600m.scene), a 1.6 km x 0.4 km
     floor of static boxes with 200 pillars on it, at 0.2 m cells for two agent types (256 tiles each), its wall-clock
-    seconds once; budget 300 s, half the call's 600 s timeout (unverified until measured);
+    seconds once; budget 300 s, half the call's 600 s timeout (measured at 0.8 s for 512 tiles, W51.3);
   - replay/Determinism/tickMs: Assets/Tests/Replays/Determinism.replay replayed 3 times;
 and (M32, Docs/Decisions/0047-m32-fog-ssr.md Acceptance 5 and 6; the "look" part) a --headless-game-view editor whose
 game view renders at 1920 x 1080 measures, over LOOK_SAMPLES single rendered ticks each, the GPU time fog adds to the
