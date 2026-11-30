@@ -82,8 +82,9 @@ static item and foliage instance, the game view's staticItems and foliageInstanc
 "Foliage: a new version of the instances draws the new instances" pins that a second view adds none), the process
 heap's committed bytes (stats.get's processHeapCommittedBytes) before the scene opens and once both views have drawn
 it, the two views' first Stage:Prepare zones of a profiler.capture that a second client starts before the scene opens,
-against the zones' median, the round trip of the scene's lockstep play.start against an empty scene's, and the seconds
-and polygons of one navigation.bake of the scene (cells of 0.5 m).
+against the zones' median, the medians of FOLIAGE_PLAY_STARTS warm pairs of lockstep play.start round trips of the scene
+and an empty scene, after one discarded, and the seconds and polygons of one navigation.bake of the scene (cells of
+0.5 m).
 --only selects some of the parts (playCopy, scenes, navigation, replay, look, staticScenery, water, foliage), a
 development aid for one measurement.
 
@@ -908,9 +909,11 @@ class Capture:
                            f"bytes)")
         self.console.print(f"  {FOLIAGE_SCENE}: the first renders' {FOLIAGE_PREPARE_ZONE} zones {firsts} ms, median "
                            f"{median:.3f} ms over {len(zones)} zones; warm play.start medians of {FOLIAGE_PLAY_STARTS} "
-                           f"{play_start:.1f} ms, an empty scene's {empty_start:.1f} ms (the bodies' "
-                           f"{play_start - empty_start:.1f} ms); the play tick without a render, its Walker among the "
-                           f"foliage bodies, median {perf.summarize('walking', 'ms', walking).median:.3f} ms")
+                           f"{play_start:.1f} ms, an empty scene's {empty_start:.1f} ms (a difference of "
+                           f"{play_start - empty_start:.1f} ms: the whole scene's start, which a loaded machine "
+                           f"spreads by hundreds of ms; the bodies' share is SynchronizeFoliage's profile zone); the "
+                           f"play tick without a render, its Walker among the foliage bodies, median "
+                           f"{perf.summarize('walking', 'ms', walking).median:.3f} ms")
         try:
             started = time.perf_counter()
             baked = self.call(client, "navigation.bake", {}, timeout=BAKE_TIMEOUT_SECONDS)

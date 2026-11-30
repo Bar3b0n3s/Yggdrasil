@@ -451,18 +451,18 @@ namespace Engine {
 			return prepared;
 		}
 
-		// Adds `bodies` (made, not yet in the broad phase) to the broad phase as one batch, activated as `activation` says:
-		// Jolt's AddBodiesPrepare builds one subtree of them, which AddBodiesFinalize joins to the tree, instead of the node a
-		// body that one AddBody call after another stacks on the tree's root.
-		static void AddBodyBatch(JPH::BodyInterface& bodyInterface, std::vector<JPH::BodyID> bodies, JPH::EActivation activation)
+		// Adds `bodies` (made, not yet in the broad phase) to the broad phase as one batch, activating none: Jolt's
+		// AddBodiesPrepare builds one subtree of them, which AddBodiesFinalize joins to the tree, instead of the node a body
+		// that one AddBody call after another stacks on the tree's root.
+		static void AddBodyBatch(JPH::BodyInterface& bodyInterface, std::vector<JPH::BodyID> bodies)
 		{
 			if (bodies.empty())
 				return;
-			// AddBodiesPrepare reorders the array it is given, which AddBodiesFinalize then takes unchanged (this function's own
-			// copy).
+			// AddBodiesPrepare reorders the array it is given (by broad-phase layer, then as it builds the subtree), which
+			// AddBodiesFinalize then takes unchanged: this function's own copy.
 			const int count = static_cast<int>(bodies.size());
 			const JPH::BodyInterface::AddState added = bodyInterface.AddBodiesPrepare(bodies.data(), count);
-			bodyInterface.AddBodiesFinalize(bodies.data(), count, added, activation);
+			bodyInterface.AddBodiesFinalize(bodies.data(), count, added, JPH::EActivation::DontActivate);
 		}
 
 	}
@@ -558,13 +558,11 @@ namespace Engine {
 		for (size_t index = 0; index < descriptions.size(); ++index)
 		{
 			const BodyDescription& description = descriptions[index];
-			Result<PreparedBody> body = MakeError(ErrorCode::InvalidArgument, "a body needs a shape");
-			if (description.Shape != nullptr && description.Shape->m_State->Shape != nullptr)
-			{
-				const PhysicsShape::State& shape = *description.Shape->m_State;
-				body = Utils::PrepareBody(state.Specification, state.CollisionGroups, description, *shape.Shape, shape.HasMesh,
-					shape.ColliderUserData.empty() ? 0 : shape.ColliderUserData.front());
-			}
+			const PhysicsShape::State* shape = description.Shape != nullptr ? description.Shape->m_State.get() : nullptr;
+			Result<PreparedBody> body = shape != nullptr && shape->Shape != nullptr
+				? Utils::PrepareBody(state.Specification, state.CollisionGroups, description, *shape->Shape, shape->HasMesh,
+					  shape->ColliderUserData.empty() ? 0 : shape->ColliderUserData.front())
+				: Result<PreparedBody>(MakeError(ErrorCode::InvalidArgument, "a body needs a shape"));
 			if (!body)
 			{
 				if (descriptions.size() == 1)
@@ -605,14 +603,18 @@ namespace Engine {
 			made.push_back(created->GetID());
 		}
 
-		// Into the broad phase: the static bodies asleep, the others awake, each kind as one batch (M49,
-		// Docs/Decisions/0068-m49-scatter.md decision 3G).
+		// Into the broad phase: the static bodies and the others, each kind as one batch (M49,
+		// Docs/Decisions/0068-m49-scatter.md decision 3G). Then the others are activated in the order given, as a CreateBody
+		// call for each in turn activates them: Jolt's batch would activate them in the order its add leaves its array in (the
+		// W49.3b review, the lead's decision).
 		std::vector<JPH::BodyID> asleep;
 		std::vector<JPH::BodyID> awake;
 		for (size_t index = 0; index < made.size(); ++index)
 			(prepared[index].IsStatic ? asleep : awake).push_back(made[index]);
-		Utils::AddBodyBatch(bodyInterface, std::move(asleep), JPH::EActivation::DontActivate);
-		Utils::AddBodyBatch(bodyInterface, std::move(awake), JPH::EActivation::Activate);
+		Utils::AddBodyBatch(bodyInterface, std::move(asleep));
+		Utils::AddBodyBatch(bodyInterface, awake);
+		if (!awake.empty())
+			bodyInterface.ActivateBodies(awake.data(), static_cast<int>(awake.size()));
 
 		std::vector<BodyHandle> handles;
 		handles.reserve(made.size());

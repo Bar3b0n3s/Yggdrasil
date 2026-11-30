@@ -4,6 +4,7 @@
 
 #include "Engine/Asset/BuiltinAssets.h"
 #include "Engine/Asset/FoliageData.h"
+#include "Engine/Asset/MeshData.h"
 #include "Engine/Core/Hash.h"
 #include "Engine/Physics/PhysicsDiagnostics.h"
 #include "Engine/Physics/PhysicsEngine.h"
@@ -390,6 +391,36 @@ namespace Engine {
 			CHECK(diagnostics[0].Code == PhysicsInvalidShapeCode);
 			CHECK(diagnostics[0].Entity == grove.GetUUID());
 			CHECK(diagnostics[0].Component == "Foliage");
+
+			// The W49.3b review (finding 2): a Mesh layer's shape is built at scale 1, so a model 1 mm across is refused even placed
+			// at scale 10 (1 cm), by the validator's rule (CheckFoliageColliders) and play's (DescribeFoliageColliders with the
+			// session's shape cache) alike; the built-in cube at scale 10 is accepted by both.
+			constexpr AssetHandle SpeckHandle{ 0xf011a6e000000002ull };
+			Ref<MeshData> speck = CreateRef<MeshData>();
+			speck->Vertices = { { .Position = glm::vec3(0.0f) }, { .Position = glm::vec3(0.001f, 0.0f, 0.0f) }, { .Position = glm::vec3(0.0f, 0.001f, 0.0f) },
+				{ .Position = glm::vec3(0.0f, 0.0f, 0.001f) } };
+			speck->Indices = { 0, 2, 1, 0, 1, 3, 0, 3, 2, 1, 2, 3 };
+			speck->Bounds = { glm::vec3(0.0f), glm::vec3(0.001f) };
+			speck->Submeshes = { { .IndexCount = 12, .Bounds = speck->Bounds } };
+			speck->Slots = { {} };
+			Test::SceneTestFixture meshFixture;
+			Test::InMemoryAssetManager meshAssets;
+			meshAssets.Publish(SpeckHandle, speck, "Assets/Models/Speck.mesh");
+			const Ref<FoliageData> tenfold = MakeInstances({ { MakeInstance(glm::vec3(1.0f), 10.0f) } });
+			FoliageLayer specks = MakeLayer(FoliageCollider::Mesh);
+			specks.Mesh = TypedAssetHandle<AssetType::Mesh>(SpeckHandle);
+			const Entity pebbles = AddFoliage(meshFixture.GetScene(), "Pebbles", glm::vec3(0.0f), { specks });
+			const Entity cubes = AddFoliage(meshFixture.GetScene(), "Cubes", glm::vec3(0.0f), { MakeLayer(FoliageCollider::Mesh) });
+			TransformSystem::Update(meshFixture.GetScene());
+			PhysicsMeshShapeCache meshShapes;
+			const Status checked = CheckFoliageColliders(pebbles, *tenfold, meshAssets);
+			REQUIRE_FALSE(checked.has_value());
+			CHECK(GetPhysicsDiagnosticCode(checked.error()) == PhysicsInvalidShapeCode);
+			const Result<std::vector<FoliageColliderCell>> played = DescribeFoliageColliders(pebbles, *tenfold, &meshAssets, &meshShapes);
+			REQUIRE_FALSE(played.has_value());
+			CHECK(GetPhysicsDiagnosticCode(played.error()) == PhysicsInvalidShapeCode);
+			CHECK(CheckFoliageColliders(cubes, *tenfold, meshAssets).has_value());
+			CHECK(DescribeFoliageColliders(cubes, *tenfold, &meshAssets, &meshShapes).has_value());
 		}
 
 		// The W49.2 CPU review (finding 2), the lead's decision: a Foliage refused for MaxBodies is made again at each

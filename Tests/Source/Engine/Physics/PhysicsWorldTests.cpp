@@ -992,6 +992,58 @@ namespace Engine {
 			CHECK(PhysicsEngine::GetLiveBodyCount() == live + 4);
 		}
 
+		// The W49.3b review (the lead's decision): a batch activates its non-static bodies in the order given, as a CreateBody call
+		// for each in turn does; Jolt's batch add alone would activate them in the order it leaves its array in (sorted by
+		// broad-phase layer, then partitioned in space as it builds the subtree). On one Jolt thread a step's first contact
+		// records follow the active list.
+		TEST_CASE("PhysicsWorld: CreateBodies activates a batch's moving bodies in the order given")
+		{
+			const Test::ScopedWorkerThreadCount threads(0);
+			// 48 boxes resting on the ground in a row, each touching only the ground, described out of their order along the row (the
+			// order Jolt's batch builds its subtree in).
+			const Ref<const PhysicsShape> box = CreateShape(BoxShapeGeometry{ .HalfExtents = glm::vec3(0.25f) });
+			std::vector<BodyDescription> descriptions;
+			for (uint64_t index = 0; index < 48; ++index)
+			{
+				descriptions.push_back({ .Shape = box,
+					.MotionType = PhysicsMotionType::Dynamic,
+					.Pose = { .Position = glm::vec3(static_cast<float>((index * 29) % 48), 0.25f, 0.0f) },
+					.AllowSleeping = false,
+					.UserData = index });
+			}
+			// The boxes in the order the step's contact records with the ground first name them.
+			const auto contactOrder = [](PhysicsWorld& world, BodyHandle ground)
+			{
+				REQUIRE(world.Step(FixedDelta, 1).has_value());
+				std::vector<BodyHandle> order;
+				for (const ContactEvent& event : world.DrainContactEvents())
+				{
+					const BodyHandle other = event.BodyA == ground ? event.BodyB : event.BodyA;
+					if (event.Kind == ContactEventKind::Added && std::find(order.begin(), order.end(), other) == order.end())
+						order.push_back(other);
+				}
+				return order;
+			};
+			Scope<PhysicsWorld> single = CreateWorld();
+			const BodyHandle singleGround = CreateGround(*single);
+			std::vector<BodyHandle> handles;
+			for (const BodyDescription& description : descriptions)
+			{
+				Result<BodyHandle> body = single->CreateBody(description);
+				REQUIRE_MESSAGE(body.has_value(), body.error().ToString());
+				handles.push_back(*body);
+			}
+			Scope<PhysicsWorld> batched = CreateWorld();
+			const BodyHandle batchedGround = CreateGround(*batched);
+			Result<std::vector<BodyHandle>> batch = batched->CreateBodies(descriptions);
+			REQUIRE_MESSAGE(batch.has_value(), batch.error().ToString());
+			REQUIRE(*batch == handles);
+			const std::vector<BodyHandle> singleOrder = contactOrder(*single, singleGround);
+			REQUIRE(singleOrder.size() == handles.size());
+			CHECK(singleOrder == handles);
+			CHECK(contactOrder(*batched, batchedGround) == singleOrder);
+		}
+
 		TEST_CASE("PhysicsWorld: stats count the bodies, the active ones and the last step's contacts")
 		{
 			Scope<PhysicsWorld> world = CreateWorld();

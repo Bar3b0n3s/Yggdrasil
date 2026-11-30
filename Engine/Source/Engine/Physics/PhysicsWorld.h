@@ -210,14 +210,15 @@ namespace Engine {
 		[[nodiscard]] Result<BodyHandle> CreateBody(const BodyDescription& description);
 		// M49 (Docs/Decisions/0068-m49-scatter.md decision 3G): creates and adds a body for each of `descriptions`, all or
 		// none, with CreateBody's checks and safety rules, made in the order given (so their handles are the ones a CreateBody
-		// call for each in turn would return), but joining the broad phase together: the Static ones asleep as one batch and
-		// the others awake as another (Jolt's AddBodiesPrepare and AddBodiesFinalize), so the tree Jolt's queries walk holds
-		// them as one subtree, where bodies added one at a time each stack a node on its root until the next Step rebuilds it.
-		// Then each Static body wakes the sleeping bodies it overlaps, in the order given. The handles in the order of
-		// `descriptions`; none for none. Errors, with nothing created: CreateBody's for the first description refused (with
-		// "body <i> of a batch of <n>" as context when there are several), and InvalidState "PHYSICS_LIMIT_EXCEEDED: ..." when
-		// the world cannot hold all of them beside its bodies (Limits.MaxBodies). CreateBody is CreateBodies of its one
-		// description.
+		// call for each in turn would return), but joining the broad phase together: the Static ones as one batch and the
+		// others as another (Jolt's AddBodiesPrepare and AddBodiesFinalize), so the tree Jolt's queries walk holds each batch
+		// as one subtree per broad-phase layer, where bodies added one at a time each stack a node on its root until the next
+		// Step rebuilds it. Then the bodies that are not Static are activated in the order given (Jolt's active list in the
+		// order a CreateBody call for each in turn gives), and then each Static body, asleep, wakes the sleeping bodies it
+		// overlaps, in the order given. The handles in the order of `descriptions`; none for none. Errors, with nothing
+		// created: CreateBody's for the first description refused (with "body <i> of a batch of <n>" as context when there are
+		// several), and InvalidState "PHYSICS_LIMIT_EXCEEDED: ..." when the world cannot hold all of them beside its bodies
+		// (Limits.MaxBodies). CreateBody is CreateBodies of its one description.
 		[[nodiscard]] Result<std::vector<BodyHandle>> CreateBodies(std::span<const BodyDescription> descriptions);
 		// Removes and destroys a body and wakes the bodies around it, after destroying its joints (M37: the joints section
 		// below; the bodies they joined it to are woken too). Jolt reports the Removed records of its contacts at the

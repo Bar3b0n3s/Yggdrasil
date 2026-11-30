@@ -1582,7 +1582,8 @@ namespace Engine {
 					site.Field = "Instances";
 					diagnostics.push_back(MakeDiagnostic(PhysicsInvalidShapeCode, DiagnosticSeverity::Error,
 						std::format("the foliage bodies of '{}' cannot be made: {}", entity.GetName(), colliders.error().GetMessageText()), site,
-						"give the colliding layers colliders of at least 2 mm at the instances' scales, or Snap or replace the instances that are too small",
+						"give the colliding layers colliders of at least 2 mm at the instances' scales, or Snap or replace the instances that are too small; a Mesh "
+						"layer's model must be 2 mm to 100 km across at scale 1, where play builds its shape: use another model, or a Capsule or Box collider",
 						false));
 				}
 			});
