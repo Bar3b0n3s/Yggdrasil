@@ -2,8 +2,12 @@
 #include "EditorCore/Navigation/NavMeshBuilder.h"
 
 #include "Engine/App/ProcessContext.h"
+#include "Engine/Core/Jobs/JobSystem.h"
+#include "Engine/Core/Jobs/MainThreadQueue.h"
+#include "Engine/Navigation/NavigationWorld.h"
 #include "Engine/Physics/PhysicsLayers.h"
 #include "Engine/Scene/Components/BoxColliderComponent.h"
+#include "Engine/Scene/Components/NavigationComponent.h"
 #include "Engine/Scene/Components/NavModifierComponent.h"
 #include "Engine/Scene/Components/TransformComponent.h"
 #include "Engine/Scene/NavigationBakeInput.h"
@@ -27,6 +31,7 @@
 #include <cstdlib>
 #include <limits>
 #include <optional>
+#include <string>
 #include <string_view>
 #include <vector>
 
@@ -56,36 +61,56 @@ namespace Engine {
 			return *found;
 		}
 
-		// Every polygon vertex of `agent` in world space.
+		// Every polygon vertex of `agent`'s tiles in world space.
 		std::vector<glm::vec3> GetPolygonVertices(const NavMeshAgent& agent)
 		{
 			std::vector<glm::vec3> vertices;
-			for (size_t index = 0; index < agent.GetVertexCount(); ++index)
-				vertices.push_back(GetNavMeshVertexPosition(agent, index));
+			for (const NavMeshTile& tile : agent.Tiles)
+				for (size_t index = 0; index < tile.GetVertexCount(); ++index)
+					vertices.push_back(GetNavMeshVertexPosition(agent, tile, index));
 			return vertices;
+		}
+
+		// Every polygon's area of `agent`'s tiles.
+		std::vector<uint8_t> GetPolygonAreas(const NavMeshAgent& agent)
+		{
+			std::vector<uint8_t> areas;
+			for (const NavMeshTile& tile : agent.Tiles)
+				areas.insert(areas.end(), tile.Areas.begin(), tile.Areas.end());
+			return areas;
 		}
 
 		// The area of the polygon of `agent` whose XZ footprint holds the XZ point `point`, or nullopt where no polygon does.
 		std::optional<uint8_t> FindAreaAt(const NavMeshAgent& agent, const glm::vec2& point)
 		{
-			const size_t slots = agent.VerticesPerPolygon;
-			for (size_t polygon = 0; polygon < agent.GetPolygonCount(); ++polygon)
+			for (const NavMeshTile& tile : agent.Tiles)
 			{
-				const uint32_t count = GetNavMeshPolygonVertexCount(agent, polygon);
-				bool left = false;
-				bool right = false;
-				for (uint32_t corner = 0; corner < count; ++corner)
+				const size_t slots = tile.VerticesPerPolygon;
+				for (size_t polygon = 0; polygon < tile.GetPolygonCount(); ++polygon)
 				{
-					const glm::vec3 a = GetNavMeshVertexPosition(agent, agent.Polygons[polygon * 2 * slots + corner]);
-					const glm::vec3 b = GetNavMeshVertexPosition(agent, agent.Polygons[polygon * 2 * slots + (corner + 1) % count]);
-					const float side = (b.x - a.x) * (point.y - a.z) - (b.z - a.z) * (point.x - a.x);
-					left = left || side > 0.0f;
-					right = right || side < 0.0f;
+					const uint32_t count = GetNavMeshPolygonVertexCount(tile, polygon);
+					bool left = false;
+					bool right = false;
+					for (uint32_t corner = 0; corner < count; ++corner)
+					{
+						const glm::vec3 a = GetNavMeshVertexPosition(agent, tile, tile.Polygons[polygon * 2 * slots + corner]);
+						const glm::vec3 b = GetNavMeshVertexPosition(agent, tile, tile.Polygons[polygon * 2 * slots + (corner + 1) % count]);
+						const float side = (b.x - a.x) * (point.y - a.z) - (b.z - a.z) * (point.x - a.x);
+						left = left || side > 0.0f;
+						right = right || side < 0.0f;
+					}
+					if (!(left && right))
+						return tile.Areas[polygon];
 				}
-				if (!(left && right))
-					return agent.Areas[polygon];
 			}
 			return std::nullopt;
+		}
+
+		// The XZ distance of `point` from the footprint of the axis-aligned box at `center` with `halfExtents` (0 inside it).
+		float GetFootprintDistance(const glm::vec3& point, const glm::vec3& center, const glm::vec3& halfExtents)
+		{
+			const glm::vec2 outside = glm::max(glm::abs(glm::vec2(point.x - center.x, point.z - center.z)) - glm::vec2(halfExtents.x, halfExtents.z), glm::vec2(0.0f));
+			return std::sqrt(glm::dot(outside, outside));
 		}
 
 		// A 20 x 20 m floor whose top is at y = 0 and a Navigation component of one agent type, `agent`.
@@ -247,16 +272,19 @@ namespace Engine {
 			{
 				CAPTURE(agent->Name);
 				REQUIRE(agent->GetPolygonCount() > 0);
-				// The clearance, less a cell of the voxels' rounding.
+				// The clearance, less a cell of the voxels' rounding: each vertex's distance in XZ from the footprint (Recast's
+				// erosion is a distance, so around a box's corner the clearance is a quarter circle, not the grown box's square).
 				const float clearance = agent->Radius - agent->CellSize;
 				bool onPlatform = false;
 				bool onFloor = false;
 				for (const glm::vec3& vertex : GetPolygonVertices(*agent))
 				{
-					CHECK_FALSE(Test::IsInsideFootprint(vertex, Test::NavArenaPillarCenter, Test::NavArenaPillarHalfExtents, clearance));
+					CAPTURE(vertex.x);
+					CAPTURE(vertex.z);
+					CHECK(GetFootprintDistance(vertex, Test::NavArenaPillarCenter, Test::NavArenaPillarHalfExtents) >= clearance);
 					// The channel's footprint, at the floor's height (the platform is far from it).
 					if (vertex.y < 0.5f)
-						CHECK_FALSE(Test::IsInsideFootprint(vertex, Test::NavArenaLavaCenter, Test::NavArenaLavaHalfExtents, clearance));
+						CHECK(GetFootprintDistance(vertex, Test::NavArenaLavaCenter, Test::NavArenaLavaHalfExtents) >= clearance);
 					onPlatform = onPlatform
 						|| (vertex.y > 1.8f && Test::IsInsideFootprint(vertex, Test::NavArenaPlatformCenter, Test::NavArenaPlatformHalfExtents, 0.0f));
 					onFloor = onFloor || std::abs(vertex.y) < 0.3f;
@@ -264,11 +292,12 @@ namespace Engine {
 				CHECK(onPlatform);
 				CHECK(onFloor);
 				// The mud's polygons carry area 1, the cost's; every other polygon the walkable area.
-				CHECK(std::any_of(agent->Areas.begin(), agent->Areas.end(), [](uint8_t area)
+				const std::vector<uint8_t> areas = GetPolygonAreas(*agent);
+				CHECK(std::any_of(areas.begin(), areas.end(), [](uint8_t area)
 				{
 					return area == 1;
 				}));
-				for (const uint8_t area : agent->Areas)
+				for (const uint8_t area : areas)
 					CHECK((area == 1 || area == NavMeshWalkableArea));
 			}
 			CHECK(FindAgent(*built, "Small").Radius == 0.4f);
@@ -287,6 +316,156 @@ namespace Engine {
 			REQUIRE(first.has_value());
 			REQUIRE(second.has_value());
 			CHECK(WriteNavMeshSource(*first) == WriteNavMeshSource(*second));
+		}
+
+		// M51 (Docs/Decisions/0070-m51-tiled-navigation.md decision 3C, S14's "Ridgeback is 1.2 km long"): a strip longer
+		// than the 4,096 cells one heightfield held bakes into tiles of 51.2 m, joined so a path runs its whole length.
+		TEST_CASE("NavMeshBuilder: a 1.6 km strip bakes into tiles at 0.2 m cells")
+		{
+			Test::AssetTestFixture assets;
+			assets.OpenProject();
+			Test::SceneTestFixture fixture;
+			Scene& scene = fixture.GetScene();
+			static_cast<void>(Test::AddBoxBody(scene, "Strip", glm::vec3(800.0f, -0.5f, 6.0f), glm::vec3(800.0f, 0.5f, 4.0f), std::nullopt));
+			Entity navigation = scene.CreateEntity("Navigation");
+			navigation.AddComponent<NavigationComponent>();
+			const Result<NavMeshData> built = BuildNavMesh(CollectInput(scene, assets.GetManager()));
+			REQUIRE_MESSAGE(built.has_value(), built.error().ToString());
+			CHECK(ValidateNavMeshData(*built).has_value());
+			const NavMeshAgent& agent = built->Agents[0];
+			CHECK(agent.CellSize == 0.2f);
+			CHECK(agent.TileCells == NavTileCells);
+			// x in [0, 1600] m lies on tiles 0 to 31 (31 x 51.2 m = 1,587.2 m), z in [2, 10] m on row 0; the border's tile -1
+			// keeps no polygon.
+			REQUIRE(agent.Tiles.size() == 32);
+			for (size_t index = 0; index < agent.Tiles.size(); ++index)
+			{
+				CHECK(agent.Tiles[index].X == static_cast<int32_t>(index));
+				CHECK(agent.Tiles[index].Z == 0);
+				CHECK(agent.Tiles[index].GetPolygonCount() > 0);
+			}
+			Result<Scope<NavigationWorld>> world = NavigationWorld::Create(*built);
+			REQUIRE_MESSAGE(world.has_value(), world.error().ToString());
+			const std::optional<NavigationPath> path = (*world)->FindPath(0, glm::vec3(5.0f, 0.0f, 6.0f), glm::vec3(1595.0f, 0.0f, 6.0f), 256);
+			REQUIRE(path.has_value());
+			CHECK(path->Complete);
+			CHECK(GetLiveNavMeshBuildAllocationCount() == 0);
+		}
+
+		// The tiles are jobs that take and return values, assembled in grid order, so the worker count changes nothing.
+		TEST_CASE("NavMeshBuilder: equal inputs build byte-identical tiled meshes whatever the number of workers")
+		{
+			Test::AssetTestFixture assets;
+			assets.OpenProject();
+			Test::SceneTestFixture fixture;
+			static_cast<void>(Test::AddNavigationArena(fixture.GetScene()));
+			const NavigationBakeInput input = CollectInput(fixture.GetScene(), assets.GetManager());
+			const Result<NavMeshData> alone = BuildNavMesh(input);
+			REQUIRE_MESSAGE(alone.has_value(), alone.error().ToString());
+			REQUIRE(alone->Agents[0].Tiles.size() == 4);
+			const Buffer expected = WriteNavMeshSource(*alone);
+			MainThreadQueue queue;
+			for (const uint32_t workers : { 0U, 1U, 4U })
+			{
+				CAPTURE(workers);
+				JobSystem jobs(workers, queue);
+				const Result<NavMeshData> built = BuildNavMesh(input, &jobs);
+				REQUIRE_MESSAGE(built.has_value(), built.error().ToString());
+				CHECK(WriteNavMeshSource(*built) == expected);
+			}
+			CHECK(GetLiveNavMeshBuildAllocationCount() == 0);
+		}
+
+		// One world grid (decision 3A, the interface M65 joins islands on): an island baked alone gives the tiles a bake of a
+		// larger world gives where no other geometry reaches them, at its own heights.
+		TEST_CASE("NavMeshBuilder: an island bakes the same tiles alone as beside another, on one world grid")
+		{
+			Test::AssetTestFixture assets;
+			assets.OpenProject();
+			const auto addIsland = [](Scene& scene, std::string_view name, const glm::vec3& top, float halfWidth)
+			{
+				static_cast<void>(Test::AddBoxBody(scene, name, top - glm::vec3(0.0f, 2.0f, 0.0f), glm::vec3(halfWidth, 2.0f, halfWidth), std::nullopt));
+				static_cast<void>(Test::AddBoxBody(scene, std::string(name) + "Rock", top + glm::vec3(3.0f, 0.5f, -2.0f), glm::vec3(1.0f, 0.5f, 1.0f), std::nullopt));
+			};
+			const auto addNavigation = [](Scene& scene)
+			{
+				Entity navigation = scene.CreateEntity("Navigation");
+				NavigationComponent settings;
+				settings.AgentTypes = { NavAgentType{ .Name = "Goat", .Radius = 0.35f }, NavAgentType{ .Name = "Crab", .Radius = 0.2f, .MaxSlope = 30.0f } };
+				navigation.AddComponent<NavigationComponent>(settings);
+			};
+			Test::SceneTestFixture alone;
+			addIsland(alone.GetScene(), "Landfall", glm::vec3(20.0f, 1.5f, 30.0f), 30.0f);
+			addNavigation(alone.GetScene());
+			Test::SceneTestFixture world;
+			addIsland(world.GetScene(), "Landfall", glm::vec3(20.0f, 1.5f, 30.0f), 30.0f);
+			addIsland(world.GetScene(), "Ridgeback", glm::vec3(-420.0f, 37.0f, 380.0f), 45.0f);
+			addNavigation(world.GetScene());
+			const Result<NavMeshData> island = BuildNavMesh(CollectInput(alone.GetScene(), assets.GetManager()));
+			const Result<NavMeshData> both = BuildNavMesh(CollectInput(world.GetScene(), assets.GetManager()));
+			REQUIRE_MESSAGE(island.has_value(), island.error().ToString());
+			REQUIRE_MESSAGE(both.has_value(), both.error().ToString());
+			for (size_t agent = 0; agent < 2; ++agent)
+			{
+				CAPTURE(agent);
+				const std::vector<NavMeshTile>& own = island->Agents[agent].Tiles;
+				const std::vector<NavMeshTile>& all = both->Agents[agent].Tiles;
+				REQUIRE_FALSE(own.empty());
+				CHECK(all.size() > own.size());
+				size_t matched = 0;
+				for (const NavMeshTile& tile : all)
+				{
+					const auto same = std::find_if(own.begin(), own.end(), [&tile](const NavMeshTile& candidate)
+					{
+						return candidate.X == tile.X && candidate.Z == tile.Z;
+					});
+					if (same == own.end())
+					{
+						// The other island's tiles lie far from this one's.
+						CHECK(tile.BoundsMin.x < -300.0f);
+						continue;
+					}
+					CHECK(*same == tile);
+					++matched;
+				}
+				CHECK(matched == own.size());
+			}
+		}
+
+		// The grid's limits (decision 3C): tiles lie within 16,384 m of the origin, and an input's bounds span at most 2^22
+		// tiles, each refused before Recast runs, with a hint.
+		TEST_CASE("NavMeshBuilder: an input past the tile budget or the grid's reach is refused with a hint")
+		{
+			Test::AssetTestFixture assets;
+			assets.OpenProject();
+			{
+				// A floor just inside the reach bakes; one beyond it is refused.
+				Test::SceneTestFixture fixture;
+				static_cast<void>(Test::AddBoxBody(fixture.GetScene(), "Edge", glm::vec3(16370.0f, -0.5f, -16370.0f), glm::vec3(8.0f, 0.5f, 8.0f), std::nullopt));
+				fixture.GetScene().CreateEntity("Navigation").AddComponent<NavigationComponent>();
+				const Result<NavMeshData> inside = BuildNavMesh(CollectInput(fixture.GetScene(), assets.GetManager()));
+				REQUIRE_MESSAGE(inside.has_value(), inside.error().ToString());
+				CHECK_FALSE(inside->Agents[0].Tiles.empty());
+				static_cast<void>(Test::AddBoxBody(fixture.GetScene(), "Beyond", glm::vec3(16500.0f, -0.5f, 0.0f), glm::vec3(8.0f, 0.5f, 8.0f), std::nullopt));
+				const Result<NavMeshData> beyond = BuildNavMesh(CollectInput(fixture.GetScene(), assets.GetManager()));
+				REQUIRE_FALSE(beyond.has_value());
+				CHECK(beyond.error().GetCode() == ErrorCode::Validation);
+				CHECK_FALSE(beyond.error().GetHint().empty());
+			}
+			{
+				// At 1 cm cells a tile is 2.56 m, so two rocks 16 km apart span about 6,250 x 6,250 tiles, past 2^22.
+				Test::SceneTestFixture fixture;
+				static_cast<void>(Test::AddBoxBody(fixture.GetScene(), "West", glm::vec3(-8000.0f, 0.0f, -8000.0f), glm::vec3(0.5f), std::nullopt));
+				static_cast<void>(Test::AddBoxBody(fixture.GetScene(), "East", glm::vec3(8000.0f, 0.0f, 8000.0f), glm::vec3(0.5f), std::nullopt));
+				NavigationComponent settings;
+				settings.CellSize = MinNavCellSize;
+				fixture.GetScene().CreateEntity("Navigation").AddComponent<NavigationComponent>(settings);
+				const Result<NavMeshData> refused = BuildNavMesh(CollectInput(fixture.GetScene(), assets.GetManager()));
+				REQUIRE_FALSE(refused.has_value());
+				CHECK(refused.error().GetCode() == ErrorCode::Validation);
+				CHECK_FALSE(refused.error().GetHint().empty());
+			}
+			CHECK(GetLiveNavMeshBuildAllocationCount() == 0);
 		}
 
 		TEST_CASE("NavMeshBuilder: a slope steeper than an agent type's MaxSlope is not walkable for it")
@@ -314,6 +493,8 @@ namespace Engine {
 			CHECK(FindAgent(*built, "Climber").GetPolygonCount() > 0);
 		}
 
+		// M51 rewrites the case to its rule (Docs/Decisions/0070-m51-tiled-navigation.md decision 7): a grid is too large past
+		// the tile budget, not past one heightfield's 4,096 cells, so a 1 km field that one heightfield could not hold bakes.
 		TEST_CASE("NavMeshBuilder: a scene without static geometry bakes agent types without polygons, and a grid too large is refused")
 		{
 			Test::AssetTestFixture assets;
@@ -326,10 +507,22 @@ namespace Engine {
 			REQUIRE_MESSAGE(empty.has_value(), empty.error().ToString());
 			REQUIRE(empty->Agents.size() == 1);
 			CHECK(empty->Agents[0].GetPolygonCount() == 0);
+			CHECK(empty->Agents[0].Tiles.empty());
 			CHECK(ValidateNavMeshData(*empty).has_value());
 
-			// A floor wider than MaxNavBakeGridCells cells of 0.2 m.
+			// A floor wider than MaxNavBakeGridCells cells of 0.2 m bakes into tiles.
 			static_cast<void>(Test::AddBoxBody(scene, "Field", glm::vec3(0.0f), glm::vec3(500.0f, 0.5f, 10.0f), std::nullopt));
+			const Result<NavMeshData> field = BuildNavMesh(CollectInput(scene, assets.GetManager()));
+			REQUIRE_MESSAGE(field.has_value(), field.error().ToString());
+			CHECK(field->Agents[0].Tiles.size() > 1);
+
+			// At 1 cm cells, two rocks 16 km apart span more tiles than a bake covers.
+			navigation.Patch<NavigationComponent>([](NavigationComponent& settings)
+			{
+				settings.CellSize = MinNavCellSize;
+			});
+			static_cast<void>(Test::AddBoxBody(scene, "West", glm::vec3(-8000.0f, 0.0f, -8000.0f), glm::vec3(0.5f), std::nullopt));
+			static_cast<void>(Test::AddBoxBody(scene, "East", glm::vec3(8000.0f, 0.0f, 8000.0f), glm::vec3(0.5f), std::nullopt));
 			const Result<NavMeshData> large = BuildNavMesh(CollectInput(scene, assets.GetManager()));
 			REQUIRE_FALSE(large.has_value());
 			CHECK(large.error().GetCode() == ErrorCode::Validation);

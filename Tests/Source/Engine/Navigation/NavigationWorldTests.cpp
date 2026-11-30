@@ -99,9 +99,11 @@ namespace Engine {
 			agent.Name = "Flat";
 			agent.CellSize = 1.0f;
 			agent.CellHeight = 1.0f;
-			agent.BoundsMin = glm::vec3(0.0f);
-			agent.BoundsMax = glm::vec3(4.0f, 1.0f, 2.0f);
-			agent.Vertices = { 0, 0, 0, 2, 0, 0, 2, 0, 2, 0, 0, 2, 4, 0, 0, 4, 0, 2 };
+			agent.TileCells = 0;
+			NavMeshTile& tile = agent.Tiles.emplace_back();
+			tile.BoundsMin = glm::vec3(0.0f);
+			tile.BoundsMax = glm::vec3(4.0f, 1.0f, 2.0f);
+			tile.Vertices = { 0, 0, 0, 2, 0, 0, 2, 0, 2, 0, 0, 2, 4, 0, 0, 4, 0, 2 };
 			constexpr uint16_t N = NavMeshNullIndex;
 			// Detour's winding: dtTriArea2D is positive over each polygon's fan.
 			std::vector<std::vector<uint16_t>> polygons;
@@ -124,26 +126,54 @@ namespace Engine {
 			{
 				const std::vector<uint16_t>& vertices = polygons[polygon];
 				for (size_t slot = 0; slot < NavMeshMaxVerticesPerPolygon; ++slot)
-					agent.Polygons.push_back(slot < vertices.size() ? vertices[slot] : N);
+					tile.Polygons.push_back(slot < vertices.size() ? vertices[slot] : N);
 				for (size_t slot = 0; slot < NavMeshMaxVerticesPerPolygon; ++slot)
-					agent.Polygons.push_back(slot < vertices.size() ? neighbours[polygon][slot] : N);
-				agent.Areas.push_back(NavMeshWalkableArea);
+					tile.Polygons.push_back(slot < vertices.size() ? neighbours[polygon][slot] : N);
+				tile.Areas.push_back(NavMeshWalkableArea);
 				const uint32_t count = static_cast<uint32_t>(vertices.size());
-				agent.DetailMeshes.insert(agent.DetailMeshes.end(), { detailBase, count, triangleBase, count - 2 });
+				tile.DetailMeshes.insert(tile.DetailMeshes.end(), { detailBase, count, triangleBase, count - 2 });
 				for (const uint16_t vertex : vertices)
 					for (size_t axis = 0; axis < 3; ++axis)
-						agent.DetailVertices.push_back(static_cast<float>(agent.Vertices[vertex * 3 + axis]));
+						tile.DetailVertices.push_back(static_cast<float>(tile.Vertices[vertex * 3 + axis]));
 				// A fan: each triangle's edge from vertex 1 to 2 is on the polygon's boundary, and so are the fan's first and last
 				// edges (Recast's flags, NavMeshDetailBoundaryEdges).
 				for (uint32_t corner = 2; corner < count; ++corner)
 				{
 					const uint8_t flags = static_cast<uint8_t>((corner == 2 ? 0x01 : 0) | 0x04 | (corner + 1 == count ? 0x10 : 0));
-					agent.DetailTriangles.insert(agent.DetailTriangles.end(), { 0, static_cast<uint8_t>(corner - 1), static_cast<uint8_t>(corner), flags });
+					tile.DetailTriangles.insert(tile.DetailTriangles.end(), { 0, static_cast<uint8_t>(corner - 1), static_cast<uint8_t>(corner), flags });
 				}
 				detailBase += count;
 				triangleBase += count - 2;
 			}
 			mesh.Agents.push_back(std::move(agent));
+			REQUIRE(ValidateNavMeshData(mesh).has_value());
+			return mesh;
+		}
+
+		// Two tiles at 0.25 m cells (64 m tiles): tile (0, 0) one square, its +X edge a portal (MakeGriddedTestMesh's), and tile
+		// (1, 0) two rectangles over x in [64, 128], the lower over z in [0, 32] m and the upper over [32, 64] m, each with its
+		// -X edge a portal and not joined to the other, so tile (0, 0)'s border edge carries two links, each over its part.
+		NavMeshData MakeSplitBorderMesh()
+		{
+			NavMeshData mesh = Test::MakeGriddedTestMesh(0, 0, 2, true);
+			NavMeshAgent& agent = mesh.Agents[0];
+			NavMeshTile& tile = agent.Tiles[1];
+			constexpr uint16_t N = NavMeshNullIndex;
+			constexpr uint16_t T = static_cast<uint16_t>(NavTileCells);
+			constexpr uint16_t H = static_cast<uint16_t>(NavTileCells / 2);
+			constexpr uint16_t MinusX = static_cast<uint16_t>(NavMeshPortalFlag | NavMeshPortalMinusX);
+			tile.Vertices = { 0, 0, 0, 0, 0, H, T, 0, H, T, 0, 0, 0, 0, T, T, 0, T };
+			// The lower: vertices 0, 1, 2, 3 (its edge 0 along x = 0); the upper: 1, 4, 5, 2 (its edge 0 along x = 0).
+			tile.Polygons = { 0, 1, 2, 3, N, N, MinusX, N, N, N, N, N, 1, 4, 5, 2, N, N, MinusX, N, N, N, N, N };
+			tile.Areas = { NavMeshWalkableArea, NavMeshWalkableArea };
+			tile.DetailMeshes = { 0, 4, 0, 2, 4, 4, 2, 2 };
+			tile.DetailVertices.clear();
+			for (const size_t vertex : { 0, 1, 2, 3, 1, 4, 5, 2 })
+			{
+				const glm::vec3 position = GetNavMeshVertexPosition(agent, tile, vertex);
+				tile.DetailVertices.insert(tile.DetailVertices.end(), { position.x, position.y, position.z });
+			}
+			tile.DetailTriangles = { 0, 1, 2, 0x05, 0, 2, 3, 0x14, 0, 1, 2, 0x05, 0, 2, 3, 0x14 };
 			REQUIRE(ValidateNavMeshData(mesh).has_value());
 			return mesh;
 		}
@@ -385,8 +415,11 @@ namespace Engine {
 			CHECK_FALSE(pillar->Clear);
 			CHECK(std::abs(pillar->Point.x - wall) <= small.CellSize);
 			CHECK(pillar->Fraction == doctest::Approx((pillar->Point.x + 8.0f) / 7.0f).epsilon(0.01));
-			// The wall's normal points back along the walk.
-			CHECK(pillar->Normal.x < -0.99f);
+			// The wall's normal points back along the walk. M51: the tile border z = 0 splits the pillar's -X face (the arena's
+			// four tiles meet at the origin), and Recast simplifies each half's wall within NavBakeMaxEdgeError cells, so the
+			// edge the walk meets leans by up to that error over the half face (one cell over 1 m here, cos 0.98).
+			CHECK(pillar->Normal.x < -0.95f);
+			CHECK(glm::length(pillar->Normal) == doctest::Approx(1.0f));
 			CHECK(pillar->Normal.y == 0.0f);
 
 			const std::optional<NavigationRaycast> lava = world->Raycast(Small, glm::vec3(-6.0f, 0.0f, -2.0f), glm::vec3(-6.0f, 0.0f, -8.0f));
@@ -450,7 +483,7 @@ namespace Engine {
 		{
 			NavMeshData mesh = MakeHandMadeMesh(false);
 			// Polygon 1's edge 2, from vertex 5 to vertex 4 along x = 4, names polygon 1 itself.
-			mesh.Agents[0].Polygons[1 * 2 * NavMeshMaxVerticesPerPolygon + NavMeshMaxVerticesPerPolygon + 2] = 1;
+			mesh.Agents[0].Tiles[0].Polygons[1 * 2 * NavMeshMaxVerticesPerPolygon + NavMeshMaxVerticesPerPolygon + 2] = 1;
 			REQUIRE(ValidateNavMeshData(mesh).has_value());
 			Scope<NavigationWorld> world = CreateWorld(mesh);
 			const std::optional<NavigationRaycast> ray = world->Raycast(0, glm::vec3(0.5f, 0.0f, 1.0f), glm::vec3(6.0f, 0.0f, 1.0f));
@@ -562,7 +595,7 @@ namespace Engine {
 		TEST_CASE("NavigationWorld: an invalid payload is refused before Detour reads it, and the world frees every Detour allocation")
 		{
 			NavMeshData mesh = MakeHandMadeMesh(false);
-			mesh.Agents[0].Polygons[0] = 40; // a vertex index past the mesh's six
+			mesh.Agents[0].Tiles[0].Polygons[0] = 40; // a vertex index past the mesh's six
 			const Result<Scope<NavigationWorld>> refused = NavigationWorld::Create(mesh);
 			REQUIRE_FALSE(refused.has_value());
 			CHECK(refused.error().GetCode() == ErrorCode::Validation);
@@ -572,6 +605,157 @@ namespace Engine {
 				CHECK(GetLiveNavigationAllocationCount() > 0);
 			}
 			CHECK(GetLiveNavigationAllocationCount() == 0);
+		}
+
+		// M51 (Docs/Decisions/0070-m51-tiled-navigation.md decision 3F): the arena's 20 m floor at 0.2 m cells lies on the four
+		// 51.2 m tiles that meet at the origin, and a hand-made strip of three 64 m tiles joins at x = 64 and x = 128.
+		TEST_CASE("NavigationWorld: paths, raycasts and random points cross tile borders")
+		{
+			const NavMeshData arena = BakeArena();
+			for (const NavMeshAgent& agent : arena.Agents)
+			{
+				REQUIRE(agent.Tiles.size() == 4);
+				CHECK(agent.Tiles[0].X == -1);
+				CHECK(agent.Tiles[0].Z == -1);
+				CHECK(agent.Tiles[3].X == 0);
+				CHECK(agent.Tiles[3].Z == 0);
+			}
+			Scope<NavigationWorld> world = CreateWorld(arena);
+			// From the -X, -Z tile beyond the lava to the platform on the +X, +Z tile.
+			const std::optional<NavigationPath> path = world->FindPath(Small, glm::vec3(-6.0f, 0.0f, -8.0f), glm::vec3(6.0f, 2.0f, 6.0f), AnyCorners);
+			REQUIRE(path.has_value());
+			CHECK(path->Complete);
+			CHECK(path->Corners.front().x < 0.0f);
+			CHECK(path->Corners.back().x > 0.0f);
+			CHECK(path->Corners.back().z > 0.0f);
+			// A walk across x = 0 and one across z = 0, on open floor.
+			for (const auto& [from, to] : { std::pair(glm::vec3(-3.0f, 0.0f, 2.0f), glm::vec3(3.0f, 0.0f, 2.0f)), std::pair(glm::vec3(2.0f, 0.0f, -3.0f), glm::vec3(2.0f, 0.0f, 3.0f)) })
+			{
+				const std::optional<NavigationRaycast> ray = world->Raycast(Small, from, to);
+				REQUIRE(ray.has_value());
+				CHECK(ray->Clear);
+				CHECK(ray->Fraction == 1.0f);
+				CHECK(glm::length(glm::vec2(ray->Point.x - to.x, ray->Point.z - to.z)) < 1.0e-3f);
+			}
+			// Random points land on all four tiles, and around a center at the origin within its radius on each side.
+			Random random(31);
+			int quadrants[2][2] = {};
+			for (int draw = 0; draw < 400; ++draw)
+			{
+				const std::optional<glm::vec3> point = world->FindRandomPoint(Small, random);
+				REQUIRE(point.has_value());
+				++quadrants[point->x < 0.0f ? 0 : 1][point->z < 0.0f ? 0 : 1];
+			}
+			for (const auto& row : quadrants)
+				for (const int count : row)
+					CHECK(count > 0);
+			int around[2][2] = {};
+			for (int draw = 0; draw < 200; ++draw)
+			{
+				const std::optional<glm::vec3> point = world->FindRandomPointAround(Small, glm::vec3(1.5f, 0.0f, 1.5f), 2.5f, random);
+				REQUIRE(point.has_value());
+				CHECK((point->x - 1.5f) * (point->x - 1.5f) + (point->z - 1.5f) * (point->z - 1.5f) <= 2.5f * 2.5f);
+				++around[point->x < 0.0f ? 0 : 1][point->z < 0.0f ? 0 : 1];
+			}
+			for (const auto& row : around)
+				for (const int count : row)
+					CHECK(count > 0);
+
+			// The strip: a path and a walk from its first tile to its last.
+			Scope<NavigationWorld> strip = CreateWorld(Test::MakeGriddedTestMesh(0, 0, 3, true));
+			const std::optional<NavigationPath> across = strip->FindPath(0, glm::vec3(10.0f, 0.0f, 32.0f), glm::vec3(180.0f, 0.0f, 32.0f), AnyCorners);
+			REQUIRE(across.has_value());
+			CHECK(across->Complete);
+			CHECK(across->Corners.back() == glm::vec3(180.0f, 0.0f, 32.0f));
+			const std::optional<NavigationRaycast> walk = strip->Raycast(0, glm::vec3(10.0f, 0.0f, 20.0f), glm::vec3(180.0f, 0.0f, 50.0f));
+			REQUIRE(walk.has_value());
+			CHECK(walk->Clear);
+			// Without its portals, the strip's tiles are islands.
+			Scope<NavigationWorld> islands = CreateWorld(Test::MakeGriddedTestMesh(0, 0, 3, false));
+			const std::optional<NavigationPath> blocked = islands->FindPath(0, glm::vec3(10.0f, 0.0f, 32.0f), glm::vec3(180.0f, 0.0f, 32.0f), AnyCorners);
+			REQUIRE(blocked.has_value());
+			CHECK_FALSE(blocked->Complete);
+			CHECK(blocked->Corners.back().x <= 64.0f);
+		}
+
+		// Two tiles whose border edge carries two links: tile (0, 0)'s one square meets, across x = 64, tile (1, 0)'s two
+		// rectangles, the lower over z in [0, 32] and the upper over [32, 64], which are not joined to each other. A walk across
+		// the border enters the one whose part of the edge it crosses (dtNavMeshQuery::raycast's rule), never the first link.
+		TEST_CASE("NavigationWorld: a raycast across a tile border enters the polygon its portal reaches")
+		{
+			Scope<NavigationWorld> world = CreateWorld(MakeSplitBorderMesh());
+			for (const float z : { 16.0f, 48.0f })
+			{
+				CAPTURE(z);
+				const glm::vec3 target(96.0f, 0.0f, z);
+				const std::optional<NavigationRaycast> ray = world->Raycast(0, glm::vec3(32.0f, 0.0f, z), target);
+				REQUIRE(ray.has_value());
+				CHECK(ray->Clear);
+				CHECK(ray->Point == target);
+				// And back across it, from either rectangle.
+				const std::optional<NavigationRaycast> back = world->Raycast(0, target, glm::vec3(32.0f, 0.0f, z));
+				REQUIRE(back.has_value());
+				CHECK(back->Clear);
+			}
+			// From the lower rectangle into the upper one the walk meets their unjoined edge.
+			const std::optional<NavigationRaycast> wall = world->Raycast(0, glm::vec3(96.0f, 0.0f, 16.0f), glm::vec3(96.0f, 0.0f, 48.0f));
+			REQUIRE(wall.has_value());
+			CHECK_FALSE(wall->Clear);
+			CHECK(wall->Point.z == doctest::Approx(32.0f));
+		}
+
+		// A link is a path's to take, never a random point's: with the two tiles joined, points around a center by their border
+		// fall on both; with them apart and only a link between them, every point stays on the center's tile, while a path
+		// still crosses by the link.
+		TEST_CASE("NavigationWorld: a random point around a center never follows a link and stays within its radius across tiles")
+		{
+			const glm::vec3 center(60.0f, 0.0f, 32.0f);
+			constexpr float Radius = 12.0f;
+			for (const bool joined : { true, false })
+			{
+				CAPTURE(joined);
+				NavMeshData mesh = Test::MakeGriddedTestMesh(0, 0, 2, joined);
+				mesh.Links = { NavMeshLink{ .Entity = UUID(0x51), .Kind = "Leap" } };
+				mesh.Agents[0].Tiles[0].Links = { NavMeshTileLink{ .Start = glm::vec3(62.0f, 0.0f, 32.0f), .End = glm::vec3(66.0f, 0.0f, 32.0f), .Radius = 1.0f } };
+				Scope<NavigationWorld> world = CreateWorld(mesh);
+				Random random(77);
+				int beyond = 0;
+				for (int draw = 0; draw < 300; ++draw)
+				{
+					const std::optional<glm::vec3> point = world->FindRandomPointAround(0, center, Radius, random);
+					REQUIRE(point.has_value());
+					CHECK((point->x - center.x) * (point->x - center.x) + (point->z - center.z) * (point->z - center.z) <= Radius * Radius);
+					beyond += point->x >= 64.0f ? 1 : 0;
+				}
+				CHECK((beyond > 0) == joined);
+				const std::optional<NavigationPath> path = world->FindPath(0, glm::vec3(50.0f, 0.0f, 32.0f), glm::vec3(70.0f, 0.0f, 32.0f), AnyCorners);
+				REQUIRE(path.has_value());
+				CHECK(path->Complete);
+			}
+		}
+
+		// The grid's reach at 0.2 m cells (51.2 m tiles): tiles 318 and 319 along X end at x = 16,384 m, where float keeps
+		// their shared border within Detour's 1 cm join, and tiles -320 and -319 begin at -16,384 m.
+		TEST_CASE("NavigationWorld: tiles join across their borders at the grid's reach")
+		{
+			for (const int32_t first : { 318, -320 })
+			{
+				CAPTURE(first);
+				const NavMeshData mesh = Test::MakeGriddedTestMesh(first, first, 2, true, 3.0f, 0.2f);
+				const NavTileBounds lower = GetNavTileBounds(first, first, 0.2f);
+				const NavTileBounds upper = GetNavTileBounds(first + 1, first, 0.2f);
+				CHECK(std::max(std::abs(lower.Min.x), std::abs(upper.Max.x)) == MaxNavTileReach);
+				Scope<NavigationWorld> world = CreateWorld(mesh);
+				const float z = (lower.Min.y + lower.Max.y) * 0.5f;
+				const glm::vec3 from(lower.Min.x + 10.0f, 3.0f, z);
+				const glm::vec3 to(upper.Max.x - 10.0f, 3.0f, z);
+				const std::optional<NavigationPath> path = world->FindPath(0, from, to, AnyCorners);
+				REQUIRE(path.has_value());
+				CHECK(path->Complete);
+				const std::optional<NavigationRaycast> ray = world->Raycast(0, from, to);
+				REQUIRE(ray.has_value());
+				CHECK(ray->Clear);
+			}
 		}
 
 		// M51 (Docs/Decisions/0070-m51-tiled-navigation.md decisions 3F and 4.12): a game that does not rebake keeps its

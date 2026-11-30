@@ -3172,7 +3172,7 @@
 		},
 		{
 			"Path": "Assets/Navigation/Scenes/Navigation.navmesh",
-			"XXH64": "e1a001d715d4d346",
+			"XXH64": "7d5cf3404c0f9bb3",
 			"Method": "navigation.bake",
 			"RequestId": 4,
 			"Client": "batch",
@@ -8020,7 +8020,7 @@
 		},
 		{
 			"Path": "Assets/Tests/Navigation/Navigation.test.luau",
-			"XXH64": "5df07e565594649d",
+			"XXH64": "c630c4fa73a54d2b",
 			"Method": "script.write",
 			"RequestId": 6,
 			"Client": "batch",
@@ -8484,7 +8484,7 @@
 		},
 		{
 			"Path": "Assets/Tests/Replays/Navigation.replay",
-			"XXH64": "7a8aea788c6d5f30",
+			"XXH64": "56aa48c37e04f657",
 			"Method": "input.record",
 			"RequestId": 8,
 			"Client": "batch",

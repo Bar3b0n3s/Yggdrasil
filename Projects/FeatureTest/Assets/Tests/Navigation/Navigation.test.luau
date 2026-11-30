@@ -61,7 +61,9 @@ return Test.Suite("Navigation", function()
 		local blocked = Navigation.Raycast(vector.create(-8, 0, 0), vector.create(-1, 0, 0))
 		assert(blocked, "the walk starts on the mesh")
 		Test.ExpectEqual(blocked.Clear, false)
-		Test.Expect(blocked.Point.x < -4.5 and blocked.Normal.x < -0.99, "it stops before the pillar, facing back")
+		-- M51: the tile border z = 0 splits the pillar's -X face, and each half's wall leans within Recast's simplification
+		-- error, so its normal faces back within cos 0.95.
+		Test.Expect(blocked.Point.x < -4.5 and blocked.Normal.x < -0.95, "it stops before the pillar, facing back")
 		local open = Navigation.Raycast(vector.create(0, 0, -2), vector.create(0, 0, 2), "Large")
 		assert(open, "the walk starts on the mesh")
 		Test.ExpectEqual(open.Clear, true)

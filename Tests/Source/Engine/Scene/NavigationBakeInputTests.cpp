@@ -37,6 +37,11 @@ namespace Engine {
 
 	namespace {
 
+		// The arena's bake input hash with the layers of MakeLayers, recorded on engine 0.9.0's bake input code (M51,
+		// Docs/Decisions/0070-m51-tiled-navigation.md decision 3D: a scene without links hashes as before, so committed meshes
+		// stay current; NavigationBakeInput.cpp was unchanged from the base when it was recorded).
+		constexpr uint64_t ArenaBakeInputHash = 0x6ea4736411297b22ULL;
+
 		// A Navigation component on its own entity, with `layers`.
 		void AddNavigation(Scene& scene, std::vector<std::string> layers = {})
 		{
@@ -471,6 +476,7 @@ namespace Engine {
 			};
 			const uint64_t baked = hash();
 			CHECK(hash() == baked);
+			CHECK(baked == ArenaBakeInputHash);
 
 			// The mesh reference, a dynamic body and an entity without colliders change nothing.
 			Entity navigation = scene.FindEntityByPath("/Navigation");

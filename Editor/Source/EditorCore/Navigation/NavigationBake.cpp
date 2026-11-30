@@ -6,6 +6,7 @@
 #include "EditorCore/Navigation/NavMeshBuilder.h"
 #include "EditorCore/Play/EditorPlayController.h"
 #include "EditorCore/Project/ProjectManager.h"
+#include "Engine/App/EngineContext.h"
 #include "Engine/Asset/AssetMetadata.h"
 #include "Engine/Asset/AssetRegistry.h"
 #include "Engine/Asset/NavMeshData.h"
@@ -114,7 +115,7 @@ namespace Engine {
 		ENGINE_TRY_ASSIGN(const PhysicsLayerTable layers, WithContext(PhysicsLayerTable::Create(physics.Layers, physics.Collisions), "reading the project's physics layers"));
 		Scene& bakedScene = editor.GetScene();
 		ENGINE_TRY_ASSIGN(const NavigationBakeInput input, CollectNavigationBakeInput(bakedScene, layers, editor.GetAssets()));
-		ENGINE_TRY_ASSIGN(const NavMeshData mesh, BuildNavMesh(input));
+		ENGINE_TRY_ASSIGN(const NavMeshData mesh, BuildNavMesh(input, &editor.GetEngine().GetJobSystem()));
 		ENGINE_TRY_ASSIGN(const VfsPath path, Utils::GetNavMeshPath(*scenePath));
 
 		NavigationBakeResult result;
@@ -123,9 +124,10 @@ namespace Engine {
 		result.SkippedBodies = input.SkippedBodies;
 		for (const NavMeshAgent& agent : mesh.Agents)
 		{
-			result.Agents.push_back({ .Name = agent.Name,
-				.Polygons = static_cast<uint32_t>(agent.GetPolygonCount()),
-				.Vertices = static_cast<uint32_t>(agent.GetVertexCount()) });
+			size_t vertices = 0;
+			for (const NavMeshTile& tile : agent.Tiles)
+				vertices += tile.GetVertexCount();
+			result.Agents.push_back({ .Name = agent.Name, .Polygons = static_cast<uint32_t>(agent.GetPolygonCount()), .Vertices = static_cast<uint32_t>(vertices) });
 		}
 		ENGINE_TRY(Utils::CommitNavMeshFile(editor, path, WriteNavMeshSource(mesh), result));
 		editor.GetAssets().WaitIdle();

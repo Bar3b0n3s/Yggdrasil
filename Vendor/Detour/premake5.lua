@@ -4,10 +4,11 @@
 -- with dtCreateNavMeshData and answers path, closest-point and surface-ray queries in the fixed step. Upstream's Include/
 -- and Source/ unmodified, as one static library.
 --
--- Consumers (Dependencies.lua UseDetour(); only the Navigation module's private files include its headers,
--- Scripts/ModuleRules.json) define none of the DT_ family: DT_POLYREF64 (64-bit polygon references) and
--- DT_VIRTUAL_QUERYFILTER (a virtual dtQueryFilter) change the layout of dtPolyRef and dtQueryFilter, so the library and
--- every consumer leave both undefined. Every executable links it: the Runtime's sessions answer navigation queries.
+-- The DT_ family (an ABI define: it changes dtQueryFilter's layout, so the library and every consumer set it alike,
+-- Dependencies.lua UseDetour(); only the Navigation module's private files include its headers, Scripts/ModuleRules.json):
+-- DT_VIRTUAL_QUERYFILTER, so the Navigation module's filter (NavigationWorld.cpp) derives from dtQueryFilter (M51,
+-- Docs/Decisions/0070-m51-tiled-navigation.md decision 3F); DT_POLYREF64 (64-bit polygon references) stays undefined.
+-- Every executable links it: the Runtime's sessions answer navigation queries.
 --
 -- Floating point: the precise model without contraction, like every first-party project (Architecture §2.2): queries run
 -- on the simulation path, so a path is identical in Debug, Release and Dist.
@@ -28,6 +29,9 @@ project "Detour"
 	}
 
 	includedirs { "Include" }
+
+	-- The DT_ family, as UseDetour() sets it for every consumer (Vendor/Detour/VENDOR.md).
+	defines { "DT_VIRTUAL_QUERYFILTER" }
 
 	-- MSVC: /fp:precise (premake "Default"), which never contracts into FMA.
 	floatingpoint "Default"

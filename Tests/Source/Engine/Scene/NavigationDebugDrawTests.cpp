@@ -57,29 +57,48 @@ namespace Engine {
 			Test::AutomationFixture setup("NavigationDebugDrawEdges");
 			const AssetRef<NavMeshData> mesh = BakeArena(setup);
 			// Recast's polygons name each other across a shared edge, so the view draws every border edge and half of the
-			// edges between polygons.
+			// edges between polygons of a tile; the arena's floor lies on the four 51.2 m tiles that meet at the origin (M51),
+			// whose portals to one another are drawn once, from the lower tile in grid order (the +X and +Z ones).
 			size_t expected = 0;
+			size_t portals = 0;
 			for (const NavMeshAgent& agent : mesh->Agents)
 			{
+				REQUIRE(agent.Tiles.size() == 4);
 				size_t borders = 0;
 				size_t shared = 0;
-				for (size_t polygon = 0; polygon < agent.GetPolygonCount(); ++polygon)
-					for (uint32_t edge = 0; edge < GetNavMeshPolygonVertexCount(agent, polygon); ++edge)
-						(agent.Polygons[polygon * 2 * agent.VerticesPerPolygon + agent.VerticesPerPolygon + edge] == NavMeshNullIndex ? borders : shared) += 1;
+				for (const NavMeshTile& tile : agent.Tiles)
+				{
+					for (size_t polygon = 0; polygon < tile.GetPolygonCount(); ++polygon)
+					{
+						for (uint32_t edge = 0; edge < GetNavMeshPolygonVertexCount(tile, polygon); ++edge)
+						{
+							const uint16_t neighbour = tile.Polygons[polygon * 2 * tile.VerticesPerPolygon + tile.VerticesPerPolygon + edge];
+							if (neighbour == NavMeshNullIndex)
+								++borders;
+							else if (!IsNavMeshPortal(neighbour))
+								++shared;
+							else if ((neighbour & ~NavMeshPortalFlag) == NavMeshPortalPlusX || (neighbour & ~NavMeshPortalFlag) == NavMeshPortalPlusZ)
+								++portals;
+						}
+					}
+				}
 				REQUIRE(shared % 2 == 0);
 				expected += borders + shared / 2;
 			}
+			CHECK(portals > 0);
+			expected += portals;
 
 			DebugDrawList debug;
 			const size_t lines = AppendNavigationDebugDraw(setup.GetEditor().GetScene(), setup.GetEditor().GetAssets(), debug);
 			CHECK(lines == expected);
 			REQUIRE(debug.GetSize() == expected);
-			// The first line: polygon 0's first edge of the first agent type, lifted, a border.
+			// The first line: the first tile's polygon 0's first edge of the first agent type, lifted.
 			const NavMeshAgent& small = mesh->Agents[0];
+			const NavMeshTile& tile = small.Tiles[0];
 			const DebugLine* first = std::get_if<DebugLine>(&debug.GetCommands()[0].Shape);
 			REQUIRE(first != nullptr);
-			CHECK(first->From == GetNavMeshVertexPosition(small, small.Polygons[0]) + glm::vec3(0.0f, NavigationDebugLift, 0.0f));
-			CHECK(first->To == GetNavMeshVertexPosition(small, small.Polygons[1]) + glm::vec3(0.0f, NavigationDebugLift, 0.0f));
+			CHECK(first->From == GetNavMeshVertexPosition(small, tile, tile.Polygons[0]) + glm::vec3(0.0f, NavigationDebugLift, 0.0f));
+			CHECK(first->To == GetNavMeshVertexPosition(small, tile, tile.Polygons[1]) + glm::vec3(0.0f, NavigationDebugLift, 0.0f));
 			size_t agentLines[2] = {};
 			for (const DebugDrawCommand& command : debug.GetCommands())
 			{

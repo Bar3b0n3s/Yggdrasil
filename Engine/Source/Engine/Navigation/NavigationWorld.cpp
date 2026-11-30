@@ -16,24 +16,31 @@
 #include <algorithm>
 #include <cfloat>
 #include <cmath>
+#include <format>
+#include <optional>
 #include <string>
+#include <string_view>
 #include <utility>
+#include <vector>
 
 // The run-time navigation mesh and its queries (NavigationWorld.h; Docs/Decisions/0045-m30-navigation.md decisions 10 and
-// 11).
+// 11; Docs/Decisions/0070-m51-tiled-navigation.md decision 3F).
 
 namespace Engine {
 
 	struct NavigationWorld::Agent
 	{
 		std::string Name{};
-		glm::vec3 BoundsMin{ 0.0f };
+		glm::vec3 BoundsMin{ 0.0f }; // the union of its tiles' bounds
 		glm::vec3 BoundsMax{ 0.0f };
 		dtQueryFilter Filter{};
 		// Null for an agent type without polygons.
 		dtNavMesh* Mesh = nullptr;
 		dtNavMeshQuery* Query = nullptr;
-		dtPolyRef Base = 0; // the reference of polygon 0; polygon i is Base | i (one tile)
+		// Per tile of the payload, in its order: the reference of its polygon 0, and the index of its first polygon among the
+		// agent's (the polygons of every tile in payload order, ground polygons only).
+		std::vector<dtPolyRef> TileBases{};
+		std::vector<uint32_t> FirstPolygons{};
 		int PolygonCount = 0;
 		// Each polygon's area in XZ (its triangle fan, never below zero), and the running sum in polygon order.
 		std::vector<double> Areas{};
@@ -111,13 +118,6 @@ namespace Engine {
 			NavigationSurfacePoint m_Nearest{};
 		};
 
-		// Whether `filter` lets a walk enter `polygon`: dtQueryFilter::passFilter's rule, which Detour defines inline in its own
-		// translation unit (DetourNavMeshQuery.cpp), so other files cannot call it.
-		[[nodiscard]] static bool PassesFilter(const dtQueryFilter& filter, const dtPoly& polygon)
-		{
-			return (polygon.flags & filter.getIncludeFlags()) != 0 && (polygon.flags & filter.getExcludeFlags()) == 0;
-		}
-
 		// The polygon's area in XZ: its triangle fan (dtTriArea2D, positive for Recast's winding), never below zero, so a
 		// polygon of repeated or collinear vertices weighs nothing.
 		[[nodiscard]] static double GetPolygonArea(const dtMeshTile& tile, const dtPoly& polygon)
@@ -129,35 +129,186 @@ namespace Engine {
 			return std::max(area, 0.0);
 		}
 
+		// The polygon's index among `agent`'s (FirstPolygons): its tile's first polygon (by the tile's user id, its payload
+		// index) plus its index in the tile. A ground polygon only.
+		[[nodiscard]] static size_t GetPolygonIndex(const NavigationWorld::Agent& agent, const dtMeshTile& tile, const dtPoly& polygon)
+		{
+			return agent.FirstPolygons[tile.header->userId] + static_cast<size_t>(&polygon - tile.polys);
+		}
+
+		// The reference of `agent`'s polygon `index` (below PolygonCount).
+		[[nodiscard]] static dtPolyRef GetPolygonRef(const NavigationWorld::Agent& agent, size_t index)
+		{
+			const auto next = std::upper_bound(agent.FirstPolygons.begin(), agent.FirstPolygons.end(), static_cast<uint32_t>(index));
+			const size_t tile = static_cast<size_t>(next - agent.FirstPolygons.begin()) - 1;
+			return agent.TileBases[tile] | static_cast<dtPolyRef>(index - agent.FirstPolygons[tile]);
+		}
+
+		// The part of `polygon`'s edge that `link` crosses, as Detour's getPortalPoints measures it: the whole edge for a link
+		// inside a tile, the link's share of it (its bmin and bmax, in 255ths) for a link across a tile's border.
+		static void GetLinkPortal(const dtMeshTile& tile, const dtPoly& polygon, const dtLink& link, float* left, float* right)
+		{
+			const float* a = &tile.verts[polygon.verts[link.edge] * 3];
+			const float* b = &tile.verts[polygon.verts[(link.edge + 1) % polygon.vertCount] * 3];
+			dtVcopy(left, a);
+			dtVcopy(right, b);
+			if (link.side != 0xff && (link.bmin != 0 || link.bmax != 255))
+			{
+				const float scale = 1.0f / 255.0f;
+				dtVlerp(left, a, b, static_cast<float>(link.bmin) * scale);
+				dtVlerp(right, a, b, static_cast<float>(link.bmax) * scale);
+			}
+		}
+
+		// Whether a straight walk from `start` toward `end` that leaves its polygon at `fraction` of the way crosses the part of
+		// the edge from `left` to `right` that `link` covers (dtNavMeshQuery::raycast's rule at a tile's border: a link inside
+		// a tile, or one over the whole edge, always does).
+		[[nodiscard]] static bool IsCrossingInsideLink(const dtLink& link, const float* left, const float* right, const glm::vec3& start, const glm::vec3& end,
+			float fraction)
+		{
+			if (link.side == 0xff || (link.bmin == 0 && link.bmax == 255))
+				return true;
+			const float scale = 1.0f / 255.0f;
+			const int axis = (link.side == 0 || link.side == 4) ? 2 : ((link.side == 2 || link.side == 6) ? 0 : -1);
+			if (axis < 0)
+				return false;
+			float low = left[axis] + (right[axis] - left[axis]) * (static_cast<float>(link.bmin) * scale);
+			float high = left[axis] + (right[axis] - left[axis]) * (static_cast<float>(link.bmax) * scale);
+			if (low > high)
+				std::swap(low, high);
+			const float crossing = start[axis] + (end[axis] - start[axis]) * fraction;
+			return crossing >= low && crossing <= high;
+		}
+
 	}
 
 	namespace {
 
-		// Builds `agent`'s Detour mesh and query from `source` (validated, with polygons).
-		[[nodiscard]] Status BuildDetourMesh(const NavMeshAgent& source, NavigationWorld::Agent& agent)
+		// The ground polygons and their areas of `tile` (payload tile `index`, built from `source`), appended to `agent`'s
+		// bookkeeping; widens its bounds.
+		void AddTileBookkeeping(NavigationWorld::Agent& agent, const dtNavMesh& mesh, const dtMeshTile& tile, const NavMeshTile& source, bool first)
 		{
-			const size_t polygonCount = source.GetPolygonCount();
+			ENGINE_CORE_VERIFY(tile.header != nullptr && tile.header->offMeshBase == static_cast<int>(source.GetPolygonCount()),
+				"Detour's tile holds every polygon of the payload's tile");
+			agent.TileBases.push_back(mesh.getPolyRefBase(&tile));
+			agent.FirstPolygons.push_back(static_cast<uint32_t>(agent.PolygonCount));
+			for (int polygon = 0; polygon < tile.header->offMeshBase; ++polygon)
+			{
+				const double area = Utils::GetPolygonArea(tile, tile.polys[polygon]);
+				agent.Areas.push_back(area);
+				agent.CumulativeAreas.push_back((agent.CumulativeAreas.empty() ? 0.0 : agent.CumulativeAreas.back()) + area);
+			}
+			agent.PolygonCount += tile.header->offMeshBase;
+			agent.BoundsMin = first ? source.BoundsMin : glm::min(agent.BoundsMin, source.BoundsMin);
+			agent.BoundsMax = first ? source.BoundsMax : glm::max(agent.BoundsMax, source.BoundsMax);
+		}
+
+		// The payload index of `source`'s tile at (x, z), or nullopt (the tiles are in grid order).
+		[[nodiscard]] std::optional<size_t> FindTile(const NavMeshAgent& source, int64_t x, int64_t z)
+		{
+			const auto found = std::lower_bound(source.Tiles.begin(), source.Tiles.end(), std::pair(z, x), [](const NavMeshTile& tile, const std::pair<int64_t, int64_t>& key)
+			{
+				return std::pair<int64_t, int64_t>(tile.Z, tile.X) < key;
+			});
+			if (found == source.Tiles.end() || found->X != x || found->Z != z)
+				return std::nullopt;
+			return static_cast<size_t>(found - source.Tiles.begin());
+		}
+
+		// Detour's off-mesh connections, as dtNavMeshCreateParams reads them.
+		struct DetourLinks
+		{
+			std::vector<float> Vertices{}; // start, then end
+			std::vector<float> Radii{};
+			std::vector<unsigned short> Flags{};
+			std::vector<unsigned char> Areas{};
+			std::vector<unsigned char> Directions{};
+			std::vector<unsigned int> UserIds{};
+
+			void Add(const glm::vec3& start, const glm::vec3& end, const NavMeshTileLink& link)
+			{
+				Vertices.insert(Vertices.end(), { start.x, start.y, start.z, end.x, end.y, end.z });
+				Radii.push_back(link.Radius);
+				Flags.push_back(1);
+				Areas.push_back(link.Area);
+				Directions.push_back(link.Bidirectional ? 1 : 0);
+				UserIds.push_back(link.Link);
+			}
+		};
+
+		// The off-mesh connections Detour reads when it builds tile `index`: the tile's own links, which it stores (each starts
+		// inside it); its eight neighbours' links, of which it budgets a link for each end that lands in it; and, for each own
+		// link that ends outside it, the same link reversed (its start outside, so not stored), which budgets the third link a
+		// stored connection takes in its own tile when it lands in another (dtNavMesh::connectExtOffMeshLinks allocates the
+		// connection's link to its end in the connection's tile).
+		[[nodiscard]] DetourLinks GatherDetourLinks(const NavMeshAgent& source, size_t index)
+		{
+			const NavMeshTile& tile = source.Tiles[index];
+			DetourLinks links;
+			for (const NavMeshTileLink& link : tile.Links)
+				links.Add(link.Start, link.End, link);
+			for (const NavMeshTileLink& link : tile.Links)
+			{
+				const bool landsInside = link.End.x >= tile.BoundsMin.x && link.End.x < tile.BoundsMax.x && link.End.z >= tile.BoundsMin.z && link.End.z < tile.BoundsMax.z;
+				if (!landsInside)
+					links.Add(link.End, link.Start, link);
+			}
+			for (int64_t z = int64_t{ tile.Z } - 1; z <= int64_t{ tile.Z } + 1; ++z)
+			{
+				for (int64_t x = int64_t{ tile.X } - 1; x <= int64_t{ tile.X } + 1; ++x)
+				{
+					if (x == tile.X && z == tile.Z)
+						continue;
+					if (const std::optional<size_t> neighbour = FindTile(source, x, z))
+					{
+						for (const NavMeshTileLink& link : source.Tiles[*neighbour].Links)
+							links.Add(link.Start, link.End, link);
+					}
+				}
+			}
+			return links;
+		}
+
+		// Detour's data of payload tile `index` of `source` (dtCreateNavMeshData), owned by the caller (dtFree).
+		[[nodiscard]] Result<std::pair<unsigned char*, int>> CreateTileData(const NavMeshAgent& source, size_t index)
+		{
+			const NavMeshTile& tile = source.Tiles[index];
+			const size_t polygonCount = tile.GetPolygonCount();
 			const std::vector<unsigned short> flags(polygonCount, 1);
+			const DetourLinks links = GatherDetourLinks(source, index);
 			dtNavMeshCreateParams parameters{};
-			parameters.verts = source.Vertices.data();
-			parameters.vertCount = static_cast<int>(source.GetVertexCount());
-			parameters.polys = source.Polygons.data();
+			parameters.verts = tile.Vertices.data();
+			parameters.vertCount = static_cast<int>(tile.GetVertexCount());
+			parameters.polys = tile.Polygons.data();
 			parameters.polyFlags = flags.data();
-			parameters.polyAreas = source.Areas.data();
+			parameters.polyAreas = tile.Areas.data();
 			parameters.polyCount = static_cast<int>(polygonCount);
-			parameters.nvp = static_cast<int>(source.VerticesPerPolygon);
-			parameters.detailMeshes = source.DetailMeshes.data();
-			parameters.detailVerts = source.DetailVertices.data();
-			parameters.detailVertsCount = static_cast<int>(source.DetailVertices.size() / 3);
-			parameters.detailTris = source.DetailTriangles.data();
-			parameters.detailTriCount = static_cast<int>(source.DetailTriangles.size() / 4);
+			parameters.nvp = static_cast<int>(tile.VerticesPerPolygon);
+			parameters.detailMeshes = tile.DetailMeshes.data();
+			parameters.detailVerts = tile.DetailVertices.data();
+			parameters.detailVertsCount = static_cast<int>(tile.DetailVertices.size() / 3);
+			parameters.detailTris = tile.DetailTriangles.data();
+			parameters.detailTriCount = static_cast<int>(tile.DetailTriangles.size() / 4);
+			if (!links.Radii.empty())
+			{
+				parameters.offMeshConVerts = links.Vertices.data();
+				parameters.offMeshConRad = links.Radii.data();
+				parameters.offMeshConFlags = links.Flags.data();
+				parameters.offMeshConAreas = links.Areas.data();
+				parameters.offMeshConDir = links.Directions.data();
+				parameters.offMeshConUserID = links.UserIds.data();
+				parameters.offMeshConCount = static_cast<int>(links.Radii.size());
+			}
+			parameters.userId = static_cast<unsigned int>(index);
+			parameters.tileX = tile.X;
+			parameters.tileY = tile.Z;
 			parameters.walkableHeight = source.Height;
 			parameters.walkableRadius = source.Radius;
 			parameters.walkableClimb = source.MaxStep;
 			for (int axis = 0; axis < 3; ++axis)
 			{
-				parameters.bmin[axis] = source.BoundsMin[axis];
-				parameters.bmax[axis] = source.BoundsMax[axis];
+				parameters.bmin[axis] = tile.BoundsMin[axis];
+				parameters.bmax[axis] = tile.BoundsMax[axis];
 			}
 			parameters.cs = source.CellSize;
 			parameters.ch = source.CellHeight;
@@ -168,41 +319,76 @@ namespace Engine {
 			int size = 0;
 			if (!dtCreateNavMeshData(&parameters, &data, &size))
 				return MakeError(ErrorCode::OutOfMemory, "Detour could not allocate the navigation mesh of agent type '{}'", source.Name);
+			return std::pair(data, size);
+		}
+
+		[[nodiscard]] Error MakeDetourError(dtStatus status, std::string_view agent)
+		{
+			if (dtStatusDetail(status, DT_OUT_OF_MEMORY))
+				return Error(ErrorCode::OutOfMemory, std::format("Detour could not allocate the navigation mesh of agent type '{}'", agent));
+			return Error(ErrorCode::Validation, std::format("Detour refused the navigation mesh of agent type '{}' (status {:#x})", agent, status));
+		}
+
+		// Builds `agent`'s Detour mesh and query from `source` (validated, with tiles): a version 1 mesh's one ungridded tile
+		// through the single-tile init, as engine 0.9.0 did (its own origin and width, so the same references); a gridded
+		// mesh's tiles on the world grid (origin 0, tiles W wide, the payload's tile count and largest tile's polygons and links,
+		// which Detour rounds up to powers of two for its reference bits), added in payload order.
+		[[nodiscard]] Status BuildDetourMesh(const NavMeshAgent& source, NavigationWorld::Agent& agent)
+		{
 			agent.Mesh = dtAllocNavMesh();
 			if (agent.Mesh == nullptr)
-			{
-				dtFree(data);
 				return MakeError(ErrorCode::OutOfMemory, "Detour could not allocate the navigation mesh of agent type '{}'", source.Name);
-			}
-			// With DT_TILE_FREE_DATA the mesh owns `data` once its tile is added; a failed init leaves it with the caller.
-			const dtStatus initialized = agent.Mesh->init(data, size, DT_TILE_FREE_DATA);
-			if (dtStatusFailed(initialized))
+			dtNavMesh& mesh = *agent.Mesh;
+			if (!source.IsGridded())
 			{
-				dtFree(data);
-				if (dtStatusDetail(initialized, DT_OUT_OF_MEMORY))
-					return MakeError(ErrorCode::OutOfMemory, "Detour could not allocate the navigation mesh of agent type '{}'", source.Name);
-				return MakeError(ErrorCode::Validation, "Detour refused the navigation mesh of agent type '{}' (status {:#x})", source.Name, initialized);
+				ENGINE_TRY_ASSIGN(const auto created, CreateTileData(source, 0));
+				// With DT_TILE_FREE_DATA the mesh owns the data once its tile is added; a failed init leaves it with the caller.
+				const dtStatus initialized = mesh.init(created.first, created.second, DT_TILE_FREE_DATA);
+				if (dtStatusFailed(initialized))
+				{
+					dtFree(created.first);
+					return std::unexpected(MakeDetourError(initialized, source.Name));
+				}
+				const dtMeshTile* tile = std::as_const(mesh).getTile(0);
+				ENGINE_CORE_VERIFY(tile != nullptr, "Detour's single tile exists after init");
+				AddTileBookkeeping(agent, mesh, *tile, source.Tiles[0], true);
+			}
+			else
+			{
+				size_t largest = 0;
+				for (const NavMeshTile& tile : source.Tiles)
+					largest = std::max(largest, tile.GetPolygonCount() + tile.Links.size());
+				dtNavMeshParams parameters{};
+				const float width = static_cast<float>(GetNavTileWidth(source.CellSize));
+				parameters.tileWidth = width;
+				parameters.tileHeight = width;
+				parameters.maxTiles = static_cast<int>(source.Tiles.size());
+				parameters.maxPolys = static_cast<int>(largest);
+				const dtStatus initialized = mesh.init(&parameters);
+				if (dtStatusFailed(initialized))
+					return std::unexpected(MakeDetourError(initialized, source.Name));
+				for (size_t index = 0; index < source.Tiles.size(); ++index)
+				{
+					ENGINE_TRY_ASSIGN(const auto created, CreateTileData(source, index));
+					const dtStatus status = mesh.addTile(created.first, created.second, DT_TILE_FREE_DATA, 0, nullptr);
+					if (dtStatusFailed(status))
+					{
+						dtFree(created.first);
+						return std::unexpected(MakeDetourError(status, source.Name));
+					}
+				}
+				// The bookkeeping after every tile is joined (the tiles' links do not change their ground polygons).
+				for (size_t index = 0; index < source.Tiles.size(); ++index)
+				{
+					const NavMeshTile& tile = source.Tiles[index];
+					const dtMeshTile* built = mesh.getTileAt(tile.X, tile.Z, 0);
+					ENGINE_CORE_VERIFY(built != nullptr, "Detour holds every tile of the payload");
+					AddTileBookkeeping(agent, mesh, *built, tile, index == 0);
+				}
 			}
 			agent.Query = dtAllocNavMeshQuery();
 			if (agent.Query == nullptr || dtStatusFailed(agent.Query->init(agent.Mesh, static_cast<int>(MaxNavigationQueryNodes))))
 				return MakeError(ErrorCode::OutOfMemory, "Detour could not allocate the navigation query of agent type '{}'", source.Name);
-
-			const dtNavMesh& mesh = *agent.Mesh;
-			const dtMeshTile* tile = mesh.getTile(0);
-			ENGINE_CORE_VERIFY(tile != nullptr && tile->header != nullptr && tile->header->polyCount == static_cast<int>(polygonCount),
-				"Detour's single tile holds every polygon of the payload");
-			agent.Base = mesh.getPolyRefBase(tile);
-			agent.PolygonCount = tile->header->polyCount;
-			agent.Areas.reserve(polygonCount);
-			agent.CumulativeAreas.reserve(polygonCount);
-			double total = 0.0;
-			for (int polygon = 0; polygon < agent.PolygonCount; ++polygon)
-			{
-				const double area = Utils::GetPolygonArea(*tile, tile->polys[polygon]);
-				total += area;
-				agent.Areas.push_back(area);
-				agent.CumulativeAreas.push_back(total);
-			}
 			agent.Corridor.resize(MaxNavigationPathPolygons);
 			return {};
 		}
@@ -289,11 +475,9 @@ namespace Engine {
 		{
 			Scope<Agent> agent = CreateScope<Agent>();
 			agent->Name = source.Name;
-			agent->BoundsMin = source.BoundsMin;
-			agent->BoundsMax = source.BoundsMax;
 			for (size_t cost = 0; cost < mesh.AreaCosts.size(); ++cost)
 				agent->Filter.setAreaCost(static_cast<int>(1 + cost), mesh.AreaCosts[cost]);
-			if (source.GetPolygonCount() > 0)
+			if (!source.Tiles.empty())
 				ENGINE_TRY(WithContext(BuildDetourMesh(source, *agent), "while building the navigation world"));
 			world->m_Agents.push_back(std::move(agent));
 		}
@@ -417,11 +601,14 @@ namespace Engine {
 				const dtMeshTile* nextTile = nullptr;
 				const dtPoly* nextPoly = nullptr;
 				agent.Mesh->getTileAndPolyByRefUnsafe(candidate.ref, &nextTile, &nextPoly);
-				if (Utils::PassesFilter(agent.Filter, *nextPoly))
-				{
-					next = candidate.ref;
-					break;
-				}
+				// Detour's rules: never into an off-mesh link, only into a polygon the filter passes, and across a tile's border
+				// only by the link whose part of the edge holds the crossing.
+				if (nextPoly->getType() == DT_POLYTYPE_OFFMESH_CONNECTION || !agent.Filter.passFilter(candidate.ref, nextTile, nextPoly))
+					continue;
+				if (!Utils::IsCrossingInsideLink(candidate, &vertices[leavingEdge * 3], &vertices[((leavingEdge + 1) % count) * 3], origin, to, leaving))
+					continue;
+				next = candidate.ref;
+				break;
 			}
 			if (next == 0)
 			{
@@ -451,7 +638,7 @@ namespace Engine {
 		if (agent.Mesh == nullptr || agent.CumulativeAreas.back() <= 0.0)
 			return std::nullopt;
 		const size_t polygon = PickByArea(agent.CumulativeAreas, random);
-		return DrawPointInPolygon(agent, agent.Base | static_cast<dtPolyRef>(polygon), random);
+		return DrawPointInPolygon(agent, Utils::GetPolygonRef(agent, polygon), random);
 	}
 
 	std::optional<glm::vec3> NavigationWorld::FindRandomPointAround(size_t agentIndex, const glm::vec3& center, float radius, Random& random)
@@ -464,11 +651,20 @@ namespace Engine {
 		if (!start.has_value())
 			return std::nullopt;
 
-		// The polygons reached from the start's across an edge within the radius, breadth first in Detour's link order.
+		// The polygons reached from the start's across an edge within the radius, breadth first in Detour's link order, as
+		// Detour's findRandomPointAroundCircle walks: never into an off-mesh link, and across a tile's border by the part of
+		// the edge its link covers.
 		const float radiusSquared = radius * radius;
 		std::vector<uint8_t> reachedFlags(static_cast<size_t>(agent.PolygonCount), 0);
 		std::vector<dtPolyRef> reached{ start->Ref };
-		reachedFlags[agent.Mesh->decodePolyIdPoly(start->Ref)] = 1;
+		std::vector<size_t> reachedIndices;
+		{
+			const dtMeshTile* tile = nullptr;
+			const dtPoly* poly = nullptr;
+			agent.Mesh->getTileAndPolyByRefUnsafe(start->Ref, &tile, &poly);
+			reachedIndices.push_back(Utils::GetPolygonIndex(agent, *tile, *poly));
+			reachedFlags[reachedIndices.back()] = 1;
+		}
 		for (size_t next = 0; next < reached.size(); ++next)
 		{
 			const dtMeshTile* tile = nullptr;
@@ -477,30 +673,36 @@ namespace Engine {
 			for (unsigned int link = poly->firstLink; link != DT_NULL_LINK; link = tile->links[link].next)
 			{
 				const dtLink& candidate = tile->links[link];
-				const unsigned int neighbour = agent.Mesh->decodePolyIdPoly(candidate.ref);
-				if (candidate.ref == 0 || neighbour >= reachedFlags.size() || reachedFlags[neighbour] != 0)
-					continue;
-				const float* a = &tile->verts[poly->verts[candidate.edge] * 3];
-				const float* b = &tile->verts[poly->verts[(candidate.edge + 1) % poly->vertCount] * 3];
-				float along = 0.0f;
-				if (dtDistancePtSegSqr2D(&center.x, a, b, along) > radiusSquared)
+				if (candidate.ref == 0)
 					continue;
 				const dtMeshTile* neighbourTile = nullptr;
 				const dtPoly* neighbourPoly = nullptr;
 				agent.Mesh->getTileAndPolyByRefUnsafe(candidate.ref, &neighbourTile, &neighbourPoly);
-				if (!Utils::PassesFilter(agent.Filter, *neighbourPoly))
+				if (neighbourPoly->getType() == DT_POLYTYPE_OFFMESH_CONNECTION)
+					continue;
+				const size_t neighbour = Utils::GetPolygonIndex(agent, *neighbourTile, *neighbourPoly);
+				if (reachedFlags[neighbour] != 0)
+					continue;
+				float a[3] = {};
+				float b[3] = {};
+				Utils::GetLinkPortal(*tile, *poly, candidate, a, b);
+				float along = 0.0f;
+				if (dtDistancePtSegSqr2D(&center.x, a, b, along) > radiusSquared)
+					continue;
+				if (!agent.Filter.passFilter(candidate.ref, neighbourTile, neighbourPoly))
 					continue;
 				reachedFlags[neighbour] = 1;
 				reached.push_back(candidate.ref);
+				reachedIndices.push_back(neighbour);
 			}
 		}
 
 		std::vector<double> cumulative;
 		cumulative.reserve(reached.size());
 		double total = 0.0;
-		for (const dtPolyRef polygon : reached)
+		for (const size_t polygon : reachedIndices)
 		{
-			total += agent.Areas[agent.Mesh->decodePolyIdPoly(polygon)];
+			total += agent.Areas[polygon];
 			cumulative.push_back(total);
 		}
 		if (total <= 0.0)

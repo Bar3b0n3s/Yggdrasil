@@ -11,12 +11,20 @@
 #include <string_view>
 #include <vector>
 
-// A play session's navigation (M30, Docs/Decisions/0045-m30-navigation.md decisions 10 and 11; World Tree's brief 1): the
-// run-time form of a scene's baked NavMesh (Asset/NavMeshData.h) and the queries the Navigation script namespace calls.
-//   - One Detour navigation mesh and query per agent type, built at Create from the validated payload with
-//     dtCreateNavMeshData (one tile, every polygon's flags 1), never from trusted bytes. An agent type without polygons (a
-//     bake over nothing walkable) has no Detour mesh: its queries find nothing. Each agent type's filter costs a NavModifier
-//     area 1 + i at AreaCosts[i] times its length, the walkable area at 1.
+// A play session's navigation (M30, Docs/Decisions/0045-m30-navigation.md decisions 10 and 11; World Tree's brief 1; M51,
+// Docs/Decisions/0070-m51-tiled-navigation.md decision 3F): the run-time form of a scene's baked NavMesh
+// (Asset/NavMeshData.h) and the queries the Navigation script namespace calls.
+//   - One Detour navigation mesh and query per agent type, built at Create from the validated payload, never from trusted
+//     bytes: each tile's data by dtCreateNavMeshData (every polygon's flags 1, its links as Detour's off-mesh connections).
+//     A version 1 mesh's one ungridded tile goes through Detour's single-tile init, as engine 0.9.0 built it, so it keeps
+//     its references and answers every query as 0.9.0 does; a gridded mesh's tiles are added on the world grid (origin 0,
+//     tiles of NavTileCells cells) in payload order, so Detour joins their portals and links in one order. An agent type
+//     without tiles (a bake over nothing walkable) has no Detour mesh: its queries find nothing. Each agent type's filter
+//     (Detour's, virtual under DT_VIRTUAL_QUERYFILTER) costs a NavModifier's or a link's area 1 + i at AreaCosts[i] times
+//     its length, the walkable area at 1.
+//   - Across tiles the walks follow Detour's rules: Raycast leaves a polygon at a tile's border by the link whose part of
+//     the edge holds its crossing, and FindRandomPointAround measures each link's part of its edge; neither follows an
+//     off-mesh link, which only FindPath takes.
 //   - Queries read only the mesh and their arguments and keep no state between calls (the query objects' node pools are
 //     reset by each search), so equal calls on equal meshes give equal results in every configuration: Detour and these
 //     functions use exactly rounded float operations only (precise floating point, Recast's and Detour's audit in ADR
@@ -27,7 +35,7 @@
 //     clipped to the mesh's bounds before Detour sees it, so a far position never makes Detour walk an unbounded range of
 //     tiles.
 //   - Crafted payloads cannot hang a query: A* is bounded by the node pool (MaxNavigationQueryNodes), the corridor and the
-//     corners by their caps, and Raycast's walk across polygons by the agent's polygon count.
+//     corners by their caps, and Raycast's walk across polygons by the agent's polygon count (of every tile).
 // Not thread-safe (the query objects are scratch state): the main thread, like the scene it serves.
 
 namespace Engine {

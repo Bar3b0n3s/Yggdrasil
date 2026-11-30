@@ -87,6 +87,44 @@ namespace Engine {
 			return std::abs(point.x - center.x) < halfExtents.x + margin && std::abs(point.z - center.z) < halfExtents.z + margin;
 		}
 
+		NavMeshData MakeGriddedTestMesh(int32_t firstX, int32_t z, int32_t count, bool joined, float height, float cellSize)
+		{
+			constexpr uint16_t N = NavMeshNullIndex;
+			constexpr uint16_t T = static_cast<uint16_t>(NavTileCells);
+			NavMeshData mesh;
+			NavMeshAgent& agent = mesh.Agents.emplace_back();
+			agent.Name = "Grid";
+			agent.CellSize = cellSize;
+			agent.CellHeight = cellSize;
+			agent.TileCells = NavTileCells;
+			for (int32_t index = 0; index < count; ++index)
+			{
+				NavMeshTile& tile = agent.Tiles.emplace_back();
+				tile.X = firstX + index;
+				tile.Z = z;
+				const NavTileBounds bounds = GetNavTileBounds(tile.X, tile.Z, agent.CellSize);
+				tile.BoundsMin = glm::vec3(bounds.Min.x, height, bounds.Min.y);
+				tile.BoundsMax = glm::vec3(bounds.Max.x, height, bounds.Max.y);
+				tile.VerticesPerPolygon = NavMeshMaxVerticesPerPolygon;
+				// One square over the whole tile, its corners at cells (0, 0), (0, T), (T, T) and (T, 0): its edges run along the
+				// tile's -X, +Z, +X and -Z borders, the -X and +X ones portals to the tiles beside it when joined.
+				tile.Vertices = { 0, 0, 0, 0, 0, T, T, 0, T, T, 0, 0 };
+				const uint16_t left = joined && index > 0 ? static_cast<uint16_t>(NavMeshPortalFlag | NavMeshPortalMinusX) : N;
+				const uint16_t right = joined && index + 1 < count ? static_cast<uint16_t>(NavMeshPortalFlag | NavMeshPortalPlusX) : N;
+				tile.Polygons = { 0, 1, 2, 3, N, N, left, N, right, N, N, N };
+				tile.Areas = { NavMeshWalkableArea };
+				tile.DetailMeshes = { 0, 4, 0, 2 };
+				for (size_t vertex = 0; vertex < 4; ++vertex)
+				{
+					const glm::vec3 position = GetNavMeshVertexPosition(agent, tile, vertex);
+					tile.DetailVertices.insert(tile.DetailVertices.end(), { position.x, position.y, position.z });
+				}
+				// Two triangles, each flagging its two edges on the square's boundary (Recast's flags).
+				tile.DetailTriangles = { 0, 1, 2, 0x05, 0, 2, 3, 0x14 };
+			}
+			return mesh;
+		}
+
 	}
 
 }

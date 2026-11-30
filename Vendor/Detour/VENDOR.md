@@ -57,8 +57,9 @@ include its headers in the engine (`Scripts/ModuleRules.json`), and the Tests' c
 
 Detour's sources call `sqrtf`, `floorf`, `ceilf` and `fabsf` (`DetourMath.h`'s `dtMathSqrtf`, `dtMathFloorf`,
 `dtMathCeilf`, `dtMathFabsf`), which IEEE 754 rounds exactly in every configuration, `isfinite` (`dtMathIsfinite`, exact),
-and `roundf` (`DetourNavMesh.cpp`'s links between tiles, exactly rounded, which the engine's one tile per agent type never
-reaches). `DetourMath.h` also defines
+and `roundf` (`DetourNavMesh.cpp`'s `connectExtLinks`, which stores each link's part of a border edge between tiles as a
+byte: reached since M51's tiled meshes, `Docs/Decisions/0070-m51-tiled-navigation.md` decision 3F, and exactly rounded,
+so every configuration joins tiles alike). `DetourMath.h` also defines
 `dtMathCosf`, `dtMathSinf` and `dtMathAtan2f`, which no file of `Detour/` calls (DetourCrowd, not vendored, does). The only
 randomness is the `frand` callback of `dtNavMeshQuery::findRandomPoint` and `findRandomPointAroundCircle`, a function
 pointer without user data that a seeded generator could reach only through a global: the engine never calls either, and
@@ -68,10 +69,13 @@ picks a random point first-party from a seeded generator (decision 10).
 
 - Files: `Source/*.cpp` (with `Include/*.h` listed for the IDE); include directory `Include`. C++17, like the other vendored
   C++ libraries.
-- Defines: none. `DT_POLYREF64` (64-bit polygon references) and `DT_VIRTUAL_QUERYFILTER` (a virtual `dtQueryFilter`) change
-  the layout of `dtPolyRef`, `dtNode` and `dtQueryFilter`, so they are left undefined for the library and every consumer:
-  one tile per agent type needs no more than 32-bit references. `NDEBUG` follows the workspace (Dist only), where
-  `dtAssert` compiles to nothing and `dtAssertFailSetCustom` is not declared.
+- Defines: `DT_VIRTUAL_QUERYFILTER` (M51, `Docs/Decisions/0070-m51-tiled-navigation.md` decision 3F): `dtQueryFilter`'s
+  `passFilter` and `getCost` become virtual, so the Navigation module's filter derives from it (the tide's `MinY`), with the
+  default implementations unchanged; it changes `dtQueryFilter`'s layout (a vtable pointer), so the library and every
+  consumer define it alike (`premake5.lua`, `UseDetour()`). `DT_POLYREF64` (64-bit polygon references, which change the
+  layout of `dtPolyRef` and `dtNode`) stays undefined for the library and every consumer: an agent type's tile and polygon
+  references fit Detour's 22 bits (`NavMeshData.h`'s `MaxNavReferenceBits`). `NDEBUG` follows the workspace (Dist only),
+  where `dtAssert` compiles to nothing and `dtAssertFailSetCustom` is not declared.
 - **Floating point: precise, without contraction**, like every first-party project (Architecture §2.2): MSVC
   `/fp:precise` (premake `floatingpoint "Default"`); GCC and Clang `-fno-fast-math -ffp-contract=off`; clang-cl the same
   through `/clang:`. Queries run on the simulation path, so a path must be identical in Debug, Release and Dist (§9.1).
@@ -82,10 +86,10 @@ picks a random point first-party from a seeded generator (decision 10).
 
 ## Consumer usage
 
-- `UseDetour()` in `Dependencies.lua`: `externalincludedirs { Vendor/Detour/Include }` and, for linking projects,
-  `links { "Detour" }`. Engine, EditorCore, Editor and Tests call it, and the Runtime's projects through
-  `UseRuntimeDependencies()`. `Scripts/CheckBuildConfig.py` compares the `DT_` family (its `VENDOR_ABI_FAMILIES` entry,
-  empty for the library and every consumer) and `NDEBUG`, and `Scripts/Lint.py` bans defining a `DT_` macro in first-party
+- `UseDetour()` in `Dependencies.lua`: `externalincludedirs { Vendor/Detour/Include }`, `defines { "DT_VIRTUAL_QUERYFILTER" }`
+  (the library's define, above) and, for linking projects, `links { "Detour" }`. Engine, EditorCore, Editor and Tests call
+  it, and the Runtime's projects through `UseRuntimeDependencies()`. `Scripts/CheckBuildConfig.py` compares the `DT_` family (its `VENDOR_ABI_FAMILIES` entry: `DT_VIRTUAL_QUERYFILTER` alike for
+  the library and every consumer) and `NDEBUG`, and `Scripts/Lint.py` bans defining a `DT_` macro in first-party
   source (`banned-abi-macro`).
 - Include as `#include <DetourNavMesh.h>` (and the other headers of `Include/`).
 - Process-level hooks (Architecture §3 rule 5; decision 2): the ProcessContext's Navigation step calls
@@ -100,6 +104,9 @@ picks a random point first-party from a seeded generator (decision 10).
 - Built in Debug and Release with MSVC 14.51 (`Build.py`, which fails on any MSBuild warning); `Scripts/CheckBuildConfig.py`
   passes on the workspace and fails on `FastMathDetour`.
 - The NavigationRuntime cases (`Tests/Source/Engine/Navigation/NavigationRuntimeTests.cpp`): the hooks.
+- M51 (W51.1, 2026-11-30): with `DT_VIRTUAL_QUERYFILTER` defined for the library and every consumer, built in Debug and
+  Release with MSVC 14.51 (no warning) and `Scripts/CheckBuildConfig.py` passes on the workspace; the tiled meshes reach
+  `connectExtLinks`' `roundf` (the navigation unit cases across tile borders).
 
 ## Updating
 

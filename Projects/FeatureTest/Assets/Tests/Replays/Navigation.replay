@@ -165,7 +165,7 @@
 				"Handle": "5f58171f51a55797",
 				"Path": "Assets/Navigation/Scenes/Navigation.navmesh",
 				"Type": "NavMesh",
-				"Hash": "7fe4e573f60a9997"
+				"Hash": "0a66b5150a452827"
 			},
 			{
 				"Handle": "87ae4faa4bca41ea",
@@ -228,41 +228,41 @@
 	"Checkpoints": [
 		{
 			"Tick": 60,
-			"StateHash": "d858ce6df2277d09"
+			"StateHash": "d9bade0d3a06d81b"
 		},
 		{
 			"Tick": 120,
-			"StateHash": "1c2e60731f7ce308"
+			"StateHash": "23116cfd6043132e"
 		},
 		{
 			"Tick": 180,
-			"StateHash": "019c13361416685a"
+			"StateHash": "92d9137b4a9b5004"
 		},
 		{
 			"Tick": 240,
-			"StateHash": "2c25b88691c63ef4"
+			"StateHash": "93309ca7b0af4a91"
 		},
 		{
 			"Tick": 300,
-			"StateHash": "d56f777562f2d1a7"
+			"StateHash": "14d3b6a0bb411872"
 		},
 		{
 			"Tick": 360,
-			"StateHash": "4127fe87ccd77ff0"
+			"StateHash": "0a97fc7348dfbd69"
 		},
 		{
 			"Tick": 420,
-			"StateHash": "9c309fbbe47e8e06"
+			"StateHash": "222cf4e8986b3aee"
 		},
 		{
 			"Tick": 480,
-			"StateHash": "bc2387d158fba48c"
+			"StateHash": "f5ea3338f1f14ea7"
 		},
 		{
 			"Tick": 540,
-			"StateHash": "d61b829eb43142cc"
+			"StateHash": "cc67b6eb76841f3f"
 		}
 	],
 	"FinalTick": 600,
-	"FinalStateHash": "e2cd8aa2ec310820"
+	"FinalStateHash": "dd7fad27e953beed"
 }

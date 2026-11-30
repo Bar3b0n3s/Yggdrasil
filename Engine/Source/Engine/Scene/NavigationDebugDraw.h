@@ -31,8 +31,10 @@ namespace Engine {
 
 	// Appends the edges of every agent type's polygons of the NavMesh of `scene`'s first Navigation component (canonical
 	// order) on an effectively enabled entity, as debug lines (duration 0, DepthMode Tested) in GetNavigationDebugColor: one
-	// line per edge, an edge shared by two polygons drawn once (from the polygon of the lower index), each end
-	// NavigationDebugLift above its vertex, in agent then polygon then edge order.
+	// line per edge, an edge shared by two polygons of a tile drawn once (from the polygon of the lower index), a portal to a
+	// tile the agent type holds drawn once, from the lower of the two tiles in grid order (M51), as an edge between two
+	// polygons, and a portal to a tile it does not hold drawn as a border, each end NavigationDebugLift above its vertex, in
+	// agent, tile, polygon and edge order.
 	// Appends nothing for a scene without such a component, without a NavMesh, or whose mesh does not load
 	// (NAV_MESH_NOT_BAKED reports it). Returns the number of lines appended (the list drops those past its MaxCommands,
 	// counting them). Main thread.

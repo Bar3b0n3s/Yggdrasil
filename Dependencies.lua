@@ -515,12 +515,14 @@ function UseRecast()
 end
 
 -- Detour (Vendor/Detour/VENDOR.md): the run-time navigation mesh and its queries (M30,
--- Docs/Decisions/0045-m30-navigation.md). No defines: DT_POLYREF64 and DT_VIRTUAL_QUERYFILTER stay undefined for the
--- library and every consumer (the DT_ family is empty). Engine takes the include directory (the Navigation module's
--- private files alone include Detour's headers, Scripts/ModuleRules.json), and every executable links it
--- (UseRuntimeDependencies too): sessions answer navigation queries in the Runtime.
+-- Docs/Decisions/0045-m30-navigation.md). The DT_ family, set alike for the library and every consumer (it changes
+-- dtQueryFilter's layout): DT_VIRTUAL_QUERYFILTER, so the Navigation module's filter derives from dtQueryFilter (M51,
+-- Docs/Decisions/0070-m51-tiled-navigation.md decision 3F); DT_POLYREF64 stays undefined. Engine takes the include
+-- directory (the Navigation module's private files alone include Detour's headers, Scripts/ModuleRules.json), and every
+-- executable links it (UseRuntimeDependencies too): sessions answer navigation queries in the Runtime.
 function UseDetour()
 	externalincludedirs { IncludeDir.Detour }
+	defines { "DT_VIRTUAL_QUERYFILTER" }
 
 	filter { LinkingKinds }
 		links { "Detour" }

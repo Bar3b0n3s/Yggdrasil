@@ -6,6 +6,7 @@
 
 #include <glm/glm.hpp>
 
+#include <cstdint>
 #include <string_view>
 
 // The navigation tests' arena (M30, Docs/Decisions/0045-m30-navigation.md; World Tree's brief 1, "How the game will check
@@ -45,6 +46,13 @@ namespace Engine {
 		// Whether the XZ point `point` lies inside the XZ footprint of the axis-aligned box at `center` with `halfExtents`,
 		// grown by `margin` (negative shrinks it).
 		[[nodiscard]] bool IsInsideFootprint(const glm::vec3& point, const glm::vec3& center, const glm::vec3& halfExtents, float margin);
+
+		// M51 (Docs/Decisions/0070-m51-tiled-navigation.md decision 3B): a hand-made mesh of one agent type, "Grid", on the
+		// world grid at `cellSize` metres a cell (a tile NavTileCells cells a side): a flat floor at `height` over the `count`
+		// tiles from (firstX, z) along +X, each one square polygon over its whole tile whose -X and +X edges are portals to the
+		// tiles beside it when `joined` (borders otherwise), with a detail mesh of its two triangles. Valid within the grid's reach
+		// (ValidateNavMeshData is the caller's).
+		[[nodiscard]] NavMeshData MakeGriddedTestMesh(int32_t firstX, int32_t z, int32_t count, bool joined, float height = 0.0f, float cellSize = 0.25f);
 
 	}
 

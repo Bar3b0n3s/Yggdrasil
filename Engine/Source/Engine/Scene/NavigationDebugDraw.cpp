@@ -6,11 +6,28 @@
 #include "Engine/Renderer/DebugDrawList.h"
 #include "Engine/Scene/NavigationValidation.h"
 
+#include <algorithm>
 #include <array>
+#include <cstdint>
+#include <utility>
 
 // The navigation view (NavigationDebugDraw.h; Docs/Decisions/0045-m30-navigation.md decision 12).
 
 namespace Engine {
+
+	namespace Utils {
+
+		// Whether `agent` holds the tile at (x, z) (its tiles are in grid order).
+		[[nodiscard]] static bool HasTile(const NavMeshAgent& agent, int64_t x, int64_t z)
+		{
+			const auto found = std::lower_bound(agent.Tiles.begin(), agent.Tiles.end(), std::pair(z, x), [](const NavMeshTile& tile, const std::pair<int64_t, int64_t>& key)
+			{
+				return std::pair<int64_t, int64_t>(tile.Z, tile.X) < key;
+			});
+			return found != agent.Tiles.end() && found->X == x && found->Z == z;
+		}
+
+	}
 
 	glm::vec4 GetNavigationDebugColor(size_t agent, bool border)
 	{
@@ -36,20 +53,39 @@ namespace Engine {
 		for (size_t agentIndex = 0; agentIndex < mesh->Agents.size(); ++agentIndex)
 		{
 			const NavMeshAgent& agent = mesh->Agents[agentIndex];
-			const size_t slots = agent.VerticesPerPolygon;
-			for (size_t polygon = 0; polygon < agent.GetPolygonCount(); ++polygon)
+			for (const NavMeshTile& tile : agent.Tiles)
 			{
-				const uint16_t* values = agent.Polygons.data() + polygon * 2 * slots;
-				const uint32_t count = GetNavMeshPolygonVertexCount(agent, polygon);
-				for (uint32_t edge = 0; edge < count; ++edge)
+				const size_t slots = tile.VerticesPerPolygon;
+				for (size_t polygon = 0; polygon < tile.GetPolygonCount(); ++polygon)
 				{
-					const uint16_t neighbour = values[slots + edge];
-					// An edge between two polygons is drawn once, from the polygon of the lower index.
-					if (neighbour != NavMeshNullIndex && neighbour < polygon)
-						continue;
-					const glm::vec4 color = GetNavigationDebugColor(agentIndex, neighbour == NavMeshNullIndex);
-					debug.AddLine(GetNavMeshVertexPosition(agent, values[edge]) + lift, GetNavMeshVertexPosition(agent, values[(edge + 1) % count]) + lift, color);
-					++lines;
+					const uint16_t* values = tile.Polygons.data() + polygon * 2 * slots;
+					const uint32_t count = GetNavMeshPolygonVertexCount(tile, polygon);
+					for (uint32_t edge = 0; edge < count; ++edge)
+					{
+						const uint16_t neighbour = values[slots + edge];
+						bool border = neighbour == NavMeshNullIndex;
+						if (IsNavMeshPortal(neighbour))
+						{
+							// A portal to a baked tile is drawn once, from the lower of its two tiles in grid order; one whose
+							// neighbour holds no tile is a border.
+							const uint16_t side = static_cast<uint16_t>(neighbour & ~NavMeshPortalFlag);
+							const bool facesLower = side == NavMeshPortalMinusX || side == NavMeshPortalMinusZ;
+							const int64_t x = tile.X + (side == NavMeshPortalMinusX ? -1 : (side == NavMeshPortalPlusX ? 1 : 0));
+							const int64_t z = tile.Z + (side == NavMeshPortalMinusZ ? -1 : (side == NavMeshPortalPlusZ ? 1 : 0));
+							border = !Utils::HasTile(agent, x, z);
+							if (!border && facesLower)
+								continue;
+						}
+						// An edge between two polygons of a tile is drawn once, from the polygon of the lower index.
+						else if (!border && neighbour < polygon)
+						{
+							continue;
+						}
+						const glm::vec4 color = GetNavigationDebugColor(agentIndex, border);
+						debug.AddLine(GetNavMeshVertexPosition(agent, tile, values[edge]) + lift,
+							GetNavMeshVertexPosition(agent, tile, values[(edge + 1) % count]) + lift, color);
+						++lines;
+					}
 				}
 			}
 		}

@@ -312,9 +312,148 @@ Today's values at `998121a2`; "M51" counts its own, on its branch. ADR 0060's "P
 - **M65's coupling:** the grid freezes at W51.1's first checkpoint; M65's capacity and overlap rules are its own.
 - **The ASan time:** about 45 unit cases, in the sharded run since phase 8's setup.
 
+## The W51.1 record
+
+W51.1 makes decisions 3A, 3B, 3C and 3F exact (the links' run-time reports, `MinY` and the bake's links are W51.2's), as
+checkpoint commits on `milestone/m51`:
+
+- **The version 1 query digest, first** (`fc6b4883`, on the base `beffde51` before any query code changed):
+  `Tests/Data/Navigation/NavigationV1.navmesh` is FeatureTest's `Navigation.navmesh` as engine 0.9.0 baked it (copied
+  verbatim and frozen, its `Tests/Data/LICENSES.md` section), and "NavigationWorld: a version 1 mesh answers every query as
+  engine 0.9.0 does" hashes every query's answer on it (closest points at 2 m and 0.5 m, raycasts and paths with and without
+  a 3-corner cap toward three targets, and seeded random points around each of 162 lattice positions per agent type, then
+  64 anywhere), every float as its bits: XXH64 `0x0ea1d64ab2d25e0e`, recorded in Debug and Release on the base, and equal
+  on every later checkpoint.
+- **The grid (3A, `Asset/NavMeshData.h`):** `NavTileCells` = 256; `MaxNavTileReach` = 16,384 m (float); `NavTileBounds
+  {glm::vec2 Min, Max}` (x, z); `GetNavTileWidth(cellSize)` (double, `NavTileCells × cellSize`); `GetNavTileBounds(x, z,
+  cellSize)` (int64 coordinates, each bound computed in double and rounded to float once, so a tile's maximum is its
+  neighbour's minimum bit for bit); **added:** `FindNavTileCoordinate(coordinate, cellSize)`, the tile whose float bounds
+  hold a coordinate (the quotient's floor, then one tile either way where the rounded bounds disagree), which the bake uses
+  for a link's start tile and a triangle's tiles, so they agree with the validation's half-open classifier.
+- **Format 2 (3B):** `NavMeshData::FormatVersion` 2.
+  - Types: `NavMeshLink {UUID Entity; std::string Kind}`; `NavMeshTileLink {glm::vec3 Start, End; float Radius = 0.5;
+    bool Bidirectional = true; uint8_t Area = NavMeshWalkableArea; uint32_t Link}`; `NavMeshTile {int32_t X, Z; glm::vec3
+    BoundsMin, BoundsMax; uint32_t VerticesPerPolygon; Vertices, Polygons, Areas, DetailMeshes, DetailVertices,
+    DetailTriangles; std::vector<NavMeshTileLink> Links}`; `NavMeshAgent` keeps its name, settings and cells and gains
+    `uint32_t TileCells` (`NavTileCells`, or 0 for a version 1 mesh's ungridded tile) and `Tiles`, losing its bounds and
+    polygon arrays (now the tile's); `NavMeshData::Links`. `GetNavMeshVertexPosition(agent, tile, index)` and
+    `GetNavMeshPolygonVertexCount(tile, polygon)` take the tile; `IsNavMeshPortal(neighbour)`.
+  - Constants: `NavMeshPortalFlag` 0x8000 and Recast's sides `NavMeshPortalMinusX` 0, `PlusZ` 1, `PlusX` 2, `MinusZ` 3;
+    `MaxNavReferenceBits` 22; `MaxNavMeshLinks` 65,535; `MaxNavMeshTileLinks` 1,024; `MaxNavLinkKindLength` 32;
+    `MinNavLinkRadius` 0.05 and `MaxNavLinkRadius` 10 m.
+  - The payload, as decision 3B lays it out: `InputHash`, `AreaCosts`, the link table (uint64 entity, string kind), then per
+    agent its name, settings, cells, `TileCells` and tiles (int32 X, Z; bounds; `VerticesPerPolygon`; today's arrays; the
+    tile's links: Start, End, Radius, a direction byte 0 or 1, Area, Link). A direction byte other than 0 or 1 is a Parse
+    error. The reader checks every count against its limit and the bytes left before allocating (tiles at most 2^22, an
+    agent type's limit).
+  - **Validation**, decision 3B's list exactly, plus four rules that keep Detour's data safe or the semantics clean
+    (additions, each a refusal Detour would otherwise turn into silent loss or an unchecked index):
+    - a gridded tile's vertices lie at most `TileCells` along X and Z (Recast's tiled polygons never pass them; a portal's
+      border is named by them);
+    - a tile's vertices plus two per link stay at most 0xffff (`dtCreateNavMeshData` stores the links' ends as uint16 vertex
+      indices after the tile's own);
+    - each entry of the link table at most once in an agent type (so a crossing and a connection check name one link);
+    - an ungridded agent type holds at most one tile, at (0, 0), and every stored tile holds a polygon (a version 1 agent
+      type without polygons reads as no tile).
+  - **The reference budget:** `ilog2(nextPow2(tiles)) + ilog2(nextPow2(the largest tile's polygons + links)) <= 22`,
+    refused with the hint "raise the Navigation component's CellSize, so the mesh needs fewer tiles and polygons".
+  - **Version 1** is read by `ReadNavMeshSource` only (its layout through the shared polygon-mesh reader), each agent's
+    bounds and arrays checked by version 1's rules before an agent type without polygons is dropped; `WriteNavMeshSource`
+    and the cooked payload are always version 2. The cooked loader refuses a version 1 artifact (UnsupportedVersion), which
+    the caches rebuild under the same key; `NavMeshImporter` stays at 1.
+  - **Fuzz:** the `NavMeshData` case mutates four seeds in turn: a version 2 payload of two ungridded agent types, one of
+    three gridded tiles with portals and two links, and two version 1 sources (a hand-made one and the frozen fixture)
+    through `ReadNavMeshSource`; every accepted input validates, round-trips (a payload to its bytes, a version 1 mesh
+    through a version 2 source), builds a world and answers every query, each link's ends included.
+- **The tiled bake (3C, `EditorCore/Navigation/NavMeshBuilder.{h,cpp}`):** `BuildNavMesh(input, JobSystem* jobs = nullptr)`;
+  `NavigationBake` passes the editor's job system.
+  - Per agent type: border `ceil(Radius / CellSize) + NavBakeTileBorderMarginCells` (3); the tiles whose bounds grown by the
+    border meet a triangle's XZ box (binned in input order, a `std::map` in grid order); per tile a heightfield of
+    `256 + 2 × border` columns a side from the tile's bounds grown by the border (computed in double, rounded once); the
+    rest of ADR 0045 decision 7's steps with `rcBuildRegions(..., border, ...)`; tiles left without polygons are dropped.
+    The stored tile's bounds along X and Z are `GetNavTileBounds` exactly (Recast's own are the heightfield's less its
+    border, rounded on the way), along Y its polygon mesh's.
+  - **Departure (the heights):** decision 3C has every tile's heightfield "over the input's whole Y range (every tile
+    quantizes heights alike)". Each tile's heightfield instead spans the heights of the triangles that meet it, on the
+    world's `CellHeight` lattice anchored at 0 (from `floor(lowest / CellHeight)` cells to `ceil(highest / CellHeight)`,
+    at least one cell). Every tile still quantizes heights alike, on one lattice, and a tile's bytes then depend only on the
+    geometry that meets it: decision 3A's "an island baked alone in world space gives the tiles the world's bake gives"
+    holds for islands of any height, which the input's whole range breaks whenever another island lies lower or higher
+    (the acceptance case's two islands stand at 1.5 m and 37 m). The height limit stays the input's (`CheckHeight`).
+  - **Choice (area numbering):** the area ids number the distinct costs of the whole input, so an island's tiles equal the
+    world's only where both have the same distinct costs (none in the acceptance case); M65's join rules take it up with
+    the agent types' settings.
+  - **Jobs:** one per tile (`Ref<const AgentBakeData>`: the shared geometry, the agent's walkable flags, modifiers and cost
+    areas; the job's own triangle list; one `rcContext` each), submitted for every agent type before any result is taken,
+    then taken in agent then grid order; the first failure in that order is the bake's, whatever finished first. Inline
+    without a job system.
+  - **Limits:** a tile's heightfield is at most `NavTileCells + 2 × (1,000 + 1 + 3)` columns, within `MaxNavBakeGridCells`
+    (static_asserted); the input's bounds grown by an agent type's border lie within `MaxNavTileReach` (measured in double)
+    and their tiles too (the hint: keep the walkable geometry within 16,384 m of the origin), spanning at most
+    `MaxNavBakeTiles` = 2^22 tiles (the hint: a larger `CellSize`); the height and the modifiers' reach as before.
+- **The run-time world on tiles (3F, `Navigation/NavigationWorld.cpp`):**
+  - A version 1 agent type: `dtCreateNavMeshData` then the single-tile `init(data, size, DT_TILE_FREE_DATA)`, as 0.9.0
+    (user id 0, tile (0, 0), its own bounds), so its references, polygon order and filter results are 0.9.0's (the digest).
+  - A gridded one: `init(dtNavMeshParams {orig 0, W, W, the tile count, the largest tile's polygons and links})` (Detour
+    rounds both up to powers of two for its bits), then each tile's `dtCreateNavMeshData` (user id its payload index, tile
+    (X, Z)) and `addTile` in payload order. **Addition (the link budget):** a tile's Detour data reads its own links, its
+    eight neighbours' and, for each own link that ends in another tile, the link reversed: Detour budgets two links per
+    end that lands in a tile, but a stored connection takes three in its own tile when it lands elsewhere (its land link,
+    the land polygon's link back, and `connectExtOffMeshLinks`'s link to the end, allocated in the connection's tile); the
+    reversed copy's start lies outside the tile, so it is not stored and only adds the missing budget.
+  - Bookkeeping by (tile, polygon): `TileBases`, `FirstPolygons` (a tile's first polygon among the agent type's, in payload
+    order), the areas and running sums over all ground polygons in that order; the polygon of a reference through its tile's
+    user id; the agent type's bounds the union of its tiles'.
+  - The walks: `Raycast` skips an off-mesh connection and a polygon the filter refuses, and at a tile's border takes the
+    link whose part of the edge holds the crossing (`dtNavMeshQuery::raycast`'s float operations); `FindRandomPointAround`
+    skips off-mesh connections and measures each link's part of its edge (`getPortalPoints`' lerp), both by the link they
+    follow rather than the first link to its polygon. `Utils::PassesFilter` gave way to the filter's virtual `passFilter`.
+  - `DT_VIRTUAL_QUERYFILTER` in `Vendor/Detour/premake5.lua` and `UseDetour()`, their comments, `CheckBuildConfig.py`'s
+    comment and `Vendor/Detour/VENDOR.md` (the define, the consumers, the audit's `roundf` line: reached, exactly rounded).
+    **Choice (order):** the engine's filter subclass and its per-polygon lowest heights land with `MinY` in W51.2, which
+    reads them; W51.1's filter is Detour's own, now virtual.
+- **The view (3H, `Scene/NavigationDebugDraw.cpp`):** each tile's polygons; a portal to a tile the agent type holds once,
+  from the lower tile in grid order (its +X and +Z portals), at the shared edges' 40 %; a portal to a missing tile as a
+  border. The links' arcs are W51.2's.
+- **FeatureTest:** `Scaffold.py` rebakes `Navigation.navmesh` as format 2 (its 20 m floor at 0.25 m cells on the four 64 m
+  tiles that meet at the origin) and re-records `Navigation.replay`: the reason is decision 6's, the chasers walk the tiled
+  polygons, so their paths and the scene's hash move; its expectations hold.
+- **Tests** (the Acceptance names verbatim): the five `NavMeshData` format cases and the extended fuzz case; the builder's
+  1.6 km strip (32 tiles, a complete path along it), workers (0, 1 and 4, byte-identical), the island (two agent types,
+  every tile of the island alone equal to the world's) and the limits (the reach and the budget, each with a hint); the
+  world's tile borders (the arena's four tiles and a three-tile strip, joined and apart), the split border (a raycast enters
+  each of two polygons by its link's part, both ways), the random point and a link, and the reach at 0.2 m cells (tiles
+  318 to 319 and -320 to -319).
+- **Existing cases rewritten to the rule** (decision 7): "NavMeshBuilder: a scene without static geometry bakes agent types
+  without polygons, and a grid too large is refused" now refuses a grid past the tile budget, and its 1 km field bakes; the
+  payload's portal refusal holds for a version 1 mesh's tile ("array sizes, ... neighbours ...") and the off-border portal
+  is the new case's. Adapted to tiles, none weakened: every `NavMeshData` case (a tile's fields; the count offsets after the
+  link table; versions 0 and 3 unsupported; a cooked version 1 artifact unsupported), the hand-made meshes of the world's
+  cases and the importers' fixture (one ungridded tile), the builder's helpers (every tile's vertices and areas) and the
+  view's count (portals once). The bake input's hash case gains the arena's hash recorded on the base's (unchanged)
+  `NavigationBakeInput.cpp`, `0x6ea4736411297b22`, which W51.2's links case re-checks ("a scene without links hashes as
+  before").
+- **Existing checks restated by the tiles** (the arena's 20 m floor now lies on the four tiles that meet at the origin, so
+  the tile border z = 0 splits the pillar, which spans z in [-0.5, 0.5]; no rule changes):
+  - the raycast into the pillar along z = 0 ("NavigationWorld: a raycast along the surface is clear across open floor and
+    stops at a wall's clearance with its normal", the script API coverage scenario's same walk, and FeatureTest's
+    `Navigation` suite's "Raycast stops at the pillar's clearance", through `Navigation.jsonl`): the border splits the
+    pillar's -X face in two walls, and Recast simplifies each within `NavBakeMaxEdgeError` (1.3 cells), so the edge the walk
+    meets leans by a cell over its 1 m (the normal's x -0.981 where the single tile's symmetric face gave -1); the check
+    becomes x < -0.95 with the normal a unit vector, the stopping point's check (within a cell of the clearance) unchanged;
+  - the builder's arena case measures each vertex's clearance as its XZ distance from the pillar's and the lava's
+    footprints (`GetFootprintDistance`), where it tested the footprint grown by the clearance as a box: Recast's erosion is
+    a distance, so beside a box's corner the clearance is a quarter circle, and a tiled polygon's vertex there lay inside
+    the grown box's square corner while farther than the clearance from the lava.
+- **Runs** (the checkpoint's, on its final tree): `Build.py` of the Debug Tests and the Release Editor (no warning);
+  `Test.py --suite unit --config Debug` over the navigation filter (170 cases: every navigation file's and those that read
+  its data, the importers', the validator's, the cooked format's and the script API's), passed; `CheckBuildConfig.py`,
+  `Lint.py` on the changed files and `Format.py --check`, passed; `Scaffold.py` after the engine assets' bake, then
+  `Scaffold.py --check`, passed.
+
 ## Before milestone completion
 
-- [ ] W51.1 committed, its first checkpoint fixing the grid and format 2; [ ] the lead's review pass taken and every finding fixed.
+- [x] W51.1 committed, its first checkpoint fixing the grid and format 2; [ ] the lead's review pass taken and every finding fixed.
 - [ ] W51.2 committed; [ ] the lead's review pass taken and every finding fixed.
 - [ ] W51.3 committed; [ ] the lead's review pass taken and every finding fixed.
 - [ ] W51.4 committed at the merge over M50 (the world's islands in its bake); [ ] reviewed in the merge review and every finding fixed.
