@@ -320,13 +320,10 @@ namespace Engine {
 		// Each water's set 1, before anything is recorded, so a failed creation draws nothing.
 		std::vector<nvrhi::IBindingSet*> sets;
 		sets.reserve(count);
-		std::vector<const WaterItem*> drawn;
-		drawn.reserve(count);
 		for (const WaterItem& water : snapshot.Waters)
 		{
 			if (!isDrawn(water))
 				continue;
-			drawn.push_back(&water);
 			nvrhi::BindingSetDesc desc;
 			desc.bindings = {
 				nvrhi::BindingSetItem::StructuredBuffer_SRV(Utils::WaterRecordsRegister, resources.Records),
@@ -345,9 +342,13 @@ namespace Engine {
 		// Each water's levels, then the skirt; a Rectangle draws only those that meet its footprint.
 		const GraphicsPipeline& pipeline = inputs.Picking ? state.Picking : state.Surface;
 		const nvrhi::Viewport viewport = inputs.Framebuffer->getFramebufferInfo().getViewport();
-		for (uint32_t water = 0; water < count; ++water)
+		// The drawn waters again, in order, each with its record's index (the records hold the drawn waters alone).
+		uint32_t water = 0;
+		for (const WaterItem& item : snapshot.Waters)
 		{
-			const WaterSquare footprint = GetWaterFootprintBounds(*drawn[water]);
+			if (!isDrawn(item))
+				continue;
+			const WaterSquare footprint = GetWaterFootprintBounds(item);
 			for (uint32_t level = 0; level <= WaterLevelCount; ++level)
 			{
 				const WaterSquare square = GetWaterLevelSquare(levels, level);
@@ -373,6 +374,7 @@ namespace Engine {
 				++counters.DrawCalls;
 				counters.Triangles += mesh.IndexCount / 3;
 			}
+			++water;
 		}
 		return {};
 	}

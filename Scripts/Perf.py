@@ -46,7 +46,21 @@ generated sea (Assets/Perf/Water.scene: an Ocean with a four-wave swell over a b
 the Sky environment and SSR on): water/Ocean/gpuMs, the sum of the WaterRefraction and Water rows with the camera 6 m
 up looking 50 degrees down, so the sea fills the view (budget 1.0 ms), captured only when the view drew the water, and
 water/Underwater/gpuMs, the Underwater row with the camera 2.5 m under the surface (budget 0.3 ms), captured only when
-the view recorded the Underwater pass; then (M43,
+the view recorded the Underwater pass; and (M52, Docs/Decisions/0071-m52-camera-targets-and-render-layers.md decision
+3M) the minimap of a generated island (Assets/Perf/Minimap.scene, with the copy's RenderLayers {Default, Minimap}: 3,000
+built-in cubes and spheres under a Static root on a ground, a Rectangle water, a Sky naming a shadowed sun, 16 map icons
+under a RenderLayer "Minimap" root that the main camera's CameraLayers {Default} leave out, and a top-down orthographic
+camera with a 256 x 256 Simple CameraTarget at UpdateInterval 4 and CameraLayers {Default, Minimap}, which a Screen
+canvas's 256 x 256 UiRawImage shows): cameraTarget/Minimap256/gpuMs, the TextureView0 row's GPU time on the frames it
+renders (its GPU zones in a 64-frame profiler.capture of a running session; budget 0.5 ms), and
+cameraTarget/Minimap256/cpuMs, its CPU time there (stats.get's TextureView0 row in the distinct renders a running
+session's stats.get reads, at most 2,000 reads, until 8 renders recorded the row; no budget), both captured only when
+the game view rendered the minimap's texture view, skipped it between its renders and dropped none; then, with a script
+that creates an entity, destroys the one before and toggles an icon every frame (Assets/Perf/MinimapSpawner.luau), so
+every frame changes the scene's structure, it prints the ExtractRenderSnapshot time a frame (every view's extractions
+summed) of a 64-frame profiler.capture of a running session with the icons' RenderLayer and without it: the cost of
+re-resolving every static item's render layer after a structural change (ADR 0071's departure 1, informational, no
+metric); then (M43,
 Docs/Decisions/0061-m43-static-scenery.md decision 3 and its W43.3 record; the "staticScenery" part) another
 --headless-game-view editor at 1920 x 1080, with the copy's
 Simulation.MaxEntities raised to 32,768, measures on a generated Assets/Perf/StaticScenery.scene (10,000 pairs of a root
@@ -209,6 +223,47 @@ WATER_UNDERWATER_PASSES = ("Underwater",)
 WATER_LOOK_CAMERA = "/Camera"
 WATER_ABOVE_POSE = {"Translation": [0, 6, 0], "EulerAngles": [-50, 0, 0]}
 WATER_UNDER_POSE = {"Translation": [0, -2.5, 0], "EulerAngles": [-10, 0, 0]}
+# M52 (Docs/Decisions/0071-m52-camera-targets-and-render-layers.md decision 3M; phase 9's ledger: the part look): the
+# minimap's island (module docstring), its two metrics, the row they read, its spawner and the samples they take.
+MINIMAP_SCENE = "Assets/Perf/Minimap.scene"
+MINIMAP_GPU_METRIC = "cameraTarget/Minimap256/gpuMs"
+MINIMAP_CPU_METRIC = "cameraTarget/Minimap256/cpuMs"
+MINIMAP_ROW = "TextureView0"
+MINIMAP_LAYERS = ["Default", "Minimap"]
+MINIMAP_SIZE = 256
+MINIMAP_INTERVAL = 4
+MINIMAP_PROP_COLUMNS = 60
+MINIMAP_PROP_ROWS = 50  # 3,000 static props
+MINIMAP_PROP_SPACING = 2.0
+MINIMAP_ICONS = 16
+MINIMAP_RENDERS = 8  # the minimap's renders the CPU metric samples
+MINIMAP_POLLS = 2000  # the stats.get reads that look for them
+MINIMAP_PROFILE_FRAMES = 64
+MINIMAP_SPAWNER = "Assets/Perf/MinimapSpawner.luau"
+MINIMAP_SPAWNER_SOURCE = """--!strict
+-- Changes the perf minimap's structure every frame (Scripts/Perf.py's departure-1 measurement): creates an entity,
+-- destroys the one it made the frame before and toggles the first map icon.
+export type MinimapSpawner = ScriptInstance & {
+\tLast: Entity?,
+}
+
+local MinimapSpawner = {}
+
+function MinimapSpawner.OnUpdate(self: MinimapSpawner, dt: number)
+\tif self.Last ~= nil then
+\t\tself.Last:Destroy()
+\tend
+\tself.Last = Scene.CreateEntity("Spawned")
+\tlocal icon = Scene.FindByName("Icon00")
+\tif icon ~= nil then
+\t\ticon:SetActive(not icon:IsActiveSelf())
+\tend
+end
+
+return Script.Define("MinimapSpawner", MinimapSpawner)
+"""
+MINIMAP_ICONS_ROOT = "/Icons"
+MINIMAP_SPAWNER_ENTITY = "/Spawner"
 DEVICE_PROBE_TIMEOUT_SECONDS = 120.0
 CALL_TIMEOUT_SECONDS = 120.0
 STEP_TIMEOUT_SECONDS = 600.0
@@ -658,6 +713,98 @@ class Capture:
         else:
             self.look_metric(WATER_UNDERWATER_METRIC, samples)
 
+    def camera_target_cost(self, client: Any) -> None:
+        """cameraTarget/Minimap256/gpuMs and cameraTarget/Minimap256/cpuMs, then the departure-1 workload's
+        extraction (module docstring); an engine error or an unreadable trace makes all of it a warning, and a game view
+        that did not render the minimap's texture view, never skipped it or dropped one makes the two metrics a
+        warning."""
+        both = f"{MINIMAP_GPU_METRIC} and {MINIMAP_CPU_METRIC} not captured"
+        try:
+            self.call(client, "project.setSettings", {"patch": {"RenderLayers": {"Layers": MINIMAP_LAYERS}}})
+            self.call(client, "script.write", {"path": MINIMAP_SPAWNER, "source": MINIMAP_SPAWNER_SOURCE})
+            self.call(client, "scene.new", {"path": MINIMAP_SCENE, "template": "Empty", "discardChanges": True})
+            for index, ops in enumerate(minimap_batches()):
+                self.call(client, "edit.batch", {"label": f"Perf: minimap {index + 1}", "ops": ops},
+                          timeout=STEP_TIMEOUT_SECONDS)
+            self.call(client, "scene.save", {}, timeout=STEP_TIMEOUT_SECONDS)
+            cpu, views = self.minimap_cpu_samples(client)
+            gpu, _ = self.running_zones(client, MINIMAP_ROW, "gpu")
+            # The spawner joins the open scene, unsaved, as the sky's turner does; then the icons lose their layer.
+            self.call(client, "entity.update", {"entity": MINIMAP_SPAWNER_ENTITY,
+                                                "components": {"Script": {"Scripts": [{"Script": MINIMAP_SPAWNER}]}}})
+            layered = self.running_zones(client, EXTRACTION_ZONE, "cpu")
+            self.call(client, "entity.update", {"entity": MINIMAP_ICONS_ROOT, "removeComponents": ["RenderLayer"]})
+            unlayered = self.running_zones(client, EXTRACTION_ZONE, "cpu")
+        except (self.engine_client.EngineError, ValueError) as error:
+            detail = (f"{error.method}: {error.detail}" if isinstance(error, self.engine_client.EngineError)
+                      else str(error))
+            self.warnings.append(f"cameraTarget/Minimap256: {detail}; {both}")
+            return
+        rendered = sum(1 for view in views if view.get("textureViews", 0) == 1)
+        skipped = sum(1 for view in views if view.get("skippedTextureViews", 0) == 1)
+        dropped = sum(int(view.get("droppedTextureViews", 0)) for view in views)
+        if rendered == 0 or skipped == 0 or dropped != 0:
+            self.warnings.append(f"cameraTarget/Minimap256: the game view rendered the minimap {rendered} times, "
+                                 f"skipped it {skipped} times and dropped {dropped} texture views in {len(views)} "
+                                 f"renders; {both}")
+        else:
+            self.look_metric(MINIMAP_GPU_METRIC, gpu)
+            if not cpu:
+                self.warnings.append(f"{MINIMAP_CPU_METRIC}: the game view recorded no {MINIMAP_ROW} row; not captured")
+            else:
+                metric = perf.summarize(MINIMAP_CPU_METRIC, "ms", cpu)
+                self.metrics.append(metric)
+                self.console.print(f"  {MINIMAP_CPU_METRIC}: median {metric.median:.3f} ms over {metric.samples} "
+                                   f"renders of the minimap ({rendered} rendered, {skipped} skipped of {len(views)})")
+        # Every view's extractions of a frame summed (the Scene view's of the edit scene, which no structural change
+        # reaches, is the same in both), so the difference is the game view's re-resolution a frame.
+        static_items = MINIMAP_PROP_COLUMNS * MINIMAP_PROP_ROWS + 1
+        with_layers = sum(layered[0]) / max(layered[1], 1)
+        without_layers = sum(unlayered[0]) / max(unlayered[1], 1)
+        self.console.print(f"  departure 1 (ADR 0071): with a structural change every frame, {EXTRACTION_ZONE} takes "
+                           f"{with_layers:.3f} ms a frame with the icons' RenderLayer and {without_layers:.3f} ms "
+                           f"without it: {with_layers - without_layers:.3f} ms to resolve {static_items} static items' "
+                           f"layers again")
+
+    def minimap_cpu_samples(self, client: Any) -> tuple[list[float], list[dict[str, Any]]]:
+        """In a running session of the open scene, the game view of each distinct render (by its frame) that at most
+        MINIMAP_POLLS stats.get reads meet, until MINIMAP_RENDERS of them recorded MINIMAP_ROW: those renders'
+        MINIMAP_ROW CPU time, and the game views read. The reads are not paced to the renders, so they meet every phase
+        of the minimap's interval (a lockstep session's steps and reads take the same frames each time, so every read
+        would meet one phase)."""
+        samples: list[float] = []
+        views: list[dict[str, Any]] = []
+        frames: set[str] = set()
+        self.call(client, "play.start", {"lockstep": False}, timeout=STEP_TIMEOUT_SECONDS)
+        try:
+            for _ in range(MINIMAP_POLLS):
+                view = game_view(self.call(client, "stats.get", {}))
+                frame = str(view.get("frame", ""))
+                if not view.get("available") or frame in frames:
+                    continue
+                frames.add(frame)
+                views.append(view)
+                row = next((entry for entry in view.get("passes", [])
+                            if isinstance(entry, dict) and entry.get("name") == MINIMAP_ROW), None)
+                if row is not None:
+                    samples.append(float(row.get("cpuMilliseconds", 0.0)))
+                    if len(samples) >= MINIMAP_RENDERS:
+                        break
+        finally:
+            self.call(client, "play.stop", {})
+        return samples, views
+
+    def running_zones(self, client: Any, name: str, category: str) -> tuple[list[float], int]:
+        """The durations, in ms, of the `category` zones named `name` of a MINIMAP_PROFILE_FRAMES-frame profiler
+        capture of the active scene's running session (ValueError for a trace without one), and the frames captured."""
+        self.call(client, "play.start", {"lockstep": False}, timeout=STEP_TIMEOUT_SECONDS)
+        try:
+            trace = self.call(client, "profiler.capture", {"frames": MINIMAP_PROFILE_FRAMES},
+                              timeout=STEP_TIMEOUT_SECONDS)
+        finally:
+            self.call(client, "play.stop", {})
+        return zone_durations_ms(Path(trace["path"]), name, category), int(trace.get("frames", MINIMAP_PROFILE_FRAMES))
+
     def look_metric(self, name: str, samples: list[float]) -> None:
         """The metric `name` of a look part's samples, or a warning without any."""
         if not samples:
@@ -839,9 +986,10 @@ def summed_gpu_time(view: dict[str, Any], passes: tuple[str, ...]) -> float | No
                if isinstance(entry, dict) and entry.get("name") in passes and entry.get("gpuAvailable"))
 
 
-def mean_zone_ms(trace: Path, name: str) -> float:
-    """The mean duration, in ms, of the complete CPU zones named `name` of a profiler.capture trace (Chrome trace JSON).
-    Raises ValueError for a trace that cannot be read or holds no such zone."""
+def zone_durations_ms(trace: Path, name: str, category: str | None = None) -> list[float]:
+    """The durations, in ms, of the complete zones named `name` of a profiler.capture trace (Chrome trace JSON), in its
+    order: only those of the timeline `category` ("cpu" or "gpu", the events' cat) when one is given. Raises ValueError
+    for a trace that cannot be read or holds no such zone."""
     try:
         document = json.loads(trace.read_text(encoding="utf-8"))
     except (OSError, ValueError) as error:
@@ -849,9 +997,17 @@ def mean_zone_ms(trace: Path, name: str) -> float:
     events = document.get("traceEvents", []) if isinstance(document, dict) else document
     durations = [float(event["dur"]) / 1000.0 for event in events
                  if isinstance(event, dict) and event.get("ph") == "X" and event.get("name") == name
-                 and isinstance(event.get("dur"), (int, float))]
+                 and (category is None or event.get("cat") == category) and isinstance(event.get("dur"), (int, float))]
     if not durations:
-        raise ValueError(f"the profiler trace {trace} holds no {name} zone")
+        shown = f"{category} " if category is not None else ""
+        raise ValueError(f"the profiler trace {trace} holds no {shown}{name} zone")
+    return durations
+
+
+def mean_zone_ms(trace: Path, name: str) -> float:
+    """The mean duration, in ms, of the complete zones named `name` of a profiler.capture trace (Chrome trace JSON).
+    Raises ValueError for a trace that cannot be read or holds no such zone."""
+    durations = zone_durations_ms(trace, name)
     return sum(durations) / len(durations)
 
 
@@ -1085,6 +1241,74 @@ def forest_ops() -> list[dict[str, Any]]:
     return ops
 
 
+def minimap_ops() -> list[dict[str, Any]]:
+    """edit.batch ops of the minimap's island (module docstring): the post-processing with automatic exposure, the main
+    camera (CameraLayers {Default}) looking across the island, the minimap camera straight above it (orthographic,
+    its CameraTarget MINIMAP_SIZE square at MINIMAP_INTERVAL on the Simple path, CameraLayers MINIMAP_LAYERS), a
+    shadowed sun and a Sky naming it, a Rectangle sea, the Static root Island with its ground and MINIMAP_PROP_COLUMNS x
+    MINIMAP_PROP_ROWS props, the RenderLayer "Minimap" root Icons with MINIMAP_ICONS icons, the spawner's entity (its
+    script comes later) and the Screen canvas Hud whose raw image shows the minimap camera in the top right corner."""
+    half_x = (MINIMAP_PROP_COLUMNS - 1) * MINIMAP_PROP_SPACING / 2.0
+    half_z = (MINIMAP_PROP_ROWS - 1) * MINIMAP_PROP_SPACING / 2.0
+    ops: list[dict[str, Any]] = [
+        {"method": "entity.create", "params": {"name": "Rendering", "components": {
+            "PostProcess": {"ExposureMode": "Auto", "SsaoEnabled": False}}}},
+        {"method": "entity.create", "params": {"name": "Camera", "components": {
+            "Transform": {"Translation": [0, 30, half_z + 70], "EulerAngles": [-18, 0, 0]},
+            "Camera": {"Primary": True, "Projection": "Perspective", "VerticalFov": 55, "FarClip": 500,
+                       "Clear": "Skybox"},
+            "CameraLayers": {"Layers": ["Default"]}}}},
+        {"method": "entity.create", "params": {"name": "MinimapCamera", "components": {
+            "Transform": {"Translation": [0, 120, 0], "EulerAngles": [-90, 0, 0]},
+            "Camera": {"Projection": "Orthographic", "OrthographicSize": 70, "NearClip": 1, "FarClip": 200,
+                       "Clear": "Skybox"},
+            "CameraTarget": {"Width": MINIMAP_SIZE, "Height": MINIMAP_SIZE, "UpdateInterval": MINIMAP_INTERVAL},
+            "CameraLayers": {"Layers": MINIMAP_LAYERS}}}},
+        {"method": "entity.create", "params": {"name": "Sun", "components": {
+            "Transform": {"EulerAngles": [-45, 30, 0]}, "DirectionalLight": {"Intensity": 3, "CastShadows": True}}}},
+        {"method": "entity.create", "params": {"name": "Sky", "components": {"Sky": {"Sun": "/Sun"}}}},
+        {"method": "entity.create", "params": {"name": "Sea", "components": {
+            "Water": {"Shape": "Rectangle", "Size": [320, 320], "Depth": 6}}}},
+        {"method": "entity.create", "params": {"name": "Island", "components": {
+            "Transform": {"Translation": [0, 0.4, 0]}, "Static": {}}}},
+        {"method": "entity.create", "params": {"name": "Ground", "parent": "/Island", "components": {
+            "Transform": {"Scale": [2 * half_x + 10, 1, 2 * half_z + 10]},
+            "MeshRenderer": {"Mesh": "engine://Meshes/Plane"}}}},
+    ]
+    for index in range(MINIMAP_PROP_COLUMNS * MINIMAP_PROP_ROWS):
+        row, column = divmod(index, MINIMAP_PROP_COLUMNS)
+        mesh = "engine://Meshes/Sphere" if (row + column) % 2 else BUILTIN_CUBE_MESH
+        ops.append({"method": "entity.create", "params": {"name": f"Prop{index:04}", "parent": "/Island",
+                                                          "components": {
+            "Transform": {"Translation": [-half_x + column * MINIMAP_PROP_SPACING, 0.5,
+                                          -half_z + row * MINIMAP_PROP_SPACING],
+                          "EulerAngles": [0, (index * 37) % 360, 0]},
+            "MeshRenderer": {"Mesh": mesh}}}})
+    ops.append({"method": "entity.create", "params": {"name": "Icons", "components": {
+        "Transform": {"Translation": [0, 20, 0]}, "RenderLayer": {"Layer": "Minimap"}}}})
+    for index in range(MINIMAP_ICONS):
+        row, column = divmod(index, 4)
+        ops.append({"method": "entity.create", "params": {"name": f"Icon{index:02}", "parent": MINIMAP_ICONS_ROOT,
+                                                          "components": {
+            "Transform": {"Translation": [-45 + column * 30, 0, -36 + row * 24], "Scale": [5, 1, 5]},
+            "MeshRenderer": {"Mesh": "engine://Meshes/Sphere", "CastShadows": False}}}})
+    ops += [
+        {"method": "entity.create", "params": {"name": "Spawner", "components": {}}},
+        {"method": "entity.create", "params": {"name": "Hud", "components": {"UiCanvas": {}}}},
+        {"method": "entity.create", "params": {"name": "Minimap", "parent": "/Hud", "components": {
+            "UiRect": {"AnchorMin": [1, 0], "AnchorMax": [1, 0], "Pivot": [1, 0], "Position": [-24, 24],
+                       "Size": [MINIMAP_SIZE, MINIMAP_SIZE]},
+            "UiRawImage": {"Camera": "/MinimapCamera"}}}},
+    ]
+    return ops
+
+
+def minimap_batches() -> list[list[dict[str, Any]]]:
+    """minimap_ops in order, in edit.batch calls of at most EDIT_BATCH_OPS ops."""
+    ops = minimap_ops()
+    return [ops[start:start + EDIT_BATCH_OPS] for start in range(0, len(ops), EDIT_BATCH_OPS)]
+
+
 def run_editor(capture: Capture, editor: Path, project_file: Path, renderer: str, user_data: Path, work: Any,
                extra_arguments: tuple[str, ...] = ()) -> None:
     """Starts a headless editor with `renderer` (and `extra_arguments`) on `project_file`, runs `work(client, pid)`
@@ -1176,6 +1400,7 @@ def capture_perf(config: str, output: Path, gpu_optional: bool, console: Console
                     capture.sky_cost(client)
                     capture.forest_cost(client)
                     capture.water_look_cost(client)
+                    capture.camera_target_cost(client)
 
                 run_editor(capture, editor, project_file, renderer, root / "LookUserData", look,
                            ("--headless-game-view",))

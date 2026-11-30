@@ -475,6 +475,50 @@ namespace Engine {
 			CHECK(behind.IsEmpty());
 		}
 
+		// M52 (Docs/Decisions/0071-m52-camera-targets-and-render-layers.md decision 3I; the W52.2 review's finding 3): the
+		// wireframe draws the items of the layers its camera draws alone. A dynamic item on the Minimap layer beside a Default
+		// one, a mixed static cell (a Default and a Minimap item) and a cell of a Minimap item: a camera of the Default layer
+		// draws the Default items' edges alone, a camera of every layer all five items'.
+		TEST_CASE("Wireframe: items on a layer the camera leaves out draw no edges")
+		{
+			Test::InMemoryAssetManager assets;
+			RenderSnapshot snapshot = Utils::WireframeTestSnapshot(assets, false, false, false);
+			constexpr uint32_t Minimap = 1U << 1;
+			const auto at = [&snapshot](float z, uint32_t layerMask)
+			{
+				MeshDrawItem item = snapshot.Meshes[0];
+				item.World = glm::translate(glm::mat4(1.0f), glm::vec3(0.0f, 0.0f, z));
+				item.PickId = 0;
+				item.LayerMask = layerMask;
+				return item;
+			};
+			snapshot.Meshes.push_back(at(-5.0f, Minimap));
+			Ref<RenderStaticCell> mixed = CreateRef<RenderStaticCell>();
+			mixed->Items = { at(-1.0f, DefaultRenderLayerMask), at(-3.0f, Minimap) };
+			mixed->LayerMask = DefaultRenderLayerMask | Minimap;
+			Ref<RenderStaticCell> icons = CreateRef<RenderStaticCell>();
+			icons->Items = { at(-4.0f, Minimap) };
+			icons->LayerMask = Minimap;
+			Ref<RenderStaticSet> set = CreateRef<RenderStaticSet>();
+			set->Cells = { mixed, icons };
+			snapshot.StaticSet = set;
+			snapshot.Camera.LayerMask = DefaultRenderLayerMask;
+			DebugDrawList filtered;
+			REQUIRE(AppendWireframeOverlay(snapshot, assets, filtered).has_value());
+			REQUIRE(filtered.GetSize() == 6);
+			// The Default items' edges alone: the dynamic one's at z = -2 and the mixed cell's at z = -3 (each mesh's vertices lie
+			// 2 m before its origin).
+			for (const DebugDrawCommand& command : filtered.GetCommands())
+			{
+				const float z = std::get<DebugLine>(command.Shape).From.z;
+				CHECK((z == -2.0f || z == -3.0f));
+			}
+			snapshot.Camera.LayerMask = AllRenderLayers;
+			DebugDrawList all;
+			REQUIRE(AppendWireframeOverlay(snapshot, assets, all).has_value());
+			CHECK(all.GetSize() == 15);
+		}
+
 		// M23 (C23.3, C-SKEL, C-MORPH; Docs/Decisions/0034-m23-contract.md decision 27, stream C): a deformed item's edges
 		// follow its deformation (Asset/MeshDeform.h's DeformMeshVertices with its palette and its resolved morph weights) and
 		// are culled by its deformed bounds (ComputeDeformedBounds), so a skinned character's wireframe lies over its shading,

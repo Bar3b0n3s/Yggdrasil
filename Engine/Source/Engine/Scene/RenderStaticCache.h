@@ -104,6 +104,11 @@ namespace Engine {
 		[[nodiscard]] size_t GetItemCount() const { return m_Items.size() - m_FreeItems.size(); }
 		// The cells the last Refresh rebuilt or removed, whichever reader refreshed.
 		[[nodiscard]] uint32_t GetLastCellRebuilds() const { return m_LastCellRebuilds; }
+		// M52 (Docs/Decisions/0071-m52-camera-targets-and-render-layers.md; the W52.2 review's finding 2): the work of the last
+		// Refresh, whichever reader refreshed: the entities it evaluated (membership and item computed again) and the held items
+		// whose masks it resolved again (a RenderLayer change's subtree, or every held item after a structural change in a
+		// layered scene). A full pass evaluates every static entity and held item; a RenderLayer change alone, its subtree's.
+		[[nodiscard]] uint32_t GetLastEvaluations() const { return m_LastEvaluations; }
 		// The cells every Refresh rebuilt or removed, summed over the cache's life (monotonic), so a play session counts those
 		// of a tick's window (PlaySessionTickWork::StaticCellRebuilds, the readout's StaticCellRebuilds).
 		[[nodiscard]] uint64_t GetStaticCellRebuilds() const { return m_CellRebuilds; }
@@ -131,6 +136,14 @@ namespace Engine {
 			Ref<const RenderStaticCell> Published{};
 			bool Dirty = false;
 		};
+		// M52: RefreshLayerMasks' memo entry of an entity index (entt::to_entity): the entity's resolved mask while Pass is
+		// m_MaskPass and Handle the entity's (a recycled index is another entity).
+		struct MaskMemoEntry
+		{
+			entt::entity Handle{ entt::null };
+			uint32_t Pass = 0;
+			uint32_t Mask = 0;
+		};
 
 		// The listener of every connected signal: marks `entity` dirty.
 		void OnChanged(entt::registry& registry, entt::entity entity);
@@ -139,8 +152,13 @@ namespace Engine {
 		// M52: resolves again the mask of each held item in the recorded entities' subtrees, dirtying the cells whose masks
 		// changed, and clears the record.
 		void RefreshChangedLayers();
-		// M52: resolves every held item's mask again after a structural change, dirtying the cells whose masks changed.
+		// M52: resolves every held item's mask again after a structural change, dirtying the cells whose masks changed. Each
+		// item tests its own RenderLayer, then takes its parent's mask: the previous item's when the two share a parent, else
+		// ResolveMemoizedLayerMask's, so each ancestor is resolved once a pass (W52.3's measure of departure 1).
 		void RefreshLayerMasks();
+		// M52: ResolveRenderLayerMask of `entity` within one RefreshLayerMasks pass: the walk up stops at the nearest
+		// RenderLayer, a root or an entity this pass resolved (m_MaskMemo), and records the mask for every entity it passed.
+		[[nodiscard]] uint32_t ResolveMemoizedLayerMask(entt::entity entity);
 		// Computes `entity`'s membership and item again and updates its slot and cells.
 		void Evaluate(entt::entity entity);
 		// The slot of `entity`, or nullptr when its index holds another entity's record or none.
@@ -174,6 +192,7 @@ namespace Engine {
 		uint64_t m_LastVersion = 0;       // the latest cell or set Version handed out
 		uint64_t m_StructureRevision = 0; // the scene's at the last refresh
 		uint32_t m_LastCellRebuilds = 0;
+		uint32_t m_LastEvaluations = 0; // M52: GetLastEvaluations
 		uint64_t m_CellRebuilds = 0;
 		bool m_RebuildAll = true; // the first refresh, an overflowed world-change list or dropped dirty marks: evaluate everything
 		// M52: the layer list of the last refresh, and whether the scene held a RenderLayer then (items resolve masks only then).
@@ -181,6 +200,11 @@ namespace Engine {
 		bool m_Layered = false;
 		// M52: the entities whose RenderLayer was constructed, written or removed since the last refresh (OnRenderLayerChanged).
 		std::vector<entt::entity> m_LayerChanges;
+		// M52: RefreshLayerMasks' memo by entity index (MaskMemoEntry); m_MaskChain is the walk's scratch list of the entities
+		// it passed.
+		std::vector<MaskMemoEntry> m_MaskMemo;
+		std::vector<entt::entity> m_MaskChain;
+		uint32_t m_MaskPass = 0;
 	};
 
 }

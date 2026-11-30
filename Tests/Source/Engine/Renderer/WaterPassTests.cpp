@@ -1127,6 +1127,59 @@ namespace Engine {
 			device.RunGarbageCollection();
 		}
 
+		// M52 (Docs/Decisions/0071-m52-camera-targets-and-render-layers.md decision 3I; the W52.2 review's finding 3): a water on a
+		// layer the camera leaves out is no planar reflection candidate (its PlanarReflection renders no mirror view), and a
+		// camera under it records no Underwater pass while another water draws. A calm Rectangle with a PlanarReflection on the
+		// Minimap layer under a camera above it; then the camera 2 m under an Ocean on the Minimap layer, beside a drawn
+		// Rectangle far off to the side. A camera of every layer reflects the first and goes under the second.
+		TEST_CASE("Water: a water on a layer the camera leaves out is no planar reflection candidate and puts no camera under water"
+			* doctest::test_suite(Test::GpuSuite))
+		{
+			Test::HeadlessGpuFixture gpu;
+			ENGINE_REQUIRE_GPU(gpu);
+			GraphicsDevice& device = gpu.GetDevice();
+			{
+				Test::SceneRendererIntegrationFixture fixture(gpu, Size, Size);
+				PublishAssets(fixture);
+				constexpr uint32_t Minimap = 1U << 1;
+				RenderSnapshot pool = MakeView(fixture, RenderProjection::Perspective, glm::vec3(0.0f, 1.0f, 2.0f), glm::vec3(0.0f, 0.2f, -4.0f), glm::vec3(0.0f, 1.0f, 0.0f),
+					100.0f);
+				pool.Camera.LayerMask = DefaultRenderLayerMask;
+				pool.Meshes.push_back(MeshDrawItem{ .World = glm::translate(glm::mat4(1.0f), glm::vec3(0.0f, 1.2f, -6.0f)), .Mesh = QuadMeshHandle, .Materials = { GreenMarkerMaterialHandle }, .Entity = UUID(1) });
+				const std::vector<glm::dvec3> dry = RenderSceneColor(device, fixture, pool);
+				WaterItem water = MakeWater(RenderWaterShape::Rectangle, glm::mat4(1.0f), {}, 0.0, 600, 0);
+				water.Size = glm::vec2(40.0f);
+				water.LayerMask = Minimap;
+				pool.Waters.push_back(water);
+				pool.PlanarReflections.push_back(PlanarReflectionItem{ .World = glm::mat4(1.0f), .Normal = glm::vec3(0.0f, 1.0f, 0.0f), .Offset = 0.0f, .Entity = UUID(600) });
+				CHECK(RenderSceneColor(device, fixture, pool) == dry);
+				CHECK(fixture.Renderer().GetRenderStats().WaterSurfaces == 0);
+				CHECK(fixture.Renderer().GetRenderStats().PlanarReflections == 0);
+				pool.Camera.LayerMask = AllRenderLayers;
+				static_cast<void>(RenderSceneColor(device, fixture, pool));
+				CHECK(fixture.Renderer().GetRenderStats().WaterSurfaces == 1);
+				CHECK(fixture.Renderer().GetRenderStats().PlanarReflections == 1);
+
+				RenderSnapshot sea = MakeView(fixture, RenderProjection::Perspective, glm::vec3(0.0f, -2.0f, 0.0f), glm::vec3(0.0f, -2.0f, -10.0f), glm::vec3(0.0f, 1.0f, 0.0f),
+					100.0f);
+				sea.Camera.LayerMask = DefaultRenderLayerMask;
+				WaterItem ocean = MakeWater(RenderWaterShape::Ocean, glm::mat4(1.0f), {}, 0.0, 601, 0);
+				ocean.LayerMask = Minimap;
+				sea.Waters.push_back(ocean);
+				WaterItem lake = MakeWater(RenderWaterShape::Rectangle, glm::translate(glm::mat4(1.0f), glm::vec3(-30.0f, -5.0f, -20.0f)), {}, 0.0, 602, 0);
+				lake.Size = glm::vec2(4.0f);
+				sea.Waters.push_back(lake);
+				static_cast<void>(RenderSceneColor(device, fixture, sea));
+				CHECK(fixture.Renderer().GetRenderStats().WaterSurfaces == 1);
+				CHECK_FALSE(fixture.Renderer().GetRenderStats().Underwater);
+				sea.Camera.LayerMask = AllRenderLayers;
+				static_cast<void>(RenderSceneColor(device, fixture, sea));
+				CHECK(fixture.Renderer().GetRenderStats().WaterSurfaces == 2);
+				CHECK(fixture.Renderer().GetRenderStats().Underwater);
+			}
+			device.RunGarbageCollection();
+		}
+
 		// The Underwater pass (decision 3, W47.3). A camera 2 m under calm water looks along it at a red emitting wall 10 m
 		// away: the pass records (its row, RenderStats::Underwater) and the wall is fogged toward the water's UnderwaterColor over
 		// its UnderwaterVisibility along the path from the near plane, exp(-9.9 / 15) of the red left and the rest the

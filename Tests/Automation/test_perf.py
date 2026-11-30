@@ -371,6 +371,100 @@ class PerfTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 Perf.mean_zone_ms(Path(directory) / "missing.json", "ExtractRenderSnapshot")
 
+    def test_a_profiler_traces_zones_of_one_timeline_have_their_durations_in_order(self) -> None:
+        # M52: the minimap's GPU time is the TextureView0 row's GPU zones of a profiler.capture trace, and the
+        # departure-1 workload's extraction its CPU zones; a timeline without the zone is an error.
+        events = [{"ph": "X", "name": "TextureView0", "cat": "gpu", "dur": 250},
+                  {"ph": "X", "name": "TextureView0", "cat": "cpu", "dur": 9000},
+                  {"ph": "X", "name": "TextureView0", "cat": "gpu", "dur": 125.0},
+                  {"ph": "X", "name": "ExtractRenderSnapshot", "cat": "cpu", "dur": 500}]
+        with tempfile.TemporaryDirectory(prefix="Perf-") as directory:
+            trace = Path(directory) / "trace.json"
+            trace.write_text(json.dumps({"traceEvents": events}), encoding="utf-8")
+            self.assertEqual(Perf.zone_durations_ms(trace, "TextureView0", "gpu"), [0.25, 0.125])
+            self.assertEqual(Perf.zone_durations_ms(trace, "TextureView0"), [0.25, 9.0, 0.125])
+            self.assertEqual(Perf.zone_durations_ms(trace, "ExtractRenderSnapshot", "cpu"), [0.5])
+            with self.assertRaises(ValueError):
+                Perf.zone_durations_ms(trace, "ExtractRenderSnapshot", "gpu")
+
+    def test_the_minimap_is_3000_static_props_with_icons_only_its_256_target_at_interval_4_draws(self) -> None:
+        # M52 (Docs/Decisions/0071-m52-camera-targets-and-render-layers.md decision 3M): cameraTarget/Minimap256/gpuMs
+        # (budget 0.5 ms) and cameraTarget/Minimap256/cpuMs (no budget) read the TextureView0 row of a generated island:
+        # 3,000 props under a Static root, a Sky, a Rectangle sea and 16 icons on the Minimap layer, which the main
+        # camera leaves out and the minimap camera's 256 x 256 Simple target at interval 4 draws; a Screen canvas's raw
+        # image shows it.
+        self.assertEqual(perf.BUDGETS[Perf.MINIMAP_GPU_METRIC], 0.5)
+        self.assertNotIn(Perf.MINIMAP_CPU_METRIC, perf.BUDGETS)
+        ops = Perf.minimap_ops()
+        by_name = {op["params"]["name"]: op["params"] for op in ops if op["params"].get("parent") is None}
+        names = [op["params"]["name"] for op in ops]
+        self.assertEqual(sum(1 for op in ops if op["params"].get("parent") == "/Island"
+                             and op["params"]["name"].startswith("Prop")), 3000)
+        self.assertIn("Static", by_name["Island"]["components"])
+        self.assertIn("Sky", by_name["Sky"]["components"])
+        self.assertEqual(by_name["Sea"]["components"]["Water"]["Shape"], "Rectangle")
+        self.assertEqual(by_name["Icons"]["components"]["RenderLayer"], {"Layer": "Minimap"})
+        self.assertEqual(sum(1 for op in ops if op["params"].get("parent") == Perf.MINIMAP_ICONS_ROOT), 16)
+        self.assertEqual(by_name["Camera"]["components"]["CameraLayers"], {"Layers": ["Default"]})
+        minimap = by_name["MinimapCamera"]["components"]
+        self.assertNotIn("Primary", minimap["Camera"])
+        # Simple, the default path.
+        self.assertEqual(minimap["CameraTarget"], {"Width": 256, "Height": 256, "UpdateInterval": 4})
+        self.assertEqual(minimap["CameraLayers"], {"Layers": Perf.MINIMAP_LAYERS})
+        self.assertIn("Minimap", Perf.MINIMAP_LAYERS)
+        raw = next(op["params"]["components"]["UiRawImage"] for op in ops if "UiRawImage" in op["params"]["components"])
+        self.assertEqual(raw, {"Camera": "/MinimapCamera"})
+        self.assertIn("Spawner", names)
+        self.assertEqual(len(names), len(set(names)))
+        batches = Perf.minimap_batches()
+        self.assertEqual(sum(len(batch) for batch in batches), len(ops))
+        self.assertLessEqual(max(len(batch) for batch in batches), Perf.EDIT_BATCH_OPS)
+        self.assertIn("OnUpdate", Perf.MINIMAP_SPAWNER_SOURCE)  # a structural change every frame, not every tick
+
+    def test_the_camera_target_cost_is_captured_only_when_the_view_rendered_and_skipped_its_minimap(self) -> None:
+        class FakeEditor:
+            def __init__(self) -> None:
+                self.calls: list[str] = []
+
+            def call(self, method: str, params: dict[str, Any], timeout: float) -> dict[str, Any]:
+                self.calls.append(method)
+                return {}
+
+        class FixedSamples(Perf.Capture):
+            views = [{"textureViews": 1, "skippedTextureViews": 0, "droppedTextureViews": 0},
+                     {"textureViews": 0, "skippedTextureViews": 1, "droppedTextureViews": 0}]
+
+            def minimap_cpu_samples(self, client: Any) -> tuple[list[float], list[dict[str, Any]]]:
+                return [0.25, 0.5, 0.125], self.views
+
+            def running_zones(self, client: Any, name: str, category: str) -> tuple[list[float], int]:
+                if name == Perf.MINIMAP_ROW:
+                    return [0.375, 0.25, 0.5], 12
+                return [2.0, 3.0, 2.5], 3
+
+        capture = FixedSamples(Console(json_mode=True), engine_client, "vulkan")
+        editor = FakeEditor()
+        capture.camera_target_cost(editor)
+        self.assertEqual(capture.warnings, [])
+        self.assertEqual([(metric.name, metric.median, metric.budget) for metric in capture.metrics],
+                         [(Perf.MINIMAP_GPU_METRIC, 0.375, 0.5), (Perf.MINIMAP_CPU_METRIC, 0.25, None)])
+        # The settings, the spawner's script, the scene in bounded batches, then the spawner joins the open scene and
+        # the icons lose their layer, unsaved.
+        self.assertEqual(editor.calls[:3], ["project.setSettings", "script.write", "scene.new"])
+        self.assertEqual(editor.calls.count("edit.batch"), len(Perf.minimap_batches()))
+        self.assertEqual(editor.calls[-2:], ["entity.update", "entity.update"])
+        self.assertEqual(editor.calls.count("scene.save"), 1)
+        for views, reason in (([{"textureViews": 1, "skippedTextureViews": 0}], "skipped it 0 times"),
+                              ([{"textureViews": 0, "skippedTextureViews": 1}], "rendered the minimap 0 times"),
+                              ([{"textureViews": 1}, {"skippedTextureViews": 1, "droppedTextureViews": 1}],
+                               "dropped 1 texture views")):
+            dropped = FixedSamples(Console(json_mode=True), engine_client, "vulkan")
+            dropped.views = views
+            dropped.camera_target_cost(FakeEditor())
+            self.assertEqual(dropped.metrics, [])
+            self.assertEqual(len(dropped.warnings), 1)
+            self.assertIn(reason, dropped.warnings[0])
+
     def test_the_sky_costs_sum_the_sky_rows_of_a_cove_with_a_relightable_volume(self) -> None:
         # M45 (Docs/Decisions/0063-m45-sky-and-time-of-day.md decision 3): sky/Static/gpuMs sums the SkyLuts, SkyIbl and
         # Sky rows of a still sky, sky/Turning/gpuMs those and ProbeRelight with the sun turned every tick; budgets 0.3

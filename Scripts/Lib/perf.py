@@ -54,11 +54,13 @@ PERF_REPORT_NAME = "Perf.json"
 # 2,000 trees and 4,000 rocks with levels of detail at 1920 x 1080, the Skerries brief S04's trees and rocks,
 # Docs/Decisions/0064-m46-mesh-lods-draw-distance-and-wind.md decision 3K; M47's full-screen sea at 1920 x 1080, its
 # underwater view and its 64 floating boats, Skerries' brief S01's cost check, Docs/Decisions/0065-m47-water.md decision
-# 3). Exceeding one is a warning.
+# 3; M52's 256 x 256 minimap's texture view at 1920 x 1080, Skerries' brief S07's "its cost at 1080p measured",
+# Docs/Decisions/0071-m52-camera-targets-and-render-layers.md decision 3M, whose CPU time has none). Exceeding one is a
+# warning.
 BUDGETS = {"playCopy/1000Entities": 30.0, "fog/Fog/gpuCostMs": 0.5, "navigation/150Agents/tickMs": 8.0,
            "reflections/Mirrors3/gpuMs": 2.0, "staticScenery/20000Entities/cpuMs": 2.0, "sky/Static/gpuMs": 0.3,
            "sky/Turning/gpuMs": 0.6, "lod/Forest/gpuMs": 3.0, "water/Ocean/gpuMs": 1.0, "water/Underwater/gpuMs": 0.3,
-           "water/Buoyancy64/tickMs": 1.0}
+           "water/Buoyancy64/tickMs": 1.0, "cameraTarget/Minimap256/gpuMs": 0.5}
 
 _CAPTURE_MEMBERS = {"format": str, "version": int, "commit": str, "config": str, "host": dict, "metrics": list,
                     "scenes": list, "warnings": list}

@@ -469,6 +469,10 @@ namespace Engine {
 				return HitTestUiPointer(scene, table, glm::vec2(-1.0f), ray).Hit.Target;
 			};
 			CHECK(hitWith() == button.GetUUID()); // no CameraLayers: every layer
+			// A camera of every layer tests no canvas, so its ray carries no copy of the list.
+			const std::optional<UiPointerRay> everyLayer = ComputeUiPointerRay(scene, glm::vec2(50.0f), glm::uvec2(100, 100), layers);
+			REQUIRE(everyLayer.has_value());
+			CHECK(everyLayer->RenderLayers.empty());
 			camera.AddComponent<CameraLayersComponent>(CameraLayersComponent{ .Layers = { "Default", "Monitor" } });
 			CHECK(hitWith() == button.GetUUID());
 			camera.Patch<CameraLayersComponent>([](CameraLayersComponent& cameraLayers)
@@ -476,7 +480,8 @@ namespace Engine {
 				cameraLayers.Layers = { "Default", "Minimap" };
 			});
 			CHECK_FALSE(hitWith().IsValid());
-			// Without the project's list, every name is undeclared: the canvas draws in Default, the camera draws nothing.
+			// Without the project's list the camera draws every layer (ComputeCameraLayerMask's empty-list rule), so the canvas,
+			// which resolves to Default, takes the pointer.
 			const std::optional<UiPointerRay> unlisted = ComputeUiPointerRay(scene, glm::vec2(50.0f), glm::uvec2(100, 100));
 			REQUIRE(unlisted.has_value());
 			CHECK(unlisted->LayerMask == AllRenderLayers);

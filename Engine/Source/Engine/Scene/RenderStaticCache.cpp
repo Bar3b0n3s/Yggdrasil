@@ -6,6 +6,7 @@
 #include "Engine/Scene/Components/MaterialParametersComponent.h"
 #include "Engine/Scene/Components/MeshRendererComponent.h"
 #include "Engine/Scene/Components/PlanarReflectionComponent.h"
+#include "Engine/Scene/Components/RelationshipComponent.h"
 #include "Engine/Scene/Components/RenderDistanceComponent.h"
 #include "Engine/Scene/Components/RenderLayerComponent.h"
 #include "Engine/Scene/Components/RuntimeComponents.h"
@@ -235,6 +236,7 @@ namespace Engine {
 		Scene& scene = *m_Scene;
 		const entt::registry& registry = scene.GetRegistry();
 		m_LastCellRebuilds = 0;
+		m_LastEvaluations = 0;
 
 		// M52: a new layer list in a scene that holds a RenderLayer may change any item's mask, as may the scene's coming to hold
 		// a RenderLayer or ceasing to.
@@ -397,6 +399,7 @@ namespace Engine {
 				pending.pop_back();
 				if (const EntitySlot* slot = FindSlot(entity.GetHandle()); slot != nullptr && slot->Item != NoItem)
 				{
+					++m_LastEvaluations;
 					const uint32_t mask = m_Layered ? ResolveRenderLayerMask(entity, m_RenderLayers) : DefaultRenderLayerMask;
 					MeshDrawItem& item = m_Items[slot->Item];
 					if (item.LayerMask != mask)
@@ -419,11 +422,37 @@ namespace Engine {
 	{
 		const Scene& scene = *m_Scene;
 		const entt::registry& registry = scene.GetRegistry();
+		// A new pass makes every memo entry stale; at the counter's wrap the entries are cleared instead.
+		if (++m_MaskPass == 0)
+		{
+			m_MaskMemo.clear();
+			m_MaskPass = 1;
+		}
+		// Siblings are held in a row as often as not: the previous item's parent and its mask.
+		UUID lastParent;
+		uint32_t lastParentMask = DefaultRenderLayerMask;
 		for (const EntitySlot& slot : m_Slots)
 		{
 			if (slot.Item == NoItem || !registry.valid(slot.Handle))
 				continue;
-			const uint32_t mask = ResolveRenderLayerMask(ConstEntity(slot.Handle, &scene), m_RenderLayers);
+			++m_LastEvaluations;
+			// ResolveRenderLayerMask's rule: the item's own RenderLayer, else its parent's mask (Default for a root).
+			uint32_t mask = DefaultRenderLayerMask;
+			if (const RenderLayerComponent* layer = registry.try_get<RenderLayerComponent>(slot.Handle))
+			{
+				const uint32_t bit = FindRenderLayerBit(layer->Layer, m_RenderLayers);
+				mask = bit != 0 ? bit : DefaultRenderLayerMask;
+			}
+			else if (const UUID parent = registry.get<RelationshipComponent>(slot.Handle).Parent; parent.IsValid())
+			{
+				if (parent != lastParent)
+				{
+					const ConstEntity found = scene.FindReadableEntityByID(parent);
+					lastParent = parent;
+					lastParentMask = found.IsValid() ? ResolveMemoizedLayerMask(found.GetHandle()) : DefaultRenderLayerMask;
+				}
+				mask = lastParentMask;
+			}
 			MeshDrawItem& item = m_Items[slot.Item];
 			if (item.LayerMask == mask)
 				continue;
@@ -432,8 +461,41 @@ namespace Engine {
 		}
 	}
 
+	uint32_t RenderStaticCache::ResolveMemoizedLayerMask(entt::entity entity)
+	{
+		const Scene& scene = *m_Scene;
+		m_MaskChain.clear();
+		uint32_t mask = DefaultRenderLayerMask;
+		for (ConstEntity current(entity, &scene); current.IsValid(); current = current.GetParent())
+		{
+			const entt::entity handle = current.GetHandle();
+			const auto index = static_cast<size_t>(entt::to_entity(handle));
+			if (index < m_MaskMemo.size() && m_MaskMemo[index].Pass == m_MaskPass && m_MaskMemo[index].Handle == handle)
+			{
+				mask = m_MaskMemo[index].Mask;
+				break;
+			}
+			m_MaskChain.push_back(handle);
+			if (const RenderLayerComponent* layer = current.TryGetComponent<RenderLayerComponent>())
+			{
+				const uint32_t bit = FindRenderLayerBit(layer->Layer, m_RenderLayers);
+				mask = bit != 0 ? bit : DefaultRenderLayerMask;
+				break;
+			}
+		}
+		for (const entt::entity handle : m_MaskChain)
+		{
+			const auto index = static_cast<size_t>(entt::to_entity(handle));
+			if (index >= m_MaskMemo.size())
+				m_MaskMemo.resize(index + 1);
+			m_MaskMemo[index] = { .Handle = handle, .Pass = m_MaskPass, .Mask = mask };
+		}
+		return mask;
+	}
+
 	void RenderStaticCache::Evaluate(entt::entity entity)
 	{
+		++m_LastEvaluations;
 		const entt::registry& registry = m_Scene->GetRegistry();
 		if (!registry.valid(entity) || !Utils::IsStaticItem(registry, entity))
 		{

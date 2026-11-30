@@ -1,0 +1,571 @@
+{
+	"Format": "Scene",
+	"Version": 1,
+	"Name": "CameraTargets",
+	"Seed": 0,
+	"ComponentVersions": {
+		"Transform": 1,
+		"Static": 1,
+		"MeshRenderer": 1,
+		"Camera": 1,
+		"CameraTarget": 1,
+		"CameraLayers": 1,
+		"RenderLayer": 1,
+		"DirectionalLight": 1,
+		"Sky": 1,
+		"PostProcess": 2,
+		"UiCanvas": 1,
+		"UiRect": 1,
+		"UiRawImage": 1,
+		"Water": 1
+	},
+	"Entities": [
+		{
+			"ID": "2de775bfc0b49cc7",
+			"Name": "Rendering",
+			"Parent": null,
+			"Active": true,
+			"Tags": [],
+			"Components": {
+				"Transform": {
+					"Translation": [0, 0, 0],
+					"Rotation": [0, 0, 0, 1],
+					"Scale": [1, 1, 1]
+				},
+				"PostProcess": {
+					"ExposureEV": 0,
+					"ExposureMode": "Manual",
+					"AutoExposureMinEV": -6,
+					"AutoExposureMaxEV": 12,
+					"AutoExposureSpeedUp": 3,
+					"AutoExposureSpeedDown": 1,
+					"Tonemap": "AgX",
+					"Lut": null,
+					"LutIntensity": 1,
+					"SsaoEnabled": false,
+					"SsaoRadius": 0.5,
+					"SsaoIntensity": 1,
+					"SsaoQuality": "Medium",
+					"SsrEnabled": false,
+					"SsrIntensity": 1,
+					"SsrMaxDistance": 50,
+					"SsrThickness": 0.2,
+					"SsrMaxRoughness": 0.6,
+					"BloomEnabled": false,
+					"BloomIntensity": 0.04,
+					"AntiAliasing": "Fxaa"
+				}
+			}
+		},
+		{
+			"ID": "a6bbdaa0a1a4698c",
+			"Name": "Camera",
+			"Parent": null,
+			"Active": true,
+			"Tags": [],
+			"Components": {
+				"Transform": {
+					"Translation": [0, 3.2, 10],
+					"Rotation": [-0.11320321, 0, 0, 0.9935719],
+					"Scale": [1, 1, 1]
+				},
+				"Camera": {
+					"Projection": "Perspective",
+					"VerticalFov": 55,
+					"OrthographicSize": 10,
+					"NearClip": 0.1,
+					"FarClip": 1000,
+					"Primary": true,
+					"Clear": "Skybox",
+					"ClearColor": [0.05, 0.05, 0.06]
+				},
+				"CameraLayers": {
+					"Layers": ["Default", "Monitor"]
+				}
+			}
+		},
+		{
+			"ID": "dd52eccf78dfb2b0",
+			"Name": "Sun",
+			"Parent": null,
+			"Active": true,
+			"Tags": [],
+			"Components": {
+				"Transform": {
+					"Translation": [0, 0, 0],
+					"Rotation": [-0.2590144, 0.32877088, 0.09427353, 0.9032905],
+					"Scale": [1, 1, 1]
+				},
+				"DirectionalLight": {
+					"Color": [1, 1, 1],
+					"Intensity": 2.5,
+					"CastShadows": true,
+					"ShadowDistance": 100,
+					"CascadeCount": 4,
+					"CascadeSplitLambda": 0.75,
+					"LightAngle": 1,
+					"DepthBias": 1,
+					"NormalBias": 1
+				}
+			}
+		},
+		{
+			"ID": "0d025cce1031353d",
+			"Name": "Sky",
+			"Parent": null,
+			"Active": true,
+			"Tags": [],
+			"Components": {
+				"Transform": {
+					"Translation": [0, 0, 0],
+					"Rotation": [0, 0, 0, 1],
+					"Scale": [1, 1, 1]
+				},
+				"Sky": {
+					"Sun": "dd52eccf78dfb2b0",
+					"Moon": null,
+					"Intensity": 1,
+					"DriveLights": true,
+					"Haze": 1,
+					"Overcast": 0,
+					"GroundAlbedo": [0.3, 0.3, 0.3],
+					"SunDisc": 1,
+					"MoonSize": 0.52,
+					"Stars": 1,
+					"Latitude": 45,
+					"NorthAngle": 0,
+					"Clouds": 0,
+					"CloudSpeed": [5, 0]
+				}
+			}
+		},
+		{
+			"ID": "77faf38f76f8dfcc",
+			"Name": "Sea",
+			"Parent": null,
+			"Active": true,
+			"Tags": [],
+			"Components": {
+				"Transform": {
+					"Translation": [0, 0, 0],
+					"Rotation": [0, 0, 0, 1],
+					"Scale": [1, 1, 1]
+				},
+				"Water": {
+					"Shape": "Rectangle",
+					"Size": [60, 60],
+					"Depth": 3,
+					"Headroom": 10,
+					"Waves": [],
+					"WaveScale": 1,
+					"Current": [0, 0],
+					"Density": 1000,
+					"ShallowColor": [0.1, 0.55, 0.5],
+					"DeepColor": [0.01, 0.07, 0.12],
+					"Clarity": 4,
+					"Roughness": 0.05,
+					"RefractionStrength": 0.3,
+					"FoamAmount": 0.5,
+					"ShoreFoamDepth": 0.5,
+					"DetailNormalStrength": 0.5,
+					"DetailScale": 4,
+					"DetailDrift": [2, 1],
+					"UnderwaterColor": [0.07, 0.3, 0.33],
+					"UnderwaterVisibility": 15,
+					"NormalMap": null,
+					"FoamTexture": null
+				}
+			}
+		},
+		{
+			"ID": "68e28ccf1c0048d9",
+			"Name": "Island",
+			"Parent": null,
+			"Active": true,
+			"Tags": [],
+			"Components": {
+				"Transform": {
+					"Translation": [0, 0, 0],
+					"Rotation": [0, 0, 0, 1],
+					"Scale": [1, 1, 1]
+				},
+				"Static": {
+					"Scope": "Subtree"
+				}
+			}
+		},
+		{
+			"ID": "83e12c58cda35356",
+			"Name": "Sand",
+			"Parent": "68e28ccf1c0048d9",
+			"Active": true,
+			"Tags": [],
+			"Components": {
+				"Transform": {
+					"Translation": [0, -0.2, 0],
+					"Rotation": [0, 0, 0, 1],
+					"Scale": [9, 0.6, 6]
+				},
+				"MeshRenderer": {
+					"Mesh": "0000000000000101",
+					"Materials": ["9342edcc304be7a3"],
+					"CastShadows": true,
+					"ReceiveShadows": true,
+					"Visible": true
+				}
+			}
+		},
+		{
+			"ID": "0fd8edce5a1874ab",
+			"Name": "Hut",
+			"Parent": "68e28ccf1c0048d9",
+			"Active": true,
+			"Tags": [],
+			"Components": {
+				"Transform": {
+					"Translation": [1.8, 0.9, -1],
+					"Rotation": [0, 0, 0, 1],
+					"Scale": [1.6, 1.6, 1.6]
+				},
+				"MeshRenderer": {
+					"Mesh": "0000000000000101",
+					"Materials": ["e69614d5c25878ec"],
+					"CastShadows": true,
+					"ReceiveShadows": true,
+					"Visible": true
+				}
+			}
+		},
+		{
+			"ID": "6d82d20bf80d9375",
+			"Name": "Rock",
+			"Parent": "68e28ccf1c0048d9",
+			"Active": true,
+			"Tags": [],
+			"Components": {
+				"Transform": {
+					"Translation": [-2.2, 0.6, 0.8],
+					"Rotation": [0, 0, 0, 1],
+					"Scale": [1.4, 1.2, 1.2]
+				},
+				"MeshRenderer": {
+					"Mesh": "0000000000000102",
+					"Materials": ["c92317170274ec7d"],
+					"CastShadows": true,
+					"ReceiveShadows": true,
+					"Visible": true
+				}
+			}
+		},
+		{
+			"ID": "dcad443cb0b0888f",
+			"Name": "Icons",
+			"Parent": null,
+			"Active": true,
+			"Tags": [],
+			"Components": {
+				"Transform": {
+					"Translation": [0, 0, 0],
+					"Rotation": [0, 0, 0, 1],
+					"Scale": [1, 1, 1]
+				},
+				"RenderLayer": {
+					"Layer": "Minimap"
+				}
+			}
+		},
+		{
+			"ID": "92e6a88875baa7fa",
+			"Name": "HutIcon",
+			"Parent": "dcad443cb0b0888f",
+			"Active": true,
+			"Tags": [],
+			"Components": {
+				"Transform": {
+					"Translation": [1.8, 4, -1],
+					"Rotation": [0, 0, 0, 1],
+					"Scale": [1.4, 0.2, 1.4]
+				},
+				"MeshRenderer": {
+					"Mesh": "0000000000000102",
+					"Materials": ["8c3ad0b1fdae3104"],
+					"CastShadows": false,
+					"ReceiveShadows": true,
+					"Visible": true
+				}
+			}
+		},
+		{
+			"ID": "67803ee6f9ad7017",
+			"Name": "RockIcon",
+			"Parent": "dcad443cb0b0888f",
+			"Active": true,
+			"Tags": [],
+			"Components": {
+				"Transform": {
+					"Translation": [-2.2, 4, 0.8],
+					"Rotation": [0, 0, 0, 1],
+					"Scale": [1.4, 0.2, 1.4]
+				},
+				"MeshRenderer": {
+					"Mesh": "0000000000000102",
+					"Materials": ["905c1916db6b65b8"],
+					"CastShadows": false,
+					"ReceiveShadows": true,
+					"Visible": true
+				}
+			}
+		},
+		{
+			"ID": "343a2c041f76d372",
+			"Name": "MinimapCamera",
+			"Parent": null,
+			"Active": true,
+			"Tags": [],
+			"Components": {
+				"Transform": {
+					"Translation": [0, 20, 0],
+					"Rotation": [-0.70710677, 0, 0, 0.70710677],
+					"Scale": [1, 1, 1]
+				},
+				"Camera": {
+					"Projection": "Orthographic",
+					"VerticalFov": 60,
+					"OrthographicSize": 7,
+					"NearClip": 1,
+					"FarClip": 40,
+					"Primary": false,
+					"Clear": "Skybox",
+					"ClearColor": [0.05, 0.05, 0.06]
+				},
+				"CameraTarget": {
+					"Width": 160,
+					"Height": 160,
+					"UpdateInterval": 4,
+					"Path": "Simple"
+				},
+				"CameraLayers": {
+					"Layers": ["Default", "Minimap"]
+				}
+			}
+		},
+		{
+			"ID": "820fca8a6088f401",
+			"Name": "SecurityCamera",
+			"Parent": null,
+			"Active": true,
+			"Tags": [],
+			"Components": {
+				"Transform": {
+					"Translation": [6, 3.5, 6],
+					"Rotation": [-0.17628452, 0.37565246, 0.073019445, 0.90690523],
+					"Scale": [1, 1, 1]
+				},
+				"Camera": {
+					"Projection": "Perspective",
+					"VerticalFov": 60,
+					"OrthographicSize": 10,
+					"NearClip": 0.1,
+					"FarClip": 1000,
+					"Primary": false,
+					"Clear": "Skybox",
+					"ClearColor": [0.05, 0.05, 0.06]
+				},
+				"CameraTarget": {
+					"Width": 256,
+					"Height": 144,
+					"UpdateInterval": 1,
+					"Path": "Full"
+				},
+				"CameraLayers": {
+					"Layers": ["Default"]
+				}
+			}
+		},
+		{
+			"ID": "62bac85a2c012229",
+			"Name": "PlainCamera",
+			"Parent": null,
+			"Active": true,
+			"Tags": [],
+			"Components": {
+				"Transform": {
+					"Translation": [0, 2, 6],
+					"Rotation": [0, 0, 0, 1],
+					"Scale": [1, 1, 1]
+				},
+				"Camera": {
+					"Projection": "Perspective",
+					"VerticalFov": 60,
+					"OrthographicSize": 10,
+					"NearClip": 0.1,
+					"FarClip": 1000,
+					"Primary": false,
+					"Clear": "Skybox",
+					"ClearColor": [0.05, 0.05, 0.06]
+				}
+			}
+		},
+		{
+			"ID": "ab8d3697b5aceed2",
+			"Name": "Monitor",
+			"Parent": null,
+			"Active": true,
+			"Tags": [],
+			"Components": {
+				"Transform": {
+					"Translation": [-3.6, 2.4, -2.5],
+					"Rotation": [0, 0.190809, 0, 0.98162717],
+					"Scale": [1, 1, 1]
+				},
+				"RenderLayer": {
+					"Layer": "Monitor"
+				},
+				"UiCanvas": {
+					"SortOrder": 0,
+					"ScaleMode": "ConstantPixelSize",
+					"ScaleFactor": 1,
+					"ReferenceHeight": 1080,
+					"PixelSnap": true,
+					"Font": null,
+					"Theme": {
+						"Normal": [1, 1, 1, 1],
+						"Hovered": [0.85, 0.85, 0.85, 1],
+						"Pressed": [0.6, 0.6, 0.6, 1],
+						"Focused": [0.75, 0.85, 1, 1],
+						"Disabled": [0.5, 0.5, 0.5, 0.5]
+					},
+					"DefaultFocus": null,
+					"RenderMode": "World",
+					"WorldWidth": 320,
+					"WorldHeight": 180,
+					"PixelsPerUnit": 100
+				}
+			}
+		},
+		{
+			"ID": "38dba8d58ceb8457",
+			"Name": "Feed",
+			"Parent": "ab8d3697b5aceed2",
+			"Active": true,
+			"Tags": [],
+			"Components": {
+				"Transform": {
+					"Translation": [0, 0, 0],
+					"Rotation": [0, 0, 0, 1],
+					"Scale": [1, 1, 1]
+				},
+				"UiRect": {
+					"AnchorMin": [0, 0],
+					"AnchorMax": [1, 1],
+					"Pivot": [0.5, 0.5],
+					"Position": [0, 0],
+					"Size": [0, 0],
+					"ClipChildren": false
+				},
+				"UiRawImage": {
+					"Texture": null,
+					"Camera": "820fca8a6088f401",
+					"UvRect": [0, 0, 1, 1],
+					"Color": [1, 1, 1, 1],
+					"Filter": "Point",
+					"RaycastTarget": true
+				}
+			}
+		},
+		{
+			"ID": "b4fa8251724dcd27",
+			"Name": "Hud",
+			"Parent": null,
+			"Active": true,
+			"Tags": [],
+			"Components": {
+				"Transform": {
+					"Translation": [0, 0, 0],
+					"Rotation": [0, 0, 0, 1],
+					"Scale": [1, 1, 1]
+				},
+				"UiCanvas": {
+					"SortOrder": 0,
+					"ScaleMode": "ConstantPixelSize",
+					"ScaleFactor": 1,
+					"ReferenceHeight": 1080,
+					"PixelSnap": true,
+					"Font": null,
+					"Theme": {
+						"Normal": [1, 1, 1, 1],
+						"Hovered": [0.85, 0.85, 0.85, 1],
+						"Pressed": [0.6, 0.6, 0.6, 1],
+						"Focused": [0.75, 0.85, 1, 1],
+						"Disabled": [0.5, 0.5, 0.5, 0.5]
+					},
+					"DefaultFocus": null,
+					"RenderMode": "Screen",
+					"WorldWidth": 1024,
+					"WorldHeight": 576,
+					"PixelsPerUnit": 512
+				}
+			}
+		},
+		{
+			"ID": "9ed0243f876d9363",
+			"Name": "Minimap",
+			"Parent": "b4fa8251724dcd27",
+			"Active": true,
+			"Tags": [],
+			"Components": {
+				"Transform": {
+					"Translation": [0, 0, 0],
+					"Rotation": [0, 0, 0, 1],
+					"Scale": [1, 1, 1]
+				},
+				"UiRect": {
+					"AnchorMin": [1, 0],
+					"AnchorMax": [1, 0],
+					"Pivot": [1, 0],
+					"Position": [-16, 16],
+					"Size": [160, 160],
+					"ClipChildren": false
+				},
+				"UiRawImage": {
+					"Texture": null,
+					"Camera": "343a2c041f76d372",
+					"UvRect": [0.125, 0.125, 0.75, 0.75],
+					"Color": [1, 1, 1, 1],
+					"Filter": "Linear",
+					"RaycastTarget": true
+				}
+			}
+		},
+		{
+			"ID": "b5fa44f1d24df901",
+			"Name": "Lens",
+			"Parent": "b4fa8251724dcd27",
+			"Active": true,
+			"Tags": [],
+			"Components": {
+				"Transform": {
+					"Translation": [0, 0, 0],
+					"Rotation": [0, 0, 0, 1],
+					"Scale": [1, 1, 1]
+				},
+				"UiRect": {
+					"AnchorMin": [0, 0],
+					"AnchorMax": [0, 0],
+					"Pivot": [0, 0],
+					"Position": [16, 16],
+					"Size": [96, 64],
+					"ClipChildren": false
+				},
+				"UiRawImage": {
+					"Texture": null,
+					"Camera": "62bac85a2c012229",
+					"UvRect": [0, 0, 1, 1],
+					"Color": [0.85, 0.3, 0.55, 1],
+					"Filter": "Point",
+					"RaycastTarget": true
+				}
+			}
+		}
+	]
+}

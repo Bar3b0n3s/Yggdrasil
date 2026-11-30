@@ -389,9 +389,11 @@ namespace Engine {
 		const double y = 1.0 - 2.0 * static_cast<double>(pointer.y) / size.y;
 		const double aspect = size.x / size.y;
 		UiPointerRay ray;
-		// M52: the layers the camera draws, against the list the World canvases' layers resolve against.
+		// M52: the layers the camera draws, and the list the World canvases' layers resolve against only when it leaves one out
+		// (HitTestUiPointer reads it only then), so a camera of every layer copies nothing.
 		ray.LayerMask = ComputeCameraLayerMask(camera, renderLayers);
-		ray.RenderLayers.assign(renderLayers.begin(), renderLayers.end());
+		if (ray.LayerMask != AllRenderLayers)
+			ray.RenderLayers.assign(renderLayers.begin(), renderLayers.end());
 		if (perspective)
 		{
 			const double tangent = DetMath::Tan(static_cast<double>(component.VerticalFov) * Utils::UiRayDegreesToRadians * 0.5);

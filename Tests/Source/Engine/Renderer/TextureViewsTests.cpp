@@ -393,8 +393,10 @@ namespace Engine {
 		}
 
 		// The view's camera draws the Default layer only. Items on layer 1 (mask 2), a dynamic quad and a static one (its cell
-		// mixed with a Default item) standing in the sun over the floor, a sprite, a world text, a water and a World canvas,
-		// draw in no pass and cast no shadow: the image is the one without them, exactly. A camera of every layer draws them.
+		// mixed with a Default item) standing in the sun over the floor, a sprite, a world text, a screen text, a water and a
+		// World canvas, draw in no pass and cast no shadow: the image is the one without them, exactly. A camera of every layer
+		// draws them. (The tilemaps, particles, terrains, selection, wireframe, a water's planar reflection and the Underwater
+		// pass have their cases in their own files: the W52.2 review's finding 3.)
 		TEST_CASE("TextureViews: an entity on a layer the camera leaves out draws in no pass and casts no shadow in its view" * doctest::test_suite(Test::GpuSuite))
 		{
 			Test::HeadlessGpuFixture gpu;
@@ -418,6 +420,7 @@ namespace Engine {
 				with.StaticSet = MakeStaticSet(statics, version);
 				with.Sprites.push_back(SpriteItem{ .World = glm::translate(glm::mat4(1.0f), glm::vec3(-0.5f, 0.2f, -2.5f)), .Color = glm::vec4(0.0f, 1.0f, 0.0f, 1.0f), .PixelsPerUnit = 32.0f, .Entity = UUID(22), .LayerMask = Minimap });
 				with.Texts.push_back(TextItem{ .Text = "ICON", .Size = 40.0f, .Space = RenderTextSpace::World, .World = glm::translate(glm::mat4(1.0f), glm::vec3(0.0f, 0.0f, -2.0f)), .Entity = UUID(23), .LayerMask = Minimap });
+				with.Texts.push_back(TextItem{ .Text = "HUD", .Size = 400.0f, .Space = RenderTextSpace::Screen, .Entity = UUID(27), .LayerMask = Minimap });
 				WaterItem water;
 				water.World = glm::translate(glm::mat4(1.0f), glm::vec3(0.3f, -0.9f, -2.5f));
 				water.Shape = RenderWaterShape::Rectangle;

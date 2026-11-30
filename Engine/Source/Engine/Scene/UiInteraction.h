@@ -143,7 +143,8 @@ namespace Engine {
 	// LayerMask, the render layers the camera draws (ComputeCameraLayerMask against RenderLayers, the project's list the
 	// session passes), so a World canvas the game view does not draw takes no pointer: HitTestUiPointer leaves out a canvas
 	// whose entity's mask (ResolveRenderLayerMask against RenderLayers, in a scene that holds a RenderLayer; Default otherwise)
-	// shares no bit with it. The defaults draw every layer.
+	// shares no bit with it. ComputeUiPointerRay copies the list only for a camera that leaves a layer out (RenderLayers stays
+	// empty for one of every layer, which tests no canvas). The defaults draw every layer.
 	struct UiPointerRay
 	{
 		glm::vec3 Origin = glm::vec3(0.0f);

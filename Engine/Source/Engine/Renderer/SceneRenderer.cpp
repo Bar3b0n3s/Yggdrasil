@@ -1292,11 +1292,9 @@ namespace Engine {
 
 	SceneRenderer::~SceneRenderer() = default;
 
-	Result<Scope<SceneRenderer>> SceneRenderer::Create(GraphicsDevice& device, SceneRendererPipelines& pipelines, GpuResourceCache& cache,
-		AssetManager& assets, const SceneRendererSpecification& specification)
+	Result<Scope<SceneRenderer>> SceneRenderer::CreateUnregistered(GraphicsDevice& device, SceneRendererPipelines& pipelines, GpuResourceCache& cache,
+		AssetManager& assets, uint32_t width, uint32_t height)
 	{
-		ENGINE_CORE_ASSERT(specification.Width > 0 && specification.Height > 0, "SceneRenderer::Create needs a size of at least 1x1, got {}x{}",
-			specification.Width, specification.Height);
 		Scope<SceneRenderer> renderer = CreateScope<SceneRenderer>(ConstructionKey());
 		State& state = *renderer->m_State;
 		state.Device = &device;
@@ -1309,11 +1307,23 @@ namespace Engine {
 		state.Picker = CreateScope<AsyncPicker>(device);
 		state.Profiler = CreateScope<GpuProfiler>(device, device.GetFramesInFlight());
 		state.TimingSubmissions.resize(device.GetFramesInFlight(), 0);
-		state.ViewWidth = specification.Width;
-		state.ViewHeight = specification.Height;
-		state.TextureViewsEveryRender = specification.TextureViewsEveryRender; // M52 (decision 3H)
+		state.ViewWidth = width;
+		state.ViewHeight = height;
 		// The per-view buffers and the targets of the size, which the device's recovery creates again the same way.
 		ENGINE_TRY(renderer->RecreateGpuObjects());
+		return renderer;
+	}
+
+	Result<Scope<SceneRenderer>> SceneRenderer::Create(GraphicsDevice& device, SceneRendererPipelines& pipelines, GpuResourceCache& cache,
+		AssetManager& assets, const SceneRendererSpecification& specification)
+	{
+		ENGINE_CORE_ASSERT(specification.Width > 0 && specification.Height > 0, "SceneRenderer::Create needs a size of at least 1x1, got {}x{}",
+			specification.Width, specification.Height);
+		// M52 (decision 3F): the setup a texture view's child shares (CreateUnregistered), then the specification's flag and the
+		// registration, which a child never takes.
+		ENGINE_TRY_ASSIGN(Scope<SceneRenderer> renderer, CreateUnregistered(device, pipelines, cache, assets, specification.Width, specification.Height));
+		State& state = *renderer->m_State;
+		state.TextureViewsEveryRender = specification.TextureViewsEveryRender; // M52 (decision 3H)
 		// M18 (C18.3, decisions 26 and 27): released with its per-view objects, which it creates again.
 		SceneRenderer* owner = renderer.get();
 		GpuRecreationHooks hooks;

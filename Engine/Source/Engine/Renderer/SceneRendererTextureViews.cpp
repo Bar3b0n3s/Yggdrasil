@@ -3,10 +3,8 @@
 
 #include "Engine/Core/Assert.h"
 #include "Engine/Core/Log.h"
-#include "Engine/Graphics/GpuProfiler.h"
 #include "Engine/Graphics/GraphicsDevice.h"
 #include "Engine/Graphics/RenderTargetPool.h"
-#include "Engine/Renderer/AsyncPicker.h"
 #include "Engine/Renderer/Private/SceneRendererState.h"
 #include "Engine/Renderer/RenderPassDeclaration.h"
 #include "Engine/Renderer/TemporalHistory.h"
@@ -78,22 +76,8 @@ namespace Engine {
 
 	Result<Scope<SceneRenderer>> SceneRenderer::State::CreateTextureViewRenderer(uint32_t width, uint32_t height) const
 	{
-		// SceneRenderer::Create's renderer, without its registration (decision 3F).
-		Scope<SceneRenderer> renderer = CreateScope<SceneRenderer>(ConstructionKey());
-		State& state = *renderer->m_State;
-		state.Device = Device;
-		state.PipelineSet = PipelineSet;
-		state.Pipelines = Pipelines;
-		state.Cache = Cache;
-		state.Assets = Assets;
-		state.TargetPool = CreateScope<RenderTargetPool>(*Device);
-		state.Picker = CreateScope<AsyncPicker>(*Device);
-		state.Profiler = CreateScope<GpuProfiler>(*Device, Device->GetFramesInFlight());
-		state.TimingSubmissions.resize(Device->GetFramesInFlight(), 0);
-		state.ViewWidth = width;
-		state.ViewHeight = height;
-		ENGINE_TRY(renderer->RecreateGpuObjects());
-		return renderer;
+		// SceneRenderer::Create's renderer, through the setup it shares, without its registration (decision 3F).
+		return CreateUnregistered(*Device, *PipelineSet, *Cache, *Assets, width, height);
 	}
 
 	Status SceneRenderer::State::EnsureTextureViewSlot(uint32_t slot, const TextureViewItem& view)

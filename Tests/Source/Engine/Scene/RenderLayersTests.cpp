@@ -34,6 +34,7 @@
 #include <map>
 #include <string>
 #include <string_view>
+#include <utility>
 #include <vector>
 
 // Render layers and texture views in render extraction (M52, Docs/Decisions/0071-m52-camera-targets-and-render-layers.md
@@ -431,8 +432,10 @@ namespace Engine {
 
 		// The lead's decision on the W52.1 review's follow-up 1: a RenderLayer's change re-resolves only its entity's subtree. In a
 		// layered scene of three static cells, a spawned icon root with a RenderLayer and a cube under it rebuilds the cube's cell
-		// alone; a RenderLayer added to the root of a held item rebuilds that item's cell alone; and the icon's destruction
-		// rebuilds its cell alone, the other cells kept, every mask as the Debug full-rebuild check computes it.
+		// alone; a RenderLayer added to the root of a held item rebuilds that item's cell alone and resolves that item alone again
+		// (GetLastEvaluations: a full pass would evaluate every static entity and held item, six stones beside the tree among
+		// them; the W52.2 review's finding 2); and the icon's destruction rebuilds its cell alone, the other cells kept, every
+		// mask as the Debug full-rebuild check computes it.
 		TEST_CASE("RenderStaticCache: spawning and destroying a RenderLayer entity rebuilds only the cells its subtree touches")
 		{
 			Test::SceneTestFixture fixture;
@@ -444,6 +447,8 @@ namespace Engine {
 			Entity west = scene.CreateEntity("West", island);
 			static_cast<void>(CreateCube(scene, "Rock", west, glm::vec3(1.0f, 0.0f, 1.0f)));
 			static_cast<void>(CreateCube(scene, "Tree", island, glm::vec3(40.0f, 0.0f, 1.0f)));
+			for (const std::string_view stone : { "Stone0", "Stone1", "Stone2", "Stone3", "Stone4", "Stone5" })
+				static_cast<void>(CreateCube(scene, stone, island, glm::vec3(42.0f, 0.0f, 1.0f)));
 			TransformSystem::Update(scene);
 			static_cast<void>(scene.RefreshStaticSet(Layers));
 			const uint64_t before = scene.GetStaticCache()->GetStaticCellRebuilds();
@@ -459,9 +464,10 @@ namespace Engine {
 			REQUIRE(spawned->Cells.size() == 3);
 			CHECK(spawned->Cells[2]->LayerMask == MinimapBit);
 
-			// A RenderLayer added to the rock's parent: the rock's cell alone.
+			// A RenderLayer added to the rock's parent: the rock's cell alone, and the rock alone resolved again.
 			west.AddComponent<RenderLayerComponent>(RenderLayerComponent{ .Layer = "Minimap" });
 			const Ref<const RenderStaticSet> marked = scene.RefreshStaticSet(Layers);
+			CHECK(scene.GetStaticCache()->GetLastEvaluations() == 1);
 			CHECK(scene.GetStaticCache()->GetLastCellRebuilds() == 1);
 			CHECK(marked->Cells[0]->LayerMask == MinimapBit);
 			CHECK(marked->Cells[1] == spawned->Cells[1]);
@@ -476,6 +482,74 @@ namespace Engine {
 			CHECK(destroyed->Cells[0] == marked->Cells[0]);
 			CHECK(destroyed->Cells[1] == marked->Cells[1]);
 			CHECK(scene.GetStaticCache()->GetStaticCellRebuilds() == before + 3);
+		}
+
+		// W52.3's measure of departure 1: after a structural change in a layered scene, the static cache resolves every held
+		// item's mask again in one pass, each item taking its own RenderLayer or its parent's mask, an ancestor resolved once a
+		// pass (RefreshLayerMasks' memo) and a sibling taking its predecessor's parent's mask. Every item's mask is
+		// ResolveRenderLayerMask's, across several passes: a reparent under another layer (a stale memo entry of the pass
+		// before must not count), siblings under one parent, an item with its own RenderLayer, an undeclared name, an ancestor
+		// three levels up, and an entity index the scene reuses after a destruction.
+		TEST_CASE("RenderStaticCache: a structural change resolves every static item's layer as ResolveRenderLayerMask does")
+		{
+			Test::SceneTestFixture fixture;
+			Scene& scene = fixture.GetScene();
+			Entity island = scene.CreateEntity("Island");
+			island.AddComponent<StaticComponent>();
+			Entity minimap = scene.CreateEntity("Minimap", island);
+			minimap.AddComponent<RenderLayerComponent>(RenderLayerComponent{ .Layer = "Minimap" });
+			Entity group = scene.CreateEntity("Group", minimap);
+			static_cast<void>(CreateCube(scene, "First", group, glm::vec3(1.0f, 0.0f, 1.0f)));
+			static_cast<void>(CreateCube(scene, "Second", group, glm::vec3(2.0f, 0.0f, 1.0f)));
+			Entity plain = scene.CreateEntity("Plain", island);
+			Entity monitor = scene.CreateEntity("Monitor", plain);
+			monitor.AddComponent<RenderLayerComponent>(RenderLayerComponent{ .Layer = "Monitor" });
+			Entity deep = scene.CreateEntity("Deep", monitor);
+			Entity deeper = scene.CreateEntity("Deeper", deep);
+			static_cast<void>(CreateCube(scene, "Far", deeper, glm::vec3(40.0f, 0.0f, 1.0f)));
+			Entity own = CreateCube(scene, "Own", island, glm::vec3(3.0f, 0.0f, 1.0f));
+			own.AddComponent<RenderLayerComponent>(RenderLayerComponent{ .Layer = "Monitor" });
+			Entity radar = scene.CreateEntity("Radar", island);
+			radar.AddComponent<RenderLayerComponent>(RenderLayerComponent{ .Layer = "Radar" });
+			static_cast<void>(CreateCube(scene, "Undeclared", radar, glm::vec3(4.0f, 0.0f, 1.0f)));
+			Entity loose = CreateCube(scene, "Loose", island, glm::vec3(5.0f, 0.0f, 1.0f));
+			TransformSystem::Update(scene);
+			// Every held item's mask against ResolveRenderLayerMask, and how many items the set holds.
+			const auto checkMasks = [&scene]()
+			{
+				const Ref<const RenderStaticSet> set = scene.RefreshStaticSet(Layers);
+				size_t items = 0;
+				for (const Ref<const RenderStaticCell>& cell : set->Cells)
+				{
+					for (const MeshDrawItem& item : cell->Items)
+					{
+						const ConstEntity entity = std::as_const(scene).FindEntityByID(item.Entity);
+						REQUIRE(entity.IsValid());
+						CAPTURE(entity.GetName());
+						CHECK(item.LayerMask == ResolveRenderLayerMask(entity, Layers));
+						++items;
+					}
+				}
+				return items;
+			};
+			CHECK(checkMasks() == 6);
+			// A structural change (a spawned entity) resolves every held item again.
+			static_cast<void>(scene.CreateEntity("Spawned"));
+			CHECK(checkMasks() == 6);
+			CHECK(scene.GetStaticCache()->GetLastEvaluations() >= 6);
+			// The group moves under the Monitor branch, three levels below its RenderLayer: its siblings follow.
+			REQUIRE(scene.SetParent(group, deeper));
+			TransformSystem::Update(scene);
+			CHECK(checkMasks() == 6);
+			// The Monitor branch moves under the Minimap root (its own RenderLayer still decides) and the loose cube is destroyed;
+			// then an entity made after it may reuse its index.
+			REQUIRE(scene.SetParent(monitor, minimap));
+			scene.DestroyEntity(loose);
+			TransformSystem::Update(scene);
+			CHECK(checkMasks() == 5);
+			static_cast<void>(CreateCube(scene, "Reborn", radar, glm::vec3(6.0f, 0.0f, 1.0f)));
+			TransformSystem::Update(scene);
+			CHECK(checkMasks() == 6);
 		}
 
 		// The W52.1 review's finding 2: a project validation of a layered scene extracts with the project's list, so the static

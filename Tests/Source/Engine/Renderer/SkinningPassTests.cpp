@@ -481,6 +481,44 @@ namespace Engine {
 			CHECK(unshadowed->Dispatches == 1);
 		}
 
+		// M52 (Docs/Decisions/0071-m52-camera-targets-and-render-layers.md decision 3I; the W52.2 review's finding 3): a selected
+		// skinned item on a layer the camera leaves out is neither deformed for its selection mask (the Prepare stage's selected
+		// list) nor outlined (SelectionPass::PrepareDraws): no Skinning dispatch and no mask draw, so the image is the one without
+		// the selection. A camera of every layer deforms it once and outlines it.
+		TEST_CASE("SceneRenderer: a selected deformed item on a layer the camera leaves out is neither deformed nor outlined")
+		{
+			Test::HeadlessGpuFixture gpu;
+			ENGINE_REQUIRE_GPU(gpu);
+			Test::SceneRendererIntegrationFixture setup(gpu);
+			setup.Assets().Publish(StripHandle, MakeStrip());
+			setup.Assets().Publish(StripMaterial, CreateRef<MaterialData>());
+			const auto dispatchesAndDraws = [&setup]()
+			{
+				const RenderStats stats = setup.Renderer().GetRenderStats();
+				const RenderPassStats* skinning = Test::SceneRendererIntegrationFixture::FindPass(stats, "Skinning");
+				const RenderPassStats* mask = Test::SceneRendererIntegrationFixture::FindPass(stats, "SelectionMask");
+				return std::pair(skinning != nullptr ? skinning->Dispatches : 0U, mask != nullptr ? mask->DrawCalls : 0U);
+			};
+			RenderSnapshot snapshot = setup.Snapshot();
+			snapshot.Flags = RenderViewFlags::EditorOverlays | RenderViewFlags::Selection;
+			snapshot.Camera.LayerMask = DefaultRenderLayerMask;
+			snapshot.Meshes = { MeshDrawItem{ .World = glm::translate(glm::mat4(1.0f), glm::vec3(0.0f, 0.0f, -4.0f)),
+				.Mesh = StripHandle,
+				.Materials = { StripMaterial },
+				.Entity = UUID(1),
+				.JointPalette = MakePalette(0.0f),
+				.LayerMask = 1U << 1 } };
+			const Image unselected = setup.Render(snapshot);
+			snapshot.SelectedEntities = { UUID(1) };
+			snapshot.FrameIndex += 1;
+			CHECK(setup.Render(snapshot).Pixels == unselected.Pixels);
+			CHECK(dispatchesAndDraws() == std::pair(0U, 0U));
+			snapshot.Camera.LayerMask = AllRenderLayers;
+			snapshot.FrameIndex += 1;
+			static_cast<void>(setup.Render(snapshot));
+			CHECK(dispatchesAndDraws() == std::pair(1U, 1U));
+		}
+
 		// A deformed item whose buffers cannot be created (an out-of-memory request) is not drawn by that render, which draws
 		// the rest and returns the error (the host trims after the frame, Architecture §8.14 item 7), and the next render
 		// deforms and draws it.

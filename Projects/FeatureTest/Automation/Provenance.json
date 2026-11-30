@@ -835,6 +835,54 @@
 			"TranscriptLine": null
 		},
 		{
+			"Path": "Assets/Materials/CameraTargets/Ground.material",
+			"XXH64": "c56a9ddbc19fa50e",
+			"Method": "asset.create",
+			"RequestId": 2,
+			"Client": "batch",
+			"TranscriptLine": null
+		},
+		{
+			"Path": "Assets/Materials/CameraTargets/Ground.material.meta",
+			"XXH64": "f49a1e3e7840fe09",
+			"Method": "asset.create",
+			"RequestId": 2,
+			"Client": "batch",
+			"TranscriptLine": null
+		},
+		{
+			"Path": "Assets/Materials/CameraTargets/Hut.material",
+			"XXH64": "eb85c1a43cef0696",
+			"Method": "asset.create",
+			"RequestId": 3,
+			"Client": "batch",
+			"TranscriptLine": null
+		},
+		{
+			"Path": "Assets/Materials/CameraTargets/Hut.material.meta",
+			"XXH64": "7c54f9b7497c287e",
+			"Method": "asset.create",
+			"RequestId": 3,
+			"Client": "batch",
+			"TranscriptLine": null
+		},
+		{
+			"Path": "Assets/Materials/CameraTargets/Icon.material",
+			"XXH64": "63d82ac097b64292",
+			"Method": "asset.create",
+			"RequestId": 4,
+			"Client": "batch",
+			"TranscriptLine": null
+		},
+		{
+			"Path": "Assets/Materials/CameraTargets/Icon.material.meta",
+			"XXH64": "d7323fc2beca6a77",
+			"Method": "asset.create",
+			"RequestId": 4,
+			"Client": "batch",
+			"TranscriptLine": null
+		},
+		{
 			"Path": "Assets/Materials/Fog/Ground.material",
 			"XXH64": "248d4cd55038d44b",
 			"Method": "asset.create",
@@ -1743,6 +1791,86 @@
 			"XXH64": "6eb106f36cd441ad",
 			"Method": "asset.create",
 			"RequestId": 2,
+			"Client": "batch",
+			"TranscriptLine": null
+		},
+		{
+			"Path": "Assets/Materials/GoldenCameraTargets/Hut.material",
+			"XXH64": "0f925fe152f44942",
+			"Method": "asset.create",
+			"RequestId": 2,
+			"Client": "batch",
+			"TranscriptLine": null
+		},
+		{
+			"Path": "Assets/Materials/GoldenCameraTargets/Hut.material.meta",
+			"XXH64": "d700c800e385fe3b",
+			"Method": "asset.create",
+			"RequestId": 2,
+			"Client": "batch",
+			"TranscriptLine": null
+		},
+		{
+			"Path": "Assets/Materials/GoldenCameraTargets/HutIcon.material",
+			"XXH64": "a2ceee25208a0c51",
+			"Method": "asset.create",
+			"RequestId": 4,
+			"Client": "batch",
+			"TranscriptLine": null
+		},
+		{
+			"Path": "Assets/Materials/GoldenCameraTargets/HutIcon.material.meta",
+			"XXH64": "645e918e2ee8fdf8",
+			"Method": "asset.create",
+			"RequestId": 4,
+			"Client": "batch",
+			"TranscriptLine": null
+		},
+		{
+			"Path": "Assets/Materials/GoldenCameraTargets/Rock.material",
+			"XXH64": "9b25526a88cc279e",
+			"Method": "asset.create",
+			"RequestId": 3,
+			"Client": "batch",
+			"TranscriptLine": null
+		},
+		{
+			"Path": "Assets/Materials/GoldenCameraTargets/Rock.material.meta",
+			"XXH64": "248151edd099f4de",
+			"Method": "asset.create",
+			"RequestId": 3,
+			"Client": "batch",
+			"TranscriptLine": null
+		},
+		{
+			"Path": "Assets/Materials/GoldenCameraTargets/RockIcon.material",
+			"XXH64": "01c098d2fdb66644",
+			"Method": "asset.create",
+			"RequestId": 5,
+			"Client": "batch",
+			"TranscriptLine": null
+		},
+		{
+			"Path": "Assets/Materials/GoldenCameraTargets/RockIcon.material.meta",
+			"XXH64": "cbbc550f6ffb955c",
+			"Method": "asset.create",
+			"RequestId": 5,
+			"Client": "batch",
+			"TranscriptLine": null
+		},
+		{
+			"Path": "Assets/Materials/GoldenCameraTargets/Sand.material",
+			"XXH64": "7115387ead3f7125",
+			"Method": "asset.create",
+			"RequestId": 1,
+			"Client": "batch",
+			"TranscriptLine": null
+		},
+		{
+			"Path": "Assets/Materials/GoldenCameraTargets/Sand.material.meta",
+			"XXH64": "7607d0743385509d",
+			"Method": "asset.create",
+			"RequestId": 1,
 			"Client": "batch",
 			"TranscriptLine": null
 		},
@@ -3379,6 +3507,22 @@
 			"TranscriptLine": null
 		},
 		{
+			"Path": "Assets/Scenes/CameraTargets.scene",
+			"XXH64": "02893e37f5f2e004",
+			"Method": "scene.save",
+			"RequestId": 8,
+			"Client": "batch",
+			"TranscriptLine": null
+		},
+		{
+			"Path": "Assets/Scenes/CameraTargets.scene.meta",
+			"XXH64": "8a04cd793c999f05",
+			"Method": "edit.batch",
+			"RequestId": 7,
+			"Client": "batch",
+			"TranscriptLine": null
+		},
+		{
 			"Path": "Assets/Scenes/CharacterDebris.scene",
 			"XXH64": "3c3e5fd1b0fe34c1",
 			"Method": "scene.save",
@@ -3855,6 +3999,22 @@
 			"XXH64": "ca38c29daab7f5d3",
 			"Method": "edit.batch",
 			"RequestId": 5,
+			"Client": "batch",
+			"TranscriptLine": null
+		},
+		{
+			"Path": "Assets/Scenes/GoldenCameraTargets/CameraTargets.scene",
+			"XXH64": "9b159a0711446532",
+			"Method": "scene.save",
+			"RequestId": 8,
+			"Client": "batch",
+			"TranscriptLine": null
+		},
+		{
+			"Path": "Assets/Scenes/GoldenCameraTargets/CameraTargets.scene.meta",
+			"XXH64": "4c70adbff5027eae",
+			"Method": "edit.batch",
+			"RequestId": 7,
 			"Client": "batch",
 			"TranscriptLine": null
 		},
@@ -5359,6 +5519,22 @@
 			"XXH64": "1748d75863321f05",
 			"Method": "script.write",
 			"RequestId": 3,
+			"Client": "batch",
+			"TranscriptLine": null
+		},
+		{
+			"Path": "Assets/Scripts/CameraTargets/MapClicks.luau",
+			"XXH64": "33485d9c46c0456d",
+			"Method": "script.write",
+			"RequestId": 5,
+			"Client": "batch",
+			"TranscriptLine": null
+		},
+		{
+			"Path": "Assets/Scripts/CameraTargets/MapClicks.luau.meta",
+			"XXH64": "b8944b7aa72aa05f",
+			"Method": "script.write",
+			"RequestId": 5,
 			"Client": "batch",
 			"TranscriptLine": null
 		},
@@ -7635,6 +7811,22 @@
 			"TranscriptLine": null
 		},
 		{
+			"Path": "Assets/Tests/CameraTargets/CameraTargets.test.luau",
+			"XXH64": "11826851b605d3d3",
+			"Method": "script.write",
+			"RequestId": 9,
+			"Client": "batch",
+			"TranscriptLine": null
+		},
+		{
+			"Path": "Assets/Tests/CameraTargets/CameraTargets.test.luau.meta",
+			"XXH64": "62b7647fa21e3fdd",
+			"Method": "script.write",
+			"RequestId": 9,
+			"Client": "batch",
+			"TranscriptLine": null
+		},
+		{
 			"Path": "Assets/Tests/CharacterDebris/CharacterDebris.test.luau",
 			"XXH64": "f2284c22bec0df79",
 			"Method": "script.write",
@@ -9572,7 +9764,7 @@
 		},
 		{
 			"Path": "FeatureTest.eproj",
-			"XXH64": "9efd2a66f4833bef",
+			"XXH64": "b22ddc03fe19c525",
 			"Method": "project.setSettings",
 			"RequestId": 1,
 			"Client": "batch",

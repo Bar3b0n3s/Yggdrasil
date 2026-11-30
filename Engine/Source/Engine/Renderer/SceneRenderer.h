@@ -511,6 +511,12 @@ namespace Engine {
 		void ReleaseGpuObjects();
 		[[nodiscard]] Status RecreateGpuObjects();
 	private:
+		// Create's renderer without its recreation registration: the back-references, the pool, the picker, the profiler, the
+		// timing slots, the size, then RecreateGpuObjects. Create registers what it returns; a texture view's child (M52,
+		// Docs/Decisions/0071-m52-camera-targets-and-render-layers.md decision 3F), which its parent's state owns, is never
+		// registered, so the two share this one setup. Errors: RecreateGpuObjects' (Gpu).
+		[[nodiscard]] static Result<Scope<SceneRenderer>> CreateUnregistered(GraphicsDevice& device, SceneRendererPipelines& pipelines, GpuResourceCache& cache,
+			AssetManager& assets, uint32_t width, uint32_t height);
 		// The back-references (the shared pipelines among them), the targets, the per-view and material buffers and the
 		// stats (SceneRenderer.cpp).
 		struct State;
