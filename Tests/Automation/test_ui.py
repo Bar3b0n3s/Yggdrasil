@@ -86,8 +86,8 @@ class UiTreeTests(AutomationTestCase):
         played = client.call("ui.tree", {"format": "Json", "target": "play"})
         label = next(element for element in played["elements"] if element["name"] == "Label")
         self.assertEqual((label["text"], label["presentationText"]), ("Score", "16.7 ms"))
-        # M53 (Docs/Decisions/0072-m53-fonts-from-text.md decision 3H): its lines are those of the text it draws (at 64 pixels
-        # per em in its 80-pixel rectangle they break between glyphs and at the space, which no line keeps).
+        # M53 (Docs/Decisions/0072-m53-fonts-from-text.md decision 3H): its lines are those of the text it draws (at
+        # 64 pixels per em in its 80-pixel rectangle they break between glyphs and at the space, which no line keeps).
         self.assertGreater(len(label["lines"]), 1)
         self.assertEqual("".join(label["lines"]), "16.7ms")
         self.assertEqual(client.call("play.state")["stateHash"], before)

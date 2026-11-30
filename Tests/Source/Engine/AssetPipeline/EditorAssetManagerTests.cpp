@@ -567,6 +567,36 @@ namespace Engine {
 			const Result<AssetRefreshReport> again = fixture.GetManager().Refresh();
 			REQUIRE(again.has_value());
 			CHECK(again->Changed.empty());
+
+			// A write through the manager's own writer (asset.setProperties' path) reimports the font on a job, published at a
+			// later frame: gimel is baked.
+			AssetWriter& writer = fixture.GetManager().GetWriter();
+			const std::string third = tableText("\xD7\x90\xD7\x91\xD7\x92");
+			REQUIRE(writer.Write(fixture.ProjectPath("Assets/Text/Menu.stringtable"), AsBytes(third)).has_value());
+			fixture.GetManager().WaitIdle();
+			RunFrame(fixture, 0.0);
+			CHECK(fixture.GetManager().GetVersion(fontHandle) == 3);
+			const Result<AssetRef<Asset>> written = fixture.GetManager().Load(fontHandle);
+			REQUIRE_MESSAGE(written.has_value(), written.error().ToString());
+			const AssetRef<FontData> withGimel = AssetCast<FontData>(*written);
+			REQUIRE(withGimel != nullptr);
+			CHECK(FindGlyph(*withGimel, 0x05D2) != nullptr);
+			const uint64_t lastGoodSize = fixture.GetManager().GetCookedSize(fontHandle);
+
+			// asset.delete's trash move: the next refresh reimports the font, which fails naming the table, and keeps its last
+			// good artifact.
+			const Test::ExpectLog failed(LogLevel::Error, "ASSET_IMPORT_FAILED");
+			REQUIRE(writer.Move(fixture.ProjectPath("Assets/Text/Menu.stringtable"), fixture.ProjectPath("Library/Trash/1/Assets/Text/Menu.stringtable")).has_value());
+			REQUIRE(writer.Move(fixture.ProjectPath("Assets/Text/Menu.stringtable.meta"), fixture.ProjectPath("Library/Trash/1/Assets/Text/Menu.stringtable.meta")).has_value());
+			const Result<AssetRefreshReport> deleted = fixture.GetManager().Refresh();
+			REQUIRE_MESSAGE(deleted.has_value(), deleted.error().ToString());
+			const bool reported = std::ranges::any_of(deleted->Diagnostics, [fontHandle, tableHandle](const AssetDiagnostic& diagnostic)
+			{
+				return diagnostic.Asset == fontHandle && diagnostic.Code == "ASSET_IMPORT_FAILED" && diagnostic.Message.contains(tableHandle.ToString());
+			});
+			CHECK(reported);
+			CHECK(fixture.GetManager().GetCookedSize(fontHandle) == lastGoodSize);
+			CHECK(fixture.GetManager().FindPublished(fontHandle) == *written);
 		}
 
 		TEST_CASE("EditorAssetManager: refresh reimports a changed source and bumps its version")

@@ -1,0 +1,18 @@
+{
+	"Format": "AssetMeta",
+	"Version": 1,
+	"Handle": "b202ab9e9042ca67",
+	"Type": "Font",
+	"Importer": "Font",
+	"ImporterVersion": 6,
+	"Settings": {
+		"PixelSize": 48,
+		"Spread": 8,
+		"Ranges": [],
+		"Fallbacks": [],
+		"StringTables": ["a879155d701bfb6d"],
+		"Locales": ["he"],
+		"Characters": "א"
+	},
+	"SubAssets": []
+}

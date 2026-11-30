@@ -108,6 +108,42 @@ namespace Engine {
 			}
 		}
 
+		// The codepoints gathered from string tables (decision 3E), as a fixed set of U+0000 to U+10FFFF marked while each string
+		// is decoded, so the work and memory stay bounded whatever the tables hold (about 136 KiB) and the result comes out
+		// sorted and unique without a sort.
+		class GatheredCodepoints
+		{
+		public:
+			GatheredCodepoints()
+				: m_Present(static_cast<size_t>(MaxFontRangeCodepoint) + 1, false)
+			{
+			}
+
+			// Marks the codepoints of the well-formed UTF-8 sequences of `text`, controls left out (AppendTextCodepoints' rules).
+			void Add(std::string_view text)
+			{
+				m_Scratch.clear();
+				AppendTextCodepoints(text, m_Scratch);
+				for (const uint32_t codepoint : m_Scratch)
+					m_Present[codepoint] = true;
+			}
+
+			// The marked codepoints in ascending order.
+			[[nodiscard]] std::vector<uint32_t> TakeSorted() const
+			{
+				std::vector<uint32_t> codepoints;
+				for (size_t codepoint = 0; codepoint < m_Present.size(); ++codepoint)
+				{
+					if (m_Present[codepoint])
+						codepoints.push_back(static_cast<uint32_t>(codepoint));
+				}
+				return codepoints;
+			}
+		private:
+			std::vector<bool> m_Present;
+			std::vector<uint32_t> m_Scratch; // one string's codepoints
+		};
+
 		// `locale` made a locale tag (IsLocaleTag) for the Generate hook: its ASCII letters, digits and '-', after a letter
 		// when it does not start with one, cut to MaxStringTableLocaleBytes.
 		[[nodiscard]] static std::string MakeLocaleTag(std::string_view locale)
@@ -359,15 +395,18 @@ namespace Engine {
 
 		// M53 (decision 3E): the codepoints of every string Loc.Get can return from the settings' StringTables in their
 		// Locales (each table's every locale when Locales is empty): an entry's value for the locale, else its fallback
-		// locale's, controls left out, sorted and unique. Each table is looked up by handle (a recorded lookup) and its
-		// source read through the import (a recorded read), then parsed strictly with the import's registry, as its own
-		// importer parses it. Errors: Validation located under /StringTables/<index> for a table that does not resolve to a
-		// standalone StringTable asset, cannot be read or does not parse (its own error in the message), and under
-		// /Locales/<index> for a locale no listed table holds; every such issue is reported at once.
+		// locale's, controls left out, sorted and unique (GatheredCodepoints: each string is decoded as it is read, never
+		// stored). Each table is looked up by handle (a recorded lookup) and its source read through the import (a recorded
+		// read), then parsed strictly with the import's registry, as its own importer parses it. Errors: Validation located
+		// under /StringTables/<index> for a table that does not resolve to a standalone StringTable asset, cannot be read or
+		// does not parse (its own error in the message), every such issue reported at once; and, only when every table was
+		// read, under /Locales/<index> for a locale no listed table holds.
 		[[nodiscard]] static Result<std::vector<uint32_t>> GatherTableCodepoints(ImportContext& context, const FontImportSettings& settings)
 		{
-			std::vector<uint32_t> codepoints;
+			GatheredCodepoints gathered;
 			std::vector<bool> held(settings.Locales.size(), false);
+			// Whether every table resolved, read and parsed: only then is a locale no table holds an error of its own.
+			bool allRead = true;
 			ValidationContext validation;
 			validation.PushKey("StringTables");
 			for (size_t index = 0; index < settings.StringTables.size(); ++index)
@@ -377,12 +416,14 @@ namespace Engine {
 				if (!asset.has_value())
 				{
 					validation.Error(std::to_string(index), std::format("names {}, which no asset of the project is", handle));
+					allRead = false;
 					continue;
 				}
 				if (asset->Kind != AssetMetaKind::Asset || asset->Type != AssetType::StringTable)
 				{
 					const std::string_view kind = asset->Kind != AssetMetaKind::Asset ? "a dependency file" : AssetTypeToString(asset->Type);
 					validation.Error(std::to_string(index), std::format("names '{}', which is {}, not a standalone string table", asset->SourcePath.ToString(), kind));
+					allRead = false;
 					continue;
 				}
 				const std::string tablePath = asset->SourcePath.ToString();
@@ -390,6 +431,7 @@ namespace Engine {
 				if (!bytes.has_value())
 				{
 					validation.Error(std::to_string(index), std::format("names '{}', which cannot be read: {}", tablePath, bytes.error().ToString()));
+					allRead = false;
 					continue;
 				}
 				StringTableLoadReport report;
@@ -397,6 +439,7 @@ namespace Engine {
 				if (!table.has_value())
 				{
 					validation.Error(std::to_string(index), std::format("names '{}', which does not parse: {}", tablePath, table.error().ToString()));
+					allRead = false;
 					continue;
 				}
 
@@ -425,7 +468,7 @@ namespace Engine {
 						if (value == entry.Values.end())
 							value = entry.Values.find(fallback);
 						if (value != entry.Values.end())
-							AppendTextCodepoints(value->second, codepoints);
+							gathered.Add(value->second);
 					}
 				}
 			}
@@ -433,15 +476,12 @@ namespace Engine {
 			validation.PushKey("Locales");
 			for (size_t index = 0; index < settings.Locales.size(); ++index)
 			{
-				if (!held[index] && !settings.StringTables.empty())
+				if (allRead && !held[index] && !settings.StringTables.empty())
 					validation.Error(std::to_string(index), std::format("chooses the locale '{}', which no listed string table holds", settings.Locales[index]));
 			}
 			validation.PopKey();
 			ENGINE_TRY(validation.ToStatus("FontImportSettings"));
-			std::ranges::sort(codepoints);
-			const auto [duplicates, end] = std::ranges::unique(codepoints);
-			codepoints.erase(duplicates, end);
-			return codepoints;
+			return gathered.TakeSorted();
 		}
 
 		// Places the boxes of the glyphs with a distance field on shelves, in codepoint order, into a `size` x `size` atlas:

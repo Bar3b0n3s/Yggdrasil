@@ -1433,6 +1433,19 @@ namespace Engine {
 			const TableImport all = ImportWithDialogue(fixture, "NotoSansJP-Regular.otf", japanese, settings);
 			REQUIRE_MESSAGE(all.Imported.has_value(), all.Imported.error().ToString());
 			CHECK(GetBakedCodepointsBeyondLatin1(*LoadFont(*all.Imported)) == greeting);
+
+			// An entry without a value in the chosen locale bakes its fallback's (the table's first locale): in de, "Only.Ja"
+			// reads 日本, the string Loc.Get returns there.
+			const std::array<ProjectStringTable, 1> onlyJa = { ProjectStringTable{ .Handle = MenuTableHandle, .Path = "Assets/Text/OnlyJa.stringtable" } };
+			const std::array<std::string, 1> onlyJaText = {
+				R"({"Format": "StringTable", "Version": 1, "Locales": ["ja", "de"], "Entries": [{"Key": "Only.Ja", "Values": {"ja": "\u65e5\u672c"}}]})"
+			};
+			Json german = Json::object();
+			german["StringTables"] = Json::array({ std::format("{}", MenuTableHandle) });
+			german["Locales"] = Json::array({ "de" });
+			const TableImport fallback = ImportFontWithTables(fixture, "NotoSansJP-Regular.otf", japanese, german, onlyJa, onlyJaText);
+			REQUIRE_MESSAGE(fallback.Imported.has_value(), fallback.Imported.error().ToString());
+			CHECK(GetBakedCodepointsBeyondLatin1(*LoadFont(*fallback.Imported)) == std::vector<uint32_t>{ 0x65E5, 0x672C });
 		}
 
 		TEST_CASE("FontImporter: Characters, Ranges and the tables' characters bake as one sorted set, each codepoint once")
@@ -1461,6 +1474,24 @@ namespace Engine {
 			const TableImport again = ImportWithDialogue(fixture, "NotoSansJP-Regular.otf", japanese, reordered);
 			REQUIRE_MESSAGE(again.Imported.has_value(), again.Imported.error().ToString());
 			CHECK(again.Imported->Artifacts.front().Cooked == imported.Imported->Artifacts.front().Cooked);
+
+			// Controls are left out of Characters and of the tables' strings: with Ranges at the 65,536-codepoint limit beyond
+			// ASCII and Latin-1, a C1 control in Characters (U+0085) and a table string holding a line feed and a tab still
+			// import (Inter has none of the range's glyphs), where a counted control would exceed the limit.
+			const Buffer inter = ReadInter();
+			Json atLimit = Json::object();
+			atLimit["Ranges"] = Json::array({ Json{ { "First", 0x10000 }, { "Last", 0x1FFFF } } });
+			atLimit["Characters"] = "\xC2\x85";
+			const Result<ImportResult> withControl = ImportFont(fixture, "Inter-Regular.ttf", inter, atLimit);
+			CHECK_MESSAGE(withControl.has_value(), withControl.error().ToString());
+			atLimit.erase("Characters");
+			atLimit["StringTables"] = Json::array({ std::format("{}", MenuTableHandle) });
+			const std::array<ProjectStringTable, 1> controls = { ProjectStringTable{ .Handle = MenuTableHandle, .Path = "Assets/Text/Controls.stringtable" } };
+			const std::array<std::string, 1> controlsText = {
+				R"({"Format": "StringTable", "Version": 1, "Locales": ["en"], "Entries": [{"Key": "Controls", "Values": {"en": "a\nb\tc"}}]})"
+			};
+			const TableImport tableControls = ImportFontWithTables(fixture, "Inter-Regular.ttf", inter, atLimit, controls, controlsText);
+			CHECK_MESSAGE(tableControls.Imported.has_value(), tableControls.Imported.error().ToString());
 		}
 
 		TEST_CASE("FontImporter: a font baked from a string table equals one baked from the same Characters")
@@ -1553,6 +1584,32 @@ namespace Engine {
 			const TableImport unparsed = ImportFontWithTables(fixture, "Inter-Regular.ttf", inter, settings, broken, brokenText);
 			CHECK(firstPointer(unparsed.Imported) == "/StringTables/0");
 			CHECK(unparsed.Imported.error().ToString().contains("Assets/Text/Dialogue.stringtable"));
+			// A registered table whose source cannot be read (its file deleted, its .meta kept): located, the path named.
+			const std::array<ProjectStringTable, 1> unread = { ProjectStringTable{ .Handle = MenuTableHandle, .Path = "Assets/Text/Menu.stringtable" } };
+			Json namesMenu = Json::object();
+			namesMenu["StringTables"] = Json::array({ std::format("{}", MenuTableHandle) });
+			const TableImport unreadable = ImportFontWithTables(fixture, "Inter-Regular.ttf", inter, namesMenu, unread, {});
+			CHECK(firstPointer(unreadable.Imported) == "/StringTables/0");
+			CHECK(unreadable.Imported.error().ToString().contains("Assets/Text/Menu.stringtable"));
+			// A table that fails reports its own error alone: no locale is said to be missing from the tables then.
+			Json missingWithLocale = Json::object();
+			missingWithLocale["StringTables"] = Json::array({ std::format("{}", DialogueTableHandle) });
+			missingWithLocale["Locales"] = Json::array({ "ja" });
+			const TableImport missingTable = ImportFontWithTables(fixture, "Inter-Regular.ttf", inter, missingWithLocale, none, {});
+			REQUIRE_FALSE(missingTable.Imported.has_value());
+			REQUIRE(missingTable.Imported.error().GetIssues().size() == 1u);
+			CHECK(missingTable.Imported.error().GetIssues().front().JsonPointer == "/StringTables/0");
+			// More than 64 tables and more than 64 locales.
+			Json tooManyTables = Json::object();
+			tooManyTables["StringTables"] = Json::array();
+			for (uint64_t index = 1; index <= MaxFontStringTables + 1; ++index)
+				tooManyTables["StringTables"].push_back(std::format("{:016x}", 0x5D1A100000000000ull + index));
+			CHECK(firstPointer(ImportFont(fixture, "Inter-Regular.ttf", inter, tooManyTables)) == "/StringTables");
+			Json tooManyLocales = settings;
+			tooManyLocales["Locales"] = Json::array();
+			for (size_t index = 0; index <= MaxFontLocales; ++index)
+				tooManyLocales["Locales"].push_back(std::format("l{}", index));
+			CHECK(firstPointer(ImportWithDialogue(fixture, "Inter-Regular.ttf", inter, tooManyLocales).Imported) == "/Locales");
 			// A null table is the settings' own error.
 			Json withNull = Json::object();
 			withNull["StringTables"] = Json::array({ nullptr });

@@ -99,6 +99,22 @@
 			"TranscriptLine": null
 		},
 		{
+			"Path": "Assets/Fonts/FontsFromText/NotoSansHebrew-Regular.ttf",
+			"XXH64": "93e220f9d5cf71c7",
+			"Method": "asset.import",
+			"RequestId": 2,
+			"Client": "batch",
+			"TranscriptLine": null
+		},
+		{
+			"Path": "Assets/Fonts/FontsFromText/NotoSansHebrew-Regular.ttf.meta",
+			"XXH64": "e32873cf49032bb2",
+			"Method": "asset.import",
+			"RequestId": 2,
+			"Client": "batch",
+			"TranscriptLine": null
+		},
+		{
 			"Path": "Assets/Fonts/GoldenUiScripts/Inter-Regular.otf",
 			"XXH64": "38e610539efec6b5",
 			"Method": "asset.import",
@@ -751,6 +767,22 @@
 			"XXH64": "330b87a540852fff",
 			"Method": "lighting.bake",
 			"RequestId": 4,
+			"Client": "batch",
+			"TranscriptLine": null
+		},
+		{
+			"Path": "Assets/Localization/FontsFromText.stringtable",
+			"XXH64": "2034d6ae5ac97c42",
+			"Method": "asset.create",
+			"RequestId": 1,
+			"Client": "batch",
+			"TranscriptLine": null
+		},
+		{
+			"Path": "Assets/Localization/FontsFromText.stringtable.meta",
+			"XXH64": "44933dd98ac7b5fa",
+			"Method": "asset.create",
+			"RequestId": 1,
 			"Client": "batch",
 			"TranscriptLine": null
 		},
@@ -3679,6 +3711,22 @@
 			"XXH64": "3570925cae7fb687",
 			"Method": "edit.batch",
 			"RequestId": 4,
+			"Client": "batch",
+			"TranscriptLine": null
+		},
+		{
+			"Path": "Assets/Scenes/FontsFromText.scene",
+			"XXH64": "f100626b19db3ddd",
+			"Method": "scene.save",
+			"RequestId": 7,
+			"Client": "batch",
+			"TranscriptLine": null
+		},
+		{
+			"Path": "Assets/Scenes/FontsFromText.scene.meta",
+			"XXH64": "28ce5dddd911e080",
+			"Method": "edit.batch",
+			"RequestId": 6,
 			"Client": "batch",
 			"TranscriptLine": null
 		},
@@ -7731,6 +7779,22 @@
 			"TranscriptLine": null
 		},
 		{
+			"Path": "Assets/Tests/FontsFromText/FontsFromText.test.luau",
+			"XXH64": "f4e6c6409e6e3f4b",
+			"Method": "script.write",
+			"RequestId": 3,
+			"Client": "batch",
+			"TranscriptLine": null
+		},
+		{
+			"Path": "Assets/Tests/FontsFromText/FontsFromText.test.luau.meta",
+			"XXH64": "6f103c0533335812",
+			"Method": "script.write",
+			"RequestId": 3,
+			"Client": "batch",
+			"TranscriptLine": null
+		},
+		{
 			"Path": "Assets/Tests/Formats/AssetFormats.test.luau",
 			"XXH64": "a30a818d43101ce2",
 			"Method": "script.write",
@@ -9572,7 +9636,7 @@
 		},
 		{
 			"Path": "FeatureTest.eproj",
-			"XXH64": "9efd2a66f4833bef",
+			"XXH64": "8912ced02b0e8be2",
 			"Method": "project.setSettings",
 			"RequestId": 1,
 			"Client": "batch",

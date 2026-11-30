@@ -965,7 +965,7 @@
 						"maximum": 4294967295
 					},
 					"font": {
-						"description": "A published font's atlas, {atlasSize, glyphs}: its side in pixels (atlases are square) and the glyphs baked (one per codepoint of its character set the font has, and those only shaping reaches); null for every other asset and for a font not imported yet."
+						"description": "A published font's atlas, {atlasSize, glyphs}: its side in pixels (atlases are square) and the distinct glyphs baked (each once, however many of its character set's codepoints map to it, and those only shaping reaches); null for every other asset and for a font not imported yet."
 					},
 					"_meta": {
 						"description": "The diagnostics delta every response carries: revision, dirty, undoLabel, tick, playState, diagnostics. The editor's revision advances with every change to the open scene or the project settings; asset and script files are outside it, so writing one alone leaves it unchanged. The Runtime's is its play scene's.",

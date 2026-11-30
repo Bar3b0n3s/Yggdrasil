@@ -61,7 +61,10 @@
 //   - A cluster's extent on its line runs from its own origin (the pen where its glyphs start, after its kerning) to the
 //     origin of the cluster after it in visual order, or to the line's end, so a kerning pair narrows the earlier cluster.
 //   - Codepoints no font has (skipped) take no part in the bidirectional algorithm or shaping: the drawn codepoints are
-//     read as one text, which is what lets kerning and joining cross a skipped one.
+//     read as one text, which is what lets kerning and joining cross a skipped one. They take no part in line breaking
+//     either, except a zero-width space (U+200B), which draws nothing: a skipped one gives the opportunity after the drawn
+//     codepoint before it, unless a space follows, as UAX #14 gives one after a zero-width space (M53, ADR 0072's W53.3
+//     record).
 
 namespace Engine {
 
@@ -75,6 +78,8 @@ namespace Engine {
 			uint32_t ByteEnd = 0; // ByteBegin plus its sequence's length
 			uint32_t Font = 0;
 			const FontGlyph* Glyph = nullptr; // its glyph in Font (FindGlyph)
+			// M53 (ADR 0072's W53.3 record): a zero-width space no font draws follows it, so a line may end after it.
+			bool ZeroWidthSpaceAfter = false;
 		};
 
 		// The text between two line feeds: its drawn codepoints and its bytes (without the line feed).
@@ -156,6 +161,7 @@ namespace Engine {
 		static constexpr uint32_t SpaceCodepoint = 0x20;
 		static constexpr uint32_t LineFeedCodepoint = 0x0A;
 		static constexpr uint32_t CarriageReturnCodepoint = 0x0D;
+		static constexpr uint32_t ZeroWidthSpaceCodepoint = 0x200B;
 		static constexpr size_t MaxMeasuredBytes = std::numeric_limits<uint32_t>::max();
 		// The script a run without a script run gets (TextShaping.h never leaves one).
 		static constexpr uint32_t UnknownScriptTag = 0x5A7A7A7A; // 'Zzzz'
@@ -236,6 +242,9 @@ namespace Engine {
 				const auto drawn = FindDrawingFont(fonts, codepoint, previousFont);
 				if (!drawn.has_value())
 				{
+					// A zero-width space draws nothing, so its glyph never decides the break it marks.
+					if (codepoint == ZeroWidthSpaceCodepoint && !paragraphs.back().Codepoints.empty())
+						paragraphs.back().Codepoints.back().ZeroWidthSpaceAfter = true;
 					++skipped;
 					previousFont.reset();
 					continue;
@@ -657,7 +666,16 @@ namespace Engine {
 			// M53 (decision 3C): the line-break opportunities, only for a paragraph that wraps.
 			breaks.clear();
 			if (wrap)
+			{
 				breaks = FindTextLineBreaks(codepoints);
+				// A zero-width space no font draws takes no part in the algorithm, but is still the opportunity rule LB8 gives
+				// after it: after the codepoint before it, unless a space follows (whose run then takes the break, ZW SP* ÷).
+				for (size_t index = 0; index + 1 < paragraph.Codepoints.size(); ++index)
+				{
+					if (paragraph.Codepoints[index].ZeroWidthSpaceAfter && paragraph.Codepoints[index + 1].Codepoint != Utils::SpaceCodepoint)
+						breaks[index] = TextLineBreak::Allowed;
+				}
+			}
 
 			size_t start = 0;
 			uint32_t byteBegin = paragraph.ByteBegin;

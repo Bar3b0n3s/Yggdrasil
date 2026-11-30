@@ -444,6 +444,30 @@ namespace Engine {
 			CHECK(MeasureLineRanges(chain, "\xE3\x81\x82\xE3\x81\x84 \xEF\xBC\x81\xE3\x81\x86", 30.0f) == LineRanges{ { 0, 3 }, { 3, 10 }, { 10, 13 } });
 		}
 
+		// M53 (the lead's decision at the W53.1 review; ADR 0072's W53.3 record): a zero-width space draws nothing, so it is the
+		// opportunity UAX #14 gives after it whether or not a font of the chain bakes it.
+		TEST_CASE("TextMeasurement: a zero-width space is an opportunity whether or not a font bakes it")
+		{
+			// "AB<U+200B>ABAB" within 20 pixels: the line ends at the zero-width space (after "AB", 10 pixels), not between
+			// the glyphs of "ABABAB" where it would overflow, and the next line holds "ABAB" (20 pixels) whole.
+			const std::string text = "AB\xE2\x80\x8B"
+									 "ABAB";
+			const FontData without = MakeFont();
+			const std::array<const FontData*, 1> withoutChain = { &without };
+			CHECK(MeasureLineRanges(withoutChain, text, 20.0f) == LineRanges{ { 0, 5 }, { 5, 9 } });
+			CHECK(MeasureText(withoutChain, text, { .Size = 10.0f }).SkippedCodepoints == 1u);
+			// A font that bakes it (advancing nothing) breaks there too, through the algorithm itself.
+			FontData with = MakeFont();
+			with.Glyphs.push_back(FontGlyph{ .Codepoint = 0x200B, .Advance = 0.0f });
+			REQUIRE(ValidateFontData(with).has_value());
+			const std::array<const FontData*, 1> withChain = { &with };
+			CHECK(MeasureLineRanges(withChain, text, 20.0f) == LineRanges{ { 0, 5 }, { 5, 9 } });
+			// Followed by a space, the space run takes the break (rule LB8: ZW SP* ÷): "AB<U+200B> AB" within 12.
+			CHECK(MeasureLineRanges(withoutChain, "AB\xE2\x80\x8B AB", 12.0f) == LineRanges{ { 0, 5 }, { 6, 8 } });
+			// Unwrapped, nothing changes.
+			CHECK(MeasureText(withoutChain, text, { .Size = 10.0f, .MaxWidth = 20.0f }).Lines.size() == 1u);
+		}
+
 		// Decision 3C: a mandatory opportunity inside a paragraph (after U+2029, class BK) is read as allowed, so a wrapped
 		// paragraph takes it only when its line would not fit, and only a line feed forces a line.
 		TEST_CASE("TextMeasurement: a mandatory break inside a wrapped paragraph is an ordinary opportunity")

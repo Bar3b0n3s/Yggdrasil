@@ -2029,8 +2029,9 @@ namespace Engine {
 				"The size of its published cooked artifact in bytes, saturating at 4294967295 (asset.info never imports): 0 for a procedural "
 				"built-in, or an asset not imported yet or whose import failed with nothing published.")
 			.Field("font", &AssetInfoResult::Font,
-				"A published font's atlas, {atlasSize, glyphs}: its side in pixels (atlases are square) and the glyphs baked (one per codepoint of its "
-				"character set the font has, and those only shaping reaches); null for every other asset and for a font not imported yet.");
+				"A published font's atlas, {atlasSize, glyphs}: its side in pixels (atlases are square) and the distinct glyphs baked (each once, "
+				"however many of its character set's codepoints map to it, and those only shaping reaches); null for every other asset and for a "
+				"font not imported yet.");
 
 		registry.Struct<AssetImportParams>("AssetImportParams", "The params of asset.import.")
 			.Field("source", &AssetImportParams::Source, "The file to import: an absolute native path, or a project path.")

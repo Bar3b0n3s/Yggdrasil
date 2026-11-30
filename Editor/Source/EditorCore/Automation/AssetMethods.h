@@ -88,8 +88,9 @@ namespace Engine {
 		// file is no asset asset.info names).
 		uint32_t CookedBytes = 0;
 		// A published font's atlas, {"atlasSize": FontData::AtlasWidth (atlases are square), "glyphs": the size of
-		// FontData::IndexedGlyphs (the codepoint glyphs and those only shaping reaches)}; null for every other asset and for a
-		// font with nothing published (a Variant, as session.info's scene: the registry has no optional struct field).
+		// FontData::IndexedGlyphs (each baked glyph once: the codepoint glyphs and those only shaping reaches)}; null for every
+		// other asset and for a font with nothing published (a Variant, as session.info's scene: the registry has no optional
+		// struct field; the ledger's amendment cef2a652).
 		VariantValue Font{};
 	};
 

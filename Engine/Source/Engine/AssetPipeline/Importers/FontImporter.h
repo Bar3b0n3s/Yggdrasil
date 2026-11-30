@@ -145,9 +145,9 @@ namespace Engine {
 		// Bakes the font `source` with `settings` into the FontData that Import cooks (`name`, the source's path, names it in
 		// errors), recording its work in `report`. The character set takes the settings' Ranges and Characters, and
 		// `gathered`'s codepoints besides (M53: Import's, from the string tables; Bake reads no table itself). Every glyph's
-		// distance-field box (its outline's bounding box at PixelSize
-		// with Spread pixels around it, TrueTypeFont::GetGlyphSdfBox) is measured and the boxes are packed before any field
-		// is rasterized, so a character set that cannot fit a MaxFontAtlasSize atlas is ImportFailed with no field computed
+		// distance-field box (its outline's bounding box at PixelSize with Spread pixels around it,
+		// TrueTypeFont::GetGlyphSdfBox) is measured and the boxes are packed before any field is rasterized, so a character
+		// set that cannot fit a MaxFontAtlasSize atlas is ImportFailed with no field computed
 		// (Docs/Decisions/0033-m22-contract.md's W22.1 review: a large Ranges at a large PixelSize and Spread would otherwise
 		// rasterize gigabytes before failing). Errors: those of Import's bake (ImportFailed for an unreadable font, a glyph
 		// box over 2048 pixels on a side, no glyph of the character set, or glyphs that do not fit; Validation for a set beyond
