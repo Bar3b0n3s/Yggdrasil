@@ -157,6 +157,8 @@ namespace Engine {
 		// M47 (Docs/Decisions/0065-m47-water.md decision 3): the Water proxy's methods, Physics.SampleWater (reopening the Physics
 		// module) and the WaterSample alias.
 		[[nodiscard]] Status RegisterWater(ScriptApiRegistry& api);
+		// M50 (Docs/Decisions/0069-m50-island-scenes-in-one-world.md decision 3E): the SubScene proxy's Load and Unload.
+		[[nodiscard]] Status RegisterSubScenes(ScriptApiRegistry& api);
 
 	}
 

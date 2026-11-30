@@ -3,6 +3,7 @@
 
 #include "EditorCore/Automation/EditorMethodContext.h"
 #include "EditorCore/EditorContext.h"
+#include "EditorCore/Viewport/WorldContextPlan.h"
 #include "Engine/Automation/Methods/SharedMethodSupport.h"
 #include "Engine/Automation/Protocol/MethodRegistry.h"
 #include "Engine/Project/ProjectSettings.h"
@@ -73,9 +74,26 @@ namespace Engine {
 		// the pixel shows comes first, in the project's sorting layers; without one, the nearest mesh or terrain triangle (M26).
 		ENGINE_TRY_ASSIGN(std::optional<SceneRaycastHit> hit,
 			PickSprite(*scene, *assets, { .Ray = ray->Ray, .MaxDistance = ray->MaxDistance, .MinDistance = ray->MinDistance, .Alpha = snapshot.Alpha, .SortingLayers = settings->SortingLayers.Layers }));
+		const bool sprite = hit.has_value();
 		if (!hit)
 		{
 			ENGINE_TRY_ASSIGN(hit, RaycastScene(*scene, *assets, layers, { .Ray = ray->Ray, .MaxDistance = ray->MaxDistance, .MinDistance = ray->MinDistance, .Alpha = snapshot.Alpha }));
+		}
+		// M50 (Docs/Decisions/0069-m50-island-scenes-in-one-world.md decision 3G; the W50.2 review, finding 5; ledger cc6046af): the
+		// Scene view of the active tab's edit scene draws the world context around it (not under the UI preview), and a pixel that
+		// shows a context item nearer than the scene's own picks what a click there selects: the item's anchor in the world's tab,
+		// nothing in an island's. Sprites draw over it, as over meshes.
+		const bool sceneView = params.View == ViewportView::Scene && !playTarget && scene == &context.GetEditor().GetScene();
+		if (!sprite && sceneView && !context.GetEditor().GetViewportState().GetOptions().UiPreview)
+		{
+			ENGINE_TRY_ASSIGN(const std::optional<WorldContextHit> around, RaycastWorldContext(context.GetEditor(), *scene, *assets, layers, { .Ray = ray->Ray, .MaxDistance = ray->MaxDistance, .MinDistance = ray->MinDistance, .Alpha = snapshot.Alpha }));
+			if (around.has_value() && (!hit || around->Hit.Distance < hit->Distance))
+			{
+				if (!around->PickAs.IsValid())
+					return result;
+				hit = around->Hit;
+				hit->Entity = around->PickAs;
+			}
 		}
 		if (hit)
 		{
@@ -111,12 +129,15 @@ namespace Engine {
 			.Field("height", &ViewportPickResult::Height, "Actual framebuffer height used for the projection.")
 			.Field("raycast", &ViewportPickResult::Raycast,
 				"The sprite or tile the pixel shows (the last drawn whose quad covers it: submesh 0, triangle 0 or 1 of the quad; a tile is "
-				"reported as its tilemap's entity), else the nearest mesh or terrain triangle, in the camera's near-to-far interval.");
+				"reported as its tilemap's entity), else the nearest mesh or terrain triangle, in the camera's near-to-far interval. In the "
+				"scene view of an edit scene with the world context on, an island or world item nearer than the scene's own is reported as "
+				"a click there selects: as its SubScene anchor in the world's tab (its position, normal and triangle the item's), and as no "
+				"hit in an island's tab.");
 	}
 
 	void RegisterViewportPickMethods(MethodRegistry& methods)
 	{
-		methods.Add({ .Name = "viewport.pick", .Description = "Queries what a viewport pixel shows without a GPU, clipping to the camera's near and far planes: the last-drawn sprite or tile whose quad covers it, in the project's sorting layers (a tile names its tilemap's entity), else the nearest mesh or terrain triangle. Returns the hit without changing selection.", .RequiredParams = { "x", "y", "view" }, .SupportsDryRun = true, .AllowedInBatch = true, .Examples = { { .Description = "Query the centre of the default scene viewport.", .Params = Json{ { "x", 320 }, { "y", 180 }, { "view", "scene" } } } } },
+		methods.Add({ .Name = "viewport.pick", .Description = "Queries what a viewport pixel shows without a GPU, clipping to the camera's near and far planes: the last-drawn sprite or tile whose quad covers it, in the project's sorting layers (a tile names its tilemap's entity), else the nearest mesh or terrain triangle. With the world context on, the scene view picks through its context as a click does: a world's island item as its anchor, nothing around an island. Returns the hit without changing selection.", .RequiredParams = { "x", "y", "view" }, .SupportsDryRun = true, .AllowedInBatch = true, .Examples = { { .Description = "Query the centre of the default scene viewport.", .Params = Json{ { "x", 320 }, { "y", 180 }, { "view", "scene" } } } } },
 			&Automation::ViewportPick);
 	}
 

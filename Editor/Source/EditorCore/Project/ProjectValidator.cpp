@@ -48,6 +48,7 @@
 #include "Engine/Scene/Components/RuntimeComponents.h"
 #include "Engine/Scene/Components/ScriptComponent.h"
 #include "Engine/Scene/Components/SpotLightComponent.h"
+#include "Engine/Scene/Components/SubSceneComponent.h"
 #include "Engine/Scene/Components/UiCanvasComponent.h"
 #include "Engine/Scene/Components/UiImageComponent.h"
 #include "Engine/Scene/Components/UiRectComponent.h"
@@ -75,6 +76,7 @@
 #include "Engine/Scene/SkyValidation.h"
 #include "Engine/Scene/SpriteValidation.h"
 #include "Engine/Scene/StaticScenery.h"
+#include "Engine/Scene/SubSceneValidation.h"
 #include "Engine/Scene/TerrainValidation.h"
 #include "Engine/Scene/WaterValidation.h"
 #include "Engine/Scripting/ScriptAssetLoads.h"
@@ -251,6 +253,12 @@ namespace Engine {
 			WaterInvalidCode,
 			WaterWavesTooSteepCode,
 			PhysicsBuoyancyInvalidCode,
+			// M50 (Scene/SubSceneValidation.h, Docs/Decisions/0069-m50-island-scenes-in-one-world.md decision 3I), appended in
+			// train order (phase 9's ledger: the phase's first, after M47's PHYSICS_BUOYANCY_INVALID), an array of its own
+			// (SubSceneDiagnosticCodes).
+			SubSceneInvalidCode,
+			SubSceneNestedCode,
+			SubSceneSettingsIgnoredCode,
 		};
 
 		// The documentation of every code, in ValidatorCodes order (M14, ADR 0022 decision 10): Docs/Reference/Validation.md, the
@@ -585,6 +593,20 @@ namespace Engine {
 				"with a Water. At run time the physics skips it and reports it once.",
 				"Make the RigidBody Dynamic with a box, sphere, capsule or convex mesh collider that is not a trigger, and set Water to an entity "
 				"with a Water component or to null." },
+			ValidationCodeInfo{ SubSceneInvalidCode, "Warning", false,
+				"A SubScene anchor can never load its island: its Scene is null, it is a Distance anchor whose Source names no entity of the scene, "
+				"or its Proxy is the anchor or an ancestor of it, which the engine would disable with the island.",
+				"Set SubScene.Scene to the island's scene, SubScene.Source to the moving entity (or make the anchor Manual), and the Proxy to a "
+				"silhouette entity outside the anchor's ancestors." },
+			ValidationCodeInfo{ SubSceneNestedCode, "Error", false,
+				"A scene a SubScene names holds a SubScene (a world naming itself included): sub-scenes nest one level, so a placement leaves the "
+				"inner anchor out.",
+				"Move the anchor into the world scene, or stop naming that scene from a SubScene." },
+			ValidationCodeInfo{ SubSceneSettingsIgnoredCode, "Warning", false,
+				"A scene a SubScene names holds a scene setting its world keeps (Environment, Sky, PostProcess, Fog, Navigation, Wind, an Ocean "
+				"Water), which a placement leaves out, or a primary Camera or AudioListener, which it places as non-primary; one finding per "
+				"component.",
+				"Keep it for playing or editing the island alone, or move the setting into the world scene." },
 		};
 
 		// The code documentation lists exactly the codes, in order.
@@ -1516,6 +1538,86 @@ namespace Engine {
 			}
 		}
 
+		// The island `handle` as the checks read it: the open scene holding its file (its unsaved edits included), the checked scene
+		// itself when it names itself, else a scratch copy of its file in Repair mode (`scratch` keeps it); null when it names no
+		// scene file (ASSET_MISSING reports that) or the file cannot be loaded (the island's own check reports that).
+		static const Scene* FindSubSceneIsland(const EditorContext& editor, const CheckedScene& checked, const std::string& path, UUIDGenerator& ids,
+			Scope<Scene>& scratch)
+		{
+			if (path == checked.File)
+				return checked.Target;
+			if (editor.HasScene() && editor.GetScenePath().has_value() && std::string(editor.GetScenePath()->GetPath()) == path)
+				return &editor.GetScene();
+			for (const Utils::OpenSceneState& open : Utils::ListOpenScenes(editor))
+			{
+				if (open.Path.has_value() && std::string(open.Path->GetPath()) == path)
+				{
+					if (const Scene* scene = editor.FindScene(open.Id))
+						return scene;
+				}
+			}
+			const Result<VfsPath> file = VfsPath::Create("project", path);
+			if (!file)
+				return nullptr;
+			SceneSpecification specification;
+			specification.Name = std::string(file->GetStem());
+			specification.Registry = &editor.GetTypeRegistry();
+			specification.IdGenerator = &ids;
+			scratch = Scene::Create(specification);
+			LoadOptions options;
+			options.Mode = LoadMode::Repair;
+			options.RepairIdGenerator = &ids;
+			options.SourcePath = path;
+			LoadReport report;
+			if (!SceneSerializer::LoadFromFile(*scratch, editor.GetVfs(), *file, options, report))
+				return nullptr;
+			return scratch.get();
+		}
+
+		// The sub-scene checks of §13.7 (M50, Scene/SubSceneValidation.h): SUBSCENE_INVALID on each anchor of the scene, then the
+		// pass over the islands its anchors name (each once, in canonical order of their first anchor): SUBSCENE_NESTED and
+		// SUBSCENE_SETTINGS_IGNORED on the island's entities, in the island's file, their subject the naming scene's file (so two
+		// worlds naming one island report it for each). Not fixable.
+		static void CheckSubScenes(const EditorContext& editor, const CheckedScene& checked, std::vector<CollectedDiagnostic>& diagnostics)
+		{
+			const auto push = [&diagnostics](SubSceneIssue& issue, std::string file, std::string subject)
+			{
+				DiagnosticSite site;
+				site.File = std::move(file);
+				site.Entity = FormatOptionalUUID(issue.Entity);
+				site.Component = issue.Component;
+				site.Field = issue.Field;
+				site.Subject = std::move(subject);
+				diagnostics.push_back(MakeDiagnostic(issue.Code, issue.Severity, std::move(issue.Message), site, std::move(issue.Hint), false));
+			};
+			for (SubSceneIssue& issue : FindSubSceneIssues(*checked.Target))
+				push(issue, checked.File, {});
+
+			const AssetManager* assets = editor.GetEngine().GetAssetManager();
+			if (assets == nullptr)
+				return;
+			std::vector<AssetHandle> islands;
+			checked.Target->ForEachCanonical([&islands](ConstEntity entity)
+			{
+				const SubSceneComponent* subScene = entity.TryGetComponent<SubSceneComponent>();
+				if (subScene != nullptr && subScene->Scene.IsValid() && std::ranges::find(islands, subScene->Scene.GetHandle()) == islands.end())
+					islands.push_back(subScene->Scene.GetHandle());
+			});
+			for (const AssetHandle island : islands)
+			{
+				if (assets->GetAssetType(island) != AssetType::Scene)
+					continue;
+				const std::string path = assets->GetReferencePath(island);
+				UUIDGenerator ids = UUIDGenerator::CreateDeterministic(0);
+				Scope<Scene> scratch;
+				const Scene* scene = FindSubSceneIsland(editor, checked, path, ids, scratch);
+				if (scene == nullptr)
+					continue;
+				for (SubSceneIssue& issue : FindSubSceneIslandIssues(*scene, checked.File))
+					push(issue, path, checked.File);
+			}
+		}
+
 		static Status CheckRenderScene(const EditorContext& editor, const CheckedScene& checked, std::vector<CollectedDiagnostic>& diagnostics)
 		{
 			const auto render = EvaluateRenderSceneValidation(*checked.Target, *editor.GetEngine().GetAssetManager());
@@ -1819,6 +1921,8 @@ namespace Engine {
 			CheckSky(checked, diagnostics);
 			// M47 (phase 8's ledger: after M43's CheckStaticScenery and M45's CheckSky).
 			CheckWater(checked, diagnostics);
+			// M50 (phase 9's ledger: after M47's CheckWater, the first of the phase's checks).
+			CheckSubScenes(editor, checked, diagnostics);
 			return CheckRenderScene(editor, checked, diagnostics);
 		}
 

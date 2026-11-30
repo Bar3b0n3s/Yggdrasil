@@ -2,13 +2,19 @@
 
 #include "Editor/Viewport/EditorViewportHost.h"
 #include "EditorCore/ShownSceneTracker.h"
+#include "Engine/Asset/Asset.h"
+#include "Engine/Asset/AssetHandle.h"
 #include "Engine/Core/Base.h"
+#include "Engine/Core/UUIDGenerator.h"
 #include "Engine/Graphics/GpuRecreation.h"
 #include "Engine/Platform/Events.h"
 #include "Engine/Renderer/SceneRenderer.h"
 #include "Engine/Renderer/TemporalHistory.h"
+#include "Engine/Scene/RenderContextExtraction.h"
 
 #include <array>
+#include <cstddef>
+#include <map>
 #include <optional>
 #include <string>
 #include <vector>
@@ -22,6 +28,7 @@ namespace Engine {
 	class Scene;
 	class ViewportCapture;
 	struct RenderContext;
+	struct RenderExtractionRequest;
 
 	// EditorApp-owned adapter. All services are borrowed, main-thread-only and outlive this adapter.
 	// Each view owns its renderer and ImGui registration; Retire withdraws registrations before GPU teardown.
@@ -62,6 +69,15 @@ namespace Engine {
 	// long as that entity still exists (M21's milestone review); a shown scene replaced, or a session started or stopped,
 	// still cancels the views' clicks. M21 (C21.2, decision 24): a tile is picked as a sprite of its tilemap's entity, in the
 	// one draw order of the image's sprites and tilemaps, so a click on a tile selects its tilemap.
+	//
+	// M50 (Docs/Decisions/0069-m50-island-scenes-in-one-world.md decision 3G and its W50.2 record): the world context. While
+	// EditorViewportOptions::WorldContext names a world scene and the Scene view shows an edit scene (not the UI preview), Extract
+	// adds the context scenes around it (Scene/RenderContextExtraction.h): the world's islands in the world's tab, the world and
+	// its other islands in an island's tab. A context scene is the open tab holding its file (its unsaved edits show), else a
+	// preview scene loaded from its asset, kept while the context draws it and made again when the asset is reloaded, at most
+	// MaxWorldContextPreviews of them; they are released when the context is off, without a project and whenever the shown
+	// scene changes (a scene opened, closed or activated, play started or stopped). A click on a context item selects its anchor
+	// in the world's tab and clears the selection in an island's tab, resolved against the clicked image's context.
 	class EditorHostViewports final : public EditorViewportHost
 	{
 	public:
@@ -139,6 +155,8 @@ namespace Engine {
 			// M21: the sprite the click's pixel shows in the clicked image (PickSpriteAt when the pick was requested), the
 			// invalid UUID for none; selected before the mesh the GPU pick reads.
 			UUID Sprite{};
+			// M50: the clicked image's world-context cells (View::ContextCells).
+			std::vector<RenderContextCell> ContextCells{};
 		};
 		struct View
 		{
@@ -168,7 +186,18 @@ namespace Engine {
 			// delta time is the time since its previous render.
 			RenderViewHistory History{};
 			std::optional<double> LastRenderSeconds{};
+			// M50: the displayed image's world-context cells (RenderContextResult::Cells), held by reference in its static set, each
+			// with what a click on one of its items selects (invalid: nothing). Empty without a context.
+			std::vector<RenderContextCell> ContextCells{};
 		};
+		// M50: one preview scene of the world context, made from a scene asset that no open tab holds.
+		struct ContextPreview
+		{
+			AssetRef<Asset> Source{};   // the loaded asset it was made from; another one (a reload) makes it again
+			Scope<Scene> SceneObject{}; // null: the asset does not load as a scene (warned once)
+		};
+		// M50: the most preview scenes the world context keeps; islands beyond them are not drawn (warned once).
+		static constexpr size_t MaxWorldContextPreviews = 32;
 		[[nodiscard]] static size_t Index(ViewportView view);
 		// The size view `index` (0 the Scene view, 1 the Game view) renders at: the forced Game view's (ForceGameView: the game
 		// resolution, or the project's deterministic window size) whatever its panel does; otherwise the size its open panel
@@ -192,6 +221,14 @@ namespace Engine {
 		// M21: the project's sorting layers (SortingLayers.Layers), empty without a project.
 		[[nodiscard]] std::vector<std::string> GetSortingLayers() const;
 		[[nodiscard]] Status RenderView(size_t index, RenderContext& context, bool sceneChanged, ViewportCapture* capture);
+		// M50: the world context added to `snapshot`, the extraction of `viewScene` (the active edit scene, or the gizmo's preview
+		// of it) with `request`, its cells kept in m_ExtractedContextCells; the previews it no longer draws released.
+		void AppendWorldContext(RenderSnapshot& snapshot, const Scene& viewScene, const RenderExtractionRequest& request);
+		// M50: the preview scene of the scene asset `handle`, its world matrices current, made or made again from its loaded
+		// asset; null when it does not load as a scene or the previews are at their bound.
+		[[nodiscard]] const Scene* FindContextPreview(AssetHandle handle);
+		// M50: releases every preview scene.
+		void ReleaseContextPreviews();
 		[[nodiscard]] bool IsCursorLocked() const;
 	private:
 		EditorContext& m_Editor;
@@ -210,6 +247,15 @@ namespace Engine {
 		bool m_TrimAfterSubmission = false;       // the last Render ran out of memory: Submitted trims (M18, C18.4 decision 44)
 		bool m_GameForced = false;                // ForceGameView: the Game view renders whether or not its panel is displayed
 		GpuRecreationRegistration m_Recreation{}; // from Initialize until Retire
+		// M50: the world context's preview scenes by asset, the generator of their repairs' ids, the picks of the last Extract
+		// of the Scene view (RenderView moves them to the view), and whether the previews' bound was reported.
+		// Declared before the previews, whose scenes hold it (SceneSpecification::IdGenerator), so it outlives them.
+		UUIDGenerator m_ContextIds = UUIDGenerator::CreateDeterministic(0);
+		std::map<AssetHandle, ContextPreview> m_ContextPreviews{};
+		std::vector<RenderContextCell> m_ExtractedContextCells{};
+		// The Scene view's static decisions between its extractions (RenderContextCache).
+		RenderContextCache m_ContextCache{};
+		bool m_ContextBoundWarned = false;
 	};
 
 }

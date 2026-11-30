@@ -1,0 +1,211 @@
+"""Island scenes in one world through automation (Docs/Decisions/0069-m50-island-scenes-in-one-world.md decisions 3G,
+3H, 3I, 3J and 3L; Docs/Architecture.md §5.5 "Sub-scenes", §5.6, §12.1, §13.5, §13.7): an anchor authored with
+entity.update, its engine-written fields refused; play.state's subScenes and stats.get's counters across a lockstep
+crossing; Play of a world with an open island's unsaved edits; the scene view's world context, its item counts and
+viewport.pick through it; the three validation codes; and a pruned export that packages the island a world's anchor
+names.
+
+The Scene view renders at the editor's frames, so the rendering test waits, bounded by FRAME_WAIT_SECONDS, for the frame
+after a change to reach stats.get; no passing outcome depends on how long that takes.
+"""
+
+from __future__ import annotations
+
+import time
+import unittest
+from typing import Any, Callable
+
+from harness import AutomationTestCase, automation_config, engine_client
+
+FRAME_WAIT_SECONDS = 30.0
+WORLD = "Assets/Scenes/Main.scene"
+ISLAND = "Assets/Scenes/Landfall.scene"
+CUBE = "engine://Meshes/Cube"
+
+
+def island_ops() -> list[dict[str, Any]]:
+    """The island Landfall, in world space at the origin: a Static Quay over a Ground with a static collider and a Pier,
+    and a dynamic Gull."""
+    return [
+        {"method": "entity.create", "params": {"name": "Quay", "components": {"Static": {}}}},
+        {"method": "entity.create", "params": {"name": "Ground", "parent": "/Quay", "components": {
+            "Transform": {"Translation": [0, -0.5, 0], "Scale": [6, 1, 6]}, "MeshRenderer": {"Mesh": CUBE},
+            "RigidBody": {"Type": "Static"}, "BoxCollider": {"HalfExtents": [0.5, 0.5, 0.5]}}}},
+        {"method": "entity.create", "params": {"name": "Pier", "parent": "/Quay", "components": {
+            "Transform": {"Translation": [2, 0.5, 0]}, "MeshRenderer": {"Mesh": CUBE}}}},
+        {"method": "entity.create", "params": {"name": "Gull", "components": {
+            "Transform": {"Translation": [-2, 2, 0]}, "MeshRenderer": {"Mesh": CUBE}}}},
+    ]
+
+
+ISLAND_ENTITIES = 4
+
+
+def scene_view(client: engine_client.EngineClient) -> dict[str, Any]:
+    """stats.get's entry of the view named "scene"."""
+    return next(view for view in client.call("stats.get")["views"] if view["name"] == "scene")
+
+
+def open_scene_id(client: engine_client.EngineClient, path: str) -> int:
+    """The open-scene id of the open scene whose file is `path`."""
+    return next(entry["id"] for entry in client.call("scene.list")["scenes"] if entry["scene"]["path"] == path)
+
+
+class SubSceneTests(AutomationTestCase):
+    """A project whose Main.scene is a world with the anchor Landfall naming Landfall.scene."""
+
+    def make_world(self, renderer: str = "none", anchor: dict[str, Any] | None = None,
+                   keep_island_open: bool = False) -> engine_client.EngineClient:
+        """An editor with the island saved (left open in a tab with `keep_island_open`) and the world active and saved:
+        a primary camera, the Boat at (-30, 1, 0) and the anchor Landfall (`anchor` its SubScene, naming the island)."""
+        client, _ = self.open_editor_with_scene(renderer=renderer)
+        client.call("scene.save")
+        island = client.call("scene.new", {"path": ISLAND, "keepOpen": True})
+        client.call("edit.batch", {"label": "Landfall", "ops": island_ops()})
+        client.call("scene.save")
+        client.call("project.refreshAssets")
+        if not keep_island_open:
+            client.call("scene.close", {"scene": island["id"]})
+        client.call("scene.activate", {"scene": open_scene_id(client, WORLD)})
+        sub_scene = {"Scene": ISLAND, **(anchor or {})}
+        client.call("edit.batch", {"label": "World", "ops": [
+            {"method": "entity.create", "params": {"name": "Camera", "components": {
+                "Transform": {"Translation": [0, 6, 16], "EulerAngles": [-20, 0, 0]}, "Camera": {"Primary": True}}}},
+            {"method": "entity.create", "params": {"name": "Boat", "components": {
+                "Transform": {"Translation": [-30, 1, 0]}, "MeshRenderer": {"Mesh": CUBE}}}},
+            {"method": "entity.create", "params": {"name": "Landfall", "components": {"SubScene": sub_scene}}},
+        ]})
+        client.call("scene.save")
+        return client
+
+    def test_an_anchor_is_authored_through_entity_update_and_its_engine_fields_are_refused(self) -> None:
+        client = self.make_world()
+        client.call("entity.update", {"entity": "/Landfall", "components": {"SubScene": {
+            "Mode": "Distance", "Source": "/Boat", "Center": [1, 0, 2], "LoadDistance": 12, "UnloadDistance": 18,
+            "ActivationDelayTicks": 4, "LoadOnStart": True}}})
+        sub_scene = client.call("entity.get", {"entity": "/Landfall"})["entity"]["components"]["SubScene"]
+        self.assertEqual(sub_scene["Mode"], "Distance")
+        self.assertEqual((sub_scene["LoadDistance"], sub_scene["UnloadDistance"], sub_scene["ActivationDelayTicks"]),
+                         (12, 18, 4))
+        self.assertEqual(sub_scene["Center"], [1, 0, 2])
+        self.assertTrue(sub_scene["LoadOnStart"])
+        self.assertEqual((sub_scene["State"], sub_scene["ActivationTick"]), ("Unloaded", 0))
+        # State and ActivationTick are the engine's, and UnloadDistance is never below LoadDistance.
+        for refused in ({"State": "Loaded"}, {"ActivationTick": 9}, {"UnloadDistance": 5}):
+            with self.assertRaises(engine_client.EngineError, msg=str(refused)):
+                client.call("entity.update", {"entity": "/Landfall", "components": {"SubScene": refused}})
+        after = client.call("entity.get", {"entity": "/Landfall"})["entity"]["components"]["SubScene"]
+        self.assertEqual(after, sub_scene)
+
+    def test_play_state_and_stats_follow_a_lockstep_crossing(self) -> None:
+        client = self.make_world(anchor={"Mode": "Distance", "Source": "/Boat", "LoadDistance": 10,
+                                         "UnloadDistance": 15, "ActivationDelayTicks": 4})
+        client.call("play.start", {"lockstep": True})
+        try:
+            rows = client.call("play.state")["subScenes"]
+            self.assertEqual([(row["path"], row["scene"], row["state"]) for row in rows],
+                             [("/Landfall", ISLAND, "Unloaded")])
+            self.assertEqual(client.call("stats.get")["subScenesLoaded"], 0)
+            # The Boat sails within LoadDistance: the next tick asks for the island, placed ActivationDelayTicks later.
+            client.call("entity.update", {"entity": "/Boat", "target": "play",
+                                          "components": {"Transform": {"Translation": [-5, 1, 0]}}})
+            tick = client.call("play.state")["tick"]
+            client.call("play.step", {"ticks": 1, "render": "None"})
+            row = client.call("play.state")["subScenes"][0]
+            self.assertEqual((row["state"], row["activationTick"]), ("Preparing", tick + 4))
+            client.call("play.step", {"ticks": 4, "render": "None"})
+            row = client.call("play.state")["subScenes"][0]
+            self.assertEqual(row["state"], "Loaded")
+            stats = client.call("stats.get")
+            self.assertEqual((stats["subScenesLoaded"], stats["subSceneEntities"]), (1, ISLAND_ENTITIES))
+            client.call("entity.get", {"entity": "/Landfall/Gull", "target": "play"})
+            # Beyond UnloadDistance the island goes.
+            client.call("entity.update", {"entity": "/Boat", "target": "play",
+                                          "components": {"Transform": {"Translation": [-30, 1, 0]}}})
+            client.call("play.step", {"ticks": 1, "render": "None"})
+            self.assertEqual(client.call("play.state")["subScenes"][0]["state"], "Unloaded")
+            stats = client.call("stats.get")
+            self.assertEqual((stats["subScenesLoaded"], stats["subSceneEntities"]), (0, 0))
+        finally:
+            client.call("play.stop")
+        self.assertEqual(client.call("play.state")["subScenes"], [])
+
+    def test_play_places_an_open_island_with_its_unsaved_edits_and_a_recording_refuses_it(self) -> None:
+        client = self.make_world(anchor={"LoadOnStart": True}, keep_island_open=True)
+        client.call("entity.create", {"name": "Unsaved", "scene": open_scene_id(client, ISLAND)})
+        with self.assertRaises(engine_client.EngineError) as refused:
+            client.call("input.record", {"action": "Start", "scene": WORLD})
+        self.assert_engine_error(refused.exception, engine_client.INVALID_STATE)
+        client.call("play.start", {"lockstep": True})
+        try:
+            client.call("entity.get", {"entity": "/Landfall/Unsaved", "target": "play"})
+            self.assertEqual(client.call("play.state")["subScenes"][0]["state"], "Loaded")
+        finally:
+            client.call("play.stop")
+
+    def wait_for_scene_view(self, client: engine_client.EngineClient, condition: Callable[[dict[str, Any]], bool],
+                            what: str) -> dict[str, Any]:
+        """The Scene view's stats once `condition` holds, failing after FRAME_WAIT_SECONDS."""
+        deadline = time.monotonic() + FRAME_WAIT_SECONDS
+        while True:
+            view = scene_view(client)
+            if view["available"] and condition(view):
+                return view
+            if time.monotonic() > deadline:
+                self.fail(f"the Scene view did not report {what} within {FRAME_WAIT_SECONDS:.0f} s: {view}")
+
+    def test_the_world_context_draws_the_island_in_the_scene_view_and_picks_it_as_its_anchor(self) -> None:
+        if not self.require_gpu():
+            return
+        client = self.make_world(renderer="vulkan")
+        client.call("viewport.camera", {"position": [0, 4, 14], "target": [0, 0, 0]})
+        alone = self.wait_for_scene_view(client, lambda view: view["dynamicItems"] == 1, "the world's Boat alone")
+        self.assertEqual(alone["staticItems"], 0)
+        options = client.call("viewport.setOptions", {"worldContext": WORLD})
+        self.assertEqual(options["worldContext"], WORLD)
+        # The island's Gull draws as a dynamic item, its Quay's Ground and Pier as static ones by reference.
+        context = self.wait_for_scene_view(client, lambda view: view["dynamicItems"] == 2, "the island's Gull")
+        self.assertEqual(context["staticItems"], 2)
+        # viewport.pick through the context: the island's Ground, at the view's centre, is Landfall's.
+        size = client.call("viewport.pick", {"x": 0, "y": 0, "view": "scene"})
+        picked = client.call("viewport.pick", {"x": size["width"] // 2, "y": size["height"] // 2, "view": "scene"})
+        self.assertTrue(picked["raycast"]["hit"])
+        self.assertEqual(picked["raycast"]["entity"]["name"], "Landfall")
+        client.call("viewport.setOptions", {"worldContext": ""})
+        self.wait_for_scene_view(client, lambda view: view["dynamicItems"] == 1 and view["staticItems"] == 0,
+                                 "the world alone again")
+        self.assertFalse(client.call("viewport.pick", {"x": size["width"] // 2, "y": size["height"] // 2,
+                                                       "view": "scene"})["raycast"]["hit"])
+
+    def test_the_three_codes_through_project_validate(self) -> None:
+        client = self.make_world(anchor={"Mode": "Distance"})
+        # The island holds a primary camera (demoted at placement) and a SubScene (nested, left out).
+        client.call("scene.open", {"path": ISLAND, "keepOpen": True})
+        client.call("edit.batch", {"label": "Island settings", "ops": [
+            {"method": "entity.create", "params": {"name": "Lookout", "components": {"Camera": {"Primary": True}}}},
+            {"method": "entity.create", "params": {"name": "Inner", "components": {"SubScene": {"Scene": ISLAND}}}},
+        ]})
+        client.call("scene.save")
+        client.call("scene.activate", {"scene": open_scene_id(client, WORLD)})
+        diagnostics = client.call("project.validate")["diagnostics"]
+        found = {(diagnostic["code"], diagnostic["file"], diagnostic["severity"]) for diagnostic in diagnostics
+                 if diagnostic["code"].startswith("SUBSCENE_")}
+        self.assertEqual(found, {("SUBSCENE_INVALID", WORLD, "Warning"), ("SUBSCENE_NESTED", ISLAND, "Error"),
+                                 ("SUBSCENE_SETTINGS_IGNORED", ISLAND, "Warning")})
+
+    def test_a_pruned_export_packages_the_island_its_world_names(self) -> None:
+        client = self.make_world(anchor={"LoadOnStart": True})
+        client.call("project.setSettings", {"patch": {"StartScene": WORLD, "Export": {
+            "BuildScenes": [WORLD], "PruneUnreferenced": True}}})
+        report = client.call("project.export", {"config": automation_config()})
+        packaged = {entry["path"]: entry for entry in report["reachability"]["gameAssets"]}
+        self.assertIn(ISLAND, packaged)
+        self.assertEqual((packaged[ISLAND]["reason"], packaged[ISLAND]["from"]), ("Dependency", WORLD))
+        # Excluded, the island a build scene's anchor names refuses the export.
+        client.call("project.setSettings", {"patch": {"Export": {"Exclude": [ISLAND]}}})
+        with self.assertRaises(engine_client.EngineError):
+            client.call("project.export", {"config": automation_config()})
+
+
+if __name__ == "__main__":
+    unittest.main()

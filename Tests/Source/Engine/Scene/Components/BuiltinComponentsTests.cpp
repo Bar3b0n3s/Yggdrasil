@@ -46,8 +46,9 @@ namespace Engine {
 			// (Docs/Decisions/0062-m44-wheeled-vehicles.md decision 3) 66 and its WheeledVehicle and VehicleWheel 68, then M45's Sky
 			// (Docs/Decisions/0063-m45-sky-and-time-of-day.md decision 3) 69, then M46's RenderDistance and Wind
 			// (Docs/Decisions/0064-m46-mesh-lods-draw-distance-and-wind.md decisions 3C and 3F) 71, then M47's Water and Buoyancy
-			// (Docs/Decisions/0065-m47-water.md decision 3) 73.
-			static_assert(BuiltinComponents::Size == 73);
+			// (Docs/Decisions/0065-m47-water.md decision 3) 73; phase 9's in train order: M50's SubScene
+			// (Docs/Decisions/0069-m50-island-scenes-in-one-world.md decision 3A) 74.
+			static_assert(BuiltinComponents::Size == 74);
 			size_t count = 0;
 			ForEachType(BuiltinComponents{}, [&count]<typename T>()
 			{
@@ -65,6 +66,8 @@ namespace Engine {
 			static_assert(!TypeListContains<PreviousWorldTransformComponent, BuiltinComponents>);
 			static_assert(!TypeListContains<InterpolationResetTag, BuiltinComponents>);
 			static_assert(!TypeListContains<HierarchyStaticTag, BuiltinComponents>);
+			// M50 (Docs/Decisions/0069-m50-island-scenes-in-one-world.md decision 3B): an island member's anchor is runtime state.
+			static_assert(!TypeListContains<SubSceneMemberTag, BuiltinComponents>);
 			static_assert(!TypeListContains<HierarchyDisabledTag, BuiltinComponents>);
 			static_assert(!TypeListContains<PendingDestroyTag, BuiltinComponents>);
 			// M23 (C23.3, Docs/Decisions/0034-m23-contract.md decision 29): an Animator's sampled pose is runtime state.
@@ -115,6 +118,19 @@ namespace Engine {
 			CHECK_FALSE(PrefabLinkComponent{}.InstanceRoot.IsValid());
 			CHECK_FALSE(PrefabLinkComponent{}.OuterPrefabEntityID.IsValid());
 			CHECK(StaticComponent{}.Scope == StaticScope::Subtree);
+			// M50 (decision 3A).
+			const SubSceneComponent subScene;
+			CHECK_FALSE(subScene.Scene.IsValid());
+			CHECK(subScene.Mode == SubSceneMode::Manual);
+			CHECK_FALSE(subScene.LoadOnStart);
+			CHECK_FALSE(subScene.Source.IsValid());
+			CHECK(subScene.Center == glm::vec3(0.0f));
+			CHECK(subScene.LoadDistance == 500.0f);
+			CHECK(subScene.UnloadDistance == 600.0f);
+			CHECK(subScene.ActivationDelayTicks == 120);
+			CHECK_FALSE(subScene.Proxy.IsValid());
+			CHECK(subScene.State == SubSceneState::Unloaded);
+			CHECK(subScene.ActivationTick == 0);
 		}
 
 		TEST_CASE("BuiltinComponents: rendering defaults follow the component table")
@@ -740,6 +756,8 @@ namespace Engine {
 				"Prefab",
 				"PrefabLink",
 				"Static",
+				// M50 (Docs/Decisions/0069-m50-island-scenes-in-one-world.md decision 3A): in Core, after Static.
+				"SubScene",
 				"MeshRenderer",
 				"Camera",
 				"DirectionalLight",

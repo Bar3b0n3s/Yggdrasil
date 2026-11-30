@@ -24,7 +24,11 @@ namespace Engine {
 	// operations, not here: naming one is InvalidArgument. Hidden components are maintained by the engine (Prefab and
 	// PrefabLink by PrefabInstantiator, which keeps instance roots and links consistent, §6): they can be read here, but
 	// every write (add, remove, set, patch, field set) is InvalidArgument, so no validated write path can produce a
-	// structural defect. Main thread, like the scene. Static functions only.
+	// structural defect. M50 (Docs/Decisions/0069-m50-island-scenes-in-one-world.md decision 3A): the component's read-only
+	// stored fields (FieldMeta::ReadOnly; SubScene's State and ActivationTick) are the engine's: every write below keeps them (a
+	// JSON write that omits one keeps its value, the default for an added component) and refuses, InvalidState, one that
+	// would change it, so a round trip of the component's JSON still writes. Main thread, like the scene. Static functions
+	// only.
 	class ComponentAccess
 	{
 	public:
@@ -36,8 +40,8 @@ namespace Engine {
 		// Adds the component, default-initialized and then read from `initial` when it is not null (an object; missing fields
 		// keep their defaults). Errors: NotFound (unknown name); InvalidArgument (entity-level or Hidden component);
 		// InvalidState when the entity already has it, when a Requires component is missing or an Excludes component
-		// present (naming it), or when a UniquePerScene component already exists elsewhere in the scene; Validation for
-		// invalid `initial` values.
+		// present (naming it), when a UniquePerScene component already exists elsewhere in the scene, or when `initial` gives a
+		// read-only field a value other than its default; Validation for invalid `initial` values.
 		[[nodiscard]] static Status AddComponent(Entity entity, std::string_view component, const Json* initial,
 			const IFieldSchemaSource* schemas = nullptr);
 
@@ -45,8 +49,9 @@ namespace Engine {
 		// InvalidState when it is not Removable or another present component Requires it (naming it).
 		[[nodiscard]] static Status RemoveComponent(Entity entity, std::string_view component);
 
-		// Replaces every serialized field of the component with `value` (an object; missing fields reset to defaults).
-		// Errors: as GetComponentJson, plus InvalidArgument for a Hidden component and Validation.
+		// Replaces every serialized field of the component with `value` (an object; missing fields reset to defaults, but for
+		// read-only ones, which keep their values). Errors: as GetComponentJson, plus InvalidArgument for a Hidden component,
+		// InvalidState for a read-only field `value` changes, and Validation.
 		[[nodiscard]] static Status SetComponentJson(Entity entity, std::string_view component, const Json& value,
 			const IFieldSchemaSource* schemas = nullptr);
 

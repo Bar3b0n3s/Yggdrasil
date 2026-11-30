@@ -64,6 +64,9 @@ namespace Engine {
 		bool UiPreview = false; // M22 (decision 33): EditorViewportOptions::UiPreview
 		// M30 (Docs/Decisions/0045-m30-navigation.md decision 12): EditorViewportOptions::NavMesh
 		bool NavMesh = false;
+		// M50 (Docs/Decisions/0069-m50-island-scenes-in-one-world.md decision 3H): EditorViewportOptions::WorldContext, a project
+		// scene's path or "" for off
+		std::string WorldContext{};
 	};
 	struct ViewportSetOptionsResult
 	{
@@ -77,6 +80,7 @@ namespace Engine {
 		bool Mode2D = false;                    // M21: the scene view's 2D mode
 		bool UiPreview = false;                 // M22 (decision 33): EditorViewportOptions::UiPreview
 		bool NavMesh = false;                   // M30 (decision 12): EditorViewportOptions::NavMesh
+		std::string WorldContext{};             // M50 (decision 3H): EditorViewportOptions::WorldContext; "" off
 	};
 
 	namespace Automation {

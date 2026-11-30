@@ -535,6 +535,19 @@ namespace Engine {
 			return {};
 		}
 
+		// M50 (decision 3A): a Distance anchor unloads farther away than it loads, so its island never loads and unloads at once.
+		static void ValidateSubScene(const SubSceneComponent& subScene, ValidationContext& context)
+		{
+			if (subScene.UnloadDistance < subScene.LoadDistance)
+				context.Error("UnloadDistance", std::format("must be at least LoadDistance ({}), not {}", subScene.LoadDistance, subScene.UnloadDistance));
+		}
+
+		static void MakeSubSceneValid(SubSceneComponent& subScene, Random& /*random*/)
+		{
+			if (subScene.UnloadDistance < subScene.LoadDistance)
+				std::swap(subScene.LoadDistance, subScene.UnloadDistance);
+		}
+
 	}
 
 	void RegisterCoreComponents(TypeRegistry& registry)
@@ -659,6 +672,43 @@ namespace Engine {
 			.Version(1)
 			.Field("Scope", &StaticComponent::Scope,
 				"What the component covers: the entity and its descendants, the entity alone, or nothing below it (an opt-out inside a static subtree).");
+
+		// M50 (Docs/Decisions/0069-m50-island-scenes-in-one-world.md decision 3A; ADR 0060's phase 9 ledger): after Static.
+		registry.Enum<SubSceneMode>("SubSceneMode", "What loads a SubScene anchor's island.")
+			.Entry(SubSceneMode::Manual, "Manual", "SubScene:Load and SubScene:Unload, or LoadOnStart at the session's start.")
+			.Entry(SubSceneMode::Distance, "Distance",
+				"The Source entity coming within LoadDistance of Center loads it, and going beyond UnloadDistance unloads it.");
+		registry.Enum<SubSceneState>("SubSceneState", "Where a SubScene anchor's island is; written by the engine only.")
+			.Entry(SubSceneState::Unloaded, "Unloaded", "No island is under the anchor.")
+			.Entry(SubSceneState::Preparing, "Preparing", "A load was requested: the island is placed at ActivationTick.")
+			.Entry(SubSceneState::Loaded, "Loaded", "The island is placed under the anchor.")
+			.Entry(SubSceneState::Unloading, "Unloading", "An unload was requested: the island is destroyed at the next SubScenes phase.")
+			.Entry(SubSceneState::Failed, "Failed", "The last load failed (a null or unreadable scene, the entity cap); a new load retries.");
+
+		RegisterComponent<SubSceneComponent>(registry, "SubScene",
+			"An anchor whose island, another scene, a play session places under it at a tick the simulation fixes, by script, by distance or at "
+			"the start, and destroys again at an unload; the island's entities get ids derived from the anchor's.")
+			.Category("Core")
+			.Version(1)
+			.Field("Scene", &SubSceneComponent::Scene,
+				"The island: a scene authored in world space, placed under this anchor (keep the anchor's transform the identity).")
+			.Field("Mode", &SubSceneComponent::Mode, "What loads the island: scripts (Manual) or the Source entity's distance (Distance).")
+			.Field("LoadOnStart", &SubSceneComponent::LoadOnStart, "A Manual anchor's island is placed at the session's start, with the world.")
+			.Field("Source", &SubSceneComponent::Source, "Distance's moving entity (the boat, the player), whose world position is measured.")
+			.Field("Center", &SubSceneComponent::Center, "The point Distance measures to, in the anchor's space.", { .Unit = "m" })
+			.Field("LoadDistance", &SubSceneComponent::LoadDistance, "Distance loads the island when Source comes within this distance of Center.",
+				{ .Min = 0.0, .Unit = "m" })
+			.Field("UnloadDistance", &SubSceneComponent::UnloadDistance,
+				"Distance unloads the island when Source goes beyond this distance of Center; at least LoadDistance.", { .Min = 0.0, .Unit = "m" })
+			.Field("ActivationDelayTicks", &SubSceneComponent::ActivationDelayTicks,
+				"World ticks from a load request to the island's placement: the window its preparation has.",
+				{ .Min = static_cast<double>(MinSubSceneActivationDelayTicks), .Max = static_cast<double>(MaxSubSceneActivationDelayTicks), .Unit = "ticks" })
+			.Field("Proxy", &SubSceneComponent::Proxy, "The island's far silhouette, which the engine disables while the island is loaded; null for none.")
+			.Field("State", &SubSceneComponent::State, "Where the island is; written by the engine only.", { .ReadOnly = true })
+			.Field("ActivationTick", &SubSceneComponent::ActivationTick,
+				"The world tick the pending or last load placed, or places, the island at; written by the engine only.", { .Unit = "ticks", .ReadOnly = true })
+			.Validate(&Utils::ValidateSubScene)
+			.Generate(&Utils::MakeSubSceneValid);
 	}
 
 }

@@ -1,0 +1,504 @@
+#include "TestsPCH.h"
+#include "Engine/Scene/RenderContextExtraction.h"
+
+#include "Engine/Asset/BuiltinAssets.h"
+#include "Engine/Core/UUIDGenerator.h"
+#include "Engine/Reflection/TypeRegistry.h"
+#include "Engine/Renderer/RenderSnapshot.h"
+#include "Engine/Renderer/RenderStaticSet.h"
+#include "Engine/Scene/Components/DirectionalLightComponent.h"
+#include "Engine/Scene/Components/EnvironmentComponent.h"
+#include "Engine/Scene/Components/FogComponent.h"
+#include "Engine/Scene/Components/MeshRendererComponent.h"
+#include "Engine/Scene/Components/SkyComponent.h"
+#include "Engine/Scene/Components/StaticComponent.h"
+#include "Engine/Scene/Components/SubSceneComponent.h"
+#include "Engine/Scene/Components/TransformComponent.h"
+#include "Engine/Scene/Components/WaterComponent.h"
+#include "Engine/Scene/Components/WindComponent.h"
+#include "Engine/Scene/Entity.h"
+#include "Engine/Scene/RenderExtraction.h"
+#include "Engine/Scene/Scene.h"
+#include "Engine/Scene/SceneSerializer.h"
+#include "Engine/Scene/SubScenes.h"
+#include "Engine/Scene/TransformSystem.h"
+#include "Support/SceneTestFixture.h"
+
+#include <doctest/doctest.h>
+#include <glm/gtc/epsilon.hpp>
+#include <glm/gtc/quaternion.hpp>
+#include <nlohmann/json.hpp>
+
+#include <algorithm>
+#include <optional>
+#include <string>
+#include <string_view>
+#include <vector>
+
+// The scene view's world context (M50, Docs/Decisions/0069-m50-island-scenes-in-one-world.md decision 3G): the plan of the scenes
+// around a world's tab and an island's tab, and their items joining the view's snapshot.
+
+namespace Engine {
+
+	namespace {
+
+		constexpr AssetHandle WorldHandle{ 0x50c0de0000 };
+		constexpr AssetHandle LandfallHandle{ 0x50c0de0001 };
+		constexpr AssetHandle RidgebackHandle{ 0x50c0de0002 };
+
+		void AddCube(Entity entity)
+		{
+			MeshRendererComponent renderer;
+			renderer.Mesh.SetHandle(BuiltinAssetHandles::CubeMesh);
+			entity.AddComponent<MeshRendererComponent>(renderer);
+		}
+
+		Entity AddEntity(Scene& scene, std::string_view name, const glm::vec3& position)
+		{
+			const Entity entity = scene.CreateEntity(std::string(name));
+			entity.Patch<TransformComponent>([position](TransformComponent& transform)
+			{
+				transform.Translation = position;
+			});
+			return entity;
+		}
+
+		Entity AddMesh(Scene& scene, std::string_view name, const glm::vec3& position)
+		{
+			const Entity entity = AddEntity(scene, name, position);
+			AddCube(entity);
+			return entity;
+		}
+
+		Entity AddAnchor(Scene& world, std::string_view name, AssetHandle island, const glm::vec3& position, UUID proxy = UUID())
+		{
+			const Entity anchor = AddEntity(world, name, position);
+			SubSceneComponent subScene;
+			subScene.Scene.SetHandle(island);
+			subScene.Proxy = proxy;
+			anchor.AddComponent<SubSceneComponent>(subScene);
+			return anchor;
+		}
+
+		const MeshDrawItem* FindItem(const RenderSnapshot& snapshot, const glm::vec3& position)
+		{
+			const auto found = std::ranges::find_if(snapshot.Meshes, [&position](const MeshDrawItem& item)
+			{
+				return glm::vec3(item.World[3]) == position;
+			});
+			return found != snapshot.Meshes.end() ? &*found : nullptr;
+		}
+
+		UUID PickOf(const RenderSnapshot& snapshot, const MeshDrawItem& item)
+		{
+			return item.PickId == 0 ? UUID() : snapshot.PickTable[item.PickId - 1];
+		}
+
+		const MeshDrawItem* FindEntityItem(const RenderSnapshot& snapshot, UUID entity)
+		{
+			const auto found = std::ranges::find(snapshot.Meshes, entity, &MeshDrawItem::Entity);
+			return found != snapshot.Meshes.end() ? &*found : nullptr;
+		}
+
+		Entity AddWater(Scene& scene, std::string_view name, WaterShape shape, const glm::vec3& position)
+		{
+			const Entity entity = AddEntity(scene, name, position);
+			entity.AddComponent<WaterComponent>(WaterComponent{ .Shape = shape });
+			return entity;
+		}
+
+		// A copy of `scene` with the same entity ids, as scene.save {path} writes one.
+		Scope<Scene> CopyScene(const Scene& scene, const TypeRegistry& registry, UUIDGenerator& ids, std::string_view name)
+		{
+			Scope<Scene> copy = Scene::Create({ .Name = std::string(name), .Seed = 0, .Registry = &registry, .IdGenerator = &ids, .Runtime = false });
+			const Result<Json> document = SceneSerializer::ToJson(scene);
+			REQUIRE(document.has_value());
+			LoadReport report;
+			REQUIRE(SceneSerializer::FromJson(*copy, *document, {}, report).has_value());
+			static_cast<void>(TransformSystem::Update(*copy));
+			return copy;
+		}
+
+		bool HoldsCell(const RenderSnapshot& snapshot, const Ref<const RenderStaticCell>& cell)
+		{
+			return snapshot.StaticSet != nullptr && std::ranges::find(snapshot.StaticSet->Cells, cell) != snapshot.StaticSet->Cells.end();
+		}
+
+	}
+
+	TEST_SUITE("Scene")
+	{
+		// Decision 3G: in the world's tab each anchor's island joins in place, its dynamic items picked as the anchor (the anchor's
+		// own PickTable entry when it draws itself) and its static cells by reference, their picks mapped to the anchor; in an
+		// island's tab the world (with the settings the island lacks, its Proxy for the island left out) and the other islands
+		// join around it at the inverse of its anchor, none of them pickable. An anchor naming its own world draws nothing.
+		TEST_CASE("RenderContextExtraction: a world's islands and an island's world join the view, picked as their anchors")
+		{
+			const Scope<TypeRegistry> registry = Test::CreateBuiltinRegistry();
+			UUIDGenerator ids = UUIDGenerator::CreateDeterministic(0xc0de);
+			const auto makeScene = [&registry, &ids](std::string_view name)
+			{
+				return Scene::Create({ .Name = std::string(name), .Seed = 0, .Registry = registry.get(), .IdGenerator = &ids, .Runtime = false });
+			};
+			const Scope<Scene> world = makeScene("World");
+			static_cast<void>(AddMesh(*world, "Sea", glm::vec3(0.0f, -1.0f, 0.0f)));
+			world->CreateEntity("Sun").AddComponent<DirectionalLightComponent>();
+			world->CreateEntity("Haze").AddComponent<FogComponent>();
+			const Entity lighthouse = AddMesh(*world, "Lighthouse", glm::vec3(-40.0f, 0.0f, 0.0f));
+			lighthouse.AddComponent<StaticComponent>();
+			const Entity far = AddMesh(*world, "LandfallFar", glm::vec3(0.0f, 0.0f, -3.0f));
+			const Entity landfall = AddAnchor(*world, "Landfall", LandfallHandle, glm::vec3(0.0f), far.GetUUID());
+			const Entity ridgeback = AddAnchor(*world, "Ridgeback", RidgebackHandle, glm::vec3(100.0f, 0.0f, 0.0f));
+			AddCube(ridgeback); // the anchor draws itself: its PickTable entry is the one its island's items share
+			static_cast<void>(AddAnchor(*world, "Itself", WorldHandle, glm::vec3(0.0f, 50.0f, 0.0f)));
+			const Scope<Scene> landfallIsland = makeScene("Landfall");
+			static_cast<void>(AddMesh(*landfallIsland, "Quay", glm::vec3(1.0f, 0.0f, 0.0f)));
+			const Entity rock = AddMesh(*landfallIsland, "Rock", glm::vec3(5.0f, 0.0f, 0.0f));
+			rock.AddComponent<StaticComponent>();
+			const Scope<Scene> ridgebackIsland = makeScene("Ridgeback");
+			const Entity gull = AddMesh(*ridgebackIsland, "Gull", glm::vec3(2.0f, 0.0f, 0.0f));
+			for (Scene* scene : { world.get(), landfallIsland.get(), ridgebackIsland.get() })
+				static_cast<void>(TransformSystem::Update(*scene));
+			std::vector<AssetHandle> asked;
+			const auto findIsland = [&](AssetHandle handle) -> const Scene*
+			{
+				asked.push_back(handle);
+				return handle == LandfallHandle ? landfallIsland.get() : handle == RidgebackHandle ? ridgebackIsland.get()
+																								   : nullptr;
+			};
+			const RenderExtractionRequest request{ .Camera = RenderCameraSource::Explicit, .Width = 64, .Height = 64, .Flags = RenderViewFlags::Picking };
+
+			// The world's tab.
+			const std::vector<RenderContextScene> islands = PlanRenderContext(*world, WorldHandle, true, AssetHandle(), findIsland);
+			CHECK(asked == std::vector<AssetHandle>{ LandfallHandle, RidgebackHandle });
+			REQUIRE(islands.size() == 2);
+			CHECK(islands[0].Source == landfallIsland.get());
+			CHECK(islands[0].PickAs == landfall.GetUUID());
+			CHECK(islands[0].Hidden.empty());
+			CHECK(islands[1].Placement[3] == glm::vec4(100.0f, 0.0f, 0.0f, 1.0f));
+			Result<RenderSnapshot> worldView = ExtractRenderSnapshot(*world, request);
+			REQUIRE(worldView.has_value());
+			const size_t worldMeshes = worldView->Meshes.size();
+			const size_t worldPicks = worldView->PickTable.size();
+			const RenderContextResult added = AppendRenderContext(*worldView, *world, islands, request);
+			CHECK(added.Items == 3);
+			CHECK(worldView->Meshes.size() == worldMeshes + 2);
+			// Landfall's pick is new; Ridgeback's is its own mesh's.
+			CHECK(worldView->PickTable.size() == worldPicks + 1);
+			const MeshDrawItem* quay = FindItem(*worldView, glm::vec3(1.0f, 0.0f, 0.0f));
+			const MeshDrawItem* placedGull = FindItem(*worldView, glm::vec3(102.0f, 0.0f, 0.0f));
+			const MeshDrawItem* ridgebackMesh = FindItem(*worldView, glm::vec3(100.0f, 0.0f, 0.0f));
+			REQUIRE(quay != nullptr);
+			REQUIRE(placedGull != nullptr);
+			REQUIRE(ridgebackMesh != nullptr);
+			CHECK(PickOf(*worldView, *quay) == landfall.GetUUID());
+			CHECK(PickOf(*worldView, *placedGull) == ridgeback.GetUUID());
+			CHECK(placedGull->PickId == ridgebackMesh->PickId);
+			CHECK(placedGull->Entity == DeriveSubSceneEntityID(ridgeback.GetUUID(), gull.GetUUID()));
+			// The world tab draws the world as authored, its Proxies included.
+			CHECK(FindItem(*worldView, glm::vec3(0.0f, 0.0f, -3.0f)) != nullptr);
+			// The rock's static cell joins by reference beside the world's own; a pick of it selects Landfall.
+			const Ref<const RenderStaticSet> islandCells = landfallIsland->RefreshStaticSet();
+			const Ref<const RenderStaticSet> worldCells = world->RefreshStaticSet();
+			REQUIRE(islandCells != nullptr);
+			REQUIRE(worldCells != nullptr);
+			REQUIRE(islandCells->Cells.size() == 1);
+			REQUIRE(worldCells->Cells.size() == 1);
+			CHECK(HoldsCell(*worldView, islandCells->Cells.front()));
+			CHECK(HoldsCell(*worldView, worldCells->Cells.front()));
+			CHECK(worldView->StaticSet->Cells.size() == 2);
+			REQUIRE(added.Cells.size() == 1);
+			CHECK(added.Cells.front().Cell == islandCells->Cells.front());
+			CHECK(ResolveRenderContextPick(added.Cells, rock.GetUUID()) == std::optional<UUID>(landfall.GetUUID()));
+			CHECK_FALSE(ResolveRenderContextPick(added.Cells, lighthouse.GetUUID()).has_value());
+
+			// Landfall's tab: the world and Ridgeback around it, at the inverse of Landfall's anchor, with the world's sun and fog,
+			// and without Landfall's proxy, which Play disables while the island is loaded.
+			asked.clear();
+			const std::vector<RenderContextScene> around = PlanRenderContext(*world, WorldHandle, false, LandfallHandle, findIsland);
+			CHECK(asked == std::vector<AssetHandle>{ RidgebackHandle });
+			REQUIRE(around.size() == 2);
+			CHECK(around[0].Source == world.get());
+			CHECK(around[0].LendsSettings);
+			CHECK(around[0].Hidden == std::vector<UUID>{ far.GetUUID() });
+			CHECK(around[1].Source == ridgebackIsland.get());
+			CHECK_FALSE(around[1].PickAs.IsValid());
+			Result<RenderSnapshot> islandView = ExtractRenderSnapshot(*landfallIsland, request);
+			REQUIRE(islandView.has_value());
+			CHECK(islandView->Lights.empty());
+			CHECK_FALSE(islandView->Fog.Enabled);
+			const RenderContextResult aroundAdded = AppendRenderContext(*islandView, *landfallIsland, around, request);
+			CHECK(aroundAdded.Items == 4); // the sea, Ridgeback's own mesh, the lighthouse's cell and the gull
+			const MeshDrawItem* sea = FindItem(*islandView, glm::vec3(0.0f, -1.0f, 0.0f));
+			const MeshDrawItem* farGull = FindItem(*islandView, glm::vec3(102.0f, 0.0f, 0.0f));
+			REQUIRE(sea != nullptr);
+			REQUIRE(farGull != nullptr);
+			CHECK(sea->PickId == 0);
+			CHECK(farGull->PickId == 0);
+			CHECK(FindItem(*islandView, glm::vec3(0.0f, 0.0f, -3.0f)) == nullptr);
+			REQUIRE(islandView->Lights.size() == 1);
+			CHECK(islandView->Lights.front().Type == RenderLightType::Directional);
+			CHECK(islandView->Fog.Enabled);
+			// The world's static cell joins by reference too (Landfall's anchor is the identity); a pick of it selects nothing.
+			CHECK(HoldsCell(*islandView, worldCells->Cells.front()));
+			const std::optional<UUID> lighthousePick = ResolveRenderContextPick(aroundAdded.Cells, lighthouse.GetUUID());
+			REQUIRE(lighthousePick.has_value());
+			CHECK_FALSE(lighthousePick->IsValid());
+			// The world is salted as Landfall's anchor in Landfall's tab, so its items never share an id with the island's.
+			CHECK(sea->Entity != world->FindEntityByPath("/Sea").GetUUID());
+
+			// Ridgeback's tab: its anchor is not the identity, so the world's static cell draws as dynamic items, placed.
+			const std::vector<RenderContextScene> aroundRidgeback = PlanRenderContext(*world, WorldHandle, false, RidgebackHandle, findIsland);
+			REQUIRE(aroundRidgeback.size() == 2);
+			CHECK(aroundRidgeback[1].Source == landfallIsland.get());
+			CHECK(aroundRidgeback[1].Placement[3] == glm::vec4(-100.0f, 0.0f, 0.0f, 1.0f));
+			Result<RenderSnapshot> ridgebackView = ExtractRenderSnapshot(*ridgebackIsland, request);
+			REQUIRE(ridgebackView.has_value());
+			static_cast<void>(AppendRenderContext(*ridgebackView, *ridgebackIsland, aroundRidgeback, request));
+			CHECK(FindItem(*ridgebackView, glm::vec3(-140.0f, 0.0f, 0.0f)) != nullptr);
+			CHECK(FindItem(*ridgebackView, glm::vec3(-95.0f, 0.0f, 0.0f)) != nullptr); // Landfall's rock, copied
+			CHECK_FALSE(HoldsCell(*ridgebackView, worldCells->Cells.front()));
+
+			// An island no anchor names, and the world's own asset as the active one, get no context.
+			CHECK(PlanRenderContext(*world, WorldHandle, false, AssetHandle(0x5150), findIsland).empty());
+			CHECK(PlanRenderContext(*world, WorldHandle, false, WorldHandle, findIsland).empty());
+		}
+
+		// The W50.2 review (finding 3): entity ids are unique only within a scene, and a scene saved as a copy keeps them. A context
+		// static cell joins the view's set by reference only when it holds no entity of the view's scene or of a cell joined
+		// before it; otherwise it is copied as dynamic items, salted and picked as its scene's anchor. So in the world's tab a
+		// click on each copy selects its own anchor, and in an island's tab a click on the island's own rock selects it and the
+		// selection outlines its own cell alone, never the copy's.
+		TEST_CASE("RenderContextExtraction: islands that share entity ids keep every pick and outline in one scene")
+		{
+			const Scope<TypeRegistry> registry = Test::CreateBuiltinRegistry();
+			UUIDGenerator ids = UUIDGenerator::CreateDeterministic(0xc0df);
+			const Scope<Scene> world = Scene::Create({ .Name = "World", .Seed = 0, .Registry = registry.get(), .IdGenerator = &ids, .Runtime = false });
+			const Entity coveA = AddAnchor(*world, "CoveA", LandfallHandle, glm::vec3(0.0f));
+			const Entity coveB = AddAnchor(*world, "CoveB", RidgebackHandle, glm::vec3(0.0f));
+			const Scope<Scene> islandA = Scene::Create({ .Name = "CoveA", .Seed = 0, .Registry = registry.get(), .IdGenerator = &ids, .Runtime = false });
+			const Entity rock = AddMesh(*islandA, "Rock", glm::vec3(5.0f, 0.0f, 0.0f));
+			rock.AddComponent<StaticComponent>();
+			for (Scene* scene : { world.get(), islandA.get() })
+				static_cast<void>(TransformSystem::Update(*scene));
+			const Scope<Scene> islandB = CopyScene(*islandA, *registry, ids, "CoveB");
+			REQUIRE(islandB->FindEntityByID(rock.GetUUID()).IsValid());
+			const auto findIsland = [&](AssetHandle handle) -> const Scene*
+			{
+				return handle == LandfallHandle ? islandA.get() : handle == RidgebackHandle ? islandB.get()
+																							: nullptr;
+			};
+			const RenderExtractionRequest request{ .Camera = RenderCameraSource::Explicit, .Width = 64, .Height = 64, .Flags = RenderViewFlags::Picking };
+			const Ref<const RenderStaticSet> cellsA = islandA->RefreshStaticSet();
+			const Ref<const RenderStaticSet> cellsB = islandB->RefreshStaticSet();
+			REQUIRE(cellsA->Cells.size() == 1);
+			REQUIRE(cellsB->Cells.size() == 1);
+
+			// The world's tab: cove A's cell joins by reference; cove B's, holding the same id, is copied and picked as cove B.
+			Result<RenderSnapshot> worldView = ExtractRenderSnapshot(*world, request);
+			REQUIRE(worldView.has_value());
+			const RenderContextResult added = AppendRenderContext(*worldView, *world, PlanRenderContext(*world, WorldHandle, true, AssetHandle(), findIsland), request);
+			CHECK(HoldsCell(*worldView, cellsA->Cells.front()));
+			CHECK_FALSE(HoldsCell(*worldView, cellsB->Cells.front()));
+			CHECK(ResolveRenderContextPick(added.Cells, rock.GetUUID()) == std::optional<UUID>(coveA.GetUUID()));
+			const MeshDrawItem* copied = FindEntityItem(*worldView, DeriveSubSceneEntityID(coveB.GetUUID(), rock.GetUUID()));
+			REQUIRE(copied != nullptr);
+			CHECK(PickOf(*worldView, *copied) == coveB.GetUUID());
+
+			// Cove A's tab, its rock selected: the copy's cell never joins by reference, so a pick of the rock is the island's
+			// own and the outline (the selection's static items) marks its own cell alone.
+			RenderExtractionRequest selecting = request;
+			selecting.SelectedEntities = { rock.GetUUID() };
+			Result<RenderSnapshot> islandView = ExtractRenderSnapshot(*islandA, selecting);
+			REQUIRE(islandView.has_value());
+			const RenderContextResult around = AppendRenderContext(*islandView, *islandA, PlanRenderContext(*world, WorldHandle, false, LandfallHandle, findIsland), selecting);
+			CHECK_FALSE(HoldsCell(*islandView, cellsB->Cells.front()));
+			CHECK_FALSE(ResolveRenderContextPick(around.Cells, rock.GetUUID()).has_value());
+			CHECK(std::ranges::count(islandView->StaticSet->Cells, cellsA->Cells.front()) == 1);
+			const MeshDrawItem* copy = FindEntityItem(*islandView, DeriveSubSceneEntityID(coveB.GetUUID(), rock.GetUUID()));
+			REQUIRE(copy != nullptr);
+			CHECK(copy->PickId == 0);
+			CHECK(std::ranges::count(islandView->SelectedEntities, copy->Entity) == 0);
+
+			// The decisions are kept between extractions while nothing they read changes (the review's finding 7).
+			RenderContextCache cache;
+			Result<RenderSnapshot> first = ExtractRenderSnapshot(*world, request);
+			REQUIRE(first.has_value());
+			const std::vector<RenderContextScene> plan = PlanRenderContext(*world, WorldHandle, true, AssetHandle(), findIsland);
+			const RenderContextResult firstAdded = AppendRenderContext(*first, *world, plan, request, &cache);
+			REQUIRE(cache.ViewScene == world.get());
+			const std::vector<uint8_t> decided = cache.ByReference;
+			Result<RenderSnapshot> second = ExtractRenderSnapshot(*world, request);
+			REQUIRE(second.has_value());
+			const RenderContextResult secondAdded = AppendRenderContext(*second, *world, plan, request, &cache);
+			CHECK(cache.ByReference == decided);
+			CHECK(secondAdded.Cells.size() == firstAdded.Cells.size());
+			CHECK(second->StaticSet->Cells == first->StaticSet->Cells);
+		}
+
+		// The W50.2 review (findings 4, 6d, 6e and 11): in an island's tab the world lends what the island lacks as Play shows the
+		// island placed: its sky with the sun's role resolved and driven over the view's lights, its wind and its environment's
+		// rotation turned and its fog's base moved with the placement (the environment's rotation: the W50.3 review's finding 2),
+		// and its waters, unless the island holds its own Ocean (a pond does not hide the sea). An island's own Environment keeps
+		// its rotation. A static Proxy's cell is copied without the Proxy. A second anchor naming the island being edited draws
+		// nothing.
+		TEST_CASE("RenderContextExtraction: an island's view borrows the world's sky, wind, fog and waters, placed, unless it holds its own")
+		{
+			const Scope<TypeRegistry> registry = Test::CreateBuiltinRegistry();
+			UUIDGenerator ids = UUIDGenerator::CreateDeterministic(0xc0e0);
+			const auto makeScene = [&registry, &ids](std::string_view name)
+			{
+				return Scene::Create({ .Name = std::string(name), .Seed = 0, .Registry = registry.get(), .IdGenerator = &ids, .Runtime = false });
+			};
+			const Scope<Scene> world = makeScene("World");
+			const Entity sun = world->CreateEntity("Sun");
+			sun.AddComponent<DirectionalLightComponent>();
+			sun.Patch<TransformComponent>([](TransformComponent& transform)
+			{
+				transform.Rotation = glm::angleAxis(glm::radians(20.0f), glm::vec3(0.0f, 1.0f, 0.0f)) * glm::angleAxis(glm::radians(-40.0f), glm::vec3(1.0f, 0.0f, 0.0f));
+			});
+			world->CreateEntity("Sky").AddComponent<SkyComponent>(SkyComponent{ .Sun = sun.GetUUID() });
+			world->CreateEntity("Weather").AddComponent<WindComponent>(WindComponent{ .Direction = glm::vec3(1.0f, 0.0f, 0.0f) });
+			world->CreateEntity("Haze").AddComponent<FogComponent>(FogComponent{ .BaseHeight = 2.0f });
+			world->CreateEntity("Lighting").AddComponent<EnvironmentComponent>(EnvironmentComponent{ .Environment = {}, .Rotation = 30.0f });
+			static_cast<void>(AddWater(*world, "Sea", WaterShape::Ocean, glm::vec3(0.0f)));
+			static_cast<void>(AddWater(*world, "Lagoon", WaterShape::Rectangle, glm::vec3(30.0f, 0.0f, 0.0f)));
+			// Landfall's Proxy is static scenery beside the world's static lighthouse, in one cell.
+			const Entity scenery = AddEntity(*world, "Scenery", glm::vec3(0.0f));
+			scenery.AddComponent<StaticComponent>();
+			const Entity far = AddMesh(*world, "LandfallFar", glm::vec3(4.0f, 0.0f, 4.0f));
+			REQUIRE(world->SetParent(far, scenery).has_value());
+			const Entity lighthouse = AddMesh(*world, "Lighthouse", glm::vec3(8.0f, 0.0f, 8.0f));
+			REQUIRE(world->SetParent(lighthouse, scenery).has_value());
+			// Landfall's anchor is raised 10 m and turned 90 degrees; a second anchor names Landfall too.
+			const Entity landfall = AddAnchor(*world, "Landfall", LandfallHandle, glm::vec3(0.0f, 10.0f, 0.0f), far.GetUUID());
+			landfall.Patch<TransformComponent>([](TransformComponent& transform)
+			{
+				transform.Rotation = glm::angleAxis(glm::radians(90.0f), glm::vec3(0.0f, 1.0f, 0.0f));
+			});
+			static_cast<void>(AddAnchor(*world, "LandfallAgain", LandfallHandle, glm::vec3(500.0f, 0.0f, 0.0f)));
+			static_cast<void>(AddAnchor(*world, "Ridgeback", RidgebackHandle, glm::vec3(0.0f)));
+			const Scope<Scene> landfallIsland = makeScene("Landfall");
+			static_cast<void>(AddWater(*landfallIsland, "RockPool", WaterShape::Rectangle, glm::vec3(1.0f, 0.0f, 0.0f)));
+			const Scope<Scene> ridgebackIsland = makeScene("Ridgeback");
+			static_cast<void>(AddWater(*ridgebackIsland, "OwnSea", WaterShape::Ocean, glm::vec3(0.0f)));
+			ridgebackIsland->CreateEntity("OwnLighting").AddComponent<EnvironmentComponent>(EnvironmentComponent{ .Environment = {}, .Rotation = 15.0f });
+			for (Scene* scene : { world.get(), landfallIsland.get(), ridgebackIsland.get() })
+				static_cast<void>(TransformSystem::Update(*scene));
+			const auto findIsland = [&](AssetHandle handle) -> const Scene*
+			{
+				return handle == LandfallHandle ? landfallIsland.get() : handle == RidgebackHandle ? ridgebackIsland.get()
+																								   : nullptr;
+			};
+			const RenderExtractionRequest request{ .Camera = RenderCameraSource::Explicit, .Width = 64, .Height = 64, .Flags = RenderViewFlags::Picking };
+			Result<RenderSnapshot> worldView = ExtractRenderSnapshot(*world, request);
+			REQUIRE(worldView.has_value());
+			REQUIRE(worldView->Sky.SunLight.has_value());
+
+			// Landfall's tab: the world at the anchor's inverse, then Ridgeback; LandfallAgain names the island being edited and
+			// draws nothing.
+			const std::vector<RenderContextScene> plan = PlanRenderContext(*world, WorldHandle, false, LandfallHandle, findIsland);
+			REQUIRE(plan.size() == 2);
+			CHECK(plan[0].Source == world.get());
+			CHECK(plan[1].Source == ridgebackIsland.get());
+			CHECK(plan[0].Hidden == std::vector<UUID>{ far.GetUUID() });
+			Result<RenderSnapshot> islandView = ExtractRenderSnapshot(*landfallIsland, request);
+			REQUIRE(islandView.has_value());
+			REQUIRE(islandView->Waters.size() == 1);
+			static_cast<void>(AppendRenderContext(*islandView, *landfallIsland, plan, request));
+			// The world's sea and lagoon join the island's rock pool: a pond does not hide the world's waters.
+			CHECK(islandView->Waters.size() == 3);
+			// The sky, with its sun resolved over the view's lights and driven as the world's own view drives it.
+			CHECK(islandView->Sky.Enabled);
+			REQUIRE(islandView->Sky.SunLight.has_value());
+			REQUIRE(*islandView->Sky.SunLight < islandView->Lights.size());
+			const glm::vec3 driven = islandView->Lights[*islandView->Sky.SunLight].Color;
+			const glm::vec3 worldDriven = worldView->Lights[*worldView->Sky.SunLight].Color;
+			CHECK(glm::all(glm::epsilonEqual(driven, worldDriven, 1e-4f)));
+			// The wind, the sun and the environment turned by the inverse of the anchor's yaw (-90 degrees about +Y), the fog's
+			// base 10 m lower.
+			const glm::mat3 turn(plan[0].Placement);
+			const glm::vec3 wind = glm::normalize(turn * glm::vec3(1.0f, 0.0f, 0.0f));
+			CHECK(glm::all(glm::epsilonEqual(islandView->Wind.Direction, wind, 1e-5f)));
+			CHECK(islandView->Environment.Rotation == doctest::Approx(30.0f - 90.0f));
+			CHECK(islandView->Fog.Enabled);
+			CHECK(islandView->Fog.BaseHeight == doctest::Approx(-8.0f));
+			// The Proxy's static cell is copied without it: the lighthouse is drawn, the Proxy is not.
+			const Ref<const RenderStaticSet> worldCells = world->RefreshStaticSet();
+			REQUIRE(worldCells->Cells.size() == 1);
+			CHECK_FALSE(HoldsCell(*islandView, worldCells->Cells.front()));
+			CHECK(FindEntityItem(*islandView, DeriveSubSceneEntityID(landfall.GetUUID(), lighthouse.GetUUID())) != nullptr);
+			CHECK(FindEntityItem(*islandView, DeriveSubSceneEntityID(landfall.GetUUID(), far.GetUUID())) == nullptr);
+
+			// Ridgeback's tab: it holds its own Ocean, so the world's waters stay out.
+			Result<RenderSnapshot> ridgebackView = ExtractRenderSnapshot(*ridgebackIsland, request);
+			REQUIRE(ridgebackView.has_value());
+			static_cast<void>(AppendRenderContext(*ridgebackView, *ridgebackIsland, PlanRenderContext(*world, WorldHandle, false, RidgebackHandle, findIsland), request));
+			CHECK(ridgebackView->Waters.size() == 1); // its own sea alone
+			// Its own Environment keeps its own rotation.
+			CHECK(ridgebackView->Environment.Rotation == doctest::Approx(15.0f));
+		}
+
+		// The W50.3 review (finding 3): the static decisions AppendRenderContext keeps read the hidden roots' subtrees, so an edit of
+		// a context scene that moves a static entity under a hidden Proxy decides them again, though no cell, hidden root or
+		// placement changed: the moved entity's cell, joined by reference before, is copied without it after.
+		TEST_CASE("RenderContextExtraction: the kept static decisions are made again when a context scene changes")
+		{
+			const Scope<TypeRegistry> registry = Test::CreateBuiltinRegistry();
+			UUIDGenerator ids = UUIDGenerator::CreateDeterministic(0xc0e1);
+			const Scope<Scene> world = Scene::Create({ .Name = "World", .Seed = 0, .Registry = registry.get(), .IdGenerator = &ids, .Runtime = false });
+			// The lighthouse and Landfall's Proxy are static scenery in two cells.
+			const Entity scenery = AddEntity(*world, "Scenery", glm::vec3(0.0f));
+			scenery.AddComponent<StaticComponent>();
+			const Entity lighthouse = AddMesh(*world, "Lighthouse", glm::vec3(8.0f, 0.0f, 8.0f));
+			REQUIRE(world->SetParent(lighthouse, scenery).has_value());
+			const Entity far = AddMesh(*world, "LandfallFar", glm::vec3(100.0f, 0.0f, 100.0f));
+			REQUIRE(world->SetParent(far, scenery).has_value());
+			const Entity landfall = AddAnchor(*world, "Landfall", LandfallHandle, glm::vec3(0.0f), far.GetUUID());
+			const Scope<Scene> landfallIsland = Scene::Create({ .Name = "Landfall", .Seed = 0, .Registry = registry.get(), .IdGenerator = &ids, .Runtime = false });
+			static_cast<void>(AddMesh(*landfallIsland, "Quay", glm::vec3(1.0f, 0.0f, 0.0f)));
+			for (Scene* scene : { world.get(), landfallIsland.get() })
+				static_cast<void>(TransformSystem::Update(*scene));
+			const auto findIsland = [&landfallIsland](AssetHandle handle) -> const Scene*
+			{
+				return handle == LandfallHandle ? landfallIsland.get() : nullptr;
+			};
+			const RenderExtractionRequest request{ .Camera = RenderCameraSource::Explicit, .Width = 64, .Height = 64, .Flags = RenderViewFlags::Picking };
+			const Ref<const RenderStaticSet> worldCells = world->RefreshStaticSet();
+			REQUIRE(worldCells->Cells.size() == 2);
+			const auto lighthouseCell = std::ranges::find_if(worldCells->Cells, [&lighthouse](const Ref<const RenderStaticCell>& cell)
+			{
+				return std::ranges::find(cell->PickTable, lighthouse.GetUUID()) != cell->PickTable.end();
+			});
+			REQUIRE(lighthouseCell != worldCells->Cells.end());
+			const Ref<const RenderStaticCell> kept = *lighthouseCell;
+
+			// Landfall's tab: the lighthouse's cell joins by reference and the decision is kept.
+			RenderContextCache cache;
+			const std::vector<RenderContextScene> plan = PlanRenderContext(*world, WorldHandle, false, LandfallHandle, findIsland);
+			REQUIRE(plan.size() == 1);
+			CHECK(plan[0].Hidden == std::vector<UUID>{ far.GetUUID() });
+			Result<RenderSnapshot> before = ExtractRenderSnapshot(*landfallIsland, request);
+			REQUIRE(before.has_value());
+			static_cast<void>(AppendRenderContext(*before, *landfallIsland, plan, request, &cache));
+			CHECK(HoldsCell(*before, kept));
+
+			// An edit of the world (in its tab) moves the lighthouse under the Proxy where it stands: its cell is the same object.
+			REQUIRE(world->SetParent(lighthouse, far).has_value());
+			static_cast<void>(TransformSystem::Update(*world));
+			const Ref<const RenderStaticSet> movedCells = world->RefreshStaticSet();
+			REQUIRE(movedCells->Cells == worldCells->Cells);
+			const std::vector<RenderContextScene> again = PlanRenderContext(*world, WorldHandle, false, LandfallHandle, findIsland);
+			REQUIRE(again.size() == 1);
+			REQUIRE(again[0].Hidden == plan[0].Hidden);
+
+			// The lighthouse is now the Proxy's, hidden with it: its cell is copied without it.
+			Result<RenderSnapshot> after = ExtractRenderSnapshot(*landfallIsland, request);
+			REQUIRE(after.has_value());
+			static_cast<void>(AppendRenderContext(*after, *landfallIsland, again, request, &cache));
+			CHECK_FALSE(HoldsCell(*after, kept));
+			CHECK(FindEntityItem(*after, DeriveSubSceneEntityID(landfall.GetUUID(), lighthouse.GetUUID())) == nullptr);
+		}
+	}
+
+}

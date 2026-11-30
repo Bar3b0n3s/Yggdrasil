@@ -1705,6 +1705,9 @@ namespace Engine {
 		// M24: the graphs graph.liveValues kept are the closing project's.
 		if (m_GraphLiveCache != nullptr)
 			m_GraphLiveCache->Clear();
+		// M50 (Docs/Decisions/0069-m50-island-scenes-in-one-world.md, the W50.2 record): the world context names a scene of the
+		// closing project, so it is off for the next one.
+		m_ViewportState.ClearWorldContext();
 		VirtualFileSystem& vfs = GetVfs();
 		Utils::UnmountLogged(vfs, Utils::CacheScheme);
 		Utils::UnmountLogged(vfs, Utils::ProjectScheme);

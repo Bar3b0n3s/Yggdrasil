@@ -55,6 +55,7 @@
 #include "Engine/Scene/Migrations.h"
 #include "Engine/Scene/Scene.h"
 #include "Engine/Scene/SceneSerializer.h"
+#include "Engine/Scene/SubScenes.h"
 #include "Engine/Scripting/ScriptAssetLoads.h"
 
 #include <nlohmann/json.hpp>
@@ -714,6 +715,32 @@ namespace Engine {
 			if (!issues.empty())
 				return std::unexpected(ValidationFailure(std::move(issues)));
 
+			// M50 (Docs/Decisions/0069-m50-island-scenes-in-one-world.md decision 3J): the islands the build scenes' SubScenes name
+			// load strictly too, as the Runtime places them (one level: an island's own anchors are left out by its placement).
+			std::set<std::string> islandPaths;
+			const std::vector<std::pair<AssetHandle, std::string>> buildScenes = scenes;
+			for (const auto& [handle, path] : buildScenes)
+			{
+				const Result<VfsPath> sourcePath = VfsPath::Create(ProjectScheme, path);
+				const Result<std::string> text = sourcePath.has_value() ? Editor->GetVfs().ReadText(*sourcePath) : Result<std::string>(std::string());
+				const Result<Json> document = text.has_value() ? JsonReader::Parse(*text) : Result<Json>(Json());
+				if (!document.has_value())
+					continue; // the scene's own strict load below reports it
+				for (const AssetHandle island : FindSubSceneAssets(*document))
+				{
+					// A missing or excluded island is ASSET_MISSING's and CheckReferences', never a load of this step.
+					if (assets.GetAssetType(island) != AssetType::Scene)
+						continue;
+					const std::string islandPath = assets.GetReferencePath(island);
+					scenes.emplace_back(island, islandPath);
+					// A scene that is a build scene too is named as one (the lead's W50.2 review, nit 10).
+					if (std::ranges::none_of(buildScenes, [island](const auto& scene)
+					{
+						return scene.first == island;
+					}))
+						islandPaths.insert(islandPath);
+				}
+			}
 			// Every build scene loads strictly (§14.2 step 1), as the Runtime loads it.
 			std::ranges::sort(scenes);
 			const auto duplicates = std::ranges::unique(scenes);
@@ -723,7 +750,7 @@ namespace Engine {
 				LoadReport report;
 				if (Status loaded = LoadSceneStrictly(path, report); !loaded.has_value())
 				{
-					issues.push_back(MakeIssue("", std::format("the build scene '{}' does not load strictly: {}", path, loaded.error().ToString()),
+					issues.push_back(MakeIssue("", std::format("the {} '{}' does not load strictly: {}", islandPaths.contains(path) ? "sub-scene" : "build scene", path, loaded.error().ToString()),
 						"open it with scene.open {\"repair\": true} and save it, or fix what project.validate reports"));
 					// Script field values are named with the code and place project.validate reports them under (ADR 0026).
 					ENGINE_TRY_ASSIGN(const VfsPath sourcePath, VfsPath::Create(ProjectScheme, path));

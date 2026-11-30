@@ -3,10 +3,13 @@
 
 #include "EditorCore/EditorContext.h"
 #include "EditorCore/Native/NativeModuleHost.h"
+#include "EditorCore/Private/OpenScenes.h"
 #include "EditorCore/Scripting/EditorScriptService.h"
 #include "EditorCore/Viewport/EditorViewportState.h"
 #include "Engine/App/EngineContext.h"
 #include "Engine/Asset/AssetDiagnostic.h"
+#include "Engine/Asset/AssetRegistry.h"
+#include "Engine/Asset/DocumentData.h"
 #include "Engine/Asset/ScriptData.h"
 #include "Engine/Asset/StringTableData.h"
 #include "Engine/AssetPipeline/AssetDependencyGraph.h"
@@ -26,6 +29,7 @@
 #include "Engine/Platform/Window.h"
 #include "Engine/Scene/Scene.h"
 #include "Engine/Scene/SceneSerializer.h"
+#include "Engine/Scene/SubScenes.h"
 #include "Engine/Scripting/ScriptApiRegistry.h"
 #include "Engine/Scripting/ScriptEngine.h"
 #include "Engine/Session/PlaySession.h"
@@ -43,6 +47,23 @@
 namespace Engine {
 
 	namespace Utils {
+
+		// The open scenes (tabs) whose scene asset `document`'s SubScenes name, with the asset each was saved as.
+		static std::vector<std::pair<AssetHandle, OpenSceneState>> FindOpenIslands(const EditorContext& editor, const Json& document)
+		{
+			std::vector<std::pair<AssetHandle, OpenSceneState>> open;
+			// M50 (Docs/Decisions/0069-m50-island-scenes-in-one-world.md decision 3G).
+			const std::vector<AssetHandle> islands = FindSubSceneAssets(document);
+			if (islands.empty())
+				return open;
+			for (OpenSceneState& tab : ListOpenScenes(editor))
+			{
+				const AssetRecord* record = tab.Path.has_value() ? editor.GetAssets().GetRegistry().FindBySourcePath(*tab.Path) : nullptr;
+				if (record != nullptr && std::ranges::find(islands, record->Metadata.Handle) != islands.end())
+					open.emplace_back(record->Metadata.Handle, std::move(tab));
+			}
+			return open;
+		}
 
 		using MixerVolumes = std::array<float, AudioGroupCount>;
 
@@ -96,15 +117,10 @@ namespace Engine {
 			return seed.has_value() ? seed->ReadUInt32().value_or(0u) : 0u;
 		}
 
-		// World Tree brief 14 (§12.4): the asset gate of editor play. `document` is the scene a play request plays, which
-		// `scene` names. InvalidState naming the first asset in error that the scene references, directly or through the
-		// assets it references (EditorAssetManager::FindReferencedAssetErrors, its Script fields typed by the project's
-		// script field schemas, which loads the project's scripts as every session does), with the count of any others;
-		// success when it references none, whatever else of the project is in error.
-		static Status CheckSceneAssets(EditorContext& editor, const Json& document, std::string_view scene)
+		// World Tree brief 14 (§12.4): InvalidState naming the first of `errors` (the assets in error that `scene` references),
+		// with the count of any others; success for none.
+		static Status RefuseAssetErrors(const std::vector<AssetDiagnostic>& errors, std::string_view scene)
 		{
-			ENGINE_TRY_ASSIGN(const Ref<const ScriptFieldSchemaSource> schemas, editor.GetScriptSchemaSnapshot());
-			const std::vector<AssetDiagnostic> errors = editor.GetAssets().FindReferencedAssetErrors(document, schemas.get());
 			if (errors.empty())
 				return {};
 			const AssetDiagnostic& first = errors.front();
@@ -115,6 +131,54 @@ namespace Engine {
 			return std::unexpected(Error(ErrorCode::InvalidState, std::move(message))
 					.WithHint("fix the asset (asset.info lists its diagnostics) or remove the reference: a scene that references no asset in error "
 							  "plays"));
+		}
+
+		// M50 (Docs/Decisions/0069-m50-island-scenes-in-one-world.md, the W50.2 record): the gate of the island `island` that a
+		// SubScene of `scene` (the played scene's description) names, read as the session places it: with `openIslands` (Play,
+		// Simulate and play.start) the open tab holding its file, with its unsaved edits, when there is one; else its asset,
+		// loaded (and imported) now. InvalidState when that asset is in error (its load fails) or when the island references an
+		// asset in error as the played scene would (FindReferencedAssetErrors); success for a handle that names no scene asset
+		// (ASSET_MISSING's, and the session's Failed anchor).
+		static Status CheckIslandAssets(EditorContext& editor, AssetHandle island, const IFieldSchemaSource* schemas, std::string_view scene, bool openIslands)
+		{
+			EditorAssetManager& assets = editor.GetAssets();
+			const AssetRecord* record = assets.GetRegistry().Find(island);
+			if (record == nullptr || record->Metadata.Kind != AssetMetaKind::Asset || record->Metadata.Type != AssetType::Scene)
+				return {};
+			const std::string path = assets.GetReferencePath(island);
+			const OpenSceneId open = openIslands ? editor.FindOpenScene(record->SourcePath) : NoOpenScene;
+			if (const Scene* tab = open != NoOpenScene ? editor.FindScene(open) : nullptr)
+			{
+				ENGINE_TRY_ASSIGN(const Json document, SceneSerializer::ToJson(*tab));
+				return RefuseAssetErrors(assets.FindReferencedAssetErrors(document, schemas), std::format("the open island '{}' of {}", path, scene));
+			}
+			Result<AssetRef<Asset>> loaded = assets.Load(island);
+			if (!loaded)
+			{
+				return std::unexpected(Error(ErrorCode::InvalidState, std::format("{} places the island '{}' ({}), and it is in error: {}", scene, path, island.ToString(), loaded.error()))
+						.WithHint("fix the island scene (asset.info lists its diagnostics) or stop naming it from a SubScene"));
+			}
+			const AssetRef<SceneData> data = AssetCast<SceneData>(*loaded);
+			if (data == nullptr || data->Document == nullptr)
+				return {};
+			return RefuseAssetErrors(assets.FindReferencedAssetErrors(*data->Document, schemas), std::format("the island '{}' of {}", path, scene));
+		}
+
+		// World Tree brief 14 (§12.4): the asset gate of editor play. `document` is the scene a play request plays, which
+		// `scene` names. InvalidState naming the first asset in error that the scene references, directly or through the
+		// assets it references (EditorAssetManager::FindReferencedAssetErrors, its Script fields typed by the project's
+		// script field schemas, which loads the project's scripts as every session does), with the count of any others;
+		// success when it references none, whatever else of the project is in error. M50: then each island its SubScenes
+		// name, in document order, as CheckIslandAssets reads it (`openIslands` as the session places them), so an island
+		// placed in editor play has its asset imported and checked; a scene a Script field names (a Scene.Load target) is
+		// still neither checked nor followed.
+		static Status CheckSceneAssets(EditorContext& editor, const Json& document, std::string_view scene, bool openIslands)
+		{
+			ENGINE_TRY_ASSIGN(const Ref<const ScriptFieldSchemaSource> schemas, editor.GetScriptSchemaSnapshot());
+			ENGINE_TRY(RefuseAssetErrors(editor.GetAssets().FindReferencedAssetErrors(document, schemas.get()), scene));
+			for (const AssetHandle island : FindSubSceneAssets(document))
+				ENGINE_TRY(CheckIslandAssets(editor, island, schemas.get(), scene, openIslands));
+			return {};
 		}
 
 	}
@@ -354,7 +418,7 @@ namespace Engine {
 
 	Result<EditorPlayController::PreparedSession> EditorPlayController::PrepareSession(const PlayStartOptions& options, ProjectSettings project,
 		bool emptyScene, IPlaySessionTestHook* hook, IScriptTestHost* testHost, bool ownsAudio, bool scratch, ScriptApiRegistry* api, bool activate,
-		bool fixedView)
+		bool fixedView, bool openIslands)
 	{
 		EditorContext& editor = *m_State->Editor;
 		if (!editor.HasProject())
@@ -443,6 +507,21 @@ namespace Engine {
 		specification.Host = scratch ? nullptr : m_State.get();
 		// M19 (Docs/Decisions/0030-m19-contract.md decision 28): every session runs the loaded native module, if any.
 		specification.Native = editor.GetNativeModule().GetLoadedTypes();
+		// M50 (Docs/Decisions/0069-m50-island-scenes-in-one-world.md decision 3G; the lead's W50.2 review, finding 1): Play,
+		// Simulate and play.start (`openIslands`) place every open tab holding an island the played document's SubScenes name
+		// with its unsaved edits, as they play the world's; every other session (a replay, a recording, a test run's suites and
+		// replays) plays the saved files, its islands' included (§6.7, ADR 0027 A2).
+		if (openIslands)
+		{
+			for (const auto& [handle, tab] : Utils::FindOpenIslands(editor, document))
+			{
+				const Scene* island = editor.FindScene(tab.Id);
+				if (island == nullptr)
+					continue;
+				ENGINE_TRY_ASSIGN(Json islandDocument, SceneSerializer::ToJson(*island));
+				specification.SubSceneDocuments[handle] = CreateRef<const Json>(std::move(islandDocument));
+			}
+		}
 		PreparedSession result;
 		result.FixedView = fixedView;
 		result.Header.Parameters = options.Parameters.Get().is_null() ? VariantValue(Json::object()) : options.Parameters;
@@ -477,7 +556,7 @@ namespace Engine {
 		return result;
 	}
 
-	Status EditorPlayController::ValidatePlayRequest(const PlayStartOptions& options) const
+	Status EditorPlayController::ValidatePlayRequest(const PlayStartOptions& options, bool openIslands) const
 	{
 		EditorContext& editor = *m_State->Editor;
 		if (!editor.HasProject())
@@ -504,14 +583,14 @@ namespace Engine {
 			ENGINE_TRY_ASSIGN(const Json document, SceneSerializer::ToJson(editor.GetScene()));
 			const std::optional<VfsPath>& saved = editor.GetScenePath();
 			return Utils::CheckSceneAssets(editor, document,
-				saved.has_value() ? std::format("the open scene '{}'", saved->GetPath()) : std::string("the open scene"));
+				saved.has_value() ? std::format("the open scene '{}'", saved->GetPath()) : std::string("the open scene"), openIslands);
 		}
 		ENGINE_TRY_ASSIGN(const VfsPath path, Utils::ResolvePlayScenePath(options.ScenePath));
 		ENGINE_TRY_ASSIGN(const std::string text, editor.GetVfs().ReadText(path));
 		ENGINE_TRY_ASSIGN(const Json document, JsonReader::Parse(text));
 		if (!assetErrors)
 			return {};
-		return Utils::CheckSceneAssets(editor, document, std::format("the scene '{}'", path.GetPath()));
+		return Utils::CheckSceneAssets(editor, document, std::format("the scene '{}'", path.GetPath()), openIslands);
 	}
 
 	Status EditorPlayController::CheckPlayScripts(const ProjectSettings& project)
@@ -538,7 +617,7 @@ namespace Engine {
 			return MakeError(ErrorCode::InvalidState, "a play or test session is already active");
 		if (!editor.HasProject())
 			return MakeError(ErrorCode::InvalidState, "no project is open");
-		ENGINE_TRY(ValidatePlayRequest(options));
+		ENGINE_TRY(ValidatePlayRequest(options, true));
 		ENGINE_TRY(CheckPlayScripts(editor.GetProject().GetSettings()));
 		ENGINE_TRY(editor.PrepareForPlay());
 		std::optional<Utils::MixerVolumes> mixer;
@@ -546,7 +625,8 @@ namespace Engine {
 			mixer = Utils::ReadMixerVolumes(*audio);
 		const CursorMode cursor = state.GetScriptCursorMode();
 		// Prepared without its startup callbacks, which run below once the earlier sessions' errors are forgotten.
-		ENGINE_TRY_ASSIGN(PreparedSession prepared, PrepareSession(options, editor.GetProject().GetSettings(), false, nullptr, nullptr, false, false, nullptr, false));
+		ENGINE_TRY_ASSIGN(PreparedSession prepared,
+			PrepareSession(options, editor.GetProject().GetSettings(), false, nullptr, nullptr, false, false, nullptr, false, false, true));
 		// script.errors reports the current play session's errors (ADR 0038, friction F02): the retained errors of an
 		// earlier session are forgotten before this one's OnCreate and OnStart can raise any, keeping the stream's cursor.
 		state.Errors.Clear();
@@ -1064,6 +1144,21 @@ namespace Engine {
 						.WithHint("save the scene with scene.save, then start the recording"));
 			}
 			recording.ScenePath = std::string(editor.GetScenePath()->GetPath());
+		}
+		// M50 (decision 3G): a recording, like its replay, places every island from its file, so it refuses an open island its
+		// scene's SubScenes name while that island has unsaved changes, as it refuses the scene's own.
+		{
+			ENGINE_TRY_ASSIGN(const VfsPath recordedPath, Utils::ResolvePlayScenePath(recording.ScenePath));
+			ENGINE_TRY_ASSIGN(const std::string text, editor.GetVfs().ReadText(recordedPath));
+			ENGINE_TRY_ASSIGN(const Json recordedDocument, JsonReader::Parse(text));
+			for (const auto& [handle, tab] : Utils::FindOpenIslands(editor, recordedDocument))
+			{
+				if (!tab.Dirty)
+					continue;
+				return std::unexpected(Error(ErrorCode::InvalidState,
+					std::format("the open island {} has unsaved changes: a recording starts from the saved scenes its replay loads", Utils::NameOpenScene(tab)))
+						.WithHint(std::format("save it with scene.save {{\"scene\": {}}}, then start the recording", Utils::FormatSceneTarget(tab))));
+			}
 		}
 		ENGINE_TRY(ValidatePlayRequest(recording));
 		ENGINE_TRY(CheckPlayScripts(editor.GetProject().GetSettings()));

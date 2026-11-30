@@ -14,6 +14,7 @@ Every component of the type registry, in canonical component order: the order of
 | `Prefab` | Core | Serializable, ScriptVisible, Hidden | Marks the root of a prefab instance; an outermost one records the overrides of its instance and of the instances nested in it. |
 | `PrefabLink` | Core | Serializable, ScriptVisible, Hidden | Links an entity of a prefab instance, its root included, to its entity in the prefab of its innermost instance. |
 | `Static` | Core | Serializable, ScriptVisible, EditorVisible, Removable | Marks scenery that rarely moves, so the renderer keeps its meshes in the static set instead of extracting them every frame; moving a static entity is correct but rebuilds its cell and renders it without interpolation. |
+| `SubScene` | Core | Serializable, ScriptVisible, EditorVisible, Removable | An anchor whose island, another scene, a play session places under it at a tick the simulation fixes, by script, by distance or at the start, and destroys again at an unload; the island's entities get ids derived from the anchor's. |
 | `MeshRenderer` | Rendering | Serializable, ScriptVisible, EditorVisible, Removable | Draws a mesh asset with one material per submesh. |
 | `Camera` | Rendering | Serializable, ScriptVisible, EditorVisible, Removable | Renders the scene from the entity, looking down its local -Z axis. |
 | `DirectionalLight` | Rendering | Serializable, ScriptVisible, EditorVisible, Removable | A sun-like light shining down the entity's local -Z axis. |
@@ -233,6 +234,48 @@ Script members of `Static`:
 | Member | Kind | Signature | Access | Modes | Description |
 |---|---|---|---|---|---|
 | `Scope` | proxy field | `StaticScope` | read/write | All | What the component covers: the entity and its descendants, the entity alone, or nothing below it (an opt-out inside a static subtree). |
+
+## SubScene
+
+An anchor whose island, another scene, a play session places under it at a tick the simulation fixes, by script, by distance or at the start, and destroys again at an unload; the island's entities get ids derived from the anchor's.
+
+- Category: Core
+- Version: 1
+- Flags: Serializable, ScriptVisible, EditorVisible, Removable
+- Requires: none
+- Excludes: none
+
+| Field | Type | Default | Range | Unit | Notes | Description |
+|---|---|---|---|---|---|---|
+| `Scene` | `AssetRef(Scene)` | `null` |  |  |  | The island: a scene authored in world space, placed under this anchor (keep the anchor's transform the identity). |
+| `Mode` | `SubSceneMode` | `"Manual"` |  |  |  | What loads the island: scripts (Manual) or the Source entity's distance (Distance). |
+| `LoadOnStart` | `Bool` | `false` |  |  |  | A Manual anchor's island is placed at the session's start, with the world. |
+| `Source` | `EntityRef` | `null` |  |  |  | Distance's moving entity (the boat, the player), whose world position is measured. |
+| `Center` | `Vec3` | `[0,0,0]` |  | m |  | The point Distance measures to, in the anchor's space. |
+| `LoadDistance` | `Float` | `500` | >= 0 | m |  | Distance loads the island when Source comes within this distance of Center. |
+| `UnloadDistance` | `Float` | `600` | >= 0 | m |  | Distance unloads the island when Source goes beyond this distance of Center; at least LoadDistance. |
+| `ActivationDelayTicks` | `UInt32` | `120` | 1 to 36000 | ticks |  | World ticks from a load request to the island's placement: the window its preparation has. |
+| `Proxy` | `EntityRef` | `null` |  |  |  | The island's far silhouette, which the engine disables while the island is loaded; null for none. |
+| `State` | `SubSceneState` | `"Unloaded"` |  |  | read-only | Where the island is; written by the engine only. |
+| `ActivationTick` | `UInt32` | `0` |  | ticks | read-only | The world tick the pending or last load placed, or places, the island at; written by the engine only. |
+
+Script members of `SubScene`:
+
+| Member | Kind | Signature | Access | Modes | Description |
+|---|---|---|---|---|---|
+| `ActivationDelayTicks` | proxy field | `number` | read/write | All | World ticks from a load request to the island's placement: the window its preparation has. |
+| `ActivationTick` | proxy field | `number` | read | All | The world tick the pending or last load placed, or places, the island at; written by the engine only. |
+| `Center` | proxy field | `vector` | read/write | All | The point Distance measures to, in the anchor's space. |
+| `Load` | method | `(self: SubScene) -> ()` |  | All | Request this anchor's island: an Unloaded or Failed anchor goes Preparing with ActivationTick the world's tick now plus ActivationDelayTicks, and the SubScenes phase of that tick places it (OnSubSceneLoaded then follows); a load while Unloading keeps the island. Preparing and Loaded anchors are unchanged. Works in a play session. |
+| `LoadDistance` | proxy field | `number` | read/write | All | Distance loads the island when Source comes within this distance of Center. |
+| `LoadOnStart` | proxy field | `boolean` | read/write | All | A Manual anchor's island is placed at the session's start, with the world. |
+| `Mode` | proxy field | `SubSceneMode` | read/write | All | What loads the island: scripts (Manual) or the Source entity's distance (Distance). |
+| `Proxy` | proxy field | `Entity?` | read/write | All | The island's far silhouette, which the engine disables while the island is loaded; null for none. |
+| `Scene` | proxy field | `AssetRef?` | read/write | All | The island: a scene authored in world space, placed under this anchor (keep the anchor's transform the identity). |
+| `Source` | proxy field | `Entity?` | read/write | All | Distance's moving entity (the boat, the player), whose world position is measured. |
+| `State` | proxy field | `SubSceneState` | read | All | Where the island is; written by the engine only. |
+| `Unload` | method | `(self: SubScene) -> ()` |  | All | Release this anchor's island: a Loaded anchor goes Unloading and the next SubScenes phase destroys the island (OnSubSceneUnloaded then follows); a Preparing one is cancelled to Unloaded. Unloaded, Unloading and Failed anchors are unchanged. Works in a play session. |
+| `UnloadDistance` | proxy field | `number` | read/write | All | Distance unloads the island when Source goes beyond this distance of Center; at least LoadDistance. |
 
 ## MeshRenderer
 
@@ -2826,6 +2869,27 @@ The part of the hierarchy a Static component covers.
 | `Subtree` | The entity and its descendants are static. |
 | `EntityOnly` | The entity alone is static; its descendants follow the Static components above it. |
 | `NotStatic` | The entity and its descendants are not static, even below a static ancestor. |
+
+### SubSceneMode
+
+What loads a SubScene anchor's island.
+
+| Value | Description |
+|---|---|
+| `Manual` | SubScene:Load and SubScene:Unload, or LoadOnStart at the session's start. |
+| `Distance` | The Source entity coming within LoadDistance of Center loads it, and going beyond UnloadDistance unloads it. |
+
+### SubSceneState
+
+Where a SubScene anchor's island is; written by the engine only.
+
+| Value | Description |
+|---|---|
+| `Unloaded` | No island is under the anchor. |
+| `Preparing` | A load was requested: the island is placed at ActivationTick. |
+| `Loaded` | The island is placed under the anchor. |
+| `Unloading` | An unload was requested: the island is destroyed at the next SubScenes phase. |
+| `Failed` | The last load failed (a null or unreadable scene, the entity cap); a new load retries. |
 
 ### TextAlignment
 

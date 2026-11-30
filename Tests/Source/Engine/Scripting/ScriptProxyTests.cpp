@@ -362,6 +362,9 @@ return true
 				{ "ParticleEmitter.Clear", "holders.ParticleEmitter.ParticleEmitter:Clear()" },
 				// M28 (Docs/Decisions/0043-m28-game-services.md decision 5).
 				{ "UiText.SetPresentationText", "holders.UiText.UiText:SetPresentationText(\"16.7 ms\")" },
+				// M50 (Docs/Decisions/0069-m50-island-scenes-in-one-world.md decision 3E).
+				{ "SubScene.Load", "holders.SubScene.SubScene:Load()" },
+				{ "SubScene.Unload", "holders.SubScene.SubScene:Unload()" },
 			};
 
 			Test::ScriptTestFixture fixture({ .ConfigureApi = RegisterIdentityProbe });

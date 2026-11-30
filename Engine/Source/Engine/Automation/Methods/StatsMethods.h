@@ -141,6 +141,11 @@ namespace Engine {
 		uint32_t TransformsUpdated = 0;
 		uint32_t EntitiesVisited = 0;
 		uint32_t StaticCellRebuilds = 0;
+		// M50 (Docs/Decisions/0069-m50-island-scenes-in-one-world.md decision 3H; phase 9's only top-level fields, the first): the
+		// play session's SubScene anchors whose island is Loaded and the entities those islands' placements created
+		// (SessionStatistics); 0 without a session.
+		uint32_t SubScenesLoaded = 0;
+		uint32_t SubSceneEntities = 0;
 	};
 
 	// Owned diagnostic copy of one displayed renderer's history, preserving both CPU and delayed GPU identities.

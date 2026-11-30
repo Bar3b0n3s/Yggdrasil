@@ -90,6 +90,7 @@ namespace Engine {
 				PlaySessionPhase::ApplyInput,
 				PlaySessionPhase::TextLatch, // M22's phases, at the ledger's places (they run in Simulate too)
 				PlaySessionPhase::UiInput,
+				PlaySessionPhase::SubScenes, // M50 (Docs/Decisions/0069-m50-island-scenes-in-one-world.md decision 3C)
 				PlaySessionPhase::SpriteAnimation,
 				PlaySessionPhase::AnimationSystem,
 				PlaySessionPhase::PreStepTransformUpdate,

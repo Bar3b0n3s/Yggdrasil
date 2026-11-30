@@ -11,6 +11,7 @@
 #include "Engine/Core/Hash.h"
 #include "Engine/Core/Json/JsonReader.h"
 #include "Engine/Core/Log.h"
+#include "Engine/Core/Profiler.h"
 #include "Engine/Native/NativeComponents.h"
 #include "Engine/Navigation/NavigationWorld.h"
 #include "Engine/Platform/Input/InputActionMap.h"
@@ -38,6 +39,7 @@
 #include "Engine/Scene/SceneSerializer.h"
 #include "Engine/Scene/SessionMusic.h"
 #include "Engine/Scene/SpriteAnimationSystem.h"
+#include "Engine/Scene/SubScenes.h"
 #include "Engine/Scene/TransformSystem.h"
 #include "Engine/Scene/UiInteraction.h"
 #include "Engine/Scene/UiSystem.h"
@@ -404,6 +406,15 @@ namespace Engine {
 		Scope<SpriteAnimationSystem> SpriteAnimation{};
 		// The scene's navigation (M30, Docs/Decisions/0045-m30-navigation.md decision 11), likewise; null without a mesh.
 		Scope<NavigationWorld> Navigation{};
+		// M50 (Docs/Decisions/0069-m50-island-scenes-in-one-world.md decision 3C): the specification's open island documents
+		// (SubSceneDocuments, which the systems read through a pointer), the current scene's sub-scenes and the pending
+		// transition's, and the events whose callbacks the next start flush delivers: the start islands' of a session's or a
+		// transition's startup, and the tick's SubScenes phase's.
+		std::map<AssetHandle, Ref<const Json>> SubSceneDocuments{};
+		Scope<SubSceneSystem> SubScenes{};
+		Scope<SubSceneSystem> PendingSubScenes{};
+		std::vector<SubSceneEvent> SubSceneEvents{};
+		std::vector<SubSceneEvent> PendingSubSceneEvents{};
 		PlayInput Input;
 		uint64_t Tick = 0;       // the next tick
 		uint64_t FrameIndex = 0; // frame phases run so far
@@ -631,6 +642,9 @@ namespace Engine {
 			stats.EntitiesVisited = counters.EntitiesVisited;
 			stats.StaticCellRebuilds = counters.StaticCellRebuilds;
 			stats.StaticItems = counters.StaticItems;
+			// M50 (Docs/Decisions/0069-m50-island-scenes-in-one-world.md decision 3E): the loaded islands.
+			stats.SubScenesLoaded = counters.SubScenesLoaded;
+			stats.SubSceneEntities = counters.SubSceneEntities;
 			if (Scripts != nullptr)
 				stats.ScriptHeapBytes = Scripts->GetMemoryState().UsedBytes;
 			return stats;
@@ -711,6 +725,51 @@ namespace Engine {
 				UpdateTransforms();
 			Physics->SynchronizeBodies();
 			Physics2D->SynchronizeBodies();
+		}
+		// M50 (decision 3E): SubScene:Load and SubScene:Unload, at the world's clock (the running tick in a fixed step, the next
+		// one in the frame phase).
+		[[nodiscard]] Status RequestSubScene(UUID anchor, bool load) override
+		{
+			return SubScenes->Request(*RuntimeScene, anchor, load, WorldTick);
+		}
+		// M50: a sub-scene system over the session's assets, schemas and cap.
+		[[nodiscard]] Scope<SubSceneSystem> CreateSubScenes() const
+		{
+			return CreateScope<SubSceneSystem>(SubSceneSystemSpecification{
+				.Assets = Assets, .Schemas = Schemas.get(), .MaxEntities = Project.Simulation.MaxEntities, .Documents = &SubSceneDocuments });
+		}
+		// M50 (decision 3C): the SubScenes phase's events delivered at the end of a start flush, in their order (canonical order of
+		// the anchors): OnSubSceneLoaded or OnSubSceneUnloaded on the anchor's own behaviours.
+		void DeliverSubSceneEvents()
+		{
+			std::vector<SubSceneEvent> events = std::exchange(SubSceneEvents, {});
+			if (Scripts == nullptr)
+				return;
+			for (const SubSceneEvent& event : events)
+				Scripts->NotifySubScene(event.Anchor, event.Loaded);
+		}
+		// M50 (decision 3C): the SubScenes phase of the running world tick. The placed entities render at their pose without
+		// interpolation, as created ones do, and in Play their OnCreate runs now; the start flush that follows gives them their
+		// bodies and OnStart, then delivers the events' callbacks.
+		void RunSubScenes(bool play)
+		{
+			std::vector<SubSceneEvent> events;
+			SubScenes->Step(*RuntimeScene, WorldTick, events);
+			for (SubSceneEvent& event : events)
+			{
+				for (const UUID id : event.Created)
+				{
+					if (const Entity created = RuntimeScene->FindEntityByID(id))
+						RuntimeScene->GetRegistry().emplace_or_replace<InterpolationResetTag>(created.GetHandle());
+				}
+				if (play && event.Loaded && Scripts != nullptr && !event.Created.empty())
+				{
+					if (const Status created = Scripts->NotifyCreated(event.Created); !created)
+						ReportSessionError(created.error(), "SubScene:Load");
+				}
+				if (play)
+					SubSceneEvents.push_back(std::move(event));
+			}
 		}
 		// FatalStop with the session error that caused it, already published (ReportSessionError).
 		void StopAfterSessionError()
@@ -869,6 +928,8 @@ namespace Engine {
 		options.RootID = IdGenerator.Next();
 		options.Parent = parentEntity;
 		ENGINE_TRY_ASSIGN(const Entity root, PrefabInstantiator::Instantiate(*RuntimeScene, asset, options, { .Schemas = Schemas.get() }, report));
+		// M50 (the lead's W50.2 review decision): an instance made under an island's member is the island's, all of it.
+		JoinParentSubScene(*RuntimeScene, root);
 		if (position.has_value())
 			TransformSystem::SetWorldPosition(root, *position);
 		if (rotation.has_value())
@@ -915,7 +976,15 @@ namespace Engine {
 		// Scene.Load loaded stays as its file holds it (NativeWorld.h).
 		if (reload && CurrentIsStartDocument && Native != nullptr)
 			ENGINE_TRY(Utils::CanonicalizeNativeScene(*candidate, Native->GetTypes()));
+		// M50 (decision 3C): the new scene's start islands, placed into the candidate as a session's start places them; their
+		// OnSubSceneLoaded runs in the new scene's startup flush.
+		Scope<SubSceneSystem> subScenes = CreateSubScenes();
+		static_cast<void>(TransformSystem::Update(*candidate));
+		std::vector<SubSceneEvent> subSceneEvents;
+		subScenes->PlaceStartIslands(*candidate, subSceneEvents);
 		PendingScene = std::move(candidate);
+		PendingSubScenes = std::move(subScenes);
+		PendingSubSceneEvents = std::move(subSceneEvents);
 		PendingParameters = std::move(parameters);
 		PendingDocument = std::move(document);
 		PendingSceneAsset = asset;
@@ -929,6 +998,8 @@ namespace Engine {
 	void PlaySession::State::ClearPendingTransition()
 	{
 		PendingScene.reset();
+		PendingSubScenes.reset();
+		PendingSubSceneEvents.clear();
 		PendingParameters = Json::object();
 		PendingDocument.reset();
 		PendingSceneAsset = AssetHandle();
@@ -1034,12 +1105,16 @@ namespace Engine {
 	void PlaySession::State::StartScripts(std::string_view transition)
 	{
 		if (Scripts == nullptr)
+		{
+			SubSceneEvents.clear();
 			return;
+		}
 		// A transition the startup callbacks request belongs to the next tick (ADR 0038 decision 15).
 		const ScopedFlag startup(InStartup);
 		const Status initialized = Scripts->InitializeInstances();
 		if (!initialized)
 		{
+			SubSceneEvents.clear();
 			ReportSessionError(initialized.error(), transition);
 			StopAfterSessionError();
 			return;
@@ -1049,6 +1124,9 @@ namespace Engine {
 		for (const PhysicsDiagnostic& diagnostic : Physics2D->GetDiagnostics())
 			Scripts->OnPhysics2DDiagnostic(diagnostic);
 		Scripts->StartPending();
+		// M50 (decision 3C): the start islands' OnSubSceneLoaded, after the startup flush's OnStart rounds and before its
+		// destroy flush.
+		DeliverSubSceneEvents();
 		// ADR 0038 decision 14: what the startup callbacks destroyed or disabled leaves here, in the step view, with its
 		// OnDisable, OnDestroy and synthesized exits, so it is gone before the first tick however the frames group the ticks.
 		FlushDestroyed();
@@ -1183,6 +1261,9 @@ namespace Engine {
 		SpriteAnimation = std::move(*spriteAnimation);
 		Animation = std::move(*animation);
 		Navigation = std::move(navigation);
+		// M50: the new scene's sub-scenes; a request of the replaced scene goes with it.
+		SubScenes = std::move(PendingSubScenes);
+		SubSceneEvents = std::move(PendingSubSceneEvents);
 		Parameters = std::move(PendingParameters);
 		CurrentDocument = std::move(PendingDocument);
 		CurrentSceneAsset = PendingSceneAsset;
@@ -1387,6 +1468,7 @@ namespace Engine {
 
 	void PlaySession::State::StepPhysics(PlaySession& session, uint64_t tick, const SimStep& step)
 	{
+		ENGINE_PROFILE_SCOPE("PlaySession::Physics");
 		PhysicsSystem& physics = *Physics;
 		Physics2DSystem& physics2D = *Physics2D;
 		EnterPhase(session, PlaySessionPhase::PhysicsPreStep, tick);
@@ -1680,6 +1762,7 @@ namespace Engine {
 			case PlaySessionPhase::ApplyInput:              return "ApplyInput";
 			case PlaySessionPhase::TextLatch:               return "TextLatch";
 			case PlaySessionPhase::UiInput:                 return "UiInput";
+			case PlaySessionPhase::SubScenes:               return "SubScenes";
 			case PlaySessionPhase::StartFlush:              return "StartFlush";
 			case PlaySessionPhase::UiEvents:                return "UiEvents";
 			case PlaySessionPhase::FixedUpdate:             return "FixedUpdate";
@@ -1882,6 +1965,13 @@ namespace Engine {
 			ENGINE_TRY(Utils::CanonicalizeNativeScene(*state.RuntimeScene, *specification.Native));
 			ENGINE_TRY_ASSIGN(state.Native, NativeWorld::Create(specification.Native));
 		}
+		// M50 (decision 3C): the start islands, placed once the start document passed its checks, each placement checking the
+		// cap itself, so they are created, bodied and started with the world (ActivationTick 0); their OnSubSceneLoaded runs in
+		// the startup flush.
+		state.SubSceneDocuments = specification.SubSceneDocuments;
+		state.SubScenes = state.CreateSubScenes();
+		state.UpdateTransforms();
+		state.SubScenes->PlaceStartIslands(*state.RuntimeScene, state.SubSceneEvents);
 		// M20: the start document Scene.Reload restarts from while this scene is current, and the asset it came from.
 		state.CurrentDocument = std::move(startDocument);
 		state.CurrentSceneAsset = specification.SceneAsset;
@@ -1975,6 +2065,8 @@ namespace Engine {
 		// A transition requested in a completed tick ends the frame's steps (EndsFrameSteps): no further step runs before it.
 		if (state.FatalStop || state.QuitRequest.has_value() || EndsFrameSteps())
 			return;
+		// M50 (decision 3N): the fixed step's zones, which Scripts/Perf.py's subScenes part reads.
+		ENGINE_PROFILE_SCOPE("PlaySession::FixedStep");
 		const ScopedFlag inFixedStep(state.InFixedStep);
 		const uint64_t tick = state.Tick;
 		const SimStep step = SimStep::FromTick(tick, state.FixedDelta);
@@ -2020,10 +2112,23 @@ namespace Engine {
 		// without a canvas (without one it reads no input and keeps the interaction state empty).
 		state.EnterPhase(*this, PlaySessionPhase::UiInput, tick);
 		state.Ui.ProcessInput(*state.RuntimeScene, state.MakeUiInputFrame());
+		// M50 (Docs/Decisions/0069-m50-island-scenes-in-one-world.md decision 3C): the SubScenes phase, a world phase, before the
+		// start flush, so an activation's island has its bodies and has started before this tick's OnFixedUpdate.
+		if (!worldPaused)
+		{
+			ENGINE_PROFILE_SCOPE("PlaySession::SubScenes");
+			state.EnterPhase(*this, PlaySessionPhase::SubScenes, tick);
+			state.RunSubScenes(play);
+		}
 		if (play)
 		{
-			state.EnterPhase(*this, PlaySessionPhase::StartFlush, tick);
-			state.Scripts->StartPending();
+			{
+				ENGINE_PROFILE_SCOPE("PlaySession::StartFlush");
+				state.EnterPhase(*this, PlaySessionPhase::StartFlush, tick);
+				state.Scripts->StartPending();
+				// M50 (decision 3C): the SubScenes phase's callbacks, at the end of the start flush.
+				state.DeliverSubSceneEvents();
+			}
 			// M22 (C22.2, Docs/Decisions/0033-m22-contract.md decision 27): the UI events UiInput (and Ui.SetFocus since the
 			// last UiEvents phase) queued, after OnStart and before OnFixedUpdate, bubbling from their elements.
 			state.EnterPhase(*this, PlaySessionPhase::UiEvents, tick);
@@ -2097,6 +2202,7 @@ namespace Engine {
 			frame.Alpha);
 		ENGINE_CORE_ASSERT(std::isfinite(frame.DeltaTime) && frame.DeltaTime >= 0.0, "PlaySession::FrameUpdate: delta {} is not a duration",
 			frame.DeltaTime);
+		ENGINE_PROFILE_SCOPE("PlaySession::FrameUpdate");
 		m_State->RunFramePhase(*this, frame);
 		m_State->LastFrameFromTick = false;
 	}
@@ -2294,6 +2400,11 @@ namespace Engine {
 		return m_State->Physics2D.get();
 	}
 
+	const SubSceneSystem& PlaySession::GetSubScenes() const
+	{
+		return *m_State->SubScenes;
+	}
+
 	NavigationWorld* PlaySession::GetNavigation()
 	{
 		return m_State->Navigation.get();
@@ -2443,6 +2554,9 @@ namespace Engine {
 		ENGINE_TRY(CheckEntityCapacity(1));
 		const Entity entity = m_State->RuntimeScene->CreateEntity(name, parent);
 		m_State->RuntimeScene->GetRegistry().emplace_or_replace<InterpolationResetTag>(entity.GetHandle());
+		// M50 (the lead's W50.2 review decisions): made under an island's member, by a script or a native system, it is the
+		// island's and leaves with it.
+		JoinParentSubScene(*m_State->RuntimeScene, entity);
 		return entity;
 	}
 

@@ -3513,6 +3513,9 @@
 							"Static": {
 								"$ref": "#/$defs/Static"
 							},
+							"SubScene": {
+								"$ref": "#/$defs/SubScene"
+							},
 							"MeshRenderer": {
 								"$ref": "#/$defs/MeshRenderer"
 							},
@@ -3959,6 +3962,80 @@
 							"Scope": {
 								"description": "What the component covers: the entity and its descendants, the entity alone, or nothing below it (an opt-out inside a static subtree).",
 								"enum": ["Subtree", "EntityOnly", "NotStatic"]
+							}
+						},
+						"additionalProperties": false
+					},
+					"SubScene": {
+						"description": "An anchor whose island, another scene, a play session places under it at a tick the simulation fixes, by script, by distance or at the start, and destroys again at an unload; the island's entities get ids derived from the anchor's.",
+						"type": "object",
+						"properties": {
+							"Scene": {
+								"description": "The island: a scene authored in world space, placed under this anchor (keep the anchor's transform the identity).",
+								"type": ["string", "null"],
+								"pattern": "^([0-9a-fA-F]{16}|Assets/.+|engine://.+)$",
+								"x-assetType": "Scene"
+							},
+							"Mode": {
+								"description": "What loads the island: scripts (Manual) or the Source entity's distance (Distance).",
+								"enum": ["Manual", "Distance"]
+							},
+							"LoadOnStart": {
+								"description": "A Manual anchor's island is placed at the session's start, with the world.",
+								"type": "boolean"
+							},
+							"Source": {
+								"description": "Distance's moving entity (the boat, the player), whose world position is measured.",
+								"type": ["string", "null"],
+								"pattern": "^([0-9a-fA-F]{6,16}|/.+)$"
+							},
+							"Center": {
+								"description": "The point Distance measures to, in the anchor's space.",
+								"type": "array",
+								"prefixItems": [
+									{
+										"type": "number"
+									},
+									{
+										"type": "number"
+									},
+									{
+										"type": "number"
+									}
+								],
+								"minItems": 3,
+								"maxItems": 3
+							},
+							"LoadDistance": {
+								"description": "Distance loads the island when Source comes within this distance of Center.",
+								"type": "number",
+								"minimum": 0
+							},
+							"UnloadDistance": {
+								"description": "Distance unloads the island when Source goes beyond this distance of Center; at least LoadDistance.",
+								"type": "number",
+								"minimum": 0
+							},
+							"ActivationDelayTicks": {
+								"description": "World ticks from a load request to the island's placement: the window its preparation has.",
+								"type": "integer",
+								"minimum": 1,
+								"maximum": 36000
+							},
+							"Proxy": {
+								"description": "The island's far silhouette, which the engine disables while the island is loaded; null for none.",
+								"type": ["string", "null"],
+								"pattern": "^([0-9a-fA-F]{6,16}|/.+)$"
+							},
+							"State": {
+								"description": "Where the island is; written by the engine only.",
+								"enum": ["Unloaded", "Preparing", "Loaded", "Unloading", "Failed"]
+							},
+							"ActivationTick": {
+								"description": "The world tick the pending or last load placed, or places, the island at; written by the engine only.",
+								"type": "integer",
+								"minimum": 0,
+								"maximum": 4294967295
 							}
 						},
 						"additionalProperties": false
@@ -9374,6 +9451,9 @@
 							"Static": {
 								"$ref": "#/$defs/Static"
 							},
+							"SubScene": {
+								"$ref": "#/$defs/SubScene"
+							},
 							"MeshRenderer": {
 								"$ref": "#/$defs/MeshRenderer"
 							},
@@ -9827,6 +9907,80 @@
 							"Scope": {
 								"description": "What the component covers: the entity and its descendants, the entity alone, or nothing below it (an opt-out inside a static subtree).",
 								"enum": ["Subtree", "EntityOnly", "NotStatic"]
+							}
+						},
+						"additionalProperties": false
+					},
+					"SubScene": {
+						"description": "An anchor whose island, another scene, a play session places under it at a tick the simulation fixes, by script, by distance or at the start, and destroys again at an unload; the island's entities get ids derived from the anchor's.",
+						"type": "object",
+						"properties": {
+							"Scene": {
+								"description": "The island: a scene authored in world space, placed under this anchor (keep the anchor's transform the identity).",
+								"type": ["string", "null"],
+								"pattern": "^([0-9a-fA-F]{16}|Assets/.+|engine://.+)$",
+								"x-assetType": "Scene"
+							},
+							"Mode": {
+								"description": "What loads the island: scripts (Manual) or the Source entity's distance (Distance).",
+								"enum": ["Manual", "Distance"]
+							},
+							"LoadOnStart": {
+								"description": "A Manual anchor's island is placed at the session's start, with the world.",
+								"type": "boolean"
+							},
+							"Source": {
+								"description": "Distance's moving entity (the boat, the player), whose world position is measured.",
+								"type": ["string", "null"],
+								"pattern": "^([0-9a-fA-F]{6,16}|/.+)$"
+							},
+							"Center": {
+								"description": "The point Distance measures to, in the anchor's space.",
+								"type": "array",
+								"prefixItems": [
+									{
+										"type": "number"
+									},
+									{
+										"type": "number"
+									},
+									{
+										"type": "number"
+									}
+								],
+								"minItems": 3,
+								"maxItems": 3
+							},
+							"LoadDistance": {
+								"description": "Distance loads the island when Source comes within this distance of Center.",
+								"type": "number",
+								"minimum": 0
+							},
+							"UnloadDistance": {
+								"description": "Distance unloads the island when Source goes beyond this distance of Center; at least LoadDistance.",
+								"type": "number",
+								"minimum": 0
+							},
+							"ActivationDelayTicks": {
+								"description": "World ticks from a load request to the island's placement: the window its preparation has.",
+								"type": "integer",
+								"minimum": 1,
+								"maximum": 36000
+							},
+							"Proxy": {
+								"description": "The island's far silhouette, which the engine disables while the island is loaded; null for none.",
+								"type": ["string", "null"],
+								"pattern": "^([0-9a-fA-F]{6,16}|/.+)$"
+							},
+							"State": {
+								"description": "Where the island is; written by the engine only.",
+								"enum": ["Unloaded", "Preparing", "Loaded", "Unloading", "Failed"]
+							},
+							"ActivationTick": {
+								"description": "The world tick the pending or last load placed, or places, the island at; written by the engine only.",
+								"type": "integer",
+								"minimum": 0,
+								"maximum": 4294967295
 							}
 						},
 						"additionalProperties": false
@@ -20164,6 +20318,13 @@
 						"description": "The session's locale, which Loc.Get reads: the one it started in (play.start's locale, the project's Localization.Locale) or the last Loc.SetLocale's; empty in Edit and for the empty locale.",
 						"type": "string"
 					},
+					"subScenes": {
+						"description": "The play scene's SubScene anchors in canonical order, each with its island's scene, state and activation tick; empty in Edit.",
+						"type": "array",
+						"items": {
+							"$ref": "#/$defs/PlaySubSceneSummary"
+						}
+					},
 					"_meta": {
 						"description": "The diagnostics delta every response carries: revision, dirty, undoLabel, tick, playState, diagnostics. The editor's revision advances with every change to the open scene or the project settings; asset and script files are outside it, so writing one alone leaves it unchanged. The Runtime's is its play scene's.",
 						"type": "object"
@@ -20206,6 +20367,35 @@
 								"additionalProperties": {
 									"type": "number"
 								}
+							}
+						},
+						"additionalProperties": false
+					},
+					"PlaySubSceneSummary": {
+						"description": "One SubScene anchor of the play scene and where its island is.",
+						"type": "object",
+						"properties": {
+							"anchor": {
+								"description": "The anchor's id (16 lowercase hex digits).",
+								"type": "string"
+							},
+							"path": {
+								"description": "The anchor's entity path; the island's entities are below it (/Landfall/Harbour/Beacon).",
+								"type": "string"
+							},
+							"scene": {
+								"description": "The island's scene asset by its path; empty when the anchor names none.",
+								"type": "string"
+							},
+							"state": {
+								"description": "Unloaded, Preparing, Loaded, Unloading or Failed (SubScene.State).",
+								"type": "string"
+							},
+							"activationTick": {
+								"description": "The world tick the pending or last load places, or placed, the island at (SubScene.ActivationTick).",
+								"type": "integer",
+								"minimum": 0,
+								"maximum": 4294967295
 							}
 						},
 						"additionalProperties": false
@@ -20335,6 +20525,13 @@
 						"description": "The session's locale, which Loc.Get reads: the one it started in (play.start's locale, the project's Localization.Locale) or the last Loc.SetLocale's; empty in Edit and for the empty locale.",
 						"type": "string"
 					},
+					"subScenes": {
+						"description": "The play scene's SubScene anchors in canonical order, each with its island's scene, state and activation tick; empty in Edit.",
+						"type": "array",
+						"items": {
+							"$ref": "#/$defs/PlaySubSceneSummary"
+						}
+					},
 					"_meta": {
 						"description": "The diagnostics delta every response carries: revision, dirty, undoLabel, tick, playState, diagnostics. The editor's revision advances with every change to the open scene or the project settings; asset and script files are outside it, so writing one alone leaves it unchanged. The Runtime's is its play scene's.",
 						"type": "object"
@@ -20377,6 +20574,35 @@
 								"additionalProperties": {
 									"type": "number"
 								}
+							}
+						},
+						"additionalProperties": false
+					},
+					"PlaySubSceneSummary": {
+						"description": "One SubScene anchor of the play scene and where its island is.",
+						"type": "object",
+						"properties": {
+							"anchor": {
+								"description": "The anchor's id (16 lowercase hex digits).",
+								"type": "string"
+							},
+							"path": {
+								"description": "The anchor's entity path; the island's entities are below it (/Landfall/Harbour/Beacon).",
+								"type": "string"
+							},
+							"scene": {
+								"description": "The island's scene asset by its path; empty when the anchor names none.",
+								"type": "string"
+							},
+							"state": {
+								"description": "Unloaded, Preparing, Loaded, Unloading or Failed (SubScene.State).",
+								"type": "string"
+							},
+							"activationTick": {
+								"description": "The world tick the pending or last load places, or placed, the island at (SubScene.ActivationTick).",
+								"type": "integer",
+								"minimum": 0,
+								"maximum": 4294967295
 							}
 						},
 						"additionalProperties": false
@@ -20513,6 +20739,13 @@
 						"description": "The session's locale, which Loc.Get reads: the one it started in (play.start's locale, the project's Localization.Locale) or the last Loc.SetLocale's; empty in Edit and for the empty locale.",
 						"type": "string"
 					},
+					"subScenes": {
+						"description": "The play scene's SubScene anchors in canonical order, each with its island's scene, state and activation tick; empty in Edit.",
+						"type": "array",
+						"items": {
+							"$ref": "#/$defs/PlaySubSceneSummary"
+						}
+					},
 					"_meta": {
 						"description": "The diagnostics delta every response carries: revision, dirty, undoLabel, tick, playState, diagnostics. The editor's revision advances with every change to the open scene or the project settings; asset and script files are outside it, so writing one alone leaves it unchanged. The Runtime's is its play scene's.",
 						"type": "object"
@@ -20555,6 +20788,35 @@
 								"additionalProperties": {
 									"type": "number"
 								}
+							}
+						},
+						"additionalProperties": false
+					},
+					"PlaySubSceneSummary": {
+						"description": "One SubScene anchor of the play scene and where its island is.",
+						"type": "object",
+						"properties": {
+							"anchor": {
+								"description": "The anchor's id (16 lowercase hex digits).",
+								"type": "string"
+							},
+							"path": {
+								"description": "The anchor's entity path; the island's entities are below it (/Landfall/Harbour/Beacon).",
+								"type": "string"
+							},
+							"scene": {
+								"description": "The island's scene asset by its path; empty when the anchor names none.",
+								"type": "string"
+							},
+							"state": {
+								"description": "Unloaded, Preparing, Loaded, Unloading or Failed (SubScene.State).",
+								"type": "string"
+							},
+							"activationTick": {
+								"description": "The world tick the pending or last load places, or placed, the island at (SubScene.ActivationTick).",
+								"type": "integer",
+								"minimum": 0,
+								"maximum": 4294967295
 							}
 						},
 						"additionalProperties": false
@@ -20695,6 +20957,13 @@
 						"description": "The session's locale, which Loc.Get reads: the one it started in (play.start's locale, the project's Localization.Locale) or the last Loc.SetLocale's; empty in Edit and for the empty locale.",
 						"type": "string"
 					},
+					"subScenes": {
+						"description": "The play scene's SubScene anchors in canonical order, each with its island's scene, state and activation tick; empty in Edit.",
+						"type": "array",
+						"items": {
+							"$ref": "#/$defs/PlaySubSceneSummary"
+						}
+					},
 					"_meta": {
 						"description": "The diagnostics delta every response carries: revision, dirty, undoLabel, tick, playState, diagnostics. The editor's revision advances with every change to the open scene or the project settings; asset and script files are outside it, so writing one alone leaves it unchanged. The Runtime's is its play scene's.",
 						"type": "object"
@@ -20737,6 +21006,35 @@
 								"additionalProperties": {
 									"type": "number"
 								}
+							}
+						},
+						"additionalProperties": false
+					},
+					"PlaySubSceneSummary": {
+						"description": "One SubScene anchor of the play scene and where its island is.",
+						"type": "object",
+						"properties": {
+							"anchor": {
+								"description": "The anchor's id (16 lowercase hex digits).",
+								"type": "string"
+							},
+							"path": {
+								"description": "The anchor's entity path; the island's entities are below it (/Landfall/Harbour/Beacon).",
+								"type": "string"
+							},
+							"scene": {
+								"description": "The island's scene asset by its path; empty when the anchor names none.",
+								"type": "string"
+							},
+							"state": {
+								"description": "Unloaded, Preparing, Loaded, Unloading or Failed (SubScene.State).",
+								"type": "string"
+							},
+							"activationTick": {
+								"description": "The world tick the pending or last load places, or placed, the island at (SubScene.ActivationTick).",
+								"type": "integer",
+								"minimum": 0,
+								"maximum": 4294967295
 							}
 						},
 						"additionalProperties": false
@@ -20908,6 +21206,13 @@
 						"description": "The session's locale, which Loc.Get reads: the one it started in (play.start's locale, the project's Localization.Locale) or the last Loc.SetLocale's; empty in Edit and for the empty locale.",
 						"type": "string"
 					},
+					"subScenes": {
+						"description": "The play scene's SubScene anchors in canonical order, each with its island's scene, state and activation tick; empty in Edit.",
+						"type": "array",
+						"items": {
+							"$ref": "#/$defs/PlaySubSceneSummary"
+						}
+					},
 					"_meta": {
 						"description": "The diagnostics delta every response carries: revision, dirty, undoLabel, tick, playState, diagnostics. The editor's revision advances with every change to the open scene or the project settings; asset and script files are outside it, so writing one alone leaves it unchanged. The Runtime's is its play scene's.",
 						"type": "object"
@@ -20950,6 +21255,35 @@
 								"additionalProperties": {
 									"type": "number"
 								}
+							}
+						},
+						"additionalProperties": false
+					},
+					"PlaySubSceneSummary": {
+						"description": "One SubScene anchor of the play scene and where its island is.",
+						"type": "object",
+						"properties": {
+							"anchor": {
+								"description": "The anchor's id (16 lowercase hex digits).",
+								"type": "string"
+							},
+							"path": {
+								"description": "The anchor's entity path; the island's entities are below it (/Landfall/Harbour/Beacon).",
+								"type": "string"
+							},
+							"scene": {
+								"description": "The island's scene asset by its path; empty when the anchor names none.",
+								"type": "string"
+							},
+							"state": {
+								"description": "Unloaded, Preparing, Loaded, Unloading or Failed (SubScene.State).",
+								"type": "string"
+							},
+							"activationTick": {
+								"description": "The world tick the pending or last load places, or placed, the island at (SubScene.ActivationTick).",
+								"type": "integer",
+								"minimum": 0,
+								"maximum": 4294967295
 							}
 						},
 						"additionalProperties": false
@@ -21082,6 +21416,13 @@
 						"description": "The session's locale, which Loc.Get reads: the one it started in (play.start's locale, the project's Localization.Locale) or the last Loc.SetLocale's; empty in Edit and for the empty locale.",
 						"type": "string"
 					},
+					"subScenes": {
+						"description": "The play scene's SubScene anchors in canonical order, each with its island's scene, state and activation tick; empty in Edit.",
+						"type": "array",
+						"items": {
+							"$ref": "#/$defs/PlaySubSceneSummary"
+						}
+					},
 					"_meta": {
 						"description": "The diagnostics delta every response carries: revision, dirty, undoLabel, tick, playState, diagnostics. The editor's revision advances with every change to the open scene or the project settings; asset and script files are outside it, so writing one alone leaves it unchanged. The Runtime's is its play scene's.",
 						"type": "object"
@@ -21124,6 +21465,35 @@
 								"additionalProperties": {
 									"type": "number"
 								}
+							}
+						},
+						"additionalProperties": false
+					},
+					"PlaySubSceneSummary": {
+						"description": "One SubScene anchor of the play scene and where its island is.",
+						"type": "object",
+						"properties": {
+							"anchor": {
+								"description": "The anchor's id (16 lowercase hex digits).",
+								"type": "string"
+							},
+							"path": {
+								"description": "The anchor's entity path; the island's entities are below it (/Landfall/Harbour/Beacon).",
+								"type": "string"
+							},
+							"scene": {
+								"description": "The island's scene asset by its path; empty when the anchor names none.",
+								"type": "string"
+							},
+							"state": {
+								"description": "Unloaded, Preparing, Loaded, Unloading or Failed (SubScene.State).",
+								"type": "string"
+							},
+							"activationTick": {
+								"description": "The world tick the pending or last load places, or placed, the island at (SubScene.ActivationTick).",
+								"type": "integer",
+								"minimum": 0,
+								"maximum": 4294967295
 							}
 						},
 						"additionalProperties": false
@@ -21845,6 +22215,9 @@
 							"Static": {
 								"$ref": "#/$defs/Static"
 							},
+							"SubScene": {
+								"$ref": "#/$defs/SubScene"
+							},
 							"MeshRenderer": {
 								"$ref": "#/$defs/MeshRenderer"
 							},
@@ -22287,6 +22660,80 @@
 							"Scope": {
 								"description": "What the component covers: the entity and its descendants, the entity alone, or nothing below it (an opt-out inside a static subtree).",
 								"enum": ["Subtree", "EntityOnly", "NotStatic"]
+							}
+						},
+						"additionalProperties": false
+					},
+					"SubScene": {
+						"description": "An anchor whose island, another scene, a play session places under it at a tick the simulation fixes, by script, by distance or at the start, and destroys again at an unload; the island's entities get ids derived from the anchor's.",
+						"type": "object",
+						"properties": {
+							"Scene": {
+								"description": "The island: a scene authored in world space, placed under this anchor (keep the anchor's transform the identity).",
+								"type": ["string", "null"],
+								"pattern": "^([0-9a-fA-F]{16}|Assets/.+|engine://.+)$",
+								"x-assetType": "Scene"
+							},
+							"Mode": {
+								"description": "What loads the island: scripts (Manual) or the Source entity's distance (Distance).",
+								"enum": ["Manual", "Distance"]
+							},
+							"LoadOnStart": {
+								"description": "A Manual anchor's island is placed at the session's start, with the world.",
+								"type": "boolean"
+							},
+							"Source": {
+								"description": "Distance's moving entity (the boat, the player), whose world position is measured.",
+								"type": ["string", "null"],
+								"pattern": "^([0-9a-fA-F]{6,16}|/.+)$"
+							},
+							"Center": {
+								"description": "The point Distance measures to, in the anchor's space.",
+								"type": "array",
+								"prefixItems": [
+									{
+										"type": "number"
+									},
+									{
+										"type": "number"
+									},
+									{
+										"type": "number"
+									}
+								],
+								"minItems": 3,
+								"maxItems": 3
+							},
+							"LoadDistance": {
+								"description": "Distance loads the island when Source comes within this distance of Center.",
+								"type": "number",
+								"minimum": 0
+							},
+							"UnloadDistance": {
+								"description": "Distance unloads the island when Source goes beyond this distance of Center; at least LoadDistance.",
+								"type": "number",
+								"minimum": 0
+							},
+							"ActivationDelayTicks": {
+								"description": "World ticks from a load request to the island's placement: the window its preparation has.",
+								"type": "integer",
+								"minimum": 1,
+								"maximum": 36000
+							},
+							"Proxy": {
+								"description": "The island's far silhouette, which the engine disables while the island is loaded; null for none.",
+								"type": ["string", "null"],
+								"pattern": "^([0-9a-fA-F]{6,16}|/.+)$"
+							},
+							"State": {
+								"description": "Where the island is; written by the engine only.",
+								"enum": ["Unloaded", "Preparing", "Loaded", "Unloading", "Failed"]
+							},
+							"ActivationTick": {
+								"description": "The world tick the pending or last load placed, or places, the island at; written by the engine only.",
+								"type": "integer",
+								"minimum": 0,
+								"maximum": 4294967295
 							}
 						},
 						"additionalProperties": false
@@ -33426,6 +33873,18 @@
 						"minimum": 0,
 						"maximum": 4294967295
 					},
+					"subScenesLoaded": {
+						"description": "SubScene anchors of the play scene whose island is Loaded (Application.GetStats' SubScenesLoaded); 0 without a session.",
+						"type": "integer",
+						"minimum": 0,
+						"maximum": 4294967295
+					},
+					"subSceneEntities": {
+						"description": "Entities the loaded islands' placements created, counted at each placement (Application.GetStats' SubSceneEntities); 0 without a session.",
+						"type": "integer",
+						"minimum": 0,
+						"maximum": 4294967295
+					},
 					"_meta": {
 						"description": "The diagnostics delta every response carries: revision, dirty, undoLabel, tick, playState, diagnostics. The editor's revision advances with every change to the open scene or the project settings; asset and script files are outside it, so writing one alone leaves it unchanged. The Runtime's is its play scene's.",
 						"type": "object"
@@ -35441,7 +35900,7 @@
 		{
 			"name": "viewport.pick",
 			"domain": "viewport",
-			"description": "Queries what a viewport pixel shows without a GPU, clipping to the camera's near and far planes: the last-drawn sprite or tile whose quad covers it, in the project's sorting layers (a tile names its tilemap's entity), else the nearest mesh or terrain triangle. Returns the hit without changing selection.",
+			"description": "Queries what a viewport pixel shows without a GPU, clipping to the camera's near and far planes: the last-drawn sprite or tile whose quad covers it, in the project's sorting layers (a tile names its tilemap's entity), else the nearest mesh or terrain triangle. With the world context on, the scene view picks through its context as a click does: a world's island item as its anchor, nothing around an island. Returns the hit without changing selection.",
 			"exposeAsTool": false,
 			"mutates": false,
 			"supportsDryRun": true,
@@ -35513,7 +35972,7 @@
 						"maximum": 4294967295
 					},
 					"raycast": {
-						"description": "The sprite or tile the pixel shows (the last drawn whose quad covers it: submesh 0, triangle 0 or 1 of the quad; a tile is reported as its tilemap's entity), else the nearest mesh or terrain triangle, in the camera's near-to-far interval.",
+						"description": "The sprite or tile the pixel shows (the last drawn whose quad covers it: submesh 0, triangle 0 or 1 of the quad; a tile is reported as its tilemap's entity), else the nearest mesh or terrain triangle, in the camera's near-to-far interval. In the scene view of an edit scene with the world context on, an island or world item nearer than the scene's own is reported as a click there selects: as its SubScene anchor in the world's tab (its position, normal and triangle the item's), and as no hit in an island's tab.",
 						"$ref": "#/$defs/SceneRaycastResult"
 					},
 					"_meta": {
@@ -35880,6 +36339,10 @@
 						"description": "Show the scene's baked navigation mesh as polygon edges.",
 						"type": "boolean"
 					},
+					"worldContext": {
+						"description": "The world context: a world scene's project path, whose SubScene islands the scene view draws read-only around the world's tab, or the world and its other islands around an island's tab, in edit mode; \"\" turns it off.",
+						"type": "string"
+					},
 					"ifRevision": {
 						"description": "Optimistic concurrency: fail with Conflict unless the revision (_meta.revision) of the scene the request addresses (in the editor, the open scene its scene target names, else the active one) still equals this value.",
 						"type": "integer",
@@ -35939,6 +36402,10 @@
 					"navMesh": {
 						"description": "Whether the scene's baked navigation mesh is shown.",
 						"type": "boolean"
+					},
+					"worldContext": {
+						"description": "The world scene path set for the world context, empty while it is off; a path that no longer names a scene of the project (moved or deleted) is kept but draws nothing until it is set again.",
+						"type": "string"
 					},
 					"_meta": {
 						"description": "The diagnostics delta every response carries: revision, dirty, undoLabel, tick, playState, diagnostics. The editor's revision advances with every change to the open scene or the project settings; asset and script files are outside it, so writing one alone leaves it unchanged. The Runtime's is its play scene's.",

@@ -65,9 +65,32 @@ no static cell, with the tick's, the view's and the extraction's parts, the view
 its shadow and ForwardOpaque draws printed; and (M47; the "water" part, in the --renderer none editor)
 water/Buoyancy64/tickMs: a new scene (Assets/Scenes/PerfWaterBuoyancy64.scene) of an Ocean with a three-wave swell and
 64 Dynamic 400 kg boats, each with four box pontoons on child entities and a Buoyancy; in a lockstep session, the
-play.step time per tick of 8 calls of 30 ticks with render "None", after a warm-up (budget 1.0 ms).
---only selects some of the parts (playCopy, scenes, navigation, replay, look, staticScenery, water), a development aid
-for one measurement.
+play.step time per tick of 8 calls of 30 ticks with render "None", after a warm-up (budget 1.0 ms); and (M50,
+Docs/Decisions/0069-m50-island-scenes-in-one-world.md decisions 3K and 3N; the "subScenes" part) a --headless-game-view
+editor whose game view renders at 1920 x 1080 generates Assets/Perf/SubScenesIsland.scene (1,500 entities under one
+Static root: 714 pairs of a root and its built-in mesh child, 50 static box colliders, 20 scripted entities whose
+OnStart asks Scene.FindByName, and a light) and Assets/Perf/SubScenesWorld.scene (6,000 static built-in meshes under
+one Static root, a camera, a shadowed sun, a turning mover, and a Manual anchor whose script loads its island every 32
+ticks and unloads it 16 ticks after, ActivationDelayTicks SUB_SCENES_ACTIVATION_DELAY_TICKS, so the island's preparation
+falls on the tick after the request and its activation on a tick of its own). In edit mode, with the world's tab active,
+it profiles the Scene view's frames with the world context off and on (printed: the median FrameLoop::RunFrame zone and
+the median, over those frames, of the summed ExtractRenderSnapshot zones inside each, every view's and the context
+scenes');
+then it plays the world in real time and takes a profiler.capture of SUB_SCENES_PROFILE_FRAMES frames:
+  - subScenes/Activate1500/tickMs (budget 16.0 ms): over every tick whose PlaySession::FixedStep zone holds a
+    SubScenes::Place zone, that fixed step plus the frame phase after it (the next PlaySession::FrameUpdate zone, whose
+    render extraction refreshes the static set);
+  - subScenes/Unload1500/tickMs (no budget): the same over the ticks that hold a SubScenes::Unload zone;
+captured only when the capture holds at least SUB_SCENES_CYCLES of each. Printed beside them, each without the canonical
+copies nested in it: the activation tick's parts, which add up to it (the SubScenes phase PlaySession::SubScenes, with
+the placement SubScenes::Place and the preparation SubScenes::Prepare inside it; the start flush
+PlaySession::StartFlush; physics PlaySession::Physics; the extraction ExtractRenderSnapshot; the canonical copies; the
+rest of the tick); each M43 row's share of it (decision 3N): the canonical copy (Scene::CanonicalOrder), the name index
+(ScriptEngine::RebuildSceneLookup), the physics record and recomposition (PhysicsSystem::RecordHierarchy,
+PhysicsSystem::Compose) and the static order check (RenderStaticCache::CheckOrder); the preparation's own tick (the
+ticks that hold a SubScenes::Prepare zone) with the preparation's share; and a tick that holds none of the three.
+--only selects some of the parts (playCopy, scenes, navigation, replay, look, staticScenery, water, subScenes), a
+development aid for one measurement.
 
 The numbers are warning-only: an over-budget metric, a scene whose calls failed, or a capture without a Vulkan device
 (--gpu-optional: no frame or GPU times) makes the step a warning. Only a capture that cannot run fails it: a missing
@@ -87,6 +110,7 @@ the caller's directory, then main() makes the repository root of its own checkou
 from __future__ import annotations
 
 import argparse
+import bisect
 import json
 import re
 import shutil
@@ -123,7 +147,7 @@ for index = 0, 149 do
 end
 return stuck"""
 NAVIGATION_METRIC = "navigation/150Agents/tickMs"
-CAPTURE_PARTS = ("playCopy", "scenes", "navigation", "replay", "look", "staticScenery", "water")
+CAPTURE_PARTS = ("playCopy", "scenes", "navigation", "replay", "look", "staticScenery", "water", "subScenes")
 # M47 (Docs/Decisions/0065-m47-water.md decision 3; phase 8's ledger: the part water, after M43's staticScenery): 64
 # boats of four pontoons each with a Buoyancy on a swell, in a --renderer none editor's lockstep ticks.
 WATER_BUOYANCY_METRIC = "water/Buoyancy64/tickMs"
@@ -169,6 +193,92 @@ STATE_HASH_SAMPLES = 8
 PROFILE_FRAMES = 30
 EXTRACTION_ZONE = "ExtractRenderSnapshot"
 EDIT_BATCH_OPS = 1000  # edit.batch's bound on its ops
+# M50 (Docs/Decisions/0069-m50-island-scenes-in-one-world.md decisions 3K and 3N; phase 9's ledger: the part
+# subScenes, after M47's water): the world, the island and their scripts (module docstring), the two metrics, the zones
+# that pick out the ticks and the four M43 rows' zones.
+SUB_SCENES_WORLD = "Assets/Perf/SubScenesWorld.scene"
+SUB_SCENES_ISLAND = "Assets/Perf/SubScenesIsland.scene"
+SUB_SCENES_CYCLER = "Assets/Perf/SubScenesCycler.luau"
+SUB_SCENES_ISLANDER = "Assets/Perf/SubScenesIslander.luau"
+SUB_SCENES_MOVER = "Assets/Perf/SubScenesMover.luau"
+SUB_SCENES_ACTIVATE_METRIC = "subScenes/Activate1500/tickMs"
+SUB_SCENES_UNLOAD_METRIC = "subScenes/Unload1500/tickMs"
+SUB_SCENES_WORLD_COLUMNS = 100
+SUB_SCENES_WORLD_ROWS = 60  # 6,000 static meshes
+SUB_SCENES_WORLD_SPACING = 3.0
+SUB_SCENES_ISLAND_PAIRS = 714
+SUB_SCENES_ISLAND_COLLIDERS = 50
+SUB_SCENES_ISLAND_SCRIPTS = 20  # with the root, the pairs, the colliders and a light: 1,500 entities
+# Below the cycler's 16-tick period, so the cycle stays 32 ticks, and above 1, so the preparation (at the first
+# SubScenes phase after the request) and the activation fall on different ticks (the lead's W50.3 review, finding 1).
+SUB_SCENES_ACTIVATION_DELAY_TICKS = 8
+SUB_SCENES_CYCLES = 10
+SUB_SCENES_PROFILE_FRAMES = 600
+SUB_SCENES_CONTEXT_FRAMES = 60
+SUB_SCENES_STEP_ZONE = "PlaySession::FixedStep"
+SUB_SCENES_FRAME_ZONE = "PlaySession::FrameUpdate"
+SUB_SCENES_PLACE_ZONE = "SubScenes::Place"
+SUB_SCENES_UNLOAD_ZONE = "SubScenes::Unload"
+SUB_SCENES_PREPARE_ZONE = "SubScenes::Prepare"
+SUB_SCENES_PHASE_ZONE = "PlaySession::SubScenes"
+SUB_SCENES_CANONICAL_ZONE = "Scene::CanonicalOrder"
+SUB_SCENES_FRAME_LOOP_ZONE = "FrameLoop::RunFrame"
+# The zones that make a tick the island's: a tick that holds none of them is an ordinary tick of the world.
+SUB_SCENES_MARKER_ZONES = (SUB_SCENES_PREPARE_ZONE, SUB_SCENES_PLACE_ZONE, SUB_SCENES_UNLOAD_ZONE)
+# Decision 3N's four rows, each a zone or two.
+SUB_SCENES_ROWS = (("the canonical copy", (SUB_SCENES_CANONICAL_ZONE,)),
+                   ("the name index", ("ScriptEngine::RebuildSceneLookup",)),
+                   ("the physics record and recomposition",
+                    ("PhysicsSystem::RecordHierarchy", "PhysicsSystem::Compose")),
+                   ("the static order check", ("RenderStaticCache::CheckOrder",)))
+# The tick's parts, none inside another: with the canonical copies and the rest of the tick they add up to the tick.
+SUB_SCENES_PARTS = (("the SubScenes phase", (SUB_SCENES_PHASE_ZONE,)),
+                    ("the start flush", ("PlaySession::StartFlush",)), ("physics", ("PlaySession::Physics",)),
+                    ("the extraction", (EXTRACTION_ZONE,)))
+# The SubScenes phase's own parts: the activation tick holds no preparation, which falls on the tick after the request.
+SUB_SCENES_PHASE_PARTS = (("the placement", (SUB_SCENES_PLACE_ZONE,)), ("the preparation", (SUB_SCENES_PREPARE_ZONE,)))
+SUB_SCENES_CYCLER_SOURCE = """--!strict
+-- On Scripts/Perf.py's sub-scene anchor: every 16 ticks it loads the anchor's island when it is away and unloads it
+-- when it is there (ActivationDelayTicks 8), so the island comes and goes every 32 ticks.
+local SubScenesCycler = {}
+
+function SubScenesCycler.OnFixedUpdate(self: ScriptInstance, _dt: number)
+\tif Time.GetTick() % 16 ~= 0 then
+\t\treturn
+\tend
+\tlocal anchor = self.Entity.SubScene :: SubScene
+\tif anchor.State == "Unloaded" then
+\t\tanchor:Load()
+\telseif anchor.State == "Loaded" then
+\t\tanchor:Unload()
+\tend
+end
+
+return Script.Define("SubScenesCycler", SubScenesCycler)
+"""
+SUB_SCENES_ISLANDER_SOURCE = """--!strict
+-- On Scripts/Perf.py's island's scripted entities: each asks for the island's root by name when it starts, as a game's
+-- island scripts look their entities up, so the activation tick rebuilds the scripts' name index.
+export type SubScenesIslander = ScriptInstance & { Found: boolean }
+
+local SubScenesIslander = {}
+
+function SubScenesIslander.OnStart(self: SubScenesIslander)
+\tself.Found = Scene.FindByName("IslandRoot") ~= nil
+end
+
+return Script.Define("SubScenesIslander", SubScenesIslander)
+"""
+SUB_SCENES_MOVER_SOURCE = """--!strict
+-- Turns Scripts/Perf.py's sub-scene world's mover two degrees a tick.
+local SubScenesMover = {}
+
+function SubScenesMover.OnFixedUpdate(self: ScriptInstance, _dt: number)
+\tself.Entity.Transform:Rotate(vector.create(0, 2, 0))
+end
+
+return Script.Define("SubScenesMover", SubScenesMover)
+"""
 # M45: the sky's cove (module docstring), its sun's turner, its two metrics and the rows each sums.
 SKY_SCENE = "Assets/Perf/Sky.scene"
 SKY_TURNER = "Assets/Perf/SkySunTurner.luau"
@@ -804,6 +914,100 @@ class Capture:
         self.metrics.append(metric)
         self.console.print(f"  {WATER_BUOYANCY_METRIC}: median {metric.median:.3f} ms per tick")
 
+    def sub_scenes(self, client: Any) -> None:
+        """subScenes/Activate1500/tickMs and subScenes/Unload1500/tickMs, with decision 3N's rows and the Scene view's
+        frame with the world context off and on (module docstring); an engine error or a capture with too few ticks
+        makes it a warning."""
+        try:
+            for path, source in ((SUB_SCENES_CYCLER, SUB_SCENES_CYCLER_SOURCE),
+                                 (SUB_SCENES_ISLANDER, SUB_SCENES_ISLANDER_SOURCE),
+                                 (SUB_SCENES_MOVER, SUB_SCENES_MOVER_SOURCE)):
+                self.call(client, "script.write", {"path": path, "source": source})
+            self.call(client, "project.refreshAssets", {}, timeout=STEP_TIMEOUT_SECONDS)
+            self.call(client, "scene.new", {"path": SUB_SCENES_ISLAND, "template": "Empty", "discardChanges": True})
+            for index, ops in enumerate(batches(sub_scenes_island_ops())):
+                self.call(client, "edit.batch", {"label": f"Perf: the island {index + 1}", "ops": ops},
+                          timeout=STEP_TIMEOUT_SECONDS)
+            self.call(client, "scene.save", {}, timeout=STEP_TIMEOUT_SECONDS)
+            self.call(client, "project.refreshAssets", {}, timeout=STEP_TIMEOUT_SECONDS)
+            self.call(client, "scene.new", {"path": SUB_SCENES_WORLD, "template": "Empty", "discardChanges": True})
+            for index, ops in enumerate(batches(sub_scenes_world_ops())):
+                self.call(client, "edit.batch", {"label": f"Perf: the world {index + 1}", "ops": ops},
+                          timeout=STEP_TIMEOUT_SECONDS)
+            self.call(client, "scene.save", {}, timeout=STEP_TIMEOUT_SECONDS)
+            context: dict[str, tuple[float, float]] = {}
+            for name, world in (("off", ""), ("on", SUB_SCENES_WORLD)):
+                self.call(client, "viewport.setOptions", {"worldContext": world})
+                trace = self.call(client, "profiler.capture", {"frames": SUB_SCENES_CONTEXT_FRAMES},
+                                  timeout=STEP_TIMEOUT_SECONDS)
+                context[name] = frame_medians(read_trace_events(Path(trace["path"])), SUB_SCENES_FRAME_LOOP_ZONE,
+                                              EXTRACTION_ZONE)
+            self.call(client, "viewport.setOptions", {"worldContext": ""})
+            self.call(client, "play.start", {"lockstep": False}, timeout=STEP_TIMEOUT_SECONDS)
+            try:
+                trace = self.call(client, "profiler.capture", {"frames": SUB_SCENES_PROFILE_FRAMES},
+                                  timeout=STEP_TIMEOUT_SECONDS)
+            finally:
+                self.call(client, "play.stop", {})
+            events = read_trace_events(Path(trace["path"]))
+        except (self.engine_client.EngineError, ValueError) as error:
+            detail = (f"{error.method}: {error.detail}" if isinstance(error, self.engine_client.EngineError)
+                      else str(error))
+            self.warnings.append(f"{SUB_SCENES_ACTIVATE_METRIC}: {detail}; not captured")
+            return
+        self.console.print(f"  the Scene view with the world context off and on: a frame (FrameLoop::RunFrame) median "
+                           f"{context['off'][0]:.3f} and {context['on'][0]:.3f} ms, its extraction (the "
+                           f"ExtractRenderSnapshot zones in it, every view's and the context scenes') median "
+                           f"{context['off'][1]:.3f} and {context['on'][1]:.3f} ms")
+        activations = sub_scene_ticks(events, SUB_SCENES_PLACE_ZONE)
+        unloads = sub_scene_ticks(events, SUB_SCENES_UNLOAD_ZONE)
+        if len(activations) < SUB_SCENES_CYCLES or len(unloads) < SUB_SCENES_CYCLES:
+            self.warnings.append(f"{SUB_SCENES_ACTIVATE_METRIC}: the capture held {len(activations)} activations and "
+                                 f"{len(unloads)} unloads, fewer than {SUB_SCENES_CYCLES}; not captured")
+            return
+        activate = perf.summarize(SUB_SCENES_ACTIVATE_METRIC, "ms", [tick["tickMs"] for tick in activations])
+        unload = perf.summarize(SUB_SCENES_UNLOAD_METRIC, "ms", [tick["tickMs"] for tick in unloads])
+        self.metrics += [activate, unload]
+        self.console.print(f"  {SUB_SCENES_ACTIVATE_METRIC}: median {activate.median:.3f} ms over {activate.samples} "
+                           f"activations (p95 {activate.p95:.3f} ms); {SUB_SCENES_UNLOAD_METRIC}: median "
+                           f"{unload.median:.3f} ms over {unload.samples} unloads")
+
+        def share(label: str, values: list[float], indent: str) -> None:
+            summary = perf.summarize(label, "ms", values)
+            percent = 100.0 * summary.median / activate.median if activate.median > 0 else 0.0
+            self.console.print(f"{indent}{label}: median {summary.median:.3f} ms of the activation tick "
+                               f"({percent:.1f} %)")
+
+        def summed(tick: dict[str, float], zones: tuple[str, ...]) -> float:
+            return sum(tick.get(zone, 0.0) for zone in zones)
+
+        self.console.print("    its parts, each without the canonical copies nested in it:")
+        for label, zones in SUB_SCENES_PARTS:
+            share(label, [summed(tick, zones) for tick in activations], "      ")
+            if zones == (SUB_SCENES_PHASE_ZONE,):
+                for inner, inner_zones in SUB_SCENES_PHASE_PARTS:
+                    share(inner, [summed(tick, inner_zones) for tick in activations], "        ")
+        share("the canonical copies", [tick[SUB_SCENES_CANONICAL_ZONE] for tick in activations], "      ")
+        share("the rest of the tick", [sub_scene_rest_ms(tick) for tick in activations], "      ")
+        self.console.print("    decision 3N's rows:")
+        for label, zones in SUB_SCENES_ROWS:
+            share(label, [summed(tick, zones) for tick in activations], "      ")
+        preparations = sub_scene_ticks(events, SUB_SCENES_PREPARE_ZONE)
+        if preparations:
+            prepared = perf.summarize("the preparation's tick", "ms", [tick["tickMs"] for tick in preparations])
+            preparation = perf.summarize("the preparation", "ms",
+                                         [tick[SUB_SCENES_PREPARE_ZONE] for tick in preparations])
+            self.console.print(f"  the preparation's tick: median {prepared.median:.3f} ms over {prepared.samples} "
+                               f"preparations (p95 {prepared.p95:.3f} ms), the preparation ({SUB_SCENES_PREPARE_ZONE}) "
+                               f"median {preparation.median:.3f} ms of it")
+        else:
+            self.console.print(f"  the capture holds no {SUB_SCENES_PREPARE_ZONE} zone")
+        others = sub_scene_ticks(events, None)
+        if others:
+            other = perf.summarize("a tick of the world", "ms", [tick["tickMs"] for tick in others])
+            self.console.print(f"  a tick without a preparation, an activation or an unload: median "
+                               f"{other.median:.3f} ms over {other.samples} ticks")
+
     def replay(self, client: Any) -> None:
         """replay/Determinism/tickMs (module docstring)."""
         samples: list[float] = []
@@ -853,6 +1057,164 @@ def mean_zone_ms(trace: Path, name: str) -> float:
     if not durations:
         raise ValueError(f"the profiler trace {trace} holds no {name} zone")
     return sum(durations) / len(durations)
+
+
+def read_trace_events(trace: Path) -> list[dict[str, Any]]:
+    """The complete events (ph "X") of a profiler.capture trace (Chrome trace JSON). Raises ValueError for a trace that
+    cannot be read."""
+    try:
+        document = json.loads(trace.read_text(encoding="utf-8"))
+    except (OSError, ValueError) as error:
+        raise ValueError(f"the profiler trace {trace} cannot be read: {error}") from None
+    events = document.get("traceEvents", []) if isinstance(document, dict) else document
+    return [event for event in events if isinstance(event, dict) and event.get("ph") == "X"
+            and isinstance(event.get("ts"), (int, float)) and isinstance(event.get("dur"), (int, float))]
+
+
+class TraceSpans:
+    """The complete events of a profiler trace by thread, in start order, so the zones inside a zone are found by
+    bisection rather than by a walk over the whole trace."""
+
+    def __init__(self, events: list[dict[str, Any]]) -> None:
+        self.threads: dict[Any, list[dict[str, Any]]] = {}
+        for event in sorted(events, key=lambda event: event["ts"]):
+            self.threads.setdefault(event.get("tid"), []).append(event)
+        self.starts = {thread: [event["ts"] for event in spans] for thread, spans in self.threads.items()}
+
+    def named(self, name: str) -> list[dict[str, Any]]:
+        """The zones named `name`, in start order."""
+        return sorted((event for spans in self.threads.values() for event in spans if event.get("name") == name),
+                      key=lambda event: event["ts"])
+
+    def inside(self, span: dict[str, Any]) -> list[dict[str, Any]]:
+        """The zones of `span`'s thread that lie inside it, `span` itself excluded, in start order."""
+        spans = self.threads.get(span.get("tid"), [])
+        starts = self.starts.get(span.get("tid"), [])
+        end = span["ts"] + span["dur"]
+        first, last = bisect.bisect_left(starts, span["ts"]), bisect.bisect_right(starts, end)
+        return [event for event in spans[first:last] if event is not span and event["ts"] + event["dur"] <= end]
+
+    def next_named(self, name: str, span: dict[str, Any]) -> dict[str, Any] | None:
+        """The first zone named `name` of `span`'s thread that starts at or after `span`'s end, or None."""
+        spans = self.threads.get(span.get("tid"), [])
+        starts = self.starts.get(span.get("tid"), [])
+        first = bisect.bisect_left(starts, span["ts"] + span["dur"])
+        return next((event for event in spans[first:] if event.get("name") == name), None)
+
+
+def sub_scene_ticks(events: list[dict[str, Any]], marker: str | None) -> list[dict[str, float]]:
+    """Each tick whose SUB_SCENES_STEP_ZONE zone holds a `marker` zone on its thread (None: none of
+    SUB_SCENES_MARKER_ZONES), in time order: "tickMs", that fixed step's duration plus the next SUB_SCENES_FRAME_ZONE
+    zone's after it on the thread (its frame phase), and for every zone named in SUB_SCENES_PARTS,
+    SUB_SCENES_PHASE_PARTS and SUB_SCENES_ROWS the summed duration of its zones inside either, each without the
+    SUB_SCENES_CANONICAL_ZONE zones nested in it (that zone itself whole), all in ms."""
+    spans = TraceSpans(events)
+    zones = {zone for _, names in (*SUB_SCENES_PARTS, *SUB_SCENES_PHASE_PARTS, *SUB_SCENES_ROWS) for zone in names}
+    ticks: list[dict[str, float]] = []
+    for step in spans.named(SUB_SCENES_STEP_ZONE):
+        inner = spans.inside(step)
+        held = {event.get("name") for event in inner}
+        wanted = marker in held if marker is not None else held.isdisjoint(SUB_SCENES_MARKER_ZONES)
+        if not wanted:
+            continue
+        frame = spans.next_named(SUB_SCENES_FRAME_ZONE, step)
+        if frame is not None:
+            inner += spans.inside(frame)
+        tick = {"tickMs": (step["dur"] + (frame["dur"] if frame is not None else 0.0)) / 1000.0}
+        tick.update({zone: 0.0 for zone in zones})
+        for event in inner:
+            name = event.get("name")
+            if name not in zones:
+                continue
+            nested = 0.0 if name == SUB_SCENES_CANONICAL_ZONE else sum(
+                copy["dur"] for copy in spans.inside(event) if copy.get("name") == SUB_SCENES_CANONICAL_ZONE)
+            tick[name] += max(event["dur"] - nested, 0.0) / 1000.0
+        ticks.append(tick)
+    return ticks
+
+
+def sub_scene_rest_ms(tick: dict[str, float]) -> float:
+    """What a sub_scene_ticks tick holds beside SUB_SCENES_PARTS and the canonical copies (the fixed step's other phases
+    and the frame phase's other work), in ms: the parts, the canonical copies and the rest add up to the tick."""
+    parts = sum(tick.get(zone, 0.0) for _, zones in SUB_SCENES_PARTS for zone in zones)
+    return tick["tickMs"] - parts - tick.get(SUB_SCENES_CANONICAL_ZONE, 0.0)
+
+
+def frame_medians(events: list[dict[str, Any]], frame: str, zone: str) -> tuple[float, float]:
+    """The median duration of the `frame` zones of a profiler trace's complete events, and the median over those frames
+    of the summed durations of the `zone` zones inside each on its thread, in ms. Raises ValueError for a trace without
+    a `frame` zone."""
+    spans = TraceSpans(events)
+    frames = spans.named(frame)
+    if not frames:
+        raise ValueError(f"the profiler trace holds no {frame} zone")
+    durations = [span["dur"] / 1000.0 for span in frames]
+    summed = [sum(event["dur"] for event in spans.inside(span) if event.get("name") == zone) / 1000.0
+              for span in frames]
+    return perf.summarize(frame, "ms", durations).median, perf.summarize(zone, "ms", summed).median
+
+
+def batches(ops: list[dict[str, Any]]) -> list[list[dict[str, Any]]]:
+    """`ops` in order, in edit.batch calls of at most EDIT_BATCH_OPS ops."""
+    return [ops[start:start + EDIT_BATCH_OPS] for start in range(0, len(ops), EDIT_BATCH_OPS)]
+
+
+def sub_scenes_island_ops() -> list[dict[str, Any]]:
+    """entity.create ops of the island (module docstring): 1,500 entities, every one but its light under its Static root
+    IslandRoot, in world space around (0, 0, -40), so the world's camera sees it."""
+    ops: list[dict[str, Any]] = [
+        {"method": "entity.create", "params": {"name": "IslandRoot", "components": {"Static": {}}}},
+        {"method": "entity.create", "params": {"name": "Beacon", "components": {
+            "Transform": {"Translation": [0, 6, -40]}, "PointLight": {"Intensity": 4, "Range": 20}}}},
+    ]
+    for index in range(SUB_SCENES_ISLAND_PAIRS):
+        row, column = divmod(index, 27)
+        name = f"Pair{index:04}"
+        ops.append({"method": "entity.create", "params": {"name": name, "parent": "/IslandRoot", "components": {
+            "Transform": {"Translation": [column * 1.5 - 20, 0, row * 1.5 - 60]}}}})
+        ops.append({"method": "entity.create", "params": {"name": "Mesh", "parent": f"/IslandRoot/{name}",
+                                                          "components": {
+            "Transform": {"Translation": [0, 0.5, 0]},
+            "MeshRenderer": {"Mesh": "engine://Meshes/Sphere" if index % 2 else BUILTIN_CUBE_MESH}}}})
+    for index in range(SUB_SCENES_ISLAND_COLLIDERS):
+        ops.append({"method": "entity.create", "params": {"name": f"Rock{index:02}", "parent": "/IslandRoot",
+                                                          "components": {
+            "Transform": {"Translation": [index * 0.8 - 20, -0.5, -18]},
+            "MeshRenderer": {"Mesh": BUILTIN_CUBE_MESH}, "RigidBody": {"Type": "Static"},
+            "BoxCollider": {"HalfExtents": [0.5, 0.5, 0.5]}}}})
+    for index in range(SUB_SCENES_ISLAND_SCRIPTS):
+        ops.append({"method": "entity.create", "params": {"name": f"Islander{index:02}", "parent": "/IslandRoot",
+                                                          "components": {
+            "Transform": {"Translation": [index * 2.0 - 20, 1, -16]}, "MeshRenderer": {"Mesh": BUILTIN_CUBE_MESH},
+            "Script": {"Scripts": [{"Script": SUB_SCENES_ISLANDER}]}}}})
+    return ops
+
+
+def sub_scenes_world_ops() -> list[dict[str, Any]]:
+    """entity.create ops of the world (module docstring): the camera, the sun, the mover, the anchor and 6,000 static
+    meshes under the Static root Scenery."""
+    ops: list[dict[str, Any]] = [
+        {"method": "entity.create", "params": {"name": "Camera", "components": {
+            "Transform": {"Translation": [0, 60, 120], "EulerAngles": [-25, 0, 0]},
+            "Camera": {"Primary": True, "Projection": "Perspective", "VerticalFov": 60, "FarClip": 600}}}},
+        {"method": "entity.create", "params": {"name": "Sun", "components": {
+            "Transform": {"EulerAngles": [-50, 30, 0]}, "DirectionalLight": {"Intensity": 2, "CastShadows": True}}}},
+        {"method": "entity.create", "params": {"name": "Mover", "components": {
+            "Transform": {"Translation": [0, 2, 20]}, "MeshRenderer": {"Mesh": BUILTIN_CUBE_MESH},
+            "Script": {"Scripts": [{"Script": SUB_SCENES_MOVER}]}}}},
+        {"method": "entity.create", "params": {"name": "Island", "components": {
+            "SubScene": {"Scene": SUB_SCENES_ISLAND, "ActivationDelayTicks": SUB_SCENES_ACTIVATION_DELAY_TICKS},
+            "Script": {"Scripts": [{"Script": SUB_SCENES_CYCLER}]}}}},
+        {"method": "entity.create", "params": {"name": "Scenery", "components": {"Static": {}}}},
+    ]
+    half = (SUB_SCENES_WORLD_COLUMNS - 1) * SUB_SCENES_WORLD_SPACING / 2.0
+    for index in range(SUB_SCENES_WORLD_COLUMNS * SUB_SCENES_WORLD_ROWS):
+        row, column = divmod(index, SUB_SCENES_WORLD_COLUMNS)
+        ops.append({"method": "entity.create", "params": {"name": f"Rock{index:04}", "parent": "/Scenery",
+                                                          "components": {
+            "Transform": {"Translation": [column * SUB_SCENES_WORLD_SPACING - half, 0, row * SUB_SCENES_WORLD_SPACING]},
+            "MeshRenderer": {"Mesh": "engine://Meshes/Sphere" if (row + column) % 2 else BUILTIN_CUBE_MESH}}}})
+    return ops
 
 
 def cost_samples(with_effect: list[float], without: list[float]) -> list[float]:
@@ -1186,6 +1548,14 @@ def capture_perf(config: str, output: Path, gpu_optional: bool, console: Console
                     capture.static_scenery(client)
 
                 run_editor(capture, editor, project_file, renderer, root / "StaticUserData", static_scenery,
+                           ("--headless-game-view",))
+            if "subScenes" in parts and renderer == "vulkan":
+                def sub_scenes(client: Any, _pid: int) -> None:
+                    capture.call(client, "project.setSettings",
+                                 {"patch": {"Window": {"Width": LOOK_WIDTH, "Height": LOOK_HEIGHT}}})
+                    capture.sub_scenes(client)
+
+                run_editor(capture, editor, project_file, renderer, root / "SubScenesUserData", sub_scenes,
                            ("--headless-game-view",))
     except CaptureError as error:
         return Step(name, Status.FAILED, f"the capture could not run: {error}", time.perf_counter() - started,

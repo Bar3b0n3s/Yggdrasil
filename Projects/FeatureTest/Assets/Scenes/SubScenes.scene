@@ -1,0 +1,303 @@
+{
+	"Format": "Scene",
+	"Version": 1,
+	"Name": "SubScenes",
+	"Seed": 0,
+	"ComponentVersions": {
+		"Transform": 1,
+		"SubScene": 1,
+		"MeshRenderer": 1,
+		"Camera": 1,
+		"DirectionalLight": 1,
+		"Sky": 1,
+		"Script": 2,
+		"Water": 1
+	},
+	"Entities": [
+		{
+			"ID": "7e0cb019f95cef86",
+			"Name": "Camera",
+			"Parent": null,
+			"Active": true,
+			"Tags": [],
+			"Components": {
+				"Transform": {
+					"Translation": [0, 45, 60],
+					"Rotation": [-0.32556817, 0, 0, 0.94551855],
+					"Scale": [1, 1, 1]
+				},
+				"Camera": {
+					"Projection": "Perspective",
+					"VerticalFov": 55,
+					"OrthographicSize": 10,
+					"NearClip": 0.1,
+					"FarClip": 1000,
+					"Primary": true,
+					"Clear": "Skybox",
+					"ClearColor": [0.05, 0.05, 0.06]
+				}
+			}
+		},
+		{
+			"ID": "605187665316f4ea",
+			"Name": "Sun",
+			"Parent": null,
+			"Active": true,
+			"Tags": [],
+			"Components": {
+				"Transform": {
+					"Translation": [0, 0, 0],
+					"Rotation": [-0.3696438, 0.23911762, 0.09904576, 0.8923991],
+					"Scale": [1, 1, 1]
+				},
+				"DirectionalLight": {
+					"Color": [1, 1, 1],
+					"Intensity": 3,
+					"CastShadows": true,
+					"ShadowDistance": 100,
+					"CascadeCount": 4,
+					"CascadeSplitLambda": 0.75,
+					"LightAngle": 1,
+					"DepthBias": 1,
+					"NormalBias": 1
+				}
+			}
+		},
+		{
+			"ID": "ac3bc7193f7eb105",
+			"Name": "Sky",
+			"Parent": null,
+			"Active": true,
+			"Tags": [],
+			"Components": {
+				"Transform": {
+					"Translation": [0, 0, 0],
+					"Rotation": [0, 0, 0, 1],
+					"Scale": [1, 1, 1]
+				},
+				"Sky": {
+					"Sun": "605187665316f4ea",
+					"Moon": null,
+					"Intensity": 1,
+					"DriveLights": true,
+					"Haze": 1,
+					"Overcast": 0,
+					"GroundAlbedo": [0.3, 0.3, 0.3],
+					"SunDisc": 1,
+					"MoonSize": 0.52,
+					"Stars": 1,
+					"Latitude": 45,
+					"NorthAngle": 0,
+					"Clouds": 0,
+					"CloudSpeed": [5, 0]
+				}
+			}
+		},
+		{
+			"ID": "963c45d43f8e4814",
+			"Name": "Sea",
+			"Parent": null,
+			"Active": true,
+			"Tags": [],
+			"Components": {
+				"Transform": {
+					"Translation": [0, 0, 0],
+					"Rotation": [0, 0, 0, 1],
+					"Scale": [1, 1, 1]
+				},
+				"Water": {
+					"Shape": "Ocean",
+					"Size": [20, 20],
+					"Depth": 5,
+					"Headroom": 10,
+					"Waves": [
+						{
+							"Direction": 20,
+							"Wavelength": 12,
+							"Amplitude": 0.2,
+							"Steepness": 0.4,
+							"Speed": 0,
+							"Phase": 0
+						}
+					],
+					"WaveScale": 1,
+					"Current": [0, 0],
+					"Density": 1000,
+					"ShallowColor": [0.1, 0.55, 0.5],
+					"DeepColor": [0.01, 0.07, 0.12],
+					"Clarity": 4,
+					"Roughness": 0.05,
+					"RefractionStrength": 0.3,
+					"FoamAmount": 0.5,
+					"ShoreFoamDepth": 0.5,
+					"DetailNormalStrength": 0.5,
+					"DetailScale": 4,
+					"DetailDrift": [2, 1],
+					"UnderwaterColor": [0.07, 0.3, 0.33],
+					"UnderwaterVisibility": 15,
+					"NormalMap": null,
+					"FoamTexture": null
+				}
+			}
+		},
+		{
+			"ID": "0cb9811dfddc3361",
+			"Name": "Ferry",
+			"Parent": null,
+			"Active": true,
+			"Tags": [],
+			"Components": {
+				"Transform": {
+					"Translation": [-24, 1, 0],
+					"Rotation": [0, 0, 0, 1],
+					"Scale": [3, 1, 1.5]
+				},
+				"MeshRenderer": {
+					"Mesh": "0000000000000101",
+					"Materials": [],
+					"CastShadows": true,
+					"ReceiveShadows": true,
+					"Visible": true
+				},
+				"Script": {
+					"Scripts": [
+						{
+							"Script": "4fb2737cd09f3b8c",
+							"Fields": {},
+							"ExecutionOrder": 0
+						}
+					]
+				}
+			}
+		},
+		{
+			"ID": "c766f51b2e1efdc0",
+			"Name": "IslandAProxy",
+			"Parent": null,
+			"Active": true,
+			"Tags": [],
+			"Components": {
+				"Transform": {
+					"Translation": [24, 1.5, 0],
+					"Rotation": [0, 0, 0, 1],
+					"Scale": [10, 3, 10]
+				},
+				"MeshRenderer": {
+					"Mesh": "0000000000000102",
+					"Materials": [],
+					"CastShadows": true,
+					"ReceiveShadows": true,
+					"Visible": true
+				}
+			}
+		},
+		{
+			"ID": "fd07f93dfc35bb4d",
+			"Name": "IslandA",
+			"Parent": null,
+			"Active": true,
+			"Tags": [],
+			"Components": {
+				"Transform": {
+					"Translation": [0, 0, 0],
+					"Rotation": [0, 0, 0, 1],
+					"Scale": [1, 1, 1]
+				},
+				"SubScene": {
+					"Scene": "0e67c63d013c17d5",
+					"Mode": "Distance",
+					"LoadOnStart": false,
+					"Source": "0cb9811dfddc3361",
+					"Center": [24, 0, 0],
+					"LoadDistance": 30,
+					"UnloadDistance": 36,
+					"ActivationDelayTicks": 32,
+					"Proxy": "c766f51b2e1efdc0",
+					"State": "Unloaded",
+					"ActivationTick": 0
+				},
+				"Script": {
+					"Scripts": [
+						{
+							"Script": "3a85473d2e04e084",
+							"Fields": {},
+							"ExecutionOrder": 0
+						}
+					]
+				}
+			}
+		},
+		{
+			"ID": "f044e5e97f346898",
+			"Name": "IslandB",
+			"Parent": null,
+			"Active": true,
+			"Tags": [],
+			"Components": {
+				"Transform": {
+					"Translation": [0, 0, 0],
+					"Rotation": [0, 0, 0, 1],
+					"Scale": [1, 1, 1]
+				},
+				"SubScene": {
+					"Scene": "bf79c45a92d98d7b",
+					"Mode": "Manual",
+					"LoadOnStart": false,
+					"Source": null,
+					"Center": [0, 0, 0],
+					"LoadDistance": 500,
+					"UnloadDistance": 600,
+					"ActivationDelayTicks": 8,
+					"Proxy": null,
+					"State": "Unloaded",
+					"ActivationTick": 0
+				},
+				"Script": {
+					"Scripts": [
+						{
+							"Script": "3a85473d2e04e084",
+							"Fields": {},
+							"ExecutionOrder": 0
+						}
+					]
+				}
+			}
+		},
+		{
+			"ID": "24370ad5fad4f38a",
+			"Name": "Landing",
+			"Parent": null,
+			"Active": true,
+			"Tags": [],
+			"Components": {
+				"Transform": {
+					"Translation": [0, 0, -40],
+					"Rotation": [0, 0, 0, 1],
+					"Scale": [1, 1, 1]
+				},
+				"SubScene": {
+					"Scene": "bf79c45a92d98d7b",
+					"Mode": "Manual",
+					"LoadOnStart": true,
+					"Source": null,
+					"Center": [0, 0, 0],
+					"LoadDistance": 500,
+					"UnloadDistance": 600,
+					"ActivationDelayTicks": 120,
+					"Proxy": null,
+					"State": "Unloaded",
+					"ActivationTick": 0
+				},
+				"Script": {
+					"Scripts": [
+						{
+							"Script": "3a85473d2e04e084",
+							"Fields": {},
+							"ExecutionOrder": 0
+						}
+					]
+				}
+			}
+		}
+	]
+}

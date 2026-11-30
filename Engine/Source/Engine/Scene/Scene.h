@@ -82,6 +82,9 @@ namespace Engine {
 	// Const access: the const members hand out ConstEntity, a read-only handle, so code holding a const Scene& (the
 	// serializer, the state hash) reads entities without being able to change them.
 	//
+	// One scene a play session (M50, Docs/Decisions/0069-m50-island-scenes-in-one-world.md): a world's islands are placed in it
+	// under their SubScene anchors (Scene/SubScenes.h) as ordinary entities of this scene, so every system keeps one Scene.
+	//
 	// Threading: main thread only (§4.11); Debug builds assert the thread at entry points. Not copyable or movable (entities
 	// hold a back-pointer); the only scene-copy path is the serializer (§1.3, §5.6).
 	class Scene

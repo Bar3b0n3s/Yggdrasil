@@ -53,6 +53,7 @@
 #include "Engine/Scene/Components/SpriteAnimatorComponent.h"
 #include "Engine/Scene/Components/SpriteRendererComponent.h"
 #include "Engine/Scene/Components/StaticComponent.h"
+#include "Engine/Scene/Components/SubSceneComponent.h"
 #include "Engine/Scene/Components/TagsComponent.h"
 #include "Engine/Scene/Components/TerrainColliderComponent.h"
 #include "Engine/Scene/Components/TerrainComponent.h"
@@ -86,8 +87,10 @@ namespace Engine {
 	// then tests it with no further code. Shared integration file: one owner per milestone (Roadmap rule 4).
 	using BuiltinComponents = TypeList<
 		// Core (Registration/CoreRegistration.cpp)
+		// M50's SubScene follows Static (Docs/Decisions/0069-m50-island-scenes-in-one-world.md decision 3A; ADR 0060's phase 9
+		// ledger, the components row).
 		IDComponent, NameComponent, TagsComponent, RelationshipComponent, TransformComponent, PrefabInstanceComponent,
-		PrefabLinkComponent, StaticComponent,
+		PrefabLinkComponent, StaticComponent, SubSceneComponent,
 		// Rendering (Registration/RenderingRegistration.cpp). M45's Sky follows the Environment
 		// (Docs/Decisions/0063-m45-sky-and-time-of-day.md decision 3; ADR 0060's phase-8 ledger, the components row).
 		MeshRendererComponent, CameraComponent, DirectionalLightComponent, PointLightComponent, SpotLightComponent,

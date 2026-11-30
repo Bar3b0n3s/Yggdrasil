@@ -471,6 +471,7 @@ namespace Engine {
 				PlaySessionPhase::ApplyInput,
 				PlaySessionPhase::TextLatch,
 				PlaySessionPhase::UiInput,
+				PlaySessionPhase::SubScenes, // M50 (Docs/Decisions/0069-m50-island-scenes-in-one-world.md decision 3C), Play and Simulate
 				PlaySessionPhase::StartFlush,
 				PlaySessionPhase::UiEvents,
 				PlaySessionPhase::FixedUpdate,
@@ -499,13 +500,13 @@ namespace Engine {
 			};
 			CHECK(observer.Phases == expected);
 
-			// FixedStep alone runs the fixed step only; FrameUpdate alone the frame phase only.
+			// FixedStep alone runs the fixed step only (21 phases since M50's SubScenes); FrameUpdate alone the frame phase only.
 			observer.Phases.clear();
 			(*session)->FixedStep();
-			CHECK(observer.Phases == std::vector<PlaySessionPhase>(expected.begin(), expected.begin() + 20));
+			CHECK(observer.Phases == std::vector<PlaySessionPhase>(expected.begin(), expected.begin() + 21));
 			observer.Phases.clear();
 			(*session)->FrameUpdate(FrameTime{ .DeltaTime = 1.0 / 60.0, .UnscaledDeltaTime = 1.0 / 60.0, .Alpha = 0.5, .FrameIndex = 0 });
-			CHECK(observer.Phases == std::vector<PlaySessionPhase>(expected.begin() + 20, expected.end()));
+			CHECK(observer.Phases == std::vector<PlaySessionPhase>(expected.begin() + 21, expected.end()));
 		}
 
 		TEST_CASE("PlaySession: Simulate mode skips the script and audio phases")
@@ -522,6 +523,7 @@ namespace Engine {
 				PlaySessionPhase::ApplyInput,
 				PlaySessionPhase::TextLatch,
 				PlaySessionPhase::UiInput,
+				PlaySessionPhase::SubScenes, // M50 (Docs/Decisions/0069-m50-island-scenes-in-one-world.md decision 3C), Play and Simulate
 				PlaySessionPhase::SpriteAnimation,
 				PlaySessionPhase::AnimationSystem,
 				PlaySessionPhase::PreStepTransformUpdate,
@@ -689,7 +691,7 @@ namespace Engine {
 			Result<Scope<PlaySession>> session = PlaySession::CreateFromScene(MakeSpecification(fixture, &observer), fixture.GetScene());
 			REQUIRE_MESSAGE(session.has_value(), session.error().ToString());
 			(*session)->FixedStep();
-			CHECK(observer.Phases == std::vector<PlaySessionPhase>{ PlaySessionPhase::InterpolationSnapshot, PlaySessionPhase::ApplyInput, PlaySessionPhase::TextLatch, PlaySessionPhase::UiInput, PlaySessionPhase::StartFlush, PlaySessionPhase::UiEvents, PlaySessionPhase::FixedUpdate, PlaySessionPhase::Tasks, PlaySessionPhase::SpriteAnimation, PlaySessionPhase::AnimationSystem, PlaySessionPhase::PreStepTransformUpdate, PlaySessionPhase::PhysicsPreStep, PlaySessionPhase::PhysicsStep, PlaySessionPhase::PhysicsPostStep, PlaySessionPhase::Physics2DPreStep, PlaySessionPhase::Physics2DStep, PlaySessionPhase::Physics2DPostStep, PlaySessionPhase::DestroyFlush, PlaySessionPhase::PostStepTransformUpdate, PlaySessionPhase::UiLayout });
+			CHECK(observer.Phases == std::vector<PlaySessionPhase>{ PlaySessionPhase::InterpolationSnapshot, PlaySessionPhase::ApplyInput, PlaySessionPhase::TextLatch, PlaySessionPhase::UiInput, PlaySessionPhase::SubScenes, PlaySessionPhase::StartFlush, PlaySessionPhase::UiEvents, PlaySessionPhase::FixedUpdate, PlaySessionPhase::Tasks, PlaySessionPhase::SpriteAnimation, PlaySessionPhase::AnimationSystem, PlaySessionPhase::PreStepTransformUpdate, PlaySessionPhase::PhysicsPreStep, PlaySessionPhase::PhysicsStep, PlaySessionPhase::PhysicsPostStep, PlaySessionPhase::Physics2DPreStep, PlaySessionPhase::Physics2DStep, PlaySessionPhase::Physics2DPostStep, PlaySessionPhase::DestroyFlush, PlaySessionPhase::PostStepTransformUpdate, PlaySessionPhase::UiLayout });
 
 			RecordingObserver simulateObserver;
 			PlaySessionSpecification specification = MakeSpecification(fixture, &simulateObserver);
@@ -698,7 +700,7 @@ namespace Engine {
 			REQUIRE_MESSAGE(simulate.has_value(), simulate.error().ToString());
 			QueuePointer(**simulate, 0, glm::vec2(10.0f));
 			(*simulate)->FixedStep();
-			CHECK(simulateObserver.Phases == std::vector<PlaySessionPhase>{ PlaySessionPhase::InterpolationSnapshot, PlaySessionPhase::ApplyInput, PlaySessionPhase::TextLatch, PlaySessionPhase::UiInput, PlaySessionPhase::SpriteAnimation, PlaySessionPhase::AnimationSystem, PlaySessionPhase::PreStepTransformUpdate, PlaySessionPhase::PhysicsPreStep, PlaySessionPhase::PhysicsStep, PlaySessionPhase::PhysicsPostStep, PlaySessionPhase::Physics2DPreStep, PlaySessionPhase::Physics2DStep, PlaySessionPhase::Physics2DPostStep, PlaySessionPhase::DestroyFlush, PlaySessionPhase::PostStepTransformUpdate, PlaySessionPhase::UiLayout });
+			CHECK(simulateObserver.Phases == std::vector<PlaySessionPhase>{ PlaySessionPhase::InterpolationSnapshot, PlaySessionPhase::ApplyInput, PlaySessionPhase::TextLatch, PlaySessionPhase::UiInput, PlaySessionPhase::SubScenes, PlaySessionPhase::SpriteAnimation, PlaySessionPhase::AnimationSystem, PlaySessionPhase::PreStepTransformUpdate, PlaySessionPhase::PhysicsPreStep, PlaySessionPhase::PhysicsStep, PlaySessionPhase::PhysicsPostStep, PlaySessionPhase::Physics2DPreStep, PlaySessionPhase::Physics2DStep, PlaySessionPhase::Physics2DPostStep, PlaySessionPhase::DestroyFlush, PlaySessionPhase::PostStepTransformUpdate, PlaySessionPhase::UiLayout });
 			CHECK((*simulate)->GetUi().GetInteraction().Hovered == (*simulate)->GetScene().FindEntityByPath("/Canvas/A").GetUUID());
 			CHECK((*simulate)->GetUi().GetQueuedEventCount() == 0);
 		}
@@ -1792,6 +1794,8 @@ return Ui.GetFocus() == Scene.FindByName("Resume")
 			CHECK(PlaySessionPhaseToString(PlaySessionPhase::UiEvents) == "UiEvents");
 			// M22 C22.3 (decision 46): the text latch.
 			CHECK(PlaySessionPhaseToString(PlaySessionPhase::TextLatch) == "TextLatch");
+			// M50 (Docs/Decisions/0069-m50-island-scenes-in-one-world.md decision 3C): the sub-scenes' phase.
+			CHECK(PlaySessionPhaseToString(PlaySessionPhase::SubScenes) == "SubScenes");
 		}
 
 		TEST_CASE("PlaySession: scripts measure screen coordinates in the session's view, never the host's window")

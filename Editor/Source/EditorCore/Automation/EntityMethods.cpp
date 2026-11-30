@@ -15,6 +15,7 @@
 #include "Engine/Scene/Entity.h"
 #include "Engine/Scene/Scene.h"
 #include "Engine/Scene/SceneSerializer.h"
+#include "Engine/Scene/SubScenes.h"
 
 #include <nlohmann/json.hpp>
 
@@ -317,6 +318,8 @@ namespace Engine {
 			ENGINE_TRY(Utils::CheckPlayEntityCapacity(context, *scene, 1));
 			SceneEdit edit(context.GetEditor(), std::format("Create Entity '{}'", params.Name));
 			const Entity entity = parent.IsValid() ? scene->CreateEntity(params.Name, parent) : scene->CreateEntity(params.Name);
+			// M50 (the lead's W50.2 review decision, ledger cc6046af): made in play under an island's member, it is the island's.
+			JoinParentSubScene(*scene, entity);
 			if (context.HasParam("index"))
 				ENGINE_TRY(scene->SetParent(entity, parent, params.Index, false));
 			for (const std::string& tag : params.Tags)

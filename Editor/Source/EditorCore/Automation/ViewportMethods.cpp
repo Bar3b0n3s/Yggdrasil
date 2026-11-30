@@ -5,7 +5,9 @@
 #include "EditorCore/EditorContext.h"
 #include "EditorCore/Viewport/EditorCamera.h"
 #include "Engine/Asset/AssetManager.h"
+#include "Engine/AssetPipeline/EditorAssetManager.h"
 #include "Engine/Automation/Protocol/MethodRegistry.h"
+#include "Engine/Core/VfsPath.h"
 #include "Engine/Reflection/TypeRegistry.h"
 #include "Engine/Scene/Entity.h"
 #include "Engine/Scene/EntityBounds.h"
@@ -58,7 +60,8 @@ namespace Engine {
 				.GameResolution = { resolution.x, resolution.y },
 				.Mode2D = options.Mode2D,
 				.UiPreview = options.UiPreview,
-				.NavMesh = options.NavMesh };
+				.NavMesh = options.NavMesh,
+				.WorldContext = options.WorldContext };
 		}
 
 	}
@@ -215,6 +218,22 @@ namespace Engine {
 			options.UiPreview = params.UiPreview;
 		if (context.HasParam("navMesh"))
 			options.NavMesh = params.NavMesh;
+		// M50 (Docs/Decisions/0069-m50-island-scenes-in-one-world.md decision 3H): a registered scene asset of the project, or "".
+		if (context.HasParam("worldContext"))
+		{
+			if (!params.WorldContext.empty())
+			{
+				const Result<VfsPath> path = VfsPath::Create("project", params.WorldContext);
+				const AssetRecord* record = path.has_value() ? context.GetEditor().GetAssets().GetRegistry().FindBySourcePath(*path) : nullptr;
+				if (record == nullptr || record->Metadata.Kind != AssetMetaKind::Asset || record->Metadata.Type != AssetType::Scene)
+				{
+					return std::unexpected(Error(ErrorCode::InvalidArgument, std::format("worldContext '{}' is not a scene of the project", params.WorldContext))
+							.WithLocation({ .File = {}, .JsonPointer = "/worldContext", .Entity = {} })
+							.WithHint("name the world scene by its project path (\"Assets/Scenes/World.scene\"), or pass \"\" to turn the context off"));
+				}
+			}
+			options.WorldContext = params.WorldContext;
+		}
 		// Validate every member before changing anything.
 		std::optional<RenderDebugView> debugView;
 		if (context.HasParam("debugView"))
@@ -283,7 +302,10 @@ namespace Engine {
 			.Field("mode2D", &ViewportSetOptionsParams::Mode2D, "The scene view's 2D mode: turning it on makes the scene camera orthographic, looking down -Z at its target's X and Y; it then pans and zooms only, and its gizmos move in X and Y, rotate about Z and scale in X and Y. Turning it off keeps the camera.")
 			.Field("uiPreview", &ViewportSetOptionsParams::UiPreview,
 				"Show the scene view as the game frames it, through its primary camera with its UI, for UI authoring.")
-			.Field("navMesh", &ViewportSetOptionsParams::NavMesh, "Show the scene's baked navigation mesh as polygon edges.");
+			.Field("navMesh", &ViewportSetOptionsParams::NavMesh, "Show the scene's baked navigation mesh as polygon edges.")
+			.Field("worldContext", &ViewportSetOptionsParams::WorldContext,
+				"The world context: a world scene's project path, whose SubScene islands the scene view draws read-only around the world's tab, "
+				"or the world and its other islands around an island's tab, in edit mode; \"\" turns it off.");
 		registry.Struct<ViewportSetOptionsResult>("ViewportSetOptionsResult", "All current scene and game viewport options.")
 			.Field("grid", &ViewportSetOptionsResult::Grid, "Whether the scene grid is shown.")
 			.Field("gizmos", &ViewportSetOptionsResult::Gizmos, "Whether transform gizmos are enabled.")
@@ -295,7 +317,10 @@ namespace Engine {
 			.Field("mode2D", &ViewportSetOptionsResult::Mode2D, "Whether the scene view is in its 2D mode.")
 			.Field("uiPreview", &ViewportSetOptionsResult::UiPreview,
 				"Show the scene view as the game frames it, through its primary camera with its UI, for UI authoring.")
-			.Field("navMesh", &ViewportSetOptionsResult::NavMesh, "Whether the scene's baked navigation mesh is shown.");
+			.Field("navMesh", &ViewportSetOptionsResult::NavMesh, "Whether the scene's baked navigation mesh is shown.")
+			.Field("worldContext", &ViewportSetOptionsResult::WorldContext,
+				"The world scene path set for the world context, empty while it is off; a path that no longer names a scene of the project "
+				"(moved or deleted) is kept but draws nothing until it is set again.");
 	}
 
 	void RegisterViewportMethods(MethodRegistry& methods)

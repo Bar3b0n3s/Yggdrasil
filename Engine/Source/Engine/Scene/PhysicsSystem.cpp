@@ -5,6 +5,7 @@
 #include "Engine/Core/Assert.h"
 #include "Engine/Core/Hash.h"
 #include "Engine/Core/Log.h"
+#include "Engine/Core/Profiler.h"
 #include "Engine/Reflection/FieldType.h"
 #include "Engine/Scene/Components/BoxColliderComponent.h"
 #include "Engine/Scene/Components/BuoyancyComponent.h"
@@ -610,6 +611,7 @@ namespace Engine {
 
 	void PhysicsSystem::State::RecordHierarchy()
 	{
+		ENGINE_PROFILE_SCOPE("PhysicsSystem::RecordHierarchy");
 		const Scene& scene = *Specification.RuntimeScene;
 		SeenRevision = scene.GetStructureRevision();
 		SeenHierarchy.clear();
@@ -1461,6 +1463,7 @@ namespace Engine {
 
 	void PhysicsSystem::State::Rebuild(bool hierarchyChanged, std::set<UUID>& woken)
 	{
+		ENGINE_PROFILE_SCOPE("PhysicsSystem::Compose");
 		Scene& scene = *Specification.RuntimeScene;
 		const PhysicsComposition composition = ComposePhysicsBodies(scene, Layers, Specification.Limits.MaxBodies);
 		// Each entity refused by the body limit gets its diagnostic (recorded and heard by the listener), but only the first

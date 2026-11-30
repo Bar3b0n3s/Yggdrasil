@@ -7,6 +7,7 @@
 #include "Engine/Scene/PhysicsSystem.h"
 #include "Engine/Scene/RenderStaticCache.h"
 #include "Engine/Scene/Scene.h"
+#include "Engine/Scene/SubScenes.h"
 #include "Engine/Scripting/ScriptHost.h"
 #include "Engine/Session/PlaySession.h"
 
@@ -37,6 +38,9 @@ namespace Engine {
 		result.StaticCellRebuilds = clamp(work.StaticCellRebuilds);
 		if (const RenderStaticCache* cache = session.GetScene().GetStaticCache(); cache != nullptr)
 			result.StaticItems = clamp(cache->GetItemCount());
+		// M50: the loaded islands.
+		result.SubScenesLoaded = session.GetSubScenes().CountLoaded(session.GetScene());
+		result.SubSceneEntities = session.GetSubScenes().CountPlacedEntities(session.GetScene());
 		return result;
 	}
 

@@ -37,6 +37,10 @@ Special cases (also in Tests/Data/Validation/README.md, which this generator wri
   FromGltf: of its Crate_LOD<n> levels, Crate_LOD2's submeshes differ from level 0's, Crate_LOD3's material differs and
   Crate_LOD5 leaves a gap, so those three are dropped (M46, Docs/Decisions/0064-m46-mesh-lods-draw-distance-and-wind.md
   decision 3I).
+- SUBSCENE_NESTED and SUBSCENE_SETTINGS_IGNORED name other scenes of their project (M50,
+  Docs/Decisions/0069-m50-island-scenes-in-one-world.md decision 3I): the main scene is a world whose SubScene names
+  an island scene (Assets/Scenes/Island.scene) or the main scene itself, and the codes are reported on the island's
+  entities.
 - GRAPH_INVALID and GRAPH_UNREACHABLE_NODE hold a .graph source (a Script asset whose importer is Graph,
   Docs/Decisions/0035-m24-contract.md decision 5), which the validator reads itself; a graph reported GRAPH_INVALID is
   never also ASSET_IMPORT_FAILED for the same cause.
@@ -75,7 +79,7 @@ PLANE_MESH = "0000000000000103"
 
 # The registry's canonical component order (BuiltinComponents, then the validator test components).
 COMPONENT_ORDER = [
-    "ID", "Name", "Tags", "Relationship", "Transform", "Prefab", "PrefabLink", "Static", "MeshRenderer",
+    "ID", "Name", "Tags", "Relationship", "Transform", "Prefab", "PrefabLink", "Static", "SubScene", "MeshRenderer",
     "Camera", "DirectionalLight", "PointLight", "SpotLight", "Environment", "Sky", "PostProcess", "Text", "RigidBody",
     "BoxCollider", "SphereCollider", "CapsuleCollider", "MeshCollider", "CharacterController", "ColliderSurface",
     "MassProperties",
@@ -1142,6 +1146,29 @@ return Script.Define("Jumper", Jumper)
     raft["Components"] = {key: raft["Components"][key] for key in COMPONENT_ORDER if key in raft["Components"]}
     item.entities.append(raft)
 
+    # M50 (Docs/Decisions/0069-m50-island-scenes-in-one-world.md decision 3I): an anchor that names no scene; a world
+    # whose anchor names the world itself, which holds a SubScene; and a world whose anchor names an island holding a
+    # primary camera and a Fog, which its placement demotes and leaves out.
+    item = fixture("SUBSCENE_INVALID")
+    item.entities.append(entity("e000000000000042", "Island", {"Transform": transform(), "SubScene": {}}))
+
+    # The world it names is itself, so its primary camera and listener are an island's too (SUBSCENE_SETTINGS_IGNORED).
+    item = fixture("SUBSCENE_NESTED", ["SUBSCENE_NESTED", "SUBSCENE_SETTINGS_IGNORED"])
+    item.entities.append(entity("e000000000000042", "Island", {
+        "Transform": transform(), "SubScene": {"Scene": MAIN_SCENE_HANDLE}}))
+
+    item = fixture("SUBSCENE_SETTINGS_IGNORED")
+    island_scene = "Assets/Scenes/Island.scene"
+    item.add_json(f"Project/{island_scene}", scene("Island", [
+        entity("e000000000000101", "IslandCamera", {"Transform": transform(0, 2, 10), "Camera": {"Primary": True}}),
+        entity("e000000000000102", "IslandSun", {
+            "Transform": transform(0, 10, 0), "DirectionalLight": {"Intensity": 3}}),
+        entity("e000000000000103", "IslandFog", {"Transform": transform(), "Fog": {}}),
+    ]))
+    item.add_json(f"Project/{island_scene}.meta", meta("5ca1e00000000002", "Scene", "Scene"))
+    item.entities.append(entity("e000000000000042", "Island", {
+        "Transform": transform(), "SubScene": {"Scene": "5ca1e00000000002"}}))
+
     return fixtures
 
 
@@ -1172,6 +1199,9 @@ reports: `ASSET_VERTEX_COLORS_IGNORED` since GltfImporter version 2 imports `COL
 - `ASSET_LOD_INVALID` imports the generated `LodMismatch.gltf` with `Lods` `FromGltf` in its `.meta`: one level has
   other submeshes than level 0, one draws another material and one leaves a gap in the `_LOD<n>` names, so those three
   are dropped.
+- `SUBSCENE_NESTED` and `SUBSCENE_SETTINGS_IGNORED` name other scenes of their project (M50): the main scene is a world
+  whose `SubScene` names an island scene (`Assets/Scenes/Island.scene`) or the main scene itself, and the codes are
+  reported on the island's entities, in the island's file.
 - `GRAPH_INVALID` and `GRAPH_UNREACHABLE_NODE` hold a `.graph` source (a Script asset whose importer is Graph),
   which the validator reads itself; a graph reported `GRAPH_INVALID` is never also `ASSET_IMPORT_FAILED` for the same
   cause.

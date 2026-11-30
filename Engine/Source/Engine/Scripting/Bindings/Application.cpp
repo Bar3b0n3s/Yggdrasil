@@ -120,6 +120,8 @@ namespace Engine {
 			field("LodCrossFades", stats.LodCrossFades);
 			field("DistanceCulledMeshes", stats.DistanceCulledMeshes);
 			field("WaterSurfaces", stats.WaterSurfaces);
+			field("SubScenesLoaded", stats.SubScenesLoaded);
+			field("SubSceneEntities", stats.SubSceneEntities);
 			return 1;
 		}
 
@@ -273,7 +275,8 @@ namespace Engine {
 				"Bodies: number, ActiveBodies: number, Entities: number, ScriptHeapBytes: number, MaxShadedLights: number, CachedPointShadows: number, "
 				"CachedSpotShadows: number, SsrTiles: number, SsrTracedTiles: number, SsrTracedPixels: number, PlanarReflections: number, "
 				"DroppedPlanarReflections: number, TransformsUpdated: number, EntitiesVisited: number, StaticCellRebuilds: number, "
-				"StaticItems: number, StaticCellsVisible: number, SkyUpdates: number, LodCrossFades: number, DistanceCulledMeshes: number, WaterSurfaces: number}",
+				"StaticItems: number, StaticCellsVisible: number, SkyUpdates: number, LodCrossFades: number, DistanceCulledMeshes: number, WaterSurfaces: number, "
+				"SubScenesLoaded: number, SubSceneEntities: number}",
 				"The performance readout of Application.GetStats: frame-paced observations, never simulation state."));
 			ENGINE_TRY(api.RegisterAlias("DisplayMode", "{Width: number, Height: number, RefreshRate: number}", "One video mode of the monitor: its size in pixels and refresh rate in Hz."));
 			ENGINE_TRY(api.RegisterAlias("DisplaySettings", "{WindowMode: \"Windowed\" | \"Borderless\" | \"Exclusive\", Width: number, Height: number, RefreshRate: number, VSync: boolean}",
@@ -313,7 +316,9 @@ namespace Engine {
 					"per-tick passes visited (body owners, characters, scripted entities, audio sources, animators, emitters and UI trees, "
 					"never static scenery), StaticCellRebuilds, the static cells its frame phase's extraction rebuilt (an editor view's "
 					"extraction never counts), StaticItems, the static items of the last extraction's set (these four in every mode), and "
-					"StaticCellsVisible, the static cells the game view's camera did not cull whole (0 without a renderer). Frame-paced, "
+					"StaticCellsVisible, the static cells the game view's camera did not cull whole (0 without a renderer); and the "
+					"sub-scenes' SubScenesLoaded, the SubScene anchors whose island is Loaded, and SubSceneEntities, the entities those "
+					"islands' placements created (both in every mode). Frame-paced, "
 					"like ParticleEmitter:GetParticleCount: a fixed-step "
 					"gameplay callback (OnFixedUpdate, a task, a physics, animation or UI event) raises an error; read it in OnUpdate, "
 					"OnLateUpdate or a test case, and never keep it in hashed state. An edit-scene evaluation, which has no play session, raises.",
