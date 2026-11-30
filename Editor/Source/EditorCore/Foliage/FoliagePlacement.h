@@ -63,7 +63,8 @@ namespace Engine {
 	};
 
 	// The most grid cells one stroke visits (Fill's whole grid, or Paint's cells under its dabs): 2^24, a 4 km terrain at a
-	// 1 m Spacing. A stroke past it is refused, naming Spacing.
+	// 1 m Spacing. A stroke past it is refused, naming Spacing. Erase and Snap test each instance against the dabs near it
+	// alone, and at most this many such tests.
 	inline constexpr uint64_t MaxFoliageStrokeCandidates = 16777216;
 
 	// The terrain a layer grows on: its heightfield, its extent, its layer count and its splat maps (map m weighs terrain
@@ -110,9 +111,11 @@ namespace Engine {
 	};
 
 	// Applies `stroke` to `instances` (the layer's instances in canonical order, left canonical), placing by `layer`'s rules on
-	// `terrain`. Pure. Errors: InvalidArgument for a stroke past MaxFoliageStrokeCandidates grid cells (naming Spacing) and,
+	// `terrain`, the layer holding at most `maxInstances` (MaxFoliageInstances less the other layers' instances). Pure. Errors,
+	// each leaving `instances` unchanged: InvalidArgument for a stroke past MaxFoliageStrokeCandidates grid cells or dab tests
+	// (naming Spacing), for a Fill, Paint or Place whose instances pass `maxInstances` (refused at the first one past it) and,
 	// for Place, a point off the terrain (located at /points/<i>).
 	[[nodiscard]] Result<FoliageStrokeCounts> ApplyFoliageStroke(std::vector<FoliageInstance>& instances, const FoliageLayer& layer,
-		const FoliageTerrainInputs& terrain, const FoliageStroke& stroke);
+		const FoliageTerrainInputs& terrain, const FoliageStroke& stroke, size_t maxInstances = MaxFoliageInstances);
 
 }

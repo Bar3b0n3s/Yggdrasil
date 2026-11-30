@@ -518,8 +518,11 @@ namespace Engine {
 				// (the seeds include the LodTree, LodRock, LodSphere and LodMismatch fixtures).
 				constexpr std::array<std::string_view, 3> LodSources = { "None", "FromGltf", "Generate" };
 				settings["Lods"] = std::string(LodSources[static_cast<size_t>(random.RangeInt(0, 2))]);
-				// M49 (version 5): a draw distance, 0 or within its range, so every cooked mesh carries one.
-				settings["CullDistance"] = static_cast<double>(random.RangeInt(0, 1) * random.RangeInt(1, 100000));
+				// M49 (version 5): a draw distance, 0 or within its range, so every cooked mesh carries one (two statements, so the
+				// draws come in one order on every compiler).
+				const int64_t keepDistance = random.RangeInt(0, 1);
+				const int64_t distance = random.RangeInt(1, 100000);
+				settings["CullDistance"] = static_cast<double>(keepDistance * distance);
 				AssetMetadata metadata = MakeGltfMetadata(AssetHandle(0x617f000000000001ull));
 				metadata.Settings = VariantValue(settings);
 				ImportContext context({

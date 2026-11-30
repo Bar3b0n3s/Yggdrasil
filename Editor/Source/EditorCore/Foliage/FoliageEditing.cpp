@@ -64,6 +64,13 @@ namespace Engine {
 			{
 				if (!std::isfinite(stroke.Points[index].x) || !std::isfinite(stroke.Points[index].y))
 					return std::unexpected(RefuseStroke(std::format("/points/{}", index), std::format("point {} of the stroke is not finite", index)));
+				// No instance stands farther out (ValidateFoliageData), and placement's grid indices stay in range.
+				if (std::abs(stroke.Points[index].x) > MaxFoliageCoordinate || std::abs(stroke.Points[index].y) > MaxFoliageCoordinate)
+				{
+					return std::unexpected(RefuseStroke(std::format("/points/{}", index),
+						std::format("point {} of the stroke, ({}, {}) in the terrain's local XZ plane, lies more than {} m from the terrain's origin", index,
+							stroke.Points[index].x, stroke.Points[index].y, MaxFoliageCoordinate)));
+				}
 			}
 			if (!(stroke.Radius > 0.0f && stroke.Radius <= MaxFoliageBrushRadius))
 			{
@@ -289,7 +296,10 @@ namespace Engine {
 			.SplatMaps = surface.SplatMaps };
 		if (data.Layers.size() <= stroke.Layer)
 			data.Layers.resize(static_cast<size_t>(stroke.Layer) + 1);
-		Result<FoliageStrokeCounts> counts = ApplyFoliageStroke(data.Layers[stroke.Layer], layer, inputs, stroke);
+		// The layer may hold what the other layers leave of one asset's instances, checked as the stroke makes them.
+		const size_t others = CountFoliageInstances(data) - data.Layers[stroke.Layer].size();
+		const size_t layerLimit = others < MaxFoliageInstances ? MaxFoliageInstances - others : 0;
+		Result<FoliageStrokeCounts> counts = ApplyFoliageStroke(data.Layers[stroke.Layer], layer, inputs, stroke, layerLimit);
 		if (!counts.has_value())
 			return std::unexpected(std::move(counts).error());
 		result.Added = counts->Added;

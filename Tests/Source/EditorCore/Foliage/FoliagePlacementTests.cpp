@@ -388,6 +388,86 @@ namespace Engine {
 			CHECK(limited.error().GetCode() == ErrorCode::InvalidArgument);
 			CHECK(none.empty());
 		}
+
+		// The W49.1 review (findings 2, 3, 4 and 5): a stroke past one of its limits is refused and leaves the layer as it was,
+		// and dabs a finite but far way off the terrain touch nothing.
+		TEST_CASE("FoliagePlacement: a stroke past its limits changes nothing, and dabs far off the terrain touch no instance")
+		{
+			const Terrain terrain;
+			const FoliageLayer layer = MakeLayer();
+			const std::vector<FoliageInstance> filled = Apply({}, layer, terrain, MakeStroke(FoliageTool::Fill));
+			REQUIRE(filled.size() > 4);
+
+			// Far dabs: no grid index is formed for them (their floors would not fit an int64), so Paint adds nothing, and Erase
+			// and Snap find no instance inside them.
+			const std::vector<glm::vec2> far = { glm::vec2(1.0e30f, 1.0e30f), glm::vec2(-1.0e30f, 0.0f) };
+			for (const FoliageTool tool : { FoliageTool::Paint, FoliageTool::Erase, FoliageTool::Snap })
+			{
+				CAPTURE(static_cast<int>(tool));
+				std::vector<FoliageInstance> instances = filled;
+				const Result<FoliageStrokeCounts> counts = ApplyFoliageStroke(instances, layer, terrain.GetInputs(), MakeStroke(tool, far));
+				REQUIRE_MESSAGE(counts.has_value(), counts.error().ToString());
+				CHECK(counts->Added == 0);
+				CHECK(counts->Removed == 0);
+				CHECK(counts->Moved == 0);
+				CHECK(instances == filled);
+			}
+
+			// A dab without a radius (EditFoliage refuses one) reaches no instance.
+			for (const FoliageTool tool : { FoliageTool::Erase, FoliageTool::Snap })
+			{
+				CAPTURE(static_cast<int>(tool));
+				std::vector<FoliageInstance> instances = filled;
+				REQUIRE(ApplyFoliageStroke(instances, layer, terrain.GetInputs(), MakeStroke(tool, { glm::vec2(32.0f) }, 0.0f)).has_value());
+				CHECK(instances == filled);
+			}
+
+			// Paint past MaxFoliageStrokeCandidates grid cells: one dab of 1000 m at the centre of a 1000 m terrain, Spacing 0.05.
+			FoliageLayer fine = layer;
+			fine.Spacing = 0.05f;
+			const TerrainExtent huge{ .Size = glm::vec2(1000.0f), .HeightScale = 16.0f };
+			const FoliageTerrainInputs wide{ .Heightfield = &terrain.Heightfield, .Extent = huge, .LayerCount = 0, .SplatMaps = {} };
+			std::vector<FoliageInstance> painted = filled;
+			const Result<FoliageStrokeCounts> limited = ApplyFoliageStroke(painted, fine, wide, MakeStroke(FoliageTool::Paint, { glm::vec2(500.0f) }, 1000.0f));
+			REQUIRE_FALSE(limited.has_value());
+			CHECK(limited.error().GetCode() == ErrorCode::InvalidArgument);
+			CHECK(painted == filled);
+
+			// Fill, Paint and Place past the most instances the layer may hold: refused as the instance past it is made, the layer
+			// unchanged; at the limit itself each succeeds.
+			const auto refusedPast = [&layer, &terrain](std::vector<FoliageInstance> instances, const FoliageStroke& stroke, size_t limit)
+			{
+				const std::vector<FoliageInstance> before = instances;
+				const Result<FoliageStrokeCounts> refused = ApplyFoliageStroke(instances, layer, terrain.GetInputs(), stroke, limit);
+				REQUIRE_FALSE(refused.has_value());
+				CHECK(refused.error().GetCode() == ErrorCode::InvalidArgument);
+				CHECK(instances == before);
+			};
+			refusedPast({}, MakeStroke(FoliageTool::Fill), filled.size() - 1);
+			std::vector<FoliageInstance> exact;
+			REQUIRE(ApplyFoliageStroke(exact, layer, terrain.GetInputs(), MakeStroke(FoliageTool::Fill), filled.size()).has_value());
+			CHECK(exact == filled);
+			const std::vector<FoliageInstance> thinned = Apply(filled, layer, terrain, MakeStroke(FoliageTool::Erase, { glm::vec2(32.0f) }, 8.0f));
+			REQUIRE(thinned.size() < filled.size());
+			refusedPast(thinned, MakeStroke(FoliageTool::Paint, { glm::vec2(32.0f) }, 8.0f), thinned.size());
+			refusedPast(filled, MakeStroke(FoliageTool::Place, { glm::vec2(5.5f, 6.25f) }), filled.size());
+
+			// Erase and Snap past MaxFoliageStrokeCandidates dab tests: 4,096 dabs of 0.5 m along X near the origin and 16,384
+			// instances 1 m beside them, each within reach of about half of the dabs' buckets and inside none.
+			std::vector<glm::vec2> dabs;
+			for (int index = 0; index < 4096; ++index)
+				dabs.emplace_back(0.001f * static_cast<float>(index), 0.0f);
+			std::vector<FoliageInstance> beside;
+			for (int index = 0; index < 16384; ++index)
+			{
+				FoliageInstance instance;
+				instance.Position = glm::vec3(0.00025f * static_cast<float>(index), 0.0f, 1.0f);
+				beside.push_back(instance);
+			}
+			std::ranges::sort(beside, &IsFoliageInstanceBefore);
+			refusedPast(beside, MakeStroke(FoliageTool::Erase, dabs, 0.5f), MaxFoliageInstances);
+			refusedPast(beside, MakeStroke(FoliageTool::Snap, dabs, 0.5f), MaxFoliageInstances);
+		}
 	}
 
 }

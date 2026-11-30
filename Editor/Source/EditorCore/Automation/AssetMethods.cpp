@@ -1721,7 +1721,7 @@ namespace Engine {
 			{
 				return std::unexpected(Utils::MakeParamError(ErrorCode::InvalidArgument, "/values",
 					"only a Material, a SoundEffect, a SpriteSheet, a Tilemap or a StringTable takes values",
-					"leave values out for scenes, prefabs, heightfields and folders"));
+					"leave values out for scenes, prefabs, heightfields, foliage instance sets and folders"));
 			}
 			ENGINE_TRY_ASSIGN(const VfsPath path, Utils::ResolveAssetsPath(context, params.Path, "/path", GetCreateExtension(params.Type)));
 			ENGINE_TRY(Utils::RefreshAssets(editor));

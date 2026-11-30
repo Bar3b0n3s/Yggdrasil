@@ -8,6 +8,7 @@
 #include "Engine/Core/Json/JsonReader.h"
 #include "Engine/Core/VirtualFileSystem.h"
 #include "Support/AutomationTestClient.h"
+#include "Support/TestData.h"
 
 #include <nlohmann/json.hpp>
 
@@ -133,6 +134,45 @@ namespace Engine {
 			refusedAt(Json{ { "tool", "Place" }, { "points", Json::array({ Json::array({ 200, 0, 0 }) }) } }, "InvalidArgument", "/points/0");
 			refusedAt(Json{ { "tool", "Fill" }, { "entity", "/Missing" } }, "NotFound", "/entity");
 			refusedAt(Json{ { "tool", "Fill" }, { "entity", "/Plain" } }, "InvalidArgument", "/entity");
+
+			// The W49.1 review (findings 2 and 3), on the edit scene made active again: each refusal below leaves the instances'
+			// bytes as they were.
+			CallFoliageOrFail(setup, "scene.activate", Json{ { "scene", "Assets/Scenes/Main.scene" } });
+			const VfsPath source = VfsPath::Create("project", path).value_or(VfsPath());
+			const Buffer kept = setup.GetEditor().GetVfs().ReadFile(source).value_or(Buffer());
+			REQUIRE_FALSE(kept.empty());
+			const auto keptBytes = [&setup, &source, &kept]()
+			{
+				return setup.GetEditor().GetVfs().ReadFile(source).value_or(Buffer()) == kept;
+			};
+			// A point farther than MaxFoliageCoordinate from the terrain's origin (world X 1e30 is local X 5e29).
+			refusedAt(Json{ { "tool", "Paint" }, { "points", Json::array({ Json::array({ 1.0e30, 0, 0 }) }) } }, "InvalidArgument", "/points/0");
+			CHECK(keptBytes());
+			// A layer whose Fill would pass MaxFoliageInstances: Spacing 0.05 over the 32 m terrain keeps 640 x 640 cells.
+			Json fine = layers;
+			fine[0]["Spacing"] = 0.05;
+			CallFoliageOrFail(setup, "entity.update", Json{ { "entity", "/Meadow" }, { "components", Json{ { "Foliage", Json{ { "Layers", fine } } } } } });
+			refusedAt(Json{ { "tool", "Fill" } }, "InvalidArgument", "/entity");
+			CHECK(keptBytes());
+			CallFoliageOrFail(setup, "entity.update", Json{ { "entity", "/Meadow" }, { "components", Json{ { "Foliage", Json{ { "Layers", layers } } } } } });
+			// Instances that do not read: ImportFailed, and the file is left for the user to recreate.
+			const Buffer broken{ std::byte{ 'E' }, std::byte{ 'F' }, std::byte{ 'O' } };
+			REQUIRE(setup.GetEditor().WriteProjectFile(source, broken).has_value());
+			refusedAt(Json{ { "tool", "Fill" } }, "ImportFailed", "");
+			CHECK(setup.GetEditor().GetVfs().ReadFile(source).value_or(Buffer()) == broken);
+			REQUIRE(setup.GetEditor().WriteProjectFile(source, kept).has_value());
+			// A Terrain without a Heightfield, and one whose SplatMap is not a .png.
+			const Json scatter = Json::array({ Json{ { "Mesh", "engine://Meshes/Cube" } } });
+			CallFoliageOrFail(setup, "entity.create",
+				Json{ { "name", "Bare" }, { "components", Json{ { "Terrain", Json::object() }, { "Foliage", Json{ { "Layers", scatter } } } } } });
+			refusedAt(Json{ { "tool", "Fill" }, { "entity", "/Bare" } }, "NotFound", "/entity");
+			const std::string photo = (Test::GetTestDataPath("Assets/Textures") / "Photo.jpg").generic_string();
+			CallFoliageOrFail(setup, "asset.import", Json{ { "source", photo }, { "destDir", "Assets/Textures" } });
+			const Json photoTerrain{ { "Heightfield", std::string(GroundPath) }, { "SplatMap", "Assets/Textures/Photo.jpg" } };
+			CallFoliageOrFail(setup, "entity.create",
+				Json{ { "name", "Photo" }, { "components", Json{ { "Terrain", photoTerrain }, { "Foliage", Json{ { "Layers", scatter } } } } } });
+			refusedAt(Json{ { "tool", "Fill" }, { "entity", "/Photo" } }, "InvalidArgument", "/entity");
+			CHECK(keptBytes());
 			// No run-time edits: the edit scene's foliage waits for the play session to end.
 			CallFoliageOrFail(setup, "scene.activate", Json{ { "scene", "Assets/Scenes/Main.scene" } });
 			CallFoliageOrFail(setup, "play.start", Json{ { "lockstep", true }, { "mode", "simulate" } });

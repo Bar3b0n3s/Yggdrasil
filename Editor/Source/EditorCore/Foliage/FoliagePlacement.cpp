@@ -11,7 +11,9 @@
 #include <cstddef>
 #include <format>
 #include <iterator>
+#include <map>
 #include <numbers>
+#include <optional>
 #include <set>
 #include <string>
 #include <utility>
@@ -151,17 +153,109 @@ namespace Engine {
 			return static_cast<double>(map.Texels[offset]) / 255.0;
 		}
 
-		// Whether `point` lies inside any dab of `stroke`.
-		[[nodiscard]] static bool IsInsideDabs(const FoliageStroke& stroke, double x, double z)
+		// Whether (x, z) lies inside the dab at `centre` of `radius`.
+		[[nodiscard]] static bool IsInsideDab(glm::vec2 centre, double radius, double x, double z)
 		{
-			const double radius = static_cast<double>(stroke.Radius);
-			const double radiusSquared = radius * radius;
-			return std::ranges::any_of(stroke.Points, [x, z, radiusSquared](glm::vec2 point)
+			const double dx = x - static_cast<double>(centre.x);
+			const double dz = z - static_cast<double>(centre.y);
+			return dx * dx + dz * dz <= radius * radius;
+		}
+
+		// The dabs of a stroke by square bucket of twice its radius, so a point is tested against the dabs near it alone: a dab
+		// that reaches a point lies in one of the at most 2 x 2 buckets the point's own square of the radius meets. A dab
+		// farther than MaxFoliageCoordinate plus the radius from the origin on an axis reaches no instance (ValidateFoliageData
+		// bounds them), and is left out, so every bucket index stays far inside int64's range. Identical dabs count once.
+		struct DabIndex
+		{
+			double Radius = 0.0;
+			double Bucket = 1.0;
+			std::map<std::pair<int64_t, int64_t>, std::vector<glm::vec2>> Buckets{};
+		};
+
+		[[nodiscard]] static DabIndex MakeDabIndex(const FoliageStroke& stroke)
+		{
+			DabIndex index;
+			index.Radius = static_cast<double>(stroke.Radius);
+			// A radius outside the stroke's range (EditFoliage refuses one) reaches nothing.
+			if (!(index.Radius > 0.0 && index.Radius <= static_cast<double>(MaxFoliageCoordinate)))
+				return index;
+			index.Bucket = 2.0 * index.Radius;
+			const double reach = static_cast<double>(MaxFoliageCoordinate) + index.Radius;
+			for (const glm::vec2 point : stroke.Points)
 			{
-				const double dx = x - static_cast<double>(point.x);
-				const double dz = z - static_cast<double>(point.y);
-				return dx * dx + dz * dz <= radiusSquared;
-			});
+				if (!(std::abs(static_cast<double>(point.x)) <= reach && std::abs(static_cast<double>(point.y)) <= reach))
+					continue;
+				const std::pair key(static_cast<int64_t>(std::floor(static_cast<double>(point.x) / index.Bucket)),
+					static_cast<int64_t>(std::floor(static_cast<double>(point.y) / index.Bucket)));
+				index.Buckets[key].push_back(point);
+			}
+			for (auto& [key, points] : index.Buckets)
+			{
+				static_cast<void>(key);
+				std::ranges::sort(points, [](glm::vec2 a, glm::vec2 b)
+				{
+					return std::pair(a.x, a.y) < std::pair(b.x, b.y);
+				});
+				const auto [first, last] = std::ranges::unique(points);
+				points.erase(first, last);
+			}
+			return index;
+		}
+
+		// Whether an instance's base (x, z), within MaxFoliageCoordinate, lies inside a dab of `index`; `tests` counts the
+		// distance tests made.
+		[[nodiscard]] static bool IsInsideDabs(const DabIndex& index, double x, double z, uint64_t& tests)
+		{
+			if (index.Buckets.empty())
+				return false;
+			const int64_t firstX = static_cast<int64_t>(std::floor((x - index.Radius) / index.Bucket));
+			const int64_t lastX = static_cast<int64_t>(std::floor((x + index.Radius) / index.Bucket));
+			const int64_t firstZ = static_cast<int64_t>(std::floor((z - index.Radius) / index.Bucket));
+			const int64_t lastZ = static_cast<int64_t>(std::floor((z + index.Radius) / index.Bucket));
+			for (int64_t bucketZ = firstZ; bucketZ <= lastZ; ++bucketZ)
+			{
+				for (int64_t bucketX = firstX; bucketX <= lastX; ++bucketX)
+				{
+					const auto found = index.Buckets.find({ bucketX, bucketZ });
+					if (found == index.Buckets.end())
+						continue;
+					for (const glm::vec2 centre : found->second)
+					{
+						++tests;
+						if (IsInsideDab(centre, index.Radius, x, z))
+							return true;
+					}
+				}
+			}
+			return false;
+		}
+
+		// The grid cells under one dab's square, clamped to the grid; nullopt for a square wholly off it. The floors stay in
+		// double until they are clamped, so a far-off finite point never converts out of int64's range.
+		struct DabCells
+		{
+			glm::vec2 Centre{ 0.0f };
+			int64_t FirstI = 0;
+			int64_t LastI = -1;
+			int64_t FirstJ = 0;
+			int64_t LastJ = -1;
+		};
+
+		[[nodiscard]] static std::optional<DabCells> GetDabCells(glm::vec2 centre, double radius, double spacing, int64_t countX, int64_t countZ)
+		{
+			const auto axis = [radius, spacing](double coordinate, int64_t count) -> std::optional<std::pair<int64_t, int64_t>>
+			{
+				const double first = std::max(std::floor((coordinate - radius) / spacing), 0.0);
+				const double last = std::min(std::floor((coordinate + radius) / spacing), static_cast<double>(count - 1));
+				if (!(first <= last))
+					return std::nullopt;
+				return std::pair(static_cast<int64_t>(first), static_cast<int64_t>(last));
+			};
+			const std::optional<std::pair<int64_t, int64_t>> alongX = axis(static_cast<double>(centre.x), countX);
+			const std::optional<std::pair<int64_t, int64_t>> alongZ = axis(static_cast<double>(centre.y), countZ);
+			if (!alongX.has_value() || !alongZ.has_value())
+				return std::nullopt;
+			return DabCells{ .Centre = centre, .FirstI = alongX->first, .LastI = alongX->second, .FirstJ = alongZ->first, .LastJ = alongZ->second };
 		}
 
 		// The grid's extent along one axis: ceil(size / spacing) cells.
@@ -170,9 +264,10 @@ namespace Engine {
 			return static_cast<int64_t>(std::ceil(static_cast<double>(size) / static_cast<double>(spacing)));
 		}
 
-		// Grid cell (i, j)'s kept candidate, or nullopt (off the terrain, or not kept at density x Strength).
+		// Grid cell (i, j)'s kept candidate, or nullopt (outside the dab of `radius` at `*dab` when one is given, off the terrain, or
+		// not kept at density x Strength).
 		[[nodiscard]] static std::optional<FoliageInstance> MakeGridCandidate(const FoliageLayer& layer, uint32_t layerIndex, const FoliageTerrainInputs& terrain,
-			double strength, int64_t i, int64_t j, const FoliageStroke* dabs)
+			double strength, int64_t i, int64_t j, const glm::vec2* dab, double radius)
 		{
 			const double spacing = static_cast<double>(layer.Spacing);
 			const uint64_t grid = HashGridCell(layer.Seed, layerIndex, i, j, FoliageGridSeed);
@@ -181,7 +276,7 @@ namespace Engine {
 			const double keep = static_cast<double>(grid >> 48) / Draw16;
 			const double x = (static_cast<double>(i) + u) * spacing;
 			const double z = (static_cast<double>(j) + v) * spacing;
-			if (dabs != nullptr && !IsInsideDabs(*dabs, x, z))
+			if (dab != nullptr && !IsInsideDab(*dab, radius, x, z))
 				return std::nullopt;
 			const glm::vec2 local(static_cast<float>(x), static_cast<float>(z));
 			const std::optional<FoliageTerrainSample> sample = SampleFoliageTerrain(terrain, local);
@@ -200,6 +295,22 @@ namespace Engine {
 				.WithHint("raise the layer's Spacing, or paint the terrain in smaller strokes");
 		}
 
+		[[nodiscard]] static Error MakeDabTestLimitError()
+		{
+			return Error(ErrorCode::InvalidArgument,
+				std::format("the stroke's dabs overlap the layer's instances more than the {} tests one stroke may make", MaxFoliageStrokeCandidates))
+				.WithHint("use fewer, wider dabs, or erase and snap in smaller strokes");
+		}
+
+		// The refusal of a stroke whose layer would pass `maxInstances` (EditFoliage's limit, checked as candidates are made).
+		[[nodiscard]] static Error MakeInstanceLimitError(uint32_t layerIndex, size_t maxInstances)
+		{
+			return Error(ErrorCode::InvalidArgument,
+				std::format("the stroke would leave layer {} with more than the {} instances it may hold beside the other layers ({} in one asset)", layerIndex,
+					maxInstances, MaxFoliageInstances))
+				.WithHint("raise the layer's Spacing, lower its LayerDensities, or split the scatter over several terrains");
+		}
+
 		// The instances of `from` that `in` lacks (both canonical, compared by value).
 		[[nodiscard]] static uint32_t CountMissing(const std::vector<FoliageInstance>& from, const std::vector<FoliageInstance>& in)
 		{
@@ -209,7 +320,7 @@ namespace Engine {
 		}
 
 		[[nodiscard]] static Result<std::vector<FoliageInstance>> Fill(const FoliageLayer& layer, uint32_t layerIndex, const FoliageTerrainInputs& terrain,
-			double strength)
+			double strength, size_t maxInstances)
 		{
 			const int64_t countX = GetGridCount(terrain.Extent.Size.x, layer.Spacing);
 			const int64_t countZ = GetGridCount(terrain.Extent.Size.y, layer.Spacing);
@@ -221,48 +332,43 @@ namespace Engine {
 			{
 				for (int64_t i = 0; i < countX; ++i)
 				{
-					if (const std::optional<FoliageInstance> candidate = MakeGridCandidate(layer, layerIndex, terrain, strength, i, j, nullptr))
-						filled.push_back(*candidate);
+					const std::optional<FoliageInstance> candidate = MakeGridCandidate(layer, layerIndex, terrain, strength, i, j, nullptr, 0.0);
+					if (!candidate.has_value())
+						continue;
+					if (filled.size() >= maxInstances)
+						return std::unexpected(MakeInstanceLimitError(layerIndex, maxInstances));
+					filled.push_back(*candidate);
 				}
 			}
 			return filled;
 		}
 
 		[[nodiscard]] static Status Paint(std::vector<FoliageInstance>& instances, const FoliageLayer& layer, const FoliageTerrainInputs& terrain,
-			const FoliageStroke& stroke)
+			const FoliageStroke& stroke, size_t maxInstances)
 		{
 			const double spacing = static_cast<double>(layer.Spacing);
 			const double radius = static_cast<double>(stroke.Radius);
 			const int64_t countX = GetGridCount(terrain.Extent.Size.x, layer.Spacing);
 			const int64_t countZ = GetGridCount(terrain.Extent.Size.y, layer.Spacing);
-			// The grid cells under each dab's square, bounded before any is visited.
-			struct CellRange
-			{
-				int64_t FirstI = 0;
-				int64_t LastI = -1;
-				int64_t FirstJ = 0;
-				int64_t LastJ = -1;
-			};
-			std::vector<CellRange> ranges;
+			// The grid cells under each dab's square (a dab wholly off the terrain has none), bounded before any is visited.
+			std::vector<DabCells> ranges;
 			ranges.reserve(stroke.Points.size());
 			uint64_t visited = 0;
 			for (const glm::vec2 point : stroke.Points)
 			{
-				const CellRange range{ .FirstI = std::max<int64_t>(GetGridIndex(static_cast<double>(point.x) - radius, spacing), 0),
-					.LastI = std::min<int64_t>(GetGridIndex(static_cast<double>(point.x) + radius, spacing), countX - 1),
-					.FirstJ = std::max<int64_t>(GetGridIndex(static_cast<double>(point.y) - radius, spacing), 0),
-					.LastJ = std::min<int64_t>(GetGridIndex(static_cast<double>(point.y) + radius, spacing), countZ - 1) };
-				if (range.FirstI > range.LastI || range.FirstJ > range.LastJ)
+				const std::optional<DabCells> range = GetDabCells(point, radius, spacing, countX, countZ);
+				if (!range.has_value())
 					continue;
-				visited += static_cast<uint64_t>(range.LastI - range.FirstI + 1) * static_cast<uint64_t>(range.LastJ - range.FirstJ + 1);
+				visited += static_cast<uint64_t>(range->LastI - range->FirstI + 1) * static_cast<uint64_t>(range->LastJ - range->FirstJ + 1);
 				if (visited > MaxFoliageStrokeCandidates)
 					return std::unexpected(MakeCandidateLimitError(visited));
-				ranges.push_back(range);
+				ranges.push_back(*range);
 			}
 			// A grid cell is occupied when an instance's base, as stored, lies in it: the layer's instances and those this stroke
 			// adds. A candidate is tested by its own stored base, so a candidate that rounds into the next cell is found there
-			// again by a later stroke, and painting twice adds nothing. Each dab's cells are visited in (j, i) order; a cell
-			// under several dabs gives the same candidate each time, which the first visit adds.
+			// again by a later stroke, and painting twice adds nothing. Each dab's cells are visited in (j, i) order, each
+			// candidate tested against that dab alone (one inside another dab is inside that dab's square, so that dab's visit
+			// finds it); a cell under several dabs gives the same candidate each time, which the first visit that keeps it adds.
 			const auto cellOf = [spacing](const FoliageInstance& instance)
 			{
 				return std::pair(GetGridIndex(static_cast<double>(instance.Position.z), spacing), GetGridIndex(static_cast<double>(instance.Position.x), spacing));
@@ -271,24 +377,30 @@ namespace Engine {
 			for (const FoliageInstance& instance : instances)
 				occupied.insert(cellOf(instance));
 			const double strength = static_cast<double>(stroke.Strength);
-			for (const CellRange& range : ranges)
+			std::vector<FoliageInstance> painted = instances;
+			for (const DabCells& range : ranges)
 			{
 				for (int64_t j = range.FirstJ; j <= range.LastJ; ++j)
 				{
 					for (int64_t i = range.FirstI; i <= range.LastI; ++i)
 					{
-						const std::optional<FoliageInstance> candidate = MakeGridCandidate(layer, stroke.Layer, terrain, strength, i, j, &stroke);
-						if (candidate.has_value() && occupied.insert(cellOf(*candidate)).second)
-							instances.push_back(*candidate);
+						const std::optional<FoliageInstance> candidate = MakeGridCandidate(layer, stroke.Layer, terrain, strength, i, j, &range.Centre, radius);
+						if (!candidate.has_value() || !occupied.insert(cellOf(*candidate)).second)
+							continue;
+						if (painted.size() >= maxInstances)
+							return std::unexpected(MakeInstanceLimitError(stroke.Layer, maxInstances));
+						painted.push_back(*candidate);
 					}
 				}
 			}
+			instances = std::move(painted);
 			return {};
 		}
 
 		[[nodiscard]] static Status Place(std::vector<FoliageInstance>& instances, const FoliageLayer& layer, const FoliageTerrainInputs& terrain,
-			const FoliageStroke& stroke)
+			const FoliageStroke& stroke, size_t maxInstances)
 		{
+			std::vector<FoliageInstance> placed = instances;
 			for (size_t index = 0; index < stroke.Points.size(); ++index)
 			{
 				const glm::vec2 point = stroke.Points[index];
@@ -305,31 +417,59 @@ namespace Engine {
 				}
 				const uint64_t hash = HashWords(std::array<uint32_t, 4>{ layer.Seed, stroke.Layer, std::bit_cast<uint32_t>(point.x), std::bit_cast<uint32_t>(point.y) },
 					FoliagePlaceSeed);
-				instances.push_back(MakeInstance(layer, point, *sample, static_cast<double>(hash & Mask24) / Draw24, static_cast<double>((hash >> 24) & Mask24) / Draw24));
+				if (placed.size() >= maxInstances)
+					return std::unexpected(MakeInstanceLimitError(stroke.Layer, maxInstances));
+				placed.push_back(MakeInstance(layer, point, *sample, static_cast<double>(hash & Mask24) / Draw24, static_cast<double>((hash >> 24) & Mask24) / Draw24));
 			}
+			instances = std::move(placed);
 			return {};
 		}
 
-		static void Erase(std::vector<FoliageInstance>& instances, const FoliageStroke& stroke)
+		// Which of `instances` lie inside a dab of `stroke` (none for a stroke without points), at most MaxFoliageStrokeCandidates
+		// dab tests.
+		[[nodiscard]] static Result<std::vector<bool>> FindInsideDabs(const std::vector<FoliageInstance>& instances, const FoliageStroke& stroke)
 		{
-			const double strength = static_cast<double>(stroke.Strength);
-			std::erase_if(instances, [&stroke, strength](const FoliageInstance& instance)
+			std::vector<bool> inside(instances.size(), false);
+			if (stroke.Points.empty())
+				return inside;
+			const DabIndex dabs = MakeDabIndex(stroke);
+			uint64_t tests = 0;
+			for (size_t index = 0; index < instances.size(); ++index)
 			{
-				if (!IsInsideDabs(stroke, static_cast<double>(instance.Position.x), static_cast<double>(instance.Position.z)))
-					return false;
-				const double draw = static_cast<double>((HashInstance(instance) >> 40) & Mask24) / Draw24;
-				return draw < strength;
-			});
+				inside[index] = IsInsideDabs(dabs, static_cast<double>(instances[index].Position.x), static_cast<double>(instances[index].Position.z), tests);
+				if (tests > MaxFoliageStrokeCandidates)
+					return std::unexpected(MakeDabTestLimitError());
+			}
+			return inside;
 		}
 
-		[[nodiscard]] static uint32_t Snap(std::vector<FoliageInstance>& instances, const FoliageLayer& layer, const FoliageTerrainInputs& terrain,
+		[[nodiscard]] static Status Erase(std::vector<FoliageInstance>& instances, const FoliageStroke& stroke)
+		{
+			ENGINE_TRY_ASSIGN(const std::vector<bool> inside, FindInsideDabs(instances, stroke));
+			const double strength = static_cast<double>(stroke.Strength);
+			std::vector<FoliageInstance> kept;
+			kept.reserve(instances.size());
+			for (size_t index = 0; index < instances.size(); ++index)
+			{
+				const double draw = static_cast<double>((HashInstance(instances[index]) >> 40) & Mask24) / Draw24;
+				if (!inside[index] || !(draw < strength))
+					kept.push_back(instances[index]);
+			}
+			instances = std::move(kept);
+			return {};
+		}
+
+		[[nodiscard]] static Result<uint32_t> Snap(std::vector<FoliageInstance>& instances, const FoliageLayer& layer, const FoliageTerrainInputs& terrain,
 			const FoliageStroke& stroke)
 		{
+			// Without points, every instance.
+			ENGINE_TRY_ASSIGN(const std::vector<bool> inside, FindInsideDabs(instances, stroke));
 			uint32_t moved = 0;
-			for (FoliageInstance& instance : instances)
+			for (size_t index = 0; index < instances.size(); ++index)
 			{
-				if (!stroke.Points.empty() && !IsInsideDabs(stroke, static_cast<double>(instance.Position.x), static_cast<double>(instance.Position.z)))
+				if (!stroke.Points.empty() && !inside[index])
 					continue;
+				FoliageInstance& instance = instances[index];
 				const glm::vec2 local(instance.Position.x, instance.Position.z);
 				const std::optional<FoliageTerrainSample> sample = SampleFoliageTerrain(terrain, local);
 				if (!sample.has_value())
@@ -426,7 +566,7 @@ namespace Engine {
 	}
 
 	Result<FoliageStrokeCounts> ApplyFoliageStroke(std::vector<FoliageInstance>& instances, const FoliageLayer& layer, const FoliageTerrainInputs& terrain,
-		const FoliageStroke& stroke)
+		const FoliageStroke& stroke, size_t maxInstances)
 	{
 		ENGINE_CORE_ASSERT(terrain.Heightfield != nullptr, "ApplyFoliageStroke needs a heightfield");
 		const std::vector<FoliageInstance> before = instances;
@@ -435,13 +575,17 @@ namespace Engine {
 		{
 			case FoliageTool::Fill:
 			{
-				ENGINE_TRY_ASSIGN(instances, Utils::Fill(layer, stroke.Layer, terrain, static_cast<double>(stroke.Strength)));
+				ENGINE_TRY_ASSIGN(instances, Utils::Fill(layer, stroke.Layer, terrain, static_cast<double>(stroke.Strength), maxInstances));
 				break;
 			}
-			case FoliageTool::Paint: ENGINE_TRY(Utils::Paint(instances, layer, terrain, stroke)); break;
-			case FoliageTool::Place: ENGINE_TRY(Utils::Place(instances, layer, terrain, stroke)); break;
-			case FoliageTool::Erase: Utils::Erase(instances, stroke); break;
-			case FoliageTool::Snap:  counts.Moved = Utils::Snap(instances, layer, terrain, stroke); break;
+			case FoliageTool::Paint: ENGINE_TRY(Utils::Paint(instances, layer, terrain, stroke, maxInstances)); break;
+			case FoliageTool::Place: ENGINE_TRY(Utils::Place(instances, layer, terrain, stroke, maxInstances)); break;
+			case FoliageTool::Erase: ENGINE_TRY(Utils::Erase(instances, stroke)); break;
+			case FoliageTool::Snap:
+			{
+				ENGINE_TRY_ASSIGN(counts.Moved, Utils::Snap(instances, layer, terrain, stroke));
+				break;
+			}
 			case FoliageTool::Clear: instances.clear(); break;
 		}
 		std::ranges::sort(instances, &IsFoliageInstanceBefore);
