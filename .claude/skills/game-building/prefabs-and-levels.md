@@ -34,3 +34,29 @@ A reference page of the `game-building` skill (`skills/game-building`), for its 
 - **Mixed floors and belts** (M36, World Tree's briefs 15 and 16): keep one `Static` `/Level` and give a floor piece a `ColliderSurface` of its own, in its prefab or per instance: polished ice at `Friction` 0.02 beside marble that keeps the level's 0.5, a bouncing pad (`Restitution`), a belt (`SurfaceVelocity`, m/s along the piece's own axes, so a turned belt carries along its length). Contacts with that piece take its surface, so debris slides on the ice and rests on the marble with no seam and no `PHYSICS_ADJACENT_STATIC_BODIES`, and a belt carries crates, shards and characters while its piece stays where it is. A surface belongs to the colliders on its own entity: put it on the entity that holds the piece's `BoxCollider`, not on a parent or a trigger (`PHYSICS_SURFACE_UNUSED`). A behaviour that writes the belt's `SurfaceVelocity` stops or reverses it (`luau-gameplay`'s `characters-and-input` page), and characters read their footing with `Physics.GetSurface(controller:GetGroundCollider())` (nil in the air).
 - **Triggers on a track** (checkpoints, a goal) carry a sensor `RigidBody` of their own beside their `IsTrigger` collider, on a layer of their own that collides with the ball's and that the track's queries leave out (`{Type: "Static", Layer: "Trigger"}`), which the engine creates as a Kinematic sensor that follows its entity. A trigger collider without one gets an implicit sensor body on the layer of its nearest ancestor `RigidBody`, under a level root the track's layer, and every query sees sensors (`Physics.Raycast` included), so every track-masked ray, such as a ground probe or a main-path support check, would hit the trigger volumes.
 - **Entities that report their own collisions** (bricks, targets, pickups): a scripted collider merged into a root's compound body gets its own enter and exit, but at a seam only one piece may be notified (`luau-gameplay`, "Per-entity collisions"). So pieces that must each report a hit at a shared seam, such as Breakout bricks, keep their own `Static` `RigidBody` (in the prefab) under a root without a body, with a 0.1 m gap between neighbours so they never touch and `PHYSICS_ADJACENT_STATIC_BODIES` stays quiet; scripted pieces never hit on a shared seam (targets, pickups apart from each other) may share one static root. Walls the ball only bounces off can share one compound body under a root. `luau-gameplay` has the body settings of a constant-speed ball and a player-driven paddle.
+
+## A world and its islands
+
+An archipelago sailed without a loading screen is one world scene with island scenes placed in it at run time (M50,
+`skills/luau-gameplay/sub-scenes`):
+- **The world** holds the sea, the sky, the scene settings (`Environment`, `Sky`, `PostProcess`, `Fog`, `Wind`, the `Ocean`,
+  `Navigation`), the player, the far islands' silhouettes and the beacons that must be seen from afar, and one anchor
+  per island: an entity at the world's root with the identity transform and a `SubScene` whose `Scene` names the island.
+  `Mode` `Distance` with the boat as `Source` (and `Center` the island's middle, `LoadDistance` and `UnloadDistance` a
+  hysteresis band) loads and unloads by itself; `Manual` with `LoadOnStart` places the island the player starts on.
+- **An island** is an ordinary scene authored in world space: its scenery under a `Static` root, its scripts and sounds.
+  It may keep its own camera, light and settings for playing and editing it alone: placed in the world, its settings
+  are left out and its primary camera and listener demoted (`SUBSCENE_SETTINGS_IGNORED` lists them). An island holds
+  no `SubScene` (`SUBSCENE_NESTED`).
+- **The silhouette** is the anchor's `Proxy`, a world entity disabled while the island is loaded: a far model, or a beacon
+  that must stay visible at night (an emissive mesh, a camera `FarClip` of a few kilometres, `Fog.MaxOpacity` below 1).
+- **Editing one island among its neighbours:** `viewport.setOptions {worldContext: "Assets/Scenes/World.scene"}` (the
+  scene view's Overlays popup, "World context") draws the world's islands around the world's tab, and the world and the
+  other islands around an island's tab, read-only, from the open tabs with their unsaved edits or the saved files; a
+  click on an island in the world's tab selects its anchor. Each island is edited in its own tab (`scene.open
+  {keepOpen: true}` and the `scene` target).
+- **Playing:** Play, Simulate and `play.start` place an open island tab with its unsaved edits; `input.record` refuses an
+  island with unsaved changes, and replays and test runs place every island from its file, so save the islands first.
+  `play.state`'s `subScenes` shows each anchor's state.
+- **Exporting:** an island is exported because its anchor's `SubScene.Scene` references it (it need not be in
+  `Export.BuildScenes`), and the export loads it strictly with the build scenes.

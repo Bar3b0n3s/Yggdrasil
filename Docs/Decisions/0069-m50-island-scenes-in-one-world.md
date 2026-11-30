@@ -393,6 +393,18 @@ W50.2, the editor, automation and export, in two checkpoint commits: the session
 - **A Proxy shared by two anchors, a world document holding a placed island's entities, and the entity cap at export:** `sub-scenes.md` (W50.3) states each with its remedy; no new validation code.
 - **A stale `WorldContext`:** as above.
 
+## The W50.3 record
+
+W50.3, coverage and documents, in checkpoint commits: the documents first (this part), then FeatureTest's scaffolds, `test_sub_scenes.py`, Perf.py's part with the four M43 rows' measurement, and the documents that follow from them (Architecture §15.5, the Roadmap's M50 section, the four rows).
+
+**The documents (part 1):**
+- **Architecture:** §5.3 (the `SubScene` row after `Static`; `SubSceneMemberTag` among the runtime-only components); §5.5 ("Sub-scenes": the placement, the ids, the settings rule, the Proxy, the unload with nested islands and world entities, entities a script creates under a member); §5.6 (the one-scene rule amended: one scene a session, into which sub-scenes place their islands; "Islands in editor play": open tabs only for Play, Simulate and `play.start`, files for every other session, the recording's refusal); §5.7 (step 1c, the SubScenes phase; the start flush's `OnSubSceneLoaded` and `OnSubSceneUnloaded` and the start islands); §10.2 (one `AudioSystem` per session scene, an island's sources); §11.3 (the two callbacks); §12.1 (the world context in the scene view's row); §13.5 (`play.state`'s `subScenes`, `viewport.setOptions`' `worldContext`); §13.7 (the three codes; `stats.get`'s two counters). **Departure (where strict loading is):** decision 3M names §7.6, but the export's strict loading is §14.2 step 1's, which now names the islands; §7.6 is unchanged.
+- **Header comments:** `Scene.h`'s class comment (one scene a session, islands placed in it); `PlaySession.h` and `AudioSystem.h` were W50.1's.
+- **`Docs/Backlog.md`:** §2 gains five Sub-scenes rows (asynchronous preparation and eviction, per-island navigation, spreading a creation over ticks, all M65's or its decision; editing in place and a golden of the world context, later); §6's one-scene row is closed but for M65's part, and a row states M50's accepted limits (decision 1, the entity cap at export, a shared Proxy). The four M43 rows wait for W50.3's measurement.
+- **Skills:** luau-gameplay's new `sub-scenes.md` (loading and unloading, Distance, the callbacks with a checked example, what a placement does, what an unload takes, the pitfalls) and its index line (`SKILL.md` 47,248 bytes of 49,152); game-building's `prefabs-and-levels.md` "A world and its islands"; game-debugging's "Island scenes" item. **The lead's follow-up decisions, stated in `sub-scenes.md`:** an entity a script creates under an island's entity, prefab instances included, leaves with the island; a Proxy shared by two anchors and its remedy (one Proxy an anchor); a world file that already holds an island's entities and its remedy; the entity cap at export, and that such a load fails as `Failed`, logged.
+
+**Runs (part 1):** `DocExamples: *` (7, the new page's example type-checked and lint-clean); `Format.py --check`.
+
 ## Before milestone completion
 
 - [x] W50.1 committed; [x] the lead's review pass taken and every finding fixed.

@@ -20,6 +20,7 @@ Reference pages beside this file, each a `docs.get` topic and a file in this ski
 - `skills/luau-gameplay/vehicles` ([vehicles.md](vehicles.md)): wheeled vehicles: `WheeledVehicle` and `VehicleWheel`, driving one from scripts, `GetSpeed`, `GetContact`, `GetSlip` and the other reads, a trailer, tuning the top speed (a rev-limiting torque curve), the ride height and rollover.
 - `skills/luau-gameplay/navigation` ([navigation.md](navigation.md)): the `Navigation` module: paths, closest points, walks along the surface and random points on the baked navigation mesh, an agent type per query, determinism in the fixed step and a chaser behaviour.
 - `skills/luau-gameplay/water` ([water.md](water.md)): water in scripts: `Physics.SampleWater` and the `Water` proxy's `SampleHeight`, `SampleNormal`, `SampleVelocity` and `IsUnderwater` at the world's time, the tide and the storm, floating with `Buoyancy` or a script's float points (`RigidBody:AddForceAtPosition`), and wading and swimming by the depth under a character's feet.
+- `skills/luau-gameplay/sub-scenes` ([sub-scenes.md](sub-scenes.md)): island scenes in one world: `SubScene:Load` and `Unload`, Distance anchors, `OnSubSceneLoaded` and `OnSubSceneUnloaded`, derived ids, the world's settings, what an unload takes (what scripts make inside an island goes with it) and the pitfalls.
 
 ## Script shape
 
