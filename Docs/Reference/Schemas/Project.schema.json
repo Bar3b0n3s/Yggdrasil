@@ -67,6 +67,10 @@
 		"Ui": {
 			"description": "The game UI's navigation (M22).",
 			"$ref": "#/$defs/UiSettings"
+		},
+		"RenderLayers": {
+			"description": "The render layers of entities and cameras (M52).",
+			"$ref": "#/$defs/RenderLayersSettings"
 		}
 	},
 	"required": ["Format", "Version"],
@@ -437,6 +441,20 @@
 				"StickNavigation": {
 					"description": "Whether a connected gamepad's left stick moves focus.",
 					"type": "boolean"
+				}
+			},
+			"additionalProperties": false
+		},
+		"RenderLayersSettings": {
+			"description": "The render layers entities draw in and cameras draw.",
+			"type": "object",
+			"properties": {
+				"Layers": {
+					"description": "Render layer names, unique and non-empty: 1 to 32, the first one \"Default\". A RenderLayer names the layer its entity draws in and a CameraLayers the layers its camera draws; an undeclared name draws in the first.",
+					"type": "array",
+					"items": {
+						"type": "string"
+					}
 				}
 			},
 			"additionalProperties": false

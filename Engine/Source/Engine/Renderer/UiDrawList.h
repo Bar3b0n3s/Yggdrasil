@@ -35,6 +35,11 @@
 // in that canvas's own pixels and names it (UiDrawItem::WorldCanvas, an index of WorldCanvases), whose matrix places it in
 // the world; its clip is in the same pixels, so the Ui pass clips it on the CPU instead of with a scissor. A focused text
 // input's text item carries its caret (UiDrawItem::HasCaret).
+//
+// M52 (Docs/Decisions/0071-m52-camera-targets-and-render-layers.md decision 3D; frozen-header changes, appended): the raw
+// image (UiDrawKind::RawImage, UiRawImage): a texture or a texture view of the snapshot (RenderSnapshot::TextureViews) over
+// the item's rectangle, sampling UvRect; and a World canvas's render layer (UiWorldCanvas::LayerMask), so a camera whose
+// layers leave its canvas entity's out draws none of it.
 
 namespace Engine {
 
@@ -58,8 +63,9 @@ namespace Engine {
 	// What a draw item draws.
 	enum class UiDrawKind : uint8_t
 	{
-		Image, // a sprite sheet frame or a plain colour over the item's rectangle (UiImage)
-		Text   // text laid out in the item's rectangle (UiText)
+		Image,   // a sprite sheet frame or a plain colour over the item's rectangle (UiImage)
+		Text,    // text laid out in the item's rectangle (UiText)
+		RawImage // M52: a texture, a texture view or a plain colour over the item's rectangle (UiRawImage)
 	};
 
 	// A text block's alignment along one axis in its rectangle: Start is the left (horizontal) or top (vertical) edge.
@@ -90,6 +96,8 @@ namespace Engine {
 
 	// C22.3: UiDrawItem::WorldCanvas of an item of a Screen canvas.
 	inline constexpr uint32_t UiScreenCanvas = std::numeric_limits<uint32_t>::max();
+	// M52: UiDrawItem::TextureView of a raw image that shows no texture view.
+	inline constexpr uint32_t UiNoTextureView = std::numeric_limits<uint32_t>::max();
 
 	// C22.3 (decision 51): a World canvas of the list: its canvas pixels (x right, y down, origin at its top-left corner, Size
 	// wide and high) map to world space by World (UiCanvasLayout::World at the canvas entity's render pose: the
@@ -99,6 +107,9 @@ namespace Engine {
 		UUID Canvas{};
 		glm::uvec2 Size = glm::uvec2(1);
 		glm::mat4 World = glm::mat4(1.0f);
+		// M52 (decision 3D; appended): the canvas entity's render layer (DefaultRenderLayerMask, RenderSnapshot.h, which
+		// includes this header): the Ui pass draws the canvas only in a view whose camera's LayerMask shares a bit with it.
+		uint32_t LayerMask = 1u;
 
 		bool operator==(const UiWorldCanvas&) const = default;
 	};
@@ -139,6 +150,15 @@ namespace Engine {
 		// Text (Text's size: after its end), and the text moves the least that keeps it inside the rectangle.
 		bool HasCaret = false;
 		uint32_t CaretByte = 0;
+
+		// M52 (decision 3D; appended), RawImage: Texture (null: none), drawn when TextureView is UiNoTextureView; TextureView,
+		// an index of RenderSnapshot::TextureViews whose image is drawn instead (a raw image whose Camera names a camera
+		// without one this render keeps UiNoTextureView and a null Texture, a plain rectangle of Color); UvRect, the texture
+		// rectangle (x, y, width, height) in normalized texture coordinates sampled over the item's rectangle, clamped to the
+		// edge outside [0, 1]. Filter and Color as an image's.
+		AssetHandle Texture{};
+		uint32_t TextureView = UiNoTextureView;
+		glm::vec4 UvRect = glm::vec4(0.0f, 0.0f, 1.0f, 1.0f);
 	};
 
 	// One capture annotation of a UI element (viewport.screenshot's bounds and labels, Scene/UiExtraction.h): with Outline a

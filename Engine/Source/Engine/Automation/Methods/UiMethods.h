@@ -4,6 +4,9 @@
 #include "Engine/Automation/Methods/SceneMethods.h"
 #include "Engine/Core/Base.h"
 #include "Engine/Core/Result.h"
+#include "Engine/Reflection/VariantValue.h"
+
+#include <glm/glm.hpp>
 
 #include <cstdint>
 #include <string>
@@ -29,6 +32,15 @@ namespace Engine {
 		float Y = 0.0f;
 		float Width = 0.0f;
 		float Height = 0.0f;
+	};
+
+	// Registry struct "UiTreeRawImage" (M52, Docs/Decisions/0071-m52-camera-targets-and-render-layers.md decision 3N): an
+	// element's UiRawImage as ui.tree reports it (UiTreeEntry::RawImage, its JSON object).
+	struct UiTreeRawImage
+	{
+		std::string Texture{}; // the texture's reference path (its handle when the assets cannot name it); empty for none
+		std::string Camera{};  // the id of the camera whose texture view it shows; empty for none
+		glm::vec4 UvRect = glm::vec4(0.0f, 0.0f, 1.0f, 1.0f);
 	};
 
 	// Registry struct "UiTreeEntry": one canvas or element of the JSON tree, in draw order.
@@ -81,6 +93,9 @@ namespace Engine {
 		// text of the element's UiText (UiText:SetPresentationText), cut as Text is, which the element draws in place of its
 		// Text (TextBounds measures what it draws); empty when none is set and in the edit scene.
 		std::string PresentationText{};
+		// M52 (decision 3N; ADR 0060's phase-9 ledger: after M53's Lines): its UiRawImage as a UiTreeRawImage object, null
+		// without one (session.info's scene's form: a nullable struct is a Variant).
+		VariantValue RawImage{};
 	};
 
 	// M25's F02: how far a text's box may reach beyond its rectangle before ui.tree reports it as overflowing, in pixels: the

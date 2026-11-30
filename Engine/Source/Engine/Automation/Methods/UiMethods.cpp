@@ -17,6 +17,7 @@
 #include "Engine/Scene/Components/UiCanvasComponent.h"
 #include "Engine/Scene/Components/UiImageComponent.h"
 #include "Engine/Scene/Components/UiLayoutComponent.h"
+#include "Engine/Scene/Components/UiRawImageComponent.h"
 #include "Engine/Scene/Components/UiScrollViewComponent.h"
 #include "Engine/Scene/Components/UiSliderComponent.h"
 #include "Engine/Scene/Components/UiTextComponent.h"
@@ -192,10 +193,32 @@ namespace Engine {
 			return ClampUiScrollPosition(scrollView, viewSize, contentSize, scrollView.ScrollPosition);
 		}
 
+		// M52 (Docs/Decisions/0071-m52-camera-targets-and-render-layers.md decision 3N): a raw image's texture as the outline names
+		// a sheet (FormatUiOutlineSheet's way, without the frame), or its camera's name (the first 8 hex digits of its id when
+		// the scene does not hold it); "none" without either.
+		static std::string FormatUiOutlineRawImageSource(ConstEntity entity, const UiRawImageComponent& image, const AssetManager* assets)
+		{
+			if (image.Camera.IsValid())
+			{
+				const ConstEntity camera = entity.GetScene()->FindEntityByID(image.Camera);
+				return camera.IsValid() ? camera.GetName() : image.Camera.ToString().substr(0, 8);
+			}
+			if (!image.Texture.IsValid())
+				return "none";
+			const AssetHandle handle = image.Texture.GetHandle();
+			const std::string path = assets != nullptr ? assets->GetReferencePath(handle) : std::string();
+			constexpr std::string_view AssetsFolder = "Assets/";
+			std::string texture = path.empty() ? handle.ToString().substr(0, 8) : path;
+			if (texture.starts_with(AssetsFolder))
+				texture.erase(0, AssetsFolder.size());
+			return texture;
+		}
+
 		// The short forms of an element's UI components in the outline: "UiImage(<sheet>#<frame>)", "UiText(\"<text>\")",
 		// "UiLayout(<kind> <direction>)", C22.2's widgets "UiToggle(on|off)", "UiSlider(<value as read>)" and
-		// "UiScrollView(<x>,<y>)" (its position as read in `table`), C22.3's "UiTextInput(\"<text>\")", and the name of any
-		// other but UiRect, which every element holds (UiButton, UiLayoutElement).
+		// "UiScrollView(<x>,<y>)" (its position as read in `table`), C22.3's "UiTextInput(\"<text>\")", M52's
+		// "UiRawImage(<texture path | camera name>, uv <x>,<y> <width>x<height>)", and the name of any other but UiRect, which
+		// every element holds (UiButton, UiLayoutElement).
 		static std::string FormatUiOutlineComponents(ConstEntity entity, const AssetManager* assets, const UiLayoutTable& table)
 		{
 			std::string components;
@@ -210,6 +233,11 @@ namespace Engine {
 					continue;
 				if (const UiImageComponent* image = name == "UiImage" ? entity.TryGetComponent<UiImageComponent>() : nullptr)
 					append(std::format("UiImage({})", FormatUiOutlineSheet(*image, assets)));
+				else if (const UiRawImageComponent* raw = name == "UiRawImage" ? entity.TryGetComponent<UiRawImageComponent>() : nullptr)
+				{
+					append(std::format("UiRawImage({}, uv {},{} {}x{})", FormatUiOutlineRawImageSource(entity, *raw, assets), FormatUiOutlineNumber(raw->UvRect.x),
+						FormatUiOutlineNumber(raw->UvRect.y), FormatUiOutlineNumber(raw->UvRect.z), FormatUiOutlineNumber(raw->UvRect.w)));
+				}
 				else if (const UiTextComponent* text = name == "UiText" ? entity.TryGetComponent<UiTextComponent>() : nullptr)
 					append(std::format("UiText(\"{}\")", CutUiText(text->Text, MaxUiOutlineTextLength)));
 				else if (const UiLayoutComponent* layout = name == "UiLayout" ? entity.TryGetComponent<UiLayoutComponent>() : nullptr)
@@ -493,6 +521,8 @@ namespace Engine {
 			bool Text = false;
 			// M25's F02: the box of each element that draws text, by its entity (MeasureUiTreeTexts).
 			const std::map<UUID, UiTreeTextBox>* TextBoxes = nullptr;
+			// M52: each JSON element's raw image by its index in Result->Elements, which UiTree serializes into its RawImage.
+			std::vector<std::pair<size_t, UiTreeRawImage>>* RawImages = nullptr;
 		};
 
 		// The text box of the element `element` (M25's F02), or null when it draws no text.
@@ -680,6 +710,20 @@ namespace Engine {
 					entry.TextBounds = textBox->Bounds;
 					entry.TextOverflows = textBox->Overflows;
 				}
+				// M52 (decision 3N): its raw image.
+				if (const UiRawImageComponent* raw = entity.TryGetComponent<UiRawImageComponent>())
+				{
+					UiTreeRawImage image;
+					if (raw->Texture.IsValid())
+					{
+						const AssetHandle handle = raw->Texture.GetHandle();
+						const std::string path = writer.Assets != nullptr ? writer.Assets->GetReferencePath(handle) : std::string();
+						image.Texture = path.empty() ? handle.ToString() : path;
+					}
+					image.Camera = FormatOptionalUUID(raw->Camera);
+					image.UvRect = raw->UvRect;
+					writer.RawImages->emplace_back(result.Elements.size(), std::move(image));
+				}
 				entry.Active = active;
 				result.Elements.push_back(std::move(entry));
 			}
@@ -733,6 +777,7 @@ namespace Engine {
 			const UiInteractionState* interaction = played ? &session->GetUi().GetInteraction() : nullptr;
 			const UiPresentationTexts* presentation = played ? &session->GetUi().GetPresentationTexts() : nullptr;
 			const std::map<UUID, Utils::UiTreeTextBox> textBoxes = Utils::MeasureUiTreeTexts(laidOut, table, interaction, presentation, context.GetAssets());
+			std::vector<std::pair<size_t, UiTreeRawImage>> rawImages;
 			const Utils::UiTreeWriter writer{ .Target = &laidOut,
 				.Source = scene,
 				.Assets = context.GetAssets(),
@@ -741,7 +786,8 @@ namespace Engine {
 				.DepthLimit = params.Depth,
 				.Result = &result,
 				.Text = params.Format == SceneTreeFormat::Text,
-				.TextBoxes = &textBoxes };
+				.TextBoxes = &textBoxes,
+				.RawImages = &rawImages };
 			size_t elementCount = 0;
 			for (const UiCanvasLayout& canvas : table.Canvases)
 			{
@@ -750,6 +796,12 @@ namespace Engine {
 					continue;
 				elementCount += canvas.NodeCount;
 				Utils::WriteUiTreeCanvas(writer, table, canvas, entity);
+			}
+			// M52 (decision 3N): the raw images as their registered struct's JSON.
+			for (auto& [index, image] : rawImages)
+			{
+				ENGINE_TRY_ASSIGN(Json json, context.SerializeResult(image));
+				result.Elements[index].RawImage = VariantValue(std::move(json));
 			}
 			if (writer.Text)
 			{
@@ -768,6 +820,12 @@ namespace Engine {
 			.Field("y", &UiPixelRect::Y, "The top edge.", { .Unit = "px" })
 			.Field("width", &UiPixelRect::Width, "The width.", { .Unit = "px" })
 			.Field("height", &UiPixelRect::Height, "The height.", { .Unit = "px" });
+
+		// M52 (Docs/Decisions/0071-m52-camera-targets-and-render-layers.md decision 3N).
+		registry.Struct<UiTreeRawImage>("UiTreeRawImage", "An element's UiRawImage, as ui.tree reports it.")
+			.Field("texture", &UiTreeRawImage::Texture, "The texture's reference path (its handle when the project cannot name it); empty for none.")
+			.Field("camera", &UiTreeRawImage::Camera, "The id of the camera whose texture view it shows, which wins over texture; empty for none.")
+			.Field("uvRect", &UiTreeRawImage::UvRect, "The texture rectangle drawn: x and y its corner, z and w its width and height, normalized.");
 
 		registry.Struct<UiTreeEntry>("UiTreeEntry", "One canvas or UI element of ui.tree's JSON list, in draw order.")
 			.Field("id", &UiTreeEntry::Id, "The entity's id.")
@@ -804,7 +862,10 @@ namespace Engine {
 				"lists, laid out and measured as if it were active.")
 			.Field("presentationText", &UiTreeEntry::PresentationText,
 				"The play session's presentation text of its UiText (UiText:SetPresentationText), cut as text is, which it draws in place of "
-				"text (textBounds measures what it draws); empty when none is set and in the edit scene. Never serialized or hashed.");
+				"text (textBounds measures what it draws); empty when none is set and in the edit scene. Never serialized or hashed.")
+			.Field("rawImage", &UiTreeEntry::RawImage,
+				"Its UiRawImage as {texture, camera, uvRect}: the texture's reference path (empty for none), the id of the camera whose texture "
+				"view it shows (empty for none; it wins over texture) and the texture rectangle [x, y, width, height]; null without one.");
 
 		registry.Struct<UiTreeParams>("UiTreeParams", "The params of ui.tree.")
 			.Field("canvas", &UiTreeParams::Canvas, "An entity with a UiCanvas whose UI alone is listed; omitted: every canvas.")

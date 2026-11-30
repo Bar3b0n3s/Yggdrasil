@@ -12,6 +12,7 @@
 #include "Engine/Renderer/TextMeasurement.h"
 #include "Engine/Renderer/UiDrawList.h"
 #include "Engine/Renderer/UiPass.h"
+#include "Engine/Scene/Entity.h"
 #include "Engine/Scene/Scene.h"
 #include "Engine/Scene/UiExtraction.h"
 #include "Engine/Scene/UiLayout.h"
@@ -522,6 +523,34 @@ namespace Engine {
 			Result<Json> text = setup.Call("ui.tree", Json::object());
 			REQUIRE(text.has_value());
 			CHECK(JsonReader((*text)["text"]).ReadString().value_or(std::string()).contains("UiTextInput(\"Ada\")"));
+		}
+
+		// M52 (Docs/Decisions/0071-m52-camera-targets-and-render-layers.md decision 3N): an element's raw image in the JSON
+		// (null without one) and in the outline, by its camera's name or its texture's path.
+		TEST_CASE("UiMethods: ui.tree reports a raw image's texture, camera and UV rectangle, and null without one")
+		{
+			Test::AutomationFixture setup("UiTreeRawImage");
+			REQUIRE(setup.Call("edit.batch", ParseUiMethodJson(R"({"label":"Ui","ops":[
+				{"method":"entity.create","params":{"name":"MapCamera","components":{"Camera":{},"CameraTarget":{}}}},
+				{"method":"entity.create","params":{"name":"Hud","components":{"UiCanvas":{}}}},
+				{"method":"entity.create","params":{"name":"Minimap","parent":{"$ref":"1.entity.id"},"components":{
+					"UiRect":{"AnchorMin":[0,0],"AnchorMax":[0,0],"Pivot":[0,0],"Size":[64,64]},
+					"UiRawImage":{"Camera":{"$ref":"0.entity.id"},"UvRect":[0.25,0.5,0.5,0.25]}}}},
+				{"method":"entity.create","params":{"name":"Plain","parent":{"$ref":"1.entity.id"},"components":{
+					"UiRect":{"AnchorMin":[0,0],"AnchorMax":[0,0],"Pivot":[0,0],"Size":[8,8]},"UiImage":{}}}}]})"))
+					.has_value());
+			const std::string camera = setup.GetEditor().GetScene().FindEntityByPath("/MapCamera").GetUUID().ToString();
+			Result<Json> listed = setup.Call("ui.tree", Json{ { "format", "Json" }, { "width", 200 }, { "height", 100 } });
+			REQUIRE_MESSAGE(listed.has_value(), listed.error().ToString());
+			const Json& elements = (*listed)["elements"];
+			REQUIRE(elements.size() == 3);
+			CHECK(elements[0]["rawImage"].is_null());
+			CHECK(elements[1]["rawImage"] == Json{ { "texture", "" }, { "camera", camera }, { "uvRect", Json::array({ 0.25, 0.5, 0.5, 0.25 }) } });
+			CHECK(elements[1]["components"] == Json::array({ "UiRect", "UiRawImage" }));
+			CHECK(elements[2]["rawImage"].is_null());
+			Result<Json> text = setup.Call("ui.tree", Json::object());
+			REQUIRE(text.has_value());
+			CHECK(JsonReader((*text)["text"]).ReadString().value_or(std::string()).contains("UiRawImage(MapCamera, uv 0.25,0.5 0.5x0.25)"));
 		}
 
 		// C22.3 (decision 53; stream W): a World canvas in ui.tree, in its own pixels, whatever the scene resolution.

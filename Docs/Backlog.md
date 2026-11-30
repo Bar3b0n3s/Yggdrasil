@@ -429,6 +429,8 @@ Limits accepted for v1. A limit that names a milestone is scheduled by ADR 0028 
   - The Ocean's mask costs one box test per Rectangle per Ocean pixel.
   - The Underwater pass's waterline follows the drawn surface, whose short waves fade with distance, not the CPU's; its fog is `UnderwaterColor` as unlit radiance, and the air's fog stays on what lies under the surface; from below the surface shows no foam and no light's glint.
   - Under water, a transparent surface or a particle is fogged by the distance to the opaque surface (or the water's underside) behind it, not by its own, since neither writes `SceneDepth`: bubbles near the camera fade with the scene behind them.
+- M52's camera targets and render layers (`Docs/Decisions/0071-m52-camera-targets-and-render-layers.md` decisions 1 and 3; Skerries' brief S07, part 1), accepted as its waves land:
+  - In a scene that holds a `RenderLayer`, a structural change (a creation, destruction, reparent, sibling move or enable change) resolves the render layer of every static item again, a walk up its ancestors an item, rather than only the items under the roots the change touched; a `RenderLayer` constructed, written or removed, or a new project layer list, evaluates every static item again (the static cache's full pass). Both rebuild only the cells whose masks changed. A scene without a `RenderLayer` does neither (W52.1).
 
 ## 7. Non-goals for v1
 

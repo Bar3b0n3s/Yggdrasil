@@ -7,10 +7,12 @@
 #include "Engine/Scene/Components/MeshRendererComponent.h"
 #include "Engine/Scene/Components/PlanarReflectionComponent.h"
 #include "Engine/Scene/Components/RenderDistanceComponent.h"
+#include "Engine/Scene/Components/RenderLayerComponent.h"
 #include "Engine/Scene/Components/RuntimeComponents.h"
 #include "Engine/Scene/Components/SkinnedMeshComponent.h"
 #include "Engine/Scene/Entity.h"
 #include "Engine/Scene/RenderExtraction.h"
+#include "Engine/Scene/RenderLayers.h"
 #include "Engine/Scene/Scene.h"
 #include "Engine/Scene/StaticScenery.h"
 #include "Engine/Scene/TransformSystem.h"
@@ -62,8 +64,9 @@ namespace Engine {
 		};
 
 		// The static item of `entity` (IsStaticItem holds): render extraction's MeshRenderer item at the entity's current
-		// world matrix, without interpolation, its MaterialParameters resolved at time 0 (they do not scroll).
-		static StaticItem MakeStaticItem(const Scene& scene, entt::entity entity)
+		// world matrix, without interpolation, its MaterialParameters resolved at time 0 (they do not scroll), (M52) its
+		// render layer against `renderLayers` when `layered` (the scene holds a RenderLayer).
+		static StaticItem MakeStaticItem(const Scene& scene, entt::entity entity, std::span<const std::string> renderLayers, bool layered)
 		{
 			const entt::registry& registry = scene.GetRegistry();
 			const MeshRendererComponent& renderer = registry.get<MeshRendererComponent>(entity);
@@ -93,6 +96,8 @@ namespace Engine {
 			{
 				item.Distance = MeshDrawDistance{ .CullDistance = distance->CullDistance, .LodBias = distance->LodBias, .ShadowLodOffset = distance->ShadowLodOffset, .FadeWidth = distance->FadeWidth };
 			}
+			if (layered)
+				item.LayerMask = ResolveRenderLayerMask(ConstEntity(entity, &scene), renderLayers); // M52
 			return made;
 		}
 
@@ -157,6 +162,8 @@ namespace Engine {
 				return "Parameters";
 			if (!SameBits(first.Distance, second.Distance))
 				return "Distance"; // M46
+			if (first.LayerMask != second.LayerMask)
+				return "LayerMask"; // M52
 			return {};
 		}
 
@@ -194,6 +201,10 @@ namespace Engine {
 		connect(std::type_identity<HierarchyStaticTag>{});
 		connect(std::type_identity<HierarchyDisabledTag>{});
 		registry.on_construct<PendingDestroyTag>().connect<&RenderStaticCache::OnChanged>(*this);
+		// M52: a RenderLayer anywhere may change the masks of the static items below it.
+		registry.on_construct<RenderLayerComponent>().connect<&RenderStaticCache::OnRenderLayerChanged>(*this);
+		registry.on_update<RenderLayerComponent>().connect<&RenderStaticCache::OnRenderLayerChanged>(*this);
+		registry.on_destroy<RenderLayerComponent>().connect<&RenderStaticCache::OnRenderLayerChanged>(*this);
 		m_WorldChangeList = scene.OpenWorldChangeList();
 		m_StructureRevision = scene.GetStructureRevision();
 	}
@@ -215,14 +226,24 @@ namespace Engine {
 		disconnect(std::type_identity<HierarchyStaticTag>{});
 		disconnect(std::type_identity<HierarchyDisabledTag>{});
 		registry.on_construct<PendingDestroyTag>().disconnect(this);
+		disconnect(std::type_identity<RenderLayerComponent>{}); // M52
 		m_Scene->CloseWorldChangeList(m_WorldChangeList);
 	}
 
-	Ref<const RenderStaticSet> RenderStaticCache::Refresh()
+	Ref<const RenderStaticSet> RenderStaticCache::Refresh(std::span<const std::string> renderLayers)
 	{
 		Scene& scene = *m_Scene;
 		const entt::registry& registry = scene.GetRegistry();
 		m_LastCellRebuilds = 0;
+
+		// M52: a new layer list in a scene that holds a RenderLayer may change any item's mask.
+		const bool layered = HasRenderLayers(scene);
+		if (!std::ranges::equal(renderLayers, m_RenderLayers))
+		{
+			m_RenderLayers.assign(renderLayers.begin(), renderLayers.end());
+			m_RebuildAll = m_RebuildAll || layered;
+		}
+		m_Layered = layered;
 
 		// What may have changed: the dirty entities, those of the world changes that are static or held, and those still on
 		// their chain's matrix; after an overflow (or at the first refresh) every static entity and every held item.
@@ -259,10 +280,13 @@ namespace Engine {
 			Evaluate(entity);
 		m_Dirty.clear();
 
-		// Only a reparent or a sibling move reorders entities that stay, and neither need change a matrix.
+		// Only a reparent or a sibling move reorders entities that stay, and neither need change a matrix. M52: either may move
+		// an item under another RenderLayer.
 		if (scene.GetStructureRevision() != m_StructureRevision)
 		{
 			m_StructureRevision = scene.GetStructureRevision();
+			if (m_Layered)
+				RefreshLayerMasks();
 			for (auto& [key, cell] : m_Cells)
 			{
 				if (!cell.Dirty && IsOutOfOrder(cell))
@@ -328,6 +352,29 @@ namespace Engine {
 		m_Dirty.push_back(entity);
 	}
 
+	void RenderStaticCache::OnRenderLayerChanged(entt::registry& /*registry*/, entt::entity /*entity*/)
+	{
+		m_Dirty = {};
+		m_RebuildAll = true;
+	}
+
+	void RenderStaticCache::RefreshLayerMasks()
+	{
+		const Scene& scene = *m_Scene;
+		const entt::registry& registry = scene.GetRegistry();
+		for (const EntitySlot& slot : m_Slots)
+		{
+			if (slot.Item == NoItem || !registry.valid(slot.Handle))
+				continue;
+			const uint32_t mask = ResolveRenderLayerMask(ConstEntity(slot.Handle, &scene), m_RenderLayers);
+			MeshDrawItem& item = m_Items[slot.Item];
+			if (item.LayerMask == mask)
+				continue;
+			item.LayerMask = mask;
+			MarkCellDirty(slot.Cell);
+		}
+	}
+
 	void RenderStaticCache::Evaluate(entt::entity entity)
 	{
 		const entt::registry& registry = m_Scene->GetRegistry();
@@ -342,7 +389,7 @@ namespace Engine {
 			return;
 		}
 
-		Utils::StaticItem made = Utils::MakeStaticItem(*m_Scene, entity);
+		Utils::StaticItem made = Utils::MakeStaticItem(*m_Scene, entity, m_RenderLayers, m_Layered);
 		if (made.ChainMatrix)
 			m_ChainMatrixEntities.push_back(entity);
 		const glm::ivec2 key = Utils::ComputeCellKey(made.Item.World);
@@ -456,6 +503,7 @@ namespace Engine {
 			published->Items.push_back(item);
 			published->PickTable.push_back(item.Entity);
 			published->Dissolving = published->Dissolving || item.Parameters.DissolveAmount > 0.0f;
+			published->LayerMask |= item.LayerMask; // M52
 		}
 		cell.Published = std::move(published);
 	}
@@ -475,7 +523,7 @@ namespace Engine {
 		{
 			if (!Utils::IsStaticItem(registry, entity))
 				continue;
-			Utils::StaticItem made = Utils::MakeStaticItem(scene, entity);
+			Utils::StaticItem made = Utils::MakeStaticItem(scene, entity, m_RenderLayers, m_Layered);
 			expected[Utils::ComputeCellKey(made.Item.World)].push_back(std::move(made.Item));
 			++expectedItems;
 		}
@@ -513,6 +561,11 @@ namespace Engine {
 			});
 			ENGINE_CORE_VERIFY(cell.Dissolving == dissolving, "Stale static set of scene '{}': cell ({}, {}) has Dissolving {} where its items say {}",
 				scene.GetName(), key.x, key.y, cell.Dissolving, dissolving);
+			uint32_t layers = 0; // M52
+			for (const MeshDrawItem& item : items)
+				layers |= item.LayerMask;
+			ENGINE_CORE_VERIFY(cell.LayerMask == layers, "Stale static set of scene '{}': cell ({}, {}) has LayerMask {:#x} where its items say {:#x}",
+				scene.GetName(), key.x, key.y, cell.LayerMask, layers);
 		}
 	}
 #endif

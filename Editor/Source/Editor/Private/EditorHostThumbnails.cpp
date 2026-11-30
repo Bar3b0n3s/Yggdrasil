@@ -289,6 +289,7 @@ namespace Engine {
 			.Height = request.Size,
 			.Quality = m_Cache.GetRenderQuality(),
 			.SortingLayers = m_Editor.HasProject() ? m_Editor.GetProject().GetSettings().SortingLayers.Layers : std::vector<std::string>{},
+			.RenderLayers = m_Editor.HasProject() ? m_Editor.GetProject().GetSettings().RenderLayers.Layers : std::vector<std::string>{}, // M52
 		};
 		ENGINE_TRY_ASSIGN(const RenderSnapshot snapshot, ExtractRenderSnapshot(scene, extraction));
 		return m_Capture(snapshot, request.Size);

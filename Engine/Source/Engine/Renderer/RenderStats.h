@@ -128,6 +128,15 @@ namespace Engine {
 		// whether the Underwater pass recorded (the camera's near plane may lie under a water and the Water pass drew).
 		uint32_t WaterSurfaces = 0;
 		bool Underwater = false;
+		// M52 (Docs/Decisions/0071-m52-camera-targets-and-render-layers.md decision 3M; ADR 0060's phase-9 ledger: after M47's
+		// fields and M49's foliage fields): the view's texture views (RenderSnapshot::TextureViews, Renderer/TextureViews.h).
+		// TextureViews: the slots rendered this render; SkippedTextureViews: the slots waiting for their interval;
+		// DroppedTextureViews: the texture views past the cap of four, and the slots whose renderer or image could not be
+		// created; TextureViewCameras: the slots' cameras, in slot order.
+		uint32_t TextureViews = 0;
+		uint32_t SkippedTextureViews = 0;
+		uint32_t DroppedTextureViews = 0;
+		std::vector<UUID> TextureViewCameras{};
 	};
 
 	// M32 (decision 13): the SSR area of one completed frame, which RenderStatsHistory::PublishSsrArea merges into the

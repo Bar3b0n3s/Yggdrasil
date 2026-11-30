@@ -237,8 +237,9 @@ namespace Engine {
 		[[nodiscard]] const RenderStaticCache* GetStaticCache() const { return m_StaticCache.get(); }
 		// The cache's set brought up to date (RenderStaticCache::Refresh), or null while the scene has no cache. A const
 		// reader, as GetCanonicalOrder is: the cache is kept beside the registry and refreshed lazily, so render extraction,
-		// which holds a const Scene&, refreshes it.
-		[[nodiscard]] Ref<const RenderStaticSet> RefreshStaticSet() const;
+		// which holds a const Scene&, refreshes it. M52: its items' layer masks resolve against `renderLayers` (the request's
+		// RenderLayers, RenderStaticCache.h).
+		[[nodiscard]] Ref<const RenderStaticSet> RefreshStaticSet(std::span<const std::string> renderLayers = {}) const;
 		// The cells the cache rebuilt or removed over the scene's life (RenderStaticCache::GetStaticCellRebuilds), 0 without
 		// one: monotonic, so a play session counts those of a tick.
 		[[nodiscard]] uint64_t GetStaticCellRebuilds() const;

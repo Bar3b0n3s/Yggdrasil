@@ -1528,6 +1528,7 @@ namespace Engine {
 				.MaxShadedLights = Project.Rendering.MaxShadedLights,
 				.SsrHalfResolution = Project.Rendering.SsrHalfResolution },
 			.SortingLayers = Project.SortingLayers.Layers,
+			.RenderLayers = Project.RenderLayers.Layers, // M52
 			// M22 (C22.2, decision 25): the widgets' tints follow the session's interaction state.
 			.UiInteraction = &Ui.GetInteraction(),
 			.UiPresentation = &Ui.GetPresentationTexts() };

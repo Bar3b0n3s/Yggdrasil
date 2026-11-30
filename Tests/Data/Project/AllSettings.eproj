@@ -111,5 +111,8 @@
 		"Right": ["Key.D", "Gamepad.DPadRight"],
 		"Next": ["Key.N"],
 		"StickNavigation": false
+	},
+	"RenderLayers": {
+		"Layers": ["Default", "Minimap", "Monitor"]
 	}
 }

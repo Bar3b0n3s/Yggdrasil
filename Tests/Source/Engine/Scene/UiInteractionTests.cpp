@@ -8,6 +8,7 @@
 #include "Engine/Scene/Components/UiButtonComponent.h"
 #include "Engine/Scene/Components/UiCanvasComponent.h"
 #include "Engine/Scene/Components/UiImageComponent.h"
+#include "Engine/Scene/Components/UiRawImageComponent.h"
 #include "Engine/Scene/Components/UiRectComponent.h"
 #include "Engine/Scene/Components/UiTextComponent.h"
 #include "Engine/Scene/Components/UiToggleComponent.h"
@@ -138,6 +139,38 @@ namespace Engine {
 			CHECK(GetUiWidgetType(scene, label.GetUUID()) == UiWidgetType::None);
 			CHECK(IsUiInteractable(scene, play.GetUUID()));
 			CHECK_FALSE(IsUiInteractable(scene, blocker.GetUUID()));
+		}
+
+		// M52 (Docs/Decisions/0071-m52-camera-targets-and-render-layers.md decision 3A): a raw image is a pointer target as an
+		// image is: with RaycastTarget it catches the pointer for its nearest widget, without it the pointer passes through.
+		TEST_CASE("UiInteraction: a raw image with RaycastTarget catches the pointer")
+		{
+			Test::SceneTestFixture fixture;
+			Scene& scene = fixture.GetScene();
+			Entity canvas = AddInteractionCanvas(scene);
+			const Entity chart = AddInteractionButton(scene, "Chart", canvas, glm::vec2(10.0f, 10.0f), glm::vec2(100.0f, 60.0f));
+			Entity map = AddInteractionElement(scene, "Map", chart, glm::vec2(0.0f), glm::vec2(100.0f, 60.0f));
+			map.AddComponent<UiRawImageComponent>(UiRawImageComponent{});
+			const Entity background = AddInteractionButton(scene, "Background", canvas, glm::vec2(120.0f, 10.0f), glm::vec2(60.0f, 60.0f));
+			Entity glass = AddInteractionElement(scene, "Glass", canvas, glm::vec2(120.0f, 10.0f), glm::vec2(60.0f, 60.0f));
+			glass.AddComponent<UiRawImageComponent>(UiRawImageComponent{ .RaycastTarget = false });
+			const UiLayoutTable table = ComputeUiLayout(scene, glm::uvec2(200, 100));
+
+			UiHit hit = HitTestUi(scene, table, glm::vec2(50.0f, 40.0f));
+			CHECK(hit.Target == map.GetUUID());
+			CHECK(hit.Widget == chart.GetUUID());
+			// The glass lets the pointer through to the button under it.
+			hit = HitTestUi(scene, table, glm::vec2(150.0f, 40.0f));
+			CHECK(hit.Target == background.GetUUID());
+			CHECK(hit.Widget == background.GetUUID());
+			// Without a widget above it, a raw image still blocks the pointer.
+			glass.Patch<UiRawImageComponent>([](UiRawImageComponent& image)
+			{
+				image.RaycastTarget = true;
+			});
+			hit = HitTestUi(scene, table, glm::vec2(150.0f, 40.0f));
+			CHECK(hit.Target == glass.GetUUID());
+			CHECK_FALSE(hit.Widget.IsValid());
 		}
 
 		// Decision 23: the smallest along-distance plus twice the across-distance among the focusable elements ahead; a

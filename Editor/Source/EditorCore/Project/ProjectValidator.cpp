@@ -37,10 +37,12 @@
 #include "Engine/Scene/AnimationValidation.h"
 #include "Engine/Scene/AudioSystem.h"
 #include "Engine/Scene/BoneAttachments.h"
+#include "Engine/Scene/CameraTargetValidation.h"
 #include "Engine/Scene/ComponentAccess.h"
 #include "Engine/Scene/ComponentHostOps.h"
 #include "Engine/Scene/Components/AudioListenerComponent.h"
 #include "Engine/Scene/Components/CameraComponent.h"
+#include "Engine/Scene/Components/CameraTargetComponent.h"
 #include "Engine/Scene/Components/DirectionalLightComponent.h"
 #include "Engine/Scene/Components/PointLightComponent.h"
 #include "Engine/Scene/Components/PrefabInstanceComponent.h"
@@ -251,6 +253,11 @@ namespace Engine {
 			WaterInvalidCode,
 			WaterWavesTooSteepCode,
 			PhysicsBuoyancyInvalidCode,
+			// M52 (Scene/CameraTargetValidation.h, Docs/Decisions/0071-m52-camera-targets-and-render-layers.md decision 3E),
+			// appended in train order (ADR 0060's phase-9 ledger: after M47's codes and the earlier phase 9 landers'), an array of
+			// its own (CameraTargetDiagnosticCodes).
+			RenderCameraTargetInvalidCode,
+			RenderLayerUnknownCode,
 		};
 
 		// The documentation of every code, in ValidatorCodes order (M14, ADR 0022 decision 10): Docs/Reference/Validation.md, the
@@ -585,6 +592,15 @@ namespace Engine {
 				"with a Water. At run time the physics skips it and reports it once.",
 				"Make the RigidBody Dynamic with a box, sphere, capsule or convex mesh collider that is not a trigger, and set Water to an entity "
 				"with a Water component or to null." },
+			ValidationCodeInfo{ RenderCameraTargetInvalidCode, "Warning", false,
+				"A CameraTarget is on a Primary camera (a target camera never renders the game view), a UiRawImage's Camera names an entity "
+				"without a Camera and a CameraTarget (it draws its Color), or a UiRawImage has both a Texture and a Camera (the Camera wins).",
+				"Clear Primary on the target camera and give the scene another primary camera; point the raw image at a camera with a "
+				"CameraTarget; clear the raw image's Texture or its Camera." },
+			ValidationCodeInfo{ RenderLayerUnknownCode, "Warning", false,
+				"A RenderLayer's Layer, or a name in a CameraLayers' Layers, is not one of the project's RenderLayers.Layers: the entity draws in "
+				"Default, and the camera ignores the name.",
+				"Declare the layer with project.setSettings {RenderLayers: {Layers: [...]}}, or correct the name." },
 		};
 
 		// The code documentation lists exactly the codes, in order.
@@ -897,9 +913,12 @@ namespace Engine {
 			const Scene& scene = *checked.Target;
 			std::vector<ConstEntity> cameras;
 			std::vector<ConstEntity> primaries;
+			// M52 (Docs/Decisions/0071-m52-camera-targets-and-render-layers.md decision 3E): a camera with a CameraTarget never
+			// renders the scene's view, so the Primary rules count only the cameras that can (RENDER_CAMERA_TARGET_INVALID reports a
+			// Primary target camera).
 			scene.ForEachCanonical([&cameras, &primaries](ConstEntity entity)
 			{
-				if (const CameraComponent* camera = entity.TryGetComponent<CameraComponent>())
+				if (const CameraComponent* camera = entity.TryGetComponent<CameraComponent>(); camera != nullptr && !entity.HasComponent<CameraTargetComponent>())
 				{
 					cameras.push_back(entity);
 					if (camera->Primary)
@@ -1516,6 +1535,22 @@ namespace Engine {
 			}
 		}
 
+		// The camera target and render layer checks of §13.7 (M52, Scene/CameraTargetValidation.h): RENDER_CAMERA_TARGET_INVALID
+		// and RENDER_LAYER_UNKNOWN against the project's RenderLayers.Layers. Not fixable.
+		static void CheckCameraTargets(const EditorContext& editor, const CheckedScene& checked, std::vector<CollectedDiagnostic>& diagnostics)
+		{
+			const std::vector<std::string>& layers = editor.GetProject().GetSettings().RenderLayers.Layers;
+			for (CameraTargetSceneIssue& issue : FindCameraTargetIssues(*checked.Target, layers))
+			{
+				DiagnosticSite site;
+				site.File = checked.File;
+				site.Entity = FormatOptionalUUID(issue.Entity);
+				site.Component = std::move(issue.Component);
+				site.Field = std::move(issue.Field);
+				diagnostics.push_back(MakeDiagnostic(issue.Code, issue.Severity, std::move(issue.Message), site, std::move(issue.Hint), false));
+			}
+		}
+
 		static Status CheckRenderScene(const EditorContext& editor, const CheckedScene& checked, std::vector<CollectedDiagnostic>& diagnostics)
 		{
 			const auto render = EvaluateRenderSceneValidation(*checked.Target, *editor.GetEngine().GetAssetManager());
@@ -1819,6 +1854,8 @@ namespace Engine {
 			CheckSky(checked, diagnostics);
 			// M47 (phase 8's ledger: after M43's CheckStaticScenery and M45's CheckSky).
 			CheckWater(checked, diagnostics);
+			// M52 (ADR 0060's phase-9 ledger: after CheckWater and the earlier phase 9 landers' checks).
+			CheckCameraTargets(editor, checked, diagnostics);
 			return CheckRenderScene(editor, checked, diagnostics);
 		}
 

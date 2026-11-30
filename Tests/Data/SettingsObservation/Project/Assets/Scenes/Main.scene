@@ -6,6 +6,7 @@
 	"ComponentVersions": {
 		"Transform": 1,
 		"Camera": 1,
+		"RenderLayer": 1,
 		"DirectionalLight": 1,
 		"RigidBody": 1,
 		"SphereCollider": 1,
@@ -124,6 +125,9 @@
 					"Translation": [0, 0, 0],
 					"Rotation": [0, 0, 0, 1],
 					"Scale": [1, 1, 1]
+				},
+				"RenderLayer": {
+					"Layer": "Monitor"
 				},
 				"SpriteRenderer": {
 					"SortingLayer": "Background",

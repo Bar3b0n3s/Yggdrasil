@@ -12,6 +12,8 @@
 #include <cstdint>
 #include <limits>
 #include <map>
+#include <span>
+#include <string>
 #include <vector>
 
 // The scene's render static cache (M43, Docs/Decisions/0061-m43-static-scenery.md decision 3; Architecture §8.2): keeps the
@@ -27,7 +29,9 @@
 // extraction's MeshRenderer item at the entity's current world matrix (its WorldTransformComponent, or
 // TransformSystem::ComputeWorldMatrix before the first TransformSystem::Update gave it one), with no interpolation and no
 // PreviousWorld, its MaterialParameters resolved at time 0 (ResolveMaterialParameters: without a scroll they are the same
-// at any time), (M46) its RenderDistance (MeshDrawItem::Distance, the defaults without one), and PickId 0.
+// at any time), (M46) its RenderDistance (MeshDrawItem::Distance, the defaults without one), PickId 0 and (M52) its render
+// layer (MeshDrawItem::LayerMask: ResolveRenderLayerMask against the refresh's layer list in a scene that holds a RenderLayer,
+// DefaultRenderLayerMask otherwise). A cell's LayerMask is the OR of its items'.
 //
 // Cells. Each item lies in the cell of its world origin: (floor(x / StaticCellSize), floor(z / StaticCellSize)) of its
 // matrix's translation, a non-finite coordinate in cell 0 and a huge one clamped to the int32 range. The set lists its cells
@@ -40,7 +44,12 @@
 // static or its item is held (a dynamic entity's changes cost a tag lookup and are not recorded). A component
 // written past those signals (through a mutable reference; no engine path writes these components so) is missed, which the
 // Debug check below reports. Dirty marks beyond four an entity of the scene (at least 4,096) between two refreshes are
-// dropped for a full pass, as an overflowed world-change list is.
+// dropped for a full pass, as an overflowed world-change list is. M52 (Docs/Decisions/0071-m52-camera-targets-and-render-layers.md
+// decision 3C): a RenderLayer's on_construct, on_update or on_destroy, on any entity, and a refresh whose layer list differs
+// from the last one's while the scene holds a RenderLayer, make the next refresh a full pass, which rebuilds only the cells
+// whose items' masks changed; a refresh after the structure revision moved in a scene that holds a RenderLayer resolves
+// every held item's mask again (a walk up its ancestors an item) and dirties the cells whose masks changed. A scene without
+// a RenderLayer does none of it.
 //
 // Refresh. Each dirty entity's membership and item are computed again; an item whose cell, matrix bits or content changed
 // marks its old and new cells dirty, and an item written to the same bits rebuilds nothing. When the scene's structure
@@ -82,8 +91,8 @@ namespace Engine {
 		RenderStaticCache& operator=(RenderStaticCache&&) = delete;
 
 		// Brings the set up to date with the scene (the file comment's refresh) and returns it: never null, an empty set while
-		// no entity qualifies.
-		[[nodiscard]] Ref<const RenderStaticSet> Refresh();
+		// no entity qualifies. M52: `renderLayers` is the project's RenderLayers.Layers the items' masks resolve against.
+		[[nodiscard]] Ref<const RenderStaticSet> Refresh(std::span<const std::string> renderLayers = {});
 
 		// Whether the set holds `entity`'s MeshRenderer as a static item, as of the last Refresh.
 		[[nodiscard]] bool HoldsItem(entt::entity entity) const;
@@ -122,6 +131,10 @@ namespace Engine {
 
 		// The listener of every connected signal: marks `entity` dirty.
 		void OnChanged(entt::registry& registry, entt::entity entity);
+		// M52: the listener of RenderLayer's signals: the next refresh evaluates everything.
+		void OnRenderLayerChanged(entt::registry& registry, entt::entity entity);
+		// M52: resolves every held item's mask again after a structural change, dirtying the cells whose masks changed.
+		void RefreshLayerMasks();
 		// Computes `entity`'s membership and item again and updates its slot and cells.
 		void Evaluate(entt::entity entity);
 		// The slot of `entity`, or nullptr when its index holds another entity's record or none.
@@ -157,6 +170,9 @@ namespace Engine {
 		uint32_t m_LastCellRebuilds = 0;
 		uint64_t m_CellRebuilds = 0;
 		bool m_RebuildAll = true; // the first refresh, an overflowed world-change list or dropped dirty marks: evaluate everything
+		// M52: the layer list of the last refresh, and whether the scene held a RenderLayer then (items resolve masks only then).
+		std::vector<std::string> m_RenderLayers;
+		bool m_Layered = false;
 	};
 
 }

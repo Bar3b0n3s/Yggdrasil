@@ -46,8 +46,9 @@ namespace Engine {
 			// (Docs/Decisions/0062-m44-wheeled-vehicles.md decision 3) 66 and its WheeledVehicle and VehicleWheel 68, then M45's Sky
 			// (Docs/Decisions/0063-m45-sky-and-time-of-day.md decision 3) 69, then M46's RenderDistance and Wind
 			// (Docs/Decisions/0064-m46-mesh-lods-draw-distance-and-wind.md decisions 3C and 3F) 71, then M47's Water and Buoyancy
-			// (Docs/Decisions/0065-m47-water.md decision 3) 73.
-			static_assert(BuiltinComponents::Size == 73);
+			// (Docs/Decisions/0065-m47-water.md decision 3) 73; phase 9's: M52's CameraTarget, CameraLayers, RenderLayer and
+			// UiRawImage (Docs/Decisions/0071-m52-camera-targets-and-render-layers.md decision 3A) 77.
+			static_assert(BuiltinComponents::Size == 77);
 			size_t count = 0;
 			ForEachType(BuiltinComponents{}, [&count]<typename T>()
 			{
@@ -469,7 +470,8 @@ namespace Engine {
 		// the generated reference), so both components of an exclusion declare it: RigidBody and CharacterController, UiCanvas
 		// and UiRect (the C22.1 review, Docs/Decisions/0033-m22-contract.md decision 2), and each pair of C22.2's four widgets
 		// (decision 21) and C22.3's text input (decision 45): five widgets, 20 ordered pairs; M37's four joints
-		// (Docs/Decisions/0054-m37-joints.md decision 1): 12 more.
+		// (Docs/Decisions/0054-m37-joints.md decision 1): 12 more; M52's UiImage and UiRawImage
+		// (Docs/Decisions/0071-m52-camera-targets-and-render-layers.md decision 3A): 2 more.
 		TEST_CASE("BuiltinComponents: every exclusion is declared by both components")
 		{
 			const Scope<TypeRegistry> registry = Test::CreateBuiltinRegistry();
@@ -483,7 +485,7 @@ namespace Engine {
 					++exclusions;
 				}
 			}
-			CHECK(exclusions == 36);
+			CHECK(exclusions == 38);
 			const ComponentInfo* canvas = registry->FindComponent<UiCanvasComponent>();
 			const ComponentInfo* rect = registry->FindComponent<UiRectComponent>();
 			REQUIRE(canvas != nullptr);
@@ -742,6 +744,10 @@ namespace Engine {
 				"Static",
 				"MeshRenderer",
 				"Camera",
+				// M52 (Docs/Decisions/0071-m52-camera-targets-and-render-layers.md decision 3A): after the Camera.
+				"CameraTarget",
+				"CameraLayers",
+				"RenderLayer",
 				"DirectionalLight",
 				"PointLight",
 				"SpotLight",
@@ -778,6 +784,7 @@ namespace Engine {
 				"UiCanvas",
 				"UiRect",
 				"UiImage",
+				"UiRawImage", // M52, after the UiImage
 				"UiText",
 				"UiLayout",
 				"UiLayoutElement",

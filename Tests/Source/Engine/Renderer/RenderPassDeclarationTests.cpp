@@ -124,8 +124,10 @@ namespace Engine {
 			// ForwardOpaque: 41. M45's four (Docs/Decisions/0063-m45-sky-and-time-of-day.md decision 3; ADR 0060's phase-8 ledger):
 			// SkyLuts, SkyIbl and ProbeRelight after LightClusters, and Sky after Skybox: 45. M47's three
 			// (Docs/Decisions/0065-m47-water.md decision 3; phase 8's ledger): WaterRefraction and Water after M45's Sky, and
-			// Underwater after Particles, first in HdrPost: 48.
-			constexpr std::array<std::string_view, 48> Expected = { "Prepare", "Skinning", "DirectionalShadows", "SpotShadows", "PointShadows",
+			// Underwater after Particles, first in HdrPost: 48. Phase 9's: M52's four
+			// (Docs/Decisions/0071-m52-camera-targets-and-render-layers.md decision 3F; ADR 0060's phase-9 ledger), TextureView0 to
+			// TextureView3 after Prepare: 52.
+			constexpr std::array<std::string_view, 52> Expected = { "Prepare", "TextureView0", "TextureView1", "TextureView2", "TextureView3", "Skinning", "DirectionalShadows", "SpotShadows", "PointShadows",
 				"DepthNormal", "TerrainDepthNormal", "DepthPyramid", "GTAO", "GTAODenoiseHorizontal", "GTAODenoiseVertical", "LightClusters", "SkyLuts",
 				"SkyIbl", "ProbeRelight", "PlanarReflection0", "PlanarReflection1", "PlanarReflection2", "PlanarReflection3", "ForwardOpaque",
 				"TerrainForward", "Skybox", "Sky", "WaterRefraction", "Water", "SSR", "ForwardTransparent", "Overdraw", "Sprites", "Lights2D",
@@ -295,6 +297,28 @@ namespace Engine {
 			CHECK(found->Targets[2] == "PlanarReflectionNormals");
 			CHECK(found->Targets[3] == "PlanarReflectionVelocity");
 			CHECK(found->Targets[4] == "PlanarReflectionRoughness");
+		}
+
+		// M52 (Docs/Decisions/0071-m52-camera-targets-and-render-layers.md decision 3F): TextureViews opens the Deform stage, before
+		// Skinning, with a row a slot and no pipeline, program or target of its own.
+		TEST_CASE("RenderPassDeclarations: the texture views come first in the Deform stage with a row per slot")
+		{
+			const auto found = std::find_if(ScenePassDeclarations.begin(), ScenePassDeclarations.end(), [](const RenderPassDeclaration& declaration)
+			{
+				return declaration.Name == "TextureViews";
+			});
+			REQUIRE(found != ScenePassDeclarations.end());
+			CHECK(found->Stage == RenderStage::Deform);
+			CHECK((found - 1)->Name == "Prepare");
+			CHECK((found - 1)->Stage == RenderStage::Prepare);
+			CHECK((found + 1)->Name == "Skinning");
+			CHECK((found + 1)->Stage == RenderStage::Deform);
+			CHECK(found->PipelineCount == 0);
+			CHECK(found->Programs.empty());
+			CHECK(found->Targets.empty());
+			REQUIRE(found->StatsRows.size() == 4);
+			for (size_t slot = 0; slot < found->StatsRows.size(); ++slot)
+				CHECK(found->StatsRows[slot] == std::format("TextureView{}", slot));
 		}
 
 		TEST_CASE("RenderPassDeclarations: the sky's lighting ends the Ambient stage and the Sky follows the Skybox")

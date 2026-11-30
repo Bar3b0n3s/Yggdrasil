@@ -4,6 +4,7 @@
 
 #include "EditorCore/Automation/RegisterMethods.h"
 #include "EditorCore/Commands/CommandHistory.h"
+#include "EditorCore/Commands/ProjectSettingsCommand.h"
 #include "EditorCore/EditorContext.h"
 #include "EditorCore/Project/ProjectManager.h"
 #include "Engine/App/EngineContext.h"
@@ -13,6 +14,7 @@
 #include "Engine/Asset/IrradianceVolumeData.h"
 #include "Engine/AssetPipeline/EditorAssetManager.h"
 #include "Engine/Core/FileSystem.h"
+#include "Engine/Core/Json/JsonReader.h"
 #include "Engine/Core/VfsPath.h"
 #include "Engine/Graphics/GraphicsDevice.h"
 #include "Engine/Graphics/Image.h"
@@ -23,16 +25,21 @@
 #include "Engine/Renderer/ProbeCapture.h"
 #include "Engine/Renderer/RenderStats.h"
 #include "Engine/Renderer/SceneRenderer.h"
+#include "Engine/Scene/Components/CameraComponent.h"
+#include "Engine/Scene/Components/CameraLayersComponent.h"
+#include "Engine/Scene/Components/CameraTargetComponent.h"
 #include "Engine/Scene/Components/DirectionalLightComponent.h"
 #include "Engine/Scene/Components/IrradianceVolumeComponent.h"
 #include "Engine/Scene/Components/MeshRendererComponent.h"
 #include "Engine/Scene/Components/ReflectionProbeComponent.h"
+#include "Engine/Scene/Components/RenderLayerComponent.h"
 #include "Engine/Scene/Components/SkyComponent.h"
 #include "Engine/Scene/Components/TransformComponent.h"
 #include "Engine/Scene/Entity.h"
 #include "Engine/Scene/RenderExtraction.h"
 #include "Engine/Scene/Scene.h"
 #include "Engine/Scene/SceneSerializer.h"
+#include "Engine/Scene/TransformSystem.h"
 #include "Support/EditorTestFixture.h"
 #include "Support/HeadlessGpuFixture.h"
 #include "Support/RenderReference.h"
@@ -41,6 +48,7 @@
 
 #include <glm/gtc/matrix_transform.hpp>
 #include <glm/gtc/quaternion.hpp>
+#include <nlohmann/json.hpp>
 
 #include <array>
 #include <cstddef>
@@ -284,6 +292,53 @@ namespace Engine {
 			const Result<LightingBakeResult> unknown = BakeLighting(editor, editor.GetActiveSceneId() + 100, {});
 			REQUIRE_FALSE(unknown.has_value());
 			CHECK(unknown.error().GetCode() == ErrorCode::NotFound);
+		}
+
+		// M52 (Docs/Decisions/0071-m52-camera-targets-and-render-layers.md decision 3K): a bake's captures draw the layers the
+		// scene's primary camera draws, so a map icon on a layer only a target camera shows never bakes into a probe; without a
+		// primary camera, every layer.
+		TEST_CASE("LightingBake: a bake draws only the layers its scene's primary camera draws")
+		{
+			Test::EditorTestFixture fixture("LightingBakeLayers");
+			fixture.CreateAndOpenProject();
+			fixture.CreateAndOpenScene("Assets/Scenes/Island.scene");
+			EditorContext& editor = fixture.GetEditor();
+			{
+				const Result<Json> patch = JsonReader::Parse(R"({"RenderLayers":{"Layers":["Default","Minimap"]}})");
+				REQUIRE(patch.has_value());
+				Result<Scope<ProjectSettingsCommand>> command = ProjectSettingsCommand::CreateFromPatch(editor, *patch, "Set Layers");
+				REQUIRE(command.has_value());
+				REQUIRE(editor.Execute(std::move(*command)).has_value());
+				REQUIRE(editor.GetProject().GetSettings().RenderLayers.Layers.size() == 2);
+			}
+			Scene& scene = editor.GetScene();
+			Entity icon = scene.CreateEntity("Icon");
+			icon.AddComponent<MeshRendererComponent>().Mesh = TypedAssetHandle<AssetType::Mesh>(BuiltinAssetHandles::CubeMesh);
+			icon.AddComponent<RenderLayerComponent>(RenderLayerComponent{ .Layer = "Minimap" });
+			Entity rock = scene.CreateEntity("Rock");
+			rock.AddComponent<MeshRendererComponent>().Mesh = TypedAssetHandle<AssetType::Mesh>(BuiltinAssetHandles::CubeMesh);
+			TransformSystem::Update(scene);
+
+			// Without a primary camera the bake draws every layer.
+			Result<RenderSnapshot> snapshot = ExtractLightingBakeSnapshot(editor, scene);
+			REQUIRE_MESSAGE(snapshot.has_value(), snapshot.error().ToString());
+			CHECK(snapshot->Camera.LayerMask == AllRenderLayers);
+
+			Entity camera = scene.CreateEntity("Camera");
+			camera.AddComponent<CameraComponent>(CameraComponent{ .Primary = true });
+			camera.AddComponent<CameraLayersComponent>(CameraLayersComponent{ .Layers = { "Default" } });
+			Entity map = scene.CreateEntity("Map");
+			map.AddComponent<CameraComponent>();
+			map.AddComponent<CameraTargetComponent>();
+			map.AddComponent<CameraLayersComponent>(CameraLayersComponent{ .Layers = { "Default", "Minimap" } });
+			snapshot = ExtractLightingBakeSnapshot(editor, scene);
+			REQUIRE(snapshot.has_value());
+			CHECK(snapshot->Camera.LayerMask == DefaultRenderLayerMask);
+			REQUIRE(snapshot->Meshes.size() == 2);
+			CHECK(snapshot->Meshes[0].Entity == icon.GetUUID());
+			// The icon's layer is not the bake camera's: the layer filter leaves it out of every face.
+			CHECK((snapshot->Meshes[0].LayerMask & snapshot->Camera.LayerMask) == 0);
+			CHECK((snapshot->Meshes[1].LayerMask & snapshot->Camera.LayerMask) != 0);
 		}
 
 		// Decision 8 (W26.1's review): every probe the options select is checked before anything renders, so a probe out of

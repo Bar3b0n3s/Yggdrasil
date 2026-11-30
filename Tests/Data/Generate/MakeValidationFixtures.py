@@ -76,13 +76,15 @@ PLANE_MESH = "0000000000000103"
 # The registry's canonical component order (BuiltinComponents, then the validator test components).
 COMPONENT_ORDER = [
     "ID", "Name", "Tags", "Relationship", "Transform", "Prefab", "PrefabLink", "Static", "MeshRenderer",
-    "Camera", "DirectionalLight", "PointLight", "SpotLight", "Environment", "Sky", "PostProcess", "Text", "RigidBody",
+    "Camera", "CameraTarget", "CameraLayers", "RenderLayer", "DirectionalLight", "PointLight", "SpotLight",
+    "Environment", "Sky", "PostProcess", "Text", "RigidBody",
     "BoxCollider", "SphereCollider", "CapsuleCollider", "MeshCollider", "CharacterController", "ColliderSurface",
     "MassProperties",
     "AudioSource", "AudioListener",
     "Script", "SpriteRenderer", "SpriteAnimator", "PixelPerfectCamera", "Light2D", "TilemapRenderer", "RigidBody2D",
     "BoxCollider2D", "CircleCollider2D", "PolygonCollider2D", "TilemapCollider", "UiCanvas", "UiRect", "UiImage",
-    "UiText", "UiLayout", "UiLayoutElement", "UiButton", "UiToggle", "UiSlider", "UiScrollView", "UiTextInput",
+    "UiRawImage", "UiText", "UiLayout", "UiLayoutElement", "UiButton", "UiToggle", "UiSlider", "UiScrollView",
+    "UiTextInput",
     "Animator", "SkinnedMesh", "BoneAttachment", "ParticleEmitter", "ParticleLook", "IrradianceVolume",
     "ReflectionProbe", "PlanarReflection", "Terrain", "TerrainCollider", "MaterialParameters", "Fog", "Navigation",
     "NavModifier",
@@ -334,6 +336,7 @@ def default_project(name: str) -> dict[str, Any]:
                "Cancel": ["Key.Escape", "Gamepad.East"], "Up": ["Key.Up", "Gamepad.DPadUp"],
                "Down": ["Key.Down", "Gamepad.DPadDown"], "Left": ["Key.Left", "Gamepad.DPadLeft"],
                "Right": ["Key.Right", "Gamepad.DPadRight"], "Next": ["Key.Tab"], "StickNavigation": True},
+        "RenderLayers": {"Layers": ["Default"]},
     }
 
 
@@ -1142,6 +1145,25 @@ return Script.Define("Jumper", Jumper)
     raft["Components"] = {key: raft["Components"][key] for key in COMPONENT_ORDER if key in raft["Components"]}
     item.entities.append(raft)
 
+    # M52 (Docs/Decisions/0071-m52-camera-targets-and-render-layers.md decision 3E): a Primary camera that renders into
+    # a texture (the baseline's camera stays the scene's view), and a raw image showing the baseline's camera, which has
+    # no CameraTarget.
+    item = fixture("RENDER_CAMERA_TARGET_INVALID")
+    item.entities.append(entity("e000000000000003", "Map", {
+        "Transform": transform(0, 50, 0), "Camera": {"Primary": True}, "CameraTarget": {}}))
+    item.entities.append(entity("e000000000000004", "Hud", {"Transform": transform(), "UiCanvas": {}}))
+    item.entities.append(entity("e000000000000005", "Minimap", {
+        "Transform": transform(), "UiRect": ui_rect(), "UiRawImage": {"Camera": "e000000000000001"}},
+        parent="e000000000000004"))
+
+    # M52 (decision 3E): an entity on a render layer RenderLayers.Layers does not declare, and a camera drawing another.
+    item = fixture("RENDER_LAYER_UNKNOWN")
+    item.entities.append(entity("e000000000000003", "Icons", {
+        "Transform": transform(), "RenderLayer": {"Layer": "Minimap"}}))
+    item.entities[0]["Components"]["CameraLayers"] = {"Layers": ["Default", "Radar"]}
+    item.entities[0]["Components"] = {key: item.entities[0]["Components"][key] for key in COMPONENT_ORDER
+                                      if key in item.entities[0]["Components"]}
+
     return fixtures
 
 
@@ -1270,8 +1292,11 @@ def observation_files() -> dict[str, bytes]:
         # before it in the session's extraction.
         entity("0b5e000000000005", "Front", {
             "Transform": transform(), "SpriteRenderer": {"SortingLayer": "Foreground", "OrderInLayer": 0}}),
+        # M52 (Docs/Decisions/0071-m52-camera-targets-and-render-layers.md decision 3B): the Back sprite draws in the
+        # third render layer, so its mask shows the play session's extraction request carried the project's layers.
         entity("0b5e000000000006", "Back", {
-            "Transform": transform(), "SpriteRenderer": {"SortingLayer": "Background", "OrderInLayer": 5}}),
+            "Transform": transform(), "RenderLayer": {"Layer": "Monitor"},
+            "SpriteRenderer": {"SortingLayer": "Background", "OrderInLayer": 5}}),
     ], seed=7)
     add_json("Assets/Scenes/Main.scene", main)
     add_json("Assets/Scenes/Main.scene.meta", meta("0b5e0000000000a1", "Scene", "Scene"))

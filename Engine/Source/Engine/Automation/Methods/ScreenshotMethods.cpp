@@ -197,6 +197,7 @@ namespace Engine {
 				.MaxShadedLights = settings->Rendering.MaxShadedLights,
 				.SsrHalfResolution = settings->Rendering.SsrHalfResolution };
 			request.SortingLayers = settings->SortingLayers.Layers;
+			request.RenderLayers = settings->RenderLayers.Layers; // M52
 			request.SelectedEntities = context.GetSelectedEntities(*scene);
 			ENGINE_TRY_ASSIGN(request.Annotations, ResolveViewportAnnotations(context, *scene, annotations));
 			request.Flags = annotations.Colliders ? RenderViewFlags::Colliders : RenderViewFlags::None;

@@ -35,6 +35,9 @@ export type AudioTimeSource = "Device" | "Simulation" | "Host"
 -- How a rigid body moves.
 export type BodyType = "Static" | "Kinematic" | "Dynamic"
 
+-- How a camera target's texture view is post-processed.
+export type CameraTargetPath = "Simple" | "Full"
+
 -- What a camera draws behind the scene's geometry.
 export type ClearMode = "Skybox" | "Color"
 
@@ -541,7 +544,7 @@ declare extern type Camera with
 	NearClip: number
 	-- Half the visible height of the orthographic projection, in metres. [All modes; Runtime|Test; pure/read; setter mutates]
 	OrthographicSize: number
-	-- Whether this is the scene's primary camera (exactly one active camera should be). [All modes; Runtime|Test; pure/read; setter mutates]
+	-- Whether this is the scene's primary camera (exactly one active camera should be); a camera with a CameraTarget never renders the game view. [All modes; Runtime|Test; pure/read; setter mutates]
 	Primary: boolean
 	-- Perspective or orthographic projection. [All modes; Runtime|Test; pure/read; setter mutates]
 	Projection: ProjectionType
@@ -553,6 +556,24 @@ declare extern type Camera with
 	VerticalFov: number
 	-- Project to top-left pixel coordinates and reverse-Z depth using the rendered camera pose; under a PixelPerfectCamera through its snapped reference view and the output mapping. [All modes; Runtime|Test; pure/read]
 	WorldToScreen: (self: Camera, point: vector) -> vector
+end
+
+-- The render layers the entity's camera draws; a camera without one draws every layer.
+declare extern type CameraLayers with
+	-- Names of the project's RenderLayers the camera draws, at most 32; an undeclared name adds none (RENDER_LAYER_UNKNOWN). A value a script writes holds at most 4096 bytes of text. [All modes; Runtime|Test; pure/read; setter mutates]
+	Layers: {string}
+end
+
+-- Renders the entity's camera into a texture view that UI raw images show, instead of the game view.
+declare extern type CameraTarget with
+	-- The texture view's height in pixels. [All modes; Runtime|Test; pure/read; setter mutates]
+	Height: number
+	-- How the texture view is post-processed: Simple (cheap) or Full (its own TAA, exposure and shadows). [All modes; Runtime|Test; pure/read; setter mutates]
+	Path: CameraTargetPath
+	-- Renders on every Nth render of the view that shows it (4 at 60 frames a second is 15 a second); between renders its raw images show its last image. [All modes; Runtime|Test; pure/read; setter mutates]
+	UpdateInterval: number
+	-- The texture view's width in pixels. [All modes; Runtime|Test; pure/read; setter mutates]
+	Width: number
 end
 
 -- A capsule-shaped collider along the local Y axis.
@@ -720,6 +741,10 @@ declare extern type Entity with
 	Buoyancy: Buoyancy?
 	-- The entity's Camera component, or nil when absent. [All modes; Runtime|Test; pure/read]
 	Camera: Camera?
+	-- The entity's CameraLayers component, or nil when absent. [All modes; Runtime|Test; pure/read]
+	CameraLayers: CameraLayers?
+	-- The entity's CameraTarget component, or nil when absent. [All modes; Runtime|Test; pure/read]
+	CameraTarget: CameraTarget?
 	-- The entity's CapsuleCollider component, or nil when absent. [All modes; Runtime|Test; pure/read]
 	CapsuleCollider: CapsuleCollider?
 	-- The entity's CharacterController component, or nil when absent. [All modes; Runtime|Test; pure/read]
@@ -749,6 +774,9 @@ declare extern type Entity with
 	function GetComponent(self, name: "Static"): Static?
 	function GetComponent(self, name: "MeshRenderer"): MeshRenderer?
 	function GetComponent(self, name: "Camera"): Camera?
+	function GetComponent(self, name: "CameraTarget"): CameraTarget?
+	function GetComponent(self, name: "CameraLayers"): CameraLayers?
+	function GetComponent(self, name: "RenderLayer"): RenderLayer?
 	function GetComponent(self, name: "DirectionalLight"): DirectionalLight?
 	function GetComponent(self, name: "PointLight"): PointLight?
 	function GetComponent(self, name: "SpotLight"): SpotLight?
@@ -780,6 +808,7 @@ declare extern type Entity with
 	function GetComponent(self, name: "UiCanvas"): UiCanvas?
 	function GetComponent(self, name: "UiRect"): UiRect?
 	function GetComponent(self, name: "UiImage"): UiImage?
+	function GetComponent(self, name: "UiRawImage"): UiRawImage?
 	function GetComponent(self, name: "UiText"): UiText?
 	function GetComponent(self, name: "UiLayout"): UiLayout?
 	function GetComponent(self, name: "UiLayoutElement"): UiLayoutElement?
@@ -870,6 +899,8 @@ declare extern type Entity with
 	RemoveTag: (self: Entity, tag: string) -> ()
 	-- The entity's RenderDistance component, or nil when absent. [All modes; Runtime|Test; pure/read]
 	RenderDistance: RenderDistance?
+	-- The entity's RenderLayer component, or nil when absent. [All modes; Runtime|Test; pure/read]
+	RenderLayer: RenderLayer?
 	-- The entity's RigidBody component, or nil when absent. [All modes; Runtime|Test; pure/read]
 	RigidBody: RigidBody?
 	-- The entity's RigidBody2D component, or nil when absent. [All modes; Runtime|Test; pure/read]
@@ -916,6 +947,8 @@ declare extern type Entity with
 	UiLayout: UiLayout?
 	-- The entity's UiLayoutElement component, or nil when absent. [All modes; Runtime|Test; pure/read]
 	UiLayoutElement: UiLayoutElement?
+	-- The entity's UiRawImage component, or nil when absent. [All modes; Runtime|Test; pure/read]
+	UiRawImage: UiRawImage?
 	-- The entity's UiRect component, or nil when absent. [All modes; Runtime|Test; pure/read]
 	UiRect: UiRect?
 	-- The entity's UiScrollView component, or nil when absent. [All modes; Runtime|Test; pure/read]
@@ -1406,6 +1439,12 @@ declare extern type RenderDistance with
 	LodBias: number
 	-- How many levels coarser than its view's level the mesh's shadow draws, clamped to its last level; 0 casts from the drawn level. [All modes; Runtime|Test; pure/read; setter mutates]
 	ShadowLodOffset: number
+end
+
+-- The render layer the entity and its descendants down to the next RenderLayer draw in.
+declare extern type RenderLayer with
+	-- A name of the project's RenderLayers; a camera draws the entity only when its CameraLayers name it, and an undeclared name draws in Default (RENDER_LAYER_UNKNOWN). A value a script writes holds at most 4096 bytes of text. [All modes; Runtime|Test; pure/read; setter mutates]
+	Layer: string
 end
 
 -- Simulates the entity with Jolt physics.
@@ -1914,6 +1953,22 @@ declare extern type UiLayoutElement with
 	MinSize: vector
 	-- Flex: the element's share, times its preferred size, of the main axis's overflow. [All modes; Runtime|Test; pure/read; setter mutates]
 	Shrink: number
+end
+
+-- Draws a texture, a camera's texture view or a plain colour over a UI element's rectangle, through a UV rectangle.
+declare extern type UiRawImage with
+	-- A camera with a CameraTarget whose texture view is drawn; without an image this render (no target, past a view's four) the element draws Color. [All modes; Runtime|Test; pure/read; setter mutates]
+	Camera: Entity?
+	-- The linear tint multiplied with the texels, with opacity in the fourth component; the colour drawn without a source. [All modes; Runtime|Test; pure/read; setter mutates]
+	Color: Color
+	-- How the texture is sampled. [All modes; Runtime|Test; pure/read; setter mutates]
+	Filter: UiImageFilter
+	-- Whether the image catches the pointer for its nearest widget; false lets the pointer pass through it. [All modes; Runtime|Test; pure/read; setter mutates]
+	RaycastTarget: boolean
+	-- The texture drawn; one that does not load draws nothing. Camera wins over it. [All modes; Runtime|Test; pure/read; setter mutates]
+	Texture: AssetRef?
+	-- The texture rectangle drawn, in normalized texture coordinates: x and y its corner (-16 to 16), z and w its width and height (1/4096 to 16), clamped to the edge outside 0 to 1. [All modes; Runtime|Test; pure/read; setter mutates]
+	UvRect: Color
 end
 
 -- A UI element's rectangle in its parent's (or its canvas's), in canvas units, x right and y down.

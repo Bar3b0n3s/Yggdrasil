@@ -5,6 +5,7 @@
 #include "Engine/Core/Base.h"
 #include "Engine/Core/Result.h"
 #include "Engine/Core/UUID.h"
+#include "Engine/Renderer/RenderSnapshot.h"
 
 #include <string>
 #include <vector>
@@ -50,6 +51,7 @@
 namespace Engine {
 
 	class EditorContext;
+	class Scene;
 
 	struct LightingBakeOptions
 	{
@@ -72,6 +74,14 @@ namespace Engine {
 		std::vector<LightingBakeEntry> IrradianceVolumes{}; // canonical entity order
 		std::vector<LightingBakeEntry> ReflectionProbes{};  // canonical entity order
 	};
+
+	// The snapshot every capture of a bake of `scene` renders (the camera is each capture's own): the scene's meshes, lights,
+	// environment and post-processing at the project's rendering quality and layers, cleared to black where no environment's
+	// skybox draws, so a probe sees the scene's light and nothing an editor's clear colour adds. The scene's world matrices
+	// are current (BakeLighting updates them first). M52 (Docs/Decisions/0071-m52-camera-targets-and-render-layers.md decision
+	// 3K): its camera draws the layers the scene's primary camera draws (ComputeCameraLayerMask; every layer without one), so
+	// what only a map camera shows never bakes into the probes. Errors: those of ExtractRenderSnapshot.
+	[[nodiscard]] Result<RenderSnapshot> ExtractLightingBakeSnapshot(EditorContext& editor, const Scene& scene);
 
 	// Bakes the open edit scene `scene` (see the file comment). Errors: InvalidState for a scene never saved (the hint names
 	// scene.save), for the play scene, and without a GPU device (headless with --renderer none: the hint names a rendering

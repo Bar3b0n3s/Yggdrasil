@@ -54,6 +54,7 @@ namespace Engine {
 		if (settings == nullptr)
 			return MakeError(ErrorCode::InvalidState, "no project settings available for visual queries");
 		request.SortingLayers = settings->SortingLayers.Layers;
+		request.RenderLayers = settings->RenderLayers.Layers; // M52
 		PlaySession* session = context.GetPlaySession();
 		const bool playTarget = session != nullptr && &session->GetScene() == scene;
 		if (!playTarget)

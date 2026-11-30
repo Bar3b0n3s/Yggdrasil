@@ -24,8 +24,8 @@
 // latched step input). Scene is on the simulation path's lint scope (§4.12). Main thread.
 //
 // Pointer targets (decision 22). An element of a layout table is a pointer target when it is Visible (UiLayoutNode) and
-// holds a widget component (UiButton, UiToggle, UiSlider, UiScrollView, and C22.3's UiTextInput), or a UiImage or UiText
-// whose RaycastTarget is set.
+// holds a widget component (UiButton, UiToggle, UiSlider, UiScrollView, and C22.3's UiTextInput), or a UiImage, (M52) a
+// UiRawImage or a UiText whose RaycastTarget is set.
 // A point is over a target when it lies in the target's rectangle (Min <= p < Max on both axes) and, when the target is
 // Clipped, in its clip (the pixel rectangle [X0, X1) x [Y0, Y1) of UiClipRect, compared with the point as is). The
 // topmost target over a point is the last such element in the table's draw order (its canvases in draw order, each

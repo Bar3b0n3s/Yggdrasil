@@ -28,6 +28,7 @@
 #include "Engine/Renderer/RenderPrepare.h"
 #include "Engine/Renderer/SpotShadowAtlas.h"
 #include "Engine/Scene/AnimationValidation.h"
+#include "Engine/Scene/CameraTargetValidation.h"
 #include "Engine/Scene/AudioSystem.h"
 #include "Engine/Scene/BoneAttachments.h"
 #include "Engine/Scene/ComponentAccess.h"
@@ -1391,13 +1392,14 @@ end
 			// arrays of their own (M36's PhysicsSurfaceDiagnosticCodes, then M37's PhysicsJointDiagnosticCodes), and phase 7's (M41's
 			// BoneAttachmentDiagnosticCodes, then M42's PlanarReflectionDiagnosticCodes), and phase 8's in train order (M43's
 			// StaticSceneryDiagnosticCodes, then M44's PhysicsMassDiagnosticCodes and PhysicsVehicleDiagnosticCodes, then M45's
-			// SkyDiagnosticCodes, then M47's WaterDiagnosticCodes); M46's ASSET_LOD_INVALID, an asset code
-			// (Asset/AssetDiagnostic.h), counted in the constant.
+			// SkyDiagnosticCodes, then M47's WaterDiagnosticCodes), and phase 9's in train order (M52's
+			// CameraTargetDiagnosticCodes last); M46's ASSET_LOD_INVALID, an asset code (Asset/AssetDiagnostic.h), counted in the
+			// constant.
 			CHECK(codes.size()
 				== 60 + PhysicsDiagnosticCodes.size() + Physics2DDiagnosticCodes.size() + PhysicsSurfaceDiagnosticCodes.size() + PhysicsJointDiagnosticCodes.size()
 					+ BoneAttachmentDiagnosticCodes.size() + PlanarReflectionDiagnosticCodes.size() + StaticSceneryDiagnosticCodes.size()
 					+ PhysicsMassDiagnosticCodes.size() + PhysicsVehicleDiagnosticCodes.size() + SkyDiagnosticCodes.size()
-					+ WaterDiagnosticCodes.size());
+					+ WaterDiagnosticCodes.size() + CameraTargetDiagnosticCodes.size());
 			std::vector<std::string_view> sorted(codes.begin(), codes.end());
 			std::sort(sorted.begin(), sorted.end());
 			CHECK(std::adjacent_find(sorted.begin(), sorted.end()) == sorted.end());
@@ -1463,8 +1465,9 @@ end
 			// (Docs/Decisions/0062-m44-wheeled-vehicles.md decision 3), then M45's SKY_LIGHT_INVALID, SKY_ENVIRONMENT_IGNORED and
 			// PROBE_NOT_RELIGHTABLE (Docs/Decisions/0063-m45-sky-and-time-of-day.md decision 3), then M46's ASSET_LOD_INVALID
 			// (Docs/Decisions/0064-m46-mesh-lods-draw-distance-and-wind.md decision 3I), then M47's WATER_INVALID,
-			// WATER_WAVES_TOO_STEEP and PHYSICS_BUOYANCY_INVALID (Docs/Decisions/0065-m47-water.md decision 3), the last lander's
-			// block ending the list.
+			// WATER_WAVES_TOO_STEEP and PHYSICS_BUOYANCY_INVALID (Docs/Decisions/0065-m47-water.md decision 3); phase 9's in train
+			// order, M52's RENDER_CAMERA_TARGET_INVALID and RENDER_LAYER_UNKNOWN
+			// (Docs/Decisions/0071-m52-camera-targets-and-render-layers.md decision 3E) last, the last lander's block ending the list.
 			CHECK(position(NavMeshStaleCode) + 1 == position(PhysicsSurfaceUnusedCode));
 			CHECK(position(PhysicsSurfaceUnusedCode) + 1 == position(PhysicsJointInvalidCode));
 			CHECK(position(PhysicsJointInvalidCode) + 1 == position(AnimationAttachmentInvalidCode));
@@ -1479,7 +1482,9 @@ end
 			CHECK(position(AssetLodInvalidCode) + 1 == position(WaterInvalidCode));
 			CHECK(position(WaterInvalidCode) + 1 == position(WaterWavesTooSteepCode));
 			CHECK(position(WaterWavesTooSteepCode) + 1 == position(PhysicsBuoyancyInvalidCode));
-			CHECK(codes.back() == PhysicsBuoyancyInvalidCode);
+			CHECK(position(PhysicsBuoyancyInvalidCode) + 1 == position(RenderCameraTargetInvalidCode));
+			CHECK(position(RenderCameraTargetInvalidCode) + 1 == position(RenderLayerUnknownCode));
+			CHECK(codes.back() == RenderLayerUnknownCode);
 			CHECK(position(AudioNoListenerCode) + 1 == position(AudioMultiplePrimaryListenersCode));
 			CHECK(position(AudioMultiplePrimaryListenersCode) < position(RenderLightLimitExceededCode));
 			CHECK(position(RenderLightLimitExceededCode) < position(BuildStartSceneMissingCode));
@@ -2439,6 +2444,139 @@ end
 				CHECK(diagnostic->Component == "MassProperties");
 				CHECK(diagnostic->File == "Assets/Scenes/Main.scene");
 			}
+		}
+
+		// M52 (Scene/CameraTargetValidation.h, Docs/Decisions/0071-m52-camera-targets-and-render-layers.md decision 3E): a Primary
+		// target camera, a raw image naming a camera without a target (or an entity without a camera) and one with both sources
+		// are reported, one each; a valid target, a valid raw image and a dangling Camera (ENTITY_DANGLING_REFERENCE's) are not,
+		// and the Primary rules leave the target camera out.
+		TEST_CASE("ProjectValidator: RENDER_CAMERA_TARGET_INVALID reports a Primary target camera, a raw image's camera without a target and both sources set")
+		{
+			Test::EditorTestFixture fixture("ValidatorCameraTargets");
+			fixture.CreateAndOpenProject();
+			fixture.CreateAndOpenScene();
+			EditorContext& editor = fixture.GetEditor();
+			Scene& scene = editor.GetScene();
+			std::string mapId;
+			std::string mainId;
+			std::string crateId;
+			{
+				SceneEdit edit(editor, "Targets");
+				Entity main = scene.CreateEntity("Main");
+				const Json primary = ParseValidatorJson(R"({"Primary":true})");
+				REQUIRE(ComponentAccess::AddComponent(main, "Camera", &primary).has_value());
+				Entity map = scene.CreateEntity("Map");
+				REQUIRE(ComponentAccess::AddComponent(map, "Camera", nullptr).has_value());
+				REQUIRE(ComponentAccess::AddComponent(map, "CameraTarget", nullptr).has_value());
+				Entity spy = scene.CreateEntity("Spy");
+				REQUIRE(ComponentAccess::AddComponent(spy, "Camera", &primary).has_value());
+				REQUIRE(ComponentAccess::AddComponent(spy, "CameraTarget", nullptr).has_value());
+				Entity crate = scene.CreateEntity("Crate");
+				Entity hud = scene.CreateEntity("Hud");
+				REQUIRE(ComponentAccess::AddComponent(hud, "UiCanvas", nullptr).has_value());
+				mapId = map.GetUUID().ToString();
+				mainId = main.GetUUID().ToString();
+				crateId = crate.GetUUID().ToString();
+				const auto addImage = [&scene, &hud](std::string_view name, const std::string& value)
+				{
+					Entity image = scene.CreateEntity(name, hud);
+					REQUIRE(ComponentAccess::AddComponent(image, "UiRect", nullptr).has_value());
+					const Json raw = ParseValidatorJson(value);
+					REQUIRE(ComponentAccess::AddComponent(image, "UiRawImage", &raw).has_value());
+				};
+				addImage("Minimap", std::format(R"({{"Camera":"{}"}})", mapId));
+				addImage("Mirror", std::format(R"({{"Camera":"{}"}})", mainId));
+				addImage("Box", std::format(R"({{"Camera":"{}"}})", crateId));
+				addImage("Doubled", std::format(R"({{"Camera":"{}","Texture":"{}"}})", mapId, BuiltinAssetHandles::WhiteTexture.ToString()));
+				addImage("Lost", R"({"Camera":"00000000000052fe"})");
+				REQUIRE(edit.Commit().has_value());
+			}
+			const Result<ValidationReport> report = ProjectValidator::Validate(editor, ValidationScope::Scene);
+			REQUIRE(report.has_value());
+			INFO(DescribeDiagnostics(*report));
+			std::vector<std::pair<std::string, std::string>> targets; // (entity path, field)
+			for (const ProjectDiagnostic& diagnostic : report->Diagnostics)
+			{
+				// The target camera is left out of the Primary rules: one Primary camera that can render remains.
+				CHECK(diagnostic.Code != SceneMultiplePrimaryCamerasCode);
+				CHECK(diagnostic.Code != SceneNoPrimaryCameraCode);
+				if (diagnostic.Code != RenderCameraTargetInvalidCode)
+					continue;
+				CHECK(diagnostic.Severity == DiagnosticSeverity::Warning);
+				CHECK_FALSE(diagnostic.AutoFixable);
+				CHECK(diagnostic.File == "Assets/Scenes/Main.scene");
+				const ConstEntity entity = scene.FindEntityByID(*UUID::FromString(diagnostic.Entity));
+				targets.emplace_back(scene.GetEntityPath(entity), diagnostic.Field);
+			}
+			std::ranges::sort(targets);
+			const std::vector<std::pair<std::string, std::string>> expected = {
+				{ "/Hud/Box", "Camera" },
+				{ "/Hud/Doubled", "Texture" },
+				{ "/Hud/Mirror", "Camera" },
+				{ "/Spy", "" },
+			};
+			CHECK(targets == expected);
+		}
+
+		// M52 (decision 3E): a RenderLayer's undeclared name, and a CameraLayers' undeclared names in one finding naming each
+		// once, against the project's RenderLayers.
+		TEST_CASE("ProjectValidator: RENDER_LAYER_UNKNOWN reports a layer name the project does not declare")
+		{
+			Test::EditorTestFixture fixture("ValidatorRenderLayers");
+			fixture.CreateAndOpenProject();
+			fixture.CreateAndOpenScene();
+			EditorContext& editor = fixture.GetEditor();
+			{
+				Result<Scope<ProjectSettingsCommand>> command =
+					ProjectSettingsCommand::CreateFromPatch(editor, ParseValidatorJson(R"({"RenderLayers":{"Layers":["Default","Minimap"]}})"), "Set Layers");
+				REQUIRE(command.has_value());
+				REQUIRE(editor.Execute(std::move(*command)).has_value());
+				REQUIRE(editor.GetProject().GetSettings().RenderLayers.Layers.size() == 2);
+			}
+			Scene& scene = editor.GetScene();
+			{
+				SceneEdit edit(editor, "Layers");
+				const auto addLayer = [&scene](std::string_view name, std::string_view layer)
+				{
+					Entity entity = scene.CreateEntity(name);
+					const Json value = ParseValidatorJson(std::format(R"({{"Layer":"{}"}})", layer));
+					REQUIRE(ComponentAccess::AddComponent(entity, "RenderLayer", &value).has_value());
+				};
+				addLayer("Icons", "Minimap");
+				addLayer("Radar", "Radar");
+				addLayer("Plain", "Default");
+				Entity camera = scene.CreateEntity("Camera");
+				const Json primary = ParseValidatorJson(R"({"Primary":true})");
+				REQUIRE(ComponentAccess::AddComponent(camera, "Camera", &primary).has_value());
+				const Json layers = ParseValidatorJson(R"({"Layers":["Default","Sonar","Minimap","Sonar","Radar"]})");
+				REQUIRE(ComponentAccess::AddComponent(camera, "CameraLayers", &layers).has_value());
+				REQUIRE(edit.Commit().has_value());
+			}
+			const Result<ValidationReport> report = ProjectValidator::Validate(editor, ValidationScope::Scene);
+			REQUIRE(report.has_value());
+			INFO(DescribeDiagnostics(*report));
+			std::vector<std::pair<std::string, std::string>> unknown; // (entity path, component)
+			std::string cameraMessage;
+			for (const ProjectDiagnostic& diagnostic : report->Diagnostics)
+			{
+				if (diagnostic.Code != RenderLayerUnknownCode)
+					continue;
+				CHECK(diagnostic.Severity == DiagnosticSeverity::Warning);
+				CHECK_FALSE(diagnostic.AutoFixable);
+				const ConstEntity entity = scene.FindEntityByID(*UUID::FromString(diagnostic.Entity));
+				unknown.emplace_back(scene.GetEntityPath(entity), diagnostic.Component);
+				if (diagnostic.Component == "CameraLayers")
+					cameraMessage = diagnostic.Message;
+			}
+			std::ranges::sort(unknown);
+			const std::vector<std::pair<std::string, std::string>> expected = {
+				{ "/Camera", "CameraLayers" },
+				{ "/Radar", "RenderLayer" },
+			};
+			CHECK(unknown == expected);
+			// The camera's finding names each undeclared layer once, in its list's order.
+			CHECK(cameraMessage.contains("'Sonar', 'Radar'"));
+			CHECK_FALSE(cameraMessage.contains("Minimap"));
 		}
 
 		// M44 (Scene/PhysicsVehicles.h, Docs/Decisions/0062-m44-wheeled-vehicles.md decision 3): a vehicle on a Static body, one

@@ -302,6 +302,7 @@ namespace Engine {
 				.SsrHalfResolution = rendering.SsrHalfResolution };
 			// M21 (decision 4): sprites sort in the project's layers, in edit and in play (ExtractView takes the request as it is).
 			request.SortingLayers = GetSortingLayers();
+			request.RenderLayers = m_Editor.GetProject().GetSettings().RenderLayers.Layers; // M52, as the sorting layers
 		}
 		if (!session && !preview)
 			TransformSystem::Update(m_Editor.GetScene());

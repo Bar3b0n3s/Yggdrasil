@@ -8,6 +8,7 @@
 #include "Engine/Scene/Components/UiButtonComponent.h"
 #include "Engine/Scene/Components/UiCanvasComponent.h"
 #include "Engine/Scene/Components/UiImageComponent.h"
+#include "Engine/Scene/Components/UiRawImageComponent.h"
 #include "Engine/Scene/Components/UiRectComponent.h"
 #include "Engine/Scene/Components/UiScrollViewComponent.h"
 #include "Engine/Scene/Components/UiSliderComponent.h"
@@ -184,6 +185,63 @@ namespace Engine {
 			CHECK_FALSE(plain.Clipped);
 			CHECK_FALSE(plain.Sheet.IsValid());
 			CHECK(plain.Color == glm::vec4(1.0f));
+		}
+
+		// M52 (Docs/Decisions/0071-m52-camera-targets-and-render-layers.md decision 3D): a raw image's item names its texture and
+		// UV rectangle, its Camera winning over the Texture (render extraction then names the camera's texture view), and takes
+		// no widget tint; without a source it is a plain rectangle of its Color.
+		TEST_CASE("UiExtraction: a raw image draws its texture over its UV rectangle, or its colour without a source")
+		{
+			Test::SceneTestFixture fixture;
+			Scene& scene = fixture.GetScene();
+			Entity canvas = scene.CreateEntity("Canvas");
+			canvas.AddComponent<UiCanvasComponent>(UiCanvasComponent{});
+			const AssetHandle chart(0x5201);
+			Entity map = AddElement(scene, "Map", canvas, glm::vec2(0.0f), glm::vec2(4.0f));
+			map.AddComponent<UiRawImageComponent>(UiRawImageComponent{ .Texture = TypedAssetHandle<AssetType::Texture>(chart),
+				.UvRect = glm::vec4(0.25f, 0.5f, 0.5f, 0.25f),
+				.Color = glm::vec4(0.5f, 0.25f, 1.0f, 0.75f),
+				.Filter = UiImageFilter::Linear });
+			map.AddComponent<UiButtonComponent>(UiButtonComponent{});
+			Entity both = AddElement(scene, "Both", canvas, glm::vec2(0.0f), glm::vec2(4.0f));
+			both.AddComponent<UiRawImageComponent>(UiRawImageComponent{ .Texture = TypedAssetHandle<AssetType::Texture>(chart), .Camera = UUID(0x5202) });
+			Entity blank = AddElement(scene, "Blank", canvas, glm::vec2(0.0f), glm::vec2(4.0f));
+			blank.AddComponent<UiRawImageComponent>(UiRawImageComponent{ .Color = glm::vec4(0.0f, 1.0f, 0.0f, 1.0f) });
+
+			UiLayoutTable table;
+			table.SceneSize = glm::uvec2(32, 32);
+			table.Nodes = {
+				UiLayoutNode{ .Entity = map.GetUUID(), .Canvas = canvas.GetUUID(), .Parent = canvas.GetUUID(), .Min = glm::vec2(2.0f), .Max = glm::vec2(10.0f), .Visible = true },
+				UiLayoutNode{ .Entity = both.GetUUID(), .Canvas = canvas.GetUUID(), .Parent = canvas.GetUUID(), .Max = glm::vec2(4.0f), .Visible = true },
+				UiLayoutNode{ .Entity = blank.GetUUID(), .Canvas = canvas.GetUUID(), .Parent = canvas.GetUUID(), .Max = glm::vec2(4.0f), .Visible = true },
+			};
+			table.Canvases = { UiCanvasLayout{ .Canvas = canvas.GetUUID(), .Scale = 1.0f, .Size = glm::vec2(32.0f), .FirstNode = 0, .NodeCount = 3 } };
+			UiDrawList list;
+			AppendUiDrawItems(scene, table, list);
+			REQUIRE(list.Items.size() == 3);
+			const UiDrawItem& image = list.Items[0];
+			CHECK(image.Kind == UiDrawKind::RawImage);
+			CHECK(image.Entity == map.GetUUID());
+			CHECK(image.Min == glm::vec2(2.0f));
+			CHECK(image.Max == glm::vec2(10.0f));
+			CHECK(image.Texture == chart);
+			CHECK(image.TextureView == UiNoTextureView);
+			CHECK(image.UvRect == glm::vec4(0.25f, 0.5f, 0.5f, 0.25f));
+			CHECK(image.Filter == UiDrawFilter::Linear);
+			// A raw image on a widget keeps its colour: it takes no state tint.
+			CHECK(image.Color == glm::vec4(0.5f, 0.25f, 1.0f, 0.75f));
+			CHECK_FALSE(image.Sheet.IsValid());
+			// The camera wins: no texture, its view named by render extraction.
+			CHECK(list.Items[1].Kind == UiDrawKind::RawImage);
+			CHECK_FALSE(list.Items[1].Texture.IsValid());
+			CHECK(list.Items[1].TextureView == UiNoTextureView);
+			// Neither source: a rectangle of its colour over the whole texture rectangle.
+			const UiDrawItem& plain = list.Items[2];
+			CHECK(plain.Kind == UiDrawKind::RawImage);
+			CHECK_FALSE(plain.Texture.IsValid());
+			CHECK(plain.Color == glm::vec4(0.0f, 1.0f, 0.0f, 1.0f));
+			CHECK(plain.UvRect == glm::vec4(0.0f, 0.0f, 1.0f, 1.0f));
+			CHECK(plain.Filter == UiDrawFilter::Point);
 		}
 
 		TEST_CASE("RenderExtraction: a presentation text draws in place of its element's Text in the element's own rectangle")

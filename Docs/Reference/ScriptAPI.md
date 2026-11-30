@@ -2320,7 +2320,7 @@ All modes; Runtime|Test; pure/read; setter mutates.
 
 `boolean`
 
-Whether this is the scene's primary camera (exactly one active camera should be).
+Whether this is the scene's primary camera (exactly one active camera should be); a camera with a CameraTarget never renders the game view.
 
 All modes; Runtime|Test; pure/read; setter mutates.
 
@@ -2363,6 +2363,54 @@ All modes; Runtime|Test; pure/read; setter mutates.
 Project to top-left pixel coordinates and reverse-Z depth using the rendered camera pose; under a PixelPerfectCamera through its snapped reference view and the output mapping.
 
 All modes; Runtime|Test; pure/read.
+
+## CameraLayers
+
+The render layers the entity's camera draws; a camera without one draws every layer.
+
+### CameraLayers.Layers
+
+`{string}`
+
+Names of the project's RenderLayers the camera draws, at most 32; an undeclared name adds none (RENDER_LAYER_UNKNOWN). A value a script writes holds at most 4096 bytes of text.
+
+All modes; Runtime|Test; pure/read; setter mutates.
+
+## CameraTarget
+
+Renders the entity's camera into a texture view that UI raw images show, instead of the game view.
+
+### CameraTarget.Height
+
+`number`
+
+The texture view's height in pixels.
+
+All modes; Runtime|Test; pure/read; setter mutates.
+
+### CameraTarget.Path
+
+`CameraTargetPath`
+
+How the texture view is post-processed: Simple (cheap) or Full (its own TAA, exposure and shadows).
+
+All modes; Runtime|Test; pure/read; setter mutates.
+
+### CameraTarget.UpdateInterval
+
+`number`
+
+Renders on every Nth render of the view that shows it (4 at 60 frames a second is 15 a second); between renders its raw images show its last image.
+
+All modes; Runtime|Test; pure/read; setter mutates.
+
+### CameraTarget.Width
+
+`number`
+
+The texture view's width in pixels.
+
+All modes; Runtime|Test; pure/read; setter mutates.
 
 ## CapsuleCollider
 
@@ -2924,6 +2972,22 @@ The entity's Camera component, or nil when absent.
 
 All modes; Runtime|Test; pure/read.
 
+### Entity.CameraLayers
+
+`CameraLayers?`
+
+The entity's CameraLayers component, or nil when absent.
+
+All modes; Runtime|Test; pure/read.
+
+### Entity.CameraTarget
+
+`CameraTarget?`
+
+The entity's CameraTarget component, or nil when absent.
+
+All modes; Runtime|Test; pure/read.
+
 ### Entity.CapsuleCollider
 
 `CapsuleCollider?`
@@ -3022,7 +3086,7 @@ All modes; Runtime|Test; pure/read.
 
 ### Entity.GetComponent
 
-`((self: Entity, name: "Transform") -> Transform?) & ((self: Entity, name: "Static") -> Static?) & ((self: Entity, name: "MeshRenderer") -> MeshRenderer?) & ((self: Entity, name: "Camera") -> Camera?) & ((self: Entity, name: "DirectionalLight") -> DirectionalLight?) & ((self: Entity, name: "PointLight") -> PointLight?) & ((self: Entity, name: "SpotLight") -> SpotLight?) & ((self: Entity, name: "Environment") -> Environment?) & ((self: Entity, name: "Sky") -> Sky?) & ((self: Entity, name: "PostProcess") -> PostProcess?) & ((self: Entity, name: "Text") -> Text?) & ((self: Entity, name: "RigidBody") -> RigidBody?) & ((self: Entity, name: "BoxCollider") -> BoxCollider?) & ((self: Entity, name: "SphereCollider") -> SphereCollider?) & ((self: Entity, name: "CapsuleCollider") -> CapsuleCollider?) & ((self: Entity, name: "MeshCollider") -> MeshCollider?) & ((self: Entity, name: "CharacterController") -> CharacterController?) & ((self: Entity, name: "ColliderSurface") -> ColliderSurface?) & ((self: Entity, name: "MassProperties") -> MassProperties?) & ((self: Entity, name: "AudioSource") -> AudioSource?) & ((self: Entity, name: "AudioListener") -> AudioListener?) & ((self: Entity, name: "Script") -> Script?) & ((self: Entity, name: "SpriteRenderer") -> SpriteRenderer?) & ((self: Entity, name: "SpriteAnimator") -> SpriteAnimator?) & ((self: Entity, name: "PixelPerfectCamera") -> PixelPerfectCamera?) & ((self: Entity, name: "Light2D") -> Light2D?) & ((self: Entity, name: "TilemapRenderer") -> TilemapRenderer?) & ((self: Entity, name: "RigidBody2D") -> RigidBody2D?) & ((self: Entity, name: "BoxCollider2D") -> BoxCollider2D?) & ((self: Entity, name: "CircleCollider2D") -> CircleCollider2D?) & ((self: Entity, name: "PolygonCollider2D") -> PolygonCollider2D?) & ((self: Entity, name: "TilemapCollider") -> TilemapCollider?) & ((self: Entity, name: "UiCanvas") -> UiCanvas?) & ((self: Entity, name: "UiRect") -> UiRect?) & ((self: Entity, name: "UiImage") -> UiImage?) & ((self: Entity, name: "UiText") -> UiText?) & ((self: Entity, name: "UiLayout") -> UiLayout?) & ((self: Entity, name: "UiLayoutElement") -> UiLayoutElement?) & ((self: Entity, name: "UiButton") -> UiButton?) & ((self: Entity, name: "UiToggle") -> UiToggle?) & ((self: Entity, name: "UiSlider") -> UiSlider?) & ((self: Entity, name: "UiScrollView") -> UiScrollView?) & ((self: Entity, name: "UiTextInput") -> UiTextInput?) & ((self: Entity, name: "Animator") -> Animator?) & ((self: Entity, name: "SkinnedMesh") -> SkinnedMesh?) & ((self: Entity, name: "BoneAttachment") -> BoneAttachment?) & ((self: Entity, name: "ParticleEmitter") -> ParticleEmitter?) & ((self: Entity, name: "ParticleLook") -> ParticleLook?) & ((self: Entity, name: "IrradianceVolume") -> IrradianceVolume?) & ((self: Entity, name: "ReflectionProbe") -> ReflectionProbe?) & ((self: Entity, name: "PlanarReflection") -> PlanarReflection?) & ((self: Entity, name: "Terrain") -> Terrain?) & ((self: Entity, name: "TerrainCollider") -> TerrainCollider?) & ((self: Entity, name: "MaterialParameters") -> MaterialParameters?) & ((self: Entity, name: "Fog") -> Fog?) & ((self: Entity, name: "HingeJoint") -> HingeJoint?) & ((self: Entity, name: "SliderJoint") -> SliderJoint?) & ((self: Entity, name: "DistanceJoint") -> DistanceJoint?) & ((self: Entity, name: "FixedJoint") -> FixedJoint?) & ((self: Entity, name: "WheeledVehicle") -> WheeledVehicle?) & ((self: Entity, name: "VehicleWheel") -> VehicleWheel?) & ((self: Entity, name: "RenderDistance") -> RenderDistance?) & ((self: Entity, name: "Wind") -> Wind?) & ((self: Entity, name: "Water") -> Water?) & ((self: Entity, name: "Buoyancy") -> Buoyancy?)`
+`((self: Entity, name: "Transform") -> Transform?) & ((self: Entity, name: "Static") -> Static?) & ((self: Entity, name: "MeshRenderer") -> MeshRenderer?) & ((self: Entity, name: "Camera") -> Camera?) & ((self: Entity, name: "CameraTarget") -> CameraTarget?) & ((self: Entity, name: "CameraLayers") -> CameraLayers?) & ((self: Entity, name: "RenderLayer") -> RenderLayer?) & ((self: Entity, name: "DirectionalLight") -> DirectionalLight?) & ((self: Entity, name: "PointLight") -> PointLight?) & ((self: Entity, name: "SpotLight") -> SpotLight?) & ((self: Entity, name: "Environment") -> Environment?) & ((self: Entity, name: "Sky") -> Sky?) & ((self: Entity, name: "PostProcess") -> PostProcess?) & ((self: Entity, name: "Text") -> Text?) & ((self: Entity, name: "RigidBody") -> RigidBody?) & ((self: Entity, name: "BoxCollider") -> BoxCollider?) & ((self: Entity, name: "SphereCollider") -> SphereCollider?) & ((self: Entity, name: "CapsuleCollider") -> CapsuleCollider?) & ((self: Entity, name: "MeshCollider") -> MeshCollider?) & ((self: Entity, name: "CharacterController") -> CharacterController?) & ((self: Entity, name: "ColliderSurface") -> ColliderSurface?) & ((self: Entity, name: "MassProperties") -> MassProperties?) & ((self: Entity, name: "AudioSource") -> AudioSource?) & ((self: Entity, name: "AudioListener") -> AudioListener?) & ((self: Entity, name: "Script") -> Script?) & ((self: Entity, name: "SpriteRenderer") -> SpriteRenderer?) & ((self: Entity, name: "SpriteAnimator") -> SpriteAnimator?) & ((self: Entity, name: "PixelPerfectCamera") -> PixelPerfectCamera?) & ((self: Entity, name: "Light2D") -> Light2D?) & ((self: Entity, name: "TilemapRenderer") -> TilemapRenderer?) & ((self: Entity, name: "RigidBody2D") -> RigidBody2D?) & ((self: Entity, name: "BoxCollider2D") -> BoxCollider2D?) & ((self: Entity, name: "CircleCollider2D") -> CircleCollider2D?) & ((self: Entity, name: "PolygonCollider2D") -> PolygonCollider2D?) & ((self: Entity, name: "TilemapCollider") -> TilemapCollider?) & ((self: Entity, name: "UiCanvas") -> UiCanvas?) & ((self: Entity, name: "UiRect") -> UiRect?) & ((self: Entity, name: "UiImage") -> UiImage?) & ((self: Entity, name: "UiRawImage") -> UiRawImage?) & ((self: Entity, name: "UiText") -> UiText?) & ((self: Entity, name: "UiLayout") -> UiLayout?) & ((self: Entity, name: "UiLayoutElement") -> UiLayoutElement?) & ((self: Entity, name: "UiButton") -> UiButton?) & ((self: Entity, name: "UiToggle") -> UiToggle?) & ((self: Entity, name: "UiSlider") -> UiSlider?) & ((self: Entity, name: "UiScrollView") -> UiScrollView?) & ((self: Entity, name: "UiTextInput") -> UiTextInput?) & ((self: Entity, name: "Animator") -> Animator?) & ((self: Entity, name: "SkinnedMesh") -> SkinnedMesh?) & ((self: Entity, name: "BoneAttachment") -> BoneAttachment?) & ((self: Entity, name: "ParticleEmitter") -> ParticleEmitter?) & ((self: Entity, name: "ParticleLook") -> ParticleLook?) & ((self: Entity, name: "IrradianceVolume") -> IrradianceVolume?) & ((self: Entity, name: "ReflectionProbe") -> ReflectionProbe?) & ((self: Entity, name: "PlanarReflection") -> PlanarReflection?) & ((self: Entity, name: "Terrain") -> Terrain?) & ((self: Entity, name: "TerrainCollider") -> TerrainCollider?) & ((self: Entity, name: "MaterialParameters") -> MaterialParameters?) & ((self: Entity, name: "Fog") -> Fog?) & ((self: Entity, name: "HingeJoint") -> HingeJoint?) & ((self: Entity, name: "SliderJoint") -> SliderJoint?) & ((self: Entity, name: "DistanceJoint") -> DistanceJoint?) & ((self: Entity, name: "FixedJoint") -> FixedJoint?) & ((self: Entity, name: "WheeledVehicle") -> WheeledVehicle?) & ((self: Entity, name: "VehicleWheel") -> VehicleWheel?) & ((self: Entity, name: "RenderDistance") -> RenderDistance?) & ((self: Entity, name: "Wind") -> Wind?) & ((self: Entity, name: "Water") -> Water?) & ((self: Entity, name: "Buoyancy") -> Buoyancy?)`
 
 Get a component proxy, or nil when absent.
 
@@ -3268,6 +3332,14 @@ The entity's RenderDistance component, or nil when absent.
 
 All modes; Runtime|Test; pure/read.
 
+### Entity.RenderLayer
+
+`RenderLayer?`
+
+The entity's RenderLayer component, or nil when absent.
+
+All modes; Runtime|Test; pure/read.
+
 ### Entity.RigidBody
 
 `RigidBody?`
@@ -3449,6 +3521,14 @@ All modes; Runtime|Test; pure/read.
 `UiLayoutElement?`
 
 The entity's UiLayoutElement component, or nil when absent.
+
+All modes; Runtime|Test; pure/read.
+
+### Entity.UiRawImage
+
+`UiRawImage?`
+
+The entity's UiRawImage component, or nil when absent.
 
 All modes; Runtime|Test; pure/read.
 
@@ -5121,6 +5201,18 @@ All modes; Runtime|Test; pure/read; setter mutates.
 `number`
 
 How many levels coarser than its view's level the mesh's shadow draws, clamped to its last level; 0 casts from the drawn level.
+
+All modes; Runtime|Test; pure/read; setter mutates.
+
+## RenderLayer
+
+The render layer the entity and its descendants down to the next RenderLayer draw in.
+
+### RenderLayer.Layer
+
+`string`
+
+A name of the project's RenderLayers; a camera draws the entity only when its CameraLayers name it, and an undeclared name draws in Default (RENDER_LAYER_UNKNOWN). A value a script writes holds at most 4096 bytes of text.
 
 All modes; Runtime|Test; pure/read; setter mutates.
 
@@ -6884,6 +6976,58 @@ Flex: the element's share, times its preferred size, of the main axis's overflow
 
 All modes; Runtime|Test; pure/read; setter mutates.
 
+## UiRawImage
+
+Draws a texture, a camera's texture view or a plain colour over a UI element's rectangle, through a UV rectangle.
+
+### UiRawImage.Camera
+
+`Entity?`
+
+A camera with a CameraTarget whose texture view is drawn; without an image this render (no target, past a view's four) the element draws Color.
+
+All modes; Runtime|Test; pure/read; setter mutates.
+
+### UiRawImage.Color
+
+`Color`
+
+The linear tint multiplied with the texels, with opacity in the fourth component; the colour drawn without a source.
+
+All modes; Runtime|Test; pure/read; setter mutates.
+
+### UiRawImage.Filter
+
+`UiImageFilter`
+
+How the texture is sampled.
+
+All modes; Runtime|Test; pure/read; setter mutates.
+
+### UiRawImage.RaycastTarget
+
+`boolean`
+
+Whether the image catches the pointer for its nearest widget; false lets the pointer pass through it.
+
+All modes; Runtime|Test; pure/read; setter mutates.
+
+### UiRawImage.Texture
+
+`AssetRef?`
+
+The texture drawn; one that does not load draws nothing. Camera wins over it.
+
+All modes; Runtime|Test; pure/read; setter mutates.
+
+### UiRawImage.UvRect
+
+`Color`
+
+The texture rectangle drawn, in normalized texture coordinates: x and y its corner (-16 to 16), z and w its width and height (1/4096 to 16), clamped to the edge outside 0 to 1.
+
+All modes; Runtime|Test; pure/read; setter mutates.
+
 ## UiRect
 
 A UI element's rectangle in its parent's (or its canvas's), in canvas units, x right and y down.
@@ -8127,6 +8271,14 @@ How a rigid body moves.
 - `Kinematic`: Moved by script or animation; pushes dynamic bodies but is not pushed back, and static bodies never stop it (clamp its motion in the script).
 
 - `Dynamic`: Simulated: moved by gravity, forces and collisions.
+
+## CameraTargetPath (enum)
+
+How a camera target's texture view is post-processed.
+
+- `Simple`: The scene's tonemapper and grading LUT, exposed as the view that shows it; no ambient occlusion, reflections, bloom, anti-aliasing or shadows.
+
+- `Full`: The scene's PostProcess with the texture view's own TAA and exposure history, its own shadows and planar reflections.
 
 ## ClearMode
 

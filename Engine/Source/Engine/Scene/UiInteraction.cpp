@@ -8,6 +8,7 @@
 #include "Engine/Scene/Components/UiButtonComponent.h"
 #include "Engine/Scene/Components/UiCanvasComponent.h"
 #include "Engine/Scene/Components/UiImageComponent.h"
+#include "Engine/Scene/Components/UiRawImageComponent.h"
 #include "Engine/Scene/Components/UiScrollViewComponent.h"
 #include "Engine/Scene/Components/UiSliderComponent.h"
 #include "Engine/Scene/Components/UiTextComponent.h"
@@ -76,7 +77,8 @@ namespace Engine {
 			return widget.Type != UiWidgetType::None && widget.Interactable && widget.Focusable;
 		}
 
-		// A pointer target: a Visible element holding a widget, or a UiImage or UiText whose RaycastTarget is set.
+		// A pointer target: a Visible element holding a widget, or a UiImage, (M52) UiRawImage or UiText whose RaycastTarget is
+		// set.
 		static bool IsUiPointerTarget(const Scene& scene, const UiLayoutNode& node)
 		{
 			if (!node.Visible)
@@ -87,8 +89,9 @@ namespace Engine {
 			if (ReadUiWidget(entity).Type != UiWidgetType::None)
 				return true;
 			const UiImageComponent* image = entity.TryGetComponent<UiImageComponent>();
+			const UiRawImageComponent* raw = entity.TryGetComponent<UiRawImageComponent>();
 			const UiTextComponent* text = entity.TryGetComponent<UiTextComponent>();
-			return (image != nullptr && image->RaycastTarget) || (text != nullptr && text->RaycastTarget);
+			return (image != nullptr && image->RaycastTarget) || (raw != nullptr && raw->RaycastTarget) || (text != nullptr && text->RaycastTarget);
 		}
 
 		// Whether `point` lies in the node's rectangle (Min <= p < Max on both axes) and, when it is Clipped, in its clip.

@@ -13,7 +13,8 @@
 // scene's effectively static entities (Scene/Components/StaticComponent.h), kept by the scene's RenderStaticCache between
 // frames and handed to every view through RenderSnapshot::StaticSet, so extraction does not visit them and the renderer
 // prepares them once per cell version. A snapshot header (Scripts/ModuleRules.json's SnapshotHeaders): Core, Asset, glm and
-// the standard library only, so Scene includes it without reaching the GPU.
+// the standard library only, so Scene includes it without reaching the GPU. M52
+// (Docs/Decisions/0071-m52-camera-targets-and-render-layers.md decision 3C) added the cell's LayerMask after Dissolving.
 
 namespace Engine {
 
@@ -49,6 +50,9 @@ namespace Engine {
 		// Whether any item dissolves (its Parameters.DissolveAmount above 0), computed once per cell, so a renderer that
 		// looks up the dissolve noise only while something dissolves scans cells, not items.
 		bool Dissolving = false;
+		// M52 (Docs/Decisions/0071-m52-camera-targets-and-render-layers.md decision 3C): the OR of its items' LayerMask,
+		// computed once per cell as Dissolving is, so a view whose camera draws none of its layers skips the cell whole.
+		uint32_t LayerMask = 0;
 	};
 
 	// The static set of a scene: its cells in key order (x, then z), and a Version that moves whenever a cell is added,

@@ -16,6 +16,9 @@ Every component of the type registry, in canonical component order: the order of
 | `Static` | Core | Serializable, ScriptVisible, EditorVisible, Removable | Marks scenery that rarely moves, so the renderer keeps its meshes in the static set instead of extracting them every frame; moving a static entity is correct but rebuilds its cell and renders it without interpolation. |
 | `MeshRenderer` | Rendering | Serializable, ScriptVisible, EditorVisible, Removable | Draws a mesh asset with one material per submesh. |
 | `Camera` | Rendering | Serializable, ScriptVisible, EditorVisible, Removable | Renders the scene from the entity, looking down its local -Z axis. |
+| `CameraTarget` | Rendering | Serializable, ScriptVisible, EditorVisible, Removable | Renders the entity's camera into a texture view that UI raw images show, instead of the game view. |
+| `CameraLayers` | Rendering | Serializable, ScriptVisible, EditorVisible, Removable | The render layers the entity's camera draws; a camera without one draws every layer. |
+| `RenderLayer` | Rendering | Serializable, ScriptVisible, EditorVisible, Removable | The render layer the entity and its descendants down to the next RenderLayer draw in. |
 | `DirectionalLight` | Rendering | Serializable, ScriptVisible, EditorVisible, Removable | A sun-like light shining down the entity's local -Z axis. |
 | `PointLight` | Rendering | Serializable, ScriptVisible, EditorVisible, Removable | A light shining in every direction from the entity. |
 | `SpotLight` | Rendering | Serializable, ScriptVisible, EditorVisible, Removable | A cone of light shining down the entity's local -Z axis. |
@@ -47,6 +50,7 @@ Every component of the type registry, in canonical component order: the order of
 | `UiCanvas` | Ui | Serializable, ScriptVisible, EditorVisible, Removable | The root of a UI tree, laid out over the whole scene image in scene pixels and drawn after the game's text, or, in World mode, laid out in its own canvas pixels and drawn as a rectangle in the world. |
 | `UiRect` | Ui | Serializable, ScriptVisible, EditorVisible, Removable | A UI element's rectangle in its parent's (or its canvas's), in canvas units, x right and y down. |
 | `UiImage` | Ui | Serializable, ScriptVisible, EditorVisible, Removable | Draws a sprite sheet frame, or a plain colour, over a UI element's rectangle. |
+| `UiRawImage` | Ui | Serializable, ScriptVisible, EditorVisible, Removable | Draws a texture, a camera's texture view or a plain colour over a UI element's rectangle, through a UV rectangle. |
 | `UiText` | Ui | Serializable, ScriptVisible, EditorVisible, Removable | Draws text in a UI element's rectangle, wrapped and aligned in it. |
 | `UiLayout` | Ui | Serializable, ScriptVisible, EditorVisible, Removable | A container that places its children's rectangles in a stack, a grid or a flexible row or column. |
 | `UiLayoutElement` | Ui | Serializable, ScriptVisible, EditorVisible, Removable | How a UI element takes part in its parent's layout container: flex weights, a minimum size, or none. |
@@ -281,7 +285,7 @@ Renders the scene from the entity, looking down its local -Z axis.
 | `OrthographicSize` | `Float` | `10` | >= 0.001 | m |  | Half the visible height of the orthographic projection, in metres. |
 | `NearClip` | `Float` | `0.1` | >= 0.001 | m |  | The near clipping distance, in metres; below FarClip. |
 | `FarClip` | `Float` | `1000` | >= 0.001 | m |  | The far clipping distance, in metres; beyond it nothing is drawn or culled in. |
-| `Primary` | `Bool` | `false` |  |  |  | Whether this is the scene's primary camera (exactly one active camera should be). |
+| `Primary` | `Bool` | `false` |  |  |  | Whether this is the scene's primary camera (exactly one active camera should be); a camera with a CameraTarget never renders the game view. |
 | `Clear` | `ClearMode` | `"Skybox"` |  |  |  | What the camera draws behind the scene. |
 | `ClearColor` | `Color3` | `[0.05,0.05,0.06]` | 0 to 1 |  |  | The linear background colour when Clear is Color. |
 
@@ -294,12 +298,78 @@ Script members of `Camera`:
 | `FarClip` | proxy field | `number` | read/write | All | The far clipping distance, in metres; beyond it nothing is drawn or culled in. |
 | `NearClip` | proxy field | `number` | read/write | All | The near clipping distance, in metres; below FarClip. |
 | `OrthographicSize` | proxy field | `number` | read/write | All | Half the visible height of the orthographic projection, in metres. |
-| `Primary` | proxy field | `boolean` | read/write | All | Whether this is the scene's primary camera (exactly one active camera should be). |
+| `Primary` | proxy field | `boolean` | read/write | All | Whether this is the scene's primary camera (exactly one active camera should be); a camera with a CameraTarget never renders the game view. |
 | `Projection` | proxy field | `ProjectionType` | read/write | All | Perspective or orthographic projection. |
 | `ScreenToWorldRay` | method | `(self: Camera, x: number, y: number) -> (vector, vector)` |  | All | Ray through a viewport pixel center, origin top-left, using the rendered camera pose; under a PixelPerfectCamera through its snapped reference view and the output mapping. |
 | `ScreenToWorldRayFrom` | method | `(self: Camera, x: number, y: number, position: vector, rotation: Quat) -> (vector, vector)` |  | All | Ray through a viewport pixel center, origin top-left, from the camera pose given (a finite position and a rotation, normalized) instead of the rendered one, so gameplay can aim in the fixed step from a pose it keeps there; the camera's projection and the session's view size as ScreenToWorldRay's, under a PixelPerfectCamera through the given position's snapped reference view. |
 | `VerticalFov` | proxy field | `number` | read/write | All | The vertical field of view of the perspective projection, in degrees. |
 | `WorldToScreen` | method | `(self: Camera, point: vector) -> vector` |  | All | Project to top-left pixel coordinates and reverse-Z depth using the rendered camera pose; under a PixelPerfectCamera through its snapped reference view and the output mapping. |
+
+## CameraTarget
+
+Renders the entity's camera into a texture view that UI raw images show, instead of the game view.
+
+- Category: Rendering
+- Version: 1
+- Flags: Serializable, ScriptVisible, EditorVisible, Removable
+- Requires: `Camera`
+- Excludes: none
+
+| Field | Type | Default | Range | Unit | Notes | Description |
+|---|---|---|---|---|---|---|
+| `Width` | `UInt32` | `256` | 16 to 2048 | px |  | The texture view's width in pixels. |
+| `Height` | `UInt32` | `256` | 16 to 2048 | px |  | The texture view's height in pixels. |
+| `UpdateInterval` | `UInt32` | `1` | 1 to 60 | frames |  | Renders on every Nth render of the view that shows it (4 at 60 frames a second is 15 a second); between renders its raw images show its last image. |
+| `Path` | `CameraTargetPath` | `"Simple"` |  |  |  | How the texture view is post-processed: Simple (cheap) or Full (its own TAA, exposure and shadows). |
+
+Script members of `CameraTarget`:
+
+| Member | Kind | Signature | Access | Modes | Description |
+|---|---|---|---|---|---|
+| `Height` | proxy field | `number` | read/write | All | The texture view's height in pixels. |
+| `Path` | proxy field | `CameraTargetPath` | read/write | All | How the texture view is post-processed: Simple (cheap) or Full (its own TAA, exposure and shadows). |
+| `UpdateInterval` | proxy field | `number` | read/write | All | Renders on every Nth render of the view that shows it (4 at 60 frames a second is 15 a second); between renders its raw images show its last image. |
+| `Width` | proxy field | `number` | read/write | All | The texture view's width in pixels. |
+
+## CameraLayers
+
+The render layers the entity's camera draws; a camera without one draws every layer.
+
+- Category: Rendering
+- Version: 1
+- Flags: Serializable, ScriptVisible, EditorVisible, Removable
+- Requires: `Camera`
+- Excludes: none
+
+| Field | Type | Default | Range | Unit | Notes | Description |
+|---|---|---|---|---|---|---|
+| `Layers` | `Array<String>` | `["Default"]` |  |  |  | Names of the project's RenderLayers the camera draws, at most 32; an undeclared name adds none (RENDER_LAYER_UNKNOWN). |
+
+Script members of `CameraLayers`:
+
+| Member | Kind | Signature | Access | Modes | Description |
+|---|---|---|---|---|---|
+| `Layers` | proxy field | `{string}` | read/write | All | Names of the project's RenderLayers the camera draws, at most 32; an undeclared name adds none (RENDER_LAYER_UNKNOWN). A value a script writes holds at most 4096 bytes of text. |
+
+## RenderLayer
+
+The render layer the entity and its descendants down to the next RenderLayer draw in.
+
+- Category: Rendering
+- Version: 1
+- Flags: Serializable, ScriptVisible, EditorVisible, Removable
+- Requires: none
+- Excludes: none
+
+| Field | Type | Default | Range | Unit | Notes | Description |
+|---|---|---|---|---|---|---|
+| `Layer` | `String` | `"Default"` |  |  |  | A name of the project's RenderLayers; a camera draws the entity only when its CameraLayers name it, and an undeclared name draws in Default (RENDER_LAYER_UNKNOWN). |
+
+Script members of `RenderLayer`:
+
+| Member | Kind | Signature | Access | Modes | Description |
+|---|---|---|---|---|---|
+| `Layer` | proxy field | `string` | read/write | All | A name of the project's RenderLayers; a camera draws the entity only when its CameraLayers name it, and an undeclared name draws in Default (RENDER_LAYER_UNKNOWN). A value a script writes holds at most 4096 bytes of text. |
 
 ## DirectionalLight
 
@@ -1309,7 +1379,7 @@ Draws a sprite sheet frame, or a plain colour, over a UI element's rectangle.
 - Version: 1
 - Flags: Serializable, ScriptVisible, EditorVisible, Removable
 - Requires: `UiRect`
-- Excludes: none
+- Excludes: `UiRawImage`
 
 | Field | Type | Default | Range | Unit | Notes | Description |
 |---|---|---|---|---|---|---|
@@ -1332,6 +1402,36 @@ Script members of `UiImage`:
 | `RaycastTarget` | proxy field | `boolean` | read/write | All | Whether the image catches the pointer for its nearest widget; false lets the pointer pass through it. |
 | `Sheet` | proxy field | `AssetRef?` | read/write | All | The sprite sheet whose frame is drawn; null draws a plain rectangle of Color. |
 | `Type` | proxy field | `UiImageType` | read/write | All | Whether the frame stretches or keeps its 9-slice borders. |
+
+## UiRawImage
+
+Draws a texture, a camera's texture view or a plain colour over a UI element's rectangle, through a UV rectangle.
+
+- Category: Ui
+- Version: 1
+- Flags: Serializable, ScriptVisible, EditorVisible, Removable
+- Requires: `UiRect`
+- Excludes: `UiImage`
+
+| Field | Type | Default | Range | Unit | Notes | Description |
+|---|---|---|---|---|---|---|
+| `Texture` | `AssetRef(Texture)` | `null` |  |  |  | The texture drawn; one that does not load draws nothing. Camera wins over it. |
+| `Camera` | `EntityRef` | `null` |  |  |  | A camera with a CameraTarget whose texture view is drawn; without an image this render (no target, past a view's four) the element draws Color. |
+| `UvRect` | `Vec4` | `[0,0,1,1]` | -16 to 16 |  |  | The texture rectangle drawn, in normalized texture coordinates: x and y its corner (-16 to 16), z and w its width and height (1/4096 to 16), clamped to the edge outside 0 to 1. |
+| `Color` | `Color4` | `[1,1,1,1]` | 0 to 1 |  |  | The linear tint multiplied with the texels, with opacity in the fourth component; the colour drawn without a source. |
+| `Filter` | `UiImageFilter` | `"Point"` |  |  |  | How the texture is sampled. |
+| `RaycastTarget` | `Bool` | `true` |  |  |  | Whether the image catches the pointer for its nearest widget; false lets the pointer pass through it. |
+
+Script members of `UiRawImage`:
+
+| Member | Kind | Signature | Access | Modes | Description |
+|---|---|---|---|---|---|
+| `Camera` | proxy field | `Entity?` | read/write | All | A camera with a CameraTarget whose texture view is drawn; without an image this render (no target, past a view's four) the element draws Color. |
+| `Color` | proxy field | `Color` | read/write | All | The linear tint multiplied with the texels, with opacity in the fourth component; the colour drawn without a source. |
+| `Filter` | proxy field | `UiImageFilter` | read/write | All | How the texture is sampled. |
+| `RaycastTarget` | proxy field | `boolean` | read/write | All | Whether the image catches the pointer for its nearest widget; false lets the pointer pass through it. |
+| `Texture` | proxy field | `AssetRef?` | read/write | All | The texture drawn; one that does not load draws nothing. Camera wins over it. |
+| `UvRect` | proxy field | `Color` | read/write | All | The texture rectangle drawn, in normalized texture coordinates: x and y its corner (-16 to 16), z and w its width and height (1/4096 to 16), clamped to the edge outside 0 to 1. |
 
 ## UiText
 
@@ -2682,6 +2782,15 @@ How a rigid body moves.
 | `Static` | Never moves; the cheapest body, used for level geometry. |
 | `Kinematic` | Moved by script or animation; pushes dynamic bodies but is not pushed back, and static bodies never stop it (clamp its motion in the script). |
 | `Dynamic` | Simulated: moved by gravity, forces and collisions. |
+
+### CameraTargetPath
+
+How a camera target's texture view is post-processed.
+
+| Value | Description |
+|---|---|
+| `Simple` | The scene's tonemapper and grading LUT, exposed as the view that shows it; no ambient occlusion, reflections, bloom, anti-aliasing or shadows. |
+| `Full` | The scene's PostProcess with the texture view's own TAA and exposure history, its own shadows and planar reflections. |
 
 ### ClearMode
 
