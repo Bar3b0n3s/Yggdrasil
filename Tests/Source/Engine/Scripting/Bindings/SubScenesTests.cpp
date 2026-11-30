@@ -1,12 +1,11 @@
 #include "TestsPCH.h"
-#include "Engine/Scripting/ScriptEngine.h"
+#include "Engine/Scripting/ScriptApiRegistry.h"
 
 #include "Engine/Scene/Components/ScriptComponent.h"
 #include "Engine/Scene/Components/SubSceneComponent.h"
 #include "Engine/Scene/Entity.h"
 #include "Engine/Scene/Scene.h"
 #include "Engine/Scene/SceneSerializer.h"
-#include "Engine/Scripting/ScriptApiRegistry.h"
 #include "Engine/Scripting/ScriptEngine.h"
 #include "Engine/Scripting/ScriptPerformanceStats.h"
 #include "Support/ExpectLog.h"
@@ -152,7 +151,7 @@ assert(anchor.State == "Loaded", "a load while Unloading keeps the island")
 			REQUIRE(host.Start().has_value());
 			const Result<ScriptEvaluation> unsupported = host.Evaluate(R"(
 local ok, message = pcall(function() Scene.FindByPath("/Landfall").SubScene:Load() end)
-assert(not ok and string.find(tostring(message), "play session", 1, true), tostring(message))
+assert(not ok and string.find(tostring(message), "Unsupported", 1, true), tostring(message))
 assert(Scene.FindByPath("/Landfall").SubScene.State == "Unloaded")
 )");
 			REQUIRE_MESSAGE(unsupported.has_value(), (unsupported ? "" : unsupported.error().ToString()));

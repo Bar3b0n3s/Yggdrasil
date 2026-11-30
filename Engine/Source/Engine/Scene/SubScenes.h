@@ -31,14 +31,14 @@
 // instantiator's remapper, and references out of it are kept. A placed PrefabLink's InstanceRoot names the placed instance
 // root, its prefab-local ids kept: a placement never rebuilds a prefab instance. The island's roots become the anchor's last
 // children, in the document's root order, with their local transforms as written (an island is authored in world space under
-// an identity anchor, and the anchor's transform moves it as a parent's does), each carrying the runtime-only
-// SubSceneMemberTag (every placed entity carries it, its roots marked Root). The scene settings are the world's (decision 3D, GetSubSceneSettingRule): the island's UniquePerScene
-// components (Environment, Sky, PostProcess, Fog, Navigation, Wind), an Ocean Water and a nested SubScene are left out, and a
-// Camera or AudioListener whose Primary is true is placed with Primary false, whatever the canonical or UUID order. A
-// successful placement then disables the anchor's Proxy (when it names an entity of the scene that is neither the anchor nor
-// one of its ancestors, SUBSCENE_INVALID's case) and sets State to Loaded; its
-// ActivationTick is the caller's. A failure (a document the strict read refuses, a derived id already used, the entity cap)
-// creates nothing and changes nothing: the caller records it (State Failed in a session).
+// an identity anchor, and the anchor's transform moves it as a parent's does). Every placed entity carries the runtime-only
+// SubSceneMemberTag, its roots marked Root. The scene settings are the world's (decision 3D, GetSubSceneSettingRule): the
+// island's UniquePerScene components (Environment, Sky, PostProcess, Fog, Navigation, Wind), an Ocean Water and a nested
+// SubScene are left out, and a Camera or AudioListener whose Primary is true is placed with Primary false, whatever the
+// canonical or UUID order. A successful placement then disables the anchor's Proxy (when it names an entity of the scene that
+// is neither the anchor nor one of its ancestors, SUBSCENE_INVALID's case) and sets State to Loaded; its ActivationTick is the
+// caller's. A failure (a document the strict read refuses, a derived id already used, the entity cap) creates nothing and
+// changes nothing: the caller records it (State Failed in a session).
 //
 // Main thread only, like the scene.
 
@@ -120,16 +120,24 @@ namespace Engine {
 	void CollectSubSceneMembers(const Scene& scene, UUID anchor, bool rootsOnly, std::vector<entt::entity>& members);
 	void CollectSubSceneRoots(const Scene& scene, UUID anchor, std::vector<entt::entity>& roots);
 
-	// The unload (decision 3C step 3; the lead's W50.1 review, finding 1). A world entity never dies with an island: first each
-	// entity that is not a member of `anchor`'s island but whose parent is one (the player standing on an island's raft, a world
-	// object a script parented under an island entity) moves to the world's root, keeping its world transform (its local one when
-	// the root cannot hold it), in canonical order. Then every member goes (Scene::DestroyEntity, so in a runtime scene at the
-	// next flush, with OnDisable, OnDestroy, bodies and voices): the roots in canonical order with their subtrees, then each
-	// member a script moved out of them, so a reload never finds its derived ids in use; to keep an island's entity, a script
-	// instantiates a copy. Then the Proxy's active state is set to `proxyActive` (the state it had before the load, which the
-	// session keeps) and State to Unloaded. `anchor` is a valid entity of `scene` with a SubScene (asserted). Returns the
-	// entities destroyed (each with its subtree).
-	size_t UnloadSubScene(Scene& scene, Entity anchor, bool proxyActive = true);
+	// The unload (decision 3C step 3; the lead's W50.1 review, finding 1, and W50.2 review, finding 2). First every island
+	// whose anchor is a member of `anchor`'s island is unloaded the same way, innermost first, in canonical order, so a nested
+	// island's entities go with its anchor. A world entity never dies with an island: then each entity that is not a member of
+	// `anchor`'s island but whose parent is one (the player standing on an island's raft, a world object a script parented under
+	// an island entity) moves to the world's root, keeping its world transform (its local one when the root cannot hold it), in
+	// canonical order. Then every member goes (Scene::DestroyEntity, so in a runtime scene at the next flush, with OnDisable,
+	// OnDestroy, bodies and voices): the roots in canonical order with their subtrees, then each member a script moved out of
+	// them, so a reload never finds its derived ids in use; to keep an island's entity, a script instantiates a copy. Then the
+	// Proxy's active state is set back to the state it had before the load (`proxyStates`' entry for the anchor, which the session
+	// keeps; enabled without one) and State to Unloaded. `anchor` is a valid entity of `scene` with a SubScene (asserted).
+	// Returns the entities destroyed (each with its subtree), the nested islands' included.
+	size_t UnloadSubScene(Scene& scene, Entity anchor, const std::map<UUID, bool>& proxyStates = {});
+
+	// The lead's W50.2 review decision: `entity` (a live entity of `scene`, just created with its subtree, by a script's
+	// Scene.CreateEntity or Scene.Instantiate) joins the island of its parent when the parent is an island's member: each entity
+	// of its subtree gets the parent's SubSceneMemberTag Anchor, never Root, so what is made inside an island leaves with it at
+	// its unload. An entity created at the world's root or under a world entity stays the world's. Main thread.
+	void JoinParentSubScene(Scene& scene, Entity entity);
 
 	// One anchor's change in a SubScenes phase or a start (SubSceneSystem): an island placed (Loaded, with the entities it
 	// created, for the scripts' OnCreate) or destroyed (Unloaded).

@@ -2,20 +2,29 @@
 #include "EditorCore/Play/EditorPlayController.h"
 
 #include "EditorCore/EditorContext.h"
+#include "Engine/AssetPipeline/EditorAssetManager.h"
 #include "Engine/Core/VfsPath.h"
+#include "Engine/Scene/Components/SubSceneComponent.h"
 #include "Engine/Scene/Entity.h"
 #include "Engine/Scene/Scene.h"
 #include "Engine/Session/PlaySession.h"
 #include "Support/AutomationTestClient.h"
+#include "Support/ExpectLog.h"
 
 #include <doctest/doctest.h>
 
 #include <nlohmann/json.hpp>
 
+#include <cstddef>
+#include <format>
+#include <optional>
+#include <span>
 #include <string>
+#include <string_view>
 
 // Editor play of a world with islands (M50, Docs/Decisions/0069-m50-island-scenes-in-one-world.md decision 3G and 3H): an open
-// island tab plays with its unsaved edits, a recording refuses one, and play.state and stats.get report the session's islands.
+// island tab plays with its unsaved edits, a recording refuses one, play.state and stats.get report the session's islands, and
+// the asset gate follows each island as Play places it (the W50.2 record).
 
 namespace Engine {
 
@@ -46,32 +55,129 @@ namespace Engine {
 			return island;
 		}
 
+		// Writes `text` to the project file `path` through the editor's write path.
+		void WriteProjectText(EditorContext& editor, std::string_view path, std::string_view text)
+		{
+			const Result<VfsPath> file = VfsPath::Create("project", path);
+			REQUIRE(file.has_value());
+			REQUIRE(editor.WriteProjectFile(*file, std::as_bytes(std::span(text.data(), text.size()))).has_value());
+		}
+
+		// A texture whose source does not import (its failure the expected Error log) and Assets/Materials/OverBroken.material
+		// over it, which imports, so an asset is in error and the gate runs; returns the material's handle.
+		AssetHandle WriteMaterialOverBrokenTexture(EditorContext& editor)
+		{
+			WriteProjectText(editor, "Assets/Textures/Broken.png", "not a png");
+			{
+				const Test::ExpectLog texture(LogLevel::Error, "Assets/Textures/Broken.png");
+				REQUIRE(editor.GetAssets().Refresh().has_value());
+			}
+			const AssetHandle texture = editor.GetAssets().Resolve("Assets/Textures/Broken.png").value_or(AssetHandle());
+			REQUIRE(texture.IsValid());
+			WriteProjectText(editor, "Assets/Materials/OverBroken.material",
+				std::format(R"({{"Format": "Material", "Version": 2, "BaseColorMap": "{}"}})", texture.ToString()));
+			REQUIRE(editor.GetAssets().Refresh().has_value());
+			const AssetHandle material = editor.GetAssets().Resolve("Assets/Materials/OverBroken.material").value_or(AssetHandle());
+			REQUIRE(material.IsValid());
+			REQUIRE(editor.GetAssets().HasErrorDiagnostics());
+			return material;
+		}
+
+		// The open scene of the project path `path` made the active one.
+		void ActivateScene(Test::AutomationFixture& setup, std::string_view path)
+		{
+			const Result<VfsPath> file = VfsPath::Create("project", path);
+			REQUIRE(file.has_value());
+			const OpenSceneId id = setup.GetEditor().FindOpenScene(*file);
+			REQUIRE(id != NoOpenScene);
+			REQUIRE(setup.Call("scene.activate", Json{ { "scene", id } }));
+		}
+
+		// The active scene's entity Box, an edit drawing the built-in cube with Assets/Materials/OverBroken.material.
+		void AddBox(Test::AutomationFixture& setup)
+		{
+			const Result<Json> box = setup.Call("entity.create", Json{ { "name", "Box" }, { "components", Json{ { "MeshRenderer", Json{ { "Mesh", "engine://Meshes/Cube" }, { "Materials", Json::array({ "Assets/Materials/OverBroken.material" }) } } } } } });
+			REQUIRE_MESSAGE(box, (box ? "" : box.error().ToString()));
+		}
+
+		// Main.scene (active and saved) gains the anchor Landfall naming the scene `island` and is saved.
+		void AddAnchor(Test::AutomationFixture& setup, std::string_view island)
+		{
+			const Result<Json> anchor = setup.Call("entity.create", Json{ { "name", "Landfall" }, { "components", Json{ { "SubScene", Json{ { "Scene", island } } } } } });
+			REQUIRE_MESSAGE(anchor, (anchor ? "" : anchor.error().ToString()));
+			REQUIRE(setup.Call("scene.save", Json::object()));
+		}
+
+		// play.start of the open scene: refused (InvalidState, its message naming each of `named`), or, with none, started and
+		// stopped.
+		void CheckPlay(Test::AutomationFixture& setup, std::initializer_list<std::string_view> named)
+		{
+			const Result<Json> started = setup.Call("play.start", Json::object());
+			if (named.size() == 0)
+			{
+				REQUIRE_MESSAGE(started, (started ? "" : started.error().ToString()));
+				REQUIRE(setup.Call("play.stop", Json::object()));
+				return;
+			}
+			REQUIRE_FALSE(started.has_value());
+			CHECK(started.error().GetCode() == ErrorCode::InvalidState);
+			for (const std::string_view text : named)
+				CHECK_MESSAGE(started.error().GetMessageText().contains(text), started.error().GetMessageText());
+			CHECK(setup.GetEditor().GetPlay().GetSession() == nullptr);
+		}
+
 	}
 
 	TEST_SUITE("EditorCore")
 	{
 		// Decision 3G: Play copies each open tab whose scene a SubScene of the played document names, so the island plays with its
 		// unsaved edits as the world does; play.state lists the anchor with its island Loaded at tick 0 and stats.get counts it.
+		// The lead's W50.2 review (finding 6): play.state's other rows, a Failed anchor without a Scene ("" for its scene), a
+		// Preparing one with its activation tick, and one naming a handle no asset has (its 16 hex digits).
 		TEST_CASE("EditorPlayController: Play loads an open island with its unsaved edits")
 		{
 			Test::AutomationFixture setup("PlayOpenIsland");
 			static_cast<void>(MakeWorldWithOpenIsland(setup));
+			REQUIRE(setup.Call("entity.create", Json{ { "name", "Nowhere" }, { "components", Json{ { "SubScene", Json{ { "LoadOnStart", true } } } } } }));
+			REQUIRE(setup.Call("entity.create", Json{ { "name", "Later" }, { "components", Json{ { "SubScene", Json{ { "Scene", "Assets/Scenes/Island.scene" } } } } } }));
+			REQUIRE(setup.Call("scene.save", Json::object()));
+			std::optional<Test::ExpectLog> noScene;
+			noScene.emplace(LogLevel::Error, "names no scene");
 			const Result<Json> started = setup.Call("play.start", Json{ { "lockstep", true } });
 			REQUIRE_MESSAGE(started, (started ? "" : started.error().ToString()));
+			noScene.reset();
 			PlaySession* session = setup.GetEditor().GetPlay().GetSession();
 			REQUIRE(session != nullptr);
 			CHECK(session->GetScene().FindEntityByPath("/Landfall/Harbour").IsValid());
 			CHECK(session->GetScene().FindEntityByPath("/Landfall/Unsaved").IsValid());
 
+			const Result<Json> requested = setup.Call("script.eval", Json{ { "context", "play" }, { "code", "Scene.FindByPath('/Later').SubScene:Load()" } });
+			REQUIRE_MESSAGE(requested, (requested ? "" : requested.error().ToString()));
+			const AssetHandle ghost{ 0x00000000deadbeef };
+			SubSceneComponent unknown{};
+			unknown.Scene.SetHandle(ghost);
+			session->GetScene().CreateEntity("Ghost").AddComponent<SubSceneComponent>(unknown);
 			const Result<Json> state = setup.Call("play.state", Json::object());
 			REQUIRE(state);
-			REQUIRE((*state)["subScenes"].size() == 1);
+			REQUIRE((*state)["subScenes"].size() == 4);
 			const Json& landfall = (*state)["subScenes"][0];
 			CHECK(landfall["path"] == Json("/Landfall"));
 			CHECK(landfall["anchor"] == Json(session->GetScene().FindEntityByPath("/Landfall").GetUUID().ToString()));
 			CHECK(landfall["scene"] == Json("Assets/Scenes/Island.scene"));
 			CHECK(landfall["state"] == Json("Loaded"));
 			CHECK(landfall["activationTick"] == Json(0));
+			const Json& nowhere = (*state)["subScenes"][1];
+			CHECK(nowhere["path"] == Json("/Nowhere"));
+			CHECK(nowhere["scene"] == Json(""));
+			CHECK(nowhere["state"] == Json("Failed"));
+			const Json& later = (*state)["subScenes"][2];
+			const SubSceneComponent& laterAnchor = session->GetScene().FindEntityByPath("/Later").GetComponent<SubSceneComponent>();
+			CHECK(later["state"] == Json("Preparing"));
+			CHECK(laterAnchor.ActivationTick >= laterAnchor.ActivationDelayTicks);
+			CHECK(later["activationTick"] == Json(laterAnchor.ActivationTick));
+			const Json& unknownRow = (*state)["subScenes"][3];
+			CHECK(unknownRow["path"] == Json("/Ghost"));
+			CHECK(unknownRow["scene"] == Json(ghost.ToString()));
 			const Result<Json> stats = setup.Call("stats.get", Json::object());
 			REQUIRE(stats);
 			CHECK((*stats)["subScenesLoaded"] == Json(1));
@@ -102,6 +208,101 @@ namespace Engine {
 			const Result<Json> recording = setup.Call("input.record", Json{ { "action", "start" } });
 			REQUIRE_MESSAGE(recording, (recording ? "" : recording.error().ToString()));
 			CHECK(setup.GetEditor().GetPlay().GetSession() != nullptr);
+		}
+
+		// The lead's W50.2 review, finding 1, and its decision: only Play, Simulate and play.start place an open island tab's
+		// unsaved edits. A replay and a test run place every island from its file, as the world, so a replay recorded with the
+		// island saved verifies at its recorded hash (the Runtime's) and a suite finds the saved island; the asset gate reads the
+		// island each session places, so play.start is refused for the tab's broken box while the replay and the suite play.
+		// Before the fix both placed the tab's box: the replay's hash differed and the suite failed.
+		TEST_CASE("EditorPlayController: a replay and a test run place every island from its file, not an open tab's unsaved edits")
+		{
+			Test::AutomationFixture setup("ReplayOpenIsland");
+			static_cast<void>(WriteMaterialOverBrokenTexture(setup.GetEditor()));
+			const OpenSceneId island = MakeWorldWithOpenIsland(setup);
+			REQUIRE(setup.Call("scene.save", Json{ { "scene", island } }));
+			REQUIRE(setup.Call("project.refreshAssets", Json::object()));
+			REQUIRE(setup.Call("input.record", Json{ { "action", "start" } }));
+			REQUIRE(setup.Call("play.step", Json{ { "ticks", 10 }, { "render", "none" } }));
+			const std::string replay = "Assets/Tests/Island.replay";
+			const Result<Json> recorded = setup.Call("input.record", Json{ { "action", "stop" }, { "path", replay } });
+			REQUIRE_MESSAGE(recorded, (recorded ? "" : recorded.error().ToString()));
+			REQUIRE(setup.Call("play.stop", Json::object()));
+
+			// The island's tab gains an unsaved box over the broken texture.
+			ActivateScene(setup, "Assets/Scenes/Island.scene");
+			AddBox(setup);
+			ActivateScene(setup, "Assets/Scenes/Main.scene");
+			CheckPlay(setup, { "Assets/Textures/Broken.png", "Assets/Scenes/Island.scene" });
+
+			const Result<Json> replayed = setup.Call("input.replay", Json{ { "path", replay }, { "verify", true }, { "strictHash", true } });
+			REQUIRE_MESSAGE(replayed, (replayed ? "" : replayed.error().ToString()));
+			CHECK((*replayed)["passed"] == Json(true));
+			CHECK((*replayed)["stateHash"] == (*recorded)["stateHash"]);
+			if (setup.GetEditor().GetPlay().GetSession() != nullptr)
+				REQUIRE(setup.Call("play.stop", Json::object()));
+
+			REQUIRE(setup.Call("script.write", Json{ { "path", "Assets/Tests/Islands.test.luau" }, { "source", "return Test.Suite('Islands', function()\n"
+																											   "Test.Case('places the saved island', function()\n"
+																											   "Test.Expect(Scene.FindByPath('/Landfall/Harbour') ~= nil)\n"
+																											   "Test.Expect(Scene.FindByPath('/Landfall/Box') == nil)\n"
+																											   "end)\nend)" } }));
+			REQUIRE(setup.Call("project.setSettings", Json{ { "patch", Json{ { "Testing", Json{ { "Suites", Json::array({ Json{ { "Script", "Assets/Tests/Islands.test.luau" }, { "Scene", "Assets/Scenes/Main.scene" }, { "Modes", Json::array({ "Editor" }) } } }) } } } } } }));
+			const Result<Json> run = setup.Call("test.run", Json::object());
+			REQUIRE_MESSAGE(run, (run ? "" : run.error().ToString()));
+			CHECK_MESSAGE((*run)["passed"] == Json(true), run->dump());
+		}
+
+		// The W50.2 record (the lead's decision): the asset gate follows each island the played scene's SubScenes name as Play
+		// places it, so an open island's unsaved reference to an asset in error refuses play, removing it lets play start, and
+		// a closed island is read from its asset. Before, the gate followed no Scene asset and every case here played.
+		TEST_CASE("EditorPlayController: the play gate refuses an island that references an asset in error, reading an open island's unsaved edits")
+		{
+			Test::AutomationFixture setup("PlayIslandGate");
+			static_cast<void>(WriteMaterialOverBrokenTexture(setup.GetEditor()));
+			REQUIRE(setup.Call("scene.save", Json::object()));
+			REQUIRE(setup.Call("scene.new", Json{ { "path", "Assets/Scenes/Island.scene" }, { "keepOpen", true } }));
+			REQUIRE(setup.Call("scene.save", Json::object()));
+			REQUIRE(setup.Call("project.refreshAssets", Json::object()));
+			ActivateScene(setup, "Assets/Scenes/Main.scene");
+			AddAnchor(setup, "Assets/Scenes/Island.scene");
+			CheckPlay(setup, {});
+
+			// An unsaved box in the island's tab uses the material over the broken texture: refused, naming both.
+			ActivateScene(setup, "Assets/Scenes/Island.scene");
+			AddBox(setup);
+			ActivateScene(setup, "Assets/Scenes/Main.scene");
+			CheckPlay(setup, { "Assets/Textures/Broken.png", "Assets/Scenes/Island.scene" });
+
+			// The unsaved removal plays.
+			ActivateScene(setup, "Assets/Scenes/Island.scene");
+			REQUIRE(setup.Call("entity.destroy", Json{ { "entities", Json::array({ "/Box" }) } }));
+			ActivateScene(setup, "Assets/Scenes/Main.scene");
+			CheckPlay(setup, {});
+
+			// Saved with a box and closed, the island is read from its asset: refused.
+			ActivateScene(setup, "Assets/Scenes/Island.scene");
+			AddBox(setup);
+			REQUIRE(setup.Call("scene.close", Json{ { "save", true } }));
+			REQUIRE(setup.Call("project.refreshAssets", Json::object()));
+			ActivateScene(setup, "Assets/Scenes/Main.scene");
+			CheckPlay(setup, { "Assets/Textures/Broken.png", "Assets/Scenes/Island.scene" });
+		}
+
+		// The W50.2 record: an island whose own scene asset is in error (its file does not import) refuses play of the world
+		// that places it, naming it.
+		TEST_CASE("EditorPlayController: the play gate refuses an island whose scene asset is in error")
+		{
+			Test::AutomationFixture setup("PlayBrokenIsland");
+			EditorContext& editor = setup.GetEditor();
+			WriteProjectText(editor, "Assets/Scenes/Broken.scene", "{ \"Format\": \"Scene\", ");
+			{
+				const Test::ExpectLog island(LogLevel::Error, "Assets/Scenes/Broken.scene");
+				REQUIRE(editor.GetAssets().Refresh().has_value());
+			}
+			REQUIRE(editor.GetAssets().HasErrorDiagnostics());
+			AddAnchor(setup, "Assets/Scenes/Broken.scene");
+			CheckPlay(setup, { "Assets/Scenes/Broken.scene" });
 		}
 	}
 

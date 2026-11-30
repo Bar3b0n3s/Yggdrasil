@@ -75,8 +75,10 @@ namespace Engine {
 		[[nodiscard]] Result<ScriptApiRegistry*> GetScriptApi();
 		// input.record start (§13.6): a lockstep session owned by options.LockstepOwner, recording from tick 0. Without
 		// options.ScenePath it records the open scene's saved asset, the scene its replay header names: InvalidState for an
-		// unsaved scene or one with unsaved changes (save it first). While playing, restart must be true; the recording's
-		// own owner may restart its active recording. Validates the request before EditorContext::PrepareForPlay.
+		// unsaved scene or one with unsaved changes (save it first). M50 (Docs/Decisions/0069-m50-island-scenes-in-one-world.md,
+		// the W50.2 record): the session places every island from its file, as the replay will, so InvalidState too while an
+		// open tab holding an island its scene's SubScenes name has unsaved changes. While playing, restart must be true; the
+		// recording's own owner may restart its active recording. Validates the request before EditorContext::PrepareForPlay.
 		[[nodiscard]] Status StartRecording(const PlayStartOptions& options, bool restart);
 		// input.replay (and input.record stop's input check): a fresh paused lockstep session of the header's scene,
 		// parameters, seed and FixedHz, entered like every RPC path into play (validation, then EditorContext::PrepareForPlay,
@@ -189,10 +191,14 @@ namespace Engine {
 		// With activate false, returns an unactivated candidate with the launch flags configured; the replacement owner
 		// retires its old session, installs and activates the candidate, then preserves pauses requested by startup callbacks.
 		// The session gets the fixed deterministic view (SyncGameView) with `fixedView`, a test host, `scratch` or
-		// options.Lockstep, else the Game view's image.
+		// options.Lockstep, else the Game view's image. M50 (the W50.2 record, the lead's W50.2 review finding 1): with
+		// `openIslands` (Start alone: Play, Simulate and play.start) every open tab holding an island the played document's
+		// SubScenes name is placed with its unsaved edits (PlaySessionSpecification::SubSceneDocuments); without it (replays,
+		// recordings, test runs) every island loads from its file, as the world does.
 		[[nodiscard]] Result<PreparedSession> PrepareSession(const PlayStartOptions& options, ProjectSettings project,
 			bool emptyScene = false, IPlaySessionTestHook* hook = nullptr, IScriptTestHost* testHost = nullptr,
-			bool ownsAudio = false, bool scratch = false, ScriptApiRegistry* api = nullptr, bool activate = true, bool fixedView = false);
+			bool ownsAudio = false, bool scratch = false, ScriptApiRegistry* api = nullptr, bool activate = true, bool fixedView = false,
+			bool openIslands = false);
 		// With `ownerRestart`, an active recording owned by `client` does not block it (input.record restart:true).
 		[[nodiscard]] Status CheckTestAdmission(ClientId client, bool ownerRestart = false) const;
 		// The checks of a play request that have no side effect (the lifecycle rule: PrepareForPlay runs only after the
@@ -201,10 +207,14 @@ namespace Engine {
 		// that scene (the open one with its unsaved edits, or the file) references an asset in error, directly or through
 		// prefabs, materials, required scripts or its Script fields' assets (EditorAssetManager::FindReferencedAssetErrors),
 		// naming the first; an asset in error that it does not reference refuses nothing, nor does one that only another scene
-		// it names (a Scene.Load target) references. While an asset is in error the gate loads the project's scripts for their
-		// field schemas, as the session would; otherwise it reads nothing. Start, StartRecording and StartReplay all run it,
-		// so ReplaceSession checks no asset itself. Nothing changes on error.
-		[[nodiscard]] Status ValidatePlayRequest(const PlayStartOptions& options) const;
+		// it names (a Scene.Load target) references. M50 (Docs/Decisions/0069-m50-island-scenes-in-one-world.md, the W50.2
+		// record): the islands its SubScenes name are followed, each as the session places it (with `openIslands`, Start's,
+		// the open tab holding its file with its unsaved edits; else, and without such a tab, its asset, loaded and so imported
+		// now): InvalidState for an island whose asset is in error, or one that references an asset in error. While an asset
+		// is in error the gate loads the project's scripts for their field schemas, as the session would; otherwise it reads
+		// nothing. Start, StartRecording and StartReplay all run it, so ReplaceSession checks no asset itself. Nothing changes
+		// on error.
+		[[nodiscard]] Status ValidatePlayRequest(const PlayStartOptions& options, bool openIslands = false) const;
 		[[nodiscard]] Status CheckPlayScripts(const ProjectSettings& project);
 		[[nodiscard]] Status ReplaceSession(const PlayStartOptions& options, ProjectSettings project);
 		[[nodiscard]] Status AcquireTestRun(EditorFeatureTestHost& owner, ClientId client);

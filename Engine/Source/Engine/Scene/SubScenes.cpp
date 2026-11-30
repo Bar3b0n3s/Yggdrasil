@@ -314,7 +314,7 @@ namespace Engine {
 		CollectSubSceneMembers(scene, anchor, true, roots);
 	}
 
-	size_t UnloadSubScene(Scene& scene, Entity anchor, bool proxyActive)
+	size_t UnloadSubScene(Scene& scene, Entity anchor, const std::map<UUID, bool>& proxyStates)
 	{
 		ENGINE_CORE_ASSERT(anchor.IsValid() && anchor.GetScene() == &scene && anchor.HasComponent<SubSceneComponent>(),
 			"UnloadSubScene needs a live SubScene anchor of the scene");
@@ -324,10 +324,21 @@ namespace Engine {
 			const SubSceneMemberTag* tag = scene.GetRegistry().try_get<SubSceneMemberTag>(entity);
 			return tag != nullptr && tag->Anchor == anchorID;
 		};
+		size_t destroyed = 0;
+		std::vector<entt::entity> members;
+		CollectSubSceneMembers(scene, anchorID, false, members);
+		// The lead's W50.2 review (finding 2): a nested island goes with its anchor, unloaded first (its own nested ones before
+		// it), in canonical order, so none of it is left at the world's root with its derived ids.
+		for (const entt::entity handle : members)
+		{
+			const Entity inner(handle, &scene);
+			const SubSceneComponent* subScene = inner.IsValid() ? inner.TryGetComponent<SubSceneComponent>() : nullptr;
+			if (subScene != nullptr && (subScene->State == SubSceneState::Loaded || subScene->State == SubSceneState::Unloading))
+				destroyed += UnloadSubScene(scene, inner, proxyStates);
+		}
 		// A world entity never dies with an island: each entity that is not the island's but whose parent is one of its members
 		// (the player on an island's raft, a world object a script parented there) moves to the world's root first, keeping its
 		// world transform, in canonical order.
-		std::vector<entt::entity> members;
 		CollectSubSceneMembers(scene, anchorID, false, members);
 		std::vector<entt::entity> guests;
 		for (const entt::entity member : members)
@@ -343,12 +354,16 @@ namespace Engine {
 		for (const entt::entity guest : guests)
 		{
 			const Entity entity(guest, &scene);
-			// A world matrix the root cannot hold as a local transform (a degenerate scale) keeps the local one instead.
+			// A world matrix the root cannot hold as a local transform (a degenerate scale) keeps the local one instead, which
+			// cannot fail: a live entity moved to the root with its local transform (a guest is never an ancestor of the root).
 			if (!scene.SetParent(entity, Entity(), std::nullopt, true).has_value())
-				static_cast<void>(scene.SetParent(entity, Entity(), std::nullopt, false));
+			{
+				const Status moved = scene.SetParent(entity, Entity(), std::nullopt, false);
+				ENGINE_CORE_VERIFY(moved.has_value(), "moving the world entity '{}' out of an island to the root failed: {}", entity.GetName(),
+					moved ? std::string() : moved.error().ToString());
+			}
 		}
 		// Every member goes: the roots in canonical order with their subtrees, then each member a script moved out of them.
-		size_t destroyed = 0;
 		std::vector<entt::entity> roots;
 		CollectSubSceneRoots(scene, anchorID, roots);
 		for (const entt::entity handle : roots)
@@ -369,9 +384,34 @@ namespace Engine {
 			++destroyed;
 		}
 		if (const Entity proxy = Utils::FindProxy(scene, anchor))
-			proxy.SetActive(proxyActive);
+		{
+			const auto saved = proxyStates.find(anchorID);
+			proxy.SetActive(saved == proxyStates.end() || saved->second);
+		}
 		Utils::SetSubSceneState(anchor, SubSceneState::Unloaded);
 		return destroyed;
+	}
+
+	void JoinParentSubScene(Scene& scene, Entity entity)
+	{
+		ENGINE_CORE_ASSERT(entity.IsValid() && entity.GetScene() == &scene, "JoinParentSubScene needs a live entity of the scene");
+		const Entity parent = entity.GetParent();
+		const SubSceneMemberTag* tag = parent.IsValid() ? scene.GetRegistry().try_get<SubSceneMemberTag>(parent.GetHandle()) : nullptr;
+		if (tag == nullptr)
+			return;
+		const UUID anchor = tag->Anchor;
+		std::vector<Entity> pending{ entity };
+		while (!pending.empty())
+		{
+			const Entity member = pending.back();
+			pending.pop_back();
+			scene.GetRegistry().emplace_or_replace<SubSceneMemberTag>(member.GetHandle(), SubSceneMemberTag{ .Anchor = anchor, .Root = false });
+			for (const UUID child : member.GetChildren())
+			{
+				if (const Entity next = scene.FindEntityByID(child))
+					pending.push_back(next);
+			}
+		}
 	}
 
 	SubSceneSystem::SubSceneSystem(const SubSceneSystemSpecification& specification)
@@ -537,8 +577,7 @@ namespace Engine {
 			// An anchor inside an island an earlier unload of this phase destroyed went with it.
 			if (!anchor.IsValid() || anchor.GetComponent<SubSceneComponent>().State != SubSceneState::Unloading)
 				continue;
-			const auto proxy = m_ProxyActive.find(anchor.GetUUID());
-			UnloadSubScene(scene, anchor, proxy == m_ProxyActive.end() || proxy->second);
+			UnloadSubScene(scene, anchor, m_ProxyActive);
 			m_Placed.erase(anchor.GetUUID());
 			m_ProxyActive.erase(anchor.GetUUID());
 			ordered.emplace_back(index, SubSceneEvent{ .Anchor = anchor.GetUUID(), .Loaded = false, .Created = {} });
@@ -573,11 +612,15 @@ namespace Engine {
 			const SubSceneComponent* subScene = anchor.IsValid() ? anchor.TryGetComponent<SubSceneComponent>() : nullptr;
 			entry = subScene == nullptr || subScene->State != SubSceneState::Preparing ? m_Prepared.erase(entry) : std::next(entry);
 		}
+		// The lead's W50.2 review (finding 3): an island stays placed while its anchor is Loaded or Unloading (a disabled anchor's
+		// unload waits), so its count and its Proxy's saved state go only with the anchor or once it is Unloaded, Preparing or
+		// Failed.
 		for (auto entry = m_Placed.begin(); entry != m_Placed.end();)
 		{
 			const Entity anchor = scene.FindEntityByID(entry->first);
 			const SubSceneComponent* subScene = anchor.IsValid() ? anchor.TryGetComponent<SubSceneComponent>() : nullptr;
-			entry = subScene == nullptr || subScene->State != SubSceneState::Loaded ? m_Placed.erase(entry) : std::next(entry);
+			const bool placed = subScene != nullptr && (subScene->State == SubSceneState::Loaded || subScene->State == SubSceneState::Unloading);
+			entry = placed ? std::next(entry) : m_Placed.erase(entry);
 		}
 		for (auto entry = m_ProxyActive.begin(); entry != m_ProxyActive.end();)
 			entry = m_Placed.contains(entry->first) ? std::next(entry) : m_ProxyActive.erase(entry);

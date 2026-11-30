@@ -7,8 +7,11 @@
 #include "EditorCore/Viewport/EditorGrid2D.h"
 #include "EditorCore/Viewport/GizmoController.h"
 #include "Engine/App/EngineContext.h"
+#include "Engine/Asset/AssetRegistry.h"
+#include "Engine/Asset/DocumentData.h"
 #include "Engine/AssetPipeline/EditorAssetManager.h"
 #include "Engine/Core/Log.h"
+#include "Engine/Core/VfsPath.h"
 #include "Engine/Graphics/GpuOutOfMemory.h"
 #include "Engine/Graphics/GraphicsDevice.h"
 #include "Engine/Graphics/RenderContext.h"
@@ -19,7 +22,9 @@
 #include "Engine/Renderer/ViewportCapture.h"
 #include "Engine/Scene/Entity.h"
 #include "Engine/Scene/RenderAnnotations.h"
+#include "Engine/Scene/RenderContextExtraction.h"
 #include "Engine/Scene/Scene.h"
+#include "Engine/Scene/SceneSerializer.h"
 #include "Engine/Scene/SpritePicking.h"
 #include "Engine/Scene/TransformSystem.h"
 #include "Engine/Session/PlaySession.h"
@@ -27,6 +32,8 @@
 #include <algorithm>
 #include <chrono>
 #include <cmath>
+#include <set>
+#include <string>
 #include <utility>
 
 namespace Engine {
@@ -100,6 +107,7 @@ namespace Engine {
 			view.Image = {};
 			view.Sprites.clear();
 			view.Tilemaps.clear();
+			view.ContextPicks.clear();
 			view.RegisteredTexture = nullptr;
 			view.HoldsSceneResources = false;
 		}
@@ -307,6 +315,10 @@ namespace Engine {
 			TransformSystem::Update(m_Editor.GetScene());
 		ENGINE_TRY_ASSIGN(RenderSnapshot snapshot, session && !preview ? session->ExtractView(request) : ExtractRenderSnapshot(*scene, request));
 		snapshot.SceneRevision = scene->GetRevision();
+		// M50 (Docs/Decisions/0069-m50-island-scenes-in-one-world.md decision 3G): the world context around an edit scene.
+		m_ExtractedContextPicks.clear();
+		if (view == ViewportView::Scene && !session && !uiPreview)
+			AppendWorldContext(snapshot, *scene, request);
 		if (view == ViewportView::Scene && !uiPreview)
 		{
 			snapshot.DebugView = m_Editor.GetViewportState().GetDebugView();
@@ -323,6 +335,124 @@ namespace Engine {
 				session && !preview ? session->GetPhysics2D() : nullptr));
 		}
 		return snapshot;
+	}
+	void EditorHostViewports::AppendWorldContext(RenderSnapshot& snapshot, const Scene& viewScene, const RenderExtractionRequest& request)
+	{
+		const std::string& context = m_Editor.GetViewportState().GetOptions().WorldContext;
+		const Result<VfsPath> worldPath = VfsPath::Create("project", context);
+		if (context.empty() || !m_Editor.HasProject() || !worldPath)
+		{
+			ReleaseContextPreviews();
+			return;
+		}
+		const AssetRegistry& registry = m_Editor.GetAssets().GetRegistry();
+		// The scene asset registered for `path`, the null handle for none.
+		const auto findSceneAsset = [&registry](const VfsPath& path)
+		{
+			const AssetRecord* record = registry.FindBySourcePath(path);
+			const bool scene = record != nullptr && record->Metadata.Kind == AssetMetaKind::Asset && record->Metadata.Type == AssetType::Scene;
+			return scene ? record->Metadata.Handle : AssetHandle();
+		};
+		// The open tab holding the file `path`, its world matrices brought up to date; null when none does.
+		const auto findOpen = [this](const VfsPath& path) -> const Scene*
+		{
+			const OpenSceneId id = m_Editor.FindOpenScene(path);
+			Scene* open = id != NoOpenScene ? m_Editor.FindScene(id) : nullptr;
+			if (open != nullptr)
+				static_cast<void>(TransformSystem::Update(*open));
+			return open;
+		};
+		// A stale context (a path that no longer names a scene of the project: moved, deleted) draws nothing and picks nothing.
+		const AssetHandle worldAsset = findSceneAsset(*worldPath);
+		if (!worldAsset.IsValid())
+		{
+			ReleaseContextPreviews();
+			return;
+		}
+		const std::optional<VfsPath>& activePath = m_Editor.GetScenePath();
+		const bool activeIsWorld = activePath.has_value() && *activePath == *worldPath;
+		const AssetHandle activeAsset = activePath.has_value() ? findSceneAsset(*activePath) : AssetHandle();
+		std::set<AssetHandle> drawn; // the previews this extraction draws: the others go
+		const auto findIsland = [this, &registry, &findOpen, &drawn, activeAsset](AssetHandle handle) -> const Scene*
+		{
+			const AssetRecord* record = handle.IsValid() ? registry.Find(handle) : nullptr;
+			if (record == nullptr || record->Metadata.Kind != AssetMetaKind::Asset || record->Metadata.Type != AssetType::Scene || handle == activeAsset)
+				return nullptr;
+			if (const Scene* open = findOpen(record->SourcePath))
+				return open;
+			drawn.insert(handle);
+			return FindContextPreview(handle);
+		};
+		const Scene* world = activeIsWorld ? &viewScene : findOpen(*worldPath);
+		if (world == nullptr)
+		{
+			drawn.insert(worldAsset);
+			world = FindContextPreview(worldAsset);
+		}
+		std::vector<RenderContextScene> plan;
+		if (world != nullptr)
+			plan = PlanRenderContext(*world, worldAsset, activeIsWorld, activeAsset, findIsland);
+		std::erase_if(m_ContextPreviews, [&drawn](const auto& entry)
+		{
+			return !drawn.contains(entry.first);
+		});
+		if (plan.empty())
+			return;
+		m_ExtractedContextPicks = AppendRenderContext(snapshot, viewScene, plan, request).Picks;
+	}
+	const Scene* EditorHostViewports::FindContextPreview(AssetHandle handle)
+	{
+		EditorAssetManager& assets = m_Editor.GetAssets();
+		Result<AssetRef<Asset>> loaded = assets.Load(handle);
+		// Kept while its asset is the loaded one (or while it still fails to load).
+		const auto found = m_ContextPreviews.find(handle);
+		if (found != m_ContextPreviews.end() && (loaded ? found->second.Source == *loaded : found->second.Source == nullptr))
+			return found->second.SceneObject.get();
+		if (found == m_ContextPreviews.end() && m_ContextPreviews.size() >= MaxWorldContextPreviews)
+		{
+			if (!std::exchange(m_ContextBoundWarned, true))
+				ENGINE_WARN("The world context draws at most {} scenes that no tab holds open: '{}' and the scenes after it are not drawn", MaxWorldContextPreviews,
+					assets.GetReferencePath(handle));
+			return nullptr;
+		}
+		ContextPreview& preview = m_ContextPreviews[handle];
+		preview.Source = loaded ? *loaded : nullptr;
+		preview.SceneObject.reset();
+		const std::string path = assets.GetReferencePath(handle);
+		if (!loaded)
+		{
+			ENGINE_WARN("The world context leaves out '{}': {}", path, loaded.error());
+			return nullptr;
+		}
+		const AssetRef<SceneData> data = AssetCast<SceneData>(*loaded);
+		if (data == nullptr || data->Document == nullptr)
+		{
+			ENGINE_WARN("The world context leaves out '{}': it is not a scene", path);
+			return nullptr;
+		}
+		SceneSpecification specification;
+		specification.Name = path;
+		specification.Registry = &m_Editor.GetTypeRegistry();
+		specification.IdGenerator = &m_ContextIds;
+		Scope<Scene> scene = Scene::Create(specification);
+		LoadOptions options;
+		options.Mode = LoadMode::Repair;
+		options.RepairIdGenerator = &m_ContextIds;
+		options.SourcePath = path;
+		LoadReport report;
+		if (const Status read = SceneSerializer::FromJson(*scene, *data->Document, options, report); !read)
+		{
+			ENGINE_WARN("The world context leaves out '{}': {}", path, read.error());
+			return nullptr;
+		}
+		static_cast<void>(TransformSystem::Update(*scene));
+		preview.SceneObject = std::move(scene);
+		return preview.SceneObject.get();
+	}
+	void EditorHostViewports::ReleaseContextPreviews()
+	{
+		m_ContextPreviews.clear();
+		m_ContextBoundWarned = false;
 	}
 	Status EditorHostViewports::RequestPick(const EditorViewportClick& click)
 	{
@@ -361,6 +491,7 @@ namespace Engine {
 			const PickResult picked = **result;
 			const EditorViewportClick click = item->Click;
 			const UUID sprite = item->Sprite;
+			const std::map<UUID, UUID> contextPicks = std::move(item->ContextPicks);
 			item = view.Pending.erase(item);
 			// The scene the view shows (GetShownSession), which the pick's image rendered: a pick in another open scene's tab
 			// while a session plays selects in that tab's edit scene.
@@ -376,8 +507,12 @@ namespace Engine {
 				continue;
 			const SceneTarget target = session ? SceneTarget::Play : SceneTarget::Edit;
 			// M21 (decision 14): the sprite the pixel showed in the clicked image first; the mesh the GPU pick read only when it
-			// showed none.
-			const UUID hit = sprite.IsValid() ? sprite : picked.Entity;
+			// showed none. M50 (decision 3G): a static item of the world context names its scene's entity, which selects what the
+			// clicked image's context gives it (the anchor in the world's tab, nothing in an island's); a dynamic one's pick id is
+			// its anchor's already, or none.
+			UUID hit = sprite.IsValid() ? sprite : picked.Entity;
+			if (const auto context = contextPicks.find(hit); !sprite.IsValid() && context != contextPicks.end())
+				hit = context->second;
 			std::vector<UUID> selection;
 			if (hit.IsValid())
 			{
@@ -418,6 +553,10 @@ namespace Engine {
 		PlaySession* session = m_Editor.GetPlay().GetSession();
 		const bool sceneChanged = m_ShownScenes.Update(m_Editor.HasScene() ? &m_Editor.GetScene() : nullptr,
 			session ? &session->GetScene() : nullptr, m_Editor.GetEngine().GetEventLog());
+		// M50: a scene opened, closed or activated (a project's close closes every scene), or play started or stopped: the world
+		// context's previews go, and the next Extract makes those it draws again.
+		if (sceneChanged)
+			ReleaseContextPreviews();
 		// One view's failure (a partial render error, an extraction or pick failure) never keeps the other from rendering.
 		std::optional<Error> failure;
 		for (size_t i = 0; i < m_Views.size(); ++i)
@@ -449,6 +588,7 @@ namespace Engine {
 			view.Image = {};
 			view.Sprites.clear();
 			view.Tilemaps.clear();
+			view.ContextPicks.clear();
 			view.RegisteredTexture = nullptr;
 			// A hidden view renders nothing, so its renderer would never drop the bindings that keep the previous scene's
 			// textures alive (they go one render after their last use): release it and recreate it when displayed again.
@@ -550,6 +690,7 @@ namespace Engine {
 		view.Image.Alpha = snapshot.Alpha;
 		view.Sprites.assign(snapshot.Sprites.begin(), snapshot.Sprites.end());
 		view.Tilemaps.assign(snapshot.Tilemaps.begin(), snapshot.Tilemaps.end());
+		view.ContextPicks = std::exchange(m_ExtractedContextPicks, {});
 		// A frame forced while minimized renders the images for the UI capture only (ADR 0018: screenshot captures do not
 		// publish viewport extents); the views stay unavailable until the window is restored.
 		if (!m_Unavailable)
@@ -594,7 +735,7 @@ namespace Engine {
 					failure = ticket.error();
 				continue;
 			}
-			view.Pending.push_back({ .Ticket = *ticket, .Click = click, .Sprite = *sprite });
+			view.Pending.push_back({ .Ticket = *ticket, .Click = click, .Sprite = *sprite, .ContextPicks = view.ContextPicks });
 		}
 		// M18 (C18.4, decision 44): after the frame's submission and the views' notifications, the trim an out-of-memory view
 		// render asked for. It waits for the device's last submission before any owner drops what it can rebuild, and does

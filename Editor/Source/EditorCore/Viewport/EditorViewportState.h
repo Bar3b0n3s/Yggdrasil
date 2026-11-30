@@ -97,6 +97,9 @@ namespace Engine {
 		[[nodiscard]] Status SetCamera(const ExplicitRenderCamera& camera);
 		// A full replacement; viewport.setOptions merges only the members present in the request before calling this.
 		void SetOptions(const EditorViewportOptions& options);
+		// M50 (Docs/Decisions/0069-m50-island-scenes-in-one-world.md, the W50.2 record): turns the world context off, as
+		// EditorContext::CloseProject does, since it names a scene of the closing project.
+		void ClearWorldContext() { m_Options.WorldContext.clear(); }
 		// InvalidArgument for an enumerator outside RenderDebugViewCount; no scene mutation.
 		[[nodiscard]] Status SetDebugView(RenderDebugView view);
 	private:

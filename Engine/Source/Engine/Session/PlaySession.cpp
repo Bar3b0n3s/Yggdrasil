@@ -904,6 +904,8 @@ namespace Engine {
 		if (parent.IsValid() && !parentEntity.IsValid())
 			return MakeError(ErrorCode::NotFound, "No parent entity {}", parent);
 		ENGINE_TRY_ASSIGN(const Entity entity, parentEntity ? Session.CreateEntity(name, parentEntity) : Session.CreateEntity(name));
+		// M50 (the lead's W50.2 review decision): made under an island's member, it is the island's and leaves with it.
+		JoinParentSubScene(*RuntimeScene, entity);
 		return entity.GetUUID();
 	}
 
@@ -927,6 +929,8 @@ namespace Engine {
 		options.RootID = IdGenerator.Next();
 		options.Parent = parentEntity;
 		ENGINE_TRY_ASSIGN(const Entity root, PrefabInstantiator::Instantiate(*RuntimeScene, asset, options, { .Schemas = Schemas.get() }, report));
+		// M50 (the lead's W50.2 review decision): an instance made under an island's member is the island's, all of it.
+		JoinParentSubScene(*RuntimeScene, root);
 		if (position.has_value())
 			TransformSystem::SetWorldPosition(root, *position);
 		if (rotation.has_value())

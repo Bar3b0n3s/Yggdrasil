@@ -733,7 +733,12 @@ namespace Engine {
 						continue;
 					const std::string islandPath = assets.GetReferencePath(island);
 					scenes.emplace_back(island, islandPath);
-					islandPaths.insert(islandPath);
+					// A scene that is a build scene too is named as one (the lead's W50.2 review, nit 10).
+					if (std::ranges::none_of(buildScenes, [island](const auto& scene)
+					{
+						return scene.first == island;
+					}))
+						islandPaths.insert(islandPath);
 				}
 			}
 			// Every build scene loads strictly (§14.2 step 1), as the Runtime loads it.

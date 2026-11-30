@@ -6,11 +6,14 @@
 #include "EditorCore/EditorContext.h"
 #include "EditorCore/Viewport/EditorCamera.h"
 #include "Engine/Core/Json/JsonReader.h"
+#include "Engine/Core/VfsPath.h"
 #include "Engine/Scene/Components/TransformComponent.h"
 #include "Engine/Scene/Entity.h"
 
+#include <cstddef>
 #include <limits>
 #include <optional>
+#include <span>
 #include <string>
 
 namespace Engine {
@@ -115,12 +118,17 @@ namespace Engine {
 			CHECK((*hidden)["navMesh"] == false);
 		}
 
-		// M50 (Docs/Decisions/0069-m50-island-scenes-in-one-world.md decision 3H): the world context names a scene of the project,
-		// off by default and with "", and another path is refused at /worldContext with nothing changed.
+		// M50 (Docs/Decisions/0069-m50-island-scenes-in-one-world.md decision 3H and the W50.2 record): the world context names a
+		// scene of the project, off by default and with "", and another path (unregistered, a registered asset that is not a scene,
+		// one outside the project) is refused at /worldContext with nothing changed; closing the project turns it off.
 		TEST_CASE("ViewportMethods: setOptions sets the world context to a project scene and refuses any other path")
 		{
 			Test::M10MethodFixture setup;
 			REQUIRE(setup.Call("scene.save", Json::object()));
+			const std::string_view material = R"({"Format": "Material", "Version": 2})";
+			const Result<VfsPath> materialPath = VfsPath::Create("project", "Assets/Materials/Plain.material");
+			REQUIRE(materialPath.has_value());
+			REQUIRE(setup.Fixture.GetEditor().WriteProjectFile(*materialPath, std::as_bytes(std::span(material.data(), material.size()))).has_value());
 			REQUIRE(setup.Call("project.refreshAssets", Json::object()));
 			const auto before = setup.Call("viewport.setOptions", Json::object());
 			REQUIRE(before.has_value());
@@ -131,13 +139,21 @@ namespace Engine {
 			CHECK(setup.Fixture.GetEditor().GetViewportState().GetOptions().WorldContext == "Assets/Scenes/Main.scene");
 			for (std::string_view name : { "grid", "gizmos", "colliders", "icons", "wireframe", "navMesh" })
 				CHECK((*set)[name] == (*before)[name]);
-			const auto refused = setup.Call("viewport.setOptions", Json{ { "worldContext", "Assets/Scenes/Missing.scene" } });
-			REQUIRE_FALSE(refused.has_value());
-			CHECK(refused.error().GetCode() == ErrorCode::InvalidArgument);
-			CHECK(refused.error().GetLocation().JsonPointer == std::optional<std::string>("/worldContext"));
-			CHECK(setup.Fixture.GetEditor().GetViewportState().GetOptions().WorldContext == "Assets/Scenes/Main.scene");
+			for (const std::string_view path : { "Assets/Scenes/Missing.scene", "Assets/Materials/Plain.material", "../Main.scene" })
+			{
+				CAPTURE(path);
+				const auto refused = setup.Call("viewport.setOptions", Json{ { "worldContext", path } });
+				REQUIRE_FALSE(refused.has_value());
+				CHECK(refused.error().GetCode() == ErrorCode::InvalidArgument);
+				CHECK(refused.error().GetLocation().JsonPointer == std::optional<std::string>("/worldContext"));
+				CHECK(setup.Fixture.GetEditor().GetViewportState().GetOptions().WorldContext == "Assets/Scenes/Main.scene");
+			}
 			const auto off = setup.Call("viewport.setOptions", Json{ { "worldContext", "" } });
 			REQUIRE(off.has_value());
+			CHECK(setup.Fixture.GetEditor().GetViewportState().GetOptions().WorldContext.empty());
+			// The context names a scene of the project: closing it (project.open's first step) turns the context off.
+			REQUIRE(setup.Call("viewport.setOptions", Json{ { "worldContext", "Assets/Scenes/Main.scene" } }));
+			REQUIRE(setup.Fixture.GetEditor().CloseProject().has_value());
 			CHECK(setup.Fixture.GetEditor().GetViewportState().GetOptions().WorldContext.empty());
 		}
 
