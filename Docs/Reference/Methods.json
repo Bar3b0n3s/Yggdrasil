@@ -958,6 +958,15 @@
 						"minimum": 0,
 						"maximum": 4294967295
 					},
+					"cookedBytes": {
+						"description": "The size of its published cooked artifact in bytes, saturating at 4294967295 (asset.info never imports): 0 for a procedural built-in, or an asset not imported yet or whose import failed with nothing published.",
+						"type": "integer",
+						"minimum": 0,
+						"maximum": 4294967295
+					},
+					"font": {
+						"description": "A published font's atlas, {atlasSize, glyphs}: its side in pixels (atlases are square) and the distinct glyphs baked (each once, however many of its character set's codepoints map to it, and those only shaping reaches); null for every other asset and for a font not imported yet."
+					},
 					"_meta": {
 						"description": "The diagnostics delta every response carries: revision, dirty, undoLabel, tick, playState, diagnostics. The editor's revision advances with every change to the open scene or the project settings; asset and script files are outside it, so writing one alone leaves it unchanged. The Runtime's is its play scene's.",
 						"type": "object"
@@ -5984,7 +5993,7 @@
 								"enum": ["Top", "Middle", "Bottom"]
 							},
 							"Wrap": {
-								"description": "Whether lines break at spaces to fit the rectangle's width.",
+								"description": "Whether lines break at UAX #14's line-break opportunities, such as between words and between ideographs, to fit the rectangle's width.",
 								"type": "boolean"
 							},
 							"LineSpacing": {
@@ -11852,7 +11861,7 @@
 								"enum": ["Top", "Middle", "Bottom"]
 							},
 							"Wrap": {
-								"description": "Whether lines break at spaces to fit the rectangle's width.",
+								"description": "Whether lines break at UAX #14's line-break opportunities, such as between words and between ideographs, to fit the rectangle's width.",
 								"type": "boolean"
 							},
 							"LineSpacing": {
@@ -24312,7 +24321,7 @@
 								"enum": ["Top", "Middle", "Bottom"]
 							},
 							"Wrap": {
-								"description": "Whether lines break at spaces to fit the rectangle's width.",
+								"description": "Whether lines break at UAX #14's line-break opportunities, such as between words and between ideographs, to fit the rectangle's width.",
 								"type": "boolean"
 							},
 							"LineSpacing": {
@@ -35085,6 +35094,13 @@
 							"presentationText": {
 								"description": "The play session's presentation text of its UiText (UiText:SetPresentationText), cut as text is, which it draws in place of text (textBounds measures what it draws); empty when none is set and in the edit scene. Never serialized or hashed.",
 								"type": "string"
+							},
+							"lines": {
+								"description": "The lines of the text it draws (its presentationText when set) as laid out in rect, each line's bytes cut as text is: without the line feed or the space the line broke at, so lines wrapped at UAX #14's other opportunities (between ideographs, after a hyphen) join to the text; empty when it draws none (as textBounds).",
+								"type": "array",
+								"items": {
+									"type": "string"
+								}
 							}
 						},
 						"additionalProperties": false

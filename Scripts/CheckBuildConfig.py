@@ -27,13 +27,13 @@ and configuration:
 3. a Jolt consumer is compiled for another instruction set than JoltPhysics. Jolt/Core/Core.h derives JPH_USE_AVX2,
    JPH_USE_AVX, JPH_USE_F16C, JPH_USE_LZCNT, JPH_USE_TZCNT and more from the compiler's predefined __AVX2__,
    __AVX__, ... macros, and those are not part of JPH_VERSION_ID, so VerifyJoltVersionID() cannot catch a mismatch;
-4. a first-party project, JoltPhysics, MikkTSpace, Luau, HarfBuzz, SheenBidi, CMP_Core, tinyexr, Recast, Detour or
-   meshoptimizer uses a non-precise floating-point model: MSVC FloatingPointModel=Fast, /fp:fast, /fp:contract or
-   /Qfast_transcendentals; GCC/Clang (and clang-cl's /clang: options) -ffast-math, -Ofast, -ffp-model=fast or any
-   component of -ffast-math in effect (unsafe, associative or reciprocal math, finite math only, no NaNs or infinities,
-   no signed zeros, no trapping math, limited complex range, approximate functions, fast excess precision), or an
-   effective -ffp-contract other than "off" (it must be explicit: GCC's C++ default is "fast", clang-cl's is "on"). C
-   sources are checked with the C compiler's flags;
+4. a first-party project, JoltPhysics, MikkTSpace, Luau, HarfBuzz, SheenBidi, CMP_Core, tinyexr, Recast, Detour,
+   meshoptimizer or libunibreak uses a non-precise floating-point model: MSVC FloatingPointModel=Fast, /fp:fast,
+   /fp:contract or /Qfast_transcendentals; GCC/Clang (and clang-cl's /clang: options) -ffast-math, -Ofast,
+   -ffp-model=fast or any component of -ffast-math in effect (unsafe, associative or reciprocal math, finite math only,
+   no NaNs or infinities, no signed zeros, no trapping math, limited complex range, approximate functions, fast excess
+   precision), or an effective -ffp-contract other than "off" (it must be explicit: GCC's C++ default is "fast",
+   clang-cl's is "on"). C sources are checked with the C compiler's flags;
 5. the solution builds EditorCore, Editor or Tests in Dist, or does not build Engine or Runtime in Dist;
 6. a Windows project does not select x64 host tools (the 32-bit linker can exhaust its address space);
 7. AddressSanitizer is not instrumented alike (MSVC's STL marks the translation units that use its container
@@ -176,6 +176,10 @@ VENDOR_ABI_FAMILIES: dict[str, DefineFamily] = {
     # configuration macros, and no consumer defines one (MESHOPTIMIZER_API, MESHOPTIMIZER_NO_SIMD, ...;
     # Vendor/meshoptimizer/VENDOR.md).
     "meshoptimizer": DefineFamily(prefixes=("MESHOPTIMIZER_",)),
+    # M53 (Docs/Decisions/0072-m53-fonts-from-text.md decision 5): libunibreak is built without configuration macros
+    # (UNIBREAK_UTF_TYPES_DEFINED and UB_LB25_OPT_HACK keep their defaults), and no consumer defines one
+    # (Vendor/libunibreak/VENDOR.md).
+    "libunibreak": DefineFamily(prefixes=("UNIBREAK_", "UB_")),
 }
 GLOBAL_ABI_DEFINES = ("NDEBUG",)
 
@@ -212,10 +216,12 @@ JOLT_PROJECT = "JoltPhysics"
 # configuration-independent key (decision 14). Recast and Detour (M30, Docs/Decisions/0045-m30-navigation.md): a
 # bake's NavMesh file must be byte-identical from the Debug and Release editors, and Detour's path queries run on the
 # simulation path (§9.1). meshoptimizer (M46, Docs/Decisions/0064-m46-mesh-lods-draw-distance-and-wind.md decision
-# 5): generated mesh levels are cooked into meshes under the same configuration-independent key.
+# 5): generated mesh levels are cooked into meshes under the same configuration-independent key. libunibreak (M53,
+# Docs/Decisions/0072-m53-fonts-from-text.md decision 5): its line-break opportunities reach the UI's layout, as
+# SheenBidi's runs do.
 PRECISE_VENDOR_PROJECTS = (
     JOLT_PROJECT, "MikkTSpace", "Luau", "HarfBuzz", "SheenBidi", "CMP_Core", "tinyexr", "Recast", "Detour",
-    "meshoptimizer",
+    "meshoptimizer", "libunibreak",
 )
 DETERMINISM_DEFINE = "JPH_CROSS_PLATFORM_DETERMINISTIC"
 NOT_IN_DIST = ("EditorCore", "Editor", "Tests")
@@ -1139,8 +1145,8 @@ def check_floating_point(workspace: GeneratedWorkspace, first_party: set[str], f
                     findings.append(
                         f"[{target.name}] {config}: {unit_location(name, unit)} uses a non-precise floating-point "
                         f"model: {problem} (first-party projects, JoltPhysics, MikkTSpace, Luau, HarfBuzz, SheenBidi, "
-                        "CMP_Core, tinyexr, Recast, Detour and meshoptimizer must use the precise model, "
-                        "Docs/Architecture.md section 2.2)"
+                        "CMP_Core, tinyexr, Recast, Detour, meshoptimizer and libunibreak must use the precise "
+                        "model, Docs/Architecture.md section 2.2)"
                     )
 
 

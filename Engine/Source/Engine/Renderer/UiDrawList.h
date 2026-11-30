@@ -129,7 +129,7 @@ namespace Engine {
 		float FontSize = 32.0f; // scene pixels per em (UiText::Size times the canvas's scale)
 		UiDrawAlignment HorizontalAlignment = UiDrawAlignment::Start;
 		UiDrawAlignment VerticalAlignment = UiDrawAlignment::Start;
-		bool Wrap = true; // lines break at spaces to fit the rectangle's width
+		bool Wrap = true; // lines break at UAX #14's opportunities to fit the rectangle's width (TextWrap::Word)
 		float LineSpacing = 1.0f;
 
 		// C22.3 (decision 51): UiScreenCanvas, or the index in UiDrawList::WorldCanvases of the World canvas whose pixels the

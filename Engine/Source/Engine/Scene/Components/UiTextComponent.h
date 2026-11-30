@@ -35,7 +35,9 @@ namespace Engine {
 		glm::vec4 Color = glm::vec4(1.0f); // linear RGB, straight alpha
 		TextAlignment Alignment = TextAlignment::Left;
 		UiTextVerticalAlignment VerticalAlignment = UiTextVerticalAlignment::Top;
-		bool Wrap = true;         // break lines at spaces to fit the rectangle's width (a word wider than it breaks anywhere)
+		// Break lines at UAX #14's opportunities (between words, between ideographs) to fit the rectangle's width; a word
+		// wider than it breaks anywhere.
+		bool Wrap = true;
 		float LineSpacing = 1.0f; // multiplies the font's line height, 0.1 to 10
 		// C22.2 (Docs/Decisions/0033-m22-contract.md decision 22): the element is a pointer target, as UiImage::RaycastTarget
 		// says (a button's label passes the pointer on to its button). Registered by stream A, after LineSpacing.

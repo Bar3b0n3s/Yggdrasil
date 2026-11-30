@@ -52,6 +52,7 @@ project "EditorCore"
 	UseRecast()
 	UseDetour()
 	UseMeshOptimizer()
+	UseLibunibreak()
 
 project "Editor"
 	kind "ConsoleApp"
@@ -107,3 +108,4 @@ project "Editor"
 	UseRecast()
 	UseDetour()
 	UseMeshOptimizer()
+	UseLibunibreak()

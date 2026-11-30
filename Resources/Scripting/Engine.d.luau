@@ -1996,7 +1996,7 @@ declare extern type UiText with
 	Text: string
 	-- Where the text block sits in the rectangle's height. [All modes; Runtime|Test; pure/read; setter mutates]
 	VerticalAlignment: UiTextVerticalAlignment
-	-- Whether lines break at spaces to fit the rectangle's width. [All modes; Runtime|Test; pure/read; setter mutates]
+	-- Whether lines break at UAX #14's line-break opportunities, such as between words and between ideographs, to fit the rectangle's width. [All modes; Runtime|Test; pure/read; setter mutates]
 	Wrap: boolean
 end
 
@@ -2362,8 +2362,12 @@ declare Input: {
 declare Loc: {
 	-- Returns the string of key in the locale. A key the table lacks, an asset that is not a string table, or a table that fails to load raises a located error naming them (with the closest keys as a hint). [All modes; Runtime|Test; pure/read]
 	Get: (table: AssetRef, key: string) -> string,
+	-- Returns every key of the string table, sorted by their bytes (not the file's order). An asset that is not a string table, or a table that fails to load, raises a located error naming it, as in Get. [All modes; Runtime|Test; pure/read]
+	GetKeys: (table: AssetRef) -> {string},
 	-- Returns the session's locale that lookups use: the one it started in, or the last Loc.SetLocale's; empty reads every table's fallback locale. [All modes; Runtime|Test; pure/read]
 	GetLocale: () -> string,
+	-- Returns the string table's locales in its order, its fallback locale first, such as for a language menu. An asset that is not a string table, or a table that fails to load, raises a located error naming it, as in Get. [All modes; Runtime|Test; pure/read]
+	GetLocales: (table: AssetRef) -> {string},
 	-- Returns whether the string table has the key. An asset that is not a string table, or a table that fails to load, raises a located error naming it, as in Get. [All modes; Runtime|Test; pure/read]
 	Has: (table: AssetRef, key: string) -> boolean,
 	-- Sets the session's locale, which Get and GetLocale read from the next call and which lasts through Scene.Load and Scene.Reload: empty (every table's fallback) or a tag such as de, ar or pt-BR, else a located error. Before it returns, OnLocaleChanged(locale, previous) reaches every started behaviour that defines it, in execution order; the locale in force changes nothing, and a call inside OnLocaleChanged raises. A game restores its player's saved choice with it at startup. [All modes; Runtime|Test; mutates]

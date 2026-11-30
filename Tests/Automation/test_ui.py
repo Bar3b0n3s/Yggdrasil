@@ -86,11 +86,16 @@ class UiTreeTests(AutomationTestCase):
         played = client.call("ui.tree", {"format": "Json", "target": "play"})
         label = next(element for element in played["elements"] if element["name"] == "Label")
         self.assertEqual((label["text"], label["presentationText"]), ("Score", "16.7 ms"))
+        # M53 (Docs/Decisions/0072-m53-fonts-from-text.md decision 3H): its lines are those of the text it draws (at
+        # 64 pixels per em in its 80-pixel rectangle they break between glyphs and at the space, which no line keeps).
+        self.assertGreater(len(label["lines"]), 1)
+        self.assertEqual("".join(label["lines"]), "16.7ms")
         self.assertEqual(client.call("play.state")["stateHash"], before)
         # The edit scene has none.
         edited = client.call("ui.tree", {"format": "Json", "target": "edit", "width": 200, "height": 100})
         edited_label = next(element for element in edited["elements"] if element["name"] == "Label")
         self.assertEqual(edited_label["presentationText"], "")
+        self.assertEqual("".join(edited_label["lines"]), "Score")
         client.call("script.eval", {"context": "play",
                                     "code": "Scene.FindByName('Label').UiText:SetPresentationText(nil)"})
         cleared = client.call("ui.tree", {"format": "Json", "target": "play"})
@@ -217,7 +222,7 @@ class UiTreeTests(AutomationTestCase):
             self.assertEqual(len(answered_list), len(expected_list))
             for expected, answered in zip(expected_list, answered_list):
                 with self.subTest(element=expected["name"], inactive=len(expected_list) > 3):
-                    for key in ("name", "active", "scale", "rect", "textOverflows"):
+                    for key in ("name", "active", "scale", "rect", "textOverflows", "lines"):
                         self.assertEqual(answered[key], expected[key], key)
                     for edge in ("x", "y", "width", "height"):
                         self.assertAlmostEqual(answered["textBounds"][edge], expected["textBounds"][edge], places=3)

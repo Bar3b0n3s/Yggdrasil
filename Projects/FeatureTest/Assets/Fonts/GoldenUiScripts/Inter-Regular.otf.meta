@@ -4,12 +4,15 @@
 	"Handle": "d160cd437036b5f1",
 	"Type": "Font",
 	"Importer": "Font",
-	"ImporterVersion": 5,
+	"ImporterVersion": 6,
 	"Settings": {
 		"PixelSize": 48,
 		"Spread": 8,
 		"Ranges": [],
-		"Fallbacks": ["2783899f312ca7a0", "0624859da8fd69e2", "b6d231296dd6a35b"]
+		"Fallbacks": ["2783899f312ca7a0", "0624859da8fd69e2", "b6d231296dd6a35b"],
+		"StringTables": [],
+		"Locales": [],
+		"Characters": ""
 	},
 	"SubAssets": []
 }

@@ -28,6 +28,30 @@ return Script.Define("Caption", Caption)
 - A scene's behaviours draw in `OnStart`: a scene loaded after the change starts in the new locale and gets no `OnLocaleChanged`.
 - `Loc.SetLocale` raises inside `OnLocaleChanged` (no nested change) and while the scene's scripts are torn down (an `OnDestroy` at the session's end).
 - A fault in one behaviour's `OnLocaleChanged` disables only that behaviour; the others still hear it.
+- **A language menu from the table.** `Loc.GetLocales(table)` lists a string table's locales in the table's order, its fallback first, so a Language button cycles through them without a list of its own, and `Loc.GetKeys(table)` lists every key, sorted by their bytes (not the file's order), for a suite that checks each key's strings:
+
+```luau
+--!strict
+local LanguageButton = {}
+
+LanguageButton.Fields = {
+	Table = Field.Asset("StringTable"),
+}
+
+function LanguageButton.OnUiClick(self: any, element: Entity)
+	local locales = Loc.GetLocales(self.Table)
+	local chosen = 1
+	for index, locale in locales do
+		if locale == Loc.GetLocale() then
+			chosen = index % #locales + 1
+		end
+	end
+	Loc.SetLocale(locales[chosen])
+end
+
+return Script.Define("LanguageButton", LanguageButton)
+```
+
 - The engine stores no language choice: keep the player's in save data (`SaveData.Set("Language", Loc.GetLocale())`, `SaveData.Commit()`) and restore it at startup with `Loc.SetLocale` (a title that does so overrides the Runtime's `--locale`, so film or check an export with a store that holds no other choice).
 - The engine knows no language's direction: keep a direction key in your string table (`meta.direction = "rtl"`) and mirror your rows from it in `OnLocaleChanged` (below).
 

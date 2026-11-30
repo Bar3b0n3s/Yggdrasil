@@ -6,6 +6,8 @@
 #include "Engine/AssetPipeline/Importers/FontImporter.h"
 #include "Engine/Core/FileSystem.h"
 #include "Engine/Core/Hash.h"
+#include "Engine/Core/Utf8.h"
+#include "Engine/Renderer/TextLineBreaks.h"
 #include "Support/TestData.h"
 
 #include <glm/glm.hpp>
@@ -16,8 +18,10 @@
 #include <cstdint>
 #include <filesystem>
 #include <limits>
+#include <span>
 #include <string>
 #include <string_view>
+#include <utility>
 #include <vector>
 
 // The text-measurement layer (M22, C22.1, R-UI-TEXT; Docs/Decisions/0033-m22-contract.md decision 6) on TextLayoutTests'
@@ -65,6 +69,63 @@ namespace Engine {
 			REQUIRE(ValidateFontData(font).has_value());
 			return font;
 		}
+
+		// MakeFont with a hyphen-minus (advancing 0.3 em, a box on the baseline's middle).
+		FontData MakeHyphenFont()
+		{
+			FontData font = MakeFont();
+			font.Glyphs.push_back(FontGlyph{ .Codepoint = '-', .Advance = 0.3f, .PlaneMin = glm::vec2(0.05f, 0.3f), .PlaneMax = glm::vec2(0.25f, 0.4f), .AtlasMin = glm::vec2(0.0f), .AtlasMax = glm::vec2(0.25f) });
+			std::ranges::sort(font.Glyphs, {}, &FontGlyph::Codepoint);
+			REQUIRE(ValidateFontData(font).has_value());
+			return font;
+		}
+
+		// M53 (Docs/Decisions/0072-m53-fonts-from-text.md decision 3C): the ideographs, kana and Japanese punctuation of the
+		// line-breaking cases, each a full-width glyph advancing 1 em, in a font without shaping data (MakeFont's metrics).
+		constexpr std::array<uint32_t, 26> CjkCodepoints = { 0x2026, 0x3001, 0x3002, 0x300C, 0x300D, 0x3041, 0x3042, 0x3044, 0x3046, 0x3048, 0x304A, 0x304B,
+			0x304D, 0x304F, 0x3051, 0x3053, 0x3055, 0x306E, 0x30C3, 0x30FC, 0x65E5, 0x672C, 0x8A9E, 0xFF01, 0xFF08, 0xFF09 };
+
+		FontData MakeCjkFont()
+		{
+			FontData font = MakeFont();
+			for (const uint32_t codepoint : CjkCodepoints)
+				font.Glyphs.push_back(FontGlyph{ .Codepoint = codepoint, .Advance = 1.0f, .PlaneMin = glm::vec2(0.05f, -0.1f), .PlaneMax = glm::vec2(0.95f, 0.75f), .AtlasMin = glm::vec2(0.0f), .AtlasMax = glm::vec2(0.5f) });
+			std::ranges::sort(font.Glyphs, {}, &FontGlyph::Codepoint);
+			REQUIRE(ValidateFontData(font).has_value());
+			return font;
+		}
+
+		// The codepoint of the well-formed UTF-8 sequence at `text[offset]`.
+		uint32_t DecodeAt(std::string_view text, size_t offset)
+		{
+			const size_t length = GetUtf8SequenceLength(text, offset);
+			REQUIRE(length > 0);
+			static constexpr std::array<uint32_t, 5> LeadMasks = { 0x00, 0x7F, 0x1F, 0x0F, 0x07 };
+			uint32_t codepoint = static_cast<unsigned char>(text[offset]) & LeadMasks[length];
+			for (size_t index = 1; index < length; ++index)
+				codepoint = (codepoint << 6U) | (static_cast<unsigned char>(text[offset + index]) & 0x3FU);
+			return codepoint;
+		}
+
+		// The codepoint whose UTF-8 sequence ends at `end` in `text` (end > 0).
+		uint32_t DecodeBefore(std::string_view text, size_t end)
+		{
+			size_t begin = end - 1;
+			while (begin > 0 && (static_cast<unsigned char>(text[begin]) & 0xC0U) == 0x80U)
+				--begin;
+			return DecodeAt(text, begin);
+		}
+
+		// The byte ranges of the lines of `text` measured by `chain` at 10 pixels per em, wrapped to `maxWidth`.
+		std::vector<std::pair<uint32_t, uint32_t>> MeasureLineRanges(std::span<const FontData* const> chain, std::string_view text, float maxWidth)
+		{
+			std::vector<std::pair<uint32_t, uint32_t>> ranges;
+			for (const TextMeasuredLine& line : MeasureText(chain, text, { .Size = 10.0f, .Wrap = TextWrap::Word, .MaxWidth = maxWidth }).Lines)
+				ranges.emplace_back(line.ByteBegin, line.ByteEnd);
+			return ranges;
+		}
+
+		using LineRanges = std::vector<std::pair<uint32_t, uint32_t>>;
 
 		// The first byte of each cluster, in the measurement's order (visual order, line by line).
 		std::vector<uint32_t> GetVisualOrder(const TextMeasurement& measured)
@@ -311,6 +372,223 @@ namespace Engine {
 			updateFloat(measured.Size.y);
 			hasher.UpdateU64(measured.SkippedCodepoints);
 			CHECK(hasher.Digest() == ExpectedDigest);
+		}
+
+		// M53 (Docs/Decisions/0072-m53-fonts-from-text.md decision 3C; Roadmap M53's acceptance): UAX #14's opportunities in
+		// Word wrapping.
+		TEST_CASE("TextMeasurement: Word breaks between ideographs at the last opportunity whose line fits")
+		{
+			const FontData font = MakeCjkFont();
+			const std::array<const FontData*, 1> chain = { &font };
+			// "日本語のあいうえお": nine glyphs of 10 pixels, no space. Within 35 three fit a line, within 40 four; every byte stays
+			// on a line (the next line starts where the last ended).
+			const std::string text = "\xE6\x97\xA5\xE6\x9C\xAC\xE8\xAA\x9E\xE3\x81\xAE\xE3\x81\x82\xE3\x81\x84\xE3\x81\x86\xE3\x81\x88\xE3\x81\x8A";
+			CHECK(MeasureLineRanges(chain, text, 35.0f) == LineRanges{ { 0, 9 }, { 9, 18 }, { 18, 27 } });
+			CHECK(MeasureLineRanges(chain, text, 40.0f) == LineRanges{ { 0, 12 }, { 12, 24 }, { 24, 27 } });
+			CHECK(MeasureLineRanges(chain, text, 90.0f) == LineRanges{ { 0, 27 } });
+			const TextMeasurement measured = MeasureText(chain, text, { .Size = 10.0f, .Wrap = TextWrap::Word, .MaxWidth = 35.0f });
+			CHECK(measured.SkippedCodepoints == 0u);
+			for (const TextMeasuredLine& line : measured.Lines)
+				CHECK(line.Width == doctest::Approx(30.0f));
+			// Without wrapping one line, whatever MaxWidth.
+			CHECK(MeasureText(chain, text, { .Size = 10.0f, .MaxWidth = 35.0f }).Lines.size() == 1u);
+		}
+
+		TEST_CASE("TextMeasurement: no wrapped line starts with a closing mark, an exclamation or a small kana, or ends with an opening bracket")
+		{
+			const FontData font = MakeCjkFont();
+			const std::array<const FontData*, 1> chain = { &font };
+			// "あい。うえ、お「かき」く！ぁけこッーさ（あ）い…う": closing marks (。、」）), an exclamation (！), small kana and
+			// the prolonged sound mark (ぁッー), an ellipsis (…) and opening brackets (「（); its longest run without an
+			// opportunity is three glyphs, so every width from 30 pixels wraps it at opportunities alone.
+			const std::string text = "\xE3\x81\x82\xE3\x81\x84\xE3\x80\x82\xE3\x81\x86\xE3\x81\x88\xE3\x80\x81\xE3\x81\x8A\xE3\x80\x8C"
+									 "\xE3\x81\x8B\xE3\x81\x8D\xE3\x80\x8D\xE3\x81\x8F\xEF\xBC\x81\xE3\x81\x81\xE3\x81\x91\xE3\x81\x93\xE3\x83\x83"
+									 "\xE3\x83\xBC\xE3\x81\x95\xEF\xBC\x88\xE3\x81\x82\xEF\xBC\x89\xE3\x81\x84\xE2\x80\xA6\xE3\x81\x86";
+			constexpr std::array<uint32_t, 9> NoLineStart = { 0x3002, 0x3001, 0x300D, 0xFF09, 0xFF01, 0x3041, 0x30C3, 0x30FC, 0x2026 };
+			constexpr std::array<uint32_t, 2> NoLineEnd = { 0x300C, 0xFF08 };
+			size_t shortened = 0;
+			for (int width = 30; width <= 270; ++width)
+			{
+				const auto maxWidth = static_cast<float>(width);
+				CAPTURE(maxWidth);
+				const TextMeasurement measured = MeasureText(chain, text, { .Size = 10.0f, .Wrap = TextWrap::Word, .MaxWidth = maxWidth });
+				REQUIRE_FALSE(measured.Lines.empty());
+				CHECK(measured.SkippedCodepoints == 0u);
+				CHECK(measured.Lines.front().ByteBegin == 0u);
+				CHECK(measured.Lines.back().ByteEnd == text.size());
+				for (size_t index = 0; index < measured.Lines.size(); ++index)
+				{
+					CAPTURE(index);
+					const TextMeasuredLine& line = measured.Lines[index];
+					REQUIRE(line.ByteEnd > line.ByteBegin);
+					CHECK(line.Width <= maxWidth);
+					if (index > 0)
+					{
+						CHECK(line.ByteBegin == measured.Lines[index - 1].ByteEnd);
+						CHECK(std::ranges::find(NoLineStart, DecodeAt(text, line.ByteBegin)) == NoLineStart.end());
+					}
+					if (index + 1 < measured.Lines.size())
+					{
+						CHECK(std::ranges::find(NoLineEnd, DecodeBefore(text, line.ByteEnd)) == NoLineEnd.end());
+						// A line the prohibitions shortened holds fewer glyphs than fit its width.
+						if (static_cast<float>(line.GlyphCount + 1) * 10.0f <= maxWidth)
+							++shortened;
+					}
+				}
+			}
+			// The prohibitions did move breaks (a break between any two glyphs would never shorten a line).
+			CHECK(shortened > 0u);
+
+			// Spaces before a closing mark, an exclamation or a slash, or after an opening bracket, are no break (rules LB13 and
+			// LB14): "あい ！う" within 30 pixels breaks before い, not at the space, so no line starts with ！.
+			CHECK(MeasureLineRanges(chain, "\xE3\x81\x82\xE3\x81\x84 \xEF\xBC\x81\xE3\x81\x86", 30.0f) == LineRanges{ { 0, 3 }, { 3, 10 }, { 10, 13 } });
+		}
+
+		// M53 (the lead's decision at the W53.1 review; ADR 0072's W53.3 record and its review-fix section): a zero-width space
+		// draws nothing, so it gives the opportunities UAX #14 gives after it whether or not a font of the chain bakes it.
+		TEST_CASE("TextMeasurement: a zero-width space is an opportunity whether or not a font bakes it")
+		{
+			// "AB<U+200B>ABAB" within 20 pixels: the line ends at the zero-width space (after "AB", 10 pixels), not between
+			// the glyphs of "ABABAB" where it would overflow, and the next line holds "ABAB" (20 pixels) whole.
+			const std::string text = "AB\xE2\x80\x8B"
+									 "ABAB";
+			const FontData without = MakeFont();
+			const std::array<const FontData*, 1> withoutChain = { &without };
+			CHECK(MeasureLineRanges(withoutChain, text, 20.0f) == LineRanges{ { 0, 5 }, { 5, 9 } });
+			CHECK(MeasureText(withoutChain, text, { .Size = 10.0f }).SkippedCodepoints == 1u);
+			// A font that bakes it (advancing nothing) breaks there too, through the algorithm itself.
+			FontData with = MakeFont();
+			with.Glyphs.push_back(FontGlyph{ .Codepoint = 0x200B, .Advance = 0.0f });
+			REQUIRE(ValidateFontData(with).has_value());
+			const std::array<const FontData*, 1> withChain = { &with };
+			CHECK(MeasureLineRanges(withChain, text, 20.0f) == LineRanges{ { 0, 5 }, { 5, 9 } });
+			// Followed by a space, the space run takes the break (rule LB8: ZW SP* ÷): "AB<U+200B> AB" within 12.
+			CHECK(MeasureLineRanges(withoutChain, "AB\xE2\x80\x8B AB", 12.0f) == LineRanges{ { 0, 5 }, { 6, 8 } });
+			CHECK(MeasureLineRanges(withChain, "AB\xE2\x80\x8B AB", 12.0f) == LineRanges{ { 0, 5 }, { 6, 8 } });
+			// LB8 comes before the rules that forbid a break after spaces (LB13's before a closing mark or an exclamation, LB14,
+			// LB16 and LB17): "あい<U+200B> ！う" within 30 pixels breaks after the space, before ！, with and without the glyph,
+			// where "あい ！う" has no opportunity there.
+			const std::string closing = "\xE3\x81\x82\xE3\x81\x84\xE2\x80\x8B \xEF\xBC\x81\xE3\x81\x86";
+			const FontData cjk = MakeCjkFont();
+			const std::array<const FontData*, 1> cjkChain = { &cjk };
+			CHECK(MeasureLineRanges(cjkChain, closing, 30.0f) == LineRanges{ { 0, 9 }, { 10, 16 } });
+			FontData cjkWith = MakeCjkFont();
+			cjkWith.Glyphs.push_back(FontGlyph{ .Codepoint = 0x200B, .Advance = 0.0f });
+			std::ranges::sort(cjkWith.Glyphs, {}, &FontGlyph::Codepoint);
+			REQUIRE(ValidateFontData(cjkWith).has_value());
+			const std::array<const FontData*, 1> cjkWithChain = { &cjkWith };
+			CHECK(MeasureLineRanges(cjkWithChain, closing, 30.0f) == LineRanges{ { 0, 9 }, { 10, 16 } });
+			// At a paragraph's start, at its end, right after a line feed, and alone: its bytes stay on their line.
+			CHECK(MeasureLineRanges(withoutChain, "\xE2\x80\x8B"
+												  "ABAB",
+					  20.0f)
+				== LineRanges{ { 0, 7 } });
+			CHECK(MeasureLineRanges(withoutChain, "ABAB\xE2\x80\x8B", 20.0f) == LineRanges{ { 0, 7 } });
+			CHECK(MeasureLineRanges(withoutChain, "AB\n\xE2\x80\x8B"
+												  "AB",
+					  20.0f)
+				== LineRanges{ { 0, 2 }, { 3, 8 } });
+			CHECK(MeasureLineRanges(withoutChain, "\xE2\x80\x8B", 20.0f) == LineRanges{ { 0, 3 } });
+			// Unwrapped, nothing changes.
+			CHECK(MeasureText(withoutChain, text, { .Size = 10.0f, .MaxWidth = 20.0f }).Lines.size() == 1u);
+		}
+
+		// Decision 3C: a mandatory opportunity inside a paragraph (after U+2029, class BK) is read as allowed, so a wrapped
+		// paragraph takes it only when its line would not fit, and only a line feed forces a line.
+		TEST_CASE("TextMeasurement: a mandatory break inside a wrapped paragraph is an ordinary opportunity")
+		{
+			const FontData font = MakeBidiFont();
+			const std::array<const FontData*, 1> chain = { &font };
+			// "A<U+2029>B": A 5 pixels, the separator 2.5, B 6.
+			CHECK(MeasureLineRanges(chain, "A\xE2\x80\xA9"
+										   "B",
+					  100.0f)
+				== LineRanges{ { 0, 5 } });
+			CHECK(MeasureLineRanges(chain, "A\xE2\x80\xA9"
+										   "B",
+					  8.0f)
+				== LineRanges{ { 0, 4 }, { 4, 5 } });
+		}
+
+		TEST_CASE("TextMeasurement: Latin text breaks at its spaces as before, the break space belonging to neither line")
+		{
+			const FontData font = MakeFont();
+			const std::array<const FontData*, 1> chain = { &font };
+			// "AB A BAB  ABBA" (A 5, B 6, a space 2.5 pixels, AB kerned by -1) within 20: "AB A" ends before the space at byte 4,
+			// which neither line keeps; "BAB " keeps the first space of the run and breaks at the second (byte 9), the last
+			// space whose line fits; "ABBA", wider than 20, breaks between its glyphs, since UAX #14 adds no opportunity inside
+			// a word.
+			CHECK(MeasureLineRanges(chain, "AB A BAB  ABBA", 20.0f) == LineRanges{ { 0, 4 }, { 5, 9 }, { 10, 13 }, { 13, 14 } });
+			// Within 17 only the first space of the run fits: the second starts the next line, where " AB" leaves no room for
+			// the last B.
+			CHECK(MeasureLineRanges(chain, "AB A BAB  ABBA", 17.0f) == LineRanges{ { 0, 2 }, { 3, 4 }, { 5, 8 }, { 9, 12 }, { 12, 14 } });
+			// Leading spaces are no break, and one line holds everything that fits.
+			CHECK(MeasureLineRanges(chain, "  AB A", 40.0f) == LineRanges{ { 0, 6 } });
+			CHECK(MeasureLineRanges(chain, "  AB A", 15.0f) == LineRanges{ { 0, 4 }, { 5, 6 } });
+		}
+
+		TEST_CASE("TextMeasurement: a hyphenated word may break after its hyphen")
+		{
+			const FontData font = MakeHyphenFont();
+			const std::array<const FontData*, 1> chain = { &font };
+			// "AB-BAB": "AB-" is 13 pixels, "AB-B" 19 and the whole 24. Within 21 the line ends after the hyphen, which it keeps,
+			// rather than between B and A, where the word alone would have broken.
+			CHECK(MeasureLineRanges(chain, "AB-BAB", 21.0f) == LineRanges{ { 0, 3 }, { 3, 6 } });
+			// A hyphen that starts a word (after a space) gives no opportunity after it (rule LB20a): "-BA" stays whole.
+			CHECK(MeasureLineRanges(chain, "A -BA", 14.0f) == LineRanges{ { 0, 1 }, { 2, 5 } });
+		}
+
+		// Inter's default features join "->" into one glyph (its contextual arrow), one shaped cluster of two codepoints, and
+		// UAX #14 allows a break after the hyphen, inside it.
+		TEST_CASE("TextMeasurement: an opportunity inside a shaped cluster is never taken")
+		{
+			Result<Buffer> source = FileSystem::ReadFile(Test::GetRepositoryRoot() / "Resources/Fonts/Inter-Regular.ttf");
+			REQUIRE_MESSAGE(source.has_value(), source.error().ToString());
+			FontBakeReport report;
+			const Result<FontData> font = FontImporter::Bake(*source, {}, "Inter-Regular.ttf", report);
+			REQUIRE_MESSAGE(font.has_value(), font.error().ToString());
+			const std::array<const FontData*, 1> chain = { &*font };
+
+			// "x->y->z->w": an opportunity after each hyphen and none elsewhere, each arrow one cluster.
+			constexpr std::string_view Text = "x->y->z->w";
+			std::vector<uint32_t> codepoints;
+			for (const char character : Text)
+				codepoints.push_back(static_cast<unsigned char>(character));
+			const std::vector<TextLineBreak> breaks = FindTextLineBreaks(codepoints);
+			const TextMeasurement unwrapped = MeasureText(chain, Text, { .Size = 20.0f });
+			std::vector<uint32_t> clusterBegins;
+			for (const TextMeasuredCluster& cluster : unwrapped.Clusters)
+				clusterBegins.push_back(cluster.ByteBegin);
+			std::ranges::sort(clusterBegins);
+			for (const uint32_t hyphen : { 1u, 4u, 7u })
+			{
+				CAPTURE(hyphen);
+				REQUIRE(breaks[hyphen] == TextLineBreak::Allowed);
+				REQUIRE(std::ranges::any_of(unwrapped.Clusters, [hyphen](const TextMeasuredCluster& cluster)
+				{
+					return cluster.ByteBegin == hyphen && cluster.ByteEnd == hyphen + 2;
+				}));
+			}
+
+			// At every width the lines start where clusters start, never at an arrow's '>'.
+			size_t wrappedWidths = 0;
+			for (int width = 1; width <= 160; ++width)
+			{
+				const auto maxWidth = static_cast<float>(width);
+				CAPTURE(maxWidth);
+				const TextMeasurement wrapped = MeasureText(chain, Text, { .Size = 20.0f, .Wrap = TextWrap::Word, .MaxWidth = maxWidth });
+				wrappedWidths += wrapped.Lines.size() > 1 ? 1 : 0;
+				for (size_t line = 1; line < wrapped.Lines.size(); ++line)
+				{
+					CAPTURE(line);
+					const uint32_t begin = wrapped.Lines[line].ByteBegin;
+					CHECK(std::ranges::binary_search(clusterBegins, begin));
+					CHECK(begin != 2u);
+					CHECK(begin != 5u);
+					CHECK(begin != 8u);
+				}
+			}
+			CHECK(wrappedWidths > 0u);
 		}
 
 		// C22.3 (Docs/Decisions/0033-m22-contract.md decisions 43 and 48; stream S): clusters and carets, shaping and bidi.

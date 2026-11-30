@@ -123,6 +123,9 @@
 		],
 		"meshoptimizer": [
 			"Vendor/meshoptimizer/src"
+		],
+		"libunibreak": [
+			"Vendor/libunibreak/src"
 		]
 	},
 	"GlobalThirdParty": {
@@ -317,14 +320,20 @@
 				"Asset",
 				"ShaderShared"
 			],
-			"Notes": "M22 (C22.3, Docs/Decisions/0033-m22-contract.md decisions 41 and 43): HarfBuzz and SheenBidi are private to the text-measurement layer (shaping and bidirectional runs), so no public Renderer header exposes their types.",
+			"Notes": "M22 (C22.3, Docs/Decisions/0033-m22-contract.md decisions 41 and 43): HarfBuzz and SheenBidi are private to the text-measurement layer (shaping and bidirectional runs), so no public Renderer header exposes their types. M53 (Docs/Decisions/0072-m53-fonts-from-text.md decision 3): libunibreak, the UAX #14 line breaker, which only Renderer/TextLineBreaks.cpp includes.",
 			"ThirdParty": {
 				"Public": [
 					"NVRHI"
 				],
 				"Private": [
 					"HarfBuzz",
-					"SheenBidi"
+					"SheenBidi",
+					"libunibreak"
+				]
+			},
+			"RestrictedThirdParty": {
+				"libunibreak": [
+					"Engine/Source/Engine/Renderer/TextLineBreaks.cpp"
 				]
 			}
 		},

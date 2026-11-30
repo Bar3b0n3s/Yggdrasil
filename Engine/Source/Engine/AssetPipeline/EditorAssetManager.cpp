@@ -50,6 +50,8 @@ namespace Engine {
 		{
 			AssetRef<Asset> Value{};
 			uint64_t ContentHash = 0;
+			// M53 (Docs/Decisions/0072-m53-fonts-from-text.md decision 3I): the cooked artifact's size in bytes (GetCookedSize).
+			uint64_t CookedBytes = 0;
 		};
 
 		// The last import attempt of one source, the inputs it was based on and what it produced.
@@ -1316,7 +1318,7 @@ namespace Engine {
 				Self->ClearDiagnostics(artifact.Handle, ImportDiagnosticCodes);
 				if (loaded.Value != nullptr && loaded.ContentHash == hash)
 					continue;
-				loaded = { .Value = output.Decoded[index], .ContentHash = hash };
+				loaded = { .Value = output.Decoded[index], .ContentHash = hash, .CookedBytes = artifact.Cooked.size() };
 				Self->BumpVersion(artifact.Handle);
 				changed = true;
 			}
@@ -1588,7 +1590,7 @@ namespace Engine {
 				if (artifacts.empty())
 					return MakeError(ErrorCode::ImportFailed, "the built-in '{}' produced no artifact", entry.Path);
 				ENGINE_TRY_ASSIGN(AssetRef<Asset> asset, Specification.Loaders->Load(artifacts.front(), { .Registry = Specification.Registry, .Handle = entry.Handle }));
-				Loaded[entry.Handle] = { .Value = asset, .ContentHash = HashCookedArtifact(artifacts.front()) };
+				Loaded[entry.Handle] = { .Value = asset, .ContentHash = HashCookedArtifact(artifacts.front()), .CookedBytes = artifacts.front().size() };
 				return asset;
 			};
 			Result<AssetRef<Asset>> loaded = load();
@@ -2347,6 +2349,18 @@ namespace Engine {
 		if (loaded == m_State->Loaded.end() || loaded->second.Value == nullptr)
 			return MakeError(ErrorCode::NotFound, "the import of '{}' no longer produces asset {}", GetReferencePath(handle), handle.ToString());
 		return loaded->second.ContentHash;
+	}
+
+	uint64_t EditorAssetManager::GetCookedSize(AssetHandle handle) const
+	{
+		const auto loaded = m_State->Loaded.find(handle);
+		return loaded == m_State->Loaded.end() || loaded->second.Value == nullptr ? 0 : loaded->second.CookedBytes;
+	}
+
+	AssetRef<Asset> EditorAssetManager::FindPublished(AssetHandle handle) const
+	{
+		const auto loaded = m_State->Loaded.find(handle);
+		return loaded == m_State->Loaded.end() ? AssetRef<Asset>{} : loaded->second.Value;
 	}
 
 	std::vector<AssetDiagnostic> EditorAssetManager::FindReferencedAssetErrors(const Json& document, const IFieldSchemaSource* schemas) const

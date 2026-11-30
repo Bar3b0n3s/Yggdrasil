@@ -48,7 +48,13 @@
 //      its font's FindGlyphByIndex (a glyph the font did not bake is skipped and counted in SkippedCodepoints); a run
 //      whose font has none is laid out codepoint by codepoint with the font's kerning pairs, as W22.1 lays out every
 //      text;
-//   5. breaks lines as W22.1 does, in logical order, at the spaces between clusters, with the shaped advances;
+//   5. breaks lines in logical order with the shaped advances, at UAX #14's line-break opportunities (M53,
+//      Docs/Decisions/0072-m53-fonts-from-text.md decision 3C; Renderer/TextLineBreaks.h) between clusters, computed only
+//      for a paragraph that wraps: between words, after a hyphen or a dash before letters, around ideographs, kana and
+//      emoji, and never before a closing mark, an exclamation or a small kana or after an opening bracket (the kinsoku
+//      that UAX #14 holds). An opportunity after spaces keeps W22.1's space handling (the break space belongs to neither
+//      line); any other keeps every byte. The last opportunity whose line fits wins, else the first, else (nothing
+//      fits) the break between two clusters;
 //   6. reorders each line into visual order (UAX #9 rules L1 and L2) and aligns it by Alignment within the block (M38's
 //      Start and End, Docs/Decisions/0055-m38-runtime-locale.md decision 11, by the base level step 2 resolved for the
 //      line's paragraph: Start is Left for a left-to-right paragraph and Right for a right-to-left one, End the opposite).
@@ -71,7 +77,9 @@ namespace Engine {
 	enum class TextWrap : uint8_t
 	{
 		None, // lines break only at line feeds
-		Word  // also before a word that would end beyond MaxWidth; a word wider than MaxWidth breaks between glyphs
+		// Also at the last UAX #14 line-break opportunity (between words, between ideographs, ...; M53) whose line fits
+		// MaxWidth; a word wider than MaxWidth breaks between glyphs.
+		Word
 	};
 
 	// The base direction of a text block's paragraphs (the bidirectional algorithm's paragraph level, C22.3): left-to-right

@@ -542,11 +542,27 @@ Returns the string of key in the locale. A key the table lacks, an asset that is
 
 All modes; Runtime|Test; pure/read.
 
+### Loc.GetKeys
+
+`(table: AssetRef) -> {string}`
+
+Returns every key of the string table, sorted by their bytes (not the file's order). An asset that is not a string table, or a table that fails to load, raises a located error naming it, as in Get.
+
+All modes; Runtime|Test; pure/read.
+
 ### Loc.GetLocale
 
 `() -> string`
 
 Returns the session's locale that lookups use: the one it started in, or the last Loc.SetLocale's; empty reads every table's fallback locale.
+
+All modes; Runtime|Test; pure/read.
+
+### Loc.GetLocales
+
+`(table: AssetRef) -> {string}`
+
+Returns the string table's locales in its order, its fallback locale first, such as for a language menu. An asset that is not a string table, or a table that fails to load, raises a located error naming it, as in Get.
 
 All modes; Runtime|Test; pure/read.
 
@@ -7168,7 +7184,7 @@ All modes; Runtime|Test; pure/read; setter mutates.
 
 `boolean`
 
-Whether lines break at spaces to fit the rectangle's width.
+Whether lines break at UAX #14's line-break opportunities, such as between words and between ideographs, to fit the rectangle's width.
 
 All modes; Runtime|Test; pure/read; setter mutates.
 

@@ -10,6 +10,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <span>
+#include <string>
 #include <string_view>
 #include <vector>
 
@@ -27,6 +28,12 @@ namespace Engine {
 	// The largest atlas side a font bakes into: a character set whose glyphs do not pack into a square of this side is
 	// ImportFailed, before any glyph is rasterized (FontImporter::Bake).
 	inline constexpr uint32_t MaxFontAtlasSize = 16384;
+	// M53 (Docs/Decisions/0072-m53-fonts-from-text.md decision 3D): the most string tables and locales a font gathers its
+	// characters from, and the most bytes of its Characters (a string table value's bound, MaxStringTableValueBytes). The
+	// baked set beyond ASCII and Latin-1 holds at most MaxFontRangeCodepoints codepoints, gathered ones included.
+	inline constexpr size_t MaxFontStringTables = 64;
+	inline constexpr size_t MaxFontLocales = 64;
+	inline constexpr size_t MaxFontCharacterBytes = 16384;
 
 	// Registry struct "FontCharacterRange": an inclusive range of codepoints, MinFontRangeCodepoint <= First <= Last <=
 	// MaxFontRangeCodepoint (located Validation errors otherwise).
@@ -49,6 +56,23 @@ namespace Engine {
 		// /Fallbacks otherwise. Cooked into FontData::Fallbacks and recorded as the import's dependencies (Import.Dependencies),
 		// so an export that prunes keeps them; a fallback need not exist when the font is imported.
 		std::vector<TypedAssetHandle<AssetType::Font>> Fallbacks{};
+		// M53 (Docs/Decisions/0072-m53-fonts-from-text.md decision 3D; registered after Fallbacks, with the importer's version
+		// 6): the string tables whose text the font bakes, at most MaxFontStringTables, none null (located Validation errors
+		// under /StringTables). The import gathers every string Loc.Get can return from each in the chosen Locales: an entry's
+		// value for the locale, or its fallback locale's when it has none. Each must be a standalone StringTable asset whose
+		// source parses (a located Validation error under /StringTables/<index> otherwise, the table's own error in its
+		// message). Its source is read through the import (ImportContext::ReadDependency, after FindAsset), so editing,
+		// moving or deleting it reimports the font; no table is one of the font's dependency files or of its
+		// Import.Dependencies, since the cooked font references none.
+		std::vector<TypedAssetHandle<AssetType::StringTable>> StringTables{};
+		// The locales whose strings are gathered, each matching a table's locale exactly ignoring ASCII case: at most
+		// MaxFontLocales, each a locale tag (IsLocaleTag) unique ignoring ASCII case, and none without StringTables (located
+		// under /Locales); a locale no listed table holds is located under /Locales/<index> at import. Empty: every locale
+		// of each table.
+		std::vector<std::string> Locales{};
+		// Characters baked besides the tables' (a UI's literal texts): well-formed UTF-8 of at most MaxFontCharacterBytes bytes,
+		// located under /Characters otherwise.
+		std::string Characters{};
 	};
 
 	// What one FontImporter::Bake measured and did: the bound on its work, which the tests read.
@@ -92,7 +116,14 @@ namespace Engine {
 	// the metrics, no hinting; ImportFailed when it fails or exceeds MaxFontShapingSourceSize); and cooks the settings'
 	// Fallbacks, which it records as the import's dependencies. So a font whose shaping adds no glyph keeps version 4's
 	// atlas byte for byte, one whose added glyphs fit keeps every codepoint glyph where version 4 put it, and every
-	// codepoint glyph keeps version 4's field.
+	// codepoint glyph keeps version 4's field. Version 6 (M53, Docs/Decisions/0072-m53-fonts-from-text.md decisions 3D to
+	// 3F): the settings StringTables, Locales and Characters. The character set is ASCII and Latin-1, Ranges, Characters'
+	// codepoints and the codepoints of the strings gathered from the tables (FontImportSettings::StringTables), controls
+	// (U+0000 to U+001F, U+007F to U+009F) left out, sorted and unique, so the bake is order-free; beyond ASCII and Latin-1
+	// it holds at most MaxFontRangeCodepoints codepoints (a Validation error located under /StringTables, or /Characters
+	// for a font without tables). Glyphs, their kerning (ASCII and Latin-1's alone), the closure, the packer and the subset
+	// are version 5's, so a font with unchanged settings bakes version 5's FontData payload byte for byte; only the cooked
+	// header's importer version moves.
 	// Inter, the built-in default font, gains the glyphs its default features reach from ASCII and Latin-1 (contextual
 	// alternates, and the fraction forms of frac, numr and dnom, among them), so its atlas changes deliberately
 	// (Docs/Decisions/0033-m22-contract.md decision 44, the lead's decision 2 of the review of C22.3).
@@ -100,7 +131,7 @@ namespace Engine {
 	{
 	public:
 		static constexpr std::string_view Id = "Font";
-		static constexpr uint32_t Version = 5;
+		static constexpr uint32_t Version = 6;
 
 		[[nodiscard]] std::string_view GetId() const override { return Id; }
 		[[nodiscard]] uint32_t GetVersion() const override { return Version; }
@@ -112,13 +143,17 @@ namespace Engine {
 		[[nodiscard]] Result<ImportResult> Import(ImportContext& context, const AssetMetadata& metadata) const override;
 
 		// Bakes the font `source` with `settings` into the FontData that Import cooks (`name`, the source's path, names it in
-		// errors), recording its work in `report`. Every glyph's distance-field box (its outline's bounding box at PixelSize
-		// with Spread pixels around it, TrueTypeFont::GetGlyphSdfBox) is measured and the boxes are packed before any field
-		// is rasterized, so a character set that cannot fit a MaxFontAtlasSize atlas is ImportFailed with no field computed
+		// errors), recording its work in `report`. The character set takes the settings' Ranges and Characters, and
+		// `gathered`'s codepoints besides (M53: Import's, from the string tables; Bake reads no table itself). Every glyph's
+		// distance-field box (its outline's bounding box at PixelSize with Spread pixels around it,
+		// TrueTypeFont::GetGlyphSdfBox) is measured and the boxes are packed before any field is rasterized, so a character
+		// set that cannot fit a MaxFontAtlasSize atlas is ImportFailed with no field computed
 		// (Docs/Decisions/0033-m22-contract.md's W22.1 review: a large Ranges at a large PixelSize and Spread would otherwise
 		// rasterize gigabytes before failing). Errors: those of Import's bake (ImportFailed for an unreadable font, a glyph
-		// box over 2048 pixels on a side, no glyph of the character set, or glyphs that do not fit). Pure and thread-safe.
-		[[nodiscard]] static Result<FontData> Bake(std::span<const std::byte> source, const FontImportSettings& settings, std::string_view name, FontBakeReport& report);
+		// box over 2048 pixels on a side, no glyph of the character set, or glyphs that do not fit; Validation for a set beyond
+		// ASCII and Latin-1 of more than MaxFontRangeCodepoints codepoints). Pure and thread-safe.
+		[[nodiscard]] static Result<FontData> Bake(std::span<const std::byte> source, const FontImportSettings& settings, std::string_view name, FontBakeReport& report,
+			std::span<const uint32_t> gathered = {});
 
 		// Bounds-check the sfnt structure before an external font rasterizer reads the same source bytes. Reuses the
 		// importer's checks without baking an atlas (ValidateTrueTypeTables: the tables, every TrueType glyph outline, and
@@ -127,7 +162,8 @@ namespace Engine {
 		// (Dear ImGui's atlas builder rasterizes and kerns with stb_truetype itself) still needs trusted font resources.
 		[[nodiscard]] static Status ValidateSource(std::span<const std::byte> source);
 
-		// Registers FontCharacterRange and FontImportSettings.
+		// Registers FontCharacterRange and FontImportSettings (RegisterAssetTypes registers the StringTable type its
+		// StringTables name).
 		static void RegisterTypes(TypeRegistry& registry);
 	};
 

@@ -1,0 +1,30 @@
+{
+	"Format": "StringTable",
+	"Version": 1,
+	"Locales": ["en", "he", "ja"],
+	"Entries": [
+		{
+			"Key": "Greeting",
+			"Values": {
+				"en": "Hello",
+				"he": "שלום",
+				"ja": "こんにちは"
+			}
+		},
+		{
+			"Key": "Title",
+			"Values": {
+				"en": "Fonts",
+				"he": "גופן",
+				"ja": "フォント"
+			}
+		},
+		{
+			"Key": "Farewell",
+			"Values": {
+				"en": "Goodbye",
+				"ja": "さようなら"
+			}
+		}
+	]
+}

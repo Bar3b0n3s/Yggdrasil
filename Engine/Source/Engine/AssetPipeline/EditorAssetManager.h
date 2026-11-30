@@ -213,6 +213,14 @@ namespace Engine {
 		// for the null handle, a procedural built-in and a dependency file; NotFound for an unknown handle; the remembered
 		// failure of a source whose import failed with nothing published; the import's errors.
 		[[nodiscard]] Result<uint64_t> GetCookedHash(AssetHandle handle) override;
+		// M53 (Docs/Decisions/0072-m53-fonts-from-text.md decision 3I): the size in bytes of the cooked artifact published for
+		// `handle` (the one Load returns: the last good one after a failed reimport; a File or Generated built-in's once it
+		// has loaded). Never imports: 0 when nothing is published (an asset not imported yet, an import that failed with
+		// nothing published, a dependency file, a procedural built-in, the null or an unknown handle).
+		[[nodiscard]] uint64_t GetCookedSize(AssetHandle handle) const;
+		// M53 (decision 3I): the asset published for `handle`, what Load would return without importing, or null when nothing
+		// is published (as GetCookedSize). Neither imports nor counts as a load (no load observer call).
+		[[nodiscard]] AssetRef<Asset> FindPublished(AssetHandle handle) const;
 		// World Tree brief 14 (§12.4: editor play refuses only a scene that references an asset in error): the diagnostics of
 		// GetErrorDiagnostics that name an asset the canonical scene or prefab document `document` (SceneSerializer's
 		// "Entities", each with "Components") reaches, in GetDiagnostics' order. It reaches the assets its components

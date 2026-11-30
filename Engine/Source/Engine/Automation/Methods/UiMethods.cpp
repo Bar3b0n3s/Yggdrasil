@@ -238,11 +238,13 @@ namespace Engine {
 		}
 
 		// M25's F02 (Docs/Decisions/0036-m25-tetris-pixel-art.md): a text's box in its element's pixels, and whether it reaches
-		// beyond the element's rectangle by more than UiTextOverflowTolerance.
+		// beyond the element's rectangle by more than UiTextOverflowTolerance; M53 (decision 3H): its lines' texts, each cut to
+		// MaxUiTreeTextBytes.
 		struct UiTreeTextBox
 		{
 			UiPixelRect Bounds{};
 			bool Overflows = false;
+			std::vector<std::string> Lines{};
 		};
 
 		// The horizontal alignment a text draw item lays its lines out with (the Ui pass's rule: Start left, Center centred, End
@@ -326,8 +328,8 @@ namespace Engine {
 		// font's chain (ResolveUiTreeFontChain) at its FontSize and LineSpacing, wrapped at and aligned within its rectangle's width,
 		// the block aligned vertically in its rectangle; a focused text input's block as tall as a line at least and moved the
 		// least that keeps its caret inside the rectangle when it does not wrap (C22.3's caret rule). The box runs from the
-		// lines' leftmost pen start to their rightmost advance end, and from the block's top to its bottom. nullopt for an item
-		// that lays out no line (an empty text, or no font).
+		// lines' leftmost pen start to their rightmost advance end, and from the block's top to its bottom; the lines are each
+		// measured line's bytes of the item's text (M53). nullopt for an item that lays out no line (an empty text, or no font).
 		static std::optional<UiTreeTextBox> MeasureUiTreeText(const UiDrawItem& item, AssetManager& assets)
 		{
 			if (item.Text.empty() || !(item.FontSize > 0.0f) || !(item.LineSpacing > 0.0f) || !std::isfinite(item.FontSize) || !std::isfinite(item.LineSpacing))
@@ -372,7 +374,12 @@ namespace Engine {
 			const glm::vec2 max(topLeft.x + right, topLeft.y + measured.Size.y);
 			const bool overflows = min.x < item.Min.x - UiTextOverflowTolerance || min.y < item.Min.y - UiTextOverflowTolerance
 				|| max.x > item.Max.x + UiTextOverflowTolerance || max.y > item.Max.y + UiTextOverflowTolerance;
-			return UiTreeTextBox{ .Bounds = MakeUiPixelRect(min, max), .Overflows = overflows };
+			std::vector<std::string> lines;
+			lines.reserve(measured.Lines.size());
+			const std::string_view text = item.Text;
+			for (const TextMeasuredLine& line : measured.Lines)
+				lines.push_back(CutUiText(text.substr(line.ByteBegin, line.ByteEnd - line.ByteBegin), MaxUiTreeTextBytes));
+			return UiTreeTextBox{ .Bounds = MakeUiPixelRect(min, max), .Overflows = overflows, .Lines = std::move(lines) };
 		}
 
 		// The text boxes of the elements of `table` (a layout of `scene`) that draw text, by entity: the draw items
@@ -679,6 +686,7 @@ namespace Engine {
 				{
 					entry.TextBounds = textBox->Bounds;
 					entry.TextOverflows = textBox->Overflows;
+					entry.Lines = textBox->Lines;
 				}
 				entry.Active = active;
 				result.Elements.push_back(std::move(entry));
@@ -804,7 +812,11 @@ namespace Engine {
 				"lists, laid out and measured as if it were active.")
 			.Field("presentationText", &UiTreeEntry::PresentationText,
 				"The play session's presentation text of its UiText (UiText:SetPresentationText), cut as text is, which it draws in place of "
-				"text (textBounds measures what it draws); empty when none is set and in the edit scene. Never serialized or hashed.");
+				"text (textBounds measures what it draws); empty when none is set and in the edit scene. Never serialized or hashed.")
+			.Field("lines", &UiTreeEntry::Lines,
+				"The lines of the text it draws (its presentationText when set) as laid out in rect, each line's bytes cut as text is: without "
+				"the line feed or the space the line broke at, so lines wrapped at UAX #14's other opportunities (between ideographs, after a "
+				"hyphen) join to the text; empty when it draws none (as textBounds).");
 
 		registry.Struct<UiTreeParams>("UiTreeParams", "The params of ui.tree.")
 			.Field("canvas", &UiTreeParams::Canvas, "An entity with a UiCanvas whose UI alone is listed; omitted: every canvas.")

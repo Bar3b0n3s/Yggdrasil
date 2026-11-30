@@ -701,6 +701,11 @@
 			"Renderer": "none"
 		},
 		{
+			"File": "FontsFromText.jsonl",
+			"IdSeed": 5001,
+			"Renderer": "none"
+		},
+		{
 			"File": "Suites.jsonl",
 			"IdSeed": 1515,
 			"Renderer": "none"

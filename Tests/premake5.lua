@@ -95,3 +95,4 @@ project "Tests"
 	UseRecast()
 	UseDetour()
 	UseMeshOptimizer()
+	UseLibunibreak()

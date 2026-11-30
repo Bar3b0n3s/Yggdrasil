@@ -13,7 +13,7 @@ second byte-identical copy of each imported file. Each copy, in either place, is
 here. The third-party copies are those of the pinned fixtures below: every copy of the OpenType font fixture
 (`Inter-Regular.otf`) and of the Noto font fixtures (SIL OFL 1.1, whose full texts their sections hold) in
 `Scaffold/Sources/Fonts/` or imported from there into `Assets/` (today `Assets/Formats/Fonts/`, `Assets/Ui/Fonts/`,
-`Assets/Ui/FallbackFonts/` and `Assets/Fonts/GoldenUiScripts/`), `Projects/FeatureTest/Assets/Formats/Audio/Tone.mp3` and
+`Assets/Ui/FallbackFonts/`, `Assets/Fonts/GoldenUiScripts/` and `Assets/Fonts/FontsFromText/`), `Projects/FeatureTest/Assets/Formats/Audio/Tone.mp3` and
 `Projects/FeatureTest/Assets/Formats/Audio/Tone.ogg` (public domain) and `Projects/FeatureTest/Assets/Formats/Audio/Water.opus`
 (CC0 1.0, the Ogg Opus fixture), with their `Scaffold/Sources/Audio/` counterparts; every other copy is first-party.
 
@@ -636,4 +636,60 @@ INCLUDING ANY GENERAL, SPECIAL, INDIRECT, INCIDENTAL, OR CONSEQUENTIAL
 DAMAGES, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING
 FROM, OUT OF THE USE OR INABILITY TO USE THE FONT SOFTWARE OR FROM
 OTHER DEALINGS IN THE FONT SOFTWARE.
+```
+
+## Unicode line-break test (`Unicode/LineBreakTest.txt`)
+
+| | |
+|---|---|
+| Files | `Tests/Data/Unicode/LineBreakTest.txt` |
+| Origin | The Unicode Character Database 17.0.0, `LineBreakTest-17.0.0.txt` (dated 2025-07-24), downloaded unmodified from `https://www.unicode.org/Public/17.0.0/ucd/auxiliary/LineBreakTest.txt` on 2026-11-26 and renamed (M53, `Docs/Decisions/0072-m53-fonts-from-text.md` decision 5); byte-identical to the copy libunibreak 8.0.1 keeps in its `src/` (`Vendor/libunibreak/VENDOR.md`) |
+| Version | Unicode 17.0.0, UAX #14 revision 55 |
+| License | Unicode License v3 (`Unicode-3.0`), its text below (`https://www.unicode.org/license.txt`, which the file's header names through the Unicode terms of use) |
+| SHA-256 | `e69884e0dde6a8724873f885d68c52dc14518abf9ae4ca9e2283b8773db3b752` (3,166,819 bytes) |
+
+UAX #14's conformance test: 19,338 lines of hexadecimal codepoints with `÷` where a line may break and `×` where it may
+not, which "TextLineBreaks: every line of Unicode 17.0's LineBreakTest.txt gives its expected opportunities" reads
+(`Tests/Source/Engine/Renderer/TextLineBreaksTests.cpp`).
+
+```
+UNICODE LICENSE V3
+
+COPYRIGHT AND PERMISSION NOTICE
+
+Copyright © 1991-2026 Unicode, Inc.
+
+NOTICE TO USER: Carefully read the following legal agreement. BY
+DOWNLOADING, INSTALLING, COPYING OR OTHERWISE USING DATA FILES, AND/OR
+SOFTWARE, YOU UNEQUIVOCALLY ACCEPT, AND AGREE TO BE BOUND BY, ALL OF THE
+TERMS AND CONDITIONS OF THIS AGREEMENT. IF YOU DO NOT AGREE, DO NOT
+DOWNLOAD, INSTALL, COPY, DISTRIBUTE OR USE THE DATA FILES OR SOFTWARE.
+
+Permission is hereby granted, free of charge, to any person obtaining a
+copy of data files and any associated documentation (the "Data Files") or
+software and any associated documentation (the "Software") to deal in the
+Data Files or Software without restriction, including without limitation
+the rights to use, copy, modify, merge, publish, distribute, and/or sell
+copies of the Data Files or Software, and to permit persons to whom the
+Data Files or Software are furnished to do so, provided that either (a)
+this copyright and permission notice appear with all copies of the Data
+Files or Software, or (b) this copyright and permission notice appear in
+associated Documentation.
+
+THE DATA FILES AND SOFTWARE ARE PROVIDED "AS IS", WITHOUT WARRANTY OF ANY
+KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF
+MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT OF
+THIRD PARTY RIGHTS.
+
+IN NO EVENT SHALL THE COPYRIGHT HOLDER OR HOLDERS INCLUDED IN THIS NOTICE
+BE LIABLE FOR ANY CLAIM, OR ANY SPECIAL INDIRECT OR CONSEQUENTIAL DAMAGES,
+OR ANY DAMAGES WHATSOEVER RESULTING FROM LOSS OF USE, DATA OR PROFITS,
+WHETHER IN AN ACTION OF CONTRACT, NEGLIGENCE OR OTHER TORTIOUS ACTION,
+ARISING OUT OF OR IN CONNECTION WITH THE USE OR PERFORMANCE OF THE DATA
+FILES OR SOFTWARE.
+
+Except as contained in this notice, the name of a copyright holder shall
+not be used in advertising or otherwise to promote the sale, use or other
+dealings in these Data Files or Software without prior written
+authorization of the copyright holder.
 ```

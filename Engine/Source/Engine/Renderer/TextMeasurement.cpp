@@ -5,6 +5,7 @@
 #include "Engine/Core/Assert.h"
 #include "Engine/Core/Utf8.h"
 #include "Engine/Renderer/Private/TextShaping.h"
+#include "Engine/Renderer/TextLineBreaks.h"
 
 #include <algorithm>
 #include <array>
@@ -32,14 +33,22 @@
 // used, so identical input gives identical output in every configuration.
 //
 // The rules beside TextMeasurement.h's:
-//   - A break opportunity is a space cluster (U+0020 alone) preceded on its line by a cluster that is not a space; a
-//     line therefore never wraps before its first other cluster, and a wrap never leaves a line empty.
+//   - Break opportunities (M53, Docs/Decisions/0072-m53-fonts-from-text.md decision 3C) come from UAX #14 over the
+//     paragraph's drawn codepoints in logical order (Renderer/TextLineBreaks.h), computed only for a paragraph that wraps.
+//     A line may end before a cluster when the codepoint before the cluster's first has an Allowed or Mandatory
+//     opportunity after it (a mandatory one inside a paragraph is read as allowed: only a line feed forces a line), so an
+//     opportunity inside a shaped cluster is never taken. Opportunities count only once the line holds a cluster that is
+//     not a space (U+0020 alone): a line therefore never wraps before its first other cluster, and a wrap never leaves a
+//     line empty.
+//   - An opportunity after a run of space clusters is one break opportunity at each space of the run, in order (the
+//     spaces themselves, as before M53); any other opportunity is one before its cluster.
 //   - A cluster other than a space whose advance would end beyond MaxWidth (its pen, plus its kerning, plus its advance)
 //     ends the line before it once the line holds another cluster that is not a space: at the line's last break
 //     opportunity whose line, ended there, fits MaxWidth, else at its first break opportunity, else (a word wider than
 //     MaxWidth) between the two clusters. Spaces never end a line themselves, so trailing spaces may reach beyond MaxWidth.
-//   - The line ends before the break's space and the next one starts after it: that one space belongs to neither line
-//     (TextMeasuredLine's byte ranges), and further spaces of a run start the next line.
+//   - At a space opportunity the line ends before the break's space and the next one starts after it: that one space
+//     belongs to neither line (TextMeasuredLine's byte ranges), and further spaces of a run start the next line. At any
+//     other opportunity the line ends at its cluster's first byte and the next line starts there: every byte stays.
 //   - Lines of one paragraph partition its bytes (except the break spaces): skipped codepoints, carriage returns included,
 //     belong to the line around them. Kerning pairs two consecutive clusters without shaping data of one font and one
 //     embedding level on one line (two consecutive drawn codepoints: skipped codepoints keep it, as TextLayout's do); a
@@ -52,7 +61,12 @@
 //   - A cluster's extent on its line runs from its own origin (the pen where its glyphs start, after its kerning) to the
 //     origin of the cluster after it in visual order, or to the line's end, so a kerning pair narrows the earlier cluster.
 //   - Codepoints no font has (skipped) take no part in the bidirectional algorithm or shaping: the drawn codepoints are
-//     read as one text, which is what lets kerning and joining cross a skipped one.
+//     read as one text, which is what lets kerning and joining cross a skipped one. They take no part in line breaking
+//     either, except a zero-width space (U+200B), which draws nothing: the algorithm reads a skipped one after the drawn
+//     codepoint before it, so its opportunities are those of a font that bakes it (LB8's after it and its spaces before
+//     the rules that would forbid one there). At a paragraph's start, before any drawn codepoint, a skipped one gives
+//     none, where a baked one is a drawn cluster that can end a line drawing nothing else (M53, ADR 0072's W53.3 record
+//     and its review-fix section).
 
 namespace Engine {
 
@@ -66,6 +80,9 @@ namespace Engine {
 			uint32_t ByteEnd = 0; // ByteBegin plus its sequence's length
 			uint32_t Font = 0;
 			const FontGlyph* Glyph = nullptr; // its glyph in Font (FindGlyph)
+			// M53 (ADR 0072's W53.3 record): a zero-width space no font draws follows it, which the line-break algorithm
+			// reads after it.
+			bool ZeroWidthSpaceAfter = false;
 		};
 
 		// The text between two line feeds: its drawn codepoints and its bytes (without the line feed).
@@ -147,6 +164,7 @@ namespace Engine {
 		static constexpr uint32_t SpaceCodepoint = 0x20;
 		static constexpr uint32_t LineFeedCodepoint = 0x0A;
 		static constexpr uint32_t CarriageReturnCodepoint = 0x0D;
+		static constexpr uint32_t ZeroWidthSpaceCodepoint = 0x200B;
 		static constexpr size_t MaxMeasuredBytes = std::numeric_limits<uint32_t>::max();
 		// The script a run without a script run gets (TextShaping.h never leaves one).
 		static constexpr uint32_t UnknownScriptTag = 0x5A7A7A7A; // 'Zzzz'
@@ -227,6 +245,9 @@ namespace Engine {
 				const auto drawn = FindDrawingFont(fonts, codepoint, previousFont);
 				if (!drawn.has_value())
 				{
+					// A zero-width space draws nothing, so its glyph never decides the break it marks.
+					if (codepoint == ZeroWidthSpaceCodepoint && !paragraphs.back().Codepoints.empty())
+						paragraphs.back().Codepoints.back().ZeroWidthSpaceAfter = true;
 					++skipped;
 					previousFont.reset();
 					continue;
@@ -375,18 +396,31 @@ namespace Engine {
 			return FindKerning(*fonts[current.Font], previous.Codepoint, current.Codepoint) * size;
 		}
 
-		// Finds where the line of the paragraph's clusters that starts at `start` ends (the file comment's rules).
-		static LineBreak BreakLine(std::span<const FontData* const> fonts, std::span<const TextCluster> clusters, size_t start, uint32_t paragraphByteEnd,
-			const TextMeasureOptions& options, bool wrap)
+		// Whether a line may end after a codepoint with the opportunity `lineBreak` (a mandatory one is read as allowed).
+		[[nodiscard]] static bool IsBreakOpportunity(TextLineBreak lineBreak)
 		{
-			struct Opportunity
-			{
-				size_t Space = 0;
-			};
+			return lineBreak != TextLineBreak::None;
+		}
+
+		// Finds where the line of the paragraph's clusters that starts at `start` ends (the file comment's rules); `breaks` is
+		// the paragraph's UAX #14 opportunity after each drawn codepoint when `wrap` (FindTextLineBreaks), and `spacePens`
+		// scratch space.
+		static LineBreak BreakLine(std::span<const FontData* const> fonts, std::span<const TextCluster> clusters, std::span<const TextLineBreak> breaks,
+			size_t start, uint32_t paragraphByteEnd, const TextMeasureOptions& options, bool wrap, std::vector<float>& spacePens)
+		{
 			float pen = 0.0f;
 			bool hasContent = false;
-			std::optional<Opportunity> lastBreak;
+			std::optional<LineBreak> lastBreak;
 			std::optional<ShapedSegment> segment;
+			// The run of space clusters just before `index`: its first cluster, and the pen before each of its spaces.
+			size_t spaceRunStart = start;
+			spacePens.clear();
+			// The last opportunity whose line fits MaxWidth, else the first.
+			const auto consider = [&lastBreak, &options](const LineBreak& candidate, float width)
+			{
+				if (width <= options.MaxWidth || !lastBreak.has_value())
+					lastBreak = candidate;
+			};
 			for (size_t index = start; index < clusters.size(); ++index)
 			{
 				const TextCluster& cluster = clusters[index];
@@ -405,20 +439,35 @@ namespace Engine {
 				}
 				if (wrap && hasContent)
 				{
-					if (cluster.Space)
+					// The opportunity before this cluster: UAX #14's after the codepoint before its first (a line that holds a
+					// cluster other than a space has one before this cluster, so cluster.First > 0).
+					if (IsBreakOpportunity(breaks[cluster.First - 1]))
 					{
-						if (pen <= options.MaxWidth || !lastBreak.has_value())
-							lastBreak = Opportunity{ .Space = index };
+						if (spacePens.empty())
+							consider({ .End = index, .Resume = index, .ByteEnd = cluster.ByteBegin, .NextByteBegin = cluster.ByteBegin }, pen);
+						for (size_t space = 0; space < spacePens.size(); ++space)
+						{
+							const size_t breakSpace = spaceRunStart + space;
+							consider({ .End = breakSpace, .Resume = breakSpace + 1, .ByteEnd = clusters[breakSpace].ByteBegin, .NextByteBegin = clusters[breakSpace].ByteEnd },
+								spacePens[space]);
+						}
 					}
-					else if (next > options.MaxWidth)
+					if (!cluster.Space && next > options.MaxWidth)
 					{
 						if (lastBreak.has_value())
-						{
-							const TextCluster& space = clusters[lastBreak->Space];
-							return { .End = lastBreak->Space, .Resume = lastBreak->Space + 1, .ByteEnd = space.ByteBegin, .NextByteBegin = space.ByteEnd };
-						}
+							return *lastBreak;
 						return { .End = index, .Resume = index, .ByteEnd = cluster.ByteBegin, .NextByteBegin = cluster.ByteBegin };
 					}
+				}
+				if (cluster.Space)
+				{
+					if (spacePens.empty())
+						spaceRunStart = index;
+					spacePens.push_back(pen);
+				}
+				else
+				{
+					spacePens.clear();
 				}
 				if (segment.has_value())
 					segment->Units += cluster.AdvanceUnits;
@@ -606,6 +655,10 @@ namespace Engine {
 		const TextShaper shaper(fonts);
 		const std::vector<TextParagraph> paragraphs = Utils::DecodeText(fonts, measured, result.SkippedCodepoints);
 		std::vector<uint32_t> codepoints;
+		// The line-break algorithm's input: the drawn codepoints with each skipped zero-width space put back.
+		std::vector<uint32_t> breakInput;
+		std::vector<TextLineBreak> breaks;
+		std::vector<float> spacePens;
 		// M38 (decision 11): whether each line's paragraph resolved right to left, for Start and End.
 		std::vector<bool> rightToLeftLines;
 		for (const TextParagraph& paragraph : paragraphs)
@@ -615,12 +668,41 @@ namespace Engine {
 				codepoints.push_back(drawn.Codepoint);
 			const TextBidiParagraph bidi(codepoints, Utils::ToBidiDirection(options.Direction));
 			const ParagraphClusters clusters = Utils::BuildClusters(fonts, shaper, paragraph, codepoints, bidi, result.SkippedCodepoints);
+			// M53 (decision 3C): the line-break opportunities, only for a paragraph that wraps.
+			breaks.clear();
+			if (wrap)
+			{
+				// A zero-width space no font draws is put back after the drawn codepoint before it, so the algorithm sees what a
+				// font that bakes it gives: each drawn codepoint takes the opportunity after its zero-width space when one
+				// follows it (LB7 forbids a break before one, so its own is never lost) and its own otherwise.
+				breakInput.clear();
+				for (const DrawnCodepoint& drawn : paragraph.Codepoints)
+				{
+					breakInput.push_back(drawn.Codepoint);
+					if (drawn.ZeroWidthSpaceAfter)
+						breakInput.push_back(Utils::ZeroWidthSpaceCodepoint);
+				}
+				breaks = FindTextLineBreaks(breakInput);
+				if (breakInput.size() != paragraph.Codepoints.size())
+				{
+					// In place: a drawn codepoint's opportunity is never before its own index in `breaks`.
+					size_t position = 0;
+					for (size_t index = 0; index < paragraph.Codepoints.size(); ++index)
+					{
+						if (paragraph.Codepoints[index].ZeroWidthSpaceAfter)
+							++position;
+						breaks[index] = breaks[position];
+						++position;
+					}
+					breaks.resize(paragraph.Codepoints.size());
+				}
+			}
 
 			size_t start = 0;
 			uint32_t byteBegin = paragraph.ByteBegin;
 			while (true)
 			{
-				const LineBreak end = Utils::BreakLine(fonts, clusters.Clusters, start, paragraph.ByteEnd, options, wrap);
+				const LineBreak end = Utils::BreakLine(fonts, clusters.Clusters, breaks, start, paragraph.ByteEnd, options, wrap, spacePens);
 				const float top = static_cast<float>(result.Lines.size()) * pitch;
 				const LineLayout layout{ .Fonts = fonts, .Size = options.Size, .Baseline = top + ascent };
 				const size_t firstGlyph = result.Glyphs.size();
