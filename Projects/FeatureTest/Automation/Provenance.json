@@ -348,7 +348,7 @@
 		},
 		{
 			"Path": "Assets/Formats/Gltf/Attributes.gltf.meta",
-			"XXH64": "9df3cd28ced91780",
+			"XXH64": "e82697ab16f84a0b",
 			"Method": "asset.import",
 			"RequestId": 1,
 			"Client": "batch",
@@ -364,7 +364,7 @@
 		},
 		{
 			"Path": "Assets/Formats/Gltf/Box.glb.meta",
-			"XXH64": "924ae439f993b42f",
+			"XXH64": "7067c42c63bc648e",
 			"Method": "asset.import",
 			"RequestId": 13,
 			"Client": "batch",
@@ -380,7 +380,7 @@
 		},
 		{
 			"Path": "Assets/Formats/Gltf/Box.gltf.meta",
-			"XXH64": "9aa7a836d4736a19",
+			"XXH64": "15d962b92d3500e0",
 			"Method": "asset.import",
 			"RequestId": 14,
 			"Client": "batch",
@@ -396,7 +396,7 @@
 		},
 		{
 			"Path": "Assets/Formats/Gltf/DataUri.gltf.meta",
-			"XXH64": "39780cd2d85a704c",
+			"XXH64": "35714fdf600aecdc",
 			"Method": "asset.import",
 			"RequestId": 15,
 			"Client": "batch",
@@ -428,7 +428,7 @@
 		},
 		{
 			"Path": "Assets/Formats/Gltf/Textured.gltf.meta",
-			"XXH64": "860741e98c87431e",
+			"XXH64": "f50c28c0a7049d87",
 			"Method": "asset.import",
 			"RequestId": 16,
 			"Client": "batch",
@@ -2972,7 +2972,7 @@
 		},
 		{
 			"Path": "Assets/Models/Animation/Skinned.gltf.meta",
-			"XXH64": "b6a39071816de4d8",
+			"XXH64": "faaba60a65fa8983",
 			"Method": "asset.import",
 			"RequestId": 1,
 			"Client": "batch",
@@ -2988,7 +2988,7 @@
 		},
 		{
 			"Path": "Assets/Models/Animation/SkinnedRigs.gltf.meta",
-			"XXH64": "12910691d2642158",
+			"XXH64": "0e7c0a5fe069e399",
 			"Method": "asset.import",
 			"RequestId": 2,
 			"Client": "batch",
@@ -3068,7 +3068,7 @@
 		},
 		{
 			"Path": "Assets/Models/GoldenMeshLods/LodSphere.gltf.meta",
-			"XXH64": "7df4f8e42df4dada",
+			"XXH64": "51413fdf96b4f794",
 			"Method": "asset.import",
 			"RequestId": 2,
 			"Client": "batch",
@@ -3084,7 +3084,7 @@
 		},
 		{
 			"Path": "Assets/Models/GoldenMeshLods/LodTree.gltf.meta",
-			"XXH64": "e4b4a4e1586fb98d",
+			"XXH64": "f502103403c2380c",
 			"Method": "asset.import",
 			"RequestId": 1,
 			"Client": "batch",
@@ -3100,7 +3100,7 @@
 		},
 		{
 			"Path": "Assets/Models/GoldenSkinnedPose/Skinned.gltf.meta",
-			"XXH64": "b73a215aab1be355",
+			"XXH64": "a1af04d02b7e7337",
 			"Method": "asset.import",
 			"RequestId": 1,
 			"Client": "batch",
@@ -3116,7 +3116,7 @@
 		},
 		{
 			"Path": "Assets/Models/GoldenWind/LodTree.gltf.meta",
-			"XXH64": "3f6d6b814514c6ce",
+			"XXH64": "ab6c79ccee797405",
 			"Method": "asset.import",
 			"RequestId": 1,
 			"Client": "batch",
@@ -3132,7 +3132,7 @@
 		},
 		{
 			"Path": "Assets/Models/MeshLods/LodRock.gltf.meta",
-			"XXH64": "a97d60665f4425ac",
+			"XXH64": "c4c952677ecd294f",
 			"Method": "asset.import",
 			"RequestId": 2,
 			"Client": "batch",
@@ -3148,7 +3148,7 @@
 		},
 		{
 			"Path": "Assets/Models/MeshLods/LodSphere.gltf.meta",
-			"XXH64": "c1b199058dee4fbd",
+			"XXH64": "6e9ada5ae2ff019f",
 			"Method": "asset.import",
 			"RequestId": 3,
 			"Client": "batch",
@@ -3164,7 +3164,7 @@
 		},
 		{
 			"Path": "Assets/Models/MeshLods/LodTree.gltf.meta",
-			"XXH64": "273ad3a86d9c10bb",
+			"XXH64": "b330df7e5b0a2cbc",
 			"Method": "asset.import",
 			"RequestId": 1,
 			"Client": "batch",
@@ -8260,7 +8260,7 @@
 		},
 		{
 			"Path": "Assets/Tests/Replays/Animation.replay",
-			"XXH64": "ab9d65ef447300ab",
+			"XXH64": "4592358dd171ff0c",
 			"Method": "input.record",
 			"RequestId": 3,
 			"Client": "batch",
@@ -8276,7 +8276,7 @@
 		},
 		{
 			"Path": "Assets/Tests/Replays/BoneAttachments.replay",
-			"XXH64": "b47d9250cda4ec5d",
+			"XXH64": "eb2921258d0d156a",
 			"Method": "input.record",
 			"RequestId": 3,
 			"Client": "batch",
@@ -8740,7 +8740,7 @@
 		},
 		{
 			"Path": "Assets/Tests/Replays/Wind.replay",
-			"XXH64": "5038601d76fd1b52",
+			"XXH64": "79579d472b1299af",
 			"Method": "input.record",
 			"RequestId": 3,
 			"Client": "batch",
@@ -8756,7 +8756,7 @@
 		},
 		{
 			"Path": "Assets/Tests/Replays/WorldPause.replay",
-			"XXH64": "6ede32e7e9b0770b",
+			"XXH64": "8a0799f82322fcf5",
 			"Method": "input.record",
 			"RequestId": 3,
 			"Client": "batch",

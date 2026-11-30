@@ -56,6 +56,7 @@
 #include "Engine/Scene/Components/UiTextInputComponent.h"
 #include "Engine/Scene/Components/UiToggleComponent.h"
 #include "Engine/Scene/Entity.h"
+#include "Engine/Scene/FoliageValidation.h"
 #include "Engine/Scene/LoadReport.h"
 #include "Engine/Scene/Migrations.h"
 #include "Engine/Scene/NavigationValidation.h"
@@ -251,6 +252,11 @@ namespace Engine {
 			WaterInvalidCode,
 			WaterWavesTooSteepCode,
 			PhysicsBuoyancyInvalidCode,
+			// M49 (Scene/FoliageValidation.h, Docs/Decisions/0068-m49-scatter.md decision 3I), appended in train order (phase 9's
+			// ledger: after phase 8's PHYSICS_BUOYANCY_INVALID and the earlier phase 9 landers' codes), an array of its own
+			// (FoliageDiagnosticCodes).
+			FoliageInvalidCode,
+			FoliageOffTerrainCode,
 		};
 
 		// The documentation of every code, in ValidatorCodes order (M14, ADR 0022 decision 10): Docs/Reference/Validation.md, the
@@ -585,6 +591,14 @@ namespace Engine {
 				"with a Water. At run time the physics skips it and reports it once.",
 				"Make the RigidBody Dynamic with a box, sphere, capsule or convex mesh collider that is not a trigger, and set Water to an entity "
 				"with a Water component or to null." },
+			ValidationCodeInfo{ FoliageInvalidCode, "Warning", false,
+				"A Foliage's instances hold a layer the component does not define (past its Layers), or a layer whose Mesh is null: those instances "
+				"draw and collide nothing.",
+				"Add the missing layer to the Foliage or set the layer's Mesh; or clear the layer's instances with foliage.edit {tool: \"Clear\"}." },
+			ValidationCodeInfo{ FoliageOffTerrainCode, "Warning", false,
+				"Some instances of a Foliage layer stand outside the terrain, or more than 1 cm off its surface less the layer's SinkDepth: a resculpt "
+				"left them where they were, so they float or sink.",
+				"Snap them back onto the surface with foliage.edit {tool: \"Snap\", layer}, or erase them." },
 		};
 
 		// The code documentation lists exactly the codes, in order.
@@ -1516,6 +1530,24 @@ namespace Engine {
 			}
 		}
 
+		// The foliage checks of §13.7 (M49, Scene/FoliageValidation.h): FOLIAGE_INVALID and FOLIAGE_OFF_TERRAIN on each Foliage
+		// they name, its instances and its terrain's heightfield loaded through the editor's asset manager. Neither is fixable.
+		static void CheckFoliage(const EditorContext& editor, const CheckedScene& checked, std::vector<CollectedDiagnostic>& diagnostics)
+		{
+			AssetManager* assets = editor.GetEngine().GetAssetManager();
+			if (assets == nullptr)
+				return;
+			for (FoliageSceneIssue& issue : FindFoliageIssues(*checked.Target, *assets))
+			{
+				DiagnosticSite site;
+				site.File = checked.File;
+				site.Entity = FormatOptionalUUID(issue.Entity);
+				site.Component = issue.Component;
+				site.Field = issue.Field;
+				diagnostics.push_back(MakeDiagnostic(issue.Code, issue.Severity, std::move(issue.Message), site, std::move(issue.Hint), false));
+			}
+		}
+
 		static Status CheckRenderScene(const EditorContext& editor, const CheckedScene& checked, std::vector<CollectedDiagnostic>& diagnostics)
 		{
 			const auto render = EvaluateRenderSceneValidation(*checked.Target, *editor.GetEngine().GetAssetManager());
@@ -1819,6 +1851,8 @@ namespace Engine {
 			CheckSky(checked, diagnostics);
 			// M47 (phase 8's ledger: after M43's CheckStaticScenery and M45's CheckSky).
 			CheckWater(checked, diagnostics);
+			// M49 (phase 9's ledger: after M47's CheckWater and M50's CheckSubScenes).
+			CheckFoliage(editor, checked, diagnostics);
 			return CheckRenderScene(editor, checked, diagnostics);
 		}
 

@@ -53,7 +53,7 @@
 		{
 			"name": "asset_create",
 			"method": "asset.create",
-			"description": "Creates a material, a sound effect, a sprite sheet, a tilemap or a string table (with values over the defaults), an empty scene, a prefab of one empty root entity (no values: prefab.create saves a built entity as a prefab), a flat heightfield (no values: terrain.importHeightmap converts a heightmap into one and terrain.edit sculpts it) or a folder below Assets/, with its .meta and any missing parent folders, as one undoable command. A folder that already exists succeeds without a command (created: false), so a Folder op is needed only for an empty folder.",
+			"description": "Creates a material, a sound effect, a sprite sheet, a tilemap or a string table (with values over the defaults), an empty scene, a prefab of one empty root entity (no values: prefab.create saves a built entity as a prefab), a flat heightfield (no values: terrain.importHeightmap converts a heightmap into one and terrain.edit sculpts it), an empty foliage instance set (no values: foliage.edit places its instances) or a folder below Assets/, with its .meta and any missing parent folders, as one undoable command. A folder that already exists succeeds without a command (created: false), so a Folder op is needed only for an empty folder.",
 			"inputSchema": {
 				"$schema": "https://json-schema.org/draft/2020-12/schema",
 				"title": "AssetCreateParams",
@@ -62,14 +62,14 @@
 				"properties": {
 					"type": {
 						"description": "What to create.",
-						"enum": ["Material", "Scene", "Prefab", "SoundEffect", "Folder", "SpriteSheet", "Tilemap", "StringTable", "Heightfield"]
+						"enum": ["Material", "Scene", "Prefab", "SoundEffect", "Folder", "SpriteSheet", "Tilemap", "StringTable", "Heightfield", "Foliage"]
 					},
 					"path": {
-						"description": "The project-relative path below Assets/, with the type's extension (.material, .scene, .prefab, .sfx, .spritesheet, .tilemap, .stringtable; none for a folder); missing parent folders are created with it.",
+						"description": "The project-relative path below Assets/, with the type's extension (.material, .scene, .prefab, .sfx, .spritesheet, .tilemap, .stringtable, .heightfield, .foliage; none for a folder); missing parent folders are created with it.",
 						"type": "string"
 					},
 					"values": {
-						"description": "A Material's, a SoundEffect's, a SpriteSheet's, a Tilemap's or a StringTable's fields over the defaults (registry names, such as Roughness, Layers, which a sound effect needs, a sheet's Texture, Frames and Clips, whose frames must lie inside a texture that loads, a tilemap's CellSize, ChunkSize, Palette and Chunks, or a table's Locales and Entries; a material's maps, a sheet's Texture and a palette entry's Sheet take any asset reference: a handle, an Assets/ path or an engine:// path; a sheet's imported Texture is set to Compression None in the same step, so sprite art is never block-compressed). A Scene, a Prefab, a Heightfield and a Folder take no values and refuse them: a prefab is created with one empty root entity, and prefab.create saves an entity built in a scene, its components and children, as a prefab; a heightfield is created flat, and terrain.importHeightmap converts a heightmap into one and terrain.edit sculpts it."
+						"description": "A Material's, a SoundEffect's, a SpriteSheet's, a Tilemap's or a StringTable's fields over the defaults (registry names, such as Roughness, Layers, which a sound effect needs, a sheet's Texture, Frames and Clips, whose frames must lie inside a texture that loads, a tilemap's CellSize, ChunkSize, Palette and Chunks, or a table's Locales and Entries; a material's maps, a sheet's Texture and a palette entry's Sheet take any asset reference: a handle, an Assets/ path or an engine:// path; a sheet's imported Texture is set to Compression None in the same step, so sprite art is never block-compressed). A Scene, a Prefab, a Heightfield, a Foliage and a Folder take no values and refuse them: a prefab is created with one empty root entity, and prefab.create saves an entity built in a scene, its components and children, as a prefab; a heightfield is created flat, and terrain.importHeightmap converts a heightmap into one and terrain.edit sculpts it; a foliage instance set is created empty, and foliage.edit places its instances."
 					},
 					"dryRun": {
 						"description": "Validate and return the would-be result without applying anything.",
@@ -200,7 +200,7 @@
 					},
 					"type": {
 						"description": "Only assets of this type; None lists every type.",
-						"enum": ["None", "Scene", "Prefab", "Mesh", "Material", "Texture", "Environment", "AudioClip", "Script", "Font", "Replay", "SpriteSheet", "Tilemap", "StringTable", "Skeleton", "AnimationClip", "IrradianceVolume", "Lut", "Heightfield", "NavMesh"]
+						"enum": ["None", "Scene", "Prefab", "Mesh", "Material", "Texture", "Environment", "AudioClip", "Script", "Font", "Replay", "SpriteSheet", "Tilemap", "StringTable", "Skeleton", "AnimationClip", "IrradianceVolume", "Lut", "Heightfield", "NavMesh", "Foliage"]
 					},
 					"recursive": {
 						"description": "Also list the folders below dir.",
@@ -913,6 +913,81 @@
 			},
 			"mutates": true,
 			"supportsDryRun": true,
+			"timeoutSeconds": 60
+		},
+		{
+			"name": "foliage_edit",
+			"method": "foliage.edit",
+			"description": "Fills, paints, places, erases, snaps or clears one layer of an edit scene's Foliage with one stroke, exactly as the editor's foliage brush does: rewrites the Foliage's .foliage instances (making them at the first edit) and records one undo step.",
+			"inputSchema": {
+				"$schema": "https://json-schema.org/draft/2020-12/schema",
+				"title": "FoliageEditParams",
+				"description": "The params of foliage.edit.",
+				"type": "object",
+				"properties": {
+					"entity": {
+						"description": "The entity whose Foliage to edit (it holds its Terrain): its id, a unique id prefix or its path.",
+						"type": "string"
+					},
+					"tool": {
+						"description": "The stroke's tool.",
+						"enum": ["Fill", "Paint", "Place", "Erase", "Snap", "Clear"]
+					},
+					"layer": {
+						"description": "The Foliage's layer the stroke edits, from 0; it must have a Mesh.",
+						"type": "integer",
+						"minimum": 0,
+						"maximum": 15
+					},
+					"points": {
+						"description": "The brush's centres (Place's points) in world space, in stroke order; their height above the terrain is ignored. Paint, Place and Erase take 1 to 4,096, Snap at most 4,096 (none snaps the whole layer), Fill and Clear none.",
+						"type": "array",
+						"items": {
+							"type": "array",
+							"prefixItems": [
+								{
+									"type": "number"
+								},
+								{
+									"type": "number"
+								},
+								{
+									"type": "number"
+								}
+							],
+							"minItems": 3,
+							"maxItems": 3
+						}
+					},
+					"radius": {
+						"description": "The brush's radius in metres in the terrain's local space.",
+						"type": "number",
+						"minimum": 0.001,
+						"maximum": 1000
+					},
+					"strength": {
+						"description": "The stroke's strength, from 0 to 1: Fill's and Paint's share of the density, Erase's chance of removing each instance.",
+						"type": "number",
+						"minimum": 0,
+						"maximum": 1
+					},
+					"ifRevision": {
+						"description": "Optimistic concurrency: fail with Conflict unless the revision (_meta.revision) of the scene the request addresses (in the editor, the open scene its scene target names, else the active one) still equals this value.",
+						"type": "integer",
+						"minimum": 0
+					},
+					"scene": {
+						"description": "The open scene this request addresses: its project path or its id from scene.list; absent, the active scene.",
+						"type": ["string", "integer"],
+						"minimum": 1,
+						"maximum": 4294967295
+					}
+				},
+				"additionalProperties": false,
+				"required": ["entity", "tool", "layer"]
+			},
+			"mutates": true,
+			"supportsDryRun": false,
 			"timeoutSeconds": 60
 		},
 		{

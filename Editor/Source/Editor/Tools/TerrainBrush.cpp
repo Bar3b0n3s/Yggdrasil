@@ -296,19 +296,20 @@ namespace Engine {
 		return {};
 	}
 
-	void TerrainBrush::DrawCircle(const EditorViewportRect& rectangle, const EditorViewportImage& image, const glm::vec3& centre) const
+	void DrawTerrainBrushCircle(const EditorViewportRect& rectangle, const EditorViewportImage& image, const glm::mat4& world, const HeightfieldData& heightfield,
+		const TerrainExtent& extent, const glm::vec3& centre, float radius)
 	{
 		if (image.Width == 0 || image.Height == 0 || rectangle.Size.x <= 0.0f || rectangle.Size.y <= 0.0f)
 			return;
 		const glm::mat4 viewProjection = image.Camera.Projection * image.Camera.View;
-		const glm::vec3 local(glm::affineInverse(m_Target->World) * glm::vec4(centre, 1.0f));
+		const glm::vec3 local(glm::affineInverse(world) * glm::vec4(centre, 1.0f));
 		std::array<ImVec2, CircleSegments> outline{};
 		for (uint32_t segment = 0; segment < CircleSegments; ++segment)
 		{
 			const float angle = 2.0f * std::numbers::pi_v<float> * static_cast<float>(segment) / static_cast<float>(CircleSegments);
-			const glm::vec2 around(local.x + m_Settings.Radius * std::cos(angle), local.z + m_Settings.Radius * std::sin(angle));
-			const float height = SampleTerrainHeight(*m_Heightfield, m_Target->Extent, around).value_or(local.y);
-			const glm::vec4 clip = viewProjection * m_Target->World * glm::vec4(around.x, height, around.y, 1.0f);
+			const glm::vec2 around(local.x + radius * std::cos(angle), local.z + radius * std::sin(angle));
+			const float height = SampleTerrainHeight(heightfield, extent, around).value_or(local.y);
+			const glm::vec4 clip = viewProjection * world * glm::vec4(around.x, height, around.y, 1.0f);
 			if (!(clip.w > 0.0f))
 				return;
 			const float x = (clip.x / clip.w * 0.5f + 0.5f) * rectangle.Size.x;
@@ -319,6 +320,11 @@ namespace Engine {
 		drawList->PushClipRect(ImVec2(rectangle.Min.x, rectangle.Min.y), ImVec2(rectangle.Min.x + rectangle.Size.x, rectangle.Min.y + rectangle.Size.y), true);
 		drawList->AddPolyline(outline.data(), static_cast<int>(outline.size()), IM_COL32(255, 220, 90, 230), ImDrawFlags_Closed, 1.5f);
 		drawList->PopClipRect();
+	}
+
+	void TerrainBrush::DrawCircle(const EditorViewportRect& rectangle, const EditorViewportImage& image, const glm::vec3& centre) const
+	{
+		DrawTerrainBrushCircle(rectangle, image, m_Target->World, *m_Heightfield, m_Target->Extent, centre, m_Settings.Radius);
 	}
 
 	Result<std::optional<Json>> TerrainBrush::Update(const EditorViewportRect& rectangle, const EditorViewportImage& image, const PointerInput& input)

@@ -173,13 +173,13 @@
 				"Handle": "10c984b59171edd4",
 				"Path": "Assets/Models/Animation/SkinnedRigs.gltf#mesh:0:BodyMesh",
 				"Type": "Mesh",
-				"Hash": "0b3e550cfd00b0b8"
+				"Hash": "60f103d3fb7bbc4f"
 			},
 			{
 				"Handle": "5a831424c6906c00",
 				"Path": "Assets/Models/Animation/Skinned.gltf#mesh:0:Strip",
 				"Type": "Mesh",
-				"Hash": "ec006b939151fd15"
+				"Hash": "9794aadc9aa2c8e7"
 			},
 			{
 				"Handle": "5dd58898db978920",
@@ -197,31 +197,31 @@
 				"Handle": "6edf887d5f78a42a",
 				"Path": "Assets/Models/Animation/SkinnedRigs.gltf#skin:1",
 				"Type": "Skeleton",
-				"Hash": "22a6b754acd7d096"
+				"Hash": "01c1e521a42b2fa9"
 			},
 			{
 				"Handle": "79e581911985caaf",
 				"Path": "Assets/Models/Animation/Skinned.gltf#animation:0:Wave",
 				"Type": "AnimationClip",
-				"Hash": "585b94699016e452"
+				"Hash": "837aec4be3220f2d"
 			},
 			{
 				"Handle": "aa94bd7ed48f6cb8",
 				"Path": "Assets/Models/Animation/Skinned.gltf#skin:0",
 				"Type": "Skeleton",
-				"Hash": "fd2540810fe13bee"
+				"Hash": "9566f21343172cc1"
 			},
 			{
 				"Handle": "ad0bee37d93bd2f2",
 				"Path": "Assets/Models/Animation/SkinnedRigs.gltf#animation:0:Walk",
 				"Type": "AnimationClip",
-				"Hash": "8eb402b44254c6aa"
+				"Hash": "cd633c4c1904803e"
 			},
 			{
 				"Handle": "cb7763da4e141bc8",
 				"Path": "Assets/Models/Animation/SkinnedRigs.gltf#skin:0",
 				"Type": "Skeleton",
-				"Hash": "b9d2eb33ca3a3d08"
+				"Hash": "d7c481113e42d878"
 			},
 			{
 				"Handle": "d1e95b279142f879",
@@ -233,19 +233,19 @@
 				"Handle": "d47740a9e11d0fd1",
 				"Path": "Assets/Models/Animation/SkinnedRigs.gltf#mesh:1:TailMesh",
 				"Type": "Mesh",
-				"Hash": "7733203a615b1864"
+				"Hash": "fb63c7549764e05e"
 			},
 			{
 				"Handle": "e707c63160b28aa4",
 				"Path": "Assets/Models/Animation/Skinned.gltf",
 				"Type": "Prefab",
-				"Hash": "35040053b719c83b"
+				"Hash": "59accd089014e2c0"
 			},
 			{
 				"Handle": "f8760c5951025770",
 				"Path": "Assets/Models/Animation/SkinnedRigs.gltf",
 				"Type": "Prefab",
-				"Hash": "0db359efac20e94b"
+				"Hash": "9ed1f9a6c1894306"
 			}
 		]
 	},

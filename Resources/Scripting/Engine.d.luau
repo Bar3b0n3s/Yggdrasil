@@ -9,13 +9,13 @@ export type AnimatorRootMotion = "None" | "Apply" | "Extract"
 export type AntiAliasing = "None" | "Fxaa" | "Taa"
 
 -- What asset.create makes.
-export type AssetCreateType = "Material" | "Scene" | "Prefab" | "SoundEffect" | "Folder" | "SpriteSheet" | "Tilemap" | "StringTable" | "Heightfield"
+export type AssetCreateType = "Material" | "Scene" | "Prefab" | "SoundEffect" | "Folder" | "SpriteSheet" | "Tilemap" | "StringTable" | "Heightfield" | "Foliage"
 
 -- Where an asset is in its life (§7.2).
 export type AssetState = "Unloaded" | "Loading" | "Loaded" | "Failed"
 
 -- The kind of a loadable asset (§7.1).
-export type AssetType = "None" | "Scene" | "Prefab" | "Mesh" | "Material" | "Texture" | "Environment" | "AudioClip" | "Script" | "Font" | "Replay" | "SpriteSheet" | "Tilemap" | "StringTable" | "Skeleton" | "AnimationClip" | "IrradianceVolume" | "Lut" | "Heightfield" | "NavMesh"
+export type AssetType = "None" | "Scene" | "Prefab" | "Mesh" | "Material" | "Texture" | "Environment" | "AudioClip" | "Script" | "Font" | "Replay" | "SpriteSheet" | "Tilemap" | "StringTable" | "Skeleton" | "AnimationClip" | "IrradianceVolume" | "Lut" | "Heightfield" | "NavMesh" | "Foliage"
 
 -- How a spatial sound's volume falls off with distance.
 export type Attenuation = "None" | "Inverse" | "Linear" | "Exponential"
@@ -64,6 +64,12 @@ export type ExposureMode = "Manual" | "Auto"
 
 -- The underlying reflected value kind.
 export type FieldType = "Bool" | "Int32" | "UInt32" | "Float" | "Vec2" | "Vec3" | "Vec4" | "Quat" | "Color3" | "Color4" | "Bool3" | "String" | "EntityRef" | "AssetRef" | "Enum" | "Array" | "Struct" | "Map" | "Variant"
+
+-- The static collider each instance of a foliage layer gives its Foliage's physics bodies.
+export type FoliageCollider = "None" | "Capsule" | "Box" | "Mesh"
+
+-- What a foliage stroke does to one layer of a Foliage.
+export type FoliageTool = "Fill" | "Paint" | "Place" | "Erase" | "Snap" | "Clear"
 
 -- Up-positive stick axes and zero-to-one triggers.
 export type GamepadAxis = "LeftX" | "LeftY" | "RightX" | "RightY" | "LeftTrigger" | "RightTrigger"
@@ -742,6 +748,8 @@ declare extern type Entity with
 	FixedJoint: FixedJoint?
 	-- The entity's Fog component, or nil when absent. [All modes; Runtime|Test; pure/read]
 	Fog: Fog?
+	-- The entity's Foliage component, or nil when absent. [All modes; Runtime|Test; pure/read]
+	Foliage: Foliage?
 	-- Copy the children in sibling order. [All modes; Runtime|Test; pure/read]
 	GetChildren: (self: Entity) -> {Entity}
 	-- Get a component proxy, or nil when absent. [All modes; Runtime|Test; pure/read]
@@ -798,6 +806,7 @@ declare extern type Entity with
 	function GetComponent(self, name: "PlanarReflection"): PlanarReflection?
 	function GetComponent(self, name: "Terrain"): Terrain?
 	function GetComponent(self, name: "TerrainCollider"): TerrainCollider?
+	function GetComponent(self, name: "Foliage"): Foliage?
 	function GetComponent(self, name: "MaterialParameters"): MaterialParameters?
 	function GetComponent(self, name: "Fog"): Fog?
 	function GetComponent(self, name: "HingeJoint"): HingeJoint?
@@ -1004,6 +1013,20 @@ declare extern type Fog with
 	SunGlow: number
 	-- How tightly the sun glow gathers around the light's direction: higher is tighter. [All modes; Runtime|Test; pure/read; setter mutates]
 	SunGlowExponent: number
+end
+
+-- A terrain's scatter: instances of a few meshes placed by foliage.edit, drawn instanced and culled by cell without an entity each, with optional static colliders.
+declare extern type Foliage with
+	-- Physics layer name from project settings, of every foliage body of the entity. A value a script writes holds at most 4096 bytes of text. [All modes; Runtime|Test; pure/read; setter mutates]
+	CollisionLayer: string
+	-- The friction coefficient of every foliage body of the entity; a contact uses the geometric mean of its two sides' values. [All modes; Runtime|Test; pure/read; setter mutates]
+	Friction: number
+	-- The .foliage asset holding where each layer's instances stand, in the terrain's local space; null draws and collides nothing (foliage.edit makes one at the first edit). [All modes; Runtime|Test; pure/read; setter mutates]
+	Instances: AssetRef?
+	-- At most sixteen layers; layer k draws and collides the instances' layer k, so reordering or removing layers reassigns or drops their instances. [All modes; Runtime|Test; pure/read; setter mutates]
+	Layers: {{Mesh: AssetRef?, Materials: {AssetRef?}, CastShadows: boolean, ReceiveShadows: boolean, CullDistance: number, LodBias: number, ShadowLodOffset: number, FadeWidth: number, Collider: FoliageCollider, ColliderRadius: number, ColliderHeight: number, ColliderHalfExtents: vector, ColliderOffset: vector, Spacing: number, LayerDensities: {number}, MinSlope: number, MaxSlope: number, MinHeight: number, MaxHeight: number, MinScale: number, MaxScale: number, RandomYaw: boolean, AlignToNormal: number, SinkDepth: number, Seed: number}}
+	-- The bounciness of every foliage body of the entity, from 0 to 1; a contact uses the larger of its two sides' values. [All modes; Runtime|Test; pure/read; setter mutates]
+	Restitution: number
 end
 
 -- Joins the body of the RigidBody at or above the entity to another body or the world so it only turns about an axis, like a door or a trap door, with optional limits, motor and breaking.

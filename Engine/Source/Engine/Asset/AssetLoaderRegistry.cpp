@@ -6,6 +6,7 @@
 #include "Engine/Asset/CookedFormat.h"
 #include "Engine/Asset/DocumentData.h"
 #include "Engine/Asset/EnvironmentData.h"
+#include "Engine/Asset/FoliageData.h"
 #include "Engine/Asset/FontData.h"
 #include "Engine/Asset/HeightfieldData.h"
 #include "Engine/Asset/IrradianceVolumeData.h"
@@ -145,6 +146,11 @@ namespace Engine {
 			return LoadCookedNavMesh(cooked);
 		}
 
+		static Result<AssetRef<FoliageData>> LoadFoliage(std::span<const std::byte> cooked, const AssetLoadContext& /*context*/)
+		{
+			return LoadCookedFoliage(cooked);
+		}
+
 	}
 
 	AssetLoaderRegistry::AssetLoaderRegistry() = default;
@@ -225,6 +231,8 @@ namespace Engine {
 		registry.Register(CreateScope<PayloadLoader<HeightfieldData, &Utils::LoadHeightfield>>());
 		// M30 (Docs/Decisions/0045-m30-navigation.md decision 4).
 		registry.Register(CreateScope<PayloadLoader<NavMeshData, &Utils::LoadNavMesh>>());
+		// M49 (Docs/Decisions/0068-m49-scatter.md decision 3A).
+		registry.Register(CreateScope<PayloadLoader<FoliageData, &Utils::LoadFoliage>>());
 	}
 
 	std::optional<uint16_t> GetCookedFormatVersion(AssetType type)
@@ -251,6 +259,7 @@ namespace Engine {
 			case AssetType::Lut:              return LutData::FormatVersion;
 			case AssetType::Heightfield:      return HeightfieldData::FormatVersion;
 			case AssetType::NavMesh:          return NavMeshData::FormatVersion;
+			case AssetType::Foliage:          return FoliageData::FormatVersion;
 		}
 		return std::nullopt;
 	}

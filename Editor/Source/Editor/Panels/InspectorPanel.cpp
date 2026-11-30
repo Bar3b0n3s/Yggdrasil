@@ -4,6 +4,7 @@
 #include "Editor/Drawers/ReflectedDrawers.h"
 #include "Editor/Drawers/UiRectDrawer.h"
 #include "Editor/EditorPanelContext.h"
+#include "Editor/Tools/FoliageBrush.h"
 #include "Editor/Tools/TerrainHeightmapImport.h"
 #include "Editor/Ui/EditorStyle.h"
 #include "EditorCore/EditorActions.h"
@@ -1293,6 +1294,16 @@ namespace Engine {
 				{
 					if (const Status imported = m_TerrainHeightmapImport.Draw(context, selection.front()); !imported)
 						ReportFailure(imported.error());
+				}
+				// M49 (Docs/Decisions/0068-m49-scatter.md decision 3J): the Foliage's per-layer instance counts with a Fill and a Clear
+				// action each, for one entity of the edit scene (Editor/Tools/FoliageBrush.h); each is one foliage.edit.
+				if (component->GetName() == "Foliage" && selection.size() == 1 && sceneTarget == SceneTarget::Edit)
+				{
+					if (std::optional<Json> action = DrawFoliageLayerActions(context, selection.front()))
+					{
+						CancelEdit(context);
+						queue("foliage.edit", *action);
+					}
 				}
 				const void* object = ops->GetConst(first);
 				ResolveContext resolve{ .Registry = &editor.GetTypeRegistry(), .Owner = object, .OwnerType = component, .Key = {} };

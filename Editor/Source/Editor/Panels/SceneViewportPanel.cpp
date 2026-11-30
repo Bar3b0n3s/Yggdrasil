@@ -267,7 +267,13 @@ namespace Engine {
 		// set is selected; its target is posed as the displayed image shows it.
 		const EditorViewportImage image = context.Viewports.GetImage(ViewportView::Scene);
 		m_TilemapBrush.DrawControls(context, image, toolbarRight);
+		const bool terrainBrushWasArmed = m_TerrainBrush.IsArmed();
 		m_TerrainBrush.DrawControls(context, toolbarRight); // M26: the terrain brush (Editor/Tools/TerrainBrush.h)
+		// M49: the foliage brush (Editor/Tools/FoliageBrush.h) beside it; arming either disarms the other.
+		if (!terrainBrushWasArmed && m_TerrainBrush.IsArmed())
+			m_FoliageBrush.Disarm();
+		if (m_FoliageBrush.DrawControls(context, toolbarRight))
+			m_TerrainBrush.Disarm();
 		ImGui::Separator();
 		if (playing)
 			ImGui::TextColored(ImVec4(1.0f, 0.75f, 0.25f, 1.0f), "Runtime scene: changes are discarded on Stop");
@@ -316,7 +322,7 @@ namespace Engine {
 		{
 			// An armed tile brush hides the gizmo, so its handles never stand over a cell the brush would paint; the UI preview
 			// (M22, decision 33) draws none either.
-			record(DrawGizmoOverlay(context.Editor, context.Gizmos, image.Camera, m_TilemapBrush.IsArmed() || m_TerrainBrush.IsArmed() || previewFrame.has_value() ? EditorViewportRect{} : rectangle,
+			record(DrawGizmoOverlay(context.Editor, context.Gizmos, image.Camera, m_TilemapBrush.IsArmed() || m_TerrainBrush.IsArmed() || m_FoliageBrush.IsArmed() || previewFrame.has_value() ? EditorViewportRect{} : rectangle,
 				m_GizmoSettings, gizmoOwnsPointer));
 		}
 		if (context.Gizmos.IsDragging() && !draggingAtStart)
@@ -376,7 +382,7 @@ namespace Engine {
 		// ImGuizmo::IsOver also reports the previous frame's hover: a press that leaves a handle in that frame still
 		// belongs to the gizmo, never to a background pick. An armed tile brush hides the gizmo, whose last handles then
 		// own nothing.
-		const bool gizmoShown = !m_TilemapBrush.IsArmed() && !m_TerrainBrush.IsArmed();
+		const bool gizmoShown = !m_TilemapBrush.IsArmed() && !m_TerrainBrush.IsArmed() && !m_FoliageBrush.IsArmed();
 		const bool inputCaptured = io.WantTextInput || otherItemActive
 			|| ImGui::IsPopupOpen(nullptr, ImGuiPopupFlags_AnyPopupId | ImGuiPopupFlags_AnyPopupLevel)
 			|| ImGui::GetDragDropPayload() != nullptr || draggingAtStart || context.Gizmos.IsDragging()
@@ -394,7 +400,13 @@ namespace Engine {
 			record(std::unexpected(std::move(terrainStroke).error()));
 		else if (terrainStroke->has_value())
 			record(QueueAction(context, "terrain.edit", **terrainStroke));
-		const bool brushStroking = m_TilemapBrush.IsStroking() || m_TerrainBrush.IsStroking();
+		// M49: an armed foliage brush takes the image's left strokes; each finished stroke is one foliage.edit.
+		Result<std::optional<Json>> foliageStroke = m_FoliageBrush.Update(rectangle, image, { .ImageShown = imageShown, .Captured = inputCaptured || previewFrame.has_value() || m_TilemapBrush.IsArmed() || m_TerrainBrush.IsArmed(), .LeftPressed = leftPressed });
+		if (!foliageStroke)
+			record(std::unexpected(std::move(foliageStroke).error()));
+		else if (foliageStroke->has_value())
+			record(QueueAction(context, "foliage.edit", **foliageStroke));
+		const bool brushStroking = m_TilemapBrush.IsStroking() || m_TerrainBrush.IsStroking() || m_FoliageBrush.IsStroking();
 		if (imageShown && !inputCaptured && !previewFrame.has_value())
 		{
 			// Buttons navigate only while they hold the image item they pressed; the wheel zooms the hovered view.

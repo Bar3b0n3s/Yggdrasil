@@ -59,6 +59,8 @@ namespace Engine {
 				{ "entity.get", SceneRelation::Target },
 				{ "entity.reparent", SceneRelation::Target },
 				{ "entity.update", SceneRelation::Target },
+				// M49: the addressed scene's Foliage (Docs/Decisions/0068-m49-scatter.md decision 3C).
+				{ "foliage.edit", SceneRelation::Target },
 				// M26: bakes the target scene's probes (Docs/Decisions/0037-m26-contract.md decision 8).
 				{ "lighting.bake", SceneRelation::Target },
 				// M30 (Docs/Decisions/0045-m30-navigation.md decision 8): the target scene's Navigation.

@@ -186,7 +186,7 @@
 				"Handle": "413469381147ad64",
 				"Path": "Assets/Models/MeshLods/LodTree.gltf#mesh:0:Tree",
 				"Type": "Mesh",
-				"Hash": "0d40413419358bf3"
+				"Hash": "676950110f588a2f"
 			},
 			{
 				"Handle": "c461bb9304e7769d",
@@ -204,7 +204,7 @@
 				"Handle": "cd8eac61cc2f8fc0",
 				"Path": "Assets/Models/MeshLods/LodTree.gltf#material:0:Bark",
 				"Type": "Material",
-				"Hash": "52711a0a0a23fdb2"
+				"Hash": "6d912669180a880d"
 			}
 		]
 	},

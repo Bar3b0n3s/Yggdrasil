@@ -25,6 +25,9 @@ reports: `ASSET_VERTEX_COLORS_IGNORED` since GltfImporter version 2 imports `COL
 - `ASSET_LOD_INVALID` imports the generated `LodMismatch.gltf` with `Lods` `FromGltf` in its `.meta`: one level has
   other submeshes than level 0, one draws another material and one leaves a gap in the `_LOD<n>` names, so those three
   are dropped.
+- `FOLIAGE_INVALID` and `FOLIAGE_OFF_TERRAIN` copy the generated `.foliage` instances and `.heightfield` of
+  `Tests/Data/Assets/Foliage` (`MakeFoliageFixtures.py`): a layer without a mesh and one the Foliage does not define,
+  and instances a raised terrain left off its surface.
 - `GRAPH_INVALID` and `GRAPH_UNREACHABLE_NODE` hold a `.graph` source (a Script asset whose importer is Graph),
   which the validator reads itself; a graph reported `GRAPH_INVALID` is never also `ASSET_IMPORT_FAILED` for the same
   cause.

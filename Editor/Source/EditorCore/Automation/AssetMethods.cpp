@@ -13,6 +13,7 @@
 #include "Engine/Asset/AssetMetadata.h"
 #include "Engine/Asset/AssetReference.h"
 #include "Engine/Asset/BuiltinAssets.h"
+#include "Engine/Asset/FoliageData.h"
 #include "Engine/Asset/HeightfieldData.h"
 #include "Engine/Asset/MaterialData.h"
 #include "Engine/Asset/ScriptData.h"
@@ -725,6 +726,7 @@ namespace Engine {
 				}
 				case AssetCreateType::Folder:
 				case AssetCreateType::Heightfield:
+				case AssetCreateType::Foliage:
 					break;
 			}
 			return MakeError(ErrorCode::Unsupported, "assets of this type have no content to create");
@@ -735,12 +737,14 @@ namespace Engine {
 		constexpr uint32_t CreatedHeightfieldResolution = 129;
 
 		// The bytes of a new native asset of `type` at `path`: a heightfield's binary source (MakeFlatHeightfield of
-		// CreatedHeightfieldResolution samples a side, M26), or the text of MakeNativeAssetText. Errors: those of
-		// MakeNativeAssetText.
+		// CreatedHeightfieldResolution samples a side, M26), an empty foliage instance set's (M49), or the text of
+		// MakeNativeAssetText. Errors: those of MakeNativeAssetText.
 		Result<Buffer> MakeNativeAssetBytes(EditorContext& editor, AssetCreateType type, const VfsPath& path, const VariantValue& values)
 		{
 			if (type == AssetCreateType::Heightfield)
 				return WriteHeightfieldSource(MakeFlatHeightfield(CreatedHeightfieldResolution));
+			if (type == AssetCreateType::Foliage)
+				return WriteFoliageSource(FoliageData());
 			ENGINE_TRY_ASSIGN(const std::string text, MakeNativeAssetText(editor, type, path, values));
 			return TextToBuffer(text);
 		}
@@ -759,6 +763,7 @@ namespace Engine {
 				case AssetCreateType::Tilemap:     return ".tilemap";
 				case AssetCreateType::StringTable: return ".stringtable";
 				case AssetCreateType::Heightfield: return ".heightfield";
+				case AssetCreateType::Foliage:     return ".foliage";
 			}
 			return {};
 		}
@@ -1980,7 +1985,10 @@ namespace Engine {
 				"A .stringtable string table: keyed strings in several locales, read by Loc.Get; without values the locale en and no entries.")
 			.Entry(AssetCreateType::Heightfield, "Heightfield",
 				"A .heightfield heightfield for a Terrain: a flat square of 129 x 129 samples at height 0; takes no values (terrain.importHeightmap converts "
-				"a heightmap, terrain.edit sculpts it).");
+				"a heightmap, terrain.edit sculpts it).")
+			.Entry(AssetCreateType::Foliage, "Foliage",
+				"A .foliage instance set for a Foliage: empty, no layer; takes no values (foliage.edit places its instances, and makes one at a "
+				"Foliage's first edit).");
 
 		registry.Struct<AssetDiagnosticInfo>("AssetDiagnosticInfo", "A diagnostic of an asset.")
 			.Field("severity", &AssetDiagnosticInfo::Severity, "How serious it is.")
@@ -2070,16 +2078,17 @@ namespace Engine {
 			.Field("type", &AssetCreateParams::Type, "What to create.")
 			.Field("path", &AssetCreateParams::Path,
 				"The project-relative path below Assets/, with the type's extension (.material, .scene, .prefab, .sfx, .spritesheet, .tilemap, "
-				".stringtable; none for a folder); missing parent folders are created with it.")
+				".stringtable, .heightfield, .foliage; none for a folder); missing parent folders are created with it.")
 			.Field("values", &AssetCreateParams::Values,
 				"A Material's, a SoundEffect's, a SpriteSheet's, a Tilemap's or a StringTable's fields over the defaults (registry names, such as "
 				"Roughness, Layers, which a sound effect needs, a sheet's Texture, Frames and Clips, whose frames must lie inside a texture that "
 				"loads, a tilemap's CellSize, ChunkSize, Palette and Chunks, or a table's Locales and Entries; a material's maps, a sheet's Texture "
 				"and a palette entry's Sheet take any asset reference: a handle, an Assets/ path or an engine:// path; a sheet's imported Texture "
-				"is set to Compression None in the same step, so sprite art is never block-compressed). A Scene, a Prefab, a Heightfield and a "
-				"Folder take no values and refuse them: a prefab is created with one empty root entity, and prefab.create saves an entity "
-				"built in a scene, its components and children, as a prefab; a heightfield is created flat, and terrain.importHeightmap "
-				"converts a heightmap into one and terrain.edit sculpts it.");
+				"is set to Compression None in the same step, so sprite art is never block-compressed). A Scene, a Prefab, a Heightfield, a "
+				"Foliage and a Folder take no values and refuse them: a prefab is created with one empty root entity, and prefab.create saves an "
+				"entity built in a scene, its components and children, as a prefab; a heightfield is created flat, and terrain.importHeightmap "
+				"converts a heightmap into one and terrain.edit sculpts it; a foliage instance set is created empty, and foliage.edit places "
+				"its instances.");
 
 		registry.Struct<AssetCreateResult>("AssetCreateResult", "The created asset.")
 			.Field("asset", &AssetCreateResult::Asset, "The created asset; an empty id and type None for a folder.")
@@ -2274,7 +2283,8 @@ namespace Engine {
 				.Name = "asset.create",
 				.Description = "Creates a material, a sound effect, a sprite sheet, a tilemap or a string table (with values over the defaults), an empty "
 							   "scene, a prefab of one empty root entity (no values: prefab.create saves a built entity as a prefab), a flat heightfield (no "
-							   "values: terrain.importHeightmap converts a heightmap into one and terrain.edit sculpts it) or a folder below Assets/, with its "
+							   "values: terrain.importHeightmap converts a heightmap into one and terrain.edit sculpts it), an empty foliage instance set (no "
+							   "values: foliage.edit places its instances) or a folder below Assets/, with its "
 							   ".meta and any missing parent folders, as one undoable command. A folder that already exists succeeds without a command "
 							   "(created: false), so a Folder op is needed only for an empty folder.",
 				.RequiredParams = { "type", "path" },
