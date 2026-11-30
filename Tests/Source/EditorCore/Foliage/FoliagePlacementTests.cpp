@@ -413,13 +413,18 @@ namespace Engine {
 				CHECK(instances == filled);
 			}
 
-			// A dab without a radius (EditFoliage refuses one) reaches no instance.
+			// A dab without a radius, or one below MinFoliageBrushRadius (EditFoliage refuses both; the W49.2 CPU review's finding
+			// 7), reaches no instance.
 			for (const FoliageTool tool : { FoliageTool::Erase, FoliageTool::Snap })
 			{
-				CAPTURE(static_cast<int>(tool));
-				std::vector<FoliageInstance> instances = filled;
-				REQUIRE(ApplyFoliageStroke(instances, layer, terrain.GetInputs(), MakeStroke(tool, { glm::vec2(32.0f) }, 0.0f)).has_value());
-				CHECK(instances == filled);
+				for (const float radius : { 0.0f, 1.0e-20f, MinFoliageBrushRadius / 2.0f })
+				{
+					CAPTURE(static_cast<int>(tool));
+					CAPTURE(radius);
+					std::vector<FoliageInstance> instances = filled;
+					REQUIRE(ApplyFoliageStroke(instances, layer, terrain.GetInputs(), MakeStroke(tool, { glm::vec2(32.0f) }, radius)).has_value());
+					CHECK(instances == filled);
+				}
 			}
 
 			// Paint past MaxFoliageStrokeCandidates grid cells: one dab of 1000 m at the centre of a 1000 m terrain, Spacing 0.05.

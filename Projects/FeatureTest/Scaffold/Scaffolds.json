@@ -701,6 +701,27 @@
 			"Renderer": "none"
 		},
 		{
+			"File": "Foliage.jsonl",
+			"IdSeed": 4601,
+			"Renderer": "none"
+		},
+		{
+			"File": "FoliageReplay.jsonl",
+			"IdSeed": 4602,
+			"Renderer": "none"
+		},
+		{
+			"File": "GoldenFoliage.jsonl",
+			"IdSeed": 4603,
+			"Renderer": "none",
+			"GoldenDirectories": [
+				"Assets/Heightfields/GoldenFoliage",
+				"Assets/Materials/GoldenFoliage",
+				"Assets/Models/GoldenFoliage",
+				"Assets/Scenes/GoldenFoliage"
+			]
+		},
+		{
 			"File": "Suites.jsonl",
 			"IdSeed": 1515,
 			"Renderer": "none"

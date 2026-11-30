@@ -34,6 +34,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstddef>
+#include <cstdlib>
 #include <format>
 #include <functional>
 #include <optional>
@@ -1505,9 +1506,10 @@ namespace Engine {
 					ImGui::SetNavID(window->GetID(id), ImGuiNavLayer_Main, window->NavRootFocusScopeId, ImRect());
 					ImGui::SetNavCursorVisible(true);
 				});
+				// The opened combo's cursor starts on its current entry: `steps` entries down from it, or up when negative.
 				std::vector<ImGuiKey> keys{ ImGuiKey_Space };
-				for (int step = 0; step < steps; ++step)
-					keys.push_back(ImGuiKey_DownArrow);
+				for (int step = 0; step < std::abs(steps); ++step)
+					keys.push_back(steps > 0 ? ImGuiKey_DownArrow : ImGuiKey_UpArrow);
 				keys.push_back(ImGuiKey_Space);
 				for (const ImGuiKey key : keys)
 				{
@@ -1553,6 +1555,13 @@ namespace Engine {
 			CHECK(editor.GetHistory().GetUndoCount() == raised + 1);
 			CHECK(read(heightfield) != flat);
 			CHECK(read(instances) == painted);
+			// The W49.2 CPU review (finding 6): the foliage brush is disarmed, not merely ignored while the terrain brush captures
+			// the strokes: with the terrain brush Off no brush is armed, so the gizmo shows again at the centre.
+			pick("##TerrainBrushTool", -1); // from Raise up to Off
+			test.MoveTo(test.Center());
+			test.FrameOk();
+			CHECK(ImGuizmo::IsOver());
+			pick("##TerrainBrushTool", 1);
 
 			// Arming the foliage brush again (Erase, the third tool) disarms the terrain brush: the stroke thins the instances and
 			// keeps the heightfield.

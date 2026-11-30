@@ -1825,7 +1825,7 @@ Reports the 2D physics body of an entity of the play scene (the body it owns, or
 |---|---|---|
 | `entity` | `EntitySummary` | The entity asked about. |
 | `body` | `EntitySummary` | The body's owner: the entity itself, or the ancestor whose compound holds its colliders. |
-| `origin` | `PhysicsBodyOrigin` | Why the 2D body exists, the entries meaning the 2D components: RigidBody is the owner's RigidBody2D, ImplicitStatic the solid 2D colliders without a RigidBody2D above them, ImplicitSensor the trigger 2D colliders of an entity without its own RigidBody2D; never Character. |
+| `origin` | `PhysicsBodyOrigin` | Why the 2D body exists, the entries meaning the 2D components: RigidBody is the owner's RigidBody2D, ImplicitStatic the solid 2D colliders without a RigidBody2D above them, ImplicitSensor the trigger 2D colliders of an entity without its own RigidBody2D; never Character or Foliage. |
 | `type` | `BodyType` | How the body moves; a Static RigidBody2D whose colliders are triggers is Kinematic. |
 | `isSensor` | `Bool` | Whether the body is a trigger (detects overlaps without colliding). |
 | `layer` | `String` | The body's physics layer (a name of the project's PhysicsSettings.Layers). |

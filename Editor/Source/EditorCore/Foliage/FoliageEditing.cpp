@@ -72,10 +72,10 @@ namespace Engine {
 							stroke.Points[index].x, stroke.Points[index].y, MaxFoliageCoordinate)));
 				}
 			}
-			if (!(stroke.Radius > 0.0f && stroke.Radius <= MaxFoliageBrushRadius))
+			if (!(stroke.Radius >= MinFoliageBrushRadius && stroke.Radius <= MaxFoliageBrushRadius))
 			{
-				return std::unexpected(
-					RefuseStroke("/radius", std::format("the brush's radius is {} m; it must be above 0 and at most {} m", stroke.Radius, MaxFoliageBrushRadius)));
+				return std::unexpected(RefuseStroke("/radius",
+					std::format("the brush's radius is {} m; it must be at least {} m and at most {} m", stroke.Radius, MinFoliageBrushRadius, MaxFoliageBrushRadius)));
 			}
 			if (!(stroke.Strength >= 0.0f && stroke.Strength <= 1.0f))
 				return std::unexpected(RefuseStroke("/strength", std::format("the stroke's strength is {}; it must be from 0 to 1", stroke.Strength)));

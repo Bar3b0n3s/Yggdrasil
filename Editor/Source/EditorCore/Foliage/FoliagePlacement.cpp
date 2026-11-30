@@ -176,8 +176,9 @@ namespace Engine {
 		{
 			DabIndex index;
 			index.Radius = static_cast<double>(stroke.Radius);
-			// A radius outside the stroke's range (EditFoliage refuses one) reaches nothing.
-			if (!(index.Radius > 0.0 && index.Radius <= static_cast<double>(MaxFoliageCoordinate)))
+			// A radius outside the stroke's range (EditFoliage refuses one) reaches nothing: below MinFoliageBrushRadius, a
+			// bucket index of a far instance would pass int64's range (the W49.2 CPU review's finding 7).
+			if (!(index.Radius >= static_cast<double>(MinFoliageBrushRadius) && index.Radius <= static_cast<double>(MaxFoliageCoordinate)))
 				return index;
 			index.Bucket = 2.0 * index.Radius;
 			const double reach = static_cast<double>(MaxFoliageCoordinate) + index.Radius;

@@ -66,6 +66,9 @@ namespace Engine {
 	// 1 m Spacing. A stroke past it is refused, naming Spacing. Erase and Snap test each instance against the dabs near it
 	// alone, and at most this many such tests.
 	inline constexpr uint64_t MaxFoliageStrokeCandidates = 16777216;
+	// The smallest brush radius, in metres (foliage.edit's `radius` minimum; EditFoliage refuses less). A dab of a smaller
+	// radius reaches nothing in ApplyFoliageStroke, so every dab bucket index stays far inside int64's range.
+	inline constexpr float MinFoliageBrushRadius = 0.001f;
 
 	// The terrain a layer grows on: its heightfield, its extent, its layer count and its splat maps (map m weighs terrain
 	// layers 4m to 4m + 3; today's terrains have at most one map). Views of the caller's data for the call only.

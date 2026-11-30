@@ -121,6 +121,10 @@ namespace Engine {
 		result.DistanceCulledMeshes = stats.DistanceCulledMeshes;
 		result.WaterSurfaces = stats.WaterSurfaces;
 		result.Underwater = stats.Underwater;
+		result.FoliageInstances = stats.FoliageInstances; // M49
+		result.FoliageCells = stats.FoliageCells;
+		result.FoliageCellsVisible = stats.FoliageCellsVisible;
+		result.FoliageInstancesVisible = stats.FoliageInstancesVisible;
 		for (const RenderPassStats& pass : stats.Passes)
 		{
 			const bool available = stats.GpuAvailable && pass.GpuAvailable;
@@ -234,7 +238,20 @@ namespace Engine {
 				"the WaterRefraction and Water rows.")
 			.Field("underwater", &StatsViewSummary::Underwater,
 				"Whether the frame recorded the Underwater pass: the camera's near plane may lie under a water's surface (its cost is the "
-				"Underwater row).");
+				"Underwater row).")
+			.Field("foliageInstances", &StatsViewSummary::FoliageInstances,
+				"Instances of the frame's scatter: those of every Foliage the view's snapshot holds whose instances loaded, in the cells of its "
+				"layers with a mesh. They draw through the static set's cells but never count in staticItems, staticCells or "
+				"staticCellsVisible.")
+			.Field("foliageCells", &StatsViewSummary::FoliageCells,
+				"Cells of the frame's scatter: one per Foliage layer with a mesh and 32 m square of the terrain's local XZ plane holding its "
+				"instances.")
+			.Field("foliageCellsVisible", &StatsViewSummary::FoliageCellsVisible,
+				"Foliage cells the view's camera did not cull whole, neither outside its frustum nor wholly beyond their instances' draw "
+				"distance.")
+			.Field("foliageInstancesVisible", &StatsViewSummary::FoliageInstancesVisible,
+				"Foliage instances the view drew a submesh of. The scatter's draws and their cost are the pass rows'; its instances also count "
+				"in meshLodDraws, lodCrossFades and distanceCulledMeshes, as static items do.");
 		registry.Struct<StatsGetResult>("StatsGetResult", "A nonblocking copy of host observations; unavailable services are identified explicitly.")
 			.Field("fps", &StatsGetResult::Fps, "Approximate observed host frames per second.")
 			.Field("cpuMilliseconds", &StatsGetResult::CpuMilliseconds, "Approximate observed host CPU frame time in milliseconds.")

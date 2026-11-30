@@ -46,7 +46,7 @@ namespace Engine {
 
 	// Applies `stroke` to the Foliage of `entity` in the open edit scene `scene` and records its undo step (see the file
 	// comment). Stroke rules: Paint, Place and Erase take 1 to MaxFoliageStrokePoints points, Snap at most that many (none
-	// snaps every instance of the layer), Fill and Clear none; every point finite; Radius in (0, MaxFoliageBrushRadius];
+	// snaps every instance of the layer), Fill and Clear none; every point finite; Radius in [MinFoliageBrushRadius, MaxFoliageBrushRadius];
 	// Strength in [0, 1]; Layer below the Foliage's Layers, with a Mesh. Errors: NotFound for an unknown scene or entity, a
 	// Terrain without a Heightfield, or a heightfield, splat map or instances source that is not in the project; InvalidArgument
 	// for an entity without a Foliage (or a Foliage without a Terrain), a stroke outside its rules (located at /points,

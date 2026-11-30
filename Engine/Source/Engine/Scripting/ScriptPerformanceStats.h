@@ -69,6 +69,10 @@ namespace Engine {
 		// M47 (Docs/Decisions/0065-m47-water.md decision 3; phase 8's ledger: after M46's members): the water surfaces the frame
 		// drew (RenderStats' WaterSurfaces).
 		uint32_t WaterSurfaces = 0;
+		// M49 (Docs/Decisions/0068-m49-scatter.md decision 3J; phase 9's ledger: after M50's members): the scatter's instances in
+		// the game view's frame and those it drew a submesh of (RenderStats' FoliageInstances and FoliageInstancesVisible).
+		uint32_t FoliageInstances = 0;
+		uint32_t FoliageInstancesVisible = 0;
 	};
 
 }

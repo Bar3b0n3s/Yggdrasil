@@ -131,8 +131,9 @@ namespace Engine {
 			FoliageStructure = structure;
 			std::vector<entt::entity> holders;
 			scene.CollectCanonical<FoliageComponent>(holders);
-			if (counted)
-				scene.AddEntitiesVisited(holders.size());
+			// A visit an asset event alone caused counts what the pass without it would have visited (the W49.2 CPU review's
+			// finding 3), so a moved Foliage counts alike in a rendering and a headless session.
+			scene.AddEntitiesVisited(counted ? holders.size() : CollectFoliageVisits(transforms).size());
 			std::set<UUID> visited;
 			for (const entt::entity handle : holders)
 			{
@@ -156,29 +157,45 @@ namespace Engine {
 			FoliageAssets = Specification.Assets != nullptr ? Specification.Assets->GetVersionRevision() : 0;
 			return;
 		}
-		if (!transforms || Foliage.empty())
-			return;
+		const std::vector<entt::entity> owners = CollectFoliageVisits(transforms);
+		scene.AddEntitiesVisited(owners.size());
+		for (const entt::entity handle : owners)
+			SynchronizeFoliageOwner(handle, woken);
+	}
 
-		// PreStep: the Foliage entities whose world matrix changed since the last PreStep (M43's world-change list).
+	std::vector<entt::entity> PhysicsSystem::State::CollectFoliageVisits(bool transforms) const
+	{
+		// The Foliage refused for MaxBodies whose bodies now fit (the W49.2 CPU review's finding 2: each takes them at the first
+		// synchronization they fit at, in canonical order), and in PreStep those whose world matrix changed since the last
+		// PreStep (M43's world-change list).
 		std::vector<UUID> ids;
 		ids.reserve(Foliage.size());
 		for (const auto& [owner, entry] : Foliage)
 		{
-			static_cast<void>(entry);
-			ids.push_back(owner);
+			if (transforms || (entry.RefusedCells != 0 && FoliageFits(entry.RefusedCells)))
+				ids.push_back(owner);
 		}
 		std::vector<entt::entity> owners;
+		if (ids.empty())
+			return owners;
 		CollectOwnerHandles(ids, owners);
-		if (!ChangedTransformsAll)
+		const Scene& scene = *Specification.RuntimeScene;
+		std::erase_if(owners, [this, transforms, &scene](entt::entity handle)
 		{
-			std::erase_if(owners, [this](entt::entity handle)
-			{
-				return std::find(ChangedTransforms.begin(), ChangedTransforms.end(), handle) == ChangedTransforms.end();
-			});
-		}
-		scene.AddEntitiesVisited(owners.size());
-		for (const entt::entity handle : owners)
-			SynchronizeFoliageOwner(handle, woken);
+			const PhysicsFoliageEntry& entry = Foliage.at(scene.GetRegistry().get<IDComponent>(handle).ID);
+			if (entry.RefusedCells != 0 && FoliageFits(entry.RefusedCells))
+				return false;
+			return !transforms
+				|| (!ChangedTransformsAll && std::find(ChangedTransforms.begin(), ChangedTransforms.end(), handle) == ChangedTransforms.end());
+		});
+		return owners;
+	}
+
+	bool PhysicsSystem::State::FoliageFits(size_t cells) const
+	{
+		const uint32_t held = World->GetStats().BodyCount;
+		const uint32_t maxBodies = Specification.Limits.MaxBodies;
+		return held <= maxBodies && cells <= maxBodies - held;
 	}
 
 	void PhysicsSystem::State::SynchronizeFoliageOwner(entt::entity handle, std::set<UUID>& woken)
@@ -191,7 +208,8 @@ namespace Engine {
 		const UUID id = entity.GetUUID();
 		const glm::mat4 world = Utils::GetFoliageWorldMatrix(entity);
 		const PhysicsFoliageKey key = Utils::MakeFoliageKey(entity, *foliage, Layers, Specification.Assets);
-		if (const auto found = Foliage.find(id); found != Foliage.end() && found->second.Key == key)
+		if (const auto found = Foliage.find(id); found != Foliage.end() && found->second.Key == key
+			&& (found->second.RefusedCells == 0 || !FoliageFits(found->second.RefusedCells)))
 		{
 			// The same bodies: teleported when the entity's world matrix changed, as an implicit static body is.
 			PhysicsFoliageEntry& entry = found->second;
@@ -211,14 +229,15 @@ namespace Engine {
 		RemoveFoliage(id, woken);
 		PhysicsFoliageEntry entry;
 		entry.PlacedMatrix = world;
-		entry.Bodies = MakeFoliageBodies(handle, key.Layer, world);
+		entry.Bodies = MakeFoliageBodies(handle, key.Layer, world, entry.RefusedCells);
 		// The versions the making loaded (an asset is at version 0 until its first load).
 		entry.Key = Utils::MakeFoliageKey(entity, *foliage, Layers, Specification.Assets);
 		Foliage.emplace(id, std::move(entry));
 	}
 
-	std::vector<PhysicsFoliageBody> PhysicsSystem::State::MakeFoliageBodies(entt::entity handle, uint32_t layer, const glm::mat4& world)
+	std::vector<PhysicsFoliageBody> PhysicsSystem::State::MakeFoliageBodies(entt::entity handle, uint32_t layer, const glm::mat4& world, uint32_t& refusedCells)
 	{
+		refusedCells = 0;
 		const Scene& scene = *Specification.RuntimeScene;
 		const ConstEntity entity(handle, &scene);
 		const FoliageComponent& foliage = entity.GetComponent<FoliageComponent>();
@@ -272,10 +291,11 @@ namespace Engine {
 			return {};
 
 		// The limit: after the composed bodies and every body the world already holds (characters' inner bodies included).
-		const uint32_t held = World->GetStats().BodyCount;
-		const uint32_t maxBodies = Specification.Limits.MaxBodies;
-		if (held > maxBodies || cells->size() > maxBodies - held)
+		if (!FoliageFits(cells->size()))
 		{
+			const uint32_t held = World->GetStats().BodyCount;
+			const uint32_t maxBodies = Specification.Limits.MaxBodies;
+			refusedCells = static_cast<uint32_t>(cells->size());
 			RaiseBodyError(plan,
 				Error(ErrorCode::InvalidState,
 					std::format("{}: its {} cell bodies do not fit beside the {} bodies the world holds, at most {} in all", PhysicsLimitExceededCode, cells->size(),

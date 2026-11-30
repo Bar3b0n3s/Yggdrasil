@@ -579,6 +579,102 @@
 			"TranscriptLine": null
 		},
 		{
+			"Path": "Assets/Heightfields/Foliage/Foliage.f37dcb3dc8c2c777.foliage",
+			"XXH64": "e45fa664050afa7e",
+			"Method": "foliage.edit",
+			"RequestId": 21,
+			"Client": "batch",
+			"TranscriptLine": null
+		},
+		{
+			"Path": "Assets/Heightfields/Foliage/Foliage.f37dcb3dc8c2c777.foliage.meta",
+			"XXH64": "5889cccf915ce2eb",
+			"Method": "foliage.edit",
+			"RequestId": 13,
+			"Client": "batch",
+			"TranscriptLine": null
+		},
+		{
+			"Path": "Assets/Heightfields/Foliage/Foliage.f37dcb3dc8c2c777.splat.png",
+			"XXH64": "ff0cb5eabce7e6ce",
+			"Method": "terrain.edit",
+			"RequestId": 12,
+			"Client": "batch",
+			"TranscriptLine": null
+		},
+		{
+			"Path": "Assets/Heightfields/Foliage/Foliage.f37dcb3dc8c2c777.splat.png.meta",
+			"XXH64": "f018a2d1d2bc09d3",
+			"Method": "terrain.edit",
+			"RequestId": 12,
+			"Client": "batch",
+			"TranscriptLine": null
+		},
+		{
+			"Path": "Assets/Heightfields/Foliage/Foliage.heightfield",
+			"XXH64": "e1611fc9f621c582",
+			"Method": "terrain.edit",
+			"RequestId": 20,
+			"Client": "batch",
+			"TranscriptLine": null
+		},
+		{
+			"Path": "Assets/Heightfields/Foliage/Foliage.heightfield.meta",
+			"XXH64": "4c6a2b3e78169c5f",
+			"Method": "asset.create",
+			"RequestId": 1,
+			"Client": "batch",
+			"TranscriptLine": null
+		},
+		{
+			"Path": "Assets/Heightfields/GoldenFoliage/Glade.11255442f0d38192.foliage",
+			"XXH64": "053385289b48b23c",
+			"Method": "foliage.edit",
+			"RequestId": 13,
+			"Client": "batch",
+			"TranscriptLine": null
+		},
+		{
+			"Path": "Assets/Heightfields/GoldenFoliage/Glade.11255442f0d38192.foliage.meta",
+			"XXH64": "01a7cfa4938f0a08",
+			"Method": "foliage.edit",
+			"RequestId": 11,
+			"Client": "batch",
+			"TranscriptLine": null
+		},
+		{
+			"Path": "Assets/Heightfields/GoldenFoliage/Glade.11255442f0d38192.splat.png",
+			"XXH64": "dce2ac5bb988324e",
+			"Method": "terrain.edit",
+			"RequestId": 10,
+			"Client": "batch",
+			"TranscriptLine": null
+		},
+		{
+			"Path": "Assets/Heightfields/GoldenFoliage/Glade.11255442f0d38192.splat.png.meta",
+			"XXH64": "55a807894673a9dd",
+			"Method": "terrain.edit",
+			"RequestId": 9,
+			"Client": "batch",
+			"TranscriptLine": null
+		},
+		{
+			"Path": "Assets/Heightfields/GoldenFoliage/Glade.heightfield",
+			"XXH64": "e7e52b2634f70ee0",
+			"Method": "terrain.edit",
+			"RequestId": 8,
+			"Client": "batch",
+			"TranscriptLine": null
+		},
+		{
+			"Path": "Assets/Heightfields/GoldenFoliage/Glade.heightfield.meta",
+			"XXH64": "7e72f7fc926d48a8",
+			"Method": "asset.create",
+			"RequestId": 1,
+			"Client": "batch",
+			"TranscriptLine": null
+		},
+		{
 			"Path": "Assets/Heightfields/GoldenTerrain/Hills.aced4324efb59a54.splat.png",
 			"XXH64": "a5de51d29ab5eb93",
 			"Method": "terrain.edit",
@@ -863,6 +959,38 @@
 			"XXH64": "dd2a97815fb91d17",
 			"Method": "asset.create",
 			"RequestId": 2,
+			"Client": "batch",
+			"TranscriptLine": null
+		},
+		{
+			"Path": "Assets/Materials/Foliage/Grass.material",
+			"XXH64": "a0a2c9f3987b06b0",
+			"Method": "asset.create",
+			"RequestId": 2,
+			"Client": "batch",
+			"TranscriptLine": null
+		},
+		{
+			"Path": "Assets/Materials/Foliage/Grass.material.meta",
+			"XXH64": "9a1c45e3f3f2470d",
+			"Method": "asset.create",
+			"RequestId": 2,
+			"Client": "batch",
+			"TranscriptLine": null
+		},
+		{
+			"Path": "Assets/Materials/Foliage/Rock.material",
+			"XXH64": "0008f3de4848ed58",
+			"Method": "asset.create",
+			"RequestId": 3,
+			"Client": "batch",
+			"TranscriptLine": null
+		},
+		{
+			"Path": "Assets/Materials/Foliage/Rock.material.meta",
+			"XXH64": "963f3aa6990a76a4",
+			"Method": "asset.create",
+			"RequestId": 3,
 			"Client": "batch",
 			"TranscriptLine": null
 		},
@@ -1871,6 +1999,38 @@
 			"XXH64": "330db5f0d4083acf",
 			"Method": "asset.create",
 			"RequestId": 1,
+			"Client": "batch",
+			"TranscriptLine": null
+		},
+		{
+			"Path": "Assets/Materials/GoldenFoliage/Grass.material",
+			"XXH64": "a0a2c9f3987b06b0",
+			"Method": "asset.create",
+			"RequestId": 2,
+			"Client": "batch",
+			"TranscriptLine": null
+		},
+		{
+			"Path": "Assets/Materials/GoldenFoliage/Grass.material.meta",
+			"XXH64": "7ec81e59cf362a1c",
+			"Method": "asset.create",
+			"RequestId": 2,
+			"Client": "batch",
+			"TranscriptLine": null
+		},
+		{
+			"Path": "Assets/Materials/GoldenFoliage/Rock.material",
+			"XXH64": "576eb8789e017da2",
+			"Method": "asset.create",
+			"RequestId": 3,
+			"Client": "batch",
+			"TranscriptLine": null
+		},
+		{
+			"Path": "Assets/Materials/GoldenFoliage/Rock.material.meta",
+			"XXH64": "d6b7f95d8f3e471e",
+			"Method": "asset.create",
+			"RequestId": 3,
 			"Client": "batch",
 			"TranscriptLine": null
 		},
@@ -2995,6 +3155,54 @@
 			"TranscriptLine": null
 		},
 		{
+			"Path": "Assets/Models/Foliage/LodRock.gltf",
+			"XXH64": "686d78cb455fef25",
+			"Method": "asset.import",
+			"RequestId": 5,
+			"Client": "batch",
+			"TranscriptLine": null
+		},
+		{
+			"Path": "Assets/Models/Foliage/LodRock.gltf.meta",
+			"XXH64": "437f6e2ea7d15101",
+			"Method": "asset.import",
+			"RequestId": 5,
+			"Client": "batch",
+			"TranscriptLine": null
+		},
+		{
+			"Path": "Assets/Models/Foliage/LodTree.gltf",
+			"XXH64": "13cfa1c84b136064",
+			"Method": "asset.import",
+			"RequestId": 4,
+			"Client": "batch",
+			"TranscriptLine": null
+		},
+		{
+			"Path": "Assets/Models/Foliage/LodTree.gltf.meta",
+			"XXH64": "0cda8229050eb0a0",
+			"Method": "asset.import",
+			"RequestId": 4,
+			"Client": "batch",
+			"TranscriptLine": null
+		},
+		{
+			"Path": "Assets/Models/Foliage/Pebble.gltf",
+			"XXH64": "d67b2d2b4bf4902c",
+			"Method": "asset.move",
+			"RequestId": 7,
+			"Client": "batch",
+			"TranscriptLine": null
+		},
+		{
+			"Path": "Assets/Models/Foliage/Pebble.gltf.meta",
+			"XXH64": "3f56c0a5b06a386b",
+			"Method": "asset.move",
+			"RequestId": 7,
+			"Client": "batch",
+			"TranscriptLine": null
+		},
+		{
 			"Path": "Assets/Models/Golden/NormalMapped.gltf",
 			"XXH64": "0e0fa6232698a6e9",
 			"Method": "asset.import",
@@ -3055,6 +3263,38 @@
 			"XXH64": "1fc6de8fd90dca0c",
 			"Method": "asset.import",
 			"RequestId": 3,
+			"Client": "batch",
+			"TranscriptLine": null
+		},
+		{
+			"Path": "Assets/Models/GoldenFoliage/LodRock.gltf",
+			"XXH64": "686d78cb455fef25",
+			"Method": "asset.import",
+			"RequestId": 5,
+			"Client": "batch",
+			"TranscriptLine": null
+		},
+		{
+			"Path": "Assets/Models/GoldenFoliage/LodRock.gltf.meta",
+			"XXH64": "c641197a7d0248f8",
+			"Method": "asset.import",
+			"RequestId": 5,
+			"Client": "batch",
+			"TranscriptLine": null
+		},
+		{
+			"Path": "Assets/Models/GoldenFoliage/LodTree.gltf",
+			"XXH64": "13cfa1c84b136064",
+			"Method": "asset.import",
+			"RequestId": 4,
+			"Client": "batch",
+			"TranscriptLine": null
+		},
+		{
+			"Path": "Assets/Models/GoldenFoliage/LodTree.gltf.meta",
+			"XXH64": "7496f42c908a904b",
+			"Method": "asset.import",
+			"RequestId": 4,
 			"Client": "batch",
 			"TranscriptLine": null
 		},
@@ -3683,6 +3923,22 @@
 			"TranscriptLine": null
 		},
 		{
+			"Path": "Assets/Scenes/Foliage.scene",
+			"XXH64": "2791c1ed815c46a5",
+			"Method": "scene.save",
+			"RequestId": 22,
+			"Client": "batch",
+			"TranscriptLine": null
+		},
+		{
+			"Path": "Assets/Scenes/Foliage.scene.meta",
+			"XXH64": "ed5f9f29d8e3a09e",
+			"Method": "edit.batch",
+			"RequestId": 10,
+			"Client": "batch",
+			"TranscriptLine": null
+		},
+		{
 			"Path": "Assets/Scenes/Formats.scene",
 			"XXH64": "191e5ca279825a5b",
 			"Method": "scene.save",
@@ -3935,6 +4191,22 @@
 			"XXH64": "79dd4894600eb9bc",
 			"Method": "edit.batch",
 			"RequestId": 16,
+			"Client": "batch",
+			"TranscriptLine": null
+		},
+		{
+			"Path": "Assets/Scenes/GoldenFoliage/Foliage.scene",
+			"XXH64": "bf16584ced272ab2",
+			"Method": "scene.save",
+			"RequestId": 14,
+			"Client": "batch",
+			"TranscriptLine": null
+		},
+		{
+			"Path": "Assets/Scenes/GoldenFoliage/Foliage.scene.meta",
+			"XXH64": "6cf3baa3a57fca88",
+			"Method": "edit.batch",
+			"RequestId": 7,
 			"Client": "batch",
 			"TranscriptLine": null
 		},
@@ -5455,6 +5727,22 @@
 			"XXH64": "aa980662f3971bad",
 			"Method": "script.write",
 			"RequestId": 1,
+			"Client": "batch",
+			"TranscriptLine": null
+		},
+		{
+			"Path": "Assets/Scripts/Foliage/ForestWalker.luau",
+			"XXH64": "9eb39145cb99b41c",
+			"Method": "script.write",
+			"RequestId": 8,
+			"Client": "batch",
+			"TranscriptLine": null
+		},
+		{
+			"Path": "Assets/Scripts/Foliage/ForestWalker.luau.meta",
+			"XXH64": "984d7b6a25a31a37",
+			"Method": "script.write",
+			"RequestId": 8,
 			"Client": "batch",
 			"TranscriptLine": null
 		},
@@ -7731,6 +8019,22 @@
 			"TranscriptLine": null
 		},
 		{
+			"Path": "Assets/Tests/Foliage/Foliage.test.luau",
+			"XXH64": "b8d244241e972e31",
+			"Method": "script.write",
+			"RequestId": 23,
+			"Client": "batch",
+			"TranscriptLine": null
+		},
+		{
+			"Path": "Assets/Tests/Foliage/Foliage.test.luau.meta",
+			"XXH64": "8f5c1932a5bfa663",
+			"Method": "script.write",
+			"RequestId": 23,
+			"Client": "batch",
+			"TranscriptLine": null
+		},
+		{
 			"Path": "Assets/Tests/Formats/AssetFormats.test.luau",
 			"XXH64": "a30a818d43101ce2",
 			"Method": "script.write",
@@ -8195,6 +8499,22 @@
 			"TranscriptLine": null
 		},
 		{
+			"Path": "Assets/Tests/Record/Foliage.test.luau",
+			"XXH64": "9178bd40c79ed777",
+			"Method": "script.write",
+			"RequestId": 1,
+			"Client": "batch",
+			"TranscriptLine": null
+		},
+		{
+			"Path": "Assets/Tests/Record/Foliage.test.luau.meta",
+			"XXH64": "6ca77c870d950c7a",
+			"Method": "script.write",
+			"RequestId": 1,
+			"Client": "batch",
+			"TranscriptLine": null
+		},
+		{
 			"Path": "Assets/Tests/Record/Physics2D.test.luau",
 			"XXH64": "92a8c902b7ccf500",
 			"Method": "script.write",
@@ -8335,6 +8655,22 @@
 			"XXH64": "6d50272cba6157b3",
 			"Method": "input.record",
 			"RequestId": 7,
+			"Client": "batch",
+			"TranscriptLine": null
+		},
+		{
+			"Path": "Assets/Tests/Replays/Foliage.replay",
+			"XXH64": "cac590f63ee67d4a",
+			"Method": "test.run",
+			"RequestId": 4,
+			"Client": "batch",
+			"TranscriptLine": null
+		},
+		{
+			"Path": "Assets/Tests/Replays/Foliage.replay.meta",
+			"XXH64": "8364e688b67dd7bc",
+			"Method": "test.run",
+			"RequestId": 4,
 			"Client": "batch",
 			"TranscriptLine": null
 		},
@@ -9572,7 +9908,7 @@
 		},
 		{
 			"Path": "FeatureTest.eproj",
-			"XXH64": "9efd2a66f4833bef",
+			"XXH64": "c7fddeaf0317db86",
 			"Method": "project.setSettings",
 			"RequestId": 1,
 			"Client": "batch",

@@ -66,6 +66,8 @@ namespace Engine {
 		stats.LodCrossFades = view.LodCrossFades;
 		stats.DistanceCulledMeshes = view.DistanceCulledMeshes;
 		stats.WaterSurfaces = view.WaterSurfaces;
+		stats.FoliageInstances = view.FoliageInstances; // M49
+		stats.FoliageInstancesVisible = view.FoliageInstancesVisible;
 		if (view.SsrAreaAvailable)
 		{
 			stats.SsrTiles = view.SsrTiles;

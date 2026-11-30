@@ -114,12 +114,18 @@ namespace Engine {
 	void SceneRenderer::State::PrepareFoliageCells(Detail::SceneRendererFrame& frame, std::vector<Ref<const RenderStaticCell>>& cells)
 	{
 		// The cache's cells (decision 3L), shared with every renderer that draws the same scatter, so an unchanged one keeps its
-		// cell objects, preparations and record ranges.
+		// cell objects, preparations and record ranges. A build is taken once a frame, known by its first cell object (the
+		// cache's pointer to a build moves when it adds another): the set holds each cell once, since a cell's record range is
+		// keyed by the cell (the W49.2 CPU review's finding 1).
+		std::vector<const RenderStaticCell*> taken;
 		for (const FoliageItem& item : frame.Snapshot->Foliage)
 		{
 			const std::vector<Ref<const RenderStaticCell>>* built = Cache->GetFoliageCells(item);
-			if (built == nullptr)
-				continue; // reported by the cache; the scatter draws nothing
+			if (built == nullptr || built->empty())
+				continue; // reported by the cache (the scatter draws nothing), or nothing to draw
+			if (std::ranges::find(taken, built->front().get()) != taken.end())
+				continue;
+			taken.push_back(built->front().get());
 			frame.FoliageCellCount += static_cast<uint32_t>(built->size());
 			for (const Ref<const RenderStaticCell>& cell : *built)
 				frame.FoliageInstances += static_cast<uint32_t>(cell->Items.size());

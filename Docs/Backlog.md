@@ -157,6 +157,12 @@ Decisions left open with a default in force until their milestone lands. Reopeni
 | Water | A cap or ranking of the Ocean's masks | every effectively enabled Rectangle masks the Ocean (one box test per Rectangle per Ocean pixel, §6) | later, when a scene's pools cost too much | ADR 0065 decision 3 (M47; Skerries' brief S01) |
 | Water | Underwater fog lit by the view's sun and environment, and the sun's light absorbed on its way down to the seabed | `UnderwaterColor` is unlit radiance, tuned to the scene's light (its default suits daylight), and everything under the surface is lit as in air | to be decided with M64's volumetric light (phase 12, ADR 0060) | ADR 0065 (M47's W47.3 review, the lead's answer) |
 | Water | Underwater fog per fragment in the transparent and particle shaders | the Underwater pass fogs a transparent surface or a particle by the distance to what lies behind it (§6) | later, on a game's brief | ADR 0065 decision 3 (M47's W47.3 review, finding 4) |
+| Foliage | Run-time foliage edits (cutting, picking, shaking a plant) and a hit's instance index (`RaycastHit.Instance`) | foliage is placed at edit time by `foliage.edit`; a plant a player cuts, picks or shakes, or that a script addresses, is an entity, and a hit on a foliage body names the Foliage's entity | later, on a game's brief | ADR 0068 decision 1 (M49; Skerries' brief S04); ADR 0060 the owner's answer 6 |
+| Foliage | A separate density texture; scatter over meshes or other non-terrain surfaces; a layer of several meshes; per-instance tint | a layer's density comes from the terrain's splat map (`LayerDensities`) and the brush; a Foliage lives on a `Terrain`; one mesh a layer, its materials for every instance | later, on a game's brief | ADR 0068 decision 1 (M49; Skerries' brief S04) |
+| Foliage | A compact foliage record with pipelines of its own; GPU culling | each instance is a 208-byte static record of M43's buffer, culled per 32 m cell and per instance on the CPU; Perf.py's `Landfall26k` measures the memory (ADR 0068's W49.3 record) | later, when a game's memory needs it | ADR 0068 decision 1 (M49; Skerries' brief S04) and decision 3K; ADR 0028 decision 2 |
+| Foliage | A display-quality density scale; collision surfaces per foliage layer (M36's `ColliderSurface`) | every quality draws every instance; one `Friction` and `Restitution` per Foliage | later, on a game's brief | ADR 0068 decision 1 (M49; Skerries' brief S04) |
+| Foliage | Foliage in the selection outline, the wireframe overlay, the collider overlay (`ColliderDebugDraw`), `scene.raycast`, `entity.bounds` and `viewport.frame` | none of them shows or measures an instance: picking an instance selects the Foliage's entity, whose outline and bounds are the terrain's | later | ADR 0068 decision 1 (M49; Skerries' brief S04) |
+| Rendering | A `RenderDistance` that covers its entity's subtree | a model's draw distance is its glTF import setting `CullDistance` (`GltfImporter` 5), which every renderer and foliage layer without its own takes | superseded by the import setting | ADR 0068 decision 4 (M49; Skerries' brief S04's 0.9.0 finding) |
 
 ## 3. Tracked follow-ups
 
@@ -429,6 +435,13 @@ Limits accepted for v1. A limit that names a milestone is scheduled by ADR 0028 
   - The Ocean's mask costs one box test per Rectangle per Ocean pixel.
   - The Underwater pass's waterline follows the drawn surface, whose short waves fade with distance, not the CPU's; its fog is `UnderwaterColor` as unlit radiance, and the air's fog stays on what lies under the surface; from below the surface shows no foam and no light's glint.
   - Under water, a transparent surface or a particle is fogged by the distance to the opaque surface (or the water's underside) behind it, not by its own, since neither writes `SceneDepth`: bubbles near the camera fade with the scene behind them.
+- M49's scatter (`Docs/Decisions/0068-m49-scatter.md` decision 1; Skerries' brief S04), accepted at its landing:
+  - A Foliage whose entity moves rebuilds its drawn cells and moves its bodies at each frame and tick it moves, without motion vectors, and any rebuild of a Foliage (a new version of its instances, a changed layer) rebuilds all its cells.
+  - Picking an instance selects the Foliage's entity, and selecting it outlines no instance; `physics.bodyInfo` of the entity reports its composed body, never a foliage body.
+  - A layer's instances are identified by its position in `Layers` (the tilemap palette's rule): reordering or removing layers reassigns or drops their instances (`FOLIAGE_INVALID` reports instances of a layer past `Layers` or without a mesh).
+  - Placement is edit-time only: a resculpt leaves instances where they stood until `foliage.edit {tool: Snap}` (`FOLIAGE_OFF_TERRAIN` warns).
+  - One `Friction`, `Restitution` and `CollisionLayer` per Foliage. A Foliage's bodies fit `MaxBodies` all or none: refused, it takes them at the first synchronization they fit at; bodies composed later in a session that the world refuses follow the first-come rule, as every body does.
+  - `RenderDistance.CullDistance` 0 takes the mesh's own draw distance (the glTF import setting): a renderer that must outdraw its model sets a larger value.
 
 ## 7. Non-goals for v1
 

@@ -271,7 +271,7 @@ namespace Engine {
 			.Field("origin", &Physics2DBodyInfoResult::Origin,
 				"Why the 2D body exists, the entries meaning the 2D components: RigidBody is the owner's RigidBody2D, ImplicitStatic the solid "
 				"2D colliders without a RigidBody2D above them, ImplicitSensor the trigger 2D colliders of an entity without its own RigidBody2D; "
-				"never Character.")
+				"never Character or Foliage.")
 			.Field("type", &Physics2DBodyInfoResult::Type, "How the body moves; a Static RigidBody2D whose colliders are triggers is Kinematic.")
 			.Field("isSensor", &Physics2DBodyInfoResult::IsSensor, "Whether the body is a trigger (detects overlaps without colliding).")
 			.Field("layer", &Physics2DBodyInfoResult::Layer, "The body's physics layer (a name of the project's PhysicsSettings.Layers).")

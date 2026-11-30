@@ -3,24 +3,30 @@
 action, fills, paints, places, erases, snaps and clears one layer of a Foliage on a Terrain, rewriting its instances
 with one undoable step, on the scene it targets, never on the play scene; a Foliage's first edit makes and assigns its
 instances beside its heightfield. The per-model draw distance is a glTF import setting, CullDistance, that
-asset.setImportSettings sets.
+asset.setImportSettings sets. A rendering editor's Scene view draws the scatter, whose instances and cells, held and
+drawn, stats.get reports (decision 3K).
 
 The terrain is 32 x 32 metres at (10, 2, -6), scaled 2 along X and Z, so a local point (x, z) is the world point
-(10 + 2x, ?, -6 + 2z); its first layer, a cube spaced 2 m, fills 16 x 16 grid cells."""
+(10 + 2x, ?, -6 + 2z); its first layer, a cube spaced 2 m, fills 16 x 16 grid cells.
+
+The Scene view renders at the editor's frames, so the rendering test waits, bounded by FRAME_WAIT_SECONDS, for the frame
+after a change to reach stats.get; no passing outcome depends on how long that takes."""
 
 from __future__ import annotations
 
 import shutil
 import struct
+import time
 import unittest
 from pathlib import Path
-from typing import Any
+from typing import Any, Callable
 
 from harness import AutomationTestCase, engine_client
 
 GLTF_FIXTURES = Path(__file__).resolve().parents[1] / "Data" / "Assets" / "Gltf"
 GROUND = "Assets/Terrain/Ground.heightfield"
 MAIN = "Assets/Scenes/Main.scene"
+FRAME_WAIT_SECONDS = 30.0
 
 
 def empty_foliage() -> bytes:
@@ -47,11 +53,16 @@ def foliage_of(client: engine_client.EngineClient, path: str = "/Meadow") -> dic
     return client.call("entity.get", {"entity": path, "components": ["Foliage"]})["entity"]["components"]["Foliage"]
 
 
+def scene_view(client: engine_client.EngineClient) -> dict[str, Any]:
+    """stats.get's entry of the view named "scene"."""
+    return next(view for view in client.call("stats.get")["views"] if view["name"] == "scene")
+
+
 class FoliageTests(AutomationTestCase):
-    def open_meadow(self) -> tuple[engine_client.EngineClient, Path]:
-        """An editor whose scene holds /Meadow: a terrain over the flat heightfield Ground with a Foliage of two layers,
-        a cube scatter and a layer without a mesh."""
-        client, root = self.open_editor_with_scene()
+    def open_meadow(self, renderer: str = "none") -> tuple[engine_client.EngineClient, Path]:
+        """An editor (rendering with renderer "vulkan") whose scene holds /Meadow: a terrain over the flat heightfield
+        Ground with a Foliage of two layers, a cube scatter and a layer without a mesh."""
+        client, root = self.open_editor_with_scene(renderer=renderer)
         client.call("asset.create", {"type": "Heightfield", "path": GROUND})
         client.call("entity.create", {"name": "Meadow", "components": {
             "Transform": {"Translation": [10, 2, -6], "Scale": [2, 1, 2]},
@@ -169,6 +180,47 @@ class FoliageTests(AutomationTestCase):
             client.call("asset.setImportSettings",
                         {"asset": "Assets/Models/Pebble.gltf", "settings": {"CullDistance": -1}})
         self.assertEqual(refused.exception.data["errorCode"], "Validation")
+
+    def wait_for_scene_view(self, client: engine_client.EngineClient, condition: Callable[[dict[str, Any]], bool],
+                            what: str) -> dict[str, Any]:
+        """The Scene view's stats once `condition` holds, failing after FRAME_WAIT_SECONDS."""
+        deadline = time.monotonic() + FRAME_WAIT_SECONDS
+        while True:
+            view = scene_view(client)
+            if view["available"] and condition(view):
+                return view
+            if time.monotonic() > deadline:
+                self.fail(f"the Scene view did not report {what} within {FRAME_WAIT_SECONDS:.0f} s: {view}")
+
+    def test_stats_report_the_scatter_held_and_drawn(self) -> None:
+        # Decision 3K: stats.get's view summary appends foliageInstances, foliageCells, foliageCellsVisible and
+        # foliageInstancesVisible after underwater. The meadow's 256 cubes lie in one 32 m cell of the terrain's local
+        # plane (the meshless layer makes none); they never count as the static set's items or cells.
+        if not self.require_gpu():
+            return
+        client, _ = self.open_meadow(renderer="vulkan")
+        client.call("foliage.edit", {"entity": "/Meadow", "tool": "Fill", "layer": 0})
+        client.call("entity.create", {"name": "Sun", "components": {
+            "Transform": {"EulerAngles": [-40, 20, 0]}, "DirectionalLight": {"Intensity": 2}}})
+
+        client.call("viewport.camera", {"position": [42, 60, -60], "target": [42, 2, 26]})
+        seen = self.wait_for_scene_view(
+            client, lambda view: view["foliageInstances"] == 256 and view["foliageInstancesVisible"] > 0,
+            "the meadow's instances drawn")
+        self.assertEqual((seen["foliageCells"], seen["foliageCellsVisible"]), (1, 1))
+        self.assertEqual(seen["foliageInstancesVisible"], 256)
+        self.assertEqual((seen["staticItems"], seen["staticCells"]), (0, 0))
+        self.assertGreaterEqual(seen["meshLodDraws"][0], 256)
+        rows = [entry["name"] for entry in seen["passes"]]
+        self.assertIn("DepthNormal", rows)
+        self.assertIn("ForwardOpaque", rows)
+
+        # Looking away, the cell is culled whole: the frame still holds its instances and draws none of them.
+        client.call("viewport.camera", {"position": [42, 60, -60], "target": [42, 60, -120]})
+        away = self.wait_for_scene_view(client, lambda view: view["foliageCellsVisible"] == 0,
+                                        "the meadow's cell culled")
+        self.assertEqual((away["foliageInstances"], away["foliageCells"]), (256, 1))
+        self.assertEqual(away["foliageInstancesVisible"], 0)
 
 
 if __name__ == "__main__":

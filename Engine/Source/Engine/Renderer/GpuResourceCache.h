@@ -304,7 +304,7 @@ namespace Engine {
 		// with the other mirrors.
 		[[nodiscard]] const GpuFoliage* GetFoliage(AssetHandle handle);
 		// M49 (decision 3L): the cells of `item` over its instances' mirror (GetFoliage; Renderer/RenderFoliage.h's
-		// BuildFoliageCells), built once per (instances version, World bits, layers) and kept with the mirror, so every renderer
+		// BuildFoliageCells), built once per (instances version, entity, World bits, layers) and kept with the mirror, so every renderer
 		// that draws the same scatter (the editor's views, captures and probes) shares the cell objects and therefore their
 		// record ranges (AcquireStaticRecords keys a range by its cell), as the renderers of one scene share its static set's;
 		// nullptr when the mirror failed (reported by GetFoliage). A build no call asked for since the previous CollectStale is

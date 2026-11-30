@@ -103,7 +103,7 @@ namespace Engine {
 				"The brush's centres (Place's points) in world space, in stroke order; their height above the terrain is ignored. Paint, Place and "
 				"Erase take 1 to 4,096, Snap at most 4,096 (none snaps the whole layer), Fill and Clear none.",
 				{ .Unit = "m" })
-			.Field("radius", &FoliageEditParams::Radius, "The brush's radius in metres in the terrain's local space.", { .Min = 0.001, .Max = 1000.0, .Unit = "m" })
+			.Field("radius", &FoliageEditParams::Radius, "The brush's radius in metres in the terrain's local space.", { .Min = static_cast<double>(MinFoliageBrushRadius), .Max = static_cast<double>(MaxFoliageBrushRadius), .Unit = "m" })
 			.Field("strength", &FoliageEditParams::Strength,
 				"The stroke's strength, from 0 to 1: Fill's and Paint's share of the density, Erase's chance of removing each instance.", { .Min = 0.0, .Max = 1.0 });
 		registry.Struct<FoliageEditMethodResult>("FoliageEditMethodResult", "What foliage.edit wrote.")

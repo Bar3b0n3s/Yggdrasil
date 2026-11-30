@@ -88,6 +88,28 @@ namespace Engine {
 				const std::vector<Ref<const RenderStaticCell>> movedCells = *cache.GetFoliageCells(moved);
 				CHECK(movedCells.size() == 4);
 				CHECK(movedCells.front() != built.front());
+				// Another entity's Foliage at the same World with the same layers (a terrain duplicated in place) gets cells of its
+				// own, which name it (the W49.2 CPU review's finding 1).
+				FoliageItem copy = item;
+				copy.Entity = UUID(0x77);
+				const std::vector<Ref<const RenderStaticCell>> copyCells = *cache.GetFoliageCells(copy);
+				REQUIRE(copyCells.size() == 4);
+				CHECK(copyCells.front() != built.front());
+				for (const Ref<const RenderStaticCell>& cell : copyCells)
+				{
+					CHECK(std::ranges::all_of(cell->PickTable, [](const UUID entity)
+					{
+						return entity == UUID(0x77);
+					}));
+					CHECK(std::ranges::all_of(cell->Items, [](const MeshDrawItem& drawn)
+					{
+						return drawn.Entity == UUID(0x77);
+					}));
+				}
+				CHECK(std::ranges::all_of(built.front()->PickTable, [&item](const UUID entity)
+				{
+					return entity == item.Entity;
+				}));
 				cache.CollectStale();
 				static_cast<void>(cache.GetFoliageCells(item));
 				cache.CollectStale();

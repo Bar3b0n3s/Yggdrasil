@@ -95,7 +95,7 @@ namespace Engine {
 	{
 		EntitySummary Entity{};                                  // the entity asked about
 		EntitySummary Body{};                                    // the body's owner
-		PhysicsBodyOrigin Origin = PhysicsBodyOrigin::RigidBody; // "PhysicsBodyOrigin" meaning RigidBody2D (above); never Character
+		PhysicsBodyOrigin Origin = PhysicsBodyOrigin::RigidBody; // "PhysicsBodyOrigin" meaning RigidBody2D (above); never Character or Foliage
 		BodyType Type = BodyType::Static;                        // the motion type as simulated (a Static trigger body is Kinematic)
 		bool IsSensor = false;
 		std::string Layer{};                        // the layer's name (PhysicsSettings.Layers)

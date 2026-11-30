@@ -8,6 +8,7 @@
 #include "Engine/Asset/HeightfieldData.h"
 #include "Engine/AssetPipeline/EditorAssetManager.h"
 #include "Engine/Core/VirtualFileSystem.h"
+#include "Engine/Physics/PhysicsDiagnostics.h"
 #include "Engine/Scene/Components/FoliageComponent.h"
 #include "Engine/Scene/Components/TerrainComponent.h"
 #include "Engine/Scene/Entity.h"
@@ -189,6 +190,88 @@ namespace Engine {
 				return diagnostic.Code == FoliageOffTerrainCode;
 			}) == 1);
 			CHECK(FindDiagnostic(*report, FoliageInvalidCode) == nullptr);
+		}
+
+		// The W49.2 CPU review (finding 4): a colliding Foliage's bodies are refused in play for an undeclared CollisionLayer
+		// (PHYSICS_UNKNOWN_LAYER, its bodies on layer Default) and for colliders below the minimum size (PHYSICS_INVALID_SHAPE),
+		// and project.validate reports both at edit time with the same codes (PhysicsValidation.h's promise).
+		TEST_CASE("ProjectValidator: a colliding Foliage's undeclared layer and too small colliders are reported as play refuses them")
+		{
+			Test::EditorTestFixture fixture("ValidatorFoliagePhysics");
+			fixture.CreateAndOpenProject();
+			fixture.CreateAndOpenScene();
+			auto& editor = fixture.GetEditor();
+			const Result<VfsPath> ground = VfsPath::Create("project", "Assets/Terrain/Ground.heightfield");
+			REQUIRE(ground.has_value());
+			REQUIRE(editor.WriteProjectFile(*ground, WriteHeightfieldSource(MakeFlatHeightfield(17))).has_value());
+			// One trunk at a millimetre's scale: its 0.5 m capsule is 0.5 mm across, below the 2 mm minimum.
+			FoliageData instances;
+			FoliageInstance instance;
+			instance.Position = glm::vec3(4.0f, 0.0f, 4.0f);
+			instance.Scale = 1.0e-3f;
+			instances.Layers = { { instance } };
+			const Result<VfsPath> grove = VfsPath::Create("project", "Assets/Terrain/Grove.foliage");
+			REQUIRE(grove.has_value());
+			REQUIRE(editor.WriteProjectFile(*grove, WriteFoliageSource(instances)).has_value());
+			REQUIRE(editor.GetAssets().Refresh().has_value());
+			const std::optional<AssetHandle> heightfield = editor.GetAssets().Resolve("Assets/Terrain/Ground.heightfield");
+			const std::optional<AssetHandle> foliageAsset = editor.GetAssets().Resolve("Assets/Terrain/Grove.foliage");
+			REQUIRE(heightfield.has_value());
+			REQUIRE(foliageAsset.has_value());
+			Entity entity = editor.GetScene().CreateEntity("Grove");
+			TerrainComponent terrain;
+			terrain.Heightfield = TypedAssetHandle<AssetType::Heightfield>(*heightfield);
+			terrain.Size = glm::vec2(16.0f);
+			entity.AddComponent<TerrainComponent>(terrain);
+			FoliageComponent foliage;
+			foliage.Instances = TypedAssetHandle<AssetType::Foliage>(*foliageAsset);
+			foliage.CollisionLayer = "Trees";
+			foliage.Layers.resize(1);
+			foliage.Layers[0].Mesh = TypedAssetHandle<AssetType::Mesh>(BuiltinAssetHandles::CubeMesh);
+			foliage.Layers[0].Collider = FoliageCollider::Capsule;
+			entity.AddComponent<FoliageComponent>(foliage);
+
+			const Result<ValidationReport> report = ProjectValidator::Validate(editor, ValidationScope::Scene);
+			REQUIRE_MESSAGE(report.has_value(), report.error().ToString());
+			INFO(DescribeDiagnostics(*report));
+			const ProjectDiagnostic* layer = FindDiagnostic(*report, PhysicsUnknownLayerCode);
+			REQUIRE(layer != nullptr);
+			CHECK(layer->Severity == DiagnosticSeverity::Error);
+			CHECK(layer->Entity == entity.GetUUID().ToString());
+			CHECK(layer->Component == "Foliage");
+			CHECK(layer->Field == "CollisionLayer");
+			const ProjectDiagnostic* shape = FindDiagnostic(*report, PhysicsInvalidShapeCode);
+			REQUIRE(shape != nullptr);
+			CHECK(shape->Severity == DiagnosticSeverity::Error);
+			CHECK(shape->Entity == entity.GetUUID().ToString());
+			CHECK(shape->Component == "Foliage");
+			CHECK(shape->Field == "Instances");
+
+			// A declared layer and a trunk of a normal scale clear both; a Foliage without a colliding layer is not checked.
+			instances.Layers[0][0].Scale = 1.0f;
+			REQUIRE(editor.WriteProjectFile(*grove, WriteFoliageSource(instances)).has_value());
+			REQUIRE(editor.GetAssets().Refresh().has_value());
+			entity.Patch<FoliageComponent>([](FoliageComponent& component)
+			{
+				component.CollisionLayer = "Default";
+			});
+			const Result<ValidationReport> fixed = ProjectValidator::Validate(editor, ValidationScope::Scene);
+			REQUIRE(fixed.has_value());
+			INFO(DescribeDiagnostics(*fixed));
+			CHECK(FindDiagnostic(*fixed, PhysicsUnknownLayerCode) == nullptr);
+			CHECK(FindDiagnostic(*fixed, PhysicsInvalidShapeCode) == nullptr);
+			instances.Layers[0][0].Scale = 1.0e-3f;
+			REQUIRE(editor.WriteProjectFile(*grove, WriteFoliageSource(instances)).has_value());
+			REQUIRE(editor.GetAssets().Refresh().has_value());
+			entity.Patch<FoliageComponent>([](FoliageComponent& component)
+			{
+				component.CollisionLayer = "Trees";
+				component.Layers[0].Collider = FoliageCollider::None;
+			});
+			const Result<ValidationReport> visual = ProjectValidator::Validate(editor, ValidationScope::Scene);
+			REQUIRE(visual.has_value());
+			CHECK(FindDiagnostic(*visual, PhysicsUnknownLayerCode) == nullptr);
+			CHECK(FindDiagnostic(*visual, PhysicsInvalidShapeCode) == nullptr);
 		}
 	}
 

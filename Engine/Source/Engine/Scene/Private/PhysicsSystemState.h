@@ -346,6 +346,9 @@ namespace Engine {
 		std::vector<PhysicsFoliageBody> Bodies{};
 		// The owner's world matrix the bodies were made or last teleported at (compared bit for bit).
 		glm::mat4 PlacedMatrix = glm::mat4(1.0f);
+		// The cell bodies the last making needed when it was refused for MaxBodies, 0 otherwise: such a Foliage is made again at
+		// every synchronization at which they fit beside the bodies the world holds (the W49.2 CPU review's finding 2).
+		uint32_t RefusedCells = 0;
 	};
 
 	struct PhysicsPair
@@ -685,19 +688,26 @@ namespace Engine {
 		void ConnectFoliageSignals(entt::registry& registry);
 		void DisconnectFoliageSignals(entt::registry& registry);
 		// Brings the foliage bodies in step with the scene (PhysicsSystem.h's M49 paragraph): every Foliage, in canonical order,
-		// when `all`, a Foliage changed, or the structure or an asset version moved; otherwise, when `transforms` (PreStep), the
-		// Foliages whose entity's world matrix changed (ChangedTransforms). A Foliage whose key changed gets its bodies made
-		// again, one whose world matrix alone changed has them teleported; the visits are added to Scene::AddEntitiesVisited.
-		// Bodies removed wake their partners into `woken`.
+		// when `all`, a Foliage changed, or the structure or an asset version moved; otherwise CollectFoliageVisits'. A Foliage
+		// whose key changed, or refused for MaxBodies whose bodies now fit, gets its bodies made again, one whose world matrix
+		// alone changed has them teleported. The visits are added to Scene::AddEntitiesVisited; a visit of every Foliage that an
+		// asset event alone caused counts CollectFoliageVisits' as the pass without it would (M43's rule: the count is a
+		// rendering session's and a headless one's alike). Bodies removed wake their partners into `woken`.
 		void SynchronizeFoliage(bool all, bool transforms, std::set<UUID>& woken);
 		// SynchronizeFoliage's work for one Foliage entity `handle` (live): nothing while it is leaving play (pending destruction
 		// or disabled: it keeps what it has until FlushDestroyed); its bodies made again when its key changed, else teleported
-		// when its world matrix changed (a pose beyond the physics range is not applied: the bodies stay).
+		// when its world matrix changed (a pose beyond the physics range is not applied: the bodies stay), or made again when
+		// they were refused for MaxBodies and now fit.
 		void SynchronizeFoliageOwner(entt::entity handle, std::set<UUID>& woken);
+		// The Foliage entities a synchronization without a full visit visits, in canonical order: those refused for MaxBodies
+		// whose bodies now fit and, when `transforms` (PreStep), those whose world matrix changed (ChangedTransforms).
+		[[nodiscard]] std::vector<entt::entity> CollectFoliageVisits(bool transforms) const;
 		// The bodies of the Foliage of `handle` at `world`, on project layer `layer`: none when no layer collides, and none, with
 		// the diagnostic raised, when its instances do not load, a cell's shape is refused, they do not fit MaxBodies beside the
-		// bodies the world holds (PHYSICS_LIMIT_EXCEEDED) or the world refuses one.
-		[[nodiscard]] std::vector<PhysicsFoliageBody> MakeFoliageBodies(entt::entity handle, uint32_t layer, const glm::mat4& world);
+		// bodies the world holds (PHYSICS_LIMIT_EXCEEDED, `refusedCells` their number) or the world refuses one.
+		[[nodiscard]] std::vector<PhysicsFoliageBody> MakeFoliageBodies(entt::entity handle, uint32_t layer, const glm::mat4& world, uint32_t& refusedCells);
+		// Whether `cells` more bodies fit beside the bodies the world holds (MaxBodies).
+		[[nodiscard]] bool FoliageFits(size_t cells) const;
 		// Destroys `owner`'s foliage bodies (their contacts purged, their partners added to `woken`) and forgets its entry.
 		void RemoveFoliage(UUID owner, std::set<UUID>& woken);
 		// The owner of the foliage body `body`; the invalid UUID when `body` is no foliage body.

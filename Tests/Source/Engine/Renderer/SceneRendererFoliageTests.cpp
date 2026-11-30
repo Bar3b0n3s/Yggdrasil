@@ -579,6 +579,26 @@ namespace Engine {
 					CHECK((*other)->GetRenderStats().FoliageInstances == 16);
 					CHECK(fixture.Cache().GetStats().StaticRecordCount == used.StaticRecordCount);
 				}
+				// The W49.2 CPU review (finding 1): a copy of the Foliage on another entity at the same World (a terrain duplicated in
+				// place) draws cells of its own, and the same item twice in one snapshot takes its cells once, so across the
+				// collections between frames no frame takes new cells or ranges.
+				RenderSnapshot doubled = scatter;
+				FoliageItem copy = scatter.Foliage.front();
+				copy.Entity = UUID(0x5151);
+				doubled.Foliage.push_back(copy);
+				doubled.Foliage.push_back(scatter.Foliage.front());
+				static_cast<void>(RenderImage(device, fixture, doubled));
+				CHECK(fixture.Renderer().GetRenderStats().FoliageInstances == 32);
+				const GpuResourceCacheStats twice = fixture.Cache().GetStats();
+				CHECK(twice.StaticCellCount == 2 * used.StaticCellCount);
+				CHECK(twice.StaticRecordCount == 2 * used.StaticRecordCount);
+				for (int frame = 0; frame < 3; ++frame)
+				{
+					fixture.Cache().CollectStale();
+					static_cast<void>(RenderImage(device, fixture, doubled));
+					CHECK(fixture.Cache().GetStats().StaticCellCount == twice.StaticCellCount);
+					CHECK(fixture.Cache().GetStats().StaticRecordCount == twice.StaticRecordCount);
+				}
 				// A new version with the spheres' layer cleared: the next render draws the remaining instances only, as their twin.
 				FoliageData second = first;
 				second.Layers[1].clear();

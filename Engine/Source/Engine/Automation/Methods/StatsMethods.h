@@ -104,6 +104,12 @@ namespace Engine {
 		// Underwater.
 		uint32_t WaterSurfaces = 0;
 		bool Underwater = false;
+		// M49 (Docs/Decisions/0068-m49-scatter.md decision 3K; phase 9's ledger: first of phase 9's fields, after M47's):
+		// RenderStats' FoliageInstances, FoliageCells, FoliageCellsVisible and FoliageInstancesVisible.
+		uint32_t FoliageInstances = 0;
+		uint32_t FoliageCells = 0;
+		uint32_t FoliageCellsVisible = 0;
+		uint32_t FoliageInstancesVisible = 0;
 	};
 
 	struct StatsGetResult

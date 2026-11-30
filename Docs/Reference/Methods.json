@@ -20181,7 +20181,7 @@
 						"$ref": "#/$defs/EntitySummary"
 					},
 					"origin": {
-						"description": "Why the 2D body exists, the entries meaning the 2D components: RigidBody is the owner's RigidBody2D, ImplicitStatic the solid 2D colliders without a RigidBody2D above them, ImplicitSensor the trigger 2D colliders of an entity without its own RigidBody2D; never Character.",
+						"description": "Why the 2D body exists, the entries meaning the 2D components: RigidBody is the owner's RigidBody2D, ImplicitStatic the solid 2D colliders without a RigidBody2D above them, ImplicitSensor the trigger 2D colliders of an entity without its own RigidBody2D; never Character or Foliage.",
 						"enum": ["RigidBody", "ImplicitStatic", "ImplicitSensor", "Character", "Foliage"]
 					},
 					"type": {
@@ -34530,6 +34530,30 @@
 							"underwater": {
 								"description": "Whether the frame recorded the Underwater pass: the camera's near plane may lie under a water's surface (its cost is the Underwater row).",
 								"type": "boolean"
+							},
+							"foliageInstances": {
+								"description": "Instances of the frame's scatter: those of every Foliage the view's snapshot holds whose instances loaded, in the cells of its layers with a mesh. They draw through the static set's cells but never count in staticItems, staticCells or staticCellsVisible.",
+								"type": "integer",
+								"minimum": 0,
+								"maximum": 4294967295
+							},
+							"foliageCells": {
+								"description": "Cells of the frame's scatter: one per Foliage layer with a mesh and 32 m square of the terrain's local XZ plane holding its instances.",
+								"type": "integer",
+								"minimum": 0,
+								"maximum": 4294967295
+							},
+							"foliageCellsVisible": {
+								"description": "Foliage cells the view's camera did not cull whole, neither outside its frustum nor wholly beyond their instances' draw distance.",
+								"type": "integer",
+								"minimum": 0,
+								"maximum": 4294967295
+							},
+							"foliageInstancesVisible": {
+								"description": "Foliage instances the view drew a submesh of. The scatter's draws and their cost are the pass rows'; its instances also count in meshLodDraws, lodCrossFades and distanceCulledMeshes, as static items do.",
+								"type": "integer",
+								"minimum": 0,
+								"maximum": 4294967295
 							}
 						},
 						"additionalProperties": false

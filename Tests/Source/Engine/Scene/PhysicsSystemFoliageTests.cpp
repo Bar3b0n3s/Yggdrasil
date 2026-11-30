@@ -7,8 +7,10 @@
 #include "Engine/Core/Hash.h"
 #include "Engine/Physics/PhysicsDiagnostics.h"
 #include "Engine/Physics/PhysicsShape.h"
+#include "Engine/Scene/Components/BoxColliderComponent.h"
 #include "Engine/Scene/Components/CharacterControllerComponent.h"
 #include "Engine/Scene/Components/FoliageComponent.h"
+#include "Engine/Scene/Components/RigidBodyComponent.h"
 #include "Engine/Scene/Components/TerrainComponent.h"
 #include "Engine/Scene/Components/TransformComponent.h"
 #include "Engine/Scene/Entity.h"
@@ -23,6 +25,7 @@
 
 #include <glm/gtc/quaternion.hpp>
 
+#include <array>
 #include <cstdint>
 #include <optional>
 #include <span>
@@ -361,7 +364,10 @@ namespace Engine {
 			Test::SceneTestFixture fixture;
 			Scene& scene = fixture.GetScene();
 			Test::InMemoryAssetManager assets;
-			const Ref<FoliageData> data = MakeInstances({ { MakeInstance(glm::vec3(1.0f)), MakeInstance(glm::vec3(3.0f), 1.0e-40f) } });
+			// The W49.2 CPU review (finding 8): a trunk at a scale of 1e-3, a normal float, is 1 mm across, below the size rule's
+			// 2 mm; one at 1e-40 (subnormal) is refused earlier, by the placement's decomposition (an axis of scale 0).
+			const Ref<FoliageData> data = MakeInstances({ { MakeInstance(glm::vec3(1.0f)), MakeInstance(glm::vec3(3.0f), 1.0e-3f) } });
+			const Ref<FoliageData> subnormal = MakeInstances({ { MakeInstance(glm::vec3(1.0f)), MakeInstance(glm::vec3(3.0f), 1.0e-40f) } });
 			assets.Publish(InstancesHandle, data, "Assets/Terrain/Ground.foliage");
 			const Entity grove = AddFoliage(scene, "Grove", glm::vec3(0.0f), { MakeTrunks() });
 			TransformSystem::Update(scene);
@@ -369,6 +375,10 @@ namespace Engine {
 			REQUIRE_FALSE(cells.has_value());
 			CHECK(GetPhysicsDiagnosticCode(cells.error()) == PhysicsInvalidShapeCode);
 			CHECK(cells.error().GetLocation().Entity == grove.GetUUID());
+			CHECK(std::string(cells.error().GetMessageText()).find("has the scale") == std::string::npos);
+			const Result<std::vector<FoliageColliderCell>> placed = DescribeFoliageColliders(grove, *subnormal, &assets);
+			REQUIRE_FALSE(placed.has_value());
+			CHECK(GetPhysicsDiagnosticCode(placed.error()) == PhysicsInvalidShapeCode);
 
 			Test::ExpectLog refused(LogLevel::Error, PhysicsInvalidShapeCode);
 			Scope<PlaySession> session = StartSession(fixture, assets);
@@ -378,6 +388,220 @@ namespace Engine {
 			CHECK(diagnostics[0].Code == PhysicsInvalidShapeCode);
 			CHECK(diagnostics[0].Entity == grove.GetUUID());
 			CHECK(diagnostics[0].Component == "Foliage");
+		}
+
+		// The W49.2 CPU review (finding 2), the lead's decision: a Foliage refused for MaxBodies is made again at each
+		// synchronization, in canonical order, and takes its bodies once they fit beside the bodies the world holds.
+		TEST_CASE("PhysicsSystem: a Foliage refused for MaxBodies takes its bodies once room is freed")
+		{
+			Test::SceneTestFixture fixture;
+			Scene& scene = fixture.GetScene();
+			Test::InMemoryAssetManager assets;
+			static_cast<void>(Test::AddGround(scene));
+			Entity crate = Test::AddBoxBody(scene, "Crate", glm::vec3(-20.0f, 1.0f, -20.0f), glm::vec3(0.5f), BodyType::Static);
+			static_cast<void>(Test::AddBoxBody(scene, "Pallet", glm::vec3(-30.0f, 1.0f, -20.0f), glm::vec3(0.5f), BodyType::Static));
+			// Trunks in four cells: beside the ground, the crate and the pallet, one past a limit of six.
+			assets.Publish(InstancesHandle,
+				MakeInstances({ { MakeInstance(glm::vec3(1.0f)), MakeInstance(glm::vec3(40.0f, 0.0f, 1.0f)), MakeInstance(glm::vec3(1.0f, 0.0f, 40.0f)),
+					MakeInstance(glm::vec3(40.0f, 0.0f, 40.0f)) } }),
+				"Assets/Terrain/Ground.foliage");
+			const Entity grove = AddFoliage(scene, "Grove", glm::vec3(0.0f), { MakeTrunks() });
+			TransformSystem::Update(scene);
+			PhysicsSystemSpecification specification;
+			specification.RuntimeScene = &scene;
+			specification.Assets = &assets;
+			specification.Limits.MaxBodies = 6;
+			Test::ExpectLog limit(LogLevel::Error, "PHYSICS_LIMIT_EXCEEDED");
+			Result<Scope<PhysicsSystem>> created = PhysicsSystem::Create(specification);
+			REQUIRE_MESSAGE(created.has_value(), created.error().ToString());
+			PhysicsSystem& physics = **created;
+			CHECK(physics.GetStats().BodyCount == 3);
+			CHECK_FALSE(CastDown(physics, 1.0f, 1.0f)->Entity == grove.GetUUID());
+			// Nothing frees room: each step tries again and keeps the refusal, reported once.
+			uint64_t tick = 0;
+			const auto step = [&scene, &physics, &tick]()
+			{
+				TransformSystem::Update(scene);
+				const SimStep simStep = SimStep::FromTick(tick++, 1.0 / 60.0);
+				physics.PreStep(simStep);
+				physics.Step(simStep);
+				physics.PostStep(simStep);
+			};
+			step();
+			step();
+			CHECK(physics.GetStats().BodyCount == 3);
+			CHECK(limit.GetMatchCount() == 1);
+			// The crate goes: its room lets the Foliage's four bodies in at the next step.
+			crate.RemoveComponent<BoxColliderComponent>();
+			crate.RemoveComponent<RigidBodyComponent>();
+			step();
+			CHECK(physics.GetStats().BodyCount == 6);
+			const std::optional<PhysicsRaycastHit> trunk = CastDown(physics, 1.0f, 1.0f);
+			REQUIRE(trunk.has_value());
+			CHECK(trunk->Entity == grove.GetUUID());
+		}
+
+		// The W49.2 CPU review (finding 3): a tick's EntitiesVisited is a rendering session's and a headless one's alike (M43's
+		// rule), so a Foliage that moved counts its visit whether or not an asset loaded since the last tick (a rendering
+		// session's renderer streams assets between ticks, which visits every Foliage uncounted).
+		TEST_CASE("PhysicsSystem: a moved Foliage counts its visit alike whether or not an asset loaded since the last tick")
+		{
+			struct Run
+			{
+				Test::SceneTestFixture Fixture;
+				Test::InMemoryAssetManager Assets;
+				Scope<PhysicsSystem> Physics;
+				Entity Grove;
+			};
+			const auto start = [](Run& run)
+			{
+				Scene& scene = run.Fixture.GetScene();
+				static_cast<void>(Test::AddGround(scene));
+				run.Assets.Publish(InstancesHandle, MakeInstances({ { MakeInstance(glm::vec3(1.0f)) } }), "Assets/Terrain/Ground.foliage");
+				run.Grove = AddFoliage(scene, "Grove", glm::vec3(0.0f), { MakeTrunks() });
+				TransformSystem::Update(scene);
+				PhysicsSystemSpecification specification;
+				specification.RuntimeScene = &scene;
+				specification.Assets = &run.Assets;
+				Result<Scope<PhysicsSystem>> created = PhysicsSystem::Create(specification);
+				REQUIRE_MESSAGE(created.has_value(), created.error().ToString());
+				run.Physics = std::move(*created);
+			};
+			Run headless;
+			Run rendering;
+			start(headless);
+			start(rendering);
+			for (uint64_t tick = 0; tick < 4; ++tick)
+			{
+				CAPTURE(tick);
+				std::array<uint64_t, 2> visits{};
+				for (size_t index = 0; index < 2; ++index)
+				{
+					Run& run = index == 0 ? headless : rendering;
+					Scene& scene = run.Fixture.GetScene();
+					run.Grove.Patch<TransformComponent>([tick](TransformComponent& transform)
+					{
+						transform.Translation = glm::vec3(static_cast<float>(tick + 1), 0.0f, 0.0f);
+					});
+					// Only the "rendering" run loads an unrelated asset between ticks, moving its asset revision.
+					if (index == 1)
+						run.Assets.Publish(AssetHandle(0xa55e7000 + tick), MakeInstances({ { MakeInstance(glm::vec3(2.0f)) } }), "Assets/Terrain/Other.foliage");
+					TransformSystem::Update(scene);
+					const uint64_t before = scene.GetEntitiesVisited();
+					const SimStep step = SimStep::FromTick(tick, 1.0 / 60.0);
+					run.Physics->PreStep(step);
+					run.Physics->Step(step);
+					run.Physics->PostStep(step);
+					visits[index] = scene.GetEntitiesVisited() - before;
+				}
+				CHECK(visits[0] == visits[1]);
+				CHECK(visits[0] >= 1);
+			}
+			const std::optional<PhysicsRaycastHit> moved = CastDown(*rendering.Physics, 5.0f, 1.0f);
+			REQUIRE(moved.has_value());
+			CHECK(moved->Entity == rendering.Grove.GetUUID());
+		}
+
+		// The W49.2 CPU review (finding 5): a Foliage's bodies go when its component goes, at the flush when its entity is
+		// destroyed or disabled, and come back when it is enabled again.
+		TEST_CASE("PhysicsSystem: a Foliage's bodies go with its component, its entity and its enabled state")
+		{
+			Test::SceneTestFixture fixture;
+			Scene& scene = fixture.GetScene();
+			Test::InMemoryAssetManager assets;
+			static_cast<void>(Test::AddGround(scene));
+			// The Grove: a trunk at the origin and a flat rock at (6, 0, 0) on which a ball rests; the Copse, the same instances'
+			// trunk alone, at (0, 0, 40).
+			assets.Publish(InstancesHandle, MakeInstances({ { MakeInstance(glm::vec3(0.0f)) }, { MakeInstance(glm::vec3(6.0f, 0.0f, 0.0f)) } }),
+				"Assets/Terrain/Ground.foliage");
+			static_cast<void>(AddFoliage(scene, "Grove", glm::vec3(0.0f), { MakeTrunks(), MakeRocks() }));
+			static_cast<void>(AddFoliage(scene, "Copse", glm::vec3(0.0f, 0.0f, 40.0f), { MakeTrunks() }));
+			static_cast<void>(Test::AddSphereBody(scene, "Ball", glm::vec3(6.0f, 1.3f, 0.5f), 0.25f, BodyType::Dynamic));
+			Test::RecordingPhysicsListener listener;
+			Scope<PlaySession> session = StartSession(fixture, assets, &listener);
+			PhysicsSystem& physics = session->GetPhysics();
+			Scene& runtime = session->GetScene();
+			const UUID grove = Test::GetEntityId(runtime, "/Grove");
+			const UUID copse = Test::GetEntityId(runtime, "/Copse");
+			const UUID ball = Test::GetEntityId(runtime, "/Ball");
+			const uint32_t all = physics.GetStats().BodyCount;
+			REQUIRE(all == 4); // the ground, the ball, the Grove's one cell and the Copse's
+			Test::RunTicks(*session, 30);
+			REQUIRE(CastDown(physics, 0.0f, 40.0f)->Entity == copse);
+
+			// The Copse disabled: its bodies stay until the tick's flush and are gone after it; enabled again, they come back.
+			runtime.FindEntityByID(copse).SetActive(false);
+			CHECK(physics.GetStats().BodyCount == all);
+			session->Tick();
+			CHECK(physics.GetStats().BodyCount == all - 1);
+			CHECK_FALSE(CastDown(physics, 0.0f, 40.0f)->Entity == copse);
+			runtime.FindEntityByID(copse).SetActive(true);
+			session->Tick();
+			CHECK(physics.GetStats().BodyCount == all);
+			CHECK(CastDown(physics, 0.0f, 40.0f)->Entity == copse);
+
+			// The Copse's component removed: its bodies go at the next tick; added again, they come back.
+			runtime.FindEntityByID(copse).RemoveComponent<FoliageComponent>();
+			session->Tick();
+			CHECK(physics.GetStats().BodyCount == all - 1);
+			CHECK_FALSE(CastDown(physics, 0.0f, 40.0f)->Entity == copse);
+			FoliageComponent again;
+			again.Instances = TypedAssetHandle<AssetType::Foliage>(InstancesHandle);
+			again.Layers = { MakeTrunks() };
+			runtime.FindEntityByID(copse).AddComponent<FoliageComponent>(again);
+			session->Tick();
+			CHECK(physics.GetStats().BodyCount == all);
+			CHECK(CastDown(physics, 0.0f, 40.0f)->Entity == copse);
+
+			// The Grove destroyed under the resting ball: no Grove body after the tick's flush, and the ball gets its synthesized
+			// exit.
+			REQUIRE(CastDown(physics, 0.0f, 0.0f)->Entity == grove);
+			listener.Events.clear();
+			runtime.DestroyEntity(runtime.FindEntityByID(grove));
+			session->Tick();
+			CHECK(physics.GetStats().BodyCount == all - 1);
+			CHECK_FALSE(CastDown(physics, 0.0f, 0.0f)->Entity == grove);
+			const std::vector<PhysicsEvent> exits = listener.Find(ball, PhysicsEventType::CollisionExit);
+			REQUIRE(exits.size() == 1);
+			CHECK(exits[0].Other == grove);
+			CHECK(exits[0].Synthesized);
+		}
+
+		// The W49.2 CPU review (finding 5): a Mesh layer's collider is the layer mesh's level 0 at each instance's scale (the
+		// session's cached mesh at scale 1, scaled per instance), so a ray meets each scaled cube's top and a contact names the
+		// Foliage's entity.
+		TEST_CASE("PhysicsSystem: a Mesh foliage collider is its mesh at each instance's scale")
+		{
+			Test::SceneTestFixture fixture;
+			Scene& scene = fixture.GetScene();
+			Test::InMemoryAssetManager assets;
+			static_cast<void>(Test::AddGround(scene));
+			// Unit cubes (from -0.5 to 0.5) scaled 2 at (0, 0, 0) and 0.5 at (6, 0, 0): their tops at 1 and 0.25.
+			assets.Publish(InstancesHandle, MakeInstances({ { MakeInstance(glm::vec3(0.0f), 2.0f), MakeInstance(glm::vec3(6.0f, 0.0f, 0.0f), 0.5f) } }),
+				"Assets/Terrain/Ground.foliage");
+			static_cast<void>(AddFoliage(scene, "Blocks", glm::vec3(0.0f), { MakeLayer(FoliageCollider::Mesh) }));
+			static_cast<void>(Test::AddSphereBody(scene, "Ball", glm::vec3(0.0f, 3.0f, 0.0f), 0.25f, BodyType::Dynamic));
+			Test::RecordingPhysicsListener listener;
+			Scope<PlaySession> session = StartSession(fixture, assets, &listener);
+			PhysicsSystem& physics = session->GetPhysics();
+			CHECK(physics.GetDiagnostics().empty());
+			const UUID blocks = Test::GetEntityId(session->GetScene(), "/Blocks");
+			const std::optional<PhysicsRaycastHit> large = CastDown(physics, 0.3f, 0.3f);
+			REQUIRE(large.has_value());
+			CHECK(large->Entity == blocks);
+			CHECK(large->Point.y == doctest::Approx(1.0f).epsilon(1.0e-4));
+			const std::optional<PhysicsRaycastHit> small = CastDown(physics, 6.1f, 0.1f);
+			REQUIRE(small.has_value());
+			CHECK(small->Entity == blocks);
+			CHECK(small->Point.y == doctest::Approx(0.25f).epsilon(1.0e-4));
+			// Past the small cube's half width of 0.25 the ray meets the ground.
+			CHECK_FALSE(CastDown(physics, 6.4f, 0.0f)->Entity == blocks);
+			Test::RunTicks(*session, 90);
+			CHECK(Test::GetWorldPosition(*session, "/Ball").y == doctest::Approx(1.25f).epsilon(0.02));
+			const UUID ball = Test::GetEntityId(session->GetScene(), "/Ball");
+			const std::vector<PhysicsEvent> entered = listener.Find(ball, PhysicsEventType::CollisionEnter);
+			REQUIRE_FALSE(entered.empty());
+			CHECK(entered.front().Other == blocks);
 		}
 	}
 

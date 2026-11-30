@@ -1041,10 +1041,12 @@ namespace Engine {
 			bool IsUsed = false;
 		};
 
-		// M49 (decision 3L): one build of a Foliage item's cells over a mirror: the World and layers it was built for (compared
-		// bit for bit and by value), its cells, and whether a GetFoliageCells asked for it since the previous CollectStale.
+		// M49 (decision 3L): one build of a Foliage item's cells over a mirror: the entity, World and layers it was built for
+		// (the entity names every PickTable slot and item of its cells; World compared bit for bit, the layers by value), its
+		// cells, and whether a GetFoliageCells asked for it since the previous CollectStale.
 		struct FoliageCellsEntry
 		{
+			UUID Entity{};
 			glm::mat4 World = glm::mat4(1.0f);
 			std::vector<FoliageLayerItem> Layers{};
 			std::vector<Ref<const RenderStaticCell>> Cells{};
@@ -1960,7 +1962,7 @@ namespace Engine {
 		std::vector<FoliageCellsEntry>& builds = found->second.Cells;
 		const auto build = std::ranges::find_if(builds, [&item](const FoliageCellsEntry& cells)
 		{
-			return std::memcmp(&cells.World, &item.World, sizeof(glm::mat4)) == 0 && cells.Layers == item.Layers;
+			return cells.Entity == item.Entity && std::memcmp(&cells.World, &item.World, sizeof(glm::mat4)) == 0 && cells.Layers == item.Layers;
 		});
 		if (build != builds.end())
 		{
@@ -1968,6 +1970,7 @@ namespace Engine {
 			return &build->Cells;
 		}
 		FoliageCellsEntry& made = builds.emplace_back();
+		made.Entity = item.Entity;
 		made.World = item.World;
 		made.Layers = item.Layers;
 		made.Cells = BuildFoliageCells(item, *mirror->Data, mirror->Cells, state.NextFoliageCellVersion);

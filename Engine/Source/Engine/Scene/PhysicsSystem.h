@@ -225,17 +225,21 @@
 //     Restitution. They are made after every composed body, in canonical order of the Foliage entities and then cell order,
 //     and kept apart from the composition's bodies: physics.bodyInfo of a Foliage's entity reports its composed body, never a
 //     cell's. A Foliage whose bodies do not all fit MaxBodies beside the bodies the world holds makes none and reports
-//     PHYSICS_LIMIT_EXCEEDED (Subject "bodies") on its entity; one whose instances do not load or whose cell shape Jolt
-//     refuses makes none and reports PHYSICS_INVALID_SHAPE.
-//   - Synchronization. After the vehicles of every rebuild, in SynchronizeBodies when a Foliage changed, was added or
-//     removed, and in PreStep when one did or the scene's structure revision or the asset manager's version revision moved,
-//     every Foliage is compared with what its bodies were made of (its Instances and their version, its layers' collider
-//     fields and a Mesh collider's mesh version, its layer, material and world scale): a difference makes them again (a new
-//     version of the instances at the next tick, as a mesh collider's mesh rebuilds), and a world matrix that alone changed
-//     teleports them, as an implicit static body's write does; PreStep also visits the Foliage entities whose world matrix
-//     changed. A Foliage's signals mark the foliage bodies, never the composed ones. A Foliage whose entity is leaving play
-//     keeps its bodies until FlushDestroyed, which closes their pairs and removes them. The visits count in
-//     Scene::AddEntitiesVisited, those that follow an asset event alone excepted (M43's rule).
+//     PHYSICS_LIMIT_EXCEEDED (Subject "bodies") on its entity, and is made again at each synchronization at which they fit,
+//     in canonical order; bodies composed later in a session that the world refuses follow MaxBodies' first-come rule, as
+//     every body does. One whose instances do not load or whose cell shape is refused makes none and reports
+//     PHYSICS_INVALID_SHAPE.
+//   - Synchronization. After the vehicles of every rebuild, in SynchronizeBodies whenever it runs (a component, joint,
+//     vehicle or Foliage change), and in PreStep: each visits every Foliage when one changed or the scene's structure revision
+//     or the asset manager's version revision moved, and otherwise the Foliage refused for MaxBodies whose bodies now fit and,
+//     in PreStep, the Foliage entities whose world matrix changed. A visited Foliage is compared with what its bodies were
+//     made of (its Instances and their version, its layers' collider fields and a Mesh collider's mesh version, its layer,
+//     material and world scale): a difference makes them again (a new version of the instances at the next tick, as a mesh
+//     collider's mesh rebuilds), and a world matrix that alone changed teleports them, as an implicit static body's write
+//     does. A Foliage's signals mark the foliage bodies, never the composed ones. A Foliage whose entity is leaving play keeps
+//     its bodies until FlushDestroyed, which closes their pairs and removes them. The visits count in
+//     Scene::AddEntitiesVisited; a visit of every Foliage that an asset event alone caused counts what the pass without it
+//     would have visited, so the count is a rendering session's and a headless one's alike (M43's rule).
 //   - Hits and contacts. A ray, a cast, an overlap, a contact and a character's ground on a foliage body name the Foliage's
 //     entity as both Entity and Body (the collider and the body owner).
 //   - The state hash's foliage part, after the vehicle part: per Foliage entity in canonical order, each body in cell order,
