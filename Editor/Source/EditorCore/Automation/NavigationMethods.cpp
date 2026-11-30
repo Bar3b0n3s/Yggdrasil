@@ -21,6 +21,21 @@ namespace Engine {
 
 	namespace Automation {
 
+		namespace Utils {
+
+			// The summary of the baked scene's entity `id`. A world scene's bake also reads its SubScene islands (M51's W51.4), whose
+			// entities the scene does not hold: one of them is reported by the id its placement under its anchor gives it (the id a
+			// play session's placed island holds), with no name or path.
+			static EntitySummary SummarizeBakedEntity(const EditorMethodContext& context, const Scene& scene, UUID id)
+			{
+				const ConstEntity entity = scene.FindEntityByID(id);
+				if (entity.IsValid())
+					return context.MakeEntitySummary(entity);
+				return EntitySummary{ .Id = id.ToString(), .Name = {}, .Path = {} };
+			}
+
+		}
+
 		Result<NavigationBakeMethodResult> NavigationBakeMethod(EditorMethodContext& context, const NoParams& /*params*/)
 		{
 			ENGINE_TRY_ASSIGN(const OpenSceneId scene, context.ResolveSceneTarget());
@@ -35,9 +50,9 @@ namespace Engine {
 			for (const NavigationBakeAgentSummary& agent : baked.Agents)
 				result.Agents.push_back({ .Name = agent.Name, .Polygons = agent.Polygons, .Vertices = agent.Vertices, .Tiles = agent.Tiles, .Links = agent.Links });
 			for (const UUID& owner : baked.SkippedBodies)
-				result.SkippedBodies.push_back(context.MakeEntitySummary(bakedScene.FindEntityByID(owner)));
+				result.SkippedBodies.push_back(Utils::SummarizeBakedEntity(context, bakedScene, owner));
 			for (const UUID& link : baked.UnconnectedLinks)
-				result.UnconnectedLinks.push_back(context.MakeEntitySummary(bakedScene.FindEntityByID(link)));
+				result.UnconnectedLinks.push_back(Utils::SummarizeBakedEntity(context, bakedScene, link));
 			return result;
 		}
 
@@ -61,10 +76,13 @@ namespace Engine {
 				"The bake input's hash (16 lowercase hex digits), which project.validate compares to report NAV_MESH_STALE.")
 			.Field("agents", &NavigationBakeMethodResult::Agents, "Each agent type's mesh, in the Navigation component's order.")
 			.Field("skippedBodies", &NavigationBakeMethodResult::SkippedBodies,
-				"Static bodies whose shape could not be described (PHYSICS_INVALID_SHAPE in project.validate), left out of the bake.")
+				"Static bodies whose shape could not be described (PHYSICS_INVALID_SHAPE in project.validate), then the Foliage entities whose "
+				"colliders could not be, left out of the bake. An entity of a world scene's SubScene island has the id its placement under its "
+				"anchor gives it, and no name or path.")
 			.Field("unconnectedLinks", &NavigationBakeMethodResult::UnconnectedLinks,
 				"NavLinks the bake could not join to the mesh for any of their agent types (an end without a polygon within its Radius, ends more "
-				"than a tile apart), left out of the mesh (NAV_LINK_INVALID in project.validate).");
+				"than a tile apart), left out of the mesh (NAV_LINK_INVALID in project.validate); an island's NavLink is named as skippedBodies "
+				"names an island's entity.");
 	}
 
 	void RegisterNavigationMethods(MethodRegistry& methods)

@@ -238,12 +238,15 @@ class NavigationWorldTests(AutomationTestCase):
     def test_a_world_whose_island_is_a_sub_scene_bakes_a_path_across_the_island(self) -> None:
         # M51's W51.4 (decision 3C, at M51's merge over M50): the world's bake places each SubScene anchor's island from
         # its saved scene in a bake-only copy, so the world's one mesh covers the island and a play session's path
-        # crosses it with the island not loaded; a saved edit of the island makes the world's mesh stale.
+        # crosses it with the island not loaded; a saved edit of the island makes the world's mesh stale. An island's
+        # link the bake could not join is reported by its placed id.
         client, _ = self.open_editor_with_scene()
         client.call("scene.save")
         island = client.call("scene.new", {"path": ISLAND, "keepOpen": True})
         client.call("entity.create", {"name": "Quay", "components": {
             "Transform": {"Translation": [0, -0.5, 0]}, "BoxCollider": {"HalfExtents": [10, 0.5, 6]}}})
+        client.call("entity.create", {"name": "Floating", "components": {
+            "Transform": {"Translation": [0, 0, 0]}, "NavLink": {"End": [0, 7, 0]}}})
         client.call("scene.save")
         client.call("project.refreshAssets")
         client.call("scene.close", {"scene": island["id"]})
@@ -256,6 +259,10 @@ class NavigationWorldTests(AutomationTestCase):
 
         baked = client.call("navigation.bake")
         self.assertGreater(baked["agents"][0]["polygons"], 0)
+        # The island's floating link is reported by the id its placement gives it: the world holds no such entity.
+        self.assertEqual(len(baked["unconnectedLinks"]), 1, baked)
+        self.assertEqual(len(baked["unconnectedLinks"][0]["id"]), 16)
+        self.assertEqual((baked["unconnectedLinks"][0]["name"], baked["unconnectedLinks"][0]["path"]), ("", ""))
         self.assertEqual(navigation_codes(client), [])
         client.call("scene.save")
         client.call("play.start", {"lockstep": True})

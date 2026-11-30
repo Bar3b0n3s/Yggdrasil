@@ -300,6 +300,19 @@ namespace Engine {
 				view.Terrains.push_back(std::move(placed));
 				++result.Items;
 			}
+			// M49 (phase 9's ledger, at its merge): each Foliage at its context placement, beside the mesh items, salted as they are,
+			// so the renderer builds its cells from the placed item. Its cells' pick tables name the salted entity, which the view's
+			// scene does not hold, so a click on a context instance selects nothing (its cells are not among result.Cells).
+			for (const FoliageItem& item : source.Foliage)
+			{
+				if (hidden.contains(item.Entity))
+					continue;
+				FoliageItem placed = item;
+				placed.World = context.Placement * item.World;
+				placed.Entity = Utils::SaltContextEntity(context.Salt, item.Entity);
+				view.Foliage.push_back(std::move(placed));
+				++result.Items;
+			}
 			if (source.StaticSet != nullptr)
 			{
 				for (const Ref<const RenderStaticCell>& cell : source.StaticSet->Cells)

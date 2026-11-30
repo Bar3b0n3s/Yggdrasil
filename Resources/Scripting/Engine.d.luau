@@ -9,13 +9,13 @@ export type AnimatorRootMotion = "None" | "Apply" | "Extract"
 export type AntiAliasing = "None" | "Fxaa" | "Taa"
 
 -- What asset.create makes.
-export type AssetCreateType = "Material" | "Scene" | "Prefab" | "SoundEffect" | "Folder" | "SpriteSheet" | "Tilemap" | "StringTable" | "Heightfield"
+export type AssetCreateType = "Material" | "Scene" | "Prefab" | "SoundEffect" | "Folder" | "SpriteSheet" | "Tilemap" | "StringTable" | "Heightfield" | "Foliage"
 
 -- Where an asset is in its life (§7.2).
 export type AssetState = "Unloaded" | "Loading" | "Loaded" | "Failed"
 
 -- The kind of a loadable asset (§7.1).
-export type AssetType = "None" | "Scene" | "Prefab" | "Mesh" | "Material" | "Texture" | "Environment" | "AudioClip" | "Script" | "Font" | "Replay" | "SpriteSheet" | "Tilemap" | "StringTable" | "Skeleton" | "AnimationClip" | "IrradianceVolume" | "Lut" | "Heightfield" | "NavMesh"
+export type AssetType = "None" | "Scene" | "Prefab" | "Mesh" | "Material" | "Texture" | "Environment" | "AudioClip" | "Script" | "Font" | "Replay" | "SpriteSheet" | "Tilemap" | "StringTable" | "Skeleton" | "AnimationClip" | "IrradianceVolume" | "Lut" | "Heightfield" | "NavMesh" | "Foliage"
 
 -- How a spatial sound's volume falls off with distance.
 export type Attenuation = "None" | "Inverse" | "Linear" | "Exponential"
@@ -64,6 +64,12 @@ export type ExposureMode = "Manual" | "Auto"
 
 -- The underlying reflected value kind.
 export type FieldType = "Bool" | "Int32" | "UInt32" | "Float" | "Vec2" | "Vec3" | "Vec4" | "Quat" | "Color3" | "Color4" | "Bool3" | "String" | "EntityRef" | "AssetRef" | "Enum" | "Array" | "Struct" | "Map" | "Variant"
+
+-- The static collider each instance of a foliage layer gives its Foliage's physics bodies.
+export type FoliageCollider = "None" | "Capsule" | "Box" | "Mesh"
+
+-- What a foliage stroke does to one layer of a Foliage.
+export type FoliageTool = "Fill" | "Paint" | "Place" | "Erase" | "Snap" | "Clear"
 
 -- Up-positive stick axes and zero-to-one triggers.
 export type GamepadAxis = "LeftX" | "LeftY" | "RightX" | "RightY" | "LeftTrigger" | "RightTrigger"
@@ -147,7 +153,7 @@ export type ParticleSimulationSpace = "World" | "Local"
 export type Physics2DQueryShape = "Circle" | "Box"
 
 -- Why a physics body exists (§5.3 composition rules).
-export type PhysicsBodyOrigin = "RigidBody" | "ImplicitStatic" | "ImplicitSensor" | "Character"
+export type PhysicsBodyOrigin = "RigidBody" | "ImplicitStatic" | "ImplicitSensor" | "Character" | "Foliage"
 
 -- How a play session runs (§5.6).
 export type PlayMode = "Play" | "Simulate"
@@ -330,7 +336,7 @@ export type NavigationQueryOptions = {MinY: number?}
 export type NavigationRaycast = {Clear: boolean, Point: vector, Normal: vector, Fraction: number}
 
 -- The performance readout of Application.GetStats: frame-paced observations, never simulation state.
-export type PerformanceStats = {RenderAvailable: boolean, GpuAvailable: boolean, Fps: number, CpuMilliseconds: number, GpuMilliseconds: number, VisibleLights: number, DroppedLights: number, ShadowedLights: number, DrawCalls: number, Triangles: number, Particles: number, SkinnedMeshes: number, Bodies: number, ActiveBodies: number, Entities: number, ScriptHeapBytes: number, MaxShadedLights: number, CachedPointShadows: number, CachedSpotShadows: number, SsrTiles: number, SsrTracedTiles: number, SsrTracedPixels: number, PlanarReflections: number, DroppedPlanarReflections: number, TransformsUpdated: number, EntitiesVisited: number, StaticCellRebuilds: number, StaticItems: number, StaticCellsVisible: number, SkyUpdates: number, LodCrossFades: number, DistanceCulledMeshes: number, WaterSurfaces: number, SubScenesLoaded: number, SubSceneEntities: number}
+export type PerformanceStats = {RenderAvailable: boolean, GpuAvailable: boolean, Fps: number, CpuMilliseconds: number, GpuMilliseconds: number, VisibleLights: number, DroppedLights: number, ShadowedLights: number, DrawCalls: number, Triangles: number, Particles: number, SkinnedMeshes: number, Bodies: number, ActiveBodies: number, Entities: number, ScriptHeapBytes: number, MaxShadedLights: number, CachedPointShadows: number, CachedSpotShadows: number, SsrTiles: number, SsrTracedTiles: number, SsrTracedPixels: number, PlanarReflections: number, DroppedPlanarReflections: number, TransformsUpdated: number, EntitiesVisited: number, StaticCellRebuilds: number, StaticItems: number, StaticCellsVisible: number, SkyUpdates: number, LodCrossFades: number, DistanceCulledMeshes: number, WaterSurfaces: number, SubScenesLoaded: number, SubSceneEntities: number, FoliageInstances: number, FoliageInstancesVisible: number}
 
 -- A query hit distinguishes the collider entity from its body owner.
 export type RaycastHit = {Entity: Entity, Body: Entity, Point: vector, Normal: vector, Distance: number}
@@ -761,6 +767,8 @@ declare extern type Entity with
 	FixedJoint: FixedJoint?
 	-- The entity's Fog component, or nil when absent. [All modes; Runtime|Test; pure/read]
 	Fog: Fog?
+	-- The entity's Foliage component, or nil when absent. [All modes; Runtime|Test; pure/read]
+	Foliage: Foliage?
 	-- Copy the children in sibling order. [All modes; Runtime|Test; pure/read]
 	GetChildren: (self: Entity) -> {Entity}
 	-- Get a component proxy, or nil when absent. [All modes; Runtime|Test; pure/read]
@@ -818,6 +826,7 @@ declare extern type Entity with
 	function GetComponent(self, name: "PlanarReflection"): PlanarReflection?
 	function GetComponent(self, name: "Terrain"): Terrain?
 	function GetComponent(self, name: "TerrainCollider"): TerrainCollider?
+	function GetComponent(self, name: "Foliage"): Foliage?
 	function GetComponent(self, name: "MaterialParameters"): MaterialParameters?
 	function GetComponent(self, name: "Fog"): Fog?
 	function GetComponent(self, name: "HingeJoint"): HingeJoint?
@@ -1026,6 +1035,20 @@ declare extern type Fog with
 	SunGlow: number
 	-- How tightly the sun glow gathers around the light's direction: higher is tighter. [All modes; Runtime|Test; pure/read; setter mutates]
 	SunGlowExponent: number
+end
+
+-- A terrain's scatter: instances of a few meshes placed by foliage.edit, drawn instanced and culled by cell without an entity each, with optional static colliders.
+declare extern type Foliage with
+	-- Physics layer name from project settings, of every foliage body of the entity. A value a script writes holds at most 4096 bytes of text. [All modes; Runtime|Test; pure/read; setter mutates]
+	CollisionLayer: string
+	-- The friction coefficient of every foliage body of the entity; a contact uses the geometric mean of its two sides' values. [All modes; Runtime|Test; pure/read; setter mutates]
+	Friction: number
+	-- The .foliage asset holding where each layer's instances stand, in the terrain's local space; null draws and collides nothing (foliage.edit makes one at the first edit). [All modes; Runtime|Test; pure/read; setter mutates]
+	Instances: AssetRef?
+	-- At most sixteen layers; layer k draws and collides the instances' layer k, so reordering or removing layers reassigns or drops their instances. [All modes; Runtime|Test; pure/read; setter mutates]
+	Layers: {{Mesh: AssetRef?, Materials: {AssetRef?}, CastShadows: boolean, ReceiveShadows: boolean, CullDistance: number, LodBias: number, ShadowLodOffset: number, FadeWidth: number, Collider: FoliageCollider, ColliderRadius: number, ColliderHeight: number, ColliderHalfExtents: vector, ColliderOffset: vector, Spacing: number, LayerDensities: {number}, MinSlope: number, MaxSlope: number, MinHeight: number, MaxHeight: number, MinScale: number, MaxScale: number, RandomYaw: boolean, AlignToNormal: number, SinkDepth: number, Seed: number}}
+	-- The bounciness of every foliage body of the entity, from 0 to 1; a contact uses the larger of its two sides' values. [All modes; Runtime|Test; pure/read; setter mutates]
+	Restitution: number
 end
 
 -- Joins the body of the RigidBody at or above the entity to another body or the world so it only turns about an axis, like a door or a trap door, with optional limits, motor and breaking.
@@ -1420,7 +1443,7 @@ end
 
 -- How far and in which level of detail the MeshRenderer on this entity draws: a cull distance, a bias on its mesh's level switches, the shadow's coarser level and the width of the cross-fades. A MeshRenderer without one takes the defaults.
 declare extern type RenderDistance with
-	-- Beyond this distance from a view's camera, in metres, the mesh draws and casts nothing in that view, fading out across the last FadeWidth of it; 0 leaves only the camera's FarClip. [All modes; Runtime|Test; pure/read; setter mutates]
+	-- Beyond this distance from a view's camera, in metres, the mesh draws and casts nothing in that view, fading out across the last FadeWidth of it; 0 takes the mesh's own draw distance (its import setting CullDistance), and 0 on both leaves only the camera's FarClip. [All modes; Runtime|Test; pure/read; setter mutates]
 	CullDistance: number
 	-- The band around each level switch, and before CullDistance, as a share of the switch size or the distance, across which two levels cross-fade by dither (or the last fades out); 0 switches sharply. [All modes; Runtime|Test; pure/read; setter mutates]
 	FadeWidth: number
@@ -2274,7 +2297,7 @@ declare Application: {
 	GetDisplaySettings: () -> DisplaySettings,
 	-- Returns the host platform name. [All modes; Runtime|Test; pure/read]
 	GetPlatform: () -> string,
-	-- Returns the performance readout, in every configuration, Dist included: the frame loop's Fps and CPU frame time in milliseconds; the game view's last rendered frame (RenderAvailable; its GPU time summed over the passes with a GPU sample, GpuAvailable; the lights it shaded, VisibleLights at most MaxShadedLights, the cap it rendered with, DroppedLights beyond it, ShadowedLights the shadowed spot and point lights, CachedPointShadows and CachedSpotShadows those whose shadow maps it reused; its DrawCalls and Triangles; SkinnedMeshes, the meshes with a skin it deformed; and the area the SSR trace covered in the last completed frame that traced, SsrTiles, SsrTracedTiles and SsrTracedPixels; and PlanarReflections, the planar reflections it drew, DroppedPlanarReflections those past the cap of 4 or whose GPU objects, or the view's probe constants, could not be created; SkyUpdates, 1 when it regenerated its Sky's image-based light, else 0; LodCrossFades, the mesh items it drew cross-fading two levels of detail, DistanceCulledMeshes those beyond their RenderDistance's CullDistance; and WaterSurfaces, the water surfaces it drew), all 0 without a renderer; and the session's live Particles, its physics Bodies and ActiveBodies (both worlds), its Entities and the script heap in bytes; and the static scenery's counters: TransformsUpdated, the world matrices the last tick recomputed (the subtrees of the transforms written, physics' write-back of awake or parented dynamic bodies and of characters included; 0 for a tick that writes no transform), EntitiesVisited, the entities its per-tick passes visited (body owners, characters, scripted entities, audio sources, animators, emitters and UI trees, never static scenery), StaticCellRebuilds, the static cells its frame phase's extraction rebuilt (an editor view's extraction never counts), StaticItems, the static items of the last extraction's set (these four in every mode), and StaticCellsVisible, the static cells the game view's camera did not cull whole (0 without a renderer); and the sub-scenes' SubScenesLoaded, the SubScene anchors whose island is Loaded, and SubSceneEntities, the entities those islands' placements created (both in every mode). Frame-paced, like ParticleEmitter:GetParticleCount: a fixed-step gameplay callback (OnFixedUpdate, a task, a physics, animation or UI event) raises an error; read it in OnUpdate, OnLateUpdate or a test case, and never keep it in hashed state. An edit-scene evaluation, which has no play session, raises. [All modes; Runtime|Test; pure/read]
+	-- Returns the performance readout, in every configuration, Dist included: the frame loop's Fps and CPU frame time in milliseconds; the game view's last rendered frame (RenderAvailable; its GPU time summed over the passes with a GPU sample, GpuAvailable; the lights it shaded, VisibleLights at most MaxShadedLights, the cap it rendered with, DroppedLights beyond it, ShadowedLights the shadowed spot and point lights, CachedPointShadows and CachedSpotShadows those whose shadow maps it reused; its DrawCalls and Triangles; SkinnedMeshes, the meshes with a skin it deformed; and the area the SSR trace covered in the last completed frame that traced, SsrTiles, SsrTracedTiles and SsrTracedPixels; and PlanarReflections, the planar reflections it drew, DroppedPlanarReflections those past the cap of 4 or whose GPU objects, or the view's probe constants, could not be created; SkyUpdates, 1 when it regenerated its Sky's image-based light, else 0; LodCrossFades, the mesh items it drew cross-fading two levels of detail, DistanceCulledMeshes those beyond their RenderDistance's CullDistance; WaterSurfaces, the water surfaces it drew; and FoliageInstances, the scatter's instances in its frame, FoliageInstancesVisible those it drew), all 0 without a renderer; and the session's live Particles, its physics Bodies and ActiveBodies (both worlds), its Entities and the script heap in bytes; and the static scenery's counters: TransformsUpdated, the world matrices the last tick recomputed (the subtrees of the transforms written, physics' write-back of awake or parented dynamic bodies and of characters included; 0 for a tick that writes no transform), EntitiesVisited, the entities its per-tick passes visited (body owners, characters, scripted entities, audio sources, animators, emitters and UI trees, never static scenery), StaticCellRebuilds, the static cells its frame phase's extraction rebuilt (an editor view's extraction never counts), StaticItems, the static items of the last extraction's set (these four in every mode), and StaticCellsVisible, the static cells the game view's camera did not cull whole (0 without a renderer); and the sub-scenes' SubScenesLoaded, the SubScene anchors whose island is Loaded, and SubSceneEntities, the entities those islands' placements created (both in every mode). Frame-paced, like ParticleEmitter:GetParticleCount: a fixed-step gameplay callback (OnFixedUpdate, a task, a physics, animation or UI event) raises an error; read it in OnUpdate, OnLateUpdate or a test case, and never keep it in hashed state. An edit-scene evaluation, which has no play session, raises. [All modes; Runtime|Test; pure/read]
 	GetStats: () -> PerformanceStats,
 	-- Returns the running engine version. [All modes; Runtime|Test; pure/read]
 	GetVersion: () -> string,
@@ -2342,7 +2365,7 @@ declare Debug: {
 declare Field: {
 	-- Declare an empty array whose element keeps its complete nested field schema. [All modes; LoadTime|Runtime|Test; pure/read]
 	Array: (element: FieldDescriptor) -> FieldDescriptor,
-	-- Declare an asset reference restricted to the named AssetType (Scene, Prefab, Mesh, Material, Texture, Environment, AudioClip for imported audio and .sfx sound effects, Script, Font, Replay, SpriteSheet, Tilemap, StringTable, Skeleton, AnimationClip, IrradianceVolume, Lut or Heightfield), with a null default; any other name fails the import. [All modes; LoadTime|Runtime|Test; pure/read]
+	-- Declare an asset reference restricted to the named AssetType (Scene, Prefab, Mesh, Material, Texture, Environment, AudioClip for imported audio and .sfx sound effects, Script, Font, Replay, SpriteSheet, Tilemap, StringTable, Skeleton, AnimationClip, IrradianceVolume, Lut, Heightfield, NavMesh or Foliage), with a null default; any other name fails the import. [All modes; LoadTime|Runtime|Test; pure/read]
 	Asset: (type: string) -> FieldDescriptor,
 	-- Declare a boolean; the omitted default is false. [All modes; LoadTime|Runtime|Test; pure/read]
 	Bool: (default: boolean?, options: FieldOptions?) -> FieldDescriptor,

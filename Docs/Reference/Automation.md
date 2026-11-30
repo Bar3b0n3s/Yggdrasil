@@ -1689,8 +1689,8 @@ Param: none.
 | `changed` | `Bool` | Whether the file's bytes changed (false when a rebake found the same input). |
 | `inputHash` | `String` | The bake input's hash (16 lowercase hex digits), which project.validate compares to report NAV_MESH_STALE. |
 | `agents` | `Array<NavigationBakeAgent>` | Each agent type's mesh, in the Navigation component's order. |
-| `skippedBodies` | `Array<EntitySummary>` | Static bodies whose shape could not be described (PHYSICS_INVALID_SHAPE in project.validate), left out of the bake. |
-| `unconnectedLinks` | `Array<EntitySummary>` | NavLinks the bake could not join to the mesh for any of their agent types (an end without a polygon within its Radius, ends more than a tile apart), left out of the mesh (NAV_LINK_INVALID in project.validate). |
+| `skippedBodies` | `Array<EntitySummary>` | Static bodies whose shape could not be described (PHYSICS_INVALID_SHAPE in project.validate), then the Foliage entities whose colliders could not be, left out of the bake. An entity of a world scene's SubScene island has the id its placement under its anchor gives it, and no name or path. |
+| `unconnectedLinks` | `Array<EntitySummary>` | NavLinks the bake could not join to the mesh for any of their agent types (an end without a polygon within its Radius, ends more than a tile apart), left out of the mesh (NAV_LINK_INVALID in project.validate); an island's NavLink is named as skippedBodies names an island's entity. |
 
 Example: Bake the active scene's navigation mesh.
 

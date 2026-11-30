@@ -19,8 +19,8 @@
 // islands draw around it, placed by the inverse of the first anchor naming the island. Edit scenes only: a play session's
 // scene holds its islands itself.
 //
-// The interface phase 9's later landers extend at their merges (ADR 0060's phase 9 ledger): M49 adds each context scene's
-// foliage items at its placement in AppendRenderContext, beside its mesh items; M52 gives the context scenes' extraction and
+// The interface phase 9's later landers extend at their merges (ADR 0060's phase 9 ledger): M49 added each context scene's
+// foliage items at its placement in AppendRenderContext, beside its mesh items (salted as its other items); M52 gives the context scenes' extraction and
 // their static sets its layer list, through the request AppendRenderContext extracts them with. A RenderSnapshot member the
 // merge needs is a ledger amendment.
 

@@ -41,7 +41,9 @@ namespace Engine {
 		bool Changed = false;    // whether the file's bytes changed
 		std::string InputHash{}; // the bake input's XXH64, 16 lowercase hex digits
 		std::vector<NavigationBakeAgent> Agents{};
-		std::vector<EntitySummary> SkippedBodies{}; // bodies whose shape could not be described (PHYSICS_INVALID_SHAPE)
+		// Bodies whose shape could not be described (PHYSICS_INVALID_SHAPE), then (M49) Foliage entities whose colliders could not be;
+		// an island's entity (M51's W51.4) by its placed id, with no name or path.
+		std::vector<EntitySummary> SkippedBodies{};
 		// M51, appended: the NavLinks the bake could not join for any of their agent types (NAV_LINK_INVALID), left out.
 		std::vector<EntitySummary> UnconnectedLinks{};
 	};

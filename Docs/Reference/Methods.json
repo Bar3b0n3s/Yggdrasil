@@ -19664,14 +19664,14 @@
 						}
 					},
 					"skippedBodies": {
-						"description": "Static bodies whose shape could not be described (PHYSICS_INVALID_SHAPE in project.validate), left out of the bake.",
+						"description": "Static bodies whose shape could not be described (PHYSICS_INVALID_SHAPE in project.validate), then the Foliage entities whose colliders could not be, left out of the bake. An entity of a world scene's SubScene island has the id its placement under its anchor gives it, and no name or path.",
 						"type": "array",
 						"items": {
 							"$ref": "#/$defs/EntitySummary"
 						}
 					},
 					"unconnectedLinks": {
-						"description": "NavLinks the bake could not join to the mesh for any of their agent types (an end without a polygon within its Radius, ends more than a tile apart), left out of the mesh (NAV_LINK_INVALID in project.validate).",
+						"description": "NavLinks the bake could not join to the mesh for any of their agent types (an end without a polygon within its Radius, ends more than a tile apart), left out of the mesh (NAV_LINK_INVALID in project.validate); an island's NavLink is named as skippedBodies names an island's entity.",
 						"type": "array",
 						"items": {
 							"$ref": "#/$defs/EntitySummary"

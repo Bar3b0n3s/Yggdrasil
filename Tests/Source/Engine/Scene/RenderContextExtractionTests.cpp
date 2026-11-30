@@ -9,6 +9,7 @@
 #include "Engine/Scene/Components/DirectionalLightComponent.h"
 #include "Engine/Scene/Components/EnvironmentComponent.h"
 #include "Engine/Scene/Components/FogComponent.h"
+#include "Engine/Scene/Components/FoliageComponent.h"
 #include "Engine/Scene/Components/MeshRendererComponent.h"
 #include "Engine/Scene/Components/SkyComponent.h"
 #include "Engine/Scene/Components/StaticComponent.h"
@@ -45,6 +46,7 @@ namespace Engine {
 		constexpr AssetHandle WorldHandle{ 0x50c0de0000 };
 		constexpr AssetHandle LandfallHandle{ 0x50c0de0001 };
 		constexpr AssetHandle RidgebackHandle{ 0x50c0de0002 };
+		constexpr AssetHandle MeadowHandle{ 0x50c0de0003 }; // M49's foliage case: never loaded
 
 		void AddCube(Entity entity)
 		{
@@ -498,6 +500,63 @@ namespace Engine {
 			static_cast<void>(AppendRenderContext(*after, *landfallIsland, again, request, &cache));
 			CHECK_FALSE(HoldsCell(*after, kept));
 			CHECK(FindEntityItem(*after, DeriveSubSceneEntityID(landfall.GetUUID(), lighthouse.GetUUID())) == nullptr);
+		}
+
+		// M49's merge over M50 (ADR 0060's phase 9 ledger: M49's foliage joins M50's context extraction): an island's Foliage draws
+		// in the world's tab at its anchor's placement, salted as the island's other items, and a hidden Proxy's Foliage does not.
+		TEST_CASE("RenderContextExtraction: a context island's Foliage joins the view at its placement")
+		{
+			const Scope<TypeRegistry> registry = Test::CreateBuiltinRegistry();
+			UUIDGenerator ids = UUIDGenerator::CreateDeterministic(0xf011);
+			const auto makeScene = [&registry, &ids](std::string_view name)
+			{
+				return Scene::Create({ .Name = std::string(name), .Seed = 0, .Registry = registry.get(), .IdGenerator = &ids, .Runtime = false });
+			};
+			const auto addFoliage = [](Scene& scene, std::string_view name, const glm::vec3& position)
+			{
+				const Entity entity = AddEntity(scene, name, position);
+				FoliageLayer layer;
+				layer.Mesh.SetHandle(BuiltinAssetHandles::CubeMesh);
+				FoliageComponent foliage;
+				foliage.Instances.SetHandle(MeadowHandle);
+				foliage.Layers = { layer };
+				entity.AddComponent<FoliageComponent>(foliage);
+				return entity;
+			};
+			const Scope<Scene> world = makeScene("World");
+			const Entity silhouette = addFoliage(*world, "Silhouette", glm::vec3(100.0f, 0.0f, -3.0f));
+			const Entity landfall = AddAnchor(*world, "Landfall", LandfallHandle, glm::vec3(100.0f, 0.0f, 0.0f), silhouette.GetUUID());
+			const Scope<Scene> island = makeScene("Landfall");
+			const Entity meadow = addFoliage(*island, "Meadow", glm::vec3(2.0f, 0.0f, 0.0f));
+			for (Scene* scene : { world.get(), island.get() })
+				static_cast<void>(TransformSystem::Update(*scene));
+			const auto findIsland = [&island](AssetHandle handle) -> const Scene*
+			{
+				return handle == LandfallHandle ? island.get() : nullptr;
+			};
+			const RenderExtractionRequest request{ .Camera = RenderCameraSource::Explicit, .Width = 64, .Height = 64, .Flags = RenderViewFlags::Picking };
+
+			Result<RenderSnapshot> view = ExtractRenderSnapshot(*world, request);
+			REQUIRE(view.has_value());
+			REQUIRE(view->Foliage.size() == 1);
+			const std::vector<RenderContextScene> islands = PlanRenderContext(*world, WorldHandle, true, AssetHandle(), findIsland);
+			REQUIRE(islands.size() == 1);
+			static_cast<void>(AppendRenderContext(*view, *world, islands, request));
+			REQUIRE(view->Foliage.size() == 2);
+			const FoliageItem& placed = view->Foliage[1];
+			CHECK(placed.Entity == DeriveSubSceneEntityID(landfall.GetUUID(), meadow.GetUUID()));
+			CHECK(placed.Instances == MeadowHandle);
+			CHECK(glm::vec3(placed.World[3]) == glm::vec3(102.0f, 0.0f, 0.0f));
+			REQUIRE(placed.Layers.size() == 1);
+			CHECK(placed.Layers[0].Mesh == BuiltinAssetHandles::CubeMesh);
+
+			// In the island's tab the world's Foliage is the anchor's Proxy, hidden as Play disables it.
+			Result<RenderSnapshot> islandView = ExtractRenderSnapshot(*island, request);
+			REQUIRE(islandView.has_value());
+			const std::vector<RenderContextScene> around = PlanRenderContext(*world, WorldHandle, false, LandfallHandle, findIsland);
+			REQUIRE(around.size() == 1);
+			static_cast<void>(AppendRenderContext(*islandView, *island, around, request));
+			CHECK(islandView->Foliage.size() == 1);
 		}
 	}
 

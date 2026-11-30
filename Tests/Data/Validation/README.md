@@ -28,6 +28,9 @@ reports: `ASSET_VERTEX_COLORS_IGNORED` since GltfImporter version 2 imports `COL
 - `SUBSCENE_NESTED` and `SUBSCENE_SETTINGS_IGNORED` name other scenes of their project (M50): the main scene is a world
   whose `SubScene` names an island scene (`Assets/Scenes/Island.scene`) or the main scene itself, and the codes are
   reported on the island's entities, in the island's file.
+- `FOLIAGE_INVALID` and `FOLIAGE_OFF_TERRAIN` copy the generated `.foliage` instances and `.heightfield` of
+  `Tests/Data/Assets/Foliage` (`MakeFoliageFixtures.py`): a layer without a mesh and one the Foliage does not define,
+  and instances a raised terrain left off its surface.
 - `GRAPH_INVALID` and `GRAPH_UNREACHABLE_NODE` hold a `.graph` source (a Script asset whose importer is Graph),
   which the validator reads itself; a graph reported `GRAPH_INVALID` is never also `ASSET_IMPORT_FAILED` for the same
   cause.
