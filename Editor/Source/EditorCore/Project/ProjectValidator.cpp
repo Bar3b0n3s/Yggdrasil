@@ -259,6 +259,10 @@ namespace Engine {
 			SubSceneInvalidCode,
 			SubSceneNestedCode,
 			SubSceneSettingsIgnoredCode,
+			// M51 (Scene/NavigationValidation.h, Docs/Decisions/0070-m51-tiled-navigation.md decision 3I), appended in train order
+			// (ADR 0060's phase 9 ledger: after M50's three), an array of its own (NavLinkDiagnosticCodes), checked inside
+			// CheckNavigation after the mesh's codes.
+			NavLinkInvalidCode,
 		};
 
 		// The documentation of every code, in ValidatorCodes order (M14, ADR 0022 decision 10): Docs/Reference/Validation.md, the
@@ -607,6 +611,12 @@ namespace Engine {
 				"Water), which a placement leaves out, or a primary Camera or AudioListener, which it places as non-primary; one finding per "
 				"component.",
 				"Keep it for playing or editing the island alone, or move the setting into the world scene." },
+			ValidationCodeInfo{ NavLinkInvalidCode, "Warning", false,
+				"A NavLink names an agent type the scene's Navigation component lacks, lies beyond the navigation grid's reach (16,384 m from "
+				"the origin along X or Z), has ends more than one navigation tile apart, or the scene's current navigation mesh holds it for "
+				"none of its agent types because the bake could not join an end to the mesh.",
+				"Name the Navigation component's agent types, keep both ends within 16,384 m of the origin, bring End within a tile of the "
+				"entity, and put both ends on the mesh within the link's Radius and the agent types' MaxStep; then bake again." },
 		};
 
 		// The code documentation lists exactly the codes, in order.

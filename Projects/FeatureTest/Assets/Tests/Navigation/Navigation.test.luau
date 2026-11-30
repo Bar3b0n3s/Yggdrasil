@@ -58,11 +58,14 @@ return Test.Suite("Navigation", function()
 	end)
 
 	Test.Case("Raycast stops at the pillar's clearance and crosses open floor", function()
-		local blocked = Navigation.Raycast(vector.create(-8, 0, 0), vector.create(-1, 0, 0))
+		-- M51: the walks run a cell off the tile borders z = 0 and x = 0 (the arena lies on the four tiles that meet at the
+		-- origin). The border z = 0 splits the pillar's -X face, and each half's wall leans within Recast's simplification
+		-- error, so its normal faces back within cos 0.95.
+		local blocked = Navigation.Raycast(vector.create(-8, 0, 0.25), vector.create(-1, 0, 0.25))
 		assert(blocked, "the walk starts on the mesh")
 		Test.ExpectEqual(blocked.Clear, false)
-		Test.Expect(blocked.Point.x < -4.5 and blocked.Normal.x < -0.99, "it stops before the pillar, facing back")
-		local open = Navigation.Raycast(vector.create(0, 0, -2), vector.create(0, 0, 2), "Large")
+		Test.Expect(blocked.Point.x < -4.5 and blocked.Normal.x < -0.95, "it stops before the pillar, facing back")
+		local open = Navigation.Raycast(vector.create(0.25, 0, -2), vector.create(0.25, 0, 2), "Large")
 		assert(open, "the walk starts on the mesh")
 		Test.ExpectEqual(open.Clear, true)
 		Test.ExpectEqual(open.Fraction, 1)

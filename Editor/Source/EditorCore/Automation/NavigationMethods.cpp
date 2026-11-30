@@ -33,9 +33,11 @@ namespace Engine {
 			result.Changed = baked.Changed;
 			result.InputHash = std::format("{:016x}", baked.InputHash);
 			for (const NavigationBakeAgentSummary& agent : baked.Agents)
-				result.Agents.push_back({ .Name = agent.Name, .Polygons = agent.Polygons, .Vertices = agent.Vertices });
+				result.Agents.push_back({ .Name = agent.Name, .Polygons = agent.Polygons, .Vertices = agent.Vertices, .Tiles = agent.Tiles, .Links = agent.Links });
 			for (const UUID& owner : baked.SkippedBodies)
 				result.SkippedBodies.push_back(context.MakeEntitySummary(bakedScene.FindEntityByID(owner)));
+			for (const UUID& link : baked.UnconnectedLinks)
+				result.UnconnectedLinks.push_back(context.MakeEntitySummary(bakedScene.FindEntityByID(link)));
 			return result;
 		}
 
@@ -46,7 +48,9 @@ namespace Engine {
 		registry.Struct<NavigationBakeAgent>("NavigationBakeAgent", "One agent type's baked navigation mesh.")
 			.Field("name", &NavigationBakeAgent::Name, "The agent type's name.")
 			.Field("polygons", &NavigationBakeAgent::Polygons, "The mesh's walkable polygons (0 when the agent type walks nowhere).")
-			.Field("vertices", &NavigationBakeAgent::Vertices, "The mesh's polygon vertices.");
+			.Field("vertices", &NavigationBakeAgent::Vertices, "The mesh's polygon vertices.")
+			.Field("tiles", &NavigationBakeAgent::Tiles, "The mesh's tiles on the world grid, each 256 cells of CellSize a side (0 when it walks nowhere).")
+			.Field("links", &NavigationBakeAgent::Links, "The NavLink off-mesh links the mesh joined for this agent type.");
 		registry.Struct<NavigationBakeMethodResult>("NavigationBakeMethodResult", "The navigation mesh navigation.bake baked.")
 			.Field("entity", &NavigationBakeMethodResult::Entity, "The entity whose Navigation component now references the mesh.")
 			.Field("path", &NavigationBakeMethodResult::Path,
@@ -57,7 +61,10 @@ namespace Engine {
 				"The bake input's hash (16 lowercase hex digits), which project.validate compares to report NAV_MESH_STALE.")
 			.Field("agents", &NavigationBakeMethodResult::Agents, "Each agent type's mesh, in the Navigation component's order.")
 			.Field("skippedBodies", &NavigationBakeMethodResult::SkippedBodies,
-				"Static bodies whose shape could not be described (PHYSICS_INVALID_SHAPE in project.validate), left out of the bake.");
+				"Static bodies whose shape could not be described (PHYSICS_INVALID_SHAPE in project.validate), left out of the bake.")
+			.Field("unconnectedLinks", &NavigationBakeMethodResult::UnconnectedLinks,
+				"NavLinks the bake could not join to the mesh for any of their agent types (an end without a polygon within its Radius, ends more "
+				"than a tile apart), left out of the mesh (NAV_LINK_INVALID in project.validate).");
 	}
 
 	void RegisterNavigationMethods(MethodRegistry& methods)

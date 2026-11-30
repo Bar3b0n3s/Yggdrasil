@@ -1,0 +1,281 @@
+{
+	"Format": "Replay",
+	"Version": 5,
+	"Scene": {
+		"Handle": "1883964681dc36d9",
+		"Path": "Assets/Scenes/NavigationLinks.scene"
+	},
+	"Parameters": {},
+	"Seed": 1414,
+	"FixedHz": 64,
+	"EngineVersion": "0.9.0",
+	"Config": "Editor",
+	"SaveData": {},
+	"Locale": "fr-CA",
+	"Fingerprint": {
+		"Entities": [
+			{
+				"Id": "14819abc66f928a2",
+				"Path": "/Navigation",
+				"Hash": "aa0bff13399eb97e",
+				"Components": {
+					"Transform": "82125f902860db21",
+					"Navigation": "490bd2e4e866437a"
+				}
+			},
+			{
+				"Id": "21636cf9497d37fa",
+				"Path": "/Goat",
+				"Hash": "d877c39b1a25292b",
+				"Components": {
+					"Transform": "732b1dc942dbd58e",
+					"MeshRenderer": "f3111dc3c6cae010",
+					"Script": "cd5a49962148aaad"
+				}
+			},
+			{
+				"Id": "2d0599e0f98863ee",
+				"Path": "/Camera",
+				"Hash": "4473c64048c75e41",
+				"Components": {
+					"Transform": "0717273e530d1474",
+					"Camera": "5609a6e61e1a7872"
+				}
+			},
+			{
+				"Id": "3ac002e4120205a3",
+				"Path": "/MidTerrace",
+				"Hash": "fc5a12cdf9002f79",
+				"Components": {
+					"Transform": "7491a2da95b62d36",
+					"MeshRenderer": "f3111dc3c6cae010",
+					"BoxCollider": "5c8184944c7a623b"
+				}
+			},
+			{
+				"Id": "3d6a4c5c301e202f",
+				"Path": "/Beach",
+				"Hash": "69964b1908ef16a8",
+				"Components": {
+					"Transform": "8d3480faff67ce14",
+					"MeshRenderer": "f3111dc3c6cae010",
+					"BoxCollider": "5c8184944c7a623b"
+				}
+			},
+			{
+				"Id": "57303834b0c8319d",
+				"Path": "/HighTerrace",
+				"Hash": "270627eb908356e9",
+				"Components": {
+					"Transform": "8a4f441082ec4909",
+					"MeshRenderer": "f3111dc3c6cae010",
+					"BoxCollider": "5c8184944c7a623b"
+				}
+			},
+			{
+				"Id": "7bd53c818698b7ad",
+				"Path": "/Guide",
+				"Hash": "7d0524aa0835594f",
+				"Components": {
+					"Transform": "1ed993b74ba7ce2b",
+					"MeshRenderer": "f433c3ab9a1171d2",
+					"Script": "1da77ed27d2464e6"
+				}
+			},
+			{
+				"Id": "aeaf89c1eacb037b",
+				"Path": "/Tide",
+				"Hash": "f84a4bdfb668ea97",
+				"Components": {
+					"Transform": "162b5bf5ffbeb4e3",
+					"NavModifier": "223e1e10c11566fc"
+				}
+			},
+			{
+				"Id": "bed2e2c34f012dc3",
+				"Path": "/LowTerrace",
+				"Hash": "21ca5ea712bf7c94",
+				"Components": {
+					"Transform": "6e70340be41db0d3",
+					"MeshRenderer": "f3111dc3c6cae010",
+					"BoxCollider": "5c8184944c7a623b"
+				}
+			},
+			{
+				"Id": "c0f5edfc12243882",
+				"Path": "/Leap",
+				"Hash": "da3fc92ccebf4948",
+				"Components": {
+					"Transform": "72f1be25e75bf5f4",
+					"NavLink": "37c827a245fdc93a"
+				}
+			},
+			{
+				"Id": "d074a82a03c5a1bf",
+				"Path": "/Sun",
+				"Hash": "fc08493078f5c791",
+				"Components": {
+					"Transform": "277ec5c0817bbe09",
+					"DirectionalLight": "8121abd1da7e7bfd"
+				}
+			},
+			{
+				"Id": "f822dbbab20f0e12",
+				"Path": "/Drop",
+				"Hash": "c39a78e256d8880d",
+				"Components": {
+					"Transform": "58cc4a029d161f88",
+					"NavLink": "c43d9bd1c4ac6a26"
+				}
+			}
+		],
+		"Assets": [
+			{
+				"Handle": "02f81c9a5ac62b67",
+				"Path": "Assets/Scripts/NavigationLinks/LinkGuide.luau",
+				"Type": "Script",
+				"Hash": "baab2f9574de00b5"
+			},
+			{
+				"Handle": "4de4b50146d66f58",
+				"Path": "Assets/Navigation/Scenes/NavigationLinks.navmesh",
+				"Type": "NavMesh",
+				"Hash": "dd85b3fa8777254f"
+			},
+			{
+				"Handle": "bfee4a828ebbe730",
+				"Path": "Assets/Scripts/NavigationLinks/LinkGoat.luau",
+				"Type": "Script",
+				"Hash": "263618e3b5833e4a"
+			}
+		]
+	},
+	"Events": [
+		{
+			"Tick": 30,
+			"Type": "Action",
+			"Name": "MoveX",
+			"Value": -1
+		},
+		{
+			"Tick": 640,
+			"Type": "Action",
+			"Name": "MoveX",
+			"Value": 0
+		},
+		{
+			"Tick": 700,
+			"Type": "Action",
+			"Name": "MoveY",
+			"Value": 1
+		},
+		{
+			"Tick": 760,
+			"Type": "Action",
+			"Name": "MoveY",
+			"Value": 0
+		}
+	],
+	"Expect": [
+		{
+			"Tick": 1399,
+			"Luau": "local goat = Scene.FindByName(\"Goat\")\nlocal state = goat:GetScript(\"LinkGoat\")\nlocal guide = Scene.FindByName(\"Guide\").Transform.Translation\nlocal position = goat.Transform.Translation\nreturn state.Leaps == 2 and state.FirstKind == \"Drop\" and state.SecondKind == \"Leap\" and position.x < -20 and vector.magnitude(position - guide) < 3"
+		}
+	],
+	"Checkpoints": [
+		{
+			"Tick": 60,
+			"StateHash": "adef54717e66ec61"
+		},
+		{
+			"Tick": 120,
+			"StateHash": "40dd327feb545f70"
+		},
+		{
+			"Tick": 180,
+			"StateHash": "5cb7c4ec8e7fa67f"
+		},
+		{
+			"Tick": 240,
+			"StateHash": "98d86a00dd320aad"
+		},
+		{
+			"Tick": 300,
+			"StateHash": "e1366a1cffbbdf44"
+		},
+		{
+			"Tick": 360,
+			"StateHash": "68cf946f77a93f86"
+		},
+		{
+			"Tick": 420,
+			"StateHash": "4c85740a17623109"
+		},
+		{
+			"Tick": 480,
+			"StateHash": "f982f1f0f112c685"
+		},
+		{
+			"Tick": 540,
+			"StateHash": "e467589daecd8d8a"
+		},
+		{
+			"Tick": 600,
+			"StateHash": "834cf4889cf74056"
+		},
+		{
+			"Tick": 660,
+			"StateHash": "10b94df4d8df50a0"
+		},
+		{
+			"Tick": 720,
+			"StateHash": "d0fe28f9724ba82f"
+		},
+		{
+			"Tick": 780,
+			"StateHash": "c5bac5f2419218c6"
+		},
+		{
+			"Tick": 840,
+			"StateHash": "145bb78d3a2b0e50"
+		},
+		{
+			"Tick": 900,
+			"StateHash": "b04170c2452ce96e"
+		},
+		{
+			"Tick": 960,
+			"StateHash": "9f3b42dbd6b40ea9"
+		},
+		{
+			"Tick": 1020,
+			"StateHash": "25556738953da015"
+		},
+		{
+			"Tick": 1080,
+			"StateHash": "6966227e9dd852fa"
+		},
+		{
+			"Tick": 1140,
+			"StateHash": "df28feaa1bff2246"
+		},
+		{
+			"Tick": 1200,
+			"StateHash": "c9138db106fe1bcb"
+		},
+		{
+			"Tick": 1260,
+			"StateHash": "be8f0befb5380195"
+		},
+		{
+			"Tick": 1320,
+			"StateHash": "6756d50de1c8d1ef"
+		},
+		{
+			"Tick": 1380,
+			"StateHash": "91af11e1d6af012f"
+		}
+	],
+	"FinalTick": 1400,
+	"FinalStateHash": "5ead4316e954623e"
+}

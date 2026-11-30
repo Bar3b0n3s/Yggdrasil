@@ -6,6 +6,7 @@
 #include "EditorCore/Navigation/NavMeshBuilder.h"
 #include "EditorCore/Play/EditorPlayController.h"
 #include "EditorCore/Project/ProjectManager.h"
+#include "Engine/App/EngineContext.h"
 #include "Engine/Asset/AssetMetadata.h"
 #include "Engine/Asset/AssetRegistry.h"
 #include "Engine/Asset/NavMeshData.h"
@@ -20,6 +21,7 @@
 #include "Engine/Scene/NavigationBakeInput.h"
 #include "Engine/Scene/Scene.h"
 
+#include <algorithm>
 #include <format>
 #include <optional>
 #include <string>
@@ -114,7 +116,7 @@ namespace Engine {
 		ENGINE_TRY_ASSIGN(const PhysicsLayerTable layers, WithContext(PhysicsLayerTable::Create(physics.Layers, physics.Collisions), "reading the project's physics layers"));
 		Scene& bakedScene = editor.GetScene();
 		ENGINE_TRY_ASSIGN(const NavigationBakeInput input, CollectNavigationBakeInput(bakedScene, layers, editor.GetAssets()));
-		ENGINE_TRY_ASSIGN(const NavMeshData mesh, BuildNavMesh(input));
+		ENGINE_TRY_ASSIGN(const NavMeshData mesh, BuildNavMesh(input, &editor.GetEngine().GetJobSystem()));
 		ENGINE_TRY_ASSIGN(const VfsPath path, Utils::GetNavMeshPath(*scenePath));
 
 		NavigationBakeResult result;
@@ -123,9 +125,29 @@ namespace Engine {
 		result.SkippedBodies = input.SkippedBodies;
 		for (const NavMeshAgent& agent : mesh.Agents)
 		{
+			size_t vertices = 0;
+			size_t links = 0;
+			for (const NavMeshTile& tile : agent.Tiles)
+			{
+				vertices += tile.GetVertexCount();
+				links += tile.Links.size();
+			}
 			result.Agents.push_back({ .Name = agent.Name,
 				.Polygons = static_cast<uint32_t>(agent.GetPolygonCount()),
-				.Vertices = static_cast<uint32_t>(agent.GetVertexCount()) });
+				.Vertices = static_cast<uint32_t>(vertices),
+				.Tiles = static_cast<uint32_t>(agent.Tiles.size()),
+				.Links = static_cast<uint32_t>(links) });
+		}
+		// The links the bake left out: those of the input its link table does not name (sorted once, searched per link).
+		std::vector<uint64_t> kept;
+		kept.reserve(mesh.Links.size());
+		for (const NavMeshLink& link : mesh.Links)
+			kept.push_back(link.Entity.GetValue());
+		std::sort(kept.begin(), kept.end());
+		for (const NavBakeLink& link : input.Links)
+		{
+			if (!std::binary_search(kept.begin(), kept.end(), link.Entity.GetValue()))
+				result.UnconnectedLinks.push_back(link.Entity);
 		}
 		ENGINE_TRY(Utils::CommitNavMeshFile(editor, path, WriteNavMeshSource(mesh), result));
 		editor.GetAssets().WaitIdle();

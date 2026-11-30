@@ -9,6 +9,7 @@
 #include "Engine/Scene/Components/CapsuleColliderComponent.h"
 #include "Engine/Scene/Components/CharacterControllerComponent.h"
 #include "Engine/Scene/Components/MeshColliderComponent.h"
+#include "Engine/Scene/Components/NavLinkComponent.h"
 #include "Engine/Scene/Components/RigidBodyComponent.h"
 #include "Engine/Scene/Components/SphereColliderComponent.h"
 #include "Engine/Scene/Components/TerrainColliderComponent.h"
@@ -26,6 +27,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <functional>
 #include <optional>
 #include <string>
 #include <vector>
@@ -36,6 +38,11 @@
 namespace Engine {
 
 	namespace {
+
+		// The arena's bake input hash with the layers of MakeLayers, recorded on engine 0.9.0's bake input code (M51,
+		// Docs/Decisions/0070-m51-tiled-navigation.md decision 3D: a scene without links hashes as before, so committed meshes
+		// stay current; NavigationBakeInput.cpp was unchanged from the base when it was recorded).
+		constexpr uint64_t ArenaBakeInputHash = 0x6ea4736411297b22ULL;
 
 		// A Navigation component on its own entity, with `layers`.
 		void AddNavigation(Scene& scene, std::vector<std::string> layers = {})
@@ -471,6 +478,7 @@ namespace Engine {
 			};
 			const uint64_t baked = hash();
 			CHECK(hash() == baked);
+			CHECK(baked == ArenaBakeInputHash);
 
 			// The mesh reference, a dynamic body and an entity without colliders change nothing.
 			Entity navigation = scene.FindEntityByPath("/Navigation");
@@ -507,6 +515,165 @@ namespace Engine {
 				settings.AgentTypes[1].Radius = 1.2f;
 			});
 			CHECK(hash() != costlier);
+		}
+
+		// M51 (Docs/Decisions/0070-m51-tiled-navigation.md decision 3D): the links join the hash in a block of their own, written
+		// only when the scene has links, so the arena hashes as the bake input of engine 0.9.0 did (the constant recorded on the
+		// base's code, W51.1) and every committed mesh stays current; each of a link's fields moves it.
+		TEST_CASE("NavigationBakeInput: the hash follows the links, and a scene without links hashes as before")
+		{
+			Test::AssetTestFixture assets;
+			assets.OpenProject();
+			Test::SceneTestFixture fixture;
+			Scene& scene = fixture.GetScene();
+			static_cast<void>(Test::AddNavigationArena(scene));
+			const auto collect = [&scene, &assets]()
+			{
+				Result<NavigationBakeInput> input = CollectNavigationBakeInput(scene, MakeLayers(), assets.GetManager());
+				REQUIRE_MESSAGE(input.has_value(), input.error().ToString());
+				return std::move(*input);
+			};
+			CHECK(HashNavigationBakeInput(collect()) == ArenaBakeInputHash);
+			// A disabled link reads nothing either.
+			Entity link = Test::AddNavLink(scene, "Leap", glm::vec3(-6.0f, 0.0f, 2.0f), glm::vec3(-6.0f, 0.0f, 5.0f), NavLinkComponent{});
+			link.SetActive(false);
+			CHECK(HashNavigationBakeInput(collect()) == ArenaBakeInputHash);
+			link.SetActive(true);
+			const NavigationBakeInput input = collect();
+			REQUIRE(input.Links.size() == 1);
+			const NavBakeLink& baked = input.Links[0];
+			CHECK(baked.Entity == link.GetUUID());
+			CHECK(baked.Start == glm::vec3(-6.0f, 0.0f, 2.0f));
+			CHECK(baked.End == glm::vec3(-6.0f, 0.0f, 5.0f));
+			CHECK(baked.Kind == "Jump");
+			uint64_t previous = HashNavigationBakeInput(input);
+			CHECK(previous != ArenaBakeInputHash);
+			// Each field moves it: the start, End, Bidirectional, Radius, Cost, AgentTypes and Kind.
+			const std::vector<std::function<void()>> edits = {
+				[&link]()
+			{
+				link.Patch<TransformComponent>([](TransformComponent& transform)
+				{
+					transform.Translation.x += 1.0f;
+				});
+			},
+				[&link]()
+			{
+				link.Patch<NavLinkComponent>([](NavLinkComponent& component)
+				{
+					component.End.z += 1.0f;
+				});
+			},
+				[&link]()
+			{
+				link.Patch<NavLinkComponent>([](NavLinkComponent& component)
+				{
+					component.Bidirectional = false;
+				});
+			},
+				[&link]()
+			{
+				link.Patch<NavLinkComponent>([](NavLinkComponent& component)
+				{
+					component.Radius = 0.75f;
+				});
+			},
+				[&link]()
+			{
+				link.Patch<NavLinkComponent>([](NavLinkComponent& component)
+				{
+					component.Cost = 3.0f;
+				});
+			},
+				[&link]()
+			{
+				link.Patch<NavLinkComponent>([](NavLinkComponent& component)
+				{
+					component.AgentTypes = { "Small" };
+				});
+			},
+				[&link]()
+			{
+				link.Patch<NavLinkComponent>([](NavLinkComponent& component)
+				{
+					component.Kind = "Leap";
+				});
+			},
+			};
+			for (size_t edit = 0; edit < edits.size(); ++edit)
+			{
+				CAPTURE(edit);
+				edits[edit]();
+				const uint64_t next = HashNavigationBakeInput(collect());
+				CHECK(next != previous);
+				previous = next;
+			}
+			// A link's fields outside the component's ranges are refused, naming its entity.
+			link.Patch<NavLinkComponent>([](NavLinkComponent& component)
+			{
+				component.Kind.clear();
+			});
+			const Result<NavigationBakeInput> refused = CollectNavigationBakeInput(scene, MakeLayers(), assets.GetManager());
+			REQUIRE_FALSE(refused.has_value());
+			CHECK(refused.error().GetCode() == ErrorCode::Validation);
+			CHECK(refused.error().GetMessageText().contains(link.GetUUID().ToString()));
+		}
+
+		// M51 (the W51.2 review): the bake input refuses a NavLink whose Radius or Cost lies outside the component's ranges,
+		// one placed where a coordinate is not finite, and one beyond the navigation grid's reach, each naming the entity.
+		TEST_CASE("NavigationBakeInput: a NavLink outside its ranges, not finite or beyond the grid's reach is refused, naming it")
+		{
+			Test::AssetTestFixture assets;
+			assets.OpenProject();
+			const auto refused = [&assets](const std::function<void(Entity&)>& edit)
+			{
+				Test::SceneTestFixture fixture;
+				Scene& scene = fixture.GetScene();
+				static_cast<void>(Test::AddNavigationArena(scene));
+				Entity link = Test::AddNavLink(scene, "Leap", glm::vec3(-6.0f, 0.0f, 2.0f), glm::vec3(-6.0f, 0.0f, 5.0f), NavLinkComponent{});
+				edit(link);
+				const Result<NavigationBakeInput> input = CollectNavigationBakeInput(scene, MakeLayers(), assets.GetManager());
+				REQUIRE_FALSE(input.has_value());
+				CHECK(input.error().GetCode() == ErrorCode::Validation);
+				CHECK(input.error().GetMessageText().contains(link.GetUUID().ToString()));
+			};
+			refused([](Entity& link)
+			{
+				link.Patch<NavLinkComponent>([](NavLinkComponent& component)
+				{
+					component.Radius = 0.01f;
+				});
+			});
+			refused([](Entity& link)
+			{
+				link.Patch<NavLinkComponent>([](NavLinkComponent& component)
+				{
+					component.Cost = 0.5f;
+				});
+			});
+			// Two far translations that add up past float's range in the link's world transform.
+			refused([](Entity& link)
+			{
+				Scene& scene = *link.GetScene();
+				Entity parent = scene.CreateEntity("Far");
+				parent.Patch<TransformComponent>([](TransformComponent& transform)
+				{
+					transform.Translation = glm::vec3(3.0e38f, 0.0f, 0.0f);
+				});
+				REQUIRE(scene.SetParent(link, parent, std::nullopt, false).has_value());
+				link.Patch<TransformComponent>([](TransformComponent& transform)
+				{
+					transform.Translation = glm::vec3(3.0e38f, 0.0f, 0.0f);
+				});
+			});
+			// A finite position far beyond the grid's reach.
+			refused([](Entity& link)
+			{
+				link.Patch<TransformComponent>([](TransformComponent& transform)
+				{
+					transform.Translation = glm::vec3(1.0e30f, 0.0f, 0.0f);
+				});
+			});
 		}
 	}
 

@@ -28,6 +28,7 @@
 #include "Engine/Scene/Components/MeshColliderComponent.h"
 #include "Engine/Scene/Components/MeshRendererComponent.h"
 #include "Engine/Scene/Components/NameComponent.h"
+#include "Engine/Scene/Components/NavLinkComponent.h"
 #include "Engine/Scene/Components/NavModifierComponent.h"
 #include "Engine/Scene/Components/NavigationComponent.h"
 #include "Engine/Scene/Components/ParticleEmitterComponent.h"
@@ -136,8 +137,9 @@ namespace Engine {
 		FogComponent,
 		// Navigation (Registration/NavigationRegistration.cpp; M30, Docs/Decisions/0045-m30-navigation.md decision 5). ADR 0042's
 		// phase-5 ledger: phase 5's new categories go after Terrain in landing order (M30's Navigation, M31's
-		// MaterialParameters, M32's Fog); M30 lands last, after batch 1's MaterialParameters and Fog.
-		NavigationComponent, NavModifierComponent,
+		// MaterialParameters, M32's Fog); M30 lands last, after batch 1's MaterialParameters and Fog. M51's NavLink
+		// (Docs/Decisions/0070-m51-tiled-navigation.md decision 3D) after NavModifier (ADR 0060's phase 9 ledger).
+		NavigationComponent, NavModifierComponent, NavLinkComponent,
 		// Joints (Registration/JointsRegistration.cpp; M37, Docs/Decisions/0054-m37-joints.md decision 1). ADR 0052's phase-6
 		// ledger: a sixteenth category after Navigation, in landing order.
 		HingeJointComponent, SliderJointComponent, DistanceJointComponent, FixedJointComponent,

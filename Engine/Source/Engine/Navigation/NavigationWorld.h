@@ -8,15 +8,24 @@
 #include <cstddef>
 #include <cstdint>
 #include <optional>
+#include <string>
 #include <string_view>
 #include <vector>
 
-// A play session's navigation (M30, Docs/Decisions/0045-m30-navigation.md decisions 10 and 11; World Tree's brief 1): the
-// run-time form of a scene's baked NavMesh (Asset/NavMeshData.h) and the queries the Navigation script namespace calls.
-//   - One Detour navigation mesh and query per agent type, built at Create from the validated payload with
-//     dtCreateNavMeshData (one tile, every polygon's flags 1), never from trusted bytes. An agent type without polygons (a
-//     bake over nothing walkable) has no Detour mesh: its queries find nothing. Each agent type's filter costs a NavModifier
-//     area 1 + i at AreaCosts[i] times its length, the walkable area at 1.
+// A play session's navigation (M30, Docs/Decisions/0045-m30-navigation.md decisions 10 and 11; World Tree's brief 1; M51,
+// Docs/Decisions/0070-m51-tiled-navigation.md decision 3F): the run-time form of a scene's baked NavMesh
+// (Asset/NavMeshData.h) and the queries the Navigation script namespace calls.
+//   - One Detour navigation mesh and query per agent type, built at Create from the validated payload, never from trusted
+//     bytes: each tile's data by dtCreateNavMeshData (every polygon's flags 1, its links as Detour's off-mesh connections).
+//     A version 1 mesh's one ungridded tile goes through Detour's single-tile init, as engine 0.9.0 built it, so it keeps
+//     its references and answers every query as 0.9.0 does; a gridded mesh's tiles are added on the world grid (origin 0,
+//     tiles of NavTileCells cells) in payload order, so Detour joins their portals and links in one order. An agent type
+//     without tiles (a bake over nothing walkable) has no Detour mesh: its queries find nothing. Each agent type's filter
+//     (Detour's, virtual under DT_VIRTUAL_QUERYFILTER) costs a NavModifier's or a link's area 1 + i at AreaCosts[i] times
+//     its length, the walkable area at 1.
+//   - Across tiles the walks follow Detour's rules: Raycast leaves a polygon at a tile's border by the link whose part of
+//     the edge holds its crossing, and FindRandomPointAround measures each link's part of its edge; neither follows an
+//     off-mesh link, which only FindPath takes.
 //   - Queries read only the mesh and their arguments and keep no state between calls (the query objects' node pools are
 //     reset by each search), so equal calls on equal meshes give equal results in every configuration: Detour and these
 //     functions use exactly rounded float operations only (precise floating point, Recast's and Detour's audit in ADR
@@ -27,13 +36,14 @@
 //     clipped to the mesh's bounds before Detour sees it, so a far position never makes Detour walk an unbounded range of
 //     tiles.
 //   - Crafted payloads cannot hang a query: A* is bounded by the node pool (MaxNavigationQueryNodes), the corridor and the
-//     corners by their caps, and Raycast's walk across polygons by the agent's polygon count.
+//     corners by their caps, and Raycast's walk across polygons by the agent's polygon count (of every tile).
 // Not thread-safe (the query objects are scratch state): the main thread, like the scene it serves.
 
 namespace Engine {
 
 	class Random;
 	struct NavMeshData;
+	struct NavMeshLink;
 
 	// The positions a query takes: finite and at most this far from the origin on every axis (metres, as
 	// MaxPhysicsCoordinate). Callers check script arguments against it; the world asserts it.
@@ -51,7 +61,26 @@ namespace Engine {
 	// The draws RandomPoint makes around a center before it settles for the drawn polygon's point nearest the center.
 	inline constexpr uint32_t MaxNavigationRandomPointAttempts = 8;
 
-	// FindPath's result: the path's corners, from the start's point on the mesh to its end, and whether it ends at the goal.
+	// A query's options (M51, Docs/Decisions/0070-m51-tiled-navigation.md decision 3G; the tide): MinY, when set, leaves out
+	// every polygon whose detail surface dips below it, and an off-mesh link whose ends do, so no point or corner a query
+	// returns lies below it.
+	struct NavigationQueryOptions
+	{
+		std::optional<float> MinY{}; // metres; finite and within MaxNavigationCoordinate (asserted)
+	};
+
+	// One off-mesh link a path crosses (M51 decision 3F): Corners[Corner] is its start and Corners[Corner + 1] its end (the
+	// link's ends as Detour snapped them onto the mesh), Link its entry of the mesh's link table (NavigationWorld::GetLink).
+	struct NavigationLinkCrossing
+	{
+		size_t Corner = 0;
+		uint32_t Link = 0;
+
+		bool operator==(const NavigationLinkCrossing&) const = default;
+	};
+
+	// FindPath's result: the path's corners, from the start's point on the mesh to its end, whether it ends at the goal, and
+	// the links it crosses.
 	struct NavigationPath
 	{
 		std::vector<glm::vec3> Corners{}; // at least one
@@ -59,6 +88,18 @@ namespace Engine {
 		// partial path to the reachable point closest to an unreachable goal, and for a path cut at a cap (the corners, the
 		// corridor or the node pool).
 		bool Complete = false;
+		// In path order; a link whose end a corner cap cut off is not listed.
+		std::vector<NavigationLinkCrossing> Crossings{};
+	};
+
+	// An agent type of the mesh, as it was baked (Navigation.GetAgentTypes).
+	struct NavigationAgentType
+	{
+		std::string Name{};
+		float Radius = 0.0f;
+		float Height = 0.0f;
+		float MaxSlope = 0.0f; // degrees
+		float MaxStep = 0.0f;
 	};
 
 	// Raycast's result: how far a straight walk along the surface gets toward the target.
@@ -100,30 +141,45 @@ namespace Engine {
 		// The agent types, in the mesh's order (the Navigation component's).
 		[[nodiscard]] size_t GetAgentCount() const;
 		[[nodiscard]] std::string_view GetAgentName(size_t agent) const; // agent below GetAgentCount(), asserted
+		// Agent type `agent`'s name and settings as baked (below GetAgentCount(), asserted).
+		[[nodiscard]] const NavigationAgentType& GetAgentType(size_t agent) const;
 		// The index of the agent type named `name` (exact, case-sensitive), or nullopt.
 		[[nodiscard]] std::optional<size_t> FindAgent(std::string_view name) const;
+
+		// The mesh's link table (M51): the NavLink entity and Kind of each link a tile holds.
+		[[nodiscard]] size_t GetLinkCount() const;
+		[[nodiscard]] const NavMeshLink& GetLink(uint32_t link) const; // link below GetLinkCount(), asserted
+		// Whether Detour joined link `link` (below GetLinkCount(), asserted) at both ends for agent type `agent`: its tile
+		// stored it, each end found a polygon within its radius horizontally and within the agent's step and one CellHeight
+		// (Recast's detail lift) vertically, and the polygons link back to it (the start's always, the end's when it is
+		// bidirectional). The bake keeps only joined links (decision 3D), so a baked mesh's paths take no other.
+		[[nodiscard]] bool IsLinkConnected(size_t agent, uint32_t link) const;
 
 		// The path from `from` to `to` for agent type `agent` (below GetAgentCount()), each a position within
 		// MaxNavigationCoordinate (asserted): nullopt when either end has no point on the mesh within
 		// NavigationEndpointSearchDistance; otherwise the corners from the start's point to the goal's point (Complete), or
 		// to the point of the corridor's last polygon closest to the goal when the goal is unreachable or a cap cuts the
 		// path (not Complete). At most `maxCorners` corners (at least 1, asserted).
-		[[nodiscard]] std::optional<NavigationPath> FindPath(size_t agent, const glm::vec3& from, const glm::vec3& to, size_t maxCorners);
+		// The path lists each off-mesh link it crosses (Detour's straight path flags the corner that starts one).
+		[[nodiscard]] std::optional<NavigationPath> FindPath(size_t agent, const glm::vec3& from, const glm::vec3& to, size_t maxCorners,
+			const NavigationQueryOptions& options = {});
 
 		// The point of agent type `agent`'s surface closest to `position` (3D distance), or nullopt when none lies within
 		// `maxDistance` (in (0, MaxNavigationSearchDistance], asserted).
-		[[nodiscard]] std::optional<glm::vec3> FindClosestPoint(size_t agent, const glm::vec3& position, float maxDistance);
+		[[nodiscard]] std::optional<glm::vec3> FindClosestPoint(size_t agent, const glm::vec3& position, float maxDistance, const NavigationQueryOptions& options = {});
 
 		// A straight walk along agent type `agent`'s surface from `from`'s point on the mesh (within
 		// NavigationEndpointSearchDistance) toward `to`'s XZ, polygon to polygon, as Detour's raycast walks: nullopt when
 		// `from` has no point on the mesh; otherwise where it ends and what blocks it (NavigationRaycast).
-		[[nodiscard]] std::optional<NavigationRaycast> Raycast(size_t agent, const glm::vec3& from, const glm::vec3& to);
+		[[nodiscard]] std::optional<NavigationRaycast> Raycast(size_t agent, const glm::vec3& from, const glm::vec3& to, const NavigationQueryOptions& options = {});
 
 		// A random point of agent type `agent`'s surface, uniform over its polygons' area: one draw of random.NextDouble()
 		// picks the polygon (by cumulative area in polygon order, so polygons of zero area are never picked) and two of
 		// random.NextFloat() the point in it (Detour's dtRandomPointInConvexPoly), lifted onto the detail surface. nullopt
-		// (no draw) when the agent has no polygon of positive area.
-		[[nodiscard]] std::optional<glm::vec3> FindRandomPoint(size_t agent, Random& random);
+		// (no draw) when the agent has no polygon of positive area. With MinY, the polygon is picked among those at or above
+		// it by their cumulative area in order of their lowest height (ties in polygon order): one NextDouble and two
+		// binary searches, then the same two NextFloat.
+		[[nodiscard]] std::optional<glm::vec3> FindRandomPoint(size_t agent, Random& random, const NavigationQueryOptions& options = {});
 
 		// A random point within `radius` (in (0, MaxNavigationSearchDistance], asserted) of `center` in XZ, on polygons
 		// reachable from `center`'s: the polygon of the closest point within `radius` of `center` (nullopt, no draw, when
@@ -131,9 +187,11 @@ namespace Engine {
 		// attempt draws as FindRandomPoint does over those polygons; the first point within `radius` in XZ is the result,
 		// and after MaxNavigationRandomPointAttempts the last drawn polygon's point closest to `center`. nullopt (no draw)
 		// when the reached polygons have no area.
-		[[nodiscard]] std::optional<glm::vec3> FindRandomPointAround(size_t agent, const glm::vec3& center, float radius, Random& random);
+		[[nodiscard]] std::optional<glm::vec3> FindRandomPointAround(size_t agent, const glm::vec3& center, float radius, Random& random,
+			const NavigationQueryOptions& options = {});
 	private:
 		std::vector<Scope<Agent>> m_Agents{};
+		std::vector<NavMeshLink> m_Links{};
 	};
 
 }

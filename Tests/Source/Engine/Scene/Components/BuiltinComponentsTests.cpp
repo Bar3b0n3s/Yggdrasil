@@ -47,8 +47,9 @@ namespace Engine {
 			// (Docs/Decisions/0063-m45-sky-and-time-of-day.md decision 3) 69, then M46's RenderDistance and Wind
 			// (Docs/Decisions/0064-m46-mesh-lods-draw-distance-and-wind.md decisions 3C and 3F) 71, then M47's Water and Buoyancy
 			// (Docs/Decisions/0065-m47-water.md decision 3) 73; phase 9's in train order: M50's SubScene
-			// (Docs/Decisions/0069-m50-island-scenes-in-one-world.md decision 3A) 74.
-			static_assert(BuiltinComponents::Size == 74);
+			// (Docs/Decisions/0069-m50-island-scenes-in-one-world.md decision 3A) 74, then M51's NavLink
+			// (Docs/Decisions/0070-m51-tiled-navigation.md decision 3D) 75.
+			static_assert(BuiltinComponents::Size == 75);
 			size_t count = 0;
 			ForEachType(BuiltinComponents{}, [&count]<typename T>()
 			{
@@ -829,6 +830,8 @@ namespace Engine {
 				// landing order.
 				"Navigation",
 				"NavModifier",
+				// M51 (Docs/Decisions/0070-m51-tiled-navigation.md decision 3D): ADR 0060's phase 9 ledger, after NavModifier.
+				"NavLink",
 				// M37 (Docs/Decisions/0054-m37-joints.md decision 1): ADR 0052's phase-6 ledger's Joints category after Navigation.
 				"HingeJoint",
 				"SliderJoint",

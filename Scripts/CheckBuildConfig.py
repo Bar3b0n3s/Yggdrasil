@@ -167,9 +167,11 @@ VENDOR_ABI_FAMILIES: dict[str, DefineFamily] = {
     # TINYEXR_USE_OPENMP), which the library and its consumers set alike (Vendor/tinyexr/VENDOR.md).
     "tinyexr": DefineFamily(prefixes=("TINYEXR_",)),
     # M30 (Docs/Decisions/0045-m30-navigation.md): Recast reads no configuration macro in its headers
-    # (RC_MAX_LAYERS_DEF and RC_MAX_NEIS_DEF are RecastLayers.cpp's own, left at their defaults), and Detour's
-    # DT_POLYREF64 and DT_VIRTUAL_QUERYFILTER change the layout of dtPolyRef and dtQueryFilter, so the library and
-    # every consumer leave both families empty (Vendor/Recast/VENDOR.md, Vendor/Detour/VENDOR.md).
+    # (RC_MAX_LAYERS_DEF and RC_MAX_NEIS_DEF are RecastLayers.cpp's own, left at their defaults), so its family stays
+    # empty. Detour's DT_POLYREF64 and DT_VIRTUAL_QUERYFILTER change the layout of dtPolyRef and dtQueryFilter, so the
+    # library and every consumer set them alike: DT_VIRTUAL_QUERYFILTER since M51
+    # (Docs/Decisions/0070-m51-tiled-navigation.md decision 3F), DT_POLYREF64 never (Vendor/Recast/VENDOR.md,
+    # Vendor/Detour/VENDOR.md).
     "Recast": DefineFamily(prefixes=("RC_",)),
     "Detour": DefineFamily(prefixes=("DT_",)),
     # M46 (Docs/Decisions/0064-m46-mesh-lods-draw-distance-and-wind.md decision 5): meshoptimizer is built without

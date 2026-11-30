@@ -23,7 +23,8 @@ in FeatureTest (about 0.7 s on the reference machine, with or without a renderer
 serializer copy of the entities that §5.6 budgets; the median of 5 cycles is compared with the budget),
 "replay/Determinism/tickMs" (ms per tick of the 600-tick replay in a --renderer none editor),
 "navigation/150Agents/tickMs" (M30: ms per tick of a lockstep session in which 150 agents each find a path every 24
-fixed steps, in a --renderer none editor; Perf.py's docstring), the look part's GPU costs, M43's
+fixed steps, in a --renderer none editor; Perf.py's docstring), M51's "navigation/Bake1600m/seconds" (s: navigation.bake
+of a generated 1.6 km field at 0.2 m cells, once), the look part's GPU costs, M43's
 "staticScenery/20000Entities/cpuMs" (the CPU ms of a tick and of the game view's render of 20,000 static entities at
 1920 x 1080, without the state hash or a GPU wait) and
 "stateHash/20000Entities/ms" (the state hash of the same scene, a play.state round trip less an empty scene's; Perf.py's
@@ -55,11 +56,12 @@ PERF_REPORT_NAME = "Perf.json"
 # Docs/Decisions/0064-m46-mesh-lods-draw-distance-and-wind.md decision 3K; M47's full-screen sea at 1920 x 1080, its
 # underwater view and its 64 floating boats, Skerries' brief S01's cost check, Docs/Decisions/0065-m47-water.md decision
 # 3; M50's activation tick of a 1,500-entity island beside a 6,000-entity world, a 60 Hz frame's 16 ms, Skerries' brief
-# S06, Docs/Decisions/0069-m50-island-scenes-in-one-world.md decision 3K). Exceeding one is a warning.
+# S06, Docs/Decisions/0069-m50-island-scenes-in-one-world.md decision 3K; M51's tiled bake of a 1.6 km field, half its
+# call's 600 s timeout, Docs/Decisions/0070-m51-tiled-navigation.md decision 3K). Exceeding one is a warning.
 BUDGETS = {"playCopy/1000Entities": 30.0, "fog/Fog/gpuCostMs": 0.5, "navigation/150Agents/tickMs": 8.0,
            "reflections/Mirrors3/gpuMs": 2.0, "staticScenery/20000Entities/cpuMs": 2.0, "sky/Static/gpuMs": 0.3,
            "sky/Turning/gpuMs": 0.6, "lod/Forest/gpuMs": 3.0, "water/Ocean/gpuMs": 1.0, "water/Underwater/gpuMs": 0.3,
-           "water/Buoyancy64/tickMs": 1.0, "subScenes/Activate1500/tickMs": 16.0}
+           "water/Buoyancy64/tickMs": 1.0, "subScenes/Activate1500/tickMs": 16.0, "navigation/Bake1600m/seconds": 300.0}
 
 _CAPTURE_MEMBERS = {"format": str, "version": int, "commit": str, "config": str, "host": dict, "metrics": list,
                     "scenes": list, "warnings": list}

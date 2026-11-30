@@ -27,6 +27,10 @@ namespace Engine {
 		std::string Name{};
 		uint32_t Polygons = 0;
 		uint32_t Vertices = 0;
+		// M51 (Docs/Decisions/0070-m51-tiled-navigation.md decision 3D), appended to M30's wire format: its tiles on the world
+		// grid and the links they hold.
+		uint32_t Tiles = 0;
+		uint32_t Links = 0;
 	};
 
 	struct NavigationBakeMethodResult
@@ -38,6 +42,8 @@ namespace Engine {
 		std::string InputHash{}; // the bake input's XXH64, 16 lowercase hex digits
 		std::vector<NavigationBakeAgent> Agents{};
 		std::vector<EntitySummary> SkippedBodies{}; // bodies whose shape could not be described (PHYSICS_INVALID_SHAPE)
+		// M51, appended: the NavLinks the bake could not join for any of their agent types (NAV_LINK_INVALID), left out.
+		std::vector<EntitySummary> UnconnectedLinks{};
 	};
 
 	namespace Automation {

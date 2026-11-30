@@ -131,14 +131,16 @@ namespace Engine {
 			navigation.AreaCosts = { 3.0f };
 			NavMeshAgent& agent = navigation.Agents.emplace_back();
 			agent.Name = "Deterministic";
-			agent.VerticesPerPolygon = 3;
-			agent.BoundsMax = glm::vec3(2.0f, 0.0f, 2.0f);
-			agent.Vertices = { 0, 0, 0, 10, 0, 0, 10, 0, 10, 0, 0, 10 };
-			agent.Polygons = { 0, 1, 2, NavMeshNullIndex, NavMeshNullIndex, 1, 0, 2, 3, 0, NavMeshNullIndex, NavMeshNullIndex };
-			agent.Areas = { 1, 1 };
-			agent.DetailMeshes = { 0, 3, 0, 1, 3, 3, 1, 1 };
-			agent.DetailVertices = { 0, 0, 0, 2, 0, 0, 2, 0, 2, 0, 0, 0, 2, 0, 2, 0, 0, 2 };
-			agent.DetailTriangles = { 0, 1, 2, NavMeshDetailBoundaryEdges, 0, 1, 2, NavMeshDetailBoundaryEdges };
+			agent.TileCells = 0;
+			NavMeshTile& tile = agent.Tiles.emplace_back();
+			tile.VerticesPerPolygon = 3;
+			tile.BoundsMax = glm::vec3(2.0f, 0.0f, 2.0f);
+			tile.Vertices = { 0, 0, 0, 10, 0, 0, 10, 0, 10, 0, 0, 10 };
+			tile.Polygons = { 0, 1, 2, NavMeshNullIndex, NavMeshNullIndex, 1, 0, 2, 3, 0, NavMeshNullIndex, NavMeshNullIndex };
+			tile.Areas = { 1, 1 };
+			tile.DetailMeshes = { 0, 3, 0, 1, 3, 3, 1, 1 };
+			tile.DetailVertices = { 0, 0, 0, 2, 0, 0, 2, 0, 2, 0, 0, 0, 2, 0, 2, 0, 0, 2 };
+			tile.DetailTriangles = { 0, 1, 2, NavMeshDetailBoundaryEdges, 0, 1, 2, NavMeshDetailBoundaryEdges };
 			REQUIRE(ValidateNavMeshData(navigation).has_value());
 			REQUIRE(vfs.WriteFileAtomic(Test::ParseVfsPath("project://Assets/Deterministic.navmesh"), WriteNavMeshSource(navigation)).has_value());
 
