@@ -69,6 +69,11 @@ namespace Engine {
 		// M47 (Docs/Decisions/0065-m47-water.md decision 3; phase 8's ledger: after M46's members): the water surfaces the frame
 		// drew (RenderStats' WaterSurfaces).
 		uint32_t WaterSurfaces = 0;
+		// M52 (Docs/Decisions/0071-m52-camera-targets-and-render-layers.md decision 3M; phase 9's ledger: after M50's and M49's
+		// members): the texture views the frame rendered and those it did not render (RenderStats' TextureViews and
+		// DroppedTextureViews).
+		uint32_t TextureViews = 0;
+		uint32_t DroppedTextureViews = 0;
 	};
 
 }

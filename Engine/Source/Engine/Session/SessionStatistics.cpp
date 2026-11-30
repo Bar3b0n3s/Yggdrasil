@@ -66,6 +66,8 @@ namespace Engine {
 		stats.LodCrossFades = view.LodCrossFades;
 		stats.DistanceCulledMeshes = view.DistanceCulledMeshes;
 		stats.WaterSurfaces = view.WaterSurfaces;
+		stats.TextureViews = view.TextureViews; // M52
+		stats.DroppedTextureViews = view.DroppedTextureViews;
 		if (view.SsrAreaAvailable)
 		{
 			stats.SsrTiles = view.SsrTiles;

@@ -91,6 +91,8 @@ namespace Engine {
 			view.LodCrossFades = 6;      // M46
 			view.DistanceCulledMeshes = 8;
 			view.WaterSurfaces = 2; // M47
+			view.TextureViews = 3;  // M52
+			view.DroppedTextureViews = 1;
 			view.Passes.push_back({ .Name = "Forward", .CpuMilliseconds = 1.0, .GpuMilliseconds = 2.0, .GpuAvailable = true, .DrawCalls = 10, .Dispatches = 0, .Triangles = 300 });
 			view.Passes.push_back({ .Name = "Shadows", .CpuMilliseconds = 1.0, .GpuMilliseconds = 0.5, .GpuAvailable = false, .DrawCalls = 4, .Dispatches = 0, .Triangles = 120 });
 			view.Passes.push_back({ .Name = "Skinning", .CpuMilliseconds = 1.0, .GpuMilliseconds = 0.25, .GpuAvailable = true, .DrawCalls = 0, .Dispatches = 5, .Triangles = 0 });
@@ -108,6 +110,8 @@ namespace Engine {
 			CHECK(stats.LodCrossFades == 6);
 			CHECK(stats.DistanceCulledMeshes == 8);
 			CHECK(stats.WaterSurfaces == 2);
+			CHECK(stats.TextureViews == 3);
+			CHECK(stats.DroppedTextureViews == 1);
 			CHECK(stats.DrawCalls == 14);
 			CHECK(stats.Triangles == 420);
 			// Only the passes with a GPU sample add to the GPU time.

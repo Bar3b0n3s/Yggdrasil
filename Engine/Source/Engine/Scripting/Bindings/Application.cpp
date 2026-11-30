@@ -120,6 +120,8 @@ namespace Engine {
 			field("LodCrossFades", stats.LodCrossFades);
 			field("DistanceCulledMeshes", stats.DistanceCulledMeshes);
 			field("WaterSurfaces", stats.WaterSurfaces);
+			field("TextureViews", stats.TextureViews); // M52
+			field("DroppedTextureViews", stats.DroppedTextureViews);
 			return 1;
 		}
 
@@ -273,7 +275,8 @@ namespace Engine {
 				"Bodies: number, ActiveBodies: number, Entities: number, ScriptHeapBytes: number, MaxShadedLights: number, CachedPointShadows: number, "
 				"CachedSpotShadows: number, SsrTiles: number, SsrTracedTiles: number, SsrTracedPixels: number, PlanarReflections: number, "
 				"DroppedPlanarReflections: number, TransformsUpdated: number, EntitiesVisited: number, StaticCellRebuilds: number, "
-				"StaticItems: number, StaticCellsVisible: number, SkyUpdates: number, LodCrossFades: number, DistanceCulledMeshes: number, WaterSurfaces: number}",
+				"StaticItems: number, StaticCellsVisible: number, SkyUpdates: number, LodCrossFades: number, DistanceCulledMeshes: number, WaterSurfaces: number, "
+				"TextureViews: number, DroppedTextureViews: number}",
 				"The performance readout of Application.GetStats: frame-paced observations, never simulation state."));
 			ENGINE_TRY(api.RegisterAlias("DisplayMode", "{Width: number, Height: number, RefreshRate: number}", "One video mode of the monitor: its size in pixels and refresh rate in Hz."));
 			ENGINE_TRY(api.RegisterAlias("DisplaySettings", "{WindowMode: \"Windowed\" | \"Borderless\" | \"Exclusive\", Width: number, Height: number, RefreshRate: number, VSync: boolean}",
@@ -305,8 +308,9 @@ namespace Engine {
 					"SsrTracedPixels; and PlanarReflections, the planar reflections it drew, DroppedPlanarReflections those past the cap of "
 					"4 or whose GPU objects, or the view's probe constants, could not be created; SkyUpdates, 1 when it regenerated its "
 					"Sky's image-based light, else 0; LodCrossFades, the mesh items it drew cross-fading two levels of detail, "
-					"DistanceCulledMeshes those beyond their RenderDistance's CullDistance; and WaterSurfaces, the water surfaces it "
-					"drew), all 0 without a renderer; and the session's live Particles, its physics Bodies and ActiveBodies (both worlds), "
+					"DistanceCulledMeshes those beyond their RenderDistance's CullDistance; WaterSurfaces, the water surfaces it drew; "
+					"and TextureViews, the texture views (cameras with a CameraTarget a drawn UiRawImage shows) it rendered, "
+					"DroppedTextureViews those it did not render, past the cap of 4 or whose renderer could not be created), all 0 without a renderer; and the session's live Particles, its physics Bodies and ActiveBodies (both worlds), "
 					"its Entities and the script heap in bytes; and the static scenery's counters: TransformsUpdated, the world matrices "
 					"the last tick recomputed (the subtrees of the transforms written, physics' write-back of awake or parented dynamic "
 					"bodies and of characters included; 0 for a tick that writes no transform), EntitiesVisited, the entities its "

@@ -192,6 +192,9 @@ namespace Engine {
 				Utils::DrawSupportingMetric("Mesh LODs", std::format("{} draws / {} cross-fades / {} distance-culled", Utils::MeshLodDrawsLabel(view.MeshLodDraws), view.LodCrossFades, view.DistanceCulledMeshes));
 				// M47 (Docs/Decisions/0065-m47-water.md decision 3; phase 8's ledger: the fourth phase 8 row, after M46's).
 				Utils::DrawSupportingMetric("Water", std::format("{} surfaces{}", view.WaterSurfaces, view.Underwater ? " (under water)" : ""));
+				// M52 (Docs/Decisions/0071-m52-camera-targets-and-render-layers.md decision 3M): the texture views' slots.
+				Utils::DrawSupportingMetric("Texture views",
+					std::format("{} rendered / {} skipped / {} dropped", view.TextureViews, view.SkippedTextureViews, view.DroppedTextureViews));
 				Utils::DrawSupportingMetric("Shadow draws", std::to_string(view.ShadowDraws));
 				Utils::DrawSupportingMetric("Shadowed spot lights", std::to_string(view.ShadowedSpotLights));
 				Utils::DrawSupportingMetric("Dropped spot shadows", std::to_string(view.DroppedSpotShadows));

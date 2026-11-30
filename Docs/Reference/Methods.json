@@ -34146,7 +34146,7 @@
 								"maximum": 4294967295
 							},
 							"waterSurfaces": {
-								"description": "Water surfaces the frame drew: every effectively enabled Water of the view's snapshot (one Ocean at most) in a Lit view with a camera outside the wireframe; 0 in data and debug views, the wireframe and a frame whose Water pass failed. Their cost is the WaterRefraction and Water rows.",
+								"description": "Water surfaces the frame drew: every effectively enabled Water of the view's snapshot (one Ocean at most) on a layer the camera draws, in a Lit view with a camera outside the wireframe; 0 in data and debug views, the wireframe and a frame whose Water pass failed. Their cost is the WaterRefraction and Water rows.",
 								"type": "integer",
 								"minimum": 0,
 								"maximum": 4294967295
@@ -34154,6 +34154,31 @@
 							"underwater": {
 								"description": "Whether the frame recorded the Underwater pass: the camera's near plane may lie under a water's surface (its cost is the Underwater row).",
 								"type": "boolean"
+							},
+							"textureViews": {
+								"description": "Texture views the frame rendered: cameras with a CameraTarget that a drawn UiRawImage shows, each a child render of the view's snapshot timed by its TextureView<k> row; at most four a view, none in data views.",
+								"type": "integer",
+								"minimum": 0,
+								"maximum": 4294967295
+							},
+							"skippedTextureViews": {
+								"description": "Texture views waiting for their UpdateInterval this frame: their raw images show the image of their last render.",
+								"type": "integer",
+								"minimum": 0,
+								"maximum": 4294967295
+							},
+							"droppedTextureViews": {
+								"description": "Texture views not rendered this frame: past the view's four, or whose child renderer or image could not be created or whose render recorded nothing; their raw images draw their Color.",
+								"type": "integer",
+								"minimum": 0,
+								"maximum": 4294967295
+							},
+							"textureViewCameras": {
+								"description": "The cameras of the view's texture view slots (entity UUID text), in slot order: the snapshot's first four texture views.",
+								"type": "array",
+								"items": {
+									"type": "string"
+								}
 							}
 						},
 						"additionalProperties": false

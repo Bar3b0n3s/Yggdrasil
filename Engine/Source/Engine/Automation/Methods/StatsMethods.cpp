@@ -121,6 +121,11 @@ namespace Engine {
 		result.DistanceCulledMeshes = stats.DistanceCulledMeshes;
 		result.WaterSurfaces = stats.WaterSurfaces;
 		result.Underwater = stats.Underwater;
+		result.TextureViews = stats.TextureViews; // M52 (decision 3M)
+		result.SkippedTextureViews = stats.SkippedTextureViews;
+		result.DroppedTextureViews = stats.DroppedTextureViews;
+		for (const UUID& camera : stats.TextureViewCameras)
+			result.TextureViewCameras.push_back(camera.ToString());
 		for (const RenderPassStats& pass : stats.Passes)
 		{
 			const bool available = stats.GpuAvailable && pass.GpuAvailable;
@@ -229,12 +234,22 @@ namespace Engine {
 			.Field("distanceCulledMeshes", &StatsViewSummary::DistanceCulledMeshes,
 				"Mesh items the frame did not draw because the camera is at or beyond their RenderDistance's CullDistance.")
 			.Field("waterSurfaces", &StatsViewSummary::WaterSurfaces,
-				"Water surfaces the frame drew: every effectively enabled Water of the view's snapshot (one Ocean at most) in a Lit view with "
-				"a camera outside the wireframe; 0 in data and debug views, the wireframe and a frame whose Water pass failed. Their cost is "
-				"the WaterRefraction and Water rows.")
+				"Water surfaces the frame drew: every effectively enabled Water of the view's snapshot (one Ocean at most) on a layer the "
+				"camera draws, in a Lit view with a camera outside the wireframe; 0 in data and debug views, the wireframe and a frame whose "
+				"Water pass failed. Their cost is the WaterRefraction and Water rows.")
 			.Field("underwater", &StatsViewSummary::Underwater,
 				"Whether the frame recorded the Underwater pass: the camera's near plane may lie under a water's surface (its cost is the "
-				"Underwater row).");
+				"Underwater row).")
+			.Field("textureViews", &StatsViewSummary::TextureViews,
+				"Texture views the frame rendered: cameras with a CameraTarget that a drawn UiRawImage shows, each a child render of the "
+				"view's snapshot timed by its TextureView<k> row; at most four a view, none in data views.")
+			.Field("skippedTextureViews", &StatsViewSummary::SkippedTextureViews,
+				"Texture views waiting for their UpdateInterval this frame: their raw images show the image of their last render.")
+			.Field("droppedTextureViews", &StatsViewSummary::DroppedTextureViews,
+				"Texture views not rendered this frame: past the view's four, or whose child renderer or image could not be created or "
+				"whose render recorded nothing; their raw images draw their Color.")
+			.Field("textureViewCameras", &StatsViewSummary::TextureViewCameras,
+				"The cameras of the view's texture view slots (entity UUID text), in slot order: the snapshot's first four texture views.");
 		registry.Struct<StatsGetResult>("StatsGetResult", "A nonblocking copy of host observations; unavailable services are identified explicitly.")
 			.Field("fps", &StatsGetResult::Fps, "Approximate observed host frames per second.")
 			.Field("cpuMilliseconds", &StatsGetResult::CpuMilliseconds, "Approximate observed host CPU frame time in milliseconds.")
