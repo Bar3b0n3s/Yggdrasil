@@ -923,14 +923,16 @@ class PerfTests(unittest.TestCase):
         # A frame that did not time the minimap's row is no sample.
         self.assertEqual(capture.minimap_gpu_samples(FakeEditor(None)), [])
 
-    def test_the_round_minimap_is_m52s_minimap_under_an_ellipse_mask_with_turned_icons_and_a_turning_rose(self) -> None:
+    def test_the_round_minimap_is_a_ringed_ellipse_mask_with_16_turned_icons_and_a_turning_rose(self) -> None:
         # M58 (Docs/Decisions/0078-m58-ui-rotation-and-masks.md decision 3I): ui/RoundMinimap/gpuMs (budget 0.1 ms)
         # reads the Ui row of M52's minimap scene made round: an Ellipse mask in the minimap's place with the raw image
-        # stretched under it, eight icons turned on a circle crossing the ellipse's edge and a rose its script turns.
+        # stretched under it and its ring image under the map, sixteen icons turned on a circle crossing the ellipse's
+        # edge and a rose its script turns (decision 3I's workload).
         self.assertEqual(perf.BUDGETS[Perf.ROUND_MINIMAP_METRIC], 0.1)
         self.assertEqual(Perf.ROUND_MINIMAP_ROW, "Ui")
         ops = Perf.round_minimap_ops()
         self.assertEqual(ops[0]["params"]["components"]["UiMask"], {"Shape": "Ellipse"})
+        self.assertEqual(ops[0]["params"]["components"]["UiImage"], {"Color": Perf.ROUND_MINIMAP_RING_COLOR})
         self.assertEqual(ops[0]["params"]["components"]["UiRect"]["Size"], [Perf.MINIMAP_SIZE, Perf.MINIMAP_SIZE])
         minimap = next(op["params"] for op in Perf.minimap_ops() if op["params"]["name"] == "Minimap")
         self.assertEqual(ops[1], {"method": "entity.reparent",
@@ -938,6 +940,7 @@ class PerfTests(unittest.TestCase):
         self.assertEqual(ops[2]["params"]["entity"], "/Hud/Round/Minimap")
         icons = [op["params"] for op in ops if op["params"].get("name", "").startswith("RoundIcon")]
         self.assertEqual(len(icons), Perf.ROUND_MINIMAP_ICONS)
+        self.assertEqual(Perf.ROUND_MINIMAP_ICONS, 16)
         centre = Perf.MINIMAP_SIZE / 2
         for index, icon in enumerate(icons):
             with self.subTest(icon=index):

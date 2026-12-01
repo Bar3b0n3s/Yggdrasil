@@ -12,7 +12,7 @@ import unittest
 from pathlib import Path
 from typing import Any
 
-from harness import AutomationTestCase, engine_client
+from harness import AutomationTestCase
 from test_environment import png_pixels
 
 CLICK_COUNTER = """local T = {}

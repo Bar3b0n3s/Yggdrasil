@@ -73,14 +73,15 @@ script that creates an entity, destroys the one before and toggles an icon every
 time a frame (every view's extractions summed) of a 64-frame profiler.capture of a running session with the icons'
 RenderLayer and without it: the cost of re-resolving every static item's render layer after a structural change (ADR
 0071's departure 1, informational, no metric); then (M58, Docs/Decisions/0078-m58-ui-rotation-and-masks.md decision 3I)
-without the spawner's script, the minimap made round in the open scene, unsaved: an Ellipse UiMask in its place with the
-raw image stretched under it, eight icons turned to face out on a circle crossing the ellipse's edge and a compass rose
-that Assets/Perf/RoseTurner.luau turns a degree every tick: ui/RoundMinimap/gpuMs, the Ui row's GPU time (the whole
-UI's, the masked pipelines' records included; budget 0.1 ms); then (M43, Docs/Decisions/0061-m43-static-scenery.md
-decision 3 and its W43.3 record; the "staticScenery" part) another --headless-game-view editor at 1920 x 1080, with
-the copy's Simulation.MaxEntities raised to 32,768, measures on a generated Assets/Perf/StaticScenery.scene (10,000
-pairs of a root and its built-in cube or sphere child, a 100 x 100 grid of 2 m under one Static root, so 20,000 static
-entities in 49 cells, which a perspective camera sees whole, under a shadowed sun):
+without the spawner's script, the minimap made round in the open scene, unsaved: an Ellipse UiMask with its ring image
+in its place, the raw image stretched under it, sixteen icons turned to face out on a circle crossing the ellipse's edge
+and a compass rose that Assets/Perf/RoseTurner.luau turns a degree every tick: ui/RoundMinimap/gpuMs, the Ui row's GPU
+time (the whole UI's, the masked pipelines' records included; budget 0.1 ms); then (M43,
+Docs/Decisions/0061-m43-static-scenery.md decision 3 and its W43.3 record; the "staticScenery" part) another
+--headless-game-view editor at 1920 x 1080, with the copy's Simulation.MaxEntities raised to 32,768, measures on a
+generated Assets/Perf/StaticScenery.scene (10,000 pairs of a root and its built-in cube or sphere child, a 100 x 100
+grid of 2 m under one Static root, so 20,000 static entities in 49 cells, which a perspective camera sees whole, under
+a shadowed sun):
   - staticScenery/20000Entities/cpuMs (budget 2.0 ms, S16's 2 ms for 20,000 static entities in one view): the CPU of a
     tick and of the game view's render, without the state hash or a GPU wait. In a lockstep session, after a rendered
     warm-up, each of 8 play.step calls of 30 ticks with render "None" (no extraction, no render), less the median
@@ -480,7 +481,9 @@ MINIMAP_SPAWNER_ENTITY = "/Spawner"
 # minimap over M52's minimap scene (module docstring), its metric, the row it reads, its icons and its rose's turner.
 ROUND_MINIMAP_METRIC = "ui/RoundMinimap/gpuMs"
 ROUND_MINIMAP_ROW = "Ui"
-ROUND_MINIMAP_ICONS = 8
+ROUND_MINIMAP_ICONS = 16
+# The ring image of the masked element, drawn under the map (its own image, which its mask does not cut).
+ROUND_MINIMAP_RING_COLOR = [0.15, 0.18, 0.22, 1]
 ROUND_MINIMAP_ICON_RADIUS = 0.45  # a share of the minimap's side, from its centre: the icons cross the ellipse's edge
 ROUND_MINIMAP_TURNER = "Assets/Perf/RoseTurner.luau"
 ROUND_MINIMAP_TURNER_SOURCE = """--!strict
@@ -2178,9 +2181,10 @@ def minimap_batches() -> list[list[dict[str, Any]]]:
 
 
 def round_minimap_ops() -> list[dict[str, Any]]:
-    """edit.batch ops that make M52's minimap round (module docstring): Round, an Ellipse UiMask in the minimap's place
-    on the Hud, the minimap's raw image moved under it and stretched over it, ROUND_MINIMAP_ICONS icons turned to face
-    out on a circle crossing the ellipse's edge, and the compass rose, which ROUND_MINIMAP_TURNER turns every tick."""
+    """edit.batch ops that make M52's minimap round (module docstring, decision 3I's workload): Round, an Ellipse UiMask
+    with its ring image in the minimap's place on the Hud, the minimap's raw image moved under it and stretched over it,
+    ROUND_MINIMAP_ICONS icons turned to face out on a circle crossing the ellipse's edge, and the compass rose, which
+    ROUND_MINIMAP_TURNER turns every tick."""
     stretch = {"AnchorMin": [0, 0], "AnchorMax": [1, 1], "Size": [0, 0]}
     centre = MINIMAP_SIZE / 2.0
     radius = ROUND_MINIMAP_ICON_RADIUS * MINIMAP_SIZE
@@ -2188,7 +2192,7 @@ def round_minimap_ops() -> list[dict[str, Any]]:
         {"method": "entity.create", "params": {"name": "Round", "parent": "/Hud", "components": {
             "UiRect": {"AnchorMin": [1, 0], "AnchorMax": [1, 0], "Pivot": [1, 0], "Position": [-24, 24],
                        "Size": [MINIMAP_SIZE, MINIMAP_SIZE]},
-            "UiMask": {"Shape": "Ellipse"}}}},
+            "UiImage": {"Color": ROUND_MINIMAP_RING_COLOR}, "UiMask": {"Shape": "Ellipse"}}}},
         {"method": "entity.reparent", "params": {"entity": "/Hud/Minimap", "parent": "/Hud/Round"}},
         {"method": "entity.update", "params": {"entity": "/Hud/Round/Minimap", "components": {"UiRect": stretch}}},
     ]

@@ -902,7 +902,10 @@ namespace Engine {
 			.Field("scale", &UiTreeEntry::Scale,
 				"The scale of the entry's canvas (a canvas's own, an element's its canvas's): the scene pixels per canvas unit at the "
 				"resolution laid out at, which turns a pixel measurement of the entry into UiRect's canvas units.")
-			.Field("clipped", &UiTreeEntry::Clipped, "Whether a clipping ancestor (UiRect.ClipChildren) clips the element to clip.")
+			.Field("clipped", &UiTreeEntry::Clipped,
+				"Whether a clipping ancestor clips the element to clip: a UiRect with ClipChildren, a scroll view, a text input or a UiMask, "
+				"each by its box (a turned one's by the box of its turned corners). A mask's shape is not part of it: mask names the "
+				"element's nearest mask, which also cuts it.")
 			.Field("clip", &UiTreeEntry::Clip, "The clip rectangle in whole scene pixels, when clipped.")
 			.Field("visible", &UiTreeEntry::Visible, "Whether the element covers a pixel of the scene image once clipped.")
 			.Field("text", &UiTreeEntry::Text, "Its UiTextInput's text, else its UiText's, cut to 256 bytes; empty without either.")

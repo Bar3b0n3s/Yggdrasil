@@ -9060,7 +9060,7 @@
 		},
 		{
 			"Path": "Assets/Tests/Record/UiRotationMasks.test.luau",
-			"XXH64": "298514fdbeff2c48",
+			"XXH64": "c38a59dda5da01c5",
 			"Method": "script.write",
 			"RequestId": 1,
 			"Client": "batch",
@@ -9876,7 +9876,7 @@
 		},
 		{
 			"Path": "Assets/Tests/UiRotationMasks/UiRotationMasks.test.luau",
-			"XXH64": "3742ffd6efcf04ac",
+			"XXH64": "ce8c1288d4f68574",
 			"Method": "script.write",
 			"RequestId": 2,
 			"Client": "batch",
