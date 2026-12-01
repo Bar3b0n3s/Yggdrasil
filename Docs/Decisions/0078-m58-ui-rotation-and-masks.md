@@ -476,7 +476,7 @@ The lead's review of `b77e9278` (`bin/Reviews/P10/M58-W3-review.md`, 2026-12-01)
 
 - [x] W58.1 committed; [x] the lead's review pass taken and every finding fixed.
 - [x] W58.2 committed; [x] the lead's review pass taken and every finding fixed.
-- [x] W58.3 committed; [ ] the lead's review pass taken and every finding fixed.
+- [x] W58.3 committed (`b77e9278`); [x] the lead's review pass taken and every finding fixed (`a9308a7b`).
 - [ ] The landing: fourth in phase 10's batch (M55, M56, M57, M58, M54), the merge review's findings fixed, FeatureTest regenerated, every golden byte-identical against main's build, `CI.py --require-clang-cl` green, main fast-forwarded and pushed.
 - [x] Architecture, the Roadmap, the skills, the Backlog (§2, §6) and the generated references describe what landed.
 - [ ] S07 part 2's "How the game will check it" met in the cases, suites and metrics above, and reported to the Skerries session through the product owner, with the corrections above.

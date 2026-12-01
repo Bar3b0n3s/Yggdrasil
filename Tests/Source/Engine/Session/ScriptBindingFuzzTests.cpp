@@ -109,8 +109,9 @@ namespace Engine {
 			AddFuzzFamily(cases, "Water:SampleHeight", "water:SampleHeight(@)", invalidVectors, finiteVectors);
 			AddFuzzFamily(cases, "Water:IsUnderwater", "water:IsUnderwater(vector.zero, @)", invalidTimes, finiteTimes);
 			AddFuzzFamily(cases, "CharacterController:MoveFree", "character:MoveFree(@)", invalidVectors, finiteVectors);
-			// M54 (Docs/Decisions/0074-m54-terrain-for-islands.md decision 6; phase 10's ledger: after the earlier landers'
-			// families): a terrain point is any finite vector (a point off the terrain reads nil), so the huge finite ones are valid
+			// M54 (Docs/Decisions/0074-m54-terrain-for-islands.md decision 6), where its branch put it: beside the physics families
+			// it extends, before M50's, M56's and M57's (the corpus order seeds each round's permutation, so the landing kept it).
+			// A terrain point is any finite vector (a point off the terrain reads nil), so the huge finite ones are valid
 			// here; the reads without arguments refuse a wrong receiver, and a wheel without a vehicle in force.
 			const std::array<std::string_view, 6> invalidPoints = { "vector.create(0/0,0,0)", "vector.create(0,math.huge,0)", "vector.create(0,0,-math.huge)",
 				"'vector'", "{}", "42" };
