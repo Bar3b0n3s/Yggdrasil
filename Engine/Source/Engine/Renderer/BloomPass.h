@@ -78,10 +78,12 @@ namespace Engine {
 		[[nodiscard]] nvrhi::Format GetFormat() const;
 		[[nodiscard]] uint32_t GetPipelineCount() const;
 
-		// Records the downsample and upsample chain over `inputs.Chain`, with binding sets from the view's `bindings`. Returns
-		// the texture whose mip 0 holds the bloom (the chain), or nullptr when nothing was recorded, so a caller never
-		// composites a chain that was not written. Asserts the inputs and that the chain matches GetChainDesc. Errors: those
-		// of creating binding sets for new resources (Gpu).
+		// Records the downsample and upsample chain over `inputs.Chain`, with binding sets from the view's `bindings`. It first
+		// holds the chain in its kept state as a whole (ADR 0073 item 2), so no step moves a mip of a new chain out of the
+		// undefined layout on its own; on a chain an earlier command list used, that records no barrier. Returns the texture
+		// whose mip 0 holds the bloom (the chain), or nullptr when nothing was recorded, so a caller never composites a chain
+		// that was not written. Asserts the inputs and that the chain matches GetChainDesc. Errors: those of creating binding
+		// sets for new resources (Gpu).
 		[[nodiscard]] Result<nvrhi::ITexture*> Record(nvrhi::ICommandList& commandList, PassBindingCache& bindings, const BloomPassInputs& inputs);
 	private:
 		friend class SceneRenderer;

@@ -17,9 +17,9 @@
 // The Bloom program (Passes/Bloom.slang) has three entry points with one binding layout: the push constants
 // (BloomConstants), t0 the level read, s0 LinearClamp and u0 the mip written. The three pipelines share that layout
 // (PipelineFactory::CreateBindingLayouts), and Record binds one set per step, each naming the single mips it reads and
-// writes, so NVRHI's per-subresource state tracking places the barriers between the steps. The chain is 2D, kept in
-// ShaderResource between command lists: SceneColor -> mip 0 (Karis), mip i -> mip i + 1, then mip i + 1 -> mip i from the
-// smallest mip up, the last step dividing by the mip count (BloomPass.h).
+// writes, so NVRHI's per-subresource state tracking places the barriers between the steps, after the whole chain was held
+// in its kept state. The chain is 2D, kept in ShaderResource between command lists: SceneColor -> mip 0 (Karis), mip i ->
+// mip i + 1, then mip i + 1 -> mip i from the smallest mip up, the last step dividing by the mip count (BloomPass.h).
 
 namespace Engine {
 
@@ -207,6 +207,13 @@ namespace Engine {
 		};
 
 		commandList.beginMarker("Bloom");
+		// ADR 0073 item 2 (Docs/Decisions/0073-phase-10-setup-follow-ups.md), as SkyLightingPass::RecordLuts does for the sky:
+		// the chain is first held in its kept state, ShaderResource, as a whole, so the steps move each mip out of a defined
+		// state, after the work recorded before them, never a mip at a time out of the undefined layout of a chain created
+		// since its last command list. A chain an earlier command list used is in that state already, so this records
+		// nothing then.
+		commandList.setTextureState(inputs.Chain, nvrhi::AllSubresources, nvrhi::ResourceStates::ShaderResource);
+		commandList.commitBarriers();
 		Status recorded = recordStep(Utils::BloomStep::DownsampleKaris, inputs.SceneColor, 0, scene.width, scene.height, 0);
 		for (uint32_t mip = 1; mip < mipCount && recorded.has_value(); ++mip)
 		{

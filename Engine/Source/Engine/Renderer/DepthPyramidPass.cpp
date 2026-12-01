@@ -154,6 +154,12 @@ namespace Engine {
 		State& state = *m_State;
 		RenderPassCounters counters;
 		recording.BeginPass("DepthPyramid", &commandList);
+		// ADR 0073 item 2 (Docs/Decisions/0073-phase-10-setup-follow-ups.md), as SkyLightingPass::RecordLuts does for the sky:
+		// the pyramid is first held in its kept state, ShaderResource, as a whole, so its mips move out of a defined state,
+		// after the work recorded before them, never a mip at a time out of the undefined layout of a target created since its
+		// last command list. A target an earlier command list used is in that state already, so this records nothing then.
+		commandList.setTextureState(inputs.ViewDepth, nvrhi::AllSubresources, nvrhi::ResourceStates::ShaderResource);
+		commandList.commitBarriers();
 		const auto recordMips = [&]() -> Status
 		{
 			for (uint32_t mip = 0; mip < expected.mipLevels; ++mip)

@@ -2,6 +2,7 @@
 
 #include "Engine/Renderer/BloomPass.h"
 
+#include "Engine/Graphics/FramePacer.h"
 #include "Engine/Graphics/GraphicsDevice.h"
 #include "Engine/Graphics/HostImageUpload.h"
 #include "Engine/Graphics/Image.h"
@@ -9,6 +10,7 @@
 #include "Engine/Renderer/PassBindingCache.h"
 #include "Engine/Renderer/SceneTargetFormats.h"
 #include "Support/HeadlessGpuFixture.h"
+#include "Support/TextureFirstUseRecorder.h"
 
 #include <glm/gtc/packing.hpp>
 
@@ -22,8 +24,8 @@
 #include <string>
 #include <vector>
 
-// Bloom (Architecture §8.3 pass 10; Docs/Decisions/0013-m8-decisions.md decision 8): the chain's shape, and the passes on
-// small synthetic SceneColors (the Bloom golden image covers the look).
+// Bloom (Architecture §8.3 pass 10; Docs/Decisions/0013-m8-decisions.md decision 8): the chain's shape, the passes on small
+// synthetic SceneColors (the Bloom golden image covers the look), and the first use of a new chain (ADR 0073 item 2).
 
 namespace Engine {
 
@@ -282,6 +284,40 @@ namespace Engine {
 					Result<Scope<BloomPass>> pass = BloomPass::Create(device, gpu.GetPipelines(), format);
 					REQUIRE_MESSAGE(pass.has_value(), pass.error().ToString());
 					static_cast<void>(RecordBloom(device, **pass, scene, 16));
+				}
+			}
+			device.RunGarbageCollection();
+		}
+
+		TEST_CASE("BloomPass: a new chain is held in its kept state as a whole before its first mip is written" * doctest::test_suite(Test::GpuSuite))
+		{
+			// Docs/Decisions/0073-phase-10-setup-follow-ups.md item 2, as the sky's lighting does (M52): Record writes the chain a
+			// mip at a time, so on the chain's first command list it first holds the whole chain in ShaderResource, its kept
+			// state, which moves every mip out of the undefined layout together before the first is written; on a later list the
+			// chain is in that state already, so the request records no barrier.
+			Test::HeadlessGpuFixture gpu;
+			ENGINE_REQUIRE_GPU(gpu);
+			GraphicsDevice& device = gpu.GetDevice();
+			{
+				Result<Scope<BloomPass>> pass = BloomPass::Create(device, gpu.GetPipelines(), device.GetInfo().BloomFormat);
+				REQUIRE_MESSAGE(pass.has_value(), pass.error().ToString());
+				const nvrhi::TextureHandle scene = CreateSpotSceneColor(device, 64, 4.0);
+				Result<nvrhi::TextureHandle> chain = device.CreateTexture(BloomPass::GetChainDesc(64, 64, (*pass)->GetFormat()));
+				REQUIRE_MESSAGE(chain.has_value(), chain.error().ToString());
+				PassBindingCache bindings;
+				for (const bool isNew : { true, false })
+				{
+					CAPTURE(isNew);
+					Result<nvrhi::CommandListHandle> commandList = device.CreateCommandList();
+					REQUIRE(commandList.has_value());
+					Test::TextureFirstUseRecorder recorder(**commandList);
+					recorder.Watch(**chain);
+					recorder.open();
+					const Result<nvrhi::ITexture*> bloom = (*pass)->Record(recorder, bindings, { .SceneColor = scene, .Chain = *chain });
+					recorder.close();
+					REQUIRE_MESSAGE(bloom.has_value(), bloom.error().ToString());
+					WaitForSubmission(device, device.ExecuteCommandList(**commandList), "the bloom test");
+					Test::CheckHeldWholeBeforeFirstUse(recorder.GetLog(**chain), nvrhi::ResourceStates::ShaderResource, isNew);
 				}
 			}
 			device.RunGarbageCollection();

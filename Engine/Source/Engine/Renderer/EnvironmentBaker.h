@@ -6,7 +6,10 @@
 #include "Engine/Core/Result.h"
 #include "Engine/Graphics/PipelineFactory.h"
 
+#include <nvrhi/nvrhi.h>
+
 #include <cstdint>
+#include <functional>
 #include <vector>
 
 // The GPU environment bake (Architecture §8.6), the Renderer's IEnvironmentBaker: EnvironmentImporter (AssetPipeline) calls
@@ -97,8 +100,18 @@ namespace Engine {
 		// GraphicsDevice::IsLost of the baker's device (IEnvironmentBaker::IsDeviceLost; M18's milestone review).
 		[[nodiscard]] bool IsDeviceLost() const override;
 
+		// A test's view of a bake's commands (Docs/Decisions/0073-phase-10-setup-follow-ups.md item 2, whose case records the
+		// bake's first use of its new cubes): while set, a bake records its commands through the command list `wrap` returns for
+		// the bake's own open list, which must forward every call to it, and executes its own list as before. An empty function
+		// clears it. Main thread, around the bakes under test; never in Dist (GpuTestHooksEnabled, asserted), where a bake
+		// records into its own list.
+		using CommandListWrapper = std::function<nvrhi::ICommandList&(nvrhi::ICommandList& commandList)>;
+		void SetCommandListWrapper(CommandListWrapper wrap);
+
 		// The skybox cube, the prefiltered specular cube and the SH9 irradiance of `input` (steps 2 to 4), read back into an
-		// EnvironmentData. Blocks until the GPU work is done (Readback, WaitForSubmission bounded like every engine wait).
+		// EnvironmentData; both cubes, new to the bake's command list, are held in their kept state as whole textures before
+		// their first level is written (ADR 0073 item 2). Blocks until the GPU work is done (Readback, WaitForSubmission
+		// bounded like every engine wait).
 		// The transient GPU objects are released before it returns: it collects the garbage of its completed submissions
 		// (GraphicsDevice::CollectCompletedSubmissions; World Tree's brief 21), so an import of many environments in one frame
 		// holds one bake's device allocations. Errors: InvalidArgument for a malformed input (Width !=
