@@ -4,6 +4,7 @@
 #include "Engine/Scene/Components/TextComponent.h"
 #include "Engine/Scene/Components/UiCanvasComponent.h"
 #include "Engine/Scene/Components/UiImageComponent.h"
+#include "Engine/Scene/Components/UiMaskComponent.h"
 #include "Engine/Scene/Components/UiRawImageComponent.h"
 #include "Engine/Scene/Components/UiTextComponent.h"
 #include "Engine/Scene/Components/UiTextInputComponent.h"
@@ -22,6 +23,7 @@
 #include <format>
 #include <optional>
 #include <set>
+#include <span>
 #include <utility>
 #include <vector>
 
@@ -132,12 +134,22 @@ namespace Engine {
 			return ComputeRenderedWorldMatrix(entity, std::clamp(alpha, 0.0f, 1.0f)) * MakeUiWorldCanvasLocalMatrix(canvas.SceneSize, component->PixelsPerUnit);
 		}
 
-		// The scene-pixel rectangle bounding a World canvas element's rectangle [min, max] (its canvas's pixels) as `snapshot`'s
-		// camera projects it through `world` (UiExtraction.h's annotation rule); nullopt without a camera, or when a corner lies
+		// An item's rectangle [min, max] as its four corners in its canvas's pixels (top-left, top-right, bottom-right,
+		// bottom-left); M58: where its transform puts them.
+		static std::array<glm::vec2, 4> GetUiItemCorners(const UiTransform& transform, glm::vec2 min, glm::vec2 max)
+		{
+			const std::array<glm::vec2, 4> corners = { min, glm::vec2(max.x, min.y), max, glm::vec2(min.x, max.y) };
+			if (transform.IsIdentity())
+				return corners;
+			return { transform.Apply(corners[0]), transform.Apply(corners[1]), transform.Apply(corners[2]), transform.Apply(corners[3]) };
+		}
+
+		// The scene-pixel rectangle bounding a World canvas element's corners `corners` (its canvas's pixels) as `snapshot`'s
+		// camera projects them through `world` (UiExtraction.h's annotation rule); nullopt without a camera, or when a corner lies
 		// outside the camera's clip range by view-space depth (the milestone review: decision 50's rule for the pointer, since
 		// an orthographic projection's clip-space w is always 1) or its clip-space w is not positive.
-		static std::optional<std::pair<glm::vec2, glm::vec2>> ProjectUiWorldRect(const RenderSnapshot& snapshot, const glm::mat4& world, glm::vec2 min,
-			glm::vec2 max)
+		static std::optional<std::pair<glm::vec2, glm::vec2>> ProjectUiWorldCorners(const RenderSnapshot& snapshot, const glm::mat4& world,
+			const std::array<glm::vec2, 4>& corners)
 		{
 			if (!snapshot.HasCamera)
 				return std::nullopt;
@@ -148,7 +160,6 @@ namespace Engine {
 			const bool orthographic = camera.ProjectionKind == RenderProjection::Orthographic;
 			glm::vec2 lowest(0.0f);
 			glm::vec2 highest(0.0f);
-			const std::array<glm::vec2, 4> corners = { min, glm::vec2(max.x, min.y), max, glm::vec2(min.x, max.y) };
 			for (size_t index = 0; index < corners.size(); ++index)
 			{
 				const glm::vec4 corner(corners[index], 0.0f, 1.0f);
@@ -165,6 +176,72 @@ namespace Engine {
 				highest = index == 0 ? pixel : glm::max(highest, pixel);
 			}
 			return std::pair{ lowest, highest };
+		}
+
+		// M58 (Docs/Decisions/0078-m58-ui-rotation-and-masks.md decision 3D): the draw mask of the mask element `node` (a node
+		// of `table`): its rectangle and transform, and its UiMask's shape; an Image shape takes its UiImage's sheet and frame or
+		// its UiRawImage's texture and UvRect, and is a Rectangle without one (a null sheet, a raw image without a texture or
+		// showing a camera); an oblique clipping element without an Ellipse or Image UiMask is a Rectangle.
+		static UiDrawMask MakeUiDrawMask(const Scene& scene, const UiLayoutNode& node)
+		{
+			UiDrawMask mask{ .Element = node.Entity, .Min = node.Min, .Max = node.Max, .Transform = node.Transform };
+			const ConstEntity entity = scene.FindEntityByID(node.Entity);
+			const UiMaskComponent* component = entity.IsValid() ? entity.TryGetComponent<UiMaskComponent>() : nullptr;
+			if (component == nullptr || component->Shape == UiMaskShape::Rectangle)
+				return mask;
+			if (component->Shape == UiMaskShape::Ellipse)
+			{
+				mask.Shape = UiDrawMaskShape::Ellipse;
+				return mask;
+			}
+			if (const UiImageComponent* image = entity.TryGetComponent<UiImageComponent>(); image != nullptr && image->Sheet.IsValid())
+			{
+				mask.Shape = UiDrawMaskShape::Image;
+				mask.Sheet = image->Sheet.GetHandle();
+				mask.Frame = image->Frame;
+			}
+			else if (const UiRawImageComponent* raw = entity.TryGetComponent<UiRawImageComponent>();
+				raw != nullptr && raw->Texture.IsValid() && !raw->Camera.IsValid())
+			{
+				mask.Shape = UiDrawMaskShape::Image;
+				mask.Texture = raw->Texture.GetHandle();
+				mask.UvRect = raw->UvRect;
+			}
+			return mask;
+		}
+
+		// M58 (decision 3D): gives the items list.Items[firstItem, ...), appended for the nodes `itemNodes` (indices of `table`,
+		// one per item), their node's transform, and their node's nearest mask: one UiDrawMask per mask element they name,
+		// appended to list.Masks in the table's order (a canvas's masks after the earlier canvases').
+		static void AppendUiMasks(const Scene& scene, const UiLayoutTable& table, UiDrawList& list, size_t firstItem, std::span<const size_t> itemNodes)
+		{
+			std::vector<size_t> masks; // the mask elements' node indices, sorted and unique
+			for (size_t item = 0; item < itemNodes.size(); ++item)
+			{
+				const UiLayoutNode& node = table.Nodes[itemNodes[item]];
+				list.Items[firstItem + item].Transform = node.Transform;
+				// Consecutive items mostly share their mask: the table is searched once per change.
+				if (!node.Mask.IsValid() || (!masks.empty() && table.Nodes[masks.back()].Entity == node.Mask))
+					continue;
+				if (const UiLayoutNode* mask = FindUiLayoutNode(table, node.Mask))
+					masks.push_back(static_cast<size_t>(mask - table.Nodes.data()));
+			}
+			if (masks.empty())
+				return;
+			std::ranges::sort(masks);
+			masks.erase(std::unique(masks.begin(), masks.end()), masks.end());
+			const auto firstMask = static_cast<uint32_t>(list.Masks.size());
+			for (const size_t mask : masks)
+				list.Masks.push_back(MakeUiDrawMask(scene, table.Nodes[mask]));
+			for (size_t item = 0; item < itemNodes.size(); ++item)
+			{
+				const UiLayoutNode& node = table.Nodes[itemNodes[item]];
+				if (!node.Mask.IsValid())
+					continue;
+				const auto found = std::ranges::find(list.Masks.begin() + firstMask, list.Masks.end(), node.Mask, &UiDrawMask::Element);
+				if (found != list.Masks.end())
+					list.Items[firstItem + item].Mask = static_cast<uint32_t>(found - list.Masks.begin());
+			}
 		}
 
 		// Whether the label mode of `snapshot` labels `entity`.
@@ -216,6 +293,8 @@ namespace Engine {
 			const size_t last = std::min<size_t>(first + canvas.NodeCount, table.Nodes.size());
 			// C22.3 (decision 48): the elements whose UiText draws a text input's Text in place of its own.
 			const std::vector<std::pair<UUID, UUID>> textInputElements = Utils::FindUiTextInputElements(scene, table, first, last);
+			// M58: the node index of each item this canvas appends, in their order.
+			std::vector<size_t> itemNodes;
 			for (size_t index = first; index < last; ++index)
 			{
 				const UiLayoutNode& node = table.Nodes[index];
@@ -224,7 +303,11 @@ namespace Engine {
 				const ConstEntity entity = scene.FindEntityByID(node.Entity);
 				if (!entity.IsValid())
 					continue;
-				if (const UiImageComponent* image = entity.TryGetComponent<UiImageComponent>())
+				// M58 (decision 3D): a UiMask whose ShowGraphic is false draws no image of its own (UiImage and UiRawImage exclude
+				// each other, so neither branch draws).
+				const UiMaskComponent* ownMask = entity.TryGetComponent<UiMaskComponent>();
+				const bool showGraphic = ownMask == nullptr || ownMask->ShowGraphic;
+				if (const UiImageComponent* image = entity.TryGetComponent<UiImageComponent>(); image != nullptr && showGraphic)
 				{
 					// A widget's own image takes its state's tint; any other image keeps its colour.
 					glm::vec4 color = image->Color;
@@ -244,11 +327,12 @@ namespace Engine {
 						.BorderScale = image->BorderScale * canvas.Scale,
 						.Filter = Utils::ToUiDrawFilter(image->Filter),
 					});
+					itemNodes.push_back(index);
 				}
 				// M52 (Docs/Decisions/0071-m52-camera-targets-and-render-layers.md decision 3D): a raw image (which excludes UiImage)
 				// takes no widget tint. Its Camera wins over its Texture: render extraction names the camera's texture view
 				// (UiDrawItem::TextureView), or leaves none and the item draws its Color.
-				else if (const UiRawImageComponent* raw = entity.TryGetComponent<UiRawImageComponent>())
+				else if (const UiRawImageComponent* raw = entity.TryGetComponent<UiRawImageComponent>(); raw != nullptr && showGraphic)
 				{
 					list.Items.push_back(UiDrawItem{
 						.Kind = UiDrawKind::RawImage,
@@ -262,6 +346,7 @@ namespace Engine {
 						.Texture = raw->Camera.IsValid() ? AssetHandle() : raw->Texture.GetHandle(),
 						.UvRect = raw->UvRect,
 					});
+					itemNodes.push_back(index);
 				}
 				const UiTextComponent* text = entity.TryGetComponent<UiTextComponent>();
 				if (text == nullptr)
@@ -308,10 +393,12 @@ namespace Engine {
 						.HasCaret = caret,
 						.CaretByte = caretByte,
 					});
+					itemNodes.push_back(index);
 				}
 			}
 			for (size_t item = firstItem; item < list.Items.size(); ++item)
 				list.Items[item].WorldCanvas = worldCanvas;
+			Utils::AppendUiMasks(scene, table, list, firstItem, itemNodes);
 		}
 	}
 
@@ -329,17 +416,24 @@ namespace Engine {
 				continue;
 			// C22.3: a World canvas's element at the scene-pixel rectangle bounding its corners as the camera projects them, and
 			// none when the camera does not see all four (or there is no camera).
+			// M58: a turned element's at the box of its turned corners.
 			glm::vec2 min = item.Min;
 			glm::vec2 max = item.Max;
+			const std::array<glm::vec2, 4> corners = Utils::GetUiItemCorners(item.Transform, item.Min, item.Max);
 			if (item.WorldCanvas != UiScreenCanvas)
 			{
 				const std::optional<std::pair<glm::vec2, glm::vec2>> projected = item.WorldCanvas < ui.WorldCanvases.size()
-					? Utils::ProjectUiWorldRect(snapshot, ui.WorldCanvases[item.WorldCanvas].World, item.Min, item.Max)
+					? Utils::ProjectUiWorldCorners(snapshot, ui.WorldCanvases[item.WorldCanvas].World, corners)
 					: std::nullopt;
 				if (!projected.has_value())
 					continue;
 				min = projected->first;
 				max = projected->second;
+			}
+			else if (!item.Transform.IsIdentity())
+			{
+				min = glm::min(glm::min(corners[0], corners[1]), glm::min(corners[2], corners[3]));
+				max = glm::max(glm::max(corners[0], corners[1]), glm::max(corners[2], corners[3]));
 			}
 			if (options.Bounds)
 				ui.Annotations.push_back(UiAnnotation{ .Entity = item.Entity, .Min = min, .Max = max, .Color = Utils::UiOutlineColor, .Outline = true });

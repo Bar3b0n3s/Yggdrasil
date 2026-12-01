@@ -226,7 +226,9 @@ namespace Engine {
 					read)
 				.Function("GetRect", &Utils::UiGetRect, "(element: Entity) -> UiElementRect?",
 					"Returns element's rectangle in the current UI layout, in scene pixels (which are view coordinates unless the output is "
-					"upscaled) or, for an element of a World canvas, in that canvas's own pixels, with its canvas; nil when it is not laid out.",
+					"upscaled) or, for an element of a World canvas, in that canvas's own pixels, with its canvas; nil when it is not laid out. "
+					"Min and Max are the rectangle before its UiRotation turn (an element's own or an ancestor's); ui.tree reports the turned "
+					"corners.",
 					read);
 			// M28 (Docs/Decisions/0043-m28-game-services.md decision 5): presentation text, frame-paced values a UiText shows
 			// without reaching the state hash.

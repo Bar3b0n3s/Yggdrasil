@@ -245,7 +245,7 @@ namespace Engine {
 			}
 			else if (m_Click)
 			{
-				const UUID picked = PickUiElement(table, MapViewPointToScenePoint(output, MapUiPreviewPointToScene(frame, *m_Click)));
+				const UUID picked = PickUiElement(*scene, table, MapViewPointToScenePoint(output, MapUiPreviewPointToScene(frame, *m_Click)));
 				Json entities = Json::array();
 				if (picked.IsValid())
 					entities.push_back(picked.ToString());

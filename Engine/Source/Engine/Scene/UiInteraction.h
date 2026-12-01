@@ -64,6 +64,16 @@
 // of the layout on both axes; UiSystem::ProcessInput's step 2): outside it, in a PixelPerfectCamera's letterbox, nothing is
 // drawn, so the pointer reaches no UI there, as viewport.pick takes nothing, whatever an element's rectangle or a World
 // canvas reaches past the image's edge. HitTestUi and HitTestUiPointer stay pure geometry and take any point.
+//
+// Turns and masks (M58, Docs/Decisions/0078-m58-ui-rotation-and-masks.md decision 3C; Scene/UiLayout.h). A point is over a
+// node (IsUiPointOverNode) when, mapped into the node's frame by the inverse of its transform (UiLayoutNode::Transform, the
+// transpose of its rotation, in double), it lies in [Min, Max) on both axes; when it lies in the node's clip (the pixel test
+// above, in its canvas's pixels); and, with a nearest mask (UiLayoutNode::Mask), when, mapped into that element's frame, it
+// lies inside the element's rectangle and, for an Ellipse UiMask, inside the ellipse inscribed in it (by products and
+// comparisons, no square root, in double); an Image mask, and an oblique clipping element, by the rectangle. An unturned,
+// unmasked node keeps the test above unchanged. World canvases apply the same test in their pixels. Directional navigation
+// measures each node's centre where its transform puts it. The slider's and the scroll view's drags (Scene/UiWidgets.h)
+// map the pointer into the widget's frame; UiInteractionState::DragOrigin stays in canvas pixels.
 
 namespace Engine {
 
@@ -280,6 +290,12 @@ namespace Engine {
 	// pixels) and its widget, among the Screen canvases' elements (C22.3: a World canvas's are in its own pixels, which
 	// HitTestUiPointer reaches). Pure.
 	[[nodiscard]] UiHit HitTestUi(const Scene& scene, const UiLayoutTable& table, glm::vec2 point);
+
+	// M58 (decision 3C): whether `point` (the pixels of `node`'s canvas) is over `node`, a node of `table` (a layout of
+	// `scene`): in its turned rectangle, in its clip and inside its nearest mask's shape (the file comment's "Turns and
+	// masks"); whatever the node is (the hit test also asks for a Visible pointer target). A mask the table does not hold
+	// bounds nothing. The editor's UI preview picks with it (EditorCore/Ui/UiAuthoring.h). Pure.
+	[[nodiscard]] bool IsUiPointOverNode(const Scene& scene, const UiLayoutTable& table, const UiLayoutNode& node, glm::vec2 point);
 
 	// --- World canvases (C22.3, decision 50; stream W) --------------------------------------------------------------------
 

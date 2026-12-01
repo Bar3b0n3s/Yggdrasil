@@ -46,6 +46,10 @@ namespace Engine {
 	// texts; null elsewhere) gives an element's UiText a presentation text, drawn in place of its Text while it is set (an
 	// empty presentation text draws nothing); a text input's TextElement keeps drawing the input's Text. Only the drawn string
 	// changes: the element's rectangle and the layout never read it.
+	// M58 (Docs/Decisions/0078-m58-ui-rotation-and-masks.md decision 3D): every item takes its node's Transform, and an item
+	// whose node has a nearest mask (UiLayoutNode::Mask) names it (UiDrawItem::Mask), one UiDrawMask per mask element the
+	// canvas's items name, appended to list.Masks in the table's order after the canvas's items: its rectangle, transform and
+	// shape (UiDrawMask's rule). An element whose UiMask's ShowGraphic is false draws no UiImage or UiRawImage item.
 	void AppendUiDrawItems(const Scene& scene, const UiLayoutTable& table, UiDrawList& list, const UiInteractionState* interaction = nullptr,
 		bool worldOnly = false, float alpha = 1.0f, const UiPresentationTexts* presentation = nullptr);
 
@@ -63,7 +67,8 @@ namespace Engine {
 	// d below Camera.NearClip, or above Camera.FarClip for an Orthographic camera (a perspective camera's far plane is at
 	// infinity, Architecture §8.3), decision 50's range for the pointer (the milestone review: clip.w, which an orthographic
 	// projection keeps at 1, could not tell); nor when a corner's clip.w is not positive. A Screen canvas's element keeps its
-	// rectangle as before.
+	// rectangle as before. M58 (decision 3D): a turned element's corners are where its item's Transform puts them, so a Screen
+	// canvas's turned element takes the box of its four turned corners.
 	void AppendUiRenderAnnotations(const Scene& scene, RenderSnapshot& snapshot);
 
 }

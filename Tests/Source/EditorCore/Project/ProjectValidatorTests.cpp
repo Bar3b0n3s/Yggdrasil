@@ -59,6 +59,7 @@
 #include "Engine/Scene/StaticScenery.h"
 #include "Engine/Scene/SubSceneValidation.h"
 #include "Engine/Scene/TerrainValidation.h"
+#include "Engine/Scene/UiMaskValidation.h"
 #include "Engine/Scene/WaterValidation.h"
 #include "Engine/Scripting/ScriptAssetLoads.h"
 #include "Support/AssetTestFixture.h"
@@ -1395,14 +1396,15 @@ end
 			// BoneAttachmentDiagnosticCodes, then M42's PlanarReflectionDiagnosticCodes), and phase 8's in train order (M43's
 			// StaticSceneryDiagnosticCodes, then M44's PhysicsMassDiagnosticCodes and PhysicsVehicleDiagnosticCodes, then M45's
 			// SkyDiagnosticCodes, then M47's WaterDiagnosticCodes), and phase 9's in train order (M50's SubSceneDiagnosticCodes, then
-			// M51's NavLinkDiagnosticCodes, then M49's FoliageDiagnosticCodes, then M52's CameraTargetDiagnosticCodes last); M46's
-			// ASSET_LOD_INVALID, an asset code (Asset/AssetDiagnostic.h), counted in the constant.
+			// M51's NavLinkDiagnosticCodes, then M49's FoliageDiagnosticCodes, then M52's CameraTargetDiagnosticCodes), and phase
+			// 10's in train order (M58's UiMaskDiagnosticCodes); M46's ASSET_LOD_INVALID, an asset code (Asset/AssetDiagnostic.h),
+			// counted in the constant.
 			CHECK(codes.size()
 				== 60 + PhysicsDiagnosticCodes.size() + Physics2DDiagnosticCodes.size() + PhysicsSurfaceDiagnosticCodes.size() + PhysicsJointDiagnosticCodes.size()
 					+ BoneAttachmentDiagnosticCodes.size() + PlanarReflectionDiagnosticCodes.size() + StaticSceneryDiagnosticCodes.size()
 					+ PhysicsMassDiagnosticCodes.size() + PhysicsVehicleDiagnosticCodes.size() + SkyDiagnosticCodes.size()
 					+ WaterDiagnosticCodes.size() + SubSceneDiagnosticCodes.size() + NavLinkDiagnosticCodes.size() + FoliageDiagnosticCodes.size()
-					+ CameraTargetDiagnosticCodes.size());
+					+ CameraTargetDiagnosticCodes.size() + UiMaskDiagnosticCodes.size());
 			std::vector<std::string_view> sorted(codes.begin(), codes.end());
 			std::sort(sorted.begin(), sorted.end());
 			CHECK(std::adjacent_find(sorted.begin(), sorted.end()) == sorted.end());
@@ -1496,7 +1498,8 @@ end
 			CHECK(position(FoliageInvalidCode) + 1 == position(FoliageOffTerrainCode));
 			CHECK(position(FoliageOffTerrainCode) + 1 == position(RenderCameraTargetInvalidCode));
 			CHECK(position(RenderCameraTargetInvalidCode) + 1 == position(RenderLayerUnknownCode));
-			CHECK(codes.back() == RenderLayerUnknownCode);
+			CHECK(position(RenderLayerUnknownCode) + 1 == position(UiMaskInvalidCode));
+			CHECK(codes.back() == UiMaskInvalidCode);
 			CHECK(position(AudioNoListenerCode) + 1 == position(AudioMultiplePrimaryListenersCode));
 			CHECK(position(AudioMultiplePrimaryListenersCode) < position(RenderLightLimitExceededCode));
 			CHECK(position(RenderLightLimitExceededCode) < position(BuildStartSceneMissingCode));

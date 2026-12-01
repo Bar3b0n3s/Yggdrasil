@@ -65,6 +65,14 @@
 //     rendered yet, failed) draws the Color.
 //   - The filter (UiPassFilter): a texture view's renderer plans no Screen canvas and no annotation, and every view plans only
 //     the World canvases whose LayerMask shares a bit with its camera's.
+//
+// M58 (Docs/Decisions/0078-m58-ui-rotation-and-masks.md decision 3E; frozen-header changes, appended): turns and masks. Each
+// item is planned in its own frame, as before, and its runs carry its Transform and its nearest mask (UiPassRun::Transform
+// and Mask, an index of UiPassPlan::Masks, the list's masks resolved: a sheet frame's texture rectangle as PlanImage
+// resolves it, a raw image's UvRect; an Image mask whose image does not resolve masks by its rectangle); runs also split
+// where either changes. An unturned, unmasked item's quads, glyphs and runs are exactly those before M58. A World canvas's
+// turned or masked item is not cut on the CPU (exact only for axis-aligned quads): its runs keep its clip within the canvas's
+// rectangle (Clipped, Clip in the canvas's pixels) for the masked pipelines, which test it per fragment.
 
 namespace Engine {
 
@@ -120,8 +128,31 @@ namespace Engine {
 		// C22.3: UiScreenCanvas, or the World canvas the run's quads or glyphs are in (already clipped on the CPU: Clipped is
 		// false); runs also split where it changes.
 		uint32_t WorldCanvas = UiScreenCanvas;
+		// M58 (decision 3E; appended): its items' frame to their canvas's pixels (UiDrawItem::Transform), the identity
+		// unturned, and their nearest mask, an index of UiPassPlan::Masks, or UiNoMask; runs also split where either changes. A
+		// World canvas's run with either keeps its items' clip within the canvas (Clipped true, Clip in the canvas's pixels).
+		UiTransform Transform{};
+		uint32_t Mask = UiNoMask;
 
 		bool operator==(const UiPassRun&) const = default;
+	};
+
+	// M58 (decision 3E): a mask of a plan, resolved from a UiDrawMask: its shape, its rectangle Min to Max in its frame mapped
+	// to its canvas's pixels by Transform, and for an Image its texture (a sheet's texture or a raw image's, resolved through
+	// the GpuResourceCache at record) over TexCoordMin to TexCoordMax (a sheet frame's texel edges over its texture's size, or
+	// a raw image's UvRect). An Image mask whose image does not resolve (a missing or failed sheet or texture, a frame the
+	// sheet lacks, a sheet without a texture) is a Rectangle.
+	struct UiPassMask
+	{
+		UiDrawMaskShape Shape = UiDrawMaskShape::Rectangle;
+		glm::vec2 Min = glm::vec2(0.0f);
+		glm::vec2 Max = glm::vec2(0.0f);
+		UiTransform Transform{};
+		AssetHandle Texture{};
+		glm::vec2 TexCoordMin = glm::vec2(0.0f);
+		glm::vec2 TexCoordMax = glm::vec2(1.0f);
+
+		bool operator==(const UiPassMask&) const = default;
 	};
 
 	// A UI draw list ready to record (PlanUiPass).
@@ -138,6 +169,9 @@ namespace Engine {
 		// C22.3 (decision 51; stream W): the list's World canvases (UiDrawList::WorldCanvases), which the runs' and quads'
 		// WorldCanvas index, so RecordUiPass orders them and places their quads and glyphs with their matrices.
 		std::vector<UiWorldCanvas> WorldCanvases{};
+		// M58 (decision 3E; appended): the masks the runs name (UiPassRun::Mask), each list mask a planned item names once, in
+		// the order the items first name them.
+		std::vector<UiPassMask> Masks{};
 
 		bool operator==(const UiPassPlan&) const = default;
 	};

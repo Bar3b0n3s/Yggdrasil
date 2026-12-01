@@ -1,11 +1,14 @@
 #include "EnginePCH.h"
 #include "Engine/Scene/UiLayout.h"
 
+#include "Engine/Core/DetMath.h"
 #include "Engine/Scene/Components/RuntimeComponents.h"
 #include "Engine/Scene/Components/UiCanvasComponent.h"
 #include "Engine/Scene/Components/UiLayoutComponent.h"
 #include "Engine/Scene/Components/UiLayoutElementComponent.h"
+#include "Engine/Scene/Components/UiMaskComponent.h"
 #include "Engine/Scene/Components/UiRectComponent.h"
+#include "Engine/Scene/Components/UiRotationComponent.h"
 #include "Engine/Scene/Components/UiScrollViewComponent.h"
 #include "Engine/Scene/Components/UiSliderComponent.h"
 #include "Engine/Scene/Components/UiTextInputComponent.h"
@@ -20,6 +23,7 @@
 #include <glm/glm.hpp>
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <cstdint>
 #include <limits>
@@ -39,6 +43,10 @@
 // scene pixels with Size and Position times the scale. A parent's rectangle is therefore the one its children are placed in
 // (snapped when the canvas snaps) without a round trip through canvas units; only a container's size is divided by the scale,
 // since its children's placement is in canvas units (UiContainerLayout.h).
+//
+// M58 (Docs/Decisions/0078-m58-ui-rotation-and-masks.md decision 3B): each element's turn, transform, bounds and nearest mask
+// follow its rectangle's placement, from what its parent element hands it (UiInheritedTurn, the mask it hands down), so a
+// chain without a UiRotation never computes a transform.
 
 namespace Engine {
 
@@ -89,6 +97,14 @@ namespace Engine {
 			UiClipRect Clip{};
 		};
 
+		// M58: the turn an element hands its descendants: whether a UiRotation is on it or an ancestor in its canvas, and the
+		// sum of their angles reduced to [0, 360) degrees.
+		struct UiInheritedTurn
+		{
+			bool Turned = false;
+			float Degrees = 0.0f;
+		};
+
 		// What the slider and toggle rules (C22.2, Docs/Decisions/0033-m22-contract.md decision 26) and the text input's
 		// (C22.3, decision 48) do to one element of a canvas: a slider's Fill or Handle takes the anchors along its slider's
 		// direction in place of its own, and an off toggle's Graphic, or the Placeholder of a text input whose Text is not
@@ -127,6 +143,86 @@ namespace Engine {
 		static glm::vec2 SnapToScenePixels(glm::vec2 v)
 		{
 			return glm::vec2(std::floor(v.x + 0.5f), std::floor(v.y + 0.5f));
+		}
+
+		// M58: `degrees` reduced to [0, 360): std::fmod is exact; a negative remainder takes 360 more, and one that rounds up to
+		// 360 (a remainder just below 0) is 0, as are a zero of either sign and a NaN (which no valid Angle is).
+		static float ReduceUiTurn(float degrees)
+		{
+			float reduced = std::fmod(degrees, 360.0f);
+			if (reduced < 0.0f)
+				reduced += 360.0f;
+			return reduced > 0.0f && reduced < 360.0f ? reduced : 0.0f;
+		}
+
+		// pi / 180 in double, for a turn's radians.
+		constexpr double UiTurnDegreesToRadians = 0.017453292519943295769236907684886;
+
+		// M58: the rotation of a turn of `degrees` (reduced, [0, 360)) as a transform's columns, clockwise on screen with y down:
+		// X = (cos, sin) and Y = (-sin, cos). A whole number of quarter turns takes exact zeros and ones (no negative zero);
+		// any other turn DetMath::SinCos of its radians in double, rounded to float.
+		static void SetUiTurnRotation(float degrees, UiTransform& transform)
+		{
+			if (degrees == 0.0f)
+			{
+				transform.X = glm::vec2(1.0f, 0.0f);
+				transform.Y = glm::vec2(0.0f, 1.0f);
+				return;
+			}
+			if (degrees == 90.0f)
+			{
+				transform.X = glm::vec2(0.0f, 1.0f);
+				transform.Y = glm::vec2(-1.0f, 0.0f);
+				return;
+			}
+			if (degrees == 180.0f)
+			{
+				transform.X = glm::vec2(-1.0f, 0.0f);
+				transform.Y = glm::vec2(0.0f, -1.0f);
+				return;
+			}
+			if (degrees == 270.0f)
+			{
+				transform.X = glm::vec2(0.0f, -1.0f);
+				transform.Y = glm::vec2(1.0f, 0.0f);
+				return;
+			}
+			const SinCosResult<double> turn = DetMath::SinCos(static_cast<double>(degrees) * UiTurnDegreesToRadians);
+			const auto sine = static_cast<float>(turn.Sin);
+			const auto cosine = static_cast<float>(turn.Cos);
+			transform.X = glm::vec2(cosine, sine);
+			transform.Y = glm::vec2(-sine, cosine);
+		}
+
+		// M58: whether a turn of `degrees` (reduced) leaves a rectangle axis-aligned: a whole number of quarter turns.
+		static bool IsUiTurnAxisAligned(float degrees)
+		{
+			return degrees == 0.0f || degrees == 90.0f || degrees == 180.0f || degrees == 270.0f;
+		}
+
+		// M58: the transform of an element turned to `degrees` (its chain's reduced sum) about its pivot point `pivot` (in its
+		// frame), under its parent's transform `parent`: the turn's rotation, with the offset that maps the pivot point where
+		// the parent's transform maps it.
+		static UiTransform MakeUiTurnTransform(const UiTransform& parent, float degrees, glm::vec2 pivot)
+		{
+			UiTransform transform;
+			SetUiTurnRotation(degrees, transform);
+			transform.Offset = parent.Apply(pivot) - (transform.X * pivot.x + transform.Y * pivot.y);
+			return transform;
+		}
+
+		// M58: the box of the rectangle [min, max]'s four corners mapped by `transform`.
+		static void ComputeUiTurnedBounds(const UiTransform& transform, glm::vec2 min, glm::vec2 max, glm::vec2& boundsMin, glm::vec2& boundsMax)
+		{
+			const std::array<glm::vec2, 4> corners = { transform.Apply(min), transform.Apply(glm::vec2(max.x, min.y)), transform.Apply(max),
+				transform.Apply(glm::vec2(min.x, max.y)) };
+			boundsMin = corners[0];
+			boundsMax = corners[0];
+			for (size_t index = 1; index < corners.size(); ++index)
+			{
+				boundsMin = glm::min(boundsMin, corners[index]);
+				boundsMax = glm::max(boundsMax, corners[index]);
+			}
 		}
 
 		// The scan: every effectively enabled canvas in canonical order (the UiCanvas view, Scene::CollectCanonical), each with
@@ -343,6 +439,9 @@ namespace Engine {
 			// children), and the clip each element hands its descendants.
 			std::vector<std::optional<UiContainerPlacement>> placements(count);
 			std::vector<UiInheritedClip> childClips(count);
+			// M58: the turn and the nearest mask each element hands its descendants.
+			std::vector<UiInheritedTurn> childTurns(count);
+			std::vector<UUID> childMasks(count);
 			std::vector<UiContainerChild> participants;
 			std::vector<uint32_t> participantIndices;
 			// The slider, toggle and text-input rules (decisions 26 and 48), by element index; empty when no widget names a part
@@ -361,12 +460,15 @@ namespace Engine {
 				glm::vec2 parentMin(0.0f);
 				glm::vec2 parentMax = scenePixels;
 				UiInheritedClip clip{};
+				UiInheritedTurn turn{};
 				if (element.Parent != NoUiElement)
 				{
 					const UiLayoutNode& parentNode = table.Nodes[firstNode + element.Parent];
 					parentMin = parentNode.Min;
 					parentMax = parentNode.Max;
 					clip = childClips[element.Parent];
+					turn = childTurns[element.Parent];
+					node.Mask = childMasks[element.Parent];
 				}
 				if (const std::optional<UiContainerPlacement>& placement = placements[index]; placement.has_value())
 				{
@@ -403,9 +505,28 @@ namespace Engine {
 					}
 				}
 
+				// M58: the turn (the parent's transform as is without a UiRotation here, a new one about the pivot point with one)
+				// and the bounds; a chain without a UiRotation keeps the identity, and its bounds are its rectangle.
+				if (const UiRotationComponent* rotation = element.Entity.TryGetComponent<UiRotationComponent>())
+				{
+					turn = UiInheritedTurn{ .Turned = true, .Degrees = ReduceUiTurn(turn.Degrees + ReduceUiTurn(rotation->Angle)) };
+					const UiTransform parentTransform = element.Parent != NoUiElement ? table.Nodes[firstNode + element.Parent].Transform : UiTransform{};
+					node.Transform = MakeUiTurnTransform(parentTransform, turn.Degrees, node.Min + rect.Pivot * (node.Max - node.Min));
+				}
+				else if (turn.Turned)
+					node.Transform = table.Nodes[firstNode + element.Parent].Transform;
+				if (turn.Turned)
+					ComputeUiTurnedBounds(node.Transform, node.Min, node.Max, node.BoundsMin, node.BoundsMax);
+				else
+				{
+					node.BoundsMin = node.Min;
+					node.BoundsMax = node.Max;
+				}
+				childTurns[index] = turn;
+
 				node.Clipped = clip.Clipped;
 				node.Clip = clip.Clip;
-				const UiClipRect covered = ComputeUiClipRect(node.Min, node.Max);
+				const UiClipRect covered = ComputeUiClipRect(node.BoundsMin, node.BoundsMax);
 				UiClipRect visible = IntersectUiClipRects(covered, sceneImage);
 				if (clip.Clipped)
 					visible = IntersectUiClipRects(visible, clip.Clip);
@@ -415,12 +536,19 @@ namespace Engine {
 					&& (partRules[index].Hides || (element.Parent != NoUiElement && table.Nodes[firstNode + element.Parent].Hidden));
 				node.Visible = !visible.IsEmpty() && !node.Hidden;
 
-				// The element's own flag clips its descendants only; a scroll view and a text input clip their descendants whatever
-				// the flag says.
-				if (rect.ClipChildren || element.Entity.HasComponent<UiScrollViewComponent>() || element.Entity.HasComponent<UiTextInputComponent>())
+				// The element's own flag clips its descendants only; a scroll view, a text input and (M58) a UiMask clip their
+				// descendants whatever the flag says, each by its bounds' pixels.
+				const UiMaskComponent* mask = element.Entity.TryGetComponent<UiMaskComponent>();
+				const bool clips = rect.ClipChildren || mask != nullptr || element.Entity.HasComponent<UiScrollViewComponent>()
+					|| element.Entity.HasComponent<UiTextInputComponent>();
+				if (clips)
 					childClips[index] = UiInheritedClip{ .Clipped = true, .Clip = clip.Clipped ? IntersectUiClipRects(clip.Clip, covered) : covered };
 				else
 					childClips[index] = clip;
+				// M58: an element whose clip a box cannot express (an Ellipse or Image mask, or a clip turned obliquely) is its
+				// descendants' nearest mask; any other hands on its own.
+				const bool shapes = (mask != nullptr && mask->Shape != UiMaskShape::Rectangle) || (clips && turn.Turned && !IsUiTurnAxisAligned(turn.Degrees));
+				childMasks[index] = shapes ? node.Entity : node.Mask;
 
 				// A container places the child elements that take part in it (UiContainerLayout.h), in canvas units from its
 				// rectangle's top-left corner.

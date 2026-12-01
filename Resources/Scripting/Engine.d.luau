@@ -275,6 +275,9 @@ export type UiLayoutKind = "Stack" | "Grid" | "Flex"
 -- Where a container's children sit along its main axis when they do not fill it.
 export type UiMainAlignment = "Start" | "Center" | "End"
 
+-- The shape a UI mask clips its element's descendants to.
+export type UiMaskShape = "Rectangle" | "Ellipse" | "Image"
+
 -- How a UI canvas maps its units to scene pixels.
 export type UiScaleMode = "ConstantPixelSize" | "MatchHeight"
 
@@ -835,6 +838,8 @@ declare extern type Entity with
 	function GetComponent(self, name: "TilemapCollider"): TilemapCollider?
 	function GetComponent(self, name: "UiCanvas"): UiCanvas?
 	function GetComponent(self, name: "UiRect"): UiRect?
+	function GetComponent(self, name: "UiRotation"): UiRotation?
+	function GetComponent(self, name: "UiMask"): UiMask?
 	function GetComponent(self, name: "UiImage"): UiImage?
 	function GetComponent(self, name: "UiRawImage"): UiRawImage?
 	function GetComponent(self, name: "UiText"): UiText?
@@ -978,10 +983,14 @@ declare extern type Entity with
 	UiLayout: UiLayout?
 	-- The entity's UiLayoutElement component, or nil when absent. [All modes; Runtime|Test; pure/read]
 	UiLayoutElement: UiLayoutElement?
+	-- The entity's UiMask component, or nil when absent. [All modes; Runtime|Test; pure/read]
+	UiMask: UiMask?
 	-- The entity's UiRawImage component, or nil when absent. [All modes; Runtime|Test; pure/read]
 	UiRawImage: UiRawImage?
 	-- The entity's UiRect component, or nil when absent. [All modes; Runtime|Test; pure/read]
 	UiRect: UiRect?
+	-- The entity's UiRotation component, or nil when absent. [All modes; Runtime|Test; pure/read]
+	UiRotation: UiRotation?
 	-- The entity's UiScrollView component, or nil when absent. [All modes; Runtime|Test; pure/read]
 	UiScrollView: UiScrollView?
 	-- The entity's UiSlider component, or nil when absent. [All modes; Runtime|Test; pure/read]
@@ -2030,6 +2039,14 @@ declare extern type UiLayoutElement with
 	Shrink: number
 end
 
+-- Clips a UI element's descendants, not the element itself, to a shape.
+declare extern type UiMask with
+	-- The shape the descendants are clipped to; a descendant takes its nearest mask's shape, and the masks above that one bound it by their rectangles. [All modes; Runtime|Test; pure/read; setter mutates]
+	Shape: UiMaskShape
+	-- Whether the element's own UiImage or UiRawImage draws; false still masks by it and still catches the pointer by its RaycastTarget. [All modes; Runtime|Test; pure/read; setter mutates]
+	ShowGraphic: boolean
+end
+
 -- Draws a texture, a camera's texture view or a plain colour over a UI element's rectangle, through a UV rectangle.
 declare extern type UiRawImage with
 	-- A camera with a CameraTarget whose texture view is drawn; without an image this render (no target, past a view's four) the element draws Color. [All modes; Runtime|Test; pure/read; setter mutates]
@@ -2060,6 +2077,12 @@ declare extern type UiRect with
 	Position: vector
 	-- The element's size in canvas units, added to the anchor rectangle's size (negative values inset stretched anchors); a container's child takes it as its preferred size. [All modes; Runtime|Test; pure/read; setter mutates]
 	Size: vector
+end
+
+-- Turns a UI element, with its descendants, clockwise on screen about its pivot point.
+declare extern type UiRotation with
+	-- The turn in degrees, clockwise on screen about the UiRect's pivot point; a child turns with its parent and by its own Angle about its own pivot. Hit tests, navigation and drags follow the turned rectangle. [All modes; Runtime|Test; pure/read; setter mutates]
+	Angle: number
 end
 
 -- A UI scroll view: clips its descendants and moves its Content by the scroll position, which the wheel, a drag and focus change.
@@ -2810,7 +2833,7 @@ declare Ui: {
 	GetHovered: () -> Entity?,
 	-- Returns the UI widget the held pointer pressed, or nil. [All modes; Runtime|Test; pure/read]
 	GetPressed: () -> Entity?,
-	-- Returns element's rectangle in the current UI layout, in scene pixels (which are view coordinates unless the output is upscaled) or, for an element of a World canvas, in that canvas's own pixels, with its canvas; nil when it is not laid out. [All modes; Runtime|Test; pure/read]
+	-- Returns element's rectangle in the current UI layout, in scene pixels (which are view coordinates unless the output is upscaled) or, for an element of a World canvas, in that canvas's own pixels, with its canvas; nil when it is not laid out. Min and Max are the rectangle before its UiRotation turn (an element's own or an ancestor's); ui.tree reports the turned corners. [All modes; Runtime|Test; pure/read]
 	GetRect: (element: Entity) -> UiElementRect?,
 	-- Returns whether the pointer was over a UI image, text or widget that catches it at this tick, so gameplay can ignore clicks meant for the UI. [All modes; Runtime|Test; pure/read]
 	IsPointerOverUi: () -> boolean,

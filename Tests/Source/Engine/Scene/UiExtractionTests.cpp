@@ -8,8 +8,10 @@
 #include "Engine/Scene/Components/UiButtonComponent.h"
 #include "Engine/Scene/Components/UiCanvasComponent.h"
 #include "Engine/Scene/Components/UiImageComponent.h"
+#include "Engine/Scene/Components/UiMaskComponent.h"
 #include "Engine/Scene/Components/UiRawImageComponent.h"
 #include "Engine/Scene/Components/UiRectComponent.h"
+#include "Engine/Scene/Components/UiRotationComponent.h"
 #include "Engine/Scene/Components/UiScrollViewComponent.h"
 #include "Engine/Scene/Components/UiSliderComponent.h"
 #include "Engine/Scene/Components/UiTextComponent.h"
@@ -20,6 +22,7 @@
 #include "Engine/Scene/RenderExtraction.h"
 #include "Engine/Scene/Scene.h"
 #include "Engine/Scene/TransformSystem.h"
+#include "Engine/Scene/UiInteraction.h"
 #include "Support/GlmApprox.h"
 #include "Support/InMemoryAssetManager.h"
 #include "Support/SceneTestFixture.h"
@@ -837,6 +840,165 @@ namespace Engine {
 			CHECK(annotated(RenderProjection::Perspective, -5.0f));
 			CHECK(annotated(RenderProjection::Perspective, -20.0f));
 			CHECK_FALSE(annotated(RenderProjection::Perspective, -0.5f));
+		}
+
+		// --- M58: turns and masks (Docs/Decisions/0078-m58-ui-rotation-and-masks.md decision 3D) -----------------------------
+
+		// Each item takes its node's transform and its nearest mask; the list holds one mask per mask element its items name,
+		// in the table's order, with its rectangle, transform and shape (an Image's sheet frame or raw texture, a Rectangle
+		// without one); the annotations outline a turned element by the box of its turned corners.
+		TEST_CASE("UiExtraction: a turned or masked element's items carry its transform and its nearest mask")
+		{
+			Test::SceneTestFixture fixture;
+			Scene& scene = fixture.GetScene();
+			Entity canvas = scene.CreateEntity("Canvas");
+			canvas.AddComponent<UiCanvasComponent>(UiCanvasComponent{ .PixelSnap = false });
+			// A plain image: the identity and no mask.
+			Entity plain = AddElement(scene, "Plain", canvas, glm::vec2(0.0f), glm::vec2(10.0f));
+			plain.AddComponent<UiImageComponent>(UiImageComponent{});
+			// An Image mask over a sheet's frame, holding a turned image and a text.
+			const AssetHandle sheet(0x5801);
+			Entity picture = AddElement(scene, "Picture", canvas, glm::vec2(20.0f), glm::vec2(40.0f));
+			picture.AddComponent<UiImageComponent>(UiImageComponent{ .Sheet = TypedAssetHandle<AssetType::SpriteSheet>(sheet), .Frame = 2 });
+			picture.AddComponent<UiMaskComponent>(UiMaskComponent{ .Shape = UiMaskShape::Image });
+			// [20, 40] x [20, 40], its pivot point the centre (30, 30).
+			Entity turned = AddElement(scene, "Turned", picture, glm::vec2(10.0f), glm::vec2(20.0f));
+			turned.GetComponent<UiRectComponent>().Pivot = glm::vec2(0.5f);
+			turned.AddComponent<UiImageComponent>(UiImageComponent{});
+			turned.AddComponent<UiTextComponent>(UiTextComponent{ .Text = "N" });
+			turned.AddComponent<UiRotationComponent>(UiRotationComponent{ .Angle = 90.0f });
+			// An Image mask over a raw image's texture, an Image mask without an image (a Rectangle) and an Ellipse mask.
+			const AssetHandle texture(0x5802);
+			Entity chart = AddElement(scene, "Chart", canvas, glm::vec2(100.0f, 0.0f), glm::vec2(40.0f));
+			chart.AddComponent<UiRawImageComponent>(UiRawImageComponent{ .Texture = TypedAssetHandle<AssetType::Texture>(texture), .UvRect = glm::vec4(0.5f, 0.0f, 0.5f, 1.0f) });
+			chart.AddComponent<UiMaskComponent>(UiMaskComponent{ .Shape = UiMaskShape::Image });
+			Entity pin = AddElement(scene, "Pin", chart, glm::vec2(5.0f), glm::vec2(5.0f));
+			pin.AddComponent<UiImageComponent>(UiImageComponent{});
+			Entity blank = AddElement(scene, "Blank", canvas, glm::vec2(150.0f, 0.0f), glm::vec2(40.0f));
+			blank.AddComponent<UiMaskComponent>(UiMaskComponent{ .Shape = UiMaskShape::Image });
+			Entity blankChild = AddElement(scene, "BlankChild", blank, glm::vec2(5.0f), glm::vec2(5.0f));
+			blankChild.AddComponent<UiImageComponent>(UiImageComponent{});
+			Entity round = AddElement(scene, "Round", canvas, glm::vec2(0.0f, 100.0f), glm::vec2(40.0f));
+			round.AddComponent<UiMaskComponent>(UiMaskComponent{ .Shape = UiMaskShape::Ellipse });
+			round.AddComponent<UiRotationComponent>(UiRotationComponent{ .Angle = 30.0f });
+			Entity dot = AddElement(scene, "Dot", round, glm::vec2(5.0f), glm::vec2(5.0f));
+			dot.AddComponent<UiImageComponent>(UiImageComponent{});
+
+			const UiLayoutTable table = ComputeUiLayout(scene, glm::uvec2(400, 300));
+			UiDrawList list;
+			AppendUiDrawItems(scene, table, list);
+			const auto findItem = [&list](Entity entity, UiDrawKind kind) -> const UiDrawItem*
+			{
+				const auto found = std::ranges::find_if(list.Items, [&entity, kind](const UiDrawItem& item)
+				{
+					return item.Entity == entity.GetUUID() && item.Kind == kind;
+				});
+				return found != list.Items.end() ? &*found : nullptr;
+			};
+			const UiDrawItem* plainItem = findItem(plain, UiDrawKind::Image);
+			REQUIRE(plainItem != nullptr);
+			CHECK(plainItem->Transform.IsIdentity());
+			CHECK(plainItem->Mask == UiNoMask);
+
+			// The masks in the table's order: Picture, Chart, Blank, Round.
+			REQUIRE(list.Masks.size() == 4);
+			CHECK(list.Masks[0].Element == picture.GetUUID());
+			CHECK(list.Masks[0].Shape == UiDrawMaskShape::Image);
+			CHECK(list.Masks[0].Sheet == sheet);
+			CHECK(list.Masks[0].Frame == 2);
+			CHECK(list.Masks[0].Min == glm::vec2(20.0f));
+			CHECK(list.Masks[0].Max == glm::vec2(60.0f));
+			CHECK(list.Masks[0].Transform.IsIdentity());
+			CHECK(list.Masks[1].Element == chart.GetUUID());
+			CHECK(list.Masks[1].Shape == UiDrawMaskShape::Image);
+			CHECK(list.Masks[1].Texture == texture);
+			CHECK(list.Masks[1].UvRect == glm::vec4(0.5f, 0.0f, 0.5f, 1.0f));
+			CHECK(list.Masks[2].Element == blank.GetUUID());
+			CHECK(list.Masks[2].Shape == UiDrawMaskShape::Rectangle);
+			CHECK(list.Masks[3].Element == round.GetUUID());
+			CHECK(list.Masks[3].Shape == UiDrawMaskShape::Ellipse);
+			const UiLayoutNode* roundNode = FindUiLayoutNode(table, round.GetUUID());
+			REQUIRE(roundNode != nullptr);
+			CHECK(list.Masks[3].Transform == roundNode->Transform);
+
+			// The turned image and its text: its transform, the Picture mask.
+			const UiLayoutNode* turnedNode = FindUiLayoutNode(table, turned.GetUUID());
+			REQUIRE(turnedNode != nullptr);
+			for (const UiDrawKind kind : { UiDrawKind::Image, UiDrawKind::Text })
+			{
+				const UiDrawItem* item = findItem(turned, kind);
+				REQUIRE(item != nullptr);
+				CHECK(item->Transform == turnedNode->Transform);
+				CHECK_FALSE(item->Transform.IsIdentity());
+				CHECK(item->Mask == 0);
+				CHECK(item->Min == turnedNode->Min);
+			}
+			CHECK(findItem(pin, UiDrawKind::Image)->Mask == 1);
+			CHECK(findItem(blankChild, UiDrawKind::Image)->Mask == 2);
+			CHECK(findItem(dot, UiDrawKind::Image)->Mask == 3);
+			CHECK(findItem(dot, UiDrawKind::Image)->Transform == roundNode->Transform);
+			// A mask element's own image is under its own nearest mask (none here).
+			CHECK(findItem(picture, UiDrawKind::Image)->Mask == UiNoMask);
+
+			// The annotations: the turned element's outline is the box of its turned corners.
+			RenderSnapshot snapshot;
+			snapshot.HasCamera = false;
+			snapshot.Annotations = RenderAnnotations{ .Bounds = true };
+			snapshot.Ui.Items.assign(list.Items.begin(), list.Items.end());
+			AppendUiRenderAnnotations(scene, snapshot);
+			const auto outline = std::ranges::find_if(snapshot.Ui.Annotations, [&turned](const UiAnnotation& annotation)
+			{
+				return annotation.Entity == turned.GetUUID() && annotation.Outline;
+			});
+			REQUIRE(outline != snapshot.Ui.Annotations.end());
+			CHECK(outline->Min == turnedNode->BoundsMin);
+			CHECK(outline->Max == turnedNode->BoundsMax);
+			// A quarter turn of [20, 40] x [20, 40] about its centre covers the same square: the box is the rectangle.
+			CHECK(outline->Min == glm::vec2(20.0f));
+			CHECK(outline->Max == glm::vec2(40.0f));
+		}
+
+		// ShowGraphic false: the mask element's image is not drawn, its text is, and its descendants still take it as their mask.
+		TEST_CASE("UiExtraction: a mask whose ShowGraphic is false draws no image of its own and still masks")
+		{
+			Test::SceneTestFixture fixture;
+			Scene& scene = fixture.GetScene();
+			Entity canvas = scene.CreateEntity("Canvas");
+			canvas.AddComponent<UiCanvasComponent>(UiCanvasComponent{});
+			const AssetHandle sheet(0x5803);
+			Entity shape = AddElement(scene, "Shape", canvas, glm::vec2(10.0f), glm::vec2(64.0f));
+			shape.AddComponent<UiImageComponent>(UiImageComponent{ .Sheet = TypedAssetHandle<AssetType::SpriteSheet>(sheet) });
+			shape.AddComponent<UiTextComponent>(UiTextComponent{ .Text = "Map" });
+			shape.AddComponent<UiMaskComponent>(UiMaskComponent{ .Shape = UiMaskShape::Image, .ShowGraphic = false });
+			Entity icon = AddElement(scene, "Icon", shape, glm::vec2(0.0f), glm::vec2(8.0f));
+			icon.AddComponent<UiImageComponent>(UiImageComponent{});
+			// A raw image whose mask hides its graphic draws nothing of its own either.
+			Entity minimap = AddElement(scene, "Minimap", canvas, glm::vec2(100.0f), glm::vec2(64.0f));
+			minimap.AddComponent<UiRawImageComponent>(UiRawImageComponent{ .Texture = TypedAssetHandle<AssetType::Texture>(AssetHandle(0x5804)) });
+			minimap.AddComponent<UiMaskComponent>(UiMaskComponent{ .Shape = UiMaskShape::Ellipse, .ShowGraphic = false });
+			Entity arrow = AddElement(scene, "Arrow", minimap, glm::vec2(0.0f), glm::vec2(8.0f));
+			arrow.AddComponent<UiImageComponent>(UiImageComponent{});
+
+			const UiLayoutTable table = ComputeUiLayout(scene, glm::uvec2(400, 300));
+			UiDrawList list;
+			AppendUiDrawItems(scene, table, list);
+			// Shape's text, Icon's image, Arrow's image: no image of Shape or Minimap.
+			REQUIRE(list.Items.size() == 3);
+			CHECK(list.Items[0].Entity == shape.GetUUID());
+			CHECK(list.Items[0].Kind == UiDrawKind::Text);
+			CHECK(list.Items[1].Entity == icon.GetUUID());
+			CHECK(list.Items[2].Entity == arrow.GetUUID());
+			REQUIRE(list.Masks.size() == 2);
+			CHECK(list.Masks[0].Element == shape.GetUUID());
+			CHECK(list.Masks[0].Shape == UiDrawMaskShape::Image);
+			CHECK(list.Masks[0].Sheet == sheet);
+			CHECK(list.Masks[1].Element == minimap.GetUUID());
+			CHECK(list.Masks[1].Shape == UiDrawMaskShape::Ellipse);
+			CHECK(list.Items[1].Mask == 0);
+			CHECK(list.Items[2].Mask == 1);
+			// Its image still catches the pointer (RaycastTarget): the mask element is a pointer target where its descendants
+			// are not.
+			CHECK(HitTestUi(scene, table, glm::vec2(60.0f)).Target == shape.GetUUID());
 		}
 	}
 

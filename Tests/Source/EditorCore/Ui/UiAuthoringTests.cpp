@@ -4,7 +4,9 @@
 
 #include "Engine/Scene/Components/UiCanvasComponent.h"
 #include "Engine/Scene/Components/UiImageComponent.h"
+#include "Engine/Scene/Components/UiMaskComponent.h"
 #include "Engine/Scene/Components/UiRectComponent.h"
+#include "Engine/Scene/Components/UiRotationComponent.h"
 #include "Engine/Scene/Components/UiScrollViewComponent.h"
 #include "Engine/Scene/Components/UiToggleComponent.h"
 #include "Engine/Scene/Entity.h"
@@ -150,16 +152,16 @@ namespace Engine {
 			list.AddComponent<UiScrollViewComponent>(UiScrollViewComponent{ .Content = content.GetUUID() });
 			const UiLayoutTable table = ComputeUiLayout(scene, glm::uvec2(400, 300));
 			// The group draws nothing, and is still selected over the panel.
-			CHECK(PickUiElement(table, glm::vec2(55.0f)) == group.GetUUID());
-			CHECK(PickUiElement(table, glm::vec2(10.0f)) == panel.GetUUID());
-			CHECK_FALSE(PickUiElement(table, glm::vec2(300.0f)).IsValid());
+			CHECK(PickUiElement(scene, table, glm::vec2(55.0f)) == group.GetUUID());
+			CHECK(PickUiElement(scene, table, glm::vec2(10.0f)) == panel.GetUUID());
+			CHECK_FALSE(PickUiElement(scene, table, glm::vec2(300.0f)).IsValid());
 			// The hidden Graphic is passed over for the toggle below it; the content is picked inside its view only, and its
 			// clipped part leaves the click to the panel.
 			REQUIRE(FindUiLayoutNode(table, check.GetUUID()) != nullptr);
 			CHECK(FindUiLayoutNode(table, check.GetUUID())->Hidden);
-			CHECK(PickUiElement(table, glm::vec2(110.0f, 20.0f)) == toggle.GetUUID());
-			CHECK(PickUiElement(table, glm::vec2(110.0f, 120.0f)) == content.GetUUID());
-			CHECK(PickUiElement(table, glm::vec2(110.0f, 170.0f)) == panel.GetUUID());
+			CHECK(PickUiElement(scene, table, glm::vec2(110.0f, 20.0f)) == toggle.GetUUID());
+			CHECK(PickUiElement(scene, table, glm::vec2(110.0f, 120.0f)) == content.GetUUID());
+			CHECK(PickUiElement(scene, table, glm::vec2(110.0f, 170.0f)) == panel.GetUUID());
 		}
 
 		// C22.3 (the review of C22.3, its major on the consumers of World canvases' pixels; stream W): a World canvas's
@@ -188,8 +190,8 @@ namespace Engine {
 			hud.AddComponent<UiCanvasComponent>(UiCanvasComponent{});
 			const Entity button = addElement("Button", hud, glm::vec2(250.0f, 100.0f), glm::vec2(100.0f, 50.0f));
 			const UiLayoutTable table = ComputeUiLayout(scene, glm::uvec2(400, 300));
-			CHECK_FALSE(PickUiElement(table, glm::vec2(150.0f, 100.0f)).IsValid());
-			CHECK(PickUiElement(table, glm::vec2(260.0f, 110.0f)) == button.GetUUID());
+			CHECK_FALSE(PickUiElement(scene, table, glm::vec2(150.0f, 100.0f)).IsValid());
+			CHECK(PickUiElement(scene, table, glm::vec2(260.0f, 110.0f)) == button.GetUUID());
 		}
 
 		// The milestone review (decision 34, the lead's decision 2): a point outside the scene image picks nothing, as the
@@ -215,11 +217,43 @@ namespace Engine {
 			const Entity left = addElement("Left", glm::vec2(-20.0f, 10.0f), glm::vec2(60.0f, 30.0f));
 			const Entity right = addElement("Right", glm::vec2(380.0f, 260.0f), glm::vec2(60.0f, 40.0f));
 			const UiLayoutTable table = ComputeUiLayout(scene, glm::uvec2(400, 300));
-			CHECK(PickUiElement(table, glm::vec2(5.0f, 20.0f)) == left.GetUUID());
-			CHECK(PickUiElement(table, glm::vec2(390.0f, 290.0f)) == right.GetUUID());
-			CHECK_FALSE(PickUiElement(table, glm::vec2(-5.0f, 20.0f)).IsValid());
-			CHECK_FALSE(PickUiElement(table, glm::vec2(400.0f, 290.0f)).IsValid());
-			CHECK_FALSE(PickUiElement(table, glm::vec2(390.0f, 300.0f)).IsValid());
+			CHECK(PickUiElement(scene, table, glm::vec2(5.0f, 20.0f)) == left.GetUUID());
+			CHECK(PickUiElement(scene, table, glm::vec2(390.0f, 290.0f)) == right.GetUUID());
+			CHECK_FALSE(PickUiElement(scene, table, glm::vec2(-5.0f, 20.0f)).IsValid());
+			CHECK_FALSE(PickUiElement(scene, table, glm::vec2(400.0f, 290.0f)).IsValid());
+			CHECK_FALSE(PickUiElement(scene, table, glm::vec2(390.0f, 300.0f)).IsValid());
+		}
+
+		// M58 (Docs/Decisions/0078-m58-ui-rotation-and-masks.md decision 3C): the preview picks by the play session's test, so a
+		// turned element by its turned rectangle and an element under an Ellipse mask inside the ellipse only.
+		TEST_CASE("UiAuthoring: the preview picks a turned element by its turned rectangle")
+		{
+			Test::SceneTestFixture fixture;
+			Scene& scene = fixture.GetScene();
+			Entity hud = scene.CreateEntity("Hud");
+			hud.AddComponent<UiCanvasComponent>(UiCanvasComponent{});
+			// [100, 200) x [100, 150), turned a quarter turn about its centre (150, 125): it stands over [125, 175] x [75, 175).
+			Entity panel = scene.CreateEntity("Panel", hud);
+			panel.AddComponent<UiRectComponent>(
+				UiRectComponent{ .AnchorMin = glm::vec2(0.0f), .AnchorMax = glm::vec2(0.0f), .Position = glm::vec2(150.0f, 125.0f), .Size = glm::vec2(100.0f, 50.0f) });
+			panel.AddComponent<UiRotationComponent>(UiRotationComponent{ .Angle = 90.0f });
+			// An Ellipse mask over [300, 400) x [0, 100) holding an element that fills it.
+			Entity round = scene.CreateEntity("Round", hud);
+			round.AddComponent<UiRectComponent>(
+				UiRectComponent{ .AnchorMin = glm::vec2(0.0f), .AnchorMax = glm::vec2(0.0f), .Pivot = glm::vec2(0.0f), .Position = glm::vec2(300.0f, 0.0f), .Size = glm::vec2(100.0f) });
+			round.AddComponent<UiMaskComponent>(UiMaskComponent{ .Shape = UiMaskShape::Ellipse });
+			Entity inside = scene.CreateEntity("Inside", round);
+			inside.AddComponent<UiRectComponent>(UiRectComponent{ .AnchorMin = glm::vec2(0.0f), .AnchorMax = glm::vec2(1.0f), .Size = glm::vec2(0.0f) });
+			const UiLayoutTable table = ComputeUiLayout(scene, glm::uvec2(400, 300));
+
+			CHECK(PickUiElement(scene, table, glm::vec2(150.0f, 80.0f)) == panel.GetUUID());
+			CHECK(PickUiElement(scene, table, glm::vec2(130.0f, 170.0f)) == panel.GetUUID());
+			// Inside the unturned rectangle, outside the turn.
+			CHECK_FALSE(PickUiElement(scene, table, glm::vec2(110.0f, 110.0f)).IsValid());
+			CHECK_FALSE(PickUiElement(scene, table, glm::vec2(190.0f, 140.0f)).IsValid());
+			// The masked element inside the ellipse; outside it, in the box's corner, the mask element itself.
+			CHECK(PickUiElement(scene, table, glm::vec2(350.0f, 50.0f)) == inside.GetUUID());
+			CHECK(PickUiElement(scene, table, glm::vec2(305.0f, 5.0f)) == round.GetUUID());
 		}
 	}
 

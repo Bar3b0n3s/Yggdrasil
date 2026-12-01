@@ -23,11 +23,16 @@ namespace Engine {
 			CHECK(list.Items.get_allocator().resource() == &arena);
 			CHECK(list.Annotations.get_allocator().resource() == &arena);
 			CHECK(list.WorldCanvases.get_allocator().resource() == &arena); // C22.3
+			CHECK(list.Masks.get_allocator().resource() == &arena);         // M58
 			list.Items.push_back(UiDrawItem{ .Kind = UiDrawKind::Text });
 			list.Annotations.push_back(UiAnnotation{ .Outline = true });
 			list.WorldCanvases.push_back(UiWorldCanvas{ .Size = glm::uvec2(64, 32) });
+			list.Masks.push_back(UiDrawMask{ .Shape = UiDrawMaskShape::Ellipse });
 			CHECK(list.Items.size() == 1);
 			CHECK(list.Items[0].WorldCanvas == UiScreenCanvas);
+			// M58: an item is unturned and unmasked by default.
+			CHECK(list.Items[0].Transform.IsIdentity());
+			CHECK(list.Items[0].Mask == UiNoMask);
 
 			// A copy allocates from the default resource; the default list does too.
 			const UiDrawList copy = list;
@@ -39,6 +44,7 @@ namespace Engine {
 			CHECK(snapshot.Ui.Items.get_allocator().resource() == &arena);
 			CHECK(snapshot.Ui.Annotations.get_allocator().resource() == &arena);
 			CHECK(snapshot.Ui.WorldCanvases.get_allocator().resource() == &arena);
+			CHECK(snapshot.Ui.Masks.get_allocator().resource() == &arena);
 		}
 
 		TEST_CASE("UiClipRect: a rectangle that holds no pixel is empty")

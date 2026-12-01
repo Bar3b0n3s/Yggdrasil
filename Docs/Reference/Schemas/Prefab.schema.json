@@ -2252,6 +2252,32 @@
 			},
 			"additionalProperties": false
 		},
+		"UiRotation": {
+			"description": "Turns a UI element, with its descendants, clockwise on screen about its pivot point.",
+			"type": "object",
+			"properties": {
+				"Angle": {
+					"description": "The turn in degrees, clockwise on screen about the UiRect's pivot point; a child turns with its parent and by its own Angle about its own pivot. Hit tests, navigation and drags follow the turned rectangle.",
+					"type": "number"
+				}
+			},
+			"additionalProperties": false
+		},
+		"UiMask": {
+			"description": "Clips a UI element's descendants, not the element itself, to a shape.",
+			"type": "object",
+			"properties": {
+				"Shape": {
+					"description": "The shape the descendants are clipped to; a descendant takes its nearest mask's shape, and the masks above that one bound it by their rectangles.",
+					"enum": ["Rectangle", "Ellipse", "Image"]
+				},
+				"ShowGraphic": {
+					"description": "Whether the element's own UiImage or UiRawImage draws; false still masks by it and still catches the pointer by its RaycastTarget.",
+					"type": "boolean"
+				}
+			},
+			"additionalProperties": false
+		},
 		"UiImage": {
 			"description": "Draws a sprite sheet frame, or a plain colour, over a UI element's rectangle.",
 			"type": "object",
@@ -5672,6 +5698,12 @@
 						},
 						"UiRect": {
 							"$ref": "#/$defs/UiRect"
+						},
+						"UiRotation": {
+							"$ref": "#/$defs/UiRotation"
+						},
+						"UiMask": {
+							"$ref": "#/$defs/UiMask"
 						},
 						"UiImage": {
 							"$ref": "#/$defs/UiImage"

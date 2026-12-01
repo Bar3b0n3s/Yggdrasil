@@ -71,8 +71,10 @@
 #include "Engine/Scene/Components/UiImageComponent.h"
 #include "Engine/Scene/Components/UiLayoutComponent.h"
 #include "Engine/Scene/Components/UiLayoutElementComponent.h"
+#include "Engine/Scene/Components/UiMaskComponent.h"
 #include "Engine/Scene/Components/UiRawImageComponent.h"
 #include "Engine/Scene/Components/UiRectComponent.h"
+#include "Engine/Scene/Components/UiRotationComponent.h"
 #include "Engine/Scene/Components/UiScrollViewComponent.h"
 #include "Engine/Scene/Components/UiSliderComponent.h"
 #include "Engine/Scene/Components/UiTextComponent.h"
@@ -121,9 +123,11 @@ namespace Engine {
 		// Ui (Registration/UiRegistration.cpp; M22, Docs/Decisions/0033-m22-contract.md decision 2: phase 2's categories go
 		// after Scripting in landing order, ADR 0028's phase-2 ledger, so after M21's; C22.2's widgets appended, decision 21;
 		// C22.3's text input appended, decision 45). M52's UiRawImage follows the UiImage (ADR 0071 decision 3A; ADR 0060's
-		// phase-9 ledger).
-		UiCanvasComponent, UiRectComponent, UiImageComponent, UiRawImageComponent, UiTextComponent, UiLayoutComponent,
-		UiLayoutElementComponent, UiButtonComponent, UiToggleComponent, UiSliderComponent, UiScrollViewComponent, UiTextInputComponent,
+		// phase-9 ledger). M58's UiRotation and UiMask follow the UiRect (Docs/Decisions/0078-m58-ui-rotation-and-masks.md
+		// decision 3A; ADR 0060's phase 10 ledger).
+		UiCanvasComponent, UiRectComponent, UiRotationComponent, UiMaskComponent, UiImageComponent, UiRawImageComponent, UiTextComponent,
+		UiLayoutComponent, UiLayoutElementComponent, UiButtonComponent, UiToggleComponent, UiSliderComponent, UiScrollViewComponent,
+		UiTextInputComponent,
 		// Animation (Registration/AnimationRegistration.cpp; M23, Docs/Decisions/0034-m23-contract.md decision 28). ADR 0028's
 		// phase-2 ledger: a milestone's new components go in categories of their own after Scripting, appended in landing
 		// order, so M23, the last lander, appended this category after M21's and M22's at its merge. M41's BoneAttachment

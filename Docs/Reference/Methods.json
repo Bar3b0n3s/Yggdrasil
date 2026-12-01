@@ -3621,6 +3621,12 @@
 							"UiRect": {
 								"$ref": "#/$defs/UiRect"
 							},
+							"UiRotation": {
+								"$ref": "#/$defs/UiRotation"
+							},
+							"UiMask": {
+								"$ref": "#/$defs/UiMask"
+							},
 							"UiImage": {
 								"$ref": "#/$defs/UiImage"
 							},
@@ -6015,6 +6021,32 @@
 							},
 							"ClipChildren": {
 								"description": "Whether the element's descendants are clipped to its rectangle.",
+								"type": "boolean"
+							}
+						},
+						"additionalProperties": false
+					},
+					"UiRotation": {
+						"description": "Turns a UI element, with its descendants, clockwise on screen about its pivot point.",
+						"type": "object",
+						"properties": {
+							"Angle": {
+								"description": "The turn in degrees, clockwise on screen about the UiRect's pivot point; a child turns with its parent and by its own Angle about its own pivot. Hit tests, navigation and drags follow the turned rectangle.",
+								"type": "number"
+							}
+						},
+						"additionalProperties": false
+					},
+					"UiMask": {
+						"description": "Clips a UI element's descendants, not the element itself, to a shape.",
+						"type": "object",
+						"properties": {
+							"Shape": {
+								"description": "The shape the descendants are clipped to; a descendant takes its nearest mask's shape, and the masks above that one bound it by their rectangles.",
+								"enum": ["Rectangle", "Ellipse", "Image"]
+							},
+							"ShowGraphic": {
+								"description": "Whether the element's own UiImage or UiRawImage draws; false still masks by it and still catches the pointer by its RaycastTarget.",
 								"type": "boolean"
 							}
 						},
@@ -9987,6 +10019,12 @@
 							"UiRect": {
 								"$ref": "#/$defs/UiRect"
 							},
+							"UiRotation": {
+								"$ref": "#/$defs/UiRotation"
+							},
+							"UiMask": {
+								"$ref": "#/$defs/UiMask"
+							},
 							"UiImage": {
 								"$ref": "#/$defs/UiImage"
 							},
@@ -12388,6 +12426,32 @@
 							},
 							"ClipChildren": {
 								"description": "Whether the element's descendants are clipped to its rectangle.",
+								"type": "boolean"
+							}
+						},
+						"additionalProperties": false
+					},
+					"UiRotation": {
+						"description": "Turns a UI element, with its descendants, clockwise on screen about its pivot point.",
+						"type": "object",
+						"properties": {
+							"Angle": {
+								"description": "The turn in degrees, clockwise on screen about the UiRect's pivot point; a child turns with its parent and by its own Angle about its own pivot. Hit tests, navigation and drags follow the turned rectangle.",
+								"type": "number"
+							}
+						},
+						"additionalProperties": false
+					},
+					"UiMask": {
+						"description": "Clips a UI element's descendants, not the element itself, to a shape.",
+						"type": "object",
+						"properties": {
+							"Shape": {
+								"description": "The shape the descendants are clipped to; a descendant takes its nearest mask's shape, and the masks above that one bound it by their rectangles.",
+								"enum": ["Rectangle", "Ellipse", "Image"]
+							},
+							"ShowGraphic": {
+								"description": "Whether the element's own UiImage or UiRawImage draws; false still masks by it and still catches the pointer by its RaycastTarget.",
 								"type": "boolean"
 							}
 						},
@@ -23376,6 +23440,12 @@
 							"UiRect": {
 								"$ref": "#/$defs/UiRect"
 							},
+							"UiRotation": {
+								"$ref": "#/$defs/UiRotation"
+							},
+							"UiMask": {
+								"$ref": "#/$defs/UiMask"
+							},
 							"UiImage": {
 								"$ref": "#/$defs/UiImage"
 							},
@@ -25766,6 +25836,32 @@
 							},
 							"ClipChildren": {
 								"description": "Whether the element's descendants are clipped to its rectangle.",
+								"type": "boolean"
+							}
+						},
+						"additionalProperties": false
+					},
+					"UiRotation": {
+						"description": "Turns a UI element, with its descendants, clockwise on screen about its pivot point.",
+						"type": "object",
+						"properties": {
+							"Angle": {
+								"description": "The turn in degrees, clockwise on screen about the UiRect's pivot point; a child turns with its parent and by its own Angle about its own pivot. Hit tests, navigation and drags follow the turned rectangle.",
+								"type": "number"
+							}
+						},
+						"additionalProperties": false
+					},
+					"UiMask": {
+						"description": "Clips a UI element's descendants, not the element itself, to a shape.",
+						"type": "object",
+						"properties": {
+							"Shape": {
+								"description": "The shape the descendants are clipped to; a descendant takes its nearest mask's shape, and the masks above that one bound it by their rectangles.",
+								"enum": ["Rectangle", "Ellipse", "Image"]
+							},
+							"ShowGraphic": {
+								"description": "Whether the element's own UiImage or UiRawImage draws; false still masks by it and still catches the pointer by its RaycastTarget.",
 								"type": "boolean"
 							}
 						},
@@ -37129,6 +37225,31 @@
 							},
 							"rawImage": {
 								"description": "Its UiRawImage as {texture, camera, uvRect}: the texture's reference path (empty for none), the id of the camera whose texture view it shows (empty for none; it wins over texture) and the texture rectangle [x, y, width, height]; null without one."
+							},
+							"rotation": {
+								"description": "The sum of the UiRotation angles of the element and its parent elements, in degrees clockwise on screen; 0 unturned.",
+								"type": "number"
+							},
+							"corners": {
+								"description": "Its rectangle's top-left, top-right, bottom-right and bottom-left corners where they are drawn, turned with it, in rect's pixels; rect is its rectangle before its turn. Empty for a canvas.",
+								"type": "array",
+								"items": {
+									"type": "array",
+									"prefixItems": [
+										{
+											"type": "number"
+										},
+										{
+											"type": "number"
+										}
+									],
+									"minItems": 2,
+									"maxItems": 2
+								}
+							},
+							"mask": {
+								"description": "The id of the element whose mask shapes it, the nearest above it with an Ellipse or Image UiMask or a clip turned off the axes; empty for none.",
+								"type": "string"
 							}
 						},
 						"additionalProperties": false

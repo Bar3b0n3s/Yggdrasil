@@ -50,8 +50,9 @@ namespace Engine {
 			// (Docs/Decisions/0069-m50-island-scenes-in-one-world.md decision 3A) 74, then M51's NavLink
 			// (Docs/Decisions/0070-m51-tiled-navigation.md decision 3D) 75, then M49's Foliage (Docs/Decisions/0068-m49-scatter.md
 			// decision 3B) 76, then M52's CameraTarget, CameraLayers, RenderLayer and UiRawImage
-			// (Docs/Decisions/0071-m52-camera-targets-and-render-layers.md decision 3A) 80.
-			static_assert(BuiltinComponents::Size == 80);
+			// (Docs/Decisions/0071-m52-camera-targets-and-render-layers.md decision 3A) 80; phase 10's in train order: M58's
+			// UiRotation and UiMask (Docs/Decisions/0078-m58-ui-rotation-and-masks.md decision 3A) 82.
+			static_assert(BuiltinComponents::Size == 82);
 			size_t count = 0;
 			ForEachType(BuiltinComponents{}, [&count]<typename T>()
 			{
@@ -843,6 +844,8 @@ namespace Engine {
 				// M22 (Docs/Decisions/0033-m22-contract.md decision 2), after M21's categories (landing order).
 				"UiCanvas",
 				"UiRect",
+				"UiRotation", // M58, after the UiRect
+				"UiMask",
 				"UiImage",
 				"UiRawImage", // M52, after the UiImage
 				"UiText",

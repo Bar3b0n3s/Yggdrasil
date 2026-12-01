@@ -11,8 +11,10 @@
 #include "Engine/Scene/Components/UiButtonComponent.h"
 #include "Engine/Scene/Components/UiCanvasComponent.h"
 #include "Engine/Scene/Components/UiImageComponent.h"
+#include "Engine/Scene/Components/UiMaskComponent.h"
 #include "Engine/Scene/Components/UiRawImageComponent.h"
 #include "Engine/Scene/Components/UiRectComponent.h"
+#include "Engine/Scene/Components/UiRotationComponent.h"
 #include "Engine/Scene/Components/UiTextComponent.h"
 #include "Engine/Scene/Components/UiToggleComponent.h"
 #include "Engine/Scene/Entity.h"
@@ -637,6 +639,112 @@ namespace Engine {
 			CHECK(FindNextUiFocus(scene, table, bottom.GetUUID(), true) == near.GetUUID());
 			CHECK(FindNextUiFocus(scene, table, far.GetUUID(), true) == top.GetUUID());
 			CHECK(FindNextUiFocus(scene, table, near.GetUUID(), false) == bottom.GetUUID());
+		}
+
+		// --- M58: turns and masks (Docs/Decisions/0078-m58-ui-rotation-and-masks.md decision 3C) -----------------------------
+
+		// A button over [100, 200) x [100, 150) turned a quarter turn about its centre stands over [125, 175) x [75, 175): a
+		// point of its unturned rectangle outside the turn misses it, a point of the turn outside that rectangle hits it.
+		TEST_CASE("UiInteraction: a point hits a turned element only inside its turned rectangle")
+		{
+			Test::SceneTestFixture fixture;
+			Scene& scene = fixture.GetScene();
+			Entity canvas = AddInteractionCanvas(scene);
+			Entity button = AddInteractionButton(scene, "Button", canvas, glm::vec2(100.0f), glm::vec2(100.0f, 50.0f));
+			button.GetComponent<UiRectComponent>().Pivot = glm::vec2(0.5f);
+			button.GetComponent<UiRectComponent>().Position = glm::vec2(150.0f, 125.0f);
+			button.AddComponent<UiRotationComponent>(UiRotationComponent{ .Angle = 90.0f });
+			const UiLayoutTable table = ComputeUiLayout(scene, glm::uvec2(400, 300));
+			REQUIRE(FindUiLayoutNode(table, button.GetUUID()) != nullptr);
+			REQUIRE(FindUiLayoutNode(table, button.GetUUID())->Min == glm::vec2(100.0f));
+
+			CHECK_FALSE(HitTestUi(scene, table, glm::vec2(110.0f, 110.0f)).Target.IsValid());
+			CHECK_FALSE(HitTestUi(scene, table, glm::vec2(190.0f, 140.0f)).Target.IsValid());
+			CHECK(HitTestUi(scene, table, glm::vec2(150.0f, 80.0f)).Target == button.GetUUID());
+			CHECK(HitTestUi(scene, table, glm::vec2(130.0f, 170.0f)).Target == button.GetUUID());
+			CHECK(HitTestUi(scene, table, glm::vec2(150.0f, 125.0f)).Widget == button.GetUUID());
+			// The turned rectangle's edges, half-open as its frame's are: x in (125, 175], y in [75, 175).
+			CHECK(HitTestUi(scene, table, glm::vec2(175.0f, 75.0f)).Target == button.GetUUID());
+			CHECK_FALSE(HitTestUi(scene, table, glm::vec2(125.0f, 100.0f)).Target.IsValid());
+
+			// 30 degrees about the top-left corner: the turned top-right corner's neighbourhood is in, the unturned one's out.
+			button.GetComponent<UiRectComponent>().Pivot = glm::vec2(0.0f);
+			button.GetComponent<UiRectComponent>().Position = glm::vec2(100.0f);
+			button.GetComponent<UiRotationComponent>().Angle = 30.0f;
+			const UiLayoutTable tilted = ComputeUiLayout(scene, glm::uvec2(400, 300));
+			// The top-right corner (200, 100) turns to (100 + 100 cos 30, 100 + 100 sin 30) = (186.6, 150): (179, 151), below the
+			// unturned rectangle, is the frame's (193.9, 104.7), inside; (198, 102), inside the unturned one, is (185.9, 52.7).
+			CHECK(HitTestUi(scene, tilted, glm::vec2(179.0f, 151.0f)).Target == button.GetUUID());
+			CHECK_FALSE(HitTestUi(scene, tilted, glm::vec2(198.0f, 102.0f)).Target.IsValid());
+			const UiLayoutNode* node = FindUiLayoutNode(tilted, button.GetUUID());
+			REQUIRE(node != nullptr);
+			CHECK(IsUiPointOverNode(scene, tilted, *node, glm::vec2(179.0f, 151.0f)));
+			CHECK_FALSE(IsUiPointOverNode(scene, tilted, *node, glm::vec2(198.0f, 102.0f)));
+		}
+
+		// A button that fills an Ellipse mask is hit inside the ellipse only; one below an Image mask by the mask's rectangle;
+		// one below an oblique Rectangle mask inside the turned square only.
+		TEST_CASE("UiInteraction: a masked element is hit only inside its nearest mask, an Image mask by its rectangle")
+		{
+			Test::SceneTestFixture fixture;
+			Scene& scene = fixture.GetScene();
+			Entity canvas = AddInteractionCanvas(scene);
+			Entity round = AddInteractionElement(scene, "Round", canvas, glm::vec2(0.0f), glm::vec2(100.0f));
+			round.AddComponent<UiMaskComponent>(UiMaskComponent{ .Shape = UiMaskShape::Ellipse });
+			Entity inRound = AddInteractionButton(scene, "InRound", round, glm::vec2(0.0f), glm::vec2(100.0f));
+			Entity picture = AddInteractionElement(scene, "Picture", canvas, glm::vec2(200.0f, 0.0f), glm::vec2(100.0f));
+			picture.AddComponent<UiImageComponent>(UiImageComponent{});
+			picture.AddComponent<UiMaskComponent>(UiMaskComponent{ .Shape = UiMaskShape::Image, .ShowGraphic = false });
+			Entity inPicture = AddInteractionButton(scene, "InPicture", picture, glm::vec2(0.0f), glm::vec2(100.0f));
+			// A Rectangle mask turned 45 degrees about its centre (50, 250): a diamond, |x - 50| + |y - 250| <= 50 sqrt 2. Its
+			// button is turned back by -45 degrees about the same point, so it stands over the square [0, 100] x [200, 300].
+			Entity diamond = AddInteractionElement(scene, "Diamond", canvas, glm::vec2(0.0f, 200.0f), glm::vec2(100.0f));
+			diamond.GetComponent<UiRectComponent>().Pivot = glm::vec2(0.5f);
+			diamond.GetComponent<UiRectComponent>().Position = glm::vec2(50.0f, 250.0f);
+			diamond.AddComponent<UiMaskComponent>(UiMaskComponent{});
+			diamond.AddComponent<UiRotationComponent>(UiRotationComponent{ .Angle = 45.0f });
+			Entity inDiamond = AddInteractionButton(scene, "InDiamond", diamond, glm::vec2(0.0f), glm::vec2(100.0f));
+			inDiamond.GetComponent<UiRectComponent>().Pivot = glm::vec2(0.5f);
+			inDiamond.GetComponent<UiRectComponent>().Position = glm::vec2(50.0f);
+			inDiamond.AddComponent<UiRotationComponent>(UiRotationComponent{ .Angle = -45.0f });
+			const UiLayoutTable table = ComputeUiLayout(scene, glm::uvec2(400, 400));
+			REQUIRE(FindUiLayoutNode(table, inRound.GetUUID())->Mask == round.GetUUID());
+			REQUIRE(FindUiLayoutNode(table, inDiamond.GetUUID())->Mask == diamond.GetUUID());
+
+			CHECK(HitTestUi(scene, table, glm::vec2(50.0f)).Target == inRound.GetUUID());
+			CHECK(HitTestUi(scene, table, glm::vec2(50.0f, 1.0f)).Target == inRound.GetUUID());
+			// The box's corner is outside the ellipse: the button is masked away there, and the mask element catches nothing.
+			CHECK_FALSE(HitTestUi(scene, table, glm::vec2(5.0f)).Target.IsValid());
+			CHECK_FALSE(HitTestUi(scene, table, glm::vec2(95.0f, 4.0f)).Target.IsValid());
+			// The Image mask's corner: by its rectangle, so the button is hit there.
+			CHECK(HitTestUi(scene, table, glm::vec2(201.0f, 1.0f)).Target == inPicture.GetUUID());
+			// The diamond: the square's button is in at its centre and near its top edge's middle, out at its corners.
+			CHECK(HitTestUi(scene, table, glm::vec2(50.0f, 250.0f)).Target == inDiamond.GetUUID());
+			CHECK(HitTestUi(scene, table, glm::vec2(50.0f, 205.0f)).Target == inDiamond.GetUUID());
+			CHECK_FALSE(HitTestUi(scene, table, glm::vec2(5.0f, 205.0f)).Target.IsValid());
+			CHECK_FALSE(HitTestUi(scene, table, glm::vec2(95.0f, 295.0f)).Target.IsValid());
+		}
+
+		// From the button "Origin" centred at (50, 50), Right goes to "Turned" by its turned centre (120, 80), a score of 130,
+		// before "Plain" at (150, 80) (160); without the turn its centre (120, 120) scores 210, so Plain wins.
+		TEST_CASE("UiInteraction: directional navigation measures the turned centres")
+		{
+			Test::SceneTestFixture fixture;
+			Scene& scene = fixture.GetScene();
+			Entity canvas = AddInteractionCanvas(scene);
+			Entity origin = AddInteractionButton(scene, "Origin", canvas, glm::vec2(40.0f), glm::vec2(20.0f));
+			Entity plain = AddInteractionButton(scene, "Plain", canvas, glm::vec2(140.0f, 70.0f), glm::vec2(20.0f));
+			Entity turned = AddInteractionButton(scene, "Turned", canvas, glm::vec2(100.0f), glm::vec2(40.0f));
+			// A quarter turn counter-clockwise about its top-left corner (100, 100) moves its centre to (120, 80).
+			turned.AddComponent<UiRotationComponent>(UiRotationComponent{ .Angle = -90.0f });
+			const UiLayoutTable table = ComputeUiLayout(scene, glm::uvec2(400, 300));
+			CHECK(FindUiNavigationTarget(scene, table, origin.GetUUID(), UiDirection::Right) == turned.GetUUID());
+			// Left from the plain button: the turned centre (120, 80) is level with it, the origin 90 pixels further.
+			CHECK(FindUiNavigationTarget(scene, table, plain.GetUUID(), UiDirection::Left) == turned.GetUUID());
+
+			turned.RemoveComponent<UiRotationComponent>();
+			const UiLayoutTable unturned = ComputeUiLayout(scene, glm::uvec2(400, 300));
+			CHECK(FindUiNavigationTarget(scene, unturned, origin.GetUUID(), UiDirection::Right) == plain.GetUUID());
 		}
 	}
 
