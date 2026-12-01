@@ -80,6 +80,10 @@ namespace Engine {
 			AddFuzzFamily(cases, "Physics.SphereCast", "Physics.SphereCast(vector.create(0,0,3), @, vector.create(0,0,-1), 10)", invalidNumbers, positiveNumbers);
 			AddFuzzFamily(cases, "Physics.OverlapSphere", "Physics.OverlapSphere(vector.zero, @)", invalidNumbers, positiveNumbers);
 			AddFuzzFamily(cases, "Physics.OverlapBox", "Physics.OverlapBox(@, vector.create(1,1,1))", invalidVectors, finiteVectors);
+			// M55 (Docs/Decisions/0075-m55-riding-and-seating.md decision 6): the capsule query's base, height and radius.
+			AddFuzzFamily(cases, "Physics.OverlapCapsule", "Physics.OverlapCapsule(@, 1.8, 0.3)", invalidVectors, finiteVectors);
+			AddFuzzFamily(cases, "Physics.OverlapCapsule", "Physics.OverlapCapsule(vector.zero, @, 0.1)", invalidNumbers, positiveNumbers);
+			AddFuzzFamily(cases, "Physics.OverlapCapsule", "Physics.OverlapCapsule(vector.zero, 20, @)", invalidNumbers, positiveNumbers);
 			AddFuzzFamily(cases, "Physics.SetGravity", "Physics.SetGravity(@)", invalidVectors, std::array<std::string_view, 1>{ "vector.zero" });
 			AddFuzzFamily(cases, "RigidBody:AddForce", "dynamic:AddForce(@)", invalidVectors, finiteVectors);
 			AddFuzzFamily(cases, "RigidBody:AddForceAtPosition", "dynamic:AddForceAtPosition(vector.create(1,0,0), @)", invalidVectors, finiteVectors);
@@ -146,7 +150,14 @@ namespace Engine {
 				// Constructor failures are intentional: malformed rotations must fail before the consuming physics call.
 				const std::string member = rotation.starts_with("Quat.") ? "Quat.New" : "Physics.OverlapBox";
 				cases.push_back({ std::format("invalid rotation {}", rotation), std::format("Physics.OverlapBox(vector.zero, vector.create(1,1,1), {})", rotation), member });
+				const std::string capsuleMember = rotation.starts_with("Quat.") ? "Quat.New" : "Physics.OverlapCapsule";
+				cases.push_back({ std::format("invalid capsule rotation {}", rotation), std::format("Physics.OverlapCapsule(vector.zero, 1.8, 0.3, {})", rotation),
+					capsuleMember });
 			}
+			// M55: a capsule without a cylinder; the ridden body's read and its wrong receiver.
+			cases.push_back({ "capsule without a cylinder", "Physics.OverlapCapsule(vector.zero, 0.6, 0.3)", "Physics.OverlapCapsule" });
+			cases.push_back({ "CharacterController:GetRideBody", "assert(character:GetRideBody() == nil)", {}, true });
+			cases.push_back({ "wrong ride-body receiver", "character.GetRideBody(dynamic)", "CharacterController:GetRideBody" });
 			cases.push_back({ "known ray hit", "local hit = Physics.Raycast(vector.create(0,0,3), vector.create(0,0,-7), 10); assert(hit and hit.Entity.Name == 'Fixed' and math.abs(hit.Distance - 2.5) < 0.001)", {}, true });
 			cases.push_back({ "zero mask excludes all", "assert(Physics.Raycast(vector.create(0,0,3), vector.create(0,0,-1), 10, 0) == nil)", {}, true });
 			cases.push_back({ "known overlap", "local hits = Physics.OverlapSphere(vector.zero, 0.6); assert(#hits == 1 and hits[1].Name == 'Fixed')", {}, true });

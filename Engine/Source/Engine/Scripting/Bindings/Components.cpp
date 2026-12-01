@@ -270,7 +270,8 @@ namespace Engine {
 			return 1;
 		}
 		// M36 (Docs/Decisions/0053-m36-contact-surfaces.md decisions 5 and 13): an entity of the character's last update, the
-		// collider it stood on (Field 0) or the owner of the body that squeezed it (Field 1), or nil.
+		// collider it stood on (Field 0) or the owner of the body that squeezed it (Field 1), or nil; M55
+		// (Docs/Decisions/0075-m55-riding-and-seating.md decision 3D): the owner of the body it rode in its last step (Field 2).
 		template<int Field>
 		static int CharacterEntityRead(ScriptCall& call)
 		{
@@ -278,7 +279,7 @@ namespace Engine {
 			auto state = ComponentPhysics(call).GetCharacterState(entity.GetUUID());
 			if (!state)
 				return Lua::RaiseError(call, state.error());
-			const UUID read = Field == 0 ? state->GroundCollider : state->SqueezedBy;
+			const UUID read = Field == 0 ? state->GroundCollider : (Field == 1 ? state->SqueezedBy : state->RideBody);
 			if (!read.IsValid())
 				Lua::PushNil(call);
 			else
@@ -558,6 +559,10 @@ namespace Engine {
 				.Method("GetSqueezingBody", Utils::CharacterEntityRead<1>, "(self: CharacterController) -> Entity?",
 					"The owner of the body that squeezed the character in its last update (the one with the lowest body handle when several did, a "
 					"deterministic choice), or nil while it is not squeezed or that entity is disabled or destroyed.",
+					read)
+				.Method("GetRideBody", Utils::CharacterEntityRead<2>, "(self: CharacterController) -> Entity?",
+					"The entity whose body the character rode in its last physics step, or nil when it rode none or that entity is disabled or "
+					"destroyed.",
 					read);
 			api.Type("AudioSource")
 				.Method("Play", Utils::SourceWrite<&AudioSystem::Play, true>, "(self: AudioSource) -> ()", "Start or restart this active source.", write)

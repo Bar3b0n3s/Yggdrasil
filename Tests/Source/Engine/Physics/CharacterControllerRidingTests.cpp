@@ -3,6 +3,7 @@
 #include "Engine/Physics/CharacterController.h"
 
 #include "Engine/Physics/PhysicsJoint.h"
+#include "Engine/Physics/PhysicsTypes.h"
 #include "Engine/Physics/PhysicsVehicle.h"
 #include "Engine/Physics/PhysicsWorld.h"
 #include "Support/PhysicsTestScene.h"
@@ -11,7 +12,9 @@
 
 #include <algorithm>
 #include <cmath>
+#include <functional>
 #include <numbers>
+#include <span>
 #include <vector>
 
 // M55's ride (Docs/Decisions/0075-m55-riding-and-seating.md decision 3B; Architecture §9.6 "Riding the ground"; Skerries'
@@ -477,6 +480,90 @@ namespace Engine {
 			BodyHandle m_Body{};
 		};
 
+		// W55.2 (Docs/Decisions/0075-m55-riding-and-seating.md decision 3E): a still sea whose surface is at y 0, of the default
+		// density (1000 kg/m^3), floating `body` for one step, as the session's buoyancy item does before the characters
+		// update; with `dry`, an application on no plane, which submerges nothing.
+		void Float(PhysicsWorld& world, BodyHandle body, bool dry = false)
+		{
+			const PhysicsFluidPlane plane{ .InWater = true, .Point = glm::vec3(0.0f), .Normal = glm::vec3(0.0f, 1.0f, 0.0f) };
+			const std::span<const PhysicsFluidPlane> planes = dry ? std::span<const PhysicsFluidPlane>() : std::span<const PhysicsFluidPlane>(&plane, 1);
+			REQUIRE(world.ApplyBuoyancy(body, planes, PhysicsBuoyancySettings{}, FixedDelta).has_value());
+		}
+
+		// How the water treats a floating body in BoardFromBeach: floated every step, floated once and then applied on no plane
+		// every step (its capacity cleared), or never applied.
+		enum class Water : uint8_t
+		{
+			Floating,
+			Cleared,
+			Never
+		};
+
+		// What BoardFromBeach measured: whether the character ever stood on the floating body, how far into its deck it walked
+		// (body-local +X), the body's farthest shift along +X, and whether the character rode it at the end.
+		struct Boarding
+		{
+			bool StoodOn = false;
+			float Across = 0.0f;
+			float Shift = 0.0f;
+			bool Riding = false;
+		};
+
+		// A beach (its top at y 0.2, for x < 0) and a floating light body of `mass` kg and `halfExtents`, its -X face 5 cm off
+		// the beach, settled for a second on the still sea. With `shelf`, a static shelf under it at its draft holds it where
+		// it floats, so it stays when the water no longer holds it up. A 70 kg character with RideGround walks from the beach
+		// towards +X at 2 m/s for up to three seconds, on across the body once it stands on it, else no farther than the beach's
+		// edge.
+		Boarding BoardFromBeach(float mass, const glm::vec3& halfExtents, Water water, bool shelf)
+		{
+			Scope<PhysicsWorld> world = CreateRidingWorld();
+			static_cast<void>(CreateBlock(*world, glm::vec3(-5.0f, 0.2f, 0.0f), glm::vec3(5.0f, 1.0f, 10.0f)));
+			static_cast<void>(CreateBlock(*world, glm::vec3(0.0f, -4.0f, 0.0f), glm::vec3(30.0f, 0.5f, 30.0f)));
+			const float draft = mass / (1000.0f * 4.0f * halfExtents.x * halfExtents.z);
+			const glm::vec3 start(0.05f + halfExtents.x, halfExtents.y - draft, 0.0f);
+			if (shelf)
+				static_cast<void>(CreateBlock(*world, glm::vec3(start.x, -draft, 0.0f), glm::vec3(halfExtents.x, 0.5f, halfExtents.z)));
+			Result<BodyHandle> created = world->CreateBody({ .Shape = CreateBoxShape(halfExtents), .Pose = { .Position = start }, .Mass = mass, .AllowSleeping = false });
+			REQUIRE_MESSAGE(created.has_value(), created.error().ToString());
+			const BodyHandle body = *created;
+			Scope<CharacterController> character = CreateRider(*world, glm::vec3(-1.5f, 0.25f, 0.0f), true);
+			for (int step = 0; step < 60; ++step)
+			{
+				if (water != Water::Never)
+					Float(*world, body, water == Water::Cleared && step > 0);
+				StepRider(*world, *character);
+			}
+			REQUIRE(character->GetGroundState().IsGrounded);
+			Boarding boarding;
+			for (int step = 0; step < 180; ++step)
+			{
+				if (water != Water::Never)
+					Float(*world, body, water == Water::Cleared);
+				// It walks on while it stands on the body, but stops at the beach's edge rather than step off into the water.
+				const CharacterGroundState before = character->GetGroundState();
+				const bool walking = (before.IsGrounded && before.GroundBody == body) || character->GetPose().Position.x < -0.05f;
+				StepRider(*world, *character, walking ? glm::vec3(2.0f, 0.0f, 0.0f) : glm::vec3(0.0f));
+				const CharacterGroundState ground = character->GetGroundState();
+				const bool onBody = ground.IsGrounded && ground.GroundBody == body;
+				boarding.StoodOn = boarding.StoodOn || onBody;
+				const PhysicsPose pose = world->GetPose(body);
+				if (onBody)
+					boarding.Across = std::max(boarding.Across, ToLocal(pose, character->GetPose().Position).x);
+				boarding.Shift = std::max(boarding.Shift, pose.Position.x - start.x);
+				// Walk across the deck and stop short of its far edge.
+				if (onBody && ToLocal(pose, character->GetPose().Position).x > halfExtents.x - 0.6f)
+					break;
+			}
+			for (int step = 0; step < 30; ++step)
+			{
+				if (water != Water::Never)
+					Float(*world, body, water == Water::Cleared);
+				StepRider(*world, *character);
+			}
+			boarding.Riding = character->GetRide().Body == body && character->GetGroundState().GroundBody == body;
+			return boarding;
+		}
+
 	}
 
 	TEST_SUITE("Physics")
@@ -767,6 +854,319 @@ namespace Engine {
 				CAPTURE(index);
 				CHECK(one[index] == none[index]);
 				CHECK(eight[index] == none[index]);
+			}
+		}
+
+		// W55.2 (Docs/Decisions/0075-m55-riding-and-seating.md decision 3E; Skerries' brief S19's dinghy): a 60 kg raft 2 m x
+		// 0.3 m x 3 m that the water could float with the character (1,800 kg of water for 130 kg) is held: the character
+		// steps from the beach onto its edge, 9 cm above the sand, walks across it and rides it.
+		TEST_CASE("CharacterController: a character steps from the beach onto a loose light raft that the water could float it on, and walks across its deck")
+		{
+			const Boarding boarding = BoardFromBeach(60.0f, glm::vec3(1.0f, 0.15f, 1.5f), Water::Floating, false);
+			CHECK(boarding.StoodOn);
+			CHECK(boarding.Across > 0.3f);
+			CHECK(boarding.Riding);
+		}
+
+		// A 5 kg barrel 0.4 m across displaces 64 kg of water whole, less than itself and the character: still debris.
+		TEST_CASE("CharacterController: a floating light body that the water could not float the character on is still pushed aside")
+		{
+			const Boarding boarding = BoardFromBeach(5.0f, glm::vec3(0.2f), Water::Floating, false);
+			CHECK_FALSE(boarding.StoodOn);
+			CHECK(boarding.Shift > 0.15f);
+		}
+
+		// The capacity is the record's (PhysicsBodyRecord::FloatCapacity, private): read through the character's held test,
+		// on a raft a submerged shelf holds at its draft, so it stays where it floats when the water stops holding it.
+		TEST_CASE("PhysicsWorld: ApplyBuoyancy records the capacity of a body it floats, and an application that submerges nothing clears it")
+		{
+			const glm::vec3 raft(1.0f, 0.15f, 1.5f);
+			CHECK(BoardFromBeach(60.0f, raft, Water::Floating, true).StoodOn);
+			CHECK_FALSE(BoardFromBeach(60.0f, raft, Water::Cleared, true).StoodOn);
+			CHECK_FALSE(BoardFromBeach(60.0f, raft, Water::Never, true).StoodOn);
+		}
+
+		// The W55.1 review's finding 1 (Docs/Decisions/0075-m55-riding-and-seating.md, the W55.1 record's review fixes): a riding
+		// update runs wholly in its deck's frame, every moving body seen with the deck's velocity taken off, so a body moving
+		// with the deck is at rest to the rider. One rider stands against the face of a second body that the deck's motion
+		// drives into it (it is neither shoved nor squeezed), another walks at 1.5 m/s into the face of one the deck's motion
+		// carries away from it (it stops at the face instead of walking into the body): a Kinematic cabin moved along a
+		// Kinematic deck's course at 5 m/s, and two 200 kg Dynamic crates carried by friction on a Hull sailing at 5 m/s.
+		TEST_CASE("CharacterController: a rider beside bodies that move with its deck is neither pushed, squeezed nor walked into")
+		{
+			// The deck-frame drift of the standing rider, the deepest the walker got into the face it walked to, and any squeeze.
+			struct Cargo
+			{
+				float Drift = 0.0f;
+				float Deepest = -1.0f;
+				bool Squeezed = false;
+			};
+			// The riders settle with everything at rest; then `start` sets the deck and its cargo going and `move` drives them each
+			// step.
+			const auto measure = [](PhysicsWorld& world, const std::function<PhysicsPose()>& deckPose, const std::function<void()>& start,
+									 const std::function<void()>& move, CharacterController& standing, CharacterController& walker, const glm::vec3& walk, const glm::vec3& face,
+									 const glm::vec3& normal)
+			{
+				for (int step = 0; step < 30; ++step)
+				{
+					standing.Update(FixedDelta, glm::vec3(0.0f), Gravity);
+					walker.Update(FixedDelta, glm::vec3(0.0f), Gravity);
+					REQUIRE(world.Step(FixedDelta, 1).has_value());
+					standing.Ride();
+					walker.Ride();
+				}
+				REQUIRE(standing.GetGroundState().IsGrounded);
+				REQUIRE(walker.GetGroundState().IsGrounded);
+				start();
+				const glm::vec3 placeStart = ToLocal(deckPose(), standing.GetPose().Position);
+				Cargo cargo;
+				for (int step = 0; step < 120; ++step)
+				{
+					move();
+					standing.Update(FixedDelta, glm::vec3(0.0f), Gravity);
+					walker.Update(FixedDelta, walk, Gravity);
+					REQUIRE(world.Step(FixedDelta, 1).has_value());
+					standing.Ride();
+					walker.Ride();
+					cargo.Squeezed = cargo.Squeezed || standing.GetSqueeze().IsSqueezed || walker.GetSqueeze().IsSqueezed;
+					const PhysicsPose deck = deckPose();
+					cargo.Drift = std::max(cargo.Drift, glm::length(ToLocal(deck, standing.GetPose().Position) - placeStart));
+					// How far the walker's capsule (radius 0.3) reaches past the face, along the face's normal (deck frame).
+					const glm::vec3 place = ToLocal(deck, walker.GetPose().Position);
+					cargo.Deepest = std::max(cargo.Deepest, glm::dot(face - place, normal) + 0.3f);
+				}
+				return cargo;
+			};
+
+			SUBCASE("a Kinematic cabin on a Kinematic deck")
+			{
+				Scope<PhysicsWorld> world = CreateRidingWorld();
+				Result<BodyHandle> deck = world->CreateBody({ .Shape = CreateBoxShape(glm::vec3(8.0f, 0.25f, 8.0f), glm::vec3(0.0f, -0.25f, 0.0f)),
+					.MotionType = PhysicsMotionType::Kinematic });
+				REQUIRE(deck.has_value());
+				// The cabin, 2 m x 2 m x 4 m, stands on the deck between x -3 and -1.
+				Result<BodyHandle> cabin = world->CreateBody({ .Shape = CreateBoxShape(glm::vec3(1.0f, 1.0f, 2.0f), glm::vec3(-2.0f, 1.0f, 0.0f)),
+					.MotionType = PhysicsMotionType::Kinematic });
+				REQUIRE(cabin.has_value());
+				// Ahead of its leading face (+X), its padding away; behind its trailing face (-X), half a metre off, walking +X.
+				Scope<CharacterController> standing = CreateRider(*world, glm::vec3(-0.68f, 0.05f, -1.0f), true);
+				Scope<CharacterController> walker = CreateRider(*world, glm::vec3(-3.8f, 0.05f, 1.0f), true);
+				int step = 0;
+				const auto move = [&world, &deck, &cabin, &step]()
+				{
+					const PhysicsPose pose{ .Position = glm::vec3(5.0f * FixedDelta * static_cast<float>(++step), 0.0f, 0.0f) };
+					world->MoveKinematic(*deck, pose, FixedDelta);
+					world->MoveKinematic(*cabin, pose, FixedDelta);
+				};
+				const Cargo cargo = measure(*world, [&world, &deck]()
+				{
+					return world->GetPose(*deck);
+				}, []() {}, move, *standing, *walker, glm::vec3(1.5f, 0.0f, 0.0f), glm::vec3(-3.0f, 0.0f, 0.0f), glm::vec3(-1.0f, 0.0f, 0.0f));
+				REQUIRE(world->GetPose(*deck).Position.x > 9.0f);
+				CHECK(cargo.Drift < 1.0e-3f);
+				CHECK(cargo.Deepest < 1.0e-3f);
+				CHECK_FALSE(cargo.Squeezed);
+			}
+			SUBCASE("Dynamic crates on a Hull")
+			{
+				Scope<PhysicsWorld> world = CreateRidingWorld();
+				const Hull hull(*world);
+				// Two 200 kg crates 1 m across, one behind the standing rider (+Z, its face at z 0.7) and one ahead of the walker
+				// (-Z, its face at z -1.5), sailing with the hull.
+				const auto crate = [&world](float z)
+				{
+					Result<BodyHandle> body = world->CreateBody({ .Shape = CreateBoxShape(glm::vec3(0.5f)),
+						.Pose = { .Position = glm::vec3(0.0f, 0.5f, z) },
+						.Mass = 200.0f,
+						.Friction = 1.0f,
+						.AllowSleeping = false });
+					REQUIRE(body.has_value());
+					return *body;
+				};
+				const BodyHandle behind = crate(1.2f);
+				const BodyHandle ahead = crate(-2.0f);
+				const auto start = [&world, &hull, behind, ahead]()
+				{
+					for (const BodyHandle body : { hull.GetBody(), behind, ahead })
+						world->SetLinearVelocity(body, glm::vec3(0.0f, 0.0f, -5.0f));
+				};
+				Scope<CharacterController> standing = CreateRider(*world, glm::vec3(0.0f, 0.05f, 0.38f), true);
+				Scope<CharacterController> walker = CreateRider(*world, glm::vec3(0.0f, 0.05f, -0.4f), true);
+				const Cargo cargo = measure(*world, [&hull]()
+				{
+					return hull.GetPose();
+				}, start, []() {}, *standing, *walker, glm::vec3(0.0f, 0.0f, -1.5f), glm::vec3(0.0f, 0.0f, -1.5f), glm::vec3(0.0f, 0.0f, 1.0f));
+				REQUIRE(hull.GetPose().Position.z < -9.0f);
+				CHECK(cargo.Drift < 1.0e-3f);
+				CHECK(cargo.Deepest < 1.0e-3f);
+				CHECK_FALSE(cargo.Squeezed);
+			}
+		}
+
+		// The W55.1 review's finding 4: the ride's bookkeeping. A deck sailing at 5 m/s along -Z (the Hull, no turn); after a
+		// second aboard, each of a teleport between the update and Ride, an update whose ride Ride never applied, and the
+		// deck's removal between the update and Ride leaves the ride unapplied: the character keeps the pose its update left.
+		TEST_CASE("CharacterController: a ride that a teleport, an update without Ride or its body's removal interrupts is never applied")
+		{
+			enum class Interruption : uint8_t
+			{
+				Teleport,
+				UpdateWithoutRide,
+				BodyRemoved
+			};
+			for (const Interruption interruption : { Interruption::Teleport, Interruption::UpdateWithoutRide, Interruption::BodyRemoved })
+			{
+				CAPTURE(static_cast<int>(interruption));
+				Scope<PhysicsWorld> world = CreateRidingWorld();
+				static_cast<void>(CreateBlock(*world, glm::vec3(0.0f, -10.0f, 0.0f), glm::vec3(50.0f, 0.5f, 50.0f)));
+				const Hull hull(*world, PhysicsDofs::TranslationX | PhysicsDofs::TranslationZ);
+				Scope<CharacterController> rider = CreateRider(*world, glm::vec3(0.4f, 0.05f, 0.5f), true);
+				Settle(*world, *rider);
+				world->SetLinearVelocity(hull.GetBody(), glm::vec3(0.0f, 0.0f, -5.0f));
+				for (int step = 0; step < 60; ++step)
+					StepRider(*world, *rider);
+				REQUIRE(rider->GetRide().Body == hull.GetBody());
+
+				rider->Update(FixedDelta, glm::vec3(0.0f), Gravity);
+				const PhysicsPose updated = rider->GetPose();
+				switch (interruption)
+				{
+					case Interruption::Teleport:
+					{
+						rider->SetPose(updated);
+						REQUIRE(world->Step(FixedDelta, 1).has_value());
+						rider->Ride();
+						break;
+					}
+					case Interruption::UpdateWithoutRide:
+					{
+						REQUIRE(world->Step(FixedDelta, 1).has_value());
+						// The next update drops the ride the last one recorded: it names no ridden body until its own Ride.
+						rider->Update(FixedDelta, glm::vec3(0.0f), Gravity);
+						CHECK_FALSE(rider->GetRide().Body.IsValid());
+						// That update walked against the deck where it stood, so the deck's step it missed is not given back.
+						CHECK(std::abs(rider->GetPose().Position.z - updated.Position.z) < 1.0e-4f);
+						break;
+					}
+					case Interruption::BodyRemoved:
+					{
+						world->DestroyBody(hull.GetBody());
+						REQUIRE(world->Step(FixedDelta, 1).has_value());
+						rider->Ride();
+						break;
+					}
+				}
+				CHECK_FALSE(rider->GetRide().Body.IsValid());
+				CHECK(std::abs(rider->GetPose().Position.z - updated.Position.z) < 1.0e-4f);
+			}
+		}
+
+		// The W55.1 review's finding 4: stepping off a deck onto other ground is not carried that step (the update ended on
+		// the other ground), and turning RideGround off in the air keeps the flight's momentum (it is the character's velocity,
+		// not riding state).
+		TEST_CASE("CharacterController: a step off a deck onto other ground is not carried and RideGround turned off in the air keeps the air momentum")
+		{
+			SUBCASE("a step off onto a jetty")
+			{
+				// A Kinematic deck sailing along +Z at 2 m/s beside a static jetty at its height (x < -3): the rider walks off
+				// the deck's -X edge onto the jetty.
+				Scope<PhysicsWorld> world = CreateRidingWorld();
+				static_cast<void>(CreateBlock(*world, glm::vec3(-13.0f, 0.0f, 0.0f), glm::vec3(10.0f, 0.5f, 50.0f)));
+				Result<BodyHandle> deck = world->CreateBody({ .Shape = CreateBoxShape(glm::vec3(2.95f, 0.25f, 20.0f), glm::vec3(0.0f, -0.25f, 0.0f)),
+					.MotionType = PhysicsMotionType::Kinematic });
+				REQUIRE(deck.has_value());
+				Scope<CharacterController> rider = CreateRider(*world, glm::vec3(-1.5f, 0.05f, 0.0f), true);
+				int step = 0;
+				const auto sail = [&world, &deck, &step]()
+				{
+					world->MoveKinematic(*deck, PhysicsPose{ .Position = glm::vec3(0.0f, 0.0f, 2.0f * FixedDelta * static_cast<float>(++step)) }, FixedDelta);
+				};
+				for (int settle = 0; settle < 30; ++settle)
+				{
+					sail();
+					StepRider(*world, *rider);
+				}
+				REQUIRE(rider->GetRide().Body == *deck);
+				bool steppedOff = false;
+				for (int walk = 0; walk < 120 && !steppedOff; ++walk)
+				{
+					sail();
+					const float z = rider->GetPose().Position.z;
+					StepRider(*world, *rider, glm::vec3(-1.5f, 0.0f, 0.0f));
+					const CharacterGroundState ground = rider->GetGroundState();
+					steppedOff = ground.IsGrounded && ground.GroundBody != *deck;
+					if (steppedOff)
+					{
+						// The update that ended on the jetty rode nothing.
+						CHECK_FALSE(rider->GetRide().Body.IsValid());
+						CHECK(std::abs(rider->GetPose().Position.z - z) < 1.0e-4f);
+					}
+					else
+					{
+						CHECK(rider->GetRide().Body == *deck);
+						CHECK(rider->GetPose().Position.z - z == doctest::Approx(2.0f * FixedDelta).epsilon(1.0e-3));
+					}
+				}
+				CHECK(steppedOff);
+			}
+			SUBCASE("RideGround turned off in the air")
+			{
+				Scope<PhysicsWorld> world = CreateRidingWorld();
+				const Hull hull(*world, PhysicsDofs::TranslationX | PhysicsDofs::TranslationZ);
+				Scope<CharacterController> rider = CreateRider(*world, glm::vec3(0.4f, 0.05f, 0.5f), true);
+				Settle(*world, *rider);
+				world->SetLinearVelocity(hull.GetBody(), glm::vec3(0.0f, 0.0f, -5.0f));
+				for (int step = 0; step < 30; ++step)
+					StepRider(*world, *rider);
+				StepRider(*world, *rider, glm::vec3(0.0f, 5.0f, 0.0f));
+				rider->SetRideGround(false);
+				const glm::vec3 momentum = rider->GetRide().AirMomentum;
+				REQUIRE(momentum.z < -4.99f);
+				const float z = rider->GetPose().Position.z;
+				StepRider(*world, *rider);
+				CHECK(rider->GetRide().AirMomentum == momentum);
+				CHECK(rider->GetPose().Position.z - z == doctest::Approx(-5.0f * FixedDelta).epsilon(1.0e-3));
+			}
+		}
+
+		// The lead's decision on the W55.1 review's follow-ups (Docs/Decisions/0075-m55-riding-and-seating.md, the W55.2 record):
+		// a light body jointed, directly or through joined bodies, to a body the water holds is held too, as one jointed to the
+		// world is. A 25 kg plank fixed on a floating 400 kg hull (9,000 kg of water whole) carries a rider with RideGround; a
+		// plank fixed to a hull that floats nothing (no buoyancy, resting on the sea bed) is loose and carries none.
+		TEST_CASE("CharacterController: a light plank jointed to a body the water holds is held and ridden")
+		{
+			for (const bool floating : { true, false })
+			{
+				CAPTURE(floating);
+				Scope<PhysicsWorld> world = CreateRidingWorld();
+				static_cast<void>(CreateBlock(*world, glm::vec3(0.0f, -0.03f, 0.0f), glm::vec3(20.0f, 0.5f, 20.0f)));
+				const glm::vec3 hullHalf(1.5f, 0.25f, 3.0f);
+				Result<BodyHandle> hull = world->CreateBody(
+					{ .Shape = CreateBoxShape(hullHalf), .Pose = { .Position = glm::vec3(0.0f, 0.22f, 0.0f) }, .Mass = 400.0f, .AllowSleeping = false });
+				REQUIRE(hull.has_value());
+				Result<BodyHandle> plank = world->CreateBody({ .Shape = CreateBoxShape(glm::vec3(0.5f, 0.05f, 1.0f)),
+					.Pose = { .Position = glm::vec3(0.0f, 0.52f, 0.0f) },
+					.Mass = 25.0f,
+					.AllowSleeping = false });
+				REQUIRE(plank.has_value());
+				const PhysicsJointDescription fixed{ .Type = PhysicsJointType::Fixed,
+					.Body = *plank,
+					.ConnectedBody = *hull,
+					.Frame = { .Point = glm::vec3(0.0f) },
+					.ConnectedFrame = { .Point = glm::vec3(0.0f, 0.3f, 0.0f) } };
+				REQUIRE(world->CreateJoint(fixed).has_value());
+				Scope<CharacterController> rider = CreateRider(*world, glm::vec3(0.0f, 0.62f, 0.0f), true);
+				for (int step = 0; step < 90; ++step)
+				{
+					if (floating)
+						Float(*world, *hull);
+					StepRider(*world, *rider);
+				}
+				REQUIRE(rider->GetGroundState().IsGrounded);
+				REQUIRE(rider->GetGroundState().GroundBody == *plank);
+				CHECK(rider->GetRide().Body.IsValid() == floating);
+				if (floating)
+					CHECK(rider->GetRide().Body == *plank);
 			}
 		}
 	}

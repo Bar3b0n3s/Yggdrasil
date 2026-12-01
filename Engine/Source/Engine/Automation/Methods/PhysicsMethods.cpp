@@ -149,6 +149,10 @@ namespace Engine {
 				if (report->Character->SqueezedBy.IsValid())
 					result.SqueezedBy = Utils::SummarizeEntityId(context, scene, report->Character->SqueezedBy);
 				result.LastMove = report->Character->LastMove == CharacterMoveMode::Free ? "Free" : "Walk";
+				// M55: the ride.
+				if (report->Character->RideBody.IsValid())
+					result.RideBody = Utils::SummarizeEntityId(context, scene, report->Character->RideBody);
+				result.AirMomentum = report->Character->AirMomentum;
 			}
 			result.CenterOfMass = report->CenterOfMass;
 			// M47: the buoyancy item's last application.
@@ -300,6 +304,14 @@ namespace Engine {
 				"\"Free\" when a character's last update was a free move (CharacterController:MoveFree while the character was not grounded "
 				"as the update began: on walkable ground and not leaving it faster than 0.1 m/s), so it can read \"Free\" beside grounded true "
 				"in the update that lands; \"Walk\" otherwise; empty for other bodies.")
+			.Field("rideBody", &PhysicsBodyInfoResult::RideBody,
+				"The owner of the body a character rode in its last physics step (CharacterController.RideGround), as "
+				"CharacterController:GetRideBody reads it; empty when it rode none, for other bodies, and when that entity is disabled or "
+				"destroyed.")
+			.Field("airMomentum", &PhysicsBodyInfoResult::AirMomentum,
+				"A character's air momentum in m/s: the horizontal velocity a ride that ended in the air (a jump or a step off the body it "
+				"rode) left it, which each of its updates in the air adds until it lands, is teleported or makes a free move; zero otherwise "
+				"and for other bodies.")
 			.Field("tick", &PhysicsBodyInfoResult::Tick, "The play session's tick when the body was read.");
 
 		// M37 (Docs/Decisions/0054-m37-joints.md decision 10).

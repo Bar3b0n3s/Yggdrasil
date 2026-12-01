@@ -281,6 +281,8 @@ return true
 				{ "CharacterController.GetGroundCollider", "holders.CharacterController.CharacterController:GetGroundCollider()" },
 				{ "CharacterController.IsSqueezed", "holders.CharacterController.CharacterController:IsSqueezed()" },
 				{ "CharacterController.GetSqueezingBody", "holders.CharacterController.CharacterController:GetSqueezingBody()" },
+				// M55 (Docs/Decisions/0075-m55-riding-and-seating.md decision 3D).
+				{ "CharacterController.GetRideBody", "holders.CharacterController.CharacterController:GetRideBody()" },
 				{ "AudioSource.IsPlaying", "holders.AudioSource.AudioSource:IsPlaying()" },
 				// M37 (Docs/Decisions/0054-m37-joints.md decision 8): the joints' readings of the physics.
 				{ "HingeJoint.GetAngle", "holders.HingeJoint.HingeJoint:GetAngle()" },

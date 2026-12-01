@@ -33,8 +33,13 @@
 // to loose light bodies. A light body is held when any live joint, whatever its type and settings (a slider's free
 // travel and a distance joint's slack included), joins it to the world or to a Static or Kinematic body, directly or
 // through joined Dynamic bodies: a rope bridge's plank or a hinged ramp, and also a tethered crate or a cart on a rail.
-// The character walks up a held light body's walkable slopes and steps onto its edges within StepHeight from any ground,
-// as onto a heavy body, and every other rule above holds for it. A light body joined only to Dynamic bodies (to other
+// M55 (Docs/Decisions/0075-m55-riding-and-seating.md decision 3E; Skerries' briefs S13 and S19): a light body is also held
+// when the water holds it up with room for the character: its last buoyancy application (PhysicsWorld::ApplyBuoyancy)
+// submerged part of it, and the water it would displace whole (BuoyancyScale * Density * its total volume, in kg) is at
+// least its mass plus the character's Mass: a raft or a dinghy, not a floating barrel or plank too small to float the
+// character; and a light body that joints join, directly or through joined Dynamic bodies, to a body the water holds so (a
+// plank fixed on a floating hull), as one joined to the world. The character walks up a held light body's walkable slopes and steps onto its edges within StepHeight from any
+// ground, as onto a heavy body, and every other rule above holds for it. A light body joined only to Dynamic bodies (to other
 // light bodies, or to a hub whose translation is locked) is loose. Characters still block each other through their
 // inner bodies.
 // What that leaves (§9.6, Docs/Backlog.md §6): a light body moving into a character is stopped by the character's push,
@@ -73,23 +78,27 @@
 //
 // Riding (M55, Docs/Decisions/0075-m55-riding-and-seating.md decision 3B; Skerries' brief S13). With RideGround, a
 // character grounded on a rideable body rides it: a Kinematic body that is not a character's inner body, a Dynamic body not
-// lighter than the character, or a lighter one that joints hold (the p9s-s19 record above); never a Static body, a sensor,
+// lighter than the character, or a lighter one that joints or the water hold (above); never a Static body, a sensor,
 // another character or a loose light body. "Grounded" is the update's own test, on that body: Jolt's OnGround with it as
 // the ground of the last update, and the character not leaving it faster than 0.1 m/s, relative to the body itself when the
 // last update rode it and ended on it (the character's velocity is then the deck's frame's), else relative to the body's
-// velocity at the character; a teleport (SetPose) since the last update rides nothing. The update sees the ridden body at
-// rest (the recorder's OnAdjustBodyVelocity, through which Jolt reads every body velocity it uses), so the body's velocity
-// reaches none of the character's contact planes, its supporting contact or its ground velocity: the character walks
-// against the deck as it stands before the step, the body never pushes or squeezes it, and InheritGroundVelocity adds
-// nothing; a collider surface's velocity still carries it. After the world step, Ride moves the character rigidly with the
-// body's pose change over the step (its base b becomes P1 P0^-1 b, P0 the body's pose after the update, P1 its pose now) and
-// turns its rotation by that change's turn about the up axis, unswept, when the update rode the body and ended on it or in
-// the air (not on another ground). A ride that ended in the air (a jump, a step off the deck) gives the character the ride's
-// velocity at its base over the step: its vertical part joins the character's velocity once, and its horizontal part is
-// kept as air momentum, added to the horizontal velocity of every later update in the air (through the clamp to
-// MaxCharacterSpeed) until an update ends on walkable ground (grounded as above, by the ground's velocity), the character is
-// teleported (SetPose) or makes a free move, which takes the desired velocity whole. A rider's velocity (GetVelocity) is
-// relative to the body it rides, and so is its ground velocity (GetGroundState) on it.
+// velocity at the character (none for a light body, whose velocity an update never gives); a teleport (SetPose) since the
+// last update rides nothing. The update runs wholly in the ridden body's frame: the recorder's OnAdjustBodyVelocity,
+// through which Jolt reads every body velocity it uses, reports every moving body (Dynamic or Kinematic, not a character's
+// inner body) with the ridden body's velocity at it taken off, so the ridden body is at rest and so is whatever moves with it
+// (cargo, a jointed hatch, a cabin carried along). Its velocity reaches none of the character's contact planes, its
+// supporting contact, its ground velocity, its pushes or its squeeze: the character walks against the deck and its cargo as
+// they stand before the step, they never push or squeeze it, and InheritGroundVelocity adds nothing; a collider surface's
+// velocity still carries it. A Static body keeps its zero velocity, so a jetty the deck passes is met as at rest (the
+// unswept ride's limit, Docs/Backlog.md §6). After the world step, Ride moves the character rigidly with the body's pose
+// change over the step (its base b becomes P1 P0^-1 b, P0 the body's pose after the update, P1 its pose now) and turns its
+// rotation by that change's turn about the up axis, unswept, when the update rode the body and ended on it or in the air (not
+// on another ground). A ride that ended in the air (a jump, a step off the deck) gives the character the ride's velocity at
+// its base over the step: its vertical part joins the character's velocity once, and its horizontal part is kept as air
+// momentum, added to the horizontal velocity of every later update in the air (through the clamp to MaxCharacterSpeed)
+// until an update ends on walkable ground (grounded as above, by the ground's velocity), the character is teleported
+// (SetPose) or makes a free move, which takes the desired velocity whole. A rider's velocity (GetVelocity) is relative to the
+// body it rides, and so is its ground velocity (GetGroundState) on it.
 //
 // Frozen by the M11 contract (Docs/Decisions/0014-m11-decisions.md decision 8); M34 changes what it documents of Mass,
 // Update and the inner body, reviewed as a change to a frozen interface (ADR 0049 decision 1); M36 adds the ground's body,
@@ -97,8 +106,9 @@
 // CharacterMoveMode, Update's mode and GetLastMove and changes what it documents of light bodies, reviewed as such a
 // change too (ADR 0066 decisions 3 and 4 and its W48.1 record); the p9s-s19 record of ADR 0067 changes what it documents
 // of light bodies that joints hold, with no signature changed; M55 adds CharacterControllerDescription::RideGround,
-// CharacterRide, Ride, GetRide and SetRideGround and changes what Update, SetPose and GetVelocity document, reviewed as such
-// a change too (Docs/Decisions/0075-m55-riding-and-seating.md decision 3B).
+// CharacterRide, Ride, GetRide and SetRideGround and changes what Mass, CharacterGroundState::GroundVelocity, Update, SetPose
+// and GetVelocity document, and what it documents of light bodies the water holds, reviewed as such a change too
+// (Docs/Decisions/0075-m55-riding-and-seating.md decisions 3B and 3E).
 
 namespace Engine {
 
@@ -137,10 +147,10 @@ namespace Engine {
 		float StepHeight = 0.3f;
 		// Kilograms in (0, MaxPhysicsMass]: how hard the character pushes Dynamic bodies (at most Mass * 9.81 N, M34), which
 		// Dynamic bodies are light for it (a mass below Mass: they support the character standing on them, M48, and never
-		// push, launch or carry it, but M55's ride of one a joint holds; the character pushes such a body aside rather than
-		// climb it unless a joint holds it, the p9s-s19 record; see the file comment), and the weight it puts on a Dynamic
-		// body it stands on (at most that body's own weight, and capped per update so no body's velocity can overflow, see
-		// Update).
+		// push, launch or carry it, but M55's ride of a held one; the character pushes such a body aside rather than climb it
+		// unless joints or the water hold it, the p9s-s19 record and M55; see the file comment), and the weight it puts on a
+		// Dynamic body it stands on (at most that body's own weight, and capped per update so no body's velocity can overflow,
+		// see Update).
 		float Mass = 70.0f;
 		// The project layer of the character and its inner body (< the world's layer count).
 		uint32_t Layer = 0;

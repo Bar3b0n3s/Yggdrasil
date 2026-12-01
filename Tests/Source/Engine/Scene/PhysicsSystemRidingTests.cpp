@@ -3,10 +3,13 @@
 #include "Engine/Scene/PhysicsSystem.h"
 
 #include "Engine/Physics/CharacterController.h"
+#include "Engine/Physics/PhysicsShape.h"
 #include "Engine/Scene/Components/BoxColliderComponent.h"
+#include "Engine/Scene/Components/BuoyancyComponent.h"
 #include "Engine/Scene/Components/CharacterControllerComponent.h"
 #include "Engine/Scene/Components/RigidBodyComponent.h"
 #include "Engine/Scene/Components/TransformComponent.h"
+#include "Engine/Scene/Components/WaterComponent.h"
 #include "Engine/Scene/Scene.h"
 #include "Support/PhysicsTestScene.h"
 #include "Support/SubSceneTestWorld.h"
@@ -16,12 +19,17 @@
 #include <algorithm>
 #include <cmath>
 #include <functional>
+#include <limits>
+#include <numbers>
+#include <optional>
 #include <string>
 #include <utility>
+#include <vector>
 
-// M55's ride in the play session (Docs/Decisions/0075-m55-riding-and-seating.md decision 3C; Architecture §9.6 "Riding the
-// ground"): CharacterControllerComponent::RideGround switched in place, the ride before the character's write-back in
-// PostStep, the air momentum in the state hash, and a rider's ground going away.
+// M55's ride in the play session (Docs/Decisions/0075-m55-riding-and-seating.md decisions 3C to 3E; Architecture §9.6
+// "Riding the ground"): CharacterControllerComponent::RideGround switched in place, the ride before the character's
+// write-back in PostStep, the air momentum in the state hash, a rider's ground going away, a body the water holds no longer
+// once its Buoyancy goes, and OverlapCapsule.
 
 namespace Engine {
 
@@ -313,6 +321,130 @@ namespace Engine {
 				}
 				CHECK(GetPlayerPose(session).Position.y < -1.0f);
 			}
+		}
+
+		// W55.2 (Docs/Decisions/0075-m55-riding-and-seating.md decision 3E): a 60 kg raft afloat on a still sea, lighter than
+		// the character but able to float it, its translation locked but for its height (so a push cannot move it) and a
+		// shelf under it at its draft (so it stays where it floats without buoyancy). With its Buoyancy the character walks
+		// from the beach up onto it; its Buoyancy removed before the character reaches it, item 4c clears its capacity and the
+		// raft is loose debris, a wall the character stops against.
+		TEST_CASE("PhysicsSystem: a body whose Buoyancy is removed is no longer held by the water")
+		{
+			for (const bool removed : { false, true })
+			{
+				CAPTURE(removed);
+				Test::SceneTestFixture fixture;
+				Scene& scene = fixture.GetScene();
+				scene.CreateEntity("Sea").AddComponent<WaterComponent>(WaterComponent{});
+				static_cast<void>(Test::AddBoxBody(scene, "Beach", glm::vec3(-5.0f, -0.8f, 0.0f), glm::vec3(5.0f, 1.0f, 10.0f), BodyType::Static));
+				static_cast<void>(Test::AddBoxBody(scene, "Shelf", glm::vec3(1.05f, -0.51f, 0.0f), glm::vec3(1.0f, 0.5f, 1.5f), BodyType::Static));
+				Entity raft = Test::AddBoxBody(scene, "Raft", glm::vec3(1.05f, 0.14f, 0.0f), glm::vec3(1.0f, 0.15f, 1.5f), BodyType::Dynamic);
+				Test::PatchRigidBody(raft, [](RigidBodyComponent& body)
+				{
+					body.Mass = 60.0f;
+					body.LockTranslation = glm::bvec3(true, false, true);
+					body.LockRotation = glm::bvec3(true);
+				});
+				raft.AddComponent<BuoyancyComponent>();
+				Entity player = scene.CreateEntity("Player");
+				player.Patch<TransformComponent>([](TransformComponent& transform)
+				{
+					transform.Translation = glm::vec3(-1.5f, 0.25f, 0.0f);
+				});
+				player.AddComponent<CharacterControllerComponent>(CharacterControllerComponent{ .RideGround = true });
+				FixedActions walker([removed](PlaySession& session, uint64_t tick)
+				{
+					if (removed && tick == 30)
+						session.GetScene().FindEntityByPath("/Raft").RemoveComponent<BuoyancyComponent>();
+					if (tick >= 60)
+						REQUIRE(session.GetPhysics().MoveCharacter(Test::GetEntityId(session.GetScene(), "/Player"), glm::vec3(2.0f, 0.0f, 0.0f)).has_value());
+				});
+				Scope<PlaySession> session = StartRidingSession(fixture, &walker);
+				const UUID raftId = Test::GetEntityId(session->GetScene(), "/Raft");
+				bool stoodOn = false;
+				for (int tick = 0; tick < 150; ++tick)
+				{
+					session->Tick();
+					stoodOn = stoodOn || GetPlayerState(*session).GroundCollider == raftId;
+				}
+				CHECK(stoodOn == !removed);
+				CHECK((GetPlayerPose(*session).Position.x > 0.5f) == !removed);
+			}
+		}
+
+		// W55.2 (decision 3D): a CharacterController's capsule (base, total height, radius) along the rotation's up axis.
+		TEST_CASE("PhysicsSystem: OverlapCapsule reports the colliders a capsule standing on its base overlaps, sorted by UUID, within a layer mask")
+		{
+			Test::SceneTestFixture fixture;
+			Scene& scene = fixture.GetScene();
+			static_cast<void>(Test::AddGround(scene));
+			Entity near = Test::AddBoxBody(scene, "Near", glm::vec3(2.0f, 0.5f, 0.0f), glm::vec3(0.5f), BodyType::Static);
+			Entity far = Test::AddBoxBody(scene, "Far", glm::vec3(3.5f, 0.5f, 0.0f), glm::vec3(0.5f), BodyType::Dynamic);
+			Entity door = Test::AddBoxBody(scene, "Door", glm::vec3(2.0f, 2.5f, 0.0f), glm::vec3(0.5f), std::nullopt);
+			door.Patch<BoxColliderComponent>([](BoxColliderComponent& collider)
+			{
+				collider.IsTrigger = true;
+			});
+			Scope<PlaySession> session = StartRidingSession(fixture, nullptr);
+			const PhysicsSystem& physics = session->GetPhysics();
+			const glm::quat identity(1.0f, 0.0f, 0.0f, 0.0f);
+			const auto entities = [](const Result<std::vector<PhysicsOverlapHit>>& hits)
+			{
+				REQUIRE_MESSAGE(hits.has_value(), (hits ? "" : hits.error().ToString()));
+				std::vector<UUID> found;
+				for (const PhysicsOverlapHit& hit : *hits)
+				{
+					CHECK(hit.Body == hit.Entity);
+					found.push_back(hit.Entity);
+				}
+				CHECK(std::is_sorted(found.begin(), found.end()));
+				return found;
+			};
+			// Standing 1 cm above the ground at Near: Near alone (the ground below the capsule's base is not met).
+			CHECK(entities(physics.OverlapCapsule(glm::vec3(2.0f, 0.01f, 0.0f), 1.8f, 0.3f, identity)) == std::vector<UUID>{ near.GetUUID() });
+			// Between the two crates, its head in the door's trigger: every query sees sensors.
+			std::vector<UUID> both{ near.GetUUID(), far.GetUUID(), door.GetUUID() };
+			std::sort(both.begin(), both.end());
+			CHECK(entities(physics.OverlapCapsule(glm::vec3(2.75f, 0.01f, 0.0f), 2.2f, 0.3f, identity)) == both);
+			// Standing beside Far it meets nothing; laid along -X (turned a quarter about Z) from the same base, Far.
+			CHECK(entities(physics.OverlapCapsule(glm::vec3(5.0f, 0.6f, 0.0f), 1.8f, 0.3f, identity)).empty());
+			const glm::quat lying = glm::angleAxis(0.5f * std::numbers::pi_v<float>, glm::vec3(0.0f, 0.0f, 1.0f));
+			CHECK(entities(physics.OverlapCapsule(glm::vec3(5.0f, 0.6f, 0.0f), 1.8f, 0.3f, lying)) == std::vector<UUID>{ far.GetUUID() });
+			// The layer mask: none of the session's layers, nothing.
+			CHECK(entities(physics.OverlapCapsule(glm::vec3(2.75f, 0.01f, 0.0f), 2.2f, 0.3f, identity, 0)).empty());
+		}
+
+		TEST_CASE("PhysicsSystem: OverlapCapsule refuses a capsule without a cylinder and non-finite or out-of-range input")
+		{
+			Test::SceneTestFixture fixture;
+			static_cast<void>(Test::AddGround(fixture.GetScene()));
+			Scope<PlaySession> session = StartRidingSession(fixture, nullptr);
+			const PhysicsSystem& physics = session->GetPhysics();
+			const glm::quat identity(1.0f, 0.0f, 0.0f, 0.0f);
+			const float nan = std::numeric_limits<float>::quiet_NaN();
+			const float largest = PhysicsShape::MaxColliderSize / 2.0f;
+			const auto refused = [](const Result<std::vector<PhysicsOverlapHit>>& hits)
+			{
+				return !hits.has_value() && hits.error().GetCode() == ErrorCode::InvalidArgument;
+			};
+			// No cylinder: the height at most twice the radius.
+			CHECK(refused(physics.OverlapCapsule(glm::vec3(0.0f, 1.0f, 0.0f), 0.6f, 0.3f, identity)));
+			CHECK(refused(physics.OverlapCapsule(glm::vec3(0.0f, 1.0f, 0.0f), 0.5f, 0.3f, identity)));
+			CHECK(physics.OverlapCapsule(glm::vec3(0.0f, 1.0f, 0.0f), 0.61f, 0.3f, identity).has_value());
+			// Not finite.
+			CHECK(refused(physics.OverlapCapsule(glm::vec3(nan, 1.0f, 0.0f), 1.8f, 0.3f, identity)));
+			CHECK(refused(physics.OverlapCapsule(glm::vec3(0.0f, 1.0f, 0.0f), nan, 0.3f, identity)));
+			CHECK(refused(physics.OverlapCapsule(glm::vec3(0.0f, 1.0f, 0.0f), 1.8f, nan, identity)));
+			CHECK(refused(physics.OverlapCapsule(glm::vec3(0.0f, 1.0f, 0.0f), 1.8f, 0.3f, glm::quat(nan, 0.0f, 0.0f, 0.0f))));
+			CHECK(refused(physics.OverlapCapsule(glm::vec3(0.0f, 1.0f, 0.0f), 1.8f, 0.3f, glm::quat(0.0f, 0.0f, 0.0f, 0.0f))));
+			// Out of range: a radius or half height beyond a collider's, a base or centre beyond MaxPhysicsCoordinate.
+			CHECK(refused(physics.OverlapCapsule(glm::vec3(0.0f, 1.0f, 0.0f), 1.8f, PhysicsShape::MinColliderSize / 4.0f, identity)));
+			CHECK(refused(physics.OverlapCapsule(glm::vec3(0.0f, 1.0f, 0.0f), 4.0f * largest, 0.3f, identity)));
+			CHECK(refused(physics.OverlapCapsule(glm::vec3(0.0f, 1.0f, 0.0f), 3.0f * largest, 1.01f * largest, identity)));
+			CHECK(refused(physics.OverlapCapsule(glm::vec3(1.0e30f, 1.0f, 0.0f), 1.8f, 0.3f, identity)));
+			// A base in range whose capsule's centre is not.
+			CHECK(refused(physics.OverlapCapsule(glm::vec3(0.0f, MaxPhysicsCoordinate, 0.0f), 2.0f * largest, 0.3f, identity)));
+			CHECK(physics.OverlapCapsule(glm::vec3(0.0f, MaxPhysicsCoordinate - 2.0f * largest, 0.0f), 2.0f * largest, 0.3f, identity).has_value());
 		}
 	}
 

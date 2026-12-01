@@ -112,17 +112,34 @@ namespace Engine {
 			const auto mask = QueryMask(call, 3);
 			return PushOverlap(call, physics.OverlapSphere(center, radius, mask));
 		}
+		// A query's optional rotation at `index` (identity when absent), normalized in double precision; a zero or non-finite
+		// one stays not finite, which the query refuses.
+		static glm::quat QueryRotation(ScriptCall& call, int index)
+		{
+			const glm::quat input = Lua::IsNoneOrNil(call, index) ? glm::quat(1, 0, 0, 0) : Lua::Check<glm::quat>(call, index);
+			const glm::dquat rotation{ static_cast<double>(input.w), static_cast<double>(input.x), static_cast<double>(input.y), static_cast<double>(input.z) };
+			const auto unit = rotation / std::sqrt(glm::dot(rotation, rotation));
+			return glm::quat{ static_cast<float>(unit.w), static_cast<float>(unit.x), static_cast<float>(unit.y), static_cast<float>(unit.z) };
+		}
 		static int PhysicsOverlapBox(ScriptCall& call)
 		{
 			auto& physics = ScriptPhysics(call);
 			const auto center = Lua::Check<glm::vec3>(call, 1);
 			const auto halfExtents = Lua::Check<glm::vec3>(call, 2);
-			const glm::quat input = Lua::IsNoneOrNil(call, 3) ? glm::quat(1, 0, 0, 0) : Lua::Check<glm::quat>(call, 3);
-			const glm::dquat rotation{ static_cast<double>(input.w), static_cast<double>(input.x), static_cast<double>(input.y), static_cast<double>(input.z) };
-			const auto unit = rotation / std::sqrt(glm::dot(rotation, rotation));
-			const glm::quat normalized{ static_cast<float>(unit.w), static_cast<float>(unit.x), static_cast<float>(unit.y), static_cast<float>(unit.z) };
+			const glm::quat rotation = QueryRotation(call, 3);
 			const auto mask = QueryMask(call, 4);
-			return PushOverlap(call, physics.OverlapBox(center, halfExtents, normalized, mask));
+			return PushOverlap(call, physics.OverlapBox(center, halfExtents, rotation, mask));
+		}
+		// M55 (Docs/Decisions/0075-m55-riding-and-seating.md decision 3D): a CharacterController's capsule standing on its base.
+		static int PhysicsOverlapCapsule(ScriptCall& call)
+		{
+			auto& physics = ScriptPhysics(call);
+			const auto base = Lua::Check<glm::vec3>(call, 1);
+			const float height = Lua::Check<float>(call, 2);
+			const float radius = Lua::Check<float>(call, 3);
+			const glm::quat rotation = QueryRotation(call, 4);
+			const auto mask = QueryMask(call, 5);
+			return PushOverlap(call, physics.OverlapCapsule(base, height, radius, rotation, mask));
 		}
 		template<bool Collider>
 		static int PhysicsBounds(ScriptCall& call)
@@ -229,6 +246,10 @@ namespace Engine {
 				.Function("SphereCast", Utils::PhysicsSphereCast, "(origin: vector, radius: number, direction: vector, maxDistance: number, layerMask: number?) -> RaycastHit?", "Closest swept sphere hit; radius obeys collider size bounds.", read)
 				.Function("OverlapSphere", Utils::PhysicsOverlapSphere, "(center: vector, radius: number, layerMask: number?) -> {Entity}", "Unique overlapping collider entities sorted by UUID.", read)
 				.Function("OverlapBox", Utils::PhysicsOverlapBox, "(center: vector, halfExtents: vector, rotation: Quat?, layerMask: number?) -> {Entity}", "Unique overlapping collider entities sorted by UUID; default identity rotation.", read)
+				.Function("OverlapCapsule", Utils::PhysicsOverlapCapsule, "(base: vector, height: number, radius: number, rotation: Quat?, layerMask: number?) -> {Entity}",
+					"Unique overlapping collider entities sorted by UUID, of a capsule standing on base along the rotation's up axis (default identity), "
+					"height its total height and radius its radius, as a CharacterController's.",
+					read)
 				.Function("GetBodyBounds", Utils::PhysicsBounds<false>, "(entity: Entity) -> (vector?, vector?)", "World AABB of the body's complete compound, or nil if no body is owned.", read)
 				.Function("GetColliderBounds", Utils::PhysicsBounds<true>, "(entity: Entity) -> (vector?, vector?)", "World AABB of this entity's collider sub-shapes, or nil if absent.", read)
 				.Function("GetSurface", Utils::PhysicsGetSurface, "(collider: Entity?) -> SurfaceInfo?",

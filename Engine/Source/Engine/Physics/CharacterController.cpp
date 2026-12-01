@@ -58,9 +58,10 @@
 // recovery hold the character on top within ExtendedUpdate; the lift moves the character and never becomes its
 // velocity, which Update sets before the move as for any ground. The p9s-s19 record
 // (Docs/Decisions/0067-phase-9-setup-skerries-follow-ups.md): the recorder's wall and WalkStairs's refusal apply only to
-// loose light bodies, debris the character pushes aside; a held light body (CharacterContactRecorder::IsHeldByJoints: any
-// live joint to the world or to a Static or Kinematic body, directly or through joined Dynamic bodies, whatever its type
-// and limits) is walked up and stepped onto as any ground, and keeps every other light-body rule.
+// loose light bodies, debris the character pushes aside; a held light body (CharacterContactRecorder::IsHeld: any live
+// joint to the world or to a Static or Kinematic body, directly or through joined Dynamic bodies, whatever its type and
+// limits; M55, Docs/Decisions/0075-m55-riding-and-seating.md decision 3E: or the water, which floats it with room for the
+// character) is walked up and stepped onto as any ground, and keeps every other light-body rule.
 //
 // Contacts. A CharacterContactRecorder records the character's contacts during ExtendedUpdate; Update then appends each as
 // a ContactEvent with FromCharacter, BodyA the inner body, ColliderA 0 (the capsule is the character's only collider) and
@@ -403,7 +404,7 @@ namespace Engine {
 
 		// M55: whether the character may ride `body` (CharacterController.h's "Riding"): a Kinematic body that is not a
 		// character's inner body (the Character kind's object layer), a Dynamic body not lighter than the character, or a
-		// lighter one that joints hold; never a Static body, a sensor or a body that no longer exists.
+		// lighter one that joints or the water hold; never a Static body, a sensor or a body that no longer exists.
 		[[nodiscard]] bool IsRideable(const JPH::BodyID& body)
 		{
 			if (body.IsInvalid())
@@ -420,7 +421,7 @@ namespace Engine {
 					return GetPhysicsObjectKind(static_cast<PhysicsObjectLayer>(ground.GetObjectLayer())) != PhysicsObjectKind::Character;
 				light = IsLighterThanCharacter(ground, Character->GetMass());
 			}
-			return !light || Contacts->IsHeldByJoints(body);
+			return !light || Contacts->IsHeld(body, Character->GetMass());
 		}
 
 		// Whether a character moving at `velocity` leaves a ground moving at `groundVelocity` (the update's grounded test).
@@ -465,7 +466,8 @@ namespace Engine {
 		{
 			const bool steep = contact.mHadCollision && !contact.mWasDiscarded && contact.mSurfaceNormal.Dot(velocity - contact.mLinearVelocity) < 0.0f
 				&& Character->IsSlopeTooSteep(contact.mSurfaceNormal);
-			return steep && !(contact.mMotionTypeB == JPH::EMotionType::Dynamic && IsLightBody(contact.mBodyB) && !Contacts->IsHeldByJoints(contact.mBodyB));
+			return steep
+				&& !(contact.mMotionTypeB == JPH::EMotionType::Dynamic && IsLightBody(contact.mBodyB) && !Contacts->IsHeld(contact.mBodyB, Character->GetMass()));
 		}
 
 		// The stair step of CharacterVirtual::ExtendedUpdate, which Update runs with its own stairs off: when the update
@@ -711,7 +713,7 @@ namespace Engine {
 		// The character's ID only matters between characters, which never collide here; it is the inner body's, so it is
 		// deterministic too.
 		settings.mID = JPH::CharacterID(inner->GetValue());
-		state.Contacts = CreateScope<CharacterContactRecorder>(world.m_State->System->GetBodyLockInterfaceNoLock(), world.m_State->Joints);
+		state.Contacts = CreateScope<CharacterContactRecorder>(world.m_State->System->GetBodyLockInterfaceNoLock(), world.m_State->Joints, world.m_State->Bodies);
 		state.Character = CreateScope<JPH::CharacterVirtual>(&settings, Detail::ToJolt(description.Pose.Position), Detail::ToJoltRotation(rotation),
 			description.UserData, world.m_State->System.get());
 		state.Character->SetListener(state.Contacts.get());
@@ -815,8 +817,17 @@ namespace Engine {
 		const Utils::CharacterBodyFilter bodyFilter(Detail::ToJoltBodyID(state.InnerBody).value_or(JPH::BodyID()), state.Group);
 		const JPH::ShapeFilter shapeFilter;
 		const JPH::RVec3 previousPosition = character.GetPosition();
-		// M55: the ridden body is at rest to the character for the whole update, its stair step included.
-		state.Contacts->SetRiddenBody(ridden);
+		// M55: the update runs in the ridden body's frame for its whole length, its stair step included: the recorder takes
+		// the body's velocity and centre of mass as the update begins (the W55.1 review's finding 1).
+		if (riding)
+		{
+			const JPH::BodyLockRead lock(system.GetBodyLockInterfaceNoLock(), ridden);
+			if (lock.SucceededAndIsInBroadPhase())
+			{
+				const JPH::Body& deck = lock.GetBody();
+				state.Contacts->SetRiddenBody(ridden, deck.GetLinearVelocity(), deck.GetAngularVelocity(), deck.GetCenterOfMassPosition());
+			}
+		}
 		// No gravity reaches Jolt, whose only use of it is the weight on the ground: PushGround puts that weight below.
 		character.ExtendedUpdate(deltaTime, JPH::Vec3::sZero(), update, broadPhaseFilter, objectLayerFilter, bodyFilter, shapeFilter,
 			*state.World->m_State->TempAllocator);

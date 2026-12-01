@@ -54,7 +54,8 @@
 // (Docs/Decisions/0054-m37-joints.md decision 2); M44 appends BodyDescription::MassOverride and the centres of mass and
 // vehicles sections (Docs/Decisions/0062-m44-wheeled-vehicles.md decision 3); M47 appends ApplyBuoyancy
 // (Physics/PhysicsBuoyancy.h; Docs/Decisions/0065-m47-water.md decision 3); M49 adds CreateBodies after CreateBody
-// (Docs/Decisions/0068-m49-scatter.md decision 3G); each reviewed as a change to a frozen interface.
+// (Docs/Decisions/0068-m49-scatter.md decision 3G); M55 documents ApplyBuoyancy's float capacity
+// (Docs/Decisions/0075-m55-riding-and-seating.md decision 3E); each reviewed as a change to a frozen interface.
 
 namespace Engine {
 
@@ -462,6 +463,10 @@ namespace Engine {
 		// GravityFactor, and a body with GravityFactor 0 feels no buoyancy); the fluid velocity is the planes' velocities
 		// weighted by their colliders' submerged volumes. The result gives the volumes, each plane's among them. A body with
 		// nothing submerged gets no impulse. It wakes no body: the caller wakes one whose water changed (PreStep's wake rule).
+		// M55 (Docs/Decisions/0075-m55-riding-and-seating.md decision 3E): each application records the body's float capacity,
+		// the water it would displace whole (BuoyancyScale * Density * its total volume, in kg) when it submerged part of it,
+		// else 0, so an application on no plane clears it; a character's held test reads it (CharacterController.h: a light
+		// body whose capacity is at least its mass plus the character's is held by the water).
 		// Errors, with nothing applied: InvalidArgument for a handle that names no live body, a body that is not Dynamic, a
 		// body that cannot translate (every translation axis locked, so Jolt's inverse mass is 0 and its buoyancy would divide
 		// by it), a plane in water with a non-finite member, a point beyond MaxPhysicsCoordinate or a normal that is not unit,
