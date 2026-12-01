@@ -152,7 +152,7 @@ return Script.Define("Crushable", Crushable)
 **Seating** is a recipe, with no engine state: take the character out of the physics while it sits, parent it to the seat, and put it back at the first free exit point.
 1. **Sit.** Keep the `CharacterController` fields the game sets, `RemoveComponent("CharacterController")`, then `SetParent(seat, false)` with the seat's local pose, in that order (a live character under a moving parent simulates in world space and is written back through the parent, so it would not follow the seat). The character, its `Animator` included, follows the seat through the hierarchy and is interpolated as any child of a body.
 2. **Seated.** It has no inner body: triggers, casts and overlaps do not see it, and its `CharacterController` is nil. Its trigger colliders stay its own; give a passenger no solid collider, which would join the vehicle's body and change its mass. Make the seat an unscaled node: a seated character renders with its seat's scale.
-3. **Stand.** For each exit point in order: a ray down for the ground there (triggers left out), then `Physics.OverlapCapsule(ground + up × clearance, Height, Radius)` with the triggers among its hits left out; the first with no solid hit is free. A hit names the collider entity, not which of its colliders, so a hit is a trigger only when every collider on its entity is one (a crate without its own `RigidBody`, holding a solid box and an interaction trigger, blocks). Then `SetParent(nil, false)` (the character keeps its own scale, not the seat's), the ground point, the seat's yaw (the twist about up of its rotation: `Quat.New(0, q.y, 0, q.w):Normalized()`), and `AddComponent("CharacterController", kept)`. The new character is not grounded in its first update. With no free exit point the character stays seated.
+3. **Stand.** For each exit point in order: a ray down for the ground there (triggers left out), then `Physics.OverlapCapsule(ground + up × clearance, Height, Radius)` with the triggers among its hits left out; the first with no solid hit is free. A hit names the collider entity, not which of its colliders, so a hit is a trigger only when it is not a character or a terrain (whose solid shape is no collider component) and every collider on its entity is one (a crate without its own `RigidBody` holding a solid box and an interaction trigger blocks, and so does a character carrying a pickup trigger). Then `SetParent(nil, false)` (the character keeps its own scale, not the seat's), the ground point raised by `clearance` (where the capsule was checked), the seat's yaw (the twist about up of its rotation: `Quat.New(0, q.y, 0, q.w):Normalized()`), and `AddComponent("CharacterController", kept)`. The new character is not grounded in its first update. With no free exit point the character stays seated.
 4. **A seat that goes** (its vehicle destroyed, or its island unloaded, which leaves a seated world character at the world's root where the seat last was): the script sees its seat gone and stands by step 3 from where the character is.
 
 Seating changes the hierarchy, so the next physics step recomposes the scene once; the vehicle keeps its body and its drive. `Physics.OverlapCapsule(base, height, radius, rotation?, layerMask?)` takes a `CharacterController`'s capsule: standing on `base` along the rotation's up axis, `height` its total height (above twice `radius`).
@@ -165,8 +165,12 @@ local Seating = {}
 local FIELDS = { "Height", "Radius", "MaxSlopeAngle", "StepHeight", "Mass", "GravityFactor", "Layer", "InheritGroundVelocity", "RideGround" }
 local COLLIDERS = { "BoxCollider", "SphereCollider", "CapsuleCollider", "MeshCollider" }
 
--- A hit names the collider entity, not which of its colliders: it is a trigger only when every collider it holds is one.
+-- A hit names the collider entity, not which of its colliders: it is a trigger only when it is no character or terrain
+-- (whose solid shape is no collider component) and every collider it holds is one.
 local function isTrigger(entity: Entity): boolean
+	if (entity :: any).CharacterController ~= nil or (entity :: any).TerrainCollider ~= nil then
+		return false
+	end
 	local found = false
 	for _, name in COLLIDERS do
 		local collider = (entity :: any)[name]

@@ -5,8 +5,12 @@ local Seating = {}
 local FIELDS = { "Height", "Radius", "MaxSlopeAngle", "StepHeight", "Mass", "GravityFactor", "Layer", "InheritGroundVelocity", "RideGround" }
 local COLLIDERS = { "BoxCollider", "SphereCollider", "CapsuleCollider", "MeshCollider" }
 
--- A hit names the collider entity, not which of its colliders: it is a trigger only when every collider it holds is one.
+-- A hit names the collider entity, not which of its colliders: it is a trigger only when it is no character or terrain
+-- (whose solid shape is no collider component) and every collider it holds is one.
 local function isTrigger(entity: Entity): boolean
+	if (entity :: any).CharacterController ~= nil or (entity :: any).TerrainCollider ~= nil then
+		return false
+	end
 	local found = false
 	for _, name in COLLIDERS do
 		local collider = (entity :: any)[name]

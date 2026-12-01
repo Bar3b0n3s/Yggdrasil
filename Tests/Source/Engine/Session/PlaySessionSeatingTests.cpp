@@ -49,8 +49,12 @@ local Seating = {}
 local FIELDS = { "Height", "Radius", "MaxSlopeAngle", "StepHeight", "Mass", "GravityFactor", "Layer", "InheritGroundVelocity", "RideGround" }
 local COLLIDERS = { "BoxCollider", "SphereCollider", "CapsuleCollider", "MeshCollider" }
 
--- A hit names the collider entity, not which of its colliders: it is a trigger only when every collider it holds is one.
+-- A hit names the collider entity, not which of its colliders: it is a trigger only when it is no character or terrain
+-- (whose solid shape is no collider component) and every collider it holds is one.
 local function isTrigger(entity: Entity): boolean
+	if (entity :: any).CharacterController ~= nil or (entity :: any).TerrainCollider ~= nil then
+		return false
+	end
 	local found = false
 	for _, name in COLLIDERS do
 		local collider = (entity :: any)[name]
@@ -341,6 +345,59 @@ return Script.Define("Driver", Driver)
 			const Result<PhysicsCharacterState> state = session.GetPhysics().GetCharacterState(standing.GetUUID());
 			REQUIRE(state.has_value());
 			CHECK(state->IsGrounded);
+		}
+
+		// The W55.3 review's finding 1: a hit names the collider entity, so a character carrying a trigger collider of its own
+		// (a pickup radius) was left out as a trigger, and an exit point where it stood read as free. The recipe counts an
+		// entity with a CharacterController or a TerrainCollider as solid: with a crate on the left exit and such a bystander
+		// on the right one, the seated driver stands at the exit behind the buggy.
+		TEST_CASE("PlaySession: the seating recipe counts a character that carries a trigger collider as blocking an exit point")
+		{
+			Test::SubSceneSessionWorld world;
+			REQUIRE(world.Fixture.AddScript(DriverScript, "Assets/Scripts/Driver.luau", std::string(DriverSource)));
+			Scene& scene = world.Fixture.GetScene();
+			static_cast<void>(Test::AddGround(scene));
+			static_cast<void>(AddBuggy(scene, glm::vec3(0.0f, 1.0f, 0.0f)));
+			Entity driver = scene.CreateEntity("Driver");
+			driver.Patch<TransformComponent>([](TransformComponent& transform)
+			{
+				transform.Translation = glm::vec3(4.0f, 0.05f, 0.0f);
+			});
+			driver.AddComponent<CharacterControllerComponent>(CharacterControllerComponent{ .Height = 1.7f, .RideGround = true });
+			driver.AddComponent<ScriptComponent>(Test::MakeSubSceneScript(DriverScript));
+			FixedActions place([](PlaySession& session, uint64_t tick)
+			{
+				Scene& play = session.GetScene();
+				if (tick == 60)
+				{
+					const glm::vec3 left(GetWorldMatrix(session, "/Buggy/ExitLeft")[3]);
+					static_cast<void>(Test::AddBoxBody(play, "Crate", glm::vec3(left.x, 1.0f, left.z), glm::vec3(0.5f, 1.0f, 0.5f), BodyType::Static));
+					const glm::vec3 right(GetWorldMatrix(session, "/Buggy/ExitRight")[3]);
+					Entity bystander = play.CreateEntity("Bystander");
+					bystander.Patch<TransformComponent>([&right](TransformComponent& transform)
+					{
+						transform.Translation = glm::vec3(right.x, 0.05f, right.z);
+					});
+					bystander.AddComponent<CharacterControllerComponent>(CharacterControllerComponent{});
+					bystander.AddComponent<SphereColliderComponent>(SphereColliderComponent{ .Radius = 1.0f, .IsTrigger = true });
+				}
+				if (tick == 70)
+					static_cast<void>(play.CreateEntity("Stop"));
+			});
+			PlaySessionSpecification specification = world.MakeSpecification();
+			specification.Observer = &place;
+			Result<Scope<PlaySession>> started = PlaySession::CreateFromScene(specification, world.Fixture.GetScene());
+			REQUIRE_MESSAGE(started.has_value(), (started ? "" : started.error().ToString()));
+			PlaySession& session = **started;
+			session.SetExtractionEnabled(false);
+			Test::RunTicks(session, 90);
+			REQUIRE_MESSAGE(session.GetScriptErrors().GetErrors().empty(), Test::DescribeSubSceneErrors(session));
+			const Entity standing = session.GetScene().FindEntityByPath("/Driver");
+			REQUIRE(standing.IsValid());
+			REQUIRE(standing.HasComponent<CharacterControllerComponent>());
+			const glm::vec3 stood(GetWorldMatrix(session, "/Driver")[3]);
+			const glm::vec3 back(GetWorldMatrix(session, "/Buggy/ExitBack")[3]);
+			CHECK(glm::length(glm::vec2(stood.x - back.x, stood.z - back.z)) < 0.05f);
 		}
 
 		// M50 moves a world entity whose parent is an island member to the world's root at its world transform when the island

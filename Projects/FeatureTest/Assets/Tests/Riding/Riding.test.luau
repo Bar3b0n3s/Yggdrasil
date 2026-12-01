@@ -3,8 +3,8 @@
 -- decision 3I; Riding.jsonl, IdSeed 5201; Skerries' brief S13). Riding.scene holds a calm Ocean, the Sea, with a swell
 -- to switch on (WaveScale); a 400 kg buoyant Hull that its Helm sails round a 10 m circle at 5 m/s off the plateau's cliff,
 -- with a Rider, a Walker and a Jumper on its deck; a Kinematic Turntable with its Spinner; a 650 kg Buggy with a Seat, three
--- exit points (ExitLeft, ExitRight, ExitBack) and a trigger at each door, at the foot of an 18 degree Ramp up to the
--- Plateau, where Crates line the left of its road; the Cartographer beside the buggy; a loose 60 kg Raft afloat off the
+-- exit points (ExitLeft, ExitRight, ExitBack) and a trigger at each door, on the flat 85 m before an 18 degree Ramp up
+-- to the Plateau, where Crates line the left of its road; the Cartographer beside the buggy; a loose 60 kg Raft afloat off the
 -- beach, with its Boarder ashore, and a 5 kg floating Barrel with its Pusher. Every character has RideGround and the
 -- Character layer, which does not collide with itself. Each case starts the scene afresh (Isolation "Case").
 local Support = require("../Api/Support")
