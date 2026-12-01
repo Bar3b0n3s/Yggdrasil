@@ -7,6 +7,8 @@
 #define MESHOPTIMIZER_NO_SIMD
 #define UNIBREAK_UTF_TYPES_DEFINED
 #undef UB_LB25_OPT_HACK
+#define VERBLIB_IMPLEMENTATION
+#define verblib_max_sample_rate_multiplier 2
 // Control: a per-translation-unit operator switch is allowed.
 #define IMGUI_DEFINE_MATH_OPERATORS
 
