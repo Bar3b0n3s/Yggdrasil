@@ -273,15 +273,58 @@ float4 EvaluateClouds(float3 direction, float3 eye, float2 offset, float r)
 	return float4(color * alpha, alpha);
 }
 
+// The stars' twilight (Docs/Decisions/0073-phase-10-setup-follow-ups.md, the p10s-stars record): the Sun's elevation
+// schedules it, and the sky's luminance along the ray against the zenith's delays it on the sky's bright side.
+//   - No star while the Sun stands above SkyStarsTwilightStart (-6 degrees, civil twilight's end).
+//   - Below it the stars grow over SkyStarsDarkSpan degrees where the sky is no brighter than the zenith (full at -12,
+//     nautical twilight's end), and over up to SkyStarsGlowSpan where it is SkyStarsGlowStops stops brighter or more (full
+//     at -18, astronomical twilight's end): a smoothstep of the elevation's progress through the span.
+//   - The luminances are compared above SkyStarsGlowFloor times the Sun's illuminance, where the sky-view LUT's half floats
+//     still hold them: a ray darker than that counts as dark as the zenith.
+//   - A Sun light that lights nothing (none, or a black one) brings no twilight: the stars show by the night's rule alone.
+static const float SkyStarsTwilightStart = -6.0;
+static const float SkyStarsDarkSpan = 6.0;
+static const float SkyStarsGlowSpan = 12.0;
+static const float SkyStarsGlowStops = 5.0;
+static const float SkyStarsGlowFloor = 1e-8;
+
+float GetSkyLuminance(float3 radiance)
+{
+	return dot(radiance, float3(0.2126, 0.7152, 0.0722));
+}
+
+// How much of their strength the stars show in the twilight, 0 to 1, along a ray whose sky has luminance `skyLuminance`
+// (the camera's sky-view LUT at radius `r`, before Intensity).
+float GetStarsTwilight(float skyLuminance, float r)
+{
+	const float sunLuminance = GetSkyLuminance(Sky.SunIlluminance);
+	if (sunLuminance <= 0.0)
+		return 1.0;
+	const float elevation = degrees(asin(clamp(Sky.SunDirection.y, -1.0, 1.0)));
+	if (elevation >= SkyStarsTwilightStart)
+		return 0.0;
+	if (elevation <= SkyStarsTwilightStart - SkyStarsGlowSpan)
+		return 1.0;
+	const float darkest = SkyStarsGlowFloor * sunLuminance;
+	const float zenith = GetSkyLuminance(SampleSkyView(float3(0.0, 1.0, 0.0), r));
+	const float glow = saturate(log2(max(skyLuminance, darkest) / max(zenith, darkest)) / SkyStarsGlowStops);
+	const float progress = saturate((SkyStarsTwilightStart - elevation) / lerp(SkyStarsDarkSpan, SkyStarsGlowSpan, glow));
+	return progress * progress * (3.0 - 2.0 * progress);
+}
+
 // The stars along `direction`: cells of a cube grid in the stars' frame (Sky.StarFrame), about one in SkyStarDensity holding
 // a star at a hashed place with a hashed brightness and tint, generated in code as the blue noise is; Stars times their
-// brightness, faded as the sky's own luminance `skyLuminance` rises.
+// brightness, times their twilight (GetStarsTwilight), faded as the sky's own luminance `skyLuminance` rises (a bright
+// moon's glow at night).
 static const uint SkyStarCells = 512;
 static const float SkyStarDensity = 0.06;
 
-float3 EvaluateStars(float3 direction, float skyLuminance)
+float3 EvaluateStars(float3 direction, float skyLuminance, float r)
 {
 	if (Sky.Stars <= 0.0)
+		return float3(0.0, 0.0, 0.0);
+	const float twilight = GetStarsTwilight(skyLuminance, r);
+	if (twilight <= 0.0)
 		return float3(0.0, 0.0, 0.0);
 	const float3 celestial = float3(dot(Sky.StarFrame0.xyz, direction), dot(Sky.StarFrame1.xyz, direction), dot(Sky.StarFrame2.xyz, direction));
 	const float3 magnitude = abs(celestial);
@@ -312,7 +355,7 @@ float3 EvaluateStars(float3 direction, float skyLuminance)
 	const float brightness = pow(HashSkyUnit(seed ^ 0x2545f491u), 6.0) * 2.0 + 0.02;
 	const float tint = HashSkyUnit(seed ^ 0x68e31da4u);
 	const float3 color = lerp(float3(1.0, 0.8, 0.6), float3(0.7, 0.8, 1.0), tint);
-	const float fade = saturate(1.0 - skyLuminance * 20.0);
+	const float fade = twilight * saturate(1.0 - skyLuminance * 20.0);
 	return color * (brightness * Sky.Stars * 0.05 * exp(-distance * distance * 8.0) * fade);
 }
 
@@ -563,7 +606,7 @@ float4 PSMain(SkyVaryings input) : SV_Target0
 	const float3 direction = normalize(ray);
 	const float r = Sky.BottomRadius + Sky.CameraAltitude;
 	float3 radiance = SampleSkyView(direction, r);
-	const float skyLuminance = dot(radiance, float3(0.2126, 0.7152, 0.0722));
+	const float skyLuminance = GetSkyLuminance(radiance);
 	if (direction.y > 0.0)
 	{
 		// An orthographic view's one direction would magnify a disc or a star over the whole background, so it draws neither;
@@ -572,7 +615,7 @@ float4 PSMain(SkyVaryings input) : SV_Target0
 		{
 			const bool behindMoon = Sky.HasMoon != 0 && dot(direction, Sky.MoonDirection) > Sky.MoonCosRadius;
 			if (!behindMoon)
-				radiance += EvaluateStars(direction, skyLuminance);
+				radiance += EvaluateStars(direction, skyLuminance, r);
 			radiance += EvaluateMoon(direction, r) + EvaluateSunDisc(direction, r);
 		}
 	}
