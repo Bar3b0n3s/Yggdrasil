@@ -9,7 +9,7 @@
 		"DirectionalLight": 1,
 		"Environment": 1,
 		"PostProcess": 2,
-		"Terrain": 1
+		"Terrain": 2
 	},
 	"Entities": [
 		{
@@ -129,7 +129,11 @@
 							"Tint": [0.3, 0.48, 0.18],
 							"Tiling": 8,
 							"Roughness": 0.9,
-							"Metallic": 0
+							"Metallic": 0,
+							"Triplanar": false,
+							"Surface": "",
+							"Friction": 0.5,
+							"Restitution": 0
 						},
 						{
 							"BaseColorMap": null,
@@ -137,7 +141,11 @@
 							"Tint": [0.3, 0.26, 0.22],
 							"Tiling": 4,
 							"Roughness": 0.95,
-							"Metallic": 0
+							"Metallic": 0,
+							"Triplanar": false,
+							"Surface": "",
+							"Friction": 0.5,
+							"Restitution": 0
 						},
 						{
 							"BaseColorMap": null,
@@ -145,7 +153,11 @@
 							"Tint": [0.76, 0.66, 0.45],
 							"Tiling": 4,
 							"Roughness": 0.9,
-							"Metallic": 0
+							"Metallic": 0,
+							"Triplanar": false,
+							"Surface": "",
+							"Friction": 0.5,
+							"Restitution": 0
 						},
 						{
 							"BaseColorMap": null,
@@ -153,12 +165,20 @@
 							"Tint": [0.92, 0.94, 0.96],
 							"Tiling": 4,
 							"Roughness": 0.6,
-							"Metallic": 0
+							"Metallic": 0,
+							"Triplanar": false,
+							"Surface": "",
+							"Friction": 0.5,
+							"Restitution": 0
 						}
 					],
 					"SplatMap": "801fdc378adf372b",
+					"SplatMap2": null,
 					"ReceiveShadows": true,
-					"LodBias": 0.25
+					"CastShadows": true,
+					"LodBias": 0.25,
+					"ShadowLodOffset": 0,
+					"TriplanarSlope": 50
 				}
 			}
 		}

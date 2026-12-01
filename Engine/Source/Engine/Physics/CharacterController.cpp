@@ -344,6 +344,8 @@ namespace Engine {
 		BodyHandle GroundBody{};
 		uint32_t GroundCollider = 0;
 		std::optional<glm::vec3> GroundSurfaceVelocity{};
+		// M54: the terrain layer of the ground's cell (CharacterGroundState::GroundLayer).
+		uint32_t GroundLayer = NoTerrainLayer;
 
 		// M36 W36.2: the squeeze of the last update (GetSqueeze).
 		CharacterSqueeze Squeeze{};
@@ -860,11 +862,16 @@ namespace Engine {
 		state.GroundBody = BodyHandle();
 		state.GroundCollider = 0;
 		state.GroundSurfaceVelocity.reset();
+		state.GroundLayer = NoTerrainLayer;
 		if (character.GetGroundState() == JPH::CharacterBase::EGroundState::OnGround && !character.GetGroundBodyID().IsInvalid())
 		{
 			const State::GroundColliderInfo ground = state.FindGroundCollider(character.GetGroundBodyID(), character.GetGroundSubShapeID());
 			state.GroundBody = Detail::ToBodyHandle(character.GetGroundBodyID());
 			state.GroundCollider = ground.Collider;
+			// M54: the terrain layer of the ground's height field cell (Detail::ResolveSubShapeLayer), or none.
+			const JPH::BodyLockRead groundLock(state.World->m_State->System->GetBodyLockInterfaceNoLock(), character.GetGroundBodyID());
+			if (groundLock.SucceededAndIsInBroadPhase())
+				state.GroundLayer = Detail::ResolveSubShapeLayer(*groundLock.GetBody().GetShape(), character.GetGroundSubShapeID());
 			if (!state.IsLightBody(character.GetGroundBodyID()) && ground.SurfaceVelocity.has_value())
 				state.GroundSurfaceVelocity = Utils::AlongGround(*ground.SurfaceVelocity, character.GetGroundNormal(), character.GetUp());
 		}
@@ -984,7 +991,8 @@ namespace Engine {
 			.GroundNormal = usable ? Detail::ToGlm(normal.Normalized()) : glm::vec3(0.0f, 1.0f, 0.0f),
 			.GroundVelocity = groundVelocity,
 			.GroundBody = m_State->GroundBody,
-			.GroundCollider = m_State->GroundCollider };
+			.GroundCollider = m_State->GroundCollider,
+			.GroundLayer = m_State->GroundLayer };
 	}
 
 	CharacterSqueeze CharacterController::GetSqueeze() const

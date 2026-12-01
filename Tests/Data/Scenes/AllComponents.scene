@@ -36,7 +36,7 @@
 		"UiRawImage": 1,
 		"Animator": 1,
 		"AnimatorIk": 1,
-		"Terrain": 1,
+		"Terrain": 2,
 		"Foliage": 1,
 		"Water": 1,
 		"Buoyancy": 1
@@ -574,10 +574,27 @@
 					"Heightfield": null,
 					"Size": [16, 16],
 					"HeightScale": 4,
-					"Layers": [],
+					"Layers": [
+						{
+							"BaseColorMap": null,
+							"NormalMap": null,
+							"Tint": [0.6, 0.55, 0.5],
+							"Tiling": 3,
+							"Roughness": 0.85,
+							"Metallic": 0,
+							"Triplanar": true,
+							"Surface": "rock",
+							"Friction": 0.9,
+							"Restitution": 0.05
+						}
+					],
 					"SplatMap": null,
+					"SplatMap2": null,
 					"ReceiveShadows": true,
-					"LodBias": 1
+					"CastShadows": true,
+					"LodBias": 1,
+					"ShadowLodOffset": 1,
+					"TriplanarSlope": 40
 				},
 				"Foliage": {
 					"Instances": null,

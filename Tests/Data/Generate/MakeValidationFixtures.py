@@ -102,7 +102,7 @@ COMPONENT_ORDER = [
 ]
 
 # The registered version of each component above 1 ("ComponentVersions"); every other component is at version 1.
-COMPONENT_VERSIONS = {"Prefab": 2, "PointLight": 2, "Script": 2, "PostProcess": 2}
+COMPONENT_VERSIONS = {"Prefab": 2, "PointLight": 2, "Script": 2, "PostProcess": 2, "Terrain": 2}
 
 # ---------------------------------------------------------------------------------------------------------------------
 # Canonical JSON (the JsonWriter form of Architecture §6: tabs, LF, scalar arrays on one line, final newline)
@@ -1252,6 +1252,23 @@ return Script.Define("Jumper", Jumper)
     item.entities.append(entity("e000000000000003", "Hud", {"Transform": transform(), "UiCanvas": {}}))
     item.entities.append(entity("e000000000000004", "Minimap", {
         "Transform": transform(), "UiRect": ui_rect(), "UiMask": {"Shape": "Image"}}, parent="e000000000000003"))
+
+    # M54 (Docs/Decisions/0074-m54-terrain-for-islands.md decision 3K): a Terrain on a flat heightfield holding five
+    # layers but no SplatMap2, which alone weighs the fifth.
+    item = fixture("TERRAIN_LAYER_UNWEIGHTED")
+    item.add("Project/Assets/Terrain/Flat.heightfield", heightfield(3))
+    item.add_json("Project/Assets/Terrain/Flat.heightfield.meta",
+                  meta("3a7e00000000001b", "Heightfield", "Heightfield"))
+    item.entities.append(entity("e000000000000003", "Island", {
+        "Transform": transform(), "Terrain": {"Heightfield": "3a7e00000000001b", "Layers": [{}, {}, {}, {}, {}]}}))
+
+    # M54: a Terrain whose second layer names a surface, on an entity without a TerrainCollider.
+    item = fixture("TERRAIN_SURFACE_UNUSED")
+    item.add("Project/Assets/Terrain/Flat.heightfield", heightfield(3))
+    item.add_json("Project/Assets/Terrain/Flat.heightfield.meta",
+                  meta("3a7e00000000001c", "Heightfield", "Heightfield"))
+    item.entities.append(entity("e000000000000003", "Island", {
+        "Transform": transform(), "Terrain": {"Heightfield": "3a7e00000000001c", "Layers": [{}, {"Surface": "rock"}]}}))
 
     return fixtures
 

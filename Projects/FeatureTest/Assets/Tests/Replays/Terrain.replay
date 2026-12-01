@@ -50,7 +50,7 @@
 				"Hash": "d1e4d7824f0e5f45",
 				"Components": {
 					"Transform": "029f14141ee291b1",
-					"Terrain": "480483f26ebd71f9",
+					"Terrain": "4da2812d7970b93d",
 					"TerrainCollider": "696e81ae0562b675"
 				}
 			}
@@ -66,7 +66,7 @@
 				"Handle": "449197254b5d0af8",
 				"Path": "Assets/Heightfields/Terrain/Ramp16.heightfield",
 				"Type": "Heightfield",
-				"Hash": "e1d4ee321e614911"
+				"Hash": "589d5b90518949f4"
 			},
 			{
 				"Handle": "d2c55c35633199ba",
@@ -99,21 +99,21 @@
 	"Checkpoints": [
 		{
 			"Tick": 60,
-			"StateHash": "1a12fcf89d049e30"
+			"StateHash": "aa7665da43b2dc54"
 		},
 		{
 			"Tick": 120,
-			"StateHash": "254835bd2d31b989"
+			"StateHash": "0747a131935060a4"
 		},
 		{
 			"Tick": 180,
-			"StateHash": "74d89b7c08aa2caf"
+			"StateHash": "1f51942ebcb0687b"
 		},
 		{
 			"Tick": 240,
-			"StateHash": "1fdc2d7c1d055fd9"
+			"StateHash": "0a7c8c548b2c41a9"
 		}
 	],
 	"FinalTick": 256,
-	"FinalStateHash": "1fc4d7ae2ba0f82b"
+	"FinalStateHash": "120961c8fa6905ed"
 }

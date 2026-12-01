@@ -227,6 +227,37 @@ namespace Engine {
 			CHECK(ReadProjectBytes(editor, taken) == stranger);
 			CHECK(ReadProjectBytes(editor, path) == bytes);
 		}
+
+		// M54 (Docs/Decisions/0074-m54-terrain-for-islands.md decision 3G): EditFoliage reads the Terrain's SplatMap2 beside its
+		// SplatMap, so a layer that grows on terrain layer 5 alone (which only the second map weighs) fills where terrain.edit
+		// painted it, and nowhere else.
+		TEST_CASE("FoliageEditing: a Fill grows on the layers the terrain's second splat map weighs")
+		{
+			Test::AutomationFixture setup("FoliageSecondSplatMap");
+			EditorContext& editor = setup.GetEditor();
+			const UUID grove = CreateFoliage(setup, "Grove");
+			const Json layers = Json::array({ Json::object(), Json::object(), Json::object(), Json::object(), Json::object(), Json::object() });
+			const Json foliage{ { "Layers",
+				Json::array({ Json{ { "Mesh", "engine://Meshes/Cube" }, { "Spacing", 2 }, { "Seed", 3 }, { "LayerDensities", Json::array({ 0, 0, 0, 0, 0, 1 }) } } }) } };
+			CallOrFail(setup, "entity.update",
+				Json{ { "entity", grove.ToString() }, { "components", Json{ { "Terrain", Json{ { "Layers", layers } } }, { "Foliage", foliage } } } });
+			// Layer 5 painted over the terrain's +X half (local x from 16 m): the first paint makes both splat maps.
+			const Json painted = CallOrFail(setup, "terrain.edit",
+				Json{ { "entity", grove.ToString() }, { "tool", "Paint" }, { "layer", 5 }, { "radius", 8 }, { "strength", 1 },
+					{ "points", Json::array({ Json::array({ 10 + 2 * 24, 2, -6 + 2 * 8 }), Json::array({ 10 + 2 * 24, 2, -6 + 2 * 24 }) }) } });
+			REQUIRE(painted["createdSplatMap2"] == Json(true));
+			const FoliageStroke fill{ .Tool = FoliageTool::Fill, .Layer = 0, .Points = {}, .Radius = 4.0f, .Strength = 1.0f };
+			const Result<FoliageEditResult> grown = EditFoliage(editor, editor.GetActiveSceneId(), grove, fill);
+			REQUIRE_MESSAGE(grown.has_value(), grown.error().ToString());
+			CHECK(grown->Instances > 0);
+			const std::optional<Buffer> bytes = ReadProjectBytes(editor, grown->Path);
+			REQUIRE(bytes.has_value());
+			const Result<FoliageData> read = ReadFoliageSource(*bytes);
+			REQUIRE(read.has_value());
+			REQUIRE(read->Layers.size() == 1);
+			for (const FoliageInstance& instance : read->Layers[0])
+				CHECK(instance.Position.x > 15.0f);
+		}
 	}
 
 }

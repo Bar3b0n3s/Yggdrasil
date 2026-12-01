@@ -2,6 +2,7 @@
 
 #include "Engine/Core/Base.h"
 #include "Engine/Core/Result.h"
+#include "Engine/Physics/PhysicsShape.h"
 #include "Engine/Physics/PhysicsTypes.h"
 
 #include <glm/glm.hpp>
@@ -108,7 +109,8 @@
 // of light bodies that joints hold, with no signature changed; M55 adds CharacterControllerDescription::RideGround,
 // CharacterRide, Ride, GetRide and SetRideGround and changes what Mass, CharacterGroundState::GroundVelocity, Update, SetPose
 // and GetVelocity document, and what it documents of light bodies the water holds, reviewed as such a change too
-// (Docs/Decisions/0075-m55-riding-and-seating.md decisions 3B and 3E).
+// (Docs/Decisions/0075-m55-riding-and-seating.md decisions 3B and 3E); M54 appends CharacterGroundState::GroundLayer,
+// reviewed as a change to a frozen interface (Docs/Decisions/0074-m54-terrain-for-islands.md decision 3H).
 
 namespace Engine {
 
@@ -201,6 +203,10 @@ namespace Engine {
 		// invalid handle and 0 when not grounded. The body may have been destroyed since the update.
 		BodyHandle GroundBody{};
 		uint32_t GroundCollider = 0;
+		// M54 (Docs/Decisions/0074-m54-terrain-for-islands.md decision 3H): the terrain layer of the cell the character stands
+		// on (its ground sub-shape's, PhysicsWorld::GetSubShapeLayer's rule), or NoTerrainLayer when not grounded or on
+		// anything but a height field with cell layers.
+		uint32_t GroundLayer = NoTerrainLayer;
 	};
 
 	// M36 W36.2: whether the last update found the character squeezed, and by which body (GetSqueeze).

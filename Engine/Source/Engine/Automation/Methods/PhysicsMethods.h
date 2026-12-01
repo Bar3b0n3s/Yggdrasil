@@ -24,8 +24,9 @@
 // character's ground collider, its squeeze and the body that squeezes it after groundNormal
 // (Docs/Decisions/0053-m36-contact-surfaces.md decisions 7 and 14), M37 appends physics.jointInfo
 // (Docs/Decisions/0054-m37-joints.md decision 10), and M44 adds physics.bodyInfo's centerOfMass before tick and appends
-// physics.vehicleInfo (Docs/Decisions/0062-m44-wheeled-vehicles.md decision 3), each reviewed as a change to the frozen wire
-// format.
+// physics.vehicleInfo (Docs/Decisions/0062-m44-wheeled-vehicles.md decision 3), and M54 adds physics.bodyInfo's
+// groundSurface before tick and the wheels' surface after lateralSlip (Docs/Decisions/0074-m54-terrain-for-islands.md
+// decision 3J), each reviewed as a change to the frozen wire format.
 
 namespace Engine {
 
@@ -96,6 +97,11 @@ namespace Engine {
 		// zero for other bodies).
 		EntitySummary RideBody{};
 		glm::vec3 AirMomentum = glm::vec3(0.0f);
+		// M54 (Docs/Decisions/0074-m54-terrain-for-islands.md decision 3J; phase 10's ledger: after M55's rideBody and
+		// airMomentum): a grounded character's terrain layer underfoot (PhysicsCharacterState::GroundLayer), {layer (0-based),
+		// name (the layer's Surface, empty when it names none)}; null otherwise and for other bodies. A VariantValue, as the
+		// registry has no optional struct field.
+		VariantValue GroundSurface{};
 		uint32_t Tick = 0; // the session's tick when read
 	};
 
@@ -156,6 +162,9 @@ namespace Engine {
 		float AngularVelocity = 0.0f;  // degrees per second, positive rolling forward
 		float LongitudinalSlip = 0.0f; // the slip ratio
 		float LateralSlip = 0.0f;      // the slip angle, degrees
+		// M54 (decision 3J): the terrain layer of the cell the tyre touched (PhysicsVehicleWheelReport::Layer), {layer (0-based),
+		// name}, as physics.bodyInfo's groundSurface; null in the air and off a terrain with named layers.
+		VariantValue Surface{};
 	};
 
 	struct PhysicsVehicleInfoResult

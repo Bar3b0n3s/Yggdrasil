@@ -148,6 +148,29 @@ namespace Engine {
 
 	TEST_SUITE("Editor")
 	{
+		// M54 (Docs/Decisions/0074-m54-terrain-for-islands.md decision 3G): the Paint slider runs to the terrain's layer count, from
+		// one layer (a terrain without layers draws one white layer) to terrain.edit's eight.
+		TEST_CASE("TerrainBrush: the Paint slider offers the terrain's layers, one to eight")
+		{
+			CHECK(GetTerrainBrushPaintLayers(0) == 1);
+			CHECK(GetTerrainBrushPaintLayers(1) == 1);
+			CHECK(GetTerrainBrushPaintLayers(6) == 6);
+			CHECK(GetTerrainBrushPaintLayers(8) == 8);
+			CHECK(GetTerrainBrushPaintLayers(9) == TerrainBrushPaintLayers);
+		}
+
+		// The W54.3 review's finding 5: the brush's Paint layer outlives its target, so a layer picked on an eight-layer terrain
+		// is clamped to the last layer of the next terrain selected, and a stroke never paints past it (which would make a
+		// SplatMap2 for a layer that never shows).
+		TEST_CASE("TerrainBrush: a layer picked on another terrain is clamped to the selected terrain's last layer")
+		{
+			CHECK(ClampTerrainBrushPaintLayer(6, 3) == 2);
+			CHECK(ClampTerrainBrushPaintLayer(6, 8) == 6);
+			CHECK(ClampTerrainBrushPaintLayer(3, 0) == 0);
+			CHECK(ClampTerrainBrushPaintLayer(7, 9) == 7);
+			CHECK(ClampTerrainBrushPaintLayer(0, 1) == 0);
+		}
+
 		TEST_CASE("TerrainBrush: a ray meets the terrain's surface where its triangles are, in world space, and misses past its edges")
 		{
 			const HeightfieldData ramp = MakeRamp();

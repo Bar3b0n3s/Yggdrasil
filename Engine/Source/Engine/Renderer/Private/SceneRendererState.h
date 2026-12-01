@@ -750,6 +750,16 @@ namespace Engine {
 			uint32_t SkippedTextureViews = 0;
 			uint32_t DroppedTextureViews = 0;
 			std::vector<UUID> TextureViewCameras{};
+			// M54 (Docs/Decisions/0074-m54-terrain-for-islands.md decisions 3E and 3J; ADR 0060's phase-10 ledger: after M52's
+			// members). Set by the Prepare stage: the terrains' shadow draws per face (ShadowPass::PrepareTerrainFaces), whose
+			// origins it wrote. Set by the DepthNormal stage: whether the TerrainDepthNormal row recorded (TerrainForward tests
+			// against its depth, so it draws only then) and its chunk draws. Set by the Shadows stage: the TerrainShadows row's
+			// chunks and draws (RenderStats' three terrain fields).
+			TerrainShadowSet TerrainShadows{};
+			bool TerrainPrepassRecorded = false;
+			uint32_t TerrainChunks = 0;
+			uint32_t TerrainShadowChunks = 0;
+			uint32_t TerrainShadowDraws = 0;
 
 			// Keeps `result` when it is the render's first error.
 			void KeepFirstError(Status result)
@@ -1304,10 +1314,17 @@ namespace Engine {
 		void RecordDeformStage(Detail::SceneRendererFrame& frame);
 		void RecordShadowsStage(Detail::SceneRendererFrame& frame);
 		void RecordDepthNormalStage(Detail::SceneRendererFrame& frame);
+		// M54 (Docs/Decisions/0074-m54-terrain-for-islands.md decision 3E): in the Prepare stage, after the mesh draws, a view
+		// with a camera and terrains whose prepass records (not the Overdraw data view's without picking) or that draws shadow
+		// maps prepares its terrains (TerrainPass::Prepare into TerrainResources, its first error kept), listing the shadow
+		// chunks when it draws shadow maps; then, with the other shadow casters, the terrains' faces (frame.TerrainShadows) and
+		// their origins.
+		void PrepareTerrains(Detail::SceneRendererFrame& frame);
+		void PrepareTerrainShadows(Detail::SceneRendererFrame& frame);
 		// M26 (C26.1, C-TERR; Docs/Decisions/0037-m26-contract.md decision 22, stream T-C): the end of the DepthNormal stage,
-		// whenever the mesh prepass records: with terrains in the snapshot, prepares them (TerrainPass::Prepare into
-		// TerrainResources, its first error kept) and records the TerrainDepthNormal row into the prepass's framebuffer, or the
-		// picking prepass's when picking, with the view's terrain prepass set (ViewBindings).
+		// whenever the mesh prepass records: with terrains prepared (M54: by PrepareTerrains), records the TerrainDepthNormal row
+		// into the prepass's framebuffer, or the picking prepass's when picking, with the view's terrain prepass set
+		// (ViewBindings).
 		void RecordTerrainDepthNormal(Detail::SceneRendererFrame& frame);
 		void RecordAmbientStage(Detail::SceneRendererFrame& frame);
 		// M23 (C23.1, decision 5; stream C): the end of the Ambient stage. Computes frame.Clusters at the scene resolution,

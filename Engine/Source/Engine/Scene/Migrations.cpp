@@ -6,6 +6,7 @@
 #include "Engine/Scene/Components/PostProcessComponent.h"
 #include "Engine/Scene/Components/PrefabInstanceComponent.h"
 #include "Engine/Scene/Components/ScriptComponent.h"
+#include "Engine/Scene/Components/TerrainComponent.h"
 #include "Engine/Scene/PrefabInstantiator.h"
 
 #include <nlohmann/json.hpp>
@@ -322,6 +323,19 @@ namespace Engine {
 			});
 		}
 
+		// The prefab overrides that target the Terrain component, in the upgrade that migrates it from version 1 (M54,
+		// Docs/Decisions/0074-m54-terrain-for-islands.md decision 3A), whatever the version of the Prefab component holding them:
+		// an AddComponent override's value, a whole version 1 component, migrates as the component does (CastShadows false), so
+		// a terrain a prefab instance adds casts no shadows, as a migrated one in the scene. A Field override names a field
+		// that version 2 keeps unchanged, so it stays as it is. Errors: an AddComponent value's migration, located at the value.
+		static Status MigrateTerrainOverrides(Json& document, const ComponentInfo& terrain, const ComponentInfo& prefab)
+		{
+			return ForEachComponentOverride(document, terrain, prefab, [&terrain](Json& prefabOverride, const std::string& valuePointer) -> Status
+			{
+				return MigrateAddComponentOverride(prefabOverride, valuePointer, terrain, 1);
+			});
+		}
+
 		// Whether `steps` migrate `component` (which may be null: not registered) from version 1.
 		static bool MigratesFromVersion1(std::span<const ComponentMigrationStep> steps, const ComponentInfo* component)
 		{
@@ -332,7 +346,8 @@ namespace Engine {
 		}
 
 		// Runs the document-level follow-ups of `steps`: MigrateScriptOverrides when the Script component migrates from
-		// version 1, and MigratePostProcessOverrides when the PostProcess component does.
+		// version 1, MigratePostProcessOverrides when the PostProcess component does, and MigrateTerrainOverrides when the
+		// Terrain component does (M54).
 		static Status ApplyMigrationFollowUps(Json& document, std::span<const ComponentMigrationStep> steps, const TypeRegistry& registry)
 		{
 			const ComponentInfo* prefab = registry.FindComponent<PrefabInstanceComponent>();
@@ -344,6 +359,9 @@ namespace Engine {
 			const ComponentInfo* postProcess = registry.FindComponent<PostProcessComponent>();
 			if (MigratesFromVersion1(steps, postProcess))
 				ENGINE_TRY(MigratePostProcessOverrides(document, *postProcess, *prefab));
+			const ComponentInfo* terrain = registry.FindComponent<TerrainComponent>();
+			if (MigratesFromVersion1(steps, terrain))
+				ENGINE_TRY(MigrateTerrainOverrides(document, *terrain, *prefab));
 			return {};
 		}
 

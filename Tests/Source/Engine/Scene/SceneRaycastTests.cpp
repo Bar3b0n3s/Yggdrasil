@@ -407,6 +407,41 @@ namespace Engine {
 			CHECK((*buried)->Normal == glm::vec3(0.0f, 1.0f, 0.0f));
 		}
 
+		// M54 (Docs/Decisions/0074-m54-terrain-for-islands.md decision 3C): a hole triangle has no surface (Asset/TerrainGeometry.h's
+		// hole rule), so a ray through a terrain's hole reaches what lies below it (a cave's mesh), and one beside the hole still
+		// hits the terrain.
+		TEST_CASE("SceneRaycast: a ray through a terrain's hole passes it")
+		{
+			Test::SceneTestFixture fixture;
+			Test::InMemoryAssetManager assets;
+			const Ref<HeightfieldData> holed = CreateRef<HeightfieldData>(MakeFlatHeightfield(5));
+			holed->Holes.assign(25, 0);
+			holed->Holes[2 + 5 * 2] = 1;
+			assets.Publish(QueryHeightfield, holed);
+			assets.Publish(FlatQueryMesh, MakeFlatQueryMesh());
+			const Entity terrain = AddQueryTerrain(fixture.GetScene(), UUID(70), glm::vec2(8.0f), glm::vec3(0.0f));
+			Entity cave = fixture.GetScene().CreateEntityWithID(UUID(60), "Cave");
+			cave.AddComponent<MeshRendererComponent>().Mesh.SetHandle(FlatQueryMesh);
+			cave.Patch<TransformComponent>([](TransformComponent& t)
+			{
+				t.Translation = glm::vec3(4.0f, -1.0f, 4.0f);
+			});
+			// Local (4.1, 4.2) is in cell (2, 2)'s (x, z + 1) triangle, which holds the hole sample (2, 2).
+			const SceneRaycastRequest throughHole{ .Ray = { glm::vec3(4.1f, 10.0f, 4.2f), glm::vec3(0.0f, -1.0f, 0.0f) }, .MaxDistance = 100.0f };
+			const auto through = RaycastScene(fixture.GetScene(), assets, {}, throughHole);
+			REQUIRE(through.has_value());
+			REQUIRE(through->has_value());
+			CHECK((*through)->Entity == cave.GetUUID());
+			CHECK((*through)->Distance == doctest::Approx(11.0).epsilon(1e-6));
+			// Two cells away the terrain is whole.
+			const SceneRaycastRequest beside{ .Ray = { glm::vec3(0.5f, 10.0f, 0.75f), glm::vec3(0.0f, -1.0f, 0.0f) }, .MaxDistance = 100.0f };
+			const auto solid = RaycastScene(fixture.GetScene(), assets, {}, beside);
+			REQUIRE(solid.has_value());
+			REQUIRE(solid->has_value());
+			CHECK((*solid)->Entity == terrain.GetUUID());
+			CHECK((*solid)->Distance == doctest::Approx(10.0).epsilon(1e-6));
+		}
+
 		TEST_CASE("Raycast: a ray past a terrain's heightfield misses it, and a terrain without its heightfield is skipped")
 		{
 			Test::SceneTestFixture fixture;

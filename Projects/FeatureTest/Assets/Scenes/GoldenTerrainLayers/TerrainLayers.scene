@@ -1,0 +1,210 @@
+{
+	"Format": "Scene",
+	"Version": 1,
+	"Name": "TerrainLayers",
+	"Seed": 0,
+	"ComponentVersions": {
+		"Transform": 1,
+		"Camera": 1,
+		"DirectionalLight": 1,
+		"Environment": 1,
+		"PostProcess": 2,
+		"Terrain": 2
+	},
+	"Entities": [
+		{
+			"ID": "e9657d182b84007a",
+			"Name": "Rendering",
+			"Parent": null,
+			"Active": true,
+			"Tags": [],
+			"Components": {
+				"Transform": {
+					"Translation": [0, 0, 0],
+					"Rotation": [0, 0, 0, 1],
+					"Scale": [1, 1, 1]
+				},
+				"Environment": {
+					"Environment": null,
+					"Intensity": 1,
+					"Rotation": 0,
+					"ShowSkybox": true,
+					"SkyboxBlur": 0,
+					"FallbackColor": [0.3, 0.36, 0.44]
+				},
+				"PostProcess": {
+					"ExposureEV": 0,
+					"ExposureMode": "Manual",
+					"AutoExposureMinEV": -6,
+					"AutoExposureMaxEV": 12,
+					"AutoExposureSpeedUp": 3,
+					"AutoExposureSpeedDown": 1,
+					"Tonemap": "AgX",
+					"Lut": null,
+					"LutIntensity": 1,
+					"SsaoEnabled": false,
+					"SsaoRadius": 0.5,
+					"SsaoIntensity": 1,
+					"SsaoQuality": "Medium",
+					"SsrEnabled": false,
+					"SsrIntensity": 1,
+					"SsrMaxDistance": 50,
+					"SsrThickness": 0.2,
+					"SsrMaxRoughness": 0.6,
+					"BloomEnabled": false,
+					"BloomIntensity": 0.04,
+					"AntiAliasing": "Fxaa"
+				}
+			}
+		},
+		{
+			"ID": "754c98757ecfe39d",
+			"Name": "Camera",
+			"Parent": null,
+			"Active": true,
+			"Tags": [],
+			"Components": {
+				"Transform": {
+					"Translation": [32, 10, 0],
+					"Rotation": [-6.4005226e-18, 0.9945219, 0.104528464, 6.0896904e-17],
+					"Scale": [1, 1, 1]
+				},
+				"Camera": {
+					"Projection": "Perspective",
+					"VerticalFov": 50,
+					"OrthographicSize": 10,
+					"NearClip": 0.1,
+					"FarClip": 1000,
+					"Primary": true,
+					"Clear": "Color",
+					"ClearColor": [0.45, 0.6, 0.8]
+				}
+			}
+		},
+		{
+			"ID": "f7b47ee0575e9db3",
+			"Name": "Sun",
+			"Parent": null,
+			"Active": true,
+			"Tags": [],
+			"Components": {
+				"Transform": {
+					"Translation": [0, 0, 0],
+					"Rotation": [-0.039249983, 0.9455578, 0.29813322, 0.124485046],
+					"Scale": [1, 1, 1]
+				},
+				"DirectionalLight": {
+					"Color": [1, 1, 1],
+					"Intensity": 1.6,
+					"CastShadows": false,
+					"ShadowDistance": 100,
+					"CascadeCount": 4,
+					"CascadeSplitLambda": 0.75,
+					"LightAngle": 1,
+					"DepthBias": 1,
+					"NormalBias": 1
+				}
+			}
+		},
+		{
+			"ID": "50582bc95bd1c217",
+			"Name": "Cliffs",
+			"Parent": null,
+			"Active": true,
+			"Tags": [],
+			"Components": {
+				"Transform": {
+					"Translation": [0, 0, 0],
+					"Rotation": [0, 0, 0, 1],
+					"Scale": [1, 1, 1]
+				},
+				"Terrain": {
+					"Heightfield": "4bda95e2dc57de02",
+					"Size": [64, 64],
+					"HeightScale": 20,
+					"Layers": [
+						{
+							"BaseColorMap": null,
+							"NormalMap": null,
+							"Tint": [0.3, 0.5, 0.2],
+							"Tiling": 4,
+							"Roughness": 0.9,
+							"Metallic": 0,
+							"Triplanar": false,
+							"Surface": "",
+							"Friction": 0.5,
+							"Restitution": 0
+						},
+						{
+							"BaseColorMap": null,
+							"NormalMap": null,
+							"Tint": [0.8, 0.72, 0.5],
+							"Tiling": 4,
+							"Roughness": 0.9,
+							"Metallic": 0,
+							"Triplanar": false,
+							"Surface": "",
+							"Friction": 0.5,
+							"Restitution": 0
+						},
+						{
+							"BaseColorMap": null,
+							"NormalMap": null,
+							"Tint": [0.38, 0.27, 0.18],
+							"Tiling": 4,
+							"Roughness": 0.9,
+							"Metallic": 0,
+							"Triplanar": false,
+							"Surface": "",
+							"Friction": 0.5,
+							"Restitution": 0
+						},
+						{
+							"BaseColorMap": null,
+							"NormalMap": null,
+							"Tint": [0.16, 0.36, 0.2],
+							"Tiling": 4,
+							"Roughness": 0.95,
+							"Metallic": 0,
+							"Triplanar": false,
+							"Surface": "",
+							"Friction": 0.5,
+							"Restitution": 0
+						},
+						{
+							"BaseColorMap": "0000000000000184",
+							"NormalMap": null,
+							"Tint": [0.55, 0.52, 0.48],
+							"Tiling": 3,
+							"Roughness": 0.9,
+							"Metallic": 0,
+							"Triplanar": true,
+							"Surface": "",
+							"Friction": 0.5,
+							"Restitution": 0
+						},
+						{
+							"BaseColorMap": null,
+							"NormalMap": null,
+							"Tint": [0.94, 0.95, 0.97],
+							"Tiling": 4,
+							"Roughness": 0.6,
+							"Metallic": 0,
+							"Triplanar": false,
+							"Surface": "",
+							"Friction": 0.5,
+							"Restitution": 0
+						}
+					],
+					"SplatMap": "ac07febafba2af38",
+					"SplatMap2": "c07ad2ff5158cbde",
+					"ReceiveShadows": true,
+					"CastShadows": true,
+					"LodBias": 1,
+					"ShadowLodOffset": 0,
+					"TriplanarSlope": 50
+				}
+			}
+		}
+	]
+}

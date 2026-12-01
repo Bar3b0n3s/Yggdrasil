@@ -543,12 +543,17 @@ namespace Engine {
 					.Tiling = layer.Tiling,
 					.Roughness = layer.Roughness,
 					.Metallic = layer.Metallic,
+					.Triplanar = layer.Triplanar,
 				});
 			}
 			item.SplatMap = terrain.SplatMap.GetHandle();
 			item.ReceiveShadows = terrain.ReceiveShadows;
 			item.LodBias = terrain.LodBias;
 			item.Entity = id;
+			item.CastShadows = terrain.CastShadows;
+			item.SplatMap2 = terrain.SplatMap2.GetHandle();
+			item.ShadowLodOffset = terrain.ShadowLodOffset;
+			item.TriplanarSlope = terrain.TriplanarSlope;
 			return item;
 		}
 

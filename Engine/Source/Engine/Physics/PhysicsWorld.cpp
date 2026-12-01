@@ -296,6 +296,29 @@ namespace Engine {
 			return {};
 		}
 
+		// M54: SetLayerSurfaces' checks of one entry (CheckColliderSurface's for its values).
+		[[nodiscard]] static Status CheckLayerSurface(const PhysicsLayerSurface& surface)
+		{
+			if (!std::isfinite(surface.Friction) || !std::isfinite(surface.Restitution))
+				return MakeError(ErrorCode::InvalidArgument, "the surface of layer {} of collider {} holds a value that is not finite", surface.Layer, surface.Collider);
+			if (surface.Layer >= MaxHeightFieldCellLayers)
+			{
+				return MakeError(ErrorCode::InvalidArgument, "the layer surface of collider {}: Layer must be below {} (got {})", surface.Collider,
+					MaxHeightFieldCellLayers, surface.Layer);
+			}
+			if (surface.Friction < 0.0f || surface.Friction > MaxPhysicsFriction)
+			{
+				return MakeError(ErrorCode::InvalidArgument, "the surface of layer {} of collider {}: Friction must be in [0, {}] (got {})", surface.Layer,
+					surface.Collider, MaxPhysicsFriction, surface.Friction);
+			}
+			if (surface.Restitution < 0.0f || surface.Restitution > 1.0f)
+			{
+				return MakeError(ErrorCode::InvalidArgument, "the surface of layer {} of collider {}: Restitution must be in [0, 1] (got {})", surface.Layer,
+					surface.Collider, surface.Restitution);
+			}
+			return {};
+		}
+
 		// M36: whether two surfaces give contacts the same values, bit for bit.
 		[[nodiscard]] static bool SameSurface(const PhysicsColliderSurface& a, const PhysicsColliderSurface& b)
 		{
@@ -768,6 +791,11 @@ namespace Engine {
 		{
 			return std::find(newShape.ColliderUserData.begin(), newShape.ColliderUserData.end(), surface.Collider) == newShape.ColliderUserData.end();
 		});
+		// M54: and the layer surfaces of colliders it no longer has (SetLayerSurfaces).
+		std::erase_if(record.LayerSurfaces, [&newShape](const PhysicsLayerSurface& surface)
+		{
+			return std::find(newShape.ColliderUserData.begin(), newShape.ColliderUserData.end(), surface.Collider) == newShape.ColliderUserData.end();
+		});
 		state.NotifyJointsShapeChanged(live->ID, bodyShape->GetCenterOfMass() - oldCenterOfMass);
 
 		JPH::AABox bounds = oldBounds;
@@ -851,6 +879,86 @@ namespace Engine {
 				Utils::WakeBodiesIn(*state.System, JPH::AABox(Detail::ToJolt(bounds->Min), Detail::ToJolt(bounds->Max)));
 		}
 		return {};
+	}
+
+	Status PhysicsWorld::SetLayerSurfaces(BodyHandle body, std::span<const PhysicsLayerSurface> surfaces)
+	{
+		State& state = *m_State;
+		const std::optional<LiveBody> live = Utils::FindLiveBody(*state.System, body);
+		if (!live.has_value())
+			return MakeError(ErrorCode::InvalidArgument, "0x{:08x} names no live body of this world", body.GetValue());
+		const uint32_t slot = live->ID.GetIndex();
+		const bool hasRecord = slot < state.Bodies.size() && state.Bodies[slot].ID == live->ID && state.Bodies[slot].Shape != nullptr;
+		ENGINE_CORE_ASSERT(hasRecord, "PhysicsWorld::SetLayerSurfaces: 0x{:08x} names no body record of this world", body.GetValue());
+		if (!hasRecord)
+			return MakeError(ErrorCode::InvalidArgument, "0x{:08x} names no body record of this world", body.GetValue());
+		Detail::PhysicsBodyRecord& record = state.Bodies[slot];
+
+		const std::vector<uint32_t>& colliders = record.Shape->m_State->ColliderUserData;
+		std::vector<PhysicsLayerSurface> sorted(surfaces.begin(), surfaces.end());
+		for (const PhysicsLayerSurface& surface : sorted)
+		{
+			ENGINE_TRY(Utils::CheckLayerSurface(surface));
+			if (std::find(colliders.begin(), colliders.end(), surface.Collider) == colliders.end())
+				return MakeError(ErrorCode::InvalidArgument, "the body 0x{:08x} has no collider {}", body.GetValue(), surface.Collider);
+		}
+		const auto key = [](const PhysicsLayerSurface& surface)
+		{
+			return std::pair{ surface.Collider, surface.Layer };
+		};
+		std::sort(sorted.begin(), sorted.end(), [&key](const PhysicsLayerSurface& a, const PhysicsLayerSurface& b)
+		{
+			return key(a) < key(b);
+		});
+		const auto duplicate = std::adjacent_find(sorted.begin(), sorted.end(), [&key](const PhysicsLayerSurface& a, const PhysicsLayerSurface& b)
+		{
+			return key(a) == key(b);
+		});
+		if (duplicate != sorted.end())
+		{
+			return MakeError(ErrorCode::InvalidArgument, "layer {} of collider {} of the body 0x{:08x} is listed twice", duplicate->Layer, duplicate->Collider,
+				body.GetValue());
+		}
+
+		// The colliders whose layer entries change, bit for bit: what rests on them wakes, as for SetColliderSurfaces.
+		std::vector<uint32_t> changed;
+		for (const uint32_t collider : colliders)
+		{
+			const auto entriesOf = [collider](const std::vector<PhysicsLayerSurface>& list)
+			{
+				std::vector<std::array<uint32_t, 3>> entries;
+				for (const PhysicsLayerSurface& surface : list)
+				{
+					if (surface.Collider == collider)
+						entries.push_back({ surface.Layer, std::bit_cast<uint32_t>(surface.Friction), std::bit_cast<uint32_t>(surface.Restitution) });
+				}
+				return entries;
+			};
+			if (entriesOf(record.LayerSurfaces) != entriesOf(sorted))
+				changed.push_back(collider);
+		}
+		record.LayerSurfaces = std::move(sorted);
+		for (const uint32_t collider : changed)
+		{
+			if (const std::optional<Aabb> bounds = GetSubShapeBounds(body, collider))
+				Utils::WakeBodiesIn(*state.System, JPH::AABox(Detail::ToJolt(bounds->Min), Detail::ToJolt(bounds->Max)));
+		}
+		return {};
+	}
+
+	uint32_t PhysicsWorld::GetSubShapeLayer(BodyHandle body, uint32_t subShape) const
+	{
+		const State& state = *m_State;
+		const std::optional<LiveBody> live = Utils::RequireBody(*state.System, body, Utils::AnyBodies, "GetSubShapeLayer");
+		if (!live.has_value())
+			return NoTerrainLayer;
+		const JPH::BodyLockRead lock(state.System->GetBodyLockInterface(), live->ID);
+		if (!lock.Succeeded())
+			return NoTerrainLayer;
+		JPH::SubShapeID id;
+		id.SetValue(subShape);
+		const JPH::Shape& shape = *lock.GetBody().GetShape();
+		return Detail::ResolveSubShapeLayer(shape, id);
 	}
 
 	glm::vec3 PhysicsWorld::GetCenterOfMassPosition(BodyHandle body) const

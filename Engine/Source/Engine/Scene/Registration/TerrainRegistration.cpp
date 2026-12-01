@@ -3,11 +3,15 @@
 
 #include "Engine/Asset/FoliageData.h"
 #include "Engine/Asset/MeshData.h"
+#include "Engine/Core/Json/JsonReader.h"
 #include "Engine/Core/Random.h"
+#include "Engine/Core/Utf8.h"
 #include "Engine/Physics/PhysicsTypes.h"
 #include "Engine/Reflection/TypeRegistry.h"
 #include "Engine/Reflection/ValidationContext.h"
 #include "Engine/Scene/ComponentRegistration.h"
+
+#include <nlohmann/json.hpp>
 
 #include <algorithm>
 #include <cmath>
@@ -24,17 +28,42 @@ namespace Engine {
 
 	namespace Utils {
 
-		// A terrain holds at most MaxTerrainLayers layers, one per splat map channel.
+		// A terrain holds at most MaxTerrainLayers layers, one per splat map channel; M54: each layer's Surface is at most
+		// MaxTerrainSurfaceNameBytes of valid UTF-8.
 		static void ValidateTerrain(const TerrainComponent& terrain, ValidationContext& context)
 		{
 			if (terrain.Layers.size() > MaxTerrainLayers)
 				context.Error("Layers", std::format("must hold at most {} layers, not {}", MaxTerrainLayers, terrain.Layers.size()));
+			for (size_t index = 0; index < terrain.Layers.size(); ++index)
+			{
+				const std::string& surface = terrain.Layers[index].Surface;
+				if (surface.size() > MaxTerrainSurfaceNameBytes)
+					context.Error("Layers", std::format("layer {}'s Surface must hold at most {} bytes, not {}", index, MaxTerrainSurfaceNameBytes, surface.size()));
+				else if (!IsValidUtf8(surface))
+					context.Error("Layers", std::format("layer {}'s Surface must be valid UTF-8", index));
+			}
 		}
 
 		static void MakeTerrainValid(TerrainComponent& terrain, Random& /*random*/)
 		{
 			if (terrain.Layers.size() > MaxTerrainLayers)
 				terrain.Layers.resize(MaxTerrainLayers);
+			for (TerrainLayer& layer : terrain.Layers)
+			{
+				if (layer.Surface.size() > MaxTerrainSurfaceNameBytes || !IsValidUtf8(layer.Surface))
+					layer.Surface.clear();
+			}
+		}
+
+		// The Terrain component from version 1 to 2 (M54, Docs/Decisions/0074-m54-terrain-for-islands.md decision 3A, the
+		// owner's answer 6): writes "CastShadows": false, so a version 1 terrain casts no shadows until its game sets it, and
+		// keeps every other member; Terrain 2's other fields read their defaults, so a migrated terrain draws and collides as
+		// before. Errors: Validation (located within the component) for a component that is not an object.
+		static Status MigrateTerrainV1(Json& component)
+		{
+			ENGINE_TRY(JsonReader(component).ExpectType(JsonType::Object));
+			component["CastShadows"] = false;
+			return {};
 		}
 
 		// M49: the largest slope bound, in degrees, and the sink's bound, in metres.
@@ -101,27 +130,58 @@ namespace Engine {
 			.Field("Tiling", &TerrainLayer::Tiling, "The metres one repeat of the layer's maps covers in the terrain's local XZ plane.",
 				{ .Min = 0.001, .Max = 1000.0, .Unit = "m" })
 			.Field("Roughness", &TerrainLayer::Roughness, "The layer's perceptual roughness.", { .Min = 0.0, .Max = 1.0 })
-			.Field("Metallic", &TerrainLayer::Metallic, "The layer's metalness.", { .Min = 0.0, .Max = 1.0 });
+			.Field("Metallic", &TerrainLayer::Metallic, "The layer's metalness.", { .Min = 0.0, .Max = 1.0 })
+			.Field("Triplanar", &TerrainLayer::Triplanar,
+				"Whether the layer is drawn from the side on faces steeper than its Terrain's TriplanarSlope, so a cliff shows its maps unstretched; "
+				"otherwise its maps are projected from above everywhere.")
+			.Field("Surface", &TerrainLayer::Surface,
+				"The layer's surface name (at most 64 bytes), which contacts, wheels and the character's ground report where the layer dominates a cell "
+				"of a TerrainCollider; empty keeps the collider's surface there.")
+			.Field("Friction", &TerrainLayer::Friction,
+				"The friction coefficient of the cells the layer dominates, used only when Surface names the layer; a contact uses the geometric mean "
+				"of its two sides' values.",
+				{ .Min = 0.0, .Max = static_cast<double>(MaxPhysicsFriction) })
+			.Field("Restitution", &TerrainLayer::Restitution,
+				"The bounciness of the cells the layer dominates, from 0 to 1, used only when Surface names the layer; a contact uses the larger of its "
+				"two sides' values.",
+				{ .Min = 0.0, .Max = 1.0 });
 
 		RegisterComponent<TerrainComponent>(registry, "Terrain",
-			"A heightfield laid out under the entity and drawn with up to four material layers blended by a splat map; sculpt and paint it with "
-			"terrain.edit.")
+			"A heightfield laid out under the entity and drawn with up to eight material layers blended by two splat maps; sculpt, paint and cut "
+			"holes in it with terrain.edit.")
 			.Category("Terrain")
-			.Version(1)
+			.Version(2)
+			.Migration(1, &Utils::MigrateTerrainV1)
 			.Requires<TransformComponent>()
-			.Field("Heightfield", &TerrainComponent::Heightfield, "The heightfield whose samples shape the terrain; null draws nothing.")
+			.Field("Heightfield", &TerrainComponent::Heightfield,
+				"The heightfield whose samples shape the terrain, its holes cut from what is drawn and what collides; null draws nothing.")
 			.Field("Size", &TerrainComponent::Size, "The terrain's extent along its local X and Z axes from the entity's origin, in metres.",
 				{ .Min = 0.01, .Max = static_cast<double>(MaxTerrainSize), .Unit = "m" })
 			.Field("HeightScale", &TerrainComponent::HeightScale, "The height of the largest heightfield sample above the entity's origin, in metres.",
 				{ .Min = 0.001, .Max = static_cast<double>(MaxTerrainSize), .Unit = "m" })
 			.Field("Layers", &TerrainComponent::Layers,
-				"At most four material layers, weighed by the splat map's red, green, blue and alpha channels; empty draws one white layer.")
+				"At most eight material layers: the first four weighed by SplatMap's red, green, blue and alpha channels, the next four by "
+				"SplatMap2's; empty draws one white layer.")
 			.Field("SplatMap", &TerrainComponent::SplatMap,
-				"The texture whose channels weigh the layers per point (a data texture, imported with Usage Linear and Compression None); null "
-				"draws the first layer alone.")
+				"The texture whose channels weigh the first four layers per point (a data texture, imported with Usage Linear and Compression None); "
+				"null draws the first layer alone.")
+			.Field("SplatMap2", &TerrainComponent::SplatMap2,
+				"The texture whose channels weigh the fifth to eighth layers per point, a data texture of SplatMap's size (terrain.edit makes it at "
+				"the first paint of one of them); null weighs them nothing.")
 			.Field("ReceiveShadows", &TerrainComponent::ReceiveShadows, "Whether shadows fall on the terrain.")
+			.Field("CastShadows", &TerrainComponent::CastShadows,
+				"Whether the terrain casts shadows from its lights, within each light's ShadowDistance (a terrain made before version 2 casts none "
+				"until set).")
 			.Field("LodBias", &TerrainComponent::LodBias, "Scales the distances at which the terrain's chunks drop detail; above 1 keeps detail farther.",
 				{ .Min = 0.25, .Max = 4.0 })
+			.Field("ShadowLodOffset", &TerrainComponent::ShadowLodOffset,
+				"How many levels of detail coarser than its view's level each chunk casts its shadow with, clamped to the coarsest level: fewer "
+				"triangles for the shadow maps.",
+				{ .Min = 0.0, .Max = static_cast<double>(MaxTerrainShadowLodOffset) })
+			.Field("TriplanarSlope", &TerrainComponent::TriplanarSlope,
+				"The slope from level, in degrees, past which a Triplanar layer blends from its top projection to its side projections, which it "
+				"takes alone 10 degrees steeper.",
+				{ .Min = 0.0, .Max = static_cast<double>(MaxTerrainTriplanarSlope), .Unit = "deg" })
 			.Validate(&Utils::ValidateTerrain)
 			.Generate(&Utils::MakeTerrainValid);
 
@@ -185,8 +245,8 @@ namespace Engine {
 				"foliage.edit's Fill and Paint: the step of the jittered grid candidates are placed on, in metres; at most one instance a grid cell.",
 				{ .Min = 0.05, .Max = 100.0, .Unit = "m" })
 			.Field("LayerDensities", &FoliageLayer::LayerDensities,
-				"foliage.edit's Fill and Paint: per terrain layer (at most four), the share of grid cells that grow an instance where that layer covers "
-				"the terrain, each from 0 to 1; a missing entry is 0, and the terrain's splat map weighs the entries.")
+				"foliage.edit's Fill and Paint: per terrain layer (at most eight), the share of grid cells that grow an instance where that layer covers "
+				"the terrain, each from 0 to 1; a missing entry is 0, and the terrain's splat maps weigh the entries.")
 			.Field("MinSlope", &FoliageLayer::MinSlope, "foliage.edit's Fill and Paint: the gentlest slope an instance grows on, in degrees from level.",
 				{ .Min = 0.0, .Max = Utils::MaxFoliageSlope, .Unit = "deg" })
 			.Field("MaxSlope", &FoliageLayer::MaxSlope, "foliage.edit's Fill and Paint: the steepest slope an instance grows on, in degrees from level.",

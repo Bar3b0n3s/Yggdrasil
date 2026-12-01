@@ -281,6 +281,29 @@ namespace Engine {
 			CHECK(text.find("Water") < text.find("Texture views"));
 			CHECK(text.find("Foliage") < text.find("Texture views"));
 		}
+
+		TEST_CASE("StatsPanel: a displayed view shows its terrain chunks and their shadows' chunks and draws")
+		{
+			// M54 (Docs/Decisions/0074-m54-terrain-for-islands.md decision 3J): the Terrain row, after Texture views (phase 10's
+			// ledger).
+			Test::UtilityPanelFixture fixture;
+			fixture.SetHostViews({ StatsViewSummary{ .Name = "game",
+				.Available = true,
+				.Frame = "12",
+				.Width = 640,
+				.Height = 360,
+				.TerrainChunks = 61,
+				.TerrainShadowChunks = 140,
+				.TerrainShadowDraws = 23 } });
+			fixture.OpenProject();
+			StatsPanel panel;
+			fixture.Draw(panel);
+			fixture.Pump();
+			const std::string text = fixture.Draw(panel);
+			INFO(text);
+			CHECK(Utils::HasStatsTextRow(text, "Terrain", "61 chunks / 140 shadow chunks in 23 draws"));
+			CHECK(text.find("Terrain", text.find("Texture views")) != std::string::npos);
+		}
 	}
 
 }

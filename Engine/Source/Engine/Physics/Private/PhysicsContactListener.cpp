@@ -1,10 +1,12 @@
 #include "EnginePCH.h"
 #include "Engine/Physics/Private/PhysicsContactListener.h"
 
+#include "Engine/Physics/PhysicsShape.h"
 #include "Engine/Physics/Private/PhysicsConversions.h"
 #include "Engine/Physics/Private/PhysicsMassProperties.h"
 
 #include <Jolt/Physics/Collision/Shape/CompoundShape.h>
+#include <Jolt/Physics/Collision/Shape/HeightFieldShape.h>
 #include <Jolt/Physics/Collision/Shape/SubShapeIDPair.h>
 
 #include <algorithm>
@@ -13,6 +15,60 @@
 namespace Engine {
 
 	namespace Detail {
+
+		namespace {
+
+			// What a sub-shape ID names below a body's shape (FindSubShapeLeaf): nothing (an ID of no sub-shape), a leaf other
+			// than a height field, or a cell of a height field.
+			enum class SubShapeLeafKind : uint8_t
+			{
+				Invalid,
+				Other,
+				HeightFieldCell,
+			};
+
+			struct SubShapeLeaf
+			{
+				SubShapeLeafKind Kind = SubShapeLeafKind::Invalid;
+				const JPH::HeightFieldShape* Field = nullptr; // the cell's field, for HeightFieldCell
+				uint32_t X = 0;
+				uint32_t Z = 0;
+			};
+
+			// The leaf `subShape` names below `shape`, decoded without any of Jolt's asserts: the ID uses at most the shape's
+			// sub-shape ID bits with every bit above them set (an empty remainder), a compound's names one of its sub-shapes
+			// (ResolveColliderIndex's rule), and the leaf (through the compound, the mass override's wrapper and a mirroring
+			// ScaledShape, which GetLeafShape walks) is a height field whose ID names a cell's triangle within its sample count
+			// (Jolt's padded one, below which HeightFieldShape::GetMaterials and GetMaterial assert), or another shape. The
+			// W54.1 review's finding 4: an ID naming a cell past the field is refused, so no crafted ID reaches Jolt.
+			[[nodiscard]] SubShapeLeaf FindSubShapeLeaf(const JPH::Shape& shape, const JPH::SubShapeID& subShape)
+			{
+				const uint32_t bits = shape.GetSubShapeIDBitsRecursive();
+				if (bits < 32 && (subShape.GetValue() >> bits) != (~uint32_t{ 0 } >> bits))
+					return {};
+				const JPH::Shape& colliders = UnwrapBodyShape(shape);
+				if (colliders.GetType() == JPH::EShapeType::Compound && !static_cast<const JPH::CompoundShape&>(colliders).IsSubShapeIDValid(subShape))
+					return {};
+				JPH::SubShapeID remainder;
+				const JPH::Shape* leaf = shape.GetLeafShape(subShape, remainder);
+				if (leaf == nullptr)
+					return {};
+				if (leaf->GetSubType() != JPH::EShapeSubType::HeightField)
+					return { .Kind = SubShapeLeafKind::Other };
+				const JPH::HeightFieldShape& field = static_cast<const JPH::HeightFieldShape&>(*leaf);
+				// HeightFieldShape's encoding: its ID bits hold (x + z * sample count) * 2 + the cell's triangle.
+				JPH::SubShapeID rest;
+				const uint32_t id = remainder.PopID(field.GetSubShapeIDBitsRecursive(), rest);
+				const uint32_t count = field.GetSampleCount();
+				const uint32_t cell = id >> 1U;
+				const uint32_t x = count != 0 ? cell % count : 0;
+				const uint32_t z = count != 0 ? cell / count : 0;
+				if (!rest.IsEmpty() || count < 2 || x >= count - 1 || z >= count - 1)
+					return {};
+				return { .Kind = SubShapeLeafKind::HeightFieldCell, .Field = &field, .X = x, .Z = z };
+			}
+
+		}
 
 		uint32_t ResolveColliderIndex(const JPH::Shape& shape, const JPH::SubShapeID& subShape, uint32_t singleCollider)
 		{
@@ -38,12 +94,36 @@ namespace Engine {
 			return ResolveColliderIndex(*body.GetShape(), subShape, record != nullptr ? record->Collider : 0);
 		}
 
+		bool IsSubShapeIDOf(const JPH::Shape& shape, const JPH::SubShapeID& subShape)
+		{
+			return FindSubShapeLeaf(shape, subShape).Kind != SubShapeLeafKind::Invalid;
+		}
+
+		uint32_t ResolveSubShapeLayer(const JPH::Shape& shape, const JPH::SubShapeID& subShape)
+		{
+			// The W54.1 review's finding 5: the layer is the cell's material index in a field whose material list has the
+			// MaxHeightFieldCellLayers entries CreateHeightField gives a field with cell layers (PhysicsShape.h), so no material
+			// object of the engine's names it.
+			const SubShapeLeaf leaf = FindSubShapeLeaf(shape, subShape);
+			if (leaf.Kind != SubShapeLeafKind::HeightFieldCell || leaf.Field->GetMaterialList().size() != MaxHeightFieldCellLayers)
+				return NoTerrainLayer;
+			uint8_t layer = 0;
+			leaf.Field->GetMaterials(leaf.X, leaf.Z, 1, 1, &layer, 1);
+			return layer < MaxHeightFieldCellLayers ? layer : NoTerrainLayer;
+		}
+
 		float ResolveGroundFriction(const std::vector<PhysicsBodyRecord>& bodies, const JPH::Body& body, const JPH::SubShapeID& subShape)
 		{
 			const PhysicsBodyRecord* record = FindPhysicsBodyRecord(bodies, body.GetID());
-			if (record != nullptr && !record->Surfaces.empty())
+			if (record != nullptr && (!record->Surfaces.empty() || !record->LayerSurfaces.empty()))
 			{
-				if (const PhysicsColliderSurface* surface = FindColliderSurface(*record, ResolvePhysicsCollider(bodies, body, subShape)))
+				const uint32_t collider = ResolvePhysicsCollider(bodies, body, subShape);
+				if (!record->LayerSurfaces.empty())
+				{
+					if (const PhysicsLayerSurface* layer = FindLayerSurface(*record, collider, ResolveSubShapeLayer(*body.GetShape(), subShape)))
+						return layer->Friction;
+				}
+				if (const PhysicsColliderSurface* surface = FindColliderSurface(*record, collider))
 					return surface->Friction;
 			}
 			return body.GetFriction();
@@ -62,6 +142,16 @@ namespace Engine {
 				return surface.Collider < value;
 			});
 			return found != record.Surfaces.end() && found->Collider == collider ? &*found : nullptr;
+		}
+
+		const PhysicsLayerSurface* FindLayerSurface(const PhysicsBodyRecord& record, uint32_t collider, uint32_t layer)
+		{
+			const auto found = std::lower_bound(record.LayerSurfaces.begin(), record.LayerSurfaces.end(), std::pair{ collider, layer },
+				[](const PhysicsLayerSurface& surface, const std::pair<uint32_t, uint32_t>& value)
+			{
+				return std::pair{ surface.Collider, surface.Layer } < value;
+			});
+			return found != record.LayerSurfaces.end() && found->Collider == collider && found->Layer == layer ? &*found : nullptr;
 		}
 
 		void PhysicsStepContacts::Reset()
@@ -153,22 +243,51 @@ namespace Engine {
 				return;
 			const PhysicsBodyRecord* record1 = FindPhysicsBodyRecord(*m_Bodies, body1.GetID());
 			const PhysicsBodyRecord* record2 = FindPhysicsBodyRecord(*m_Bodies, body2.GetID());
-			const bool listed1 = record1 != nullptr && !record1->Surfaces.empty();
-			const bool listed2 = record2 != nullptr && !record2->Surfaces.empty();
+			const bool listed1 = record1 != nullptr && (!record1->Surfaces.empty() || !record1->LayerSurfaces.empty());
+			const bool listed2 = record2 != nullptr && (!record2->Surfaces.empty() || !record2->LayerSurfaces.empty());
 			if (!listed1 && !listed2)
 				return;
-			const PhysicsColliderSurface* surface1 = listed1 ? FindColliderSurface(*record1, ResolvePhysicsCollider(*m_Bodies, body1, manifold.mSubShapeID1)) : nullptr;
-			const PhysicsColliderSurface* surface2 = listed2 ? FindColliderSurface(*record2, ResolvePhysicsCollider(*m_Bodies, body2, manifold.mSubShapeID2)) : nullptr;
-			if (surface1 == nullptr && surface2 == nullptr)
+			// M54: a side's layer surface (its sub-shape's cell layer on its collider) takes its collider surface's place.
+			const PhysicsLayerSurface* layer1 = nullptr;
+			const PhysicsLayerSurface* layer2 = nullptr;
+			const PhysicsColliderSurface* surface1 = nullptr;
+			const PhysicsColliderSurface* surface2 = nullptr;
+			if (listed1)
+			{
+				const uint32_t collider = ResolvePhysicsCollider(*m_Bodies, body1, manifold.mSubShapeID1);
+				if (!record1->LayerSurfaces.empty())
+					layer1 = FindLayerSurface(*record1, collider, ResolveSubShapeLayer(*body1.GetShape(), manifold.mSubShapeID1));
+				if (layer1 == nullptr)
+					surface1 = FindColliderSurface(*record1, collider);
+			}
+			if (listed2)
+			{
+				const uint32_t collider = ResolvePhysicsCollider(*m_Bodies, body2, manifold.mSubShapeID2);
+				if (!record2->LayerSurfaces.empty())
+					layer2 = FindLayerSurface(*record2, collider, ResolveSubShapeLayer(*body2.GetShape(), manifold.mSubShapeID2));
+				if (layer2 == nullptr)
+					surface2 = FindColliderSurface(*record2, collider);
+			}
+			if (surface1 == nullptr && surface2 == nullptr && layer1 == nullptr && layer2 == nullptr)
 				return;
 			// Jolt's own rules (ContactConstraintManager's default CombineFunctions) over each side's value, the geometric mean in
 			// double precision: the product of two floats is exact in double, and the square root then rounded to float is the
 			// correctly rounded one, so the result is a function of the two values alone (each at most MaxPhysicsFriction, so
 			// no product overflows either way).
-			const float friction1 = surface1 != nullptr ? surface1->Friction : body1.GetFriction();
-			const float friction2 = surface2 != nullptr ? surface2->Friction : body2.GetFriction();
-			const float restitution1 = surface1 != nullptr ? surface1->Restitution : body1.GetRestitution();
-			const float restitution2 = surface2 != nullptr ? surface2->Restitution : body2.GetRestitution();
+			const auto sideFriction = [](const PhysicsLayerSurface* layer, const PhysicsColliderSurface* surface, const JPH::Body& body)
+			{
+				return layer != nullptr ? layer->Friction : surface != nullptr ? surface->Friction
+																			   : body.GetFriction();
+			};
+			const auto sideRestitution = [](const PhysicsLayerSurface* layer, const PhysicsColliderSurface* surface, const JPH::Body& body)
+			{
+				return layer != nullptr ? layer->Restitution : surface != nullptr ? surface->Restitution
+																				  : body.GetRestitution();
+			};
+			const float friction1 = sideFriction(layer1, surface1, body1);
+			const float friction2 = sideFriction(layer2, surface2, body2);
+			const float restitution1 = sideRestitution(layer1, surface1, body1);
+			const float restitution2 = sideRestitution(layer2, surface2, body2);
 			settings.mCombinedFriction = static_cast<float>(std::sqrt(static_cast<double>(friction1) * static_cast<double>(friction2)));
 			settings.mCombinedRestitution = std::max(restitution1, restitution2);
 			// World space, body 2's surface velocity minus body 1's (ContactSettings::mRelativeLinearSurfaceVelocity).

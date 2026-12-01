@@ -127,8 +127,9 @@ namespace Engine {
 			// (Docs/Decisions/0065-m47-water.md decision 3; phase 8's ledger): WaterRefraction and Water after M45's Sky, and
 			// Underwater after Particles, first in HdrPost: 48. Phase 9's: M52's four
 			// (Docs/Decisions/0071-m52-camera-targets-and-render-layers.md decision 3F; ADR 0060's phase-9 ledger), TextureView0 to
-			// TextureView3 after Prepare: 52.
-			constexpr std::array<std::string_view, 52> Expected = { "Prepare", "TextureView0", "TextureView1", "TextureView2", "TextureView3", "Skinning", "DirectionalShadows", "SpotShadows", "PointShadows",
+			// TextureView3 after Prepare: 52. Phase 10's: M54's TerrainShadows after PointShadows
+			// (Docs/Decisions/0074-m54-terrain-for-islands.md decision 3E): 53.
+			constexpr std::array<std::string_view, 53> Expected = { "Prepare", "TextureView0", "TextureView1", "TextureView2", "TextureView3", "Skinning", "DirectionalShadows", "SpotShadows", "PointShadows", "TerrainShadows",
 				"DepthNormal", "TerrainDepthNormal", "DepthPyramid", "GTAO", "GTAODenoiseHorizontal", "GTAODenoiseVertical", "LightClusters", "SkyLuts",
 				"SkyIbl", "ProbeRelight", "PlanarReflection0", "PlanarReflection1", "PlanarReflection2", "PlanarReflection3", "ForwardOpaque",
 				"TerrainForward", "Skybox", "Sky", "WaterRefraction", "Water", "SSR", "ForwardTransparent", "Overdraw", "Sprites", "Lights2D",
@@ -181,6 +182,8 @@ namespace Engine {
 			// M26 (decision 22, stream T-C): the terrain pass's prepass and picking prepass, and its forward pass.
 			CHECK(GetDeclaredPipelineCountOf("TerrainDepthNormal") == TerrainPass::DepthNormalPipelineCount);
 			CHECK(GetDeclaredPipelineCountOf("TerrainForward") == TerrainPass::ForwardPipelineCount);
+			// M54 (decision 3E): and its shadow casters' pipeline.
+			CHECK(GetDeclaredPipelineCountOf("TerrainShadows") == TerrainPass::ShadowPipelineCount);
 			CHECK(TerrainPass::GetLayoutDescriptions().size() == TerrainPass::PipelineCount);
 		}
 
@@ -371,8 +374,10 @@ namespace Engine {
 			// (decision 10); 77 with M42's planar reflections' mip chain (Docs/Decisions/0059-m42-planar-reflections.md decision 3); 88
 			// with M45's sky (its lighting 10, its pass 1; Docs/Decisions/0063-m45-sky-and-time-of-day.md decision 3); 91 with M47's
 			// Water pass (2) and Underwater pass (1) (Docs/Decisions/0065-m47-water.md decision 3); 95 with M58's masked twins of the
-			// QuadBatcher's Ldr and LdrDepth and the Text pass's two (Docs/Decisions/0078-m58-ui-rotation-and-masks.md decision 3F).
-			CHECK(GetDeclaredPipelineCount() == 95);
+			// QuadBatcher's Ldr and LdrDepth and the Text pass's two (Docs/Decisions/0078-m58-ui-rotation-and-masks.md decision 3F);
+			// 99 with M54's terrain hole variants and shadow casters (Docs/Decisions/0074-m54-terrain-for-islands.md decisions 3D
+			// and 3E).
+			CHECK(GetDeclaredPipelineCount() == 99);
 		}
 
 		// M21 (C21.2, Docs/Decisions/0032-m21-contract.md decision 22): the Lights2D declaration has its pipeline of the Lights2D
@@ -403,8 +408,9 @@ namespace Engine {
 			CHECK(GetDeclaredPipelineCountOf("QuadBatcher") == 7);
 			CHECK(QuadBatcher::PipelineCount == 7);
 			// 76 since M33's merge (Docs/Decisions/0048-m33-particle-look.md decisions 4 and 10), 77 with M42's mip chain, 88 with
-			// M45's sky, 91 with M47's Water and Underwater passes, 95 with M58's masked twins.
-			CHECK(GetDeclaredPipelineCount() == 95);
+			// M45's sky, 91 with M47's Water and Underwater passes, 95 with M58's masked twins, 99 with M54's terrain hole variants
+			// and shadow casters.
+			CHECK(GetDeclaredPipelineCount() == 99);
 			CHECK(GetDeclaredPipelineCountOf("Lights2D") == Lights2DPass::PipelineCount);
 			CHECK(Lights2DPass::GetLayoutDescriptions().size() == Lights2DPass::PipelineCount);
 			CHECK(QuadBatcher::GetLayoutDescriptions().size() == QuadBatcher::PipelineCount);
@@ -478,10 +484,12 @@ namespace Engine {
 			// Docs/Decisions/0047-m32-fog-ssr.md decisions 10 and 14) and M33's 3 (the Particles pass,
 			// Docs/Decisions/0048-m33-particle-look.md decision 4), less the QuadBatcher's HdrAdditive, which M33's merge removed
 			// (decision 10), and M42's 1 (the planar reflections' mip chain, Docs/Decisions/0059-m42-planar-reflections.md decision 3),
-			// M45's 11 (Docs/Decisions/0063-m45-sky-and-time-of-day.md decision 3) and M47's 3 (the Water pass's surfaces and the
-			// Underwater pass, Docs/Decisions/0065-m47-water.md decision 3) and M58's 4 (the QuadBatcher's LdrMasked and
-			// LdrDepthMasked and the Text pass's two masked twins, Docs/Decisions/0078-m58-ui-rotation-and-masks.md decision 3F).
-			static_assert(GetDeclaredPipelineCount() == 95);
+			// M45's 11 (Docs/Decisions/0063-m45-sky-and-time-of-day.md decision 3), M47's 3 (the Water pass's surfaces and the
+			// Underwater pass, Docs/Decisions/0065-m47-water.md decision 3), M58's 4 (the QuadBatcher's LdrMasked and
+			// LdrDepthMasked and the Text pass's two masked twins, Docs/Decisions/0078-m58-ui-rotation-and-masks.md decision 3F) and
+			// M54's 4 (the three TERRAIN_HOLES variants and the TerrainShadow pipeline, Docs/Decisions/0074-m54-terrain-for-islands.md
+			// decisions 3D and 3E).
+			static_assert(GetDeclaredPipelineCount() == 99);
 			Test::HeadlessGpuFixture gpu;
 			ENGINE_REQUIRE_GPU(gpu);
 			Result<Scope<SceneRendererPipelines>> pipelines = SceneRendererPipelines::Create(gpu.GetDevice(), gpu.GetPipelines());

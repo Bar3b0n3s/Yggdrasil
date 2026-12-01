@@ -287,6 +287,11 @@ namespace Engine {
 			// (ADR 0060's phase 10 ledger: after M57's ANIMATION_IK_INVALID, before M54's two), an array of its own
 			// (UiMaskDiagnosticCodes).
 			UiMaskInvalidCode,
+			// M54 (Scene/TerrainValidation.h, Docs/Decisions/0074-m54-terrain-for-islands.md decision 3K), appended in train order
+			// (ADR 0060's phase-10 ledger: after M57's ANIMATION_IK_INVALID and M58's UI_MASK_INVALID), an array of its own
+			// (TerrainLayerDiagnosticCodes).
+			TerrainLayerUnweightedCode,
+			TerrainSurfaceUnusedCode,
 		};
 
 		// The documentation of every code, in ValidatorCodes order (M14, ADR 0022 decision 10): Docs/Reference/Validation.md, the
@@ -670,6 +675,16 @@ namespace Engine {
 				"A UiMask of shape Image is on an element with no image to mask by (no UiImage or UiRawImage, a UiImage without a Sheet, a "
 				"UiRawImage without a Texture or showing a Camera): it masks by its rectangle.",
 				"Give the element a UiImage with a Sheet or a UiRawImage with a Texture, or set UiMask.Shape to Rectangle or Ellipse." },
+			ValidationCodeInfo{ TerrainLayerUnweightedCode, "Warning", false,
+				"A Terrain holds layers 5 to 8 but no SplatMap2, which alone weighs them, so they never show and no cell takes them; or it has a "
+				"SplatMap2 but at most four layers, so the map weighs nothing.",
+				"Paint one of the layers past the fourth with terrain.edit {tool: \"Paint\", layer: 4 to 7}, which makes the SplatMap2; or remove "
+				"those layers, or add the layers a SplatMap2 weighs, or clear it." },
+			ValidationCodeInfo{ TerrainSurfaceUnusedCode, "Warning", false,
+				"A TerrainLayer names a Surface that no contact can use: its Terrain's entity has no TerrainCollider, or a splat map is not a raw "
+				"data texture, so the collider's cells carry no layers and the collider's surface applies everywhere.",
+				"Add a TerrainCollider to the Terrain's entity, or import its splat maps with Usage Linear and Compression None "
+				"(asset.setImportSettings)." },
 		};
 
 		// The code documentation lists exactly the codes, in order.

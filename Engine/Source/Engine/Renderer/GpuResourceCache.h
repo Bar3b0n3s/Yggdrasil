@@ -183,12 +183,18 @@ namespace Engine {
 
 	// M26 (C26.1, C-TERR; decision 22, stream T-C): a heightfield's GPU mirror: its samples as a Resolution^2 R16_UNORM
 	// texture (sample / 65535, so a shader's height is the texel times HeightScale), ShaderResource, which the terrain's
-	// vertex shaders read per chunk vertex (Renderer/TerrainLod.h).
+	// vertex shaders read per chunk vertex (Renderer/TerrainLod.h). M54 (Docs/Decisions/0074-m54-terrain-for-islands.md
+	// decision 3D): Holes, its hole samples as a Resolution^2 R8_UINT texture (1 a hole), ShaderResource, uploaded whole with
+	// the heights; null for a heightfield without holes. ChunkHeights (decision 3E): per chunk of Renderer/TerrainLod.h's
+	// layout (TerrainChunkCells cells a side, row-major), the lowest and highest of its samples, its edges' included, as
+	// texels (sample / MaxHeightfieldSample), which bound the chunk's shadow box at every level.
 	struct GpuHeightfield
 	{
 		nvrhi::TextureHandle Heights{};
 		uint32_t Resolution = 0;
 		uint64_t Version = 0;
+		nvrhi::TextureHandle Holes{};          // M54
+		std::vector<glm::vec2> ChunkHeights{}; // M54
 	};
 
 	// M49 (Docs/Decisions/0068-m49-scatter.md decision 3F): a foliage asset's mirror, the CPU data the renderers expand into

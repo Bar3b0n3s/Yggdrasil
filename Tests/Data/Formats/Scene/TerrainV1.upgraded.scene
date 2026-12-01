@@ -1,0 +1,70 @@
+{
+	"Format": "Scene",
+	"Version": 1,
+	"Name": "TerrainV1",
+	"Seed": 0,
+	"ComponentVersions": {
+		"Transform": 1,
+		"Terrain": 2,
+		"TerrainCollider": 1
+	},
+	"Entities": [
+		{
+			"ID": "7a1c3e5f20b4d609",
+			"Name": "Island",
+			"Parent": null,
+			"Active": true,
+			"Tags": [],
+			"Components": {
+				"Transform": {
+					"Translation": [-32, 0, -32],
+					"Rotation": [0, 0, 0, 1],
+					"Scale": [1, 1, 1]
+				},
+				"Terrain": {
+					"Heightfield": "0000000000005401",
+					"Size": [64, 48],
+					"HeightScale": 12,
+					"Layers": [
+						{
+							"BaseColorMap": null,
+							"NormalMap": null,
+							"Tint": [0.8, 0.7, 0.5],
+							"Tiling": 6,
+							"Roughness": 0.95,
+							"Metallic": 0,
+							"Triplanar": false,
+							"Surface": "",
+							"Friction": 0.5,
+							"Restitution": 0
+						},
+						{
+							"BaseColorMap": null,
+							"NormalMap": null,
+							"Tint": [0.4, 0.4, 0.4],
+							"Tiling": 3,
+							"Roughness": 0.8,
+							"Metallic": 0,
+							"Triplanar": false,
+							"Surface": "",
+							"Friction": 0.5,
+							"Restitution": 0
+						}
+					],
+					"SplatMap": "0000000000005402",
+					"SplatMap2": null,
+					"ReceiveShadows": false,
+					"CastShadows": false,
+					"LodBias": 2,
+					"ShadowLodOffset": 0,
+					"TriplanarSlope": 50
+				},
+				"TerrainCollider": {
+					"Layer": "Default",
+					"Friction": 0.7,
+					"Restitution": 0.1
+				}
+			}
+		}
+	]
+}

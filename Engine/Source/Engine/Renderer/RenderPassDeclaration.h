@@ -76,6 +76,10 @@ namespace Engine {
 		inline constexpr std::array<std::string_view, 2> ShadowTargets = { "ShadowCascades", "ShadowAtlas" };
 		inline constexpr std::array<std::string_view, 1> PointShadowsRows = { "PointShadows" };
 		inline constexpr std::array<std::string_view, 2> PointShadowsTargets = { "PointShadowMaps", "PointShadowMapsHalf" };
+		// M54 (Docs/Decisions/0074-m54-terrain-for-islands.md decision 3E): the terrains' shadow casters (Passes/TerrainShadow.slang,
+		// Renderer/TerrainPass.h's RecordShadowDraws).
+		inline constexpr std::array<std::string_view, 1> TerrainShadowPrograms = { "TerrainShadow" };
+		inline constexpr std::array<std::string_view, 1> TerrainShadowsRows = { "TerrainShadows" };
 		inline constexpr std::array<std::string_view, 1> ScenePrograms = { "Scene" };
 		inline constexpr std::array<std::string_view, 1> DepthNormalRows = { "DepthNormal" };
 		// M26 (C26.1, R-TAA-VEL, R-SSR-IN; decision 14): the prepass's motion vectors and specular inputs after EntityId
@@ -193,6 +197,9 @@ namespace Engine {
 	// M58 (Docs/Decisions/0078-m58-ui-rotation-and-masks.md decision 3F) adds the masked twins of the Ui pass's four, the
 	// QuadBatcher's LdrMasked and LdrDepthMasked and the Text pass's TextTestedMasked and TextOnTopMasked: 95, over the 91 of
 	// phase 9's tree.
+	// M54 (Docs/Decisions/0074-m54-terrain-for-islands.md decisions 3D and 3E) gives TerrainDepthNormal 4 and TerrainForward 2
+	// (the TERRAIN_HOLES variants of the program Terrain) and adds TerrainShadows after PointShadows (1, program
+	// TerrainShadow, row TerrainShadows, drawn into the Shadows and PointShadows targets): 99, over M58's 95.
 	inline constexpr std::array ScenePassDeclarations = std::to_array<RenderPassDeclaration>({
 		{ .Name = "Prepare", .Stage = RenderStage::Prepare, .StatsRows = Detail::PrepareRows },
 		// M52 (Docs/Decisions/0071-m52-camera-targets-and-render-layers.md decision 3F; ADR 0060's phase-9 ledger): the view's
@@ -210,12 +217,16 @@ namespace Engine {
 		// decision 2): a second target, PointShadowMapsHalf, the half-size faces of the lights beyond the four most important,
 		// drawn with the same pipelines, so the startup count is unchanged.
 		{ .Name = "PointShadows", .Stage = RenderStage::Shadows, .StatsRows = Detail::PointShadowsRows, .Targets = Detail::PointShadowsTargets },
+		// M54 (Docs/Decisions/0074-m54-terrain-for-islands.md decision 3E; ADR 0060's phase-10 ledger): the terrains' chunks into
+		// the cascades, the spot atlas and the point lights' cubes the rows above cleared, with TerrainPass's TerrainShadow
+		// pipeline (ShadowPass::Record's TerrainShadows row); no target of its own.
+		{ .Name = "TerrainShadows", .Stage = RenderStage::Shadows, .PipelineCount = 1, .Programs = Detail::TerrainShadowPrograms, .StatsRows = Detail::TerrainShadowsRows },
 		// The prepass and the picking prepass, {Opaque, Mask} x {CullBack, CullFront, CullNone} each.
 		{ .Name = "DepthNormal", .Stage = RenderStage::DepthNormal, .PipelineCount = 12, .Programs = Detail::ScenePrograms, .StatsRows = Detail::DepthNormalRows, .Targets = Detail::DepthNormalTargets },
 		// M26 (C26.1, C-TERR; Docs/Decisions/0037-m26-contract.md decisions 13 and 22): the terrains' prepass and picking prepass
 		// into DepthNormal's final targets (velocity and roughness included), so GTAO, SSR and picking see the terrain:
 		// TerrainPass's two pipelines of the program Terrain (stream T-C).
-		{ .Name = "TerrainDepthNormal", .Stage = RenderStage::DepthNormal, .PipelineCount = 2, .Programs = Detail::TerrainPrograms, .StatsRows = Detail::TerrainDepthNormalRows },
+		{ .Name = "TerrainDepthNormal", .Stage = RenderStage::DepthNormal, .PipelineCount = 4, .Programs = Detail::TerrainPrograms, .StatsRows = Detail::TerrainDepthNormalRows },
 		{ .Name = "DepthPyramid", .Stage = RenderStage::Ambient, .PipelineCount = 2, .Programs = Detail::DepthPyramidPrograms, .StatsRows = Detail::DepthPyramidRows, .Targets = Detail::DepthPyramidTargets },
 		{ .Name = "Gtao", .Stage = RenderStage::Ambient, .PipelineCount = 2, .Programs = Detail::GtaoPrograms, .StatsRows = Detail::GtaoRows, .Targets = Detail::GtaoTargets },
 		// M23 (C23.1, decision 5): the cluster masks of the clustered light loop, a per-view buffer (no target), written by
@@ -242,7 +253,7 @@ namespace Engine {
 		{ .Name = "ForwardOpaque", .Stage = RenderStage::Forward, .PipelineCount = 6, .Programs = Detail::ScenePrograms, .StatsRows = Detail::ForwardOpaqueRows, .Targets = Detail::SceneColorTargets },
 		// M26 (C26.1, C-TERR; decisions 13 and 22): the terrains shaded with M23's light loop and the probes' indirect term, into
 		// SceneColor, before Skybox: TerrainPass's forward pipeline of the program Terrain (stream T-C).
-		{ .Name = "TerrainForward", .Stage = RenderStage::Forward, .PipelineCount = 1, .Programs = Detail::TerrainPrograms, .StatsRows = Detail::TerrainForwardRows },
+		{ .Name = "TerrainForward", .Stage = RenderStage::Forward, .PipelineCount = 2, .Programs = Detail::TerrainPrograms, .StatsRows = Detail::TerrainForwardRows },
 		{ .Name = "Skybox", .Stage = RenderStage::Forward, .PipelineCount = 1, .Programs = Detail::SkyboxPrograms, .StatsRows = Detail::SkyboxRows, .Targets = Detail::SceneColorTargets },
 		// M45 (decision 3; its ledger: directly after Skybox): the procedural sky (Renderer/SkyPass.h), one fullscreen triangle at
 		// depth 0 into SceneColor as the Skybox's, drawn in its place when the snapshot's Sky lights the view and its camera clears

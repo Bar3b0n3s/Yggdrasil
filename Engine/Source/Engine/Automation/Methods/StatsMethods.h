@@ -117,6 +117,11 @@ namespace Engine {
 		uint32_t SkippedTextureViews = 0;
 		uint32_t DroppedTextureViews = 0;
 		std::vector<std::string> TextureViewCameras{};
+		// M54 (Docs/Decisions/0074-m54-terrain-for-islands.md decision 3J; phase 10's ledger: after M52's fields):
+		// RenderStats' TerrainChunks, TerrainShadowChunks and TerrainShadowDraws.
+		uint32_t TerrainChunks = 0;
+		uint32_t TerrainShadowChunks = 0;
+		uint32_t TerrainShadowDraws = 0;
 	};
 
 	struct StatsGetResult

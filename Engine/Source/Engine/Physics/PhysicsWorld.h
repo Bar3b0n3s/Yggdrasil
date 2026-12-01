@@ -55,7 +55,9 @@
 // vehicles sections (Docs/Decisions/0062-m44-wheeled-vehicles.md decision 3); M47 appends ApplyBuoyancy
 // (Physics/PhysicsBuoyancy.h; Docs/Decisions/0065-m47-water.md decision 3); M49 adds CreateBodies after CreateBody
 // (Docs/Decisions/0068-m49-scatter.md decision 3G); M55 documents ApplyBuoyancy's float capacity
-// (Docs/Decisions/0075-m55-riding-and-seating.md decision 3E); each reviewed as a change to a frozen interface.
+// (Docs/Decisions/0075-m55-riding-and-seating.md decision 3E); M54 appends the layer surfaces (PhysicsLayerSurface,
+// SetLayerSurfaces, GetSubShapeLayer; Docs/Decisions/0074-m54-terrain-for-islands.md decision 3H); each reviewed as a
+// change to a frozen interface.
 
 namespace Engine {
 
@@ -166,6 +168,18 @@ namespace Engine {
 		glm::vec3 SurfaceVelocity = glm::vec3(0.0f);
 	};
 
+	// M54 (Docs/Decisions/0074-m54-terrain-for-islands.md decision 3H; §9.2 "Collider surfaces"): the surface of one terrain
+	// layer of one height field collider of a body: what contacts, wheels and the character's ground on the cells of that
+	// layer (HeightFieldShapeGeometry::CellLayers) use instead of the collider's surface, with no surface velocity. Every
+	// float finite.
+	struct PhysicsLayerSurface
+	{
+		uint32_t Collider = 0;    // ColliderShapeDescription::UserData of a height field collider of the body's shape
+		uint32_t Layer = 0;       // below MaxHeightFieldCellLayers
+		float Friction = 0.5f;    // [0, MaxPhysicsFriction]
+		float Restitution = 0.0f; // [0, 1]
+	};
+
 	// Counts of a world, for stats.get (§13.7) and the limit diagnostics.
 	struct PhysicsWorldStats
 	{
@@ -271,6 +285,21 @@ namespace Engine {
 		// live body, a non-finite value, a Friction outside [0, MaxPhysicsFriction], a Restitution outside [0, 1], a
 		// SurfaceVelocity longer than MaxSurfaceSpeed, a Collider the body's shape does not have, or a Collider listed twice.
 		[[nodiscard]] Status SetColliderSurfaces(BodyHandle body, std::span<const PhysicsColliderSurface> surfaces);
+		// M54 (Docs/Decisions/0074-m54-terrain-for-islands.md decision 3H): replaces the layer surfaces of `body`'s height field
+		// colliders with `surfaces` (in any order). A contact on a cell whose layer (its height field's CellLayers) has an entry
+		// for its collider takes that entry's Friction and Restitution as its side's value in the collider surface's place
+		// (combined as above, with no surface velocity); a wheel's ground friction and the character's ground the same. Cells
+		// of layers without an entry, and fields without cell layers, keep the collider's surface or the body's material, so a
+		// body without layer surfaces simulates bit for bit as before. A collider whose entries changed wakes the bodies around
+		// it, as SetColliderSurfaces does. The list stays until the next call or DestroyBody; SetShape keeps the entries whose
+		// collider the new shape still has. Errors, with nothing changed: InvalidArgument for a handle of no live body, a
+		// non-finite value, a Friction outside [0, MaxPhysicsFriction], a Restitution outside [0, 1], a Layer at or past
+		// MaxHeightFieldCellLayers, a Collider the body's shape does not have, or a (Collider, Layer) listed twice.
+		[[nodiscard]] Status SetLayerSurfaces(BodyHandle body, std::span<const PhysicsLayerSurface> surfaces);
+		// M54: the terrain layer of the sub-shape `subShape` (a Jolt SubShapeID value, as GetSubShapeCollider takes it) on the
+		// body's current shape: its height field cell's layer when the field has cell layers, else NoTerrainLayer
+		// (PhysicsShape.h), as for an ID that names no sub-shape of the shape. `body` live (asserted; NoTerrainLayer otherwise).
+		[[nodiscard]] uint32_t GetSubShapeLayer(BodyHandle body, uint32_t subShape) const;
 
 		// --- Poses and motion (§9.3) ----------------------------------------------------------------------------------
 		// The body origin's world pose (Jolt's position and rotation; the centre of mass is internal).

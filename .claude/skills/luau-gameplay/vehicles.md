@@ -75,11 +75,12 @@ The reads report the vehicle after the last physics step, in every callback: `Wh
 the chassis's forward, local -Z, negative backward), `GetEngineRpm()`, `GetGear()` (negative reverse, 0 neutral) and
 `IsShifting()`; per wheel, `VehicleWheel:IsTouching()`, `GetContact()` (the point, the ground's normal and the collider
 entity, three nils in the air: `Physics.GetSurface` reads that collider's friction for dust or skid sounds),
-`GetSuspensionLength()` (m), `GetSuspensionForce()` (N), `GetRotation()` (degrees, 0 to 360), `GetSteerAngle()`
-(degrees, positive right), `GetAngularVelocity()` (degrees per second, positive rolling forward) and `GetSlip()` (the
-slip ratio and the slip angle in degrees). They raise "entity has no vehicle in force" for a vehicle that is refused,
-disabled or not made yet, and "physics is unavailable" outside a play session. `physics.vehicleInfo` reports the same
-to an agent (`skills/game-debugging`).
+`GetContactSurface()` (that surface, and on a terrain whose layers name surfaces the layer of the cell under the tyre:
+its 1-based `Layer` and its `Name`, nil in the air), `GetSuspensionLength()` (m), `GetSuspensionForce()` (N),
+`GetRotation()` (degrees, 0 to 360), `GetSteerAngle()` (degrees, positive right), `GetAngularVelocity()` (degrees per
+second, positive rolling forward) and `GetSlip()` (the slip ratio and the slip angle in degrees). They raise "entity has
+no vehicle in force" for a vehicle that is refused, disabled or not made yet, and "physics is unavailable" outside a
+play session. `physics.vehicleInfo` reports the same to an agent (`skills/game-debugging`).
 
 ## Getting in and out
 
@@ -122,7 +123,9 @@ deck with `RideGround` is carried as well, but a driver sits.
   with `MassProperties` (below the axles is allowed), widen the track, or stiffen the `AntiRollBars`. `MaxPitchRollAngle`
   (degrees, 180 off) holds the chassis from tilting further, for an arcade vehicle.
 - **Grip by surface.** A wheel grips by its tyre curves times its ground's friction: a `ColliderSurface` strip of
-  `Friction` 0.3 is ice beside a rough 1.0, and a terrain grips with its `TerrainCollider`'s `Friction`.
+  `Friction` 0.3 is ice beside a rough 1.0, and a terrain grips with its `TerrainCollider`'s `Friction`, or on a cell
+  whose dominant layer names a `Surface` with that layer's `Friction` (M54): a buggy stops shorter on a terrain's rock
+  layer than on its sand, and `GetContactSurface().Name` picks the tyre's sound.
 
 ## Things to know
 

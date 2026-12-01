@@ -2,6 +2,8 @@
 
 #include "EditorCore/Automation/TerrainMethods.h"
 
+#include "EditorCore/Commands/CommandHistory.h"
+#include "EditorCore/EditorActions.h"
 #include "EditorCore/EditorContext.h"
 #include "EditorCore/Project/ProjectManager.h"
 #include "Engine/Asset/AssetMetadata.h"
@@ -16,19 +18,23 @@
 
 #include <nlohmann/json.hpp>
 
+#include <array>
 #include <cstddef>
 #include <cstdint>
 #include <filesystem>
+#include <format>
 #include <optional>
 #include <span>
 #include <string>
 #include <string_view>
+#include <utility>
 
 // terrain.importHeightmap (M26, C26.1, C-TERR; Docs/Decisions/0037-m26-contract.md decision 20, stream T-A): its C++ round
 // trip (a 16-bit PNG and a RAW converted into one heightfield, a heightfield replaced in place, one undo step each) and its
 // refusals at their pointers. terrain.edit (decision 23, stream T-E): its refusals at their pointers and a stroke that changes
 // nothing, which writes nothing; its round trip against
-// EditTerrain and the editor's stroke is TerrainEditingTests.cpp's.
+// EditTerrain and the editor's stroke is TerrainEditingTests.cpp's. M54 (Docs/Decisions/0074-m54-terrain-for-islands.md
+// decisions 3C and 3G): Hole, Fill and the eight-layer Paint from the editor's brush and from an agent, byte for byte.
 
 namespace Engine {
 
@@ -79,6 +85,25 @@ namespace Engine {
 			const Result<Buffer> bytes = setup.GetEditor().GetVfs().ReadFile(ProjectPath(relative));
 			REQUIRE_MESSAGE(bytes.has_value(), bytes.error().ToString());
 			return *bytes;
+		}
+
+		// M54: the project file `relative`'s bytes, or nullopt when it does not exist.
+		std::optional<Buffer> TryReadProjectBytes(Test::AutomationFixture& setup, std::string_view relative)
+		{
+			Result<Buffer> bytes = setup.GetEditor().GetVfs().ReadFile(ProjectPath(relative));
+			if (!bytes.has_value())
+				return std::nullopt;
+			return std::move(*bytes);
+		}
+
+		// M54: `method` submitted through EditorActions, as the editor's terrain brush submits its stroke (the user's origin).
+		Result<Json> CompleteEditorAction(EditorActions& actions, std::string_view method, const Json& params)
+		{
+			ENGINE_TRY_ASSIGN(const uint64_t ticket, actions.Submit(method, params));
+			actions.Pump();
+			ENGINE_TRY_ASSIGN(std::optional<Result<Json>> completion, actions.TakeResult(ticket));
+			REQUIRE(completion.has_value());
+			return std::move(*completion);
 		}
 
 		// The heightfield the editor's asset manager has loaded for `relative`.
@@ -248,7 +273,7 @@ namespace Engine {
 			refusedAt(Json{ { "radius", 0 } }, "InvalidArgument", "/radius");
 			refusedAt(Json{ { "strength", 1.5 } }, "InvalidArgument", "/strength");
 			refusedAt(Json{ { "tool", "Flatten" }, { "height", 17 } }, "InvalidArgument", "/height");
-			refusedAt(Json{ { "tool", "Paint" }, { "layer", 4 } }, "InvalidArgument", "/layer");
+			refusedAt(Json{ { "tool", "Paint" }, { "layer", 8 } }, "InvalidArgument", "/layer");
 			refusedAt(Json{ { "entity", "/Missing" } }, "NotFound", "/entity");
 			refusedAt(Json{ { "entity", "/Plain" } }, "InvalidArgument", "/entity");
 			refusedAt(Json{ { "entity", "/Bare" } }, "NotFound", "/entity");
@@ -316,6 +341,82 @@ namespace Engine {
 			CHECK(ReadProjectBytes(setup, splatPath) == splat);
 			CHECK(editor.GetHistory().GetUndoCount() == history);
 			CHECK(provenance() == recorded);
+		}
+
+		// M54 (decisions 3C and 3G): each stroke, queued as the editor's terrain brush queues it (EditorActions, the user's
+		// origin) and called by an agent, writes the same bytes, and one undo takes the editor's back: a Hole, a Fill of it, the
+		// first paint of layer 6 (which makes both splat maps) and a paint of layer 2 over both.
+		TEST_CASE("TerrainMethods: terrain.edit's Hole, Fill and eight-layer Paint write the bytes the editor's brush writes")
+		{
+			Test::AutomationFixture setup("TerrainEditEightLayers");
+			EditorContext& editor = setup.GetEditor();
+			CallTerrainOrFail(setup, "asset.create", Json{ { "type", "Heightfield" }, { "path", std::string(RampPath) } });
+			const Json terrain{ { "Heightfield", std::string(RampPath) }, { "Size", Json::array({ 32, 32 }) }, { "HeightScale", 8 } };
+			const Json created = CallTerrainOrFail(setup, "entity.create",
+				Json{ { "name", "Terrain" },
+					{ "components",
+						Json{ { "Transform", Json{ { "Translation", Json::array({ 10, 2, -6 }) }, { "Scale", Json::array({ 2, 1, 2 }) } } }, { "Terrain", terrain } } } });
+			const Result<std::string> idText = JsonReader(created["entity"]).ReadMember<std::string>("id");
+			REQUIRE(idText.has_value());
+			EditorActions actions(editor, setup.GetClient().GetServer());
+			const Json points = Json::array({ Json::array({ 42, 2.5, 26 }), Json::array({ 46, 2.5, 27 }) });
+			const auto stroke = [&idText, &points](std::string_view tool, uint32_t layer)
+			{
+				return Json{ { "entity", *idText }, { "tool", std::string(tool) }, { "points", points }, { "radius", 6 }, { "strength", 0.5 }, { "height", 0 },
+					{ "layer", layer } };
+			};
+			const std::string splatPath = std::format("Assets/Terrain/Ramp.{}.splat.png", *idText);
+			const std::string splat2Path = std::format("Assets/Terrain/Ramp.{}.splat2.png", *idText);
+			const auto files = [&setup, &splatPath, &splat2Path]()
+			{
+				return std::array<std::optional<Buffer>, 3>{ TryReadProjectBytes(setup, RampPath), TryReadProjectBytes(setup, splatPath),
+					TryReadProjectBytes(setup, splat2Path) };
+			};
+
+			// The editor's stroke, its undo, then the agent's call: the agent's bytes are the editor's, its result the same.
+			const auto check = [&setup, &editor, &actions, &files](const Json& params)
+			{
+				CAPTURE(params.dump());
+				const auto before = files();
+				const size_t history = editor.GetHistory().GetUndoCount();
+				const Result<Json> fromEditor = CompleteEditorAction(actions, "terrain.edit", params);
+				REQUIRE_MESSAGE(fromEditor.has_value(), fromEditor.error().ToString());
+				CHECK(editor.GetHistory().GetUndoCount() == history + 1);
+				CHECK(editor.GetHistory().GetEntries(1).front().Origin == CommandOrigin::User);
+				const auto edited = files();
+				CHECK(edited != before);
+				CallTerrainOrFail(setup, "edit.undo", Json::object());
+				CHECK(files() == before);
+				Json fromAgent = CallTerrainOrFail(setup, "terrain.edit", params);
+				CHECK(files() == edited);
+				CHECK(editor.GetHistory().GetEntries(1).front().Origin == CommandOrigin::Agent);
+				// The agent's reply adds the server's _meta to the method's result.
+				fromAgent.erase("_meta");
+				CHECK(fromAgent == *fromEditor);
+				return fromAgent;
+			};
+
+			const Json hole = check(stroke("Hole", 0));
+			CHECK(hole["path"] == Json(std::string(RampPath)));
+			const Json fill = check(stroke("Fill", 0));
+			CHECK(fill["changed"] == hole["changed"]);
+			const Json firstPaint = check(stroke("Paint", 6));
+			CHECK(firstPaint["path"] == Json(splatPath));
+			CHECK(firstPaint["createdSplatMap"] == Json(true));
+			CHECK(firstPaint["splatMap2"] == Json(splat2Path));
+			CHECK(firstPaint["createdSplatMap2"] == Json(true));
+			const Json overBoth = check(stroke("Paint", 2));
+			CHECK(overBoth["createdSplatMap"] == Json(false));
+			CHECK(overBoth["splatMap2"] == Json(splat2Path));
+			CHECK(overBoth["createdSplatMap2"] == Json(false));
+			// A paint of layer 2 on a terrain without the second map reports none.
+			CallTerrainOrFail(setup, "edit.undo", Json::object());
+			CallTerrainOrFail(setup, "edit.undo", Json::object());
+			CHECK_FALSE(TryReadProjectBytes(setup, splat2Path).has_value());
+			const Json fourLayers = check(stroke("Paint", 2));
+			CHECK(fourLayers["createdSplatMap"] == Json(true));
+			CHECK(fourLayers["splatMap2"] == Json(""));
+			CHECK(fourLayers["createdSplatMap2"] == Json(false));
 		}
 	}
 

@@ -643,6 +643,9 @@ namespace Engine {
 			out.AngularVelocity = wheel.AngularVelocity * VehicleRadiansToDegrees;
 			out.LongitudinalSlip = wheel.LongitudinalSlip;
 			out.LateralSlip = wheel.LateralSlip * VehicleRadiansToDegrees;
+			// M54: the touched cell's terrain layer.
+			if (wheel.Touching && wheel.ContactLayer != NoTerrainLayer)
+				out.Layer = static_cast<int32_t>(wheel.ContactLayer);
 		}
 		return report;
 	}

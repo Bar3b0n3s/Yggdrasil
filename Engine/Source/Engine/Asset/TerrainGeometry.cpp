@@ -8,7 +8,8 @@
 
 // The terrain's surface (TerrainGeometry.h; Docs/Decisions/0037-m26-contract.md decision 21), stream T-A. Every value is
 // computed with IEEE-exact operations (and sqrt for the normal) in one fixed order, so the drawing, the physics, the queries
-// and the editor's brushes see the same surface in every configuration.
+// and the editor's brushes see the same surface in every configuration. M54 adds the hole rule
+// (Docs/Decisions/0074-m54-terrain-for-islands.md decision 3B).
 
 namespace Engine {
 
@@ -58,6 +59,25 @@ namespace Engine {
 			return point;
 		}
 
+		// M54: whether the triangle under `point` is a hole, unless `holes` ignores them.
+		[[nodiscard]] static bool IsPointInHole(const HeightfieldData& heightfield, const TerrainCellPoint& point, TerrainHoles holes)
+		{
+			return holes == TerrainHoles::Respect && !heightfield.Holes.empty() && IsTerrainTriangleHole(heightfield, point.X, point.Z, point.FractionZ >= point.FractionX);
+		}
+
+	}
+
+	bool IsTerrainTriangleHole(const HeightfieldData& heightfield, uint32_t x, uint32_t z, bool upper)
+	{
+		ENGINE_CORE_ASSERT(x + 1 < heightfield.Resolution && z + 1 < heightfield.Resolution, "Cell ({}, {}) of a heightfield of {} samples a side", x,
+			z, heightfield.Resolution);
+		if (heightfield.Holes.empty())
+			return false;
+		// The two samples of the diagonal belong to both triangles; the third is (x, z + 1) for the upper one, (x + 1, z) for
+		// the other.
+		if (IsHeightfieldHole(heightfield, x, z) || IsHeightfieldHole(heightfield, x + 1, z + 1))
+			return true;
+		return upper ? IsHeightfieldHole(heightfield, x, z + 1) : IsHeightfieldHole(heightfield, x + 1, z);
 	}
 
 	glm::vec3 GetTerrainSamplePosition(const HeightfieldData& heightfield, const TerrainExtent& extent, uint32_t x, uint32_t z)
@@ -71,10 +91,18 @@ namespace Engine {
 			static_cast<float>(z) * extent.Size.y / cells);
 	}
 
-	std::optional<float> SampleTerrainHeight(const HeightfieldData& heightfield, const TerrainExtent& extent, glm::vec2 localXZ)
+	std::optional<glm::uvec2> FindTerrainSurfaceCell(const HeightfieldData& heightfield, const TerrainExtent& extent, glm::vec2 localXZ, TerrainHoles holes)
 	{
 		const std::optional<Utils::TerrainCellPoint> point = Utils::FindTerrainCell(heightfield, extent, localXZ);
-		if (!point.has_value())
+		if (!point.has_value() || Utils::IsPointInHole(heightfield, *point, holes))
+			return std::nullopt;
+		return glm::uvec2(point->X, point->Z);
+	}
+
+	std::optional<float> SampleTerrainHeight(const HeightfieldData& heightfield, const TerrainExtent& extent, glm::vec2 localXZ, TerrainHoles holes)
+	{
+		const std::optional<Utils::TerrainCellPoint> point = Utils::FindTerrainCell(heightfield, extent, localXZ);
+		if (!point.has_value() || Utils::IsPointInHole(heightfield, *point, holes))
 			return std::nullopt;
 		const uint32_t x = point->X;
 		const uint32_t z = point->Z;
@@ -93,10 +121,11 @@ namespace Engine {
 		return corner + fx * (side - corner) + fz * (diagonal - side);
 	}
 
-	std::optional<glm::vec3> SampleTerrainNormal(const HeightfieldData& heightfield, const TerrainExtent& extent, glm::vec2 localXZ)
+	std::optional<glm::vec3> SampleTerrainNormal(const HeightfieldData& heightfield, const TerrainExtent& extent, glm::vec2 localXZ,
+		TerrainHoles holes)
 	{
 		const std::optional<Utils::TerrainCellPoint> point = Utils::FindTerrainCell(heightfield, extent, localXZ);
-		if (!point.has_value())
+		if (!point.has_value() || Utils::IsPointInHole(heightfield, *point, holes))
 			return std::nullopt;
 		const uint32_t x = point->X;
 		const uint32_t z = point->Z;

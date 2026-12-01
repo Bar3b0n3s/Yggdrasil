@@ -31,11 +31,15 @@
 
 namespace Engine {
 
+	static_assert(TerrainBrushPaintLayers == MaxTerrainLayers, "the brush paints every layer terrain.edit takes");
+
 	namespace {
 
 		// The tool picker's entries: "Off" first, then terrain.edit's tools in their registry order.
-		constexpr std::array<std::pair<TerrainTool, std::string_view>, 5> BrushTools = { { { TerrainTool::Raise, "Raise" }, { TerrainTool::Lower, "Lower" },
-			{ TerrainTool::Smooth, "Smooth" }, { TerrainTool::Flatten, "Flatten" }, { TerrainTool::Paint, "Paint" } } };
+		// M54 (Docs/Decisions/0074-m54-terrain-for-islands.md decision 3C): Hole and Fill after Paint.
+		constexpr std::array<std::pair<TerrainTool, std::string_view>, 7> BrushTools = { { { TerrainTool::Raise, "Raise" }, { TerrainTool::Lower, "Lower" },
+			{ TerrainTool::Smooth, "Smooth" }, { TerrainTool::Flatten, "Flatten" }, { TerrainTool::Paint, "Paint" }, { TerrainTool::Hole, "Hole" },
+			{ TerrainTool::Fill, "Fill" } } };
 
 		// The bisection steps that refine a crossing found by the march, and the most steps the march takes.
 		constexpr uint32_t SurfaceRefinements = 24;
@@ -60,10 +64,11 @@ namespace Engine {
 			return "Raise";
 		}
 
-		// How far below the surface the local point `point` is (positive below), or nullopt outside the terrain.
+		// How far below the surface the local point `point` is (positive below), or nullopt outside the terrain. M54: holes
+		// ignored, so the brush reaches a hole's ground to fill it.
 		std::optional<float> GetDepthBelowSurface(const HeightfieldData& heightfield, const TerrainExtent& extent, const glm::vec3& point)
 		{
-			const std::optional<float> surface = SampleTerrainHeight(heightfield, extent, glm::vec2(point.x, point.z));
+			const std::optional<float> surface = SampleTerrainHeight(heightfield, extent, glm::vec2(point.x, point.z), TerrainHoles::Ignore);
 			if (!surface.has_value())
 				return std::nullopt;
 			return *surface - point.y;
@@ -140,10 +145,20 @@ namespace Engine {
 				}
 			}
 			const glm::vec3 local = origin + direction * below;
-			const float height = SampleTerrainHeight(heightfield, extent, glm::vec2(local.x, local.z)).value_or(local.y);
+			const float height = SampleTerrainHeight(heightfield, extent, glm::vec2(local.x, local.z), TerrainHoles::Ignore).value_or(local.y);
 			return glm::vec3(world * glm::vec4(local.x, height, local.z, 1.0f));
 		}
 		return std::nullopt;
+	}
+
+	uint32_t GetTerrainBrushPaintLayers(size_t layers)
+	{
+		return static_cast<uint32_t>(std::clamp<size_t>(layers, 1, TerrainBrushPaintLayers));
+	}
+
+	uint32_t ClampTerrainBrushPaintLayer(uint32_t layer, size_t layers)
+	{
+		return std::min(layer, GetTerrainBrushPaintLayers(layers) - 1);
 	}
 
 	Json MakeTerrainEditParams(UUID entity, const TerrainBrushSettings& settings, std::span<const glm::vec3> points)
@@ -207,7 +222,11 @@ namespace Engine {
 		m_Target = Target{ .Entity = entity.GetUUID(),
 			.Heightfield = handle,
 			.World = TransformSystem::ComputeWorldMatrix(entity),
-			.Extent = TerrainExtent{ .Size = terrain->Size, .HeightScale = terrain->HeightScale } };
+			.Extent = TerrainExtent{ .Size = terrain->Size, .HeightScale = terrain->HeightScale },
+			.PaintLayers = GetTerrainBrushPaintLayers(terrain->Layers.size()) };
+		// The layer a stroke paints follows the selected terrain's layers (a layer picked on another terrain is clamped), so the
+		// slider shows what a stroke paints.
+		m_Settings.Layer = ClampTerrainBrushPaintLayer(m_Settings.Layer, terrain->Layers.size());
 
 		const bool disabled = editor.IsReadOnly() || context.Gizmos.IsDragging() || editor.GetPlay().IsPlaying();
 		ImGui::BeginDisabled(disabled);
@@ -234,7 +253,8 @@ namespace Engine {
 			ImGui::EndCombo();
 		}
 		if (ImGui::IsItemHovered(ImGuiHoveredFlags_DelayShort | ImGuiHoveredFlags_AllowWhenDisabled))
-			ImGui::SetTooltip("Terrain tool: the left button sculpts or paints the terrain under the cursor, each stroke one undoable terrain.edit");
+			ImGui::SetTooltip("Terrain tool: the left button sculpts, paints, cuts or fills holes in the terrain under the cursor, each stroke one "
+							  "undoable terrain.edit");
 		PlaceToolbarItem(toolbarRight, ImGui::CalcTextSize("Brush").x + ImGui::GetStyle().FramePadding.x * 2.0f);
 		if (Utils::EditorToolbarButton("Brush###TerrainBrushSettings", "The terrain brush's radius, strength, Flatten's height and Paint's layer"))
 			ImGui::OpenPopup("TerrainBrushSettings");
@@ -248,8 +268,10 @@ namespace Engine {
 			ImGui::SliderFloat("Flatten height (m)", &m_Settings.Height, 0.0f, m_Target->Extent.HeightScale, "%.2f", ImGuiSliderFlags_AlwaysClamp);
 			int layer = static_cast<int>(m_Settings.Layer);
 			ImGui::SetNextItemWidth(160.0f * scale);
-			if (ImGui::SliderInt("Paint layer", &layer, 0, static_cast<int>(MaxTerrainLayers) - 1, "%d", ImGuiSliderFlags_AlwaysClamp))
-				m_Settings.Layer = static_cast<uint32_t>(std::clamp(layer, 0, static_cast<int>(MaxTerrainLayers) - 1));
+			// M54: the slider runs to the terrain's layer count, which the layer was clamped to above.
+			const int lastLayer = static_cast<int>(m_Target->PaintLayers) - 1;
+			if (ImGui::SliderInt("Paint layer", &layer, 0, lastLayer, "%d", ImGuiSliderFlags_AlwaysClamp))
+				m_Settings.Layer = static_cast<uint32_t>(std::clamp(layer, 0, lastLayer));
 			ImGui::EndPopup();
 		}
 		ImGui::EndDisabled();
@@ -308,7 +330,7 @@ namespace Engine {
 		{
 			const float angle = 2.0f * std::numbers::pi_v<float> * static_cast<float>(segment) / static_cast<float>(CircleSegments);
 			const glm::vec2 around(local.x + radius * std::cos(angle), local.z + radius * std::sin(angle));
-			const float height = SampleTerrainHeight(heightfield, extent, around).value_or(local.y);
+			const float height = SampleTerrainHeight(heightfield, extent, around, TerrainHoles::Ignore).value_or(local.y);
 			const glm::vec4 clip = viewProjection * world * glm::vec4(around.x, height, around.y, 1.0f);
 			if (!(clip.w > 0.0f))
 				return;

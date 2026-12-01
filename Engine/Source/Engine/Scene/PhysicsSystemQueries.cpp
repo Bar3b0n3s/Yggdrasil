@@ -1,13 +1,21 @@
 #include "EnginePCH.h"
 #include "Engine/Scene/PhysicsSystem.h"
 
+#include "Engine/Asset/AssetManager.h"
+#include "Engine/Asset/HeightfieldData.h"
+#include "Engine/Asset/TerrainLayers.h"
+#include "Engine/Asset/TextureData.h"
 #include "Engine/Physics/PhysicsShape.h"
 #include "Engine/Scene/Components/ColliderSurfaceComponent.h"
+#include "Engine/Scene/Components/TerrainColliderComponent.h"
+#include "Engine/Scene/Components/TerrainComponent.h"
 #include "Engine/Scene/Entity.h"
 #include "Engine/Scene/Private/PhysicsBodySettings.h"
 #include "Engine/Scene/Private/PhysicsSystemState.h"
 #include "Engine/Scene/Scene.h"
 #include "Engine/Scene/TransformSystem.h"
+
+#include <glm/gtc/matrix_inverse.hpp>
 
 #include <algorithm>
 #include <cmath>
@@ -323,7 +331,7 @@ namespace Engine {
 		return bounds;
 	}
 
-	std::optional<PhysicsSurfaceInfo> PhysicsSystem::GetSurface(UUID entity) const
+	std::optional<PhysicsSurfaceInfo> PhysicsSystem::GetSurface(UUID entity, std::optional<glm::vec3> point) const
 	{
 		const State& state = *m_State;
 		if (state.World == nullptr || !entity.IsValid() || !state.IsPresent(entity))
@@ -333,13 +341,65 @@ namespace Engine {
 			return std::nullopt;
 		// The component as it is now, which the world takes at the next PreStep (M36, PhysicsSystemSurfaces.cpp).
 		const ConstEntity collider = std::as_const(*state.Specification.RuntimeScene).FindEntityByID(entity);
+		PhysicsSurfaceInfo info{ .Friction = body->Settings.Friction, .Restitution = body->Settings.Restitution };
 		if (const ColliderSurfaceComponent* surface = collider.TryGetComponent<ColliderSurfaceComponent>())
 		{
-			return PhysicsSurfaceInfo{ .Friction = surface->Friction,
+			info = PhysicsSurfaceInfo{ .Friction = surface->Friction,
 				.Restitution = surface->Restitution,
 				.SurfaceVelocity = TransformSystem::GetWorldRotation(collider) * surface->SurfaceVelocity };
 		}
-		return PhysicsSurfaceInfo{ .Friction = body->Settings.Friction, .Restitution = body->Settings.Restitution };
+		// M54: a point on a TerrainCollider names its cell (Asset/TerrainLayers.h), as the terrain is now.
+		if (!point.has_value() || !collider.HasComponent<TerrainColliderComponent>())
+			return info;
+		const TerrainComponent& terrain = collider.GetComponent<TerrainComponent>();
+		AssetManager* assets = state.Specification.Assets;
+		if (assets == nullptr || !terrain.Heightfield.IsValid() || !Utils::IsFinite(*point))
+			return std::nullopt;
+		const auto load = [assets](AssetHandle handle) -> AssetRef<Asset>
+		{
+			if (!handle.IsValid())
+				return nullptr;
+			Result<AssetRef<Asset>> loaded = assets->Load(handle);
+			return loaded.has_value() ? std::move(*loaded) : nullptr;
+		};
+		const AssetRef<HeightfieldData> heightfield = AssetCast<HeightfieldData>(load(terrain.Heightfield.GetHandle()));
+		if (heightfield == nullptr || !ValidateHeightfieldData(*heightfield).has_value())
+			return std::nullopt;
+		const glm::vec3 local(glm::affineInverse(TransformSystem::ComputeWorldMatrix(collider)) * glm::vec4(*point, 1.0f));
+		const TerrainExtent extent{ .Size = terrain.Size, .HeightScale = terrain.HeightScale };
+		if (!FindTerrainSurfaceCell(*heightfield, extent, glm::vec2(local.x, local.z)).has_value())
+			return std::nullopt;
+		const AssetRef<TextureData> splat = AssetCast<TextureData>(load(terrain.SplatMap.GetHandle()));
+		const AssetRef<TextureData> splat2 = AssetCast<TextureData>(load(terrain.SplatMap2.GetHandle()));
+		TerrainSplatMaps maps;
+		AddTerrainSplatMap(maps, 0, splat.get());
+		AddTerrainSplatMap(maps, 1, splat2.get());
+		const uint32_t layerCount = static_cast<uint32_t>(std::min<size_t>(terrain.Layers.size(), MaxTerrainLayers));
+		const std::optional<uint32_t> layer = SampleTerrainLayer(*heightfield, extent, glm::vec2(local.x, local.z), maps, layerCount);
+		if (!layer.has_value())
+			return info;
+		return GetTerrainLayerSurface(entity, static_cast<int32_t>(*layer));
+	}
+
+	std::optional<PhysicsSurfaceInfo> PhysicsSystem::GetTerrainLayerSurface(UUID entity, int32_t layer) const
+	{
+		std::optional<PhysicsSurfaceInfo> info = GetSurface(entity);
+		if (!info.has_value() || layer < 0)
+			return info;
+		const ConstEntity collider = std::as_const(*m_State->Specification.RuntimeScene).FindEntityByID(entity);
+		const TerrainComponent* terrain = collider.TryGetComponent<TerrainComponent>();
+		if (terrain == nullptr || static_cast<size_t>(layer) >= std::min<size_t>(terrain->Layers.size(), MaxTerrainLayers))
+			return info;
+		info->Layer = layer;
+		const TerrainLayer& named = terrain->Layers[static_cast<size_t>(layer)];
+		if (!named.Surface.empty())
+		{
+			info->Name = named.Surface;
+			info->Friction = named.Friction;
+			info->Restitution = named.Restitution;
+			info->SurfaceVelocity = glm::vec3(0.0f);
+		}
+		return info;
 	}
 
 	Result<PhysicsLayerMask> PhysicsSystem::MakeLayerMask(std::span<const std::string_view> names) const

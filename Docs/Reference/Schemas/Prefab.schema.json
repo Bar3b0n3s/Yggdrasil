@@ -3497,11 +3497,11 @@
 			"additionalProperties": false
 		},
 		"Terrain": {
-			"description": "A heightfield laid out under the entity and drawn with up to four material layers blended by a splat map; sculpt and paint it with terrain.edit.",
+			"description": "A heightfield laid out under the entity and drawn with up to eight material layers blended by two splat maps; sculpt, paint and cut holes in it with terrain.edit.",
 			"type": "object",
 			"properties": {
 				"Heightfield": {
-					"description": "The heightfield whose samples shape the terrain; null draws nothing.",
+					"description": "The heightfield whose samples shape the terrain, its holes cut from what is drawn and what collides; null draws nothing.",
 					"type": ["string", "null"],
 					"pattern": "^([0-9a-fA-F]{16}|Assets/.+|engine://.+)$",
 					"x-assetType": "Heightfield"
@@ -3531,14 +3531,20 @@
 					"maximum": 100000
 				},
 				"Layers": {
-					"description": "At most four material layers, weighed by the splat map's red, green, blue and alpha channels; empty draws one white layer.",
+					"description": "At most eight material layers: the first four weighed by SplatMap's red, green, blue and alpha channels, the next four by SplatMap2's; empty draws one white layer.",
 					"type": "array",
 					"items": {
 						"$ref": "#/$defs/TerrainLayer"
 					}
 				},
 				"SplatMap": {
-					"description": "The texture whose channels weigh the layers per point (a data texture, imported with Usage Linear and Compression None); null draws the first layer alone.",
+					"description": "The texture whose channels weigh the first four layers per point (a data texture, imported with Usage Linear and Compression None); null draws the first layer alone.",
+					"type": ["string", "null"],
+					"pattern": "^([0-9a-fA-F]{16}|Assets/.+|engine://.+)$",
+					"x-assetType": "Texture"
+				},
+				"SplatMap2": {
+					"description": "The texture whose channels weigh the fifth to eighth layers per point, a data texture of SplatMap's size (terrain.edit makes it at the first paint of one of them); null weighs them nothing.",
 					"type": ["string", "null"],
 					"pattern": "^([0-9a-fA-F]{16}|Assets/.+|engine://.+)$",
 					"x-assetType": "Texture"
@@ -3547,11 +3553,27 @@
 					"description": "Whether shadows fall on the terrain.",
 					"type": "boolean"
 				},
+				"CastShadows": {
+					"description": "Whether the terrain casts shadows from its lights, within each light's ShadowDistance (a terrain made before version 2 casts none until set).",
+					"type": "boolean"
+				},
 				"LodBias": {
 					"description": "Scales the distances at which the terrain's chunks drop detail; above 1 keeps detail farther.",
 					"type": "number",
 					"minimum": 0.25,
 					"maximum": 4
+				},
+				"ShadowLodOffset": {
+					"description": "How many levels of detail coarser than its view's level each chunk casts its shadow with, clamped to the coarsest level: fewer triangles for the shadow maps.",
+					"type": "integer",
+					"minimum": 0,
+					"maximum": 5
+				},
+				"TriplanarSlope": {
+					"description": "The slope from level, in degrees, past which a Triplanar layer blends from its top projection to its side projections, which it takes alone 10 degrees steeper.",
+					"type": "number",
+					"minimum": 0,
+					"maximum": 89
 				}
 			},
 			"additionalProperties": false
@@ -5630,6 +5652,26 @@
 					"type": "number",
 					"minimum": 0,
 					"maximum": 1
+				},
+				"Triplanar": {
+					"description": "Whether the layer is drawn from the side on faces steeper than its Terrain's TriplanarSlope, so a cliff shows its maps unstretched; otherwise its maps are projected from above everywhere.",
+					"type": "boolean"
+				},
+				"Surface": {
+					"description": "The layer's surface name (at most 64 bytes), which contacts, wheels and the character's ground report where the layer dominates a cell of a TerrainCollider; empty keeps the collider's surface there.",
+					"type": "string"
+				},
+				"Friction": {
+					"description": "The friction coefficient of the cells the layer dominates, used only when Surface names the layer; a contact uses the geometric mean of its two sides' values.",
+					"type": "number",
+					"minimum": 0,
+					"maximum": 1000
+				},
+				"Restitution": {
+					"description": "The bounciness of the cells the layer dominates, from 0 to 1, used only when Surface names the layer; a contact uses the larger of its two sides' values.",
+					"type": "number",
+					"minimum": 0,
+					"maximum": 1
 				}
 			},
 			"additionalProperties": false
@@ -5754,7 +5796,7 @@
 					"maximum": 100
 				},
 				"LayerDensities": {
-					"description": "foliage.edit's Fill and Paint: per terrain layer (at most four), the share of grid cells that grow an instance where that layer covers the terrain, each from 0 to 1; a missing entry is 0, and the terrain's splat map weighs the entries.",
+					"description": "foliage.edit's Fill and Paint: per terrain layer (at most eight), the share of grid cells that grow an instance where that layer covers the terrain, each from 0 to 1; a missing entry is 0, and the terrain's splat maps weigh the entries.",
 					"type": "array",
 					"items": {
 						"type": "number"

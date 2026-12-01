@@ -6,6 +6,8 @@
 #include "Engine/Asset/HeightfieldData.h"
 #include "Engine/Asset/MeshData.h"
 #include "Engine/Asset/TerrainGeometry.h"
+#include "Engine/Asset/TerrainLayers.h"
+#include "Engine/Asset/TextureData.h"
 #include "Engine/Core/Assert.h"
 #include "Engine/Core/Profiler.h"
 #include "Engine/Reflection/FuzzySuggest.h"
@@ -418,9 +420,10 @@ namespace Engine {
 
 		// M26 (Docs/Decisions/0037-m26-contract.md decision 21): the height field of `entity`'s TerrainCollider, from its
 		// Terrain's Heightfield laid out by Asset/TerrainGeometry.h, the rule the drawing and the queries share: each sample's
-		// local height (GetTerrainSamplePosition) and cells of Size / (Resolution - 1). PHYSICS_INVALID_SHAPE located at the
-		// entity without an asset manager or when the heightfield does not load as one; the composition makes no terrain
-		// collider without a Heightfield.
+		// local height (GetTerrainSamplePosition) and cells of Size / (Resolution - 1). M54 (Docs/Decisions/
+		// 0074-m54-terrain-for-islands.md decision 3C): the heightfield's holes as the field's. PHYSICS_INVALID_SHAPE located at
+		// the entity without an asset manager or when the heightfield does not load as one (the shape's creation refuses a
+		// field whose every triangle is a hole the same way); the composition makes no terrain collider without a Heightfield.
 		static Result<HeightFieldShapeGeometry> MakeTerrainGeometry(ConstEntity entity, AssetManager* assets)
 		{
 			const TerrainComponent& terrain = entity.GetComponent<TerrainComponent>();
@@ -455,6 +458,26 @@ namespace Engine {
 			{
 				for (uint32_t x = 0; x < resolution; ++x)
 					field.Heights.push_back(GetTerrainSamplePosition(*heightfield, extent, x, z).y);
+			}
+			field.Holes = heightfield->Holes;
+			// M54 (decision 3H): the cells' terrain layers, only when a layer names a surface, so a terrain without one builds
+			// the field it always did. A splat map that does not load weighs nothing; one that is not raw gives no layers.
+			if (HasNamedTerrainLayer(terrain))
+			{
+				const auto loadTexture = [assets](AssetHandle texture) -> AssetRef<TextureData>
+				{
+					if (!texture.IsValid())
+						return nullptr;
+					const Result<AssetRef<Asset>> asset = assets->Load(texture);
+					return asset.has_value() ? AssetCast<TextureData>(*asset) : nullptr;
+				};
+				const AssetRef<TextureData> splat = loadTexture(terrain.SplatMap.GetHandle());
+				const AssetRef<TextureData> splat2 = loadTexture(terrain.SplatMap2.GetHandle());
+				TerrainSplatMaps maps;
+				AddTerrainSplatMap(maps, 0, splat.get());
+				AddTerrainSplatMap(maps, 1, splat2.get());
+				const uint32_t layerCount = static_cast<uint32_t>(std::min<size_t>(terrain.Layers.size(), MaxTerrainLayers));
+				field.CellLayers = ComputeTerrainCellLayers(maps, layerCount, resolution);
 			}
 			return field;
 		}

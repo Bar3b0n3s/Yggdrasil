@@ -1,6 +1,7 @@
 #pragma once
 
 #include "Engine/Core/Base.h"
+#include "Engine/Physics/PhysicsShape.h"
 #include "Engine/Physics/PhysicsTypes.h"
 
 #include <glm/glm.hpp>
@@ -280,6 +281,9 @@ namespace Engine {
 		BodyHandle ContactBody{};
 		uint32_t ContactSubShape = 0;
 		uint32_t ContactCollider = 0;
+		// M54 (Docs/Decisions/0074-m54-terrain-for-islands.md decision 3H): the terrain layer of the cell touched
+		// (PhysicsWorld::GetSubShapeLayer's rule), or NoTerrainLayer without a touch or off a height field with cell layers.
+		uint32_t ContactLayer = NoTerrainLayer;
 		// Metres from the attachment point to the wheel's centre; the force (N) the suspension applied in the last collision
 		// step (Jolt's suspension lambda over that step's duration).
 		float SuspensionLength = 0.0f;

@@ -4,15 +4,20 @@
 #include "Engine/Asset/AssetManager.h"
 #include "Engine/Asset/AssetMetadata.h"
 #include "Engine/Asset/BuiltinAssets.h"
+#include "Engine/Asset/TerrainLayers.h"
 #include "Engine/Core/Json/JsonReader.h"
 #include "Engine/Scene/Components/RuntimeComponents.h"
+#include "Engine/Scene/Components/TerrainColliderComponent.h"
 #include "Engine/Scene/Components/TerrainComponent.h"
 #include "Engine/Scene/Entity.h"
 #include "Engine/Scene/Scene.h"
 
 #include <format>
 #include <optional>
+#include <string>
+#include <string_view>
 #include <utility>
+#include <vector>
 
 // The terrain checks of a scene (TerrainValidation.h; Docs/Decisions/0037-m26-contract.md decision 9), stream T-A.
 
@@ -78,21 +83,83 @@ namespace Engine {
 							"PNG or RAW heightmap" });
 			}
 
-			const AssetHandle splatMap = terrain.SplatMap.GetHandle();
-			if (!splatMap.IsValid() || IsBuiltinAssetHandle(splatMap) || assets.GetAssetType(splatMap) != AssetType::Texture)
+			// M54: both splat maps, each reported on its own field.
+			bool notRaw = false;
+			for (const auto& [splatMap, field] : { std::pair{ terrain.SplatMap.GetHandle(), std::string_view("SplatMap") },
+					 std::pair{ terrain.SplatMap2.GetHandle(), std::string_view("SplatMap2") } })
+			{
+				if (!splatMap.IsValid() || IsBuiltinAssetHandle(splatMap) || assets.GetAssetType(splatMap) != AssetType::Texture)
+					continue;
+				const AssetMetadata* metadata = assets.GetMetadata(splatMap);
+				if (metadata == nullptr || IsRawSplatMap(*metadata, splatMap))
+					continue;
+				notRaw = true;
+				issues.push_back(TerrainSceneIssue{ .Code = std::string(TerrainSplatNotRawCode),
+					.Severity = DiagnosticSeverity::Warning,
+					.Entity = entity.GetUUID(),
+					.Component = "Terrain",
+					.Field = std::string(field),
+					.Message = std::format("the {} of the Terrain of '{}' ({}) is not imported as a data texture (Usage Linear, Compression None): its "
+										   "weights are decoded as sRGB colour or blurred by block compression, and terrain.edit cannot paint it",
+						field, path, assets.GetReferencePath(splatMap)),
+					.Hint = "set the splat map's import settings with asset.setImportSettings {settings: {Usage: \"Linear\", Compression: \"None\"}}" });
+			}
+
+			// M54: layers no splat map weighs.
+			const size_t layerCount = terrain.Layers.size();
+			const bool hasSecondMap = terrain.SplatMap2.IsValid();
+			if (layerCount > TerrainLayersPerSplatMap && !hasSecondMap)
+			{
+				issues.push_back(TerrainSceneIssue{ .Code = std::string(TerrainLayerUnweightedCode),
+					.Severity = DiagnosticSeverity::Warning,
+					.Entity = entity.GetUUID(),
+					.Component = "Terrain",
+					.Field = "Layers",
+					.Message = std::format("the Terrain of '{}' holds {} layers but no SplatMap2, which alone weighs layers 5 to {}: they never show and "
+										   "no cell takes them",
+						path, layerCount, layerCount),
+					.Hint = "paint one of them with terrain.edit {tool: \"Paint\", layer: 4 to 7}, which makes the SplatMap2, or remove them" });
+			}
+			else if (hasSecondMap && layerCount <= TerrainLayersPerSplatMap)
+			{
+				issues.push_back(TerrainSceneIssue{ .Code = std::string(TerrainLayerUnweightedCode),
+					.Severity = DiagnosticSeverity::Warning,
+					.Entity = entity.GetUUID(),
+					.Component = "Terrain",
+					.Field = "SplatMap2",
+					.Message = std::format("the Terrain of '{}' has a SplatMap2 but {} layers: it weighs layers 5 to 8, so it weighs nothing", path,
+						layerCount),
+					.Hint = "add the layers it weighs, or clear the SplatMap2" });
+			}
+
+			// M54: named surfaces no contact can use.
+			std::vector<std::string> named;
+			for (size_t index = 0; index < layerCount; ++index)
+			{
+				const std::string& surface = terrain.Layers[index].Surface;
+				if (surface.empty() || (index >= TerrainLayersPerSplatMap && !hasSecondMap))
+					continue;
+				named.push_back(std::format("{} '{}'", index, surface));
+			}
+			if (named.empty())
 				return;
-			const AssetMetadata* metadata = assets.GetMetadata(splatMap);
-			if (metadata == nullptr || IsRawSplatMap(*metadata, splatMap))
+			std::string reason;
+			if (!entity.HasComponent<TerrainColliderComponent>())
+				reason = "the entity has no TerrainCollider";
+			else if (notRaw)
+				reason = "a splat map is not a raw data texture, so the collider's cells carry no layers";
+			else
 				return;
-			issues.push_back(TerrainSceneIssue{ .Code = std::string(TerrainSplatNotRawCode),
+			std::string layers;
+			for (const std::string& layer : named)
+				layers += (layers.empty() ? "" : ", ") + layer;
+			issues.push_back(TerrainSceneIssue{ .Code = std::string(TerrainSurfaceUnusedCode),
 				.Severity = DiagnosticSeverity::Warning,
 				.Entity = entity.GetUUID(),
 				.Component = "Terrain",
-				.Field = "SplatMap",
-				.Message = std::format("the SplatMap of the Terrain of '{}' ({}) is not imported as a data texture (Usage Linear, Compression None): its "
-									   "weights are decoded as sRGB colour or blurred by block compression, and terrain.edit cannot paint it",
-					path, assets.GetReferencePath(splatMap)),
-				.Hint = "set the splat map's import settings with asset.setImportSettings {settings: {Usage: \"Linear\", Compression: \"None\"}}" });
+				.Field = "Layers",
+				.Message = std::format("the Terrain of '{}' names layer surfaces no contact can use ({}): {}", path, layers, reason),
+				.Hint = "add a TerrainCollider, or import the splat maps as data textures (Usage Linear, Compression None)" });
 		}
 
 	}

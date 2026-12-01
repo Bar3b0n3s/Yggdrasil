@@ -4,6 +4,7 @@
 #include "Engine/Reflection/TypeRegistry.h"
 #include "Engine/Scene/PhysicsSystem.h"
 #include "Engine/Scripting/LuaHelpers.h"
+#include "Engine/Scripting/Private/ScriptSurfaceInfo.h"
 #include "Engine/Scripting/ScriptEngine.h"
 #include "Engine/Scripting/ScriptProxy.h"
 
@@ -42,7 +43,8 @@ namespace Engine {
 			Rotation,
 			SteerAngle,
 			AngularVelocity,
-			Slip
+			Slip,
+			Surface // M54
 		};
 
 		// The report of the vehicle in force that the receiver, a `Component` proxy of a live entity, is or is a wheel of (a read
@@ -119,6 +121,19 @@ namespace Engine {
 					else
 						Lua::PushNil(call);
 					return 3;
+				case WheelReading::Surface:
+				{
+					// M54 (Docs/Decisions/0074-m54-terrain-for-islands.md decision 3I): the touched collider's surface, with the
+					// terrain cell's layer.
+					if (!wheel.Touching || !wheel.Collider.IsValid())
+					{
+						Lua::PushNil(call);
+						return 1;
+					}
+					const PhysicsSystem* physics = call.Engine->GetHost().GetPhysics();
+					Detail::PushSurfaceInfo(call, physics->GetTerrainLayerSurface(wheel.Collider, wheel.Layer));
+					return 1;
+				}
 			}
 			return 0;
 		}
@@ -150,6 +165,11 @@ namespace Engine {
 					"Where the wheel touched the ground in the last physics step: the world point, the ground's normal and the collider entity "
 					"(nil when that collider or its body's owner is disabled or destroyed); three nils while the wheel is in the air. "
 					"Physics.GetSurface reads that collider's friction.",
+					read)
+				.Method("GetContactSurface", Utils::WheelRead<Utils::WheelReading::Surface>, "(self: VehicleWheel) -> SurfaceInfo?",
+					"The surface the wheel touched in the last physics step, as Physics.GetSurface reads its collider, and on a terrain whose layers name "
+					"surfaces the layer of the cell under the tyre (its Layer and Name, whose Friction the tyre's grip combined with); nil while the "
+					"wheel is in the air or that collider is disabled or destroyed.",
 					read)
 				.Method("GetSuspensionLength", Utils::WheelRead<Utils::WheelReading::SuspensionLength>, "(self: VehicleWheel) -> number",
 					"The suspension's length in metres after the last physics step, from its attachment point to the wheel's centre: "

@@ -1,0 +1,811 @@
+{
+	"Format": "Scene",
+	"Version": 1,
+	"Name": "TerrainIslands",
+	"Seed": 0,
+	"ComponentVersions": {
+		"Transform": 1,
+		"MeshRenderer": 1,
+		"Camera": 1,
+		"DirectionalLight": 1,
+		"RigidBody": 1,
+		"BoxCollider": 1,
+		"CharacterController": 1,
+		"MassProperties": 1,
+		"Script": 2,
+		"Terrain": 2,
+		"TerrainCollider": 1,
+		"WheeledVehicle": 1,
+		"VehicleWheel": 1
+	},
+	"Entities": [
+		{
+			"ID": "4759b26f84811244",
+			"Name": "Camera",
+			"Parent": null,
+			"Active": true,
+			"Tags": [],
+			"Components": {
+				"Transform": {
+					"Translation": [0, 30, 46],
+					"Rotation": [-0.309017, 0, 0, 0.95105654],
+					"Scale": [1, 1, 1]
+				},
+				"Camera": {
+					"Projection": "Perspective",
+					"VerticalFov": 55,
+					"OrthographicSize": 10,
+					"NearClip": 0.1,
+					"FarClip": 1000,
+					"Primary": true,
+					"Clear": "Color",
+					"ClearColor": [0.42, 0.55, 0.72]
+				}
+			}
+		},
+		{
+			"ID": "0b190b89a904c040",
+			"Name": "Sun",
+			"Parent": null,
+			"Active": true,
+			"Tags": [],
+			"Components": {
+				"Transform": {
+					"Translation": [0, 0, 0],
+					"Rotation": [-0.24321035, 0.33036608, 0.088521324, 0.90767336],
+					"Scale": [1, 1, 1]
+				},
+				"DirectionalLight": {
+					"Color": [1, 1, 1],
+					"Intensity": 2.5,
+					"CastShadows": true,
+					"ShadowDistance": 120,
+					"CascadeCount": 4,
+					"CascadeSplitLambda": 0.75,
+					"LightAngle": 1,
+					"DepthBias": 1,
+					"NormalBias": 1
+				}
+			}
+		},
+		{
+			"ID": "556ec96a353cdd8d",
+			"Name": "Island",
+			"Parent": null,
+			"Active": true,
+			"Tags": [],
+			"Components": {
+				"Transform": {
+					"Translation": [-32, 0, -32],
+					"Rotation": [0, 0, 0, 1],
+					"Scale": [1, 1, 1]
+				},
+				"Terrain": {
+					"Heightfield": "688977ec1be96ca4",
+					"Size": [64, 64],
+					"HeightScale": 12,
+					"Layers": [
+						{
+							"BaseColorMap": null,
+							"NormalMap": null,
+							"Tint": [0.3, 0.5, 0.2],
+							"Tiling": 4,
+							"Roughness": 0.9,
+							"Metallic": 0,
+							"Triplanar": false,
+							"Surface": "",
+							"Friction": 0.5,
+							"Restitution": 0
+						},
+						{
+							"BaseColorMap": null,
+							"NormalMap": null,
+							"Tint": [0.78, 0.7, 0.5],
+							"Tiling": 4,
+							"Roughness": 0.9,
+							"Metallic": 0,
+							"Triplanar": false,
+							"Surface": "sand",
+							"Friction": 0.35,
+							"Restitution": 0.05
+						},
+						{
+							"BaseColorMap": null,
+							"NormalMap": null,
+							"Tint": [0.36, 0.27, 0.2],
+							"Tiling": 4,
+							"Roughness": 0.9,
+							"Metallic": 0,
+							"Triplanar": false,
+							"Surface": "",
+							"Friction": 0.5,
+							"Restitution": 0
+						},
+						{
+							"BaseColorMap": null,
+							"NormalMap": null,
+							"Tint": [0.2, 0.34, 0.14],
+							"Tiling": 4,
+							"Roughness": 0.95,
+							"Metallic": 0,
+							"Triplanar": false,
+							"Surface": "",
+							"Friction": 0.5,
+							"Restitution": 0
+						},
+						{
+							"BaseColorMap": "0000000000000184",
+							"NormalMap": null,
+							"Tint": [0.5, 0.48, 0.45],
+							"Tiling": 4,
+							"Roughness": 0.9,
+							"Metallic": 0,
+							"Triplanar": true,
+							"Surface": "rock",
+							"Friction": 1,
+							"Restitution": 0.1
+						},
+						{
+							"BaseColorMap": null,
+							"NormalMap": null,
+							"Tint": [0.93, 0.95, 0.97],
+							"Tiling": 4,
+							"Roughness": 0.6,
+							"Metallic": 0,
+							"Triplanar": false,
+							"Surface": "",
+							"Friction": 0.5,
+							"Restitution": 0
+						}
+					],
+					"SplatMap": "0945c9f4592334d8",
+					"SplatMap2": "291d65466b5b8c50",
+					"ReceiveShadows": true,
+					"CastShadows": true,
+					"LodBias": 1,
+					"ShadowLodOffset": 1,
+					"TriplanarSlope": 40
+				},
+				"TerrainCollider": {
+					"Layer": "Default",
+					"Friction": 0.6,
+					"Restitution": 0
+				}
+			}
+		},
+		{
+			"ID": "3b6c5a1628f94c93",
+			"Name": "Cave",
+			"Parent": null,
+			"Active": true,
+			"Tags": [],
+			"Components": {
+				"Transform": {
+					"Translation": [-18, 0, 0],
+					"Rotation": [0, 0, 0, 1],
+					"Scale": [1, 1, 1]
+				},
+				"RigidBody": {
+					"Type": "Static",
+					"Mass": 1,
+					"Friction": 0.5,
+					"Restitution": 0,
+					"LinearDamping": 0.05,
+					"AngularDamping": 0.05,
+					"GravityFactor": 1,
+					"MotionQuality": "Discrete",
+					"AllowSleeping": true,
+					"LockTranslation": [false, false, false],
+					"LockRotation": [false, false, false],
+					"Layer": "Default",
+					"MaxLinearVelocity": 500,
+					"MaxAngularVelocity": 47.12,
+					"EnhancedInternalEdgeRemoval": false,
+					"InitialLinearVelocity": [0, 0, 0],
+					"InitialAngularVelocity": [0, 0, 0]
+				}
+			}
+		},
+		{
+			"ID": "63e6eeebf5c95973",
+			"Name": "Floor",
+			"Parent": "3b6c5a1628f94c93",
+			"Active": true,
+			"Tags": [],
+			"Components": {
+				"Transform": {
+					"Translation": [0, -4.25, 0],
+					"Rotation": [0, 0, 0, 1],
+					"Scale": [8, 0.5, 8]
+				},
+				"MeshRenderer": {
+					"Mesh": "0000000000000101",
+					"Materials": [],
+					"CastShadows": true,
+					"ReceiveShadows": true,
+					"Visible": true
+				},
+				"BoxCollider": {
+					"HalfExtents": [0.5, 0.5, 0.5],
+					"Offset": [0, 0, 0],
+					"Rotation": [0, 0, 0, 1],
+					"IsTrigger": false
+				}
+			}
+		},
+		{
+			"ID": "0334efde40881616",
+			"Name": "WallWest",
+			"Parent": "3b6c5a1628f94c93",
+			"Active": true,
+			"Tags": [],
+			"Components": {
+				"Transform": {
+					"Translation": [-4.25, -2.25, 0],
+					"Rotation": [0, 0, 0, 1],
+					"Scale": [0.5, 3.5, 8.5]
+				},
+				"MeshRenderer": {
+					"Mesh": "0000000000000101",
+					"Materials": [],
+					"CastShadows": true,
+					"ReceiveShadows": true,
+					"Visible": true
+				},
+				"BoxCollider": {
+					"HalfExtents": [0.5, 0.5, 0.5],
+					"Offset": [0, 0, 0],
+					"Rotation": [0, 0, 0, 1],
+					"IsTrigger": false
+				}
+			}
+		},
+		{
+			"ID": "53ef455e03ea4afa",
+			"Name": "WallEast",
+			"Parent": "3b6c5a1628f94c93",
+			"Active": true,
+			"Tags": [],
+			"Components": {
+				"Transform": {
+					"Translation": [4.25, -2.25, 0],
+					"Rotation": [0, 0, 0, 1],
+					"Scale": [0.5, 3.5, 8.5]
+				},
+				"MeshRenderer": {
+					"Mesh": "0000000000000101",
+					"Materials": [],
+					"CastShadows": true,
+					"ReceiveShadows": true,
+					"Visible": true
+				},
+				"BoxCollider": {
+					"HalfExtents": [0.5, 0.5, 0.5],
+					"Offset": [0, 0, 0],
+					"Rotation": [0, 0, 0, 1],
+					"IsTrigger": false
+				}
+			}
+		},
+		{
+			"ID": "ef903e660403b4c0",
+			"Name": "WallNorth",
+			"Parent": "3b6c5a1628f94c93",
+			"Active": true,
+			"Tags": [],
+			"Components": {
+				"Transform": {
+					"Translation": [0, -2.25, -4.25],
+					"Rotation": [0, 0, 0, 1],
+					"Scale": [8, 3.5, 0.5]
+				},
+				"MeshRenderer": {
+					"Mesh": "0000000000000101",
+					"Materials": [],
+					"CastShadows": true,
+					"ReceiveShadows": true,
+					"Visible": true
+				},
+				"BoxCollider": {
+					"HalfExtents": [0.5, 0.5, 0.5],
+					"Offset": [0, 0, 0],
+					"Rotation": [0, 0, 0, 1],
+					"IsTrigger": false
+				}
+			}
+		},
+		{
+			"ID": "e66b9e8245c601c2",
+			"Name": "WallSouth",
+			"Parent": "3b6c5a1628f94c93",
+			"Active": true,
+			"Tags": [],
+			"Components": {
+				"Transform": {
+					"Translation": [0, -2.25, 4.25],
+					"Rotation": [0, 0, 0, 1],
+					"Scale": [8, 3.5, 0.5]
+				},
+				"MeshRenderer": {
+					"Mesh": "0000000000000101",
+					"Materials": [],
+					"CastShadows": true,
+					"ReceiveShadows": true,
+					"Visible": true
+				},
+				"BoxCollider": {
+					"HalfExtents": [0.5, 0.5, 0.5],
+					"Offset": [0, 0, 0],
+					"Rotation": [0, 0, 0, 1],
+					"IsTrigger": false
+				}
+			}
+		},
+		{
+			"ID": "480030dd9cf1e4f2",
+			"Name": "CollarNorth",
+			"Parent": "3b6c5a1628f94c93",
+			"Active": true,
+			"Tags": [],
+			"Components": {
+				"Transform": {
+					"Translation": [0, -0.1, -1.8],
+					"Rotation": [0, 0, 0, 1],
+					"Scale": [4.6, 0.3, 1]
+				},
+				"MeshRenderer": {
+					"Mesh": "0000000000000101",
+					"Materials": [],
+					"CastShadows": true,
+					"ReceiveShadows": true,
+					"Visible": true
+				},
+				"BoxCollider": {
+					"HalfExtents": [0.5, 0.5, 0.5],
+					"Offset": [0, 0, 0],
+					"Rotation": [0, 0, 0, 1],
+					"IsTrigger": false
+				}
+			}
+		},
+		{
+			"ID": "ddae265c67fd6d5e",
+			"Name": "CollarSouth",
+			"Parent": "3b6c5a1628f94c93",
+			"Active": true,
+			"Tags": [],
+			"Components": {
+				"Transform": {
+					"Translation": [0, -0.1, 1.8],
+					"Rotation": [0, 0, 0, 1],
+					"Scale": [4.6, 0.3, 1]
+				},
+				"MeshRenderer": {
+					"Mesh": "0000000000000101",
+					"Materials": [],
+					"CastShadows": true,
+					"ReceiveShadows": true,
+					"Visible": true
+				},
+				"BoxCollider": {
+					"HalfExtents": [0.5, 0.5, 0.5],
+					"Offset": [0, 0, 0],
+					"Rotation": [0, 0, 0, 1],
+					"IsTrigger": false
+				}
+			}
+		},
+		{
+			"ID": "7295385e79e70555",
+			"Name": "CollarEast",
+			"Parent": "3b6c5a1628f94c93",
+			"Active": true,
+			"Tags": [],
+			"Components": {
+				"Transform": {
+					"Translation": [1.8, -0.1, 0],
+					"Rotation": [0, 0, 0, 1],
+					"Scale": [1, 0.3, 2.6]
+				},
+				"MeshRenderer": {
+					"Mesh": "0000000000000101",
+					"Materials": [],
+					"CastShadows": true,
+					"ReceiveShadows": true,
+					"Visible": true
+				},
+				"BoxCollider": {
+					"HalfExtents": [0.5, 0.5, 0.5],
+					"Offset": [0, 0, 0],
+					"Rotation": [0, 0, 0, 1],
+					"IsTrigger": false
+				}
+			}
+		},
+		{
+			"ID": "934630fce83e29e4",
+			"Name": "CollarWest",
+			"Parent": "3b6c5a1628f94c93",
+			"Active": true,
+			"Tags": [],
+			"Components": {
+				"Transform": {
+					"Translation": [-1.8, -0.1, 0],
+					"Rotation": [0, 0, 0, 1],
+					"Scale": [1, 0.3, 2.6]
+				},
+				"MeshRenderer": {
+					"Mesh": "0000000000000101",
+					"Materials": [],
+					"CastShadows": true,
+					"ReceiveShadows": true,
+					"Visible": true
+				},
+				"BoxCollider": {
+					"HalfExtents": [0.5, 0.5, 0.5],
+					"Offset": [0, 0, 0],
+					"Rotation": [0, 0, 0, 1],
+					"IsTrigger": false
+				}
+			}
+		},
+		{
+			"ID": "a4dad3accf215fe7",
+			"Name": "Walker",
+			"Parent": null,
+			"Active": true,
+			"Tags": [],
+			"Components": {
+				"Transform": {
+					"Translation": [12, 0.02, 0],
+					"Rotation": [0, 0, 0, 1],
+					"Scale": [1, 1, 1]
+				},
+				"CharacterController": {
+					"Height": 1.8,
+					"Radius": 0.3,
+					"MaxSlopeAngle": 45,
+					"StepHeight": 0.3,
+					"Mass": 70,
+					"GravityFactor": 1,
+					"Layer": "Default",
+					"InheritGroundVelocity": false
+				},
+				"Script": {
+					"Scripts": [
+						{
+							"Script": "f3762a987d375901",
+							"Fields": {},
+							"ExecutionOrder": 0
+						}
+					]
+				}
+			}
+		},
+		{
+			"ID": "7e66d25497502650",
+			"Name": "Buggy",
+			"Parent": null,
+			"Active": true,
+			"Tags": [],
+			"Components": {
+				"Transform": {
+					"Translation": [6, 0.72, 24],
+					"Rotation": [0, 0, 0, 1],
+					"Scale": [1, 1, 1]
+				},
+				"RigidBody": {
+					"Type": "Dynamic",
+					"Mass": 1000,
+					"Friction": 0.5,
+					"Restitution": 0,
+					"LinearDamping": 0,
+					"AngularDamping": 0.05,
+					"GravityFactor": 1,
+					"MotionQuality": "Discrete",
+					"AllowSleeping": true,
+					"LockTranslation": [false, false, false],
+					"LockRotation": [false, false, false],
+					"Layer": "Default",
+					"MaxLinearVelocity": 500,
+					"MaxAngularVelocity": 47.12,
+					"EnhancedInternalEdgeRemoval": false,
+					"InitialLinearVelocity": [0, 0, 0],
+					"InitialAngularVelocity": [0, 0, 0]
+				},
+				"BoxCollider": {
+					"HalfExtents": [0.9, 0.3, 1.8],
+					"Offset": [0, 0, 0],
+					"Rotation": [0, 0, 0, 1],
+					"IsTrigger": false
+				},
+				"MassProperties": {
+					"CenterOfMassOffset": [0, -0.6, 0],
+					"InertiaScale": [1.1, 1, 1.1]
+				},
+				"WheeledVehicle": {
+					"Throttle": 0,
+					"Steering": 0,
+					"Brake": 0,
+					"HandBrake": 0,
+					"Gear": 0,
+					"Clutch": 1,
+					"MaxTorque": 2000,
+					"MinRpm": 1000,
+					"MaxRpm": 6000,
+					"EngineInertia": 0.5,
+					"EngineDamping": 0.2,
+					"TorqueCurve": [
+						{
+							"X": 0,
+							"Y": 0.8
+						},
+						{
+							"X": 0.66,
+							"Y": 1
+						},
+						{
+							"X": 1,
+							"Y": 0.8
+						}
+					],
+					"Transmission": "Auto",
+					"GearRatios": [2, 1],
+					"ReverseGearRatios": [-2.9],
+					"SwitchTime": 0.5,
+					"ClutchReleaseTime": 0.3,
+					"SwitchLatency": 0.5,
+					"ShiftUpRpm": 4000,
+					"ShiftDownRpm": 2000,
+					"ClutchStrength": 10,
+					"Differentials": [
+						{
+							"LeftWheel": "688f42ece9ae8701",
+							"RightWheel": "371f81b9b50c0315",
+							"Ratio": 5,
+							"LeftRightSplit": 0.5,
+							"LimitedSlipRatio": 1.4,
+							"EngineTorqueRatio": 0.5
+						},
+						{
+							"LeftWheel": "3361f3cebb221760",
+							"RightWheel": "d3496ad22d957ade",
+							"Ratio": 5,
+							"LeftRightSplit": 0.5,
+							"LimitedSlipRatio": 1.4,
+							"EngineTorqueRatio": 0.5
+						}
+					],
+					"DifferentialLimitedSlipRatio": 1.4,
+					"AntiRollBars": [],
+					"MaxPitchRollAngle": 180,
+					"WheelCast": "Cylinder"
+				}
+			}
+		},
+		{
+			"ID": "688f42ece9ae8701",
+			"Name": "FL",
+			"Parent": "7e66d25497502650",
+			"Active": true,
+			"Tags": [],
+			"Components": {
+				"Transform": {
+					"Translation": [-0.9, -0.35, -1.3],
+					"Rotation": [0, 0, 0, 1],
+					"Scale": [1, 1, 1]
+				},
+				"VehicleWheel": {
+					"Radius": 0.35,
+					"Width": 0.25,
+					"SuspensionMinLength": 0.15,
+					"SuspensionMaxLength": 0.45,
+					"SuspensionPreload": 0,
+					"SpringFrequency": 2,
+					"SpringDamping": 0.6,
+					"MaxSteerAngle": 35,
+					"MaxBrakeTorque": 2500,
+					"MaxHandBrakeTorque": 0,
+					"Inertia": 0.9,
+					"AngularDamping": 0.2,
+					"LongitudinalFriction": [
+						{
+							"X": 0,
+							"Y": 0
+						},
+						{
+							"X": 0.06,
+							"Y": 1.2
+						},
+						{
+							"X": 0.2,
+							"Y": 1
+						}
+					],
+					"LateralFriction": [
+						{
+							"X": 0,
+							"Y": 0
+						},
+						{
+							"X": 3,
+							"Y": 1.2
+						},
+						{
+							"X": 20,
+							"Y": 1
+						}
+					]
+				}
+			}
+		},
+		{
+			"ID": "371f81b9b50c0315",
+			"Name": "FR",
+			"Parent": "7e66d25497502650",
+			"Active": true,
+			"Tags": [],
+			"Components": {
+				"Transform": {
+					"Translation": [0.9, -0.35, -1.3],
+					"Rotation": [0, 0, 0, 1],
+					"Scale": [1, 1, 1]
+				},
+				"VehicleWheel": {
+					"Radius": 0.35,
+					"Width": 0.25,
+					"SuspensionMinLength": 0.15,
+					"SuspensionMaxLength": 0.45,
+					"SuspensionPreload": 0,
+					"SpringFrequency": 2,
+					"SpringDamping": 0.6,
+					"MaxSteerAngle": 35,
+					"MaxBrakeTorque": 2500,
+					"MaxHandBrakeTorque": 0,
+					"Inertia": 0.9,
+					"AngularDamping": 0.2,
+					"LongitudinalFriction": [
+						{
+							"X": 0,
+							"Y": 0
+						},
+						{
+							"X": 0.06,
+							"Y": 1.2
+						},
+						{
+							"X": 0.2,
+							"Y": 1
+						}
+					],
+					"LateralFriction": [
+						{
+							"X": 0,
+							"Y": 0
+						},
+						{
+							"X": 3,
+							"Y": 1.2
+						},
+						{
+							"X": 20,
+							"Y": 1
+						}
+					]
+				}
+			}
+		},
+		{
+			"ID": "3361f3cebb221760",
+			"Name": "RL",
+			"Parent": "7e66d25497502650",
+			"Active": true,
+			"Tags": [],
+			"Components": {
+				"Transform": {
+					"Translation": [-0.9, -0.35, 1.3],
+					"Rotation": [0, 0, 0, 1],
+					"Scale": [1, 1, 1]
+				},
+				"VehicleWheel": {
+					"Radius": 0.35,
+					"Width": 0.25,
+					"SuspensionMinLength": 0.15,
+					"SuspensionMaxLength": 0.45,
+					"SuspensionPreload": 0,
+					"SpringFrequency": 2,
+					"SpringDamping": 0.6,
+					"MaxSteerAngle": 0,
+					"MaxBrakeTorque": 2500,
+					"MaxHandBrakeTorque": 4000,
+					"Inertia": 0.9,
+					"AngularDamping": 0.2,
+					"LongitudinalFriction": [
+						{
+							"X": 0,
+							"Y": 0
+						},
+						{
+							"X": 0.06,
+							"Y": 1.2
+						},
+						{
+							"X": 0.2,
+							"Y": 1
+						}
+					],
+					"LateralFriction": [
+						{
+							"X": 0,
+							"Y": 0
+						},
+						{
+							"X": 3,
+							"Y": 1.2
+						},
+						{
+							"X": 20,
+							"Y": 1
+						}
+					]
+				}
+			}
+		},
+		{
+			"ID": "d3496ad22d957ade",
+			"Name": "RR",
+			"Parent": "7e66d25497502650",
+			"Active": true,
+			"Tags": [],
+			"Components": {
+				"Transform": {
+					"Translation": [0.9, -0.35, 1.3],
+					"Rotation": [0, 0, 0, 1],
+					"Scale": [1, 1, 1]
+				},
+				"VehicleWheel": {
+					"Radius": 0.35,
+					"Width": 0.25,
+					"SuspensionMinLength": 0.15,
+					"SuspensionMaxLength": 0.45,
+					"SuspensionPreload": 0,
+					"SpringFrequency": 2,
+					"SpringDamping": 0.6,
+					"MaxSteerAngle": 0,
+					"MaxBrakeTorque": 2500,
+					"MaxHandBrakeTorque": 4000,
+					"Inertia": 0.9,
+					"AngularDamping": 0.2,
+					"LongitudinalFriction": [
+						{
+							"X": 0,
+							"Y": 0
+						},
+						{
+							"X": 0.06,
+							"Y": 1.2
+						},
+						{
+							"X": 0.2,
+							"Y": 1
+						}
+					],
+					"LateralFriction": [
+						{
+							"X": 0,
+							"Y": 0
+						},
+						{
+							"X": 3,
+							"Y": 1.2
+						},
+						{
+							"X": 20,
+							"Y": 1
+						}
+					]
+				}
+			}
+		}
+	]
+}

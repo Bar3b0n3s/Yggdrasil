@@ -137,10 +137,63 @@ namespace Engine {
 			CHECK((*info)["origin"] == Json("Character"));
 			CHECK((*info)["grounded"] == Json(true));
 			CHECK((*info)["groundCollider"]["path"] == Json("/Level/Piece[1]"));
+			// M54 (Docs/Decisions/0074-m54-terrain-for-islands.md decision 3J): groundSurface is null off a terrain with named
+			// layers (PhysicsSystemTerrainLayersTests.cpp has the layers; test_terrain.py the field on one).
+			CHECK((*info)["groundSurface"].is_null());
 			// No ground collider for a body that is no character.
 			const Result<Json> ball = setup.Call("physics.bodyInfo", Json{ { "entity", "/Ball" } });
 			REQUIRE_MESSAGE(ball.has_value(), ball.error().ToString());
 			CHECK((*ball)["groundCollider"]["id"] == Json(""));
+		}
+
+		// M54 (Docs/Decisions/0074-m54-terrain-for-islands.md decision 3J; the W54.1 review's finding 2): on a terrain whose
+		// painted cells are its named "rock" layer, physics.bodyInfo's groundSurface and physics.vehicleInfo's wheels' surface
+		// read {layer, name}, the layer 0-based.
+		TEST_CASE("PhysicsMethods: physics.bodyInfo's groundSurface and physics.vehicleInfo's wheel surfaces name a terrain's layer")
+		{
+			Test::AutomationFixture setup("PhysicsTerrainSurfaces");
+			REQUIRE(setup.Call("asset.create", Json{ { "type", "Heightfield" }, { "path", "Assets/Terrain/Island.heightfield" } }).has_value());
+			REQUIRE(setup.Call("edit.batch", ParsePhysicsMethodJson(R"({"label":"Island","ops":[
+				{"method":"entity.create","params":{"name":"Island","components":{"Terrain":{"Heightfield":"Assets/Terrain/Island.heightfield",
+					"Size":[32,32],"HeightScale":4,"Layers":[{"Surface":"sand","Friction":0.1},{"Surface":"rock","Friction":1}]},
+					"TerrainCollider":{}}}},
+				{"method":"entity.create","params":{"name":"Walker","components":{"Transform":{"Translation":[20,1,6]},"CharacterController":{}}}},
+				{"method":"entity.create","params":{"name":"Buggy","components":{"Transform":{"Translation":[24,1,20]},
+					"RigidBody":{"Type":"Dynamic","Mass":1200},"BoxCollider":{"HalfExtents":[0.9,0.25,2]}}}},
+				{"method":"entity.create","params":{"name":"FL","parent":"/Buggy","components":{"Transform":{"Translation":[-0.9,-0.5,-1.4]},
+					"VehicleWheel":{"Radius":0.4,"Width":0.3,"MaxSteerAngle":35}}}},
+				{"method":"entity.create","params":{"name":"FR","parent":"/Buggy","components":{"Transform":{"Translation":[0.9,-0.5,-1.4]},
+					"VehicleWheel":{"Radius":0.4,"Width":0.3,"MaxSteerAngle":35}}}},
+				{"method":"entity.create","params":{"name":"RL","parent":"/Buggy","components":{"Transform":{"Translation":[-0.9,-0.5,1.4]},
+					"VehicleWheel":{"Radius":0.4,"Width":0.3,"MaxSteerAngle":0}}}},
+				{"method":"entity.create","params":{"name":"RR","parent":"/Buggy","components":{"Transform":{"Translation":[0.9,-0.5,1.4]},
+					"VehicleWheel":{"Radius":0.4,"Width":0.3,"MaxSteerAngle":0}}}},
+				{"method":"entity.update","params":{"entity":"/Buggy","components":{"WheeledVehicle":{
+					"Differentials":[{"LeftWheel":"/Buggy/RL","RightWheel":"/Buggy/RR"}]}}}}]})"))
+					.has_value());
+			// The rock painted under the walker and the buggy (the rest of the island stays sand, layer 0).
+			const Json points = Json::array({ Json::array({ 20, 0, 6 }), Json::array({ 24, 0, 17 }), Json::array({ 24, 0, 20 }), Json::array({ 24, 0, 23 }) });
+			const Result<Json> painted = setup.Call("terrain.edit", Json{ { "entity", "/Island" }, { "tool", "Paint" }, { "layer", 1 }, { "points", points }, { "radius", 5 }, { "strength", 1 } });
+			REQUIRE_MESSAGE(painted.has_value(), painted.error().ToString());
+			REQUIRE(setup.Call("play.start", Json{ { "lockstep", true }, { "seed", 3 } }).has_value());
+			StepPhysicsScene(setup, 90);
+			const Json rock{ { "layer", 1 }, { "name", "rock" } };
+			const Result<Json> walker = setup.Call("physics.bodyInfo", Json{ { "entity", "/Walker" } });
+			REQUIRE_MESSAGE(walker.has_value(), walker.error().ToString());
+			CHECK((*walker)["grounded"] == Json(true));
+			CHECK((*walker)["groundCollider"]["path"] == Json("/Island"));
+			CHECK((*walker)["groundSurface"] == rock);
+			const Result<Json> buggy = setup.Call("physics.vehicleInfo", Json{ { "entity", "/Buggy" } });
+			REQUIRE_MESSAGE(buggy.has_value(), buggy.error().ToString());
+			const Json& wheels = (*buggy)["wheels"];
+			REQUIRE(wheels.size() == 4);
+			for (const Json& wheel : wheels)
+			{
+				CAPTURE(wheel.dump());
+				CHECK(wheel["touching"] == Json(true));
+				CHECK(wheel["collider"]["name"] == Json("Island"));
+				CHECK(wheel["surface"] == rock);
+			}
 		}
 
 		// M36 W36.2 (Docs/Decisions/0053-m36-contact-surfaces.md decision 14): squeezed and squeezedBy, after groundCollider.
@@ -490,6 +543,8 @@ namespace Engine {
 				CHECK(JsonReader(wheel["angularVelocity"]).ReadFloat().value_or(0.0f) > 0.0f);
 				CHECK(JsonReader(wheel["longitudinalSlip"]).ReadFloat().value_or(-1.0f) >= 0.0f);
 				CHECK(JsonReader(wheel["lateralSlip"]).ReadFloat().value_or(-1.0f) >= 0.0f);
+				// M54: no terrain layer on a box.
+				CHECK(wheel["surface"].is_null());
 			}
 			// Half a right lock of 35 degrees, positive to the right.
 			CHECK(JsonReader(wheels[0]["steerAngle"]).ReadFloat().value_or(0.0f) == doctest::Approx(17.5f).epsilon(1.0e-3));

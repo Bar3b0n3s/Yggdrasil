@@ -1,12 +1,17 @@
 #include "TestsPCH.h"
 #include "Engine/Scripting/ScriptApiRegistry.h"
 
+#include "Engine/Asset/HeightfieldData.h"
 #include "Engine/Scene/Components/CharacterControllerComponent.h"
 #include "Engine/Scene/Components/ColliderSurfaceComponent.h"
+#include "Engine/Scene/Components/TerrainColliderComponent.h"
+#include "Engine/Scene/Components/TerrainComponent.h"
 #include "Engine/Scene/Components/TransformComponent.h"
 #include "Engine/Scene/PhysicsSystem.h"
+#include "Support/InMemoryAssetManager.h"
 #include "Support/PhysicsTestScene.h"
 #include "Support/ScriptTestFixture.h"
+#include "Support/TerrainTestData.h"
 
 #include <doctest/doctest.h>
 
@@ -149,6 +154,7 @@ assert(type(character:IsGrounded()) == "boolean")
 assert(typeof(character:GetGroundNormal()) == "vector" and typeof(character:GetVelocity()) == "vector")
 assert(character:GetGroundCollider() == nil)
 assert(Physics.GetSurface(character:GetGroundCollider()) == nil)
+assert(character:GetGroundSurface() == nil)
 assert(character:IsSqueezed() == false and character:GetSqueezingBody() == nil)
 assert(character:GetRideBody() == nil)
 character:Move(vector.create(1,0,0))
@@ -362,6 +368,98 @@ assert(not pcall(function() (Physics :: any).OverlapCapsule(vector.zero, "tall",
 return true
 )");
 			CHECK(fixture.Script.ExternalMutations.empty());
+		}
+
+		// M54 (Docs/Decisions/0074-m54-terrain-for-islands.md decisions 3H and 3I; the W54.1 review's findings 1 and 2): on a
+		// 32 m island of a sand layer (friction 0.1) and a rock layer (1.0, restitution 0.25) for z < 24 and an unnamed layer
+		// beyond, a script reads a cell's SurfaceInfo, its Layer 1-based and its Name, through Physics.GetSurface's point and a
+		// character's GetGroundSurface; a layer the script names in play reaches the character's ground at the next step.
+		TEST_CASE("PhysicsBindings: a terrain cell's layer surface reads through GetSurface's point and a character's ground, a layer named in play included")
+		{
+			constexpr AssetHandle FieldHandle{ 0x5e54000000000011ull };
+			constexpr AssetHandle SplatHandle{ 0x5e54000000000012ull };
+			Test::ScriptTestFixture script({ .TestMode = true });
+			Scene& scene = script.GetScene();
+			script.GetAssetManager().Publish(FieldHandle, CreateRef<HeightfieldData>(MakeFlatHeightfield(17)), "Assets/Terrain/Island.heightfield");
+			script.GetAssetManager().Publish(SplatHandle, Test::MakeSplatTexture(16, 16, [](uint32_t x, uint32_t y)
+			{
+				if (y >= 12)
+					return Test::SplatTexel{ 0, 0, 255, 0 };
+				return x < 8 ? Test::SplatTexel{ 255, 0, 0, 0 } : Test::SplatTexel{ 0, 255, 0, 0 };
+			}),
+				"Assets/Terrain/Island.splat.png");
+			Entity island = scene.CreateEntity("Island");
+			TerrainComponent terrain;
+			terrain.Heightfield.SetHandle(FieldHandle);
+			terrain.SplatMap.SetHandle(SplatHandle);
+			terrain.Size = glm::vec2(32.0f);
+			terrain.HeightScale = 4.0f;
+			terrain.Layers.resize(3);
+			terrain.Layers[0].Surface = "sand";
+			terrain.Layers[0].Friction = 0.1f;
+			terrain.Layers[1].Surface = "rock";
+			terrain.Layers[1].Friction = 1.0f;
+			terrain.Layers[1].Restitution = 0.25f;
+			island.AddComponent<TerrainComponent>(terrain);
+			island.AddComponent<TerrainColliderComponent>(TerrainColliderComponent{ .Friction = 0.5f });
+			for (const auto& [name, position] : { std::pair{ "Climber", glm::vec3(22.0f, 0.05f, 6.0f) }, std::pair{ "Wanderer", glm::vec3(6.0f, 0.05f, 28.0f) } })
+			{
+				Entity character = scene.CreateEntity(name);
+				character.Patch<TransformComponent>([&position](TransformComponent& transform)
+				{
+					transform.Translation = position;
+				});
+				character.AddComponent<CharacterControllerComponent>();
+			}
+			Result<Scope<PhysicsSystem>> system = PhysicsSystem::Create({ .RuntimeScene = &scene, .Gravity = glm::vec3(0.0f, -9.81f, 0.0f), .Assets = script.GetAssets() });
+			REQUIRE_MESSAGE(system.has_value(), system.error().ToString());
+			script.Physics = system->get();
+			REQUIRE(script.Start());
+			uint64_t tick = 0;
+			const auto step = [&system, &tick](uint64_t ticks)
+			{
+				for (uint64_t index = 0; index < ticks; ++index)
+				{
+					const SimStep simStep = SimStep::FromTick(tick++, 1.0 / 60.0);
+					(*system)->PreStep(simStep);
+					(*system)->Step(simStep);
+					(*system)->PostStep(simStep);
+				}
+			};
+			step(30);
+			CheckPhysicsBinding(script, R"(
+local island = Scene.FindByName("Island")
+local rock = Physics.GetSurface(island, vector.create(22, 0, 4))
+assert(rock ~= nil and rock.Layer == 2 and rock.Name == "rock" and rock.Friction == 1 and rock.Restitution == 0.25, "the rock cell")
+local sand = Physics.GetSurface(island, vector.create(6, 3, 4))
+assert(sand ~= nil and sand.Layer == 1 and sand.Name == "sand" and math.abs(sand.Friction - 0.1) < 1e-6, "the sand cell")
+local plain = Physics.GetSurface(island, vector.create(6, 0, 28))
+assert(plain ~= nil and plain.Layer == 3 and plain.Name == nil and plain.Friction == 0.5, "the unnamed layer's cell")
+assert(Physics.GetSurface(island, vector.create(40, 0, 4)) == nil, "off the terrain")
+local collider = Physics.GetSurface(island)
+assert(collider ~= nil and collider.Layer == nil and collider.Name == nil and collider.Friction == 0.5, "the collider without a point")
+local climber = Scene.FindByName("Climber").CharacterController:GetGroundSurface()
+assert(climber ~= nil and climber.Layer == 2 and climber.Name == "rock" and climber.Friction == 1, "the climber stands on the rock")
+local wanderer = Scene.FindByName("Wanderer").CharacterController:GetGroundSurface()
+assert(wanderer ~= nil and wanderer.Layer == 3 and wanderer.Name == nil and wanderer.Friction == 0.5, "the wanderer on the unnamed layer")
+-- The script names the third layer in play.
+local layers = island.Terrain.Layers
+layers[3].Surface = "moss"
+layers[3].Friction = 0.25
+island.Terrain.Layers = layers
+return true
+)");
+			step(2);
+			CheckPhysicsBinding(script, R"(
+local wanderer = Scene.FindByName("Wanderer").CharacterController:GetGroundSurface()
+assert(wanderer ~= nil and wanderer.Layer == 3 and wanderer.Name == "moss" and wanderer.Friction == 0.25, "the named layer reaches the ground")
+local moss = Physics.GetSurface(Scene.FindByName("Island"), vector.create(6, 0, 28))
+assert(moss ~= nil and moss.Layer == 3 and moss.Name == "moss", "and the point")
+return true
+)");
+			CHECK((*system)->GetDiagnostics().empty());
+			script.Stop();
+			script.Physics = nullptr;
 		}
 	}
 

@@ -30,7 +30,9 @@
 // message) and scales are checked with Shape::IsValidScale before they are applied.
 //
 // Frozen by the M11 contract (Docs/Decisions/0014-m11-decisions.md decision 5). M44 appends CheckDynamicBody's overload with
-// a mass override (Docs/Decisions/0062-m44-wheeled-vehicles.md decision 3), reviewed as a change to a frozen interface.
+// a mass override (Docs/Decisions/0062-m44-wheeled-vehicles.md decision 3), and M54 HeightFieldShapeGeometry's Holes and
+// CellLayers, MaxHeightFieldCellLayers and NoTerrainLayer (Docs/Decisions/0074-m54-terrain-for-islands.md decision 3C), each
+// reviewed as a change to a frozen interface.
 
 namespace Engine {
 
@@ -99,12 +101,31 @@ namespace Engine {
 	// millimetre of the surface the heights describe (stream T-B; the rest-height acceptance, decision 21). Its bounds
 	// (GetLocalBounds, and a body's in the world) are Jolt's, which reach one cell past the field's far X and Z edges when
 	// SampleCount is odd: Jolt rounds the count up to its block size of 2 with samples that collide with nothing.
+	//
+	// M54 (Docs/Decisions/0074-m54-terrain-for-islands.md decision 3C and 3H; appended as M26 appended the variant, a
+	// frozen-header change of M11's PhysicsShape.h reviewed at W54.1): Holes and CellLayers.
+	//   - Holes: empty, or SampleCount^2 entries in Heights' order, non-zero for a hole sample, which Jolt's field takes as
+	//     no collision (HeightFieldShapeConstants::cNoCollisionValue): every triangle with a hole sample drops, the rule of
+	//     Asset/TerrainGeometry.h, and the heights of hole samples are not checked. A field whose every triangle is a hole has
+	//     no surface: Scene's composition makes no terrain collider of it, as for a heightfield that does not load.
+	//   - CellLayers: empty, or (SampleCount - 1)^2 entries row-major, each the terrain layer of a cell (below
+	//     MaxHeightFieldCellLayers): the field's material list holds MaxHeightFieldCellLayers entries (Jolt's default material,
+	//     whose friction Jolt never reads) and each cell's material index is its layer, so a contact's, a wheel's or the
+	//     character's sub-shape on it names its cell's layer (PhysicsWorld::GetSubShapeLayer). Empty builds the field without
+	//     materials, exactly as before M54.
 	struct HeightFieldShapeGeometry
 	{
 		std::vector<float> Heights{};
 		uint32_t SampleCount = 0;
 		glm::vec2 CellSize = glm::vec2(1.0f);
+		std::vector<uint8_t> Holes{};      // M54
+		std::vector<uint8_t> CellLayers{}; // M54
 	};
+
+	// M54: the terrain layers a height field's cells can name (TerrainComponent's MaxTerrainLayers), and the layer of a
+	// sub-shape that is no height field cell, or a cell of a field without layers.
+	inline constexpr uint32_t MaxHeightFieldCellLayers = 8;
+	inline constexpr uint32_t NoTerrainLayer = 0xFFFFFFFFu;
 
 	using PhysicsShapeGeometry = std::variant<BoxShapeGeometry, SphereShapeGeometry, CapsuleShapeGeometry, ConvexHullShapeGeometry, MeshShapeGeometry,
 		SharedShapeGeometry, HeightFieldShapeGeometry>;

@@ -20,6 +20,7 @@
 #include "Engine/Renderer/RenderPrepare.h"
 #include "Engine/Renderer/RenderSnapshot.h"
 #include "Engine/Renderer/RenderStaticSet.h"
+#include "Engine/Renderer/TerrainLod.h"
 #include "Shared/DrawConstants.h"
 #include "Shared/InstanceRecord.h"
 #include "Shared/MaterialConstants.h"
@@ -578,7 +579,47 @@ namespace Engine {
 				.Data = std::as_bytes(std::span<const uint16_t>(heightfield.Heights)),
 				.RowPitch = static_cast<size_t>(resolution) * sizeof(uint16_t) } } };
 			ENGINE_TRY_ASSIGN(TextureUpload upload, context.Device->GetHostImageUpload().CreateTexture(desc, subresources));
-			return GpuHeightfield{ .Heights = std::move(upload.Texture), .Resolution = resolution };
+			GpuHeightfield mirror{ .Heights = std::move(upload.Texture), .Resolution = resolution };
+			// M54 (Docs/Decisions/0074-m54-terrain-for-islands.md decision 3D): the hole samples, one whole upload, only when one
+			// sample is a hole (a heightfield the loaders validated holds none or Resolution^2 flags).
+			if (HasHeightfieldHoles(heightfield) && heightfield.Holes.size() == heightfield.Heights.size())
+			{
+				nvrhi::TextureDesc holesDesc = desc;
+				holesDesc.format = nvrhi::Format::R8_UINT;
+				holesDesc.debugName = name + ".Holes";
+				const std::array<TextureSubresourceData, 1> holes = { { { .MipLevel = 0,
+					.ArraySlice = 0,
+					.Data = std::as_bytes(std::span<const uint8_t>(heightfield.Holes)),
+					.RowPitch = static_cast<size_t>(resolution) } } };
+				ENGINE_TRY_ASSIGN(TextureUpload holesUpload, context.Device->GetHostImageUpload().CreateTexture(holesDesc, holes));
+				mirror.Holes = std::move(holesUpload.Texture);
+			}
+			// M54 (decision 3E): each chunk's height range, its edge samples (which its neighbours share) included.
+			const TerrainLodLayout layout = ComputeTerrainLodLayout(resolution);
+			const uint32_t cells = resolution - 1;
+			mirror.ChunkHeights.reserve(static_cast<size_t>(layout.ChunksPerSide) * layout.ChunksPerSide);
+			for (uint32_t chunkZ = 0; chunkZ < layout.ChunksPerSide; ++chunkZ)
+			{
+				for (uint32_t chunkX = 0; chunkX < layout.ChunksPerSide; ++chunkX)
+				{
+					const glm::uvec2 first = glm::uvec2(chunkX, chunkZ) * TerrainChunkCells;
+					const glm::uvec2 last = glm::min(first + TerrainChunkCells, glm::uvec2(cells));
+					uint16_t lowest = std::numeric_limits<uint16_t>::max();
+					uint16_t highest = 0;
+					for (uint32_t z = first.y; z <= last.y; ++z)
+					{
+						for (uint32_t x = first.x; x <= last.x; ++x)
+						{
+							const uint16_t sample = heightfield.Heights[x + static_cast<size_t>(resolution) * z];
+							lowest = std::min(lowest, sample);
+							highest = std::max(highest, sample);
+						}
+					}
+					constexpr float Scale = 1.0f / static_cast<float>(MaxHeightfieldSample);
+					mirror.ChunkHeights.emplace_back(static_cast<float>(lowest) * Scale, static_cast<float>(highest) * Scale);
+				}
+			}
+			return mirror;
 		}
 
 	}

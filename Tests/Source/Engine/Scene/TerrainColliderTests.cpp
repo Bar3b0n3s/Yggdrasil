@@ -2,10 +2,13 @@
 
 #include "Engine/Scene/PhysicsSystem.h"
 
+#include "Engine/Asset/BuiltinAssets.h"
 #include "Engine/Asset/HeightfieldData.h"
 #include "Engine/Asset/MeshData.h"
 #include "Engine/Asset/TerrainGeometry.h"
 #include "Engine/Physics/PhysicsDiagnostics.h"
+#include "Engine/Scene/Components/MeshColliderComponent.h"
+#include "Engine/Scene/Components/MeshRendererComponent.h"
 #include "Engine/Scene/Components/RigidBodyComponent.h"
 #include "Engine/Scene/Components/TerrainColliderComponent.h"
 #include "Engine/Scene/Components/TerrainComponent.h"
@@ -449,9 +452,97 @@ namespace Engine {
 			CHECK(otherType.error().GetLocation().Entity == terrain.GetUUID());
 		}
 
+		// M54 (Docs/Decisions/0074-m54-terrain-for-islands.md decision 3C): a heightfield's holes are the collider's (Jolt's
+		// no-collision samples), so a ball dropped over a hole falls through the terrain onto a mesh below it (a cave's floor),
+		// while one beside the hole rests on the terrain; a field whose every triangle is a hole has no surface and makes no
+		// body, as a heightfield that does not load.
+		TEST_CASE("TerrainCollider: a sphere falls through a hole and rests on the mesh below it")
+		{
+			Test::SceneTestFixture fixture;
+			Scene& scene = fixture.GetScene();
+			Test::InMemoryAssetManager assets;
+			// 17 x 17 samples over 16 m, flat at 0, with the samples 6 to 10 of rows 6 to 10 holes: the triangles round them
+			// open a hole over [5, 11] m in X and Z.
+			Ref<HeightfieldData> holed = CreateRef<HeightfieldData>(MakeFlatHeightfield(17));
+			holed->Holes.assign(17 * 17, 0);
+			for (uint32_t z = 6; z <= 10; ++z)
+			{
+				for (uint32_t x = 6; x <= 10; ++x)
+					holed->Holes[x + 17 * z] = 1;
+			}
+			assets.Publish(FlatHandle, holed, "Assets/Terrain/Holed.heightfield");
+			static_cast<void>(AddTerrain(scene, "Ground", FlatHandle, glm::vec2(16.0f), 4.0f));
+			// The cave's floor below: the built-in cube as a static mesh collider, 8 m wide, its top at -2.5 m.
+			Entity floor = scene.CreateEntity("Cave");
+			floor.Patch<TransformComponent>([](TransformComponent& transform)
+			{
+				transform.Translation = glm::vec3(8.0f, -3.0f, 8.0f);
+				transform.Scale = glm::vec3(8.0f, 1.0f, 8.0f);
+			});
+			floor.AddComponent<MeshColliderComponent>(MeshColliderComponent{ .Mesh = TypedAssetHandle<AssetType::Mesh>(BuiltinAssetHandles::CubeMesh) });
+			Entity through = AddBall(scene, glm::vec3(8.0f, 2.0f, 8.0f), true);
+			Entity beside = AddBall(scene, glm::vec3(2.0f, 2.0f, 2.0f), true);
+			Scope<PlaySession> session = StartSession(fixture, assets);
+			Test::RunTicks(*session, 240);
+			CHECK(session->GetPhysics().GetDiagnostics().empty());
+			const auto restingHeight = [&session](Entity ball)
+			{
+				return TransformSystem::GetWorldPosition(session->GetScene().FindEntityByID(ball.GetUUID())).y;
+			};
+			// Each rests one radius above what holds it, less at most the penetration slop.
+			const auto restsOn = [&restingHeight](Entity ball, float surface)
+			{
+				const float height = restingHeight(ball);
+				CAPTURE(height);
+				CHECK(height <= surface + BallRadius + 1.0e-3f);
+				CHECK(height >= surface + BallRadius - PenetrationSlop - 1.0e-3f);
+			};
+			restsOn(through, -2.5f);
+			restsOn(beside, 0.0f);
+
+			// A field of holes alone: the shape is refused, so the terrain's body is.
+			HeightFieldShapeGeometry allHoles{ .Heights = std::vector<float>(9, 0.0f), .SampleCount = 3, .CellSize = glm::vec2(1.0f), .Holes = std::vector<uint8_t>(9, 1) };
+			const Result<Ref<const PhysicsShape>> refused = PhysicsShape::Create({ .Colliders = { ColliderShapeDescription{ .Geometry = allHoles } } });
+			REQUIRE_FALSE(refused.has_value());
+			CHECK(GetPhysicsDiagnosticCode(refused.error()) == PhysicsInvalidShapeCode);
+			// Solid samples are not enough: on a 3 x 3 field the centre's hole takes the six triangles round it, and holes at
+			// (2, 0) and (0, 2) the last two, so six samples collide but no triangle does.
+			HeightFieldShapeGeometry corners = allHoles;
+			corners.Holes.assign(9, 0);
+			corners.Holes[1 + 3 * 1] = 1;
+			corners.Holes[2 + 3 * 0] = 1;
+			CHECK(PhysicsShape::Create({ .Colliders = { ColliderShapeDescription{ .Geometry = corners } } }).has_value());
+			corners.Holes[0 + 3 * 2] = 1;
+			CHECK_FALSE(PhysicsShape::Create({ .Colliders = { ColliderShapeDescription{ .Geometry = corners } } }).has_value());
+
+			// The W54.1 review's finding 3: holes neither empty nor one a sample, cell layers neither empty nor one a cell, and a
+			// cell layer at or past MaxHeightFieldCellLayers are refused, each as an invalid shape.
+			const auto refusedAsInvalid = [](const HeightFieldShapeGeometry& geometry)
+			{
+				const Result<Ref<const PhysicsShape>> created = PhysicsShape::Create({ .Colliders = { ColliderShapeDescription{ .Geometry = geometry } } });
+				return !created.has_value() && GetPhysicsDiagnosticCode(created.error()) == PhysicsInvalidShapeCode;
+			};
+			HeightFieldShapeGeometry solid = allHoles;
+			solid.Holes.clear();
+			REQUIRE(PhysicsShape::Create({ .Colliders = { ColliderShapeDescription{ .Geometry = solid } } }).has_value());
+			HeightFieldShapeGeometry shortHoles = solid;
+			shortHoles.Holes.assign(8, 0);
+			CHECK(refusedAsInvalid(shortHoles));
+			HeightFieldShapeGeometry layered = solid;
+			layered.CellLayers.assign(4, uint8_t{ MaxHeightFieldCellLayers - 1 });
+			CHECK(PhysicsShape::Create({ .Colliders = { ColliderShapeDescription{ .Geometry = layered } } }).has_value());
+			HeightFieldShapeGeometry shortLayers = solid;
+			shortLayers.CellLayers.assign(3, uint8_t{ 0 });
+			CHECK(refusedAsInvalid(shortLayers));
+			HeightFieldShapeGeometry pastLayers = layered;
+			pastLayers.CellLayers[2] = uint8_t{ MaxHeightFieldCellLayers };
+			CHECK(refusedAsInvalid(pastLayers));
+		}
+
 		// The terrain's body is a body of the physics block like any other (ADR 0028's phase-3 ledger: no block of its own),
 		// so a ball rolled over a terrain gives one state hash in every configuration: this one, committed from Debug and
-		// confirmed in Release.
+		// confirmed in Release. M54 (Docs/Decisions/0074-m54-terrain-for-islands.md decision 6): re-pinned for Terrain 2, whose
+		// new fields change the scene's canonical form and so the scene block; the physics is bit for bit as before.
 		TEST_CASE("TerrainCollider: a ball rolled over a terrain hashes to its committed value in every configuration")
 		{
 			Test::SceneTestFixture fixture;
@@ -466,7 +557,7 @@ namespace Engine {
 			});
 			Scope<PlaySession> session = StartSession(fixture, assets);
 			Test::RunTicks(*session, 180);
-			CHECK(std::format("{:016x}", session->ComputeStateHash()) == "35a92b5770fde15c");
+			CHECK(std::format("{:016x}", session->ComputeStateHash()) == "f6f7feac8c982746");
 		}
 	}
 

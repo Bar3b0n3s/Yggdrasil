@@ -26,6 +26,13 @@ namespace Engine {
 
 	namespace Utils {
 
+		// M54 (Docs/Decisions/0074-m54-terrain-for-islands.md decision 3J): a terrain layer's {layer, name} for groundSurface and a
+		// wheel's surface, the name the layer's Surface (empty when it names none or the surface is unknown now).
+		static VariantValue MakeSurfaceLayer(int32_t layer, const std::optional<PhysicsSurfaceInfo>& surface)
+		{
+			return VariantValue(Json{ { "layer", layer }, { "name", surface.has_value() ? surface->Name : std::string() } });
+		}
+
 		// {id, name, path} of the entity `id` of `scene`, or just its id when the scene no longer holds it (a partner whose
 		// destruction is pending: its pairs close at the next flush).
 		static EntitySummary SummarizeEntityId(const AutomationMethodContext& context, const Scene& scene, UUID id)
@@ -153,6 +160,13 @@ namespace Engine {
 				if (report->Character->RideBody.IsValid())
 					result.RideBody = Utils::SummarizeEntityId(context, scene, report->Character->RideBody);
 				result.AirMomentum = report->Character->AirMomentum;
+				// M54: the terrain layer underfoot, with its name.
+				if (report->Character->IsGrounded && report->Character->GroundLayer >= 0)
+				{
+					const std::optional<PhysicsSurfaceInfo> ground =
+						session->GetPhysics().GetTerrainLayerSurface(report->Character->GroundCollider, report->Character->GroundLayer);
+					result.GroundSurface = Utils::MakeSurfaceLayer(report->Character->GroundLayer, ground);
+				}
 			}
 			result.CenterOfMass = report->CenterOfMass;
 			// M47: the buoyancy item's last application.
@@ -222,6 +236,10 @@ namespace Engine {
 			result.Wheels.reserve(report->Wheels.size());
 			for (const PhysicsVehicleWheelReport& wheel : report->Wheels)
 			{
+				// M54: the touched cell's terrain layer, with its name.
+				VariantValue surface;
+				if (wheel.Touching && wheel.Layer >= 0)
+					surface = Utils::MakeSurfaceLayer(wheel.Layer, session->GetPhysics().GetTerrainLayerSurface(wheel.Collider, wheel.Layer));
 				result.Wheels.push_back(PhysicsVehicleWheelSummary{
 					.Entity = Utils::SummarizeEntityId(context, scene, wheel.Entity),
 					.Touching = wheel.Touching,
@@ -235,6 +253,7 @@ namespace Engine {
 					.AngularVelocity = wheel.AngularVelocity,
 					.LongitudinalSlip = wheel.LongitudinalSlip,
 					.LateralSlip = wheel.LateralSlip,
+					.Surface = std::move(surface),
 				});
 			}
 			result.Tick = ToAutomationCounter(session->GetTick());
@@ -312,6 +331,10 @@ namespace Engine {
 				"A character's air momentum in m/s: the horizontal velocity a ride that ended in the air (a jump or a step off the body it "
 				"rode) left it, which each of its updates in the air adds until it lands, is teleported or makes a free move; zero otherwise "
 				"and for other bodies.")
+			.Field("groundSurface", &PhysicsBodyInfoResult::GroundSurface,
+				"For a grounded character on a TerrainCollider whose layers name surfaces, the terrain layer of the cell underfoot, as "
+				"CharacterController:GetGroundSurface reads it: {layer (0-based), name (its Surface, empty when it names none)}; null otherwise "
+				"and for other bodies.")
 			.Field("tick", &PhysicsBodyInfoResult::Tick, "The play session's tick when the body was read.");
 
 		// M37 (Docs/Decisions/0054-m37-joints.md decision 10).
@@ -366,7 +389,10 @@ namespace Engine {
 				"The wheel's spin speed about its axle in degrees per second, positive rolling forward.")
 			.Field("longitudinalSlip", &PhysicsVehicleWheelSummary::LongitudinalSlip,
 				"The longitudinal slip ratio: how far the tread's speed differs from the ground's, relative to it (0 rolling freely).")
-			.Field("lateralSlip", &PhysicsVehicleWheelSummary::LateralSlip, "The lateral slip angle in degrees, in [0, 90].");
+			.Field("lateralSlip", &PhysicsVehicleWheelSummary::LateralSlip, "The lateral slip angle in degrees, in [0, 90].")
+			.Field("surface", &PhysicsVehicleWheelSummary::Surface,
+				"On a TerrainCollider whose layers name surfaces, the terrain layer of the cell the tyre touched, as VehicleWheel:GetContactSurface "
+				"reads it: {layer (0-based), name (its Surface, empty when it names none)}; null in the air and elsewhere.");
 
 		registry.Struct<PhysicsVehicleInfoResult>("PhysicsVehicleInfoResult", "The vehicle an entity of the play scene holds or is a wheel of, as the play session holds it.")
 			.Field("entity", &PhysicsVehicleInfoResult::Entity, "The vehicle's entity (its WheeledVehicle's), whether the vehicle or one of its wheels was asked about.")

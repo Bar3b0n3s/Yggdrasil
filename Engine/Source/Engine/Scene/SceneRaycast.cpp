@@ -173,7 +173,8 @@ namespace Engine {
 		// triangle, one more for its (x + 1, z) triangle. Only the cells under the ray's stretch over the terrain's square are
 		// tested: the rows its local Z crosses, and in each row the columns its local X crosses there, each range widened by a
 		// cell, so that no rounding skips a cell the ray touches. A terrain whose heightfield does not load, or whose extent is
-		// not positive and finite, has no surface (it draws nothing).
+		// not positive and finite, has no surface (it draws nothing). M54 (Docs/Decisions/0074-m54-terrain-for-islands.md
+		// decision 3C): a hole triangle (TerrainGeometry.h's hole rule) has none either, so a ray through a hole passes it.
 		static void RaycastTerrain(UUID id, const TerrainComponent& terrain, AssetManager& assets, const glm::dmat4& transform, const glm::dvec3& origin,
 			const glm::dvec3& direction, double minimum, double& bestDistance, std::optional<SceneRaycastHit>& hit)
 		{
@@ -252,10 +253,16 @@ namespace Engine {
 					const glm::dvec3 diagonal = worldSample(column + 1, row + 1);
 					const std::array<glm::dvec3, 2> sides = { worldSample(column, row + 1), worldSample(column + 1, row) };
 					const uint32_t first = 2 * (row * cells + column);
-					if (const std::optional<RayTriangleHit> candidate = IntersectRayTriangle(origin, direction, corner, sides[0], diagonal, minimum, bestDistance))
-						KeepNearest(hit, bestDistance, id, 0, first, *candidate, origin, direction);
-					if (const std::optional<RayTriangleHit> candidate = IntersectRayTriangle(origin, direction, corner, diagonal, sides[1], minimum, bestDistance))
-						KeepNearest(hit, bestDistance, id, 0, first + 1, *candidate, origin, direction);
+					if (!IsTerrainTriangleHole(*heightfield, column, row, true))
+					{
+						if (const std::optional<RayTriangleHit> candidate = IntersectRayTriangle(origin, direction, corner, sides[0], diagonal, minimum, bestDistance))
+							KeepNearest(hit, bestDistance, id, 0, first, *candidate, origin, direction);
+					}
+					if (!IsTerrainTriangleHole(*heightfield, column, row, false))
+					{
+						if (const std::optional<RayTriangleHit> candidate = IntersectRayTriangle(origin, direction, corner, diagonal, sides[1], minimum, bestDistance))
+							KeepNearest(hit, bestDistance, id, 0, first + 1, *candidate, origin, direction);
+					}
 				}
 			}
 		}

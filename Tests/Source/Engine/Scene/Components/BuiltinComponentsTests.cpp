@@ -976,8 +976,9 @@ namespace Engine {
 			// The components that migrated since their first version: Prefab's override paths and Script's list of slots (M20,
 			// Docs/Decisions/0031-m20-contract.md decisions 10 and 17), PointLight's CastShadows (M23,
 			// Docs/Decisions/0034-m23-contract.md decision 3) and PostProcess's AntiAliasing, exposure, LUT and SSR members (M26,
-			// Docs/Decisions/0037-m26-contract.md decision 12). Every other component is at version 1.
-			const std::map<std::string, uint32_t> migrated = { { "PointLight", 2 }, { "PostProcess", 2 }, { "Prefab", 2 }, { "Script", 2 } };
+			// Docs/Decisions/0037-m26-contract.md decision 12), and Terrain 2 (M54, Docs/Decisions/0074-m54-terrain-for-islands.md
+			// decision 3A). Every other component is at version 1.
+			const std::map<std::string, uint32_t> migrated = { { "PointLight", 2 }, { "PostProcess", 2 }, { "Prefab", 2 }, { "Script", 2 }, { "Terrain", 2 } };
 			for (const ComponentInfo* component : registry->GetComponents())
 			{
 				INFO(component->GetName());

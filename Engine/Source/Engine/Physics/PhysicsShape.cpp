@@ -22,6 +22,7 @@
 #include <Jolt/Physics/Collision/Shape/StaticCompoundShape.h>
 
 #include <cmath>
+#include <optional>
 
 namespace Engine {
 
@@ -301,6 +302,25 @@ namespace Engine {
 		// the field's whole range, half a step of which is the largest error left: 0.12 mm for a terrain 16 m high.
 		constexpr uint32_t HeightFieldBitsPerSample = JPH::HeightFieldShapeConstants::cMaxBitsPerSample;
 
+		// M54: whether a height field of `count` samples a side with the hole samples `holes` (Asset/TerrainGeometry.h's rule:
+		// a triangle with a hole sample is a hole) keeps a triangle.
+		[[nodiscard]] static bool HasSolidHeightFieldTriangle(const std::vector<uint8_t>& holes, uint32_t count)
+		{
+			const auto isHole = [&holes, count](uint32_t x, uint32_t z)
+			{
+				return holes[x + static_cast<size_t>(count) * z] != 0;
+			};
+			for (uint32_t z = 0; z + 1 < count; ++z)
+			{
+				for (uint32_t x = 0; x + 1 < count; ++x)
+				{
+					if (!isHole(x, z) && !isHole(x + 1, z + 1) && (!isHole(x, z + 1) || !isHole(x + 1, z)))
+						return true;
+				}
+			}
+			return false;
+		}
+
 		// M26 (C26.1, C-TERR; Docs/Decisions/0037-m26-contract.md decision 21): a terrain's height field as a Jolt
 		// HeightFieldShape, scaled by `scale`. The scale's magnitude is baked into the field (the cell sizes along X and Z, the
 		// heights along Y); a negative component mirrors the field through a ScaledShape of the scale's signs, which Jolt's
@@ -318,21 +338,45 @@ namespace Engine {
 			if (!std::isfinite(cellSize.x) || !std::isfinite(cellSize.y) || !(cellSize.x > 0.0f) || !(cellSize.y > 0.0f))
 				return MakeInvalidCollider(index, "a height field needs finite, positive cell sizes (got ({}, {}))", cellSize.x, cellSize.y);
 
+			// M54: holes and cell layers, each empty or one entry a sample or a cell.
+			const bool holed = !heightField.Holes.empty();
+			if (holed && heightField.Holes.size() != samples)
+				return MakeInvalidCollider(index, "a height field of {} samples a side needs none or {} hole entries (got {})", count, samples, heightField.Holes.size());
+			const size_t cellCount = static_cast<size_t>(count - 1) * (count - 1);
+			if (!heightField.CellLayers.empty())
+			{
+				if (heightField.CellLayers.size() != cellCount)
+				{
+					return MakeInvalidCollider(index, "a height field of {} samples a side needs none or {} cell layers (got {})", count, cellCount,
+						heightField.CellLayers.size());
+				}
+				for (const uint8_t layer : heightField.CellLayers)
+				{
+					if (layer >= MaxHeightFieldCellLayers)
+						return MakeInvalidCollider(index, "a height field's cell layer {} is past its {} layers", layer, MaxHeightFieldCellLayers);
+				}
+			}
+
 			const glm::vec3 magnitude = Abs(scale);
-			float lowest = heightField.Heights.front();
-			float highest = lowest;
+			// The heights of the samples that collide; a hole sample's height is never read.
+			std::optional<float> lowest;
+			std::optional<float> highest;
 			for (size_t sample = 0; sample < samples; ++sample)
 			{
+				if (holed && heightField.Holes[sample] != 0)
+					continue;
 				const float height = heightField.Heights[sample];
 				if (!std::isfinite(height) || !std::isfinite(height * magnitude.y))
 					return MakeInvalidCollider(index, "height {} of the height field ({}) scaled by {} is not finite", sample, height, magnitude.y);
-				lowest = std::min(lowest, height);
-				highest = std::max(highest, height);
+				lowest = std::min(lowest.value_or(height), height);
+				highest = std::max(highest.value_or(height), height);
 			}
+			if (!lowest.has_value() || !highest.has_value() || (holed && !HasSolidHeightFieldTriangle(heightField.Holes, count)))
+				return MakeInvalidCollider(index, "every triangle of the height field is a hole, so it has no surface");
 			// The field in body space before the signs: a cell of `cell.x` by `cell.z` metres, heights times `cell.y`.
 			const glm::vec3 cell(cellSize.x * magnitude.x, magnitude.y, cellSize.y * magnitude.z);
 			const float cells = static_cast<float>(count - 1);
-			const glm::vec3 extent(cell.x * cells, (highest - lowest) * cell.y, cell.z * cells);
+			const glm::vec3 extent(cell.x * cells, (*highest - *lowest) * cell.y, cell.z * cells);
 			if (!Detail::IsFinite(cell) || !Detail::IsFinite(extent))
 			{
 				return MakeInvalidCollider(index, "the height field's cells ({}, {}) scaled by {} are not finite", cellSize.x, cellSize.y,
@@ -341,13 +385,30 @@ namespace Engine {
 			// Flat, it may span no height, as a triangle mesh: its largest extent is its size.
 			ENGINE_TRY(CheckColliderSize(GetLargestAxis(extent), index, "height field"));
 			ENGINE_TRY(CheckColliderMaxSize(GetLargestAxis(extent), index, "height field"));
-			ENGINE_TRY(CheckColliderRange(glm::vec3(extent.x, std::max(std::abs(lowest), std::abs(highest)) * cell.y, extent.z), index, "height field"));
+			ENGINE_TRY(CheckColliderRange(glm::vec3(extent.x, std::max(std::abs(*lowest), std::abs(*highest)) * cell.y, extent.z), index, "height field"));
 
-			// Static and Kinematic bodies only, as a mesh (the caller marks it); no materials (a body's friction and restitution
-			// apply), Jolt's block size of 2 and the finest quantization.
+			// Static and Kinematic bodies only, as a mesh (the caller marks it); no materials without cell layers (a body's
+			// friction and restitution apply), Jolt's block size of 2 and the finest quantization. M54: a hole sample is
+			// Jolt's no-collision value; cell layers are the cells' material indices into MaxHeightFieldCellLayers entries of
+			// Jolt's default material (the W54.1 review's finding 5: no material object of the engine's), whose friction Jolt
+			// never reads
+			// (the contact listener resolves a layer's surface, PhysicsWorld::SetLayerSurfaces).
 			JPH::HeightFieldShapeSettings settings(heightField.Heights.data(), JPH::Vec3::sZero(), Detail::ToJolt(cell), count);
 			settings.SetEmbedded();
 			settings.mBitsPerSample = HeightFieldBitsPerSample;
+			if (holed)
+			{
+				for (size_t sample = 0; sample < samples; ++sample)
+				{
+					if (heightField.Holes[sample] != 0)
+						settings.mHeightSamples[sample] = JPH::HeightFieldShapeConstants::cNoCollisionValue;
+				}
+			}
+			if (!heightField.CellLayers.empty())
+			{
+				settings.mMaterialIndices.assign(heightField.CellLayers.begin(), heightField.CellLayers.end());
+				settings.mMaterials.resize(MaxHeightFieldCellLayers, JPH::PhysicsMaterial::sDefault);
+			}
 			JoltShapeResult created = CreateColliderShape(settings, index);
 			if (!created.has_value())
 				return created;

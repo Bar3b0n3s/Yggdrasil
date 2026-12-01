@@ -101,6 +101,8 @@ namespace Engine {
 		std::vector<PhysicsAssetInput> AssetInputs{};
 		// M36: whether the world holds a non-empty list of collider surfaces for the body (SendSurfaces).
 		bool HasSurfaces = false;
+		// M54: whether it holds a non-empty list of terrain layer surfaces (SendSurfaces).
+		bool HasLayerSurfaces = false;
 	};
 
 	// M47: one buoyant owner's runtime state (PhysicsSystem::State::Buoyancy): the planes and settings its body was last
@@ -557,7 +559,11 @@ namespace Engine {
 		// Restitution, and its SurfaceVelocity turned from the entity's axes into the body's (the owner's inverse world rotation
 		// times the entity's world rotation; the velocity itself for the owner's own colliders). None for a sensor body.
 		[[nodiscard]] std::vector<PhysicsColliderSurface> CollectSurfaces(const PhysicsBodyEntry& entry) const;
-		// Sends `entry`'s surfaces to the world (PhysicsWorld::SetColliderSurfaces) when it has some or had some.
+		// M54 (Docs/Decisions/0074-m54-terrain-for-islands.md decision 3H): the layer surfaces of `entry`'s solid TerrainColliders:
+		// each layer that names a Surface, its Friction and Restitution, in collider then layer order. None for a sensor body.
+		[[nodiscard]] std::vector<PhysicsLayerSurface> CollectLayerSurfaces(const PhysicsBodyEntry& entry) const;
+		// Sends `entry`'s surfaces to the world (PhysicsWorld::SetColliderSurfaces) when it has some or had some; M54: and its
+		// layer surfaces (PhysicsWorld::SetLayerSurfaces) the same way.
 		void SendSurfaces(PhysicsBodyEntry& entry);
 		// PreStep, after its rebuilds: sends the surfaces of every body that holds a collider of a DirtySurfaces entity, in
 		// body handle order, and empties the set.

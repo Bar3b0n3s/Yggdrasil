@@ -147,6 +147,13 @@ namespace Engine {
 		uint32_t SkippedTextureViews = 0;
 		uint32_t DroppedTextureViews = 0;
 		std::vector<UUID> TextureViewCameras{};
+		// M54 (Docs/Decisions/0074-m54-terrain-for-islands.md decision 3J; ADR 0060's phase-10 ledger: after M52's fields): the
+		// terrains (Renderer/TerrainPass.h). TerrainChunks: the chunk draws of the view's TerrainDepthNormal; TerrainShadowChunks:
+		// the terrain chunks the shadow faces drew, each face's counted; TerrainShadowDraws: the instanced draws they took, one per
+		// (face, terrain, chunk mesh). ShadowDraws keeps counting the mesh casters' rows alone.
+		uint32_t TerrainChunks = 0;
+		uint32_t TerrainShadowChunks = 0;
+		uint32_t TerrainShadowDraws = 0;
 	};
 
 	// M32 (decision 13): the SSR area of one completed frame, which RenderStatsHistory::PublishSsrArea merges into the

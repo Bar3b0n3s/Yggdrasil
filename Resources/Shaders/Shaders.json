@@ -528,6 +528,26 @@
 					"Name": "PSForward",
 					"Stage": "fragment"
 				}
+			],
+			"Permutations": {
+				"TERRAIN_HOLES": [
+					"0",
+					"1"
+				]
+			}
+		},
+		{
+			"Name": "TerrainShadow",
+			"File": "Passes/TerrainShadow.slang",
+			"Entries": [
+				{
+					"Name": "VSMain",
+					"Stage": "vertex"
+				},
+				{
+					"Name": "PSMain",
+					"Stage": "fragment"
+				}
 			]
 		},
 		{
