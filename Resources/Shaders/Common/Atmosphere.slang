@@ -131,7 +131,9 @@ float GetMiePhase(float cosine, float g)
 }
 
 // The sky-view LUT: u the world azimuth (atan2(x, -z), wrapping), v the view's zenith angle mapped non-linearly so the
-// horizon at radius r takes the middle row and texels gather about it (Hillaire's mapping).
+// horizon at radius r takes the middle row and texels gather about it (Hillaire's mapping). Straight up or down the azimuth
+// is undefined (SPIR-V's Atan2 of two zeros) while every texel of the first or last row holds that one direction, so u is
+// the middle column there.
 float2 GetSkyViewLutUv(float3 direction, float r)
 {
 	const float horizon = sqrt(max(r * r - Sky.BottomRadius * Sky.BottomRadius, 0.0));
@@ -149,7 +151,7 @@ float2 GetSkyViewLutUv(float3 direction, float r)
 		const float coordinate = sqrt(saturate((viewZenith - zenithHorizonAngle) / beta));
 		v = coordinate * 0.5 + 0.5;
 	}
-	const float u = atan2(direction.x, -direction.z) / (2.0 * AtmospherePi) + 0.5;
+	const float u = direction.x == 0.0 && direction.z == 0.0 ? 0.5 : atan2(direction.x, -direction.z) / (2.0 * AtmospherePi) + 0.5;
 	return float2(u, (v * (float(SkyViewLutSize.y) - 1.0) + 0.5) / float(SkyViewLutSize.y));
 }
 
