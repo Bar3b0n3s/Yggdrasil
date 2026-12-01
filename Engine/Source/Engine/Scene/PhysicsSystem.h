@@ -85,7 +85,11 @@
 //          settings changed (a BuoyancyScale or drag write, its water's Density) is woken first, and so is one a grounded
 //          character stood on in its last update (phase 8's landing: item 5's ground push would wake it after this item, for a
 //          step without buoyancy), so a ridden body stays awake. The planes are runtime state, never hashed, and a scene
-//          without a Buoyancy runs nothing.
+//          without a Buoyancy runs nothing. M55 (Docs/Decisions/0075-m55-riding-and-seating.md decision 3E): each
+//          application records the body's float capacity (PhysicsWorld::ApplyBuoyancy), which item 5's characters read
+//          (the water holds a light body that could float them); a body the last tick applied and this one does not (its
+//          Buoyancy removed or disabled, skipped as invalid, the scene without any) takes one application on no plane,
+//          which submerges nothing, applies no impulse and clears it.
 //       5. Characters run CharacterController::Update with the velocity of their last MoveCharacter, which it consumes,
 //          and (M48, Docs/Decisions/0066-m48-characters-off-the-ground-and-on-light-bodies.md decision 3) that call's
 //          CharacterMoveMode, consumed with it: Walk when the tick made no call.
@@ -97,7 +101,9 @@
 //   - Step (step 6): PhysicsWorld::Step(fixedDelta, max(1, ceil(60 / FixedHz))).
 //   - PostStep (step 7): Dynamic bodies that are active or have a parent write their world pose back as their entity's
 //     local Transform (through the parent's current inverse, so the entity stays where the body is even when the parent
-//     moved), and characters theirs, visiting bodies in canonical order, never in Jolt's active-body order; then the
+//     moved), and characters theirs, each character riding first (M55, Docs/Decisions/0075-m55-riding-and-seating.md
+//     decision 3C: CharacterController::Ride moves it with the body its update rode, so the entity shows the ridden pose and
+//     the ride never reads as a teleport), visiting bodies in canonical order, never in Jolt's active-body order; then the
 //     contacts are drained, mapped to owners, collapsed into body-pair begin and end events with a per-pair reference
 //     count of sub-shape contacts (net over the step's records: a pair whose count rises from zero enters, once it holds a
 //     touching contact (the M20 paragraph), one whose count falls to zero exits), sorted by PhysicsEventOrderKey, and
@@ -259,8 +265,10 @@
 // above), M44 appends PhysicsBodyReport::CenterOfMass and its vehicles (the M44 paragraph above; Docs/Decisions/
 // 0062-m44-wheeled-vehicles.md decision 3), M47 appends PhysicsBodyReport::Buoyancy and item 4c (Docs/Decisions/
 // 0065-m47-water.md decision 3), and M48 adds MoveCharacter's mode and PhysicsCharacterState's LastMove
-// (Docs/Decisions/0066-m48-characters-off-the-ground-and-on-light-bodies.md decision 3), and M49 appends its foliage bodies
-// (the M49 paragraph above; Docs/Decisions/0068-m49-scatter.md decision 3G), each reviewed as a change to a frozen interface.
+// (Docs/Decisions/0066-m48-characters-off-the-ground-and-on-light-bodies.md decision 3), M49 appends its foliage bodies
+// (the M49 paragraph above; Docs/Decisions/0068-m49-scatter.md decision 3G), and M55 adds the ride in PostStep's write-back,
+// PhysicsCharacterState's RideBody and AirMomentum, item 4c's float capacities and OverlapCapsule
+// (Docs/Decisions/0075-m55-riding-and-seating.md decisions 3C to 3E), each reviewed as a change to a frozen interface.
 
 namespace Engine {
 
@@ -526,6 +534,12 @@ namespace Engine {
 		// grounded as the update began (on walkable ground and not leaving it faster than 0.1 m/s), so it can read Free beside
 		// IsGrounded in the update that lands; Walk otherwise. Derived, like IsSqueezed, and not hashed.
 		CharacterMoveMode LastMove = CharacterMoveMode::Walk;
+		// M55 (Docs/Decisions/0075-m55-riding-and-seating.md decision 3C): the owner of the body the character rode in its
+		// last tick (CharacterController::GetRide: the body whose pose change moved it); the null UUID when it rode none, or
+		// when that owner is disabled or pending destruction now. Derived, and not hashed.
+		UUID RideBody{};
+		// M55: the character's air momentum (m/s, horizontal; CharacterController::GetRide), hashed with the character.
+		glm::vec3 AirMomentum = glm::vec3(0.0f);
 	};
 
 	// M47 (Docs/Decisions/0065-m47-water.md decision 3; physics.bodyInfo's buoyancy): what PreStep's buoyancy item (4c) found
@@ -703,6 +717,12 @@ namespace Engine {
 		[[nodiscard]] Result<std::vector<PhysicsOverlapHit>> OverlapSphere(const glm::vec3& center, float radius, PhysicsLayerMask layers = AllPhysicsLayers) const;
 		[[nodiscard]] Result<std::vector<PhysicsOverlapHit>> OverlapBox(const glm::vec3& center, const glm::vec3& halfExtents, const glm::quat& rotation,
 			PhysicsLayerMask layers = AllPhysicsLayers) const;
+		// M55 (Docs/Decisions/0075-m55-riding-and-seating.md decision 3D; §11.5 Physics.OverlapCapsule): a CharacterController's
+		// capsule, `height` its total height and `radius` its radius, standing on `base` along `rotation`'s up axis (its centre
+		// half the height up that axis). Errors: as every query's, the radius and half the height bounded as a radius, the
+		// base and the centre as points, plus InvalidArgument for a capsule without a cylinder (height <= 2 * radius).
+		[[nodiscard]] Result<std::vector<PhysicsOverlapHit>> OverlapCapsule(const glm::vec3& base, float height, float radius, const glm::quat& rotation,
+			PhysicsLayerMask layers = AllPhysicsLayers) const;
 		// The world AABB of the body `entity` owns (§9.5 GetBodyBounds); nullopt when it owns none or is pending destruction
 		// or disabled.
 		[[nodiscard]] std::optional<Aabb> GetBodyBounds(UUID entity) const;
@@ -739,17 +759,18 @@ namespace Engine {
 		[[nodiscard]] PhysicsSystemStats GetStats() const;
 		// Appends the physics state to the session's state hash (§5.1 "+ physics velocities at runtime", PlaySession::
 		// ComputeStateHash): for every created body and character in canonical order of its owner (and origin), the owner's
-		// UUID, the body's position, rotation, linear and angular velocity (as the bit patterns of their floats, little
-		// endian) and its sleeping flag. A scene without bodies appends nothing, so its hash stays that of M7. M37 (Docs/
-		// Decisions/0054-m37-joints.md decision 5): then the joint part, for every joint whose frames the session keeps, in
-		// canonical order of its entity: the entity's UUID and the bits of its two kept frames (point, axis and normal on the
-		// joint's body, then on the connected body); nothing without one, so a scene without joints hashes as before. M44
-		// (Docs/Decisions/0062-m44-wheeled-vehicles.md decision 3): then the vehicle part, for every vehicle whose wheel frames
-		// the session keeps, in canonical order of its entity: the entity's UUID, each kept frame in UUID order of its wheel (the
-		// wheel's UUID and the bits of its centre, up and forward), and while it is in force its engine's, transmission's and
-		// wheels' state (PhysicsWorld::AppendVehicleState); then each placed wheel's authored pose in UUID order of its wheel
-		// (its UUID and the bits of its local Translation and Rotation); nothing without either, so a scene without vehicles
-		// hashes as before.
+		// UUID, the body's position, rotation, linear and angular velocity (as the bit patterns of their floats, little endian)
+		// and its sleeping flag, and for a character then (M55, Docs/Decisions/0075-m55-riding-and-seating.md decision 3C) its
+		// air momentum (CharacterController::GetRide, three floats). A scene without bodies appends nothing, so its hash stays
+		// that of M7. M37 (Docs/Decisions/0054-m37-joints.md decision 5): then the joint part, for every joint whose frames the
+		// session keeps, in canonical order of its entity: the entity's UUID and the bits of its two kept frames (point, axis
+		// and normal on the joint's body, then on the connected body); nothing without one, so a scene without joints hashes as
+		// before. M44 (Docs/Decisions/0062-m44-wheeled-vehicles.md decision 3): then the vehicle part, for every vehicle whose
+		// wheel frames the session keeps, in canonical order of its entity: the entity's UUID, each kept frame in UUID order of
+		// its wheel (the wheel's UUID and the bits of its centre, up and forward), and while it is in force its engine's,
+		// transmission's and wheels' state (PhysicsWorld::AppendVehicleState); then each placed wheel's authored pose in UUID
+		// order of its wheel (its UUID and the bits of its local Translation and Rotation); nothing without either, so a scene
+		// without vehicles hashes as before.
 		void AppendStateHash(XXH64Hasher& hasher) const;
 
 		// --- Joints (M37, Docs/Decisions/0054-m37-joints.md; Scene/PhysicsSystemJoints.cpp) ---------------------------------

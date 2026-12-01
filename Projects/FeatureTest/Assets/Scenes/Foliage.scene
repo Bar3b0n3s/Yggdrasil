@@ -337,7 +337,8 @@
 					"Mass": 70,
 					"GravityFactor": 1,
 					"Layer": "Default",
-					"InheritGroundVelocity": false
+					"InheritGroundVelocity": false,
+					"RideGround": false
 				},
 				"Script": {
 					"Scripts": [

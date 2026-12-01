@@ -17,7 +17,8 @@
 // PhysicsWorld's buoyancy (M47, Docs/Decisions/0065-m47-water.md decision 3; Physics/PhysicsBuoyancy.h): each collider of a
 // Dynamic body is submerged against its own fluid plane through Jolt's exact submerged volumes, the volumes and centres of
 // buoyancy summed as CompoundShape::GetSubmergedVolume sums them, then one impulse through Jolt's precomputed-volume overload
-// of Body::ApplyBuoyancyImpulse.
+// of Body::ApplyBuoyancyImpulse. M55 (Docs/Decisions/0075-m55-riding-and-seating.md decision 3E): each application records
+// the body's float capacity in its record, which the characters' held test reads.
 
 namespace Engine {
 
@@ -153,7 +154,12 @@ namespace Engine {
 			firstCollider JPH_IF_DEBUG_RENDERER(, joltBody.GetCenterOfMassPosition()));
 		result.TotalVolume = walk.Total;
 		result.SubmergedVolume = walk.Submerged;
-		if (!(walk.Submerged > 0.0f) || !(walk.Total > 0.0f))
+		// M55: the body's float capacity (PhysicsBodyRecord::FloatCapacity), the water it would displace whole when this
+		// application submerged part of it, else 0.
+		const bool floats = walk.Submerged > 0.0f && walk.Total > 0.0f;
+		if (const uint32_t slot = id->GetIndex(); slot < m_State->Bodies.size() && m_State->Bodies[slot].ID == *id)
+			m_State->Bodies[slot].FloatCapacity = floats ? settings.BuoyancyScale * settings.Density * walk.Total : 0.0f;
+		if (!floats)
 			return result;
 
 		// Jolt's fluid density is B / (V_total * invMass): B = scale * density * V_total * invMass makes it the water's, scaled.

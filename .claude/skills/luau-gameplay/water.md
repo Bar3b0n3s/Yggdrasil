@@ -101,6 +101,20 @@ end
 return Script.Define("Floater", Floater)
 ```
 
+## Riding a deck and boarding a raft
+
+With `CharacterController.RideGround`, a character standing on a floating hull at least as heavy as it rides it: each
+physics step moves and turns it with the hull, on a swell and round a turn, it walks the deck in the hull's frame, and
+it keeps the hull's velocity in the air after a jump until it lands. A light raft or dinghy (lighter than the character)
+is held by the water when the water could float it with the character aboard: its `Buoyancy`'s `BuoyancyScale` × the
+water's `Density` × its whole volume, in kg, at least its mass plus the character's `Mass` (a 60 kg raft 2 m × 0.3 m × 3
+m displaces 1,800 kg whole). The character steps onto it from a beach or a jetty within `StepHeight`, walks across it
+and rides it, with no mooring joint; a swimmer whose feet are within `StepHeight` under the deck climbs on, and from
+deeper rises over the edge. A barrel or a small plank that could not float the character stays debris it pushes aside,
+and the capacity is per body, so small planks jointed into a raft stay loose. The water holds a raft only while it
+floats it: a raft whose `Buoyancy` is removed or refused is loose again from the next physics step. The rules, and
+seating a character in a boat, are in `skills/luau-gameplay/characters-and-input` ("Riding and seating").
+
 ## Wading and swimming
 
 A character reads the depth under its feet to switch between walking, wading and swimming (swimming itself is

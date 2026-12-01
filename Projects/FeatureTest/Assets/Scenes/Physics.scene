@@ -539,7 +539,8 @@
 					"Mass": 70,
 					"GravityFactor": 1,
 					"Layer": "Character",
-					"InheritGroundVelocity": false
+					"InheritGroundVelocity": false,
+					"RideGround": false
 				}
 			}
 		},
@@ -970,7 +971,8 @@
 					"Mass": 70,
 					"GravityFactor": 1,
 					"Layer": "Character",
-					"InheritGroundVelocity": true
+					"InheritGroundVelocity": true,
+					"RideGround": false
 				}
 			}
 		},
@@ -994,7 +996,8 @@
 					"Mass": 70,
 					"GravityFactor": 1,
 					"Layer": "Character",
-					"InheritGroundVelocity": false
+					"InheritGroundVelocity": false,
+					"RideGround": false
 				}
 			}
 		}

@@ -51,6 +51,16 @@ return Test.Suite("Api.Physics", function()
 		end
 		Test.ExpectEqual(#Physics.OverlapBox(vector.create(0, 50, 0), vector.one), 0, "nothing high above")
 		Test.ExpectEqual(#Physics.OverlapSphere(vector.create(0, 0.5, 0), 0.6, Physics.LayerMask("Debris")), 0)
+		-- A capsule as a CharacterController's: standing on its base, its total height and radius.
+		local capsule = Physics.OverlapCapsule(vector.create(0, 0, 0), 2, 0.4)
+		Test.Expect(table.find(capsule, crate) ~= nil, "a capsule standing at the crate's foot overlaps it")
+		for index = 2, #capsule do
+			Test.Expect(capsule[index - 1].ID < capsule[index].ID, "sorted by UUID")
+		end
+		Test.ExpectEqual(#Physics.OverlapCapsule(vector.create(0, 50, 0), 1.8, 0.3, Quat.Identity()), 0, "nothing high above")
+		Test.Expect(not pcall(function()
+			Physics.OverlapCapsule(vector.zero, 0.5, 0.3)
+		end), "a capsule without a cylinder is refused")
 	end)
 
 	Test.Case("body and collider bounds follow the shapes", function()

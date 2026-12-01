@@ -28,7 +28,9 @@
 // on them. A body whose planes and settings are bit-identical to its last tick's may sleep and is skipped while asleep; one
 // whose planes or settings changed is woken, and so is one a grounded character stood on in its last update (phase 8's
 // landing): item 5's ground push would wake it after this item, for a step without buoyancy. The planes are runtime state:
-// nothing here is hashed, and a scene without a Buoyancy runs none of it.
+// nothing here is hashed, and a scene without a Buoyancy runs none of it but M55's clearing
+// (Docs/Decisions/0075-m55-riding-and-seating.md decision 3E): a body the item stops applying takes one application on no
+// plane, which clears its float capacity, so the water no longer holds it for a character.
 
 namespace Engine {
 
@@ -94,14 +96,43 @@ namespace Engine {
 	void PhysicsSystem::State::ApplyBuoyancyItem(const SimStep& step)
 	{
 		Scene& scene = *Specification.RuntimeScene;
+		const auto deltaTime = static_cast<float>(step.FixedDelta);
+		// M55 (Docs/Decisions/0075-m55-riding-and-seating.md decision 3E): a body the last tick applied (its entry holds planes,
+		// one per collider) that this tick does not (its Buoyancy removed or disabled, skipped as invalid, the scene without
+		// any) takes one application on no plane, which submerges nothing, applies no impulse and clears its float capacity,
+		// so the water no longer holds it for a character. A sleeping body the wake rule skips is applied as before and keeps
+		// its capacity. The owners the last tick applied are listed before the loop below moves their entries out (an owner
+		// skipped as invalid has had its entry moved by then). The applications are independent of each other, so their order
+		// (the owners' UUIDs) changes nothing.
+		std::vector<UUID> appliedLastTick;
+		for (const auto& [id, entry] : Buoyancy)
+		{
+			if (!entry.Planes.empty())
+				appliedLastTick.push_back(id);
+		}
+		const auto clearDropped = [this, deltaTime, &appliedLastTick](const std::map<UUID, PhysicsBuoyancyEntry>& applied)
+		{
+			for (const UUID id : appliedLastTick)
+			{
+				if (const auto kept = applied.find(id); kept != applied.end() && !kept->second.Planes.empty())
+					continue;
+				const auto handle = BodiesByOwner.find({ id, PhysicsBodyOrigin::RigidBody });
+				const auto body = handle != BodiesByOwner.end() ? Bodies.find(handle->second) : Bodies.end();
+				if (body == Bodies.end() || body->second.Plan.MotionType != PhysicsMotionType::Dynamic)
+					continue;
+				// Refused only for a body that cannot translate (every axis locked since its last application), which is never
+				// light, so its capacity is read by no character.
+				static_cast<void>(World->ApplyBuoyancy(body->second.Handle, {}, PhysicsBuoyancySettings{}, deltaTime));
+			}
+		};
 		if (scene.GetRegistry().view<BuoyancyComponent>().empty())
 		{
+			clearDropped({});
 			Buoyancy.clear();
 			return;
 		}
 		const SceneWaters waters = CollectSceneWaters(scene);
 		const std::vector<uint32_t> ridden = Utils::CollectRiddenBodies(Characters);
-		const auto deltaTime = static_cast<float>(step.FixedDelta);
 		std::map<UUID, PhysicsBuoyancyEntry> applied;
 		for (const Entity& owner : Utils::CollectBuoyancyOwners(scene))
 		{
@@ -264,6 +295,7 @@ namespace Engine {
 			entry.Report = report;
 			applied.emplace(id, std::move(entry));
 		}
+		clearDropped(applied);
 		Buoyancy = std::move(applied);
 	}
 

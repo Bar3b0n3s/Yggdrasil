@@ -854,6 +854,14 @@ Unique overlapping collider entities sorted by UUID; default identity rotation.
 
 All modes; Runtime|Test; pure/read.
 
+### Physics.OverlapCapsule
+
+`(base: vector, height: number, radius: number, rotation: Quat?, layerMask: number?) -> {Entity}`
+
+Unique overlapping collider entities sorted by UUID, of a capsule standing on base along the rotation's up axis (default identity), height its total height and radius its radius, as a CharacterController's.
+
+All modes; Runtime|Test; pure/read.
+
 ### Physics.OverlapSphere
 
 `(center: vector, radius: number, layerMask: number?) -> {Entity}`
@@ -2516,6 +2524,14 @@ Ground normal from the last update.
 
 All modes; Runtime|Test; pure/read.
 
+### CharacterController.GetRideBody
+
+`(self: CharacterController) -> Entity?`
+
+The entity whose body the character rode in its last physics step, or nil when it rode none or that entity is disabled or destroyed.
+
+All modes; Runtime|Test; pure/read.
+
 ### CharacterController.GetSqueezingBody
 
 `(self: CharacterController) -> Entity?`
@@ -2617,6 +2633,14 @@ All modes; Runtime|Test; mutates.
 `number`
 
 The radius of the character's capsule, in metres.
+
+All modes; Runtime|Test; pure/read; setter mutates.
+
+### CharacterController.RideGround
+
+`boolean`
+
+While grounded on a Kinematic body, a Dynamic body at least as heavy as the character, or a lighter one that joints or the water hold, the character rides it: each physics step moves and turns it with the body, and after a jump or a step off it keeps the body's velocity until it lands. InheritGroundVelocity adds nothing while it rides.
 
 All modes; Runtime|Test; pure/read; setter mutates.
 

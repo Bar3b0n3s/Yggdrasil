@@ -1,11 +1,11 @@
 # Characters, Dynamic bodies and input
 
-A reference page of the `luau-gameplay` skill (`skills/luau-gameplay`): how a `CharacterController` meets Dynamic bodies (M34, World Tree's brief 11; M48's light bodies that support it, Skerries' brief S19), swimming, climbing and gliding with free moves (M48, Skerries' brief S17), what it stands on and the surfaces that carry it, Kinematic bodies that push it and the squeeze (`IsSqueezed`, `GetSqueezingBody`) (M36, World Tree's briefs 15 and 16), triggers as buttons and aiming in the fixed step (World Tree's brief 10). The signatures are in `reference/ScriptAPI` (sections `CharacterController`, `Physics`, `Camera` and `Input`); the rules are Architecture §9.2's, §9.6's and §4.3's.
+A reference page of the `luau-gameplay` skill (`skills/luau-gameplay`): how a `CharacterController` meets Dynamic bodies (M34, World Tree's brief 11; M48's light bodies that support it, Skerries' brief S19), swimming, climbing and gliding with free moves (M48, Skerries' brief S17), what it stands on and the surfaces that carry it, Kinematic bodies that push it and the squeeze (`IsSqueezed`, `GetSqueezingBody`) (M36, World Tree's briefs 15 and 16), riding a moving deck and seating a character (M55, Skerries' brief S13), triggers as buttons and aiming in the fixed step (World Tree's brief 10). The signatures are in `reference/ScriptAPI` (sections `CharacterController`, `Physics`, `Camera` and `Input`); the rules are Architecture §9.2's, §9.6's and §4.3's.
 
 ## Characters and Dynamic bodies
 
 - **A character pushes, it is not a wall.** A character pushes the Dynamic bodies its move runs into with at most `Mass` × 9.81 N (the force of its weight; there is no separate push-strength field), so an 80 kg character kicks 0.35 kg debris aside at about its own speed and leans into a heavy crate. Its inner body, the kinematic capsule that raycasts, overlaps and triggers see, never takes part in the solver's contacts, so what stops a Dynamic body moving into a character is the character's own push: a light body thrown at a standing character is stopped by it, but passes into the capsule when it outruns the character's look-ahead (0.1 m) within one tick or something drives it harder than the push, and a body heavier than the character shoves it aside, overlapping it only when the character is pinned against a wall or under the body. A projectile that must hit a character is a trigger or a cast (`Physics.SphereCast`, `Physics.Raycast`), which see the inner body.
-- **Light bodies hold a character up, and never move it otherwise.** A Dynamic body whose mass is below the character's `Mass` supports a character standing on it (M48): its walkable surface holds the character on top, so a rope bridge, a raft or a jetty of light planks holds it up, rising and sinking with the deck without the character sinking into it, and the deck still gives under it. It gives the character none of its velocity (so a shard under its feet never launches it, and a light platform lifts but never carries a character along: make a moving platform Kinematic, or heavier than its riders, for that), cannot push it with its steep faces or when it is not what the character stands on, does not carry it up its own slopes and edges from the floor (a character already on a light body walks across it, up a tilted plank too, and onto the next light plank of a bridge), is never a stair (the character pushes a light box below its `StepHeight` instead of climbing it) and carries at most its own weight from the character, so it is never driven through the floor. Those two rules, the slopes and edges from the floor and the stairs, are for loose debris. A light body is held when any joint, whatever its type and limits, joins it to the world or to a Static or Kinematic body, directly or through other joined bodies: a rope bridge's planks, a hinged ramp or a trap door, and also a crate on a tether (a `DistanceJoint`, slack or not) or a cart on a rail (a `SliderJoint`, limits or not). The character walks up a held light body's slopes and steps onto its edges within `StepHeight` from any ground, as onto a heavy body, while the body still holds the character up only where it stands on it and never pushes or carries it. Light bodies joined only to other Dynamic bodies are still debris. A light body the character steps onto passes into the capsule until the next update stands on it, which then lifts it onto the top. A Dynamic body at least as heavy as the character pushes it, carries the character standing on it (up and down, and along with `InheritGroundVelocity`), is climbed like a step and takes the character's full weight.
+- **Light bodies hold a character up, and never move it otherwise.** A Dynamic body whose mass is below the character's `Mass` supports a character standing on it (M48): its walkable surface holds the character on top, so a rope bridge, a raft or a jetty of light planks holds it up, rising and sinking with the deck without the character sinking into it, and the deck still gives under it. It gives the character none of its velocity (so a shard under its feet never launches it, and a light platform lifts but never carries a character along: make a moving platform Kinematic, or heavier than its riders, for that), cannot push it with its steep faces or when it is not what the character stands on, does not carry it up its own slopes and edges from the floor (a character already on a light body walks across it, up a tilted plank too, and onto the next light plank of a bridge), is never a stair (the character pushes a light box below its `StepHeight` instead of climbing it) and carries at most its own weight from the character, so it is never driven through the floor. Those two rules, the slopes and edges from the floor and the stairs, are for loose debris. A light body is held when any joint, whatever its type and limits, joins it to the world or to a Static or Kinematic body, directly or through other joined bodies: a rope bridge's planks, a hinged ramp or a trap door, and also a crate on a tether (a `DistanceJoint`, slack or not) or a cart on a rail (a `SliderJoint`, limits or not). The character walks up a held light body's slopes and steps onto its edges within `StepHeight` from any ground, as onto a heavy body, while the body still holds the character up only where it stands on it and never pushes or carries it. Light bodies joined only to other Dynamic bodies are still debris. The water holds a light body too when it could float the character aboard (M55: a raft or a dinghy, not a barrel; "Riding and seating" below), and with `RideGround` a held light body carries its rider. A light body the character steps onto passes into the capsule until the next update stands on it, which then lifts it onto the top. A Dynamic body at least as heavy as the character pushes it, carries the character standing on it (up and down, and along with `InheritGroundVelocity`), is climbed like a step and takes the character's full weight.
 - **Tune it with `Mass`.** `Mass` decides both how hard the character pushes and which bodies are light for it: raise it for a character that should shoulder through heavier props, lower it for one that should climb crates rather than push them. Debris that a character must walk through without climbing stays below the character's mass and joined by no joint to the world or to a Static or Kinematic body (a tether or a rail counts).
 - **Collision events** between a character and a Dynamic body come from the character's own contacts: `OnCollisionEnter` reaches both when the character's move runs into the body or it stands on it.
 - **Layers.** Put debris on a layer of its own and the characters' layer–debris pair in the collision matrix (`Physics.Collisions`); the pushing above needs the pair, and a character on a layer that does not collide with the debris walks through it untouched.
@@ -141,6 +141,107 @@ function Crushable.OnFixedUpdate(self: Crushable, dt: number)
 end
 
 return Script.Define("Crushable", Crushable)
+```
+
+## Riding and seating
+
+- **Ride a moving deck with `RideGround`** (M55, Skerries' brief S13). A character with `CharacterController.RideGround` on, grounded on a Kinematic body, a Dynamic body at least as heavy as it, or a lighter one that joints or the water hold, rides it: each physics step moves and turns it with the deck (its pose change after the step, so a boat turned by its rudder, pitching on a swell or climbing a ramp carries its crew exactly), and after a jump or a step off it keeps the deck's velocity in the air until it lands, is teleported or makes a free move (`MoveFree`). `Move` is the walk in the deck's frame, so `GetVelocity()` reads it relative to the deck; `GetRideBody()` is the entity whose body it rode in its last step (nil on Static ground, on a loose light body, on another character and in the air, but for the step that leaves a deck, which it rode). `InheritGroundVelocity` adds nothing while it rides, and keeps its limits elsewhere: on a Dynamic deck that pitches or whose rise slows it falls behind, which `RideGround` does not.
+- **Rafts and dinghies.** A light floating body that the water could float with the character aboard (its `Buoyancy`'s `BuoyancyScale` × the water's `Density` × its whole volume, in kg, at least its mass plus the character's `Mass`) is held by the water: the character steps onto it from a beach or a jetty within `StepHeight` and walks across it, and with `RideGround` rides it. From the water a swimmer (`MoveFree`) whose feet are within `StepHeight` under the deck climbs onto it as onto a jetty, pushing the light raft a little; from deeper the raft's side is a wall the swimmer pushes, so rise over the edge (a free move up until the feet are above the deck, then across) and `Move` once over the deck. A barrel or a plank too small to float the character stays debris it pushes aside; a light body jointed to one the water holds (a plank fixed on a floating hull) is held too, and moorings (a joint to the world) still hold any light body.
+- **The ride is not swept** (an accepted limit): a deck that carries its rider into a jetty overlaps it for a step and the next update pushes it out, and a lift carrying its rider into a ceiling never reports it squeezed.
+
+**Seating** is a recipe, with no engine state: take the character out of the physics while it sits, parent it to the seat, and put it back at the first free exit point.
+1. **Sit.** Keep the `CharacterController` fields the game sets, `RemoveComponent("CharacterController")`, then `SetParent(seat, false)` with the seat's local pose, in that order (a live character under a moving parent simulates in world space and is written back through the parent, so it would not follow the seat). The character, its `Animator` included, follows the seat through the hierarchy and is interpolated as any child of a body.
+2. **Seated.** It has no inner body: triggers, casts and overlaps do not see it, and its `CharacterController` is nil. Its trigger colliders stay its own; give a passenger no solid collider, which would join the vehicle's body and change its mass. Make the seat an unscaled node: a seated character renders with its seat's scale.
+3. **Stand.** For each exit point in order: a ray down for the ground there (triggers left out), then `Physics.OverlapCapsule(ground + up × clearance, Height, Radius)` with the triggers among its hits left out; the first with no solid hit is free. A hit names the collider entity, not which of its colliders, so a hit is a trigger only when it is not a character, a terrain or a foliage (whose solid shapes are no collider component) and every collider on its entity is one (a crate without its own `RigidBody` holding a solid box and an interaction trigger blocks, and so do a character carrying a pickup trigger and a tree of a foliage whose entity holds a trigger zone). Then `SetParent(nil, false)` (the character keeps its own scale, not the seat's), the ground point raised by `clearance` (where the capsule was checked), the seat's yaw (the twist about up of its rotation: `Quat.New(0, q.y, 0, q.w):Normalized()`), and `AddComponent("CharacterController", kept)`. The new character is not grounded in its first update. With no free exit point the character stays seated.
+4. **A seat that goes** (its vehicle destroyed, or its island unloaded, which leaves a seated world character at the world's root where the seat last was): the script sees its seat gone and stands by step 3 from where the character is.
+
+Seating changes the hierarchy, so the next physics step recomposes the scene once; the vehicle keeps its body and its drive. `Physics.OverlapCapsule(base, height, radius, rotation?, layerMask?)` takes a `CharacterController`'s capsule: standing on `base` along the rotation's up axis, `height` its total height (above twice `radius`).
+
+```luau path=Assets/Scripts/Seating.luau
+--!strict
+local Seating = {}
+
+-- The CharacterController fields a game sets, kept while the character is seated.
+local FIELDS = { "Height", "Radius", "MaxSlopeAngle", "StepHeight", "Mass", "GravityFactor", "Layer", "InheritGroundVelocity", "RideGround" }
+local COLLIDERS = { "BoxCollider", "SphereCollider", "CapsuleCollider", "MeshCollider" }
+
+-- A hit names the collider entity, not which of its colliders: it is a trigger only when it is no character, terrain or
+-- foliage (whose solid shapes are no collider component) and every collider it holds is one.
+local function isTrigger(entity: Entity): boolean
+	local proxy = entity :: any
+	if proxy.CharacterController ~= nil or proxy.TerrainCollider ~= nil or proxy.Foliage ~= nil then
+		return false
+	end
+	local found = false
+	for _, name in COLLIDERS do
+		local collider = (entity :: any)[name]
+		if collider ~= nil then
+			if not collider.IsTrigger then
+				return false
+			end
+			found = true
+		end
+	end
+	return found
+end
+
+-- Step 1: out of the physics, under the seat. Returns the kept fields for Stand.
+function Seating.Sit(character: Entity, seat: Entity): { [string]: any }
+	local controller = character.CharacterController :: any
+	local kept = {}
+	for _, field in FIELDS do
+		kept[field] = controller[field]
+	end
+	character:RemoveComponent("CharacterController")
+	character:SetParent(seat, false)
+	character.Transform.Translation = vector.zero
+	character.Transform.Rotation = Quat.Identity()
+	return kept
+end
+
+-- Step 3's check: the ground under the first exit point with room for the capsule there, triggers left out.
+function Seating.FindExit(exits: { Entity }, kept: { [string]: any }, clearance: number): vector?
+	local up = vector.create(0, 1, 0)
+	for _, exit in exits do
+		local ground: vector? = nil
+		for _, hit in Physics.RaycastAll(exit.Transform.WorldPosition + up, -up, 3) do
+			if not isTrigger(hit.Entity) then
+				ground = hit.Point
+				break
+			end
+		end
+		if ground ~= nil then
+			local free = true
+			for _, other in Physics.OverlapCapsule(ground + up * clearance, kept.Height, kept.Radius) do
+				if not isTrigger(other) then
+					free = false
+					break
+				end
+			end
+			if free then
+				return ground
+			end
+		end
+	end
+	return nil
+end
+
+-- Step 3: back in the world, upright and facing the seat's heading; false when no exit point is free.
+function Seating.Stand(character: Entity, exits: { Entity }, kept: { [string]: any }, clearance: number): boolean
+	local ground = Seating.FindExit(exits, kept, clearance)
+	if ground == nil then
+		return false
+	end
+	local turn = character.Transform.WorldRotation
+	local yaw = if math.abs(turn.y) + math.abs(turn.w) > 1e-6 then Quat.New(0, turn.y, 0, turn.w):Normalized() else Quat.Identity()
+	character:SetParent(nil, false)
+	character.Transform.Translation = ground + vector.create(0, clearance, 0)
+	character.Transform.Rotation = yaw
+	character:AddComponent("CharacterController", kept)
+	return true
+end
+
+return Seating
 ```
 
 ## Triggers as buttons

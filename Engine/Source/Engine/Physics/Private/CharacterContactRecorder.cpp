@@ -1,6 +1,8 @@
 #include "EnginePCH.h"
 #include "Engine/Physics/Private/CharacterContactRecorder.h"
 
+#include "Engine/Physics/PhysicsLayers.h"
+#include "Engine/Physics/Private/PhysicsContactListener.h"
 #include "Engine/Physics/Private/PhysicsWorldState.h"
 
 #include <Jolt/Physics/Body/BodyLock.h>
@@ -45,12 +47,24 @@ namespace Engine {
 		return lock.SucceededAndIsInBroadPhase() && IsLighterThanCharacter(lock.GetBody(), characterMass);
 	}
 
-	CharacterContactRecorder::CharacterContactRecorder(const JPH::BodyLockInterface& locks, const std::map<uint32_t, Detail::PhysicsJointRecord>& joints)
-		: m_Locks(&locks), m_Joints(&joints)
+	bool IsHeldByWater(const std::vector<Detail::PhysicsBodyRecord>& bodies, const JPH::Body& body, float characterMass)
+	{
+		if (!body.IsDynamic())
+			return false;
+		const Detail::PhysicsBodyRecord* record = Detail::FindPhysicsBodyRecord(bodies, body.GetID());
+		const float inverseMass = body.GetMotionProperties()->GetInverseMass();
+		if (record == nullptr || !(record->FloatCapacity > 0.0f) || !(inverseMass > 0.0f))
+			return false;
+		return record->FloatCapacity >= 1.0f / inverseMass + characterMass;
+	}
+
+	CharacterContactRecorder::CharacterContactRecorder(const JPH::BodyLockInterface& locks, const std::map<uint32_t, Detail::PhysicsJointRecord>& joints,
+		const std::vector<Detail::PhysicsBodyRecord>& bodies)
+		: m_Locks(&locks), m_Joints(&joints), m_Bodies(&bodies)
 	{
 	}
 
-	bool CharacterContactRecorder::IsHeldByJoints(const JPH::BodyID& body)
+	bool CharacterContactRecorder::IsHeld(const JPH::BodyID& body, float characterMass)
 	{
 		const auto found = std::find_if(m_Held.begin(), m_Held.end(), [&body](const std::pair<JPH::BodyID, bool>& entry)
 		{
@@ -58,9 +72,43 @@ namespace Engine {
 		});
 		if (found != m_Held.end())
 			return found->second;
-		const bool held = Detail::IsHeldByJoints(*m_Joints, *m_Locks, body);
+		// The joints first (the p9s-s19 record), then the water (M55), then joints to a body the water holds.
+		bool held = Detail::IsHeldByJoints(*m_Joints, *m_Locks, body);
+		if (!held)
+		{
+			const JPH::BodyLockRead lock(*m_Locks, body);
+			held = lock.SucceededAndIsInBroadPhase() && IsHeldByWater(*m_Bodies, lock.GetBody(), characterMass);
+		}
+		if (!held)
+			held = IsJoinedToFloatingBody(body, characterMass);
 		m_Held.emplace_back(body, held);
 		return held;
+	}
+
+	bool CharacterContactRecorder::IsJoinedToFloatingBody(const JPH::BodyID& body, float characterMass) const
+	{
+		// The Dynamic bodies reached through joints so far, `body` first; each is walked once, in the order reached.
+		std::vector<JPH::BodyID> reached{ body };
+		for (size_t next = 0; next < reached.size(); ++next)
+		{
+			const JPH::BodyID current = reached[next];
+			for (const auto& [handle, record] : *m_Joints)
+			{
+				static_cast<void>(handle);
+				if (record.Body != current && record.ConnectedBody != current)
+					continue;
+				const JPH::BodyID other = record.Body == current ? record.ConnectedBody : record.Body;
+				if (other.IsInvalid() || std::find(reached.begin(), reached.end(), other) != reached.end())
+					continue;
+				const JPH::BodyLockRead lock(*m_Locks, other);
+				if (!lock.SucceededAndIsInBroadPhase() || !lock.GetBody().IsDynamic())
+					continue;
+				if (IsHeldByWater(*m_Bodies, lock.GetBody(), characterMass))
+					return true;
+				reached.push_back(other);
+			}
+		}
+		return false;
 	}
 
 	void CharacterContactRecorder::BeginUpdate()
@@ -99,8 +147,9 @@ namespace Engine {
 		// last update, walkable): the rule stops a character getting onto a light body, never moving across the one it is on,
 		// such as up a tilted plank. M48 (decision 4): nor does it stop a character standing on a light body walking onto
 		// another light body's walkable face, as onto any ground (the next plank of a bridge, where the deck climbs). The
-		// p9s-s19 record: nor a held light body (IsHeldByJoints), from any ground: a bridge's end plank whose edge stands above
-		// the rim, a hinged ramp. The joint walk comes last, since the cheaper tests settle most contacts.
+		// p9s-s19 record: nor a held light body (IsHeld: joints, or M55's water), from any ground: a bridge's end plank whose
+		// edge stands above the rim, a hinged ramp, a floating raft. The held test comes last, since the cheaper tests settle
+		// most contacts.
 		const JPH::Vec3 up = character->GetUp();
 		const float upwards = contactNormal.Dot(up);
 		JPH::Vec3 across = contactNormal - upwards * up;
@@ -114,7 +163,7 @@ namespace Engine {
 			&& IsLighterThanCharacter(*m_Locks, character->GetGroundBodyID(), character->GetMass());
 		if (onLightGround && !character->IsSlopeTooSteep(contactNormal))
 			return;
-		if (IsHeldByJoints(body))
+		if (IsHeld(body, character->GetMass()))
 			return;
 		across /= length;
 		const float into = characterVelocity.Dot(across);
@@ -153,6 +202,36 @@ namespace Engine {
 	void CharacterContactRecorder::OnContactRemoved(const JPH::CharacterVirtual* /*character*/, const JPH::BodyID& body, const JPH::SubShapeID& subShape)
 	{
 		m_Records.push_back(CharacterContactRecord{ .Kind = ContactEventKind::Removed, .Body = body, .SubShape = subShape });
+	}
+
+	void CharacterContactRecorder::OnAdjustBodyVelocity(const JPH::CharacterVirtual* /*character*/, const JPH::Body& body, JPH::Vec3& linearVelocity,
+		JPH::Vec3& angularVelocity)
+	{
+		// A Static body stays at rest, and a character's inner body is placed, never moved at a velocity of its own.
+		if (m_RiddenBody.IsInvalid() || body.IsStatic()
+			|| GetPhysicsObjectKind(static_cast<PhysicsObjectLayer>(body.GetObjectLayer())) == PhysicsObjectKind::Character)
+		{
+			return;
+		}
+		if (body.GetID() == m_RiddenBody)
+		{
+			linearVelocity = JPH::Vec3::sZero();
+			angularVelocity = JPH::Vec3::sZero();
+			return;
+		}
+		// The ridden body's velocity field at this body's centre of mass, and its spin, taken off: the point velocities
+		// Jolt makes from the result are this body's less the ridden body's at the same point.
+		linearVelocity -= m_RiddenLinearVelocity + m_RiddenAngularVelocity.Cross(JPH::Vec3(body.GetCenterOfMassPosition() - m_RiddenCenterOfMass));
+		angularVelocity -= m_RiddenAngularVelocity;
+	}
+
+	void CharacterContactRecorder::SetRiddenBody(const JPH::BodyID& body, JPH::Vec3Arg linearVelocity, JPH::Vec3Arg angularVelocity,
+		JPH::RVec3Arg centerOfMass)
+	{
+		m_RiddenBody = body;
+		m_RiddenLinearVelocity = linearVelocity;
+		m_RiddenAngularVelocity = angularVelocity;
+		m_RiddenCenterOfMass = centerOfMass;
 	}
 
 	std::vector<CharacterContactRecord> CharacterContactRecorder::Drain()

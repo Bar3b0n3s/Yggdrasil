@@ -5152,6 +5152,10 @@
 							"InheritGroundVelocity": {
 								"description": "While grounded, the character also moves with the horizontal velocity of what it stands on, so a moving platform carries it; a Dynamic platform lighter than the character never does. A ColliderSurface's SurfaceVelocity carries it either way.",
 								"type": "boolean"
+							},
+							"RideGround": {
+								"description": "While grounded on a Kinematic body, a Dynamic body at least as heavy as the character, or a lighter one that joints or the water hold, the character rides it: each physics step moves and turns it with the body, and after a jump or a step off it keeps the body's velocity until it lands. InheritGroundVelocity adds nothing while it rides.",
+								"type": "boolean"
 							}
 						},
 						"additionalProperties": false
@@ -11524,6 +11528,10 @@
 							},
 							"InheritGroundVelocity": {
 								"description": "While grounded, the character also moves with the horizontal velocity of what it stands on, so a moving platform carries it; a Dynamic platform lighter than the character never does. A ColliderSurface's SurfaceVelocity carries it either way.",
+								"type": "boolean"
+							},
+							"RideGround": {
+								"description": "While grounded on a Kinematic body, a Dynamic body at least as heavy as the character, or a lighter one that joints or the water hold, the character rides it: each physics step moves and turns it with the body, and after a jump or a step off it keeps the body's velocity until it lands. InheritGroundVelocity adds nothing while it rides.",
 								"type": "boolean"
 							}
 						},
@@ -20308,6 +20316,27 @@
 						"description": "\"Free\" when a character's last update was a free move (CharacterController:MoveFree while the character was not grounded as the update began: on walkable ground and not leaving it faster than 0.1 m/s), so it can read \"Free\" beside grounded true in the update that lands; \"Walk\" otherwise; empty for other bodies.",
 						"type": "string"
 					},
+					"rideBody": {
+						"description": "The owner of the body a character rode in its last physics step (CharacterController.RideGround), as CharacterController:GetRideBody reads it; empty when it rode none, for other bodies, and when that entity is disabled or destroyed.",
+						"$ref": "#/$defs/EntitySummary"
+					},
+					"airMomentum": {
+						"description": "A character's air momentum in m/s: the horizontal velocity a ride that ended in the air (a jump or a step off the body it rode) left it, which each of its updates in the air adds until it lands, is teleported or makes a free move; zero otherwise and for other bodies.",
+						"type": "array",
+						"prefixItems": [
+							{
+								"type": "number"
+							},
+							{
+								"type": "number"
+							},
+							{
+								"type": "number"
+							}
+						],
+						"minItems": 3,
+						"maxItems": 3
+					},
 					"tick": {
 						"description": "The play session's tick when the body was read.",
 						"type": "integer",
@@ -24902,6 +24931,10 @@
 							},
 							"InheritGroundVelocity": {
 								"description": "While grounded, the character also moves with the horizontal velocity of what it stands on, so a moving platform carries it; a Dynamic platform lighter than the character never does. A ColliderSurface's SurfaceVelocity carries it either way.",
+								"type": "boolean"
+							},
+							"RideGround": {
+								"description": "While grounded on a Kinematic body, a Dynamic body at least as heavy as the character, or a lighter one that joints or the water hold, the character rides it: each physics step moves and turns it with the body, and after a jump or a step off it keeps the body's velocity until it lands. InheritGroundVelocity adds nothing while it rides.",
 								"type": "boolean"
 							}
 						},

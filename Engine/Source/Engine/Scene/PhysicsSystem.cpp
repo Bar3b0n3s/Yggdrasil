@@ -1429,6 +1429,7 @@ namespace Engine {
 		description.StepHeight = component.StepHeight;
 		description.Mass = component.Mass;
 		description.InheritGroundVelocity = component.InheritGroundVelocity;
+		description.RideGround = component.RideGround;
 		description.Layer = plan.Layer;
 		description.Pose = Utils::GetWorldPose(owner, Utils::GetWorldMatrix(owner));
 		description.UserData = plan.Owner.GetValue();
@@ -1532,6 +1533,9 @@ namespace Engine {
 				existing->second.GravityFactor = component.GravityFactor;
 				existing->second.Description.InheritGroundVelocity = component.InheritGroundVelocity;
 				existing->second.Controller->SetInheritGroundVelocity(component.InheritGroundVelocity);
+				// M55: RideGround switches in place too.
+				existing->second.Description.RideGround = component.RideGround;
+				existing->second.Controller->SetRideGround(component.RideGround);
 				CharacterControllerDescription wantedDescription = existing->second.Description;
 				wantedDescription.Height = component.Height;
 				wantedDescription.Radius = component.Radius;
@@ -1982,7 +1986,10 @@ namespace Engine {
 			}
 			if (const auto character = state.Characters.find(id); character != state.Characters.end())
 			{
+				// M55: the character rides first (CharacterController::Ride), so the entity shows the ridden pose and the ride
+				// never reads as a teleport.
 				PhysicsCharacterEntry& entry = character->second;
+				entry.Controller->Ride();
 				std::tie(entry.WrittenTranslation, entry.WrittenRotation) = Utils::WriteWorldPose(entity, entry.Controller->GetPose());
 			}
 		}
@@ -2865,6 +2872,8 @@ namespace Engine {
 			{
 				const CharacterController& controller = *character->second.Controller;
 				append(id, controller.GetPose(), controller.GetVelocity(), glm::vec3(0.0f), false);
+				// M55: every character's air momentum, after its sleeping byte (zero but after a ride's take-off).
+				Utils::AppendVector(bytes, controller.GetRide().AirMomentum);
 			}
 		}
 		// M37: the joint part, after the bodies and characters; M44: the vehicle part after it; M49: the foliage part last.

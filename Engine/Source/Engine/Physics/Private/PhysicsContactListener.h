@@ -68,6 +68,12 @@ namespace Engine {
 			// M36: the surfaces of the body's colliders (PhysicsWorld::SetColliderSurfaces), sorted by collider, at most one
 			// each; empty for a body without any (every body until it is given some).
 			std::vector<PhysicsColliderSurface> Surfaces{};
+			// M55 (Docs/Decisions/0075-m55-riding-and-seating.md decision 3E): the float capacity of a Dynamic body, in kg, as its
+			// last PhysicsWorld::ApplyBuoyancy found it: BuoyancyScale * Density * its total volume (the water it would displace
+			// whole) when that application submerged part of it, 0 when it submerged none; 0 for a body never applied. A body
+			// whose capacity is at least its mass plus a character's is held by the water for that character
+			// (CharacterContactRecorder::IsHeld).
+			float FloatCapacity = 0.0f;
 		};
 
 		// M36: the record of the body `body` names, or null when it has none (a free or reused slot). Any thread, while no

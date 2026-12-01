@@ -67,7 +67,7 @@ namespace Engine {
 		// bodies (a rope bridge's middle plank, held through its neighbours to the world). A body joined only to Dynamic
 		// bodies is not held, one whose translation is locked included. Reads the bodies' motion types through `locks` (the
 		// world's no-lock interface): main thread, between steps (PhysicsWorldJoints.cpp;
-		// CharacterContactRecorder::IsHeldByJoints).
+		// CharacterContactRecorder::IsHeld, M55: then the water).
 		[[nodiscard]] bool IsHeldByJoints(const std::map<uint32_t, PhysicsJointRecord>& joints, const JPH::BodyLockInterface& locks, const JPH::BodyID& body);
 
 		// One live vehicle of a PhysicsWorld (M44, PhysicsWorldVehicles.cpp). The world owns Jolt's reference-counted objects,

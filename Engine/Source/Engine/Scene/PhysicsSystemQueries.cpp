@@ -16,15 +16,15 @@
 #include <vector>
 
 // The scene-level queries and bounds (Architecture §9.5; §11.5 Physics.Raycast, RaycastAll, SphereCast, OverlapSphere,
-// OverlapBox, GetBodyBounds, GetColliderBounds, LayerMask, and M36's GetSurface) over the session's PhysicsWorld. Hits are resolved to the
-// collider entity (the body's collider table indexed by the sub-shape user data, §9.2) and the body owner; a character's
-// inner body resolves to the character's entity for both (§9.6). Every query sees sensors (ADR 0014 decision 7). Hits and
-// bounds of entities pending destruction or disabled are left out, as the body functions treat those entities as having
-// no body (their bodies stay in the world until FlushDestroyed, §5.7 step 8).
+// OverlapBox, GetBodyBounds, GetColliderBounds, LayerMask, M36's GetSurface and M55's OverlapCapsule) over the session's
+// PhysicsWorld. Hits are resolved to the collider entity (the body's collider table indexed by the sub-shape user data,
+// §9.2) and the body owner; a character's inner body resolves to the character's entity for both (§9.6). Every query sees
+// sensors (ADR 0014 decision 7). Hits and bounds of entities pending destruction or disabled are left out, as the body
+// functions treat those entities as having no body (their bodies stay in the world until FlushDestroyed, §5.7 step 8).
 //
-// Input is bounded as bodies are (§9.1 "nothing invalid reaches Jolt"): a query shape's radius or half extent lies between
-// half PhysicsShape::MinColliderSize and half PhysicsShape::MaxColliderSize, as a collider's would, and every point a query
-// starts, ends or is centred at lies within MaxPhysicsCoordinate.
+// Input is bounded as bodies are (§9.1 "nothing invalid reaches Jolt"): a query shape's radius or half extent (a capsule's
+// half height) lies between half PhysicsShape::MinColliderSize and half PhysicsShape::MaxColliderSize, as a collider's
+// would, and every point a query starts, ends, stands or is centred at lies within MaxPhysicsCoordinate.
 //
 // Order (§9.5 "results sorted by distance then UUID"): ray and shape-cast hits by distance, then collider UUID, then body
 // UUID, then the hit point and normal, a total order, so the result never depends on the order in which Jolt found the hits;
@@ -244,6 +244,39 @@ namespace Engine {
 			return hits;
 		for (const PhysicsOverlap& overlap :
 			m_State->World->Overlap(BoxShapeGeometry{ .HalfExtents = halfExtents }, { .Position = center, .Rotation = unit }, { .Layers = layers }))
+		{
+			if (const std::optional<PhysicsOverlapHit> owner = m_State->ResolveHit(overlap.Body, overlap.Collider))
+				hits.push_back(*owner);
+		}
+		std::sort(hits.begin(), hits.end(), [](const PhysicsOverlapHit& a, const PhysicsOverlapHit& b)
+		{
+			return Utils::IsBefore(a, b);
+		});
+		hits.erase(std::unique(hits.begin(), hits.end()), hits.end());
+		return hits;
+	}
+
+	Result<std::vector<PhysicsOverlapHit>> PhysicsSystem::OverlapCapsule(const glm::vec3& base, float height, float radius, const glm::quat& rotation,
+		PhysicsLayerMask layers) const
+	{
+		// M55 (Docs/Decisions/0075-m55-riding-and-seating.md decision 3D): a CharacterController's capsule (its base, total
+		// height and radius), standing along the rotation's up axis; its centre half its height up that axis.
+		ENGINE_TRY(Utils::CheckPoint(base, "base"));
+		ENGINE_TRY(Utils::CheckExtent(radius, "radius"));
+		ENGINE_TRY(Utils::CheckExtent(0.5f * height, "half height"));
+		if (!(height > 2.0f * radius))
+		{
+			return MakeError(ErrorCode::InvalidArgument, "the query's capsule needs a height above twice its radius (height {} m, radius {} m)", height,
+				radius);
+		}
+		ENGINE_TRY_ASSIGN(const glm::quat unit, Utils::NormalizeRotation(rotation));
+		const glm::vec3 center = base + unit * glm::vec3(0.0f, 0.5f * height, 0.0f);
+		ENGINE_TRY(Utils::CheckPoint(center, "centre"));
+		std::vector<PhysicsOverlapHit> hits;
+		if (m_State->World == nullptr)
+			return hits;
+		const CapsuleShapeGeometry capsule{ .HalfHeight = 0.5f * height - radius, .Radius = radius };
+		for (const PhysicsOverlap& overlap : m_State->World->Overlap(capsule, { .Position = center, .Rotation = unit }, { .Layers = layers }))
 		{
 			if (const std::optional<PhysicsOverlapHit> owner = m_State->ResolveHit(overlap.Body, overlap.Collider))
 				hits.push_back(*owner);

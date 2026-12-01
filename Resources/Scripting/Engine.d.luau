@@ -621,6 +621,8 @@ declare extern type CharacterController with
 	GetGroundCollider: (self: CharacterController) -> Entity?
 	-- Ground normal from the last update. [All modes; Runtime|Test; pure/read]
 	GetGroundNormal: (self: CharacterController) -> vector
+	-- The entity whose body the character rode in its last physics step, or nil when it rode none or that entity is disabled or destroyed. [All modes; Runtime|Test; pure/read]
+	GetRideBody: (self: CharacterController) -> Entity?
 	-- The owner of the body that squeezed the character in its last update (the one with the lowest body handle when several did, a deterministic choice), or nil while it is not squeezed or that entity is disabled or destroyed. [All modes; Runtime|Test; pure/read]
 	GetSqueezingBody: (self: CharacterController) -> Entity?
 	-- The velocity the last update asked for (its step velocity), not the distance it covered; off the ground, without its part into a steep face the character touches, which the update drops. [All modes; Runtime|Test; pure/read]
@@ -647,6 +649,8 @@ declare extern type CharacterController with
 	MoveFree: (self: CharacterController, velocity: vector) -> ()
 	-- The radius of the character's capsule, in metres. [All modes; Runtime|Test; pure/read; setter mutates]
 	Radius: number
+	-- While grounded on a Kinematic body, a Dynamic body at least as heavy as the character, or a lighter one that joints or the water hold, the character rides it: each physics step moves and turns it with the body, and after a jump or a step off it keeps the body's velocity until it lands. InheritGroundVelocity adds nothing while it rides. [All modes; Runtime|Test; pure/read; setter mutates]
+	RideGround: boolean
 	-- The highest step the character climbs without jumping, in metres. [All modes; Runtime|Test; pure/read; setter mutates]
 	StepHeight: number
 end
@@ -2582,6 +2586,8 @@ declare Physics: {
 	LayerMask: (...string) -> number,
 	-- Unique overlapping collider entities sorted by UUID; default identity rotation. [All modes; Runtime|Test; pure/read]
 	OverlapBox: (center: vector, halfExtents: vector, rotation: Quat?, layerMask: number?) -> {Entity},
+	-- Unique overlapping collider entities sorted by UUID, of a capsule standing on base along the rotation's up axis (default identity), height its total height and radius its radius, as a CharacterController's. [All modes; Runtime|Test; pure/read]
+	OverlapCapsule: (base: vector, height: number, radius: number, rotation: Quat?, layerMask: number?) -> {Entity},
 	-- Unique overlapping collider entities sorted by UUID. [All modes; Runtime|Test; pure/read]
 	OverlapSphere: (center: vector, radius: number, layerMask: number?) -> {Entity},
 	-- Closest hit, including sensors; normalize direction and reject invalid finite ranges. [All modes; Runtime|Test; pure/read]

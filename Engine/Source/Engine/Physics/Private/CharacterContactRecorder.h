@@ -41,17 +41,26 @@
 // reads the ground this update found; Jolt reuses it for that collider's later meetings. A box or a convex hull is one
 // collider and meets the capsule in one contact a pass, so a compound's walkable floor supports the character while its
 // wall, a steep face, is met with no push and no recovery, as if the body stood still. The character still pushes every
-// light body (mCanReceiveImpulses stays on). Nor does the character climb a loose light body, one that no joint holds
-// (IsHeldByJoints), by sliding up a surface of it that faces upwards: OnContactSolve meets such a contact as a vertical
+// light body (mCanReceiveImpulses stays on). Nor does the character climb a loose light body, one that neither joints nor
+// the water hold (IsHeld), by sliding up a surface of it that faces upwards: OnContactSolve meets such a contact as a vertical
 // wall, so the character's motion into the body stops and its vertical motion stays as it was, except on the body the
 // character stands on, which it moves across as Jolt slides it, and, while the character stands on a light body, on
 // another light body's walkable face, which it walks onto as onto any ground (the next plank of a bridge); and whatever
 // the wall leaves moving into the contact's plane (a fall onto a steep face) slides along the plane, never lifting the
-// character, so the solver never leaves it hanging on the face. A held light body (IsHeldByJoints, the p9s-s19 record:
-// any live joint, of any type and with any limits, joins it to the world or to a Static or Kinematic body, directly or
-// through joined Dynamic bodies; a rope bridge's plank, a hinged ramp, a tethered crate, a cart on a rail) is no wall:
-// Jolt's slide carries the character up its walkable faces and low edges from any ground, and CharacterController's
-// stair step climbs its higher ones (CharacterController.cpp).
+// character, so the solver never leaves it hanging on the face. A held light body (IsHeld: the p9s-s19 record's joints,
+// any live joint, of any type and with any limits, joining it to the world or to a Static or Kinematic body, directly or
+// through joined Dynamic bodies, a rope bridge's plank, a hinged ramp, a tethered crate, a cart on a rail; or M55's water,
+// Docs/Decisions/0075-m55-riding-and-seating.md decision 3E, which floats it with room for the character, a raft or a
+// dinghy) is no wall: Jolt's slide carries the character up its walkable faces and low edges from any ground, and
+// CharacterController's stair step climbs its higher ones (CharacterController.cpp).
+//
+// The ridden body's frame (M55, Docs/Decisions/0075-m55-riding-and-seating.md decision 3B, and the W55.1 review's
+// finding 1): while CharacterController::Update rides a body (SetRiddenBody), OnAdjustBodyVelocity reports every moving body
+// (Dynamic or Kinematic, not a character's inner body) to the character with the ridden body's velocity at it taken off, so
+// Jolt, which reads every body velocity it uses through it (contact planes and their pushes, the supporting contact, the
+// ground velocity), runs the update wholly in the ridden body's frame: that body is at rest, and so is whatever moves with
+// it (cargo, a jointed hatch, a cabin carried along), which therefore never shoves, squeezes or recedes from the character.
+// A Static body keeps its zero velocity. Ride moves the character with the body after the world step.
 //
 // Private to the Physics module. Main thread only: CharacterVirtual calls it synchronously from ExtendedUpdate, in an order
 // that depends only on the world's state, so the records are deterministic.
@@ -60,6 +69,7 @@ namespace Engine {
 
 	namespace Detail {
 
+		struct PhysicsBodyRecord;
 		struct PhysicsJointRecord;
 
 	}
@@ -79,21 +89,29 @@ namespace Engine {
 
 	// Whether `body` is a Dynamic body lighter than a character of `characterMass` kg (its mass below the character's
 	// CharacterControllerDescription::Mass): such a body moves the character only by supporting it where it stands on it
-	// (M48, see the file comment); the character pushes it, never steps up onto it unless a joint holds it
-	// (CharacterContactRecorder::IsHeldByJoints, the p9s-s19 record) and puts at most the body's own weight on it
+	// (M48, see the file comment); the character pushes it, never steps up onto it unless joints or the water hold it
+	// (CharacterContactRecorder::IsHeld, the p9s-s19 record and M55) and puts at most the body's own weight on it
 	// (CharacterController.h, M34). A body whose translation is locked has no finite mass and is never light.
 	[[nodiscard]] bool IsLighterThanCharacter(const JPH::Body& body, float characterMass);
 	// The same for the body `body` read through `locks`; false for a body that no longer exists. Main thread, between
 	// steps: the character's update reads through the world's no-lock interface, as CharacterVirtual's own pushes do.
 	[[nodiscard]] bool IsLighterThanCharacter(const JPH::BodyLockInterface& locks, const JPH::BodyID& body, float characterMass);
+	// M55 (Docs/Decisions/0075-m55-riding-and-seating.md decision 3E): whether the water holds `body` up with room for a character
+	// of `characterMass` kg: its record's float capacity (Detail::PhysicsBodyRecord::FloatCapacity, its last buoyancy
+	// application's, which submerged part of it) is at least its mass plus the character's. False for a body that is not
+	// Dynamic, has no record or cannot translate. Callable while Jolt holds the body locked (it reads the body and the records,
+	// written only between steps).
+	[[nodiscard]] bool IsHeldByWater(const std::vector<Detail::PhysicsBodyRecord>& bodies, const JPH::Body& body, float characterMass);
 
 	class CharacterContactRecorder final : public JPH::CharacterContactListener
 	{
 	public:
 		// `locks` (a documented back-reference to the world's no-lock interface, which outlives the recorder) reads the mass
 		// of the bodies the character touches; `joints` (a documented back-reference to the world's live joints, which
-		// outlive it too) tells which of them joints hold (IsHeldByJoints).
-		CharacterContactRecorder(const JPH::BodyLockInterface& locks, const std::map<uint32_t, Detail::PhysicsJointRecord>& joints);
+		// outlive it too) tells which of them joints hold, and `bodies` (M55, a documented back-reference to the world's body
+		// records, which outlive it too) which of them the water holds (IsHeld).
+		CharacterContactRecorder(const JPH::BodyLockInterface& locks, const std::map<uint32_t, Detail::PhysicsJointRecord>& joints,
+			const std::vector<Detail::PhysicsBodyRecord>& bodies);
 
 		CharacterContactRecorder(const CharacterContactRecorder&) = delete;
 		CharacterContactRecorder& operator=(const CharacterContactRecorder&) = delete;
@@ -110,28 +128,48 @@ namespace Engine {
 			JPH::RVec3Arg contactPosition, JPH::Vec3Arg contactNormal, JPH::Vec3Arg contactVelocity, const JPH::PhysicsMaterial* contactMaterial,
 			JPH::Vec3Arg characterVelocity, JPH::Vec3& newCharacterVelocity) override;
 		void OnContactRemoved(const JPH::CharacterVirtual* character, const JPH::BodyID& body, const JPH::SubShapeID& subShape) override;
+		// M55: every moving body's velocity in the ridden body's frame (see the file comment); unchanged without a ridden body.
+		void OnAdjustBodyVelocity(const JPH::CharacterVirtual* character, const JPH::Body& body, JPH::Vec3& linearVelocity, JPH::Vec3& angularVelocity) override;
+
+		// M55: the body the character's update rides (an invalid ID for none) with its linear and angular velocity and its
+		// centre of mass as the update begins, whose frame OnAdjustBodyVelocity reports every moving body in.
+		// CharacterController::Update sets it before the update moves the character and clears it at the update's end. Main
+		// thread.
+		void SetRiddenBody(const JPH::BodyID& body, JPH::Vec3Arg linearVelocity = JPH::Vec3::sZero(), JPH::Vec3Arg angularVelocity = JPH::Vec3::sZero(),
+			JPH::RVec3Arg centerOfMass = JPH::RVec3::sZero());
 
 		// The records since the last Drain, in callback order, and empties the list.
 		[[nodiscard]] std::vector<CharacterContactRecord> Drain();
 
-		// The p9s-s19 record (Docs/Decisions/0067-phase-9-setup-skerries-follow-ups.md): whether `body` is held
-		// (Detail::IsHeldByJoints: any live joint, of any type and with any limits, joins it to the world or to a Static or
-		// Kinematic body, directly or through joined Dynamic bodies), so that the character climbs it as any ground rather
-		// than push it aside (see the file comment). Found once per body in an update and kept until BeginUpdate. Main
-		// thread.
-		[[nodiscard]] bool IsHeldByJoints(const JPH::BodyID& body);
-		// Forgets what IsHeldByJoints found: CharacterController::Update calls it as each update begins, since joints are
-		// created and destroyed only between updates.
+		// The p9s-s19 record (Docs/Decisions/0067-phase-9-setup-skerries-follow-ups.md): whether `body` is held, so that the
+		// character climbs it as any ground rather than push it aside, and (M55) rides it (see the file comment): held by
+		// joints (Detail::IsHeldByJoints: any live joint, of any type and with any limits, joins it to the world or to a Static
+		// or Kinematic body, directly or through joined Dynamic bodies), or, M55 (Docs/Decisions/0075-m55-riding-and-seating.md
+		// decision 3E), by the water (IsHeldByWater for a character of `characterMass` kg). Found once per body in an update and
+		// kept until BeginUpdate. Main thread.
+		[[nodiscard]] bool IsHeld(const JPH::BodyID& body, float characterMass);
+		// Forgets what IsHeld found: CharacterController::Update calls it as each update begins, since joints are created and
+		// destroyed, and buoyancy applied, only between updates.
 		void BeginUpdate();
 	private:
+		// M55 (the lead's decision on the W55.1 review): whether joints join `body`, directly or through joined Dynamic bodies,
+		// to a Dynamic body the water holds for a character of `characterMass` kg (IsHeldByWater): a plank fixed on a floating
+		// hull. A walk over the world's joints in creation order, as Detail::IsHeldByJoints walks them.
+		[[nodiscard]] bool IsJoinedToFloatingBody(const JPH::BodyID& body, float characterMass) const;
 		// Turns mCanPushCharacter off for a light body, but for the walkable surface of the one the character stands on.
 		void ApplyLightBodyRule(const JPH::CharacterVirtual& character, const JPH::CharacterContact& contact, JPH::CharacterContactSettings& settings) const;
 	private:
 		const JPH::BodyLockInterface* m_Locks = nullptr;
 		const std::map<uint32_t, Detail::PhysicsJointRecord>* m_Joints = nullptr;
 		std::vector<CharacterContactRecord> m_Records;
-		// IsHeldByJoints' answers in this update, in the order asked.
+		const std::vector<Detail::PhysicsBodyRecord>* m_Bodies = nullptr;
+		// IsHeld's answers in this update, in the order asked.
 		std::vector<std::pair<JPH::BodyID, bool>> m_Held;
+		// M55: SetRiddenBody's body and its motion.
+		JPH::BodyID m_RiddenBody{};
+		JPH::Vec3 m_RiddenLinearVelocity = JPH::Vec3::sZero();
+		JPH::Vec3 m_RiddenAngularVelocity = JPH::Vec3::sZero();
+		JPH::RVec3 m_RiddenCenterOfMass = JPH::RVec3::sZero();
 	};
 
 }

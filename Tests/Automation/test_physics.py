@@ -13,6 +13,9 @@ physics.vehicleInfo (M44, Docs/Decisions/0062-m44-wheeled-vehicles.md decision 3
 and its errors. test_body_info_reports_buoyancy reads M47's buoyancy block (Docs/Decisions/0065-m47-water.md
 decision 3). test_body_info_reports_a_characters_last_move reads physics.bodyInfo's lastMove after a
 CharacterController:MoveFree (M48, Docs/Decisions/0066-m48-characters-off-the-ground-and-on-light-bodies.md decision 3).
+test_body_info_reports_a_riding_characters_ride_body_and_air_momentum reads physics.bodyInfo's rideBody and airMomentum
+on a character riding a Kinematic platform, then in the air after a jump (M55,
+Docs/Decisions/0075-m55-riding-and-seating.md decision 3G).
 """
 
 from __future__ import annotations
@@ -263,6 +266,56 @@ class PhysicsTests(AutomationTestCase):
         self.assertEqual(walked["lastMove"], "Walk")
         self.assertLess(walked["linearVelocity"][1], 1.0)
         self.assertEqual(client.call("physics.bodyInfo", {"entity": "/Ball"})["lastMove"], "")
+        client.call("play.stop")
+
+    def test_body_info_reports_a_riding_characters_ride_body_and_air_momentum(self) -> None:
+        client, _ = self.open_editor_with_scene()
+        # A Kinematic platform whose top is at y = 0, sailing along +X at 2 m/s, and a riding character on it.
+        client.call("entity.create", {"name": "Platform", "components": {
+            "Transform": {"Translation": [0, -0.25, 0]}, "RigidBody": {"Type": "Kinematic"},
+            "BoxCollider": {"HalfExtents": [3, 0.25, 3]}}})
+        client.call("entity.create", {"name": "Rider", "components": {
+            "Transform": {"Translation": [0, 0.02, 0]}, "CharacterController": {"RideGround": True}}})
+        # Play, not Simulate: script.eval in the play context needs the Play VM.
+        client.call("play.start", {"lockstep": True})
+        ticks = 0
+
+        def sail(count: int) -> None:
+            nonlocal ticks
+            for _ in range(count):
+                ticks += 1
+                client.call("script.eval", {"context": "play", "code":
+                                            "Scene.FindByName('Platform').RigidBody:MoveKinematic("
+                                            f"vector.create({2.0 * ticks / 60.0!r}, -0.25, 0), Quat.Identity())"})
+                client.call("play.step", {"ticks": 1, "render": "none"})
+
+        sail(20)
+        riding = client.call("physics.bodyInfo", {"entity": "/Rider"})
+        self.assertEqual(riding["rideBody"]["path"], "/Platform")
+        self.assertEqual(riding["airMomentum"], [0, 0, 0])
+        # The ride moves the rider with the platform: it has come along at 2 m/s for the ticks after it landed on it
+        # (16 of the 20: 0.53 m), where a character that does not ride would have stayed at x 0.
+        self.assertGreater(riding["position"][0], 0.4)
+
+        # A jump: the take-off tick still rides the platform and keeps its velocity as the air momentum, which the next
+        # tick in the air holds with no ride.
+        client.call("script.eval", {"context": "play", "code":
+                                    "Scene.FindByName('Rider').CharacterController:Move(vector.create(0, 4, 0))"})
+        sail(1)
+        taking_off = client.call("physics.bodyInfo", {"entity": "/Rider"})
+        self.assertEqual(taking_off["rideBody"]["path"], "/Platform")
+        self.assertAlmostEqual(taking_off["airMomentum"][0], 2.0, delta=0.01)
+        sail(1)
+        flying = client.call("physics.bodyInfo", {"entity": "/Rider"})
+        self.assertEqual(flying["rideBody"]["id"], "")
+        self.assertAlmostEqual(flying["airMomentum"][0], 2.0, delta=0.01)
+        self.assertAlmostEqual(flying["airMomentum"][1], 0.0, delta=1e-6)
+        self.assertGreater(flying["linearVelocity"][0], 1.9)
+
+        # Another body reports neither.
+        platform = client.call("physics.bodyInfo", {"entity": "/Platform"})
+        self.assertEqual(platform["rideBody"]["id"], "")
+        self.assertEqual(platform["airMomentum"], [0, 0, 0])
         client.call("play.stop")
 
     def test_joint_info_reads_a_joint_in_play(self) -> None:

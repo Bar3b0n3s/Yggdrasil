@@ -89,6 +89,8 @@ assert(#overlap == 1 and overlap[1] == near)
 local box = Physics.OverlapBox(vector.create(0,0,-2), vector.create(1,1,3), Quat.New(0,0,0,2), mask)
 assert(#box == 2 and box[1].ID < box[2].ID)
 assert(#Physics.OverlapBox(vector.zero, vector.one, nil, 0) == 0)
+-- M55: the capsule query (PhysicsBindings: Physics.OverlapCapsule ... covers the rest).
+assert(#Physics.OverlapCapsule(vector.create(0,-0.5,0), 1.8, 0.3) == 1 and #Physics.OverlapCapsule(vector.zero, 1.8, 0.3, nil, 0) == 0)
 local lo, hi = Physics.GetBodyBounds(near)
 local clo, chi = Physics.GetColliderBounds(near)
 assert(lo == vector.create(-0.5,-0.5,-0.5) and hi == vector.create(0.5,0.5,0.5))
@@ -148,6 +150,7 @@ assert(typeof(character:GetGroundNormal()) == "vector" and typeof(character:GetV
 assert(character:GetGroundCollider() == nil)
 assert(Physics.GetSurface(character:GetGroundCollider()) == nil)
 assert(character:IsSqueezed() == false and character:GetSqueezingBody() == nil)
+assert(character:GetRideBody() == nil)
 character:Move(vector.create(1,0,0))
 character:MoveFree(vector.create(0,1,0))
 return true
@@ -304,6 +307,61 @@ return true
 )");
 			CHECK(fixture.Script.ExternalMutations.empty());
 			CHECK(fixture.System->GetGravity() == glm::vec3(0));
+		}
+
+		// M55 (Docs/Decisions/0075-m55-riding-and-seating.md decision 3D): the capsule query and the ridden body, over a world
+		// with gravity, the character standing with RideGround on the fixture's Kinematic box (at rest: a ride moves it by
+		// nothing, and still names the body).
+		TEST_CASE("PhysicsBindings: Physics.OverlapCapsule and CharacterController:GetRideBody reach the real systems")
+		{
+			PhysicsBindingFixture fixture;
+			Entity character = fixture.Script.GetScene().FindEntityByPath("/Character");
+			character.Patch<TransformComponent>([](TransformComponent& transform)
+			{
+				transform.Translation = glm::vec3(20.0f, 0.55f, 0.0f);
+			});
+			character.Patch<CharacterControllerComponent>([](CharacterControllerComponent& controller)
+			{
+				controller.RideGround = true;
+			});
+			Result<Scope<PhysicsSystem>> system = PhysicsSystem::Create(
+				{ .RuntimeScene = &fixture.Script.GetScene(), .Gravity = glm::vec3(0.0f, -9.81f, 0.0f), .Assets = fixture.Script.GetAssets() });
+			REQUIRE_MESSAGE(system.has_value(), system.error().ToString());
+			fixture.System = std::move(*system);
+			fixture.Script.Physics = fixture.System.get();
+			REQUIRE(fixture.Script.Start());
+			const auto step = [&fixture](uint64_t tick)
+			{
+				const auto simStep = SimStep::FromTick(tick, 1.0 / 60.0);
+				fixture.System->PreStep(simStep);
+				fixture.System->Step(simStep);
+				fixture.System->PostStep(simStep);
+			};
+			// A new character is not grounded in its first update: no ride yet.
+			step(0);
+			CheckPhysicsBinding(fixture.Script, R"(
+assert(Scene.FindByName("Character").CharacterController:GetRideBody() == nil)
+return true
+)");
+			for (uint64_t tick = 1; tick < 30; ++tick)
+				step(tick);
+			CheckPhysicsBinding(fixture.Script, R"(
+local near = Scene.FindByName("Near")
+assert(Scene.FindByName("Character").CharacterController:GetRideBody() == Scene.FindByName("Kinematic"))
+local standing = Physics.OverlapCapsule(vector.create(0,-0.5,0), 1.8, 0.3)
+assert(#standing == 1 and standing[1] == near)
+assert(#Physics.OverlapCapsule(vector.create(0,-0.5,0), 1.8, 0.3, nil, 0) == 0)
+-- From (0, 0, -2): standing it meets nothing; laid along +Z (a quarter turn about X) it reaches Near.
+assert(#Physics.OverlapCapsule(vector.create(0,0,-2), 1.8, 0.3) == 0)
+local lying = Physics.OverlapCapsule(vector.create(0,0,-2), 1.8, 0.3, Quat.AngleAxis(90, vector.create(1,0,0)), Physics.LayerMask("Default"))
+assert(#lying == 1 and lying[1] == near)
+assert(not pcall(function() Physics.OverlapCapsule(vector.zero, 0.6, 0.3) end))
+assert(not pcall(function() Physics.OverlapCapsule(vector.zero, 1.8, -0.3) end))
+assert(not pcall(function() Physics.OverlapCapsule(vector.create(0/0,0,0), 1.8, 0.3) end))
+assert(not pcall(function() (Physics :: any).OverlapCapsule(vector.zero, "tall", 0.3) end))
+return true
+)");
+			CHECK(fixture.Script.ExternalMutations.empty());
 		}
 	}
 

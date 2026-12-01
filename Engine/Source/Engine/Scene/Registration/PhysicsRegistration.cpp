@@ -140,7 +140,11 @@ namespace Engine {
 			.Field("Layer", &CharacterControllerComponent::Layer, "Physics layer name from project settings.")
 			.Field("InheritGroundVelocity", &CharacterControllerComponent::InheritGroundVelocity,
 				"While grounded, the character also moves with the horizontal velocity of what it stands on, so a moving platform carries it; "
-				"a Dynamic platform lighter than the character never does. A ColliderSurface's SurfaceVelocity carries it either way.");
+				"a Dynamic platform lighter than the character never does. A ColliderSurface's SurfaceVelocity carries it either way.")
+			.Field("RideGround", &CharacterControllerComponent::RideGround,
+				"While grounded on a Kinematic body, a Dynamic body at least as heavy as the character, or a lighter one that joints or the "
+				"water hold, the character rides it: each physics step moves and turns it with the body, and after a jump or a step off it "
+				"keeps the body's velocity until it lands. InheritGroundVelocity adds nothing while it rides.");
 
 		// M36 (Docs/Decisions/0053-m36-contact-surfaces.md decision 1): appended after CharacterController.
 		RegisterComponent<ColliderSurfaceComponent>(registry, "ColliderSurface",

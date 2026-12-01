@@ -38,7 +38,7 @@
 				"Hash": "4bb0866be4687b75",
 				"Components": {
 					"Transform": "65f9ec5b5be54b64",
-					"CharacterController": "ef82fcf96ed4251a",
+					"CharacterController": "60256b970282b417",
 					"Script": "57df8e6fda412843"
 				}
 			},
@@ -227,41 +227,41 @@
 	"Checkpoints": [
 		{
 			"Tick": 60,
-			"StateHash": "044282aa830fab98"
+			"StateHash": "cfc3e03905e1b079"
 		},
 		{
 			"Tick": 120,
-			"StateHash": "11e10e23496da2cb"
+			"StateHash": "6b39899dc04bb04e"
 		},
 		{
 			"Tick": 180,
-			"StateHash": "0381e9d1f2db8ea3"
+			"StateHash": "7a7514065d240c27"
 		},
 		{
 			"Tick": 240,
-			"StateHash": "62678d7d63ba6fc1"
+			"StateHash": "9f3cd4b4725ca5db"
 		},
 		{
 			"Tick": 300,
-			"StateHash": "8fa25349f2625dbb"
+			"StateHash": "232849ea94aa8f29"
 		},
 		{
 			"Tick": 360,
-			"StateHash": "b10f501df33c68e6"
+			"StateHash": "b66ca2672bcebd1f"
 		},
 		{
 			"Tick": 420,
-			"StateHash": "00791bb6324296ad"
+			"StateHash": "c2d9304ccb9b632a"
 		},
 		{
 			"Tick": 480,
-			"StateHash": "fe412b4be2a5ce63"
+			"StateHash": "d6f5b7ea0bdbbccd"
 		},
 		{
 			"Tick": 540,
-			"StateHash": "3fc59c582ff33494"
+			"StateHash": "a9f88d69fa100743"
 		}
 	],
 	"FinalTick": 577,
-	"FinalStateHash": "9b89aa1033463266"
+	"FinalStateHash": "c6ccb4cd944056c6"
 }

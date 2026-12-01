@@ -23,6 +23,11 @@ namespace Engine {
 		// carries it. Opt-in; a field added with its default, so the component stays at version 1 (no migration, the ledger's
 		// "v2 only if it needs a migration").
 		bool InheritGroundVelocity = false;
+		// M55 (Docs/Decisions/0075-m55-riding-and-seating.md decision 3A): while grounded on a body it can ride, the character
+		// rides it, moved and turned with it over each physics step, and keeps its velocity in the air after a jump or a step
+		// off (CharacterControllerDescription::RideGround). Opt-in; a field added with its default, so the component stays at
+		// version 1 (M19's precedent).
+		bool RideGround = false;
 	};
 
 }

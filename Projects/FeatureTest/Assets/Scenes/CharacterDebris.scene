@@ -113,7 +113,8 @@
 					"Mass": 80,
 					"GravityFactor": 1,
 					"Layer": "Default",
-					"InheritGroundVelocity": false
+					"InheritGroundVelocity": false,
+					"RideGround": false
 				}
 			}
 		},
@@ -827,7 +828,8 @@
 					"Mass": 80,
 					"GravityFactor": 1,
 					"Layer": "Default",
-					"InheritGroundVelocity": false
+					"InheritGroundVelocity": false,
+					"RideGround": false
 				}
 			}
 		},
@@ -897,7 +899,8 @@
 					"Mass": 80,
 					"GravityFactor": 1,
 					"Layer": "Default",
-					"InheritGroundVelocity": false
+					"InheritGroundVelocity": false,
+					"RideGround": false
 				}
 			}
 		},

@@ -91,6 +91,11 @@ namespace Engine {
 		// update moved it (PhysicsCharacterState::LastMove), "Walk" or "Free" (a free move, made while the character was not
 		// grounded as the update began); empty for other bodies.
 		std::string LastMove{};
+		// M55 (Docs/Decisions/0075-m55-riding-and-seating.md decision 3G): the owner of the body a character rode in its last
+		// physics step (PhysicsCharacterState::RideBody), empty when it rode none and for other bodies; its air momentum (m/s,
+		// zero for other bodies).
+		EntitySummary RideBody{};
+		glm::vec3 AirMomentum = glm::vec3(0.0f);
 		uint32_t Tick = 0; // the session's tick when read
 	};
 

@@ -81,6 +81,27 @@ slip ratio and the slip angle in degrees). They raise "entity has no vehicle in 
 disabled or not made yet, and "physics is unavailable" outside a play session. `physics.vehicleInfo` reports the same
 to an agent (`skills/game-debugging`).
 
+## Getting in and out
+
+A driver or a passenger rides a vehicle seated, not standing: the seating recipe of
+`skills/luau-gameplay/characters-and-input` ("Riding and seating") takes the character out of the physics (its
+`CharacterController` removed, the fields the game sets kept), parents it to a `Seat` child of the vehicle and stands it
+again at the first free of the vehicle's exit points (child entities beside its doors at the ground's height), each
+checked by a ray down and `Physics.OverlapCapsule`. Seated, it follows the seat exactly, at speed up a steep road too,
+faces the nose and is seen by no trigger, cast or overlap; the seated character's script drives the vehicle by writing
+`Throttle`, `Steering` and `Brake` while it sits, and leaves the brake on when it stands. A character standing on the
+deck with `RideGround` is carried as well, but a driver sits.
+
+- **The seat** is an unscaled node (a seated character renders with its seat's scale), and a passenger carries no
+  solid collider: one would join the vehicle's body and change its mass. Seating changes the hierarchy once, and the
+  vehicle keeps its body and its drive.
+- **Door triggers** on the exit points are left out of the check, but only when every collider on their entity is a
+  trigger and the entity is no character, terrain or foliage: a hit names the collider entity, not which of its
+  colliders, so a character carrying a pickup trigger, or a foliage's tree whose entity holds a trigger zone, still
+  blocks an exit.
+- **No free exit** (a wall, a crate, the sea on every side) keeps the character seated; give a vehicle exit points on
+  both sides and behind.
+
 ## Tuning against the numbers
 
 - **Top speed.** Jolt keeps the engine's torque at `MaxRpm` (the curve's value at X = 1), and a slipping clutch passes it

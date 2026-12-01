@@ -1,0 +1,607 @@
+{
+	"Format": "Replay",
+	"Version": 5,
+	"Scene": {
+		"Handle": "3a2c17e8e25c6a1d",
+		"Path": "Assets/Scenes/Riding.scene"
+	},
+	"Parameters": {},
+	"Seed": 1414,
+	"FixedHz": 64,
+	"EngineVersion": "0.10.0",
+	"Config": "Editor",
+	"SaveData": {},
+	"Locale": "fr-CA",
+	"Fingerprint": {
+		"Entities": [
+			{
+				"Id": "118882e7b767452e",
+				"Path": "/Barrel",
+				"Hash": "b5b21435683ea4d2",
+				"Components": {
+					"Transform": "cde44516b2a25e56",
+					"MeshRenderer": "f3111dc3c6cae010",
+					"RigidBody": "ab2d1e9191dbf4aa",
+					"BoxCollider": "5c8184944c7a623b",
+					"Buoyancy": "540209590a9f655c"
+				}
+			},
+			{
+				"Id": "1721ec41309e6c07",
+				"Path": "/Cartographer",
+				"Hash": "1b39ff831cba4959",
+				"Components": {
+					"Transform": "fb75fd9ecdbbc164",
+					"CharacterController": "24d0d1a191749173",
+					"Script": "b3f89bbaaaabec2b"
+				}
+			},
+			{
+				"Id": "1cb6bac3435ef495",
+				"Path": "/Walker",
+				"Hash": "ce8c596d0b6e11a9",
+				"Components": {
+					"Transform": "231f58452fcea247",
+					"CharacterController": "2b5ab9834436b6e1"
+				}
+			},
+			{
+				"Id": "1ff67570ff239b92",
+				"Path": "/Buggy/BuggyBody",
+				"Hash": "0ff222f5b071b512",
+				"Components": {
+					"Transform": "814e5900a42ec2ce",
+					"MeshRenderer": "f3111dc3c6cae010"
+				}
+			},
+			{
+				"Id": "20070ba37adf0366",
+				"Path": "/Buggy/FL",
+				"Hash": "dd4615674e135265",
+				"Components": {
+					"Transform": "8512feba07078bf9",
+					"VehicleWheel": "63c346683695f905"
+				}
+			},
+			{
+				"Id": "2086fd49ead936fb",
+				"Path": "/Buggy/ExitBack",
+				"Hash": "f92b3a7a9e14959f",
+				"Components": {
+					"Transform": "bfeaa56c9b0576c3"
+				}
+			},
+			{
+				"Id": "27dd4b05a3d0991b",
+				"Path": "/Buggy/RR",
+				"Hash": "5abb2b368d9ea000",
+				"Components": {
+					"Transform": "e50d5d4fc1982357",
+					"VehicleWheel": "0e22c91a08b63a31"
+				}
+			},
+			{
+				"Id": "352d587aa0f81909",
+				"Path": "/Jumper",
+				"Hash": "04afa10af16cc032",
+				"Components": {
+					"Transform": "d8f5ad3cd9d6c712",
+					"CharacterController": "2b5ab9834436b6e1"
+				}
+			},
+			{
+				"Id": "477e4628f3aa8423",
+				"Path": "/Buggy/DoorLeft",
+				"Hash": "85ac33d26ad8d86e",
+				"Components": {
+					"Transform": "bb10b052dddf7114",
+					"BoxCollider": "134151d9143c14a1"
+				}
+			},
+			{
+				"Id": "4fd98b58d294e2df",
+				"Path": "/Boarder",
+				"Hash": "1b7bc420c17d3f8e",
+				"Components": {
+					"Transform": "872b23b1fb32c7b0",
+					"CharacterController": "2b5ab9834436b6e1"
+				}
+			},
+			{
+				"Id": "55a573ecd70a2526",
+				"Path": "/Land/Ramp",
+				"Hash": "6cc01cca51872434",
+				"Components": {
+					"Transform": "ea3e1baaef270cea",
+					"MeshRenderer": "f3111dc3c6cae010",
+					"BoxCollider": "5c8184944c7a623b"
+				}
+			},
+			{
+				"Id": "5d05d22e67373086",
+				"Path": "/Sea",
+				"Hash": "463e92f14175f5fb",
+				"Components": {
+					"Transform": "82125f902860db21",
+					"Water": "66d4c94392171089"
+				}
+			},
+			{
+				"Id": "636850e1b0645dde",
+				"Path": "/Spinner",
+				"Hash": "5be62cc439e1cf71",
+				"Components": {
+					"Transform": "623669de87d02b0d",
+					"CharacterController": "2b5ab9834436b6e1"
+				}
+			},
+			{
+				"Id": "6b66e62fa42ca94c",
+				"Path": "/Buggy",
+				"Hash": "7dc3ef11d9f5a68a",
+				"Components": {
+					"Transform": "8850b63adbdc7834",
+					"RigidBody": "ed9237495b72dbae",
+					"BoxCollider": "3eca0fbbdc409237",
+					"WheeledVehicle": "18e9c2fc1a08ae91"
+				}
+			},
+			{
+				"Id": "6cb3a884fe0108c4",
+				"Path": "/Land/Shore",
+				"Hash": "581304dec2a89f2c",
+				"Components": {
+					"Transform": "77b4f9b724e3906c",
+					"MeshRenderer": "f3111dc3c6cae010",
+					"BoxCollider": "5c8184944c7a623b"
+				}
+			},
+			{
+				"Id": "77215ca4ff70101f",
+				"Path": "/Sun",
+				"Hash": "540bd10fda31a072",
+				"Components": {
+					"Transform": "b12cf37696743467",
+					"DirectionalLight": "60bab90e2cb40d0e"
+				}
+			},
+			{
+				"Id": "7af52ff14c207a32",
+				"Path": "/Buggy/Seat",
+				"Hash": "9038263f8df6013d",
+				"Components": {
+					"Transform": "8cc1f4aa89a7b700"
+				}
+			},
+			{
+				"Id": "7be3e748895d6131",
+				"Path": "/Buggy/DoorRight",
+				"Hash": "4a424e5ee23fc2bc",
+				"Components": {
+					"Transform": "bfce7179eccdab5a",
+					"BoxCollider": "134151d9143c14a1"
+				}
+			},
+			{
+				"Id": "81e9a2cb8c170f50",
+				"Path": "/Land/Crates",
+				"Hash": "d2b27c83d3abc8b9",
+				"Components": {
+					"Transform": "6b26cfc7fde7e6cc",
+					"MeshRenderer": "f3111dc3c6cae010",
+					"BoxCollider": "5c8184944c7a623b"
+				}
+			},
+			{
+				"Id": "8bdf81e95f2fd91c",
+				"Path": "/Pusher",
+				"Hash": "d5f7a5e77743895f",
+				"Components": {
+					"Transform": "6f59440bbfeaebce",
+					"CharacterController": "2b5ab9834436b6e1"
+				}
+			},
+			{
+				"Id": "92472af65bf19d47",
+				"Path": "/Buggy/ExitRight",
+				"Hash": "69f4d0e42dc6b9c5",
+				"Components": {
+					"Transform": "457b357b14adab3a"
+				}
+			},
+			{
+				"Id": "96d490ad567aaf51",
+				"Path": "/Buggy/RL",
+				"Hash": "6ccf97bd1c1ef168",
+				"Components": {
+					"Transform": "c54e8d0eb5bcd5f5",
+					"VehicleWheel": "0e22c91a08b63a31"
+				}
+			},
+			{
+				"Id": "9fdab4f3354347f1",
+				"Path": "/Buggy/ExitLeft",
+				"Hash": "a109bc988b1a0536",
+				"Components": {
+					"Transform": "e843a479cae47630"
+				}
+			},
+			{
+				"Id": "aad611a3a5fedce2",
+				"Path": "/Buggy/FR",
+				"Hash": "639ec17c20812011",
+				"Components": {
+					"Transform": "34a71e68ade79d71",
+					"VehicleWheel": "63c346683695f905"
+				}
+			},
+			{
+				"Id": "b59889aaa18de59e",
+				"Path": "/Turntable",
+				"Hash": "ddf622455ed707b1",
+				"Components": {
+					"Transform": "e2ac912c176eff48",
+					"MeshRenderer": "f3111dc3c6cae010",
+					"RigidBody": "c9a59017b40e7d52",
+					"BoxCollider": "5c8184944c7a623b",
+					"Script": "ec88c001c311076a"
+				}
+			},
+			{
+				"Id": "bc5c5524cb9c3d63",
+				"Path": "/Hull/HullDeck",
+				"Hash": "7860cd7ea30b64fe",
+				"Components": {
+					"Transform": "ba1266593bc1c470",
+					"MeshRenderer": "f3111dc3c6cae010"
+				}
+			},
+			{
+				"Id": "c442ac7045f8e316",
+				"Path": "/Raft",
+				"Hash": "a08dc2e956ea53c4",
+				"Components": {
+					"Transform": "1438812f5599a74a",
+					"RigidBody": "86b794f2a11c24da",
+					"BoxCollider": "06b394a68ef72f87",
+					"Buoyancy": "6eafe7a8715f1f7f"
+				}
+			},
+			{
+				"Id": "d0b314d01cd77407",
+				"Path": "/Raft/RaftDeck",
+				"Hash": "5eee5239e01b98af",
+				"Components": {
+					"Transform": "f3d638cd9366d4f1",
+					"MeshRenderer": "f3111dc3c6cae010"
+				}
+			},
+			{
+				"Id": "de3223abfba46be1",
+				"Path": "/Land",
+				"Hash": "491dba984ffb0966",
+				"Components": {
+					"Transform": "82125f902860db21",
+					"RigidBody": "e00ceaa4286357ee"
+				}
+			},
+			{
+				"Id": "e6db73c20fafeecb",
+				"Path": "/Rider",
+				"Hash": "6a1182d54b3d4a8f",
+				"Components": {
+					"Transform": "42cb42046f6b1a0d",
+					"CharacterController": "2b5ab9834436b6e1"
+				}
+			},
+			{
+				"Id": "e879eea3d70314c8",
+				"Path": "/Hull",
+				"Hash": "1abb32a0c6f2888e",
+				"Components": {
+					"Transform": "74fa528eb6bd1feb",
+					"RigidBody": "fbd310104562fa5a",
+					"BoxCollider": "d7d3d74a40aa4728",
+					"MassProperties": "4682374138b03af4",
+					"Script": "b47a780b8a1db1f1",
+					"Buoyancy": "88516bbdca6d8c93"
+				}
+			},
+			{
+				"Id": "ea2de0105e80669d",
+				"Path": "/Land/Plateau",
+				"Hash": "e63b91ae81fa7540",
+				"Components": {
+					"Transform": "cf5e30972ddbe919",
+					"MeshRenderer": "f3111dc3c6cae010",
+					"BoxCollider": "5c8184944c7a623b"
+				}
+			},
+			{
+				"Id": "fbd2f7bd995173c9",
+				"Path": "/Camera",
+				"Hash": "c38401a309dafb7e",
+				"Components": {
+					"Transform": "19380d208b41a97e",
+					"Camera": "6c615f8233858c77"
+				}
+			}
+		],
+		"Assets": [
+			{
+				"Handle": "071bc5aef76ce97d",
+				"Path": "Assets/Scripts/Riding/Turntable.luau",
+				"Type": "Script",
+				"Hash": "b655419b68069edd"
+			},
+			{
+				"Handle": "0c6949288f192e63",
+				"Path": "Assets/Scripts/Riding/Cartographer.luau",
+				"Type": "Script",
+				"Hash": "2191aa6497fc5c0b"
+			},
+			{
+				"Handle": "b0f084f39c3ac8ba",
+				"Path": "Assets/Scripts/Riding/Helm.luau",
+				"Type": "Script",
+				"Hash": "42784cb9b2eed0b5"
+			}
+		]
+	},
+	"Events": [
+		{
+			"Tick": 9,
+			"Type": "Key",
+			"State": "Down",
+			"Key": "A"
+		},
+		{
+			"Tick": 21,
+			"Type": "Key",
+			"State": "Up",
+			"Key": "A"
+		},
+		{
+			"Tick": 21,
+			"Type": "Key",
+			"State": "Down",
+			"Key": "E"
+		},
+		{
+			"Tick": 22,
+			"Type": "Key",
+			"State": "Up",
+			"Key": "E"
+		},
+		{
+			"Tick": 23,
+			"Type": "Key",
+			"State": "Down",
+			"Key": "W"
+		},
+		{
+			"Tick": 173,
+			"Type": "Key",
+			"State": "Up",
+			"Key": "W"
+		},
+		{
+			"Tick": 359,
+			"Type": "Key",
+			"State": "Down",
+			"Key": "W"
+		},
+		{
+			"Tick": 367,
+			"Type": "Key",
+			"State": "Up",
+			"Key": "W"
+		},
+		{
+			"Tick": 482,
+			"Type": "Key",
+			"State": "Down",
+			"Key": "W"
+		},
+		{
+			"Tick": 514,
+			"Type": "Key",
+			"State": "Up",
+			"Key": "W"
+		},
+		{
+			"Tick": 514,
+			"Type": "Key",
+			"State": "Down",
+			"Key": "S"
+		},
+		{
+			"Tick": 622,
+			"Type": "Key",
+			"State": "Up",
+			"Key": "S"
+		},
+		{
+			"Tick": 622,
+			"Type": "Key",
+			"State": "Down",
+			"Key": "E"
+		},
+		{
+			"Tick": 623,
+			"Type": "Key",
+			"State": "Up",
+			"Key": "E"
+		},
+		{
+			"Tick": 624,
+			"Type": "Key",
+			"State": "Down",
+			"Key": "D"
+		},
+		{
+			"Tick": 624,
+			"Type": "Key",
+			"State": "Down",
+			"Key": "W"
+		},
+		{
+			"Tick": 899,
+			"Type": "Key",
+			"State": "Up",
+			"Key": "W"
+		},
+		{
+			"Tick": 972,
+			"Type": "Key",
+			"State": "Up",
+			"Key": "D"
+		},
+		{
+			"Tick": 1345,
+			"Type": "Key",
+			"State": "Down",
+			"Key": "D"
+		},
+		{
+			"Tick": 1429,
+			"Type": "Key",
+			"State": "Up",
+			"Key": "D"
+		},
+		{
+			"Tick": 1461,
+			"Type": "Key",
+			"State": "Down",
+			"Key": "Space"
+		},
+		{
+			"Tick": 1462,
+			"Type": "Key",
+			"State": "Up",
+			"Key": "Space"
+		}
+	],
+	"Expect": [
+		{
+			"Tick": 120,
+			"Luau": "local seated = Scene.FindByPath(\"/Buggy/Seat/Cartographer\")\nreturn seated ~= nil and seated.CharacterController == nil and Scene.FindByPath(\"/Buggy\").WheeledVehicle:GetSpeed() > 5"
+		},
+		{
+			"Tick": 600,
+			"Luau": "local buggy = Scene.FindByPath(\"/Buggy\")\nreturn Scene.FindByPath(\"/Buggy/Seat/Cartographer\") ~= nil and buggy.Transform.WorldPosition.z < -8 and buggy.Transform.WorldPosition.y > 2.9"
+		},
+		{
+			"Tick": 700,
+			"Luau": "local cartographer = Scene.FindByPath(\"/Cartographer\")\nlocal controller = cartographer.CharacterController\nreturn controller ~= nil and controller:IsGrounded() and cartographer.Transform.WorldPosition.y > 2.85 and math.abs(Scene.FindByPath(\"/Buggy\").WheeledVehicle:GetSpeed()) < 0.1"
+		},
+		{
+			"Tick": 1533,
+			"Luau": "local controller = Scene.FindByPath(\"/Cartographer\").CharacterController\nreturn controller:IsGrounded() and controller:GetRideBody() == Scene.FindByPath(\"/Hull\")"
+		}
+	],
+	"Checkpoints": [
+		{
+			"Tick": 60,
+			"StateHash": "bfaeda7474cc5296"
+		},
+		{
+			"Tick": 120,
+			"StateHash": "52ce49f9b2b359aa"
+		},
+		{
+			"Tick": 180,
+			"StateHash": "0e78f74a1e39b74e"
+		},
+		{
+			"Tick": 240,
+			"StateHash": "583a7c7bd158b351"
+		},
+		{
+			"Tick": 300,
+			"StateHash": "017ae82b00b8f7e6"
+		},
+		{
+			"Tick": 360,
+			"StateHash": "90eb7da08fb4fe83"
+		},
+		{
+			"Tick": 420,
+			"StateHash": "4e5aa5483c646a85"
+		},
+		{
+			"Tick": 480,
+			"StateHash": "b35007d8edaa8af5"
+		},
+		{
+			"Tick": 540,
+			"StateHash": "febffddd4d038625"
+		},
+		{
+			"Tick": 600,
+			"StateHash": "550094733d4feb92"
+		},
+		{
+			"Tick": 660,
+			"StateHash": "a3242c3b23684859"
+		},
+		{
+			"Tick": 720,
+			"StateHash": "f388b38cd848f212"
+		},
+		{
+			"Tick": 780,
+			"StateHash": "f671f655650b70de"
+		},
+		{
+			"Tick": 840,
+			"StateHash": "419b9fd9c0955ef3"
+		},
+		{
+			"Tick": 900,
+			"StateHash": "d6842188539f247f"
+		},
+		{
+			"Tick": 960,
+			"StateHash": "304bf8cc131d528c"
+		},
+		{
+			"Tick": 1020,
+			"StateHash": "bde2aa22b25360c0"
+		},
+		{
+			"Tick": 1080,
+			"StateHash": "aef7247bc3e25ab9"
+		},
+		{
+			"Tick": 1140,
+			"StateHash": "27490fdaf0230697"
+		},
+		{
+			"Tick": 1200,
+			"StateHash": "0a06bd25bf3c1c46"
+		},
+		{
+			"Tick": 1260,
+			"StateHash": "5b1052ce4c094553"
+		},
+		{
+			"Tick": 1320,
+			"StateHash": "7bc1e3107ea9e2f9"
+		},
+		{
+			"Tick": 1380,
+			"StateHash": "dab5167109df408c"
+		},
+		{
+			"Tick": 1440,
+			"StateHash": "8b615c5e75144bf3"
+		},
+		{
+			"Tick": 1500,
+			"StateHash": "2707e31f2c9d8529"
+		}
+	],
+	"FinalTick": 1533,
+	"FinalStateHash": "976d6dca5d6afa19"
+}

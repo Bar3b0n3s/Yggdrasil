@@ -555,6 +555,48 @@ namespace Engine {
 			CHECK(specification.RequiredParams == std::vector<std::string>{ "entity" });
 			CHECK_FALSE(method->Pending);
 		}
+
+		// M55 (Docs/Decisions/0075-m55-riding-and-seating.md decision 3G): rideBody and airMomentum, after lastMove. A 500 kg deck
+		// sliding at 3 m/s with no gravity of its own and its height locked, a character with RideGround on it.
+		TEST_CASE("PhysicsMethods: physics.bodyInfo reports a riding character's rideBody and airMomentum")
+		{
+			Test::AutomationFixture setup("PhysicsBodyInfoRide");
+			REQUIRE(setup.Call("edit.batch", ParsePhysicsMethodJson(R"({"label":"Ride","ops":[
+				{"method":"entity.create","params":{"name":"Deck","components":{"Transform":{"Translation":[40,5,0]},
+					"RigidBody":{"Type":"Dynamic","Mass":500,"LinearDamping":0,"GravityFactor":0,"AllowSleeping":false,
+						"LockTranslation":[false,true,false],"LockRotation":[true,true,true],"InitialLinearVelocity":[3,0,0]},
+					"BoxCollider":{"HalfExtents":[4,0.25,4]}}}},
+				{"method":"entity.create","params":{"name":"Rider","components":{"Transform":{"Translation":[40,5.3,0]},
+					"CharacterController":{"RideGround":true}}}}]})"))
+					.has_value());
+			StartPhysicsScene(setup, 60);
+			const auto read = [&setup](std::string_view entity)
+			{
+				const Result<Json> info = setup.Call("physics.bodyInfo", Json{ { "entity", std::string(entity) } });
+				REQUIRE_MESSAGE(info.has_value(), info.error().ToString());
+				return *info;
+			};
+			Json rider = read("/Rider");
+			CHECK(rider["rideBody"]["path"] == Json("/Deck"));
+			CHECK(ReadComponent(rider["airMomentum"], 0) == 0.0f);
+			// A jump: the take-off keeps the deck's velocity as the air momentum, and the step after it rides nothing.
+			const Result<Json> jumped = setup.Call("script.eval",
+				Json{ { "context", "play" }, { "code", "Scene.FindByName('Rider').CharacterController:Move(vector.create(0, 5, 0))" } });
+			REQUIRE_MESSAGE(jumped.has_value(), jumped.error().ToString());
+			StepPhysicsScene(setup, 1);
+			rider = read("/Rider");
+			CHECK(rider["rideBody"]["path"] == Json("/Deck"));
+			CHECK(ReadComponent(rider["airMomentum"], 0) == doctest::Approx(3.0f).epsilon(1.0e-3));
+			StepPhysicsScene(setup, 1);
+			rider = read("/Rider");
+			CHECK(rider["rideBody"]["id"] == Json(""));
+			CHECK(ReadComponent(rider["airMomentum"], 0) == doctest::Approx(3.0f).epsilon(1.0e-3));
+			CHECK(ReadComponent(rider["airMomentum"], 1) == 0.0f);
+			// Empty and zero for a body that is no character.
+			const Json deck = read("/Deck");
+			CHECK(deck["rideBody"]["id"] == Json(""));
+			CHECK(ReadComponent(deck["airMomentum"], 0) == 0.0f);
+		}
 	}
 
 }
