@@ -138,13 +138,15 @@ namespace Engine {
 			return weight >= 1.0f ? solved : BlendAnimationRotation(animated, solved, weight);
 		}
 
-		// The look-at's frame: the head's animated forward and up (made perpendicular to the forward) and the side the yaw
-		// turns toward (up x forward).
+		// The look-at's frame (decision 3B): Up, the head's up in its parent's frame (the yaw axis, which the head's own
+		// animation does not tilt); Level, the head's animated forward made perpendicular to Up; Side = Up x Level, which a
+		// positive yaw turns toward; and Elevation, the animated forward's angle above Level, from which the pitch counts.
 		struct LookFrame
 		{
-			glm::vec3 Forward{ 0.0f, 0.0f, 1.0f };
 			glm::vec3 Up{ 0.0f, 1.0f, 0.0f };
+			glm::vec3 Level{ 0.0f, 0.0f, 1.0f };
 			glm::vec3 Side{ 1.0f, 0.0f, 0.0f };
+			float Elevation = 0.0f;
 		};
 
 		// The yaw and pitch of `direction` in `frame` (radians), each clamped to its limit.
@@ -154,21 +156,26 @@ namespace Engine {
 			float Pitch = 0.0f;
 		};
 
+		// The yaw of `direction` about Up from Level and its pitch from the animated forward's elevation (radians), each
+		// clamped to its limit (a negative limit read as 0).
 		static LookAngles MeasureLook(const LookFrame& frame, const glm::vec3& direction, float maxYaw, float maxPitch)
 		{
 			const float side = glm::dot(direction, frame.Side);
 			const float up = glm::dot(direction, frame.Up);
-			const float forward = glm::dot(direction, frame.Forward);
+			const float level = glm::dot(direction, frame.Level);
+			const float yawLimit = std::max(maxYaw, 0.0f);
+			const float pitchLimit = std::max(maxPitch, 0.0f);
 			LookAngles angles;
-			angles.Yaw = std::clamp(DetMath::ATan2(side, forward), -maxYaw, maxYaw);
-			angles.Pitch = std::clamp(DetMath::ATan2(up, std::sqrt(side * side + forward * forward)), -maxPitch, maxPitch);
+			angles.Yaw = std::clamp(DetMath::ATan2(side, level), -yawLimit, yawLimit);
+			angles.Pitch = std::clamp(DetMath::ATan2(up, std::sqrt(side * side + level * level)) - frame.Elevation, -pitchLimit, pitchLimit);
 			return angles;
 		}
 
-		// The turn of `angles` scaled by `share`: the pitch about forward x up, then the yaw about up (model space).
+		// The turn of `angles` scaled by `share` (model space): the pitch about Level x Up, which raises the animated forward
+		// toward Up, then the yaw about Up.
 		static glm::quat MakeLookTurn(const LookFrame& frame, const LookAngles& angles, float share)
 		{
-			const glm::vec3 pitchAxis = glm::cross(frame.Forward, frame.Up);
+			const glm::vec3 pitchAxis = glm::cross(frame.Level, frame.Up);
 			return NormalizeAnimationRotation(MakeAxisRotation(frame.Up, angles.Yaw * share) * MakeAxisRotation(pitchAxis, angles.Pitch * share));
 		}
 
@@ -312,13 +319,21 @@ namespace Engine {
 		if (!forwardAxis.has_value() || !upAxis.has_value())
 			return false;
 		const glm::quat head = ComputeJointModelRotation(skeleton, pose, joints.Head);
-		Utils::LookFrame frame;
-		frame.Forward = head * *forwardAxis;
-		const std::optional<glm::vec3> up = Utils::PerpendicularPart(head * *upAxis, frame.Forward);
-		if (!up.has_value())
+		const glm::vec3 forward = head * *forwardAxis;
+		// The yaw axis: Up carried by the head's rest rotation into its parent's frame, so a head its clip tilts (a goat
+		// grazing) still turns about its neck's up, and the pitch counts from where the clip holds it.
+		const glm::quat rest = Utils::NormalizeAnimationRotation(skeleton.Joints[joints.Head].Rotation);
+		const std::optional<glm::vec3> up = Utils::TryNormalize(Utils::GetParentModelRotation(skeleton, pose, joints.Head) * (rest * *upAxis));
+		if (!up.has_value() || !Utils::PerpendicularPart(*forwardAxis, *upAxis).has_value())
 			return false;
+		const std::optional<glm::vec3> level = Utils::PerpendicularPart(forward, *up);
+		if (!level.has_value())
+			return false;
+		Utils::LookFrame frame;
 		frame.Up = *up;
-		frame.Side = glm::cross(frame.Up, frame.Forward);
+		frame.Level = *level;
+		frame.Side = glm::cross(frame.Up, frame.Level);
+		frame.Elevation = DetMath::ATan2(glm::dot(forward, frame.Up), glm::dot(forward, frame.Level));
 		const std::optional<glm::vec3> first = Utils::TryNormalize(goal.Point - Utils::GetModelPosition(skeleton, pose, joints.Head));
 		if (!first.has_value())
 			return false;
@@ -333,6 +348,12 @@ namespace Engine {
 		std::vector<glm::quat> animated;
 		for (const uint32_t joint : posed)
 			animated.push_back(pose.Joints[joint].Rotation);
+		// The joints this solve turned: only they are blended, so a joint it left keeps its rotation bit for bit.
+		std::vector<bool> turned(posed.size(), false);
+		const auto markTurned = [&posed, &turned](uint32_t joint)
+		{
+			turned[static_cast<size_t>(std::ranges::find(posed, joint) - posed.begin())] = true;
+		};
 
 		Utils::LookAngles angles = Utils::MeasureLook(frame, *first, goal.MaxYaw, goal.MaxPitch);
 		const float share = std::clamp(goal.NeckShare, 0.0f, 1.0f);
@@ -340,13 +361,15 @@ namespace Engine {
 		{
 			const glm::quat neck = ComputeJointModelRotation(skeleton, pose, *joints.Neck);
 			pose.Joints[*joints.Neck].Rotation = Utils::MakeLocalRotation(skeleton, pose, *joints.Neck, Utils::MakeLookTurn(frame, angles, share) * neck);
+			markTurned(*joints.Neck);
 			// The neck moved the head: its own turn is measured again from where it is now.
 			if (const std::optional<glm::vec3> again = Utils::TryNormalize(goal.Point - Utils::GetModelPosition(skeleton, pose, joints.Head)))
 				angles = Utils::MeasureLook(frame, *again, goal.MaxYaw, goal.MaxPitch);
 		}
 		const glm::quat turn = Utils::MakeLookTurn(frame, angles, 1.0f);
 		pose.Joints[joints.Head].Rotation = Utils::MakeLocalRotation(skeleton, pose, joints.Head, turn * head);
-		const glm::vec3 headForward = turn * frame.Forward;
+		markTurned(joints.Head);
+		const glm::vec3 headForward = Utils::TryNormalize(turn * forward).value_or(forward);
 		for (const std::optional<uint32_t>& eye : { joints.LeftEye, joints.RightEye })
 		{
 			if (!eye.has_value() || *eye == joints.Head)
@@ -358,9 +381,12 @@ namespace Engine {
 				continue;
 			const glm::vec3 limited = Utils::LimitDirection(headForward, *toPoint, goal.EyeMaxAngle);
 			pose.Joints[*eye].Rotation = Utils::MakeLocalRotation(skeleton, pose, *eye, ComputeShortestRotation(*eyeForward, limited) * current);
+			markTurned(*eye);
 		}
 		for (size_t index = 0; index < posed.size(); ++index)
 		{
+			if (!turned[index])
+				continue;
 			glm::quat& rotation = pose.Joints[posed[index]].Rotation;
 			rotation = Utils::BlendSolved(animated[index], rotation, weight);
 		}
@@ -372,7 +398,7 @@ namespace Engine {
 		const std::optional<glm::vec3> target = Utils::TryNormalize(to);
 		const std::optional<glm::vec3> start = Utils::TryNormalize(from);
 		if (!start.has_value())
-			return target.value_or(to);
+			return target.value_or(glm::vec3(0.0f));
 		if (!target.has_value())
 			return *start;
 		const float angle = DetMath::ACos(std::clamp(glm::dot(*start, *target), -1.0f, 1.0f));

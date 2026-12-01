@@ -101,22 +101,27 @@ namespace Engine {
 		float Weight = 1.0f;      // [0, 1]: the solved local rotations blended from the pose's by it
 	};
 
-	// Turns the head toward `goal`.Point (M57 decision 3B). The head's animated forward f and up u (its model rotation times
-	// Forward and Up, u made perpendicular to f) and the side s = u x f frame the point's direction d from the head: the yaw
-	// DetMath::ATan2(d.s, d.f) about u and the pitch DetMath::ATan2(d.u, |d - (d.u) u|) about f x u, each clamped to its limit.
-	// The neck, when present, turns by NeckShare of both (in model space, about the same axes); the head's yaw and pitch are
-	// then measured again from its new position and clamped the same way, and its model rotation becomes the turn of yaw then
-	// pitch times its animated one, so beyond its limits the head holds at them. Each eye then turns, by the shortest
-	// rotation, from its forward toward the point, kept within EyeMaxAngle of the head's new forward. Each rotation comes from
-	// DetMath::SinCos of its half angle. The local rotations of the neck, the head and the eyes are blended from the pose's by
-	// Weight. Returns whether the pose changed: Weight 0, joints the skeleton lacks, a zero or parallel Forward and Up, or a
-	// point within MinIkLength of the head leave the pose as it is, bit for bit. Pure apart from `pose`.
+	// Turns the head toward `goal`.Point (M57 decision 3B). The yaw axis u is the head's Up in its parent's frame (Up turned by
+	// the head joint's rest rotation, then by its parent's model rotation), so a head its clip tilts still turns about its
+	// neck's up; f is the head's animated forward (its model rotation times Forward), l its part perpendicular to u, s = u x l
+	// the side, and e = DetMath::ATan2(f.u, f.l) the animated forward's elevation. For the direction d from the head to the
+	// point, the yaw is DetMath::ATan2(d.s, d.l) about u and the pitch DetMath::ATan2(d.u, |d - (d.u) u|) - e about l x u (so
+	// it counts from the animated forward), each clamped to its limit (a negative limit read as 0). The neck, when present,
+	// turns by NeckShare of both (in model space, about the same axes); the head's yaw and pitch are then measured again from
+	// its new position in the same frame and clamped the same way, and its model rotation becomes the turn of pitch then yaw
+	// times its animated one, so beyond its limits the head holds at them. Each eye then turns, by the shortest rotation, from
+	// its forward toward the point, kept within EyeMaxAngle of the head's new forward. Each rotation comes from DetMath::SinCos
+	// of its half angle. The local rotations of the joints it turned are blended from the pose's by Weight; a joint it did not
+	// turn (a neck at NeckShare 0, a skipped eye) keeps its rotation bit for bit. Returns whether the pose changed: Weight 0,
+	// joints the skeleton lacks, a pose shorter than the skeleton, a zero or parallel Forward and Up, an animated forward along
+	// the yaw axis, or a point within MinIkLength of the head leave the pose as it is, bit for bit. Pure apart from `pose`.
 	bool SolveLookAt(const SkeletonData& skeleton, AnimationPose& pose, const LookAtIkJoints& joints, const LookAtIkGoal& goal);
 
 	// `from` turned toward `to` by at most `maxRadians` (the look's smoothing, decision 3F): the angle between the two unit
 	// directions is DetMath::ACos of their clamped dot product, and beyond `maxRadians` the shortest rotation between them is
 	// taken that share of the way (SlerpQuaternion). A `from` shorter than MinIkLength (no direction yet) gives `to`; a `to`
-	// shorter than it gives `from`; both are normalized first, and the result is unit. Pure.
+	// shorter than it gives `from`; neither a direction (each shorter than MinIkLength or not finite) gives zero, the "no
+	// direction yet" it started from; both are normalized first, and any other result is unit. Pure.
 	[[nodiscard]] glm::vec3 TurnTowards(const glm::vec3& from, const glm::vec3& to, float maxRadians);
 
 	// The shortest rotation carrying the unit direction `from` onto the unit direction `to`: normalize((1 + from.to,

@@ -30,6 +30,8 @@
 		"Script": 2,
 		"UiRect": 1,
 		"UiRawImage": 1,
+		"Animator": 1,
+		"AnimatorIk": 1,
 		"Terrain": 1,
 		"Foliage": 1,
 		"Water": 1,
@@ -667,6 +669,100 @@
 					"Color": [1, 1, 1, 0.9],
 					"Filter": "Linear",
 					"RaycastTarget": false
+				}
+			}
+		},
+		{
+			"ID": "2b00000000000011",
+			"Name": "Rig",
+			"Parent": null,
+			"Active": true,
+			"Tags": [],
+			"Components": {
+				"Transform": {
+					"Translation": [4, 0, -2],
+					"Rotation": [0, 0, 0, 1],
+					"Scale": [1, 1, 1]
+				},
+				"Animator": {
+					"Skeleton": null,
+					"Layers": [
+						{
+							"Clip": null,
+							"Time": 0,
+							"Speed": 1,
+							"Weight": 1,
+							"Loop": true,
+							"Additive": false
+						},
+						{
+							"Clip": null,
+							"Time": 0.5,
+							"Speed": 0,
+							"Weight": 0.25,
+							"Loop": false,
+							"Additive": true
+						}
+					],
+					"Playing": true,
+					"RootMotion": "Apply"
+				},
+				"AnimatorIk": {
+					"Limbs": [
+						{
+							"Root": "ThighL",
+							"Mid": "ShinL",
+							"Tip": "FootL",
+							"Target": null,
+							"Position": [0, 0, 0],
+							"Rotation": [0, 0, 0, 1],
+							"Pole": [0, 0, 0],
+							"Weight": 1,
+							"RotationWeight": 1,
+							"Ground": true
+						},
+						{
+							"Root": "UpperArmR",
+							"Mid": "ForearmR",
+							"Tip": "HandR",
+							"Target": "2b00000000000010",
+							"Position": [0.1, 0, -0.05],
+							"Rotation": [0, 0.3826834, 0, 0.9238795],
+							"Pole": [0, -1, -0.5],
+							"Weight": 0.75,
+							"RotationWeight": 0.5,
+							"Ground": false
+						}
+					],
+					"LookAt": {
+						"Head": "Head",
+						"Neck": "Neck",
+						"LeftEye": "EyeL",
+						"RightEye": "EyeR",
+						"Target": "2b0000000000000e",
+						"Position": [0, 1.5, 0],
+						"Forward": [0, 0, 1],
+						"Up": [0, 1, 0],
+						"MaxYaw": 60,
+						"MaxPitch": 30,
+						"EyeMaxAngle": 20,
+						"NeckShare": 0.5,
+						"TurnSpeed": 90,
+						"Weight": 0.8
+					},
+					"Ground": {
+						"Pelvis": "Pelvis",
+						"Layers": ["Default"],
+						"ProbeAbove": 0.4,
+						"ProbeBelow": 0.6,
+						"FootHeight": 0.09,
+						"MaxPelvisDrop": 0.3,
+						"PelvisSpeed": 2,
+						"AlignToSlope": 0.5,
+						"Weight": 0.9
+					},
+					"PelvisOffset": -0.05,
+					"LookDirection": [0, 0, 1]
 				}
 			}
 		}

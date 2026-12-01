@@ -87,8 +87,9 @@ namespace Engine {
 	// normalized; Scale *= 1 + (s / s0 - 1) w per component, the path left as it is when a component of s0 is below
 	// MinAdditiveReferenceScale in magnitude; the path becomes keyed in `result`. Each of the layer's morph weights lists
 	// adds w (m - m0) to `result`'s list of that Target (m0 0 past the reference's list; the list created or padded with
-	// zeros as BlendAnimationPose does). Weight 0, or a layer equal to its reference (a sample at the first frame), leaves
-	// `result` unchanged bit for bit. Pure apart from `result`.
+	// zeros as BlendAnimationPose does). Weight 0 leaves `result` unchanged; a layer equal to its reference (a sample at the
+	// first frame) leaves its joint transforms and morph weights unchanged bit for bit (its keyed paths still become keyed).
+	// Pure apart from `result`.
 	void AddAnimationPose(AnimationPose& result, const AnimationPose& layer, const AnimationPose& reference, float weight);
 
 	// Each joint's model transform: ComposeJointTransform of its local transform, times its parent's model transform first

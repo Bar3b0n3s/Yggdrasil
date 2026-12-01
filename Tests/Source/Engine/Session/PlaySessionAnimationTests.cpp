@@ -2,13 +2,22 @@
 
 #include "Engine/Session/PlaySession.h"
 
+#include "Engine/Asset/DocumentData.h"
+#include "Engine/Asset/SkeletonData.h"
+#include "Engine/Core/Json/Json.h"
 #include "Engine/Scene/AnimationSystem.h"
 #include "Engine/Scene/Components/AnimationPoseComponent.h"
+#include "Engine/Scene/Components/AnimatorComponent.h"
+#include "Engine/Scene/Components/AnimatorIkComponent.h"
 #include "Engine/Scene/Components/CameraComponent.h"
 #include "Engine/Scene/Components/MeshRendererComponent.h"
 #include "Engine/Scene/Components/ScriptComponent.h"
+#include "Engine/Scene/Components/TransformComponent.h"
 #include "Engine/Scene/Entity.h"
 #include "Engine/Scene/Scene.h"
+#include "Engine/Scene/SceneSerializer.h"
+#include "Engine/Scripting/ScriptEngine.h"
+#include "Support/InMemoryAssetManager.h"
 #include "Support/PhysicsTestScene.h"
 #include "Support/SceneTestFixture.h"
 #include "Support/ScriptTestFixture.h"
@@ -143,6 +152,66 @@ return Script.Define("Patrol", Patrol)
 					CHECK(FindPhase(recorder.Phases, PlaySessionPhase::Tasks) < animation);
 				CHECK(animation + 1 == FindPhase(recorder.Phases, PlaySessionPhase::PreStepTransformUpdate));
 			}
+		}
+
+		// M57 (Docs/Decisions/0077-m57-ik-and-additive-layers.md decision 3G): a transition creates the loaded scene's
+		// AnimationSystem after its physics, with that physics in its specification, so the loaded scene's grounded feet find
+		// the loaded scene's floor: a rig floating 5 cm above it stands on it at FootHeight, its pelvis dropped, from the first
+		// ticks after the Scene.Load.
+		TEST_CASE("PlaySession: the AnimationSystem probes the physics of the scene a transition loads")
+		{
+			Test::ScriptTestFixture fixture;
+			static_cast<void>(fixture.GetScene().CreateEntity("Menu"));
+			const AssetHandle skeleton(0x5ce1e70000000057);
+			Ref<SkeletonData> legs = CreateRef<SkeletonData>();
+			legs->Joints.push_back({ .Name = "Pelvis", .Translation = { 0.0f, 0.95f, 0.0f } });
+			legs->Joints.push_back({ .Name = "Thigh", .Parent = 0, .Translation = { 0.1f, -0.05f, 0.0f } });
+			legs->Joints.push_back({ .Name = "Shin", .Parent = 1, .Translation = { 0.0f, -0.42f, 0.0f } });
+			legs->Joints.push_back({ .Name = "Foot", .Parent = 2, .Translation = { 0.0f, -0.4f, 0.0f } });
+			fixture.GetAssetManager().Publish(skeleton, legs, "Assets/Models/Legs.gltf");
+
+			Test::SceneTestFixture levelFixture;
+			Scene& level = levelFixture.GetScene();
+			static_cast<void>(Test::AddGround(level, "Floor"));
+			Entity walker = level.CreateEntity("Walker");
+			walker.Patch<TransformComponent>([](TransformComponent& transform)
+			{
+				transform.Translation = glm::vec3(0.0f, 0.05f, 0.0f);
+			});
+			walker.AddComponent<AnimatorComponent>(AnimatorComponent{ .Skeleton = TypedAssetHandle<AssetType::Skeleton>(skeleton) });
+			AnimatorIkComponent ik;
+			ik.Limbs = { AnimatorIkLimb{ .Root = "Thigh", .Mid = "Shin", .Tip = "Foot", .Ground = true } };
+			ik.Ground.Pelvis = "Pelvis";
+			ik.Ground.PelvisSpeed = 0.0f;
+			walker.AddComponent<AnimatorIkComponent>(ik);
+			Result<Json> levelDocument = SceneSerializer::ToJson(level);
+			REQUIRE_MESSAGE(levelDocument.has_value(), levelDocument.error().ToString());
+			auto document = CreateRef<SceneData>();
+			document->Document = CreateRef<const Json>(std::move(*levelDocument));
+			fixture.GetAssetManager().Publish(AssetHandle(0x7100a57), document, "Assets/Scenes/Level.scene");
+
+			PlaySessionSpecification specification{};
+			specification.Registry = &fixture.GetTypes();
+			specification.Assets = &fixture.GetAssetManager();
+			specification.ScriptSchemas = fixture.GetSchemaSnapshot();
+			specification.Seed = 57;
+			Result<Scope<PlaySession>> created = PlaySession::CreateFromScene(specification, fixture.GetScene());
+			REQUIRE_MESSAGE(created.has_value(), created.error().ToString());
+			PlaySession& session = **created;
+			session.SetExtractionEnabled(false);
+			session.Tick();
+			const auto requested = session.GetScripts()->Evaluate("Scene.Load(Assets.Load(\"Assets/Scenes/Level.scene\"))\nreturn true", {});
+			REQUIRE_MESSAGE(requested.has_value(), requested.error().ToString());
+			session.FrameUpdate(FrameTime{ .DeltaTime = 1.0 / 60.0, .UnscaledDeltaTime = 1.0 / 60.0, .Alpha = 1.0, .FrameIndex = 0 });
+			REQUIRE(session.GetSceneGeneration() == 2);
+			Test::RunTicks(session, 3);
+			const Entity loaded = session.GetScene().FindEntityByPath("/Walker");
+			REQUIRE(loaded.IsValid());
+			CHECK(std::abs(loaded.GetComponent<AnimatorIkComponent>().PelvisOffset - -0.05f) < 1e-4f);
+			const std::optional<glm::mat4> foot = FindAnimatorJointWorldTransform(loaded, "Foot");
+			REQUIRE(foot.has_value());
+			CHECK(std::abs((*foot)[3][1] - 0.08f) < 1e-3f);
+			CHECK(session.GetAnimation()->GetDiagnostics().empty());
 		}
 	}
 

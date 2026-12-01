@@ -284,8 +284,26 @@ namespace Engine {
 			const float missed = glm::length(Position(rig, weighted, Foot) - goal);
 			CHECK(missed > 0.01f);
 			CHECK(missed < glm::length(Position(rig, bent, Foot) - goal));
-			// Without a rotation weight the foot keeps its local rotation bit for bit at any weight.
+			// Without a rotation weight the foot keeps its local rotation bit for bit at any weight: over rotations about +Y from
+			// 1 to 89 degrees, many of which a blend of a rotation with itself renormalizes in their last bits (30 degrees'
+			// length rounds to 0.99999994f).
 			CHECK(weighted.Joints[Foot] == bent.Joints[Foot]);
+			size_t changed = 0;
+			size_t solves = 0;
+			for (int degrees = 1; degrees < 90; ++degrees)
+			{
+				for (const float tipWeight : { 0.25f, 0.5f, 0.75f })
+				{
+					AnimationPose pose = bent;
+					pose.Joints[Foot].Rotation = About(glm::vec3(0.0f, 1.0f, 0.0f), degrees);
+					const glm::quat tip = pose.Joints[Foot].Rotation;
+					REQUIRE(SolveTwoBoneIk(rig, pose, Leg, TwoBoneIkGoal{ .Position = goal, .Weight = tipWeight }));
+					++solves;
+					changed += pose.Joints[Foot].Rotation == tip ? 0 : 1;
+				}
+			}
+			CHECK(solves == 267);
+			CHECK(changed == 0);
 		}
 
 		// Decision 3B: a zero-length bone, a goal on the root, a goal that is not finite, joints that are not a chain of
@@ -354,11 +372,60 @@ namespace Engine {
 				CHECK(solved == animated);
 			}
 
+			// A pose shorter than the skeleton is refused by both solvers.
+			{
+				AnimationPose shorter = pose;
+				shorter.Joints.resize(Foot);
+				shorter.Keyed.resize(Foot);
+				const AnimationPose before = shorter;
+				CHECK_FALSE(SolveTwoBoneIk(rig, shorter, Leg, TwoBoneIkGoal{ .Position = glm::vec3(0.1f, 0.4f, 0.1f) }));
+				CHECK_FALSE(SolveLookAt(rig, shorter, LookAtIkJoints{ .Head = Twist }, MakeLook(glm::vec3(0.0f, 2.0f, 3.0f))));
+				CHECK(shorter == before);
+			}
+
 			CHECK(TurnTowards(glm::vec3(0.0f), glm::vec3(0.0f, 0.0f, 2.0f), 0.1f) == glm::vec3(0.0f, 0.0f, 1.0f));
+			// Neither a direction: zero, the "no direction yet" a look starts from, never a value that is not finite.
+			CHECK(TurnTowards(glm::vec3(0.0f), glm::vec3(0.0f), 0.1f) == glm::vec3(0.0f));
+			CHECK(TurnTowards(glm::vec3(0.0f), glm::vec3(nan, 0.0f, 0.0f), 0.1f) == glm::vec3(0.0f));
+			CHECK(TurnTowards(glm::vec3(infinity, 0.0f, 0.0f), glm::vec3(1e-9f, 0.0f, 0.0f), 0.1f) == glm::vec3(0.0f));
 			CHECK(TurnTowards(glm::vec3(3.0f, 0.0f, 0.0f), glm::vec3(0.0f), 0.1f) == glm::vec3(1.0f, 0.0f, 0.0f));
 			const glm::vec3 opposite = TurnTowards(glm::vec3(0.0f, 0.0f, 1.0f), glm::vec3(0.0f, 0.0f, -1.0f), 0.5f);
 			CHECK(std::abs(glm::length(opposite) - 1.0f) < 1e-6f);
 			CHECK(std::abs(AngleDegrees(opposite, glm::vec3(0.0f, 0.0f, 1.0f)) - 0.5 * 180.0 / Pi) < 1e-3);
+		}
+
+		// OffsetJointTranslation (decision 3E's pelvis drop): a model-space offset moves a joint by exactly that offset, its local
+		// translation taking it through its parent's rotation and scale (here the pelvis turned 90 degrees about +Y and scaled
+		// 2); a root takes it directly; a parent scaled to nothing, or an offset that is not finite, leaves the joint as it was.
+		TEST_CASE("AnimationIk: a model-space offset moves a joint through its parent's rotation and scale, and a degenerate parent leaves it")
+		{
+			const SkeletonData rig = MakeRig();
+			AnimationPose pose = MakeRestPose(rig);
+			pose.Joints[Pelvis].Rotation = About(glm::vec3(0.0f, 1.0f, 0.0f), 90.0);
+			pose.Joints[Pelvis].Scale = glm::vec3(2.0f);
+			const glm::vec3 offset(0.0f, -0.1f, 0.05f);
+			const glm::vec3 thigh = Position(rig, pose, Thigh);
+			const glm::vec3 foot = Position(rig, pose, Foot);
+			OffsetJointTranslation(rig, pose, Thigh, offset);
+			CHECK(Test::ApproxEqual(Position(rig, pose, Thigh), thigh + offset, 1e-6f));
+			CHECK(Test::ApproxEqual(Position(rig, pose, Foot), foot + offset, 1e-6f));
+			// The local translation takes the offset through the inverse of the parent's rotation and scale.
+			CHECK(Test::ApproxEqual(pose.Joints[Thigh].Translation, glm::vec3(0.1f, 0.0f, 0.0f) + glm::vec3(-0.025f, -0.05f, 0.0f), 1e-6f));
+
+			const glm::vec3 pelvis = pose.Joints[Pelvis].Translation;
+			OffsetJointTranslation(rig, pose, Pelvis, offset);
+			CHECK(pose.Joints[Pelvis].Translation == pelvis + offset);
+
+			AnimationPose flat = MakeRestPose(rig);
+			flat.Joints[Pelvis].Scale = glm::vec3(1.0f, 0.0f, 1.0f);
+			const AnimationPose flatBefore = flat;
+			OffsetJointTranslation(rig, flat, Thigh, offset);
+			CHECK(flat == flatBefore);
+			AnimationPose plain = MakeRestPose(rig);
+			const AnimationPose plainBefore = plain;
+			OffsetJointTranslation(rig, plain, Thigh, glm::vec3(std::numeric_limits<float>::quiet_NaN(), 0.0f, 0.0f));
+			OffsetJointTranslation(rig, plain, Thigh, glm::vec3(std::numeric_limits<float>::infinity(), 0.0f, 0.0f));
+			CHECK(plain == plainBefore);
 		}
 
 		// TurnTowards (decision 3F's smoothing): within its angle a direction reaches its goal; beyond it, it turns by exactly
@@ -423,16 +490,44 @@ namespace Engine {
 				const glm::vec3 up = ComputeJointModelRotation(rig, pose, Head) * glm::vec3(0.0f, 1.0f, 0.0f);
 				CHECK(std::abs(glm::dot(up, glm::cross(glm::vec3(0.0f, 1.0f, 0.0f), forward))) < 1e-5f);
 			}
-			// A head whose forward is -X and whose up is +Z in its own space looks with those axes.
+			// A head joint whose rest rotation makes its own -X face +Z and its own +Z point up looks with those axes.
 			{
+				SkeletonData turnedRig = rig;
+				turnedRig.Joints[Head].Rotation = About(glm::vec3(0.0f, 1.0f, 0.0f), 90.0) * About(glm::vec3(1.0f, 0.0f, 0.0f), -90.0);
+				const AnimationPose turnedRest = MakeRestPose(turnedRig);
 				LookAtIkGoal goal = MakeLook(head + Direction(30.0, 10.0) * 2.0f);
 				goal.Forward = glm::vec3(-1.0f, 0.0f, 0.0f);
 				goal.Up = glm::vec3(0.0f, 0.0f, 1.0f);
-				AnimationPose pose = rest;
-				pose.Joints[Head].Rotation = About(glm::vec3(0.0f, 1.0f, 0.0f), 90.0) * About(glm::vec3(1.0f, 0.0f, 0.0f), -90.0);
-				REQUIRE(SolveLookAt(rig, pose, LookAtIkJoints{ .Head = Head }, goal));
-				const glm::vec3 forward = ComputeJointModelRotation(rig, pose, Head) * glm::vec3(-1.0f, 0.0f, 0.0f);
+				AnimationPose pose = turnedRest;
+				REQUIRE(SolveLookAt(turnedRig, pose, LookAtIkJoints{ .Head = Head }, goal));
+				const glm::vec3 forward = ComputeJointModelRotation(turnedRig, pose, Head) * glm::vec3(-1.0f, 0.0f, 0.0f);
 				CHECK(AngleDegrees(forward, goal.Point - head) < 1e-3);
+			}
+			// Decision 3B: a head its clip tilts 30 degrees down (a goat grazing) still yaws about its neck's up, and its pitch
+			// counts from the tilt: a visitor 60 degrees round at the head's height is looked at level (a pitch of +30), and with
+			// MaxPitch 20 the head stops 10 degrees below level.
+			for (const auto& [maxPitch, elevation] : { std::pair{ 40.0, 0.0 }, std::pair{ 20.0, -10.0 } })
+			{
+				CAPTURE(maxPitch);
+				AnimationPose pose = rest;
+				pose.Joints[Head].Rotation = About(glm::vec3(1.0f, 0.0f, 0.0f), 30.0);
+				REQUIRE(PitchDegrees(Forward(rig, pose, Head)) < -29.9);
+				REQUIRE(SolveLookAt(rig, pose, LookAtIkJoints{ .Head = Head }, MakeLook(head + Direction(60.0, 0.0) * 3.0f, 70.0, maxPitch)));
+				const glm::vec3 forward = Forward(rig, pose, Head);
+				CHECK(std::abs(YawDegrees(forward) - 60.0) < 1e-2);
+				CHECK(std::abs(PitchDegrees(forward) - elevation) < 1e-2);
+			}
+			// A neck the look does not turn (NeckShare 0) keeps its rotation bit for bit at any weight.
+			for (const float weight : { 0.25f, 0.5f, 0.75f })
+			{
+				CAPTURE(weight);
+				AnimationPose pose = rest;
+				pose.Joints[Neck].Rotation = About(glm::vec3(0.0f, 1.0f, 0.0f), 30.0);
+				const glm::quat neck = pose.Joints[Neck].Rotation;
+				LookAtIkGoal goal = MakeLook(point);
+				goal.Weight = weight;
+				REQUIRE(SolveLookAt(rig, pose, LookAtIkJoints{ .Head = Head, .Neck = Neck }, goal));
+				CHECK(pose.Joints[Neck].Rotation == neck);
 			}
 			// Weight 0.5 turns the head part of the way.
 			AnimationPose half = rest;
@@ -518,7 +613,7 @@ namespace Engine {
 				hasher.Update(std::as_bytes(std::span(&digest, 1)));
 			}
 			// Committed from Debug and confirmed in Release.
-			CHECK(std::format("{:016x}", hasher.Digest()) == "26f67f36302d9e5c");
+			CHECK(std::format("{:016x}", hasher.Digest()) == "8a71a81dfc26f83c");
 		}
 	}
 

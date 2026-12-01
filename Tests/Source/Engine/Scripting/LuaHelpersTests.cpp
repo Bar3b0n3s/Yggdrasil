@@ -2,8 +2,13 @@
 #include "Engine/Scripting/LuaHelpers.h"
 
 #include "Engine/Asset/DocumentData.h"
+#include "Engine/Asset/TypedAssetHandle.h"
 #include "Engine/Core/Json/Json.h"
+#include "Engine/Reflection/FieldInfo.h"
+#include "Engine/Reflection/StructInfo.h"
+#include "Engine/Reflection/TypeInfo.h"
 #include "Engine/Reflection/TypeRegistry.h"
+#include "Engine/Reflection/VariantValue.h"
 #include "Engine/Scene/Components/ScriptComponent.h"
 #include "Engine/Scene/Entity.h"
 #include "Engine/Scripting/ScriptApiRegistry.h"
@@ -21,6 +26,7 @@
 #include <string>
 #include <string_view>
 #include <type_traits>
+#include <utility>
 #include <vector>
 
 namespace Engine {
@@ -87,6 +93,64 @@ namespace Engine {
 	{
 		std::vector<HelperDeepValue> Children{};
 	};
+	// M57: a struct whose members have defaults other than their types' zero, for the rule that a member a table leaves out
+	// takes its registered default; an EntityRef, an AssetRef and a Variant keep nil as null, so theirs are not.
+	struct HelperDefaulted
+	{
+		int32_t Count = 7;
+		bool Flag = true;
+		std::string Label = "kept";
+		UUID Target = UUID(0x5700000000000001);
+		TypedAssetHandle<AssetType::Mesh> Mesh{ AssetHandle(0x5700000000000002) };
+		VariantValue Extra = VariantValue(Json(5));
+	};
+	struct HelperDefaultedList
+	{
+		std::vector<HelperDefaulted> Items{};
+	};
+	static int HelperDefaultedProbe(ScriptCall& call)
+	{
+		TypeRegistry types;
+		types.Struct<HelperDefaulted>("HelperDefaulted", "Members with registered defaults.")
+			.Field("Count", &HelperDefaulted::Count, "A count, 7 by default.")
+			.Field("Flag", &HelperDefaulted::Flag, "A flag, true by default.")
+			.Field("Label", &HelperDefaulted::Label, "A label, \"kept\" by default.")
+			.Field("Target", &HelperDefaulted::Target, "An entity, one that does not exist by default.")
+			.Field("Mesh", &HelperDefaulted::Mesh, "A mesh, one that does not exist by default.")
+			.Field("Extra", &HelperDefaulted::Extra, "Free-form JSON, 5 by default.");
+		types.Struct<HelperDefaultedList>("HelperDefaultedList", "A list of defaulted structs.")
+			.Field("Items", &HelperDefaultedList::Items, "The structs.");
+		types.Freeze();
+		const FieldInfo* field = types.FindStruct<HelperDefaultedList>()->FindField("Items");
+		const Value value = Lua::CheckValue(call, 1, *field);
+		Lua::PushValue(call, value, *field);
+		return 1;
+	}
+	// M57: a schema-only struct (a script-declared struct schema's shape: no C++ object, so no default object to read), which
+	// keeps refusing a member a table leaves out.
+	static int HelperSchemaOnlyProbe(ScriptCall& call)
+	{
+		TypeRegistry registry;
+		StructInfo schema("ScriptCounted", "A script-declared struct schema.", registry);
+		TypeInfo::Specification structSpecification;
+		structSpecification.Kind = FieldType::Struct;
+		structSpecification.Name = "ScriptCounted";
+		structSpecification.Struct = &schema;
+		const TypeInfo structType(std::move(structSpecification));
+		schema.SetType(structType);
+		TypeInfo::Specification countSpecification;
+		countSpecification.Kind = FieldType::Int32;
+		countSpecification.Name = "Int32";
+		const TypeInfo countType(std::move(countSpecification));
+		FieldInfo::Specification count;
+		count.Name = "Count";
+		count.Description = "A count.";
+		count.Type = &countType;
+		schema.AddField(std::move(count));
+		const Value value = Lua::CheckValue(call, 1, schema.GetSelfField());
+		Lua::PushValue(call, value, schema.GetSelfField());
+		return 1;
+	}
 	struct HelperContainers
 	{
 		std::map<std::string, VariantValue> Variants{};
@@ -136,6 +200,7 @@ namespace Engine {
 			.Function("Memory", HelperMemory, "() -> string", "Allocate beyond the test VM's hard limit.", pure);
 		api.Module("Probe", "Typed marshalling probes.").Function("Forwarded", HelperForwarded, "() -> ()", "Forward a located child error.", pure);
 		api.Module("Probe", "Typed marshalling probes.").Function("Container", HelperContainer, "(kind: string, value: any) -> any", "Convert reflected containers with a shared native allowance.", pure);
+		api.Module("Probe", "Typed marshalling probes.").Function("Defaulted", HelperDefaultedProbe, "(value: any) -> any", "Convert a list of structs whose members have defaults.", pure).Function("SchemaOnly", HelperSchemaOnlyProbe, "(value: any) -> any", "Convert a struct of a schema-only type.", pure);
 		return {};
 	}
 	static void CheckHelperScript(Test::ScriptTestFixture& fixture, std::string_view source, std::optional<UUID> entity = {})
@@ -690,6 +755,30 @@ return true
 )",
 				id);
 		}
+		// M57 (Docs/Decisions/0077-m57-ik-and-additive-layers.md, the W57.1 review's finding 5; the ledger's amendment 02cfbf2b): a
+		// struct member a table leaves out takes its registered default (7, true, "kept"), whatever the member's type, so a
+		// table written before a field was added still converts; a member given converts as given; an EntityRef, an AssetRef
+		// or a Variant left out or nil is null whatever its default; a member of the wrong type, an unknown key, and a member
+		// a schema-only struct's table leaves out are still refused.
+		TEST_CASE("LuaHelpers: a struct member a table leaves out takes its registered default")
+		{
+			Test::ScriptTestFixture fixture({ .ConfigureApi = HelperProbes });
+			REQUIRE(fixture.Start());
+			CheckHelperScript(fixture, R"(
+local items = Probe.Defaulted({ {}, { Count = 3, Extra = 9 }, { Flag = false, Label = "set", Target = nil } })
+assert(#items == 3)
+assert(items[1].Count == 7 and items[1].Flag == true and items[1].Label == "kept")
+assert(items[1].Target == nil and items[1].Mesh == nil and items[1].Extra == nil)
+assert(items[2].Count == 3 and items[2].Flag == true and items[2].Label == "kept" and items[2].Extra == 9)
+assert(items[3].Count == 7 and items[3].Flag == false and items[3].Label == "set" and items[3].Target == nil)
+assert(not pcall(function() return Probe.Defaulted({ { Count = "3" } }) end))
+assert(not pcall(function() return Probe.Defaulted({ { Unknown = 1 } }) end))
+assert(Probe.SchemaOnly({ Count = 4 }).Count == 4)
+assert(not pcall(function() return Probe.SchemaOnly({}) end))
+return true
+)");
+		}
+
 		TEST_CASE("LuaHelpers: reflected proxy budgets reject nested aliases before any host write")
 		{
 			Test::ScriptTestFixtureSpecification specification{};

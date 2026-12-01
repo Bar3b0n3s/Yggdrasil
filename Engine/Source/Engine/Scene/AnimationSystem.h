@@ -24,8 +24,9 @@
 // in the tick) advances from the next tick. Root motion it applies reaches physics through PreStepTransformUpdate, as script
 // and native writes do.
 //
-// The step has three passes, as PhysicsSystem's PostStep steps before it dispatches (decision 29; M41's attaching pass,
-// Docs/Decisions/0058-m41-bone-attachments.md decision 3, between the two of M23):
+// The step has four passes, as PhysicsSystem's PostStep steps before it dispatches (decision 29; M41's attaching pass,
+// Docs/Decisions/0058-m41-bone-attachments.md decision 3, between the two of M23; M57's solving pass,
+// Docs/Decisions/0077-m57-ik-and-additive-layers.md decision 3D, before it, a reviewed change to C23.3's comment):
 //   Stepping, for every entity with an Animator in canonical order (the order taken once at the phase's start), skipping an
 //   entity that is pending destruction (PendingDestroyTag, destroyed earlier in the tick) or effectively disabled, whose pose
 //   component stays unchanged:
@@ -41,14 +42,14 @@
 //        step and held out of its pose (Animation/RootMotion.h), and the layers' deltas are blended in order by
 //        BlendRootMotion, which blends only the root paths (the root-motion joint's translation and rotation) the layer's
 //        clip keys, as poses blend only keyed paths: a layer whose clip keys neither contributes nothing. M57
-//        (Docs/Decisions/0077-m57-ik-and-additive-layers.md decision 3A): an Additive layer is sampled at its Time and at 0,
-//        both over the rest pose, and adds the difference by its Weight (AddAnimationPose) in its place in the order; under
-//        Apply or Extract both samples are held, so it adds no planar root motion to the pose and nothing to the blended
-//        delta, and under None its root moves like any joint. The pose's joint
-//        model and skin matrices, morph weights and root motion are written to the entity's AnimationPoseComponent (added
-//        when missing), with the tick. A skeleton that is null or fails to load removes the component, and nothing below is
-//        drawn deformed. So does a pose that holds a value that is not finite (M23's milestone review: a clip or skeleton
-//        the validators accept may hold values near the float limit, whose sampling and composition overflow), which also
+//        (Docs/Decisions/0077-m57-ik-and-additive-layers.md decision 3A): an Additive layer is sampled at its Time and at
+//        0, both over the rest pose, and adds the difference by its Weight (AddAnimationPose) in its place in the order;
+//        under Apply or Extract both samples are held, so it adds no planar root motion to the pose and nothing to the
+//        blended delta, and under None its root moves like any joint. The pose's joint model and skin matrices, morph
+//        weights and root motion are written to the entity's AnimationPoseComponent (added when missing), with the tick. A
+//        skeleton that is null or fails to load removes the component, and nothing below is drawn deformed. So does a pose
+//        that holds a value that is not finite (M23's milestone review: a clip or skeleton the validators accept may hold
+//        values near the float limit, whose sampling and composition overflow), which also
 //        skips step 3, so its Transform keeps its value; the Animator's first such step logs one warning naming its entity,
 //        never again for that entity.
 //     3. With RootMotion Apply, the entity's Transform moves by the blended delta: Translation += Rotation * (Scale * delta
@@ -56,11 +57,16 @@
 //        finite: otherwise the Transform keeps its value (a looping clip whose root moves far each cycle cannot carry it past
 //        the float range), with step 2's one warning.
 //   Then each effectively enabled SkinnedMesh's finding (AnimationValidation.h's checks) is raised once per entity and code
-//   (GetDiagnostics), logged as a warning.
-//   Attaching (M41), after every Animator was stepped and posed: every BoneAttachment in canonical order is placed on its
+//   (GetDiagnostics), logged as a warning. The stepping keeps the blended local pose of each Animator whose entity holds an
+//   AnimatorIk, for the solving pass.
+//   Solving (M57), after every Animator was stepped and posed and the SkinnedMesh findings: every AnimatorIk in canonical
+//   order solves its limbs, pelvis and look-at over its Animator's local pose, probing the ground through the specification's
+//   physics, and rewrites the pose component; its state fields are written through the scene, and its ANIMATION_IK_INVALID
+//   finding is raised once per entity like the others (Scene/AnimatorIk.h's AnimatorIkPass).
+//   Attaching (M41), after every Animator was stepped, posed and solved: every BoneAttachment in canonical order is placed on its
 //   Animator's posed joint, its Transform written through the scene, and its ANIMATION_ATTACHMENT_INVALID finding raised
 //   once per entity like the others (Scene/BoneAttachments.h's BoneAttachmentPass).
-//   Dispatch, after every Animator was stepped and every attachment placed: the collected events, in (canonical entity,
+//   Dispatch, after every Animator was stepped and solved and every attachment placed: the collected events, in (canonical entity,
 //   layer, firing) order, reach the listener (SetEventListener: the session's ScriptEngine in Play; none in Simulate) as
 //   AnimationEventRecords. So every callback reads every Animator's new pose and every attachment at it, and what a callback
 //   changes (a clip started, an Animator destroyed, disabled or created, a bone switched) takes effect from the next tick
@@ -78,6 +84,7 @@ namespace Engine {
 	class AssetManager;
 	class ConstEntity;
 	class Entity;
+	class PhysicsSystem;
 	class Scene;
 
 	// The most findings a system keeps (GetDiagnostics), since a script can write a new clip every tick: past it a finding is
@@ -122,6 +129,10 @@ namespace Engine {
 		// one (PlaySessionSpecification::Assets): then no skeleton or clip loads, so no layer advances and no Animator is
 		// posed, while the phase still runs (PlaySession::GetAnimation is never null).
 		AssetManager* Assets = nullptr;
+		// M57 (decision 3G): the physics the solving pass's ground probes query (PhysicsSystem::RaycastAll), outliving the system
+		// (documented back-reference): the play session's, of the same scene, created before it (at the start and at a scene
+		// transition). Null: every probe misses.
+		const PhysicsSystem* Physics = nullptr;
 	};
 
 	class AnimationSystem
@@ -154,8 +165,9 @@ namespace Engine {
 		// dispatch.
 		void SetEventListener(IAnimationEventListener* listener);
 		// The findings raised so far, in the order raised: FindAnimationSceneIssues' codes, raised once per entity and code at
-		// run time, and M41's ANIMATION_ATTACHMENT_INVALID (FindBoneAttachmentIssues' code, Scene/BoneAttachments.h), raised
-		// once per entity whatever its cause.
+		// run time, M41's ANIMATION_ATTACHMENT_INVALID (FindBoneAttachmentIssues' code, Scene/BoneAttachments.h) and M57's
+		// ANIMATION_IK_INVALID (FindAnimatorIkIssues' code, Scene/AnimatorIk.h), each raised once per entity whatever its
+		// cause.
 		[[nodiscard]] std::span<const AnimationSceneIssue> GetDiagnostics() const;
 	private:
 		// The back-references, the diagnostics raised and the step's scratch poses (Scene/AnimationSystem.cpp).

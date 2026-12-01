@@ -63,6 +63,7 @@ Every component of the type registry, in canonical component order: the order of
 | `Animator` | Animation | Serializable, ScriptVisible, EditorVisible, Removable | Poses a skeleton from layers of animation clips, blended by their weights, each fixed step; skinned meshes on the entity and below it follow. |
 | `SkinnedMesh` | Animation | Serializable, ScriptVisible, EditorVisible, Removable | Deforms the entity's MeshRenderer mesh: its skin follows the nearest Animator on the entity or above it, and its morph targets take weights. |
 | `BoneAttachment` | Animation | Serializable, ScriptVisible, EditorVisible, Removable | Places the entity on a joint of the Animator's Skeleton (a bone), the Animator being the nearest one above the entity, each fixed step after the pose is sampled; the entity and its children draw with the skin. |
+| `AnimatorIk` | Animation | Serializable, ScriptVisible, EditorVisible, Removable | Inverse kinematics on the entity's Animator each fixed step, after its layers' pose: two-bone limbs put on targets or the ground, the pelvis lowered to the lower foot, and a head and eyes turned toward a point. |
 | `ParticleEmitter` | Particles | Serializable, ScriptVisible, EditorVisible, Removable | Emits camera-facing textured particles from the entity: a presentation-only, seeded simulation that never changes the state hash and has no gameplay collision. |
 | `ParticleLook` | Particles | Serializable, ScriptVisible, EditorVisible, Removable | How the entity's ParticleEmitter's particles look: a flipbook from a sprite sheet, rotation and spin, soft edges against the scene, alignment and HDR intensity. Presentation only, like the emitter. |
 | `IrradianceVolume` | Probes | Serializable, ScriptVisible, EditorVisible, Removable | A box of baked irradiance probes that lights the diffuse surfaces inside it with the light their surroundings bounce; lighting.bake bakes it. |
@@ -1749,6 +1750,7 @@ Script members of `Animator`:
 
 | Member | Kind | Signature | Access | Modes | Description |
 |---|---|---|---|---|---|
+| `GetJointNames` | method | `(self: Animator) -> {string}` |  | All | List the names of the Skeleton's joints in joint order (parents before their children), the names a BoneAttachment's Bone, an AnimatorIk and GetJointTransform take; it answers before the first pose. An empty list for a null Skeleton; an error names a Skeleton that does not load. |
 | `GetJointTransform` | method | `(self: Animator, joint: string) -> (vector?, Quat?)` |  | All | Read the world position and rotation of the skeleton's joint named joint in the pose of the last fixed step's AnimationSystem phase; nil, nil without a pose or such a joint, and the position with a nil rotation when a scale of 0 on the way (a clip scaling a joint to nothing) leaves the joint no rotation. |
 | `GetRootMotion` | method | `(self: Animator) -> (vector, Quat)` |  | All | Read the last fixed step's blended root motion in the entity's parent space: the translation RootMotion Apply adds to the Transform's Translation and the rotation it multiplies into Rotation; zero and identity without a pose or with RootMotion None. |
 | `Layers` | proxy field | `{{Clip: AssetRef?, Time: number, Speed: number, Weight: number, Loop: boolean, Additive: boolean}}` | read/write | All | The layers, at most eight, blended in order over the skeleton's rest pose. |
@@ -1802,6 +1804,37 @@ Script members of `BoneAttachment`:
 | `Bone` | proxy field | `string` | read/write | All | The name of a joint of the Animator's Skeleton (a bone), matched exactly as Animator:GetJointTransform matches it; empty attaches to nothing. A value a script writes holds at most 4096 bytes of text. |
 | `Offset` | proxy field | `vector` | read/write | All | The entity's position relative to the joint it attaches to, a joint of the Animator's Skeleton (a bone), in metres along the joint's axes, in the Animator entity's units. |
 | `Rotation` | proxy field | `Quat` | read/write | All | The entity's rotation relative to the joint it attaches to, a joint of the Animator's Skeleton (a bone): a unit quaternion. |
+
+## AnimatorIk
+
+Inverse kinematics on the entity's Animator each fixed step, after its layers' pose: two-bone limbs put on targets or the ground, the pelvis lowered to the lower foot, and a head and eyes turned toward a point.
+
+- Category: Animation
+- Version: 1
+- Flags: Serializable, ScriptVisible, EditorVisible, Removable
+- Requires: `Animator`
+- Excludes: none
+
+| Field | Type | Default | Range | Unit | Notes | Description |
+|---|---|---|---|---|---|---|
+| `Limbs` | `Array<AnimatorIkLimb>` | `[]` |  |  |  | At most four two-bone chains (legs, arms), solved in order after the ground placement. |
+| `LookAt` | `AnimatorIkLookAt` | `{"Head":"","Neck":"","LeftEye":"","RightEye":"","Target":null,"Position":[0,0,0],"Forward":[0,0,1],"Up":[0,1,0],"MaxYaw":70,"MaxPitch":40,"EyeMaxAngle":25,"NeckShare":0.4,"TurnSpeed":0,"Weight":1}` |  |  |  | The head, neck and eyes turned toward a point, solved after the limbs. |
+| `Ground` | `AnimatorIkGround` | `{"Pelvis":"","Layers":[],"ProbeAbove":0.5,"ProbeBelow":0.75,"FootHeight":0.08,"MaxPelvisDrop":0.4,"PelvisSpeed":1.6,"AlignToSlope":1,"Weight":1}` |  |  |  | How the grounded limbs probe the ground and how far the pelvis drops. |
+| `PelvisOffset` | `Float` | `0` | -2 to 0 | m | read-only | The pelvis's current drop toward the ground, in metres (0 or below); written by the engine only. |
+| `LookDirection` | `Vec3` | `[0,0,0]` |  |  | read-only | The direction the head looks, a unit vector in the Animator entity's space (zero before its first look); written by the engine only. |
+
+Script members of `AnimatorIk`:
+
+| Member | Kind | Signature | Access | Modes | Description |
+|---|---|---|---|---|---|
+| `Ground` | proxy field | `{Pelvis: string, Layers: {string}, ProbeAbove: number, ProbeBelow: number, FootHeight: number, MaxPelvisDrop: number, PelvisSpeed: number, AlignToSlope: number, Weight: number}` | read/write | All | How the grounded limbs probe the ground and how far the pelvis drops. A value a script writes holds at most 4096 bytes of text. |
+| `Limbs` | proxy field | `{{Root: string, Mid: string, Tip: string, Target: Entity?, Position: vector, Rotation: Quat, Pole: vector, Weight: number, RotationWeight: number, Ground: boolean}}` | read/write | All | At most four two-bone chains (legs, arms), solved in order after the ground placement. A value a script writes holds at most 4096 bytes of text. |
+| `LookAt` | proxy field | `{Head: string, Neck: string, LeftEye: string, RightEye: string, Target: Entity?, Position: vector, Forward: vector, Up: vector, MaxYaw: number, MaxPitch: number, EyeMaxAngle: number, NeckShare: number, TurnSpeed: number, Weight: number}` | read/write | All | The head, neck and eyes turned toward a point, solved after the limbs. A value a script writes holds at most 4096 bytes of text. |
+| `LookDirection` | proxy field | `vector` | read | All | The direction the head looks, a unit vector in the Animator entity's space (zero before its first look); written by the engine only. |
+| `PelvisOffset` | proxy field | `number` | read | All | The pelvis's current drop toward the ground, in metres (0 or below); written by the engine only. |
+| `SetLimbTarget` | method | `(self: AnimatorIk, limb: number, target: Entity \| vector, rotation: Quat?) -> ()` |  | All | Set the 1-based limb's goal: an Entity sets its Target with Position zero, a vector clears Target and sets the world Position; Rotation is the given one or the identity. A limb the AnimatorIk lacks, a grounded limb (its goal comes from the ground) or an entity that is not alive raises an error. |
+| `SetLimbWeight` | method | `(self: AnimatorIk, limb: number, weight: number, rotationWeight: number?) -> ()` |  | All | Set the 1-based limb's Weight, from 0 (animated) to 1 (on its goal), and its RotationWeight when given. A limb the AnimatorIk lacks or a weight outside [0, 1] raises an error. |
+| `SetLookAt` | method | `(self: AnimatorIk, target: (Entity \| vector)?, weight: number?) -> ()` |  | All | Look at an Entity (its Target, Position zero) or a world point (Target cleared), with LookAt.Weight the given one or 1; nil sets the Weight to 0, keeping the target. A weight outside [0, 1] or an entity that is not alive raises an error. |
 
 ## ParticleEmitter
 
@@ -2674,6 +2707,60 @@ Script members of `Buoyancy`:
 ## Structs
 
 The structs component fields hold, in name order.
+
+### AnimatorIkGround
+
+How an AnimatorIk's grounded limbs find the ground, and how far its pelvis drops to reach it.
+
+| Field | Type | Default | Range | Unit | Notes | Description |
+|---|---|---|---|---|---|---|
+| `Pelvis` | `String` | `""` |  |  |  | The joint lowered toward the lower foot (the hips), named as the Animator's Skeleton names it. |
+| `Layers` | `Array<String>` | `[]` |  |  |  | The physics layers the ground probes hit, by name from project settings; empty probes every layer. The character's own bodies and triggers are never ground. |
+| `ProbeAbove` | `Float` | `0.5` | 0 to 10 | m |  | How far above the animated tip a ground probe starts, in metres. |
+| `ProbeBelow` | `Float` | `0.75` | 0 to 10 | m |  | How far below the animated tip a ground probe reaches, in metres. |
+| `FootHeight` | `Float` | `0.08` | 0 to 1 | m |  | The tip joint's height above its sole, in metres: a grounded foot rests this far above the ground along its normal. |
+| `MaxPelvisDrop` | `Float` | `0.4` | 0 to 2 | m |  | The most the pelvis drops toward the lower foot, in metres. |
+| `PelvisSpeed` | `Float` | `1.6` | 0 to 100 | m/s |  | How fast the pelvis's drop eases, in metres per second; 0 drops at once. |
+| `AlignToSlope` | `Float` | `1` | 0 to 1 |  |  | How far a grounded tip's goal rotation turns from world up onto the ground's normal, from 0 (level) to 1 (along the slope). |
+| `Weight` | `Float` | `1` | 0 to 1 |  |  | How much of the ground placement applies, from 0 (none: the pelvis eases back) to 1 (all); each grounded limb's Weight multiplies it. |
+
+### AnimatorIkLimb
+
+One two-bone chain an AnimatorIk poses (a thigh, its shin and its foot; an upper arm, its forearm and its hand), put on a goal.
+
+| Field | Type | Default | Range | Unit | Notes | Description |
+|---|---|---|---|---|---|---|
+| `Root` | `String` | `""` |  |  |  | The chain's first joint (a thigh, an upper arm), named as the Animator's Skeleton names it, matched exactly. |
+| `Mid` | `String` | `""` |  |  |  | The chain's middle joint (a shin, a forearm), below Root; it bends toward Pole. |
+| `Tip` | `String` | `""` |  |  |  | The chain's last joint (a foot, a hand), below Mid; it is put on the goal. |
+| `Target` | `EntityRef` | `null` |  |  |  | The entity whose space Position and Rotation are in; none puts them in world space. Not read when the limb is grounded. |
+| `Position` | `Vec3` | `[0,0,0]` |  | m |  | The tip's goal, in metres in Target's space (in world space without a Target). Not read when the limb is grounded. |
+| `Rotation` | `Quat` | `[0,0,0,1]` |  |  |  | The tip's goal rotation in Target's space (in world space without a Target), a unit quaternion that RotationWeight reaches. Not read when the limb is grounded. |
+| `Pole` | `Vec3` | `[0,0,0]` |  |  |  | The direction the middle joint bends toward, in the Animator entity's space; zero keeps the animated bend (+Z for a straight chain). |
+| `Weight` | `Float` | `1` | 0 to 1 |  |  | How much of the solved chain replaces the animated one, from 0 (none) to 1 (all); a grounded limb's is multiplied by Ground.Weight. |
+| `RotationWeight` | `Float` | `0` | 0 to 1 |  |  | How far the tip turns to the goal's rotation, from 0 (it keeps its own, turning with its parent) to 1 (exactly); a grounded tip's goal rotation is its animated one turned onto the slope by Ground.AlignToSlope. |
+| `Ground` | `Bool` | `false` |  |  |  | Whether the goal comes from the ground under the animated tip (the AnimatorIk's Ground settings) instead of Target, Position and Rotation. |
+
+### AnimatorIkLookAt
+
+A head, with a neck above it and two eyes below it, turned toward a point within limits.
+
+| Field | Type | Default | Range | Unit | Notes | Description |
+|---|---|---|---|---|---|---|
+| `Head` | `String` | `""` |  |  |  | The head joint, named as the Animator's Skeleton names it; empty looks at nothing. |
+| `Neck` | `String` | `""` |  |  |  | The neck joint above the head, which takes NeckShare of the turn; empty for none. |
+| `LeftEye` | `String` | `""` |  |  |  | The left eye joint below the head, turned toward the point within EyeMaxAngle; empty for none. |
+| `RightEye` | `String` | `""` |  |  |  | The right eye joint below the head, turned toward the point within EyeMaxAngle; empty for none. |
+| `Target` | `EntityRef` | `null` |  |  |  | The entity whose space Position is in; none puts it in world space. |
+| `Position` | `Vec3` | `[0,0,0]` |  | m |  | The point looked at, in metres in Target's space (in world space without a Target). |
+| `Forward` | `Vec3` | `[0,0,1]` |  |  |  | The head's forward axis in the head joint's own space (the eyes take it in theirs); not zero and not parallel to Up. |
+| `Up` | `Vec3` | `[0,1,0]` |  |  |  | The head's up axis in the head joint's own space, about which it turns left and right; not zero and not parallel to Forward. |
+| `MaxYaw` | `Float` | `70` | 0 to 180 | deg |  | The most the head turns left or right of its animated forward, in degrees; beyond it the head holds there. |
+| `MaxPitch` | `Float` | `40` | 0 to 90 | deg |  | The most the head tilts up or down from its animated forward, in degrees. |
+| `EyeMaxAngle` | `Float` | `25` | 0 to 90 | deg |  | The most the eyes look away from the head's new forward, in degrees. |
+| `NeckShare` | `Float` | `0.4` | 0 to 1 |  |  | The share of the turn the neck takes, from 0 to 1; the head takes the rest. |
+| `TurnSpeed` | `Float` | `0` | 0 to 3600 | deg/s |  | How fast the look turns toward a moving point, in degrees per second; 0 turns at once. |
+| `Weight` | `Float` | `1` | 0 to 1 |  |  | How much of the solved look replaces the animated head, neck and eyes, from 0 (none) to 1 (all). |
 
 ### AnimatorLayer
 

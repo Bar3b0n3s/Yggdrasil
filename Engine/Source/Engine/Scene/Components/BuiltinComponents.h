@@ -3,6 +3,7 @@
 #include "Engine/Core/Base.h"
 #include "Engine/Reflection/TypeList.h"
 #include "Engine/Scene/Components/AnimatorComponent.h"
+#include "Engine/Scene/Components/AnimatorIkComponent.h"
 #include "Engine/Scene/Components/AudioListenerComponent.h"
 #include "Engine/Scene/Components/AudioSourceComponent.h"
 #include "Engine/Scene/Components/BoneAttachmentComponent.h"
@@ -128,7 +129,9 @@ namespace Engine {
 		// phase-2 ledger: a milestone's new components go in categories of their own after Scripting, appended in landing
 		// order, so M23, the last lander, appended this category after M21's and M22's at its merge. M41's BoneAttachment
 		// follows the SkinnedMesh (Docs/Decisions/0058-m41-bone-attachments.md decision 3; its ledger's BuiltinComponents row).
-		AnimatorComponent, SkinnedMeshComponent, BoneAttachmentComponent,
+		// M57's AnimatorIk follows the BoneAttachment (Docs/Decisions/0077-m57-ik-and-additive-layers.md decision 3C; ADR 0060's
+		// phase 10 ledger, the components row).
+		AnimatorComponent, SkinnedMeshComponent, BoneAttachmentComponent, AnimatorIkComponent,
 		// Particles (Registration/ParticlesRegistration.cpp), Probes (Registration/ProbesRegistration.cpp) and Terrain
 		// (Registration/TerrainRegistration.cpp; M26, Docs/Decisions/0037-m26-contract.md decision 4). ADR 0028's phase-3
 		// ledger: M26's components go in categories of their own after Animation, in that order; M24 adds none. M33's

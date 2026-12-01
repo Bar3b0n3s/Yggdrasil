@@ -8,6 +8,7 @@
 #include "Engine/Core/DetMath.h"
 #include "Engine/Scene/Components/AnimationPoseComponent.h"
 #include "Engine/Scene/Components/AnimatorComponent.h"
+#include "Engine/Scene/Components/AnimatorIkComponent.h"
 #include "Engine/Scene/Components/MeshRendererComponent.h"
 #include "Engine/Scene/Components/SkinnedMeshComponent.h"
 #include "Engine/Scene/Components/TransformComponent.h"
@@ -317,9 +318,11 @@ namespace Engine {
 			CHECK(kept.GetComponent<AnimationPoseComponent>().RootMotion == RootMotionDelta{});
 		}
 
-		// M57 (decision 3A): the editor's preview (PoseAnimator) builds the pose as the phase does, so an additive layer adds
-		// its difference there too: a paused Animator stepped by the phase and one posed by the preview at the same layer
-		// times hold the same joint matrices, bit for bit, and both differ from the pose without the additive layer.
+		// M57 (decisions 3A and 3D): the editor's preview (PoseAnimator) builds the pose as the phase does, so an additive layer
+		// adds its difference there too: a paused Animator stepped by the phase and one posed by the preview at the same layer
+		// times hold the same joint matrices, bit for bit, and both differ from the pose without the additive layer. The preview
+		// solves no IK: an AnimatorIk turning the hand toward a point leaves the previewed pose as it was, and its state
+		// unwritten, while the phase turns it.
 		TEST_CASE("AnimationSystem: the preview poses additive layers as the phase does and solves no IK")
 		{
 			Test::SceneTestFixture fixture(1, true);
@@ -343,9 +346,21 @@ namespace Engine {
 			REQUIRE_MESSAGE(system.has_value(), system.error().ToString());
 			(*system)->Step(SimStep::FromTick(0, FixedDelta));
 			REQUIRE(PoseAnimator(previewed, assets).has_value());
-			const std::vector<glm::mat4>& phase = stepped.GetComponent<AnimationPoseComponent>().JointModel;
+			const std::vector<glm::mat4> phase = stepped.GetComponent<AnimationPoseComponent>().JointModel;
 			CHECK(phase == previewed.GetComponent<AnimationPoseComponent>().JointModel);
 			CHECK(phase != plain.GetComponent<AnimationPoseComponent>().JointModel);
+
+			// The IK half: a look at (0, 2, 5) from the hand, solved by the phase and not by the preview.
+			AnimatorIkComponent ik;
+			ik.LookAt = AnimatorIkLookAt{ .Head = "Hand", .Position = glm::vec3(0.0f, 2.0f, 5.0f) };
+			stepped.AddComponent<AnimatorIkComponent>(ik);
+			(*system)->Step(SimStep::FromTick(1, FixedDelta));
+			previewed.AddComponent<AnimatorIkComponent>(ik);
+			REQUIRE(PoseAnimator(previewed, assets).has_value());
+			CHECK(previewed.GetComponent<AnimationPoseComponent>().JointModel == phase);
+			CHECK(previewed.GetComponent<AnimatorIkComponent>().LookDirection == glm::vec3(0.0f));
+			CHECK(stepped.GetComponent<AnimatorIkComponent>().LookDirection != glm::vec3(0.0f));
+			CHECK(stepped.GetComponent<AnimationPoseComponent>().JointModel != phase);
 		}
 
 		// M23's milestone review (Docs/Decisions/0034-m23-contract.md): a pose or a root motion that is not finite is never

@@ -8,9 +8,11 @@
 #include "Engine/Asset/AssetManager.h"
 #include "Engine/Asset/SkeletonData.h"
 #include "Engine/Core/Log.h"
+#include "Engine/Scene/AnimatorIk.h"
 #include "Engine/Scene/BoneAttachments.h"
 #include "Engine/Scene/Components/AnimationPoseComponent.h"
 #include "Engine/Scene/Components/AnimatorComponent.h"
+#include "Engine/Scene/Components/AnimatorIkComponent.h"
 #include "Engine/Scene/Components/BoneAttachmentComponent.h"
 #include "Engine/Scene/Components/RuntimeComponents.h"
 #include "Engine/Scene/Components/SkinnedMeshComponent.h"
@@ -71,9 +73,10 @@ namespace Engine {
 		}
 
 		// Step 2 of AnimationSystem.h's file comment: the pose of `animator` (on `entity`) over `skeleton` at its layers' times,
-		// with the root motion of their steps held out of it when `holdRootMotion`; `motion` receives the blended delta.
+		// with the root motion of their steps held out of it when `holdRootMotion`; `motion` receives the blended delta and
+		// `local`, when not null, the blended local pose (M57: what the solving pass solves over).
 		static AnimationPoseComponent ComputeAnimatorPose(ConstEntity entity, const AnimatorComponent& animator, const AssetRef<SkeletonData>& skeleton,
-			std::span<const AnimatorLayerStep> layers, AssetManager* assets, bool holdRootMotion, RootMotionDelta& motion)
+			std::span<const AnimatorLayerStep> layers, AssetManager* assets, bool holdRootMotion, RootMotionDelta& motion, AnimationPose* local = nullptr)
 		{
 			const AnimationPose rest = MakeRestPose(*skeleton);
 			AnimationPose pose = rest;
@@ -125,6 +128,8 @@ namespace Engine {
 				}
 				BlendAnimationPose(pose, layerPose, weight);
 			}
+			if (local != nullptr)
+				*local = pose;
 			AnimationPoseComponent result;
 			result.Skeleton = skeleton;
 			result.JointModel = ComputeJointModelTransforms(*skeleton, pose);
@@ -195,6 +200,7 @@ namespace Engine {
 	{
 		Scene* RuntimeScene = nullptr;               // documented back-reference
 		AssetManager* Assets = nullptr;              // documented back-reference, or null for a session without assets
+		const PhysicsSystem* Physics = nullptr;      // documented back-reference, or null: M57's probes miss
 		IAnimationEventListener* Listener = nullptr; // documented back-reference, or null
 		std::vector<AnimationSceneIssue> Diagnostics{};
 		// The (entity, code) findings raised, so each is raised and logged once; the codes are AnimationValidation.h's
@@ -213,6 +219,11 @@ namespace Engine {
 		// joint cache and reported entities, and the step's scratch of its new findings.
 		BoneAttachmentPass Attachments{};
 		std::vector<AnimationSceneIssue> AttachmentFindings{};
+		// M57 (Docs/Decisions/0077-m57-ik-and-additive-layers.md decision 3D): the solving pass (Scene/AnimatorIk.h), the step's
+		// blended local poses of the Animators whose entity holds an AnimatorIk, and the step's scratch of its new findings.
+		AnimatorIkPass Ik{};
+		AnimatorIkPoses IkPoses{};
+		std::vector<AnimationSceneIssue> IkFindings{};
 
 		void StepAnimator(Entity entity, const SimStep& step);
 		// Logs `what` for the Animator on `entity` once per Animator (NonFiniteLogged).
@@ -282,7 +293,11 @@ namespace Engine {
 		}
 		const bool holdRootMotion = animator.RootMotion != AnimatorRootMotion::None;
 		RootMotionDelta motion;
-		AnimationPoseComponent pose = Utils::ComputeAnimatorPose(entity, animator, skeleton, layers, Assets, holdRootMotion, motion);
+		// M57: the local pose of an Animator the solving pass poses, kept once its pose is written.
+		const bool solving = entity.HasComponent<AnimatorIkComponent>();
+		AnimationPose local;
+		AnimationPoseComponent pose =
+			Utils::ComputeAnimatorPose(entity, animator, skeleton, layers, Assets, holdRootMotion, motion, solving ? &local : nullptr);
 		pose.RootMotion = motion;
 		pose.Tick = step.Tick;
 		// M23's milestone review: a pose or root motion that is not finite is never written, and the Transform keeps its value.
@@ -293,6 +308,8 @@ namespace Engine {
 			return;
 		}
 		Utils::WritePose(entity, std::move(pose));
+		if (solving)
+			IkPoses.insert_or_assign(id, std::move(local));
 		if (animator.RootMotion == AnimatorRootMotion::Apply && motion != RootMotionDelta{})
 		{
 			const TransformComponent& current = entity.GetComponent<TransformComponent>();
@@ -330,6 +347,8 @@ namespace Engine {
 			code = AnimationNoAnimatorCode;
 		else if (issue.Code == AnimationAttachmentInvalidCode)
 			code = AnimationAttachmentInvalidCode;
+		else if (issue.Code == AnimationIkInvalidCode)
+			code = AnimationIkInvalidCode;
 		if (!RaisedIssues.emplace(issue.Entity, code).second)
 			return;
 		if (Diagnostics.size() + 1 == MaxAnimationSystemDiagnostics)
@@ -373,6 +392,7 @@ namespace Engine {
 		Scope<AnimationSystem> system = CreateScope<AnimationSystem>(ConstructionKey());
 		system->m_State->RuntimeScene = specification.RuntimeScene;
 		system->m_State->Assets = specification.Assets;
+		system->m_State->Physics = specification.Physics;
 		return system;
 	}
 
@@ -386,12 +406,16 @@ namespace Engine {
 		const bool animators = !registry.view<AnimatorComponent>().empty();
 		const bool skinned = !registry.view<SkinnedMeshComponent>().empty();
 		const bool attachments = !registry.view<BoneAttachmentComponent>().empty() || !registry.view<BoneAttachmentStateComponent>().empty();
+		// M57: an AnimatorIk requires an Animator, so without Animators the solving pass does not run and keeps no Skeleton.
+		if (!animators)
+			state.Ik.ReleaseJoints();
 		if (!animators && !skinned && !attachments)
 			return;
 
 		// Stepping: every Animator of an effectively enabled entity, in the canonical order taken now.
 		state.Events.clear();
 		state.Animators.clear();
+		state.IkPoses.clear();
 		if (animators)
 		{
 			// M43: the Animator view in canonical order, counted in EntitiesVisited.
@@ -411,8 +435,20 @@ namespace Engine {
 		if (skinned)
 			state.RaiseSkinnedMeshIssues();
 
-		// M41 (decision 3): attaching, after every Animator was posed and before the dispatch, so every callback reads every
-		// attachment at the tick's pose.
+		// M57 (decision 3D): solving, after every Animator was posed and before the attaching pass, so the attachments, the
+		// dispatch and every later reader of the tick read the solved pose. An AnimatorIk requires an Animator, so a scene
+		// without Animators holds none (its joint cache released above); the pass clears the cache itself when the scene
+		// holds Animators but no AnimatorIk.
+		if (animators)
+		{
+			state.IkFindings.clear();
+			state.Ik.Run(scene, state.Physics, step, state.IkPoses, state.IkFindings);
+			for (AnimationSceneIssue& finding : state.IkFindings)
+				state.RaiseIssue(std::move(finding));
+		}
+
+		// M41 (decision 3): attaching, after every Animator was posed (and, M57, solved) and before the dispatch, so every
+		// callback reads every attachment at the tick's pose.
 		if (attachments)
 		{
 			state.AttachmentFindings.clear();

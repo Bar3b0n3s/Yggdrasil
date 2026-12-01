@@ -30,9 +30,9 @@ Special cases (also in Tests/Data/Validation/README.md, which this generator wri
 - ASSET_MISSING.Tilemap and ASSET_TYPE_MISMATCH.Tilemap name a sprite sheet from a tilemap's palette. Sheets have no
   placeholder, so the asset manager logs nothing for them and only the validator reports them; the test declares no
   Error entry for those two codes there.
-- ANIMATION_NO_ANIMATOR, ANIMATION_SKELETON_MISMATCH and ANIMATION_ATTACHMENT_INVALID reference the meshes and
-  skeletons of generated skinned glTF files (GltfImporter version 3) by their sub-asset handles, Hash64(the .meta's
-  handle, the sub-asset key), so their .meta files fix the handles.
+- ANIMATION_NO_ANIMATOR, ANIMATION_SKELETON_MISMATCH, ANIMATION_ATTACHMENT_INVALID and ANIMATION_IK_INVALID reference
+  the meshes and skeletons of generated skinned glTF files (GltfImporter version 3) by their sub-asset handles,
+  Hash64(the .meta's handle, the sub-asset key), so their .meta files fix the handles.
 - ASSET_LOD_INVALID imports Tests/Data/Assets/Gltf/LodMismatch.gltf (MakeGltfFixtures.py) with its .meta's Lods
   FromGltf: of its Crate_LOD<n> levels, Crate_LOD2's submeshes differ from level 0's, Crate_LOD3's material differs and
   Crate_LOD5 leaves a gap, so those three are dropped (M46, Docs/Decisions/0064-m46-mesh-lods-draw-distance-and-wind.md
@@ -93,7 +93,7 @@ COMPONENT_ORDER = [
     "BoxCollider2D", "CircleCollider2D", "PolygonCollider2D", "TilemapCollider", "UiCanvas", "UiRect", "UiImage",
     "UiRawImage", "UiText", "UiLayout", "UiLayoutElement", "UiButton", "UiToggle", "UiSlider", "UiScrollView",
     "UiTextInput",
-    "Animator", "SkinnedMesh", "BoneAttachment", "ParticleEmitter", "ParticleLook", "IrradianceVolume",
+    "Animator", "SkinnedMesh", "BoneAttachment", "AnimatorIk", "ParticleEmitter", "ParticleLook", "IrradianceVolume",
     "ReflectionProbe", "PlanarReflection", "Terrain", "TerrainCollider", "Foliage", "MaterialParameters", "Fog",
     "Navigation", "NavModifier", "NavLink",
     "HingeJoint", "SliderJoint", "DistanceJoint", "FixedJoint", "WheeledVehicle", "VehicleWheel", "RenderDistance",
@@ -1228,6 +1228,24 @@ return Script.Define("Jumper", Jumper)
     item.entities[0]["Components"] = {key: item.entities[0]["Components"][key] for key in COMPONENT_ORDER
                                       if key in item.entities[0]["Components"]}
 
+    # M57 (Docs/Decisions/0077-m57-ik-and-additive-layers.md decision 3H): an AnimatorIk on the Animator posing the
+    # three-joint rig, whose limb names a joint the skeleton lacks ("Tipp", one letter from "Tip").
+    item = fixture("ANIMATION_IK_INVALID")
+    add_rigs(item)
+    limb = {"Root": "Root", "Mid": "Mid", "Tip": "Tipp", "Target": None, "Position": [0, 0, 0],
+            "Rotation": [0, 0, 0, 1], "Pole": [0, 0, 0], "Weight": 1, "RotationWeight": 0, "Ground": False}
+    look_at = {"Head": "", "Neck": "", "LeftEye": "", "RightEye": "", "Target": None, "Position": [0, 0, 0],
+               "Forward": [0, 0, 1], "Up": [0, 1, 0], "MaxYaw": 70, "MaxPitch": 40, "EyeMaxAngle": 25, "NeckShare": 0.4,
+               "TurnSpeed": 0, "Weight": 1}
+    ground = {"Pelvis": "", "Layers": [], "ProbeAbove": 0.5, "ProbeBelow": 0.75, "FootHeight": 0.08,
+              "MaxPelvisDrop": 0.4, "PelvisSpeed": 1.6, "AlignToSlope": 1, "Weight": 1}
+    item.entities.append(entity("e000000000000057", "Reacher", {
+        "Transform": transform(),
+        "Animator": {"Skeleton": hash64(rig_handle, "skin:0:Rig"), "Layers": [], "Playing": True,
+                     "RootMotion": "None"},
+        "AnimatorIk": {"Limbs": [limb], "LookAt": look_at, "Ground": ground, "PelvisOffset": 0,
+                       "LookDirection": [0, 0, 0]}}))
+
     return fixtures
 
 
@@ -1253,8 +1271,9 @@ reports: `ASSET_VERTEX_COLORS_IGNORED` since GltfImporter version 2 imports `COL
   lights) are expanded at test time.
 - `ASSET_MISSING.Tilemap` and `ASSET_TYPE_MISMATCH.Tilemap` name a sprite sheet from a tilemap's palette. Sheets have no
   placeholder, so the asset manager logs nothing for them and only the validator reports them.
-- `ANIMATION_NO_ANIMATOR`, `ANIMATION_SKELETON_MISMATCH` and `ANIMATION_ATTACHMENT_INVALID` reference the meshes and
-  skeletons of generated skinned glTF files by their sub-asset handles, so their `.meta` files fix the source handles.
+- `ANIMATION_NO_ANIMATOR`, `ANIMATION_SKELETON_MISMATCH`, `ANIMATION_ATTACHMENT_INVALID` and `ANIMATION_IK_INVALID`
+  reference the meshes and skeletons of generated skinned glTF files by their sub-asset handles, so their `.meta` files
+  fix the source handles.
 - `ASSET_LOD_INVALID` imports the generated `LodMismatch.gltf` with `Lods` `FromGltf` in its `.meta`: one level has
   other submeshes than level 0, one draws another material and one leaves a gap in the `_LOD<n>` names, so those three
   are dropped.

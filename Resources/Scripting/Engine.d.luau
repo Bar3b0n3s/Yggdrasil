@@ -379,6 +379,8 @@ export type WaterSample = {Water: Entity, Height: number, Normal: vector, Veloci
 
 -- Poses a skeleton from layers of animation clips, blended by their weights, each fixed step; skinned meshes on the entity and below it follow.
 declare extern type Animator with
+	-- List the names of the Skeleton's joints in joint order (parents before their children), the names a BoneAttachment's Bone, an AnimatorIk and GetJointTransform take; it answers before the first pose. An empty list for a null Skeleton; an error names a Skeleton that does not load. [All modes; Runtime|Test; pure/read]
+	GetJointNames: (self: Animator) -> {string}
 	-- Read the world position and rotation of the skeleton's joint named joint in the pose of the last fixed step's AnimationSystem phase; nil, nil without a pose or such a joint, and the position with a nil rotation when a scale of 0 on the way (a clip scaling a joint to nothing) leaves the joint no rotation. [All modes; Runtime|Test; pure/read]
 	GetJointTransform: (self: Animator, joint: string) -> (vector?, Quat?)
 	-- Read the last fixed step's blended root motion in the entity's parent space: the translation RootMotion Apply adds to the Transform's Translation and the rotation it multiplies into Rotation; zero and identity without a pose or with RootMotion None. [All modes; Runtime|Test; pure/read]
@@ -395,6 +397,26 @@ declare extern type Animator with
 	SetWeight: (self: Animator, layer: number, weight: number) -> ()
 	-- The skeleton the layers' clips pose; null poses nothing. [All modes; Runtime|Test; pure/read; setter mutates]
 	Skeleton: AssetRef?
+end
+
+-- Inverse kinematics on the entity's Animator each fixed step, after its layers' pose: two-bone limbs put on targets or the ground, the pelvis lowered to the lower foot, and a head and eyes turned toward a point.
+declare extern type AnimatorIk with
+	-- How the grounded limbs probe the ground and how far the pelvis drops. A value a script writes holds at most 4096 bytes of text. [All modes; Runtime|Test; pure/read; setter mutates]
+	Ground: {Pelvis: string, Layers: {string}, ProbeAbove: number, ProbeBelow: number, FootHeight: number, MaxPelvisDrop: number, PelvisSpeed: number, AlignToSlope: number, Weight: number}
+	-- At most four two-bone chains (legs, arms), solved in order after the ground placement. A value a script writes holds at most 4096 bytes of text. [All modes; Runtime|Test; pure/read; setter mutates]
+	Limbs: {{Root: string, Mid: string, Tip: string, Target: Entity?, Position: vector, Rotation: Quat, Pole: vector, Weight: number, RotationWeight: number, Ground: boolean}}
+	-- The head, neck and eyes turned toward a point, solved after the limbs. A value a script writes holds at most 4096 bytes of text. [All modes; Runtime|Test; pure/read; setter mutates]
+	LookAt: {Head: string, Neck: string, LeftEye: string, RightEye: string, Target: Entity?, Position: vector, Forward: vector, Up: vector, MaxYaw: number, MaxPitch: number, EyeMaxAngle: number, NeckShare: number, TurnSpeed: number, Weight: number}
+	-- The direction the head looks, a unit vector in the Animator entity's space (zero before its first look); written by the engine only. [All modes; Runtime|Test; pure/read]
+	LookDirection: vector
+	-- The pelvis's current drop toward the ground, in metres (0 or below); written by the engine only. [All modes; Runtime|Test; pure/read]
+	PelvisOffset: number
+	-- Set the 1-based limb's goal: an Entity sets its Target with Position zero, a vector clears Target and sets the world Position; Rotation is the given one or the identity. A limb the AnimatorIk lacks, a grounded limb (its goal comes from the ground) or an entity that is not alive raises an error. [All modes; Runtime|Test; mutates]
+	SetLimbTarget: (self: AnimatorIk, limb: number, target: Entity | vector, rotation: Quat?) -> ()
+	-- Set the 1-based limb's Weight, from 0 (animated) to 1 (on its goal), and its RotationWeight when given. A limb the AnimatorIk lacks or a weight outside [0, 1] raises an error. [All modes; Runtime|Test; mutates]
+	SetLimbWeight: (self: AnimatorIk, limb: number, weight: number, rotationWeight: number?) -> ()
+	-- Look at an Entity (its Target, Position zero) or a world point (Target cleared), with LookAt.Weight the given one or 1; nil sets the Weight to 0, keeping the target. A weight outside [0, 1] or an entity that is not alive raises an error. [All modes; Runtime|Test; mutates]
+	SetLookAt: (self: AnimatorIk, target: (Entity | vector)?, weight: number?) -> ()
 end
 
 -- An opaque immutable asset handle; resolve metadata through Assets.
@@ -752,6 +774,8 @@ declare extern type Entity with
 	AddTag: (self: Entity, tag: string) -> ()
 	-- The entity's Animator component, or nil when absent. [All modes; Runtime|Test; pure/read]
 	Animator: Animator?
+	-- The entity's AnimatorIk component, or nil when absent. [All modes; Runtime|Test; pure/read]
+	AnimatorIk: AnimatorIk?
 	-- The entity's AudioListener component, or nil when absent. [All modes; Runtime|Test; pure/read]
 	AudioListener: AudioListener?
 	-- The entity's AudioSource component, or nil when absent. [All modes; Runtime|Test; pure/read]
@@ -848,6 +872,7 @@ declare extern type Entity with
 	function GetComponent(self, name: "Animator"): Animator?
 	function GetComponent(self, name: "SkinnedMesh"): SkinnedMesh?
 	function GetComponent(self, name: "BoneAttachment"): BoneAttachment?
+	function GetComponent(self, name: "AnimatorIk"): AnimatorIk?
 	function GetComponent(self, name: "ParticleEmitter"): ParticleEmitter?
 	function GetComponent(self, name: "ParticleLook"): ParticleLook?
 	function GetComponent(self, name: "IrradianceVolume"): IrradianceVolume?

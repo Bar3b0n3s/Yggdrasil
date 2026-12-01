@@ -36,6 +36,7 @@
 #include "Engine/Renderer/PointShadowMaps.h"
 #include "Engine/Renderer/SpotShadowAtlas.h"
 #include "Engine/Scene/AnimationValidation.h"
+#include "Engine/Scene/AnimatorIk.h"
 #include "Engine/Scene/AudioSystem.h"
 #include "Engine/Scene/BoneAttachments.h"
 #include "Engine/Scene/CameraTargetValidation.h"
@@ -278,6 +279,9 @@ namespace Engine {
 			// its own (CameraTargetDiagnosticCodes).
 			RenderCameraTargetInvalidCode,
 			RenderLayerUnknownCode,
+			// M57 (Scene/AnimatorIk.h, Docs/Decisions/0077-m57-ik-and-additive-layers.md decision 3H), appended in train order (ADR
+			// 0060's phase 10 ledger: after M52's codes, the first of phase 10's), an array of its own (AnimatorIkDiagnosticCodes).
+			AnimationIkInvalidCode,
 		};
 
 		// The documentation of every code, in ValidatorCodes order (M14, ADR 0022 decision 10): Docs/Reference/Validation.md, the
@@ -651,6 +655,12 @@ namespace Engine {
 				"A RenderLayer's Layer, or a name in a CameraLayers' Layers, is not one of the project's RenderLayers.Layers: the entity draws in "
 				"Default, and the camera ignores the name.",
 				"Declare the layer with project.setSettings {patch: {RenderLayers: {Layers: [...]}}}, or correct the name." },
+			ValidationCodeInfo{ AnimationIkInvalidCode, "Warning", false,
+				"An AnimatorIk cannot pose what it names: a joint its Animator's Skeleton lacks, a limb whose Root, Mid and Tip are not a chain of "
+				"ancestors, a grounded limb without a Ground.Pelvis, a Ground.Layers name the project does not declare, or a LookAt naming a neck "
+				"or eyes without a Head; what it names is left animated.",
+				"Name the joints exactly as Animator:GetJointNames lists them, set Ground.Pelvis to the hips, declare the layer in Physics.Layers "
+				"with project.setSettings, or set LookAt.Head." },
 		};
 
 		// The code documentation lists exactly the codes, in order.
@@ -1449,7 +1459,8 @@ namespace Engine {
 
 		// The animation checks of §13.7 (M23, Scene/AnimationValidation.h): ANIMATION_NO_ANIMATOR and ANIMATION_SKELETON_MISMATCH
 		// on each SkinnedMesh they name, its mesh and skeleton loaded through the editor's asset manager, then M41's
-		// ANIMATION_ATTACHMENT_INVALID on each BoneAttachment it names (Scene/BoneAttachments.h). None is fixable.
+		// ANIMATION_ATTACHMENT_INVALID on each BoneAttachment it names (Scene/BoneAttachments.h), then M57's ANIMATION_IK_INVALID
+		// on each AnimatorIk it names, against the project's physics layers (Scene/AnimatorIk.h). None is fixable.
 		static void CheckAnimation(const EditorContext& editor, const CheckedScene& checked, std::vector<CollectedDiagnostic>& diagnostics)
 		{
 			AssetManager* assets = editor.GetEngine().GetAssetManager();
@@ -1458,6 +1469,8 @@ namespace Engine {
 			std::vector<AnimationSceneIssue> issues = FindAnimationSceneIssues(*checked.Target, *assets);
 			std::vector<AnimationSceneIssue> attachments = FindBoneAttachmentIssues(*checked.Target, *assets);
 			issues.insert(issues.end(), std::make_move_iterator(attachments.begin()), std::make_move_iterator(attachments.end()));
+			std::vector<AnimationSceneIssue> solving = FindAnimatorIkIssues(*checked.Target, *assets, checked.Layers);
+			issues.insert(issues.end(), std::make_move_iterator(solving.begin()), std::make_move_iterator(solving.end()));
 			for (AnimationSceneIssue& issue : issues)
 			{
 				DiagnosticSite site;

@@ -2,10 +2,13 @@
 
 #include "Engine/Asset/MeshData.h"
 #include "Engine/Asset/SkeletonData.h"
+#include "Engine/Core/Random.h"
 #include "Engine/Reflection/TypeRegistry.h"
 #include "Engine/Reflection/ValidationContext.h"
 #include "Engine/Scene/Components/BuiltinComponents.h"
 #include "Support/SceneTestFixture.h"
+
+#include <glm/glm.hpp>
 
 #include <cstddef>
 #include <limits>
@@ -157,6 +160,85 @@ namespace Engine {
 			CHECK(countErrors(component) == 1);
 			component.Bone = std::string("hand\xff");
 			CHECK(countErrors(component) == 1);
+		}
+
+		// M57 (Docs/Decisions/0077-m57-ik-and-additive-layers.md decisions 3A and 3C): AnimatorLayer's Additive is a Bool after
+		// Loop, false by default; the AnimatorIk follows the BoneAttachment, requires the Animator, and its type rules refuse a
+		// fifth limb, a joint name a Skeleton cannot hold, zero or parallel look axes and an empty or repeated layer name, which
+		// Generate repairs; PelvisOffset and LookDirection are read-only stored fields.
+		TEST_CASE("AnimationRegistration: a layer's Additive defaults to false, and an AnimatorIk requires an Animator and holds at most four limbs")
+		{
+			const Scope<TypeRegistry> registry = Test::CreateBuiltinRegistry();
+			const StructInfo* layer = registry->FindStruct("AnimatorLayer");
+			REQUIRE(layer != nullptr);
+			REQUIRE(layer->FindField("Additive") != nullptr);
+			CHECK(layer->FindField("Additive")->GetKind() == FieldType::Bool);
+			CHECK(layer->GetFields().back()->GetName() == "Additive");
+			CHECK_FALSE(AnimatorLayer{}.Additive);
+
+			const ComponentInfo& attachment = RequireAnimationComponent(*registry, "BoneAttachment");
+			const ComponentInfo& ik = RequireAnimationComponent(*registry, "AnimatorIk");
+			CHECK(ik.GetIndex() == attachment.GetIndex() + 1);
+			CHECK(ik.GetCategory() == "Animation");
+			CHECK(ik.GetVersion() == 1);
+			REQUIRE(ik.GetRequires().size() == 1);
+			CHECK(ik.GetRequires()[0] == registry->FindComponent("Animator"));
+			for (const std::string_view name : { "AnimatorIkLimb", "AnimatorIkLookAt", "AnimatorIkGround" })
+				CHECK(registry->FindStruct(name) != nullptr);
+			CHECK(ik.FindField("Limbs")->GetKind() == FieldType::Array);
+			CHECK(ik.FindField("LookAt")->GetKind() == FieldType::Struct);
+			CHECK(ik.FindField("Ground")->GetKind() == FieldType::Struct);
+			CHECK(ik.FindField("PelvisOffset")->GetMeta().ReadOnly);
+			CHECK(ik.FindField("LookDirection")->GetMeta().ReadOnly);
+			CHECK(registry->FindStruct("AnimatorIkLimb")->FindField("Target")->GetKind() == FieldType::EntityRef);
+			CHECK(registry->FindStruct("AnimatorIkLookAt")->FindField("MaxYaw")->GetMeta().Unit == "deg");
+
+			ResolveContext resolve;
+			resolve.Registry = registry.get();
+			const auto countErrors = [&resolve, &ik](const AnimatorIkComponent& component)
+			{
+				ValidationContext context;
+				ik.Validate(&component, resolve, context);
+				return context.GetErrorCount();
+			};
+			AnimatorIkComponent component;
+			CHECK(countErrors(component) == 0);
+			component.Limbs.resize(MaxAnimatorIkLimbs);
+			CHECK(countErrors(component) == 0);
+			component.Limbs.resize(MaxAnimatorIkLimbs + 1);
+			CHECK(countErrors(component) == 1);
+			component.Limbs.resize(1);
+			component.Limbs[0].Tip.assign(MaxSkeletonJointNameBytes + 1, 'f');
+			CHECK(countErrors(component) == 1);
+			component.Limbs[0].Tip = std::string("foot\xff");
+			CHECK(countErrors(component) == 1);
+			component.Limbs[0].Tip = "Foot";
+			for (const auto& [forward, up] : { std::pair{ glm::vec3(0.0f), glm::vec3(0.0f, 1.0f, 0.0f) }, std::pair{ glm::vec3(0.0f, 0.0f, 1.0f), glm::vec3(0.0f, 0.0f, -3.0f) },
+					 std::pair{ glm::vec3(0.0f, 0.0f, 1.0f), glm::vec3(0.0f, 1e-5f, 0.0f) } })
+			{
+				component.LookAt.Forward = forward;
+				component.LookAt.Up = up;
+				CHECK(countErrors(component) == 1);
+			}
+			component.LookAt.Forward = glm::vec3(-1.0f, 0.0f, 0.0f);
+			component.LookAt.Up = glm::vec3(0.0f, 0.0f, 1.0f);
+			CHECK(countErrors(component) == 0);
+			component.Ground.Layers = { "Default", "Default" };
+			CHECK(countErrors(component) == 1);
+			component.Ground.Layers = { "" };
+			CHECK(countErrors(component) == 1);
+
+			// Generate repairs every rule.
+			AnimatorIkComponent broken;
+			broken.Limbs.resize(MaxAnimatorIkLimbs + 2);
+			broken.Limbs[0].Root = std::string("hip\xff");
+			broken.LookAt.Forward = glm::vec3(0.0f);
+			broken.Ground.Layers = { "Rock", "", "Rock" };
+			Random random(7);
+			ik.Generate(&broken, random);
+			CHECK(countErrors(broken) == 0);
+			CHECK(broken.Limbs.size() == MaxAnimatorIkLimbs);
+			CHECK(broken.Ground.Layers == std::vector<std::string>{ "Rock" });
 		}
 	}
 
