@@ -265,6 +265,33 @@ The flagged metrics read about 2 to 4 times their kept values (the forest 0.95 t
 - **`_check_gpu_state` (finding 10).** It checks that `samples` and `kept` are counts with `kept` at most `samples`, that `keptFraction` is a number, `referenceMedianMs` and `referenceRatio` a number or null, `working` a bool and `reason` null or text; `test_perf.py`'s malformed documents hold one of each.
 - **The trailer's runs (finding 11).** The `test_hardening` perf-step case is run and logged (`bin/Reviews/P10/scratch/p10s-perf/test_hardening-perf-step.log`).
 
+**The measure** (main `b104b2ee` with p10s-firstuse and p10s-stars, merged as `d30719c4`; the Release editor rebuilt; `Perf.py --config Release` with every part; logs, captures and the editors' CPU use every minute in `bin/Reviews/P10/scratch/p10s-perf/`: `measure-run<n>.log`, `.json`, `-machine.log`, `editor-watch.log`, `measure-attempt<n>.txt`). The lead had the measure run without waiting for an idle machine, and an idle pair run if load alone failed the rule. Two attempts:
+- **Attempt 1, beside a busy game editor.** Run 1 (04:52 to 05:04 UTC): a game session's editor ran, pid 26984, `Editor.exe --automation --renderer none --headless` under the MCP bridge `Tools/MCP/run.py` (pid 32796), using one CPU core throughout (20.0 to 20.7 CPU seconds in each 20 s sample) until it closed at about 05:02, so during the look part; no machine lock was held when the run began (gate, GPU and build free). Run 2 (05:08 to 05:20): it waited 273 s for the GPU lock that the Skerries bridge held for a rendering editor (pid 43680), which closed before the run began; no other editor ran during it.
+- **Attempt 2, idle.** Run 3 (05:20 to 05:33): no other editor and no lock. Run 4 (05:33 to 05:45): it waited 10 s for a Skerries `Export.py`'s GPU lock; no other editor ran during it. No other process held a GPU lock or ran an editor beside either run.
+
+| GPU metric | run 1 | run 2 | run 3 | run 4 | the rule |
+|---|---|---|---|---|---|
+| `water/Ocean/gpuMs` | 0.633 | 0.607 | 0.610 | 0.605 | agree (4.3 %, 0.8 %); record 0.589: +3 to +8 % |
+| `reflections/Mirrors3/gpuMs` | 0.195 | 0.188 | 0.193 | 0.192 | agree (3.7 %, 0.4 %); record 0.188: 0 to +4 % |
+| `sky/Static/gpuMs` | 0.091 | 0.073 | 0.109 | 0.074 | **disagree** (24.5 %, 48.2 %); record 0.075: runs 2 and 4 -2 %, runs 1 and 3 +22 % and +46 % |
+| `sky/Turning/gpuMs` | 0.209 | 0.205 | 0.210 | 0.204 | agree (2.2 %, 2.8 %); the new reference, below |
+| `lod/Forest/gpuMs` | 0.457 | 0.476 | 0.461 | 0.510 | agree (4.3 %, 10.5 %) |
+| `water/Underwater/gpuMs` | 0.236 | 0.227 | 0.228 | 0.228 | agree (4.0 %, 0.1 %) |
+| `cameraTarget/Minimap256/gpuMs` | 0.790 | 0.724 | 0.693 | 0.759 | agree (9.2 %, 9.5 %); over its 0.5 ms budget |
+| `foliage/Landfall26k/gpuMs` | 0.276 | 0.277 | 0.269 | 0.279 | agree (0.4 %, 3.7 %) |
+| `ssr/Floor0of35/gpuMs` | 0.034 | 0.034 | 0.034 | 0.034 | agree |
+| `ssr/Floor8of35/gpuMs` | 0.075 | 0.075 | 0.075 | 0.074 | agree |
+| `ssr/Floor35of35/gpuMs` | 0.125 | 0.125 | 0.124 | 0.125 | agree |
+| `ssr/Floor8of35Half/gpuMs` | 0.060 | 0.060 | 0.060 | 0.060 | agree |
+| `fog/Fog/gpuCostMs` | 0.0036 | 0.0037 | 0.0035 | 0.0035 | agree (0.0001 and 0.0000 ms apart, within 0.02 ms) |
+
+- **The state.** Every GPU metric was working in all four runs: each kept at least 29 of its 32 samples (the foliage 6 or 7 of 8, the fog 64 of 64), at a `Bloom` median 1.00 to 1.14 times the fast value, which read 0.0559 to 0.0564 ms in the four runs. No metric was flagged, so none is listed with a reason. The busy core beside run 1 flagged nothing.
+- **The result.** In both attempts the rule holds for every GPU metric but one. `sky/Static/gpuMs` disagrees in both, in the idle pair too, so load did not cause it: it read 0.073 and 0.074 ms in runs 2 and 4 (M45's 0.075 ms) and 0.091 and 0.109 ms in runs 1 and 3, every time with 30 to 32 of 32 samples at a `Bloom` median 1.02 or 1.03 times the fast value. Two look-only runs with each sample's rows kept (`exp/detail-e1.json`, `exp/detail-e2.json`, `experiment.py`, after the measure) read 0.085 and 0.081 ms, the `Sky` row 0.070 to 0.073 ms of it, `SkyLuts` 0.004 and `SkyIbl` 0.008, steady sample to sample. So the still sky moves between runs as a whole, by up to half, in a state `Bloom` reads as fast. `Bloom` is a memory-bound pass that follows the memory clock (P4 against P8), and the still sky is the lightest frame of the capture, an ALU-bound sky pass over half the view, so the likely cause is the graphics clock, which this laptop sets per run and `Bloom` does not see. Nothing was tuned: `Docs/Backlog.md` §6's limit row now names it, and `sky/Static/gpuMs` is compared with M45's record only as a range (0.073 to 0.109 ms, within its 0.3 ms budget either way).
+- **The records.** `water/Ocean/gpuMs` reads 0.605 to 0.633 ms against M47's 0.589 (+3 to +8 %), `reflections/Mirrors3/gpuMs` 0.188 to 0.195 ms against M42's 0.188 (0 to +4 %), both within the 15 % spread; `sky/Static/gpuMs` as above.
+- **The turning sky's new reference.** At its fixed 40° elevation, `sky/Turning/gpuMs` reads 0.209 ms in run 1, its first value and its new reference (0.204 to 0.210 ms over the four runs). It is not compared with M45's figure (0.362 ms), whose samples swept the sun through daylight in a mix of power states.
+- **The minimap.** `cameraTarget/Minimap256/gpuMs` reads 0.69 to 0.79 ms in the working state, over its 0.5 ms budget: M52's row in `Docs/Backlog.md` §6 states it, warning-only as before.
+- **Other warnings, not GPU metrics:** `subScenes/Activate1500/tickMs` 16.46 to 16.87 ms (its row at M50's 17.20 ms), `foliage/Landfall26k/cpuMs` 1.36 to 1.42 ms (M49's row), and run 3's `playCopy/1000Entities` 36.08 ms (§3's row; the other runs 11.7 to 13.2 ms).
+
 ## Before phase 10 forks
 
 - [ ] Items 1 to 3 landed on main, each reviewed and its findings fixed: `p10s-firstuse`, `p10s-stars` and `p10s-perf`, last on the merged tree.
