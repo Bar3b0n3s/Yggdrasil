@@ -1205,23 +1205,26 @@ class PerfTests(unittest.TestCase):
 
     def test_the_terrain_cost_is_captured_only_when_the_game_view_drew_the_terrain_and_its_shadow_chunks(self) -> None:
         class FakeEditor:
-            def __init__(self) -> None:
+            def __init__(self, splat_map2: str | None = "5a1e5a1e5a1e5a1e") -> None:
                 self.calls: list[tuple[str, dict[str, Any]]] = []
+                self.splat_map2 = splat_map2
 
             def call(self, method: str, params: dict[str, Any], timeout: float) -> dict[str, Any]:
                 self.calls.append((method, params))
+                if method == "entity.get":
+                    return {"entity": {"components": {"Terrain": {"SplatMap2": self.splat_map2}}}}
                 return {}
 
         class FixedSamples(Perf.Capture):
             shadow_chunks = 340
-            runs = 0
+            sessions: list[tuple[dict[str, Any], dict[str, Any]]] = []
 
-            def terrain_samples(self, client: Any) -> tuple[list[perf.GpuSample], list[perf.GpuSample],
-                                                            dict[str, Any]]:
-                self.runs += 1
-                layers = (samples((1.25, 0.06), (1.5, 0.06), (1.375, 0.06)) if self.runs == 1 else
-                          samples((1.0, 0.06), (1.125, 0.06), (1.0, 0.06)))
-                return (samples((0.25, 0.06), (0.5, 0.06), (0.375, 0.06)), layers,
+            def terrain_samples(self, client: Any, eight: dict[str, Any], four: dict[str, Any]) -> tuple[
+                    list[perf.GpuSample], list[perf.GpuSample], list[perf.GpuSample], dict[str, Any]]:
+                self.sessions = [*self.sessions, (eight, four)]
+                return (samples((0.25, 0.06), (0.5, 0.06), (0.375, 0.06)),
+                        samples((1.25, 0.06), (1.5, 0.06), (1.375, 0.06)),
+                        samples((1.0, 0.06), (1.125, 0.06), (1.0, 0.06)),
                         {"terrainChunks": 120, "terrainShadowChunks": self.shadow_chunks, "terrainShadowDraws": 40})
 
         with tempfile.TemporaryDirectory() as directory:
@@ -1237,12 +1240,14 @@ class PerfTests(unittest.TestCase):
             methods = [method for method, _ in editor.calls]
             self.assertEqual(methods[0], "terrain.importHeightmap")
             self.assertEqual(methods.count("terrain.edit"), 7)
-            # The baseline keeps the first four layers, none Triplanar, without the second splat map.
-            update = next(params for method, params in editor.calls if method == "entity.update")
-            baseline = update["components"]["Terrain"]
-            self.assertEqual(len(baseline["Layers"]), 4)
-            self.assertIsNone(baseline["SplatMap2"])
-            self.assertEqual(capture.runs, 2)
+            # One session of the two sets: the eight layers over the second splat map the strokes made, and the
+            # baseline with the first four layers, none Triplanar, without the second splat map.
+            self.assertEqual(len(capture.sessions), 1)
+            eight, four = capture.sessions[0]
+            self.assertEqual(eight, {"Layers": Perf.terrain_layers(), "SplatMap2": "5a1e5a1e5a1e5a1e"})
+            self.assertEqual(len(four["Layers"]), 4)
+            self.assertEqual([layer["Triplanar"] for layer in four["Layers"]], [False] * 4)
+            self.assertIsNone(four["SplatMap2"])
 
             hidden = FixedSamples(Console(json_mode=True), engine_client, "vulkan")
             hidden.shadow_chunks = 0
@@ -1251,6 +1256,56 @@ class PerfTests(unittest.TestCase):
             self.assertEqual(hidden.metrics, [])
             self.assertEqual(len(hidden.warnings), 1)
             self.assertIn("0 shadow chunks", hidden.warnings[0])
+
+            # Strokes that made no second splat map leave nothing to measure.
+            unpainted = FixedSamples(Console(json_mode=True), engine_client, "vulkan")
+            unpainted.terrain_cost(FakeEditor(splat_map2=None), Path(directory))
+            self.assertEqual(unpainted.sessions, [])
+            self.assertIsNone(unpainted.finish_gpu_metrics())
+            self.assertEqual(len(unpainted.warnings), 1)
+            self.assertIn("SplatMap2", unpainted.warnings[0])
+
+    def test_the_terrain_cost_alternates_its_two_sets_run_by_run_in_one_session(self) -> None:
+        # The Layers8 fix (Docs/Decisions/0074-m54-terrain-for-islands.md): two sessions in turn left the four-layer
+        # baseline's samples in a slower GPU state, run after run; in one session that switches the play scene's
+        # terrain before each run, both sets are taken in the same state.
+        class AlternatingEditor:
+            def __init__(self) -> None:
+                self.calls: list[tuple[str, dict[str, Any]]] = []
+                self.layers = 0
+
+            def call(self, method: str, params: dict[str, Any], timeout: float) -> dict[str, Any]:
+                self.calls.append((method, params))
+                if method == "entity.update":
+                    self.layers = len(params["components"]["Terrain"]["Layers"])
+                if method != "stats.get":
+                    return {}
+                rows = 1.0 if self.layers == 8 else 0.75
+                return {"views": [{"name": "game", "gpuAvailable": True, "terrainChunks": 120, "passes": [
+                    {"name": "TerrainShadows", "gpuAvailable": True, "gpuMilliseconds": 0.125},
+                    {"name": "TerrainDepthNormal", "gpuAvailable": True, "gpuMilliseconds": rows / 2},
+                    {"name": "TerrainForward", "gpuAvailable": True, "gpuMilliseconds": rows / 2},
+                    {"name": "Bloom", "gpuAvailable": True, "gpuMilliseconds": 0.0625}]}]}
+
+        editor = AlternatingEditor()
+        capture = Perf.Capture(Console(json_mode=True), engine_client, "vulkan")
+        eight = {"Layers": Perf.terrain_layers(), "SplatMap2": "5a1e5a1e5a1e5a1e"}
+        four = {"Layers": Perf.terrain_layers()[:4], "SplatMap2": None}
+        shadows, eights, fours, view = capture.terrain_samples(editor, eight, four)
+        self.assertEqual(shadows, samples(*([(0.125, 0.0625)] * Perf.LOOK_SAMPLES)))
+        self.assertEqual(eights, samples(*([(1.0, 0.0625)] * Perf.LOOK_SAMPLES)))
+        self.assertEqual(fours, samples(*([(0.75, 0.0625)] * Perf.LOOK_SAMPLES)))
+        self.assertEqual(view["terrainChunks"], 120)
+        methods = [method for method, _ in editor.calls]
+        self.assertEqual(methods[:2], ["play.start", "play.step"])
+        self.assertEqual(methods[-1], "play.stop")
+        self.assertEqual(methods.count("play.start"), 1)
+        # Each run: the play scene's terrain set, then the run's rendered ticks and its stats, eight and four in turn.
+        runs = [params for method, params in editor.calls if method == "entity.update"]
+        self.assertEqual(len(runs), 2 * Perf.LOOK_SAMPLES)
+        self.assertEqual([run["components"]["Terrain"] for run in runs], [eight, four] * Perf.LOOK_SAMPLES)
+        self.assertTrue(all(run["target"] == "play" and run["entity"] == Perf.TERRAIN_ENTITY for run in runs))
+        self.assertEqual(methods[2:-1], ["entity.update", "play.step", "stats.get"] * (2 * Perf.LOOK_SAMPLES))
 
     def test_the_capture_reads_scene_names_gpu_passes_and_the_device_line(self) -> None:
         self.assertEqual(Perf.scene_name("Assets/Scenes/Golden/Bloom.scene"), "Golden/Bloom")

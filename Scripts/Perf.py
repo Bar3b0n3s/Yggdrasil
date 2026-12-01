@@ -134,18 +134,20 @@ against the zones' median, the medians of FOLIAGE_PLAY_STARTS warm pairs of lock
 and an empty scene, after one discarded, and the seconds and polygons of one navigation.bake of the scene (cells of
 0.5 m).
 
-Then (M54, Docs/Decisions/0074-m54-terrain-for-islands.md decision 3L and its W54.4 record; the "terrain" part) another
---headless-game-view editor at 1920 x 1080 imports a generated 1,025 x 1,025 ridged RAW heightmap (TERRAIN_RESOLUTION
-samples a side over 1 km, TERRAIN_HEIGHT_SCALE high, written beside the copy's Assets/) and generates
-Assets/Perf/Terrain1025.scene: the terrain with eight layers over its two splat maps (terrain.edit paints layers 1 to 7,
-which makes both), two of them Triplanar past a TriplanarSlope of 35 degrees, under a sun 15 degrees high with four
-cascades out to 400 m, seen across the island from its southern edge, the bloom on for the reference row; and in a
-lockstep session it measures, from the same GPU samples (below):
-  - terrain/Shadows/gpuMs (budget 0.5 ms): the game view's TerrainShadows row, the terrain's chunks drawn into the four
-    cascades;
+Then (M54, Docs/Decisions/0074-m54-terrain-for-islands.md decision 3L, its W54.4 record and the Layers8 fix; the
+"terrain" part) another --headless-game-view editor at 1920 x 1080 imports a generated 1,025 x 1,025 ridged RAW
+heightmap (TERRAIN_RESOLUTION samples a side over 1 km, TERRAIN_HEIGHT_SCALE high, written beside the copy's Assets/)
+and generates Assets/Perf/Terrain1025.scene: the terrain with eight layers over its two splat maps (terrain.edit paints
+layers 1 to 7, which makes both), two of them Triplanar past a TriplanarSlope of 35 degrees, under a sun 15 degrees high
+with four cascades out to 400 m, seen across the island from its southern edge, the bloom on for the reference row; and
+in one lockstep session it measures, from GPU samples (below):
+  - terrain/Shadows/gpuMs (budget 0.5 ms): the game view's TerrainShadows row of the eight-layer runs, the terrain's
+    chunks drawn into the four cascades;
   - terrain/Layers8/gpuCostMs (budget 0.3 ms): the TerrainDepthNormal and TerrainForward rows with the eight layers,
     less the median of the same rows once the terrain keeps its first four layers, none Triplanar, and no SplatMap2
-    (the four-layer path), fog/Fog/gpuCostMs's cost form;
+    (the four-layer path), fog/Fog/gpuCostMs's cost form; the two sets alternate run by run in the one session (the
+    play scene's Terrain switched before each run), so both are taken in the same GPU state (the Layers8 fix: taken in
+    two sessions in turn, the baseline's samples fell in a slower state, capture after capture);
 captured only when the game view drew the terrain's chunks and its shadow chunks.
 
 A GPU sample (Docs/Decisions/0073-phase-10-setup-follow-ups.md decision 1 item 3 and its p10s-perf record) is the game
@@ -1342,30 +1344,40 @@ class Capture:
         self.console.print(f"  {FOLIAGE_SCENE}: navigation.bake {seconds:.1f} s ({agents}; "
                            f"{len(baked.get('skippedBodies', []))} skipped bodies)")
 
-    def terrain_samples(self, client: Any) -> tuple[list[perf.GpuSample], list[perf.GpuSample], dict[str, Any]]:
+    def terrain_samples(self, client: Any, eight: dict[str, Any], four: dict[str, Any]) -> tuple[
+            list[perf.GpuSample], list[perf.GpuSample], list[perf.GpuSample], dict[str, Any]]:
         """The terrain part's GPU samples of one lockstep session of the open scene (module docstring): after
-        LOOK_WARM_UP_TICKS rendered ticks, LOOK_SAMPLES runs of LOOK_SAMPLE_TICKS rendered ticks, each the game view's
-        TERRAIN_SHADOWS_PASSES sample and its TERRAIN_LAYERS_PASSES sample of the same frame, and the last game view."""
+        LOOK_WARM_UP_TICKS rendered ticks, LOOK_SAMPLES rounds, each two runs of LOOK_SAMPLE_TICKS rendered ticks, the
+        play scene's terrain given the Terrain values `eight` before the first run and `four` before the second
+        (entity.update of the play scene), so the two sets alternate through one GPU state. Returns the eight-layer
+        runs' TERRAIN_SHADOWS_PASSES samples, the eight-layer and the four-layer runs' TERRAIN_LAYERS_PASSES samples,
+        and the last eight-layer run's game view."""
         shadows: list[perf.GpuSample] = []
-        layers: list[perf.GpuSample] = []
+        eights: list[perf.GpuSample] = []
+        fours: list[perf.GpuSample] = []
         view: dict[str, Any] = {}
         self.call(client, "play.start", {"lockstep": True})
         try:
             self.call(client, "play.step", {"ticks": LOOK_WARM_UP_TICKS, "render": "Every"},
                       timeout=STEP_TIMEOUT_SECONDS)
             for _ in range(LOOK_SAMPLES):
-                self.call(client, "play.step", {"ticks": LOOK_SAMPLE_TICKS, "render": "Every"},
-                          timeout=STEP_TIMEOUT_SECONDS)
-                view = game_view(self.call(client, "stats.get", {}))
-                shadow = gpu_sample(view, TERRAIN_SHADOWS_PASSES, TERRAIN_SHADOWS_PASSES)
-                layered = gpu_sample(view, TERRAIN_LAYERS_PASSES, TERRAIN_LAYERS_PASSES)
-                if shadow is not None:
-                    shadows.append(shadow)
-                if layered is not None:
-                    layers.append(layered)
+                for terrain, layers, first in ((eight, eights, True), (four, fours, False)):
+                    self.call(client, "entity.update",
+                              {"entity": TERRAIN_ENTITY, "target": "play", "components": {"Terrain": terrain}})
+                    self.call(client, "play.step", {"ticks": LOOK_SAMPLE_TICKS, "render": "Every"},
+                              timeout=STEP_TIMEOUT_SECONDS)
+                    run_view = game_view(self.call(client, "stats.get", {}))
+                    layered = gpu_sample(run_view, TERRAIN_LAYERS_PASSES, TERRAIN_LAYERS_PASSES)
+                    if layered is not None:
+                        layers.append(layered)
+                    if first:
+                        view = run_view
+                        shadow = gpu_sample(run_view, TERRAIN_SHADOWS_PASSES, TERRAIN_SHADOWS_PASSES)
+                        if shadow is not None:
+                            shadows.append(shadow)
         finally:
             self.call(client, "play.stop", {})
-        return shadows, layers, view
+        return shadows, eights, fours, view
 
     def terrain_cost(self, client: Any, project: Path) -> None:
         """terrain/Shadows/gpuMs and terrain/Layers8/gpuCostMs (module docstring) over the island generated in the
@@ -1384,12 +1396,15 @@ class Capture:
             for stroke in terrain_paint_strokes():
                 self.call(client, "terrain.edit", stroke, timeout=STEP_TIMEOUT_SECONDS)
             self.call(client, "scene.save", {}, timeout=STEP_TIMEOUT_SECONDS)
-            shadows, eight, view = self.terrain_samples(client)
-            # The four-layer baseline: the first four layers, none Triplanar, and no second splat map; the edit stays
-            # unsaved.
-            self.call(client, "entity.update", {"entity": TERRAIN_ENTITY, "components": {
-                "Terrain": {"Layers": terrain_layers()[:4], "SplatMap2": None}}})
-            _, four, _ = self.terrain_samples(client)
+            # The eight layers over the second splat map the strokes made, and the four-layer baseline: the first four
+            # layers, none Triplanar, and no second splat map; the play scene alternates them.
+            saved = self.call(client, "entity.get", {"entity": TERRAIN_ENTITY, "components": ["Terrain"]})
+            splat_map2 = saved.get("entity", {}).get("components", {}).get("Terrain", {}).get("SplatMap2")
+            if splat_map2 is None:
+                raise ValueError("the paint strokes made no SplatMap2")
+            shadows, eight, four, view = self.terrain_samples(
+                client, {"Layers": terrain_layers(), "SplatMap2": splat_map2},
+                {"Layers": terrain_layers()[:4], "SplatMap2": None})
         except (self.engine_client.EngineError, OSError, ValueError) as error:
             detail = (f"{error.method}: {error.detail}" if isinstance(error, self.engine_client.EngineError)
                       else str(error))
