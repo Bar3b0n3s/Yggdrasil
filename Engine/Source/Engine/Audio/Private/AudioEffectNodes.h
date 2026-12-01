@@ -32,7 +32,8 @@
 // processed frames, each block at the value its end reaches.
 //
 // Failure: a node whose output holds a non-finite sample clears its state and writes silence for that call, counting it in
-// the engine's effect resets (AudioEngineStats::EffectResets).
+// the engine's effect resets (AudioEngineStats::EffectResets). The reverb checks verblib's own output, before its wet
+// scales it, so a non-finite input resets it at a wet of 0 too.
 //
 // Thread safety: Create, Request, Reset, Flush and the destructor on the main thread; the process callbacks on the thread
 // that reads the graph. Not copyable or movable: miniaudio keeps each node's address.
@@ -279,7 +280,8 @@ namespace Engine {
 		static void OnProcess(ma_node* node, const float** framesIn, ma_uint32* frameCountIn, float** framesOut, ma_uint32* frameCountOut);
 		// The mixing thread: clears verblib's state and takes `settings` at once.
 		void Restart(const AudioReverbSettings& settings);
-		void Process(const float* input, float* output, uint32_t frames);
+		// Returns false when verblib's output (before the wet scales it) held a non-finite sample.
+		[[nodiscard]] bool Process(const float* input, float* output, uint32_t frames);
 		void ApplyToVerblib(const AudioReverbSettings& settings);
 	private:
 		AudioNodeHeader<AudioReverbNode> m_Header{};

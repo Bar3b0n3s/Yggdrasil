@@ -3,6 +3,7 @@
 
 #include "EditorCore/Play/EditorPlayController.h"
 #include "Engine/Core/Random.h"
+#include "Engine/Scene/Components/AudioSourceComponent.h"
 #include "Engine/Scene/Components/CharacterControllerComponent.h"
 #include "Engine/Scene/Components/TransformComponent.h"
 #include "Engine/Scene/Components/SubSceneComponent.h"
@@ -103,6 +104,21 @@ namespace Engine {
 			// M50 (Docs/Decisions/0069-m50-island-scenes-in-one-world.md decision 6): the Island anchor's requests, whatever the
 			// order (a load leaves it Preparing, an unload cancels it), and its receiver and read-only fields refused. The anchor is
 			// disabled, so no SubScenes phase prepares it.
+			// M56 (Docs/Decisions/0076-m56-audio-effects-and-ambience.md decision 6): the group filters' and sends' arguments,
+			// refused before the mixer (this session has no audio engine: valid calls are checked and ignored), and AudioSource:Play's
+			// offset, refused before the source is reached (its valid offsets need an audio system, AudioBindings' cases).
+			const std::array<std::string_view, 10> invalidFilters = { "{ LowPass = 5 }", "{ HighPass = 20001 }", "{ LowPass = 0/0 }",
+				"{ HighPass = -1 }", "{ Seconds = -1 }", "{ Seconds = 61 }", "{ Seconds = 0/0 }", "{ Q = 1 }", "{ LowPass = '500' }", "500" };
+			const std::array<std::string_view, 4> validFilters = { "{}", "{ LowPass = 500 }", "{ HighPass = 10, LowPass = 20000 }", "{ LowPass = 800, Seconds = 60 }" };
+			AddFuzzFamily(cases, "Audio.SetGroupFilter", "Audio.SetGroupFilter('Ambience', @)", invalidFilters, validFilters);
+			const std::array<std::string_view, 3> sendLevels = { "0", "0.5", "1" };
+			AddFuzzFamily(cases, "Audio.SetGroupSend", "Audio.SetGroupSend('Sfx', @)", invalidNumbers, sendLevels);
+			const std::array<std::string_view, 4> invalidGroups = { "'Wind'", "{}", "nil", "true" };
+			const std::array<std::string_view, 4> groups = { "'Music'", "'Sfx'", "'Ui'", "'Ambience'" };
+			AddFuzzFamily(cases, "Audio.GetGroupFilter", "Audio.GetGroupFilter(@)", invalidGroups, groups);
+			AddFuzzFamily(cases, "Audio.GetGroupSend", "Audio.GetGroupSend(@)", invalidGroups, groups);
+			const std::array<std::string_view, 7> invalidOffsets = { "-1", "0/0", "math.huge", "3601", "'1'", "{}", "true" };
+			AddFuzzFamily(cases, "AudioSource:Play", "radio:Play(@)", invalidOffsets, std::span<const std::string_view>{});
 			cases.push_back({ "SubScene:Load", "anchor:Load(); assert(anchor.State == 'Preparing')", {}, true });
 			cases.push_back({ "SubScene:Unload", "anchor:Unload(); assert(anchor.State == 'Unloaded')", {}, true });
 			cases.push_back({ "wrong sub-scene receiver", "anchor.Load(dynamic)", "SubScene:Load" });
@@ -162,7 +178,7 @@ namespace Engine {
 							   "local kinematic = Scene.FindByName('Kinematic').RigidBody\n"
 							   "local fixed = Scene.FindByName('Fixed').RigidBody\n"
 							   "local character = Scene.FindByName('Character').CharacterController\n"
-							   "local saved = Scene.FindByName('Keeper'):GetScript(); local k = {} / 4; local water = Scene.FindByName('Pool').Water; local anchor = Scene.FindByName('Island').SubScene\n"
+							   "local saved = Scene.FindByName('Keeper'):GetScript(); local k = {} / 4; local water = Scene.FindByName('Pool').Water; local anchor = Scene.FindByName('Island').SubScene; local radio = Scene.FindByName('Radio').AudioSource\n"
 							   "{}\nreturn true",
 				magnitude, item.Statement);
 		}
@@ -350,6 +366,8 @@ return true
 			// M47: the water proxy's receiver, a Rectangle at the origin with the default 20 x 20 m footprint, 5 m deep with 10 m
 			// of headroom, whose volume holds Fixed and, on its boundary, Dynamic (it floats nothing: no entity has a Buoyancy).
 			edit.CreateEntity("Pool").AddComponent<WaterComponent>(WaterComponent{ .Shape = WaterShape::Rectangle });
+			// M56: AudioSource:Play's receiver, a source without a clip.
+			edit.CreateEntity("Radio").AddComponent<AudioSourceComponent>();
 			// M50: the sub-scene proxy's receiver, a disabled Manual anchor, which no SubScenes phase prepares.
 			const Entity island = edit.CreateEntity("Island");
 			island.AddComponent<SubSceneComponent>();

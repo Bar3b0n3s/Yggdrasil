@@ -2,9 +2,12 @@
 #include "Engine/Scene/AudioSystem.h"
 
 #include "Engine/Core/Assert.h"
+#include "Engine/Core/Hash.h"
 #include "Engine/Core/Log.h"
 #include "Engine/Scene/Components/AudioListenerComponent.h"
+#include "Engine/Scene/Components/AudioReverbZoneComponent.h"
 #include "Engine/Scene/Components/AudioSourceComponent.h"
+#include "Engine/Scene/Components/AudioSourceEffectsComponent.h"
 #include "Engine/Scene/Components/RuntimeComponents.h"
 #include "Engine/Scene/Entity.h"
 #include "Engine/Scene/Private/AudioClipRegistry.h"
@@ -25,8 +28,6 @@
 namespace Engine {
 
 	namespace {
-
-		constexpr std::array<AudioGroup, AudioGroupCount> AllAudioGroups = { AudioGroup::Music, AudioGroup::Sfx, AudioGroup::Ui, AudioGroup::Ambience };
 
 		// The speed of sound in air in metres per second (the engine's Doppler model uses the same): a world position that
 		// moves this fast or faster in one frame jumped (ComputeVelocity).
@@ -125,9 +126,19 @@ namespace Engine {
 			return std::max(value, minimum);
 		}
 
-		// The engine settings of an AudioSource (§10.2). Registry validation keeps authored values in range; values a runtime
-		// system wrote directly are clamped into the engine's ranges (AudioTypes.h) instead of failing every update.
-		static AudioVoiceSettings MakeVoiceSettings(const AudioSourceComponent& source)
+		// M56: a filter cutoff in the engine's range: off for 0, a negative or a non-finite value, else MinAudioFilterHz to
+		// MaxAudioFilterHz.
+		static float ClampCutoff(float cutoff)
+		{
+			if (!std::isfinite(cutoff) || cutoff <= 0.0f)
+				return 0.0f;
+			return std::clamp(cutoff, MinAudioFilterHz, MaxAudioFilterHz);
+		}
+
+		// The engine settings of an AudioSource and its AudioSourceEffects (M56; null without one) (§10.2). Registry
+		// validation keeps authored values in range; values a runtime system wrote directly are clamped into the engine's
+		// ranges (AudioTypes.h) instead of failing every update.
+		static AudioVoiceSettings MakeVoiceSettings(const AudioSourceComponent& source, const AudioSourceEffectsComponent* effects)
 		{
 			AudioVoiceSettings settings;
 			settings.Group = IsValidAudioGroup(source.Group) ? source.Group : AudioGroup::Sfx;
@@ -141,7 +152,47 @@ namespace Engine {
 			spatialization.MaxDistance = ClampFiniteAbove(source.MaxDistance, spatialization.MinDistance, std::max(50.0f, spatialization.MinDistance));
 			spatialization.Rolloff = ClampFiniteAbove(source.Rolloff, 0.0f, 1.0f);
 			spatialization.DopplerFactor = ClampFiniteAbove(source.DopplerFactor, 0.0f, 1.0f);
+			if (effects != nullptr)
+			{
+				settings.Filter = AudioFilterSettings{ .LowPass = ClampCutoff(effects->LowPass), .HighPass = ClampCutoff(effects->HighPass) };
+				settings.ReverbSend = std::isfinite(effects->ReverbSend) ? std::clamp(effects->ReverbSend, 0.0f, MaxAudioReverbSend) : 1.0f;
+			}
 			return settings;
+		}
+
+		// M56: `seconds` of a clip at `sampleRate` in its frames, rounded half up; 0 for a negative or non-finite value, and at
+		// most MaxAudioStartOffsetSeconds (an offset a runtime system wrote past it is clamped, so the frame always fits).
+		static uint64_t SecondsToFrames(double seconds, uint32_t sampleRate)
+		{
+			if (!std::isfinite(seconds) || seconds <= 0.0)
+				return 0;
+			const double clamped = std::min(seconds, static_cast<double>(MaxAudioStartOffsetSeconds));
+			return static_cast<uint64_t>(std::floor(clamped * static_cast<double>(sampleRate) + 0.5));
+		}
+
+		// M56 (AudioSystem.h "Sources"): the frame of `clip` a source's voice starts at: `offsetSeconds` (PlayAt), else
+		// RandomStartOffset's Hash64(entity UUID, clip handle) modulo the clip's frames, else StartOffset; modulo the clip's
+		// frames for a looping source. Nullopt for a once-played source whose frame is at or past the clip's end.
+		static std::optional<uint64_t> ComputeStartFrame(UUID entity, AssetHandle clipHandle, const AudioClipData& clip, bool loop,
+			const AudioSourceEffectsComponent* effects, std::optional<double> offsetSeconds)
+		{
+			const uint64_t length = clip.FrameCount;
+			uint64_t frame = 0;
+			if (offsetSeconds.has_value())
+				frame = SecondsToFrames(*offsetSeconds, clip.SampleRate);
+			else if (effects != nullptr && effects->RandomStartOffset)
+				frame = length > 0 ? Hash64(entity.GetValue(), clipHandle.GetValue()) % length : 0;
+			else if (effects != nullptr)
+				frame = SecondsToFrames(static_cast<double>(effects->StartOffset), clip.SampleRate);
+			if (frame == 0)
+				return 0;
+			if (length == 0)
+				return std::nullopt;
+			if (loop)
+				return frame % length;
+			if (frame >= length)
+				return std::nullopt;
+			return frame;
 		}
 
 		// The stealing priority of a source's voice, decided by its group when the voice starts (AudioSystem.h).
@@ -186,7 +237,14 @@ namespace Engine {
 		// Mix initialization can precede voice startup; either path restores the captured host mix on destruction.
 		bool MixInitialized = false;
 		bool Started = false;
-		std::array<float, AudioGroupCount> RecordedGroupVolumes{ MakeDefaultAudioMix().Volumes };
+		// The engine's mix InitializeMix recorded (M56: volumes, filters and sends), restored at destruction.
+		AudioMix RecordedMix = MakeDefaultAudioMix();
+		// M56 (AudioSystem.h "Reverb"): where the listener was heard at the last Start or Update, the zones of the last
+		// blend (canonical order, kept to reuse their capacity) and the blend.
+		glm::vec3 HeardPosition{ 0.0f };
+		std::vector<entt::entity> Zones;
+		std::vector<AudioReverbZoneSample> ZoneSamples;
+		AudioReverbBlend Reverb{};
 
 		// The registry signals of AudioSystem.h (connected by the constructor, disconnected by the destructor). A source
 		// created after Start gets a runtime that the next Update starts when it is PlayOnStart (AudioSourceRuntime::Enabled);
@@ -210,10 +268,11 @@ namespace Engine {
 		void ApplyPauses();
 		// The runtime of `entity`'s source, added when missing.
 		[[nodiscard]] AudioSourceRuntime& GetRuntime(Entity entity);
-		// Starts the voice of the source on `entity` from the beginning of its clip, at `transform`; nothing for a null Clip
-		// ("null plays nothing"). Errors: those of AcquireClip and AudioEngine::PlayVoice.
+		// Starts the voice of the source on `entity` at its start frame (Utils::ComputeStartFrame, over `offsetSeconds` when
+		// given), at `transform`; nothing for a null Clip ("null plays nothing") or a once-played start frame past the clip's
+		// end. Errors: those of AcquireClip and AudioEngine::PlayVoice.
 		[[nodiscard]] Status StartSourceVoice(Entity entity, const AudioSourceComponent& source, AudioSourceRuntime& runtime,
-			const AudioVoiceTransform& transform);
+			const AudioVoiceTransform& transform, std::optional<double> offsetSeconds = std::nullopt);
 		// The pose of the source on `entity` with the given world matrix and velocity.
 		[[nodiscard]] static AudioVoiceTransform MakeSourceTransform(const glm::mat4& world, const glm::vec3& velocity);
 		// The validated source of an AudioSource method's entity. Errors: InvalidArgument for an invalid entity, one of another
@@ -223,6 +282,10 @@ namespace Engine {
 		void UpdateListener(double deltaSeconds);
 		// One source's part of Update.
 		void UpdateSource(Entity entity, AudioSourceComponent& source, double deltaSeconds);
+		// M56: blends the effectively enabled zones at HeardPosition and sets the engine's reverb over `rampFrames`.
+		void UpdateReverb(uint64_t rampFrames);
+		// Play and PlayAt (M56): the source restarted at its start frame, over `offsetSeconds` when given.
+		[[nodiscard]] Status PlaySource(Entity entity, std::optional<double> offsetSeconds);
 	};
 
 	void AudioSystem::State::OnSourceConstructed(entt::registry& registry, entt::entity entity)
@@ -275,7 +338,7 @@ namespace Engine {
 	}
 
 	Status AudioSystem::State::StartSourceVoice(Entity entity, const AudioSourceComponent& source, AudioSourceRuntime& runtime,
-		const AudioVoiceTransform& transform)
+		const AudioVoiceTransform& transform, std::optional<double> offsetSeconds)
 	{
 		ReleaseVoice(runtime.Voice);
 		runtime.Clip = source.Clip.GetHandle();
@@ -283,9 +346,21 @@ namespace Engine {
 			return {};
 
 		ENGINE_TRY_ASSIGN(const AudioClipHandle clip, Clips.Acquire(runtime.Clip));
+		const AudioSourceEffectsComponent* effects = entity.TryGetComponent<AudioSourceEffectsComponent>();
 		AudioVoiceDescription description;
 		description.Clip = clip;
-		description.Settings = Utils::MakeVoiceSettings(source);
+		description.Settings = Utils::MakeVoiceSettings(source, effects);
+		// M56: the start frame in the clip's own frames, from the clip the voice plays (the placeholder's for a missing one).
+		const ResolvedAudioClip resolved = Clips.Resolve(runtime.Clip);
+		const std::optional<uint64_t> startFrame = resolved.Data != nullptr
+			? Utils::ComputeStartFrame(entity.GetUUID(), runtime.Clip, *resolved.Data, description.Settings.Loop, effects, offsetSeconds)
+			: std::optional<uint64_t>(0);
+		if (!startFrame.has_value())
+		{
+			runtime.Settings = description.Settings;
+			return {};
+		}
+		description.StartFrame = *startFrame;
 		if (Utils::IsFiniteVector(transform.Position) && Utils::IsFiniteVector(transform.Velocity))
 			description.Transform = transform;
 		description.Priority = Utils::GetSourcePriority(description.Settings.Group);
@@ -330,13 +405,37 @@ namespace Engine {
 			HasListenerPosition = Utils::IsFiniteVector(pose.Position);
 			ListenerPoseReset = reset;
 		}
+		HeardPosition = pose.Position;
 		if (const Status set = Audio->SetListener(pose); !set)
 		{
 			// A degenerate pose (a non-finite or collapsed world matrix written by a runtime system): heard from the origin.
 			ENGINE_CORE_WARN("AudioSystem: the listener's pose is unusable, hearing from the origin: {}", set.error().ToString());
+			HeardPosition = glm::vec3(0.0f);
 			if (const Status origin = Audio->SetListener(AudioListenerPose{}); !origin)
 				ENGINE_CORE_WARN("AudioSystem: resetting the listener failed: {}", origin.error().ToString());
 		}
+	}
+
+	void AudioSystem::State::UpdateReverb(uint64_t rampFrames)
+	{
+		// M43's rule: the AudioReverbZone view in canonical order, counted in the scene's EntitiesVisited.
+		TargetScene->CollectCanonical<AudioReverbZoneComponent>(Zones);
+		TargetScene->AddEntitiesVisited(Zones.size());
+		ZoneSamples.clear();
+		for (const entt::entity handle : Zones)
+		{
+			const ConstEntity entity(handle, TargetScene);
+			if (!Utils::IsEffectivelyEnabled(entity))
+				continue;
+			const AudioReverbZoneComponent& zone = entity.GetComponent<AudioReverbZoneComponent>();
+			ZoneSamples.push_back(AudioReverbZoneSample{ .Entity = entity.GetUUID(),
+				.Priority = zone.Priority,
+				.Weight = ComputeAudioReverbZoneWeight(zone, Utils::GetHeardWorldMatrix(entity), HeardPosition),
+				.Settings = GetAudioReverbZoneSettings(zone) });
+		}
+		Reverb = BlendAudioReverbZones(ZoneSamples, Reverb.Settings);
+		if (const Status set = Audio->SetReverb(Reverb.Settings, rampFrames); !set)
+			ENGINE_CORE_WARN("AudioSystem: setting the listener's reverb failed: {}", set.error().ToString());
 	}
 
 	void AudioSystem::State::UpdateSource(Entity entity, AudioSourceComponent& source, double deltaSeconds)
@@ -383,7 +482,7 @@ namespace Engine {
 		if (runtime.Voice.IsNull())
 			return;
 
-		const AudioVoiceSettings settings = Utils::MakeVoiceSettings(source);
+		const AudioVoiceSettings settings = Utils::MakeVoiceSettings(source, entity.TryGetComponent<AudioSourceEffectsComponent>());
 		if (settings != runtime.Settings)
 		{
 			const bool groupChanged = settings.Group != runtime.Settings.Group;
@@ -541,12 +640,15 @@ namespace Engine {
 		state.Clips.Clear();
 		if (state.MixInitialized)
 		{
-			for (const AudioGroup group : AllAudioGroups)
-			{
-				if (const Status restored = state.Audio->SetGroupVolume(group, state.RecordedGroupVolumes[std::to_underlying(group)]); !restored)
-					ENGINE_CORE_WARN("AudioSystem: restoring the {} volume failed: {}", AudioGroupToString(group), restored.error().ToString());
-			}
+			if (const Status restored = state.Audio->SetMix(state.RecordedMix); !restored)
+				ENGINE_CORE_WARN("AudioSystem: restoring the mix failed: {}", restored.error().ToString());
 		}
+		// M56: the listener's reverb is this scene's; without the system it is dry at once (only its Wet changes, the room
+		// kept).
+		AudioReverbSettings dry = state.Audio->GetReverb();
+		dry.Wet = 0.0f;
+		if (const Status dried = state.Audio->SetReverb(dry, 0); !dried)
+			ENGINE_CORE_WARN("AudioSystem: drying the reverb failed: {}", dried.error().ToString());
 	}
 
 	void AudioSystem::InitializeMix()
@@ -554,29 +656,27 @@ namespace Engine {
 		State& state = *m_State;
 		if (state.MixInitialized)
 			return;
-		// The session's mix (see "Mixer"): the engine's group volumes are recorded and every session starts from 1.
-		for (const AudioGroup group : AllAudioGroups)
-		{
-			state.RecordedGroupVolumes[std::to_underlying(group)] = state.Audio->GetGroupVolume(group);
-			if (const Status reset = state.Audio->SetGroupVolume(group, 1.0f); !reset)
-				ENGINE_CORE_WARN("AudioSystem: resetting the {} volume failed: {}", AudioGroupToString(group), reset.error().ToString());
-		}
+		// The session's mix (see "Mixer"): the engine's mix is recorded and every session starts from the default one, its
+		// filters' and the reverb's state cleared (AudioEngine::SetMix).
+		state.RecordedMix = state.Audio->GetMix();
+		if (const Status reset = state.Audio->SetMix(MakeDefaultAudioMix()); !reset)
+			ENGINE_CORE_WARN("AudioSystem: resetting the mix failed: {}", reset.error().ToString());
 		state.MixInitialized = true;
 	}
 
-	std::optional<std::array<float, AudioGroupCount>> AudioSystem::TakeMix()
+	std::optional<AudioMix> AudioSystem::TakeMix()
 	{
 		State& state = *m_State;
 		if (!state.MixInitialized)
 			return std::nullopt;
 		state.MixInitialized = false;
-		return state.RecordedGroupVolumes;
+		return state.RecordedMix;
 	}
 
-	void AudioSystem::AdoptMix(const std::array<float, AudioGroupCount>& recorded)
+	void AudioSystem::AdoptMix(const AudioMix& recorded)
 	{
 		State& state = *m_State;
-		state.RecordedGroupVolumes = recorded;
+		state.RecordedMix = recorded;
 		state.MixInitialized = true;
 	}
 
@@ -587,6 +687,8 @@ namespace Engine {
 		InitializeMix();
 		state.Started = true;
 		state.UpdateListener(0.0);
+		// M56: the listener's reverb from the session's first frame, at once.
+		state.UpdateReverb(0);
 
 		// §5.6 "PlayOnStart audio starts", in canonical order (M43: over the AudioSource view; starting a voice changes no
 		// entity).
@@ -620,6 +722,8 @@ namespace Engine {
 		ENGINE_CORE_ASSERT(std::isfinite(deltaSeconds) && deltaSeconds >= 0.0, "AudioSystem::Update needs a finite delta >= 0, got {}", deltaSeconds);
 		State& state = *m_State;
 		state.UpdateListener(deltaSeconds);
+		// M56 (see "Reverb"): before the frame's pulls (PlaySession's AudioUpdate phase pulls after this Update).
+		state.UpdateReverb(AudioEffectRampFrames);
 		state.PruneOneShots();
 		state.OneShotRequests = 0;
 		// M43: the AudioSource view in canonical order, counted in the scene's EntitiesVisited; a source's update changes no
@@ -683,11 +787,22 @@ namespace Engine {
 
 	Status AudioSystem::Play(Entity entity)
 	{
-		State& state = *m_State;
-		ENGINE_TRY_ASSIGN(const AudioSourceComponent* source, state.FindSource(entity));
+		return m_State->PlaySource(entity, std::nullopt);
+	}
+
+	Status AudioSystem::PlayAt(Entity entity, double offsetSeconds)
+	{
+		if (!std::isfinite(offsetSeconds) || offsetSeconds < 0.0 || offsetSeconds > static_cast<double>(MaxAudioStartOffsetSeconds))
+			return MakeError(ErrorCode::InvalidArgument, "a start offset must be 0 to {} seconds, got {}", MaxAudioStartOffsetSeconds, offsetSeconds);
+		return m_State->PlaySource(entity, offsetSeconds);
+	}
+
+	Status AudioSystem::State::PlaySource(Entity entity, std::optional<double> offsetSeconds)
+	{
+		ENGINE_TRY_ASSIGN(const AudioSourceComponent* source, FindSource(entity));
 		if (!Utils::IsEffectivelyEnabled(entity))
-			return MakeError(ErrorCode::InvalidState, "'{}' is disabled; enable it before playing its AudioSource", state.TargetScene->GetEntityPath(entity));
-		AudioSourceRuntime& runtime = state.GetRuntime(entity);
+			return MakeError(ErrorCode::InvalidState, "'{}' is disabled; enable it before playing its AudioSource", TargetScene->GetEntityPath(entity));
+		AudioSourceRuntime& runtime = GetRuntime(entity);
 		runtime.Paused = false;
 		runtime.Enabled = true;
 		const glm::mat4 world = Utils::GetHeardWorldMatrix(entity);
@@ -697,7 +812,7 @@ namespace Engine {
 			runtime.HasPosition = Utils::IsFiniteVector(runtime.Position);
 			runtime.PoseReset = Utils::HasInterpolationReset(entity);
 		}
-		return state.StartSourceVoice(entity, *source, runtime, State::MakeSourceTransform(world, glm::vec3(0.0f)));
+		return StartSourceVoice(entity, *source, runtime, MakeSourceTransform(world, glm::vec3(0.0f)), offsetSeconds);
 	}
 
 	Status AudioSystem::Stop(Entity entity)
@@ -791,6 +906,52 @@ namespace Engine {
 	float AudioSystem::GetGroupVolume(AudioGroup group) const
 	{
 		return m_State->Audio->GetGroupVolume(group);
+	}
+
+	Status AudioSystem::SetGroupFilter(AudioGroup group, const AudioFilterSettings& filter, double seconds)
+	{
+		if (!Utils::IsValidAudioGroup(group))
+			return MakeError(ErrorCode::InvalidArgument, "unknown audio group {}", std::to_underlying(group));
+		if (!std::isfinite(seconds) || seconds < 0.0)
+			return MakeError(ErrorCode::InvalidArgument, "the {} filter's ramp must be finite and at least 0 seconds, got {}", AudioGroupToString(group), seconds);
+		const double frames = std::floor(seconds * static_cast<double>(AudioSampleRate) + 0.5);
+		if (frames > static_cast<double>(AudioEngine::MaxFadeFrames))
+			return MakeError(ErrorCode::InvalidArgument, "the {} filter's ramp of {} seconds is too long", AudioGroupToString(group), seconds);
+		return m_State->Audio->SetGroupFilter(group, filter, static_cast<uint64_t>(frames));
+	}
+
+	AudioFilterSettings AudioSystem::GetGroupFilter(AudioGroup group) const
+	{
+		return Utils::IsValidAudioGroup(group) ? m_State->Audio->GetGroupFilter(group) : AudioFilterSettings{};
+	}
+
+	Status AudioSystem::SetGroupSend(AudioGroup group, float send)
+	{
+		return m_State->Audio->SetGroupSend(group, send);
+	}
+
+	float AudioSystem::GetGroupSend(AudioGroup group) const
+	{
+		return Utils::IsValidAudioGroup(group) ? m_State->Audio->GetGroupSend(group) : 0.0f;
+	}
+
+	const AudioReverbBlend& AudioSystem::GetReverb() const
+	{
+		return m_State->Reverb;
+	}
+
+	std::optional<AudioVoiceInfo> AudioSystem::GetSourceVoice(ConstEntity entity) const
+	{
+		const State& state = *m_State;
+		if (!entity.IsValid() || entity.GetScene() != state.TargetScene)
+			return std::nullopt;
+		const AudioSourceRuntime* runtime = std::as_const(*state.TargetScene).GetRegistry().try_get<AudioSourceRuntime>(entity.GetHandle());
+		if (runtime == nullptr)
+			return std::nullopt;
+		Result<AudioVoiceInfo> info = state.Audio->GetVoiceInfo(runtime->Voice);
+		if (!info.has_value())
+			return std::nullopt;
+		return std::move(*info);
 	}
 
 	const AudioListenerSelection& AudioSystem::GetListener() const

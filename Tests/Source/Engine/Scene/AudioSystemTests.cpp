@@ -8,8 +8,11 @@
 #include "Engine/Core/Jobs/JobSystem.h"
 #include "Engine/Core/Jobs/MainThreadQueue.h"
 #include "Engine/Core/VirtualFileSystem.h"
+#include "Engine/Core/Hash.h"
 #include "Engine/Scene/Components/AudioListenerComponent.h"
+#include "Engine/Scene/Components/AudioReverbZoneComponent.h"
 #include "Engine/Scene/Components/AudioSourceComponent.h"
+#include "Engine/Scene/Components/AudioSourceEffectsComponent.h"
 #include "Engine/Scene/Components/CameraComponent.h"
 #include "Engine/Scene/Components/RuntimeComponents.h"
 #include "Engine/Scene/Components/TransformComponent.h"
@@ -23,6 +26,7 @@
 #include <algorithm>
 #include <array>
 #include <format>
+#include <limits>
 #include <map>
 #include <optional>
 #include <string>
@@ -400,14 +404,14 @@ namespace Engine {
 			AudioSceneFixture fixture;
 			AudioEngine& engine = fixture.GetEngine();
 			REQUIRE(engine.SetGroupVolume(AudioGroup::Music, 0.75f));
-			std::optional<std::array<float, AudioGroupCount>> handed;
+			std::optional<AudioMix> handed;
 			{
 				AudioSystem replaced(fixture.GetScene(), fixture.GetSpecification());
 				replaced.InitializeMix();
 				REQUIRE(replaced.SetGroupVolume(AudioGroup::Music, 0.25f));
 				handed = replaced.TakeMix();
 				REQUIRE(handed.has_value());
-				CHECK((*handed)[static_cast<size_t>(AudioGroup::Music)] == 0.75f);
+				CHECK(handed->Volumes[static_cast<size_t>(AudioGroup::Music)] == 0.75f);
 				CHECK_FALSE(replaced.TakeMix().has_value());
 			}
 			CHECK(engine.GetGroupVolume(AudioGroup::Music) == 0.25f);
@@ -562,7 +566,7 @@ namespace Engine {
 		// decision 14, the owner's answer 4 of ADR 0052): the world pause holds the world's voices, every group's but Music and
 		// Ui (today the Sfx group's), so a menu, its music and a stinger still sound; a voice is paused while either pause or
 		// its own Pause holds it.
-		TEST_CASE("AudioSystem: the world pause holds the Sfx group only")
+		TEST_CASE("AudioSystem: the world pause holds the Sfx and Ambience groups")
 		{
 			AudioSceneFixture fixture;
 			const AssetHandle clip = fixture.AddToneClip(0xa001);
@@ -574,9 +578,11 @@ namespace Engine {
 			const Result<AudioVoiceHandle> effect = system.PlayOneShot(clip, std::nullopt);
 			const Result<AudioVoiceHandle> click = system.PlayOneShot(clip, std::nullopt, 1.0f, AudioGroup::Ui);
 			const Result<AudioVoiceHandle> stinger = system.PlayOneShot(clip, std::nullopt, 1.0f, AudioGroup::Music);
+			const Result<AudioVoiceHandle> surf = system.PlayOneShot(clip, std::nullopt, 1.0f, AudioGroup::Ambience);
 			REQUIRE(effect.has_value());
 			REQUIRE(click.has_value());
 			REQUIRE(stinger.has_value());
+			REQUIRE(surf.has_value());
 			fixture.Frame(system);
 			const auto isPaused = [&fixture](AudioVoiceHandle voice)
 			{
@@ -601,16 +607,22 @@ namespace Engine {
 			CHECK_FALSE(system.IsPaused());
 			CHECK(sourceVoice().Paused);
 			CHECK(isPaused(*effect));
+			CHECK(isPaused(*surf));
 			CHECK_FALSE(isPaused(*click));
 			CHECK_FALSE(isPaused(*stinger));
 			const uint64_t heldCursor = sourceVoice().CursorFrames;
+			const uint64_t surfCursor = fixture.GetEngine().GetVoiceInfo(*surf)->CursorFrames;
 			const uint64_t clickCursor = fixture.GetEngine().GetVoiceInfo(*click)->CursorFrames;
 			const uint64_t stingerCursor = fixture.GetEngine().GetVoiceInfo(*stinger)->CursorFrames;
 			fixture.Frame(system);
 			CHECK(sourceVoice().CursorFrames == heldCursor);
+			CHECK(fixture.GetEngine().GetVoiceInfo(*surf)->CursorFrames == surfCursor);
 			CHECK(fixture.GetEngine().GetVoiceInfo(*click)->CursorFrames == clickCursor + 800);
 			CHECK(fixture.GetEngine().GetVoiceInfo(*stinger)->CursorFrames == stingerCursor + 800);
-			// Voices started while the world is paused: the Sfx group's start held, the Music and Ui groups' play.
+			// Voices started while the world is paused: the Sfx and Ambience groups' start held, the Music and Ui groups' play.
+			const Result<AudioVoiceHandle> lateSurf = system.PlayOneShot(clip, std::nullopt, 1.0f, AudioGroup::Ambience);
+			REQUIRE(lateSurf.has_value());
+			CHECK(isPaused(*lateSurf));
 			const Result<AudioVoiceHandle> lateEffect = system.PlayOneShot(clip, std::nullopt, 1.0f, AudioGroup::Sfx);
 			const Result<AudioVoiceHandle> lateStinger = system.PlayOneShot(clip, std::nullopt, 1.0f, AudioGroup::Music);
 			const Result<AudioVoiceHandle> lateClick = system.PlayOneShot(clip, std::nullopt, 1.0f, AudioGroup::Ui);
@@ -654,6 +666,7 @@ namespace Engine {
 			CHECK(isPaused(*click));
 			system.SetPaused(false);
 			CHECK_FALSE(isPaused(*effect));
+			CHECK_FALSE(isPaused(*surf));
 			CHECK_FALSE(isPaused(*lateEffect));
 			CHECK_FALSE(sourceVoice().Paused);
 			REQUIRE(system.Pause(source).has_value());
@@ -1269,6 +1282,293 @@ namespace Engine {
 			REQUIRE(issues.size() == 1);
 			CHECK(issues[0].Code == AudioNoListenerCode);
 			CHECK(issues[0].Entity == early.GetUUID());
+		}
+
+		// M56 (Docs/Decisions/0076-m56-audio-effects-and-ambience.md decision 3G): the listener's reverb, the sources' effects
+		// and start frames, the session's mix.
+
+		TEST_CASE("AudioSystem: the listener's reverb follows the zones at its rendered pose at every update")
+		{
+			AudioSceneFixture fixture;
+			const Entity listener = fixture.AddListener();
+			// A Cave box 10 x 6 x 10 m centred 20 m ahead, its fade 2 m; an OpenAir sphere everywhere around, of a lower
+			// priority, so the cave wins inside and the open air fills the rest.
+			Entity cave = fixture.GetScene().CreateEntity("Cave");
+			cave.Patch<TransformComponent>([](TransformComponent& transform)
+			{
+				transform.Translation = glm::vec3(0.0f, 0.0f, -20.0f);
+			});
+			cave.AddComponent<AudioReverbZoneComponent>(AudioReverbZoneComponent{ .Shape = AudioZoneShape::Box, .BlendDistance = 2.0f, .Preset = AudioReverbPreset::Cave, .Priority = 1 });
+			Entity open = fixture.GetScene().CreateEntity("Open");
+			open.AddComponent<AudioReverbZoneComponent>(AudioReverbZoneComponent{ .Shape = AudioZoneShape::Sphere, .Radius = 100.0f, .BlendDistance = 0.0f, .Preset = AudioReverbPreset::OpenAir });
+			TransformSystem::Update(fixture.GetScene());
+			AudioSystem system(fixture.GetScene(), fixture.GetSpecification());
+			system.Start();
+			const AudioReverbSettings openAir = GetAudioReverbPreset(AudioReverbPreset::OpenAir);
+			const AudioReverbSettings caveReverb = GetAudioReverbPreset(AudioReverbPreset::Cave);
+			// On the beach: the open air at once from Start.
+			CHECK(system.GetReverb().Settings == openAir);
+			CHECK(system.GetReverb().Zones == std::vector<AudioZoneWeight>{ { open.GetUUID(), 1.0f } });
+			CHECK(fixture.GetEngine().GetReverb() == openAir);
+			const auto moveTo = [&fixture, &system, &listener](float z)
+			{
+				listener.Patch<TransformComponent>([z](TransformComponent& transform)
+				{
+					transform.Translation = glm::vec3(0.0f, 0.0f, z);
+				});
+				fixture.Frame(system);
+			};
+			// 1 m inside the cave's face: half the cave, the open air the other half.
+			moveTo(-16.0f);
+			CHECK(system.GetReverb().Settings.Wet == doctest::Approx(0.5f * caveReverb.Wet + 0.5f * openAir.Wet));
+			CHECK(system.GetReverb().Zones == std::vector<AudioZoneWeight>{ { cave.GetUUID(), 0.5f }, { open.GetUUID(), 1.0f } });
+			// Deep inside: the cave alone; the engine goes there over AudioEffectRampFrames.
+			moveTo(-20.0f);
+			CHECK(system.GetReverb().Settings == caveReverb);
+			CHECK(fixture.GetEngine().GetReverb() == caveReverb);
+			// A disabled zone leaves the blend at the next update.
+			cave.SetActive(false);
+			fixture.Frame(system);
+			CHECK(system.GetReverb().Settings == openAir);
+			// Outside every zone the wet goes to 0, the rest held.
+			open.SetActive(false);
+			fixture.Frame(system);
+			CHECK(system.GetReverb().Settings == AudioReverbSettings{ .RoomSize = openAir.RoomSize, .Damping = openAir.Damping, .Width = openAir.Width, .Wet = 0.0f });
+			CHECK(system.GetReverb().Zones.empty());
+		}
+
+		TEST_CASE("AudioSystem: AudioSourceEffects' filter and send reach the voice at every update")
+		{
+			AudioSceneFixture fixture;
+			const AssetHandle clip = fixture.AddToneClip(0xa001);
+			fixture.AddListener();
+			const Entity source = fixture.AddSource("Drip", clip, glm::vec3(0.0f, 0.0f, -2.0f));
+			source.AddComponent<AudioSourceEffectsComponent>(AudioSourceEffectsComponent{ .LowPass = 800.0f, .HighPass = 50.0f, .ReverbSend = 2.0f });
+			TransformSystem::Update(fixture.GetScene());
+			AudioSystem system(fixture.GetScene(), fixture.GetSpecification());
+			system.Start();
+			const auto settings = [&system, &source]()
+			{
+				const std::optional<AudioVoiceInfo> info = system.GetSourceVoice(source);
+				REQUIRE(info.has_value());
+				return info->Settings;
+			};
+			CHECK(settings().Filter == AudioFilterSettings{ .LowPass = 800.0f, .HighPass = 50.0f });
+			CHECK(settings().ReverbSend == 2.0f);
+			source.Patch<AudioSourceEffectsComponent>([](AudioSourceEffectsComponent& effects)
+			{
+				effects.LowPass = 0.0f;
+				effects.ReverbSend = 0.0f;
+			});
+			fixture.Frame(system);
+			CHECK(settings().Filter == AudioFilterSettings{ .HighPass = 50.0f });
+			CHECK(settings().ReverbSend == 0.0f);
+			// A value a runtime system wrote out of range is clamped into the engine's.
+			source.Patch<AudioSourceEffectsComponent>([](AudioSourceEffectsComponent& effects)
+			{
+				effects.LowPass = 5.0f;
+				effects.HighPass = 90000.0f;
+				effects.ReverbSend = 9.0f;
+			});
+			fixture.Frame(system);
+			CHECK(settings().Filter == AudioFilterSettings{ .LowPass = MinAudioFilterHz, .HighPass = MaxAudioFilterHz });
+			CHECK(settings().ReverbSend == MaxAudioReverbSend);
+			// Without the component the voice is unfiltered at its group's send.
+			source.RemoveComponent<AudioSourceEffectsComponent>();
+			fixture.Frame(system);
+			CHECK(settings().Filter == AudioFilterSettings{});
+			CHECK(settings().ReverbSend == 1.0f);
+		}
+
+		TEST_CASE("AudioSystem: StartOffset starts a voice at its frame, modulo the clip for a loop, and past a once-played clip's end starts none")
+		{
+			AudioSceneFixture fixture;
+			const AssetHandle clip = fixture.AddToneClip(0xa001, 1.0);
+			fixture.AddListener();
+			const auto addOffset = [&fixture, clip](std::string_view name, float offset, bool loop)
+			{
+				Entity entity = fixture.AddSource(name, clip, glm::vec3(0.0f, 0.0f, -2.0f));
+				entity.Patch<AudioSourceComponent>([loop](AudioSourceComponent& source)
+				{
+					source.Loop = loop;
+				});
+				entity.AddComponent<AudioSourceEffectsComponent>(AudioSourceEffectsComponent{ .StartOffset = offset });
+				return entity;
+			};
+			const Entity quarter = addOffset("Quarter", 0.25f, true);
+			const Entity wrapped = addOffset("Wrapped", 1.5f, true);
+			const Entity late = addOffset("Late", 0.5f, false);
+			const Entity past = addOffset("Past", 2.0f, false);
+			// An offset a runtime system wrote past the field's range plays as MaxAudioStartOffsetSeconds: 172,800,000 frames,
+			// 28,800 into a looping 0.7 s clip (33,600 frames).
+			Entity huge = addOffset("Huge", 1.0e30f, true);
+			const AssetHandle shortClip = fixture.AddToneClip(0xa002, 0.7);
+			huge.Patch<AudioSourceComponent>([shortClip](AudioSourceComponent& source)
+			{
+				source.Clip.SetHandle(shortClip);
+			});
+			TransformSystem::Update(fixture.GetScene());
+			AudioSystem system(fixture.GetScene(), fixture.GetSpecification());
+			system.Start();
+			const auto startFrame = [&system](const Entity& entity)
+			{
+				const std::optional<AudioVoiceInfo> info = system.GetSourceVoice(entity);
+				REQUIRE(info.has_value());
+				CHECK(info->CursorFrames == info->StartFrame);
+				return info->StartFrame;
+			};
+			CHECK(startFrame(quarter) == 12000);
+			CHECK(startFrame(wrapped) == 24000);
+			CHECK(startFrame(late) == 24000);
+			CHECK(startFrame(huge) == 28800);
+			CHECK_FALSE(system.IsPlaying(past));
+			CHECK_FALSE(system.GetSourceVoice(past).has_value());
+			CHECK(fixture.GetEngine().GetStats().LiveVoices == 4);
+			// Play restarts at the offset again.
+			fixture.Frame(system);
+			REQUIRE(system.Play(quarter).has_value());
+			CHECK(startFrame(quarter) == 12000);
+		}
+
+		TEST_CASE("AudioSystem: RandomStartOffset is a function of the entity's UUID and its clip alone")
+		{
+			const auto run = []()
+			{
+				AudioSceneFixture fixture;
+				const AssetHandle clip = fixture.AddToneClip(0xa001, 1.0);
+				fixture.AddListener();
+				std::vector<std::pair<UUID, uint64_t>> frames;
+				std::vector<Entity> surf;
+				for (int copy = 0; copy < 3; ++copy)
+				{
+					Entity entity = fixture.AddSource(std::format("Surf{}", copy), clip, glm::vec3(0.0f, 0.0f, -2.0f));
+					// StartOffset is ignored under RandomStartOffset.
+					entity.AddComponent<AudioSourceEffectsComponent>(AudioSourceEffectsComponent{ .StartOffset = 0.5f, .RandomStartOffset = true });
+					surf.push_back(entity);
+				}
+				TransformSystem::Update(fixture.GetScene());
+				AudioSystem system(fixture.GetScene(), fixture.GetSpecification());
+				system.Start();
+				for (const Entity& entity : surf)
+				{
+					const std::optional<AudioVoiceInfo> info = system.GetSourceVoice(entity);
+					REQUIRE(info.has_value());
+					CHECK(info->StartFrame == Hash64(entity.GetUUID().GetValue(), clip.GetValue()) % 48000);
+					frames.emplace_back(entity.GetUUID(), info->StartFrame);
+				}
+				return frames;
+			};
+			const std::vector<std::pair<UUID, uint64_t>> first = run();
+			REQUIRE(first.size() == 3);
+			CHECK(first[0].second != first[1].second);
+			CHECK(first[1].second != first[2].second);
+			CHECK(first[0].second != first[2].second);
+			// Another session of the same scene (the same ids) starts every copy at the same phase.
+			CHECK(run() == first);
+		}
+
+		TEST_CASE("AudioSystem: PlayAt starts the voice at its offset over the source's own offsets")
+		{
+			AudioSceneFixture fixture;
+			const AssetHandle clip = fixture.AddToneClip(0xa001, 1.0);
+			fixture.AddListener();
+			const Entity source = fixture.AddSource("Bell", clip, glm::vec3(0.0f, 0.0f, -2.0f), false);
+			source.AddComponent<AudioSourceEffectsComponent>(AudioSourceEffectsComponent{ .StartOffset = 0.5f, .RandomStartOffset = true });
+			TransformSystem::Update(fixture.GetScene());
+			AudioSystem system(fixture.GetScene(), fixture.GetSpecification());
+			system.Start();
+			const auto startFrame = [&system, &source]()
+			{
+				const std::optional<AudioVoiceInfo> info = system.GetSourceVoice(source);
+				REQUIRE(info.has_value());
+				return info->StartFrame;
+			};
+			REQUIRE(system.PlayAt(source, 0.1).has_value());
+			CHECK(startFrame() == 4800);
+			REQUIRE(system.PlayAt(source, 1.25).has_value());
+			CHECK(startFrame() == 12000);
+			REQUIRE(system.Play(source).has_value());
+			CHECK(startFrame() == Hash64(source.GetUUID().GetValue(), clip.GetValue()) % 48000);
+			CHECK(system.PlayAt(source, -0.5).error().GetCode() == ErrorCode::InvalidArgument);
+			CHECK(system.PlayAt(source, std::numeric_limits<double>::infinity()).error().GetCode() == ErrorCode::InvalidArgument);
+			CHECK(system.PlayAt(source, static_cast<double>(MaxAudioStartOffsetSeconds) + 0.5).error().GetCode() == ErrorCode::InvalidArgument);
+			REQUIRE(system.PlayAt(source, static_cast<double>(MaxAudioStartOffsetSeconds)).has_value());
+			CHECK(startFrame() == 0);
+		}
+
+		TEST_CASE("AudioSystem: an update visits the scene's sources and zones only, in canonical order")
+		{
+			AudioSceneFixture fixture;
+			const AssetHandle clip = fixture.AddToneClip(0xa001);
+			fixture.AddListener();
+			Scene& scene = fixture.GetScene();
+			fixture.AddSource("Drip", clip, glm::vec3(0.0f, 0.0f, -2.0f));
+			fixture.AddSource("Surf", clip, glm::vec3(0.0f, 0.0f, -4.0f));
+			Entity first = scene.CreateEntity("First");
+			Entity second = scene.CreateEntity("Second");
+			Entity off = scene.CreateEntity("Off");
+			for (int index = 0; index < 6; ++index)
+				static_cast<void>(scene.CreateEntity("Prop"));
+			// Two half-weighted zones of one priority, their components added in the reverse of canonical order, and a disabled
+			// one, which the walk visits but the blend leaves out.
+			const AudioReverbZoneComponent half{ .Shape = AudioZoneShape::Sphere, .Radius = 4.0f, .BlendDistance = 8.0f, .Preset = AudioReverbPreset::Hall };
+			second.AddComponent<AudioReverbZoneComponent>(half);
+			first.AddComponent<AudioReverbZoneComponent>(half);
+			off.AddComponent<AudioReverbZoneComponent>(half);
+			off.SetActive(false);
+			TransformSystem::Update(scene);
+			AudioSystem system(scene, fixture.GetSpecification());
+			system.Start();
+			TransformSystem::Update(scene);
+			const uint64_t visited = scene.GetEntitiesVisited();
+			system.Update(1.0 / 60.0);
+			CHECK(scene.GetEntitiesVisited() - visited == 2 + 3);
+			CHECK(system.GetReverb().Zones == std::vector<AudioZoneWeight>{ { first.GetUUID(), 0.5f }, { second.GetUUID(), 0.5f } });
+			// The first takes half, the second half of the rest.
+			CHECK(system.GetReverb().Settings.Wet == doctest::Approx(0.75f * GetAudioReverbPreset(AudioReverbPreset::Hall).Wet));
+		}
+
+		TEST_CASE("AudioSystem: the session's filters and sends are restored when the system is destroyed and handed over with its volumes")
+		{
+			AudioSceneFixture fixture;
+			AudioEngine& engine = fixture.GetEngine();
+			// What the editor left on the engine.
+			REQUIRE(engine.SetGroupFilter(AudioGroup::Sfx, { .LowPass = 3000.0f }, 0));
+			REQUIRE(engine.SetGroupSend(AudioGroup::Music, 0.5f));
+			REQUIRE(engine.SetGroupVolume(AudioGroup::Ui, 0.5f));
+			const AudioMix editor = engine.GetMix();
+			Entity cave = fixture.GetScene().CreateEntity("Cave");
+			cave.AddComponent<AudioReverbZoneComponent>(AudioReverbZoneComponent{ .Shape = AudioZoneShape::Sphere, .Radius = 50.0f });
+			TransformSystem::Update(fixture.GetScene());
+			std::optional<AudioMix> handed;
+			{
+				AudioSystem replaced(fixture.GetScene(), fixture.GetSpecification());
+				replaced.Start();
+				CHECK(engine.GetMix() == MakeDefaultAudioMix());
+				CHECK(engine.GetReverb() == GetAudioReverbPreset(AudioReverbPreset::Cave));
+				REQUIRE(replaced.SetGroupFilter(AudioGroup::Ambience, { .LowPass = 400.0f }, 0.5));
+				CHECK(replaced.GetGroupFilter(AudioGroup::Ambience) == AudioFilterSettings{ .LowPass = 400.0f });
+				REQUIRE(replaced.SetGroupSend(AudioGroup::Sfx, 0.25f));
+				CHECK(replaced.GetGroupSend(AudioGroup::Sfx) == 0.25f);
+				CHECK(replaced.SetGroupFilter(AudioGroup::Sfx, {}, -1.0).error().GetCode() == ErrorCode::InvalidArgument);
+				CHECK(replaced.SetGroupFilter(static_cast<AudioGroup>(AudioGroupCount), {}, 0.0).error().GetCode() == ErrorCode::InvalidArgument);
+				handed = replaced.TakeMix();
+				REQUIRE(handed.has_value());
+				CHECK(*handed == editor);
+			}
+			// The session's mix stays through the hand-over; the replaced scene's reverb goes dry.
+			CHECK(engine.GetGroupFilter(AudioGroup::Ambience) == AudioFilterSettings{ .LowPass = 400.0f });
+			CHECK(engine.GetGroupSend(AudioGroup::Sfx) == 0.25f);
+			CHECK(engine.GetReverb().Wet == 0.0f);
+			{
+				AudioSystem adopting(fixture.GetScene(), fixture.GetSpecification());
+				adopting.AdoptMix(*handed);
+				adopting.Start();
+				CHECK(engine.GetGroupFilter(AudioGroup::Ambience) == AudioFilterSettings{ .LowPass = 400.0f });
+			}
+			// The session's end restores the editor's mix, filters and sends included.
+			CHECK(engine.GetMix() == editor);
+			CHECK(engine.GetReverb().Wet == 0.0f);
 		}
 	}
 

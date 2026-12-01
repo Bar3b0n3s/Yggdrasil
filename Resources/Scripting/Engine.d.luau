@@ -26,11 +26,17 @@ export type AudioDeviceState = "None" | "Running" | "Recreating" | "Failed"
 -- The mixer group a sound plays in.
 export type AudioGroup = "Music" | "Sfx" | "Ui" | "Ambience"
 
+-- The reverb an AudioReverbZone stands for.
+export type AudioReverbPreset = "Custom" | "OpenAir" | "Cave" | "Hall" | "Room" | "Underwater"
+
 -- Whether an imported audio clip decodes when it loads or streams while it plays.
 export type AudioStreamMode = "Auto" | "Stream" | "Decode"
 
 -- Who advances the audio engine's voices.
 export type AudioTimeSource = "Device" | "Simulation" | "Host"
+
+-- The volume of an AudioReverbZone.
+export type AudioZoneShape = "Box" | "Sphere"
 
 -- How a rigid body moves.
 export type BodyType = "Static" | "Kinematic" | "Dynamic"
@@ -299,11 +305,17 @@ export type ViewportView = "Scene" | "Game"
 -- What a Water covers.
 export type WaterShape = "Ocean" | "Rectangle"
 
--- What a world pause does to the world's playing voices, those of every group but Music and Ui (today the Sfx group's); the Music and Ui groups' play on either way.
+-- What a world pause does to the world's playing voices, those of every group but Music and Ui (the Sfx and Ambience groups'); the Music and Ui groups' play on either way.
 export type WorldPauseSounds = "Pause" | "Finish"
 
 -- An animation clip's named event that an Animator layer's time passed: its name, the 1-based layer, the layer's clip and the event's time in it.
 export type AnimationEvent = {Name: string, Layer: number, Clip: AssetRef, Time: number}
+
+-- A group's filter as scripts last asked for it with Audio.SetGroupFilter: its cutoffs in Hz, 0 for a section that is off.
+export type AudioFilter = {LowPass: number, HighPass: number}
+
+-- Audio.SetGroupFilter's filter: LowPass and HighPass, cutoffs in Hz (10 to 20000; nil or 0 is off), and Seconds, the ramp to them (0 to 60; default 0, at once). No other key is accepted.
+export type AudioFilterOptions = {LowPass: number?, HighPass: number?, Seconds: number?}
 
 -- First contact from the receiving body's side, with collider identities for compounds.
 export type CollisionContact = {Point: vector, Normal: vector, RelativeSpeed: number, Collider: Entity, OtherCollider: Entity}
@@ -356,6 +368,9 @@ export type SurfaceInfo = {Friction: number, Restitution: number, SurfaceVelocit
 -- Stereo RMS and absolute peak of the requested simulation sample interval.
 export type TestAudioLevels = {RmsLeft: number, RmsRight: number, Peak: number}
 
+-- An AudioSource's voice now: its engine handle as 16 hexadecimal digits, its position and length and the frame it started at, in its clip's frames, and its filter's cutoffs (Hz, 0 off) and reverb send.
+export type TestAudioSource = {Voice: string, CursorFrames: number, LengthFrames: number, StartFrame: number, LowPass: number, HighPass: number, Send: number}
+
 -- Positive tick timeout overriding the suite default.
 export type TestCaseOptions = {TimeoutTicks: number?}
 
@@ -364,6 +379,9 @@ export type TestExtraction = {Alpha: number, Frame: number}
 
 -- The session's music voice as of the last AudioUpdate phase: its engine handle as 16 hexadecimal digits, its clip, the intro it started with and whether it still plays it, its position and length in the frames of the clip it plays (the intro's while InIntro), its level and the music voices still fading out.
 export type TestMusic = {Voice: string, Clip: AssetRef, Intro: AssetRef?, InIntro: boolean, CursorFrames: number, LengthFrames: number, FadeVolume: number, FadingOut: number}
+
+-- The listener's reverb as the last AudioUpdate phase blended it from the scene's AudioReverbZones.
+export type TestReverb = {RoomSize: number, Damping: number, Width: number, Wet: number}
 
 -- Authenticated suite constructor result.
 export type TestSuite = {Name: string, Body: () -> (), Options: TestSuiteOptions}
@@ -409,6 +427,30 @@ declare extern type AudioListener with
 	Primary: boolean
 end
 
+-- A space whose reverb the listener hears inside it, blended at its edges.
+declare extern type AudioReverbZone with
+	-- How far inside its surface the zone's reverb fades in, in metres: fully heard deeper in, not at all outside. [All modes; Runtime|Test; pure/read; setter mutates]
+	BlendDistance: number
+	-- A Custom zone's damping: how fast its echo loses its highs (0 to 1). [All modes; Runtime|Test; pure/read; setter mutates]
+	Damping: number
+	-- A box's half sizes along the entity's axes, in metres. [All modes; Runtime|Test; pure/read; setter mutates]
+	HalfExtents: vector
+	-- The reverb the zone stands for; Custom uses RoomSize, Damping, Width and Wet. [All modes; Runtime|Test; pure/read; setter mutates]
+	Preset: AudioReverbPreset
+	-- The order of overlapping zones, the highest first: a zone the listener is fully inside wins over lower ones. [All modes; Runtime|Test; pure/read; setter mutates]
+	Priority: number
+	-- A sphere's radius in metres. [All modes; Runtime|Test; pure/read; setter mutates]
+	Radius: number
+	-- A Custom zone's room size: how long its echo lasts (0 to 1). [All modes; Runtime|Test; pure/read; setter mutates]
+	RoomSize: number
+	-- The zone's volume. [All modes; Runtime|Test; pure/read; setter mutates]
+	Shape: AudioZoneShape
+	-- A Custom zone's echo level (0 to 1). [All modes; Runtime|Test; pure/read; setter mutates]
+	Wet: number
+	-- A Custom zone's stereo width (0 to 1). [All modes; Runtime|Test; pure/read; setter mutates]
+	Width: number
+end
+
 -- Plays an audio clip, optionally positioned at the entity.
 declare extern type AudioSource with
 	-- The distance attenuation model of a spatial sound. [All modes; Runtime|Test; pure/read; setter mutates]
@@ -431,8 +473,8 @@ declare extern type AudioSource with
 	Pause: (self: AudioSource) -> ()
 	-- The playback speed and pitch multiplier (1 is unchanged). [All modes; Runtime|Test; pure/read; setter mutates]
 	Pitch: number
-	-- Start or restart this active source. [All modes; Runtime|Test; mutates]
-	Play: (self: AudioSource) -> ()
+	-- Start or restart this active source; offset, in seconds (0 to 3600), starts it that far into its clip (modulo the clip for a looping source; past a once-played clip's end it plays nothing), over its AudioSourceEffects' StartOffset and RandomStartOffset. [All modes; Runtime|Test; mutates]
+	Play: (self: AudioSource, offset: number?) -> ()
 	-- Whether the clip starts playing when the play session starts. [All modes; Runtime|Test; pure/read; setter mutates]
 	PlayOnStart: boolean
 	-- Resume this active source's paused voice. [All modes; Runtime|Test; mutates]
@@ -445,6 +487,20 @@ declare extern type AudioSource with
 	Stop: (self: AudioSource) -> ()
 	-- The linear volume multiplier (1 is the clip's own level). [All modes; Runtime|Test; pure/read; setter mutates]
 	Volume: number
+end
+
+-- Filters an AudioSource's voice, scales its reverb send and chooses where in its clip it starts.
+declare extern type AudioSourceEffects with
+	-- The high-pass filter's cutoff in Hz, which thins the sound below it (a radio); 0 is off. [All modes; Runtime|Test; pure/read; setter mutates]
+	HighPass: number
+	-- The low-pass filter's cutoff in Hz, which muffles the sound above it (a distant engine, behind a wall); 0 is off. [All modes; Runtime|Test; pure/read; setter mutates]
+	LowPass: number
+	-- Whether the sound starts at a frame of its clip picked from the entity's id and the clip instead of StartOffset, so copies of one loop never play in phase; the same frame in every session. [All modes; Runtime|Test; pure/read; setter mutates]
+	RandomStartOffset: boolean
+	-- How much of the sound reaches the listener's reverb, a multiplier of its group's send (0 keeps it dry). [All modes; Runtime|Test; pure/read; setter mutates]
+	ReverbSend: number
+	-- Where in its clip the sound starts, in seconds (modulo the clip for a loop). [All modes; Runtime|Test; pure/read; setter mutates]
+	StartOffset: number
 end
 
 -- Optional behaviour lifecycle callbacks in execution order and canonical entity order.
@@ -754,8 +810,12 @@ declare extern type Entity with
 	Animator: Animator?
 	-- The entity's AudioListener component, or nil when absent. [All modes; Runtime|Test; pure/read]
 	AudioListener: AudioListener?
+	-- The entity's AudioReverbZone component, or nil when absent. [All modes; Runtime|Test; pure/read]
+	AudioReverbZone: AudioReverbZone?
 	-- The entity's AudioSource component, or nil when absent. [All modes; Runtime|Test; pure/read]
 	AudioSource: AudioSource?
+	-- The entity's AudioSourceEffects component, or nil when absent. [All modes; Runtime|Test; pure/read]
+	AudioSourceEffects: AudioSourceEffects?
 	-- The entity's BoneAttachment component, or nil when absent. [All modes; Runtime|Test; pure/read]
 	BoneAttachment: BoneAttachment?
 	-- The entity's BoxCollider component, or nil when absent. [All modes; Runtime|Test; pure/read]
@@ -822,6 +882,8 @@ declare extern type Entity with
 	function GetComponent(self, name: "MassProperties"): MassProperties?
 	function GetComponent(self, name: "AudioSource"): AudioSource?
 	function GetComponent(self, name: "AudioListener"): AudioListener?
+	function GetComponent(self, name: "AudioSourceEffects"): AudioSourceEffects?
+	function GetComponent(self, name: "AudioReverbZone"): AudioReverbZone?
 	function GetComponent(self, name: "Script"): Script?
 	function GetComponent(self, name: "SpriteRenderer"): SpriteRenderer?
 	function GetComponent(self, name: "SpriteAnimator"): SpriteAnimator?
@@ -2384,6 +2446,10 @@ declare Assets: {
 
 -- Session-scoped mixing, one-shot playback and the session's music.
 declare Audio: {
+	-- Read the filter the session's group goes to, as scripts last asked for it (never a ramp's progress, so it reads the same in every run); both cutoffs 0, the default mix, in a play session without audio. [All modes; Runtime|Test; pure/read]
+	GetGroupFilter: (group: AudioGroup) -> AudioFilter,
+	-- Read the session group's reverb send; the default mix's in a play session without audio. [All modes; Runtime|Test; pure/read]
+	GetGroupSend: (group: AudioGroup) -> number,
 	-- Read the session group gain; 1, the default mix, in a play session without audio. [All modes; Runtime|Test; pure/read]
 	GetGroupVolume: (group: AudioGroup) -> number,
 	-- Returns the session's music as scripts last asked for it with Audio.PlayMusic (its clip, intro, Volume and Loop), or nil before the first PlayMusic and after StopMusic. It never reports the voice's progress, so it reads the same in live play, lockstep, test runs and replays, with or without audio. Raises "audio is unavailable" outside a play session. [All modes; Runtime|Test; pure/read]
@@ -2392,6 +2458,10 @@ declare Audio: {
 	PlayMusic: (clip: AssetRef, options: MusicOptions?) -> (),
 	-- Play a non-spatial one-shot when position is nil, otherwise spatial; volume defaults 1 and group Sfx. At most 1024 one-shots start per frame; a later call in the frame raises an error. A play session without audio (a test run's discovery of its suites) checks the call and plays nothing. [All modes; Runtime|Test; mutates]
 	PlayOneShot: (clip: AssetRef, position: vector?, volume: number?, group: AudioGroup?) -> (),
+	-- Filter the session's group, its reverb send included: a low-pass (LowPass, Hz) and a high-pass (HighPass, Hz), each off when nil or 0, reached over filter.Seconds (default 0, at once): the world under water or behind a pause menu (Time.PauseWorld("Finish") with a low-pass on Sfx and Ambience). The mix is the session's: it holds through Scene.Load and Scene.Reload, every session starts with every filter off, and the prior mix is restored when the audio system stops. Raises for an unknown key or a value out of range; a play session without audio checks the call and ignores it. [All modes; Runtime|Test; mutates]
+	SetGroupFilter: (group: AudioGroup, filter: AudioFilterOptions) -> (),
+	-- Set how much of the session's group reaches the listener's reverb, 0 to 1 (an AudioSourceEffects' ReverbSend scales its source's share); the default mix sends Sfx and Ambience at 1, Music and Ui at 0. The mix is the session's, as SetGroupFilter's. A play session without audio checks the call and ignores it. [All modes; Runtime|Test; mutates]
+	SetGroupSend: (group: AudioGroup, level: number) -> (),
 	-- Set nonnegative session group gain; the prior mix is restored when the audio system stops. A play session without audio checks the call and ignores it. [All modes; Runtime|Test; mutates]
 	SetGroupVolume: (group: AudioGroup, volume: number) -> (),
 	-- Fades the session's music out over fadeSeconds (0 to 60; default 0, at once) and stops it; Audio.GetMusic returns nil from then on. Does nothing without music. Raises for a fade out of range and "audio is unavailable" outside a play session. [All modes; Runtime|Test; mutates]
@@ -2724,6 +2794,8 @@ declare Test: {
 	Fail: (message: string) -> (),
 	-- Returns the XXH64 of an audio clip's samples decoded to 32-bit float at its own rate, as 16 hexadecimal digits; test suites only. [All modes; Test; pure/read]
 	GetAudioClipDigest: (clip: AssetRef) -> string,
+	-- Returns the voice of entity's AudioSource now, or nil without one (not playing, a once-played clip that ended, no AudioSource): Voice, the engine's voice handle as 16 hexadecimal digits; CursorFrames and LengthFrames, its position and length in its clip's frames; StartFrame, the frame it started at (AudioSourceEffects' StartOffset or RandomStartOffset, or AudioSource:Play's offset); LowPass and HighPass, its filter's cutoffs in Hz (0 off); Send, its reverb send. Deterministic, since a test run owns audio time; gameplay never reads a playback position. Test suites only. [All modes; Test; pure/read]
+	GetAudioSource: (entity: Entity) -> TestAudioSource?,
 	-- Read an entity's position in the last render snapshot. [All modes; Test; pure/read]
 	GetExtractedPosition: (entity: Entity) -> vector?,
 	-- Read the last completed render extraction. [All modes; Test; pure/read]
@@ -2734,6 +2806,8 @@ declare Test: {
 	GetParticleDigest: (entity: Entity) -> string?,
 	-- Returns the digest of an Animator entity's pose sampled in the last fixed step (the XXH64 of its joint model matrices and morph weights) as 16 hexadecimal digits, or nil without a pose; the same in every configuration, so a suite compares it across runs; test suites only. [All modes; Test; pure/read]
 	GetPoseDigest: (entity: Entity) -> string?,
+	-- Returns the listener's reverb as the last AudioUpdate phase blended it from the scene's AudioReverbZones at the listener's heard pose (RoomSize, Damping, Width and Wet, each 0 to 1; Wet 0 outside every zone), or nil in a session without audio. Test suites only. [All modes; Test; pure/read]
+	GetReverb: () -> TestReverb?,
 	-- Read the current scene's VM's error occurrences newer than an exclusive error cursor; claimed errors remain visible. The VM keeps the 256 distinct errors with the latest occurrences. A scene transition (Scene.Load, Scene.Reload) replaces the VM, so the next scene's list starts empty: an error the previous scene raised, in the transition's frame too, is read only by a case that ran in that scene (the case that requested the transition reads those raised before it returned), and the suite's scriptErrors count in the run's report counts it. [All modes; Test; pure/read]
 	GetScriptErrors: (since: number?) -> {ScriptError},
 	-- Read the canonical simulated state hash: the world (every entity with its serialized components, the tick, the session's Random state, the id draws and every body's physics state), never script tables, audio or input. It includes the tick, so two reads at different ticks always differ: compare two runs with input.replay's stateHash instead. [All modes; Test; pure/read]
@@ -2794,7 +2868,7 @@ declare Time: {
 	GetTimeScale: () -> number,
 	-- Returns whether the world is paused for the next fixed step: the latest Time.PauseWorld or Time.ResumeWorld, which takes effect then. [All modes; Runtime|Test; pure/read]
 	IsWorldPaused: () -> boolean,
-	-- Pauses the world from the next fixed step on: physics and 2D physics, sprite and skeletal animation, particles and the native module's systems hold, and only behaviours whose class sets RunsWhileWorldPaused run OnFixedUpdate, OnUpdate, OnLateUpdate and tasks, while input, the UI, its OnUi callbacks, the start and destroy flushes and the transform updates run on. The world's clock (Time.GetTick, Time.GetTime) holds. sounds: Pause (the default) holds the world's voices, those of every group but Music and Ui (today the Sfx group's), Finish lets them play on; the Music and Ui groups play on either way, so music and stingers sound under a pause menu. Not the host's session pause (play.pause), which stops every tick. It is session state, like the time scale: it lasts across Scene.Load and Scene.Reload, so call Time.ResumeWorld before loading or restarting a scene (a level's restart), or the new scene starts with its world paused. Refused during read-only evaluation. [All modes; Runtime|Test; mutates]
+	-- Pauses the world from the next fixed step on: physics and 2D physics, sprite and skeletal animation, particles and the native module's systems hold, and only behaviours whose class sets RunsWhileWorldPaused run OnFixedUpdate, OnUpdate, OnLateUpdate and tasks, while input, the UI, its OnUi callbacks, the start and destroy flushes and the transform updates run on. The world's clock (Time.GetTick, Time.GetTime) holds. sounds: Pause (the default) holds the world's voices, those of every group but Music and Ui (the Sfx and Ambience groups'), Finish lets them play on; the Music and Ui groups play on either way, so music and stingers sound under a pause menu. Not the host's session pause (play.pause), which stops every tick. It is session state, like the time scale: it lasts across Scene.Load and Scene.Reload, so call Time.ResumeWorld before loading or restarting a scene (a level's restart), or the new scene starts with its world paused. Refused during read-only evaluation. [All modes; Runtime|Test; mutates]
 	PauseWorld: (sounds: WorldPauseSounds?) -> (),
 	-- Resumes the world from the next fixed step on, its bodies with the velocities they had, its held voices playing again. Refused during read-only evaluation. [All modes; Runtime|Test; mutates]
 	ResumeWorld: () -> (),

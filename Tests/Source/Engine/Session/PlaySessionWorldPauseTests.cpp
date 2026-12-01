@@ -770,6 +770,62 @@ return Script.Define("Menu", { RunsWhileWorldPaused = true })
 			CHECK_FALSE(readOnlyFixture.Evaluate("Time.PauseWorld()").has_value());
 			CHECK(readOnlyFixture.Evaluate("return Time.GetSessionTick() + Time.GetTick()").has_value());
 		}
+
+		// M56 (Docs/Decisions/0076-m56-audio-effects-and-ambience.md decision 3G): the session's mix carries M56's group filters
+		// and sends through a scene replacement (TakeMix, AdoptMix), and the session's end restores the mix recorded before it.
+		TEST_CASE("PlaySession: the group filters and sends a script set hold through Scene.Load and the mix comes back at the session's end")
+		{
+			Test::ScriptTestFixture fixture;
+			const AssetHandle menu(0x560001), next(0x560002);
+			REQUIRE(fixture.AddScript(menu, "Assets/Scripts/Muffle.luau", R"(
+local M = {}
+function M:OnFixedUpdate()
+	local tick = Time.GetSessionTick()
+	if tick == 3 then
+		Audio.SetGroupFilter("Sfx", { LowPass = 800 })
+		Audio.SetGroupFilter("Ambience", { LowPass = 1200, HighPass = 60, Seconds = 0.5 })
+		Audio.SetGroupSend("Music", 0.25)
+	end
+	if tick == 5 then Scene.Load(Assets.Load("Assets/Scenes/Next.scene")) end
+end
+return Script.Define("Muffle", M)
+)"));
+			Scene& scene = fixture.GetScene();
+			scene.CreateEntity("Listener").AddComponent<AudioListenerComponent>();
+			Result<Json> document = SceneSerializer::ToJson(scene);
+			REQUIRE(document.has_value());
+			auto data = CreateRef<SceneData>();
+			data->Document = CreateRef<const Json>(std::move(*document));
+			fixture.GetAssetManager().Publish(next, data, "Assets/Scenes/Next.scene");
+			scene.DestroyEntity(scene.FindEntityByPath("/Listener"));
+			AttachScript(scene.CreateEntity("Muffle"), menu);
+
+			VirtualFileSystem vfs;
+			Result<Scope<AudioEngine>> createdAudio = AudioEngine::Create(AudioEngineSpecification{ .Device = AudioDeviceKind::None, .Decoding = AudioDecoding::Deterministic }, vfs);
+			REQUIRE_MESSAGE(createdAudio.has_value(), createdAudio.error().ToString());
+			AudioEngine& audio = **createdAudio;
+			// The editor's mixer before the session.
+			REQUIRE(audio.SetGroupFilter(AudioGroup::Ui, { .HighPass = 200.0f }, 0));
+			REQUIRE(audio.SetGroupSend(AudioGroup::Sfx, 0.5f));
+			const AudioMix before = audio.GetMix();
+			PlaySessionSpecification specification = MakeScriptSpecification(fixture);
+			specification.Audio = &audio;
+			Result<Scope<PlaySession>> started = PlaySession::CreateFromScene(specification, scene);
+			REQUIRE_MESSAGE(started.has_value(), started.error().ToString());
+			Scope<PlaySession> session = std::move(*started);
+			session->SetExtractionEnabled(false);
+			// The session starts from the default mix.
+			CHECK(audio.GetMix() == MakeDefaultAudioMix());
+			Test::RunTicks(*session, 8);
+			REQUIRE(session->GetSceneGeneration() == 2);
+			CHECK(audio.GetGroupFilter(AudioGroup::Sfx) == AudioFilterSettings{ .LowPass = 800.0f });
+			CHECK(audio.GetGroupFilter(AudioGroup::Ambience) == AudioFilterSettings{ .LowPass = 1200.0f, .HighPass = 60.0f });
+			CHECK(audio.GetGroupSend(AudioGroup::Music) == 0.25f);
+			CHECK(audio.GetGroupFilter(AudioGroup::Ui) == AudioFilterSettings{});
+			CHECK(session->GetScriptErrors().GetErrors().empty());
+			session.reset();
+			CHECK(audio.GetMix() == before);
+		}
 	}
 
 }

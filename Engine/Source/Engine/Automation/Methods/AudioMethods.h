@@ -48,6 +48,12 @@ namespace Engine {
 		// voice without one), and whether the voice plays it now (cursorFrames and lengthFrames are then its).
 		AssetSummary Next{};
 		bool InNext = false;
+		// M56 (Docs/Decisions/0076-m56-audio-effects-and-ambience.md decision 3I): the voice's own filter (Hz, 0 off), its reverb
+		// send (a multiplier of its group's) and the clip frame it started at.
+		float LowPass = 0.0f;
+		float HighPass = 0.0f;
+		float Send = 1.0f;
+		uint32_t StartFrame = 0; // saturating, AutomationTypes.h
 	};
 
 	// Registry struct "AudioMusicSummary" (M40, decision 7): the play session's music (Scene/SessionMusic.h). Empty (no clip,
@@ -66,11 +72,33 @@ namespace Engine {
 		std::vector<std::string> FadingVoices{};
 	};
 
-	// Registry struct "AudioGroupVolume": one mixer group's linear volume.
+	// Registry struct "AudioGroupVolume": one mixer group's linear volume; M56: its filter (Hz, 0 off; the request) and its
+	// reverb send.
 	struct AudioGroupVolume
 	{
 		AudioGroup Group = AudioGroup::Sfx;
 		float Volume = 1.0f;
+		float LowPass = 0.0f;
+		float HighPass = 0.0f;
+		float Send = 0.0f;
+	};
+
+	// Registry struct "AudioReverbZoneWeight" (M56): a zone of the listener's reverb and its weight at the listener.
+	struct AudioReverbZoneWeight
+	{
+		EntitySummary Entity{};
+		float Weight = 0.0f;
+	};
+
+	// Registry struct "AudioReverbSummary" (M56): the engine's reverb (the target it goes to) and the zones the play session's
+	// AudioSystem blended at its last update (empty outside play).
+	struct AudioReverbSummary
+	{
+		float RoomSize = 0.5f;
+		float Damping = 0.5f;
+		float Width = 1.0f;
+		float Wet = 0.0f;
+		std::vector<AudioReverbZoneWeight> Zones{};
 	};
 
 	// audio.stats {} (NoParams): the host's audio engine as AudioEngine::GetStats, GetVoices and the group volumes report it.
@@ -89,6 +117,9 @@ namespace Engine {
 		uint32_t DeviceReadFrames = 0;           // frames the device read from the engine (saturating)
 		std::vector<AudioVoiceSummary> Voices{}; // by start order (oldest first)
 		AudioMusicSummary Music{};               // M40: the play session's music
+		// M56: effect nodes reset on a non-finite sample since the engine started (saturating), and the reverb.
+		uint32_t EffectResets = 0;
+		AudioReverbSummary Reverb{};
 	};
 
 	namespace Automation {

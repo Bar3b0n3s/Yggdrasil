@@ -27,6 +27,8 @@
 		"CharacterController": 1,
 		"AudioSource": 1,
 		"AudioListener": 1,
+		"AudioSourceEffects": 1,
+		"AudioReverbZone": 1,
 		"Script": 2,
 		"UiRect": 1,
 		"UiRawImage": 1,
@@ -118,6 +120,18 @@
 				},
 				"AudioListener": {
 					"Primary": false
+				},
+				"AudioReverbZone": {
+					"Shape": "Sphere",
+					"HalfExtents": [4, 2.5, 6],
+					"Radius": 12,
+					"BlendDistance": 3,
+					"Preset": "Custom",
+					"RoomSize": 0.8,
+					"Damping": 0.25,
+					"Width": 0.5,
+					"Wet": 0.4,
+					"Priority": 3
 				}
 			}
 		},
@@ -232,6 +246,13 @@
 					"Rolloff": 1.5,
 					"DopplerFactor": 0,
 					"Group": "Music"
+				},
+				"AudioSourceEffects": {
+					"LowPass": 2500,
+					"HighPass": 40,
+					"ReverbSend": 2,
+					"StartOffset": 0.5,
+					"RandomStartOffset": true
 				},
 				"Script": {
 					"Scripts": [

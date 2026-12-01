@@ -72,7 +72,9 @@
 // ("<16 hex digits>@<version>"), so a hot-reloaded clip's new version is a separate resource while voices of the old one
 // keep playing their own data (miniaudio never replaces the data of a name that is already registered). How the bytes are
 // registered:
-//   - Pcm16 (synthesized sound effects): ma_resource_manager_register_decoded_data over the shared bytes (ma_format_s16).
+//   - Pcm16 (synthesized sound effects): converted once, here, to f32 (miniaudio's exact x / 32768) and registered with
+//     ma_resource_manager_register_decoded_data (ma_format_f32). M56: miniaudio's sound mixes a source of another format
+//     through a path that drops a once-played clip's last read, so a 16-bit clip lost its end (all of it below 512 frames).
 //   - Encoded without Stream (clips up to MaxDecodedClipSeconds by default): decoded once, here, with DecodeEncodedAudio
 //     (Audio/AudioDecoder.h) to interleaved f32 at the clip's own rate and channel count, and that PCM registered with
 //     ma_resource_manager_register_decoded_data (ma_format_f32). Every voice of the clip shares the decoded data (each
@@ -94,11 +96,11 @@
 // times the speed of the listener, stays at or below half the speed of sound, which keeps the Doppler pitch within
 // [1/3, 3]. Every output sample that is not finite is replaced with silence before the device or a capture gets it.
 //
-// Voices (§10.1). A HandlePool of MaxAudioVoices voices, each one ma_sound in its group (Master -> Music, Sfx, Ui, Ambience)
-// through its effect node (see "Effects"). When the
-// pool is full, PlayVoice steals the voice with the lowest priority, among those the one farthest from the listener (a
-// non-spatial voice counts as distance 0), among those the oldest (the smallest start sequence); a voice is stolen only
-// when its priority is not above the new voice's, else PlayVoice fails. A stolen voice's handle becomes stale. A voice
+// Voices (§10.1). A HandlePool of MaxAudioVoices voices, each one ma_sound in its group (Master -> Music, Sfx, Ui,
+// Ambience) through its effect node (see "Effects"). When the pool is full, PlayVoice steals the voice with the lowest
+// priority, among those the one farthest from the listener (a non-spatial voice counts as distance 0), among those the
+// oldest (the smallest start sequence); a voice is stolen only when its priority is not above the new voice's, else
+// PlayVoice fails. A stolen voice's handle becomes stale. A voice
 // that loops is created looping (a chained voice's Next section too), since a stream decodes its first two pages (a
 // second each) when it opens, with the looping it has then. A looping stream shorter than a page still holds about two
 // passes per page fill, since miniaudio's page fill stops at a clip's second end within one page; it then seeks back to
@@ -129,8 +131,9 @@
 // otherwise), never to the head, whose looping would stop the chain from advancing; when a looping stream's decoded pages
 // run out (see "Voices"), the section re-enters itself through the chain and seeks to its start, as a looping voice of one
 // clip does, and a section that read nothing since its start ends the chain. Both sections must share one sample
-// rate, channel count and sample format (a sound effect's 16-bit PCM and a decoded file's 32-bit float never chain),
-// since miniaudio reads the chain in its head's format and the voice's resampler follows its head. AudioVoiceInfo
+// rate, channel count and sample format (a sound effect's 16-bit PCM and a decoded file's 32-bit float never chain, the
+// clips' own formats since M56 registers both as f32), since miniaudio reads the chain in its head's format and the
+// voice's resampler follows its head. AudioVoiceInfo
 // describes the section playing: its cursor and length, InNext, and Next's clip; frames the voice has read ahead across
 // the boundary but not mixed are the head's tail (as GetVoiceInfo's cursor attributes read-ahead frames across a loop's
 // wrap to its end), exact while the engine pulls its own frames, the section miniaudio reads while the device does.
@@ -478,9 +481,9 @@ namespace Engine {
 		// Starts a voice (see "Voices" for a full pool; "Chained voices" for a Next clip; "Effects" for its filter, send and
 		// start frame). Errors: NotFound for a stale clip or Next handle; InvalidArgument for settings, a transform or a fade
 		// outside their documented ranges, a start frame at or past the clip's known length or on a chained voice, and for a
-		// Next whose sample rate, channel count or sample format differs from Clip's (naming both); InvalidState "all 64 voices have a higher priority"
-		// (with the counts) when nothing may be stolen; Io or Unsupported when miniaudio cannot start the sound (a stream
-		// whose data cannot be decoded).
+		// Next whose sample rate, channel count or sample format differs from Clip's (naming both); InvalidState "all 64
+		// voices have a higher priority" (with the counts) when nothing may be stolen; Io or Unsupported when miniaudio cannot
+		// start the sound (a stream whose data cannot be decoded).
 		[[nodiscard]] Result<AudioVoiceHandle> PlayVoice(const AudioVoiceDescription& description);
 
 		// Stops and releases the voice; its handle becomes stale. Errors: NotFound for a stale or null handle.

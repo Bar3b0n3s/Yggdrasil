@@ -157,6 +157,21 @@ namespace Engine {
 			return capture;
 		}
 
+		// A streamed float WAV of 4,800 frames at 0.5 with a NaN at frame 100 and an infinity at frame 200: bytes that never went
+		// through an import, which a stream decodes while it plays (a decoded clip is refused at registration).
+		AudioClipHandle RegisterNonFiniteStream(AudioEngine& engine, std::string name)
+		{
+			std::vector<float> samples(4800, 0.5f);
+			samples[100] = std::numeric_limits<float>::quiet_NaN();
+			samples[200] = std::numeric_limits<float>::infinity();
+			Result<AudioClipHandle> clip = engine.RegisterClip({ .Name = std::move(name),
+				.Format = AudioClipFormat::Encoded,
+				.Bytes = CreateRef<const Buffer>(Test::MakeFloatWav(samples, 48000, 1)),
+				.Stream = true });
+			REQUIRE_MESSAGE(clip.has_value(), clip.error().ToString());
+			return *clip;
+		}
+
 		// Pulls `frames` frames into a new capture.
 		std::vector<float> PullFresh(AudioEngine& engine, uint64_t frames)
 		{
@@ -353,6 +368,23 @@ namespace Engine {
 			const auto offStart = static_cast<std::ptrdiff_t>((4800 + 48000 + 4800) * AudioChannelCount);
 			CHECK(std::equal(filtered.begin() + offStart, filtered.end(), open.begin() + offStart, open.end()));
 			CHECK_FALSE(std::equal(filtered.begin(), filtered.begin() + offStart, open.begin(), open.begin() + offStart));
+
+			// A playing voice's filter change ramps over AudioEffectRampFrames (2,400 frames) rather than stepping.
+			VirtualFileSystem vfs;
+			const EffectsTestEngine engine = CreateEffectsEngine(vfs);
+			const AudioClipHandle clip = RegisterWavClip(*engine, "00000000000000c4", MakeEffectsTone(5000.0, 1.0));
+			const AudioVoiceHandle voice = PlayEffectsVoice(*engine, { .Clip = clip, .Settings = { .Loop = true } });
+			PullFresh(*engine, 4800);
+			REQUIRE(engine->SetVoiceSettings(voice, { .Loop = true, .Filter = { .LowPass = 200.0f } }).has_value());
+			const std::vector<float> ramp = PullFresh(*engine, 4800);
+			std::vector<float> voiceWindows;
+			for (uint64_t window = 0; window < 5; ++window)
+				voiceWindows.push_back(MeasureLeftRms(ramp, window * 480, (window + 1) * 480));
+			for (size_t window = 1; window < voiceWindows.size(); ++window)
+				CHECK(voiceWindows[window] < voiceWindows[window - 1]);
+			const float settled = MeasureLeftRms(ramp, AudioEffectRampFrames + 32, 4800);
+			CHECK(voiceWindows.front() > 4.0f * settled);
+			CHECK(settled / openRms < 0.1f);
 		}
 
 		TEST_CASE("AudioEngine: two effect settings before a pull leave exactly the last")
@@ -369,6 +401,9 @@ namespace Engine {
 					REQUIRE(engine->SetGroupFilter(AudioGroup::Sfx, { .LowPass = 300.0f }, 0).has_value());
 					REQUIRE(engine->SetReverb({ .RoomSize = 0.2f, .Wet = 0.8f }, 0).has_value());
 					REQUIRE(engine->SetVoiceSettings(voice, { .Loop = true, .Filter = { .HighPass = 2000.0f } }).has_value());
+					// An Update without a pull hands these to the nodes' mailboxes, so each node holds two commands at its next
+					// take: the triple buffer gives it the last.
+					engine->Update(0.0, 0.0);
 				}
 				REQUIRE(engine->SetGroupFilter(AudioGroup::Sfx, { .LowPass = 3000.0f, .HighPass = 50.0f }, 2400).has_value());
 				REQUIRE(engine->SetReverb({ .RoomSize = 0.9f, .Damping = 0.1f, .Wet = 0.4f }, 1200).has_value());
@@ -377,6 +412,36 @@ namespace Engine {
 				return samples;
 			};
 			CHECK(capture(true) == capture(false));
+
+			// A reset (SetMix) and a request after it in the mailbox before one take: the request carries the reset's
+			// generation, so the filter takes it at once and clears its history, as a SetMix with it would.
+			const auto reset = [](bool requestAfter)
+			{
+				VirtualFileSystem vfs;
+				const EffectsTestEngine engine = CreateEffectsEngine(vfs);
+				const AudioClipHandle clip = RegisterWavClip(*engine, "00000000000000c5", MakeEffectsTone(1500.0, 1.0));
+				PlayEffectsVoice(*engine, { .Clip = clip, .Settings = { .Loop = true } });
+				REQUIRE(engine->SetGroupFilter(AudioGroup::Sfx, { .HighPass = 900.0f }, 0).has_value());
+				std::vector<float> samples = PullFresh(*engine, 1000);
+				AudioMix mix = MakeDefaultAudioMix();
+				const AudioFilterSettings last{ .LowPass = 2000.0f, .HighPass = 60.0f };
+				if (requestAfter)
+				{
+					mix.Filters[std::to_underlying(AudioGroup::Sfx)] = { .LowPass = 400.0f };
+					REQUIRE(engine->SetMix(mix).has_value());
+					engine->Update(0.0, 0.0);
+					REQUIRE(engine->SetGroupFilter(AudioGroup::Sfx, last, 4800).has_value());
+					engine->Update(0.0, 0.0);
+				}
+				else
+				{
+					mix.Filters[std::to_underlying(AudioGroup::Sfx)] = last;
+					REQUIRE(engine->SetMix(mix).has_value());
+				}
+				PullInto(*engine, 4800, samples);
+				return samples;
+			};
+			CHECK(reset(true) == reset(false));
 		}
 
 		TEST_CASE("AudioEngine: a burst of effect settings while a Null-backend device reads never outputs a non-finite sample")
@@ -428,8 +493,7 @@ namespace Engine {
 
 		TEST_CASE("AudioEngine: the reverb at wet 0 adds exact silence and an impulse leaves a tail after its dry end")
 		{
-			// A 0.1 s burst (4,800 frames of a 1 kHz tone) once in Sfx, the reverb a large, bright room at `wet`. (miniaudio drops
-			// a once-played clip's last read of its data source, so its dry signal ends at or before its 4,800th frame.)
+			// A 0.1 s burst (4,800 frames of a 1 kHz tone) once in Sfx, the reverb a large, bright room at `wet`.
 			const auto capture = [](float wet, float send)
 			{
 				VirtualFileSystem vfs;
@@ -443,8 +507,9 @@ namespace Engine {
 			const std::vector<float> dry = capture(0.0f, 1.0f);
 			CHECK(dry == capture(0.0f, 0.0f));
 			CHECK(MeasureLeftRms(dry, 0, 2400) > 0.1f);
-			// After the burst's 4,800 frames the dry mix is exact silence; the reverb's is not, most of a second later still.
-			CHECK(AllSilent(std::span<const float>(dry).subspan(4800 * AudioChannelCount)));
+			// After the burst's 4,800 frames (its last at output frame 4,800, the resampler's latency) the dry mix is exact
+			// silence; the reverb's is not, most of a second later still.
+			CHECK(AllSilent(std::span<const float>(dry).subspan(4801 * AudioChannelCount)));
 			const std::vector<float> wet = capture(0.5f, 1.0f);
 			const float early = MeasureLeftRms(wet, 4800, 9600);
 			const float middle = MeasureLeftRms(wet, 16800, 21600);
@@ -588,6 +653,92 @@ namespace Engine {
 			const std::vector<float> fresh = capture(false);
 			CHECK(MeasureLeftRms(fresh, 0) > 0.01f);
 			CHECK(capture(true) == fresh);
+		}
+
+		// The W56.2 record (the lead's question on W56.1's observation): miniaudio's sound node converts a source that is not
+		// 32-bit float on the mixing thread and drops the read that reaches a once-played clip's end, so a 16-bit sound effect
+		// lost its last frames, and one shorter than the node's processing cache (512 frames) played nothing. The engine
+		// registers a Pcm16 clip as float: every frame plays, as the same samples decoded from a WAV file play.
+		TEST_CASE("AudioEngine: a once-played sound effect shorter than the mixer's processing cache plays every frame")
+		{
+			for (const uint64_t frames : { 480ull, 1000ull })
+			{
+				CAPTURE(frames);
+				const Test::TestToneSpecification click{ .SampleRate = 48000, .ChannelCount = 1, .FrameCount = frames, .Frequency = 1000.0, .Amplitude = 0.5 };
+				const auto capture = [&click](bool pcm)
+				{
+					VirtualFileSystem vfs;
+					const EffectsTestEngine engine = CreateEffectsEngine(vfs);
+					const AudioClipHandle clip = pcm ? RegisterPcmClip(*engine, "00000000000000cf", click) : RegisterWavClip(*engine, "00000000000000cf", click);
+					PlayEffectsVoice(*engine, { .Clip = clip });
+					return PullFresh(*engine, 4800);
+				};
+				const std::vector<float> effect = capture(true);
+				const std::vector<float> decoded = capture(false);
+				// The whole click, bit for bit as the decoded file's, and nothing after it (the resampler's one frame of latency
+				// aside).
+				CHECK(MeasureLeftRms(effect, 0, frames) > 0.1f);
+				CHECK(MeasureLeftRms(effect, frames - 100, frames) > 0.1f);
+				CHECK(std::ranges::equal(effect, decoded));
+				CHECK(AllSilent(std::span<const float>(effect).subspan(static_cast<size_t>(frames + 1) * AudioChannelCount)));
+			}
+		}
+
+		// Decision 3B's failure path (the review of W56.1, its finding 4): a stream decoded while it plays (bytes that never went
+		// through an import) can hold NaN and Inf. A filter or the reverb that meets one in its output clears its state, writes
+		// silence for that call and counts it, and the next calls play again.
+		TEST_CASE("AudioEngine: an effect node whose output holds a non-finite sample silences that call, resets and counts it")
+		{
+			for (const bool onVoice : { false, true })
+			{
+				CAPTURE(onVoice);
+				VirtualFileSystem vfs;
+				const EffectsTestEngine engine = CreateEffectsEngine(vfs);
+				const AudioClipHandle clip = RegisterNonFiniteStream(*engine, "00000000000000d1");
+				const AudioFilterSettings lowPass{ .LowPass = 1000.0f };
+				if (!onVoice)
+					REQUIRE(engine->SetGroupFilter(AudioGroup::Sfx, lowPass, 0).has_value());
+				REQUIRE(engine->SetReverb({ .Wet = 0.5f }, 0).has_value());
+				PlayEffectsVoice(*engine, { .Clip = clip, .Settings = { .Loop = true, .Filter = onVoice ? lowPass : AudioFilterSettings{} } });
+				const std::vector<float> samples = PullFresh(*engine, 4800);
+				CHECK(engine->GetStats().EffectResets > 0);
+				CHECK(std::ranges::all_of(samples, [](float sample)
+				{
+					return std::isfinite(sample);
+				}));
+				// The non-finite samples are at frames 100 and 200 of the first 480-frame call; the filter and the reverb play
+				// the calls after it.
+				CHECK(MeasureLeftRms(samples, 960, 4800) > 0.1f);
+			}
+		}
+
+		// The review of W56.1, its finding 5: the reverb checks verblib's own output, before its wet scales it, so a non-finite
+		// input at a wet of 0 resets it there and then; its buffers never hold the NaN until the wet rises.
+		TEST_CASE("AudioEngine: the reverb resets on a non-finite input at a wet of 0, so its tail is clean when the wet rises")
+		{
+			// A looping tone in Sfx, a once-played stream with NaN and Inf passing through while the reverb is dry, then the wet
+			// rising over 2,400 frames; the reverb's own output is the capture with the rise less the capture without it.
+			const auto capture = [](bool rise, uint64_t& resetsWhileDry)
+			{
+				VirtualFileSystem vfs;
+				const EffectsTestEngine engine = CreateEffectsEngine(vfs);
+				const AudioClipHandle tone = RegisterWavClip(*engine, "00000000000000d2", MakeEffectsTone(300.0, 1.0));
+				const AudioClipHandle bad = RegisterNonFiniteStream(*engine, "00000000000000d3");
+				PlayEffectsVoice(*engine, { .Clip = tone, .Settings = { .Loop = true } });
+				PlayEffectsVoice(*engine, { .Clip = bad });
+				PullFresh(*engine, 9600);
+				resetsWhileDry = engine->GetStats().EffectResets;
+				if (rise)
+					REQUIRE(engine->SetReverb({ .RoomSize = 0.8f, .Wet = 0.5f }, AudioEffectRampFrames).has_value());
+				return PullFresh(*engine, 960);
+			};
+			uint64_t resetsWhileDry = 0;
+			uint64_t unused = 0;
+			const std::vector<float> reverb = Subtract(capture(true, resetsWhileDry), capture(false, unused));
+			CHECK(resetsWhileDry > 0);
+			// The ramp's first call already carries the tone's reverb: it is not the silenced call of a late reset.
+			CHECK(MeasureLeftRms(reverb, 0, 480) > 1.0e-5f);
+			CHECK(MeasureLeftRms(reverb, 480, 960) > MeasureLeftRms(reverb, 0, 480));
 		}
 
 		TEST_CASE("AudioEngine: invalid filters, sends, reverbs and start frames are InvalidArgument")

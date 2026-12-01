@@ -1767,6 +1767,16 @@
 						"description": "The play session's music: its request and its voices.",
 						"$ref": "#/$defs/AudioMusicSummary"
 					},
+					"effectResets": {
+						"description": "Effect nodes (filters, the reverb) that found a non-finite sample and reset since the engine started; 0 in a healthy mix.",
+						"type": "integer",
+						"minimum": 0,
+						"maximum": 4294967295
+					},
+					"reverb": {
+						"description": "The listener's reverb and the AudioReverbZones it blends.",
+						"$ref": "#/$defs/AudioReverbSummary"
+					},
 					"_meta": {
 						"description": "The diagnostics delta every response carries: revision, dirty, undoLabel, tick, playState, diagnostics. The editor's revision advances with every change to the open scene or the project settings; asset and script files are outside it, so writing one alone leaves it unchanged. The Runtime's is its play scene's.",
 						"type": "object"
@@ -1779,7 +1789,7 @@
 				"additionalProperties": false,
 				"$defs": {
 					"AudioGroupVolume": {
-						"description": "One mixer group's volume.",
+						"description": "One mixer group's volume, filter and reverb send.",
 						"type": "object",
 						"properties": {
 							"group": {
@@ -1788,6 +1798,18 @@
 							},
 							"volume": {
 								"description": "Its linear volume.",
+								"type": "number"
+							},
+							"lowPass": {
+								"description": "Its low-pass cutoff in Hz as last asked for (Audio.SetGroupFilter); 0 off.",
+								"type": "number"
+							},
+							"highPass": {
+								"description": "Its high-pass cutoff in Hz as last asked for; 0 off.",
+								"type": "number"
+							},
+							"send": {
+								"description": "How much of it reaches the reverb, 0 to 1.",
 								"type": "number"
 							}
 						},
@@ -1873,6 +1895,24 @@
 							"inNext": {
 								"description": "Whether the voice plays the clip that follows (its cursor and length are then that clip's).",
 								"type": "boolean"
+							},
+							"lowPass": {
+								"description": "Its own low-pass cutoff in Hz (an AudioSourceEffects'); 0 off.",
+								"type": "number"
+							},
+							"highPass": {
+								"description": "Its own high-pass cutoff in Hz; 0 off.",
+								"type": "number"
+							},
+							"send": {
+								"description": "Its reverb send, a multiplier of its group's send.",
+								"type": "number"
+							},
+							"startFrame": {
+								"description": "The frame of its clip it started at, at the clip's own sample rate.",
+								"type": "integer",
+								"minimum": 0,
+								"maximum": 4294967295
 							}
 						},
 						"additionalProperties": false
@@ -1906,6 +1946,36 @@
 								"type": "array",
 								"items": {
 									"type": "string"
+								}
+							}
+						},
+						"additionalProperties": false
+					},
+					"AudioReverbSummary": {
+						"description": "The listener's reverb.",
+						"type": "object",
+						"properties": {
+							"roomSize": {
+								"description": "The room size the reverb goes to, 0 to 1.",
+								"type": "number"
+							},
+							"damping": {
+								"description": "Its damping, 0 to 1.",
+								"type": "number"
+							},
+							"width": {
+								"description": "Its stereo width, 0 to 1.",
+								"type": "number"
+							},
+							"wet": {
+								"description": "Its level, 0 to 1; 0 outside every zone.",
+								"type": "number"
+							},
+							"zones": {
+								"description": "The zones the play session blended at its last update, the highest priority first, with a weight above 0; empty outside play.",
+								"type": "array",
+								"items": {
+									"$ref": "#/$defs/AudioReverbZoneWeight"
 								}
 							}
 						},
@@ -1945,6 +2015,21 @@
 							"path": {
 								"description": "The entity's path from the scene root, such as \"/Game/Board\".",
 								"type": "string"
+							}
+						},
+						"additionalProperties": false
+					},
+					"AudioReverbZoneWeight": {
+						"description": "One AudioReverbZone of the listener's reverb.",
+						"type": "object",
+						"properties": {
+							"entity": {
+								"description": "The zone's entity.",
+								"$ref": "#/$defs/EntitySummary"
+							},
+							"weight": {
+								"description": "Its weight at the listener: 1 inside its blend, falling to 0 at its surface.",
+								"type": "number"
 							}
 						},
 						"additionalProperties": false
@@ -3581,6 +3666,12 @@
 							},
 							"AudioListener": {
 								"$ref": "#/$defs/AudioListener"
+							},
+							"AudioSourceEffects": {
+								"$ref": "#/$defs/AudioSourceEffects"
+							},
+							"AudioReverbZone": {
+								"$ref": "#/$defs/AudioReverbZone"
 							},
 							"Script": {
 								"$ref": "#/$defs/Script"
@@ -5321,6 +5412,116 @@
 							"Primary": {
 								"description": "Whether this listener is used; with several primaries the first in canonical order wins, without any the primary camera listens.",
 								"type": "boolean"
+							}
+						},
+						"additionalProperties": false
+					},
+					"AudioSourceEffects": {
+						"description": "Filters an AudioSource's voice, scales its reverb send and chooses where in its clip it starts.",
+						"type": "object",
+						"properties": {
+							"LowPass": {
+								"description": "The low-pass filter's cutoff in Hz, which muffles the sound above it (a distant engine, behind a wall); 0 is off.",
+								"type": "number",
+								"minimum": 0,
+								"maximum": 20000
+							},
+							"HighPass": {
+								"description": "The high-pass filter's cutoff in Hz, which thins the sound below it (a radio); 0 is off.",
+								"type": "number",
+								"minimum": 0,
+								"maximum": 20000
+							},
+							"ReverbSend": {
+								"description": "How much of the sound reaches the listener's reverb, a multiplier of its group's send (0 keeps it dry).",
+								"type": "number",
+								"minimum": 0,
+								"maximum": 4
+							},
+							"StartOffset": {
+								"description": "Where in its clip the sound starts, in seconds (modulo the clip for a loop).",
+								"type": "number",
+								"minimum": 0,
+								"maximum": 3600
+							},
+							"RandomStartOffset": {
+								"description": "Whether the sound starts at a frame of its clip picked from the entity's id and the clip instead of StartOffset, so copies of one loop never play in phase; the same frame in every session.",
+								"type": "boolean"
+							}
+						},
+						"additionalProperties": false
+					},
+					"AudioReverbZone": {
+						"description": "A space whose reverb the listener hears inside it, blended at its edges.",
+						"type": "object",
+						"properties": {
+							"Shape": {
+								"description": "The zone's volume.",
+								"enum": ["Box", "Sphere"]
+							},
+							"HalfExtents": {
+								"description": "A box's half sizes along the entity's axes, in metres.",
+								"type": "array",
+								"prefixItems": [
+									{
+										"type": "number",
+										"minimum": 0.01
+									},
+									{
+										"type": "number",
+										"minimum": 0.01
+									},
+									{
+										"type": "number",
+										"minimum": 0.01
+									}
+								],
+								"minItems": 3,
+								"maxItems": 3
+							},
+							"Radius": {
+								"description": "A sphere's radius in metres.",
+								"type": "number",
+								"minimum": 0.01
+							},
+							"BlendDistance": {
+								"description": "How far inside its surface the zone's reverb fades in, in metres: fully heard deeper in, not at all outside.",
+								"type": "number",
+								"minimum": 0
+							},
+							"Preset": {
+								"description": "The reverb the zone stands for; Custom uses RoomSize, Damping, Width and Wet.",
+								"enum": ["Custom", "OpenAir", "Cave", "Hall", "Room", "Underwater"]
+							},
+							"RoomSize": {
+								"description": "A Custom zone's room size: how long its echo lasts (0 to 1).",
+								"type": "number",
+								"minimum": 0,
+								"maximum": 1
+							},
+							"Damping": {
+								"description": "A Custom zone's damping: how fast its echo loses its highs (0 to 1).",
+								"type": "number",
+								"minimum": 0,
+								"maximum": 1
+							},
+							"Width": {
+								"description": "A Custom zone's stereo width (0 to 1).",
+								"type": "number",
+								"minimum": 0,
+								"maximum": 1
+							},
+							"Wet": {
+								"description": "A Custom zone's echo level (0 to 1).",
+								"type": "number",
+								"minimum": 0,
+								"maximum": 1
+							},
+							"Priority": {
+								"description": "The order of overlapping zones, the highest first: a zone the listener is fully inside wins over lower ones.",
+								"type": "integer",
+								"minimum": -1000,
+								"maximum": 1000
 							}
 						},
 						"additionalProperties": false
@@ -9948,6 +10149,12 @@
 							"AudioListener": {
 								"$ref": "#/$defs/AudioListener"
 							},
+							"AudioSourceEffects": {
+								"$ref": "#/$defs/AudioSourceEffects"
+							},
+							"AudioReverbZone": {
+								"$ref": "#/$defs/AudioReverbZone"
+							},
 							"Script": {
 								"$ref": "#/$defs/Script"
 							},
@@ -11694,6 +11901,116 @@
 							"Primary": {
 								"description": "Whether this listener is used; with several primaries the first in canonical order wins, without any the primary camera listens.",
 								"type": "boolean"
+							}
+						},
+						"additionalProperties": false
+					},
+					"AudioSourceEffects": {
+						"description": "Filters an AudioSource's voice, scales its reverb send and chooses where in its clip it starts.",
+						"type": "object",
+						"properties": {
+							"LowPass": {
+								"description": "The low-pass filter's cutoff in Hz, which muffles the sound above it (a distant engine, behind a wall); 0 is off.",
+								"type": "number",
+								"minimum": 0,
+								"maximum": 20000
+							},
+							"HighPass": {
+								"description": "The high-pass filter's cutoff in Hz, which thins the sound below it (a radio); 0 is off.",
+								"type": "number",
+								"minimum": 0,
+								"maximum": 20000
+							},
+							"ReverbSend": {
+								"description": "How much of the sound reaches the listener's reverb, a multiplier of its group's send (0 keeps it dry).",
+								"type": "number",
+								"minimum": 0,
+								"maximum": 4
+							},
+							"StartOffset": {
+								"description": "Where in its clip the sound starts, in seconds (modulo the clip for a loop).",
+								"type": "number",
+								"minimum": 0,
+								"maximum": 3600
+							},
+							"RandomStartOffset": {
+								"description": "Whether the sound starts at a frame of its clip picked from the entity's id and the clip instead of StartOffset, so copies of one loop never play in phase; the same frame in every session.",
+								"type": "boolean"
+							}
+						},
+						"additionalProperties": false
+					},
+					"AudioReverbZone": {
+						"description": "A space whose reverb the listener hears inside it, blended at its edges.",
+						"type": "object",
+						"properties": {
+							"Shape": {
+								"description": "The zone's volume.",
+								"enum": ["Box", "Sphere"]
+							},
+							"HalfExtents": {
+								"description": "A box's half sizes along the entity's axes, in metres.",
+								"type": "array",
+								"prefixItems": [
+									{
+										"type": "number",
+										"minimum": 0.01
+									},
+									{
+										"type": "number",
+										"minimum": 0.01
+									},
+									{
+										"type": "number",
+										"minimum": 0.01
+									}
+								],
+								"minItems": 3,
+								"maxItems": 3
+							},
+							"Radius": {
+								"description": "A sphere's radius in metres.",
+								"type": "number",
+								"minimum": 0.01
+							},
+							"BlendDistance": {
+								"description": "How far inside its surface the zone's reverb fades in, in metres: fully heard deeper in, not at all outside.",
+								"type": "number",
+								"minimum": 0
+							},
+							"Preset": {
+								"description": "The reverb the zone stands for; Custom uses RoomSize, Damping, Width and Wet.",
+								"enum": ["Custom", "OpenAir", "Cave", "Hall", "Room", "Underwater"]
+							},
+							"RoomSize": {
+								"description": "A Custom zone's room size: how long its echo lasts (0 to 1).",
+								"type": "number",
+								"minimum": 0,
+								"maximum": 1
+							},
+							"Damping": {
+								"description": "A Custom zone's damping: how fast its echo loses its highs (0 to 1).",
+								"type": "number",
+								"minimum": 0,
+								"maximum": 1
+							},
+							"Width": {
+								"description": "A Custom zone's stereo width (0 to 1).",
+								"type": "number",
+								"minimum": 0,
+								"maximum": 1
+							},
+							"Wet": {
+								"description": "A Custom zone's echo level (0 to 1).",
+								"type": "number",
+								"minimum": 0,
+								"maximum": 1
+							},
+							"Priority": {
+								"description": "The order of overlapping zones, the highest first: a zone the listener is fully inside wins over lower ones.",
+								"type": "integer",
+								"minimum": -1000,
+								"maximum": 1000
 							}
 						},
 						"additionalProperties": false
@@ -21908,7 +22225,7 @@
 						"type": "boolean"
 					},
 					"sounds": {
-						"description": "A pause's choice for the world's voices, those of every group but Music and Ui (today the Sfx group's): Pause (the default) or Finish; the Music and Ui groups' play on either way.",
+						"description": "A pause's choice for the world's voices, those of every group but Music and Ui (the Sfx and Ambience groups'): Pause (the default) or Finish; the Music and Ui groups' play on either way.",
 						"enum": ["Pause", "Finish"]
 					},
 					"ifRevision": {
@@ -23336,6 +23653,12 @@
 							},
 							"AudioListener": {
 								"$ref": "#/$defs/AudioListener"
+							},
+							"AudioSourceEffects": {
+								"$ref": "#/$defs/AudioSourceEffects"
+							},
+							"AudioReverbZone": {
+								"$ref": "#/$defs/AudioReverbZone"
 							},
 							"Script": {
 								"$ref": "#/$defs/Script"
@@ -25072,6 +25395,116 @@
 							"Primary": {
 								"description": "Whether this listener is used; with several primaries the first in canonical order wins, without any the primary camera listens.",
 								"type": "boolean"
+							}
+						},
+						"additionalProperties": false
+					},
+					"AudioSourceEffects": {
+						"description": "Filters an AudioSource's voice, scales its reverb send and chooses where in its clip it starts.",
+						"type": "object",
+						"properties": {
+							"LowPass": {
+								"description": "The low-pass filter's cutoff in Hz, which muffles the sound above it (a distant engine, behind a wall); 0 is off.",
+								"type": "number",
+								"minimum": 0,
+								"maximum": 20000
+							},
+							"HighPass": {
+								"description": "The high-pass filter's cutoff in Hz, which thins the sound below it (a radio); 0 is off.",
+								"type": "number",
+								"minimum": 0,
+								"maximum": 20000
+							},
+							"ReverbSend": {
+								"description": "How much of the sound reaches the listener's reverb, a multiplier of its group's send (0 keeps it dry).",
+								"type": "number",
+								"minimum": 0,
+								"maximum": 4
+							},
+							"StartOffset": {
+								"description": "Where in its clip the sound starts, in seconds (modulo the clip for a loop).",
+								"type": "number",
+								"minimum": 0,
+								"maximum": 3600
+							},
+							"RandomStartOffset": {
+								"description": "Whether the sound starts at a frame of its clip picked from the entity's id and the clip instead of StartOffset, so copies of one loop never play in phase; the same frame in every session.",
+								"type": "boolean"
+							}
+						},
+						"additionalProperties": false
+					},
+					"AudioReverbZone": {
+						"description": "A space whose reverb the listener hears inside it, blended at its edges.",
+						"type": "object",
+						"properties": {
+							"Shape": {
+								"description": "The zone's volume.",
+								"enum": ["Box", "Sphere"]
+							},
+							"HalfExtents": {
+								"description": "A box's half sizes along the entity's axes, in metres.",
+								"type": "array",
+								"prefixItems": [
+									{
+										"type": "number",
+										"minimum": 0.01
+									},
+									{
+										"type": "number",
+										"minimum": 0.01
+									},
+									{
+										"type": "number",
+										"minimum": 0.01
+									}
+								],
+								"minItems": 3,
+								"maxItems": 3
+							},
+							"Radius": {
+								"description": "A sphere's radius in metres.",
+								"type": "number",
+								"minimum": 0.01
+							},
+							"BlendDistance": {
+								"description": "How far inside its surface the zone's reverb fades in, in metres: fully heard deeper in, not at all outside.",
+								"type": "number",
+								"minimum": 0
+							},
+							"Preset": {
+								"description": "The reverb the zone stands for; Custom uses RoomSize, Damping, Width and Wet.",
+								"enum": ["Custom", "OpenAir", "Cave", "Hall", "Room", "Underwater"]
+							},
+							"RoomSize": {
+								"description": "A Custom zone's room size: how long its echo lasts (0 to 1).",
+								"type": "number",
+								"minimum": 0,
+								"maximum": 1
+							},
+							"Damping": {
+								"description": "A Custom zone's damping: how fast its echo loses its highs (0 to 1).",
+								"type": "number",
+								"minimum": 0,
+								"maximum": 1
+							},
+							"Width": {
+								"description": "A Custom zone's stereo width (0 to 1).",
+								"type": "number",
+								"minimum": 0,
+								"maximum": 1
+							},
+							"Wet": {
+								"description": "A Custom zone's echo level (0 to 1).",
+								"type": "number",
+								"minimum": 0,
+								"maximum": 1
+							},
+							"Priority": {
+								"description": "The order of overlapping zones, the highest first: a zone the listener is fully inside wins over lower ones.",
+								"type": "integer",
+								"minimum": -1000,
+								"maximum": 1000
 							}
 						},
 						"additionalProperties": false

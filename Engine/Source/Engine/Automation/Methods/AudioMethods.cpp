@@ -5,6 +5,7 @@
 #include "Engine/Automation/Methods/AutomationMethodContext.h"
 #include "Engine/Automation/Protocol/MethodRegistry.h"
 #include "Engine/Reflection/TypeRegistry.h"
+#include "Engine/Scene/AudioSystem.h"
 #include "Engine/Scene/Entity.h"
 #include "Engine/Scene/Scene.h"
 #include "Engine/Scene/SessionMusic.h"
@@ -65,7 +66,14 @@ namespace Engine {
 			result.SampleRate = AudioSampleRate;
 			result.MasterVolume = audio->GetMasterVolume();
 			for (const AudioGroup group : std::array{ AudioGroup::Music, AudioGroup::Sfx, AudioGroup::Ui, AudioGroup::Ambience })
-				result.Groups.push_back(AudioGroupVolume{ .Group = group, .Volume = audio->GetGroupVolume(group) });
+			{
+				const AudioFilterSettings filter = audio->GetGroupFilter(group);
+				result.Groups.push_back(AudioGroupVolume{ .Group = group,
+					.Volume = audio->GetGroupVolume(group),
+					.LowPass = filter.LowPass,
+					.HighPass = filter.HighPass,
+					.Send = audio->GetGroupSend(group) });
+			}
 			result.VoiceCount = stats.LiveVoices;
 			result.VoiceCapacity = stats.VoiceCapacity;
 			result.StolenVoices = ToAutomationCounter(stats.StolenVoices);
@@ -101,7 +109,29 @@ namespace Engine {
 				if (!voice.NextClip.IsNull())
 					summary.Next = Utils::SummarizeAudioClip(assets, voice.NextClipName);
 				summary.InNext = voice.InNext;
+				summary.LowPass = voice.Settings.Filter.LowPass;
+				summary.HighPass = voice.Settings.Filter.HighPass;
+				summary.Send = voice.Settings.ReverbSend;
+				summary.StartFrame = ToAutomationCounter(voice.StartFrame);
 				result.Voices.push_back(std::move(summary));
+			}
+
+			// M56 (decision 3I): the engine's reverb and the zones the play session's AudioSystem blended.
+			result.EffectResets = ToAutomationCounter(stats.EffectResets);
+			const AudioReverbSettings reverb = audio->GetReverb();
+			result.Reverb.RoomSize = reverb.RoomSize;
+			result.Reverb.Damping = reverb.Damping;
+			result.Reverb.Width = reverb.Width;
+			result.Reverb.Wet = reverb.Wet;
+			if (const AudioSystem* system = session != nullptr ? session->GetAudioSystem() : nullptr; system != nullptr)
+			{
+				for (const AudioZoneWeight& zone : system->GetReverb().Zones)
+				{
+					AudioReverbZoneWeight weight{ .Weight = zone.Weight };
+					if (const ConstEntity entity = session->GetScene().FindEntityByID(zone.Entity); entity.IsValid())
+						weight.Entity = context.MakeEntitySummary(entity);
+					result.Reverb.Zones.push_back(std::move(weight));
+				}
 			}
 
 			// M40 (decision 7): the session's music, its request and its live voices.
@@ -162,7 +192,11 @@ namespace Engine {
 			.Field("next", &AudioVoiceSummary::Next,
 				"The clip that follows the voice's clip, sample-accurately (the loop of the session's music after its intro); empty for a "
 				"voice without one.")
-			.Field("inNext", &AudioVoiceSummary::InNext, "Whether the voice plays the clip that follows (its cursor and length are then that clip's).");
+			.Field("inNext", &AudioVoiceSummary::InNext, "Whether the voice plays the clip that follows (its cursor and length are then that clip's).")
+			.Field("lowPass", &AudioVoiceSummary::LowPass, "Its own low-pass cutoff in Hz (an AudioSourceEffects'); 0 off.")
+			.Field("highPass", &AudioVoiceSummary::HighPass, "Its own high-pass cutoff in Hz; 0 off.")
+			.Field("send", &AudioVoiceSummary::Send, "Its reverb send, a multiplier of its group's send.")
+			.Field("startFrame", &AudioVoiceSummary::StartFrame, "The frame of its clip it started at, at the clip's own sample rate.");
 
 		registry.Struct<AudioMusicSummary>("AudioMusicSummary", "The play session's music (Audio.PlayMusic).")
 			.Field("clip", &AudioMusicSummary::Clip, "The clip of the current request; empty without music and outside a Play session.")
@@ -174,9 +208,25 @@ namespace Engine {
 				"voice could not start.")
 			.Field("fadingVoices", &AudioMusicSummary::FadingVoices, "The music's voices fading out to their end, oldest first.");
 
-		registry.Struct<AudioGroupVolume>("AudioGroupVolume", "One mixer group's volume.")
+		registry.Struct<AudioGroupVolume>("AudioGroupVolume", "One mixer group's volume, filter and reverb send.")
 			.Field("group", &AudioGroupVolume::Group, "The group.")
-			.Field("volume", &AudioGroupVolume::Volume, "Its linear volume.");
+			.Field("volume", &AudioGroupVolume::Volume, "Its linear volume.")
+			.Field("lowPass", &AudioGroupVolume::LowPass, "Its low-pass cutoff in Hz as last asked for (Audio.SetGroupFilter); 0 off.")
+			.Field("highPass", &AudioGroupVolume::HighPass, "Its high-pass cutoff in Hz as last asked for; 0 off.")
+			.Field("send", &AudioGroupVolume::Send, "How much of it reaches the reverb, 0 to 1.");
+
+		registry.Struct<AudioReverbZoneWeight>("AudioReverbZoneWeight", "One AudioReverbZone of the listener's reverb.")
+			.Field("entity", &AudioReverbZoneWeight::Entity, "The zone's entity.")
+			.Field("weight", &AudioReverbZoneWeight::Weight, "Its weight at the listener: 1 inside its blend, falling to 0 at its surface.");
+
+		registry.Struct<AudioReverbSummary>("AudioReverbSummary", "The listener's reverb.")
+			.Field("roomSize", &AudioReverbSummary::RoomSize, "The room size the reverb goes to, 0 to 1.")
+			.Field("damping", &AudioReverbSummary::Damping, "Its damping, 0 to 1.")
+			.Field("width", &AudioReverbSummary::Width, "Its stereo width, 0 to 1.")
+			.Field("wet", &AudioReverbSummary::Wet, "Its level, 0 to 1; 0 outside every zone.")
+			.Field("zones", &AudioReverbSummary::Zones,
+				"The zones the play session blended at its last update, the highest priority first, with a weight above 0; empty "
+				"outside play.");
 
 		registry.Struct<AudioStatsResult>("AudioStatsResult", "The state of the host's audio engine.")
 			.Field("deviceState", &AudioStatsResult::DeviceState, "The playback device's state.")
@@ -191,7 +241,10 @@ namespace Engine {
 			.Field("pulledFrames", &AudioStatsResult::PulledFrames, "Frames the engine mixed for simulation time or without a device.")
 			.Field("deviceReadFrames", &AudioStatsResult::DeviceReadFrames, "Frames the playback device read.")
 			.Field("voices", &AudioStatsResult::Voices, "Every live voice, oldest first.")
-			.Field("music", &AudioStatsResult::Music, "The play session's music: its request and its voices.");
+			.Field("music", &AudioStatsResult::Music, "The play session's music: its request and its voices.")
+			.Field("effectResets", &AudioStatsResult::EffectResets,
+				"Effect nodes (filters, the reverb) that found a non-finite sample and reset since the engine started; 0 in a healthy mix.")
+			.Field("reverb", &AudioStatsResult::Reverb, "The listener's reverb and the AudioReverbZones it blends.");
 	}
 
 	void RegisterAudioMethods(MethodRegistry& methods)

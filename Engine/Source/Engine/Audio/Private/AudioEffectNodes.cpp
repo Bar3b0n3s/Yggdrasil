@@ -56,8 +56,8 @@ namespace Engine {
 		template<typename TOwner>
 		TOwner& GetOwner(ma_node* node)
 		{
-			// The node's ma_node* is its header's ma_node_base, the header's first member (AudioNodeHeader).
-			return *reinterpret_cast<AudioNodeHeader<TOwner>*>(node)->Owner;
+			// The node's ma_node* (a void*) is its header's ma_node_base, the header's first member (AudioNodeHeader).
+			return *static_cast<AudioNodeHeader<TOwner>*>(node)->Owner;
 		}
 
 		template<typename TOwner>
@@ -493,8 +493,9 @@ namespace Engine {
 		m_BlockLeft = 0;
 	}
 
-	void AudioReverbNode::Process(const float* input, float* output, uint32_t frames)
+	bool AudioReverbNode::Process(const float* input, float* output, uint32_t frames)
 	{
+		bool finite = true;
 		uint32_t done = 0;
 		while (done < frames)
 		{
@@ -518,6 +519,9 @@ namespace Engine {
 			const float wet = m_Current.Wet;
 			float* block = output + offset;
 			const size_t samples = static_cast<size_t>(count) * AudioChannelCount;
+			// verblib's own output, checked before the wet scales it: a non-finite input leaves its buffers non-finite, which a
+			// wet of 0 would hide until the wet rises.
+			finite = finite && AllFinite(block, samples);
 			if (wet == 0.0f)
 			{
 				std::fill_n(block, samples, 0.0f);
@@ -531,6 +535,7 @@ namespace Engine {
 				m_BlockLeft -= count;
 			done += count;
 		}
+		return finite;
 	}
 
 	void AudioReverbNode::OnProcess(ma_node* node, const float** framesIn, ma_uint32* frameCountIn, float** framesOut, ma_uint32* frameCountOut)
@@ -562,8 +567,7 @@ namespace Engine {
 				self.m_Ramping = true;
 			}
 		}
-		self.Process(framesIn[0], framesOut[0], frames);
-		if (!AllFinite(framesOut[0], static_cast<size_t>(frames) * AudioChannelCount))
+		if (!self.Process(framesIn[0], framesOut[0], frames) || !AllFinite(framesOut[0], static_cast<size_t>(frames) * AudioChannelCount))
 		{
 			self.Restart(self.m_To);
 			Silence(framesOut[0], frames);

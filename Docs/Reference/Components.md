@@ -37,6 +37,8 @@ Every component of the type registry, in canonical component order: the order of
 | `MassProperties` | Physics | Serializable, ScriptVisible, EditorVisible, Removable | Moves the centre of mass of the entity's Dynamic RigidBody away from its colliders' and scales its inertia, so a vehicle or a boat with a lowered centre of mass stays upright. |
 | `AudioSource` | Audio | Serializable, ScriptVisible, EditorVisible, Removable | Plays an audio clip, optionally positioned at the entity. |
 | `AudioListener` | Audio | Serializable, ScriptVisible, EditorVisible, Removable | Hears the scene from the entity's position and orientation. |
+| `AudioSourceEffects` | Audio | Serializable, ScriptVisible, EditorVisible, Removable | Filters an AudioSource's voice, scales its reverb send and chooses where in its clip it starts. |
+| `AudioReverbZone` | Audio | Serializable, ScriptVisible, EditorVisible, Removable | A space whose reverb the listener hears inside it, blended at its edges. |
 | `Script` | Scripting | Serializable, ScriptVisible, EditorVisible, Removable, NoShortcut | Attaches Behaviour scripts to the entity, an ordered list of slots. |
 | `SpriteRenderer` | Rendering2D | Serializable, ScriptVisible, EditorVisible, Removable | Draws a sprite: a sprite sheet frame or a texture in the entity's XY plane. |
 | `SpriteAnimator` | Rendering2D | Serializable, ScriptVisible, EditorVisible, Removable | Plays a clip of the SpriteRenderer's sprite sheet, one step per clip frame for its ticks, driven by the fixed step. |
@@ -980,7 +982,7 @@ Script members of `AudioSource`:
 | `MinDistance` | proxy field | `number` | read/write | All | The distance within which the sound plays at full volume, in metres. |
 | `Pause` | method | `(self: AudioSource) -> ()` |  | All | Pause this source without losing its cursor. |
 | `Pitch` | proxy field | `number` | read/write | All | The playback speed and pitch multiplier (1 is unchanged). |
-| `Play` | method | `(self: AudioSource) -> ()` |  | All | Start or restart this active source. |
+| `Play` | method | `(self: AudioSource, offset: number?) -> ()` |  | All | Start or restart this active source; offset, in seconds (0 to 3600), starts it that far into its clip (modulo the clip for a looping source; past a once-played clip's end it plays nothing), over its AudioSourceEffects' StartOffset and RandomStartOffset. |
 | `PlayOnStart` | proxy field | `boolean` | read/write | All | Whether the clip starts playing when the play session starts. |
 | `Resume` | method | `(self: AudioSource) -> ()` |  | All | Resume this active source's paused voice. |
 | `Rolloff` | proxy field | `number` | read/write | All | How quickly the attenuation model falls off (1 is the model's own rate). |
@@ -1007,6 +1009,72 @@ Script members of `AudioListener`:
 | Member | Kind | Signature | Access | Modes | Description |
 |---|---|---|---|---|---|
 | `Primary` | proxy field | `boolean` | read/write | All | Whether this listener is used; with several primaries the first in canonical order wins, without any the primary camera listens. |
+
+## AudioSourceEffects
+
+Filters an AudioSource's voice, scales its reverb send and chooses where in its clip it starts.
+
+- Category: Audio
+- Version: 1
+- Flags: Serializable, ScriptVisible, EditorVisible, Removable
+- Requires: `AudioSource`
+- Excludes: none
+
+| Field | Type | Default | Range | Unit | Notes | Description |
+|---|---|---|---|---|---|---|
+| `LowPass` | `Float` | `0` | 0 to 20000 | Hz |  | The low-pass filter's cutoff in Hz, which muffles the sound above it (a distant engine, behind a wall); 0 is off. |
+| `HighPass` | `Float` | `0` | 0 to 20000 | Hz |  | The high-pass filter's cutoff in Hz, which thins the sound below it (a radio); 0 is off. |
+| `ReverbSend` | `Float` | `1` | 0 to 4 |  |  | How much of the sound reaches the listener's reverb, a multiplier of its group's send (0 keeps it dry). |
+| `StartOffset` | `Float` | `0` | 0 to 3600 | s |  | Where in its clip the sound starts, in seconds (modulo the clip for a loop). |
+| `RandomStartOffset` | `Bool` | `false` |  |  |  | Whether the sound starts at a frame of its clip picked from the entity's id and the clip instead of StartOffset, so copies of one loop never play in phase; the same frame in every session. |
+
+Script members of `AudioSourceEffects`:
+
+| Member | Kind | Signature | Access | Modes | Description |
+|---|---|---|---|---|---|
+| `HighPass` | proxy field | `number` | read/write | All | The high-pass filter's cutoff in Hz, which thins the sound below it (a radio); 0 is off. |
+| `LowPass` | proxy field | `number` | read/write | All | The low-pass filter's cutoff in Hz, which muffles the sound above it (a distant engine, behind a wall); 0 is off. |
+| `RandomStartOffset` | proxy field | `boolean` | read/write | All | Whether the sound starts at a frame of its clip picked from the entity's id and the clip instead of StartOffset, so copies of one loop never play in phase; the same frame in every session. |
+| `ReverbSend` | proxy field | `number` | read/write | All | How much of the sound reaches the listener's reverb, a multiplier of its group's send (0 keeps it dry). |
+| `StartOffset` | proxy field | `number` | read/write | All | Where in its clip the sound starts, in seconds (modulo the clip for a loop). |
+
+## AudioReverbZone
+
+A space whose reverb the listener hears inside it, blended at its edges.
+
+- Category: Audio
+- Version: 1
+- Flags: Serializable, ScriptVisible, EditorVisible, Removable
+- Requires: `Transform`
+- Excludes: none
+
+| Field | Type | Default | Range | Unit | Notes | Description |
+|---|---|---|---|---|---|---|
+| `Shape` | `AudioZoneShape` | `"Box"` |  |  |  | The zone's volume. |
+| `HalfExtents` | `Vec3` | `[5,3,5]` | >= 0.01 | m |  | A box's half sizes along the entity's axes, in metres. |
+| `Radius` | `Float` | `5` | >= 0.01 | m |  | A sphere's radius in metres. |
+| `BlendDistance` | `Float` | `2` | >= 0 | m |  | How far inside its surface the zone's reverb fades in, in metres: fully heard deeper in, not at all outside. |
+| `Preset` | `AudioReverbPreset` | `"Cave"` |  |  |  | The reverb the zone stands for; Custom uses RoomSize, Damping, Width and Wet. |
+| `RoomSize` | `Float` | `0.5` | 0 to 1 |  |  | A Custom zone's room size: how long its echo lasts (0 to 1). |
+| `Damping` | `Float` | `0.5` | 0 to 1 |  |  | A Custom zone's damping: how fast its echo loses its highs (0 to 1). |
+| `Width` | `Float` | `1` | 0 to 1 |  |  | A Custom zone's stereo width (0 to 1). |
+| `Wet` | `Float` | `0.3` | 0 to 1 |  |  | A Custom zone's echo level (0 to 1). |
+| `Priority` | `Int32` | `0` | -1000 to 1000 |  |  | The order of overlapping zones, the highest first: a zone the listener is fully inside wins over lower ones. |
+
+Script members of `AudioReverbZone`:
+
+| Member | Kind | Signature | Access | Modes | Description |
+|---|---|---|---|---|---|
+| `BlendDistance` | proxy field | `number` | read/write | All | How far inside its surface the zone's reverb fades in, in metres: fully heard deeper in, not at all outside. |
+| `Damping` | proxy field | `number` | read/write | All | A Custom zone's damping: how fast its echo loses its highs (0 to 1). |
+| `HalfExtents` | proxy field | `vector` | read/write | All | A box's half sizes along the entity's axes, in metres. |
+| `Preset` | proxy field | `AudioReverbPreset` | read/write | All | The reverb the zone stands for; Custom uses RoomSize, Damping, Width and Wet. |
+| `Priority` | proxy field | `number` | read/write | All | The order of overlapping zones, the highest first: a zone the listener is fully inside wins over lower ones. |
+| `Radius` | proxy field | `number` | read/write | All | A sphere's radius in metres. |
+| `RoomSize` | proxy field | `number` | read/write | All | A Custom zone's room size: how long its echo lasts (0 to 1). |
+| `Shape` | proxy field | `AudioZoneShape` | read/write | All | The zone's volume. |
+| `Wet` | proxy field | `number` | read/write | All | A Custom zone's echo level (0 to 1). |
+| `Width` | proxy field | `number` | read/write | All | A Custom zone's stereo width (0 to 1). |
 
 ## Script
 
@@ -2897,6 +2965,28 @@ The mixer group a sound plays in.
 | `Sfx` | Sound effects (the default). |
 | `Ui` | User-interface sounds. |
 | `Ambience` | Environmental loops (surf, wind, rain, birds), with their own volume; held by the world pause. |
+
+### AudioReverbPreset
+
+The reverb an AudioReverbZone stands for.
+
+| Value | Description |
+|---|---|
+| `Custom` | The zone's own RoomSize, Damping, Width and Wet. |
+| `OpenAir` | Open ground: a short, faint, damped echo. |
+| `Cave` | A cave: a long, bright, strong echo (the default). |
+| `Hall` | A hall: a long, warm echo. |
+| `Room` | A room: a short echo. |
+| `Underwater` | Under water: a dull, narrow echo. |
+
+### AudioZoneShape
+
+The volume of an AudioReverbZone.
+
+| Value | Description |
+|---|---|
+| `Box` | A box of HalfExtents along the entity's axes (the default). |
+| `Sphere` | A sphere of Radius. |
 
 ### BodyType
 

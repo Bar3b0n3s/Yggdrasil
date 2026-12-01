@@ -4,6 +4,7 @@
 #include "Engine/Audio/AudioTypes.h"
 #include "Engine/Core/Random.h"
 #include "Engine/Reflection/TypeRegistry.h"
+#include "Engine/Scene/AudioSystem.h"
 #include "Engine/Scene/ComponentRegistration.h"
 
 #include <utility>
@@ -27,6 +28,29 @@ namespace Engine {
 		{
 			if (source.MinDistance > source.MaxDistance)
 				std::swap(source.MinDistance, source.MaxDistance);
+		}
+
+		// M56 (Docs/Decisions/0076-m56-audio-effects-and-ambience.md decision 3K): a cutoff is 0 (off) or at least
+		// MinAudioFilterHz; the registry's ranges give the rest.
+		static bool IsCutoffBelowFloor(float cutoff)
+		{
+			return cutoff > 0.0f && cutoff < MinAudioFilterHz;
+		}
+
+		static void ValidateAudioSourceEffects(const AudioSourceEffectsComponent& effects, ValidationContext& context)
+		{
+			if (IsCutoffBelowFloor(effects.LowPass))
+				context.Error("LowPass", std::format("must be 0 (off) or at least {} Hz", MinAudioFilterHz));
+			if (IsCutoffBelowFloor(effects.HighPass))
+				context.Error("HighPass", std::format("must be 0 (off) or at least {} Hz", MinAudioFilterHz));
+		}
+
+		static void MakeAudioSourceEffectsValid(AudioSourceEffectsComponent& effects, Random& /*random*/)
+		{
+			if (IsCutoffBelowFloor(effects.LowPass))
+				effects.LowPass = 0.0f;
+			if (IsCutoffBelowFloor(effects.HighPass))
+				effects.HighPass = 0.0f;
 		}
 
 	}
@@ -73,6 +97,62 @@ namespace Engine {
 			.Version(1)
 			.Field("Primary", &AudioListenerComponent::Primary,
 				"Whether this listener is used; with several primaries the first in canonical order wins, without any the primary camera listens.");
+
+		// M56 (Docs/Decisions/0076-m56-audio-effects-and-ambience.md decision 3F).
+		registry.Enum<AudioZoneShape>("AudioZoneShape", "The volume of an AudioReverbZone.")
+			.Entry(AudioZoneShape::Box, "Box", "A box of HalfExtents along the entity's axes (the default).")
+			.Entry(AudioZoneShape::Sphere, "Sphere", "A sphere of Radius.");
+
+		registry.Enum<AudioReverbPreset>("AudioReverbPreset", "The reverb an AudioReverbZone stands for.")
+			.Entry(AudioReverbPreset::Custom, "Custom", "The zone's own RoomSize, Damping, Width and Wet.")
+			.Entry(AudioReverbPreset::OpenAir, "OpenAir", "Open ground: a short, faint, damped echo.")
+			.Entry(AudioReverbPreset::Cave, "Cave", "A cave: a long, bright, strong echo (the default).")
+			.Entry(AudioReverbPreset::Hall, "Hall", "A hall: a long, warm echo.")
+			.Entry(AudioReverbPreset::Room, "Room", "A room: a short echo.")
+			.Entry(AudioReverbPreset::Underwater, "Underwater", "Under water: a dull, narrow echo.");
+
+		RegisterComponent<AudioSourceEffectsComponent>(registry, "AudioSourceEffects",
+			"Filters an AudioSource's voice, scales its reverb send and chooses where in its clip it starts.")
+			.Category("Audio")
+			.Version(1)
+			.Requires<AudioSourceComponent>()
+			.Field("LowPass", &AudioSourceEffectsComponent::LowPass,
+				"The low-pass filter's cutoff in Hz, which muffles the sound above it (a distant engine, behind a wall); 0 is off.",
+				{ .Min = 0.0, .Max = static_cast<double>(MaxAudioFilterHz), .Unit = "Hz" })
+			.Field("HighPass", &AudioSourceEffectsComponent::HighPass, "The high-pass filter's cutoff in Hz, which thins the sound below it (a radio); 0 is off.",
+				{ .Min = 0.0, .Max = static_cast<double>(MaxAudioFilterHz), .Unit = "Hz" })
+			.Field("ReverbSend", &AudioSourceEffectsComponent::ReverbSend,
+				"How much of the sound reaches the listener's reverb, a multiplier of its group's send (0 keeps it dry).",
+				{ .Min = 0.0, .Max = static_cast<double>(MaxAudioReverbSend) })
+			.Field("StartOffset", &AudioSourceEffectsComponent::StartOffset, "Where in its clip the sound starts, in seconds (modulo the clip for a loop).",
+				{ .Min = 0.0, .Max = static_cast<double>(MaxAudioStartOffsetSeconds), .Unit = "s" })
+			.Field("RandomStartOffset", &AudioSourceEffectsComponent::RandomStartOffset,
+				"Whether the sound starts at a frame of its clip picked from the entity's id and the clip instead of StartOffset, so copies "
+				"of one loop never play in phase; the same frame in every session.")
+			.Validate(&Utils::ValidateAudioSourceEffects)
+			.Generate(&Utils::MakeAudioSourceEffectsValid);
+
+		RegisterComponent<AudioReverbZoneComponent>(registry, "AudioReverbZone", "A space whose reverb the listener hears inside it, blended at its edges.")
+			.Category("Audio")
+			.Version(1)
+			.Requires<TransformComponent>()
+			.Field("Shape", &AudioReverbZoneComponent::Shape, "The zone's volume.")
+			.Field("HalfExtents", &AudioReverbZoneComponent::HalfExtents, "A box's half sizes along the entity's axes, in metres.",
+				{ .Min = 0.01, .Unit = "m" })
+			.Field("Radius", &AudioReverbZoneComponent::Radius, "A sphere's radius in metres.", { .Min = 0.01, .Unit = "m" })
+			.Field("BlendDistance", &AudioReverbZoneComponent::BlendDistance,
+				"How far inside its surface the zone's reverb fades in, in metres: fully heard deeper in, not at all outside.",
+				{ .Min = 0.0, .Unit = "m" })
+			.Field("Preset", &AudioReverbZoneComponent::Preset, "The reverb the zone stands for; Custom uses RoomSize, Damping, Width and Wet.")
+			.Field("RoomSize", &AudioReverbZoneComponent::RoomSize, "A Custom zone's room size: how long its echo lasts (0 to 1).",
+				{ .Min = 0.0, .Max = 1.0 })
+			.Field("Damping", &AudioReverbZoneComponent::Damping, "A Custom zone's damping: how fast its echo loses its highs (0 to 1).",
+				{ .Min = 0.0, .Max = 1.0 })
+			.Field("Width", &AudioReverbZoneComponent::Width, "A Custom zone's stereo width (0 to 1).", { .Min = 0.0, .Max = 1.0 })
+			.Field("Wet", &AudioReverbZoneComponent::Wet, "A Custom zone's echo level (0 to 1).", { .Min = 0.0, .Max = 1.0 })
+			.Field("Priority", &AudioReverbZoneComponent::Priority,
+				"The order of overlapping zones, the highest first: a zone the listener is fully inside wins over lower ones.",
+				{ .Min = -1000.0, .Max = 1000.0 });
 	}
 
 }

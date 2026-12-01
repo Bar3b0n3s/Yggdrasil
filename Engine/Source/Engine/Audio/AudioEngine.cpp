@@ -347,7 +347,7 @@ namespace Engine {
 			{
 				if (!std::isfinite(cutoff) || (cutoff != 0.0f && (cutoff < MinAudioFilterHz || cutoff > MaxAudioFilterHz)))
 				{
-					return MakeError(ErrorCode::InvalidArgument, "the {}'s {} cutoff must be 0 (off) or {} to {} Hz (got {})", what, name, MinAudioFilterHz,
+					return MakeError(ErrorCode::InvalidArgument, "the {} cutoff of the {} must be 0 (off) or {} to {} Hz (got {})", name, what, MinAudioFilterHz,
 						MaxAudioFilterHz, cutoff);
 				}
 			}
@@ -435,9 +435,11 @@ namespace Engine {
 			return ValidateFadeFrames(fade.Frames);
 		}
 
-		// M40: a chained voice's sections share one sample rate and channel count (AudioEngine.h "Chained voices").
-		static Status CheckChainFormats(ma_resource_manager_data_source& head, const std::string& headName, ma_resource_manager_data_source& next,
-			const std::string& nextName)
+		// M40: a chained voice's sections share one sample rate and channel count (AudioEngine.h "Chained voices"), and their
+		// clips one sample format, `headSamples` and `nextSamples` (M56: a sound effect's 16-bit PCM, registered as f32 since,
+		// still never chains with a decoded file, the rule as M40 made it).
+		static Status CheckChainFormats(ma_resource_manager_data_source& head, const std::string& headName, ma_format headSamples,
+			ma_resource_manager_data_source& next, const std::string& nextName, ma_format nextSamples)
 		{
 			ma_format headFormat = ma_format_unknown;
 			ma_format nextFormat = ma_format_unknown;
@@ -449,7 +451,10 @@ namespace Engine {
 				return std::unexpected(MakeMiniaudioError(result, std::format("cannot read the format of the audio clip '{}'", headName)));
 			if (const ma_result result = ma_resource_manager_data_source_get_data_format(&next, &nextFormat, &nextChannels, &nextRate, nullptr, 0); result != MA_SUCCESS)
 				return std::unexpected(MakeMiniaudioError(result, std::format("cannot read the format of the audio clip '{}'", nextName)));
-			// miniaudio reads a chain in its head's format and frame size, so the sections share all three (the W40.2 review).
+			// miniaudio reads a chain in its head's format and frame size, so the sections share all three (the W40.2 review); the
+			// clips' own sample formats decide since every section plays as f32 (M56).
+			headFormat = headSamples;
+			nextFormat = nextSamples;
 			if (headChannels != nextChannels || headRate != nextRate || headFormat != nextFormat)
 			{
 				return std::unexpected(Error(ErrorCode::InvalidArgument,
@@ -573,6 +578,9 @@ namespace Engine {
 		bool Streamed = false;
 		uint32_t References = 0;
 		Ref<const AudioClipPayload> Payload{};
+		// M56: the sample format of the clip's source (s16 for a Pcm16 clip, which plays as f32; f32 for a decoded file), which
+		// a chained voice's clips share.
+		ma_format SourceFormat = ma_format_f32;
 	};
 
 	struct AudioVoice
@@ -1498,9 +1506,18 @@ namespace Engine {
 			payload = state.FindResidentPayload(resourceName);
 			if (payload == nullptr && source.Format == AudioClipFormat::Pcm16)
 			{
+				// M56 (Docs/Decisions/0076-m56-audio-effects-and-ambience.md, the W56.2 record): converted to f32 here, with
+				// miniaudio's own conversion (exact: x / 32768), because miniaudio's sound converts a source of another format on
+				// the mixing thread and drops the read that reaches a once-played clip's end
+				// (ma_engine_node_process_pcm_frames__sound marks the sound at its end and returns before mixing what it read):
+				// a 16-bit sound effect lost its last frames, and one shorter than the sound's 512-frame processing cache played
+				// nothing. Every frame now mixes as it did, its end included.
 				const uint64_t frames = source.Bytes->size() / (static_cast<size_t>(source.ChannelCount) * sizeof(int16_t));
+				std::vector<float> pcm(static_cast<size_t>(frames) * source.ChannelCount);
+				ma_pcm_s16_to_f32(pcm.data(), source.Bytes->data(), pcm.size(), ma_dither_mode_none);
 				payload = CreateRef<const AudioClipPayload>(AudioClipPayload{ .Bytes = source.Bytes,
-					.Format = ma_format_s16,
+					.Pcm = std::move(pcm),
+					.Format = ma_format_f32,
 					.ChannelCount = source.ChannelCount,
 					.SampleRate = source.SampleRate,
 					.FrameCount = frames });
@@ -1524,7 +1541,13 @@ namespace Engine {
 		}
 
 		Result<AudioClipHandle> handle = state.Clips.Create(AudioClipRecord{
-			.Name = source.Name, .Version = source.Version, .ResourceName = resourceName, .Streamed = streamed, .References = 1, .Payload = payload });
+			.Name = source.Name,
+			.Version = source.Version,
+			.ResourceName = resourceName,
+			.Streamed = streamed,
+			.References = 1,
+			.Payload = payload,
+			.SourceFormat = source.Format == AudioClipFormat::Pcm16 ? ma_format_s16 : ma_format_f32 });
 		ENGINE_CORE_VERIFY(handle.has_value(), "The audio clip pool has no capacity limit");
 		state.ClipsByResource.emplace(std::move(resourceName), *handle);
 		return *handle;
@@ -1593,7 +1616,9 @@ namespace Engine {
 		const ma_uint32 spatialFlags = description.Settings.Spatial ? 0 : MA_SOUND_FLAG_NO_SPATIALIZATION;
 		// M56 (AudioEngine.h "Effects"): the voice's effect node, filtering from its first frame, attached to its group and its
 		// group's send bus before its sound exists, so the voice is never re-wired while it plays.
-		ENGINE_TRY_ASSIGN(Scope<AudioVoiceNode> effects, AudioVoiceNode::Create(*ma_engine_get_node_graph(&state.Mixer), description.Settings.Filter, description.Settings.ReverbSend, state.Shared.EffectResets));
+		ma_node_graph& graph = *ma_engine_get_node_graph(&state.Mixer);
+		ENGINE_TRY_ASSIGN(Scope<AudioVoiceNode> effects,
+			AudioVoiceNode::Create(graph, description.Settings.Filter, description.Settings.ReverbSend, state.Shared.EffectResets));
 		ENGINE_TRY(state.ApplyGroup(*effects, description.Settings.Group));
 		ma_node* attachment = effects->GetNode();
 		SectionSource headSection;
@@ -1612,7 +1637,8 @@ namespace Engine {
 			// M40 (AudioEngine.h "Chained voices"): the head's data source links to the next one's, and the sound reads the head.
 			ENGINE_TRY_ASSIGN(headSection, SectionSource::Create(state.Resources, clip->ResourceName, clip->Streamed, false));
 			ENGINE_TRY_ASSIGN(nextSection, SectionSource::Create(state.Resources, next->ResourceName, next->Streamed, description.Settings.Loop));
-			ENGINE_TRY(Utils::CheckChainFormats(*headSection.Get(), clip->ResourceName, *nextSection.Get(), next->ResourceName));
+			ENGINE_TRY(Utils::CheckChainFormats(*headSection.Get(), clip->ResourceName, clip->SourceFormat, *nextSection.Get(), next->ResourceName,
+				next->SourceFormat));
 			if (const ma_result result = ma_data_source_set_next(headSection.Get(), nextSection.Get()); result != MA_SUCCESS)
 				return std::unexpected(MakeMiniaudioError(result, std::format("cannot chain the audio clip '{}' to '{}'", next->ResourceName, clip->ResourceName)));
 			if (const ma_result result = ma_data_source_set_next_callback(nextSection.Get(), &Utils::GetLoopingSection); result != MA_SUCCESS)
