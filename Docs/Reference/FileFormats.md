@@ -1068,8 +1068,8 @@ The files the editor imports from `Assets/`, by importer and extension (§7.4). 
 | Foliage | `.foliage` | Foliage | 1 | none | yes |
 | Font | `.otf` | Font | 6 | `FontImportSettings` | yes |
 | Font | `.ttf` | Font | 6 | `FontImportSettings` | yes |
-| Gltf | `.glb` | Prefab | 5 | `GltfImportSettings` | yes |
-| Gltf | `.gltf` | Prefab | 5 | `GltfImportSettings` | yes |
+| Gltf | `.glb` | Prefab | 6 | `GltfImportSettings` | yes |
+| Gltf | `.gltf` | Prefab | 6 | `GltfImportSettings` | yes |
 | Graph | `.graph` | Script | 1 | none | yes |
 | Heightfield | `.heightfield` | Heightfield | 1 | none | yes |
 | IrradianceVolume | `.irradiance` | IrradianceVolume | 1 | none | yes |

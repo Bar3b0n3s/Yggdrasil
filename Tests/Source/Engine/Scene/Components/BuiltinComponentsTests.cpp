@@ -525,6 +525,8 @@ namespace Engine {
 			CHECK(layer.Speed == 1.0f);
 			CHECK(layer.Weight == 1.0f);
 			CHECK(layer.Loop);
+			// M57 (Docs/Decisions/0077-m57-ik-and-additive-layers.md decision 3A).
+			CHECK_FALSE(layer.Additive);
 
 			CHECK(SkinnedMeshComponent{}.MorphWeights.empty());
 

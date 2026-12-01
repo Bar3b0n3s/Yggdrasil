@@ -1751,11 +1751,11 @@ Script members of `Animator`:
 |---|---|---|---|---|---|
 | `GetJointTransform` | method | `(self: Animator, joint: string) -> (vector?, Quat?)` |  | All | Read the world position and rotation of the skeleton's joint named joint in the pose of the last fixed step's AnimationSystem phase; nil, nil without a pose or such a joint, and the position with a nil rotation when a scale of 0 on the way (a clip scaling a joint to nothing) leaves the joint no rotation. |
 | `GetRootMotion` | method | `(self: Animator) -> (vector, Quat)` |  | All | Read the last fixed step's blended root motion in the entity's parent space: the translation RootMotion Apply adds to the Transform's Translation and the rotation it multiplies into Rotation; zero and identity without a pose or with RootMotion None. |
-| `Layers` | proxy field | `{{Clip: AssetRef?, Time: number, Speed: number, Weight: number, Loop: boolean}}` | read/write | All | The layers, at most eight, blended in order over the skeleton's rest pose. |
-| `Play` | method | `(self: Animator, layer: number, clip: AssetRef?, time: number?) -> ()` |  | All | Set the 1-based layer to play the clip from time seconds (0 when absent), keeping its Speed, Weight and Loop; the next index appends a layer with Speed 1, Weight 1 and Loop. A layer beyond the next one or beyond 8, or a time below 0, raises an error. |
+| `Layers` | proxy field | `{{Clip: AssetRef?, Time: number, Speed: number, Weight: number, Loop: boolean, Additive: boolean}}` | read/write | All | The layers, at most eight, blended in order over the skeleton's rest pose. |
+| `Play` | method | `(self: Animator, layer: number, clip: AssetRef?, time: number?) -> ()` |  | All | Set the 1-based layer to play the clip from time seconds (0 when absent), keeping its Speed, Weight, Loop and Additive; the next index appends a layer with Speed 1, Weight 1 and Loop that is not additive. A layer beyond the next one or beyond 8, or a time below 0, raises an error. |
 | `Playing` | proxy field | `boolean` | read/write | All | Whether the layers' times advance each fixed step; the pose follows the times either way. |
 | `RootMotion` | proxy field | `AnimatorRootMotion` | read/write | All | What happens to the skeleton's root motion: kept in the pose, applied to the entity or only reported. |
-| `SetWeight` | method | `(self: Animator, layer: number, weight: number) -> ()` |  | All | Set the 1-based layer's Weight, from 0 (no effect) to 1 (it overrides the layers before it on the paths its clip keys); a crossfade tweens two layers' weights. A layer the Animator lacks or a weight outside [0, 1] raises an error. |
+| `SetWeight` | method | `(self: Animator, layer: number, weight: number) -> ()` |  | All | Set the 1-based layer's Weight, from 0 (no effect) to 1 (it overrides the layers before it on the paths its clip keys, or, for an Additive layer, adds its clip's whole difference from the clip's first frame); a crossfade tweens two layers' weights. A layer the Animator lacks or a weight outside [0, 1] raises an error. |
 | `Skeleton` | proxy field | `AssetRef?` | read/write | All | The skeleton the layers' clips pose; null poses nothing. |
 
 ## SkinnedMesh
@@ -2684,8 +2684,9 @@ One layer of an Animator's blend stack: a clip played at a time, speed and weigh
 | `Clip` | `AssetRef(AnimationClip)` | `null` |  |  |  | The animation clip the layer plays; null plays nothing. |
 | `Time` | `Float` | `0` | 0 to 1e+06 | s |  | How far into the clip the layer is, in seconds; advanced each fixed step by the step times Speed. |
 | `Speed` | `Float` | `1` | 0 to 100 |  |  | How fast the layer's time advances; 0 holds it. |
-| `Weight` | `Float` | `1` | 0 to 1 |  |  | How much the layer's animated joints override the layers before it, from 0 (none) to 1 (fully). |
+| `Weight` | `Float` | `1` | 0 to 1 |  |  | How much the layer's animated joints override the layers before it, from 0 (none) to 1 (fully); for an Additive layer, how much of its clip's difference from the clip's first frame is added. |
 | `Loop` | `Bool` | `true` |  |  |  | Whether the clip starts again at its end; otherwise its last pose holds. |
+| `Additive` | `Bool` | `false` |  |  |  | Whether the layer adds its clip's difference from the clip's first frame to the layers before it (a lean or a breath on top of a walk), by its Weight, instead of overriding them; an additive layer's root moves no entity. |
 
 ### FoliageLayer
 

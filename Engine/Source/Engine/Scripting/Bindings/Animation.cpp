@@ -68,9 +68,9 @@ namespace Engine {
 		// A layer as the registry struct "AnimatorLayer" (its fields in registration order).
 		static Value MakeLayerValue(const AnimatorLayer& layer)
 		{
-			return Value::FromStruct({ "Clip", "Time", "Speed", "Weight", "Loop" },
+			return Value::FromStruct({ "Clip", "Time", "Speed", "Weight", "Loop", "Additive" },
 				{ Value::FromAssetRef(layer.Clip.GetHandle()), Value::FromFloat(layer.Time), Value::FromFloat(layer.Speed), Value::FromFloat(layer.Weight),
-					Value::FromBool(layer.Loop) });
+					Value::FromBool(layer.Loop), Value::FromBool(layer.Additive) });
 		}
 
 		static void WriteLayers(ScriptCall& call, ScriptProxyIdentity proxy, const std::vector<AnimatorLayer>& layers)
@@ -83,7 +83,7 @@ namespace Engine {
 		}
 
 		// Animator:Play(layer, clip?, time?): layer `layer` (1-based) plays `clip` from `time` (0 when absent), keeping its
-		// Speed, Weight and Loop; #Layers + 1 appends a layer {Speed 1, Weight 1, Loop true}.
+		// Speed, Weight, Loop and Additive; #Layers + 1 appends a layer {Speed 1, Weight 1, Loop true, Additive false}.
 		static int AnimatorPlay(ScriptCall& call)
 		{
 			const auto [proxy, entity] = AnimationWriteSelf(call, "Animator");
@@ -223,14 +223,15 @@ namespace Engine {
 			const ScriptMemberOptions write{};
 			api.Type("Animator")
 				.Method("Play", Utils::AnimatorPlay, "(self: Animator, layer: number, clip: AssetRef?, time: number?) -> ()",
-					std::format("Set the 1-based layer to play the clip from time seconds (0 when absent), keeping its Speed, Weight and Loop; the "
-								"next index appends a layer with Speed 1, Weight 1 and Loop. A layer beyond the next one or beyond {}, or a time below 0, "
-								"raises an error.",
+					std::format("Set the 1-based layer to play the clip from time seconds (0 when absent), keeping its Speed, Weight, Loop and "
+								"Additive; the next index appends a layer with Speed 1, Weight 1 and Loop that is not additive. A layer beyond the next one "
+								"or beyond {}, or a time below 0, raises an error.",
 						MaxAnimatorLayers),
 					write)
 				.Method("SetWeight", Utils::AnimatorSetWeight, "(self: Animator, layer: number, weight: number) -> ()",
-					"Set the 1-based layer's Weight, from 0 (no effect) to 1 (it overrides the layers before it on the paths its clip keys); a crossfade "
-					"tweens two layers' weights. A layer the Animator lacks or a weight outside [0, 1] raises an error.",
+					"Set the 1-based layer's Weight, from 0 (no effect) to 1 (it overrides the layers before it on the paths its clip keys, or, for "
+					"an Additive layer, adds its clip's whole difference from the clip's first frame); a crossfade tweens two layers' weights. A layer "
+					"the Animator lacks or a weight outside [0, 1] raises an error.",
 					write)
 				.Method("GetJointTransform", Utils::AnimatorGetJointTransform, "(self: Animator, joint: string) -> (vector?, Quat?)",
 					"Read the world position and rotation of the skeleton's joint named joint in the pose of the last fixed step's AnimationSystem phase; "

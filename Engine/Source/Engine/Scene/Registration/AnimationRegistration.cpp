@@ -93,9 +93,14 @@ namespace Engine {
 				{ .Min = 0.0, .Max = static_cast<double>(MaxAnimatorTime), .Unit = "s" })
 			.Field("Speed", &AnimatorLayer::Speed, "How fast the layer's time advances; 0 holds it.",
 				{ .Min = 0.0, .Max = static_cast<double>(MaxAnimatorSpeed) })
-			.Field("Weight", &AnimatorLayer::Weight, "How much the layer's animated joints override the layers before it, from 0 (none) to 1 (fully).",
+			.Field("Weight", &AnimatorLayer::Weight,
+				"How much the layer's animated joints override the layers before it, from 0 (none) to 1 (fully); for an Additive layer, how much of "
+				"its clip's difference from the clip's first frame is added.",
 				{ .Min = 0.0, .Max = 1.0 })
-			.Field("Loop", &AnimatorLayer::Loop, "Whether the clip starts again at its end; otherwise its last pose holds.");
+			.Field("Loop", &AnimatorLayer::Loop, "Whether the clip starts again at its end; otherwise its last pose holds.")
+			.Field("Additive", &AnimatorLayer::Additive,
+				"Whether the layer adds its clip's difference from the clip's first frame to the layers before it (a lean or a breath on top of a "
+				"walk), by its Weight, instead of overriding them; an additive layer's root moves no entity.");
 
 		RegisterComponent<AnimatorComponent>(registry, "Animator",
 			"Poses a skeleton from layers of animation clips, blended by their weights, each fixed step; skinned meshes on the entity and below it follow.")

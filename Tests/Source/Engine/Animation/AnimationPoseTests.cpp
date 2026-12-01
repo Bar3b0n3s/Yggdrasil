@@ -4,6 +4,7 @@
 
 #include "Engine/Animation/RootMotion.h"
 #include "Engine/Core/DetMath.h"
+#include "Support/GlmApprox.h"
 
 #include <glm/gtc/matrix_transform.hpp>
 
@@ -144,6 +145,105 @@ namespace Engine {
 			CHECK(std::abs(result.Joints[1].Rotation.z / result.Joints[1].Rotation.w - half.z / half.w) < 1e-3f);
 			CHECK(std::abs(glm::length(result.Joints[1].Rotation) - 1.0f) < 1e-6f);
 			CHECK(result.Keyed[1] == AnimationPoseRotationBit);
+		}
+
+		// M57 (Docs/Decisions/0077-m57-ik-and-additive-layers.md decision 3A): an additive layer adds, on each path it keys,
+		// its difference from its clip's first frame by its weight, over whatever the layers before it posed: the shoulder's
+		// lift adds to the override layer's offset, the elbow's turn from 10 to 40 degrees about +Z adds 30 degrees after the
+		// override's turn about +X, the elbow's scale doubles, and the face's weight rises by the difference. Half the weight
+		// adds half of each (the half turn by normalized linear interpolation from the identity). A path the clip does not key
+		// keeps the result's value, and a reference scale of 0 leaves that scale as it is.
+		TEST_CASE("AnimationPose: an additive layer adds its difference from its clip's first frame by its weight")
+		{
+			const SkeletonData arm = MakeArm();
+			AnimationClipData lean;
+			lean.Duration = 1.0f;
+			const glm::quat start = RotationZ(10.0);
+			const glm::quat end = RotationZ(40.0);
+			lean.Channels.push_back(AnimationChannel{ .Target = "Elbow", .Path = AnimationPath::Rotation, .Interpolation = AnimationInterpolation::Linear, .Times = { 0.0f, 1.0f }, .Values = { start.x, start.y, start.z, start.w, end.x, end.y, end.z, end.w } });
+			lean.Channels.push_back(AnimationChannel{ .Target = "Shoulder", .Path = AnimationPath::Translation, .Interpolation = AnimationInterpolation::Linear, .Times = { 0.0f, 1.0f }, .Values = { 0.0f, 0.25f, 0.0f, 0.0f, 0.75f, 0.0f } });
+			lean.Channels.push_back(AnimationChannel{ .Target = "Elbow", .Path = AnimationPath::Scale, .Interpolation = AnimationInterpolation::Linear, .Times = { 0.0f, 1.0f }, .Values = { 1.0f, 1.0f, 1.0f, 2.0f, 2.0f, 2.0f } });
+			lean.Channels.push_back(AnimationChannel{ .Target = "Face", .Path = AnimationPath::Weights, .Interpolation = AnimationInterpolation::Linear, .WeightCount = 1, .Times = { 0.0f, 1.0f }, .Values = { 0.25f, 0.75f } });
+
+			// The base: an override layer that turns the elbow about +X and moves the shoulder, and the face at 0.125.
+			AnimationPose base = MakeRestPose(arm);
+			const glm::quat bent = glm::quat(static_cast<float>(DetMath::Cos(0.25)), static_cast<float>(DetMath::Sin(0.25)), 0.0f, 0.0f);
+			base.Joints[1].Rotation = bent;
+			base.Joints[0].Translation = glm::vec3(0.5f, 0.0f, 0.0f);
+			base.Morphs.push_back(AnimationMorphWeights{ .Target = "Face", .Weights = { 0.125f } });
+			AnimationPose sample = MakeRestPose(arm);
+			SampleAnimationClip(lean, arm, 1.0f, sample);
+			AnimationPose reference = MakeRestPose(arm);
+			SampleAnimationClip(lean, arm, 0.0f, reference);
+
+			AnimationPose full = base;
+			AddAnimationPose(full, sample, reference, 1.0f);
+			CHECK(Test::ApproxEqual(full.Joints[0].Translation, glm::vec3(0.5f, 0.5f, 0.0f)));
+			const glm::quat added = bent * RotationZ(30.0);
+			CHECK((Test::ApproxEqual(full.Joints[1].Rotation, added) || Test::ApproxEqual(full.Joints[1].Rotation, -added)));
+			CHECK(Test::ApproxEqual(full.Joints[1].Scale, glm::vec3(2.0f)));
+			REQUIRE(full.Morphs.size() == 1);
+			REQUIRE(full.Morphs[0].Weights.size() == 1);
+			CHECK(std::abs(full.Morphs[0].Weights[0] - 0.625f) < 1e-6f);
+			CHECK(full.Keyed[0] == AnimationPoseTranslationBit);
+			CHECK(full.Keyed[1] == (AnimationPoseRotationBit | AnimationPoseScaleBit));
+			// The paths the clip does not key keep the base's values exactly.
+			CHECK(full.Joints[0].Rotation == base.Joints[0].Rotation);
+			CHECK(full.Joints[1].Translation == base.Joints[1].Translation);
+
+			AnimationPose half = base;
+			AddAnimationPose(half, sample, reference, 0.5f);
+			CHECK(Test::ApproxEqual(half.Joints[0].Translation, glm::vec3(0.5f, 0.25f, 0.0f)));
+			const glm::quat halfAdded = bent * RotationZ(15.0);
+			CHECK((Test::ApproxEqual(half.Joints[1].Rotation, halfAdded) || Test::ApproxEqual(half.Joints[1].Rotation, -halfAdded)));
+			CHECK(std::abs(glm::length(half.Joints[1].Rotation) - 1.0f) < 1e-6f);
+			CHECK(Test::ApproxEqual(half.Joints[1].Scale, glm::vec3(1.5f)));
+			CHECK(std::abs(half.Morphs[0].Weights[0] - 0.375f) < 1e-6f);
+
+			// A weight list the result lacks starts from zeros, and a reference scale component of 0 cannot divide.
+			AnimationPose bare = MakeRestPose(arm);
+			AnimationPose flat = reference;
+			flat.Joints[1].Scale = glm::vec3(1.0f, 0.0f, 1.0f);
+			AddAnimationPose(bare, sample, flat, 1.0f);
+			CHECK(bare.Joints[1].Scale == glm::vec3(1.0f));
+			REQUIRE(bare.Morphs.size() == 1);
+			CHECK(std::abs(bare.Morphs[0].Weights[0] - 0.5f) < 1e-6f);
+		}
+
+		// Decision 3A: an additive layer at weight 0 (or below) adds nothing, and one sampled at its first frame equals its
+		// reference, so it leaves the result bit for bit whatever its weight: a lean layer at rest changes no pose.
+		TEST_CASE("AnimationPose: an additive layer at weight 0, or sampled at its first frame, changes nothing")
+		{
+			const SkeletonData arm = MakeArm();
+			const AnimationClipData wave = MakeWave();
+			AnimationPose base = MakeRestPose(arm);
+			AnimationPose over = MakeRestPose(arm);
+			SampleAnimationClip(wave, arm, 0.7f, over);
+			BlendAnimationPose(base, over, 1.0f);
+			AnimationPose sample = MakeRestPose(arm);
+			SampleAnimationClip(wave, arm, 0.6f, sample);
+			AnimationPose reference = MakeRestPose(arm);
+			SampleAnimationClip(wave, arm, 0.0f, reference);
+
+			for (const float weight : { 0.0f, -1.0f })
+			{
+				AnimationPose result = base;
+				AddAnimationPose(result, sample, reference, weight);
+				CHECK(result == base);
+			}
+			AnimationPose first = MakeRestPose(arm);
+			SampleAnimationClip(wave, arm, 0.0f, first);
+			for (const float weight : { 0.25f, 1.0f, 2.0f })
+			{
+				AnimationPose result = base;
+				AddAnimationPose(result, first, reference, weight);
+				CHECK(result.Joints == base.Joints);
+				CHECK(result.Morphs == base.Morphs);
+			}
+			// The joint model matrices of a pose an unchanged additive layer saw are those of the pose without it.
+			AnimationPose result = base;
+			AddAnimationPose(result, first, reference, 1.0f);
+			CHECK(ComputeJointModelTransforms(arm, result) == ComputeJointModelTransforms(arm, base));
 		}
 
 		TEST_CASE("AnimationPose: joint model transforms compose parent before child, and skin matrices apply the inverse binds")

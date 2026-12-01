@@ -1722,7 +1722,7 @@ All modes; Runtime|Test; pure/read.
 
 ### Animator.Layers
 
-`{{Clip: AssetRef?, Time: number, Speed: number, Weight: number, Loop: boolean}}`
+`{{Clip: AssetRef?, Time: number, Speed: number, Weight: number, Loop: boolean, Additive: boolean}}`
 
 The layers, at most eight, blended in order over the skeleton's rest pose.
 
@@ -1732,7 +1732,7 @@ All modes; Runtime|Test; pure/read; setter mutates.
 
 `(self: Animator, layer: number, clip: AssetRef?, time: number?) -> ()`
 
-Set the 1-based layer to play the clip from time seconds (0 when absent), keeping its Speed, Weight and Loop; the next index appends a layer with Speed 1, Weight 1 and Loop. A layer beyond the next one or beyond 8, or a time below 0, raises an error.
+Set the 1-based layer to play the clip from time seconds (0 when absent), keeping its Speed, Weight, Loop and Additive; the next index appends a layer with Speed 1, Weight 1 and Loop that is not additive. A layer beyond the next one or beyond 8, or a time below 0, raises an error.
 
 All modes; Runtime|Test; mutates.
 
@@ -1756,7 +1756,7 @@ All modes; Runtime|Test; pure/read; setter mutates.
 
 `(self: Animator, layer: number, weight: number) -> ()`
 
-Set the 1-based layer's Weight, from 0 (no effect) to 1 (it overrides the layers before it on the paths its clip keys); a crossfade tweens two layers' weights. A layer the Animator lacks or a weight outside [0, 1] raises an error.
+Set the 1-based layer's Weight, from 0 (no effect) to 1 (it overrides the layers before it on the paths its clip keys, or, for an Additive layer, adds its clip's whole difference from the clip's first frame); a crossfade tweens two layers' weights. A layer the Animator lacks or a weight outside [0, 1] raises an error.
 
 All modes; Runtime|Test; mutates.
 

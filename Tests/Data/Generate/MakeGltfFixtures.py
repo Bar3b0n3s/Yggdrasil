@@ -87,6 +87,12 @@ no TANGENT (the importer generates tangents with MikkTSpace), texture coordinate
                                Crate_LOD2 (two primitives: its submeshes differ), Crate_LOD3 (material "Metal": its
                                material differs) and Crate_LOD5 (a gap: Crate_LOD4 is missing), each dropped with
                                ASSET_LOD_INVALID; the validation fixture ASSET_LOD_INVALID imports it
+  IkRig.gltf                   M57 (Docs/Decisions/0077-m57-ik-and-additive-layers.md decision 3M): a humanoid of 18
+                               joints under "Armature" (Pelvis, the root-motion joint; Spine, Neck, Head, EyeL, EyeR;
+                               UpperArm, Forearm, Hand, Thigh, Shin and Foot, each L and R), its boxes skinned rigidly
+                               to them in the mesh "Body", facing +Z with its soles at the Armature's origin; animations
+                               "Stand" (knees bent a little), "Walk" (in place, each swinging foot lifted) and "Lean"
+                               (the spine rolled 20 degrees about +Z from a rest first frame); FeatureTest copies it
 
 Run from the repository root: `python Tests/Data/Generate/MakeGltfFixtures.py` writes the files (and removes files of
 the output directory it does not generate); `--check` compares a fresh generation with the committed files and writes
@@ -815,6 +821,9 @@ def matrix_floats(matrix: Matrix) -> tuple[float, ...]:
 # simulation path for the same reason; W23.3's review).
 HALF_TURN_SINES_AND_COSINES: dict[float, tuple[float, float]] = {
     10.0: (float.fromhex("0x1.64fd6b8c28102p-4"), float.fromhex("0x1.fe0d3b41815a2p-1")),
+    # M57's rig: the correctly rounded sines and cosines of 10 and 20 degrees (computed to 60 digits).
+    20.0: (float.fromhex("0x1.63a1a7e0b738ap-3"), float.fromhex("0x1.f838b8c811c17p-1")),
+    40.0: (float.fromhex("0x1.5e3a8748a0bf5p-2"), float.fromhex("0x1.e11f642522d1cp-1")),
     45.0: (float.fromhex("0x1.87de2a6aea963p-2"), float.fromhex("0x1.d906bcf328d46p-1")),
     90.0: (float.fromhex("0x1.6a09e667f3bcdp-1"), float.fromhex("0x1.6a09e667f3bcdp-1")),
 }
@@ -1221,6 +1230,143 @@ def make_lod_mismatch() -> dict[str, bytes]:
     return {"LodMismatch.gltf": gltf_text(builder.embedded_document())}
 
 
+# M57's IkRig.gltf: each joint as (name, parent joint or None, translation from its parent), parents first; the Armature
+# node above the root (the Animator's entity) is at the origin, so the soles are at its origin.
+IK_RIG_JOINTS: tuple[tuple[str, str | None, Vector3], ...] = (
+    ("Pelvis", None, (0.0, 0.95, 0.0)),
+    ("Spine", "Pelvis", (0.0, 0.15, 0.0)),
+    ("Neck", "Spine", (0.0, 0.35, 0.0)),
+    ("Head", "Neck", (0.0, 0.12, 0.0)),
+    ("EyeL", "Head", (0.03, 0.08, 0.09)),
+    ("EyeR", "Head", (-0.03, 0.08, 0.09)),
+    ("UpperArmL", "Spine", (0.2, 0.3, 0.0)),
+    ("ForearmL", "UpperArmL", (0.0, -0.28, 0.0)),
+    ("HandL", "ForearmL", (0.0, -0.26, 0.0)),
+    ("UpperArmR", "Spine", (-0.2, 0.3, 0.0)),
+    ("ForearmR", "UpperArmR", (0.0, -0.28, 0.0)),
+    ("HandR", "ForearmR", (0.0, -0.26, 0.0)),
+    ("ThighL", "Pelvis", (0.1, -0.05, 0.0)),
+    ("ShinL", "ThighL", (0.0, -0.42, 0.0)),
+    ("FootL", "ShinL", (0.0, -0.4, 0.0)),
+    ("ThighR", "Pelvis", (-0.1, -0.05, 0.0)),
+    ("ShinR", "ThighR", (0.0, -0.42, 0.0)),
+    ("FootR", "ShinR", (0.0, -0.4, 0.0)),
+)
+
+# The boxes of the rig's mesh, each skinned to one joint: (joint, size, centre in the Armature's space at rest).
+IK_RIG_BOXES: tuple[tuple[str, Vector3, Vector3], ...] = (
+    ("Pelvis", (0.3, 0.15, 0.18), (0.0, 0.95, 0.0)),
+    ("Spine", (0.34, 0.4, 0.2), (0.0, 1.25, 0.0)),
+    ("Neck", (0.08, 0.1, 0.08), (0.0, 1.5, 0.0)),
+    ("Head", (0.18, 0.22, 0.2), (0.0, 1.67, 0.01)),
+    ("EyeL", (0.03, 0.03, 0.02), (0.03, 1.65, 0.11)),
+    ("EyeR", (0.03, 0.03, 0.02), (-0.03, 1.65, 0.11)),
+    ("UpperArmL", (0.08, 0.28, 0.08), (0.2, 1.26, 0.0)),
+    ("ForearmL", (0.07, 0.26, 0.07), (0.2, 0.99, 0.0)),
+    ("HandL", (0.06, 0.1, 0.08), (0.2, 0.81, 0.0)),
+    ("UpperArmR", (0.08, 0.28, 0.08), (-0.2, 1.26, 0.0)),
+    ("ForearmR", (0.07, 0.26, 0.07), (-0.2, 0.99, 0.0)),
+    ("HandR", (0.06, 0.1, 0.08), (-0.2, 0.81, 0.0)),
+    ("ThighL", (0.12, 0.42, 0.12), (0.1, 0.69, 0.0)),
+    ("ShinL", (0.1, 0.4, 0.1), (0.1, 0.28, 0.0)),
+    ("FootL", (0.1, 0.1, 0.26), (0.1, 0.05, 0.05)),
+    ("ThighR", (0.12, 0.42, 0.12), (-0.1, 0.69, 0.0)),
+    ("ShinR", (0.1, 0.4, 0.1), (-0.1, 0.28, 0.0)),
+    ("FootR", (0.1, 0.1, 0.26), (-0.1, 0.05, 0.05)),
+)
+
+
+def make_ik_rig() -> dict[str, bytes]:
+    """IkRig.gltf (M57): the humanoid of IK_RIG_JOINTS under "Armature", its boxes (IK_RIG_BOXES) one primitive of the
+    mesh "Body" skinned rigidly (each vertex weighted 1 to its box's joint). Animations, each LINEAR: "Stand", one
+    second, holding the pelvis at its rest height with each thigh turned 10 degrees forward, its shin 20 back and its
+    foot 10 forward; "Walk", one looping second in place, each thigh swinging between 20 degrees forward and back (the
+    right half a cycle after the left) and each shin bending 40 degrees half way through its leg's swing forward, so the
+    swinging foot lifts; "Lean", one second, the spine from its rest rotation to 20 degrees about +Z."""
+    builder = GltfBuilder()
+    material = builder.add_material(plain_material("RigMaterial", (0.7, 0.6, 0.5, 1.0)))
+    names = [name for name, _, _ in IK_RIG_JOINTS]
+    geometry = Geometry([], [], [], [])
+    joints: list[tuple[int, int, int, int]] = []
+    for joint, size, center in IK_RIG_BOXES:
+        box = box_geometry(size, center)
+        base = len(geometry.positions)
+        geometry.positions += box.positions
+        geometry.normals += box.normals
+        geometry.texcoords += box.texcoords
+        geometry.indices += [base + index for index in box.indices]
+        joints += [(names.index(joint), 0, 0, 0)] * len(box.positions)
+    primitive = builder.add_primitive(geometry, material)
+    primitive["attributes"]["JOINTS_0"] = add_joints(builder, joints)
+    primitive["attributes"]["WEIGHTS_0"] = builder.add_floats([(1.0, 0.0, 0.0, 0.0)] * len(joints), "VEC4")
+    mesh = builder.add_mesh("Body", [primitive])
+
+    # Nodes: the Armature (0), the joints in IK_RIG_JOINTS' order (1 to 18), then the skinned Body.
+    builder.add_node({"children": [1, len(IK_RIG_JOINTS) + 1], "name": "Armature"})
+    for name, _, translation in IK_RIG_JOINTS:
+        node: dict[str, Any] = {"name": name, "translation": list(translation)}
+        children = [index + 1 for index, (_, parent, _) in enumerate(IK_RIG_JOINTS) if parent == name]
+        if children:
+            node["children"] = children
+        builder.add_node(node)
+    builder.add_node({"mesh": mesh, "name": "Body", "skin": 0})
+    worlds = world_matrices(builder.nodes)
+    inverse_binds = add_inverse_binds(builder, [rigid_inverse(world) for world in worlds[1:len(IK_RIG_JOINTS) + 1]])
+
+    def node_of(name: str) -> int:
+        return names.index(name) + 1
+
+    rest = (0.0, 0.0, 0.0, 1.0)
+    forward_x = (-1.0, 0.0, 0.0)
+    back_x = (1.0, 0.0, 0.0)
+
+    def rotation_channels(samplers: list[dict[str, Any]], times: Sequence[float],
+                          keys: Sequence[tuple[str, Sequence[Vector4]]]) -> list[dict[str, Any]]:
+        channels = []
+        for name, values in keys:
+            sampler = add_sampler(builder, samplers, times, values, "VEC4")
+            channels.append({"sampler": sampler, "target": {"node": node_of(name), "path": "rotation"}})
+        return channels
+
+    def pelvis_channel(samplers: list[dict[str, Any]], times: Sequence[float]) -> dict[str, Any]:
+        height = IK_RIG_JOINTS[0][2]
+        sampler = add_sampler(builder, samplers, times, [height] * len(times), "VEC3")
+        return {"sampler": sampler, "target": {"node": node_of("Pelvis"), "path": "translation"}}
+
+    stand: list[dict[str, Any]] = []
+    thigh = axis_rotation(forward_x, 10.0)
+    shin = axis_rotation(back_x, 20.0)
+    foot = axis_rotation(forward_x, 10.0)
+    stand_channels = [pelvis_channel(stand, (0.0, 1.0))] + rotation_channels(stand, (0.0, 1.0), [
+        (f"{part}{side}", (pose, pose)) for side in ("L", "R")
+        for part, pose in (("Thigh", thigh), ("Shin", shin), ("Foot", foot))])
+
+    walk: list[dict[str, Any]] = []
+    ahead = axis_rotation(forward_x, 20.0)
+    behind = axis_rotation(back_x, 20.0)
+    bent = axis_rotation(back_x, 40.0)
+    times = (0.0, 0.25, 0.5, 0.75, 1.0)
+    walk_channels = [pelvis_channel(walk, times)] + rotation_channels(walk, times, [
+        ("ThighL", (ahead, rest, behind, rest, ahead)),
+        ("ShinL", (rest, rest, rest, bent, rest)),
+        ("ThighR", (behind, rest, ahead, rest, behind)),
+        ("ShinR", (rest, bent, rest, rest, rest)),
+    ])
+
+    lean: list[dict[str, Any]] = []
+    lean_channels = rotation_channels(lean, (0.0, 1.0), [("Spine", (rest, axis_rotation((0.0, 0.0, 1.0), 20.0)))])
+
+    builder.extra = {
+        "animations": [
+            {"channels": stand_channels, "name": "Stand", "samplers": stand},
+            {"channels": walk_channels, "name": "Walk", "samplers": walk},
+            {"channels": lean_channels, "name": "Lean", "samplers": lean},
+        ],
+        "skins": [{"inverseBindMatrices": inverse_binds, "joints": list(range(1, len(IK_RIG_JOINTS) + 1))}],
+    }
+    return {"IkRig.gltf": gltf_text(builder.embedded_document(scene_nodes=[0]))}
+
+
 def build_fixtures() -> dict[str, bytes]:
     """Every fixture, keyed by its '/'-separated path relative to the output directory."""
     fixtures: dict[str, bytes] = {}
@@ -1252,6 +1398,7 @@ def build_fixtures() -> dict[str, bytes]:
         make_lod_rock,
         make_lod_sphere,
         make_lod_mismatch,
+        make_ik_rig,
     ):
         for name, content in make().items():
             if name in fixtures:

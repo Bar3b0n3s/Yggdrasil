@@ -5045,13 +5045,17 @@
 					"maximum": 100
 				},
 				"Weight": {
-					"description": "How much the layer's animated joints override the layers before it, from 0 (none) to 1 (fully).",
+					"description": "How much the layer's animated joints override the layers before it, from 0 (none) to 1 (fully); for an Additive layer, how much of its clip's difference from the clip's first frame is added.",
 					"type": "number",
 					"minimum": 0,
 					"maximum": 1
 				},
 				"Loop": {
 					"description": "Whether the clip starts again at its end; otherwise its last pose holds.",
+					"type": "boolean"
+				},
+				"Additive": {
+					"description": "Whether the layer adds its clip's difference from the clip's first frame to the layers before it (a lean or a breath on top of a walk), by its Weight, instead of overriding them; an additive layer's root moves no entity.",
 					"type": "boolean"
 				}
 			},

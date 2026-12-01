@@ -40,7 +40,11 @@
 //        (Animation/AnimationPose.h); with RootMotion Apply or Extract, each such layer's root motion is computed over its
 //        step and held out of its pose (Animation/RootMotion.h), and the layers' deltas are blended in order by
 //        BlendRootMotion, which blends only the root paths (the root-motion joint's translation and rotation) the layer's
-//        clip keys, as poses blend only keyed paths: a layer whose clip keys neither contributes nothing. The pose's joint
+//        clip keys, as poses blend only keyed paths: a layer whose clip keys neither contributes nothing. M57
+//        (Docs/Decisions/0077-m57-ik-and-additive-layers.md decision 3A): an Additive layer is sampled at its Time and at 0,
+//        both over the rest pose, and adds the difference by its Weight (AddAnimationPose) in its place in the order; under
+//        Apply or Extract both samples are held, so it adds no planar root motion to the pose and nothing to the blended
+//        delta, and under None its root moves like any joint. The pose's joint
 //        model and skin matrices, morph weights and root motion are written to the entity's AnimationPoseComponent (added
 //        when missing), with the tick. A skeleton that is null or fails to load removes the component, and nothing below is
 //        drawn deformed. So does a pose that holds a value that is not finite (M23's milestone review: a clip or skeleton

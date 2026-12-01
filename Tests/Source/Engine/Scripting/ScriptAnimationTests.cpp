@@ -303,6 +303,48 @@ return true
 			CHECK(fixture.Errors.empty());
 		}
 
+		// M57 (Docs/Decisions/0077-m57-ik-and-additive-layers.md decision 3A; the risk "A silent reset of Additive"): Play and
+		// SetWeight write the whole Layers array, each layer built field by field, so both keep an Additive layer additive and
+		// leave a plain one plain; the layer Play appends is not additive.
+		TEST_CASE("ScriptAnimation: Play and SetWeight keep a layer's Additive")
+		{
+			Test::ScriptTestFixture fixture({ .TestMode = true });
+			Scene& scene = fixture.GetScene();
+			PublishRig(fixture.GetAssetManager());
+			Entity hero = scene.CreateEntity("Hero");
+			hero.AddComponent<AnimatorComponent>(AnimatorComponent{ .Skeleton = TypedAssetHandle<AssetType::Skeleton>(SkeletonHandle),
+				.Layers = { AnimatorLayer{ .Clip = TypedAssetHandle<AssetType::AnimationClip>(WalkHandle) },
+					AnimatorLayer{ .Clip = TypedAssetHandle<AssetType::AnimationClip>(WalkHandle), .Weight = 0.5f, .Additive = true } } });
+			REQUIRE(fixture.Start());
+
+			CheckAnimationScript(fixture, R"(
+local animator = Scene.FindByName("Hero").Animator
+local walk = animator.Layers[1].Clip
+assert(animator.Layers[1].Additive == false and animator.Layers[2].Additive == true)
+animator:Play(2, walk, 0.25)
+assert(animator.Layers[2].Additive == true and animator.Layers[2].Time == 0.25 and animator.Layers[2].Weight == 0.5)
+animator:SetWeight(2, 0.75)
+assert(animator.Layers[2].Additive == true and animator.Layers[2].Weight == 0.75)
+animator:SetWeight(1, 0.5)
+animator:Play(1, walk, 0.5)
+assert(animator.Layers[1].Additive == false and animator.Layers[2].Additive == true)
+animator:Play(3, walk)
+assert(#animator.Layers == 3 and animator.Layers[3].Additive == false)
+local layers = animator.Layers
+layers[1].Additive = true
+animator.Layers = layers
+animator:SetWeight(3, 0.25)
+assert(animator.Layers[1].Additive == true and animator.Layers[2].Additive == true and animator.Layers[3].Additive == false)
+return true
+)");
+			const std::vector<AnimatorLayer>& layers = hero.GetComponent<AnimatorComponent>().Layers;
+			REQUIRE(layers.size() == 3);
+			CHECK(layers[0].Additive);
+			CHECK(layers[1].Additive);
+			CHECK_FALSE(layers[2].Additive);
+			CHECK(fixture.Errors.empty());
+		}
+
 		// OnAnimationEvent reaches every slot of the Animator's entity, in slot order, in the AnimationSystem phase of Play; a
 		// Simulate session runs no scripts, so nothing is called.
 		TEST_CASE("ScriptAnimation: OnAnimationEvent reaches every slot of the Animator's entity in slot order")

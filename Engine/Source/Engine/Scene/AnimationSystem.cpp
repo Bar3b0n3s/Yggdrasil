@@ -37,6 +37,9 @@
 
 namespace Engine {
 
+	// M57: an additive layer's reference scale divides as a Transform's scale may (AnimationPose.h).
+	static_assert(MinAdditiveReferenceScale == MinTransformScaleMagnitude, "AddAnimationPose's divisor bound is the Transform scale's");
+
 	namespace Utils {
 
 		// One layer of an Animator in a step: its clip (null when it does not load) and its time step.
@@ -98,6 +101,21 @@ namespace Engine {
 				const AnimationClipData& clip = *layers[index].Clip;
 				AnimationPose layerPose = rest;
 				SampleAnimationClip(clip, *skeleton, layers[index].Time.Time, layerPose);
+				// M57 (Docs/Decisions/0077-m57-ik-and-additive-layers.md decision 3A): an additive layer adds its difference
+				// from its clip's first frame. Under Apply or Extract both are held, so its root's planar motion is no part of
+				// the difference, and its clip adds nothing to the blended delta.
+				if (animator.Layers[index].Additive)
+				{
+					AnimationPose reference = rest;
+					SampleAnimationClip(clip, *skeleton, 0.0f, reference);
+					if (holdRootMotion)
+					{
+						HoldRootMotion(clip, *skeleton, layerPose);
+						HoldRootMotion(clip, *skeleton, reference);
+					}
+					AddAnimationPose(pose, layerPose, reference, weight);
+					continue;
+				}
 				if (holdRootMotion)
 				{
 					const RootMotionDelta delta = ComputeRootMotion(clip, *skeleton, layers[index].Time);

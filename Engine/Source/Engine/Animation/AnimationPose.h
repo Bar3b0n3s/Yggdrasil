@@ -19,9 +19,12 @@
 // An Animator's pose at a tick (Scene/AnimationSystem.h): the rest pose of its Skeleton (MakeRestPose); then, for each layer
 // in order whose clip loads and whose Weight is above 0, the clip sampled at the layer's time over the rest pose
 // (SampleAnimationClip), blended over the result by the layer's Weight (BlendAnimationPose). Only the paths a layer's clip
-// keys blend, so a clip of the upper body over a walking layer leaves the legs walking. No state machine: scripts choose the
-// clips, times and weights (C-ANIM-BLEND; an animation state-machine graph is not built, decision 26). Frozen by the M23
-// contract C23.3; stream B implements it.
+// keys blend, so a clip of the upper body over a walking layer leaves the legs walking. M57
+// (Docs/Decisions/0077-m57-ik-and-additive-layers.md decision 3A): an Additive layer instead adds its clip's difference
+// from the clip's first frame (both sampled over the rest pose) by its Weight (AddAnimationPose), so a lean or a breath
+// plays on top of what the layers before it pose. No state machine: scripts choose the clips, times and weights
+// (C-ANIM-BLEND; an animation state-machine graph is not built, decision 26). Frozen by the M23 contract C23.3; stream B
+// implements it; M57's AddAnimationPose is a reviewed change to it.
 
 namespace Engine {
 
@@ -71,6 +74,22 @@ namespace Engine {
 	// clip's, as a joint blends from its rest pose. Weight 0 leaves `result` unchanged and weight 1 copies the layer's keyed
 	// paths and weights exactly. Pure apart from `result`.
 	void BlendAnimationPose(AnimationPose& result, const AnimationPose& layer, float weight);
+
+	// The smallest magnitude of a reference pose's scale component AddAnimationPose divides by: Scene's
+	// MinTransformScaleMagnitude (Scene/Components/TransformComponent.h, which this layer cannot include; the AnimationSystem
+	// asserts the two equal).
+	inline constexpr float MinAdditiveReferenceScale = 1e-4f;
+
+	// M57 (Docs/Decisions/0077-m57-ik-and-additive-layers.md decision 3A): adds `layer`'s difference from `reference` (both
+	// poses of the same skeleton sampled from one clip over the rest pose: `layer` at the layer's time, `reference` at its
+	// first frame) to `result` by `weight` (clamped to [0, 1]). For each joint path `layer` keyed whose value differs from
+	// the reference's: Translation += w (t - t0); Rotation = r * nlerp(identity, conjugate(q0) * q, w) along the shorter arc,
+	// normalized; Scale *= 1 + (s / s0 - 1) w per component, the path left as it is when a component of s0 is below
+	// MinAdditiveReferenceScale in magnitude; the path becomes keyed in `result`. Each of the layer's morph weights lists
+	// adds w (m - m0) to `result`'s list of that Target (m0 0 past the reference's list; the list created or padded with
+	// zeros as BlendAnimationPose does). Weight 0, or a layer equal to its reference (a sample at the first frame), leaves
+	// `result` unchanged bit for bit. Pure apart from `result`.
+	void AddAnimationPose(AnimationPose& result, const AnimationPose& layer, const AnimationPose& reference, float weight);
 
 	// Each joint's model transform: ComposeJointTransform of its local transform, times its parent's model transform first
 	// (parent * local; a root's is its local transform), in joint order. Model space is the Animator entity's space. Pure.
