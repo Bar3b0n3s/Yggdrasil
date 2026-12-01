@@ -24,22 +24,28 @@ then a --renderer none editor measures:
     seconds once; budget 300 s, half the call's 600 s timeout (measured at 0.8 s for 512 tiles, W51.3);
   - replay/Determinism/tickMs: Assets/Tests/Replays/Determinism.replay replayed 3 times;
 and (M32, Docs/Decisions/0047-m32-fog-ssr.md Acceptance 5 and 6; the "look" part) a --headless-game-view editor whose
-game view renders at 1920 x 1080 measures, over LOOK_SAMPLES single rendered ticks each, the GPU time fog adds to the
-passes it reaches in Assets/Scenes/Fog.scene, whose Fog sets every field (distance and height fog, the ambient tint and
-the sun glow, the skybox unfogged; fog/Fog/gpuCostMs: each sample with the Fog less the median without it; budget
-0.5 ms), and the SSR row of a generated isometric floor of 35 tiles with 0, 8 and 35 of them glossy, and with 8 at half
+game view renders at 1920 x 1080 measures, over LOOK_SAMPLES samples each (a GPU sample: below), the GPU time fog adds
+to the passes it reaches in Assets/Scenes/Fog.scene, whose Fog sets every field (distance and height fog, the ambient
+tint and the sun glow, the skybox unfogged; its Rendering's bloom turned on in the open scene, unsaved, for the
+reference row; fog/Fog/gpuCostMs: each sample with the Fog less the median without it; budget 0.5 ms), and the SSR row
+of a generated isometric floor of 35 tiles with 0, 8 and 35 of them glossy, and with 8 at half
 resolution (ssr/Floor<n>of35/gpuMs, ssr/Floor8of35Half/gpuMs), whose stats also give the tiles the trace covered; and
 (M42, Docs/Decisions/0059-m42-planar-reflections.md decision 3) the planar reflections of a generated room
 (Assets/Perf/Mirrors.scene: three built-in Quad mirrors on its walls at the default half resolution, facing a
 perspective camera across a floor of props lit by a shadowed sun and a shadowed point light; reflections/Mirrors3/gpuMs:
 the sum of the PlanarReflection<k> rows, each a mirror's whole view; budget 2.0 ms, World Tree's brief 23's target),
 captured only when the view drew all three; and (M45, Docs/Decisions/0063-m45-sky-and-time-of-day.md decision 3) the
-sky of a generated cove (Assets/Perf/Sky.scene: a Sky naming a shadowed Sun and a Moon light, with a cloud layer, over a
-ground of props in a relightable 8 x 4 x 8 IrradianceVolume baked by lighting.bake at the part's start, its camera
-showing the horizon): sky/Static/gpuMs, the SkyLuts, SkyIbl and Sky rows while the sun stands still (budget 0.3 ms),
-captured only when the view's sky light was not regenerated; and sky/Turning/gpuMs, the same rows and ProbeRelight with
-the sun turned every tick by the scene's script (Assets/Perf/SkySunTurner.luau; Skerries' brief S03's time-lapse, budget
-0.6 ms), captured only when the view regenerated the sky's light and relit the volume; and (M46,
+sky of a generated cove (Assets/Perf/Sky.scene: a Sky naming a shadowed Sun and a Moon light, with a cloud layer that
+does not drift, so a still sun never regenerates the sky's light, over a ground of props in a relightable 8 x 4 x 8
+IrradianceVolume baked by lighting.bake at the part's start, its camera showing the horizon): sky/Static/gpuMs, the
+SkyLuts, SkyIbl and Sky rows while the sun stands still (budget 0.3 ms), captured only when the view's sky light was not
+regenerated; and sky/Turning/gpuMs, the same rows and ProbeRelight with the sun's azimuth turned a quarter of a degree
+every tick at its fixed 40 degrees of elevation by the scene's script (Assets/Perf/SkySunTurner.luau; Skerries' brief
+S03's time-lapse, budget 0.6 ms), so every sample is of the same daytime sky, a sample only from a frame that relit the
+volume (its ProbeRelight row timed: every tick of a sample's run turns the sun, so every frame of it regenerates the
+light and relights; the row means a relight only because the cove holds no ReflectionProbe, whose relit intensities a
+view records in that row every frame), captured only when the view regenerated the sky's light and relit the volume;
+and (M46,
 Docs/Decisions/0064-m46-mesh-lods-draw-distance-and-wind.md decision 3K) the levels of detail of a generated forest
 (Assets/Perf/Forest.scene: 2,000 of LodTree.gltf's trees, its authored levels and _WIND, and 4,000 rocks,
 LodSphere.gltf's ball with its generated levels, both as MeshLods.jsonl imports them, over a 1 km plane under a gale
@@ -57,8 +63,9 @@ foliage.edit fills on a flat terrain under the ground (decision 3M, joined at th
 naming a shadowed sun, 16 map icons under a RenderLayer "Minimap" root that the main camera's CameraLayers {Default}
 leave out, and a top-down orthographic camera with a 256 x 256 Simple CameraTarget at UpdateInterval 4 and CameraLayers
 {Default, Minimap}, which a Screen canvas's 256 x 256 UiRawImage shows): cameraTarget/Minimap256/gpuMs, the TextureView0
-row's GPU time on the frames it renders (its GPU zones in a 64-frame profiler.capture of a running session; budget 0.5
-ms), and cameraTarget/Minimap256/cpuMs, its CPU time there (stats.get's TextureView0 row in the distinct renders a
+row's GPU time on the frames it renders (GPU samples of a lockstep session with the target's UpdateInterval set to 1 in
+the open scene, unsaved, so that every frame renders it and a sample's frame has its row; budget 0.5 ms), and
+cameraTarget/Minimap256/cpuMs, its CPU time there (stats.get's TextureView0 row in the distinct renders a
 running session's stats.get reads, at most 2,000 reads, until 8 renders recorded the row; no budget), both captured only
 when the game view rendered the minimap's texture view, skipped it between its renders and dropped none; then, with a
 script that creates an entity, destroys the one before and toggles an icon every frame
@@ -115,7 +122,7 @@ camera, and measures:
   - foliage/Landfall26k/cpuMs (budget 1.0 ms): the game view's CPU recording time (stats.get's cpuMilliseconds) after
     each of 8 calls of 30 rendered ticks of a lockstep session, after a rendered warm-up;
   - foliage/Landfall26k/gpuMs (budget 3.0 ms): the game view's DepthNormal row, the Shadows pass's rows and its
-    ForwardOpaque row after the same calls;
+    ForwardOpaque row after the same calls (a GPU sample after each: below);
 captured only when the game view drew part of the scatter's instances; and it prints, without a metric, the measures
 decisions 3L and 3G and the plan's Risks leave to it: the play tick without a render while a character script walks a
 CharacterController through the rocks and trees, the static records the scene and game views share (derived: one per
@@ -126,6 +133,19 @@ it, the two views' first Stage:Prepare zones of a profiler.capture that a second
 against the zones' median, the medians of FOLIAGE_PLAY_STARTS warm pairs of lockstep play.start round trips of the scene
 and an empty scene, after one discarded, and the seconds and polygons of one navigation.bake of the scene (cells of
 0.5 m).
+
+A GPU sample (Docs/Decisions/0073-phase-10-setup-follow-ups.md decision 1 item 3 and its p10s-perf record) is the game
+view's GPU rows after a play.step of a run of rendered ticks under sustained load, LOOK_SAMPLE_TICKS of them in the look
+part (SCENE_CHUNK_TICKS in the foliage part's calls), whose frames follow each other without the throttled frames' wait,
+so the GPU times stats.get reports (two frames behind the last) are of a frame inside the run; and it carries the same
+frame's Bloom row as its reference (Lib/perf.py's GPU_REFERENCE_PASS: the bloom chain of the 1920 x 1080 scene colour,
+the same work in every scene). After every part has run, the reference's fast value is the 10th percentile of its
+readings in the capture (a capture without the look part judges it within itself alone, with a warning), and a sample
+whose reference reads above GPU_SLOW_RATIO (1.5) times it was taken in a slow power state and is dropped: each GPU
+metric is the median of its kept samples when at least half of them were kept, else of all its samples with a warning
+that flags it and says why; the fog's cost is judged on its two sets jointly (Lib/perf.py). The capture prints, per GPU
+metric, its median, the samples it kept and their reference's median as a ratio of the fast value, and Perf.json's
+gpuState holds the same with each metric's kept fraction and reason.
 --only selects some of the parts (playCopy, scenes, navigation, replay, look, staticScenery, water, subScenes, foliage),
 a development aid for one measurement.
 
@@ -148,6 +168,7 @@ from __future__ import annotations
 
 import argparse
 import bisect
+import dataclasses
 import json
 import re
 import shutil
@@ -207,9 +228,12 @@ REPLAY_RUNS = 3
 LOOK_WIDTH = 1920
 LOOK_HEIGHT = 1080
 LOOK_WARM_UP_TICKS = 8
-LOOK_SAMPLES = 16
+LOOK_SAMPLES = 32
+# ADR 0073 decision 1 item 3 (p10s-perf): a GPU sample's run of rendered ticks (module docstring).
+LOOK_SAMPLE_TICKS = 8
 FOG_SCENE = "Assets/Scenes/Fog.scene"
 FOG_ENTITY = "/Haze"
+FOG_RENDERING = "/Rendering"  # its PostProcess, whose bloom the capture turns on for the reference row
 # The passes fog reaches (Renderer/Fog.h): their GPU times summed.
 FOG_PASSES = ("ForwardOpaque", "TerrainForward", "Skybox", "SSR", "ForwardTransparent", "Sprites")
 SSR_SCENE = "Assets/Perf/SsrFloor.scene"
@@ -324,11 +348,12 @@ return Script.Define("SubScenesMover", SubScenesMover)
 SKY_SCENE = "Assets/Perf/Sky.scene"
 SKY_TURNER = "Assets/Perf/SkySunTurner.luau"
 SKY_TURNER_SOURCE = """--!strict
--- Turns the perf cove's Sun a quarter of a degree every tick (Scripts/Perf.py's sky/Turning/gpuMs).
+-- Turns the perf cove's Sun a quarter of a degree every tick about the world's up axis (Scripts/Perf.py's
+-- sky/Turning/gpuMs): its azimuth turns at its fixed elevation, so every tick regenerates the light of one daytime sky.
 local SkySunTurner = {}
 
 function SkySunTurner.OnFixedUpdate(self: ScriptInstance, dt: number)
-\tself.Entity.Transform:Rotate(vector.create(0.25, 0, 0))
+\tself.Entity.Transform:Rotate(vector.create(0, 0.25, 0), "World")
 end
 
 return Script.Define("SkySunTurner", SkySunTurner)
@@ -337,6 +362,9 @@ SKY_STATIC_METRIC = "sky/Static/gpuMs"
 SKY_TURNING_METRIC = "sky/Turning/gpuMs"
 SKY_STATIC_PASSES = ("SkyLuts", "SkyIbl", "Sky")
 SKY_TURNING_PASSES = ("SkyLuts", "SkyIbl", "ProbeRelight", "Sky")
+# A turning sample's frame relit the volume: a view records the ProbeRelight row only when it relights, as long as the
+# cove holds no ReflectionProbe (whose relit intensities it records there every frame; sky_cove_ops holds none).
+SKY_TURNING_REQUIRED = ("ProbeRelight",)
 SKY_PROBE_COUNTS = (8, 4, 8)
 # M46: the forest (module docstring), its meshes as MeshLods.jsonl imports them, and the rows its metric sums: the
 # DepthNormal row, the Shadows pass's rows (RenderPassDeclaration.h's ShadowRows) and the ForwardOpaque row.
@@ -441,6 +469,7 @@ end
 return Script.Define("MinimapSpawner", MinimapSpawner)
 """
 MINIMAP_ICONS_ROOT = "/Icons"
+MINIMAP_CAMERA = "/MinimapCamera"
 MINIMAP_SPAWNER_ENTITY = "/Spawner"
 DEVICE_PROBE_TIMEOUT_SECONDS = 120.0
 CALL_TIMEOUT_SECONDS = 120.0
@@ -453,6 +482,18 @@ DEVICE_LINE = re.compile(r"Graphics device: '(?P<name>[^']*)' \([^,]*, Vulkan [^
 
 class CaptureError(Exception):
     """The capture cannot run: the editor crashed, broke the protocol or could not be started."""
+
+
+@dataclasses.dataclass
+class GpuMetricSamples:
+    """A GPU metric's samples until the capture's end judges them (module docstring): `baseline`, a cost metric's
+    samples without its effect, whose median each kept sample less is the metric (fog/Fog/gpuCostMs), and `detail`,
+    printed after the metric's median."""
+
+    name: str
+    samples: list[perf.GpuSample]
+    baseline: list[perf.GpuSample] | None = None
+    detail: str = ""
 
 
 def import_engine_client() -> Any:
@@ -520,6 +561,8 @@ class Capture:
         self.metrics: list[perf.MetricSummary] = []
         self.scenes: list[dict[str, Any]] = []
         self.warnings: list[str] = []
+        # The GPU metrics' samples, judged by finish_gpu_metrics once every part has run.
+        self.gpu_metrics: list[GpuMetricSamples] = []
         # A second client of the running editor, which run_editor sets while its work runs: the foliage part's profiler.
         self.connect_second: Callable[[], Any] | None = None
 
@@ -638,27 +681,31 @@ class Capture:
         shown = f"frame {frame.median:.3f} ms, " if frame is not None else ""
         self.console.print(f"  {name}: {shown}simulation {simulation.median:.3f} ms per tick")
 
-    def look_samples(self, client: Any, passes: tuple[str, ...]) -> tuple[list[float], dict[str, Any]]:
-        """LOOK_SAMPLES rendered single ticks of the playing session: the game view's summed GPU time of `passes` after
-        each (a sample only when the view has a completed GPU frame), and the last stats' game view."""
-        samples: list[float] = []
+    def look_samples(self, client: Any, passes: tuple[str, ...],
+                     required: tuple[str, ...] = ()) -> tuple[list[perf.GpuSample], dict[str, Any]]:
+        """LOOK_SAMPLES GPU samples of the playing session (module docstring), each a play.step of LOOK_SAMPLE_TICKS
+        rendered ticks: the game view's gpu_sample of `passes` (and `required`) after each, and the last stats' game
+        view."""
+        samples: list[perf.GpuSample] = []
         view: dict[str, Any] = {}
         for _ in range(LOOK_SAMPLES):
-            self.call(client, "play.step", {"ticks": 1, "render": "Every"}, timeout=STEP_TIMEOUT_SECONDS)
+            self.call(client, "play.step", {"ticks": LOOK_SAMPLE_TICKS, "render": "Every"},
+                      timeout=STEP_TIMEOUT_SECONDS)
             stats = self.call(client, "stats.get", {})
             view = game_view(stats)
-            total = summed_gpu_time(view, passes)
-            if total is not None:
-                samples.append(total)
+            sample = gpu_sample(view, passes, required)
+            if sample is not None:
+                samples.append(sample)
         return samples, view
 
-    def play_samples(self, client: Any, passes: tuple[str, ...]) -> tuple[list[float], dict[str, Any]]:
+    def play_samples(self, client: Any, passes: tuple[str, ...],
+                     required: tuple[str, ...] = ()) -> tuple[list[perf.GpuSample], dict[str, Any]]:
         """look_samples of a lockstep session of the open scene after LOOK_WARM_UP_TICKS rendered ticks."""
         self.call(client, "play.start", {"lockstep": True})
         try:
             self.call(client, "play.step", {"ticks": LOOK_WARM_UP_TICKS, "render": "Every"},
                       timeout=STEP_TIMEOUT_SECONDS)
-            return self.look_samples(client, passes)
+            return self.look_samples(client, passes, required)
         finally:
             self.call(client, "play.stop", {})
 
@@ -667,9 +714,12 @@ class Capture:
         warning."""
         try:
             self.call(client, "scene.open", {"path": FOG_SCENE, "discardChanges": True}, timeout=STEP_TIMEOUT_SECONDS)
+            # The scene's changes stay unsaved: its bloom, for the reference row (after the Fog, in the HDR post stage,
+            # so the passes fog reaches are the same), then without its Fog. The editor refuses to open the active scene
+            # again, and the SSR floor's scene.new discards the changes.
+            self.call(client, "entity.update",
+                      {"entity": FOG_RENDERING, "components": {"PostProcess": {"BloomEnabled": True}}})
             fogged, _ = self.play_samples(client, FOG_PASSES)
-            # The scene stays open without its Fog, unsaved: the editor refuses to open the active scene again, and
-            # the SSR floor's scene.new discards the change.
             self.call(client, "entity.update", {"entity": FOG_ENTITY, "removeComponents": ["Fog"]})
             clear, _ = self.play_samples(client, FOG_PASSES)
         except (self.engine_client.EngineError, ValueError) as error:
@@ -680,9 +730,7 @@ class Capture:
         if not fogged or not clear:
             self.warnings.append("fog/Fog/gpuCostMs: the game view reported no GPU times; not captured")
             return
-        metric = perf.summarize("fog/Fog/gpuCostMs", "ms", cost_samples(fogged, clear))
-        self.metrics.append(metric)
-        self.console.print(f"  fog/Fog/gpuCostMs: median {metric.median:.3f} ms at {LOOK_WIDTH} x {LOOK_HEIGHT}")
+        self.gpu_metrics.append(GpuMetricSamples("fog/Fog/gpuCostMs", fogged, baseline=clear))
 
     def ssr_cost(self, client: Any) -> None:
         """ssr/Floor<n>of35/gpuMs and ssr/Floor8of35Half/gpuMs (module docstring); an engine error or a view without GPU
@@ -730,12 +778,7 @@ class Capture:
             self.warnings.append(f"{MIRROR_METRIC}: the game view drew {drawn} of the {MIRROR_COUNT} planar "
                                  f"reflections; not captured")
             return
-        if not samples:
-            self.warnings.append(f"{MIRROR_METRIC}: the game view reported no GPU times; not captured")
-            return
-        metric = perf.summarize(MIRROR_METRIC, "ms", samples)
-        self.metrics.append(metric)
-        self.console.print(f"  {MIRROR_METRIC}: median {metric.median:.3f} ms at {LOOK_WIDTH} x {LOOK_HEIGHT}")
+        self.gpu_metric(MIRROR_METRIC, samples)
 
     def state_round_trips(self, client: Any) -> list[float]:
         """STATE_HASH_SAMPLES play.state round trips of the playing session, in ms; each computes the state hash."""
@@ -843,10 +886,11 @@ class Capture:
                 self.warnings.append(f"sky: the cove's IrradianceVolume did not bake relightable; {both}")
                 return
             still, still_view = self.play_samples(client, SKY_STATIC_PASSES)
-            # The scene stays open with its Sun's turner added, unsaved, as the fog's cost leaves its scene.
+            # The scene stays open with its Sun's turner added, unsaved, as the fog's cost leaves its scene. A sample
+            # only from a frame that relit the volume (module docstring).
             self.call(client, "entity.update",
                       {"entity": "/Sun", "components": {"Script": {"Scripts": [{"Script": SKY_TURNER}]}}})
-            turning, turning_view = self.play_samples(client, SKY_TURNING_PASSES)
+            turning, turning_view = self.play_samples(client, SKY_TURNING_PASSES, SKY_TURNING_REQUIRED)
         except (self.engine_client.EngineError, ValueError) as error:
             detail = (f"{error.method}: {error.detail}" if isinstance(error, self.engine_client.EngineError)
                       else str(error))
@@ -855,12 +899,12 @@ class Capture:
         if still_view.get("skyUpdates", 0) != 0:
             self.warnings.append(f"{SKY_STATIC_METRIC}: the still sky's light was regenerated; not captured")
         else:
-            self.look_metric(SKY_STATIC_METRIC, still)
+            self.gpu_metric(SKY_STATIC_METRIC, still)
         if turning_view.get("skyUpdates", 0) != 1 or turning_view.get("relitIrradianceVolumes", 0) != 1:
             self.warnings.append(f"{SKY_TURNING_METRIC}: the turning sky's light was not regenerated with its volume "
                                  f"relit; not captured")
         else:
-            self.look_metric(SKY_TURNING_METRIC, turning)
+            self.gpu_metric(SKY_TURNING_METRIC, turning)
 
     def water_look_cost(self, client: Any) -> None:
         """water/Ocean/gpuMs and water/Underwater/gpuMs (module docstring); an engine error makes both a warning, and a
@@ -885,13 +929,13 @@ class Capture:
         if view.get("waterSurfaces", 0) < 1:
             self.warnings.append(f"{WATER_OCEAN_METRIC}: the game view drew no water; not captured")
         else:
-            self.look_metric(WATER_OCEAN_METRIC, samples)
+            self.gpu_metric(WATER_OCEAN_METRIC, samples)
         samples, view = underwater
         if not view.get("underwater", False):
             self.warnings.append(f"{WATER_UNDERWATER_METRIC}: the game view did not record the Underwater pass; not "
                                  f"captured")
         else:
-            self.look_metric(WATER_UNDERWATER_METRIC, samples)
+            self.gpu_metric(WATER_UNDERWATER_METRIC, samples)
 
     def camera_target_cost(self, client: Any) -> None:
         """cameraTarget/Minimap256/gpuMs and cameraTarget/Minimap256/cpuMs, then the departure-1 workload's
@@ -913,7 +957,7 @@ class Capture:
             self.console.print(f"  the minimap's island holds {int(filled.get('added', 0))} foliage instances "
                                f"({MINIMAP_FOLIAGE_INSTANCES} planned)")
             cpu, views = self.minimap_cpu_samples(client)
-            gpu, _ = self.running_zones(client, MINIMAP_ROW, "gpu")
+            gpu = self.minimap_gpu_samples(client)
             # The spawner joins the open scene, unsaved, as the sky's turner does; then the icons lose their layer.
             self.call(client, "entity.update", {"entity": MINIMAP_SPAWNER_ENTITY,
                                                 "components": {"Script": {"Scripts": [{"Script": MINIMAP_SPAWNER}]}}})
@@ -933,7 +977,7 @@ class Capture:
                                  f"skipped it {skipped} times and dropped {dropped} texture views in {len(views)} "
                                  f"renders; {both}")
         else:
-            self.look_metric(MINIMAP_GPU_METRIC, gpu)
+            self.gpu_metric(MINIMAP_GPU_METRIC, gpu)
             if not cpu:
                 self.warnings.append(f"{MINIMAP_CPU_METRIC}: the game view recorded no {MINIMAP_ROW} row; not captured")
             else:
@@ -979,6 +1023,18 @@ class Capture:
             self.call(client, "play.stop", {})
         return samples, views
 
+    def minimap_gpu_samples(self, client: Any) -> list[perf.GpuSample]:
+        """The minimap's GPU samples (module docstring): play_samples of MINIMAP_ROW, each from a frame that rendered
+        it, with the minimap camera's UpdateInterval 1 in the open scene, unsaved, then MINIMAP_INTERVAL again."""
+        self.call(client, "entity.update",
+                  {"entity": MINIMAP_CAMERA, "components": {"CameraTarget": {"UpdateInterval": 1}}})
+        try:
+            samples, _ = self.play_samples(client, (MINIMAP_ROW,), (MINIMAP_ROW,))
+        finally:
+            self.call(client, "entity.update",
+                      {"entity": MINIMAP_CAMERA, "components": {"CameraTarget": {"UpdateInterval": MINIMAP_INTERVAL}}})
+        return samples
+
     def running_zones(self, client: Any, name: str, category: str) -> tuple[list[float], int]:
         """The durations, in ms, of the `category` zones named `name` of a MINIMAP_PROFILE_FRAMES-frame profiler
         capture of the active scene's running session (ValueError for a trace without one), and the frames captured."""
@@ -990,14 +1046,69 @@ class Capture:
             self.call(client, "play.stop", {})
         return zone_durations_ms(Path(trace["path"]), name, category), int(trace.get("frames", MINIMAP_PROFILE_FRAMES))
 
-    def look_metric(self, name: str, samples: list[float]) -> None:
-        """The metric `name` of a look part's samples, or a warning without any."""
+    def cpu_metric(self, name: str, samples: list[float]) -> None:
+        """The metric `name` of a part's CPU samples, or a warning without any."""
         if not samples:
-            self.warnings.append(f"{name}: the game view reported no GPU times; not captured")
+            self.warnings.append(f"{name}: the game view reported no CPU times; not captured")
             return
         metric = perf.summarize(name, "ms", samples)
         self.metrics.append(metric)
         self.console.print(f"  {name}: median {metric.median:.3f} ms at {LOOK_WIDTH} x {LOOK_HEIGHT}")
+
+    def gpu_metric(self, name: str, samples: list[perf.GpuSample], detail: str = "") -> None:
+        """The GPU metric `name` of `samples`, judged at the capture's end (finish_gpu_metrics), or a warning without
+        any."""
+        if not samples:
+            self.warnings.append(f"{name}: the game view reported no GPU times; not captured")
+            return
+        self.gpu_metrics.append(GpuMetricSamples(name, samples, detail=detail))
+
+    def finish_gpu_metrics(self, partial: bool = False) -> dict[str, Any] | None:
+        """Judges every GPU metric's samples against the reference's fast value (module docstring), adds the metrics and
+        the warnings of those flagged, prints them, and returns Perf.json's gpuState (None without a GPU metric).
+        `partial`: the capture ran no look part, so its fast value comes from its own lighter scenes alone (a
+        warning)."""
+        if not self.gpu_metrics:
+            return None
+        reference = perf.GPU_REFERENCE_PASS
+        every = [sample for pending in self.gpu_metrics for sample in pending.samples + (pending.baseline or [])]
+        fast = perf.reference_fast_value(every)
+        limit = perf.GPU_SLOW_RATIO * fast if fast is not None else None
+        if limit is None:
+            self.warnings.append(f"no GPU sample's frame had a {reference} row: the GPU's state is not known, so every "
+                                 f"GPU metric is of all its samples")
+            self.console.print(f"  GPU state: no sample's frame had a {reference} row")
+        else:
+            self.console.print(f"  GPU state: the {reference} row's fast value is {fast:.4f} ms, the "
+                               f"{perf.GPU_FAST_PERCENTILE}th percentile of {len(every)} samples' readings; a sample "
+                               f"whose {reference} reads above {limit:.4f} ms ({perf.GPU_SLOW_RATIO:g} times it) is in "
+                               f"a slow state and dropped")
+            if partial:
+                self.warnings.append(f"the GPU's state is judged within this capture alone, which ran no look part "
+                                     f"(whose sea and minimap keep the GPU in its working state): its {reference} fast "
+                                     f"value {fast:.4f} ms may be a slow state's")
+        states: list[perf.GpuState] = []
+        for pending in self.gpu_metrics:
+            used, baseline, state = perf.judge_gpu_samples(pending.name, pending.samples, fast, pending.baseline)
+            values = [sample.value for sample in used]
+            if pending.baseline is not None:
+                values = cost_samples(values, [sample.value for sample in baseline])
+            metric = perf.summarize(pending.name, "ms", values)
+            self.metrics.append(metric)
+            states.append(state)
+            shown = f"{state.reference_median:.4f} ms" if state.reference_median is not None else "not known"
+            if state.reference_ratio is not None:
+                shown += f", {state.reference_ratio:.2f} times the fast value"
+            kept = (f"{state.kept} of {state.samples} samples kept" if state.working else
+                    f"flagged, all {state.samples} samples used")
+            self.console.print(f"  {pending.name}: median {metric.median:.3f} ms at {LOOK_WIDTH} x {LOOK_HEIGHT}"
+                               f"{pending.detail}; {kept}, their {reference} median {shown}")
+            if not state.working and limit is not None:
+                self.warnings.append(f"{pending.name}: not the GPU's working state's: {state.reason}; its median "
+                                     f"{metric.median:.3f} ms is of all its samples ({reference} median {shown})")
+        states.sort(key=lambda state: state.name)
+        return {"referencePass": reference, "fastMs": fast, "limitMs": limit,
+                "metrics": [perf.gpu_state_to_json(state) for state in states]}
 
     def forest_cost(self, client: Any) -> None:
         """lod/Forest/gpuMs (module docstring); an engine error, a view without GPU times or a view that drew no coarser
@@ -1022,13 +1133,8 @@ class Capture:
         if not coarser:
             self.warnings.append(f"{FOREST_METRIC}: the game view drew no coarser level of detail; not captured")
             return
-        if not samples:
-            self.warnings.append(f"{FOREST_METRIC}: the game view reported no GPU times; not captured")
-            return
-        metric = perf.summarize(FOREST_METRIC, "ms", samples)
-        self.metrics.append(metric)
-        self.console.print(f"  {FOREST_METRIC}: median {metric.median:.3f} ms at {LOOK_WIDTH} x {LOOK_HEIGHT}, draws "
-                           f"per level {draws}, {view.get('lodCrossFades', 0)} cross-fades")
+        self.gpu_metric(FOREST_METRIC, samples,
+                        f", draws per level {draws}, {view.get('lodCrossFades', 0)} cross-fades")
 
     def wait_for_views(self, client: Any, condition: Callable[[dict[str, Any]], bool], what: str) -> dict[str, Any]:
         """The stats.get result once the scene and the game view have each rendered FOLIAGE_SETTLE_FRAMES frames for
@@ -1091,13 +1197,13 @@ class Capture:
                                     f"the scatter's {instances} instances")
         return zones, drawn
 
-    def foliage_samples(self, client: Any) -> tuple[list[float], list[float], dict[str, Any]]:
+    def foliage_samples(self, client: Any) -> tuple[list[float], list[perf.GpuSample], dict[str, Any]]:
         """In the playing lockstep session, after LOOK_WARM_UP_TICKS rendered ticks: the game view's CPU recording
-        time and the summed GPU time of its FOLIAGE_PASSES after each of SCENE_CHUNKS calls of SCENE_CHUNK_TICKS
-        rendered ticks (a sample only where the view has it), and the last stats' game view."""
+        time and its GPU sample of FOLIAGE_PASSES (module docstring) after each of SCENE_CHUNKS calls of
+        SCENE_CHUNK_TICKS rendered ticks (a sample only where the view has it), and the last stats' game view."""
         self.call(client, "play.step", {"ticks": LOOK_WARM_UP_TICKS, "render": "Every"}, timeout=STEP_TIMEOUT_SECONDS)
         cpu: list[float] = []
-        gpu: list[float] = []
+        gpu: list[perf.GpuSample] = []
         view: dict[str, Any] = {}
         for _ in range(SCENE_CHUNKS):
             self.call(client, "play.step", {"ticks": SCENE_CHUNK_TICKS, "render": "Every"},
@@ -1105,9 +1211,9 @@ class Capture:
             view = game_view(self.call(client, "stats.get", {}))
             if view.get("available"):
                 cpu.append(float(view.get("cpuMilliseconds", 0.0)))
-            total = summed_gpu_time(view, FOLIAGE_PASSES)
-            if total is not None:
-                gpu.append(total)
+            sample = gpu_sample(view, FOLIAGE_PASSES)
+            if sample is not None:
+                gpu.append(sample)
         return cpu, gpu, view
 
     def foliage_cost(self, client: Any) -> None:
@@ -1166,8 +1272,8 @@ class Capture:
                                  f"{view.get('foliageInstances', 0)} foliage instances, not part of the scatter's "
                                  f"{instances}")
             return
-        self.look_metric(FOLIAGE_CPU_METRIC, cpu)
-        self.look_metric(FOLIAGE_GPU_METRIC, gpu)
+        self.cpu_metric(FOLIAGE_CPU_METRIC, cpu)
+        self.gpu_metric(FOLIAGE_GPU_METRIC, gpu)
         drawn_game = game_view(drawn)
         records = int(drawn_game.get("staticItems", 0)) + int(drawn_game.get("foliageInstances", 0))
         heap_after = float(drawn.get("processHeapCommittedBytes", 0.0))
@@ -1216,13 +1322,7 @@ class Capture:
     def ssr_metric(self, client: Any, name: str) -> None:
         """The SSR row's GPU time of the open floor scene as the metric `name`, with the traced tiles printed."""
         samples, view = self.play_samples(client, ("SSR",))
-        if not samples:
-            self.warnings.append(f"{name}: the game view reported no SSR GPU time; not captured")
-            return
-        metric = perf.summarize(name, "ms", samples)
-        self.metrics.append(metric)
-        self.console.print(f"  {name}: median {metric.median:.3f} ms, {view.get('ssrTracedTiles', 0)} of "
-                           f"{view.get('ssrTiles', 0)} tiles traced at {LOOK_WIDTH} x {LOOK_HEIGHT}")
+        self.gpu_metric(name, samples, f", {view.get('ssrTracedTiles', 0)} of {view.get('ssrTiles', 0)} tiles traced")
 
     @staticmethod
     def gpu_pass_times(stats: dict[str, Any]) -> dict[str, float]:
@@ -1465,6 +1565,23 @@ def summed_gpu_time(view: dict[str, Any], passes: tuple[str, ...]) -> float | No
         return None
     return sum(float(entry.get("gpuMilliseconds", 0.0)) for entry in view.get("passes", [])
                if isinstance(entry, dict) and entry.get("name") in passes and entry.get("gpuAvailable"))
+
+
+def pass_gpu_time(view: dict[str, Any], name: str) -> float | None:
+    """The GPU time of the pass `name` in `view`'s completed GPU frame, or None when that frame did not time it."""
+    if not view.get("gpuAvailable"):
+        return None
+    return next((float(entry.get("gpuMilliseconds", 0.0)) for entry in view.get("passes", [])
+                 if isinstance(entry, dict) and entry.get("name") == name and entry.get("gpuAvailable")), None)
+
+
+def gpu_sample(view: dict[str, Any], passes: tuple[str, ...], required: tuple[str, ...] = ()) -> perf.GpuSample | None:
+    """`view`'s GPU sample (module docstring): the summed GPU time of `passes` and the reference row's, or None without
+    a completed GPU frame or when that frame did not time each pass of `required`."""
+    value = summed_gpu_time(view, passes)
+    if value is None or any(pass_gpu_time(view, name) is None for name in required):
+        return None
+    return perf.GpuSample(value=value, reference=pass_gpu_time(view, perf.GPU_REFERENCE_PASS))
 
 
 def zone_durations_ms(trace: Path, name: str, category: str | None = None) -> list[float]:
@@ -1820,8 +1937,9 @@ def static_scenery_batches() -> list[list[dict[str, Any]]]:
 def sky_cove_ops() -> list[dict[str, Any]]:
     """edit.batch ops of the sky's cove: a perspective camera at (0, 2, 9) looking a little above the horizon, so the
     sky fills about half the view, a 40 m ground with 8 props, a shadowed Sun 40 degrees up and a Moon light, a Sky
-    naming them with a cloud layer (Clouds 0.35), automatic exposure, and a 16 x 4 x 16 m IrradianceVolume of 8 x 4 x 8
-    probes over the props."""
+    naming them with a cloud layer (Clouds 0.35) that does not drift (CloudSpeed 0: drifting clouds regenerate the sky's
+    light every SkyCloudLightingStep second of simulation time, so a still sky's samples would meet some of those
+    frames), automatic exposure, and a 16 x 4 x 16 m IrradianceVolume of 8 x 4 x 8 probes over the props."""
     ops: list[dict[str, Any]] = [
         {"method": "entity.create", "params": {"name": "Rendering", "components": {
             "PostProcess": {"ExposureMode": "Auto", "SsaoEnabled": False}}}},
@@ -1835,7 +1953,7 @@ def sky_cove_ops() -> list[dict[str, Any]]:
             "Transform": {"EulerAngles": [-35, 150, 0]},
             "DirectionalLight": {"Color": [0.75, 0.82, 1], "Intensity": 0.02, "CastShadows": True}}}},
         {"method": "entity.create", "params": {"name": "Sky", "components": {
-            "Sky": {"Sun": "/Sun", "Moon": "/Moon", "Clouds": 0.35}}}},
+            "Sky": {"Sun": "/Sun", "Moon": "/Moon", "Clouds": 0.35, "CloudSpeed": [0, 0]}}}},
         {"method": "entity.create", "params": {"name": "Ground", "components": {
             "Transform": {"Scale": [40, 1, 40]}, "MeshRenderer": {"Mesh": "engine://Meshes/Plane"}}}},
         {"method": "entity.create", "params": {"name": "Volume", "components": {
@@ -2149,6 +2267,7 @@ def capture_perf(config: str, output: Path, gpu_optional: bool, console: Console
         return Step(name, Status.FAILED, f"the capture could not run: no scene was measured ({reason})",
                     time.perf_counter() - started, data={**data, "warnings": capture.warnings})
 
+    gpu_state = capture.finish_gpu_metrics(partial="look" not in parts)
     capture.warnings += [f"{metric.name}: median {metric.median:.2f} {metric.unit} is over its {metric.budget:g} "
                          f"{metric.unit} budget" for metric in capture.metrics if metric.over_budget]
     metrics = sorted(capture.metrics, key=lambda metric: metric.name)
@@ -2157,6 +2276,7 @@ def capture_perf(config: str, output: Path, gpu_optional: bool, console: Console
         "host": {"system": paths.host().system, "machine": paths.host().machine, "device": device,
                  "deviceClass": device_class, "renderer": renderer},
         "metrics": [perf.metric_to_json(metric) for metric in metrics],
+        "gpuState": gpu_state,
         "scenes": sorted(capture.scenes, key=lambda scene: scene["scene"]),
         "warnings": capture.warnings,
     }
