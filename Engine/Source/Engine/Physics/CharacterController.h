@@ -71,12 +71,34 @@
 // every fixed step; on the ground it is a Walk update, so a swimmer reaching the bottom stands and a climber steps off
 // at the top.
 //
+// Riding (M55, Docs/Decisions/0075-m55-riding-and-seating.md decision 3B; Skerries' brief S13). With RideGround, a
+// character grounded on a rideable body rides it: a Kinematic body that is not a character's inner body, a Dynamic body not
+// lighter than the character, or a lighter one that joints hold (the p9s-s19 record above); never a Static body, a sensor,
+// another character or a loose light body. "Grounded" is the update's own test, on that body: Jolt's OnGround with it as
+// the ground of the last update, and the character not leaving it faster than 0.1 m/s, relative to the body itself when the
+// last update rode it and ended on it (the character's velocity is then the deck's frame's), else relative to the body's
+// velocity at the character; a teleport (SetPose) since the last update rides nothing. The update sees the ridden body at
+// rest (the recorder's OnAdjustBodyVelocity, through which Jolt reads every body velocity it uses), so the body's velocity
+// reaches none of the character's contact planes, its supporting contact or its ground velocity: the character walks
+// against the deck as it stands before the step, the body never pushes or squeezes it, and InheritGroundVelocity adds
+// nothing; a collider surface's velocity still carries it. After the world step, Ride moves the character rigidly with the
+// body's pose change over the step (its base b becomes P1 P0^-1 b, P0 the body's pose after the update, P1 its pose now) and
+// turns its rotation by that change's turn about the up axis, unswept, when the update rode the body and ended on it or in
+// the air (not on another ground). A ride that ended in the air (a jump, a step off the deck) gives the character the ride's
+// velocity at its base over the step: its vertical part joins the character's velocity once, and its horizontal part is
+// kept as air momentum, added to the horizontal velocity of every later update in the air (through the clamp to
+// MaxCharacterSpeed) until an update ends on walkable ground (grounded as above, by the ground's velocity), the character is
+// teleported (SetPose) or makes a free move, which takes the desired velocity whole. A rider's velocity (GetVelocity) is
+// relative to the body it rides, and so is its ground velocity (GetGroundState) on it.
+//
 // Frozen by the M11 contract (Docs/Decisions/0014-m11-decisions.md decision 8); M34 changes what it documents of Mass,
 // Update and the inner body, reviewed as a change to a frozen interface (ADR 0049 decision 1); M36 adds the ground's body,
 // collider and surface velocity and the squeeze, reviewed as such a change too (ADR 0053 decisions 4 and 12); M48 adds
 // CharacterMoveMode, Update's mode and GetLastMove and changes what it documents of light bodies, reviewed as such a
 // change too (ADR 0066 decisions 3 and 4 and its W48.1 record); the p9s-s19 record of ADR 0067 changes what it documents
-// of light bodies that joints hold, with no signature changed.
+// of light bodies that joints hold, with no signature changed; M55 adds CharacterControllerDescription::RideGround,
+// CharacterRide, Ride, GetRide and SetRideGround and changes what Update, SetPose and GetVelocity document, reviewed as such
+// a change too (Docs/Decisions/0075-m55-riding-and-seating.md decision 3B).
 
 namespace Engine {
 
@@ -115,9 +137,10 @@ namespace Engine {
 		float StepHeight = 0.3f;
 		// Kilograms in (0, MaxPhysicsMass]: how hard the character pushes Dynamic bodies (at most Mass * 9.81 N, M34), which
 		// Dynamic bodies are light for it (a mass below Mass: they support the character standing on them, M48, and never
-		// push, launch or carry it; the character pushes such a body aside rather than climb it unless a joint holds it,
-		// the p9s-s19 record; see the file comment), and the weight it puts on a Dynamic body it stands on (at most that
-		// body's own weight, and capped per update so no body's velocity can overflow, see Update).
+		// push, launch or carry it, but M55's ride of one a joint holds; the character pushes such a body aside rather than
+		// climb it unless a joint holds it, the p9s-s19 record; see the file comment), and the weight it puts on a Dynamic
+		// body it stands on (at most that body's own weight, and capped per update so no body's velocity can overflow, see
+		// Update).
 		float Mass = 70.0f;
 		// The project layer of the character and its inner body (< the world's layer count).
 		uint32_t Layer = 0;
@@ -136,6 +159,21 @@ namespace Engine {
 		// platform moving at v carries it v * t in t seconds. Off by default: the character then keeps only the ground's
 		// vertical velocity, as before, and, from M36, a collider surface's horizontal velocity (see Update).
 		bool InheritGroundVelocity = false;
+		// M55 (Docs/Decisions/0075-m55-riding-and-seating.md decision 3A; CharacterControllerComponent::RideGround): while
+		// grounded on a rideable body the character rides it, moved and turned with it over each step, and keeps its
+		// velocity in the air after a jump or a step off (see the file comment's "Riding"). Off by default.
+		bool RideGround = false;
+	};
+
+	// M55 (Docs/Decisions/0075-m55-riding-and-seating.md decision 3B): what the character rode (CharacterController::GetRide).
+	struct CharacterRide
+	{
+		// The body whose pose change over the last world step moved the character (Ride); invalid when none moved it. It may
+		// have been destroyed since.
+		BodyHandle Body{};
+		// m/s, horizontal: the air momentum a ride that ended in the air left the character, which every update in the air
+		// adds until it ends (see the file comment's "Riding"); zero when it has none.
+		glm::vec3 AirMomentum = glm::vec3(0.0f);
 	};
 
 	// The ground state after an update.
@@ -145,7 +183,8 @@ namespace Engine {
 		glm::vec3 GroundNormal = glm::vec3(0.0f, 1.0f, 0.0f); // unit; (0, 1, 0) when not grounded
 		// The velocity of what the character stands on (a moving platform), M36: with the surface velocity of the collider it
 		// stands on (PhysicsWorld::SetColliderSurfaces, in world space at the update, its part along the ground alone), which
-		// a Dynamic body lighter than the character never gives.
+		// a Dynamic body lighter than the character never gives; M55: nor a body the update rode, which it saw at rest, so a
+		// rider's ground velocity is relative to its deck (a surface velocity alone).
 		glm::vec3 GroundVelocity = glm::vec3(0.0f);
 		// M36: the body the character stands on (Jolt's ground body of the update: another character's inner body when it stands
 		// on one) and the collider of it (ColliderShapeDescription::UserData, as a contact on that sub-shape names it); the
@@ -217,14 +256,30 @@ namespace Engine {
 		// off for the update; the walk-stairs step stays. The velocity is then the one asked for, so a Walk update in the air
 		// after it continues from it plus gravity. A grounded Free update is exactly a Walk one (an upward part leaves the
 		// ground as a jump does).
+		// M55 (Docs/Decisions/0075-m55-riding-and-seating.md decision 3B): with RideGround, an update grounded on a rideable
+		// body rides it (the file comment's "Riding"): the body's velocity is none to it (so the ground's vertical and
+		// horizontal velocity above are its surface velocity's alone), and the update records the body's pose and the
+		// character's for Ride. A Walk update in the air adds the air momentum to the step's horizontal velocity, before the
+		// clamp; a free move ends it, and so does an update that ends grounded.
 		void Update(float deltaTime, const glm::vec3& desiredVelocity, const glm::vec3& gravity, CharacterMoveMode mode = CharacterMoveMode::Walk);
+		// M55 (Docs/Decisions/0075-m55-riding-and-seating.md decision 3B): the ride of the last Update, called once after the
+		// world step that followed it (Scene/PhysicsSystem's PostStep, before the character's write-back). When that update
+		// rode a body that still exists and ended on it (grounded on it, as Update tests) or in the air, moves the character
+		// and its inner body rigidly with the body's pose change since the update and turns its rotation by the change's turn
+		// about the up axis (the normalized (w, 0, y, 0) of the change's quaternion; none for a half turn about a horizontal
+		// axis), unswept; a ride that ended in the air gives the take-off (the file comment's "Riding"). A pose beyond
+		// MaxPhysicsCoordinate is not applied. Otherwise, and when called again before another Update, nothing moves. Either
+		// way GetRide reads the outcome until the next Ride.
+		void Ride();
 
 		// The character's base position and rotation.
 		[[nodiscard]] PhysicsPose GetPose() const;
 		// Teleports the character and its inner body; velocity and ground state are kept until the next Update. `pose`
-		// satisfies IsPlaceablePhysicsPose (asserted; the call is ignored otherwise).
+		// satisfies IsPlaceablePhysicsPose (asserted; the call is ignored otherwise). M55: a teleport ends the air momentum,
+		// drops a ride Ride has not applied yet, and the next Update rides nothing.
 		void SetPose(const PhysicsPose& pose);
-		// The velocity of the last Update (world space, m/s).
+		// The velocity of the last Update (world space, m/s): its step velocity, so M55's rider's is relative to the body it
+		// rides (its walk), and a take-off's velocity adds the ride's vertical part (Ride).
 		[[nodiscard]] glm::vec3 GetVelocity() const;
 		// Sets the velocity the next Update starts from (Scene/PhysicsSystem uses it for teleports that zero it).
 		void SetVelocity(const glm::vec3& velocity);
@@ -253,6 +308,12 @@ namespace Engine {
 		// Sets CharacterControllerDescription::InheritGroundVelocity in place, for the next Update on: a per-update switch, so
 		// the character, its ground state and its inner body stay (Docs/Decisions/0030-m19-contract.md decision 36).
 		void SetInheritGroundVelocity(bool inherit);
+		// M55: the body the last Ride moved the character with (invalid when it moved none) and the air momentum now (see the
+		// file comment's "Riding").
+		[[nodiscard]] CharacterRide GetRide() const;
+		// M55: sets CharacterControllerDescription::RideGround in place, for the next Update on, as SetInheritGroundVelocity
+		// does. Turned off, the air momentum and a ride Ride has not applied yet are kept.
+		void SetRideGround(bool ride);
 	private:
 		// The CharacterVirtual, its listener and the world back-reference (Physics/CharacterController.cpp).
 		struct State;

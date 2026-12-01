@@ -8,9 +8,9 @@
 #include <cmath>
 
 // The script-facing character functions of the play session (Architecture §9.6; §11.5 CharacterController:Move,
-// IsGrounded, GetGroundNormal, GetVelocity, M36's GetGroundCollider, IsSqueezed and GetSqueezingBody, and M48's
-// MoveFree). The characters' lifecycle (creation in canonical order among the bodies, rebuilds, teleports, updates and
-// write-back) belongs to the step phases in PhysicsSystem.cpp.
+// IsGrounded, GetGroundNormal, GetVelocity, M36's GetGroundCollider, IsSqueezed and GetSqueezingBody, M48's MoveFree, and
+// M55's GetRideBody). The characters' lifecycle (creation in canonical order among the bodies, rebuilds, teleports, updates,
+// rides and write-back) belongs to the step phases in PhysicsSystem.cpp.
 
 namespace Engine {
 
@@ -60,6 +60,15 @@ namespace Engine {
 			if (const auto body = Bodies.find(squeeze.Body.GetValue()); body != Bodies.end() && IsPresent(body->second.Owner))
 				state.SqueezedBy = body->second.Owner;
 		}
+		// M55: the owner of the body the character rode in its last tick (never a character's inner body or a foliage body,
+		// which are not ridden), and its air momentum.
+		const CharacterRide ride = controller.GetRide();
+		if (ride.Body.IsValid())
+		{
+			if (const auto body = Bodies.find(ride.Body.GetValue()); body != Bodies.end() && IsPresent(body->second.Owner))
+				state.RideBody = body->second.Owner;
+		}
+		state.AirMomentum = ride.AirMomentum;
 		return state;
 	}
 

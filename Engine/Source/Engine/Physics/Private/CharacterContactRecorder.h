@@ -53,6 +53,11 @@
 // Jolt's slide carries the character up its walkable faces and low edges from any ground, and CharacterController's
 // stair step climbs its higher ones (CharacterController.cpp).
 //
+// The ridden body (M55, Docs/Decisions/0075-m55-riding-and-seating.md decision 3B): while CharacterController::Update rides
+// a body (SetRiddenBody), OnAdjustBodyVelocity reports that body at rest to the character, so Jolt, which reads every body
+// velocity it uses through it (contact planes and their pushes, the supporting contact, the ground velocity), never carries
+// or pushes the character with it: Ride moves the character with the body after the world step instead.
+//
 // Private to the Physics module. Main thread only: CharacterVirtual calls it synchronously from ExtendedUpdate, in an order
 // that depends only on the world's state, so the records are deterministic.
 
@@ -110,6 +115,13 @@ namespace Engine {
 			JPH::RVec3Arg contactPosition, JPH::Vec3Arg contactNormal, JPH::Vec3Arg contactVelocity, const JPH::PhysicsMaterial* contactMaterial,
 			JPH::Vec3Arg characterVelocity, JPH::Vec3& newCharacterVelocity) override;
 		void OnContactRemoved(const JPH::CharacterVirtual* character, const JPH::BodyID& body, const JPH::SubShapeID& subShape) override;
+		// M55: the ridden body is at rest to the character (see the file comment); every other body keeps its velocity.
+		void OnAdjustBodyVelocity(const JPH::CharacterVirtual* character, const JPH::Body& body, JPH::Vec3& linearVelocity, JPH::Vec3& angularVelocity) override;
+
+		// M55: the body the character's update rides (an invalid ID for none), which OnAdjustBodyVelocity reports at rest.
+		// CharacterController::Update sets it before the update moves the character and clears it at the update's end. Main
+		// thread.
+		void SetRiddenBody(const JPH::BodyID& body);
 
 		// The records since the last Drain, in callback order, and empties the list.
 		[[nodiscard]] std::vector<CharacterContactRecord> Drain();
@@ -132,6 +144,8 @@ namespace Engine {
 		std::vector<CharacterContactRecord> m_Records;
 		// IsHeldByJoints' answers in this update, in the order asked.
 		std::vector<std::pair<JPH::BodyID, bool>> m_Held;
+		// M55: SetRiddenBody's body.
+		JPH::BodyID m_RiddenBody{};
 	};
 
 }

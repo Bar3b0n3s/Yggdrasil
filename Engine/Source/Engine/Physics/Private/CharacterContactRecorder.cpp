@@ -155,6 +155,20 @@ namespace Engine {
 		m_Records.push_back(CharacterContactRecord{ .Kind = ContactEventKind::Removed, .Body = body, .SubShape = subShape });
 	}
 
+	void CharacterContactRecorder::OnAdjustBodyVelocity(const JPH::CharacterVirtual* /*character*/, const JPH::Body& body, JPH::Vec3& linearVelocity,
+		JPH::Vec3& angularVelocity)
+	{
+		if (m_RiddenBody.IsInvalid() || body.GetID() != m_RiddenBody)
+			return;
+		linearVelocity = JPH::Vec3::sZero();
+		angularVelocity = JPH::Vec3::sZero();
+	}
+
+	void CharacterContactRecorder::SetRiddenBody(const JPH::BodyID& body)
+	{
+		m_RiddenBody = body;
+	}
+
 	std::vector<CharacterContactRecord> CharacterContactRecorder::Drain()
 	{
 		return std::exchange(m_Records, {});

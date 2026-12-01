@@ -23,9 +23,12 @@
 #include <Jolt/Physics/Collision/Shape/Shape.h>
 #include <Jolt/Physics/Collision/ShapeFilter.h>
 
+#include <glm/gtc/quaternion.hpp>
+
 #include <algorithm>
 #include <cmath>
 #include <optional>
+#include <utility>
 #include <vector>
 
 // The character controller (Architecture §9.6) over a JPH::CharacterVirtual.
@@ -90,6 +93,20 @@
 // turns ExtendedUpdate's stick-to-floor off for that update (a free move gliding past a ledge keeps its height); the
 // controller's own walk-stairs step runs as for any update. A grounded one computes exactly what a Walk update does.
 // GetLastMove reports which of the two the update was.
+//
+// Riding (M55, Docs/Decisions/0075-m55-riding-and-seating.md decision 3B; CharacterController.h's "Riding"). As an update
+// begins, the ground of the last update is ridden when RideGround is on, no teleport came since, Jolt stands the character
+// on it (OnGround), it is rideable (State::IsRideable) and the character is not leaving it: relative to the body alone when
+// the last Ride left the character on it (its velocity is then the deck's frame's), else relative to the body's velocity, as
+// the update's own grounded test. The recorder then reports the body at rest for the update (SetRiddenBody), the update's
+// ground velocity is its collider surface's alone, and the update records the body's pose and the character's after it
+// (State::PendingRide). Ride, after the world step, moves the character rigidly with the body's pose change, in double
+// precision, and turns its rotation by the change's twist about up, the normalized (w, 0, y, 0): an algebraic projection, no
+// transcendental function. A ride that ended in the air sets the take-off: the ride's velocity at the base over the step,
+// its vertical part added to the character's velocity and its horizontal part kept as air momentum (State::AirMomentum),
+// which a Walk update in the air adds to its step's horizontal velocity; it ends at an update that ends grounded, a free
+// move and a teleport. The pose change is the world step's alone: the session moves and teleports bodies before the
+// characters update (PhysicsSystem.h's items 3 and 4), after which the update records the body's pose.
 //
 // Range. A character never leaves the range physics places bodies in (IsPlaceablePhysicsPose): an update that would
 // carry it beyond MaxPhysicsCoordinate leaves it where it was, with no velocity, and logs a warning once per controller.
@@ -210,6 +227,17 @@ namespace Engine {
 			PhysicsObjectLayer m_Layer = 0;
 		};
 
+		// M55: the shortest (w, y) of a ride's turn below which the turn has no twist about up (Ride): a half turn about a
+		// horizontal axis, whose up flips.
+		constexpr double MinTwistLength = 1.0e-9;
+
+		// M55: `rotation` in double precision, for the ride's arithmetic.
+		[[nodiscard]] static glm::dquat ToDouble(const glm::quat& rotation)
+		{
+			return glm::dquat(static_cast<double>(rotation.w), static_cast<double>(rotation.x), static_cast<double>(rotation.y),
+				static_cast<double>(rotation.z));
+		}
+
 		// M36 W36.2: the speed, in m/s, at which a body's contact point must move towards the character for the body to push it
 		// (FindSqueeze): far below any machine's, above the drift of a body at rest.
 		constexpr float MinPushSpeed = 1.0e-3f;
@@ -318,6 +346,29 @@ namespace Engine {
 		// M48: how the last update moved the character (GetLastMove).
 		CharacterMoveMode LastMove = CharacterMoveMode::Walk;
 
+		// M55: CharacterControllerDescription::RideGround.
+		bool RideGround = false;
+		// M55: what an update that rode recorded for Ride: the ridden body, its pose (P0) and the character's base and rotation
+		// after the update, and the update's delta time.
+		struct PendingRide
+		{
+			JPH::BodyID Body{};
+			PhysicsPose BodyPose{};
+			JPH::RVec3 Base = JPH::RVec3::sZero();
+			JPH::Quat Rotation = JPH::Quat::sIdentity();
+			float DeltaTime = 0.0f;
+		};
+		// M55: the last update's ride, until Ride applies it (Update and SetPose drop one Ride has not applied).
+		std::optional<PendingRide> Pending{};
+		// M55: the body the last Ride moved the character with (GetRide), and whether that ride ended on it, so the
+		// character's velocity is relative to it.
+		BodyHandle RiddenBody{};
+		bool OnRiddenBody = false;
+		// M55: the air momentum (GetRide), horizontal, m/s.
+		glm::vec3 AirMomentum = glm::vec3(0.0f);
+		// M55: SetPose since the last update, which then rides nothing.
+		bool Teleported = false;
+
 		// M36: a collider a character stands on (FindGroundCollider).
 		struct GroundColliderInfo
 		{
@@ -348,6 +399,43 @@ namespace Engine {
 		[[nodiscard]] bool IsLightBody(const JPH::BodyID& body) const
 		{
 			return IsLighterThanCharacter(World->m_State->System->GetBodyLockInterfaceNoLock(), body, Character->GetMass());
+		}
+
+		// M55: whether the character may ride `body` (CharacterController.h's "Riding"): a Kinematic body that is not a
+		// character's inner body (the Character kind's object layer), a Dynamic body not lighter than the character, or a
+		// lighter one that joints hold; never a Static body, a sensor or a body that no longer exists.
+		[[nodiscard]] bool IsRideable(const JPH::BodyID& body)
+		{
+			if (body.IsInvalid())
+				return false;
+			bool light = false;
+			{
+				const JPH::BodyLockRead lock(World->m_State->System->GetBodyLockInterfaceNoLock(), body);
+				if (!lock.SucceededAndIsInBroadPhase())
+					return false;
+				const JPH::Body& ground = lock.GetBody();
+				if (ground.IsSensor() || ground.IsStatic())
+					return false;
+				if (ground.IsKinematic())
+					return GetPhysicsObjectKind(static_cast<PhysicsObjectLayer>(ground.GetObjectLayer())) != PhysicsObjectKind::Character;
+				light = IsLighterThanCharacter(ground, Character->GetMass());
+			}
+			return !light || Contacts->IsHeldByJoints(body);
+		}
+
+		// Whether a character moving at `velocity` leaves a ground moving at `groundVelocity` (the update's grounded test).
+		[[nodiscard]] bool IsLeavingGround(JPH::Vec3Arg velocity, JPH::Vec3Arg groundVelocity) const
+		{
+			const JPH::Vec3 up = Character->GetUp();
+			return !((velocity.Dot(up) * up - groundVelocity.Dot(up) * up).Dot(up) < Utils::LeavingGroundSpeed);
+		}
+
+		// Places the character and its inner body at `pose` (SetPose and Ride).
+		void Place(const PhysicsPose& pose)
+		{
+			Character->SetPosition(Detail::ToJolt(pose.Position));
+			Character->SetRotation(Detail::ToJoltRotation(glm::normalize(pose.Rotation)));
+			PlaceInnerBody();
 		}
 
 		// M36: the collider behind `subShape` of `body` (ColliderShapeDescription::UserData) and its surface velocity turned
@@ -608,6 +696,7 @@ namespace Engine {
 		state.Layer = description.Layer;
 		state.StepHeight = description.StepHeight;
 		state.InheritGroundVelocity = description.InheritGroundVelocity;
+		state.RideGround = description.RideGround;
 		state.InnerBody = *inner;
 		state.Shape = std::move(*shape);
 		{
@@ -640,6 +729,14 @@ namespace Engine {
 		JPH::CharacterVirtual& character = *state.Character;
 		// The world's joints may have changed since the last update.
 		state.Contacts->BeginUpdate();
+		// M55: a ride Ride never applied counts as none, and a teleport since the last update rides nothing.
+		if (state.Pending.has_value())
+		{
+			state.Pending.reset();
+			state.RiddenBody = BodyHandle();
+			state.OnRiddenBody = false;
+		}
+		const bool teleported = std::exchange(state.Teleported, false);
 		// A gravity so weak that its squared length underflows counts as none: PushGround divides by its length.
 		const glm::vec3 effectiveGravity = glm::dot(gravity, gravity) < Utils::MinGravityLengthSq ? glm::vec3(0.0f) : gravity;
 
@@ -663,12 +760,25 @@ namespace Engine {
 			lightGround ? std::nullopt : state.FindGroundCollider(character.GetGroundBodyID(), character.GetGroundSubShapeID()).SurfaceVelocity;
 		if (groundSurface.has_value())
 			groundSurface = Utils::AlongGround(*groundSurface, character.GetGroundNormal(), up);
-		JPH::Vec3 groundVelocity = lightGround ? JPH::Vec3::sZero() : character.GetGroundVelocity();
+		const bool onGround = character.GetGroundState() == JPH::CharacterBase::EGroundState::OnGround;
+		// M55: the ride (see the file comment): the ground of the last update, rideable and not being left, relative to the
+		// body alone when the last ride left the character on it.
+		JPH::BodyID ridden;
+		if (state.RideGround && !teleported && onGround && state.IsRideable(character.GetGroundBodyID()))
+		{
+			const bool relative = state.OnRiddenBody && state.RiddenBody == Detail::ToBodyHandle(character.GetGroundBodyID());
+			JPH::Vec3 reference = (relative || lightGround) ? JPH::Vec3::sZero() : character.GetGroundVelocity();
+			if (groundSurface.has_value())
+				reference += Detail::ToJolt(*groundSurface);
+			if (!state.IsLeavingGround(currentVertical, reference))
+				ridden = character.GetGroundBodyID();
+		}
+		const bool riding = !ridden.IsInvalid();
+		JPH::Vec3 groundVelocity = lightGround || riding ? JPH::Vec3::sZero() : character.GetGroundVelocity();
 		if (groundSurface.has_value())
 			groundVelocity += Detail::ToJolt(*groundSurface);
 		const JPH::Vec3 groundVertical = groundVelocity.Dot(up) * up;
-		const bool grounded = character.GetGroundState() == JPH::CharacterBase::EGroundState::OnGround
-			&& (currentVertical - groundVertical).Dot(up) < Utils::LeavingGroundSpeed;
+		const bool grounded = riding || (onGround && (currentVertical - groundVertical).Dot(up) < Utils::LeavingGroundSpeed);
 		const JPH::Vec3 vertical = grounded ? groundVertical + desiredVertical : currentVertical + Detail::ToJolt(effectiveGravity) * deltaTime;
 		JPH::Vec3 carried = JPH::Vec3::sZero();
 		if (grounded && state.InheritGroundVelocity)
@@ -682,7 +792,13 @@ namespace Engine {
 		}
 		// M48: a free move in the air takes the desired velocity whole (see the file comment).
 		const bool free = mode == CharacterMoveMode::Free && !grounded;
-		const JPH::Vec3 stepVelocity = Utils::ClampSpeed(free ? desired : desired - desiredVertical + carried + vertical);
+		// M55: a Walk update in the air adds the air momentum; a grounded update and a free move end it.
+		if (grounded || free)
+			state.AirMomentum = glm::vec3(0.0f);
+		JPH::Vec3 walk = desired - desiredVertical + carried + vertical;
+		if (state.AirMomentum != glm::vec3(0.0f))
+			walk += Detail::ToJolt(state.AirMomentum);
+		const JPH::Vec3 stepVelocity = Utils::ClampSpeed(free ? desired : walk);
 		character.SetLinearVelocity(stepVelocity);
 		state.LastMove = free ? CharacterMoveMode::Free : CharacterMoveMode::Walk;
 
@@ -699,6 +815,8 @@ namespace Engine {
 		const Utils::CharacterBodyFilter bodyFilter(Detail::ToJoltBodyID(state.InnerBody).value_or(JPH::BodyID()), state.Group);
 		const JPH::ShapeFilter shapeFilter;
 		const JPH::RVec3 previousPosition = character.GetPosition();
+		// M55: the ridden body is at rest to the character for the whole update, its stair step included.
+		state.Contacts->SetRiddenBody(ridden);
 		// No gravity reaches Jolt, whose only use of it is the weight on the ground: PushGround puts that weight below.
 		character.ExtendedUpdate(deltaTime, JPH::Vec3::sZero(), update, broadPhaseFilter, objectLayerFilter, bodyFilter, shapeFilter,
 			*state.World->m_State->TempAllocator);
@@ -736,6 +854,70 @@ namespace Engine {
 			if (!state.IsLightBody(character.GetGroundBodyID()) && ground.SurfaceVelocity.has_value())
 				state.GroundSurfaceVelocity = Utils::AlongGround(*ground.SurfaceVelocity, character.GetGroundNormal(), character.GetUp());
 		}
+		state.Contacts->SetRiddenBody(JPH::BodyID());
+
+		// M55: the ride's record for Ride (P0 and the character's pose after the update), and an update that ends grounded
+		// ends the air momentum.
+		if (riding)
+		{
+			state.Pending = State::PendingRide{ .Body = ridden,
+				.BodyPose = state.World->GetPose(Detail::ToBodyHandle(ridden)),
+				.Base = character.GetPosition(),
+				.Rotation = character.GetRotation(),
+				.DeltaTime = deltaTime };
+		}
+		const CharacterGroundState ended = GetGroundState();
+		if (ended.IsGrounded && !state.IsLeavingGround(character.GetLinearVelocity(), Detail::ToJolt(ended.GroundVelocity)))
+			state.AirMomentum = glm::vec3(0.0f);
+	}
+
+	void CharacterController::Ride()
+	{
+		State& state = *m_State;
+		const std::optional<State::PendingRide> pending = std::exchange(state.Pending, std::nullopt);
+		state.RiddenBody = BodyHandle();
+		state.OnRiddenBody = false;
+		if (!pending.has_value())
+			return;
+		const BodyHandle body = Detail::ToBodyHandle(pending->Body);
+		if (!state.World->IsBodyValid(body))
+			return;
+		JPH::CharacterVirtual& character = *state.Character;
+		// How the update ended: on the ridden body (and not leaving it), on another ground (no ride), or in the air.
+		const bool onGround = character.GetGroundState() == JPH::CharacterBase::EGroundState::OnGround;
+		const bool onBody = onGround && character.GetGroundBodyID() == pending->Body;
+		if (onGround && !onBody && !character.GetGroundBodyID().IsInvalid())
+			return;
+		const bool stays = onBody && !state.IsLeavingGround(character.GetLinearVelocity(), Detail::ToJolt(GetGroundState().GroundVelocity));
+
+		// base' = P1 P0^-1 base and the twist of q1 q0^-1 about up, in double precision.
+		const PhysicsPose now = state.World->GetPose(body);
+		const glm::dquat q0 = glm::normalize(Utils::ToDouble(pending->BodyPose.Rotation));
+		const glm::dquat q1 = glm::normalize(Utils::ToDouble(now.Rotation));
+		const glm::dvec3 base = glm::dvec3(Detail::ToGlm(pending->Base));
+		const glm::dvec3 moved = glm::dvec3(now.Position) + q1 * (glm::conjugate(q0) * (base - glm::dvec3(pending->BodyPose.Position)));
+		const glm::dquat change = q1 * glm::conjugate(q0);
+		const double twistLength = std::sqrt(change.w * change.w + change.y * change.y);
+		const glm::dquat twist = twistLength > Utils::MinTwistLength ? glm::dquat(change.w / twistLength, 0.0, change.y / twistLength, 0.0)
+																	 : glm::dquat(1.0, 0.0, 0.0, 0.0);
+		const glm::dquat turned = glm::normalize(twist * Utils::ToDouble(Detail::ToGlm(pending->Rotation)));
+		const PhysicsPose ridden{ .Position = glm::vec3(moved),
+			.Rotation = glm::quat(static_cast<float>(turned.w), static_cast<float>(turned.x), static_cast<float>(turned.y), static_cast<float>(turned.z)) };
+		if (!IsPlaceablePhysicsPose(ridden))
+			return;
+		state.Place(ridden);
+		state.RiddenBody = body;
+		state.OnRiddenBody = stays;
+		if (stays)
+			return;
+
+		// The take-off: the ride's velocity at the base over the step, its vertical part joining the character's velocity once
+		// and its horizontal part kept as the air momentum.
+		const JPH::Vec3 up = character.GetUp();
+		const JPH::Vec3 rideVelocity = Utils::ClampSpeed(Detail::ToJolt(glm::vec3((moved - base) / static_cast<double>(pending->DeltaTime))));
+		const JPH::Vec3 rideVertical = rideVelocity.Dot(up) * up;
+		character.SetLinearVelocity(Utils::ClampSpeed(character.GetLinearVelocity() + rideVertical));
+		state.AirMomentum = Detail::ToGlm(rideVelocity - rideVertical);
 	}
 
 	PhysicsPose CharacterController::GetPose() const
@@ -752,9 +934,12 @@ namespace Engine {
 			return;
 
 		State& state = *m_State;
-		state.Character->SetPosition(Detail::ToJolt(pose.Position));
-		state.Character->SetRotation(Detail::ToJoltRotation(glm::normalize(pose.Rotation)));
-		state.PlaceInnerBody();
+		state.Place(pose);
+		// M55: a teleport ends the air momentum and the ride (see CharacterController.h).
+		state.Teleported = true;
+		state.Pending.reset();
+		state.OnRiddenBody = false;
+		state.AirMomentum = glm::vec3(0.0f);
 	}
 
 	glm::vec3 CharacterController::GetVelocity() const
@@ -811,6 +996,16 @@ namespace Engine {
 	void CharacterController::SetInheritGroundVelocity(bool inherit)
 	{
 		m_State->InheritGroundVelocity = inherit;
+	}
+
+	CharacterRide CharacterController::GetRide() const
+	{
+		return CharacterRide{ .Body = m_State->RiddenBody, .AirMomentum = m_State->AirMomentum };
+	}
+
+	void CharacterController::SetRideGround(bool ride)
+	{
+		m_State->RideGround = ride;
 	}
 
 }

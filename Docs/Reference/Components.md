@@ -873,6 +873,7 @@ Moves the entity as a walking character that climbs steps and slopes and collide
 | `GravityFactor` | `Float` | `1` |  |  |  | The multiplier of the project's gravity for the character. |
 | `Layer` | `String` | `"Default"` |  |  |  | Physics layer name from project settings. |
 | `InheritGroundVelocity` | `Bool` | `false` |  |  |  | While grounded, the character also moves with the horizontal velocity of what it stands on, so a moving platform carries it; a Dynamic platform lighter than the character never does. A ColliderSurface's SurfaceVelocity carries it either way. |
+| `RideGround` | `Bool` | `false` |  |  |  | While grounded on a Kinematic body, a Dynamic body at least as heavy as the character, or a lighter one that joints hold, the character rides it: each physics step moves and turns it with the body, and after a jump or a step off it keeps the body's velocity until it lands. InheritGroundVelocity adds nothing while it rides. |
 
 Script members of `CharacterController`:
 
@@ -893,6 +894,7 @@ Script members of `CharacterController`:
 | `Move` | method | `(self: CharacterController, velocity: vector) -> ()` |  | All | Supply desired velocity for the next fixed character update. |
 | `MoveFree` | method | `(self: CharacterController, velocity: vector) -> ()` |  | All | Supply the velocity of the next fixed character update as a free move: in the air the character takes it whole, its vertical part included, with no gravity and no floor sticking (swimming, climbing, gliding); grounded as the update begins (on walkable ground and not leaving it faster than 0.1 m/s) it is Move. Call it every OnFixedUpdate; the last Move or MoveFree of a tick wins. |
 | `Radius` | proxy field | `number` | read/write | All | The radius of the character's capsule, in metres. |
+| `RideGround` | proxy field | `boolean` | read/write | All | While grounded on a Kinematic body, a Dynamic body at least as heavy as the character, or a lighter one that joints hold, the character rides it: each physics step moves and turns it with the body, and after a jump or a step off it keeps the body's velocity until it lands. InheritGroundVelocity adds nothing while it rides. |
 | `StepHeight` | proxy field | `number` | read/write | All | The highest step the character climbs without jumping, in metres. |
 
 ## ColliderSurface

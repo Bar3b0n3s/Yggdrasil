@@ -647,6 +647,8 @@ declare extern type CharacterController with
 	MoveFree: (self: CharacterController, velocity: vector) -> ()
 	-- The radius of the character's capsule, in metres. [All modes; Runtime|Test; pure/read; setter mutates]
 	Radius: number
+	-- While grounded on a Kinematic body, a Dynamic body at least as heavy as the character, or a lighter one that joints hold, the character rides it: each physics step moves and turns it with the body, and after a jump or a step off it keeps the body's velocity until it lands. InheritGroundVelocity adds nothing while it rides. [All modes; Runtime|Test; pure/read; setter mutates]
+	RideGround: boolean
 	-- The highest step the character climbs without jumping, in metres. [All modes; Runtime|Test; pure/read; setter mutates]
 	StepHeight: number
 end

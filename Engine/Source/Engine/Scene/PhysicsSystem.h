@@ -97,7 +97,9 @@
 //   - Step (step 6): PhysicsWorld::Step(fixedDelta, max(1, ceil(60 / FixedHz))).
 //   - PostStep (step 7): Dynamic bodies that are active or have a parent write their world pose back as their entity's
 //     local Transform (through the parent's current inverse, so the entity stays where the body is even when the parent
-//     moved), and characters theirs, visiting bodies in canonical order, never in Jolt's active-body order; then the
+//     moved), and characters theirs, each character riding first (M55, Docs/Decisions/0075-m55-riding-and-seating.md
+//     decision 3C: CharacterController::Ride moves it with the body its update rode, so the entity shows the ridden pose and
+//     the ride never reads as a teleport), visiting bodies in canonical order, never in Jolt's active-body order; then the
 //     contacts are drained, mapped to owners, collapsed into body-pair begin and end events with a per-pair reference
 //     count of sub-shape contacts (net over the step's records: a pair whose count rises from zero enters, once it holds a
 //     touching contact (the M20 paragraph), one whose count falls to zero exits), sorted by PhysicsEventOrderKey, and
@@ -259,8 +261,10 @@
 // above), M44 appends PhysicsBodyReport::CenterOfMass and its vehicles (the M44 paragraph above; Docs/Decisions/
 // 0062-m44-wheeled-vehicles.md decision 3), M47 appends PhysicsBodyReport::Buoyancy and item 4c (Docs/Decisions/
 // 0065-m47-water.md decision 3), and M48 adds MoveCharacter's mode and PhysicsCharacterState's LastMove
-// (Docs/Decisions/0066-m48-characters-off-the-ground-and-on-light-bodies.md decision 3), and M49 appends its foliage bodies
-// (the M49 paragraph above; Docs/Decisions/0068-m49-scatter.md decision 3G), each reviewed as a change to a frozen interface.
+// (Docs/Decisions/0066-m48-characters-off-the-ground-and-on-light-bodies.md decision 3), M49 appends its foliage bodies
+// (the M49 paragraph above; Docs/Decisions/0068-m49-scatter.md decision 3G), and M55 adds the ride in PostStep's write-back
+// and PhysicsCharacterState's RideBody and AirMomentum (Docs/Decisions/0075-m55-riding-and-seating.md decision 3C), each
+// reviewed as a change to a frozen interface.
 
 namespace Engine {
 
@@ -526,6 +530,12 @@ namespace Engine {
 		// grounded as the update began (on walkable ground and not leaving it faster than 0.1 m/s), so it can read Free beside
 		// IsGrounded in the update that lands; Walk otherwise. Derived, like IsSqueezed, and not hashed.
 		CharacterMoveMode LastMove = CharacterMoveMode::Walk;
+		// M55 (Docs/Decisions/0075-m55-riding-and-seating.md decision 3C): the owner of the body the character rode in its
+		// last tick (CharacterController::GetRide: the body whose pose change moved it); the null UUID when it rode none, or
+		// when that owner is disabled or pending destruction now. Derived, and not hashed.
+		UUID RideBody{};
+		// M55: the character's air momentum (m/s, horizontal; CharacterController::GetRide), hashed with the character.
+		glm::vec3 AirMomentum = glm::vec3(0.0f);
 	};
 
 	// M47 (Docs/Decisions/0065-m47-water.md decision 3; physics.bodyInfo's buoyancy): what PreStep's buoyancy item (4c) found
