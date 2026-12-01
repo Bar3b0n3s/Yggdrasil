@@ -2,10 +2,14 @@
 
 #include "Engine/Session/PlaySession.h"
 
+#include "Engine/Asset/BuiltinAssets.h"
+#include "Engine/Asset/FoliageData.h"
 #include "Engine/Scene/Components/BoxColliderComponent.h"
 #include "Engine/Scene/Components/CharacterControllerComponent.h"
+#include "Engine/Scene/Components/FoliageComponent.h"
 #include "Engine/Scene/Components/RigidBodyComponent.h"
 #include "Engine/Scene/Components/SphereColliderComponent.h"
+#include "Engine/Scene/Components/TerrainComponent.h"
 #include "Engine/Scene/Components/TransformComponent.h"
 #include "Engine/Scene/Components/VehicleWheelComponent.h"
 #include "Engine/Scene/Components/WheeledVehicleComponent.h"
@@ -38,6 +42,7 @@ namespace Engine {
 	namespace {
 
 		constexpr AssetHandle DriverScript{ 0x55ea7001 };
+		constexpr AssetHandle TreesInstances{ 0x55ea7002 };
 		constexpr std::array<std::string_view, 4> WheelNames = { "FL", "FR", "RL", "RR" };
 
 		// The skill's recipe (characters-and-input.md, "Seating"), with a driver that sits in "Seat" at tick 30 and stands, at
@@ -49,10 +54,11 @@ local Seating = {}
 local FIELDS = { "Height", "Radius", "MaxSlopeAngle", "StepHeight", "Mass", "GravityFactor", "Layer", "InheritGroundVelocity", "RideGround" }
 local COLLIDERS = { "BoxCollider", "SphereCollider", "CapsuleCollider", "MeshCollider" }
 
--- A hit names the collider entity, not which of its colliders: it is a trigger only when it is no character or terrain
--- (whose solid shape is no collider component) and every collider it holds is one.
+-- A hit names the collider entity, not which of its colliders: it is a trigger only when it is no character, terrain or
+-- foliage (whose solid shapes are no collider component) and every collider it holds is one.
 local function isTrigger(entity: Entity): boolean
-	if (entity :: any).CharacterController ~= nil or (entity :: any).TerrainCollider ~= nil then
+	local proxy = entity :: any
+	if proxy.CharacterController ~= nil or proxy.TerrainCollider ~= nil or proxy.Foliage ~= nil then
 		return false
 	end
 	local found = false
@@ -392,6 +398,74 @@ return Script.Define("Driver", Driver)
 			session.SetExtractionEnabled(false);
 			Test::RunTicks(session, 90);
 			REQUIRE_MESSAGE(session.GetScriptErrors().GetErrors().empty(), Test::DescribeSubSceneErrors(session));
+			const Entity standing = session.GetScene().FindEntityByPath("/Driver");
+			REQUIRE(standing.IsValid());
+			REQUIRE(standing.HasComponent<CharacterControllerComponent>());
+			const glm::vec3 stood(GetWorldMatrix(session, "/Driver")[3]);
+			const glm::vec3 back(GetWorldMatrix(session, "/Buggy/ExitBack")[3]);
+			CHECK(glm::length(glm::vec2(stood.x - back.x, stood.z - back.z)) < 0.05f);
+		}
+
+		// The last-fixes recheck's finding 1 (phase 10): a foliage's solid shapes are no collider component either, and a hit on
+		// a foliage cell's body names the Foliage's entity, so a terrain with a Foliage and no TerrainCollider whose entity also
+		// holds a trigger zone read as a trigger, and a tree standing on an exit point left it free. The recipe counts an
+		// entity with a Foliage as solid: with a crate on the left exit and such a tree on the right one, the seated driver
+		// stands at the exit behind the buggy.
+		TEST_CASE("PlaySession: the seating recipe counts a Foliage that carries a trigger collider as blocking an exit point")
+		{
+			Test::SubSceneSessionWorld world;
+			REQUIRE(world.Fixture.AddScript(DriverScript, "Assets/Scripts/Driver.luau", std::string(DriverSource)));
+			Scene& scene = world.Fixture.GetScene();
+			static_cast<void>(Test::AddGround(scene));
+			static_cast<void>(AddBuggy(scene, glm::vec3(0.0f, 1.0f, 0.0f)));
+			// A tree at the right exit (the buggy's (1.8, -0.6, 0.8)): a trunk 0.5 m in radius and 4 m tall, and a trigger zone
+			// round it on the Foliage's entity, a Terrain without a TerrainCollider.
+			Ref<FoliageData> trees = CreateRef<FoliageData>();
+			FoliageInstance tree;
+			tree.Position = glm::vec3(1.8f, 0.0f, 0.8f);
+			trees->Layers = { { tree } };
+			CanonicalizeFoliageData(*trees);
+			world.Fixture.GetAssetManager().Publish(TreesInstances, trees, "Assets/Terrain/Trees.foliage");
+			Entity grove = scene.CreateEntity("Grove");
+			grove.AddComponent<TerrainComponent>();
+			FoliageLayer trunks;
+			trunks.Mesh = TypedAssetHandle<AssetType::Mesh>(BuiltinAssetHandles::CubeMesh);
+			trunks.Collider = FoliageCollider::Capsule;
+			trunks.ColliderRadius = 0.5f;
+			trunks.ColliderHeight = 4.0f;
+			trunks.ColliderOffset = glm::vec3(0.0f, 2.0f, 0.0f);
+			FoliageComponent foliage;
+			foliage.Instances = TypedAssetHandle<AssetType::Foliage>(TreesInstances);
+			foliage.Layers = { trunks };
+			grove.AddComponent<FoliageComponent>(foliage);
+			grove.AddComponent<SphereColliderComponent>(SphereColliderComponent{ .Radius = 1.0f, .Offset = glm::vec3(1.8f, 0.5f, 0.8f), .IsTrigger = true });
+			Entity driver = scene.CreateEntity("Driver");
+			driver.Patch<TransformComponent>([](TransformComponent& transform)
+			{
+				transform.Translation = glm::vec3(4.0f, 0.05f, 0.0f);
+			});
+			driver.AddComponent<CharacterControllerComponent>(CharacterControllerComponent{ .Height = 1.7f, .RideGround = true });
+			driver.AddComponent<ScriptComponent>(Test::MakeSubSceneScript(DriverScript));
+			FixedActions place([](PlaySession& session, uint64_t tick)
+			{
+				Scene& play = session.GetScene();
+				if (tick == 60)
+				{
+					const glm::vec3 left(GetWorldMatrix(session, "/Buggy/ExitLeft")[3]);
+					static_cast<void>(Test::AddBoxBody(play, "Crate", glm::vec3(left.x, 1.0f, left.z), glm::vec3(0.5f, 1.0f, 0.5f), BodyType::Static));
+				}
+				if (tick == 70)
+					static_cast<void>(play.CreateEntity("Stop"));
+			});
+			PlaySessionSpecification specification = world.MakeSpecification();
+			specification.Observer = &place;
+			Result<Scope<PlaySession>> started = PlaySession::CreateFromScene(specification, world.Fixture.GetScene());
+			REQUIRE_MESSAGE(started.has_value(), (started ? "" : started.error().ToString()));
+			PlaySession& session = **started;
+			session.SetExtractionEnabled(false);
+			Test::RunTicks(session, 90);
+			REQUIRE_MESSAGE(session.GetScriptErrors().GetErrors().empty(), Test::DescribeSubSceneErrors(session));
+			CHECK(session.GetPhysics().GetDiagnostics().empty());
 			const Entity standing = session.GetScene().FindEntityByPath("/Driver");
 			REQUIRE(standing.IsValid());
 			REQUIRE(standing.HasComponent<CharacterControllerComponent>());

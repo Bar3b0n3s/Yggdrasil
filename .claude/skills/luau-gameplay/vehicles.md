@@ -96,8 +96,9 @@ deck with `RideGround` is carried as well, but a driver sits.
   solid collider: one would join the vehicle's body and change its mass. Seating changes the hierarchy once, and the
   vehicle keeps its body and its drive.
 - **Door triggers** on the exit points are left out of the check, but only when every collider on their entity is a
-  trigger and the entity is no character or terrain: a hit names the collider entity, not which of its colliders, so a
-  character carrying a pickup trigger still blocks an exit.
+  trigger and the entity is no character, terrain or foliage: a hit names the collider entity, not which of its
+  colliders, so a character carrying a pickup trigger, or a foliage's tree whose entity holds a trigger zone, still
+  blocks an exit.
 - **No free exit** (a wall, a crate, the sea on every side) keeps the character seated; give a vehicle exit points on
   both sides and behind.
 

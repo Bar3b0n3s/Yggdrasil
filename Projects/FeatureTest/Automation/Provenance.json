@@ -6756,7 +6756,7 @@
 		},
 		{
 			"Path": "Assets/Scripts/Riding/Seating.luau",
-			"XXH64": "2af863a103be6131",
+			"XXH64": "1082a9cba1b4fc25",
 			"Method": "script.write",
 			"RequestId": 1,
 			"Client": "batch",
