@@ -213,7 +213,8 @@ namespace Engine {
 			component.Limbs[0].Tip = std::string("foot\xff");
 			CHECK(countErrors(component) == 1);
 			component.Limbs[0].Tip = "Foot";
-			for (const auto& [forward, up] : { std::pair{ glm::vec3(0.0f), glm::vec3(0.0f, 1.0f, 0.0f) }, std::pair{ glm::vec3(0.0f, 0.0f, 1.0f), glm::vec3(0.0f, 0.0f, -3.0f) },
+			for (const auto& [forward, up] : { std::pair{ glm::vec3(0.0f), glm::vec3(0.0f, 1.0f, 0.0f) },
+					 std::pair{ glm::vec3(0.0f, 0.0f, 1.0f), glm::vec3(0.0f, 0.0f, -3.0f) },
 					 std::pair{ glm::vec3(0.0f, 0.0f, 1.0f), glm::vec3(0.0f, 1e-5f, 0.0f) } })
 			{
 				component.LookAt.Forward = forward;

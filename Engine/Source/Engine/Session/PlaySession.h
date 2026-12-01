@@ -667,13 +667,14 @@ namespace Engine {
 		// M23 (Docs/Decisions/0034-m23-contract.md decision 29): the session's animation (Scene/AnimationSystem.h), created
 		// after the physics systems (and again after them at a scene transition, for the new scene) with the session's asset
 		// manager and, for M57's ground probes, that scene's physics, in Play and Simulate alike; the fixed step calls its Step
-		// in the AnimationSystem phase. Its event listener is the session's ScriptEngine in Play, set wherever the physics system's is (PrepareScripts, after it creates the
-		// engine at the start, a Scene.Load or a Scene.Reload, AnimationSystem::SetEventListener beside
-		// PhysicsSystem::SetEventListener) and cleared wherever that one is cleared (the transition and the destructor, before
-		// the engine is destroyed), so events reach scripts from the session's first tick and after every transition, and
-		// never a destroyed engine; none in Simulate. Never null (a session without an asset manager gets one too, which
-		// poses nothing), and valid until the next scene transition replaces it. A scene without an Animator or a SkinnedMesh
-		// costs it two empty views per tick and changes nothing (decision 29).
+		// in the AnimationSystem phase. Its event listener is the session's ScriptEngine in Play, set wherever the physics
+		// system's is (PrepareScripts, after it creates the engine at the start, a Scene.Load or a Scene.Reload,
+		// AnimationSystem::SetEventListener beside PhysicsSystem::SetEventListener) and cleared wherever that one is cleared
+		// (the transition and the destructor, before the engine is destroyed), so events reach scripts from the session's
+		// first tick and after every transition, and never a destroyed engine; none in Simulate. Never null (a session
+		// without an asset manager gets one too, which poses nothing), and valid until the next scene transition replaces
+		// it. A scene without an Animator or a SkinnedMesh costs it two empty views per tick and changes nothing (decision
+		// 29).
 		[[nodiscard]] AnimationSystem* GetAnimation();
 		[[nodiscard]] const AnimationSystem* GetAnimation() const;
 

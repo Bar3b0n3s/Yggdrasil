@@ -19,8 +19,10 @@
 #include "Support/ScriptTestFixture.h"
 
 #include <doctest/doctest.h>
+#include <glm/vec3.hpp>
 #include <nlohmann/json.hpp>
 
+#include <cstdint>
 #include <format>
 #include <map>
 #include <string>
@@ -93,6 +95,18 @@ namespace Engine {
 	{
 		std::vector<HelperDeepValue> Children{};
 	};
+	// M57: a small enum and a nested struct with defaults other than their types' first value and zero, for HelperDefaulted.
+	enum class HelperMood : uint8_t
+	{
+		Calm,
+		Bold,
+		Shy,
+	};
+	struct HelperInner
+	{
+		int32_t Depth = 3;
+		float Scale = 1.5f;
+	};
 	// M57: a struct whose members have defaults other than their types' zero, for the rule that a member a table leaves out
 	// takes its registered default; an EntityRef, an AssetRef and a Variant keep nil as null, so theirs are not.
 	struct HelperDefaulted
@@ -103,6 +117,10 @@ namespace Engine {
 		UUID Target = UUID(0x5700000000000001);
 		TypedAssetHandle<AssetType::Mesh> Mesh{ AssetHandle(0x5700000000000002) };
 		VariantValue Extra = VariantValue(Json(5));
+		HelperMood Mood = HelperMood::Bold;
+		HelperInner Inner{};
+		std::vector<int32_t> Ids = { 1, 2 };
+		glm::vec3 Point{ 1.0f, 2.0f, 3.0f };
 	};
 	struct HelperDefaultedList
 	{
@@ -111,13 +129,24 @@ namespace Engine {
 	static int HelperDefaultedProbe(ScriptCall& call)
 	{
 		TypeRegistry types;
+		static_cast<void>(types.Enum<HelperMood>("HelperMood", "A mood, Bold by default.")
+				.Entry(HelperMood::Calm, "Calm", "Calm.")
+				.Entry(HelperMood::Bold, "Bold", "Bold.")
+				.Entry(HelperMood::Shy, "Shy", "Shy."));
+		types.Struct<HelperInner>("HelperInner", "A nested struct with defaults.")
+			.Field("Depth", &HelperInner::Depth, "A depth, 3 by default.")
+			.Field("Scale", &HelperInner::Scale, "A scale, 1.5 by default.");
 		types.Struct<HelperDefaulted>("HelperDefaulted", "Members with registered defaults.")
 			.Field("Count", &HelperDefaulted::Count, "A count, 7 by default.")
 			.Field("Flag", &HelperDefaulted::Flag, "A flag, true by default.")
 			.Field("Label", &HelperDefaulted::Label, "A label, \"kept\" by default.")
 			.Field("Target", &HelperDefaulted::Target, "An entity, one that does not exist by default.")
 			.Field("Mesh", &HelperDefaulted::Mesh, "A mesh, one that does not exist by default.")
-			.Field("Extra", &HelperDefaulted::Extra, "Free-form JSON, 5 by default.");
+			.Field("Extra", &HelperDefaulted::Extra, "Free-form JSON, 5 by default.")
+			.Field("Mood", &HelperDefaulted::Mood, "An enum, Bold by default.")
+			.Field("Inner", &HelperDefaulted::Inner, "A nested struct, its own defaults by default.")
+			.Field("Ids", &HelperDefaulted::Ids, "An array, { 1, 2 } by default.")
+			.Field("Point", &HelperDefaulted::Point, "A vector, (1, 2, 3) by default.");
 		types.Struct<HelperDefaultedList>("HelperDefaultedList", "A list of defaulted structs.")
 			.Field("Items", &HelperDefaultedList::Items, "The structs.");
 		types.Freeze();
@@ -759,7 +788,8 @@ return true
 		// struct member a table leaves out takes its registered default (7, true, "kept"), whatever the member's type, so a
 		// table written before a field was added still converts; a member given converts as given; an EntityRef, an AssetRef
 		// or a Variant left out or nil is null whatever its default; a member of the wrong type, an unknown key, and a member
-		// a schema-only struct's table leaves out are still refused.
+		// a schema-only struct's table leaves out are still refused. An enum, a nested struct, an array and a vector member
+		// left out read their defaults too (W57.2's review).
 		TEST_CASE("LuaHelpers: a struct member a table leaves out takes its registered default")
 		{
 			Test::ScriptTestFixture fixture({ .ConfigureApi = HelperProbes });
@@ -769,6 +799,9 @@ local items = Probe.Defaulted({ {}, { Count = 3, Extra = 9 }, { Flag = false, La
 assert(#items == 3)
 assert(items[1].Count == 7 and items[1].Flag == true and items[1].Label == "kept")
 assert(items[1].Target == nil and items[1].Mesh == nil and items[1].Extra == nil)
+assert(items[1].Mood == "Bold" and items[1].Inner.Depth == 3 and items[1].Inner.Scale == 1.5)
+assert(#items[1].Ids == 2 and items[1].Ids[1] == 1 and items[1].Ids[2] == 2)
+assert(items[1].Point == vector.create(1, 2, 3))
 assert(items[2].Count == 3 and items[2].Flag == true and items[2].Label == "kept" and items[2].Extra == 9)
 assert(items[3].Count == 7 and items[3].Flag == false and items[3].Label == "set" and items[3].Target == nil)
 assert(not pcall(function() return Probe.Defaulted({ { Count = "3" } }) end))

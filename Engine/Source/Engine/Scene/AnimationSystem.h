@@ -49,9 +49,8 @@
 //        weights and root motion are written to the entity's AnimationPoseComponent (added when missing), with the tick. A
 //        skeleton that is null or fails to load removes the component, and nothing below is drawn deformed. So does a pose
 //        that holds a value that is not finite (M23's milestone review: a clip or skeleton the validators accept may hold
-//        values near the float limit, whose sampling and composition overflow), which also
-//        skips step 3, so its Transform keeps its value; the Animator's first such step logs one warning naming its entity,
-//        never again for that entity.
+//        values near the float limit, whose sampling and composition overflow), which also skips step 3, so its Transform
+//        keeps its value; the Animator's first such step logs one warning naming its entity, never again for that entity.
 //     3. With RootMotion Apply, the entity's Transform moves by the blended delta: Translation += Rotation * (Scale * delta
 //        translation), Rotation = Rotation * delta rotation (normalized), through the scene, only when both results are
 //        finite: otherwise the Transform keeps its value (a looping clip whose root moves far each cycle cannot carry it past
@@ -59,18 +58,18 @@
 //   Then each effectively enabled SkinnedMesh's finding (AnimationValidation.h's checks) is raised once per entity and code
 //   (GetDiagnostics), logged as a warning. The stepping keeps the blended local pose of each Animator whose entity holds an
 //   AnimatorIk, for the solving pass.
-//   Solving (M57), after every Animator was stepped and posed and the SkinnedMesh findings: every AnimatorIk in canonical
-//   order solves its limbs, pelvis and look-at over its Animator's local pose, probing the ground through the specification's
-//   physics, and rewrites the pose component; its state fields are written through the scene, and its ANIMATION_IK_INVALID
-//   finding is raised once per entity like the others (Scene/AnimatorIk.h's AnimatorIkPass).
-//   Attaching (M41), after every Animator was stepped, posed and solved: every BoneAttachment in canonical order is placed on its
-//   Animator's posed joint, its Transform written through the scene, and its ANIMATION_ATTACHMENT_INVALID finding raised
-//   once per entity like the others (Scene/BoneAttachments.h's BoneAttachmentPass).
-//   Dispatch, after every Animator was stepped and solved and every attachment placed: the collected events, in (canonical entity,
-//   layer, firing) order, reach the listener (SetEventListener: the session's ScriptEngine in Play; none in Simulate) as
-//   AnimationEventRecords. So every callback reads every Animator's new pose and every attachment at it, and what a callback
-//   changes (a clip started, an Animator destroyed, disabled or created, a bone switched) takes effect from the next tick
-//   whatever the entities' order. An event whose entity an earlier callback of the dispatch destroyed (pending destruction)
+//   Solving (M57), after every Animator was stepped and posed and the SkinnedMesh findings: every AnimatorIk in
+//   canonical order solves its limbs, pelvis and look-at over its Animator's local pose, probing the ground through the
+//   specification's physics, and rewrites the pose component; its state fields are written through the scene, and its
+//   ANIMATION_IK_INVALID finding is raised once per entity like the others (Scene/AnimatorIk.h's AnimatorIkPass).
+//   Attaching (M41), after every Animator was stepped, posed and solved: every BoneAttachment in canonical order is
+//   placed on its Animator's posed joint, its Transform written through the scene, and its ANIMATION_ATTACHMENT_INVALID
+//   finding raised once per entity like the others (Scene/BoneAttachments.h's BoneAttachmentPass).
+//   Dispatch, after every Animator was stepped and solved and every attachment placed: the collected events, in
+//   (canonical entity, layer, firing) order, reach the listener (SetEventListener: the session's ScriptEngine in Play;
+//   none in Simulate) as AnimationEventRecords. So every callback reads every Animator's new pose and every attachment
+//   at it, and what a callback changes (a clip started, an Animator destroyed, disabled or created, a bone switched)
+//   takes effect from the next tick whatever the entities' order. An event whose entity an earlier callback of the dispatch destroyed (pending destruction)
 //   or disabled is dropped, as physics drops a callback whose Self is gone; the dispatch walks its own list, so a callback's
 //   Scene.CreateEntity never invalidates it.
 // An entity with neither an Animator nor a BoneAttachment is never touched: a scene without them adds no runtime component,

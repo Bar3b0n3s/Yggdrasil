@@ -816,8 +816,8 @@ namespace Engine {
 					// table leaves out (nil) takes its registered default, so a table written before a field was added still
 					// converts; an EntityRef or AssetRef member keeps nil as null, and a Variant member's nil stays JSON null.
 					const FieldType memberKind = nextType->GetKind();
-					if (kind == FieldType::Struct && lua_isnil(state, -1) && memberKind != FieldType::EntityRef && memberKind != FieldType::AssetRef
-						&& memberKind != FieldType::Variant && frame.Type->GetOps().Create != nullptr)
+					if (kind == FieldType::Struct && lua_isnil(state, -1) && memberKind != FieldType::EntityRef
+						&& memberKind != FieldType::AssetRef && memberKind != FieldType::Variant && frame.Type->GetOps().Create != nullptr)
 					{
 						if (frame.Defaults == nullptr)
 							frame.Defaults = frame.Type->GetStruct()->CreateDefault();

@@ -39,8 +39,10 @@
 //        raised by ProbeAbove, over ProbeAbove + ProbeBelow, on the layers Ground.Layers names (empty: every layer; a name
 //        the session does not declare is left out). The ground is the first hit whose body is not the character's own (the
 //        body of the plane's entity or of an entity below it: the CharacterController's entity, or the Animator's without
-//        one) and whose collider entity holds a solid collider or a Foliage (a trigger is not ground, nor another
-//        character's capsule, whose hit names an entity that holds no collider), since queries see them all.
+//        one) and whose collider entity holds a solid collider or a Foliage and no CharacterController (a trigger is not
+//        ground, nor another character's capsule), since queries see them all. A hit does not say which of its entity's
+//        bodies it struck, so a trigger collider on an entity that also holds a solid collider is ground (an accepted
+//        limit: put such a trigger on its own entity).
 //      - The goal: the hit point plus its normal times FootHeight, raised along world +Y by the animated tip's lift (its
 //        height above the plane less FootHeight, when above 0), so a stance foot rests FootHeight above the slope along its
 //        normal and a swinging foot keeps its lift; its rotation the animated tip's world rotation turned from world up onto
@@ -101,7 +103,8 @@ namespace Engine {
 	// Component "AnimatorIk", Field "Limbs", "Ground" or "LookAt", Severity Warning. The Skeleton loads through `assets` (a
 	// null or failing one checks no joint name); `layers` null checks no layer name. What project.validate reports. Pure; main
 	// thread.
-	[[nodiscard]] std::vector<AnimationSceneIssue> FindAnimatorIkIssues(const Scene& scene, AssetManager& assets, const PhysicsLayerTable* layers);
+	[[nodiscard]] std::vector<AnimationSceneIssue> FindAnimatorIkIssues(
+		const Scene& scene, AssetManager& assets, const PhysicsLayerTable* layers);
 
 	// The blended local poses the stepping pass kept this tick, by Animator entity: those of the Animators whose entity holds an
 	// AnimatorIk and whose pose was written (the AnimationSystem's scratch).
@@ -120,7 +123,8 @@ namespace Engine {
 		// The pass over `scene` (a runtime scene) for `step`, as the file comment describes, with the probes on `physics` (null:
 		// every probe misses). The finding of each entity not reported before is appended to `findings` (the AnimationSystem
 		// raises it), at most once per entity and for at most MaxAnimationSystemDiagnostics entities.
-		void Run(Scene& scene, const PhysicsSystem* physics, const SimStep& step, const AnimatorIkPoses& poses, std::vector<AnimationSceneIssue>& findings);
+		void Run(Scene& scene, const PhysicsSystem* physics, const SimStep& step, const AnimatorIkPoses& poses,
+			std::vector<AnimationSceneIssue>& findings);
 
 		// Releases the joint cache and the Skeletons it holds: the AnimationSystem's step without Animators, where Run does not
 		// run (an AnimatorIk requires an Animator).

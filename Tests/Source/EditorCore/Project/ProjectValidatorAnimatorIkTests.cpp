@@ -68,7 +68,8 @@ namespace Engine {
 			};
 			for (const auto& [name, ik] : rigs)
 			{
-				static_cast<void>(CallValidatorMethod(setup, "prefab.instantiate", Json{ { "prefab", "Assets/Models/IkRig.gltf" }, { "name", name } }));
+				static_cast<void>(
+					CallValidatorMethod(setup, "prefab.instantiate", Json{ { "prefab", "Assets/Models/IkRig.gltf" }, { "name", name } }));
 				CallValidatorMethod(setup, "entity.update",
 					Json{ { "entity", std::format("/{}/Armature", name) }, { "components", Json{ { "AnimatorIk", ParseIkJson(ik) } } } });
 			}

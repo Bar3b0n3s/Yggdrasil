@@ -17,6 +17,7 @@
 #include <set>
 #include <string>
 #include <string_view>
+#include <utility>
 
 // The Animation category (M23, C23.3, C-SKEL, C-MORPH, C-ANIM-BLEND; Docs/Decisions/0034-m23-contract.md decision 28; ADR
 // 0028's phase-2 ledger: a milestone's new components go in categories of their own after Scripting): the Animator, which
@@ -134,7 +135,9 @@ namespace Engine {
 			ValidateJointName("RightEye", ik.LookAt.RightEye, context);
 			if (!AreLookAxesUsable(ik.LookAt.Forward, ik.LookAt.Up))
 			{
-				context.Error("Forward", std::format("Forward and Up must each be at least {} long and not parallel (the sine of their angle at least {})", MinAnimatorIkAxisLength, MinAnimatorIkAxisSine));
+				std::string message = std::format("Forward and Up must each be at least {} long and not parallel (the sine of their angle at least {})",
+					MinAnimatorIkAxisLength, MinAnimatorIkAxisSine);
+				context.Error("Forward", std::move(message));
 			}
 			context.PopKey();
 			context.PushKey("Ground");

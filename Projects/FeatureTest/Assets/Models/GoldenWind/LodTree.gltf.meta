@@ -4,7 +4,7 @@
 	"Handle": "c622d56ee9bd1010",
 	"Type": "Prefab",
 	"Importer": "Gltf",
-	"ImporterVersion": 5,
+	"ImporterVersion": 6,
 	"Settings": {
 		"Scale": 1,
 		"GenerateMissingTangents": true,

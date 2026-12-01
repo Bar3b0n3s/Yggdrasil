@@ -22,6 +22,7 @@
 #include "Engine/Scene/Components/CharacterControllerComponent.h"
 #include "Engine/Scene/Components/FoliageComponent.h"
 #include "Engine/Scene/Components/RigidBodyComponent.h"
+#include "Engine/Scene/Components/SphereColliderComponent.h"
 #include "Engine/Scene/Components/TerrainComponent.h"
 #include "Engine/Scene/Components/TransformComponent.h"
 #include "Engine/Scene/Entity.h"
@@ -131,8 +132,10 @@ namespace Engine {
 			assets.Publish(StandHandle, stand, "Assets/Models/IkRig.gltf");
 			Ref<AnimationClipData> swing = CreateRef<AnimationClipData>();
 			swing->Duration = 1.0f;
-			swing->Channels.push_back(RotationChannel("ThighL", About(glm::vec3(-1.0f, 0.0f, 0.0f), 30.0), About(glm::vec3(-1.0f, 0.0f, 0.0f), 30.0)));
-			swing->Channels.push_back(RotationChannel("ShinL", About(glm::vec3(1.0f, 0.0f, 0.0f), 60.0), About(glm::vec3(1.0f, 0.0f, 0.0f), 60.0)));
+			swing->Channels.push_back(
+				RotationChannel("ThighL", About(glm::vec3(-1.0f, 0.0f, 0.0f), 30.0), About(glm::vec3(-1.0f, 0.0f, 0.0f), 30.0)));
+			swing->Channels.push_back(
+				RotationChannel("ShinL", About(glm::vec3(1.0f, 0.0f, 0.0f), 60.0), About(glm::vec3(1.0f, 0.0f, 0.0f), 60.0)));
 			assets.Publish(SwingHandle, swing, "Assets/Models/IkRig.gltf");
 			Ref<AnimationClipData> walk = CreateRef<AnimationClipData>();
 			walk->Duration = 1.0f;
@@ -230,14 +233,15 @@ namespace Engine {
 
 		Scope<AnimationSystem> CreateSystem(Scene& scene, AssetManager& assets, const PhysicsSystem* physics = nullptr)
 		{
-			Result<Scope<AnimationSystem>> system = AnimationSystem::Create({ .RuntimeScene = &scene, .Assets = &assets, .Physics = physics });
+			Result<Scope<AnimationSystem>> system =
+				AnimationSystem::Create({ .RuntimeScene = &scene, .Assets = &assets, .Physics = physics });
 			REQUIRE_MESSAGE(system.has_value(), system.error().ToString());
 			return std::move(*system);
 		}
 
 		// A play session over `fixture` with `assets` and, when set, `observer` and project physics layers.
-		Scope<PlaySession> StartSession(Test::SceneTestFixture& fixture, Test::InMemoryAssetManager& assets, IPlaySessionObserver* observer = nullptr,
-			PlayMode mode = PlayMode::Play, std::vector<std::string> layers = {})
+		Scope<PlaySession> StartSession(Test::SceneTestFixture& fixture, Test::InMemoryAssetManager& assets,
+			IPlaySessionObserver* observer = nullptr, PlayMode mode = PlayMode::Play, std::vector<std::string> layers = {})
 		{
 			PlaySessionSpecification specification = Test::MakePhysicsSessionSpecification(fixture, 42, mode);
 			specification.Assets = &assets;
@@ -295,7 +299,8 @@ namespace Engine {
 
 		bool SameBits(const glm::vec3& a, const glm::vec3& b)
 		{
-			return std::bit_cast<uint32_t>(a.x) == std::bit_cast<uint32_t>(b.x) && std::bit_cast<uint32_t>(a.y) == std::bit_cast<uint32_t>(b.y)
+			return std::bit_cast<uint32_t>(a.x) == std::bit_cast<uint32_t>(b.x)
+				&& std::bit_cast<uint32_t>(a.y) == std::bit_cast<uint32_t>(b.y)
 				&& std::bit_cast<uint32_t>(a.z) == std::bit_cast<uint32_t>(b.z);
 		}
 
@@ -375,7 +380,8 @@ namespace Engine {
 
 			// The swing's animated left ankle is (0.1, 0.18986, 0.01) in the model: 0.10986 above the stance height.
 			const Entity played = scene.FindEntityByPath("/Swinger");
-			const float lift = 0.42f * static_cast<float>(DetMath::Cos(30.0 * Pi / 180.0)) + 0.4f * static_cast<float>(DetMath::Cos(30.0 * Pi / 180.0));
+			const float lift =
+				0.42f * static_cast<float>(DetMath::Cos(30.0 * Pi / 180.0)) + 0.4f * static_cast<float>(DetMath::Cos(30.0 * Pi / 180.0));
 			const float swingHeight = 0.9f - lift;
 			CHECK(std::abs(JointPosition(played, "FootR").y - FootHeight) < 1e-3f);
 			CHECK(std::abs(JointPosition(played, "FootL").y - swingHeight) < 1e-3f);
@@ -393,6 +399,10 @@ namespace Engine {
 		// pad below the Animator under the left foot and a trigger under the right one; and they hit only Ground.Layers' layers
 		// (empty: every one), so a rock on the layer "Rock" under the left foot lifts it only when probed. A Foliage's stone
 		// (M49: its hits name the Foliage's entity, which holds no collider component) is ground like any solid collider.
+		// Another character's capsule is not, even when its entity holds a collider component (which forms no body): a rig
+		// floating 5 cm over a Bystander's capsule finds no ground. And the accepted limit of W57.2's review: a hit does
+		// not say which body it struck, so a trigger sphere on an entity that also holds a solid box (a pressure plate)
+		// is ground, and the foot over it stands on the sphere's top.
 		TEST_CASE("AnimatorIk: the probes skip the character's own bodies and triggers and hit only their layers")
 		{
 			Test::SceneTestFixture fixture;
@@ -401,7 +411,8 @@ namespace Engine {
 			Entity walker = edit.CreateEntity("Walker");
 			walker.AddComponent<AnimatorComponent>(MakeAnimator(StandHandle));
 			walker.AddComponent<AnimatorIkComponent>(MakeGroundedIk());
-			static_cast<void>(Test::AddBoxBody(edit, "Pad", glm::vec3(0.1f, 0.04f, 0.0f), glm::vec3(0.06f, 0.02f, 0.1f), BodyType::Kinematic, walker));
+			static_cast<void>(
+				Test::AddBoxBody(edit, "Pad", glm::vec3(0.1f, 0.04f, 0.0f), glm::vec3(0.06f, 0.02f, 0.1f), BodyType::Kinematic, walker));
 			Entity trigger = Test::AddBoxBody(edit, "Trigger", glm::vec3(-0.1f, 0.04f, 0.0f), glm::vec3(0.06f, 0.02f, 0.1f), std::nullopt);
 			trigger.Patch<BoxColliderComponent>([](BoxColliderComponent& collider)
 			{
@@ -416,7 +427,8 @@ namespace Engine {
 				AnimatorIkComponent ik = MakeGroundedIk();
 				ik.Ground.Layers = layers;
 				climber.AddComponent<AnimatorIkComponent>(ik);
-				Entity rock = Test::AddBoxBody(edit, std::format("Rock{}", name), glm::vec3(x + 0.1f, 0.05f, 0.0f), glm::vec3(0.06f, 0.05f, 0.1f), BodyType::Static);
+				Entity rock = Test::AddBoxBody(
+					edit, std::format("Rock{}", name), glm::vec3(x + 0.1f, 0.05f, 0.0f), glm::vec3(0.06f, 0.05f, 0.1f), BodyType::Static);
 				Test::PatchRigidBody(rock, [](RigidBodyComponent& body)
 				{
 					body.Layer = "Rock";
@@ -437,6 +449,25 @@ namespace Engine {
 			SetPose(hiker, glm::vec3(14.0f, 0.0f, 0.0f));
 			hiker.AddComponent<AnimatorComponent>(MakeAnimator(StandHandle));
 			hiker.AddComponent<AnimatorIkComponent>(MakeGroundedIk());
+			Entity bystander = edit.CreateEntity("Bystander");
+			SetPose(bystander, glm::vec3(17.0f, 0.0f, 0.0f));
+			bystander.AddComponent<CharacterControllerComponent>();
+			bystander.AddComponent<BoxColliderComponent>(BoxColliderComponent{ .HalfExtents = glm::vec3(0.1f) });
+			Entity percher = edit.CreateEntity("Percher");
+			SetPose(percher, glm::vec3(17.0f, 1.85f, 0.0f));
+			percher.AddComponent<AnimatorComponent>(MakeAnimator(StandHandle));
+			percher.AddComponent<AnimatorIkComponent>(MakeGroundedIk());
+			Entity plate = edit.CreateEntity("Plate");
+			SetPose(plate, glm::vec3(20.1f, 0.0f, 0.0f));
+			plate.AddComponent<BoxColliderComponent>(BoxColliderComponent{ .HalfExtents = glm::vec3(0.1f, 0.025f, 0.1f),
+				.Offset = glm::vec3(0.0f, 0.025f, 0.0f) });
+			plate.AddComponent<SphereColliderComponent>(SphereColliderComponent{ .Radius = 0.15f,
+				.Offset = glm::vec3(0.0f, 0.15f, 0.0f),
+				.IsTrigger = true });
+			Entity stepper = edit.CreateEntity("Stepper");
+			SetPose(stepper, glm::vec3(20.0f, 0.0f, 0.0f));
+			stepper.AddComponent<AnimatorComponent>(MakeAnimator(StandHandle));
+			stepper.AddComponent<AnimatorIkComponent>(MakeGroundedIk());
 			Test::InMemoryAssetManager assets;
 			PublishRig(assets);
 			FoliageInstance stone;
@@ -459,6 +490,13 @@ namespace Engine {
 			CHECK(Test::ApproxEqual(ModelPosition(scene.FindEntityByPath("/Picker"), "FootR"), glm::vec3(-0.1f, FootHeight, 0.0f), 1e-5f));
 			CHECK(std::abs(JointPosition(scene.FindEntityByPath("/Hiker"), "FootL").y - (0.1f + FootHeight)) < 1e-3f);
 			CHECK(std::abs(JointPosition(scene.FindEntityByPath("/Hiker"), "FootR").y - FootHeight) < 1e-3f);
+			const Entity perched = scene.FindEntityByPath("/Percher");
+			CHECK(perched.GetComponent<AnimatorIkComponent>().PelvisOffset == 0.0f);
+			CHECK(Test::ApproxEqual(ModelPosition(perched, "FootL"), glm::vec3(0.1f, FootHeight, 0.0f), 1e-5f));
+			CHECK(Test::ApproxEqual(ModelPosition(perched, "FootR"), glm::vec3(-0.1f, FootHeight, 0.0f), 1e-5f));
+			// Over the sphere's top (0.3 m up at its centre, under the left foot): far above the plate's box (5 cm).
+			CHECK(JointPosition(scene.FindEntityByPath("/Stepper"), "FootL").y > 0.3f);
+			CHECK(std::abs(JointPosition(scene.FindEntityByPath("/Stepper"), "FootR").y - FootHeight) < 1e-3f);
 			CHECK(session->GetAnimation()->GetDiagnostics().empty());
 		}
 
@@ -483,7 +521,8 @@ namespace Engine {
 				const double angle = static_cast<double>(tick) * 0.2;
 				const Entity moved = session.GetScene().FindEntityByPath("/Ball");
 				const Entity reaching = session.GetScene().FindEntityByPath("/Reacher");
-				const glm::vec3 local(0.25f + 0.1f * static_cast<float>(DetMath::Cos(angle)), 1.1f + 0.1f * static_cast<float>(DetMath::Sin(angle)), 0.25f);
+				const glm::vec3 local(
+					0.25f + 0.1f * static_cast<float>(DetMath::Cos(angle)), 1.1f + 0.1f * static_cast<float>(DetMath::Sin(angle)), 0.25f);
 				SetPose(moved, glm::vec3(TransformSystem::ComputeWorldMatrix(reaching) * glm::vec4(local, 1.0f)));
 			});
 			Scope<PlaySession> session = StartSession(fixture, assets, &driver);
@@ -550,9 +589,11 @@ namespace Engine {
 			// The cart moved and turned under the hands.
 			CHECK(glm::length(TransformSystem::GetWorldPosition(scene.FindEntityByPath("/Cart")) - start) > 2.0f);
 			// The right hand holds its grip's rotation.
-			const Result<TransformDecomposition> hand = TransformSystem::DecomposeMatrix(*FindAnimatorJointWorldTransform(scene.FindEntityByPath("/Cart/Driver"), "HandR"));
+			const Result<TransformDecomposition> hand =
+				TransformSystem::DecomposeMatrix(*FindAnimatorJointWorldTransform(scene.FindEntityByPath("/Cart/Driver"), "HandR"));
 			REQUIRE(hand.has_value());
-			const glm::quat expected = TransformSystem::GetWorldRotation(scene.FindEntityByPath("/Cart/Wheel/GripR")) * ik.Limbs[1].Rotation;
+			const glm::quat expected =
+				TransformSystem::GetWorldRotation(scene.FindEntityByPath("/Cart/Wheel/GripR")) * ik.Limbs[1].Rotation;
 			for (const glm::vec3 axis : { glm::vec3(1.0f, 0.0f, 0.0f), glm::vec3(0.0f, 1.0f, 0.0f) })
 				CHECK(Test::ApproxEqual(hand->Rotation * axis, expected * axis, 1e-3f));
 		}
@@ -571,7 +612,9 @@ namespace Engine {
 			Entity goat = scene.CreateEntity("Goat");
 			goat.AddComponent<AnimatorComponent>(MakeAnimator(StandHandle));
 			AnimatorIkComponent ik;
-			ik.LookAt = AnimatorIkLookAt{ .Head = "Head", .Neck = "Neck", .LeftEye = "EyeL", .RightEye = "EyeR", .Target = visitor.GetUUID(), .TurnSpeed = 90.0f };
+			ik.LookAt = AnimatorIkLookAt{
+				.Head = "Head", .Neck = "Neck", .LeftEye = "EyeL", .RightEye = "EyeR", .Target = visitor.GetUUID(), .TurnSpeed = 90.0f
+			};
 			goat.AddComponent<AnimatorIkComponent>(ik);
 			TransformSystem::Update(scene);
 			Scope<AnimationSystem> system = CreateSystem(scene, assets);
@@ -674,7 +717,8 @@ namespace Engine {
 			Test::RunTicks(*session, 30);
 			CHECK(scene.GetRevision() == revision);
 			CHECK(scene.ComputeStateHash() == hash);
-			CHECK(std::bit_cast<uint32_t>(played.GetComponent<AnimatorIkComponent>().PelvisOffset) == std::bit_cast<uint32_t>(settled.PelvisOffset));
+			CHECK(std::bit_cast<uint32_t>(played.GetComponent<AnimatorIkComponent>().PelvisOffset)
+				== std::bit_cast<uint32_t>(settled.PelvisOffset));
 			CHECK(SameBits(played.GetComponent<AnimatorIkComponent>().LookDirection, settled.LookDirection));
 			// Each field reaches the hash.
 			played.Patch<AnimatorIkComponent>([](AnimatorIkComponent& written)
@@ -840,8 +884,9 @@ namespace Engine {
 			REQUIRE(layers.has_value());
 			const std::vector<AnimationSceneIssue> issues = FindAnimatorIkIssues(scene, assets, &*layers);
 			REQUIRE(issues.size() == 5);
-			const std::array<std::pair<UUID, std::string_view>, 5> expected = { { { missing.GetUUID(), "Limbs" }, { broken.GetUUID(), "Limbs" },
-				{ pelvisless.GetUUID(), "Ground" }, { unknown.GetUUID(), "Ground" }, { blind.GetUUID(), "LookAt" } } };
+			const std::array<std::pair<UUID, std::string_view>, 5> expected = { { { missing.GetUUID(), "Limbs" },
+				{ broken.GetUUID(), "Limbs" }, { pelvisless.GetUUID(), "Ground" }, { unknown.GetUUID(), "Ground" },
+				{ blind.GetUUID(), "LookAt" } } };
 			for (size_t index = 0; index < expected.size(); ++index)
 			{
 				CAPTURE(index);
@@ -1079,7 +1124,9 @@ namespace Engine {
 			body.AddComponent<AnimatorComponent>(MakeAnimator(WalkHandle));
 			AnimatorIkComponent ik = MakeGroundedIk(1.6f);
 			ik.Limbs.push_back(MakeArm("R", ball.GetUUID()));
-			ik.LookAt = AnimatorIkLookAt{ .Head = "Head", .Neck = "Neck", .LeftEye = "EyeL", .RightEye = "EyeR", .Target = ball.GetUUID(), .TurnSpeed = 60.0f };
+			ik.LookAt = AnimatorIkLookAt{
+				.Head = "Head", .Neck = "Neck", .LeftEye = "EyeL", .RightEye = "EyeR", .Target = ball.GetUUID(), .TurnSpeed = 60.0f
+			};
 			body.AddComponent<AnimatorIkComponent>(ik);
 			Test::InMemoryAssetManager assets;
 			PublishRig(assets);

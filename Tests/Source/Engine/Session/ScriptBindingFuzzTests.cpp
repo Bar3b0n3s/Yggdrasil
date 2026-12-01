@@ -114,9 +114,8 @@ namespace Engine {
 			// M57 (Docs/Decisions/0077-m57-ik-and-additive-layers.md decision 3I): the Rig's AnimatorIk helpers (two arms, then a
 			// grounded leg) and its Animator's joint names, without a Skeleton: a limb, a goal, the weights, a look target, and the
 			// read-only state refused. Finite vectors are goals, whatever their size, so only non-finite ones and other types fail.
-			const std::array<std::string_view, 7> invalidGoals = {
-				"vector.create(0/0,0,0)", "vector.create(0,math.huge,0)", "vector.create(0,0,-math.huge)", "'vector'", "{}", "42", "Color.New(1,1,1)"
-			};
+			const std::array<std::string_view, 7> invalidGoals = { "vector.create(0/0,0,0)", "vector.create(0,math.huge,0)",
+				"vector.create(0,0,-math.huge)", "'vector'", "{}", "42", "Color.New(1,1,1)" };
 			const std::array<std::string_view, 8> invalidLimbs = { "0", "4", "-1", "0.5", "0/0", "'1'", "nil", "{}" };
 			const std::array<std::string_view, 2> validLimbs = { "1", "2" };
 			const std::array<std::string_view, 7> invalidWeights = { "0/0", "math.huge", "-1", "1.5", "'1'", "{}", "true" };
@@ -381,7 +380,8 @@ return true
 			const Entity rig = edit.CreateEntity("Rig");
 			rig.AddComponent<AnimatorComponent>();
 			AnimatorIkComponent ik;
-			ik.Limbs = { AnimatorIkLimb{ .Root = "UpperArmL", .Mid = "ForearmL", .Tip = "HandL" }, AnimatorIkLimb{ .Root = "UpperArmR", .Mid = "ForearmR", .Tip = "HandR" },
+			ik.Limbs = { AnimatorIkLimb{ .Root = "UpperArmL", .Mid = "ForearmL", .Tip = "HandL" },
+				AnimatorIkLimb{ .Root = "UpperArmR", .Mid = "ForearmR", .Tip = "HandR" },
 				AnimatorIkLimb{ .Root = "ThighL", .Mid = "ShinL", .Tip = "FootL", .Ground = true } };
 			ik.Ground.Pelvis = "Pelvis";
 			rig.AddComponent<AnimatorIkComponent>(ik);

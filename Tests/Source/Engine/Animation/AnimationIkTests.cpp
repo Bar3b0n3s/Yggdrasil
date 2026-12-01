@@ -512,7 +512,8 @@ namespace Engine {
 				AnimationPose pose = rest;
 				pose.Joints[Head].Rotation = About(glm::vec3(1.0f, 0.0f, 0.0f), 30.0);
 				REQUIRE(PitchDegrees(Forward(rig, pose, Head)) < -29.9);
-				REQUIRE(SolveLookAt(rig, pose, LookAtIkJoints{ .Head = Head }, MakeLook(head + Direction(60.0, 0.0) * 3.0f, 70.0, maxPitch)));
+				REQUIRE(
+					SolveLookAt(rig, pose, LookAtIkJoints{ .Head = Head }, MakeLook(head + Direction(60.0, 0.0) * 3.0f, 70.0, maxPitch)));
 				const glm::vec3 forward = Forward(rig, pose, Head);
 				CHECK(std::abs(YawDegrees(forward) - 60.0) < 1e-2);
 				CHECK(std::abs(PitchDegrees(forward) - elevation) < 1e-2);

@@ -400,7 +400,8 @@ assert(#animator.Layers == 1 and animator.Layers[1].Additive == false and animat
 return true
 )");
 			CHECK_FALSE(hero.GetComponent<AnimatorComponent>().Layers[0].Additive);
-			Result<Scope<AnimationSystem>> system = AnimationSystem::Create({ .RuntimeScene = &scene, .Assets = &fixture.GetAssetManager() });
+			Result<Scope<AnimationSystem>> system =
+				AnimationSystem::Create({ .RuntimeScene = &scene, .Assets = &fixture.GetAssetManager() });
 			REQUIRE_MESSAGE(system.has_value(), system.error().ToString());
 			TransformSystem::Update(scene);
 			(*system)->Step(SimStep::FromTick(0, 0.25));
@@ -418,11 +419,13 @@ return true
 			Scene& scene = fixture.GetScene();
 			PublishRig(fixture.GetAssetManager());
 			PublishArm(fixture.GetAssetManager());
-			scene.CreateEntity("Arm").AddComponent<AnimatorComponent>(AnimatorComponent{ .Skeleton = TypedAssetHandle<AssetType::Skeleton>(ArmHandle) });
+			scene.CreateEntity("Arm").AddComponent<AnimatorComponent>(
+				AnimatorComponent{ .Skeleton = TypedAssetHandle<AssetType::Skeleton>(ArmHandle) });
 			scene.CreateEntity("Empty").AddComponent<AnimatorComponent>();
 			scene.CreateEntity("Missing").AddComponent<AnimatorComponent>(
 				AnimatorComponent{ .Skeleton = TypedAssetHandle<AssetType::Skeleton>(AssetHandle(0x404404)) });
-			scene.CreateEntity("Wrong").AddComponent<AnimatorComponent>(AnimatorComponent{ .Skeleton = TypedAssetHandle<AssetType::Skeleton>(WalkHandle) });
+			scene.CreateEntity("Wrong").AddComponent<AnimatorComponent>(
+				AnimatorComponent{ .Skeleton = TypedAssetHandle<AssetType::Skeleton>(WalkHandle) });
 			REQUIRE(fixture.Start());
 			CheckAnimationScript(fixture, R"(
 local names = Scene.FindByName("Arm").Animator:GetJointNames()
@@ -454,14 +457,16 @@ return true
 			Entity reacher = scene.CreateEntity("Reacher");
 			reacher.AddComponent<AnimatorComponent>(AnimatorComponent{ .Skeleton = TypedAssetHandle<AssetType::Skeleton>(ArmHandle) });
 			AnimatorIkComponent ik;
-			ik.Limbs = { AnimatorIkLimb{ .Root = "Shoulder", .Mid = "Elbow", .Tip = "Hand", .Pole = glm::vec3(0.0f, 0.0f, -1.0f), .Weight = 0.0f },
+			ik.Limbs = { AnimatorIkLimb{
+							 .Root = "Shoulder", .Mid = "Elbow", .Tip = "Hand", .Pole = glm::vec3(0.0f, 0.0f, -1.0f), .Weight = 0.0f },
 				AnimatorIkLimb{ .Root = "Shoulder", .Mid = "Elbow", .Tip = "Hand", .Weight = 0.0f, .Ground = true } };
 			ik.LookAt.Forward = glm::vec3(1.0f, 0.0f, 0.0f);
 			ik.LookAt.Up = glm::vec3(0.0f, 0.0f, 1.0f);
 			reacher.AddComponent<AnimatorIkComponent>(ik);
 			static_cast<void>(scene.CreateEntity("Doomed"));
 			REQUIRE(fixture.Start());
-			Result<Scope<AnimationSystem>> system = AnimationSystem::Create({ .RuntimeScene = &scene, .Assets = &fixture.GetAssetManager() });
+			Result<Scope<AnimationSystem>> system =
+				AnimationSystem::Create({ .RuntimeScene = &scene, .Assets = &fixture.GetAssetManager() });
 			REQUIRE_MESSAGE(system.has_value(), system.error().ToString());
 			const auto step = [&scene, &system](uint64_t tick)
 			{

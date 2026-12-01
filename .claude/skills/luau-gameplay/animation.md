@@ -1,6 +1,6 @@
 # Skeletal and morph animation in scripts
 
-A reference page of the `luau-gameplay` skill (`skills/luau-gameplay`): the script surface of the `Animator`, `SkinnedMesh` and `BoneAttachment` components, blending, root motion, animation events and held objects. The signatures are in `reference/ScriptAPI` (sections `Animator`, `SkinnedMesh`, `BoneAttachment`, `Behaviour` and `Test`).
+A reference page of the `luau-gameplay` skill (`skills/luau-gameplay`): the script surface of the `Animator`, `SkinnedMesh`, `BoneAttachment` and `AnimatorIk` components, blending and additive layers, root motion, animation events, held objects and inverse kinematics. The signatures are in `reference/ScriptAPI` (sections `Animator`, `SkinnedMesh`, `BoneAttachment`, `AnimatorIk`, `Behaviour` and `Test`).
 
 **Fields** are reached through the component shortcuts, which can be nil: `self.Entity.Animator` (`Skeleton`, `Layers`, `Playing`, `RootMotion`) and `self.Entity.SkinnedMesh` (`MorphWeights`). `Layers` is an array of at most eight `{Clip, Time, Speed, Weight, Loop, Additive}`: `Time` in seconds, `Speed` from 0 (held) to 100, `Weight` from 0 to 1, `Additive` (M57) adding the clip's difference from its first frame instead of overriding. **Struct tables:** a member a layer table leaves out takes its default at run time (`Additive` false), so a script written before a field was added keeps running; but `Engine.d.luau` declares every member, so a `--!strict` literal must name each one. To stay safe when the engine adds a field, change a copy of the current value (`local layers = animator.Layers; layers[2].Weight = 0.5; animator.Layers = layers`, or `table.clone` of a layer) or use `Play` and `SetWeight`, which keep every field. A glTF import gives the skin's entity an Animator with one layer playing the first clip, and each skinned or morphed mesh a `SkinnedMesh`.
 
@@ -44,10 +44,11 @@ return Script.Define("Crossfade", Crossfade)
 ```
 
 **Methods:**
-- `Animator:Play(layer, clip?, time?)` sets the 1-based layer's `Clip` and `Time` (0 when absent) and keeps its `Speed`, `Weight` and `Loop`; `#Layers + 1` appends a layer. A later index, a ninth layer or a negative time raises an error.
+- `Animator:Play(layer, clip?, time?)` sets the 1-based layer's `Clip` and `Time` (0 when absent) and keeps its `Speed`, `Weight`, `Loop` and `Additive`; `#Layers + 1` appends a layer (not additive). A later index, a ninth layer or a negative time raises an error.
 - `Animator:SetWeight(layer, weight)` sets an existing layer's weight in [0, 1].
 - `Animator:GetJointTransform(joint) -> (vector?, Quat?)` reads the world position and rotation of a skeleton joint (by its glTF node name) in the pose of the last AnimationSystem phase; nil, nil without a pose or such a joint, and a position with a nil rotation when a scale of 0 on the way (a clip scaling a joint to nothing) leaves the joint no rotation, so check the rotation before you use it. It is the fixed-step read: to make an entity follow a joint, give it a `BoneAttachment` (below), which a script placing it from this read could only do a tick late or with judder.
 - `Animator:GetRootMotion() -> (vector, Quat)` reads the last step's root motion in the entity's parent space.
+- `Animator:GetJointNames() -> {string}` lists the Skeleton's joint names in joint order (parents first), the names `GetJointTransform`, a `BoneAttachment` and an `AnimatorIk` take; `{}` without a Skeleton. It answers in edit scenes too.
 - `SkinnedMesh:SetMorphWeight(target, weight)` sets the weight of the morph target named `target` (a blink, a smile) in [-1, 1], growing `MorphWeights` with the targets' defaults; a name the mesh lacks raises NotFound. A clip's morph channel overrides the weights it keys.
 
 **When it runs:** every Animator steps in the AnimationSystem phase of the fixed step, after `OnFixedUpdate`, tasks and native systems and before the transform update, in Play and Simulate. A clip played in `OnFixedUpdate` is sampled at that tick; one played in a contact callback or `OnDestroy` advances from the next tick. While `Playing` is false the times stay but the pose follows them, so a script scrubs by writing `Time`. A looping layer passes at most eight ends of its clip in one step.
@@ -93,6 +94,57 @@ function StaffFold.OnFixedUpdate(self: StaffFold, dt: number)
 end
 
 return Script.Define("StaffFold", StaffFold)
+```
+
+**Additive layers** (M57): a layer with `Additive` adds its clip's difference from the clip's first frame, by its `Weight`, on top of the layers before it, so a lean, a breath or a recoil plays over any walk. Author the clip with its first frame at the base pose. Under `RootMotion` `Apply` or `Extract` an additive layer moves no root. `SetWeight` fades it like any layer.
+
+**Inverse kinematics: `AnimatorIk`** (M57). On the Animator's entity (a model instance's armature), it bends up to four two-bone `Limbs` (`Root`, `Mid`, `Tip`: a thigh, shin and foot, or an upper arm, forearm and hand) onto a goal, places grounded limbs on the ground, and turns a `LookAt` head, neck and eyes toward a point, each fixed step after the clips are posed and before `BoneAttachment`s are placed, so attachments, `GetJointTransform` and events read the solved pose. Joint names are the glTF node names (`GetJointNames`). The rules:
+- **A limb's goal** is `Position` and `Rotation` in its `Target` entity's axes, or in world space without one; `Pole` is the direction the knee or elbow bends toward (zero: the pose's own bend); `Weight` fades the whole limb from the animated pose (0) to the goal (1), and `RotationWeight` how far the tip turns to the goal's rotation. A target that is missing, disabled or being destroyed leaves the limb animated that tick.
+- **Feet on the ground.** A limb with `Ground` probes straight down from its animated tip (`Ground.ProbeAbove` and `ProbeBelow`, on `Ground.Layers`, empty for every layer) and puts the tip `FootHeight` above the hit along its normal, keeping a swinging foot's lift; `Ground.Pelvis` names the joint lowered toward the lowest foot, at most `MaxPelvisDrop`, easing at `PelvisSpeed`; `AlignToSlope` turns the foot's goal rotation onto the slope (reached by the limb's `RotationWeight`); `Ground.Weight` fades the whole placement (0 for a seated rider). The probes pass through the character's own bodies (its `CharacterController` or its Animator's entity and below), other characters' capsules and triggers (but a trigger on an entity that also holds a solid collider is ground: give it its own entity). The model's soles belong at the CharacterController's origin.
+- **Look-at.** `LookAt.Head` (with an optional `Neck`, `LeftEye` and `RightEye`) turns toward `Target` (plus `Position`) or a world `Position`, within `MaxYaw` and `MaxPitch` degrees of the head's animated forward (measured about its parent's up), the neck taking `NeckShare` of the turn and the eyes up to `EyeMaxAngle` more; `TurnSpeed` (degrees per second, 0 at once) limits how fast `LookDirection` follows; `Forward` and `Up` are the head joint's own axes.
+- **Engine fields.** `PelvisOffset` (the pelvis's drop, 0 or below) and `LookDirection` (where the head looks, in the Animator entity's space) are written by the engine and hashed; scripts read them, and a write raises.
+- **Helpers** keep every other field: `ik:SetLimbTarget(limb, target, rotation?)` (an Entity sets `Target` with `Position` zero, a vector clears `Target` and sets the world `Position`), `ik:SetLimbWeight(limb, weight, rotationWeight?)`, `ik:SetLookAt(target?, weight?)` (nil sets the look's `Weight` to 0 and keeps its target). A write in `OnFixedUpdate`, a task or a test case is in force at that tick's solve. A grounded limb's target, a limb index past `#Limbs` and a weight outside [0, 1] raise.
+- **When it does nothing** (a misspelt joint, three joints that are not a chain, a grounded limb without `Ground.Pelvis`, an unknown layer), `ANIMATION_IK_INVALID` names the cause once and the rest still solves. Nothing is solved in the editor's edit view or its animation preview.
+
+A hand that reaches for a lever while the player holds Use, and a head that watches the player:
+
+```luau path=Assets/Scripts/LeverReach.luau
+--!strict
+export type LeverReach = ScriptInstance & {
+	Lever: Entity?,
+	Player: Entity?,
+}
+
+local LeverReach = {}
+
+LeverReach.Fields = {
+	Lever = Field.Entity(),
+	Player = Field.Entity(),
+}
+
+function LeverReach.OnStart(self: LeverReach)
+	local ik = self.Entity.AnimatorIk
+	if ik and self.Lever then
+		-- Limb 1 is the right arm (UpperArmR, ForearmR, HandR); it rests until Use is held.
+		ik:SetLimbTarget(1, self.Lever :: Entity)
+		ik:SetLimbWeight(1, 0)
+	end
+	if ik and self.Player then
+		ik:SetLookAt(self.Player :: Entity, 1)
+	end
+end
+
+function LeverReach.OnFixedUpdate(self: LeverReach, dt: number)
+	local ik = self.Entity.AnimatorIk
+	if ik == nil or #ik.Limbs < 1 then
+		return
+	end
+	local weight = ik.Limbs[1].Weight
+	local target = if Input.IsActionDown("Use") then 1 else 0
+	ik:SetLimbWeight(1, math.clamp(weight + math.clamp(target - weight, -4 * dt, 4 * dt), 0, 1))
+end
+
+return Script.Define("LeverReach", LeverReach)
 ```
 
 **Root motion** (`RootMotion`): `None` keeps the hips' planar motion in the pose (the mesh walks away from its entity); `Apply` moves the entity's Transform by it each step (it reaches physics like a script's write); `Extract` holds it out of the pose and only reports it through `GetRootMotion`, for a script to move a `CharacterController` (`controller:Move(moved / dt)`) or a body.

@@ -1,7 +1,7 @@
 """Skeletal and morph animation through automation (Docs/Decisions/0034-m23-contract.md decisions 25 to 32; Roadmap
 M23's skeletal and morph animation with script-driven blending): the editor's animation preview, animation.preview, its
-one action; and M41's bone attachments (Docs/Decisions/0058-m41-bone-attachments.md decision 3), which go through the
-generic entity methods."""
+one action; M41's bone attachments (Docs/Decisions/0058-m41-bone-attachments.md decision 3) and M57's AnimatorIk
+(Docs/Decisions/0077-m57-ik-and-additive-layers.md decision 3M), which go through the generic entity methods."""
 
 from __future__ import annotations
 
@@ -26,6 +26,15 @@ def import_skinned_fixture(client: engine_client.EngineClient, root: Path) -> No
     models = root / "Assets" / "Models"
     models.mkdir(parents=True, exist_ok=True)
     shutil.copy(GLTF_FIXTURES / "Skinned.gltf", models / "Skinned.gltf")
+    client.call("project.refreshAssets")
+
+
+def import_ik_rig(client: engine_client.EngineClient, root: Path) -> None:
+    """Copies the IK rig fixture (MakeGltfFixtures.py's IkRig.gltf: 18 joints, the soles at its origin) into the project
+    at `root` and imports it."""
+    models = root / "Assets" / "Models"
+    models.mkdir(parents=True, exist_ok=True)
+    shutil.copy(GLTF_FIXTURES / "IkRig.gltf", models / "IkRig.gltf")
     client.call("project.refreshAssets")
 
 
@@ -184,6 +193,71 @@ class BoneAttachmentTests(AutomationTestCase):
         # Nothing of play reaches the edit scene: the Staff is back at its authored Transform.
         authored = client.call("entity.get", {"entity": staff})["entity"]["components"]["Transform"]
         self.assertEqual(authored["Translation"], [0, 0, 0])
+
+
+class AnimatorIkTests(AutomationTestCase):
+    def test_animator_ik_solves_in_play_and_reports_its_state(self) -> None:
+        # M57 (decision 3M): an AnimatorIk on an imported rig's Animator entity (the instance's Armature), set with
+        # entity.update. The edit scene is never solved, and the scene saves and reopens clean; a lockstep play solves
+        # it: entity.get {target: "play"} reports PelvisOffset (the rig floats 5 cm, so its grounded legs lower the
+        # pelvis) and LookDirection (toward the Ball), and the left hand is on the Ball. GetJointNames lists the rig's
+        # joints; entity.update refuses a write of PelvisOffset; project.validate reports ANIMATION_IK_INVALID for a
+        # misspelt joint.
+        client, root = self.open_editor_with_scene()
+        import_ik_rig(client, root)
+        client.call("prefab.instantiate", {"prefab": "Assets/Models/IkRig.gltf", "name": "Rig",
+                                           "transform": {"Translation": [0, 0.05, 0]}})
+        client.call("entity.create", {"name": "Floor", "components": {
+            "Transform": {"Translation": [0, -0.5, 0]}, "RigidBody": {"Type": "Static"},
+            "BoxCollider": {"HalfExtents": [5, 0.5, 5]}}})
+        client.call("entity.create", {"name": "Ball", "components": {"Transform": {"Translation": [0.3, 1.15, 0.3]}}})
+        legs = [{"Root": f"Thigh{side}", "Mid": f"Shin{side}", "Tip": f"Foot{side}", "Ground": True} for side in "LR"]
+        hand = {"Root": "UpperArmL", "Mid": "ForearmL", "Tip": "HandL", "Target": "/Ball", "Pole": [0, -1, -0.5]}
+        ik = {"Limbs": [*legs, hand], "LookAt": {"Head": "Head", "Target": "/Ball"}, "Ground": {"Pelvis": "Pelvis"}}
+        rig = "/Rig/Armature"
+        client.call("entity.update", {"entity": rig, "components": {"AnimatorIk": ik}})
+        edited = client.call("entity.get", {"entity": rig})["entity"]["components"]["AnimatorIk"]
+        self.assertEqual(edited["PelvisOffset"], 0)
+        self.assertEqual(edited["LookDirection"], [0, 0, 0])
+        self.assertEqual(edited["Limbs"][2]["Tip"], "HandL")
+
+        client.call("scene.save")
+        opened = client.call("scene.open", {"path": MAIN, "reload": True})
+        self.assertEqual(opened["rebuiltInstances"], [])
+        self.assertFalse(opened["scene"]["dirty"])
+
+        listing = f"return Scene.FindByPath(\"{rig}\").Animator:GetJointNames()"
+        names = client.call("script.eval", {"context": "edit", "code": listing})
+        self.assertEqual(len(names["value"]), 18)
+        self.assertEqual(names["value"][0], "Pelvis")
+
+        with self.assertRaises(engine_client.EngineError) as refused:
+            client.call("entity.update", {"entity": rig, "components": {"AnimatorIk": {"PelvisOffset": -0.2}}})
+        self.assert_engine_error(refused.exception, engine_client.INVALID_STATE, "InvalidState")
+
+        client.call("play.start", {"lockstep": True})
+        client.call("play.step", {"ticks": 20})
+        played = client.call("entity.get", {"entity": rig, "target": "play"})["entity"]["components"]["AnimatorIk"]
+        self.assertLess(played["PelvisOffset"], -0.03)
+        self.assertGreater(played["PelvisOffset"], -0.4)
+        self.assertAlmostEqual(sum(component * component for component in played["LookDirection"]), 1.0, places=4)
+        reach = "\n".join([
+            f"local position = Scene.FindByPath(\"{rig}\").Animator:GetJointTransform(\"HandL\")",
+            "return vector.magnitude(position - Scene.FindByPath(\"/Ball\").Transform.WorldPosition)",
+        ])
+        self.assertLess(client.call("script.eval", {"context": "play", "code": reach})["value"], 1e-3)
+        client.call("play.stop")
+        # Nothing of play reaches the edit scene: its state fields are still zero.
+        after = client.call("entity.get", {"entity": rig})["entity"]["components"]["AnimatorIk"]
+        self.assertEqual(after["PelvisOffset"], 0)
+        self.assertEqual(after["LookDirection"], [0, 0, 0])
+
+        hand["Tip"] = "Hnd"
+        client.call("entity.update", {"entity": rig, "components": {"AnimatorIk": {"Limbs": [*legs, hand]}}})
+        report = client.call("project.validate", {"scope": "Scene"})
+        findings = [diagnostic for diagnostic in report["diagnostics"] if diagnostic["code"] == "ANIMATION_IK_INVALID"]
+        self.assertEqual(len(findings), 1)
+        self.assertIn("Hnd", findings[0]["message"])
 
 
 if __name__ == "__main__":

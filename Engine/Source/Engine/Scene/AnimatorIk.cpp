@@ -5,6 +5,7 @@
 #include "Engine/Animation/AnimationSampling.h"
 #include "Engine/Asset/AssetManager.h"
 #include "Engine/Core/Log.h"
+#include "Engine/Core/Profiler.h"
 #include "Engine/Physics/PhysicsLayers.h"
 #include "Engine/Reflection/FuzzySuggest.h"
 #include "Engine/Scene/AnimationSystem.h"
@@ -76,8 +77,8 @@ namespace Engine {
 			const std::vector<std::string> suggestions = FuzzySuggest(name, std::span<const std::string>(names));
 			const std::string question = suggestions.empty() ? std::string() : std::format(" ({})", MakeDidYouMeanHint(suggestions));
 			return IkCause{ .Field = std::string(field),
-				.Message = std::format("The AnimatorIk of '{}' names the joint '{}'{} in {}, which the Skeleton of its Animator does not hold; what names "
-									   "it is not solved.",
+				.Message = std::format("The AnimatorIk of '{}' names the joint '{}'{} in {}, which the Skeleton of its Animator "
+									   "does not hold; what names it is not solved.",
 					path, name, question, field),
 				.Hint = "Name a joint of the Animator's Skeleton exactly as the model names it; Animator:GetJointNames lists them." };
 		}
@@ -116,10 +117,12 @@ namespace Engine {
 					if (!chain)
 					{
 						return IkCause{ .Field = "Limbs",
-							.Message = std::format("Limb {} of the AnimatorIk of '{}' ('{}', '{}', '{}') is not a chain of ancestors (each of Root, Mid and Tip a "
-												   "joint, Root above Mid and Mid above Tip); the limb is not solved.",
+							.Message = std::format("Limb {} of the AnimatorIk of '{}' ('{}', '{}', '{}') is not a chain of ancestors "
+												   "(each of Root, Mid and Tip a joint, Root above Mid and Mid above Tip); the limb is "
+												   "not solved.",
 								index + 1, path, limb.Root, limb.Mid, limb.Tip),
-							.Hint = "Name a two-bone chain of the Animator's Skeleton: a thigh, its shin and its foot, or an upper arm, its forearm and its hand." };
+							.Hint = "Name a two-bone chain of the Animator's Skeleton: a thigh, its shin and its foot, or an upper "
+									"arm, its forearm and its hand." };
 					}
 				}
 			}
@@ -128,7 +131,8 @@ namespace Engine {
 				if (ik.Limbs[index].Ground && ik.Ground.Pelvis.empty())
 				{
 					return IkCause{ .Field = "Ground",
-						.Message = std::format("Limb {} of the AnimatorIk of '{}' is grounded, but Ground.Pelvis names no joint; ground placement does not run.",
+						.Message = std::format("Limb {} of the AnimatorIk of '{}' is grounded, but Ground.Pelvis names no joint; "
+											   "ground placement does not run.",
 							index + 1, path),
 						.Hint = "Set Ground.Pelvis to the hips joint, the one lowered toward the lower foot." };
 				}
@@ -141,12 +145,14 @@ namespace Engine {
 						continue;
 					std::vector<std::string> names(layers->GetNames().begin(), layers->GetNames().end());
 					const std::vector<std::string> suggestions = FuzzySuggest(layer, std::span<const std::string>(names));
-					const std::string question = suggestions.empty() ? std::string() : std::format(" ({})", MakeDidYouMeanHint(suggestions));
+					const std::string question =
+						suggestions.empty() ? std::string() : std::format(" ({})", MakeDidYouMeanHint(suggestions));
 					return IkCause{ .Field = "Ground",
-						.Message = std::format("The AnimatorIk of '{}' probes the physics layer '{}'{}, which the project does not declare; its probes leave it "
-											   "out.",
+						.Message = std::format("The AnimatorIk of '{}' probes the physics layer '{}'{}, which the project does not "
+											   "declare; its probes leave it out.",
 							path, layer, question),
-						.Hint = "Declare the layer in Physics.Layers with project.setSettings, or name a declared layer; an empty Layers probes every layer." };
+						.Hint = "Declare the layer in Physics.Layers with project.setSettings, or name a declared layer; an empty "
+								"Layers probes every layer." };
 				}
 			}
 			if (ik.LookAt.Head.empty() && (!ik.LookAt.Neck.empty() || !ik.LookAt.LeftEye.empty() || !ik.LookAt.RightEye.empty()))
@@ -169,11 +175,15 @@ namespace Engine {
 				.Hint = std::move(cause.Hint) };
 		}
 
-		// Whether `entity` holds a solid (non-trigger) collider component, or a Foliage (whose bodies are static and solid, and
-		// whose hits name its entity on both counts): a probe's hit on one that holds neither is a trigger, or another
-		// character's capsule.
-		static bool HoldsSolidCollider(ConstEntity entity)
+		// Whether a probe's hit on `entity` is ground: the entity holds a solid (non-trigger) collider component, or a Foliage
+		// (whose bodies are static and solid, and whose hits name its entity on both counts), and no CharacterController
+		// (whose capsule's hits name its entity, and whose collider components form no body). Otherwise the hit is a
+		// trigger or a character's capsule. A hit does not say which of its entity's bodies it struck, so a trigger on an
+		// entity that also holds a solid collider counts as ground (an accepted limit, ADR 0077's W57.2 review fixes).
+		static bool IsGroundEntity(ConstEntity entity)
 		{
+			if (entity.HasComponent<CharacterControllerComponent>())
+				return false;
 			const auto solid = [](const auto* collider)
 			{
 				return collider != nullptr && !collider->IsTrigger;
@@ -341,6 +351,8 @@ namespace Engine {
 	void AnimatorIkPass::Run(Scene& scene, const PhysicsSystem* physics, const SimStep& step, const AnimatorIkPoses& poses,
 		std::vector<AnimationSceneIssue>& findings)
 	{
+		// Perf.py's animation part reads this zone (M57, decision 3L).
+		ENGINE_PROFILE_SCOPE("AnimatorIkPass::Run");
 		if (scene.GetRegistry().view<AnimatorIkComponent>().empty())
 		{
 			m_Skeletons.clear();
@@ -402,7 +414,8 @@ namespace Engine {
 				joints.LeftEye = FindJoint(skeleton, ik.LookAt.LeftEye);
 				joints.RightEye = FindJoint(skeleton, ik.LookAt.RightEye);
 				faulty = faulty || !head.has_value() || (!ik.LookAt.Neck.empty() && !joints.Neck.has_value())
-					|| (!ik.LookAt.LeftEye.empty() && !joints.LeftEye.has_value()) || (!ik.LookAt.RightEye.empty() && !joints.RightEye.has_value());
+					|| (!ik.LookAt.LeftEye.empty() && !joints.LeftEye.has_value())
+					|| (!ik.LookAt.RightEye.empty() && !joints.RightEye.has_value());
 				if (head.has_value())
 				{
 					joints.Head = *head;
@@ -434,7 +447,8 @@ namespace Engine {
 			// 1. Ground placement: every probe from the animated pose, then the pelvis, then the grounded limbs.
 			float pelvisOffset = ik.PelvisOffset;
 			const float groundWeight = std::clamp(ik.Ground.Weight, 0.0f, 1.0f);
-			const float pelvisStep = ik.Ground.PelvisSpeed > 0.0f ? ik.Ground.PelvisSpeed * fixedDelta : std::numeric_limits<float>::infinity();
+			const float pelvisStep =
+				ik.Ground.PelvisSpeed > 0.0f ? ik.Ground.PelvisSpeed * fixedDelta : std::numeric_limits<float>::infinity();
 			bool placing = false;
 			for (size_t index = 0; index < limbs.size(); ++index)
 				placing = placing || (limbs[index].Valid && ik.Limbs[index].Ground);
@@ -460,26 +474,28 @@ namespace Engine {
 					if (!limbs[index].Valid || !ik.Limbs[index].Ground || physics == nullptr || !(probeLength > 0.0f))
 						continue;
 					const glm::vec3 tip(world * ComputeJointModelTransform(*skeleton, pose, limbs[index].Chain.Tip)[3]);
-					const Result<std::vector<PhysicsRaycastHit>> hits =
-						physics->RaycastAll(tip + glm::vec3(0.0f, ik.Ground.ProbeAbove, 0.0f), glm::vec3(0.0f, -1.0f, 0.0f), probeLength, mask);
+					const Result<std::vector<PhysicsRaycastHit>> hits = physics->RaycastAll(
+						tip + glm::vec3(0.0f, ik.Ground.ProbeAbove, 0.0f), glm::vec3(0.0f, -1.0f, 0.0f), probeLength, mask);
 					if (!hits.has_value())
 						continue;
 					const auto ground = std::ranges::find_if(*hits, [&scene, plane](const PhysicsRaycastHit& hit)
 					{
 						const ConstEntity body = scene.FindEntityByID(hit.Body);
 						const ConstEntity collider = scene.FindEntityByID(hit.Entity);
-						return !(body.IsValid() && Utils::IsAtOrBelow(body, plane)) && collider.IsValid() && Utils::HoldsSolidCollider(collider);
+						return !(body.IsValid() && Utils::IsAtOrBelow(body, plane)) && collider.IsValid()
+							&& Utils::IsGroundEntity(collider);
 					});
 					if (ground == hits->end())
 						continue;
-					const std::optional<glm::vec3> normal = glm::length(ground->Normal) > MinIkLength ? std::optional(glm::normalize(ground->Normal)) : std::nullopt;
+					const std::optional<glm::vec3> normal =
+						glm::length(ground->Normal) > MinIkLength ? std::optional(glm::normalize(ground->Normal)) : std::nullopt;
 					if (!normal.has_value())
 						continue;
 					const float lift = std::max(tip.y - planeHeight - ik.Ground.FootHeight, 0.0f);
 					Utils::GroundGoal goal;
 					goal.Position = ground->Point + *normal * ik.Ground.FootHeight + glm::vec3(0.0f, lift, 0.0f);
-					const glm::quat align =
-						SlerpQuaternion(glm::quat(1.0f, 0.0f, 0.0f, 0.0f), ComputeShortestRotation(glm::vec3(0.0f, 1.0f, 0.0f), *normal), ik.Ground.AlignToSlope);
+					const glm::quat align = SlerpQuaternion(glm::quat(1.0f, 0.0f, 0.0f, 0.0f),
+						ComputeShortestRotation(glm::vec3(0.0f, 1.0f, 0.0f), *normal), ik.Ground.AlignToSlope);
 					goal.Rotation = align * worldRotation * ComputeJointModelRotation(*skeleton, pose, limbs[index].Chain.Tip);
 					goal.Drop = goal.Position.y - tip.y;
 					lowest = lowest.has_value() ? std::min(*lowest, goal.Drop) : goal.Drop;
@@ -514,7 +530,8 @@ namespace Engine {
 				const AnimatorIkLimb& limb = ik.Limbs[index];
 				if (!limbs[index].Valid || limb.Ground || !(limb.Weight > 0.0f))
 					continue;
-				const std::optional<Utils::ModelGoal> goal = Utils::ResolveGoal(scene, entity, toModel, limb.Target, limb.Position, limb.Rotation);
+				const std::optional<Utils::ModelGoal> goal =
+					Utils::ResolveGoal(scene, entity, toModel, limb.Target, limb.Position, limb.Rotation);
 				if (!goal.has_value())
 					continue;
 				static_cast<void>(SolveTwoBoneIk(*skeleton, pose, limbs[index].Chain,
@@ -529,8 +546,8 @@ namespace Engine {
 			glm::vec3 lookDirection = ik.LookDirection;
 			if (lookJoints.has_value() && ik.LookAt.Weight > 0.0f)
 			{
-				const std::optional<Utils::ModelGoal> point = Utils::ResolveGoal(scene, entity, toModel, ik.LookAt.Target, ik.LookAt.Position,
-					glm::quat(1.0f, 0.0f, 0.0f, 0.0f));
+				const std::optional<Utils::ModelGoal> point =
+					Utils::ResolveGoal(scene, entity, toModel, ik.LookAt.Target, ik.LookAt.Position, glm::quat(1.0f, 0.0f, 0.0f, 0.0f));
 				if (point.has_value())
 				{
 					const glm::vec3 head(ComputeJointModelTransform(*skeleton, pose, lookJoints->Head)[3]);
@@ -538,7 +555,8 @@ namespace Engine {
 					const float distance = std::sqrt(glm::dot(toPoint, toPoint));
 					if (std::isfinite(distance) && distance > MinIkLength)
 					{
-						const float turn = ik.LookAt.TurnSpeed > 0.0f ? ik.LookAt.TurnSpeed * Utils::IkDegreesToRadians * fixedDelta : std::numeric_limits<float>::infinity();
+						const float turn = ik.LookAt.TurnSpeed > 0.0f ? ik.LookAt.TurnSpeed * Utils::IkDegreesToRadians * fixedDelta
+																	  : std::numeric_limits<float>::infinity();
 						lookDirection = TurnTowards(lookDirection, toPoint / distance, turn);
 						LookAtIkGoal goal;
 						goal.Point = head + lookDirection * distance;
@@ -556,13 +574,14 @@ namespace Engine {
 
 			// 4. The solved pose, composed once; one that is not finite is dropped for the tick, with one warning.
 			std::vector<glm::mat4> model = ComputeJointModelTransforms(*skeleton, pose);
-			const bool finite = std::ranges::all_of(model, Utils::IsFiniteMatrix) && std::isfinite(pelvisOffset) && Utils::IsFiniteVector(lookDirection);
+			const bool finite =
+				std::ranges::all_of(model, Utils::IsFiniteMatrix) && std::isfinite(pelvisOffset) && Utils::IsFiniteVector(lookDirection);
 			if (!finite)
 			{
 				if (m_NonFiniteLogged.insert(id).second)
 				{
-					ENGINE_CORE_WARN("The AnimatorIk of entity {} ('{}') at tick {} solved a pose that is not finite; the Animator keeps its stepped pose for "
-									 "the tick, and later such ticks of this entity are not logged",
+					ENGINE_CORE_WARN("The AnimatorIk of entity {} ('{}') at tick {} solved a pose that is not finite; the Animator "
+									 "keeps its stepped pose for the tick, and later such ticks of this entity are not logged",
 						id.ToString(), scene.GetEntityPath(entity), step.Tick);
 				}
 				continue;

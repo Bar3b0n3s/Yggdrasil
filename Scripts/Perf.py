@@ -146,8 +146,17 @@ metric is the median of its kept samples when at least half of them were kept, e
 that flags it and says why; the fog's cost is judged on its two sets jointly (Lib/perf.py). The capture prints, per GPU
 metric, its median, the samples it kept and their reference's median as a ratio of the fast value, and Perf.json's
 gpuState holds the same with each metric's kept fraction and reason.
---only selects some of the parts (playCopy, scenes, navigation, replay, look, staticScenery, water, subScenes, foliage),
-a development aid for one measurement.
+The "animation" part (M57, Docs/Decisions/0077-m57-ik-and-additive-layers.md decision 3L), in the --renderer none
+editor, generates Assets/Perf/AnimationIk100.scene: a 30-degree static slope and 100 instances of FeatureTest's
+IkRig.gltf 1.5 m apart on it, each walking in place (its Walk clip), with both legs grounded and a look-at following
+PerfLure, which circles 8 m up on a circle of radius 8 m, above them all; in a lockstep session, the play.step time
+per tick of 8 calls of 30 ticks with render "None" after a warm-up is animation/IkCharacters100/tickMs (budget 2.0 ms);
+the same scene without the AnimatorIks, Assets/Perf/Animation100.scene, gives animation/Characters100/tickMs (no
+budget), and the capture prints the difference with the median of the solving pass's profiler zone
+(AnimatorIkPass::Run) over a profiler capture of the IK scene's running session (a capture that fails is a warning of
+its own).
+--only selects some of the parts (playCopy, scenes, navigation, replay, look, staticScenery, water, subScenes, foliage,
+animation), a development aid for one measurement.
 
 The numbers are warning-only: an over-budget metric, a scene whose calls failed, or a capture without a Vulkan device
 (--gpu-optional: no frame or GPU times) makes the step a warning. Only a capture that cannot run fails it: a missing
@@ -209,7 +218,47 @@ NAVIGATION_METRIC = "navigation/150Agents/tickMs"
 NAVIGATION_BAKE_METRIC = "navigation/Bake1600m/seconds"
 NAVIGATION_BAKE_SCENE = "Assets/Perf/NavigationBake1600m.scene"
 NAVIGATION_BAKE_TIMEOUT_SECONDS = 600.0
-CAPTURE_PARTS = ("playCopy", "scenes", "navigation", "replay", "look", "staticScenery", "water", "subScenes", "foliage")
+CAPTURE_PARTS = ("playCopy", "scenes", "navigation", "replay", "look", "staticScenery", "water", "subScenes", "foliage",
+                 "animation")
+# M57 (Docs/Decisions/0077-m57-ik-and-additive-layers.md decision 3L; phase 10's ledger: the part animation, after the
+# parts before it): 100 walking IkRig instances on a slope, with and without their AnimatorIks, in a --renderer none
+# editor's lockstep ticks.
+ANIMATION_IK_METRIC = "animation/IkCharacters100/tickMs"
+ANIMATION_PLAIN_METRIC = "animation/Characters100/tickMs"
+ANIMATION_IK_SCENE = "Assets/Perf/AnimationIk100.scene"
+ANIMATION_PLAIN_SCENE = "Assets/Perf/Animation100.scene"
+ANIMATION_RIG = "Assets/Models/AnimationIk/IkRig.gltf"
+ANIMATION_WALK = "Assets/Models/AnimationIk/IkRig.gltf#animation:1:Walk"
+ANIMATION_LURE = "Assets/Scripts/Perf/PerfLure.luau"
+ANIMATION_CHARACTERS = 100
+ANIMATION_COLUMNS = 10
+ANIMATION_SPACING = 1.5
+ANIMATION_SLOPE_DEGREES = 30.0
+# tan(30 degrees): the slope's height per metre along +X.
+ANIMATION_SLOPE_RISE = 0.5773503
+ANIMATION_PASS_ZONE = "AnimatorIkPass::Run"
+ANIMATION_PROFILE_FRAMES = 60
+ANIMATION_LURE_SOURCE = """--!strict
+-- Perf.py's animation part (M57): circles the characters' look-at target 8 m up on a circle of radius 8 m, above the
+-- slope and every head on it, once every 4 s.
+export type PerfLure = ScriptInstance & {
+	Ticks: number,
+}
+
+local PerfLure = {}
+
+function PerfLure.OnCreate(self: PerfLure)
+	self.Ticks = 0
+end
+
+function PerfLure.OnFixedUpdate(self: PerfLure, dt: number)
+	self.Ticks += 1
+	local angle = self.Ticks * dt * math.pi / 2
+	self.Entity.Transform.Translation = vector.create(8 * math.cos(angle), 8, 8 * math.sin(angle))
+end
+
+return Script.Define("PerfLure", PerfLure)
+"""
 # M47 (Docs/Decisions/0065-m47-water.md decision 3; phase 8's ledger: the part water, after M43's staticScenery): 64
 # boats of four pontoons each with a Buoyancy on a swell, in a --renderer none editor's lockstep ticks.
 WATER_BUOYANCY_METRIC = "water/Buoyancy64/tickMs"
@@ -1427,6 +1476,63 @@ class Capture:
         self.metrics.append(metric)
         self.console.print(f"  {WATER_BUOYANCY_METRIC}: median {metric.median:.3f} ms per tick")
 
+    def animation(self, client: Any) -> None:
+        """animation/IkCharacters100/tickMs and animation/Characters100/tickMs, with the difference and the solving
+        pass's zone printed (module docstring); an engine error makes the metric it stopped a warning, and a profiler
+        capture that fails or holds no zone a warning of its own, which costs no metric."""
+        measured: dict[str, float] = {}
+        name = ANIMATION_IK_METRIC
+        try:
+            self.call(client, "script.write", {"path": ANIMATION_LURE, "source": ANIMATION_LURE_SOURCE})
+            self.call(client, "project.refreshAssets", {}, timeout=STEP_TIMEOUT_SECONDS)
+            for name, path, solving in ((ANIMATION_IK_METRIC, ANIMATION_IK_SCENE, True),
+                                        (ANIMATION_PLAIN_METRIC, ANIMATION_PLAIN_SCENE, False)):
+                self.call(client, "scene.new", {"path": path, "template": "Empty", "discardChanges": True},
+                          timeout=STEP_TIMEOUT_SECONDS)
+                for index, ops in enumerate(batches(animation_ops(solving))):
+                    self.call(client, "edit.batch", {"label": f"Perf: 100 walking rigs {index + 1}", "ops": ops},
+                              timeout=STEP_TIMEOUT_SECONDS)
+                self.call(client, "scene.save", {}, timeout=STEP_TIMEOUT_SECONDS)
+                self.call(client, "play.start", {"lockstep": True}, timeout=STEP_TIMEOUT_SECONDS)
+                try:
+                    self.call(client, "play.step", {"ticks": WARM_UP_TICKS, "render": "None"},
+                              timeout=STEP_TIMEOUT_SECONDS)
+                    metric = perf.summarize(name, "ms", self.step_chunks(client, "None"))
+                finally:
+                    self.call(client, "play.stop", {})
+                self.metrics.append(metric)
+                measured[name] = metric.median
+                self.console.print(f"  {name}: median {metric.median:.3f} ms per tick")
+                if solving:
+                    self.animation_zone(client)
+        except (self.engine_client.EngineError, ValueError) as error:
+            engine_error = isinstance(error, self.engine_client.EngineError)
+            detail = f"{error.method}: {error.detail}" if engine_error else str(error)
+            self.warnings.append(f"{name}: {detail}; not captured")
+            return
+        if len(measured) == 2:
+            difference = measured[ANIMATION_IK_METRIC] - measured[ANIMATION_PLAIN_METRIC]
+            self.console.print(f"  the AnimatorIks of 100 characters: {difference:.3f} ms per tick")
+
+    def animation_zone(self, client: Any) -> None:
+        """Prints the median of the solving pass's profiler zone over a capture of the IK scene's running session; a
+        capture that fails or holds no zone is a warning of its own."""
+        try:
+            self.call(client, "play.start", {"lockstep": False}, timeout=STEP_TIMEOUT_SECONDS)
+            try:
+                trace = self.call(client, "profiler.capture", {"frames": ANIMATION_PROFILE_FRAMES},
+                                  timeout=STEP_TIMEOUT_SECONDS)
+            finally:
+                self.call(client, "play.stop", {})
+            zones = zone_durations_ms(Path(trace["path"]), ANIMATION_PASS_ZONE)
+        except (self.engine_client.EngineError, ValueError) as error:
+            engine_error = isinstance(error, self.engine_client.EngineError)
+            detail = f"{error.method}: {error.detail}" if engine_error else str(error)
+            self.warnings.append(f"{ANIMATION_PASS_ZONE}: {detail}; not printed")
+            return
+        zone = perf.summarize(ANIMATION_PASS_ZONE, "ms", zones)
+        self.console.print(f"  {ANIMATION_PASS_ZONE}: median {zone.median:.3f} ms over {len(zones)} passes")
+
     def sub_scenes(self, client: Any) -> None:
         """subScenes/Activate1500/tickMs and subScenes/Unload1500/tickMs, with decision 3N's rows and the Scene view's
         frame with the world context off and on (module docstring); an engine error or a capture with too few ticks
@@ -1707,6 +1813,40 @@ def frame_medians(events: list[dict[str, Any]], frame: str, zone: str) -> tuple[
 def batches(ops: list[dict[str, Any]]) -> list[list[dict[str, Any]]]:
     """`ops` in order, in edit.batch calls of at most EDIT_BATCH_OPS ops."""
     return [ops[start:start + EDIT_BATCH_OPS] for start in range(0, len(ops), EDIT_BATCH_OPS)]
+
+
+def animation_ops(solving: bool) -> list[dict[str, Any]]:
+    """The edit.batch ops of the animation part's scene (module docstring): the slope, PerfLure, then
+    ANIMATION_CHARACTERS IkRig instances on an ANIMATION_COLUMNS-column grid ANIMATION_SPACING apart, their soles on the
+    slope, each walking in place, and, when `solving`, an AnimatorIk on each Animator: both legs grounded on the Pelvis
+    and a look-at at the lure."""
+    # The slope: a static box turned 30 degrees about +Z, its top face through the origin, rising toward +X.
+    ops: list[dict[str, Any]] = [
+        {"method": "entity.create", "params": {"name": "PerfSlope", "components": {
+            "Transform": {"Translation": [0.25, -0.4330127, 0], "EulerAngles": [0, 0, ANIMATION_SLOPE_DEGREES]},
+            "RigidBody": {"Type": "Static"}, "BoxCollider": {"HalfExtents": [12, 0.5, 12]}}}},
+        {"method": "entity.create", "params": {"name": "PerfLure", "components": {
+            "Transform": {"Translation": [8, 8, 0]}, "Script": {"Scripts": [{"Script": ANIMATION_LURE}]}}}},
+    ]
+    half = (ANIMATION_COLUMNS - 1) * ANIMATION_SPACING / 2.0
+    rigs: list[dict[str, Any]] = []
+    for index in range(ANIMATION_CHARACTERS):
+        name = f"PerfRig{index:03}"
+        x = (index % ANIMATION_COLUMNS) * ANIMATION_SPACING - half
+        z = (index // ANIMATION_COLUMNS) * ANIMATION_SPACING - half
+        ops.append({"method": "prefab.instantiate", "params": {
+            "prefab": ANIMATION_RIG, "name": name,
+            "transform": {"Translation": [round(x, 4), round(x * ANIMATION_SLOPE_RISE, 4), round(z, 4)]}}})
+        walk = {"Clip": ANIMATION_WALK, "Time": 0, "Speed": 1, "Weight": 1, "Loop": True, "Additive": False}
+        components: dict[str, Any] = {"Animator": {"Layers": [walk], "Playing": True}}
+        if solving:
+            components["AnimatorIk"] = {
+                "Limbs": [{"Root": f"Thigh{side}", "Mid": f"Shin{side}", "Tip": f"Foot{side}", "Ground": True}
+                          for side in "LR"],
+                "LookAt": {"Head": "Head", "Neck": "Neck", "Target": "/PerfLure", "TurnSpeed": 180},
+                "Ground": {"Pelvis": "Pelvis"}}
+        rigs.append({"method": "entity.update", "params": {"entity": f"/{name}/Armature", "components": components}})
+    return ops + rigs
 
 
 def sub_scenes_island_ops() -> list[dict[str, Any]]:
@@ -2214,10 +2354,12 @@ def capture_perf(config: str, output: Path, gpu_optional: bool, console: Console
                     capture.replay(client)
                 if "water" in parts:
                     capture.water(client)
+                if "animation" in parts:
+                    capture.animation(client)
 
             if "playCopy" in parts or "scenes" in parts:
                 run_editor(capture, editor, project_file, renderer, root / "UserData", measure)
-            if "navigation" in parts or "replay" in parts or "water" in parts:
+            if "navigation" in parts or "replay" in parts or "water" in parts or "animation" in parts:
                 run_editor(capture, editor, project_file, "none", root / "ReplayUserData", measure_cpu)
             if "look" in parts and renderer == "vulkan":
                 def look(client: Any, _pid: int) -> None:

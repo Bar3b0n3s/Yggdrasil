@@ -104,7 +104,7 @@
 				"Handle": "21f1cc95eb3a86a7",
 				"Path": "Assets/Models/Foliage/LodRock.gltf#mesh:0:Rock0",
 				"Type": "Mesh",
-				"Hash": "b1e67b7e1d7924a2"
+				"Hash": "f925fbc154371c78"
 			},
 			{
 				"Handle": "25580db2ee6e31e3",
@@ -122,7 +122,7 @@
 				"Handle": "5d46f1fedfb1d007",
 				"Path": "Assets/Models/Foliage/LodTree.gltf#mesh:0:Tree",
 				"Type": "Mesh",
-				"Hash": "a8b62cb1eb89d791"
+				"Hash": "da2ffc5840ab604b"
 			},
 			{
 				"Handle": "62225044bcc6854d",
@@ -134,7 +134,7 @@
 				"Handle": "7c8d28c52adc1690",
 				"Path": "Assets/Models/Foliage/Pebble.gltf#mesh:0:Sphere",
 				"Type": "Mesh",
-				"Hash": "57c26d18737d8062"
+				"Hash": "be7449744d75504f"
 			},
 			{
 				"Handle": "bddaa25ba214d817",

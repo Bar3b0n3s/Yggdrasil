@@ -192,7 +192,9 @@ namespace Engine {
 			const AssetRef<SkeletonData> skeleton = AssetCast<SkeletonData>(*loaded);
 			if (skeleton == nullptr)
 			{
-				return Lua::RaiseError(call, Error(ErrorCode::InvalidArgument, std::format("Animator:GetJointNames: the asset {} ('{}') is not a Skeleton", handle.ToString(), assets->GetReferencePath(handle))));
+				std::string message = std::format("Animator:GetJointNames: the asset {} ('{}') is not a Skeleton", handle.ToString(),
+					assets->GetReferencePath(handle));
+				return Lua::RaiseError(call, Error(ErrorCode::InvalidArgument, std::move(message)));
 			}
 			lua_createtable(call.State, static_cast<int>(skeleton->Joints.size()), 0);
 			for (size_t index = 0; index < skeleton->Joints.size(); ++index)
@@ -244,7 +246,8 @@ namespace Engine {
 		}
 
 		// Writes `members` into limb `index` of `proxy`'s Limbs, the other limbs and fields kept.
-		static void WriteLimb(ScriptCall& call, ScriptProxyIdentity proxy, size_t index, std::initializer_list<std::pair<std::string_view, Value>> members)
+		static void WriteLimb(
+			ScriptCall& call, ScriptProxyIdentity proxy, size_t index, std::initializer_list<std::pair<std::string_view, Value>> members)
 		{
 			const Value limbs = ReadAnimationField(call, proxy, "Limbs");
 			std::vector<Value> elements(limbs.GetElements().begin(), limbs.GetElements().end());
@@ -282,7 +285,8 @@ namespace Engine {
 						.WithHint("clear the limb's Ground to give it a target"));
 			}
 			WriteLimb(call, proxy, index,
-				{ { "Target", Value::FromEntityRef(target) }, { "Position", Value::FromVec3(position) }, { "Rotation", Value::FromQuat(rotation) } });
+				{ { "Target", Value::FromEntityRef(target) }, { "Position", Value::FromVec3(position) },
+					{ "Rotation", Value::FromQuat(rotation) } });
 			return 0;
 		}
 
@@ -291,15 +295,18 @@ namespace Engine {
 		static int AnimatorIkSetLimbWeight(ScriptCall& call)
 		{
 			const auto [proxy, entity] = AnimationWriteSelf(call, "AnimatorIk");
-			const size_t index = CheckLimb(call, "SetLimbWeight", entity.GetComponent<AnimatorIkComponent>(), Lua::Check<uint32_t>(call, 2));
+			const size_t index =
+				CheckLimb(call, "SetLimbWeight", entity.GetComponent<AnimatorIkComponent>(), Lua::Check<uint32_t>(call, 2));
 			const float weight = Lua::Check<float>(call, 3);
-			const std::optional<float> rotationWeight = Lua::IsNoneOrNil(call, 4) ? std::nullopt : std::optional(Lua::Check<float>(call, 4));
+			const std::optional<float> rotationWeight =
+				Lua::IsNoneOrNil(call, 4) ? std::nullopt : std::optional(Lua::Check<float>(call, 4));
 			if (weight < 0.0f || weight > 1.0f)
 				return Lua::RaiseError(call, std::format("AnimatorIk:SetLimbWeight: the weight must be in [0, 1], not {}", weight));
 			if (rotationWeight.has_value() && (*rotationWeight < 0.0f || *rotationWeight > 1.0f))
 				return Lua::RaiseError(call, std::format("AnimatorIk:SetLimbWeight: the rotation weight must be in [0, 1], not {}", *rotationWeight));
 			if (rotationWeight.has_value())
-				WriteLimb(call, proxy, index, { { "Weight", Value::FromFloat(weight) }, { "RotationWeight", Value::FromFloat(*rotationWeight) } });
+				WriteLimb(call, proxy, index,
+					{ { "Weight", Value::FromFloat(weight) }, { "RotationWeight", Value::FromFloat(*rotationWeight) } });
 			else
 				WriteLimb(call, proxy, index, { { "Weight", Value::FromFloat(weight) } });
 			return 0;
@@ -333,7 +340,9 @@ namespace Engine {
 				target = identity.ID;
 			}
 			AnimationWrite(call, proxy, "LookAt",
-				ReplaceMembers(look, { { "Target", Value::FromEntityRef(target) }, { "Position", Value::FromVec3(position) }, { "Weight", Value::FromFloat(weight.value_or(1.0f)) } }));
+				ReplaceMembers(look,
+					{ { "Target", Value::FromEntityRef(target) }, { "Position", Value::FromVec3(position) },
+						{ "Weight", Value::FromFloat(weight.value_or(1.0f)) } }));
 			return 0;
 		}
 

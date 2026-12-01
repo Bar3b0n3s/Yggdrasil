@@ -200,7 +200,8 @@ return Script.Define("Patrol", Patrol)
 			PlaySession& session = **created;
 			session.SetExtractionEnabled(false);
 			session.Tick();
-			const auto requested = session.GetScripts()->Evaluate("Scene.Load(Assets.Load(\"Assets/Scenes/Level.scene\"))\nreturn true", {});
+			const auto requested =
+				session.GetScripts()->Evaluate("Scene.Load(Assets.Load(\"Assets/Scenes/Level.scene\"))\nreturn true", {});
 			REQUIRE_MESSAGE(requested.has_value(), requested.error().ToString());
 			session.FrameUpdate(FrameTime{ .DeltaTime = 1.0 / 60.0, .UnscaledDeltaTime = 1.0 / 60.0, .Alpha = 1.0, .FrameIndex = 0 });
 			REQUIRE(session.GetSceneGeneration() == 2);

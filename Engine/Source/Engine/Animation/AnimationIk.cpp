@@ -167,7 +167,8 @@ namespace Engine {
 			const float pitchLimit = std::max(maxPitch, 0.0f);
 			LookAngles angles;
 			angles.Yaw = std::clamp(DetMath::ATan2(side, level), -yawLimit, yawLimit);
-			angles.Pitch = std::clamp(DetMath::ATan2(up, std::sqrt(side * side + level * level)) - frame.Elevation, -pitchLimit, pitchLimit);
+			angles.Pitch =
+				std::clamp(DetMath::ATan2(up, std::sqrt(side * side + level * level)) - frame.Elevation, -pitchLimit, pitchLimit);
 			return angles;
 		}
 
@@ -323,7 +324,8 @@ namespace Engine {
 		// The yaw axis: Up carried by the head's rest rotation into its parent's frame, so a head its clip tilts (a goat
 		// grazing) still turns about its neck's up, and the pitch counts from where the clip holds it.
 		const glm::quat rest = Utils::NormalizeAnimationRotation(skeleton.Joints[joints.Head].Rotation);
-		const std::optional<glm::vec3> up = Utils::TryNormalize(Utils::GetParentModelRotation(skeleton, pose, joints.Head) * (rest * *upAxis));
+		const std::optional<glm::vec3> up =
+			Utils::TryNormalize(Utils::GetParentModelRotation(skeleton, pose, joints.Head) * (rest * *upAxis));
 		if (!up.has_value() || !Utils::PerpendicularPart(*forwardAxis, *upAxis).has_value())
 			return false;
 		const std::optional<glm::vec3> level = Utils::PerpendicularPart(forward, *up);

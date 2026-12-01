@@ -75,8 +75,9 @@ namespace Engine {
 		// Step 2 of AnimationSystem.h's file comment: the pose of `animator` (on `entity`) over `skeleton` at its layers' times,
 		// with the root motion of their steps held out of it when `holdRootMotion`; `motion` receives the blended delta and
 		// `local`, when not null, the blended local pose (M57: what the solving pass solves over).
-		static AnimationPoseComponent ComputeAnimatorPose(ConstEntity entity, const AnimatorComponent& animator, const AssetRef<SkeletonData>& skeleton,
-			std::span<const AnimatorLayerStep> layers, AssetManager* assets, bool holdRootMotion, RootMotionDelta& motion, AnimationPose* local = nullptr)
+		static AnimationPoseComponent ComputeAnimatorPose(ConstEntity entity, const AnimatorComponent& animator,
+			const AssetRef<SkeletonData>& skeleton, std::span<const AnimatorLayerStep> layers, AssetManager* assets, bool holdRootMotion,
+			RootMotionDelta& motion, AnimationPose* local = nullptr)
 		{
 			const AnimationPose rest = MakeRestPose(*skeleton);
 			AnimationPose pose = rest;
