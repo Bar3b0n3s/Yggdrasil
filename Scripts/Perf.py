@@ -39,10 +39,13 @@ sky of a generated cove (Assets/Perf/Sky.scene: a Sky naming a shadowed Sun and 
 does not drift, so a still sun never regenerates the sky's light, over a ground of props in a relightable 8 x 4 x 8
 IrradianceVolume baked by lighting.bake at the part's start, its camera showing the horizon): sky/Static/gpuMs, the
 SkyLuts, SkyIbl and Sky rows while the sun stands still (budget 0.3 ms), captured only when the view's sky light was not
-regenerated; and sky/Turning/gpuMs, the same rows and ProbeRelight with the sun turned every tick by the scene's script
-(Assets/Perf/SkySunTurner.luau; Skerries' brief S03's time-lapse, budget 0.6 ms), a sample only from a frame that relit
-the volume (its ProbeRelight row timed: every tick of a sample's run turns the sun, so every frame of it regenerates the
-light and relights), captured only when the view regenerated the sky's light and relit the volume; and (M46,
+regenerated; and sky/Turning/gpuMs, the same rows and ProbeRelight with the sun's azimuth turned a quarter of a degree
+every tick at its fixed 40 degrees of elevation by the scene's script (Assets/Perf/SkySunTurner.luau; Skerries' brief
+S03's time-lapse, budget 0.6 ms), so every sample is of the same daytime sky, a sample only from a frame that relit the
+volume (its ProbeRelight row timed: every tick of a sample's run turns the sun, so every frame of it regenerates the
+light and relights; the row means a relight only because the cove holds no ReflectionProbe, whose relit intensities a
+view records in that row every frame), captured only when the view regenerated the sky's light and relit the volume;
+and (M46,
 Docs/Decisions/0064-m46-mesh-lods-draw-distance-and-wind.md decision 3K) the levels of detail of a generated forest
 (Assets/Perf/Forest.scene: 2,000 of LodTree.gltf's trees, its authored levels and _WIND, and 4,000 rocks,
 LodSphere.gltf's ball with its generated levels, both as MeshLods.jsonl imports them, over a 1 km plane under a gale
@@ -136,11 +139,13 @@ view's GPU rows after a play.step of a run of rendered ticks under sustained loa
 part (SCENE_CHUNK_TICKS in the foliage part's calls), whose frames follow each other without the throttled frames' wait,
 so the GPU times stats.get reports (two frames behind the last) are of a frame inside the run; and it carries the same
 frame's Bloom row as its reference (Lib/perf.py's GPU_REFERENCE_PASS: the bloom chain of the 1920 x 1080 scene colour,
-the same work in every scene). After every part has run, the reference's fast value is its lowest reading of the
-capture, and a sample whose reference reads above GPU_SLOW_RATIO (1.5) times it was taken in a slow power state and is
-dropped: each GPU metric is the median of its kept samples, or, with fewer than GPU_MIN_KEPT kept, of all its samples
-with a warning that flags it. The capture prints, per GPU metric, its median, the samples it kept and their reference's
-median, and Perf.json's gpuState holds the same (Lib/perf.py).
+the same work in every scene). After every part has run, the reference's fast value is the 10th percentile of its
+readings in the capture (a capture without the look part judges it within itself alone, with a warning), and a sample
+whose reference reads above GPU_SLOW_RATIO (1.5) times it was taken in a slow power state and is dropped: each GPU
+metric is the median of its kept samples when at least half of them were kept, else of all its samples with a warning
+that flags it and says why; the fog's cost is judged on its two sets jointly (Lib/perf.py). The capture prints, per GPU
+metric, its median, the samples it kept and their reference's median as a ratio of the fast value, and Perf.json's
+gpuState holds the same with each metric's kept fraction and reason.
 --only selects some of the parts (playCopy, scenes, navigation, replay, look, staticScenery, water, subScenes, foliage),
 a development aid for one measurement.
 
@@ -343,11 +348,12 @@ return Script.Define("SubScenesMover", SubScenesMover)
 SKY_SCENE = "Assets/Perf/Sky.scene"
 SKY_TURNER = "Assets/Perf/SkySunTurner.luau"
 SKY_TURNER_SOURCE = """--!strict
--- Turns the perf cove's Sun a quarter of a degree every tick (Scripts/Perf.py's sky/Turning/gpuMs).
+-- Turns the perf cove's Sun a quarter of a degree every tick about the world's up axis (Scripts/Perf.py's
+-- sky/Turning/gpuMs): its azimuth turns at its fixed elevation, so every tick regenerates the light of one daytime sky.
 local SkySunTurner = {}
 
 function SkySunTurner.OnFixedUpdate(self: ScriptInstance, dt: number)
-\tself.Entity.Transform:Rotate(vector.create(0.25, 0, 0))
+\tself.Entity.Transform:Rotate(vector.create(0, 0.25, 0), "World")
 end
 
 return Script.Define("SkySunTurner", SkySunTurner)
@@ -356,7 +362,9 @@ SKY_STATIC_METRIC = "sky/Static/gpuMs"
 SKY_TURNING_METRIC = "sky/Turning/gpuMs"
 SKY_STATIC_PASSES = ("SkyLuts", "SkyIbl", "Sky")
 SKY_TURNING_PASSES = ("SkyLuts", "SkyIbl", "ProbeRelight", "Sky")
-SKY_TURNING_REQUIRED = ("ProbeRelight",)  # a turning sample's frame relit the volume
+# A turning sample's frame relit the volume: a view records the ProbeRelight row only when it relights, as long as the
+# cove holds no ReflectionProbe (whose relit intensities it records there every frame; sky_cove_ops holds none).
+SKY_TURNING_REQUIRED = ("ProbeRelight",)
 SKY_PROBE_COUNTS = (8, 4, 8)
 # M46: the forest (module docstring), its meshes as MeshLods.jsonl imports them, and the rows its metric sums: the
 # DepthNormal row, the Shadows pass's rows (RenderPassDeclaration.h's ShadowRows) and the ForwardOpaque row.
@@ -1055,9 +1063,11 @@ class Capture:
             return
         self.gpu_metrics.append(GpuMetricSamples(name, samples, detail=detail))
 
-    def finish_gpu_metrics(self) -> dict[str, Any] | None:
+    def finish_gpu_metrics(self, partial: bool = False) -> dict[str, Any] | None:
         """Judges every GPU metric's samples against the reference's fast value (module docstring), adds the metrics and
-        the warnings of those flagged, prints them, and returns Perf.json's gpuState (None without a GPU metric)."""
+        the warnings of those flagged, prints them, and returns Perf.json's gpuState (None without a GPU metric).
+        `partial`: the capture ran no look part, so its fast value comes from its own lighter scenes alone (a
+        warning)."""
         if not self.gpu_metrics:
             return None
         reference = perf.GPU_REFERENCE_PASS
@@ -1069,9 +1079,14 @@ class Capture:
                                  f"GPU metric is of all its samples")
             self.console.print(f"  GPU state: no sample's frame had a {reference} row")
         else:
-            self.console.print(f"  GPU state: the {reference} row's fast value is {fast:.4f} ms, the lowest of "
-                               f"{len(every)} samples; a sample whose {reference} reads above {limit:.4f} ms "
-                               f"({perf.GPU_SLOW_RATIO:g} times it) is in a slow state and dropped")
+            self.console.print(f"  GPU state: the {reference} row's fast value is {fast:.4f} ms, the "
+                               f"{perf.GPU_FAST_PERCENTILE}th percentile of {len(every)} samples' readings; a sample "
+                               f"whose {reference} reads above {limit:.4f} ms ({perf.GPU_SLOW_RATIO:g} times it) is in "
+                               f"a slow state and dropped")
+            if partial:
+                self.warnings.append(f"the GPU's state is judged within this capture alone, which ran no look part "
+                                     f"(whose sea and minimap keep the GPU in its working state): its {reference} fast "
+                                     f"value {fast:.4f} ms may be a slow state's")
         states: list[perf.GpuState] = []
         for pending in self.gpu_metrics:
             used, baseline, state = perf.judge_gpu_samples(pending.name, pending.samples, fast, pending.baseline)
@@ -1082,18 +1097,15 @@ class Capture:
             self.metrics.append(metric)
             states.append(state)
             shown = f"{state.reference_median:.4f} ms" if state.reference_median is not None else "not known"
+            if state.reference_ratio is not None:
+                shown += f", {state.reference_ratio:.2f} times the fast value"
             kept = (f"{state.kept} of {state.samples} samples kept" if state.working else
-                    f"{state.kept} of {state.samples} samples in the working state, so all {state.samples} used "
-                    f"(flagged)")
+                    f"flagged, all {state.samples} samples used")
             self.console.print(f"  {pending.name}: median {metric.median:.3f} ms at {LOOK_WIDTH} x {LOOK_HEIGHT}"
                                f"{pending.detail}; {kept}, their {reference} median {shown}")
             if not state.working and limit is not None:
-                fewer = (f"fewer than {perf.GPU_MIN_KEPT}" if pending.baseline is None else
-                         f"fewer than {perf.GPU_MIN_KEPT} with its effect or without it")
-                self.warnings.append(f"{pending.name}: {state.kept} of its {state.samples} samples were in the GPU's "
-                                     f"working state ({reference} at most {limit:.4f} ms), {fewer}: its median "
-                                     f"{metric.median:.3f} ms is of all of them, a slow state's ({reference} median "
-                                     f"{shown})")
+                self.warnings.append(f"{pending.name}: not the GPU's working state's: {state.reason}; its median "
+                                     f"{metric.median:.3f} ms is of all its samples ({reference} median {shown})")
         states.sort(key=lambda state: state.name)
         return {"referencePass": reference, "fastMs": fast, "limitMs": limit,
                 "metrics": [perf.gpu_state_to_json(state) for state in states]}
@@ -2255,7 +2267,7 @@ def capture_perf(config: str, output: Path, gpu_optional: bool, console: Console
         return Step(name, Status.FAILED, f"the capture could not run: no scene was measured ({reason})",
                     time.perf_counter() - started, data={**data, "warnings": capture.warnings})
 
-    gpu_state = capture.finish_gpu_metrics()
+    gpu_state = capture.finish_gpu_metrics(partial="look" not in parts)
     capture.warnings += [f"{metric.name}: median {metric.median:.2f} {metric.unit} is over its {metric.budget:g} "
                          f"{metric.unit} budget" for metric in capture.metrics if metric.over_budget]
     metrics = sorted(capture.metrics, key=lambda metric: metric.name)

@@ -59,6 +59,24 @@ RECORDED_STILL_SKY = [(0.01242, 0.02938, 0.63309, 0.24189), (0.01091, 0.02765, 0
                       (0.01094, 0.02902, 0.14218, 0.1943), (0.01104, 0.02717, 0.13699, 0.19075),
                       (0.01155, 0.02922, 0.14016, 0.19232), (0.01139, 0.02739, 0.11405, 0.18899),
                       (0.01088, 0.02592, 0.2912, 0.51251), (0.01142, 0.02682, 0.13517, 0.19133)]
+# ADR 0073's p10s-perf experiments (bin/Reviews/P10/scratch/p10s-perf/exp/, Release, nvidia-62x), (value, Bloom) pairs:
+# run c16's ssr/Floor8of35/gpuMs samples (the capture's 10th-percentile Bloom 0.063872 ms), four within the limit and
+# three of them at its edge; and run b8's fog/Fog/gpuCostMs sets with the Fog and without it (its 10th percentile
+# 0.057696 ms), the first all fast and the second, sampled after it, mostly slower.
+RECORDED_SSR_FAST = 0.063872
+RECORDED_SSR = [(0.14611, 0.08179), (0.29539, 0.11498), (0.27392, 0.13443), (0.14883, 0.07978), (0.14733, 0.08102),
+                (0.29888, 0.12406), (0.31158, 0.12355), (0.28717, 0.12726), (0.2737, 0.13222), (0.88899, 0.11178),
+                (0.14371, 0.1032), (0.26304, 0.1801), (0.25149, 0.18166), (2.28992, 0.1663), (0.25414, 0.12915),
+                (0.07418, 0.05616)]
+RECORDED_FOG_FAST = 0.057696
+RECORDED_FOGGED = [(0.05782, 0.05504), (0.05814, 0.05539), (0.05824, 0.05603), (0.05786, 0.05542), (0.05808, 0.05619),
+                   (0.05856, 0.05498), (0.05738, 0.05539), (0.05795, 0.05491), (0.0583, 0.05526), (0.05862, 0.05552),
+                   (0.05776, 0.0552), (0.05837, 0.05549), (0.05824, 0.05578), (0.05798, 0.056), (0.05798, 0.05594),
+                   (0.05846, 0.05738)]
+RECORDED_CLEAR = [(0.05645, 0.096), (0.07059, 0.07555), (0.0688, 0.0679), (0.06173, 0.06877), (0.05818, 0.08499),
+                  (0.13411, 0.13824), (0.07046, 0.08893), (0.06845, 0.09242), (0.06346, 0.09264), (0.068, 0.0736),
+                  (0.06874, 0.08278), (0.06272, 0.0839), (0.05872, 0.08816), (0.12445, 0.10883), (0.0656, 0.12662),
+                  (0.06803, 0.1169)]
 
 
 class PerfTests(unittest.TestCase):
@@ -140,12 +158,17 @@ class PerfTests(unittest.TestCase):
                 capture_document(gpuState={"referencePass": "Bloom", "fastMs": 0.06, "limitMs": True, "metrics": []}),
                 capture_document(gpuState={"referencePass": "Bloom", "fastMs": 0.06, "metrics": []}),
                 capture_document(gpuState={"referencePass": "Bloom", "fastMs": 0.06, "limitMs": 0.09, "metrics": [
-                    {**perf.gpu_state_to_json(perf.GpuState("a", 4, 4, 0.06, True)), "name": 7}]}),
+                    {**perf.gpu_state_to_json(perf.GpuState("a", 4, 4, 0.06, 1.0, True, None)), "name": 7}]}),
                 capture_document(gpuState={"referencePass": "Bloom", "fastMs": 0.06, "limitMs": 0.09,
                                            "metrics": [{"name": "b"}]}),
                 capture_document(gpuState={"referencePass": "Bloom", "fastMs": 0.06, "limitMs": 0.09, "metrics": [
-                    perf.gpu_state_to_json(perf.GpuState("b", 4, 4, 0.06, True)),
-                    perf.gpu_state_to_json(perf.GpuState("a", 4, 4, 0.06, True))]}),
+                    perf.gpu_state_to_json(perf.GpuState("b", 4, 4, 0.06, 1.0, True, None)),
+                    perf.gpu_state_to_json(perf.GpuState("a", 4, 4, 0.06, 1.0, True, None))]}),
+                *(capture_document(gpuState={"referencePass": "Bloom", "fastMs": 0.06, "limitMs": 0.09, "metrics": [
+                    {**perf.gpu_state_to_json(perf.GpuState("a", 4, 4, 0.06, 1.0, True, None)), **change}]})
+                  for change in ({"samples": "4"}, {"kept": None}, {"kept": 5}, {"samples": True},
+                                 {"referenceMedianMs": "0.06"}, {"referenceRatio": False}, {"keptFraction": None},
+                                 {"working": 1}, {"reason": 3})),
             ]
             for document in malformed:
                 with self.subTest(document=document):
@@ -177,10 +200,11 @@ class PerfTests(unittest.TestCase):
         self.assertEqual(perf.BUDGETS["fog/Fog/gpuCostMs"], 0.5)
 
     def test_a_slow_state_sample_is_detected_on_recorded_traces(self) -> None:
-        # ADR 0073 decision 1 item 3 (p10s-perf): every GPU sample carries its frame's Bloom row, the capture's lowest
-        # reading of it is the reference's fast value, and a sample whose reference reads above 1.5 times it was taken
-        # in a slow power state. The recorded water trace mixes both states: its P8 samples are detected and dropped,
-        # and the median of the kept ones is the P4 state's, where the all-sample median followed the P8 majority.
+        # ADR 0073 decision 1 item 3 (p10s-perf): every GPU sample carries its frame's Bloom row, the capture's 10th
+        # percentile of it is the reference's fast value, and a sample whose reference reads above 1.5 times it was
+        # taken in a slow power state. The recorded water trace mixes both states: its ten P8 samples are detected,
+        # and the six kept read the P4 state's 0.58 ms where the all-sample median followed the P8 majority; with fewer
+        # than half its samples kept the metric is flagged, as is the still sky, all of whose samples were at P8.
         def view(rows: dict[str, float]) -> dict[str, Any]:
             return Perf.game_view(game_stats({**rows, "Tonemap": 0.045}))
 
@@ -188,23 +212,24 @@ class PerfTests(unittest.TestCase):
                                  Perf.WATER_OCEAN_PASSES) for refraction, water, bloom in RECORDED_OCEAN]
         still = [Perf.gpu_sample(view({"SkyLuts": luts, "SkyIbl": ibl, "Sky": sky, "Bloom": bloom}),
                                  Perf.SKY_STATIC_PASSES) for luts, ibl, sky, bloom in RECORDED_STILL_SKY]
-        self.assertEqual(perf.GPU_REFERENCE_PASS, "Bloom")
-        self.assertEqual(perf.GPU_SLOW_RATIO, 1.5)
+        self.assertEqual((perf.GPU_REFERENCE_PASS, perf.GPU_FAST_PERCENTILE, perf.GPU_SLOW_RATIO), ("Bloom", 10, 1.5))
         fast = perf.reference_fast_value(ocean + still)
-        self.assertEqual(fast, 0.05981)
+        self.assertEqual(fast, 0.0601)  # the 3rd lowest of 24 readings
         detected = [sample for sample in ocean if not perf.in_working_state(sample, fast)]
         self.assertEqual(len(detected), 10)
         self.assertTrue(all(sample.reference > 0.5 for sample in detected))
+        kept = [sample.value for sample in ocean if perf.in_working_state(sample, fast)]
+        self.assertAlmostEqual(statistics.median(kept), 0.58049, places=5)
+        self.assertGreater(statistics.median(sample.value for sample in ocean), 2.4)
         used, baseline, state = perf.judge_gpu_samples(Perf.WATER_OCEAN_METRIC, ocean, fast)
         self.assertEqual(baseline, [])
-        self.assertEqual((state.samples, state.kept, state.working), (16, 6, True))
-        self.assertAlmostEqual(statistics.median(sample.value for sample in used), 0.58049, places=5)
-        self.assertGreater(statistics.median(sample.value for sample in ocean), 2.4)
-        self.assertAlmostEqual(state.reference_median, 0.060275)
-        # A metric none of whose samples is in the working state is flagged, its median of all its samples.
+        self.assertEqual((state.samples, state.kept, state.working), (16, 6, False))
+        self.assertEqual(used, ocean)
+        self.assertIn("6 of 16 samples in the working state", state.reason)
         used, _, state = perf.judge_gpu_samples(Perf.SKY_STATIC_METRIC, still, fast)
         self.assertEqual((state.samples, state.kept, state.working), (8, 0, False))
         self.assertEqual(used, still)
+        self.assertGreater(state.reference_ratio, 3.0)
 
     def test_the_working_state_rule_needs_a_reference_reading_and_enough_kept_samples(self) -> None:
         fast = 0.06
@@ -212,27 +237,65 @@ class PerfTests(unittest.TestCase):
         self.assertFalse(perf.in_working_state(perf.GpuSample(1.0, 0.0901), fast))
         self.assertFalse(perf.in_working_state(perf.GpuSample(1.0, None), fast))  # a frame without the row
         self.assertFalse(perf.in_working_state(perf.GpuSample(1.0, 0.06), None))  # a capture without a reading
-        # The fast value is the lowest positive finite reading; none without one.
-        self.assertEqual(perf.reference_fast_value(samples((1.0, None), (1.0, 0.0), (1.0, math.nan), (1.0, 0.07),
-                                                           (1.0, 0.065))), 0.065)
-        self.assertIsNone(perf.reference_fast_value(samples((1.0, None))))
-        # GPU_MIN_KEPT kept samples make the working state's median; fewer flag the metric, all its samples used.
-        minimum = perf.GPU_MIN_KEPT
-        mixed = samples(*([(1.0, 0.06)] * minimum + [(5.0, 0.6)] * (minimum + 1)))
-        used, _, state = perf.judge_gpu_samples("m", mixed, fast)
-        self.assertEqual([sample.value for sample in used], [1.0] * minimum)
+        # At least half of a metric's samples kept make the working state's median of them, with their reference's
+        # median as a ratio of the fast value; fewer flag it, all its samples used, with its reason.
+        self.assertEqual(perf.GPU_MIN_KEPT_FRACTION, 0.5)
+        half = samples(*([(1.0, 0.087)] * 8 + [(5.0, 0.6)] * 8))
+        used, _, state = perf.judge_gpu_samples("m", half, fast)
+        self.assertEqual([sample.value for sample in used], [1.0] * 8)
         self.assertTrue(state.working)
-        few = mixed[1:]
-        used, _, state = perf.judge_gpu_samples("m", few, fast)
-        self.assertEqual(used, few)
-        self.assertEqual((state.kept, state.working), (minimum - 1, False))
+        self.assertIsNone(state.reason)
+        self.assertAlmostEqual(state.reference_ratio, 1.45)  # working, but at the limit's edge: it shows
+        self.assertEqual(perf.gpu_state_to_json(state)["keptFraction"], 0.5)
+        fewer = half[1:] + samples((5.0, 0.6))
+        used, _, state = perf.judge_gpu_samples("m", fewer, fast)
+        self.assertEqual(used, fewer)
+        self.assertEqual((state.kept, state.working), (7, False))
+        self.assertIn("7 of 16 samples in the working state", state.reason)
         self.assertAlmostEqual(state.reference_median, 0.6)
-        # A cost metric's baseline is judged alike: working only when both sides keep enough.
-        used, baseline, state = perf.judge_gpu_samples("c", mixed, fast, baseline=mixed)
-        self.assertEqual((len(used), len(baseline), state.samples, state.kept, state.working),
-                         (minimum, minimum, 2 * len(mixed), 2 * minimum, True))
-        used, baseline, state = perf.judge_gpu_samples("c", mixed, fast, baseline=few)
-        self.assertEqual((used, baseline, state.working), (mixed, few, False))
+        # The recorded SSR floor kept 4 of 16 samples, three at the limit's edge: flagged.
+        ssr = samples(*RECORDED_SSR)
+        used, _, state = perf.judge_gpu_samples("ssr/Floor8of35/gpuMs", ssr, RECORDED_SSR_FAST)
+        self.assertEqual((state.samples, state.kept, state.working), (16, 4, False))
+        self.assertEqual(used, ssr)
+
+    def test_the_fast_value_is_a_low_percentile_that_one_unusual_reading_cannot_set(self) -> None:
+        # The 10th percentile (nearest rank) of the positive finite readings: one reading far below the rest does not
+        # set it, and a few samples' fast value is their lowest.
+        readings = samples(*([(1.0, 0.0101)] + [(1.0, 0.06 + index * 0.001) for index in range(19)]))
+        self.assertEqual(perf.reference_fast_value(readings), 0.06)  # rank 2 of 20, not the unusual 0.0101
+        self.assertEqual(perf.reference_fast_value(samples((1.0, 0.07), (1.0, 0.065), (1.0, 0.08))), 0.065)
+        self.assertEqual(perf.reference_fast_value(samples((1.0, None), (1.0, 0.0), (1.0, math.nan), (1.0, 0.07))),
+                         0.07)
+        self.assertIsNone(perf.reference_fast_value(samples((1.0, None))))
+        # So the unusual reading does not drop the samples of the fast state.
+        used, _, state = perf.judge_gpu_samples("m", readings, perf.reference_fast_value(readings))
+        self.assertTrue(state.working)
+        self.assertEqual(state.kept, 20)
+
+    def test_a_cost_is_the_working_states_only_when_its_two_sets_are_in_one_state(self) -> None:
+        # The fog's cost is a difference of two sets of samples: it is the working state's only when each set is and
+        # their kept samples' Bloom medians lie within a tenth of the fast value. The recorded b8 sets: the one without
+        # the Fog kept 7 of 16, so the cost is flagged, and its reason names both sets, not a slow state.
+        fogged, clear = samples(*RECORDED_FOGGED), samples(*RECORDED_CLEAR)
+        used, baseline, state = perf.judge_gpu_samples("fog/Fog/gpuCostMs", fogged, RECORDED_FOG_FAST, clear)
+        self.assertEqual((state.samples, state.kept, state.working), (32, 23, False))
+        self.assertEqual((used, baseline), (fogged, clear))
+        self.assertIn("16 of 16 with its effect and 7 of 16 without it", state.reason)
+        # Both sets kept whole, but in different states (Bloom 0.055 against 0.072 ms): flagged.
+        fast = 0.055
+        high = samples(*([(1.25, 0.055)] * 8))
+        low = samples(*([(1.0, 0.072)] * 8))
+        _, _, state = perf.judge_gpu_samples("c", high, fast, low)
+        self.assertFalse(state.working)
+        self.assertIn("different states", state.reason)
+        # In one state: the cost of the kept samples.
+        near = samples(*([(1.0, 0.058)] * 6 + [(3.0, 0.2)] * 2))
+        used, baseline, state = perf.judge_gpu_samples("c", high, fast, near)
+        self.assertTrue(state.working)
+        self.assertEqual((len(used), len(baseline), state.kept, state.samples), (8, 6, 14, 16))
+        self.assertEqual(Perf.cost_samples([sample.value for sample in used], [sample.value for sample in baseline]),
+                         [0.25] * 8)
 
     def test_a_gpu_sample_is_the_frame_of_a_run_of_rendered_ticks_with_its_reference(self) -> None:
         # Each sample is a play.step of LOOK_SAMPLE_TICKS rendered ticks, longer than the two frames in flight that
@@ -267,35 +330,38 @@ class PerfTests(unittest.TestCase):
         self.assertEqual(len(taken), Perf.LOOK_SAMPLES)
 
     def test_the_capture_judges_its_gpu_metrics_once_every_part_has_run(self) -> None:
-        # The reference's fast value is the capture's lowest reading, from any metric (here the water's); each metric
-        # keeps its working-state samples, a flagged one warns, and the fog's cost is its kept samples less its kept
-        # baseline's median. Perf.json's gpuState names each metric's samples, kept samples and reference median.
+        # The reference's fast value is the capture's 10th percentile over every metric's samples; each metric keeps
+        # its working-state samples, a flagged one warns with its reason, and the fog's cost is its kept sets'
+        # difference. Perf.json's gpuState names each metric's samples, kept fraction, reference median and ratio.
         capture = Perf.Capture(Console(json_mode=True), engine_client, "vulkan")
         self.assertIsNone(capture.finish_gpu_metrics())
-        ocean = samples(*((refraction + water, bloom) for refraction, water, bloom in RECORDED_OCEAN))
+        underwater = samples(*([(0.25, 0.06)] * 12 + [(0.75, 0.2)] * 4))
         still = samples(*((luts + ibl + sky, bloom) for luts, ibl, sky, bloom in RECORDED_STILL_SKY))
         fogged = samples(*([(1.25, 0.062)] * 4 + [(3.0, 0.2)] * 2))
         clear = samples(*([(1.0, 0.061)] * 5 + [(2.5, 0.19)]))
-        capture.gpu_metric(Perf.WATER_OCEAN_METRIC, ocean)
+        capture.gpu_metric(Perf.WATER_UNDERWATER_METRIC, underwater)
         capture.gpu_metric(Perf.SKY_STATIC_METRIC, still, ", a detail")
         capture.gpu_metrics.append(Perf.GpuMetricSamples("fog/Fog/gpuCostMs", fogged, baseline=clear))
         capture.gpu_metric(Perf.MIRROR_METRIC, [])
         state = capture.finish_gpu_metrics()
         medians = {metric.name: metric.median for metric in capture.metrics}
-        self.assertAlmostEqual(medians[Perf.WATER_OCEAN_METRIC], 0.58049, places=5)
+        self.assertAlmostEqual(medians[Perf.WATER_UNDERWATER_METRIC], 0.25)
         self.assertAlmostEqual(medians["fog/Fog/gpuCostMs"], 0.25)
         self.assertAlmostEqual(medians[Perf.SKY_STATIC_METRIC], statistics.median(sample.value for sample in still))
         self.assertNotIn(Perf.MIRROR_METRIC, medians)
         self.assertEqual(len(capture.warnings), 2)
         self.assertIn(f"{Perf.MIRROR_METRIC}: the game view reported no GPU times", capture.warnings[0])
-        self.assertIn(f"{Perf.SKY_STATIC_METRIC}: 0 of its 8 samples", capture.warnings[1])
-        self.assertEqual((state["referencePass"], state["fastMs"]), ("Bloom", 0.05981))
-        self.assertAlmostEqual(state["limitMs"], 1.5 * 0.05981)
+        self.assertIn(f"{Perf.SKY_STATIC_METRIC}: not the GPU's working state's: 0 of 8 samples", capture.warnings[1])
+        self.assertEqual((state["referencePass"], state["fastMs"]), ("Bloom", 0.06))  # the 4th lowest of 36
+        self.assertAlmostEqual(state["limitMs"], 0.09)
         self.assertEqual([(entry["name"], entry["samples"], entry["kept"], entry["working"])
                           for entry in state["metrics"]],
                          [("fog/Fog/gpuCostMs", 12, 9, True), (Perf.SKY_STATIC_METRIC, 8, 0, False),
-                          (Perf.WATER_OCEAN_METRIC, 16, 6, True)])
-        self.assertAlmostEqual(state["metrics"][2]["referenceMedianMs"], 0.060275)
+                          (Perf.WATER_UNDERWATER_METRIC, 16, 12, True)])
+        underwater_state = state["metrics"][2]
+        self.assertEqual((underwater_state["keptFraction"], underwater_state["referenceMedianMs"],
+                          underwater_state["referenceRatio"], underwater_state["reason"]), (0.75, 0.06, 1.0, None))
+        self.assertIn("0 of 8 samples", state["metrics"][1]["reason"])
         # The document holding it round-trips.
         with tempfile.TemporaryDirectory(prefix="Perf-") as directory:
             path = Path(directory) / perf.PERF_REPORT_NAME
@@ -309,6 +375,18 @@ class PerfTests(unittest.TestCase):
         self.assertEqual((state["fastMs"], state["limitMs"]), (None, None))
         self.assertEqual([metric.median for metric in blind.metrics], [0.75])
         self.assertIn("no GPU sample's frame had a Bloom row", blind.warnings[0])
+
+    def test_a_capture_without_the_look_part_warns_that_it_judges_its_state_alone(self) -> None:
+        # The fast value assumes some of the capture's samples met the GPU's fastest state, which the look part's sea
+        # and minimap give; a partial capture (--only foliage) judges within itself and says so.
+        foliage = samples(*([(0.9, 0.19)] * 6 + [(1.5, 0.3)] * 2))
+        for partial, warned in ((True, 1), (False, 0)):
+            capture = Perf.Capture(Console(json_mode=True), engine_client, "vulkan")
+            capture.gpu_metric(Perf.FOLIAGE_GPU_METRIC, foliage)
+            capture.finish_gpu_metrics(partial=partial)
+            self.assertEqual(len(capture.warnings), warned)
+            if warned:
+                self.assertIn("judged within this capture alone", capture.warnings[0])
 
     def test_the_fog_cost_measures_with_and_without_the_fog_in_one_opening_of_its_scene(self) -> None:
         # M32's review: the capture opened the fog's scene again after removing its Fog, which the editor refuses for
@@ -869,7 +947,12 @@ class PerfTests(unittest.TestCase):
         volume = components["Volume"]["IrradianceVolume"]
         self.assertEqual((volume["ProbeCountX"], volume["ProbeCountY"], volume["ProbeCountZ"]), (8, 4, 8))
         self.assertNotIn("Environment", components["Rendering"])
-        self.assertIn("Rotate", Perf.SKY_TURNER_SOURCE)
+        # The turner turns the sun's azimuth about the world's up axis, at its fixed elevation (40 degrees up), so
+        # every turning sample is of the same daytime sky.
+        self.assertIn('Rotate(vector.create(0, 0.25, 0), "World")', Perf.SKY_TURNER_SOURCE)
+        self.assertEqual(components["Sun"]["Transform"]["EulerAngles"][0], -40)
+        # The ProbeRelight row means a relight only without a ReflectionProbe, which records it every frame.
+        self.assertFalse(any("ReflectionProbe" in op["params"]["components"] for op in Perf.sky_cove_ops()))
         self.assertEqual(perf.BUDGETS[Perf.SKY_STATIC_METRIC], 0.3)
         self.assertEqual(perf.BUDGETS[Perf.SKY_TURNING_METRIC], 0.6)
 

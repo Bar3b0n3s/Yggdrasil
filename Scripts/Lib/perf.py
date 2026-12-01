@@ -11,7 +11,7 @@ Perf.json (canonical JSON, two-space indent, keys sorted, LF):
    "gpuState": null without a GPU metric's sample, else {"referencePass": "Bloom",
                "fastMs": the reference's fast value (null when no sample had the row),
                "limitMs": GPU_SLOW_RATIO times it, "metrics": [GpuState as JSON, sorted by name]} (version 2, ADR 0073
-               decision 1 item 3: the GPU's working state, below),
+               decision 1 item 3: the GPU's working state, below; GpuState's JSON keys are its docstring's),
    "scenes": [{"scene", "ticks",
                "frameMs": {...}, the play.step time per tick with render "Every" (MetricSummary as JSON; null when the
                          capture ran without a device),
@@ -38,10 +38,16 @@ The GPU's working state (Docs/Decisions/0073-phase-10-setup-follow-ups.md decisi
 GPU metric's sample is a GPU time of one frame, and the GPU (a laptop's above all) runs a frame several times slower in
 a power state it drops to while the capture waits on its calls. So every GPU sample carries its frame's GPU time of a
 fixed-cost reference row, GPU_REFERENCE_PASS (Bloom: the bloom chain of the 1920 x 1080 scene colour, whose work does
-not depend on the scene); the reference's fast value is its lowest reading of the capture, and a sample whose reference
-reads above GPU_SLOW_RATIO times it was taken in a slow state and is dropped. A metric keeps the median of its kept
-samples, or, with fewer than GPU_MIN_KEPT of them, the median of all its samples, flagged (GpuState.working false, and
-a warning).
+not depend on the scene). The reference's fast value is the GPU_FAST_PERCENTILE-th percentile (nearest rank) of its
+readings in the capture, so one unusual reading does not set it; this assumes that at least that share of the
+capture's samples met the GPU's fastest state, which the look part's GPU-heavy scenes (the sea and the minimap) give,
+and a capture without them judges its state within itself alone (Perf.py warns). A sample whose reference reads above
+GPU_SLOW_RATIO times the fast value was taken in a slow state and is dropped. A metric is the working state's when at
+least GPU_MIN_KEPT_FRACTION of its samples are kept, and is then the median of its kept samples; otherwise it is the
+median of all its samples, flagged (GpuState.working false, its reason, and a warning). A cost metric's two sets (with
+its effect and without it, fog/Fog/gpuCostMs) are judged jointly: each must be the working state's, and their kept
+samples' reference medians must lie within GPU_SAME_STATE_TOLERANCE times the fast value of each other, so the
+difference is of samples in one state.
 """
 
 from __future__ import annotations
@@ -81,15 +87,20 @@ BUDGETS = {"playCopy/1000Entities": 30.0, "fog/Fog/gpuCostMs": 0.5, "navigation/
            "sky/Turning/gpuMs": 0.6, "lod/Forest/gpuMs": 3.0, "water/Ocean/gpuMs": 1.0, "water/Underwater/gpuMs": 0.3,
            "water/Buoyancy64/tickMs": 1.0, "subScenes/Activate1500/tickMs": 16.0, "navigation/Bake1600m/seconds": 300.0,
            "foliage/Landfall26k/cpuMs": 1.0, "foliage/Landfall26k/gpuMs": 3.0, "cameraTarget/Minimap256/gpuMs": 0.5}
-# The GPU's working state (module docstring): the reference row, the ratio above its fast value that marks a slow-state
-# sample, and the kept samples a metric needs for its median to be the working state's.
+# The GPU's working state (module docstring): the reference row, the percentile of its readings that is its fast value,
+# the ratio above the fast value that marks a slow-state sample, the share of a metric's samples that must be kept for
+# its median to be the working state's, and how close a cost's two sets' kept reference medians must lie (a share of
+# the fast value).
 GPU_REFERENCE_PASS = "Bloom"
+GPU_FAST_PERCENTILE = 10
 GPU_SLOW_RATIO = 1.5
-GPU_MIN_KEPT = 4
+GPU_MIN_KEPT_FRACTION = 0.5
+GPU_SAME_STATE_TOLERANCE = 0.1
 
 _CAPTURE_MEMBERS = {"format": str, "version": int, "commit": str, "config": str, "host": dict, "metrics": list,
                     "scenes": list, "warnings": list}  # and gpuState, null or an object (_check_gpu_state)
-_GPU_STATE_MEMBERS = ("name", "samples", "kept", "referenceMedianMs", "working")
+_GPU_STATE_MEMBERS = ("name", "samples", "kept", "keptFraction", "referenceMedianMs", "referenceRatio", "working",
+                      "reason")
 _HOST_MEMBERS = ("system", "machine", "device", "deviceClass", "renderer")
 _METRIC_MEMBERS = ("name", "unit", "samples", "mean", "median", "p95", "max", "budget", "overBudget")
 _SCENE_MEMBERS = ("scene", "ticks", "frameMs", "simulationMs", "gpuPassMs", "memory")
@@ -153,23 +164,30 @@ class GpuSample:
 
 @dataclasses.dataclass(frozen=True)
 class GpuState:
-    """A GPU metric's samples judged against the reference's fast value; JSON keys name, samples, kept,
-    referenceMedianMs (the reference's median over the samples the metric's median used, null without a reading) and
-    working (at least GPU_MIN_KEPT samples were kept, so the median is the working state's)."""
+    """A GPU metric's samples judged against the reference's fast value; JSON keys name, samples, kept, keptFraction
+    (kept / samples), referenceMedianMs (the reference's median over the samples the metric's median used, null without
+    a reading), referenceRatio (that median over the fast value, null without either: near GPU_SLOW_RATIO, the samples
+    sit at the limit's edge), working (the median is the working state's) and reason (why it is not, null when it
+    is)."""
 
     name: str
     samples: int
     kept: int
     reference_median: float | None
+    reference_ratio: float | None
     working: bool
+    reason: str | None
 
 
 def reference_fast_value(samples: Iterable[GpuSample]) -> float | None:
-    """The reference's fast value: its lowest positive finite reading among `samples`, None without one. No frame runs
-    the reference faster than the GPU's fastest state, so the lowest reading is that state's."""
-    readings = [sample.reference for sample in samples
-                if sample.reference is not None and math.isfinite(sample.reference) and sample.reference > 0.0]
-    return min(readings) if readings else None
+    """The reference's fast value: the GPU_FAST_PERCENTILE-th percentile (nearest rank) of its positive finite readings
+    among `samples`, None without one. No frame runs the reference faster than the GPU's fastest state, and a low
+    percentile rather than the lowest reading keeps one unusual reading from setting it (module docstring)."""
+    readings = sorted(sample.reference for sample in samples
+                      if sample.reference is not None and math.isfinite(sample.reference) and sample.reference > 0.0)
+    if not readings:
+        return None
+    return readings[max(math.ceil(GPU_FAST_PERCENTILE / 100.0 * len(readings)), 1) - 1]
 
 
 def in_working_state(sample: GpuSample, fast: float | None) -> bool:
@@ -179,25 +197,51 @@ def in_working_state(sample: GpuSample, fast: float | None) -> bool:
             and sample.reference <= GPU_SLOW_RATIO * fast)
 
 
+def _reference_median(samples: Iterable[GpuSample]) -> float | None:
+    references = [sample.reference for sample in samples if sample.reference is not None]
+    return float(statistics.median(references)) if references else None
+
+
 def judge_gpu_samples(name: str, samples: list[GpuSample], fast: float | None,
                       baseline: list[GpuSample] | None = None) -> tuple[list[GpuSample], list[GpuSample], GpuState]:
-    """The samples a GPU metric's median uses, those of its `baseline` (a cost metric's samples without its effect,
-    judged alike; [] without one) and its GpuState. Each keeps only its samples in the working state when every one of
-    them has at least GPU_MIN_KEPT of those, else all its samples (the state flagged, working false)."""
+    """The samples a GPU metric's median uses, those of its `baseline` (a cost metric's samples without its effect;
+    [] without one) and its GpuState (module docstring). The working state's metric uses only the kept samples of each
+    set, a flagged one all of them."""
     sides = [samples] if baseline is None else [samples, baseline]
     kept = [[sample for sample in side if in_working_state(sample, fast)] for side in sides]
-    working = all(len(side) >= GPU_MIN_KEPT for side in kept)
+    reason: str | None = None
+    if fast is None:
+        reason = f"no sample's frame had a {GPU_REFERENCE_PASS} row"
+    elif any(not side_kept or len(side_kept) < GPU_MIN_KEPT_FRACTION * len(side)
+             for side, side_kept in zip(sides, kept)):
+        counts = [f"{len(side_kept)} of {len(side)}" for side, side_kept in zip(sides, kept)]
+        shown = counts[0] if baseline is None else f"{counts[0]} with its effect and {counts[1]} without it"
+        reason = (f"{shown} samples in the working state ({GPU_REFERENCE_PASS} at most "
+                  f"{GPU_SLOW_RATIO * fast:.4f} ms), under {GPU_MIN_KEPT_FRACTION * 100:g} % of "
+                  f"{'its samples' if baseline is None else 'a set'}")
+    elif baseline is not None:
+        medians = [_reference_median(side_kept) or 0.0 for side_kept in kept]
+        if abs(medians[0] - medians[1]) > GPU_SAME_STATE_TOLERANCE * fast:
+            reason = (f"its sets with its effect and without it were in different states (their kept samples' "
+                      f"{GPU_REFERENCE_PASS} medians {medians[0]:.4f} and {medians[1]:.4f} ms, more than "
+                      f"{GPU_SAME_STATE_TOLERANCE:g} times the fast value apart)")
+    working = reason is None
     used = kept if working else sides
-    references = [sample.reference for side in used for sample in side if sample.reference is not None]
-    state = GpuState(name=name, samples=sum(len(side) for side in sides), kept=sum(len(side) for side in kept),
-                     reference_median=float(statistics.median(references)) if references else None, working=working)
+    median = _reference_median(sample for side in used for sample in side)
+    total = sum(len(side) for side in sides)
+    kept_count = sum(len(side) for side in kept)
+    state = GpuState(name=name, samples=total, kept=kept_count, reference_median=median,
+                     reference_ratio=median / fast if median is not None and fast else None, working=working,
+                     reason=reason)
     return used[0], used[1] if baseline is not None else [], state
 
 
 def gpu_state_to_json(state: GpuState) -> dict[str, Any]:
     """The JSON object of the module docstring's gpuState metrics entries."""
     return {"name": state.name, "samples": state.samples, "kept": state.kept,
-            "referenceMedianMs": state.reference_median, "working": state.working}
+            "keptFraction": state.kept / state.samples if state.samples else 0.0,
+            "referenceMedianMs": state.reference_median, "referenceRatio": state.reference_ratio,
+            "working": state.working, "reason": state.reason}
 
 
 def _check_metric(metric: Any, where: str) -> None:
@@ -275,6 +319,17 @@ def _check_gpu_state(capture: dict[str, Any]) -> None:
             raise ValueError(f"gpuState.metrics[{index}] lacks {', '.join(_GPU_STATE_MEMBERS)}")
         if not isinstance(entry["name"], str):
             raise ValueError(f"gpuState.metrics[{index}]'s name is not text")
+        counts = (entry["samples"], entry["kept"])
+        if (any(not isinstance(count, int) or isinstance(count, bool) for count in counts)
+                or not 0 <= entry["kept"] <= entry["samples"]):
+            raise ValueError(f"gpuState.metrics[{index}]'s samples and kept are not counts, kept at most samples")
+        for member in ("keptFraction", "referenceMedianMs", "referenceRatio"):
+            value = entry[member]
+            if not ((value is None and member != "keptFraction")
+                    or (isinstance(value, (int, float)) and not isinstance(value, bool))):
+                raise ValueError(f"gpuState.metrics[{index}].{member} is not a number (or null where it may be)")
+        if not isinstance(entry["working"], bool) or not (entry["reason"] is None or isinstance(entry["reason"], str)):
+            raise ValueError(f"gpuState.metrics[{index}]'s working is not a bool or its reason not null or text")
     names = [entry["name"] for entry in state["metrics"]]
     if names != sorted(names) or len(set(names)) != len(names):
         raise ValueError("gpuState.metrics are not sorted by name or repeat one")
