@@ -37,11 +37,11 @@
 // when the water holds it up with room for the character: its last buoyancy application (PhysicsWorld::ApplyBuoyancy)
 // submerged part of it, and the water it would displace whole (BuoyancyScale * Density * its total volume, in kg) is at
 // least its mass plus the character's Mass: a raft or a dinghy, not a floating barrel or plank too small to float the
-// character; and a light body that joints join, directly or through joined Dynamic bodies, to a body the water holds so (a
-// plank fixed on a floating hull), as one joined to the world. The character walks up a held light body's walkable slopes and steps onto its edges within StepHeight from any
-// ground, as onto a heavy body, and every other rule above holds for it. A light body joined only to Dynamic bodies (to other
-// light bodies, or to a hub whose translation is locked) is loose. Characters still block each other through their
-// inner bodies.
+// character. A light body that joints join, directly or through joined Dynamic bodies, to a body the water holds (a plank
+// fixed on a floating hull) is held too, as one joined to the world is. The character walks up a held light body's
+// walkable slopes and steps onto its edges within StepHeight from any ground, as onto a heavy body, and every other rule
+// above holds for it. A light body joined only to Dynamic bodies (to other light bodies, or to a hub whose translation is
+// locked) is loose. Characters still block each other through their inner bodies.
 // What that leaves (§9.6, Docs/Backlog.md §6): a light body moving into a character is stopped by the character's push,
 // and passes into the capsule only when it outruns the character's look-ahead within one tick or is driven harder than
 // the push; a light body that is not yet the character's ground (one it steps onto, or one rising into it from below

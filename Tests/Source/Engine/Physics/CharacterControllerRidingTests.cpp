@@ -564,6 +564,54 @@ namespace Engine {
 			return boarding;
 		}
 
+		// What SwimOnto measured: whether the swimmer ever stood on the floating body, the body's farthest shift along +X, and
+		// whether the swimmer rode it at the end.
+		struct Swim
+		{
+			bool StoodOn = false;
+			float Shift = 0.0f;
+			bool Riding = false;
+		};
+
+		// The 60 kg raft of BoardFromBeach afloat on the still sea with no beach, and a 70 kg character with RideGround swimming
+		// beside its -X face (free moves, as the luau-gameplay skill's swimmer), its base `below` metres under the raft's deck.
+		// With `rise`, it free-moves up at 1.5 m/s until its base is 5 cm above the deck, then across towards +X at 2 m/s until
+		// it is over the deck, then walks (Move) and drops onto it; without, it free-moves straight at the raft's side at 2 m/s
+		// for up to three seconds. Once it stands on the raft it walks no more.
+		Swim SwimOnto(float below, bool rise)
+		{
+			const glm::vec3 halfExtents(1.0f, 0.15f, 1.5f);
+			Scope<PhysicsWorld> world = CreateRidingWorld();
+			static_cast<void>(CreateBlock(*world, glm::vec3(0.0f, -4.0f, 0.0f), glm::vec3(30.0f, 0.5f, 30.0f)));
+			const float draft = 60.0f / (1000.0f * 4.0f * halfExtents.x * halfExtents.z);
+			const glm::vec3 start(halfExtents.x, halfExtents.y - draft, 0.0f);
+			Result<BodyHandle> created = world->CreateBody({ .Shape = CreateBoxShape(halfExtents), .Pose = { .Position = start }, .Mass = 60.0f, .AllowSleeping = false });
+			REQUIRE_MESSAGE(created.has_value(), created.error().ToString());
+			const BodyHandle body = *created;
+			const float deck = start.y + halfExtents.y;
+			Scope<CharacterController> character = CreateRider(*world, glm::vec3(-0.35f, deck - below, 0.0f), true);
+			Swim swim;
+			bool risen = false;
+			for (int step = 0; step < 180; ++step)
+			{
+				Float(*world, body);
+				const CharacterGroundState ground = character->GetGroundState();
+				const bool aboard = ground.IsGrounded && ground.GroundBody == body;
+				swim.StoodOn = swim.StoodOn || aboard;
+				swim.Shift = std::max(swim.Shift, world->GetPose(body).Position.x - start.x);
+				const glm::vec3 base = character->GetPose().Position;
+				risen = risen || base.y > deck + 0.05f;
+				if (aboard || (rise && risen && base.x > 0.4f))
+					StepRider(*world, *character);
+				else if (rise && !risen)
+					StepRider(*world, *character, glm::vec3(0.0f, 1.5f, 0.0f), CharacterMoveMode::Free);
+				else
+					StepRider(*world, *character, glm::vec3(2.0f, 0.0f, 0.0f), CharacterMoveMode::Free);
+			}
+			swim.Riding = character->GetRide().Body == body && character->GetGroundState().GroundBody == body;
+			return swim;
+		}
+
 	}
 
 	TEST_SUITE("Physics")
@@ -876,6 +924,25 @@ namespace Engine {
 			CHECK(boarding.Shift > 0.15f);
 		}
 
+		// The W55.2 review's finding 6 (decision 3J's boarding from the water): the controller's stair step runs in a free move
+		// (M48), so a swimmer whose base is within StepHeight (0.3 m) under the deck of a raft the water holds climbs onto it as
+		// onto a jetty, pushing the light raft a little as it goes up its edge; from deeper the raft's side is a wall it pushes,
+		// and it boards by rising over the edge (a free move up, then across) and walking onto the deck. Either way it rides it.
+		TEST_CASE("CharacterController: a swimmer climbs onto a loose raft the water holds within StepHeight of its deck, and from deeper by rising over its edge")
+		{
+			const Swim near = SwimOnto(0.2f, false);
+			CHECK(near.StoodOn);
+			CHECK(near.Riding);
+			CHECK(near.Shift < 0.5f);
+			const Swim deep = SwimOnto(0.5f, false);
+			CHECK_FALSE(deep.StoodOn);
+			CHECK(deep.Shift > 0.5f);
+			const Swim over = SwimOnto(0.5f, true);
+			CHECK(over.StoodOn);
+			CHECK(over.Riding);
+			CHECK(over.Shift < 0.05f);
+		}
+
 		// The capacity is the record's (PhysicsBodyRecord::FloatCapacity, private): read through the character's held test,
 		// on a raft a submerged shelf holds at its draft, so it stays where it floats when the water stops holding it.
 		TEST_CASE("PhysicsWorld: ApplyBuoyancy records the capacity of a body it floats, and an application that submerges nothing clears it")
@@ -1006,6 +1073,9 @@ namespace Engine {
 		// The W55.1 review's finding 4: the ride's bookkeeping. A deck sailing at 5 m/s along -Z (the Hull, no turn); after a
 		// second aboard, each of a teleport between the update and Ride, an update whose ride Ride never applied, and the
 		// deck's removal between the update and Ride leaves the ride unapplied: the character keeps the pose its update left.
+		// The teleport (1 m above that pose) also makes the next update ride nothing, though Jolt keeps its ground state
+		// across the teleport: the deck neither carries the character on nor gives it a take-off's momentum (the W55.2
+		// review's finding 2).
 		TEST_CASE("CharacterController: a ride that a teleport, an update without Ride or its body's removal interrupts is never applied")
 		{
 			enum class Interruption : uint8_t
@@ -1033,9 +1103,12 @@ namespace Engine {
 				{
 					case Interruption::Teleport:
 					{
-						rider->SetPose(updated);
+						rider->SetPose({ updated.Position + glm::vec3(0.0f, 1.0f, 0.0f), updated.Rotation });
 						REQUIRE(world->Step(FixedDelta, 1).has_value());
 						rider->Ride();
+						CHECK(std::abs(rider->GetPose().Position.z - updated.Position.z) < 1.0e-4f);
+						StepRider(*world, *rider);
+						CHECK(rider->GetRide().AirMomentum == glm::vec3(0.0f));
 						break;
 					}
 					case Interruption::UpdateWithoutRide:

@@ -5,6 +5,7 @@
 #include "Engine/Scene/Components/BoxColliderComponent.h"
 #include "Engine/Scene/Components/CharacterControllerComponent.h"
 #include "Engine/Scene/Components/RigidBodyComponent.h"
+#include "Engine/Scene/Components/SphereColliderComponent.h"
 #include "Engine/Scene/Components/TransformComponent.h"
 #include "Engine/Scene/Components/VehicleWheelComponent.h"
 #include "Engine/Scene/Components/WheeledVehicleComponent.h"
@@ -21,6 +22,7 @@
 #include <cmath>
 #include <functional>
 #include <numbers>
+#include <optional>
 #include <string>
 #include <string_view>
 #include <utility>
@@ -47,14 +49,19 @@ local Seating = {}
 local FIELDS = { "Height", "Radius", "MaxSlopeAngle", "StepHeight", "Mass", "GravityFactor", "Layer", "InheritGroundVelocity", "RideGround" }
 local COLLIDERS = { "BoxCollider", "SphereCollider", "CapsuleCollider", "MeshCollider" }
 
+-- A hit names the collider entity, not which of its colliders: it is a trigger only when every collider it holds is one.
 local function isTrigger(entity: Entity): boolean
+	local found = false
 	for _, name in COLLIDERS do
 		local collider = (entity :: any)[name]
-		if collider ~= nil and collider.IsTrigger then
-			return true
+		if collider ~= nil then
+			if not collider.IsTrigger then
+				return false
+			end
+			found = true
 		end
 	end
-	return false
+	return found
 end
 
 function Seating.Sit(character: Entity, seat: Entity): { [string]: any }
@@ -103,7 +110,7 @@ function Seating.Stand(character: Entity, exits: { Entity }, kept: { [string]: a
 	end
 	local turn = character.Transform.WorldRotation
 	local yaw = if math.abs(turn.y) + math.abs(turn.w) > 1e-6 then Quat.New(0, turn.y, 0, turn.w):Normalized() else Quat.Identity()
-	character:SetParent(nil, true)
+	character:SetParent(nil, false)
 	character.Transform.Translation = ground + vector.create(0, clearance, 0)
 	character.Transform.Rotation = yaw
 	character:AddComponent("CharacterController", kept)
@@ -129,9 +136,9 @@ return Script.Define("Driver", Driver)
 )";
 
 		// A 650 kg buggy (S13's on Ridgeback): a box chassis 1.8 m x 0.5 m x 4 m on four wheels of radius 0.4 m (the front at
-		// -Z), rear drive, MaxTorque 3000 N m; its children "Seat" on the deck's rear, three exit points beside it at the
-		// ground's height ("ExitLeft", "ExitRight", "ExitBack"), and a door trigger over the right one.
-		Entity AddBuggy(Scene& scene, const glm::vec3& position)
+		// -Z), rear drive, MaxTorque 3000 N m; its children "Seat" on the deck's rear (scaled by `seatScale`), three exit points
+		// beside it at the ground's height ("ExitLeft", "ExitRight", "ExitBack"), and a door trigger over the right one.
+		Entity AddBuggy(Scene& scene, const glm::vec3& position, float seatScale = 1.0f)
 		{
 			Entity body = Test::AddBoxBody(scene, "Buggy", position, glm::vec3(0.9f, 0.25f, 2.0f), BodyType::Dynamic);
 			Test::PatchRigidBody(body, [](RigidBodyComponent& rigidBody)
@@ -165,7 +172,10 @@ return Script.Define("Driver", Driver)
 				});
 				return entity;
 			};
-			static_cast<void>(child("Seat", glm::vec3(0.0f, 0.25f, 0.8f)));
+			child("Seat", glm::vec3(0.0f, 0.25f, 0.8f)).Patch<TransformComponent>([seatScale](TransformComponent& transform)
+			{
+				transform.Scale = glm::vec3(seatScale);
+			});
 			static_cast<void>(child("ExitLeft", glm::vec3(-1.8f, -0.6f, 0.8f)));
 			static_cast<void>(child("ExitRight", glm::vec3(1.8f, -0.6f, 0.8f)));
 			static_cast<void>(child("ExitBack", glm::vec3(0.0f, -0.6f, 3.2f)));
@@ -234,7 +244,9 @@ return Script.Define("Driver", Driver)
 			REQUIRE(world.Fixture.AddScript(DriverScript, "Assets/Scripts/Driver.luau", std::string(DriverSource)));
 			Scene& scene = world.Fixture.GetScene();
 			AddClimb(scene);
-			static_cast<void>(AddBuggy(scene, glm::vec3(0.0f, 1.0f, 90.0f)));
+			// The seat is scaled (an imported node's 1.25), which the seated character renders with and the stand leaves
+			// behind.
+			static_cast<void>(AddBuggy(scene, glm::vec3(0.0f, 1.0f, 90.0f), 1.25f));
 			Entity driver = scene.CreateEntity("Driver");
 			driver.Patch<TransformComponent>([](TransformComponent& transform)
 			{
@@ -264,8 +276,11 @@ return Script.Define("Driver", Driver)
 					stopped = true;
 					stopTick = tick;
 					const glm::vec3 exit(GetWorldMatrix(session, "/Buggy/ExitLeft")[3]);
-					Entity crate = Test::AddBoxBody(session.GetScene(), "Crate", exit + glm::vec3(0.0f, 1.0f, 0.0f), glm::vec3(0.5f, 1.0f, 0.5f), BodyType::Static);
-					static_cast<void>(crate);
+					// A crate with an interaction zone: a solid box and a trigger sphere on one entity without a RigidBody of its
+					// own (an implicit static body and an implicit sensor body), so the overlap names the crate once, and it
+					// still blocks the exit.
+					Entity crate = Test::AddBoxBody(session.GetScene(), "Crate", exit + glm::vec3(0.0f, 1.0f, 0.0f), glm::vec3(0.5f, 1.0f, 0.5f), std::nullopt);
+					crate.AddComponent<SphereColliderComponent>(SphereColliderComponent{ .Radius = 1.2f, .IsTrigger = true });
 				}
 				if (stopped && tick == stopTick + 2)
 					static_cast<void>(session.GetScene().CreateEntity("Stop"));
@@ -315,6 +330,8 @@ return Script.Define("Driver", Driver)
 			const CharacterControllerComponent& controller = standing.GetComponent<CharacterControllerComponent>();
 			CHECK(controller.Height == 1.7f);
 			CHECK(controller.RideGround);
+			// Its own scale, not the seat's.
+			CHECK(standing.GetComponent<TransformComponent>().Scale == glm::vec3(1.0f));
 			const glm::mat4 stood = GetWorldMatrix(session, "/Driver");
 			CHECK(glm::length(glm::vec2(stood[3].x - right.x, stood[3].z - right.z)) < 0.05f);
 			// Upright, facing the nose's heading.

@@ -1,0 +1,1145 @@
+{
+	"Format": "Scene",
+	"Version": 1,
+	"Name": "Riding",
+	"Seed": 0,
+	"ComponentVersions": {
+		"Transform": 1,
+		"MeshRenderer": 1,
+		"Camera": 1,
+		"DirectionalLight": 1,
+		"RigidBody": 1,
+		"BoxCollider": 1,
+		"CharacterController": 1,
+		"MassProperties": 1,
+		"Script": 2,
+		"WheeledVehicle": 1,
+		"VehicleWheel": 1,
+		"Water": 1,
+		"Buoyancy": 1
+	},
+	"Entities": [
+		{
+			"ID": "fbd2f7bd995173c9",
+			"Name": "Camera",
+			"Parent": null,
+			"Active": true,
+			"Tags": [],
+			"Components": {
+				"Transform": {
+					"Translation": [-34, 20, 24],
+					"Rotation": [-0.18993679, -0.39784846, -0.084565304, 0.8935823],
+					"Scale": [1, 1, 1]
+				},
+				"Camera": {
+					"Projection": "Perspective",
+					"VerticalFov": 60,
+					"OrthographicSize": 10,
+					"NearClip": 0.1,
+					"FarClip": 1000,
+					"Primary": true,
+					"Clear": "Color",
+					"ClearColor": [0.45, 0.6, 0.75]
+				}
+			}
+		},
+		{
+			"ID": "77215ca4ff70101f",
+			"Name": "Sun",
+			"Parent": null,
+			"Active": true,
+			"Tags": [],
+			"Components": {
+				"Transform": {
+					"Translation": [0, 0, 0],
+					"Rotation": [-0.4082179, 0.23456971, 0.10938165, 0.8754261],
+					"Scale": [1, 1, 1]
+				},
+				"DirectionalLight": {
+					"Color": [1, 1, 1],
+					"Intensity": 3,
+					"CastShadows": true,
+					"ShadowDistance": 100,
+					"CascadeCount": 4,
+					"CascadeSplitLambda": 0.75,
+					"LightAngle": 1,
+					"DepthBias": 1,
+					"NormalBias": 1
+				}
+			}
+		},
+		{
+			"ID": "5d05d22e67373086",
+			"Name": "Sea",
+			"Parent": null,
+			"Active": true,
+			"Tags": [],
+			"Components": {
+				"Transform": {
+					"Translation": [0, 0, 0],
+					"Rotation": [0, 0, 0, 1],
+					"Scale": [1, 1, 1]
+				},
+				"Water": {
+					"Shape": "Ocean",
+					"Size": [20, 20],
+					"Depth": 5,
+					"Headroom": 10,
+					"Waves": [
+						{
+							"Direction": 0,
+							"Wavelength": 12,
+							"Amplitude": 0.25,
+							"Steepness": 0.3,
+							"Speed": 0,
+							"Phase": 0
+						},
+						{
+							"Direction": 60,
+							"Wavelength": 7,
+							"Amplitude": 0.12,
+							"Steepness": 0.4,
+							"Speed": 0,
+							"Phase": 60
+						}
+					],
+					"WaveScale": 0,
+					"Current": [0, 0],
+					"Density": 1000,
+					"ShallowColor": [0.1, 0.55, 0.5],
+					"DeepColor": [0.01, 0.07, 0.12],
+					"Clarity": 4,
+					"Roughness": 0.05,
+					"RefractionStrength": 0.3,
+					"FoamAmount": 0.5,
+					"ShoreFoamDepth": 0.5,
+					"DetailNormalStrength": 0.5,
+					"DetailScale": 4,
+					"DetailDrift": [2, 1],
+					"UnderwaterColor": [0.07, 0.3, 0.33],
+					"UnderwaterVisibility": 15,
+					"NormalMap": null,
+					"FoamTexture": null
+				}
+			}
+		},
+		{
+			"ID": "de3223abfba46be1",
+			"Name": "Land",
+			"Parent": null,
+			"Active": true,
+			"Tags": [],
+			"Components": {
+				"Transform": {
+					"Translation": [0, 0, 0],
+					"Rotation": [0, 0, 0, 1],
+					"Scale": [1, 1, 1]
+				},
+				"RigidBody": {
+					"Type": "Static",
+					"Mass": 1,
+					"Friction": 1,
+					"Restitution": 0,
+					"LinearDamping": 0.05,
+					"AngularDamping": 0.05,
+					"GravityFactor": 1,
+					"MotionQuality": "Discrete",
+					"AllowSleeping": true,
+					"LockTranslation": [false, false, false],
+					"LockRotation": [false, false, false],
+					"Layer": "Default",
+					"MaxLinearVelocity": 500,
+					"MaxAngularVelocity": 47.12,
+					"EnhancedInternalEdgeRemoval": false,
+					"InitialLinearVelocity": [0, 0, 0],
+					"InitialAngularVelocity": [0, 0, 0]
+				}
+			}
+		},
+		{
+			"ID": "6cb3a884fe0108c4",
+			"Name": "Shore",
+			"Parent": "de3223abfba46be1",
+			"Active": true,
+			"Tags": [],
+			"Components": {
+				"Transform": {
+					"Translation": [-40, -1.4, 20],
+					"Rotation": [0, 0, 0, 1],
+					"Scale": [80, 3.2, 150]
+				},
+				"MeshRenderer": {
+					"Mesh": "0000000000000101",
+					"Materials": [],
+					"CastShadows": true,
+					"ReceiveShadows": true,
+					"Visible": true
+				},
+				"BoxCollider": {
+					"HalfExtents": [0.5, 0.5, 0.5],
+					"Offset": [0, 0, 0],
+					"Rotation": [0, 0, 0, 1],
+					"IsTrigger": false
+				}
+			}
+		},
+		{
+			"ID": "55a573ecd70a2526",
+			"Name": "Ramp",
+			"Parent": "de3223abfba46be1",
+			"Active": true,
+			"Tags": [],
+			"Components": {
+				"Transform": {
+					"Translation": [-15, 1.0745, 0.6906],
+					"Rotation": [0.15643446, 0, 0, 0.98768836],
+					"Scale": [10, 1, 8.7374]
+				},
+				"MeshRenderer": {
+					"Mesh": "0000000000000101",
+					"Materials": [],
+					"CastShadows": true,
+					"ReceiveShadows": true,
+					"Visible": true
+				},
+				"BoxCollider": {
+					"HalfExtents": [0.5, 0.5, 0.5],
+					"Offset": [0, 0, 0],
+					"Rotation": [0, 0, 0, 1],
+					"IsTrigger": false
+				}
+			}
+		},
+		{
+			"ID": "ea2de0105e80669d",
+			"Name": "Plateau",
+			"Parent": "de3223abfba46be1",
+			"Active": true,
+			"Tags": [],
+			"Components": {
+				"Transform": {
+					"Translation": [-15, -0.05, -29.1549],
+					"Rotation": [0, 0, 0, 1],
+					"Scale": [30, 5.9, 51.6903]
+				},
+				"MeshRenderer": {
+					"Mesh": "0000000000000101",
+					"Materials": [],
+					"CastShadows": true,
+					"ReceiveShadows": true,
+					"Visible": true
+				},
+				"BoxCollider": {
+					"HalfExtents": [0.5, 0.5, 0.5],
+					"Offset": [0, 0, 0],
+					"Rotation": [0, 0, 0, 1],
+					"IsTrigger": false
+				}
+			}
+		},
+		{
+			"ID": "81e9a2cb8c170f50",
+			"Name": "Crates",
+			"Parent": "de3223abfba46be1",
+			"Active": true,
+			"Tags": [],
+			"Components": {
+				"Transform": {
+					"Translation": [-17.52, 3.65, -25],
+					"Rotation": [0, 0, 0, 1],
+					"Scale": [1.2, 1.5, 20]
+				},
+				"MeshRenderer": {
+					"Mesh": "0000000000000101",
+					"Materials": [],
+					"CastShadows": true,
+					"ReceiveShadows": true,
+					"Visible": true
+				},
+				"BoxCollider": {
+					"HalfExtents": [0.5, 0.5, 0.5],
+					"Offset": [0, 0, 0],
+					"Rotation": [0, 0, 0, 1],
+					"IsTrigger": false
+				}
+			}
+		},
+		{
+			"ID": "e879eea3d70314c8",
+			"Name": "Hull",
+			"Parent": null,
+			"Active": true,
+			"Tags": [],
+			"Components": {
+				"Transform": {
+					"Translation": [12.8, 0.216, -30],
+					"Rotation": [0, 0, 0, 1],
+					"Scale": [1, 1, 1]
+				},
+				"RigidBody": {
+					"Type": "Dynamic",
+					"Mass": 400,
+					"Friction": 0.5,
+					"Restitution": 0,
+					"LinearDamping": 0.05,
+					"AngularDamping": 0.05,
+					"GravityFactor": 1,
+					"MotionQuality": "Discrete",
+					"AllowSleeping": false,
+					"LockTranslation": [false, false, false],
+					"LockRotation": [false, false, false],
+					"Layer": "Default",
+					"MaxLinearVelocity": 500,
+					"MaxAngularVelocity": 47.12,
+					"EnhancedInternalEdgeRemoval": false,
+					"InitialLinearVelocity": [0, 0, -5],
+					"InitialAngularVelocity": [0, 1, 0]
+				},
+				"BoxCollider": {
+					"HalfExtents": [1.5, 0.25, 3],
+					"Offset": [0, 0, 0],
+					"Rotation": [0, 0, 0, 1],
+					"IsTrigger": false
+				},
+				"MassProperties": {
+					"CenterOfMassOffset": [0, -0.2, 0],
+					"InertiaScale": [1, 1, 1]
+				},
+				"Script": {
+					"Scripts": [
+						{
+							"Script": "b0f084f39c3ac8ba",
+							"Fields": {},
+							"ExecutionOrder": 0
+						}
+					]
+				},
+				"Buoyancy": {
+					"Water": null,
+					"BuoyancyScale": 1,
+					"LinearDrag": 0.01,
+					"AngularDrag": 0.01
+				}
+			}
+		},
+		{
+			"ID": "bc5c5524cb9c3d63",
+			"Name": "HullDeck",
+			"Parent": "e879eea3d70314c8",
+			"Active": true,
+			"Tags": [],
+			"Components": {
+				"Transform": {
+					"Translation": [0, 0, 0],
+					"Rotation": [0, 0, 0, 1],
+					"Scale": [3, 0.5, 6]
+				},
+				"MeshRenderer": {
+					"Mesh": "0000000000000101",
+					"Materials": [],
+					"CastShadows": true,
+					"ReceiveShadows": true,
+					"Visible": true
+				}
+			}
+		},
+		{
+			"ID": "e6db73c20fafeecb",
+			"Name": "Rider",
+			"Parent": null,
+			"Active": true,
+			"Tags": [],
+			"Components": {
+				"Transform": {
+					"Translation": [12, 0.486, -31.8],
+					"Rotation": [0, 0, 0, 1],
+					"Scale": [1, 1, 1]
+				},
+				"CharacterController": {
+					"Height": 1.8,
+					"Radius": 0.3,
+					"MaxSlopeAngle": 45,
+					"StepHeight": 0.3,
+					"Mass": 70,
+					"GravityFactor": 1,
+					"Layer": "Character",
+					"InheritGroundVelocity": false,
+					"RideGround": true
+				}
+			}
+		},
+		{
+			"ID": "1cb6bac3435ef495",
+			"Name": "Walker",
+			"Parent": null,
+			"Active": true,
+			"Tags": [],
+			"Components": {
+				"Transform": {
+					"Translation": [13.6, 0.486, -29.6],
+					"Rotation": [0, 0, 0, 1],
+					"Scale": [1, 1, 1]
+				},
+				"CharacterController": {
+					"Height": 1.8,
+					"Radius": 0.3,
+					"MaxSlopeAngle": 45,
+					"StepHeight": 0.3,
+					"Mass": 70,
+					"GravityFactor": 1,
+					"Layer": "Character",
+					"InheritGroundVelocity": false,
+					"RideGround": true
+				}
+			}
+		},
+		{
+			"ID": "352d587aa0f81909",
+			"Name": "Jumper",
+			"Parent": null,
+			"Active": true,
+			"Tags": [],
+			"Components": {
+				"Transform": {
+					"Translation": [12.2, 0.486, -28.2],
+					"Rotation": [0, 0, 0, 1],
+					"Scale": [1, 1, 1]
+				},
+				"CharacterController": {
+					"Height": 1.8,
+					"Radius": 0.3,
+					"MaxSlopeAngle": 45,
+					"StepHeight": 0.3,
+					"Mass": 70,
+					"GravityFactor": 1,
+					"Layer": "Character",
+					"InheritGroundVelocity": false,
+					"RideGround": true
+				}
+			}
+		},
+		{
+			"ID": "b59889aaa18de59e",
+			"Name": "Turntable",
+			"Parent": null,
+			"Active": true,
+			"Tags": [],
+			"Components": {
+				"Transform": {
+					"Translation": [-40, 0.35, 40],
+					"Rotation": [0, 0, 0, 1],
+					"Scale": [4, 0.3, 4]
+				},
+				"MeshRenderer": {
+					"Mesh": "0000000000000101",
+					"Materials": [],
+					"CastShadows": true,
+					"ReceiveShadows": true,
+					"Visible": true
+				},
+				"RigidBody": {
+					"Type": "Kinematic",
+					"Mass": 1,
+					"Friction": 0.5,
+					"Restitution": 0,
+					"LinearDamping": 0.05,
+					"AngularDamping": 0.05,
+					"GravityFactor": 1,
+					"MotionQuality": "Discrete",
+					"AllowSleeping": true,
+					"LockTranslation": [false, false, false],
+					"LockRotation": [false, false, false],
+					"Layer": "Default",
+					"MaxLinearVelocity": 500,
+					"MaxAngularVelocity": 47.12,
+					"EnhancedInternalEdgeRemoval": false,
+					"InitialLinearVelocity": [0, 0, 0],
+					"InitialAngularVelocity": [0, 0, 0]
+				},
+				"BoxCollider": {
+					"HalfExtents": [0.5, 0.5, 0.5],
+					"Offset": [0, 0, 0],
+					"Rotation": [0, 0, 0, 1],
+					"IsTrigger": false
+				},
+				"Script": {
+					"Scripts": [
+						{
+							"Script": "071bc5aef76ce97d",
+							"Fields": {},
+							"ExecutionOrder": 0
+						}
+					]
+				}
+			}
+		},
+		{
+			"ID": "636850e1b0645dde",
+			"Name": "Spinner",
+			"Parent": null,
+			"Active": true,
+			"Tags": [],
+			"Components": {
+				"Transform": {
+					"Translation": [-38.8, 0.52, 40],
+					"Rotation": [0, 0, 0, 1],
+					"Scale": [1, 1, 1]
+				},
+				"CharacterController": {
+					"Height": 1.8,
+					"Radius": 0.3,
+					"MaxSlopeAngle": 45,
+					"StepHeight": 0.3,
+					"Mass": 70,
+					"GravityFactor": 1,
+					"Layer": "Character",
+					"InheritGroundVelocity": false,
+					"RideGround": true
+				}
+			}
+		},
+		{
+			"ID": "6b66e62fa42ca94c",
+			"Name": "Buggy",
+			"Parent": null,
+			"Active": true,
+			"Tags": [],
+			"Components": {
+				"Transform": {
+					"Translation": [-15, 1.2, 90],
+					"Rotation": [0, 0, 0, 1],
+					"Scale": [1, 1, 1]
+				},
+				"RigidBody": {
+					"Type": "Dynamic",
+					"Mass": 650,
+					"Friction": 0.5,
+					"Restitution": 0,
+					"LinearDamping": 0.05,
+					"AngularDamping": 0.05,
+					"GravityFactor": 1,
+					"MotionQuality": "Discrete",
+					"AllowSleeping": false,
+					"LockTranslation": [false, false, false],
+					"LockRotation": [false, false, false],
+					"Layer": "Default",
+					"MaxLinearVelocity": 500,
+					"MaxAngularVelocity": 47.12,
+					"EnhancedInternalEdgeRemoval": false,
+					"InitialLinearVelocity": [0, 0, 0],
+					"InitialAngularVelocity": [0, 0, 0]
+				},
+				"BoxCollider": {
+					"HalfExtents": [0.9, 0.25, 2],
+					"Offset": [0, 0, 0],
+					"Rotation": [0, 0, 0, 1],
+					"IsTrigger": false
+				},
+				"WheeledVehicle": {
+					"Throttle": 0,
+					"Steering": 0,
+					"Brake": 0,
+					"HandBrake": 0,
+					"Gear": 0,
+					"Clutch": 1,
+					"MaxTorque": 3000,
+					"MinRpm": 1000,
+					"MaxRpm": 6000,
+					"EngineInertia": 0.5,
+					"EngineDamping": 0.2,
+					"TorqueCurve": [
+						{
+							"X": 0,
+							"Y": 0.8
+						},
+						{
+							"X": 0.66,
+							"Y": 1
+						},
+						{
+							"X": 1,
+							"Y": 0.8
+						}
+					],
+					"Transmission": "Auto",
+					"GearRatios": [2.66, 1.78, 1.3, 1, 0.74],
+					"ReverseGearRatios": [-2.9],
+					"SwitchTime": 0.5,
+					"ClutchReleaseTime": 0.3,
+					"SwitchLatency": 0.5,
+					"ShiftUpRpm": 4000,
+					"ShiftDownRpm": 2000,
+					"ClutchStrength": 10,
+					"Differentials": [
+						{
+							"LeftWheel": "96d490ad567aaf51",
+							"RightWheel": "27dd4b05a3d0991b",
+							"Ratio": 3.42,
+							"LeftRightSplit": 0.5,
+							"LimitedSlipRatio": 1.4,
+							"EngineTorqueRatio": 1
+						}
+					],
+					"DifferentialLimitedSlipRatio": 1.4,
+					"AntiRollBars": [
+						{
+							"LeftWheel": "20070ba37adf0366",
+							"RightWheel": "aad611a3a5fedce2",
+							"Stiffness": 1000
+						},
+						{
+							"LeftWheel": "96d490ad567aaf51",
+							"RightWheel": "27dd4b05a3d0991b",
+							"Stiffness": 1000
+						}
+					],
+					"MaxPitchRollAngle": 180,
+					"WheelCast": "Cylinder"
+				}
+			}
+		},
+		{
+			"ID": "20070ba37adf0366",
+			"Name": "FL",
+			"Parent": "6b66e62fa42ca94c",
+			"Active": true,
+			"Tags": [],
+			"Components": {
+				"Transform": {
+					"Translation": [-0.9, -0.5, -1.4],
+					"Rotation": [0, 0, 0, 1],
+					"Scale": [1, 1, 1]
+				},
+				"VehicleWheel": {
+					"Radius": 0.4,
+					"Width": 0.3,
+					"SuspensionMinLength": 0.3,
+					"SuspensionMaxLength": 0.5,
+					"SuspensionPreload": 0,
+					"SpringFrequency": 1.5,
+					"SpringDamping": 0.5,
+					"MaxSteerAngle": 35,
+					"MaxBrakeTorque": 1500,
+					"MaxHandBrakeTorque": 4000,
+					"Inertia": 0.9,
+					"AngularDamping": 0.2,
+					"LongitudinalFriction": [
+						{
+							"X": 0,
+							"Y": 0
+						},
+						{
+							"X": 0.06,
+							"Y": 1.2
+						},
+						{
+							"X": 0.2,
+							"Y": 1
+						}
+					],
+					"LateralFriction": [
+						{
+							"X": 0,
+							"Y": 0
+						},
+						{
+							"X": 3,
+							"Y": 1.2
+						},
+						{
+							"X": 20,
+							"Y": 1
+						}
+					]
+				}
+			}
+		},
+		{
+			"ID": "aad611a3a5fedce2",
+			"Name": "FR",
+			"Parent": "6b66e62fa42ca94c",
+			"Active": true,
+			"Tags": [],
+			"Components": {
+				"Transform": {
+					"Translation": [0.9, -0.5, -1.4],
+					"Rotation": [0, 0, 0, 1],
+					"Scale": [1, 1, 1]
+				},
+				"VehicleWheel": {
+					"Radius": 0.4,
+					"Width": 0.3,
+					"SuspensionMinLength": 0.3,
+					"SuspensionMaxLength": 0.5,
+					"SuspensionPreload": 0,
+					"SpringFrequency": 1.5,
+					"SpringDamping": 0.5,
+					"MaxSteerAngle": 35,
+					"MaxBrakeTorque": 1500,
+					"MaxHandBrakeTorque": 4000,
+					"Inertia": 0.9,
+					"AngularDamping": 0.2,
+					"LongitudinalFriction": [
+						{
+							"X": 0,
+							"Y": 0
+						},
+						{
+							"X": 0.06,
+							"Y": 1.2
+						},
+						{
+							"X": 0.2,
+							"Y": 1
+						}
+					],
+					"LateralFriction": [
+						{
+							"X": 0,
+							"Y": 0
+						},
+						{
+							"X": 3,
+							"Y": 1.2
+						},
+						{
+							"X": 20,
+							"Y": 1
+						}
+					]
+				}
+			}
+		},
+		{
+			"ID": "96d490ad567aaf51",
+			"Name": "RL",
+			"Parent": "6b66e62fa42ca94c",
+			"Active": true,
+			"Tags": [],
+			"Components": {
+				"Transform": {
+					"Translation": [-0.9, -0.5, 1.4],
+					"Rotation": [0, 0, 0, 1],
+					"Scale": [1, 1, 1]
+				},
+				"VehicleWheel": {
+					"Radius": 0.4,
+					"Width": 0.3,
+					"SuspensionMinLength": 0.3,
+					"SuspensionMaxLength": 0.5,
+					"SuspensionPreload": 0,
+					"SpringFrequency": 1.5,
+					"SpringDamping": 0.5,
+					"MaxSteerAngle": 0,
+					"MaxBrakeTorque": 1500,
+					"MaxHandBrakeTorque": 4000,
+					"Inertia": 0.9,
+					"AngularDamping": 0.2,
+					"LongitudinalFriction": [
+						{
+							"X": 0,
+							"Y": 0
+						},
+						{
+							"X": 0.06,
+							"Y": 1.2
+						},
+						{
+							"X": 0.2,
+							"Y": 1
+						}
+					],
+					"LateralFriction": [
+						{
+							"X": 0,
+							"Y": 0
+						},
+						{
+							"X": 3,
+							"Y": 1.2
+						},
+						{
+							"X": 20,
+							"Y": 1
+						}
+					]
+				}
+			}
+		},
+		{
+			"ID": "27dd4b05a3d0991b",
+			"Name": "RR",
+			"Parent": "6b66e62fa42ca94c",
+			"Active": true,
+			"Tags": [],
+			"Components": {
+				"Transform": {
+					"Translation": [0.9, -0.5, 1.4],
+					"Rotation": [0, 0, 0, 1],
+					"Scale": [1, 1, 1]
+				},
+				"VehicleWheel": {
+					"Radius": 0.4,
+					"Width": 0.3,
+					"SuspensionMinLength": 0.3,
+					"SuspensionMaxLength": 0.5,
+					"SuspensionPreload": 0,
+					"SpringFrequency": 1.5,
+					"SpringDamping": 0.5,
+					"MaxSteerAngle": 0,
+					"MaxBrakeTorque": 1500,
+					"MaxHandBrakeTorque": 4000,
+					"Inertia": 0.9,
+					"AngularDamping": 0.2,
+					"LongitudinalFriction": [
+						{
+							"X": 0,
+							"Y": 0
+						},
+						{
+							"X": 0.06,
+							"Y": 1.2
+						},
+						{
+							"X": 0.2,
+							"Y": 1
+						}
+					],
+					"LateralFriction": [
+						{
+							"X": 0,
+							"Y": 0
+						},
+						{
+							"X": 3,
+							"Y": 1.2
+						},
+						{
+							"X": 20,
+							"Y": 1
+						}
+					]
+				}
+			}
+		},
+		{
+			"ID": "1ff67570ff239b92",
+			"Name": "BuggyBody",
+			"Parent": "6b66e62fa42ca94c",
+			"Active": true,
+			"Tags": [],
+			"Components": {
+				"Transform": {
+					"Translation": [0, 0, 0],
+					"Rotation": [0, 0, 0, 1],
+					"Scale": [1.8, 0.5, 4]
+				},
+				"MeshRenderer": {
+					"Mesh": "0000000000000101",
+					"Materials": [],
+					"CastShadows": true,
+					"ReceiveShadows": true,
+					"Visible": true
+				}
+			}
+		},
+		{
+			"ID": "7af52ff14c207a32",
+			"Name": "Seat",
+			"Parent": "6b66e62fa42ca94c",
+			"Active": true,
+			"Tags": [],
+			"Components": {
+				"Transform": {
+					"Translation": [0, 0.25, 0.8],
+					"Rotation": [0, 0, 0, 1],
+					"Scale": [1, 1, 1]
+				}
+			}
+		},
+		{
+			"ID": "9fdab4f3354347f1",
+			"Name": "ExitLeft",
+			"Parent": "6b66e62fa42ca94c",
+			"Active": true,
+			"Tags": [],
+			"Components": {
+				"Transform": {
+					"Translation": [-1.8, -0.6, 0.8],
+					"Rotation": [0, 0, 0, 1],
+					"Scale": [1, 1, 1]
+				}
+			}
+		},
+		{
+			"ID": "92472af65bf19d47",
+			"Name": "ExitRight",
+			"Parent": "6b66e62fa42ca94c",
+			"Active": true,
+			"Tags": [],
+			"Components": {
+				"Transform": {
+					"Translation": [1.8, -0.6, 0.8],
+					"Rotation": [0, 0, 0, 1],
+					"Scale": [1, 1, 1]
+				}
+			}
+		},
+		{
+			"ID": "2086fd49ead936fb",
+			"Name": "ExitBack",
+			"Parent": "6b66e62fa42ca94c",
+			"Active": true,
+			"Tags": [],
+			"Components": {
+				"Transform": {
+					"Translation": [0, -0.6, 3.2],
+					"Rotation": [0, 0, 0, 1],
+					"Scale": [1, 1, 1]
+				}
+			}
+		},
+		{
+			"ID": "477e4628f3aa8423",
+			"Name": "DoorLeft",
+			"Parent": "6b66e62fa42ca94c",
+			"Active": true,
+			"Tags": [],
+			"Components": {
+				"Transform": {
+					"Translation": [-1.8, 0.4, 0.8],
+					"Rotation": [0, 0, 0, 1],
+					"Scale": [1, 1, 1]
+				},
+				"BoxCollider": {
+					"HalfExtents": [0.6, 1, 0.6],
+					"Offset": [0, 0, 0],
+					"Rotation": [0, 0, 0, 1],
+					"IsTrigger": true
+				}
+			}
+		},
+		{
+			"ID": "7be3e748895d6131",
+			"Name": "DoorRight",
+			"Parent": "6b66e62fa42ca94c",
+			"Active": true,
+			"Tags": [],
+			"Components": {
+				"Transform": {
+					"Translation": [1.8, 0.4, 0.8],
+					"Rotation": [0, 0, 0, 1],
+					"Scale": [1, 1, 1]
+				},
+				"BoxCollider": {
+					"HalfExtents": [0.6, 1, 0.6],
+					"Offset": [0, 0, 0],
+					"Rotation": [0, 0, 0, 1],
+					"IsTrigger": true
+				}
+			}
+		},
+		{
+			"ID": "1721ec41309e6c07",
+			"Name": "Cartographer",
+			"Parent": null,
+			"Active": true,
+			"Tags": [],
+			"Components": {
+				"Transform": {
+					"Translation": [-12.5, 0.22, 91],
+					"Rotation": [0, 0, 0, 1],
+					"Scale": [1, 1, 1]
+				},
+				"CharacterController": {
+					"Height": 1.7,
+					"Radius": 0.3,
+					"MaxSlopeAngle": 45,
+					"StepHeight": 0.3,
+					"Mass": 70,
+					"GravityFactor": 1,
+					"Layer": "Character",
+					"InheritGroundVelocity": false,
+					"RideGround": true
+				},
+				"Script": {
+					"Scripts": [
+						{
+							"Script": "0c6949288f192e63",
+							"Fields": {},
+							"ExecutionOrder": 0
+						}
+					]
+				}
+			}
+		},
+		{
+			"ID": "c442ac7045f8e316",
+			"Name": "Raft",
+			"Parent": null,
+			"Active": true,
+			"Tags": [],
+			"Components": {
+				"Transform": {
+					"Translation": [1.05, 0.14, 40],
+					"Rotation": [0, 0, 0, 1],
+					"Scale": [1, 1, 1]
+				},
+				"RigidBody": {
+					"Type": "Dynamic",
+					"Mass": 60,
+					"Friction": 0.5,
+					"Restitution": 0,
+					"LinearDamping": 0.05,
+					"AngularDamping": 0.05,
+					"GravityFactor": 1,
+					"MotionQuality": "Discrete",
+					"AllowSleeping": false,
+					"LockTranslation": [false, false, false],
+					"LockRotation": [false, false, false],
+					"Layer": "Default",
+					"MaxLinearVelocity": 500,
+					"MaxAngularVelocity": 47.12,
+					"EnhancedInternalEdgeRemoval": false,
+					"InitialLinearVelocity": [0, 0, 0],
+					"InitialAngularVelocity": [0, 0, 0]
+				},
+				"BoxCollider": {
+					"HalfExtents": [1, 0.15, 1.5],
+					"Offset": [0, 0, 0],
+					"Rotation": [0, 0, 0, 1],
+					"IsTrigger": false
+				},
+				"Buoyancy": {
+					"Water": null,
+					"BuoyancyScale": 1,
+					"LinearDrag": 0.1,
+					"AngularDrag": 0.05
+				}
+			}
+		},
+		{
+			"ID": "d0b314d01cd77407",
+			"Name": "RaftDeck",
+			"Parent": "c442ac7045f8e316",
+			"Active": true,
+			"Tags": [],
+			"Components": {
+				"Transform": {
+					"Translation": [0, 0, 0],
+					"Rotation": [0, 0, 0, 1],
+					"Scale": [2, 0.3, 3]
+				},
+				"MeshRenderer": {
+					"Mesh": "0000000000000101",
+					"Materials": [],
+					"CastShadows": true,
+					"ReceiveShadows": true,
+					"Visible": true
+				}
+			}
+		},
+		{
+			"ID": "4fd98b58d294e2df",
+			"Name": "Boarder",
+			"Parent": null,
+			"Active": true,
+			"Tags": [],
+			"Components": {
+				"Transform": {
+					"Translation": [-1.5, 0.22, 40],
+					"Rotation": [0, 0, 0, 1],
+					"Scale": [1, 1, 1]
+				},
+				"CharacterController": {
+					"Height": 1.8,
+					"Radius": 0.3,
+					"MaxSlopeAngle": 45,
+					"StepHeight": 0.3,
+					"Mass": 70,
+					"GravityFactor": 1,
+					"Layer": "Character",
+					"InheritGroundVelocity": false,
+					"RideGround": true
+				}
+			}
+		},
+		{
+			"ID": "118882e7b767452e",
+			"Name": "Barrel",
+			"Parent": null,
+			"Active": true,
+			"Tags": [],
+			"Components": {
+				"Transform": {
+					"Translation": [0.25, 0.169, 55],
+					"Rotation": [0, 0, 0, 1],
+					"Scale": [0.4, 0.4, 0.4]
+				},
+				"MeshRenderer": {
+					"Mesh": "0000000000000101",
+					"Materials": [],
+					"CastShadows": true,
+					"ReceiveShadows": true,
+					"Visible": true
+				},
+				"RigidBody": {
+					"Type": "Dynamic",
+					"Mass": 5,
+					"Friction": 0.5,
+					"Restitution": 0,
+					"LinearDamping": 0.05,
+					"AngularDamping": 0.05,
+					"GravityFactor": 1,
+					"MotionQuality": "Discrete",
+					"AllowSleeping": false,
+					"LockTranslation": [false, false, false],
+					"LockRotation": [false, false, false],
+					"Layer": "Default",
+					"MaxLinearVelocity": 500,
+					"MaxAngularVelocity": 47.12,
+					"EnhancedInternalEdgeRemoval": false,
+					"InitialLinearVelocity": [0, 0, 0],
+					"InitialAngularVelocity": [0, 0, 0]
+				},
+				"BoxCollider": {
+					"HalfExtents": [0.5, 0.5, 0.5],
+					"Offset": [0, 0, 0],
+					"Rotation": [0, 0, 0, 1],
+					"IsTrigger": false
+				},
+				"Buoyancy": {
+					"Water": null,
+					"BuoyancyScale": 1,
+					"LinearDrag": 2,
+					"AngularDrag": 0.05
+				}
+			}
+		},
+		{
+			"ID": "8bdf81e95f2fd91c",
+			"Name": "Pusher",
+			"Parent": null,
+			"Active": true,
+			"Tags": [],
+			"Components": {
+				"Transform": {
+					"Translation": [-1.5, 0.22, 55],
+					"Rotation": [0, 0, 0, 1],
+					"Scale": [1, 1, 1]
+				},
+				"CharacterController": {
+					"Height": 1.8,
+					"Radius": 0.3,
+					"MaxSlopeAngle": 45,
+					"StepHeight": 0.3,
+					"Mass": 70,
+					"GravityFactor": 1,
+					"Layer": "Character",
+					"InheritGroundVelocity": false,
+					"RideGround": true
+				}
+			}
+		}
+	]
+}

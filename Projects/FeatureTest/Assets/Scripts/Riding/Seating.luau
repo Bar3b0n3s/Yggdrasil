@@ -1,0 +1,79 @@
+--!strict
+local Seating = {}
+
+-- The CharacterController fields a game sets, kept while the character is seated.
+local FIELDS = { "Height", "Radius", "MaxSlopeAngle", "StepHeight", "Mass", "GravityFactor", "Layer", "InheritGroundVelocity", "RideGround" }
+local COLLIDERS = { "BoxCollider", "SphereCollider", "CapsuleCollider", "MeshCollider" }
+
+-- A hit names the collider entity, not which of its colliders: it is a trigger only when every collider it holds is one.
+local function isTrigger(entity: Entity): boolean
+	local found = false
+	for _, name in COLLIDERS do
+		local collider = (entity :: any)[name]
+		if collider ~= nil then
+			if not collider.IsTrigger then
+				return false
+			end
+			found = true
+		end
+	end
+	return found
+end
+
+-- Step 1: out of the physics, under the seat. Returns the kept fields for Stand.
+function Seating.Sit(character: Entity, seat: Entity): { [string]: any }
+	local controller = character.CharacterController :: any
+	local kept = {}
+	for _, field in FIELDS do
+		kept[field] = controller[field]
+	end
+	character:RemoveComponent("CharacterController")
+	character:SetParent(seat, false)
+	character.Transform.Translation = vector.zero
+	character.Transform.Rotation = Quat.Identity()
+	return kept
+end
+
+-- Step 3's check: the ground under the first exit point with room for the capsule there, triggers left out.
+function Seating.FindExit(exits: { Entity }, kept: { [string]: any }, clearance: number): vector?
+	local up = vector.create(0, 1, 0)
+	for _, exit in exits do
+		local ground: vector? = nil
+		for _, hit in Physics.RaycastAll(exit.Transform.WorldPosition + up, -up, 3) do
+			if not isTrigger(hit.Entity) then
+				ground = hit.Point
+				break
+			end
+		end
+		if ground ~= nil then
+			local free = true
+			for _, other in Physics.OverlapCapsule(ground + up * clearance, kept.Height, kept.Radius) do
+				if not isTrigger(other) then
+					free = false
+					break
+				end
+			end
+			if free then
+				return ground
+			end
+		end
+	end
+	return nil
+end
+
+-- Step 3: back in the world, upright and facing the seat's heading; false when no exit point is free.
+function Seating.Stand(character: Entity, exits: { Entity }, kept: { [string]: any }, clearance: number): boolean
+	local ground = Seating.FindExit(exits, kept, clearance)
+	if ground == nil then
+		return false
+	end
+	local turn = character.Transform.WorldRotation
+	local yaw = if math.abs(turn.y) + math.abs(turn.w) > 1e-6 then Quat.New(0, turn.y, 0, turn.w):Normalized() else Quat.Identity()
+	character:SetParent(nil, false)
+	character.Transform.Translation = ground + vector.create(0, clearance, 0)
+	character.Transform.Rotation = yaw
+	character:AddComponent("CharacterController", kept)
+	return true
+end
+
+return Seating

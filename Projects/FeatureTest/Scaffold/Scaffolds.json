@@ -761,6 +761,16 @@
 			]
 		},
 		{
+			"File": "Riding.jsonl",
+			"IdSeed": 5201,
+			"Renderer": "none"
+		},
+		{
+			"File": "RidingReplay.jsonl",
+			"IdSeed": 5202,
+			"Renderer": "none"
+		},
+		{
 			"File": "Suites.jsonl",
 			"IdSeed": 1515,
 			"Renderer": "none"

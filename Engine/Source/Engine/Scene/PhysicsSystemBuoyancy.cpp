@@ -101,13 +101,19 @@ namespace Engine {
 		// one per collider) that this tick does not (its Buoyancy removed or disabled, skipped as invalid, the scene without
 		// any) takes one application on no plane, which submerges nothing, applies no impulse and clears its float capacity,
 		// so the water no longer holds it for a character. A sleeping body the wake rule skips is applied as before and keeps
-		// its capacity. The applications are independent of each other, so their order (the owners' UUIDs) changes nothing.
-		const auto clearDropped = [this, deltaTime](const std::map<UUID, PhysicsBuoyancyEntry>& applied)
+		// its capacity. The owners the last tick applied are listed before the loop below moves their entries out (an owner
+		// skipped as invalid has had its entry moved by then). The applications are independent of each other, so their order
+		// (the owners' UUIDs) changes nothing.
+		std::vector<UUID> appliedLastTick;
+		for (const auto& [id, entry] : Buoyancy)
 		{
-			for (const auto& [id, entry] : Buoyancy)
+			if (!entry.Planes.empty())
+				appliedLastTick.push_back(id);
+		}
+		const auto clearDropped = [this, deltaTime, &appliedLastTick](const std::map<UUID, PhysicsBuoyancyEntry>& applied)
+		{
+			for (const UUID id : appliedLastTick)
 			{
-				if (entry.Planes.empty())
-					continue;
 				if (const auto kept = applied.find(id); kept != applied.end() && !kept->second.Planes.empty())
 					continue;
 				const auto handle = BodiesByOwner.find({ id, PhysicsBodyOrigin::RigidBody });

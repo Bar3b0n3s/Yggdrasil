@@ -3812,7 +3812,7 @@
 		},
 		{
 			"Path": "Assets/Scenes/CharacterDebris.scene",
-			"XXH64": "3c3e5fd1b0fe34c1",
+			"XXH64": "17a2139e75996fb2",
 			"Method": "scene.save",
 			"RequestId": 5,
 			"Client": "batch",
@@ -3828,7 +3828,7 @@
 		},
 		{
 			"Path": "Assets/Scenes/CharacterMoves.scene",
-			"XXH64": "9c2c6d368b139d82",
+			"XXH64": "de61f20cc35bd880",
 			"Method": "scene.save",
 			"RequestId": 8,
 			"Client": "batch",
@@ -3860,7 +3860,7 @@
 		},
 		{
 			"Path": "Assets/Scenes/Components.scene",
-			"XXH64": "d72c716dedb61b62",
+			"XXH64": "9b31beb3f32d7d12",
 			"Method": "scene.save",
 			"RequestId": 16,
 			"Client": "batch",
@@ -4116,7 +4116,7 @@
 		},
 		{
 			"Path": "Assets/Scenes/Foliage.scene",
-			"XXH64": "2791c1ed815c46a5",
+			"XXH64": "d381968c999fa4c3",
 			"Method": "scene.save",
 			"RequestId": 22,
 			"Client": "batch",
@@ -5316,7 +5316,7 @@
 		},
 		{
 			"Path": "Assets/Scenes/Physics.scene",
-			"XXH64": "ccee29c1f251685b",
+			"XXH64": "87b90fa19628c2c7",
 			"Method": "scene.save",
 			"RequestId": 3,
 			"Client": "batch",
@@ -5443,6 +5443,22 @@
 			"TranscriptLine": null
 		},
 		{
+			"Path": "Assets/Scenes/Riding.scene",
+			"XXH64": "03289e0e688aa623",
+			"Method": "scene.save",
+			"RequestId": 7,
+			"Client": "batch",
+			"TranscriptLine": null
+		},
+		{
+			"Path": "Assets/Scenes/Riding.scene.meta",
+			"XXH64": "4f2f5e3ab8af9d5d",
+			"Method": "edit.batch",
+			"RequestId": 6,
+			"Client": "batch",
+			"TranscriptLine": null
+		},
+		{
 			"Path": "Assets/Scenes/SaveData.scene",
 			"XXH64": "212fa9f5473b5595",
 			"Method": "scene.save",
@@ -5492,7 +5508,7 @@
 		},
 		{
 			"Path": "Assets/Scenes/Scripting.scene",
-			"XXH64": "af4392034229d07a",
+			"XXH64": "e3bbcfb9a876bca2",
 			"Method": "scene.save",
 			"RequestId": 46,
 			"Client": "batch",
@@ -5652,7 +5668,7 @@
 		},
 		{
 			"Path": "Assets/Scenes/Surfaces.scene",
-			"XXH64": "90db7d96a175a489",
+			"XXH64": "7f33ba451e98cc8f",
 			"Method": "scene.save",
 			"RequestId": 6,
 			"Client": "batch",
@@ -6707,6 +6723,70 @@
 			"TranscriptLine": null
 		},
 		{
+			"Path": "Assets/Scripts/Riding/Cartographer.luau",
+			"XXH64": "4537f6d980828d60",
+			"Method": "script.write",
+			"RequestId": 2,
+			"Client": "batch",
+			"TranscriptLine": null
+		},
+		{
+			"Path": "Assets/Scripts/Riding/Cartographer.luau.meta",
+			"XXH64": "4ccfb6720b6007d7",
+			"Method": "script.write",
+			"RequestId": 2,
+			"Client": "batch",
+			"TranscriptLine": null
+		},
+		{
+			"Path": "Assets/Scripts/Riding/Helm.luau",
+			"XXH64": "7157aa5cec7aecf4",
+			"Method": "script.write",
+			"RequestId": 3,
+			"Client": "batch",
+			"TranscriptLine": null
+		},
+		{
+			"Path": "Assets/Scripts/Riding/Helm.luau.meta",
+			"XXH64": "95d8ed50743281e5",
+			"Method": "script.write",
+			"RequestId": 3,
+			"Client": "batch",
+			"TranscriptLine": null
+		},
+		{
+			"Path": "Assets/Scripts/Riding/Seating.luau",
+			"XXH64": "53dc7d6ffe9bbb15",
+			"Method": "script.write",
+			"RequestId": 1,
+			"Client": "batch",
+			"TranscriptLine": null
+		},
+		{
+			"Path": "Assets/Scripts/Riding/Seating.luau.meta",
+			"XXH64": "1dd3b319085c4058",
+			"Method": "script.write",
+			"RequestId": 1,
+			"Client": "batch",
+			"TranscriptLine": null
+		},
+		{
+			"Path": "Assets/Scripts/Riding/Turntable.luau",
+			"XXH64": "257aeef208b781a3",
+			"Method": "script.write",
+			"RequestId": 4,
+			"Client": "batch",
+			"TranscriptLine": null
+		},
+		{
+			"Path": "Assets/Scripts/Riding/Turntable.luau.meta",
+			"XXH64": "a808e9939a6d5e9c",
+			"Method": "script.write",
+			"RequestId": 4,
+			"Client": "batch",
+			"TranscriptLine": null
+		},
+		{
 			"Path": "Assets/Scripts/SaveData/Gate.luau",
 			"XXH64": "4a461778df004485",
 			"Method": "script.write",
@@ -7428,7 +7508,7 @@
 		},
 		{
 			"Path": "Assets/Tests/Api/CharacterController.test.luau",
-			"XXH64": "9fc56fce2010052b",
+			"XXH64": "52c51790d758b03e",
 			"Method": "script.write",
 			"RequestId": 12,
 			"Client": "batch",
@@ -7748,7 +7828,7 @@
 		},
 		{
 			"Path": "Assets/Tests/Api/Physics.test.luau",
-			"XXH64": "b802c550885bbcfd",
+			"XXH64": "fd39b91b14cdc037",
 			"Method": "script.write",
 			"RequestId": 24,
 			"Client": "batch",
@@ -8979,6 +9059,22 @@
 			"TranscriptLine": null
 		},
 		{
+			"Path": "Assets/Tests/Record/Riding.test.luau",
+			"XXH64": "64c00b32903901f4",
+			"Method": "script.write",
+			"RequestId": 1,
+			"Client": "batch",
+			"TranscriptLine": null
+		},
+		{
+			"Path": "Assets/Tests/Record/Riding.test.luau.meta",
+			"XXH64": "3f9b8f6853edddf9",
+			"Method": "script.write",
+			"RequestId": 1,
+			"Client": "batch",
+			"TranscriptLine": null
+		},
+		{
 			"Path": "Assets/Tests/Record/Sprites2D.test.luau",
 			"XXH64": "218869ab2740dccf",
 			"Method": "script.write",
@@ -9076,7 +9172,7 @@
 		},
 		{
 			"Path": "Assets/Tests/Replays/CharacterMoves.replay",
-			"XXH64": "fe820c10faa76549",
+			"XXH64": "1f60d26e3bcd972e",
 			"Method": "test.run",
 			"RequestId": 4,
 			"Client": "batch",
@@ -9124,7 +9220,7 @@
 		},
 		{
 			"Path": "Assets/Tests/Replays/Foliage.replay",
-			"XXH64": "356ee42bb76b3460",
+			"XXH64": "eb182aee01a79664",
 			"Method": "test.run",
 			"RequestId": 4,
 			"Client": "batch",
@@ -9347,6 +9443,22 @@
 			"TranscriptLine": null
 		},
 		{
+			"Path": "Assets/Tests/Replays/Riding.replay",
+			"XXH64": "4e0864ccc34e8f19",
+			"Method": "test.run",
+			"RequestId": 4,
+			"Client": "batch",
+			"TranscriptLine": null
+		},
+		{
+			"Path": "Assets/Tests/Replays/Riding.replay.meta",
+			"XXH64": "48ad1120136de5f1",
+			"Method": "test.run",
+			"RequestId": 4,
+			"Client": "batch",
+			"TranscriptLine": null
+		},
+		{
 			"Path": "Assets/Tests/Replays/SaveData.replay",
 			"XXH64": "d8dd491a96d62e76",
 			"Method": "input.record",
@@ -9444,7 +9556,7 @@
 		},
 		{
 			"Path": "Assets/Tests/Replays/Surfaces.replay",
-			"XXH64": "b356eac8fc264937",
+			"XXH64": "cc4e742a9cc9649d",
 			"Method": "input.record",
 			"RequestId": 3,
 			"Client": "batch",
@@ -9599,6 +9711,22 @@
 			"XXH64": "60cf2286a27a7b3c",
 			"Method": "input.record",
 			"RequestId": 3,
+			"Client": "batch",
+			"TranscriptLine": null
+		},
+		{
+			"Path": "Assets/Tests/Riding/Riding.test.luau",
+			"XXH64": "4e0d1eae4d81888d",
+			"Method": "script.write",
+			"RequestId": 8,
+			"Client": "batch",
+			"TranscriptLine": null
+		},
+		{
+			"Path": "Assets/Tests/Riding/Riding.test.luau.meta",
+			"XXH64": "df441699eeb293ae",
+			"Method": "script.write",
+			"RequestId": 8,
 			"Client": "batch",
 			"TranscriptLine": null
 		},
@@ -10420,7 +10548,7 @@
 		},
 		{
 			"Path": "FeatureTest.eproj",
-			"XXH64": "1f61b7eb0dde7099",
+			"XXH64": "2b98fb37187e182f",
 			"Method": "project.setSettings",
 			"RequestId": 1,
 			"Client": "batch",

@@ -145,14 +145,14 @@ return Script.Define("Crushable", Crushable)
 
 ## Riding and seating
 
-- **Ride a moving deck with `RideGround`** (M55, Skerries' brief S13). A character with `CharacterController.RideGround` on, grounded on a Kinematic body, a Dynamic body at least as heavy as it, or a lighter one that joints or the water hold, rides it: each physics step moves and turns it with the deck (its pose change after the step, so a boat turned by its rudder, pitching on a swell or climbing a ramp carries its crew exactly), and after a jump or a step off it keeps the deck's velocity in the air until it lands, is teleported or makes a free move (`MoveFree`). `Move` is the walk in the deck's frame, so `GetVelocity()` reads it relative to the deck; `GetRideBody()` is the entity whose body it rode in its last step (nil on Static ground, on a loose light body, on another character, in the air). `InheritGroundVelocity` adds nothing while it rides, and keeps its limits elsewhere: on a Dynamic deck that pitches or whose rise slows it falls behind, which `RideGround` does not.
-- **Rafts and dinghies.** A light floating body that the water could float with the character aboard (its `Buoyancy`'s `BuoyancyScale` × the water's `Density` × its whole volume, in kg, at least its mass plus the character's `Mass`) is held by the water: the character steps onto it from a beach or a jetty within `StepHeight` and walks across it, and with `RideGround` rides it. A barrel or a plank too small to float the character stays debris it pushes aside; a light body jointed to one the water holds (a plank fixed on a floating hull) is held too, and moorings (a joint to the world) still hold any light body.
+- **Ride a moving deck with `RideGround`** (M55, Skerries' brief S13). A character with `CharacterController.RideGround` on, grounded on a Kinematic body, a Dynamic body at least as heavy as it, or a lighter one that joints or the water hold, rides it: each physics step moves and turns it with the deck (its pose change after the step, so a boat turned by its rudder, pitching on a swell or climbing a ramp carries its crew exactly), and after a jump or a step off it keeps the deck's velocity in the air until it lands, is teleported or makes a free move (`MoveFree`). `Move` is the walk in the deck's frame, so `GetVelocity()` reads it relative to the deck; `GetRideBody()` is the entity whose body it rode in its last step (nil on Static ground, on a loose light body, on another character and in the air, but for the step that leaves a deck, which it rode). `InheritGroundVelocity` adds nothing while it rides, and keeps its limits elsewhere: on a Dynamic deck that pitches or whose rise slows it falls behind, which `RideGround` does not.
+- **Rafts and dinghies.** A light floating body that the water could float with the character aboard (its `Buoyancy`'s `BuoyancyScale` × the water's `Density` × its whole volume, in kg, at least its mass plus the character's `Mass`) is held by the water: the character steps onto it from a beach or a jetty within `StepHeight` and walks across it, and with `RideGround` rides it. From the water a swimmer (`MoveFree`) whose feet are within `StepHeight` under the deck climbs onto it as onto a jetty, pushing the light raft a little; from deeper the raft's side is a wall the swimmer pushes, so rise over the edge (a free move up until the feet are above the deck, then across) and `Move` once over the deck. A barrel or a plank too small to float the character stays debris it pushes aside; a light body jointed to one the water holds (a plank fixed on a floating hull) is held too, and moorings (a joint to the world) still hold any light body.
 - **The ride is not swept** (an accepted limit): a deck that carries its rider into a jetty overlaps it for a step and the next update pushes it out, and a lift carrying its rider into a ceiling never reports it squeezed.
 
 **Seating** is a recipe, with no engine state: take the character out of the physics while it sits, parent it to the seat, and put it back at the first free exit point.
 1. **Sit.** Keep the `CharacterController` fields the game sets, `RemoveComponent("CharacterController")`, then `SetParent(seat, false)` with the seat's local pose, in that order (a live character under a moving parent simulates in world space and is written back through the parent, so it would not follow the seat). The character, its `Animator` included, follows the seat through the hierarchy and is interpolated as any child of a body.
-2. **Seated.** It has no inner body: triggers, casts and overlaps do not see it, and its `CharacterController` is nil. Its trigger colliders stay its own; give a passenger no solid collider, which would join the vehicle's body and change its mass.
-3. **Stand.** For each exit point in order: a ray down for the ground there (triggers left out), then `Physics.OverlapCapsule(ground + up × clearance, Height, Radius)` with the triggers among its hits left out; the first with no solid hit is free. Then `SetParent(nil, true)`, the ground point, the seat's yaw (the twist about up of its rotation: `Quat.New(0, q.y, 0, q.w):Normalized()`), and `AddComponent("CharacterController", kept)`. The new character is not grounded in its first update. With no free exit point the character stays seated.
+2. **Seated.** It has no inner body: triggers, casts and overlaps do not see it, and its `CharacterController` is nil. Its trigger colliders stay its own; give a passenger no solid collider, which would join the vehicle's body and change its mass. Make the seat an unscaled node: a seated character renders with its seat's scale.
+3. **Stand.** For each exit point in order: a ray down for the ground there (triggers left out), then `Physics.OverlapCapsule(ground + up × clearance, Height, Radius)` with the triggers among its hits left out; the first with no solid hit is free. A hit names the collider entity, not which of its colliders, so a hit is a trigger only when every collider on its entity is one (a crate without its own `RigidBody`, holding a solid box and an interaction trigger, blocks). Then `SetParent(nil, false)` (the character keeps its own scale, not the seat's), the ground point, the seat's yaw (the twist about up of its rotation: `Quat.New(0, q.y, 0, q.w):Normalized()`), and `AddComponent("CharacterController", kept)`. The new character is not grounded in its first update. With no free exit point the character stays seated.
 4. **A seat that goes** (its vehicle destroyed, or its island unloaded, which leaves a seated world character at the world's root where the seat last was): the script sees its seat gone and stands by step 3 from where the character is.
 
 Seating changes the hierarchy, so the next physics step recomposes the scene once; the vehicle keeps its body and its drive. `Physics.OverlapCapsule(base, height, radius, rotation?, layerMask?)` takes a `CharacterController`'s capsule: standing on `base` along the rotation's up axis, `height` its total height (above twice `radius`).
@@ -165,14 +165,19 @@ local Seating = {}
 local FIELDS = { "Height", "Radius", "MaxSlopeAngle", "StepHeight", "Mass", "GravityFactor", "Layer", "InheritGroundVelocity", "RideGround" }
 local COLLIDERS = { "BoxCollider", "SphereCollider", "CapsuleCollider", "MeshCollider" }
 
+-- A hit names the collider entity, not which of its colliders: it is a trigger only when every collider it holds is one.
 local function isTrigger(entity: Entity): boolean
+	local found = false
 	for _, name in COLLIDERS do
 		local collider = (entity :: any)[name]
-		if collider ~= nil and collider.IsTrigger then
-			return true
+		if collider ~= nil then
+			if not collider.IsTrigger then
+				return false
+			end
+			found = true
 		end
 	end
-	return false
+	return found
 end
 
 -- Step 1: out of the physics, under the seat. Returns the kept fields for Stand.
@@ -224,7 +229,7 @@ function Seating.Stand(character: Entity, exits: { Entity }, kept: { [string]: a
 	end
 	local turn = character.Transform.WorldRotation
 	local yaw = if math.abs(turn.y) + math.abs(turn.w) > 1e-6 then Quat.New(0, turn.y, 0, turn.w):Normalized() else Quat.Identity()
-	character:SetParent(nil, true)
+	character:SetParent(nil, false)
 	character.Transform.Translation = ground + vector.create(0, clearance, 0)
 	character.Transform.Rotation = yaw
 	character:AddComponent("CharacterController", kept)

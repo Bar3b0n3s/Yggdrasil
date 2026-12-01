@@ -11,6 +11,7 @@
 #include "Engine/Scene/Components/TransformComponent.h"
 #include "Engine/Scene/Components/WaterComponent.h"
 #include "Engine/Scene/Scene.h"
+#include "Engine/Scene/WaterValidation.h"
 #include "Support/PhysicsTestScene.h"
 #include "Support/SubSceneTestWorld.h"
 
@@ -326,13 +327,23 @@ namespace Engine {
 		// W55.2 (Docs/Decisions/0075-m55-riding-and-seating.md decision 3E): a 60 kg raft afloat on a still sea, lighter than
 		// the character but able to float it, its translation locked but for its height (so a push cannot move it) and a
 		// shelf under it at its draft (so it stays where it floats without buoyancy). With its Buoyancy the character walks
-		// from the beach up onto it; its Buoyancy removed before the character reaches it, item 4c clears its capacity and the
-		// raft is loose debris, a wall the character stops against.
+		// from the beach up onto it. Once item 4c stops applying it before the character reaches it, it clears its capacity
+		// and the raft is loose debris, a wall the character stops against: its Buoyancy removed as the scene's only one (the
+		// scene without any), removed beside a floating barrel's (the end of item 4c's loop), or skipped as invalid when its
+		// Water names an entity without a Water (the W55.2 review's finding 1: that skip had moved the raft's last entry out of
+		// the map the clearing read).
 		TEST_CASE("PhysicsSystem: a body whose Buoyancy is removed is no longer held by the water")
 		{
-			for (const bool removed : { false, true })
+			enum class Change : uint8_t
 			{
-				CAPTURE(removed);
+				Kept,
+				RemovedAlone,
+				RemovedBesideAnother,
+				Invalid
+			};
+			for (const Change change : { Change::Kept, Change::RemovedAlone, Change::RemovedBesideAnother, Change::Invalid })
+			{
+				CAPTURE(static_cast<int>(change));
 				Test::SceneTestFixture fixture;
 				Scene& scene = fixture.GetScene();
 				scene.CreateEntity("Sea").AddComponent<WaterComponent>(WaterComponent{});
@@ -346,18 +357,37 @@ namespace Engine {
 					body.LockRotation = glm::bvec3(true);
 				});
 				raft.AddComponent<BuoyancyComponent>();
+				if (change != Change::RemovedAlone)
+				{
+					// A 5 kg barrel afloat beyond the raft's far side, out of the walker's way.
+					Entity barrel = Test::AddBoxBody(scene, "Barrel", glm::vec3(3.5f, 0.17f, 3.0f), glm::vec3(0.2f), BodyType::Dynamic);
+					Test::PatchRigidBody(barrel, [](RigidBodyComponent& body)
+					{
+						body.Mass = 5.0f;
+					});
+					barrel.AddComponent<BuoyancyComponent>();
+				}
 				Entity player = scene.CreateEntity("Player");
 				player.Patch<TransformComponent>([](TransformComponent& transform)
 				{
 					transform.Translation = glm::vec3(-1.5f, 0.25f, 0.0f);
 				});
 				player.AddComponent<CharacterControllerComponent>(CharacterControllerComponent{ .RideGround = true });
-				FixedActions walker([removed](PlaySession& session, uint64_t tick)
+				FixedActions walker([change](PlaySession& session, uint64_t tick)
 				{
-					if (removed && tick == 30)
-						session.GetScene().FindEntityByPath("/Raft").RemoveComponent<BuoyancyComponent>();
+					Scene& play = session.GetScene();
+					if (tick == 30 && (change == Change::RemovedAlone || change == Change::RemovedBesideAnother))
+						play.FindEntityByPath("/Raft").RemoveComponent<BuoyancyComponent>();
+					if (tick == 30 && change == Change::Invalid)
+					{
+						const UUID beach = Test::GetEntityId(play, "/Beach");
+						play.FindEntityByPath("/Raft").Patch<BuoyancyComponent>([beach](BuoyancyComponent& buoyancy)
+						{
+							buoyancy.Water = beach;
+						});
+					}
 					if (tick >= 60)
-						REQUIRE(session.GetPhysics().MoveCharacter(Test::GetEntityId(session.GetScene(), "/Player"), glm::vec3(2.0f, 0.0f, 0.0f)).has_value());
+						REQUIRE(session.GetPhysics().MoveCharacter(Test::GetEntityId(play, "/Player"), glm::vec3(2.0f, 0.0f, 0.0f)).has_value());
 				});
 				Scope<PlaySession> session = StartRidingSession(fixture, &walker);
 				const UUID raftId = Test::GetEntityId(session->GetScene(), "/Raft");
@@ -367,8 +397,16 @@ namespace Engine {
 					session->Tick();
 					stoodOn = stoodOn || GetPlayerState(*session).GroundCollider == raftId;
 				}
-				CHECK(stoodOn == !removed);
-				CHECK((GetPlayerPose(*session).Position.x > 0.5f) == !removed);
+				const bool held = change == Change::Kept;
+				CHECK(stoodOn == held);
+				CHECK((GetPlayerPose(*session).Position.x > 0.5f) == held);
+				if (change == Change::Invalid)
+				{
+					CHECK(std::ranges::count_if(session->GetPhysics().GetDiagnostics(), [raftId](const PhysicsDiagnostic& diagnostic)
+					{
+						return diagnostic.Entity == raftId && diagnostic.Code == PhysicsBuoyancyInvalidCode;
+					}) == 1);
+				}
 			}
 		}
 

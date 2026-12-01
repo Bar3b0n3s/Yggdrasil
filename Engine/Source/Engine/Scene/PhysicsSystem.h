@@ -759,19 +759,18 @@ namespace Engine {
 		[[nodiscard]] PhysicsSystemStats GetStats() const;
 		// Appends the physics state to the session's state hash (§5.1 "+ physics velocities at runtime", PlaySession::
 		// ComputeStateHash): for every created body and character in canonical order of its owner (and origin), the owner's
-		// UUID, the body's position, rotation, linear and angular velocity (as the bit patterns of their floats, little
-		// endian) and its sleeping flag, and for a character then (M55, Docs/Decisions/0075-m55-riding-and-seating.md decision
-		// 3C) its air momentum (CharacterController::GetRide, three floats). A scene without bodies appends nothing, so its hash
-		// stays that of M7. M37 (Docs/
-		// Decisions/0054-m37-joints.md decision 5): then the joint part, for every joint whose frames the session keeps, in
-		// canonical order of its entity: the entity's UUID and the bits of its two kept frames (point, axis and normal on the
-		// joint's body, then on the connected body); nothing without one, so a scene without joints hashes as before. M44
-		// (Docs/Decisions/0062-m44-wheeled-vehicles.md decision 3): then the vehicle part, for every vehicle whose wheel frames
-		// the session keeps, in canonical order of its entity: the entity's UUID, each kept frame in UUID order of its wheel (the
-		// wheel's UUID and the bits of its centre, up and forward), and while it is in force its engine's, transmission's and
-		// wheels' state (PhysicsWorld::AppendVehicleState); then each placed wheel's authored pose in UUID order of its wheel
-		// (its UUID and the bits of its local Translation and Rotation); nothing without either, so a scene without vehicles
-		// hashes as before.
+		// UUID, the body's position, rotation, linear and angular velocity (as the bit patterns of their floats, little endian)
+		// and its sleeping flag, and for a character then (M55, Docs/Decisions/0075-m55-riding-and-seating.md decision 3C) its
+		// air momentum (CharacterController::GetRide, three floats). A scene without bodies appends nothing, so its hash stays
+		// that of M7. M37 (Docs/Decisions/0054-m37-joints.md decision 5): then the joint part, for every joint whose frames the
+		// session keeps, in canonical order of its entity: the entity's UUID and the bits of its two kept frames (point, axis
+		// and normal on the joint's body, then on the connected body); nothing without one, so a scene without joints hashes as
+		// before. M44 (Docs/Decisions/0062-m44-wheeled-vehicles.md decision 3): then the vehicle part, for every vehicle whose
+		// wheel frames the session keeps, in canonical order of its entity: the entity's UUID, each kept frame in UUID order of
+		// its wheel (the wheel's UUID and the bits of its centre, up and forward), and while it is in force its engine's,
+		// transmission's and wheels' state (PhysicsWorld::AppendVehicleState); then each placed wheel's authored pose in UUID
+		// order of its wheel (its UUID and the bits of its local Translation and Rotation); nothing without either, so a scene
+		// without vehicles hashes as before.
 		void AppendStateHash(XXH64Hasher& hasher) const;
 
 		// --- Joints (M37, Docs/Decisions/0054-m37-joints.md; Scene/PhysicsSystemJoints.cpp) ---------------------------------

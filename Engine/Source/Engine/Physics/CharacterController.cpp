@@ -95,19 +95,22 @@
 // controller's own walk-stairs step runs as for any update. A grounded one computes exactly what a Walk update does.
 // GetLastMove reports which of the two the update was.
 //
-// Riding (M55, Docs/Decisions/0075-m55-riding-and-seating.md decision 3B; CharacterController.h's "Riding"). As an update
-// begins, the ground of the last update is ridden when RideGround is on, no teleport came since, Jolt stands the character
-// on it (OnGround), it is rideable (State::IsRideable) and the character is not leaving it: relative to the body alone when
-// the last Ride left the character on it (its velocity is then the deck's frame's), else relative to the body's velocity, as
-// the update's own grounded test. The recorder then reports the body at rest for the update (SetRiddenBody), the update's
-// ground velocity is its collider surface's alone, and the update records the body's pose and the character's after it
-// (State::PendingRide). Ride, after the world step, moves the character rigidly with the body's pose change, in double
-// precision, and turns its rotation by the change's twist about up, the normalized (w, 0, y, 0): an algebraic projection, no
-// transcendental function. A ride that ended in the air sets the take-off: the ride's velocity at the base over the step,
-// its vertical part added to the character's velocity and its horizontal part kept as air momentum (State::AirMomentum),
-// which a Walk update in the air adds to its step's horizontal velocity; it ends at an update that ends grounded, a free
-// move and a teleport. The pose change is the world step's alone: the session moves and teleports bodies before the
-// characters update (PhysicsSystem.h's items 3 and 4), after which the update records the body's pose.
+// Riding (M55, Docs/Decisions/0075-m55-riding-and-seating.md decision 3B; CharacterController.h's "Riding"). As an
+// update begins, the ground of the last update is ridden when RideGround is on, no teleport came since, Jolt stands the
+// character on it (OnGround), it is rideable (State::IsRideable) and the character is not leaving it: relative to the
+// body alone when the last Ride left the character on it (its velocity is then the deck's frame's), else relative to
+// the body's velocity (none for a light body, whose velocity an update never gives), as the update's own grounded test.
+// The recorder then reports every moving body in the ridden body's frame for the update (SetRiddenBody with the body's
+// velocity, spin and centre of mass): the body and whatever moves with it at rest, Static bodies and characters' inner
+// bodies at their zero velocity. The update's ground velocity is its collider surface's alone, and the update records
+// the body's pose and the character's after it (State::PendingRide). Ride, after the world step, moves the character
+// rigidly with the body's pose change, in double precision, and turns its rotation by the change's twist about up, the
+// normalized (w, 0, y, 0): an algebraic projection, no transcendental function. A ride that ended in the air sets the
+// take-off: the ride's velocity at the base over the step, its vertical part added to the character's velocity and its
+// horizontal part kept as air momentum (State::AirMomentum), which a Walk update in the air adds to its step's
+// horizontal velocity; it ends at an update that ends grounded, a free move and a teleport. The pose change is the
+// world step's alone: the session moves and teleports bodies before the characters update (PhysicsSystem.h's items 3
+// and 4), after which the update records the body's pose.
 //
 // Range. A character never leaves the range physics places bodies in (IsPlaceablePhysicsPose): an update that would
 // carry it beyond MaxPhysicsCoordinate leaves it where it was, with no velocity, and logs a warning once per controller.
