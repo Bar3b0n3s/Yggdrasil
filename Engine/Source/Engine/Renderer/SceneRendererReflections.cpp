@@ -386,6 +386,13 @@ namespace Engine {
 			// The clears, the prepass and the terrains' prepass.
 			recording.BeginPass(row, &commandList);
 			RenderPassCounters counters;
+			// ADR 0073 item 2 (Docs/Decisions/0073-phase-10-setup-follow-ups.md), as SkyLightingPass::RecordLuts does for the
+			// sky: the reflection, written a level at a time (this clear and the mirror view into level 0, the chain into the
+			// others), is first held in its kept state, ShaderResource, as a whole, so each level moves out of a defined state,
+			// after the work recorded before it, never a level at a time out of the undefined layout of a target created since
+			// its last command list. A target an earlier command list used is in that state already, so this records nothing.
+			commandList.setTextureState(slot.Color, nvrhi::AllSubresources, nvrhi::ResourceStates::ShaderResource);
+			commandList.commitBarriers();
 			const glm::vec3 clearColor = slot.Camera.ClearColor;
 			commandList.clearTextureFloat(slot.Color, nvrhi::TextureSubresourceSet(0, 1, 0, 1), nvrhi::Color(clearColor.r, clearColor.g, clearColor.b, 1.0f));
 			if (scratchCleared[slot.Scratch] == 0)

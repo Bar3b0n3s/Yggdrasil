@@ -1,11 +1,13 @@
 #include "EnginePCH.h"
 #include "Engine/Renderer/EnvironmentBaker.h"
 
+#include "Engine/Core/Assert.h"
 #include "Engine/Core/Error.h"
 #include "Engine/Graphics/CommandListRecording.h"
 #include "Engine/Graphics/FramePacer.h"
 #include "Engine/Graphics/GpuRecreation.h"
 #include "Engine/Graphics/GraphicsDevice.h"
+#include "Engine/Graphics/GraphicsSpecification.h"
 #include "Engine/Graphics/Image.h"
 #include "Engine/Graphics/Readback.h"
 #include "Shared/EnvironmentBakeConstants.h"
@@ -344,6 +346,8 @@ namespace Engine {
 		nvrhi::SamplerHandle LinearClamp{};       // trilinear, for the prefilter's cube reads
 		// M18 (C18.3, decision 26): the baker's registration with its device's recreation registry (Create).
 		GpuRecreationRegistration Recreation{};
+		// ADR 0073 item 2: SetCommandListWrapper's function, empty outside its tests.
+		CommandListWrapper Wrapper{};
 
 		// The bake's pipelines and its sampler, kept only when every creation succeeds (Create, and Recreate after a device
 		// loss).
@@ -443,6 +447,12 @@ namespace Engine {
 	bool EnvironmentBaker::IsDeviceLost() const
 	{
 		return m_State->Device->IsLost();
+	}
+
+	void EnvironmentBaker::SetCommandListWrapper(CommandListWrapper wrap)
+	{
+		ENGINE_CORE_ASSERT(GpuTestHooksEnabled || !wrap, "the bake's command-list wrapper does not exist in Dist");
+		m_State->Wrapper = std::move(wrap);
 	}
 
 	Result<EnvironmentData> EnvironmentBaker::BakeWithOptions(const EnvironmentBakeInput& input, const EnvironmentBakeOptions& options)
@@ -577,19 +587,27 @@ namespace Engine {
 		}
 
 		CommandListRecording recording(device, *commandList);
-		commandList->beginMarker("EnvironmentBake");
-		commandList->writeTexture(equirect, 0, 0, equirectTexels.data(), static_cast<size_t>(input.Width) * 4 * sizeof(float));
+		nvrhi::ICommandList& recorded = GpuTestHooksEnabled && state.Wrapper ? state.Wrapper(*commandList) : *commandList;
+		recorded.beginMarker("EnvironmentBake");
+		recorded.writeTexture(equirect, 0, 0, equirectTexels.data(), static_cast<size_t>(input.Width) * 4 * sizeof(float));
+		// ADR 0073 item 2 (Docs/Decisions/0073-phase-10-setup-follow-ups.md), as SkyLightingPass::RecordLuts does for the sky's
+		// cubes: both cubes, new on this command list and written a level at a time below, are first held in their kept state,
+		// ShaderResource, as whole textures, so each level moves out of a defined state, after the work recorded before it,
+		// never a level at a time out of the undefined layout.
+		for (nvrhi::ITexture* cube : { skybox.Get(), specular.Get() })
+			recorded.setTextureState(cube, nvrhi::AllSubresources, nvrhi::ResourceStates::ShaderResource);
+		recorded.commitBarriers();
 		for (const BakeDispatch& dispatch : dispatches)
 		{
 			nvrhi::ComputeState compute;
 			compute.pipeline = state.Pipelines[Utils::ToIndex(dispatch.Entry)].Pipeline;
 			compute.bindings = { dispatch.Set };
-			commandList->setComputeState(compute);
-			commandList->setPushConstants(&dispatch.Constants, sizeof(dispatch.Constants));
-			commandList->dispatch(dispatch.GroupsX, dispatch.GroupsY, dispatch.GroupsZ);
+			recorded.setComputeState(compute);
+			recorded.setPushConstants(&dispatch.Constants, sizeof(dispatch.Constants));
+			recorded.dispatch(dispatch.GroupsX, dispatch.GroupsY, dispatch.GroupsZ);
 		}
-		commandList->copyBuffer(staging, 0, totals, 0, stagingDesc.byteSize);
-		commandList->endMarker();
+		recorded.copyBuffer(staging, 0, totals, 0, stagingDesc.byteSize);
+		recorded.endMarker();
 		const uint64_t submission = recording.Execute();
 		// Bounded (a hang is fatal), so the readbacks and the map below never wait. A loss the submission or the wait meets is
 		// reported and returns (M18, C18.3 decision 28): the bake never ran, and the first readback fails with Gpu
