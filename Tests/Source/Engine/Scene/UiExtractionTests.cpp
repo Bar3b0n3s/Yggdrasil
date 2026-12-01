@@ -846,7 +846,8 @@ namespace Engine {
 
 		// Each item takes its node's transform and its nearest mask; the list holds one mask per mask element its items name,
 		// in the table's order, with its rectangle, transform and shape (an Image's sheet frame or raw texture, a Rectangle
-		// without one); the annotations outline a turned element by the box of its turned corners.
+		// without one, over a raw image that shows a camera, and for an oblique clipping element); the annotations outline a
+		// turned element by the box of its turned corners, a World canvas's by the box of those corners projected.
 		TEST_CASE("UiExtraction: a turned or masked element's items carry its transform and its nearest mask")
 		{
 			Test::SceneTestFixture fixture;
@@ -883,6 +884,18 @@ namespace Engine {
 			round.AddComponent<UiRotationComponent>(UiRotationComponent{ .Angle = 30.0f });
 			Entity dot = AddElement(scene, "Dot", round, glm::vec2(5.0f), glm::vec2(5.0f));
 			dot.AddComponent<UiImageComponent>(UiImageComponent{});
+			// An Image mask over a raw image that shows a camera, its Texture left over: a Rectangle without a texture.
+			Entity screen = AddElement(scene, "Screen", canvas, glm::vec2(200.0f, 0.0f), glm::vec2(40.0f));
+			screen.AddComponent<UiRawImageComponent>(UiRawImageComponent{ .Texture = TypedAssetHandle<AssetType::Texture>(texture), .Camera = UUID(0x5805) });
+			screen.AddComponent<UiMaskComponent>(UiMaskComponent{ .Shape = UiMaskShape::Image });
+			Entity screenChild = AddElement(scene, "ScreenChild", screen, glm::vec2(5.0f), glm::vec2(5.0f));
+			screenChild.AddComponent<UiImageComponent>(UiImageComponent{});
+			// A clipping element turned 30 degrees without a UiMask: an oblique clip, its descendants' Rectangle mask.
+			Entity oblique = AddElement(scene, "Oblique", canvas, glm::vec2(250.0f, 0.0f), glm::vec2(40.0f));
+			oblique.GetComponent<UiRectComponent>().ClipChildren = true;
+			oblique.AddComponent<UiRotationComponent>(UiRotationComponent{ .Angle = 30.0f });
+			Entity obliqueChild = AddElement(scene, "ObliqueChild", oblique, glm::vec2(5.0f), glm::vec2(5.0f));
+			obliqueChild.AddComponent<UiImageComponent>(UiImageComponent{});
 
 			const UiLayoutTable table = ComputeUiLayout(scene, glm::uvec2(400, 300));
 			UiDrawList list;
@@ -900,8 +913,8 @@ namespace Engine {
 			CHECK(plainItem->Transform.IsIdentity());
 			CHECK(plainItem->Mask == UiNoMask);
 
-			// The masks in the table's order: Picture, Chart, Blank, Round.
-			REQUIRE(list.Masks.size() == 4);
+			// The masks in the table's order: Picture, Chart, Blank, Round, Screen, Oblique.
+			REQUIRE(list.Masks.size() == 6);
 			CHECK(list.Masks[0].Element == picture.GetUUID());
 			CHECK(list.Masks[0].Shape == UiDrawMaskShape::Image);
 			CHECK(list.Masks[0].Sheet == sheet);
@@ -920,6 +933,17 @@ namespace Engine {
 			const UiLayoutNode* roundNode = FindUiLayoutNode(table, round.GetUUID());
 			REQUIRE(roundNode != nullptr);
 			CHECK(list.Masks[3].Transform == roundNode->Transform);
+			CHECK(list.Masks[4].Element == screen.GetUUID());
+			CHECK(list.Masks[4].Shape == UiDrawMaskShape::Rectangle);
+			CHECK_FALSE(list.Masks[4].Texture.IsValid());
+			CHECK(list.Masks[4].Min == glm::vec2(200.0f, 0.0f));
+			CHECK(list.Masks[4].Max == glm::vec2(240.0f, 40.0f));
+			const UiLayoutNode* obliqueNode = FindUiLayoutNode(table, oblique.GetUUID());
+			REQUIRE(obliqueNode != nullptr);
+			CHECK(list.Masks[5].Element == oblique.GetUUID());
+			CHECK(list.Masks[5].Shape == UiDrawMaskShape::Rectangle);
+			CHECK(list.Masks[5].Transform == obliqueNode->Transform);
+			CHECK_FALSE(list.Masks[5].Transform.IsIdentity());
 
 			// The turned image and its text: its transform, the Picture mask.
 			const UiLayoutNode* turnedNode = FindUiLayoutNode(table, turned.GetUUID());
@@ -937,6 +961,8 @@ namespace Engine {
 			CHECK(findItem(blankChild, UiDrawKind::Image)->Mask == 2);
 			CHECK(findItem(dot, UiDrawKind::Image)->Mask == 3);
 			CHECK(findItem(dot, UiDrawKind::Image)->Transform == roundNode->Transform);
+			CHECK(findItem(screenChild, UiDrawKind::Image)->Mask == 4);
+			CHECK(findItem(obliqueChild, UiDrawKind::Image)->Mask == 5);
 			// A mask element's own image is under its own nearest mask (none here).
 			CHECK(findItem(picture, UiDrawKind::Image)->Mask == UiNoMask);
 
@@ -956,6 +982,35 @@ namespace Engine {
 			// A quarter turn of [20, 40] x [20, 40] about its centre covers the same square: the box is the rectangle.
 			CHECK(outline->Min == glm::vec2(20.0f));
 			CHECK(outline->Max == glm::vec2(40.0f));
+
+			// A World canvas's turned element, in the canvas and camera of "RenderAnnotations: a World canvas's element is
+			// outlined and labelled where the camera projects it" (64 x 32 at 32 canvas pixels per unit, centred on (0, 0, -0.5),
+			// a point landing at NDC (2 x, 2 y) of a 200 x 100 scene image): [16, 8] to [48, 24] turned a quarter turn about its
+			// centre (32, 16) covers [24, 40] x [0, 32], x -0.25 to 0.25 and y 0.5 down to -0.5, so its outline is (50, 0) to
+			// (150, 100), where its unturned corners would give (0, 25) to (200, 75).
+			RenderSnapshot world;
+			world.HasCamera = true;
+			world.Camera.Projection = glm::mat4(1.0f);
+			world.Camera.Projection[2][3] = -1.0f;
+			world.Camera.Projection[3][3] = 0.0f;
+			world.Camera.ViewportWidth = 200;
+			world.Camera.ViewportHeight = 100;
+			world.Annotations = RenderAnnotations{ .Bounds = true };
+			world.Ui.WorldCanvases.push_back(UiWorldCanvas{ .Canvas = UUID(0xB0A2D),
+				.Size = glm::uvec2(64, 32),
+				.World = glm::translate(glm::mat4(1.0f), glm::vec3(0.0f, 0.0f, -0.5f)) * glm::scale(glm::mat4(1.0f), glm::vec3(1.0f / 32.0f, -1.0f / 32.0f, 1.0f))
+					* glm::translate(glm::mat4(1.0f), glm::vec3(-32.0f, -16.0f, 0.0f)) });
+			UiDrawItem sign{ .Kind = UiDrawKind::Image, .Entity = turned.GetUUID(), .Min = glm::vec2(16.0f, 8.0f), .Max = glm::vec2(48.0f, 24.0f), .WorldCanvas = 0 };
+			sign.Transform = UiTransform{ .X = glm::vec2(0.0f, 1.0f), .Y = glm::vec2(-1.0f, 0.0f), .Offset = glm::vec2(48.0f, -16.0f) };
+			world.Ui.Items.push_back(sign);
+			AppendUiRenderAnnotations(scene, world);
+			const auto worldOutline = std::ranges::find_if(world.Ui.Annotations, [&turned](const UiAnnotation& annotation)
+			{
+				return annotation.Entity == turned.GetUUID() && annotation.Outline;
+			});
+			REQUIRE(worldOutline != world.Ui.Annotations.end());
+			CHECK(worldOutline->Min == glm::vec2(50.0f, 0.0f));
+			CHECK(worldOutline->Max == glm::vec2(150.0f, 100.0f));
 		}
 
 		// ShowGraphic false: the mask element's image is not drawn, its text is, and its descendants still take it as their mask.

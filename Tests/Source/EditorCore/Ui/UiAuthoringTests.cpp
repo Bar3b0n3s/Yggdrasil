@@ -16,6 +16,7 @@
 
 #include <glm/glm.hpp>
 
+#include <array>
 #include <optional>
 #include <string_view>
 
@@ -254,6 +255,44 @@ namespace Engine {
 			// The masked element inside the ellipse; outside it, in the box's corner, the mask element itself.
 			CHECK(PickUiElement(scene, table, glm::vec2(350.0f, 50.0f)) == inside.GetUUID());
 			CHECK(PickUiElement(scene, table, glm::vec2(305.0f, 5.0f)) == round.GetUUID());
+		}
+
+		// M58 (Docs/Decisions/0078-m58-ui-rotation-and-masks.md decision 3H): the preview's Move of a turned element moves its pivot
+		// in its parent's frame: under a parent turned a quarter turn clockwise, a drag 10 pixels down the screen is 10 units
+		// along the parent's x; a top-level element's drag is the screen's. Dragged by that much, the element's turned corners
+		// follow the pointer.
+		TEST_CASE("UiAuthoring: a turned element's Move follows the pointer in its parent's turned frame")
+		{
+			Test::SceneTestFixture fixture;
+			Scene& scene = fixture.GetScene();
+			Entity hud = scene.CreateEntity("Hud");
+			hud.AddComponent<UiCanvasComponent>(UiCanvasComponent{});
+			Entity panel = scene.CreateEntity("Panel", hud);
+			panel.AddComponent<UiRectComponent>(
+				UiRectComponent{ .AnchorMin = glm::vec2(0.0f), .AnchorMax = glm::vec2(0.0f), .Position = glm::vec2(150.0f, 125.0f), .Size = glm::vec2(100.0f, 50.0f) });
+			panel.AddComponent<UiRotationComponent>(UiRotationComponent{ .Angle = 90.0f });
+			Entity child = scene.CreateEntity("Child", panel);
+			child.AddComponent<UiRectComponent>(UiRectComponent{ .Size = glm::vec2(20.0f) });
+			const UiLayoutTable table = ComputeUiLayout(scene, glm::uvec2(400, 300));
+			const UiLayoutNode* panelNode = FindUiLayoutNode(table, panel.GetUUID());
+			const UiLayoutNode* childNode = FindUiLayoutNode(table, child.GetUUID());
+			REQUIRE(panelNode != nullptr);
+			REQUIRE(childNode != nullptr);
+			CHECK(MapUiDragToParentFrame(table, *childNode, glm::vec2(0.0f, 10.0f)) == glm::vec2(10.0f, 0.0f));
+			CHECK(MapUiDragToParentFrame(table, *childNode, glm::vec2(10.0f, 0.0f)) == glm::vec2(0.0f, -10.0f));
+			CHECK(MapUiDragToParentFrame(table, *panelNode, glm::vec2(3.0f, 4.0f)) == glm::vec2(3.0f, 4.0f));
+
+			// The child moved by the mapped delta: each of its turned corners moves by the screen's delta.
+			const std::array<glm::vec2, 4> before = GetUiNodeCorners(*childNode);
+			const UiRectComponent moved = DragUiRect(child.GetComponent<UiRectComponent>(), glm::vec2(20.0f), UiRectHandle::Move,
+				MapUiDragToParentFrame(table, *childNode, glm::vec2(0.0f, 10.0f)));
+			child.GetComponent<UiRectComponent>() = moved;
+			const UiLayoutTable after = ComputeUiLayout(scene, glm::uvec2(400, 300));
+			const UiLayoutNode* movedNode = FindUiLayoutNode(after, child.GetUUID());
+			REQUIRE(movedNode != nullptr);
+			const std::array<glm::vec2, 4> corners = GetUiNodeCorners(*movedNode);
+			for (size_t index = 0; index < corners.size(); ++index)
+				CHECK(corners[index] == before[index] + glm::vec2(0.0f, 10.0f));
 		}
 	}
 

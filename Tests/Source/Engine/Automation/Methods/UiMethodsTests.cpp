@@ -27,6 +27,7 @@
 #include <nlohmann/json.hpp>
 
 #include <algorithm>
+#include <cmath>
 #include <format>
 #include <map>
 #include <optional>
@@ -1063,7 +1064,11 @@ namespace Engine {
 					"UiRect":{"Size":[10,10]},"UiImage":{}}}},
 				{"method":"entity.create","params":{"name":"Shape","parent":{"$ref":"0.entity.id"},"components":{
 					"UiRect":{"AnchorMin":[0,0],"AnchorMax":[0,0],"Pivot":[0,0],"Position":[150,0],"Size":[8,8]},"UiImage":{},
-					"UiMask":{"Shape":"Image","ShowGraphic":false}}}}]})"))
+					"UiMask":{"Shape":"Image","ShowGraphic":false}}}},
+				{"method":"entity.create","params":{"name":"Spin","parent":{"$ref":"0.entity.id"},"components":{
+					"UiRect":{"Size":[10,10]},"UiRotation":{"Angle":3e38}}}},
+				{"method":"entity.create","params":{"name":"Spun","parent":{"$ref":"6.entity.id"},"components":{
+					"UiRect":{"Size":[10,10]},"UiRotation":{"Angle":3e38}}}}]})"))
 					.has_value());
 			const Scene& scene = setup.GetEditor().GetScene();
 			Result<Json> listed = setup.Call("ui.tree", Json{ { "format", "Json" }, { "width", 200 }, { "height", 100 } });
@@ -1089,6 +1094,10 @@ namespace Engine {
 			CHECK(byName["Round"]["mask"] == "");
 			CHECK(byName["Dot"]["mask"] == scene.FindEntityByPath("/Hud/Round").GetUUID().ToString());
 			CHECK(byName["Hud"]["corners"].empty());
+			// Two angles of 3e38 sum past a float's range: the sum, in double, is given as its exact remainder of 360, so the
+			// listing stays finite and serializable.
+			CHECK(byName["Spin"]["rotation"] == static_cast<double>(3.0e38f));
+			CHECK(byName["Spun"]["rotation"] == static_cast<double>(static_cast<float>(std::fmod(2.0 * static_cast<double>(3.0e38f), 360.0))));
 
 			Result<Json> text = setup.Call("ui.tree", Json{ { "width", 200 }, { "height", 100 } });
 			REQUIRE(text.has_value());

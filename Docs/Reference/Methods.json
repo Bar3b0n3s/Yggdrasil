@@ -37227,7 +37227,7 @@
 								"description": "Its UiRawImage as {texture, camera, uvRect}: the texture's reference path (empty for none), the id of the camera whose texture view it shows (empty for none; it wins over texture) and the texture rectangle [x, y, width, height]; null without one."
 							},
 							"rotation": {
-								"description": "The sum of the UiRotation angles of the element and its parent elements, in degrees clockwise on screen; 0 unturned.",
+								"description": "The sum of the UiRotation angles of the element and its parent elements, in degrees clockwise on screen; 0 unturned. A non-finite angle counts as 0, and a sum past a float's range is given as its remainder of 360.",
 								"type": "number"
 							},
 							"corners": {

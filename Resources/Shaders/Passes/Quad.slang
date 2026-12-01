@@ -28,9 +28,13 @@
 // sprites and tilemaps), meet the view's fog (Fog, b1; Common/Fog.slang) at the fragment's batch-space position when the
 // fog is enabled and Quad.FogMode asks (QuadFogModeBlend): the colour blends toward the fog's, alpha unchanged. Both take
 // VSLit's outputs, which carry that position (the Hdr pipeline draws with VSLit, whose clip position is VSMain's).
+//
+// M58 (Docs/Decisions/0078-m58-ui-rotation-and-masks.md decision 3F): the masked UI entries VSMasked and PSLdrMasked, of the
+// LdrMasked and LdrDepthMasked pipelines (the masked twins of Ldr and LdrDepth), at the end of this file.
 
 #include "Shared/FogConstants.h"
 #include "Shared/QuadVertex.h"
+#include "Shared/UiMaskConstants.h"
 
 import Common.Color;
 
@@ -170,4 +174,41 @@ NormalsOutput PSNormals(LitVertexOutput input)
 	const float3 normal = tangentX * encoded.x + tangentY * encoded.y + tangentZ * encoded.z;
 	output.Normal = float4(NormalizeOr(normal, tangentZ), 1.0);
 	return output;
+}
+
+// M58: VSMasked is VSMain with the record's mask and canvas coordinates of the vertex's batch-space position
+// (UiMaskConstants at b2); PSLdrMasked is PSLdr with its alpha times the mask's and the clip's coverage (Common/UiMask.slang),
+// the mask image at t2 (the white texel without one) with its bilinear clamped sampler at s1. The registers keep clear of
+// QuadLitTexture's t1 and Fog's b1, which slangc refuses to overlap.
+ConstantBuffer<UiMaskConstants> UiMask : register(b2, space0);
+Texture2D<float4> UiMaskImage : register(t2, space0);
+SamplerState UiMaskSampler : register(s1, space0);
+
+#include "Common/UiMask.slang"
+
+struct MaskedVertexOutput
+{
+	float4 Position : SV_Position;
+	float2 TexCoord : TEXCOORD0;
+	float4 Color : COLOR0;
+	float4 Mask : TEXCOORD1; // xy the mask's unit square, zw the canvas's pixels
+};
+
+[shader("vertex")]
+MaskedVertexOutput VSMasked(VertexInput input)
+{
+	MaskedVertexOutput output;
+	output.Position = mul(Quad.Transform, float4(input.Position, 1.0));
+	output.TexCoord = input.TexCoord;
+	output.Color = input.Color;
+	output.Mask = GetUiMaskCoordinates(input.Position);
+	return output;
+}
+
+[shader("fragment")]
+float4 PSLdrMasked(MaskedVertexOutput input) : SV_Target0
+{
+	const float coverage = GetUiMaskCoverage(input.Mask.xy, input.Mask.zw);
+	const float4 shaded = ShadeQuad(input.TexCoord, input.Color);
+	return float4(LinearToSrgb(shaded.rgb), saturate(shaded.a * coverage));
 }

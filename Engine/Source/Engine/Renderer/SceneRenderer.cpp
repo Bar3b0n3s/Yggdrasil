@@ -2034,6 +2034,9 @@ namespace Engine {
 		// M43 (Docs/Decisions/0061-m43-static-scenery.md decision 3): the static set's records and cells, before any draw.
 		InstanceIndices.clear();
 		PrepareStaticSet(frame);
+		// M58 (Docs/Decisions/0078-m58-ui-rotation-and-masks.md decision 3F): the Ui pass's mask buffer, grown before any pass
+		// records (its creation may trim).
+		frame.KeepFirstError(PrepareUiMasks(snapshot));
 		// M23 (C23.3): this render's deformations, resolved as the passes look at their items.
 		++DeformRender;
 		ItemDeforms.assign(snapshot.Meshes.size(), Detail::SceneRendererItemDeform{});

@@ -40,8 +40,10 @@
 #include <glm/glm.hpp>
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <format>
+#include <limits>
 #include <map>
 #include <optional>
 #include <set>
@@ -139,7 +141,9 @@ namespace Engine {
 		}
 
 		// M58 (decision 3H): the sum of the UiRotation angles of `node`'s chain (it and its parent elements in its canvas, a
-		// parent's first), 0 unturned: UiTreeEntry::Rotation.
+		// parent's first), 0 unturned: UiTreeEntry::Rotation. Summed in double, which a chain of finite floats as long as the
+		// table cannot overflow, a non-finite angle skipped (the layout's 0, ReduceUiTurn); a sum past float's range reports
+		// its exact remainder of 360, so the result is always finite.
 		static float SumUiTreeRotation(const Scene& scene, const UiLayoutTable& table, const UiLayoutNode& node)
 		{
 			std::vector<float> angles;
@@ -148,27 +152,17 @@ namespace Engine {
 			for (size_t steps = 0; current != nullptr && current->Canvas == node.Canvas && steps < table.Nodes.size(); ++steps)
 			{
 				const ConstEntity entity = scene.FindEntityByID(current->Entity);
-				if (const UiRotationComponent* rotation = entity.IsValid() ? entity.TryGetComponent<UiRotationComponent>() : nullptr)
+				const UiRotationComponent* rotation = entity.IsValid() ? entity.TryGetComponent<UiRotationComponent>() : nullptr;
+				if (rotation != nullptr && std::isfinite(rotation->Angle))
 					angles.push_back(rotation->Angle);
 				current = FindUiLayoutNode(table, current->Parent);
 			}
-			float sum = 0.0f;
+			double sum = 0.0;
 			for (auto angle = angles.rbegin(); angle != angles.rend(); ++angle)
-				sum += *angle;
-			return sum;
-		}
-
-		// M58 (decision 3H): `node`'s rectangle's top-left, top-right, bottom-right and bottom-left corners where its transform
-		// draws them, in its canvas's pixels: UiTreeEntry::Corners.
-		static std::vector<glm::vec2> GetUiTreeCorners(const UiLayoutNode& node)
-		{
-			std::vector<glm::vec2> corners = { node.Min, glm::vec2(node.Max.x, node.Min.y), node.Max, glm::vec2(node.Min.x, node.Max.y) };
-			if (!node.Transform.IsIdentity())
-			{
-				for (glm::vec2& corner : corners)
-					corner = node.Transform.Apply(corner);
-			}
-			return corners;
+				sum += static_cast<double>(*angle);
+			if (std::abs(sum) <= static_cast<double>(std::numeric_limits<float>::max()))
+				return static_cast<float>(sum);
+			return static_cast<float>(std::fmod(sum, 360.0));
 		}
 
 		static std::string_view GetUiLayoutKindName(UiLayoutKind kind)
@@ -787,7 +781,8 @@ namespace Engine {
 				}
 				// M58 (decision 3H): its turn, its corners where they are drawn and its nearest mask.
 				entry.Rotation = SumUiTreeRotation(scene, table, node);
-				entry.Corners = GetUiTreeCorners(node);
+				const std::array<glm::vec2, 4> corners = GetUiNodeCorners(node);
+				entry.Corners.assign(corners.begin(), corners.end());
 				entry.Mask = FormatOptionalUUID(node.Mask);
 				entry.Active = active;
 				result.Elements.push_back(std::move(entry));
@@ -936,7 +931,8 @@ namespace Engine {
 				"Its UiRawImage as {texture, camera, uvRect}: the texture's reference path (empty for none), the id of the camera whose texture "
 				"view it shows (empty for none; it wins over texture) and the texture rectangle [x, y, width, height]; null without one.")
 			.Field("rotation", &UiTreeEntry::Rotation,
-				"The sum of the UiRotation angles of the element and its parent elements, in degrees clockwise on screen; 0 unturned.",
+				"The sum of the UiRotation angles of the element and its parent elements, in degrees clockwise on screen; 0 unturned. A non-finite "
+				"angle counts as 0, and a sum past a float's range is given as its remainder of 360.",
 				{ .Unit = "deg" })
 			.Field("corners", &UiTreeEntry::Corners,
 				"Its rectangle's top-left, top-right, bottom-right and bottom-left corners where they are drawn, turned with it, in rect's "

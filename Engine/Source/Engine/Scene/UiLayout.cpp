@@ -211,11 +211,12 @@ namespace Engine {
 			return transform;
 		}
 
-		// M58: the box of the rectangle [min, max]'s four corners mapped by `transform`.
-		static void ComputeUiTurnedBounds(const UiTransform& transform, glm::vec2 min, glm::vec2 max, glm::vec2& boundsMin, glm::vec2& boundsMax)
+		// M58: the box of `node`'s four turned corners.
+		static void ComputeUiTurnedBounds(UiLayoutNode& node)
 		{
-			const std::array<glm::vec2, 4> corners = { transform.Apply(min), transform.Apply(glm::vec2(max.x, min.y)), transform.Apply(max),
-				transform.Apply(glm::vec2(min.x, max.y)) };
+			const std::array<glm::vec2, 4> corners = GetUiNodeCorners(node);
+			glm::vec2& boundsMin = node.BoundsMin;
+			glm::vec2& boundsMax = node.BoundsMax;
 			boundsMin = corners[0];
 			boundsMax = corners[0];
 			for (size_t index = 1; index < corners.size(); ++index)
@@ -516,7 +517,7 @@ namespace Engine {
 				else if (turn.Turned)
 					node.Transform = table.Nodes[firstNode + element.Parent].Transform;
 				if (turn.Turned)
-					ComputeUiTurnedBounds(node.Transform, node.Min, node.Max, node.BoundsMin, node.BoundsMax);
+					ComputeUiTurnedBounds(node);
 				else
 				{
 					node.BoundsMin = node.Min;
@@ -633,6 +634,28 @@ namespace Engine {
 	{
 		const auto found = std::ranges::find(table.Nodes, entity, &UiLayoutNode::Entity);
 		return found == table.Nodes.end() ? nullptr : &*found;
+	}
+
+	std::array<glm::vec2, 4> GetUiNodeCorners(const UiLayoutNode& node)
+	{
+		std::array<glm::vec2, 4> corners = { node.Min, glm::vec2(node.Max.x, node.Min.y), node.Max, glm::vec2(node.Min.x, node.Max.y) };
+		if (!node.Transform.IsIdentity())
+		{
+			for (glm::vec2& corner : corners)
+				corner = node.Transform.Apply(corner);
+		}
+		return corners;
+	}
+
+	glm::dvec2 TurnUiVectorToFrame(const UiTransform& transform, glm::dvec2 vector)
+	{
+		return glm::dvec2(static_cast<double>(transform.X.x) * vector.x + static_cast<double>(transform.X.y) * vector.y,
+			static_cast<double>(transform.Y.x) * vector.x + static_cast<double>(transform.Y.y) * vector.y);
+	}
+
+	glm::dvec2 MapUiPointToFrame(const UiTransform& transform, glm::vec2 point)
+	{
+		return TurnUiVectorToFrame(transform, glm::dvec2(static_cast<double>(point.x) - static_cast<double>(transform.Offset.x), static_cast<double>(point.y) - static_cast<double>(transform.Offset.y)));
 	}
 
 	const UiCanvasLayout* FindUiCanvasLayout(const UiLayoutTable& table, UUID canvas)

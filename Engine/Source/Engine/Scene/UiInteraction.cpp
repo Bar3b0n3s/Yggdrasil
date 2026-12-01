@@ -97,16 +97,8 @@ namespace Engine {
 			return (image != nullptr && image->RaycastTarget) || (raw != nullptr && raw->RaycastTarget) || (text != nullptr && text->RaycastTarget);
 		}
 
-		// M58: `point` (canvas pixels) in the frame of `transform`, by the transpose of its rotation, in double.
-		static glm::dvec2 MapUiPointToFrame(const UiTransform& transform, glm::vec2 point)
-		{
-			const double x = static_cast<double>(point.x) - static_cast<double>(transform.Offset.x);
-			const double y = static_cast<double>(point.y) - static_cast<double>(transform.Offset.y);
-			return glm::dvec2(static_cast<double>(transform.X.x) * x + static_cast<double>(transform.X.y) * y,
-				static_cast<double>(transform.Y.x) * x + static_cast<double>(transform.Y.y) * y);
-		}
-
-		// Whether `point` lies in the rectangle [min, max) on both axes; M58: of a turned frame, `point` mapped into it.
+		// Whether `point` lies in the rectangle [min, max) on both axes; M58: of a turned frame, `point` mapped into it
+		// (MapUiPointToFrame, UiLayout.h).
 		static bool IsUiPointInRect(const UiTransform& transform, glm::vec2 min, glm::vec2 max, glm::vec2 point)
 		{
 			if (transform.IsIdentity())

@@ -858,6 +858,42 @@ namespace Engine {
 			}
 			gpu.GetDevice().RunGarbageCollection();
 		}
+
+		// M58 (Docs/Decisions/0078-m58-ui-rotation-and-masks.md decision 3F; S07's round minimap): a raw image of a texture view
+		// over [16, 48) x [8, 40) under an Ellipse mask over the same square draws the view's image inside the inscribed circle,
+		// exactly the unmasked image's pixels there, and leaves the island's own pixels outside it, in the square's corners.
+		TEST_CASE("TextureViews: a texture view under an Ellipse mask draws only inside it" * doctest::test_suite(Test::GpuSuite))
+		{
+			Test::HeadlessGpuFixture gpu;
+			ENGINE_REQUIRE_GPU(gpu);
+			{
+				CaptureSetup setup(gpu);
+				const RenderSnapshot island = MakeIsland(setup.Fixture, MakeCamera(glm::vec3(0.0f, 0.3f, 1.5f), glm::vec3(0.0f, -0.5f, -3.5f), Size, Size, 1));
+				RenderSnapshot shown = island;
+				shown.TextureViews.push_back(MakeTextureView(32, 32, RenderTextureViewPath::Simple));
+				shown.Ui.Items.push_back(MakeRawImage(glm::vec2(16.0f, 8.0f), glm::vec2(48.0f, 40.0f), 0));
+				const Image unmasked = setup.Shoot(shown);
+				shown.Ui.Masks.push_back(UiDrawMask{ .Element = UUID(0x58), .Shape = UiDrawMaskShape::Ellipse, .Min = glm::vec2(16.0f, 8.0f), .Max = glm::vec2(48.0f, 40.0f) });
+				shown.Ui.Items.back().Mask = 0;
+				const Image round = setup.Shoot(shown);
+				const Image plain = setup.Shoot(island);
+				for (uint32_t y = 8; y < 40; ++y)
+				{
+					for (uint32_t x = 16; x < 48; ++x)
+					{
+						CAPTURE(x);
+						CAPTURE(y);
+						const double distance = std::sqrt((x + 0.5 - 32.0) * (x + 0.5 - 32.0) + (y + 0.5 - 24.0) * (y + 0.5 - 24.0)) - 16.0;
+						const Image& expected = distance < -1.0 ? unmasked : plain;
+						if (std::abs(distance) <= 1.0)
+							continue;
+						for (size_t channel = 0; channel < 3; ++channel)
+							CHECK(Test::SceneRendererIntegrationFixture::Channel(round, x, y, channel) == Test::SceneRendererIntegrationFixture::Channel(expected, x, y, channel));
+					}
+				}
+			}
+			gpu.GetDevice().RunGarbageCollection();
+		}
 	}
 
 }

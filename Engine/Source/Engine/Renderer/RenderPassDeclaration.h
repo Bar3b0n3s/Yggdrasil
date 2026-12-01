@@ -190,6 +190,9 @@ namespace Engine {
 	// Ssr 2 (the trace and the composite, program Ssr), Taa 1 (Taa), Exposure 2 (the histogram and the adaptation, program
 	// Exposure) and the QuadBatcher's HdrAdditive 1 for additive particles (Particles declares none): 73 at M26's landing.
 	// M32 (Docs/Decisions/0047-m32-fog-ssr.md decisions 10 and 14) adds Ssr's classification 1: 74.
+	// M58 (Docs/Decisions/0078-m58-ui-rotation-and-masks.md decision 3F) adds the masked twins of the Ui pass's four, the
+	// QuadBatcher's LdrMasked and LdrDepthMasked and the Text pass's TextTestedMasked and TextOnTopMasked: 95, over the 91 of
+	// phase 9's tree.
 	inline constexpr std::array ScenePassDeclarations = std::to_array<RenderPassDeclaration>({
 		{ .Name = "Prepare", .Stage = RenderStage::Prepare, .StatsRows = Detail::PrepareRows },
 		// M52 (Docs/Decisions/0071-m52-camera-targets-and-render-layers.md decision 3F; ADR 0060's phase-9 ledger): the view's
@@ -266,7 +269,9 @@ namespace Engine {
 		// LdrDepth (C22.3, Docs/Decisions/0033-m22-contract.md decision 57). M26's HdrAdditive (C26.1,
 		// Docs/Decisions/0037-m26-contract.md decision 7, stream P-B), the additive particles' pipeline, was removed at M33's
 		// merge (Docs/Decisions/0048-m33-particle-look.md decision 10).
-		{ .Name = "QuadBatcher", .Stage = RenderStage::Sprites, .PipelineCount = 5, .Programs = Detail::QuadPrograms },
+		// M58 (decision 3F): LdrMasked and LdrDepthMasked, the masked twins of Ldr and LdrDepth for the Ui pass's turned and
+		// masked items.
+		{ .Name = "QuadBatcher", .Stage = RenderStage::Sprites, .PipelineCount = 7, .Programs = Detail::QuadPrograms },
 		// M21 (C21.1, Docs/Decisions/0032-m21-contract.md decision 4): the snapshot's sprites, in its draw order, with the
 		// QuadBatcher's Hdr pipeline into SceneColor, depth-tested against SceneDepth (lit ones with its HdrLit pipeline, C21.2).
 		{ .Name = "Sprites", .Stage = RenderStage::Sprites, .StatsRows = Detail::SpritesRows },
@@ -303,11 +308,12 @@ namespace Engine {
 		// The tonemap pass and the data views' composite, which replaces it under the same row.
 		{ .Name = "Tonemap", .Stage = RenderStage::Tonemap, .PipelineCount = 2, .Programs = Detail::TonemapPrograms, .StatsRows = Detail::TonemapRows, .Targets = Detail::TonemapTargets },
 		{ .Name = "Fxaa", .Stage = RenderStage::LdrPost, .PipelineCount = 1, .Programs = Detail::FxaaPrograms, .StatsRows = Detail::FxaaRows, .Targets = Detail::FxaaTargets },
-		// Game Text at the scene resolution (TextRenderer's two pipelines, which Labels shares).
-		{ .Name = "Text", .Stage = RenderStage::SceneOverlay, .PipelineCount = 2, .Programs = Detail::TextPrograms, .StatsRows = Detail::TextRows },
+		// Game Text at the scene resolution (TextRenderer's two pipelines, which Labels shares; M58's masked twins of the two,
+		// for the Ui pass's masked glyph runs).
+		{ .Name = "Text", .Stage = RenderStage::SceneOverlay, .PipelineCount = 4, .Programs = Detail::TextPrograms, .StatsRows = Detail::TextRows },
 		// M22 (C22.1, Docs/Decisions/0033-m22-contract.md decision 7): the UI draw list at the scene resolution, after game Text,
-		// with the QuadBatcher's Ldr pipeline (C22.3: and its LdrDepth for World canvases) and the Text pipelines (UiPass.h), so
-		// it declares none of its own.
+		// with the QuadBatcher's Ldr pipeline (C22.3: and its LdrDepth for World canvases; M58: and their masked twins) and the
+		// Text pipelines (UiPass.h), so it declares none of its own.
 		{ .Name = "Ui", .Stage = RenderStage::SceneOverlay, .StatsRows = Detail::UiRows },
 		{ .Name = "Upscale", .Stage = RenderStage::Output, .PipelineCount = 2, .Programs = Detail::UpscalePrograms, .StatsRows = Detail::UpscaleRows, .Targets = Detail::UpscaleTargets },
 		{ .Name = "Selection", .Stage = RenderStage::EditorOverlay, .PipelineCount = 8, .Programs = Detail::SelectionPrograms, .StatsRows = Detail::SelectionRows, .Targets = Detail::SelectionTargets },

@@ -7,6 +7,7 @@
 
 #include <glm/glm.hpp>
 
+#include <array>
 #include <cstddef>
 #include <cstdint>
 #include <vector>
@@ -173,6 +174,18 @@ namespace Engine {
 
 	// The node of `entity` in `table`, or nullptr. Linear in the table's size.
 	[[nodiscard]] const UiLayoutNode* FindUiLayoutNode(const UiLayoutTable& table, UUID entity);
+
+	// M58 (Docs/Decisions/0078-m58-ui-rotation-and-masks.md decision 3H): `node`'s rectangle's top-left, top-right,
+	// bottom-right and bottom-left corners where its Transform puts them, in its canvas's pixels (its Min and Max themselves
+	// unturned). ui.tree's corners and the editor's turned outlines. Pure.
+	[[nodiscard]] std::array<glm::vec2, 4> GetUiNodeCorners(const UiLayoutNode& node);
+
+	// M58 (decision 3C): the canvas-pixel vector `vector` in the frame of `transform`, by the transpose of its rotation (the
+	// rotation's inverse), in double; MapUiPointToFrame maps the canvas-pixel point `point` there, `transform`'s Offset taken
+	// off first. The one inverse that hit tests (UiInteraction.h), the widgets' pointers and moves (UiWidgets.h) and the
+	// editor's drags share. Pure.
+	[[nodiscard]] glm::dvec2 TurnUiVectorToFrame(const UiTransform& transform, glm::dvec2 vector);
+	[[nodiscard]] glm::dvec2 MapUiPointToFrame(const UiTransform& transform, glm::vec2 point);
 
 	// The canvas `canvas` in `table`, or nullptr. Linear in the canvas count.
 	[[nodiscard]] const UiCanvasLayout* FindUiCanvasLayout(const UiLayoutTable& table, UUID canvas);

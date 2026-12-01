@@ -44,10 +44,17 @@
 //     1707cf47, appended after M21's targets): Ldr's target, blending and sRGB encoding, depth-tested GreaterOrEqual
 //     against SceneDepth without depth writes (the SceneOverlay stage's World canvases, drawn in the world through a
 //     camera's view-projection).
+//   - LdrMasked and LdrDepthMasked (M58, Docs/Decisions/0078-m58-ui-rotation-and-masks.md decision 3F; frozen-header
+//     changes, appended): the masked twins of Ldr and LdrDepth, with their targets, blending and depth states, for the Ui
+//     pass's turned World canvas items and masked items (Renderer/UiPass.h): the fragment's alpha is multiplied by the
+//     coverage of QuadBatchInputs::Mask (Renderer/DrawMask.h: its shape over its unit square, and its clip in canvas pixels,
+//     Common/UiMask.slang), the mask's constants and image bound with the record's texture. A coverage of 1 multiplies
+//     exactly, so inside its mask a masked record draws its unmasked twin's bytes.
 //   M26's HdrAdditive (Docs/Decisions/0037-m26-contract.md decision 7), the additive particles' pipeline, was removed at M33's
 //   merge (Docs/Decisions/0048-m33-particle-look.md decision 10), when the particles moved to a program of their own.
-//   The five pipelines are created at Create (PipelineCount); HdrLit and Normals bind a second texture (QuadBatchInputs::Light
-//   and QuadDraw::NormalMap), so they have binding layouts of their own.
+//   The seven pipelines are created at Create (PipelineCount); HdrLit and Normals bind a second texture (QuadBatchInputs::Light
+//   and QuadDraw::NormalMap), and the masked twins the mask's image, sampler and constants, so they have binding layouts of
+//   their own.
 // Fog (M32, Docs/Decisions/0047-m32-fog-ssr.md decision 5): the Hdr and HdrLit targets meet the view's fog (Renderer/Fog.h,
 // Common/Fog.slang) at each fragment's batch-space position, which is then world space, when the record passes the view's
 // fog constants (QuadBatchInputs::Fog) and they are enabled: they blend the colour toward the fog's; alpha is unchanged. A
@@ -80,6 +87,7 @@
 
 namespace Engine {
 
+	struct DrawMask;
 	struct RenderPassCounters;
 
 	class GraphicsDevice;
@@ -100,7 +108,10 @@ namespace Engine {
 		HdrLit,
 		Normals,
 		// M22 (C22.3, Docs/Decisions/0033-m22-contract.md decision 57): the World canvases' depth-tested LDR pipeline.
-		LdrDepth
+		LdrDepth,
+		// M58 (Docs/Decisions/0078-m58-ui-rotation-and-masks.md decision 3F): the masked twins of Ldr and LdrDepth.
+		LdrMasked,
+		LdrDepthMasked
 	};
 
 	// One textured quad. Corners are in the batch's space; TexCoordMin lands on the top-left corner and TexCoordMax on the
@@ -146,6 +157,9 @@ namespace Engine {
 		// M32 (Docs/Decisions/0047-m32-fog-ssr.md decision 5): the view's fog constants (Shared/FogConstants.h), for quads whose
 		// batch space is world space; null draws without fog. Read by the Hdr and HdrLit targets only.
 		nvrhi::IBuffer* Fog = nullptr;
+		// M58 (Docs/Decisions/0078-m58-ui-rotation-and-masks.md decision 3E; appended): the record's mask, required for the
+		// LdrMasked and LdrDepthMasked targets (its Constants not null), ignored by the others.
+		const DrawMask* Mask = nullptr;
 	};
 
 	// A frame of a texture for ExpandNineSlice: its texel rectangle and its borders (the SpriteSheet frame's 9-slice borders).
@@ -192,10 +206,11 @@ namespace Engine {
 	class QuadBatcher
 	{
 	public:
-		// Hdr, Ldr, M21's HdrLit and Normals (Docs/Decisions/0032-m21-contract.md decision 22) and M22's LdrDepth
-		// (Docs/Decisions/0033-m22-contract.md decision 57), in QuadBatchTarget's order; M26's HdrAdditive was removed at M33's
-		// merge (Docs/Decisions/0048-m33-particle-look.md decision 10).
-		static constexpr uint32_t PipelineCount = 5;
+		// Hdr, Ldr, M21's HdrLit and Normals (Docs/Decisions/0032-m21-contract.md decision 22), M22's LdrDepth
+		// (Docs/Decisions/0033-m22-contract.md decision 57) and M58's LdrMasked and LdrDepthMasked
+		// (Docs/Decisions/0078-m58-ui-rotation-and-masks.md decision 3F), in QuadBatchTarget's order; M26's HdrAdditive was
+		// removed at M33's merge (Docs/Decisions/0048-m33-particle-look.md decision 10).
+		static constexpr uint32_t PipelineCount = 7;
 		// The vertex buffer's capacity in quads (2^20 vertices, 36 MiB of vertex data): the most one batch of a Record draws.
 		// A Record of more draws them in further batches (the file comment).
 		static constexpr uint32_t MaxQuadsPerRecord = 1U << 18;
@@ -214,12 +229,12 @@ namespace Engine {
 		QuadBatcher(const QuadBatcher&) = delete;
 		QuadBatcher& operator=(const QuadBatcher&) = delete;
 
-		// Creates the five pipelines (checked against their reflection), the two samplers, the white texture, the index buffer
+		// Creates the seven pipelines (checked against their reflection), the two samplers, the white texture, the index buffer
 		// and the neutral fog constants. `device` is a documented back-reference that outlives the batcher. Errors: those of
 		// PipelineFactory and the GraphicsDevice wrappers (Gpu: an out-of-memory creation, §8.14 item 7).
 		[[nodiscard]] static Result<Scope<QuadBatcher>> Create(GraphicsDevice& device, PipelineFactory& pipelines);
 
-		// The layout descriptions of the five pipelines, in QuadBatchTarget's order, for "Shaders: LayoutsMatchReflection".
+		// The layout descriptions of the seven pipelines, in QuadBatchTarget's order, for "Shaders: LayoutsMatchReflection".
 		[[nodiscard]] static std::vector<PipelineLayoutDescription> GetLayoutDescriptions();
 		// The framebuffer a batch of `target` records into (see the file comment).
 		[[nodiscard]] static nvrhi::FramebufferInfo GetFramebufferInfo(QuadBatchTarget target);
@@ -230,8 +245,9 @@ namespace Engine {
 		// Records `inputs.Quads` into `inputs.Framebuffer` (asserted non-null), clipped to `inputs.Scissor`, with binding sets
 		// from the caller's `bindings`, adding the draw calls and triangles to `counters`. Returns the number of quads drawn
 		// (skipped ones, see the file comment, do not count). Records nothing for no quads or an empty clip rectangle.
-		// Errors: InvalidArgument for a null framebuffer, or an HdrLit record without inputs.Light (both asserted); Gpu when
-		// the vertex buffer or a binding set cannot be created (the quads are skipped).
+		// Errors: InvalidArgument for a null framebuffer, an HdrLit record without inputs.Light, or (M58) a masked record without
+		// inputs.Mask or its Constants (each asserted); Gpu when the vertex buffer or a binding set cannot be created (the quads
+		// are skipped).
 		[[nodiscard]] Result<uint32_t> Record(nvrhi::ICommandList& commandList, PassBindingCache& bindings, const QuadBatchInputs& inputs,
 			RenderPassCounters& counters);
 		// M21's milestone review: the quads the staging keeps room for between records, at most MaxQuadsPerRecord (a record of

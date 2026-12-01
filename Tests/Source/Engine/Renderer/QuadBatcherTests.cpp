@@ -627,9 +627,10 @@ namespace Engine {
 			GraphicsDevice& device = gpu.GetDevice();
 			Result<Scope<QuadBatcher>> batcher = QuadBatcher::Create(device, gpu.GetPipelines());
 			REQUIRE_MESSAGE(batcher.has_value(), batcher.error().ToString());
-			// M18's Hdr and Ldr, M21's HdrLit and Normals and M22's LdrDepth (M26's HdrAdditive was removed at M33's merge,
-			// Docs/Decisions/0048-m33-particle-look.md decision 10).
-			CHECK((*batcher)->GetPipelineCount() == 5);
+			// M18's Hdr and Ldr, M21's HdrLit and Normals, M22's LdrDepth (M26's HdrAdditive was removed at M33's merge,
+			// Docs/Decisions/0048-m33-particle-look.md decision 10) and M58's LdrMasked and LdrDepthMasked
+			// (Docs/Decisions/0078-m58-ui-rotation-and-masks.md decision 3F).
+			CHECK((*batcher)->GetPipelineCount() == 7);
 			nvrhi::TextureDesc colorDesc;
 			colorDesc.width = 8;
 			colorDesc.height = 4;

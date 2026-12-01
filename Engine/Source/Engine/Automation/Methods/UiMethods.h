@@ -103,7 +103,8 @@ namespace Engine {
 		VariantValue RawImage{};
 		// M58 (Docs/Decisions/0078-m58-ui-rotation-and-masks.md decision 3H; ADR 0060's phase 10 ledger: after RawImage): the
 		// sum of the UiRotation angles of its chain (it and its parent elements in its canvas), degrees clockwise on screen, 0
-		// unturned; its rectangle's top-left, top-right, bottom-right and bottom-left corners where they are drawn (its
+		// unturned (summed in double, a non-finite angle as 0, a sum past float's range as its remainder of 360, so always
+		// finite); its rectangle's top-left, top-right, bottom-right and bottom-left corners where they are drawn (its
 		// UiLayoutNode::Transform's), in the pixels of Rect, which stays the rectangle before its turn (as Clip, TextBounds and
 		// Lines keep theirs), empty for a canvas; and the id of its nearest mask's element (UiLayoutNode::Mask), empty for none.
 		float Rotation = 0.0f;

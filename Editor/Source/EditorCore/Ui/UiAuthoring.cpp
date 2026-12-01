@@ -250,6 +250,15 @@ namespace Engine {
 		return {};
 	}
 
+	glm::vec2 MapUiDragToParentFrame(const UiLayoutTable& table, const UiLayoutNode& node, glm::vec2 delta)
+	{
+		// A top-level element's parent is its canvas, which is no node: its frame is the canvas's, unturned.
+		const UiLayoutNode* parent = FindUiLayoutNode(table, node.Parent);
+		if (parent == nullptr || parent->Transform.IsIdentity())
+			return delta;
+		return glm::vec2(TurnUiVectorToFrame(parent->Transform, glm::dvec2(delta)));
+	}
+
 	glm::uvec2 GetUiPreviewFrameSize(glm::uvec2 gameResolution, const WindowSettings& window)
 	{
 		if (gameResolution.x != 0 && gameResolution.y != 0)

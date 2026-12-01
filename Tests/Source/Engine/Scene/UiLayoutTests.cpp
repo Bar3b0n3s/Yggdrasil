@@ -23,6 +23,7 @@
 #include <glm/glm.hpp>
 
 #include <bit>
+#include <cmath>
 #include <cstddef>
 #include <cstdint>
 #include <format>
@@ -675,11 +676,12 @@ namespace Engine {
 			}
 			CHECK(RequireNode(before, child).Min == glm::vec2(12.5f, 22.25f));
 
-			// A UiRotation of 0 (or of a whole turn) on the panel: the same rectangles, clips and visibility, the identity's
-			// exact values (no negative zero) and the rectangle as bounds.
+			// A UiRotation of 0 (or of a whole turn, or of -1e-6, whose remainder plus 360 rounds to 360) on the panel: the same
+			// rectangles, clips and visibility, the identity's exact values (no negative zero) and the rectangle as bounds.
 			panel.AddComponent<UiRotationComponent>();
-			for (const float angle : { 0.0f, 360.0f, -720.0f })
+			for (const float angle : { 0.0f, 360.0f, -720.0f, -1.0e-6f })
 			{
+				INFO(angle);
 				panel.GetComponent<UiRotationComponent>().Angle = angle;
 				const UiLayoutTable turned = ComputeUiLayout(scene, glm::uvec2(200, 100));
 				REQUIRE(turned.Nodes.size() == before.Nodes.size());
@@ -698,6 +700,16 @@ namespace Engine {
 					CHECK(node.BoundsMax == node.Max);
 				}
 			}
+
+			// A clipping element at -1e-6 is not turned: it clips its descendants as a box, and they name no mask.
+			Entity clipper = AddElement(scene, "Clipper", canvas, MakeTopLeftRect(glm::vec2(100.0f, 10.0f), glm::vec2(40.0f)));
+			clipper.GetComponent<UiRectComponent>().ClipChildren = true;
+			clipper.AddComponent<UiRotationComponent>(UiRotationComponent{ .Angle = -1.0e-6f });
+			Entity clipped = AddElement(scene, "Clipped", clipper, MakeTopLeftRect(glm::vec2(0.0f), glm::vec2(10.0f)));
+			const UiLayoutTable clipping = ComputeUiLayout(scene, glm::uvec2(200, 100));
+			CHECK(RequireNode(clipping, clipper).Transform == UiTransform{});
+			CHECK(RequireNode(clipping, clipped).Transform == UiTransform{});
+			CHECK_FALSE(RequireNode(clipping, clipped).Mask.IsValid());
 		}
 
 		// Clockwise on screen with y down: the panel's right vector turns towards +y. A child turns with its parent, about the
@@ -795,6 +807,15 @@ namespace Engine {
 			half.AddComponent<UiRotationComponent>(UiRotationComponent{ .Angle = 45.0f });
 			Entity whole = AddElement(scene, "Whole", half, MakeTopLeftRect(glm::vec2(0.0f), glm::vec2(20.0f)));
 			whole.AddComponent<UiRotationComponent>(UiRotationComponent{ .Angle = 45.0f });
+			// Huge finite angles (decision 3A takes any finite value): their exact remainders, 152 and 208 degrees.
+			const float hugeAngles[] = { 3.0e38f, -3.0e38f };
+			std::vector<Entity> huge;
+			for (const float angle : hugeAngles)
+			{
+				Entity element = AddElement(scene, "Huge", canvas, MakeTopLeftRect(glm::vec2(100.0f, 50.0f), glm::vec2(30.0f, 10.0f)));
+				element.AddComponent<UiRotationComponent>(UiRotationComponent{ .Angle = angle });
+				huge.push_back(element);
+			}
 
 			const UiLayoutTable table = ComputeUiLayout(scene, glm::uvec2(400, 300));
 			for (size_t index = 0; index < elements.size(); ++index)
@@ -811,6 +832,50 @@ namespace Engine {
 			const UiLayoutNode& wholeNode = RequireNode(table, whole);
 			CHECK(wholeNode.Transform.X == glm::vec2(0.0f, 1.0f));
 			CHECK(wholeNode.Transform.Y == glm::vec2(-1.0f, 0.0f));
+			for (size_t index = 0; index < huge.size(); ++index)
+			{
+				const float angle = hugeAngles[index];
+				INFO(angle);
+				float reduced = std::fmod(angle, 360.0f);
+				if (reduced < 0.0f)
+					reduced += 360.0f;
+				const SinCosResult<double> turn = DetMath::SinCos(static_cast<double>(reduced) * 0.017453292519943295769236907684886);
+				const UiLayoutNode& node = RequireNode(table, huge[index]);
+				CHECK(std::isfinite(node.Transform.Offset.x));
+				CHECK(std::isfinite(node.Transform.Offset.y));
+				CHECK(node.Transform.X == glm::vec2(static_cast<float>(turn.Cos), static_cast<float>(turn.Sin)));
+				CHECK(node.Transform.Y == glm::vec2(-static_cast<float>(turn.Sin), static_cast<float>(turn.Cos)));
+			}
+		}
+
+		// The one inverse that hit tests, widgets and the editor's drags share: a vector turned back by the transpose of the
+		// rotation, a point with the offset taken off first; exact for a quarter turn, to double's rounding of float columns
+		// otherwise.
+		TEST_CASE("UiLayout: MapUiPointToFrame and TurnUiVectorToFrame take a turned point and vector back to the element's frame")
+		{
+			Test::SceneTestFixture fixture;
+			Scene& scene = fixture.GetScene();
+			Entity canvas = AddCanvas(scene, "Canvas", MakeUnsnappedCanvas());
+			Entity panel = AddElement(scene, "Panel", canvas,
+				UiRectComponent{ .AnchorMin = glm::vec2(0.0f), .AnchorMax = glm::vec2(0.0f), .Position = glm::vec2(150.0f, 125.0f), .Size = glm::vec2(100.0f, 50.0f) });
+			panel.AddComponent<UiRotationComponent>(UiRotationComponent{ .Angle = 90.0f });
+			Entity tilted = AddElement(scene, "Tilted", canvas, MakeTopLeftRect(glm::vec2(20.0f, 20.0f), glm::vec2(40.0f, 10.0f)));
+			tilted.AddComponent<UiRotationComponent>(UiRotationComponent{ .Angle = 30.0f });
+			const UiLayoutTable table = ComputeUiLayout(scene, glm::uvec2(400, 300));
+
+			const UiTransform& quarter = RequireNode(table, panel).Transform;
+			CHECK(MapUiPointToFrame(quarter, glm::vec2(175.0f, 75.0f)) == glm::dvec2(100.0, 100.0));
+			CHECK(MapUiPointToFrame(quarter, glm::vec2(150.0f, 125.0f)) == glm::dvec2(150.0, 125.0));
+			CHECK(TurnUiVectorToFrame(quarter, glm::dvec2(0.0, 10.0)) == glm::dvec2(10.0, 0.0));
+			CHECK(TurnUiVectorToFrame(quarter, glm::dvec2(10.0, 0.0)) == glm::dvec2(0.0, -10.0));
+			// The identity maps a point to itself.
+			CHECK(MapUiPointToFrame(UiTransform{}, glm::vec2(3.5f, -2.0f)) == glm::dvec2(3.5, -2.0));
+
+			const UiTransform& turned = RequireNode(table, tilted).Transform;
+			const glm::vec2 point(37.0f, 26.0f);
+			const glm::dvec2 back = MapUiPointToFrame(turned, turned.Apply(point));
+			CHECK(back.x == doctest::Approx(37.0).epsilon(1.0e-5));
+			CHECK(back.y == doctest::Approx(26.0).epsilon(1.0e-5));
 		}
 
 		// Visible tests the turned box: an element left of the scene image turned into it is visible, the same element unturned
