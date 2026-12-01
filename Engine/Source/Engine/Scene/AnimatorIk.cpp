@@ -178,8 +178,9 @@ namespace Engine {
 		// Whether a probe's hit on `entity` is ground: the entity holds a solid (non-trigger) collider component, or a Foliage
 		// (whose bodies are static and solid, and whose hits name its entity on both counts), and no CharacterController
 		// (whose capsule's and triggers' hits name its entity; its solid collider components form no body). Otherwise the
-		// hit is a trigger or a character's capsule or trigger. A hit does not say which of its entity's bodies it struck, so a trigger on an
-		// entity that also holds a solid collider counts as ground (an accepted limit, ADR 0077's W57.2 review fixes).
+		// hit is a trigger or a character's capsule or trigger. A hit does not say which of its entity's bodies it struck,
+		// so a trigger on an entity that also holds a solid collider counts as ground (an accepted limit, ADR 0077's W57.2
+		// review fixes).
 		static bool IsGroundEntity(ConstEntity entity)
 		{
 			if (entity.HasComponent<CharacterControllerComponent>())

@@ -461,6 +461,10 @@ The lead's review of `7f8e9d67` (`bin/Reviews/P10/M57-W3-review.md`, 2026-12-01)
   - The two C++ edits are comments only; no build.
   - `Format.py --check` (`format-w3r.log`) and `Lint.py` on the whole tree to completion, last (`lint-w3r.log`): both passed, Lint's every step (includes, banned APIs, stubs and skips, naming through clang-tidy, Python, JSON) with 0 findings.
 
+### The last-fixes recheck
+
+The lead's recheck of the phase's last fix commits (`bin/Reviews/P10/P10-lastfixes-review.md`, 2026-12-01) approved `ecfd3762` with one nit for M57 (its finding 2): `IsGroundEntity`'s comment in `AnimatorIk.cpp` ran to 142 columns after fix 3's re-wrap; re-wrapped within 140, a comment only. Runs: `Format.py --check` (`format-lastfix.log`) and `Lint.py` on the whole tree to completion (`lint-lastfix.log`), both passed.
+
 ## Before milestone completion
 
 - [x] W57.1 committed (`eb905514`); [x] the lead's review pass taken and every finding fixed (in W57.2's checkpoint).
