@@ -211,15 +211,17 @@ namespace Engine {
 		// Data-view pipelines are included in StartupPipelineCount.
 		static constexpr uint32_t DebugViewPipelineCount = 9;
 		// Every pipeline Create makes: the mesh pipelines plus SkinningPass (1, M23), SkyboxPass (1), BloomPass (3),
-		// TonemapPass (1), FxaaPass (1), DebugRenderer (2), TextRenderer (2), BrdfLut (1), ShadowPass (6), DepthPyramid
-		// (2), GTAO (2), LightClusterPass (1, M23), Selection (8), the data-view composite (1), QuadBatcher (5: M18's 2, M21's
-		// HdrLit and Normals and M22's LdrDepth; M26's HdrAdditive was removed at M33's merge), UpscalePass (2), M21's
-		// Lights2DPass (1), M26's ExposurePass (2), M26's TaaPass (1), SsrPass (3: M26's trace and composite and M32's tile
-		// classification), TerrainPass (3: TerrainDepthNormal's prepass and picking prepass, TerrainForward's forward pass) and
-		// M33's ParticlePass (3) and M42's PlanarReflectionPass (1, the planar reflections' mip chain), and M45's
-		// SkyLightingPass (10: the Sky program's six computes and EnvironmentBake's four) and SkyPass (1): 88, the declarations'
-		// sum (GetDeclaredPipelineCount, RenderPassDeclaration.h), which SceneRenderer.cpp checks against each pass's
-		// PipelineCount.
+		// TonemapPass (1), FxaaPass (1), DebugRenderer (2), TextRenderer (4: its two and M58's TextOnTopMasked and
+		// TextTestedMasked), BrdfLut (1), ShadowPass (6), DepthPyramid (2), GTAO (2), LightClusterPass (1, M23), Selection (8),
+		// the data-view composite (1), QuadBatcher (7: M18's 2, M21's HdrLit and Normals, M22's LdrDepth and M58's LdrMasked
+		// and LdrDepthMasked; M26's HdrAdditive was removed at M33's merge), UpscalePass (2), M21's Lights2DPass (1), M26's
+		// ExposurePass (2), M26's TaaPass (1), SsrPass (3: M26's trace and composite and M32's tile classification),
+		// TerrainPass (7: TerrainDepthNormal's prepass and picking prepass and TerrainForward's forward pass, M54's
+		// TERRAIN_HOLES variant of each and its TerrainShadows caster), M33's ParticlePass (3), M42's PlanarReflectionPass (1,
+		// the planar reflections' mip chain), M45's SkyLightingPass (10: the Sky program's six computes and EnvironmentBake's
+		// four) and SkyPass (1), and M47's WaterPass (3: the Water pass's two surfaces and the Underwater pass): 99, the
+		// declarations' sum (GetDeclaredPipelineCount, RenderPassDeclaration.h), which SceneRenderer.cpp checks against each
+		// pass's PipelineCount.
 		static constexpr uint32_t StartupPipelineCount = GetDeclaredPipelineCount();
 
 		// Restricts construction to Create; CreateScope still reaches the constructor.
