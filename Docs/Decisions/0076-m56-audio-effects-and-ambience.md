@@ -485,11 +485,101 @@ W56.2, the scene, scripts and automation (CPU), over W56.1.
   (each 1 case, failing); `MakeValidationFixtures.py --check`; `GenerateDocs.py --config Debug` then `--check` from the
   worktree; `Lint.py` and `Format.py --check` on the whole tree last.
 
+### The review of W56.2 and its fixes
+
+The lead's review (`bin/Reviews/P10/M56-W2-review.md`): changes requested, 0 blocker, 0 major, 2 minor, 7 nit; the
+departures accepted (the unlisted ones included). Every finding is fixed in W56.3's commit:
+1. **minor, test:** "AudioSystem: the listener's reverb follows the zones at its rendered pose at every update" now gives
+   the listener a previous pose and an interpolation alpha of 0.5 (heard 1 m inside the cave's face while its current
+   pose is deep inside), then the cave its own previous pose (its drawn face 0.5 m from the listener, a weight of 0.25),
+   so a blend at the current poses fails it.
+2. **minor, documents:** Architecture §10.1's "Clips" (the bytes shared, a Pcm16 clip's f32 samples beside them) and
+   "Chained voices" (the rule compares each clip's own sample format), and `AudioEngine.h`'s registration paragraph and
+   `AudioClipSource::Bytes` say what the Pcm16 change made true.
+3. **nit:** the includes of `AudioSystemTests.cpp`, `RenderAnnotationsTests.cpp` and `Bindings/Test.cpp` sorted.
+4. **nit:** `IsHeld`'s comment and the world pause case's name the Sfx and Ambience groups.
+5. **nit:** M56's fuzz families follow M50's comment and cases.
+6. **nit:** `AudioEngine.h`'s "Voices" and "Chained voices" paragraphs refilled.
+7. **nit:** the `Test.GetAudioSource` case's comment says what it checks (nil without a voice, and without audio).
+8. **nit:** `effectResets` (and `AudioEngineStats::EffectResets`, `AudioStatsResult::EffectResets`) described as the
+   number of resets; the references regenerated.
+9. **nit:** "W56.2 committed" ticked.
+
+The review's departure 2 (the presets untuned by ear) is recorded in `Docs/Backlog.md` §2's audio effects row for the
+owner's listening check, beside S09's report at the landing.
+
+## The W56.3 record
+
+W56.3, coverage and documents, over W56.2.
+
+- **FeatureTest** as decision 3M: `Scaffold/AudioEffects.jsonl` (IdSeed 5301, listed before `Suites.jsonl`, where M55's
+  goes first at the landing) makes four sound effects (`Assets/Audio/AudioEffects/`: a 2 s noise `Surf`, a 0.5 s
+  1.2 kHz `Drip` that dies away in 0.1 s, a 1 s 5 kHz sine `Chime`, a 1 s 300 Hz saw `Radio`), `Walker.luau` (on
+  autopilot along X between -30 and 30 m at 4 m/s, a loop of 30 s), `AudioEffects/Grotto.scene` (the `Chamber`, a
+  `Cave` box of half extents (12, 8, 8) around (-28, 0, 0), and the `Seep`, a looping drip with `RandomStartOffset`) and
+  `AudioEffects.scene`: the `Walker` (primary camera and listener), the `Cave` zone (a box of half extents 8 m at
+  (30, 0, 0), a 4 m blend), five zones 60 m off the walk (`OpenAir`, `Hall`, `Room`, an `Underwater` sphere and the
+  `Custom` sphere with every field set), three `Surf` loops in `Ambience` with `RandomStartOffset`, the `Drip` with
+  every `AudioSourceEffects` field set, the `Radio` (`ReverbSend` 0), the non-spatial `Chime` in `Sfx`, and the
+  Distance anchor `Grotto` (Center (-28, 0, 0), LoadDistance 6, UnloadDistance 8, ActivationDelayTicks 8; Source the
+  walker), so the soak loads and unloads the island on every walk. The `AudioEffects` suite (`Isolation: "Case"`, every
+  mode) has nine cases: every group's filter and send read back as asked for (the four functions with each of the four
+  groups, and their refusals); `Play(offset)` through `Test.GetAudioSource`'s start frame and cursor; the surf copies'
+  distinct start frames; the reverb across the cave's blend (half the Cave's wet at its midpoint, all of it inside, none
+  on the beach); a `Sfx` low-pass's cut of the chime; `PauseWorld("Finish")` with an `Ambience` low-pass (the loops
+  advance) and `PauseWorld("Pause")` (they hold); the `Ambience` volume and an `Ambience` one-shot; every proxy field of
+  the two components, read and written, reaching the voice and the reverb; and the grotto's zone joining the blend at
+  its island's activation and leaving at its unload, its drip at the same start frame at every load. No replay (audio is
+  unhashed); every committed replay still verifies. The `PauseWorld` case waits two ticks after taking the walker: in
+  the first run the walker, still drawn moving, shifted the spatial surf's cursor by 3 frames through its Doppler pitch
+  (88,084 for 88,087, the same in all three modes). Scaffolding needs the worktree's `bin/EngineCache` baked first
+  (`Editor --bake-engine-assets` with a renderer, as `CI.py`'s bake stage does): a first run without the built-in
+  environments dropped `engine://Environments/Sky` from three replays' asset lists, and the run after the bake
+  reproduces them byte for byte.
+- **`test_audio.py`:** `test_audio_stats_reports_effects_the_reverb_and_ambience` as decision 3M (a `Hall` zone and an
+  `AudioSourceEffects` added through `entity.update` in play, a restart at `StartOffset`), and the editor's mix back at
+  the session's end.
+- **Perf** as decision 3L: the part `audio` after `foliage` in the `--renderer none` editor (`--audio-device none`, so the
+  engine mixes on the main thread), the profiler zone `AudioEngine::Pull` (compiled out in Dist), the clip
+  `Assets/Perf/Audio64.sfx` (a 4 s 220 Hz saw), `Assets/Perf/Audio64.scene` and `AudioEffects64.scene` (64 looping
+  spatial voices on an 8 x 8 grid 4 m apart, alternately in `Sfx` and `Ambience`; the second with an
+  `AudioSourceEffects` each and a `Cave` zone around the listener, and every group filtered with its send at 1 by a
+  `script.eval`), each played in real time under a 128-frame `profiler.capture`: `audio/Voices64/pullMs` (no budget) and
+  `audio/Effects64/pullMs` (0.5 ms) are the medians of the zones' durations, through `cpu_metric`, which takes where a
+  median was measured for its line. **Measured** (`Perf.py --config Release --only audio`, this machine under
+  the other builders' load, 128 pulls each): `audio/Voices64/pullMs` median 0.548 ms (p95 1.09), `audio/Effects64/pullMs`
+  median 0.980 ms (p95 1.69), so the effects add about 0.43 ms to the pull of 64 voices; the 0.5 ms budget, which
+  decision 3L left unverified, is below the baseline's own pull and warns (warning-only). The budget is the lead's to
+  set at the landing: kept, raised (1.5 ms, about a tenth of a tick, would hold the measured median and p95), or a
+  cost metric (the difference of the two) with its own budget; nothing else depends on it.
+- **Documents:** Architecture §5.3 (the two rows, `Ambience`), §8.10 (the zone outline), §10.1 (the groups, a Pcm16
+  clip's f32 samples, the priorities, the chain rule's reason, "Effects"), §10.2 (the world pause's groups, the mix,
+  "Effects, zones and offsets"), §10.4, §11.5 (`Play(offset?)`, the four `Audio` functions), §13.5 (`audio.stats`) and
+  §15.5 (`AudioEffects.scene`); the Roadmap's M56 section (the sound effects' ends and the cases the waves added);
+  `Docs/Backlog.md` §2's two audio rows narrowed (the offsets and the effects closed, decision 1's "Out" kept, the presets
+  for the owner's listening check) and §6's row of decision 1's limits; the skills: luau-gameplay's new `audio.md` (its
+  index line in `SKILL.md`, 306 bytes), `world-pause.md` and `game-services.md`, game-building's `game-services.md` (the
+  ambience slider) and `effects.md` ("Reverb zones"), game-debugging's `SKILL.md` (`audio.stats`' new fields,
+  `effectResets`). `Vendor/miniaudio/VENDOR.md` landed with W56.1. `Docs/Backlog.md` §1's M56 row takes its landed note
+  at the landing.
+- **Runs:** the Release, Debug and Dist builds (0 warnings), each after the last code edit; the Debug filter
+  `AudioSystem*`, `AudioBindings*`, `AudioEngine*`, `AudioMethods*`, `AudioRegistration*`, `AudioReverbZones*`,
+  `RenderAnnotations*`, the binding fuzz, `DocExample*` (the skills' Luau fences and sizes), `TestBindings*`,
+  `SubScenes*`, `PlaySession*` (334 cases passed); the review's finding 1 proven: the extended case run alone fails with
+  the blend at the listener's current pose and again with the zones at their current matrices (1 case each,
+  `bin/Reviews/P10/scratch/M56-builder/unit-w3-reverbpose-{listener,zone}-without-fix.log`); the Debug unit suite
+  unfiltered on the final tree (27 shards, 5,860 cases, all passed); `test_perf.py` (38 tests);
+  `GenerateDocs.py --config Debug` then `--check` from the worktree; under one hold of the GPU lock, the engine cache's
+  bake, `Scaffold.py`, `Scaffold.py --check` (byte-identical outside `Library/`), the feature suite in Release (551
+  cases, the six editor-mode gates green, the project unchanged), the export suite in Release and Dist (each mode's
+  gates green, the merge of the three runs green), the automation suite's `test_audio` (12 tests) and
+  `Perf.py --config Release --only audio`; `Format.py --check` and `Lint.py` on the whole tree last.
+
 ## Before milestone completion
 
 - [x] W56.1 committed (`b2a8ccc7`); [x] the lead's review pass taken and every finding fixed (in W56.2's commit).
-- [ ] W56.2 committed; [ ] the lead's review pass taken and every finding fixed.
-- [ ] W56.3 committed; [ ] the lead's review pass taken and every finding fixed.
+- [x] W56.2 committed (`2130a40c`); [x] the lead's review pass taken and every finding fixed (in W56.3's commit).
+- [x] W56.3 committed; [ ] the lead's review pass taken and every finding fixed.
 - [ ] The landing: second in phase 10's batch (M55, M56, M57, M58, M54), the merge review's findings fixed, FeatureTest regenerated, every golden byte-identical against main's build, `CI.py --require-clang-cl` green, main fast-forwarded and pushed.
 - [ ] Architecture, the Roadmap, `Vendor/miniaudio/VENDOR.md`, the skills, the Backlog (§1, §2 `:117` and `:118` narrowed, decision 1's rows) and the generated references describe what landed.
 - [ ] S09's "How the game will check it" mapped to the cases, suites and metrics above, and reported to the Skerries session through the product owner, with the corrections above.

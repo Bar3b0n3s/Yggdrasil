@@ -104,6 +104,12 @@ namespace Engine {
 			// M50 (Docs/Decisions/0069-m50-island-scenes-in-one-world.md decision 6): the Island anchor's requests, whatever the
 			// order (a load leaves it Preparing, an unload cancels it), and its receiver and read-only fields refused. The anchor is
 			// disabled, so no SubScenes phase prepares it.
+			cases.push_back({ "SubScene:Load", "anchor:Load(); assert(anchor.State == 'Preparing')", {}, true });
+			cases.push_back({ "SubScene:Unload", "anchor:Unload(); assert(anchor.State == 'Unloaded')", {}, true });
+			cases.push_back({ "wrong sub-scene receiver", "anchor.Load(dynamic)", "SubScene:Load" });
+			cases.push_back({ "wrong sub-scene table", "anchor.Unload({})", "SubScene:Unload" });
+			cases.push_back({ "read-only sub-scene state", "anchor.State = 'Loaded'", "State" });
+			cases.push_back({ "read-only activation tick", "anchor.ActivationTick = 1", "ActivationTick" });
 			// M56 (Docs/Decisions/0076-m56-audio-effects-and-ambience.md decision 6): the group filters' and sends' arguments,
 			// refused before the mixer (this session has no audio engine: valid calls are checked and ignored), and AudioSource:Play's
 			// offset, refused before the source is reached (its valid offsets need an audio system, AudioBindings' cases).
@@ -119,12 +125,6 @@ namespace Engine {
 			AddFuzzFamily(cases, "Audio.GetGroupSend", "Audio.GetGroupSend(@)", invalidGroups, groups);
 			const std::array<std::string_view, 7> invalidOffsets = { "-1", "0/0", "math.huge", "3601", "'1'", "{}", "true" };
 			AddFuzzFamily(cases, "AudioSource:Play", "radio:Play(@)", invalidOffsets, std::span<const std::string_view>{});
-			cases.push_back({ "SubScene:Load", "anchor:Load(); assert(anchor.State == 'Preparing')", {}, true });
-			cases.push_back({ "SubScene:Unload", "anchor:Unload(); assert(anchor.State == 'Unloaded')", {}, true });
-			cases.push_back({ "wrong sub-scene receiver", "anchor.Load(dynamic)", "SubScene:Load" });
-			cases.push_back({ "wrong sub-scene table", "anchor.Unload({})", "SubScene:Unload" });
-			cases.push_back({ "read-only sub-scene state", "anchor.State = 'Loaded'", "State" });
-			cases.push_back({ "read-only activation tick", "anchor.ActivationTick = 1", "ActivationTick" });
 			AddFuzzFamily(cases, "Time.SetTimeScale", "Time.SetTimeScale(@); assert(Time.GetTimeScale() == @)", invalidNumbers, durations);
 			AddFuzzFamily(cases, "Task.Delay", "local task = Task.Delay(@, function() end); Task.Cancel(task)", invalidNumbers, durations);
 			AddFuzzFamily(cases, "Input.IsGamepadConnected", "Input.IsGamepadConnected(@)", invalidNumbers, durations);

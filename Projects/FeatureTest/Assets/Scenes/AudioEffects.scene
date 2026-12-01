@@ -1,0 +1,440 @@
+{
+	"Format": "Scene",
+	"Version": 1,
+	"Name": "AudioEffects",
+	"Seed": 0,
+	"ComponentVersions": {
+		"Transform": 1,
+		"SubScene": 1,
+		"Camera": 1,
+		"AudioSource": 1,
+		"AudioListener": 1,
+		"AudioSourceEffects": 1,
+		"AudioReverbZone": 1,
+		"Script": 2
+	},
+	"Entities": [
+		{
+			"ID": "20b11b715927a028",
+			"Name": "Walker",
+			"Parent": null,
+			"Active": true,
+			"Tags": [],
+			"Components": {
+				"Transform": {
+					"Translation": [0, 1, 0],
+					"Rotation": [0, -0.70710677, 0, 0.70710677],
+					"Scale": [1, 1, 1]
+				},
+				"Camera": {
+					"Projection": "Perspective",
+					"VerticalFov": 60,
+					"OrthographicSize": 10,
+					"NearClip": 0.1,
+					"FarClip": 1000,
+					"Primary": true,
+					"Clear": "Color",
+					"ClearColor": [0.05, 0.05, 0.06]
+				},
+				"AudioListener": {
+					"Primary": true
+				},
+				"Script": {
+					"Scripts": [
+						{
+							"Script": "0cb43cc893be418a",
+							"Fields": {},
+							"ExecutionOrder": 0
+						}
+					]
+				}
+			}
+		},
+		{
+			"ID": "1a2abd5cd1419bf8",
+			"Name": "Cave",
+			"Parent": null,
+			"Active": true,
+			"Tags": [],
+			"Components": {
+				"Transform": {
+					"Translation": [30, 0, 0],
+					"Rotation": [0, 0, 0, 1],
+					"Scale": [1, 1, 1]
+				},
+				"AudioReverbZone": {
+					"Shape": "Box",
+					"HalfExtents": [8, 8, 8],
+					"Radius": 5,
+					"BlendDistance": 4,
+					"Preset": "Cave",
+					"RoomSize": 0.5,
+					"Damping": 0.5,
+					"Width": 1,
+					"Wet": 0.3,
+					"Priority": 0
+				}
+			}
+		},
+		{
+			"ID": "aa4a7b01443369eb",
+			"Name": "OpenAir",
+			"Parent": null,
+			"Active": true,
+			"Tags": [],
+			"Components": {
+				"Transform": {
+					"Translation": [-40, 0, 60],
+					"Rotation": [0, 0, 0, 1],
+					"Scale": [1, 1, 1]
+				},
+				"AudioReverbZone": {
+					"Shape": "Box",
+					"HalfExtents": [5, 3, 5],
+					"Radius": 5,
+					"BlendDistance": 2,
+					"Preset": "OpenAir",
+					"RoomSize": 0.5,
+					"Damping": 0.5,
+					"Width": 1,
+					"Wet": 0.3,
+					"Priority": 0
+				}
+			}
+		},
+		{
+			"ID": "7c4e5dbfbe7b63e5",
+			"Name": "Hall",
+			"Parent": null,
+			"Active": true,
+			"Tags": [],
+			"Components": {
+				"Transform": {
+					"Translation": [-20, 0, 60],
+					"Rotation": [0, 0, 0, 1],
+					"Scale": [1, 1, 1]
+				},
+				"AudioReverbZone": {
+					"Shape": "Box",
+					"HalfExtents": [5, 3, 5],
+					"Radius": 5,
+					"BlendDistance": 2,
+					"Preset": "Hall",
+					"RoomSize": 0.5,
+					"Damping": 0.5,
+					"Width": 1,
+					"Wet": 0.3,
+					"Priority": 0
+				}
+			}
+		},
+		{
+			"ID": "1b6eae1ea76f52f1",
+			"Name": "Room",
+			"Parent": null,
+			"Active": true,
+			"Tags": [],
+			"Components": {
+				"Transform": {
+					"Translation": [0, 0, 60],
+					"Rotation": [0, 0, 0, 1],
+					"Scale": [1, 1, 1]
+				},
+				"AudioReverbZone": {
+					"Shape": "Box",
+					"HalfExtents": [5, 3, 5],
+					"Radius": 5,
+					"BlendDistance": 2,
+					"Preset": "Room",
+					"RoomSize": 0.5,
+					"Damping": 0.5,
+					"Width": 1,
+					"Wet": 0.3,
+					"Priority": 0
+				}
+			}
+		},
+		{
+			"ID": "b7371955438309c2",
+			"Name": "Underwater",
+			"Parent": null,
+			"Active": true,
+			"Tags": [],
+			"Components": {
+				"Transform": {
+					"Translation": [20, 0, 60],
+					"Rotation": [0, 0, 0, 1],
+					"Scale": [1, 1, 1]
+				},
+				"AudioReverbZone": {
+					"Shape": "Sphere",
+					"HalfExtents": [5, 3, 5],
+					"Radius": 5,
+					"BlendDistance": 2,
+					"Preset": "Underwater",
+					"RoomSize": 0.5,
+					"Damping": 0.5,
+					"Width": 1,
+					"Wet": 0.3,
+					"Priority": 0
+				}
+			}
+		},
+		{
+			"ID": "1cdf4d0252dac362",
+			"Name": "Custom",
+			"Parent": null,
+			"Active": true,
+			"Tags": [],
+			"Components": {
+				"Transform": {
+					"Translation": [40, 0, 60],
+					"Rotation": [0, 0, 0, 1],
+					"Scale": [1, 1, 1]
+				},
+				"AudioReverbZone": {
+					"Shape": "Sphere",
+					"HalfExtents": [2, 3, 4],
+					"Radius": 7,
+					"BlendDistance": 1.5,
+					"Preset": "Custom",
+					"RoomSize": 0.6,
+					"Damping": 0.7,
+					"Width": 0.8,
+					"Wet": 0.4,
+					"Priority": 5
+				}
+			}
+		},
+		{
+			"ID": "5a2b8c32c462f10a",
+			"Name": "Surf1",
+			"Parent": null,
+			"Active": true,
+			"Tags": [],
+			"Components": {
+				"Transform": {
+					"Translation": [-4, 0, -8],
+					"Rotation": [0, 0, 0, 1],
+					"Scale": [1, 1, 1]
+				},
+				"AudioSource": {
+					"Clip": "359d9b134f62d3ec",
+					"Volume": 1,
+					"Pitch": 1,
+					"Loop": true,
+					"PlayOnStart": true,
+					"Spatial": true,
+					"MinDistance": 1,
+					"MaxDistance": 50,
+					"Attenuation": "Inverse",
+					"Rolloff": 1,
+					"DopplerFactor": 1,
+					"Group": "Ambience"
+				},
+				"AudioSourceEffects": {
+					"LowPass": 0,
+					"HighPass": 0,
+					"ReverbSend": 1,
+					"StartOffset": 0,
+					"RandomStartOffset": true
+				}
+			}
+		},
+		{
+			"ID": "92be55b9a509bf41",
+			"Name": "Surf2",
+			"Parent": null,
+			"Active": true,
+			"Tags": [],
+			"Components": {
+				"Transform": {
+					"Translation": [0, 0, -8],
+					"Rotation": [0, 0, 0, 1],
+					"Scale": [1, 1, 1]
+				},
+				"AudioSource": {
+					"Clip": "359d9b134f62d3ec",
+					"Volume": 1,
+					"Pitch": 1,
+					"Loop": true,
+					"PlayOnStart": true,
+					"Spatial": true,
+					"MinDistance": 1,
+					"MaxDistance": 50,
+					"Attenuation": "Inverse",
+					"Rolloff": 1,
+					"DopplerFactor": 1,
+					"Group": "Ambience"
+				},
+				"AudioSourceEffects": {
+					"LowPass": 0,
+					"HighPass": 0,
+					"ReverbSend": 1,
+					"StartOffset": 0,
+					"RandomStartOffset": true
+				}
+			}
+		},
+		{
+			"ID": "1714494268e2b195",
+			"Name": "Surf3",
+			"Parent": null,
+			"Active": true,
+			"Tags": [],
+			"Components": {
+				"Transform": {
+					"Translation": [4, 0, -8],
+					"Rotation": [0, 0, 0, 1],
+					"Scale": [1, 1, 1]
+				},
+				"AudioSource": {
+					"Clip": "359d9b134f62d3ec",
+					"Volume": 1,
+					"Pitch": 1,
+					"Loop": true,
+					"PlayOnStart": true,
+					"Spatial": true,
+					"MinDistance": 1,
+					"MaxDistance": 50,
+					"Attenuation": "Inverse",
+					"Rolloff": 1,
+					"DopplerFactor": 1,
+					"Group": "Ambience"
+				},
+				"AudioSourceEffects": {
+					"LowPass": 0,
+					"HighPass": 0,
+					"ReverbSend": 1,
+					"StartOffset": 0,
+					"RandomStartOffset": true
+				}
+			}
+		},
+		{
+			"ID": "6f3b532aab4c615e",
+			"Name": "Drip",
+			"Parent": null,
+			"Active": true,
+			"Tags": [],
+			"Components": {
+				"Transform": {
+					"Translation": [30, 2, 3],
+					"Rotation": [0, 0, 0, 1],
+					"Scale": [1, 1, 1]
+				},
+				"AudioSource": {
+					"Clip": "62a6fa88086d1d67",
+					"Volume": 1,
+					"Pitch": 1,
+					"Loop": true,
+					"PlayOnStart": true,
+					"Spatial": true,
+					"MinDistance": 1,
+					"MaxDistance": 50,
+					"Attenuation": "Inverse",
+					"Rolloff": 1,
+					"DopplerFactor": 1,
+					"Group": "Ambience"
+				},
+				"AudioSourceEffects": {
+					"LowPass": 6000,
+					"HighPass": 150,
+					"ReverbSend": 2,
+					"StartOffset": 0.25,
+					"RandomStartOffset": true
+				}
+			}
+		},
+		{
+			"ID": "b8d087ab3f935604",
+			"Name": "Radio",
+			"Parent": null,
+			"Active": true,
+			"Tags": [],
+			"Components": {
+				"Transform": {
+					"Translation": [28, 1, -3],
+					"Rotation": [0, 0, 0, 1],
+					"Scale": [1, 1, 1]
+				},
+				"AudioSource": {
+					"Clip": "5bca8bcb89a2aae9",
+					"Volume": 1,
+					"Pitch": 1,
+					"Loop": true,
+					"PlayOnStart": true,
+					"Spatial": true,
+					"MinDistance": 1,
+					"MaxDistance": 50,
+					"Attenuation": "Inverse",
+					"Rolloff": 1,
+					"DopplerFactor": 1,
+					"Group": "Sfx"
+				},
+				"AudioSourceEffects": {
+					"LowPass": 3000,
+					"HighPass": 800,
+					"ReverbSend": 0,
+					"StartOffset": 0,
+					"RandomStartOffset": false
+				}
+			}
+		},
+		{
+			"ID": "3039d46109f952f3",
+			"Name": "Chime",
+			"Parent": null,
+			"Active": true,
+			"Tags": [],
+			"Components": {
+				"Transform": {
+					"Translation": [0, 0, 0],
+					"Rotation": [0, 0, 0, 1],
+					"Scale": [1, 1, 1]
+				},
+				"AudioSource": {
+					"Clip": "0b6d59d5a355f99d",
+					"Volume": 1,
+					"Pitch": 1,
+					"Loop": true,
+					"PlayOnStart": true,
+					"Spatial": false,
+					"MinDistance": 1,
+					"MaxDistance": 50,
+					"Attenuation": "Inverse",
+					"Rolloff": 1,
+					"DopplerFactor": 1,
+					"Group": "Sfx"
+				}
+			}
+		},
+		{
+			"ID": "d0487900c07f8c7d",
+			"Name": "Grotto",
+			"Parent": null,
+			"Active": true,
+			"Tags": [],
+			"Components": {
+				"Transform": {
+					"Translation": [0, 0, 0],
+					"Rotation": [0, 0, 0, 1],
+					"Scale": [1, 1, 1]
+				},
+				"SubScene": {
+					"Scene": "a019ee02450da99d",
+					"Mode": "Distance",
+					"LoadOnStart": false,
+					"Source": "20b11b715927a028",
+					"Center": [-28, 0, 0],
+					"LoadDistance": 6,
+					"UnloadDistance": 8,
+					"ActivationDelayTicks": 8,
+					"Proxy": null,
+					"State": "Unloaded",
+					"ActivationTick": 0
+				}
+			}
+		}
+	]
+}

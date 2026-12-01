@@ -259,7 +259,7 @@ namespace Engine {
 		// Drops the handles of one-shot voices that ended or were stolen, keeping the others in start order.
 		void PruneOneShots();
 		// Whether a voice of `group` is held by the system's pauses: the play-mode pause, or the world pause in every group
-		// but the two that play on under it (Music and Ui: today's Sfx only, and any group added later).
+		// but the two that play on under it (Music and Ui: the Sfx and Ambience groups, and any group added later).
 		[[nodiscard]] bool IsHeld(AudioGroup group) const
 		{
 			return Paused || (WorldPaused && group != AudioGroup::Music && group != AudioGroup::Ui);

@@ -1768,7 +1768,7 @@
 						"$ref": "#/$defs/AudioMusicSummary"
 					},
 					"effectResets": {
-						"description": "Effect nodes (filters, the reverb) that found a non-finite sample and reset since the engine started; 0 in a healthy mix.",
+						"description": "How many times an effect node (a filter or the reverb) found a non-finite sample and reset, since the engine started; 0 in a healthy mix.",
 						"type": "integer",
 						"minimum": 0,
 						"maximum": 4294967295

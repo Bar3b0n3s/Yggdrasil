@@ -132,7 +132,15 @@ heap's committed bytes (stats.get's processHeapCommittedBytes) before the scene 
 it, the two views' first Stage:Prepare zones of a profiler.capture that a second client starts before the scene opens,
 against the zones' median, the medians of FOLIAGE_PLAY_STARTS warm pairs of lockstep play.start round trips of the scene
 and an empty scene, after one discarded, and the seconds and polygons of one navigation.bake of the scene (cells of
-0.5 m).
+0.5 m). And (M56, Docs/Decisions/0076-m56-audio-effects-and-ambience.md decision 3L; the "audio" part, in the
+--renderer none editor, whose engine mixes on the main thread without a device) a generated 48 kHz clip
+(Assets/Perf/Audio64.sfx) looped by 64 spatial voices, half in Sfx and half in Ambience, on an 8 x 8 grid around a
+listener, played in real time under a profiler.capture of AUDIO_PROFILE_FRAMES frames, the durations of its
+AudioEngine::Pull zones (one per tick's pull):
+  - audio/Voices64/pullMs (no budget): Assets/Perf/Audio64.scene, without an effect (the baseline);
+  - audio/Effects64/pullMs (budget 0.5 ms): Assets/Perf/AudioEffects64.scene, the same voices each with an
+    AudioSourceEffects (a low-pass, a high-pass and a send) and the listener inside a Cave zone, every group filtered
+    with its send at 1 by a script.eval at the session's start.
 
 A GPU sample (Docs/Decisions/0073-phase-10-setup-follow-ups.md decision 1 item 3 and its p10s-perf record) is the game
 view's GPU rows after a play.step of a run of rendered ticks under sustained load, LOOK_SAMPLE_TICKS of them in the look
@@ -146,7 +154,8 @@ metric is the median of its kept samples when at least half of them were kept, e
 that flags it and says why; the fog's cost is judged on its two sets jointly (Lib/perf.py). The capture prints, per GPU
 metric, its median, the samples it kept and their reference's median as a ratio of the fast value, and Perf.json's
 gpuState holds the same with each metric's kept fraction and reason.
---only selects some of the parts (playCopy, scenes, navigation, replay, look, staticScenery, water, subScenes, foliage),
+--only selects some of the parts (playCopy, scenes, navigation, replay, look, staticScenery, water, subScenes, foliage,
+audio),
 a development aid for one measurement.
 
 The numbers are warning-only: an over-budget metric, a scene whose calls failed, or a capture without a Vulkan device
@@ -209,7 +218,8 @@ NAVIGATION_METRIC = "navigation/150Agents/tickMs"
 NAVIGATION_BAKE_METRIC = "navigation/Bake1600m/seconds"
 NAVIGATION_BAKE_SCENE = "Assets/Perf/NavigationBake1600m.scene"
 NAVIGATION_BAKE_TIMEOUT_SECONDS = 600.0
-CAPTURE_PARTS = ("playCopy", "scenes", "navigation", "replay", "look", "staticScenery", "water", "subScenes", "foliage")
+CAPTURE_PARTS = ("playCopy", "scenes", "navigation", "replay", "look", "staticScenery", "water", "subScenes", "foliage",
+                 "audio")
 # M47 (Docs/Decisions/0065-m47-water.md decision 3; phase 8's ledger: the part water, after M43's staticScenery): 64
 # boats of four pontoons each with a Buoyancy on a swell, in a --renderer none editor's lockstep ticks.
 WATER_BUOYANCY_METRIC = "water/Buoyancy64/tickMs"
@@ -471,6 +481,24 @@ return Script.Define("MinimapSpawner", MinimapSpawner)
 MINIMAP_ICONS_ROOT = "/Icons"
 MINIMAP_CAMERA = "/MinimapCamera"
 MINIMAP_SPAWNER_ENTITY = "/Spawner"
+# M56 (Docs/Decisions/0076-m56-audio-effects-and-ambience.md decision 3L; the "audio" part): its clip, its two scenes,
+# the zone its metrics read and the script.eval that filters every group.
+AUDIO_CLIP = "Assets/Perf/Audio64.sfx"
+AUDIO_CLIP_VALUES = {"Seed": 0, "Volume": 0.2,
+                     "Layers": [{"Wave": "Saw", "Duration": 4, "StartFrequency": 220, "EndFrequency": 220,
+                                 "Envelope": {"Attack": 0, "Decay": 0, "Sustain": 1, "Release": 0}}]}
+AUDIO_SCENE = "Assets/Perf/Audio64.scene"
+AUDIO_EFFECTS_SCENE = "Assets/Perf/AudioEffects64.scene"
+AUDIO_VOICES = 64  # an 8 x 8 grid
+AUDIO_SPACING = 4.0  # metres between the grid's voices
+AUDIO_PULL_ZONE = "AudioEngine::Pull"
+AUDIO_PROFILE_FRAMES = 128
+AUDIO_VOICES_METRIC = "audio/Voices64/pullMs"
+AUDIO_EFFECTS_METRIC = "audio/Effects64/pullMs"
+AUDIO_FILTER_CODE = """for _, group in { "Music", "Sfx", "Ui", "Ambience" } do
+	Audio.SetGroupFilter(group :: AudioGroup, { LowPass = 6000, HighPass = 80 })
+	Audio.SetGroupSend(group :: AudioGroup, 1)
+end"""
 DEVICE_PROBE_TIMEOUT_SECONDS = 120.0
 CALL_TIMEOUT_SECONDS = 120.0
 STEP_TIMEOUT_SECONDS = 600.0
@@ -1046,14 +1074,15 @@ class Capture:
             self.call(client, "play.stop", {})
         return zone_durations_ms(Path(trace["path"]), name, category), int(trace.get("frames", MINIMAP_PROFILE_FRAMES))
 
-    def cpu_metric(self, name: str, samples: list[float]) -> None:
-        """The metric `name` of a part's CPU samples, or a warning without any."""
+    def cpu_metric(self, name: str, samples: list[float], where: str = f"at {LOOK_WIDTH} x {LOOK_HEIGHT}") -> None:
+        """The metric `name` of a part's CPU samples, or a warning without any; the printed median says `where` it was
+        measured."""
         if not samples:
             self.warnings.append(f"{name}: the game view reported no CPU times; not captured")
             return
         metric = perf.summarize(name, "ms", samples)
         self.metrics.append(metric)
-        self.console.print(f"  {name}: median {metric.median:.3f} ms at {LOOK_WIDTH} x {LOOK_HEIGHT}")
+        self.console.print(f"  {name}: median {metric.median:.3f} ms {where}")
 
     def gpu_metric(self, name: str, samples: list[perf.GpuSample], detail: str = "") -> None:
         """The GPU metric `name` of `samples`, judged at the capture's end (finish_gpu_metrics), or a warning without
@@ -1426,6 +1455,43 @@ class Capture:
                     self.warnings.append(f"{WATER_BUOYANCY_METRIC}: play.stop failed: {error.detail}")
         self.metrics.append(metric)
         self.console.print(f"  {WATER_BUOYANCY_METRIC}: median {metric.median:.3f} ms per tick")
+
+    def audio_zones(self, client: Any, code: str | None) -> list[float]:
+        """The durations, in ms, of the AUDIO_PULL_ZONE zones of an AUDIO_PROFILE_FRAMES-frame profiler capture of the
+        active scene's session played in real time, `code` evaluated in it first (ValueError for a trace without
+        one)."""
+        self.call(client, "play.start", {"lockstep": False}, timeout=STEP_TIMEOUT_SECONDS)
+        try:
+            if code is not None:
+                self.call(client, "script.eval", {"context": "play", "code": code})
+            trace = self.call(client, "profiler.capture", {"frames": AUDIO_PROFILE_FRAMES},
+                              timeout=STEP_TIMEOUT_SECONDS)
+        finally:
+            self.call(client, "play.stop", {})
+        return zone_durations_ms(Path(trace["path"]), AUDIO_PULL_ZONE, "cpu")
+
+    def audio(self, client: Any) -> None:
+        """audio/Voices64/pullMs and audio/Effects64/pullMs (module docstring); an engine error or a trace without the
+        zone makes them warnings."""
+        try:
+            self.call(client, "asset.create", {"type": "SoundEffect", "path": AUDIO_CLIP, "values": AUDIO_CLIP_VALUES})
+            self.call(client, "project.refreshAssets", {}, timeout=STEP_TIMEOUT_SECONDS)
+            samples: list[list[float]] = []
+            for path, effects, code in ((AUDIO_SCENE, False, None), (AUDIO_EFFECTS_SCENE, True, AUDIO_FILTER_CODE)):
+                self.call(client, "scene.new", {"path": path, "template": "Empty", "discardChanges": True},
+                          timeout=STEP_TIMEOUT_SECONDS)
+                self.call(client, "edit.batch", {"label": "Perf: 64 voices", "ops": audio_ops(effects)},
+                          timeout=STEP_TIMEOUT_SECONDS)
+                self.call(client, "scene.save", {})
+                samples.append(self.audio_zones(client, code))
+        except (self.engine_client.EngineError, ValueError) as error:
+            engine_error = isinstance(error, self.engine_client.EngineError)
+            detail = f"{error.method}: {error.detail}" if engine_error else str(error)
+            self.warnings.append(f"{AUDIO_VOICES_METRIC}, {AUDIO_EFFECTS_METRIC}: {detail}; not captured")
+            return
+        where = f"per pull of {AUDIO_VOICES} voices"
+        self.cpu_metric(AUDIO_VOICES_METRIC, samples[0], where)
+        self.cpu_metric(AUDIO_EFFECTS_METRIC, samples[1], f"{where} with every effect")
 
     def sub_scenes(self, client: Any) -> None:
         """subScenes/Activate1500/tickMs and subScenes/Unload1500/tickMs, with decision 3N's rows and the Scene view's
@@ -1846,6 +1912,30 @@ def water_buoyancy_ops() -> list[dict[str, Any]]:
     return ops
 
 
+def audio_ops(effects: bool) -> list[dict[str, Any]]:
+    """The edit.batch ops of the audio part's scenes: a primary listener at the origin and AUDIO_VOICES looping
+    spatial voices of AUDIO_CLIP on a square grid AUDIO_SPACING apart around it, alternately in Sfx and Ambience; with
+    `effects`, each voice also has an AudioSourceEffects (a low-pass, a high-pass and a send) and the listener stands
+    inside a Cave zone."""
+    ops: list[dict[str, Any]] = [{"method": "entity.create",
+                                  "params": {"name": "Listener", "components": {"AudioListener": {"Primary": True}}}}]
+    if effects:
+        ops.append({"method": "entity.create",
+                    "params": {"name": "Cave", "components": {"AudioReverbZone": {"HalfExtents": [40, 20, 40]}}}})
+    side = round(AUDIO_VOICES ** 0.5)
+    middle = (side - 1) / 2.0
+    for index in range(AUDIO_VOICES):
+        position = [(index % side - middle) * AUDIO_SPACING, 0.0, (index // side - middle) * AUDIO_SPACING]
+        components: dict[str, Any] = {
+            "Transform": {"Translation": position},
+            "AudioSource": {"Clip": AUDIO_CLIP, "Loop": True, "PlayOnStart": True,
+                            "Group": "Sfx" if index % 2 == 0 else "Ambience"}}
+        if effects:
+            components["AudioSourceEffects"] = {"LowPass": 4000, "HighPass": 100, "ReverbSend": 1.5}
+        ops.append({"method": "entity.create", "params": {"name": f"PerfVoice{index:02}", "components": components}})
+    return ops
+
+
 def water_look_ops() -> list[dict[str, Any]]:
     """edit.batch ops of the look part's sea: the Sky environment with SSR on, a shadowed sun, an Ocean at y = 0 with a
     four-wave swell over a 400 m built-in Plane 6 m down, and a perspective camera at WATER_ABOVE_POSE."""
@@ -2214,10 +2304,12 @@ def capture_perf(config: str, output: Path, gpu_optional: bool, console: Console
                     capture.replay(client)
                 if "water" in parts:
                     capture.water(client)
+                if "audio" in parts:
+                    capture.audio(client)
 
             if "playCopy" in parts or "scenes" in parts:
                 run_editor(capture, editor, project_file, renderer, root / "UserData", measure)
-            if "navigation" in parts or "replay" in parts or "water" in parts:
+            if "navigation" in parts or "replay" in parts or "water" in parts or "audio" in parts:
                 run_editor(capture, editor, project_file, "none", root / "ReplayUserData", measure_cpu)
             if "look" in parts and renderer == "vulkan":
                 def look(client: Any, _pid: int) -> None:

@@ -285,6 +285,60 @@ class AudioTests(AutomationTestCase):
         self.assertEqual(looping["next"]["id"], ids["Loop"])
         client.call("play.stop")
 
+    def test_audio_stats_reports_effects_the_reverb_and_ambience(self) -> None:
+        # M56 (Docs/Decisions/0076-m56-audio-effects-and-ambience.md decisions 3I and 3M): in lockstep play, group
+        # filters and sends set through script.eval, a zone and an AudioSourceEffects added through entity.update, then
+        # audio.stats: the four groups with Ambience, each group's filter and send, the voice's own effects and start
+        # frame, effectResets and the reverb with the zone's weight.
+        client, _ = self.open_editor_with_scene()
+        client.call("asset.create", {"type": "SoundEffect", "path": "Assets/Audio/Surf.sfx", "values": MUSIC_SOUND})
+        client.call("entity.create", {"name": "Ear", "components": {"AudioListener": {"Primary": True}}})
+        client.call("entity.create", {"name": "Surf", "components": {
+            "Transform": {"Translation": [0, 0, -2]},
+            "AudioSource": {"Clip": "Assets/Audio/Surf.sfx", "PlayOnStart": True, "Loop": True, "Group": "Ambience"},
+        }})
+        client.call("entity.create", {"name": "Hall", "components": {"Transform": {}}})
+
+        def evaluate(code: str) -> object:
+            return client.call("script.eval", {"context": "play", "code": code})["value"]
+
+        client.call("play.start", {"lockstep": True})
+        evaluate('Audio.SetGroupFilter("Ambience", { LowPass = 900, HighPass = 60 }); Audio.SetGroupSend("Music", 0.5)')
+        # The Hall preset's default Box (half extents 5, 3 and 5 m, a 2 m blend) around the listener: all of its reverb.
+        client.call("entity.update", {"entity": "/Hall", "target": "play",
+                                      "components": {"AudioReverbZone": {"Preset": "Hall"}}})
+        client.call("entity.update", {"entity": "/Surf", "target": "play", "components": {
+            "AudioSourceEffects": {"LowPass": 2000, "HighPass": 40, "ReverbSend": 0.5, "StartOffset": 0.25}}})
+        # A restart starts at StartOffset: 0.25 s of the 48 kHz clip.
+        evaluate('Scene.FindByName("Surf").AudioSource:Play()')
+        client.call("play.step", {"ticks": 2})
+        stats = client.call("audio.stats")
+        groups = {group["group"]: group for group in stats["groups"]}
+        self.assertEqual(list(groups), ["Music", "Sfx", "Ui", "Ambience"])
+        self.assertEqual((groups["Ambience"]["lowPass"], groups["Ambience"]["highPass"], groups["Ambience"]["send"]),
+                         (900, 60, 1))
+        self.assertEqual((groups["Music"]["lowPass"], groups["Music"]["send"]), (0, 0.5))
+        self.assertEqual((groups["Sfx"]["highPass"], groups["Sfx"]["send"]), (0, 1))
+        self.assertEqual(len(stats["voices"]), 1, stats["voices"])
+        voice = stats["voices"][0]
+        self.assertEqual(voice["entity"]["name"], "Surf")
+        self.assertEqual(voice["group"], "Ambience")
+        self.assertEqual((voice["lowPass"], voice["highPass"], voice["send"]), (2000, 40, 0.5))
+        self.assertEqual(voice["startFrame"], 12000)
+        self.assertEqual(stats["effectResets"], 0)
+        reverb = stats["reverb"]
+        for field, value in (("roomSize", 0.8), ("damping", 0.3), ("width", 1.0), ("wet", 0.3)):
+            self.assertAlmostEqual(reverb[field], value, places=5, msg=field)
+        self.assertEqual([(zone["entity"]["name"], zone["weight"]) for zone in reverb["zones"]], [("Hall", 1.0)])
+        client.call("play.stop")
+
+        # The session's mix is undone with it and the reverb is dry, with no zone listed outside play.
+        idle = client.call("audio.stats")
+        ambience = {group["group"]: group for group in idle["groups"]}["Ambience"]
+        self.assertEqual((ambience["lowPass"], ambience["highPass"]), (0, 0))
+        self.assertEqual(idle["reverb"]["wet"], 0)
+        self.assertEqual(idle["reverb"]["zones"], [])
+
 
 if __name__ == "__main__":
     unittest.main()

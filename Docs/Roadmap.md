@@ -1833,6 +1833,7 @@ Its milestone end is phase 10's batch gate: `CI.py --require-clang-cl`.
 - **The editor.** Zones outlined in the scene view with the editor's overlays; the generic inspector.
 - **Perf.** Perf.py's `audio/Voices64/pullMs` and `audio/Effects64/pullMs` (budget 0.5 ms), warning-only, CPU metrics through phase 10's setup's `cpu_metric`, in a new capture part `audio`.
 - **FeatureTest.** `AudioEffects.scene` (a walk from a beach into a cave, one zone of each preset and shape, ambience loops at random offsets, a dry radio, a `Grotto` island with its own cave zone) and the `AudioEffects` suite in every mode (`AudioEffects.jsonl`, IdSeed 5301).
+- **Sound effects' ends** (the lead's decision on W56.1's observation, ADR 0076's W56.2 record): a sound effect's 16-bit PCM registers as f32 (miniaudio's exact conversion), so a once-played clip plays its last frames, which miniaudio's conversion on the mixing thread dropped (a click shorter than 512 frames was silent); the bit-identity digest does not move.
 - **Accepted limits** (`Docs/Decisions/0076-m56-audio-effects-and-ambience.md` decision 1; `Docs/Backlog.md` §2 and §6): one reverb per session, at the listener; a zone's removal steps the blend within 50 ms; a random offset is fixed per entity and clip; a group's filter applies alike to its dry signal and its send; chained voices start at their beginning.
 
 **Acceptance**
@@ -1869,6 +1870,7 @@ Its milestone end is phase 10's batch gate: `CI.py --require-clang-cl`.
 - "AudioBindings: Test.GetAudioSource and Test.GetReverb read a source's voice and the listener's reverb in a test run"
 - "AudioMethods: audio.stats reports the Ambience group, the groups' and voices' effects, the start frames and the listener's reverb"
 - "RenderAnnotations: an AudioReverbZone's box or sphere is outlined with the editor's overlays"
+- Added by the waves (ADR 0076's records): "AudioEngine: a once-played sound effect shorter than the mixer's processing cache plays every frame", "AudioEngine: an effect node whose output holds a non-finite sample silences that call, resets and counts it", "AudioEngine: the reverb resets on a non-finite input at a wet of 0, so its tail is clean when the wet rises", "AudioRegistration: AudioSourceEffects and AudioReverbZone are registered with their enums, requirements and ranges" and "AudioRegistration: an AudioSourceEffects cutoff is 0 or at least 10 Hz, and generation turns a lower one off".
 - Amended, never weakened: "TestBindings: every registered member has its frozen availability and mutation metadata" (the new members), "EditorPlayController: failed recording replacement preserves the original session and mixer" (filters and sends), the `BuiltinComponents` count (82) and name list.
 - "SceneSerializer: 10,000 seeded mutations of a scene file never crash" and "Bindings: 10,000 seeded play-session calls reject invalid inputs before physics" with their new seeds; every golden byte-identical (66), the six editor-UI images included; every committed replay at its hash.
 - `test_audio.py` passes, with its effects case.

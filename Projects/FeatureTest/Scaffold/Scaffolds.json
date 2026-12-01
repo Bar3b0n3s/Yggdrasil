@@ -761,6 +761,11 @@
 			]
 		},
 		{
+			"File": "AudioEffects.jsonl",
+			"IdSeed": 5301,
+			"Renderer": "none"
+		},
+		{
 			"File": "Suites.jsonl",
 			"IdSeed": 1515,
 			"Renderer": "none"

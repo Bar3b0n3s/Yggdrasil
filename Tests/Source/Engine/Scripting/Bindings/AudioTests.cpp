@@ -634,7 +634,7 @@ return true
 			AudioEffectsCoverage(RunModes::Editor, snapshots);
 			AudioBindingFixture fixture;
 			REQUIRE(fixture.Start());
-			// Without a voice, nil; outside a test run, refused.
+			// Without a voice, nil (and both read nil without audio, below).
 			CheckAudioBinding(fixture.Script, R"(
 return Test.GetAudioSource(Scene.FindByName("Source")) == nil
 )");

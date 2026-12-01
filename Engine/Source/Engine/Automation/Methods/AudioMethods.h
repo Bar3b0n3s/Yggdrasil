@@ -117,7 +117,8 @@ namespace Engine {
 		uint32_t DeviceReadFrames = 0;           // frames the device read from the engine (saturating)
 		std::vector<AudioVoiceSummary> Voices{}; // by start order (oldest first)
 		AudioMusicSummary Music{};               // M40: the play session's music
-		// M56: effect nodes reset on a non-finite sample since the engine started (saturating), and the reverb.
+		// M56: how many times an effect node found a non-finite sample and reset since the engine started (saturating), and the
+		// reverb.
 		uint32_t EffectResets = 0;
 		AudioReverbSummary Reverb{};
 	};

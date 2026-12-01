@@ -1079,7 +1079,7 @@ class PerfTests(unittest.TestCase):
         # instance in every cell of each layer's grid (about S04's 20,000 grass, 2,000 trees and 4,000 rocks), under
         # a gale and a shadowed sun; its CPU budget 1 ms, its GPU budget (the DepthNormal, Shadows and ForwardOpaque
         # rows) 3 ms.
-        self.assertEqual(Perf.CAPTURE_PARTS[-1], "foliage")
+        self.assertEqual(Perf.CAPTURE_PARTS[8], "foliage")
         self.assertEqual(perf.BUDGETS[Perf.FOLIAGE_CPU_METRIC], 1.0)
         self.assertEqual(perf.BUDGETS[Perf.FOLIAGE_GPU_METRIC], 3.0)
         self.assertEqual(Perf.FOLIAGE_PASSES, Perf.FOREST_PASSES)
@@ -1103,6 +1103,96 @@ class PerfTests(unittest.TestCase):
         self.assertIn("CharacterController", components["Walker"])
         # The bake's grid stays within its 4,096 cells a side.
         self.assertLessEqual(Perf.FOLIAGE_EXTENT / components["Navigation"]["Navigation"]["CellSize"], 4096)
+
+    def test_the_audio_part_plays_64_voices_without_and_with_every_effect_against_its_budget(self) -> None:
+        # M56 (Docs/Decisions/0076-m56-audio-effects-and-ambience.md decision 3L): 64 looping spatial voices of one
+        # 48 kHz clip around a listener, alternately in Sfx and Ambience; the effects scene gives each voice an
+        # AudioSourceEffects and puts the listener inside a Cave zone. The baseline has no budget; the effects 0.5 ms.
+        self.assertEqual(Perf.CAPTURE_PARTS[-1], "audio")
+        self.assertNotIn(Perf.AUDIO_VOICES_METRIC, perf.BUDGETS)
+        self.assertEqual(perf.BUDGETS[Perf.AUDIO_EFFECTS_METRIC], 0.5)
+        plain = Perf.audio_ops(False)
+        effects = Perf.audio_ops(True)
+        for ops, zones in ((plain, 0), (effects, 1)):
+            components = {op["params"]["name"]: op["params"]["components"] for op in ops}
+            self.assertEqual(len(components), len(ops))
+            self.assertTrue(components["Listener"]["AudioListener"]["Primary"])
+            self.assertEqual(sum("AudioReverbZone" in values for values in components.values()), zones)
+            voices = [values for values in components.values() if "AudioSource" in values]
+            self.assertEqual(len(voices), Perf.AUDIO_VOICES)
+            self.assertEqual(len({tuple(voice["Transform"]["Translation"]) for voice in voices}), Perf.AUDIO_VOICES)
+            for voice in voices:
+                self.assertEqual(voice["AudioSource"]["Clip"], Perf.AUDIO_CLIP)
+                self.assertTrue(voice["AudioSource"]["Loop"] and voice["AudioSource"]["PlayOnStart"])
+                self.assertEqual("AudioSourceEffects" in voice, zones == 1)
+            groups = [voice["AudioSource"]["Group"] for voice in voices]
+            half = Perf.AUDIO_VOICES // 2
+            self.assertEqual((groups.count("Sfx"), groups.count("Ambience")), (half, half))
+        # The clip is a 48 kHz sound effect (every .sfx is).
+        self.assertEqual(Perf.AUDIO_CLIP_VALUES["Layers"][0]["Envelope"]["Sustain"], 1)
+
+    def test_the_audio_metrics_are_the_pull_zones_of_a_profile_of_each_scene_and_a_failure_warns(self) -> None:
+        class FakeEditor:
+            def __init__(self) -> None:
+                self.calls: list[tuple[str, dict[str, Any]]] = []
+
+            def call(self, method: str, params: dict[str, Any], timeout: float) -> dict[str, Any]:
+                self.calls.append((method, params))
+                return {}
+
+        class FixedZones(Perf.Capture):
+            zones = [[0.25, 0.375, 0.25], [0.5, 0.375, 0.375, 0.25]]
+
+            def audio_zones(self, client: Any, code: str | None) -> list[float]:
+                return self.zones.pop(0)
+
+        capture = FixedZones(Console(json_mode=True), engine_client, "none")
+        editor = FakeEditor()
+        capture.audio(editor)
+        self.assertEqual(capture.warnings, [])
+        self.assertEqual([(metric.name, metric.median, metric.budget) for metric in capture.metrics],
+                         [(Perf.AUDIO_VOICES_METRIC, 0.25, None), (Perf.AUDIO_EFFECTS_METRIC, 0.375, 0.5)])
+        methods = [method for method, _ in editor.calls]
+        self.assertEqual(methods, ["asset.create", "project.refreshAssets", "scene.new", "edit.batch", "scene.save",
+                                   "scene.new", "edit.batch", "scene.save"])
+        self.assertEqual([params["path"] for method, params in editor.calls if method == "scene.new"],
+                         [Perf.AUDIO_SCENE, Perf.AUDIO_EFFECTS_SCENE])
+
+        # A session's profile: play in real time, the effects' filters evaluated first, the capture, then the stop.
+        class Profiling(FakeEditor):
+            def call(self, method: str, params: dict[str, Any], timeout: float) -> dict[str, Any]:
+                super().call(method, params, timeout)
+                return {"path": str(trace)} if method == "profiler.capture" else {}
+
+        with tempfile.TemporaryDirectory() as directory:
+            trace = Path(directory) / "trace.json"
+            trace.write_text(json.dumps({"traceEvents": [
+                {"ph": "X", "cat": "cpu", "name": Perf.AUDIO_PULL_ZONE, "dur": 250},
+                {"ph": "X", "cat": "cpu", "name": "PlaySession::FixedStep", "dur": 4000},
+                {"ph": "X", "cat": "cpu", "name": Perf.AUDIO_PULL_ZONE, "dur": 500}]}), encoding="utf-8")
+            profiling = Profiling()
+            capture = Perf.Capture(Console(json_mode=True), engine_client, "none")
+            self.assertEqual(capture.audio_zones(profiling, Perf.AUDIO_FILTER_CODE), [0.25, 0.5])
+            self.assertEqual([method for method, _ in profiling.calls],
+                             ["play.start", "script.eval", "profiler.capture", "play.stop"])
+            self.assertEqual(profiling.calls[0][1], {"lockstep": False})
+            self.assertEqual(profiling.calls[1][1]["code"], Perf.AUDIO_FILTER_CODE)
+            self.assertEqual(profiling.calls[2][1], {"frames": Perf.AUDIO_PROFILE_FRAMES})
+            trace.write_text(json.dumps({"traceEvents": []}), encoding="utf-8")
+            with self.assertRaises(ValueError):
+                capture.audio_zones(Profiling(), None)
+
+        # A trace without the zone (or an engine error) leaves both metrics uncaptured, with one warning.
+        class NoZones(Perf.Capture):
+            def audio_zones(self, client: Any, code: str | None) -> list[float]:
+                raise ValueError("the profiler trace holds no cpu AudioEngine::Pull zone")
+
+        failed = NoZones(Console(json_mode=True), engine_client, "none")
+        failed.audio(FakeEditor())
+        self.assertEqual(failed.metrics, [])
+        self.assertEqual(len(failed.warnings), 1)
+        self.assertIn(Perf.AUDIO_EFFECTS_METRIC, failed.warnings[0])
+        self.assertIn("not captured", failed.warnings[0])
 
     def test_the_foliage_cost_is_captured_only_when_the_game_view_drew_part_of_the_scatter(self) -> None:
         class FakeEditor:

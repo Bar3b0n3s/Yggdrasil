@@ -87,8 +87,8 @@
 //     review). The resource manager decodes streams to f32 at the clip's own rate and channels (decodedFormat
 //     ma_format_f32, decodedSampleRate and decodedChannels 0), the format DecodeEncodedAudio produces, so streamed and
 //     decoded playback of one clip are sample-identical.
-// The engine keeps a registration's data (the shared Bytes, or the PCM it decoded) until the registration is removed and
-// its last voice has ended.
+// The engine keeps a registration's data (the shared Bytes, the PCM it decoded or, for a Pcm16 clip, the f32 samples it
+// converted the shared Bytes to, M56) until the registration is removed and its last voice has ended.
 //
 // Pitch and Doppler bounds. miniaudio converts each voice's resampling ratio to a 32-bit fixed-point rate, so the engine
 // bounds what reaches it: a voice plays at a pitch of at most 16 (a larger AudioVoiceSettings::Pitch is accepted and
@@ -100,12 +100,12 @@
 // Ambience) through its effect node (see "Effects"). When the pool is full, PlayVoice steals the voice with the lowest
 // priority, among those the one farthest from the listener (a non-spatial voice counts as distance 0), among those the
 // oldest (the smallest start sequence); a voice is stolen only when its priority is not above the new voice's, else
-// PlayVoice fails. A stolen voice's handle becomes stale. A voice
-// that loops is created looping (a chained voice's Next section too), since a stream decodes its first two pages (a
-// second each) when it opens, with the looping it has then. A looping stream shorter than a page still holds about two
-// passes per page fill, since miniaudio's page fill stops at a clip's second end within one page; it then seeks back to
-// its start, which a stream does through a resource-manager job, so the voice is silent from that read until the job
-// runs (the next pull chunk under deterministic decoding; an accepted limit, Docs/Backlog.md §6).
+// PlayVoice fails. A stolen voice's handle becomes stale. A voice that loops is created looping (a chained voice's Next
+// section too), since a stream decodes its first two pages (a second each) when it opens, with the looping it has then.
+// A looping stream shorter than a page still holds about two passes per page fill, since miniaudio's page fill stops at
+// a clip's second end within one page; it then seeks back to its start, which a stream does through a resource-manager
+// job, so the voice is silent from that read until the job runs (the next pull chunk under deterministic decoding; an
+// accepted limit, Docs/Backlog.md §6).
 //
 // Fades (§10.1; M40, Docs/Decisions/0057-m40-music.md decision 3). A voice's level is a multiplier of its Volume that a fade
 // moves linearly from one value to another over a number of the voice's own mixed frames (48 kHz), on miniaudio's per-voice
@@ -123,17 +123,17 @@
 // within a device period, at a level near the target, at the Update after it while the device reads). A voice without a
 // fade never touches the fader, so it mixes exactly as before fades existed.
 //
-// Chained voices (§10.1; M40, Docs/Decisions/0057-m40-music.md decision 11): a voice whose description names a Next clip
-// plays its Clip once, then Next from the first frame after Clip's last, sample-accurate, decoded or streamed (an opening
-// and its loop shipped as two files). The voice owns one resource-manager data source per section, linked Clip -> Next
-// (ma_data_source_set_next) and played by one ma_sound (ma_sound_init_from_data_source); its Settings.Loop belongs to the
-// Next section, whose own looping flag wraps it seamlessly (in its decoder for a stream, in its buffer's connector
-// otherwise), never to the head, whose looping would stop the chain from advancing; when a looping stream's decoded pages
-// run out (see "Voices"), the section re-enters itself through the chain and seeks to its start, as a looping voice of one
-// clip does, and a section that read nothing since its start ends the chain. Both sections must share one sample
-// rate, channel count and sample format (a sound effect's 16-bit PCM and a decoded file's 32-bit float never chain, the
-// clips' own formats since M56 registers both as f32), since miniaudio reads the chain in its head's format and the
-// voice's resampler follows its head. AudioVoiceInfo
+// Chained voices (§10.1; M40, Docs/Decisions/0057-m40-music.md decision 11): a voice whose description names a Next
+// clip plays its Clip once, then Next from the first frame after Clip's last, sample-accurate, decoded or streamed (an
+// opening and its loop shipped as two files). The voice owns one resource-manager data source per section, linked Clip
+// -> Next (ma_data_source_set_next) and played by one ma_sound (ma_sound_init_from_data_source); its Settings.Loop
+// belongs to the Next section, whose own looping flag wraps it seamlessly (in its decoder for a stream, in its buffer's
+// connector otherwise), never to the head, whose looping would stop the chain from advancing; when a looping stream's
+// decoded pages run out (see "Voices"), the section re-enters itself through the chain and seeks to its start, as a
+// looping voice of one clip does, and a section that read nothing since its start ends the chain. Both sections must
+// share one sample rate, channel count and sample format, since miniaudio reads the chain in its head's format and the
+// voice's resampler follows its head; the sample format compared is each clip's own, so a sound effect's 16-bit PCM and
+// a decoded file's 32-bit float never chain (M40's rule, kept though M56 registers both as f32). AudioVoiceInfo
 // describes the section playing: its cursor and length, InNext, and Next's clip; frames the voice has read ahead across
 // the boundary but not mixed are the head's tail (as GetVoiceInfo's cursor attributes read-ahead frames across a loop's
 // wrap to its end), exact while the engine pulls its own frames, the section miniaudio reads while the device does.
@@ -252,8 +252,9 @@ namespace Engine {
 		// version, a separate registration (MakeAudioResourceName); voices of the old version keep playing its data.
 		uint64_t Version = 1;
 		AudioClipFormat Format = AudioClipFormat::Encoded;
-		// The clip's bytes; never null. Shared, never copied: the engine keeps them while the clip is registered or a voice
-		// plays it (AudioSystem passes an aliasing pointer that keeps the loaded AudioClipData alive).
+		// The clip's bytes; never null. Shared, never copied (M56: a Pcm16 clip's are converted once, at registration, to f32
+		// samples the registration holds beside them): the engine keeps them while the clip is registered or a voice plays it
+		// (AudioSystem passes an aliasing pointer that keeps the loaded AudioClipData alive).
 		Ref<const Buffer> Bytes{};
 		// Pcm16 only: the sample rate (8,000 to 192,000 Hz) and the channel count (1 or 2); Bytes holds a whole number of
 		// frames. Ignored for Encoded clips, whose header says.
@@ -398,7 +399,8 @@ namespace Engine {
 		uint64_t DeviceSilentFrames = 0;
 		uint32_t DeviceRecreations = 0;     // successful re-creations after an unexpected stop
 		uint32_t FailedDeviceCreations = 0; // failed creations, at startup and in re-creations
-		// M56 (see "Effects"): effect nodes that found a non-finite sample in their output and reset.
+		// M56 (see "Effects"): how many times an effect node found a non-finite sample in its output and reset (one per
+		// process call that did).
 		uint64_t EffectResets = 0;
 	};
 

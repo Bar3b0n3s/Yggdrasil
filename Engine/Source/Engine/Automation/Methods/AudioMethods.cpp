@@ -243,7 +243,8 @@ namespace Engine {
 			.Field("voices", &AudioStatsResult::Voices, "Every live voice, oldest first.")
 			.Field("music", &AudioStatsResult::Music, "The play session's music: its request and its voices.")
 			.Field("effectResets", &AudioStatsResult::EffectResets,
-				"Effect nodes (filters, the reverb) that found a non-finite sample and reset since the engine started; 0 in a healthy mix.")
+				"How many times an effect node (a filter or the reverb) found a non-finite sample and reset, since the engine started; 0 in "
+				"a healthy mix.")
 			.Field("reverb", &AudioStatsResult::Reverb, "The listener's reverb and the AudioReverbZones it blends.");
 	}
 

@@ -9,6 +9,7 @@
 #include "Engine/Audio/Private/MiniaudioVfs.h"
 #include "Engine/Core/Assert.h"
 #include "Engine/Core/Log.h"
+#include "Engine/Core/Profiler.h"
 
 #include <glm/geometric.hpp>
 #include <miniaudio.h>
@@ -1055,6 +1056,9 @@ namespace Engine {
 
 	void AudioEngine::State::Pull(uint64_t frames, std::span<float> destination)
 	{
+		// M56 (Docs/Decisions/0076-m56-audio-effects-and-ambience.md decision 3L): Perf.py's audio part reads this zone's time
+		// per tick (main-thread pulls only: a device reads the mixer on its own thread, outside it).
+		ENGINE_PROFILE_SCOPE("AudioEngine::Pull");
 		ENGINE_CORE_ASSERT(destination.empty() || destination.size() == frames * AudioChannelCount, "Pull destination of the wrong size");
 		FlushFaders();
 		FlushEffects();

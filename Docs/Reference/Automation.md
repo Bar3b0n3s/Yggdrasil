@@ -438,7 +438,7 @@ Param: none.
 | `deviceReadFrames` | `UInt32` | Frames the playback device read. |
 | `voices` | `Array<AudioVoiceSummary>` | Every live voice, oldest first. |
 | `music` | `AudioMusicSummary` | The play session's music: its request and its voices. |
-| `effectResets` | `UInt32` | Effect nodes (filters, the reverb) that found a non-finite sample and reset since the engine started; 0 in a healthy mix. |
+| `effectResets` | `UInt32` | How many times an effect node (a filter or the reverb) found a non-finite sample and reset, since the engine started; 0 in a healthy mix. |
 | `reverb` | `AudioReverbSummary` | The listener's reverb and the AudioReverbZones it blends. |
 
 Example: Read the voices of a lockstep session.

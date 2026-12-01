@@ -5,10 +5,10 @@
 #include "Engine/Asset/AssetDiagnostic.h"
 #include "Engine/Asset/AssetManager.h"
 #include "Engine/Asset/BuiltinAssets.h"
+#include "Engine/Core/Hash.h"
 #include "Engine/Core/Jobs/JobSystem.h"
 #include "Engine/Core/Jobs/MainThreadQueue.h"
 #include "Engine/Core/VirtualFileSystem.h"
-#include "Engine/Core/Hash.h"
 #include "Engine/Scene/Components/AudioListenerComponent.h"
 #include "Engine/Scene/Components/AudioReverbZoneComponent.h"
 #include "Engine/Scene/Components/AudioSourceComponent.h"
@@ -22,6 +22,8 @@
 #include "Support/AudioTestData.h"
 #include "Support/ExpectLog.h"
 #include "Support/SceneTestFixture.h"
+
+#include <glm/gtc/matrix_transform.hpp>
 
 #include <algorithm>
 #include <array>
@@ -564,8 +566,8 @@ namespace Engine {
 
 		// M35 (Docs/Decisions/0050-m35-pause-entity-state.md decision 3), amended by M40 (Docs/Decisions/0057-m40-music.md
 		// decision 14, the owner's answer 4 of ADR 0052): the world pause holds the world's voices, every group's but Music and
-		// Ui (today the Sfx group's), so a menu, its music and a stinger still sound; a voice is paused while either pause or
-		// its own Pause holds it.
+		// Ui (the Sfx and Ambience groups'), so a menu, its music and a stinger still sound; a voice is paused while either
+		// pause or its own Pause holds it.
 		TEST_CASE("AudioSystem: the world pause holds the Sfx and Ambience groups")
 		{
 			AudioSceneFixture fixture;
@@ -1326,6 +1328,25 @@ namespace Engine {
 			moveTo(-20.0f);
 			CHECK(system.GetReverb().Settings == caveReverb);
 			CHECK(fixture.GetEngine().GetReverb() == caveReverb);
+			// The blend is measured where things are drawn, not where they are: a fixed step moved the listener from z = -12 to
+			// z = -20, so at alpha 0.5 it is heard at z = -16, 1 m inside the cave's face again.
+			Scene& scene = fixture.GetScene();
+			listener.AddComponent<PreviousWorldTransformComponent>(
+				PreviousWorldTransformComponent{ .Matrix = glm::translate(glm::mat4(1.0f), glm::vec3(0.0f, 0.0f, -12.0f)) });
+			scene.SetInterpolationAlpha(0.5f);
+			fixture.Frame(system);
+			CHECK(system.GetReverb().Zones == std::vector<AudioZoneWeight>{ { cave.GetUUID(), 0.5f }, { open.GetUUID(), 1.0f } });
+			CHECK(system.GetReverb().Settings.Wet == doctest::Approx(0.5f * caveReverb.Wet + 0.5f * openAir.Wet));
+			// And the zone at its own: the cave moved from z = -21 to z = -20 is drawn at z = -20.5, its face at z = -15.5, so
+			// the listener is 0.5 m inside, a quarter of the way through the 2 m fade.
+			cave.AddComponent<PreviousWorldTransformComponent>(
+				PreviousWorldTransformComponent{ .Matrix = glm::translate(glm::mat4(1.0f), glm::vec3(0.0f, 0.0f, -21.0f)) });
+			fixture.Frame(system);
+			CHECK(system.GetReverb().Zones == std::vector<AudioZoneWeight>{ { cave.GetUUID(), 0.25f }, { open.GetUUID(), 1.0f } });
+			CHECK(system.GetReverb().Settings.Wet == doctest::Approx(0.25f * caveReverb.Wet + 0.75f * openAir.Wet));
+			scene.SetInterpolationAlpha(1.0f);
+			fixture.Frame(system);
+			CHECK(system.GetReverb().Settings == caveReverb);
 			// A disabled zone leaves the blend at the next update.
 			cave.SetActive(false);
 			fixture.Frame(system);
