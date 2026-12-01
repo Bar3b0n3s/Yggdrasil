@@ -65,23 +65,16 @@ namespace Engine {
 			return open;
 		}
 
-		using MixerVolumes = std::array<float, AudioGroupCount>;
-
-		static MixerVolumes ReadMixerVolumes(AudioEngine& audio)
+		// The editor's mixer baseline: the engine's whole mix (M56: every group's volume, filter and send).
+		static AudioMix ReadMixer(AudioEngine& audio)
 		{
-			MixerVolumes values{};
-			for (uint32_t index = 0; index < AudioGroupCount; ++index)
-				values[index] = audio.GetGroupVolume(static_cast<AudioGroup>(index));
-			return values;
+			return audio.GetMix();
 		}
 
-		static void RestoreMixerVolumes(AudioEngine& audio, const MixerVolumes& values)
+		static void RestoreMixer(AudioEngine& audio, const AudioMix& mix)
 		{
-			for (uint32_t index = 0; index < AudioGroupCount; ++index)
-			{
-				const Status restored = audio.SetGroupVolume(static_cast<AudioGroup>(index), values[index]);
-				ENGINE_VERIFY(restored.has_value(), "restoring a previously valid mixer volume must succeed");
-			}
+			const Status restored = audio.SetMix(mix);
+			ENGINE_VERIFY(restored.has_value(), "restoring a previously valid mix must succeed");
 		}
 
 		// play.start's "scene" (the path rules of EditorMethodContext::ResolveProjectPath, §13.2 "Paths"): a project-relative
@@ -188,7 +181,7 @@ namespace Engine {
 		EditorContext* Editor = nullptr; // documented back-reference: owns the controller
 		Scope<PlaySession> Session;
 		ReplayHeader Header{};
-		std::optional<Utils::MixerVolumes> MixerBaseline{};
+		std::optional<AudioMix> MixerBaseline{};
 		std::optional<CursorMode> CursorBaseline{};
 		CursorMode SavedTestCursor = CursorMode::Normal;
 		std::set<AssetHandle> PendingScriptReloads{};
@@ -378,7 +371,7 @@ namespace Engine {
 		PendingScriptReloads.clear();
 		if (MixerBaseline)
 		{
-			Utils::RestoreMixerVolumes(*Editor->GetEngine().GetAudioEngine(), *MixerBaseline);
+			Utils::RestoreMixer(*Editor->GetEngine().GetAudioEngine(), *MixerBaseline);
 			MixerBaseline.reset();
 		}
 		ReplayInputSerial = 0;
@@ -620,9 +613,9 @@ namespace Engine {
 		ENGINE_TRY(ValidatePlayRequest(options, true));
 		ENGINE_TRY(CheckPlayScripts(editor.GetProject().GetSettings()));
 		ENGINE_TRY(editor.PrepareForPlay());
-		std::optional<Utils::MixerVolumes> mixer;
+		std::optional<AudioMix> mixer;
 		if (AudioEngine* audio = editor.GetEngine().GetAudioEngine())
-			mixer = Utils::ReadMixerVolumes(*audio);
+			mixer = Utils::ReadMixer(*audio);
 		const CursorMode cursor = state.GetScriptCursorMode();
 		// Prepared without its startup callbacks, which run below once the earlier sessions' errors are forgotten.
 		ENGINE_TRY_ASSIGN(PreparedSession prepared,
@@ -1199,7 +1192,7 @@ namespace Engine {
 		// mixer/time ownership. Every fallible step leaves the original session untouched.
 		AudioEngine* audio = editor.GetEngine().GetAudioEngine();
 		const auto baseline = state.MixerBaseline.has_value() ? state.MixerBaseline
-			: audio != nullptr                                ? std::optional(Utils::ReadMixerVolumes(*audio))
+			: audio != nullptr                                ? std::optional(Utils::ReadMixer(*audio))
 															  : std::nullopt;
 		const CursorMode cursor = state.GetScriptCursorMode();
 		// Recording and replay sessions are deterministic: they keep the fixed view, lockstep or not.
@@ -1214,7 +1207,7 @@ namespace Engine {
 		state.PendingScriptReloads.clear();
 		state.ImportEventCursor = editor.GetEngine().GetEventLog().GetNextSeq();
 		if (baseline)
-			Utils::RestoreMixerVolumes(*audio, *baseline);
+			Utils::RestoreMixer(*audio, *baseline);
 		state.MixerBaseline = baseline;
 		state.Header = std::move(prepared.Header);
 		state.Session = std::move(prepared.Session);

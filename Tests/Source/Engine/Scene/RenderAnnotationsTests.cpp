@@ -8,6 +8,7 @@
 #include "Engine/Asset/MeshData.h"
 #include "Engine/Core/Time.h"
 #include "Engine/Scene/ColliderDebugDraw.h"
+#include "Engine/Scene/Components/AudioReverbZoneComponent.h"
 #include "Engine/Scene/Components/BoxCollider2DComponent.h"
 #include "Engine/Scene/Components/BoxColliderComponent.h"
 #include "Engine/Scene/Components/CameraComponent.h"
@@ -549,6 +550,52 @@ namespace Engine {
 			emission->EmissiveStrength = std::numeric_limits<float>::quiet_NaN();
 			assets.Publish(AssetHandle(2000), emission);
 			CHECK_FALSE(EvaluateRenderSceneValidation(scene, assets));
+		}
+
+		// M56 (Docs/Decisions/0076-m56-audio-effects-and-ambience.md decision 3J): with the editor's overlays, an AudioReverbZone is
+		// outlined at its rendered pose: a box along the entity's axes scaled by its scale, a sphere scaled by its longest axis.
+		TEST_CASE("RenderAnnotations: an AudioReverbZone's box or sphere is outlined with the editor's overlays")
+		{
+			Test::SceneTestFixture fixture;
+			Test::InMemoryAssetManager assets;
+			Entity cave = fixture.GetScene().CreateEntity("Cave");
+			cave.Patch<TransformComponent>([](TransformComponent& transform)
+			{
+				transform.Translation = glm::vec3(1.0f, 2.0f, 3.0f);
+				transform.Rotation = glm::angleAxis(glm::radians(90.0f), glm::vec3(0.0f, 1.0f, 0.0f));
+				transform.Scale = glm::vec3(2.0f, 1.0f, 1.0f);
+			});
+			cave.AddComponent<AudioReverbZoneComponent>(AudioReverbZoneComponent{ .Shape = AudioZoneShape::Box, .HalfExtents = glm::vec3(4.0f, 3.0f, 5.0f) });
+			Entity hall = fixture.GetScene().CreateEntity("Hall");
+			hall.Patch<TransformComponent>([](TransformComponent& transform)
+			{
+				transform.Translation = glm::vec3(-6.0f, 0.0f, 0.0f);
+				transform.Scale = glm::vec3(1.0f, 3.0f, 1.0f);
+			});
+			hall.AddComponent<AudioReverbZoneComponent>(AudioReverbZoneComponent{ .Shape = AudioZoneShape::Sphere, .Radius = 2.0f, .Preset = AudioReverbPreset::Hall });
+			TransformSystem::Update(fixture.GetScene());
+			auto view = AnnotationView();
+			view.Flags = RenderViewFlags::EditorOverlays;
+			REQUIRE(AppendRenderAnnotations(fixture.GetScene(), assets, {}, nullptr, view));
+			REQUIRE(view.AnnotationDraw.GetSize() == 2);
+			const auto* box = std::get_if<DebugBox>(&view.AnnotationDraw.GetCommands()[0].Shape);
+			REQUIRE(box != nullptr);
+			CHECK(box->Center == glm::vec3(1.0f, 2.0f, 3.0f));
+			CHECK(box->HalfExtents.x == doctest::Approx(8.0f));
+			CHECK(box->HalfExtents.y == doctest::Approx(3.0f));
+			CHECK(box->HalfExtents.z == doctest::Approx(5.0f));
+			// A quarter turn about +Y: local +X lies along world -Z.
+			const glm::vec3 axisX = box->Rotation * glm::vec3(1.0f, 0.0f, 0.0f);
+			CHECK(axisX.x == doctest::Approx(0.0f).epsilon(1e-5));
+			CHECK(axisX.z == doctest::Approx(-1.0f));
+			const auto* sphere = std::get_if<DebugSphere>(&view.AnnotationDraw.GetCommands()[1].Shape);
+			REQUIRE(sphere != nullptr);
+			CHECK(sphere->Center == glm::vec3(-6.0f, 0.0f, 0.0f));
+			CHECK(sphere->Radius == doctest::Approx(6.0f));
+			// Without the editor's overlays, no outline.
+			auto plain = AnnotationView();
+			REQUIRE(AppendRenderAnnotations(fixture.GetScene(), assets, {}, nullptr, plain));
+			CHECK(plain.AnnotationDraw.IsEmpty());
 		}
 	}
 

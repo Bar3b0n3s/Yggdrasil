@@ -5,6 +5,8 @@
 -- Ogg Opus (M23, Docs/Decisions/0034-m23-contract.md decision 16): upstream's unmodified libopus decoding backend,
 -- extras/decoders/libopus/miniaudio_libopus.c, its own translation unit over opusfile, libopus and libogg
 -- (Vendor/opusfile, Vendor/libopus, Vendor/libogg), which the engine registers as a custom decoding backend.
+-- Reverb (M56, Docs/Decisions/0076-m56-audio-effects-and-ambience.md decision 5): upstream's unmodified verblib,
+-- extras/nodes/ma_reverb_node/verblib.h, compiled through the local verblib_implementation.c (VENDOR.md "Reverb (M56)").
 --
 -- Consumers include <miniaudio.h> with includedirs { "%{wks.location}/Vendor/miniaudio" } (adjust to the
 -- workspace layout) and should use the same configuration defines as this project (see VENDOR.md):
@@ -24,13 +26,15 @@ project "miniaudio"
 
 	-- Mirrors add_library(miniaudio miniaudio.c miniaudio.h) in upstream CMakeLists.txt, with the local implementation
 	-- translation unit in place of miniaudio.c (Ogg Vorbis through stb_vorbis, VENDOR.md), and upstream's libopus decoding
-	-- backend, a translation unit of its own (Ogg Opus, VENDOR.md).
+	-- backend, a translation unit of its own (Ogg Opus, VENDOR.md), and verblib's implementation (the reverb, VENDOR.md).
 	files
 	{
 		"miniaudio.h",
 		"miniaudio_vorbis.c",
 		"extras/decoders/libopus/miniaudio_libopus.h",
 		"extras/decoders/libopus/miniaudio_libopus.c",
+		"extras/nodes/ma_reverb_node/verblib.h",
+		"verblib_implementation.c",
 	}
 
 	-- "../stb" holds stb_vorbis.c, which miniaudio_vorbis.c includes; nothing else of stb is used here. The libogg,

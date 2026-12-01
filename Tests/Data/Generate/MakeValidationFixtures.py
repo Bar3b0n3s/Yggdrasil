@@ -88,7 +88,7 @@ COMPONENT_ORDER = [
     "Environment", "Sky", "PostProcess", "Text", "RigidBody",
     "BoxCollider", "SphereCollider", "CapsuleCollider", "MeshCollider", "CharacterController", "ColliderSurface",
     "MassProperties",
-    "AudioSource", "AudioListener",
+    "AudioSource", "AudioListener", "AudioSourceEffects", "AudioReverbZone",
     "Script", "SpriteRenderer", "SpriteAnimator", "PixelPerfectCamera", "Light2D", "TilemapRenderer", "RigidBody2D",
     "BoxCollider2D", "CircleCollider2D", "PolygonCollider2D", "TilemapCollider", "UiCanvas", "UiRect", "UiImage",
     "UiRawImage", "UiText", "UiLayout", "UiLayoutElement", "UiButton", "UiToggle", "UiSlider", "UiScrollView",

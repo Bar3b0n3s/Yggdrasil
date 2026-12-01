@@ -318,6 +318,25 @@ namespace Engine {
 			ComponentChecked(call, (audio.*Method)(entity));
 			return 0;
 		}
+		// M56 (Docs/Decisions/0076-m56-audio-effects-and-ambience.md decision 3H): AudioSource:Play(offset?), the offset in
+		// seconds over the source's own offsets.
+		static int SourcePlay(ScriptCall& call)
+		{
+			const Entity entity = ComponentSelf(call, "AudioSource");
+			std::optional<double> offset;
+			if (!Lua::IsNoneOrNil(call, 2))
+			{
+				offset = Lua::Check<double>(call, 2);
+				if (!std::isfinite(*offset) || *offset < 0.0 || *offset > static_cast<double>(MaxAudioStartOffsetSeconds))
+					return Lua::RaiseError(call, std::format("offset must be 0 to {} seconds, got {}", MaxAudioStartOffsetSeconds, *offset));
+			}
+			auto& audio = ComponentAudio(call);
+			if (!entity.IsActive())
+				return Lua::RaiseError(call, "entity is disabled");
+			ComponentMutation(call);
+			ComponentChecked(call, offset.has_value() ? audio.PlayAt(entity, *offset) : audio.Play(entity));
+			return 0;
+		}
 		static int SourcePlaying(ScriptCall& call)
 		{
 			const Entity entity = ComponentSelf(call, "AudioSource");
@@ -565,7 +584,12 @@ namespace Engine {
 					"destroyed.",
 					read);
 			api.Type("AudioSource")
-				.Method("Play", Utils::SourceWrite<&AudioSystem::Play, true>, "(self: AudioSource) -> ()", "Start or restart this active source.", write)
+				.Method("Play", Utils::SourcePlay, "(self: AudioSource, offset: number?) -> ()",
+					std::format("Start or restart this active source; offset, in seconds (0 to {}), starts it that far into its clip (modulo the clip "
+								"for a looping source; past a once-played clip's end it plays nothing), over its AudioSourceEffects' StartOffset "
+								"and RandomStartOffset.",
+						MaxAudioStartOffsetSeconds),
+					write)
 				.Method("Stop", Utils::SourceWrite<&AudioSystem::Stop, false>, "(self: AudioSource) -> ()", "Release this source's voice.", write)
 				.Method("Pause", Utils::SourceWrite<&AudioSystem::Pause, false>, "(self: AudioSource) -> ()", "Pause this source without losing its cursor.", write)
 				.Method("Resume", Utils::SourceWrite<&AudioSystem::Resume, true>, "(self: AudioSource) -> ()", "Resume this active source's paused voice.", write)

@@ -1545,7 +1545,7 @@
 				},
 				"Group": {
 					"description": "The mixer group the sound plays in.",
-					"enum": ["Music", "Sfx", "Ui"]
+					"enum": ["Music", "Sfx", "Ui", "Ambience"]
 				}
 			},
 			"additionalProperties": false
@@ -1557,6 +1557,116 @@
 				"Primary": {
 					"description": "Whether this listener is used; with several primaries the first in canonical order wins, without any the primary camera listens.",
 					"type": "boolean"
+				}
+			},
+			"additionalProperties": false
+		},
+		"AudioSourceEffects": {
+			"description": "Filters an AudioSource's voice, scales its reverb send and chooses where in its clip it starts.",
+			"type": "object",
+			"properties": {
+				"LowPass": {
+					"description": "The low-pass filter's cutoff in Hz, which muffles the sound above it (a distant engine, behind a wall); 0 is off.",
+					"type": "number",
+					"minimum": 0,
+					"maximum": 20000
+				},
+				"HighPass": {
+					"description": "The high-pass filter's cutoff in Hz, which thins the sound below it (a radio); 0 is off.",
+					"type": "number",
+					"minimum": 0,
+					"maximum": 20000
+				},
+				"ReverbSend": {
+					"description": "How much of the sound reaches the listener's reverb, a multiplier of its group's send (0 keeps it dry).",
+					"type": "number",
+					"minimum": 0,
+					"maximum": 4
+				},
+				"StartOffset": {
+					"description": "Where in its clip the sound starts, in seconds (modulo the clip for a loop).",
+					"type": "number",
+					"minimum": 0,
+					"maximum": 3600
+				},
+				"RandomStartOffset": {
+					"description": "Whether the sound starts at a frame of its clip picked from the entity's id and the clip instead of StartOffset, so copies of one loop never play in phase; the same frame in every session.",
+					"type": "boolean"
+				}
+			},
+			"additionalProperties": false
+		},
+		"AudioReverbZone": {
+			"description": "A space whose reverb the listener hears inside it, blended at its edges.",
+			"type": "object",
+			"properties": {
+				"Shape": {
+					"description": "The zone's volume.",
+					"enum": ["Box", "Sphere"]
+				},
+				"HalfExtents": {
+					"description": "A box's half sizes along the entity's axes, in metres.",
+					"type": "array",
+					"prefixItems": [
+						{
+							"type": "number",
+							"minimum": 0.01
+						},
+						{
+							"type": "number",
+							"minimum": 0.01
+						},
+						{
+							"type": "number",
+							"minimum": 0.01
+						}
+					],
+					"minItems": 3,
+					"maxItems": 3
+				},
+				"Radius": {
+					"description": "A sphere's radius in metres.",
+					"type": "number",
+					"minimum": 0.01
+				},
+				"BlendDistance": {
+					"description": "How far inside its surface the zone's reverb fades in, in metres: fully heard deeper in, not at all outside.",
+					"type": "number",
+					"minimum": 0
+				},
+				"Preset": {
+					"description": "The reverb the zone stands for; Custom uses RoomSize, Damping, Width and Wet.",
+					"enum": ["Custom", "OpenAir", "Cave", "Hall", "Room", "Underwater"]
+				},
+				"RoomSize": {
+					"description": "A Custom zone's room size: how long its echo lasts (0 to 1).",
+					"type": "number",
+					"minimum": 0,
+					"maximum": 1
+				},
+				"Damping": {
+					"description": "A Custom zone's damping: how fast its echo loses its highs (0 to 1).",
+					"type": "number",
+					"minimum": 0,
+					"maximum": 1
+				},
+				"Width": {
+					"description": "A Custom zone's stereo width (0 to 1).",
+					"type": "number",
+					"minimum": 0,
+					"maximum": 1
+				},
+				"Wet": {
+					"description": "A Custom zone's echo level (0 to 1).",
+					"type": "number",
+					"minimum": 0,
+					"maximum": 1
+				},
+				"Priority": {
+					"description": "The order of overlapping zones, the highest first: a zone the listener is fully inside wins over lower ones.",
+					"type": "integer",
+					"minimum": -1000,
+					"maximum": 1000
 				}
 			},
 			"additionalProperties": false
@@ -5637,6 +5747,12 @@
 						},
 						"AudioListener": {
 							"$ref": "#/$defs/AudioListener"
+						},
+						"AudioSourceEffects": {
+							"$ref": "#/$defs/AudioSourceEffects"
+						},
+						"AudioReverbZone": {
+							"$ref": "#/$defs/AudioReverbZone"
 						},
 						"Script": {
 							"$ref": "#/$defs/Script"

@@ -1247,8 +1247,8 @@ namespace Engine {
 		Animation->SetEventListener(nullptr);
 		Scripts.reset();
 		// M28 (Docs/Decisions/0043-m28-game-services.md decision 9): the mix belongs to the session, so the replaced scene's
-		// system hands it over instead of restoring the volumes recorded before the session.
-		const std::optional<std::array<float, AudioGroupCount>> sessionMix = SceneAudio != nullptr ? SceneAudio->TakeMix() : std::nullopt;
+		// system hands it over instead of restoring the mix recorded before the session (M56: its filters and sends too).
+		const std::optional<AudioMix> sessionMix = SceneAudio != nullptr ? SceneAudio->TakeMix() : std::nullopt;
 		SceneAudio.reset();
 		Animation.reset();
 		SpriteAnimation.reset();

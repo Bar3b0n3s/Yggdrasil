@@ -559,7 +559,7 @@ namespace Engine {
 		TEST_CASE("GraphNodeLibrary: a statement's output read where it may not have run is incomplete, and an enum literal must be one of its choices")
 		{
 			const LibrarySetup setup;
-			CHECK(std::ranges::equal(setup.Library->GetEnumChoices("AudioGroup"), std::vector<std::string>{ "Music", "Sfx", "Ui" }));
+			CHECK(std::ranges::equal(setup.Library->GetEnumChoices("AudioGroup"), std::vector<std::string>{ "Music", "Sfx", "Ui", "Ambience" }));
 			CHECK(setup.Library->GetEnumChoices("NoSuchEnum").empty());
 
 			// The entity the branch's True flow creates is logged on its False flow, where it was never created; and a group

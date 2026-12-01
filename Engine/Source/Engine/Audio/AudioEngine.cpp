@@ -3,11 +3,13 @@
 
 #include "Engine/Audio/AudioDecoder.h"
 #include "Engine/Audio/AudioVfs.h"
+#include "Engine/Audio/Private/AudioEffectNodes.h"
 #include "Engine/Audio/Private/MiniaudioOpus.h"
 #include "Engine/Audio/Private/MiniaudioSupport.h"
 #include "Engine/Audio/Private/MiniaudioVfs.h"
 #include "Engine/Core/Assert.h"
 #include "Engine/Core/Log.h"
+#include "Engine/Core/Profiler.h"
 
 #include <glm/geometric.hpp>
 #include <miniaudio.h>
@@ -88,11 +90,15 @@ namespace Engine {
 			SoundNode(const SoundNode&) = delete;
 			SoundNode& operator=(const SoundNode&) = delete;
 
-			// A voice of the registered resource `name` in `group`.
-			[[nodiscard]] static Result<SoundNode> CreateSound(ma_engine& engine, const std::string& name, ma_uint32 flags, ma_sound_group& group)
+			// A voice of the registered resource `name`, attached to `attachment` (its effect node, M56).
+			[[nodiscard]] static Result<SoundNode> CreateSound(ma_engine& engine, const std::string& name, ma_uint32 flags, ma_node* attachment)
 			{
 				Scope<ma_sound> sound = CreateScope<ma_sound>();
-				if (const ma_result result = ma_sound_init_from_file(&engine, name.c_str(), flags, &group, nullptr, sound.get()); result != MA_SUCCESS)
+				ma_sound_config config = ma_sound_config_init_2(&engine);
+				config.pFilePath = name.c_str();
+				config.flags = flags;
+				config.pInitialAttachment = attachment;
+				if (const ma_result result = ma_sound_init_ex(&engine, &config, sound.get()); result != MA_SUCCESS)
 					return std::unexpected(MakeMiniaudioError(result, std::format("cannot start a voice of the audio clip '{}'", name)));
 				SoundNode node;
 				node.m_Sound = std::move(sound);
@@ -101,17 +107,22 @@ namespace Engine {
 
 			// M40: a chained voice reading `head`, which links to the section that follows (AudioEngine.h "Chained voices").
 			[[nodiscard]] static Result<SoundNode> CreateChainedSound(ma_engine& engine, ma_resource_manager_data_source& head, const std::string& name,
-				ma_uint32 flags, ma_sound_group& group)
+				ma_uint32 flags, ma_node* attachment)
 			{
 				Scope<ma_sound> sound = CreateScope<ma_sound>();
-				if (const ma_result result = ma_sound_init_from_data_source(&engine, &head, flags, &group, sound.get()); result != MA_SUCCESS)
+				ma_sound_config config = ma_sound_config_init_2(&engine);
+				config.pDataSource = &head;
+				config.flags = flags;
+				config.pInitialAttachment = attachment;
+				if (const ma_result result = ma_sound_init_ex(&engine, &config, sound.get()); result != MA_SUCCESS)
 					return std::unexpected(MakeMiniaudioError(result, std::format("cannot start a chained voice of the audio clip '{}'", name)));
 				SoundNode node;
 				node.m_Sound = std::move(sound);
 				return node;
 			}
 
-			// A group under `parent` (the engine's endpoint when null): never spatialized or pitched, since the voices are.
+			// A group under `parent` (the engine's endpoint when null, for a group the engine attaches elsewhere): never
+			// spatialized or pitched, since the voices are.
 			[[nodiscard]] static Result<SoundNode> CreateGroup(ma_engine& engine, ma_sound_group* parent, std::string_view name)
 			{
 				Scope<ma_sound_group> group = CreateScope<ma_sound_group>();
@@ -211,6 +222,8 @@ namespace Engine {
 			// M40: while capturing, the largest absolute sample the callback read from the engine (AudioCapture::DevicePeak).
 			std::atomic<bool> MeasuringPeak{ false };
 			std::atomic<float> DevicePeak{ 0.0f };
+			// M56: the effect nodes' resets (AudioEngineStats::EffectResets), counted on the thread that mixes.
+			std::atomic<uint64_t> EffectResets{ 0 };
 			std::mutex QueueMutex; // guards Queue
 			std::vector<QueuedNotification> Queue;
 		};
@@ -327,6 +340,56 @@ namespace Engine {
 			return {};
 		}
 
+		// M56 (AudioEngine.h "Effects"): a filter's cutoffs are 0 (off) or MinAudioFilterHz to MaxAudioFilterHz.
+		static Status ValidateFilter(const AudioFilterSettings& filter, std::string_view what)
+		{
+			const std::array<std::pair<std::string_view, float>, 2> cutoffs{ { { "low-pass", filter.LowPass }, { "high-pass", filter.HighPass } } };
+			for (const auto& [name, cutoff] : cutoffs)
+			{
+				if (!std::isfinite(cutoff) || (cutoff != 0.0f && (cutoff < MinAudioFilterHz || cutoff > MaxAudioFilterHz)))
+				{
+					return MakeError(ErrorCode::InvalidArgument, "the {} cutoff of the {} must be 0 (off) or {} to {} Hz (got {})", name, what, MinAudioFilterHz,
+						MaxAudioFilterHz, cutoff);
+				}
+			}
+			return {};
+		}
+
+		// M56: a value of 0 to `maximum`.
+		static Status ValidateRange(float value, float maximum, std::string_view what)
+		{
+			if (!std::isfinite(value) || value < 0.0f || value > maximum)
+				return MakeError(ErrorCode::InvalidArgument, "the {} must be finite and 0 to {} (got {})", what, maximum, value);
+			return {};
+		}
+
+		static Status ValidateGroup(AudioGroup group)
+		{
+			if (std::to_underlying(group) >= AudioGroupCount)
+				return MakeError(ErrorCode::InvalidArgument, "unknown audio group {}", std::to_underlying(group));
+			return {};
+		}
+
+		static Status ValidateReverb(const AudioReverbSettings& reverb)
+		{
+			ENGINE_TRY(ValidateRange(reverb.RoomSize, 1.0f, "reverb's room size"));
+			ENGINE_TRY(ValidateRange(reverb.Damping, 1.0f, "reverb's damping"));
+			ENGINE_TRY(ValidateRange(reverb.Width, 1.0f, "reverb's width"));
+			return ValidateRange(reverb.Wet, 1.0f, "reverb's wet level");
+		}
+
+		static Status ValidateMix(const AudioMix& mix)
+		{
+			for (uint32_t index = 0; index < AudioGroupCount; ++index)
+			{
+				const std::string_view name = AudioGroupToString(static_cast<AudioGroup>(index));
+				ENGINE_TRY(ValidateVolume(mix.Volumes[index], std::format("volume of the audio group '{}'", name)));
+				ENGINE_TRY(ValidateFilter(mix.Filters[index], std::format("audio group '{}'", name)));
+				ENGINE_TRY(ValidateRange(mix.Sends[index], 1.0f, std::format("reverb send of the audio group '{}'", name)));
+			}
+			return {};
+		}
+
 		static Status ValidateSettings(const AudioVoiceSettings& settings)
 		{
 			if (std::to_underlying(settings.Group) >= AudioGroupCount)
@@ -354,7 +417,8 @@ namespace Engine {
 				return MakeError(ErrorCode::InvalidArgument, "the voice's rolloff and Doppler factor must be >= 0 (got {} and {})",
 					spatialization.Rolloff, spatialization.DopplerFactor);
 			}
-			return {};
+			ENGINE_TRY(ValidateFilter(settings.Filter, "voice"));
+			return ValidateRange(settings.ReverbSend, MaxAudioReverbSend, "voice's reverb send");
 		}
 
 		// M40 (AudioEngine.h "Fades"): a fade's frames fit miniaudio's 32-bit fader length.
@@ -372,9 +436,11 @@ namespace Engine {
 			return ValidateFadeFrames(fade.Frames);
 		}
 
-		// M40: a chained voice's sections share one sample rate and channel count (AudioEngine.h "Chained voices").
-		static Status CheckChainFormats(ma_resource_manager_data_source& head, const std::string& headName, ma_resource_manager_data_source& next,
-			const std::string& nextName)
+		// M40: a chained voice's sections share one sample rate and channel count (AudioEngine.h "Chained voices"), and their
+		// clips one sample format, `headSamples` and `nextSamples` (M56: a sound effect's 16-bit PCM, registered as f32 since,
+		// still never chains with a decoded file, the rule as M40 made it).
+		static Status CheckChainFormats(ma_resource_manager_data_source& head, const std::string& headName, ma_format headSamples,
+			ma_resource_manager_data_source& next, const std::string& nextName, ma_format nextSamples)
 		{
 			ma_format headFormat = ma_format_unknown;
 			ma_format nextFormat = ma_format_unknown;
@@ -386,7 +452,10 @@ namespace Engine {
 				return std::unexpected(MakeMiniaudioError(result, std::format("cannot read the format of the audio clip '{}'", headName)));
 			if (const ma_result result = ma_resource_manager_data_source_get_data_format(&next, &nextFormat, &nextChannels, &nextRate, nullptr, 0); result != MA_SUCCESS)
 				return std::unexpected(MakeMiniaudioError(result, std::format("cannot read the format of the audio clip '{}'", nextName)));
-			// miniaudio reads a chain in its head's format and frame size, so the sections share all three (the W40.2 review).
+			// miniaudio reads a chain in its head's format and frame size, so the sections share all three (the W40.2 review); the
+			// clips' own sample formats decide since every section plays as f32 (M56).
+			headFormat = headSamples;
+			nextFormat = nextSamples;
 			if (headChannels != nextChannels || headRate != nextRate || headFormat != nextFormat)
 			{
 				return std::unexpected(Error(ErrorCode::InvalidArgument,
@@ -510,6 +579,9 @@ namespace Engine {
 		bool Streamed = false;
 		uint32_t References = 0;
 		Ref<const AudioClipPayload> Payload{};
+		// M56: the sample format of the clip's source (s16 for a Pcm16 clip, which plays as f32; f32 for a decoded file), which
+		// a chained voice's clips share.
+		ma_format SourceFormat = ma_format_f32;
 	};
 
 	struct AudioVoice
@@ -521,6 +593,9 @@ namespace Engine {
 		Ref<const AudioClipPayload> NextPayload{};
 		SectionSource HeadSection{};
 		SectionSource NextSection{};
+		// M56 (AudioEngine.h "Effects"): the voice's effect node, which its sound feeds; declared before Sound, so the sound
+		// is uninitialized (and detached from it) first.
+		Scope<AudioVoiceNode> Effects{};
 		SoundNode Sound{};
 		AudioClipHandle Clip{};
 		std::string ClipName{};
@@ -556,6 +631,8 @@ namespace Engine {
 		AudioClipHandle NextClip{};
 		std::string NextClipName{};
 		bool NextReached = false;
+		// M56: the clip frame the voice started at.
+		uint64_t StartFrame = 0;
 	};
 
 	struct AudioEngine::State
@@ -574,6 +651,12 @@ namespace Engine {
 		bool MixerInitialized = false;
 		SoundNode MasterGroup;
 		std::array<SoundNode, AudioGroupCount> Groups;
+		// M56 (AudioEngine.h "Effects"): each group's filter (Groups[i] -> GroupFilters[i] -> Master), its send bus and the
+		// send bus's filter (SendBuses[i] -> SendFilters[i] -> Reverb), and the reverb (-> Master).
+		std::array<Scope<AudioFilterNode>, AudioGroupCount> GroupFilters;
+		std::array<SoundNode, AudioGroupCount> SendBuses;
+		std::array<Scope<AudioFilterNode>, AudioGroupCount> SendFilters;
+		Scope<AudioReverbNode> Reverb;
 
 		// The device (AudioDeviceKind System or Null).
 		DeviceShared Shared;
@@ -605,7 +688,8 @@ namespace Engine {
 		uint64_t StartedVoices = 0;
 		uint64_t StolenVoices = 0;
 		AudioListenerPose Listener{};
-		std::array<float, AudioGroupCount> GroupVolumes{ 1.0f, 1.0f, 1.0f };
+		std::array<float, AudioGroupCount> GroupVolumes{ MakeDefaultAudioMix().Volumes };
+		std::array<float, AudioGroupCount> GroupSends{ MakeDefaultAudioMix().Sends };
 		float MasterVolume = 1.0f;
 
 		// Time.
@@ -646,7 +730,10 @@ namespace Engine {
 		void TrackSections();
 		void ReleaseFinishedVoices();
 		[[nodiscard]] Ref<const AudioClipPayload> FindResidentPayload(std::string_view resourceName);
-		[[nodiscard]] Status ApplyGroup(ma_sound& sound, AudioGroup group);
+		// Attaches a voice's effect node to `group`: output 0 to the group, output 1 to its send bus.
+		[[nodiscard]] Status ApplyGroup(AudioVoiceNode& effects, AudioGroup group);
+		// M56: attaches output 0 of `node` to input 0 of `target`.
+		[[nodiscard]] static Status Attach(ma_node* node, ma_node* target, std::string_view what);
 		// The voice's settings (its level is the fader's, never its volume's: AudioEngine.h "Fades"), its Loop on
 		// `nextSection` for a chained voice.
 		static void ApplySettings(ma_sound& sound, const AudioVoiceSettings& settings, ma_resource_manager_data_source* nextSection);
@@ -662,6 +749,10 @@ namespace Engine {
 		// sets (FadeStart or HeldSince) to that frame; FlushFaders does so for every voice.
 		static void FlushFader(AudioVoice& voice);
 		void FlushFaders();
+		// M56: hands each effect node's pending setting to the mixing thread (AudioEngine.h "Effects"), at most one per node.
+		void FlushEffects();
+		// M56: a group's send bus volume, the group's volume times its send.
+		void ApplySendVolume(uint32_t index);
 		static void ApplyTransform(ma_sound& sound, const AudioVoiceTransform& transform);
 		// The voice's effective Doppler factor (GetEffectiveDopplerFactor) for its settings, its velocity and the listener's.
 		void ApplyDoppler(ma_sound& sound, const AudioVoiceSettings& settings, const AudioVoiceTransform& transform);
@@ -699,8 +790,18 @@ namespace Engine {
 		});
 		Clips.Clear();
 		ResidentPayloads.clear();
-		for (SoundNode& group : Groups)
-			group.Reset();
+		// From the inputs towards Master (miniaudio: detach the lowest nodes first).
+		for (uint32_t index = 0; index < AudioGroupCount; ++index)
+		{
+			Groups[index].Reset();
+			SendBuses[index].Reset();
+		}
+		for (uint32_t index = 0; index < AudioGroupCount; ++index)
+		{
+			GroupFilters[index].reset();
+			SendFilters[index].reset();
+		}
+		Reverb.reset();
 		MasterGroup.Reset();
 		if (MixerInitialized)
 			ma_engine_uninit(&Mixer);
@@ -750,10 +851,26 @@ namespace Engine {
 		Shared.Mixer = &Mixer;
 
 		ENGINE_TRY_ASSIGN(MasterGroup, SoundNode::CreateGroup(Mixer, nullptr, "Master"));
-		for (uint32_t index = 0; index < AudioGroupCount; ++index)
+		// M56 (AudioEngine.h "Effects"): the reverb, then each group's chains. miniaudio mixes an input bus's attachments
+		// newest first, so the reverb attaches first and the groups' filters in the order Ambience, Music, Sfx, Ui: Master
+		// mixes Ui, Sfx and Music in the order it did before effects existed, then Ambience and the reverb.
+		ma_node_graph& graph = *ma_engine_get_node_graph(&Mixer);
+		ma_node* master = MasterGroup.Get();
+		ENGINE_TRY_ASSIGN(Reverb, AudioReverbNode::Create(graph, AudioReverbSettings{}, Shared.EffectResets));
+		ENGINE_TRY(Attach(Reverb->GetNode(), master, "the reverb"));
+		for (const AudioGroup group : { AudioGroup::Ambience, AudioGroup::Music, AudioGroup::Sfx, AudioGroup::Ui })
 		{
-			const auto group = static_cast<AudioGroup>(index);
-			ENGINE_TRY_ASSIGN(Groups[index], SoundNode::CreateGroup(Mixer, MasterGroup.Get(), AudioGroupToString(group)));
+			const uint32_t index = std::to_underlying(group);
+			const std::string_view name = AudioGroupToString(group);
+			ENGINE_TRY_ASSIGN(GroupFilters[index], AudioFilterNode::Create(graph, AudioFilterSettings{}, Shared.EffectResets));
+			ENGINE_TRY(Attach(GroupFilters[index]->GetNode(), master, std::format("the filter of the audio group '{}'", name)));
+			ENGINE_TRY_ASSIGN(Groups[index], SoundNode::CreateGroup(Mixer, nullptr, name));
+			ENGINE_TRY(Attach(Groups[index].Get(), GroupFilters[index]->GetNode(), std::format("the audio group '{}'", name)));
+			ENGINE_TRY_ASSIGN(SendFilters[index], AudioFilterNode::Create(graph, AudioFilterSettings{}, Shared.EffectResets));
+			ENGINE_TRY(Attach(SendFilters[index]->GetNode(), Reverb->GetNode(), std::format("the send filter of the audio group '{}'", name)));
+			ENGINE_TRY_ASSIGN(SendBuses[index], SoundNode::CreateGroup(Mixer, nullptr, std::format("{} send", name)));
+			ENGINE_TRY(Attach(SendBuses[index].Get(), SendFilters[index]->GetNode(), std::format("the send bus of the audio group '{}'", name)));
+			ApplySendVolume(index);
 		}
 
 		ma_engine_listener_set_position(&Mixer, 0, Listener.Position.x, Listener.Position.y, Listener.Position.z);
@@ -939,8 +1056,12 @@ namespace Engine {
 
 	void AudioEngine::State::Pull(uint64_t frames, std::span<float> destination)
 	{
+		// M56 (Docs/Decisions/0076-m56-audio-effects-and-ambience.md decision 3L): Perf.py's audio part reads this zone's time
+		// per tick (main-thread pulls only: a device reads the mixer on its own thread, outside it).
+		ENGINE_PROFILE_SCOPE("AudioEngine::Pull");
 		ENGINE_CORE_ASSERT(destination.empty() || destination.size() == frames * AudioChannelCount, "Pull destination of the wrong size");
 		FlushFaders();
+		FlushEffects();
 		{
 			const std::lock_guard lock(Shared.ReadMutex);
 			uint64_t done = 0;
@@ -1064,12 +1185,45 @@ namespace Engine {
 		return found != ResidentPayloads.end() ? found->second.lock() : nullptr;
 	}
 
-	Status AudioEngine::State::ApplyGroup(ma_sound& sound, AudioGroup group)
+	Status AudioEngine::State::ApplyGroup(AudioVoiceNode& effects, AudioGroup group)
 	{
-		ma_sound* target = Groups[std::to_underlying(group)].Get();
-		if (const ma_result result = ma_node_attach_output_bus(&sound, 0, target, 0); result != MA_SUCCESS)
+		// miniaudio refuses an attachment only for a bus index out of range or a channel count that differs, neither of which
+		// a voice node and the groups' buses (stereo, outputs 0 and 1) can have, so the two outputs move together.
+		const uint32_t index = std::to_underlying(group);
+		if (const ma_result result = ma_node_attach_output_bus(effects.GetNode(), 0, Groups[index].Get(), 0); result != MA_SUCCESS)
 			return std::unexpected(MakeMiniaudioError(result, std::format("cannot move a voice to the audio group '{}'", AudioGroupToString(group))));
+		if (const ma_result result = ma_node_attach_output_bus(effects.GetNode(), 1, SendBuses[index].Get(), 0); result != MA_SUCCESS)
+		{
+			return std::unexpected(
+				MakeMiniaudioError(result, std::format("cannot send a voice to the reverb of the audio group '{}'", AudioGroupToString(group))));
+		}
 		return {};
+	}
+
+	Status AudioEngine::State::Attach(ma_node* node, ma_node* target, std::string_view what)
+	{
+		if (const ma_result result = ma_node_attach_output_bus(node, 0, target, 0); result != MA_SUCCESS)
+			return std::unexpected(MakeMiniaudioError(result, std::format("cannot attach {} to the audio graph", what)));
+		return {};
+	}
+
+	void AudioEngine::State::ApplySendVolume(uint32_t index)
+	{
+		ma_sound_group_set_volume(SendBuses[index].Get(), GroupVolumes[index] * GroupSends[index]);
+	}
+
+	void AudioEngine::State::FlushEffects()
+	{
+		for (uint32_t index = 0; index < AudioGroupCount; ++index)
+		{
+			GroupFilters[index]->Flush();
+			SendFilters[index]->Flush();
+		}
+		Reverb->Flush();
+		Voices.ForEach([](AudioVoiceHandle /*handle*/, AudioVoice& voice)
+		{
+			voice.Effects->Flush();
+		});
 	}
 
 	void AudioEngine::State::ApplySettings(ma_sound& sound, const AudioVoiceSettings& settings, ma_resource_manager_data_source* nextSection)
@@ -1356,9 +1510,18 @@ namespace Engine {
 			payload = state.FindResidentPayload(resourceName);
 			if (payload == nullptr && source.Format == AudioClipFormat::Pcm16)
 			{
+				// M56 (Docs/Decisions/0076-m56-audio-effects-and-ambience.md, the W56.2 record): converted to f32 here, with
+				// miniaudio's own conversion (exact: x / 32768), because miniaudio's sound converts a source of another format on
+				// the mixing thread and drops the read that reaches a once-played clip's end
+				// (ma_engine_node_process_pcm_frames__sound marks the sound at its end and returns before mixing what it read):
+				// a 16-bit sound effect lost its last frames, and one shorter than the sound's 512-frame processing cache played
+				// nothing. Every frame now mixes as it did, its end included.
 				const uint64_t frames = source.Bytes->size() / (static_cast<size_t>(source.ChannelCount) * sizeof(int16_t));
+				std::vector<float> pcm(static_cast<size_t>(frames) * source.ChannelCount);
+				ma_pcm_s16_to_f32(pcm.data(), source.Bytes->data(), pcm.size(), ma_dither_mode_none);
 				payload = CreateRef<const AudioClipPayload>(AudioClipPayload{ .Bytes = source.Bytes,
-					.Format = ma_format_s16,
+					.Pcm = std::move(pcm),
+					.Format = ma_format_f32,
 					.ChannelCount = source.ChannelCount,
 					.SampleRate = source.SampleRate,
 					.FrameCount = frames });
@@ -1382,7 +1545,13 @@ namespace Engine {
 		}
 
 		Result<AudioClipHandle> handle = state.Clips.Create(AudioClipRecord{
-			.Name = source.Name, .Version = source.Version, .ResourceName = resourceName, .Streamed = streamed, .References = 1, .Payload = payload });
+			.Name = source.Name,
+			.Version = source.Version,
+			.ResourceName = resourceName,
+			.Streamed = streamed,
+			.References = 1,
+			.Payload = payload,
+			.SourceFormat = source.Format == AudioClipFormat::Pcm16 ? ma_format_s16 : ma_format_f32 });
 		ENGINE_CORE_VERIFY(handle.has_value(), "The audio clip pool has no capacity limit");
 		state.ClipsByResource.emplace(std::move(resourceName), *handle);
 		return *handle;
@@ -1431,6 +1600,11 @@ namespace Engine {
 		ENGINE_TRY(Utils::ValidateSettings(description.Settings));
 		ENGINE_TRY(Utils::ValidateTransform(description.Transform));
 		ENGINE_TRY(Utils::ValidateFade(description.Fade));
+		if (next != nullptr && description.StartFrame != 0)
+		{
+			return MakeError(ErrorCode::InvalidArgument, "a chained voice starts at its first frame (got a start frame of {} for the audio clip '{}')",
+				description.StartFrame, clip->Name);
+		}
 
 		std::optional<AudioVoiceHandle> victim;
 		if (state.Voices.GetSize() >= MaxAudioVoices)
@@ -1444,7 +1618,13 @@ namespace Engine {
 		}
 
 		const ma_uint32 spatialFlags = description.Settings.Spatial ? 0 : MA_SOUND_FLAG_NO_SPATIALIZATION;
-		ma_sound_group& group = *state.Groups[std::to_underlying(description.Settings.Group)].Get();
+		// M56 (AudioEngine.h "Effects"): the voice's effect node, filtering from its first frame, attached to its group and its
+		// group's send bus before its sound exists, so the voice is never re-wired while it plays.
+		ma_node_graph& graph = *ma_engine_get_node_graph(&state.Mixer);
+		ENGINE_TRY_ASSIGN(Scope<AudioVoiceNode> effects,
+			AudioVoiceNode::Create(graph, description.Settings.Filter, description.Settings.ReverbSend, state.Shared.EffectResets));
+		ENGINE_TRY(state.ApplyGroup(*effects, description.Settings.Group));
+		ma_node* attachment = effects->GetNode();
 		SectionSource headSection;
 		SectionSource nextSection;
 		SoundNode sound;
@@ -1454,19 +1634,39 @@ namespace Engine {
 			// then, so its second page holds its wrap instead of its end (the W40.2 review: without, the first wrap seeks).
 			const ma_uint32 loopFlag = description.Settings.Loop ? MA_SOUND_FLAG_LOOPING : 0;
 			const ma_uint32 flags = (clip->Streamed ? MA_SOUND_FLAG_STREAM : MA_SOUND_FLAG_DECODE) | spatialFlags | loopFlag;
-			ENGINE_TRY_ASSIGN(sound, SoundNode::CreateSound(state.Mixer, clip->ResourceName, flags, group));
+			ENGINE_TRY_ASSIGN(sound, SoundNode::CreateSound(state.Mixer, clip->ResourceName, flags, attachment));
 		}
 		else
 		{
 			// M40 (AudioEngine.h "Chained voices"): the head's data source links to the next one's, and the sound reads the head.
 			ENGINE_TRY_ASSIGN(headSection, SectionSource::Create(state.Resources, clip->ResourceName, clip->Streamed, false));
 			ENGINE_TRY_ASSIGN(nextSection, SectionSource::Create(state.Resources, next->ResourceName, next->Streamed, description.Settings.Loop));
-			ENGINE_TRY(Utils::CheckChainFormats(*headSection.Get(), clip->ResourceName, *nextSection.Get(), next->ResourceName));
+			ENGINE_TRY(Utils::CheckChainFormats(*headSection.Get(), clip->ResourceName, clip->SourceFormat, *nextSection.Get(), next->ResourceName,
+				next->SourceFormat));
 			if (const ma_result result = ma_data_source_set_next(headSection.Get(), nextSection.Get()); result != MA_SUCCESS)
 				return std::unexpected(MakeMiniaudioError(result, std::format("cannot chain the audio clip '{}' to '{}'", next->ResourceName, clip->ResourceName)));
 			if (const ma_result result = ma_data_source_set_next_callback(nextSection.Get(), &Utils::GetLoopingSection); result != MA_SUCCESS)
 				return std::unexpected(MakeMiniaudioError(result, std::format("cannot loop the audio clip '{}' after '{}'", next->ResourceName, clip->ResourceName)));
-			ENGINE_TRY_ASSIGN(sound, SoundNode::CreateChainedSound(state.Mixer, *headSection.Get(), clip->ResourceName, spatialFlags, group));
+			ENGINE_TRY_ASSIGN(sound, SoundNode::CreateChainedSound(state.Mixer, *headSection.Get(), clip->ResourceName, spatialFlags, attachment));
+		}
+		if (description.StartFrame != 0)
+		{
+			// M56: seeked on the data source before the voice starts (no frame plays from 0, and the voice's clock, which its
+			// fades count, still starts at 0); a stream's seek is a resource-manager job, run now under deterministic decoding
+			// with every job pending, as a pull's chunk runs them.
+			ma_uint64 length = 0;
+			if (ma_sound_get_length_in_pcm_frames(sound.Get(), &length) == MA_SUCCESS && length > 0 && description.StartFrame >= length)
+			{
+				return MakeError(ErrorCode::InvalidArgument, "the audio clip '{}' has {} frames; a voice cannot start at its frame {}", clip->Name, length,
+					description.StartFrame);
+			}
+			if (const ma_result result = ma_data_source_seek_to_pcm_frame(ma_sound_get_data_source(sound.Get()), description.StartFrame); result != MA_SUCCESS)
+			{
+				return std::unexpected(
+					MakeMiniaudioError(result, std::format("cannot start a voice of the audio clip '{}' at its frame {}", clip->ResourceName, description.StartFrame)));
+			}
+			if (clip->Streamed && state.Specification.Decoding == AudioDecoding::Deterministic)
+				state.ProcessJobs();
 		}
 		AudioVoice voice{ .Payload = clip->Payload,
 			.NextPayload = next != nullptr ? next->Payload : nullptr,
@@ -1484,7 +1684,9 @@ namespace Engine {
 			.Paused = description.StartPaused,
 			.Streamed = clip->Streamed,
 			.NextClip = description.Next,
-			.NextClipName = next != nullptr ? next->Name : std::string() };
+			.NextClipName = next != nullptr ? next->Name : std::string(),
+			.StartFrame = description.StartFrame };
+		voice.Effects = std::move(effects);
 		ma_sound* started = voice.Sound.Get();
 		State::ApplySettings(*started, description.Settings, voice.NextSection.Get());
 		State::ApplyTransform(*started, description.Transform);
@@ -1543,7 +1745,11 @@ namespace Engine {
 			return MakeError(ErrorCode::NotFound, "the audio voice {:#x} is not alive", voice.GetValue());
 		ENGINE_TRY(Utils::ValidateSettings(settings));
 		if (settings.Group != target->Settings.Group)
-			ENGINE_TRY(m_State->ApplyGroup(*target->Sound.Get(), settings.Group));
+			ENGINE_TRY(m_State->ApplyGroup(*target->Effects, settings.Group));
+		// M56 (AudioEngine.h "Effects"): the filter ramps, handed over at the next flush; the send is one atomic, set at once.
+		target->Effects->Request(settings.Filter, AudioEffectRampFrames);
+		if (settings.ReverbSend != target->Settings.ReverbSend)
+			target->Effects->SetSend(settings.ReverbSend);
 		State::ApplySettings(*target->Sound.Get(), settings, target->NextSection.Get());
 		m_State->ApplyDoppler(*target->Sound.Get(), settings, target->Transform);
 		target->Settings = settings;
@@ -1610,7 +1816,8 @@ namespace Engine {
 			.FadeEnd = target->Fading ? target->FadeEnd : AudioFadeEnd::Hold,
 			.NextClip = target->NextClip,
 			.NextClipName = target->NextClipName,
-			.InNext = section.InNext };
+			.InNext = section.InNext,
+			.StartFrame = target->StartFrame };
 	}
 
 	std::vector<AudioVoiceInfo> AudioEngine::GetVoices() const
@@ -1662,6 +1869,7 @@ namespace Engine {
 		ENGINE_TRY(Utils::ValidateVolume(volume, std::format("volume of the audio group '{}'", AudioGroupToString(group))));
 		ma_sound_group_set_volume(m_State->Groups[std::to_underlying(group)].Get(), volume);
 		m_State->GroupVolumes[std::to_underlying(group)] = volume;
+		m_State->ApplySendVolume(std::to_underlying(group));
 		return {};
 	}
 
@@ -1686,6 +1894,81 @@ namespace Engine {
 		return m_State->MasterVolume;
 	}
 
+	Status AudioEngine::SetGroupFilter(AudioGroup group, const AudioFilterSettings& filter, uint64_t rampFrames)
+	{
+		ENGINE_TRY(Utils::ValidateGroup(group));
+		ENGINE_TRY(Utils::ValidateFilter(filter, std::format("audio group '{}'", AudioGroupToString(group))));
+		ENGINE_TRY(Utils::ValidateFadeFrames(rampFrames));
+		const uint32_t index = std::to_underlying(group);
+		m_State->GroupFilters[index]->Request(filter, rampFrames);
+		m_State->SendFilters[index]->Request(filter, rampFrames);
+		return {};
+	}
+
+	AudioFilterSettings AudioEngine::GetGroupFilter(AudioGroup group) const
+	{
+		ENGINE_CORE_ASSERT(std::to_underlying(group) < AudioGroupCount, "Unknown AudioGroup {}", std::to_underlying(group));
+		if (std::to_underlying(group) >= AudioGroupCount)
+			return {};
+		return m_State->GroupFilters[std::to_underlying(group)]->GetTarget();
+	}
+
+	Status AudioEngine::SetGroupSend(AudioGroup group, float send)
+	{
+		ENGINE_TRY(Utils::ValidateGroup(group));
+		ENGINE_TRY(Utils::ValidateRange(send, 1.0f, std::format("reverb send of the audio group '{}'", AudioGroupToString(group))));
+		m_State->GroupSends[std::to_underlying(group)] = send;
+		m_State->ApplySendVolume(std::to_underlying(group));
+		return {};
+	}
+
+	float AudioEngine::GetGroupSend(AudioGroup group) const
+	{
+		ENGINE_CORE_ASSERT(std::to_underlying(group) < AudioGroupCount, "Unknown AudioGroup {}", std::to_underlying(group));
+		if (std::to_underlying(group) >= AudioGroupCount)
+			return 0.0f;
+		return m_State->GroupSends[std::to_underlying(group)];
+	}
+
+	Status AudioEngine::SetReverb(const AudioReverbSettings& reverb, uint64_t rampFrames)
+	{
+		ENGINE_TRY(Utils::ValidateReverb(reverb));
+		ENGINE_TRY(Utils::ValidateFadeFrames(rampFrames));
+		m_State->Reverb->Request(reverb, rampFrames);
+		return {};
+	}
+
+	AudioReverbSettings AudioEngine::GetReverb() const
+	{
+		return m_State->Reverb->GetTarget();
+	}
+
+	AudioMix AudioEngine::GetMix() const
+	{
+		const State& state = *m_State;
+		AudioMix mix{ .Volumes = state.GroupVolumes, .Filters = {}, .Sends = state.GroupSends };
+		for (uint32_t index = 0; index < AudioGroupCount; ++index)
+			mix.Filters[index] = state.GroupFilters[index]->GetTarget();
+		return mix;
+	}
+
+	Status AudioEngine::SetMix(const AudioMix& mix)
+	{
+		ENGINE_TRY(Utils::ValidateMix(mix));
+		State& state = *m_State;
+		for (uint32_t index = 0; index < AudioGroupCount; ++index)
+		{
+			ma_sound_group_set_volume(state.Groups[index].Get(), mix.Volumes[index]);
+			state.GroupVolumes[index] = mix.Volumes[index];
+			state.GroupSends[index] = mix.Sends[index];
+			state.ApplySendVolume(index);
+			state.GroupFilters[index]->Reset(mix.Filters[index]);
+			state.SendFilters[index]->Reset(mix.Filters[index]);
+		}
+		state.Reverb->Reset();
+		return {};
+	}
+
 	void AudioEngine::Update(double nowSeconds, double deltaSeconds)
 	{
 		State& state = *m_State;
@@ -1693,8 +1976,10 @@ namespace Engine {
 		state.HandleNotifications(nowSeconds);
 		state.HandlePendingStop(nowSeconds);
 		state.HandleRecreation(nowSeconds);
-		// M40: the fader settings since the last Update, one per voice, for the device's reads (a pull flushes them too).
+		// M40: the fader settings since the last Update, one per voice, for the device's reads (a pull flushes them too); M56:
+		// the effect settings likewise, one per node.
 		state.FlushFaders();
+		state.FlushEffects();
 		// Streams the device reads still decode on this thread (deterministic decoding has no job thread).
 		if (state.Specification.Decoding == AudioDecoding::Deterministic)
 			state.ProcessJobs();
@@ -1821,7 +2106,8 @@ namespace Engine {
 			.DeviceReadFrames = state.Shared.ReadFrames.load(std::memory_order_relaxed),
 			.DeviceSilentFrames = state.Shared.SilentFrames.load(std::memory_order_relaxed),
 			.DeviceRecreations = state.DeviceRecreations,
-			.FailedDeviceCreations = state.FailedDeviceCreations };
+			.FailedDeviceCreations = state.FailedDeviceCreations,
+			.EffectResets = state.Shared.EffectResets.load(std::memory_order_relaxed) };
 	}
 
 	void AudioEngine::InjectDeviceNotification(AudioDeviceNotification notification)

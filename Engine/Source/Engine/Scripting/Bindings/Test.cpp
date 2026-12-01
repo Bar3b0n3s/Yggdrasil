@@ -9,6 +9,7 @@
 #include "Engine/Core/Utf8.h"
 #include "Engine/Platform/Input/KeyCodes.h"
 #include "Engine/Reflection/EnumInfo.h"
+#include "Engine/Scene/AudioSystem.h"
 #include "Engine/Scene/Components/AnimationPoseComponent.h"
 #include "Engine/Scene/Entity.h"
 #include "Engine/Scene/ParticleSystem.h"
@@ -462,6 +463,63 @@ namespace Engine {
 			return 1;
 		}
 
+		// M56 (Docs/Decisions/0076-m56-audio-effects-and-ambience.md decision 3H): the voice of an AudioSource now, or nil
+		// without one (or without an AudioSystem).
+		static int GetAudioSource(ScriptCall& call)
+		{
+			static_cast<void>(Host(call));
+			const auto identity = Lua::Check<ScriptEntityIdentity>(call, 1);
+			IScriptHost& host = call.Engine->GetHost();
+			Checked(call, ScriptProxy::ValidateEntityForRead(host, identity));
+			const ConstEntity entity = host.GetScene().FindReadableEntityByID(identity.ID);
+			const AudioSystem* audio = host.GetAudio();
+			const std::optional<AudioVoiceInfo> info = audio != nullptr ? audio->GetSourceVoice(entity) : std::nullopt;
+			if (!info.has_value())
+			{
+				Lua::PushNil(call);
+				return 1;
+			}
+			lua_createtable(call.State, 0, 7);
+			Lua::PushString(call, std::format("{:016x}", info->Voice.GetValue()));
+			lua_setfield(call.State, -2, "Voice");
+			Lua::Push(call, static_cast<double>(info->CursorFrames));
+			lua_setfield(call.State, -2, "CursorFrames");
+			Lua::Push(call, static_cast<double>(info->LengthFrames));
+			lua_setfield(call.State, -2, "LengthFrames");
+			Lua::Push(call, static_cast<double>(info->StartFrame));
+			lua_setfield(call.State, -2, "StartFrame");
+			Lua::Push(call, info->Settings.Filter.LowPass);
+			lua_setfield(call.State, -2, "LowPass");
+			Lua::Push(call, info->Settings.Filter.HighPass);
+			lua_setfield(call.State, -2, "HighPass");
+			Lua::Push(call, info->Settings.ReverbSend);
+			lua_setfield(call.State, -2, "Send");
+			return 1;
+		}
+
+		// M56: the listener's reverb of the last AudioUpdate phase, or nil without an AudioSystem.
+		static int GetReverb(ScriptCall& call)
+		{
+			static_cast<void>(Host(call));
+			const AudioSystem* audio = call.Engine->GetHost().GetAudio();
+			if (audio == nullptr)
+			{
+				Lua::PushNil(call);
+				return 1;
+			}
+			const AudioReverbSettings& reverb = audio->GetReverb().Settings;
+			lua_createtable(call.State, 0, 4);
+			Lua::Push(call, reverb.RoomSize);
+			lua_setfield(call.State, -2, "RoomSize");
+			Lua::Push(call, reverb.Damping);
+			lua_setfield(call.State, -2, "Damping");
+			Lua::Push(call, reverb.Width);
+			lua_setfield(call.State, -2, "Width");
+			Lua::Push(call, reverb.Wet);
+			lua_setfield(call.State, -2, "Wet");
+			return 1;
+		}
+
 		static int Screenshot(ScriptCall& call)
 		{
 			IScriptTestHost& host = Host(call);
@@ -667,6 +725,13 @@ namespace Engine {
 				"The session's music voice as of the last AudioUpdate phase: its engine handle as 16 hexadecimal digits, its clip, the intro "
 				"it started with and whether it still plays it, its position and length in the frames of the clip it plays (the intro's "
 				"while InIntro), its level and the music voices still fading out."));
+			// M56 (Docs/Decisions/0076-m56-audio-effects-and-ambience.md decision 3H).
+			ENGINE_TRY(api.RegisterAlias("TestAudioSource",
+				"{Voice: string, CursorFrames: number, LengthFrames: number, StartFrame: number, LowPass: number, HighPass: number, Send: number}",
+				"An AudioSource's voice now: its engine handle as 16 hexadecimal digits, its position and length and the frame it started at, "
+				"in its clip's frames, and its filter's cutoffs (Hz, 0 off) and reverb send."));
+			ENGINE_TRY(api.RegisterAlias("TestReverb", "{RoomSize: number, Damping: number, Width: number, Wet: number}",
+				"The listener's reverb as the last AudioUpdate phase blended it from the scene's AudioReverbZones."));
 			ENGINE_TRY(api.RegisterAlias("ScriptError", "{id: number, kind: string, script: string, line: number, column: number, message: string, callback: string, entity: string, entityName: string, tick: number, count: number, jsonPointer: string, traceback: {{script: string, line: number, [\"function\"]: string}}}", "Owned script diagnostic with exclusive occurrence cursor."));
 			ScriptMemberOptions pure;
 			pure.Environments = ScriptApiEnvironment::Test;
@@ -777,6 +842,18 @@ namespace Engine {
 					"the clip it plays (the intro's while InIntro); FadeVolume, the voice's level, a multiplier of its Volume; and "
 					"FadingOut, the music voices still fading out. Deterministic, since a test run owns audio time; test suites only. "
 					"Raises \"audio is unavailable\" outside a play session.",
+					pure)
+				.Function("GetAudioSource", Utils::GetAudioSource, "(entity: Entity) -> TestAudioSource?",
+					"Returns the voice of entity's AudioSource now, or nil without one (not playing, a once-played clip that ended, no "
+					"AudioSource): Voice, the engine's voice handle as 16 hexadecimal digits; CursorFrames and LengthFrames, its position and "
+					"length in its clip's frames; StartFrame, the frame it started at (AudioSourceEffects' StartOffset or RandomStartOffset, or "
+					"AudioSource:Play's offset); LowPass and HighPass, its filter's cutoffs in Hz (0 off); Send, its reverb send. Deterministic, "
+					"since a test run owns audio time; gameplay never reads a playback position. Test suites only.",
+					pure)
+				.Function("GetReverb", Utils::GetReverb, "() -> TestReverb?",
+					"Returns the listener's reverb as the last AudioUpdate phase blended it from the scene's AudioReverbZones at the "
+					"listener's heard pose (RoomSize, Damping, Width and Wet, each 0 to 1; Wet 0 outside every zone), or nil in a session "
+					"without audio. Test suites only.",
 					pure);
 			return {};
 		}

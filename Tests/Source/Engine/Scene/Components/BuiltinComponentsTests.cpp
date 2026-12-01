@@ -50,8 +50,9 @@ namespace Engine {
 			// (Docs/Decisions/0069-m50-island-scenes-in-one-world.md decision 3A) 74, then M51's NavLink
 			// (Docs/Decisions/0070-m51-tiled-navigation.md decision 3D) 75, then M49's Foliage (Docs/Decisions/0068-m49-scatter.md
 			// decision 3B) 76, then M52's CameraTarget, CameraLayers, RenderLayer and UiRawImage
-			// (Docs/Decisions/0071-m52-camera-targets-and-render-layers.md decision 3A) 80.
-			static_assert(BuiltinComponents::Size == 80);
+			// (Docs/Decisions/0071-m52-camera-targets-and-render-layers.md decision 3A) 80, then M56's AudioSourceEffects and
+			// AudioReverbZone (Docs/Decisions/0076-m56-audio-effects-and-ambience.md decision 3F) 82.
+			static_assert(BuiltinComponents::Size == 82);
 			size_t count = 0;
 			ForEachType(BuiltinComponents{}, [&count]<typename T>()
 			{
@@ -300,6 +301,25 @@ namespace Engine {
 			CHECK(source.Group == AudioGroup::Sfx);
 
 			CHECK(AudioListenerComponent{}.Primary);
+
+			// M56 (Docs/Decisions/0076-m56-audio-effects-and-ambience.md decision 3F).
+			const AudioSourceEffectsComponent effects;
+			CHECK(effects.LowPass == 0.0f);
+			CHECK(effects.HighPass == 0.0f);
+			CHECK(effects.ReverbSend == 1.0f);
+			CHECK(effects.StartOffset == 0.0f);
+			CHECK_FALSE(effects.RandomStartOffset);
+			const AudioReverbZoneComponent zone;
+			CHECK(zone.Shape == AudioZoneShape::Box);
+			CHECK(zone.HalfExtents == glm::vec3(5.0f, 3.0f, 5.0f));
+			CHECK(zone.Radius == 5.0f);
+			CHECK(zone.BlendDistance == 2.0f);
+			CHECK(zone.Preset == AudioReverbPreset::Cave);
+			CHECK(zone.RoomSize == 0.5f);
+			CHECK(zone.Damping == 0.5f);
+			CHECK(zone.Width == 1.0f);
+			CHECK(zone.Wet == 0.3f);
+			CHECK(zone.Priority == 0);
 
 			CHECK(ScriptComponent{}.Scripts.empty());
 			const ScriptSlot slot;
@@ -828,6 +848,9 @@ namespace Engine {
 				"MassProperties",
 				"AudioSource",
 				"AudioListener",
+				// M56 (Docs/Decisions/0076-m56-audio-effects-and-ambience.md decision 3F): in Audio, after AudioListener.
+				"AudioSourceEffects",
+				"AudioReverbZone",
 				"Script",
 				// M21 (Docs/Decisions/0032-m21-contract.md decision 2).
 				"SpriteRenderer",

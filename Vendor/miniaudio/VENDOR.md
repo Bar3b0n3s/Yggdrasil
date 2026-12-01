@@ -25,8 +25,15 @@ Kept (byte-identical to upstream, LF line endings as stored upstream):
   2,135 bytes), since M23 (`Docs/Decisions/0034-m23-contract.md` decision 16): upstream's libopus decoding backend at
   the commit above, from `https://raw.githubusercontent.com/mackron/miniaudio/<commit>/extras/decoders/libopus/`, at its
   upstream path (the header includes `../../../miniaudio.h`).
+- `extras/nodes/ma_reverb_node/verblib.h` (SHA-256 `486ba61d414ab1bbb32060c05228a8563ad953e4b548e5b593e145cc126faf8a`,
+  27,704 bytes; git blob `459b102de7a3353e9a15c35431115794edfae66f`), since M56
+  (`Docs/Decisions/0076-m56-audio-effects-and-ambience.md` decision 5; approved, `Docs/Decisions/0001-approvals.md`):
+  verblib 0.5 (2022-10-25), Philip Bennefall's single-header Freeverb, from
+  `https://raw.githubusercontent.com/mackron/miniaudio/<commit>/extras/nodes/ma_reverb_node/`, at its upstream path. See
+  "Reverb (M56)".
 
-Removed: the rest of `extras/` (split build, the libvorbis decoder, extra nodes, stb_vorbis, osaudio),
+Removed: the rest of `extras/` (split build, the libvorbis decoder, the other extra nodes and `ma_reverb_node`'s own
+`ma_reverb_node.{c,h}` and example, stb_vorbis, osaudio),
 `external/`, `examples/`, `tests/`, `tools/`, `research/`, `resources/`, `data/`, `website/`, `camal/`,
 `CMakeLists.txt`, `miniaudio.pc.in`, `README.md`, `CHANGES.md`, `CONTRIBUTING.md`, `.github/`, git metadata.
 
@@ -50,6 +57,8 @@ None: every upstream file is byte-identical to the release.
   backend sees exactly the decoder miniaudio ships with.
 - `MA_HAS_VORBIS` is decided inside the implementation section of `miniaudio.h` (after the `MINIAUDIO_IMPLEMENTATION`
   guard at line 11552), so no struct a consumer sees changes and consumers need no new define.
+- `verblib_implementation.c` (M56): verblib's implementation translation unit, `#define VERBLIB_IMPLEMENTATION` +
+  `#include "extras/nodes/ma_reverb_node/verblib.h"`, as the header's "USAGE" section says (see "Reverb (M56)").
 
 ## Ogg Opus (M23)
 
@@ -64,13 +73,37 @@ registers the backend in `ma_decoder_config::ppCustomBackendVTables` (`Audio/Aud
 without warnings under MSVC 14.51 (Debug, Release and Dist). Every binary that links miniaudio links `opusfile`, `opus`
 and `ogg` after it (`Dependencies.lua` `UseMiniaudio()`).
 
+## Reverb (M56)
+
+`extras/nodes/ma_reverb_node/verblib.h` is verblib 0.5, the Freeverb reverb (Jezar's public-domain design: eight comb
+and four allpass filters per channel, its tunings scaled to the sample rate) that upstream's `ma_reverb_node` extra node
+wraps. The engine does not use `ma_reverb_node`: its own `AudioReverbNode` (`Engine/Source/Engine/Audio/Private/AudioEffectNodes.h`,
+Architecture §10.1 "Effects") wraps verblib behind the engine's one-setting-per-pull hand-off. The header is kept
+byte-identical; its implementation compiles in the local `verblib_implementation.c` only, and the engine includes the
+header (`#include <extras/nodes/ma_reverb_node/verblib.h>`, through this directory) only in `Audio/Private`, so its struct
+never reaches a public header.
+
+- **License:** MIT No Attribution or the Unlicense (public domain), the header's own choice of two, the same pair as
+  miniaudio's `LICENSE`; neither requires a notice, so the "Notices" row below (`Unlicense OR MIT-0`) covers it.
+- **Configuration:** `verblib_max_sample_rate_multiplier` (default 4, a multiple of 44,100 Hz) sizes the `verblib`
+  struct's arrays, and the header lets a define override it, so it is ABI-relevant: it is never defined, here or in a
+  consumer, and `Scripts/CheckBuildConfig.py`'s miniaudio family names it (with `VERBLIB_IMPLEMENTATION`, which only
+  `verblib_implementation.c` defines). `verblib_silence_threshold` affects only `verblib_get_decay_time_in_frames`, which
+  the engine does not call. At the default an instance holds about 101,800 floats (about 0.4 MB): the engine allocates its
+  one reverb on the heap.
+- **Use:** `verblib_initialize(48000, 2)`; dry 0 and wet at verblib's unity (`verblib_set_wet(1 / verblib_scalewet)`);
+  room size, damping and width through verblib's setters on the mixing thread; the engine scales the output by its own
+  wet level.
+- **Warnings:** the file compiles without warnings under MSVC 14.51 at the project's level (Debug, Release and Dist), so
+  nothing is disabled for it; re-check after every update.
+
 ## Build configuration (`premake5.lua`)
 
 Mirrors upstream `add_library(miniaudio miniaudio.c miniaudio.h)`:
 
 - Files: `miniaudio_vorbis.c` (the local implementation translation unit, above) and `miniaudio.h`, the same on every
-  platform (the backend is chosen inside the header), and `extras/decoders/libopus/miniaudio_libopus.{c,h}` (Ogg Opus,
-  above). Include directories: `.`, `../stb` (for `stb_vorbis.c`), and `../libogg/include`, `../libopus/include` and
+  platform (the backend is chosen inside the header), `extras/decoders/libopus/miniaudio_libopus.{c,h}` (Ogg Opus,
+  above), and `extras/nodes/ma_reverb_node/verblib.h` with `verblib_implementation.c` (the reverb, above). Include directories: `.`, `../stb` (for `stb_vorbis.c`), and `../libogg/include`, `../libopus/include` and
   `../opusfile/include` (for `miniaudio_libopus.c`'s `<opusfile.h>`; no defines, since those headers read none of the
   libraries' configuration macros).
 - C dialect: compiler default, as upstream CMake does (no `-std=` flag; GCC 14 / Clang 18 default to
@@ -158,7 +191,9 @@ Verified on Windows (MSVC 14.51 / v145, Debug/Release/Dist, C++23 consumer) by a
 1. Find the latest release: `git ls-remote --tags https://github.com/mackron/miniaudio`.
 2. `git clone --depth 1 --branch <tag> https://github.com/mackron/miniaudio <tmp>` and export with the
    original line endings: `git -C <tmp> -c core.autocrlf=false archive HEAD | tar -x -C <tmp2>`.
-3. Replace `miniaudio.h`, `miniaudio.c`, `LICENSE` and `extras/decoders/libopus/miniaudio_libopus.{c,h}`. Check that `miniaudio.c` still only defines
+3. Replace `miniaudio.h`, `miniaudio.c`, `LICENSE`, `extras/decoders/libopus/miniaudio_libopus.{c,h}` and
+   `extras/nodes/ma_reverb_node/verblib.h` (check that its compile-time options are still `#ifndef`-guarded defaults
+   and its struct still has no allocation). Check that `miniaudio.c` still only defines
    `MINIAUDIO_IMPLEMENTATION` and includes `miniaudio.h` (`miniaudio_vorbis.c` repeats that between the stb_vorbis
    includes), that `miniaudio.h` still documents the stb_vorbis route, and compare upstream's `extras/stb_vorbis.c`
    with `Vendor/stb/stb_vorbis.c` (update the stb copy, per `Vendor/stb/VENDOR.md`, when they differ).

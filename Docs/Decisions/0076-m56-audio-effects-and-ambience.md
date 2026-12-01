@@ -137,8 +137,8 @@ One builder, on `milestone/m56` in `D:/Engine/.claude/worktrees/m56`, works the 
 **K. Validation.** No code: the registry's ranges, the two type rules (`LowPass`/`HighPass` below 10 Hz; none else) and `.Requires` cover every authored value. `AUDIO_NO_LISTENER` stays about spatial sources.
 
 **L. Perf** (`Scripts/Perf.py`, `Scripts/Lib/perf.py`, warning-only), a capture part `audio` appended after `foliage` (`Perf.py:191`), the first of phase 10's parts, over the setup's Perf.py; CPU only, so ADR 0073's GPU-state rule does not apply: its metrics go through the setup's `cpu_metric` (`look_metric`'s new name; the builder re-reads the setup's `Scripts/Perf.py` and `Scripts/Lib/perf.py` on the fork base, UNVERIFIED until `p10s-perf` lands). A generated `Assets/Perf/Audio64.scene` (64 looping spatial sources on a 48 kHz `.sfx` clip, a listener inside a `Cave` zone) in a lockstep `--renderer none` editor; a new profiler zone `AudioEngine::Pull` (compiled out in Dist):
-- `audio/Voices64/pullMs`, no budget: the zone's median per tick with no effects (the baseline, M43's twin precedent);
-- `audio/Effects64/pullMs`, budget 0.5 ms (about 3 % of a 15.6 ms tick; UNVERIFIED until W56.3 measures it): every voice filtered with a send, every group filtered, the reverb at its Cave wet.
+- `audio/Voices64/pullMs`, no budget: the zone's median per tick without an `AudioSourceEffects`, a zone or a group filter (the baseline, M43's twin precedent; the default mix sends Sfx and Ambience at 1 and the always-on reverb processes those sends at wet 0, decision 3D, so the baseline includes them);
+- `audio/Effects64/pullCostMs`, budget 0.5 ms (about 3 % of a 15.6 ms tick; UNVERIFIED until W56.3 measures it): every voice filtered with a send, every group filtered, the reverb at its Cave wet; each pull less the median of the baseline's pulls, in `fog/Fog/gpuCostMs`'s cost form: what the per-voice filters, the group filters and the Cave's wet add over the always-on reverb at wet 0, whose own cost is in `audio/Voices64/pullMs` (the baseline sends Sfx and Ambience at 1 by the default mix, and the reverb processes at wet 0, decision 3D: the lead keeps it so, the cost every game pays) (amended in W56.3 by the lead's decision, ledger amendment `7c85f282`: the pull of 64 voices alone measured 0.548 ms, above a 0.5 ms budget on the whole pull; the W56.3 record).
 
 **M. FeatureTest and Python** (IdSeed 5301 in M56's block 5300-5399, phase 10's ledger's blocks by milestone number; the scaffold listed after M55's, second in the train order; every gate in each mode the feature supports):
 - **`AudioEffects.jsonl`** (5301) makes `AudioEffects.scene`: a primary listener on `Walker.luau` (a fixed loop in the fixed step from a beach across a `Cave` box zone's blend into it and back); one zone of each preset and shape (gate 1b), the `Custom` one with every field non-default (gate 1); three `Surf` loops in `Ambience` with `RandomStartOffset` (gate 1b's `Ambience`); a `Drip` with every `AudioSourceEffects` field non-default; a `Radio` with `ReverbSend` 0; a 5 kHz-rich `.sfx` tone; and a Distance `SubScene` anchor `Grotto` (Source the walker) naming `AudioEffects/Grotto.scene` (an island with a `Cave` zone and a looping drip with `RandomStartOffset`), so the soak loads and unloads it each loop.
@@ -209,7 +209,7 @@ Today's values at `8338a426`; "M56" what it adds, counted on its branch. ADR 006
 | `ViewConstants`, `DrawConstants`, draw flags | 512 (`Resources/Shaders/Shared/ViewConstants.h:82`), 16 (`DrawConstants.h:96`), 1 to 32 (`:34-39`) | unchanged |
 | Snapshot, `PlaySessionPhase`, state-hash blocks, formats, `AssetType` | as phase 9 left them | none (audio is unhashed) |
 | Goldens | 66 (`Tests/Golden/nvidia-62x/`) | none (70 after phase 10) |
-| Perf metrics | 16 budgets (`Scripts/Lib/perf.py:65-69`), 24 metrics; 9 parts, `foliage` last (`Scripts/Perf.py:191`) | +2 (`audio/Voices64/pullMs`, `audio/Effects64/pullMs` 0.5): 17 budgets, 26 metrics, part `audio` (10 parts) on its branch; **21, 31 and 12 after phase 10**, M56's budget the first of phase 10's in `BUDGETS` and `audio` the first of its parts |
+| Perf metrics | 16 budgets (`Scripts/Lib/perf.py:65-69`), 24 metrics; 9 parts, `foliage` last (`Scripts/Perf.py:191`) | +2 (`audio/Voices64/pullMs`, `audio/Effects64/pullCostMs` 0.5): 17 budgets, 26 metrics, part `audio` (10 parts) on its branch; **21, 31 and 12 after phase 10**, M56's budget the first of phase 10's in `BUDGETS` and `audio` the first of its parts |
 | Fuzz targets | 54 (`Tests/Data/Fuzz/Targets.json`) | none; two seeds extended |
 | FeatureTest | 128 scaffolds, highest IdSeed 5001 (`FontsFromText.jsonl`), none at 5100 or above; 131 suites; 35 replays; 125 scenes | `AudioEffects.jsonl` 5301 (M56's block 5300-5399, the ledger's), listed after M55's; +1 suite, +2 scenes (`AudioEffects`, `AudioEffects/Grotto`), no replay; after phase 10 141 scaffolds, 140 suites, 39 replays, 135 scenes |
 | Vendored libraries | 27 directories; 26 `ThirdParty` entries; 23 `Tests/Data/BuildConfig/` fixtures | none: verblib's header and its translation unit join `Vendor/miniaudio` (27, 26 and 23 after phase 10) |
@@ -260,7 +260,7 @@ Today's values at `8338a426`; "M56" what it adds, counted on its branch. ADR 006
 - Amended, never weakened: "TestBindings: every registered member has its frozen availability and mutation metadata" (the new members), "EditorPlayController: failed recording replacement preserves the original session and mixer" (filters and sends), the `BuiltinComponents` count (82) and name list.
 - "SceneSerializer: 10,000 seeded mutations of a scene file never crash" and "Bindings: 10,000 seeded play-session calls reject invalid inputs before physics" with their new seeds; every golden byte-identical (66), the six editor-UI images included; every committed replay at its hash.
 - `test_audio.py`'s new case; the `AudioEffects` suite in the editor, Release and Dist.
-- Perf.py's `audio/Effects64/pullMs` within 0.5 ms at the gate's capture and `audio/Voices64/pullMs` recorded (warning-only).
+- Perf.py's `audio/Effects64/pullCostMs` within 0.5 ms at the gate's capture and `audio/Voices64/pullMs` recorded (warning-only).
 
 **S09's "How the game will check it":**
 - **A suite reads back the reverb and filter state a script set, and the source positions and offsets:** "AudioBindings: SetGroupFilter and SetGroupSend ...", "AudioBindings: Test.GetAudioSource and Test.GetReverb ...", and the `AudioEffects` suite in every mode.
@@ -278,11 +278,359 @@ Today's values at `8338a426`; "M56" what it adds, counted on its branch. ADR 006
 - **Phase 10 neighbours.** `PlaySession.cpp` (M57's region is elsewhere), `BuiltinComponents.h` (every lander), `RenderAnnotations.cpp`: M56's regions are a few lines each, appended at a later merge.
 - **Hardening.** No fuzzed reader; the sharded ASan unit run gains about 40 cases; the soak sees the `Grotto`'s loads at the program's hardened gate.
 
+## The W56.1 record
+
+W56.1, the engine (Audio; CPU, device-less and Null-backend engines), on `milestone/m56` over main `de62c070` (engine
+0.10.0, phase 9 and ADR 0073's setup landed).
+
+- **The bit-identity digest first.** `Tests/Source/Engine/Audio/AudioEngineEffectsTests.cpp`'s fixed capture (four voices
+  in Music, Sfx and Ui: a looping 44.1 kHz stereo stream fading in, a pitched spatial voice moved and re-set, a looping
+  22,050 Hz PCM voice paused and resumed, a Ui voice stopped half-way; group, master and listener settings; tick-sized and
+  odd pulls, 46,454 frames) was built and run on the base before any engine change: XXH64 `0x18ae6f35196215f7`, with no
+  negative zero among its samples (log: `bin/Reviews/P10/scratch/M56-builder/base-digest-de62c070.log`). "AudioEngine:
+  voices without effects mix exactly as before effects existed" pins it.
+- **`Ambience`** (decision 3A) as decided: `AudioGroup::Ambience` = 3, `AudioGroupCount` 4, "Ambience", registered after
+  `Ui` with decision 3A's description. Every per-group array takes four: `AudioEngine.cpp`'s, `AudioSystem.cpp`'s
+  `AllAudioGroups` and `RecordedGroupVolumes` (W56.2 turns the latter into the `AudioMix`), `AudioMethods.cpp`'s list.
+  Tests that list the groups take the fourth on purpose: "AudioTypes: the enums name themselves with their registry
+  spelling", "AudioMethods: audio.stats reports the device, the groups and no voices in Edit mode" (four groups),
+  "GraphNodeLibrary: a statement's output read where it may not have run is incomplete, and an enum literal must be one of
+  its choices" (the registry's `AudioGroup` choices), "AudioBindings: one-shots and enum group mixing drive a
+  device-free mixer" (`Ambience` in its Luau group loop: five voices, four spatial) and `test_audio.py`'s group list.
+- **verblib** (decision 5), vendored as decided: `Vendor/miniaudio/extras/nodes/ma_reverb_node/verblib.h` byte-identical at
+  its upstream path (SHA-256 `486ba61d414ab1bbb32060c05228a8563ad953e4b548e5b593e145cc126faf8a`, 27,704 bytes, git blob
+  `459b102d...`, fetched from the pinned commit and checked against GitHub's blob id), the local
+  `Vendor/miniaudio/verblib_implementation.c`, both in `premake5.lua`'s `files`; `VENDOR.md` gains the kept file, the
+  removed list's `ma_reverb_node` sources, the local addition, a "Reverb (M56)" section (licence, configuration, use,
+  warnings) and the update step. **The header lets a define size it:** `verblib_max_sample_rate_multiplier` is
+  `#ifndef`-guarded and sizes the struct's arrays, so decision 5's conditional applies: `Scripts/CheckBuildConfig.py`'s
+  miniaudio family names it and `VERBLIB_IMPLEMENTATION` (no define is set anywhere). `Scripts/Lint.py`'s
+  `banned-abi-macro` pattern is not extended (the ledger keeps `Lint.py` unchanged in phase 10); a first-party
+  `#define verblib_...` would need that rule, recorded here as the one gap. AGENTS.md's ABI list keeps `MA_NO_*` (the
+  ledger: no new family).
+- **The nodes** (`Audio/Private/AudioEffectNodes.{h,cpp}`), decisions 3B to 3D made exact:
+  - `AudioEffectMailbox<T>`, a single-writer, single-reader triple buffer (one `std::atomic<uint8_t>` holding the middle
+    slot's index and a fresh bit); `AudioFilterCommand {AudioFilterSettings Target; uint64_t RampFrames; uint32_t
+    ResetGeneration}` and `AudioReverbCommand` alike. A reset is a generation, so a reset is never lost when a later
+    request overwrites the slot before the node reads it; a node that sees a new generation clears its history and takes
+    the target at once (a request made after a reset and before the same flush is taken at once too).
+  - The main thread's side lives in each node object (`Request`, `Reset`, `Flush`; `Request` of the target the node
+    already goes to does nothing), the mixing thread's (the mailbox's reader, the DSP state) beside it; `FlushEffects`
+    flushes every node at each pull's start, after `FlushFaders`, and in `Update`.
+  - `AudioFilterProcessor`: two `Section`s (low-pass first), transposed direct form II in double per channel, RBJ at
+    Q = 1/√2 through `DetMath::SinCos`, the geometric ramp through `DetMath::Pow`, `AudioEffectBlockFrames` 32, each block
+    at the cutoff its end reaches; a ramp to off ends with the section off (exact copy, history cleared) at the first block
+    boundary after the ramp; denormal floor 1e-30 after every call; a non-finite output clears both histories, silences the
+    call and counts.
+  - `AudioVoiceNode` (1 in, 2 out, no flags), `AudioFilterNode` (1 in, 1 out), `AudioReverbNode` (1 in, 1 out,
+    `MA_NODE_FLAG_CONTINUOUS_PROCESSING`), each an `AudioNodeHeader<T>` (standard layout: `ma_node_base`, then the owner)
+    on the heap. The reverb: `verblib_initialize(48000, 2)`, dry 0, wet `1 / verblib_scalewet` (verblib's internal gain 1:
+    the "unity" of decision 3D), its four settings ramped linearly per 32-frame block, room size, damping and width through
+    verblib's setters when they change, the output scaled by `Wet` and exact zeros at a block whose wet is 0; a reset
+    re-runs `verblib_initialize` (it clears every buffer).
+  - **A voice's filter change ramps over `AudioEffectRampFrames`** (decision 3E names no ramp for it; a step would click).
+- **The graph** as decision 3B. **The attachment order is part of bit identity:** miniaudio mixes an input bus's
+  attachments newest first (the first one copied, the rest added), so `Initialize` attaches the reverb first and the
+  groups' filters in the order Ambience, Music, Sfx, Ui: Master mixes Ui, Sfx and Music as before, then Ambience and the
+  reverb. Every group now sends frames (its filter pads silence) and the reverb always does, so a negative zero reaching
+  Master becomes positive; the base capture holds none. A group's ma_sound_group is created at the engine's endpoint and
+  moved to its filter; a voice's sound is created with `ma_sound_init_ex` attached to its node (`pInitialAttachment`).
+  A two-output node is processed once per period and read whole by both paths only while every period is at most a node's
+  cache (480 frames): the engine's pulls are (480-frame chunks) and so are the device's reads below Master's own 480-frame
+  processing.
+- **Start frames** as decision 3E, seeked on the data source (`ma_data_source_seek_to_pcm_frame`) rather than with
+  `ma_sound_seek_to_pcm_frame`, which runs on the mixing thread and sets the sound's clock to the frame (the clock a fade
+  counts). Under deterministic decoding a streamed voice's seek job runs in `PlayVoice`, so the stream's first mixed frame
+  is the start frame; under threaded decoding the job thread runs it (decision 1's §6 row stands, not measured in a
+  windowed run). **"First mixed frame" made exact:** miniaudio's linear resampler (every voice resamples, at pitch 1 too)
+  outputs its zero history first, so a voice started at frame 0 mixes frame n of its clip at output frame n + 1; a voice
+  started at F mixes as that voice shifted by F, frame F at its output frame 1, bit for bit (the case compares both, decoded
+  and streamed).
+- **Observed, not M56's (fixed in W56.2):** miniaudio's sound node drops the last read of a once-played clip whose data
+  source is not f32. In `ma_engine_node_process_pcm_frames__sound`'s conversion path, the read that returns `MA_AT_END`
+  after earlier reads filled part of the processing cache marks the sound at its end, and the node breaks before mixing
+  those frames; the f32 path never meets `MA_AT_END` with frames. In the engine only `AudioClipFormat::Pcm16` clips take
+  that path (they were registered as `ma_format_s16`; decoded files and streams are f32), and they lost their last
+  `length mod 512` frames (the cache is 512 frames on a device-less engine): a 480-frame click was silent. It is the base's
+  behaviour; the W56.2 record has the fix.
+- **API** as decision 3E: the three structs, `MakeDefaultAudioMix()` (constexpr), the constants and
+  `AudioEffectRampFrames` in `AudioTypes.h`; `SetMix` checks the whole mix first; `SetGroupVolume` and `SetGroupSend` set
+  the send bus's volume (volume × send). `audio.stats`' `groups` lists the fourth group (its description says so); its new
+  fields are W56.2's.
+- **Documents:** the engine's header comments (`AudioTypes.h`, `AudioEngine.h` "Effects") and the regenerated references
+  (`AudioGroup`'s `Ambience` in the registry, the Luau alias and the method's description) land here; Architecture, the
+  Roadmap, the Backlog and the skills follow in W56.3, as decision 2 places them. The feature suite's gate 1b is red
+  (`AudioGroup::Ambience` uncovered) until W56.3's scaffold (decision 7).
+- **Runs** (corrected by the review below): the Debug Tests and Editor builds; the miniaudio vendor project in Release and
+  Dist (verblib compiles without warnings in all three); the Debug unit suite unfiltered (W56.1 touches Scene): 29 shards,
+  27 passed (5,084 cases); shard 28 (309 cases) passed but for three child-process cases that hit their 60 s waits under
+  the machine's build load and passed alone; shard 25 (443 cases) stopped at the ScriptApi coverage case's 120 s limit
+  without a report, so 96 of its cases never ran. Shard 25's whole range was then run to completion on the commit's own
+  tree (`b2a8ccc7`, its clean build stamp `b2a8ccc7fa4c`, `Tests.exe --first/--last` over the same listing, and its last
+  case alone): every case passed, "AudioBindings: one-shots and enum group mixing drive a device-free mixer" (the case this
+  commit amends) included (`bin/Reviews/P10/scratch/M56-builder/w1-shard25-rerun.log`). `CheckBuildConfig.py`,
+  `Lint.py`, `Format.py --check`; `GenerateDocs.py --check` on the commit's tree from the worktree, its root named in the
+  log (`gendocs-check-w1-worktree.log`; the run the commit's trailer cites checked main, see the review). `test_audio.py`
+  (its group list) runs with W56.2's case.
+
+### The review of W56.1 and its fixes
+
+The lead's review (`bin/Reviews/P10/M56-W1-review.md`): changes requested, 0 blocker, 1 major, 5 minor, 4 nit; the six
+departures accepted. Every finding is fixed in W56.2's commit:
+1. **major, the gate's evidence:** shard 25's lost cases rerun on the commit's tree and the count corrected ("Runs"
+   above).
+2. **minor:** `GenerateDocs.py --check` rerun from the worktree on the commit's tree (it passed). The 03:04 build and check
+   had run in `D:\Engine`: a backgrounded `cd ... && (...) &` took its `cd` with it, so the next line ran in the shell's
+   own directory. Every later command runs its `cd` inside its own subshell.
+3. **minor, test:** "AudioEngine: two effect settings before a pull leave exactly the last" now hands two commands to
+   each node's mailbox before one take (an `Update` without a pull between the settings), and adds the reset path: a
+   `SetMix` and a later request in the mailbox before one take equal a `SetMix` with the request, bit for bit.
+4. **minor, test:** "AudioEngine: an effect node whose output holds a non-finite sample silences that call, resets and
+   counts it" (a streamed float WAV with a NaN and an infinity; the group's filter, then the voice's).
+5. **minor, the reverb at wet 0:** `AudioReverbNode::Process` checks verblib's own output before the wet scales it, so a
+   non-finite input resets the reverb at a wet of 0 too. Regression case "AudioEngine: the reverb resets on a non-finite
+   input at a wet of 0, so its tail is clean when the wet rises", which fails without the fix.
+6. **minor, test:** "AudioEngine: a filter's cutoff moves over its ramp's frames" also changes a playing voice's filter and
+   sees it fall over `AudioEffectRampFrames`.
+7. **nits:** `GetOwner` converts from `void*` with `static_cast`; `PlayVoice`'s node creation is wrapped; the two
+   `AudioEngine.h` paragraphs are refilled.
+8. **nit:** the filter error reads "the low-pass cutoff of the audio group 'Sfx' must be ...".
+9. **nit:** the observation's scope (non-f32 sources, the engine's Pcm16 clips, `length mod 512`) above and in W56.2's
+   regression case.
+10. **nit:** "W56.1 committed" ticked; the AudioBindings case named among the amended tests.
+
+## The W56.2 record
+
+W56.2, the scene, scripts and automation (CPU), over W56.1.
+
+- **Components** as decision 3F: `AudioSourceEffects` {`LowPass` Float Hz 0 (0 to 20,000), `HighPass` Float Hz 0
+  (0 to 20,000), `ReverbSend` Float 1 (0 to 4), `StartOffset` Float s 0 (0 to `MaxAudioStartOffsetSeconds` 3,600,
+  `Scene/AudioSystem.h`), `RandomStartOffset` Bool false}, requires `AudioSource`, with the type rule refusing a cutoff
+  between 0 and 10 Hz (`Validate`, and `Generate` turning one off); `AudioReverbZone` {`Shape` `AudioZoneShape` Box,
+  `HalfExtents` Vec3 m (5, 3, 5) min 0.01, `Radius` m 5 min 0.01, `BlendDistance` m 2 min 0, `Preset` `AudioReverbPreset`
+  Cave, `RoomSize` 0.5, `Damping` 0.5, `Width` 1, `Wet` 0.3 (each 0 to 1), `Priority` Int32 0 (-1,000 to 1,000)}, requires
+  `Transform`; both version 1, category Audio, after `AudioListener` (82 components). The enums live in
+  `AudioReverbZoneComponent.h`.
+- **Presets** as decision 3F's starting values, not tuned by ear: the builder has no listening device (an agent hears no
+  audio); the owner's OBS check (S09's second item) is where they are tuned, a value change being a constant edit in
+  `Scene/AudioReverbZones.cpp` that moves no hash.
+- **`Scene/AudioReverbZones`** as decision 3G: the weight in double, a box's depth the smallest distance to a face along the
+  world matrix's normalized axes (shear ignored), a sphere's radius times the longest axis; `BlendAudioReverbZones` stable
+  by Priority, the share `min(weight, 1) × remaining`; the blend lists the zones with a weight above 0 in blend order.
+- **`AudioSystem`**: the reverb in `Update` right after the listener (Start: at once), from `HeardPosition` (the pose the
+  listener rule sets, the origin when that pose is unusable); a source's effects through `MakeVoiceSettings`, clamped as
+  the other fields are (a cutoff below 10 Hz to 10, above 20,000 to 20,000, a send to 0 to 4); `ComputeStartFrame` from the
+  resolved clip's data (the placeholder's for a missing clip); a once-played source past its end records its settings and
+  starts no voice; `PlayAt` validates the offset (finite, >= 0) and shares `Play`'s path (`State::PlaySource`).
+  **Departure** (the lead accepted it on W56.1): `GetSourceVoice(ConstEntity)` returns the engine's
+  `std::optional<AudioVoiceInfo>`, not a handle: the script host reaches no `AudioEngine` (decision 3 adds no
+  `IScriptHost` member), and `Test.GetAudioSource` needs the voice's cursor, length, start frame and effects.
+- **The mix**: `InitializeMix` records `GetMix()` and sets `MakeDefaultAudioMix()` (clearing the filters' and the reverb's
+  state); destruction restores it and sets the reverb dry (`GetReverb()` with `Wet` 0, at once); `TakeMix`/`AdoptMix`
+  carry `AudioMix` (`PlaySession.cpp`'s one line); the editor's baseline is `GetMix`/`SetMix`.
+- **Scripts** as decision 3H; `Seconds` at most `MaxGroupFilterSeconds` 60 (`Bindings/Audio.cpp`); the getters without an
+  engine read `MakeDefaultAudioMix()`; `AudioSource:Play(offset)` checks its offset (0 to 3,600, finite) before the
+  audio system is reached, so an invalid offset is refused alike with or without audio.
+- **`audio.stats`** as decision 3I; `startFrame` and `effectResets` saturate like the other counters (`uint32`).
+- **The outline** as decision 3J, in the audio icons' green.
+- **The short sound effects (the lead's question on W56.1's observation), fixed in the engine.** The silence is
+  miniaudio's slow path: `ma_engine_node_process_pcm_frames__sound` converts a data source that is not f32 on the mixing
+  thread in a loop that stops at the source's end, marks the sound at its end and returns before mixing what that fill
+  read, and its next call stops the sound. Only once-played 16-bit clips take that path (decoded files and streams are
+  f32, looping clips never reach an end), and they lost their last `n mod 512` frames, all of them below the sound's
+  512-frame processing cache (`processingCacheCap`, the graph's processing size or 512): a 480-frame click played
+  nothing. `RegisterClip` now registers a Pcm16 clip as f32, converted with miniaudio's own `ma_pcm_s16_to_f32` (exact:
+  x / 32768), so the sound reads the fast path and every frame plays, the conversion the slow path made on every mix done
+  once at registration (the payload keeps the shared bytes too, for an empty clip). Every frame that played before plays
+  as before; the clips' end now plays. The chain rule M40 made (a sound effect's 16-bit PCM never chains with a decoded
+  file) keeps comparing the clips' own sample formats (`AudioClipRecord::SourceFormat`), since both now play as f32.
+  **The cost:** a Pcm16 clip's registration holds f32 samples, 4 bytes a sample instead of the s16 bytes' 2 (a second of
+  48 kHz mono sound effect: 192 KB instead of 96 KB, besides the asset's own s16 bytes, which the payload shares), and its
+  conversion runs once at registration instead of on every mix. The lead approved it as a recorded departure (the review
+  of W56.1). The bit-identity digest does not move: its capture's looping 22,050 Hz Pcm16 voice is converted as miniaudio
+  converted it ("AudioEngine: voices without effects mix exactly as before effects existed" passes at the fixed tree).
+  Regression case: "AudioEngine: a once-played sound effect shorter than the mixer's processing cache plays every frame"
+  (480 and 1,000 frames, bit for bit as the same samples decoded from a WAV file), which fails without the fix (run alone
+  before it: the 480-frame click silent, the 1,000-frame one cut 488 frames short;
+  `bin/Reviews/P10/scratch/M56-builder/unit-w2-pcm16-without-fix.log`). No Backlog row: no limit remains.
+- **Tests:** `AudioReverbZonesTests.cpp` (new: the weights, the blend, the presets); `AudioSystemTests.cpp` (the reverb
+  at the rendered pose, the source effects, StartOffset, RandomStartOffset, PlayAt, the update's visits, the mix restored
+  and handed over); `SubScenesTests.cpp` (an island's zones join and leave the blend; its RandomStartOffset sources start
+  at their derived ids' phases, one per anchor); `AudioRegistrationTests.cpp` (the registrations, the cutoff type rule
+  with its repair); `AudioTests.cpp` (four `AudioBindings` cases: the mix calls and their refusals, `Play(offset)`,
+  `Test.GetAudioSource` and `Test.GetReverb`); `AudioMethodsTests.cpp` (audio.stats' new fields);
+  `RenderAnnotationsTests.cpp` (the outline); `PlaySessionWorldPauseTests.cpp` (the mix through `Scene.Load` and back at
+  the end); `AudioEngineEffectsTests.cpp` (the sound-effect regression case and the review's three cases). Amended: the
+  world pause case ("... holds the Sfx and Ambience groups"), the mix hand-over and `EditorPlayController` mixer cases
+  (`AudioMix`), `BuiltinComponentsTests` (82 components, their names and defaults), the frozen `Test` list (32), the
+  fuzz seeds (`Tests/Data/Scenes/AllComponents.scene`, `MakeValidationFixtures.py`'s order, the binding fuzz's radio
+  entity and families). `test_audio.py`'s audio.stats case lands with W56.3's scaffold, as decision 7 places it.
+- **The builder's review** (`commit-review`, one pass over the W56.2 diff): 5 findings, all fixed. Minor, tests: the
+  `AudioSourceEffects` type rule and the two registrations had no direct case (the two `AudioRegistration` cases). Minor,
+  correctness: an offset above `MaxAudioStartOffsetSeconds` (`PlayAt` from C++, or a `StartOffset` a runtime system
+  wrote) reached an out-of-range conversion from double to integer; `PlayAt` now refuses it and a component's offset is
+  clamped to it (the StartOffset and PlayAt cases cover both). Nits: the destructor's comment on the dry reverb;
+  `State::PlaySource` without its `state` alias. Style: three unused lambda captures in `AudioSystemTests.cpp` (Lint's
+  clang-tidy).
+- **Observed:** the feature suite's gates stay red for the new registry entries (`AudioSourceEffects`, `AudioReverbZone`,
+  their enums, the new script functions and the audio.stats fields) until W56.3's scaffold, as decision 7 plans.
+- **Runs:** the full Debug build (29 projects, 0 warnings) after the last code edit; the W56.2 filter in Debug
+  (`*Audio*`, `BuiltinComponents*`, `SceneSerializer*`, the binding fuzz, `TestBindings*`, `ScriptProxy*`, `ScriptApi*`,
+  `RenderAnnotations*`, `SubScenes*`, `PlaySession*`, `EditorPlayController*`, `GraphNodeLibrary*`: 553 cases passed)
+  before the review's fixes, and `AudioRegistration*`, `AudioSystem*`, `AudioBindings*` (61 passed) after them; the Debug
+  unit suite unfiltered (W56.2 touches Scene) on the final tree: 34 shards, 5,860 cases, every shard but one passed, and
+  shard 27 passed 660 of its 661: "CrashHandler: a stack overflow on a thread started before Install is reported on
+  Windows" read the early thread's stack guarantee as 65,536 instead of 0 under the run's load and passed alone (a
+  platform case M56 does not touch; reported to the lead); the two regression cases above run alone without their fixes
+  (each 1 case, failing); `MakeValidationFixtures.py --check`; `GenerateDocs.py --config Debug` then `--check` from the
+  worktree; `Lint.py` and `Format.py --check` on the whole tree last.
+
+### The review of W56.2 and its fixes
+
+The lead's review (`bin/Reviews/P10/M56-W2-review.md`): changes requested, 0 blocker, 0 major, 2 minor, 7 nit; the
+departures accepted (the unlisted ones included). Every finding is fixed in W56.3's commit:
+1. **minor, test:** "AudioSystem: the listener's reverb follows the zones at its rendered pose at every update" now gives
+   the listener a previous pose and an interpolation alpha of 0.5 (heard 1 m inside the cave's face while its current
+   pose is deep inside), then the cave its own previous pose (its drawn face 0.5 m from the listener, a weight of 0.25),
+   so a blend at the current poses fails it.
+2. **minor, documents:** Architecture §10.1's "Clips" (the bytes shared, a Pcm16 clip's f32 samples beside them) and
+   "Chained voices" (the rule compares each clip's own sample format), and `AudioEngine.h`'s registration paragraph and
+   `AudioClipSource::Bytes` say what the Pcm16 change made true.
+3. **nit:** the includes of `AudioSystemTests.cpp`, `RenderAnnotationsTests.cpp` and `Bindings/Test.cpp` sorted.
+4. **nit:** `IsHeld`'s comment and the world pause case's name the Sfx and Ambience groups.
+5. **nit:** M56's fuzz families follow M50's comment and cases.
+6. **nit:** `AudioEngine.h`'s "Voices" and "Chained voices" paragraphs refilled.
+7. **nit:** the `Test.GetAudioSource` case's comment says what it checks (nil without a voice, and without audio).
+8. **nit:** `effectResets` (and `AudioEngineStats::EffectResets`, `AudioStatsResult::EffectResets`) described as the
+   number of resets; the references regenerated.
+9. **nit:** "W56.2 committed" ticked.
+
+The review's departure 2 (the presets untuned by ear) is recorded in `Docs/Backlog.md` §2's audio effects row for the
+owner's listening check, beside S09's report at the landing.
+
+## The W56.3 record
+
+W56.3, coverage and documents, over W56.2.
+
+- **FeatureTest** as decision 3M: `Scaffold/AudioEffects.jsonl` (IdSeed 5301, listed before `Suites.jsonl`, where M55's
+  goes first at the landing) makes four sound effects (`Assets/Audio/AudioEffects/`: a 2 s noise `Surf`, a 0.5 s
+  1.2 kHz `Drip` that dies away in 0.1 s, a 1 s 5 kHz sine `Chime`, a 1 s 300 Hz saw `Radio`), `Walker.luau` (on
+  autopilot along X between -30 and 30 m at 4 m/s, a loop of 30 s), `AudioEffects/Grotto.scene` (the `Chamber`, a
+  `Cave` box of half extents (12, 8, 8) around (-28, 0, 0), the `Seep`, a looping drip with `RandomStartOffset`, and,
+  since the W56.3 review, a primary camera `View` that placement demotes) and
+  `AudioEffects.scene`: the `Walker` (primary camera and listener), the `Cave` zone (a box of half extents 8 m at
+  (30, 0, 0), a 4 m blend), five zones 60 m off the walk (`OpenAir`, `Hall`, `Room`, an `Underwater` sphere and the
+  `Custom` sphere with every field set), three `Surf` loops in `Ambience` with `RandomStartOffset`, the `Drip` with
+  every `AudioSourceEffects` field set, the `Radio` (`ReverbSend` 0), the non-spatial `Chime` in `Sfx`, and the
+  Distance anchor `Grotto` (Center (-28, 0, 0), LoadDistance 6, UnloadDistance 8, ActivationDelayTicks 8; Source the
+  walker), so the soak loads and unloads the island on every walk. The `AudioEffects` suite (`Isolation: "Case"`, every
+  mode) has nine cases: every group's filter and send read back as asked for (the four functions with each of the four
+  groups, and their refusals); `Play(offset)` through `Test.GetAudioSource`'s start frame and cursor; the surf copies'
+  distinct start frames; the reverb across the cave's blend (half the Cave's wet at its midpoint, all of it inside, none
+  on the beach); a `Sfx` low-pass's cut of the chime; `PauseWorld("Finish")` with an `Ambience` low-pass (the loops
+  advance) and `PauseWorld("Pause")` (they hold); the `Ambience` volume and an `Ambience` one-shot; every proxy field of
+  the two components, read and written, reaching the voice and the reverb; and the grotto's zone joining the blend at
+  its island's activation and leaving at its unload, its drip at the same start frame at every load. No replay (audio is
+  unhashed); every committed replay still verifies. The `PauseWorld` case waits two ticks after taking the walker: in
+  the first run the walker, still drawn moving, shifted the spatial surf's cursor by 3 frames through its Doppler pitch
+  (88,084 for 88,087, the same in all three modes). Scaffolding needs the worktree's `bin/EngineCache` baked first
+  (`Editor --bake-engine-assets` with a renderer, as `CI.py`'s bake stage does): a first run without the built-in
+  environments dropped `engine://Environments/Sky` from three replays' asset lists, and the run after the bake
+  reproduces them byte for byte.
+- **`test_audio.py`:** `test_audio_stats_reports_effects_the_reverb_and_ambience` as decision 3M (a `Hall` zone and an
+  `AudioSourceEffects` added through `entity.update` in play, a restart at `StartOffset`), and the editor's mix back at
+  the session's end.
+- **Perf** as decision 3L: the part `audio` after `foliage` in the `--renderer none` editor (`--audio-device none`, so the
+  engine mixes on the main thread), the profiler zone `AudioEngine::Pull` (compiled out in Dist), the clip
+  `Assets/Perf/Audio64.sfx` (a 4 s 220 Hz saw), `Assets/Perf/Audio64.scene` and `AudioEffects64.scene` (64 looping
+  spatial voices on an 8 x 8 grid 4 m apart, alternately in `Sfx` and `Ambience`; the second with an
+  `AudioSourceEffects` each and a `Cave` zone around the listener, and every group filtered with its send at 1 by a
+  `script.eval`), each played in real time under a 128-frame `profiler.capture`, through `cpu_metric`, which takes where
+  a median was measured for its line: `audio/Voices64/pullMs` (no budget), the median of the first scene's pulls, and
+  `audio/Effects64/pullCostMs` (0.5 ms), the median of the second scene's pulls each less the first's median
+  (`cost_samples`, `fog/Fog/gpuCostMs`'s form on CPU samples). The baseline is not effect-free: the default mix sends
+  `Sfx` and `Ambience` at 1, and the reverb processes at wet 0 (decision 3D), so `audio/Voices64/pullMs` holds the
+  always-on reverb's cost, and the effects' cost is what the per-voice filters, the group filters and the Cave's wet
+  add over it (the lead keeps that baseline: it is what every game pays). The scenes play in real time, where decision
+  3L says lockstep, which measures the same: a headless editor's `ManualClock` frame runs one fixed step, and the engine
+  pulls that tick's 750 frames per frame (the lead's W56.3 review). **The budget's form** (the lead's decision on
+  W56.3, ledger amendment `7c85f282`): the first capture measured the whole pull with the effects,
+  `audio/Effects64/pullMs`, at a median of 0.980 ms (p95 1.69) beside the baseline's 0.548 ms (p95 1.09), on this
+  machine under the other builders' load, so a 0.5 ms budget on the whole pull sat below the baseline's own pull and
+  could never hold; the metric became the effects' cost, the budget kept at 0.5 ms, the counts unchanged. **Measured**
+  in that form (`Perf.py --config Release --only audio`, under the same load): `audio/Voices64/pullMs` median 0.559 ms
+  (p95 0.83), `audio/Effects64/pullCostMs` median 0.457 ms (p95 2.11), within its budget
+  (`bin/Reviews/P10/scratch/M56-builder/perf-w3-cost.log`); again after the W56.3 review's fixes (the third GPU hold below, `gpu-perf-w3.log`): `audio/Voices64/pullMs` median
+  0.629 ms (p95 0.80), `audio/Effects64/pullCostMs` median 0.433 ms (p95 1.98), within its budget.
+  The landing's Perf run measures it again on an idle machine.
+- **W56.1's watch item 3** (the W56.1 review: the always-on reverb's Debug cost): closed, no Debug cost shows. This
+  wave's unfiltered Debug run timed "ScriptApi: every registered function, method, property, operator and constructor
+  has a test" at 27.6 s (`.git/test-costs/Unit-Debug.xml`), against the 29.8 s the lead's W56.3 review reads on
+  `p10s-firstuse`, under the same load; the reverb's Release cost is in `audio/Voices64/pullMs`.
+- **Documents:** Architecture §5.3 (the two rows, `Ambience`), §8.10 (the zone outline), §10.1 (the groups, a Pcm16
+  clip's f32 samples, the priorities, the chain rule's reason, "Effects"), §10.2 (the world pause's groups, the mix,
+  "Effects, zones and offsets"), §10.4, §11.5 (`Play(offset?)`, the four `Audio` functions), §13.5 (`audio.stats`) and
+  §15.5 (`AudioEffects.scene`); the Roadmap's M56 section (the sound effects' ends and the cases the waves added);
+  `Docs/Backlog.md` §2's two audio rows narrowed (the offsets and the effects closed, decision 1's "Out" kept, the presets
+  for the owner's listening check) and §6's row of decision 1's limits; the skills: luau-gameplay's new `audio.md` (its
+  index line in `SKILL.md`, 306 bytes), `world-pause.md` and `game-services.md`, game-building's `game-services.md` (the
+  ambience slider) and `effects.md` ("Reverb zones"), game-debugging's `SKILL.md` (`audio.stats`' new fields,
+  `effectResets`). `Vendor/miniaudio/VENDOR.md` landed with W56.1. `Docs/Backlog.md` §1's M56 row takes its landed note
+  at the landing.
+- **Runs:** the Release, Debug and Dist builds (0 warnings), each after the last code edit; the Debug filter
+  `AudioSystem*`, `AudioBindings*`, `AudioEngine*`, `AudioMethods*`, `AudioRegistration*`, `AudioReverbZones*`,
+  `RenderAnnotations*`, the binding fuzz, `DocExample*` (the skills' Luau fences and sizes), `TestBindings*`,
+  `SubScenes*`, `PlaySession*` (334 cases passed); the review's finding 1 proven: the extended case run alone fails with
+  the blend at the listener's current pose and again with the zones at their current matrices (1 case each,
+  `bin/Reviews/P10/scratch/M56-builder/unit-w3-reverbpose-{listener,zone}-without-fix.log`); the Debug unit suite
+  unfiltered on the final tree (27 shards, 5,860 cases, all passed); `test_perf.py` (38 tests; its log is the review
+  fix pass's, below); `GenerateDocs.py --config Debug` then `--check` from the worktree; two holds of the GPU lock
+  (corrected by the lead's W56.3 review, which read "one"): the first (`gpu-session-w3-run1.log`) the engine cache's
+  bake, `Scaffold.py`, `Scaffold.py --check`, the feature suite in Release and the export suite in Release and Dist
+  (both failed on the `PauseWorld` case, above), the automation suite's `test_audio` (12 tests) and
+  `Perf.py --config Release --only audio`; the second (`gpu-session-w3-run2.log`), after the suite's two-tick fix,
+  `Scaffold.py`, `Scaffold.py --check` (byte-identical outside `Library/`), the feature suite in Release (551 cases, the
+  six editor-mode gates green, the project unchanged) and the export suite in Release and Dist (each mode's gates green,
+  the merge of the three runs green); `test_audio` and Perf read no part of the `AudioEffects` suite, so the first
+  hold's results stood; `Format.py --check` and `Lint.py` on the whole tree last.
+
+### The review of W56.3 and its fixes
+
+The lead's review (`bin/Reviews/P10/M56-W3-review.md`): changes requested, 0 blocker, 0 major, 2 minor, 7 nit; the
+nine W56.2 fixes rechecked and correct; the departures accepted. Every finding is fixed in one checkpoint with the
+lead's budget decision (ledger amendment `7c85f282`: `audio/Effects64/pullCostMs`, above):
+1. **minor, W56.1's watch item 3:** its outcome recorded above and in `Docs/Backlog.md` §2's effects row; the baseline
+   and the cost described as the lead decided (the always-on reverb at wet 0 in `audio/Voices64/pullMs`, the effects'
+   cost over it) in Perf.py's docstring, decision 3L and this record; the real-time play recorded.
+2. **minor, the claimed runs:** `test_perf.py` run with a log; the GPU holds corrected above; `test_audio` and Perf run
+   again after the fixes, in the third hold below.
+3. **nit:** game-debugging's `effectResets` counts how many times a node reset.
+4. **nit:** `audio.md`'s underwater recipe samples the camera's `Transform.WorldPosition`.
+5. **nit:** the suite's filter case reads `HighPass` 0 back; its Ambience volume case mutes `Ambience` while the `Sfx`
+   chime plays on (the `Sfx` volume read 1, a capture above 0), then stops the chime and finds silence.
+6. **nit:** `test_audio.py` checks the Music send the session set is restored too.
+7. **nit:** `Grotto.scene` has a primary `Camera` on a `View` entity, as M50's islands do; placement demotes it, so
+   FeatureTest's validation gains no `SCENE_NO_PRIMARY_CAMERA` or `AUDIO_NO_LISTENER`. The new entity takes the next id
+   IdSeed 5301 draws, so every id the scaffold draws after it moved: `Grotto.scene`'s `Chamber` and `Seep`, both scenes'
+   `.meta` handles (and with `Grotto.scene`'s the anchor's `SubScene.Scene`), `AudioEffects.scene`'s entities and the
+   suite's `.meta` handle; no replay moved. The suite's header names the `View` (the last-fixes recheck's finding 4).
+8. **nit:** the Roadmap's accepted limits name the streamed offset as Backlog §6 does.
+9. **nit:** `test_perf.py`'s comment names the sustain its assertion checks.
+
+**Runs of the fix pass:** `test_perf.py` (38 tests, `bin/Reviews/P10/scratch/M56-builder/test-perf-w3.log`);
+`DocExample*` in Debug (7 cases, `unit-w3-docexamples.log`); a third hold of the GPU lock (`gpu-session-w3.log`):
+`Scaffold.py`, `Scaffold.py --check` (byte-identical outside `Library/`), the feature suite in Debug (551 cases, the six
+editor-mode gates green, the project unchanged) and in Release (551 cases, the same), the export suite in Release and
+Dist (each mode's gates green, the merge green), the automation suite's `test_audio` (12 tests) and
+`Perf.py --config Release --only audio` (above); `Format.py --check` and `Lint.py` on the whole tree last. No C++
+changed, so no build or unit run beyond `DocExample*`.
+
 ## Before milestone completion
 
-- [ ] W56.1 committed; [ ] the lead's review pass taken and every finding fixed.
-- [ ] W56.2 committed; [ ] the lead's review pass taken and every finding fixed.
-- [ ] W56.3 committed; [ ] the lead's review pass taken and every finding fixed.
+- [x] W56.1 committed (`b2a8ccc7`); [x] the lead's review pass taken and every finding fixed (in W56.2's commit).
+- [x] W56.2 committed (`2130a40c`); [x] the lead's review pass taken and every finding fixed (in W56.3's commit).
+- [x] W56.3 committed (`99fb2962`); [x] the lead's review pass taken and every finding fixed (in its own checkpoint, with
+  the lead's budget decision).
 - [ ] The landing: second in phase 10's batch (M55, M56, M57, M58, M54), the merge review's findings fixed, FeatureTest regenerated, every golden byte-identical against main's build, `CI.py --require-clang-cl` green, main fast-forwarded and pushed.
 - [ ] Architecture, the Roadmap, `Vendor/miniaudio/VENDOR.md`, the skills, the Backlog (§1, §2 `:117` and `:118` narrowed, decision 1's rows) and the generated references describe what landed.
 - [ ] S09's "How the game will check it" mapped to the cases, suites and metrics above, and reported to the Skerries session through the product owner, with the corrections above.

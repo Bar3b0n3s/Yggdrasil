@@ -1,0 +1,100 @@
+{
+	"Format": "Scene",
+	"Version": 1,
+	"Name": "Grotto",
+	"Seed": 0,
+	"ComponentVersions": {
+		"Transform": 1,
+		"Camera": 1,
+		"AudioSource": 1,
+		"AudioSourceEffects": 1,
+		"AudioReverbZone": 1
+	},
+	"Entities": [
+		{
+			"ID": "c0d0e277dab880a1",
+			"Name": "View",
+			"Parent": null,
+			"Active": true,
+			"Tags": [],
+			"Components": {
+				"Transform": {
+					"Translation": [-28, 2, 6],
+					"Rotation": [0, 0, 0, 1],
+					"Scale": [1, 1, 1]
+				},
+				"Camera": {
+					"Projection": "Perspective",
+					"VerticalFov": 60,
+					"OrthographicSize": 10,
+					"NearClip": 0.1,
+					"FarClip": 1000,
+					"Primary": true,
+					"Clear": "Color",
+					"ClearColor": [0.05, 0.05, 0.06]
+				}
+			}
+		},
+		{
+			"ID": "a019ee02450da99d",
+			"Name": "Chamber",
+			"Parent": null,
+			"Active": true,
+			"Tags": [],
+			"Components": {
+				"Transform": {
+					"Translation": [-28, 0, 0],
+					"Rotation": [0, 0, 0, 1],
+					"Scale": [1, 1, 1]
+				},
+				"AudioReverbZone": {
+					"Shape": "Box",
+					"HalfExtents": [12, 8, 8],
+					"Radius": 5,
+					"BlendDistance": 1,
+					"Preset": "Cave",
+					"RoomSize": 0.5,
+					"Damping": 0.5,
+					"Width": 1,
+					"Wet": 0.3,
+					"Priority": 0
+				}
+			}
+		},
+		{
+			"ID": "1961421550df7513",
+			"Name": "Seep",
+			"Parent": null,
+			"Active": true,
+			"Tags": [],
+			"Components": {
+				"Transform": {
+					"Translation": [-28, 2, 0],
+					"Rotation": [0, 0, 0, 1],
+					"Scale": [1, 1, 1]
+				},
+				"AudioSource": {
+					"Clip": "62a6fa88086d1d67",
+					"Volume": 1,
+					"Pitch": 1,
+					"Loop": true,
+					"PlayOnStart": true,
+					"Spatial": true,
+					"MinDistance": 1,
+					"MaxDistance": 50,
+					"Attenuation": "Inverse",
+					"Rolloff": 1,
+					"DopplerFactor": 1,
+					"Group": "Ambience"
+				},
+				"AudioSourceEffects": {
+					"LowPass": 0,
+					"HighPass": 0,
+					"ReverbSend": 1,
+					"StartOffset": 0,
+					"RandomStartOffset": true
+				}
+			}
+		}
+	]
+}

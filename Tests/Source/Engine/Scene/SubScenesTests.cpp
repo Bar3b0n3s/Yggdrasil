@@ -9,7 +9,9 @@
 #include "Engine/Core/VirtualFileSystem.h"
 #include "Engine/Scene/AudioSystem.h"
 #include "Engine/Scene/Components/AudioListenerComponent.h"
+#include "Engine/Scene/Components/AudioReverbZoneComponent.h"
 #include "Engine/Scene/Components/AudioSourceComponent.h"
+#include "Engine/Scene/Components/AudioSourceEffectsComponent.h"
 #include "Engine/Scene/Components/CameraComponent.h"
 #include "Engine/Scene/Components/EnvironmentComponent.h"
 #include "Engine/Scene/Components/FogComponent.h"
@@ -30,6 +32,7 @@
 #include "Engine/Scene/SceneSerializer.h"
 #include "Engine/Scripting/ScriptEngine.h"
 #include "Engine/Session/PlaySession.h"
+#include "Support/AudioTestData.h"
 #include "Support/ExpectLog.h"
 #include "Support/PhysicsTestScene.h"
 #include "Support/ScriptTestFixture.h"
@@ -931,6 +934,93 @@ return Script.Define("Requester", R)
 			RequestFromScript(*session, "/Landfall", false);
 			Test::RunTicks(*session, 1);
 			CHECK((*engine)->GetStats().LiveVoices == voices);
+		}
+
+		// M56 (Docs/Decisions/0076-m56-audio-effects-and-ambience.md decision 3G): an island's zones are entities of the session's
+		// scene, joining the listener's blend after its activation and leaving it at its unload.
+		TEST_CASE("AudioSystem: an island's reverb zones join the listener's blend at its activation and leave it at its unload")
+		{
+			VirtualFileSystem vfs;
+			Result<Scope<AudioEngine>> engine = AudioEngine::Create({ .Device = AudioDeviceKind::None, .Decoding = AudioDecoding::Deterministic }, vfs);
+			REQUIRE_MESSAGE(engine.has_value(), engine.error().ToString());
+			SubSceneWorld world;
+			PublishIsland(world.Fixture.GetAssetManager(), IslandHandle, MakeIslandDocument(world.Fixture.GetTypes(), [](Scene& island)
+			{
+				island.CreateEntity("Grotto").AddComponent<AudioReverbZoneComponent>(
+					AudioReverbZoneComponent{ .Shape = AudioZoneShape::Sphere, .Radius = 50.0f, .BlendDistance = 1.0f, .Preset = AudioReverbPreset::Cave });
+			}));
+			world.Fixture.GetScene().CreateEntity("Ears").AddComponent<AudioListenerComponent>();
+			AddAnchor(world.Fixture.GetScene(), "Landfall", IslandHandle, SubSceneComponent{ .ActivationDelayTicks = 1 });
+			PlaySessionSpecification specification = world.MakeSpecification();
+			specification.Audio = engine->get();
+			specification.OwnsAudioTime = true;
+			const Scope<PlaySession> session = world.Start(specification);
+			Test::RunTicks(*session, 2);
+			REQUIRE(session->GetAudioSystem() != nullptr);
+			CHECK(session->GetAudioSystem()->GetReverb().Zones.empty());
+			CHECK(session->GetAudioSystem()->GetReverb().Settings.Wet == 0.0f);
+			RequestFromScript(*session, "/Landfall", true);
+			Test::RunTicks(*session, 3);
+			const Entity grotto = session->GetScene().FindEntityByPath("/Landfall/Grotto");
+			REQUIRE(grotto.IsValid());
+			CHECK(session->GetAudioSystem()->GetReverb().Zones == std::vector<AudioZoneWeight>{ { grotto.GetUUID(), 1.0f } });
+			CHECK(session->GetAudioSystem()->GetReverb().Settings == GetAudioReverbPreset(AudioReverbPreset::Cave));
+			CHECK((*engine)->GetReverb() == GetAudioReverbPreset(AudioReverbPreset::Cave));
+			RequestFromScript(*session, "/Landfall", false);
+			Test::RunTicks(*session, 2);
+			CHECK(session->GetAudioSystem()->GetReverb().Zones.empty());
+			CHECK(session->GetAudioSystem()->GetReverb().Settings.Wet == 0.0f);
+			CHECK((*engine)->GetReverb().Wet == 0.0f);
+		}
+
+		// Decision 3G: an island source's RandomStartOffset follows its derived id (DeriveSubSceneEntityID), so two anchors
+		// placing one island start their copies at different phases, the same in every session.
+		TEST_CASE("AudioSystem: an island's RandomStartOffset sources start at phases of their derived ids, one per anchor")
+		{
+			const auto run = []()
+			{
+				VirtualFileSystem vfs;
+				Result<Scope<AudioEngine>> engine = AudioEngine::Create({ .Device = AudioDeviceKind::None, .Decoding = AudioDecoding::Deterministic }, vfs);
+				REQUIRE_MESSAGE(engine.has_value(), engine.error().ToString());
+				SubSceneWorld world;
+				const Ref<AudioClipData> clip = CreateRef<AudioClipData>();
+				clip->Encoding = AudioClipEncoding::Pcm16;
+				clip->FrameCount = 48000;
+				clip->Bytes = Test::MakeTonePcm16Bytes({ .FrameCount = 48000 });
+				world.Fixture.GetAssetManager().Publish(ClipHandle, clip);
+				PublishIsland(world.Fixture.GetAssetManager(), IslandHandle, MakeIslandDocument(world.Fixture.GetTypes(), [](Scene& island)
+				{
+					AudioSourceComponent source{};
+					source.Clip.SetHandle(ClipHandle);
+					source.Loop = true;
+					source.PlayOnStart = true;
+					Entity surf = island.CreateEntity("Surf");
+					surf.AddComponent<AudioSourceComponent>(source);
+					surf.AddComponent<AudioSourceEffectsComponent>(AudioSourceEffectsComponent{ .RandomStartOffset = true });
+				}));
+				AddAnchor(world.Fixture.GetScene(), "Landfall", IslandHandle, SubSceneComponent{ .LoadOnStart = true });
+				AddAnchor(world.Fixture.GetScene(), "Ridgeback", IslandHandle, SubSceneComponent{ .LoadOnStart = true });
+				PlaySessionSpecification specification = world.MakeSpecification();
+				specification.Audio = engine->get();
+				specification.OwnsAudioTime = true;
+				const Scope<PlaySession> session = world.Start(specification);
+				Test::RunTicks(*session, 3);
+				std::vector<uint64_t> frames;
+				for (const std::string_view path : { "/Landfall/Surf", "/Ridgeback/Surf" })
+				{
+					const Entity surf = session->GetScene().FindEntityByPath(path);
+					REQUIRE(surf.IsValid());
+					const std::optional<AudioVoiceInfo> voice = session->GetAudioSystem()->GetSourceVoice(surf);
+					REQUIRE(voice.has_value());
+					CHECK(voice->StartFrame == Hash64(surf.GetUUID().GetValue(), ClipHandle.GetValue()) % 48000);
+					frames.push_back(voice->StartFrame);
+				}
+				return frames;
+			};
+			const std::vector<uint64_t> first = run();
+			REQUIRE(first.size() == 2);
+			CHECK(first[0] != first[1]);
+			CHECK(run() == first);
 		}
 	}
 

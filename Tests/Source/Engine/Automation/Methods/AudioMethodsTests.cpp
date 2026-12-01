@@ -49,10 +49,11 @@ namespace Engine {
 			CHECK((*stats)["timeSource"] == "Host");
 			CHECK((*stats)["sampleRate"] == 48000);
 			CHECK((*stats)["masterVolume"] == 1.0);
-			REQUIRE((*stats)["groups"].size() == 3);
+			REQUIRE((*stats)["groups"].size() == 4);
 			CHECK((*stats)["groups"][0]["group"] == "Music");
 			CHECK((*stats)["groups"][1]["group"] == "Sfx");
 			CHECK((*stats)["groups"][2]["group"] == "Ui");
+			CHECK((*stats)["groups"][3]["group"] == "Ambience");
 			CHECK((*stats)["voiceCount"] == 0);
 			CHECK((*stats)["voiceCapacity"] == 64);
 			CHECK((*stats)["voices"].empty());
@@ -142,6 +143,55 @@ namespace Engine {
 			REQUIRE(ended.has_value());
 			CHECK((*ended)["voiceCount"] == 0);
 			CHECK((*ended)["music"]["fadingVoices"].empty());
+		}
+
+		// M56 (Docs/Decisions/0076-m56-audio-effects-and-ambience.md decision 3I): the fourth group, the groups' filters and sends,
+		// a voice's effects and start frame, and the listener's reverb with the zones it blends.
+		TEST_CASE("AudioMethods: audio.stats reports the Ambience group, the groups' and voices' effects, the start frames and the listener's reverb")
+		{
+			Test::AutomationFixture fixture("AudioStatsEffects", true, TestAudio);
+			CreateSpeaker(fixture, "Speaker", true);
+			const Json effects = { { "LowPass", 900 }, { "HighPass", 30 }, { "ReverbSend", 2 }, { "StartOffset", 0.05 } };
+			REQUIRE(fixture.Call("entity.update", Json{ { "entity", "/Speaker" }, { "components", { { "AudioSourceEffects", effects } } } }).has_value());
+			const Json zone = { { "AudioReverbZone", { { "Shape", "Sphere" }, { "Radius", 50 } } } };
+			REQUIRE(fixture.Call("entity.create", Json{ { "name", "Cave" }, { "components", zone } }).has_value());
+			REQUIRE(fixture.Call("play.start", Json{ { "lockstep", true } }).has_value());
+			const Json mix = { { "context", "play" }, { "code", "Audio.SetGroupFilter(\"Ambience\", { LowPass = 500 }); Audio.SetGroupSend(\"Music\", 0.5)" } };
+			REQUIRE(fixture.Call("script.eval", mix).has_value());
+			REQUIRE(fixture.Call("play.step", Json{ { "ticks", 1 } }).has_value());
+			const Result<Json> stats = fixture.Call("audio.stats", Json::object());
+			REQUIRE_MESSAGE(stats.has_value(), stats.error().ToString());
+			const Json& groups = (*stats)["groups"];
+			REQUIRE(groups.size() == 4);
+			CHECK(groups[0]["send"] == 0.5);
+			CHECK(groups[1]["send"] == 1.0);
+			CHECK(groups[2]["send"] == 0.0);
+			CHECK(groups[3]["group"] == "Ambience");
+			CHECK(groups[3]["lowPass"] == 500.0);
+			CHECK(groups[3]["highPass"] == 0.0);
+			CHECK(groups[3]["send"] == 1.0);
+			REQUIRE((*stats)["voiceCount"] == 1);
+			const Json& voice = (*stats)["voices"][0];
+			CHECK(voice["lowPass"] == 900.0);
+			CHECK(voice["highPass"] == 30.0);
+			CHECK(voice["send"] == 2.0);
+			// 0.05 s of the 48 kHz silent clip.
+			CHECK(voice["startFrame"] == 2400);
+			CHECK((*stats)["effectResets"] == 0);
+			const Json& reverb = (*stats)["reverb"];
+			CHECK(reverb["wet"] == static_cast<double>(0.45f));
+			CHECK(reverb["roomSize"] == static_cast<double>(0.9f));
+			REQUIRE(reverb["zones"].size() == 1);
+			CHECK(reverb["zones"][0]["entity"]["name"] == "Cave");
+			CHECK(reverb["zones"][0]["weight"] == 1.0);
+
+			// Outside play the engine's reverb is dry and no zone is listed.
+			REQUIRE(fixture.Call("play.stop", Json::object()).has_value());
+			const Result<Json> stopped = fixture.Call("audio.stats", Json::object());
+			REQUIRE(stopped.has_value());
+			CHECK((*stopped)["reverb"]["wet"] == 0.0);
+			CHECK((*stopped)["reverb"]["zones"].empty());
+			CHECK((*stopped)["groups"][3]["lowPass"] == 0.0);
 		}
 
 		TEST_CASE("AudioMethods: audio.stats reports an asset-browser preview without an entity")

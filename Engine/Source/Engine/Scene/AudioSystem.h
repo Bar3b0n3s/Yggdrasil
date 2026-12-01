@@ -8,6 +8,7 @@
 #include "Engine/Core/Result.h"
 #include "Engine/Core/UUID.h"
 #include "Engine/Reflection/ValidationContext.h"
+#include "Engine/Scene/AudioReverbZones.h"
 
 #include <glm/glm.hpp>
 
@@ -42,6 +43,10 @@ namespace Engine {
 	// InvalidState before any voice starts; a script gets it as a located error (Scripting/ScriptLimits.h). The voice pool
 	// itself never holds more than MaxAudioVoices voices, and the system keeps only the handles of live one-shot voices.
 	inline constexpr uint32_t MaxAudioOneShotsPerFrame = 1024;
+
+	// M56 (Docs/Decisions/0076-m56-audio-effects-and-ambience.md decisions 3F and 3H): the latest a source starts into its clip,
+	// in seconds (AudioSourceEffects.StartOffset's range; AudioSource:Play's offset).
+	inline constexpr float MaxAudioStartOffsetSeconds = 3600.0f;
 
 	// The validation codes of the audio system (§13.7), reported by EditorCore's ProjectValidator through
 	// FindAudioSceneIssues.
@@ -123,6 +128,20 @@ namespace Engine {
 	// written outside the fixed steps; a pose written outside them on every frame keeps its velocity) and for a move at or
 	// above the speed of sound in one frame (a jump). Clips load through the asset manager and are registered with the
 	// engine once per (handle, version) (MakeAudioClipSource); they are unregistered when the system is destroyed.
+	// M56 (Docs/Decisions/0076-m56-audio-effects-and-ambience.md decision 3G): a source's AudioSourceEffects reaches its voice
+	// with the other fields at every Update (its filter, a change ramping over AudioEffectRampFrames, and its reverb send),
+	// and every start (Start, a pending PlayOnStart, Play, PlayAt, a changed Clip) seeks the voice to its start frame in the
+	// clip's own frames: PlayAt's offset, else RandomStartOffset's Hash64(the entity's UUID, the clip's handle) modulo the
+	// clip's frames, else StartOffset times the clip's rate, rounded; modulo the clip's frames for a looping source. A
+	// once-played source whose frame is at or past its clip's end starts no voice (no error). A random offset draws from no
+	// Random, so no hash or replay moves; an island's copies (M50) differ through their derived ids.
+	//
+	// Reverb (M56, decision 3G). Every Update, before the frame's pulls, blends the scene's effectively enabled
+	// AudioReverbZones (canonical order, counted in EntitiesVisited, M43's rule) at the listener's heard position (the pose
+	// of "Listener") with BlendAudioReverbZones (Scene/AudioReverbZones.h) and sets the engine's reverb over
+	// AudioEffectRampFrames (Start: at once). An island's zones are entities of the session's scene: they join the blend at
+	// the Update after their activation and leave it at their unload's destroy flush. Presentation only: it follows the
+	// frame's interpolation alpha, so no script reads it; test runs (Test.GetReverb) and audio.stats do.
 	//
 	// Listener. Every Update sets the engine's listener from SelectAudioListener: the entity's rendered position, forward
 	// (-Z) and up (+Y) axes and velocity, by the rules of the sources, or the origin pose for AudioListenerSource::None.
@@ -136,20 +155,21 @@ namespace Engine {
 	//
 	// Pause and stop (§10.2). SetPaused(true) pauses every voice of the system (sources and one-shots; new voices start
 	// paused) and SetPaused(false) resumes them where they were; both are idempotent. M35's SetWorldPaused(true) does the
-	// same for the world's voices, those of every group but Music and Ui (with today's groups, the Sfx group's; M40,
+	// same for the world's voices, those of every group but Music and Ui (the Sfx and Ambience groups'; M40,
 	// Docs/Decisions/0057-m40-music.md decision 14, amending ADR 0050 decision 3: music and stingers sound under a pause
 	// menu, and a group added later is held unless it is listed as playing on), whose group (a source's Group field as last
 	// applied, a one-shot's group) decides, and SetWorldPaused(false) resumes them; a voice is paused while either pause or
 	// its source's own Pause holds it. Destroying the system is Stop: every voice it started is released, its clips
-	// unregistered and the engine's group volumes restored (see "Mixer").
+	// unregistered, the engine's mix restored (see "Mixer") and the reverb set dry.
 	//
-	// Mixer (§11.5 Audio.SetGroupVolume and GetGroupVolume, bound to scripts in M13). The group volumes a game sets belong to
-	// its session: InitializeMix records the engine's Music, Sfx and Ui volumes and sets all three to 1, so every session (and every
-	// FeatureTest capture) starts from the same mix whatever the editor or an earlier session left; SetGroupVolume sets the
-	// engine's group; destroying the system restores the recorded volumes (nothing before InitializeMix), so Stop leaves
-	// the editor's mixer as it was. A scene replacement hands the recorded volumes to the new scene's system (TakeMix,
-	// AdoptMix; M28), so the mix lasts the whole session. The Master volume is the host's (AudioEngine::SetMasterVolume) and
-	// never the session's.
+	// Mixer (§11.5 Audio.SetGroupVolume and GetGroupVolume, bound to scripts in M13; M56's SetGroupFilter and SetGroupSend).
+	// The mix a game sets belongs to its session: InitializeMix records the engine's whole AudioMix (every group's volume,
+	// filter and send) and sets the default one (MakeDefaultAudioMix, its filters' and the reverb's state cleared), so every
+	// session (and every FeatureTest capture) starts from the same mix whatever the editor or an earlier session left; the
+	// setters set the engine's group; destroying the system restores the recorded mix (nothing before InitializeMix), so
+	// Stop leaves the editor's mixer as it was. A scene replacement hands the recorded mix to the new scene's system
+	// (TakeMix, AdoptMix; M28), so the mix lasts the whole session. The Master volume is the host's
+	// (AudioEngine::SetMasterVolume) and never the session's.
 	class AudioSystem
 	{
 	public:
@@ -170,8 +190,8 @@ namespace Engine {
 		// group volumes, the session's, in place: this system then restores nothing when it is destroyed. AdoptMix makes `recorded`
 		// this system's recorded volumes without touching the engine's, as if InitializeMix had recorded them, so the new
 		// scene's system restores them at the session's end and a volume a script set before Scene.Load or Scene.Reload holds.
-		[[nodiscard]] std::optional<std::array<float, AudioGroupCount>> TakeMix();
-		void AdoptMix(const std::array<float, AudioGroupCount>& recorded);
+		[[nodiscard]] std::optional<AudioMix> TakeMix();
+		void AdoptMix(const AudioMix& recorded);
 
 		// Session setup (§5.6: "PlayOnStart audio starts"): initializes the mix if needed, plays every
 		// PlayOnStart source of an effectively enabled entity, in canonical order, and sets the listener. Called once, at the
@@ -187,8 +207,8 @@ namespace Engine {
 		void SetPaused(bool paused);
 		[[nodiscard]] bool IsPaused() const;
 		// M35 (Docs/Decisions/0050-m35-pause-entity-state.md decision 3): the world pause's hold on the world's voices, the Sfx
-		// group's since M40 (decision 14) (PlaySession while its world is paused with the sounds choice Pause; see "Pause and
-		// stop").
+		// and Ambience groups' since M40 (decision 14) and M56 (PlaySession while its world is paused with the sounds choice
+		// Pause; see "Pause and stop").
 		void SetWorldPaused(bool paused);
 		[[nodiscard]] bool IsWorldPaused() const;
 
@@ -204,6 +224,14 @@ namespace Engine {
 		[[nodiscard]] Status Resume(Entity entity);
 		// True while the source's voice exists and is not paused by Pause (SetPaused does not change it).
 		[[nodiscard]] bool IsPlaying(ConstEntity entity) const;
+		// M56 (§11.5 AudioSource:Play(offset)): Play, the voice starting `offsetSeconds` into its clip (rounded to its frame,
+		// modulo the clip for a looping source; past a once-played clip's end no voice starts), over the source's own
+		// offsets. Errors: as Play; InvalidArgument for an offset that is not finite, below 0 or above
+		// MaxAudioStartOffsetSeconds.
+		[[nodiscard]] Status PlayAt(Entity entity, double offsetSeconds);
+		// M56: the engine's snapshot of the voice of the source on `entity` (its handle, cursor, length, start frame and
+		// effects), nullopt without one (Test.GetAudioSource).
+		[[nodiscard]] std::optional<AudioVoiceInfo> GetSourceVoice(ConstEntity entity) const;
 
 		// §11.5 Audio.PlayOneShot(clip, position?, volume?, group?) (see "One-shots"). Errors: InvalidArgument for a null clip
 		// handle, a volume that is not finite or below 0, or a non-finite position; InvalidState once MaxAudioOneShotsPerFrame
@@ -218,6 +246,17 @@ namespace Engine {
 		[[nodiscard]] Status SetGroupVolume(AudioGroup group, float volume);
 		// §11.5 Audio.GetGroupVolume(group): the engine's current volume of `group` (1 immediately after InitializeMix).
 		[[nodiscard]] float GetGroupVolume(AudioGroup group) const;
+		// M56, §11.5 Audio.SetGroupFilter(group, filter): the engine's filter of `group` for the rest of the session, reached
+		// over `seconds` (rounded to frames at 48 kHz). Errors: InvalidArgument for an unknown group, a ramp that is not
+		// finite, below 0 or longer than AudioEngine::MaxFadeFrames frames, and the engine's (a cutoff out of range).
+		[[nodiscard]] Status SetGroupFilter(AudioGroup group, const AudioFilterSettings& filter, double seconds);
+		// The filter `group` goes to (AudioEngine::GetGroupFilter; off immediately after InitializeMix).
+		[[nodiscard]] AudioFilterSettings GetGroupFilter(AudioGroup group) const;
+		// M56, §11.5 Audio.SetGroupSend and GetGroupSend: the engine's reverb send of `group` (0 to 1). Errors: the engine's.
+		[[nodiscard]] Status SetGroupSend(AudioGroup group, float send);
+		[[nodiscard]] float GetGroupSend(AudioGroup group) const;
+		// M56 (see "Reverb"): the listener's reverb of the last Start or Update, and the zones it blends.
+		[[nodiscard]] const AudioReverbBlend& GetReverb() const;
 
 		// The listener the last Start or Update used.
 		[[nodiscard]] const AudioListenerSelection& GetListener() const;

@@ -430,7 +430,7 @@ Param: none.
 | `timeSource` | `AudioTimeSource` | Who advances the voices. |
 | `sampleRate` | `UInt32` | The mixing rate in Hz (48000). |
 | `masterVolume` | `Float` | The master volume over every group. |
-| `groups` | `Array<AudioGroupVolume>` | The volumes of the Music, Sfx and Ui groups, in that order. |
+| `groups` | `Array<AudioGroupVolume>` | The volumes of the Music, Sfx, Ui and Ambience groups, in that order. |
 | `voiceCount` | `UInt32` | The live voices. |
 | `voiceCapacity` | `UInt32` | The most voices that play at once (64). |
 | `stolenVoices` | `UInt32` | Voices stopped to make room for a new one since the engine started. |
@@ -438,6 +438,8 @@ Param: none.
 | `deviceReadFrames` | `UInt32` | Frames the playback device read. |
 | `voices` | `Array<AudioVoiceSummary>` | Every live voice, oldest first. |
 | `music` | `AudioMusicSummary` | The play session's music: its request and its voices. |
+| `effectResets` | `UInt32` | How many times an effect node (a filter or the reverb) found a non-finite sample and reset, since the engine started; 0 in a healthy mix. |
+| `reverb` | `AudioReverbSummary` | The listener's reverb and the AudioReverbZones it blends. |
 
 Example: Read the voices of a lockstep session.
 
@@ -2036,7 +2038,7 @@ Pauses or resumes the play session's world from its next tick on, as Time.PauseW
 | Param | Type | Required | Default | Description |
 |---|---|---|---|---|
 | `paused` | `Bool` | yes | `false` | Pause (true) or resume (false) the world from the next tick on (required). |
-| `sounds` | `WorldPauseSounds` |  | `"Pause"` | A pause's choice for the world's voices, those of every group but Music and Ui (today the Sfx group's): Pause (the default) or Finish; the Music and Ui groups' play on either way. |
+| `sounds` | `WorldPauseSounds` |  | `"Pause"` | A pause's choice for the world's voices, those of every group but Music and Ui (the Sfx and Ambience groups'): Pause (the default) or Finish; the Music and Ui groups' play on either way. |
 
 | Result | Type | Description |
 |---|---|---|

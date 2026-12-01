@@ -83,6 +83,121 @@ namespace Engine {
 			return 1;
 		}
 
+		// M56 (Docs/Decisions/0076-m56-audio-effects-and-ambience.md decision 3H): the keys of an AudioFilterOptions table, the
+		// longest ramp it asks for, and the longest key an error names in full.
+		constexpr std::array<std::string_view, 3> FilterOptionKeys = { "LowPass", "HighPass", "Seconds" };
+		constexpr double MaxGroupFilterSeconds = 60.0;
+		constexpr size_t MaxShownFilterOptionKeyBytes = 32;
+
+		// The number member `name` of the AudioFilterOptions table at `index`, read raw: nil leaves `fallback`; another type
+		// raises, naming the member.
+		static double ReadFilterNumber(ScriptCall& call, int index, const char* name, double fallback)
+		{
+			lua_rawgetfield(call.State, index, name);
+			if (lua_isnil(call.State, -1))
+			{
+				lua_pop(call.State, 1);
+				return fallback;
+			}
+			if (lua_type(call.State, -1) != LUA_TNUMBER)
+				Lua::RaiseError(call, std::format("filter.{} expected number, got {}", name, luaL_typename(call.State, -1)));
+			const double value = lua_tonumber(call.State, -1);
+			lua_pop(call.State, 1);
+			return value;
+		}
+
+		// A cutoff of an AudioFilterOptions table: 0 (off) or MinAudioFilterHz to MaxAudioFilterHz.
+		static float CheckCutoff(ScriptCall& call, const char* name, double cutoff)
+		{
+			if (!std::isfinite(cutoff) || (cutoff != 0.0 && (cutoff < MinAudioFilterHz || cutoff > MaxAudioFilterHz)))
+			{
+				Lua::RaiseError(call, std::format("filter.{} must be 0 (off) or {} to {} Hz, got {}", name, MinAudioFilterHz, MaxAudioFilterHz, cutoff));
+			}
+			return static_cast<float>(cutoff);
+		}
+
+		// Audio.SetGroupFilter's filter (argument `index`): a table holding only FilterOptionKeys.
+		static std::pair<AudioFilterSettings, double> ReadFilterOptions(ScriptCall& call, int index)
+		{
+			if (!lua_istable(call.State, index))
+				Lua::RaiseError(call, std::format("argument #{} expected AudioFilterOptions table, got {}", index, luaL_typename(call.State, index)));
+			lua_pushnil(call.State);
+			while (lua_next(call.State, index) != 0)
+			{
+				if (lua_type(call.State, -2) != LUA_TSTRING)
+					Lua::RaiseError(call, std::format("filter has a {} key; AudioFilterOptions keys are LowPass, HighPass and Seconds", luaL_typename(call.State, -2)));
+				size_t length = 0;
+				const char* text = lua_tolstring(call.State, -2, &length);
+				const std::string_view key(text, length);
+				if (std::ranges::find(FilterOptionKeys, key) == FilterOptionKeys.end())
+				{
+					const std::string shown = length <= MaxShownFilterOptionKeyBytes ? std::string(key) : std::format("a key of {} bytes", length);
+					Lua::RaiseError(call, std::format("unknown AudioFilterOptions key '{}': expected LowPass, HighPass or Seconds", shown));
+				}
+				lua_pop(call.State, 1);
+			}
+			AudioFilterSettings filter;
+			filter.LowPass = CheckCutoff(call, "LowPass", ReadFilterNumber(call, index, "LowPass", 0.0));
+			filter.HighPass = CheckCutoff(call, "HighPass", ReadFilterNumber(call, index, "HighPass", 0.0));
+			const double seconds = ReadFilterNumber(call, index, "Seconds", 0.0);
+			if (!std::isfinite(seconds) || seconds < 0.0 || seconds > MaxGroupFilterSeconds)
+				Lua::RaiseError(call, std::format("filter.Seconds must be 0 to {}, got {}", MaxGroupFilterSeconds, seconds));
+			return { filter, seconds };
+		}
+
+		static int AudioSetGroupFilter(ScriptCall& call)
+		{
+			AudioSystem* audio = ScriptAudio(call);
+			const auto group = static_cast<AudioGroup>(Lua::CheckEnum(call, 1, "AudioGroup"));
+			const auto [filter, seconds] = ReadFilterOptions(call, 2);
+			auto permission = call.PrepareHostMutation();
+			if (!permission)
+				return Lua::RaiseError(call, permission.error());
+			if (audio == nullptr)
+				return 0;
+			if (const Status set = audio->SetGroupFilter(group, filter, seconds); !set)
+				return Lua::RaiseError(call, set.error());
+			return 0;
+		}
+
+		static int AudioGetGroupFilter(ScriptCall& call)
+		{
+			AudioSystem* audio = ScriptAudio(call);
+			const auto group = static_cast<AudioGroup>(Lua::CheckEnum(call, 1, "AudioGroup"));
+			const AudioFilterSettings filter = audio != nullptr ? audio->GetGroupFilter(group) : MakeDefaultAudioMix().Filters[std::to_underlying(group)];
+			lua_createtable(call.State, 0, 2);
+			Lua::Push(call, filter.LowPass);
+			lua_setfield(call.State, -2, "LowPass");
+			Lua::Push(call, filter.HighPass);
+			lua_setfield(call.State, -2, "HighPass");
+			return 1;
+		}
+
+		static int AudioSetGroupSend(ScriptCall& call)
+		{
+			AudioSystem* audio = ScriptAudio(call);
+			const auto group = static_cast<AudioGroup>(Lua::CheckEnum(call, 1, "AudioGroup"));
+			const float level = Lua::Check<float>(call, 2);
+			if (!std::isfinite(level) || level < 0.0f || level > 1.0f)
+				return Lua::RaiseError(call, std::format("a group's reverb send must be 0 to 1, got {}", level));
+			auto permission = call.PrepareHostMutation();
+			if (!permission)
+				return Lua::RaiseError(call, permission.error());
+			if (audio == nullptr)
+				return 0;
+			if (const Status set = audio->SetGroupSend(group, level); !set)
+				return Lua::RaiseError(call, set.error());
+			return 0;
+		}
+
+		static int AudioGetGroupSend(ScriptCall& call)
+		{
+			AudioSystem* audio = ScriptAudio(call);
+			const auto group = static_cast<AudioGroup>(Lua::CheckEnum(call, 1, "AudioGroup"));
+			Lua::Push(call, audio != nullptr ? audio->GetGroupSend(group) : MakeDefaultAudioMix().Sends[std::to_underlying(group)]);
+			return 1;
+		}
+
 		// M40 (Docs/Decisions/0057-m40-music.md decision 6): the session's music (a session without an audio engine has one
 		// too), or "audio is unavailable" outside a play session (the edit evaluation, fixtures without one).
 		static SessionMusic& ScriptMusic(ScriptCall& call)
@@ -228,6 +343,13 @@ namespace Engine {
 					MaxMusicFadeSeconds)));
 			ENGINE_TRY(api.RegisterAlias("MusicState", "{Clip: AssetRef, Intro: AssetRef?, Volume: number, Loop: boolean}",
 				"The session's music as scripts last asked for it with Audio.PlayMusic: its clip, intro, Volume and Loop."));
+			// M56 (Docs/Decisions/0076-m56-audio-effects-and-ambience.md decision 3H): the group filters.
+			ENGINE_TRY(api.RegisterAlias("AudioFilterOptions", "{LowPass: number?, HighPass: number?, Seconds: number?}",
+				std::format("Audio.SetGroupFilter's filter: LowPass and HighPass, cutoffs in Hz ({} to {}; nil or 0 is off), and Seconds, the ramp "
+							"to them (0 to {}; default 0, at once). No other key is accepted.",
+					MinAudioFilterHz, MaxAudioFilterHz, Utils::MaxGroupFilterSeconds)));
+			ENGINE_TRY(api.RegisterAlias("AudioFilter", "{LowPass: number, HighPass: number}",
+				"A group's filter as scripts last asked for it with Audio.SetGroupFilter: its cutoffs in Hz, 0 for a section that is off."));
 			const ScriptMemberOptions read{ .Mutates = false };
 			api.Module("Audio", "Session-scoped mixing, one-shot playback and the session's music.")
 				.Function("PlayOneShot", Utils::AudioPlayOneShot, "(clip: AssetRef, position: vector?, volume: number?, group: AudioGroup?) -> ()",
@@ -235,6 +357,25 @@ namespace Engine {
 					{ .EnumParameters = { { 4, "AudioGroup", true, "Sfx" } } })
 				.Function("SetGroupVolume", Utils::AudioSetGroupVolume, "(group: AudioGroup, volume: number) -> ()", "Set nonnegative session group gain; the prior mix is restored when the audio system stops. A play session without audio checks the call and ignores it.", { .EnumParameters = { { 1, "AudioGroup", false, {} } } })
 				.Function("GetGroupVolume", Utils::AudioGetGroupVolume, "(group: AudioGroup) -> number", "Read the session group gain; 1, the default mix, in a play session without audio.", { .Mutates = false, .EnumParameters = { { 1, "AudioGroup", false, {} } } })
+				.Function("SetGroupFilter", Utils::AudioSetGroupFilter, "(group: AudioGroup, filter: AudioFilterOptions) -> ()",
+					"Filter the session's group, its reverb send included: a low-pass (LowPass, Hz) and a high-pass (HighPass, Hz), each off when nil "
+					"or 0, reached over filter.Seconds (default 0, at once): the world under water or behind a pause menu (Time.PauseWorld(\"Finish\") "
+					"with a low-pass on Sfx and Ambience). The mix is the session's: it holds through Scene.Load and Scene.Reload, every session "
+					"starts with every filter off, and the prior mix is restored when the audio system stops. Raises for an unknown key or a value "
+					"out of range; a play session without audio checks the call and ignores it.",
+					{ .EnumParameters = { { 1, "AudioGroup", false, {} } } })
+				.Function("GetGroupFilter", Utils::AudioGetGroupFilter, "(group: AudioGroup) -> AudioFilter",
+					"Read the filter the session's group goes to, as scripts last asked for it (never a ramp's progress, so it reads the same in "
+					"every run); both cutoffs 0, the default mix, in a play session without audio.",
+					{ .Mutates = false, .EnumParameters = { { 1, "AudioGroup", false, {} } } })
+				.Function("SetGroupSend", Utils::AudioSetGroupSend, "(group: AudioGroup, level: number) -> ()",
+					"Set how much of the session's group reaches the listener's reverb, 0 to 1 (an AudioSourceEffects' ReverbSend scales its source's "
+					"share); the default mix sends Sfx and Ambience at 1, Music and Ui at 0. The mix is the session's, as SetGroupFilter's. A play "
+					"session without audio checks the call and ignores it.",
+					{ .EnumParameters = { { 1, "AudioGroup", false, {} } } })
+				.Function("GetGroupSend", Utils::AudioGetGroupSend, "(group: AudioGroup) -> number",
+					"Read the session group's reverb send; the default mix's in a play session without audio.",
+					{ .Mutates = false, .EnumParameters = { { 1, "AudioGroup", false, {} } } })
 				.Function("PlayMusic", Utils::AudioPlayMusic, "(clip: AssetRef, options: MusicOptions?) -> ()",
 					std::format("Plays clip as the session's music: non-spatial, in the Music group, at music priority (effects never steal "
 								"it), owned by the play session, so it plays on through Scene.Load and Scene.Reload. With no music playing, "

@@ -9,6 +9,7 @@
 #include "Engine/Renderer/RenderStaticSet.h"
 #include "Engine/Scene/ColliderDebugDraw.h"
 #include "Engine/Scene/Components/AudioListenerComponent.h"
+#include "Engine/Scene/Components/AudioReverbZoneComponent.h"
 #include "Engine/Scene/Components/AudioSourceComponent.h"
 #include "Engine/Scene/Components/CameraComponent.h"
 #include "Engine/Scene/Components/DirectionalLightComponent.h"
@@ -50,6 +51,8 @@ namespace Engine {
 
 		// M47 (Docs/Decisions/0065-m47-water.md decision 3): the outline's colour, a water blue no collider category uses.
 		constexpr glm::vec4 WaterVolumeColor = glm::vec4(0.2f, 0.65f, 1.0f, 1.0f);
+		// M56: an AudioReverbZone's outline, in the audio icons' green.
+		constexpr glm::vec4 ReverbZoneColor = glm::vec4(0.4f, 1.0f, 0.6f, 1.0f);
 
 		// A Rectangle water's volume as a box: its footprint (the frame's axes, the half extents in world metres) from Depth
 		// below its base to Headroom above it. The frame's X and Z axes and +Y are a rotation (MakeWaterFrame), turned into a
@@ -63,6 +66,28 @@ namespace Engine {
 				glm::vec3(static_cast<float>(frame.AxisZ.x), 0.0f, static_cast<float>(frame.AxisZ.y)));
 			if (IsFiniteAnnotationVector(center) && IsFiniteAnnotationVector(halfExtents))
 				debug.AddBox(center, halfExtents, glm::normalize(glm::quat_cast(axes)), WaterVolumeColor);
+		}
+
+		// M56 (Docs/Decisions/0076-m56-audio-effects-and-ambience.md decision 3J): an AudioReverbZone's volume at the entity's
+		// rendered pose, as the listener's blend measures it (Scene/AudioReverbZones.h): a box of HalfExtents along the
+		// entity's axes, each scaled by its axis, or a sphere of Radius scaled by the longest axis.
+		static void AddReverbZoneOutline(DebugDrawList& debug, const AudioReverbZoneComponent& zone, const glm::mat4& world)
+		{
+			const glm::vec3 center(world[3]);
+			const glm::vec3 scale(glm::length(glm::vec3(world[0])), glm::length(glm::vec3(world[1])), glm::length(glm::vec3(world[2])));
+			if (!IsFiniteAnnotationVector(center) || !IsFiniteAnnotationVector(scale) || scale.x <= 0.0f || scale.y <= 0.0f || scale.z <= 0.0f)
+				return;
+			if (zone.Shape == AudioZoneShape::Sphere)
+			{
+				const float radius = zone.Radius * std::max({ scale.x, scale.y, scale.z });
+				if (std::isfinite(radius))
+					debug.AddSphere(center, radius, ReverbZoneColor);
+				return;
+			}
+			const glm::mat3 axes(glm::vec3(world[0]) / scale.x, glm::vec3(world[1]) / scale.y, glm::vec3(world[2]) / scale.z);
+			const glm::vec3 halfExtents = zone.HalfExtents * scale;
+			if (IsFiniteAnnotationVector(halfExtents))
+				debug.AddBox(center, halfExtents, glm::normalize(glm::quat_cast(axes)), ReverbZoneColor);
 		}
 
 		static bool IsContributingRenderLight(const LightData& light)
@@ -156,6 +181,10 @@ namespace Engine {
 			{
 				if (const auto* water = entity.TryGetComponent<WaterComponent>(); water != nullptr && water->Shape == WaterShape::Rectangle)
 					Utils::AddWaterVolumeOutline(debug, ResolveWater(*water, world, id));
+				// M56 (Docs/Decisions/0076-m56-audio-effects-and-ambience.md decision 3J; phase 10's ledger: after M47's Water
+				// outline): an AudioReverbZone's box or sphere, where the listener hears its reverb.
+				if (const auto* zone = entity.TryGetComponent<AudioReverbZoneComponent>())
+					Utils::AddReverbZoneOutline(debug, *zone, world);
 			}
 		}
 		if (HasFlag(snapshot.Flags, RenderViewFlags::Colliders))

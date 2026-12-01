@@ -4,7 +4,9 @@
 #include "Engine/Reflection/TypeList.h"
 #include "Engine/Scene/Components/AnimatorComponent.h"
 #include "Engine/Scene/Components/AudioListenerComponent.h"
+#include "Engine/Scene/Components/AudioReverbZoneComponent.h"
 #include "Engine/Scene/Components/AudioSourceComponent.h"
+#include "Engine/Scene/Components/AudioSourceEffectsComponent.h"
 #include "Engine/Scene/Components/BoneAttachmentComponent.h"
 #include "Engine/Scene/Components/BoxCollider2DComponent.h"
 #include "Engine/Scene/Components/BoxColliderComponent.h"
@@ -109,8 +111,9 @@ namespace Engine {
 		// MassProperties follows it (Docs/Decisions/0062-m44-wheeled-vehicles.md decision 3; ADR 0060's phase-8 ledger).
 		RigidBodyComponent, BoxColliderComponent, SphereColliderComponent, CapsuleColliderComponent, MeshColliderComponent,
 		CharacterControllerComponent, ColliderSurfaceComponent, MassPropertiesComponent,
-		// Audio (Registration/AudioRegistration.cpp)
-		AudioSourceComponent, AudioListenerComponent,
+		// Audio (Registration/AudioRegistration.cpp). M56's AudioSourceEffects and AudioReverbZone follow AudioListener
+		// (Docs/Decisions/0076-m56-audio-effects-and-ambience.md decision 3F; ADR 0060's phase 10 ledger).
+		AudioSourceComponent, AudioListenerComponent, AudioSourceEffectsComponent, AudioReverbZoneComponent,
 		// Scripting (Registration/ScriptingRegistration.cpp)
 		ScriptComponent,
 		// Rendering2D (Registration/Rendering2DRegistration.cpp; M21, Docs/Decisions/0032-m21-contract.md decisions 3, 5, 6,

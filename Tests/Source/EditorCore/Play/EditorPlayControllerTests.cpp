@@ -708,12 +708,17 @@ return Script.Define("Host", Host)
 			AudioEngine* audio = fixture.GetEngine().GetAudioEngine();
 			REQUIRE(audio != nullptr);
 			REQUIRE(audio->SetGroupVolume(AudioGroup::Music, 0.25f));
+			// M56: the editor's filters and sends belong to its mixer too.
+			REQUIRE(audio->SetGroupFilter(AudioGroup::Ambience, { .LowPass = 900.0f }, 0));
+			REQUIRE(audio->SetGroupSend(AudioGroup::Ui, 0.5f));
+			const AudioMix editorMix = audio->GetMix();
 			REQUIRE(play.Start({ .Lockstep = true, .LockstepOwner = 41 }));
 			PlaySession* original = play.GetSession();
 			REQUIRE(original != nullptr);
 			original->Tick();
 			const uint64_t hash = original->ComputeStateHash();
 			REQUIRE(audio->SetGroupVolume(AudioGroup::Music, 0.5f));
+			REQUIRE(audio->SetGroupFilter(AudioGroup::Sfx, { .HighPass = 300.0f }, 0));
 			PlayStartOptions invalid;
 			invalid.Lockstep = true;
 			invalid.LockstepOwner = 41;
@@ -725,6 +730,7 @@ return Script.Define("Host", Host)
 			CHECK(original->GetLockstepOwner() == 41);
 			CHECK_FALSE(original->IsPaused());
 			CHECK(audio->GetGroupVolume(AudioGroup::Music) == 0.5f);
+			CHECK(audio->GetGroupFilter(AudioGroup::Sfx) == AudioFilterSettings{ .HighPass = 300.0f });
 			PlayStartOptions valid;
 			valid.Lockstep = true;
 			valid.LockstepOwner = 41;
@@ -734,6 +740,7 @@ return Script.Define("Host", Host)
 			CHECK_FALSE(play.GetSession()->IsPaused());
 			REQUIRE(play.Stop());
 			CHECK(audio->GetGroupVolume(AudioGroup::Music) == 0.25f);
+			CHECK(audio->GetMix() == editorMix);
 		}
 
 		TEST_CASE("EditorPlayController: before-play failure prevents the copy and a retry observes completed preparation")

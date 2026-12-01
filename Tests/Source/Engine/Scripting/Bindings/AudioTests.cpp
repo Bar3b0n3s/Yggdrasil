@@ -5,6 +5,7 @@
 #include "Engine/Audio/AudioEngine.h"
 #include "Engine/Core/VirtualFileSystem.h"
 #include "Engine/Scene/AudioSystem.h"
+#include "Engine/Scene/Components/AudioReverbZoneComponent.h"
 #include "Engine/Scene/Components/AudioSourceComponent.h"
 #include "Engine/Scene/Entity.h"
 #include "Engine/Scene/SessionMusic.h"
@@ -118,7 +119,7 @@ namespace Engine {
 local clip = Assets.Load("Assets/Tone.wav")
 assert(clip)
 Audio.PlayOneShot(clip)
-for _, group in {"Music", "Sfx", "Ui"} do
+for _, group in {"Music", "Sfx", "Ui", "Ambience"} do
 assert(Audio.GetGroupVolume(group) == 1)
 Audio.SetGroupVolume(group, 0.5)
 assert(Audio.GetGroupVolume(group) == 0.5)
@@ -128,7 +129,7 @@ assert(Audio.GetGroupVolume("sfx") == 0.5)
 return true
 )");
 		const auto voices = fixture.Audio->GetVoices();
-		REQUIRE(voices.size() == 4);
+		REQUIRE(voices.size() == 5);
 		CHECK(std::ranges::count_if(voices, [](const auto& voice)
 		{
 			return !voice.Settings.Spatial && voice.Settings.Group == AudioGroup::Sfx && voice.Settings.Volume == 1;
@@ -136,7 +137,7 @@ return true
 		CHECK(std::ranges::count_if(voices, [](const auto& voice)
 		{
 			return voice.Settings.Spatial && voice.Settings.Volume == 0.25f && voice.Transform.Position == glm::vec3(1, 2, 3);
-		}) == 3);
+		}) == 4);
 		std::array<float, 1600> samples{};
 		REQUIRE(fixture.Audio->ReadFrames(samples));
 		CHECK(std::ranges::any_of(samples, [](float sample)
@@ -250,6 +251,50 @@ return true
 		snapshots.push_back(*coverage);
 	}
 
+	// M56 (Docs/Decisions/0076-m56-audio-effects-and-ambience.md decision 3H): the group filters and sends, AudioSource:Play's
+	// offset, Test.GetAudioSource and Test.GetReverb, every AudioGroup value through each mixer function.
+	static void AudioEffectsCoverage(RunModes mode, std::vector<ScriptApiCoverage>& snapshots)
+	{
+		AudioBindingFixture fixture(false, mode);
+		REQUIRE(fixture.Start());
+		CheckAudioBinding(fixture.Script, R"(
+for _, group in {"Music", "Sfx", "Ui", "Ambience"} do
+	local filter = Audio.GetGroupFilter(group)
+	assert(filter.LowPass == 0 and filter.HighPass == 0)
+	Audio.SetGroupFilter(group, { LowPass = 800, HighPass = 40, Seconds = 0.5 })
+	filter = Audio.GetGroupFilter(group)
+	assert(filter.LowPass == 800 and filter.HighPass == 40)
+	Audio.SetGroupSend(group, 0.25)
+	assert(Audio.GetGroupSend(group) == 0.25)
+end
+Audio.SetGroupFilter("Sfx", {})
+assert(Audio.GetGroupFilter("Sfx").LowPass == 0)
+local source = Scene.FindByName("Source")
+source.AudioSource:Play(0.05)
+local voice = Test.GetAudioSource(source)
+assert(voice and voice.StartFrame == 2400 and voice.CursorFrames == 2400 and voice.LengthFrames == 4800)
+assert(voice.LowPass == 0 and voice.HighPass == 0 and voice.Send == 1 and #voice.Voice == 16)
+local reverb = Test.GetReverb()
+assert(reverb and reverb.Wet == 0)
+return true
+)");
+		const auto coverage = fixture.Script.GetApi().GetCoverage(mode);
+		REQUIRE(coverage);
+		constexpr std::array<std::string_view, 4> EffectMembers = { "SetGroupFilter", "GetGroupFilter", "SetGroupSend", "GetGroupSend" };
+		for (const auto& member : coverage->Members)
+			if (member.Owner == "Audio" && std::ranges::find(EffectMembers, member.Member) != EffectMembers.end())
+			{
+				CAPTURE(member.Member);
+				CHECK(member.Calls > 0);
+				for (const auto& value : member.EnumValues)
+				{
+					CAPTURE(value.ValueName);
+					CHECK(value.Count > 0);
+				}
+			}
+		snapshots.push_back(*coverage);
+	}
+
 	namespace Test {
 
 		void RunAudioBindingsCoverage(RunModes mode, std::vector<ScriptApiCoverage>& snapshots)
@@ -257,6 +302,7 @@ return true
 			AudioMixerCoverage(mode, snapshots);
 			AudioMusicCoverage(mode, snapshots);
 			AudioSourceCoverage(mode, snapshots);
+			AudioEffectsCoverage(mode, snapshots);
 		}
 
 	}
@@ -476,6 +522,133 @@ return true
 )");
 			CHECK(fixture.Audio->GetStats().StartedVoices == 0);
 			CHECK(fixture.Script.ExternalMutations.empty());
+		}
+
+		TEST_CASE("AudioBindings: SetGroupFilter and SetGroupSend set the session's mix and the getters read the request")
+		{
+			std::vector<ScriptApiCoverage> snapshots;
+			AudioEffectsCoverage(RunModes::Editor, snapshots);
+			AudioBindingFixture fixture;
+			REQUIRE(fixture.Start());
+			CheckAudioBinding(fixture.Script, R"(
+Audio.SetGroupFilter("Ambience", { LowPass = 1200, Seconds = 2 })
+Audio.SetGroupSend("Music", 0.5)
+local filter = Audio.GetGroupFilter("Ambience")
+-- The request, never the ramp's progress.
+assert(filter.LowPass == 1200 and filter.HighPass == 0)
+return true
+)");
+			CHECK(fixture.Audio->GetGroupFilter(AudioGroup::Ambience) == AudioFilterSettings{ .LowPass = 1200.0f });
+			CHECK(fixture.Audio->GetGroupSend(AudioGroup::Music) == 0.5f);
+		}
+
+		TEST_CASE("AudioBindings: the filter and send calls refuse unknown groups, keys and values out of range, and are checked and ignored without an engine")
+		{
+			AudioBindingFixture fixture;
+			REQUIRE(fixture.Start());
+			for (const std::string_view call : {
+					 "Audio.SetGroupFilter('Wind', {})",
+					 "Audio.SetGroupFilter('Sfx', { LowPass = 5 })",
+					 "Audio.SetGroupFilter('Sfx', { HighPass = 20001 })",
+					 "Audio.SetGroupFilter('Sfx', { LowPass = 0/0 })",
+					 "Audio.SetGroupFilter('Sfx', { Seconds = -1 })",
+					 "Audio.SetGroupFilter('Sfx', { Seconds = 61 })",
+					 "Audio.SetGroupFilter('Sfx', { Q = 1 })",
+					 "Audio.SetGroupFilter('Sfx', { LowPass = '500' })",
+					 "Audio.SetGroupFilter('Sfx', 500)",
+					 "Audio.SetGroupFilter('Sfx')",
+					 "Audio.SetGroupSend('Sfx', -0.1)",
+					 "Audio.SetGroupSend('Sfx', 1.5)",
+					 "Audio.SetGroupSend('Sfx', math.huge)",
+					 "Audio.SetGroupSend('Nope', 0.5)",
+					 "Audio.GetGroupFilter('Nope')",
+					 "Audio.GetGroupSend({})",
+				 })
+			{
+				CAPTURE(call);
+				// The refusal is a located script error naming the function.
+				const Test::ExpectLog refused(LogLevel::Error, call.substr(0, call.find('(')));
+				CHECK_FALSE(fixture.Script.Evaluate(call));
+			}
+			CHECK(fixture.Audio->GetMix() == MakeDefaultAudioMix());
+
+			// A play session without an audio engine (a test run's discovery) checks the calls, ignores them and reads the default
+			// mix.
+			fixture.Script.Audio = nullptr;
+			{
+				const Test::ExpectLog refused(LogLevel::Error, "Audio.SetGroupFilter");
+				CHECK_FALSE(fixture.Script.Evaluate("Audio.SetGroupFilter('Sfx', { LowPass = 5 })"));
+			}
+			CheckAudioBinding(fixture.Script, R"(
+Audio.SetGroupFilter("Sfx", { LowPass = 500 })
+Audio.SetGroupSend("Ui", 1)
+assert(Audio.GetGroupFilter("Sfx").LowPass == 0)
+assert(Audio.GetGroupSend("Ui") == 0 and Audio.GetGroupSend("Sfx") == 1 and Audio.GetGroupSend("Ambience") == 1)
+return true
+)");
+			CHECK(fixture.Audio->GetMix() == MakeDefaultAudioMix());
+		}
+
+		TEST_CASE("AudioBindings: AudioSource:Play takes an optional offset and refuses a negative or non-finite one")
+		{
+			AudioBindingFixture fixture;
+			REQUIRE(fixture.Start());
+			for (const std::string_view call : {
+					 "Scene.FindByName('Source').AudioSource:Play(-0.5)",
+					 "Scene.FindByName('Source').AudioSource:Play(0/0)",
+					 "Scene.FindByName('Source').AudioSource:Play(math.huge)",
+					 "Scene.FindByName('Source').AudioSource:Play(3601)",
+					 "Scene.FindByName('Source').AudioSource:Play('1')",
+				 })
+			{
+				CAPTURE(call);
+				const Test::ExpectLog refused(LogLevel::Error, "AudioSource:Play");
+				CHECK_FALSE(fixture.Script.Evaluate(call));
+			}
+			CHECK(fixture.Audio->GetVoices().empty());
+			CheckAudioBinding(fixture.Script, R"(
+local source = Scene.FindByName("Source").AudioSource
+source:Play(0.025)
+return source:IsPlaying()
+)");
+			const std::vector<AudioVoiceInfo> voices = fixture.Audio->GetVoices();
+			REQUIRE(voices.size() == 1);
+			CHECK(voices.front().StartFrame == 1200);
+			// A looping source takes an offset past its clip modulo the clip (0.125 s of a 0.1 s clip).
+			CheckAudioBinding(fixture.Script, R"(
+Scene.FindByName("Source").AudioSource:Play(0.125)
+return true
+)");
+			REQUIRE(fixture.Audio->GetVoices().size() == 1);
+			CHECK(fixture.Audio->GetVoices().front().StartFrame == 1200);
+			CheckAudioBinding(fixture.Script, R"(
+Scene.FindByName("Source").AudioSource:Play()
+return true
+)");
+			CHECK(fixture.Audio->GetVoices().front().StartFrame == 0);
+		}
+
+		TEST_CASE("AudioBindings: Test.GetAudioSource and Test.GetReverb read a source's voice and the listener's reverb in a test run")
+		{
+			std::vector<ScriptApiCoverage> snapshots;
+			AudioEffectsCoverage(RunModes::Editor, snapshots);
+			AudioBindingFixture fixture;
+			REQUIRE(fixture.Start());
+			// Without a voice, nil (and both read nil without audio, below).
+			CheckAudioBinding(fixture.Script, R"(
+return Test.GetAudioSource(Scene.FindByName("Source")) == nil
+)");
+			Entity cave = fixture.Script.GetScene().CreateEntity("Cave");
+			cave.AddComponent<AudioReverbZoneComponent>(AudioReverbZoneComponent{ .Shape = AudioZoneShape::Sphere, .Radius = 100.0f });
+			fixture.System->Update(1.0 / 60.0);
+			CheckAudioBinding(fixture.Script, R"(
+local reverb = Test.GetReverb()
+return math.abs(reverb.Wet - 0.45) < 1e-6 and math.abs(reverb.RoomSize - 0.9) < 1e-6
+)");
+			fixture.Script.Audio = nullptr;
+			CheckAudioBinding(fixture.Script, R"(
+return Test.GetReverb() == nil and Test.GetAudioSource(Scene.FindByName("Source")) == nil
+)");
 		}
 	}
 

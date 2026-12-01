@@ -128,7 +128,11 @@ _LUAU_FAMILY = DefineFamily(prefixes=("LUA_VECTOR_",), names=("LUA_USE_LONGJMP",
 VENDOR_ABI_FAMILIES: dict[str, DefineFamily] = {
     "JoltPhysics": DefineFamily(prefixes=("JPH_",)),
     "spdlog": DefineFamily(prefixes=("SPDLOG_",)),
-    "miniaudio": DefineFamily(prefixes=("MA_NO_",), names=("MINIAUDIO_IMPLEMENTATION",)),
+    # M56: verblib (Vendor/miniaudio/VENDOR.md "Reverb (M56)") lets a define size its struct's arrays.
+    "miniaudio": DefineFamily(
+        prefixes=("MA_NO_",),
+        names=("MINIAUDIO_IMPLEMENTATION", "VERBLIB_IMPLEMENTATION", "verblib_max_sample_rate_multiplier"),
+    ),
     "NVRHI": DefineFamily(
         prefixes=("VULKAN_HPP_", "VK_USE_PLATFORM_"),
         names=("NOMINMAX", "VK_ENABLE_BETA_EXTENSIONS", "NVRHI_SHARED_LIBRARY_INCLUDE", "NVRHI_SHARED_LIBRARY_BUILD"),
