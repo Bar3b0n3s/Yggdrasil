@@ -3828,7 +3828,7 @@
 		},
 		{
 			"Path": "Assets/Scenes/AnimationIk.scene",
-			"XXH64": "aff2cf5997767584",
+			"XXH64": "c87a7c9f75c40ff6",
 			"Method": "scene.save",
 			"RequestId": 10,
 			"Client": "batch",
@@ -6916,7 +6916,7 @@
 		},
 		{
 			"Path": "Assets/Scripts/Riding/Seating.luau",
-			"XXH64": "1082a9cba1b4fc25",
+			"XXH64": "020f325b55b0a76f",
 			"Method": "script.write",
 			"RequestId": 1,
 			"Client": "batch",
@@ -7492,7 +7492,7 @@
 		},
 		{
 			"Path": "Assets/Tests/AnimationIk/AnimationIk.test.luau",
-			"XXH64": "031c09077792bf10",
+			"XXH64": "fa0811e71b3b0c90",
 			"Method": "script.write",
 			"RequestId": 11,
 			"Client": "batch",
@@ -9364,7 +9364,7 @@
 		},
 		{
 			"Path": "Assets/Tests/Replays/AnimationIk.replay",
-			"XXH64": "bc7fb42fdc6acd5c",
+			"XXH64": "9fc888f82488b6d6",
 			"Method": "test.run",
 			"RequestId": 4,
 			"Client": "batch",

@@ -465,6 +465,13 @@ The lead's review of `7f8e9d67` (`bin/Reviews/P10/M57-W3-review.md`, 2026-12-01)
 
 The lead's recheck of the phase's last fix commits (`bin/Reviews/P10/P10-lastfixes-review.md`, 2026-12-01) approved `ecfd3762` with one nit for M57 (its finding 2): `IsGroundEntity`'s comment in `AnimatorIk.cpp` ran to 142 columns after fix 3's re-wrap; re-wrapped within 140, a comment only. Runs: `Format.py --check` (`format-lastfix.log`) and `Lint.py` on the whole tree to completion (`lint-lastfix.log`), both passed.
 
+### The merge over M55 (the landing, decision 3K)
+
+At M57's merge into `landing/phase10` (`6b46abbf`, after M55 and M56), its adaptations checkpoint adds the two items decision 3K gives the later of M55 and M57:
+- **The recipe's `Ground.Weight` step**, in all three copies of M55's seating recipe (luau-gameplay `characters-and-input.md`'s fence with steps 1 and 3; `DriverSource` in `PlaySessionSeatingTests.cpp`; FeatureTest's `Seating.luau` through `Scaffold/Riding.jsonl`) and in Architecture §9.6's "Seating": `Sit` takes an optional rig (the entity holding the character's `AnimatorIk`), keeps its `Ground.Weight` and sets it to 0; `Stand` takes the same rig and gives the weight back, and adds the `CharacterController` with the kept fields alone. Without a rig the recipe does what it did: `Riding.replay` keeps `976d6dca5d6afa19`.
+- **The seated lap**, a case of the `AnimationIk` suite (`AnimationIk.jsonl`), "a driver seated by M55's recipe holds its hands within 2 cm of the grips through a lap, and stands on grounded feet after its exit": the Stander takes the Driver's place (the Driver removed, a `Seat` under the Cart where it sat), seated by the recipe with its rig, its grounded legs joined by the Driver's arms on the grips; through one whole lap of the Cart (about 630 ticks; the case's timeout 900) each hand is within 2 cm of its grip as read one tick earlier at every tick, with `Ground.Weight` 0 and `PelvisOffset` 0; then the recipe stands it at an exit point on the Ground, `Ground.Weight` back at 1, and 90 ticks later each sole stands `FootHeight` above the Ground within 2 cm. The scene is unchanged by the case.
+- **The merged tree's hashes.** `AnimationIk.replay` moves on the merged tree for M55's changes, not this case: its scene's two `CharacterController`s take `RideGround` in their canonical form and each character's hash part ends with M55's `AirMomentum` (final `518273a2b019d44c` on M57's branch, `53e71d41dbe717ea` merged; recorded once more at 0.11.0 by the last lander).
+
 ## Before milestone completion
 
 - [x] W57.1 committed (`eb905514`); [x] the lead's review pass taken and every finding fixed (in W57.2's checkpoint).

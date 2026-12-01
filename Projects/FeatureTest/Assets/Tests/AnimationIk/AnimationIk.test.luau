@@ -8,7 +8,9 @@
 -- tick's OnFixedUpdate (IkDirector has already moved the Cart for the tick's solve) and before its AnimationSystem phase,
 -- so Animator:GetJointTransform reads the last tick's solved pose: a check compares the hands with the grips as they
 -- were at that solve (read one tick earlier, GripGoals), or holds the world for a tick (Time.PauseWorld) to read the
--- Lamp with its hand in one frame.
+-- Lamp with its hand in one frame. The seated driver's case (M57's merge over M55, decision 3K) seats the Stander in the
+-- Driver's place by M55's seating recipe (Assets/Scripts/Riding/Seating.luau, the luau-gameplay skill's), with the
+-- Driver's arms on the grips, for a lap of the Cart, then stands it at an exit.
 
 local MILLIMETRE = 1e-3
 -- S12's tolerance: a sole on the ground, a hand on its grip.
@@ -19,6 +21,10 @@ local FOOT_HEIGHT = 0.08
 local GRIP_OFFSET = vector.create(0, 0, -0.02)
 local DRIVER = "/Cart/Driver/Armature"
 local GOAT = "/Goat/Armature"
+-- IkDirector's loop: the Cart turns round it at 0.6 rad/s.
+local LOOP_SPEED = 0.6
+
+local Seating = require("../../Scripts/Riding/Seating")
 
 local function Find(path: string): Entity
 	local entity = Scene.FindByPath(path)
@@ -75,10 +81,11 @@ local function GripGoals(): { vector }
 	return goals
 end
 
--- The hands of the last solve against the goals GripGoals read before it.
-local function ExpectHandsOn(goals: { vector }, tolerance: number)
+-- The hands of the last solve (the Driver's, or those of the rig at `animatorPath`) against the goals GripGoals read
+-- before it.
+local function ExpectHandsOn(goals: { vector }, tolerance: number, animatorPath: string?)
 	for index, side in { "L", "R" } do
-		local distance = vector.magnitude(Joint(DRIVER, `Hand{side}`) - goals[index])
+		local distance = vector.magnitude(Joint(animatorPath or DRIVER, `Hand{side}`) - goals[index])
 		Test.Expect(distance <= tolerance, `Hand{side} is {distance} m from its grip`)
 	end
 end
@@ -155,6 +162,50 @@ return Test.Suite("AnimationIk", function()
 		end
 		Test.InjectKey("A", "Up")
 	end)
+
+	Test.Case("a driver seated by M55's recipe holds its hands within 2 cm of the grips through a lap, and stands on grounded feet after its exit", function()
+		-- The Stander takes the Driver's place: a Seat where the Driver sat, the recipe's Sit with the Stander's rig (its
+		-- Ground.Weight 0 while seated), and the rig's grounded legs joined by the Driver's arms, whose targets are the grips.
+		local arms = Ik(DRIVER).Limbs
+		Find("/Cart/Driver"):Destroy()
+		local stander = Find("/Stander")
+		local rig = Find("/Stander/Rig/Armature")
+		local ik = Ik("/Stander/Rig/Armature")
+		local legs = ik.Limbs
+		local seat = Scene.CreateEntity("Seat", Find("/Cart"))
+		seat.Transform.Translation = vector.create(0, 0.05, -0.3)
+		local kept = Seating.Sit(stander, seat, rig)
+		Test.ExpectEqual(ik.Ground.Weight, 0, "seated, the rig's feet ground nothing")
+		local limbs = table.clone(legs)
+		table.insert(limbs, arms[1])
+		table.insert(limbs, arms[2])
+		ik.Limbs = limbs
+
+		-- One whole lap of the Cart, the hands checked at every tick against the grips one tick earlier (S12's 2 cm).
+		local rider = "/Cart/Seat/Stander/Rig/Armature"
+		local ticks = math.ceil(2 * math.pi / LOOP_SPEED / Time.GetFixedDeltaTime())
+		local goals = GripGoals()
+		for _ = 1, ticks do
+			Test.WaitTicks(1)
+			ExpectHandsOn(goals, TOLERANCE, rider)
+			goals = GripGoals()
+		end
+		Test.ExpectEqual(ik.Ground.Weight, 0, "the feet stay ungrounded through the lap")
+		Test.ExpectNear(ik.PelvisOffset, 0, 1e-6, "and the pelvis is not lowered toward the Cart's floor")
+
+		-- The exit: a point on the Ground beside the loop, clear of the Cart. The recipe's Stand gives the weight back.
+		local exit = Scene.CreateEntity("Exit")
+		exit.Transform.Translation = vector.create(5, 0, 5.5)
+		Test.Expect(Seating.Stand(stander, { exit }, kept, 0.05, rig), "the exit point is free")
+		ik.Limbs = legs
+		Test.ExpectEqual(ik.Ground.Weight, 1, "standing, the rig's feet ground again")
+		Test.WaitTicks(90)
+		Test.Expect(stander.CharacterController ~= nil and stander:GetParent() == nil, "the Stander is a character again")
+		for _, foot in { "FootL", "FootR" } do
+			local position = Joint("/Stander/Rig/Armature", foot)
+			Test.Expect(math.abs(position.y - FOOT_HEIGHT) <= TOLERANCE, `{foot} stands {position.y} m above the Ground`)
+		end
+	end, { TimeoutTicks = 900 })
 
 	Test.Case("the additive Lean turns the Driver's spine by its delta at the Wheel's turn and leaves the base pose at weight 0", function()
 		local director = Find("/Director"):GetScript("IkDirector")

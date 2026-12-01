@@ -25,12 +25,20 @@ local function isTrigger(entity: Entity): boolean
 	return found
 end
 
--- Step 1: out of the physics, under the seat. Returns the kept fields for Stand.
-function Seating.Sit(character: Entity, seat: Entity): { [string]: any }
+-- Step 1: out of the physics, under the seat. The rig (the entity of the character's AnimatorIk, if any) stops grounding
+-- its feet on the vehicle's floor: its Ground.Weight is kept for Stand and set to 0. Returns the kept fields for Stand.
+function Seating.Sit(character: Entity, seat: Entity, rig: Entity?): { [string]: any }
 	local controller = character.CharacterController :: any
 	local kept = {}
 	for _, field in FIELDS do
 		kept[field] = controller[field]
+	end
+	local ik = if rig ~= nil then rig.AnimatorIk else nil
+	if ik ~= nil then
+		local placement = table.clone(ik.Ground)
+		kept.GroundWeight = placement.Weight
+		placement.Weight = 0
+		ik.Ground = placement
 	end
 	character:RemoveComponent("CharacterController")
 	character:SetParent(seat, false)
@@ -66,8 +74,9 @@ function Seating.FindExit(exits: { Entity }, kept: { [string]: any }, clearance:
 	return nil
 end
 
--- Step 3: back in the world, upright and facing the seat's heading; false when no exit point is free.
-function Seating.Stand(character: Entity, exits: { Entity }, kept: { [string]: any }, clearance: number): boolean
+-- Step 3: back in the world, upright and facing the seat's heading, with the rig's Ground.Weight back; false when no exit
+-- point is free.
+function Seating.Stand(character: Entity, exits: { Entity }, kept: { [string]: any }, clearance: number, rig: Entity?): boolean
 	local ground = Seating.FindExit(exits, kept, clearance)
 	if ground == nil then
 		return false
@@ -77,7 +86,17 @@ function Seating.Stand(character: Entity, exits: { Entity }, kept: { [string]: a
 	character:SetParent(nil, false)
 	character.Transform.Translation = ground + vector.create(0, clearance, 0)
 	character.Transform.Rotation = yaw
-	character:AddComponent("CharacterController", kept)
+	local fields = {}
+	for _, field in FIELDS do
+		fields[field] = kept[field]
+	end
+	character:AddComponent("CharacterController", fields)
+	local ik = if rig ~= nil then rig.AnimatorIk else nil
+	if ik ~= nil and kept.GroundWeight ~= nil then
+		local placement = table.clone(ik.Ground)
+		placement.Weight = kept.GroundWeight :: number
+		ik.Ground = placement
+	end
 	return true
 end
 

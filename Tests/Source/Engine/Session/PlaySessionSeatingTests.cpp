@@ -74,11 +74,18 @@ local function isTrigger(entity: Entity): boolean
 	return found
 end
 
-function Seating.Sit(character: Entity, seat: Entity): { [string]: any }
+function Seating.Sit(character: Entity, seat: Entity, rig: Entity?): { [string]: any }
 	local controller = character.CharacterController :: any
 	local kept = {}
 	for _, field in FIELDS do
 		kept[field] = controller[field]
+	end
+	local ik = if rig ~= nil then rig.AnimatorIk else nil
+	if ik ~= nil then
+		local placement = table.clone(ik.Ground)
+		kept.GroundWeight = placement.Weight
+		placement.Weight = 0
+		ik.Ground = placement
 	end
 	character:RemoveComponent("CharacterController")
 	character:SetParent(seat, false)
@@ -113,7 +120,7 @@ function Seating.FindExit(exits: { Entity }, kept: { [string]: any }, clearance:
 	return nil
 end
 
-function Seating.Stand(character: Entity, exits: { Entity }, kept: { [string]: any }, clearance: number): boolean
+function Seating.Stand(character: Entity, exits: { Entity }, kept: { [string]: any }, clearance: number, rig: Entity?): boolean
 	local ground = Seating.FindExit(exits, kept, clearance)
 	if ground == nil then
 		return false
@@ -123,7 +130,17 @@ function Seating.Stand(character: Entity, exits: { Entity }, kept: { [string]: a
 	character:SetParent(nil, false)
 	character.Transform.Translation = ground + vector.create(0, clearance, 0)
 	character.Transform.Rotation = yaw
-	character:AddComponent("CharacterController", kept)
+	local fields = {}
+	for _, field in FIELDS do
+		fields[field] = kept[field]
+	end
+	character:AddComponent("CharacterController", fields)
+	local ik = if rig ~= nil then rig.AnimatorIk else nil
+	if ik ~= nil and kept.GroundWeight ~= nil then
+		local placement = table.clone(ik.Ground)
+		placement.Weight = kept.GroundWeight :: number
+		ik.Ground = placement
+	end
 	return true
 end
 

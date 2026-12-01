@@ -150,9 +150,9 @@ return Script.Define("Crushable", Crushable)
 - **The ride is not swept** (an accepted limit): a deck that carries its rider into a jetty overlaps it for a step and the next update pushes it out, and a lift carrying its rider into a ceiling never reports it squeezed.
 
 **Seating** is a recipe, with no engine state: take the character out of the physics while it sits, parent it to the seat, and put it back at the first free exit point.
-1. **Sit.** Keep the `CharacterController` fields the game sets, `RemoveComponent("CharacterController")`, then `SetParent(seat, false)` with the seat's local pose, in that order (a live character under a moving parent simulates in world space and is written back through the parent, so it would not follow the seat). The character, its `Animator` included, follows the seat through the hierarchy and is interpolated as any child of a body.
+1. **Sit.** Keep the `CharacterController` fields the game sets, `RemoveComponent("CharacterController")`, then `SetParent(seat, false)` with the seat's local pose, in that order (a live character under a moving parent simulates in world space and is written back through the parent, so it would not follow the seat). The character, its `Animator` included, follows the seat through the hierarchy and is interpolated as any child of a body. A character with an `AnimatorIk` (M57) would ground its feet on the vehicle's floor: `Sit` takes its rig (the entity holding the `AnimatorIk`), keeps its `Ground.Weight` and sets it to 0, and `Stand` gives it back.
 2. **Seated.** It has no inner body: triggers, casts and overlaps do not see it, and its `CharacterController` is nil. Its trigger colliders stay its own; give a passenger no solid collider, which would join the vehicle's body and change its mass. Make the seat an unscaled node: a seated character renders with its seat's scale.
-3. **Stand.** For each exit point in order: a ray down for the ground there (triggers left out), then `Physics.OverlapCapsule(ground + up × clearance, Height, Radius)` with the triggers among its hits left out; the first with no solid hit is free. A hit names the collider entity, not which of its colliders, so a hit is a trigger only when it is not a character, a terrain or a foliage (whose solid shapes are no collider component) and every collider on its entity is one (a crate without its own `RigidBody` holding a solid box and an interaction trigger blocks, and so do a character carrying a pickup trigger and a tree of a foliage whose entity holds a trigger zone). Then `SetParent(nil, false)` (the character keeps its own scale, not the seat's), the ground point raised by `clearance` (where the capsule was checked), the seat's yaw (the twist about up of its rotation: `Quat.New(0, q.y, 0, q.w):Normalized()`), and `AddComponent("CharacterController", kept)`. The new character is not grounded in its first update. With no free exit point the character stays seated.
+3. **Stand.** For each exit point in order: a ray down for the ground there (triggers left out), then `Physics.OverlapCapsule(ground + up × clearance, Height, Radius)` with the triggers among its hits left out; the first with no solid hit is free. A hit names the collider entity, not which of its colliders, so a hit is a trigger only when it is not a character, a terrain or a foliage (whose solid shapes are no collider component) and every collider on its entity is one (a crate without its own `RigidBody` holding a solid box and an interaction trigger blocks, and so do a character carrying a pickup trigger and a tree of a foliage whose entity holds a trigger zone). Then `SetParent(nil, false)` (the character keeps its own scale, not the seat's), the ground point raised by `clearance` (where the capsule was checked), the seat's yaw (the twist about up of its rotation: `Quat.New(0, q.y, 0, q.w):Normalized()`), `AddComponent("CharacterController", ...)` with the kept fields, and the rig's `Ground.Weight` back. The new character is not grounded in its first update. With no free exit point the character stays seated.
 4. **A seat that goes** (its vehicle destroyed, or its island unloaded, which leaves a seated world character at the world's root where the seat last was): the script sees its seat gone and stands by step 3 from where the character is.
 
 Seating changes the hierarchy, so the next physics step recomposes the scene once; the vehicle keeps its body and its drive. `Physics.OverlapCapsule(base, height, radius, rotation?, layerMask?)` takes a `CharacterController`'s capsule: standing on `base` along the rotation's up axis, `height` its total height (above twice `radius`).
@@ -185,12 +185,20 @@ local function isTrigger(entity: Entity): boolean
 	return found
 end
 
--- Step 1: out of the physics, under the seat. Returns the kept fields for Stand.
-function Seating.Sit(character: Entity, seat: Entity): { [string]: any }
+-- Step 1: out of the physics, under the seat. The rig (the entity of the character's AnimatorIk, if any) stops grounding
+-- its feet on the vehicle's floor: its Ground.Weight is kept for Stand and set to 0. Returns the kept fields for Stand.
+function Seating.Sit(character: Entity, seat: Entity, rig: Entity?): { [string]: any }
 	local controller = character.CharacterController :: any
 	local kept = {}
 	for _, field in FIELDS do
 		kept[field] = controller[field]
+	end
+	local ik = if rig ~= nil then rig.AnimatorIk else nil
+	if ik ~= nil then
+		local placement = table.clone(ik.Ground)
+		kept.GroundWeight = placement.Weight
+		placement.Weight = 0
+		ik.Ground = placement
 	end
 	character:RemoveComponent("CharacterController")
 	character:SetParent(seat, false)
@@ -226,8 +234,9 @@ function Seating.FindExit(exits: { Entity }, kept: { [string]: any }, clearance:
 	return nil
 end
 
--- Step 3: back in the world, upright and facing the seat's heading; false when no exit point is free.
-function Seating.Stand(character: Entity, exits: { Entity }, kept: { [string]: any }, clearance: number): boolean
+-- Step 3: back in the world, upright and facing the seat's heading, with the rig's Ground.Weight back; false when no exit
+-- point is free.
+function Seating.Stand(character: Entity, exits: { Entity }, kept: { [string]: any }, clearance: number, rig: Entity?): boolean
 	local ground = Seating.FindExit(exits, kept, clearance)
 	if ground == nil then
 		return false
@@ -237,7 +246,17 @@ function Seating.Stand(character: Entity, exits: { Entity }, kept: { [string]: a
 	character:SetParent(nil, false)
 	character.Transform.Translation = ground + vector.create(0, clearance, 0)
 	character.Transform.Rotation = yaw
-	character:AddComponent("CharacterController", kept)
+	local fields = {}
+	for _, field in FIELDS do
+		fields[field] = kept[field]
+	end
+	character:AddComponent("CharacterController", fields)
+	local ik = if rig ~= nil then rig.AnimatorIk else nil
+	if ik ~= nil and kept.GroundWeight ~= nil then
+		local placement = table.clone(ik.Ground)
+		placement.Weight = kept.GroundWeight :: number
+		ik.Ground = placement
+	end
 	return true
 end
 
