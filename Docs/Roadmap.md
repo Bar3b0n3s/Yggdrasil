@@ -73,6 +73,11 @@ The roadmap goes from an empty repository to a finished engine and editor (M15),
 | M51 Tiled navigation (phase 9, lands third, gathering M50's sub-scene islands into the world's bake at its landing) | phase 8 and phase 9's setup | M49, M50, M52, M53 |
 | M52 Camera targets and render layers (phase 9, lands last, adding the `LayerMask` member to M49's item at its landing) | phase 8 and phase 9's setup | M49 to M51, M53 |
 | M53 Fonts from text (phase 9, lands first) | phase 8 and phase 9's setup | M49 to M52 |
+| M54 Terrain for islands (phase 10, lands last, appending its physics members after M55's and its pipelines after M58's at its landing; RollingBall's upgrade and 0.11.0) | phase 9 and phase 10's setup | M55 to M58 |
+| M55 Riding and seating (phase 10, lands first) | phase 9 and phase 10's setup | M54, M56 to M58 |
+| M56 Audio effects and ambience (phase 10, lands second) | phase 9 and phase 10's setup | M54, M55, M57, M58 |
+| M57 IK and additive layers (phase 10, lands third, adding the seated driver's lap over M55's seating at its landing) | phase 9 and phase 10's setup | M54 to M56, M58 |
+| M58 UI rotation and masks (phase 10, lands fourth) | phase 9 and phase 10's setup | M54 to M57 |
 
 Milestones run in phases: the milestones of a phase are developed in parallel, each on its own branch in its own worktree, and their milestone-end `CI.py` runs go one at a time on the one GPU. Phase end: once the phase's last milestone has landed, main is pushed to `origin` as an off-site backup, and the work pauses for the product owner's go-ahead (`Docs/Decisions/0028-backlog-program.md` decision 14). Each phase lands in its merge train (ADR 0028 decision 17): phase 1 M18 and M19 in readiness order, then M20; phase 2 M21 and M22 in readiness order, then M23; phase 3 M24 at any time, M25 before M26, M26 last; phase 5 (M28 to M35, one phase without a hardened gate, `Docs/Decisions/0042-world-tree-engine-program.md` decision 2) M28, M29, M31, M32, M34 and M35 in readiness order, M32 before M33, then M30 and M33 in readiness order, landing in two batch gates (`Docs/Decisions/0051-gates-in-proportion.md`); phase 6 (M36 to M40, `Docs/Decisions/0052-world-tree-phase-6.md`) M36 before M37, and M38, M39 and M40 in readiness order with them, landing in at most two batch gates, the last with the hardening stage (`CI.py --milestone`); phase 7 (`Docs/Decisions/0058-m41-bone-attachments.md`, as amended) M41 then M42, after brief 21's three fixes reach main, in one batch with the hardening stage (`CI.py --milestone`) unless M41 lands ahead of a late M42 with `CI.py --require-clang-cl`. Rolling Ball was M18 until ADR 0028 and M24 in its first version; "M18" in the M16 and M17 sections below and in the ADRs up to 0027 means Rolling Ball, now M27.
 
@@ -1688,3 +1693,315 @@ Its milestone end is phase 9's batch gate: `CI.py --require-clang-cl`.
   - The measure: `test_fonts_from_text.py`'s `cookedBytes` and `font.atlasSize`, through `asset.info` (about a sixteenth of today's 68.7 MB is the estimate; ASCII and Latin-1 stay baked). The screenshots are the game's own check.
 - **A wrapped Japanese journal note, no line starting with `。` or `、`:** "TextMeasurement: no wrapped line starts with a closing mark, an exclamation or a small kana, or ends with an opening bracket", the oracle, and `ui.tree`'s `lines`, which the game reads with `ui_tree` (a suite cannot read lines).
 - **The Language button and the strings suite reading the table:** "Loc: GetLocales lists a table's locales in its order, the fallback first", "Loc: GetKeys lists a table's keys in byte order" and the `FontsFromText` suite in every mode. The keys come in byte order, not the file's.
+
+## M54 — Terrain for islands
+
+**Scope.** Phase 10, the last lander of its fixed train order (M55, M56, M57, M58, M54), in one batch with M55 to M58: at its merge it appends its physics members after M55's, sets the pipeline totals to 99 over M58's 95 and records `Foliage.replay` on the merged tree, and as the last lander it sets `EngineVersionString` to 0.11.0, regenerates FeatureTest and records RollingBall's upgrade; it owns `ShadowPass` and `Terrain.slang` for the phase (`Docs/Decisions/0060-skerries-engine-program.md` decision 2 and its phase 10 ledger; `Docs/Decisions/0074-m54-terrain-for-islands.md` decisions 2 to 4). Skerries' S05 with its 2026-11-24 steep-face projection: holes in the heightfield that the drawing, the collider, the queries and the navigation bake follow; terrains casting into the sun's cascades, the spot tiles and the point faces; Terrain 2's eight layers through a second splat map, each with a side projection for steep faces and a named surface that contacts, wheels, the character's ground and `Physics.GetSurface` read. It closes `Docs/Backlog.md` §6's "casts no shadows" row and the wheel-grip row, narrows the holes row to run-time edits and §2's per-triangle materials to meshes, and re-records RollingBall's three level replays and FeatureTest's `Terrain`, `Vehicles` and `Foliage` replays (ADR 0060 decision 6, as amended in phase 10's documents commit). Delivered in four waves:
+- **W54.1:** Terrain 2's form and migration; heightfield format 2 and the hole rule in the geometry, the physics, the queries, the bake and the editor's Hole and Fill; per-layer surfaces through Jolt's cell materials; the script and automation reads; the validation codes.
+- **W54.2:** holes drawn; the terrain caster: its preparation in the Prepare stage, instanced chunk draws per face, the `TerrainShadows` row, M29's cache; the stats.
+- **W54.3:** eight layers and the side projection in the shader; painting across two splat maps; M49's scatter over the second map.
+- **W54.4:** FeatureTest, three goldens, the Python case, Perf.py's metrics and the documents; at the landing, the merge's adaptations over M55 and M58, then 0.11.0, FeatureTest's regeneration and RollingBall's upgrade and re-records on the merged tree.
+
+Its milestone end is phase 10's batch gate: `CI.py --require-clang-cl`.
+
+**Deliverables**
+- **Terrain 2.** `Terrain` gains `SplatMap2`, `CastShadows` (true; false for migrated terrains), `ShadowLodOffset` and `TriplanarSlope`; at most eight `Layers`, each gaining `Triplanar`, `Surface`, `Friction` and `Restitution`. A migration and its format golden.
+- **Holes.** Heightfield format 2 holds a hole mask (a heightfield source without holes is still written as version 1; the cooked payload is always version 2). A triangle with a hole sample has no surface, by Jolt's rule, in the drawing at every level of detail, the collider, the raycasts, `Terrain:SampleHeight` and `SampleNormal` (nil), and the navigation bake. `terrain.edit` and the editor's brush gain `Hole` and `Fill`. A hole's edge steps along the cells, so caves keep a mesh collar.
+- **Shadows.** A terrain with `CastShadows` casts into the cascades, the spot tiles and the point faces at the view's chunk levels (plus `ShadowLodOffset`), one instanced draw per chunk mesh and face, holes left open, in a `TerrainShadows` row; a still terrain keeps M29's spot and point cache; a terrain off the camera's render layers casts nothing.
+- **Eight layers and steep faces.** Layers 4 to 7 weighed by `SplatMap2`, which the first paint of such a layer makes; a `Triplanar` layer is drawn from the side past `TriplanarSlope`, so a cliff reads as rock. Today's four-layer terrains draw as before.
+- **Surfaces per layer.** A cell's layer is its splat texel's largest weight; a layer that names a `Surface` gives its cells its friction and restitution in contacts and under a vehicle's wheels. `Physics.GetSurface(collider, point)`, `CharacterController:GetGroundSurface()`, `VehicleWheel:GetContactSurface()` and `Terrain:SampleLayer(position)` name it; `SurfaceInfo` gains `Layer` and `Name`.
+- **The scatter.** M49's placement weighs the second map's layers and places nothing over a hole; `FOLIAGE_OFF_TERRAIN` names an instance a Hole stroke left standing.
+- **Automation and stats.** `terrain.edit`'s `Hole`, `Fill`, layers 0 to 7, `splatMap2` and `createdSplatMap2`; `physics.bodyInfo`'s `groundSurface` (after M55's `rideBody` and `airMomentum`); the wheels' `surface`; `stats.get`'s `terrainChunks`, `terrainShadowChunks` and `terrainShadowDraws`, and a "Terrain" Stats panel row. No new method.
+- **Validation.** `TERRAIN_LAYER_UNWEIGHTED` and `TERRAIN_SURFACE_UNUSED` (Warnings); `TERRAIN_SPLAT_NOT_RAW` covers `SplatMap2`.
+- **Perf.** Perf.py's `terrain/Shadows/gpuMs` (budget 0.5 ms) and `terrain/Layers8/gpuCostMs` (budget 0.3 ms, a cost metric in `fog/Fog/gpuCostMs`'s baseline form), warning-only, in a new capture part `terrain`, sampled through phase 10's setup's `gpu_metric` with its `Bloom` reference row.
+- **FeatureTest.** `TerrainIslands.scene` (six layers, two named surfaces, a `Triplanar` cliff, a hole over a mesh cave, a character and a buggy) with its suite in every mode and `TerrainIslands.replay` from `Record.TerrainIslands`; the goldens `TerrainShadows`, `TerrainHoles` and `TerrainLayers` (`TerrainIslands.jsonl`, `TerrainIslandsReplay.jsonl` and the three golden scaffolds, IdSeeds 5101 to 5105); `GoldenFoliage.jsonl` sets its terrain's `CastShadows` false, so `Golden: Foliage` stays byte-identical.
+- **Hashes and the landing.** Terrain 2 joins every scene with a Terrain: FeatureTest's `Terrain`, `Vehicles` and `Foliage` replays are re-recorded with their reasons (`Foliage.replay` on the merged tree, over M55's `RideGround`), "TerrainCollider: a ball rolled over a terrain hashes to its committed value in every configuration" is re-pinned, and RollingBall's three levels take Terrain 2 by a recorded `Editor --upgrade`, their replays re-recorded through the bridge at 0.11.0, transcribed and audited. `SceneImporter` and `PrefabImporter` stay at version 1.
+- **Accepted limits** (`Docs/Decisions/0074-m54-terrain-for-islands.md` decision 1; `Docs/Backlog.md` §2 and §6): holes one cell coarse; one layer a contact, its cell's; layer surfaces only from raw splat maps; no terrain shadow beyond `ShadowDistance`; one `TriplanarSlope` a terrain; no run-time terrain edits; migrated terrains cast no shadows until set.
+
+**Acceptance**
+- "Migrations: TerrainV1 fixture upgrades to version 2, its terrains casting no shadows"
+- "TerrainRegistration: a terrain holds at most eight layers"
+- "HeightfieldData: a version 2 payload round-trips its holes, and a heightfield without holes writes version 1"
+- "TerrainGeometry: a triangle with a hole sample has no surface, as Jolt drops it in both orientations"
+- "TerrainCollider: a sphere falls through a hole and rests on the mesh below it"
+- "NavigationBakeInput: a terrain's hole triangles stay out of the bake, and a terrain without holes hashes as before"
+- "SceneRaycast: a ray through a terrain's hole passes it"
+- "ScriptTerrain: SampleHeight, SampleNormal and SampleLayer are nil over a hole, and SampleLayer names the cell's layer"
+- "TerrainEditing: Hole and Fill dabs mark and clear the samples under the brush in one undo step"
+- "TerrainEditing: a Paint of a layer past 3 makes the second splat map and keeps the eight weights summing to 255"
+- "TerrainEditing: a Paint on a terrain without a second splat map writes the four-layer bytes"
+- "TerrainMethods: terrain.edit's Hole, Fill and eight-layer Paint write the bytes the editor's brush writes"
+- "TerrainLayers: a cell's layer is its splat texel's largest weight, ties to the lower layer"
+- "PhysicsSystem: a contact on a terrain takes the surface of its cell's named layer, and unnamed layers the collider's"
+- "PhysicsSystem: a character's ground names the terrain layer under it"
+- "PhysicsSystem: GetSurface with a point reads a terrain cell's layer surface"
+- "PhysicsVehicles: the same buggy stops shorter on a terrain's rock layer than on its sand layer"
+- "FoliagePlacement: densities follow the second splat map's layers, and nothing is placed over a hole"
+- "ShadowPass: each face draws a terrain's visible chunks as one instanced draw per chunk mesh"
+- "ShadowPass: a terrain's chunks out of the camera's view cast into a cascade that reaches them"
+- "ShadowPass: a still terrain keeps the spot atlas and a point light's map cached, and a new heightfield version redraws them"
+- "TerrainPass: a ridge's shadow falls across the ground behind it, and a terrain without CastShadows or off the camera's layers casts none"
+- "TerrainPass: a hole shows what lies behind it, with no crack where levels meet beside it"
+- "TerrainPass: eight layers draw where their two splat maps weigh them"
+- "TerrainPass: a Triplanar layer draws a cliff from the side past TriplanarSlope"
+- "TerrainPass: a device loss releases the hole textures and the chunk origins, and the next render draws the same image"
+- "ProjectValidator: TERRAIN_LAYER_UNWEIGHTED reports layers no splat map weighs"
+- "ProjectValidator: TERRAIN_SURFACE_UNUSED reports a layer surface no contact can use"
+- "HeightfieldData: 10,000 seeded mutations of a payload and of 16-bit PNG and RAW heightmaps never crash" with its version 2 seeds; "SceneSerializer: 10,000 seeded mutations of a scene file never crash" and "Bindings: 10,000 seeded play-session calls reject invalid inputs before physics" with their new seeds; "TerrainCollider: a ball rolled over a terrain hashes to its committed value in every configuration" at its re-pinned value.
+- `Golden: TerrainShadows`, `Golden: TerrainHoles` and `Golden: TerrainLayers`, every other golden byte-identical (the 66, and M58's `UiRotationMasks` on the merged tree), the six editor-UI images included unless the "Terrain" Stats row reaches `EditorDesignSupporting1600x900` (rendered and reviewed at the landing).
+- `test_terrain.py` passes; the `TerrainIslands` suite passes in the editor, Release and Dist; `TerrainIslands.replay` verifies at one hash in Debug, Release and Dist and fails without its input; RollingBall's and FeatureTest's re-recorded replays verify at their new hashes, every other at its committed one.
+- Perf.py's `terrain/Shadows/gpuMs` is within 0.5 ms and `terrain/Layers8/gpuCostMs` within 0.3 ms at the gate's perf capture (warning-only).
+
+**How the game will check it**
+- **A sunset screenshot of Ridgeback, the spine's shadow across the canyon:** "TerrainPass: a ridge's shadow falls across the ground behind it ...", `Golden: TerrainShadows` and `terrain/Shadows/gpuMs`; the game sets `CastShadows` on its migrated terrains and a `DirectionalLight.ShadowDistance` that reaches the canyon from the camera (100 m by default).
+- **In the Hollows, the cartographer walks from the terrain through a hole into a mesh cave, verified by replay:** "TerrainCollider: a sphere falls through a hole and rests on the mesh below it", the `TerrainIslands` suite's walk, `TerrainIslands.replay` in the determinism suite's four runs and `Golden: TerrainHoles`; the cave keeps a mesh collar over the hole's stepped edge.
+- **The same buggy stops shorter on rock than on sand; the footstep events name the layer:** "PhysicsVehicles: the same buggy stops shorter on a terrain's rock layer than on its sand layer" and "PhysicsSystem: a character's ground names the terrain layer under it"; the game's footstep animation event reads `CharacterController:GetGroundSurface().Name`.
+- **Screenshots of an island with six layers:** "TerrainPass: eight layers draw where their two splat maps weigh them", "TerrainPass: a Triplanar layer draws a cliff from the side past TriplanarSlope" and `Golden: TerrainLayers`.
+
+## M55 — Riding and seating
+
+**Scope.** Phase 10, first in its fixed train order (M55, M56, M57, M58, M54), with no adaptation at its merge; it owns `Scene/PhysicsSystemCharacters.cpp` and the character files for the phase, so M54 appends its physics members after M55's, and M57, the later of M55 and M57, adds the seated driver's lap and the recipe's `Ground.Weight` step at its merge (`Docs/Decisions/0060-skerries-engine-program.md` decisions 2 and 4 and its phase 10 ledger; `Docs/Decisions/0075-m55-riding-and-seating.md` decisions 2 to 4). Skerries' S13: a character rides the deck it stands on rigidly, turning with it and keeping its velocity after a jump, and a character is seated in a vehicle by a tested recipe (its controller removed, its entity parented to the seat, back at an exit spot checked free by `Physics.OverlapCapsule`), with no engine seated state. It also decides what ADR 0067 left to it for S19: a loose light raft on which the water could float the character is climbed and ridden. It closes `Docs/Backlog.md` §2's light-rider row and decides §6's boarding row. Delivered in three waves:
+- **W55.1:** the reproduction of S13's 0.9.0 climb on the base, then `CharacterController.RideGround`, the ride (the ridden body at rest to its rider in the update, the body's pose change applied after the world step, the turn about up), the take-off's momentum, the state hash, the unit cases.
+- **W55.2:** light bodies that the water holds, `Physics.OverlapCapsule`, `CharacterController:GetRideBody()`, `physics.bodyInfo`'s `rideBody` and `airMomentum`, the seating recipe and its session cases.
+- **W55.3:** FeatureTest, the Python case, the three character replays re-recorded with their reason, and the documents.
+
+Its milestone end is phase 10's batch gate: `CI.py --require-clang-cl`.
+
+**Deliverables**
+- **The field.** `CharacterController.RideGround` (false; the component stays version 1), switched in place in play. While grounded on a Kinematic body, a Dynamic body at least as heavy as the character, or a lighter one that joints or the water hold, the character rides it: its update walks it against the body as it stands before the step, and after the step the body's pose change moves it and turns it about up. Never a Static body (foliage's included), another character or loose light debris. `InheritGroundVelocity` adds nothing while it rides; a rider's `GetVelocity()` is relative to its deck.
+- **The take-off.** A character that jumps or steps off a ridden body keeps the body's velocity at its feet: the vertical part once, the horizontal part every air update until it lands, is teleported or makes a free move. Hashed.
+- **Boarding a raft.** A light Dynamic body that the water floats, with room to float the character too, is walked up, stepped onto and ridden as one joints hold; a floating barrel that could not carry the character stays debris.
+- **The query.** `Physics.OverlapCapsule(base, height, radius, rotation?, layerMask?) -> {Entity}`, a capsule standing on its base as a `CharacterController`'s, sorted by UUID, seeing sensors as every query does.
+- **Seating.** The luau-gameplay skill's recipe (`characters-and-input.md`, a `DocExamples` fence, which M57 extends with its `Ground.Weight` step at its merge): keep the controller's fields, remove it, parent to the seat; to stand, try each exit point with `Physics.OverlapCapsule` (triggers left out), unparent, place and add the controller back. While seated the character has no inner body; a passenger carries no solid collider. A seat lost with its vehicle or its island leaves the character in the world, and the recipe stands it again.
+- **Scripts and automation.** `CharacterController:GetRideBody() -> Entity?`; `physics.bodyInfo`'s `rideBody` and `airMomentum`. No new method, component, validation code or stats row.
+- **FeatureTest.** `Riding.scene` (a buoyant hull circling 10 m at 5 m/s on the Ocean with a rider, a walker and a jumper, a Kinematic turntable, a buggy with a seat and three exit points on an 18° ramp, a loose 60 kg raft off a beach and a floating barrel) with the `Riding` suite in every mode, and `Riding.replay` from the recording suite `Record.Riding` (`Riding.jsonl` and `RidingReplay.jsonl`, IdSeeds 5201 and 5202).
+- **Hashes.** `RideGround` joins every scene with a character, and each character's part of the physics block gains its `AirMomentum`: FeatureTest's `CharacterMoves`, `Foliage` and `Surfaces` replays are re-recorded with their reason (`Foliage.replay` once more by M54 on the merged tree); no tracked demo holds a character; World Tree and Skerries re-record after phase 10. `SceneImporter` and `PrefabImporter` stay at version 1. No golden changes.
+- **Accepted limits** (`Docs/Decisions/0075-m55-riding-and-seating.md` decision 1; `Docs/Backlog.md` §2 and §6): the ride is not swept; loose light bodies are never ridden; a seated character has no inner body and a passenger's solid colliders join its vehicle's body; an engine seated state and a character riding another character are not built.
+
+**Acceptance**
+- "CharacterController: a riding character on a Dynamic body turned by forces in a 10 m circle at 5 m/s keeps its place on the deck within 1 mm and its facing to the deck over 600 ticks"
+- "CharacterController: with InheritGroundVelocity and no RideGround the same character drifts toward the outside of the turn"
+- "CharacterController: a riding character on a pitching and heaving deck stays grounded on it and never sinks into it"
+- "CharacterController: a riding character on a 650 kg body climbing an 18 degree ramp at 14 m/s stays grounded where it stands"
+- "CharacterController: a jump from a deck sailing at 5 m/s lands where a jump from the deck at rest would, in the deck's frame"
+- "CharacterController: air momentum ends when the character lands, is teleported or makes a free move"
+- "CharacterController: RideGround never rides a Static body, another character or a loose light Dynamic body"
+- "CharacterController: a riding character rides a light plank that joints hold and keeps every light-body rule"
+- "CharacterController: a ridden body never pushes or squeezes its rider"
+- "CharacterController: a character steps from the beach onto a loose light raft that the water could float it on, and walks across its deck"
+- "CharacterController: a floating light body that the water could not float the character on is still pushed aside"
+- "CharacterController: riding characters end at one pose at Jolt thread counts 0, 1 and 8"
+- "PhysicsWorld: ApplyBuoyancy records the capacity of a body it floats, and an application that submerges nothing clears it"
+- "PhysicsSystem: RideGround switches in place and the ride moves the character before its write-back"
+- "PhysicsSystem: a riding character's air momentum is in the state hash"
+- "PhysicsSystem: a rider's ground destroyed, or unloaded with its island, ends the ride without moving the rider"
+- "PhysicsSystem: a body whose Buoyancy is removed is no longer held by the water"
+- "PhysicsSystem: OverlapCapsule reports the colliders a capsule standing on its base overlaps, sorted by UUID, within a layer mask"
+- "PhysicsSystem: OverlapCapsule refuses a capsule without a cylinder and non-finite or out-of-range input"
+- "PhysicsSystem: seating a character under a vehicle keeps the vehicle's body and its drive"
+- "PhysicsBindings: Physics.OverlapCapsule and CharacterController:GetRideBody reach the real systems"
+- "PlaySession: a character seated by the recipe follows its seat up an 18 degree climb at 14 m/s within 5 cm, facing the nose, and stands again at the first free exit point"
+- "PlaySession: a character seated in an island's vehicle stays in the world at its seat's last pose when the island unloads"
+- "PhysicsMethods: physics.bodyInfo reports a riding character's rideBody and airMomentum"
+- "Bindings: 10,000 seeded play-session calls reject invalid inputs before physics" and "SceneSerializer: 10,000 seeded mutations of a scene file never crash" with their new seeds; "Buoyancy: 16 bodies on a swell end at their committed hash at Jolt thread counts 0, 1 and 8" at its committed hash; the `DocExamples` cases with the recipe; every golden byte-identical (66); every committed replay at its hash but the three re-recorded with their reason.
+- `test_physics.py` passes.
+- The `Riding` suite and the Api suites pass in the editor, Release and Dist, and `Riding.replay` verifies at one hash in Debug, Release and Dist and fails without its input.
+
+**How the game will check it**
+- **The boat turning a 10 m circle at 5 m/s on a calm sea, the character within 5 cm of its deck position over 10 s and facing the same way relative to the boat:** the cartographer's controller takes `RideGround`. "CharacterController: a riding character on a Dynamic body turned by forces ..." and the `Riding` suite's hull.
+- **Walking the deck while the boat pitches on the swell, without bouncing or falling through:** "CharacterController: a riding character on a pitching and heaving deck ..." and the suite's walker.
+- **Getting into the buggy and out at an exit point, in an autopilot whose replay verifies** (`RidgebackBeacon.replay`), with the driver within 5 cm of the seat at 14 m/s up the 18° pitch, facing the nose: the game seats the driver by the recipe in place of `Cartographer.Helm`'s pull. "PlaySession: a character seated by the recipe ..." and `Riding.replay` in the determinism suite's four runs; the game re-records its replays after phase 10, since `RideGround` moves every character scene's hash.
+- **S19's dinghy:** with its moorings gone, the cartographer steps in from the jetty or the beach: "CharacterController: a character steps from the beach onto a loose light raft ...".
+
+## M56 — Audio effects and ambience
+
+**Scope.** Phase 10, "any": second in its fixed train order (M55, M56, M57, M58, M54), with no adaptation at its merge beyond appends in its regions; its `PlaySession.cpp` mix hunks land before M57's (`Docs/Decisions/0060-skerries-engine-program.md` decisions 2 and 4 and its phase 10 ledger; `Docs/Decisions/0076-m56-audio-effects-and-ambience.md` decisions 2 and 8). Skerries' S09: caves and halls that echo through one reverb at the listener, blended across zones with presets, and a per-source send; low-pass and high-pass filters per group and per source, handed to the mixing thread one setting per pull (M40's rule); start offsets, random per entity for loops, and a position that only test runs read; a fixed `Ambience` group with its own volume. It closes the offset half of `Docs/Backlog.md` §2's position row and the effects half of its music row; a position that gameplay reads stays out (ADR 0060 decision 1). It vendors verblib (approved, ADR 0060 decision 5) inside `Vendor/miniaudio`. Delivered in three waves:
+- **W56.1:** `Ambience`; verblib; the voice, filter and reverb nodes behind a one-setting-per-pull mailbox; each group's dry and send chains; start frames; the session's mix (`AudioMix`); the engine's unit cases, with today's effect-free mix proved bit-identical.
+- **W56.2:** `AudioSourceEffects` and `AudioReverbZone`; the listener's reverb blend in `AudioSystem`; effects and offsets on voices; the mix carried through `Scene.Load`; the world pause holding `Ambience`; the script API and `Test` reads; `audio.stats`; the zone outline in the scene view; islands' zones and offsets (M50).
+- **W56.3:** FeatureTest, the Python case, Perf.py's `audio` part and the documents.
+
+Its milestone end is phase 10's batch gate: `CI.py --require-clang-cl`.
+
+**Deliverables**
+- **The graph.** Every voice through a first-party node (its low-pass and high-pass, a dry output to its group and a send output to its group's send bus); each group's filter on its dry and send chains; one reverb node over verblib's Freeverb fed by the send buses. A voice without effects mixes bit-identically to before. Settings reach the mixing thread through a mailbox, at most one per node per pull and per `Update`; a node whose state turns non-finite resets and is counted.
+- **Groups.** `AudioGroup::Ambience`, held by the world pause like `Sfx`; default sends `Sfx` and `Ambience` 1, `Music` and `Ui` 0.
+- **Components.** `AudioSourceEffects {LowPass, HighPass, ReverbSend, StartOffset, RandomStartOffset}` (requires `AudioSource`) and `AudioReverbZone {Shape: Box | Sphere, HalfExtents, Radius, BlendDistance, Preset: Custom | OpenAir | Cave | Hall | Room | Underwater, RoomSize, Damping, Width, Wet, Priority}` (Audio category).
+- **The listener's reverb.** Zones weighted at the listener's rendered pose (full inside, fading across `BlendDistance`), blended by priority then canonical order; dry outside every zone; presentation only. An island's zones and sources come and go with it.
+- **Offsets.** `AudioSource:Play(offset)`, `StartOffset`, and `RandomStartOffset` from the entity's UUID and clip, never the session's `Random`; a loop's offset wraps; no hash moves.
+- **Scripts.** `Audio.SetGroupFilter`, `GetGroupFilter`, `SetGroupSend`, `GetGroupSend` (the session's mix, restored at its end); `Test.GetAudioSource` and `Test.GetReverb` in test runs.
+- **Automation.** `audio.stats`: four groups with their filters and sends, each voice's effects and start frame, the reverb and its zones' weights, `effectResets`. No new method.
+- **The editor.** Zones outlined in the scene view with the editor's overlays; the generic inspector.
+- **Perf.** Perf.py's `audio/Voices64/pullMs` and `audio/Effects64/pullMs` (budget 0.5 ms), warning-only, CPU metrics through phase 10's setup's `cpu_metric`, in a new capture part `audio`.
+- **FeatureTest.** `AudioEffects.scene` (a walk from a beach into a cave, one zone of each preset and shape, ambience loops at random offsets, a dry radio, a `Grotto` island with its own cave zone) and the `AudioEffects` suite in every mode (`AudioEffects.jsonl`, IdSeed 5301).
+- **Accepted limits** (`Docs/Decisions/0076-m56-audio-effects-and-ambience.md` decision 1; `Docs/Backlog.md` §2 and §6): one reverb per session, at the listener; a zone's removal steps the blend within 50 ms; a random offset is fixed per entity and clip; a group's filter applies alike to its dry signal and its send; chained voices start at their beginning.
+
+**Acceptance**
+- "AudioEngine: voices without effects mix exactly as before effects existed"
+- "AudioEngine: a 500 Hz low-pass keeps a 100 Hz tone within 1 dB and cuts a 5 kHz tone by more than 20 dB, and a high-pass does the reverse"
+- "AudioEngine: a group's filter reaches every voice of the group, its reverb send included, and no other group"
+- "AudioEngine: a filter's cutoff moves over its ramp's frames"
+- "AudioEngine: two effect settings before a pull leave exactly the last"
+- "AudioEngine: a burst of effect settings while a Null-backend device reads never outputs a non-finite sample"
+- "AudioEngine: the reverb at wet 0 adds exact silence and an impulse leaves a tail after its dry end"
+- "AudioEngine: a voice's send scales its share of the reverb and a group's send its group's"
+- "AudioEngine: a voice's start frame is its first mixed frame, decoded or streamed"
+- "AudioEngine: GetMix and SetMix carry every group's volume, filter and send, the Ambience group's included"
+- "AudioEngine: SetMix clears the filters' and the reverb's state, so a capture after it is bit-identical across runs"
+- "AudioEngine: invalid filters, sends, reverbs and start frames are InvalidArgument"
+- "AudioTypes: the enums name themselves with their registry spelling" (amended: `Ambience`)
+- "AudioReverbZones: a zone's weight is 1 inside, falls to 0 across BlendDistance and is 0 outside, for a box and a sphere"
+- "AudioReverbZones: zones blend by priority, then canonical order, and outside every zone the wet is 0"
+- "AudioReverbZones: a preset zone takes its preset's settings and a Custom zone its own fields"
+- "AudioSystem: the listener's reverb follows the zones at its rendered pose at every update"
+- "AudioSystem: AudioSourceEffects' filter and send reach the voice at every update"
+- "AudioSystem: StartOffset starts a voice at its frame, modulo the clip for a loop, and past a once-played clip's end starts none"
+- "AudioSystem: RandomStartOffset is a function of the entity's UUID and its clip alone"
+- "AudioSystem: PlayAt starts the voice at its offset over the source's own offsets"
+- "AudioSystem: the session's filters and sends are restored when the system is destroyed and handed over with its volumes"
+- "AudioSystem: the world pause holds the Sfx and Ambience groups" (M40's "AudioSystem: the world pause holds the Sfx group only", amended and renamed)
+- "AudioSystem: an update visits the scene's sources and zones only, in canonical order"
+- "AudioSystem: an island's reverb zones join the listener's blend at its activation and leave it at its unload"
+- "AudioSystem: an island's RandomStartOffset sources start at phases of their derived ids, one per anchor"
+- "PlaySession: the group filters and sends a script set hold through Scene.Load and the mix comes back at the session's end"
+- "AudioBindings: SetGroupFilter and SetGroupSend set the session's mix and the getters read the request"
+- "AudioBindings: the filter and send calls refuse unknown groups, keys and values out of range, and are checked and ignored without an engine"
+- "AudioBindings: AudioSource:Play takes an optional offset and refuses a negative or non-finite one"
+- "AudioBindings: Test.GetAudioSource and Test.GetReverb read a source's voice and the listener's reverb in a test run"
+- "AudioMethods: audio.stats reports the Ambience group, the groups' and voices' effects, the start frames and the listener's reverb"
+- "RenderAnnotations: an AudioReverbZone's box or sphere is outlined with the editor's overlays"
+- Amended, never weakened: "TestBindings: every registered member has its frozen availability and mutation metadata" (the new members), "EditorPlayController: failed recording replacement preserves the original session and mixer" (filters and sends), the `BuiltinComponents` count (82) and name list.
+- "SceneSerializer: 10,000 seeded mutations of a scene file never crash" and "Bindings: 10,000 seeded play-session calls reject invalid inputs before physics" with their new seeds; every golden byte-identical (66), the six editor-UI images included; every committed replay at its hash.
+- `test_audio.py` passes, with its effects case.
+- The `AudioEffects` suite passes in the editor, Release and Dist.
+- Perf.py's `audio/Effects64/pullMs` is within 0.5 ms at the gate's perf capture, and `audio/Voices64/pullMs` is recorded (warning-only).
+
+**How the game will check it**
+- **A suite reads back the reverb and filter state a script set, and the source positions and offsets:** `Audio.GetGroupFilter`, `GetGroupSend`, `Test.GetReverb` and `Test.GetAudioSource` ("AudioBindings: SetGroupFilter and SetGroupSend ...", "AudioBindings: Test.GetAudioSource and Test.GetReverb ..."), as FeatureTest's `AudioEffects` suite does in every mode.
+- **An OBS recording of walking from the beach into a cave and of falling into the sea, for the owner to hear:** the owner's. A cave is an `AudioReverbZone` with the `Cave` preset and a `BlendDistance` at its mouth; the fall is `Water:IsUnderwater` on the camera, then `Audio.SetGroupFilter` on `Sfx` and `Ambience`; the pause menu is `Time.PauseWorld("Finish")` with the same low-pass.
+- **The options' audio tab has an ambience slider:** `Audio.SetGroupVolume("Ambience", v)` ("AudioEngine: GetMix and SetMix carry every group's volume, filter and send, the Ambience group's included").
+
+## M57 — IK and additive layers
+
+**Scope.** Phase 10, "any": third in its fixed train order (M55, M56, M57, M58, M54); the later of M55 and M57, at its merge it adds the seated driver's lap to its suite and the `Ground.Weight` step to M55's seating recipe, and rebases its `ConsumeRequests` hunk over M56's (`Docs/Decisions/0060-skerries-engine-program.md` decision 2 and its phase 10 ledger; `Docs/Decisions/0077-m57-ik-and-additive-layers.md` decisions 2 to 4). Skerries' S12: two-bone and look-at IK through an `AnimatorIk` component, solved in the AnimationSystem phase before M41's attaching pass, in Play and Simulate; ground placement of the feet with the pelvis lowered; `Additive` Animator layers over their clip's first frame; `Animator:GetJointNames()`, which closes M41's joint-name row. A moving character's feet lag one tick, an accepted limit. Delivered in three waves:
+- **W57.1:** the solvers (`Animation/AnimationIk`), `AddAnimationPose` and the `Additive` field in the blend, its root-motion rule and the scripts' layer writes, GltfImporter 6, the generated `IkRig.gltf`.
+- **W57.2:** the `AnimatorIk` component and its solving pass (ground probes, targets, the look-at, the eased state), the physics in the AnimationSystem's specification, `ANIMATION_IK_INVALID`, `GetJointNames` and the three helpers.
+- **W57.3:** FeatureTest, the Python case, Perf.py's metrics and the documents; at the landing, the seated lap and the recipe's `Ground.Weight` step over M55's seating (about 0.25 session).
+
+Its milestone end is phase 10's batch gate: `CI.py --require-clang-cl`.
+
+**Deliverables**
+- **Additive layers.** `AnimatorLayer.Additive`: such a layer adds its clip's difference from the clip's first frame, by its weight, on the paths it keys; its root motion is held and adds no delta; the editor's preview shows it. `Animator:Play` and `SetWeight` keep it.
+- **The component.** `AnimatorIk {Limbs (at most 4: Root, Mid, Tip, Target, Position, Rotation, Pole, Weight, RotationWeight, Ground), LookAt {Head, Neck, LeftEye, RightEye, Target, Position, Forward, Up, MaxYaw, MaxPitch, EyeMaxAngle, NeckShare, TurnSpeed, Weight}, Ground {Pelvis, Layers, ProbeAbove, ProbeBelow, FootHeight, MaxPelvisDrop, PelvisSpeed, AlignToSlope, Weight}}` (Animation, requires Animator), with the engine-written, read-only `PelvisOffset` and `LookDirection`, serialized and hashed.
+- **The solving pass.** A pass of the AnimationSystem phase after every Animator was stepped and before the attaching pass, so attachments, `OnAnimationEvent`, `GetJointTransform` and the skin read the solved pose. Targets are reached in the tick a fixed-step script moves them, through the hierarchy, so a driver in its vehicle's hierarchy keeps its hands on the wheel. Nothing is solved in edit scenes or the preview.
+- **Ground placement.** A ray per grounded foot from its animated position, skipping the character's own bodies and triggers; a stance foot rests `FootHeight` above the slope along its normal, a swinging foot keeps its lift, and the pelvis lowers to the lower foot, eased.
+- **Scripts.** `Animator:GetJointNames()`; `AnimatorIk:SetLimbTarget`, `SetLimbWeight` and `SetLookAt`. No new method or namespace.
+- **Validation.** `ANIMATION_IK_INVALID` (Warning): a missing joint (with suggestions), a broken chain, a grounded limb without a pelvis, an unknown physics layer, a neck or eyes without a head.
+- **The importer.** GltfImporter 6: a rigged model's cooked prefab writes the new field, so every glTF re-imports once (FeatureTest's 21 glTF `.meta`s rewritten by `Scaffold.py`; World Tree and Skerries after phase 10). `SceneImporter` and `PrefabImporter` stay at version 1.
+- **Perf.** Perf.py's `animation/IkCharacters100/tickMs` (budget 2.0 ms) and `animation/Characters100/tickMs`, warning-only, CPU metrics through phase 10's setup's `cpu_metric`, in a new capture part `animation`.
+- **FeatureTest.** `AnimationIk.scene` (a 30° dune with a standing and a walking character, a driver under a moving cart with its hands on the wheel and an additive lean, a watcher's look-at), the `AnimationIk` suite in every mode and `AnimationIk.replay` (`AnimationIk.jsonl` and `AnimationIkReplay.jsonl`, IdSeeds 5401 and 5402); `Animation.replay`, `BoneAttachments.replay` and `WorldPause.replay` re-recorded for the field; at M57's merge, the suite's lap of a driver seated by M55's recipe, its hands within 2 cm of the grips, on grounded feet after its exit.
+- **Accepted limits** (`Docs/Decisions/0077-m57-ik-and-additive-layers.md` decision 1; `Docs/Backlog.md` §2 and §6): two-bone chains only; one tick of lag on a moving character; hands on a moving vehicle exact only in its hierarchy (M55's seating); probes read the last physics step's colliders; between ticks a target moving relative to the Animator draws up to one tick apart from its hand; a look-at holds at its limits; the reference pose is the first frame.
+
+**Acceptance**
+- "AnimationIk: a two-bone chain puts its tip on a reachable goal within 0.1 mm"
+- "AnimationIk: an unreachable goal straightens the chain toward it without flipping"
+- "AnimationIk: the pole chooses the side the middle joint bends to, and no pole keeps the animated bend"
+- "AnimationIk: weight 0 leaves the pose bit for bit, and the rotation weight turns the tip to the goal's rotation"
+- "AnimationIk: a degenerate chain or goal leaves the pose finite and animated"
+- "AnimationIk: a look-at turns the head toward its goal within its yaw and pitch limits, shared with the neck"
+- "AnimationIk: the eyes turn toward the goal within their own limit"
+- "AnimationIk: solved poses hash to their committed digest in every configuration"
+- "AnimationPose: an additive layer adds its difference from its clip's first frame by its weight"
+- "AnimationPose: an additive layer at weight 0, or sampled at its first frame, changes nothing"
+- "AnimationSystem: an additive layer holds its root motion and adds no root delta"
+- "AnimationSystem: the preview poses additive layers as the phase does and solves no IK"
+- "AnimatorIk: on a 30-degree slope both soles rest on the ground within 2 cm and the pelvis lowers"
+- "AnimatorIk: a swinging foot keeps its lift, and a probe that misses leaves its foot animated"
+- "AnimatorIk: the probes skip the character's own bodies and triggers and hit only their layers"
+- "AnimatorIk: a target moved in OnFixedUpdate is reached in the same tick"
+- "AnimatorIk: hands on the wheel of a moving parent stay on its grips at every tick"
+- "AnimatorIk: a look-at follows a target across its view at its turn speed and holds at its limits"
+- "AnimatorIk: a BoneAttachment on a solved joint follows the solved pose, and animation events read it"
+- "AnimatorIk: PelvisOffset and LookDirection are hashed engine state that a held pose leaves unchanged"
+- "AnimatorIk: scripts, automation and the inspector read PelvisOffset and LookDirection and cannot write them"
+- "AnimatorIk: the world pause holds the solved pose, Simulate solves, and edit scenes do not"
+- "AnimatorIk: FindAnimatorIkIssues reports each cause of ANIMATION_IK_INVALID once per entity"
+- "AnimatorIk: a character stepped 600 ticks on a slope ends at its committed hash"
+- "AnimationRegistration: a layer's Additive defaults to false, and an AnimatorIk requires an Animator and holds at most four limbs"
+- "ScriptAnimation: GetJointNames lists the Skeleton's joints in joint order"
+- "ScriptAnimation: Play and SetWeight keep a layer's Additive"
+- "ScriptAnimation: SetLimbTarget, SetLimbWeight and SetLookAt write what the next solve reads, and bad arguments are refused"
+- "PlaySession: the AnimationSystem probes the physics of the scene a transition loads"
+- "GltfImporter: version 6 writes a rigged model's Animator layers with Additive"
+- "ProjectValidator: ANIMATION_IK_INVALID reports a missing joint, a broken chain, a limb without a pelvis and an unknown layer"
+- "SceneSerializer: 10,000 seeded mutations of a scene file never crash" and "Bindings: 10,000 seeded play-session calls reject invalid inputs before physics" with their new seeds; every golden byte-identical (66); every committed replay at its hash but the three re-recorded with their reason.
+- `test_animation.py`'s IK case passes.
+- The `AnimationIk` suite passes in the editor, Release and Dist, with the seated lap added at M57's merge, and `AnimationIk.replay` verifies at one hash in Debug, Release and Dist and fails without its input.
+- Perf.py's `animation/IkCharacters100/tickMs` is within 2.0 ms at the gate's perf capture, and `animation/Characters100/tickMs` is recorded (warning-only).
+
+**How the game will check it**
+- **The cartographer's soles on a 30° dune within 2 cm:** "AnimatorIk: on a 30-degree slope both soles rest on the ground within 2 cm and the pelvis lowers" and the suite's sole case, measuring the foot joint at `FootHeight` above the ground along its normal. The screenshot is the game's.
+- **Hands on the buggy's wheel through an autopilot lap within 2 cm:** "AnimatorIk: hands on the wheel of a moving parent stay on its grips at every tick" and the suite's lap. The game's lap needs M55's seating (the driver in the vehicle's hierarchy); M57, the later lander of M55 and M57, adds the seated lap to the suite at its merge.
+- **A goat's head follows the player across its view:** "AnimatorIk: a look-at follows a target across its view at its turn speed and holds at its limits" and the suite's watcher case.
+- **Every replay still verifies:** `AnimationIk.replay` in the determinism suite's four runs; FeatureTest's three Animator replays re-recorded for `Additive`; World Tree and Skerries re-record once after phase 10, with `RideGround` and Terrain 2.
+
+## M58 — UI rotation and masks
+
+**Scope.** Phase 10, "any": fourth in its fixed train order (M55, M56, M57, M58, M54), with no adaptation at its merge beyond appends; its four masked pipelines land at 95 before M54's four, which set the totals to 99 (`Docs/Decisions/0060-skerries-engine-program.md` decisions 2 and 4 and its phase 10 ledger; `Docs/Decisions/0078-m58-ui-rotation-and-masks.md` decisions 2 to 4). Skerries' S07, part 2: UI elements that turn about their pivot with their descendants, hit tests, navigation and drags included, and masks that clip an element's descendants to its rectangle, an ellipse or its image's alpha, over images, raw images and texts on Screen and World canvases. It builds on M52's `UiRawImage` (the round minimap) and keeps M53's lines in the unturned rectangle. Delivered in three waves:
+- **W58.1:** `UiRotation` and `UiMask`; turned layout through DetMath, bounds, clips and the nearest mask; hit tests, navigation and drags through turns and masks; the draw items' transforms and masks; `ui.tree`'s fields; the editor's pick; the validation code.
+- **W58.2:** the four masked pipelines, the masked twins of the Ui pass's `Ldr`, `LdrDepth`, on-top and depth-tested text pipelines; turned quads and glyph runs on both canvases; the World canvases' per-fragment clip; image masks; the editor's turned outlines; device loss.
+- **W58.3:** FeatureTest's suite, replay and golden, the Python case, Perf.py's metric and the documents.
+
+Its milestone end is phase 10's batch gate: `CI.py --require-clang-cl`.
+
+**Deliverables**
+- **The components.** `UiRotation {Angle}` (degrees, clockwise on screen, about `UiRect.Pivot`, any finite value) and `UiMask {Shape: Rectangle | Ellipse | Image, ShowGraphic}` on a UI element (each requires `UiRect`). A mask clips the element's descendants, not the element; with `ShowGraphic` false the element's own image masks without drawing.
+- **Layout.** Each element's transform is its chain's summed angle, evaluated once through `DetMath::SinCos` (whole quarter turns exact), turned about its pivot; its bounds decide its visibility and its descendants' clip; its nearest mask is the nearest Ellipse or Image `UiMask`, or clipping element turned off the axes, above it. Masks nest only to the nearest one: those above bound it by their boxes. An unturned tree lays out as before.
+- **Interaction.** A point hits an element inside its turned rectangle, its clip and its nearest mask's shape (an Image mask by its rectangle); navigation measures turned centres; a turned slider and scroll view drag along their own axes. The `ui` hash block keeps its form.
+- **Drawing.** Turned quads, glyph runs and carets on Screen and World canvases; four masked pipelines (91 to 95: World canvases draw through `LdrDepth` and the depth-tested text pipeline, and the depth target has no stencil) (`QuadBatchTarget::LdrMasked`, `LdrDepthMasked`; the TextRenderer's `TextOnTopMasked`, `TextTestedMasked`) with the shared `UiMaskConstants`: Rectangle and Ellipse analytic with a one-pixel soft edge, Image by the alpha of the element's `UiImage` frame or `UiRawImage` texture. A World canvas's turned or masked item is clipped per fragment instead of by the CPU cut. Unturned, unmasked UI keeps today's pipelines and scissors.
+- **Automation and the editor.** `ui.tree`'s `rotation`, `corners` and `mask`, and the outline's `UiRotation(...)` and `UiMask(...)`; no new method. The UI preview outlines and picks turned elements and moves them (resizing is the inspector's).
+- **Validation.** `UI_MASK_INVALID` (Warning): an Image mask with no image to mask by.
+- **Perf.** Perf.py's `ui/RoundMinimap/gpuMs` (budget 0.1 ms, warning-only), the `Ui` row of M52's minimap scene under an Ellipse mask with turned icons and a turning rose, sampled in the fixed GPU state of phase 10's setup.
+- **FeatureTest.** `UiRotationMasks.scene` and its suite in every mode, `UiRotationMasks.replay` from `Record.UiRotationMasks`, and `Golden: UiRotationMasks` (`UiRotationMasks.jsonl`, `UiRotationMasksReplay.jsonl`, `GoldenUiRotationMasks.jsonl`, IdSeeds 5501 to 5503).
+- **Accepted limits** (`Docs/Decisions/0078-m58-ui-rotation-and-masks.md` decision 1; `Docs/Backlog.md` §2 and §6): only the nearest mask's shape per element; Image masks hit by their rectangle, and a raw image showing a camera masks by its rectangle; turned quads' edges unsmoothed without a mask; containers, scroll-into-view, text bounds and lines in the unturned rectangle; turned elements moved, not resized, in the UI preview.
+
+**Acceptance**
+- "UiLayout: an element without a turn in its chain lays out as before, its transform the identity"
+- "UiLayout: a UiRotation turns its element clockwise about its pivot, and its descendants with it"
+- "UiLayout: a whole number of quarter turns rotates exactly"
+- "UiLayout: a turned element's bounds decide its visibility and its descendants' clip"
+- "UiLayout: an element takes the nearest Ellipse, Image or oblique mask above it, and an axis-aligned Rectangle mask clips as ClipChildren"
+- "UiLayout: a turned tree's table matches its pinned digest"
+- "UiInteraction: a point hits a turned element only inside its turned rectangle"
+- "UiInteraction: a masked element is hit only inside its nearest mask, an Image mask by its rectangle"
+- "UiInteraction: directional navigation measures the turned centres"
+- "UiWidgets: a turned slider follows the pointer along its own axis, and a turned scroll view drags along its own"
+- "UiSystem: a pointer press at a turned button's corner clicks it"
+- "UiExtraction: a turned or masked element's items carry its transform and its nearest mask"
+- "UiExtraction: a mask whose ShowGraphic is false draws no image of its own and still masks"
+- "UiPass: a run takes its item's turn and nearest mask, and splits where either changes"
+- "UiPass: a World canvas's turned item keeps its clip for the masked pipelines instead of the CPU cut"
+- "ProjectValidator: UI_MASK_INVALID reports an Image mask with no image to mask by"
+- "UiMethods: ui.tree reports an element's rotation, its turned corners and its mask"
+- "UiAuthoring: the preview picks a turned element by its turned rectangle"
+- "RenderPassDeclarations: the QuadBatcher and the Text pipelines each have their masked twins"
+- "RenderPassDeclarations: the Lights2D pass declares one pipeline of its program and the QuadBatcher seven" (amended, not weakened: "... and the QuadBatcher five", renamed with its count)
+- "SceneSerializer: 10,000 seeded mutations of a scene file never crash" (its seed with `UiRotation` and `UiMask`)
+- "UiPass: a quarter-turned image at integer scale reads back its texels turned"
+- "UiPass: a turned text draws its glyphs turned with its element"
+- "UiPass: an Ellipse mask draws inside its ellipse only, with a one-pixel soft edge"
+- "UiPass: a Rectangle mask that covers its descendants draws the same bytes as no mask"
+- "UiPass: an Image mask takes its image's alpha, and ShowGraphic false hides the image"
+- "UiPass: a turned clipping element clips its descendants to its turned rectangle"
+- "UiPass: a World canvas's turned and masked items are clipped to their clip and their canvas"
+- "UiPass: a device loss recreates the masked pipelines and a turned, masked UI draws the same image afterwards"
+- "TextureViews: a texture view under an Ellipse mask draws only inside it"
+- `Golden: UiRotationMasks`, with every existing golden byte-identical (66), the six editor-UI images included.
+- `test_ui_rotation_masks.py` passes; the `UiRotationMasks` suite passes in the editor, Release and Dist; `UiRotationMasks.replay` verifies at one hash in Debug, Release and Dist and fails without its input.
+- Perf.py's `ui/RoundMinimap/gpuMs` is within 0.1 ms (warning-only).
+
+**How the game will check it**
+- **A 256 x 256 round minimap updated 15 times a second, turning with the camera, with icons only it shows; its cost at 1080p measured; a screenshot.**
+  - Round: an element with an Ellipse `UiMask` above the minimap's raw image; "UiPass: an Ellipse mask draws inside its ellipse only, with a one-pixel soft edge", "TextureViews: a texture view under an Ellipse mask draws only inside it" and the golden's round minimap.
+  - The measure: Perf.py's `ui/RoundMinimap/gpuMs` beside M52's `cameraTarget/Minimap256` metrics; `test_ui_rotation_masks.py`'s screenshot. Its rate, layers and turn are M52's (the target camera turns).
+- **The compass rose turns with the camera; the chart pans and zooms with the mouse and the stick.** The rose is a `UiRotation` written in `OnFixedUpdate` from the simulated camera: "UiLayout: a UiRotation turns its element clockwise about its pivot, and its descendants with it" and the golden's turned elements. The chart's pan and zoom is M52's `UvRect`; its player arrow is a turned image.
+- **FeatureTest-style screenshots of a mask and a rotated widget, focus and clicks landing on the rotated button.** `Golden: UiRotationMasks`; "UiInteraction: a point hits a turned element only inside its turned rectangle", "UiSystem: a pointer press at a turned button's corner clicks it", "UiInteraction: directional navigation measures the turned centres"; the `UiRotationMasks` suite's taps and focus, and `UiRotationMasks.replay`.
