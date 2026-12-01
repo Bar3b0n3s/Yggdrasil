@@ -294,5 +294,5 @@ The flagged metrics read about 2 to 4 times their kept values (the forest 0.95 t
 
 ## Before phase 10 forks
 
-- [ ] Items 1 to 3 landed on main, each reviewed and its findings fixed: `p10s-firstuse`, `p10s-stars` and `p10s-perf`, last on the merged tree.
-- [ ] The Skerries session told through the product owner what landed (item 1 for S03).
+- [x] Items 1 to 3 landed on main, each reviewed and its findings fixed: `p10s-firstuse` (`61a8575c`), `p10s-stars` (`b104b2ee`) and `p10s-perf` (`4b14e735`), last on the merged tree.
+- [x] The Skerries session told through the product owner what landed (item 1 for S03): `bin/Reviews/P10/relay-setup.md`, given to the product owner on 2026-12-01 with phase 9's relay.
