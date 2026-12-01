@@ -90,7 +90,7 @@ class AudioTests(AutomationTestCase):
         self.assertEqual(stats["sampleRate"], 48000)
         self.assertEqual(stats["voiceCount"], 0)
         self.assertEqual(stats["voiceCapacity"], 64)
-        self.assertEqual([group["group"] for group in stats["groups"]], ["Music", "Sfx", "Ui"])
+        self.assertEqual([group["group"] for group in stats["groups"]], ["Music", "Sfx", "Ui", "Ambience"])
         self.assertEqual(stats["voices"], [])
 
     def test_pause_holds_session_voices_and_stop_releases_them(self) -> None:

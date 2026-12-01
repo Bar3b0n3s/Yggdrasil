@@ -26,7 +26,7 @@ namespace Engine {
 
 	namespace {
 
-		constexpr std::array<AudioGroup, AudioGroupCount> AllAudioGroups = { AudioGroup::Music, AudioGroup::Sfx, AudioGroup::Ui };
+		constexpr std::array<AudioGroup, AudioGroupCount> AllAudioGroups = { AudioGroup::Music, AudioGroup::Sfx, AudioGroup::Ui, AudioGroup::Ambience };
 
 		// The speed of sound in air in metres per second (the engine's Doppler model uses the same): a world position that
 		// moves this fast or faster in one frame jumped (ComputeVelocity).
@@ -186,7 +186,7 @@ namespace Engine {
 		// Mix initialization can precede voice startup; either path restores the captured host mix on destruction.
 		bool MixInitialized = false;
 		bool Started = false;
-		std::array<float, AudioGroupCount> RecordedGroupVolumes{ 1.0f, 1.0f, 1.0f };
+		std::array<float, AudioGroupCount> RecordedGroupVolumes{ MakeDefaultAudioMix().Volumes };
 
 		// The registry signals of AudioSystem.h (connected by the constructor, disconnected by the destructor). A source
 		// created after Start gets a runtime that the next Update starts when it is PlayOnStart (AudioSourceRuntime::Enabled);

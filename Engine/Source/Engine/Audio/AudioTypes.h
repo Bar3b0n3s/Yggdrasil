@@ -4,13 +4,16 @@
 
 #include <glm/glm.hpp>
 
+#include <array>
 #include <cstdint>
 #include <string_view>
 
 // The vocabulary of the audio module (Architecture §10), shared by the AudioEngine, the AudioSource component (Scene), the
 // AudioSystem and automation: the mixing format, the voice limit, the mixer groups, the distance-attenuation models and the
-// poses a listener and a spatial voice are heard at. Header-only; frozen by the M12 contract
-// (Docs/Decisions/0015-m12-decisions.md). No miniaudio type appears here or in any other public audio header (§3 rule 3).
+// poses a listener and a spatial voice are heard at; since M56 (Docs/Decisions/0076-m56-audio-effects-and-ambience.md
+// decisions 3A and 3E) the Ambience group, the filters, the reverb and the session's mix (§10.1 "Effects"). Header-only;
+// frozen by the M12 contract (Docs/Decisions/0015-m12-decisions.md), M56's additions reviewed. No miniaudio type appears
+// here or in any other public audio header (§3 rule 3).
 
 namespace Engine {
 
@@ -43,17 +46,19 @@ namespace Engine {
 	};
 
 	// Registry enum "AudioGroup" (§10.1): the mixer group a voice plays in. The groups are ma_sound_groups under the Master
-	// group (Master -> Music, Sfx, Ui); Master is their common parent, not a group a voice plays in. Moved here from
-	// Scene/Components/AudioSourceComponent.h like Attenuation.
+	// group (Master -> Music, Sfx, Ui, Ambience, each through its filter); Master is their common parent, not a group a voice
+	// plays in. Moved here from Scene/Components/AudioSourceComponent.h like Attenuation. M56 appends Ambience (environmental
+	// loops with their own volume; written by name, so no scene changes; ADR 0076 decision 3A).
 	enum class AudioGroup : uint8_t
 	{
 		Music,
 		Sfx,
-		Ui
+		Ui,
+		Ambience
 	};
 
 	// The number of AudioGroup values, for per-group arrays indexed by std::to_underlying(group).
-	inline constexpr uint32_t AudioGroupCount = 3;
+	inline constexpr uint32_t AudioGroupCount = 4;
 
 	// "None", "Inverse", "Linear", "Exponential" (the registry spelling); "Unknown" for a value outside the enum.
 	[[nodiscard]] constexpr std::string_view AttenuationToString(Attenuation attenuation)
@@ -68,14 +73,15 @@ namespace Engine {
 		return "Unknown";
 	}
 
-	// "Music", "Sfx", "Ui" (the registry spelling); "Unknown" for a value outside the enum.
+	// "Music", "Sfx", "Ui", "Ambience" (the registry spelling); "Unknown" for a value outside the enum.
 	[[nodiscard]] constexpr std::string_view AudioGroupToString(AudioGroup group)
 	{
 		switch (group)
 		{
-			case AudioGroup::Music: return "Music";
-			case AudioGroup::Sfx:   return "Sfx";
-			case AudioGroup::Ui:    return "Ui";
+			case AudioGroup::Music:    return "Music";
+			case AudioGroup::Sfx:      return "Sfx";
+			case AudioGroup::Ui:       return "Ui";
+			case AudioGroup::Ambience: return "Ambience";
 		}
 		return "Unknown";
 	}
@@ -108,5 +114,57 @@ namespace Engine {
 
 		bool operator==(const AudioListenerPose&) const = default;
 	};
+
+	// --- Effects (M56, §10.1 "Effects"; ADR 0076 decisions 3B and 3E) ---------------------------------------------------
+
+	// A filter's cutoffs, in Hz: 0 is off, any other cutoff is MinAudioFilterHz to MaxAudioFilterHz. A section turned on or
+	// off ramps from or to the edge on its side (MaxAudioFilterHz for a low-pass, MinAudioFilterHz for a high-pass).
+	inline constexpr float MinAudioFilterHz = 10.0f;
+	inline constexpr float MaxAudioFilterHz = 20000.0f;
+	// The largest send of a voice: a multiplier of its group's send (AudioVoiceSettings::ReverbSend, AudioSourceEffects).
+	inline constexpr float MaxAudioReverbSend = 4.0f;
+	// The ramp of an effect change that names none, in frames at 48 kHz (50 ms): a voice's filter (SetVoiceSettings) and the
+	// listener's reverb (AudioSystem's zones).
+	inline constexpr uint64_t AudioEffectRampFrames = 2400;
+
+	// A low-pass and a high-pass second-order section (Butterworth, Q = 1/sqrt(2)), low-pass first; 0 Hz is a section off.
+	// Valid cutoffs (AudioEngine checks them, InvalidArgument otherwise): finite, 0 or MinAudioFilterHz to MaxAudioFilterHz.
+	struct AudioFilterSettings
+	{
+		float LowPass = 0.0f;  // Hz
+		float HighPass = 0.0f; // Hz
+
+		bool operator==(const AudioFilterSettings&) const = default;
+	};
+
+	// The reverb (verblib's Freeverb): every value finite, 0 to 1. RoomSize is the decay, Damping the high frequencies' loss,
+	// Width the stereo spread and Wet the level of the reverb's output (0 is exact silence).
+	struct AudioReverbSettings
+	{
+		float RoomSize = 0.5f;
+		float Damping = 0.5f;
+		float Width = 1.0f;
+		float Wet = 0.0f;
+
+		bool operator==(const AudioReverbSettings&) const = default;
+	};
+
+	// The session's mix (§10.2; M28's mix with M56's effects): each group's linear volume (finite, >= 0), filter and reverb
+	// send (finite, 0 to 1: how much of the group reaches the reverb), indexed by std::to_underlying(group).
+	struct AudioMix
+	{
+		std::array<float, AudioGroupCount> Volumes{};
+		std::array<AudioFilterSettings, AudioGroupCount> Filters{};
+		std::array<float, AudioGroupCount> Sends{};
+
+		bool operator==(const AudioMix&) const = default;
+	};
+
+	// The engine's mix at creation and a session's at its start: every volume 1, every filter off, and the sends Music 0,
+	// Sfx 1, Ui 0, Ambience 1 (the world's sounds echo, music and the interface stay dry).
+	[[nodiscard]] constexpr AudioMix MakeDefaultAudioMix()
+	{
+		return AudioMix{ .Volumes = { 1.0f, 1.0f, 1.0f, 1.0f }, .Filters = {}, .Sends = { 0.0f, 1.0f, 0.0f, 1.0f } };
+	}
 
 }

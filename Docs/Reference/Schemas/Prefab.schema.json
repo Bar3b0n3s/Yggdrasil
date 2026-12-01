@@ -1541,7 +1541,7 @@
 				},
 				"Group": {
 					"description": "The mixer group the sound plays in.",
-					"enum": ["Music", "Sfx", "Ui"]
+					"enum": ["Music", "Sfx", "Ui", "Ambience"]
 				}
 			},
 			"additionalProperties": false

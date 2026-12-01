@@ -94,7 +94,8 @@
 // times the speed of the listener, stays at or below half the speed of sound, which keeps the Doppler pitch within
 // [1/3, 3]. Every output sample that is not finite is replaced with silence before the device or a capture gets it.
 //
-// Voices (§10.1). A HandlePool of MaxAudioVoices voices, each one ma_sound in its group (Master -> Music, Sfx, Ui). When the
+// Voices (§10.1). A HandlePool of MaxAudioVoices voices, each one ma_sound in its group (Master -> Music, Sfx, Ui, Ambience)
+// through its effect node (see "Effects"). When the
 // pool is full, PlayVoice steals the voice with the lowest priority, among those the one farthest from the listener (a
 // non-spatial voice counts as distance 0), among those the oldest (the smallest start sequence); a voice is stolen only
 // when its priority is not above the new voice's, else PlayVoice fails. A stolen voice's handle becomes stale. A voice
@@ -133,6 +134,33 @@
 // describes the section playing: its cursor and length, InNext, and Next's clip; frames the voice has read ahead across
 // the boundary but not mixed are the head's tail (as GetVoiceInfo's cursor attributes read-ahead frames across a loop's
 // wrap to its end), exact while the engine pulls its own frames, the section miniaudio reads while the device does.
+//
+// Effects (§10.1 "Effects"; M56, Docs/Decisions/0076-m56-audio-effects-and-ambience.md decisions 3B to 3E). Every voice is
+// born with an effect node (Audio/Private/AudioEffectNodes.h) attached before its sound starts, so a voice is never re-wired
+// while it plays: the node filters the voice (AudioVoiceSettings::Filter) and splits it, output 0 to its group, output 1 to
+// its group's send bus at the voice's ReverbSend. Each group is its ma_sound_group (the volume) -> its filter -> Master, and
+// its send bus (an ma_sound_group at the group's volume times its send) -> a second filter of the same settings -> the
+// reverb; the engine's one reverb (verblib's Freeverb) mixes into Master, whose volume covers it. A filter is a low-pass and
+// a high-pass RBJ section at Q = 1/sqrt(2), its coefficients from Core/DetMath; a section that is off copies exactly and the
+// reverb writes exact silence at wet 0, so voices without effects mix bit-identically to an engine without effects (the
+// master mixes Ui, Sfx and Music in the order it always did, then Ambience and the reverb; a sum with their silence keeps
+// every sample but the sign of a zero). A cutoff moves geometrically per 32-frame block over its ramp; a section turned on
+// or off ramps from or to its edge (MinAudioFilterHz, MaxAudioFilterHz), and the reverb's settings ramp linearly per block.
+// Ramps count the node's processed frames: exact while the engine pulls its own frames, within a device period while the
+// device reads.
+//   - The hand-off (M40's rule for every node): the main thread keeps each node's wanted setting, and every pull and every
+//     Update hands at most one setting per node to the mixing thread, the last one winning, through a triple buffer the node
+//     reads whole at the start of its process call, so a device thread never mixes with a half-written coefficient set.
+//     Volumes and send levels are single atomics, set at once.
+//   - A voice's filter change ramps over AudioEffectRampFrames; a group's filter and the reverb over the frames their setter
+//     names. SetMix takes its filters at once and clears every group filter's and the reverb's state, so a capture after it
+//     is bit-identical across runs.
+//   - A node whose output holds a non-finite sample clears its state and writes silence for that call (EffectResets).
+//   - Start frames: a voice starts at AudioVoiceDescription::StartFrame of its clip's own frames, seeked before it starts, so
+//     no frame plays from 0: it mixes as a voice started at frame 0 mixes, shifted by its start frame (every voice's first
+//     output frame is its resampler's silence, frame n of the clip following at output frame n + 1). A streamed voice's seek
+//     job runs at once under deterministic decoding (under threaded decoding the stream may be silent until the job thread
+//     runs it, as a looping stream's seek is).
 //
 // Teardown (§4.1): destroying the engine with voices alive is a programmer error (asserted); their owners (play sessions,
 // the editor's preview) release them first. Registered clips are released with the engine.
@@ -245,6 +273,10 @@ namespace Engine {
 		// MA_SOUND_FLAG_NO_SPATIALIZATION (§10.2).
 		bool Spatial = false;
 		AudioSpatialization Spatialization{};
+		// M56 (see "Effects"): the voice's own filter (a change ramps over AudioEffectRampFrames), and its reverb send, a
+		// multiplier of its group's send (finite, 0 to MaxAudioReverbSend; set at once).
+		AudioFilterSettings Filter{};
+		float ReverbSend = 1.0f;
 
 		bool operator==(const AudioVoiceSettings&) const = default;
 	};
@@ -298,6 +330,9 @@ namespace Engine {
 		AudioVoiceFade Fade{};
 		// M40 (see "Chained voices"): the clip that follows Clip, null for none. Settings.Loop then loops this clip.
 		AudioClipHandle Next{};
+		// M56 (see "Effects"): the clip's own frame the voice starts at, seeked before it starts; below the clip's length when
+		// that is known, and 0 for a chained voice.
+		uint64_t StartFrame = 0;
 	};
 
 	// A snapshot of one live voice (GetVoiceInfo, GetVoices; audio.stats).
@@ -335,6 +370,8 @@ namespace Engine {
 		AudioClipHandle NextClip{};
 		std::string NextClipName{};
 		bool InNext = false;
+		// M56: the frame the voice started at (AudioVoiceDescription::StartFrame).
+		uint64_t StartFrame = 0;
 	};
 
 	// Counters and state for audio.stats and the tests (GetStats).
@@ -358,6 +395,8 @@ namespace Engine {
 		uint64_t DeviceSilentFrames = 0;
 		uint32_t DeviceRecreations = 0;     // successful re-creations after an unexpected stop
 		uint32_t FailedDeviceCreations = 0; // failed creations, at startup and in re-creations
+		// M56 (see "Effects"): effect nodes that found a non-finite sample in their output and reset.
+		uint64_t EffectResets = 0;
 	};
 
 	// The frames pulled while capturing (StopCapture): interleaved stereo f32 at 48 kHz, two samples per frame.
@@ -436,9 +475,10 @@ namespace Engine {
 
 		// --- Voices (§10.1, §10.2) ---------------------------------------------------------------------------------------
 
-		// Starts a voice (see "Voices" for a full pool; "Chained voices" for a Next clip). Errors: NotFound for a stale clip or
-		// Next handle; InvalidArgument for settings, a transform or a fade outside their documented ranges, and for a Next whose
-		// sample rate, channel count or sample format differs from Clip's (naming both); InvalidState "all 64 voices have a higher priority"
+		// Starts a voice (see "Voices" for a full pool; "Chained voices" for a Next clip; "Effects" for its filter, send and
+		// start frame). Errors: NotFound for a stale clip or Next handle; InvalidArgument for settings, a transform or a fade
+		// outside their documented ranges, a start frame at or past the clip's known length or on a chained voice, and for a
+		// Next whose sample rate, channel count or sample format differs from Clip's (naming both); InvalidState "all 64 voices have a higher priority"
 		// (with the counts) when nothing may be stolen; Io or Unsupported when miniaudio cannot start the sound (a stream
 		// whose data cannot be decoded).
 		[[nodiscard]] Result<AudioVoiceHandle> PlayVoice(const AudioVoiceDescription& description);
@@ -479,6 +519,30 @@ namespace Engine {
 		// The Master group's linear volume, over every group. Errors: as SetGroupVolume.
 		[[nodiscard]] Status SetMasterVolume(float volume);
 		[[nodiscard]] float GetMasterVolume() const;
+
+		// --- Effects (M56; see "Effects") ------------------------------------------------------------------------------
+
+		// A group's filter, on its dry chain and its send chain alike, from now on over `rampFrames` of the filters' processed
+		// frames (0: at once). Errors: InvalidArgument for an unknown group, a cutoff outside AudioFilterSettings' ranges or
+		// more than MaxFadeFrames frames.
+		[[nodiscard]] Status SetGroupFilter(AudioGroup group, const AudioFilterSettings& filter, uint64_t rampFrames);
+		// The filter the group goes to (the last request, never a ramp's progress).
+		[[nodiscard]] AudioFilterSettings GetGroupFilter(AudioGroup group) const;
+		// A group's reverb send, 0 to 1 (its send bus's volume is the group's volume times it), at once. Errors:
+		// InvalidArgument for an unknown group or a send that is not finite or outside 0 to 1.
+		[[nodiscard]] Status SetGroupSend(AudioGroup group, float send);
+		[[nodiscard]] float GetGroupSend(AudioGroup group) const;
+		// The reverb, from now on over `rampFrames` of its processed frames (0: at once). Errors: InvalidArgument for a value
+		// that is not finite or outside 0 to 1, or more than MaxFadeFrames frames.
+		[[nodiscard]] Status SetReverb(const AudioReverbSettings& reverb, uint64_t rampFrames);
+		// The reverb the engine goes to (the last request).
+		[[nodiscard]] AudioReverbSettings GetReverb() const;
+		// Every group's volume, filter (as GetGroupFilter) and send.
+		[[nodiscard]] AudioMix GetMix() const;
+		// Sets every group's volume, filter and send at once, and clears every group filter's and the reverb's state (its
+		// settings stay), so captures that follow start from one state. Errors: InvalidArgument as the setters, checked for
+		// the whole mix before any of it applies.
+		[[nodiscard]] Status SetMix(const AudioMix& mix);
 
 		// --- Time (§10.1) --------------------------------------------------------------------------------------------------
 

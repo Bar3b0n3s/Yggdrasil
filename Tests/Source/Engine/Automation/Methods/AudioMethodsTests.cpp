@@ -49,10 +49,11 @@ namespace Engine {
 			CHECK((*stats)["timeSource"] == "Host");
 			CHECK((*stats)["sampleRate"] == 48000);
 			CHECK((*stats)["masterVolume"] == 1.0);
-			REQUIRE((*stats)["groups"].size() == 3);
+			REQUIRE((*stats)["groups"].size() == 4);
 			CHECK((*stats)["groups"][0]["group"] == "Music");
 			CHECK((*stats)["groups"][1]["group"] == "Sfx");
 			CHECK((*stats)["groups"][2]["group"] == "Ui");
+			CHECK((*stats)["groups"][3]["group"] == "Ambience");
 			CHECK((*stats)["voiceCount"] == 0);
 			CHECK((*stats)["voiceCapacity"] == 64);
 			CHECK((*stats)["voices"].empty());

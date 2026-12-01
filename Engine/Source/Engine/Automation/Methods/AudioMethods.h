@@ -81,7 +81,7 @@ namespace Engine {
 		AudioTimeSource TimeSource = AudioTimeSource::Host;    // registry enum "AudioTimeSource"
 		uint32_t SampleRate = AudioSampleRate;
 		float MasterVolume = 1.0f;
-		std::vector<AudioGroupVolume> Groups{}; // Music, Sfx, Ui
+		std::vector<AudioGroupVolume> Groups{}; // Music, Sfx, Ui, Ambience
 		uint32_t VoiceCount = 0;
 		uint32_t VoiceCapacity = MaxAudioVoices;
 		uint32_t StolenVoices = 0;               // since the engine started (saturating)

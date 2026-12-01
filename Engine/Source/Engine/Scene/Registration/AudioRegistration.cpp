@@ -42,7 +42,8 @@ namespace Engine {
 		registry.Enum<AudioGroup>("AudioGroup", "The mixer group a sound plays in.")
 			.Entry(AudioGroup::Music, "Music", "Background music.")
 			.Entry(AudioGroup::Sfx, "Sfx", "Sound effects (the default).")
-			.Entry(AudioGroup::Ui, "Ui", "User-interface sounds.");
+			.Entry(AudioGroup::Ui, "Ui", "User-interface sounds.")
+			.Entry(AudioGroup::Ambience, "Ambience", "Environmental loops (surf, wind, rain, birds), with their own volume; held by the world pause.");
 
 		RegisterComponent<AudioSourceComponent>(registry, "AudioSource", "Plays an audio clip, optionally positioned at the entity.")
 			.Category("Audio")

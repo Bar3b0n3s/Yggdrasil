@@ -8454,6 +8454,8 @@ The mixer group a sound plays in.
 
 - `Ui`: User-interface sounds.
 
+- `Ambience`: Environmental loops (surf, wind, rain, birds), with their own volume; held by the world pause.
+
 ## AudioStreamMode
 
 Whether an imported audio clip decodes when it loads or streams while it plays.

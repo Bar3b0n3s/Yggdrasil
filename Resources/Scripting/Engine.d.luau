@@ -24,7 +24,7 @@ export type Attenuation = "None" | "Inverse" | "Linear" | "Exponential"
 export type AudioDeviceState = "None" | "Running" | "Recreating" | "Failed"
 
 -- The mixer group a sound plays in.
-export type AudioGroup = "Music" | "Sfx" | "Ui"
+export type AudioGroup = "Music" | "Sfx" | "Ui" | "Ambience"
 
 -- Whether an imported audio clip decodes when it loads or streams while it plays.
 export type AudioStreamMode = "Auto" | "Stream" | "Decode"

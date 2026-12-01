@@ -430,7 +430,7 @@ Param: none.
 | `timeSource` | `AudioTimeSource` | Who advances the voices. |
 | `sampleRate` | `UInt32` | The mixing rate in Hz (48000). |
 | `masterVolume` | `Float` | The master volume over every group. |
-| `groups` | `Array<AudioGroupVolume>` | The volumes of the Music, Sfx and Ui groups, in that order. |
+| `groups` | `Array<AudioGroupVolume>` | The volumes of the Music, Sfx, Ui and Ambience groups, in that order. |
 | `voiceCount` | `UInt32` | The live voices. |
 | `voiceCapacity` | `UInt32` | The most voices that play at once (64). |
 | `stolenVoices` | `UInt32` | Voices stopped to make room for a new one since the engine started. |

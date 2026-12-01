@@ -64,7 +64,7 @@ namespace Engine {
 			result.TimeSource = stats.TimeSource;
 			result.SampleRate = AudioSampleRate;
 			result.MasterVolume = audio->GetMasterVolume();
-			for (const AudioGroup group : std::array{ AudioGroup::Music, AudioGroup::Sfx, AudioGroup::Ui })
+			for (const AudioGroup group : std::array{ AudioGroup::Music, AudioGroup::Sfx, AudioGroup::Ui, AudioGroup::Ambience })
 				result.Groups.push_back(AudioGroupVolume{ .Group = group, .Volume = audio->GetGroupVolume(group) });
 			result.VoiceCount = stats.LiveVoices;
 			result.VoiceCapacity = stats.VoiceCapacity;
@@ -184,7 +184,7 @@ namespace Engine {
 			.Field("timeSource", &AudioStatsResult::TimeSource, "Who advances the voices.")
 			.Field("sampleRate", &AudioStatsResult::SampleRate, "The mixing rate in Hz (48000).")
 			.Field("masterVolume", &AudioStatsResult::MasterVolume, "The master volume over every group.")
-			.Field("groups", &AudioStatsResult::Groups, "The volumes of the Music, Sfx and Ui groups, in that order.")
+			.Field("groups", &AudioStatsResult::Groups, "The volumes of the Music, Sfx, Ui and Ambience groups, in that order.")
 			.Field("voiceCount", &AudioStatsResult::VoiceCount, "The live voices.")
 			.Field("voiceCapacity", &AudioStatsResult::VoiceCapacity, "The most voices that play at once (64).")
 			.Field("stolenVoices", &AudioStatsResult::StolenVoices, "Voices stopped to make room for a new one since the engine started.")

@@ -2896,6 +2896,7 @@ The mixer group a sound plays in.
 | `Music` | Background music. |
 | `Sfx` | Sound effects (the default). |
 | `Ui` | User-interface sounds. |
+| `Ambience` | Environmental loops (surf, wind, rain, birds), with their own volume; held by the world pause. |
 
 ### BodyType
 

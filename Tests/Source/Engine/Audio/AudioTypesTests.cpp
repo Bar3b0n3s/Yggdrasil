@@ -22,8 +22,9 @@ namespace Engine {
 			static_assert(AudioGroupToString(AudioGroup::Music) == "Music");
 			static_assert(AudioGroupToString(AudioGroup::Sfx) == "Sfx");
 			static_assert(AudioGroupToString(AudioGroup::Ui) == "Ui");
+			static_assert(AudioGroupToString(AudioGroup::Ambience) == "Ambience");
 			CHECK(AudioGroupToString(static_cast<AudioGroup>(AudioGroupCount)) == "Unknown");
-			CHECK(std::to_underlying(AudioGroup::Ui) + 1u == AudioGroupCount);
+			CHECK(std::to_underlying(AudioGroup::Ambience) + 1u == AudioGroupCount);
 		}
 
 		TEST_CASE("AudioTypes: the mixing format and limits are those of the architecture")

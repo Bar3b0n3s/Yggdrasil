@@ -118,7 +118,7 @@ namespace Engine {
 local clip = Assets.Load("Assets/Tone.wav")
 assert(clip)
 Audio.PlayOneShot(clip)
-for _, group in {"Music", "Sfx", "Ui"} do
+for _, group in {"Music", "Sfx", "Ui", "Ambience"} do
 assert(Audio.GetGroupVolume(group) == 1)
 Audio.SetGroupVolume(group, 0.5)
 assert(Audio.GetGroupVolume(group) == 0.5)
@@ -128,7 +128,7 @@ assert(Audio.GetGroupVolume("sfx") == 0.5)
 return true
 )");
 		const auto voices = fixture.Audio->GetVoices();
-		REQUIRE(voices.size() == 4);
+		REQUIRE(voices.size() == 5);
 		CHECK(std::ranges::count_if(voices, [](const auto& voice)
 		{
 			return !voice.Settings.Spatial && voice.Settings.Group == AudioGroup::Sfx && voice.Settings.Volume == 1;
@@ -136,7 +136,7 @@ return true
 		CHECK(std::ranges::count_if(voices, [](const auto& voice)
 		{
 			return voice.Settings.Spatial && voice.Settings.Volume == 0.25f && voice.Transform.Position == glm::vec3(1, 2, 3);
-		}) == 3);
+		}) == 4);
 		std::array<float, 1600> samples{};
 		REQUIRE(fixture.Audio->ReadFrames(samples));
 		CHECK(std::ranges::any_of(samples, [](float sample)

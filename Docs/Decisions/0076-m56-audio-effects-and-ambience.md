@@ -278,6 +278,91 @@ Today's values at `8338a426`; "M56" what it adds, counted on its branch. ADR 006
 - **Phase 10 neighbours.** `PlaySession.cpp` (M57's region is elsewhere), `BuiltinComponents.h` (every lander), `RenderAnnotations.cpp`: M56's regions are a few lines each, appended at a later merge.
 - **Hardening.** No fuzzed reader; the sharded ASan unit run gains about 40 cases; the soak sees the `Grotto`'s loads at the program's hardened gate.
 
+## The W56.1 record
+
+W56.1, the engine (Audio; CPU, device-less and Null-backend engines), on `milestone/m56` over main `de62c070` (engine
+0.10.0, phase 9 and ADR 0073's setup landed).
+
+- **The bit-identity digest first.** `Tests/Source/Engine/Audio/AudioEngineEffectsTests.cpp`'s fixed capture (four voices
+  in Music, Sfx and Ui: a looping 44.1 kHz stereo stream fading in, a pitched spatial voice moved and re-set, a looping
+  22,050 Hz PCM voice paused and resumed, a Ui voice stopped half-way; group, master and listener settings; tick-sized and
+  odd pulls, 46,454 frames) was built and run on the base before any engine change: XXH64 `0x18ae6f35196215f7`, with no
+  negative zero among its samples (log: `bin/Reviews/P10/scratch/M56-builder/base-digest-de62c070.log`). "AudioEngine:
+  voices without effects mix exactly as before effects existed" pins it.
+- **`Ambience`** (decision 3A) as decided: `AudioGroup::Ambience` = 3, `AudioGroupCount` 4, "Ambience", registered after
+  `Ui` with decision 3A's description. Every per-group array takes four: `AudioEngine.cpp`'s, `AudioSystem.cpp`'s
+  `AllAudioGroups` and `RecordedGroupVolumes` (W56.2 turns the latter into the `AudioMix`), `AudioMethods.cpp`'s list.
+  Tests that list the groups take the fourth on purpose: "AudioTypes: the enums name themselves with their registry
+  spelling", "AudioMethods: audio.stats reports the device, the groups and no voices in Edit mode" (four groups),
+  "GraphNodeLibrary: a statement's output read where it may not have run is incomplete, and an enum literal must be one of
+  its choices" (the registry's `AudioGroup` choices) and `test_audio.py`'s group list.
+- **verblib** (decision 5), vendored as decided: `Vendor/miniaudio/extras/nodes/ma_reverb_node/verblib.h` byte-identical at
+  its upstream path (SHA-256 `486ba61d414ab1bbb32060c05228a8563ad953e4b548e5b593e145cc126faf8a`, 27,704 bytes, git blob
+  `459b102d...`, fetched from the pinned commit and checked against GitHub's blob id), the local
+  `Vendor/miniaudio/verblib_implementation.c`, both in `premake5.lua`'s `files`; `VENDOR.md` gains the kept file, the
+  removed list's `ma_reverb_node` sources, the local addition, a "Reverb (M56)" section (licence, configuration, use,
+  warnings) and the update step. **The header lets a define size it:** `verblib_max_sample_rate_multiplier` is
+  `#ifndef`-guarded and sizes the struct's arrays, so decision 5's conditional applies: `Scripts/CheckBuildConfig.py`'s
+  miniaudio family names it and `VERBLIB_IMPLEMENTATION` (no define is set anywhere). `Scripts/Lint.py`'s
+  `banned-abi-macro` pattern is not extended (the ledger keeps `Lint.py` unchanged in phase 10); a first-party
+  `#define verblib_...` would need that rule, recorded here as the one gap. AGENTS.md's ABI list keeps `MA_NO_*` (the
+  ledger: no new family).
+- **The nodes** (`Audio/Private/AudioEffectNodes.{h,cpp}`), decisions 3B to 3D made exact:
+  - `AudioEffectMailbox<T>`, a single-writer, single-reader triple buffer (one `std::atomic<uint8_t>` holding the middle
+    slot's index and a fresh bit); `AudioFilterCommand {AudioFilterSettings Target; uint64_t RampFrames; uint32_t
+    ResetGeneration}` and `AudioReverbCommand` alike. A reset is a generation, so a reset is never lost when a later
+    request overwrites the slot before the node reads it; a node that sees a new generation clears its history and takes
+    the target at once (a request made after a reset and before the same flush is taken at once too).
+  - The main thread's side lives in each node object (`Request`, `Reset`, `Flush`; `Request` of the target the node
+    already goes to does nothing), the mixing thread's (the mailbox's reader, the DSP state) beside it; `FlushEffects`
+    flushes every node at each pull's start, after `FlushFaders`, and in `Update`.
+  - `AudioFilterProcessor`: two `Section`s (low-pass first), transposed direct form II in double per channel, RBJ at
+    Q = 1/√2 through `DetMath::SinCos`, the geometric ramp through `DetMath::Pow`, `AudioEffectBlockFrames` 32, each block
+    at the cutoff its end reaches; a ramp to off ends with the section off (exact copy, history cleared) at the first block
+    boundary after the ramp; denormal floor 1e-30 after every call; a non-finite output clears both histories, silences the
+    call and counts.
+  - `AudioVoiceNode` (1 in, 2 out, no flags), `AudioFilterNode` (1 in, 1 out), `AudioReverbNode` (1 in, 1 out,
+    `MA_NODE_FLAG_CONTINUOUS_PROCESSING`), each an `AudioNodeHeader<T>` (standard layout: `ma_node_base`, then the owner)
+    on the heap. The reverb: `verblib_initialize(48000, 2)`, dry 0, wet `1 / verblib_scalewet` (verblib's internal gain 1:
+    the "unity" of decision 3D), its four settings ramped linearly per 32-frame block, room size, damping and width through
+    verblib's setters when they change, the output scaled by `Wet` and exact zeros at a block whose wet is 0; a reset
+    re-runs `verblib_initialize` (it clears every buffer).
+  - **A voice's filter change ramps over `AudioEffectRampFrames`** (decision 3E names no ramp for it; a step would click).
+- **The graph** as decision 3B. **The attachment order is part of bit identity:** miniaudio mixes an input bus's
+  attachments newest first (the first one copied, the rest added), so `Initialize` attaches the reverb first and the
+  groups' filters in the order Ambience, Music, Sfx, Ui: Master mixes Ui, Sfx and Music as before, then Ambience and the
+  reverb. Every group now sends frames (its filter pads silence) and the reverb always does, so a negative zero reaching
+  Master becomes positive; the base capture holds none. A group's ma_sound_group is created at the engine's endpoint and
+  moved to its filter; a voice's sound is created with `ma_sound_init_ex` attached to its node (`pInitialAttachment`).
+  A two-output node is processed once per period and read whole by both paths only while every period is at most a node's
+  cache (480 frames): the engine's pulls are (480-frame chunks) and so are the device's reads below Master's own 480-frame
+  processing.
+- **Start frames** as decision 3E, seeked on the data source (`ma_data_source_seek_to_pcm_frame`) rather than with
+  `ma_sound_seek_to_pcm_frame`, which runs on the mixing thread and sets the sound's clock to the frame (the clock a fade
+  counts). Under deterministic decoding a streamed voice's seek job runs in `PlayVoice`, so the stream's first mixed frame
+  is the start frame; under threaded decoding the job thread runs it (decision 1's §6 row stands, not measured in a
+  windowed run). **"First mixed frame" made exact:** miniaudio's linear resampler (every voice resamples, at pitch 1 too)
+  outputs its zero history first, so a voice started at frame 0 mixes frame n of its clip at output frame n + 1; a voice
+  started at F mixes as that voice shifted by F, frame F at its output frame 1, bit for bit (the case compares both, decoded
+  and streamed).
+- **Observed, not M56's:** miniaudio's sound node drops the last read of a once-played clip's data source (it marks the
+  sound at its end and returns before processing what it read, `ma_engine_node_process_pcm_frames__sound`), so a
+  once-played clip loses up to a processing cache of its end, and a clip shorter than the cache plays nothing (a 480-frame
+  click was silent; looping it plays). It is the base's behaviour (no M56 change reaches the sound node), recorded for
+  the lead; the impulse case plays a 4,800-frame burst.
+- **API** as decision 3E: the three structs, `MakeDefaultAudioMix()` (constexpr), the constants and
+  `AudioEffectRampFrames` in `AudioTypes.h`; `SetMix` checks the whole mix first; `SetGroupVolume` and `SetGroupSend` set
+  the send bus's volume (volume × send). `audio.stats`' `groups` lists the fourth group (its description says so); its new
+  fields are W56.2's.
+- **Documents:** the engine's header comments (`AudioTypes.h`, `AudioEngine.h` "Effects") and the regenerated references
+  (`AudioGroup`'s `Ambience` in the registry, the Luau alias and the method's description) land here; Architecture, the
+  Roadmap, the Backlog and the skills follow in W56.3, as decision 2 places them. The feature suite's gate 1b is red
+  (`AudioGroup::Ambience` uncovered) until W56.3's scaffold (decision 7).
+- **Runs:** the Debug Tests and Editor builds; the miniaudio vendor project in Release and Dist (verblib compiles without
+  warnings in all three); the unit cases `*Audio*`, `GraphNodeLibrary*`, `PlaySession*`, `EditorPlayController*`,
+  `SessionScripting*` and `SessionMusic*`; the Debug unit suite unfiltered (W56.1 touches Scene); `CheckBuildConfig.py`,
+  `Lint.py`, `Format.py --check`, `GenerateDocs.py --check`. `test_audio.py` (its group list) runs with W56.2's case.
+
 ## Before milestone completion
 
 - [ ] W56.1 committed; [ ] the lead's review pass taken and every finding fixed.

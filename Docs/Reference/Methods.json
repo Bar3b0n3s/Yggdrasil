@@ -1720,7 +1720,7 @@
 						"type": "number"
 					},
 					"groups": {
-						"description": "The volumes of the Music, Sfx and Ui groups, in that order.",
+						"description": "The volumes of the Music, Sfx, Ui and Ambience groups, in that order.",
 						"type": "array",
 						"items": {
 							"$ref": "#/$defs/AudioGroupVolume"
@@ -1784,7 +1784,7 @@
 						"properties": {
 							"group": {
 								"description": "The group.",
-								"enum": ["Music", "Sfx", "Ui"]
+								"enum": ["Music", "Sfx", "Ui", "Ambience"]
 							},
 							"volume": {
 								"description": "Its linear volume.",
@@ -1811,7 +1811,7 @@
 							},
 							"group": {
 								"description": "The mixer group it plays in.",
-								"enum": ["Music", "Sfx", "Ui"]
+								"enum": ["Music", "Sfx", "Ui", "Ambience"]
 							},
 							"volume": {
 								"description": "Its linear volume.",
@@ -5309,7 +5309,7 @@
 							},
 							"Group": {
 								"description": "The mixer group the sound plays in.",
-								"enum": ["Music", "Sfx", "Ui"]
+								"enum": ["Music", "Sfx", "Ui", "Ambience"]
 							}
 						},
 						"additionalProperties": false
@@ -11682,7 +11682,7 @@
 							},
 							"Group": {
 								"description": "The mixer group the sound plays in.",
-								"enum": ["Music", "Sfx", "Ui"]
+								"enum": ["Music", "Sfx", "Ui", "Ambience"]
 							}
 						},
 						"additionalProperties": false
@@ -25060,7 +25060,7 @@
 							},
 							"Group": {
 								"description": "The mixer group the sound plays in.",
-								"enum": ["Music", "Sfx", "Ui"]
+								"enum": ["Music", "Sfx", "Ui", "Ambience"]
 							}
 						},
 						"additionalProperties": false
