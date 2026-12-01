@@ -69,9 +69,9 @@
 //   (canonical entity, layer, firing) order, reach the listener (SetEventListener: the session's ScriptEngine in Play;
 //   none in Simulate) as AnimationEventRecords. So every callback reads every Animator's new pose and every attachment
 //   at it, and what a callback changes (a clip started, an Animator destroyed, disabled or created, a bone switched)
-//   takes effect from the next tick whatever the entities' order. An event whose entity an earlier callback of the dispatch destroyed (pending destruction)
-//   or disabled is dropped, as physics drops a callback whose Self is gone; the dispatch walks its own list, so a callback's
-//   Scene.CreateEntity never invalidates it.
+//   takes effect from the next tick whatever the entities' order. An event whose entity an earlier callback of the
+//   dispatch destroyed (pending destruction) or disabled is dropped, as physics drops a callback whose Self is gone; the
+//   dispatch walks its own list, so a callback's Scene.CreateEntity never invalidates it.
 // An entity with neither an Animator nor a BoneAttachment is never touched: a scene without them adds no runtime component,
 // writes nothing and hashes as before (decision 29's live guard; the attaching pass runs only while the scene holds a
 // BoneAttachment, or the state of one it attached before).

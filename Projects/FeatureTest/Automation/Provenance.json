@@ -7300,7 +7300,7 @@
 		},
 		{
 			"Path": "Assets/Tests/AnimationIk/AnimationIk.test.luau",
-			"XXH64": "d77eb028e87d2caa",
+			"XXH64": "031c09077792bf10",
 			"Method": "script.write",
 			"RequestId": 11,
 			"Client": "batch",
@@ -9140,7 +9140,7 @@
 		},
 		{
 			"Path": "Assets/Tests/Replays/AnimationIk.replay",
-			"XXH64": "52ef934de95f0610",
+			"XXH64": "bc7fb42fdc6acd5c",
 			"Method": "test.run",
 			"RequestId": 4,
 			"Client": "batch",

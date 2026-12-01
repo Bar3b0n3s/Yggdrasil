@@ -421,7 +421,7 @@
 	"Expect": [
 		{
 			"Tick": 230,
-			"Luau": "local walker = Scene.FindByPath(\"/Walker\").Transform.WorldPosition\nlocal visitor = Scene.FindByPath(\"/Visitor\").Transform.WorldPosition\nlocal look = Scene.FindByPath(\"/Goat/Armature\").AnimatorIk.LookDirection\nreturn walker.x > -5.5 and visitor.x > 4.4 and look.x > 0.5"
+			"Luau": "local walker = Scene.FindByPath(\"/Walker\").Transform.WorldPosition\nlocal visitor = Scene.FindByPath(\"/Visitor\").Transform.WorldPosition\nlocal look = Scene.FindByPath(\"/Goat/Armature\").AnimatorIk.LookDirection\nreturn walker.x > -5.5 and visitor.x > 4.4 and look.x > 0.7"
 		}
 	],
 	"Checkpoints": [

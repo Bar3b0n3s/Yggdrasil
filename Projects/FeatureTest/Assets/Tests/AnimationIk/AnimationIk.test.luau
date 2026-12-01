@@ -217,6 +217,19 @@ return Test.Suite("AnimationIk", function()
 		grip = Find("/Cart/Wheel/GripL").Transform.WorldPosition
 		Test.WaitTicks(1)
 		Test.Expect(vector.magnitude(Joint(DRIVER, "HandL") - grip) <= MILLIMETRE, "back on the grip")
+		-- The rotation weight turns the hand toward its goal's rotation (the grip's: the limb's Rotation is the identity) a
+		-- part of the way at 0.25 and all of it at 1; each grip rotation read before the tick that solves on it.
+		local turned = {}
+		for _, rotationWeight in { 0, 0.25, 1 } do
+			driver:SetLimbWeight(1, 1, rotationWeight)
+			local gripRotation = Find("/Cart/Wheel/GripL").Transform.WorldRotation
+			Test.WaitTicks(1)
+			local _, hand = Joint(DRIVER, "HandL")
+			table.insert(turned, RotationDegrees(hand:Inverse() * gripRotation))
+		end
+		Test.Expect(turned[2] < turned[1] - 1 and turned[2] > turned[3] + 1,
+			`RotationWeight 0.25 turns the hand a part of the way ({turned[1]}, {turned[2]}, {turned[3]} degrees)`)
+		Test.Expect(turned[3] < 0.5, "RotationWeight 1 turns it all the way")
 
 		local goat = Ik(GOAT)
 		goat:SetLookAt(nil)
@@ -233,6 +246,11 @@ return Test.Suite("AnimationIk", function()
 		goat:SetLookAt(Find("/Visitor"), 0.5)
 		Test.ExpectNear(goat.LookAt.Weight, 0.5, 1e-6)
 		Test.ExpectEqual((goat.LookAt.Target :: Entity).Name, "Visitor")
+		-- At weight 0.5 the head turns a part of the way from its animated forward (+Z) to the Visitor, about 39 degrees round.
+		Test.WaitTicks(30)
+		local toVisitor = Find("/Visitor").Transform.WorldPosition - Joint(GOAT, "Head")
+		Test.Expect(Degrees(HeadForward(), toVisitor) > 5 and Degrees(HeadForward(), vector.create(0, 0, 1)) > 5,
+			"at weight 0.5 the head turns a part of the way")
 	end)
 
 	Test.Case("the world pause holds the solved pose and the state", function()
