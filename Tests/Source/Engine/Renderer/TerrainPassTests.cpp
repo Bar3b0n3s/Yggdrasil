@@ -931,6 +931,9 @@ namespace Engine {
 		// through F0. A flat terrain seen straight down, its one layer's 1 x 1 base colour map red: drawn by the eight-layer
 		// surface (the layer Triplanar, never steep here), SceneRoughness's word 0 (the prefiltered radiance's multiplier, which
 		// F0 colours, and the roughness) is the four-layer surface's, red with the layer metallic and grey (F0 0.04) without.
+		// Then a dielectric red layer and a metallic green one weighed half and half (the M54 recheck's finding 1): F0 is
+		// lerp(0.04, the blend of both base colours, 0.5), its red and green alike (0.27), as the four-layer surface writes it,
+		// where a rule sampling only the metallic layer's base colour would leave its red at 0.045.
 		TEST_CASE("TerrainPass: an eight-layer terrain's prepass writes the four-layer surface's specular inputs, a metallic layer's base colour included"
 			* doctest::test_suite(Test::GpuSuite))
 		{
@@ -938,19 +941,36 @@ namespace Engine {
 			ENGINE_REQUIRE_GPU(gpu);
 			Test::SceneRendererIntegrationFixture fixture(gpu, 64, 64);
 			constexpr AssetHandle RedHandle{ 0x9b30 };
+			constexpr AssetHandle GreenHandle{ 0x9b31 };
+			constexpr AssetHandle HalvesHandle{ 0x9b32 };
 			fixture.Assets().Publish(HeightfieldHandle, CreateRef<HeightfieldData>(MakeFlatHeightfield(65, 1000)));
 			fixture.Assets().Publish(RedHandle, MakeSplatMap(1, 1, [](uint32_t /*x*/, uint32_t /*y*/)
 			{
 				return glm::u8vec4(230, 26, 26, 255);
 			}));
+			fixture.Assets().Publish(GreenHandle, MakeSplatMap(1, 1, [](uint32_t /*x*/, uint32_t /*y*/)
+			{
+				return glm::u8vec4(26, 230, 26, 255);
+			}));
+			// Layers 0 and 1 weighed half and half.
+			fixture.Assets().Publish(HalvesHandle, MakeSplatMap(1, 1, [](uint32_t /*x*/, uint32_t /*y*/)
+			{
+				return glm::u8vec4(128, 128, 0, 0);
+			}));
 			RenderSnapshot snapshot = MakeTerrainSnapshot(fixture, RenderProjection::Orthographic, glm::vec3(16.0f, 20.0f, 16.0f),
 				glm::vec3(16.0f, 0.0f, 16.0f), 60.0f, 8.0f, 32.0f, 4.0f);
-			const AssetHandle red = RedHandle;
-			// Word 0's four bytes at the image's centre: the multiplier's red, green and blue, and the sampled roughness.
-			const auto render = [&gpu, &fixture, &snapshot, red](bool triplanar, float metallic)
+			const auto layer = [](AssetHandle baseColor, float metallic, bool triplanar)
 			{
-				snapshot.Terrains.front().Layers = { TerrainLayerItem{
-					.BaseColorMap = red, .Tint = glm::vec3(1.0f), .Tiling = 4.0f, .Roughness = 0.5f, .Metallic = metallic, .Triplanar = triplanar } };
+				return TerrainLayerItem{
+					.BaseColorMap = baseColor, .Tint = glm::vec3(1.0f), .Tiling = 4.0f, .Roughness = 0.5f, .Metallic = metallic, .Triplanar = triplanar
+				};
+			};
+			// Word 0's four bytes at the image's centre: the multiplier's red, green and blue, and the sampled roughness.
+			const auto render = [&gpu, &fixture, &snapshot](std::vector<TerrainLayerItem> layers, AssetHandle splatMap)
+			{
+				TerrainItem& terrain = snapshot.Terrains.front();
+				terrain.Layers = std::move(layers);
+				terrain.SplatMap = splatMap;
 				snapshot.FrameIndex += 1;
 				fixture.Submit(snapshot);
 				Readback readback(gpu.GetDevice());
@@ -967,14 +987,18 @@ namespace Engine {
 				for (glm::length_t channel = 0; channel < 4; ++channel)
 					CHECK(std::abs(eight[channel] - four[channel]) <= 1);
 			};
-			const glm::ivec4 metallicFour = render(false, 1.0f);
-			const glm::ivec4 metallicEight = render(true, 1.0f);
+			const glm::ivec4 metallicFour = render({ layer(RedHandle, 1.0f, false) }, AssetHandle());
+			const glm::ivec4 metallicEight = render({ layer(RedHandle, 1.0f, true) }, AssetHandle());
 			CHECK(metallicFour.x > metallicFour.y + 100);
 			checkSame(metallicEight, metallicFour);
-			const glm::ivec4 dielectricFour = render(false, 0.0f);
-			const glm::ivec4 dielectricEight = render(true, 0.0f);
+			const glm::ivec4 dielectricFour = render({ layer(RedHandle, 0.0f, false) }, AssetHandle());
+			const glm::ivec4 dielectricEight = render({ layer(RedHandle, 0.0f, true) }, AssetHandle());
 			CHECK(std::abs(dielectricFour.x - dielectricFour.y) <= 1);
 			checkSame(dielectricEight, dielectricFour);
+			const glm::ivec4 blendFour = render({ layer(RedHandle, 0.0f, false), layer(GreenHandle, 1.0f, false) }, HalvesHandle);
+			const glm::ivec4 blendEight = render({ layer(RedHandle, 0.0f, true), layer(GreenHandle, 1.0f, false) }, HalvesHandle);
+			CHECK(std::abs(blendFour.x - blendFour.y) <= 1);
+			checkSame(blendEight, blendFour);
 		}
 
 		// A terrain's constant buffer or a chunk mesh's buffer that cannot be created (out of memory) leaves that terrain or chunk

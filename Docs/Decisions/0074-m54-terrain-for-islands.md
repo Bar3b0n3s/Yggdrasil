@@ -575,13 +575,19 @@ The lead's decision of 2026-12-01 (the W54.4 record's open item): `terrain/Layer
   - `Format.py --check` and `Lint.py` on the whole tree last (`format-check.log`, `lint.log`).
   - The interleaved part's checkpoint: under one hold of the GPU lock (`w5/chain_perf.py`), Perf.py `--only terrain` once (`perf-interleaved.log`) and automation `test_perf`, 39 passed (`automation-perf.log`), and 39 again after the step's review fixes (`automation-perf2.log`); then `Format.py --check` and `Lint.py` on the whole tree last (`format-check2.log`; `lint2.log` found one line of the new test at 124 columns, re-wrapped, and `lint3.log` passed).
 
+### The last fixes' recheck
+
+The lead's recheck of `ebc23a9e` and `d97469d1` (`bin/Reviews/P10/M54-lastfixes-review.md`): approved, 0 blocker, 0 major, 0 minor, 1 nit, fixed in one checkpoint.
+
+1. **Nit: the new gpu case could not tell the blended-Metallic rule from a per-layer one.** "TerrainPass: an eight-layer terrain's prepass writes the four-layer surface's specular inputs, a metallic layer's base colour included" drew one layer, metallic or not, so a prepass sampling a layer's base colour only where its own Metallic is above 0 passed it too. The case adds a third pair of renders: a dielectric red layer and a metallic green one weighed half and half (a 1 x 1 splat map of 128 and 128), the red layer `Triplanar` for the eight-layer surface. The four-layer surface's F0 is lerp(0.04, the blend of both base colours, 0.5), its red and green alike (0.27), and the eight-layer surface's `SceneRoughness` word 0 must match it within 1 (a per-layer rule leaves F0's red at 0.045). **Proof:** with the rule made per layer (`sampling.BaseColor = withBaseColor` and each base colour sample under `sampling.BaseColor || LayerSurfaces[layer].y > 0`), the case alone at Vulkan 1.4 failed 1 of 1, only the blend's check: word 0 (11, 59, 11, 128) against the four-layer surface's (65, 65, 17, 128) (`w5/logs/gpu-blend-nofix.log`); with the rule restored and the Debug shaders rebuilt, it passed at Vulkan 1.4 and 1.3 (`gpu-blend.log`). `w5/chain_blend.py` ran both under one hold of the GPU lock; then `Format.py`, which put the new `TerrainLayerItem` initializer's closing brace on its own line (whitespace only, after the runs), `Format.py --check` and `Lint.py` on the whole tree last (`format3.log`, `format-check3.log`, `lint4.log`).
+
 ## Before milestone completion
 
 - [x] W54.1 committed; [x] the lead's review pass taken and every finding fixed.
 - [x] W54.2 committed; [x] the lead's review pass taken and every finding fixed.
 - [x] W54.3 committed; [x] the lead's review pass taken and every finding fixed.
 - [x] W54.4 committed (`terrain/Layers8/gpuCostMs`: the Layers8 fix); [x] the lead's review pass taken and every finding fixed.
-- [x] The Layers8 fix committed, with the W54.4 review's fixes, and Perf.py's terrain part interleaved; [ ] the lead's recheck of M54's last fix commits.
+- [x] The Layers8 fix committed, with the W54.4 review's fixes, and Perf.py's terrain part interleaved; [x] the lead's recheck of M54's last fix commits, its one finding fixed.
 - [ ] The landing: last in phase 10's batch (M55, M56, M57, M58, M54), its merge's adaptations (decision 7) and the merge review's findings fixed, `EngineVersionString` 0.11.0, FeatureTest regenerated, RollingBall's upgrade and three replays re-recorded with provenance and audited, every golden but the three new byte-identical against main's build, `CI.py --require-clang-cl` green, main fast-forwarded and pushed.
 - [ ] Architecture, the Roadmap, the skills, the Backlog (`:354` narrowed, `:355` and `:424` closed, `:98` narrowed, `:467` extended, the new §2 and §6 rows) and the generated references describe what landed.
 - [ ] S05's "How the game will check it" mapped to the cases, suites and metrics above, and reported to the Skerries session through the product owner, with the corrections above and the re-hash of its scenes (ADR 0060 decision 6).
