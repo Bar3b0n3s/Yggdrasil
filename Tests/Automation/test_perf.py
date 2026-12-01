@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import json
 import math
+import statistics
 import sys
 import tempfile
 import unittest
@@ -28,9 +29,36 @@ def capture_document(**changes: object) -> dict[str, object]:
         "host": {"system": "windows", "machine": "x86_64", "device": "Test", "deviceClass": "test-1x",
                  "renderer": "vulkan"},
         "metrics": [perf.metric_to_json(perf.summarize("playCopy/1000Entities", "ms", [12.0]))],
-        "scenes": [], "warnings": []}
+        "gpuState": None, "scenes": [], "warnings": []}
     capture.update(changes)
     return capture
+
+
+def game_stats(rows: dict[str, float | None]) -> dict[str, Any]:
+    """A stats.get result whose game view's completed GPU frame timed `rows` (a None row is listed, not timed)."""
+    passes = [{"name": name, "gpuAvailable": ms is not None, "gpuMilliseconds": ms or 0.0} for name, ms in rows.items()]
+    return {"views": [{"name": "game", "gpuAvailable": True, "passes": passes}]}
+
+
+def samples(*pairs: tuple[float, float | None]) -> list[perf.GpuSample]:
+    """GPU samples of (value, reference) pairs."""
+    return [perf.GpuSample(value=value, reference=reference) for value, reference in pairs]
+
+
+# Recorded traces (the lead's investigation after phase 9's landing, bin/Reviews/P9/scratch/perf-bisect/, run land-1
+# on nvidia-62x: each single-tick look sample's game-view rows): water/Ocean/gpuMs's WaterRefraction and Water rows with
+# the frame's Bloom row, six samples reading Bloom at 0.06 ms and ten at 0.58 ms, the run's clock log showing the GPU
+# between P4 (memory at 9001 MHz) and P8 (405 MHz); and sky/Static/gpuMs's SkyLuts, SkyIbl and Sky rows, all in P8.
+RECORDED_OCEAN = [(0.11491, 3.56246, 0.58483), (0.11357, 2.47731, 0.58374), (0.11808, 2.47226, 0.57885),
+                  (0.11696, 3.53574, 0.57946), (0.02627, 0.55232, 0.06045), (0.02646, 0.55248, 0.06058),
+                  (0.36515, 2.92368, 0.58886), (0.11827, 2.49626, 0.58704), (0.26509, 3.41638, 0.5879),
+                  (0.11789, 2.50403, 0.5839), (0.11437, 3.58822, 0.58131), (0.11389, 2.4865, 0.57594),
+                  (0.02646, 0.55472, 0.05987), (0.02662, 0.55318, 0.06045), (0.02669, 0.5567, 0.05981),
+                  (0.02816, 0.60323, 0.0601)]
+RECORDED_STILL_SKY = [(0.01242, 0.02938, 0.63309, 0.24189), (0.01091, 0.02765, 0.14522, 0.18899),
+                      (0.01094, 0.02902, 0.14218, 0.1943), (0.01104, 0.02717, 0.13699, 0.19075),
+                      (0.01155, 0.02922, 0.14016, 0.19232), (0.01139, 0.02739, 0.11405, 0.18899),
+                      (0.01088, 0.02592, 0.2912, 0.51251), (0.01142, 0.02682, 0.13517, 0.19133)]
 
 
 class PerfTests(unittest.TestCase):
@@ -76,7 +104,7 @@ class PerfTests(unittest.TestCase):
             self.assertEqual(json.loads(text), capture)
             self.assertNotIn("\r", text)
             self.assertEqual(perf.read_perf_report(path), capture)
-            path.write_text(json.dumps({**capture, "version": 2}), encoding="utf-8")
+            path.write_text(json.dumps({**capture, "version": 1}), encoding="utf-8")  # before gpuState
             with self.assertRaises(ValueError):
                 perf.read_perf_report(path)
 
@@ -105,6 +133,19 @@ class PerfTests(unittest.TestCase):
                 capture_document(scenes=[headless, scene]),
                 capture_document(scenes=[{key: value for key, value in scene.items() if key != "memory"}]),
                 capture_document(warnings=[1]),
+                {key: value for key, value in capture.items() if key != "gpuState"},
+                capture_document(gpuState={"fastMs": 0.06, "limitMs": 0.09, "metrics": []}),
+                capture_document(gpuState={"referencePass": "Bloom", "fastMs": "fast", "limitMs": 0.09,
+                                           "metrics": []}),
+                capture_document(gpuState={"referencePass": "Bloom", "fastMs": 0.06, "limitMs": True, "metrics": []}),
+                capture_document(gpuState={"referencePass": "Bloom", "fastMs": 0.06, "metrics": []}),
+                capture_document(gpuState={"referencePass": "Bloom", "fastMs": 0.06, "limitMs": 0.09, "metrics": [
+                    {**perf.gpu_state_to_json(perf.GpuState("a", 4, 4, 0.06, True)), "name": 7}]}),
+                capture_document(gpuState={"referencePass": "Bloom", "fastMs": 0.06, "limitMs": 0.09,
+                                           "metrics": [{"name": "b"}]}),
+                capture_document(gpuState={"referencePass": "Bloom", "fastMs": 0.06, "limitMs": 0.09, "metrics": [
+                    perf.gpu_state_to_json(perf.GpuState("b", 4, 4, 0.06, True)),
+                    perf.gpu_state_to_json(perf.GpuState("a", 4, 4, 0.06, True))]}),
             ]
             for document in malformed:
                 with self.subTest(document=document):
@@ -135,6 +176,140 @@ class PerfTests(unittest.TestCase):
         self.assertEqual(sum(1 for op in Perf.ssr_floor_ops() if op["params"]["name"].startswith("Tile")), 35)
         self.assertEqual(perf.BUDGETS["fog/Fog/gpuCostMs"], 0.5)
 
+    def test_a_slow_state_sample_is_detected_on_recorded_traces(self) -> None:
+        # ADR 0073 decision 1 item 3 (p10s-perf): every GPU sample carries its frame's Bloom row, the capture's lowest
+        # reading of it is the reference's fast value, and a sample whose reference reads above 1.5 times it was taken
+        # in a slow power state. The recorded water trace mixes both states: its P8 samples are detected and dropped,
+        # and the median of the kept ones is the P4 state's, where the all-sample median followed the P8 majority.
+        def view(rows: dict[str, float]) -> dict[str, Any]:
+            return Perf.game_view(game_stats({**rows, "Tonemap": 0.045}))
+
+        ocean = [Perf.gpu_sample(view({"WaterRefraction": refraction, "Water": water, "Bloom": bloom}),
+                                 Perf.WATER_OCEAN_PASSES) for refraction, water, bloom in RECORDED_OCEAN]
+        still = [Perf.gpu_sample(view({"SkyLuts": luts, "SkyIbl": ibl, "Sky": sky, "Bloom": bloom}),
+                                 Perf.SKY_STATIC_PASSES) for luts, ibl, sky, bloom in RECORDED_STILL_SKY]
+        self.assertEqual(perf.GPU_REFERENCE_PASS, "Bloom")
+        self.assertEqual(perf.GPU_SLOW_RATIO, 1.5)
+        fast = perf.reference_fast_value(ocean + still)
+        self.assertEqual(fast, 0.05981)
+        detected = [sample for sample in ocean if not perf.in_working_state(sample, fast)]
+        self.assertEqual(len(detected), 10)
+        self.assertTrue(all(sample.reference > 0.5 for sample in detected))
+        used, baseline, state = perf.judge_gpu_samples(Perf.WATER_OCEAN_METRIC, ocean, fast)
+        self.assertEqual(baseline, [])
+        self.assertEqual((state.samples, state.kept, state.working), (16, 6, True))
+        self.assertAlmostEqual(statistics.median(sample.value for sample in used), 0.58049, places=5)
+        self.assertGreater(statistics.median(sample.value for sample in ocean), 2.4)
+        self.assertAlmostEqual(state.reference_median, 0.060275)
+        # A metric none of whose samples is in the working state is flagged, its median of all its samples.
+        used, _, state = perf.judge_gpu_samples(Perf.SKY_STATIC_METRIC, still, fast)
+        self.assertEqual((state.samples, state.kept, state.working), (8, 0, False))
+        self.assertEqual(used, still)
+
+    def test_the_working_state_rule_needs_a_reference_reading_and_enough_kept_samples(self) -> None:
+        fast = 0.06
+        self.assertTrue(perf.in_working_state(perf.GpuSample(1.0, 0.09), fast))  # exactly 1.5 times: kept
+        self.assertFalse(perf.in_working_state(perf.GpuSample(1.0, 0.0901), fast))
+        self.assertFalse(perf.in_working_state(perf.GpuSample(1.0, None), fast))  # a frame without the row
+        self.assertFalse(perf.in_working_state(perf.GpuSample(1.0, 0.06), None))  # a capture without a reading
+        # The fast value is the lowest positive finite reading; none without one.
+        self.assertEqual(perf.reference_fast_value(samples((1.0, None), (1.0, 0.0), (1.0, math.nan), (1.0, 0.07),
+                                                           (1.0, 0.065))), 0.065)
+        self.assertIsNone(perf.reference_fast_value(samples((1.0, None))))
+        # GPU_MIN_KEPT kept samples make the working state's median; fewer flag the metric, all its samples used.
+        minimum = perf.GPU_MIN_KEPT
+        mixed = samples(*([(1.0, 0.06)] * minimum + [(5.0, 0.6)] * (minimum + 1)))
+        used, _, state = perf.judge_gpu_samples("m", mixed, fast)
+        self.assertEqual([sample.value for sample in used], [1.0] * minimum)
+        self.assertTrue(state.working)
+        few = mixed[1:]
+        used, _, state = perf.judge_gpu_samples("m", few, fast)
+        self.assertEqual(used, few)
+        self.assertEqual((state.kept, state.working), (minimum - 1, False))
+        self.assertAlmostEqual(state.reference_median, 0.6)
+        # A cost metric's baseline is judged alike: working only when both sides keep enough.
+        used, baseline, state = perf.judge_gpu_samples("c", mixed, fast, baseline=mixed)
+        self.assertEqual((len(used), len(baseline), state.samples, state.kept, state.working),
+                         (minimum, minimum, 2 * len(mixed), 2 * minimum, True))
+        used, baseline, state = perf.judge_gpu_samples("c", mixed, fast, baseline=few)
+        self.assertEqual((used, baseline, state.working), (mixed, few, False))
+
+    def test_a_gpu_sample_is_the_frame_of_a_run_of_rendered_ticks_with_its_reference(self) -> None:
+        # Each sample is a play.step of LOOK_SAMPLE_TICKS rendered ticks, longer than the two frames in flight that
+        # stats.get's GPU times trail the last frame by, so they are of a frame of the run; it carries the frame's
+        # Bloom row (None when the frame has none). A turning sky's sample comes only from a frame that relit the
+        # volume.
+        class FakeEditor:
+            def __init__(self, frames: list[dict[str, Any]]) -> None:
+                self.frames = frames
+                self.steps: list[dict[str, Any]] = []
+
+            def call(self, method: str, params: dict[str, Any], timeout: float) -> dict[str, Any]:
+                if method == "play.step":
+                    self.steps.append(params)
+                return self.frames[(len(self.steps) - 1) % len(self.frames)] if method == "stats.get" else {}
+
+        self.assertGreater(Perf.LOOK_SAMPLE_TICKS, 2)
+        relit = game_stats({"SkyLuts": 0.004, "SkyIbl": 0.125, "ProbeRelight": 0.003, "Sky": 0.065, "Bloom": 0.06})
+        unlit = game_stats({"SkyLuts": 0.004, "SkyIbl": 0.007, "ProbeRelight": None, "Sky": 0.065, "Bloom": 0.06})
+        bloomless = game_stats({"SkyLuts": 0.004, "SkyIbl": 0.125, "ProbeRelight": 0.003, "Sky": 0.065})
+        editor = FakeEditor([relit, unlit, bloomless])
+        capture = Perf.Capture(Console(json_mode=True), engine_client, "vulkan")
+        taken, _ = capture.look_samples(editor, Perf.SKY_TURNING_PASSES, Perf.SKY_TURNING_REQUIRED)
+        self.assertEqual(editor.steps, [{"ticks": Perf.LOOK_SAMPLE_TICKS, "render": "Every"}] * Perf.LOOK_SAMPLES)
+        unlit_frames = len(range(1, Perf.LOOK_SAMPLES, 3))
+        self.assertEqual(len(taken), Perf.LOOK_SAMPLES - unlit_frames)
+        self.assertEqual([sample.reference for sample in taken[:2]], [0.06, None])
+        self.assertAlmostEqual(taken[0].value, 0.197)
+        # The still sky requires nothing: every frame is a sample.
+        editor = FakeEditor([relit, unlit, bloomless])
+        taken, _ = capture.look_samples(editor, Perf.SKY_STATIC_PASSES)
+        self.assertEqual(len(taken), Perf.LOOK_SAMPLES)
+
+    def test_the_capture_judges_its_gpu_metrics_once_every_part_has_run(self) -> None:
+        # The reference's fast value is the capture's lowest reading, from any metric (here the water's); each metric
+        # keeps its working-state samples, a flagged one warns, and the fog's cost is its kept samples less its kept
+        # baseline's median. Perf.json's gpuState names each metric's samples, kept samples and reference median.
+        capture = Perf.Capture(Console(json_mode=True), engine_client, "vulkan")
+        self.assertIsNone(capture.finish_gpu_metrics())
+        ocean = samples(*((refraction + water, bloom) for refraction, water, bloom in RECORDED_OCEAN))
+        still = samples(*((luts + ibl + sky, bloom) for luts, ibl, sky, bloom in RECORDED_STILL_SKY))
+        fogged = samples(*([(1.25, 0.062)] * 4 + [(3.0, 0.2)] * 2))
+        clear = samples(*([(1.0, 0.061)] * 5 + [(2.5, 0.19)]))
+        capture.gpu_metric(Perf.WATER_OCEAN_METRIC, ocean)
+        capture.gpu_metric(Perf.SKY_STATIC_METRIC, still, ", a detail")
+        capture.gpu_metrics.append(Perf.GpuMetricSamples("fog/Fog/gpuCostMs", fogged, baseline=clear))
+        capture.gpu_metric(Perf.MIRROR_METRIC, [])
+        state = capture.finish_gpu_metrics()
+        medians = {metric.name: metric.median for metric in capture.metrics}
+        self.assertAlmostEqual(medians[Perf.WATER_OCEAN_METRIC], 0.58049, places=5)
+        self.assertAlmostEqual(medians["fog/Fog/gpuCostMs"], 0.25)
+        self.assertAlmostEqual(medians[Perf.SKY_STATIC_METRIC], statistics.median(sample.value for sample in still))
+        self.assertNotIn(Perf.MIRROR_METRIC, medians)
+        self.assertEqual(len(capture.warnings), 2)
+        self.assertIn(f"{Perf.MIRROR_METRIC}: the game view reported no GPU times", capture.warnings[0])
+        self.assertIn(f"{Perf.SKY_STATIC_METRIC}: 0 of its 8 samples", capture.warnings[1])
+        self.assertEqual((state["referencePass"], state["fastMs"]), ("Bloom", 0.05981))
+        self.assertAlmostEqual(state["limitMs"], 1.5 * 0.05981)
+        self.assertEqual([(entry["name"], entry["samples"], entry["kept"], entry["working"])
+                          for entry in state["metrics"]],
+                         [("fog/Fog/gpuCostMs", 12, 9, True), (Perf.SKY_STATIC_METRIC, 8, 0, False),
+                          (Perf.WATER_OCEAN_METRIC, 16, 6, True)])
+        self.assertAlmostEqual(state["metrics"][2]["referenceMedianMs"], 0.060275)
+        # The document holding it round-trips.
+        with tempfile.TemporaryDirectory(prefix="Perf-") as directory:
+            path = Path(directory) / perf.PERF_REPORT_NAME
+            document = capture_document(gpuState=state)
+            perf.write_perf_report(path, document)
+            self.assertEqual(perf.read_perf_report(path), document)
+        # Without a single reference reading the state is unknown: a warning, every metric of all its samples.
+        blind = Perf.Capture(Console(json_mode=True), engine_client, "vulkan")
+        blind.gpu_metric(Perf.WATER_OCEAN_METRIC, samples((0.5, None), (0.75, None), (1.0, None)))
+        state = blind.finish_gpu_metrics()
+        self.assertEqual((state["fastMs"], state["limitMs"]), (None, None))
+        self.assertEqual([metric.median for metric in blind.metrics], [0.75])
+        self.assertIn("no GPU sample's frame had a Bloom row", blind.warnings[0])
+
     def test_the_fog_cost_measures_with_and_without_the_fog_in_one_opening_of_its_scene(self) -> None:
         # M32's review: the capture opened the fog's scene again after removing its Fog, which the editor refuses for
         # the active scene, so the metric was never captured. The editor's refusal stands in a fake client here.
@@ -152,15 +327,20 @@ class PerfTests(unittest.TestCase):
                 return {}
 
         class FixedSamples(Perf.Capture):
-            def play_samples(self, client: Any, passes: tuple[str, ...]) -> tuple[list[float], dict[str, Any]]:
-                fogged = "entity.update" not in client.calls
-                return ([1.25, 1.5, 1.0] if fogged else [1.0, 1.0, 1.0]), {}
+            def play_samples(self, client: Any, passes: tuple[str, ...],
+                             required: tuple[str, ...] = ()) -> tuple[list[perf.GpuSample], dict[str, Any]]:
+                fogged = client.calls.count("entity.update") == 1
+                values = [1.25, 1.5, 1.0, 1.25] if fogged else [1.0, 1.0, 1.0, 1.0]
+                return samples(*((value, 0.06) for value in values)), {}
 
         capture = FixedSamples(Console(json_mode=True), engine_client, "vulkan")
         editor = FakeEditor()
         capture.fog_cost(editor)
         self.assertEqual(capture.warnings, [])
-        self.assertEqual(editor.calls, ["scene.open", "entity.update"])
+        # Its bloom on (the reference row), the samples with the Fog, then without it, in one opening of the scene.
+        self.assertEqual(editor.calls, ["scene.open", "entity.update", "entity.update"])
+        self.assertEqual(capture.metrics, [])  # judged once every part has run
+        capture.finish_gpu_metrics()
         self.assertEqual([metric.name for metric in capture.metrics], ["fog/Fog/gpuCostMs"])
         self.assertEqual(capture.metrics[0].median, 0.25)
 
@@ -265,13 +445,16 @@ class PerfTests(unittest.TestCase):
         class FixedSamples(Perf.Capture):
             views = ({"waterSurfaces": 1, "underwater": False}, {"waterSurfaces": 1, "underwater": True})
 
-            def play_samples(self, client: Any, passes: tuple[str, ...]) -> tuple[list[float], dict[str, Any]]:
+            def play_samples(self, client: Any, passes: tuple[str, ...],
+                             required: tuple[str, ...] = ()) -> tuple[list[perf.GpuSample], dict[str, Any]]:
                 under = passes == Perf.WATER_UNDERWATER_PASSES
-                return ([0.25, 0.125, 0.5] if under else [1.0, 0.75, 0.5]), self.views[1 if under else 0]
+                values = [0.25, 0.125, 0.5, 0.25, 0.25] if under else [1.0, 0.75, 0.5, 0.75, 0.75]
+                return samples(*((value, 0.06) for value in values)), self.views[1 if under else 0]
 
         capture = FixedSamples(Console(json_mode=True), engine_client, "vulkan")
         editor = FakeEditor()
         capture.water_look_cost(editor)
+        capture.finish_gpu_metrics()
         self.assertEqual(capture.warnings, [])
         self.assertEqual(editor.calls, ["scene.new", "edit.batch", "scene.save", "entity.update"])
         self.assertEqual([(metric.name, metric.median) for metric in capture.metrics],
@@ -279,6 +462,7 @@ class PerfTests(unittest.TestCase):
         dropped = FixedSamples(Console(json_mode=True), engine_client, "vulkan")
         dropped.views = ({"waterSurfaces": 0}, {"waterSurfaces": 1, "underwater": False})
         dropped.water_look_cost(FakeEditor())
+        self.assertIsNone(dropped.finish_gpu_metrics())
         self.assertEqual(dropped.metrics, [])
         self.assertEqual(len(dropped.warnings), 2)
         self.assertIn("drew no water", dropped.warnings[0])
@@ -292,17 +476,21 @@ class PerfTests(unittest.TestCase):
         class FixedSamples(Perf.Capture):
             drawn = 3
 
-            def play_samples(self, client: Any, passes: tuple[str, ...]) -> tuple[list[float], dict[str, Any]]:
-                return [1.5, 1.25, 1.0], {"planarReflections": self.drawn}
+            def play_samples(self, client: Any, passes: tuple[str, ...],
+                             required: tuple[str, ...] = ()) -> tuple[list[perf.GpuSample], dict[str, Any]]:
+                return (samples((1.5, 0.06), (1.25, 0.06), (1.0, 0.06), (1.25, 0.06), (4.0, 0.2)),
+                        {"planarReflections": self.drawn})
 
         capture = FixedSamples(Console(json_mode=True), engine_client, "vulkan")
         capture.mirror_cost(FakeEditor())
+        capture.finish_gpu_metrics()
         self.assertEqual(capture.warnings, [])
         self.assertEqual([metric.name for metric in capture.metrics], [Perf.MIRROR_METRIC])
         self.assertEqual(capture.metrics[0].median, 1.25)
         dropped = FixedSamples(Console(json_mode=True), engine_client, "vulkan")
         dropped.drawn = 2
         dropped.mirror_cost(FakeEditor())
+        self.assertIsNone(dropped.finish_gpu_metrics())
         self.assertEqual(dropped.metrics, [])
         self.assertEqual(len(dropped.warnings), 1)
         self.assertIn("drew 2 of the 3", dropped.warnings[0])
@@ -596,17 +784,19 @@ class PerfTests(unittest.TestCase):
             def minimap_cpu_samples(self, client: Any) -> tuple[list[float], list[dict[str, Any]]]:
                 return [0.25, 0.5, 0.125], self.views
 
+            def minimap_gpu_samples(self, client: Any) -> list[perf.GpuSample]:
+                return samples((0.375, 0.06), (0.25, 0.06), (0.5, 0.06), (0.375, 0.06))
+
             def running_zones(self, client: Any, name: str, category: str) -> tuple[list[float], int]:
-                if name == Perf.MINIMAP_ROW:
-                    return [0.375, 0.25, 0.5], 12
                 return [2.0, 3.0, 2.5], 3
 
         capture = FixedSamples(Console(json_mode=True), engine_client, "vulkan")
         editor = FakeEditor()
         capture.camera_target_cost(editor)
+        capture.finish_gpu_metrics()
         self.assertEqual(capture.warnings, [])
         self.assertEqual([(metric.name, metric.median, metric.budget) for metric in capture.metrics],
-                         [(Perf.MINIMAP_GPU_METRIC, 0.375, 0.5), (Perf.MINIMAP_CPU_METRIC, 0.25, None)])
+                         [(Perf.MINIMAP_CPU_METRIC, 0.25, None), (Perf.MINIMAP_GPU_METRIC, 0.375, 0.5)])
         # The settings, the Foliage's heightfield, the spawner's script, the scene in bounded batches and its Foliage
         # filled, then the spawner joins the open scene and the icons lose their layer, unsaved.
         self.assertEqual(editor.calls[:4], ["project.setSettings", "asset.create", "script.write", "scene.new"])
@@ -621,9 +811,39 @@ class PerfTests(unittest.TestCase):
             dropped = FixedSamples(Console(json_mode=True), engine_client, "vulkan")
             dropped.views = views
             dropped.camera_target_cost(FakeEditor())
+            self.assertIsNone(dropped.finish_gpu_metrics())
             self.assertEqual(dropped.metrics, [])
             self.assertEqual(len(dropped.warnings), 1)
             self.assertIn(reason, dropped.warnings[0])
+
+    def test_the_minimaps_gpu_samples_render_it_every_frame_then_restore_its_interval(self) -> None:
+        # ADR 0073's p10s-perf record: stats.get's GPU times trail the frame it reports by two frames, so at the
+        # minimap's interval of 4 no read has both frames render it; its GPU samples render it every frame (interval 1,
+        # unsaved) and keep only frames that timed its row, and its interval goes back for the measurements after.
+        class FakeEditor:
+            def __init__(self, minimap: float | None) -> None:
+                self.minimap = minimap
+                self.calls: list[tuple[str, dict[str, Any]]] = []
+
+            def call(self, method: str, params: dict[str, Any], timeout: float) -> dict[str, Any]:
+                self.calls.append((method, params))
+                return game_stats({Perf.MINIMAP_ROW: self.minimap, "Bloom": 0.06}) if method == "stats.get" else {}
+
+        capture = Perf.Capture(Console(json_mode=True), engine_client, "vulkan")
+        editor = FakeEditor(0.3)
+        taken = capture.minimap_gpu_samples(editor)
+        self.assertEqual(taken, samples(*([(0.3, 0.06)] * Perf.LOOK_SAMPLES)))
+        camera = next(op["params"] for op in Perf.minimap_ops() if op["params"]["name"] == "MinimapCamera")
+        self.assertEqual(Perf.MINIMAP_CAMERA, f"/{camera['name']}")
+        updates = [params for method, params in editor.calls if method == "entity.update"]
+        self.assertEqual([update["components"]["CameraTarget"]["UpdateInterval"] for update in updates],
+                         [1, Perf.MINIMAP_INTERVAL])
+        self.assertTrue(all(update["entity"] == Perf.MINIMAP_CAMERA for update in updates))
+        methods = [method for method, _ in editor.calls]
+        self.assertEqual(methods[:3], ["entity.update", "play.start", "play.step"])
+        self.assertEqual(methods[-2:], ["play.stop", "entity.update"])
+        # A frame that did not time the minimap's row is no sample.
+        self.assertEqual(capture.minimap_gpu_samples(FakeEditor(None)), [])
 
     def test_the_sky_costs_sum_the_sky_rows_of_a_cove_with_a_relightable_volume(self) -> None:
         # M45 (Docs/Decisions/0063-m45-sky-and-time-of-day.md decision 3): sky/Static/gpuMs sums the SkyLuts, SkyIbl and
@@ -641,6 +861,9 @@ class PerfTests(unittest.TestCase):
         components = {op["params"]["name"]: op["params"]["components"] for op in Perf.sky_cove_ops()}
         self.assertEqual(components["Sky"]["Sky"]["Sun"], "/Sun")
         self.assertEqual(components["Sky"]["Sky"]["Moon"], "/Moon")
+        # Clouds that do not drift: a still sun never regenerates the sky's light, however long its samples run.
+        self.assertEqual(components["Sky"]["Sky"]["CloudSpeed"], [0, 0])
+        self.assertGreater(components["Sky"]["Sky"]["Clouds"], 0)
         self.assertIn("DirectionalLight", components["Sun"])
         self.assertIn("DirectionalLight", components["Moon"])
         volume = components["Volume"]["IrradianceVolume"]
@@ -666,21 +889,28 @@ class PerfTests(unittest.TestCase):
             still_updates = 0
             relit = 1
 
-            def play_samples(self, client: Any, passes: tuple[str, ...]) -> tuple[list[float], dict[str, Any]]:
+            def play_samples(self, client: Any, passes: tuple[str, ...],
+                             required: tuple[str, ...] = ()) -> tuple[list[perf.GpuSample], dict[str, Any]]:
                 if "ProbeRelight" in passes:
-                    return [0.5, 0.375, 0.25], {"skyUpdates": 1, "relitIrradianceVolumes": self.relit}
-                return [0.25, 0.125, 0.0625], {"skyUpdates": self.still_updates, "relitIrradianceVolumes": 0}
+                    self.required = required
+                    return (samples((0.5, 0.06), (0.375, 0.06), (0.25, 0.06), (0.375, 0.06)),
+                            {"skyUpdates": 1, "relitIrradianceVolumes": self.relit})
+                return (samples((0.25, 0.06), (0.125, 0.06), (0.0625, 0.06), (0.125, 0.06)),
+                        {"skyUpdates": self.still_updates, "relitIrradianceVolumes": 0})
 
         capture = FixedSamples(Console(json_mode=True), engine_client, "vulkan")
         editor = FakeEditor(True)
         capture.sky_cost(editor)
+        capture.finish_gpu_metrics()
         self.assertEqual(capture.warnings, [])
+        self.assertEqual(capture.required, ("ProbeRelight",))  # a turning sample's frame relit the volume
         self.assertEqual(editor.calls, ["script.write", "scene.new", "edit.batch", "scene.save", "lighting.bake",
                                         "scene.save", "entity.update"])
         self.assertEqual([(metric.name, metric.median) for metric in capture.metrics],
                          [(Perf.SKY_STATIC_METRIC, 0.125), (Perf.SKY_TURNING_METRIC, 0.375)])
         unbaked = FixedSamples(Console(json_mode=True), engine_client, "vulkan")
         unbaked.sky_cost(FakeEditor(False))
+        self.assertIsNone(unbaked.finish_gpu_metrics())
         self.assertEqual(unbaked.metrics, [])
         self.assertEqual(len(unbaked.warnings), 1)
         self.assertIn("did not bake relightable", unbaked.warnings[0])
@@ -688,6 +918,7 @@ class PerfTests(unittest.TestCase):
         moving.still_updates = 1
         moving.relit = 0
         moving.sky_cost(FakeEditor(True))
+        self.assertIsNone(moving.finish_gpu_metrics())
         self.assertEqual(moving.metrics, [])
         self.assertEqual(len(moving.warnings), 2)
         self.assertIn("still sky's light was regenerated", moving.warnings[0])
@@ -735,12 +966,15 @@ class PerfTests(unittest.TestCase):
         class FixedSamples(Perf.Capture):
             draws = [900, 1200, 2400, 0, 0]
 
-            def play_samples(self, client: Any, passes: tuple[str, ...]) -> tuple[list[float], dict[str, Any]]:
-                return [2.5, 2.0, 1.5], {"meshLodDraws": self.draws, "lodCrossFades": 12}
+            def play_samples(self, client: Any, passes: tuple[str, ...],
+                             required: tuple[str, ...] = ()) -> tuple[list[perf.GpuSample], dict[str, Any]]:
+                return (samples((2.5, 0.06), (2.0, 0.06), (1.5, 0.06), (2.0, 0.06)),
+                        {"meshLodDraws": self.draws, "lodCrossFades": 12})
 
         capture = FixedSamples(Console(json_mode=True), engine_client, "vulkan")
         editor = FakeEditor()
         capture.forest_cost(editor)
+        capture.finish_gpu_metrics()
         self.assertEqual(capture.warnings, [])
         self.assertEqual([metric.name for metric in capture.metrics], [Perf.FOREST_METRIC])
         self.assertEqual(capture.metrics[0].median, 2.0)
@@ -752,6 +986,7 @@ class PerfTests(unittest.TestCase):
         finest = FixedSamples(Console(json_mode=True), engine_client, "vulkan")
         finest.draws = [4500, 0, 0, 0, 0]
         finest.forest_cost(FakeEditor())
+        self.assertIsNone(finest.finish_gpu_metrics())
         self.assertEqual(finest.metrics, [])
         self.assertEqual(len(finest.warnings), 1)
         self.assertIn("no coarser level", finest.warnings[0])
@@ -812,13 +1047,14 @@ class PerfTests(unittest.TestCase):
                          "views": [{"name": "game", "staticItems": 0, "foliageInstances": instances}]}
                 return [40.0, 1.0, 12.0, 1.5, 1.25], stats
 
-            def foliage_samples(self, client: Any) -> tuple[list[float], list[float], dict[str, Any]]:
-                return [0.5, 0.75, 0.625], [2.0, 2.5, 1.5], {"foliageInstances": 25875,
-                                                              "foliageInstancesVisible": self.drawn}
+            def foliage_samples(self, client: Any) -> tuple[list[float], list[perf.GpuSample], dict[str, Any]]:
+                return ([0.5, 0.75, 0.625], samples((2.0, 0.06), (2.5, 0.06), (1.5, 0.06), (2.0, 0.06)),
+                        {"foliageInstances": 25875, "foliageInstancesVisible": self.drawn})
 
         capture = FixedSamples(Console(json_mode=True), engine_client, "vulkan")
         editor = FakeEditor()
         capture.foliage_cost(editor)
+        capture.finish_gpu_metrics()
         self.assertEqual(capture.warnings, [])
         self.assertEqual([(metric.name, metric.median) for metric in capture.metrics],
                          [(Perf.FOLIAGE_CPU_METRIC, 0.625), (Perf.FOLIAGE_GPU_METRIC, 2.0)])
@@ -830,6 +1066,7 @@ class PerfTests(unittest.TestCase):
         hidden = FixedSamples(Console(json_mode=True), engine_client, "vulkan")
         hidden.drawn = 0
         hidden.foliage_cost(FakeEditor())
+        self.assertIsNone(hidden.finish_gpu_metrics())
         self.assertEqual(hidden.metrics, [])
         self.assertEqual(len(hidden.warnings), 1)
         self.assertIn("foliage instances", hidden.warnings[0])
