@@ -272,6 +272,40 @@ namespace Engine {
 			return snapshot;
 		}
 
+		// The unit direction `elevation` degrees above the horizon at `azimuth` degrees from -Z (the sun's azimuth in
+		// MakeSkySnapshot) toward +X.
+		static glm::vec3 MakeSkyViewDirection(float elevation, float azimuth)
+		{
+			const float up = glm::radians(elevation);
+			const float around = glm::radians(azimuth);
+			return glm::vec3(std::sin(around) * std::cos(up), std::sin(up), -std::cos(around) * std::cos(up));
+		}
+
+		// The luminance the stars add to each pixel of `snapshot`'s sky (its meshes left out), the camera at the origin looking
+		// along `forward` with a vertical field of `fov` degrees: its render with Stars `stars` less its render without stars.
+		static std::vector<double> RenderStarLight(Test::SceneRendererIntegrationFixture& fixture, GraphicsDevice& device, RenderSnapshot snapshot,
+			const glm::vec3& forward, float fov, float stars)
+		{
+			snapshot.Meshes.clear();
+			const glm::vec3 up = std::abs(forward.y) > 0.9f ? glm::vec3(0.0f, 0.0f, -1.0f) : glm::vec3(0.0f, 1.0f, 0.0f);
+			snapshot.Camera.View = glm::lookAt(glm::vec3(0.0f), forward, up);
+			snapshot.Camera.Projection =
+				ComputeReverseZProjection(RenderProjection::Perspective, fov, 2.0f, 0.1f, 1000.0f, snapshot.Camera.ViewportWidth, snapshot.Camera.ViewportHeight);
+			const auto render = [&fixture, &device, &snapshot](float value)
+			{
+				snapshot.Sky.Stars = value;
+				++snapshot.FrameIndex;
+				fixture.Submit(snapshot);
+				return ReadHalfTexels(device, *fixture.Renderer().GetSceneColorTexture());
+			};
+			const std::vector<glm::dvec4> dark = render(0.0f);
+			const std::vector<glm::dvec4> starry = render(stars);
+			std::vector<double> light(dark.size());
+			for (size_t index = 0; index < dark.size(); ++index)
+				light[index] = glm::dot(glm::dvec3(starry[index] - dark[index]), glm::dvec3(0.2126, 0.7152, 0.0722));
+			return light;
+		}
+
 		// The sky's pass and resources on `gpu`'s device, with `constants` written.
 		struct SkyPassSetup
 		{
@@ -1255,39 +1289,6 @@ namespace Engine {
 			device.RunGarbageCollection();
 		}
 
-		// The unit direction `elevation` degrees above the horizon at `azimuth` degrees from -Z (the sun's azimuth in
-		// MakeSkySnapshot) toward +X.
-		glm::vec3 MakeSkyViewDirection(float elevation, float azimuth)
-		{
-			const float up = glm::radians(elevation);
-			const float around = glm::radians(azimuth);
-			return glm::vec3(std::sin(around) * std::cos(up), std::sin(up), -std::cos(around) * std::cos(up));
-		}
-
-		// The luminance the stars add to each pixel of `snapshot`'s sky (its meshes left out), the camera at the origin looking
-		// along `forward` with a vertical field of `fov` degrees: its render with Stars `stars` less its render without stars.
-		std::vector<double> RenderStarLight(Test::SceneRendererIntegrationFixture & fixture, GraphicsDevice & device, RenderSnapshot snapshot, const glm::vec3& forward, float fov, float stars)
-		{
-			snapshot.Meshes.clear();
-			const glm::vec3 up = std::abs(forward.y) > 0.9f ? glm::vec3(0.0f, 0.0f, -1.0f) : glm::vec3(0.0f, 1.0f, 0.0f);
-			snapshot.Camera.View = glm::lookAt(glm::vec3(0.0f), forward, up);
-			snapshot.Camera.Projection =
-				ComputeReverseZProjection(RenderProjection::Perspective, fov, 2.0f, 0.1f, 1000.0f, snapshot.Camera.ViewportWidth, snapshot.Camera.ViewportHeight);
-			const auto render = [&fixture, &device, &snapshot](float value)
-			{
-				snapshot.Sky.Stars = value;
-				++snapshot.FrameIndex;
-				fixture.Submit(snapshot);
-				return ReadHalfTexels(device, *fixture.Renderer().GetSceneColorTexture());
-			};
-			const std::vector<glm::dvec4> dark = render(0.0f);
-			const std::vector<glm::dvec4> starry = render(stars);
-			std::vector<double> light(dark.size());
-			for (size_t index = 0; index < dark.size(); ++index)
-				light[index] = glm::dot(glm::dvec3(starry[index] - dark[index]), glm::dvec3(0.2126, 0.7152, 0.0722));
-			return light;
-		}
-
 		// ADR 0073 item 1, S03's stars over a bright sunset: with the sun on the horizon (the brief's moment, its glow bright
 		// over the sea) and late in civil twilight (5.5 degrees below), no star shows toward the sunset, overhead or opposite
 		// it, however bright the stars are (Stars at its largest). With the sun 30 degrees below, every direction shows the
@@ -1337,7 +1338,8 @@ namespace Engine {
 		// (-Z) at the Sky's Latitude 45, so at every elevation below 45 degrees it lies on the meridian below the pole and the
 		// stars' frame (ComputeSkyStarFrame) is the same: a pixel's starlight in twilight over its starlight at night is the
 		// fade there. Halfway through nautical twilight (the sun 9 degrees down) the sky overhead and opposite the sunset holds
-		// part of its starlight, the sunset's glow low in the north less but some; with the sun 20 degrees down, past
+		// part of its starlight, the sunset's glow low in the north less but some; just past nautical twilight's end (13 degrees
+		// down) the sky overhead holds all of it while the glow still holds part back; with the sun 20 degrees down, past
 		// astronomical twilight, every direction holds it all.
 		TEST_CASE("SkyPass: the stars fade in through nautical twilight and later over the sunset's glow" * doctest::test_suite(Test::GpuSuite))
 		{
@@ -1373,20 +1375,78 @@ namespace Engine {
 				return twilightSum / nightSum;
 			};
 			std::array<double, 3> middle{};
+			std::array<double, 3> deep{};
 			for (size_t index = 0; index < views.size(); ++index)
 			{
 				CAPTURE(views[index].Name);
 				const std::vector<double> night = RenderStarLight(fixture, gpu.GetDevice(), MakeSkyViewSnapshot(fixture, -30.0f), views[index].Forward, views[index].Fov, 10.0f);
 				middle[index] = measureFade(views[index], night, -9.0f);
+				deep[index] = measureFade(views[index], night, -13.0f);
 				const double late = measureFade(views[index], night, -20.0f);
-				INFO("the stars' share with the sun 9 degrees down " << middle[index] << ", 20 degrees down " << late);
+				INFO("the stars' share with the sun 9 degrees down " << middle[index] << ", 13 degrees down " << deep[index] << ", 20 degrees down " << late);
 				CHECK(middle[index] > 0.02);
 				CHECK(middle[index] < 0.9);
 				CHECK(late > 0.98);
 			}
-			INFO("the glow " << middle[0] << ", overhead " << middle[1] << ", opposite " << middle[2]);
+			INFO("with the sun 9 degrees down: the glow " << middle[0] << ", overhead " << middle[1] << ", opposite " << middle[2]);
+			INFO("with the sun 13 degrees down: the glow " << deep[0] << ", overhead " << deep[1]);
 			CHECK(middle[0] < 0.75 * middle[1]);
 			CHECK(middle[0] < 0.75 * middle[2]);
+			CHECK(deep[1] > 0.98);
+			CHECK(deep[0] < 0.95);
+			gpu.GetDevice().RunGarbageCollection();
+		}
+
+		// ADR 0073 item 1 (the review's finding 1): in the deep twilight a dim Sun's dark sky lies in the sky-view LUT's few
+		// smallest half-float steps, so a ray's ratio to the zenith there is the LUT's rounding, not the sky's: below the floor
+		// (SkyStarsLutFloor) every ray counts as dark as the zenith. Under a Sun light of Intensity 1, 10 and 11 degrees down,
+		// the dark sky's stars overhead and low over the horizon opposite the sunset all hold one share of their starlight at
+		// night (the stars' frame is the night's, as in the fade's case).
+		TEST_CASE("SkyPass: under a dim Sun the dark sky's stars fade in evenly" * doctest::test_suite(Test::GpuSuite))
+		{
+			Test::HeadlessGpuFixture gpu;
+			ENGINE_REQUIRE_GPU(gpu);
+			constexpr uint32_t Size = 64;
+			Test::SceneRendererIntegrationFixture fixture(gpu, Size, Size);
+			const auto dim = [&fixture](float elevation)
+			{
+				RenderSnapshot snapshot = MakeSkyViewSnapshot(fixture, elevation);
+				snapshot.Lights[*snapshot.Sky.SunLight].Intensity = 1.0f;
+				return snapshot;
+			};
+			struct View
+			{
+				glm::vec3 Forward{};
+				float Fov = 0.0f;
+				std::vector<double> Night{};
+			};
+			std::array<View, 2> views = { View{ .Forward = MakeSkyViewDirection(90.0f, 0.0f), .Fov = 60.0f }, View{ .Forward = MakeSkyViewDirection(8.0f, 180.0f), .Fov = 12.0f } };
+			for (View& view : views)
+				view.Night = RenderStarLight(fixture, gpu.GetDevice(), dim(-30.0f), view.Forward, view.Fov, 10.0f);
+			for (const float elevation : { -10.0f, -11.0f })
+			{
+				CAPTURE(elevation);
+				double least = 1.0;
+				double most = 0.0;
+				uint32_t stars = 0;
+				for (const View& view : views)
+				{
+					const std::vector<double> twilight = RenderStarLight(fixture, gpu.GetDevice(), dim(elevation), view.Forward, view.Fov, 10.0f);
+					for (size_t index = 0; index < view.Night.size(); ++index)
+					{
+						if (view.Night[index] <= 1e-3)
+							continue;
+						const double share = twilight[index] / view.Night[index];
+						least = std::min(least, share);
+						most = std::max(most, share);
+						++stars;
+					}
+				}
+				REQUIRE(stars > 70U);
+				INFO("the stars' shares from " << least << " to " << most << " over " << stars << " star pixels");
+				CHECK(least > 0.0);
+				CHECK(most - least < 0.02);
+			}
 			gpu.GetDevice().RunGarbageCollection();
 		}
 	}

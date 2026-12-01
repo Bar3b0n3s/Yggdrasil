@@ -279,14 +279,17 @@ float4 EvaluateClouds(float3 direction, float3 eye, float2 offset, float r)
 //   - Below it the stars grow over SkyStarsDarkSpan degrees where the sky is no brighter than the zenith (full at -12,
 //     nautical twilight's end), and over up to SkyStarsGlowSpan where it is SkyStarsGlowStops stops brighter or more (full
 //     at -18, astronomical twilight's end): a smoothstep of the elevation's progress through the span.
-//   - The luminances are compared above SkyStarsGlowFloor times the Sun's illuminance, where the sky-view LUT's half floats
-//     still hold them: a ray darker than that counts as dark as the zenith.
+//   - The luminances are compared above the larger of SkyStarsGlowFloor times the Sun's illuminance and SkyStarsLutFloor,
+//     four of the sky-view LUT's smallest half-float steps (2^-24 a channel: 4.3e-8 of luminance in green, 1.3e-8 in red,
+//     4.3e-9 in blue), below which the LUT's rounding, not the sky, would set the ratio: a ray darker than that counts as
+//     dark as the zenith. Under a Sun of luminance below 24 the LUT's step sets the floor, and it is never 0.
 //   - A Sun light that lights nothing (none, or a black one) brings no twilight: the stars show by the night's rule alone.
 static const float SkyStarsTwilightStart = -6.0;
 static const float SkyStarsDarkSpan = 6.0;
 static const float SkyStarsGlowSpan = 12.0;
 static const float SkyStarsGlowStops = 5.0;
 static const float SkyStarsGlowFloor = 1e-8;
+static const float SkyStarsLutFloor = 2.4e-7;
 
 float GetSkyLuminance(float3 radiance)
 {
@@ -305,7 +308,7 @@ float GetStarsTwilight(float skyLuminance, float r)
 		return 0.0;
 	if (elevation <= SkyStarsTwilightStart - SkyStarsGlowSpan)
 		return 1.0;
-	const float darkest = SkyStarsGlowFloor * sunLuminance;
+	const float darkest = max(SkyStarsGlowFloor * sunLuminance, SkyStarsLutFloor);
 	const float zenith = GetSkyLuminance(SampleSkyView(float3(0.0, 1.0, 0.0), r));
 	const float glow = saturate(log2(max(skyLuminance, darkest) / max(zenith, darkest)) / SkyStarsGlowStops);
 	const float progress = saturate((SkyStarsTwilightStart - elevation) / lerp(SkyStarsDarkSpan, SkyStarsGlowSpan, glow));
