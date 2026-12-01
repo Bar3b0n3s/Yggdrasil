@@ -23,6 +23,7 @@
 #include "Support/DeviceLossTest.h"
 #include "Support/HeadlessGpuFixture.h"
 #include "Support/RenderReference.h"
+#include "Support/TextureFirstUseRecorder.h"
 
 #include <glm/glm.hpp>
 #include <glm/gtc/matrix_transform.hpp>
@@ -1504,6 +1505,41 @@ namespace Engine {
 				}
 			}
 			device.RunGarbageCollection();
+		}
+
+		// Docs/Decisions/0073-phase-10-setup-follow-ups.md item 2, as the sky's lighting does (M52): a reflection's target is
+		// written a level at a time (the clear and the mirror view into level 0, the chain into the others), so on its first
+		// command list the renderer first holds the whole target in ShaderResource, its kept state, which moves every level out
+		// of the undefined layout together before the first is written; at the next render the target is in that state
+		// already, so the request records no barrier. The renderer records no timer query (the fixture's has no profiler), as a
+		// texture view's child does.
+		TEST_CASE("PlanarReflections: a new reflection is held in its kept state as a whole before its first level is written" * doctest::test_suite(Test::GpuSuite))
+		{
+			Test::HeadlessGpuFixture gpu;
+			ENGINE_REQUIRE_GPU(gpu);
+			GraphicsDevice& device = gpu.GetDevice();
+			Test::SceneRendererIntegrationFixture fixture(gpu, Size, Size);
+			PublishAssets(fixture);
+			RenderSnapshot snapshot = MakeMirrorScene(fixture);
+			const std::string name = PlanarReflectionPass::GetColorDesc(1, 1, 1).debugName;
+			for (const bool isNew : { true, false })
+			{
+				CAPTURE(isNew);
+				snapshot.FrameIndex += 1;
+				Result<nvrhi::CommandListHandle> list = device.CreateCommandList();
+				REQUIRE(list.has_value());
+				Test::TextureFirstUseRecorder recorder(**list);
+				recorder.WatchName(name);
+				recorder.open();
+				const Status rendered = fixture.Renderer().Render(recorder, snapshot);
+				recorder.close();
+				fixture.Renderer().OnSubmitted(snapshot.FrameIndex, device.ExecuteCommandList(**list));
+				REQUIRE_MESSAGE(rendered.has_value(), rendered.error().ToString());
+				REQUIRE(fixture.Renderer().GetRenderStats().PlanarReflections == 1);
+				const std::vector<const Test::TextureFirstUseRecorder::Log*> logs = recorder.GetLogs(name);
+				REQUIRE(logs.size() == 1);
+				Test::CheckHeldWholeBeforeFirstUse(*logs.front(), nvrhi::ResourceStates::ShaderResource, isNew);
+			}
 		}
 	}
 

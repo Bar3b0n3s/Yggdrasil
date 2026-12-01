@@ -2,9 +2,11 @@
 
 #include "Engine/Renderer/DepthPyramidPass.h"
 
+#include "Engine/Graphics/FramePacer.h"
 #include "Engine/Graphics/GraphicsDevice.h"
 #include "Engine/Graphics/Readback.h"
 #include "Support/HeadlessGpuFixture.h"
+#include "Support/TextureFirstUseRecorder.h"
 
 #include <glm/gtc/packing.hpp>
 
@@ -291,6 +293,58 @@ namespace Engine {
 							depths[sample] = 0.0f;
 						}
 					}
+				}
+			}
+			gpu.GetDevice().RunGarbageCollection();
+		}
+
+		TEST_CASE("DepthPyramid: a new pyramid is held in its kept state as a whole before its first mip is written")
+		{
+			// Docs/Decisions/0073-phase-10-setup-follow-ups.md item 2, as the sky's lighting does (M52): Record writes the
+			// pyramid a mip at a time, so on the target's first command list it first holds the whole target in ShaderResource,
+			// its kept state, which moves every mip out of the undefined layout together before the first is written; on a later
+			// list the target is in that state already, so the request records no barrier.
+			Test::HeadlessGpuFixture gpu;
+			ENGINE_REQUIRE_GPU(gpu);
+			GraphicsDevice& device = gpu.GetDevice();
+			{
+				Result<Scope<DepthPyramidPass>> pass = DepthPyramidPass::Create(device, gpu.GetPipelines());
+				REQUIRE_MESSAGE(pass.has_value(), pass.error().ToString());
+				const CameraData camera = MakeDepthCamera(RenderProjection::Perspective, 64, 32);
+				nvrhi::TextureDesc sourceDesc;
+				sourceDesc.width = camera.ViewportWidth;
+				sourceDesc.height = camera.ViewportHeight;
+				sourceDesc.format = nvrhi::Format::D32;
+				sourceDesc.isShaderResource = true;
+				sourceDesc.isRenderTarget = true;
+				sourceDesc.initialState = nvrhi::ResourceStates::ShaderResource;
+				sourceDesc.keepInitialState = true;
+				Result<nvrhi::TextureHandle> source = device.CreateTexture(sourceDesc);
+				REQUIRE(source.has_value());
+				Result<nvrhi::TextureHandle> target = device.CreateTexture(DepthPyramidPass::GetTargetDesc(sourceDesc.width, sourceDesc.height));
+				REQUIRE(target.has_value());
+				REQUIRE((*target)->getDesc().mipLevels == DepthPyramidPass::MaxMipCount);
+				const std::vector<float> depths(static_cast<size_t>(sourceDesc.width) * sourceDesc.height, 0.5f);
+				PassBindingCache bindings;
+				for (const bool isNew : { true, false })
+				{
+					CAPTURE(isNew);
+					RenderStats stats;
+					RenderRecordingContext recording(stats, []()
+					{
+						return 0.0;
+					});
+					Result<nvrhi::CommandListHandle> commandList = device.CreateCommandList();
+					REQUIRE(commandList.has_value());
+					Test::TextureFirstUseRecorder recorder(**commandList);
+					recorder.Watch(**target);
+					recorder.open();
+					recorder.writeTexture(*source, 0, 0, depths.data(), sourceDesc.width * sizeof(float), 0);
+					const Status recorded = (*pass)->Record(recorder, recording, bindings, { .SceneDepth = *source, .ViewDepth = *target, .Camera = camera });
+					recorder.close();
+					REQUIRE_MESSAGE(recorded.has_value(), recorded.error().ToString());
+					WaitForSubmission(device, device.ExecuteCommandList(**commandList), "the depth pyramid test");
+					Test::CheckHeldWholeBeforeFirstUse(recorder.GetLog(**target), nvrhi::ResourceStates::ShaderResource, isNew);
 				}
 			}
 			gpu.GetDevice().RunGarbageCollection();

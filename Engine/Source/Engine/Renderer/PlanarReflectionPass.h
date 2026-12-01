@@ -51,7 +51,8 @@ namespace Engine {
 		// The reflection target of a `width` x `height` slot with `mipCount` levels (both sizes >= 1, and from 1 to the full
 		// chain, floor(log2(max(width, height))) + 1, asserted; ComputePlanarReflectionMipCount's): SceneColorFormat, a render
 		// target (level 0, the mirror view's colour), a storage image (the other levels) and a shader resource, kept in
-		// ShaderResource between command lists (keepInitialState); the renderer's pool keys on it.
+		// ShaderResource between command lists (keepInitialState); the renderer's pool keys on it. The renderer holds a new
+		// target in that state as a whole before its slot's clear, its first use of a level (ADR 0073 item 2).
 		[[nodiscard]] static nvrhi::TextureDesc GetColorDesc(uint32_t width, uint32_t height, uint32_t mipCount);
 		// Records the levels after the first of `color` (made with GetColorDesc), each from the one above (level k's size
 		// max(1, size >> k)), one dispatch per level, into `commandList` (open), adding its dispatches to `counters`; opens no

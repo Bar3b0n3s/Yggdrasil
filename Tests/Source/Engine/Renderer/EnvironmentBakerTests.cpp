@@ -6,6 +6,7 @@
 #include "Support/DeviceLossTest.h"
 #include "Support/HeadlessGpuFixture.h"
 #include "Support/RenderReference.h"
+#include "Support/TextureFirstUseRecorder.h"
 
 #include <glm/glm.hpp>
 #include <glm/gtc/constants.hpp>
@@ -17,14 +18,16 @@
 #include <cstdint>
 #include <cstring>
 #include <limits>
+#include <optional>
 #include <span>
+#include <string>
 #include <utility>
 #include <vector>
 
 // The GPU environment bake (Architecture §8.6; Docs/Decisions/0013-m8-decisions.md decision 9) against its device-independent
 // oracles (§15.3): the white furnace for the prefilter and the SH, the prefilter against the CPU reference at 16²
-// (Support/RenderReference.h), and the continuity of the equirectangular-to-cube seams; and the release of a bake's transient
-// objects before it returns (World Tree's brief 21).
+// (Support/RenderReference.h), and the continuity of the equirectangular-to-cube seams; the release of a bake's transient
+// objects before it returns (World Tree's brief 21); and the first use of its new cubes (ADR 0073 item 2).
 
 namespace Engine {
 
@@ -386,6 +389,46 @@ namespace Engine {
 				REQUIRE_FALSE(report->OnLostDevice.has_value());
 				CHECK(report->OnLostDevice.error().GetCode() == ErrorCode::Gpu);
 				CHECK(baker->GetPipelineCount() == EnvironmentBaker::PipelineCount);
+			}
+			gpu.GetDevice().RunGarbageCollection();
+		}
+
+		TEST_CASE("EnvironmentBaker: a bake holds its new cubes in their kept state as whole textures before their first levels are written"
+			* doctest::test_suite(Test::GpuSuite))
+		{
+			// Docs/Decisions/0073-phase-10-setup-follow-ups.md item 2, as the sky's lighting does (M52): a bake writes its skybox
+			// and specular cubes a level at a time on their first and only command list, so it first holds each whole cube in
+			// ShaderResource, which moves every level out of the undefined layout together, and no level is written before that
+			// transition. The skybox of a 1024-wide input is the sky's cube: 256 x 256, its SH9 read from level 2.
+			Test::HeadlessGpuFixture gpu;
+			ENGINE_REQUIRE_GPU(gpu);
+			{
+				Scope<EnvironmentBaker> baker = CreateBaker(gpu);
+				std::optional<Test::TextureFirstUseRecorder> recorder;
+				baker->SetCommandListWrapper([&recorder](nvrhi::ICommandList& commandList) -> nvrhi::ICommandList&
+				{
+					recorder.emplace(commandList);
+					recorder->WatchName("EnvironmentBaker.Skybox");
+					recorder->WatchName("EnvironmentBaker.Specular");
+					return *recorder;
+				});
+				const Result<EnvironmentData> baked = baker->Bake(MakeConstantInput(1024, 0.75f));
+				baker->SetCommandListWrapper({});
+				REQUIRE_MESSAGE(baked.has_value(), baked.error().ToString());
+				CHECK(baked->Skybox.FaceSize == 256);
+				REQUIRE(recorder.has_value());
+				for (const std::string name : { "EnvironmentBaker.Skybox", "EnvironmentBaker.Specular" })
+				{
+					CAPTURE(name);
+					const std::vector<const Test::TextureFirstUseRecorder::Log*> logs = recorder->GetLogs(name);
+					REQUIRE(logs.size() == 1);
+					Test::CheckHeldWholeBeforeFirstUse(*logs.front(), nvrhi::ResourceStates::ShaderResource, true);
+				}
+				// The bake recorded through the recorder is the furnace's: its SH irradiance is the constant.
+				std::array<glm::dvec3, 9> coefficients{};
+				for (size_t index = 0; index < coefficients.size(); ++index)
+					coefficients[index] = glm::dvec3(baked->IrradianceSH9[index]);
+				CHECK(Test::EvaluateIrradianceSH9(coefficients, glm::dvec3(0, 1, 0)).y == doctest::Approx(0.75).epsilon(0.005));
 			}
 			gpu.GetDevice().RunGarbageCollection();
 		}

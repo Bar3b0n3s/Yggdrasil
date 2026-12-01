@@ -55,7 +55,9 @@ namespace Engine {
 		// width/height >= 1 asserted; mip extents floor by native texture rules. Reduction uses the exact
 		// footprint below (2x2 for even dimensions, up to 3x3 for odd); every source texel participates.
 		[[nodiscard]] static nvrhi::TextureDesc GetTargetDesc(uint32_t width, uint32_t height);
-		// InvalidArgument for invalid camera or mismatched descriptors, Gpu on binding creation; open list asserted.
+		// InvalidArgument for invalid camera or mismatched descriptors, Gpu on binding creation; open list asserted. It first
+		// holds `inputs.ViewDepth` in its kept state as a whole (ADR 0073 item 2), so no mip of a new target leaves the
+		// undefined layout on its own; on a target an earlier command list used, that records no barrier.
 		[[nodiscard]] Status Record(nvrhi::ICommandList& commandList, RenderRecordingContext& recording, PassBindingCache& bindings, const DepthPyramidInputs& inputs);
 		// Record opens/closes DepthPyramid.
 		// Borrow recording only for this call; disabled work has no row, errors still close scopes and report recorded counters.
