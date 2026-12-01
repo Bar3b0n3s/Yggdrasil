@@ -7,7 +7,7 @@
 - **Decided by:**
   - the product owner: the program, M58's design default and its gate (ADR 0060 decisions 2, 4 and 7), S07's split (decision 2's departures) and the research's recommendations (ADR 0060, "The owner's answers" 8);
   - the lead: the waves, the design defaults below, the research's open choices (decision 4) and the ledger needs; recorded by the lead.
-- **Base:** main `8338a426`, engine 0.10.0, with phase 10's setup (`Docs/Decisions/0073-phase-10-setup-follow-ups.md`) to land before the fork. Every value this record calls today's was read at `8338a426`. The setup touches M58 in one place only: Perf.py's GPU samples taken in a fixed power state (its item 3), which M58's GPU metric uses (decision 3I). Its other items (`Sky.slang`, `EnvironmentBaker`, `BloomPass`, `DepthPyramidPass`, `PlanarReflectionPass`) are files M58 does not touch.
+- **Base:** main `8338a426`, engine 0.10.0, with phase 10's setup (`Docs/Decisions/0073-phase-10-setup-follow-ups.md`) to land before the fork. Every value this record calls today's was read at `8338a426`. The setup touches M58 in one place only: Perf.py's GPU samples taken in a fixed power state (its item 3), which M58's GPU metric uses (decision 3I). Its other items (`Sky.slang`, `EnvironmentBaker`, `BloomPass`, `DepthPyramidPass`, `PlanarReflectionPass`) are files M58 does not touch. `Docs/Backlog.md`'s lines are cited at phase 10's documents commit (`4ad300c1`), after its §1 rows, so four lines past those at `8338a426` from its line 55 on.
 - **Authority:**
   - Roadmap "Rules for every milestone"; ADR 0023; ADR 0028 decisions 10, 11 and 17; ADR 0051;
   - ADR 0060 decisions 2, 4, 6, 7, 8 and 9, and its owner's answer 8;
@@ -32,7 +32,7 @@
   - **DetMath** gives `SinCos` (`Core/DetMath.h:49-51`); Lint bans CRT transcendentals and glm's rotations on the simulation path (`Scripts/Lint.py:1703-1710`).
   - **Counts.** 91 pipelines (`Tests/Source/Engine/Renderer/RenderPassDeclarationTests.cpp:404`; `SceneRendererTests.cpp:477`, `:485-486`): the `QuadBatcher` declaration 5 (`Renderer/RenderPassDeclaration.h:269`), `Text` 2 (`:307`), `Ui` none of its own (`:311`).
   - **Observation.** `ui.tree`'s `UiTreeEntry` ends with M52's `RawImage` (`Automation/Methods/UiMethods.h:103`; registered `UiMethods.cpp:878`); `Ui.GetRect` returns `{Min, Max, Canvas}` (`Scripting/Bindings/Ui.cpp:227-230`).
-  - **The editor.** `PickUiElement` tests axis-aligned rectangles (`Editor/Source/EditorCore/Ui/UiAuthoring.cpp:235-250`); the UI preview outlines with `AddRect` and gives the selected element eight handles (`Editor/Source/Editor/Ui/UiAuthoringOverlay.cpp:124`, `:158`, `:202`, `:215`). `Docs/Backlog.md:310` schedules rotation for M58.
+  - **The editor.** `PickUiElement` tests axis-aligned rectangles (`Editor/Source/EditorCore/Ui/UiAuthoring.cpp:235-250`); the UI preview outlines with `AddRect` and gives the selected element eight handles (`Editor/Source/Editor/Ui/UiAuthoringOverlay.cpp:124`, `:158`, `:202`, `:215`). `Docs/Backlog.md:314` schedules rotation for M58.
 - **Phase 9's work that M58 builds on:**
   - **M52 (ADR 0071):** `UiRawImage` (a texture or a texture view over a `UvRect`), `UiDrawKind::RawImage`, `UiPassQuad::TextureView`, `UiPassFilter` (a texture view's renderer draws World canvases only) and `UiWorldCanvas::LayerMask`. A mask over a raw image is the round minimap; a texture view's image is opaque.
   - **M53 (ADR 0072):** UAX #14 breaking and `ui.tree`'s `lines`, both in the element's unturned rectangle, which M58 keeps.
@@ -72,7 +72,7 @@ S07 part 2, as one milestone M58 in phase 10 (ADR 0060 decision 2, "any"). It de
 - An Image mask is hit-tested by its rectangle (layout reads no asset, ADR 0033 decision 6); a raw image showing a camera masks by its rectangle (its texture view is opaque).
 - A turned quad's edges are the rasterizer's: the Ui pass draws after FXAA without multisampling; a soft edge comes from a mask or the image's own alpha.
 - A container places its children by their unturned rectangles; scroll-into-view, `TextBounds` and `lines` use the unturned rectangle.
-- The editor's UI preview gives a turned element the Move handle only (`Docs/Backlog.md:310`, reworded).
+- The editor's UI preview gives a turned element the Move handle only (`Docs/Backlog.md:314`, reworded).
 
 ### 2. Structure: one milestone, three waves
 
@@ -183,7 +183,7 @@ One builder, on `milestone/m58` in `D:/Engine/.claude/worktrees/m58`, works the 
 
 **L. Documents:**
 - **Architecture:** §5.3 (the two rows), §5.7 step 1b (hit tests through turns and masks), §8.3 (the Ui row: turns, masks, the masked twins), §8.4 (`UiMaskConstants` and the masked layouts), §11.5 (`Ui.GetRect`'s rectangle before its turn), §13.5 and §13.7 (`ui.tree`'s fields and short forms, the code), §15.4 (the golden), §15.5 (the scene's row).
-- **The Roadmap's M58 section; `Docs/Backlog.md`** §2 and §6 (decision 1), §6's row `:310` reworded (rotation built; the preview moves, not resizes, a turned element), and a new §6 row (a container places its turned children by their unturned rectangles; scroll-into-view, `TextBounds` and `lines` use the unturned rectangle).
+- **The Roadmap's M58 section; `Docs/Backlog.md`** §2 and §6 (decision 1), §6's row `:314` reworded (rotation built; the preview moves, not resizes, a turned element), and a new §6 row (a container places its turned children by their unturned rectangles; scroll-into-view, `TextBounds` and `lines` use the unturned rectangle).
 - **Header comments** of `UiLayout.h`, `UiInteraction.h`, `UiDrawList.h`, `UiPass.h`, `QuadBatcher.h`, `TextRenderer.h` and `RenderPassDeclaration.h`.
 - **The skills:**
   - game-building's `ui.md` (`UiRotation`, `UiMask`, the round minimap's element order, the compass in `OnFixedUpdate`) and `look.md` ("Minimaps and monitors": the round frame);

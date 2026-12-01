@@ -2,13 +2,13 @@
 
 - **Status:** accepted. M56's plan and milestone record, in phase 10 of the Skerries program (`Docs/Decisions/0060-skerries-engine-program.md`).
   - **The record.** M56's builder amends this record on `milestone/m56` as each wave lands, in "The W56.1 record" to "The W56.3 record", making decision 3 exact where it leaves a choice to the milestone. The lead's reviews and the landing follow.
-  - **Closes** the start-offset half of `Docs/Backlog.md` §2's row `:113` (a position that gameplay reads stays out) and the effects half of `:114` (reverb, filters); reopens no §6 limit.
+  - **Closes** the start-offset half of `Docs/Backlog.md` §2's row `:117` (a position that gameplay reads stays out) and the effects half of `:118` (reverb, filters); reopens no §6 limit.
   - Lead-owned.
 - **Date:** 2026-11-30.
 - **Decided by:**
   - the product owner: the program, M56's design default and its gate (ADR 0060 decisions 2, 4 and 7), verblib (decision 5, the owner's answer 2; `Docs/Decisions/0001-approvals.md:35`) and the research's recommendations (the owner's answer 8);
   - the lead: the waves, the design defaults below, the research's questions (decision 4) and the ledger needs; recorded by the lead.
-- **Base:** main `8338a426`, engine 0.10.0 (`Engine/Source/Engine/Core/BuildId.h:41`), phase 9's gated tree, with phase 10's setup (`Docs/Decisions/0073-phase-10-setup-follow-ups.md`) to land before the fork. Every value this record calls today's was read at `8338a426`. Of the setup, M56 meets only item 3 (Perf.py's GPU sampling in a fixed state): M56's perf part appends after the setup's `Scripts/Perf.py` and measures CPU only (decision 3L). It touches none of `Sky.slang`, `EnvironmentBaker`, `BloomPass`, `DepthPyramidPass` or `PlanarReflectionPass`.
+- **Base:** main `8338a426`, engine 0.10.0 (`Engine/Source/Engine/Core/BuildId.h:41`), phase 9's gated tree, with phase 10's setup (`Docs/Decisions/0073-phase-10-setup-follow-ups.md`) to land before the fork. Every value this record calls today's was read at `8338a426`. Of the setup, M56 meets only item 3 (Perf.py's GPU sampling in a fixed state): M56's perf part appends after the setup's `Scripts/Perf.py` and measures CPU only (decision 3L). It touches none of `Sky.slang`, `EnvironmentBaker`, `BloomPass`, `DepthPyramidPass` or `PlanarReflectionPass`. `Docs/Backlog.md`'s lines are cited at phase 10's documents commit (`4ad300c1`), after its §1 rows, so four lines past those at `8338a426` from its line 55 on.
 - **Authority:**
   - Roadmap "Rules for every milestone"; ADR 0023; ADR 0028 decisions 10, 11 and 17;
   - ADR 0060 decisions 1, 2, 4 to 9 and its risk "The device-thread hand-off in M56" (`0060:710`);
@@ -54,7 +54,7 @@ S09, items 1 to 5, as one milestone M56 in phase 10 (ADR 0060 decision 2). It de
 - `audio.stats` fields, a zone outline in the scene view, two perf metrics, FeatureTest coverage in every mode.
 
 **Out** (`Docs/Backlog.md` §2 at landing):
-- a playback position that gameplay reads (ADR 0060 decision 1; the row `:113` keeps it);
+- a playback position that gameplay reads (ADR 0060 decision 1; the row `:117` keeps it);
 - groups declared in the project's settings; a reverb bus per zone; a reverb that scripts set directly over the zones;
 - filters and sends on one-shots (they take their group's); a fade of an `AudioSource`'s level (`AudioSource:FadeTo`); a filter's resonance (Q is fixed, decision 4);
 - occlusion, early reflections, convolution reverb; a reverb in edit mode or Simulate.
@@ -63,7 +63,7 @@ S09, items 1 to 5, as one milestone M56 in phase 10 (ADR 0060 decision 2). It de
 - one reverb per session, at the listener's pose: a zone's removal (an island's unload, a disable) moves the blend within one ramp (50 ms);
 - a random offset is fixed per entity and clip: the same phase every session and every restart;
 - the group filter applies alike to a group's dry signal and its send;
-- a streamed voice started at an offset under threaded decoding (windowed runs) may be silent until its seek job runs, as `:396`'s short streamed loop is, if W56.1 measures it;
+- a streamed voice started at an offset under threaded decoding (windowed runs) may be silent until its seek job runs, as `:400`'s short streamed loop is, if W56.1 measures it;
 - a chained voice (the session's music) starts at frame 0.
 
 ### 2. Structure: one milestone, three waves
@@ -149,9 +149,9 @@ One builder, on `milestone/m56` in `D:/Engine/.claude/worktrees/m56`, works the 
 
 **N. Documents.**
 - **Architecture:** §5.3 (the two rows, `AudioGroup`'s value, `Docs/Architecture.md:559-560`); §10.1 (the graph, the nodes, the hand-off, the reverb, start frames, the mix; `:1561`'s group list); §10.2 (zones, the listener's reverb, effects, offsets, the mix, the world pause's groups, islands); §10.4 (the tests); §11.5 (`:1710` `AudioSource:Play(offset?)`, `:1727` the `Audio` functions, `Test`); §13.5 (`audio.stats`' fields); §15.5 (`AudioEffects.scene` beside `:2289`); §18 (M56's row).
-- **The Roadmap's M56 section;** `Docs/Backlog.md` (decision 1; §1's phase 10 row `:54` takes M56's landed note; §2 `:113` and `:114` narrowed).
+- **The Roadmap's M56 section;** `Docs/Backlog.md` (decision 1; §1's M56 row (`:56`) takes its landed note; §2 `:117` and `:118` narrowed).
 - **`Vendor/miniaudio/VENDOR.md`** (decision 5).
-- **Skills:** luau-gameplay a new `audio.md` page (filters, sends, zones, offsets, the pause and underwater recipes) with one index line (`SKILL.md` is 47,248 bytes of the 49,152 `DocExamples` bound; M57, the later lander, extends its own line in place and checks the bound with `DocExamples` at its merge) and `world-pause.md` (the muffle); game-building `game-services.md` (the ambience slider) and `effects.md` (zones); game-debugging `SKILL.md` (`audio.stats`' reverb, `effectResets`).
+- **Skills:** luau-gameplay a new `audio.md` page (filters, sends, zones, offsets, the pause and underwater recipes) with one index line, one short line (`SKILL.md` has about 0.9 KB of room under `docs.get`'s 49,152-byte offload, `DefaultOffloadThresholdBytes`, `Automation/Protocol/ResultOffload.h:35`, as "DocExamples: every skill document has the docs.get frontmatter and fits inline" measures the escaped JSON; M56's line is the first of the phase's two additions, and M57, the later lander, extends its own line in place after it and runs the case at its merge) and `world-pause.md` (the muffle); game-building `game-services.md` (the ambience slider) and `effects.md` (zones); game-debugging `SKILL.md` (`audio.stats`' reverb, `effectResets`).
 - **Header comments** of `AudioTypes.h`, `AudioEngine.h` ("Effects"), `AudioSystem.h` ("Reverb", "Mixer"); the generated references.
 
 ### 4. The research's questions, decided
@@ -284,5 +284,5 @@ Today's values at `8338a426`; "M56" what it adds, counted on its branch. ADR 006
 - [ ] W56.2 committed; [ ] the lead's review pass taken and every finding fixed.
 - [ ] W56.3 committed; [ ] the lead's review pass taken and every finding fixed.
 - [ ] The landing: second in phase 10's batch (M55, M56, M57, M58, M54), the merge review's findings fixed, FeatureTest regenerated, every golden byte-identical against main's build, `CI.py --require-clang-cl` green, main fast-forwarded and pushed.
-- [ ] Architecture, the Roadmap, `Vendor/miniaudio/VENDOR.md`, the skills, the Backlog (§1, §2 `:113` and `:114` narrowed, decision 1's rows) and the generated references describe what landed.
+- [ ] Architecture, the Roadmap, `Vendor/miniaudio/VENDOR.md`, the skills, the Backlog (§1, §2 `:117` and `:118` narrowed, decision 1's rows) and the generated references describe what landed.
 - [ ] S09's "How the game will check it" mapped to the cases, suites and metrics above, and reported to the Skerries session through the product owner, with the corrections above.
