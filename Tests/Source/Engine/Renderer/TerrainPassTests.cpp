@@ -711,6 +711,225 @@ namespace Engine {
 			const size_t centre = (static_cast<size_t>(ViewSize / 2) * ViewSize + ViewSize / 2) * 4;
 			CHECK(std::to_integer<int>(report->Before[centre + 1]) > 0);
 		}
+
+		// M54 (Docs/Decisions/0074-m54-terrain-for-islands.md decision 3E): a ground terrain (casting nothing) receives the
+		// shadow of a ridge terrain under a low sun from -X: the ground past the ridge is darker than the ground before it, and
+		// the TerrainShadows row drew the ridge's chunks; with the ridge's CastShadows false, or the ridge on a layer the camera
+		// leaves out (so not drawn either), that ground is as bright as the lit ground and no terrain chunk casts.
+		TEST_CASE("TerrainPass: a ridge's shadow falls across the ground behind it, and a terrain without CastShadows or off the camera's layers casts none" * doctest::test_suite(Test::GpuSuite))
+		{
+			Test::HeadlessGpuFixture gpu;
+			ENGINE_REQUIRE_GPU(gpu);
+			constexpr uint32_t ViewSize = 128;
+			Test::SceneRendererIntegrationFixture fixture(gpu, ViewSize, ViewSize);
+			constexpr AssetHandle RidgeHandle{ 0x9b54 };
+			fixture.Assets().Publish(HeightfieldHandle, CreateRef<HeightfieldData>(MakeFlatHeightfield(65)));
+			// A tent 9 samples wide (8 m across), its middle sample at the full height.
+			HeightfieldData ridge = MakeFlatHeightfield(9);
+			for (uint32_t z = 0; z < 9; ++z)
+			{
+				for (uint32_t x = 0; x < 9; ++x)
+				{
+					const uint32_t fromEdge = std::min(x, 8U - x);
+					ridge.Heights[x + 9 * static_cast<size_t>(z)] = static_cast<uint16_t>(fromEdge * (MaxHeightfieldSample / 4U));
+				}
+			}
+			fixture.Assets().Publish(RidgeHandle, CreateRef<HeightfieldData>(std::move(ridge)));
+			// Looking straight down at the 64 m ground from 70 m.
+			RenderSnapshot snapshot = MakeTerrainSnapshot(fixture, RenderProjection::Perspective, glm::vec3(32.0f, 70.0f, 32.5f), glm::vec3(32.0f, 0.0f, 32.0f), 55.0f,
+				1.0f, 64.0f, 1.0f);
+			snapshot.Camera.LayerMask = 1U;
+			TerrainItem& ground = snapshot.Terrains.front();
+			ground.CastShadows = false;
+			ground.LayerMask = 1U;
+			ground.Layers = { TerrainLayerItem{ .Tint = glm::vec3(0.8f), .Tiling = 3.0f, .Roughness = 1.0f } };
+			// The ridge: 8 m across X (x in [28, 36]) and 64 m along Z, 8 m tall at x = 32.
+			TerrainItem ridgeItem = ground;
+			ridgeItem.Heightfield = RidgeHandle;
+			ridgeItem.World = glm::translate(glm::mat4(1.0f), glm::vec3(28.0f, 0.0f, 0.0f));
+			ridgeItem.Size = glm::vec2(8.0f, 64.0f);
+			ridgeItem.HeightScale = 8.0f;
+			ridgeItem.CastShadows = true;
+			ridgeItem.PickId = 0;
+			snapshot.Terrains.push_back(ridgeItem);
+			// A low sun from -X, 17 degrees up: the ridge's crest shades the ground to about x = 58.
+			snapshot.Lights = { LightData{ .Type = RenderLightType::Directional, .Color = glm::vec3(1.0f), .Intensity = 1.0f, .Direction = glm::normalize(glm::vec3(1.0f, -0.3f, 0.0f)), .CastShadows = true } };
+			// The mean green of the ground's pixels whose X lies in [minX, maxX] metres (z in [12, 52]), seen from straight above.
+			const auto meanGreen = [](const Image& image, float minX, float maxX)
+			{
+				double sum = 0.0;
+				uint32_t count = 0;
+				for (uint32_t y = 0; y < ViewSize; ++y)
+				{
+					for (uint32_t x = 0; x < ViewSize; ++x)
+					{
+						// The view spans about 2 * 70 * tan(27.5 degrees) = 72.9 m around (32, 32).
+						const float worldX = 32.0f + (static_cast<float>(x) + 0.5f - ViewSize / 2.0f) * (72.9f / ViewSize);
+						const float worldZ = 32.0f + (static_cast<float>(y) + 0.5f - ViewSize / 2.0f) * (72.9f / ViewSize);
+						if (worldX < minX || worldX > maxX || worldZ < 12.0f || worldZ > 52.0f)
+							continue;
+						sum += GetPixel(image, x, y).y;
+						++count;
+					}
+				}
+				REQUIRE(count > 100);
+				return sum / count;
+			};
+			const Image cast = fixture.Render(snapshot);
+			const RenderStats stats = fixture.Renderer().GetRenderStats();
+			CHECK(stats.TerrainShadowChunks > 0);
+			CHECK(stats.TerrainShadowDraws > 0);
+			CHECK(stats.TerrainChunks > 0);
+			const double lit = meanGreen(cast, 6.0f, 22.0f);
+			const double shaded = meanGreen(cast, 40.0f, 52.0f);
+			INFO("lit ", lit, " shaded ", shaded);
+			CHECK(lit > 40.0);
+			CHECK(shaded < 0.7 * lit);
+
+			snapshot.Terrains[1].CastShadows = false;
+			const Image uncast = fixture.Render(snapshot);
+			CHECK(fixture.Renderer().GetRenderStats().TerrainShadowChunks == 0);
+			CHECK(fixture.Renderer().GetRenderStats().TerrainShadowDraws == 0);
+			CHECK(meanGreen(uncast, 40.0f, 52.0f) > 0.95 * meanGreen(uncast, 6.0f, 22.0f));
+
+			snapshot.Terrains[1].CastShadows = true;
+			snapshot.Terrains[1].LayerMask = 2U;
+			const Image hidden = fixture.Render(snapshot);
+			CHECK(fixture.Renderer().GetRenderStats().TerrainShadowChunks == 0);
+			CHECK(meanGreen(hidden, 40.0f, 52.0f) > 0.95 * meanGreen(hidden, 6.0f, 22.0f));
+		}
+
+		// M54 (Docs/Decisions/0074-m54-terrain-for-islands.md decision 3E; M29's cache): a terrain lit by a shadowed spot light
+		// and a shadowed point light draws its chunks into both maps once; while it stays still the spot atlas and the point
+		// light's map are the cache's and the TerrainShadows row draws nothing, each image equal to the first; a new version of
+		// its heightfield (the same samples) draws both again, and the image is still the same.
+		TEST_CASE("ShadowPass: a still terrain keeps the spot atlas and a point light's map cached, and a new heightfield version redraws them" * doctest::test_suite(Test::GpuSuite))
+		{
+			Test::HeadlessGpuFixture gpu;
+			ENGINE_REQUIRE_GPU(gpu);
+			constexpr uint32_t ViewSize = 64;
+			Test::SceneRendererIntegrationFixture fixture(gpu, ViewSize, ViewSize);
+			fixture.Assets().Publish(HeightfieldHandle, MakeBumpyHeightfield(65));
+			RenderSnapshot snapshot = MakeTerrainSnapshot(fixture, RenderProjection::Perspective, glm::vec3(16.0f, 14.0f, 36.0f), glm::vec3(16.0f, 0.0f, 16.0f), 60.0f,
+				1.0f, 32.0f, 4.0f);
+			snapshot.Lights.push_back(LightData{ .Type = RenderLightType::Spot,
+				.Intensity = 2.0f,
+				.Position = glm::vec3(16.0f, 12.0f, 16.0f),
+				.Direction = glm::vec3(0.0f, -1.0f, 0.0f),
+				.Range = 20.0f,
+				.InnerConeAngle = 30.0f,
+				.OuterConeAngle = 40.0f,
+				.SourceRadius = 0.0f,
+				.CastShadows = true,
+				.Entity = UUID(0x5401) });
+			snapshot.Lights.push_back(LightData{ .Type = RenderLightType::Point, .Intensity = 2.0f, .Position = glm::vec3(8.0f, 5.0f, 8.0f), .Range = 8.0f, .SourceRadius = 0.0f, .CastShadows = true, .Entity = UUID(0x5402) });
+			const auto setHistory = [&snapshot](bool continues)
+			{
+				if (continues)
+					snapshot.Camera.PreviousViewProjection = snapshot.Camera.Projection * snapshot.Camera.View;
+				else
+					snapshot.Camera.PreviousViewProjection.reset();
+			};
+			setHistory(false);
+			const Image fresh = fixture.Render(snapshot);
+			RenderStats stats = fixture.Renderer().GetRenderStats();
+			REQUIRE(stats.ShadowedSpotLights == 1);
+			REQUIRE(stats.ShadowedPointLights == 1);
+			CHECK(stats.CachedSpotShadows == 0);
+			CHECK(stats.CachedPointShadows == 0);
+			const uint32_t chunks = stats.TerrainShadowChunks;
+			CHECK(chunks > 0);
+			CHECK(stats.TerrainShadowDraws > 0);
+			CHECK(Test::SceneRendererIntegrationFixture::FindPass(stats, "TerrainShadows") != nullptr);
+
+			setHistory(true);
+			for (uint32_t frame = 0; frame < 2; ++frame)
+			{
+				CAPTURE(frame);
+				++snapshot.FrameIndex;
+				CHECK(fixture.Render(snapshot).Pixels == fresh.Pixels);
+				stats = fixture.Renderer().GetRenderStats();
+				CHECK(stats.CachedSpotShadows == 1);
+				CHECK(stats.CachedPointShadows == 1);
+				CHECK(stats.TerrainShadowChunks == 0);
+				CHECK(stats.TerrainShadowDraws == 0);
+			}
+
+			// The same samples published again: a new GpuHeightfield::Version, so both maps draw again.
+			fixture.Assets().Publish(HeightfieldHandle, MakeBumpyHeightfield(65));
+			++snapshot.FrameIndex;
+			CHECK(fixture.Render(snapshot).Pixels == fresh.Pixels);
+			stats = fixture.Renderer().GetRenderStats();
+			CHECK(stats.CachedSpotShadows == 0);
+			CHECK(stats.CachedPointShadows == 0);
+			CHECK(stats.TerrainShadowChunks == chunks);
+			++snapshot.FrameIndex;
+			CHECK(fixture.Render(snapshot).Pixels == fresh.Pixels);
+			CHECK(fixture.Renderer().GetRenderStats().CachedSpotShadows == 1);
+		}
+
+		// M54 (decision 3E and the placement rule, ADR 0029 decision 27): a holed terrain under a shadowed sun, so its hole
+		// texture (the cache's mirror) and the view's chunk origins (TerrainViewResources) exist, renders the same image after a
+		// device loss releases and remakes them.
+		TEST_CASE("TerrainPass: a device loss releases the hole textures and the chunk origins, and the next render draws the same image" * doctest::test_suite(Test::GpuSuite))
+		{
+			Test::HeadlessGpuFixture gpu;
+			ENGINE_REQUIRE_GPU(gpu);
+			constexpr uint32_t ViewSize = 64;
+			Test::SceneRendererIntegrationFixture fixture(gpu, ViewSize, ViewSize);
+			HeightfieldData holed = *AssetCast<HeightfieldData>(MakeBumpyHeightfield(65));
+			holed.Holes.assign(65 * 65, 0);
+			for (uint32_t z = 28; z <= 36; ++z)
+			{
+				for (uint32_t x = 28; x <= 36; ++x)
+					holed.Holes[x + 65 * static_cast<size_t>(z)] = 1;
+			}
+			fixture.Assets().Publish(HeightfieldHandle, CreateRef<HeightfieldData>(std::move(holed)));
+			RenderSnapshot snapshot = MakeTerrainSnapshot(fixture, RenderProjection::Perspective, glm::vec3(16.0f, 12.0f, 40.0f),
+				glm::vec3(16.0f, 0.0f, 16.0f), 60.0f, 1.0f, 32.0f, 4.0f);
+			snapshot.Lights.front().CastShadows = true;
+			GraphicsDevice& device = gpu.GetDevice();
+			uint64_t frame = 90;
+			Test::DeviceLossTest test;
+			test.Owners = { "GpuResourceCache", "SceneRendererPipelines", "SceneRenderer" };
+			test.Use = [&device, &fixture, &snapshot, &frame]() -> Result<std::vector<std::byte>>
+			{
+				std::vector<std::byte> pixels;
+				for (uint32_t slot = 0; slot < device.GetFramesInFlight(); ++slot)
+				{
+					snapshot.FrameIndex = ++frame;
+					ENGINE_TRY_ASSIGN(nvrhi::CommandListHandle list, device.CreateCommandList());
+					list->open();
+					const Status rendered = fixture.Renderer().Render(*list, snapshot);
+					list->close();
+					fixture.Renderer().OnSubmitted(snapshot.FrameIndex, device.ExecuteCommandList(*list));
+					ENGINE_TRY(rendered);
+					if (fixture.Renderer().GetRenderStats().TerrainShadowChunks == 0)
+						return MakeError(ErrorCode::InvalidState, "the terrain cast no shadow chunk");
+					nvrhi::ITexture* image = fixture.Renderer().GetFinalTexture();
+					if (image == nullptr)
+						return MakeError(ErrorCode::InvalidState, "the renderer has no final texture");
+					Readback readback(device);
+					ENGINE_TRY_ASSIGN(Image read, readback.ReadTexture(*image));
+					pixels = std::move(read.Pixels);
+				}
+				return pixels;
+			};
+			for (uint32_t warmUp = 0; warmUp <= RenderTargetPool::DefaultKeepFrames; ++warmUp)
+			{
+				const Result<std::vector<std::byte>> steady = test.Use();
+				REQUIRE_MESSAGE(steady.has_value(), steady.error().ToString());
+			}
+			const Result<Test::DeviceLossReport> report = Test::RunDeviceLossTest(gpu, test);
+			REQUIRE_MESSAGE(report.has_value(), report.error().ToString());
+			// The hole shows the magenta clear colour somewhere in the view.
+			bool magenta = false;
+			for (size_t pixel = 0; pixel + 3 < report->Before.size(); pixel += 4)
+			{
+				magenta = magenta || (std::to_integer<int>(report->Before[pixel]) == 255 && std::to_integer<int>(report->Before[pixel + 1]) == 0 && std::to_integer<int>(report->Before[pixel + 2]) == 255);
+			}
+			CHECK(magenta);
+		}
 	}
 
 }

@@ -35840,6 +35840,24 @@
 								"items": {
 									"type": "string"
 								}
+							},
+							"terrainChunks": {
+								"description": "Terrain chunks the view drew: the TerrainDepthNormal row's chunk draws, one per chunk of a terrain its camera's frustum and layers keep, at the chunk's level.",
+								"type": "integer",
+								"minimum": 0,
+								"maximum": 4294967295
+							},
+							"terrainShadowChunks": {
+								"description": "Terrain chunks the view's shadow maps drew (the TerrainShadows row), each face's counted: every chunk of a terrain with CastShadows, in view or not, that a face's frustum (and a spot or point light's reach) keeps, at its shadow level. A map the shadow cache kept draws none.",
+								"type": "integer",
+								"minimum": 0,
+								"maximum": 4294967295
+							},
+							"terrainShadowDraws": {
+								"description": "Instanced draws of the TerrainShadows row: one per face, terrain and chunk mesh it drew. shadowDraws counts the mesh casters' rows alone.",
+								"type": "integer",
+								"minimum": 0,
+								"maximum": 4294967295
 							}
 						},
 						"additionalProperties": false

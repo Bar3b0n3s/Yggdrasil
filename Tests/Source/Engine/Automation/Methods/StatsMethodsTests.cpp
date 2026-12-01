@@ -74,6 +74,10 @@ namespace Engine {
 			stats.FoliageCells = 410;
 			stats.FoliageCellsVisible = 57;
 			stats.FoliageInstancesVisible = 3120;
+			// M54 (Docs/Decisions/0074-m54-terrain-for-islands.md decision 3J): the terrain chunks drawn and the shadows'.
+			stats.TerrainChunks = 61;
+			stats.TerrainShadowChunks = 140;
+			stats.TerrainShadowDraws = 23;
 			stats.Passes.push_back({ .Name = "Prepare", .CpuMilliseconds = 2.5, .GpuMilliseconds = 7.0, .GpuAvailable = false });
 			stats.Passes.push_back({ .Name = "Opaque", .CpuMilliseconds = 1.5, .GpuMilliseconds = 3.0, .GpuAvailable = true, .DrawCalls = 9 });
 			const auto summary = MakeStatsViewSummary("scene", stats);
@@ -103,6 +107,9 @@ namespace Engine {
 			CHECK(summary.SkippedTextureViews == 1);
 			CHECK(summary.DroppedTextureViews == 3);
 			CHECK(summary.TextureViewCameras == std::vector<std::string>{ UUID(0x31).ToString(), UUID(0x32).ToString(), UUID(0x33).ToString() });
+			CHECK(summary.TerrainChunks == 61);
+			CHECK(summary.TerrainShadowChunks == 140);
+			CHECK(summary.TerrainShadowDraws == 23);
 			CHECK(summary.PlanarReflectionEntities == std::vector<std::string>{ UUID(0x2a).ToString(), UUID(0x17).ToString() });
 			CHECK(summary.StaticItems == 20000);
 			CHECK(summary.StaticCells == 64);

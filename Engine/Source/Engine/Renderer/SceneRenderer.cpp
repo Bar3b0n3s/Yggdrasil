@@ -1680,6 +1680,11 @@ namespace Engine {
 		stats.SkippedTextureViews = frame.SkippedTextureViews;
 		stats.DroppedTextureViews = frame.DroppedTextureViews;
 		stats.TextureViewCameras = std::move(frame.TextureViewCameras);
+		// M54 (Docs/Decisions/0074-m54-terrain-for-islands.md decision 3J; the phase-10 ledger: after M52's fields): the view's
+		// terrain chunk draws and the TerrainShadows row's chunks and draws; ShadowDraws below counts the mesh casters' rows alone.
+		stats.TerrainChunks = frame.TerrainChunks;
+		stats.TerrainShadowChunks = frame.TerrainShadowChunks;
+		stats.TerrainShadowDraws = frame.TerrainShadowDraws;
 		for (const RenderPassStats& pass : stats.Passes)
 			if (pass.Name == "DirectionalShadows" || pass.Name == "SpotShadows" || pass.Name == "PointShadows")
 				stats.ShadowDraws += pass.DrawCalls;
@@ -2047,6 +2052,9 @@ namespace Engine {
 		HasPreviousWind = true;
 		if (hasCamera)
 			frame.KeepFirstError(PrepareDraws(frame, snapshot, camera));
+		// M54 (Docs/Decisions/0074-m54-terrain-for-islands.md decision 3E): the terrains, prepared before the Shadows stage draws
+		// their chunks; RecordTerrainDepthNormal records what this prepared.
+		PrepareTerrains(frame);
 		// M23 (R-INST): the shadow casters' and the selection's draws, with their instance records after the camera's. The
 		// casters are the full snapshot list (off-screen casters shadow visible receivers), the ones with a finite world matrix;
 		// one caster set serves every cascade, spot tile and point face (R-PLS), each culling it against its own frustum.
@@ -2085,6 +2093,8 @@ namespace Engine {
 				frame.KeepFirstError(std::unexpected(std::move(casters).error()));
 			// M43: the static casters, culled and grouped by key per face (one draw per key and face).
 			PrepareStaticShadows(frame, casterView);
+			// M54 (decision 3E): the terrains' chunks, culled and grouped per face (one draw per terrain and chunk mesh).
+			PrepareTerrainShadows(frame);
 		}
 		if (frame.Selection)
 		{
@@ -2463,6 +2473,10 @@ namespace Engine {
 			.StaticInstances = GetStaticInstancesBinding(frame),
 			.InstanceIndices = InstanceIndexBuffer,
 			.Wind = WindConstantsBuffer,
+			// M54 (decision 3E): the terrains' chunks the Prepare stage culled per face.
+			.TerrainDraws = &frame.TerrainShadows,
+			.Terrain = Pipelines->Terrain.get(),
+			.TerrainResources = &TerrainResources,
 		};
 		auto result = Pipelines->Shadows->Record(*frame.CommandList, *frame.Recording, ShadowBindings, inputs);
 		if (!result)
@@ -2472,6 +2486,8 @@ namespace Engine {
 		}
 		frame.CachedPointShadows = result->CachedPointLights;
 		frame.CachedSpotShadows = result->CachedSpotLights;
+		frame.TerrainShadowChunks = result->TerrainChunks;
+		frame.TerrainShadowDraws = result->TerrainDraws;
 	}
 
 	void SceneRenderer::State::RecordDepthNormalStage(Detail::SceneRendererFrame& frame)
@@ -2531,10 +2547,14 @@ namespace Engine {
 		RecordTerrainDepthNormal(frame);
 	}
 
-	void SceneRenderer::State::RecordTerrainDepthNormal(Detail::SceneRendererFrame& frame)
+	void SceneRenderer::State::PrepareTerrains(Detail::SceneRendererFrame& frame)
 	{
 		const RenderSnapshot& snapshot = *frame.Snapshot;
-		if (snapshot.Terrains.empty())
+		if (!frame.HasCamera || snapshot.Terrains.empty())
+			return;
+		const bool shadows = frame.Cascades.Count != 0 || !frame.Spots.Tiles.empty() || !frame.Points.Lights.empty();
+		// The Overdraw data view draws no terrain without picking (RecordDepthNormalStage), nor shadow maps.
+		if (frame.IsOverdraw && !frame.Picking && !shadows)
 			return;
 		ENGINE_CORE_ASSERT(Pipelines->Terrain != nullptr, "the pipeline set has no terrain pass");
 		if (Pipelines->Terrain == nullptr)
@@ -2542,11 +2562,32 @@ namespace Engine {
 			frame.KeepFirstError(MakeError(ErrorCode::InvalidState, "the scene renderer's pipelines have no terrain pass; the terrains are not drawn"));
 			return;
 		}
-		nvrhi::ICommandList& commandList = *frame.CommandList;
-		const TerrainPassInputs inputs{ .Snapshot = &snapshot, .Camera = &frame.Camera, .DebugView = frame.DebugView };
-		frame.KeepFirstError(Pipelines->Terrain->Prepare(commandList, *Cache, TerrainResources, inputs));
-		if (TerrainResources.Draws.empty())
+		const TerrainPassInputs inputs{ .Snapshot = &snapshot, .Camera = &frame.Camera, .DebugView = frame.DebugView, .Shadows = shadows };
+		frame.KeepFirstError(Pipelines->Terrain->Prepare(*frame.CommandList, *Cache, TerrainResources, inputs));
+	}
+
+	void SceneRenderer::State::PrepareTerrainShadows(Detail::SceneRendererFrame& frame)
+	{
+		frame.TerrainShadows = {};
+		if (TerrainResources.Draws.empty() || Pipelines->Terrain == nullptr)
 			return;
+		frame.TerrainShadows = ShadowPass::PrepareTerrainFaces(TerrainResources.Draws, frame.Cascades.Count != 0 ? &frame.Cascades : nullptr,
+			!frame.Spots.Tiles.empty() ? &frame.Spots : nullptr, !frame.Points.Lights.empty() ? &frame.Points : nullptr, Device->GetInfo().DepthClamp);
+		// The origins once a render; without them no terrain casts this render (the error kept).
+		const Status written = Pipelines->Terrain->WriteShadowOrigins(*frame.CommandList, TerrainResources, frame.TerrainShadows.Origins);
+		if (!written.has_value())
+		{
+			frame.KeepFirstError(written);
+			frame.TerrainShadows = {};
+		}
+	}
+
+	void SceneRenderer::State::RecordTerrainDepthNormal(Detail::SceneRendererFrame& frame)
+	{
+		// M54: the terrains PrepareTerrains prepared in the Prepare stage.
+		if (TerrainResources.Draws.empty() || Pipelines->Terrain == nullptr)
+			return;
+		nvrhi::ICommandList& commandList = *frame.CommandList;
 		// The terrain prepass's set 0 (TerrainPass.h): the view's constants, the DFG LUT its SceneRoughness reads and the samplers.
 		nvrhi::BindingSetDesc desc;
 		desc.bindings = {
@@ -2567,6 +2608,9 @@ namespace Engine {
 		RenderPassCounters counters;
 		Pipelines->Terrain->RecordDepthNormal(commandList, TerrainResources, *framebuffer, frame.Picking, **set, counters);
 		frame.Recording->EndPass(counters);
+		// M54 (decision 3J): the row's chunk draws, and the forward pass's depth.
+		frame.TerrainChunks = counters.DrawCalls;
+		frame.TerrainPrepassRecorded = true;
 	}
 
 	void SceneRenderer::State::RecordAmbientStage(Detail::SceneRendererFrame& frame)
@@ -2730,8 +2774,9 @@ namespace Engine {
 					recording.EndPass(counters);
 				}
 				// M26 (C26.1, C-TERR; Docs/Decisions/0037-m26-contract.md decision 22, stream T-C): the terrains the DepthNormal
-				// stage prepared, with the same forward set, before the skybox fills the pixels left at the cleared depth.
-				if (!TerrainResources.Draws.empty())
+				// stage prepared, with the same forward set, before the skybox fills the pixels left at the cleared depth. M54: when
+				// their prepass recorded (the Prepare stage now prepares them).
+				if (frame.TerrainPrepassRecorded)
 				{
 					recording.BeginPass("TerrainForward", &commandList);
 					RenderPassCounters counters;

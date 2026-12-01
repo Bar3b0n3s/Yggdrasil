@@ -1,11 +1,13 @@
 #pragma once
 
+#include "Engine/Core/Aabb.h"
 #include "Engine/Core/Base.h"
 #include "Engine/Core/Result.h"
 #include "Engine/Graphics/PipelineFactory.h"
 #include "Engine/Renderer/PassBindingCache.h"
 #include "Engine/Renderer/RenderSnapshot.h"
 #include "Engine/Renderer/RenderStats.h"
+#include "Engine/Renderer/TerrainLod.h"
 #include "Shared/TerrainConstants.h"
 
 #include <glm/glm.hpp>
@@ -16,6 +18,7 @@
 #include <cstdint>
 #include <map>
 #include <optional>
+#include <span>
 #include <vector>
 
 // The terrain passes (M26, C26.1, C-TERR; Docs/Decisions/0037-m26-contract.md decisions 13, 22 and 29; Architecture §8.3,
@@ -25,7 +28,8 @@
 // picking, in SceneTargetFormats.h's attachment order), so GTAO, SSR and picking see the terrain; and TerrainForward, recorded
 // after ForwardOpaque and before the skybox into SceneColor, depth-tested against the prepass without writing, with the mesh
 // forward passes' set 0 (the lights, shadows, environment, GTAO and probes) as it is.
-//   - Each frame (Prepare, from the DepthNormal stage): every snapshot terrain whose heightfield mirrors
+//   - Each frame (Prepare; M54: from the Prepare stage, after the mesh draws, so the Shadows stage can draw what it
+//     prepared): every snapshot terrain whose heightfield mirrors
 //     (GpuResourceCache::GetHeightfield) with a finite world matrix, a positive finite Size and HeightScale, gets its
 //     levels from SelectTerrainLods at the camera's position in its local space (the LodBias clamped to [0.25, 4], 1 when not
 //     finite), each chunk's neighbours' levels (a missing neighbour as the chunk's own) and the chunks that meet the view
@@ -36,20 +40,27 @@
 //     0074-m54-terrain-for-islands.md decision 3D): a terrain whose heightfield has holes (GpuHeightfield::Holes, bound at
 //     set 1's t19, the pass's own 1 x 1 hole-free texture otherwise) draws with the TERRAIN_HOLES variants of the three
 //     pipelines, which drop the fragments of its hole triangles; a terrain without holes keeps the others and early depth.
+//   - M54 (decision 3E): the shadows. With TerrainPassInputs::Shadows, each terrain with CastShadows lists every chunk, in
+//     view or not, at its view level plus its ShadowLodOffset (at most MaxTerrainLod, its neighbours' levels alike, so the
+//     stitching holds), with its local box from the chunk's height range (GpuHeightfield::ChunkHeights); ShadowPass culls them
+//     per face (ShadowPass::PrepareTerrainFaces) and records each face's draws, one instanced draw per (face, terrain, chunk
+//     mesh), with the TerrainShadow pipeline (Passes/TerrainShadow.slang: depth only, cull none, Shadow.slang's bias and
+//     pancake, the holes dropped) through RecordShadowDraws, the chunks' origins in the view's chunk-origin buffer
+//     (TerrainViewResources::ShadowOrigins, written once a render by WriteShadowOrigins).
 //   - The chunk meshes: BuildTerrainChunkMesh of a chunk, less its first sample, is the same for every chunk of one size at
 //     one level with one set of coarser neighbours, so the view keeps one vertex buffer (RG16_UINT chunk-local samples) and
 //     one index buffer per (cells along X and Z, level, coarser sides) in TerrainViewResources::Meshes, made and uploaded the
 //     first time a render draws it and released when a render draws it no more. A chunk draws its key's mesh with its first
 //     sample in the push constants (TerrainDrawConstants), each terrain's chunks in their key's order and then row-major.
 //   - The prepass writes the camera's motion alone to SceneVelocity (a terrain has no previous world: a moving terrain
-//     ghosts under TAA, a kept limit, Backlog §6) and the forward pass's specular inputs to SceneRoughness; a terrain casts no
-//     shadows (a kept limit) and is drawn neither by the Overdraw data view nor by the wireframe's edges, while its prepass
-//     occludes them as it occludes everything behind it. The material debug views shade it with TerrainConstants::DebugView.
+//     ghosts under TAA, a kept limit, Backlog §6) and the forward pass's specular inputs to SceneRoughness; a terrain is drawn
+//     neither by the Overdraw data view nor by the wireframe's edges, while its prepass occludes them as it occludes
+//     everything behind it. The material debug views shade it with TerrainConstants::DebugView.
 // Deterministic for a snapshot on a device: the levels, the chunk order and every value written are functions of the
 // snapshot. Its GPU objects follow the placement rule (ADR 0029 decision 27): the pipelines and the binding layouts are the
 // pass's, created by SceneRendererPipelines::CreatePipelines (place 1); the chunk meshes, the constant buffers and the
-// binding sets are a SceneRenderer's TerrainViewResources (place 2), released with its state on a device loss and made again
-// by the next render; the heightfields and the layers' textures are the cache's mirrors (place 3). Main thread only.
+// binding sets are a SceneRenderer's TerrainViewResources (place 2; M54: the chunk-origin buffer too), released with its
+// state on a device loss and made again by the next render; the heightfields and the layers' textures are the cache's mirrors (place 3). Main thread only.
 
 namespace Engine {
 
@@ -85,6 +96,35 @@ namespace Engine {
 		glm::uvec2 Origin{ 0 };
 	};
 
+	// M54 (Docs/Decisions/0074-m54-terrain-for-islands.md decision 3E): one chunk a terrain's shadows may draw: its mesh at its
+	// shadow level, its first sample, and its local box (its cells under its samples' height range), which the faces cull.
+	struct TerrainShadowChunk
+	{
+		TerrainChunkMeshKey Mesh{};
+		glm::uvec2 Origin{ 0 };
+		Aabb Bounds{};
+	};
+
+	// M54: one instanced draw of a shadow face's terrain chunks (ShadowPass::PrepareTerrainFaces): Count chunks of the render's
+	// terrain Terrain (an index of TerrainViewResources::Draws), all of mesh Mesh, whose first samples are the render's
+	// shadow origins [First, First + Count) (TerrainViewResources::ShadowOrigins).
+	struct TerrainShadowDraw
+	{
+		uint32_t Terrain = 0;
+		TerrainChunkMeshKey Mesh{};
+		uint32_t First = 0;
+		uint32_t Count = 0;
+	};
+
+	// M54: the shadow chunks of a terrain of `layout` whose chunks' view levels are `lods` (SelectTerrainLods'): every chunk, at
+	// its view level plus `shadowLodOffset` (at most MaxTerrainLod, its neighbours' levels alike, so the stitching holds), keyed
+	// as TerrainPass::Prepare keys a chunk mesh, with its local box: its cells of `cellSize` under its samples' height range
+	// (`chunkHeights`, GpuHeightfield::ChunkHeights; [0, 1] for a chunk it lacks) times `heightScale`, widened against the
+	// rounding of the GPU's heights by a ten-thousandth of `heightScale` and at least a tenth of a millimetre; sorted by mesh
+	// key, row-major within a key. Pure.
+	[[nodiscard]] std::vector<TerrainShadowChunk> MakeTerrainShadowChunks(const TerrainLodLayout& layout, std::span<const uint32_t> lods, uint32_t shadowLodOffset,
+		const glm::vec2& cellSize, float heightScale, std::span<const glm::vec2> chunkHeights);
+
 	// One terrain the render draws, prepared by TerrainPass::Prepare.
 	struct TerrainDraw
 	{
@@ -92,16 +132,25 @@ namespace Engine {
 		nvrhi::IBindingSet* Set = nullptr; // its set 1, held by TerrainViewResources::Bindings until the next Prepare
 		std::vector<TerrainChunkDraw> Chunks{};
 		bool Holes = false; // M54: its heightfield has holes, so it draws with the TERRAIN_HOLES pipelines
+		// M54 (decision 3E): with TerrainPassInputs::Shadows and the terrain's CastShadows, every chunk at its shadow level, in
+		// mesh key order and row-major within a key (none otherwise); the terrain's World; and the M29 signature of what its
+		// chunks put into a depth map beyond their meshes and origins: its heightfield's handle and GpuHeightfield::Version,
+		// World, Size and HeightScale.
+		std::vector<TerrainShadowChunk> ShadowChunks{};
+		glm::mat4 World = glm::mat4(1.0f);
+		uint64_t ShadowSignature = 0;
 	};
 
 	// A SceneRenderer's terrain state (place 2; see the file comment): its chunk meshes, its terrains' constant buffers (one
-	// per terrain the render draws, grown and kept), their sets, and the render's prepared terrains.
+	// per terrain the render draws, grown and kept), their sets, and the render's prepared terrains. M54: ShadowOrigins, the
+	// render's shadow chunk origins (a structured buffer of uint2, TerrainShadow's t0 of set 0), grown and kept.
 	struct TerrainViewResources
 	{
 		std::map<TerrainChunkMeshKey, TerrainChunkMeshBuffers> Meshes{};
 		std::vector<nvrhi::BufferHandle> Constants{};
 		PassBindingCache Bindings{};
 		std::vector<TerrainDraw> Draws{};
+		nvrhi::BufferHandle ShadowOrigins{};
 	};
 
 	// One frame's inputs, borrowed for the call.
@@ -110,6 +159,9 @@ namespace Engine {
 		const RenderSnapshot* Snapshot = nullptr; // never null
 		const CameraData* Camera = nullptr;       // the frame's camera, its viewport at the scene resolution; never null
 		RenderDebugView DebugView = RenderDebugView::Lit;
+		// M54 (decision 3E): the view draws shadow maps, so each terrain with CastShadows lists its shadow chunks (a mirror
+		// view's terrains list none: it shades with its view's maps).
+		bool Shadows = false;
 	};
 
 	// The constants of `terrain` drawn with a heightfield of `resolution` samples a side in `debugView`
@@ -125,10 +177,12 @@ namespace Engine {
 	{
 	public:
 		// The prepass and the picking prepass (TerrainDepthNormal), and the forward pass (TerrainForward); M54
-		// (Docs/Decisions/0074-m54-terrain-for-islands.md decision 3D): each with its TERRAIN_HOLES variant.
+		// (Docs/Decisions/0074-m54-terrain-for-islands.md decisions 3D and 3E): each with its TERRAIN_HOLES variant, and the
+		// shadow casters' pipeline (TerrainShadows).
 		static constexpr uint32_t DepthNormalPipelineCount = 4;
 		static constexpr uint32_t ForwardPipelineCount = 2;
-		static constexpr uint32_t PipelineCount = DepthNormalPipelineCount + ForwardPipelineCount;
+		static constexpr uint32_t ShadowPipelineCount = 1;
+		static constexpr uint32_t PipelineCount = DepthNormalPipelineCount + ForwardPipelineCount + ShadowPipelineCount;
 
 		// Restricts construction to Create; CreateScope still reaches the constructor.
 		class ConstructionKey
@@ -156,13 +210,21 @@ namespace Engine {
 		// "Shaders: LayoutsMatchReflection": the prepass's set 0 holds b0 ViewConstants, t5 the DFG LUT, s0 LinearClamp, s2
 		// AnisoWrap and the push constants (at the mesh pipelines' slot); the forward pass's set 0 is the mesh forward
 		// passes'; set 1 holds b0 TerrainConstants, t0 the heights, t1 the splat map, t2 to t5 the layers' base colour maps,
-		// t6 to t9 their normal maps and, M54, t19 the holes. Then the three TERRAIN_HOLES variants, in the same order.
+		// t6 to t9 their normal maps and, M54, t19 the holes. Then the three TERRAIN_HOLES variants, in the same order, and
+		// (M54) the shadow casters' TerrainShadow: its set 0 holds b0 the caster constants (ShadowCasterConstants), t0 the
+		// chunk origins and the push constants; its set 1 is the terrains'.
 		[[nodiscard]] static std::vector<PipelineLayoutDescription> GetLayoutDescriptions();
 
 		// The pipelines Create made (PipelineCount).
 		[[nodiscard]] uint32_t GetPipelineCount() const;
 		// The prepass's set-0 layout, which a view's prepass set is made for.
 		[[nodiscard]] nvrhi::IBindingLayout& GetPrepassViewLayout() const;
+		// M54: the TerrainShadow pipeline's set-0 layout, which MakeShadowViewSetDesc's sets are made for.
+		[[nodiscard]] nvrhi::IBindingLayout& GetShadowViewLayout() const;
+		// M54: a TerrainShadow set 0: `casterConstants`' range `range` (a ShadowCasterConstants: the view-projection a shadow
+		// draw projects with and Shadow.slang's bias, its z the pancake) and the chunk origins `origins`
+		// (TerrainViewResources::ShadowOrigins).
+		[[nodiscard]] static nvrhi::BindingSetDesc MakeShadowViewSetDesc(nvrhi::IBuffer* casterConstants, const nvrhi::BufferRange& range, nvrhi::IBuffer* origins);
 
 		// Prepares the render's terrains into resources.Draws (see the file comment), recording the new chunk meshes' and the
 		// terrains' constants' uploads into `commandList` (open). The first error is returned and the render goes on: a
@@ -181,6 +243,16 @@ namespace Engine {
 		// `forwardSet` (made for the mesh forward passes' set-0 layout), adding to `counters`.
 		void RecordForward(nvrhi::ICommandList& commandList, const TerrainViewResources& resources, nvrhi::IFramebuffer& framebuffer,
 			nvrhi::IBindingSet& forwardSet, RenderPassCounters& counters, const std::optional<nvrhi::Rect>& scissor = std::nullopt) const;
+
+		// M54 (decision 3E): writes `origins` (the render's shadow chunk origins, TerrainShadowSet::Origins) into
+		// resources.ShadowOrigins through `commandList` (open), made or grown to hold them first; nothing for none. Errors: the
+		// buffer's creation (Gpu), the origins then unwritten.
+		[[nodiscard]] Status WriteShadowOrigins(nvrhi::ICommandList& commandList, TerrainViewResources& resources, std::span<const glm::uvec2> origins) const;
+		// M54: records `draws` (of resources.Draws' terrains, whose origins WriteShadowOrigins wrote) into `framebuffer`, any
+		// depth target of the shadows' format, within `viewport`, with the TerrainShadow pipeline and `shadowViewSet` (a set of
+		// MakeShadowViewSetDesc), adding their draws and triangles to `counters`.
+		void RecordShadowDraws(nvrhi::ICommandList& commandList, const TerrainViewResources& resources, std::span<const TerrainShadowDraw> draws,
+			nvrhi::IFramebuffer& framebuffer, const nvrhi::Viewport& viewport, nvrhi::IBindingSet& shadowViewSet, RenderPassCounters& counters) const;
 
 		// Drops the chunk meshes and the sets the last render did not use and forgets its terrains, ending the render.
 		static void ReleaseUnused(TerrainViewResources& resources);

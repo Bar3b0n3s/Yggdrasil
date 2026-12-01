@@ -199,6 +199,10 @@ namespace Engine {
 				// M49's row): the texture views' slots.
 				Utils::DrawSupportingMetric("Texture views",
 					std::format("{} rendered / {} skipped / {} dropped", view.TextureViews, view.SkippedTextureViews, view.DroppedTextureViews));
+				// M54 (Docs/Decisions/0074-m54-terrain-for-islands.md decision 3J; phase 10's ledger: after "Texture views"): the
+				// view's terrain chunks, and those its shadow maps drew in how many draws.
+				Utils::DrawSupportingMetric("Terrain",
+					std::format("{} chunks / {} shadow chunks in {} draws", view.TerrainChunks, view.TerrainShadowChunks, view.TerrainShadowDraws));
 				Utils::DrawSupportingMetric("Shadow draws", std::to_string(view.ShadowDraws));
 				Utils::DrawSupportingMetric("Shadowed spot lights", std::to_string(view.ShadowedSpotLights));
 				Utils::DrawSupportingMetric("Dropped spot shadows", std::to_string(view.DroppedSpotShadows));

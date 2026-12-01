@@ -783,6 +783,91 @@ namespace Engine {
 		return set;
 	}
 
+	TerrainShadowSet ShadowPass::PrepareTerrainFaces(std::span<const TerrainDraw> terrains, const ShadowCascadeSet* cascades, const SpotShadowAtlas* spots,
+		const PointShadowSet* points, bool depthClamp)
+	{
+		TerrainShadowSet set;
+		// The chunks' world boxes, once a render.
+		std::vector<std::vector<ShadowBox>> boxes(terrains.size());
+		bool any = false;
+		for (size_t terrain = 0; terrain < terrains.size(); ++terrain)
+		{
+			for (const TerrainShadowChunk& chunk : terrains[terrain].ShadowChunks)
+				boxes[terrain].push_back(ComputeShadowCasterBox(chunk.Bounds, terrains[terrain].World));
+			any = any || !terrains[terrain].ShadowChunks.empty();
+		}
+		if (!any)
+			return set;
+		// One face: its visible chunks, a draw per run of one terrain's chunks of one mesh, and when `hashed` its signature.
+		const auto cullFace = [&set, &terrains, &boxes](const ShadowBox* light, const glm::mat4& viewProjection, bool pancake, bool hashed)
+		{
+			TerrainShadowFace face{ .FirstDraw = static_cast<uint32_t>(set.Draws.size()) };
+			for (uint32_t terrain = 0; terrain < terrains.size(); ++terrain)
+			{
+				const TerrainDraw& draw = terrains[terrain];
+				const glm::mat4 worldViewProjection = viewProjection * draw.World;
+				bool open = false;
+				for (size_t index = 0; index < draw.ShadowChunks.size(); ++index)
+				{
+					const TerrainShadowChunk& chunk = draw.ShadowChunks[index];
+					if (light != nullptr && !ShadowBoxesOverlap(boxes[terrain][index], *light))
+						continue;
+					if (Utils::IsOutsideShadow(chunk.Bounds, worldViewProjection, pancake))
+						continue;
+					if (!open || set.Draws.back().Mesh != chunk.Mesh)
+					{
+						set.Draws.push_back({ .Terrain = terrain, .Mesh = chunk.Mesh, .First = static_cast<uint32_t>(set.Origins.size()) });
+						open = true;
+					}
+					set.Origins.push_back(chunk.Origin);
+					++set.Draws.back().Count;
+				}
+			}
+			face.DrawCount = static_cast<uint32_t>(set.Draws.size()) - face.FirstDraw;
+			if (hashed && face.DrawCount != 0)
+			{
+				XXH64Hasher signature;
+				for (uint32_t index = face.FirstDraw; index < face.FirstDraw + face.DrawCount; ++index)
+				{
+					const TerrainShadowDraw& draw = set.Draws[index];
+					signature.UpdateU64(terrains[draw.Terrain].ShadowSignature);
+					Utils::HashShadowValue(signature, draw.Mesh);
+					Utils::HashShadowValues(signature, std::span<const glm::uvec2>(set.Origins).subspan(draw.First, draw.Count));
+				}
+				face.Signature = Utils::FinishShadowSignature(signature);
+			}
+			return face;
+		};
+		if (cascades != nullptr)
+		{
+			ENGINE_CORE_ASSERT(cascades->Count <= MaxShadowCascades, "Directional shadow cascade count is invalid");
+			for (uint32_t index = 0; index < cascades->Count; ++index)
+				set.Cascades[index] = cullFace(nullptr, cascades->Cascades[index].ViewProjection, depthClamp, false); // drawn every frame
+		}
+		if (spots != nullptr)
+		{
+			ENGINE_CORE_ASSERT(spots->Tiles.size() <= MaxSpotShadowLights, "Spot shadow tile count is invalid");
+			for (size_t index = 0; index < spots->Tiles.size(); ++index)
+			{
+				const ShadowBox light = Utils::GetShadowFrustumBox(spots->Tiles[index].ViewProjection);
+				set.Spots[index] = cullFace(&light, spots->Tiles[index].ViewProjection, false, true);
+			}
+		}
+		if (points != nullptr)
+		{
+			ENGINE_CORE_ASSERT(points->Lights.size() <= MaxPointShadowLights, "Point shadow light count is invalid");
+			for (size_t index = 0; index < points->Lights.size(); ++index)
+			{
+				// Every face lies inside the light's cube of FarClip (the Range) around it, as Record's candidates.
+				const PointShadowLight& planned = points->Lights[index];
+				const ShadowBox light{ .Centre = planned.Position, .HalfExtent = glm::vec3(planned.FarClip) };
+				for (uint32_t face = 0; face < PointShadowFaceCount; ++face)
+					set.Points[index][face] = cullFace(&light, planned.FaceViewProjections[face], false, true);
+			}
+		}
+		return set;
+	}
+
 	Result<std::vector<nvrhi::IBindingSet*>> ShadowPass::State::ResolveMaterialSets(PassBindingCache& bindings, const ShadowCasterSet& casters)
 	{
 		std::vector<nvrhi::IBindingSet*> sets(casters.Draws.size(), nullptr);
@@ -992,6 +1077,26 @@ namespace Engine {
 		{
 			return hasStatic ? inputs.StaticDraws->Points[index][face] : noFace;
 		};
+		// M54 (decision 3E): a face's terrain draws (none without them).
+		const bool hasTerrain = inputs.TerrainDraws != nullptr && inputs.Terrain != nullptr && inputs.TerrainResources != nullptr
+			&& !inputs.TerrainDraws->Draws.empty();
+		ENGINE_CORE_ASSERT(!hasTerrain || inputs.TerrainResources->ShadowOrigins != nullptr, "Terrain shadow draws need the view's chunk origins");
+		const TerrainShadowFace noTerrainFace{};
+		const auto terrainCascade = [&inputs, hasTerrain, &noTerrainFace](uint32_t index) -> const TerrainShadowFace&
+		{
+			return hasTerrain ? inputs.TerrainDraws->Cascades[index] : noTerrainFace;
+		};
+		const auto terrainSpot = [&inputs, hasTerrain, &noTerrainFace](size_t index) -> const TerrainShadowFace&
+		{
+			return hasTerrain ? inputs.TerrainDraws->Spots[index] : noTerrainFace;
+		};
+		const auto terrainPoint = [&inputs, hasTerrain, &noTerrainFace](size_t index, uint32_t face) -> const TerrainShadowFace&
+		{
+			return hasTerrain ? inputs.TerrainDraws->Points[index][face] : noTerrainFace;
+		};
+		// The atlas and the point lights the cache gave, whose terrain draws are skipped with their mesh draws.
+		bool atlasCached = false;
+		std::array<bool, MaxPointShadowLights> pointCached{};
 
 		// Every slot this record uses, written with one command before any draw: cascades in slots [0, 4), spot tiles from
 		// slot MaxShadowCascades, point faces from ShadowCasterFirstPointSlot. Each slot is ShadowCasterSlotStride bytes, so
@@ -1100,9 +1205,13 @@ namespace Engine {
 				// M43: the tile's visible static casters, after its dynamic ones.
 				if (spotFace(index).DrawCount != 0)
 					signature.UpdateU64(spotFace(index).Signature);
+				// M54: its terrain chunks, after its static casters.
+				if (terrainSpot(index).DrawCount != 0)
+					signature.UpdateU64(terrainSpot(index).Signature);
 			}
 			const uint64_t atlas = Utils::FinishShadowSignature(signature);
 			const bool cached = inputs.Cache != nullptr && inputs.Cache->Atlas == atlas;
+			atlasCached = cached;
 			if (cached)
 				result.CachedSpotLights = static_cast<uint32_t>(inputs.Spots->Tiles.size());
 			else if (inputs.Cache != nullptr)
@@ -1179,6 +1288,9 @@ namespace Engine {
 					// M43: the face's visible static casters, after its dynamic ones.
 					if (pointFace(index, face).DrawCount != 0)
 						signature.UpdateU64(pointFace(index, face).Signature);
+					// M54: its terrain chunks, after its static casters.
+					if (terrainPoint(index, face).DrawCount != 0)
+						signature.UpdateU64(terrainPoint(index, face).Signature);
 				}
 				const uint64_t map = Utils::FinishShadowSignature(signature);
 				uint64_t* held = nullptr;
@@ -1187,6 +1299,7 @@ namespace Engine {
 				if (held != nullptr && *held == map)
 				{
 					++result.CachedPointLights;
+					pointCached[index] = true;
 					continue;
 				}
 				if (held != nullptr)
@@ -1218,6 +1331,69 @@ namespace Engine {
 			}
 			result.DrawCalls += scope.Counters.DrawCalls;
 			result.Triangles += scope.Counters.Triangles;
+		}
+		// M54 (decision 3E): the terrains' chunks, into the maps the rows above cleared (a cached map is skipped whole), with
+		// each face's caster constants. Each face's draws read the view's chunk origins.
+		const auto anyTerrainFace = [&]
+		{
+			for (uint32_t index = 0; directional && index < inputs.Cascades->Count; ++index)
+				if (terrainCascade(index).DrawCount != 0)
+					return true;
+			for (size_t index = 0; spots && !atlasCached && index < inputs.Spots->Tiles.size(); ++index)
+				if (terrainSpot(index).DrawCount != 0)
+					return true;
+			for (size_t index = 0; points && index < inputs.Points->Lights.size(); ++index)
+				for (uint32_t face = 0; !pointCached[index] && face < PointShadowFaceCount; ++face)
+					if (terrainPoint(index, face).DrawCount != 0)
+						return true;
+			return false;
+		};
+		if (hasTerrain && anyTerrainFace())
+		{
+			recording.BeginPass("TerrainShadows", &commandList);
+			ShadowRecordingScope scope{ recording };
+			const auto recordFace = [&](const TerrainShadowFace& face, uint32_t slot, nvrhi::IFramebuffer& framebuffer, const nvrhi::Viewport& viewport) -> Status
+			{
+				if (face.DrawCount == 0)
+					return {};
+				const nvrhi::BufferRange range(static_cast<uint64_t>(slot) * ShadowCasterSlotStride, ShadowCasterSlotStride);
+				ENGINE_TRY_ASSIGN(nvrhi::IBindingSet* const viewSet, bindings.GetOrCreate(*state.Device, TerrainPass::MakeShadowViewSetDesc(inputs.CasterConstants, range, inputs.TerrainResources->ShadowOrigins.Get()), inputs.Terrain->GetShadowViewLayout()));
+				const std::span<const TerrainShadowDraw> draws = std::span<const TerrainShadowDraw>(inputs.TerrainDraws->Draws).subspan(face.FirstDraw, face.DrawCount);
+				inputs.Terrain->RecordShadowDraws(commandList, *inputs.TerrainResources, draws, framebuffer, viewport, *viewSet, scope.Counters);
+				for (const TerrainShadowDraw& draw : draws)
+					result.TerrainChunks += draw.Count;
+				return {};
+			};
+			for (uint32_t index = 0; directional && index < inputs.Cascades->Count; ++index)
+			{
+				const nvrhi::TextureDesc& desc = inputs.CascadeTarget->getDesc();
+				ENGINE_TRY(recordFace(terrainCascade(index), index, *inputs.CascadeFramebuffers[index], nvrhi::Viewport(static_cast<float>(desc.width), static_cast<float>(desc.height))));
+			}
+			for (size_t index = 0; spots && !atlasCached && index < inputs.Spots->Tiles.size(); ++index)
+			{
+				const SpotShadowTile& tile = inputs.Spots->Tiles[index];
+				const float left = static_cast<float>(tile.X + SpotShadowGuardTexels);
+				const float top = static_cast<float>(tile.Y + SpotShadowGuardTexels);
+				const float size = static_cast<float>(tile.Size - 2 * SpotShadowGuardTexels);
+				ENGINE_TRY(recordFace(terrainSpot(index), MaxShadowCascades + static_cast<uint32_t>(index), *inputs.AtlasFramebuffer,
+					nvrhi::Viewport(left, left + size, top, top + size, 0, 1)));
+			}
+			for (size_t index = 0; points && index < inputs.Points->Lights.size(); ++index)
+			{
+				if (pointCached[index])
+					continue;
+				const PointShadowLight& light = inputs.Points->Lights[index];
+				const bool full = light.Tier == PointShadowTier::Full;
+				const std::span<const nvrhi::FramebufferHandle> framebuffers = full ? inputs.PointFramebuffers : inputs.PointHalfFramebuffers;
+				const nvrhi::TextureDesc& desc = (full ? inputs.PointTarget : inputs.PointHalfTarget)->getDesc();
+				for (uint32_t face = 0; face < PointShadowFaceCount; ++face)
+				{
+					const uint32_t slot = ShadowCasterFirstPointSlot + static_cast<uint32_t>(index) * PointShadowFaceCount + face;
+					ENGINE_TRY(recordFace(terrainPoint(index, face), slot, *framebuffers[light.Layer * PointShadowFaceCount + face],
+						nvrhi::Viewport(static_cast<float>(desc.width), static_cast<float>(desc.height))));
+				}
+			}
+			result.TerrainDraws += scope.Counters.DrawCalls;
 		}
 		return result;
 	}

@@ -6,6 +6,7 @@
 #include "Engine/Asset/TextureData.h"
 #include "Engine/Core/Aabb.h"
 #include "Engine/Core/Assert.h"
+#include "Engine/Core/Hash.h"
 #include "Engine/Graphics/CommandListRecording.h"
 #include "Engine/Graphics/GraphicsDevice.h"
 #include "Engine/Renderer/GpuResourceCache.h"
@@ -19,6 +20,7 @@
 #include "Shared/LightClusterConstants.h"
 #include "Shared/PlanarReflectionConstants.h"
 #include "Shared/ProbeConstants.h"
+#include "Shared/ShadowCasterConstants.h"
 #include "Shared/ShadowConstants.h"
 #include "Shared/ViewConstants.h"
 #include "Shared/WindConstants.h"
@@ -29,6 +31,7 @@
 #include <array>
 #include <cmath>
 #include <format>
+#include <limits>
 #include <string>
 #include <string_view>
 #include <utility>
@@ -36,7 +39,9 @@
 // The Terrain program (Passes/Terrain.slang) draws every chunk of every terrain with one of three pipelines; a chunk's draw
 // binds the view's set 0 (the prepass's own, or the mesh forward passes'), its terrain's set 1 and its key's chunk mesh, and
 // pushes its first sample. The pipelines cull nothing (a mirroring World needs no variant of its own) and the forward one
-// tests depth without writing it, as the mesh forward passes do.
+// tests depth without writing it, as the mesh forward passes do. M54: the TerrainShadow program's pipeline draws a shadow
+// face's chunks of one mesh as one instanced draw, its set 0 the caster constants and the chunk origins, its set 1 the
+// terrain's, the push constants the draw's first origin.
 
 namespace Engine {
 
@@ -55,6 +60,13 @@ namespace Engine {
 		constexpr uint32_t TerrainHolesRegister = 19;
 		// M54 (Docs/Decisions/0074-m54-terrain-for-islands.md decision 3D): the permutation of a heightfield with holes.
 		constexpr std::string_view TerrainHolesDefine = "TERRAIN_HOLES";
+		// M54 (decision 3E): the shadow casters' program and its set 0: b0 the caster constants, t0 the chunk origins.
+		constexpr std::string_view TerrainShadowProgram = "TerrainShadow";
+		constexpr uint32_t ShadowCasterConstantsRegister = 0;
+		constexpr uint32_t ShadowOriginsRegister = 0;
+		// M54: the margin of a shadow chunk's box against the rounding of its heights on the GPU (R16_UNORM texels), in
+		// metres per metre of HeightScale, and at least a tenth of a millimetre.
+		constexpr float ShadowChunkHeightMargin = 1.0e-4f;
 		// The LodBias range of TerrainComponent.h, which a snapshot's value is clamped into.
 		constexpr float MinTerrainLodBias = 0.25f;
 		constexpr float MaxTerrainLodBias = 4.0f;
@@ -97,6 +109,26 @@ namespace Engine {
 			return MakeTerrainSetLayout(1, std::move(items));
 		}
 
+		// M54: the TerrainShadow pipeline's set 0.
+		[[nodiscard]] static nvrhi::BindingLayoutDesc MakeTerrainShadowViewLayout()
+		{
+			return MakeTerrainSetLayout(0, {
+											   nvrhi::BindingLayoutItem::ConstantBuffer(ShadowCasterConstantsRegister),
+											   nvrhi::BindingLayoutItem::StructuredBuffer_SRV(ShadowOriginsRegister),
+											   nvrhi::BindingLayoutItem::PushConstants(DrawConstantsSlot, sizeof(TerrainDrawConstants)),
+										   });
+		}
+
+		// M54: the levels of a chunk mesh's neighbours (-X, +X, -Z, +Z) as its key's stitch names them: one coarser on a set
+		// bit, its own otherwise, which is all BuildTerrainChunkMesh reads of them.
+		[[nodiscard]] static TerrainNeighbourLods MakeStitchedNeighbours(const TerrainChunkMeshKey& key)
+		{
+			TerrainNeighbourLods neighbours{};
+			for (uint32_t side = 0; side < neighbours.size(); ++side)
+				neighbours[side] = (key.Stitch & (1U << side)) != 0 ? key.Lod + 1 : key.Lod;
+			return neighbours;
+		}
+
 		[[nodiscard]] static std::vector<ShaderDefine> MakeTerrainPermutation(bool holes)
 		{
 			return { { .Key = std::string(TerrainHolesDefine), .Value = holes ? "1" : "0" } };
@@ -135,6 +167,21 @@ namespace Engine {
 					{ .Set = 0, .Register = PlanarReflectionConstantsRegister, .ByteSize = sizeof(PlanarReflectionConstants) },
 					// M46 (Docs/Decisions/0064-m46-mesh-lods-draw-distance-and-wind.md decision 3G): the mesh draws' wind, declared unread.
 					{ .Set = 0, .Register = WindConstantsRegister, .ByteSize = sizeof(WindConstants) },
+					{ .Set = 1, .Register = TerrainConstantsRegister, .ByteSize = sizeof(TerrainConstants) },
+				},
+			};
+		}
+
+		// M54 (decision 3E): the shadow casters' pipeline.
+		[[nodiscard]] static PipelineLayoutDescription MakeTerrainShadowDescription()
+		{
+			return {
+				.Name = "TerrainShadow",
+				.Program = std::string(TerrainShadowProgram),
+				.Entries = { "VSMain", "PSMain" },
+				.BindingLayouts = { MakeTerrainShadowViewLayout(), MakeTerrainLayout() },
+				.ConstantBuffers = {
+					{ .Set = 0, .Register = ShadowCasterConstantsRegister, .ByteSize = sizeof(ShadowCasterConstants) },
 					{ .Set = 1, .Register = TerrainConstantsRegister, .ByteSize = sizeof(TerrainConstants) },
 				},
 			};
@@ -230,6 +277,52 @@ namespace Engine {
 		return constants;
 	}
 
+	std::vector<TerrainShadowChunk> MakeTerrainShadowChunks(const TerrainLodLayout& layout, std::span<const uint32_t> lods, uint32_t shadowLodOffset,
+		const glm::vec2& cellSize, float heightScale, std::span<const glm::vec2> chunkHeights)
+	{
+		const uint32_t chunks = layout.ChunksPerSide;
+		ENGINE_CORE_ASSERT(lods.size() == static_cast<size_t>(chunks) * chunks, "a level per chunk");
+		std::vector<TerrainShadowChunk> result;
+		if (lods.size() != static_cast<size_t>(chunks) * chunks || layout.Resolution < 2)
+			return result;
+		const uint32_t cells = layout.Resolution - 1;
+		const uint32_t offset = std::min(shadowLodOffset, MaxTerrainLod);
+		const auto shadowLod = [&lods, chunks, offset](uint32_t x, uint32_t z)
+		{
+			return std::min(lods[static_cast<size_t>(z) * chunks + x] + offset, MaxTerrainLod);
+		};
+		const float margin = std::max(heightScale * Utils::ShadowChunkHeightMargin, 1.0e-4f);
+		result.reserve(lods.size());
+		for (uint32_t chunkZ = 0; chunkZ < chunks; ++chunkZ)
+		{
+			for (uint32_t chunkX = 0; chunkX < chunks; ++chunkX)
+			{
+				const glm::uvec2 first = glm::uvec2(chunkX, chunkZ) * TerrainChunkCells;
+				const glm::uvec2 last = glm::min(first + TerrainChunkCells, glm::uvec2(cells));
+				const uint32_t lod = shadowLod(chunkX, chunkZ);
+				const TerrainNeighbourLods neighbours = {
+					chunkX > 0 ? shadowLod(chunkX - 1, chunkZ) : lod,
+					chunkX + 1 < chunks ? shadowLod(chunkX + 1, chunkZ) : lod,
+					chunkZ > 0 ? shadowLod(chunkX, chunkZ - 1) : lod,
+					chunkZ + 1 < chunks ? shadowLod(chunkX, chunkZ + 1) : lod,
+				};
+				uint32_t stitch = 0;
+				for (uint32_t side = 0; side < neighbours.size(); ++side)
+					stitch |= neighbours[side] > lod ? 1U << side : 0U;
+				const size_t chunk = static_cast<size_t>(chunkZ) * chunks + chunkX;
+				const glm::vec2 range = chunk < chunkHeights.size() ? chunkHeights[chunk] : glm::vec2(0.0f, 1.0f);
+				const Aabb bounds{ .Min = glm::vec3(static_cast<float>(first.x) * cellSize.x, range.x * heightScale - margin, static_cast<float>(first.y) * cellSize.y),
+					.Max = glm::vec3(static_cast<float>(last.x) * cellSize.x, range.y * heightScale + margin, static_cast<float>(last.y) * cellSize.y) };
+				result.push_back({ .Mesh = { .CellsX = last.x - first.x, .CellsZ = last.y - first.y, .Lod = lod, .Stitch = stitch }, .Origin = first, .Bounds = bounds });
+			}
+		}
+		std::ranges::stable_sort(result, [](const TerrainShadowChunk& left, const TerrainShadowChunk& right)
+		{
+			return left.Mesh < right.Mesh;
+		});
+		return result;
+	}
+
 	struct TerrainPass::State
 	{
 		GraphicsDevice* Device = nullptr; // documented back-reference
@@ -243,6 +336,9 @@ namespace Engine {
 		GraphicsPipeline PickingHoles{};
 		GraphicsPipeline ForwardHoles{};
 		nvrhi::TextureHandle NoHoles{};
+		// M54 (decision 3E): the shadow casters' pipeline and its set-0 layout.
+		nvrhi::BindingLayoutHandle ShadowViewLayout{};
+		GraphicsPipeline Shadow{};
 		uint32_t PipelineCount = 0;
 
 		// The chunk mesh of `key` in `resources`, made from chunk (chunkX, chunkZ) of `layout` and uploaded through
@@ -296,6 +392,16 @@ namespace Engine {
 			ENGINE_TRY_ASSIGN((holes ? state.ForwardHoles : state.Forward), pipelines.CreateGraphicsPipeline(forward));
 		}
 
+		// M54 (decision 3E): the shadow casters' pipeline, depth only in the shadows' format: nothing culled (a light sees a
+		// terrain from either side), depth clipped (Shadow.slang's pancake is per fragment), reverse-Z GreaterOrEqual written.
+		ENGINE_TRY_ASSIGN(const std::vector<nvrhi::BindingLayoutHandle> shadowLayouts, pipelines.CreateBindingLayouts(Utils::MakeTerrainShadowDescription()));
+		state.ShadowViewLayout = shadowLayouts[0];
+		GraphicsPipelineSpecification shadow = Utils::MakeTerrainPipelineSpecification(Utils::MakeTerrainShadowDescription(),
+			{ state.ShadowViewLayout, state.TerrainLayout }, true);
+		shadow.RenderState.rasterState.setDepthClipEnable(true);
+		shadow.Framebuffer.setDepthFormat(ShadowDepthFormat);
+		ENGINE_TRY_ASSIGN(state.Shadow, pipelines.CreateGraphicsPipeline(shadow));
+
 		// M54: a terrain without holes binds a hole-free texture at t19, the variant-free pipelines never reading it.
 		nvrhi::TextureDesc noHoles;
 		noHoles.width = 1;
@@ -317,7 +423,8 @@ namespace Engine {
 	std::vector<PipelineLayoutDescription> TerrainPass::GetLayoutDescriptions()
 	{
 		return { Utils::MakeTerrainPrepassDescription(false, false), Utils::MakeTerrainPrepassDescription(true, false), Utils::MakeTerrainForwardDescription(false),
-			Utils::MakeTerrainPrepassDescription(false, true), Utils::MakeTerrainPrepassDescription(true, true), Utils::MakeTerrainForwardDescription(true) };
+			Utils::MakeTerrainPrepassDescription(false, true), Utils::MakeTerrainPrepassDescription(true, true), Utils::MakeTerrainForwardDescription(true),
+			Utils::MakeTerrainShadowDescription() };
 	}
 
 	uint32_t TerrainPass::GetPipelineCount() const
@@ -328,6 +435,22 @@ namespace Engine {
 	nvrhi::IBindingLayout& TerrainPass::GetPrepassViewLayout() const
 	{
 		return *m_State->PrepassViewLayout;
+	}
+
+	nvrhi::IBindingLayout& TerrainPass::GetShadowViewLayout() const
+	{
+		return *m_State->ShadowViewLayout;
+	}
+
+	nvrhi::BindingSetDesc TerrainPass::MakeShadowViewSetDesc(nvrhi::IBuffer* casterConstants, const nvrhi::BufferRange& range, nvrhi::IBuffer* origins)
+	{
+		nvrhi::BindingSetDesc desc;
+		desc.bindings = {
+			nvrhi::BindingSetItem::ConstantBuffer(Utils::ShadowCasterConstantsRegister, casterConstants, range),
+			nvrhi::BindingSetItem::StructuredBuffer_SRV(Utils::ShadowOriginsRegister, origins),
+			nvrhi::BindingSetItem::PushConstants(Utils::DrawConstantsSlot, sizeof(TerrainDrawConstants)),
+		};
+		return desc;
 	}
 
 	Status TerrainPass::State::EnsureChunkMesh(nvrhi::ICommandList& commandList, TerrainViewResources& resources, const TerrainChunkMeshKey& key,
@@ -400,6 +523,12 @@ namespace Engine {
 				continue; // missing, of another type or failed (reported by the cache): no terrain
 			const nvrhi::TextureHandle heights = heightfield->Heights;
 			const uint32_t resolution = heightfield->Resolution;
+			// M54 (decision 3E): the chunks' height ranges, for the shadow chunks' boxes.
+			const bool shadows = inputs.Shadows && terrain.CastShadows;
+			const uint64_t heightfieldVersion = heightfield->Version;
+			std::vector<glm::vec2> chunkHeights;
+			if (shadows)
+				chunkHeights = heightfield->ChunkHeights;
 			// M54: the hole samples, or the pass's hole-free texture.
 			const bool holes = heightfield->Holes != nullptr;
 			const nvrhi::TextureHandle holeSamples = holes ? heightfield->Holes : state.NoHoles;
@@ -522,6 +651,30 @@ namespace Engine {
 			{
 				return left.Mesh < right.Mesh;
 			});
+			draw.World = terrain.World;
+			// M54 (decision 3E): every chunk at its shadow level, in view or not, each key's chunks together as the view's; a
+			// chunk whose mesh cannot be made casts nothing this render.
+			if (shadows)
+			{
+				draw.ShadowChunks = MakeTerrainShadowChunks(layout, lods, terrain.ShadowLodOffset, cellSize, terrain.HeightScale, chunkHeights);
+				std::erase_if(draw.ShadowChunks, [&](const TerrainShadowChunk& chunk)
+				{
+					const Status ensured = state.EnsureChunkMesh(commandList, resources, chunk.Mesh, layout, chunk.Origin.x / TerrainChunkCells,
+						chunk.Origin.y / TerrainChunkCells, Utils::MakeStitchedNeighbours(chunk.Mesh));
+					if (ensured.has_value())
+						return false;
+					keepFirst(ensured);
+					return true;
+				});
+				// M29's signature (decision 3E): what places the chunks' vertices, beyond their meshes and origins.
+				XXH64Hasher signature;
+				signature.UpdateU64(terrain.Heightfield.GetValue());
+				signature.UpdateU64(heightfieldVersion);
+				signature.Update(std::as_bytes(std::span<const glm::mat4>(&terrain.World, 1)));
+				signature.Update(std::as_bytes(std::span<const glm::vec2>(&terrain.Size, 1)));
+				signature.Update(std::as_bytes(std::span<const float>(&terrain.HeightScale, 1)));
+				draw.ShadowSignature = signature.Digest();
+			}
 			resources.Draws.push_back(std::move(draw));
 		}
 		return status;
@@ -581,6 +734,60 @@ namespace Engine {
 	{
 		const State& state = *m_State;
 		state.RecordChunks(commandList, resources, state.Forward, state.ForwardHoles, framebuffer, forwardSet, counters, scissor);
+	}
+
+	Status TerrainPass::WriteShadowOrigins(nvrhi::ICommandList& commandList, TerrainViewResources& resources, std::span<const glm::uvec2> origins) const
+	{
+		if (origins.empty())
+			return {};
+		const uint64_t byteSize = origins.size_bytes();
+		if (resources.ShadowOrigins == nullptr || resources.ShadowOrigins->getDesc().byteSize < byteSize)
+		{
+			// Grown to the next power of two of origins, so a view whose chunk count varies does not make one every render.
+			uint64_t capacity = 64;
+			while (capacity < origins.size())
+				capacity *= 2;
+			nvrhi::BufferDesc desc;
+			desc.byteSize = capacity * sizeof(glm::uvec2);
+			desc.structStride = sizeof(glm::uvec2);
+			desc.canHaveRawViews = false;
+			desc.initialState = nvrhi::ResourceStates::ShaderResource;
+			desc.keepInitialState = true;
+			desc.debugName = "SceneRenderer.TerrainShadowOrigins";
+			resources.ShadowOrigins = nullptr;
+			ENGINE_TRY_ASSIGN(resources.ShadowOrigins, m_State->Device->CreateBuffer(desc));
+		}
+		commandList.writeBuffer(resources.ShadowOrigins, origins.data(), byteSize);
+		return {};
+	}
+
+	void TerrainPass::RecordShadowDraws(nvrhi::ICommandList& commandList, const TerrainViewResources& resources, std::span<const TerrainShadowDraw> draws,
+		nvrhi::IFramebuffer& framebuffer, const nvrhi::Viewport& viewport, nvrhi::IBindingSet& shadowViewSet, RenderPassCounters& counters) const
+	{
+		const State& state = *m_State;
+		for (const TerrainShadowDraw& draw : draws)
+		{
+			ENGINE_CORE_ASSERT(draw.Terrain < resources.Draws.size(), "a terrain shadow draw names a prepared terrain");
+			const auto found = resources.Meshes.find(draw.Mesh);
+			ENGINE_CORE_ASSERT(found != resources.Meshes.end(), "a prepared shadow chunk's mesh exists until the render ends");
+			if (draw.Terrain >= resources.Draws.size() || found == resources.Meshes.end() || draw.Count == 0)
+				continue;
+			const TerrainChunkMeshBuffers& mesh = found->second;
+			nvrhi::GraphicsState graphics;
+			graphics.pipeline = state.Shadow.Pipeline;
+			graphics.framebuffer = &framebuffer;
+			graphics.viewport.addViewportAndScissorRect(viewport);
+			graphics.bindings = { &shadowViewSet, resources.Draws[draw.Terrain].Set };
+			graphics.addVertexBuffer(nvrhi::VertexBufferBinding().setBuffer(mesh.Vertices).setSlot(0).setOffset(0));
+			graphics.setIndexBuffer(nvrhi::IndexBufferBinding().setBuffer(mesh.Indices).setFormat(nvrhi::Format::R32_UINT).setOffset(0));
+			commandList.setGraphicsState(graphics);
+			TerrainDrawConstants constants{};
+			constants.FirstChunk = draw.First;
+			commandList.setPushConstants(&constants, sizeof(constants));
+			commandList.drawIndexed(nvrhi::DrawArguments().setVertexCount(mesh.IndexCount).setInstanceCount(draw.Count));
+			++counters.DrawCalls;
+			counters.Triangles += mesh.IndexCount / 3 * draw.Count;
+		}
 	}
 
 	void TerrainPass::ReleaseUnused(TerrainViewResources& resources)

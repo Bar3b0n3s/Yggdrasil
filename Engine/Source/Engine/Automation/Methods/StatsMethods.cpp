@@ -133,6 +133,9 @@ namespace Engine {
 		result.DroppedTextureViews = stats.DroppedTextureViews;
 		for (const UUID& camera : stats.TextureViewCameras)
 			result.TextureViewCameras.push_back(camera.ToString());
+		result.TerrainChunks = stats.TerrainChunks; // M54 (decision 3J)
+		result.TerrainShadowChunks = stats.TerrainShadowChunks;
+		result.TerrainShadowDraws = stats.TerrainShadowDraws;
 		for (const RenderPassStats& pass : stats.Passes)
 		{
 			const bool available = stats.GpuAvailable && pass.GpuAvailable;
@@ -270,7 +273,17 @@ namespace Engine {
 				"Texture views not rendered this frame: past the view's four, or whose child renderer or image could not be created or "
 				"whose render recorded nothing; their raw images draw their Color.")
 			.Field("textureViewCameras", &StatsViewSummary::TextureViewCameras,
-				"The cameras of the view's texture view slots (entity UUID text), in slot order: the snapshot's first four texture views.");
+				"The cameras of the view's texture view slots (entity UUID text), in slot order: the snapshot's first four texture views.")
+			.Field("terrainChunks", &StatsViewSummary::TerrainChunks,
+				"Terrain chunks the view drew: the TerrainDepthNormal row's chunk draws, one per chunk of a terrain its camera's frustum "
+				"and layers keep, at the chunk's level.")
+			.Field("terrainShadowChunks", &StatsViewSummary::TerrainShadowChunks,
+				"Terrain chunks the view's shadow maps drew (the TerrainShadows row), each face's counted: every chunk of a terrain with "
+				"CastShadows, in view or not, that a face's frustum (and a spot or point light's reach) keeps, at its shadow level. A map "
+				"the shadow cache kept draws none.")
+			.Field("terrainShadowDraws", &StatsViewSummary::TerrainShadowDraws,
+				"Instanced draws of the TerrainShadows row: one per face, terrain and chunk mesh it drew. shadowDraws counts the mesh "
+				"casters' rows alone.");
 		registry.Struct<StatsGetResult>("StatsGetResult", "A nonblocking copy of host observations; unavailable services are identified explicitly.")
 			.Field("fps", &StatsGetResult::Fps, "Approximate observed host frames per second.")
 			.Field("cpuMilliseconds", &StatsGetResult::CpuMilliseconds, "Approximate observed host CPU frame time in milliseconds.")

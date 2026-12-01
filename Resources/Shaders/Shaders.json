@@ -529,6 +529,20 @@
 			}
 		},
 		{
+			"Name": "TerrainShadow",
+			"File": "Passes/TerrainShadow.slang",
+			"Entries": [
+				{
+					"Name": "VSMain",
+					"Stage": "vertex"
+				},
+				{
+					"Name": "PSMain",
+					"Stage": "fragment"
+				}
+			]
+		},
+		{
 			"Name": "Text",
 			"File": "Passes/Text.slang",
 			"Entries": [

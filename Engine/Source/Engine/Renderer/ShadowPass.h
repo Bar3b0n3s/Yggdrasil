@@ -15,6 +15,7 @@
 #include "Engine/Renderer/ShadowCascades.h"
 #include "Engine/Renderer/SkinningPass.h"
 #include "Engine/Renderer/SpotShadowAtlas.h"
+#include "Engine/Renderer/TerrainPass.h"
 #include "Shared/InstanceRecord.h"
 
 #include <glm/mat4x4.hpp>
@@ -235,6 +236,29 @@ namespace Engine {
 		uint32_t WindResponse = 0;
 	};
 
+	// M54 (Docs/Decisions/0074-m54-terrain-for-islands.md decision 3E): a face's terrain draws, Draws[FirstDraw, FirstDraw +
+	// DrawCount) of its TerrainShadowSet, and the signature of its visible chunks (each draw's terrain's ShadowSignature, chunk
+	// mesh and origins, in draw order; 0 without a draw, and for a cascade, whose maps M29's cache does not hold), which M29's
+	// cache hashes after the face's static draws.
+	struct TerrainShadowFace
+	{
+		uint32_t FirstDraw = 0;
+		uint32_t DrawCount = 0;
+		uint64_t Signature = 0;
+	};
+
+	// M54: the terrains' shadow draws of every face of a view's shadow plan (ShadowPass::PrepareTerrainFaces), in
+	// StaticShadowSet's face order, and their chunks' origins, which the render writes once into the view's chunk-origin
+	// buffer (TerrainPass::WriteShadowOrigins). Chunks: the instances of Draws, each face's counted.
+	struct TerrainShadowSet
+	{
+		std::vector<TerrainShadowDraw> Draws{};
+		std::vector<glm::uvec2> Origins{};
+		std::array<TerrainShadowFace, MaxShadowCascades> Cascades{};
+		std::array<TerrainShadowFace, MaxSpotShadowLights> Spots{};
+		std::array<std::array<TerrainShadowFace, PointShadowFaceCount>, MaxPointShadowLights> Points{};
+	};
+
 	// M29 (Docs/Decisions/0044-m29-light-limits.md decision 4): the static shadow cache, per-view renderer state that
 	// ShadowPass::Record reads and writes: the signature of what each point-shadow layer group of either tier and the spot atlas
 	// hold (0: nothing reusable). A point light's signature hashes its tier, layer group, face size, clip planes and each face's
@@ -298,15 +322,26 @@ namespace Engine {
 		// b8 of both variants' set 0 for the wind casters' displacement; null binds the pass's own calm constants, under which
 		// nothing moves.
 		nvrhi::IBuffer* Wind = nullptr;
+		// M54 (Docs/Decisions/0074-m54-terrain-for-islands.md decision 3E; ADR 0060's phase-10 ledger: after Wind): the view's
+		// terrain casters per face (PrepareTerrainFaces), the terrain pass that records them and the view's terrain state
+		// holding their terrains, chunk meshes and origins (TerrainPass::WriteShadowOrigins); borrowed for Record only. Null
+		// draws no terrain.
+		const TerrainShadowSet* TerrainDraws = nullptr;
+		const TerrainPass* Terrain = nullptr;
+		const TerrainViewResources* TerrainResources = nullptr;
 	};
 
 	struct ShadowRenderResult
 	{
-		uint32_t DrawCalls = 0;
+		uint32_t DrawCalls = 0; // the mesh casters' rows' (DirectionalShadows, SpotShadows, PointShadows)
 		uint32_t Triangles = 0;
 		// M29 (decision 4): the planned point lights and spot lights whose maps Record reused from the cache instead of drawing.
 		uint32_t CachedPointLights = 0;
 		uint32_t CachedSpotLights = 0;
+		// M54 (decision 3E; the phase-10 ledger: appended): the TerrainShadows row's chunks (each face's counted) and its
+		// instanced draws, one per (face, terrain, chunk mesh) drawn.
+		uint32_t TerrainChunks = 0;
+		uint32_t TerrainDraws = 0;
 	};
 
 	// Shared immutable pipelines; per-view targets, framebuffers, caster constants, instance buffer and binding cache supplied
@@ -316,7 +351,10 @@ namespace Engine {
 	// dissolving instance by its noise, Docs/Decisions/0046-m31-material-parameters.md decision 5). Blend does not cast. Reverse-Z
 	// clear 0/GreaterOrEqual. Directional casters nearer the light than the map's near plane are pancaked per fragment
 	// (GraphicsDeviceInfo::DepthClamp, no device feature: Shadow.slang clamps the exactly interpolated depth);
-	// GraphicsSpecification::DisableDepthClamp forces the extended-near fallback, which clips them. Both paths are tested.
+	// GraphicsSpecification::DisableDepthClamp forces the extended-near fallback, which clips them. Both paths are tested. M54
+	// (Docs/Decisions/0074-m54-terrain-for-islands.md decision 3E): after the mesh casters' rows, a TerrainShadows row draws
+	// the terrains' chunks into the same maps with TerrainPass's TerrainShadow pipeline (PrepareTerrainFaces' draws), a
+	// cached atlas or point light skipping them with its mesh draws.
 	class ShadowPass
 	{
 	public:
@@ -391,13 +429,26 @@ namespace Engine {
 			const SpotShadowAtlas* spots, const PointShadowSet* points, bool depthClamp, StaticShadowBuckets& buckets, std::vector<InstanceIndex>& indices,
 			const ShadowCasterView& view = {});
 
+		// M54 (Docs/Decisions/0074-m54-terrain-for-islands.md decision 3E): the terrains' shadow draws of every face of the plan
+		// (`cascades`, `spots`, `points`; null for none) from `terrains` (TerrainViewResources::Draws: each terrain's
+		// ShadowChunks, World and ShadowSignature). Each face culls the chunks as PrepareStaticFaces culls a static caster: a spot
+		// tile's and a point light's by their boxes first (ShadowBoxesOverlap with the chunk's box moved by its World), then
+		// every face by its frustum (IsOutsideShadow of the chunk's local box, with the directional maps' pancake when
+		// `depthClamp`); its visible chunks become one draw per run of one terrain's chunks of one mesh (each terrain's chunks
+		// come sorted by mesh), in terrain then chunk order, their origins appended to the set's Origins. Only a spot tile's and
+		// a point face's signatures are hashed. Pure.
+		[[nodiscard]] static TerrainShadowSet PrepareTerrainFaces(std::span<const TerrainDraw> terrains, const ShadowCascadeSet* cascades,
+			const SpotShadowAtlas* spots, const PointShadowSet* points, bool depthClamp);
+
 		// Culls the prepared casters per face and records shadow passes only (M43: each face's dynamic draws as before, then its
 		// static draws, one indexed draw each of DrawConstantsStaticInstances). All inputs borrowed for this call;
 		// commandList open, targets match descriptions and Casters' records are in Instances (asserted). Gpu errors from
 		// bindings; malformed external light/settings data must have been rejected by the pure planning functions.
 		[[nodiscard]] Result<ShadowRenderResult> Record(nvrhi::ICommandList& commandList, RenderRecordingContext& recording, PassBindingCache& bindings,
 			const ShadowRenderInputs& inputs);
-		// Record opens/closes DirectionalShadows, SpotShadows and PointShadows (M23).
+		// Record opens/closes DirectionalShadows, SpotShadows and PointShadows (M23), and (M54) TerrainShadows when a face it
+		// draws has terrain draws. M54: a spot tile's and a point face's terrain signature joins its map's after its static
+		// casters'.
 		// Borrow recording only for this call; disabled work has no row, errors still close scopes and report recorded counters.
 	private:
 		struct State;

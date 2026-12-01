@@ -47,8 +47,10 @@
 // Water (91 pipelines). Phase 9's (ADR 0060's ledger) add no stage: M52's TextureViews first in Deform, before Skinning (rows
 // TextureView0 to TextureView3, after Prepare in the stats order), with no pipeline, program or target
 // (Docs/Decisions/0071-m52-camera-targets-and-render-layers.md decision 3F). Phase 10's: M54 (Docs/Decisions/
-// 0074-m54-terrain-for-islands.md decision 3D; ADR 0060's phase-10 ledger: after M58's) gives TerrainDepthNormal 4 and
-// TerrainForward 2 pipelines, each with its TERRAIN_HOLES variant of the program Terrain (94 pipelines on its branch).
+// 0074-m54-terrain-for-islands.md decisions 3D and 3E; ADR 0060's phase-10 ledger: after M58's) gives TerrainDepthNormal 4 and
+// TerrainForward 2 pipelines, each with its TERRAIN_HOLES variant of the program Terrain, and adds TerrainShadows in Shadows
+// after PointShadows (row TerrainShadows, one pipeline of the program TerrainShadow, drawn into the Shadows and
+// PointShadows targets): 95 pipelines and 53 stats rows on its branch.
 
 namespace Engine {
 
@@ -78,6 +80,10 @@ namespace Engine {
 		inline constexpr std::array<std::string_view, 2> ShadowTargets = { "ShadowCascades", "ShadowAtlas" };
 		inline constexpr std::array<std::string_view, 1> PointShadowsRows = { "PointShadows" };
 		inline constexpr std::array<std::string_view, 2> PointShadowsTargets = { "PointShadowMaps", "PointShadowMapsHalf" };
+		// M54 (Docs/Decisions/0074-m54-terrain-for-islands.md decision 3E): the terrains' shadow casters (Passes/TerrainShadow.slang,
+		// Renderer/TerrainPass.h's RecordShadowDraws).
+		inline constexpr std::array<std::string_view, 1> TerrainShadowPrograms = { "TerrainShadow" };
+		inline constexpr std::array<std::string_view, 1> TerrainShadowsRows = { "TerrainShadows" };
 		inline constexpr std::array<std::string_view, 1> ScenePrograms = { "Scene" };
 		inline constexpr std::array<std::string_view, 1> DepthNormalRows = { "DepthNormal" };
 		// M26 (C26.1, R-TAA-VEL, R-SSR-IN; decision 14): the prepass's motion vectors and specular inputs after EntityId
@@ -209,6 +215,10 @@ namespace Engine {
 		// decision 2): a second target, PointShadowMapsHalf, the half-size faces of the lights beyond the four most important,
 		// drawn with the same pipelines, so the startup count is unchanged.
 		{ .Name = "PointShadows", .Stage = RenderStage::Shadows, .StatsRows = Detail::PointShadowsRows, .Targets = Detail::PointShadowsTargets },
+		// M54 (Docs/Decisions/0074-m54-terrain-for-islands.md decision 3E; ADR 0060's phase-10 ledger): the terrains' chunks into
+		// the cascades, the spot atlas and the point lights' cubes the rows above cleared, with TerrainPass's TerrainShadow
+		// pipeline (ShadowPass::Record's TerrainShadows row); no target of its own.
+		{ .Name = "TerrainShadows", .Stage = RenderStage::Shadows, .PipelineCount = 1, .Programs = Detail::TerrainShadowPrograms, .StatsRows = Detail::TerrainShadowsRows },
 		// The prepass and the picking prepass, {Opaque, Mask} x {CullBack, CullFront, CullNone} each.
 		{ .Name = "DepthNormal", .Stage = RenderStage::DepthNormal, .PipelineCount = 12, .Programs = Detail::ScenePrograms, .StatsRows = Detail::DepthNormalRows, .Targets = Detail::DepthNormalTargets },
 		// M26 (C26.1, C-TERR; Docs/Decisions/0037-m26-contract.md decisions 13 and 22): the terrains' prepass and picking prepass
