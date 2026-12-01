@@ -111,7 +111,21 @@ Item 2, built on `setup/p10s-firstuse` from main `8338a426`.
   - "PlanarReflections: a new reflection is held in its kept state as a whole before its first level is written": the mirror scene's first and second renders through the renderer, so the renderer's own call site is the one checked.
   - "TextureFirstUseRecorder: it keeps the whole-texture requests and the tracked states before a texture's first use": the recorder against hand-recorded requests and uses.
   - Without the fix the four pass cases fail at Vulkan 1.4 and 1.3, each because no whole-texture request comes before the texture's first use, while the recorder's own case passes; with the fix all five pass at both.
-- **Goldens.** The golden suite filtered to the 49 images that bloom, the depth pyramid, baked environments and reflections reach (every 3D scene; not the editor's layouts and the 2D and screen-UI scenes) matches every committed image, each with the comparison phase 9's gate logged on main (`bin/Reviews/P9/scratch/LAND9/ci-1.log`): 43 with no pixel off, and `PointShadows`, `ShadowsNear`, `ShadowsFar`, `SpotShadows` and `SelectionOutline` at most 1/255 and `ShadowsOrtho` one pixel at 5/255, as there. No golden changed.
+- **Goldens.** The whole golden suite, all 66 images (bloom and the depth pyramid are on by default in every view that renders through the scene renderer, the editor's layouts and the screen-UI scenes among them, and the editor's design captures bake their environment), matches every committed image, each with the comparison phase 9's gate logged on main (`bin/Reviews/P9/scratch/LAND9/ci-1.log`): 60 with no pixel off, and `PointShadows`, `ShadowsNear`, `ShadowsFar`, `SpotShadows` and `SelectionOutline` at most 1/255 and `ShadowsOrtho` one pixel at 5/255, as there. No golden changed (the review's fix 1 below).
+
+### The review's fixes
+
+The lead's review of `e51c61cb` (`bin/Reviews/P10/p10s-firstuse-review.md`: 3 minor findings, 4 nits), fixed in one pass. Every run below is on the final tree (`bin/Reviews/P10/scratch/p10s-firstuse/`, the `r2-` logs).
+
+1. **(minor) The goldens the first run left out.** The first run compared 49 images and called the other 17 unreached, but most of them render through the scene renderer with bloom and SSAO on by default, and the design captures bake the Studio environment. The whole golden suite ran on the final tree: 66 of 66 matched, every comparison summary identical to phase 9's gate (`golden-r2-summaries.txt` against `land9-ci1-all-summaries.txt`). The "Goldens." paragraph above says so.
+2. **(minor) The gpu cases that reach the changed code through the renderer and the import.** `SceneRenderer:*`, `GTAO:*`, `SsrPass:*`, `Water:*`, `Underwater:*`, `StaticScenery:*`, `ProbeCapture:*`, `EnvironmentImporter:*` (the bake's device-loss case among them), `EngineAssetBaker:*` and `LightingBake:*`, together with the first run's `EnvironmentBaker:*`, `BloomPass:*`, `DepthPyramid:*`, `PlanarReflections:*`, `TextureFirstUseRecorder:*`, `TextureViews:*` and `SkyLighting:*`: 261 of 261 cases at Vulkan 1.4 and 261 of 261 at 1.3, under synchronization validation.
+3. **(minor) Dist.** `EnvironmentBaker.cpp`'s seam takes a Dist-only branch (`GpuTestHooksEnabled` false, the setter's assert compiled out): `Build.py --config Dist` builds its 26 projects with 0 warnings.
+4. **(nit) The format check's log.** A passing `Format.py --check` is logged (`format-2.log`).
+5. **(nit) `DepthPyramidPass.h`.** `Record`'s comment says it first holds the target in its kept state as a whole, and that on a target an earlier command list used this records no barrier, as the other three headers say.
+6. **(nit) The recorder's contract.** `inner` outlives every call made through the recorder, from `open` to `close`; the logs never read it, so they stay readable after it is gone, as in the bake's case, whose own list is dropped before the test reads the logs.
+7. **(nit) `Committed` tested both ways.** The recorder's own case adds a watched texture whose whole request comes after another texture's commit and has no commit of its own before its first use: its request is logged with `Committed` false. The request is for the clear's own state, so the clear's batch, which carries it, transitions the level once.
+
+The other runs, on the final tree: the Debug Tests and Editor and Release Tests builds with 0 warnings, the Debug unit suite sharded (5824 of 5824, 48 child-target skips), `Lint.py` (0 findings), `Format.py --check` and `GenerateDocs.py --check` (23 verified).
 
 ## Before phase 10 forks
 

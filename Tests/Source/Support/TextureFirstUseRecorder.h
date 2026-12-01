@@ -48,7 +48,9 @@ namespace Engine {
 			};
 
 			// Forwards to `inner` (open by the caller through the recorder, executed by the caller as `inner`), a documented
-			// back-reference that outlives the recorder. Not reference counted: AddRef and Release leave its lifetime to its owner.
+			// back-reference that outlives every call made through the recorder, from open to close; the logs never read it, so
+			// they stay readable after `inner` is gone (a bake drops its own list before its test reads the logs). Not reference
+			// counted: AddRef and Release leave the recorder's lifetime to its owner.
 			explicit TextureFirstUseRecorder(nvrhi::ICommandList& inner);
 			~TextureFirstUseRecorder() override;
 

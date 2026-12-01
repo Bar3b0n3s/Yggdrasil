@@ -55,20 +55,26 @@ namespace Engine {
 				const nvrhi::TextureHandle held = CreateLevelledTarget(device, "TextureFirstUseRecorderTests.Held");
 				const nvrhi::TextureHandle levelled = CreateLevelledTarget(device, "TextureFirstUseRecorderTests.Levelled");
 				const nvrhi::TextureHandle unwatched = CreateLevelledTarget(device, "TextureFirstUseRecorderTests.Unwatched");
+				const nvrhi::TextureHandle uncommitted = CreateLevelledTarget(device, "TextureFirstUseRecorderTests.Uncommitted");
 				Result<nvrhi::CommandListHandle> commandList = device.CreateCommandList();
 				REQUIRE(commandList.has_value());
 				Test::TextureFirstUseRecorder recorder(**commandList);
 				recorder.Watch(*held);
+				recorder.Watch(*uncommitted);
 				recorder.WatchName("TextureFirstUseRecorderTests.Levelled");
 				recorder.open();
 				// `held`: a whole request, committed, then a level written; `levelled`: a level's own request, then a level
-				// written; `unwatched` is used without being logged.
+				// written; `unwatched` is used without being logged; `uncommitted`: a whole request after `held`'s commit and
+				// none of its own before a level is written. Its request is for the clear's own state, CopyDest, so the clear's
+				// batch, which carries it, holds one transition of the level.
 				recorder.setTextureState(held, nvrhi::AllSubresources, nvrhi::ResourceStates::ShaderResource);
 				recorder.commitBarriers();
 				recorder.clearTextureFloat(held, nvrhi::TextureSubresourceSet(0, 1, 0, 1), nvrhi::Color(1.0f));
 				recorder.setTextureState(levelled, nvrhi::TextureSubresourceSet(1, 1, 0, 1), nvrhi::ResourceStates::ShaderResource);
 				recorder.clearTextureFloat(levelled, nvrhi::TextureSubresourceSet(0, 1, 0, 1), nvrhi::Color(1.0f));
 				recorder.clearTextureFloat(unwatched, nvrhi::TextureSubresourceSet(0, 1, 0, 1), nvrhi::Color(1.0f));
+				recorder.setTextureState(uncommitted, nvrhi::AllSubresources, nvrhi::ResourceStates::CopyDest);
+				recorder.clearTextureFloat(uncommitted, nvrhi::TextureSubresourceSet(0, 1, 0, 1), nvrhi::Color(1.0f));
 				// A request after the first use is not logged.
 				recorder.setTextureState(held, nvrhi::AllSubresources, nvrhi::ResourceStates::ShaderResource);
 				recorder.close();
@@ -96,6 +102,14 @@ namespace Engine {
 				CHECK(levelledLog.StatesAtFirstUse[1] == nvrhi::ResourceStates::ShaderResource);
 				CHECK(levelledLog.StatesAtFirstUse[2] == nvrhi::ResourceStates::Common);
 				CHECK(recorder.GetLogs("TextureFirstUseRecorderTests.Unwatched").empty());
+
+				const Test::TextureFirstUseRecorder::Log& uncommittedLog = recorder.GetLog(*uncommitted);
+				CHECK(uncommittedLog.Used);
+				CHECK_FALSE(uncommittedLog.PartialRequest);
+				REQUIRE(uncommittedLog.WholeRequests.size() == 1);
+				CHECK(uncommittedLog.WholeRequests.front().State == nvrhi::ResourceStates::CopyDest);
+				CHECK_FALSE(uncommittedLog.WholeRequests.front().Committed);
+				CHECK(AllAre(uncommittedLog.StatesAtFirstUse, nvrhi::ResourceStates::CopyDest));
 			}
 			device.RunGarbageCollection();
 		}
