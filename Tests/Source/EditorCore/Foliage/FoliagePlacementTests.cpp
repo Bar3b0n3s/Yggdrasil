@@ -473,6 +473,86 @@ namespace Engine {
 			refusedPast(beside, MakeStroke(FoliageTool::Erase, dabs, 0.5f), MaxFoliageInstances);
 			refusedPast(beside, MakeStroke(FoliageTool::Snap, dabs, 0.5f), MaxFoliageInstances);
 		}
+
+		// M54 (Docs/Decisions/0074-m54-terrain-for-islands.md decision 3G): SampleFoliageTerrain weighs the eight layers of the two
+		// splat maps, and a point over a hole has no surface: Fill places nothing there, and Place there is refused.
+		TEST_CASE("FoliagePlacement: densities follow the second splat map's layers, and nothing is placed over a hole")
+		{
+			// The first map weighs layer 0 (red) on the rows z < 32 m and nothing beyond; the second weighs layer 5 (its green)
+			// beyond and nothing before.
+			const HeightfieldData ramp = MakeRamp();
+			std::array<TerrainSplatImage, 2> maps{ TerrainSplatImage{ .Width = 16, .Height = 16, .Texels = {} },
+				TerrainSplatImage{ .Width = 16, .Height = 16, .Texels = {} } };
+			for (uint32_t y = 0; y < 16; ++y)
+			{
+				for (uint32_t x = 0; x < 16; ++x)
+				{
+					const bool near = y < 8;
+					maps[0].Texels.insert(maps[0].Texels.end(), { static_cast<uint8_t>(near ? 255 : 0), 0, 0, 0 });
+					maps[1].Texels.insert(maps[1].Texels.end(), { 0, static_cast<uint8_t>(near ? 0 : 255), 0, 0 });
+				}
+			}
+			FoliageTerrainInputs inputs{ .Heightfield = &ramp, .Extent = Extent, .LayerCount = 6, .SplatMaps = maps };
+			const std::optional<FoliageTerrainSample> beyond = SampleFoliageTerrain(inputs, glm::vec2(10.0f, 50.0f));
+			REQUIRE(beyond.has_value());
+			CHECK(beyond->Weights == std::array<double, MaxTerrainLayers>{ 0.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0 });
+			const std::optional<FoliageTerrainSample> near = SampleFoliageTerrain(inputs, glm::vec2(10.0f, 10.0f));
+			REQUIRE(near.has_value());
+			CHECK(near->Weights == std::array<double, MaxTerrainLayers>{ 1.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0 });
+
+			// A layer that grows on terrain layer 5 alone fills the rows the second map weighs, as a layer growing everywhere does.
+			FoliageLayer everywhere = MakeLayer();
+			everywhere.LayerDensities = { 1.0f, 1.0f, 1.0f, 1.0f, 1.0f, 1.0f };
+			std::vector<FoliageInstance> all;
+			REQUIRE(ApplyFoliageStroke(all, everywhere, inputs, MakeStroke(FoliageTool::Fill)).has_value());
+			CHECK(all.size() == 32u * 32u);
+			FoliageLayer layer5 = MakeLayer();
+			layer5.LayerDensities = { 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 1.0f };
+			std::vector<FoliageInstance> beyondOnly;
+			REQUIRE(ApplyFoliageStroke(beyondOnly, layer5, inputs, MakeStroke(FoliageTool::Fill)).has_value());
+			CHECK(Within(beyondOnly, 0.0f, 64.0f, 0.0f, 28.0f).empty());
+			CHECK(Within(beyondOnly, 0.0f, 64.0f, 36.0f, 64.0f) == Within(all, 0.0f, 64.0f, 36.0f, 64.0f));
+			// With five layers, layer 5 weighs nothing: the rows beyond fall back to layer 0 alone, and nothing grows.
+			inputs.LayerCount = 5;
+			std::vector<FoliageInstance> none;
+			REQUIRE(ApplyFoliageStroke(none, layer5, inputs, MakeStroke(FoliageTool::Fill)).has_value());
+			CHECK(none.empty());
+			inputs.LayerCount = 6;
+
+			// Hole samples x 4 to 8 and z 20 to 24 (local 8 to 16 m and 40 to 48 m): every triangle touching one is a hole, the cells
+			// over [6, 18) x [38, 50) m. Fill places nothing there and the instances it places elsewhere are the holeless fill's.
+			HeightfieldData holed = MakeRamp();
+			holed.Holes.assign(holed.Heights.size(), 0);
+			for (uint32_t z = 20; z <= 24; ++z)
+			{
+				for (uint32_t x = 4; x <= 8; ++x)
+					holed.Holes[x + 33 * z] = 1;
+			}
+			const FoliageTerrainInputs holedInputs{ .Heightfield = &holed, .Extent = Extent, .LayerCount = 6, .SplatMaps = maps };
+			CHECK_FALSE(SampleFoliageTerrain(holedInputs, glm::vec2(12.0f, 44.0f)).has_value());
+			std::vector<FoliageInstance> holedFill;
+			REQUIRE(ApplyFoliageStroke(holedFill, everywhere, holedInputs, MakeStroke(FoliageTool::Fill)).has_value());
+			CHECK(Within(holedFill, 6.0f, 18.0f, 38.0f, 50.0f).empty());
+			CHECK_FALSE(Within(all, 6.0f, 18.0f, 38.0f, 50.0f).empty());
+			const auto outside = [](const std::vector<FoliageInstance>& instances)
+			{
+				std::vector<FoliageInstance> kept;
+				std::ranges::copy_if(instances, std::back_inserter(kept), [](const FoliageInstance& instance)
+				{
+					return instance.Position.x < 4.0f || instance.Position.x >= 20.0f || instance.Position.z < 36.0f || instance.Position.z >= 52.0f;
+				});
+				return kept;
+			};
+			CHECK(outside(holedFill) == outside(all));
+			for (const FoliageInstance& instance : holedFill)
+				CHECK(SampleFoliageTerrain(holedInputs, glm::vec2(instance.Position.x, instance.Position.z)).has_value());
+			// Place over the hole is refused, the layer unchanged.
+			std::vector<FoliageInstance> placed = holedFill;
+			const Result<FoliageStrokeCounts> refused = ApplyFoliageStroke(placed, everywhere, holedInputs, MakeStroke(FoliageTool::Place, { glm::vec2(12.0f, 44.0f) }));
+			REQUIRE_FALSE(refused.has_value());
+			CHECK(refused.error().GetCode() == ErrorCode::InvalidArgument);
+			CHECK(placed == holedFill);
+		}
 	}
 
 }

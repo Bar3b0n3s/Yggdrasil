@@ -1097,6 +1097,11 @@ namespace Engine {
 		// The atlas and the point lights the cache gave, whose terrain draws are skipped with their mesh draws.
 		bool atlasCached = false;
 		std::array<bool, MaxPointShadowLights> pointCached{};
+		// M54 (the W54.2 review's finding 1): the signatures of the maps this render draws, written into the cache only once
+		// everything they cover has recorded, the TerrainShadows row included, so a failed render leaves them 0 (redrawn).
+		std::optional<uint64_t> drawnAtlas;
+		std::array<uint64_t*, MaxPointShadowLights> drawnPointSlots{};
+		std::array<uint64_t, MaxPointShadowLights> drawnPointSignatures{};
 
 		// Every slot this record uses, written with one command before any draw: cascades in slots [0, 4), spot tiles from
 		// slot MaxShadowCascades, point faces from ShadowCasterFirstPointSlot. Each slot is ShadowCasterSlotStride bytes, so
@@ -1238,7 +1243,7 @@ namespace Engine {
 				state.RecordStaticFace(commandList, inputs, staticMaterialSets, viewSets, face, *inputs.AtlasFramebuffer, viewport, scope.Counters, false);
 			}
 			if (!cached && inputs.Cache != nullptr)
-				inputs.Cache->Atlas = atlas;
+				drawnAtlas = atlas;
 			result.DrawCalls += scope.Counters.DrawCalls;
 			result.Triangles += scope.Counters.Triangles;
 		}
@@ -1326,8 +1331,8 @@ namespace Engine {
 					}
 					state.RecordStaticFace(commandList, inputs, staticMaterialSets, viewSets, staticFace, *framebuffer, viewport, scope.Counters, true);
 				}
-				if (held != nullptr)
-					*held = map;
+				drawnPointSlots[index] = held;
+				drawnPointSignatures[index] = map;
 			}
 			result.DrawCalls += scope.Counters.DrawCalls;
 			result.Triangles += scope.Counters.Triangles;
@@ -1357,8 +1362,10 @@ namespace Engine {
 				if (face.DrawCount == 0)
 					return {};
 				const nvrhi::BufferRange range(static_cast<uint64_t>(slot) * ShadowCasterSlotStride, ShadowCasterSlotStride);
-				ENGINE_TRY_ASSIGN(nvrhi::IBindingSet* const viewSet, bindings.GetOrCreate(*state.Device, TerrainPass::MakeShadowViewSetDesc(inputs.CasterConstants, range, inputs.TerrainResources->ShadowOrigins.Get()), inputs.Terrain->GetShadowViewLayout()));
-				const std::span<const TerrainShadowDraw> draws = std::span<const TerrainShadowDraw>(inputs.TerrainDraws->Draws).subspan(face.FirstDraw, face.DrawCount);
+				const nvrhi::BindingSetDesc setDesc = TerrainPass::MakeShadowViewSetDesc(inputs.CasterConstants, range, inputs.TerrainResources->ShadowOrigins.Get());
+				ENGINE_TRY_ASSIGN(nvrhi::IBindingSet* const viewSet, bindings.GetOrCreate(*state.Device, setDesc, inputs.Terrain->GetShadowViewLayout()));
+				const std::span<const TerrainShadowDraw> allDraws(inputs.TerrainDraws->Draws);
+				const std::span<const TerrainShadowDraw> draws = allDraws.subspan(face.FirstDraw, face.DrawCount);
 				inputs.Terrain->RecordShadowDraws(commandList, *inputs.TerrainResources, draws, framebuffer, viewport, *viewSet, scope.Counters);
 				for (const TerrainShadowDraw& draw : draws)
 					result.TerrainChunks += draw.Count;
@@ -1367,7 +1374,8 @@ namespace Engine {
 			for (uint32_t index = 0; directional && index < inputs.Cascades->Count; ++index)
 			{
 				const nvrhi::TextureDesc& desc = inputs.CascadeTarget->getDesc();
-				ENGINE_TRY(recordFace(terrainCascade(index), index, *inputs.CascadeFramebuffers[index], nvrhi::Viewport(static_cast<float>(desc.width), static_cast<float>(desc.height))));
+				const nvrhi::Viewport viewport(static_cast<float>(desc.width), static_cast<float>(desc.height));
+				ENGINE_TRY(recordFace(terrainCascade(index), index, *inputs.CascadeFramebuffers[index], viewport));
 			}
 			for (size_t index = 0; spots && !atlasCached && index < inputs.Spots->Tiles.size(); ++index)
 			{
@@ -1394,6 +1402,14 @@ namespace Engine {
 				}
 			}
 			result.TerrainDraws += scope.Counters.DrawCalls;
+		}
+		// Every map drawn has recorded: the cache takes their signatures.
+		if (drawnAtlas.has_value())
+			inputs.Cache->Atlas = *drawnAtlas;
+		for (size_t index = 0; index < drawnPointSlots.size(); ++index)
+		{
+			if (drawnPointSlots[index] != nullptr)
+				*drawnPointSlots[index] = drawnPointSignatures[index];
 		}
 		return result;
 	}

@@ -50,14 +50,21 @@ namespace Engine {
 	namespace Utils {
 
 		constexpr std::string_view TerrainProgram = "Terrain";
-		// Set 1 of Passes/Terrain.slang: b0 TerrainConstants, t0 the heights, t1 the splat map, t2 to t5 the layers' base
-		// colour maps, t6 to t9 their normal maps; M54: t19 the holes.
+		// Set 1 of Passes/Terrain.slang: b0 TerrainConstants, t0 the heights, t1 the splat map, t2 to t5 layers 0 to 3's base
+		// colour maps, t6 to t9 their normal maps; M54: t10 the second splat map, t11 to t14 layers 4 to 7's base colour maps,
+		// t15 to t18 their normal maps (decision 3F), t19 the holes (decision 3D).
 		constexpr uint32_t TerrainConstantsRegister = 0;
 		constexpr uint32_t TerrainHeightsRegister = 0;
 		constexpr uint32_t TerrainSplatMapRegister = 1;
+		constexpr uint32_t TerrainSplatMapLayers = 4; // the layers one splat map weighs: each map's block of registers
 		constexpr uint32_t TerrainBaseColorRegister = 2;
-		constexpr uint32_t TerrainNormalRegister = TerrainBaseColorRegister + MaxTerrainShaderLayers;
+		constexpr uint32_t TerrainNormalRegister = TerrainBaseColorRegister + TerrainSplatMapLayers;
+		constexpr uint32_t TerrainSplatMap2Register = 10;
+		constexpr uint32_t TerrainBaseColor2Register = 11;
+		constexpr uint32_t TerrainNormal2Register = TerrainBaseColor2Register + TerrainSplatMapLayers;
 		constexpr uint32_t TerrainHolesRegister = 19;
+		static_assert(MaxTerrainShaderLayers == 2 * TerrainSplatMapLayers && TerrainNormal2Register + TerrainSplatMapLayers == TerrainHolesRegister,
+			"set 1 holds two blocks of four layers' maps below the holes");
 		// M54 (Docs/Decisions/0074-m54-terrain-for-islands.md decision 3D): the permutation of a heightfield with holes.
 		constexpr std::string_view TerrainHolesDefine = "TERRAIN_HOLES";
 		// M54 (decision 3E): the shadow casters' program and its set 0: b0 the caster constants, t0 the chunk origins.
@@ -70,6 +77,21 @@ namespace Engine {
 		// The LodBias range of TerrainComponent.h, which a snapshot's value is clamped into.
 		constexpr float MinTerrainLodBias = 0.25f;
 		constexpr float MaxTerrainLodBias = 4.0f;
+		// M54: the TriplanarSlope range and default of TerrainComponent.h, which a snapshot's value is clamped into, in degrees.
+		constexpr float MaxTerrainTriplanarSlope = 89.0f;
+		constexpr float DefaultTerrainTriplanarSlope = 50.0f;
+
+		// The register of layer `layer`'s base colour map in set 1: t2 to t5 for layers 0 to 3, t11 to t14 for layers 4 to 7.
+		[[nodiscard]] static constexpr uint32_t GetLayerBaseColorRegister(uint32_t layer)
+		{
+			return layer < TerrainSplatMapLayers ? TerrainBaseColorRegister + layer : TerrainBaseColor2Register + (layer - TerrainSplatMapLayers);
+		}
+
+		// The register of layer `layer`'s normal map in set 1: t6 to t9 for layers 0 to 3, t15 to t18 for layers 4 to 7.
+		[[nodiscard]] static constexpr uint32_t GetLayerNormalRegister(uint32_t layer)
+		{
+			return layer < TerrainSplatMapLayers ? TerrainNormalRegister + layer : TerrainNormal2Register + (layer - TerrainSplatMapLayers);
+		}
 
 		[[nodiscard]] static nvrhi::BindingLayoutDesc MakeTerrainSetLayout(uint32_t set, std::vector<nvrhi::BindingLayoutItem> items)
 		{
@@ -100,11 +122,12 @@ namespace Engine {
 				nvrhi::BindingLayoutItem::ConstantBuffer(TerrainConstantsRegister),
 				nvrhi::BindingLayoutItem::Texture_SRV(TerrainHeightsRegister),
 				nvrhi::BindingLayoutItem::Texture_SRV(TerrainSplatMapRegister),
+				nvrhi::BindingLayoutItem::Texture_SRV(TerrainSplatMap2Register),
 			};
 			for (uint32_t layer = 0; layer < MaxTerrainShaderLayers; ++layer)
-				items.push_back(nvrhi::BindingLayoutItem::Texture_SRV(TerrainBaseColorRegister + layer));
+				items.push_back(nvrhi::BindingLayoutItem::Texture_SRV(GetLayerBaseColorRegister(layer)));
 			for (uint32_t layer = 0; layer < MaxTerrainShaderLayers; ++layer)
-				items.push_back(nvrhi::BindingLayoutItem::Texture_SRV(TerrainNormalRegister + layer));
+				items.push_back(nvrhi::BindingLayoutItem::Texture_SRV(GetLayerNormalRegister(layer)));
 			items.push_back(nvrhi::BindingLayoutItem::Texture_SRV(TerrainHolesRegister));
 			return MakeTerrainSetLayout(1, std::move(items));
 		}
@@ -240,7 +263,7 @@ namespace Engine {
 	}
 
 	TerrainConstants MakeTerrainConstants(const TerrainItem& terrain, uint32_t resolution, RenderDebugView debugView, bool splatMap, uint32_t twoChannel,
-		uint32_t normalMaps, bool holes)
+		uint32_t normalMaps, bool holes, bool splatMap2)
 	{
 		TerrainConstants constants{};
 		constants.World = terrain.World;
@@ -263,6 +286,8 @@ namespace Engine {
 			constants.LayerTints[index] = glm::vec4(layer.Tint, 1.0f / tiling);
 			constants.LayerSurfaces[index] = glm::vec4(roughness, metallic, (twoChannel & (1U << index)) != 0 ? 1.0f : 0.0f,
 				(normalMaps & (1U << index)) != 0 ? 1.0f : 0.0f);
+			// M54 (decision 3F): a Triplanar layer's bit.
+			constants.TriplanarLayers |= layer.Triplanar ? 1U << index : 0U;
 		}
 		const auto cells = static_cast<float>(resolution > 1 ? resolution - 1 : 1);
 		constants.CellSize = terrain.Size / cells;
@@ -270,10 +295,16 @@ namespace Engine {
 		constants.Resolution = resolution;
 		constants.InverseSize = 1.0f / terrain.Size;
 		constants.LayerCount = static_cast<uint32_t>(std::max<size_t>(layerCount, 1));
+		// M54: the second map weighs layers 4 to 7 only beside the first (without it layer 0 is drawn alone).
 		constants.Flags = (terrain.ReceiveShadows ? TerrainFlagReceiveShadows : 0U) | (splatMap ? TerrainFlagSplatMap : 0U)
-			| (glm::determinant(glm::mat3(terrain.World)) < 0.0f ? TerrainFlagMirrored : 0U) | (holes ? TerrainFlagHoles : 0U);
+			| (glm::determinant(glm::mat3(terrain.World)) < 0.0f ? TerrainFlagMirrored : 0U) | (splatMap && splatMap2 ? TerrainFlagSplatMap2 : 0U)
+			| (holes ? TerrainFlagHoles : 0U);
 		constants.PickId = terrain.PickId;
 		constants.DebugView = static_cast<uint32_t>(debugView);
+		// M54: the slope's cosine, a slope that is not finite taking the default and the rest clamped to [0, 89] degrees.
+		const float slope = std::isfinite(terrain.TriplanarSlope) ? std::clamp(terrain.TriplanarSlope, 0.0f, Utils::MaxTerrainTriplanarSlope)
+																  : Utils::DefaultTerrainTriplanarSlope;
+		constants.TriplanarSlope = std::cos(glm::radians(slope));
 		return constants;
 	}
 
@@ -534,6 +565,9 @@ namespace Engine {
 			const nvrhi::TextureHandle holeSamples = holes ? heightfield->Holes : state.NoHoles;
 			const bool splatMap = terrain.SplatMap.IsValid();
 			const nvrhi::TextureHandle splat = cache.GetTexture(splatMap ? terrain.SplatMap : BuiltinAssetHandles::WhiteTexture).Texture;
+			// M54 (decision 3F): the second splat map, or white (unread without TerrainFlagSplatMap2).
+			const bool splatMap2 = terrain.SplatMap2.IsValid();
+			const nvrhi::TextureHandle splat2 = cache.GetTexture(splatMap2 ? terrain.SplatMap2 : BuiltinAssetHandles::WhiteTexture).Texture;
 			std::array<nvrhi::TextureHandle, MaxTerrainShaderLayers> baseColors{};
 			std::array<nvrhi::TextureHandle, MaxTerrainShaderLayers> normals{};
 			uint32_t twoChannel = 0;
@@ -552,7 +586,7 @@ namespace Engine {
 				if (normalMirror.Format == TextureFormat::BC5Unorm)
 					twoChannel |= 1U << layer;
 			}
-			const bool texturesExist = splat != nullptr && std::ranges::all_of(baseColors, [](const nvrhi::TextureHandle& texture)
+			const bool texturesExist = splat != nullptr && splat2 != nullptr && std::ranges::all_of(baseColors, [](const nvrhi::TextureHandle& texture)
 			{
 				return texture != nullptr;
 			}) && std::ranges::all_of(normals, [](const nvrhi::TextureHandle& texture)
@@ -581,7 +615,7 @@ namespace Engine {
 				resources.Constants.push_back(std::move(*created));
 			}
 			const nvrhi::BufferHandle& constantsBuffer = resources.Constants[slot];
-			const TerrainConstants constants = MakeTerrainConstants(terrain, resolution, inputs.DebugView, splatMap, twoChannel, normalMaps, holes);
+			const TerrainConstants constants = MakeTerrainConstants(terrain, resolution, inputs.DebugView, splatMap, twoChannel, normalMaps, holes, splatMap2);
 			commandList.writeBuffer(constantsBuffer, &constants, sizeof(constants));
 
 			nvrhi::BindingSetDesc desc;
@@ -589,11 +623,12 @@ namespace Engine {
 				nvrhi::BindingSetItem::ConstantBuffer(Utils::TerrainConstantsRegister, constantsBuffer),
 				nvrhi::BindingSetItem::Texture_SRV(Utils::TerrainHeightsRegister, heights),
 				nvrhi::BindingSetItem::Texture_SRV(Utils::TerrainSplatMapRegister, splat),
+				nvrhi::BindingSetItem::Texture_SRV(Utils::TerrainSplatMap2Register, splat2),
 			};
 			for (uint32_t layer = 0; layer < MaxTerrainShaderLayers; ++layer)
-				desc.bindings.push_back(nvrhi::BindingSetItem::Texture_SRV(Utils::TerrainBaseColorRegister + layer, baseColors[layer]));
+				desc.bindings.push_back(nvrhi::BindingSetItem::Texture_SRV(Utils::GetLayerBaseColorRegister(layer), baseColors[layer]));
 			for (uint32_t layer = 0; layer < MaxTerrainShaderLayers; ++layer)
-				desc.bindings.push_back(nvrhi::BindingSetItem::Texture_SRV(Utils::TerrainNormalRegister + layer, normals[layer]));
+				desc.bindings.push_back(nvrhi::BindingSetItem::Texture_SRV(Utils::GetLayerNormalRegister(layer), normals[layer]));
 			desc.bindings.push_back(nvrhi::BindingSetItem::Texture_SRV(Utils::TerrainHolesRegister, holeSamples));
 			Result<nvrhi::IBindingSet*> set = resources.Bindings.GetOrCreate(*state.Device, desc, *state.TerrainLayout);
 			if (!set.has_value())

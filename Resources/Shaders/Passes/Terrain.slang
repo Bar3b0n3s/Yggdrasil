@@ -20,7 +20,10 @@
 //     quantity, linear, with alpha 1.
 // The surface: up to four layers weighted by the splat map's channels (red layer 0 to alpha layer 3) over their sum, layer 0
 // alone without a splat map or where the weights sum to 0; each layer's base colour (times its tint) and tangent-space normal
-// map tiled every Tiling metres in local XZ, its roughness and metallic constants. The smooth geometric normal is the
+// map tiled every Tiling metres in local XZ, its roughness and metallic constants. M54 (decision 3F): a terrain with a second
+// splat map (TerrainFlagSplatMap2) or a Triplanar layer is drawn by EvaluateEightLayerSurface, up to eight layers (layers 4
+// to 7 weighed by the second map's channels) and side projections on steep faces; every other terrain keeps the four-layer
+// EvaluateFourLayerSurface, whose arithmetic is the one before M54. The smooth geometric normal is the
 // heightfield's central difference at each vertex (one-sided at the edges), so two chunks that share a vertex share its
 // normal; the tangent is local +X and the bitangent cross(normal, tangent), flipped with a mirroring World (glTF's
 // convention, as Scene.slang's MeshVertex tangents with w = 1). The pipelines cull nothing: a back face (the terrain seen from
@@ -110,6 +113,16 @@ Texture2D<float4> LayerNormal0 : register(t6, space1);
 Texture2D<float4> LayerNormal1 : register(t7, space1);
 Texture2D<float4> LayerNormal2 : register(t8, space1);
 Texture2D<float4> LayerNormal3 : register(t9, space1);
+// M54 (decision 3F): the second splat map (layers 4 to 7) and layers 4 to 7's maps.
+Texture2D<float4> SplatMap2 : register(t10, space1);
+Texture2D<float4> LayerBaseColor4 : register(t11, space1);
+Texture2D<float4> LayerBaseColor5 : register(t12, space1);
+Texture2D<float4> LayerBaseColor6 : register(t13, space1);
+Texture2D<float4> LayerBaseColor7 : register(t14, space1);
+Texture2D<float4> LayerNormal4 : register(t15, space1);
+Texture2D<float4> LayerNormal5 : register(t16, space1);
+Texture2D<float4> LayerNormal6 : register(t17, space1);
+Texture2D<float4> LayerNormal7 : register(t18, space1);
 // M54: 1 for a hole sample (GpuHeightfield::Holes, or the pass's 1 x 1 zero texture without holes), both R8_UINT, which the
 // image's declared format matches.
 [vk::image_format("r8ui")]
@@ -288,9 +301,9 @@ float4 GetLayerWeights(float2 localXZ)
 	return sum > 0.0 ? weights / sum : float4(1.0, 0.0, 0.0, 0.0);
 }
 
-// Blends the layers and builds the normal-mapped shading frame. Every map is sampled whatever its weight, so the pixel quad's
-// derivatives stay defined.
-TerrainSurface EvaluateSurface(TerrainVertexOutput input, bool isFrontFace)
+// Blends the first four layers and builds the normal-mapped shading frame. Every map is sampled whatever its weight, so the
+// pixel quad's derivatives stay defined.
+TerrainSurface EvaluateFourLayerSurface(TerrainVertexOutput input, bool isFrontFace)
 {
 	const float4 weights = GetLayerWeights(input.LocalXZ);
 	const float4 base0 = LayerBaseColor0.Sample(AnisoWrap, input.LocalXZ * Terrain.LayerTints[0].a);
@@ -324,6 +337,238 @@ TerrainSurface EvaluateSurface(TerrainVertexOutput input, bool isFrontFace)
 	surface.Normal = frontFacing ? normal : -normal;
 	surface.GeometricNormal = frontFacing ? geometricNormal : -geometricNormal;
 	return surface;
+}
+
+// M54 (decision 3F): layer `layer`'s base colour map at `uv`, sampled with the gradients given.
+float4 SampleLayerBaseColor(uint layer, float2 uv, float2 gradientX, float2 gradientY)
+{
+	switch (layer)
+	{
+		case 0:  return LayerBaseColor0.SampleGrad(AnisoWrap, uv, gradientX, gradientY);
+		case 1:  return LayerBaseColor1.SampleGrad(AnisoWrap, uv, gradientX, gradientY);
+		case 2:  return LayerBaseColor2.SampleGrad(AnisoWrap, uv, gradientX, gradientY);
+		case 3:  return LayerBaseColor3.SampleGrad(AnisoWrap, uv, gradientX, gradientY);
+		case 4:  return LayerBaseColor4.SampleGrad(AnisoWrap, uv, gradientX, gradientY);
+		case 5:  return LayerBaseColor5.SampleGrad(AnisoWrap, uv, gradientX, gradientY);
+		case 6:  return LayerBaseColor6.SampleGrad(AnisoWrap, uv, gradientX, gradientY);
+		default: return LayerBaseColor7.SampleGrad(AnisoWrap, uv, gradientX, gradientY);
+	}
+}
+
+// M54: layer `layer`'s normal map at `uv`, sampled with the gradients given.
+float4 SampleLayerNormal(uint layer, float2 uv, float2 gradientX, float2 gradientY)
+{
+	switch (layer)
+	{
+		case 0:  return LayerNormal0.SampleGrad(AnisoWrap, uv, gradientX, gradientY);
+		case 1:  return LayerNormal1.SampleGrad(AnisoWrap, uv, gradientX, gradientY);
+		case 2:  return LayerNormal2.SampleGrad(AnisoWrap, uv, gradientX, gradientY);
+		case 3:  return LayerNormal3.SampleGrad(AnisoWrap, uv, gradientX, gradientY);
+		case 4:  return LayerNormal4.SampleGrad(AnisoWrap, uv, gradientX, gradientY);
+		case 5:  return LayerNormal5.SampleGrad(AnisoWrap, uv, gradientX, gradientY);
+		case 6:  return LayerNormal6.SampleGrad(AnisoWrap, uv, gradientX, gradientY);
+		default: return LayerNormal7.SampleGrad(AnisoWrap, uv, gradientX, gradientY);
+	}
+}
+
+// M54: layer `layer` (0 to 3)'s base colour and normal maps at `uv` with the pixel quad's own derivatives, as
+// EvaluateFourLayerSurface samples them.
+void SampleFirstLayerMaps(uint layer, float2 uv, out float4 baseColor, out float4 normal)
+{
+	switch (layer)
+	{
+		case 0:
+			baseColor = LayerBaseColor0.Sample(AnisoWrap, uv);
+			normal = LayerNormal0.Sample(AnisoWrap, uv);
+			break;
+		case 1:
+			baseColor = LayerBaseColor1.Sample(AnisoWrap, uv);
+			normal = LayerNormal1.Sample(AnisoWrap, uv);
+			break;
+		case 2:
+			baseColor = LayerBaseColor2.Sample(AnisoWrap, uv);
+			normal = LayerNormal2.Sample(AnisoWrap, uv);
+			break;
+		default:
+			baseColor = LayerBaseColor3.Sample(AnisoWrap, uv);
+			normal = LayerNormal3.Sample(AnisoWrap, uv);
+			break;
+	}
+}
+
+// M54: the eight layers' weights at `localXZ`: the first splat map's channels (layers 0 to 3) and, under
+// TerrainFlagSplatMap2, the second's (layers 4 to 7) over their sum, the layers past LayerCount weighing nothing, or layer 0
+// alone without the first map or where they sum to 0 (GetLayerWeights over eight layers).
+void GetEightLayerWeights(float2 localXZ, out float4 first, out float4 second)
+{
+	first = float4(1.0, 0.0, 0.0, 0.0);
+	second = float4(0.0, 0.0, 0.0, 0.0);
+	if ((Terrain.Flags & TerrainFlagSplatMap) != 0)
+	{
+		const float2 uv = localXZ * Terrain.InverseSize;
+		first = SplatMap.Sample(LinearClamp, uv);
+		if ((Terrain.Flags & TerrainFlagSplatMap2) != 0)
+			second = SplatMap2.Sample(LinearClamp, uv);
+	}
+	first *= float4(Terrain.LayerCount > 0 ? 1.0 : 0.0, Terrain.LayerCount > 1 ? 1.0 : 0.0, Terrain.LayerCount > 2 ? 1.0 : 0.0,
+		Terrain.LayerCount > 3 ? 1.0 : 0.0);
+	second *= float4(Terrain.LayerCount > 4 ? 1.0 : 0.0, Terrain.LayerCount > 5 ? 1.0 : 0.0, Terrain.LayerCount > 6 ? 1.0 : 0.0,
+		Terrain.LayerCount > 7 ? 1.0 : 0.0);
+	const float sum = dot(first, float4(1.0)) + dot(second, float4(1.0));
+	if (sum > 0.0)
+	{
+		first /= sum;
+		second /= sum;
+	}
+	else
+	{
+		first = float4(1.0, 0.0, 0.0, 0.0);
+		second = float4(0.0, 0.0, 0.0, 0.0);
+	}
+}
+
+// M54: the unit world tangent of the local direction `localTangent`, made orthogonal to the unit `geometricNormal` (any
+// perpendicular when they are parallel).
+float3 MakeSurfaceTangent(float3 geometricNormal, float3 localTangent)
+{
+	const float3 worldTangent = mul((float3x3)Terrain.World, localTangent);
+	const float3 tangent = worldTangent - geometricNormal * dot(geometricNormal, worldTangent);
+	const float lengthSquared = dot(tangent, tangent);
+	return lengthSquared > 1e-12 ? tangent * rsqrt(lengthSquared) : MakePerpendicular(geometricNormal);
+}
+
+// M54: the tangent-space `tangentNormal` in the world frame of `tangent` and `geometricNormal` (the bitangent their cross
+// product, flipped with a mirroring World), unnormalized.
+float3 ToWorldNormal(float3 tangentNormal, float3 tangent, float3 geometricNormal)
+{
+	const float3 bitangent = cross(geometricNormal, tangent) * (IsMirrored() ? -1.0 : 1.0);
+	return tangentNormal.x * tangent + tangentNormal.y * bitangent + tangentNormal.z * geometricNormal;
+}
+
+// M54 (decision 3F): the surface of a terrain with a second splat map or a Triplanar layer: EvaluateFourLayerSurface over
+// eight layers (GetEightLayerWeights), with side projections.
+//   - The top projection, local XZ times the layer's inverse Tiling, as the four-layer surface's: layers 0 to 3 are sampled
+//     whatever their weight with the pixel quad's derivatives; layers 4 to 7 only where they weigh, with SampleGrad.
+//   - A Triplanar layer (bit i of TriplanarLayers) blends from its top projection to its side projections by the side weight
+//     s: 0 while the geometric normal's angle from the terrain's local up is at most TriplanarSlope (cosine c0), rising
+//     linearly in the normal's local up component n.y to 1 at TriplanarSlope + TerrainShaderTriplanarBlendDegrees (cosine
+//     c1): s = saturate((c0 - n.y) / (c0 - c1)), 1 beyond. The local normal is the interpolated world normal taken back
+//     through the transpose of World's linear part (the cofactor normal matrix's inverse up to a positive scale).
+//   - The side projections: ZY, uv (-sign(n.x) z, -y), weighed by |n.x|, and XY, uv (sign(n.z) x, -y), weighed by |n.z|,
+//     over their sum, each times the layer's inverse Tiling, sampled with SampleGrad only where the layer weighs and s and
+//     the projection's weight are above 0. Their tangents are the local directions of u, (0, 0, -sign(n.x)) and (sign(n.z),
+//     0, 0), each made orthogonal to the geometric normal, with the bitangent cross(normal, tangent) (flipped with a mirroring
+//     World) as the top projection's +X tangent has: every projection reads its maps upright (v down the face) and
+//     unmirrored from outside. A side's tangent-space normal is taken to world space in its own frame and blended there.
+//   - The gradients: the derivatives of local XZ and of the local height (the world point taken back through World's
+//     inverse), taken once before any branch, times each layer's inverse Tiling.
+TerrainSurface EvaluateEightLayerSurface(TerrainVertexOutput input, bool isFrontFace)
+{
+	float4 first;
+	float4 second;
+	GetEightLayerWeights(input.LocalXZ, first, second);
+
+	// The point's local height: World's linear inverse is the transposed cofactor matrix over the determinant.
+	const float3x3 linear = (float3x3)Terrain.World;
+	const float3x3 cofactor = MakeNormalMatrix(Terrain.World, false);
+	const float3 origin = mul(Terrain.World, float4(0.0, 0.0, 0.0, 1.0)).xyz;
+	const float determinant = dot(linear[0], cofactor[0]);
+	const float localHeight = dot(float3(cofactor[0].y, cofactor[1].y, cofactor[2].y), input.WorldPosition - origin) / determinant;
+	const float2 planarX = ddx(input.LocalXZ);
+	const float2 planarY = ddy(input.LocalXZ);
+	const float heightX = ddx(localHeight);
+	const float heightY = ddy(localHeight);
+
+	// The frames: the top projection's +X tangent, and the side weights from the local normal.
+	const float3 geometricNormal = SafeNormalize(input.WorldNormal);
+	const float3 localNormal = SafeNormalize(mul(transpose(linear), input.WorldNormal));
+	const float slopeCosine = Terrain.TriplanarSlope;
+	const float slopeSine = sqrt(saturate(1.0 - slopeCosine * slopeCosine));
+	const float blend = radians(TerrainShaderTriplanarBlendDegrees);
+	const float endCosine = slopeCosine * cos(blend) - slopeSine * sin(blend);
+	const float side = saturate((slopeCosine - localNormal.y) / (slopeCosine - endCosine));
+	const float horizontal = max(abs(localNormal.x) + abs(localNormal.z), 1e-6);
+	const float sideWeightX = abs(localNormal.x) / horizontal;
+	const float sideWeightZ = abs(localNormal.z) / horizontal;
+	const float signX = localNormal.x >= 0.0 ? 1.0 : -1.0;
+	const float signZ = localNormal.z >= 0.0 ? 1.0 : -1.0;
+	const float3 topTangent = MakeSurfaceTangent(geometricNormal, float3(1.0, 0.0, 0.0));
+	const float3 tangentX = MakeSurfaceTangent(geometricNormal, float3(0.0, 0.0, -signX));
+	const float3 tangentZ = MakeSurfaceTangent(geometricNormal, float3(signZ, 0.0, 0.0));
+	const float2 uvX = float2(-signX * input.LocalXZ.y, -localHeight);
+	const float2 uvXGradientX = float2(-signX * planarX.y, -heightX);
+	const float2 uvXGradientY = float2(-signX * planarY.y, -heightY);
+	const float2 uvZ = float2(signZ * input.LocalXZ.x, -localHeight);
+	const float2 uvZGradientX = float2(signZ * planarX.x, -heightX);
+	const float2 uvZGradientY = float2(signZ * planarY.x, -heightY);
+
+	float3 baseColor = float3(0.0);
+	float3 topNormal = float3(0.0);  // tangent space, the top projection's frame
+	float3 sideNormal = float3(0.0); // world space
+	float roughness = 0.0;
+	float metallic = 0.0;
+	[unroll]
+	for (uint layer = 0; layer < MaxTerrainShaderLayers; ++layer)
+	{
+		const float weight = layer < 4 ? first[layer & 3] : second[layer & 3];
+		const float tiling = Terrain.LayerTints[layer].a;
+		const float3 tint = Terrain.LayerTints[layer].rgb;
+		const float layerSide = (Terrain.TriplanarLayers & (1u << layer)) != 0 ? side : 0.0;
+		const float topWeight = weight * (1.0 - layerSide);
+		roughness += weight * Terrain.LayerSurfaces[layer].x;
+		metallic += weight * Terrain.LayerSurfaces[layer].y;
+		if (layer < 4)
+		{
+			float4 base;
+			float4 normal;
+			SampleFirstLayerMaps(layer, input.LocalXZ * tiling, base, normal);
+			baseColor += topWeight * base.rgb * tint;
+			topNormal += topWeight * DecodeLayerNormal(normal, layer);
+		}
+		else if (topWeight > 0.0)
+		{
+			const float2 uv = input.LocalXZ * tiling;
+			baseColor += topWeight * SampleLayerBaseColor(layer, uv, planarX * tiling, planarY * tiling).rgb * tint;
+			topNormal += topWeight * DecodeLayerNormal(SampleLayerNormal(layer, uv, planarX * tiling, planarY * tiling), layer);
+		}
+		if (weight > 0.0 && layerSide > 0.0)
+		{
+			if (sideWeightX > 0.0)
+			{
+				const float projected = weight * layerSide * sideWeightX;
+				baseColor += projected * SampleLayerBaseColor(layer, uvX * tiling, uvXGradientX * tiling, uvXGradientY * tiling).rgb * tint;
+				const float3 normal = DecodeLayerNormal(SampleLayerNormal(layer, uvX * tiling, uvXGradientX * tiling, uvXGradientY * tiling), layer);
+				sideNormal += projected * ToWorldNormal(normal, tangentX, geometricNormal);
+			}
+			if (sideWeightZ > 0.0)
+			{
+				const float projected = weight * layerSide * sideWeightZ;
+				baseColor += projected * SampleLayerBaseColor(layer, uvZ * tiling, uvZGradientX * tiling, uvZGradientY * tiling).rgb * tint;
+				const float3 normal = DecodeLayerNormal(SampleLayerNormal(layer, uvZ * tiling, uvZGradientX * tiling, uvZGradientY * tiling), layer);
+				sideNormal += projected * ToWorldNormal(normal, tangentZ, geometricNormal);
+			}
+		}
+	}
+
+	TerrainSurface surface;
+	surface.BaseColor = baseColor;
+	surface.PerceptualRoughness = clamp(roughness, MinPerceptualRoughness, 1.0);
+	surface.Metallic = saturate(metallic);
+	const float3 normal = SafeNormalize(ToWorldNormal(topNormal, topTangent, geometricNormal) + sideNormal);
+	// A back face (the terrain seen from below) is shaded with its normals flipped.
+	const bool frontFacing = isFrontFace != IsMirrored();
+	surface.Normal = frontFacing ? normal : -normal;
+	surface.GeometricNormal = frontFacing ? geometricNormal : -geometricNormal;
+	return surface;
+}
+
+// The layers blended and the normal-mapped shading frame: the four-layer surface, or M54's eight-layer one for a terrain with
+// a second splat map or a Triplanar layer (a uniform branch).
+TerrainSurface EvaluateSurface(TerrainVertexOutput input, bool isFrontFace)
+{
+	if ((Terrain.Flags & TerrainFlagSplatMap2) != 0 || Terrain.TriplanarLayers != 0)
+		return EvaluateEightLayerSurface(input, isFrontFace);
+	return EvaluateFourLayerSurface(input, isFrontFace);
 }
 
 // ShadeForward's specular inputs (Passes/Scene.slang) for `surface` at `worldPosition`.

@@ -46,11 +46,7 @@
 // and without pipelines until W47.2's render stream (Water's two) and W47.3 (Underwater's one) set them, both of the program
 // Water (91 pipelines). Phase 9's (ADR 0060's ledger) add no stage: M52's TextureViews first in Deform, before Skinning (rows
 // TextureView0 to TextureView3, after Prepare in the stats order), with no pipeline, program or target
-// (Docs/Decisions/0071-m52-camera-targets-and-render-layers.md decision 3F). Phase 10's: M54 (Docs/Decisions/
-// 0074-m54-terrain-for-islands.md decisions 3D and 3E; ADR 0060's phase-10 ledger: after M58's) gives TerrainDepthNormal 4 and
-// TerrainForward 2 pipelines, each with its TERRAIN_HOLES variant of the program Terrain, and adds TerrainShadows in Shadows
-// after PointShadows (row TerrainShadows, one pipeline of the program TerrainShadow, drawn into the Shadows and
-// PointShadows targets): 95 pipelines and 53 stats rows on its branch.
+// (Docs/Decisions/0071-m52-camera-targets-and-render-layers.md decision 3F).
 
 namespace Engine {
 
@@ -198,6 +194,10 @@ namespace Engine {
 	// Ssr 2 (the trace and the composite, program Ssr), Taa 1 (Taa), Exposure 2 (the histogram and the adaptation, program
 	// Exposure) and the QuadBatcher's HdrAdditive 1 for additive particles (Particles declares none): 73 at M26's landing.
 	// M32 (Docs/Decisions/0047-m32-fog-ssr.md decisions 10 and 14) adds Ssr's classification 1: 74.
+	// M54 (Docs/Decisions/0074-m54-terrain-for-islands.md decisions 3D and 3E) gives TerrainDepthNormal 4 and TerrainForward 2
+	// (the TERRAIN_HOLES variants of the program Terrain) and adds TerrainShadows after PointShadows (1, program
+	// TerrainShadow, row TerrainShadows, drawn into the Shadows and PointShadows targets): 95 on its branch, 99 over M58's 95 at
+	// the landing.
 	inline constexpr std::array ScenePassDeclarations = std::to_array<RenderPassDeclaration>({
 		{ .Name = "Prepare", .Stage = RenderStage::Prepare, .StatsRows = Detail::PrepareRows },
 		// M52 (Docs/Decisions/0071-m52-camera-targets-and-render-layers.md decision 3F; ADR 0060's phase-9 ledger): the view's

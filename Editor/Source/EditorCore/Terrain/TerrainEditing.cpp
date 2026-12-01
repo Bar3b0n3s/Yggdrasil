@@ -37,12 +37,12 @@
 #include <utility>
 #include <vector>
 
-// Terrain sculpting, holes and painting (TerrainEditing.h; Docs/Decisions/0037-m26-contract.md decision 23; M54's holes,
-// Docs/Decisions/0074-m54-terrain-for-islands.md decision 3C), stream T-E. The
-// brushes compute in double precision with IEEE-exact operations (+, -, *, /, floor) in one fixed order, and round every
-// result half to even without reading the floating-point environment, so a stroke gives the same bytes in every
-// configuration. EditTerrain writes through one EditorTransaction: the source's AssetEditCommand, its synchronous reimport
-// and, when a paint made the splat map, the SceneEdit that assigns it; a failure before the commit rolls all of it back.
+// Terrain sculpting, holes and painting (TerrainEditing.h; Docs/Decisions/0037-m26-contract.md decision 23; M54's holes and
+// second splat map, Docs/Decisions/0074-m54-terrain-for-islands.md decisions 3C and 3G), stream T-E. The brushes compute in
+// double precision with IEEE-exact operations (+, -, *, /, floor) in one fixed order, and round every result half to even
+// without reading the floating-point environment, so a stroke gives the same bytes in every configuration. EditTerrain writes
+// through one EditorTransaction: the sources' AssetEditCommand, their synchronous reimports and, when a paint made a splat
+// map, the SceneEdit that assigns it; a failure before the commit rolls all of it back.
 
 namespace Engine {
 
@@ -55,8 +55,9 @@ namespace Engine {
 		constexpr uint32_t SplatWeightSum = 255;
 		// The bytes of one RGBA8 splat texel.
 		constexpr size_t SplatTexelBytes = 4;
-		// The layers one splat map weighs (M54: layers past them paint a second map, W54.3).
+		// The layers one splat map weighs (M54: layers 4 to 7 paint the second map, decision 3G).
 		constexpr uint32_t SplatMapLayers = 4;
+		static_assert(MaxTerrainLayers == 2 * SplatMapLayers, "two splat maps weigh a terrain's layers");
 		// The most `-<n>` suffixes the first paint tries for a free splat-map name.
 		constexpr uint32_t MaxSplatNameSuffix = 10000;
 
@@ -119,47 +120,50 @@ namespace Engine {
 			return current;
 		}
 
-		// Moves texel `texel`'s weight of `layer` towards SplatWeightSum by `amount` of its distance and rescales the other
-		// three so the four sum to SplatWeightSum (largest remainders, ties to the lowest channel); with the other three all
-		// zero the layer takes the whole sum.
-		static void PaintTexel(std::span<uint8_t, SplatTexelBytes> texel, uint32_t layer, double amount)
+		// Moves the weight `weights[layer]` towards SplatWeightSum by `amount` of its distance and rescales the others so all
+		// of `weights` sum to SplatWeightSum (largest remainders, ties to the lowest layer); with the others all zero the layer
+		// takes the whole sum. `weights` holds one texel's four weights (one splat map) or, M54, its eight (both maps): layers
+		// that weigh 0 stay 0 (a unit of the deficit goes only to a layer with a remainder), so the four-weight result of a
+		// texel is its eight-weight result over a second map of zeros.
+		static void PaintWeights(std::span<uint32_t> weights, uint32_t layer, double amount)
 		{
-			const uint32_t current = texel[layer];
+			const uint32_t current = weights[layer];
 			uint32_t others = 0;
-			for (uint32_t channel = 0; channel < SplatTexelBytes; ++channel)
+			for (uint32_t channel = 0; channel < weights.size(); ++channel)
 			{
 				if (channel != layer)
-					others += texel[channel];
+					others += weights[channel];
 			}
 			if (others == 0)
 			{
-				texel[layer] = static_cast<uint8_t>(SplatWeightSum);
+				weights[layer] = SplatWeightSum;
 				return;
 			}
 			const uint32_t painted = RoundAndClamp(static_cast<double>(current) + amount * static_cast<double>(SplatWeightSum - current), SplatWeightSum);
 			const uint32_t rest = SplatWeightSum - painted;
-			std::array<uint32_t, SplatTexelBytes> remainders{};
+			std::array<uint32_t, MaxTerrainLayers> remainders{};
 			uint32_t assigned = 0;
-			for (uint32_t channel = 0; channel < SplatTexelBytes; ++channel)
+			for (uint32_t channel = 0; channel < weights.size(); ++channel)
 			{
 				if (channel == layer)
 					continue;
-				const uint32_t scaled = static_cast<uint32_t>(texel[channel]) * rest;
-				texel[channel] = static_cast<uint8_t>(scaled / others);
+				const uint32_t scaled = weights[channel] * rest;
+				weights[channel] = scaled / others;
 				remainders[channel] = scaled % others;
-				assigned += texel[channel];
+				assigned += weights[channel];
 			}
-			texel[layer] = static_cast<uint8_t>(painted);
-			// Fewer than three units remain: one each to the channels of the largest remainders.
+			weights[layer] = painted;
+			// Fewer units than the other layers remain: one each to the layers of the largest remainders.
+			const auto count = static_cast<uint32_t>(weights.size());
 			for (uint32_t deficit = rest - assigned; deficit > 0; --deficit)
 			{
-				uint32_t best = SplatTexelBytes;
-				for (uint32_t channel = 0; channel < SplatTexelBytes; ++channel)
+				uint32_t best = count;
+				for (uint32_t channel = 0; channel < count; ++channel)
 				{
-					if (channel != layer && (best == SplatTexelBytes || remainders[channel] > remainders[best]))
+					if (channel != layer && (best == count || remainders[channel] > remainders[best]))
 						best = channel;
 				}
-				texel[best] = static_cast<uint8_t>(texel[best] + 1);
+				weights[best] += 1;
 				remainders[best] = 0;
 			}
 		}
@@ -190,8 +194,8 @@ namespace Engine {
 				return refuse("/height",
 					std::format("Flatten's height is {} m; it must be from 0 to the terrain's HeightScale, {} m", stroke.Height, extent.HeightScale));
 			}
-			if (stroke.Tool == TerrainTool::Paint && stroke.Layer >= SplatMapLayers)
-				return refuse("/layer", std::format("Paint's layer is {}; a terrain has layers 0 to {}", stroke.Layer, SplatMapLayers - 1));
+			if (stroke.Tool == TerrainTool::Paint && stroke.Layer >= MaxTerrainLayers)
+				return refuse("/layer", std::format("Paint's layer is {}; a terrain has layers 0 to {}", stroke.Layer, MaxTerrainLayers - 1));
 			return {};
 		}
 
@@ -230,16 +234,17 @@ namespace Engine {
 			return merged.has_value() && *merged == metadata.Settings;
 		}
 
-		// The first free splat-map path of `entity`'s first paint (TerrainEditing.h): `<stem>.<entity id>.splat.png` beside the
-		// heightfield `heightfield`, else `<stem>.<entity id>-<n>.splat.png` from n = 2; free means neither the file nor its
-		// .meta exists. Errors: AlreadyExists when MaxSplatNameSuffix names are taken; the path rules' (Validation).
-		[[nodiscard]] static Result<VfsPath> FindFreeSplatMapPath(const VirtualFileSystem& vfs, const VfsPath& heightfield, UUID entity)
+		// The first free splat-map path of `entity`'s first paint (TerrainEditing.h): `<stem>.<entity id>.<kind>.png` beside the
+		// heightfield `heightfield`, else `<stem>.<entity id>-<n>.<kind>.png` from n = 2, `kind` "splat" for the first map and
+		// (M54) "splat2" for the second; free means neither the file nor its .meta exists. Errors: AlreadyExists when
+		// MaxSplatNameSuffix names are taken; the path rules' (Validation).
+		[[nodiscard]] static Result<VfsPath> FindFreeSplatMapPath(const VirtualFileSystem& vfs, const VfsPath& heightfield, UUID entity, std::string_view kind)
 		{
 			const VfsPath folder = heightfield.GetParent();
 			const std::string stem = std::format("{}.{}", heightfield.GetStem(), entity.ToString());
 			for (uint32_t suffix = 1; suffix <= MaxSplatNameSuffix; ++suffix)
 			{
-				const std::string name = suffix == 1 ? std::format("{}.splat.png", stem) : std::format("{}-{}.splat.png", stem, suffix);
+				const std::string name = suffix == 1 ? std::format("{}.{}.png", stem, kind) : std::format("{}-{}.{}.png", stem, suffix, kind);
 				ENGINE_TRY_ASSIGN(const VfsPath path, folder.Join(name));
 				ENGINE_TRY_ASSIGN(const VfsPath meta, GetMetaPath(path));
 				if (!vfs.Exists(path) && !vfs.Exists(meta))
@@ -254,13 +259,21 @@ namespace Engine {
 			return std::string(path.GetPath());
 		}
 
-		// What a stroke writes: the files of its one AssetEditCommand, the asset to reimport and, for a first paint, the splat
-		// map to assign.
+		// An asset a stroke rewrote, to reimport: its handle and its source, project-relative.
+		struct TerrainReimport
+		{
+			AssetHandle Handle{};
+			std::string Path{};
+		};
+
+		// What a stroke writes: the files of its one AssetEditCommand, the assets to reimport (the heightfield, or each splat
+		// map the stroke rewrote or made, the first map first) and, for a first paint, the splat maps to assign.
 		struct TerrainWrite
 		{
 			std::vector<AssetFileEdit> Edits{};
-			AssetHandle Reimported{};
+			std::vector<TerrainReimport> Reimported{};
 			std::optional<AssetHandle> AssignedSplatMap{};
+			std::optional<AssetHandle> AssignedSplatMap2{}; // M54
 			TerrainEditResult Result{};
 		};
 
@@ -321,109 +334,188 @@ namespace Engine {
 				return write;
 			write.Edits.push_back(
 				AssetFileEdit{ .Path = source.Path, .Kind = AssetFileKind::File, .Before = std::move(source.Bytes), .After = WriteHeightfieldSource(sculpted) });
-			write.Reimported = source.Handle;
+			write.Reimported.push_back(TerrainReimport{ .Handle = source.Handle, .Path = write.Result.Path });
 			return write;
 		}
 
-		// A painting stroke's write: the splat map's new PNG when a texel changed, or, for a terrain without one, a new splat
-		// map with its .meta (a data texture), assigned in the same step.
-		[[nodiscard]] static Result<TerrainWrite> PlanPaint(EditorContext& editor, ConstEntity entity, const TerrainComponent& terrain,
-			const TerrainExtent& extent, const TerrainStroke& stroke, std::string_view entityPath)
+		// A splat map a paint reads or makes: its asset, its source, its bytes before the paint (none for a map the paint
+		// makes), its new .meta (a map the paint makes) and its texels.
+		struct SplatMapSource
+		{
+			AssetHandle Handle{};
+			VfsPath Path{};
+			std::optional<Buffer> Before{};
+			std::optional<AssetMetadata> Created{};
+			TerrainSplatImage Image{};
+		};
+
+		// The splat map `handle`, the Terrain's field `field` (SplatMap or, M54, SplatMap2), read for painting. Errors:
+		// FindTerrainSource's; InvalidArgument for a map not imported as a data texture (TERRAIN_SPLAT_NOT_RAW's case) or not a
+		// .png; NotFound for a missing source; ImportFailed for a source that is not a PNG; the read's.
+		[[nodiscard]] static Result<SplatMapSource> ReadSplatMap(EditorContext& editor, AssetHandle handle, std::string_view field, std::string_view entityPath)
 		{
 			EditorAssetManager& assets = editor.GetAssets();
-			TerrainWrite write;
-			TerrainSplatImage splat;
-			TerrainSplatImage before;
-			std::optional<Buffer> beforeBytes;
-			VfsPath path;
-			std::optional<AssetMetadata> created;
-			if (const AssetHandle handle = terrain.SplatMap.GetHandle(); handle.IsValid())
+			ENGINE_TRY_ASSIGN(const AssetRecord* record, FindTerrainSource(assets, handle, AssetType::Texture, field, entityPath));
+			if (!IsDataTexture(assets, record->Metadata))
 			{
-				ENGINE_TRY_ASSIGN(const AssetRecord* record, FindTerrainSource(assets, handle, AssetType::Texture, "SplatMap", entityPath));
-				if (!IsDataTexture(assets, record->Metadata))
-				{
-					return std::unexpected(Error(ErrorCode::InvalidArgument,
-						std::format("the SplatMap '{}' of the Terrain of '{}' is not imported as a data texture (Usage Linear, Compression None), so terrain.edit "
-									"cannot paint it (TERRAIN_SPLAT_NOT_RAW)",
-							record->SourcePath.GetPath(), entityPath))
-							.WithHint("set its import settings with asset.setImportSettings {settings: {Usage: \"Linear\", Compression: \"None\"}}"));
-				}
-				if (record->SourcePath.GetExtension() != ".png")
-				{
-					return std::unexpected(
-						Error(ErrorCode::InvalidArgument, std::format("the SplatMap '{}' of the Terrain of '{}' is not a .png, the splat maps terrain.edit paints", record->SourcePath.GetPath(), entityPath))
-							.WithHint("clear the Terrain's SplatMap, and the first paint makes a .png splat map"));
-				}
-				path = record->SourcePath;
-				Result<Buffer> bytes = editor.GetVfs().ReadFile(path);
-				if (!bytes.has_value())
-				{
-					if (bytes.error().GetCode() == ErrorCode::NotFound)
-						return MakeError(ErrorCode::NotFound, "the SplatMap source '{}' of the Terrain of '{}' does not exist", path.GetPath(), entityPath);
-					return std::unexpected(ToEditorFileError(std::move(bytes).error()));
-				}
-				Result<Image> image = DecodePng(*bytes);
-				if (!image.has_value())
-				{
-					return std::unexpected(Error(ErrorCode::ImportFailed, std::format("'{}' cannot be read as a PNG: {}", path.GetPath(), image.error().GetMessageText()))
-							.WithHint("project.validate reports what is wrong with the file; replace it, then paint again"));
-				}
-				splat.Width = image->Width;
-				splat.Height = image->Height;
-				splat.Texels.resize(image->Pixels.size());
-				std::ranges::transform(image->Pixels, splat.Texels.begin(), [](std::byte value)
-				{
-					return static_cast<uint8_t>(value);
-				});
-				beforeBytes = std::move(*bytes);
-				write.Reimported = handle;
+				return std::unexpected(Error(ErrorCode::InvalidArgument,
+					std::format("the {} '{}' of the Terrain of '{}' is not imported as a data texture (Usage Linear, Compression None), so terrain.edit "
+								"cannot paint it (TERRAIN_SPLAT_NOT_RAW)",
+						field, record->SourcePath.GetPath(), entityPath))
+						.WithHint("set its import settings with asset.setImportSettings {settings: {Usage: \"Linear\", Compression: \"None\"}}"));
 			}
-			else
+			if (record->SourcePath.GetExtension() != ".png")
 			{
-				// The first paint: a map of the heightfield's cells, layer 0 everywhere, named after the entity.
-				ENGINE_TRY_ASSIGN(const TerrainHeightfieldSource heightfield, ReadTerrainHeightfield(editor, terrain, entityPath));
-				ENGINE_TRY_ASSIGN(path, FindFreeSplatMapPath(editor.GetVfs(), heightfield.Path, entity.GetUUID()));
-				ENGINE_TRY_ASSIGN(AssetMetadata metadata, assets.CreateMetadata(path));
-				ENGINE_TRY_ASSIGN(metadata.Settings,
-					assets.MergeImportSettings(metadata.Importer, metadata.Settings, Json{ { "Usage", "Linear" }, { "Compression", "None" } }));
-				created = std::move(metadata);
-				splat.Width = heightfield.Data.Resolution - 1;
-				splat.Height = heightfield.Data.Resolution - 1;
-				splat.Texels.reserve(static_cast<size_t>(splat.Width) * splat.Height * SplatTexelBytes);
-				for (size_t texel = 0; texel < static_cast<size_t>(splat.Width) * splat.Height; ++texel)
-					splat.Texels.insert(splat.Texels.end(), { static_cast<uint8_t>(SplatWeightSum), 0, 0, 0 });
-				write.Reimported = created->Handle;
-				write.AssignedSplatMap = created->Handle;
-				write.Result.CreatedSplatMap = true;
+				return std::unexpected(Error(ErrorCode::InvalidArgument,
+					std::format("the {} '{}' of the Terrain of '{}' is not a .png, the splat maps terrain.edit paints", field, record->SourcePath.GetPath(), entityPath))
+						.WithHint(std::format("clear the Terrain's {}, and the first paint makes a .png splat map", field)));
 			}
+			SplatMapSource source{ .Handle = handle, .Path = record->SourcePath };
+			Result<Buffer> bytes = editor.GetVfs().ReadFile(source.Path);
+			if (!bytes.has_value())
+			{
+				if (bytes.error().GetCode() == ErrorCode::NotFound)
+					return MakeError(ErrorCode::NotFound, "the {} source '{}' of the Terrain of '{}' does not exist", field, source.Path.GetPath(), entityPath);
+				return std::unexpected(ToEditorFileError(std::move(bytes).error()));
+			}
+			Result<Image> image = DecodePng(*bytes);
+			if (!image.has_value())
+			{
+				return std::unexpected(Error(ErrorCode::ImportFailed, std::format("'{}' cannot be read as a PNG: {}", source.Path.GetPath(), image.error().GetMessageText()))
+						.WithHint("project.validate reports what is wrong with the file; replace it, then paint again"));
+			}
+			source.Image.Width = image->Width;
+			source.Image.Height = image->Height;
+			source.Image.Texels.resize(image->Pixels.size());
+			std::ranges::transform(image->Pixels, source.Image.Texels.begin(), [](std::byte value)
+			{
+				return static_cast<uint8_t>(value);
+			});
+			source.Before = std::move(*bytes);
+			return source;
+		}
 
-			before = splat;
-			ApplyTerrainPaint(splat, extent, stroke);
-			write.Result.Path = ToRelative(path);
-			for (size_t texel = 0; texel < splat.Texels.size(); texel += SplatTexelBytes)
-			{
-				const bool changed = !std::equal(splat.Texels.begin() + static_cast<ptrdiff_t>(texel), splat.Texels.begin() + static_cast<ptrdiff_t>(texel + SplatTexelBytes),
-					before.Texels.begin() + static_cast<ptrdiff_t>(texel));
-				write.Result.Changed += changed ? 1U : 0U;
-			}
-			if (write.Result.Changed == 0 && !created.has_value())
-			{
-				write.Reimported = AssetHandle();
-				return write;
-			}
-			ENGINE_TRY_ASSIGN(Image image, CreateImage(splat.Width, splat.Height, nvrhi::Format::RGBA8_UNORM));
-			std::ranges::transform(splat.Texels, image.Pixels.begin(), [](uint8_t value)
+		// A splat map `entity`'s first paint makes (TerrainEditing.h): the first free `kind` name beside the heightfield
+		// `heightfield` (FindFreeSplatMapPath), `width` x `height` texels each `texel`, its .meta a data texture's.
+		[[nodiscard]] static Result<SplatMapSource> MakeSplatMap(EditorContext& editor, const VfsPath& heightfield, UUID entity, std::string_view kind,
+			uint32_t width, uint32_t height, std::array<uint8_t, SplatTexelBytes> texel)
+		{
+			EditorAssetManager& assets = editor.GetAssets();
+			SplatMapSource source;
+			ENGINE_TRY_ASSIGN(source.Path, FindFreeSplatMapPath(editor.GetVfs(), heightfield, entity, kind));
+			ENGINE_TRY_ASSIGN(AssetMetadata metadata, assets.CreateMetadata(source.Path));
+			ENGINE_TRY_ASSIGN(metadata.Settings,
+				assets.MergeImportSettings(metadata.Importer, metadata.Settings, Json{ { "Usage", "Linear" }, { "Compression", "None" } }));
+			source.Handle = metadata.Handle;
+			source.Created = std::move(metadata);
+			source.Image.Width = width;
+			source.Image.Height = height;
+			source.Image.Texels.reserve(static_cast<size_t>(width) * height * SplatTexelBytes);
+			for (size_t index = 0; index < static_cast<size_t>(width) * height; ++index)
+				source.Image.Texels.insert(source.Image.Texels.end(), texel.begin(), texel.end());
+			return source;
+		}
+
+		// Adds `source`'s write to `write` when the paint changed it or made it: its PNG, its .meta when made (and the map to
+		// assign, as the Terrain's second map when `second`), its reimport.
+		[[nodiscard]] static Status AddSplatMapWrite(TerrainWrite& write, SplatMapSource& source, bool changed, bool second)
+		{
+			if (!changed && !source.Created.has_value())
+				return {};
+			ENGINE_TRY_ASSIGN(Image image, CreateImage(source.Image.Width, source.Image.Height, nvrhi::Format::RGBA8_UNORM));
+			std::ranges::transform(source.Image.Texels, image.Pixels.begin(), [](uint8_t value)
 			{
 				return static_cast<std::byte>(value);
 			});
 			ENGINE_TRY_ASSIGN(Buffer png, EncodePng(image));
-			write.Edits.push_back(AssetFileEdit{ .Path = path, .Kind = AssetFileKind::File, .Before = std::move(beforeBytes), .After = std::move(png) });
-			if (created.has_value())
+			write.Edits.push_back(AssetFileEdit{ .Path = source.Path, .Kind = AssetFileKind::File, .Before = std::move(source.Before), .After = std::move(png) });
+			if (source.Created.has_value())
 			{
-				ENGINE_TRY_ASSIGN(const VfsPath metaPath, GetMetaPath(path));
-				const std::string metaText = SerializeAssetMetadata(*created);
+				ENGINE_TRY_ASSIGN(const VfsPath metaPath, GetMetaPath(source.Path));
+				const std::string metaText = SerializeAssetMetadata(*source.Created);
 				const std::span<const std::byte> metaBytes = AsBytes(metaText);
 				write.Edits.push_back(AssetFileEdit{ .Path = metaPath, .Kind = AssetFileKind::File, .Before = std::nullopt, .After = Buffer(metaBytes.begin(), metaBytes.end()) });
+				(second ? write.AssignedSplatMap2 : write.AssignedSplatMap) = source.Handle;
+			}
+			write.Reimported.push_back(TerrainReimport{ .Handle = source.Handle, .Path = ToRelative(source.Path) });
+			if (second)
+				write.Result.SplatMap2 = ToRelative(source.Path);
+			return {};
+		}
+
+		// A painting stroke's write: each splat map's new PNG when one of its texels changed, or, for a terrain without the
+		// map a stroke paints, a new splat map with its .meta (a data texture), assigned in the same step (M54: the second
+		// map at the first paint of a layer from 4, decision 3G).
+		[[nodiscard]] static Result<TerrainWrite> PlanPaint(EditorContext& editor, ConstEntity entity, const TerrainComponent& terrain,
+			const TerrainExtent& extent, const TerrainStroke& stroke, std::string_view entityPath)
+		{
+			// The heightfield's source names a map the paint makes (and sizes the first).
+			std::optional<VfsPath> heightfieldPath;
+			std::optional<uint32_t> heightfieldCells;
+			if (!terrain.SplatMap.GetHandle().IsValid() || (!terrain.SplatMap2.GetHandle().IsValid() && stroke.Layer >= SplatMapLayers))
+			{
+				ENGINE_TRY_ASSIGN(const TerrainHeightfieldSource heightfield, ReadTerrainHeightfield(editor, terrain, entityPath));
+				heightfieldPath = heightfield.Path;
+				heightfieldCells = heightfield.Data.Resolution - 1;
+			}
+			SplatMapSource first;
+			if (const AssetHandle handle = terrain.SplatMap.GetHandle(); handle.IsValid())
+			{
+				ENGINE_TRY_ASSIGN(first, ReadSplatMap(editor, handle, "SplatMap", entityPath));
+			}
+			else
+			{
+				// The first paint: a map of the heightfield's cells, layer 0 everywhere, named after the entity.
+				ENGINE_TRY_ASSIGN(first, MakeSplatMap(editor, *heightfieldPath, entity.GetUUID(), "splat", *heightfieldCells, *heightfieldCells, { static_cast<uint8_t>(SplatWeightSum), 0, 0, 0 }));
+			}
+			// M54: the second map, read when the terrain has one, made at the first paint of a layer from 4 at the first map's
+			// size with every weight 0, otherwise none (the stroke paints the first map as before M54).
+			std::optional<SplatMapSource> second;
+			if (const AssetHandle handle = terrain.SplatMap2.GetHandle(); handle.IsValid())
+			{
+				ENGINE_TRY_ASSIGN(second, ReadSplatMap(editor, handle, "SplatMap2", entityPath));
+				if (second->Image.Width != first.Image.Width || second->Image.Height != first.Image.Height)
+				{
+					return std::unexpected(Error(ErrorCode::InvalidArgument,
+						std::format("the SplatMap2 '{}' of the Terrain of '{}' is {} x {} texels and its SplatMap '{}' {} x {}; terrain.edit paints two maps of one size",
+							second->Path.GetPath(), entityPath, second->Image.Width, second->Image.Height, first.Path.GetPath(), first.Image.Width, first.Image.Height))
+							.WithHint("resize one map to the other's size, or clear SplatMap2 and paint a layer from 4 to make one of the first map's size"));
+				}
+			}
+			else if (stroke.Layer >= SplatMapLayers)
+			{
+				ENGINE_TRY_ASSIGN(second, MakeSplatMap(editor, *heightfieldPath, entity.GetUUID(), "splat2", first.Image.Width, first.Image.Height, { 0, 0, 0, 0 }));
+			}
+
+			const TerrainSplatImage firstBefore = first.Image;
+			TerrainSplatImage noSecond;
+			TerrainSplatImage& secondImage = second.has_value() ? second->Image : noSecond;
+			const TerrainSplatImage secondBefore = secondImage;
+			ApplyTerrainPaint(first.Image, secondImage, extent, stroke);
+			TerrainWrite write;
+			write.Result.Path = ToRelative(first.Path);
+			write.Result.CreatedSplatMap = first.Created.has_value();
+			write.Result.CreatedSplatMap2 = second.has_value() && second->Created.has_value();
+			bool firstChanged = false;
+			bool secondChanged = false;
+			const auto texelChanged = [](const TerrainSplatImage& image, const TerrainSplatImage& before, size_t texel)
+			{
+				return !image.Texels.empty()
+					&& !std::equal(image.Texels.begin() + static_cast<ptrdiff_t>(texel), image.Texels.begin() + static_cast<ptrdiff_t>(texel + SplatTexelBytes),
+						before.Texels.begin() + static_cast<ptrdiff_t>(texel));
+			};
+			for (size_t texel = 0; texel < first.Image.Texels.size(); texel += SplatTexelBytes)
+			{
+				const bool changedFirst = texelChanged(first.Image, firstBefore, texel);
+				const bool changedSecond = texelChanged(secondImage, secondBefore, texel);
+				firstChanged = firstChanged || changedFirst;
+				secondChanged = secondChanged || changedSecond;
+				write.Result.Changed += changedFirst || changedSecond ? 1U : 0U;
+			}
+			ENGINE_TRY(AddSplatMapWrite(write, first, firstChanged, false));
+			if (second.has_value())
+			{
+				ENGINE_TRY(AddSplatMapWrite(write, *second, secondChanged, true));
 			}
 			return write;
 		}
@@ -527,12 +619,18 @@ namespace Engine {
 			heightfield.Holes.clear();
 	}
 
-	void ApplyTerrainPaint(TerrainSplatImage& splat, const TerrainExtent& extent, const TerrainStroke& stroke)
+	void ApplyTerrainPaint(TerrainSplatImage& splat, TerrainSplatImage& splat2, const TerrainExtent& extent, const TerrainStroke& stroke)
 	{
 		ENGINE_CORE_ASSERT(stroke.Tool == TerrainTool::Paint, "ApplyTerrainPaint is given a sculpting stroke");
-		ENGINE_CORE_ASSERT(stroke.Layer < Utils::SplatMapLayers, "Paint's layer {} is past the splat map's {} layers", stroke.Layer, Utils::SplatMapLayers);
 		ENGINE_CORE_ASSERT(splat.Width > 0 && splat.Height > 0 && splat.Texels.size() == static_cast<size_t>(splat.Width) * splat.Height * Utils::SplatTexelBytes,
 			"ApplyTerrainPaint is given a {} x {} splat map of {} bytes", splat.Width, splat.Height, splat.Texels.size());
+		// M54 (decision 3G): without a second map, the first map's four layers; with one of the first's size, eight.
+		const bool second = splat2.Width != 0 || splat2.Height != 0;
+		const uint32_t layers = second ? MaxTerrainLayers : Utils::SplatMapLayers;
+		ENGINE_CORE_ASSERT(stroke.Layer < layers, "Paint's layer {} is past the splat maps' {} layers", stroke.Layer, layers);
+		ENGINE_CORE_ASSERT(!second || (splat2.Width == splat.Width && splat2.Height == splat.Height && splat2.Texels.size() == splat.Texels.size()),
+			"ApplyTerrainPaint is given a {} x {} second splat map of {} bytes beside a {} x {} map", splat2.Width, splat2.Height, splat2.Texels.size(), splat.Width,
+			splat.Height);
 		ENGINE_CORE_ASSERT(extent.Size.x > 0.0f && extent.Size.y > 0.0f, "ApplyTerrainPaint is given an empty terrain");
 		const double sizeX = static_cast<double>(extent.Size.x);
 		const double sizeZ = static_cast<double>(extent.Size.y);
@@ -559,8 +657,20 @@ namespace Engine {
 					const double weight = Utils::GetBrushWeight(distanceX * distanceX + distanceZ * distanceZ, radiusSquared);
 					if (weight == 0.0)
 						continue;
+					// The texel's weights: layer c of the first map's channel c, layer 4 + c of the second's.
 					const size_t offset = (x + static_cast<size_t>(splat.Width) * y) * Utils::SplatTexelBytes;
-					Utils::PaintTexel(std::span<uint8_t, Utils::SplatTexelBytes>(splat.Texels.data() + offset, Utils::SplatTexelBytes), stroke.Layer, strength * weight);
+					std::array<uint32_t, MaxTerrainLayers> weights{};
+					for (uint32_t layer = 0; layer < layers; ++layer)
+					{
+						const std::vector<uint8_t>& texels = layer < Utils::SplatMapLayers ? splat.Texels : splat2.Texels;
+						weights[layer] = texels[offset + layer % Utils::SplatMapLayers];
+					}
+					Utils::PaintWeights(std::span<uint32_t>(weights.data(), layers), stroke.Layer, strength * weight);
+					for (uint32_t layer = 0; layer < layers; ++layer)
+					{
+						std::vector<uint8_t>& texels = layer < Utils::SplatMapLayers ? splat.Texels : splat2.Texels;
+						texels[offset + layer % Utils::SplatMapLayers] = static_cast<uint8_t>(weights[layer]);
+					}
 				}
 			}
 		}
@@ -618,23 +728,30 @@ namespace Engine {
 		EditorAssetManager& assets = editor.GetAssets();
 		if (!assets.AreReloadsDeferred())
 		{
-			const Result<AssetImportOutcome> imported = assets.Reimport(write.Reimported);
-			if (!imported.has_value())
-				return std::unexpected(Error(imported.error()).WithContext(std::format("importing '{}'", write.Result.Path)));
+			for (const Utils::TerrainReimport& reimported : write.Reimported)
+			{
+				const Result<AssetImportOutcome> imported = assets.Reimport(reimported.Handle);
+				if (!imported.has_value())
+					return std::unexpected(Error(imported.error()).WithContext(std::format("importing '{}'", reimported.Path)));
+			}
 		}
-		if (write.AssignedSplatMap.has_value())
+		if (write.AssignedSplatMap.has_value() || write.AssignedSplatMap2.has_value())
 		{
 			SceneEdit edit(editor, label);
-			const AssetHandle splatMap = *write.AssignedSplatMap;
-			edited.FindEntityByID(entity).Patch<TerrainComponent>([splatMap](TerrainComponent& component)
+			const std::optional<AssetHandle> splatMap = write.AssignedSplatMap;
+			const std::optional<AssetHandle> splatMap2 = write.AssignedSplatMap2;
+			edited.FindEntityByID(entity).Patch<TerrainComponent>([splatMap, splatMap2](TerrainComponent& component)
 			{
-				component.SplatMap = TypedAssetHandle<AssetType::Texture>(splatMap);
+				if (splatMap.has_value())
+					component.SplatMap = TypedAssetHandle<AssetType::Texture>(*splatMap);
+				if (splatMap2.has_value())
+					component.SplatMap2 = TypedAssetHandle<AssetType::Texture>(*splatMap2);
 			});
 			ENGINE_TRY(edit.Commit());
 		}
 		static_cast<void>(transaction.Commit());
-		ENGINE_INFO("{} the Terrain of '{}': {} {} changed in '{}'", paint ? "Painted" : "Sculpted", entityPath, write.Result.Changed, paint ? "texel(s)" : "sample(s)",
-			write.Result.Path);
+		ENGINE_INFO("{} the Terrain of '{}': {} {} changed in '{}'{}", paint ? "Painted" : "Sculpted", entityPath, write.Result.Changed, paint ? "texel(s)" : "sample(s)",
+			write.Result.Path, write.Result.SplatMap2.empty() ? std::string() : std::format(" and '{}'", write.Result.SplatMap2));
 		return write.Result;
 	}
 

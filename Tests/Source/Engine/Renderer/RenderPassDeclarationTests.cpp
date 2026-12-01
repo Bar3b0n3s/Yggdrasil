@@ -438,8 +438,9 @@ namespace Engine {
 			// Docs/Decisions/0047-m32-fog-ssr.md decisions 10 and 14) and M33's 3 (the Particles pass,
 			// Docs/Decisions/0048-m33-particle-look.md decision 4), less the QuadBatcher's HdrAdditive, which M33's merge removed
 			// (decision 10), and M42's 1 (the planar reflections' mip chain, Docs/Decisions/0059-m42-planar-reflections.md decision 3),
-			// M45's 11 (Docs/Decisions/0063-m45-sky-and-time-of-day.md decision 3) and M47's 3 (the Water pass's surfaces and the
-			// Underwater pass, Docs/Decisions/0065-m47-water.md decision 3).
+			// M45's 11 (Docs/Decisions/0063-m45-sky-and-time-of-day.md decision 3), M47's 3 (the Water pass's surfaces and the
+			// Underwater pass, Docs/Decisions/0065-m47-water.md decision 3) and M54's 4 (the three TERRAIN_HOLES variants and the
+			// TerrainShadow pipeline, Docs/Decisions/0074-m54-terrain-for-islands.md decisions 3D and 3E).
 			static_assert(GetDeclaredPipelineCount() == 95);
 			Test::HeadlessGpuFixture gpu;
 			ENGINE_REQUIRE_GPU(gpu);

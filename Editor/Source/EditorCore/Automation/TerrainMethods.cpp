@@ -136,7 +136,12 @@ namespace Engine {
 					return std::unexpected(Utils::LocateAtParam(error, "/entity"));
 				return std::unexpected(std::move(edited).error());
 			}
-			return TerrainEditMethodResult{ .Entity = summary, .Path = edited->Path, .CreatedSplatMap = edited->CreatedSplatMap, .Changed = edited->Changed };
+			return TerrainEditMethodResult{ .Entity = summary,
+				.Path = edited->Path,
+				.CreatedSplatMap = edited->CreatedSplatMap,
+				.Changed = edited->Changed,
+				.SplatMap2 = edited->SplatMap2,
+				.CreatedSplatMap2 = edited->CreatedSplatMap2 };
 		}
 
 		Result<TerrainImportHeightmapResult> TerrainImportHeightmapMethod(EditorMethodContext& context, const TerrainImportHeightmapParams& params)
@@ -225,12 +230,17 @@ namespace Engine {
 			.Field("radius", &TerrainEditParams::Radius, "The brush's radius in metres in the terrain's local space.", { .Min = 0.001, .Max = 1000.0, .Unit = "m" })
 			.Field("strength", &TerrainEditParams::Strength, "The stroke's strength, from 0 to 1.", { .Min = 0.0, .Max = 1.0 })
 			.Field("height", &TerrainEditParams::Height, "Flatten's target height above the terrain's origin, in metres.", { .Min = 0.0, .Unit = "m" })
-			.Field("layer", &TerrainEditParams::Layer, "Paint's layer, 0 to 3 (the splat map's red, green, blue or alpha).", { .Min = 0.0, .Max = 3.0 });
+			.Field("layer", &TerrainEditParams::Layer,
+				"Paint's layer, 0 to 7: 0 to 3 the splat map's red, green, blue or alpha, 4 to 7 the second splat map's (made at the first paint of one).",
+				{ .Min = 0.0, .Max = 7.0 });
 		registry.Struct<TerrainEditMethodResult>("TerrainEditMethodResult", "What terrain.edit wrote.")
 			.Field("entity", &TerrainEditMethodResult::Entity, "The edited terrain's entity.")
 			.Field("path", &TerrainEditMethodResult::Path, "The rewritten source, project-relative: the heightfield's, or the splat map's PNG.")
 			.Field("createdSplatMap", &TerrainEditMethodResult::CreatedSplatMap, "Whether the paint made and assigned the terrain's splat map.")
-			.Field("changed", &TerrainEditMethodResult::Changed, "The samples or texels whose value changed.");
+			.Field("changed", &TerrainEditMethodResult::Changed, "The samples or texels whose value changed.")
+			.Field("splatMap2", &TerrainEditMethodResult::SplatMap2,
+				"The second splat map's source, project-relative, when the paint rewrote or made it (layers 4 to 7); empty otherwise.")
+			.Field("createdSplatMap2", &TerrainEditMethodResult::CreatedSplatMap2, "Whether the paint made and assigned the terrain's second splat map.");
 		registry.Struct<TerrainImportHeightmapParams>("TerrainImportHeightmapParams", "The params of terrain.importHeightmap.")
 			.Field("source", &TerrainImportHeightmapParams::Source, "The heightmap: a 16-bit .png, or a .raw or .r16 of little-endian 16-bit samples.")
 			.Field("path", &TerrainImportHeightmapParams::Path, "The .heightfield to write, project-relative below Assets/.");
@@ -245,7 +255,7 @@ namespace Engine {
 			{
 				.Name = "terrain.edit",
 				.Description = "Sculpts (Raise, Lower, Smooth, Flatten), cuts or fills holes (Hole, Fill) or paints (Paint) an edit scene's Terrain "
-							   "with one brush stroke, exactly as the editor's terrain tools do: rewrites the heightfield's or splat map's source and "
+							   "with one brush stroke, exactly as the editor's terrain tools do: rewrites the heightfield's or splat maps' sources and "
 							   "records one undo step.",
 				.RequiredParams = { "entity", "points" },
 				.ExposeAsTool = true,

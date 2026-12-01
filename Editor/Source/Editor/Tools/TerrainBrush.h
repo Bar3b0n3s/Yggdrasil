@@ -32,8 +32,14 @@ namespace Engine {
 
 	// The most points one stroke of the brush holds: terrain.edit's limit.
 	inline constexpr size_t MaxTerrainBrushPoints = 4096;
-	// The layers the brush's Paint slider offers: the first splat map's four (M54's W54.3 extends it to the terrain's layers).
-	inline constexpr uint32_t TerrainBrushPaintLayers = 4;
+	// The most layers the brush's Paint slider offers: terrain.edit's layers 0 to 7 (TerrainComponent.h's MaxTerrainLayers; M54,
+	// Docs/Decisions/0074-m54-terrain-for-islands.md decision 3G). The slider runs to the target's layer count
+	// (GetTerrainBrushPaintLayers).
+	inline constexpr uint32_t TerrainBrushPaintLayers = 8;
+
+	// M54: the layers the brush's Paint slider offers for a Terrain of `layers` layers: their count, at least 1 (a terrain
+	// without layers draws one white layer) and at most TerrainBrushPaintLayers. Pure.
+	[[nodiscard]] uint32_t GetTerrainBrushPaintLayers(size_t layers);
 
 	// The point where `ray` (world space, a unit direction) first meets the surface of a terrain whose entity has the world
 	// matrix `world`: the ray taken to the terrain's local space, marched across the terrain's box [0, Size.x] x
@@ -58,7 +64,7 @@ namespace Engine {
 		float Radius = 2.0f;   // metres, (0, 1000]
 		float Strength = 0.5f; // [0, 1]
 		float Height = 0.0f;   // Flatten's target, metres above the terrain's origin
-		uint32_t Layer = 0;    // Paint's layer, 0 to 3
+		uint32_t Layer = 0;    // Paint's layer, 0 to 7
 	};
 
 	// terrain.edit's params of a stroke of `settings` through the world points `points` on the edit scene's `entity`:
@@ -113,6 +119,7 @@ namespace Engine {
 			AssetHandle Heightfield{};
 			glm::mat4 World = glm::mat4(1.0f);
 			TerrainExtent Extent{};
+			uint32_t PaintLayers = 1; // M54: the layers the Paint slider offers, the Terrain's layer count in [1, 8]
 		};
 		struct Stroke
 		{

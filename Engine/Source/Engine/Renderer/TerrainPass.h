@@ -40,6 +40,10 @@
 //     0074-m54-terrain-for-islands.md decision 3D): a terrain whose heightfield has holes (GpuHeightfield::Holes, bound at
 //     set 1's t19, the pass's own 1 x 1 hole-free texture otherwise) draws with the TERRAIN_HOLES variants of the three
 //     pipelines, which drop the fragments of its hole triangles; a terrain without holes keeps the others and early depth.
+//     M54 (decision 3F): up to eight layers, set 1 holding the second splat map (White without one) and layers 4 to 7's maps
+//     after layer 3's; a terrain whose first map and SplatMap2 both are set (TerrainFlagSplatMap2) or that has a Triplanar
+//     layer is drawn by Terrain.slang's eight-layer surface (layers 4 to 7, side projections on faces steeper than its
+//     TriplanarSlope); every other terrain keeps the four-layer surface's arithmetic.
 //   - M54 (decision 3E): the shadows. With TerrainPassInputs::Shadows, each terrain with CastShadows lists every chunk, in
 //     view or not, at its view level plus its ShadowLodOffset (at most MaxTerrainLod, its neighbours' levels alike, so the
 //     stitching holds), with its local box from the chunk's height range (GpuHeightfield::ChunkHeights); ShadowPass culls them
@@ -60,7 +64,8 @@
 // snapshot. Its GPU objects follow the placement rule (ADR 0029 decision 27): the pipelines and the binding layouts are the
 // pass's, created by SceneRendererPipelines::CreatePipelines (place 1); the chunk meshes, the constant buffers and the
 // binding sets are a SceneRenderer's TerrainViewResources (place 2; M54: the chunk-origin buffer too), released with its
-// state on a device loss and made again by the next render; the heightfields and the layers' textures are the cache's mirrors (place 3). Main thread only.
+// state on a device loss and made again by the next render; the heightfields and the layers' textures are the cache's
+// mirrors (place 3). Main thread only.
 
 namespace Engine {
 
@@ -169,9 +174,11 @@ namespace Engine {
 	// tints, the inverse of their Tiling, their Roughness and Metallic, z 1 for the layers whose normal map `twoChannel` flags
 	// and w 1 for the layers `normalMaps` flags as having a normal map of their own (bit i for layer i in both; ADR 0067 item
 	// 7), CellSize and InverseSize from Size, the flags (ReceiveShadows, `splatMap`, a mirroring World and, M54,
-	// TerrainFlagHoles when `holes`: its heightfield has hole samples) and PickId. Pure.
+	// TerrainFlagHoles when `holes`: its heightfield has hole samples, and TerrainFlagSplatMap2 when `splatMap2` beside
+	// `splatMap`: the second map weighs layers 4 to 7) and PickId; M54 (decision 3F): its Triplanar layers' bits and the cosine
+	// of its TriplanarSlope (clamped to [0, 89] degrees, 50 when not finite). Pure.
 	[[nodiscard]] TerrainConstants MakeTerrainConstants(const TerrainItem& terrain, uint32_t resolution, RenderDebugView debugView, bool splatMap,
-		uint32_t twoChannel, uint32_t normalMaps, bool holes = false);
+		uint32_t twoChannel, uint32_t normalMaps, bool holes = false, bool splatMap2 = false);
 
 	class TerrainPass
 	{
@@ -209,8 +216,9 @@ namespace Engine {
 		// The layout descriptions of the three pipelines, the prepass's, the picking prepass's, then the forward pass's, for
 		// "Shaders: LayoutsMatchReflection": the prepass's set 0 holds b0 ViewConstants, t5 the DFG LUT, s0 LinearClamp, s2
 		// AnisoWrap and the push constants (at the mesh pipelines' slot); the forward pass's set 0 is the mesh forward
-		// passes'; set 1 holds b0 TerrainConstants, t0 the heights, t1 the splat map, t2 to t5 the layers' base colour maps,
-		// t6 to t9 their normal maps and, M54, t19 the holes. Then the three TERRAIN_HOLES variants, in the same order, and
+		// passes'; set 1 holds b0 TerrainConstants, t0 the heights, t1 the splat map, t2 to t5 layers 0 to 3's base colour maps,
+		// t6 to t9 their normal maps and, M54, t10 the second splat map, t11 to t14 layers 4 to 7's base colour maps, t15 to
+		// t18 their normal maps and t19 the holes. Then the three TERRAIN_HOLES variants, in the same order, and
 		// (M54) the shadow casters' TerrainShadow: its set 0 holds b0 the caster constants (ShadowCasterConstants), t0 the
 		// chunk origins and the push constants; its set 1 is the terrains'.
 		[[nodiscard]] static std::vector<PipelineLayoutDescription> GetLayoutDescriptions();

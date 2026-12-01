@@ -27,7 +27,9 @@
 //     normal (Asset/TerrainGeometry.h) and the terrain layers' weights at a local point, the splat maps' texels sampled
 //     bilinearly with clamped edges (texel (x, y) of a W x H map centred at ((x + 0.5) Size.x / W, (y + 0.5) Size.y / H), its
 //     channels over 255), the layers past the Terrain's LayerCount weighing nothing, the weights over their sum, and layer 0
-//     alone without a splat map or where they sum to 0, as the terrain's shader weighs them.
+//     alone without a splat map or where they sum to 0, as the terrain's shader weighs them. M54: the maps are SplatMap and
+//     SplatMap2 (eight layers), and a point over a hole has no surface (SampleTerrainHeight's rule): nothing is placed there,
+//     and Snap leaves an instance over one where it stands, as one off the terrain.
 //   - The density at a point: the sum of each terrain layer's weight times the layer's LayerDensities entry (a missing entry
 //     0), clamped to [0, 1]; 0 where the slope (the angle between the surface normal and the terrain's up) is outside
 //     [MinSlope, MaxSlope] or the surface's height is outside [MinHeight, MaxHeight].
@@ -71,7 +73,8 @@ namespace Engine {
 	inline constexpr float MinFoliageBrushRadius = 0.001f;
 
 	// The terrain a layer grows on: its heightfield, its extent, its layer count and its splat maps (map m weighs terrain
-	// layers 4m to 4m + 3; today's terrains have at most one map). Views of the caller's data for the call only.
+	// layers 4m to 4m + 3: SplatMap, then M54's SplatMap2, Docs/Decisions/0074-m54-terrain-for-islands.md decision 3G). Views
+	// of the caller's data for the call only.
 	struct FoliageTerrainInputs
 	{
 		const HeightfieldData* Heightfield = nullptr; // required: passes ValidateHeightfieldData

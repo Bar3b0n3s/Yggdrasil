@@ -3418,7 +3418,7 @@
 		{
 			"name": "terrain_edit",
 			"method": "terrain.edit",
-			"description": "Sculpts (Raise, Lower, Smooth, Flatten), cuts or fills holes (Hole, Fill) or paints (Paint) an edit scene's Terrain with one brush stroke, exactly as the editor's terrain tools do: rewrites the heightfield's or splat map's source and records one undo step.",
+			"description": "Sculpts (Raise, Lower, Smooth, Flatten), cuts or fills holes (Hole, Fill) or paints (Paint) an edit scene's Terrain with one brush stroke, exactly as the editor's terrain tools do: rewrites the heightfield's or splat maps' sources and records one undo step.",
 			"inputSchema": {
 				"$schema": "https://json-schema.org/draft/2020-12/schema",
 				"title": "TerrainEditParams",
@@ -3471,10 +3471,10 @@
 						"minimum": 0
 					},
 					"layer": {
-						"description": "Paint's layer, 0 to 3 (the splat map's red, green, blue or alpha).",
+						"description": "Paint's layer, 0 to 7: 0 to 3 the splat map's red, green, blue or alpha, 4 to 7 the second splat map's (made at the first paint of one).",
 						"type": "integer",
 						"minimum": 0,
-						"maximum": 3
+						"maximum": 7
 					},
 					"ifRevision": {
 						"description": "Optimistic concurrency: fail with Conflict unless the revision (_meta.revision) of the scene the request addresses (in the editor, the open scene its scene target names, else the active one) still equals this value.",

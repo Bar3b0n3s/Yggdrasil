@@ -18,6 +18,7 @@
 #include "Engine/Renderer/TerrainLod.h"
 #include "Engine/Scene/Components/TerrainComponent.h"
 #include "Shared/EnvironmentConstants.h"
+#include "Support/BindingSetCreationFails.h"
 #include "Support/BufferCreationFails.h"
 #include "Support/DeviceLossTest.h"
 #include "Support/ExpectLog.h"
@@ -48,10 +49,11 @@
 
 namespace Engine {
 
-	// The terrain shader has a slot for every layer a Terrain holds (Renderer cannot include the component's header). M54
-	// (Docs/Decisions/0074-m54-terrain-for-islands.md decision 2): W54.1 raises MaxTerrainLayers to eight and W54.3 the
-	// shader's slots with SplatMap2; until then the pass draws the first four layers.
-	static_assert(MaxTerrainShaderLayers == 4 && MaxTerrainLayers == 8);
+	// The terrain shader has a slot for every layer a Terrain holds (Renderer cannot include the component's header), and blends
+	// a Triplanar layer over the band the component describes (M54, Docs/Decisions/0074-m54-terrain-for-islands.md decision
+	// 3F).
+	static_assert(MaxTerrainShaderLayers == MaxTerrainLayers);
+	static_assert(TerrainShaderTriplanarBlendDegrees == TerrainTriplanarBlendDegrees);
 
 	namespace {
 
@@ -167,7 +169,7 @@ namespace Engine {
 			terrain.Size = glm::vec2(64.0f, 32.0f);
 			terrain.HeightScale = 10.0f;
 			terrain.Layers = { TerrainLayerItem{ .Tint = glm::vec3(0.5f), .Tiling = 2.0f, .Roughness = 0.3f, .Metallic = 0.6f },
-				TerrainLayerItem{ .Tiling = 0.0f, .Roughness = 2.0f, .Metallic = -1.0f } };
+				TerrainLayerItem{ .Tiling = 0.0f, .Roughness = 2.0f, .Metallic = -1.0f, .Triplanar = true } };
 			terrain.ReceiveShadows = false;
 			terrain.PickId = 7;
 			const TerrainConstants reset = MakeTerrainConstants(terrain, 129, RenderDebugView::Albedo, true, 0b10, 0b10);
@@ -187,6 +189,19 @@ namespace Engine {
 			CHECK(reset.Flags == (TerrainFlagSplatMap | TerrainFlagMirrored));
 			CHECK(reset.PickId == 7);
 			CHECK(reset.DebugView == static_cast<uint32_t>(RenderDebugView::Albedo));
+			// M54 (decision 3F): the Triplanar layers' bits and the cosine of TriplanarSlope (50 degrees by default; clamped to
+			// [0, 89], the default when not finite); the second splat map's flag only beside the first map.
+			CHECK(reset.TriplanarLayers == 0b10);
+			CHECK(reset.TriplanarSlope == std::cos(glm::radians(50.0f)));
+			CHECK(MakeTerrainConstants(terrain, 129, RenderDebugView::Lit, true, 0, 0, false, true).Flags
+				== (TerrainFlagSplatMap | TerrainFlagMirrored | TerrainFlagSplatMap2));
+			CHECK(MakeTerrainConstants(terrain, 129, RenderDebugView::Lit, false, 0, 0, true, true).Flags == (TerrainFlagMirrored | TerrainFlagHoles));
+			terrain.TriplanarSlope = 120.0f;
+			CHECK(MakeTerrainConstants(terrain, 129, RenderDebugView::Lit, true, 0, 0).TriplanarSlope == std::cos(glm::radians(89.0f)));
+			terrain.TriplanarSlope = -5.0f;
+			CHECK(MakeTerrainConstants(terrain, 129, RenderDebugView::Lit, true, 0, 0).TriplanarSlope == 1.0f);
+			terrain.TriplanarSlope = std::numeric_limits<float>::quiet_NaN();
+			CHECK(MakeTerrainConstants(terrain, 129, RenderDebugView::Lit, true, 0, 0).TriplanarSlope == std::cos(glm::radians(50.0f)));
 
 			terrain.Layers.clear();
 			terrain.World = glm::mat4(1.0f);
@@ -332,6 +347,8 @@ namespace Engine {
 				return enter <= leave;
 			};
 			constexpr float Margin = 2.0f;
+			// Each pixel's kind: 1 its ray passes the hole's column, 2 it meets the terrain around the hole, 0 neither.
+			std::vector<uint8_t> kinds(static_cast<size_t>(Width) * Height, 0);
 			uint32_t through = 0;
 			uint32_t throughShown = 0;
 			uint32_t around = 0;
@@ -351,6 +368,7 @@ namespace Engine {
 					{
 						++through;
 						throughShown += background ? 1U : 0U;
+						kinds[x + static_cast<size_t>(Width) * y] = 1;
 						continue;
 					}
 					if (crossesHole(top, bottom, Margin))
@@ -359,12 +377,37 @@ namespace Engine {
 						continue;
 					++around;
 					gaps += background ? 1U : 0U;
+					kinds[x + static_cast<size_t>(Width) * y] = 2;
 				}
 			}
 			CHECK(through > 500);
 			CHECK(throughShown == through);
 			CHECK(around > Width * Height / 4);
 			CHECK(gaps == 0);
+
+			// The W54.2 review's finding 2: the picking prepass draws the hole variant too, so a pick through the hole finds what
+			// lies behind it (nothing: id 0) and a pick around it the terrain's pick id.
+			snapshot.Flags = RenderViewFlags::Picking;
+			snapshot.FrameIndex += 1;
+			fixture.Submit(snapshot);
+			Readback readback(gpu.GetDevice());
+			const Result<Image> ids = readback.ReadTexture(*fixture.Renderer().GetEntityIdTexture());
+			REQUIRE_MESSAGE(ids.has_value(), ids.error().ToString());
+			uint32_t pickedThrough = 0;
+			uint32_t pickedAround = 0;
+			for (uint32_t y = 0; y < Height; ++y)
+			{
+				for (uint32_t x = 0; x < Width; ++x)
+				{
+					uint32_t id = 0;
+					std::memcpy(&id, ids->GetRow(y).data() + static_cast<size_t>(x) * sizeof(id), sizeof(id));
+					const uint8_t kind = kinds[x + static_cast<size_t>(Width) * y];
+					pickedThrough += kind == 1 && id == 0 ? 1U : 0U;
+					pickedAround += kind == 2 && id == 1 ? 1U : 0U;
+				}
+			}
+			CHECK(pickedThrough == through);
+			CHECK(pickedAround == around);
 		}
 
 		// The splat map weighs the layers by its channels over their sum: the Albedo view of a terrain whose splat map is red
@@ -400,6 +443,150 @@ namespace Engine {
 			const Image unsplatted = fixture.Render(snapshot);
 			CHECK(GetPixel(unsplatted, 56, 32) == left);
 			CHECK(GetPixel(unsplatted, 8, 32) == left);
+		}
+
+		// M54 (Docs/Decisions/0074-m54-terrain-for-islands.md decision 3F): eight layers, layers 4 to 7 weighed by the second
+		// splat map. A flat terrain seen from above in the Albedo view, its eight layers tinted with the eight corners of the
+		// colour cube (layer i: red for bit 0, green for bit 1, blue for bit 2), and the two maps weighing layer i alone in the
+		// i-th eighth along local +X: each eighth shows its layer's tint. Without SplatMap2 the second half falls back to layer 0
+		// (the first map weighs nothing there), and with six layers the last two eighths do.
+		TEST_CASE("TerrainPass: eight layers draw where their two splat maps weigh them" * doctest::test_suite(Test::GpuSuite))
+		{
+			Test::HeadlessGpuFixture gpu;
+			ENGINE_REQUIRE_GPU(gpu);
+			Test::SceneRendererIntegrationFixture fixture(gpu, 64, 64);
+			constexpr AssetHandle Splat2Handle{ 0x9b04 };
+			fixture.Assets().Publish(HeightfieldHandle, CreateRef<HeightfieldData>(MakeFlatHeightfield(33)));
+			fixture.Assets().Publish(SplatHandle, MakeSplatMap(8, 8, [](uint32_t x, uint32_t /*y*/)
+			{
+				glm::u8vec4 texel(0);
+				if (x < 4)
+					texel[static_cast<glm::length_t>(x)] = 255;
+				return texel;
+			}));
+			fixture.Assets().Publish(Splat2Handle, MakeSplatMap(8, 8, [](uint32_t x, uint32_t /*y*/)
+			{
+				glm::u8vec4 texel(0);
+				if (x >= 4)
+					texel[static_cast<glm::length_t>(x - 4)] = 255;
+				return texel;
+			}));
+			RenderSnapshot snapshot = MakeTerrainSnapshot(fixture, RenderProjection::Orthographic, glm::vec3(16.0f, 20.0f, 16.0f),
+				glm::vec3(16.0f, 0.0f, 16.0f), 60.0f, 16.0f, 32.0f, 4.0f);
+			TerrainItem& terrain = snapshot.Terrains.front();
+			terrain.Layers.clear();
+			for (uint32_t layer = 0; layer < 8; ++layer)
+			{
+				const glm::vec3 tint((layer & 1U) != 0 ? 0.9f : 0.1f, (layer & 2U) != 0 ? 0.9f : 0.1f, (layer & 4U) != 0 ? 0.9f : 0.1f);
+				terrain.Layers.push_back(TerrainLayerItem{ .Tint = tint, .Tiling = 4.0f });
+			}
+			terrain.SplatMap = SplatHandle;
+			terrain.SplatMap2 = Splat2Handle;
+			snapshot.DebugView = RenderDebugView::Albedo;
+			// The layer an albedo shows: bit c set where channel c is bright (the sRGB-encoded 0.9 against 0.1).
+			const auto layerAt = [](const Image& image, uint32_t eighth)
+			{
+				const glm::ivec3 pixel = GetPixel(image, 4 + 8 * eighth, 32);
+				INFO("eighth ", eighth, ": (", pixel.x, ", ", pixel.y, ", ", pixel.z, ")");
+				CHECK(std::min({ std::abs(pixel.x - 166), std::abs(pixel.y - 166), std::abs(pixel.z - 166) }) > 40);
+				return (pixel.x > 166 ? 1U : 0U) | (pixel.y > 166 ? 2U : 0U) | (pixel.z > 166 ? 4U : 0U);
+			};
+			const Image eight = fixture.Render(snapshot);
+			for (uint32_t eighth = 0; eighth < 8; ++eighth)
+				CHECK(layerAt(eight, eighth) == eighth);
+
+			// Without the second map, layers 4 to 7 weigh nothing: the second half is layer 0's.
+			terrain.SplatMap2 = AssetHandle();
+			snapshot.FrameIndex += 1;
+			const Image four = fixture.Render(snapshot);
+			for (uint32_t eighth = 0; eighth < 8; ++eighth)
+				CHECK(layerAt(four, eighth) == (eighth < 4 ? eighth : 0U));
+
+			// With six layers, layers 6 and 7 weigh nothing.
+			terrain.SplatMap2 = Splat2Handle;
+			terrain.Layers.resize(6);
+			snapshot.FrameIndex += 1;
+			const Image six = fixture.Render(snapshot);
+			for (uint32_t eighth = 0; eighth < 8; ++eighth)
+				CHECK(layerAt(six, eighth) == (eighth < 6 ? eighth : 0U));
+		}
+
+		// M54 (decision 3F): a Triplanar layer is drawn from the side on faces steeper than TriplanarSlope. A 16 m cliff facing
+		// local +X (a drop over 2 m: its vertex normals 76 to 83 degrees from up) seen from that side in the Albedo view, its one
+		// layer's base map stripes along v (1 m apart at Tiling 8): drawn from above (Triplanar off, or a TriplanarSlope of 89
+		// degrees past the cliff), v follows local Z, so the stripes run down the cliff and a column of the face is one colour;
+		// drawn from the side (Triplanar, TriplanarSlope 50), v follows the height, so the stripes run across it and a row of the
+		// face is one colour.
+		TEST_CASE("TerrainPass: a Triplanar layer draws a cliff from the side past TriplanarSlope" * doctest::test_suite(Test::GpuSuite))
+		{
+			Test::HeadlessGpuFixture gpu;
+			ENGINE_REQUIRE_GPU(gpu);
+			Test::SceneRendererIntegrationFixture fixture(gpu, 64, 64);
+			constexpr AssetHandle StripesHandle{ 0x9b05 };
+			HeightfieldData cliff = MakeFlatHeightfield(33);
+			for (uint32_t z = 0; z < 33; ++z)
+			{
+				for (uint32_t x = 0; x < 33; ++x)
+				{
+					const uint16_t height = x <= 16 ? MaxHeightfieldSample : (x == 17 ? static_cast<uint16_t>(MaxHeightfieldSample / 2 + 1) : uint16_t{ 0 });
+					cliff.Heights[x + 33 * static_cast<size_t>(z)] = height;
+				}
+			}
+			fixture.Assets().Publish(HeightfieldHandle, CreateRef<HeightfieldData>(std::move(cliff)));
+			fixture.Assets().Publish(StripesHandle, MakeSplatMap(1, 8, [](uint32_t /*x*/, uint32_t y)
+			{
+				return (y % 2) == 0 ? glm::u8vec4(255, 255, 255, 255) : glm::u8vec4(0, 0, 0, 255);
+			}));
+			RenderSnapshot snapshot = MakeTerrainSnapshot(fixture, RenderProjection::Orthographic, glm::vec3(40.0f, 8.0f, 16.0f),
+				glm::vec3(0.0f, 8.0f, 16.0f), 60.0f, 10.0f, 32.0f, 16.0f);
+			TerrainItem& terrain = snapshot.Terrains.front();
+			terrain.Layers = { TerrainLayerItem{ .BaseColorMap = StripesHandle, .Tiling = 8.0f } };
+			snapshot.DebugView = RenderDebugView::Albedo;
+			// The spread of the face's red channel down a column (rows 12 to 52 of the screen's middle column, the cliff from
+			// about 14 m down to 2 m) and along a row (columns 8 to 56 of the row at about 8 m).
+			struct Spread
+			{
+				int Column = 0;
+				int Row = 0;
+			};
+			const auto render = [&fixture, &snapshot]()
+			{
+				snapshot.FrameIndex += 1;
+				const Image image = fixture.Render(snapshot);
+				int columnLow = 255;
+				int columnHigh = 0;
+				for (uint32_t y = 12; y <= 52; ++y)
+				{
+					const int red = GetPixel(image, 32, y).x;
+					columnLow = std::min(columnLow, red);
+					columnHigh = std::max(columnHigh, red);
+				}
+				int rowLow = 255;
+				int rowHigh = 0;
+				for (uint32_t x = 8; x <= 56; ++x)
+				{
+					const int red = GetPixel(image, x, 32).x;
+					rowLow = std::min(rowLow, red);
+					rowHigh = std::max(rowHigh, red);
+				}
+				return Spread{ .Column = columnHigh - columnLow, .Row = rowHigh - rowLow };
+			};
+			const Spread above = render();
+			INFO("from above: column ", above.Column, ", row ", above.Row);
+			CHECK(above.Column <= 2);
+			CHECK(above.Row > 100);
+			terrain.Layers.front().Triplanar = true;
+			terrain.TriplanarSlope = 50.0f;
+			const Spread side = render();
+			INFO("from the side: column ", side.Column, ", row ", side.Row);
+			CHECK(side.Column > 100);
+			CHECK(side.Row <= 2);
+			// A TriplanarSlope past the cliff's steepest normal (83 degrees) draws it from above again.
+			terrain.TriplanarSlope = 89.0f;
+			const Spread steep = render();
+			INFO("past its slope: column ", steep.Column, ", row ", steep.Row);
+			CHECK(steep.Column <= 2);
+			CHECK(steep.Row > 100);
 		}
 
 		// ADR 0067 item 7: a layer without a normal map of its own binds FlatNormal, whose (128, 128, 255) decodes to (1/255,
@@ -734,7 +921,7 @@ namespace Engine {
 					ridge.Heights[x + 9 * static_cast<size_t>(z)] = static_cast<uint16_t>(fromEdge * (MaxHeightfieldSample / 4U));
 				}
 			}
-			fixture.Assets().Publish(RidgeHandle, CreateRef<HeightfieldData>(std::move(ridge)));
+			fixture.Assets().Publish(RidgeHandle, CreateRef<HeightfieldData>(ridge));
 			// Looking straight down at the 64 m ground from 70 m.
 			RenderSnapshot snapshot = MakeTerrainSnapshot(fixture, RenderProjection::Perspective, glm::vec3(32.0f, 70.0f, 32.5f), glm::vec3(32.0f, 0.0f, 32.0f), 55.0f,
 				1.0f, 64.0f, 1.0f);
@@ -754,11 +941,18 @@ namespace Engine {
 			snapshot.Terrains.push_back(ridgeItem);
 			// A low sun from -X, 17 degrees up: the ridge's crest shades the ground to about x = 58.
 			snapshot.Lights = { LightData{ .Type = RenderLightType::Directional, .Color = glm::vec3(1.0f), .Intensity = 1.0f, .Direction = glm::normalize(glm::vec3(1.0f, -0.3f, 0.0f)), .CastShadows = true } };
-			// The mean green of the ground's pixels whose X lies in [minX, maxX] metres (z in [12, 52]), seen from straight above.
-			const auto meanGreen = [](const Image& image, float minX, float maxX)
+			// The mean and the least green of the pixels whose X lies in [minX, maxX] metres and Z in [minZ, maxZ] on the ground's
+			// plane, seen from straight above.
+			struct Green
+			{
+				double Mean = 0.0;
+				int Least = 255;
+			};
+			const auto measureGreen = [](const Image& image, float minX, float maxX, float minZ, float maxZ)
 			{
 				double sum = 0.0;
 				uint32_t count = 0;
+				Green green;
 				for (uint32_t y = 0; y < ViewSize; ++y)
 				{
 					for (uint32_t x = 0; x < ViewSize; ++x)
@@ -766,14 +960,21 @@ namespace Engine {
 						// The view spans about 2 * 70 * tan(27.5 degrees) = 72.9 m around (32, 32).
 						const float worldX = 32.0f + (static_cast<float>(x) + 0.5f - ViewSize / 2.0f) * (72.9f / ViewSize);
 						const float worldZ = 32.0f + (static_cast<float>(y) + 0.5f - ViewSize / 2.0f) * (72.9f / ViewSize);
-						if (worldX < minX || worldX > maxX || worldZ < 12.0f || worldZ > 52.0f)
+						if (worldX < minX || worldX > maxX || worldZ < minZ || worldZ > maxZ)
 							continue;
 						sum += GetPixel(image, x, y).y;
+						green.Least = std::min(green.Least, GetPixel(image, x, y).y);
 						++count;
 					}
 				}
-				REQUIRE(count > 100);
-				return sum / count;
+				REQUIRE(count > 20);
+				green.Mean = sum / count;
+				return green;
+			};
+			// The mean green over z in [12, 52].
+			const auto meanGreen = [&measureGreen](const Image& image, float minX, float maxX)
+			{
+				return measureGreen(image, minX, maxX, 12.0f, 52.0f).Mean;
 			};
 			const Image cast = fixture.Render(snapshot);
 			const RenderStats stats = fixture.Renderer().GetRenderStats();
@@ -785,6 +986,42 @@ namespace Engine {
 			INFO("lit ", lit, " shaded ", shaded);
 			CHECK(lit > 40.0);
 			CHECK(shaded < 0.7 * lit);
+
+			// The W54.2 review's finding 3 (ADR 0074's Risks, "Self-shadowing"): the ground casting too, as a new terrain does,
+			// shadows itself without acne: its lit band keeps its brightness, every pixel of it lit, the ridge's shadow stays, and
+			// the ridge's own sunlit slope (its normal 63 degrees from up, facing the sun) is lit everywhere, brighter than the
+			// ground the sun grazes, while its far slope faces away.
+			snapshot.Terrains[0].CastShadows = true;
+			++snapshot.FrameIndex;
+			const Image selfShadowed = fixture.Render(snapshot);
+			const Green groundLit = measureGreen(selfShadowed, 8.0f, 20.0f, 14.0f, 50.0f);
+			const Green sunlitSlope = measureGreen(selfShadowed, 29.0f, 31.0f, 14.0f, 50.0f);
+			const Green farSlope = measureGreen(selfShadowed, 33.0f, 35.0f, 14.0f, 50.0f);
+			INFO("self-shadowed: ground ", groundLit.Mean, " (least ", groundLit.Least, "), sunlit slope ", sunlitSlope.Mean, " (least ", sunlitSlope.Least,
+				"), far slope ", farSlope.Mean);
+			CHECK(groundLit.Mean > 0.95 * lit);
+			CHECK(groundLit.Least > 0.9 * groundLit.Mean);
+			CHECK(meanGreen(selfShadowed, 40.0f, 52.0f) < 0.7 * lit);
+			CHECK(sunlitSlope.Mean > groundLit.Mean);
+			CHECK(sunlitSlope.Least > 0.9 * sunlitSlope.Mean);
+			CHECK(farSlope.Mean < 0.7 * groundLit.Mean);
+			snapshot.Terrains[0].CastShadows = false;
+
+			// The W54.2 review's finding 2: a hole across the ridge (every sample of its row at z = 32 m, so its triangles over z
+			// in [24, 40] m) lets the sun through: the ground behind it is lit there and shaded either side.
+			HeightfieldData holedRidge = ridge;
+			holedRidge.Holes.assign(holedRidge.Heights.size(), 0);
+			for (uint32_t x = 0; x < 9; ++x)
+				holedRidge.Holes[x + 9 * 4] = 1;
+			fixture.Assets().Publish(RidgeHandle, CreateRef<HeightfieldData>(std::move(holedRidge)));
+			++snapshot.FrameIndex;
+			const Image holed = fixture.Render(snapshot);
+			const double behindHole = measureGreen(holed, 42.0f, 52.0f, 27.0f, 37.0f).Mean;
+			INFO("behind the hole ", behindHole);
+			CHECK(behindHole > 0.95 * lit);
+			CHECK(measureGreen(holed, 42.0f, 52.0f, 12.0f, 20.0f).Mean < 0.7 * lit);
+			CHECK(measureGreen(holed, 42.0f, 52.0f, 44.0f, 52.0f).Mean < 0.7 * lit);
+			fixture.Assets().Publish(RidgeHandle, CreateRef<HeightfieldData>(ridge));
 
 			snapshot.Terrains[1].CastShadows = false;
 			const Image uncast = fixture.Render(snapshot);
@@ -866,6 +1103,30 @@ namespace Engine {
 			++snapshot.FrameIndex;
 			CHECK(fixture.Render(snapshot).Pixels == fresh.Pixels);
 			CHECK(fixture.Renderer().GetRenderStats().CachedSpotShadows == 1);
+
+			// The W54.2 review's finding 1: a render whose TerrainShadows row fails (its set 0 cannot be made, after the mesh rows
+			// drew the maps again for a new heightfield version) keeps no signature of the maps, so the next render draws both
+			// again, the terrain's chunks included, rather than reusing maps that lack them.
+			fixture.Assets().Publish(HeightfieldHandle, MakeBumpyHeightfield(65));
+			{
+				// The TerrainShadow pipeline's set 0 alone holds the caster constants, the chunk origins and the push constants.
+				const Test::BindingSetCreationFails fails(gpu.GetDevice(), [](const nvrhi::BindingSetDesc& desc, const nvrhi::IBindingLayout& /*layout*/)
+				{
+					return desc.bindings.size() == 3 && desc.bindings[0].type == nvrhi::ResourceType::ConstantBuffer
+						&& desc.bindings[1].type == nvrhi::ResourceType::StructuredBuffer_SRV && desc.bindings[2].type == nvrhi::ResourceType::PushConstants;
+				});
+				++snapshot.FrameIndex;
+				const Status failed = SubmitAllowingErrors(gpu.GetDevice(), fixture, snapshot);
+				CHECK(fails.GetFailedCount() > 0);
+				REQUIRE_FALSE(failed.has_value());
+				CHECK(failed.error().GetCode() == ErrorCode::Gpu);
+			}
+			++snapshot.FrameIndex;
+			CHECK(fixture.Render(snapshot).Pixels == fresh.Pixels);
+			stats = fixture.Renderer().GetRenderStats();
+			CHECK(stats.CachedSpotShadows == 0);
+			CHECK(stats.CachedPointShadows == 0);
+			CHECK(stats.TerrainShadowChunks == chunks);
 		}
 
 		// M54 (decision 3E and the placement rule, ADR 0029 decision 27): a holed terrain under a shadowed sun, so its hole

@@ -148,6 +148,17 @@ namespace Engine {
 
 	TEST_SUITE("Editor")
 	{
+		// M54 (Docs/Decisions/0074-m54-terrain-for-islands.md decision 3G): the Paint slider runs to the terrain's layer count, from
+		// one layer (a terrain without layers draws one white layer) to terrain.edit's eight.
+		TEST_CASE("TerrainBrush: the Paint slider offers the terrain's layers, one to eight")
+		{
+			CHECK(GetTerrainBrushPaintLayers(0) == 1);
+			CHECK(GetTerrainBrushPaintLayers(1) == 1);
+			CHECK(GetTerrainBrushPaintLayers(6) == 6);
+			CHECK(GetTerrainBrushPaintLayers(8) == 8);
+			CHECK(GetTerrainBrushPaintLayers(9) == TerrainBrushPaintLayers);
+		}
+
 		TEST_CASE("TerrainBrush: a ray meets the terrain's surface where its triangles are, in world space, and misses past its edges")
 		{
 			const HeightfieldData ramp = MakeRamp();

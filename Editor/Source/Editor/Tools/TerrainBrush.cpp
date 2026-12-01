@@ -31,6 +31,8 @@
 
 namespace Engine {
 
+	static_assert(TerrainBrushPaintLayers == MaxTerrainLayers, "the brush paints every layer terrain.edit takes");
+
 	namespace {
 
 		// The tool picker's entries: "Off" first, then terrain.edit's tools in their registry order.
@@ -149,6 +151,11 @@ namespace Engine {
 		return std::nullopt;
 	}
 
+	uint32_t GetTerrainBrushPaintLayers(size_t layers)
+	{
+		return static_cast<uint32_t>(std::clamp<size_t>(layers, 1, TerrainBrushPaintLayers));
+	}
+
 	Json MakeTerrainEditParams(UUID entity, const TerrainBrushSettings& settings, std::span<const glm::vec3> points)
 	{
 		Json list = Json::array();
@@ -210,7 +217,8 @@ namespace Engine {
 		m_Target = Target{ .Entity = entity.GetUUID(),
 			.Heightfield = handle,
 			.World = TransformSystem::ComputeWorldMatrix(entity),
-			.Extent = TerrainExtent{ .Size = terrain->Size, .HeightScale = terrain->HeightScale } };
+			.Extent = TerrainExtent{ .Size = terrain->Size, .HeightScale = terrain->HeightScale },
+			.PaintLayers = GetTerrainBrushPaintLayers(terrain->Layers.size()) };
 
 		const bool disabled = editor.IsReadOnly() || context.Gizmos.IsDragging() || editor.GetPlay().IsPlaying();
 		ImGui::BeginDisabled(disabled);
@@ -252,8 +260,10 @@ namespace Engine {
 			ImGui::SliderFloat("Flatten height (m)", &m_Settings.Height, 0.0f, m_Target->Extent.HeightScale, "%.2f", ImGuiSliderFlags_AlwaysClamp);
 			int layer = static_cast<int>(m_Settings.Layer);
 			ImGui::SetNextItemWidth(160.0f * scale);
-			if (ImGui::SliderInt("Paint layer", &layer, 0, static_cast<int>(TerrainBrushPaintLayers) - 1, "%d", ImGuiSliderFlags_AlwaysClamp))
-				m_Settings.Layer = static_cast<uint32_t>(std::clamp(layer, 0, static_cast<int>(TerrainBrushPaintLayers) - 1));
+			// M54: the slider runs to the terrain's layer count (a layer past it is kept until the slider moves).
+			const int lastLayer = static_cast<int>(m_Target->PaintLayers) - 1;
+			if (ImGui::SliderInt("Paint layer", &layer, 0, lastLayer, "%d", ImGuiSliderFlags_AlwaysClamp))
+				m_Settings.Layer = static_cast<uint32_t>(std::clamp(layer, 0, lastLayer));
 			ImGui::EndPopup();
 		}
 		ImGui::EndDisabled();

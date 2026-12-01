@@ -132,13 +132,41 @@ namespace Engine {
 			return MakeError(ErrorCode::AlreadyExists, "every foliage file name of the Foliage {} beside '{}' is taken", entity.ToString(), heightfield.GetPath());
 		}
 
-		// The terrain a stroke places on: its heightfield, its source's path (naming a first edit's file) and its splat map.
+		// The terrain a stroke places on: its heightfield, its source's path (naming a first edit's file) and its splat maps
+		// (M54: SplatMap and SplatMap2, map m weighing layers 4m to 4m + 3).
 		struct FoliageTerrain
 		{
 			VfsPath HeightfieldPath{};
 			HeightfieldData Heightfield{};
 			std::vector<TerrainSplatImage> SplatMaps{};
 		};
+
+		// The splat map `handle`, the Terrain's field `field` (SplatMap or SplatMap2), as RGBA8 texels.
+		[[nodiscard]] static Result<TerrainSplatImage> ReadFoliageSplatMap(EditorContext& editor, AssetHandle handle, std::string_view field,
+			std::string_view entityPath)
+		{
+			ENGINE_TRY_ASSIGN(const AssetRecord* splat, FindFoliageSource(editor.GetAssets(), handle, AssetType::Texture, std::format("Terrain's {}", field), entityPath));
+			if (splat->SourcePath.GetExtension() != ".png")
+			{
+				return std::unexpected(Error(ErrorCode::InvalidArgument,
+					std::format("the {} '{}' of the Terrain of '{}' is not a .png, the splat maps foliage.edit reads", field, splat->SourcePath.GetPath(), entityPath))
+						.WithHint(std::format("clear the Terrain's {}, and terrain.edit's first paint makes a .png splat map", field)));
+			}
+			ENGINE_TRY_ASSIGN(const Buffer png, ReadSourceBytes(editor, splat->SourcePath, field, entityPath));
+			Result<Image> image = DecodePng(png);
+			if (!image.has_value())
+			{
+				return std::unexpected(Error(ErrorCode::ImportFailed, std::format("'{}' cannot be read as a PNG: {}", splat->SourcePath.GetPath(), image.error().GetMessageText()))
+						.WithHint("project.validate reports what is wrong with the file; replace it, then edit again"));
+			}
+			TerrainSplatImage map{ .Width = image->Width, .Height = image->Height, .Texels = {} };
+			map.Texels.resize(image->Pixels.size());
+			std::ranges::transform(image->Pixels, map.Texels.begin(), [](std::byte value)
+			{
+				return static_cast<uint8_t>(value);
+			});
+			return map;
+		}
 
 		[[nodiscard]] static Result<FoliageTerrain> ReadFoliageTerrain(EditorContext& editor, const TerrainComponent& terrain, bool withSplatMap,
 			std::string_view entityPath)
@@ -162,30 +190,18 @@ namespace Engine {
 						.WithHint("project.validate reports what is wrong with the file; reimport or recreate it, then edit again"));
 			}
 			result.Heightfield = std::move(*heightfield);
+			// Without the first map the terrain draws layer 0 alone, whatever SplatMap2 holds (Asset/TerrainLayers.h's rule).
 			const AssetHandle splatHandle = terrain.SplatMap.GetHandle();
 			if (!withSplatMap || !splatHandle.IsValid())
 				return result;
-			ENGINE_TRY_ASSIGN(const AssetRecord* splat, FindFoliageSource(assets, splatHandle, AssetType::Texture, "Terrain's SplatMap", entityPath));
-			if (splat->SourcePath.GetExtension() != ".png")
+			ENGINE_TRY_ASSIGN(TerrainSplatImage first, ReadFoliageSplatMap(editor, splatHandle, "SplatMap", entityPath));
+			result.SplatMaps.push_back(std::move(first));
+			// M54 (Docs/Decisions/0074-m54-terrain-for-islands.md decision 3G): the second map weighs layers 4 to 7.
+			if (const AssetHandle splat2Handle = terrain.SplatMap2.GetHandle(); splat2Handle.IsValid())
 			{
-				return std::unexpected(Error(ErrorCode::InvalidArgument,
-					std::format("the SplatMap '{}' of the Terrain of '{}' is not a .png, the splat maps foliage.edit reads", splat->SourcePath.GetPath(), entityPath))
-						.WithHint("clear the Terrain's SplatMap, and terrain.edit's first paint makes a .png splat map"));
+				ENGINE_TRY_ASSIGN(TerrainSplatImage second, ReadFoliageSplatMap(editor, splat2Handle, "SplatMap2", entityPath));
+				result.SplatMaps.push_back(std::move(second));
 			}
-			ENGINE_TRY_ASSIGN(const Buffer png, ReadSourceBytes(editor, splat->SourcePath, "SplatMap", entityPath));
-			Result<Image> image = DecodePng(png);
-			if (!image.has_value())
-			{
-				return std::unexpected(Error(ErrorCode::ImportFailed, std::format("'{}' cannot be read as a PNG: {}", splat->SourcePath.GetPath(), image.error().GetMessageText()))
-						.WithHint("project.validate reports what is wrong with the file; replace it, then edit again"));
-			}
-			TerrainSplatImage map{ .Width = image->Width, .Height = image->Height, .Texels = {} };
-			map.Texels.resize(image->Pixels.size());
-			std::ranges::transform(image->Pixels, map.Texels.begin(), [](std::byte value)
-			{
-				return static_cast<uint8_t>(value);
-			});
-			result.SplatMaps.push_back(std::move(map));
 			return result;
 		}
 

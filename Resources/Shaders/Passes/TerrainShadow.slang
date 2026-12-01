@@ -31,6 +31,15 @@ Texture2D<float4> LayerNormal0 : register(t6, space1);
 Texture2D<float4> LayerNormal1 : register(t7, space1);
 Texture2D<float4> LayerNormal2 : register(t8, space1);
 Texture2D<float4> LayerNormal3 : register(t9, space1);
+Texture2D<float4> SplatMap2 : register(t10, space1);
+Texture2D<float4> LayerBaseColor4 : register(t11, space1);
+Texture2D<float4> LayerBaseColor5 : register(t12, space1);
+Texture2D<float4> LayerBaseColor6 : register(t13, space1);
+Texture2D<float4> LayerBaseColor7 : register(t14, space1);
+Texture2D<float4> LayerNormal4 : register(t15, space1);
+Texture2D<float4> LayerNormal5 : register(t16, space1);
+Texture2D<float4> LayerNormal6 : register(t17, space1);
+Texture2D<float4> LayerNormal7 : register(t18, space1);
 [vk::image_format("r8ui")]
 Texture2D<uint> Holes : register(t19, space1);
 

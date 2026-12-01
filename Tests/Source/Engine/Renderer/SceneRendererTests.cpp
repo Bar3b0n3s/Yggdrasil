@@ -472,8 +472,8 @@ namespace Engine {
 			// vectors', ADR 0048 decision 4; M26's quads' HdrAdditive 1 for the additive particles was removed at M33's merge,
 			// decision 10) + planar reflections 1 (M42: the mip chain, ADR 0059 decision 3) + the sky's lighting 10 (its relight's 1
 			// among them) and the Sky pass 1 (M45, ADR 0063 decision 3) + water 3 (M47: the surface, the surface with EntityId and
-			// the underwater view, ADR 0065 decision 3) + the terrain's hole variants 3 (M54, ADR 0074 decision 3D). Each material
-			// debug view adds its 9 forward variants the first time it renders, 45 for the five.
+			// the underwater view, ADR 0065 decision 3) + the terrain's hole variants 3 and its shadow casters' 1 (M54, ADR 0074
+			// decisions 3D and 3E). Each material debug view adds its 9 forward variants the first time it renders, 45 for the five.
 			static_assert(SceneRendererPipelines::StartupPipelineCount == 95);
 			Test::HeadlessGpuFixture gpu;
 			ENGINE_REQUIRE_GPU(gpu);

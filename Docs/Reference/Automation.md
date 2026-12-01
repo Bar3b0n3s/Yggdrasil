@@ -3393,7 +3393,7 @@ Example: Read the counters only, without the per-view render statistics.
 
 ### terrain.edit
 
-Sculpts (Raise, Lower, Smooth, Flatten), cuts or fills holes (Hole, Fill) or paints (Paint) an edit scene's Terrain with one brush stroke, exactly as the editor's terrain tools do: rewrites the heightfield's or splat map's source and records one undo step.
+Sculpts (Raise, Lower, Smooth, Flatten), cuts or fills holes (Hole, Fill) or paints (Paint) an edit scene's Terrain with one brush stroke, exactly as the editor's terrain tools do: rewrites the heightfield's or splat maps' sources and records one undo step.
 
 - Flags: tool `terrain_edit`, mutates, scene target
 - Timeout: 60 s
@@ -3407,7 +3407,7 @@ Sculpts (Raise, Lower, Smooth, Flatten), cuts or fills holes (Hole, Fill) or pai
 | `radius` | `Float` |  | `2` | The brush's radius in metres in the terrain's local space. |
 | `strength` | `Float` |  | `0.5` | The stroke's strength, from 0 to 1. |
 | `height` | `Float` |  | `0` | Flatten's target height above the terrain's origin, in metres. |
-| `layer` | `UInt32` |  | `0` | Paint's layer, 0 to 3 (the splat map's red, green, blue or alpha). |
+| `layer` | `UInt32` |  | `0` | Paint's layer, 0 to 7: 0 to 3 the splat map's red, green, blue or alpha, 4 to 7 the second splat map's (made at the first paint of one). |
 
 | Result | Type | Description |
 |---|---|---|
@@ -3415,6 +3415,8 @@ Sculpts (Raise, Lower, Smooth, Flatten), cuts or fills holes (Hole, Fill) or pai
 | `path` | `String` | The rewritten source, project-relative: the heightfield's, or the splat map's PNG. |
 | `createdSplatMap` | `Bool` | Whether the paint made and assigned the terrain's splat map. |
 | `changed` | `UInt32` | The samples or texels whose value changed. |
+| `splatMap2` | `String` | The second splat map's source, project-relative, when the paint rewrote or made it (layers 4 to 7); empty otherwise. |
+| `createdSplatMap2` | `Bool` | Whether the paint made and assigned the terrain's second splat map. |
 
 Example: Raise a hill at the terrain's middle.
 

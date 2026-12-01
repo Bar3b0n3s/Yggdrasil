@@ -1,9 +1,9 @@
 #include "EnginePCH.h"
 #include "Engine/Physics/Private/PhysicsContactListener.h"
 
+#include "Engine/Physics/PhysicsShape.h"
 #include "Engine/Physics/Private/PhysicsConversions.h"
 #include "Engine/Physics/Private/PhysicsMassProperties.h"
-#include "Engine/Physics/PhysicsShape.h"
 
 #include <Jolt/Physics/Collision/Shape/CompoundShape.h>
 #include <Jolt/Physics/Collision/Shape/HeightFieldShape.h>

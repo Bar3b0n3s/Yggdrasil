@@ -26,8 +26,9 @@
 // below. The types and the methods are written here; streams T-E and T-A implement the handlers (each its own) and call
 // the registration functions from RegisterMethods.cpp (T-A at W26.1's integration, T-E's handler joining at W26.2's), with
 // their C++ round trips, Python tests (Tests/Automation/test_terrain.py), inventory entries and the regenerated references.
-// M54 (Docs/Decisions/0074-m54-terrain-for-islands.md decisions 3C and 3J; the frozen wire format, appended): terrain.edit's
-// tool takes Hole and Fill.
+// M54 (Docs/Decisions/0074-m54-terrain-for-islands.md decisions 3C, 3G and 3J; the frozen wire format, appended): terrain.edit's
+// tool takes Hole and Fill, its layer 0 to 7 (layers 4 to 7 paint the second splat map), and its result appends splatMap2 and
+// createdSplatMap2.
 
 namespace Engine {
 
@@ -45,15 +46,17 @@ namespace Engine {
 		float Radius = 2.0f;             // metres in the terrain's local space, (0, 1000]
 		float Strength = 0.5f;           // [0, 1]
 		float Height = 0.0f;             // Flatten's target, metres above the terrain's origin
-		uint32_t Layer = 0;              // Paint's layer, 0 to 3
+		uint32_t Layer = 0;              // Paint's layer, 0 to 7 (M54: 4 to 7 paint the second splat map)
 	};
 
 	struct TerrainEditMethodResult
 	{
 		EntitySummary Entity{};
-		std::string Path{};           // the rewritten source, project-relative
-		bool CreatedSplatMap = false; // the paint made the terrain's splat map
-		uint32_t Changed = 0;         // samples or texels whose value changed
+		std::string Path{};            // the rewritten source, project-relative
+		bool CreatedSplatMap = false;  // the paint made the terrain's splat map
+		uint32_t Changed = 0;          // samples or texels whose value changed
+		std::string SplatMap2{};       // M54: the second splat map's source when the paint rewrote or made it, else empty
+		bool CreatedSplatMap2 = false; // M54: the paint made the terrain's second splat map
 	};
 
 	// terrain.importHeightmap {source, path}.
