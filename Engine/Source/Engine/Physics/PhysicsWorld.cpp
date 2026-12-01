@@ -958,7 +958,7 @@ namespace Engine {
 		JPH::SubShapeID id;
 		id.SetValue(subShape);
 		const JPH::Shape& shape = *lock.GetBody().GetShape();
-		return Detail::IsSubShapeIDOf(shape, id) ? Detail::ResolveSubShapeLayer(shape, id) : NoTerrainLayer;
+		return Detail::ResolveSubShapeLayer(shape, id);
 	}
 
 	glm::vec3 PhysicsWorld::GetCenterOfMassPosition(BodyHandle body) const

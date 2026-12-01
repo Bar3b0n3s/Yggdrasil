@@ -37,9 +37,8 @@
 // settings from both sides (ApplySurfaces), each a function of the pair's records and bodies alone, so the result does not
 // depend on Jolt's threads. A contact neither of whose colliders has a surface is left as Jolt combined it. M54
 // (Docs/Decisions/0074-m54-terrain-for-islands.md decision 3H; PhysicsWorld::SetLayerSurfaces): on a height field side whose
-// body record holds layer surfaces, the surface of its sub-shape's cell layer (Jolt's sub-shape material, one of the terrain
-// layer materials, Physics/Private/TerrainLayerMaterial.h) takes the collider surface's place, read from the immutable shape
-// and the records alone.
+// body record holds layer surfaces, the surface of its sub-shape's cell layer (the cell's material index in the field,
+// ResolveSubShapeLayer) takes the collider surface's place, read from the immutable shape and the records alone.
 
 namespace Engine {
 
@@ -89,13 +88,13 @@ namespace Engine {
 		[[nodiscard]] const PhysicsLayerSurface* FindLayerSurface(const PhysicsBodyRecord& record, uint32_t collider, uint32_t layer);
 
 		// M54: whether `subShape` names a sub-shape of `shape` (Jolt's shapes assert on decoding any other ID): it uses at most
-		// the shape's sub-shape ID bits with every bit above them set, and names a sub-shape of a compound. Any thread.
+		// the shape's sub-shape ID bits with every bit above them set, names a sub-shape of a compound and, below a height
+		// field, one of its cells (the W54.1 review's finding 4). Any thread.
 		[[nodiscard]] bool IsSubShapeIDOf(const JPH::Shape& shape, const JPH::SubShapeID& subShape);
 
-		// M54: the terrain layer of `subShape` (valid on `shape`: a contact's, a wheel's or IsSubShapeIDOf's) on a body whose
-		// Jolt shape is `shape`: the cell layer of the height field sub-shape (its Jolt material, one of the terrain layer
-		// materials), or NoTerrainLayer for any other sub-shape and a field without cell layers. Any thread: reads only the
-		// immutable shape.
+		// M54: the terrain layer of `subShape` on a body whose Jolt shape is `shape`: the cell layer of the height field
+		// sub-shape (the cell's material index in a field with cell layers, PhysicsShape.h), or NoTerrainLayer for any other
+		// sub-shape, a field without cell layers and an ID IsSubShapeIDOf refuses. Any thread: reads only the immutable shape.
 		[[nodiscard]] uint32_t ResolveSubShapeLayer(const JPH::Shape& shape, const JPH::SubShapeID& subShape);
 
 		// The collider index of `subShape` on a body whose Jolt shape is `shape` (PhysicsShape.h "Collider identity"): for a

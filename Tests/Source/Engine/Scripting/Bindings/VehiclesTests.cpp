@@ -1,15 +1,20 @@
 #include "TestsPCH.h"
 #include "Engine/Scripting/ScriptApiRegistry.h"
 
+#include "Engine/Asset/HeightfieldData.h"
 #include "Engine/Scene/Components/RigidBodyComponent.h"
+#include "Engine/Scene/Components/TerrainColliderComponent.h"
+#include "Engine/Scene/Components/TerrainComponent.h"
 #include "Engine/Scene/Components/TransformComponent.h"
 #include "Engine/Scene/Components/VehicleWheelComponent.h"
 #include "Engine/Scene/Components/WheeledVehicleComponent.h"
 #include "Engine/Scene/PhysicsSystem.h"
 #include "Engine/Scene/Scene.h"
 #include "Support/ExpectLog.h"
+#include "Support/InMemoryAssetManager.h"
 #include "Support/PhysicsTestScene.h"
 #include "Support/ScriptTestFixture.h"
+#include "Support/TerrainTestData.h"
 
 #include <doctest/doctest.h>
 
@@ -216,6 +221,71 @@ return true
 					}
 				}
 			}
+		}
+
+		// M54 (Docs/Decisions/0074-m54-terrain-for-islands.md decisions 3H and 3I; the W54.1 review's findings 1 and 2): a
+		// buggy resting on a terrain's second layer reads its wheels' surface from the cell under each, Layer 1-based and Name
+		// nil while the layer names no surface (the collider's friction); once a script names it in play, the next step's
+		// wheels read its name and friction.
+		TEST_CASE("VehicleBindings: a wheel on a terrain reads its cell's layer surface, a layer named in play included")
+		{
+			constexpr AssetHandle FieldHandle{ 0x5e54000000000021ull };
+			constexpr AssetHandle SplatHandle{ 0x5e54000000000022ull };
+			const Test::ExpectLog refused(LogLevel::Error, "PHYSICS_VEHICLE_INVALID"); // the fixture's buggy without a differential
+			VehicleBindingFixture fixture;
+			Scene& scene = fixture.Script.GetScene();
+			fixture.Script.GetAssetManager().Publish(FieldHandle, CreateRef<HeightfieldData>(MakeFlatHeightfield(9)), "Assets/Terrain/Beach.heightfield");
+			// One texel a cell: the left four columns layer 0 (red), the right four layer 1 (green).
+			fixture.Script.GetAssetManager().Publish(SplatHandle, Test::MakeSplatTexture(8, 8, [](uint32_t x, uint32_t /*y*/)
+			{
+				return x < 4 ? Test::SplatTexel{ 255, 0, 0, 0 } : Test::SplatTexel{ 0, 255, 0, 0 };
+			}),
+				"Assets/Terrain/Beach.splat.png");
+			// A 16 x 16 m beach raised 2 m over the ground, 30 m off it along +Z: its rock half spans x in [0, 8).
+			Entity beach = scene.CreateEntity("Beach");
+			beach.Patch<TransformComponent>([](TransformComponent& transform)
+			{
+				transform.Translation = glm::vec3(-8.0f, 2.0f, 22.0f);
+			});
+			TerrainComponent terrain;
+			terrain.Heightfield.SetHandle(FieldHandle);
+			terrain.SplatMap.SetHandle(SplatHandle);
+			terrain.Size = glm::vec2(16.0f);
+			terrain.HeightScale = 1.0f;
+			terrain.Layers.resize(2);
+			terrain.Layers[0].Surface = "sand";
+			terrain.Layers[0].Friction = 0.3f;
+			beach.AddComponent<TerrainComponent>(terrain);
+			beach.AddComponent<TerrainColliderComponent>(TerrainColliderComponent{ .Friction = 0.5f });
+			static_cast<void>(AddBindingBuggy(scene, "Beached", glm::vec3(4.0f, 3.0f, 30.0f)));
+			REQUIRE(fixture.Start());
+			fixture.Step(60);
+			CheckVehicleBinding(fixture.Script, R"(
+local beached = Scene.FindByName("Beached")
+local beach = Scene.FindByName("Beach")
+for _, name in { "FL", "FR", "RL", "RR" } do
+	local wheel = beached:FindChild(name).VehicleWheel
+	assert(wheel:IsTouching(), name .. " touches the beach")
+	local _, _, collider = wheel:GetContact()
+	assert(collider == beach, name .. " stands on the beach's collider")
+	local surface = wheel:GetContactSurface()
+	assert(surface ~= nil and surface.Layer == 2 and surface.Name == nil and surface.Friction == 0.5, name .. " stands on the unnamed second layer")
+end
+local layers = beach.Terrain.Layers
+layers[2].Surface = "rock"
+layers[2].Friction = 1
+beach.Terrain.Layers = layers
+return true
+)");
+			fixture.Step(2);
+			CheckVehicleBinding(fixture.Script, R"(
+local beached = Scene.FindByName("Beached")
+for _, name in { "FL", "FR", "RL", "RR" } do
+	local surface = beached:FindChild(name).VehicleWheel:GetContactSurface()
+	assert(surface ~= nil and surface.Layer == 2 and surface.Name == "rock" and surface.Friction == 1, name .. " reads the layer named in play")
+end
+return true
+)");
 		}
 
 		TEST_CASE("VehicleBindings: a vehicle not in force and a session without physics raise instead of reading")

@@ -46,7 +46,9 @@
 // and without pipelines until W47.2's render stream (Water's two) and W47.3 (Underwater's one) set them, both of the program
 // Water (91 pipelines). Phase 9's (ADR 0060's ledger) add no stage: M52's TextureViews first in Deform, before Skinning (rows
 // TextureView0 to TextureView3, after Prepare in the stats order), with no pipeline, program or target
-// (Docs/Decisions/0071-m52-camera-targets-and-render-layers.md decision 3F).
+// (Docs/Decisions/0071-m52-camera-targets-and-render-layers.md decision 3F). Phase 10's: M54 (Docs/Decisions/
+// 0074-m54-terrain-for-islands.md decision 3D; ADR 0060's phase-10 ledger: after M58's) gives TerrainDepthNormal 4 and
+// TerrainForward 2 pipelines, each with its TERRAIN_HOLES variant of the program Terrain (94 pipelines on its branch).
 
 namespace Engine {
 
@@ -212,7 +214,7 @@ namespace Engine {
 		// M26 (C26.1, C-TERR; Docs/Decisions/0037-m26-contract.md decisions 13 and 22): the terrains' prepass and picking prepass
 		// into DepthNormal's final targets (velocity and roughness included), so GTAO, SSR and picking see the terrain:
 		// TerrainPass's two pipelines of the program Terrain (stream T-C).
-		{ .Name = "TerrainDepthNormal", .Stage = RenderStage::DepthNormal, .PipelineCount = 2, .Programs = Detail::TerrainPrograms, .StatsRows = Detail::TerrainDepthNormalRows },
+		{ .Name = "TerrainDepthNormal", .Stage = RenderStage::DepthNormal, .PipelineCount = 4, .Programs = Detail::TerrainPrograms, .StatsRows = Detail::TerrainDepthNormalRows },
 		{ .Name = "DepthPyramid", .Stage = RenderStage::Ambient, .PipelineCount = 2, .Programs = Detail::DepthPyramidPrograms, .StatsRows = Detail::DepthPyramidRows, .Targets = Detail::DepthPyramidTargets },
 		{ .Name = "Gtao", .Stage = RenderStage::Ambient, .PipelineCount = 2, .Programs = Detail::GtaoPrograms, .StatsRows = Detail::GtaoRows, .Targets = Detail::GtaoTargets },
 		// M23 (C23.1, decision 5): the cluster masks of the clustered light loop, a per-view buffer (no target), written by
@@ -239,7 +241,7 @@ namespace Engine {
 		{ .Name = "ForwardOpaque", .Stage = RenderStage::Forward, .PipelineCount = 6, .Programs = Detail::ScenePrograms, .StatsRows = Detail::ForwardOpaqueRows, .Targets = Detail::SceneColorTargets },
 		// M26 (C26.1, C-TERR; decisions 13 and 22): the terrains shaded with M23's light loop and the probes' indirect term, into
 		// SceneColor, before Skybox: TerrainPass's forward pipeline of the program Terrain (stream T-C).
-		{ .Name = "TerrainForward", .Stage = RenderStage::Forward, .PipelineCount = 1, .Programs = Detail::TerrainPrograms, .StatsRows = Detail::TerrainForwardRows },
+		{ .Name = "TerrainForward", .Stage = RenderStage::Forward, .PipelineCount = 2, .Programs = Detail::TerrainPrograms, .StatsRows = Detail::TerrainForwardRows },
 		{ .Name = "Skybox", .Stage = RenderStage::Forward, .PipelineCount = 1, .Programs = Detail::SkyboxPrograms, .StatsRows = Detail::SkyboxRows, .Targets = Detail::SceneColorTargets },
 		// M45 (decision 3; its ledger: directly after Skybox): the procedural sky (Renderer/SkyPass.h), one fullscreen triangle at
 		// depth 0 into SceneColor as the Skybox's, drawn in its place when the snapshot's Sky lights the view and its camera clears

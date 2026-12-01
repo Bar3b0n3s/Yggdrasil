@@ -24,17 +24,22 @@ namespace Engine {
 	// map of its own (ADR 0067 item 7: without one, the layer's normal is the exact (0, 0, 1), not FlatNormal's texel, as
 	// MaterialFlagNormalMap does for meshes). InverseSize maps local XZ to the splat map's coordinates (1 / Size).
 	// Flags: TerrainFlag*. PickId: the picking prepass's EntityId. DebugView: RenderDebugView's value, Lit or a material
-	// view (the forward pass outputs that view's quantity, as the Scene program's specialization does).
+	// view (the forward pass outputs that view's quantity, as the Scene program's specialization does). M54
+	// (Docs/Decisions/0074-m54-terrain-for-islands.md decision 3D): TerrainFlagHoles, the heightfield has holes (set 1's t19,
+	// Common/TerrainSurface.slang's rule): the pipelines of the TERRAIN_HOLES permutation, and TerrainShadow, drop a fragment
+	// whose triangle holds a hole sample.
 #if defined(ENGINE_SHADER)
 	static const uint MaxTerrainShaderLayers = 4;
 	static const uint TerrainFlagReceiveShadows = 1;
 	static const uint TerrainFlagSplatMap = 2;
 	static const uint TerrainFlagMirrored = 4;
+	static const uint TerrainFlagHoles = 16;
 #else
 inline constexpr uint32_t MaxTerrainShaderLayers = 4;
 inline constexpr uint32_t TerrainFlagReceiveShadows = 1; // the forward pass samples the view's shadow maps
 inline constexpr uint32_t TerrainFlagSplatMap = 2;       // the splat map weighs the layers; without it layer 0 alone
 inline constexpr uint32_t TerrainFlagMirrored = 4;       // World's determinant is negative: normals and the bitangent flip
+inline constexpr uint32_t TerrainFlagHoles = 16;         // M54: the heightfield has holes (t19 of set 1)
 #endif
 
 	struct TerrainConstants
@@ -55,11 +60,12 @@ inline constexpr uint32_t TerrainFlagMirrored = 4;       // World's determinant 
 	};
 
 	// The per-chunk push constants: the sample its local vertices (Renderer/TerrainLod.h's samples less the chunk's first)
-	// start from.
+	// start from. M54 (decision 3E): an instanced shadow draw takes its chunks' origins from its view's chunk-origin buffer,
+	// instance i's at FirstChunk + i (Passes/TerrainShadow.slang), and ChunkOrigin is unread.
 	struct TerrainDrawConstants
 	{
 		UInt2 ChunkOrigin;
-		uint32_t Padding0 = 0;
+		uint32_t FirstChunk = 0;
 		uint32_t Padding1 = 0;
 	};
 

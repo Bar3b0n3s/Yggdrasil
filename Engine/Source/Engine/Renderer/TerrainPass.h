@@ -32,7 +32,10 @@
 //     (IsOutsideView of the chunk's cells under every height of [0, HeightScale]); its TerrainConstants (MakeTerrainConstants)
 //     are written into a constant buffer of the view's, and its set 1 (the constants, the heightfield, the splat map or the
 //     White stand-in, and per layer its base colour map or White and its normal map or FlatNormal, through the cache) is
-//     made. A terrain without layers draws one white layer (TerrainLayerItem's defaults).
+//     made. A terrain without layers draws one white layer (TerrainLayerItem's defaults). M54 (Docs/Decisions/
+//     0074-m54-terrain-for-islands.md decision 3D): a terrain whose heightfield has holes (GpuHeightfield::Holes, bound at
+//     set 1's t19, the pass's own 1 x 1 hole-free texture otherwise) draws with the TERRAIN_HOLES variants of the three
+//     pipelines, which drop the fragments of its hole triangles; a terrain without holes keeps the others and early depth.
 //   - The chunk meshes: BuildTerrainChunkMesh of a chunk, less its first sample, is the same for every chunk of one size at
 //     one level with one set of coarser neighbours, so the view keeps one vertex buffer (RG16_UINT chunk-local samples) and
 //     one index buffer per (cells along X and Z, level, coarser sides) in TerrainViewResources::Meshes, made and uploaded the
@@ -88,6 +91,7 @@ namespace Engine {
 		size_t SnapshotIndex = 0;
 		nvrhi::IBindingSet* Set = nullptr; // its set 1, held by TerrainViewResources::Bindings until the next Prepare
 		std::vector<TerrainChunkDraw> Chunks{};
+		bool Holes = false; // M54: its heightfield has holes, so it draws with the TERRAIN_HOLES pipelines
 	};
 
 	// A SceneRenderer's terrain state (place 2; see the file comment): its chunk meshes, its terrains' constant buffers (one
@@ -112,16 +116,18 @@ namespace Engine {
 	// (Shared/TerrainConstants.h): its World, its first MaxTerrainShaderLayers layers (one white layer without any) with their
 	// tints, the inverse of their Tiling, their Roughness and Metallic, z 1 for the layers whose normal map `twoChannel` flags
 	// and w 1 for the layers `normalMaps` flags as having a normal map of their own (bit i for layer i in both; ADR 0067 item
-	// 7), CellSize and InverseSize from Size, the flags (ReceiveShadows, `splatMap`, and a mirroring World) and PickId. Pure.
+	// 7), CellSize and InverseSize from Size, the flags (ReceiveShadows, `splatMap`, a mirroring World and, M54,
+	// TerrainFlagHoles when `holes`: its heightfield has hole samples) and PickId. Pure.
 	[[nodiscard]] TerrainConstants MakeTerrainConstants(const TerrainItem& terrain, uint32_t resolution, RenderDebugView debugView, bool splatMap,
-		uint32_t twoChannel, uint32_t normalMaps);
+		uint32_t twoChannel, uint32_t normalMaps, bool holes = false);
 
 	class TerrainPass
 	{
 	public:
-		// The prepass and the picking prepass (TerrainDepthNormal), and the forward pass (TerrainForward).
-		static constexpr uint32_t DepthNormalPipelineCount = 2;
-		static constexpr uint32_t ForwardPipelineCount = 1;
+		// The prepass and the picking prepass (TerrainDepthNormal), and the forward pass (TerrainForward); M54
+		// (Docs/Decisions/0074-m54-terrain-for-islands.md decision 3D): each with its TERRAIN_HOLES variant.
+		static constexpr uint32_t DepthNormalPipelineCount = 4;
+		static constexpr uint32_t ForwardPipelineCount = 2;
 		static constexpr uint32_t PipelineCount = DepthNormalPipelineCount + ForwardPipelineCount;
 
 		// Restricts construction to Create; CreateScope still reaches the constructor.
@@ -138,9 +144,10 @@ namespace Engine {
 		TerrainPass(const TerrainPass&) = delete;
 		TerrainPass& operator=(const TerrainPass&) = delete;
 
-		// Creates the three pipelines (checked against their reflection) and their binding layouts: the prepass's set 0 and the
-		// terrains' set 1, which both passes share, and for the forward pass's set 0 `forwardViewLayout`, the mesh forward
-		// passes' (Private/ForwardPipelines.h), so a forward set of the view serves both. `device` is a documented
+		// Creates the pipelines (checked against their reflection; M54: each of the three with its TERRAIN_HOLES variant) and
+		// their binding layouts: the prepass's set 0 and the terrains' set 1, which both passes share, and for the forward
+		// pass's set 0 `forwardViewLayout`, the mesh forward passes' (Private/ForwardPipelines.h), so a forward set of the view
+		// serves both; M54: and the 1 x 1 hole-free texture. `device` is a documented
 		// back-reference that outlives the pass. Errors: those of PipelineFactory (a Gpu error is an out-of-memory creation,
 		// FatalError(OutOfMemory) for a caller at startup, §8.14 item 7).
 		[[nodiscard]] static Result<Scope<TerrainPass>> Create(GraphicsDevice& device, PipelineFactory& pipelines, nvrhi::IBindingLayout& forwardViewLayout);
@@ -148,8 +155,8 @@ namespace Engine {
 		// The layout descriptions of the three pipelines, the prepass's, the picking prepass's, then the forward pass's, for
 		// "Shaders: LayoutsMatchReflection": the prepass's set 0 holds b0 ViewConstants, t5 the DFG LUT, s0 LinearClamp, s2
 		// AnisoWrap and the push constants (at the mesh pipelines' slot); the forward pass's set 0 is the mesh forward
-		// passes'; set 1 holds b0 TerrainConstants, t0 the heights, t1 the splat map, t2 to t5 the layers' base colour maps
-		// and t6 to t9 their normal maps.
+		// passes'; set 1 holds b0 TerrainConstants, t0 the heights, t1 the splat map, t2 to t5 the layers' base colour maps,
+		// t6 to t9 their normal maps and, M54, t19 the holes. Then the three TERRAIN_HOLES variants, in the same order.
 		[[nodiscard]] static std::vector<PipelineLayoutDescription> GetLayoutDescriptions();
 
 		// The pipelines Create made (PipelineCount).

@@ -6,7 +6,6 @@
 #include "Engine/Physics/Private/PhysicsConversions.h"
 #include "Engine/Physics/Private/PhysicsMassProperties.h"
 #include "Engine/Physics/Private/PhysicsWorldState.h"
-#include "Engine/Physics/Private/TerrainLayerMaterial.h"
 
 // Jolt/Jolt.h must be included before any other Jolt header (Vendor/JoltPhysics/VENDOR.md).
 #include <Jolt/Jolt.h>
@@ -390,7 +389,9 @@ namespace Engine {
 
 			// Static and Kinematic bodies only, as a mesh (the caller marks it); no materials without cell layers (a body's
 			// friction and restitution apply), Jolt's block size of 2 and the finest quantization. M54: a hole sample is
-			// Jolt's no-collision value; cell layers index the eight terrain layer materials, whose friction Jolt never reads
+			// Jolt's no-collision value; cell layers are the cells' material indices into MaxHeightFieldCellLayers entries of
+			// Jolt's default material (the W54.1 review's finding 5: no material object of the engine's), whose friction Jolt
+			// never reads
 			// (the contact listener resolves a layer's surface, PhysicsWorld::SetLayerSurfaces).
 			JPH::HeightFieldShapeSettings settings(heightField.Heights.data(), JPH::Vec3::sZero(), Detail::ToJolt(cell), count);
 			settings.SetEmbedded();
@@ -406,7 +407,7 @@ namespace Engine {
 			if (!heightField.CellLayers.empty())
 			{
 				settings.mMaterialIndices.assign(heightField.CellLayers.begin(), heightField.CellLayers.end());
-				settings.mMaterials = Detail::MakeTerrainLayerMaterialList();
+				settings.mMaterials.resize(MaxHeightFieldCellLayers, JPH::PhysicsMaterial::sDefault);
 			}
 			JoltShapeResult created = CreateColliderShape(settings, index);
 			if (!created.has_value())

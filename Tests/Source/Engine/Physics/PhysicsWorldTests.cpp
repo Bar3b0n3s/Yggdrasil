@@ -750,6 +750,11 @@ namespace Engine {
 			const glm::quat untilt = glm::conjugate(tilt);
 			CHECK(std::abs((untilt * world->GetPose(rock).Position).x - 6.0f) < 0.01f);
 			CHECK((untilt * world->GetPose(ice).Position).x > 2.5f);
+			// The W54.1 review's finding 4: Jolt pads the 9-sample field to 10 and gives it 9 ID bits, which can name cells up to
+			// 15; an ID naming cell (9, 9), past the field, names no layer and reaches no Jolt assert.
+			CHECK(world->GetSubShapeLayer(*ground, ((9U + 9U * 10U) * 2U) | (~0U << 9U)) == NoTerrainLayer);
+			CHECK(world->GetSubShapeLayer(*ground, ((7U + 7U * 10U) * 2U + 1U) | (~0U << 9U)) == 1U);
+			CHECK(world->GetSubShapeLayer(*ground, ((1U + 7U * 10U) * 2U) | (~0U << 9U)) == 0U);
 
 			// The checks of a list.
 			const auto refused = [&world, &ground](PhysicsLayerSurface surface)

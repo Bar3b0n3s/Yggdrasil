@@ -258,6 +258,115 @@ namespace Engine {
 			CHECK(gaps == 0);
 		}
 
+		// M54 (Docs/Decisions/0074-m54-terrain-for-islands.md decision 3D): a terrain whose heightfield has holes draws with the
+		// TERRAIN_HOLES pipelines, which drop every fragment of a hole triangle by the full-resolution rule at every level: a
+		// pixel whose ray passes the hole's column (its crossings of the terrain's top and bottom planes both inside the hole,
+		// with a margin) shows what lies behind it (the clear colour), and around the hole, where chunks of several levels meet,
+		// no pixel whose ray never meets the hole's column opens onto the background.
+		TEST_CASE("TerrainPass: a hole shows what lies behind it, with no crack where levels meet beside it" * doctest::test_suite(Test::GpuSuite))
+		{
+			Test::HeadlessGpuFixture gpu;
+			ENGINE_REQUIRE_GPU(gpu);
+			constexpr uint32_t Width = 256;
+			constexpr uint32_t Height = 160;
+			Test::SceneRendererIntegrationFixture fixture(gpu, Width, Height);
+			constexpr uint32_t Resolution = 257;
+			// The bumpy heightfield with the samples of [96, 160] x [130, 170] holes: one metre a cell.
+			const AssetRef<HeightfieldData> bumpy = AssetCast<HeightfieldData>(MakeBumpyHeightfield(Resolution));
+			REQUIRE(bumpy != nullptr);
+			HeightfieldData holed = *bumpy;
+			holed.Holes.assign(static_cast<size_t>(Resolution) * Resolution, 0);
+			const glm::uvec2 holeMin(96, 130);
+			const glm::uvec2 holeMax(160, 170);
+			for (uint32_t z = holeMin.y; z <= holeMax.y; ++z)
+			{
+				for (uint32_t x = holeMin.x; x <= holeMax.x; ++x)
+					holed.Holes[x + static_cast<size_t>(Resolution) * z] = 1;
+			}
+			fixture.Assets().Publish(HeightfieldHandle, CreateRef<HeightfieldData>(std::move(holed)));
+			constexpr float Size = 256.0f;
+			constexpr float HeightScale = 6.0f;
+			const glm::vec3 eye(128.0f, 30.0f, 215.0f);
+			RenderSnapshot snapshot =
+				MakeTerrainSnapshot(fixture, RenderProjection::Perspective, eye, glm::vec3(128.0f, 0.0f, 150.0f), 75.0f, 1.0f, Size, HeightScale);
+			snapshot.Terrains.front().LodBias = 0.25f;
+			// Several levels meet around the hole.
+			const TerrainLodLayout layout = ComputeTerrainLodLayout(Resolution);
+			const std::vector<uint32_t> lods = SelectTerrainLods(layout, { .Size = glm::vec2(Size), .HeightScale = HeightScale }, eye, 0.25f);
+			CHECK(std::set<uint32_t>(lods.begin(), lods.end()).size() >= 3);
+
+			const Image image = fixture.Render(snapshot);
+			// The hole's triangles reach one cell past its samples; the margins keep the counted pixels clear of its stepped edge.
+			const auto inHole = [&holeMin, &holeMax](const glm::vec3& point, float margin)
+			{
+				return point.x > static_cast<float>(holeMin.x) - 1.0f + margin && point.x < static_cast<float>(holeMax.x) + 1.0f - margin
+					&& point.z > static_cast<float>(holeMin.y) - 1.0f + margin && point.z < static_cast<float>(holeMax.y) + 1.0f - margin;
+			};
+			// Whether the ray's stretch between the terrain's top and bottom planes, from `top` to `bottom`, meets the hole's
+			// column widened by `margin` (its X and Z slabs clipped in turn): a ray that does may pass through the hole, even with
+			// both ends outside it.
+			const auto crossesHole = [&holeMin, &holeMax](const glm::vec3& top, const glm::vec3& bottom, float margin)
+			{
+				const std::array<std::pair<float, float>, 2> slabs = {
+					std::pair{ static_cast<float>(holeMin.x) - 1.0f - margin, static_cast<float>(holeMax.x) + 1.0f + margin },
+					std::pair{ static_cast<float>(holeMin.y) - 1.0f - margin, static_cast<float>(holeMax.y) + 1.0f + margin },
+				};
+				float enter = 0.0f;
+				float leave = 1.0f;
+				for (size_t axis = 0; axis < slabs.size(); ++axis)
+				{
+					const float from = axis == 0 ? top.x : top.z;
+					const float delta = (axis == 0 ? bottom.x : bottom.z) - from;
+					const auto [lower, upper] = slabs[axis];
+					if (std::abs(delta) < 1e-6f)
+					{
+						if (from < lower || from > upper)
+							return false;
+						continue;
+					}
+					const float first = (lower - from) / delta;
+					const float second = (upper - from) / delta;
+					enter = std::max(enter, std::min(first, second));
+					leave = std::min(leave, std::max(first, second));
+				}
+				return enter <= leave;
+			};
+			constexpr float Margin = 2.0f;
+			uint32_t through = 0;
+			uint32_t throughShown = 0;
+			uint32_t around = 0;
+			uint32_t gaps = 0;
+			for (uint32_t y = 0; y < Height; ++y)
+			{
+				for (uint32_t x = 0; x < Width; ++x)
+				{
+					const Result<RenderRay> ray = ComputeViewPixelRay(snapshot.Camera, x, y);
+					REQUIRE(ray.has_value());
+					if (ray->Direction.y >= -1e-3f)
+						continue;
+					const glm::vec3 top = ray->Origin + ray->Direction * ((HeightScale - ray->Origin.y) / ray->Direction.y);
+					const glm::vec3 bottom = ray->Origin + ray->Direction * (-ray->Origin.y / ray->Direction.y);
+					const bool background = GetPixel(image, x, y) == glm::ivec3(255, 0, 255);
+					if (inHole(top, Margin) && inHole(bottom, Margin))
+					{
+						++through;
+						throughShown += background ? 1U : 0U;
+						continue;
+					}
+					if (crossesHole(top, bottom, Margin))
+						continue;
+					if (bottom.x < Margin || bottom.x > Size - Margin || bottom.z < Margin || bottom.z > Size - Margin)
+						continue;
+					++around;
+					gaps += background ? 1U : 0U;
+				}
+			}
+			CHECK(through > 500);
+			CHECK(throughShown == through);
+			CHECK(around > Width * Height / 4);
+			CHECK(gaps == 0);
+		}
+
 		// The splat map weighs the layers by its channels over their sum: the Albedo view of a terrain whose splat map is red
 		// (layer 0) on its left half and green (layer 1) on its right shows the two layers' tints there.
 		TEST_CASE("SceneRenderer: a terrain's splat map weighs its layers by their channels" * doctest::test_suite(Test::GpuSuite))

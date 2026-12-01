@@ -427,17 +427,19 @@ namespace Engine {
 				},
 				.Program = "Terrain",
 				.Entry = "PSForward",
+				.Permutation = { { .Key = "TERRAIN_HOLES", .Value = "0" } },
 			},
 			{
 				.Name = "TerrainDrawConstants",
 				.Size = sizeof(TerrainDrawConstants),
 				.Fields = {
 					ENGINE_TEST_SHARED_FIELD(TerrainDrawConstants, ChunkOrigin),
-					ENGINE_TEST_SHARED_FIELD(TerrainDrawConstants, Padding0),
+					ENGINE_TEST_SHARED_FIELD(TerrainDrawConstants, FirstChunk),
 					ENGINE_TEST_SHARED_FIELD(TerrainDrawConstants, Padding1),
 				},
 				.Program = "Terrain",
 				.Entry = "VSForward",
+				.Permutation = { { .Key = "TERRAIN_HOLES", .Value = "0" } },
 			},
 			{
 				.Name = "BloomConstants",

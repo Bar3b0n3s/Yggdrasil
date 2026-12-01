@@ -6,6 +6,7 @@
 #include "Engine/Asset/TextureData.h"
 #include "Engine/Core/Aabb.h"
 #include "Engine/Core/Assert.h"
+#include "Engine/Graphics/CommandListRecording.h"
 #include "Engine/Graphics/GraphicsDevice.h"
 #include "Engine/Renderer/GpuResourceCache.h"
 #include "Engine/Renderer/Private/ForwardPipelines.h"
@@ -45,12 +46,15 @@ namespace Engine {
 
 		constexpr std::string_view TerrainProgram = "Terrain";
 		// Set 1 of Passes/Terrain.slang: b0 TerrainConstants, t0 the heights, t1 the splat map, t2 to t5 the layers' base
-		// colour maps, t6 to t9 their normal maps.
+		// colour maps, t6 to t9 their normal maps; M54: t19 the holes.
 		constexpr uint32_t TerrainConstantsRegister = 0;
 		constexpr uint32_t TerrainHeightsRegister = 0;
 		constexpr uint32_t TerrainSplatMapRegister = 1;
 		constexpr uint32_t TerrainBaseColorRegister = 2;
 		constexpr uint32_t TerrainNormalRegister = TerrainBaseColorRegister + MaxTerrainShaderLayers;
+		constexpr uint32_t TerrainHolesRegister = 19;
+		// M54 (Docs/Decisions/0074-m54-terrain-for-islands.md decision 3D): the permutation of a heightfield with holes.
+		constexpr std::string_view TerrainHolesDefine = "TERRAIN_HOLES";
 		// The LodBias range of TerrainComponent.h, which a snapshot's value is clamped into.
 		constexpr float MinTerrainLodBias = 0.25f;
 		constexpr float MaxTerrainLodBias = 4.0f;
@@ -89,15 +93,22 @@ namespace Engine {
 				items.push_back(nvrhi::BindingLayoutItem::Texture_SRV(TerrainBaseColorRegister + layer));
 			for (uint32_t layer = 0; layer < MaxTerrainShaderLayers; ++layer)
 				items.push_back(nvrhi::BindingLayoutItem::Texture_SRV(TerrainNormalRegister + layer));
+			items.push_back(nvrhi::BindingLayoutItem::Texture_SRV(TerrainHolesRegister));
 			return MakeTerrainSetLayout(1, std::move(items));
 		}
 
-		[[nodiscard]] static PipelineLayoutDescription MakeTerrainPrepassDescription(bool picking)
+		[[nodiscard]] static std::vector<ShaderDefine> MakeTerrainPermutation(bool holes)
+		{
+			return { { .Key = std::string(TerrainHolesDefine), .Value = holes ? "1" : "0" } };
+		}
+
+		[[nodiscard]] static PipelineLayoutDescription MakeTerrainPrepassDescription(bool picking, bool holes)
 		{
 			return {
-				.Name = picking ? "TerrainPicking" : "TerrainPrepass",
+				.Name = std::string(picking ? "TerrainPicking" : "TerrainPrepass") + (holes ? "Holes" : ""),
 				.Program = std::string(TerrainProgram),
 				.Entries = { "VSPrepass", picking ? "PSPicking" : "PSPrepass" },
+				.Permutation = MakeTerrainPermutation(holes),
 				.BindingLayouts = { MakeTerrainPrepassViewLayout(), MakeTerrainLayout() },
 				.ConstantBuffers = {
 					{ .Set = 0, .Register = ViewConstantsRegister, .ByteSize = sizeof(ViewConstants) },
@@ -106,12 +117,13 @@ namespace Engine {
 			};
 		}
 
-		[[nodiscard]] static PipelineLayoutDescription MakeTerrainForwardDescription()
+		[[nodiscard]] static PipelineLayoutDescription MakeTerrainForwardDescription(bool holes)
 		{
 			return {
-				.Name = "TerrainForward",
+				.Name = holes ? "TerrainForwardHoles" : "TerrainForward",
 				.Program = std::string(TerrainProgram),
 				.Entries = { "VSForward", "PSForward" },
+				.Permutation = MakeTerrainPermutation(holes),
 				.BindingLayouts = { GetForwardViewLayout(), MakeTerrainLayout() },
 				.ConstantBuffers = {
 					{ .Set = 0, .Register = ViewConstantsRegister, .ByteSize = sizeof(ViewConstants) },
@@ -181,7 +193,7 @@ namespace Engine {
 	}
 
 	TerrainConstants MakeTerrainConstants(const TerrainItem& terrain, uint32_t resolution, RenderDebugView debugView, bool splatMap, uint32_t twoChannel,
-		uint32_t normalMaps)
+		uint32_t normalMaps, bool holes)
 	{
 		TerrainConstants constants{};
 		constants.World = terrain.World;
@@ -212,7 +224,7 @@ namespace Engine {
 		constants.InverseSize = 1.0f / terrain.Size;
 		constants.LayerCount = static_cast<uint32_t>(std::max<size_t>(layerCount, 1));
 		constants.Flags = (terrain.ReceiveShadows ? TerrainFlagReceiveShadows : 0U) | (splatMap ? TerrainFlagSplatMap : 0U)
-			| (glm::determinant(glm::mat3(terrain.World)) < 0.0f ? TerrainFlagMirrored : 0U);
+			| (glm::determinant(glm::mat3(terrain.World)) < 0.0f ? TerrainFlagMirrored : 0U) | (holes ? TerrainFlagHoles : 0U);
 		constants.PickId = terrain.PickId;
 		constants.DebugView = static_cast<uint32_t>(debugView);
 		return constants;
@@ -226,15 +238,21 @@ namespace Engine {
 		GraphicsPipeline Prepass{};
 		GraphicsPipeline Picking{};
 		GraphicsPipeline Forward{};
+		// M54: the TERRAIN_HOLES variants, and the 1 x 1 zero R8_UINT texture a terrain without holes binds at t19.
+		GraphicsPipeline PrepassHoles{};
+		GraphicsPipeline PickingHoles{};
+		GraphicsPipeline ForwardHoles{};
+		nvrhi::TextureHandle NoHoles{};
 		uint32_t PipelineCount = 0;
 
 		// The chunk mesh of `key` in `resources`, made from chunk (chunkX, chunkZ) of `layout` and uploaded through
 		// `commandList` the first time; marked used. Errors: those of the buffers' creation (Gpu).
 		[[nodiscard]] Status EnsureChunkMesh(nvrhi::ICommandList& commandList, TerrainViewResources& resources, const TerrainChunkMeshKey& key,
 			const TerrainLodLayout& layout, uint32_t chunkX, uint32_t chunkZ, const TerrainNeighbourLods& neighbours) const;
-		// Records `resources`' chunks with `pipeline` and the view's set 0.
+		// Records `resources`' chunks with the view's set 0: a terrain's with `pipeline`, or `holesPipeline` (M54) when its
+		// heightfield has holes.
 		void RecordChunks(nvrhi::ICommandList& commandList, const TerrainViewResources& resources, const GraphicsPipeline& pipeline,
-			nvrhi::IFramebuffer& framebuffer, nvrhi::IBindingSet& viewSet, RenderPassCounters& counters,
+			const GraphicsPipeline& holesPipeline, nvrhi::IFramebuffer& framebuffer, nvrhi::IBindingSet& viewSet, RenderPassCounters& counters,
 			const std::optional<nvrhi::Rect>& scissor) const;
 	};
 
@@ -250,36 +268,56 @@ namespace Engine {
 		Scope<TerrainPass> pass = CreateScope<TerrainPass>(ConstructionKey());
 		State& state = *pass->m_State;
 		state.Device = &device;
-		ENGINE_TRY_ASSIGN(const std::vector<nvrhi::BindingLayoutHandle> layouts, pipelines.CreateBindingLayouts(Utils::MakeTerrainPrepassDescription(false)));
+		ENGINE_TRY_ASSIGN(const std::vector<nvrhi::BindingLayoutHandle> layouts, pipelines.CreateBindingLayouts(Utils::MakeTerrainPrepassDescription(false, false)));
 		state.PrepassViewLayout = layouts[0];
 		state.TerrainLayout = layouts[1];
 
-		GraphicsPipelineSpecification prepass = Utils::MakeTerrainPipelineSpecification(Utils::MakeTerrainPrepassDescription(false),
-			{ state.PrepassViewLayout, state.TerrainLayout }, true);
-		// SceneTargetFormats.h's attachment order: SceneNormals, SceneVelocity, SceneRoughness; picking adds EntityId second.
-		prepass.Framebuffer.addColorFormat(SceneNormalsFormat).addColorFormat(SceneVelocityFormat).addColorFormat(SceneRoughnessFormat).setDepthFormat(SceneDepthFormat);
-		ENGINE_TRY_ASSIGN(state.Prepass, pipelines.CreateGraphicsPipeline(prepass));
+		// Each pipeline and, M54, its TERRAIN_HOLES variant (the same state: the variant writes SV_Coverage).
+		for (const bool holes : { false, true })
+		{
+			GraphicsPipelineSpecification prepass = Utils::MakeTerrainPipelineSpecification(Utils::MakeTerrainPrepassDescription(false, holes),
+				{ state.PrepassViewLayout, state.TerrainLayout }, true);
+			// SceneTargetFormats.h's attachment order: SceneNormals, SceneVelocity, SceneRoughness; picking adds EntityId second.
+			prepass.Framebuffer.addColorFormat(SceneNormalsFormat).addColorFormat(SceneVelocityFormat).addColorFormat(SceneRoughnessFormat).setDepthFormat(SceneDepthFormat);
+			ENGINE_TRY_ASSIGN((holes ? state.PrepassHoles : state.Prepass), pipelines.CreateGraphicsPipeline(prepass));
 
-		GraphicsPipelineSpecification picking = Utils::MakeTerrainPipelineSpecification(Utils::MakeTerrainPrepassDescription(true),
-			{ state.PrepassViewLayout, state.TerrainLayout }, true);
-		picking.Framebuffer.addColorFormat(SceneNormalsFormat)
-			.addColorFormat(EntityIdFormat)
-			.addColorFormat(SceneVelocityFormat)
-			.addColorFormat(SceneRoughnessFormat)
-			.setDepthFormat(SceneDepthFormat);
-		ENGINE_TRY_ASSIGN(state.Picking, pipelines.CreateGraphicsPipeline(picking));
+			GraphicsPipelineSpecification picking = Utils::MakeTerrainPipelineSpecification(Utils::MakeTerrainPrepassDescription(true, holes),
+				{ state.PrepassViewLayout, state.TerrainLayout }, true);
+			picking.Framebuffer.addColorFormat(SceneNormalsFormat)
+				.addColorFormat(EntityIdFormat)
+				.addColorFormat(SceneVelocityFormat)
+				.addColorFormat(SceneRoughnessFormat)
+				.setDepthFormat(SceneDepthFormat);
+			ENGINE_TRY_ASSIGN((holes ? state.PickingHoles : state.Picking), pipelines.CreateGraphicsPipeline(picking));
 
-		GraphicsPipelineSpecification forward = Utils::MakeTerrainPipelineSpecification(Utils::MakeTerrainForwardDescription(),
-			{ nvrhi::BindingLayoutHandle(&forwardViewLayout), state.TerrainLayout }, false);
-		forward.Framebuffer = GetSceneColorFramebufferInfo();
-		ENGINE_TRY_ASSIGN(state.Forward, pipelines.CreateGraphicsPipeline(forward));
+			GraphicsPipelineSpecification forward = Utils::MakeTerrainPipelineSpecification(Utils::MakeTerrainForwardDescription(holes),
+				{ nvrhi::BindingLayoutHandle(&forwardViewLayout), state.TerrainLayout }, false);
+			forward.Framebuffer = GetSceneColorFramebufferInfo();
+			ENGINE_TRY_ASSIGN((holes ? state.ForwardHoles : state.Forward), pipelines.CreateGraphicsPipeline(forward));
+		}
+
+		// M54: a terrain without holes binds a hole-free texture at t19, the variant-free pipelines never reading it.
+		nvrhi::TextureDesc noHoles;
+		noHoles.width = 1;
+		noHoles.height = 1;
+		noHoles.format = nvrhi::Format::R8_UINT;
+		noHoles.isRenderTarget = true;
+		noHoles.initialState = nvrhi::ResourceStates::ShaderResource;
+		noHoles.keepInitialState = true;
+		noHoles.debugName = "TerrainPass.NoHoles";
+		ENGINE_TRY_ASSIGN(state.NoHoles, device.CreateTexture(noHoles));
+		ENGINE_TRY_ASSIGN(const nvrhi::CommandListHandle list, device.CreateCommandList(nvrhi::CommandListParameters().setEnableImmediateExecution(false)));
+		CommandListRecording recording(device, *list);
+		list->clearTextureUInt(state.NoHoles, nvrhi::AllSubresources, 0);
+		recording.Execute();
 		state.PipelineCount = PipelineCount;
 		return pass;
 	}
 
 	std::vector<PipelineLayoutDescription> TerrainPass::GetLayoutDescriptions()
 	{
-		return { Utils::MakeTerrainPrepassDescription(false), Utils::MakeTerrainPrepassDescription(true), Utils::MakeTerrainForwardDescription() };
+		return { Utils::MakeTerrainPrepassDescription(false, false), Utils::MakeTerrainPrepassDescription(true, false), Utils::MakeTerrainForwardDescription(false),
+			Utils::MakeTerrainPrepassDescription(false, true), Utils::MakeTerrainPrepassDescription(true, true), Utils::MakeTerrainForwardDescription(true) };
 	}
 
 	uint32_t TerrainPass::GetPipelineCount() const
@@ -362,6 +400,9 @@ namespace Engine {
 				continue; // missing, of another type or failed (reported by the cache): no terrain
 			const nvrhi::TextureHandle heights = heightfield->Heights;
 			const uint32_t resolution = heightfield->Resolution;
+			// M54: the hole samples, or the pass's hole-free texture.
+			const bool holes = heightfield->Holes != nullptr;
+			const nvrhi::TextureHandle holeSamples = holes ? heightfield->Holes : state.NoHoles;
 			const bool splatMap = terrain.SplatMap.IsValid();
 			const nvrhi::TextureHandle splat = cache.GetTexture(splatMap ? terrain.SplatMap : BuiltinAssetHandles::WhiteTexture).Texture;
 			std::array<nvrhi::TextureHandle, MaxTerrainShaderLayers> baseColors{};
@@ -411,7 +452,7 @@ namespace Engine {
 				resources.Constants.push_back(std::move(*created));
 			}
 			const nvrhi::BufferHandle& constantsBuffer = resources.Constants[slot];
-			const TerrainConstants constants = MakeTerrainConstants(terrain, resolution, inputs.DebugView, splatMap, twoChannel, normalMaps);
+			const TerrainConstants constants = MakeTerrainConstants(terrain, resolution, inputs.DebugView, splatMap, twoChannel, normalMaps, holes);
 			commandList.writeBuffer(constantsBuffer, &constants, sizeof(constants));
 
 			nvrhi::BindingSetDesc desc;
@@ -424,6 +465,7 @@ namespace Engine {
 				desc.bindings.push_back(nvrhi::BindingSetItem::Texture_SRV(Utils::TerrainBaseColorRegister + layer, baseColors[layer]));
 			for (uint32_t layer = 0; layer < MaxTerrainShaderLayers; ++layer)
 				desc.bindings.push_back(nvrhi::BindingSetItem::Texture_SRV(Utils::TerrainNormalRegister + layer, normals[layer]));
+			desc.bindings.push_back(nvrhi::BindingSetItem::Texture_SRV(Utils::TerrainHolesRegister, holeSamples));
 			Result<nvrhi::IBindingSet*> set = resources.Bindings.GetOrCreate(*state.Device, desc, *state.TerrainLayout);
 			if (!set.has_value())
 			{
@@ -440,7 +482,7 @@ namespace Engine {
 			const uint32_t chunks = layout.ChunksPerSide;
 			const uint32_t cells = resolution - 1;
 			const glm::vec2 cellSize = terrain.Size / static_cast<float>(cells);
-			TerrainDraw draw{ .SnapshotIndex = index, .Set = *set };
+			TerrainDraw draw{ .SnapshotIndex = index, .Set = *set, .Holes = holes };
 			for (uint32_t chunkZ = 0; chunkZ < chunks; ++chunkZ)
 			{
 				for (uint32_t chunkX = 0; chunkX < chunks; ++chunkX)
@@ -486,7 +528,8 @@ namespace Engine {
 	}
 
 	void TerrainPass::State::RecordChunks(nvrhi::ICommandList& commandList, const TerrainViewResources& resources, const GraphicsPipeline& pipeline,
-		nvrhi::IFramebuffer& framebuffer, nvrhi::IBindingSet& viewSet, RenderPassCounters& counters, const std::optional<nvrhi::Rect>& scissor) const
+		const GraphicsPipeline& holesPipeline, nvrhi::IFramebuffer& framebuffer, nvrhi::IBindingSet& viewSet, RenderPassCounters& counters,
+		const std::optional<nvrhi::Rect>& scissor) const
 	{
 		const nvrhi::Viewport viewport = framebuffer.getFramebufferInfo().getViewport();
 		for (const TerrainDraw& draw : resources.Draws)
@@ -503,7 +546,7 @@ namespace Engine {
 				{
 					// setGraphicsState also invalidates the push constants, which every draw sets.
 					nvrhi::GraphicsState graphics;
-					graphics.pipeline = pipeline.Pipeline;
+					graphics.pipeline = draw.Holes ? holesPipeline.Pipeline : pipeline.Pipeline;
 					graphics.framebuffer = &framebuffer;
 					if (scissor)
 						graphics.viewport.addViewport(viewport).addScissorRect(*scissor);
@@ -529,14 +572,15 @@ namespace Engine {
 		nvrhi::IBindingSet& viewSet, RenderPassCounters& counters, const std::optional<nvrhi::Rect>& scissor) const
 	{
 		const State& state = *m_State;
-		state.RecordChunks(commandList, resources, picking ? state.Picking : state.Prepass, framebuffer, viewSet, counters, scissor);
+		state.RecordChunks(commandList, resources, picking ? state.Picking : state.Prepass, picking ? state.PickingHoles : state.PrepassHoles, framebuffer, viewSet,
+			counters, scissor);
 	}
 
 	void TerrainPass::RecordForward(nvrhi::ICommandList& commandList, const TerrainViewResources& resources, nvrhi::IFramebuffer& framebuffer,
 		nvrhi::IBindingSet& forwardSet, RenderPassCounters& counters, const std::optional<nvrhi::Rect>& scissor) const
 	{
 		const State& state = *m_State;
-		state.RecordChunks(commandList, resources, state.Forward, framebuffer, forwardSet, counters, scissor);
+		state.RecordChunks(commandList, resources, state.Forward, state.ForwardHoles, framebuffer, forwardSet, counters, scissor);
 	}
 
 	void TerrainPass::ReleaseUnused(TerrainViewResources& resources)

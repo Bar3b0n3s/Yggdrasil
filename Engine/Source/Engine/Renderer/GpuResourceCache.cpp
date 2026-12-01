@@ -578,7 +578,22 @@ namespace Engine {
 				.Data = std::as_bytes(std::span<const uint16_t>(heightfield.Heights)),
 				.RowPitch = static_cast<size_t>(resolution) * sizeof(uint16_t) } } };
 			ENGINE_TRY_ASSIGN(TextureUpload upload, context.Device->GetHostImageUpload().CreateTexture(desc, subresources));
-			return GpuHeightfield{ .Heights = std::move(upload.Texture), .Resolution = resolution };
+			GpuHeightfield mirror{ .Heights = std::move(upload.Texture), .Resolution = resolution };
+			// M54 (Docs/Decisions/0074-m54-terrain-for-islands.md decision 3D): the hole samples, one whole upload, only when one
+			// sample is a hole (a heightfield the loaders validated holds none or Resolution^2 flags).
+			if (HasHeightfieldHoles(heightfield) && heightfield.Holes.size() == heightfield.Heights.size())
+			{
+				nvrhi::TextureDesc holesDesc = desc;
+				holesDesc.format = nvrhi::Format::R8_UINT;
+				holesDesc.debugName = name + ".Holes";
+				const std::array<TextureSubresourceData, 1> holes = { { { .MipLevel = 0,
+					.ArraySlice = 0,
+					.Data = std::as_bytes(std::span<const uint8_t>(heightfield.Holes)),
+					.RowPitch = static_cast<size_t>(resolution) } } };
+				ENGINE_TRY_ASSIGN(TextureUpload holesUpload, context.Device->GetHostImageUpload().CreateTexture(holesDesc, holes));
+				mirror.Holes = std::move(holesUpload.Texture);
+			}
+			return mirror;
 		}
 
 	}

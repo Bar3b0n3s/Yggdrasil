@@ -109,9 +109,10 @@ namespace Engine {
 	//     Asset/TerrainGeometry.h, and the heights of hole samples are not checked. A field whose every triangle is a hole has
 	//     no surface: Scene's composition makes no terrain collider of it, as for a heightfield that does not load.
 	//   - CellLayers: empty, or (SampleCount - 1)^2 entries row-major, each the terrain layer of a cell (below
-	//     MaxHeightFieldCellLayers): the field takes the eight terrain layer materials (Physics/Private/TerrainLayerMaterial.h),
-	//     so a contact's, a wheel's or the character's sub-shape on it names its cell's layer (PhysicsWorld::GetSubShapeLayer).
-	//     Empty builds the field without materials, exactly as before M54.
+	//     MaxHeightFieldCellLayers): the field's material list holds MaxHeightFieldCellLayers entries (Jolt's default material,
+	//     whose friction Jolt never reads) and each cell's material index is its layer, so a contact's, a wheel's or the
+	//     character's sub-shape on it names its cell's layer (PhysicsWorld::GetSubShapeLayer). Empty builds the field without
+	//     materials, exactly as before M54.
 	struct HeightFieldShapeGeometry
 	{
 		std::vector<float> Heights{};

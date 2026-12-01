@@ -2,10 +2,10 @@
 
 #include "Engine/Scene/PhysicsSystem.h"
 
+#include "Engine/Asset/BuiltinAssets.h"
 #include "Engine/Asset/HeightfieldData.h"
 #include "Engine/Asset/MeshData.h"
 #include "Engine/Asset/TerrainGeometry.h"
-#include "Engine/Asset/BuiltinAssets.h"
 #include "Engine/Physics/PhysicsDiagnostics.h"
 #include "Engine/Scene/Components/MeshColliderComponent.h"
 #include "Engine/Scene/Components/MeshRendererComponent.h"
@@ -514,6 +514,29 @@ namespace Engine {
 			CHECK(PhysicsShape::Create({ .Colliders = { ColliderShapeDescription{ .Geometry = corners } } }).has_value());
 			corners.Holes[0 + 3 * 2] = 1;
 			CHECK_FALSE(PhysicsShape::Create({ .Colliders = { ColliderShapeDescription{ .Geometry = corners } } }).has_value());
+
+			// The W54.1 review's finding 3: holes neither empty nor one a sample, cell layers neither empty nor one a cell, and a
+			// cell layer at or past MaxHeightFieldCellLayers are refused, each as an invalid shape.
+			const auto refusedAsInvalid = [](const HeightFieldShapeGeometry& geometry)
+			{
+				const Result<Ref<const PhysicsShape>> created = PhysicsShape::Create({ .Colliders = { ColliderShapeDescription{ .Geometry = geometry } } });
+				return !created.has_value() && GetPhysicsDiagnosticCode(created.error()) == PhysicsInvalidShapeCode;
+			};
+			HeightFieldShapeGeometry solid = allHoles;
+			solid.Holes.clear();
+			REQUIRE(PhysicsShape::Create({ .Colliders = { ColliderShapeDescription{ .Geometry = solid } } }).has_value());
+			HeightFieldShapeGeometry shortHoles = solid;
+			shortHoles.Holes.assign(8, 0);
+			CHECK(refusedAsInvalid(shortHoles));
+			HeightFieldShapeGeometry layered = solid;
+			layered.CellLayers.assign(4, uint8_t{ MaxHeightFieldCellLayers - 1 });
+			CHECK(PhysicsShape::Create({ .Colliders = { ColliderShapeDescription{ .Geometry = layered } } }).has_value());
+			HeightFieldShapeGeometry shortLayers = solid;
+			shortLayers.CellLayers.assign(3, uint8_t{ 0 });
+			CHECK(refusedAsInvalid(shortLayers));
+			HeightFieldShapeGeometry pastLayers = layered;
+			pastLayers.CellLayers[2] = uint8_t{ MaxHeightFieldCellLayers };
+			CHECK(refusedAsInvalid(pastLayers));
 		}
 
 		// The terrain's body is a body of the physics block like any other (ADR 0028's phase-3 ledger: no block of its own),

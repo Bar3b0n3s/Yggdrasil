@@ -28,6 +28,15 @@
 // Separate vertex entries per set of outputs, as Scene.slang has, since the validation layer reports a vertex output a
 // fragment shader does not read: VSPrepass (with the clip positions of the velocity) for PSPrepass and PSPicking, VSForward
 // for PSForward.
+// Permutation TERRAIN_HOLES = 1 (M54, Docs/Decisions/0074-m54-terrain-for-islands.md decision 3D) is the pipelines of a
+// terrain whose heightfield has holes: the three fragment entries drop a fragment whose triangle holds a hole sample by the
+// full-resolution rule at every level (Common/TerrainSurface.slang's IsTerrainHole of its local XZ), writing a zero
+// SV_Coverage as Scene.slang's ALPHA_MASK does. A terrain without holes keeps the TERRAIN_HOLES = 0 pipelines, whose
+// arithmetic is the one before M54 (and keeps early depth); set 1's t19 (the holes) is declared in both.
+
+#if !defined(TERRAIN_HOLES)
+	#define TERRAIN_HOLES 0
+#endif
 
 #include "Shared/DrawConstants.h"
 #include "Shared/EnvironmentConstants.h"
@@ -101,11 +110,16 @@ Texture2D<float4> LayerNormal0 : register(t6, space1);
 Texture2D<float4> LayerNormal1 : register(t7, space1);
 Texture2D<float4> LayerNormal2 : register(t8, space1);
 Texture2D<float4> LayerNormal3 : register(t9, space1);
+// M54: 1 for a hole sample (GpuHeightfield::Holes, or the pass's 1 x 1 zero texture without holes), both R8_UINT, which the
+// image's declared format matches.
+[vk::image_format("r8ui")]
+Texture2D<uint> Holes : register(t19, space1);
 
 // The forward pass's light loop and the probes' indirect term over the declarations above, as Scene.slang includes them.
 #include "Common/LightLoop.slang"
 #include "Common/Probes.slang"
 #include "Common/Fog.slang"
+#include "Common/TerrainSurface.slang"
 
 struct TerrainVertexInput
 {
@@ -203,13 +217,6 @@ float3 MakePerpendicular(float3 normal)
 {
 	const float3 axis = abs(normal.y) < 0.999 ? float3(0.0, 1.0, 0.0) : float3(1.0, 0.0, 0.0);
 	return normalize(cross(axis, normal));
-}
-
-// The height in metres of sample `sample`, clamped to the heightfield.
-float LoadHeight(int2 sample)
-{
-	const int last = int(Terrain.Resolution) - 1;
-	return Heights.Load(int3(clamp(sample, int2(0, 0), int2(last, last)), 0)) * Terrain.HeightScale;
 }
 
 // The vertex of the draw's chunk: the sample's local position, the heightfield's central-difference normal there and the
@@ -350,6 +357,9 @@ struct TerrainPrepassOutput
 	float2 Normal : SV_Target0;
 	float2 Velocity : SV_Target1;
 	uint2 Roughness : SV_Target2;
+#if TERRAIN_HOLES
+	uint Coverage : SV_Coverage;
+#endif
 };
 
 struct TerrainPickingOutput
@@ -358,7 +368,16 @@ struct TerrainPickingOutput
 	uint EntityId : SV_Target1;
 	float2 Velocity : SV_Target2;
 	uint2 Roughness : SV_Target3;
+#if TERRAIN_HOLES
+	uint Coverage : SV_Coverage;
+#endif
 };
+
+// M54: the coverage of a fragment of the TERRAIN_HOLES pipelines: none on a hole triangle, all of it otherwise.
+uint GetHoleCoverage(float2 localXZ)
+{
+	return IsTerrainHole(localXZ) ? 0u : 0xFFFFFFFFu;
+}
 
 [shader("fragment")]
 TerrainPrepassOutput PSPrepass(TerrainPrepassVertexOutput input, bool isFrontFace : SV_IsFrontFace)
@@ -369,6 +388,9 @@ TerrainPrepassOutput PSPrepass(TerrainPrepassVertexOutput input, bool isFrontFac
 	output.Normal = EncodeOctahedral(SafeNormalize(mul((float3x3)View.View, surface.Normal)));
 	output.Velocity = ComputeMotionVector(input.CurrentClip, input.PreviousClip, View.ViewportSize);
 	output.Roughness = EncodeSpecularInputs(surface, specular);
+#if TERRAIN_HOLES
+	output.Coverage = GetHoleCoverage(input.Surface.LocalXZ);
+#endif
 	return output;
 }
 
@@ -382,6 +404,9 @@ TerrainPickingOutput PSPicking(TerrainPrepassVertexOutput input, bool isFrontFac
 	output.EntityId = Terrain.PickId;
 	output.Velocity = ComputeMotionVector(input.CurrentClip, input.PreviousClip, View.ViewportSize);
 	output.Roughness = EncodeSpecularInputs(surface, specular);
+#if TERRAIN_HOLES
+	output.Coverage = GetHoleCoverage(input.Surface.LocalXZ);
+#endif
 	return output;
 }
 
@@ -398,8 +423,8 @@ float3 GetDebugViewValue(TerrainSurface surface)
 	}
 }
 
-[shader("fragment")]
-float4 PSForward(TerrainVertexOutput input, bool isFrontFace : SV_IsFrontFace) : SV_Target0
+// The forward pass's colour of a point (PSForward's).
+float4 ShadeTerrainForward(TerrainVertexOutput input, bool isFrontFace)
 {
 	const TerrainSurface surface = EvaluateSurface(input, isFrontFace);
 	const TerrainSpecular specular = EvaluateSpecular(surface, input.WorldPosition);
@@ -436,3 +461,27 @@ float4 PSForward(TerrainVertexOutput input, bool isFrontFace : SV_IsFrontFace) :
 		radiance = ApplyFog(radiance, EvaluateViewFog(input.WorldPosition, View.ReflectionView != 0, View.ClipPlane));
 	return float4(radiance, 1.0);
 }
+
+#if TERRAIN_HOLES
+// M54: PSForward's colour, and no coverage on a hole triangle.
+struct TerrainForwardOutput
+{
+	float4 Color : SV_Target0;
+	uint Coverage : SV_Coverage;
+};
+
+[shader("fragment")]
+TerrainForwardOutput PSForward(TerrainVertexOutput input, bool isFrontFace : SV_IsFrontFace)
+{
+	TerrainForwardOutput output;
+	output.Color = ShadeTerrainForward(input, isFrontFace);
+	output.Coverage = GetHoleCoverage(input.LocalXZ);
+	return output;
+}
+#else
+[shader("fragment")]
+float4 PSForward(TerrainVertexOutput input, bool isFrontFace : SV_IsFrontFace) : SV_Target0
+{
+	return ShadeTerrainForward(input, isFrontFace);
+}
+#endif

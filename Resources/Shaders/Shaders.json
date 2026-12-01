@@ -520,7 +520,13 @@
 					"Name": "PSForward",
 					"Stage": "fragment"
 				}
-			]
+			],
+			"Permutations": {
+				"TERRAIN_HOLES": [
+					"0",
+					"1"
+				]
+			}
 		},
 		{
 			"Name": "Text",

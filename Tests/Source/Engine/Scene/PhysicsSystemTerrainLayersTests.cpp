@@ -251,6 +251,78 @@ namespace Engine {
 			CHECK_FALSE(physics.GetSurface(id, glm::vec3(10.0f, 1.0f, 4.0f)).has_value());
 			CHECK(physics.GetSurface(id, glm::vec3(-6.0f, 1.0f, 4.0f)).has_value());
 		}
+
+		// The W54.1 review's finding 1 (ADR 0060's phase-10 ledger, amended for M54's SameGeometry region): a terrain's collider
+		// follows its holes and cell layers written during play, which PhysicsSystem's shape comparison now includes, so the
+		// terrain's Jolt shape is made again. A layer named in play reaches the contacts (a shard struck on the sand slides
+		// farther than one on the unnamed layer) and the character's ground; a heightfield swapped for a same-height copy with a
+		// hole lets a resting crate fall through; a repainted splat map moves the cell layers under the character.
+		TEST_CASE("PhysicsSystem: a terrain's holes and named layers written during play reach its collider")
+		{
+			Test::SceneTestFixture fixture;
+			Test::InMemoryAssetManager assets;
+			PublishIsland(assets);
+			Scene& scene = fixture.GetScene();
+			static_cast<void>(AddIsland(scene, false));
+			AddShard(scene, "OnSand", glm::vec3(6.0f, 0.1f, 2.0f), glm::vec3(0.0f, 0.0f, 5.0f));
+			AddShard(scene, "OnPlain", glm::vec3(4.0f, 0.1f, 28.0f), glm::vec3(5.0f, 0.0f, 0.0f));
+			AddCharacter(scene, "Walker", glm::vec3(12.0f, 0.05f, 6.0f));
+			static_cast<void>(Test::AddBoxBody(scene, "Crate", glm::vec3(22.0f, 0.1f, 12.0f), glm::vec3(0.1f), BodyType::Dynamic));
+			Scope<PlaySession> session = StartIslandSession(fixture, assets);
+			Test::RunTicks(*session, 10);
+			PhysicsSystem& physics = session->GetPhysics();
+			const auto groundLayer = [&session, &physics]
+			{
+				const Result<PhysicsCharacterState> state = physics.GetCharacterState(Test::GetEntityId(session->GetScene(), "/Walker"));
+				REQUIRE(state.has_value());
+				REQUIRE(state->IsGrounded);
+				return state->GroundLayer;
+			};
+			CHECK(groundLayer() == -1);
+
+			// Layer 0 named in play (as a script's write of the Terrain's Layers): the next step's shape carries the cell layers.
+			Entity island = session->GetScene().FindEntityByPath("/Island");
+			REQUIRE(island.IsValid());
+			island.Patch<TerrainComponent>([](TerrainComponent& terrain)
+			{
+				terrain.Layers[0].Surface = "sand";
+				terrain.Layers[0].Friction = 0.1f;
+			});
+			Test::RunTicks(*session, 230);
+			CHECK(physics.GetDiagnostics().empty());
+			const float sand = Test::GetWorldPosition(*session, "/OnSand").z - 2.0f;
+			const float plain = Test::GetWorldPosition(*session, "/OnPlain").x - 4.0f;
+			INFO("sand ", sand, " plain ", plain);
+			CHECK(sand > 1.5f * plain);
+			CHECK(groundLayer() == 0);
+
+			// The heightfield swapped for a same-height copy with a hole under the crate: the crate falls through.
+			const float rested = Test::GetWorldPosition(*session, "/Crate").y;
+			CHECK(rested > 0.05f);
+			CHECK(rested < 0.15f);
+			Ref<HeightfieldData> holed = CreateRef<HeightfieldData>(MakeFlatHeightfield(17));
+			holed->Holes.assign(17 * 17, 0);
+			for (uint32_t z = 5; z <= 7; ++z)
+			{
+				for (uint32_t x = 10; x <= 12; ++x)
+					holed->Holes[x + 17 * z] = 1;
+			}
+			assets.Publish(FieldHandle, holed, "Assets/Terrain/Island.heightfield");
+			Test::RunTicks(*session, 60);
+			CHECK(Test::GetWorldPosition(*session, "/Crate").y < -2.0f);
+
+			// The splat map repainted, sand and rock swapped: the character stands on layer 1's cell.
+			assets.Publish(SplatHandle, Test::MakeSplatTexture(16, 16, [](uint32_t x, uint32_t y)
+			{
+				if (y >= 12)
+					return Test::SplatTexel{ 0, 0, 255, 0 };
+				return x < 8 ? Test::SplatTexel{ 0, 255, 0, 0 } : Test::SplatTexel{ 255, 0, 0, 0 };
+			}),
+				"Assets/Terrain/Island.splat.png");
+			Test::RunTicks(*session, 2);
+			CHECK(groundLayer() == 1);
+			CHECK(physics.GetDiagnostics().empty());
+		}
 	}
 
 }

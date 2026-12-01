@@ -3,9 +3,10 @@
 
 #include "Engine/Physics/Private/PhysicsConversions.h"
 #include "Engine/Physics/Private/PhysicsMassProperties.h"
-#include "Engine/Physics/Private/TerrainLayerMaterial.h"
+#include "Engine/Physics/PhysicsShape.h"
 
 #include <Jolt/Physics/Collision/Shape/CompoundShape.h>
+#include <Jolt/Physics/Collision/Shape/HeightFieldShape.h>
 #include <Jolt/Physics/Collision/Shape/SubShapeIDPair.h>
 
 #include <algorithm>
@@ -14,6 +15,60 @@
 namespace Engine {
 
 	namespace Detail {
+
+		namespace {
+
+			// What a sub-shape ID names below a body's shape (FindSubShapeLeaf): nothing (an ID of no sub-shape), a leaf other
+			// than a height field, or a cell of a height field.
+			enum class SubShapeLeafKind : uint8_t
+			{
+				Invalid,
+				Other,
+				HeightFieldCell,
+			};
+
+			struct SubShapeLeaf
+			{
+				SubShapeLeafKind Kind = SubShapeLeafKind::Invalid;
+				const JPH::HeightFieldShape* Field = nullptr; // the cell's field, for HeightFieldCell
+				uint32_t X = 0;
+				uint32_t Z = 0;
+			};
+
+			// The leaf `subShape` names below `shape`, decoded without any of Jolt's asserts: the ID uses at most the shape's
+			// sub-shape ID bits with every bit above them set (an empty remainder), a compound's names one of its sub-shapes
+			// (ResolveColliderIndex's rule), and the leaf (through the compound, the mass override's wrapper and a mirroring
+			// ScaledShape, which GetLeafShape walks) is a height field whose ID names a cell's triangle within its sample count
+			// (Jolt's padded one, below which HeightFieldShape::GetMaterials and GetMaterial assert), or another shape. The
+			// W54.1 review's finding 4: an ID naming a cell past the field is refused, so no crafted ID reaches Jolt.
+			[[nodiscard]] SubShapeLeaf FindSubShapeLeaf(const JPH::Shape& shape, const JPH::SubShapeID& subShape)
+			{
+				const uint32_t bits = shape.GetSubShapeIDBitsRecursive();
+				if (bits < 32 && (subShape.GetValue() >> bits) != (~uint32_t{ 0 } >> bits))
+					return {};
+				const JPH::Shape& colliders = UnwrapBodyShape(shape);
+				if (colliders.GetType() == JPH::EShapeType::Compound && !static_cast<const JPH::CompoundShape&>(colliders).IsSubShapeIDValid(subShape))
+					return {};
+				JPH::SubShapeID remainder;
+				const JPH::Shape* leaf = shape.GetLeafShape(subShape, remainder);
+				if (leaf == nullptr)
+					return {};
+				if (leaf->GetSubType() != JPH::EShapeSubType::HeightField)
+					return { .Kind = SubShapeLeafKind::Other };
+				const JPH::HeightFieldShape& field = static_cast<const JPH::HeightFieldShape&>(*leaf);
+				// HeightFieldShape's encoding: its ID bits hold (x + z * sample count) * 2 + the cell's triangle.
+				JPH::SubShapeID rest;
+				const uint32_t id = remainder.PopID(field.GetSubShapeIDBitsRecursive(), rest);
+				const uint32_t count = field.GetSampleCount();
+				const uint32_t cell = id >> 1U;
+				const uint32_t x = count != 0 ? cell % count : 0;
+				const uint32_t z = count != 0 ? cell / count : 0;
+				if (!rest.IsEmpty() || count < 2 || x >= count - 1 || z >= count - 1)
+					return {};
+				return { .Kind = SubShapeLeafKind::HeightFieldCell, .Field = &field, .X = x, .Z = z };
+			}
+
+		}
 
 		uint32_t ResolveColliderIndex(const JPH::Shape& shape, const JPH::SubShapeID& subShape, uint32_t singleCollider)
 		{
@@ -41,20 +96,20 @@ namespace Engine {
 
 		bool IsSubShapeIDOf(const JPH::Shape& shape, const JPH::SubShapeID& subShape)
 		{
-			// A valid ID uses at most the shape's sub-shape ID bits, every bit above them set (an empty remainder), and a
-			// compound's names one of its sub-shapes (ResolveColliderIndex's rule).
-			const uint32_t bits = shape.GetSubShapeIDBitsRecursive();
-			if (bits < 32 && (subShape.GetValue() >> bits) != (~uint32_t{ 0 } >> bits))
-				return false;
-			const JPH::Shape& colliders = UnwrapBodyShape(shape);
-			return colliders.GetType() != JPH::EShapeType::Compound || static_cast<const JPH::CompoundShape&>(colliders).IsSubShapeIDValid(subShape);
+			return FindSubShapeLeaf(shape, subShape).Kind != SubShapeLeafKind::Invalid;
 		}
 
 		uint32_t ResolveSubShapeLayer(const JPH::Shape& shape, const JPH::SubShapeID& subShape)
 		{
-			// Jolt's GetMaterial walks the compound, the mass override's wrapper and a mirroring ScaledShape down to the leaf;
-			// a height field names its cell's material, every other leaf its own or the default one.
-			return FindTerrainLayerOfMaterial(shape.GetMaterial(subShape));
+			// The W54.1 review's finding 5: the layer is the cell's material index in a field whose material list has the
+			// MaxHeightFieldCellLayers entries CreateHeightField gives a field with cell layers (PhysicsShape.h), so no material
+			// object of the engine's names it.
+			const SubShapeLeaf leaf = FindSubShapeLeaf(shape, subShape);
+			if (leaf.Kind != SubShapeLeafKind::HeightFieldCell || leaf.Field->GetMaterialList().size() != MaxHeightFieldCellLayers)
+				return NoTerrainLayer;
+			uint8_t layer = 0;
+			leaf.Field->GetMaterials(leaf.X, leaf.Z, 1, 1, &layer, 1);
+			return layer < MaxHeightFieldCellLayers ? layer : NoTerrainLayer;
 		}
 
 		float ResolveGroundFriction(const std::vector<PhysicsBodyRecord>& bodies, const JPH::Body& body, const JPH::SubShapeID& subShape)

@@ -96,7 +96,7 @@ namespace Engine {
 			ValidationContext tooLong;
 			info.Validate(&named, resolve, tooLong);
 			CHECK(tooLong.GetErrorCount() == 1);
-			named.Layers[1].Surface = std::string(1, static_cast<char>(0xFF)); // a lone continuation byte: not UTF-8
+			named.Layers[1].Surface = std::string(1, static_cast<char>(0xFF)); // a 0xFF byte, never valid in UTF-8
 			ValidationContext malformed;
 			info.Validate(&named, resolve, malformed);
 			CHECK(malformed.GetErrorCount() == 1);

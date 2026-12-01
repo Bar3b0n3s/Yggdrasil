@@ -10,7 +10,6 @@
 #include "Engine/Physics/Private/CharacterContactRecorder.h"
 #include "Engine/Physics/Private/PhysicsConversions.h"
 #include "Engine/Physics/Private/PhysicsWorldState.h"
-#include "Engine/Physics/Private/TerrainLayerMaterial.h"
 
 #include <Jolt/Physics/Body/Body.h>
 #include <Jolt/Physics/Body/BodyFilter.h>
@@ -737,8 +736,10 @@ namespace Engine {
 			const State::GroundColliderInfo ground = state.FindGroundCollider(character.GetGroundBodyID(), character.GetGroundSubShapeID());
 			state.GroundBody = Detail::ToBodyHandle(character.GetGroundBodyID());
 			state.GroundCollider = ground.Collider;
-			// M54: Jolt's ground material is the height field cell's terrain layer material, or another one.
-			state.GroundLayer = Detail::FindTerrainLayerOfMaterial(character.GetGroundMaterial());
+			// M54: the terrain layer of the ground's height field cell (Detail::ResolveSubShapeLayer), or none.
+			const JPH::BodyLockRead groundLock(state.World->m_State->System->GetBodyLockInterfaceNoLock(), character.GetGroundBodyID());
+			if (groundLock.SucceededAndIsInBroadPhase())
+				state.GroundLayer = Detail::ResolveSubShapeLayer(*groundLock.GetBody().GetShape(), character.GetGroundSubShapeID());
 			if (!state.IsLightBody(character.GetGroundBodyID()) && ground.SurfaceVelocity.has_value())
 				state.GroundSurfaceVelocity = Utils::AlongGround(*ground.SurfaceVelocity, character.GetGroundNormal(), character.GetUp());
 		}

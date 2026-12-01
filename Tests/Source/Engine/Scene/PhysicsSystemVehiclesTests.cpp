@@ -28,8 +28,8 @@
 #include "Engine/Session/PlaySession.h"
 #include "Support/ExpectLog.h"
 #include "Support/InMemoryAssetManager.h"
-#include "Support/TerrainTestData.h"
 #include "Support/PhysicsTestScene.h"
+#include "Support/TerrainTestData.h"
 #include "Support/TestTimeout.h"
 
 #include <glm/gtc/quaternion.hpp>
@@ -1031,6 +1031,59 @@ namespace Engine {
 			std::array<float, 2> again{};
 			CHECK(run(1, again, layers) == none);
 			CHECK(run(8, again, layers) == none);
+		}
+
+		// The W54.1 review's finding 1: a terrain layer named during play (as a script's write of the Terrain's Layers) reaches
+		// the wheels resting on it at the next step, the terrain's Jolt shape made again with its cell layers.
+		TEST_CASE("PhysicsVehicles: a terrain layer named during play reaches the wheels on it")
+		{
+			static constexpr AssetHandle SplatHandle{ 0x5e7a46u };
+			Test::SceneTestFixture fixture;
+			Scene& scene = fixture.GetScene();
+			Test::InMemoryAssetManager assets;
+			assets.Publish(FlatHandle, CreateRef<HeightfieldData>(MakeFlatHeightfield(9)), "Assets/Terrain/Flat.heightfield");
+			assets.Publish(SplatHandle, Test::MakeSplatTexture(8, 8, [](uint32_t x, uint32_t /*y*/)
+			{
+				return x < 4 ? Test::SplatTexel{ 255, 0, 0, 0 } : Test::SplatTexel{ 0, 255, 0, 0 };
+			}),
+				"Assets/Terrain/Flat.splat.png");
+			Entity lane = scene.CreateEntity("Beach");
+			lane.Patch<TransformComponent>([](TransformComponent& transform)
+			{
+				transform.Translation = glm::vec3(-8.0f, 0.0f, -30.0f);
+			});
+			TerrainComponent terrain;
+			terrain.Heightfield.SetHandle(FlatHandle);
+			terrain.SplatMap.SetHandle(SplatHandle);
+			terrain.Size = glm::vec2(16.0f, 60.0f);
+			terrain.HeightScale = 1.0f;
+			terrain.Layers.resize(2);
+			lane.AddComponent<TerrainComponent>(terrain);
+			lane.AddComponent<TerrainColliderComponent>(TerrainColliderComponent{ .Friction = 0.5f });
+			static_cast<void>(AddBuggy(scene, "OnSand", BuggyOptions{ .Position = glm::vec3(-4.0f, 0.8f, 0.0f) }));
+			Scope<PlaySession> session = StartSession(fixture, &assets);
+			Test::RunTicks(*session, 60);
+			const auto wheelLayers = [&session]
+			{
+				const PhysicsVehicleReport report = GetVehicle(*session, "/OnSand");
+				REQUIRE(report.Wheels.size() == 4);
+				std::array<int32_t, 4> layers{};
+				for (size_t index = 0; index < report.Wheels.size(); ++index)
+				{
+					CHECK(report.Wheels[index].Touching);
+					layers[index] = report.Wheels[index].Layer;
+				}
+				return layers;
+			};
+			CHECK(wheelLayers() == std::array<int32_t, 4>{ -1, -1, -1, -1 });
+			Find(*session, "/Beach").Patch<TerrainComponent>([](TerrainComponent& written)
+			{
+				written.Layers[0].Surface = "sand";
+				written.Layers[0].Friction = 0.3f;
+			});
+			Test::RunTicks(*session, 2);
+			CHECK(wheelLayers() == std::array<int32_t, 4>{ 0, 0, 0, 0 });
+			CHECK(session->GetPhysics().GetDiagnostics().empty());
 		}
 
 		TEST_CASE("PhysicsVehicles: one state reached through two histories steps identically")

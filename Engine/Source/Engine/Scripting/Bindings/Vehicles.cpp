@@ -3,8 +3,8 @@
 
 #include "Engine/Reflection/TypeRegistry.h"
 #include "Engine/Scene/PhysicsSystem.h"
-#include "Engine/Scripting/Private/ScriptSurfaceInfo.h"
 #include "Engine/Scripting/LuaHelpers.h"
+#include "Engine/Scripting/Private/ScriptSurfaceInfo.h"
 #include "Engine/Scripting/ScriptEngine.h"
 #include "Engine/Scripting/ScriptProxy.h"
 

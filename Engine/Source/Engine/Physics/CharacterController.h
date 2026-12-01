@@ -155,7 +155,7 @@ namespace Engine {
 		BodyHandle GroundBody{};
 		uint32_t GroundCollider = 0;
 		// M54 (Docs/Decisions/0074-m54-terrain-for-islands.md decision 3H): the terrain layer of the cell the character stands
-		// on (Jolt's ground material, PhysicsWorld::GetSubShapeLayer's rule), or NoTerrainLayer when not grounded or on
+		// on (its ground sub-shape's, PhysicsWorld::GetSubShapeLayer's rule), or NoTerrainLayer when not grounded or on
 		// anything but a height field with cell layers.
 		uint32_t GroundLayer = NoTerrainLayer;
 	};

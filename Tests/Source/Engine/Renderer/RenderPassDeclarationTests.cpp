@@ -369,8 +369,9 @@ namespace Engine {
 			// (Docs/Decisions/0048-m33-particle-look.md decision 4) and 76 without M26's HdrAdditive, which M33's merge removed
 			// (decision 10); 77 with M42's planar reflections' mip chain (Docs/Decisions/0059-m42-planar-reflections.md decision 3); 88
 			// with M45's sky (its lighting 10, its pass 1; Docs/Decisions/0063-m45-sky-and-time-of-day.md decision 3); 91 with M47's
-			// Water pass (2) and Underwater pass (1) (Docs/Decisions/0065-m47-water.md decision 3).
-			CHECK(GetDeclaredPipelineCount() == 91);
+			// Water pass (2) and Underwater pass (1) (Docs/Decisions/0065-m47-water.md decision 3); 94 with M54's terrain hole
+			// variants (Docs/Decisions/0074-m54-terrain-for-islands.md decision 3D).
+			CHECK(GetDeclaredPipelineCount() == 94);
 		}
 
 		// M21 (C21.2, Docs/Decisions/0032-m21-contract.md decision 22): the Lights2D declaration has its pipeline of the Lights2D
@@ -400,8 +401,8 @@ namespace Engine {
 			CHECK(GetDeclaredPipelineCountOf("QuadBatcher") == 5);
 			CHECK(QuadBatcher::PipelineCount == 5);
 			// 76 since M33's merge (Docs/Decisions/0048-m33-particle-look.md decisions 4 and 10), 77 with M42's mip chain, 88 with
-			// M45's sky, 91 with M47's Water and Underwater passes.
-			CHECK(GetDeclaredPipelineCount() == 91);
+			// M45's sky, 91 with M47's Water and Underwater passes, 94 with M54's terrain hole variants.
+			CHECK(GetDeclaredPipelineCount() == 94);
 			CHECK(GetDeclaredPipelineCountOf("Lights2D") == Lights2DPass::PipelineCount);
 			CHECK(Lights2DPass::GetLayoutDescriptions().size() == Lights2DPass::PipelineCount);
 			CHECK(QuadBatcher::GetLayoutDescriptions().size() == QuadBatcher::PipelineCount);
@@ -436,7 +437,7 @@ namespace Engine {
 			// (decision 10), and M42's 1 (the planar reflections' mip chain, Docs/Decisions/0059-m42-planar-reflections.md decision 3),
 			// M45's 11 (Docs/Decisions/0063-m45-sky-and-time-of-day.md decision 3) and M47's 3 (the Water pass's surfaces and the
 			// Underwater pass, Docs/Decisions/0065-m47-water.md decision 3).
-			static_assert(GetDeclaredPipelineCount() == 91);
+			static_assert(GetDeclaredPipelineCount() == 94);
 			Test::HeadlessGpuFixture gpu;
 			ENGINE_REQUIRE_GPU(gpu);
 			Result<Scope<SceneRendererPipelines>> pipelines = SceneRendererPipelines::Create(gpu.GetDevice(), gpu.GetPipelines());
