@@ -27,6 +27,7 @@
 #include <nlohmann/json.hpp>
 
 #include <algorithm>
+#include <cmath>
 #include <format>
 #include <map>
 #include <optional>
@@ -1044,6 +1045,67 @@ namespace Engine {
 				CHECK(shownEntries[name]["textBounds"] == entries[name]["textBounds"]);
 				CHECK(shownEntries[name]["textOverflows"] == entries[name]["textOverflows"]);
 			}
+		}
+
+		// M58 (Docs/Decisions/0078-m58-ui-rotation-and-masks.md decision 3H): rotation is the chain's sum, corners are where the
+		// turn draws the rectangle (rect stays unturned), mask names the nearest mask's element; the outline's short forms.
+		TEST_CASE("UiMethods: ui.tree reports an element's rotation, its turned corners and its mask")
+		{
+			Test::AutomationFixture setup("UiTreeRotationMask");
+			REQUIRE(setup.Call("edit.batch", ParseUiMethodJson(R"({"label":"Ui","ops":[
+				{"method":"entity.create","params":{"name":"Hud","components":{"UiCanvas":{}}}},
+				{"method":"entity.create","params":{"name":"Dial","parent":{"$ref":"0.entity.id"},"components":{
+					"UiRect":{"AnchorMin":[0,0],"AnchorMax":[0,0],"Position":[100,50],"Size":[40,20]},"UiRotation":{"Angle":90}}}},
+				{"method":"entity.create","params":{"name":"Needle","parent":{"$ref":"1.entity.id"},"components":{
+					"UiRect":{"Size":[10,4]},"UiRotation":{"Angle":45},"UiImage":{}}}},
+				{"method":"entity.create","params":{"name":"Round","parent":{"$ref":"0.entity.id"},"components":{
+					"UiRect":{"AnchorMin":[0,0],"AnchorMax":[0,0],"Pivot":[0,0],"Size":[50,50]},"UiMask":{"Shape":"Ellipse"}}}},
+				{"method":"entity.create","params":{"name":"Dot","parent":{"$ref":"3.entity.id"},"components":{
+					"UiRect":{"Size":[10,10]},"UiImage":{}}}},
+				{"method":"entity.create","params":{"name":"Shape","parent":{"$ref":"0.entity.id"},"components":{
+					"UiRect":{"AnchorMin":[0,0],"AnchorMax":[0,0],"Pivot":[0,0],"Position":[150,0],"Size":[8,8]},"UiImage":{},
+					"UiMask":{"Shape":"Image","ShowGraphic":false}}}},
+				{"method":"entity.create","params":{"name":"Spin","parent":{"$ref":"0.entity.id"},"components":{
+					"UiRect":{"Size":[10,10]},"UiRotation":{"Angle":3e38}}}},
+				{"method":"entity.create","params":{"name":"Spun","parent":{"$ref":"6.entity.id"},"components":{
+					"UiRect":{"Size":[10,10]},"UiRotation":{"Angle":3e38}}}}]})"))
+					.has_value());
+			const Scene& scene = setup.GetEditor().GetScene();
+			Result<Json> listed = setup.Call("ui.tree", Json{ { "format", "Json" }, { "width", 200 }, { "height", 100 } });
+			REQUIRE_MESSAGE(listed.has_value(), listed.error().ToString());
+			std::map<std::string, Json> byName;
+			for (const Json& element : (*listed)["elements"])
+				byName[JsonReader(element["name"]).ReadString().value_or(std::string())] = element;
+			const auto point = [](double x, double y)
+			{
+				return Json::array({ x, y });
+			};
+			// The dial over [80, 120] x [40, 60], turned a quarter turn about its centre (100, 50): rect stays unturned.
+			CHECK(byName["Dial"]["rect"] == Json{ { "x", 80.0 }, { "y", 40.0 }, { "width", 40.0 }, { "height", 20.0 } });
+			CHECK(byName["Dial"]["rotation"] == 90.0);
+			CHECK(byName["Dial"]["corners"] == Json::array({ point(110.0, 30.0), point(110.0, 70.0), point(90.0, 70.0), point(90.0, 30.0) }));
+			CHECK(byName["Dial"]["mask"] == "");
+			// The needle turns with the dial and by its own 45 degrees.
+			CHECK(byName["Needle"]["rotation"] == 135.0);
+			CHECK(byName["Needle"]["corners"].size() == 4);
+			// Unturned: the corners are the rectangle's.
+			CHECK(byName["Round"]["rotation"] == 0.0);
+			CHECK(byName["Round"]["corners"] == Json::array({ point(0.0, 0.0), point(50.0, 0.0), point(50.0, 50.0), point(0.0, 50.0) }));
+			CHECK(byName["Round"]["mask"] == "");
+			CHECK(byName["Dot"]["mask"] == scene.FindEntityByPath("/Hud/Round").GetUUID().ToString());
+			CHECK(byName["Hud"]["corners"].empty());
+			// Two angles of 3e38 sum past a float's range: the sum, in double, is given as its exact remainder of 360, so the
+			// listing stays finite and serializable.
+			CHECK(byName["Spin"]["rotation"] == static_cast<double>(3.0e38f));
+			CHECK(byName["Spun"]["rotation"] == static_cast<double>(static_cast<float>(std::fmod(2.0 * static_cast<double>(3.0e38f), 360.0))));
+
+			Result<Json> text = setup.Call("ui.tree", Json{ { "width", 200 }, { "height", 100 } });
+			REQUIRE(text.has_value());
+			const std::string outline = JsonReader((*text)["text"]).ReadString().value_or(std::string());
+			CHECK(outline.contains("UiRotation(90)"));
+			CHECK(outline.contains("UiRotation(45) UiImage("));
+			CHECK(outline.contains("UiMask(Ellipse)"));
+			CHECK(outline.contains("UiMask(Image, hidden)"));
 		}
 	}
 

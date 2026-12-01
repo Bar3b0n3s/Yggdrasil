@@ -3,6 +3,7 @@
 #include "Engine/Asset/AssetHandle.h"
 #include "Engine/Core/Base.h"
 #include "Engine/Core/Result.h"
+#include "Engine/Renderer/DrawMask.h"
 #include "Engine/Renderer/PassBindingCache.h"
 #include "Engine/Renderer/TextRenderer.h"
 #include "Engine/Renderer/UiDrawList.h"
@@ -32,7 +33,10 @@
 // The pass creates no GPU object of its own: the QuadBatcher and the TextRenderer are SceneRendererPipelines', the textures
 // the GpuResourceCache's mirrors and the font atlases the TextRenderer's, and its binding sets come from the view's
 // PassBindingCaches (SceneRenderer's state), so the recreation protocol covers it through those owners (C18.3's placement
-// rule; "UiPass: a device loss recreates nothing of the pass's own and the UI draws the same image afterwards").
+// rule; "UiPass: a device loss recreates nothing of the pass's own and the UI draws the same image afterwards"). M58: the
+// masked pipelines are the QuadBatcher's and the TextRenderer's, and the mask buffer is SceneRenderer's state, which
+// creates and grows it at the Prepare stage ("UiPass: a device loss recreates the masked pipelines and a turned, masked UI
+// draws the same image afterwards").
 //
 // Deterministic: items in list order; an image's 9-slice patches row-major; a text's glyphs in MeasureText's order (line
 // by line, each line in visual order: C22.3's right-to-left runs reversed, a shaped cluster one glyph or several). Main
@@ -65,6 +69,22 @@
 //     rendered yet, failed) draws the Color.
 //   - The filter (UiPassFilter): a texture view's renderer plans no Screen canvas and no annotation, and every view plans only
 //     the World canvases whose LayerMask shares a bit with its camera's.
+//
+// M58 (Docs/Decisions/0078-m58-ui-rotation-and-masks.md decision 3E; frozen-header changes, appended): turns and masks. Each
+// item is planned in its own frame, as before, and its runs carry its Transform and its nearest mask (UiPassRun::Transform
+// and Mask, an index of UiPassPlan::Masks, the list's masks resolved: a sheet frame's texture rectangle as PlanImage
+// resolves it, a raw image's UvRect; an Image mask whose image does not resolve masks by its rectangle); runs also split
+// where either changes. An unturned, unmasked item's quads, glyphs and runs are exactly those before M58. A World canvas's
+// turned or masked item is not cut on the CPU (exact only for axis-aligned quads): its runs keep its clip within the canvas's
+// rectangle (Clipped, Clip in the canvas's pixels) for the masked pipelines, which test it per fragment.
+// RecordUiPass (decision 3F) draws a turned run's quads and glyphs at their transform's corners (a Screen canvas's unmasked
+// one through Ldr and its scissor, as before), and a masked run, or a World canvas's run kept whole, through the masked
+// twins (QuadBatchTarget::LdrMasked and LdrDepthMasked, the TextRenderer's TextOnTopMasked and TextTestedMasked), each with
+// its DrawMask (Renderer/DrawMask.h): a slot of the view's mask buffer (UiPassInputs::MaskConstants, a range of
+// UiMaskConstantsStride bytes per slot, written once before the first record; the scene renderer's state keeps it and grows
+// it to CountUiMaskRecords of the frame's list, so a steady frame creates nothing) and its Image shape's texture. A run of
+// a degenerate World canvas or of a mask without area draws nothing. Unturned, unmasked UI keeps today's pipelines, scissors
+// and CPU cuts.
 
 namespace Engine {
 
@@ -80,7 +100,8 @@ namespace Engine {
 	// C22.3 (decision 42): the most fonts a text's chain holds (its own font included).
 	inline constexpr size_t MaxUiFontChainLength = 8;
 
-	// One textured quad of a plan, axis-aligned in scene pixels. Texture names the texture asset that RecordUiPass resolves
+	// One textured quad of a plan, axis-aligned in its item's frame (scene or canvas pixels), which its run's Transform turns
+	// (M58). Texture names the texture asset that RecordUiPass resolves
 	// through the GpuResourceCache (a sheet's texture); null samples the QuadBatcher's opaque white texel.
 	struct UiPassQuad
 	{
@@ -113,15 +134,40 @@ namespace Engine {
 		UiPassRunKind Kind = UiPassRunKind::Quads;
 		uint32_t First = 0;
 		uint32_t Count = 0;
-		bool Clipped = false; // Clip is the run's scissor; false: the whole framebuffer
+		// On a Screen canvas Clip is the run's scissor; M58: a World canvas's turned or masked run's clip in its canvas's
+		// pixels, tested per fragment; false: unclipped (the whole framebuffer).
+		bool Clipped = false;
 		UiClipRect Clip{};
 		AssetHandle Font{};                // Glyphs: null is the Default font
 		glm::vec4 Color = glm::vec4(1.0f); // Glyphs: the text's colour
-		// C22.3: UiScreenCanvas, or the World canvas the run's quads or glyphs are in (already clipped on the CPU: Clipped is
-		// false); runs also split where it changes.
+		// C22.3: UiScreenCanvas, or the World canvas the run's quads or glyphs are in (an unturned, unmasked item's quads and
+		// glyphs are already cut on the CPU: Clipped false); runs also split where it changes.
 		uint32_t WorldCanvas = UiScreenCanvas;
+		// M58 (decision 3E; appended): its items' frame to their canvas's pixels (UiDrawItem::Transform), the identity
+		// unturned, and their nearest mask, an index of UiPassPlan::Masks, or UiNoMask; runs also split where either changes. A
+		// World canvas's run with either keeps its items' clip within the canvas (Clipped true, Clip in the canvas's pixels).
+		UiTransform Transform{};
+		uint32_t Mask = UiNoMask;
 
 		bool operator==(const UiPassRun&) const = default;
+	};
+
+	// M58 (decision 3E): a mask of a plan, resolved from a UiDrawMask: its shape, its rectangle Min to Max in its frame mapped
+	// to its canvas's pixels by Transform, and for an Image its texture (a sheet's texture or a raw image's, resolved through
+	// the GpuResourceCache at record) over TexCoordMin to TexCoordMax (a sheet frame's texel edges over its texture's size, or
+	// a raw image's UvRect). An Image mask whose image does not resolve (a missing or failed sheet or texture, a frame the
+	// sheet lacks, a sheet without a texture) is a Rectangle.
+	struct UiPassMask
+	{
+		UiDrawMaskShape Shape = UiDrawMaskShape::Rectangle;
+		glm::vec2 Min = glm::vec2(0.0f);
+		glm::vec2 Max = glm::vec2(0.0f);
+		UiTransform Transform{};
+		AssetHandle Texture{};
+		glm::vec2 TexCoordMin = glm::vec2(0.0f);
+		glm::vec2 TexCoordMax = glm::vec2(1.0f);
+
+		bool operator==(const UiPassMask&) const = default;
 	};
 
 	// A UI draw list ready to record (PlanUiPass).
@@ -138,6 +184,9 @@ namespace Engine {
 		// C22.3 (decision 51; stream W): the list's World canvases (UiDrawList::WorldCanvases), which the runs' and quads'
 		// WorldCanvas index, so RecordUiPass orders them and places their quads and glyphs with their matrices.
 		std::vector<UiWorldCanvas> WorldCanvases{};
+		// M58 (decision 3E; appended): the masks the runs name (UiPassRun::Mask), each list mask a planned item names once, in
+		// the order the items first name them.
+		std::vector<UiPassMask> Masks{};
 
 		bool operator==(const UiPassPlan&) const = default;
 	};
@@ -210,6 +259,11 @@ namespace Engine {
 		// view of a display-encoded image); a quad of an index without an image (past its end, or null) samples the white texel,
 		// so its raw image draws its Color. Empty in a texture view's own renderer.
 		std::span<nvrhi::ITexture* const> TextureViews{};
+		// M58 (decision 3F): the view's mask buffer, a constant buffer of MaskCapacity slots of UiMaskConstantsStride bytes, at
+		// least CountUiMaskRecords of the plan's list; null (capacity 0) when the list masks nothing: a masked run without a
+		// slot draws nothing.
+		nvrhi::IBuffer* MaskConstants = nullptr;
+		uint32_t MaskCapacity = 0;
 	};
 
 	// Records `inputs.Plan`'s runs in order under the caller's stats row ("Ui"): a Quads run through QuadBatcher::Record
@@ -220,8 +274,13 @@ namespace Engine {
 	// C22.3 (stream W): the World canvases' runs first, as the file comment orders them (with a camera only): a Quads run
 	// through QuadBatchTarget::LdrDepth, its quads' corners placed by their canvas's World matrix and ViewProjection as the
 	// transform, without a scissor; a Glyphs run with TextGlyphRun::World. M52: a quad of a texture view samples its image in
-	// `inputs.TextureViews`. Asserts the inputs. Errors: the first error of a record (Gpu); the later runs still record.
+	// `inputs.TextureViews`. M58: the turned and masked runs as the file comment says, their masks' constants written into
+	// `inputs.MaskConstants` first. Asserts the inputs. Errors: the first error of a record (Gpu); the later runs still record.
 	[[nodiscard]] Result<uint32_t> RecordUiPass(nvrhi::ICommandList& commandList, PassBindingCache& quadBindings, PassBindingCache& textBindings,
 		const UiPassInputs& inputs, RenderPassCounters& counters);
+
+	// M58 (decision 3F): the mask buffer's slots a plan of `list` may take: two for each item that names a mask the list holds
+	// or is a turned item of a World canvas (a quads' and a glyphs' mask, the most one item's runs take). Pure.
+	[[nodiscard]] uint32_t CountUiMaskRecords(const UiDrawList& list);
 
 }

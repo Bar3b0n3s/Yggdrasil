@@ -179,6 +179,14 @@ namespace Engine {
 			.Entry(UiCanvasRenderMode::World, "World",
 				"As a rectangle in the world at the canvas entity's transform, depth-tested against the scene, laid out in its own canvas pixels.");
 
+		// M58 (Docs/Decisions/0078-m58-ui-rotation-and-masks.md decision 3A): the shape a UiMask clips to.
+		registry.Enum<UiMaskShape>("UiMaskShape", "The shape a UI mask clips its element's descendants to.")
+			.Entry(UiMaskShape::Rectangle, "Rectangle", "The element's rectangle, turned with it.")
+			.Entry(UiMaskShape::Ellipse, "Ellipse", "The ellipse inscribed in the element's rectangle.")
+			.Entry(UiMaskShape::Image, "Image",
+				"The alpha of the element's own image: its UiImage frame stretched over the rectangle, or its UiRawImage texture over its "
+				"UvRect; without one, the rectangle. The pointer is tested against the rectangle.");
+
 		RegisterComponent<UiCanvasComponent>(registry, "UiCanvas",
 			"The root of a UI tree, laid out over the whole scene image in scene pixels and drawn after the game's text, or, in World mode, "
 			"laid out in its own canvas pixels and drawn as a rectangle in the world.")
@@ -236,6 +244,28 @@ namespace Engine {
 			.Field("ClipChildren", &UiRectComponent::ClipChildren, "Whether the element's descendants are clipped to its rectangle.")
 			.Validate(&Utils::ValidateUiRect)
 			.Generate(&Utils::MakeUiRectValid);
+
+		// M58 (Docs/Decisions/0078-m58-ui-rotation-and-masks.md decision 3A; ADR 0060's phase 10 ledger): after the UiRect.
+		RegisterComponent<UiRotationComponent>(registry, "UiRotation",
+			"Turns a UI element, with its descendants, clockwise on screen about its pivot point.")
+			.Category("Ui")
+			.Version(1)
+			.Requires<UiRectComponent>()
+			.Field("Angle", &UiRotationComponent::Angle,
+				"The turn in degrees, clockwise on screen about the UiRect's pivot point; a child turns with its parent and by its own "
+				"Angle about its own pivot. Hit tests, navigation and drags follow the turned rectangle.",
+				{ .Unit = "deg" });
+
+		RegisterComponent<UiMaskComponent>(registry, "UiMask", "Clips a UI element's descendants, not the element itself, to a shape.")
+			.Category("Ui")
+			.Version(1)
+			.Requires<UiRectComponent>()
+			.Field("Shape", &UiMaskComponent::Shape,
+				"The shape the descendants are clipped to; a descendant takes its nearest mask's shape, and the masks above that one bound "
+				"it by their rectangles.")
+			.Field("ShowGraphic", &UiMaskComponent::ShowGraphic,
+				"Whether the element's own UiImage or UiRawImage draws; false still masks by it and still catches the pointer by its "
+				"RaycastTarget.");
 
 		RegisterComponent<UiImageComponent>(registry, "UiImage", "Draws a sprite sheet frame, or a plain colour, over a UI element's rectangle.")
 			.Category("Ui")

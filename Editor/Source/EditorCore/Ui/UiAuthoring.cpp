@@ -1,6 +1,7 @@
 #include "EditorPCH.h"
 #include "EditorCore/Ui/UiAuthoring.h"
 
+#include "Engine/Scene/UiInteraction.h"
 #include "Engine/Session/PlaySession.h"
 
 #include <algorithm>
@@ -232,7 +233,7 @@ namespace Engine {
 		return result;
 	}
 
-	UUID PickUiElement(const UiLayoutTable& table, glm::vec2 point)
+	UUID PickUiElement(const Scene& scene, const UiLayoutTable& table, glm::vec2 point)
 	{
 		// Outside the scene image (a PixelPerfectCamera's letterbox) nothing is drawn: the milestone review.
 		if (!(point.x >= 0.0f && point.x < static_cast<float>(table.SceneSize.x) && point.y >= 0.0f && point.y < static_cast<float>(table.SceneSize.y)))
@@ -241,15 +242,21 @@ namespace Engine {
 		{
 			if (node->Hidden || Utils::IsUiWorldCanvasElement(table, *node))
 				continue;
-			if (point.x < node->Min.x || point.x >= node->Max.x || point.y < node->Min.y || point.y >= node->Max.y)
-				continue;
-			if (node->Clipped
-				&& (point.x < static_cast<float>(node->Clip.MinX) || point.x >= static_cast<float>(node->Clip.MaxX)
-					|| point.y < static_cast<float>(node->Clip.MinY) || point.y >= static_cast<float>(node->Clip.MaxY)))
+			// M58: the play session's test, through turns and masks.
+			if (!IsUiPointOverNode(scene, table, *node, point))
 				continue;
 			return node->Entity;
 		}
 		return {};
+	}
+
+	glm::vec2 MapUiDragToParentFrame(const UiLayoutTable& table, const UiLayoutNode& node, glm::vec2 delta)
+	{
+		// A top-level element's parent is its canvas, which is no node: its frame is the canvas's, unturned.
+		const UiLayoutNode* parent = FindUiLayoutNode(table, node.Parent);
+		if (parent == nullptr || parent->Transform.IsIdentity())
+			return delta;
+		return glm::vec2(TurnUiVectorToFrame(parent->Transform, glm::dvec2(delta)));
 	}
 
 	glm::uvec2 GetUiPreviewFrameSize(glm::uvec2 gameResolution, const WindowSettings& window)

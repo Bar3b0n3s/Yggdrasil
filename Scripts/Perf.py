@@ -72,11 +72,16 @@ script that creates an entity, destroys the one before and toggles an icon every
 (Assets/Perf/MinimapSpawner.luau), so every frame changes the scene's structure, it prints the ExtractRenderSnapshot
 time a frame (every view's extractions summed) of a 64-frame profiler.capture of a running session with the icons'
 RenderLayer and without it: the cost of re-resolving every static item's render layer after a structural change (ADR
-0071's departure 1, informational, no metric); then (M43, Docs/Decisions/0061-m43-static-scenery.md decision 3 and its
-W43.3 record; the "staticScenery" part) another --headless-game-view editor at 1920 x 1080, with the copy's
-Simulation.MaxEntities raised to 32,768, measures on a generated Assets/Perf/StaticScenery.scene (10,000 pairs of a root
-and its built-in cube or sphere child, a 100 x 100 grid of 2 m under one Static root, so 20,000 static entities in 49
-cells, which a perspective camera sees whole, under a shadowed sun):
+0071's departure 1, informational, no metric); then (M58, Docs/Decisions/0078-m58-ui-rotation-and-masks.md decision 3I)
+without the spawner's script, the minimap made round in the open scene, unsaved: an Ellipse UiMask with its ring image
+in its place, the raw image stretched under it, sixteen icons turned to face out on a circle crossing the ellipse's edge
+and a compass rose that Assets/Perf/RoseTurner.luau turns a degree every tick: ui/RoundMinimap/gpuMs, the Ui row's GPU
+time (the whole UI's, the masked pipelines' records included; budget 0.1 ms); then (M43,
+Docs/Decisions/0061-m43-static-scenery.md decision 3 and its W43.3 record; the "staticScenery" part) another
+--headless-game-view editor at 1920 x 1080, with the copy's Simulation.MaxEntities raised to 32,768, measures on a
+generated Assets/Perf/StaticScenery.scene (10,000 pairs of a root and its built-in cube or sphere child, a 100 x 100
+grid of 2 m under one Static root, so 20,000 static entities in 49 cells, which a perspective camera sees whole, under
+a shadowed sun):
   - staticScenery/20000Entities/cpuMs (budget 2.0 ms, S16's 2 ms for 20,000 static entities in one view): the CPU of a
     tick and of the game view's render, without the state hash or a GPU wait. In a lockstep session, after a rendered
     warm-up, each of 8 play.step calls of 30 ticks with render "None" (no extraction, no render), less the median
@@ -192,6 +197,7 @@ import argparse
 import bisect
 import dataclasses
 import json
+import math
 import re
 import shutil
 import sys
@@ -551,6 +557,29 @@ AUDIO_FILTER_CODE = """for _, group in { "Music", "Sfx", "Ui", "Ambience" } do
 	Audio.SetGroupFilter(group :: AudioGroup, { LowPass = 6000, HighPass = 80 })
 	Audio.SetGroupSend(group :: AudioGroup, 1)
 end"""
+# M58 (Docs/Decisions/0078-m58-ui-rotation-and-masks.md decision 3I; phase 10's ledger: the part look): the round
+# minimap over M52's minimap scene (module docstring), its metric, the row it reads, its icons and its rose's turner.
+ROUND_MINIMAP_METRIC = "ui/RoundMinimap/gpuMs"
+ROUND_MINIMAP_ROW = "Ui"
+ROUND_MINIMAP_ICONS = 16
+# The ring image of the masked element, drawn under the map (its own image, which its mask does not cut).
+ROUND_MINIMAP_RING_COLOR = [0.15, 0.18, 0.22, 1]
+ROUND_MINIMAP_ICON_RADIUS = 0.45  # a share of the minimap's side, from its centre: the icons cross the ellipse's edge
+ROUND_MINIMAP_TURNER = "Assets/Perf/RoseTurner.luau"
+ROUND_MINIMAP_TURNER_SOURCE = """--!strict
+-- Turns the perf minimap's compass rose a degree every tick (Scripts/Perf.py's ui/RoundMinimap/gpuMs), as a game turns
+-- its rose with its camera in the fixed step.
+local RoseTurner = {}
+
+function RoseTurner.OnFixedUpdate(self: ScriptInstance, dt: number)
+	local rotation = self.Entity.UiRotation
+	if rotation ~= nil then
+		rotation.Angle = (rotation.Angle + 1) % 360
+	end
+end
+
+return Script.Define("RoseTurner", RoseTurner)
+"""
 DEVICE_PROBE_TIMEOUT_SECONDS = 120.0
 CALL_TIMEOUT_SECONDS = 120.0
 STEP_TIMEOUT_SECONDS = 600.0
@@ -1114,6 +1143,23 @@ class Capture:
             self.call(client, "entity.update",
                       {"entity": MINIMAP_CAMERA, "components": {"CameraTarget": {"UpdateInterval": MINIMAP_INTERVAL}}})
         return samples
+
+    def round_minimap_cost(self, client: Any) -> None:
+        """ui/RoundMinimap/gpuMs (module docstring), after camera_target_cost on its open scene: without the spawner's
+        script, the minimap made round (round_minimap_ops), unsaved; an engine error or a view without the Ui row's GPU
+        times makes it a warning."""
+        try:
+            self.call(client, "script.write", {"path": ROUND_MINIMAP_TURNER, "source": ROUND_MINIMAP_TURNER_SOURCE})
+            self.call(client, "entity.update", {"entity": MINIMAP_SPAWNER_ENTITY, "removeComponents": ["Script"]})
+            self.call(client, "edit.batch", {"label": "Perf: round minimap", "ops": round_minimap_ops()},
+                      timeout=STEP_TIMEOUT_SECONDS)
+            samples, _ = self.play_samples(client, (ROUND_MINIMAP_ROW,), (ROUND_MINIMAP_ROW,))
+        except (self.engine_client.EngineError, ValueError) as error:
+            detail = (f"{error.method}: {error.detail}" if isinstance(error, self.engine_client.EngineError)
+                      else str(error))
+            self.warnings.append(f"{ROUND_MINIMAP_METRIC}: {detail}; not captured")
+            return
+        self.gpu_metric(ROUND_MINIMAP_METRIC, samples)
 
     def running_zones(self, client: Any, name: str, category: str) -> tuple[list[float], int]:
         """The durations, in ms, of the `category` zones named `name` of a MINIMAP_PROFILE_FRAMES-frame profiler
@@ -2369,6 +2415,38 @@ def minimap_batches() -> list[list[dict[str, Any]]]:
     return [ops[start:start + EDIT_BATCH_OPS] for start in range(0, len(ops), EDIT_BATCH_OPS)]
 
 
+def round_minimap_ops() -> list[dict[str, Any]]:
+    """edit.batch ops that make M52's minimap round (module docstring, decision 3I's workload): Round, an Ellipse UiMask
+    with its ring image in the minimap's place on the Hud, the minimap's raw image moved under it and stretched over it,
+    ROUND_MINIMAP_ICONS icons turned to face out on a circle crossing the ellipse's edge, and the compass rose, which
+    ROUND_MINIMAP_TURNER turns every tick."""
+    stretch = {"AnchorMin": [0, 0], "AnchorMax": [1, 1], "Size": [0, 0]}
+    centre = MINIMAP_SIZE / 2.0
+    radius = ROUND_MINIMAP_ICON_RADIUS * MINIMAP_SIZE
+    ops: list[dict[str, Any]] = [
+        {"method": "entity.create", "params": {"name": "Round", "parent": "/Hud", "components": {
+            "UiRect": {"AnchorMin": [1, 0], "AnchorMax": [1, 0], "Pivot": [1, 0], "Position": [-24, 24],
+                       "Size": [MINIMAP_SIZE, MINIMAP_SIZE]},
+            "UiImage": {"Color": ROUND_MINIMAP_RING_COLOR}, "UiMask": {"Shape": "Ellipse"}}}},
+        {"method": "entity.reparent", "params": {"entity": "/Hud/Minimap", "parent": "/Hud/Round"}},
+        {"method": "entity.update", "params": {"entity": "/Hud/Round/Minimap", "components": {"UiRect": stretch}}},
+    ]
+    for index in range(ROUND_MINIMAP_ICONS):
+        angle = 360.0 * index / ROUND_MINIMAP_ICONS
+        turn = math.radians(angle)
+        position = [round(centre + radius * math.sin(turn), 3), round(centre - radius * math.cos(turn), 3)]
+        ops.append({"method": "entity.create", "params": {"name": f"RoundIcon{index}", "parent": "/Hud/Round",
+                                                          "components": {
+            "UiRect": {"AnchorMin": [0, 0], "AnchorMax": [0, 0], "Pivot": [0.5, 0.5], "Position": position,
+                       "Size": [20, 20]},
+            "UiImage": {"Color": [1, 0.8, 0.2, 1]}, "UiRotation": {"Angle": angle}}}})
+    ops.append({"method": "entity.create", "params": {"name": "Rose", "parent": "/Hud/Round", "components": {
+        "UiRect": {"AnchorMin": [0.5, 0.5], "AnchorMax": [0.5, 0.5], "Pivot": [0.5, 0.5], "Size": [96, 96]},
+        "UiImage": {"Color": [1, 1, 1, 0.6]}, "UiRotation": {},
+        "Script": {"Scripts": [{"Script": ROUND_MINIMAP_TURNER}]}}}})
+    return ops
+
+
 def run_editor(capture: Capture, editor: Path, project_file: Path, renderer: str, user_data: Path, work: Any,
                extra_arguments: tuple[str, ...] = ()) -> None:
     """Starts a headless editor with `renderer` (and `extra_arguments`) on `project_file`, runs `work(client, pid)`
@@ -2469,6 +2547,7 @@ def capture_perf(config: str, output: Path, gpu_optional: bool, console: Console
                     capture.forest_cost(client)
                     capture.water_look_cost(client)
                     capture.camera_target_cost(client)
+                    capture.round_minimap_cost(client)
 
                 run_editor(capture, editor, project_file, renderer, root / "LookUserData", look,
                            ("--headless-game-view",))

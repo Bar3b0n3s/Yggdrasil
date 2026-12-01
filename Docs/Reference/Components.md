@@ -52,6 +52,8 @@ Every component of the type registry, in canonical component order: the order of
 | `TilemapCollider` | Physics2D | Serializable, ScriptVisible, EditorVisible, Removable | The solid cells of a tilemap as 2D colliders: each chunk's solid cells merged into boxes, one static compound without a RigidBody2D. |
 | `UiCanvas` | Ui | Serializable, ScriptVisible, EditorVisible, Removable | The root of a UI tree, laid out over the whole scene image in scene pixels and drawn after the game's text, or, in World mode, laid out in its own canvas pixels and drawn as a rectangle in the world. |
 | `UiRect` | Ui | Serializable, ScriptVisible, EditorVisible, Removable | A UI element's rectangle in its parent's (or its canvas's), in canvas units, x right and y down. |
+| `UiRotation` | Ui | Serializable, ScriptVisible, EditorVisible, Removable | Turns a UI element, with its descendants, clockwise on screen about its pivot point. |
+| `UiMask` | Ui | Serializable, ScriptVisible, EditorVisible, Removable | Clips a UI element's descendants, not the element itself, to a shape. |
 | `UiImage` | Ui | Serializable, ScriptVisible, EditorVisible, Removable | Draws a sprite sheet frame, or a plain colour, over a UI element's rectangle. |
 | `UiRawImage` | Ui | Serializable, ScriptVisible, EditorVisible, Removable | Draws a texture, a camera's texture view or a plain colour over a UI element's rectangle, through a UV rectangle. |
 | `UiText` | Ui | Serializable, ScriptVisible, EditorVisible, Removable | Draws text in a UI element's rectangle, wrapped and aligned in it. |
@@ -1487,6 +1489,48 @@ Script members of `UiRect`:
 | `Pivot` | proxy field | `vector` | read/write | All | The point of the element that Position places, normalized to the element: (0, 0) its top-left corner, (1, 1) its bottom-right. |
 | `Position` | proxy field | `vector` | read/write | All | The pivot's offset from its point in the anchor rectangle, in canvas units, x right and y down. |
 | `Size` | proxy field | `vector` | read/write | All | The element's size in canvas units, added to the anchor rectangle's size (negative values inset stretched anchors); a container's child takes it as its preferred size. |
+
+## UiRotation
+
+Turns a UI element, with its descendants, clockwise on screen about its pivot point.
+
+- Category: Ui
+- Version: 1
+- Flags: Serializable, ScriptVisible, EditorVisible, Removable
+- Requires: `UiRect`
+- Excludes: none
+
+| Field | Type | Default | Range | Unit | Notes | Description |
+|---|---|---|---|---|---|---|
+| `Angle` | `Float` | `0` |  | deg |  | The turn in degrees, clockwise on screen about the UiRect's pivot point; a child turns with its parent and by its own Angle about its own pivot. Hit tests, navigation and drags follow the turned rectangle. |
+
+Script members of `UiRotation`:
+
+| Member | Kind | Signature | Access | Modes | Description |
+|---|---|---|---|---|---|
+| `Angle` | proxy field | `number` | read/write | All | The turn in degrees, clockwise on screen about the UiRect's pivot point; a child turns with its parent and by its own Angle about its own pivot. Hit tests, navigation and drags follow the turned rectangle. |
+
+## UiMask
+
+Clips a UI element's descendants, not the element itself, to a shape.
+
+- Category: Ui
+- Version: 1
+- Flags: Serializable, ScriptVisible, EditorVisible, Removable
+- Requires: `UiRect`
+- Excludes: none
+
+| Field | Type | Default | Range | Unit | Notes | Description |
+|---|---|---|---|---|---|---|
+| `Shape` | `UiMaskShape` | `"Rectangle"` |  |  |  | The shape the descendants are clipped to; a descendant takes its nearest mask's shape, and the masks above that one bound it by their rectangles. |
+| `ShowGraphic` | `Bool` | `true` |  |  |  | Whether the element's own UiImage or UiRawImage draws; false still masks by it and still catches the pointer by its RaycastTarget. |
+
+Script members of `UiMask`:
+
+| Member | Kind | Signature | Access | Modes | Description |
+|---|---|---|---|---|---|
+| `Shape` | proxy field | `UiMaskShape` | read/write | All | The shape the descendants are clipped to; a descendant takes its nearest mask's shape, and the masks above that one bound it by their rectangles. |
+| `ShowGraphic` | proxy field | `boolean` | read/write | All | Whether the element's own UiImage or UiRawImage draws; false still masks by it and still catches the pointer by its RaycastTarget. |
 
 ## UiImage
 
@@ -3374,6 +3418,16 @@ Where a container's children sit along its main axis when they do not fill it.
 | `Start` | At the start: the left edge (Horizontal), the right edge (HorizontalReverse) or the top (Vertical). |
 | `Center` | Centred along the main axis. |
 | `End` | At the end: the right edge (Horizontal), the left edge (HorizontalReverse) or the bottom (Vertical). |
+
+### UiMaskShape
+
+The shape a UI mask clips its element's descendants to.
+
+| Value | Description |
+|---|---|
+| `Rectangle` | The element's rectangle, turned with it. |
+| `Ellipse` | The ellipse inscribed in the element's rectangle. |
+| `Image` | The alpha of the element's own image: its UiImage frame stretched over the rectangle, or its UiRawImage texture over its UvRect; without one, the rectangle. The pointer is tested against the rectangle. |
 
 ### UiScaleMode
 

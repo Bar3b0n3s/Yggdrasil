@@ -9,10 +9,12 @@
 #include "Engine/Core/Log.h"
 #include "Engine/Graphics/GraphicsDevice.h"
 #include "Engine/Graphics/HostImageUpload.h"
+#include "Engine/Renderer/DrawMask.h"
 #include "Engine/Renderer/RenderStats.h"
 #include "Engine/Renderer/SceneTargetFormats.h"
 #include "Engine/Renderer/TextLayout.h"
 #include "Shared/TextVertex.h"
+#include "Shared/UiMaskConstants.h"
 #include "Shared/ViewConstants.h"
 
 #include <algorithm>
@@ -93,6 +95,9 @@ namespace Engine {
 			float Spread = 8.0f;
 			// The draw's scissor in the framebuffer's pixels, inside its extent; nullopt: the whole extent (Record's batches).
 			std::optional<nvrhi::Rect> Scissor{};
+			// M58 (Docs/Decisions/0078-m58-ui-rotation-and-masks.md decision 3F): a masked glyph run's mask (its pipeline a masked
+			// one), borrowed for the record; null unmasked.
+			const DrawMask* Mask = nullptr;
 		};
 
 		// Where a glyph corner goes: the vertex's Position and Corner (Shared/TextVertex.h).
@@ -110,9 +115,17 @@ namespace Engine {
 		// The push constants' slot (TextConstants): NVRHI counts push constants among the constant buffers' slots, which b0
 		// (ViewConstants) takes.
 		constexpr uint32_t TextPushConstantsSlot = 1;
-		// Indices of the two pipelines (GetLayoutDescriptions' order).
+		// Indices of the four pipelines (GetLayoutDescriptions' order): M58's masked twins after the two (decision 3F).
 		constexpr size_t TextTestedPipeline = 0;
 		constexpr size_t TextOnTopPipeline = 1;
+		constexpr size_t TextTestedMaskedPipeline = 2;
+		constexpr size_t TextOnTopMaskedPipeline = 3;
+		static_assert(TextOnTopMaskedPipeline + 1 == TextRenderer::PipelineCount);
+		// M58: the masked layout's registers: the mask image (t1), its sampler (s1) and the mask constants (b2, slot 1 being the
+		// push constants').
+		constexpr uint32_t TextMaskImageSlot = 1;
+		constexpr uint32_t TextMaskSamplerSlot = 1;
+		constexpr uint32_t TextMaskConstantsSlot = 2;
 		// The first capacity of the vertex buffer, in vertices; it doubles until a record fits, up to MaxTextVertices.
 		constexpr size_t InitialTextVertexCapacity = 6 * 1024;
 		// The most vertices one record lays out and draws (TextRenderer.h): 2^20 vertices of 48 bytes, 48 MiB, the vertex
@@ -124,7 +137,9 @@ namespace Engine {
 		// its corners in that order.
 		constexpr std::array<size_t, 6> QuadCornerOrder = { 0, 1, 2, 0, 2, 3 };
 
-		static PipelineLayoutDescription MakeTextDescription(std::string name)
+		// A text pipeline's layout; M58's masked ones add the mask image, its sampler and the mask constants and draw with the
+		// masked entries.
+		static PipelineLayoutDescription MakeTextDescription(std::string name, bool masked)
 		{
 			nvrhi::BindingLayoutDesc layout;
 			layout.visibility = nvrhi::ShaderType::All;
@@ -136,18 +151,28 @@ namespace Engine {
 				nvrhi::BindingLayoutItem::Texture_SRV(0),
 				nvrhi::BindingLayoutItem::Sampler(0),
 			};
-			return {
+			PipelineLayoutDescription description{
 				.Name = std::move(name),
 				.Program = std::string(TextProgram),
-				.Entries = { "VSMain", "PSMain" },
-				.BindingLayouts = { layout },
+				.Entries = { masked ? "VSMasked" : "VSMain", masked ? "PSMasked" : "PSMain" },
+				.BindingLayouts = {},
 				.ConstantBuffers = { { .Set = 0, .Register = 0, .ByteSize = sizeof(ViewConstants) } },
 			};
+			if (masked)
+			{
+				layout.bindings.push_back(nvrhi::BindingLayoutItem::Texture_SRV(TextMaskImageSlot));
+				layout.bindings.push_back(nvrhi::BindingLayoutItem::Sampler(TextMaskSamplerSlot));
+				layout.bindings.push_back(nvrhi::BindingLayoutItem::ConstantBuffer(TextMaskConstantsSlot));
+				description.ConstantBuffers.push_back({ .Set = 0, .Register = TextMaskConstantsSlot, .ByteSize = sizeof(UiMaskConstants) });
+			}
+			description.BindingLayouts = { layout };
+			return description;
 		}
 
 		static std::vector<PipelineLayoutDescription> MakeTextDescriptions()
 		{
-			return { MakeTextDescription("TextTested"), MakeTextDescription("TextOnTop") };
+			return { MakeTextDescription("TextTested", false), MakeTextDescription("TextOnTop", false), MakeTextDescription("TextTestedMasked", true),
+				MakeTextDescription("TextOnTopMasked", true) };
 		}
 
 		static std::vector<nvrhi::VertexAttributeDesc> MakeTextVertexAttributes()
@@ -326,9 +351,10 @@ namespace Engine {
 		// has none yet; each handle is resolved once per Record.
 		[[nodiscard]] const ResolvedFont& ResolveFont(AssetManager& assets, AssetHandle handle);
 		// Batches the vertices added to Staging since `firstVertex`, drawn from the atlas of a font whose FontData::Spread is
-		// `spread`: they extend the last batch when it has the same atlas, spread, pipeline and scissor, and start a new one
-		// otherwise.
-		void AddBatch(nvrhi::ITexture* atlas, float spread, size_t pipeline, size_t firstVertex, const std::optional<nvrhi::Rect>& scissor = std::nullopt);
+		// `spread`: they extend the last batch when it has the same atlas, spread, pipeline, scissor and (M58) mask, and start a
+		// new one otherwise.
+		void AddBatch(nvrhi::ITexture* atlas, float spread, size_t pipeline, size_t firstVertex, const std::optional<nvrhi::Rect>& scissor = std::nullopt,
+			const DrawMask* mask = nullptr);
 		// Uploads Staging (not empty) and draws Batches into `framebuffer`, its whole extent the viewport and each batch clipped
 		// to its scissor, with ViewConstants `viewConstants` and binding sets from `bindings`, inside the debug marker `marker`,
 		// adding the draw calls and triangles to `counters`. Everything that can fail comes before the first command. Errors:
@@ -397,13 +423,14 @@ namespace Engine {
 		return resolved;
 	}
 
-	void TextRenderer::State::AddBatch(nvrhi::ITexture* atlas, float spread, size_t pipeline, size_t firstVertex, const std::optional<nvrhi::Rect>& scissor)
+	void TextRenderer::State::AddBatch(nvrhi::ITexture* atlas, float spread, size_t pipeline, size_t firstVertex, const std::optional<nvrhi::Rect>& scissor,
+		const DrawMask* mask)
 	{
 		const uint32_t count = static_cast<uint32_t>(Staging.size() - firstVertex);
 		if (count == 0)
 			return;
 		if (!Batches.empty() && Batches.back().Atlas == atlas && Batches.back().Spread == spread && Batches.back().Pipeline == pipeline
-			&& Batches.back().Scissor == scissor)
+			&& Batches.back().Scissor == scissor && Batches.back().Mask == mask)
 		{
 			Batches.back().VertexCount += count;
 			return;
@@ -413,7 +440,8 @@ namespace Engine {
 			.FirstVertex = static_cast<uint32_t>(firstVertex),
 			.VertexCount = count,
 			.Spread = spread,
-			.Scissor = scissor });
+			.Scissor = scissor,
+			.Mask = mask });
 	}
 
 	Status TextRenderer::State::Submit(nvrhi::ICommandList& commandList, PassBindingCache& bindings, nvrhi::IFramebuffer& framebuffer, nvrhi::IBuffer& viewConstants,
@@ -439,6 +467,9 @@ namespace Engine {
 			VertexCapacity = capacity;
 		}
 		nvrhi::IBindingLayout& layout = *Pipelines[Utils::TextTestedPipeline].BindingLayouts[0];
+		// M58: a masked batch's set adds its mask's image (the atlas in its place for a shape without one, its value unread),
+		// the atlas sampler for it and its constants' range.
+		nvrhi::IBindingLayout& maskedLayout = *Pipelines[Utils::TextTestedMaskedPipeline].BindingLayouts[0];
 		std::vector<nvrhi::IBindingSet*> sets;
 		sets.reserve(Batches.size());
 		for (const TextBatch& batch : Batches)
@@ -450,7 +481,15 @@ namespace Engine {
 				nvrhi::BindingSetItem::Texture_SRV(0, batch.Atlas),
 				nvrhi::BindingSetItem::Sampler(0, Sampler),
 			};
-			ENGINE_TRY_ASSIGN(nvrhi::IBindingSet * set, WithContext(bindings.GetOrCreate(*Device, desc, layout), std::string(context)));
+			if (batch.Mask != nullptr)
+			{
+				desc.bindings.push_back(nvrhi::BindingSetItem::Texture_SRV(Utils::TextMaskImageSlot, batch.Mask->Image != nullptr ? batch.Mask->Image : batch.Atlas));
+				desc.bindings.push_back(nvrhi::BindingSetItem::Sampler(Utils::TextMaskSamplerSlot, Sampler));
+				desc.bindings.push_back(nvrhi::BindingSetItem::ConstantBuffer(Utils::TextMaskConstantsSlot, batch.Mask->Constants,
+					nvrhi::BufferRange(batch.Mask->Offset, UiMaskConstantsStride)));
+			}
+			ENGINE_TRY_ASSIGN(nvrhi::IBindingSet * set,
+				WithContext(bindings.GetOrCreate(*Device, desc, batch.Mask != nullptr ? maskedLayout : layout), std::string(context)));
 			sets.push_back(set);
 		}
 
@@ -504,14 +543,19 @@ namespace Engine {
 		State& state = *renderer->m_State;
 		state.Device = &device;
 		std::vector<PipelineLayoutDescription> descriptions = Utils::MakeTextDescriptions();
-		// Both pipelines share one binding layout, so one binding set per atlas and view serves both.
+		// Both pipelines share one binding layout, so one binding set per atlas and view serves both; M58's masked twins share
+		// theirs.
 		ENGINE_TRY_ASSIGN(const std::vector<nvrhi::BindingLayoutHandle> sharedLayouts,
 			WithContext(pipelines.CreateBindingLayouts(descriptions[Utils::TextTestedPipeline]), "while creating the text pipelines"));
+		ENGINE_TRY_ASSIGN(const std::vector<nvrhi::BindingLayoutHandle> maskedLayouts,
+			WithContext(pipelines.CreateBindingLayouts(descriptions[Utils::TextTestedMaskedPipeline]), "while creating the text pipelines"));
 		for (size_t index = 0; index < descriptions.size(); ++index)
 		{
-			const bool depthTested = index == Utils::TextTestedPipeline;
+			const bool depthTested = index == Utils::TextTestedPipeline || index == Utils::TextTestedMaskedPipeline;
+			const bool masked = index == Utils::TextTestedMaskedPipeline || index == Utils::TextOnTopMaskedPipeline;
 			ENGINE_TRY_ASSIGN(GraphicsPipeline pipeline,
-				WithContext(pipelines.CreateGraphicsPipeline(Utils::MakeTextSpecification(std::move(descriptions[index]), depthTested, sharedLayouts)),
+				WithContext(pipelines.CreateGraphicsPipeline(
+								Utils::MakeTextSpecification(std::move(descriptions[index]), depthTested, masked ? maskedLayouts : sharedLayouts)),
 					"while creating the text pipelines"));
 			state.Pipelines.push_back(std::move(pipeline));
 		}
@@ -570,6 +614,12 @@ namespace Engine {
 			const bool world = run.World.has_value();
 			if (world && !Utils::IsFinite(*run.World))
 				continue;
+			// M58 (Docs/Decisions/0078-m58-ui-rotation-and-masks.md decision 3E): a masked run needs its constants; a turned
+			// run's glyph corners are placed by its transform first.
+			ENGINE_CORE_ASSERT(run.Mask == nullptr || run.Mask->Constants != nullptr, "a masked glyph run needs its mask's constants");
+			if (run.Mask != nullptr && run.Mask->Constants == nullptr)
+				continue;
+			const bool turned = !run.Transform.IsIdentity();
 			const nvrhi::Rect scissor = Utils::ClipGlyphScissor(world ? std::nullopt : run.Scissor, width, height);
 			if (scissor.maxX <= scissor.minX || scissor.maxY <= scissor.minY)
 				continue;
@@ -584,12 +634,17 @@ namespace Engine {
 			const size_t firstVertex = state.Staging.size();
 			for (const TextPixelGlyph& glyph : inputs.Glyphs.subspan(run.FirstGlyph, run.GlyphCount))
 			{
-				const std::array<glm::vec2, 4> corners = {
+				std::array<glm::vec2, 4> corners = {
 					glyph.Min,
 					glm::vec2(glyph.Max.x, glyph.Min.y),
 					glyph.Max,
 					glm::vec2(glyph.Min.x, glyph.Max.y),
 				};
+				if (turned)
+				{
+					for (glm::vec2& corner : corners)
+						corner = run.Transform.Apply(corner);
+				}
 				const std::array<glm::vec2, 4> texCoords = {
 					glyph.AtlasMin,
 					glm::vec2(glyph.AtlasMax.x, glyph.AtlasMin.y),
@@ -618,7 +673,10 @@ namespace Engine {
 				continue;
 			}
 			// The colour is per vertex, so consecutive runs of one atlas, one pipeline and one scissor draw together.
-			state.AddBatch(font.Atlas, font.Font->Spread, world ? Utils::TextTestedPipeline : Utils::TextOnTopPipeline, firstVertex, scissor);
+			const size_t pipeline = run.Mask != nullptr ? (world ? Utils::TextTestedMaskedPipeline : Utils::TextOnTopMaskedPipeline)
+				: world                                 ? Utils::TextTestedPipeline
+														: Utils::TextOnTopPipeline;
+			state.AddBatch(font.Atlas, font.Font->Spread, pipeline, firstVertex, scissor, run.Mask);
 			++drawn;
 		}
 

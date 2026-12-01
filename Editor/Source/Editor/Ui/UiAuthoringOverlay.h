@@ -30,8 +30,12 @@ namespace Engine {
 	//     scales), drawn as it goes, and submits one entity.update of its UiRect (Position and Size) at the release, with the
 	//     revision the drag started at (ifRevision), so a drag is one undo step and a scene changed meanwhile refuses it.
 	//     Escape, a read-only editor or the element leaving the layout cancels the drag without a write.
+	// M58 (Docs/Decisions/0078-m58-ui-rotation-and-masks.md decision 3H): a turned element (UiRotation on it or an ancestor) is
+	// outlined by its turned corners (GetUiNodeCorners) and picked by its turned rectangle; selected, it takes the Move handle
+	// only, over its turned rectangle, the pointer's move turned into its parent's frame (MapUiDragToParentFrame), and is
+	// resized in the inspector; an unturned element is outlined and handled exactly as before.
 	// Every action goes through EditorActions, so the overlay needs no parity exemption; ui.tree reports the rectangles it
-	// shows. No snapping, guides, alignment, rotation or scale (Backlog §6). Main thread inside ImGui; it keeps only UI state
+	// shows. No snapping, guides, alignment or scale (Backlog §6). Main thread inside ImGui; it keeps only UI state
 	// and ids across frames, never an entity or component pointer.
 	class UiAuthoringOverlay
 	{

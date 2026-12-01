@@ -90,9 +90,9 @@ COMPONENT_ORDER = [
     "MassProperties",
     "AudioSource", "AudioListener", "AudioSourceEffects", "AudioReverbZone",
     "Script", "SpriteRenderer", "SpriteAnimator", "PixelPerfectCamera", "Light2D", "TilemapRenderer", "RigidBody2D",
-    "BoxCollider2D", "CircleCollider2D", "PolygonCollider2D", "TilemapCollider", "UiCanvas", "UiRect", "UiImage",
-    "UiRawImage", "UiText", "UiLayout", "UiLayoutElement", "UiButton", "UiToggle", "UiSlider", "UiScrollView",
-    "UiTextInput",
+    "BoxCollider2D", "CircleCollider2D", "PolygonCollider2D", "TilemapCollider", "UiCanvas", "UiRect", "UiRotation",
+    "UiMask", "UiImage", "UiRawImage", "UiText", "UiLayout", "UiLayoutElement", "UiButton", "UiToggle", "UiSlider",
+    "UiScrollView", "UiTextInput",
     "Animator", "SkinnedMesh", "BoneAttachment", "AnimatorIk", "ParticleEmitter", "ParticleLook", "IrradianceVolume",
     "ReflectionProbe", "PlanarReflection", "Terrain", "TerrainCollider", "Foliage", "MaterialParameters", "Fog",
     "Navigation", "NavModifier", "NavLink",
@@ -1245,6 +1245,13 @@ return Script.Define("Jumper", Jumper)
                      "RootMotion": "None"},
         "AnimatorIk": {"Limbs": [limb], "LookAt": look_at, "Ground": ground, "PelvisOffset": 0,
                        "LookDirection": [0, 0, 0]}}))
+
+    # M58 (Docs/Decisions/0078-m58-ui-rotation-and-masks.md decision 3G): an Image mask on an element with no image to
+    # mask by: it masks by its rectangle.
+    item = fixture("UI_MASK_INVALID")
+    item.entities.append(entity("e000000000000003", "Hud", {"Transform": transform(), "UiCanvas": {}}))
+    item.entities.append(entity("e000000000000004", "Minimap", {
+        "Transform": transform(), "UiRect": ui_rect(), "UiMask": {"Shape": "Image"}}, parent="e000000000000003"))
 
     return fixtures
 

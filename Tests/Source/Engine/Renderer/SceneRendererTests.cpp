@@ -472,9 +472,10 @@ namespace Engine {
 			// vectors', ADR 0048 decision 4; M26's quads' HdrAdditive 1 for the additive particles was removed at M33's merge,
 			// decision 10) + planar reflections 1 (M42: the mip chain, ADR 0059 decision 3) + the sky's lighting 10 (its relight's 1
 			// among them) and the Sky pass 1 (M45, ADR 0063 decision 3) + water 3 (M47: the surface, the surface with EntityId and
-			// the underwater view, ADR 0065 decision 3). Each material debug view adds its 9 forward variants the first time it
-			// renders, 45 for the five.
-			static_assert(SceneRendererPipelines::StartupPipelineCount == 91);
+			// the underwater view, ADR 0065 decision 3) + the masked UI twins 4 (M58: the quads' LdrMasked and LdrDepthMasked, the
+			// text's two, ADR 0078 decision 3F). Each material debug view adds its 9 forward variants the first time it renders, 45
+			// for the five.
+			static_assert(SceneRendererPipelines::StartupPipelineCount == 95);
 			Test::HeadlessGpuFixture gpu;
 			ENGINE_REQUIRE_GPU(gpu);
 			Test::AssetTestFixture assets;
@@ -482,8 +483,8 @@ namespace Engine {
 				GpuResourceCache cache(gpu.GetDevice(), assets.GetManager());
 				Result<Scope<SceneRendererPipelines>> pipelines = SceneRendererPipelines::Create(gpu.GetDevice(), gpu.GetPipelines());
 				REQUIRE_MESSAGE(pipelines.has_value(), pipelines.error().ToString());
-				CHECK((*pipelines)->GetPipelineCount() == 91);
-				CHECK(SceneRendererPipelines::GetLayoutDescriptions().size() == 91);
+				CHECK((*pipelines)->GetPipelineCount() == 95);
+				CHECK(SceneRendererPipelines::GetLayoutDescriptions().size() == 95);
 				Result<Scope<SceneRenderer>> renderer = SceneRenderer::Create(gpu.GetDevice(), **pipelines, cache, assets.GetManager(),
 					{ .Width = 16, .Height = 16 });
 				REQUIRE_MESSAGE(renderer.has_value(), renderer.error().ToString());
@@ -494,13 +495,13 @@ namespace Engine {
 					snapshot.DebugView = view;
 					static_cast<void>(RenderToImage(gpu.GetDevice(), **renderer, snapshot));
 				}
-				CHECK((*pipelines)->GetPipelineCount() == 91 + 5 * SceneRendererPipelines::DebugViewPipelineCount);
+				CHECK((*pipelines)->GetPipelineCount() == 95 + 5 * SceneRendererPipelines::DebugViewPipelineCount);
 				// EnsureDebugView, which Render called, has no effect for Lit or for a view that exists.
 				const Status lit = (*pipelines)->EnsureDebugView(RenderDebugView::Lit);
 				const Status existing = (*pipelines)->EnsureDebugView(RenderDebugView::Albedo);
 				CHECK(lit.has_value());
 				CHECK(existing.has_value());
-				CHECK((*pipelines)->GetPipelineCount() == 91 + 5 * SceneRendererPipelines::DebugViewPipelineCount);
+				CHECK((*pipelines)->GetPipelineCount() == 95 + 5 * SceneRendererPipelines::DebugViewPipelineCount);
 			}
 			gpu.GetDevice().RunGarbageCollection();
 		}

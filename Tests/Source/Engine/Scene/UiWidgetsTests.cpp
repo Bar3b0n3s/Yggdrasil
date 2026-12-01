@@ -5,6 +5,7 @@
 #include "Engine/Scene/Components/UiButtonComponent.h"
 #include "Engine/Scene/Components/UiCanvasComponent.h"
 #include "Engine/Scene/Components/UiRectComponent.h"
+#include "Engine/Scene/Components/UiRotationComponent.h"
 #include "Engine/Scene/Components/UiScrollViewComponent.h"
 #include "Engine/Scene/Components/UiSliderComponent.h"
 #include "Engine/Scene/Components/UiToggleComponent.h"
@@ -415,6 +416,47 @@ namespace Engine {
 			CHECK(positionOf(outer) == glm::vec2(0.0f, 180.0f));
 			table = ComputeUiLayout(scene, glm::uvec2(200, 600));
 			CHECK(FindUiLayoutNode(table, big.GetUUID())->Min.y == FindUiLayoutNode(table, inner.GetUUID())->Min.y);
+		}
+
+		// M58 (Docs/Decisions/0078-m58-ui-rotation-and-masks.md decision 3C): a horizontal slider turned a quarter turn about its
+		// centre runs down the screen, so the pointer's y sets it and its x does not; a vertical scroll view turned a quarter
+		// turn scrolls with the pointer's move along x, its own axis turned.
+		TEST_CASE("UiWidgets: a turned slider follows the pointer along its own axis, and a turned scroll view drags along its own")
+		{
+			Test::SceneTestFixture fixture;
+			Scene& scene = fixture.GetScene();
+			Entity canvas = AddWidgetCanvas(scene);
+			// [100, 200] x [100, 120], its pivot point the centre (150, 110): turned, its Min edge at y = 60, its Max at 160.
+			Entity slider = AddWidgetElement(scene, "Slider", canvas, glm::vec2(150.0f, 110.0f), glm::vec2(100.0f, 20.0f));
+			slider.GetComponent<UiRectComponent>().Pivot = glm::vec2(0.5f);
+			slider.AddComponent<UiSliderComponent>(UiSliderComponent{ .Max = 10.0f });
+			slider.AddComponent<UiRotationComponent>(UiRotationComponent{ .Angle = 90.0f });
+			const UiLayoutTable table = ComputeUiLayout(scene, glm::uvec2(400, 300));
+
+			std::vector<UiEvent> events;
+			SetUiSliderFromPointer(scene, table, slider.GetUUID(), glm::vec2(150.0f, 135.0f), events);
+			CHECK(slider.GetComponent<UiSliderComponent>().Value == 7.5f);
+			SetUiSliderFromPointer(scene, table, slider.GetUUID(), glm::vec2(140.0f, 85.0f), events);
+			CHECK(slider.GetComponent<UiSliderComponent>().Value == 2.5f);
+			// Along the screen's x, across the turned slider: the value stays.
+			SetUiSliderFromPointer(scene, table, slider.GetUUID(), glm::vec2(155.0f, 85.0f), events);
+			CHECK(slider.GetComponent<UiSliderComponent>().Value == 2.5f);
+			SetUiSliderFromPointer(scene, table, slider.GetUUID(), glm::vec2(150.0f, 60.0f), events);
+			CHECK(slider.GetComponent<UiSliderComponent>().Value == 0.0f);
+
+			// The vertical scroll view of MakeScrollViewScene turned a quarter turn clockwise about its top-left corner: its
+			// content's +y runs towards the screen's -x.
+			Test::SceneTestFixture listFixture;
+			Scene& listScene = listFixture.GetScene();
+			const ScrollViewScene ui = MakeScrollViewScene(listScene);
+			ui.View.AddComponent<UiRotationComponent>(UiRotationComponent{ .Angle = 90.0f });
+			const UiLayoutTable listTable = ComputeUiLayout(listScene, glm::uvec2(400, 200));
+			// A drag 60 pixels left that began at 160 follows the content back by 60.
+			DragUiScrollView(listScene, listTable, ui.View.GetUUID(), glm::vec2(0.0f, 160.0f), glm::vec2(-60.0f, 0.0f), events);
+			CHECK(ui.View.GetComponent<UiScrollViewComponent>().ScrollPosition == glm::vec2(0.0f, 100.0f));
+			// A drag down the screen is across its axis: the position stays at the start.
+			DragUiScrollView(listScene, listTable, ui.View.GetUUID(), glm::vec2(0.0f, 160.0f), glm::vec2(0.0f, 60.0f), events);
+			CHECK(ui.View.GetComponent<UiScrollViewComponent>().ScrollPosition == glm::vec2(0.0f, 160.0f));
 		}
 	}
 

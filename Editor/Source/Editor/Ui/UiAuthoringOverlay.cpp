@@ -9,6 +9,7 @@
 #include "Engine/Scene/Entity.h"
 #include "Engine/Scene/RenderExtraction.h"
 #include "Engine/Scene/Scene.h"
+#include "Engine/Scene/UiInteraction.h"
 #include "Engine/Scene/UiLayout.h"
 #include "Engine/Session/PlaySession.h"
 
@@ -115,10 +116,27 @@ namespace Engine {
 		};
 		ImDrawList& drawList = *ImGui::GetWindowDrawList();
 		const float uiScale = Utils::EditorUiScale();
+		// M58 (Docs/Decisions/0078-m58-ui-rotation-and-masks.md decision 3H): a turned element's outline is its turned rectangle,
+		// four corners in panel pixels; an unturned one's the rectangle as before.
+		const auto addTurnedOutline = [&drawList, &toPanel](const std::array<glm::vec2, 4>& corners, ImU32 color, float thickness)
+		{
+			std::array<ImVec2, 4> points{};
+			for (size_t index = 0; index < corners.size(); ++index)
+			{
+				const glm::vec2 point = toPanel(corners[index]);
+				points[index] = ImVec2(point.x, point.y);
+			}
+			drawList.AddQuad(points[0], points[1], points[2], points[3], color, thickness);
+		};
 		for (const UiLayoutNode& node : table.Nodes)
 		{
 			if (node.Hidden || isWorldElement(node))
 				continue;
+			if (!node.Transform.IsIdentity())
+			{
+				addTurnedOutline(GetUiNodeCorners(node), IM_COL32(255, 255, 255, 96), 1.0f);
+				continue;
+			}
 			const glm::vec2 min = toPanel(node.Min);
 			const glm::vec2 max = toPanel(node.Max);
 			drawList.AddRect(ImVec2(min.x, min.y), ImVec2(max.x, max.y), IM_COL32(255, 255, 255, 96));
@@ -150,11 +168,19 @@ namespace Engine {
 		glm::vec2 selectedMin(0.0f);
 		glm::vec2 selectedMax(0.0f);
 		std::optional<UiRectHandle> handle;
+		// M58 (decision 3H): a turned element takes the Move handle only, over its turned rectangle; it is resized in the
+		// inspector.
+		const bool turned = selected != nullptr && !selected->Transform.IsIdentity();
 		if (selected != nullptr)
 		{
 			selectedMin = toPanel(selected->Min);
 			selectedMax = toPanel(selected->Max);
-			if (editable)
+			if (editable && turned)
+			{
+				if (IsUiPointOverNode(*scene, table, *selected, MapViewPointToScenePoint(output, MapUiPreviewPointToScene(frame, mouse))))
+					handle = UiRectHandle::Move;
+			}
+			else if (editable)
 				handle = FindUiRectHandle(selectedMin, selectedMax, mouse, grab);
 		}
 
@@ -196,10 +222,19 @@ namespace Engine {
 		if (m_Drag && ImGui::IsMousePosValid())
 			m_Drag->Pointer = mouse;
 		std::optional<UiRectComponent> dragged;
+		// M58: a turned element's turned corners, moved by the drag's scene-pixel delta while it drags.
+		std::array<glm::vec2, 4> turnedCorners{};
+		if (turned)
+			turnedCorners = GetUiNodeCorners(*selected);
 		if (m_Drag && m_Drag->Started)
 		{
-			const glm::vec2 delta = (m_Drag->Pointer - m_Drag->PressPoint) / (frame.Scale * outputScale * m_Drag->CanvasScale);
+			// M58: the pointer's move, in scene pixels, turned into the parent element's frame, where Position moves the pivot.
+			const glm::vec2 sceneDelta = (m_Drag->Pointer - m_Drag->PressPoint) / (frame.Scale * outputScale);
+			const glm::vec2 delta = turned ? MapUiDragToParentFrame(table, *selected, sceneDelta) / m_Drag->CanvasScale
+										   : (m_Drag->Pointer - m_Drag->PressPoint) / (frame.Scale * outputScale * m_Drag->CanvasScale);
 			dragged = DragUiRect(m_Drag->Start, m_Drag->StartSize, m_Drag->Handle, delta);
+			for (glm::vec2& corner : turnedCorners)
+				corner += sceneDelta;
 			// Where the dragged rectangle lies: its size and Position changed by what the drag changed, the pivot point moving
 			// with Position (UiRectComponent.h's rule), in scene pixels and then panel pixels.
 			const glm::vec2 sizeChange = dragged->Size - m_Drag->Start.Size;
@@ -212,8 +247,11 @@ namespace Engine {
 		if (selected != nullptr)
 		{
 			const ImU32 accent = IM_COL32(255, 196, 64, 255);
-			drawList.AddRect(ImVec2(selectedMin.x, selectedMin.y), ImVec2(selectedMax.x, selectedMax.y), accent, 0.0f, 0, 2.0f);
-			if (editable)
+			if (turned)
+				addTurnedOutline(turnedCorners, accent, 2.0f);
+			else
+				drawList.AddRect(ImVec2(selectedMin.x, selectedMin.y), ImVec2(selectedMax.x, selectedMax.y), accent, 0.0f, 0, 2.0f);
+			if (editable && !turned)
 			{
 				const glm::vec2 centre = (selectedMin + selectedMax) * 0.5f;
 				const std::array<glm::vec2, 8> handles = { selectedMin, glm::vec2(centre.x, selectedMin.y), glm::vec2(selectedMax.x, selectedMin.y),
@@ -245,7 +283,7 @@ namespace Engine {
 			}
 			else if (m_Click)
 			{
-				const UUID picked = PickUiElement(table, MapViewPointToScenePoint(output, MapUiPreviewPointToScene(frame, *m_Click)));
+				const UUID picked = PickUiElement(*scene, table, MapViewPointToScenePoint(output, MapUiPreviewPointToScene(frame, *m_Click)));
 				Json entities = Json::array();
 				if (picked.IsValid())
 					entities.push_back(picked.ToString());

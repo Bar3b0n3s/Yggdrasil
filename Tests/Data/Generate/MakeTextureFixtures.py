@@ -16,6 +16,7 @@ The fixtures (paths relative to Tests/Data/Assets/Textures), each exercising one
   Palette.png    6 x 6, 4-bit palette with a tRNS chunk (transparent entries)
   Deep.png       3 x 2, 16-bit RGB (reduced to the high byte)
   Normal.png     8 x 8, 8-bit RGB tangent-space normal map of a dome (for the NormalMap usage)
+  MaskShape.png  64 x 64, 8-bit RGBA, a four-pointed star in its alpha (M58's Image mask, UiMask Shape Image)
   Photo.jpg      16 x 16, baseline JPEG, YCbCr 4:4:4, quality 90
   GreyPhoto.jpg  8 x 8, baseline JPEG, one greyscale component
   Baseline.jpeg  16 x 8, baseline JPEG, YCbCr 4:4:4, quality 90, with the .jpeg extension (its own source format row)
@@ -145,6 +146,20 @@ def make_normal() -> bytes:
         length = math.sqrt(dx * dx + dy * dy + dz * dz)
         return tuple(math.floor((component / length * 0.5 + 0.5) * 255.0 + 0.5) for component in (dx, dy, dz))
     return png(8, 8, 8, 2, pack_rows(8, 8, texel))
+
+
+def make_mask_shape() -> bytes:
+    """A four-pointed star in the alpha channel over a warm white, opaque inside and clear outside with an eight-unit
+    ramp at its edge (M58, Docs/Decisions/0078-m58-ui-rotation-and-masks.md decision 3J). Integers only: a texel's
+    centre (2 x + 1, 2 y + 1) in half texels, its distances dx, dy to the centre lines through (64, 64), and the star's
+    edge dx + dy + 3 min(dx, dy) between 52 and 60 in those units."""
+    def texel(x: int, y: int) -> Pixel:
+        dx = abs(2 * x + 1 - 64)
+        dy = abs(2 * y + 1 - 64)
+        edge = dx + dy + 3 * min(dx, dy)
+        alpha = 255 if edge <= 52 else 0 if edge >= 60 else (60 - edge) * 255 // 8
+        return (250, 236, 200, alpha)
+    return png(64, 64, 8, 6, pack_rows(64, 64, texel))
 
 
 def make_truncated() -> bytes:
@@ -435,6 +450,7 @@ FIXTURES: dict[str, Callable[[], bytes]] = {
     "Palette.png": make_palette,
     "Deep.png": make_deep,
     "Normal.png": make_normal,
+    "MaskShape.png": make_mask_shape,
     "Photo.jpg": make_photo,
     "GreyPhoto.jpg": make_grey_photo,
     "Baseline.jpeg": make_baseline_jpeg,

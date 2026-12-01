@@ -31,6 +31,8 @@
 		"AudioReverbZone": 1,
 		"Script": 2,
 		"UiRect": 1,
+		"UiRotation": 1,
+		"UiMask": 1,
 		"UiRawImage": 1,
 		"Animator": 1,
 		"AnimatorIk": 1,
@@ -683,6 +685,13 @@
 					"Position": [16, 16],
 					"Size": [256, 256],
 					"ClipChildren": false
+				},
+				"UiRotation": {
+					"Angle": -37.5
+				},
+				"UiMask": {
+					"Shape": "Ellipse",
+					"ShowGraphic": false
 				},
 				"UiRawImage": {
 					"Texture": null,

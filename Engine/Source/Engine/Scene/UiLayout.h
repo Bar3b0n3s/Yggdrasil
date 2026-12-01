@@ -7,6 +7,7 @@
 
 #include <glm/glm.hpp>
 
+#include <array>
 #include <cstddef>
 #include <cstdint>
 #include <vector>
@@ -52,10 +53,29 @@
 //     (the scene's simulated pose; render extraction draws it at the render pose). A Screen canvas below a World canvas's
 //     element starts a canvas of its own over the scene image, as before, and a World canvas below a Screen canvas's
 //     element one of its own in the world.
-// Only IEEE-exact operations (+, -, *, /, comparisons, floor, ceil) in float on the components' values: a deterministic scene gives
-// the identical table in every configuration (Roadmap M22's acceptance, "UI layout tables are byte-identical across
-// configurations"). No asset access: rectangles never follow their content (decision 6), so layout needs no font.
-// Scene is on the simulation path's lint scope (§4.12). Main thread, like the scene (§4.11).
+// M58's turns and masks (Docs/Decisions/0078-m58-ui-rotation-and-masks.md decision 3B; frozen-header changes, appended):
+//   - An element's Min and Max are placed exactly as above, in its parent's rectangle: the unturned rectangle, in its
+//     element's frame. UiLayoutNode::Transform maps that frame to its canvas's pixels: its parent's transform (the identity
+//     for a top-level element) turned clockwise by its own UiRotation's Angle about its pivot point (Min + Pivot * (Max -
+//     Min)), so a child turns with its parent. Its turn is the sum of its chain's angles, each reduced to [0, 360) degrees
+//     (std::fmod, exact) and the sum reduced again; a whole number of quarter turns takes exact 0 and +-1 for its sine and
+//     cosine, any other angle DetMath::SinCos of its radians, once per node. An element without a UiRotation keeps its
+//     parent's transform as is, and a chain without one takes the identity and the code path before M58, so its node is
+//     byte-identical with that of M22's layout.
+//   - Bounds (BoundsMin, BoundsMax): the box of the element's four turned corners; its rectangle unturned. Visible tests the
+//     bounds in place of the rectangle, and every clipping element (ClipChildren, a scroll view, a text input, and a UiMask
+//     of any shape) hands its descendants the intersection of its bounds' pixels with its own clip.
+//   - The nearest mask (UiLayoutNode::Mask): an element whose clip a box cannot express, the nearest above the node in its
+//     canvas: a UiMask of shape Ellipse or Image, or a clipping element (a Rectangle UiMask included) whose turn is oblique
+//     (not a whole number of quarter turns). An axis-aligned Rectangle UiMask clips exactly as ClipChildren does, through
+//     the box. The masks above the nearest bound the node by their boxes alone (the clip).
+//   - PixelSnap snaps Min and Max as before; turned corners are where the turn puts them. A container places its children by
+//     their unturned rectangles.
+// Only IEEE-exact operations (+, -, *, /, comparisons, floor, ceil, std::fmod) in float on the components' values, and
+// DetMath for a turn's sine and cosine: a deterministic scene gives the identical table in every configuration (Roadmap
+// M22's acceptance, "UI layout tables are byte-identical across configurations"). No asset access: rectangles never follow
+// their content (decision 6), so layout needs no font. Scene is on the simulation path's lint scope (§4.12). Main thread,
+// like the scene (§4.11).
 
 namespace Engine {
 
@@ -74,12 +94,19 @@ namespace Engine {
 		glm::vec2 Max = glm::vec2(0.0f);
 		bool Clipped = false; // Clip holds; false: no clipping ancestor
 		UiClipRect Clip{};
-		// Its rectangle, clipped and inside the scene image (a World canvas's element: inside its canvas's rectangle, (0, 0) to
-		// SceneSize), covers a pixel, and it is not Hidden.
+		// Its rectangle (M58: its bounds), clipped and inside the scene image (a World canvas's element: inside its canvas's
+		// rectangle, (0, 0) to SceneSize), covers a pixel, and it is not Hidden.
 		bool Visible = false;
 		// C22.2 (decision 26): inside an off toggle's Graphic subtree, so neither drawn, hit nor focusable (never Visible);
 		// C22.3 (decision 48): or inside a text input's Placeholder subtree while the input's Text is not empty.
 		bool Hidden = false;
+		// M58 (decision 3B; appended, see the file comment): Min and Max's frame to its canvas's pixels, the identity without a
+		// turn on it or an ancestor; the box of its four turned corners in its canvas's pixels (Min and Max unturned); and the
+		// element whose mask shapes it, null for none.
+		UiTransform Transform{};
+		glm::vec2 BoundsMin = glm::vec2(0.0f);
+		glm::vec2 BoundsMax = glm::vec2(0.0f);
+		UUID Mask{};
 
 		bool operator==(const UiLayoutNode&) const = default;
 	};
@@ -147,6 +174,18 @@ namespace Engine {
 
 	// The node of `entity` in `table`, or nullptr. Linear in the table's size.
 	[[nodiscard]] const UiLayoutNode* FindUiLayoutNode(const UiLayoutTable& table, UUID entity);
+
+	// M58 (Docs/Decisions/0078-m58-ui-rotation-and-masks.md decision 3H): `node`'s rectangle's top-left, top-right,
+	// bottom-right and bottom-left corners where its Transform puts them, in its canvas's pixels (its Min and Max themselves
+	// unturned). ui.tree's corners and the editor's turned outlines. Pure.
+	[[nodiscard]] std::array<glm::vec2, 4> GetUiNodeCorners(const UiLayoutNode& node);
+
+	// M58 (decision 3C): the canvas-pixel vector `vector` in the frame of `transform`, by the transpose of its rotation (the
+	// rotation's inverse), in double; MapUiPointToFrame maps the canvas-pixel point `point` there, `transform`'s Offset taken
+	// off first. The one inverse that hit tests (UiInteraction.h), the widgets' pointers and moves (UiWidgets.h) and the
+	// editor's drags share. Pure.
+	[[nodiscard]] glm::dvec2 TurnUiVectorToFrame(const UiTransform& transform, glm::dvec2 vector);
+	[[nodiscard]] glm::dvec2 MapUiPointToFrame(const UiTransform& transform, glm::vec2 point);
 
 	// The canvas `canvas` in `table`, or nullptr. Linear in the canvas count.
 	[[nodiscard]] const UiCanvasLayout* FindUiCanvasLayout(const UiLayoutTable& table, UUID canvas);

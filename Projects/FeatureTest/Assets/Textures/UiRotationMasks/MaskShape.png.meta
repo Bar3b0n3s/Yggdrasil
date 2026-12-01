@@ -1,0 +1,14 @@
+{
+	"Format": "AssetMeta",
+	"Version": 1,
+	"Handle": "ef5476520c0d0080",
+	"Type": "Texture",
+	"Importer": "Texture",
+	"ImporterVersion": 2,
+	"Settings": {
+		"Usage": "Color",
+		"GenerateMips": false,
+		"Compression": "None"
+	},
+	"SubAssets": []
+}

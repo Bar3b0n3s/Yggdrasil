@@ -105,7 +105,17 @@ namespace Engine {
 	// that canvas's own pixels, not the frame's; the Editor's authoring overlay likewise outlines, and gives the rect tool's
 	// handles to, Screen canvases' elements only. A World canvas is placed by its entity's Transform (the scene view's
 	// gizmo), and its elements are edited in the inspector or with entity.update, ui.tree reporting their rectangles.
-	[[nodiscard]] UUID PickUiElement(const UiLayoutTable& table, glm::vec2 point);
+	// M58 (Docs/Decisions/0078-m58-ui-rotation-and-masks.md decision 3C): `table` is a layout of `scene`, and an element is
+	// over the point by the play session's rule (IsUiPointOverNode, Scene/UiInteraction.h): its turned rectangle, its clip
+	// and its nearest mask's shape.
+	[[nodiscard]] UUID PickUiElement(const Scene& scene, const UiLayoutTable& table, glm::vec2 point);
+
+	// M58 (Docs/Decisions/0078-m58-ui-rotation-and-masks.md decision 3H): a drag of `delta` scene pixels on `node`, a node of
+	// `table`, as the move of its pivot in its parent element's frame, where UiRect's Position is: the delta turned by the
+	// transpose of the parent's rotation (unchanged for a top-level element, whose frame is its canvas's), so a turned
+	// element's Move follows the pointer. The preview gives a turned element the Move handle only (it is resized in the
+	// inspector) and outlines it by its turned corners (GetUiNodeCorners, Scene/UiLayout.h). Pure.
+	[[nodiscard]] glm::vec2 MapUiDragToParentFrame(const UiLayoutTable& table, const UiLayoutNode& node, glm::vec2 delta);
 
 	// The game frame the UI preview shows (decision 33): the Game view's fixed resolution (`gameResolution`, viewport.setOptions'
 	// gameResolution) when it is set, else the project's window size (GetDeterministicViewSize(window), every deterministic

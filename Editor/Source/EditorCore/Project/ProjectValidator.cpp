@@ -84,6 +84,7 @@
 #include "Engine/Scene/StaticScenery.h"
 #include "Engine/Scene/SubSceneValidation.h"
 #include "Engine/Scene/TerrainValidation.h"
+#include "Engine/Scene/UiMaskValidation.h"
 #include "Engine/Scene/WaterValidation.h"
 #include "Engine/Scripting/ScriptAssetLoads.h"
 #include "Engine/Session/PlayInput.h"
@@ -282,6 +283,10 @@ namespace Engine {
 			// M57 (Scene/AnimatorIk.h, Docs/Decisions/0077-m57-ik-and-additive-layers.md decision 3H), appended in train order (ADR
 			// 0060's phase 10 ledger: after M52's codes, the first of phase 10's), an array of its own (AnimatorIkDiagnosticCodes).
 			AnimationIkInvalidCode,
+			// M58 (Scene/UiMaskValidation.h, Docs/Decisions/0078-m58-ui-rotation-and-masks.md decision 3G), appended in train order
+			// (ADR 0060's phase 10 ledger: after M57's ANIMATION_IK_INVALID, before M54's two), an array of its own
+			// (UiMaskDiagnosticCodes).
+			UiMaskInvalidCode,
 		};
 
 		// The documentation of every code, in ValidatorCodes order (M14, ADR 0022 decision 10): Docs/Reference/Validation.md, the
@@ -661,6 +666,10 @@ namespace Engine {
 				"or eyes without a Head; what it names is left animated.",
 				"Name the joints exactly as Animator:GetJointNames lists them, set Ground.Pelvis to the hips, declare the layer in Physics.Layers "
 				"with project.setSettings, or set LookAt.Head." },
+			ValidationCodeInfo{ UiMaskInvalidCode, "Warning", false,
+				"A UiMask of shape Image is on an element with no image to mask by (no UiImage or UiRawImage, a UiImage without a Sheet, a "
+				"UiRawImage without a Texture or showing a Camera): it masks by its rectangle.",
+				"Give the element a UiImage with a Sheet or a UiRawImage with a Texture, or set UiMask.Shape to Rectangle or Ellipse." },
 		};
 
 		// The code documentation lists exactly the codes, in order.
@@ -1756,6 +1765,20 @@ namespace Engine {
 			}
 		}
 
+		// The UI mask check of §13.7 (M58, Scene/UiMaskValidation.h): UI_MASK_INVALID. Not fixable.
+		static void CheckUiMasks(const CheckedScene& checked, std::vector<CollectedDiagnostic>& diagnostics)
+		{
+			for (UiMaskSceneIssue& issue : FindUiMaskIssues(*checked.Target))
+			{
+				DiagnosticSite site;
+				site.File = checked.File;
+				site.Entity = FormatOptionalUUID(issue.Entity);
+				site.Component = std::move(issue.Component);
+				site.Field = std::move(issue.Field);
+				diagnostics.push_back(MakeDiagnostic(issue.Code, issue.Severity, std::move(issue.Message), site, std::move(issue.Hint), false));
+			}
+		}
+
 		static Status CheckRenderScene(const EditorContext& editor, const CheckedScene& checked, std::vector<CollectedDiagnostic>& diagnostics)
 		{
 			// M52 (the W52.1 review's finding 2): with the project's render layers, the list the scene's views extract with.
@@ -2066,6 +2089,8 @@ namespace Engine {
 			CheckFoliage(editor, checked, diagnostics);
 			// M52 (ADR 0060's phase-9 ledger: after CheckWater and the earlier phase 9 landers' checks).
 			CheckCameraTargets(editor, checked, diagnostics);
+			// M58 (phase 10's ledger: after CheckCameraTargets, the phase's only new call).
+			CheckUiMasks(checked, diagnostics);
 			return CheckRenderScene(editor, checked, diagnostics);
 		}
 

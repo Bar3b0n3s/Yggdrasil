@@ -35,6 +35,7 @@
 #include "Shared/ShadowProbeConstants.h"
 #include "Shared/SkinningConstants.h"
 #include "Shared/SsrConstants.h"
+#include "Shared/UiMaskConstants.h"
 #include "Shared/Private/SceneDataViewConstants.h"
 #include "Shared/Private/SelectionPassConstants.h"
 #include "Shared/Private/UpscaleConstants.h"
@@ -877,6 +878,26 @@ namespace Engine {
 				},
 				.Program = "Water",
 				.Entry = "VSSurface",
+			},
+			// M58 (Docs/Decisions/0078-m58-ui-rotation-and-masks.md decision 3F): the masked UI pipelines' constants, read by both
+			// programs' masked entries (the Quad program's at b2).
+			{
+				.Name = "UiMaskConstants",
+				.Size = sizeof(UiMaskConstants),
+				.Fields = {
+					ENGINE_TEST_SHARED_FIELD(UiMaskConstants, MaskX),
+					ENGINE_TEST_SHARED_FIELD(UiMaskConstants, MaskY),
+					ENGINE_TEST_SHARED_FIELD(UiMaskConstants, CanvasX),
+					ENGINE_TEST_SHARED_FIELD(UiMaskConstants, CanvasY),
+					ENGINE_TEST_SHARED_FIELD(UiMaskConstants, ClipRect),
+					ENGINE_TEST_SHARED_FIELD(UiMaskConstants, ImageRect),
+					ENGINE_TEST_SHARED_FIELD(UiMaskConstants, Shape),
+					ENGINE_TEST_SHARED_FIELD(UiMaskConstants, Padding0),
+					ENGINE_TEST_SHARED_FIELD(UiMaskConstants, Padding1),
+					ENGINE_TEST_SHARED_FIELD(UiMaskConstants, Padding2),
+				},
+				.Program = "Quad",
+				.Entry = "PSLdrMasked",
 			},
 		};
 	}

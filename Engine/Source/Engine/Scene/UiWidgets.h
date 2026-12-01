@@ -41,7 +41,8 @@ namespace Engine {
 
 	// Sets the slider `slider` to the value at `pointer` (scene pixels) along its slide rectangle from its Min edge
 	// (UiSliderComponent.h), writing it as read and raising ValueChanged (HasNumber, Number: the new value) when it
-	// differs from the value as read before.
+	// differs from the value as read before. M58: a turned slide rectangle measures `pointer` in its own frame
+	// (MapUiPointToFrame, UiLayout.h), so the value follows the pointer along the slider's turned axis.
 	void SetUiSliderFromPointer(Scene& scene, const UiLayoutTable& table, UUID slider, glm::vec2 pointer, std::vector<UiEvent>& events);
 
 	// A navigation press while `slider` is focused: a direction along its Direction (Left or Right when Horizontal or
@@ -67,7 +68,8 @@ namespace Engine {
 
 	// A pointer drag of `scrollView` that began with its ScrollPosition at `start`: the position becomes start - (the
 	// pointer's move since the drag began, in scene pixels, over the canvas's Scale), clamped and written, raising Scroll
-	// when it changed.
+	// when it changed. M58: a turned scroll view takes the move turned into its own frame (TurnUiVectorToFrame,
+	// UiLayout.h), so it drags along its own axes.
 	void DragUiScrollView(Scene& scene, const UiLayoutTable& table, UUID scrollView, glm::vec2 start, glm::vec2 pointerMove, std::vector<UiEvent>& events);
 
 	// A navigation press while the Focusable `scrollView` is focused: a direction along a scrolling axis (Up or Down when

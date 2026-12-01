@@ -52,8 +52,9 @@ namespace Engine {
 			// decision 3B) 76, then M52's CameraTarget, CameraLayers, RenderLayer and UiRawImage
 			// (Docs/Decisions/0071-m52-camera-targets-and-render-layers.md decision 3A) 80; phase 10's in train order: M56's
 			// AudioSourceEffects and AudioReverbZone (Docs/Decisions/0076-m56-audio-effects-and-ambience.md decision 3F) 82,
-			// then M57's AnimatorIk (Docs/Decisions/0077-m57-ik-and-additive-layers.md decision 3C) 83.
-			static_assert(BuiltinComponents::Size == 83);
+			// then M57's AnimatorIk (Docs/Decisions/0077-m57-ik-and-additive-layers.md decision 3C) 83, then M58's UiRotation and
+			// UiMask (Docs/Decisions/0078-m58-ui-rotation-and-masks.md decision 3A) 85.
+			static_assert(BuiltinComponents::Size == 85);
 			size_t count = 0;
 			ForEachType(BuiltinComponents{}, [&count]<typename T>()
 			{
@@ -902,6 +903,8 @@ namespace Engine {
 				// M22 (Docs/Decisions/0033-m22-contract.md decision 2), after M21's categories (landing order).
 				"UiCanvas",
 				"UiRect",
+				"UiRotation", // M58, after the UiRect
+				"UiMask",
 				"UiImage",
 				"UiRawImage", // M52, after the UiImage
 				"UiText",

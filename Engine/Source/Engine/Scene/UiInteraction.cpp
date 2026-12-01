@@ -9,6 +9,7 @@
 #include "Engine/Scene/Components/UiButtonComponent.h"
 #include "Engine/Scene/Components/UiCanvasComponent.h"
 #include "Engine/Scene/Components/UiImageComponent.h"
+#include "Engine/Scene/Components/UiMaskComponent.h"
 #include "Engine/Scene/Components/UiRawImageComponent.h"
 #include "Engine/Scene/Components/UiScrollViewComponent.h"
 #include "Engine/Scene/Components/UiSliderComponent.h"
@@ -96,17 +97,40 @@ namespace Engine {
 			return (image != nullptr && image->RaycastTarget) || (raw != nullptr && raw->RaycastTarget) || (text != nullptr && text->RaycastTarget);
 		}
 
-		// Whether `point` lies in the node's rectangle (Min <= p < Max on both axes) and, when it is Clipped, in its clip.
-		static bool IsUiPointOverNode(const UiLayoutNode& node, glm::vec2 point)
+		// Whether `point` lies in the rectangle [min, max) on both axes; M58: of a turned frame, `point` mapped into it
+		// (MapUiPointToFrame, UiLayout.h).
+		static bool IsUiPointInRect(const UiTransform& transform, glm::vec2 min, glm::vec2 max, glm::vec2 point)
 		{
-			if (!(node.Min.x <= point.x && point.x < node.Max.x && node.Min.y <= point.y && point.y < node.Max.y))
-				return false;
-			if (!node.Clipped)
+			if (transform.IsIdentity())
+				return min.x <= point.x && point.x < max.x && min.y <= point.y && point.y < max.y;
+			const glm::dvec2 frame = MapUiPointToFrame(transform, point);
+			return static_cast<double>(min.x) <= frame.x && frame.x < static_cast<double>(max.x) && static_cast<double>(min.y) <= frame.y
+				&& frame.y < static_cast<double>(max.y);
+		}
+
+		// M58: whether `point` lies inside the shape of the mask element `element` of `table`: its turned rectangle, and for an
+		// Ellipse UiMask the ellipse inscribed in it, ((2 q - (min + max)) / (max - min))^2 summed below 1, compared through
+		// products in double. An element the table does not hold bounds nothing.
+		static bool IsUiPointInMask(const Scene& scene, const UiLayoutTable& table, UUID element, glm::vec2 point)
+		{
+			const UiLayoutNode* mask = FindUiLayoutNode(table, element);
+			if (mask == nullptr)
 				return true;
-			const double x = point.x;
-			const double y = point.y;
-			return static_cast<double>(node.Clip.MinX) <= x && x < static_cast<double>(node.Clip.MaxX) && static_cast<double>(node.Clip.MinY) <= y
-				&& y < static_cast<double>(node.Clip.MaxY);
+			if (!IsUiPointInRect(mask->Transform, mask->Min, mask->Max, point))
+				return false;
+			const ConstEntity entity = scene.FindEntityByID(element);
+			const UiMaskComponent* component = entity.IsValid() ? entity.TryGetComponent<UiMaskComponent>() : nullptr;
+			if (component == nullptr || component->Shape != UiMaskShape::Ellipse)
+				return true;
+			const glm::dvec2 frame = mask->Transform.IsIdentity() ? glm::dvec2(point) : MapUiPointToFrame(mask->Transform, point);
+			const glm::dvec2 min(mask->Min);
+			const glm::dvec2 max(mask->Max);
+			const glm::dvec2 offset = 2.0 * frame - (min + max);
+			const glm::dvec2 size = max - min;
+			const double x = offset.x * size.y;
+			const double y = offset.y * size.x;
+			const double area = size.x * size.y;
+			return x * x + y * y < area * area;
 		}
 
 		// The nearest element at or above `node`, within its canvas (UiLayoutNode::Parent), that holds a widget; null when
@@ -138,9 +162,11 @@ namespace Engine {
 			return {};
 		}
 
+		// The node's centre in its canvas's pixels; M58: where its transform puts its rectangle's centre.
 		static glm::vec2 GetUiNodeCentre(const UiLayoutNode& node)
 		{
-			return (node.Min + node.Max) * 0.5f;
+			const glm::vec2 centre = (node.Min + node.Max) * 0.5f;
+			return node.Transform.IsIdentity() ? centre : node.Transform.Apply(centre);
 		}
 
 		// C22.3 (decision 50): HitTestUi's rule within one canvas of the table: the last pointer target of its node range over
@@ -153,7 +179,7 @@ namespace Engine {
 			for (size_t index = last; index > first; --index)
 			{
 				const UiLayoutNode& node = table.Nodes[index - 1];
-				if (!IsUiPointOverNode(node, point) || !IsUiPointerTarget(scene, node))
+				if (!IsUiPointOverNode(scene, table, node, point) || !IsUiPointerTarget(scene, node))
 					continue;
 				return UiHit{ .Target = node.Entity, .Widget = FindUiWidgetAtOrAbove(scene, table, node) };
 			}
@@ -246,6 +272,21 @@ namespace Engine {
 	{
 		const UiLayoutNode* node = element.IsValid() ? FindUiLayoutNode(table, element) : nullptr;
 		return node != nullptr && Utils::IsUiFocusableNode(scene, *node);
+	}
+
+	bool IsUiPointOverNode(const Scene& scene, const UiLayoutTable& table, const UiLayoutNode& node, glm::vec2 point)
+	{
+		if (!Utils::IsUiPointInRect(node.Transform, node.Min, node.Max, point))
+			return false;
+		if (node.Clipped)
+		{
+			const double x = point.x;
+			const double y = point.y;
+			if (!(static_cast<double>(node.Clip.MinX) <= x && x < static_cast<double>(node.Clip.MaxX) && static_cast<double>(node.Clip.MinY) <= y
+					&& y < static_cast<double>(node.Clip.MaxY)))
+				return false;
+		}
+		return !node.Mask.IsValid() || Utils::IsUiPointInMask(scene, table, node.Mask, point);
 	}
 
 	UiHit HitTestUi(const Scene& scene, const UiLayoutTable& table, glm::vec2 point)

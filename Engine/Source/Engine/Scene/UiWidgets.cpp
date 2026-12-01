@@ -134,14 +134,17 @@ namespace Engine {
 			const UiLayoutNode* parent = FindUiLayoutNode(table, part->Parent);
 			area = parent != nullptr ? parent : node;
 		}
+		// M58 (Docs/Decisions/0078-m58-ui-rotation-and-masks.md decision 3C): a turned slide rectangle measures the pointer in
+		// its own frame, the transpose of its turn applied to the pointer's offset from its transform's.
+		const glm::vec2 point = area->Transform.IsIdentity() ? pointer : glm::vec2(MapUiPointToFrame(area->Transform, pointer));
 		// t along the slide rectangle from its Min edge (the left one when Horizontal, the bottom one when Vertical, the right one
 		// when HorizontalReverse, M38), clamped to [0, 1]; a rectangle without length along the direction gives 0. The ends map to
 		// Min and Max exactly.
 		const bool vertical = component->Direction == UiLayoutDirection::Vertical;
 		const float length = vertical ? area->Max.y - area->Min.y : area->Max.x - area->Min.x;
-		const float along = component->Direction == UiLayoutDirection::Horizontal ? pointer.x - area->Min.x
-			: vertical                                                            ? area->Max.y - pointer.y
-																				  : area->Max.x - pointer.x;
+		const float along = component->Direction == UiLayoutDirection::Horizontal ? point.x - area->Min.x
+			: vertical                                                            ? area->Max.y - point.y
+																				  : area->Max.x - point.x;
 		const float t = length > 0.0f ? std::max(0.0f, std::min(along / length, 1.0f)) : 0.0f;
 		UiSliderComponent target = *component;
 		target.Value = t >= 1.0f ? component->Max : component->Min + t * (component->Max - component->Min);
@@ -309,8 +312,11 @@ namespace Engine {
 		std::vector<UiEvent>& events)
 	{
 		const std::optional<UiScrollViewTarget> target = Utils::FindUiScrollViewTarget(scene, table, scrollView);
-		if (target.has_value())
-			Utils::MoveUiScrollPosition(*target, start - pointerMove / target->Scale, events);
+		if (!target.has_value())
+			return;
+		// M58 (decision 3C): a turned scroll view drags along its own axes, the pointer's move turned into its frame.
+		const glm::vec2 move = target->Node->Transform.IsIdentity() ? pointerMove : glm::vec2(TurnUiVectorToFrame(target->Node->Transform, glm::dvec2(pointerMove)));
+		Utils::MoveUiScrollPosition(*target, start - move / target->Scale, events);
 	}
 
 	bool StepUiScrollView(Scene& scene, const UiLayoutTable& table, UUID scrollView, UiDirection direction, std::vector<UiEvent>& events)

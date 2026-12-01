@@ -101,6 +101,15 @@ namespace Engine {
 		// M52 (decision 3N; ADR 0060's phase-9 ledger: after M53's Lines): its UiRawImage as a UiTreeRawImage object, null
 		// without one (session.info's scene's form: a nullable struct is a Variant).
 		VariantValue RawImage{};
+		// M58 (Docs/Decisions/0078-m58-ui-rotation-and-masks.md decision 3H; ADR 0060's phase 10 ledger: after RawImage): the
+		// sum of the UiRotation angles of its chain (it and its parent elements in its canvas), degrees clockwise on screen, 0
+		// unturned (summed in double, a non-finite angle as 0, a sum past float's range as its remainder of 360, so always
+		// finite); its rectangle's top-left, top-right, bottom-right and bottom-left corners where they are drawn (its
+		// UiLayoutNode::Transform's), in the pixels of Rect, which stays the rectangle before its turn (as Clip, TextBounds and
+		// Lines keep theirs), empty for a canvas; and the id of its nearest mask's element (UiLayoutNode::Mask), empty for none.
+		float Rotation = 0.0f;
+		std::vector<glm::vec2> Corners{};
+		std::string Mask{};
 	};
 
 	// M25's F02: how far a text's box may reach beyond its rectangle before ui.tree reports it as overflowing, in pixels: the
@@ -123,7 +132,8 @@ namespace Engine {
 	// UiCanvas(sort <n>, scale <s>)", followed by "inactive" when it is, and per element a line with box-drawing indentation, its
 	// name, its first 8 hex digits, its short component forms ("UiImage(<sheet path>#<frame>)", "UiText(\"<text>\")",
 	// "UiLayout(<kind> <direction>)"; C22.2's widgets "UiButton", "UiToggle(on|off)", "UiSlider(<value as read>)" and
-	// "UiScrollView(<x>,<y>)", the scroll position as read), its rectangle "(x,y wxh)", and "clipped" or "hidden" when it is,
+	// "UiScrollView(<x>,<y>)", the scroll position as read; M58's "UiRotation(<angle>)" and "UiMask(<shape>)", or
+	// "UiMask(<shape>, hidden)" when its ShowGraphic is false), its rectangle "(x,y wxh)", and "clipped" or "hidden" when it is,
 	// then (M25's F10) "inactive" when it is, then (M25's F02) "overflows" when its text's box reaches beyond its rectangle
 	// (UiTreeEntry::TextOverflows), then (C22.2) "disabled" for a widget that is not interactable and "focused", "hovered" and
 	// "pressed" by the play session's state.

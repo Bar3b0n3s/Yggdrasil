@@ -251,6 +251,14 @@
 				{
 					"Name": "PSNormals",
 					"Stage": "fragment"
+				},
+				{
+					"Name": "VSMasked",
+					"Stage": "vertex"
+				},
+				{
+					"Name": "PSLdrMasked",
+					"Stage": "fragment"
 				}
 			]
 		},
@@ -532,6 +540,14 @@
 				},
 				{
 					"Name": "PSMain",
+					"Stage": "fragment"
+				},
+				{
+					"Name": "VSMasked",
+					"Stage": "vertex"
+				},
+				{
+					"Name": "PSMasked",
 					"Stage": "fragment"
 				}
 			]

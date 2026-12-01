@@ -30,6 +30,7 @@
 #include "Engine/Renderer/TonemapPass.h"
 #include "Engine/Renderer/UpscalePass.h"
 #include "Engine/Renderer/WaterPass.h"
+#include "Shared/UiMaskConstants.h"
 #include "Support/HeadlessGpuFixture.h"
 
 #include <algorithm>
@@ -369,8 +370,9 @@ namespace Engine {
 			// (Docs/Decisions/0048-m33-particle-look.md decision 4) and 76 without M26's HdrAdditive, which M33's merge removed
 			// (decision 10); 77 with M42's planar reflections' mip chain (Docs/Decisions/0059-m42-planar-reflections.md decision 3); 88
 			// with M45's sky (its lighting 10, its pass 1; Docs/Decisions/0063-m45-sky-and-time-of-day.md decision 3); 91 with M47's
-			// Water pass (2) and Underwater pass (1) (Docs/Decisions/0065-m47-water.md decision 3).
-			CHECK(GetDeclaredPipelineCount() == 91);
+			// Water pass (2) and Underwater pass (1) (Docs/Decisions/0065-m47-water.md decision 3); 95 with M58's masked twins of the
+			// QuadBatcher's Ldr and LdrDepth and the Text pass's two (Docs/Decisions/0078-m58-ui-rotation-and-masks.md decision 3F).
+			CHECK(GetDeclaredPipelineCount() == 95);
 		}
 
 		// M21 (C21.2, Docs/Decisions/0032-m21-contract.md decision 22): the Lights2D declaration has its pipeline of the Lights2D
@@ -379,8 +381,9 @@ namespace Engine {
 		// LightClusters and Skinning on phase 2's merged tree, 65 with M26's HdrAdditive for the additive particles
 		// (Docs/Decisions/0037-m26-contract.md decision 7), the QuadBatcher's sixth, 67 with M26's Exposure pass, 68 with its Taa
 		// pass, 70 with its Ssr pass (decision 13) and 73 with its terrain pass (decision 22). M33's merge removed HdrAdditive
-		// (Docs/Decisions/0048-m33-particle-look.md decision 10), so the QuadBatcher declares five again.
-		TEST_CASE("RenderPassDeclarations: the Lights2D pass declares one pipeline of its program and the QuadBatcher five")
+		// (Docs/Decisions/0048-m33-particle-look.md decision 10), so the QuadBatcher declares five again; M58's LdrMasked and
+		// LdrDepthMasked (Docs/Decisions/0078-m58-ui-rotation-and-masks.md decision 3F) make seven.
+		TEST_CASE("RenderPassDeclarations: the Lights2D pass declares one pipeline of its program and the QuadBatcher seven")
 		{
 			const auto lights = std::find_if(ScenePassDeclarations.begin(), ScenePassDeclarations.end(), [](const RenderPassDeclaration& declaration)
 			{
@@ -397,14 +400,55 @@ namespace Engine {
 			// It follows Sprites, which follows the QuadBatcher.
 			REQUIRE(lights != ScenePassDeclarations.begin());
 			CHECK((lights - 1)->Name == "Sprites");
-			CHECK(GetDeclaredPipelineCountOf("QuadBatcher") == 5);
-			CHECK(QuadBatcher::PipelineCount == 5);
+			CHECK(GetDeclaredPipelineCountOf("QuadBatcher") == 7);
+			CHECK(QuadBatcher::PipelineCount == 7);
 			// 76 since M33's merge (Docs/Decisions/0048-m33-particle-look.md decisions 4 and 10), 77 with M42's mip chain, 88 with
-			// M45's sky, 91 with M47's Water and Underwater passes.
-			CHECK(GetDeclaredPipelineCount() == 91);
+			// M45's sky, 91 with M47's Water and Underwater passes, 95 with M58's masked twins.
+			CHECK(GetDeclaredPipelineCount() == 95);
 			CHECK(GetDeclaredPipelineCountOf("Lights2D") == Lights2DPass::PipelineCount);
 			CHECK(Lights2DPass::GetLayoutDescriptions().size() == Lights2DPass::PipelineCount);
 			CHECK(QuadBatcher::GetLayoutDescriptions().size() == QuadBatcher::PipelineCount);
+		}
+
+		// M58 (Docs/Decisions/0078-m58-ui-rotation-and-masks.md decision 3F): each pipeline the Ui pass records with has its
+		// masked twin, of the same program, after the batcher's five and the text's two: the QuadBatcher's LdrMasked and
+		// LdrDepthMasked into Ldr's framebuffer, the TextRenderer's TextTestedMasked and TextOnTopMasked, each with the masked
+		// entries and the mask constants' buffer.
+		TEST_CASE("RenderPassDeclarations: the QuadBatcher and the Text pipelines each have their masked twins")
+		{
+			const std::vector<PipelineLayoutDescription> quads = QuadBatcher::GetLayoutDescriptions();
+			REQUIRE(quads.size() == 7);
+			for (const size_t index : { static_cast<size_t>(QuadBatchTarget::LdrMasked), static_cast<size_t>(QuadBatchTarget::LdrDepthMasked) })
+			{
+				CAPTURE(index);
+				CHECK(quads[index].Program == quads[static_cast<size_t>(QuadBatchTarget::Ldr)].Program);
+				REQUIRE(quads[index].Entries.size() == 2);
+				CHECK(quads[index].Entries[0] == "VSMasked");
+				CHECK(quads[index].Entries[1] == "PSLdrMasked");
+				REQUIRE(quads[index].ConstantBuffers.size() == 1);
+				CHECK(quads[index].ConstantBuffers[0].ByteSize == sizeof(UiMaskConstants));
+			}
+			CHECK(quads[static_cast<size_t>(QuadBatchTarget::LdrMasked)].Name == "QuadLdrMasked");
+			CHECK(quads[static_cast<size_t>(QuadBatchTarget::LdrDepthMasked)].Name == "QuadLdrDepthMasked");
+			CHECK(QuadBatcher::GetFramebufferInfo(QuadBatchTarget::LdrMasked) == QuadBatcher::GetFramebufferInfo(QuadBatchTarget::Ldr));
+			CHECK(QuadBatcher::GetFramebufferInfo(QuadBatchTarget::LdrDepthMasked) == QuadBatcher::GetFramebufferInfo(QuadBatchTarget::LdrDepth));
+
+			const std::vector<PipelineLayoutDescription> texts = TextRenderer::GetLayoutDescriptions();
+			REQUIRE(texts.size() == 4);
+			CHECK(texts[2].Name == "TextTestedMasked");
+			CHECK(texts[3].Name == "TextOnTopMasked");
+			for (const size_t index : { size_t{ 2 }, size_t{ 3 } })
+			{
+				CAPTURE(index);
+				CHECK(texts[index].Program == texts[0].Program);
+				REQUIRE(texts[index].Entries.size() == 2);
+				CHECK(texts[index].Entries[0] == "VSMasked");
+				CHECK(texts[index].Entries[1] == "PSMasked");
+				REQUIRE(texts[index].ConstantBuffers.size() == 2);
+				CHECK(texts[index].ConstantBuffers[1].ByteSize == sizeof(UiMaskConstants));
+			}
+			CHECK(GetDeclaredPipelineCountOf("Text") == 4);
+			CHECK(GetDeclaredPipelineCountOf("Ui") == 0);
 		}
 	}
 
@@ -435,8 +479,9 @@ namespace Engine {
 			// Docs/Decisions/0048-m33-particle-look.md decision 4), less the QuadBatcher's HdrAdditive, which M33's merge removed
 			// (decision 10), and M42's 1 (the planar reflections' mip chain, Docs/Decisions/0059-m42-planar-reflections.md decision 3),
 			// M45's 11 (Docs/Decisions/0063-m45-sky-and-time-of-day.md decision 3) and M47's 3 (the Water pass's surfaces and the
-			// Underwater pass, Docs/Decisions/0065-m47-water.md decision 3).
-			static_assert(GetDeclaredPipelineCount() == 91);
+			// Underwater pass, Docs/Decisions/0065-m47-water.md decision 3) and M58's 4 (the QuadBatcher's LdrMasked and
+			// LdrDepthMasked and the Text pass's two masked twins, Docs/Decisions/0078-m58-ui-rotation-and-masks.md decision 3F).
+			static_assert(GetDeclaredPipelineCount() == 95);
 			Test::HeadlessGpuFixture gpu;
 			ENGINE_REQUIRE_GPU(gpu);
 			Result<Scope<SceneRendererPipelines>> pipelines = SceneRendererPipelines::Create(gpu.GetDevice(), gpu.GetPipelines());

@@ -52,9 +52,18 @@
 // run in the order given, each run one font and one colour with an optional scissor (UI clipping), on top (the screen
 // vertices, TextVertexScreen, without the depth test), with the same atlases, sampler, shading and vertex budget as Record.
 // M22 owns the font and text pipeline in phase 2 (ADR 0028's phase-2 ledger).
+//
+// M58 (Docs/Decisions/0078-m58-ui-rotation-and-masks.md decisions 3E and 3F; frozen-header changes, reviewed as M22's World
+// was): a glyph run's Transform places its glyphs' corners, in the framebuffer's (or its World canvas's) pixels, before the
+// device-coordinate mapping (or World); and a run with a Mask (Renderer/DrawMask.h) draws through the masked twins of the two
+// pipelines, TextTestedMasked and TextOnTopMasked, which multiply its alpha by the mask's and its clip's coverage
+// (Common/UiMask.slang), binding the mask's image (the run's atlas in its place for a shape without one), the atlas sampler
+// and the mask's constants at t1, s1 and b2. A coverage of 1 multiplies exactly, so inside its mask a masked run draws its
+// unmasked twin's bytes.
 
 namespace Engine {
 
+	struct DrawMask;
 	struct RenderPassCounters;
 
 	class AssetManager;
@@ -105,6 +114,11 @@ namespace Engine {
 		// Scissor must be nullopt (the Ui pass clips a world canvas's glyphs on the CPU). nullopt: the framebuffer's pixels,
 		// on top, as before C22.3.
 		std::optional<glm::mat4> World{};
+		// M58 (decision 3E; appended): the run's turn, applied to its glyphs' corners in its pixels first (the identity: none);
+		// and its mask, borrowed for the record (its Constants not null), drawing through the masked pipelines (null: unmasked).
+		// A World canvas's masked run clips by its mask's ClipRect, its Scissor nullopt as before.
+		UiTransform Transform{};
+		const DrawMask* Mask = nullptr;
 	};
 
 	// M22 (C22.1): the inputs of RecordGlyphRuns.
@@ -121,8 +135,9 @@ namespace Engine {
 	class TextRenderer
 	{
 	public:
-		// Depth-tested (world texts, tested labels) and on top (screen texts, on-top labels).
-		static constexpr uint32_t PipelineCount = 2;
+		// Depth-tested (world texts, tested labels) and on top (screen texts, on-top labels); M58's masked twins of the two
+		// (TextTestedMasked, TextOnTopMasked; Docs/Decisions/0078-m58-ui-rotation-and-masks.md decision 3F).
+		static constexpr uint32_t PipelineCount = 4;
 
 		// Restricts construction to Create; CreateScope still reaches the constructor.
 		class ConstructionKey
@@ -138,7 +153,7 @@ namespace Engine {
 		TextRenderer(const TextRenderer&) = delete;
 		TextRenderer& operator=(const TextRenderer&) = delete;
 
-		// Creates the two pipelines and the atlas sampler. `device` is a documented back-reference that outlives the renderer.
+		// Creates the four pipelines and the atlas sampler. `device` is a documented back-reference that outlives the renderer.
 		// Errors: those of PipelineFactory and the GraphicsDevice wrappers (Gpu: FatalError(OutOfMemory) at startup, §8.14
 		// item 7).
 		[[nodiscard]] static Result<Scope<TextRenderer>> Create(GraphicsDevice& device, PipelineFactory& pipelines);

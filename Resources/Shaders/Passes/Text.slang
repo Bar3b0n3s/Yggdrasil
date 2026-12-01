@@ -12,8 +12,12 @@
 // pixel takes less coverage than before.
 // The target holds display-encoded values (§8.9): the linear colour is encoded with the sRGB OETF and blended with straight
 // alpha. One program for both pipelines: depth-tested against SceneDepth (world texts, tested labels) or on top.
+//
+// M58 (Docs/Decisions/0078-m58-ui-rotation-and-masks.md decision 3F): the masked glyph entries VSMasked and PSMasked, of the
+// TextTestedMasked and TextOnTopMasked pipelines (the masked twins of the two), at the end of this file.
 
 #include "Shared/TextVertex.h"
+#include "Shared/UiMaskConstants.h"
 #include "Shared/ViewConstants.h"
 
 import Common.Color;
@@ -104,4 +108,46 @@ float4 PSMain(VertexOutput input) : SV_Target0
 	const float width = max(field < SdfEdgeValue ? max(derivative, fieldStep) : derivative, MinEdgeWidth);
 	const float coverage = smoothstep(SdfEdgeValue - width, SdfEdgeValue + width, field);
 	return float4(input.Color.rgb, input.Color.a * coverage);
+}
+
+// M58: the Ui pass's masked glyph runs (Screen and World vertices only). VSMasked is VSMain with the record's mask and canvas
+// coordinates of the vertex's Position (normalized device coordinates for a screen vertex, world space for a world one;
+// UiMaskConstants at b2, since NVRHI counts the push constants at slot 1); PSMasked is PSMain with its alpha times the mask's
+// and the clip's coverage (Common/UiMask.slang), the mask image at t1 with its bilinear clamped sampler at s1.
+ConstantBuffer<UiMaskConstants> UiMask : register(b2, space0);
+Texture2D<float4> UiMaskImage : register(t1, space0);
+SamplerState UiMaskSampler : register(s1, space0);
+
+#include "Common/UiMask.slang"
+
+struct MaskedVertexOutput
+{
+	float4 Position : SV_Position;
+	float2 TexCoord : TEXCOORD0;
+	float4 Color : COLOR0;
+	float4 Mask : TEXCOORD1; // xy the mask's unit square, zw the canvas's pixels
+};
+
+[shader("vertex")]
+MaskedVertexOutput VSMasked(VertexInput input)
+{
+	const VertexOutput placed = VSMain(input);
+	MaskedVertexOutput output;
+	output.Position = placed.Position;
+	output.TexCoord = placed.TexCoord;
+	output.Color = placed.Color;
+	output.Mask = GetUiMaskCoordinates(input.Position);
+	return output;
+}
+
+[shader("fragment")]
+float4 PSMasked(MaskedVertexOutput input) : SV_Target0
+{
+	const float coverage = GetUiMaskCoverage(input.Mask.xy, input.Mask.zw);
+	VertexOutput glyph;
+	glyph.Position = input.Position;
+	glyph.TexCoord = input.TexCoord;
+	glyph.Color = input.Color;
+	const float4 shaded = PSMain(glyph);
+	return float4(shaded.rgb, shaded.a * coverage);
 }

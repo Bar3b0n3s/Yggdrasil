@@ -19,9 +19,15 @@ namespace Engine {
 	}
 
 	UiDrawList::UiDrawList(std::pmr::memory_resource* resource)
-		: Items(Utils::CheckUiMemoryResource(resource)), Annotations(Items.get_allocator().resource()), WorldCanvases(Items.get_allocator().resource())
+		: Items(Utils::CheckUiMemoryResource(resource)), Annotations(Items.get_allocator().resource()), WorldCanvases(Items.get_allocator().resource()), Masks(Items.get_allocator().resource())
 	{
-		// Items is declared first, so Annotations and WorldCanvases take its checked resource.
+		// Items is declared first, so Annotations, WorldCanvases and Masks take its checked resource.
 	}
+
+	UiDrawList::UiDrawList(const UiDrawList& other) = default;
+	UiDrawList::UiDrawList(UiDrawList&& other) noexcept = default;
+	UiDrawList& UiDrawList::operator=(const UiDrawList& other) = default;
+	UiDrawList& UiDrawList::operator=(UiDrawList&& other) = default;
+	UiDrawList::~UiDrawList() = default;
 
 }

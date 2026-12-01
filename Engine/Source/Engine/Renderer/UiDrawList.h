@@ -26,10 +26,10 @@
 // One of the Renderer headers Scene may include (Scripts/ModuleRules.json's SnapshotHeaders, §3 rule 3): it includes nothing
 // beyond Core, Asset, glm and the standard library, and in particular no NVRHI.
 //
-// Containers (as RenderSnapshot's, M18's R-ARENA): a list built with UiDrawList(resource) allocates Items, Annotations and
-// (C22.3) WorldCanvases from that memory resource, which must outlive it; a default-constructed one, and every copy, from
-// the default resource. The nested strings keep the default allocator. A plain value type: copyable, movable,
-// thread-compatible.
+// Containers (as RenderSnapshot's, M18's R-ARENA): a list built with UiDrawList(resource) allocates Items, Annotations,
+// (C22.3) WorldCanvases and (M58) Masks from that memory resource, which must outlive it; a default-constructed one, and
+// every copy, from the default resource. The nested strings keep the default allocator. A plain value type: copyable,
+// movable, thread-compatible.
 //
 // C22.3 (Docs/Decisions/0033-m22-contract.md decisions 48 and 51): an item of a World canvas (UiCanvasRenderMode::World) is
 // in that canvas's own pixels and names it (UiDrawItem::WorldCanvas, an index of WorldCanvases), whose matrix places it in
@@ -40,6 +40,12 @@
 // image (UiDrawKind::RawImage, UiRawImage): a texture or a texture view of the snapshot (RenderSnapshot::TextureViews) over
 // the item's rectangle, sampling UvRect; and a World canvas's render layer (UiWorldCanvas::LayerMask), so a camera whose
 // layers leave its canvas entity's out draws none of it.
+//
+// M58 (Docs/Decisions/0078-m58-ui-rotation-and-masks.md decision 3D; frozen-header changes, appended): turns and masks. An
+// item's Min and Max stay its element's unturned rectangle, in its element's frame, and UiDrawItem::Transform maps that frame
+// to its canvas's pixels (UiTransform; the identity for an element without a UiRotation on it or an ancestor); an item under
+// a mask names its element's nearest mask (UiDrawItem::Mask, an index of UiDrawList::Masks, UiNoMask for none), whose shape
+// the Ui pass draws it inside (Renderer/UiPass.h). An item without a turn or a mask is drawn exactly as before M58.
 
 namespace Engine {
 
@@ -58,6 +64,24 @@ namespace Engine {
 		[[nodiscard]] bool IsEmpty() const { return MaxX <= MinX || MaxY <= MinY; }
 
 		bool operator==(const UiClipRect&) const = default;
+	};
+
+	// M58 (decision 3B): the affine map of a UI element's frame (its unturned rectangle's space, Scene/UiLayout.h) to its
+	// canvas's pixels: a point p maps to X * p.x + Y * p.y + Offset. X and Y are a rotation's columns (cos, sin) and
+	// (-sin, cos) of the element's turn, clockwise on screen with y down, so the inverse maps q to (dot(X, q - Offset),
+	// dot(Y, q - Offset)), the transpose. The default is the identity: an element without a turn on it or an ancestor.
+	struct UiTransform
+	{
+		glm::vec2 X = glm::vec2(1.0f, 0.0f);
+		glm::vec2 Y = glm::vec2(0.0f, 1.0f);
+		glm::vec2 Offset = glm::vec2(0.0f);
+
+		// `point` of the frame in the canvas's pixels.
+		[[nodiscard]] glm::vec2 Apply(glm::vec2 point) const { return X * point.x + Y * point.y + Offset; }
+		// Whether this is the identity (an unturned element's), compared by value.
+		[[nodiscard]] bool IsIdentity() const { return *this == UiTransform{}; }
+
+		bool operator==(const UiTransform&) const = default;
 	};
 
 	// What a draw item draws.
@@ -98,6 +122,38 @@ namespace Engine {
 	inline constexpr uint32_t UiScreenCanvas = std::numeric_limits<uint32_t>::max();
 	// M52: UiDrawItem::TextureView of a raw image that shows no texture view.
 	inline constexpr uint32_t UiNoTextureView = std::numeric_limits<uint32_t>::max();
+	// M58: UiDrawItem::Mask of an item under no mask.
+	inline constexpr uint32_t UiNoMask = std::numeric_limits<uint32_t>::max();
+
+	// M58 (decision 3D): the shape a UiDrawMask clips to (UiMaskShape, without including Scene).
+	enum class UiDrawMaskShape : uint8_t
+	{
+		Rectangle, // its rectangle
+		Ellipse,   // the ellipse inscribed in its rectangle
+		Image      // the alpha of its image (Sheet and Frame, or Texture over UvRect) stretched over its rectangle
+	};
+
+	// M58 (decision 3D): the nearest mask of drawn items (UiDrawItem::Mask): an element whose clip a box cannot express, a
+	// UiMask of shape Ellipse or Image, or a clipping element (a Rectangle UiMask included) turned by other than a whole number
+	// of quarter turns. Its rectangle Min to Max in its frame, mapped to its canvas's pixels by Transform (a World canvas's
+	// mask is in that canvas's pixels, as its items). An Image shape's source is its element's UiImage Sheet and Frame (the
+	// frame stretched over the rectangle, a Sliced one as Simple), or its UiRawImage Texture over UvRect (x, y, width, height,
+	// normalized); a mask with no image to mask by (a null Sheet, a raw image without a Texture or showing a Camera) and an
+	// oblique clipping element are Rectangles.
+	struct UiDrawMask
+	{
+		UUID Element{};
+		UiDrawMaskShape Shape = UiDrawMaskShape::Rectangle;
+		glm::vec2 Min = glm::vec2(0.0f);
+		glm::vec2 Max = glm::vec2(0.0f);
+		UiTransform Transform{};
+		AssetHandle Sheet{};
+		uint32_t Frame = 0;
+		AssetHandle Texture{};
+		glm::vec4 UvRect = glm::vec4(0.0f, 0.0f, 1.0f, 1.0f);
+
+		bool operator==(const UiDrawMask&) const = default;
+	};
 
 	// C22.3 (decision 51): a World canvas of the list: its canvas pixels (x right, y down, origin at its top-left corner, Size
 	// wide and high) map to world space by World (UiCanvasLayout::World at the canvas entity's render pose: the
@@ -159,6 +215,12 @@ namespace Engine {
 		AssetHandle Texture{};
 		uint32_t TextureView = UiNoTextureView;
 		glm::vec4 UvRect = glm::vec4(0.0f, 0.0f, 1.0f, 1.0f);
+
+		// M58 (decision 3D; appended): the element's frame to its canvas's pixels (Min, Max and Clip's frame is its own; Clip
+		// stays in the canvas's pixels), the identity unturned; and its nearest mask, an index of UiDrawList::Masks, or
+		// UiNoMask.
+		UiTransform Transform{};
+		uint32_t Mask = UiNoMask;
 	};
 
 	// One capture annotation of a UI element (viewport.screenshot's bounds and labels, Scene/UiExtraction.h): with Outline a
@@ -181,6 +243,13 @@ namespace Engine {
 		UiDrawList() = default;
 		// The containers allocate from `resource` (not null, asserted), which outlives the list.
 		explicit UiDrawList(std::pmr::memory_resource* resource);
+		// M58: the copies, moves and destructor are defined in UiDrawList.cpp, so the containers' members are instantiated
+		// there and not in every file that copies a render snapshot (RenderExtractionTests.cpp is at MSVC's section limit).
+		UiDrawList(const UiDrawList& other);
+		UiDrawList(UiDrawList&& other) noexcept;
+		UiDrawList& operator=(const UiDrawList& other);
+		UiDrawList& operator=(UiDrawList&& other);
+		~UiDrawList();
 
 		// Every canvas's items: canvases in ascending SortOrder (ties in canonical entity order), each canvas's elements in
 		// canonical entity order, an element's image before its text.
@@ -188,6 +257,9 @@ namespace Engine {
 		std::pmr::vector<UiAnnotation> Annotations{};
 		// C22.3: the World canvases its items name, in the layout table's order.
 		std::pmr::vector<UiWorldCanvas> WorldCanvases{};
+		// M58 (decision 3D; appended): the masks its items name (UiDrawItem::Mask), one per masking element, in the layout
+		// table's order.
+		std::pmr::vector<UiDrawMask> Masks{};
 	};
 
 }

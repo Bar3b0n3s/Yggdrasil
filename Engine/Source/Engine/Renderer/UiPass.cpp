@@ -8,16 +8,19 @@
 #include "Engine/Asset/SpriteSheetData.h"
 #include "Engine/Asset/TextureData.h"
 #include "Engine/Core/Assert.h"
+#include "Engine/Renderer/DrawMask.h"
 #include "Engine/Renderer/GpuResourceCache.h"
 #include "Engine/Renderer/QuadBatcher.h"
 #include "Engine/Renderer/RenderStats.h"
 #include "Engine/Renderer/TextMeasurement.h"
+#include "Shared/UiMaskConstants.h"
 
 #include <algorithm>
 #include <array>
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
+#include <cstring>
 #include <format>
 #include <optional>
 #include <span>
@@ -31,7 +34,11 @@
 // RecordUiPass records maximal sequences of runs: each quad run through one QuadBatcher::Record (its scissor is per record),
 // consecutive glyph runs through one TextRenderer::RecordGlyphRuns (a scissor per run). C22.3: a World canvas's item is
 // planned alone in its canvas pixels and its quads and glyphs cut to its clip on the CPU into runs of its canvas, which
-// RecordUiPass records first, back to front, placed in the world by the canvas's matrix and depth-tested.
+// RecordUiPass records first, back to front, placed in the world by the canvas's matrix and depth-tested. M58: an item's
+// runs share its UiRunState (its clip, transform and nearest mask, resolved into the plan's Masks once per list mask), and a
+// World canvas's turned or masked item keeps its quads and glyphs whole, its clip in its runs.
+
+static_assert(sizeof(Engine::UiMaskConstants) <= Engine::UiMaskConstantsStride, "a mask's constants fit in one slot of its buffer");
 
 namespace Engine {
 
@@ -63,6 +70,16 @@ namespace Engine {
 			AssetHandle Font{};
 			std::vector<AssetHandle> RunFonts{};
 			std::vector<const FontData*> Fonts{};
+		};
+
+		// M58 (Docs/Decisions/0078-m58-ui-rotation-and-masks.md decision 3E): what an item's quads and glyphs share in their
+		// runs: its clip, its transform (UiDrawItem::Transform) and its nearest mask (an index of UiPassPlan::Masks).
+		struct UiRunState
+		{
+			bool Clipped = false;
+			UiClipRect Clip{};
+			UiTransform Transform{};
+			uint32_t Mask = UiNoMask;
 		};
 
 		// Reports the asset `handle` of type `type` that the Ui pass cannot use, as AssetManager::GetOrPlaceholder reports an
@@ -250,25 +267,27 @@ namespace Engine {
 		}
 
 		// Appends `count` elements from `first` (the plan's quads or glyphs) to the last run when it continues it with the same
-		// kind, clip, font, colour and (C22.3) World canvas, or to a new run. A quad run keeps a null font and a white colour
-		// (the batcher takes each quad's own), and an unclipped run an empty clip.
-		static void AppendToRun(UiPassPlan& plan, UiPassRunKind kind, bool clipped, const UiClipRect& clip, AssetHandle font, const glm::vec4& color,
-			uint32_t first, uint32_t count, uint32_t worldCanvas = UiScreenCanvas)
+		// kind, clip, font, colour, (C22.3) World canvas and (M58) transform and mask (`state`), or to a new run. A quad run keeps
+		// a null font and a white colour (the batcher takes each quad's own), and an unclipped run an empty clip.
+		static void AppendToRun(UiPassPlan& plan, UiPassRunKind kind, const UiRunState& state, AssetHandle font, const glm::vec4& color, uint32_t first,
+			uint32_t count, uint32_t worldCanvas = UiScreenCanvas)
 		{
 			const bool glyphs = kind == UiPassRunKind::Glyphs;
 			const UiPassRun run{ .Kind = kind,
 				.First = first,
 				.Count = count,
-				.Clipped = clipped,
-				.Clip = clipped ? clip : UiClipRect{},
+				.Clipped = state.Clipped,
+				.Clip = state.Clipped ? state.Clip : UiClipRect{},
 				.Font = glyphs ? font : AssetHandle{},
 				.Color = glyphs ? color : glm::vec4(1.0f),
-				.WorldCanvas = worldCanvas };
+				.WorldCanvas = worldCanvas,
+				.Transform = state.Transform,
+				.Mask = state.Mask };
 			if (!plan.Runs.empty())
 			{
 				UiPassRun& last = plan.Runs.back();
 				if (last.Kind == run.Kind && last.Clipped == run.Clipped && last.Clip == run.Clip && last.Font == run.Font && last.Color == run.Color
-					&& last.WorldCanvas == run.WorldCanvas && last.First + last.Count == first)
+					&& last.WorldCanvas == run.WorldCanvas && last.Transform == run.Transform && last.Mask == run.Mask && last.First + last.Count == first)
 				{
 					last.Count += count;
 					return;
@@ -277,14 +296,14 @@ namespace Engine {
 			plan.Runs.push_back(run);
 		}
 
-		static void AppendQuad(UiPassPlan& plan, const UiPassQuad& quad, bool clipped, const UiClipRect& clip)
+		static void AppendQuad(UiPassPlan& plan, const UiPassQuad& quad, const UiRunState& state)
 		{
 			plan.Quads.push_back(quad);
-			AppendToRun(plan, UiPassRunKind::Quads, clipped, clip, AssetHandle{}, glm::vec4(1.0f), static_cast<uint32_t>(plan.Quads.size() - 1), 1);
+			AppendToRun(plan, UiPassRunKind::Quads, state, AssetHandle{}, glm::vec4(1.0f), static_cast<uint32_t>(plan.Quads.size() - 1), 1);
 		}
 
-		// Plans an image item (not clipped away); returns whether it drew a quad.
-		static bool PlanImage(const UiDrawItem& item, UiPlanResolver& resolver, UiPassPlan& plan)
+		// Plans an image item (not clipped away) in the runs of `state`; returns whether it drew a quad.
+		static bool PlanImage(const UiDrawItem& item, UiPlanResolver& resolver, UiPassPlan& plan, const UiRunState& state)
 		{
 			UiPassQuad quad{ .Min = item.Min, .Max = item.Max, .Color = item.Color, .Filter = item.Filter };
 			const PlannedSheet* sheet = nullptr;
@@ -303,7 +322,7 @@ namespace Engine {
 			if (sheet == nullptr)
 			{
 				// A plain rectangle of Color: the batcher's white texel.
-				AppendQuad(plan, quad, item.Clipped, item.Clip);
+				AppendQuad(plan, quad, state);
 				return true;
 			}
 
@@ -318,7 +337,7 @@ namespace Engine {
 				const glm::vec2 texture(static_cast<float>(textureSize.x), static_cast<float>(textureSize.y));
 				quad.TexCoordMin = glm::vec2(static_cast<float>(frame.Rect.X), static_cast<float>(frame.Rect.Y)) / texture;
 				quad.TexCoordMax = glm::vec2(static_cast<float>(frame.Rect.X + frame.Rect.Width), static_cast<float>(frame.Rect.Y + frame.Rect.Height)) / texture;
-				AppendQuad(plan, quad, item.Clipped, item.Clip);
+				AppendQuad(plan, quad, state);
 				return true;
 			}
 
@@ -341,7 +360,7 @@ namespace Engine {
 				quad.Max = patch.Max + item.Min;
 				quad.TexCoordMin = patch.TexCoordMin;
 				quad.TexCoordMax = patch.TexCoordMax;
-				AppendQuad(plan, quad, item.Clipped, item.Clip);
+				AppendQuad(plan, quad, state);
 			}
 			return expansion.Count > 0;
 		}
@@ -356,14 +375,14 @@ namespace Engine {
 		}
 
 		// Measures `text` with the font chain `chain` (not empty) by `options` and appends its glyphs with the block's top-left
-		// corner at `origin` plus the share `verticalShare` of the height `height` leaves, in glyph runs of `color`, one per
-		// sequence of glyphs of one font of the chain (its RunFonts). With `caretByte` (a text item's HasCaret, C22.3), the
+		// corner at `origin` plus the share `verticalShare` of the height `height` leaves, in glyph runs of `color` and `state`,
+		// one per sequence of glyphs of one font of the chain (its RunFonts). With `caretByte` (a text item's HasCaret, C22.3), the
 		// block is aligned as at least one LineHeight high, its caret before that byte follows the glyphs as a quad, and a block
 		// that does not wrap moves by the least distance, left or right, that puts the caret's quad inside
 		// [origin.x, origin.x + options.MaxWidth] (its left edge at origin.x when the quad is wider). Returns whether any glyph
 		// or caret was appended.
 		static bool PlanGlyphs(UiPassPlan& plan, const PlannedChain& chain, std::string_view text, const TextMeasureOptions& options, glm::vec2 origin, float height,
-			float verticalShare, const glm::vec4& color, bool clipped, const UiClipRect& clip, std::optional<uint32_t> caretByte = std::nullopt)
+			float verticalShare, const glm::vec4& color, const UiRunState& state, std::optional<uint32_t> caretByte = std::nullopt)
 		{
 			const TextMeasurement measured = MeasureText(chain.Fonts, text, options);
 			if (measured.Glyphs.empty() && !caretByte.has_value())
@@ -391,16 +410,16 @@ namespace Engine {
 				plan.Glyphs.push_back(
 					TextPixelGlyph{ .Min = glyph.Min + topLeft, .Max = glyph.Max + topLeft, .AtlasMin = glyph.AtlasMin, .AtlasMax = glyph.AtlasMax });
 				// A glyph extends its predecessor's run while their font is the same; a fallback's glyph starts a run of its own.
-				AppendToRun(plan, UiPassRunKind::Glyphs, clipped, clip, chain.RunFonts[glyph.Font], color, static_cast<uint32_t>(plan.Glyphs.size() - 1), 1);
+				AppendToRun(plan, UiPassRunKind::Glyphs, state, chain.RunFonts[glyph.Font], color, static_cast<uint32_t>(plan.Glyphs.size() - 1), 1);
 			}
 			if (caret.has_value())
-				AppendQuad(plan, MakeUiCaretQuad(measured, *caret, topLeft, caretWidth, color), clipped, clip);
+				AppendQuad(plan, MakeUiCaretQuad(measured, *caret, topLeft, caretWidth, color), state);
 			return true;
 		}
 
-		// Plans a text item (not clipped away) with its font's chain; returns whether it drew a glyph or its caret (C22.3: an
-		// empty text with a caret draws the caret alone).
-		static bool PlanText(const UiDrawItem& item, UiPlanResolver& resolver, UiPassPlan& plan)
+		// Plans a text item (not clipped away) with its font's chain in the runs of `state`; returns whether it drew a glyph or
+		// its caret (C22.3: an empty text with a caret draws the caret alone).
+		static bool PlanText(const UiDrawItem& item, UiPlanResolver& resolver, UiPassPlan& plan, const UiRunState& state)
 		{
 			if ((item.Text.empty() && !item.HasCaret) || !IsFinite(item.Min) || !IsFinite(item.Max) || !IsPositive(item.FontSize) || !IsPositive(item.LineSpacing))
 				return false;
@@ -413,13 +432,13 @@ namespace Engine {
 				.MaxWidth = item.Max.x - item.Min.x,
 				.Alignment = ToRenderTextAlignment(item.HorizontalAlignment) };
 			return PlanGlyphs(plan, chain, item.Text, options, item.Min, item.Max.y - item.Min.y, GetVerticalShare(item.VerticalAlignment), item.Color,
-				item.Clipped, item.Clip, item.HasCaret ? std::optional<uint32_t>(item.CaretByte) : std::nullopt);
+				state, item.HasCaret ? std::optional<uint32_t>(item.CaretByte) : std::nullopt);
 		}
 
-		// M52 (decision 3J): plans a raw image item (not clipped away); returns whether it drew its quad: a texture view's image,
-		// its Texture's (one that does not load draws nothing, counted in SkippedItems), or neither, the white texel, over its
-		// rectangle with UvRect's texture coordinates.
-		static bool PlanRawImage(const UiDrawItem& item, UiPlanResolver& resolver, UiPassPlan& plan)
+		// M52 (decision 3J): plans a raw image item (not clipped away) in the runs of `state`; returns whether it drew its quad:
+		// a texture view's image, its Texture's (one that does not load draws nothing, counted in SkippedItems), or neither, the
+		// white texel, over its rectangle with UvRect's texture coordinates.
+		static bool PlanRawImage(const UiDrawItem& item, UiPlanResolver& resolver, UiPassPlan& plan, const UiRunState& state)
 		{
 			const bool textureView = item.TextureView != UiNoTextureView;
 			if (!textureView && item.Texture.IsValid() && !resolver.LoadsTexture(item.Texture))
@@ -440,20 +459,54 @@ namespace Engine {
 				.Texture = textureView ? AssetHandle{} : item.Texture,
 				.Filter = item.Filter,
 				.TextureView = item.TextureView };
-			AppendQuad(plan, quad, item.Clipped, item.Clip);
+			AppendQuad(plan, quad, state);
 			return true;
 		}
 
-		// An item's plan by its kind (Image, Text, M52's RawImage).
-		static bool PlanItem(const UiDrawItem& item, UiPlanResolver& resolver, UiPassPlan& plan)
+		// An item's plan by its kind (Image, Text, M52's RawImage), in runs of its clip, (M58) its transform and the plan's mask
+		// `mask` (UiNoMask for none).
+		static bool PlanItem(const UiDrawItem& item, UiPlanResolver& resolver, UiPassPlan& plan, uint32_t mask)
 		{
+			const UiRunState state{ .Clipped = item.Clipped, .Clip = item.Clip, .Transform = item.Transform, .Mask = mask };
 			switch (item.Kind)
 			{
-				case UiDrawKind::Image:    return PlanImage(item, resolver, plan);
-				case UiDrawKind::Text:     return PlanText(item, resolver, plan);
-				case UiDrawKind::RawImage: return PlanRawImage(item, resolver, plan);
+				case UiDrawKind::Image:    return PlanImage(item, resolver, plan, state);
+				case UiDrawKind::Text:     return PlanText(item, resolver, plan, state);
+				case UiDrawKind::RawImage: return PlanRawImage(item, resolver, plan, state);
 			}
 			return false;
+		}
+
+		// M58 (decision 3E): the list mask `mask` resolved for a plan (UiPassMask's rule): an Image's sheet frame as PlanImage
+		// resolves a Simple image's, or its raw image's texture over its UvRect; a Rectangle when the image does not resolve.
+		static UiPassMask ResolveUiMask(const UiDrawMask& mask, UiPlanResolver& resolver)
+		{
+			UiPassMask planned{ .Shape = mask.Shape, .Min = mask.Min, .Max = mask.Max, .Transform = mask.Transform };
+			if (mask.Shape != UiDrawMaskShape::Image)
+				return planned;
+			planned.Shape = UiDrawMaskShape::Rectangle;
+			if (mask.Sheet.IsValid())
+			{
+				const PlannedSheet& sheet = resolver.FindSheet(mask.Sheet);
+				if (sheet.Sheet == nullptr || mask.Frame >= sheet.Sheet->Frames.size() || !sheet.Sheet->Texture.IsValid())
+					return planned;
+				const SpriteFrame& frame = sheet.Sheet->Frames[mask.Frame];
+				const glm::vec2 texture(static_cast<float>(sheet.TextureSize.x), static_cast<float>(sheet.TextureSize.y));
+				planned.Shape = UiDrawMaskShape::Image;
+				planned.Texture = sheet.Sheet->Texture.GetHandle();
+				planned.TexCoordMin = glm::vec2(static_cast<float>(frame.Rect.X), static_cast<float>(frame.Rect.Y)) / texture;
+				planned.TexCoordMax = glm::vec2(static_cast<float>(frame.Rect.X + frame.Rect.Width), static_cast<float>(frame.Rect.Y + frame.Rect.Height)) / texture;
+				return planned;
+			}
+			const glm::vec2 uvMin(mask.UvRect.x, mask.UvRect.y);
+			const glm::vec2 uvMax = uvMin + glm::vec2(mask.UvRect.z, mask.UvRect.w);
+			if (!mask.Texture.IsValid() || !IsFinite(uvMin) || !IsFinite(uvMax) || !resolver.LoadsTexture(mask.Texture))
+				return planned;
+			planned.Shape = UiDrawMaskShape::Image;
+			planned.Texture = mask.Texture;
+			planned.TexCoordMin = uvMin;
+			planned.TexCoordMax = uvMax;
+			return planned;
 		}
 
 		// C22.3 (decision 51): a World canvas item's clip on the CPU, in its canvas pixels: the canvas's rectangle, (0, 0) to its
@@ -474,6 +527,45 @@ namespace Engine {
 				clip.Max = glm::min(clip.Max, glm::vec2(static_cast<float>(item.Clip.MaxX), static_cast<float>(item.Clip.MaxY)));
 			}
 			return clip;
+		}
+
+		// M58 (decision 3E): a World canvas's turned or masked item's quads and glyphs, planned into `planned`, appended to `plan`
+		// whole, in runs of the canvas `worldCanvas` that keep their transform and mask and take the item's clip `clip` (its clip
+		// within the canvas's rectangle, whole pixels: the canvas's size and the item's clip are integers) as their Clip in the
+		// canvas's pixels; nothing when that clip holds no pixel. Returns whether anything was appended.
+		static bool AppendUiWorldItemWhole(UiPassPlan& plan, const UiPassPlan& planned, const UiWorldClip& clip, uint32_t worldCanvas)
+		{
+			const UiClipRect pixels{ .MinX = static_cast<int32_t>(clip.Min.x),
+				.MinY = static_cast<int32_t>(clip.Min.y),
+				.MaxX = static_cast<int32_t>(clip.Max.x),
+				.MaxY = static_cast<int32_t>(clip.Max.y) };
+			if (pixels.IsEmpty())
+				return false;
+			bool drew = false;
+			for (const UiPassRun& run : planned.Runs)
+			{
+				const UiRunState state{ .Clipped = true, .Clip = pixels, .Transform = run.Transform, .Mask = run.Mask };
+				const size_t end = static_cast<size_t>(run.First) + run.Count;
+				if (run.Kind == UiPassRunKind::Quads)
+				{
+					for (size_t index = run.First; index < std::min(end, planned.Quads.size()); ++index)
+					{
+						UiPassQuad quad = planned.Quads[index];
+						quad.WorldCanvas = worldCanvas;
+						plan.Quads.push_back(quad);
+						AppendToRun(plan, UiPassRunKind::Quads, state, AssetHandle{}, glm::vec4(1.0f), static_cast<uint32_t>(plan.Quads.size() - 1), 1, worldCanvas);
+						drew = true;
+					}
+					continue;
+				}
+				for (size_t index = run.First; index < std::min(end, planned.Glyphs.size()); ++index)
+				{
+					plan.Glyphs.push_back(planned.Glyphs[index]);
+					AppendToRun(plan, UiPassRunKind::Glyphs, state, run.Font, run.Color, static_cast<uint32_t>(plan.Glyphs.size() - 1), 1, worldCanvas);
+					drew = true;
+				}
+			}
+			return drew;
 		}
 
 		// A rectangle [min, max] with its texture rectangle [texMin, texMax] cut to `clip`: each edge that moves takes the
@@ -505,10 +597,14 @@ namespace Engine {
 
 		// Appends a World canvas item's quads and glyphs, planned in its canvas pixels into the item's own plan `planned`, to
 		// `plan`, each cut to the item's clip on the CPU (MakeUiWorldClip), in runs of the canvas `worldCanvas` (an index of
-		// plan.WorldCanvases) without a scissor. Returns whether anything was left to draw.
-		static bool AppendUiWorldItem(UiPassPlan& plan, const UiPassPlan& planned, const UiDrawItem& item, uint32_t worldCanvas)
+		// plan.WorldCanvases) without a scissor. M58: a turned item's, or one whose resolved mask `mask` (an index of plan.Masks)
+		// is not UiNoMask, whole instead (AppendUiWorldItemWhole); an item naming a mask the list does not hold is cut and draws
+		// unmasked, as on a Screen canvas. Returns whether anything was left to draw.
+		static bool AppendUiWorldItem(UiPassPlan& plan, const UiPassPlan& planned, const UiDrawItem& item, uint32_t worldCanvas, uint32_t mask)
 		{
 			const UiWorldClip clip = MakeUiWorldClip(item, plan.WorldCanvases[worldCanvas]);
+			if (!item.Transform.IsIdentity() || mask != UiNoMask)
+				return AppendUiWorldItemWhole(plan, planned, clip, worldCanvas);
 			bool drew = false;
 			for (const UiPassRun& run : planned.Runs)
 			{
@@ -522,8 +618,8 @@ namespace Engine {
 							continue;
 						quad.WorldCanvas = worldCanvas;
 						plan.Quads.push_back(quad);
-						AppendToRun(plan, UiPassRunKind::Quads, false, UiClipRect{}, AssetHandle{}, glm::vec4(1.0f),
-							static_cast<uint32_t>(plan.Quads.size() - 1), 1, worldCanvas);
+						AppendToRun(plan, UiPassRunKind::Quads, UiRunState{}, AssetHandle{}, glm::vec4(1.0f), static_cast<uint32_t>(plan.Quads.size() - 1), 1,
+							worldCanvas);
 						drew = true;
 					}
 					continue;
@@ -534,8 +630,7 @@ namespace Engine {
 					if (!CutUiWorldRect(clip, glyph.Min, glyph.Max, glyph.AtlasMin, glyph.AtlasMax))
 						continue;
 					plan.Glyphs.push_back(glyph);
-					AppendToRun(plan, UiPassRunKind::Glyphs, false, UiClipRect{}, run.Font, run.Color, static_cast<uint32_t>(plan.Glyphs.size() - 1), 1,
-						worldCanvas);
+					AppendToRun(plan, UiPassRunKind::Glyphs, UiRunState{}, run.Font, run.Color, static_cast<uint32_t>(plan.Glyphs.size() - 1), 1, worldCanvas);
 					drew = true;
 				}
 			}
@@ -583,6 +678,119 @@ namespace Engine {
 			return order;
 		}
 
+		// M58 (decision 3F): a coordinate beyond any canvas, the unbounded clip of a Screen canvas's masked run (its scissor
+		// clips), 2^30 as the layout's clip coordinates are bounded.
+		constexpr float UiMaskUnboundedClip = 1073741824.0f;
+
+		// M58 (decision 3F): how a run records: through a masked pipeline (a mask, or a World canvas's turned item kept whole
+		// with its clip), and whether it draws at all (a degenerate World canvas or a mask without area draws nothing), with
+		// its mask's constants and image.
+		struct UiRunMask
+		{
+			bool Masked = false;
+			bool Drawn = true;
+			UiMaskConstants Constants{};
+			nvrhi::ITexture* Image = nullptr;
+		};
+
+		static glm::vec4 ToUiMaskRow(const glm::dvec4& row)
+		{
+			return glm::vec4(static_cast<float>(row.x), static_cast<float>(row.y), static_cast<float>(row.z), static_cast<float>(row.w));
+		}
+
+		// M58 (decision 3F): `run`'s mask (UiRunMask). Its rows are of the run's batch space: a Screen canvas's quads are in scene
+		// pixels and its glyphs in normalized device coordinates of the `size` framebuffer, a World canvas's quads and glyphs in
+		// world space, its canvas pixels the least-squares solution through `world`'s placement on its plane (exact for a point
+		// of the plane, as MapUiPointerToCanvas maps the pointer); the mask's unit square follows from its frame (the transpose
+		// of its turn) over its rectangle, all in double. `image` is the mask's Image texture as RecordUiPass resolved it (null:
+		// none, or none the cache can mirror, which masks by the rectangle).
+		static UiRunMask MakeUiRunMask(const UiPassPlan& plan, const UiPassRun& run, const UiWorldCanvas* world, glm::uvec2 size, nvrhi::ITexture* image)
+		{
+			UiRunMask result;
+			result.Masked = run.Mask != UiNoMask || (world != nullptr && run.Clipped);
+			if (!result.Masked)
+				return result;
+			UiMaskConstants& constants = result.Constants;
+			glm::dvec4 canvasX(1.0, 0.0, 0.0, 0.0);
+			glm::dvec4 canvasY(0.0, 1.0, 0.0, 0.0);
+			if (world != nullptr)
+			{
+				const glm::dvec3 corner(world->World[3]);
+				const glm::dvec3 u(world->World[0]);
+				const glm::dvec3 v(world->World[1]);
+				const double uu = glm::dot(u, u);
+				const double uv = glm::dot(u, v);
+				const double vv = glm::dot(v, v);
+				const double determinant = uu * vv - uv * uv;
+				if (!(determinant > 0.0) || !std::isfinite(determinant))
+				{
+					result.Drawn = false;
+					return result;
+				}
+				const glm::dvec3 alongX = (u * vv - v * uv) / determinant;
+				const glm::dvec3 alongY = (v * uu - u * uv) / determinant;
+				canvasX = glm::dvec4(alongX, -glm::dot(corner, alongX));
+				canvasY = glm::dvec4(alongY, -glm::dot(corner, alongY));
+				constants.ClipRect = glm::vec4(static_cast<float>(run.Clip.MinX), static_cast<float>(run.Clip.MinY), static_cast<float>(run.Clip.MaxX),
+					static_cast<float>(run.Clip.MaxY));
+			}
+			else
+			{
+				if (run.Kind == UiPassRunKind::Glyphs)
+				{
+					// Pixel x = (ndc.x + 1) width / 2, y = (1 - ndc.y) height / 2.
+					const double halfWidth = static_cast<double>(size.x) * 0.5;
+					const double halfHeight = static_cast<double>(size.y) * 0.5;
+					canvasX = glm::dvec4(halfWidth, 0.0, 0.0, halfWidth);
+					canvasY = glm::dvec4(0.0, -halfHeight, 0.0, halfHeight);
+				}
+				constants.ClipRect = glm::vec4(-UiMaskUnboundedClip, -UiMaskUnboundedClip, UiMaskUnboundedClip, UiMaskUnboundedClip);
+			}
+			constants.CanvasX = ToUiMaskRow(canvasX);
+			constants.CanvasY = ToUiMaskRow(canvasY);
+			constants.Shape = UiMaskShapeNone;
+			if (run.Mask >= plan.Masks.size())
+				return result;
+			const UiPassMask& mask = plan.Masks[run.Mask];
+			const glm::dvec2 min(mask.Min);
+			const glm::dvec2 extent = glm::dvec2(mask.Max) - min;
+			if (!(extent.x > 0.0 && extent.y > 0.0) || !std::isfinite(extent.x) || !std::isfinite(extent.y))
+			{
+				result.Drawn = false;
+				return result;
+			}
+			// The canvas pixel c in the mask's frame is (X . (c - Offset), Y . (c - Offset)); its unit square (q - Min) / extent.
+			const glm::dvec2 axisX(mask.Transform.X);
+			const glm::dvec2 axisY(mask.Transform.Y);
+			const glm::dvec2 offset(mask.Transform.Offset);
+			const glm::dvec4 maskX = (canvasX * axisX.x + canvasY * axisX.y - glm::dvec4(0.0, 0.0, 0.0, glm::dot(axisX, offset) + min.x)) / extent.x;
+			const glm::dvec4 maskY = (canvasX * axisY.x + canvasY * axisY.y - glm::dvec4(0.0, 0.0, 0.0, glm::dot(axisY, offset) + min.y)) / extent.y;
+			constants.MaskX = ToUiMaskRow(maskX);
+			constants.MaskY = ToUiMaskRow(maskY);
+			switch (mask.Shape)
+			{
+				case UiDrawMaskShape::Rectangle:
+					constants.Shape = UiMaskShapeRectangle;
+					break;
+				case UiDrawMaskShape::Ellipse:
+					constants.Shape = UiMaskShapeEllipse;
+					break;
+				case UiDrawMaskShape::Image:
+					constants.Shape = image != nullptr ? UiMaskShapeImage : UiMaskShapeRectangle;
+					constants.ImageRect = glm::vec4(mask.TexCoordMin, mask.TexCoordMax);
+					result.Image = image;
+					break;
+			}
+			return result;
+		}
+
+		// Whether two masks' constants are the same bytes (the runs of one item share theirs).
+		static bool IsSameUiMask(const UiMaskConstants& a, const UiMaskConstants& b)
+		{
+			return a.MaskX == b.MaskX && a.MaskY == b.MaskY && a.CanvasX == b.CanvasX && a.CanvasY == b.CanvasY && a.ClipRect == b.ClipRect
+				&& a.ImageRect == b.ImageRect && a.Shape == b.Shape;
+		}
+
 		// An annotation's one-pixel outline inside its rectangle: its top and bottom rows across its width, then its left and
 		// right columns between them, each left out when it has no area (a rectangle under two pixels high has one row).
 		static void PlanOutline(const UiAnnotation& annotation, UiPassPlan& plan)
@@ -602,7 +810,7 @@ namespace Engine {
 			for (const auto& [edgeMin, edgeMax] : edges)
 			{
 				if (edgeMax.x > edgeMin.x && edgeMax.y > edgeMin.y)
-					AppendQuad(plan, UiPassQuad{ .Min = edgeMin, .Max = edgeMax, .Color = annotation.Color }, false, UiClipRect{});
+					AppendQuad(plan, UiPassQuad{ .Min = edgeMin, .Max = edgeMax, .Color = annotation.Color }, UiRunState{});
 			}
 		}
 
@@ -615,6 +823,19 @@ namespace Engine {
 		plan.WorldCanvases.assign(list.WorldCanvases.begin(), list.WorldCanvases.end());
 		// C22.3: a World canvas's item is planned on its own in its canvas pixels, then cut to its clip on the CPU.
 		UiPassPlan worldItem;
+		// M58: each list mask's index in plan.Masks, resolved when an item first names it.
+		std::vector<uint32_t> masks(list.Masks.size(), UiNoMask);
+		const auto resolveMask = [&masks, &list, &plan, &resolver](uint32_t mask) -> uint32_t
+		{
+			if (mask >= list.Masks.size())
+				return UiNoMask;
+			if (masks[mask] == UiNoMask)
+			{
+				masks[mask] = static_cast<uint32_t>(plan.Masks.size());
+				plan.Masks.push_back(Utils::ResolveUiMask(list.Masks[mask], resolver));
+			}
+			return masks[mask];
+		};
 		for (const UiDrawItem& item : list.Items)
 		{
 			// An item whose clipping ancestors leave it no pixel draws nothing.
@@ -627,15 +848,16 @@ namespace Engine {
 				if (item.WorldCanvas >= plan.WorldCanvases.size() || (plan.WorldCanvases[item.WorldCanvas].LayerMask & filter.LayerMask) == 0)
 					continue;
 				worldItem = UiPassPlan{};
-				const bool planned = Utils::PlanItem(item, resolver, worldItem);
+				const uint32_t mask = resolveMask(item.Mask);
+				const bool planned = Utils::PlanItem(item, resolver, worldItem, mask);
 				plan.SkippedItems += worldItem.SkippedItems;
-				const bool drew = planned && Utils::AppendUiWorldItem(plan, worldItem, item, item.WorldCanvas);
+				const bool drew = planned && Utils::AppendUiWorldItem(plan, worldItem, item, item.WorldCanvas, mask);
 				plan.DrawnItems += drew ? 1U : 0U;
 				continue;
 			}
 			if (!filter.ScreenCanvases)
 				continue;
-			const bool drew = Utils::PlanItem(item, resolver, plan);
+			const bool drew = Utils::PlanItem(item, resolver, plan, resolveMask(item.Mask));
 			plan.DrawnItems += drew ? 1U : 0U;
 		}
 		// M52: the annotations are the Screen canvases' (a texture view's renderer plans none).
@@ -653,7 +875,7 @@ namespace Engine {
 			if (chain.Fonts.empty())
 				continue;
 			const TextMeasureOptions options{ .Size = UiAnnotationLabelSize, .Alignment = RenderTextAlignment::Left };
-			Utils::PlanGlyphs(plan, chain, annotation.Label, options, annotation.Min, 0.0f, 1.0f, annotation.Color, false, UiClipRect{});
+			Utils::PlanGlyphs(plan, chain, annotation.Label, options, annotation.Min, 0.0f, 1.0f, annotation.Color, UiRunState{});
 		}
 		return plan;
 	}
@@ -696,6 +918,55 @@ namespace Engine {
 			return run.WorldCanvas < plan.WorldCanvases.size() ? &plan.WorldCanvases[run.WorldCanvas] : nullptr;
 		};
 		const std::vector<uint32_t> order = Utils::OrderUiPassRuns(plan, inputs);
+
+		// M58 (decision 3F): each masked run's mask, a slot of the view's mask buffer (inputs.MaskConstants), the runs of one
+		// item sharing theirs (a run takes the last slot of its kind when the constants are the same: at most two an item, a
+		// quads' and a glyphs', which CountUiMaskRecords counts). The slots are written once, before the first record. A plan
+		// with no mask and no World canvas run kept whole (Clipped: its clip tested per fragment) has no masked run, so it
+		// builds none of this and every run records unmasked (runMasks empty).
+		const bool anyMasked = !plan.Masks.empty() || std::ranges::any_of(plan.Runs, [](const UiPassRun& run)
+		{
+			return run.WorldCanvas != UiScreenCanvas && run.Clipped;
+		});
+		const glm::uvec2 size(std::max(target.width, 1U), std::max(target.height, 1U));
+		std::vector<Utils::UiRunMask> runMasks(anyMasked ? plan.Runs.size() : 0);
+		std::vector<DrawMask> drawMasks(anyMasked ? plan.Runs.size() : 0);
+		std::vector<UiMaskConstants> slots;
+		std::array<std::optional<uint32_t>, 2> lastSlot{}; // by UiPassRunKind
+		for (const uint32_t index : anyMasked ? std::span<const uint32_t>(order) : std::span<const uint32_t>())
+		{
+			const UiPassRun& run = plan.Runs[index];
+			nvrhi::ITexture* image = nullptr;
+			if (run.Mask < plan.Masks.size() && plan.Masks[run.Mask].Shape == UiDrawMaskShape::Image && plan.Masks[run.Mask].Texture.IsValid())
+				image = resolveTexture(plan.Masks[run.Mask].Texture);
+			Utils::UiRunMask& mask = runMasks[index];
+			mask = Utils::MakeUiRunMask(plan, run, findWorldCanvas(run), size, image);
+			if (!mask.Masked || !mask.Drawn)
+				continue;
+			std::optional<uint32_t>& last = lastSlot[static_cast<size_t>(run.Kind)];
+			if (!last.has_value() || !Utils::IsSameUiMask(slots[*last], mask.Constants))
+			{
+				if (inputs.MaskConstants == nullptr || slots.size() >= inputs.MaskCapacity)
+				{
+					// No room: the run draws nothing. CountUiMaskRecords sizes the buffer, so only a creation that failed (out of
+					// memory, or past its most records) leaves it missing or smaller, an expected failure the Prepare stage
+					// reported.
+					mask.Drawn = false;
+					continue;
+				}
+				last = static_cast<uint32_t>(slots.size());
+				slots.push_back(mask.Constants);
+			}
+			drawMasks[index] = DrawMask{ .Constants = inputs.MaskConstants, .Offset = static_cast<uint64_t>(*last) * UiMaskConstantsStride, .Image = mask.Image };
+		}
+		if (!slots.empty())
+		{
+			std::vector<std::byte> staged(slots.size() * UiMaskConstantsStride);
+			for (size_t slot = 0; slot < slots.size(); ++slot)
+				std::memcpy(staged.data() + slot * UiMaskConstantsStride, &slots[slot], sizeof(UiMaskConstants));
+			commandList.writeBuffer(inputs.MaskConstants, staged.data(), staged.size());
+		}
+
 		std::vector<QuadDraw> quads;
 		std::vector<TextGlyphRun> glyphRuns;
 		size_t position = 0;
@@ -710,7 +981,13 @@ namespace Engine {
 				if (!inside)
 					continue;
 				// A World canvas's quads are placed in the world by its matrix (C22.3); a Screen canvas's stay in scene pixels.
+				// M58: a turned run's corners are its transform's first, and a masked one records through the masked twins.
 				const UiWorldCanvas* world = findWorldCanvas(run);
+				const Utils::UiRunMask* mask = runMasks.empty() ? nullptr : &runMasks[order[position - 1]];
+				const bool isMasked = mask != nullptr && mask->Masked;
+				if (isMasked && !mask->Drawn)
+					continue;
+				const bool turned = !run.Transform.IsIdentity();
 				quads.clear();
 				for (const UiPassQuad& quad : std::span<const UiPassQuad>(plan.Quads).subspan(run.First, run.Count))
 				{
@@ -727,6 +1004,11 @@ namespace Engine {
 					}
 					std::array<glm::vec3, 4> corners = { glm::vec3(quad.Min.x, quad.Min.y, 0.0f), glm::vec3(quad.Max.x, quad.Min.y, 0.0f),
 						glm::vec3(quad.Max.x, quad.Max.y, 0.0f), glm::vec3(quad.Min.x, quad.Max.y, 0.0f) };
+					if (turned)
+					{
+						for (glm::vec3& corner : corners)
+							corner = glm::vec3(run.Transform.Apply(glm::vec2(corner)), 0.0f);
+					}
 					if (world != nullptr)
 					{
 						for (glm::vec3& corner : corners)
@@ -739,11 +1021,14 @@ namespace Engine {
 						.Texture = texture,
 						.Sampler = Utils::ToQuadSampler(quad.Filter) });
 				}
+				const QuadBatchTarget unmasked = world != nullptr ? QuadBatchTarget::LdrDepth : QuadBatchTarget::Ldr;
+				const QuadBatchTarget masked = world != nullptr ? QuadBatchTarget::LdrDepthMasked : QuadBatchTarget::LdrMasked;
 				const QuadBatchInputs batch{ .Quads = quads,
-					.Target = world != nullptr ? QuadBatchTarget::LdrDepth : QuadBatchTarget::Ldr,
+					.Target = isMasked ? masked : unmasked,
 					.Framebuffer = inputs.Framebuffer,
-					.Scissor = run.Clipped ? std::optional<nvrhi::Rect>(Utils::ToScissor(run.Clip)) : std::nullopt,
-					.Transform = world != nullptr ? inputs.ViewProjection : transform };
+					.Scissor = run.Clipped && world == nullptr ? std::optional<nvrhi::Rect>(Utils::ToScissor(run.Clip)) : std::nullopt,
+					.Transform = world != nullptr ? inputs.ViewProjection : transform,
+					.Mask = isMasked ? &drawMasks[order[position - 1]] : nullptr };
 				const Result<uint32_t> recorded = inputs.Quads->Record(commandList, quadBindings, batch, counters);
 				if (!recorded)
 					keepError(std::unexpected(recorded.error()));
@@ -760,12 +1045,19 @@ namespace Engine {
 				if (!inside)
 					continue;
 				const UiWorldCanvas* world = findWorldCanvas(glyphs);
+				// M58: a turned run's transform, and its mask.
+				const Utils::UiRunMask* mask = runMasks.empty() ? nullptr : &runMasks[order[position]];
+				const bool isMasked = mask != nullptr && mask->Masked;
+				if (isMasked && !mask->Drawn)
+					continue;
 				glyphRuns.push_back(TextGlyphRun{ .Font = glyphs.Font,
 					.Color = glyphs.Color,
 					.FirstGlyph = glyphs.First,
 					.GlyphCount = glyphs.Count,
 					.Scissor = glyphs.Clipped && world == nullptr ? std::optional<nvrhi::Rect>(Utils::ToScissor(glyphs.Clip)) : std::nullopt,
-					.World = world != nullptr ? std::optional<glm::mat4>(world->World) : std::nullopt });
+					.World = world != nullptr ? std::optional<glm::mat4>(world->World) : std::nullopt,
+					.Transform = glyphs.Transform,
+					.Mask = isMasked ? &drawMasks[order[position]] : nullptr });
 			}
 			if (glyphRuns.empty())
 				continue;
@@ -780,6 +1072,18 @@ namespace Engine {
 		}
 		ENGINE_TRY(firstError);
 		return plan.DrawnItems;
+	}
+
+	uint32_t CountUiMaskRecords(const UiDrawList& list)
+	{
+		uint32_t items = 0;
+		for (const UiDrawItem& item : list.Items)
+		{
+			const bool masked = item.Mask < list.Masks.size();
+			const bool keptWhole = item.WorldCanvas != UiScreenCanvas && !item.Transform.IsIdentity();
+			items += masked || keptWhole ? 1U : 0U;
+		}
+		return items * 2;
 	}
 
 	std::vector<AssetHandle> BuildUiFontChain(AssetHandle font, AssetManager& assets)

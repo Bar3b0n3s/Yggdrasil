@@ -17,7 +17,9 @@
 #include "Engine/Scene/Components/UiCanvasComponent.h"
 #include "Engine/Scene/Components/UiImageComponent.h"
 #include "Engine/Scene/Components/UiLayoutComponent.h"
+#include "Engine/Scene/Components/UiMaskComponent.h"
 #include "Engine/Scene/Components/UiRawImageComponent.h"
+#include "Engine/Scene/Components/UiRotationComponent.h"
 #include "Engine/Scene/Components/UiScrollViewComponent.h"
 #include "Engine/Scene/Components/UiSliderComponent.h"
 #include "Engine/Scene/Components/UiTextComponent.h"
@@ -38,8 +40,10 @@
 #include <glm/glm.hpp>
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <format>
+#include <limits>
 #include <map>
 #include <optional>
 #include <set>
@@ -122,6 +126,43 @@ namespace Engine {
 				return info->GetCategory() != UiComponentCategory;
 			});
 			return components;
+		}
+
+		// M58 (Docs/Decisions/0078-m58-ui-rotation-and-masks.md decision 3H): a UiMask's shape as the outline names it.
+		static std::string_view GetUiMaskShapeName(UiMaskShape shape)
+		{
+			switch (shape)
+			{
+				case UiMaskShape::Rectangle: return "Rectangle";
+				case UiMaskShape::Ellipse:   return "Ellipse";
+				case UiMaskShape::Image:     return "Image";
+			}
+			return {};
+		}
+
+		// M58 (decision 3H): the sum of the UiRotation angles of `node`'s chain (it and its parent elements in its canvas, a
+		// parent's first), 0 unturned: UiTreeEntry::Rotation. Summed in double, which a chain of finite floats as long as the
+		// table cannot overflow, a non-finite angle skipped (the layout's 0, ReduceUiTurn); a sum past float's range reports
+		// its exact remainder of 360, so the result is always finite.
+		static float SumUiTreeRotation(const Scene& scene, const UiLayoutTable& table, const UiLayoutNode& node)
+		{
+			std::vector<float> angles;
+			const UiLayoutNode* current = &node;
+			// At most one step per node: a table from ComputeUiLayout has no cycle, and the bound keeps any other finite.
+			for (size_t steps = 0; current != nullptr && current->Canvas == node.Canvas && steps < table.Nodes.size(); ++steps)
+			{
+				const ConstEntity entity = scene.FindEntityByID(current->Entity);
+				const UiRotationComponent* rotation = entity.IsValid() ? entity.TryGetComponent<UiRotationComponent>() : nullptr;
+				if (rotation != nullptr && std::isfinite(rotation->Angle))
+					angles.push_back(rotation->Angle);
+				current = FindUiLayoutNode(table, current->Parent);
+			}
+			double sum = 0.0;
+			for (auto angle = angles.rbegin(); angle != angles.rend(); ++angle)
+				sum += static_cast<double>(*angle);
+			if (std::abs(sum) <= static_cast<double>(std::numeric_limits<float>::max()))
+				return static_cast<float>(sum);
+			return static_cast<float>(std::fmod(sum, 360.0));
 		}
 
 		static std::string_view GetUiLayoutKindName(UiLayoutKind kind)
@@ -217,8 +258,9 @@ namespace Engine {
 		// The short forms of an element's UI components in the outline: "UiImage(<sheet>#<frame>)", "UiText(\"<text>\")",
 		// "UiLayout(<kind> <direction>)", C22.2's widgets "UiToggle(on|off)", "UiSlider(<value as read>)" and
 		// "UiScrollView(<x>,<y>)" (its position as read in `table`), C22.3's "UiTextInput(\"<text>\")", M52's
-		// "UiRawImage(<texture path | camera name>, uv <x>,<y> <width>x<height>)", and the name of any other but UiRect, which
-		// every element holds (UiButton, UiLayoutElement).
+		// "UiRawImage(<texture path | camera name>, uv <x>,<y> <width>x<height>)", M58's "UiRotation(<angle>)" and
+		// "UiMask(<shape>)" ("UiMask(<shape>, hidden)" when its ShowGraphic is false), and the name of any other but UiRect,
+		// which every element holds (UiButton, UiLayoutElement).
 		static std::string FormatUiOutlineComponents(ConstEntity entity, const AssetManager* assets, const UiLayoutTable& table)
 		{
 			std::string components;
@@ -253,6 +295,11 @@ namespace Engine {
 				}
 				else if (const UiTextInputComponent* textInput = name == "UiTextInput" ? entity.TryGetComponent<UiTextInputComponent>() : nullptr)
 					append(std::format("UiTextInput(\"{}\")", CutUiText(textInput->Text, MaxUiOutlineTextLength)));
+				// M58 (decision 3H): the element's own angle, and its mask's shape, "hidden" when its graphic is not shown.
+				else if (const UiRotationComponent* rotation = name == "UiRotation" ? entity.TryGetComponent<UiRotationComponent>() : nullptr)
+					append(std::format("UiRotation({})", FormatUiOutlineNumber(rotation->Angle)));
+				else if (const UiMaskComponent* mask = name == "UiMask" ? entity.TryGetComponent<UiMaskComponent>() : nullptr)
+					append(std::format("UiMask({}{})", GetUiMaskShapeName(mask->Shape), mask->ShowGraphic ? "" : ", hidden"));
 				else
 					append(name);
 			}
@@ -732,6 +779,11 @@ namespace Engine {
 					image.UvRect = raw->UvRect;
 					writer.RawImages->emplace_back(result.Elements.size(), std::move(image));
 				}
+				// M58 (decision 3H): its turn, its corners where they are drawn and its nearest mask.
+				entry.Rotation = SumUiTreeRotation(scene, table, node);
+				const std::array<glm::vec2, 4> corners = GetUiNodeCorners(node);
+				entry.Corners.assign(corners.begin(), corners.end());
+				entry.Mask = FormatOptionalUUID(node.Mask);
 				entry.Active = active;
 				result.Elements.push_back(std::move(entry));
 			}
@@ -850,7 +902,10 @@ namespace Engine {
 			.Field("scale", &UiTreeEntry::Scale,
 				"The scale of the entry's canvas (a canvas's own, an element's its canvas's): the scene pixels per canvas unit at the "
 				"resolution laid out at, which turns a pixel measurement of the entry into UiRect's canvas units.")
-			.Field("clipped", &UiTreeEntry::Clipped, "Whether a clipping ancestor (UiRect.ClipChildren) clips the element to clip.")
+			.Field("clipped", &UiTreeEntry::Clipped,
+				"Whether a clipping ancestor clips the element to clip: a UiRect with ClipChildren, a scroll view, a text input or a UiMask, "
+				"each by its box (a turned one's by the box of its turned corners). A mask's shape is not part of it: mask names the "
+				"element's nearest mask, which also cuts it.")
 			.Field("clip", &UiTreeEntry::Clip, "The clip rectangle in whole scene pixels, when clipped.")
 			.Field("visible", &UiTreeEntry::Visible, "Whether the element covers a pixel of the scene image once clipped.")
 			.Field("text", &UiTreeEntry::Text, "Its UiTextInput's text, else its UiText's, cut to 256 bytes; empty without either.")
@@ -877,7 +932,18 @@ namespace Engine {
 				"hyphen) join to the text; empty when it draws none (as textBounds).")
 			.Field("rawImage", &UiTreeEntry::RawImage,
 				"Its UiRawImage as {texture, camera, uvRect}: the texture's reference path (empty for none), the id of the camera whose texture "
-				"view it shows (empty for none; it wins over texture) and the texture rectangle [x, y, width, height]; null without one.");
+				"view it shows (empty for none; it wins over texture) and the texture rectangle [x, y, width, height]; null without one.")
+			.Field("rotation", &UiTreeEntry::Rotation,
+				"The sum of the UiRotation angles of the element and its parent elements, in degrees clockwise on screen; 0 unturned. A non-finite "
+				"angle counts as 0, and a sum past a float's range is given as its remainder of 360.",
+				{ .Unit = "deg" })
+			.Field("corners", &UiTreeEntry::Corners,
+				"Its rectangle's top-left, top-right, bottom-right and bottom-left corners where they are drawn, turned with it, in rect's "
+				"pixels; rect is its rectangle before its turn. Empty for a canvas.",
+				{ .Unit = "px" })
+			.Field("mask", &UiTreeEntry::Mask,
+				"The id of the element whose mask shapes it, the nearest above it with an Ellipse or Image UiMask or a clip turned off the "
+				"axes; empty for none.");
 
 		registry.Struct<UiTreeParams>("UiTreeParams", "The params of ui.tree.")
 			.Field("canvas", &UiTreeParams::Canvas, "An entity with a UiCanvas whose UI alone is listed; omitted: every canvas.")

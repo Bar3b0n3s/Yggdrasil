@@ -4,10 +4,12 @@
 #include "Engine/Core/Assert.h"
 #include "Engine/Graphics/CommandListRecording.h"
 #include "Engine/Graphics/GraphicsDevice.h"
+#include "Engine/Renderer/DrawMask.h"
 #include "Engine/Renderer/RenderStats.h"
 #include "Engine/Renderer/SceneTargetFormats.h"
 #include "Shared/FogConstants.h"
 #include "Shared/QuadVertex.h"
+#include "Shared/UiMaskConstants.h"
 
 #include <algorithm>
 #include <array>
@@ -31,12 +33,15 @@
 // with the vertex buffer's capacity and is written through the recording command list the first time a capacity is used,
 // so creating the batcher records no command list.
 //
-// Four binding layouts: Ldr and M22's LdrDepth bind the texture and the sampler; M21's Normals (decision 22) also binds a
+// Five binding layouts: Ldr and M22's LdrDepth bind the texture and the sampler; M21's Normals (decision 22) also binds a
 // second texture, the Normals batch's normal map (the white texture without one, with the push constants' HasNormalMap 0;
 // NormalMapTwoChannel 1 for a map that stores x and y only, M23's milestone review); M32's fogged targets (Hdr, then M21's
 // HdrLit with its light accumulation as the second texture) add the view's fog constants at b1
 // (Docs/Decisions/0047-m32-fog-ssr.md decision 5): QuadBatchInputs::Fog, or the batcher's own neutral buffer (Enabled 0)
-// for a record without it, so every set of a fogged target binds one.
+// for a record without it, so every set of a fogged target binds one; and M58's masked targets (LdrMasked, LdrDepthMasked;
+// Docs/Decisions/0078-m58-ui-rotation-and-masks.md decision 3F) bind the mask image at t2 (the white texture without one),
+// the Linear sampler at s1 and the record's UiMaskConstants at b2, the range of its caller's buffer that QuadBatchInputs::Mask
+// names.
 
 namespace Engine {
 
@@ -50,10 +55,15 @@ namespace Engine {
 		constexpr size_t QuadHdrLitPipeline = 2;
 		constexpr size_t QuadNormalsPipeline = 3;
 		constexpr size_t QuadLdrDepthPipeline = 4; // M22 (C22.3, Docs/Decisions/0033-m22-contract.md decision 57)
+		// M58 (Docs/Decisions/0078-m58-ui-rotation-and-masks.md decision 3F): the masked twins of Ldr and LdrDepth.
+		constexpr size_t QuadLdrMaskedPipeline = 5;
+		constexpr size_t QuadLdrDepthMaskedPipeline = 6;
 		static_assert(static_cast<size_t>(QuadBatchTarget::Hdr) == QuadHdrPipeline && static_cast<size_t>(QuadBatchTarget::Ldr) == QuadLdrPipeline
 			&& static_cast<size_t>(QuadBatchTarget::HdrLit) == QuadHdrLitPipeline && static_cast<size_t>(QuadBatchTarget::Normals) == QuadNormalsPipeline
-			&& static_cast<size_t>(QuadBatchTarget::LdrDepth) == QuadLdrDepthPipeline);
-		static_assert(QuadLdrDepthPipeline + 1 == QuadBatcher::PipelineCount);
+			&& static_cast<size_t>(QuadBatchTarget::LdrDepth) == QuadLdrDepthPipeline
+			&& static_cast<size_t>(QuadBatchTarget::LdrMasked) == QuadLdrMaskedPipeline
+			&& static_cast<size_t>(QuadBatchTarget::LdrDepthMasked) == QuadLdrDepthMaskedPipeline);
+		static_assert(QuadLdrDepthMaskedPipeline + 1 == QuadBatcher::PipelineCount);
 		// The first capacity of the vertex and index buffers, in quads; it doubles until a record fits, up to
 		// QuadBatcher::MaxQuadsPerRecord.
 		constexpr uint32_t InitialQuadCapacity = 1024;
@@ -64,6 +74,11 @@ namespace Engine {
 
 		// The register of the fog constants (b1: the push constants hold slot 0).
 		constexpr uint32_t QuadFogConstantsSlot = 1;
+		// M58: the masked targets' registers: the mask image (t2), its sampler (s1) and the mask constants (b2), clear of the
+		// lit textures' t1 and the fog's b1, which the same program declares (slangc refuses overlapping bindings).
+		constexpr uint32_t QuadMaskImageSlot = 2;
+		constexpr uint32_t QuadMaskSamplerSlot = 1;
+		constexpr uint32_t QuadMaskConstantsSlot = 2;
 
 		// Whether `target` binds the lit layout's second texture (QuadLitTexture, t1).
 		static bool IsLitQuadTarget(QuadBatchTarget target)
@@ -77,12 +92,21 @@ namespace Engine {
 			return target == QuadBatchTarget::Hdr || target == QuadBatchTarget::HdrLit;
 		}
 
+		// M58: whether `target` is a masked UI target (its entries VSMasked and PSLdrMasked read the mask at t2, s1 and b2).
+		static bool IsMaskedQuadTarget(QuadBatchTarget target)
+		{
+			return target == QuadBatchTarget::LdrMasked || target == QuadBatchTarget::LdrDepthMasked;
+		}
+
 		// A quad pipeline's layout: the texture and the sampler, for the lit entries the second texture, and for the fogged ones
-		// (M32) the fog constants; the lit and fogged entries draw with VSLit, which passes the batch-space position on.
+		// (M32) the fog constants; the lit and fogged entries draw with VSLit, which passes the batch-space position on. M58's
+		// masked twins (LdrMasked, LdrDepthMasked) add the mask image (t2), its sampler (s1) and the mask constants (b2) and
+		// draw with VSMasked and PSLdrMasked.
 		static PipelineLayoutDescription MakeQuadDescription(std::string name, std::string fragmentEntry, QuadBatchTarget target)
 		{
 			const bool lit = IsLitQuadTarget(target);
 			const bool fogged = IsFoggedQuadTarget(target);
+			const bool masked = IsMaskedQuadTarget(target);
 			nvrhi::BindingLayoutDesc layout;
 			layout.visibility = nvrhi::ShaderType::All;
 			layout.registerSpace = 0;
@@ -90,18 +114,28 @@ namespace Engine {
 			layout.bindings = { nvrhi::BindingLayoutItem::Texture_SRV(0) };
 			if (lit)
 				layout.bindings.push_back(nvrhi::BindingLayoutItem::Texture_SRV(1));
+			if (masked)
+				layout.bindings.push_back(nvrhi::BindingLayoutItem::Texture_SRV(QuadMaskImageSlot));
 			layout.bindings.push_back(nvrhi::BindingLayoutItem::Sampler(0));
+			if (masked)
+				layout.bindings.push_back(nvrhi::BindingLayoutItem::Sampler(QuadMaskSamplerSlot));
 			if (fogged)
 				layout.bindings.push_back(nvrhi::BindingLayoutItem::ConstantBuffer(QuadFogConstantsSlot));
+			if (masked)
+				layout.bindings.push_back(nvrhi::BindingLayoutItem::ConstantBuffer(QuadMaskConstantsSlot));
 			layout.bindings.push_back(nvrhi::BindingLayoutItem::PushConstants(0, sizeof(QuadConstants)));
 			PipelineLayoutDescription description{
 				.Name = std::move(name),
 				.Program = std::string(QuadProgram),
-				.Entries = { lit || fogged ? "VSLit" : "VSMain", std::move(fragmentEntry) },
+				.Entries = { masked ? "VSMasked" : lit || fogged ? "VSLit"
+																 : "VSMain",
+					std::move(fragmentEntry) },
 				.BindingLayouts = { layout },
 			};
 			if (fogged)
 				description.ConstantBuffers = { { .Set = 0, .Register = QuadFogConstantsSlot, .ByteSize = sizeof(FogConstants) } };
+			if (masked)
+				description.ConstantBuffers = { { .Set = 0, .Register = QuadMaskConstantsSlot, .ByteSize = sizeof(UiMaskConstants) } };
 			return description;
 		}
 
@@ -111,7 +145,9 @@ namespace Engine {
 			return { MakeQuadDescription("QuadHdr", "PSHdr", QuadBatchTarget::Hdr), MakeQuadDescription("QuadLdr", "PSLdr", QuadBatchTarget::Ldr),
 				MakeQuadDescription("QuadHdrLit", "PSHdrLit", QuadBatchTarget::HdrLit),
 				MakeQuadDescription("QuadNormals", "PSNormals", QuadBatchTarget::Normals),
-				MakeQuadDescription("QuadLdrDepth", "PSLdr", QuadBatchTarget::LdrDepth) };
+				MakeQuadDescription("QuadLdrDepth", "PSLdr", QuadBatchTarget::LdrDepth),
+				MakeQuadDescription("QuadLdrMasked", "PSLdrMasked", QuadBatchTarget::LdrMasked),
+				MakeQuadDescription("QuadLdrDepthMasked", "PSLdrMasked", QuadBatchTarget::LdrDepthMasked) };
 		}
 
 		static std::vector<nvrhi::VertexAttributeDesc> MakeQuadVertexAttributes()
@@ -129,8 +165,8 @@ namespace Engine {
 		}
 
 		// A quad pipeline: double-sided quads with straight alpha (as TextRenderer; the Normals one without blending), no depth
-		// writes; the Hdr, HdrLit, Normals and LdrDepth ones test against SceneDepth (reverse-Z, GreaterOrEqual), the Ldr one
-		// draws on top.
+		// writes; the Hdr, HdrLit, Normals, LdrDepth and (M58) LdrDepthMasked ones test against SceneDepth (reverse-Z,
+		// GreaterOrEqual), the Ldr and (M58) LdrMasked ones draw on top.
 		static GraphicsPipelineSpecification MakeQuadSpecification(PipelineLayoutDescription layout, QuadBatchTarget target,
 			const std::vector<nvrhi::BindingLayoutHandle>& sharedLayouts)
 		{
@@ -151,7 +187,7 @@ namespace Engine {
 					.setBlendOpAlpha(nvrhi::BlendOp::Add);
 			}
 			specification.RenderState.rasterState.setCullNone().enableDepthClip();
-			specification.RenderState.depthStencilState.setDepthTestEnable(target != QuadBatchTarget::Ldr)
+			specification.RenderState.depthStencilState.setDepthTestEnable(target != QuadBatchTarget::Ldr && target != QuadBatchTarget::LdrMasked)
 				.setDepthWriteEnable(false)
 				.setDepthFunc(nvrhi::ComparisonFunc::GreaterOrEqual)
 				.setStencilEnable(false);
@@ -346,7 +382,8 @@ namespace Engine {
 		state.Device = &device;
 		std::vector<PipelineLayoutDescription> descriptions = Utils::MakeQuadDescriptions();
 		// Pipelines of one layout shape share one binding layout, so one binding set per texture and sampler (and fog buffer)
-		// serves them: Hdr (fogged), Ldr and LdrDepth, HdrLit (lit, fogged) and Normals (lit).
+		// serves them: Hdr (fogged), Ldr and LdrDepth, HdrLit (lit, fogged), Normals (lit) and (M58) LdrMasked and LdrDepthMasked
+		// (masked).
 		ENGINE_TRY_ASSIGN(const std::vector<nvrhi::BindingLayoutHandle> foggedLayouts,
 			WithContext(pipelines.CreateBindingLayouts(descriptions[Utils::QuadHdrPipeline]), "while creating the quad pipelines"));
 		ENGINE_TRY_ASSIGN(const std::vector<nvrhi::BindingLayoutHandle> plainLayouts,
@@ -355,12 +392,16 @@ namespace Engine {
 			WithContext(pipelines.CreateBindingLayouts(descriptions[Utils::QuadHdrLitPipeline]), "while creating the quad pipelines"));
 		ENGINE_TRY_ASSIGN(const std::vector<nvrhi::BindingLayoutHandle> litLayouts,
 			WithContext(pipelines.CreateBindingLayouts(descriptions[Utils::QuadNormalsPipeline]), "while creating the quad pipelines"));
+		ENGINE_TRY_ASSIGN(const std::vector<nvrhi::BindingLayoutHandle> maskedLayouts,
+			WithContext(pipelines.CreateBindingLayouts(descriptions[Utils::QuadLdrMaskedPipeline]), "while creating the quad pipelines"));
 		for (size_t index = 0; index < descriptions.size(); ++index)
 		{
 			const auto target = static_cast<QuadBatchTarget>(index);
 			const bool lit = Utils::IsLitQuadTarget(target);
 			const bool fogged = Utils::IsFoggedQuadTarget(target);
-			const std::vector<nvrhi::BindingLayoutHandle>& layouts = lit ? (fogged ? litFoggedLayouts : litLayouts) : (fogged ? foggedLayouts : plainLayouts);
+			const std::vector<nvrhi::BindingLayoutHandle>& layouts = Utils::IsMaskedQuadTarget(target) ? maskedLayouts
+				: lit                                                                                  ? (fogged ? litFoggedLayouts : litLayouts)
+																									   : (fogged ? foggedLayouts : plainLayouts);
 			ENGINE_TRY_ASSIGN(state.Pipelines[index],
 				WithContext(pipelines.CreateGraphicsPipeline(Utils::MakeQuadSpecification(std::move(descriptions[index]), target, layouts)),
 					"while creating the quad pipelines"));
@@ -429,8 +470,10 @@ namespace Engine {
 			case QuadBatchTarget::HdrLit:  return GetSceneColorFramebufferInfo();
 			case QuadBatchTarget::Ldr:     return GetOverlayFramebufferInfo();
 			case QuadBatchTarget::Normals: return GetLights2DNormalsFramebufferInfo();
-			// LdrDepth draws into Ldr's target, the scene overlay's framebuffer with SceneDepth.
-			case QuadBatchTarget::LdrDepth: return GetOverlayFramebufferInfo();
+			// LdrDepth draws into Ldr's target, the scene overlay's framebuffer with SceneDepth; M58's masked twins likewise.
+			case QuadBatchTarget::LdrDepth:
+			case QuadBatchTarget::LdrMasked:
+			case QuadBatchTarget::LdrDepthMasked: return GetOverlayFramebufferInfo();
 		}
 		return GetOverlayFramebufferInfo();
 	}
@@ -475,6 +518,10 @@ namespace Engine {
 		ENGINE_CORE_ASSERT(inputs.Target != QuadBatchTarget::HdrLit || inputs.Light != nullptr, "QuadBatcher::Record's HdrLit target needs the light accumulation");
 		if (inputs.Target == QuadBatchTarget::HdrLit && inputs.Light == nullptr)
 			return MakeError(ErrorCode::InvalidArgument, "the quad batcher's HdrLit target needs the light accumulation");
+		const bool masked = Utils::IsMaskedQuadTarget(inputs.Target);
+		ENGINE_CORE_ASSERT(!masked || (inputs.Mask != nullptr && inputs.Mask->Constants != nullptr), "QuadBatcher::Record's masked targets need a mask");
+		if (masked && (inputs.Mask == nullptr || inputs.Mask->Constants == nullptr))
+			return MakeError(ErrorCode::InvalidArgument, "the quad batcher's masked targets need a mask and its constants");
 		State& state = *this;
 		state.Staging.clear();
 		// The record's batches name its textures, so they live only for the call.
@@ -533,9 +580,17 @@ namespace Engine {
 				nvrhi::ITexture* second = inputs.Target == QuadBatchTarget::HdrLit ? inputs.Light : batch.NormalMap;
 				desc.bindings.push_back(nvrhi::BindingSetItem::Texture_SRV(1, second != nullptr ? second : state.White.Get()));
 			}
+			if (masked)
+				desc.bindings.push_back(
+					nvrhi::BindingSetItem::Texture_SRV(Utils::QuadMaskImageSlot, inputs.Mask->Image != nullptr ? inputs.Mask->Image : state.White.Get()));
 			desc.bindings.push_back(nvrhi::BindingSetItem::Sampler(0, state.Samplers[static_cast<size_t>(batch.Sampler)]));
+			if (masked)
+				desc.bindings.push_back(nvrhi::BindingSetItem::Sampler(Utils::QuadMaskSamplerSlot, state.Samplers[static_cast<size_t>(QuadSampler::Linear)]));
 			if (fogged)
 				desc.bindings.push_back(nvrhi::BindingSetItem::ConstantBuffer(Utils::QuadFogConstantsSlot, inputs.Fog != nullptr ? inputs.Fog : state.NoFog.Get()));
+			if (masked)
+				desc.bindings.push_back(nvrhi::BindingSetItem::ConstantBuffer(Utils::QuadMaskConstantsSlot, inputs.Mask->Constants,
+					nvrhi::BufferRange(inputs.Mask->Offset, UiMaskConstantsStride)));
 			desc.bindings.push_back(nvrhi::BindingSetItem::PushConstants(0, sizeof(QuadConstants)));
 			ENGINE_TRY_ASSIGN(nvrhi::IBindingSet * set, WithContext(bindings.GetOrCreate(*state.Device, desc, layout), "while recording the quads"));
 			sets.push_back(set);

@@ -9,6 +9,7 @@
 #include "Engine/Scene/Components/UiCanvasComponent.h"
 #include "Engine/Scene/Components/UiImageComponent.h"
 #include "Engine/Scene/Components/UiRectComponent.h"
+#include "Engine/Scene/Components/UiRotationComponent.h"
 #include "Engine/Scene/Components/UiScrollViewComponent.h"
 #include "Engine/Scene/Components/UiSliderComponent.h"
 #include "Engine/Scene/Components/UiTextComponent.h"
@@ -912,6 +913,35 @@ namespace Engine {
 			ui.LayoutFrame(scene, glm::uvec2(100, 50));
 			CHECK(scene.GetEntitiesVisited() - visited == 4);
 			CHECK(ui.GetFrameLayout().Nodes.size() == 2);
+		}
+
+		// M58 (Docs/Decisions/0078-m58-ui-rotation-and-masks.md decision 3C): a button over [100, 200) x [100, 150) turned 30
+		// degrees about its centre (150, 125): a press and release near its turned top-right corner (205.8, 128.4), outside the
+		// unturned rectangle, clicks it; one near its unturned top-right corner (200, 100), outside the turn, clicks nothing.
+		TEST_CASE("UiSystem: a pointer press at a turned button's corner clicks it")
+		{
+			Test::SceneTestFixture fixture;
+			Scene& scene = fixture.GetScene();
+			Entity canvas = scene.CreateEntity("Canvas");
+			canvas.AddComponent<UiCanvasComponent>(UiCanvasComponent{});
+			Entity button = AddUiSystemElement(scene, "Button", canvas, glm::vec2(150.0f, 125.0f), glm::vec2(100.0f, 50.0f));
+			button.GetComponent<UiRectComponent>().Pivot = glm::vec2(0.5f);
+			button.AddComponent<UiButtonComponent>(UiButtonComponent{});
+			button.AddComponent<UiRotationComponent>(UiRotationComponent{ .Angle = 30.0f });
+			UiSystem ui;
+			ui.LayoutStep(scene, glm::uvec2(400, 300));
+
+			// Outside the turn, inside the unturned rectangle: nothing.
+			CHECK(ProcessPointer(ui, scene, glm::vec2(198.0f, 102.0f), true, true, false).empty());
+			CHECK(ProcessPointer(ui, scene, glm::vec2(198.0f, 102.0f), false, false, true).empty());
+			CHECK_FALSE(ui.GetInteraction().Focused.IsValid());
+
+			// Just inside the turned top-right corner, (46.2, -22.0) from the centre in the button's frame: hover, focus, then the
+			// click.
+			const glm::vec2 corner(201.0f, 129.0f);
+			CHECK(ProcessPointer(ui, scene, corner, false, false, false) == std::vector<UiEvent>{ MakeUiEvent(UiEventKind::Hover, button, true) });
+			CHECK(ProcessPointer(ui, scene, corner, true, true, false) == std::vector<UiEvent>{ MakeUiEvent(UiEventKind::Focus, button, true) });
+			CHECK(ProcessPointer(ui, scene, corner, false, false, true) == std::vector<UiEvent>{ MakeUiEvent(UiEventKind::Click, button) });
 		}
 	}
 

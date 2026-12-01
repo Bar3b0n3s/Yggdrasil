@@ -1,0 +1,452 @@
+{
+	"Format": "Replay",
+	"Version": 5,
+	"Scene": {
+		"Handle": "fc952bfb006a32da",
+		"Path": "Assets/Scenes/UiRotationMasks.scene"
+	},
+	"Parameters": {},
+	"Seed": 1414,
+	"FixedHz": 64,
+	"EngineVersion": "0.10.0",
+	"Config": "Editor",
+	"SaveData": {},
+	"Locale": "fr-CA",
+	"Fingerprint": {
+		"Entities": [
+			{
+				"Id": "0e5fdc8a862b26e1",
+				"Path": "/Hud/Dial/DialHandle",
+				"Hash": "dc0e3d44ded63eaa",
+				"Components": {
+					"Transform": "82125f902860db21",
+					"UiRect": "f0861f9976b73d7e",
+					"UiImage": "4fb7a4ab08d0e632"
+				}
+			},
+			{
+				"Id": "2122e336c3296e12",
+				"Path": "/Board/BoardPanel",
+				"Hash": "38b5bb0453e46072",
+				"Components": {
+					"Transform": "82125f902860db21",
+					"UiRect": "03793cb79c1eb999",
+					"UiImage": "4fa0d3eb8ccd87af"
+				}
+			},
+			{
+				"Id": "2162860cb704d5d9",
+				"Path": "/Hud/List/Row3",
+				"Hash": "6726b55932f583d4",
+				"Components": {
+					"Transform": "82125f902860db21",
+					"UiRect": "03ff8b523105c64d",
+					"UiImage": "b82ea166cf744570"
+				}
+			},
+			{
+				"Id": "230308cff2a767c5",
+				"Path": "/Hud/Start",
+				"Hash": "43cd55a6329f1a6b",
+				"Components": {
+					"Transform": "82125f902860db21",
+					"UiRect": "1b306084a2e0258a",
+					"UiImage": "78d3893ee62348ea",
+					"UiButton": "2a3523b8a133ae8f"
+				}
+			},
+			{
+				"Id": "231fd90060faa00e",
+				"Path": "/Board/Seal/SealButton",
+				"Hash": "eafd14dfcab8fe0b",
+				"Components": {
+					"Transform": "82125f902860db21",
+					"UiRect": "03793cb79c1eb999",
+					"UiImage": "68cb8b794362b5d2",
+					"UiButton": "2a3523b8a133ae8f"
+				}
+			},
+			{
+				"Id": "2a42dbf8bb8f146e",
+				"Path": "/Board/Seal/SealText",
+				"Hash": "283b8761bcf85c11",
+				"Components": {
+					"Transform": "82125f902860db21",
+					"UiRect": "03793cb79c1eb999",
+					"UiText": "92ff47a27d5bc7b8"
+				}
+			},
+			{
+				"Id": "2a87502f30150edc",
+				"Path": "/Hud/Shape",
+				"Hash": "f2523842ea2feffc",
+				"Components": {
+					"Transform": "82125f902860db21",
+					"UiRect": "b70ae2f26f38e981",
+					"UiMask": "54fb003e0405c45a",
+					"UiRawImage": "e754eba4d19dd183"
+				}
+			},
+			{
+				"Id": "317c43177769f1ea",
+				"Path": "/Hud/Shape/ShapeFill",
+				"Hash": "2f5412905a29970e",
+				"Components": {
+					"Transform": "82125f902860db21",
+					"UiRect": "03793cb79c1eb999",
+					"UiRawImage": "abfac648032d945b"
+				}
+			},
+			{
+				"Id": "34a82c2569bbce8d",
+				"Path": "/Hud/Dial/DialFill",
+				"Hash": "c46d0a4ae8b3105e",
+				"Components": {
+					"Transform": "82125f902860db21",
+					"UiRect": "03793cb79c1eb999",
+					"UiImage": "78e9702b6cb56f1b"
+				}
+			},
+			{
+				"Id": "3ce019ed94a1e7c1",
+				"Path": "/Hud/Round/MapIcon",
+				"Hash": "a31d9e38e93976e8",
+				"Components": {
+					"Transform": "82125f902860db21",
+					"UiRect": "8212fa5c3258ea44",
+					"UiRotation": "ce3aeb4088c34357",
+					"UiImage": "26eac1654c06710a"
+				}
+			},
+			{
+				"Id": "41c2b7d5387a6e4b",
+				"Path": "/Hud/Decoy",
+				"Hash": "ff53b622e98a1522",
+				"Components": {
+					"Transform": "82125f902860db21",
+					"UiRect": "ab608f19ce67b3e6",
+					"UiImage": "6fc27c7a32ff952c",
+					"UiButton": "2a3523b8a133ae8f"
+				}
+			},
+			{
+				"Id": "44adac3e1bd7b56d",
+				"Path": "/Hud/Turned",
+				"Hash": "fda069c0f32e0e4a",
+				"Components": {
+					"Transform": "82125f902860db21",
+					"UiRect": "f74818698ecfa62c",
+					"UiRotation": "2ec9e0e724f7d162",
+					"UiImage": "74126dfe5f85f24d",
+					"UiButton": "2a3523b8a133ae8f"
+				}
+			},
+			{
+				"Id": "562e78aeab11968e",
+				"Path": "/Board/Seal",
+				"Hash": "bc3294b136942e9c",
+				"Components": {
+					"Transform": "82125f902860db21",
+					"UiRect": "cb95dea22f88b450",
+					"UiRotation": "4197f082adc70045",
+					"UiMask": "690cbfaa0736c984"
+				}
+			},
+			{
+				"Id": "762b50dc9bb05a9e",
+				"Path": "/Hud/Tilt",
+				"Hash": "3fb70064f6f88811",
+				"Components": {
+					"Transform": "82125f902860db21",
+					"UiRect": "c9fc51d2950c8c29",
+					"UiRotation": "c5cb156325907c83",
+					"UiImage": "7f083b639689ebcc"
+				}
+			},
+			{
+				"Id": "79762947083d9c41",
+				"Path": "/Hud/Dial",
+				"Hash": "ba4abc41cd769689",
+				"Components": {
+					"Transform": "82125f902860db21",
+					"UiRect": "5a562749f7f85943",
+					"UiRotation": "4197f082adc70045",
+					"UiImage": "868e800b17b4df3f",
+					"UiSlider": "186bbf6e211a8305"
+				}
+			},
+			{
+				"Id": "90b54413bb2a20b5",
+				"Path": "/Hud/Swing",
+				"Hash": "c95dc5c99f4cea19",
+				"Components": {
+					"Transform": "82125f902860db21",
+					"UiRect": "ef595f653c05b2d1",
+					"UiRotation": "4197f082adc70045",
+					"UiImage": "da402d8b30038129",
+					"UiButton": "2a3523b8a133ae8f"
+				}
+			},
+			{
+				"Id": "90fe60f7e077909b",
+				"Path": "/Hud/Round",
+				"Hash": "c04666add2e82991",
+				"Components": {
+					"Transform": "82125f902860db21",
+					"UiRect": "5b77be10e6a4b172",
+					"UiMask": "690cbfaa0736c984"
+				}
+			},
+			{
+				"Id": "9334ead02472aad9",
+				"Path": "/Hud/Frame",
+				"Hash": "9de9b45b817eac95",
+				"Components": {
+					"Transform": "82125f902860db21",
+					"UiRect": "14e77b287ea74d86",
+					"UiMask": "cc5e2af74644f35d",
+					"UiImage": "89575b0e2887b975"
+				}
+			},
+			{
+				"Id": "a4fae129cc509198",
+				"Path": "/Hud/Turned/TurnedLabel",
+				"Hash": "17675eed6e41eb95",
+				"Components": {
+					"Transform": "82125f902860db21",
+					"UiRect": "03793cb79c1eb999",
+					"UiText": "b1ae1cac46114667"
+				}
+			},
+			{
+				"Id": "a9d45d183eeeb86d",
+				"Path": "/Hud/List/Row1",
+				"Hash": "20358ec27102a78e",
+				"Components": {
+					"Transform": "82125f902860db21",
+					"UiRect": "33de231c512df18b",
+					"UiImage": "44c0688f953f4d98"
+				}
+			},
+			{
+				"Id": "ab5e418a0c8918ef",
+				"Path": "/Camera",
+				"Hash": "cfb56c03e91704b1",
+				"Components": {
+					"Transform": "222070270b836cb1",
+					"Camera": "a907688aeb72dc7f"
+				}
+			},
+			{
+				"Id": "b08b056fe74dec88",
+				"Path": "/Hud/List",
+				"Hash": "2555105156de9a7c",
+				"Components": {
+					"Transform": "82125f902860db21",
+					"UiRect": "0145ce1e83c40c2d",
+					"UiRotation": "23e5edc20af302fd",
+					"UiImage": "a0553291f5deb3da"
+				}
+			},
+			{
+				"Id": "cb20f896a462d573",
+				"Path": "/Hud/Frame/Spill",
+				"Hash": "752481d03f8ac595",
+				"Components": {
+					"Transform": "82125f902860db21",
+					"UiRect": "5db0176b61c3b8e9",
+					"UiImage": "e1ae25266c7bce0f"
+				}
+			},
+			{
+				"Id": "cd74543a6e059c74",
+				"Path": "/Hud/Round/Needle",
+				"Hash": "9d9af4e0f373ce3f",
+				"Components": {
+					"Transform": "82125f902860db21",
+					"UiRect": "87e8a38dec5af552",
+					"UiRotation": "2ec9e0e724f7d162",
+					"UiImage": "3a7114d686d27f2d"
+				}
+			},
+			{
+				"Id": "d0854f973abaff8b",
+				"Path": "/Hud/Round/MapView",
+				"Hash": "7caaa661c4d42cdf",
+				"Components": {
+					"Transform": "82125f902860db21",
+					"UiRect": "03793cb79c1eb999",
+					"UiRawImage": "809de1c1e9e52f56",
+					"UiButton": "2a3523b8a133ae8f"
+				}
+			},
+			{
+				"Id": "e56d65610b3fe736",
+				"Path": "/Hud/Tilt/TiltIcon",
+				"Hash": "a82195355b2f4777",
+				"Components": {
+					"Transform": "82125f902860db21",
+					"UiRect": "a1f1ba2716244940",
+					"UiRotation": "ce3aeb4088c34357",
+					"UiImage": "ce87c612a36154ad"
+				}
+			},
+			{
+				"Id": "f1276dac2ad8d09b",
+				"Path": "/Hud/List/Row2",
+				"Hash": "47b99737610bdebd",
+				"Components": {
+					"Transform": "82125f902860db21",
+					"UiRect": "2ce188334f6c8314",
+					"UiImage": "d9734f860c500f69"
+				}
+			},
+			{
+				"Id": "fb637de72d57fb8e",
+				"Path": "/Board",
+				"Hash": "47d3de9b449c9f7b",
+				"Components": {
+					"Transform": "965a267d1f2e76b5",
+					"Script": "8f36c2a8d901f49e",
+					"UiCanvas": "d8760456a68ea6e4"
+				}
+			},
+			{
+				"Id": "fed5c0eea8222b5f",
+				"Path": "/Hud",
+				"Hash": "b9c03114d6655e21",
+				"Components": {
+					"Transform": "82125f902860db21",
+					"Script": "5ba1881be86021a7",
+					"UiCanvas": "6955d70067d8b1dd"
+				}
+			}
+		],
+		"Assets": [
+			{
+				"Handle": "b518e426191e70b0",
+				"Path": "Assets/Textures/Uncompressed/Rgba.png",
+				"Type": "Texture",
+				"Hash": "a103b47d529add8e"
+			},
+			{
+				"Handle": "d219d993c72cdbe5",
+				"Path": "Assets/Scripts/UiWidgets/UiRecorder.luau",
+				"Type": "Script",
+				"Hash": "56b500386b44b36a"
+			},
+			{
+				"Handle": "dc715c98ce1771ae",
+				"Path": "Assets/Scripts/UiWorld/WorldRecorder.luau",
+				"Type": "Script",
+				"Hash": "507bbe1b757c3eed"
+			},
+			{
+				"Handle": "ef5476520c0d0080",
+				"Path": "Assets/Textures/UiRotationMasks/MaskShape.png",
+				"Type": "Texture",
+				"Hash": "ac404eba327400ab"
+			}
+		]
+	},
+	"Events": [
+		{
+			"Tick": 3,
+			"Type": "MouseButton",
+			"State": "Down",
+			"Button": "Left",
+			"Position": [701, 194]
+		},
+		{
+			"Tick": 4,
+			"Type": "MouseButton",
+			"State": "Up",
+			"Button": "Left",
+			"Position": [701, 194]
+		},
+		{
+			"Tick": 6,
+			"Type": "MouseButton",
+			"State": "Down",
+			"Button": "Left",
+			"Position": [734, 86]
+		},
+		{
+			"Tick": 7,
+			"Type": "MouseButton",
+			"State": "Up",
+			"Button": "Left",
+			"Position": [734, 86]
+		},
+		{
+			"Tick": 9,
+			"Type": "MouseButton",
+			"State": "Down",
+			"Button": "Left",
+			"Position": [1180, 408]
+		},
+		{
+			"Tick": 10,
+			"Type": "MouseMove",
+			"Position": [1180, 444]
+		},
+		{
+			"Tick": 11,
+			"Type": "MouseMove",
+			"Position": [1180, 480]
+		},
+		{
+			"Tick": 12,
+			"Type": "MouseMove",
+			"Position": [1180, 516]
+		},
+		{
+			"Tick": 13,
+			"Type": "MouseMove",
+			"Position": [1180, 552]
+		},
+		{
+			"Tick": 14,
+			"Type": "MouseButton",
+			"State": "Up",
+			"Button": "Left"
+		},
+		{
+			"Tick": 16,
+			"Type": "MouseButton",
+			"State": "Down",
+			"Button": "Left",
+			"Position": [592.9813, 242.90642]
+		},
+		{
+			"Tick": 17,
+			"Type": "MouseButton",
+			"State": "Up",
+			"Button": "Left",
+			"Position": [592.9813, 242.90642]
+		},
+		{
+			"Tick": 19,
+			"Type": "MouseButton",
+			"State": "Down",
+			"Button": "Left",
+			"Position": [639.5, 328.3231]
+		},
+		{
+			"Tick": 20,
+			"Type": "MouseButton",
+			"State": "Up",
+			"Button": "Left",
+			"Position": [639.5, 328.3231]
+		}
+	],
+	"Expect": [
+		{
+			"Tick": 28,
+			"Luau": "local hud = Scene.FindByName(\"Hud\"):GetScript()\nlocal board = Scene.FindByName(\"Board\"):GetScript()\nreturn hud.Clicks.Turned == 1 and Scene.FindByName(\"Dial\").UiSlider.Value == 8 and board.Clicks.SealButton == 1"
+		}
+	],
+	"Checkpoints": [],
+	"FinalTick": 33,
+	"FinalStateHash": "9328c90b7c108efc"
+}
