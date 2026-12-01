@@ -761,6 +761,44 @@
 			]
 		},
 		{
+			"File": "TerrainIslands.jsonl",
+			"IdSeed": 5101,
+			"Renderer": "none"
+		},
+		{
+			"File": "TerrainIslandsReplay.jsonl",
+			"IdSeed": 5102,
+			"Renderer": "none"
+		},
+		{
+			"File": "GoldenTerrainShadows.jsonl",
+			"IdSeed": 5103,
+			"Renderer": "none",
+			"GoldenDirectories": [
+				"Assets/Heightfields/GoldenTerrainShadows",
+				"Assets/Scenes/GoldenTerrainShadows"
+			]
+		},
+		{
+			"File": "GoldenTerrainHoles.jsonl",
+			"IdSeed": 5104,
+			"Renderer": "none",
+			"GoldenDirectories": [
+				"Assets/Heightfields/GoldenTerrainHoles",
+				"Assets/Materials/GoldenTerrainHoles",
+				"Assets/Scenes/GoldenTerrainHoles"
+			]
+		},
+		{
+			"File": "GoldenTerrainLayers.jsonl",
+			"IdSeed": 5105,
+			"Renderer": "none",
+			"GoldenDirectories": [
+				"Assets/Heightfields/GoldenTerrainLayers",
+				"Assets/Scenes/GoldenTerrainLayers"
+			]
+		},
+		{
 			"File": "Suites.jsonl",
 			"IdSeed": 1515,
 			"Renderer": "none"

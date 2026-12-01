@@ -1,0 +1,294 @@
+{
+	"Format": "Replay",
+	"Version": 5,
+	"Scene": {
+		"Handle": "5176d79d675d0172",
+		"Path": "Assets/Scenes/TerrainIslands.scene"
+	},
+	"Parameters": {},
+	"Seed": 1414,
+	"FixedHz": 64,
+	"EngineVersion": "0.10.0",
+	"Config": "Editor",
+	"SaveData": {},
+	"Locale": "fr-CA",
+	"Fingerprint": {
+		"Entities": [
+			{
+				"Id": "0334efde40881616",
+				"Path": "/Cave/WallWest",
+				"Hash": "2663d186d81a4f4c",
+				"Components": {
+					"Transform": "c958287d415fdb80",
+					"MeshRenderer": "f3111dc3c6cae010",
+					"BoxCollider": "5c8184944c7a623b"
+				}
+			},
+			{
+				"Id": "0b190b89a904c040",
+				"Path": "/Sun",
+				"Hash": "141d8be993106c1a",
+				"Components": {
+					"Transform": "d41a8efdc7d8afab",
+					"DirectionalLight": "3f644a8dabd92165"
+				}
+			},
+			{
+				"Id": "3361f3cebb221760",
+				"Path": "/Buggy/RL",
+				"Hash": "50d5395c95eb7da1",
+				"Components": {
+					"Transform": "40a68452d89206f0",
+					"VehicleWheel": "5c3eea4f87f2e8fb"
+				}
+			},
+			{
+				"Id": "371f81b9b50c0315",
+				"Path": "/Buggy/FR",
+				"Hash": "c11dac0f13a2643e",
+				"Components": {
+					"Transform": "df0de4f2482832fb",
+					"VehicleWheel": "68e7c74dc3606d76"
+				}
+			},
+			{
+				"Id": "3b6c5a1628f94c93",
+				"Path": "/Cave",
+				"Hash": "80cb2f486adb4486",
+				"Components": {
+					"Transform": "d5b28b7b19f2bf80",
+					"RigidBody": "cea9cf4aa5bfe949"
+				}
+			},
+			{
+				"Id": "4759b26f84811244",
+				"Path": "/Camera",
+				"Hash": "b215eab5e697b351",
+				"Components": {
+					"Transform": "4b211315f22d3612",
+					"Camera": "1a259db015089b8e"
+				}
+			},
+			{
+				"Id": "480030dd9cf1e4f2",
+				"Path": "/Cave/CollarNorth",
+				"Hash": "eb4863347f10e0ca",
+				"Components": {
+					"Transform": "afa48a5774b04171",
+					"MeshRenderer": "f3111dc3c6cae010",
+					"BoxCollider": "5c8184944c7a623b"
+				}
+			},
+			{
+				"Id": "53ef455e03ea4afa",
+				"Path": "/Cave/WallEast",
+				"Hash": "8483ddb9449197dd",
+				"Components": {
+					"Transform": "217a0df2c79d4e64",
+					"MeshRenderer": "f3111dc3c6cae010",
+					"BoxCollider": "5c8184944c7a623b"
+				}
+			},
+			{
+				"Id": "556ec96a353cdd8d",
+				"Path": "/Island",
+				"Hash": "e616d8a2d96d962e",
+				"Components": {
+					"Transform": "26cfd396cc49dfad",
+					"Terrain": "5fa86d786c072fc4",
+					"TerrainCollider": "ee51939c366bf10c"
+				}
+			},
+			{
+				"Id": "63e6eeebf5c95973",
+				"Path": "/Cave/Floor",
+				"Hash": "53ee7acf641fa12a",
+				"Components": {
+					"Transform": "8276f18f3fae985d",
+					"MeshRenderer": "f3111dc3c6cae010",
+					"BoxCollider": "5c8184944c7a623b"
+				}
+			},
+			{
+				"Id": "688f42ece9ae8701",
+				"Path": "/Buggy/FL",
+				"Hash": "2efbc8708b804d58",
+				"Components": {
+					"Transform": "cf2d05262e60a242",
+					"VehicleWheel": "68e7c74dc3606d76"
+				}
+			},
+			{
+				"Id": "7295385e79e70555",
+				"Path": "/Cave/CollarEast",
+				"Hash": "c65a7f534447da61",
+				"Components": {
+					"Transform": "7fb1365c8ce3f629",
+					"MeshRenderer": "f3111dc3c6cae010",
+					"BoxCollider": "5c8184944c7a623b"
+				}
+			},
+			{
+				"Id": "7e66d25497502650",
+				"Path": "/Buggy",
+				"Hash": "f18dbcd4938f4079",
+				"Components": {
+					"Transform": "f6824959bd014eda",
+					"RigidBody": "beb7953f1f004bf9",
+					"BoxCollider": "57d67819a9b73813",
+					"MassProperties": "c1e41dac951e69b9",
+					"WheeledVehicle": "1c215d2f5903c3e7"
+				}
+			},
+			{
+				"Id": "934630fce83e29e4",
+				"Path": "/Cave/CollarWest",
+				"Hash": "201ad7038987acb4",
+				"Components": {
+					"Transform": "26821c1b29fbfd89",
+					"MeshRenderer": "f3111dc3c6cae010",
+					"BoxCollider": "5c8184944c7a623b"
+				}
+			},
+			{
+				"Id": "a4dad3accf215fe7",
+				"Path": "/Walker",
+				"Hash": "c4e3bc175da6ada2",
+				"Components": {
+					"Transform": "7ee893e525f6ba49",
+					"CharacterController": "ef82fcf96ed4251a",
+					"Script": "ea9ac09b94e118d6"
+				}
+			},
+			{
+				"Id": "d3496ad22d957ade",
+				"Path": "/Buggy/RR",
+				"Hash": "c2a8b826e38f7789",
+				"Components": {
+					"Transform": "bfa833e2cd28b024",
+					"VehicleWheel": "5c3eea4f87f2e8fb"
+				}
+			},
+			{
+				"Id": "ddae265c67fd6d5e",
+				"Path": "/Cave/CollarSouth",
+				"Hash": "a64021326ed16d06",
+				"Components": {
+					"Transform": "b495c5a527d576e8",
+					"MeshRenderer": "f3111dc3c6cae010",
+					"BoxCollider": "5c8184944c7a623b"
+				}
+			},
+			{
+				"Id": "e66b9e8245c601c2",
+				"Path": "/Cave/WallSouth",
+				"Hash": "7592ca3f83e50b8d",
+				"Components": {
+					"Transform": "00f79e3865d8c547",
+					"MeshRenderer": "f3111dc3c6cae010",
+					"BoxCollider": "5c8184944c7a623b"
+				}
+			},
+			{
+				"Id": "ef903e660403b4c0",
+				"Path": "/Cave/WallNorth",
+				"Hash": "f7e47b1a13bd93b6",
+				"Components": {
+					"Transform": "9d8b921bf0ea67bb",
+					"MeshRenderer": "f3111dc3c6cae010",
+					"BoxCollider": "5c8184944c7a623b"
+				}
+			}
+		],
+		"Assets": [
+			{
+				"Handle": "0945c9f4592334d8",
+				"Path": "Assets/Heightfields/TerrainIslands/Island.556ec96a353cdd8d.splat.png",
+				"Type": "Texture",
+				"Hash": "f15b54ae7acc879b"
+			},
+			{
+				"Handle": "291d65466b5b8c50",
+				"Path": "Assets/Heightfields/TerrainIslands/Island.556ec96a353cdd8d.splat2.png",
+				"Type": "Texture",
+				"Hash": "684252245fc4da80"
+			},
+			{
+				"Handle": "688977ec1be96ca4",
+				"Path": "Assets/Heightfields/TerrainIslands/Island.heightfield",
+				"Type": "Heightfield",
+				"Hash": "2394d4b840b0e12f"
+			},
+			{
+				"Handle": "f3762a987d375901",
+				"Path": "Assets/Scripts/TerrainIslands/IslandWalker.luau",
+				"Type": "Script",
+				"Hash": "200e71bf226b2f5c"
+			}
+		]
+	},
+	"Events": [
+		{
+			"Tick": 17,
+			"Type": "Key",
+			"State": "Down",
+			"Key": "A"
+		},
+		{
+			"Tick": 547,
+			"Type": "Key",
+			"State": "Up",
+			"Key": "A"
+		}
+	],
+	"Expect": [
+		{
+			"Tick": 620,
+			"Luau": "local walker = Scene.FindByName(\"Walker\")\nlocal at = walker.Transform.WorldPosition\nlocal steps = walker:GetScript(\"IslandWalker\")\nreturn at.y < -3.5 and at.x <= -20.5 and steps.SandSteps > 0 and steps.RockSteps > 0"
+		}
+	],
+	"Checkpoints": [
+		{
+			"Tick": 60,
+			"StateHash": "d394f16c5e9bc42a"
+		},
+		{
+			"Tick": 120,
+			"StateHash": "ed4a4550279d8e56"
+		},
+		{
+			"Tick": 180,
+			"StateHash": "e56548f113d8bfa0"
+		},
+		{
+			"Tick": 240,
+			"StateHash": "2b973e76f6a0dfca"
+		},
+		{
+			"Tick": 300,
+			"StateHash": "1892f72848430adc"
+		},
+		{
+			"Tick": 360,
+			"StateHash": "618ec8276fd3c601"
+		},
+		{
+			"Tick": 420,
+			"StateHash": "89a1f16da6cf40eb"
+		},
+		{
+			"Tick": 480,
+			"StateHash": "8db0db517916db6d"
+		},
+		{
+			"Tick": 540,
+			"StateHash": "5b628cf5a558ff0b"
+		},
+		{
+			"Tick": 600,
+			"StateHash": "8f67d5b652c98ec1"
+		}
+	],
+	"FinalTick": 641,
+	"FinalStateHash": "d95d545be92b159f"
+}

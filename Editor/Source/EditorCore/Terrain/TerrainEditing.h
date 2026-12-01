@@ -105,7 +105,8 @@ namespace Engine {
 	// What EditTerrain wrote.
 	struct TerrainEditResult
 	{
-		std::string Path{};            // the rewritten source, project-relative: the heightfield's, or the (first) splat map's
+		std::string Path{};            // the heightfield's source, or the first splat map's, project-relative (a paint names the
+									   // first map whether or not the stroke changed it; SplatMap2 names the second when written)
 		bool CreatedSplatMap = false;  // the paint made the terrain's splat map
 		uint32_t Changed = 0;          // samples or texels whose value changed (M54: a sample whose height or hole changed, a
 									   // texel whose weight in either splat map changed)
@@ -117,7 +118,8 @@ namespace Engine {
 	// comment). Errors: NotFound for an unknown scene or entity, or a heightfield (or splat map) whose source is not in the
 	// project; InvalidArgument for an entity without a Terrain, a stroke outside its ranges, a Paint of a splat map not
 	// imported as Usage Linear and Compression None (TERRAIN_SPLAT_NOT_RAW's case, the hint naming asset.setImportSettings),
-	// or (M54) of a SplatMap2 whose size is not SplatMap's; InvalidState for the play scene;
+	// or (M54) of a SplatMap2 whose size is not SplatMap's, or of a terrain with a SplatMap2 and no SplatMap (which would make
+	// a first map of layer 0 beside the second's weights); InvalidState for the play scene;
 	// those of the write (Io) and the reimport (ImportFailed), after which the source is restored.
 	[[nodiscard]] Result<TerrainEditResult> EditTerrain(EditorContext& editor, OpenSceneId scene, UUID entity, const TerrainStroke& stroke);
 

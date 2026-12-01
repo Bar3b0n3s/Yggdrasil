@@ -159,6 +159,18 @@ namespace Engine {
 			CHECK(GetTerrainBrushPaintLayers(9) == TerrainBrushPaintLayers);
 		}
 
+		// The W54.3 review's finding 5: the brush's Paint layer outlives its target, so a layer picked on an eight-layer terrain
+		// is clamped to the last layer of the next terrain selected, and a stroke never paints past it (which would make a
+		// SplatMap2 for a layer that never shows).
+		TEST_CASE("TerrainBrush: a layer picked on another terrain is clamped to the selected terrain's last layer")
+		{
+			CHECK(ClampTerrainBrushPaintLayer(6, 3) == 2);
+			CHECK(ClampTerrainBrushPaintLayer(6, 8) == 6);
+			CHECK(ClampTerrainBrushPaintLayer(3, 0) == 0);
+			CHECK(ClampTerrainBrushPaintLayer(7, 9) == 7);
+			CHECK(ClampTerrainBrushPaintLayer(0, 1) == 0);
+		}
+
 		TEST_CASE("TerrainBrush: a ray meets the terrain's surface where its triangles are, in world space, and misses past its edges")
 		{
 			const HeightfieldData ramp = MakeRamp();

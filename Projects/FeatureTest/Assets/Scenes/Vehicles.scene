@@ -12,7 +12,7 @@
 		"ColliderSurface": 1,
 		"MassProperties": 1,
 		"Script": 2,
-		"Terrain": 1,
+		"Terrain": 2,
 		"TerrainCollider": 1,
 		"WheeledVehicle": 1,
 		"VehicleWheel": 1
@@ -213,12 +213,20 @@
 							"Tint": [0.55, 0.47, 0.38],
 							"Tiling": 4,
 							"Roughness": 0.9,
-							"Metallic": 0
+							"Metallic": 0,
+							"Triplanar": false,
+							"Surface": "",
+							"Friction": 0.5,
+							"Restitution": 0
 						}
 					],
 					"SplatMap": null,
+					"SplatMap2": null,
 					"ReceiveShadows": true,
-					"LodBias": 1
+					"CastShadows": true,
+					"LodBias": 1,
+					"ShadowLodOffset": 0,
+					"TriplanarSlope": 50
 				},
 				"TerrainCollider": {
 					"Layer": "Default",

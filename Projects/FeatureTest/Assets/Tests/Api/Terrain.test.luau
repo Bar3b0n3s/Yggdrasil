@@ -1,5 +1,6 @@
 --!strict
--- The Terrain and TerrainCollider proxies (M26; Docs/Decisions/0037-m26-contract.md decisions 4, 21 and 26) in
+-- The Terrain and TerrainCollider proxies (M26; Docs/Decisions/0037-m26-contract.md decisions 4, 21 and 26, and M54's
+-- Terrain 2, Docs/Decisions/0074-m54-terrain-for-islands.md decision 3A) in
 -- Terrain.scene: every field read and written, and SampleHeight following the heightfield, the HeightScale and the
 -- entity's transform. Each case starts from the scene as saved (Isolation "Case").
 local Support = require("./Support")
@@ -17,11 +18,22 @@ return Test.Suite("Api.Terrain", function()
 		local splat = terrain.SplatMap
 		Test.Expect(splat ~= nil, "the painted splat map")
 		Test.ExpectEqual(Support.RoundTrip(terrain, "SplatMap", nil), splat)
+		Test.ExpectEqual(Support.RoundTrip(terrain, "SplatMap2", splat), nil)
+		terrain.SplatMap2 = nil
 		Test.ExpectEqual(Support.RoundTrip(terrain, "ReceiveShadows", true), false)
+		Test.ExpectEqual(Support.RoundTrip(terrain, "CastShadows", true), false)
 		Test.ExpectEqual(Support.RoundTrip(terrain, "LodBias", 0.5), 1.5)
 		Test.Expect(not pcall(function()
 			terrain.LodBias = 8
 		end), "a LodBias above 4 is refused")
+		Test.ExpectEqual(Support.RoundTrip(terrain, "ShadowLodOffset", 3), 0)
+		Test.Expect(not pcall(function()
+			terrain.ShadowLodOffset = 6
+		end), "a ShadowLodOffset above 5 is refused")
+		Test.ExpectEqual(Support.RoundTrip(terrain, "TriplanarSlope", 30), 50)
+		Test.Expect(not pcall(function()
+			terrain.TriplanarSlope = 90
+		end), "a TriplanarSlope above 89 degrees is refused")
 		local checker = terrain.Layers[1].BaseColorMap
 		terrain.Layers = {
 			{

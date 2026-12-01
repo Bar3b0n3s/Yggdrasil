@@ -41,6 +41,11 @@ namespace Engine {
 	// without layers draws one white layer) and at most TerrainBrushPaintLayers. Pure.
 	[[nodiscard]] uint32_t GetTerrainBrushPaintLayers(size_t layers);
 
+	// M54 (the W54.3 review's finding 5): the Paint layer a stroke of the brush paints on a Terrain of `layers` layers: `layer`,
+	// at most the last layer the slider offers (GetTerrainBrushPaintLayers(layers) - 1), so a layer picked on another terrain
+	// never paints past this one's layers (a SplatMap2 for a layer that never shows). Pure.
+	[[nodiscard]] uint32_t ClampTerrainBrushPaintLayer(uint32_t layer, size_t layers);
+
 	// The point where `ray` (world space, a unit direction) first meets the surface of a terrain whose entity has the world
 	// matrix `world`: the ray taken to the terrain's local space, marched across the terrain's box [0, Size.x] x
 	// [0, HeightScale] x [0, Size.y] in steps of half a cell until it passes below SampleTerrainHeight, the crossing refined by

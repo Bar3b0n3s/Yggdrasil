@@ -36014,7 +36014,7 @@
 						"$ref": "#/$defs/EntitySummary"
 					},
 					"path": {
-						"description": "The rewritten source, project-relative: the heightfield's, or the splat map's PNG.",
+						"description": "The heightfield's source, or the first splat map's PNG, project-relative; a paint names the first map whether or not the stroke changed it (splatMap2 names the second when the stroke rewrote or made it).",
 						"type": "string"
 					},
 					"createdSplatMap": {

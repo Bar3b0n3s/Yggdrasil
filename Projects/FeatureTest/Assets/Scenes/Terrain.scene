@@ -11,7 +11,7 @@
 		"RigidBody": 1,
 		"SphereCollider": 1,
 		"Script": 2,
-		"Terrain": 1,
+		"Terrain": 2,
 		"TerrainCollider": 1
 	},
 	"Entities": [
@@ -87,7 +87,11 @@
 							"Tint": [0.45, 0.62, 0.32],
 							"Tiling": 3,
 							"Roughness": 0.85,
-							"Metallic": 0.05
+							"Metallic": 0.05,
+							"Triplanar": false,
+							"Surface": "",
+							"Friction": 0.5,
+							"Restitution": 0
 						},
 						{
 							"BaseColorMap": null,
@@ -95,12 +99,20 @@
 							"Tint": [0.55, 0.47, 0.38],
 							"Tiling": 6,
 							"Roughness": 0.9,
-							"Metallic": 0
+							"Metallic": 0,
+							"Triplanar": false,
+							"Surface": "",
+							"Friction": 0.5,
+							"Restitution": 0
 						}
 					],
 					"SplatMap": "05c7e3f4de55ab9b",
+					"SplatMap2": null,
 					"ReceiveShadows": false,
-					"LodBias": 1.5
+					"CastShadows": false,
+					"LodBias": 1.5,
+					"ShadowLodOffset": 0,
+					"TriplanarSlope": 50
 				},
 				"TerrainCollider": {
 					"Layer": "Track",

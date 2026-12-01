@@ -156,6 +156,11 @@ namespace Engine {
 		return static_cast<uint32_t>(std::clamp<size_t>(layers, 1, TerrainBrushPaintLayers));
 	}
 
+	uint32_t ClampTerrainBrushPaintLayer(uint32_t layer, size_t layers)
+	{
+		return std::min(layer, GetTerrainBrushPaintLayers(layers) - 1);
+	}
+
 	Json MakeTerrainEditParams(UUID entity, const TerrainBrushSettings& settings, std::span<const glm::vec3> points)
 	{
 		Json list = Json::array();
@@ -219,6 +224,9 @@ namespace Engine {
 			.World = TransformSystem::ComputeWorldMatrix(entity),
 			.Extent = TerrainExtent{ .Size = terrain->Size, .HeightScale = terrain->HeightScale },
 			.PaintLayers = GetTerrainBrushPaintLayers(terrain->Layers.size()) };
+		// The layer a stroke paints follows the selected terrain's layers (a layer picked on another terrain is clamped), so the
+		// slider shows what a stroke paints.
+		m_Settings.Layer = ClampTerrainBrushPaintLayer(m_Settings.Layer, terrain->Layers.size());
 
 		const bool disabled = editor.IsReadOnly() || context.Gizmos.IsDragging() || editor.GetPlay().IsPlaying();
 		ImGui::BeginDisabled(disabled);
@@ -260,7 +268,7 @@ namespace Engine {
 			ImGui::SliderFloat("Flatten height (m)", &m_Settings.Height, 0.0f, m_Target->Extent.HeightScale, "%.2f", ImGuiSliderFlags_AlwaysClamp);
 			int layer = static_cast<int>(m_Settings.Layer);
 			ImGui::SetNextItemWidth(160.0f * scale);
-			// M54: the slider runs to the terrain's layer count (a layer past it is kept until the slider moves).
+			// M54: the slider runs to the terrain's layer count, which the layer was clamped to above.
 			const int lastLayer = static_cast<int>(m_Target->PaintLayers) - 1;
 			if (ImGui::SliderInt("Paint layer", &layer, 0, lastLayer, "%d", ImGuiSliderFlags_AlwaysClamp))
 				m_Settings.Layer = static_cast<uint32_t>(std::clamp(layer, 0, lastLayer));

@@ -16,6 +16,8 @@
 
 #include <nlohmann/json.hpp>
 
+#include <array>
+#include <cstddef>
 #include <cstdint>
 #include <format>
 #include <optional>
@@ -560,22 +562,91 @@ namespace Engine {
 			CHECK_FALSE(GetTerrain(editor, terrain).SplatMap.GetHandle().IsValid());
 			CHECK_FALSE(GetTerrain(editor, terrain).SplatMap2.GetHandle().IsValid());
 
+			// Raw RGBA8 PNG data textures of `width` x `height` texels, each `texel`, written and imported as splat maps are.
+			const auto writeMap = [&setup, &editor](std::string_view path, uint32_t width, uint32_t height, const std::array<uint8_t, 4>& texel)
+			{
+				Result<Image> image = CreateImage(width, height, nvrhi::Format::RGBA8_UNORM);
+				REQUIRE(image.has_value());
+				for (size_t index = 0; index < image->Pixels.size(); ++index)
+					image->Pixels[index] = std::byte{ texel[index % 4] };
+				const Result<Buffer> png = EncodePng(*image);
+				REQUIRE(png.has_value());
+				REQUIRE(editor.WriteProjectFile(VfsPath::Create("project", path).value(), *png).has_value());
+				CallOrFail(setup, "project.refreshAssets", Json::object());
+				CallOrFail(setup, "asset.setImportSettings", Json{ { "asset", path }, { "settings", Json{ { "Usage", "Linear" }, { "Compression", "None" } } } });
+			};
+			const auto assign = [&setup, &terrain](const Json& maps)
+			{
+				CallOrFail(setup, "entity.update", Json{ { "entity", terrain.ToString() }, { "components", Json{ { "Terrain", maps } } } });
+			};
+
+			// The W54.3 review's finding 3: a four-layer terrain that has its SplatMap (64 x 64 texels of layer 1, not the
+			// heightfield's 128 cells a side) and no SplatMap2 makes the second map alone, at the first map's size, at its
+			// first paint of a layer from 4; undo removes it and restores the first map's bytes.
+			writeMap("Assets/Terrain/Wide.png", 64, 64, { 0, 255, 0, 0 });
+			assign(Json{ { "SplatMap", "Assets/Terrain/Wide.png" } });
+			const AssetHandle wide = GetTerrain(editor, terrain).SplatMap.GetHandle();
+			REQUIRE(wide.IsValid());
+			const std::optional<Buffer> wideBytes = ReadProjectBytes(editor, "Assets/Terrain/Wide.png");
+			TerrainStroke sixth = stroke;
+			sixth.Layer = 6;
+			const Result<TerrainEditResult> grown = EditTerrain(editor, editor.GetActiveSceneId(), terrain, sixth);
+			REQUIRE_MESSAGE(grown.has_value(), grown.error().ToString());
+			CHECK(grown->Path == "Assets/Terrain/Wide.png");
+			CHECK_FALSE(grown->CreatedSplatMap);
+			CHECK(grown->SplatMap2 == splat2Path);
+			CHECK(grown->CreatedSplatMap2);
+			CHECK(GetTerrain(editor, terrain).SplatMap.GetHandle() == wide);
+			CHECK(GetTerrain(editor, terrain).SplatMap2.GetHandle() == assets.Resolve(splat2Path));
+			const TerrainSplatImage wideMap = ReadSplatImage(editor, "Assets/Terrain/Wide.png");
+			const TerrainSplatImage grownMap = ReadSplatImage(editor, splat2Path);
+			CHECK(grownMap.Width == 64);
+			CHECK(grownMap.Height == 64);
+			uint32_t layer6 = 0;
+			for (size_t texel = 0; texel < static_cast<size_t>(64) * 64; ++texel)
+			{
+				REQUIRE(SumWeights(wideMap, grownMap, texel) == 255);
+				layer6 += grownMap.Texels[texel * 4 + 2] > 0 ? 1U : 0U;
+			}
+			CHECK(layer6 > 0);
+			CallOrFail(setup, "edit.undo", Json::object());
+			CHECK_FALSE(ReadProjectBytes(editor, splat2Path).has_value());
+			CHECK_FALSE(ReadProjectBytes(editor, splat2Path + ".meta").has_value());
+			CHECK_FALSE(GetTerrain(editor, terrain).SplatMap2.GetHandle().IsValid());
+			CHECK(GetTerrain(editor, terrain).SplatMap.GetHandle() == wide);
+			CHECK(ReadProjectBytes(editor, "Assets/Terrain/Wide.png") == wideBytes);
+
+			// The W54.3 review's finding 4: a SplatMap2 without a SplatMap weighs nothing, and a paint would make a first map
+			// of layer 0 beside its weights (every texel outside the stroke summing past 255): refused, writing nothing.
+			writeMap("Assets/Terrain/Second.png", 128, 128, { 0, 255, 0, 0 });
+			assign(Json{ { "SplatMap", nullptr }, { "SplatMap2", "Assets/Terrain/Second.png" } });
+			const std::optional<Buffer> secondOnly = ReadProjectBytes(editor, "Assets/Terrain/Second.png");
+			size_t before = editor.GetHistory().GetUndoCount();
+			for (const uint32_t layer : { 1U, 5U })
+			{
+				CAPTURE(layer);
+				TerrainStroke lone = stroke;
+				lone.Layer = layer;
+				const Result<TerrainEditResult> refused = EditTerrain(editor, editor.GetActiveSceneId(), terrain, lone);
+				REQUIRE_FALSE(refused.has_value());
+				CHECK(refused.error().GetCode() == ErrorCode::InvalidArgument);
+				CHECK(editor.GetHistory().GetUndoCount() == before);
+				CHECK_FALSE(ReadProjectBytes(editor, splatPath).has_value());
+				CHECK(ReadProjectBytes(editor, "Assets/Terrain/Second.png") == secondOnly);
+				CHECK_FALSE(GetTerrain(editor, terrain).SplatMap.GetHandle().IsValid());
+			}
+
 			// A SplatMap2 of another size than the first map's is refused, writing nothing.
-			const Result<Image> small = CreateImage(4, 4, nvrhi::Format::RGBA8_UNORM);
-			REQUIRE(small.has_value());
-			const Result<Buffer> smallPng = EncodePng(*small);
-			REQUIRE(smallPng.has_value());
-			REQUIRE(editor.WriteProjectFile(VfsPath::Create("project", "Assets/Terrain/Small.png").value(), *smallPng).has_value());
-			CallOrFail(setup, "project.refreshAssets", Json::object());
-			CallOrFail(setup, "asset.setImportSettings", Json{ { "asset", "Assets/Terrain/Small.png" }, { "settings", Json{ { "Usage", "Linear" }, { "Compression", "None" } } } });
-			CallOrFail(setup, "entity.update", Json{ { "entity", terrain.ToString() }, { "components", Json{ { "Terrain", Json{ { "SplatMap2", "Assets/Terrain/Small.png" } } } } } });
-			const size_t before = editor.GetHistory().GetUndoCount();
+			writeMap("Assets/Terrain/First.png", 128, 128, { 255, 0, 0, 0 });
+			writeMap("Assets/Terrain/Small.png", 4, 4, { 0, 0, 0, 0 });
+			assign(Json{ { "SplatMap", "Assets/Terrain/First.png" }, { "SplatMap2", "Assets/Terrain/Small.png" } });
+			const std::optional<Buffer> firstOnly = ReadProjectBytes(editor, "Assets/Terrain/First.png");
+			before = editor.GetHistory().GetUndoCount();
 			const Result<TerrainEditResult> refused = EditTerrain(editor, editor.GetActiveSceneId(), terrain, stroke);
 			REQUIRE_FALSE(refused.has_value());
 			CHECK(refused.error().GetCode() == ErrorCode::InvalidArgument);
 			CHECK(editor.GetHistory().GetUndoCount() == before);
-			CHECK_FALSE(ReadProjectBytes(editor, splatPath).has_value());
-			CHECK_FALSE(GetTerrain(editor, terrain).SplatMap.GetHandle().IsValid());
+			CHECK(ReadProjectBytes(editor, "Assets/Terrain/First.png") == firstOnly);
 		}
 
 		// M54 (decision 3G): a stroke of a layer below 4 on a terrain without SplatMap2 paints the first map alone, byte for byte as
@@ -596,150 +667,12 @@ namespace Engine {
 			again.Strength = 0.3f;
 			again.Layer = 0;
 			const std::vector<uint8_t> expected = {
-				0,
-				0,
-				0,
-				255,
-				53,
-				29,
-				18,
-				155,
-				106,
-				58,
-				34,
-				57,
-				39,
-				87,
-				6,
-				123,
-				92,
-				26,
-				23,
-				114,
-				25,
-				55,
-				40,
-				135,
-				74,
-				79,
-				25,
-				77,
-				8,
-				14,
-				116,
-				117,
-				60,
-				32,
-				76,
-				87,
-				127,
-				75,
-				17,
-				36,
-				51,
-				20,
-				35,
-				149,
-				103,
-				49,
-				7,
-				96,
-				32,
-				69,
-				51,
-				103,
-				58,
-				8,
-				143,
-				46,
-				71,
-				19,
-				93,
-				72,
-				116,
-				53,
-				33,
-				53,
-				27,
-				13,
-				3,
-				212,
-				61,
-				43,
-				19,
-				132,
-				114,
-				72,
-				36,
-				33,
-				57,
-				8,
-				43,
-				147,
-				121,
-				23,
-				58,
-				53,
-				76,
-				29,
-				105,
-				45,
-				74,
-				5,
-				84,
-				92,
-				19,
-				37,
-				31,
-				168,
-				72,
-				66,
-				3,
-				114,
-				6,
-				5,
-				20,
-				224,
-				65,
-				26,
-				66,
-				98,
-				68,
-				27,
-				129,
-				31,
-				28,
-				1,
-				113,
-				113,
-				96,
-				31,
-				44,
-				84,
-				30,
-				60,
-				15,
-				150,
-				83,
-				89,
-				32,
-				51,
-				16,
-				28,
-				4,
-				207,
-				61,
-				50,
-				49,
-				95,
-				2,
-				81,
-				50,
-				122,
-				55,
-				25,
-				10,
-				165,
+				0, 0, 0, 255, 53, 29, 18, 155, 106, 58, 34, 57, 39, 87, 6, 123, 92, 26, 23, 114, 25, 55, 40, 135,
+				74, 79, 25, 77, 8, 14, 116, 117, 60, 32, 76, 87, 127, 75, 17, 36, 51, 20, 35, 149, 103, 49, 7, 96,
+				32, 69, 51, 103, 58, 8, 143, 46, 71, 19, 93, 72, 116, 53, 33, 53, 27, 13, 3, 212, 61, 43, 19, 132,
+				114, 72, 36, 33, 57, 8, 43, 147, 121, 23, 58, 53, 76, 29, 105, 45, 74, 5, 84, 92, 19, 37, 31, 168,
+				72, 66, 3, 114, 6, 5, 20, 224, 65, 26, 66, 98, 68, 27, 129, 31, 28, 1, 113, 113, 96, 31, 44, 84,
+				30, 60, 15, 150, 83, 89, 32, 51, 16, 28, 4, 207, 61, 50, 49, 95, 2, 81, 50, 122, 55, 25, 10, 165
 			};
 			TerrainSplatImage fourLayers = MakeMixedSplat();
 			TerrainSplatImage noSecondMap;

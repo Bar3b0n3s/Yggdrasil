@@ -723,6 +723,118 @@
 			"TranscriptLine": null
 		},
 		{
+			"Path": "Assets/Heightfields/GoldenTerrainHoles/Meadow.ebdeb49a7d151379.splat.png",
+			"XXH64": "efbd2f37a44ff617",
+			"Method": "terrain.edit",
+			"RequestId": 7,
+			"Client": "batch",
+			"TranscriptLine": null
+		},
+		{
+			"Path": "Assets/Heightfields/GoldenTerrainHoles/Meadow.ebdeb49a7d151379.splat.png.meta",
+			"XXH64": "1a901f65269e0eb4",
+			"Method": "terrain.edit",
+			"RequestId": 7,
+			"Client": "batch",
+			"TranscriptLine": null
+		},
+		{
+			"Path": "Assets/Heightfields/GoldenTerrainHoles/Meadow.heightfield",
+			"XXH64": "b3526539697a60d1",
+			"Method": "terrain.edit",
+			"RequestId": 8,
+			"Client": "batch",
+			"TranscriptLine": null
+		},
+		{
+			"Path": "Assets/Heightfields/GoldenTerrainHoles/Meadow.heightfield.meta",
+			"XXH64": "c248261f66d9524d",
+			"Method": "asset.create",
+			"RequestId": 1,
+			"Client": "batch",
+			"TranscriptLine": null
+		},
+		{
+			"Path": "Assets/Heightfields/GoldenTerrainLayers/Cliffs.50582bc95bd1c217.splat.png",
+			"XXH64": "502fc84eadc3ec70",
+			"Method": "terrain.edit",
+			"RequestId": 9,
+			"Client": "batch",
+			"TranscriptLine": null
+		},
+		{
+			"Path": "Assets/Heightfields/GoldenTerrainLayers/Cliffs.50582bc95bd1c217.splat.png.meta",
+			"XXH64": "3e934070cae9db46",
+			"Method": "terrain.edit",
+			"RequestId": 5,
+			"Client": "batch",
+			"TranscriptLine": null
+		},
+		{
+			"Path": "Assets/Heightfields/GoldenTerrainLayers/Cliffs.50582bc95bd1c217.splat2.png",
+			"XXH64": "1655d92eaafb7463",
+			"Method": "terrain.edit",
+			"RequestId": 9,
+			"Client": "batch",
+			"TranscriptLine": null
+		},
+		{
+			"Path": "Assets/Heightfields/GoldenTerrainLayers/Cliffs.50582bc95bd1c217.splat2.png.meta",
+			"XXH64": "edfe828fa939321d",
+			"Method": "terrain.edit",
+			"RequestId": 8,
+			"Client": "batch",
+			"TranscriptLine": null
+		},
+		{
+			"Path": "Assets/Heightfields/GoldenTerrainLayers/Cliffs.heightfield",
+			"XXH64": "ddb7ad2915d97f3a",
+			"Method": "terrain.edit",
+			"RequestId": 4,
+			"Client": "batch",
+			"TranscriptLine": null
+		},
+		{
+			"Path": "Assets/Heightfields/GoldenTerrainLayers/Cliffs.heightfield.meta",
+			"XXH64": "d4b68065cd71b2a2",
+			"Method": "asset.create",
+			"RequestId": 1,
+			"Client": "batch",
+			"TranscriptLine": null
+		},
+		{
+			"Path": "Assets/Heightfields/GoldenTerrainShadows/Ridge.d6fe18e9026a6685.splat.png",
+			"XXH64": "4859fec914ddf670",
+			"Method": "terrain.edit",
+			"RequestId": 5,
+			"Client": "batch",
+			"TranscriptLine": null
+		},
+		{
+			"Path": "Assets/Heightfields/GoldenTerrainShadows/Ridge.d6fe18e9026a6685.splat.png.meta",
+			"XXH64": "184e5cd166c33da1",
+			"Method": "terrain.edit",
+			"RequestId": 5,
+			"Client": "batch",
+			"TranscriptLine": null
+		},
+		{
+			"Path": "Assets/Heightfields/GoldenTerrainShadows/Ridge.heightfield",
+			"XXH64": "0be2dc849a6a5ea1",
+			"Method": "terrain.edit",
+			"RequestId": 4,
+			"Client": "batch",
+			"TranscriptLine": null
+		},
+		{
+			"Path": "Assets/Heightfields/GoldenTerrainShadows/Ridge.heightfield.meta",
+			"XXH64": "347ecaa76513a4b9",
+			"Method": "asset.create",
+			"RequestId": 1,
+			"Client": "batch",
+			"TranscriptLine": null
+		},
+		{
 			"Path": "Assets/Heightfields/Terrain/Ramp16.d7927c66f409d14d.splat.png",
 			"XXH64": "9bb5f3b01d26c9d2",
 			"Method": "terrain.edit",
@@ -750,6 +862,54 @@
 			"Path": "Assets/Heightfields/Terrain/Ramp16.heightfield.meta",
 			"XXH64": "9f6a076e704c8897",
 			"Method": "terrain.importHeightmap",
+			"RequestId": 1,
+			"Client": "batch",
+			"TranscriptLine": null
+		},
+		{
+			"Path": "Assets/Heightfields/TerrainIslands/Island.556ec96a353cdd8d.splat.png",
+			"XXH64": "b76c551847b1732d",
+			"Method": "terrain.edit",
+			"RequestId": 11,
+			"Client": "batch",
+			"TranscriptLine": null
+		},
+		{
+			"Path": "Assets/Heightfields/TerrainIslands/Island.556ec96a353cdd8d.splat.png.meta",
+			"XXH64": "187fccaf3fd1fb1b",
+			"Method": "terrain.edit",
+			"RequestId": 6,
+			"Client": "batch",
+			"TranscriptLine": null
+		},
+		{
+			"Path": "Assets/Heightfields/TerrainIslands/Island.556ec96a353cdd8d.splat2.png",
+			"XXH64": "5fc22fe7a940be8c",
+			"Method": "terrain.edit",
+			"RequestId": 9,
+			"Client": "batch",
+			"TranscriptLine": null
+		},
+		{
+			"Path": "Assets/Heightfields/TerrainIslands/Island.556ec96a353cdd8d.splat2.png.meta",
+			"XXH64": "0c3493d7c8ff8058",
+			"Method": "terrain.edit",
+			"RequestId": 7,
+			"Client": "batch",
+			"TranscriptLine": null
+		},
+		{
+			"Path": "Assets/Heightfields/TerrainIslands/Island.heightfield",
+			"XXH64": "4a114855d4fb3ff3",
+			"Method": "terrain.edit",
+			"RequestId": 12,
+			"Client": "batch",
+			"TranscriptLine": null
+		},
+		{
+			"Path": "Assets/Heightfields/TerrainIslands/Island.heightfield.meta",
+			"XXH64": "103c8152aad64523",
+			"Method": "asset.create",
 			"RequestId": 1,
 			"Client": "batch",
 			"TranscriptLine": null
@@ -2787,6 +2947,22 @@
 			"TranscriptLine": null
 		},
 		{
+			"Path": "Assets/Materials/GoldenTerrainHoles/Ember.material",
+			"XXH64": "871cf5db98ab3b78",
+			"Method": "asset.create",
+			"RequestId": 2,
+			"Client": "batch",
+			"TranscriptLine": null
+		},
+		{
+			"Path": "Assets/Materials/GoldenTerrainHoles/Ember.material.meta",
+			"XXH64": "4df8d237112ffdee",
+			"Method": "asset.create",
+			"RequestId": 2,
+			"Client": "batch",
+			"TranscriptLine": null
+		},
+		{
 			"Path": "Assets/Materials/GoldenTextured/ColorAuto.material",
 			"XXH64": "a29368b286c656ff",
 			"Method": "asset.create",
@@ -4116,7 +4292,7 @@
 		},
 		{
 			"Path": "Assets/Scenes/Foliage.scene",
-			"XXH64": "2791c1ed815c46a5",
+			"XXH64": "e9327b5c62b37bb6",
 			"Method": "scene.save",
 			"RequestId": 22,
 			"Client": "batch",
@@ -4420,7 +4596,7 @@
 		},
 		{
 			"Path": "Assets/Scenes/GoldenFoliage/Foliage.scene",
-			"XXH64": "bf16584ced272ab2",
+			"XXH64": "0ec3316ebd330ace",
 			"Method": "scene.save",
 			"RequestId": 14,
 			"Client": "batch",
@@ -4820,7 +4996,7 @@
 		},
 		{
 			"Path": "Assets/Scenes/GoldenTerrain/Terrain.scene",
-			"XXH64": "79f6ad3591e2f07d",
+			"XXH64": "ce9ce73388073306",
 			"Method": "scene.save",
 			"RequestId": 10,
 			"Client": "batch",
@@ -4829,6 +5005,54 @@
 		{
 			"Path": "Assets/Scenes/GoldenTerrain/Terrain.scene.meta",
 			"XXH64": "7c41750a32a36f14",
+			"Method": "edit.batch",
+			"RequestId": 3,
+			"Client": "batch",
+			"TranscriptLine": null
+		},
+		{
+			"Path": "Assets/Scenes/GoldenTerrainHoles/TerrainHoles.scene",
+			"XXH64": "7b3e26e8f957d19d",
+			"Method": "scene.save",
+			"RequestId": 9,
+			"Client": "batch",
+			"TranscriptLine": null
+		},
+		{
+			"Path": "Assets/Scenes/GoldenTerrainHoles/TerrainHoles.scene.meta",
+			"XXH64": "db529df9ac4d3192",
+			"Method": "edit.batch",
+			"RequestId": 4,
+			"Client": "batch",
+			"TranscriptLine": null
+		},
+		{
+			"Path": "Assets/Scenes/GoldenTerrainLayers/TerrainLayers.scene",
+			"XXH64": "be1aeaf58d7dfd93",
+			"Method": "scene.save",
+			"RequestId": 10,
+			"Client": "batch",
+			"TranscriptLine": null
+		},
+		{
+			"Path": "Assets/Scenes/GoldenTerrainLayers/TerrainLayers.scene.meta",
+			"XXH64": "0768bfe03b8a13dc",
+			"Method": "edit.batch",
+			"RequestId": 3,
+			"Client": "batch",
+			"TranscriptLine": null
+		},
+		{
+			"Path": "Assets/Scenes/GoldenTerrainShadows/TerrainShadows.scene",
+			"XXH64": "e06a68107c9975ed",
+			"Method": "scene.save",
+			"RequestId": 6,
+			"Client": "batch",
+			"TranscriptLine": null
+		},
+		{
+			"Path": "Assets/Scenes/GoldenTerrainShadows/TerrainShadows.scene.meta",
+			"XXH64": "93391b4564ade032",
 			"Method": "edit.batch",
 			"RequestId": 3,
 			"Client": "batch",
@@ -5668,7 +5892,7 @@
 		},
 		{
 			"Path": "Assets/Scenes/Terrain.scene",
-			"XXH64": "dbb8a592ad233abf",
+			"XXH64": "1975b59701e214ca",
 			"Method": "scene.save",
 			"RequestId": 10,
 			"Client": "batch",
@@ -5677,6 +5901,22 @@
 		{
 			"Path": "Assets/Scenes/Terrain.scene.meta",
 			"XXH64": "8a8944968ca86448",
+			"Method": "edit.batch",
+			"RequestId": 4,
+			"Client": "batch",
+			"TranscriptLine": null
+		},
+		{
+			"Path": "Assets/Scenes/TerrainIslands.scene",
+			"XXH64": "bf960b0141f72b56",
+			"Method": "scene.save",
+			"RequestId": 13,
+			"Client": "batch",
+			"TranscriptLine": null
+		},
+		{
+			"Path": "Assets/Scenes/TerrainIslands.scene.meta",
+			"XXH64": "4ae19d0939aea9e9",
 			"Method": "edit.batch",
 			"RequestId": 4,
 			"Client": "batch",
@@ -5732,7 +5972,7 @@
 		},
 		{
 			"Path": "Assets/Scenes/Vehicles.scene",
-			"XXH64": "dc6cd29adde05e03",
+			"XXH64": "9c17f86c5f1d3b27",
 			"Method": "scene.save",
 			"RequestId": 5,
 			"Client": "batch",
@@ -6979,6 +7219,22 @@
 			"TranscriptLine": null
 		},
 		{
+			"Path": "Assets/Scripts/TerrainIslands/IslandWalker.luau",
+			"XXH64": "426285f3f8f8c0d4",
+			"Method": "script.write",
+			"RequestId": 2,
+			"Client": "batch",
+			"TranscriptLine": null
+		},
+		{
+			"Path": "Assets/Scripts/TerrainIslands/IslandWalker.luau.meta",
+			"XXH64": "8ab0f7ee079b15e7",
+			"Method": "script.write",
+			"RequestId": 2,
+			"Client": "batch",
+			"TranscriptLine": null
+		},
+		{
 			"Path": "Assets/Scripts/Tilemaps/GoalZone.luau",
 			"XXH64": "b450d37369b3fe1b",
 			"Method": "script.write",
@@ -8084,7 +8340,7 @@
 		},
 		{
 			"Path": "Assets/Tests/Api/Terrain.test.luau",
-			"XXH64": "a85ad213d25738ca",
+			"XXH64": "90efb03828d8162f",
 			"Method": "script.write",
 			"RequestId": 12,
 			"Client": "batch",
@@ -9011,6 +9267,22 @@
 			"TranscriptLine": null
 		},
 		{
+			"Path": "Assets/Tests/Record/TerrainIslands.test.luau",
+			"XXH64": "bbe69719965394aa",
+			"Method": "script.write",
+			"RequestId": 1,
+			"Client": "batch",
+			"TranscriptLine": null
+		},
+		{
+			"Path": "Assets/Tests/Record/TerrainIslands.test.luau.meta",
+			"XXH64": "ad1b920cc1e2d477",
+			"Method": "script.write",
+			"RequestId": 1,
+			"Client": "batch",
+			"TranscriptLine": null
+		},
+		{
 			"Path": "Assets/Tests/Record/TextInput.test.luau",
 			"XXH64": "9418a247dfab3e3b",
 			"Method": "script.write",
@@ -9124,7 +9396,7 @@
 		},
 		{
 			"Path": "Assets/Tests/Replays/Foliage.replay",
-			"XXH64": "356ee42bb76b3460",
+			"XXH64": "1fdc80a412ccbd58",
 			"Method": "test.run",
 			"RequestId": 4,
 			"Client": "batch",
@@ -9460,7 +9732,7 @@
 		},
 		{
 			"Path": "Assets/Tests/Replays/Terrain.replay",
-			"XXH64": "52738a432b3293e0",
+			"XXH64": "95a7a9c74da91073",
 			"Method": "input.record",
 			"RequestId": 3,
 			"Client": "batch",
@@ -9471,6 +9743,22 @@
 			"XXH64": "d6332cf48b3bdb54",
 			"Method": "input.record",
 			"RequestId": 3,
+			"Client": "batch",
+			"TranscriptLine": null
+		},
+		{
+			"Path": "Assets/Tests/Replays/TerrainIslands.replay",
+			"XXH64": "86e1ce9373047c38",
+			"Method": "test.run",
+			"RequestId": 4,
+			"Client": "batch",
+			"TranscriptLine": null
+		},
+		{
+			"Path": "Assets/Tests/Replays/TerrainIslands.replay.meta",
+			"XXH64": "ca15e06294f586c2",
+			"Method": "test.run",
+			"RequestId": 4,
 			"Client": "batch",
 			"TranscriptLine": null
 		},
@@ -9540,7 +9828,7 @@
 		},
 		{
 			"Path": "Assets/Tests/Replays/Vehicles.replay",
-			"XXH64": "8eb14fd3d4247245",
+			"XXH64": "bbc111e33cbad663",
 			"Method": "input.record",
 			"RequestId": 3,
 			"Client": "batch",
@@ -9743,6 +10031,22 @@
 			"XXH64": "4cea372354143db4",
 			"Method": "script.write",
 			"RequestId": 11,
+			"Client": "batch",
+			"TranscriptLine": null
+		},
+		{
+			"Path": "Assets/Tests/TerrainIslands/TerrainIslands.test.luau",
+			"XXH64": "ce00d6c7a4b5d944",
+			"Method": "script.write",
+			"RequestId": 14,
+			"Client": "batch",
+			"TranscriptLine": null
+		},
+		{
+			"Path": "Assets/Tests/TerrainIslands/TerrainIslands.test.luau.meta",
+			"XXH64": "4d3fe29701d8544c",
+			"Method": "script.write",
+			"RequestId": 14,
 			"Client": "batch",
 			"TranscriptLine": null
 		},
@@ -10420,7 +10724,7 @@
 		},
 		{
 			"Path": "FeatureTest.eproj",
-			"XXH64": "1f61b7eb0dde7099",
+			"XXH64": "cc798845874782cf",
 			"Method": "project.setSettings",
 			"RequestId": 1,
 			"Client": "batch",

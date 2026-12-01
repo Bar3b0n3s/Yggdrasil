@@ -52,7 +52,8 @@ namespace Engine {
 	struct TerrainEditMethodResult
 	{
 		EntitySummary Entity{};
-		std::string Path{};            // the rewritten source, project-relative
+		std::string Path{};            // the heightfield's source or the first splat map's PNG, project-relative (a paint names the
+									   // first map whether or not the stroke changed it)
 		bool CreatedSplatMap = false;  // the paint made the terrain's splat map
 		uint32_t Changed = 0;          // samples or texels whose value changed
 		std::string SplatMap2{};       // M54: the second splat map's source when the paint rewrote or made it, else empty

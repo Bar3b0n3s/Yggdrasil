@@ -446,9 +446,12 @@ namespace Engine {
 		}
 
 		// M54 (Docs/Decisions/0074-m54-terrain-for-islands.md decision 3F): eight layers, layers 4 to 7 weighed by the second
-		// splat map. A flat terrain seen from above in the Albedo view, its eight layers tinted with the eight corners of the
-		// colour cube (layer i: red for bit 0, green for bit 1, blue for bit 2), and the two maps weighing layer i alone in the
-		// i-th eighth along local +X: each eighth shows its layer's tint. Without SplatMap2 the second half falls back to layer 0
+		// splat map. A flat terrain seen from above in the Albedo view, its eight layers' 1 x 1 base colour maps the eight corners
+		// of the colour cube (layer i: red for bit 0, green for bit 1, blue for bit 2) under white tints, and the two maps weighing
+		// layer i alone in the i-th eighth along local +X: each eighth shows its layer's map, so a base map bound to another
+		// layer's slot (t2 to t5, t11 to t14) fails it. Layers 4 to 7 also have 1 x 1 normal maps tilted toward tangent +x, -x,
+		// +y and -y (t15 to t18), which on this flat terrain lean the shading normal toward world +X, -X, -Z and +Z: the Normals
+		// view shows each eighth's lean (the W54.3 review's finding 2). Without SplatMap2 the second half falls back to layer 0
 		// (the first map weighs nothing there), and with six layers the last two eighths do.
 		TEST_CASE("TerrainPass: eight layers draw where their two splat maps weigh them" * doctest::test_suite(Test::GpuSuite))
 		{
@@ -457,28 +460,48 @@ namespace Engine {
 			Test::SceneRendererIntegrationFixture fixture(gpu, 64, 64);
 			constexpr AssetHandle Splat2Handle{ 0x9b04 };
 			fixture.Assets().Publish(HeightfieldHandle, CreateRef<HeightfieldData>(MakeFlatHeightfield(33)));
-			fixture.Assets().Publish(SplatHandle, MakeSplatMap(8, 8, [](uint32_t x, uint32_t /*y*/)
+			// Two texels an eighth, so the pixel read at an eighth's middle (2.25 m into it, the image's 0.5 m pixels never
+			// centred on a texel) filters between texels of one layer, with no weight of the next layer's.
+			fixture.Assets().Publish(SplatHandle, MakeSplatMap(16, 8, [](uint32_t x, uint32_t /*y*/)
 			{
 				glm::u8vec4 texel(0);
-				if (x < 4)
-					texel[static_cast<glm::length_t>(x)] = 255;
+				if (x / 2 < 4)
+					texel[static_cast<glm::length_t>(x / 2)] = 255;
 				return texel;
 			}));
-			fixture.Assets().Publish(Splat2Handle, MakeSplatMap(8, 8, [](uint32_t x, uint32_t /*y*/)
+			fixture.Assets().Publish(Splat2Handle, MakeSplatMap(16, 8, [](uint32_t x, uint32_t /*y*/)
 			{
 				glm::u8vec4 texel(0);
-				if (x >= 4)
-					texel[static_cast<glm::length_t>(x - 4)] = 255;
+				if (x / 2 >= 4)
+					texel[static_cast<glm::length_t>(x / 2 - 4)] = 255;
 				return texel;
 			}));
 			RenderSnapshot snapshot = MakeTerrainSnapshot(fixture, RenderProjection::Orthographic, glm::vec3(16.0f, 20.0f, 16.0f),
 				glm::vec3(16.0f, 0.0f, 16.0f), 60.0f, 16.0f, 32.0f, 4.0f);
 			TerrainItem& terrain = snapshot.Terrains.front();
 			terrain.Layers.clear();
+			// Layer i's base colour, and layers 4 to 7's tangent-space normals (x and y of 191 or 65: about 30 degrees off).
+			const std::array<glm::u8vec4, 4> tilts = { glm::u8vec4(191, 128, 238, 255), glm::u8vec4(65, 128, 238, 255), glm::u8vec4(128, 191, 238, 255),
+				glm::u8vec4(128, 65, 238, 255) };
 			for (uint32_t layer = 0; layer < 8; ++layer)
 			{
-				const glm::vec3 tint((layer & 1U) != 0 ? 0.9f : 0.1f, (layer & 2U) != 0 ? 0.9f : 0.1f, (layer & 4U) != 0 ? 0.9f : 0.1f);
-				terrain.Layers.push_back(TerrainLayerItem{ .Tint = tint, .Tiling = 4.0f });
+				const glm::u8vec4 colour((layer & 1U) != 0 ? 230 : 26, (layer & 2U) != 0 ? 230 : 26, (layer & 4U) != 0 ? 230 : 26, 255);
+				const AssetHandle baseColor{ 0x9b10 + static_cast<uint64_t>(layer) };
+				fixture.Assets().Publish(baseColor, MakeSplatMap(1, 1, [colour](uint32_t /*x*/, uint32_t /*y*/)
+				{
+					return colour;
+				}));
+				TerrainLayerItem item{ .BaseColorMap = baseColor, .Tint = glm::vec3(1.0f), .Tiling = 4.0f };
+				if (layer >= 4)
+				{
+					item.NormalMap = AssetHandle{ 0x9b20 + static_cast<uint64_t>(layer) };
+					const glm::u8vec4 tilt = tilts[layer - 4];
+					fixture.Assets().Publish(item.NormalMap, MakeSplatMap(1, 1, [tilt](uint32_t /*x*/, uint32_t /*y*/)
+					{
+						return tilt;
+					}));
+				}
+				terrain.Layers.push_back(item);
 			}
 			terrain.SplatMap = SplatHandle;
 			terrain.SplatMap2 = Splat2Handle;
@@ -494,6 +517,30 @@ namespace Engine {
 			const Image eight = fixture.Render(snapshot);
 			for (uint32_t eighth = 0; eighth < 8; ++eighth)
 				CHECK(layerAt(eight, eighth) == eighth);
+
+			// The Normals view (N * 0.5 + 0.5, encoded): layers 0 to 3 face straight up as layer 0 does; layers 4 to 7 lean their
+			// red (world X) or blue (world Z) channel well above or below it, the tangent being +X and the bitangent -Z here.
+			snapshot.DebugView = RenderDebugView::Normals;
+			snapshot.FrameIndex += 1;
+			const Image normals = fixture.Render(snapshot);
+			snapshot.DebugView = RenderDebugView::Albedo;
+			const glm::ivec3 up = GetPixel(normals, 4, 32);
+			for (uint32_t eighth = 1; eighth < 4; ++eighth)
+			{
+				CAPTURE(eighth);
+				const glm::ivec3 pixel = GetPixel(normals, 4 + 8 * eighth, 32);
+				CHECK(std::abs(pixel.x - up.x) <= 2);
+				CHECK(std::abs(pixel.z - up.z) <= 2);
+			}
+			// (eighth, channel, sign): layer 4 toward +X, 5 toward -X, 6 toward -Z, 7 toward +Z.
+			const std::array<glm::ivec3, 4> leans = { glm::ivec3(4, 0, 1), glm::ivec3(5, 0, -1), glm::ivec3(6, 2, -1), glm::ivec3(7, 2, 1) };
+			for (const glm::ivec3& lean : leans)
+			{
+				const glm::ivec3 pixel = GetPixel(normals, 4 + 8 * static_cast<uint32_t>(lean.x), 32);
+				INFO("eighth ", lean.x, ": (", pixel.x, ", ", pixel.y, ", ", pixel.z, ") against (", up.x, ", ", up.y, ", ", up.z, ")");
+				CHECK((pixel[lean.y] - up[lean.y]) * lean.z > 20);
+				CHECK(std::abs(pixel[2 - lean.y] - up[2 - lean.y]) <= 2);
+			}
 
 			// Without the second map, layers 4 to 7 weigh nothing: the second half is layer 0's.
 			terrain.SplatMap2 = AssetHandle();
@@ -587,6 +634,96 @@ namespace Engine {
 			INFO("past its slope: column ", steep.Column, ", row ", steep.Row);
 			CHECK(steep.Column <= 2);
 			CHECK(steep.Row > 100);
+
+			// The W54.3 review's finding 1: the side projections' orientation and tangent frames. A square mesa (samples x and z
+			// in [4, 12] at 16 m, 1 m cells) has faces toward -X, +X and +Z about 83 degrees steep, drawn from the side alone by
+			// a Triplanar layer at TriplanarSlope 50 and Tiling 16, over which no face's u or v wraps. Each face is seen square on
+			// from outside, orthographically 20 m high, so a metre is 3.2 pixels, the face's centre at the image's.
+			constexpr AssetHandle MesaHandle{ 0x9b06 };
+			constexpr AssetHandle RampUHandle{ 0x9b07 };
+			constexpr AssetHandle RampVHandle{ 0x9b08 };
+			constexpr AssetHandle TiltXHandle{ 0x9b09 };
+			constexpr AssetHandle TiltYHandle{ 0x9b0a };
+			HeightfieldData mesa = MakeFlatHeightfield(33);
+			for (uint32_t z = 4; z <= 12; ++z)
+			{
+				for (uint32_t x = 4; x <= 12; ++x)
+					mesa.Heights[x + 33 * static_cast<size_t>(z)] = MaxHeightfieldSample;
+			}
+			fixture.Assets().Publish(MesaHandle, CreateRef<HeightfieldData>(std::move(mesa)));
+			// Red rising with u (a 16 x 1 map) and with v (1 x 16), 8 to 248.
+			fixture.Assets().Publish(RampUHandle, MakeSplatMap(16, 1, [](uint32_t x, uint32_t /*y*/)
+			{
+				return glm::u8vec4(static_cast<uint8_t>(8 + 16 * x), 0, 0, 255);
+			}));
+			fixture.Assets().Publish(RampVHandle, MakeSplatMap(1, 16, [](uint32_t /*x*/, uint32_t y)
+			{
+				return glm::u8vec4(static_cast<uint8_t>(8 + 16 * y), 0, 0, 255);
+			}));
+			// Normals tilted about 30 degrees toward tangent +x and toward tangent +y.
+			fixture.Assets().Publish(TiltXHandle, MakeSplatMap(1, 1, [](uint32_t /*x*/, uint32_t /*y*/)
+			{
+				return glm::u8vec4(191, 128, 238, 255);
+			}));
+			fixture.Assets().Publish(TiltYHandle, MakeSplatMap(1, 1, [](uint32_t /*x*/, uint32_t /*y*/)
+			{
+				return glm::u8vec4(128, 191, 238, 255);
+			}));
+			uint64_t frame = snapshot.FrameIndex;
+			const AssetHandle mesaHeightfield = MesaHandle;
+			// The face toward `face` (+X, -X or +Z) rendered in `view` with one Triplanar layer of `baseColor` and `normalMap`.
+			const auto renderFace = [&fixture, &frame, mesaHeightfield](const glm::vec3& face, AssetHandle baseColor, AssetHandle normalMap,
+										RenderDebugView view)
+			{
+				const glm::vec3 centre(face.x > 0.0f ? 12.5f : (face.x < 0.0f ? 3.5f : 8.0f), 8.0f, face.z > 0.0f ? 12.5f : 8.0f);
+				RenderSnapshot faceSnapshot = MakeTerrainSnapshot(fixture, RenderProjection::Orthographic, centre + face * 30.0f, centre, 60.0f, 10.0f, 32.0f,
+					16.0f);
+				TerrainItem& item = faceSnapshot.Terrains.front();
+				item.Heightfield = mesaHeightfield;
+				item.Layers = { TerrainLayerItem{ .BaseColorMap = baseColor, .NormalMap = normalMap, .Tint = glm::vec3(1.0f), .Tiling = 16.0f, .Triplanar = true } };
+				item.TriplanarSlope = 50.0f;
+				faceSnapshot.DebugView = view;
+				faceSnapshot.FrameIndex = ++frame;
+				return fixture.Render(faceSnapshot);
+			};
+			// Seen from outside, u rises toward the screen's right and v downward on every face: red at (40, 32) above red at
+			// (24, 32) (2.5 m either side of the centre along the face) for the u ramp, and red at (32, 48) above red at (32, 16)
+			// (5 m below and above it) for the v ramp. A mirrored u or v fails; so do ZY and XY swapped, u then following the
+			// face's depth, nearly constant across it.
+			for (const glm::vec3& face : { glm::vec3(1.0f, 0.0f, 0.0f), glm::vec3(-1.0f, 0.0f, 0.0f), glm::vec3(0.0f, 0.0f, 1.0f) })
+			{
+				CAPTURE(face.x);
+				CAPTURE(face.z);
+				const Image alongU = renderFace(face, RampUHandle, AssetHandle(), RenderDebugView::Albedo);
+				const int left = GetPixel(alongU, 24, 32).x;
+				const int right = GetPixel(alongU, 40, 32).x;
+				INFO("u ramp: left ", left, ", right ", right);
+				CHECK(right - left > 25);
+				const Image alongV = renderFace(face, RampVHandle, AssetHandle(), RenderDebugView::Albedo);
+				const int top = GetPixel(alongV, 32, 16).x;
+				const int bottom = GetPixel(alongV, 32, 48).x;
+				INFO("v ramp: top ", top, ", bottom ", bottom);
+				CHECK(bottom - top > 25);
+			}
+			// The tangent frames, in the Normals view against the faces without a normal map: tangent +x is u's direction,
+			// world -Z on the +X face (blue below) and +X on the +Z face (red above); tangent +y is up the face on both (green
+			// above), the bitangent cross(normal, tangent).
+			const glm::vec3 east(1.0f, 0.0f, 0.0f);
+			const glm::vec3 south(0.0f, 0.0f, 1.0f);
+			const glm::ivec3 eastFlat = GetPixel(renderFace(east, AssetHandle(), AssetHandle(), RenderDebugView::Normals), 32, 32);
+			const glm::ivec3 southFlat = GetPixel(renderFace(south, AssetHandle(), AssetHandle(), RenderDebugView::Normals), 32, 32);
+			const glm::ivec3 eastTiltX = GetPixel(renderFace(east, AssetHandle(), TiltXHandle, RenderDebugView::Normals), 32, 32);
+			const glm::ivec3 southTiltX = GetPixel(renderFace(south, AssetHandle(), TiltXHandle, RenderDebugView::Normals), 32, 32);
+			const glm::ivec3 eastTiltY = GetPixel(renderFace(east, AssetHandle(), TiltYHandle, RenderDebugView::Normals), 32, 32);
+			const glm::ivec3 southTiltY = GetPixel(renderFace(south, AssetHandle(), TiltYHandle, RenderDebugView::Normals), 32, 32);
+			INFO("+X face: flat (", eastFlat.x, ", ", eastFlat.y, ", ", eastFlat.z, "), +x (", eastTiltX.x, ", ", eastTiltX.y, ", ", eastTiltX.z, "), +y (",
+				eastTiltY.x, ", ", eastTiltY.y, ", ", eastTiltY.z, ")");
+			INFO("+Z face: flat (", southFlat.x, ", ", southFlat.y, ", ", southFlat.z, "), +x (", southTiltX.x, ", ", southTiltX.y, ", ", southTiltX.z,
+				"), +y (", southTiltY.x, ", ", southTiltY.y, ", ", southTiltY.z, ")");
+			CHECK(eastFlat.z - eastTiltX.z > 20);
+			CHECK(southTiltX.x - southFlat.x > 20);
+			CHECK(eastTiltY.y - eastFlat.y > 20);
+			CHECK(southTiltY.y - southFlat.y > 20);
 		}
 
 		// ADR 0067 item 7: a layer without a normal map of its own binds FlatNormal, whose (128, 128, 255) decodes to (1/255,
@@ -940,7 +1077,10 @@ namespace Engine {
 			ridgeItem.PickId = 0;
 			snapshot.Terrains.push_back(ridgeItem);
 			// A low sun from -X, 17 degrees up: the ridge's crest shades the ground to about x = 58.
-			snapshot.Lights = { LightData{ .Type = RenderLightType::Directional, .Color = glm::vec3(1.0f), .Intensity = 1.0f, .Direction = glm::normalize(glm::vec3(1.0f, -0.3f, 0.0f)), .CastShadows = true } };
+			LightData lowSun{ .Type = RenderLightType::Directional, .Color = glm::vec3(1.0f), .Intensity = 1.0f };
+			lowSun.Direction = glm::normalize(glm::vec3(1.0f, -0.3f, 0.0f));
+			lowSun.CastShadows = true;
+			snapshot.Lights = { lowSun };
 			// The mean and the least green of the pixels whose X lies in [minX, maxX] metres and Z in [minZ, maxZ] on the ground's
 			// plane, seen from straight above.
 			struct Green
@@ -1059,7 +1199,11 @@ namespace Engine {
 				.SourceRadius = 0.0f,
 				.CastShadows = true,
 				.Entity = UUID(0x5401) });
-			snapshot.Lights.push_back(LightData{ .Type = RenderLightType::Point, .Intensity = 2.0f, .Position = glm::vec3(8.0f, 5.0f, 8.0f), .Range = 8.0f, .SourceRadius = 0.0f, .CastShadows = true, .Entity = UUID(0x5402) });
+			LightData pointLight{ .Type = RenderLightType::Point, .Intensity = 2.0f, .Position = glm::vec3(8.0f, 5.0f, 8.0f), .Range = 8.0f };
+			pointLight.SourceRadius = 0.0f;
+			pointLight.CastShadows = true;
+			pointLight.Entity = UUID(0x5402);
+			snapshot.Lights.push_back(pointLight);
 			const auto setHistory = [&snapshot](bool continues)
 			{
 				if (continues)
@@ -1187,7 +1331,10 @@ namespace Engine {
 			bool magenta = false;
 			for (size_t pixel = 0; pixel + 3 < report->Before.size(); pixel += 4)
 			{
-				magenta = magenta || (std::to_integer<int>(report->Before[pixel]) == 255 && std::to_integer<int>(report->Before[pixel + 1]) == 0 && std::to_integer<int>(report->Before[pixel + 2]) == 255);
+				const int red = std::to_integer<int>(report->Before[pixel]);
+				const int green = std::to_integer<int>(report->Before[pixel + 1]);
+				const int blue = std::to_integer<int>(report->Before[pixel + 2]);
+				magenta = magenta || (red == 255 && green == 0 && blue == 255);
 			}
 			CHECK(magenta);
 		}

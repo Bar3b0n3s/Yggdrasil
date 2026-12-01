@@ -9,7 +9,7 @@
 		"DirectionalLight": 1,
 		"Environment": 1,
 		"PostProcess": 2,
-		"Terrain": 1,
+		"Terrain": 2,
 		"Foliage": 1,
 		"Wind": 1
 	},
@@ -152,7 +152,11 @@
 							"Tint": [0.3, 0.5, 0.2],
 							"Tiling": 4,
 							"Roughness": 0.9,
-							"Metallic": 0
+							"Metallic": 0,
+							"Triplanar": false,
+							"Surface": "",
+							"Friction": 0.5,
+							"Restitution": 0
 						},
 						{
 							"BaseColorMap": null,
@@ -160,7 +164,11 @@
 							"Tint": [0.26, 0.22, 0.17],
 							"Tiling": 4,
 							"Roughness": 0.95,
-							"Metallic": 0
+							"Metallic": 0,
+							"Triplanar": false,
+							"Surface": "",
+							"Friction": 0.5,
+							"Restitution": 0
 						},
 						{
 							"BaseColorMap": null,
@@ -168,12 +176,20 @@
 							"Tint": [0.5, 0.48, 0.44],
 							"Tiling": 4,
 							"Roughness": 0.9,
-							"Metallic": 0
+							"Metallic": 0,
+							"Triplanar": false,
+							"Surface": "",
+							"Friction": 0.5,
+							"Restitution": 0
 						}
 					],
 					"SplatMap": "52aab5b024227ebf",
+					"SplatMap2": null,
 					"ReceiveShadows": true,
-					"LodBias": 1
+					"CastShadows": false,
+					"LodBias": 1,
+					"ShadowLodOffset": 0,
+					"TriplanarSlope": 50
 				},
 				"Foliage": {
 					"Instances": "a30c394c19d2d4b1",

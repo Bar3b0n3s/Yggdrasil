@@ -78,7 +78,7 @@
 				"Hash": "fbb8b35007dc2aa9",
 				"Components": {
 					"Transform": "a1ae873a176f09da",
-					"Terrain": "29c1128e05642f71",
+					"Terrain": "56ea59de60436fff",
 					"TerrainCollider": "09e2020dfade94e3",
 					"Foliage": "750752d25009eb0c"
 				}
@@ -152,7 +152,7 @@
 				"Handle": "ed26cbde37358cb3",
 				"Path": "Assets/Heightfields/Foliage/Foliage.heightfield",
 				"Type": "Heightfield",
-				"Hash": "35c129a2d7df23b5"
+				"Hash": "3089c5c3348e20e2"
 			}
 		]
 	},
@@ -227,41 +227,41 @@
 	"Checkpoints": [
 		{
 			"Tick": 60,
-			"StateHash": "044282aa830fab98"
+			"StateHash": "009cdffb94c0e12b"
 		},
 		{
 			"Tick": 120,
-			"StateHash": "11e10e23496da2cb"
+			"StateHash": "00ec8447ebcad354"
 		},
 		{
 			"Tick": 180,
-			"StateHash": "0381e9d1f2db8ea3"
+			"StateHash": "fed3f799fbc749e6"
 		},
 		{
 			"Tick": 240,
-			"StateHash": "62678d7d63ba6fc1"
+			"StateHash": "a3f58e37bc19c78e"
 		},
 		{
 			"Tick": 300,
-			"StateHash": "8fa25349f2625dbb"
+			"StateHash": "1027871ad4fe5711"
 		},
 		{
 			"Tick": 360,
-			"StateHash": "b10f501df33c68e6"
+			"StateHash": "28550b43073bb991"
 		},
 		{
 			"Tick": 420,
-			"StateHash": "00791bb6324296ad"
+			"StateHash": "c4758c6457b556da"
 		},
 		{
 			"Tick": 480,
-			"StateHash": "fe412b4be2a5ce63"
+			"StateHash": "e87bc2d7076b9d8d"
 		},
 		{
 			"Tick": 540,
-			"StateHash": "3fc59c582ff33494"
+			"StateHash": "28b6dc386f0e9f90"
 		}
 	],
 	"FinalTick": 577,
-	"FinalStateHash": "9b89aa1033463266"
+	"FinalStateHash": "76047de1bb5fe9d8"
 }

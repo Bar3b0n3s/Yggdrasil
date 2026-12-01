@@ -134,6 +134,20 @@ against the zones' median, the medians of FOLIAGE_PLAY_STARTS warm pairs of lock
 and an empty scene, after one discarded, and the seconds and polygons of one navigation.bake of the scene (cells of
 0.5 m).
 
+Then (M54, Docs/Decisions/0074-m54-terrain-for-islands.md decision 3L and its W54.4 record; the "terrain" part) another
+--headless-game-view editor at 1920 x 1080 imports a generated 1,025 x 1,025 ridged RAW heightmap (TERRAIN_RESOLUTION
+samples a side over 1 km, TERRAIN_HEIGHT_SCALE high, written beside the copy's Assets/) and generates
+Assets/Perf/Terrain1025.scene: the terrain with eight layers over its two splat maps (terrain.edit paints layers 1 to 7,
+which makes both), two of them Triplanar past a TriplanarSlope of 35 degrees, under a sun 15 degrees high with four
+cascades out to 400 m, seen across the island from its southern edge, the bloom on for the reference row; and in a
+lockstep session it measures, from the same GPU samples (below):
+  - terrain/Shadows/gpuMs (budget 0.5 ms): the game view's TerrainShadows row, the terrain's chunks drawn into the four
+    cascades;
+  - terrain/Layers8/gpuCostMs (budget 0.3 ms): the TerrainDepthNormal and TerrainForward rows with the eight layers,
+    less the median of the same rows once the terrain keeps its first four layers, none Triplanar, and no SplatMap2
+    (the four-layer path), fog/Fog/gpuCostMs's cost form;
+captured only when the game view drew the terrain's chunks and its shadow chunks.
+
 A GPU sample (Docs/Decisions/0073-phase-10-setup-follow-ups.md decision 1 item 3 and its p10s-perf record) is the game
 view's GPU rows after a play.step of a run of rendered ticks under sustained load, LOOK_SAMPLE_TICKS of them in the look
 part (SCENE_CHUNK_TICKS in the foliage part's calls), whose frames follow each other without the throttled frames' wait,
@@ -146,8 +160,8 @@ metric is the median of its kept samples when at least half of them were kept, e
 that flags it and says why; the fog's cost is judged on its two sets jointly (Lib/perf.py). The capture prints, per GPU
 metric, its median, the samples it kept and their reference's median as a ratio of the fast value, and Perf.json's
 gpuState holds the same with each metric's kept fraction and reason.
---only selects some of the parts (playCopy, scenes, navigation, replay, look, staticScenery, water, subScenes, foliage),
-a development aid for one measurement.
+--only selects some of the parts (playCopy, scenes, navigation, replay, look, staticScenery, water, subScenes, foliage,
+terrain), a development aid for one measurement.
 
 The numbers are warning-only: an over-budget metric, a scene whose calls failed, or a capture without a Vulkan device
 (--gpu-optional: no frame or GPU times) makes the step a warning. Only a capture that cannot run fails it: a missing
@@ -167,11 +181,14 @@ the caller's directory, then main() makes the repository root of its own checkou
 from __future__ import annotations
 
 import argparse
+import array
 import bisect
 import dataclasses
 import json
+import math
 import re
 import shutil
+import statistics
 import sys
 import tempfile
 import time
@@ -209,7 +226,8 @@ NAVIGATION_METRIC = "navigation/150Agents/tickMs"
 NAVIGATION_BAKE_METRIC = "navigation/Bake1600m/seconds"
 NAVIGATION_BAKE_SCENE = "Assets/Perf/NavigationBake1600m.scene"
 NAVIGATION_BAKE_TIMEOUT_SECONDS = 600.0
-CAPTURE_PARTS = ("playCopy", "scenes", "navigation", "replay", "look", "staticScenery", "water", "subScenes", "foliage")
+CAPTURE_PARTS = ("playCopy", "scenes", "navigation", "replay", "look", "staticScenery", "water", "subScenes", "foliage",
+                 "terrain")
 # M47 (Docs/Decisions/0065-m47-water.md decision 3; phase 8's ledger: the part water, after M43's staticScenery): 64
 # boats of four pontoons each with a Buoyancy on a swell, in a --renderer none editor's lockstep ticks.
 WATER_BUOYANCY_METRIC = "water/Buoyancy64/tickMs"
@@ -422,6 +440,22 @@ end
 
 return Script.Define("LandfallWalker", LandfallWalker)
 """
+# M54 (Docs/Decisions/0074-m54-terrain-for-islands.md decision 3L; the "terrain" part): the generated island, its two
+# metrics and the rows they read.
+TERRAIN_SCENE = "Assets/Perf/Terrain1025.scene"
+TERRAIN_HEIGHTFIELD = "Assets/Perf/Terrain1025.heightfield"
+TERRAIN_HEIGHTMAP = "Perf/Terrain1025.raw"  # project-relative, outside Assets/: the import's source
+TERRAIN_ENTITY = "/Island"
+TERRAIN_RESOLUTION = 1025
+TERRAIN_EXTENT = 1000.0  # metres: the terrain's side
+TERRAIN_HEIGHT_SCALE = 120.0
+TERRAIN_TRIPLANAR_SLOPE = 35.0
+TERRAIN_SHADOWS_METRIC = "terrain/Shadows/gpuMs"
+TERRAIN_SHADOWS_PASSES = ("TerrainShadows",)
+TERRAIN_LAYERS_METRIC = "terrain/Layers8/gpuCostMs"
+TERRAIN_LAYERS_PASSES = ("TerrainDepthNormal", "TerrainForward")
+# The ridges of the heightmap: (amplitude, cycles across the island, direction in degrees, phase in radians).
+TERRAIN_RIDGES = ((1.0, 3.0, 20.0, 0.4), (0.5, 7.0, 110.0, 1.3), (0.25, 15.0, 65.0, 2.1), (0.125, 31.0, 155.0, 0.7))
 BAKE_TIMEOUT_SECONDS = 3600.0
 # M52 (Docs/Decisions/0071-m52-camera-targets-and-render-layers.md decision 3M; phase 9's ledger: the part look): the
 # minimap's island (module docstring), its two metrics, the row they read, its spawner and the samples they take.
@@ -1308,6 +1342,77 @@ class Capture:
         self.console.print(f"  {FOLIAGE_SCENE}: navigation.bake {seconds:.1f} s ({agents}; "
                            f"{len(baked.get('skippedBodies', []))} skipped bodies)")
 
+    def terrain_samples(self, client: Any) -> tuple[list[perf.GpuSample], list[perf.GpuSample], dict[str, Any]]:
+        """The terrain part's GPU samples of one lockstep session of the open scene (module docstring): after
+        LOOK_WARM_UP_TICKS rendered ticks, LOOK_SAMPLES runs of LOOK_SAMPLE_TICKS rendered ticks, each the game view's
+        TERRAIN_SHADOWS_PASSES sample and its TERRAIN_LAYERS_PASSES sample of the same frame, and the last game view."""
+        shadows: list[perf.GpuSample] = []
+        layers: list[perf.GpuSample] = []
+        view: dict[str, Any] = {}
+        self.call(client, "play.start", {"lockstep": True})
+        try:
+            self.call(client, "play.step", {"ticks": LOOK_WARM_UP_TICKS, "render": "Every"},
+                      timeout=STEP_TIMEOUT_SECONDS)
+            for _ in range(LOOK_SAMPLES):
+                self.call(client, "play.step", {"ticks": LOOK_SAMPLE_TICKS, "render": "Every"},
+                          timeout=STEP_TIMEOUT_SECONDS)
+                view = game_view(self.call(client, "stats.get", {}))
+                shadow = gpu_sample(view, TERRAIN_SHADOWS_PASSES, TERRAIN_SHADOWS_PASSES)
+                layered = gpu_sample(view, TERRAIN_LAYERS_PASSES, TERRAIN_LAYERS_PASSES)
+                if shadow is not None:
+                    shadows.append(shadow)
+                if layered is not None:
+                    layers.append(layered)
+        finally:
+            self.call(client, "play.stop", {})
+        return shadows, layers, view
+
+    def terrain_cost(self, client: Any, project: Path) -> None:
+        """terrain/Shadows/gpuMs and terrain/Layers8/gpuCostMs (module docstring) over the island generated in the
+        project copy at `project`; an engine error, or a game view that did not draw the terrain's chunks and shadow
+        chunks, makes both a warning."""
+        both = f"{TERRAIN_SHADOWS_METRIC} and {TERRAIN_LAYERS_METRIC} not captured"
+        try:
+            heightmap = project / TERRAIN_HEIGHTMAP
+            heightmap.parent.mkdir(parents=True, exist_ok=True)
+            heightmap.write_bytes(terrain_heightmap())
+            self.call(client, "terrain.importHeightmap", {"source": TERRAIN_HEIGHTMAP, "path": TERRAIN_HEIGHTFIELD},
+                      timeout=STEP_TIMEOUT_SECONDS)
+            self.call(client, "scene.new", {"path": TERRAIN_SCENE, "template": "Empty", "discardChanges": True})
+            self.call(client, "edit.batch", {"label": "Perf: terrain", "ops": terrain_ops()},
+                      timeout=STEP_TIMEOUT_SECONDS)
+            for stroke in terrain_paint_strokes():
+                self.call(client, "terrain.edit", stroke, timeout=STEP_TIMEOUT_SECONDS)
+            self.call(client, "scene.save", {}, timeout=STEP_TIMEOUT_SECONDS)
+            shadows, eight, view = self.terrain_samples(client)
+            # The four-layer baseline: the first four layers, none Triplanar, and no second splat map; the edit stays
+            # unsaved.
+            self.call(client, "entity.update", {"entity": TERRAIN_ENTITY, "components": {
+                "Terrain": {"Layers": terrain_layers()[:4], "SplatMap2": None}}})
+            _, four, _ = self.terrain_samples(client)
+        except (self.engine_client.EngineError, OSError, ValueError) as error:
+            detail = (f"{error.method}: {error.detail}" if isinstance(error, self.engine_client.EngineError)
+                      else str(error))
+            self.warnings.append(f"{both}: {detail}")
+            return
+        chunks = int(view.get("terrainChunks", 0))
+        shadow_chunks = int(view.get("terrainShadowChunks", 0))
+        if not chunks or not shadow_chunks:
+            self.warnings.append(f"{both}: the game view drew {chunks} terrain chunks and {shadow_chunks} shadow "
+                                 f"chunks")
+            return
+        self.gpu_metric(TERRAIN_SHADOWS_METRIC, shadows,
+                        f", {shadow_chunks} shadow chunks in {view.get('terrainShadowDraws', 0)} draws")
+        if not eight or not four:
+            self.warnings.append(f"{TERRAIN_LAYERS_METRIC}: the game view reported no GPU times; not captured")
+            return
+        # The two sets' own medians beside the cost: the rows with the eight layers and with the four.
+        eight_ms = statistics.median(sample.value for sample in eight)
+        four_ms = statistics.median(sample.value for sample in four)
+        self.gpu_metrics.append(GpuMetricSamples(TERRAIN_LAYERS_METRIC, eight, baseline=four,
+                                                 detail=f", {chunks} chunks; the rows' medians {eight_ms:.3f} ms with "
+                                                        f"eight layers and {four_ms:.3f} ms with four"))
+
     def set_glossy_tiles(self, client: Any, glossy: int) -> None:
         """Gives the floor's first `glossy` tiles (in ssr_tile_names' order) the glossy material and the rest the
         rough."""
@@ -2134,6 +2239,78 @@ def minimap_batches() -> list[list[dict[str, Any]]]:
     return [ops[start:start + EDIT_BATCH_OPS] for start in range(0, len(ops), EDIT_BATCH_OPS)]
 
 
+def terrain_heightmap() -> bytes:
+    """The terrain part's RAW heightmap: TERRAIN_RESOLUTION x TERRAIN_RESOLUTION little-endian 16-bit samples, row z
+    first, of TERRAIN_RIDGES summed (each amplitude times (1 - |sin|)^2 of its direction's phase: sharp crests and wide
+    valleys), scaled to the full 16-bit range."""
+    side = TERRAIN_RESOLUTION
+    # sin(a x + b z + c) = sin(a x) cos(b z + c) + cos(a x) sin(b z + c): each ridge's terms along a row and a column.
+    terms = []
+    for _amplitude, cycles, degrees, phase in TERRAIN_RIDGES:
+        a = 2 * math.pi * cycles * math.cos(math.radians(degrees)) / (side - 1)
+        b = 2 * math.pi * cycles * math.sin(math.radians(degrees)) / (side - 1)
+        terms.append(([math.sin(a * x) for x in range(side)], [math.cos(a * x) for x in range(side)],
+                      [math.sin(b * z + phase) for z in range(side)], [math.cos(b * z + phase) for z in range(side)]))
+    total = sum(ridge[0] for ridge in TERRAIN_RIDGES)
+    samples = array.array("H")
+    for z in range(side):
+        row = [0.0] * side
+        for (amplitude, _cycles, _degrees, _phase), (sin_x, cos_x, sin_z, cos_z) in zip(TERRAIN_RIDGES, terms):
+            sz, cz = sin_z[z], cos_z[z]
+            for x in range(side):
+                ridge = 1.0 - abs(sin_x[x] * cz + cos_x[x] * sz)
+                row[x] += amplitude * ridge * ridge
+        samples.extend(min(65535, int(height / total * 65535.0 + 0.5)) for height in row)
+    if sys.byteorder != "little":
+        samples.byteswap()
+    return samples.tobytes()
+
+
+def terrain_layers() -> list[dict[str, Any]]:
+    """The island's eight layers: each the checker and the flat normal map as its own under a tint of its own, layers 4
+    and 6 Triplanar (rock and cliff)."""
+    tints = ([0.3, 0.5, 0.2], [0.78, 0.7, 0.5], [0.36, 0.27, 0.2], [0.2, 0.34, 0.14], [0.5, 0.48, 0.45],
+             [0.93, 0.95, 0.97], [0.42, 0.38, 0.34], [0.6, 0.55, 0.4])
+    return [{"BaseColorMap": "engine://Textures/Checker", "NormalMap": "engine://Textures/FlatNormal", "Tint": tint,
+             "Tiling": 8.0, "Triplanar": index in (4, 6)} for index, tint in enumerate(tints)]
+
+
+def terrain_ops() -> list[dict[str, Any]]:
+    """edit.batch ops of the terrain part's island (module docstring): the bloom for the reference row, a camera on its
+    southern edge looking across it, a sun 15 degrees high with four cascades out to 400 m and the 1 km terrain of
+    TERRAIN_HEIGHTFIELD with its eight layers, casting."""
+    half = TERRAIN_EXTENT / 2
+    return [
+        {"method": "entity.create", "params": {"name": "Rendering", "components": {
+            "Environment": {"Environment": None, "FallbackColor": [0.35, 0.4, 0.48]},
+            "PostProcess": {"BloomEnabled": True}}}},
+        {"method": "entity.create", "params": {"name": "Camera", "components": {
+            "Transform": {"Translation": [0, TERRAIN_HEIGHT_SCALE * 0.8, half + 20], "EulerAngles": [-10, 0, 0]},
+            "Camera": {"Primary": True, "Projection": "Perspective", "VerticalFov": 50, "FarClip": 3000}}}},
+        {"method": "entity.create", "params": {"name": "Sun", "components": {
+            "Transform": {"EulerAngles": [-15, 40, 0]},
+            "DirectionalLight": {"Intensity": 3, "CastShadows": True, "CascadeCount": 4, "ShadowDistance": 400}}}},
+        {"method": "entity.create", "params": {"name": TERRAIN_ENTITY.removeprefix("/"), "components": {
+            "Transform": {"Translation": [-half, 0, -half]},
+            "Terrain": {"Heightfield": TERRAIN_HEIGHTFIELD, "Size": [TERRAIN_EXTENT, TERRAIN_EXTENT],
+                        "HeightScale": TERRAIN_HEIGHT_SCALE, "Layers": terrain_layers(), "CastShadows": True,
+                        "TriplanarSlope": TERRAIN_TRIPLANAR_SLOPE}}}},
+    ]
+
+
+def terrain_paint_strokes() -> list[dict[str, Any]]:
+    """terrain.edit strokes painting layers 1 to 7 in patches over the island, 150 m across at the 16 points of a 4 x 4
+    grid of 250 m, point i taking layer i % 7 + 1, so both splat maps weigh their layers across the view."""
+    half = TERRAIN_EXTENT / 2
+    strokes: list[dict[str, Any]] = []
+    for layer in range(1, 8):
+        points = [[-half + 125 + 250 * column, 0, -half + 125 + 250 * row]
+                  for row in range(4) for column in range(4) if (row * 4 + column) % 7 == layer - 1]
+        strokes.append({"entity": TERRAIN_ENTITY, "tool": "Paint", "layer": layer, "points": points, "radius": 75,
+                        "strength": 1})
+    return strokes
+
+
 def run_editor(capture: Capture, editor: Path, project_file: Path, renderer: str, user_data: Path, work: Any,
                extra_arguments: tuple[str, ...] = ()) -> None:
     """Starts a headless editor with `renderer` (and `extra_arguments`) on `project_file`, runs `work(client, pid)`
@@ -2256,6 +2433,14 @@ def capture_perf(config: str, output: Path, gpu_optional: bool, console: Console
                     capture.foliage_cost(client)
 
                 run_editor(capture, editor, project_file, renderer, root / "FoliageUserData", foliage,
+                           ("--headless-game-view",))
+            if "terrain" in parts and renderer == "vulkan":
+                def terrain(client: Any, _pid: int) -> None:
+                    capture.call(client, "project.setSettings",
+                                 {"patch": {"Window": {"Width": LOOK_WIDTH, "Height": LOOK_HEIGHT}}})
+                    capture.terrain_cost(client, project_file.parent)
+
+                run_editor(capture, editor, project_file, renderer, root / "TerrainUserData", terrain,
                            ("--headless-game-view",))
     except CaptureError as error:
         return Step(name, Status.FAILED, f"the capture could not run: {error}", time.perf_counter() - started,

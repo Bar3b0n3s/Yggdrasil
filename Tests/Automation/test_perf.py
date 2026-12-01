@@ -1079,7 +1079,7 @@ class PerfTests(unittest.TestCase):
         # instance in every cell of each layer's grid (about S04's 20,000 grass, 2,000 trees and 4,000 rocks), under
         # a gale and a shadowed sun; its CPU budget 1 ms, its GPU budget (the DepthNormal, Shadows and ForwardOpaque
         # rows) 3 ms.
-        self.assertEqual(Perf.CAPTURE_PARTS[-1], "foliage")
+        self.assertLess(Perf.CAPTURE_PARTS.index("foliage"), Perf.CAPTURE_PARTS.index("terrain"))
         self.assertEqual(perf.BUDGETS[Perf.FOLIAGE_CPU_METRIC], 1.0)
         self.assertEqual(perf.BUDGETS[Perf.FOLIAGE_GPU_METRIC], 3.0)
         self.assertEqual(Perf.FOLIAGE_PASSES, Perf.FOREST_PASSES)
@@ -1153,6 +1153,104 @@ class PerfTests(unittest.TestCase):
         self.assertEqual(hidden.metrics, [])
         self.assertEqual(len(hidden.warnings), 1)
         self.assertIn("foliage instances", hidden.warnings[0])
+
+    def test_the_terrain_part_shades_a_1km_ridged_island_of_eight_layers_against_its_budgets(self) -> None:
+        # M54 (Docs/Decisions/0074-m54-terrain-for-islands.md decision 3L): terrain/Shadows/gpuMs reads the
+        # TerrainShadows row of a 1 km island of a generated 1,025 x 1,025 ridged heightmap under a low sun with four
+        # cascades (budget 0.5 ms); terrain/Layers8/gpuCostMs the TerrainDepthNormal and TerrainForward rows with eight
+        # layers, two Triplanar, less the same island with four (budget 0.3 ms). The terrain part is the last.
+        self.assertEqual(Perf.CAPTURE_PARTS[-1], "terrain")
+        self.assertEqual(perf.BUDGETS[Perf.TERRAIN_SHADOWS_METRIC], 0.5)
+        self.assertEqual(perf.BUDGETS[Perf.TERRAIN_LAYERS_METRIC], 0.3)
+        stats = {"views": [{"name": "game", "gpuAvailable": True, "passes": [
+            {"name": "TerrainShadows", "gpuAvailable": True, "gpuMilliseconds": 0.25},
+            {"name": "TerrainDepthNormal", "gpuAvailable": True, "gpuMilliseconds": 0.5},
+            {"name": "TerrainForward", "gpuAvailable": True, "gpuMilliseconds": 0.75},
+            {"name": "Bloom", "gpuAvailable": True, "gpuMilliseconds": 0.0625}]}]}
+        view = Perf.game_view(stats)
+        self.assertEqual(Perf.gpu_sample(view, Perf.TERRAIN_SHADOWS_PASSES), perf.GpuSample(0.25, 0.0625))
+        self.assertEqual(Perf.gpu_sample(view, Perf.TERRAIN_LAYERS_PASSES), perf.GpuSample(1.25, 0.0625))
+        # The heightmap: 1,025 squared 16-bit samples over the whole range, ridged (every row varies).
+        heightmap = Perf.terrain_heightmap()
+        side = Perf.TERRAIN_RESOLUTION
+        self.assertEqual(len(heightmap), side * side * 2)
+        heights = memoryview(heightmap).cast("H")
+        self.assertEqual(min(heights), 0)
+        self.assertGreater(max(heights), 60000)
+        for row in (0, side // 2, side - 1):
+            self.assertGreater(len(set(heights[row * side:(row + 1) * side])), 100, row)
+        ops = Perf.terrain_ops()
+        components = {op["params"]["name"]: op["params"]["components"] for op in ops}
+        terrain = components[Perf.TERRAIN_ENTITY.removeprefix("/")]["Terrain"]
+        self.assertEqual(terrain["Size"], [Perf.TERRAIN_EXTENT, Perf.TERRAIN_EXTENT])
+        self.assertEqual(terrain["Heightfield"], Perf.TERRAIN_HEIGHTFIELD)
+        self.assertTrue(terrain["CastShadows"])
+        self.assertEqual(len(terrain["Layers"]), 8)
+        self.assertEqual([layer["Triplanar"] for layer in terrain["Layers"]].count(True), 2)
+        self.assertEqual([layer["Triplanar"] for layer in terrain["Layers"][:4]], [False] * 4)
+        sun = components["Sun"]
+        self.assertEqual(sun["DirectionalLight"]["CascadeCount"], 4)
+        self.assertTrue(sun["DirectionalLight"]["CastShadows"])
+        self.assertGreaterEqual(sun["Transform"]["EulerAngles"][0], -20)
+        self.assertTrue(components["Rendering"]["PostProcess"]["BloomEnabled"])
+        # Every layer from 1 to 7 is painted, inside the island: both splat maps weigh their layers.
+        strokes = Perf.terrain_paint_strokes()
+        self.assertEqual([stroke["layer"] for stroke in strokes], list(range(1, 8)))
+        half = Perf.TERRAIN_EXTENT / 2
+        for stroke in strokes:
+            self.assertTrue(stroke["points"], stroke["layer"])
+            for point in stroke["points"]:
+                self.assertLess(abs(point[0]) + stroke["radius"], half)
+                self.assertLess(abs(point[2]) + stroke["radius"], half)
+
+    def test_the_terrain_cost_is_captured_only_when_the_game_view_drew_the_terrain_and_its_shadow_chunks(self) -> None:
+        class FakeEditor:
+            def __init__(self) -> None:
+                self.calls: list[tuple[str, dict[str, Any]]] = []
+
+            def call(self, method: str, params: dict[str, Any], timeout: float) -> dict[str, Any]:
+                self.calls.append((method, params))
+                return {}
+
+        class FixedSamples(Perf.Capture):
+            shadow_chunks = 340
+            runs = 0
+
+            def terrain_samples(self, client: Any) -> tuple[list[perf.GpuSample], list[perf.GpuSample],
+                                                            dict[str, Any]]:
+                self.runs += 1
+                layers = (samples((1.25, 0.06), (1.5, 0.06), (1.375, 0.06)) if self.runs == 1 else
+                          samples((1.0, 0.06), (1.125, 0.06), (1.0, 0.06)))
+                return (samples((0.25, 0.06), (0.5, 0.06), (0.375, 0.06)), layers,
+                        {"terrainChunks": 120, "terrainShadowChunks": self.shadow_chunks, "terrainShadowDraws": 40})
+
+        with tempfile.TemporaryDirectory() as directory:
+            capture = FixedSamples(Console(json_mode=True), engine_client, "vulkan")
+            editor = FakeEditor()
+            capture.terrain_cost(editor, Path(directory))
+            self.assertEqual((Path(directory) / Perf.TERRAIN_HEIGHTMAP).stat().st_size,
+                             Perf.TERRAIN_RESOLUTION ** 2 * 2)
+            capture.finish_gpu_metrics()
+            self.assertEqual(capture.warnings, [])
+            self.assertEqual([(metric.name, metric.median) for metric in capture.metrics],
+                             [(Perf.TERRAIN_SHADOWS_METRIC, 0.375), (Perf.TERRAIN_LAYERS_METRIC, 0.375)])
+            methods = [method for method, _ in editor.calls]
+            self.assertEqual(methods[0], "terrain.importHeightmap")
+            self.assertEqual(methods.count("terrain.edit"), 7)
+            # The baseline keeps the first four layers, none Triplanar, without the second splat map.
+            update = next(params for method, params in editor.calls if method == "entity.update")
+            baseline = update["components"]["Terrain"]
+            self.assertEqual(len(baseline["Layers"]), 4)
+            self.assertIsNone(baseline["SplatMap2"])
+            self.assertEqual(capture.runs, 2)
+
+            hidden = FixedSamples(Console(json_mode=True), engine_client, "vulkan")
+            hidden.shadow_chunks = 0
+            hidden.terrain_cost(FakeEditor(), Path(directory))
+            self.assertIsNone(hidden.finish_gpu_metrics())
+            self.assertEqual(hidden.metrics, [])
+            self.assertEqual(len(hidden.warnings), 1)
+            self.assertIn("0 shadow chunks", hidden.warnings[0])
 
     def test_the_capture_reads_scene_names_gpu_passes_and_the_device_line(self) -> None:
         self.assertEqual(Perf.scene_name("Assets/Scenes/Golden/Bloom.scene"), "Golden/Bloom")

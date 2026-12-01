@@ -368,7 +368,8 @@ namespace Engine {
 			{
 				return std::unexpected(Error(ErrorCode::InvalidArgument,
 					std::format("the {} '{}' of the Terrain of '{}' is not a .png, the splat maps terrain.edit paints", field, record->SourcePath.GetPath(), entityPath))
-						.WithHint(std::format("clear the Terrain's {}, and the first paint makes a .png splat map", field)));
+						.WithHint(std::format("clear the Terrain's {}{}, and the first paint makes a .png splat map", field,
+							field == "SplatMap" ? " (and its SplatMap2, which weighs nothing without it: a paint refuses that pair)" : "")));
 			}
 			SplatMapSource source{ .Handle = handle, .Path = record->SourcePath };
 			Result<Buffer> bytes = editor.GetVfs().ReadFile(source.Path);
@@ -449,6 +450,16 @@ namespace Engine {
 		[[nodiscard]] static Result<TerrainWrite> PlanPaint(EditorContext& editor, ConstEntity entity, const TerrainComponent& terrain,
 			const TerrainExtent& extent, const TerrainStroke& stroke, std::string_view entityPath)
 		{
+			// M54 (the W54.3 review's finding 4): a SplatMap2 weighs nothing without a SplatMap (TerrainComponent.h), so a paint
+			// would make a first map of layer 0 beside the second's weights, every texel outside the stroke summing past 255.
+			if (terrain.SplatMap2.GetHandle().IsValid() && !terrain.SplatMap.GetHandle().IsValid())
+			{
+				return std::unexpected(Error(ErrorCode::InvalidArgument,
+					std::format("the Terrain of '{}' has a SplatMap2 and no SplatMap: the SplatMap2 weighs nothing without a SplatMap, and a paint would make "
+								"a first map of layer 0 beside its weights",
+						entityPath))
+						.WithHint("assign the SplatMap it was painted with, or clear SplatMap2"));
+			}
 			// The heightfield's source names a map the paint makes (and sizes the first).
 			std::optional<VfsPath> heightfieldPath;
 			std::optional<uint32_t> heightfieldCells;

@@ -3412,7 +3412,7 @@ Sculpts (Raise, Lower, Smooth, Flatten), cuts or fills holes (Hole, Fill) or pai
 | Result | Type | Description |
 |---|---|---|
 | `entity` | `EntitySummary` | The edited terrain's entity. |
-| `path` | `String` | The rewritten source, project-relative: the heightfield's, or the splat map's PNG. |
+| `path` | `String` | The heightfield's source, or the first splat map's PNG, project-relative; a paint names the first map whether or not the stroke changed it (splatMap2 names the second when the stroke rewrote or made it). |
 | `createdSplatMap` | `Bool` | Whether the paint made and assigned the terrain's splat map. |
 | `changed` | `UInt32` | The samples or texels whose value changed. |
 | `splatMap2` | `String` | The second splat map's source, project-relative, when the paint rewrote or made it (layers 4 to 7); empty otherwise. |

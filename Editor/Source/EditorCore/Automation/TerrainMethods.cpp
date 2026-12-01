@@ -235,7 +235,9 @@ namespace Engine {
 				{ .Min = 0.0, .Max = 7.0 });
 		registry.Struct<TerrainEditMethodResult>("TerrainEditMethodResult", "What terrain.edit wrote.")
 			.Field("entity", &TerrainEditMethodResult::Entity, "The edited terrain's entity.")
-			.Field("path", &TerrainEditMethodResult::Path, "The rewritten source, project-relative: the heightfield's, or the splat map's PNG.")
+			.Field("path", &TerrainEditMethodResult::Path,
+				"The heightfield's source, or the first splat map's PNG, project-relative; a paint names the first map whether or not the stroke "
+				"changed it (splatMap2 names the second when the stroke rewrote or made it).")
 			.Field("createdSplatMap", &TerrainEditMethodResult::CreatedSplatMap, "Whether the paint made and assigned the terrain's splat map.")
 			.Field("changed", &TerrainEditMethodResult::Changed, "The samples or texels whose value changed.")
 			.Field("splatMap2", &TerrainEditMethodResult::SplatMap2,
