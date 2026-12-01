@@ -297,8 +297,8 @@ namespace Engine {
 			// M52 (decision 3J): the texture views' images this render (none in a child: no recursion).
 			.TextureViews = frame.TextureViewImages,
 			// M58 (Docs/Decisions/0078-m58-ui-rotation-and-masks.md decision 3F): the mask buffer the Prepare stage sized.
-			.MaskConstants = UiMaskConstants,
-			.MaskCapacity = UiMaskConstants != nullptr ? UiMaskCapacity : 0 };
+			.MaskConstants = UiMaskBuffer,
+			.MaskCapacity = UiMaskBuffer != nullptr ? UiMaskCapacity : 0 };
 		const Result<uint32_t> recorded = RecordUiPass(commandList, UiQuadBindings, TextBindings, inputs, counters);
 		if (!recorded)
 			frame.KeepFirstError(std::unexpected(recorded.error()));
@@ -307,12 +307,12 @@ namespace Engine {
 
 	Status SceneRenderer::State::PrepareUiMasks(const RenderSnapshot& snapshot)
 	{
-		// The first capacity, in slots: the buffer then doubles to the frame's need, up to 2^20 slots (256 MiB), past which a
-		// frame's masked runs draw nothing.
+		// The first capacity, in slots: the buffer then doubles to the frame's need, up to 2^20 slots (256 MiB), past which the
+		// current buffer is kept and the masked runs beyond its capacity draw nothing.
 		constexpr uint32_t UiMaskInitialRecords = 16;
 		constexpr uint32_t UiMaskMaxRecords = 1U << 20;
 		const uint32_t needed = CountUiMaskRecords(snapshot.Ui);
-		if (needed == 0 || (UiMaskConstants != nullptr && UiMaskCapacity >= needed))
+		if (needed == 0 || (UiMaskBuffer != nullptr && UiMaskCapacity >= needed))
 			return {};
 		if (needed > UiMaskMaxRecords)
 			return MakeError(ErrorCode::InvalidArgument, "the UI masks {} items, past the {} the Ui pass's mask buffer holds", needed / 2, UiMaskMaxRecords / 2);
@@ -324,7 +324,7 @@ namespace Engine {
 		desc.isConstantBuffer = true;
 		desc.initialState = nvrhi::ResourceStates::ConstantBuffer;
 		desc.keepInitialState = true;
-		desc.debugName = "SceneRenderer.UiMaskConstants";
+		desc.debugName = "SceneRenderer.UiMaskBuffer";
 		// Made aside and kept only once created, so a failure leaves the smaller buffer (its masked runs past it draw nothing).
 		nvrhi::BufferHandle created;
 		ENGINE_TRY(RetryAfterTrim(*Device, std::format("the Ui pass's {} mask records", capacity), [this, &desc, &created]() -> Status
@@ -332,7 +332,7 @@ namespace Engine {
 			ENGINE_TRY_ASSIGN(created, Device->CreateBuffer(desc));
 			return {};
 		}));
-		UiMaskConstants = std::move(created);
+		UiMaskBuffer = std::move(created);
 		UiMaskCapacity = static_cast<uint32_t>(capacity);
 		return {};
 	}

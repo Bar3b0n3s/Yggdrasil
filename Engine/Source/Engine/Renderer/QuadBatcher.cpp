@@ -99,7 +99,9 @@ namespace Engine {
 		}
 
 		// A quad pipeline's layout: the texture and the sampler, for the lit entries the second texture, and for the fogged ones
-		// (M32) the fog constants; the lit and fogged entries draw with VSLit, which passes the batch-space position on.
+		// (M32) the fog constants; the lit and fogged entries draw with VSLit, which passes the batch-space position on. M58's
+		// masked twins (LdrMasked, LdrDepthMasked) add the mask image (t2), its sampler (s1) and the mask constants (b2) and
+		// draw with VSMasked and PSLdrMasked.
 		static PipelineLayoutDescription MakeQuadDescription(std::string name, std::string fragmentEntry, QuadBatchTarget target)
 		{
 			const bool lit = IsLitQuadTarget(target);
@@ -163,8 +165,8 @@ namespace Engine {
 		}
 
 		// A quad pipeline: double-sided quads with straight alpha (as TextRenderer; the Normals one without blending), no depth
-		// writes; the Hdr, HdrLit, Normals and LdrDepth ones test against SceneDepth (reverse-Z, GreaterOrEqual), the Ldr one
-		// draws on top.
+		// writes; the Hdr, HdrLit, Normals, LdrDepth and (M58) LdrDepthMasked ones test against SceneDepth (reverse-Z,
+		// GreaterOrEqual), the Ldr and (M58) LdrMasked ones draw on top.
 		static GraphicsPipelineSpecification MakeQuadSpecification(PipelineLayoutDescription layout, QuadBatchTarget target,
 			const std::vector<nvrhi::BindingLayoutHandle>& sharedLayouts)
 		{

@@ -761,6 +761,25 @@
 			]
 		},
 		{
+			"File": "UiRotationMasks.jsonl",
+			"IdSeed": 5501,
+			"Renderer": "none"
+		},
+		{
+			"File": "UiRotationMasksReplay.jsonl",
+			"IdSeed": 5502,
+			"Renderer": "none"
+		},
+		{
+			"File": "GoldenUiRotationMasks.jsonl",
+			"IdSeed": 5503,
+			"Renderer": "none",
+			"GoldenDirectories": [
+				"Assets/Scenes/GoldenUiRotationMasks",
+				"Assets/Textures/GoldenUiRotationMasks"
+			]
+		},
+		{
 			"File": "Suites.jsonl",
 			"IdSeed": 1515,
 			"Renderer": "none"

@@ -597,12 +597,13 @@ namespace Engine {
 
 		// Appends a World canvas item's quads and glyphs, planned in its canvas pixels into the item's own plan `planned`, to
 		// `plan`, each cut to the item's clip on the CPU (MakeUiWorldClip), in runs of the canvas `worldCanvas` (an index of
-		// plan.WorldCanvases) without a scissor. M58: a turned or masked item's whole instead (AppendUiWorldItemWhole). Returns
-		// whether anything was left to draw.
-		static bool AppendUiWorldItem(UiPassPlan& plan, const UiPassPlan& planned, const UiDrawItem& item, uint32_t worldCanvas)
+		// plan.WorldCanvases) without a scissor. M58: a turned item's, or one whose resolved mask `mask` (an index of plan.Masks)
+		// is not UiNoMask, whole instead (AppendUiWorldItemWhole); an item naming a mask the list does not hold is cut and draws
+		// unmasked, as on a Screen canvas. Returns whether anything was left to draw.
+		static bool AppendUiWorldItem(UiPassPlan& plan, const UiPassPlan& planned, const UiDrawItem& item, uint32_t worldCanvas, uint32_t mask)
 		{
 			const UiWorldClip clip = MakeUiWorldClip(item, plan.WorldCanvases[worldCanvas]);
-			if (!item.Transform.IsIdentity() || item.Mask != UiNoMask)
+			if (!item.Transform.IsIdentity() || mask != UiNoMask)
 				return AppendUiWorldItemWhole(plan, planned, clip, worldCanvas);
 			bool drew = false;
 			for (const UiPassRun& run : planned.Runs)
@@ -847,9 +848,10 @@ namespace Engine {
 				if (item.WorldCanvas >= plan.WorldCanvases.size() || (plan.WorldCanvases[item.WorldCanvas].LayerMask & filter.LayerMask) == 0)
 					continue;
 				worldItem = UiPassPlan{};
-				const bool planned = Utils::PlanItem(item, resolver, worldItem, resolveMask(item.Mask));
+				const uint32_t mask = resolveMask(item.Mask);
+				const bool planned = Utils::PlanItem(item, resolver, worldItem, mask);
 				plan.SkippedItems += worldItem.SkippedItems;
-				const bool drew = planned && Utils::AppendUiWorldItem(plan, worldItem, item, item.WorldCanvas);
+				const bool drew = planned && Utils::AppendUiWorldItem(plan, worldItem, item, item.WorldCanvas, mask);
 				plan.DrawnItems += drew ? 1U : 0U;
 				continue;
 			}
@@ -919,13 +921,19 @@ namespace Engine {
 
 		// M58 (decision 3F): each masked run's mask, a slot of the view's mask buffer (inputs.MaskConstants), the runs of one
 		// item sharing theirs (a run takes the last slot of its kind when the constants are the same: at most two an item, a
-		// quads' and a glyphs', which CountUiMaskRecords counts). The slots are written once, before the first record.
+		// quads' and a glyphs', which CountUiMaskRecords counts). The slots are written once, before the first record. A plan
+		// with no mask and no World canvas run kept whole (Clipped: its clip tested per fragment) has no masked run, so it
+		// builds none of this and every run records unmasked (runMasks empty).
+		const bool anyMasked = !plan.Masks.empty() || std::ranges::any_of(plan.Runs, [](const UiPassRun& run)
+		{
+			return run.WorldCanvas != UiScreenCanvas && run.Clipped;
+		});
 		const glm::uvec2 size(std::max(target.width, 1U), std::max(target.height, 1U));
-		std::vector<Utils::UiRunMask> runMasks(plan.Runs.size());
-		std::vector<DrawMask> drawMasks(plan.Runs.size());
+		std::vector<Utils::UiRunMask> runMasks(anyMasked ? plan.Runs.size() : 0);
+		std::vector<DrawMask> drawMasks(anyMasked ? plan.Runs.size() : 0);
 		std::vector<UiMaskConstants> slots;
 		std::array<std::optional<uint32_t>, 2> lastSlot{}; // by UiPassRunKind
-		for (const uint32_t index : order)
+		for (const uint32_t index : anyMasked ? std::span<const uint32_t>(order) : std::span<const uint32_t>())
 		{
 			const UiPassRun& run = plan.Runs[index];
 			nvrhi::ITexture* image = nullptr;
@@ -975,8 +983,9 @@ namespace Engine {
 				// A World canvas's quads are placed in the world by its matrix (C22.3); a Screen canvas's stay in scene pixels.
 				// M58: a turned run's corners are its transform's first, and a masked one records through the masked twins.
 				const UiWorldCanvas* world = findWorldCanvas(run);
-				const Utils::UiRunMask& mask = runMasks[order[position - 1]];
-				if (mask.Masked && !mask.Drawn)
+				const Utils::UiRunMask* mask = runMasks.empty() ? nullptr : &runMasks[order[position - 1]];
+				const bool isMasked = mask != nullptr && mask->Masked;
+				if (isMasked && !mask->Drawn)
 					continue;
 				const bool turned = !run.Transform.IsIdentity();
 				quads.clear();
@@ -1015,11 +1024,11 @@ namespace Engine {
 				const QuadBatchTarget unmasked = world != nullptr ? QuadBatchTarget::LdrDepth : QuadBatchTarget::Ldr;
 				const QuadBatchTarget masked = world != nullptr ? QuadBatchTarget::LdrDepthMasked : QuadBatchTarget::LdrMasked;
 				const QuadBatchInputs batch{ .Quads = quads,
-					.Target = mask.Masked ? masked : unmasked,
+					.Target = isMasked ? masked : unmasked,
 					.Framebuffer = inputs.Framebuffer,
 					.Scissor = run.Clipped && world == nullptr ? std::optional<nvrhi::Rect>(Utils::ToScissor(run.Clip)) : std::nullopt,
 					.Transform = world != nullptr ? inputs.ViewProjection : transform,
-					.Mask = mask.Masked ? &drawMasks[order[position - 1]] : nullptr };
+					.Mask = isMasked ? &drawMasks[order[position - 1]] : nullptr };
 				const Result<uint32_t> recorded = inputs.Quads->Record(commandList, quadBindings, batch, counters);
 				if (!recorded)
 					keepError(std::unexpected(recorded.error()));
@@ -1037,8 +1046,9 @@ namespace Engine {
 					continue;
 				const UiWorldCanvas* world = findWorldCanvas(glyphs);
 				// M58: a turned run's transform, and its mask.
-				const Utils::UiRunMask& mask = runMasks[order[position]];
-				if (mask.Masked && !mask.Drawn)
+				const Utils::UiRunMask* mask = runMasks.empty() ? nullptr : &runMasks[order[position]];
+				const bool isMasked = mask != nullptr && mask->Masked;
+				if (isMasked && !mask->Drawn)
 					continue;
 				glyphRuns.push_back(TextGlyphRun{ .Font = glyphs.Font,
 					.Color = glyphs.Color,
@@ -1047,7 +1057,7 @@ namespace Engine {
 					.Scissor = glyphs.Clipped && world == nullptr ? std::optional<nvrhi::Rect>(Utils::ToScissor(glyphs.Clip)) : std::nullopt,
 					.World = world != nullptr ? std::optional<glm::mat4>(world->World) : std::nullopt,
 					.Transform = glyphs.Transform,
-					.Mask = mask.Masked ? &drawMasks[order[position]] : nullptr });
+					.Mask = isMasked ? &drawMasks[order[position]] : nullptr });
 			}
 			if (glyphRuns.empty())
 				continue;

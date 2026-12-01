@@ -289,7 +289,8 @@ namespace Engine {
 		}
 
 		// An unturned, unmasked item of a World canvas is still cut on the CPU; a turned or a masked one keeps its quads and
-		// glyphs whole, its runs clipped to its clip within the canvas's rectangle, in the canvas's pixels.
+		// glyphs whole, its runs clipped to its clip within the canvas's rectangle, in the canvas's pixels; one naming a mask
+		// the list does not hold is unmasked and cut; CountUiMaskRecords counts two slots for each kept whole.
 		TEST_CASE("UiPass: a World canvas's turned item keeps its clip for the masked pipelines instead of the CPU cut")
 		{
 			Test::InMemoryAssetManager assets;
@@ -322,10 +323,17 @@ namespace Engine {
 			away.Clipped = true;
 			away.Clip = UiClipRect{ .MinX = 70, .MinY = 0, .MaxX = 90, .MaxY = 8 };
 			away.WorldCanvas = 0;
-			list.Items = { turned, masked, plain, text, away };
+			// Naming a mask the list does not hold: unmasked, so cut as the plain item is, as on a Screen canvas.
+			UiDrawItem unknown = MakeMaskImage(glm::vec2(-8.0f, 4.0f), glm::vec2(24.0f, 20.0f), {}, 9);
+			unknown.Clipped = true;
+			unknown.Clip = clip;
+			unknown.WorldCanvas = 0;
+			list.Items = { turned, masked, plain, text, away, unknown };
+			// Two slots for each turned or masked item (turned, masked, text, away), none for the plain and the unknown one.
+			CHECK(CountUiMaskRecords(list) == 8);
 
 			const UiPassPlan plan = PlanUiPass(list, assets);
-			REQUIRE(plan.Quads.size() == 3);
+			REQUIRE(plan.Quads.size() == 4);
 			CHECK(plan.Quads[0]
 				== UiPassQuad{ .Min = glm::vec2(-8.0f, 4.0f), .Max = glm::vec2(24.0f, 20.0f), .TexCoordMin = glm::vec2(0.0f), .TexCoordMax = glm::vec2(1.0f), .WorldCanvas = 0 });
 			CHECK(plan.Quads[1].Min == glm::vec2(-8.0f, 4.0f));
@@ -333,7 +341,7 @@ namespace Engine {
 			// The plain item is cut to [0, 4] to [24, 12].
 			CHECK(plan.Quads[2].Min == glm::vec2(0.0f, 4.0f));
 			CHECK(plan.Quads[2].Max == glm::vec2(24.0f, 12.0f));
-			REQUIRE(plan.Runs.size() == 4);
+			REQUIRE(plan.Runs.size() == 5);
 			CHECK(plan.Runs[0]
 				== UiPassRun{ .Kind = UiPassRunKind::Quads,
 					.First = 0,
@@ -361,7 +369,11 @@ namespace Engine {
 			// Whole: the text's first glyph starts at its rectangle's left edge, outside the canvas.
 			REQUIRE(plan.Glyphs.size() == 2);
 			CHECK(plan.Glyphs[0].Min.x == -8.0f);
-			CHECK(plan.DrawnItems == 4);
+			// The unknown mask's item is cut like the plain one, unclipped and unmasked: it needs no slot.
+			CHECK(plan.Quads[3].Min == glm::vec2(0.0f, 4.0f));
+			CHECK(plan.Quads[3].Max == glm::vec2(24.0f, 12.0f));
+			CHECK(plan.Runs[4] == UiPassRun{ .Kind = UiPassRunKind::Quads, .First = 3, .Count = 1, .WorldCanvas = 0 });
+			CHECK(plan.DrawnItems == 5);
 		}
 	}
 
@@ -464,6 +476,26 @@ namespace Engine {
 				}
 			}
 			CHECK(soft > 0);
+
+			// A solid text under an off-centre Ellipse mask over the view's top half (centre (16, 8), half-axes 16 and 8): its
+			// glyph block, x 8 to 24 and y about 7 to 30, draws its colour inside the ellipse and nothing below it, so a mask
+			// mirrored about the view's middle (the screen-glyph rows' sign) fails both checks.
+			RenderSnapshot text = setup.Snapshot();
+			text.Meshes.clear();
+			text.FrameIndex = snapshot.FrameIndex + 1;
+			text.Ui.Masks.push_back(UiDrawMask{ .Element = UUID(2), .Shape = UiDrawMaskShape::Ellipse, .Max = glm::vec2(32.0f, 16.0f) });
+			text.Ui.Items.push_back(UiDrawItem{ .Kind = UiDrawKind::Text,
+				.Min = glm::vec2(8.0f, 4.0f),
+				.Max = glm::vec2(32.0f),
+				.Color = glm::vec4(0.0f, 1.0f, 0.0f, 1.0f),
+				.Text = "A",
+				.Font = SolidFont,
+				.FontSize = 32.0f,
+				.Wrap = false,
+				.Mask = 0 });
+			const Image lettered = setup.Render(text);
+			CHECK(GetMaskPixel(lettered, 16, 10) == glm::ivec3(0, 255, 0));
+			CHECK(GetMaskPixel(lettered, 16, 22) == GetMaskPixel(clear, 16, 22));
 		}
 
 		// A Rectangle mask turned 10 degrees whose turned rectangle covers frame 0's image over [6, 14) x [6, 14) by more than a
@@ -604,6 +636,18 @@ namespace Engine {
 			UiDrawItem round{ .Kind = UiDrawKind::Image, .Max = glm::vec2(64.0f), .Color = glm::vec4(0.0f, 1.0f, 0.0f, 1.0f), .Mask = 0 };
 			round.WorldCanvas = 0;
 			snapshot.Ui.Items.push_back(round);
+			// A solid text in the canvas's top-left corner under the same mask (the depth-tested masked text pipeline): its glyph
+			// block, x 0 to 16 and y about 3 to 26 canvas pixels, crosses the circle's edge.
+			UiDrawItem letter{ .Kind = UiDrawKind::Text,
+				.Max = glm::vec2(64.0f),
+				.Color = glm::vec4(0.0f, 0.0f, 1.0f, 1.0f),
+				.Text = "A",
+				.Font = SolidFont,
+				.FontSize = 32.0f,
+				.Wrap = false,
+				.Mask = 0 };
+			letter.WorldCanvas = 0;
+			snapshot.Ui.Items.push_back(letter);
 			snapshot.FrameIndex += 1;
 			const Image image = setup.Render(snapshot);
 			// A canvas pixel's place in the view's pixels.
@@ -615,6 +659,9 @@ namespace Engine {
 			};
 			CHECK(GetMaskPixel(image, place(glm::vec2(32.0f)).x, place(glm::vec2(32.0f)).y) == glm::ivec3(0, 255, 0));
 			CHECK(GetMaskPixel(image, place(glm::vec2(4.0f)).x, place(glm::vec2(4.0f)).y) == glm::ivec3(255, 0, 0));
+			// The text inside the circle draws over the round image; outside it, in its glyph block, the turned square shows.
+			CHECK(GetMaskPixel(image, place(glm::vec2(12.0f, 20.0f)).x, place(glm::vec2(12.0f, 20.0f)).y) == glm::ivec3(0, 0, 255));
+			CHECK(GetMaskPixel(image, place(glm::vec2(4.0f, 6.0f)).x, place(glm::vec2(4.0f, 6.0f)).y) == glm::ivec3(255, 0, 0));
 			// Outside the canvas, inside the turned square (which reaches about 58 canvas pixels past each edge's middle).
 			for (const glm::vec2 outside : { glm::vec2(-12.0f, 32.0f), glm::vec2(76.0f, 32.0f), glm::vec2(32.0f, -12.0f), glm::vec2(32.0f, 76.0f) })
 			{

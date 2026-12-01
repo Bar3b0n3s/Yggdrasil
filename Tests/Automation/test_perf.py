@@ -923,6 +923,67 @@ class PerfTests(unittest.TestCase):
         # A frame that did not time the minimap's row is no sample.
         self.assertEqual(capture.minimap_gpu_samples(FakeEditor(None)), [])
 
+    def test_the_round_minimap_is_m52s_minimap_under_an_ellipse_mask_with_turned_icons_and_a_turning_rose(self) -> None:
+        # M58 (Docs/Decisions/0078-m58-ui-rotation-and-masks.md decision 3I): ui/RoundMinimap/gpuMs (budget 0.1 ms)
+        # reads the Ui row of M52's minimap scene made round: an Ellipse mask in the minimap's place with the raw image
+        # stretched under it, eight icons turned on a circle crossing the ellipse's edge and a rose its script turns.
+        self.assertEqual(perf.BUDGETS[Perf.ROUND_MINIMAP_METRIC], 0.1)
+        self.assertEqual(Perf.ROUND_MINIMAP_ROW, "Ui")
+        ops = Perf.round_minimap_ops()
+        self.assertEqual(ops[0]["params"]["components"]["UiMask"], {"Shape": "Ellipse"})
+        self.assertEqual(ops[0]["params"]["components"]["UiRect"]["Size"], [Perf.MINIMAP_SIZE, Perf.MINIMAP_SIZE])
+        minimap = next(op["params"] for op in Perf.minimap_ops() if op["params"]["name"] == "Minimap")
+        self.assertEqual(ops[1], {"method": "entity.reparent",
+                                  "params": {"entity": f"{minimap['parent']}/Minimap", "parent": "/Hud/Round"}})
+        self.assertEqual(ops[2]["params"]["entity"], "/Hud/Round/Minimap")
+        icons = [op["params"] for op in ops if op["params"].get("name", "").startswith("RoundIcon")]
+        self.assertEqual(len(icons), Perf.ROUND_MINIMAP_ICONS)
+        centre = Perf.MINIMAP_SIZE / 2
+        for index, icon in enumerate(icons):
+            with self.subTest(icon=index):
+                self.assertEqual(icon["parent"], "/Hud/Round")
+                self.assertEqual(icon["components"]["UiRotation"], {"Angle": 360.0 * index / Perf.ROUND_MINIMAP_ICONS})
+                # Each centre on the circle of ROUND_MINIMAP_ICON_RADIUS of the side about the map's centre: inside the
+                # ellipse, the icon's corners across its edge.
+                x, y = icon["components"]["UiRect"]["Position"]
+                self.assertAlmostEqual(math.hypot(x - centre, y - centre),
+                                       Perf.ROUND_MINIMAP_ICON_RADIUS * Perf.MINIMAP_SIZE, places=2)
+        rose = next(op["params"] for op in ops if op["params"].get("name") == "Rose")
+        self.assertEqual(rose["components"]["Script"], {"Scripts": [{"Script": Perf.ROUND_MINIMAP_TURNER}]})
+        self.assertIn("OnFixedUpdate", Perf.ROUND_MINIMAP_TURNER_SOURCE)
+
+    def test_the_round_minimap_cost_samples_the_ui_row_without_the_spawner(self) -> None:
+        class FakeEditor:
+            def __init__(self, ui: float | None, fail: str = "") -> None:
+                self.ui = ui
+                self.fail = fail
+                self.calls: list[tuple[str, dict[str, Any]]] = []
+
+            def call(self, method: str, params: dict[str, Any], timeout: float) -> dict[str, Any]:
+                self.calls.append((method, params))
+                if method == self.fail:
+                    raise engine_client.EngineError(method, -32000, "refused", {})
+                return game_stats({Perf.ROUND_MINIMAP_ROW: self.ui, "Bloom": 0.06}) if method == "stats.get" else {}
+
+        capture = Perf.Capture(Console(json_mode=True), engine_client, "vulkan")
+        editor = FakeEditor(0.05)
+        capture.round_minimap_cost(editor)
+        capture.finish_gpu_metrics()
+        self.assertEqual([(metric.name, metric.median, metric.budget) for metric in capture.metrics],
+                         [(Perf.ROUND_MINIMAP_METRIC, 0.05, 0.1)])
+        methods = [method for method, _ in editor.calls]
+        self.assertEqual(methods[:4], ["script.write", "entity.update", "edit.batch", "play.start"])
+        self.assertEqual(editor.calls[1][1], {"entity": Perf.MINIMAP_SPAWNER_ENTITY, "removeComponents": ["Script"]})
+        self.assertEqual(methods[-1], "play.stop")
+        # No Ui row timed: no samples, a warning; an engine error: a warning.
+        for failing in (FakeEditor(None), FakeEditor(0.05, "edit.batch")):
+            missed = Perf.Capture(Console(json_mode=True), engine_client, "vulkan")
+            missed.round_minimap_cost(failing)
+            self.assertIsNone(missed.finish_gpu_metrics())
+            self.assertEqual(missed.metrics, [])
+            self.assertEqual(len(missed.warnings), 1)
+            self.assertIn(Perf.ROUND_MINIMAP_METRIC, missed.warnings[0])
+
     def test_the_sky_costs_sum_the_sky_rows_of_a_cove_with_a_relightable_volume(self) -> None:
         # M45 (Docs/Decisions/0063-m45-sky-and-time-of-day.md decision 3): sky/Static/gpuMs sums the SkyLuts, SkyIbl and
         # Sky rows of a still sky, sky/Turning/gpuMs those and ProbeRelight with the sun turned every tick; budgets 0.3

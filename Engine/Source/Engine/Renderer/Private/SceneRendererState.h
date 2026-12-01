@@ -914,8 +914,9 @@ namespace Engine {
 		PassBindingCache UiQuadBindings{};
 		// M58 (Docs/Decisions/0078-m58-ui-rotation-and-masks.md decision 3F): the Ui pass's mask buffer (UiPassInputs::
 		// MaskConstants), UiMaskCapacity slots of UiMaskConstantsStride bytes, made and grown at the Prepare stage to the
-		// frame's CountUiMaskRecords (PrepareUiMasks), never shrunk; released with the state on a device loss.
-		nvrhi::BufferHandle UiMaskConstants{};
+		// frame's CountUiMaskRecords (PrepareUiMasks), never shrunk, at most 2^20 slots (past them, the masked runs beyond its
+		// capacity draw nothing); released with the state on a device loss.
+		nvrhi::BufferHandle UiMaskBuffer{};
 		uint32_t UiMaskCapacity = 0;
 		PassBindingCache ShadowBindings{};
 		PassBindingCache DepthBindings{};
@@ -1229,9 +1230,10 @@ namespace Engine {
 		// M49 (decision 3F): the snapshot's Foliage items' cells, in snapshot order then cell order, appended after the static set's
 		// cells as one set (the records of both acquired together), each reference marked Foliage.
 		void PrepareStaticSet(Detail::SceneRendererFrame& frame);
-		// M58 (decision 3F): ensures UiMaskConstants holds at least CountUiMaskRecords(snapshot.Ui) slots, creating or doubling
-		// it (at least UiMaskInitialRecords) through RetryAfterTrim before the passes record; nothing when the list masks
-		// nothing or the buffer is large enough. Errors: the creation's (the Ui pass's masked runs then draw nothing).
+		// M58 (decision 3F): ensures UiMaskBuffer holds at least CountUiMaskRecords(snapshot.Ui) slots, creating or doubling it
+		// (at least UiMaskInitialRecords) through RetryAfterTrim before the passes record; nothing when the list masks nothing
+		// or the buffer is large enough. Errors: InvalidArgument past 2^20 slots, or the creation's; the current buffer is
+		// kept, and the Ui pass's masked runs beyond its capacity draw nothing.
 		[[nodiscard]] Status PrepareUiMasks(const RenderSnapshot& snapshot);
 		// M49 (decisions 3F and 3L): the cells of the snapshot's Foliage items whose instances load, the cache's
 		// (GpuResourceCache::GetFoliageCells: built once per instances version, entity, World bits and layers, and shared by the

@@ -4883,6 +4883,22 @@
 			"TranscriptLine": null
 		},
 		{
+			"Path": "Assets/Scenes/GoldenUiRotationMasks/UiRotationMasks.scene",
+			"XXH64": "d6cfef325704f493",
+			"Method": "scene.save",
+			"RequestId": 5,
+			"Client": "batch",
+			"TranscriptLine": null
+		},
+		{
+			"Path": "Assets/Scenes/GoldenUiRotationMasks/UiRotationMasks.scene.meta",
+			"XXH64": "e8a7f3dbf7de276a",
+			"Method": "edit.batch",
+			"RequestId": 4,
+			"Client": "batch",
+			"TranscriptLine": null
+		},
+		{
 			"Path": "Assets/Scenes/GoldenUiScripts/UiArabic.scene",
 			"XXH64": "58000e34b24b34ea",
 			"Method": "scene.save",
@@ -5727,6 +5743,22 @@
 			"XXH64": "5a637288ae6b3170",
 			"Method": "edit.batch",
 			"RequestId": 2,
+			"Client": "batch",
+			"TranscriptLine": null
+		},
+		{
+			"Path": "Assets/Scenes/UiRotationMasks.scene",
+			"XXH64": "a90f02424526f5c2",
+			"Method": "scene.save",
+			"RequestId": 7,
+			"Client": "batch",
+			"TranscriptLine": null
+		},
+		{
+			"Path": "Assets/Scenes/UiRotationMasks.scene.meta",
+			"XXH64": "3abd0fc0f030b9f8",
+			"Method": "edit.batch",
+			"RequestId": 5,
 			"Client": "batch",
 			"TranscriptLine": null
 		},
@@ -9027,6 +9059,22 @@
 			"TranscriptLine": null
 		},
 		{
+			"Path": "Assets/Tests/Record/UiRotationMasks.test.luau",
+			"XXH64": "298514fdbeff2c48",
+			"Method": "script.write",
+			"RequestId": 1,
+			"Client": "batch",
+			"TranscriptLine": null
+		},
+		{
+			"Path": "Assets/Tests/Record/UiRotationMasks.test.luau.meta",
+			"XXH64": "f8f0edfd650dc17d",
+			"Method": "script.write",
+			"RequestId": 1,
+			"Client": "batch",
+			"TranscriptLine": null
+		},
+		{
 			"Path": "Assets/Tests/Record/UiWorld.test.luau",
 			"XXH64": "32054e7a398afb02",
 			"Method": "script.write",
@@ -9523,6 +9571,22 @@
 			"TranscriptLine": null
 		},
 		{
+			"Path": "Assets/Tests/Replays/UiRotationMasks.replay",
+			"XXH64": "4626649c9320cf0e",
+			"Method": "test.run",
+			"RequestId": 4,
+			"Client": "batch",
+			"TranscriptLine": null
+		},
+		{
+			"Path": "Assets/Tests/Replays/UiRotationMasks.replay.meta",
+			"XXH64": "201bb0db08ace8fd",
+			"Method": "test.run",
+			"RequestId": 4,
+			"Client": "batch",
+			"TranscriptLine": null
+		},
+		{
 			"Path": "Assets/Tests/Replays/UiWorld.replay",
 			"XXH64": "2862bef65d2661c4",
 			"Method": "test.run",
@@ -9807,6 +9871,22 @@
 			"XXH64": "dc521cad1d29869f",
 			"Method": "script.write",
 			"RequestId": 3,
+			"Client": "batch",
+			"TranscriptLine": null
+		},
+		{
+			"Path": "Assets/Tests/UiRotationMasks/UiRotationMasks.test.luau",
+			"XXH64": "3742ffd6efcf04ac",
+			"Method": "script.write",
+			"RequestId": 2,
+			"Client": "batch",
+			"TranscriptLine": null
+		},
+		{
+			"Path": "Assets/Tests/UiRotationMasks/UiRotationMasks.test.luau.meta",
+			"XXH64": "22feb27bb63e82b3",
+			"Method": "script.write",
+			"RequestId": 2,
 			"Client": "batch",
 			"TranscriptLine": null
 		},
@@ -10131,6 +10211,38 @@
 			"TranscriptLine": null
 		},
 		{
+			"Path": "Assets/Textures/GoldenUiRotationMasks/MaskShape.png",
+			"XXH64": "e6145eceb77f6145",
+			"Method": "asset.import",
+			"RequestId": 2,
+			"Client": "batch",
+			"TranscriptLine": null
+		},
+		{
+			"Path": "Assets/Textures/GoldenUiRotationMasks/MaskShape.png.meta",
+			"XXH64": "5b6f5514151a3557",
+			"Method": "asset.import",
+			"RequestId": 2,
+			"Client": "batch",
+			"TranscriptLine": null
+		},
+		{
+			"Path": "Assets/Textures/GoldenUiRotationMasks/Rgba.png",
+			"XXH64": "2a4bed42f9a31ba0",
+			"Method": "asset.import",
+			"RequestId": 1,
+			"Client": "batch",
+			"TranscriptLine": null
+		},
+		{
+			"Path": "Assets/Textures/GoldenUiRotationMasks/Rgba.png.meta",
+			"XXH64": "feb83c392147886f",
+			"Method": "asset.import",
+			"RequestId": 1,
+			"Client": "batch",
+			"TranscriptLine": null
+		},
+		{
 			"Path": "Assets/Textures/Lights2D/Normal.png",
 			"XXH64": "2a3c5de3ed3788f6",
 			"Method": "asset.import",
@@ -10307,6 +10419,22 @@
 			"TranscriptLine": null
 		},
 		{
+			"Path": "Assets/Textures/UiRotationMasks/MaskShape.png",
+			"XXH64": "e6145eceb77f6145",
+			"Method": "asset.import",
+			"RequestId": 1,
+			"Client": "batch",
+			"TranscriptLine": null
+		},
+		{
+			"Path": "Assets/Textures/UiRotationMasks/MaskShape.png.meta",
+			"XXH64": "a5adec0951a3420f",
+			"Method": "asset.import",
+			"RequestId": 1,
+			"Client": "batch",
+			"TranscriptLine": null
+		},
+		{
 			"Path": "Assets/Textures/Uncompressed/Rgba.png",
 			"XXH64": "2a4bed42f9a31ba0",
 			"Method": "asset.import",
@@ -10420,7 +10548,7 @@
 		},
 		{
 			"Path": "FeatureTest.eproj",
-			"XXH64": "1f61b7eb0dde7099",
+			"XXH64": "d1d868546c359a41",
 			"Method": "project.setSettings",
 			"RequestId": 1,
 			"Client": "batch",

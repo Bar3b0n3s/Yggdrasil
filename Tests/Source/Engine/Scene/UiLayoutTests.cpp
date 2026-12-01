@@ -846,6 +846,17 @@ namespace Engine {
 				CHECK(node.Transform.X == glm::vec2(static_cast<float>(turn.Cos), static_cast<float>(turn.Sin)));
 				CHECK(node.Transform.Y == glm::vec2(-static_cast<float>(turn.Sin), static_cast<float>(turn.Cos)));
 			}
+
+			// Under a turned parent a child at -1e-6 keeps its parent's turn exactly: its own reduces to 0 (fmod gives -1e-6,
+			// and plus 360 rounds to 360, which is not below 360), so 0.1 + 0 is 0.1; a 360 there would make the float sum
+			// 360.100006 and the child's turn its remainder, 0.100006.
+			Entity slight = AddElement(scene, "Slight", canvas, MakeTopLeftRect(glm::vec2(300.0f, 200.0f), glm::vec2(40.0f)));
+			slight.AddComponent<UiRotationComponent>(UiRotationComponent{ .Angle = 0.1f });
+			Entity backwards = AddElement(scene, "Backwards", slight, MakeTopLeftRect(glm::vec2(4.0f), glm::vec2(10.0f)));
+			backwards.AddComponent<UiRotationComponent>(UiRotationComponent{ .Angle = -1.0e-6f });
+			const UiLayoutTable nested = ComputeUiLayout(scene, glm::uvec2(400, 300));
+			CHECK(RequireNode(nested, backwards).Transform.X == RequireNode(nested, slight).Transform.X);
+			CHECK(RequireNode(nested, backwards).Transform.Y == RequireNode(nested, slight).Transform.Y);
 		}
 
 		// The one inverse that hit tests, widgets and the editor's drags share: a vector turned back by the transpose of the
