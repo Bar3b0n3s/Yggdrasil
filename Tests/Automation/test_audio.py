@@ -334,8 +334,9 @@ class AudioTests(AutomationTestCase):
 
         # The session's mix is undone with it and the reverb is dry, with no zone listed outside play.
         idle = client.call("audio.stats")
-        ambience = {group["group"]: group for group in idle["groups"]}["Ambience"]
-        self.assertEqual((ambience["lowPass"], ambience["highPass"]), (0, 0))
+        idle_groups = {group["group"]: group for group in idle["groups"]}
+        self.assertEqual((idle_groups["Ambience"]["lowPass"], idle_groups["Ambience"]["highPass"]), (0, 0))
+        self.assertEqual(idle_groups["Music"]["send"], 0)
         self.assertEqual(idle["reverb"]["wet"], 0)
         self.assertEqual(idle["reverb"]["zones"], [])
 

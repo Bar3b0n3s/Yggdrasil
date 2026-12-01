@@ -137,10 +137,15 @@ and an empty scene, after one discarded, and the seconds and polygons of one nav
 (Assets/Perf/Audio64.sfx) looped by 64 spatial voices, half in Sfx and half in Ambience, on an 8 x 8 grid around a
 listener, played in real time under a profiler.capture of AUDIO_PROFILE_FRAMES frames, the durations of its
 AudioEngine::Pull zones (one per tick's pull):
-  - audio/Voices64/pullMs (no budget): Assets/Perf/Audio64.scene, without an effect (the baseline);
-  - audio/Effects64/pullMs (budget 0.5 ms): Assets/Perf/AudioEffects64.scene, the same voices each with an
-    AudioSourceEffects (a low-pass, a high-pass and a send) and the listener inside a Cave zone, every group filtered
-    with its send at 1 by a script.eval at the session's start.
+  - audio/Voices64/pullMs (no budget): Assets/Perf/Audio64.scene, without an AudioSourceEffects, a zone or a group
+    filter (the baseline; the reverb still processes the Sfx and Ambience sends at wet 0, decision 3D);
+  - audio/Effects64/pullCostMs (budget 0.5 ms): the effects' cost, each pull of Assets/Perf/AudioEffects64.scene (the
+    same voices each with an AudioSourceEffects (a low-pass, a high-pass and a send) and the listener inside a Cave
+    zone, every group filtered with its send at 1 by a script.eval at the session's start) less the median of the
+    baseline's pulls, fog/Fog/gpuCostMs's form (cost_samples): what the per-voice filters, the group filters and the
+    Cave's wet add over the always-on reverb at wet 0, whose own cost is in audio/Voices64/pullMs, the baseline every
+    game pays (the pull of 64 voices alone measured 0.548 ms, above a budget on the whole pull;
+    Docs/Decisions/0076-m56-audio-effects-and-ambience.md, the W56.3 record).
 
 A GPU sample (Docs/Decisions/0073-phase-10-setup-follow-ups.md decision 1 item 3 and its p10s-perf record) is the game
 view's GPU rows after a play.step of a run of rendered ticks under sustained load, LOOK_SAMPLE_TICKS of them in the look
@@ -494,7 +499,7 @@ AUDIO_SPACING = 4.0  # metres between the grid's voices
 AUDIO_PULL_ZONE = "AudioEngine::Pull"
 AUDIO_PROFILE_FRAMES = 128
 AUDIO_VOICES_METRIC = "audio/Voices64/pullMs"
-AUDIO_EFFECTS_METRIC = "audio/Effects64/pullMs"
+AUDIO_EFFECTS_METRIC = "audio/Effects64/pullCostMs"
 AUDIO_FILTER_CODE = """for _, group in { "Music", "Sfx", "Ui", "Ambience" } do
 	Audio.SetGroupFilter(group :: AudioGroup, { LowPass = 6000, HighPass = 80 })
 	Audio.SetGroupSend(group :: AudioGroup, 1)
@@ -1471,8 +1476,8 @@ class Capture:
         return zone_durations_ms(Path(trace["path"]), AUDIO_PULL_ZONE, "cpu")
 
     def audio(self, client: Any) -> None:
-        """audio/Voices64/pullMs and audio/Effects64/pullMs (module docstring); an engine error or a trace without the
-        zone makes them warnings."""
+        """audio/Voices64/pullMs and audio/Effects64/pullCostMs (module docstring); an engine error or a trace without
+        the zone makes them warnings."""
         try:
             self.call(client, "asset.create", {"type": "SoundEffect", "path": AUDIO_CLIP, "values": AUDIO_CLIP_VALUES})
             self.call(client, "project.refreshAssets", {}, timeout=STEP_TIMEOUT_SECONDS)
@@ -1489,9 +1494,11 @@ class Capture:
             detail = f"{error.method}: {error.detail}" if engine_error else str(error)
             self.warnings.append(f"{AUDIO_VOICES_METRIC}, {AUDIO_EFFECTS_METRIC}: {detail}; not captured")
             return
+        voices, effects = samples
         where = f"per pull of {AUDIO_VOICES} voices"
-        self.cpu_metric(AUDIO_VOICES_METRIC, samples[0], where)
-        self.cpu_metric(AUDIO_EFFECTS_METRIC, samples[1], f"{where} with every effect")
+        self.cpu_metric(AUDIO_VOICES_METRIC, voices, where)
+        self.cpu_metric(AUDIO_EFFECTS_METRIC, cost_samples(effects, voices),
+                        f"{where}: every effect's cost over the baseline's median")
 
     def sub_scenes(self, client: Any) -> None:
         """subScenes/Activate1500/tickMs and subScenes/Unload1500/tickMs, with decision 3N's rows and the Scene view's

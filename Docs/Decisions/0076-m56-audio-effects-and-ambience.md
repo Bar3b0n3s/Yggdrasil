@@ -138,7 +138,7 @@ One builder, on `milestone/m56` in `D:/Engine/.claude/worktrees/m56`, works the 
 
 **L. Perf** (`Scripts/Perf.py`, `Scripts/Lib/perf.py`, warning-only), a capture part `audio` appended after `foliage` (`Perf.py:191`), the first of phase 10's parts, over the setup's Perf.py; CPU only, so ADR 0073's GPU-state rule does not apply: its metrics go through the setup's `cpu_metric` (`look_metric`'s new name; the builder re-reads the setup's `Scripts/Perf.py` and `Scripts/Lib/perf.py` on the fork base, UNVERIFIED until `p10s-perf` lands). A generated `Assets/Perf/Audio64.scene` (64 looping spatial sources on a 48 kHz `.sfx` clip, a listener inside a `Cave` zone) in a lockstep `--renderer none` editor; a new profiler zone `AudioEngine::Pull` (compiled out in Dist):
 - `audio/Voices64/pullMs`, no budget: the zone's median per tick with no effects (the baseline, M43's twin precedent);
-- `audio/Effects64/pullMs`, budget 0.5 ms (about 3 % of a 15.6 ms tick; UNVERIFIED until W56.3 measures it): every voice filtered with a send, every group filtered, the reverb at its Cave wet.
+- `audio/Effects64/pullCostMs`, budget 0.5 ms (about 3 % of a 15.6 ms tick; UNVERIFIED until W56.3 measures it): every voice filtered with a send, every group filtered, the reverb at its Cave wet; each pull less the median of the baseline's pulls, in `fog/Fog/gpuCostMs`'s cost form: what the per-voice filters, the group filters and the Cave's wet add over the always-on reverb at wet 0, whose own cost is in `audio/Voices64/pullMs` (the baseline sends Sfx and Ambience at 1 by the default mix, and the reverb processes at wet 0, decision 3D: the lead keeps it so, the cost every game pays) (amended in W56.3 by the lead's decision, ledger amendment `7c85f282`: the pull of 64 voices alone measured 0.548 ms, above a 0.5 ms budget on the whole pull; the W56.3 record).
 
 **M. FeatureTest and Python** (IdSeed 5301 in M56's block 5300-5399, phase 10's ledger's blocks by milestone number; the scaffold listed after M55's, second in the train order; every gate in each mode the feature supports):
 - **`AudioEffects.jsonl`** (5301) makes `AudioEffects.scene`: a primary listener on `Walker.luau` (a fixed loop in the fixed step from a beach across a `Cave` box zone's blend into it and back); one zone of each preset and shape (gate 1b), the `Custom` one with every field non-default (gate 1); three `Surf` loops in `Ambience` with `RandomStartOffset` (gate 1b's `Ambience`); a `Drip` with every `AudioSourceEffects` field non-default; a `Radio` with `ReverbSend` 0; a 5 kHz-rich `.sfx` tone; and a Distance `SubScene` anchor `Grotto` (Source the walker) naming `AudioEffects/Grotto.scene` (an island with a `Cave` zone and a looping drip with `RandomStartOffset`), so the soak loads and unloads it each loop.
@@ -209,7 +209,7 @@ Today's values at `8338a426`; "M56" what it adds, counted on its branch. ADR 006
 | `ViewConstants`, `DrawConstants`, draw flags | 512 (`Resources/Shaders/Shared/ViewConstants.h:82`), 16 (`DrawConstants.h:96`), 1 to 32 (`:34-39`) | unchanged |
 | Snapshot, `PlaySessionPhase`, state-hash blocks, formats, `AssetType` | as phase 9 left them | none (audio is unhashed) |
 | Goldens | 66 (`Tests/Golden/nvidia-62x/`) | none (70 after phase 10) |
-| Perf metrics | 16 budgets (`Scripts/Lib/perf.py:65-69`), 24 metrics; 9 parts, `foliage` last (`Scripts/Perf.py:191`) | +2 (`audio/Voices64/pullMs`, `audio/Effects64/pullMs` 0.5): 17 budgets, 26 metrics, part `audio` (10 parts) on its branch; **21, 31 and 12 after phase 10**, M56's budget the first of phase 10's in `BUDGETS` and `audio` the first of its parts |
+| Perf metrics | 16 budgets (`Scripts/Lib/perf.py:65-69`), 24 metrics; 9 parts, `foliage` last (`Scripts/Perf.py:191`) | +2 (`audio/Voices64/pullMs`, `audio/Effects64/pullCostMs` 0.5): 17 budgets, 26 metrics, part `audio` (10 parts) on its branch; **21, 31 and 12 after phase 10**, M56's budget the first of phase 10's in `BUDGETS` and `audio` the first of its parts |
 | Fuzz targets | 54 (`Tests/Data/Fuzz/Targets.json`) | none; two seeds extended |
 | FeatureTest | 128 scaffolds, highest IdSeed 5001 (`FontsFromText.jsonl`), none at 5100 or above; 131 suites; 35 replays; 125 scenes | `AudioEffects.jsonl` 5301 (M56's block 5300-5399, the ledger's), listed after M55's; +1 suite, +2 scenes (`AudioEffects`, `AudioEffects/Grotto`), no replay; after phase 10 141 scaffolds, 140 suites, 39 replays, 135 scenes |
 | Vendored libraries | 27 directories; 26 `ThirdParty` entries; 23 `Tests/Data/BuildConfig/` fixtures | none: verblib's header and its translation unit join `Vendor/miniaudio` (27, 26 and 23 after phase 10) |
@@ -260,7 +260,7 @@ Today's values at `8338a426`; "M56" what it adds, counted on its branch. ADR 006
 - Amended, never weakened: "TestBindings: every registered member has its frozen availability and mutation metadata" (the new members), "EditorPlayController: failed recording replacement preserves the original session and mixer" (filters and sends), the `BuiltinComponents` count (82) and name list.
 - "SceneSerializer: 10,000 seeded mutations of a scene file never crash" and "Bindings: 10,000 seeded play-session calls reject invalid inputs before physics" with their new seeds; every golden byte-identical (66), the six editor-UI images included; every committed replay at its hash.
 - `test_audio.py`'s new case; the `AudioEffects` suite in the editor, Release and Dist.
-- Perf.py's `audio/Effects64/pullMs` within 0.5 ms at the gate's capture and `audio/Voices64/pullMs` recorded (warning-only).
+- Perf.py's `audio/Effects64/pullCostMs` within 0.5 ms at the gate's capture and `audio/Voices64/pullMs` recorded (warning-only).
 
 **S09's "How the game will check it":**
 - **A suite reads back the reverb and filter state a script set, and the source positions and offsets:** "AudioBindings: SetGroupFilter and SetGroupSend ...", "AudioBindings: Test.GetAudioSource and Test.GetReverb ...", and the `AudioEffects` suite in every mode.
@@ -516,7 +516,8 @@ W56.3, coverage and documents, over W56.2.
   goes first at the landing) makes four sound effects (`Assets/Audio/AudioEffects/`: a 2 s noise `Surf`, a 0.5 s
   1.2 kHz `Drip` that dies away in 0.1 s, a 1 s 5 kHz sine `Chime`, a 1 s 300 Hz saw `Radio`), `Walker.luau` (on
   autopilot along X between -30 and 30 m at 4 m/s, a loop of 30 s), `AudioEffects/Grotto.scene` (the `Chamber`, a
-  `Cave` box of half extents (12, 8, 8) around (-28, 0, 0), and the `Seep`, a looping drip with `RandomStartOffset`) and
+  `Cave` box of half extents (12, 8, 8) around (-28, 0, 0), the `Seep`, a looping drip with `RandomStartOffset`, and,
+  since the W56.3 review, a primary camera `View` that placement demotes) and
   `AudioEffects.scene`: the `Walker` (primary camera and listener), the `Cave` zone (a box of half extents 8 m at
   (30, 0, 0), a 4 m blend), five zones 60 m off the walk (`OpenAir`, `Hall`, `Room`, an `Underwater` sphere and the
   `Custom` sphere with every field set), three `Surf` loops in `Ambience` with `RandomStartOffset`, the `Drip` with
@@ -544,14 +545,28 @@ W56.3, coverage and documents, over W56.2.
   `Assets/Perf/Audio64.sfx` (a 4 s 220 Hz saw), `Assets/Perf/Audio64.scene` and `AudioEffects64.scene` (64 looping
   spatial voices on an 8 x 8 grid 4 m apart, alternately in `Sfx` and `Ambience`; the second with an
   `AudioSourceEffects` each and a `Cave` zone around the listener, and every group filtered with its send at 1 by a
-  `script.eval`), each played in real time under a 128-frame `profiler.capture`: `audio/Voices64/pullMs` (no budget) and
-  `audio/Effects64/pullMs` (0.5 ms) are the medians of the zones' durations, through `cpu_metric`, which takes where a
-  median was measured for its line. **Measured** (`Perf.py --config Release --only audio`, this machine under
-  the other builders' load, 128 pulls each): `audio/Voices64/pullMs` median 0.548 ms (p95 1.09), `audio/Effects64/pullMs`
-  median 0.980 ms (p95 1.69), so the effects add about 0.43 ms to the pull of 64 voices; the 0.5 ms budget, which
-  decision 3L left unverified, is below the baseline's own pull and warns (warning-only). The budget is the lead's to
-  set at the landing: kept, raised (1.5 ms, about a tenth of a tick, would hold the measured median and p95), or a
-  cost metric (the difference of the two) with its own budget; nothing else depends on it.
+  `script.eval`), each played in real time under a 128-frame `profiler.capture`, through `cpu_metric`, which takes where
+  a median was measured for its line: `audio/Voices64/pullMs` (no budget), the median of the first scene's pulls, and
+  `audio/Effects64/pullCostMs` (0.5 ms), the median of the second scene's pulls each less the first's median
+  (`cost_samples`, `fog/Fog/gpuCostMs`'s form on CPU samples). The baseline is not effect-free: the default mix sends
+  `Sfx` and `Ambience` at 1, and the reverb processes at wet 0 (decision 3D), so `audio/Voices64/pullMs` holds the
+  always-on reverb's cost, and the effects' cost is what the per-voice filters, the group filters and the Cave's wet
+  add over it (the lead keeps that baseline: it is what every game pays). The scenes play in real time, where decision
+  3L says lockstep, which measures the same: a headless editor's `ManualClock` frame runs one fixed step, and the engine
+  pulls that tick's 750 frames per frame (the lead's W56.3 review). **The budget's form** (the lead's decision on
+  W56.3, ledger amendment `7c85f282`): the first capture measured the whole pull with the effects,
+  `audio/Effects64/pullMs`, at a median of 0.980 ms (p95 1.69) beside the baseline's 0.548 ms (p95 1.09), on this
+  machine under the other builders' load, so a 0.5 ms budget on the whole pull sat below the baseline's own pull and
+  could never hold; the metric became the effects' cost, the budget kept at 0.5 ms, the counts unchanged. **Measured**
+  in that form (`Perf.py --config Release --only audio`, under the same load): `audio/Voices64/pullMs` median 0.559 ms
+  (p95 0.83), `audio/Effects64/pullCostMs` median 0.457 ms (p95 2.11), within its budget
+  (`bin/Reviews/P10/scratch/M56-builder/perf-w3-cost.log`); again after the W56.3 review's fixes (the third GPU hold below, `gpu-perf-w3.log`): `audio/Voices64/pullMs` median
+  0.629 ms (p95 0.80), `audio/Effects64/pullCostMs` median 0.433 ms (p95 1.98), within its budget.
+  The landing's Perf run measures it again on an idle machine.
+- **W56.1's watch item 3** (the W56.1 review: the always-on reverb's Debug cost): closed, no Debug cost shows. This
+  wave's unfiltered Debug run timed "ScriptApi: every registered function, method, property, operator and constructor
+  has a test" at 27.6 s (`.git/test-costs/Unit-Debug.xml`), against the 29.8 s the lead's W56.3 review reads on
+  `p10s-firstuse`, under the same load; the reverb's Release cost is in `audio/Voices64/pullMs`.
 - **Documents:** Architecture §5.3 (the two rows, `Ambience`), §8.10 (the zone outline), §10.1 (the groups, a Pcm16
   clip's f32 samples, the priorities, the chain rule's reason, "Effects"), §10.2 (the world pause's groups, the mix,
   "Effects, zones and offsets"), §10.4, §11.5 (`Play(offset?)`, the four `Audio` functions), §13.5 (`audio.stats`) and
@@ -568,18 +583,52 @@ W56.3, coverage and documents, over W56.2.
   `SubScenes*`, `PlaySession*` (334 cases passed); the review's finding 1 proven: the extended case run alone fails with
   the blend at the listener's current pose and again with the zones at their current matrices (1 case each,
   `bin/Reviews/P10/scratch/M56-builder/unit-w3-reverbpose-{listener,zone}-without-fix.log`); the Debug unit suite
-  unfiltered on the final tree (27 shards, 5,860 cases, all passed); `test_perf.py` (38 tests);
-  `GenerateDocs.py --config Debug` then `--check` from the worktree; under one hold of the GPU lock, the engine cache's
-  bake, `Scaffold.py`, `Scaffold.py --check` (byte-identical outside `Library/`), the feature suite in Release (551
-  cases, the six editor-mode gates green, the project unchanged), the export suite in Release and Dist (each mode's
-  gates green, the merge of the three runs green), the automation suite's `test_audio` (12 tests) and
-  `Perf.py --config Release --only audio`; `Format.py --check` and `Lint.py` on the whole tree last.
+  unfiltered on the final tree (27 shards, 5,860 cases, all passed); `test_perf.py` (38 tests; its log is the review
+  fix pass's, below); `GenerateDocs.py --config Debug` then `--check` from the worktree; two holds of the GPU lock
+  (corrected by the lead's W56.3 review, which read "one"): the first (`gpu-session-w3-run1.log`) the engine cache's
+  bake, `Scaffold.py`, `Scaffold.py --check`, the feature suite in Release and the export suite in Release and Dist
+  (both failed on the `PauseWorld` case, above), the automation suite's `test_audio` (12 tests) and
+  `Perf.py --config Release --only audio`; the second (`gpu-session-w3-run2.log`), after the suite's two-tick fix,
+  `Scaffold.py`, `Scaffold.py --check` (byte-identical outside `Library/`), the feature suite in Release (551 cases, the
+  six editor-mode gates green, the project unchanged) and the export suite in Release and Dist (each mode's gates green,
+  the merge of the three runs green); `test_audio` and Perf read no part of the `AudioEffects` suite, so the first
+  hold's results stood; `Format.py --check` and `Lint.py` on the whole tree last.
+
+### The review of W56.3 and its fixes
+
+The lead's review (`bin/Reviews/P10/M56-W3-review.md`): changes requested, 0 blocker, 0 major, 2 minor, 7 nit; the
+nine W56.2 fixes rechecked and correct; the departures accepted. Every finding is fixed in one checkpoint with the
+lead's budget decision (ledger amendment `7c85f282`: `audio/Effects64/pullCostMs`, above):
+1. **minor, W56.1's watch item 3:** its outcome recorded above and in `Docs/Backlog.md` §2's effects row; the baseline
+   and the cost described as the lead decided (the always-on reverb at wet 0 in `audio/Voices64/pullMs`, the effects'
+   cost over it) in Perf.py's docstring, decision 3L and this record; the real-time play recorded.
+2. **minor, the claimed runs:** `test_perf.py` run with a log; the GPU holds corrected above; `test_audio` and Perf run
+   again after the fixes, in the third hold below.
+3. **nit:** game-debugging's `effectResets` counts how many times a node reset.
+4. **nit:** `audio.md`'s underwater recipe samples the camera's `Transform.WorldPosition`.
+5. **nit:** the suite's filter case reads `HighPass` 0 back; its Ambience volume case mutes `Ambience` while the `Sfx`
+   chime plays on (the `Sfx` volume read 1, a capture above 0), then stops the chime and finds silence.
+6. **nit:** `test_audio.py` checks the Music send the session set is restored too.
+7. **nit:** `Grotto.scene` has a primary `Camera` on a `View` entity, as M50's islands do; placement demotes it, so
+   FeatureTest's validation gains no `SCENE_NO_PRIMARY_CAMERA` or `AUDIO_NO_LISTENER`. The new entity takes an id from
+   the scaffold's seed, so `AudioEffects.scene`'s later ids moved (the scene and its `.meta`); no replay moved.
+8. **nit:** the Roadmap's accepted limits name the streamed offset as Backlog §6 does.
+9. **nit:** `test_perf.py`'s comment names the sustain its assertion checks.
+
+**Runs of the fix pass:** `test_perf.py` (38 tests, `bin/Reviews/P10/scratch/M56-builder/test-perf-w3.log`);
+`DocExample*` in Debug (7 cases, `unit-w3-docexamples.log`); a third hold of the GPU lock (`gpu-session-w3.log`):
+`Scaffold.py`, `Scaffold.py --check` (byte-identical outside `Library/`), the feature suite in Debug (551 cases, the six
+editor-mode gates green, the project unchanged) and in Release (551 cases, the same), the export suite in Release and
+Dist (each mode's gates green, the merge green), the automation suite's `test_audio` (12 tests) and
+`Perf.py --config Release --only audio` (above); `Format.py --check` and `Lint.py` on the whole tree last. No C++
+changed, so no build or unit run beyond `DocExample*`.
 
 ## Before milestone completion
 
 - [x] W56.1 committed (`b2a8ccc7`); [x] the lead's review pass taken and every finding fixed (in W56.2's commit).
 - [x] W56.2 committed (`2130a40c`); [x] the lead's review pass taken and every finding fixed (in W56.3's commit).
-- [x] W56.3 committed; [ ] the lead's review pass taken and every finding fixed.
+- [x] W56.3 committed (`99fb2962`); [x] the lead's review pass taken and every finding fixed (in its own checkpoint, with
+  the lead's budget decision).
 - [ ] The landing: second in phase 10's batch (M55, M56, M57, M58, M54), the merge review's findings fixed, FeatureTest regenerated, every golden byte-identical against main's build, `CI.py --require-clang-cl` green, main fast-forwarded and pushed.
 - [ ] Architecture, the Roadmap, `Vendor/miniaudio/VENDOR.md`, the skills, the Backlog (§1, §2 `:117` and `:118` narrowed, decision 1's rows) and the generated references describe what landed.
 - [ ] S09's "How the game will check it" mapped to the cases, suites and metrics above, and reported to the Skerries session through the product owner, with the corrections above.

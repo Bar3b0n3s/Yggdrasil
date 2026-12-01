@@ -3828,7 +3828,7 @@
 		},
 		{
 			"Path": "Assets/Scenes/AudioEffects.scene",
-			"XXH64": "63007e34cad100cc",
+			"XXH64": "d1d61fa78367d57a",
 			"Method": "scene.save",
 			"RequestId": 13,
 			"Client": "batch",
@@ -3836,7 +3836,7 @@
 		},
 		{
 			"Path": "Assets/Scenes/AudioEffects.scene.meta",
-			"XXH64": "c8e0e7d78ee38fa8",
+			"XXH64": "2e22a38f4dfc1b2c",
 			"Method": "edit.batch",
 			"RequestId": 12,
 			"Client": "batch",
@@ -3844,7 +3844,7 @@
 		},
 		{
 			"Path": "Assets/Scenes/AudioEffects/Grotto.scene",
-			"XXH64": "cf8cfa57de0a6f2e",
+			"XXH64": "000af1aeb3e316de",
 			"Method": "scene.save",
 			"RequestId": 9,
 			"Client": "batch",
@@ -3852,7 +3852,7 @@
 		},
 		{
 			"Path": "Assets/Scenes/AudioEffects/Grotto.scene.meta",
-			"XXH64": "7076cdb72da8f16a",
+			"XXH64": "4c6a6cb4454abde5",
 			"Method": "edit.batch",
 			"RequestId": 8,
 			"Client": "batch",
@@ -8388,7 +8388,7 @@
 		},
 		{
 			"Path": "Assets/Tests/AudioEffects/AudioEffects.test.luau",
-			"XXH64": "291d89ec02421ea5",
+			"XXH64": "53d7d4eb5446e008",
 			"Method": "script.write",
 			"RequestId": 14,
 			"Client": "batch",
@@ -8396,7 +8396,7 @@
 		},
 		{
 			"Path": "Assets/Tests/AudioEffects/AudioEffects.test.luau.meta",
-			"XXH64": "6ee8d6f40cdfdb4c",
+			"XXH64": "6ede4f566aa92f69",
 			"Method": "script.write",
 			"RequestId": 14,
 			"Client": "batch",

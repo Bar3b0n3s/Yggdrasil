@@ -5,6 +5,7 @@
 	"Seed": 0,
 	"ComponentVersions": {
 		"Transform": 1,
+		"Camera": 1,
 		"AudioSource": 1,
 		"AudioSourceEffects": 1,
 		"AudioReverbZone": 1
@@ -12,6 +13,30 @@
 	"Entities": [
 		{
 			"ID": "c0d0e277dab880a1",
+			"Name": "View",
+			"Parent": null,
+			"Active": true,
+			"Tags": [],
+			"Components": {
+				"Transform": {
+					"Translation": [-28, 2, 6],
+					"Rotation": [0, 0, 0, 1],
+					"Scale": [1, 1, 1]
+				},
+				"Camera": {
+					"Projection": "Perspective",
+					"VerticalFov": 60,
+					"OrthographicSize": 10,
+					"NearClip": 0.1,
+					"FarClip": 1000,
+					"Primary": true,
+					"Clear": "Color",
+					"ClearColor": [0.05, 0.05, 0.06]
+				}
+			}
+		},
+		{
+			"ID": "a019ee02450da99d",
 			"Name": "Chamber",
 			"Parent": null,
 			"Active": true,
@@ -37,7 +62,7 @@
 			}
 		},
 		{
-			"ID": "b3113438334fb2e6",
+			"ID": "1961421550df7513",
 			"Name": "Seep",
 			"Parent": null,
 			"Active": true,

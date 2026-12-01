@@ -75,7 +75,7 @@ function Muffle.OnCreate(self: Muffle)
 end
 
 function Muffle.OnFixedUpdate(self: Muffle, dt: number)
-	local sample = Physics.SampleWater(self.Entity.Transform.Translation)
+	local sample = Physics.SampleWater(self.Entity.Transform.WorldPosition)
 	local under = sample ~= nil and sample.Depth > 0
 	if under == self.Under then
 		return

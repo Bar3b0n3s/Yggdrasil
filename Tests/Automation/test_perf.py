@@ -1107,9 +1107,11 @@ class PerfTests(unittest.TestCase):
     def test_the_audio_part_plays_64_voices_without_and_with_every_effect_against_its_budget(self) -> None:
         # M56 (Docs/Decisions/0076-m56-audio-effects-and-ambience.md decision 3L): 64 looping spatial voices of one
         # 48 kHz clip around a listener, alternately in Sfx and Ambience; the effects scene gives each voice an
-        # AudioSourceEffects and puts the listener inside a Cave zone. The baseline has no budget; the effects 0.5 ms.
+        # AudioSourceEffects and puts the listener inside a Cave zone. The baseline has no budget; the effects' cost
+        # (each pull with them less the baseline's median, as fog/Fog/gpuCostMs) 0.5 ms.
         self.assertEqual(Perf.CAPTURE_PARTS[-1], "audio")
         self.assertNotIn(Perf.AUDIO_VOICES_METRIC, perf.BUDGETS)
+        self.assertEqual(Perf.AUDIO_EFFECTS_METRIC, "audio/Effects64/pullCostMs")
         self.assertEqual(perf.BUDGETS[Perf.AUDIO_EFFECTS_METRIC], 0.5)
         plain = Perf.audio_ops(False)
         effects = Perf.audio_ops(True)
@@ -1128,10 +1130,10 @@ class PerfTests(unittest.TestCase):
             groups = [voice["AudioSource"]["Group"] for voice in voices]
             half = Perf.AUDIO_VOICES // 2
             self.assertEqual((groups.count("Sfx"), groups.count("Ambience")), (half, half))
-        # The clip is a 48 kHz sound effect (every .sfx is).
+        # A held tone (sustain 1), so every pull mixes 64 sounding voices; every .sfx is 48 kHz.
         self.assertEqual(Perf.AUDIO_CLIP_VALUES["Layers"][0]["Envelope"]["Sustain"], 1)
 
-    def test_the_audio_metrics_are_the_pull_zones_of_a_profile_of_each_scene_and_a_failure_warns(self) -> None:
+    def test_the_audio_metrics_are_the_baselines_pulls_and_the_effects_cost_over_their_median(self) -> None:
         class FakeEditor:
             def __init__(self) -> None:
                 self.calls: list[tuple[str, dict[str, Any]]] = []
@@ -1150,8 +1152,14 @@ class PerfTests(unittest.TestCase):
         editor = FakeEditor()
         capture.audio(editor)
         self.assertEqual(capture.warnings, [])
+        # The baseline's pulls are the metric as measured; the effects' are each pull less the baseline's median (0.25):
+        # 0.25, 0.125, 0.125 and 0, whose median is 0.125.
         self.assertEqual([(metric.name, metric.median, metric.budget) for metric in capture.metrics],
-                         [(Perf.AUDIO_VOICES_METRIC, 0.25, None), (Perf.AUDIO_EFFECTS_METRIC, 0.375, 0.5)])
+                         [(Perf.AUDIO_VOICES_METRIC, 0.25, None), (Perf.AUDIO_EFFECTS_METRIC, 0.125, 0.5)])
+        voices, effects = capture.metrics
+        self.assertEqual((voices.samples, effects.samples), (3, 4))
+        self.assertEqual((effects.mean, effects.maximum), (0.125, 0.25))
+        self.assertFalse(effects.over_budget)
         methods = [method for method, _ in editor.calls]
         self.assertEqual(methods, ["asset.create", "project.refreshAssets", "scene.new", "edit.batch", "scene.save",
                                    "scene.new", "edit.batch", "scene.save"])
