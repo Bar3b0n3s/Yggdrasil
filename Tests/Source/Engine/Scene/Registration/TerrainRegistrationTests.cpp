@@ -5,6 +5,7 @@
 #include "Engine/Scene/Components/BuiltinComponents.h"
 #include "Support/SceneTestFixture.h"
 
+#include <string>
 #include <string_view>
 
 // The Terrain category (M26, C26.1, C-TERR; Docs/Decisions/0037-m26-contract.md decision 4): the contract registers the
@@ -39,24 +40,36 @@ namespace Engine {
 			{
 				CAPTURE(info->GetName());
 				CHECK(info->GetCategory() == "Terrain");
-				CHECK(info->GetVersion() == 1);
 				REQUIRE(info->GetRequires().size() == 1);
 				CHECK(info->GetExcludes().empty());
 			}
+			// M54 (Docs/Decisions/0074-m54-terrain-for-islands.md decision 3A): Terrain 2; the collider stays at version 1.
+			CHECK(terrain.GetVersion() == 2);
+			CHECK(collider.GetVersion() == 1);
 			CHECK(terrain.GetRequires()[0] == registry->FindComponent("Transform"));
 			CHECK(collider.GetRequires()[0] == &terrain);
 			CHECK(terrain.FindField("Heightfield")->GetMeta().AssetFilter == "Heightfield");
 			CHECK(terrain.FindField("SplatMap")->GetMeta().AssetFilter == "Texture");
+			CHECK(terrain.FindField("SplatMap2")->GetMeta().AssetFilter == "Texture");
+			CHECK(terrain.FindField("CastShadows")->GetKind() == FieldType::Bool);
+			CHECK(terrain.FindField("ShadowLodOffset")->GetKind() == FieldType::UInt32);
+			CHECK(terrain.FindField("TriplanarSlope")->GetMeta().Unit == "deg");
 			REQUIRE(terrain.FindField("Layers") != nullptr);
 			CHECK(terrain.FindField("Layers")->GetKind() == FieldType::Array);
 			const StructInfo* layer = registry->FindStruct("TerrainLayer");
 			REQUIRE(layer != nullptr);
 			CHECK(layer->FindField("BaseColorMap")->GetMeta().AssetFilter == "Texture");
 			CHECK(layer->FindField("NormalMap")->GetMeta().AssetFilter == "Texture");
+			CHECK(layer->FindField("Triplanar")->GetKind() == FieldType::Bool);
+			CHECK(layer->FindField("Surface")->GetKind() == FieldType::String);
+			CHECK(layer->FindField("Friction")->GetKind() == FieldType::Float);
+			CHECK(layer->FindField("Restitution")->GetKind() == FieldType::Float);
 			CHECK(collider.FindField("Layer")->GetKind() == FieldType::String);
 		}
 
-		TEST_CASE("TerrainRegistration: a terrain holds at most four layers")
+		// M54 (decision 3A): the four-layer case, changed by Docs/Decisions/0074-m54-terrain-for-islands.md: eight layers, and
+		// each layer's Surface name at most MaxTerrainSurfaceNameBytes of valid UTF-8.
+		TEST_CASE("TerrainRegistration: a terrain holds at most eight layers")
 		{
 			const Scope<TypeRegistry> registry = Test::CreateBuiltinRegistry();
 			const ComponentInfo& info = RequireTerrainComponent(*registry, "Terrain");
@@ -71,6 +84,22 @@ namespace Engine {
 			ValidationContext invalid;
 			info.Validate(&terrain, resolve, invalid);
 			CHECK(invalid.GetErrorCount() == 1);
+
+			static_assert(MaxTerrainLayers == 8);
+			TerrainComponent named;
+			named.Layers.resize(2);
+			named.Layers[0].Surface = std::string(MaxTerrainSurfaceNameBytes, 's');
+			ValidationContext longest;
+			info.Validate(&named, resolve, longest);
+			CHECK(longest.GetErrorCount() == 0);
+			named.Layers[1].Surface = std::string(MaxTerrainSurfaceNameBytes + 1, 's');
+			ValidationContext tooLong;
+			info.Validate(&named, resolve, tooLong);
+			CHECK(tooLong.GetErrorCount() == 1);
+			named.Layers[1].Surface = std::string(1, static_cast<char>(0xFF)); // a lone continuation byte: not UTF-8
+			ValidationContext malformed;
+			info.Validate(&named, resolve, malformed);
+			CHECK(malformed.GetErrorCount() == 1);
 		}
 	}
 

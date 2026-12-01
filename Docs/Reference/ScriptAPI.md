@@ -832,9 +832,9 @@ All modes; Runtime|Test; pure/read.
 
 ### Physics.GetSurface
 
-`(collider: Entity?) -> SurfaceInfo?`
+`(collider: Entity?, point: vector?) -> SurfaceInfo?`
 
-The friction, restitution and world-space surface velocity contacts with the entity's solid colliders use (of the velocity, its part along the surface alone), as its ColliderSurface holds them now (a write reaches contacts at the next physics step), or its body's material with no velocity; nil for nil, for a disabled entity and for one without a solid collider in a body (a character's capsule, triggers alone); a destroyed entity is an error. Physics.GetSurface(controller:GetGroundCollider()) reads what a character stands on, nil while it is in the air.
+The friction, restitution and world-space surface velocity contacts with the entity's solid colliders use (of the velocity, its part along the surface alone), as its ColliderSurface holds them now (a write reaches contacts at the next physics step), or its body's material with no velocity; nil for nil, for a disabled entity and for one without a solid collider in a body (a character's capsule, triggers alone); a destroyed entity is an error. Physics.GetSurface(controller:GetGroundCollider()) reads what a character stands on, nil while it is in the air. With a world point on a TerrainCollider's entity (a hit's Point), the surface of the terrain cell under it, with its Layer and Name; nil over a hole or off the terrain.
 
 All modes; Runtime|Test; pure/read.
 
@@ -2513,6 +2513,14 @@ All modes; Runtime|Test; pure/read.
 `(self: CharacterController) -> vector`
 
 Ground normal from the last update.
+
+All modes; Runtime|Test; pure/read.
+
+### CharacterController.GetGroundSurface
+
+`(self: CharacterController) -> SurfaceInfo?`
+
+The surface the last update stood on, as Physics.GetSurface(self:GetGroundCollider()) reads it, and on a terrain whose layers name surfaces the layer of the cell underfoot (its Layer and Name: a footstep's sound); nil while not grounded or when the ground is disabled or destroyed.
 
 All modes; Runtime|Test; pure/read.
 
@@ -6474,7 +6482,15 @@ An opaque coroutine handle owned by one script VM.
 
 ## Terrain
 
-A heightfield laid out under the entity and drawn with up to four material layers blended by a splat map; sculpt and paint it with terrain.edit.
+A heightfield laid out under the entity and drawn with up to eight material layers blended by two splat maps; sculpt, paint and cut holes in it with terrain.edit.
+
+### Terrain.CastShadows
+
+`boolean`
+
+Whether the terrain casts shadows from its lights, within each light's ShadowDistance (a terrain made before version 2 casts none until set).
+
+All modes; Runtime|Test; pure/read; setter mutates.
 
 ### Terrain.HeightScale
 
@@ -6488,15 +6504,15 @@ All modes; Runtime|Test; pure/read; setter mutates.
 
 `AssetRef?`
 
-The heightfield whose samples shape the terrain; null draws nothing.
+The heightfield whose samples shape the terrain, its holes cut from what is drawn and what collides; null draws nothing.
 
 All modes; Runtime|Test; pure/read; setter mutates.
 
 ### Terrain.Layers
 
-`{{BaseColorMap: AssetRef?, NormalMap: AssetRef?, Tint: Color, Tiling: number, Roughness: number, Metallic: number}}`
+`{{BaseColorMap: AssetRef?, NormalMap: AssetRef?, Tint: Color, Tiling: number, Roughness: number, Metallic: number, Triplanar: boolean, Surface: string, Friction: number, Restitution: number}}`
 
-At most four material layers, weighed by the splat map's red, green, blue and alpha channels; empty draws one white layer.
+At most eight material layers: the first four weighed by SplatMap's red, green, blue and alpha channels, the next four by SplatMap2's; empty draws one white layer. A value a script writes holds at most 4096 bytes of text.
 
 All modes; Runtime|Test; pure/read; setter mutates.
 
@@ -6520,7 +6536,15 @@ All modes; Runtime|Test; pure/read; setter mutates.
 
 `(self: Terrain, position: vector) -> number?`
 
-Read the world-space height of the terrain's surface under the world point position (its XZ in the terrain's local space, the surface there, back to world space); nil outside the terrain or without a loaded heightfield.
+Read the world-space height of the terrain's surface under the world point position (its XZ in the terrain's local space, the surface there, back to world space); nil outside the terrain, over a hole or without a loaded heightfield.
+
+All modes; Runtime|Test; pure/read.
+
+### Terrain.SampleLayer
+
+`(self: Terrain, position: vector) -> number?`
+
+Read the layer (1-based) of the terrain cell under the world point position: the layer whose splat weight is largest at the cell's centre, ties to the lower, the one a TerrainCollider's contacts use there when it names a Surface; nil where SampleHeight is nil or when a splat map is not a raw data texture.
 
 All modes; Runtime|Test; pure/read.
 
@@ -6531,6 +6555,14 @@ All modes; Runtime|Test; pure/read.
 Read the world-space unit normal of the terrain's surface under the world point position; nil where SampleHeight is nil.
 
 All modes; Runtime|Test; pure/read.
+
+### Terrain.ShadowLodOffset
+
+`number`
+
+How many levels of detail coarser than its view's level each chunk casts its shadow with, clamped to the coarsest level: fewer triangles for the shadow maps.
+
+All modes; Runtime|Test; pure/read; setter mutates.
 
 ### Terrain.Size
 
@@ -6544,7 +6576,23 @@ All modes; Runtime|Test; pure/read; setter mutates.
 
 `AssetRef?`
 
-The texture whose channels weigh the layers per point (a data texture, imported with Usage Linear and Compression None); null draws the first layer alone.
+The texture whose channels weigh the first four layers per point (a data texture, imported with Usage Linear and Compression None); null draws the first layer alone.
+
+All modes; Runtime|Test; pure/read; setter mutates.
+
+### Terrain.SplatMap2
+
+`AssetRef?`
+
+The texture whose channels weigh the fifth to eighth layers per point, a data texture of SplatMap's size (terrain.edit makes it at the first paint of one of them); null weighs them nothing.
+
+All modes; Runtime|Test; pure/read; setter mutates.
+
+### Terrain.TriplanarSlope
+
+`number`
+
+The slope from level, in degrees, past which a Triplanar layer blends from its top projection to its side projections, which it takes alone 10 degrees steeper.
 
 All modes; Runtime|Test; pure/read; setter mutates.
 
@@ -7645,6 +7693,14 @@ All modes; Runtime|Test; pure/read.
 `(self: VehicleWheel) -> (vector?, vector?, Entity?)`
 
 Where the wheel touched the ground in the last physics step: the world point, the ground's normal and the collider entity (nil when that collider or its body's owner is disabled or destroyed); three nils while the wheel is in the air. Physics.GetSurface reads that collider's friction.
+
+All modes; Runtime|Test; pure/read.
+
+### VehicleWheel.GetContactSurface
+
+`(self: VehicleWheel) -> SurfaceInfo?`
+
+The surface the wheel touched in the last physics step, as Physics.GetSurface reads its collider, and on a terrain whose layers name surfaces the layer of the cell under the tyre (its Layer and Name, whose Friction the tyre's grip combined with); nil while the wheel is in the air or that collider is disabled or destroyed.
 
 All modes; Runtime|Test; pure/read.
 
@@ -9534,6 +9590,10 @@ What a terrain stroke does.
 
 - `Paint`: Paints Layer's weight into the splat map under the brush, keeping the weights normalized.
 
+- `Hole`: Cuts a hole: every heightfield sample within the brush's radius becomes a hole, and every triangle touching one has no surface.
+
+- `Fill`: Fills holes: every heightfield sample within the brush's radius stops being a hole.
+
 ## TestIsolation
 
 How much state the cases of a test suite share.
@@ -9876,9 +9936,9 @@ Every behaviour instance owns an Entity identity and copies its declared field d
 
 ## SurfaceInfo
 
-`{Friction: number, Restitution: number, SurfaceVelocity: vector}`
+`{Friction: number, Restitution: number, SurfaceVelocity: vector, Layer: number?, Name: string?}`
 
-The values contacts with a collider use: its ColliderSurface's friction and restitution and its surface velocity in world space (m/s), or its body's friction and restitution with no velocity.
+The values contacts with a collider use: its ColliderSurface's friction and restitution and its surface velocity in world space (m/s), or its body's friction and restitution with no velocity. On a terrain cell, Layer is the cell's terrain layer (1-based) and Name that layer's Surface, whose Friction and Restitution then apply with no velocity; both are nil elsewhere, and Name for a layer without one.
 
 ## TestAudioLevels
 

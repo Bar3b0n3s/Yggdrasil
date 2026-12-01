@@ -43,6 +43,9 @@ namespace Engine {
 			.GroundNormal = ground.GroundNormal,
 			.Velocity = controller.GetVelocity(),
 			.LastMove = controller.GetLastMove() };
+		// M54: the terrain layer of the ground's cell, beside its collider.
+		if (ground.IsGrounded && ground.GroundLayer != NoTerrainLayer)
+			state.GroundLayer = static_cast<int32_t>(ground.GroundLayer);
 		// M36: the collider entity of the ground, resolved as a query hit on it is (a character's inner body names the
 		// character; a disabled or destroyed ground names none).
 		if (ground.IsGrounded && ground.GroundBody.IsValid())

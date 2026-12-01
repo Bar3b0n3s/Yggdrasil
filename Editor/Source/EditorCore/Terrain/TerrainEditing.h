@@ -28,6 +28,11 @@
 //     Strength * w of the difference; Smooth moves towards the mean of the sample's 3 x 3 neighbourhood (clamped at the edges)
 //     by Strength * w, every dab reading the samples as the previous dab left them. Metres convert to samples by
 //     MaxHeightfieldSample / HeightScale.
+//   - Hole and Fill (M54, Docs/Decisions/0074-m54-terrain-for-islands.md decision 3C; the heightfield's holes): each dab
+//     marks (Hole) or clears (Fill) every sample strictly within Radius of it (where the falloff is above 0), whatever
+//     Strength; the heights stay. A heightfield left without a hole has its Holes emptied, so its source is written as
+//     version 1 again (HeightfieldData.h). The brushes reach a hole's ground (TerrainHoles::Ignore), so a Fill dab can be
+//     placed on it.
 //   - Paint (the splat map, RGBA8, red layer 0 to alpha layer 3): the stroke's Layer's channel moves towards 255 by
 //     Strength * w of its distance, and the other three are scaled so the four keep their sum at 255 (a texel whose others
 //     are all 0 takes the rest), so the weights stay normalized. A terrain without a SplatMap gets one at its first paint:
@@ -38,11 +43,12 @@
 //     Linear and Compression None in its .meta, so it samples as RGBA8Unorm: TerrainComponent.h) and assigned to the
 //     Terrain in the same edit.
 //   - The edit: the heightfield's `.heightfield` source (WriteHeightfieldSource) or the splat map's PNG source (an RGBA8 PNG,
-//     Graphics/Image's encoder, deterministic) is rewritten and reimported, and one undo step ("Sculpt Terrain" or "Paint
-//     Terrain") restores the previous bytes (and the Terrain's SplatMap when the paint made it) and reimports. No run-time
-//     edits: only edit scenes (a kept limit, Backlog §6).
+//     Graphics/Image's encoder, deterministic) is rewritten and reimported, and one undo step ("Sculpt Terrain" for Raise,
+//     Lower, Smooth, Flatten, Hole and Fill, or "Paint Terrain") restores the previous bytes (and the Terrain's SplatMap when
+//     the paint made it) and reimports. No run-time edits: only edit scenes (a kept limit, Backlog §6).
 //
-// Frozen by the M26 contract C26.1; stream T-E implements it.
+// Frozen by the M26 contract C26.1; stream T-E implements it. M54 appends the Hole and Fill tools (decision 3C), reviewed as
+// a change to a frozen interface.
 
 namespace Engine {
 
@@ -55,7 +61,9 @@ namespace Engine {
 		Lower,
 		Smooth,
 		Flatten,
-		Paint
+		Paint,
+		Hole, // M54: marks the samples under the brush as holes
+		Fill, // M54: clears them
 	};
 
 	// One stroke (see the file comment).
@@ -77,7 +85,8 @@ namespace Engine {
 		std::vector<uint8_t> Texels{}; // Width * Height * 4
 	};
 
-	// Sculpts `heightfield` by `stroke` (Raise, Lower, Smooth or Flatten; asserted) for a terrain of `extent`. Pure.
+	// Sculpts `heightfield` by `stroke` (Raise, Lower, Smooth, Flatten, or M54's Hole and Fill on its holes; not Paint,
+	// asserted) for a terrain of `extent`. Pure.
 	void ApplyTerrainSculpt(HeightfieldData& heightfield, const TerrainExtent& extent, const TerrainStroke& stroke);
 
 	// Paints `splat` by `stroke` (Paint; asserted) for a terrain of `extent`: texel (x, y) of a W x H map covers the local
@@ -89,7 +98,7 @@ namespace Engine {
 	{
 		std::string Path{};           // the rewritten source, project-relative
 		bool CreatedSplatMap = false; // the paint made the terrain's splat map
-		uint32_t Changed = 0;         // samples or texels whose value changed
+		uint32_t Changed = 0;         // samples or texels whose value changed (M54: a sample whose height or hole changed)
 	};
 
 	// Applies `stroke` to the Terrain of `entity` in the open edit scene `scene` and records its undo step (see the file

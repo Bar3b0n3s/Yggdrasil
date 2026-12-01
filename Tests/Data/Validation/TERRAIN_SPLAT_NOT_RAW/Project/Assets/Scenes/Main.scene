@@ -8,7 +8,7 @@
 		"Camera": 1,
 		"DirectionalLight": 1,
 		"AudioListener": 1,
-		"Terrain": 1
+		"Terrain": 2
 	},
 	"Entities": [
 		{

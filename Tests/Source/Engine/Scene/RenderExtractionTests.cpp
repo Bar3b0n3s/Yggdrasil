@@ -1595,8 +1595,8 @@ namespace Engine {
 		}
 
 		// M26 (C26.1, C-TERR; Docs/Decisions/0037-m26-contract.md decision 22; stream T-C): terrains with a heightfield, in
-		// canonical order, every field mapped and at most four layers; each pickable after the meshes, sharing its entity's
-		// mesh entry when it has one.
+		// canonical order, every field mapped and at most MaxTerrainLayers layers (M54: eight, with Terrain 2's fields); each
+		// pickable after the meshes, sharing its entity's mesh entry when it has one.
 		TEST_CASE("RenderExtraction: terrains with a heightfield are extracted in canonical order, pickable after the meshes")
 		{
 			Test::SceneTestFixture fixture;
@@ -1613,8 +1613,17 @@ namespace Engine {
 				TerrainLayer{ .Tiling = 2.0f },
 				TerrainLayer{},
 				TerrainLayer{},
+				TerrainLayer{},
+				TerrainLayer{ .Triplanar = true },
+				TerrainLayer{},
+				TerrainLayer{},
 				TerrainLayer{ .Tiling = 9.0f }, // past MaxTerrainLayers (the registry refuses it; extraction drops it)
 			};
+			// M54 (decision 3): Terrain 2's fields reach the item.
+			fieldTerrain.CastShadows = false;
+			fieldTerrain.SplatMap2 = grass;
+			fieldTerrain.ShadowLodOffset = 2;
+			fieldTerrain.TriplanarSlope = 35.0f;
 			field.AddComponent<TerrainComponent>(std::move(fieldTerrain));
 			Entity rock = scene.CreateEntity("Rock");
 			rock.AddComponent<MeshRendererComponent>().Mesh = TypedAssetHandle<AssetType::Mesh>(BuiltinAssetHandles::CubeMesh);
@@ -1649,11 +1658,19 @@ namespace Engine {
 			CHECK(first.Layers[0].Metallic == 0.1f);
 			CHECK_FALSE(first.Layers[1].BaseColorMap.IsValid());
 			CHECK(first.Layers[1].Tiling == 2.0f);
+			CHECK_FALSE(first.Layers[4].Triplanar);
+			CHECK(first.Layers[5].Triplanar);
+			CHECK_FALSE(first.CastShadows);
+			CHECK(first.SplatMap2 == grass.GetHandle());
+			CHECK(first.ShadowLodOffset == 2);
+			CHECK(first.TriplanarSlope == 35.0f);
 			const TerrainItem& second = snapshot->Terrains[1];
 			CHECK(second.Entity == hill.GetUUID());
 			CHECK(second.Layers.empty());
 			CHECK_FALSE(second.SplatMap.IsValid());
 			CHECK(second.ReceiveShadows);
+			CHECK(second.CastShadows);
+			CHECK_FALSE(second.SplatMap2.IsValid());
 			// The meshes' entries first, in canonical order; the hill's terrain shares its mesh's, the field's follows them.
 			REQUIRE(snapshot->PickTable.size() == 3);
 			CHECK(snapshot->PickTable[0] == rock.GetUUID());

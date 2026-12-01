@@ -32,12 +32,15 @@ namespace Engine {
 
 	// The most points one stroke of the brush holds: terrain.edit's limit.
 	inline constexpr size_t MaxTerrainBrushPoints = 4096;
+	// The layers the brush's Paint slider offers: the first splat map's four (M54's W54.3 extends it to the terrain's layers).
+	inline constexpr uint32_t TerrainBrushPaintLayers = 4;
 
 	// The point where `ray` (world space, a unit direction) first meets the surface of a terrain whose entity has the world
 	// matrix `world`: the ray taken to the terrain's local space, marched across the terrain's box [0, Size.x] x
 	// [0, HeightScale] x [0, Size.y] in steps of half a cell until it passes below SampleTerrainHeight, the crossing refined by
 	// bisection, then taken back to world space. nullopt when the ray misses the box or the surface, starts below the surface,
-	// or the matrix is not invertible. Pure.
+	// or the matrix is not invertible. M54: the heightfield's holes are ignored (TerrainHoles::Ignore), so the brush reaches a
+	// hole's ground to fill it. Pure.
 	[[nodiscard]] std::optional<glm::vec3> IntersectTerrainSurface(const RenderRay& ray, const glm::mat4& world, const HeightfieldData& heightfield,
 		const TerrainExtent& extent);
 
@@ -64,8 +67,9 @@ namespace Engine {
 
 	// The tool. Its target is the one selected entity of the edit scene, shown in the scene view (no run-time edits, Backlog
 	// §6), when it holds a Terrain whose Heightfield loads: only then do its controls show in the scene view's toolbar, so no
-	// editor-UI golden changes: a tool picker ("Off", Raise, Lower, Smooth, Flatten, Paint) and a Brush popup with the radius,
-	// strength, Flatten's height and Paint's layer. The brush is armed while its controls show and a tool is picked; armed, it
+	// editor-UI golden changes: a tool picker ("Off", Raise, Lower, Smooth, Flatten, Paint, M54's Hole and Fill) and a
+	// Brush popup with the radius, strength, Flatten's height and Paint's layer. The brush is armed while its controls show
+	// and a tool is picked; armed, it
 	// hides the gizmo and takes the image's left presses (Alt with the left button still orbits; the right and middle buttons
 	// still navigate), and draws its circle on the surface under the cursor. A stroke adds the surface point under the cursor
 	// (IntersectTerrainSurface through the displayed image's camera, with the target's world matrix) at the press and whenever

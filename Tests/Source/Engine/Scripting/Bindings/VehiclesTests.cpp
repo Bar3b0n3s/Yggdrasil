@@ -153,6 +153,9 @@ for _, name in { "FL", "FR", "RL", "RR" } do
 	assert(wheel:GetAngularVelocity() > 0, name .. " rolls forward: " .. wheel:GetAngularVelocity())
 	local ratio, angle = wheel:GetSlip()
 	assert(ratio >= 0 and angle >= 0 and angle <= 90, name .. "'s slips are magnitudes")
+	-- M54: the ground's surface, no terrain layer on a box.
+	local surface = wheel:GetContactSurface()
+	assert(surface ~= nil and surface.Friction == Physics.GetSurface(ground).Friction and surface.Layer == nil and surface.Name == nil, name .. "'s surface")
 end
 -- Half a right lock of 35 degrees steers the front wheels 17.5 degrees right, the rear ones not at all.
 local steer = buggy:FindChild("FL").VehicleWheel:GetSteerAngle()
@@ -169,6 +172,7 @@ assert(math.abs(hanging:GetSuspensionLength() - hanging.SuspensionMaxLength) < 1
 assert(hanging:GetSuspensionForce() == 0, "and carries nothing")
 local ratio, angle = hanging:GetSlip()
 assert(ratio == 0 and angle == 0, "nor slips")
+assert(hanging:GetContactSurface() == nil, "nor has a surface")
 return true
 )";
 

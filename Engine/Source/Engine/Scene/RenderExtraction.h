@@ -260,8 +260,9 @@ namespace Engine {
 	//     BlendDistance (and a reflection probe's BoxProjection) as they are, in every view and every scene, edit scenes
 	//     included, so baked lighting shows while editing; whether the data loads is the renderer's concern.
 	//   - Terrains (M26, decision 22): every effectively enabled entity's Terrain whose Heightfield is set, in canonical order,
-	//     at its rendered world matrix, with Heightfield, Size, HeightScale, SplatMap, ReceiveShadows and LodBias as they are
-	//     and its first MaxTerrainLayers Layers (their maps' handles, Tint, Tiling, Roughness, Metallic); each is pickable, its
+	//     at its rendered world matrix, with Heightfield, Size, HeightScale, SplatMap, ReceiveShadows and LodBias (M54: and
+	//     CastShadows, SplatMap2, ShadowLodOffset and TriplanarSlope) as they are and its first MaxTerrainLayers Layers (their
+	//     maps' handles, Tint, Tiling, Roughness, Metallic, M54's Triplanar); each is pickable, its
 	//     PickId after the meshes' (the entity's mesh PickId when its MeshRenderer gave an item in Meshes, else a PickTable
 	//     entry appended after every mesh's, in the terrains' order: M43, also for a static entity's terrain), in every view
 	//     and every scene, edit scenes included.

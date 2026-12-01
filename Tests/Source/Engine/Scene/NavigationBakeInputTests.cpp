@@ -317,6 +317,76 @@ namespace Engine {
 			}
 		}
 
+		// M54 (Docs/Decisions/0074-m54-terrain-for-islands.md decision 3C): the bake reads a terrain through its collider's height
+		// field, so a triangle with a hole sample (Asset/TerrainGeometry.h's hole rule) stays out, as Jolt drops it, and the
+		// samples stay vertices; a field without holes gives the triangles, and the input hash, it gave before holes (the
+		// hash below, recorded at W54.1; a field whose hole flags are all 0 hashes alike), so no committed navigation mesh of
+		// a terrain goes stale.
+		TEST_CASE("NavigationBakeInput: a terrain's hole triangles stay out of the bake, and a terrain without holes hashes as before")
+		{
+			constexpr AssetHandle Plain{ 0x4e42u };
+			constexpr AssetHandle Zeroed{ 0x4e43u };
+			constexpr AssetHandle Holed{ 0x4e44u };
+			constexpr uint32_t Samples = 5;
+			// Recorded at W54.1 with a field without holes, whose triangulation is the one before M54's.
+			constexpr uint64_t PlainTerrainHash = 0x17e332648bb242d2ULL;
+			Test::InMemoryAssetManager assets;
+			auto plain = CreateRef<HeightfieldData>(MakeFlatHeightfield(Samples));
+			for (uint32_t z = 0; z < Samples; ++z)
+			{
+				for (uint32_t x = 0; x < Samples; ++x)
+					plain->Heights[x + Samples * z] = static_cast<uint16_t>(x * 3000 + z * 1000);
+			}
+			auto zeroed = CreateRef<HeightfieldData>(*plain);
+			zeroed->Holes.assign(Samples * Samples, 0);
+			auto holed = CreateRef<HeightfieldData>(*zeroed);
+			holed->Holes[2 + Samples * 2] = 1;
+			assets.Publish(Plain, plain, "Assets/Terrain/Plain.heightfield");
+			assets.Publish(Zeroed, zeroed, "Assets/Terrain/Zeroed.heightfield");
+			assets.Publish(Holed, holed, "Assets/Terrain/Holed.heightfield");
+			const TerrainExtent extent{ .Size = glm::vec2(8.0f), .HeightScale = 4.0f };
+
+			Test::SceneTestFixture fixture;
+			Scene& scene = fixture.GetScene();
+			AddNavigation(scene);
+			Entity terrain = scene.CreateEntity("Terrain");
+			terrain.AddComponent<TerrainComponent>(
+				TerrainComponent{ .Heightfield = TypedAssetHandle<AssetType::Heightfield>(Plain), .Size = extent.Size, .HeightScale = extent.HeightScale });
+			terrain.AddComponent<TerrainColliderComponent>();
+			const auto collect = [&scene, &assets]()
+			{
+				Result<NavigationBakeInput> input = CollectNavigationBakeInput(scene, MakeLayers(), assets);
+				REQUIRE_MESSAGE(input.has_value(), input.error().ToString());
+				return std::move(*input);
+			};
+			const NavigationBakeInput full = collect();
+			CHECK(full.Indices.size() == 3 * 2 * (Samples - 1) * (Samples - 1));
+			CHECK(HashNavigationBakeInput(full) == PlainTerrainHash);
+			const auto useHeightfield = [&terrain](AssetHandle handle)
+			{
+				terrain.Patch<TerrainComponent>([handle](TerrainComponent& component)
+				{
+					component.Heightfield = TypedAssetHandle<AssetType::Heightfield>(handle);
+				});
+			};
+			useHeightfield(Zeroed);
+			CHECK(HashNavigationBakeInput(collect()) == PlainTerrainHash);
+
+			// The six triangles round sample (2, 2) go; the vertices stay; every kept triangle has a surface at its centroid.
+			useHeightfield(Holed);
+			const NavigationBakeInput cut = collect();
+			CHECK(cut.Vertices.size() == Samples * Samples);
+			REQUIRE(cut.Indices.size() == 3 * (2 * (Samples - 1) * (Samples - 1) - 6));
+			for (size_t triangle = 0; triangle < cut.Indices.size() / 3; ++triangle)
+			{
+				CAPTURE(triangle);
+				const glm::vec3 centroid =
+					(cut.Vertices[cut.Indices[triangle * 3]] + cut.Vertices[cut.Indices[triangle * 3 + 1]] + cut.Vertices[cut.Indices[triangle * 3 + 2]]) / 3.0f;
+				CHECK(SampleTerrainHeight(*holed, extent, glm::vec2(centroid.x, centroid.z)).has_value());
+			}
+			CHECK(HashNavigationBakeInput(cut) != PlainTerrainHash);
+		}
+
 		TEST_CASE("NavigationBakeInput: a body whose shape cannot be described adds no triangle and is listed as skipped")
 		{
 			Test::AssetTestFixture assets;

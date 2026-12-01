@@ -2,6 +2,7 @@
 
 #include "Engine/Core/Base.h"
 #include "Engine/Core/Result.h"
+#include "Engine/Physics/PhysicsShape.h"
 #include "Engine/Physics/PhysicsTypes.h"
 
 #include <glm/glm.hpp>
@@ -76,7 +77,8 @@
 // collider and surface velocity and the squeeze, reviewed as such a change too (ADR 0053 decisions 4 and 12); M48 adds
 // CharacterMoveMode, Update's mode and GetLastMove and changes what it documents of light bodies, reviewed as such a
 // change too (ADR 0066 decisions 3 and 4 and its W48.1 record); the p9s-s19 record of ADR 0067 changes what it documents
-// of light bodies that joints hold, with no signature changed.
+// of light bodies that joints hold, with no signature changed; M54 appends CharacterGroundState::GroundLayer, reviewed as a
+// change to a frozen interface (Docs/Decisions/0074-m54-terrain-for-islands.md decision 3H).
 
 namespace Engine {
 
@@ -152,6 +154,10 @@ namespace Engine {
 		// invalid handle and 0 when not grounded. The body may have been destroyed since the update.
 		BodyHandle GroundBody{};
 		uint32_t GroundCollider = 0;
+		// M54 (Docs/Decisions/0074-m54-terrain-for-islands.md decision 3H): the terrain layer of the cell the character stands
+		// on (Jolt's ground material, PhysicsWorld::GetSubShapeLayer's rule), or NoTerrainLayer when not grounded or on
+		// anything but a height field with cell layers.
+		uint32_t GroundLayer = NoTerrainLayer;
 	};
 
 	// M36 W36.2: whether the last update found the character squeezed, and by which body (GetSqueeze).

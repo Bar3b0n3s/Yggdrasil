@@ -259,8 +259,11 @@
 // above), M44 appends PhysicsBodyReport::CenterOfMass and its vehicles (the M44 paragraph above; Docs/Decisions/
 // 0062-m44-wheeled-vehicles.md decision 3), M47 appends PhysicsBodyReport::Buoyancy and item 4c (Docs/Decisions/
 // 0065-m47-water.md decision 3), and M48 adds MoveCharacter's mode and PhysicsCharacterState's LastMove
-// (Docs/Decisions/0066-m48-characters-off-the-ground-and-on-light-bodies.md decision 3), and M49 appends its foliage bodies
-// (the M49 paragraph above; Docs/Decisions/0068-m49-scatter.md decision 3G), each reviewed as a change to a frozen interface.
+// (Docs/Decisions/0066-m48-characters-off-the-ground-and-on-light-bodies.md decision 3), M49 appends its foliage bodies
+// (the M49 paragraph above; Docs/Decisions/0068-m49-scatter.md decision 3G), and M54 appends the terrain layers' surfaces:
+// PhysicsCharacterState::GroundLayer, PhysicsSurfaceInfo's Layer and Name, PhysicsVehicleWheelReport::Layer, GetSurface's
+// point and GetTerrainLayerSurface (Docs/Decisions/0074-m54-terrain-for-islands.md decision 3H), each reviewed as a change to
+// a frozen interface.
 
 namespace Engine {
 
@@ -423,6 +426,9 @@ namespace Engine {
 		float AngularVelocity = 0.0f;
 		float LongitudinalSlip = 0.0f;
 		float LateralSlip = 0.0f;
+		// M54 (Docs/Decisions/0074-m54-terrain-for-islands.md decision 3H): the terrain layer of the cell the wheel touched
+		// (PhysicsVehicleWheelState::ContactLayer: only on a TerrainCollider with a named layer), -1 without one.
+		int32_t Layer = -1;
 	};
 
 	// M44 (Docs/Decisions/0062-m44-wheeled-vehicles.md decision 3): what scripts and physics.vehicleInfo read of a vehicle
@@ -526,6 +532,9 @@ namespace Engine {
 		// grounded as the update began (on walkable ground and not leaving it faster than 0.1 m/s), so it can read Free beside
 		// IsGrounded in the update that lands; Walk otherwise. Derived, like IsSqueezed, and not hashed.
 		CharacterMoveMode LastMove = CharacterMoveMode::Walk;
+		// M54 (Docs/Decisions/0074-m54-terrain-for-islands.md decision 3H): the terrain layer of the cell the last update stood
+		// on (CharacterGroundState::GroundLayer: only on a TerrainCollider with a named layer), -1 otherwise. Derived, not hashed.
+		int32_t GroundLayer = -1;
 	};
 
 	// M47 (Docs/Decisions/0065-m47-water.md decision 3; physics.bodyInfo's buoyancy): what PreStep's buoyancy item (4c) found
@@ -542,12 +551,15 @@ namespace Engine {
 	};
 
 	// M36 (Docs/Decisions/0053-m36-contact-surfaces.md decision 5; §11.5 Physics.GetSurface's SurfaceInfo): what contacts
-	// with a collider use.
+	// with a collider use. M54 (Docs/Decisions/0074-m54-terrain-for-islands.md decision 3H): on a terrain cell, its layer and
+	// the layer's Surface name.
 	struct PhysicsSurfaceInfo
 	{
 		float Friction = 0.5f;
 		float Restitution = 0.0f;
 		glm::vec3 SurfaceVelocity = glm::vec3(0.0f); // world space, m/s
+		int32_t Layer = -1;                          // M54: the terrain cell's layer, 0-based; -1 off a terrain cell
+		std::string Name{};                          // M54: that layer's Surface; empty when it names none
 	};
 
 	// One active contact pair of a body (physics.bodyInfo "contacts", §13.5).
@@ -715,8 +727,15 @@ namespace Engine {
 		// world space by the entity's world rotation, as the component holds them now (the world takes a write at the next
 		// PreStep), or else its body's friction and restitution with no velocity; nullopt when the entity has no solid
 		// collider in a created body (a character's capsule, triggers alone, 2D colliders) or is pending destruction or
-		// disabled.
-		[[nodiscard]] std::optional<PhysicsSurfaceInfo> GetSurface(UUID entity) const;
+		// disabled. M54 (Docs/Decisions/0074-m54-terrain-for-islands.md decision 3H): with `point` (world space) on an entity
+		// holding a TerrainCollider, the surface of the cell under it (Asset/TerrainLayers.h): its Layer, and when that layer
+		// names a Surface, its Name, Friction and Restitution with no velocity; nullopt over a hole or outside the terrain's
+		// square. A terrain whose splat maps are not raw has no Layer (-1). Another entity ignores the point.
+		[[nodiscard]] std::optional<PhysicsSurfaceInfo> GetSurface(UUID entity, std::optional<glm::vec3> point = std::nullopt) const;
+		// M54: GetSurface(entity) on a cell of terrain layer `layer` of the entity's Terrain (a character's GroundLayer, a
+		// wheel's Layer): with Layer set, and the layer's Name, Friction and Restitution when it names a Surface; as
+		// GetSurface(entity) for a layer of -1 or past the Terrain's layers, or an entity without a Terrain.
+		[[nodiscard]] std::optional<PhysicsSurfaceInfo> GetTerrainLayerSurface(UUID entity, int32_t layer) const;
 		// Physics.LayerMask(...names) (§11.5): PhysicsLayerTable::MakeMask over the session's layers.
 		[[nodiscard]] Result<PhysicsLayerMask> MakeLayerMask(std::span<const std::string_view> names) const;
 		[[nodiscard]] const PhysicsLayerTable& GetLayers() const;

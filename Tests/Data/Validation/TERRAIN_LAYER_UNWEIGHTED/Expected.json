@@ -1,0 +1,9 @@
+{
+	"Format": "ValidationFixture",
+	"Version": 1,
+	"Scope": "Project",
+	"Codes": ["TERRAIN_LAYER_UNWEIGHTED"],
+	"TestComponents": false,
+	"Expand": [],
+	"NonCanonical": []
+}

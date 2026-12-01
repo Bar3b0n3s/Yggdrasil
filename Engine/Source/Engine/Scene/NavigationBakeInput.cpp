@@ -135,6 +135,9 @@ namespace Engine {
 		}
 
 		// A height field's cells (Asset/TerrainGeometry.h's split), sample (x, z) at (x * CellSize.x, height, z * CellSize.y).
+		// M54 (Docs/Decisions/0074-m54-terrain-for-islands.md decision 3C): a triangle with a hole sample (the field's Holes,
+		// TerrainGeometry.h's hole rule) stays out, so a field without holes gives the triangles, and the input hash, it always
+		// did.
 		static LocalTriangles TriangulateHeightField(const HeightFieldShapeGeometry& field)
 		{
 			LocalTriangles terrain;
@@ -147,14 +150,23 @@ namespace Engine {
 						static_cast<float>(z) * field.CellSize.y);
 				}
 			}
+			const auto isHole = [&field](uint32_t sample)
+			{
+				return !field.Holes.empty() && field.Holes[sample] != 0;
+			};
 			for (uint32_t z = 0; z + 1 < count; ++z)
 			{
 				for (uint32_t x = 0; x + 1 < count; ++x)
 				{
 					const uint32_t corner = x + count * z;
-					// (x, z), (x, z + 1), (x + 1, z + 1) and (x, z), (x + 1, z + 1), (x + 1, z): both face up.
-					terrain.AddTriangle(corner, corner + count, corner + count + 1);
-					terrain.AddTriangle(corner, corner + count + 1, corner + 1);
+					// (x, z), (x, z + 1), (x + 1, z + 1) and (x, z), (x + 1, z + 1), (x + 1, z): both face up. The diagonal's two
+					// samples are both triangles'.
+					if (isHole(corner) || isHole(corner + count + 1))
+						continue;
+					if (!isHole(corner + count))
+						terrain.AddTriangle(corner, corner + count, corner + count + 1);
+					if (!isHole(corner + 1))
+						terrain.AddTriangle(corner, corner + count + 1, corner + 1);
 				}
 			}
 			return terrain;

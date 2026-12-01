@@ -37,7 +37,8 @@
 #include <utility>
 #include <vector>
 
-// Terrain sculpting and painting (TerrainEditing.h; Docs/Decisions/0037-m26-contract.md decision 23), stream T-E. The
+// Terrain sculpting, holes and painting (TerrainEditing.h; Docs/Decisions/0037-m26-contract.md decision 23; M54's holes,
+// Docs/Decisions/0074-m54-terrain-for-islands.md decision 3C), stream T-E. The
 // brushes compute in double precision with IEEE-exact operations (+, -, *, /, floor) in one fixed order, and round every
 // result half to even without reading the floating-point environment, so a stroke gives the same bytes in every
 // configuration. EditTerrain writes through one EditorTransaction: the source's AssetEditCommand, its synchronous reimport
@@ -54,6 +55,8 @@ namespace Engine {
 		constexpr uint32_t SplatWeightSum = 255;
 		// The bytes of one RGBA8 splat texel.
 		constexpr size_t SplatTexelBytes = 4;
+		// The layers one splat map weighs (M54: layers past them paint a second map, W54.3).
+		constexpr uint32_t SplatMapLayers = 4;
 		// The most `-<n>` suffixes the first paint tries for a free splat-map name.
 		constexpr uint32_t MaxSplatNameSuffix = 10000;
 
@@ -108,9 +111,11 @@ namespace Engine {
 				case TerrainTool::Lower:   return current - amount * samplesPerMetre;
 				case TerrainTool::Flatten:
 				case TerrainTool::Smooth:  return current + amount * (target - current);
-				case TerrainTool::Paint:   break;
+				case TerrainTool::Paint:
+				case TerrainTool::Hole:
+				case TerrainTool::Fill:    break;
 			}
-			ENGINE_CORE_ASSERT(false, "Paint is not a sculpting tool");
+			ENGINE_CORE_ASSERT(false, "Paint, Hole and Fill change no height");
 			return current;
 		}
 
@@ -185,8 +190,8 @@ namespace Engine {
 				return refuse("/height",
 					std::format("Flatten's height is {} m; it must be from 0 to the terrain's HeightScale, {} m", stroke.Height, extent.HeightScale));
 			}
-			if (stroke.Tool == TerrainTool::Paint && stroke.Layer >= MaxTerrainLayers)
-				return refuse("/layer", std::format("Paint's layer is {}; a terrain has layers 0 to {}", stroke.Layer, MaxTerrainLayers - 1));
+			if (stroke.Tool == TerrainTool::Paint && stroke.Layer >= SplatMapLayers)
+				return refuse("/layer", std::format("Paint's layer is {}; a terrain has layers 0 to {}", stroke.Layer, SplatMapLayers - 1));
 			return {};
 		}
 
@@ -307,7 +312,11 @@ namespace Engine {
 			TerrainWrite write;
 			write.Result.Path = ToRelative(source.Path);
 			for (size_t index = 0; index < sculpted.Heights.size(); ++index)
-				write.Result.Changed += sculpted.Heights[index] != source.Data.Heights[index] ? 1U : 0U;
+			{
+				const bool hole = !sculpted.Holes.empty() && sculpted.Holes[index] != 0;
+				const bool wasHole = !source.Data.Holes.empty() && source.Data.Holes[index] != 0;
+				write.Result.Changed += sculpted.Heights[index] != source.Data.Heights[index] || hole != wasHole ? 1U : 0U;
+			}
 			if (write.Result.Changed == 0)
 				return write;
 			write.Edits.push_back(
@@ -443,6 +452,10 @@ namespace Engine {
 		uint32_t previousX = 0;
 		uint32_t previousZ = 0;
 		uint32_t previousWidth = 0;
+		// M54: Hole and Fill mark and clear samples; a Hole stroke gives a heightfield without holes its Resolution^2 flags.
+		const bool holes = stroke.Tool == TerrainTool::Hole || stroke.Tool == TerrainTool::Fill;
+		if (stroke.Tool == TerrainTool::Hole && heightfield.Holes.empty())
+			heightfield.Holes.assign(heightfield.Heights.size(), 0);
 		const auto neighbour = [resolution](uint32_t index, int32_t offset) -> uint32_t
 		{
 			if (offset < 0)
@@ -481,6 +494,12 @@ namespace Engine {
 					const double weight = Utils::GetBrushWeight(distanceX * distanceX + distanceZ * distanceZ, radiusSquared);
 					if (weight == 0.0)
 						continue;
+					if (holes)
+					{
+						if (!heightfield.Holes.empty())
+							heightfield.Holes[x + static_cast<size_t>(resolution) * z] = stroke.Tool == TerrainTool::Hole ? uint8_t{ 1 } : uint8_t{ 0 };
+						continue;
+					}
 					uint16_t& sample = heightfield.Heights[x + static_cast<size_t>(resolution) * z];
 					double target = flattenTarget;
 					if (stroke.Tool == TerrainTool::Smooth)
@@ -503,12 +522,15 @@ namespace Engine {
 				}
 			}
 		}
+		// M54: no hole left, no flags (the source is written as version 1 again).
+		if (holes && !HasHeightfieldHoles(heightfield))
+			heightfield.Holes.clear();
 	}
 
 	void ApplyTerrainPaint(TerrainSplatImage& splat, const TerrainExtent& extent, const TerrainStroke& stroke)
 	{
 		ENGINE_CORE_ASSERT(stroke.Tool == TerrainTool::Paint, "ApplyTerrainPaint is given a sculpting stroke");
-		ENGINE_CORE_ASSERT(stroke.Layer < MaxTerrainLayers, "Paint's layer {} is past the terrain's {} layers", stroke.Layer, MaxTerrainLayers);
+		ENGINE_CORE_ASSERT(stroke.Layer < Utils::SplatMapLayers, "Paint's layer {} is past the splat map's {} layers", stroke.Layer, Utils::SplatMapLayers);
 		ENGINE_CORE_ASSERT(splat.Width > 0 && splat.Height > 0 && splat.Texels.size() == static_cast<size_t>(splat.Width) * splat.Height * Utils::SplatTexelBytes,
 			"ApplyTerrainPaint is given a {} x {} splat map of {} bytes", splat.Width, splat.Height, splat.Texels.size());
 		ENGINE_CORE_ASSERT(extent.Size.x > 0.0f && extent.Size.y > 0.0f, "ApplyTerrainPaint is given an empty terrain");

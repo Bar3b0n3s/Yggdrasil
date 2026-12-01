@@ -28,6 +28,7 @@
 #include "Engine/Session/PlaySession.h"
 #include "Support/ExpectLog.h"
 #include "Support/InMemoryAssetManager.h"
+#include "Support/TerrainTestData.h"
 #include "Support/PhysicsTestScene.h"
 #include "Support/TestTimeout.h"
 
@@ -950,6 +951,86 @@ namespace Engine {
 			CHECK(distances[3] < 0.75f * distances[2]);
 			CHECK(distances[2] == doctest::Approx(distances[0]).epsilon(0.1));
 			CHECK(distances[3] == doctest::Approx(distances[1]).epsilon(0.1));
+		}
+
+		// M54 (Docs/Decisions/0074-m54-terrain-for-islands.md decision 3H; S05's check): one terrain whose left half is sand
+		// (a layer named "sand", friction 0.3) and right half rock ("rock", 1.0), its collider's friction 0.5 used by neither:
+		// the wheels' grip combines with their cells' layer (Detail::ResolveGroundFriction, M44's hook), so the buggy braking on
+		// the rock stops as on a rough lane and the one on the sand as on a slick one, each wheel reporting its layer; the wheels'
+		// layer lookup on Jolt's workers gives one hash at 0, 1 and 8 threads.
+		TEST_CASE("PhysicsVehicles: the same buggy stops shorter on a terrain's rock layer than on its sand layer")
+		{
+			static constexpr AssetHandle SplatHandle{ 0x5e7a45u };
+			Test::SetTestCaseTimeLimit(240.0);
+			const auto run = [](uint32_t threads, std::array<float, 2>& distances, std::array<int32_t, 2>& layers)
+			{
+				const Test::ScopedWorkerThreadCount count(threads);
+				Test::SceneTestFixture fixture;
+				Scene& scene = fixture.GetScene();
+				Test::InMemoryAssetManager assets;
+				assets.Publish(FlatHandle, CreateRef<HeightfieldData>(MakeFlatHeightfield(9)), "Assets/Terrain/Flat.heightfield");
+				// One texel a cell: the left four columns sand (red), the right four rock (green).
+				assets.Publish(SplatHandle, Test::MakeSplatTexture(8, 8, [](uint32_t x, uint32_t /*y*/)
+				{
+					return x < 4 ? Test::SplatTexel{ 255, 0, 0, 0 } : Test::SplatTexel{ 0, 255, 0, 0 };
+				}),
+					"Assets/Terrain/Flat.splat.png");
+				Entity lane = scene.CreateEntity("Beach");
+				lane.Patch<TransformComponent>([](TransformComponent& transform)
+				{
+					transform.Translation = glm::vec3(-8.0f, 0.0f, -50.0f);
+				});
+				TerrainComponent terrain;
+				terrain.Heightfield.SetHandle(FlatHandle);
+				terrain.SplatMap.SetHandle(SplatHandle);
+				terrain.Size = glm::vec2(16.0f, 60.0f);
+				terrain.HeightScale = 1.0f;
+				terrain.Layers.resize(2);
+				terrain.Layers[0].Surface = "sand";
+				terrain.Layers[0].Friction = 0.3f;
+				terrain.Layers[1].Surface = "rock";
+				terrain.Layers[1].Friction = 1.0f;
+				lane.AddComponent<TerrainComponent>(terrain);
+				lane.AddComponent<TerrainColliderComponent>(TerrainColliderComponent{ .Friction = 0.5f });
+				for (const auto& [name, x] : { std::pair{ "OnSand", -4.0f }, std::pair{ "OnRock", 4.0f } })
+				{
+					Entity buggy = AddBuggy(scene, name, BuggyOptions{ .Position = glm::vec3(x, 0.8f, 0.0f), .Velocity = glm::vec3(0.0f, 0.0f, -15.0f) });
+					buggy.Patch<WheeledVehicleComponent>([](WheeledVehicleComponent& vehicle)
+					{
+						vehicle.Brake = 1.0f;
+					});
+				}
+				Scope<PlaySession> session = StartSession(fixture, &assets);
+				Test::RunTicks(*session, 300);
+				CHECK(session->GetPhysics().GetDiagnostics().empty());
+				for (size_t index = 0; index < 2; ++index)
+				{
+					const std::string path = index == 0 ? "/OnSand" : "/OnRock";
+					const PhysicsVehicleReport report = GetVehicle(*session, path);
+					CHECK(report.Speed == doctest::Approx(0.0f).epsilon(0.05));
+					distances[index] = -Test::GetWorldPosition(*session, path).z;
+					REQUIRE(report.Wheels.size() == 4);
+					layers[index] = report.Wheels[0].Layer;
+					for (const PhysicsVehicleWheelReport& wheel : report.Wheels)
+					{
+						CHECK(wheel.Touching);
+						CHECK(wheel.Layer == layers[index]);
+					}
+				}
+				return session->ComputeStateHash();
+			};
+			std::array<float, 2> distances{};
+			std::array<int32_t, 2> layers{};
+			const uint64_t none = run(0, distances, layers);
+			INFO("sand ", distances[0], " rock ", distances[1]);
+			// About 15^2 / (2 g sqrt(mu)): 21 m on the sand and 11.5 m on the rock, as the slick and rough lanes above.
+			CHECK(distances[1] < 0.75f * distances[0]);
+			CHECK(distances[0] == doctest::Approx(21.0f).epsilon(0.15));
+			CHECK(layers[0] == 0);
+			CHECK(layers[1] == 1);
+			std::array<float, 2> again{};
+			CHECK(run(1, again, layers) == none);
+			CHECK(run(8, again, layers) == none);
 		}
 
 		TEST_CASE("PhysicsVehicles: one state reached through two histories steps identically")

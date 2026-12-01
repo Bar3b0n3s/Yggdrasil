@@ -1314,8 +1314,18 @@ namespace Engine {
 			}
 			else if (collider.Type == PhysicsColliderType::Terrain)
 			{
-				// M26 (decision 21): an edit or a reimport of the heightfield rebuilds the terrain's shape.
-				asset = entity.GetComponent<TerrainComponent>().Heightfield.GetHandle();
+				// M26 (decision 21): an edit or a reimport of the heightfield rebuilds the terrain's shape. M54 (decision 3H): so
+				// does one of a splat map, when a layer names a surface (its cells' layers come from the maps).
+				const TerrainComponent& terrain = entity.GetComponent<TerrainComponent>();
+				asset = terrain.Heightfield.GetHandle();
+				if (HasNamedTerrainLayer(terrain))
+				{
+					for (const AssetHandle splat : { terrain.SplatMap.GetHandle(), terrain.SplatMap2.GetHandle() })
+					{
+						if (splat.IsValid())
+							inputs.push_back(PhysicsAssetInput{ .Asset = splat, .Version = Specification.Assets->GetVersion(splat) });
+					}
+				}
 			}
 			else
 			{

@@ -6,6 +6,8 @@
 #include "Engine/Scene/Components/CharacterControllerComponent.h"
 #include "Engine/Scene/Components/TransformComponent.h"
 #include "Engine/Scene/Components/SubSceneComponent.h"
+#include "Engine/Scene/Components/TerrainComponent.h"
+#include "Engine/Scene/Components/VehicleWheelComponent.h"
 #include "Engine/Scene/Components/WaterComponent.h"
 #include "Engine/Scene/Entity.h"
 #include "Engine/Core/Json/JsonReader.h"
@@ -100,6 +102,18 @@ namespace Engine {
 			AddFuzzFamily(cases, "Water:SampleHeight", "water:SampleHeight(@)", invalidVectors, finiteVectors);
 			AddFuzzFamily(cases, "Water:IsUnderwater", "water:IsUnderwater(vector.zero, @)", invalidTimes, finiteTimes);
 			AddFuzzFamily(cases, "CharacterController:MoveFree", "character:MoveFree(@)", invalidVectors, finiteVectors);
+			// M54 (Docs/Decisions/0074-m54-terrain-for-islands.md decision 6; phase 10's ledger: after the earlier landers'
+			// families): a terrain point is any finite vector (a point off the terrain reads nil), so the huge finite ones are valid
+			// here; the reads without arguments refuse a wrong receiver, and a wheel without a vehicle in force.
+			const std::array<std::string_view, 6> invalidPoints = { "vector.create(0/0,0,0)", "vector.create(0,math.huge,0)", "vector.create(0,0,-math.huge)",
+				"'vector'", "{}", "42" };
+			const std::array<std::string_view, 3> finitePoints = { "vector.zero", "vector.create(1e30,0,0)", "vector.create(-2,1,-1)" };
+			AddFuzzFamily(cases, "Physics.GetSurface", "Physics.GetSurface(Scene.FindByName('Fixed'), @)", invalidPoints, finitePoints);
+			AddFuzzFamily(cases, "Terrain:SampleLayer", "assert(terrain:SampleLayer(@) == nil)", invalidPoints, finitePoints);
+			cases.push_back({ "character ground surface", "assert(character:GetGroundSurface() == nil or character:GetGroundSurface().Friction ~= nil)", {}, true });
+			cases.push_back({ "wrong ground surface receiver", "character.GetGroundSurface(dynamic)", "CharacterController:GetGroundSurface" });
+			cases.push_back({ "wrong sample layer receiver", "terrain.SampleLayer(water, vector.zero)", "Terrain:SampleLayer" });
+			cases.push_back({ "wheel without a vehicle", "wheel:GetContactSurface()", "VehicleWheel:GetContactSurface" });
 			// M50 (Docs/Decisions/0069-m50-island-scenes-in-one-world.md decision 6): the Island anchor's requests, whatever the
 			// order (a load leaves it Preparing, an unload cancels it), and its receiver and read-only fields refused. The anchor is
 			// disabled, so no SubScenes phase prepares it.
@@ -162,7 +176,7 @@ namespace Engine {
 							   "local kinematic = Scene.FindByName('Kinematic').RigidBody\n"
 							   "local fixed = Scene.FindByName('Fixed').RigidBody\n"
 							   "local character = Scene.FindByName('Character').CharacterController\n"
-							   "local saved = Scene.FindByName('Keeper'):GetScript(); local k = {} / 4; local water = Scene.FindByName('Pool').Water; local anchor = Scene.FindByName('Island').SubScene\n"
+							   "local saved = Scene.FindByName('Keeper'):GetScript(); local k = {} / 4; local water = Scene.FindByName('Pool').Water; local anchor = Scene.FindByName('Island').SubScene; local terrain = Scene.FindByName('Islet').Terrain; local wheel = Scene.FindByName('Rim').VehicleWheel\n"
 							   "{}\nreturn true",
 				magnitude, item.Statement);
 		}
@@ -354,6 +368,10 @@ return true
 			const Entity island = edit.CreateEntity("Island");
 			island.AddComponent<SubSceneComponent>();
 			island.SetActive(false);
+			// M54: the terrain proxy's receiver, a Terrain without a heightfield (every point reads nil), and a VehicleWheel
+			// without a WheeledVehicle above it (no vehicle in force).
+			edit.CreateEntity("Islet").AddComponent<TerrainComponent>();
+			edit.CreateEntity("Rim").AddComponent<VehicleWheelComponent>();
 			Test::AddBoxBody(edit, "FuzzBody", glm::vec3(120, 0, 0), glm::vec3(0.5f), BodyType::Dynamic);
 			REQUIRE(fixture.Call("prefab.create", Json{ { "entity", "/FuzzBody" }, { "path", "Assets/Prefabs/FuzzBody.prefab" }, { "replaceWithInstance", false } }));
 			REQUIRE(fixture.Call("entity.destroy", Json{ { "entities", Json::array({ "/FuzzBody" }) } }));

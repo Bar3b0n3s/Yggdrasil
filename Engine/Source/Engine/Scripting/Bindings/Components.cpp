@@ -17,6 +17,7 @@
 #include "Engine/Scene/PhysicsSystem.h"
 #include "Engine/Scene/PixelPerfectCamera.h"
 #include "Engine/Scene/TransformSystem.h"
+#include "Engine/Scripting/Private/ScriptSurfaceInfo.h"
 #include "Engine/Scripting/ScriptEngine.h"
 
 #include <glm/gtc/matrix_inverse.hpp>
@@ -296,6 +297,23 @@ namespace Engine {
 			Lua::Push(call, state->IsSqueezed);
 			return 1;
 		}
+		// M54 (Docs/Decisions/0074-m54-terrain-for-islands.md decision 3I): the surface the last update stood on, with its terrain
+		// cell's layer (PhysicsCharacterState::GroundLayer), or nil while not grounded or when the ground names no collider.
+		static int CharacterGroundSurface(ScriptCall& call)
+		{
+			const Entity entity = ComponentSelf(call, "CharacterController");
+			PhysicsSystem& physics = ComponentPhysics(call);
+			auto state = physics.GetCharacterState(entity.GetUUID());
+			if (!state)
+				return Lua::RaiseError(call, state.error());
+			if (!state->IsGrounded || !state->GroundCollider.IsValid())
+			{
+				Lua::PushNil(call);
+				return 1;
+			}
+			Detail::PushSurfaceInfo(call, physics.GetTerrainLayerSurface(state->GroundCollider, state->GroundLayer));
+			return 1;
+		}
 		static AudioSystem& ComponentAudio(ScriptCall& call)
 		{
 			auto* audio = call.Engine->GetHost().GetAudio();
@@ -549,6 +567,11 @@ namespace Engine {
 				.Method("GetGroundCollider", Utils::CharacterEntityRead<0>, "(self: CharacterController) -> Entity?",
 					"The collider entity the last update stood on (another character's entity when it stood on one), or nil while not grounded or when "
 					"that entity is disabled or destroyed; Physics.GetSurface reads its friction and surface velocity.",
+					read)
+				.Method("GetGroundSurface", Utils::CharacterGroundSurface, "(self: CharacterController) -> SurfaceInfo?",
+					"The surface the last update stood on, as Physics.GetSurface(self:GetGroundCollider()) reads it, and on a terrain whose layers name "
+					"surfaces the layer of the cell underfoot (its Layer and Name: a footstep's sound); nil while not grounded or when the ground is "
+					"disabled or destroyed.",
 					read)
 				.Method("IsSqueezed", Utils::CharacterSqueezed, "(self: CharacterController) -> boolean",
 					"Whether the last character update found the character squeezed: a Kinematic body, or a Dynamic one not lighter than it, "

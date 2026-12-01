@@ -26,6 +26,8 @@
 // below. The types and the methods are written here; streams T-E and T-A implement the handlers (each its own) and call
 // the registration functions from RegisterMethods.cpp (T-A at W26.1's integration, T-E's handler joining at W26.2's), with
 // their C++ round trips, Python tests (Tests/Automation/test_terrain.py), inventory entries and the regenerated references.
+// M54 (Docs/Decisions/0074-m54-terrain-for-islands.md decisions 3C and 3J; the frozen wire format, appended): terrain.edit's
+// tool takes Hole and Fill.
 
 namespace Engine {
 

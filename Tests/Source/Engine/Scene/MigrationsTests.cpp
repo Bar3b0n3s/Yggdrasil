@@ -4,6 +4,9 @@
 
 #include "Engine/Core/Json/JsonReader.h"
 #include "Engine/Reflection/TypeRegistry.h"
+#include "Engine/Scene/Components/TerrainComponent.h"
+#include "Engine/Scene/Entity.h"
+#include "Engine/Scene/Scene.h"
 #include "Engine/Scene/SceneSerializer.h"
 #include "Support/SceneTestFixture.h"
 #include "Support/TestData.h"
@@ -224,6 +227,74 @@ namespace Engine {
 			CHECK_FALSE(added.contains("FxaaEnabled"));
 			CHECK(memberOf(added, "AntiAliasing") == Json("None"));
 			CHECK(memberOf(added, "BloomIntensity") == Json(0.04));
+		}
+
+		// M54 (Docs/Decisions/0074-m54-terrain-for-islands.md decision 3A, the owner's answer 6): Terrain version 2 adds
+		// SplatMap2, CastShadows, ShadowLodOffset, TriplanarSlope and each layer's Triplanar, Surface, Friction and Restitution;
+		// a version 1 terrain loads with CastShadows false (so it casts no shadows until its game sets it) and every other new
+		// field at its default, and saves as the upgraded fixture.
+		TEST_CASE("Migrations: TerrainV1 fixture upgrades to version 2, its terrains casting no shadows")
+		{
+			const Result<std::string> legacy = Test::ReadTestDataText("Formats/Scene/TerrainV1.scene");
+			const Result<std::string> golden = Test::ReadTestDataText("Formats/Scene/TerrainV1.upgraded.scene");
+			REQUIRE(legacy.has_value());
+			REQUIRE(golden.has_value());
+
+			Test::SceneTestFixture setup;
+			LoadReport report;
+			const Status loaded = SceneSerializer::LoadFromString(setup.GetScene(), *legacy, LoadOptions{}, report);
+			REQUIRE_MESSAGE(loaded.has_value(), (loaded ? std::string() : loaded.error().ToString()));
+			CHECK(report.FileVersion == 1);
+			CHECK(report.Migrated);
+			const Entity island = setup.GetScene().FindEntityByPath("/Island");
+			REQUIRE(island);
+			const TerrainComponent& terrain = island.GetComponent<TerrainComponent>();
+			CHECK_FALSE(terrain.CastShadows);
+			CHECK_FALSE(terrain.ReceiveShadows);
+			CHECK(terrain.LodBias == 2.0f);
+			CHECK_FALSE(terrain.SplatMap2.IsValid());
+			CHECK(terrain.ShadowLodOffset == 0);
+			CHECK(terrain.TriplanarSlope == 50.0f);
+			REQUIRE(terrain.Layers.size() == 2);
+			CHECK(terrain.Layers[1].Tiling == 3.0f);
+			CHECK(terrain.Layers[1].Surface.empty());
+			CHECK_FALSE(terrain.Layers[1].Triplanar);
+			// A new terrain casts.
+			CHECK(TerrainComponent{}.CastShadows);
+
+			const Result<std::string> saved = SceneSerializer::SaveToString(setup.GetScene());
+			REQUIRE(saved.has_value());
+			CHECK(*saved == *golden);
+		}
+
+		// M54: an AddComponent override that adds a version 1 Terrain migrates as the component does (CastShadows false), so a
+		// prefab instance's added terrain casts no shadows, as a migrated one in the scene; a Field override of a kept field stays.
+		TEST_CASE("Migrations: prefab overrides that add a version 1 Terrain follow it to version 2")
+		{
+			const Scope<TypeRegistry> registry = Test::CreateBuiltinRegistry();
+			Json document = ParseJson(R"({ "Format": "Scene", "Version": 1, "Name": "Islands", "Seed": 0,
+				"ComponentVersions": { "Prefab": 2, "PrefabLink": 1, "Terrain": 1 },
+				"Entities": [ { "ID": "5e00000000000001", "Name": "Island", "Parent": null, "Active": true, "Tags": [],
+				                "Components": {
+				                  "Prefab": { "Prefab": "11d04163305d2e9f", "Overrides": [
+				                    { "Path": ["55425a047af78945"], "Kind": "Field", "Component": "Terrain", "Field": "LodBias", "Value": 2 },
+				                    { "Path": ["55425a047af78946"], "Kind": "AddComponent", "Component": "Terrain", "Field": "",
+				                      "Value": { "Heightfield": null, "Size": [16, 16], "HeightScale": 4, "Layers": [], "SplatMap": null,
+				                                 "ReceiveShadows": true, "LodBias": 1 } } ] },
+				                  "PrefabLink": { "PrefabEntityID": "55425a047af78945", "InstanceRoot": "5e00000000000001", "OuterPrefabEntityID": null },
+				                  "Terrain": { "Heightfield": null, "Size": [16, 16], "HeightScale": 4, "Layers": [], "SplatMap": null,
+				                               "ReceiveShadows": true, "LodBias": 2 } } } ] })");
+			LoadReport report;
+			const Status upgraded = Migrations::UpgradeDocument(document, DocumentKind::Scene, *registry, report);
+			REQUIRE_MESSAGE(upgraded.has_value(), (upgraded ? std::string() : upgraded.error().ToString()));
+			CHECK(document["ComponentVersions"]["Terrain"] == Json(2));
+			CHECK(document["Entities"][0]["Components"]["Terrain"]["CastShadows"] == Json(false));
+			const Json& overrides = document["Entities"][0]["Components"]["Prefab"]["Overrides"];
+			REQUIRE(overrides.size() == 2);
+			CHECK(overrides[0]["Field"] == Json("LodBias"));
+			CHECK(overrides[0]["Value"] == Json(2));
+			CHECK(overrides[1]["Value"]["CastShadows"] == Json(false));
+			CHECK(overrides[1]["Value"]["LodBias"] == Json(1));
 		}
 
 		// M26 (stream X-A): a version 1 PostProcess whose FxaaEnabled is not a boolean has no AntiAliasing to become, so the

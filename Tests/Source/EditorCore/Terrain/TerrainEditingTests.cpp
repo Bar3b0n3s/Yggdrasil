@@ -304,6 +304,103 @@ namespace Engine {
 			CHECK(ReadProjectBytes(editor, splatPath) == splat);
 		}
 
+		// M54 (Docs/Decisions/0074-m54-terrain-for-islands.md decision 3C): a Hole dab marks every sample strictly within its
+		// radius (where the falloff is above 0) and a Fill dab clears them, whatever Strength, the heights untouched; a
+		// heightfield left without a hole drops its flags, so its source is version 1 again. Through EditTerrain each stroke is one
+		// "Sculpt Terrain" step whose undo restores the source's bytes.
+		TEST_CASE("TerrainEditing: Hole and Fill dabs mark and clear the samples under the brush in one undo step")
+		{
+			HeightfieldData heightfield = MakeFlatHeightfield(9, 1000);
+			TerrainStroke hole = MakeStroke(TerrainTool::Hole);
+			hole.Radius = 1.5f;
+			hole.Strength = 0.0f;
+			ApplyTerrainSculpt(heightfield, Extent, hole);
+			REQUIRE(heightfield.Holes.size() == 81);
+			// One metre a cell: the samples strictly within 1.5 m of (4, 4) are its 3 x 3 block (the corners 1.41 m away); (2, 4) is
+			// 2 m away.
+			uint32_t marked = 0;
+			for (uint32_t z = 0; z < 9; ++z)
+			{
+				for (uint32_t x = 0; x < 9; ++x)
+				{
+					const float dx = static_cast<float>(x) - 4.0f;
+					const float dz = static_cast<float>(z) - 4.0f;
+					CAPTURE(x);
+					CAPTURE(z);
+					CHECK(IsHeightfieldHole(heightfield, x, z) == (dx * dx + dz * dz < 1.5f * 1.5f));
+					marked += IsHeightfieldHole(heightfield, x, z) ? 1U : 0U;
+				}
+			}
+			CHECK(marked == 9);
+			CHECK(heightfield.Heights == MakeFlatHeightfield(9, 1000).Heights);
+			// A smaller Fill dab clears the centre alone; a second one over the rest leaves no hole and no flags.
+			TerrainStroke fill = MakeStroke(TerrainTool::Fill);
+			fill.Radius = 0.5f;
+			ApplyTerrainSculpt(heightfield, Extent, fill);
+			CHECK_FALSE(IsHeightfieldHole(heightfield, 4, 4));
+			CHECK(IsHeightfieldHole(heightfield, 5, 4));
+			fill.Radius = 2.0f;
+			ApplyTerrainSculpt(heightfield, Extent, fill);
+			CHECK(heightfield.Holes.empty());
+			// A Fill on a heightfield without holes changes nothing.
+			ApplyTerrainSculpt(heightfield, Extent, fill);
+			CHECK(heightfield.Holes.empty());
+
+			// Through EditTerrain: one step, the source version 2 with the holes, and undo restores the version 1 bytes.
+			Test::AutomationFixture setup("TerrainEditHoles");
+			EditorContext& editor = setup.GetEditor();
+			const UUID terrain = CreateTerrain(setup);
+			const std::optional<Buffer> original = ReadProjectBytes(editor, GroundPath);
+			REQUIRE(original.has_value());
+			REQUIRE((*original)[4] == std::byte{ 1 });
+			TerrainStroke cut;
+			cut.Tool = TerrainTool::Hole;
+			cut.Points = { glm::vec2(16.0f, 16.0f), glm::vec2(17.0f, 16.0f) };
+			cut.Radius = 1.0f;
+			const size_t history = editor.GetHistory().GetUndoCount();
+			const Result<TerrainEditResult> cutResult = EditTerrain(editor, editor.GetActiveSceneId(), terrain, cut);
+			REQUIRE_MESSAGE(cutResult.has_value(), cutResult.error().ToString());
+			CHECK(cutResult->Path == GroundPath);
+			CHECK(cutResult->Changed > 0);
+			CHECK(editor.GetHistory().GetUndoCount() == history + 1);
+			CHECK(editor.GetHistory().GetEntries(1).front().Label == "Sculpt Terrain");
+			const std::optional<Buffer> holed = ReadProjectBytes(editor, GroundPath);
+			REQUIRE(holed.has_value());
+			CHECK((*holed)[4] == std::byte{ 2 });
+			const Result<HeightfieldData> holedData = ReadHeightfieldSource(*holed);
+			REQUIRE(holedData.has_value());
+			CHECK(HasHeightfieldHoles(*holedData));
+			// The reimport published the holes at once.
+			const Result<AssetRef<Asset>> loaded = editor.GetAssets().Load(GetTerrain(editor, terrain).Heightfield.GetHandle());
+			REQUIRE(loaded.has_value());
+			CHECK(AssetCast<HeightfieldData>(*loaded)->Holes == holedData->Holes);
+			// Filling the same samples writes the version 1 source back, byte for byte, as another step.
+			TerrainStroke refill = cut;
+			refill.Tool = TerrainTool::Fill;
+			const Result<TerrainEditResult> refilled = EditTerrain(editor, editor.GetActiveSceneId(), terrain, refill);
+			REQUIRE_MESSAGE(refilled.has_value(), refilled.error().ToString());
+			CHECK(refilled->Changed == cutResult->Changed);
+			CHECK(ReadProjectBytes(editor, GroundPath) == original);
+			CallOrFail(setup, "edit.undo", Json::object());
+			CHECK(ReadProjectBytes(editor, GroundPath) == holed);
+			CallOrFail(setup, "edit.undo", Json::object());
+			CHECK(ReadProjectBytes(editor, GroundPath) == original);
+
+			// terrain.edit's Hole, from the editor's brush and from an agent, writes EditTerrain's bytes.
+			EditorActions actions(editor, setup.GetClient().GetServer());
+			const Result<Json> fromEditor = CompleteAction(actions, "terrain.edit", MakeEditParams(terrain, cut, "Hole"));
+			REQUIRE_MESSAGE(fromEditor.has_value(), fromEditor.error().ToString());
+			CHECK((*fromEditor)["changed"] == Json(cutResult->Changed));
+			CHECK(ReadProjectBytes(editor, GroundPath) == holed);
+			CallOrFail(setup, "edit.undo", Json::object());
+			const Json fromAgent = CallOrFail(setup, "terrain.edit", MakeEditParams(terrain, cut, "Hole"));
+			CHECK(fromAgent["path"] == Json(std::string(GroundPath)));
+			CHECK(ReadProjectBytes(editor, GroundPath) == holed);
+			const Json filledByAgent = CallOrFail(setup, "terrain.edit", MakeEditParams(terrain, refill, "Fill"));
+			CHECK(filledByAgent["changed"] == Json(cutResult->Changed));
+			CHECK(ReadProjectBytes(editor, GroundPath) == original);
+		}
+
 		TEST_CASE("TerrainEditing: a first paint never overwrites a file at its splat map's name, and two terrains on one heightfield paint maps of their own")
 		{
 			Test::AutomationFixture setup("TerrainEditSplatNames");

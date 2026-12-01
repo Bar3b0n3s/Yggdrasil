@@ -2,6 +2,7 @@
 #include "Engine/Scripting/Private/BindingRegistration.h"
 
 #include "Engine/Scene/PhysicsSystem.h"
+#include "Engine/Scripting/Private/ScriptSurfaceInfo.h"
 #include "Engine/Scripting/ScriptEngine.h"
 
 #include <cmath>
@@ -147,7 +148,8 @@ namespace Engine {
 		}
 		// M36 (Docs/Decisions/0053-m36-contact-surfaces.md decision 5): the values contacts with a collider use, or nil; nil for
 		// nil, so Physics.GetSurface(controller:GetGroundCollider()) reads a character's footing in the air too (the W36.1
-		// review's finding 2).
+		// review's finding 2). M54 (Docs/Decisions/0074-m54-terrain-for-islands.md decision 3I): an optional world point names
+		// a terrain cell's surface, its Layer 1-based (nil off a terrain cell) and its Name (nil when the layer names none).
 		static int PhysicsGetSurface(ScriptCall& call)
 		{
 			auto& physics = ScriptPhysics(call);
@@ -157,22 +159,17 @@ namespace Engine {
 				return 1;
 			}
 			const auto entity = Lua::Check<ScriptEntityIdentity>(call, 1);
+			std::optional<glm::vec3> point;
+			if (!Lua::IsNoneOrNil(call, 2))
+			{
+				point = Lua::Check<glm::vec3>(call, 2);
+				if (!std::isfinite(point->x) || !std::isfinite(point->y) || !std::isfinite(point->z))
+					return Lua::RaiseError(call, "Physics.GetSurface's point must be finite");
+			}
 			const auto valid = ScriptProxy::ValidateEntity(call.Engine->GetHost(), entity);
 			if (!valid)
 				return Lua::RaiseError(call, valid.error());
-			const std::optional<PhysicsSurfaceInfo> surface = physics.GetSurface(entity.ID);
-			if (!surface)
-			{
-				Lua::PushNil(call);
-				return 1;
-			}
-			lua_createtable(call.State, 0, 3);
-			Lua::Push(call, surface->Friction);
-			lua_setfield(call.State, -2, "Friction");
-			Lua::Push(call, surface->Restitution);
-			lua_setfield(call.State, -2, "Restitution");
-			Lua::Push(call, surface->SurfaceVelocity);
-			lua_setfield(call.State, -2, "SurfaceVelocity");
+			Detail::PushSurfaceInfo(call, physics.GetSurface(entity.ID, point));
 			return 1;
 		}
 		static int PhysicsGravity(ScriptCall& call)
@@ -214,15 +211,47 @@ namespace Engine {
 
 	}
 
+	namespace Detail {
+
+		void PushSurfaceInfo(ScriptCall& call, const std::optional<PhysicsSurfaceInfo>& surface)
+		{
+			if (!surface.has_value())
+			{
+				Lua::PushNil(call);
+				return;
+			}
+			lua_createtable(call.State, 0, 5);
+			Lua::Push(call, surface->Friction);
+			lua_setfield(call.State, -2, "Friction");
+			Lua::Push(call, surface->Restitution);
+			lua_setfield(call.State, -2, "Restitution");
+			Lua::Push(call, surface->SurfaceVelocity);
+			lua_setfield(call.State, -2, "SurfaceVelocity");
+			// M54: the terrain cell's layer, 1-based as Animator layers, and its Surface name; nil fields are left out.
+			if (surface->Layer >= 0)
+			{
+				Lua::Push(call, static_cast<double>(surface->Layer) + 1.0);
+				lua_setfield(call.State, -2, "Layer");
+			}
+			if (!surface->Name.empty())
+			{
+				Lua::Push(call, surface->Name);
+				lua_setfield(call.State, -2, "Name");
+			}
+		}
+
+	}
+
 	namespace ScriptBindings {
 
 		Status RegisterPhysics(ScriptApiRegistry& api)
 		{
 			const ScriptMemberOptions read{ .Mutates = false };
 			ENGINE_TRY(api.RegisterAlias("RaycastHit", "{Entity: Entity, Body: Entity, Point: vector, Normal: vector, Distance: number}", "A query hit distinguishes the collider entity from its body owner."));
-			ENGINE_TRY(api.RegisterAlias("SurfaceInfo", "{Friction: number, Restitution: number, SurfaceVelocity: vector}",
+			ENGINE_TRY(api.RegisterAlias("SurfaceInfo", "{Friction: number, Restitution: number, SurfaceVelocity: vector, Layer: number?, Name: string?}",
 				"The values contacts with a collider use: its ColliderSurface's friction and restitution and its surface velocity in world space (m/s), or "
-				"its body's friction and restitution with no velocity."));
+				"its body's friction and restitution with no velocity. On a terrain cell, Layer is the cell's terrain layer (1-based) and Name that "
+				"layer's Surface, whose Friction and Restitution then apply with no velocity; both are nil elsewhere, and Name for a layer without one."));
 			api.Module("Physics", "Queries and gravity for the active scene's physics system.")
 				.Function("Raycast", Utils::PhysicsRaycast<false>, "(origin: vector, direction: vector, maxDistance: number, layerMask: number?) -> RaycastHit?", "Closest hit, including sensors; normalize direction and reject invalid finite ranges.", read)
 				.Function("RaycastAll", Utils::PhysicsRaycast<true>, "(origin: vector, direction: vector, maxDistance: number, layerMask: number?) -> {RaycastHit}", "All hits sorted by distance then collider UUID.", read)
@@ -231,12 +260,14 @@ namespace Engine {
 				.Function("OverlapBox", Utils::PhysicsOverlapBox, "(center: vector, halfExtents: vector, rotation: Quat?, layerMask: number?) -> {Entity}", "Unique overlapping collider entities sorted by UUID; default identity rotation.", read)
 				.Function("GetBodyBounds", Utils::PhysicsBounds<false>, "(entity: Entity) -> (vector?, vector?)", "World AABB of the body's complete compound, or nil if no body is owned.", read)
 				.Function("GetColliderBounds", Utils::PhysicsBounds<true>, "(entity: Entity) -> (vector?, vector?)", "World AABB of this entity's collider sub-shapes, or nil if absent.", read)
-				.Function("GetSurface", Utils::PhysicsGetSurface, "(collider: Entity?) -> SurfaceInfo?",
+				.Function("GetSurface", Utils::PhysicsGetSurface, "(collider: Entity?, point: vector?) -> SurfaceInfo?",
 					"The friction, restitution and world-space surface velocity contacts with the entity's solid colliders use (of the velocity, its "
 					"part along the surface alone), as its ColliderSurface holds them now (a write reaches contacts at the next physics step), or "
 					"its body's material with no velocity; nil for nil, for a "
 					"disabled entity and for one without a solid collider in a body (a character's capsule, triggers alone); a destroyed entity is an "
-					"error. Physics.GetSurface(controller:GetGroundCollider()) reads what a character stands on, nil while it is in the air.",
+					"error. Physics.GetSurface(controller:GetGroundCollider()) reads what a character stands on, nil while it is in the air. With a "
+					"world point on a TerrainCollider's entity (a hit's Point), the surface of the terrain cell under it, with its Layer and Name; nil "
+					"over a hole or off the terrain.",
 					read)
 				.Function("GetGravity", Utils::PhysicsGravity, "() -> vector", "Current world gravity.", read)
 				.Function("SetGravity", Utils::PhysicsSetGravity, "(gravity: vector) -> ()", "Set finite gravity within physics bounds for the session.")

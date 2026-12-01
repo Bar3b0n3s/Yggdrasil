@@ -137,6 +137,9 @@ namespace Engine {
 			CHECK((*info)["origin"] == Json("Character"));
 			CHECK((*info)["grounded"] == Json(true));
 			CHECK((*info)["groundCollider"]["path"] == Json("/Level/Piece[1]"));
+			// M54 (Docs/Decisions/0074-m54-terrain-for-islands.md decision 3J): groundSurface is null off a terrain with named
+			// layers (PhysicsSystemTerrainLayersTests.cpp has the layers; test_terrain.py the field on one).
+			CHECK((*info)["groundSurface"].is_null());
 			// No ground collider for a body that is no character.
 			const Result<Json> ball = setup.Call("physics.bodyInfo", Json{ { "entity", "/Ball" } });
 			REQUIRE_MESSAGE(ball.has_value(), ball.error().ToString());
@@ -490,6 +493,8 @@ namespace Engine {
 				CHECK(JsonReader(wheel["angularVelocity"]).ReadFloat().value_or(0.0f) > 0.0f);
 				CHECK(JsonReader(wheel["longitudinalSlip"]).ReadFloat().value_or(-1.0f) >= 0.0f);
 				CHECK(JsonReader(wheel["lateralSlip"]).ReadFloat().value_or(-1.0f) >= 0.0f);
+				// M54: no terrain layer on a box.
+				CHECK(wheel["surface"].is_null());
 			}
 			// Half a right lock of 35 degrees, positive to the right.
 			CHECK(JsonReader(wheels[0]["steerAngle"]).ReadFloat().value_or(0.0f) == doctest::Approx(17.5f).epsilon(1.0e-3));

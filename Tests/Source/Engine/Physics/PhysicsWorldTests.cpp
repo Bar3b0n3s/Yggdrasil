@@ -705,6 +705,74 @@ namespace Engine {
 			CHECK(world->GetSubShapeCollider(*track, subShape) == 22);
 		}
 
+		// M54 (Docs/Decisions/0074-m54-terrain-for-islands.md decision 3H): a height field built with cell layers names each
+		// sub-shape's cell layer (its Jolt material), and SetLayerSurfaces gives the contacts on a layer's cells that layer's
+		// surface: a box resting on a layer of friction 0 slides down a tilted field another of friction 1 holds. A field without
+		// cell layers names none; a list that names a layer twice, a layer past the eight, a collider the body lacks or a value out
+		// of range is refused.
+		TEST_CASE("PhysicsWorld: GetSubShapeLayer names a height field cell's terrain layer, and its layer surface reaches the cell's contacts")
+		{
+			Scope<PhysicsWorld> world = CreateWorld();
+			// 9 x 9 samples a metre apart, tilted 10 degrees about Z (falling along +X); cells x < 4 layer 0, the rest layer 1.
+			HeightFieldShapeGeometry field{ .SampleCount = 9, .CellSize = glm::vec2(1.0f) };
+			for (uint32_t z = 0; z < 9; ++z)
+			{
+				for (uint32_t x = 0; x < 9; ++x)
+					field.Heights.push_back(0.0f);
+			}
+			for (uint32_t z = 0; z < 8; ++z)
+			{
+				for (uint32_t x = 0; x < 8; ++x)
+					field.CellLayers.push_back(x < 4 ? uint8_t{ 0 } : uint8_t{ 1 });
+			}
+			const glm::quat tilt = glm::angleAxis(glm::radians(-10.0f), glm::vec3(0.0f, 0.0f, 1.0f));
+			Result<Ref<const PhysicsShape>> shape = PhysicsShape::Create({ .Colliders = { ColliderShapeDescription{ .Geometry = field, .UserData = 3 } } });
+			REQUIRE_MESSAGE(shape.has_value(), shape.error().ToString());
+			Result<BodyHandle> ground = world->CreateBody({ .Shape = *shape, .MotionType = PhysicsMotionType::Static, .Pose = { .Rotation = tilt }, .Friction = 1.0f });
+			REQUIRE(ground.has_value());
+			const glm::vec3 onRock = tilt * glm::vec3(6.0f, 0.3f, 4.0f);
+			const glm::vec3 onIce = tilt * glm::vec3(2.0f, 0.3f, 4.0f);
+			const BodyHandle rock = CreateDynamic(*world, BoxShapeGeometry{ .HalfExtents = glm::vec3(0.25f) }, onRock, { .Pose = { .Rotation = tilt }, .Friction = 1.0f, .AllowSleeping = false });
+			const BodyHandle ice = CreateDynamic(*world, BoxShapeGeometry{ .HalfExtents = glm::vec3(0.25f) }, onIce, { .Pose = { .Rotation = tilt }, .Friction = 1.0f, .AllowSleeping = false });
+			REQUIRE(world->SetLayerSurfaces(*ground, std::array{ PhysicsLayerSurface{ .Collider = 3, .Layer = 0, .Friction = 0.0f } }).has_value());
+			StepWorld(*world, 60);
+			const std::vector<ContactEvent> contacts = world->DrainContactEvents();
+			for (const auto& [box, layer] : { std::pair{ rock, 1u }, std::pair{ ice, 0u } })
+			{
+				const std::optional<ContactEvent> added = FindContact(contacts, ContactEventKind::Added, *ground, box);
+				REQUIRE(added.has_value());
+				const bool groundIsA = added->BodyA == *ground;
+				CHECK(world->GetSubShapeLayer(*ground, groundIsA ? added->SubShapeA : added->SubShapeB) == layer);
+				CHECK(world->GetSubShapeLayer(box, groundIsA ? added->SubShapeB : added->SubShapeA) == NoTerrainLayer);
+			}
+			// The rock box holds (friction 1 against 1); the ice box slides down the slope (sqrt(0 * 1) = 0), along the field's
+			// local +X.
+			const glm::quat untilt = glm::conjugate(tilt);
+			CHECK(std::abs((untilt * world->GetPose(rock).Position).x - 6.0f) < 0.01f);
+			CHECK((untilt * world->GetPose(ice).Position).x > 2.5f);
+
+			// The checks of a list.
+			const auto refused = [&world, &ground](PhysicsLayerSurface surface)
+			{
+				const Status set = world->SetLayerSurfaces(*ground, std::array{ surface });
+				return !set.has_value() && set.error().GetCode() == ErrorCode::InvalidArgument;
+			};
+			CHECK(refused(PhysicsLayerSurface{ .Collider = 3, .Layer = MaxHeightFieldCellLayers }));
+			CHECK(refused(PhysicsLayerSurface{ .Collider = 4, .Layer = 0 }));
+			CHECK(refused(PhysicsLayerSurface{ .Collider = 3, .Layer = 0, .Friction = -1.0f }));
+			CHECK(refused(PhysicsLayerSurface{ .Collider = 3, .Layer = 0, .Restitution = 2.0f }));
+			const Status twice = world->SetLayerSurfaces(*ground, std::array{ PhysicsLayerSurface{ .Collider = 3, .Layer = 1 }, PhysicsLayerSurface{ .Collider = 3, .Layer = 1 } });
+			CHECK_FALSE(twice.has_value());
+			CHECK(world->SetLayerSurfaces(*ground, std::span<const PhysicsLayerSurface>()).has_value());
+
+			// A field without cell layers names none.
+			HeightFieldShapeGeometry plain = field;
+			plain.CellLayers.clear();
+			REQUIRE(world->SetShape(*ground, *PhysicsShape::Create({ .Colliders = { ColliderShapeDescription{ .Geometry = plain, .UserData = 3 } } })).has_value());
+			// An ID that names no sub-shape of the field (its unused bits clear) names no layer.
+			CHECK(world->GetSubShapeLayer(*ground, 0) == NoTerrainLayer);
+		}
+
 		TEST_CASE("PhysicsWorld: a pile's contact records are identical across runs and thread counts once sorted")
 		{
 			std::vector<ContactEvent> first;

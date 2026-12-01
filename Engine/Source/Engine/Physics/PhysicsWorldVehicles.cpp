@@ -665,6 +665,7 @@ namespace Engine {
 					wheelState.ContactBody = Detail::ToBodyHandle(ground);
 					wheelState.ContactSubShape = wheel.GetContactSubShapeID().GetValue();
 					wheelState.ContactCollider = Detail::ResolvePhysicsCollider(state.Bodies, *body, wheel.GetContactSubShapeID());
+					wheelState.ContactLayer = Detail::ResolveSubShapeLayer(*body->GetShape(), wheel.GetContactSubShapeID());
 				}
 			}
 			wheelState.SuspensionLength = wheel.GetSuspensionLength();

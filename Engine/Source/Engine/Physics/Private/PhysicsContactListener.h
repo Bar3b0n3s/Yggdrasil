@@ -35,7 +35,11 @@
 // OnContactAdded and OnContactPersisted (which Jolt calls with freshly combined settings for every new, cached and
 // continuous-collision contact), a contact of which a side's collider has a surface in its body's record gets its
 // settings from both sides (ApplySurfaces), each a function of the pair's records and bodies alone, so the result does not
-// depend on Jolt's threads. A contact neither of whose colliders has a surface is left as Jolt combined it.
+// depend on Jolt's threads. A contact neither of whose colliders has a surface is left as Jolt combined it. M54
+// (Docs/Decisions/0074-m54-terrain-for-islands.md decision 3H; PhysicsWorld::SetLayerSurfaces): on a height field side whose
+// body record holds layer surfaces, the surface of its sub-shape's cell layer (Jolt's sub-shape material, one of the terrain
+// layer materials, Physics/Private/TerrainLayerMaterial.h) takes the collider surface's place, read from the immutable shape
+// and the records alone.
 
 namespace Engine {
 
@@ -68,6 +72,9 @@ namespace Engine {
 			// M36: the surfaces of the body's colliders (PhysicsWorld::SetColliderSurfaces), sorted by collider, at most one
 			// each; empty for a body without any (every body until it is given some).
 			std::vector<PhysicsColliderSurface> Surfaces{};
+			// M54: the layer surfaces of the body's height field colliders (PhysicsWorld::SetLayerSurfaces), sorted by
+			// (collider, layer), at most one each; empty for a body without any.
+			std::vector<PhysicsLayerSurface> LayerSurfaces{};
 		};
 
 		// M36: the record of the body `body` names, or null when it has none (a free or reused slot). Any thread, while no
@@ -76,6 +83,20 @@ namespace Engine {
 
 		// M36: the surface of the collider `collider` in `record` (PhysicsBodyRecord::Surfaces), or null. Any thread.
 		[[nodiscard]] const PhysicsColliderSurface* FindColliderSurface(const PhysicsBodyRecord& record, uint32_t collider);
+
+		// M54: the surface of layer `layer` of the collider `collider` in `record` (PhysicsBodyRecord::LayerSurfaces), or
+		// null. Any thread.
+		[[nodiscard]] const PhysicsLayerSurface* FindLayerSurface(const PhysicsBodyRecord& record, uint32_t collider, uint32_t layer);
+
+		// M54: whether `subShape` names a sub-shape of `shape` (Jolt's shapes assert on decoding any other ID): it uses at most
+		// the shape's sub-shape ID bits with every bit above them set, and names a sub-shape of a compound. Any thread.
+		[[nodiscard]] bool IsSubShapeIDOf(const JPH::Shape& shape, const JPH::SubShapeID& subShape);
+
+		// M54: the terrain layer of `subShape` (valid on `shape`: a contact's, a wheel's or IsSubShapeIDOf's) on a body whose
+		// Jolt shape is `shape`: the cell layer of the height field sub-shape (its Jolt material, one of the terrain layer
+		// materials), or NoTerrainLayer for any other sub-shape and a field without cell layers. Any thread: reads only the
+		// immutable shape.
+		[[nodiscard]] uint32_t ResolveSubShapeLayer(const JPH::Shape& shape, const JPH::SubShapeID& subShape);
 
 		// The collider index of `subShape` on a body whose Jolt shape is `shape` (PhysicsShape.h "Collider identity"): for a
 		// compound, the compound's sub-shape user data of the SubShapeID's first level (never the leaf's own user data, which
@@ -90,10 +111,11 @@ namespace Engine {
 		[[nodiscard]] uint32_t ResolvePhysicsCollider(const std::vector<PhysicsBodyRecord>& bodies, const JPH::Body& body, const JPH::SubShapeID& subShape);
 
 		// M44 (Docs/Decisions/0062-m44-wheeled-vehicles.md decision 3): the friction of the ground a vehicle's wheel stands on, its
-		// body `body` and sub-shape `subShape`: the surface friction of the collider there (ResolvePhysicsCollider, then
-		// FindColliderSurface), else the body's own friction (a terrain's implicit static body has its TerrainCollider's). The one
-		// resolver of a wheel's ground, which a terrain layer's surface joins with M54. Callable from a vehicle's step listener
-		// while Jolt holds the body locked (it only reads the body, its shape and the records, written only between steps).
+		// body `body` and sub-shape `subShape`: M54, the surface friction of the sub-shape's terrain layer on its collider
+		// (ResolveSubShapeLayer, then FindLayerSurface) when the body has one; else the surface friction of the collider there
+		// (ResolvePhysicsCollider, then FindColliderSurface); else the body's own friction (a terrain's implicit static body has
+		// its TerrainCollider's). The one resolver of a wheel's ground. Callable from a vehicle's step listener while Jolt holds
+		// the body locked (it only reads the body, its shape and the records, written only between steps).
 		[[nodiscard]] float ResolveGroundFriction(const std::vector<PhysicsBodyRecord>& bodies, const JPH::Body& body, const JPH::SubShapeID& subShape);
 
 		// The key of a sub-shape contact: (body pair, sub-shape pair), each packed with the lower body ID's half first, so a

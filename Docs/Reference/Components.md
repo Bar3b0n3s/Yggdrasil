@@ -68,7 +68,7 @@ Every component of the type registry, in canonical component order: the order of
 | `IrradianceVolume` | Probes | Serializable, ScriptVisible, EditorVisible, Removable | A box of baked irradiance probes that lights the diffuse surfaces inside it with the light their surroundings bounce; lighting.bake bakes it. |
 | `ReflectionProbe` | Probes | Serializable, ScriptVisible, EditorVisible, Removable | A baked reflection of the probe's surroundings that glossy surfaces inside its box reflect instead of the Environment; lighting.bake bakes it. |
 | `PlanarReflection` | Probes | Serializable, ScriptVisible, EditorVisible, Removable | Makes the flat surface this entity's MeshRenderer draws a true mirror: each view renders the scene again from its camera mirrored in the plane, clipped at the plane, and the surface reflects that image in place of its probe and screen-space reflections, blurred by its roughness. At most 4 mirrors a view render, the largest on screen first; the others, and those out of view or seen from behind, reflect the probes and screen-space reflections as before. On an entity with a Water, the water reflects in its base plane (its Normal and Offset are not read). |
-| `Terrain` | Terrain | Serializable, ScriptVisible, EditorVisible, Removable | A heightfield laid out under the entity and drawn with up to four material layers blended by a splat map; sculpt and paint it with terrain.edit. |
+| `Terrain` | Terrain | Serializable, ScriptVisible, EditorVisible, Removable | A heightfield laid out under the entity and drawn with up to eight material layers blended by two splat maps; sculpt, paint and cut holes in it with terrain.edit. |
 | `TerrainCollider` | Terrain | Serializable, ScriptVisible, EditorVisible, Removable | The entity's Terrain as a static height field in the physics world, colliding with exactly the surface that is drawn. |
 | `Foliage` | Terrain | Serializable, ScriptVisible, EditorVisible, Removable | A terrain's scatter: instances of a few meshes placed by foliage.edit, drawn instanced and culled by cell without an entity each, with optional static colliders. |
 | `MaterialParameters` | MaterialParameters | Serializable, ScriptVisible, EditorVisible, Removable | Per-entity overrides on top of every material of the entity's MeshRenderer: a tint, an added glow, a texture offset and scroll, a dissolve with a glowing edge, and a dithered fade; they keep instancing and work on skinned meshes. |
@@ -880,6 +880,7 @@ Script members of `CharacterController`:
 |---|---|---|---|---|---|
 | `GetGroundCollider` | method | `(self: CharacterController) -> Entity?` |  | All | The collider entity the last update stood on (another character's entity when it stood on one), or nil while not grounded or when that entity is disabled or destroyed; Physics.GetSurface reads its friction and surface velocity. |
 | `GetGroundNormal` | method | `(self: CharacterController) -> vector` |  | All | Ground normal from the last update. |
+| `GetGroundSurface` | method | `(self: CharacterController) -> SurfaceInfo?` |  | All | The surface the last update stood on, as Physics.GetSurface(self:GetGroundCollider()) reads it, and on a terrain whose layers name surfaces the layer of the cell underfoot (its Layer and Name: a footstep's sound); nil while not grounded or when the ground is disabled or destroyed. |
 | `GetSqueezingBody` | method | `(self: CharacterController) -> Entity?` |  | All | The owner of the body that squeezed the character in its last update (the one with the lowest body handle when several did, a deterministic choice), or nil while it is not squeezed or that entity is disabled or destroyed. |
 | `GetVelocity` | method | `(self: CharacterController) -> vector` |  | All | The velocity the last update asked for (its step velocity), not the distance it covered; off the ground, without its part into a steep face the character touches, which the update drops. |
 | `GravityFactor` | proxy field | `number` | read/write | All | The multiplier of the project's gravity for the character. |
@@ -1996,37 +1997,46 @@ Script members of `PlanarReflection`:
 
 ## Terrain
 
-A heightfield laid out under the entity and drawn with up to four material layers blended by a splat map; sculpt and paint it with terrain.edit.
+A heightfield laid out under the entity and drawn with up to eight material layers blended by two splat maps; sculpt, paint and cut holes in it with terrain.edit.
 
 - Category: Terrain
-- Version: 1
+- Version: 2
 - Flags: Serializable, ScriptVisible, EditorVisible, Removable
 - Requires: `Transform`
 - Excludes: none
 
 | Field | Type | Default | Range | Unit | Notes | Description |
 |---|---|---|---|---|---|---|
-| `Heightfield` | `AssetRef(Heightfield)` | `null` |  |  |  | The heightfield whose samples shape the terrain; null draws nothing. |
+| `Heightfield` | `AssetRef(Heightfield)` | `null` |  |  |  | The heightfield whose samples shape the terrain, its holes cut from what is drawn and what collides; null draws nothing. |
 | `Size` | `Vec2` | `[64,64]` | 0.01 to 1e+05 | m |  | The terrain's extent along its local X and Z axes from the entity's origin, in metres. |
 | `HeightScale` | `Float` | `16` | 0.001 to 1e+05 | m |  | The height of the largest heightfield sample above the entity's origin, in metres. |
-| `Layers` | `Array<TerrainLayer>` | `[]` |  |  |  | At most four material layers, weighed by the splat map's red, green, blue and alpha channels; empty draws one white layer. |
-| `SplatMap` | `AssetRef(Texture)` | `null` |  |  |  | The texture whose channels weigh the layers per point (a data texture, imported with Usage Linear and Compression None); null draws the first layer alone. |
+| `Layers` | `Array<TerrainLayer>` | `[]` |  |  |  | At most eight material layers: the first four weighed by SplatMap's red, green, blue and alpha channels, the next four by SplatMap2's; empty draws one white layer. |
+| `SplatMap` | `AssetRef(Texture)` | `null` |  |  |  | The texture whose channels weigh the first four layers per point (a data texture, imported with Usage Linear and Compression None); null draws the first layer alone. |
+| `SplatMap2` | `AssetRef(Texture)` | `null` |  |  |  | The texture whose channels weigh the fifth to eighth layers per point, a data texture of SplatMap's size (terrain.edit makes it at the first paint of one of them); null weighs them nothing. |
 | `ReceiveShadows` | `Bool` | `true` |  |  |  | Whether shadows fall on the terrain. |
+| `CastShadows` | `Bool` | `true` |  |  |  | Whether the terrain casts shadows from its lights, within each light's ShadowDistance (a terrain made before version 2 casts none until set). |
 | `LodBias` | `Float` | `1` | 0.25 to 4 |  |  | Scales the distances at which the terrain's chunks drop detail; above 1 keeps detail farther. |
+| `ShadowLodOffset` | `UInt32` | `0` | 0 to 5 |  |  | How many levels of detail coarser than its view's level each chunk casts its shadow with, clamped to the coarsest level: fewer triangles for the shadow maps. |
+| `TriplanarSlope` | `Float` | `50` | 0 to 89 | deg |  | The slope from level, in degrees, past which a Triplanar layer blends from its top projection to its side projections, which it takes alone 10 degrees steeper. |
 
 Script members of `Terrain`:
 
 | Member | Kind | Signature | Access | Modes | Description |
 |---|---|---|---|---|---|
+| `CastShadows` | proxy field | `boolean` | read/write | All | Whether the terrain casts shadows from its lights, within each light's ShadowDistance (a terrain made before version 2 casts none until set). |
 | `HeightScale` | proxy field | `number` | read/write | All | The height of the largest heightfield sample above the entity's origin, in metres. |
-| `Heightfield` | proxy field | `AssetRef?` | read/write | All | The heightfield whose samples shape the terrain; null draws nothing. |
-| `Layers` | proxy field | `{{BaseColorMap: AssetRef?, NormalMap: AssetRef?, Tint: Color, Tiling: number, Roughness: number, Metallic: number}}` | read/write | All | At most four material layers, weighed by the splat map's red, green, blue and alpha channels; empty draws one white layer. |
+| `Heightfield` | proxy field | `AssetRef?` | read/write | All | The heightfield whose samples shape the terrain, its holes cut from what is drawn and what collides; null draws nothing. |
+| `Layers` | proxy field | `{{BaseColorMap: AssetRef?, NormalMap: AssetRef?, Tint: Color, Tiling: number, Roughness: number, Metallic: number, Triplanar: boolean, Surface: string, Friction: number, Restitution: number}}` | read/write | All | At most eight material layers: the first four weighed by SplatMap's red, green, blue and alpha channels, the next four by SplatMap2's; empty draws one white layer. A value a script writes holds at most 4096 bytes of text. |
 | `LodBias` | proxy field | `number` | read/write | All | Scales the distances at which the terrain's chunks drop detail; above 1 keeps detail farther. |
 | `ReceiveShadows` | proxy field | `boolean` | read/write | All | Whether shadows fall on the terrain. |
-| `SampleHeight` | method | `(self: Terrain, position: vector) -> number?` |  | All | Read the world-space height of the terrain's surface under the world point position (its XZ in the terrain's local space, the surface there, back to world space); nil outside the terrain or without a loaded heightfield. |
+| `SampleHeight` | method | `(self: Terrain, position: vector) -> number?` |  | All | Read the world-space height of the terrain's surface under the world point position (its XZ in the terrain's local space, the surface there, back to world space); nil outside the terrain, over a hole or without a loaded heightfield. |
+| `SampleLayer` | method | `(self: Terrain, position: vector) -> number?` |  | All | Read the layer (1-based) of the terrain cell under the world point position: the layer whose splat weight is largest at the cell's centre, ties to the lower, the one a TerrainCollider's contacts use there when it names a Surface; nil where SampleHeight is nil or when a splat map is not a raw data texture. |
 | `SampleNormal` | method | `(self: Terrain, position: vector) -> vector?` |  | All | Read the world-space unit normal of the terrain's surface under the world point position; nil where SampleHeight is nil. |
+| `ShadowLodOffset` | proxy field | `number` | read/write | All | How many levels of detail coarser than its view's level each chunk casts its shadow with, clamped to the coarsest level: fewer triangles for the shadow maps. |
 | `Size` | proxy field | `vector` | read/write | All | The terrain's extent along its local X and Z axes from the entity's origin, in metres. |
-| `SplatMap` | proxy field | `AssetRef?` | read/write | All | The texture whose channels weigh the layers per point (a data texture, imported with Usage Linear and Compression None); null draws the first layer alone. |
+| `SplatMap` | proxy field | `AssetRef?` | read/write | All | The texture whose channels weigh the first four layers per point (a data texture, imported with Usage Linear and Compression None); null draws the first layer alone. |
+| `SplatMap2` | proxy field | `AssetRef?` | read/write | All | The texture whose channels weigh the fifth to eighth layers per point, a data texture of SplatMap's size (terrain.edit makes it at the first paint of one of them); null weighs them nothing. |
+| `TriplanarSlope` | proxy field | `number` | read/write | All | The slope from level, in degrees, past which a Triplanar layer blends from its top projection to its side projections, which it takes alone 10 degrees steeper. |
 
 ## TerrainCollider
 
@@ -2504,6 +2514,7 @@ Script members of `VehicleWheel`:
 | `AngularDamping` | proxy field | `number` | read/write | All | How quickly the wheel's spin slows down by itself, per second. |
 | `GetAngularVelocity` | method | `(self: VehicleWheel) -> number` |  | All | The wheel's spin speed about its axle in degrees per second after the last physics step, positive rolling forward. |
 | `GetContact` | method | `(self: VehicleWheel) -> (vector?, vector?, Entity?)` |  | All | Where the wheel touched the ground in the last physics step: the world point, the ground's normal and the collider entity (nil when that collider or its body's owner is disabled or destroyed); three nils while the wheel is in the air. Physics.GetSurface reads that collider's friction. |
+| `GetContactSurface` | method | `(self: VehicleWheel) -> SurfaceInfo?` |  | All | The surface the wheel touched in the last physics step, as Physics.GetSurface reads its collider, and on a terrain whose layers name surfaces the layer of the cell under the tyre (its Layer and Name, whose Friction the tyre's grip combined with); nil while the wheel is in the air or that collider is disabled or destroyed. |
 | `GetRotation` | method | `(self: VehicleWheel) -> number` |  | All | The wheel's spin about its axle in degrees, in [0, 360), after the last physics step. |
 | `GetSlip` | method | `(self: VehicleWheel) -> (number, number)` |  | All | The tyre's slip in the last physics step, 0 and 0 in the air: the longitudinal slip ratio (how far the tread's speed differs from the ground's, relative to it: 0 rolling freely, larger as the wheel spins or locks) and the lateral slip angle in degrees, in [0, 90], which LongitudinalFriction and LateralFriction turn into grip. |
 | `GetSteerAngle` | method | `(self: VehicleWheel) -> number` |  | All | The wheel's steer angle in degrees after the last physics step, positive to the right as Steering is (Steering times MaxSteerAngle). |
@@ -2707,7 +2718,7 @@ One layer of a Foliage: the mesh its instances draw, how far, their collider and
 | `ColliderHalfExtents` | `Vec3` | `[0.5,0.5,0.5]` | 0.001 to 1000 | m |  | A Box collider's half extents at the instance's scale 1, in metres. |
 | `ColliderOffset` | `Vec3` | `[0,1,0]` | -1000 to 1000 | m |  | The Capsule's or the Box's centre in the instance's frame at its scale 1, in metres (above its base along its up axis by default). |
 | `Spacing` | `Float` | `2` | 0.05 to 100 | m |  | foliage.edit's Fill and Paint: the step of the jittered grid candidates are placed on, in metres; at most one instance a grid cell. |
-| `LayerDensities` | `Array<Float>` | `[1]` |  |  |  | foliage.edit's Fill and Paint: per terrain layer (at most four), the share of grid cells that grow an instance where that layer covers the terrain, each from 0 to 1; a missing entry is 0, and the terrain's splat map weighs the entries. |
+| `LayerDensities` | `Array<Float>` | `[1]` |  |  |  | foliage.edit's Fill and Paint: per terrain layer (at most eight), the share of grid cells that grow an instance where that layer covers the terrain, each from 0 to 1; a missing entry is 0, and the terrain's splat maps weigh the entries. |
 | `MinSlope` | `Float` | `0` | 0 to 90 | deg |  | foliage.edit's Fill and Paint: the gentlest slope an instance grows on, in degrees from level. |
 | `MaxSlope` | `Float` | `90` | 0 to 90 | deg |  | foliage.edit's Fill and Paint: the steepest slope an instance grows on, in degrees from level. |
 | `MinHeight` | `Float` | `0` | 0 to 1e+05 | m |  | foliage.edit's Fill and Paint: the lowest surface an instance grows on, in metres above the terrain's origin. |
@@ -2783,6 +2794,10 @@ One material layer of a Terrain, tiled over its surface where its splat map chan
 | `Tiling` | `Float` | `4` | 0.001 to 1000 | m |  | The metres one repeat of the layer's maps covers in the terrain's local XZ plane. |
 | `Roughness` | `Float` | `0.9` | 0 to 1 |  |  | The layer's perceptual roughness. |
 | `Metallic` | `Float` | `0` | 0 to 1 |  |  | The layer's metalness. |
+| `Triplanar` | `Bool` | `false` |  |  |  | Whether the layer is drawn from the side on faces steeper than its Terrain's TriplanarSlope, so a cliff shows its maps unstretched; otherwise its maps are projected from above everywhere. |
+| `Surface` | `String` | `""` |  |  |  | The layer's surface name (at most 64 bytes), which contacts, wheels and the character's ground report where the layer dominates a cell of a TerrainCollider; empty keeps the collider's surface there. |
+| `Friction` | `Float` | `0.5` | 0 to 1000 |  |  | The friction coefficient of the cells the layer dominates, used only when Surface names the layer; a contact uses the geometric mean of its two sides' values. |
+| `Restitution` | `Float` | `0` | 0 to 1 |  |  | The bounciness of the cells the layer dominates, from 0 to 1, used only when Surface names the layer; a contact uses the larger of its two sides' values. |
 
 ### UiPadding
 

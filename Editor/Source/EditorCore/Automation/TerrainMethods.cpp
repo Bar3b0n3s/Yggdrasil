@@ -213,7 +213,10 @@ namespace Engine {
 			.Entry(TerrainTool::Lower, "Lower", "Lowers the surface under the brush by Strength times the falloff, in metres.")
 			.Entry(TerrainTool::Smooth, "Smooth", "Moves each sample under the brush towards the mean of its neighbours.")
 			.Entry(TerrainTool::Flatten, "Flatten", "Moves the surface under the brush towards Height.")
-			.Entry(TerrainTool::Paint, "Paint", "Paints Layer's weight into the splat map under the brush, keeping the weights normalized.");
+			.Entry(TerrainTool::Paint, "Paint", "Paints Layer's weight into the splat map under the brush, keeping the weights normalized.")
+			.Entry(TerrainTool::Hole, "Hole",
+				"Cuts a hole: every heightfield sample within the brush's radius becomes a hole, and every triangle touching one has no surface.")
+			.Entry(TerrainTool::Fill, "Fill", "Fills holes: every heightfield sample within the brush's radius stops being a hole.");
 		registry.Struct<TerrainEditParams>("TerrainEditParams", "The params of terrain.edit.")
 			.Field("entity", &TerrainEditParams::Entity, "The entity whose Terrain to edit: its id, a unique id prefix or its path.")
 			.Field("tool", &TerrainEditParams::Tool, "The stroke's tool.")
@@ -241,8 +244,9 @@ namespace Engine {
 		methods.Add(
 			{
 				.Name = "terrain.edit",
-				.Description = "Sculpts (Raise, Lower, Smooth, Flatten) or paints (Paint) an edit scene's Terrain with one brush stroke, exactly as "
-							   "the editor's terrain tools do: rewrites the heightfield's or splat map's source and records one undo step.",
+				.Description = "Sculpts (Raise, Lower, Smooth, Flatten), cuts or fills holes (Hole, Fill) or paints (Paint) an edit scene's Terrain "
+							   "with one brush stroke, exactly as the editor's terrain tools do: rewrites the heightfield's or splat map's source and "
+							   "records one undo step.",
 				.RequiredParams = { "entity", "points" },
 				.ExposeAsTool = true,
 				.Mutates = true,

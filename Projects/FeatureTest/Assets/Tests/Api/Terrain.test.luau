@@ -31,6 +31,10 @@ return Test.Suite("Api.Terrain", function()
 				Tiling = 8,
 				Roughness = 0.5,
 				Metallic = 0.25,
+				Triplanar = true,
+				Surface = "rock",
+				Friction = 0.75,
+				Restitution = 0.125,
 			},
 		}
 		local layers = terrain.Layers
@@ -41,6 +45,10 @@ return Test.Suite("Api.Terrain", function()
 		Test.ExpectEqual(layers[1].Tiling, 8)
 		Test.ExpectEqual(layers[1].Roughness, 0.5)
 		Test.ExpectEqual(layers[1].Metallic, 0.25)
+		Test.ExpectEqual(layers[1].Triplanar, true)
+		Test.ExpectEqual(layers[1].Surface, "rock")
+		Test.ExpectEqual(layers[1].Friction, 0.75)
+		Test.ExpectEqual(layers[1].Restitution, 0.125)
 		terrain.Layers = {}
 		Test.ExpectEqual(#terrain.Layers, 0)
 	end)

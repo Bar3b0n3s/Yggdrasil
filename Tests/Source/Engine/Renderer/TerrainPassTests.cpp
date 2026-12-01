@@ -48,8 +48,10 @@
 
 namespace Engine {
 
-	// The terrain shader has a slot for every layer a Terrain holds (Renderer cannot include the component's header).
-	static_assert(MaxTerrainShaderLayers == MaxTerrainLayers);
+	// The terrain shader has a slot for every layer a Terrain holds (Renderer cannot include the component's header). M54
+	// (Docs/Decisions/0074-m54-terrain-for-islands.md decision 2): W54.1 raises MaxTerrainLayers to eight and W54.3 the
+	// shader's slots with SplatMap2; until then the pass draws the first four layers.
+	static_assert(MaxTerrainShaderLayers == 4 && MaxTerrainLayers == 8);
 
 	namespace {
 

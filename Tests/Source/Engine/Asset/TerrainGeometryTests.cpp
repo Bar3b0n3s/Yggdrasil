@@ -2,8 +2,14 @@
 
 #include "Engine/Asset/TerrainGeometry.h"
 
+#include "Engine/Physics/PhysicsQueries.h"
+#include "Engine/Physics/PhysicsShape.h"
+#include "Engine/Physics/PhysicsWorld.h"
+
+#include <array>
 #include <limits>
 #include <optional>
+#include <vector>
 
 // A terrain's surface (M26, C26.1, C-TERR; Docs/Decisions/0037-m26-contract.md decision 21, stream T-A): the placement and the
 // triangulation the drawing, the physics and the queries share.
@@ -84,6 +90,77 @@ namespace Engine {
 			broken.Heights.pop_back();
 			CHECK_FALSE(SampleTerrainHeight(broken, extent, glm::vec2(1.0f)).has_value());
 			CHECK_FALSE(SampleTerrainHeight(slope, TerrainExtent{ .Size = glm::vec2(0.0f, 4.0f), .HeightScale = 1.0f }, glm::vec2(0.0f)).has_value());
+		}
+
+		// M54 (Docs/Decisions/0074-m54-terrain-for-islands.md decision 3B): a triangle is a hole when any of its three samples is,
+		// in both of a cell's orientations, exactly where Jolt's height field (the hole samples its no-collision value) drops it:
+		// a ray straight down through every triangle's centroid hits the field where and only where IsTerrainTriangleHole is
+		// false. SampleTerrainHeight and SampleTerrainNormal are nullopt over a hole triangle, and read the samples' surface
+		// there with TerrainHoles::Ignore; FindTerrainSurfaceCell names the cell where they have a surface.
+		TEST_CASE("TerrainGeometry: a triangle with a hole sample has no surface, as Jolt drops it in both orientations")
+		{
+			const TerrainExtent extent{ .Size = glm::vec2(8.0f), .HeightScale = 4.0f };
+			HeightfieldData field = MakeFlatHeightfield(9, 16384);
+			field.Holes.assign(81, 0);
+			// One lone sample, and a sample on the far edge.
+			field.Holes[3 + 9 * 3] = 1;
+			field.Holes[8 + 9 * 6] = 1;
+			REQUIRE(ValidateHeightfieldData(field).has_value());
+
+			// The six triangles round (3, 3): the upper and lower ones of cells (2, 2) and (3, 3) (the diagonal's samples), the upper
+			// one of (3, 2) and the lower one of (2, 3).
+			CHECK(IsTerrainTriangleHole(field, 2, 2, true));
+			CHECK(IsTerrainTriangleHole(field, 2, 2, false));
+			CHECK(IsTerrainTriangleHole(field, 3, 3, true));
+			CHECK(IsTerrainTriangleHole(field, 3, 3, false));
+			CHECK(IsTerrainTriangleHole(field, 3, 2, true));
+			CHECK_FALSE(IsTerrainTriangleHole(field, 3, 2, false));
+			CHECK(IsTerrainTriangleHole(field, 2, 3, false));
+			CHECK_FALSE(IsTerrainTriangleHole(field, 2, 3, true));
+			CHECK_FALSE(IsTerrainTriangleHole(MakeFlatHeightfield(9), 3, 3, true));
+
+			// Jolt's verdict at every triangle's centroid.
+			HeightFieldShapeGeometry geometry{ .SampleCount = 9, .CellSize = glm::vec2(1.0f), .Holes = field.Holes };
+			for (uint32_t z = 0; z < 9; ++z)
+			{
+				for (uint32_t x = 0; x < 9; ++x)
+					geometry.Heights.push_back(GetTerrainSamplePosition(field, extent, x, z).y);
+			}
+			Result<Ref<const PhysicsShape>> shape = PhysicsShape::Create({ .Colliders = { ColliderShapeDescription{ .Geometry = geometry } } });
+			REQUIRE_MESSAGE(shape.has_value(), shape.error().ToString());
+			Result<Scope<PhysicsWorld>> world = PhysicsWorld::Create({});
+			REQUIRE_MESSAGE(world.has_value(), world.error().ToString());
+			REQUIRE((*world)->CreateBody({ .Shape = *shape, .MotionType = PhysicsMotionType::Static }).has_value());
+			uint32_t holes = 0;
+			for (uint32_t z = 0; z < 8; ++z)
+			{
+				for (uint32_t x = 0; x < 8; ++x)
+				{
+					for (const bool upper : { true, false })
+					{
+						CAPTURE(x);
+						CAPTURE(z);
+						CAPTURE(upper);
+						// The upper triangle (x, z), (x, z + 1), (x + 1, z + 1) has its centroid at (x + 1/3, z + 2/3).
+						const glm::vec2 centroid(static_cast<float>(x) + (upper ? 1.0f : 2.0f) / 3.0f, static_cast<float>(z) + (upper ? 2.0f : 1.0f) / 3.0f);
+						const bool hole = IsTerrainTriangleHole(field, x, z, upper);
+						holes += hole ? 1U : 0U;
+						const std::optional<PhysicsQueryHit> hit =
+							(*world)->Raycast(PhysicsRay{ .Origin = glm::vec3(centroid.x, 10.0f, centroid.y), .Direction = glm::vec3(0.0f, -1.0f, 0.0f), .MaxDistance = 20.0f }, {});
+						CHECK(hit.has_value() == !hole);
+						CHECK(SampleTerrainHeight(field, extent, centroid).has_value() == !hole);
+						CHECK(SampleTerrainNormal(field, extent, centroid).has_value() == !hole);
+						CHECK(FindTerrainSurfaceCell(field, extent, centroid).has_value() == !hole);
+						CHECK(SampleTerrainHeight(field, extent, centroid, TerrainHoles::Ignore) == GetTerrainSamplePosition(field, extent, 0, 0).y);
+						const std::optional<glm::uvec2> cell = FindTerrainSurfaceCell(field, extent, centroid, TerrainHoles::Ignore);
+						REQUIRE(cell.has_value());
+						CHECK(*cell == glm::uvec2(x, z));
+					}
+				}
+			}
+			// The six round the lone sample, and the edge sample's three: both triangles of cell (7, 5), whose diagonal ends at it,
+			// and the lower one of cell (7, 6).
+			CHECK(holes == 6 + 3);
 		}
 	}
 

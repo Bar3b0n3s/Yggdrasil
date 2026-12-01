@@ -3418,7 +3418,7 @@
 		{
 			"name": "terrain_edit",
 			"method": "terrain.edit",
-			"description": "Sculpts (Raise, Lower, Smooth, Flatten) or paints (Paint) an edit scene's Terrain with one brush stroke, exactly as the editor's terrain tools do: rewrites the heightfield's or splat map's source and records one undo step.",
+			"description": "Sculpts (Raise, Lower, Smooth, Flatten), cuts or fills holes (Hole, Fill) or paints (Paint) an edit scene's Terrain with one brush stroke, exactly as the editor's terrain tools do: rewrites the heightfield's or splat map's source and records one undo step.",
 			"inputSchema": {
 				"$schema": "https://json-schema.org/draft/2020-12/schema",
 				"title": "TerrainEditParams",
@@ -3431,7 +3431,7 @@
 					},
 					"tool": {
 						"description": "The stroke's tool.",
-						"enum": ["Raise", "Lower", "Smooth", "Flatten", "Paint"]
+						"enum": ["Raise", "Lower", "Smooth", "Flatten", "Paint", "Hole", "Fill"]
 					},
 					"points": {
 						"description": "The brush's centres in world space, 1 to 4,096 in stroke order; their height above the terrain is ignored.",

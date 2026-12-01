@@ -254,6 +254,8 @@ return true
 				// M26 (Docs/Decisions/0037-m26-contract.md decision 26): the surface of a terrain without a loaded heightfield.
 				{ "Terrain.SampleHeight", "assert(holders.Terrain.Terrain:SampleHeight(vector.zero) == nil)" },
 				{ "Terrain.SampleNormal", "assert(holders.Terrain.Terrain:SampleNormal(vector.zero) == nil)" },
+				// M54 (Docs/Decisions/0074-m54-terrain-for-islands.md decision 3I): no layer without a loaded heightfield.
+				{ "Terrain.SampleLayer", "assert(holders.Terrain.Terrain:SampleLayer(vector.zero) == nil)" },
 				// M28 (Docs/Decisions/0043-m28-game-services.md decision 5): the fixture has no game UI, so no presentation text.
 				{ "UiText.GetPresentationText", "assert(holders.UiText.UiText:GetPresentationText() == nil)" },
 				// M46 (Docs/Decisions/0064-m46-mesh-lods-draw-distance-and-wind.md decision 3J): the default Wind's velocity at the
@@ -281,6 +283,8 @@ return true
 				{ "CharacterController.GetGroundCollider", "holders.CharacterController.CharacterController:GetGroundCollider()" },
 				{ "CharacterController.IsSqueezed", "holders.CharacterController.CharacterController:IsSqueezed()" },
 				{ "CharacterController.GetSqueezingBody", "holders.CharacterController.CharacterController:GetSqueezingBody()" },
+				// M54 (Docs/Decisions/0074-m54-terrain-for-islands.md decision 3I).
+				{ "CharacterController.GetGroundSurface", "holders.CharacterController.CharacterController:GetGroundSurface()" },
 				{ "AudioSource.IsPlaying", "holders.AudioSource.AudioSource:IsPlaying()" },
 				// M37 (Docs/Decisions/0054-m37-joints.md decision 8): the joints' readings of the physics.
 				{ "HingeJoint.GetAngle", "holders.HingeJoint.HingeJoint:GetAngle()" },
@@ -306,6 +310,8 @@ return true
 				{ "VehicleWheel.GetSteerAngle", "holders.VehicleWheel.VehicleWheel:GetSteerAngle()" },
 				{ "VehicleWheel.GetAngularVelocity", "holders.VehicleWheel.VehicleWheel:GetAngularVelocity()" },
 				{ "VehicleWheel.GetSlip", "holders.VehicleWheel.VehicleWheel:GetSlip()" },
+				// M54 (decision 3I).
+				{ "VehicleWheel.GetContactSurface", "holders.VehicleWheel.VehicleWheel:GetContactSurface()" },
 			};
 			// Mutating members, and the setters of the properties that have one.
 			const std::vector<MemberCheck> writes = {

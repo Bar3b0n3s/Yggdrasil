@@ -60,7 +60,9 @@
 // ledger: after M49) added the render layers (MaxRenderLayers, DefaultRenderLayerMask, AllRenderLayers; CameraData::LayerMask
 // and a LayerMask last in the mesh, text, sprite, tilemap, particle emitter, terrain and water items, and at its merge in
 // M49's foliage item, the ledger's LayerMask rule) and the texture views (the bounds, RenderTextureViewPath,
-// TextureViewItem, TextureViews) last. Additions are frozen-header changes reviewed by their contract owner; no member here
+// TextureViewItem, TextureViews) last. M54 (Docs/Decisions/0074-m54-terrain-for-islands.md decision 3; ADR 0060's phase-10
+// ledger: M54 alone) added TerrainLayerItem::Triplanar and the TerrainItem's CastShadows, SplatMap2, ShadowLodOffset and
+// TriplanarSlope after its LayerMask. Additions are frozen-header changes reviewed by their contract owner; no member here
 // changes meaning.
 // A plain value type: copyable, movable, thread-compatible.
 //
@@ -776,6 +778,7 @@ namespace Engine {
 		float Tiling = 4.0f;
 		float Roughness = 0.9f;
 		float Metallic = 0.0f;
+		bool Triplanar = false; // M54 (decision 3F): drawn from the side past the terrain's TriplanarSlope
 	};
 
 	// One Terrain to draw (M26, C26.1, C-TERR; decision 22), from render extraction: every effectively enabled Terrain whose
@@ -792,13 +795,20 @@ namespace Engine {
 		AssetHandle Heightfield{};
 		glm::vec2 Size = glm::vec2(64.0f);
 		float HeightScale = 16.0f;
-		std::vector<TerrainLayerItem> Layers{}; // at most MaxTerrainLayers; empty draws one white layer
+		std::vector<TerrainLayerItem> Layers{}; // at most MaxTerrainLayers (eight); empty draws one white layer
 		AssetHandle SplatMap{};                 // null: the first layer alone
 		bool ReceiveShadows = true;
 		float LodBias = 1.0f;
 		UUID Entity{};
 		uint32_t PickId = 0;                         // 0: not pickable; otherwise PickTable[PickId - 1] is Entity, as a mesh item's
 		uint32_t LayerMask = DefaultRenderLayerMask; // M52 (decision 3D): the entity's render layer
+		// M54 (decision 3): whether the terrain casts into its lights' shadow maps (TerrainShadows), the weights of layers 4 to 7
+		// (null: none), its shadow chunks' levels past the view's (TerrainComponent::ShadowLodOffset) and the slope in degrees
+		// past which its Triplanar layers blend to their side projections.
+		bool CastShadows = true;
+		AssetHandle SplatMap2{};
+		uint32_t ShadowLodOffset = 0;
+		float TriplanarSlope = 50.0f;
 	};
 
 	// M32 (Docs/Decisions/0047-m32-fog-ssr.md decisions 3 and 4): the scene's FogComponent, from render extraction: the first
