@@ -428,11 +428,11 @@
 		},
 		{
 			"Path": "Assets/Scenes/Level1.scene",
-			"XXH64": "dbf118af5a35b139",
-			"Method": "scene.save",
-			"RequestId": 20,
-			"Client": "engine-mcp",
-			"TranscriptLine": 1111
+			"XXH64": "215ef6de15b15d09",
+			"Method": "project.upgrade",
+			"RequestId": 2,
+			"Client": "cli",
+			"TranscriptLine": 1243
 		},
 		{
 			"Path": "Assets/Scenes/Level1.scene.meta",
@@ -444,11 +444,11 @@
 		},
 		{
 			"Path": "Assets/Scenes/Level2.scene",
-			"XXH64": "465e917901416e41",
-			"Method": "scene.save",
-			"RequestId": 24,
-			"Client": "engine-mcp",
-			"TranscriptLine": 1119
+			"XXH64": "ed1caa6f439cd596",
+			"Method": "project.upgrade",
+			"RequestId": 2,
+			"Client": "cli",
+			"TranscriptLine": 1243
 		},
 		{
 			"Path": "Assets/Scenes/Level2.scene.meta",
@@ -460,11 +460,11 @@
 		},
 		{
 			"Path": "Assets/Scenes/Level3.scene",
-			"XXH64": "0cfcc75cb30129b3",
-			"Method": "scene.save",
-			"RequestId": 26,
-			"Client": "engine-mcp",
-			"TranscriptLine": 1123
+			"XXH64": "9b4d2f5c00b7c94c",
+			"Method": "project.upgrade",
+			"RequestId": 2,
+			"Client": "cli",
+			"TranscriptLine": 1243
 		},
 		{
 			"Path": "Assets/Scenes/Level3.scene.meta",
@@ -748,11 +748,11 @@
 		},
 		{
 			"Path": "Assets/Tests/Replays/Level1.replay",
-			"XXH64": "7d239a5c764e9b49",
-			"Method": "project.upgrade",
-			"RequestId": 2,
-			"Client": "cli",
-			"TranscriptLine": 1223
+			"XXH64": "30b7fa0afb55bcbb",
+			"Method": "test.run",
+			"RequestId": 8,
+			"Client": "engine-mcp",
+			"TranscriptLine": 1257
 		},
 		{
 			"Path": "Assets/Tests/Replays/Level1.replay.meta",
@@ -764,11 +764,11 @@
 		},
 		{
 			"Path": "Assets/Tests/Replays/Level2.replay",
-			"XXH64": "4d07f1ab27d9f990",
-			"Method": "project.upgrade",
-			"RequestId": 2,
-			"Client": "cli",
-			"TranscriptLine": 1223
+			"XXH64": "45e9e66e8076c8da",
+			"Method": "test.run",
+			"RequestId": 17,
+			"Client": "engine-mcp",
+			"TranscriptLine": 1275
 		},
 		{
 			"Path": "Assets/Tests/Replays/Level2.replay.meta",
@@ -780,11 +780,11 @@
 		},
 		{
 			"Path": "Assets/Tests/Replays/Level3.replay",
-			"XXH64": "a954ab1651e1a42b",
-			"Method": "project.upgrade",
-			"RequestId": 2,
-			"Client": "cli",
-			"TranscriptLine": 1223
+			"XXH64": "235b27345954a4e1",
+			"Method": "test.run",
+			"RequestId": 26,
+			"Client": "engine-mcp",
+			"TranscriptLine": 1293
 		},
 		{
 			"Path": "Assets/Tests/Replays/Level3.replay.meta",

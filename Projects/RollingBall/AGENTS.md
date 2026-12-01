@@ -171,9 +171,11 @@ Re-recorded in S6, after the HUD's clock change (`TimeText` the level's own time
 
 | Replay | Header Parameters | Ticks | Events | Checkpoints | FinalStateHash | Without input |
 |---|---|---|---|---|---|---|
-| `Level1.replay` | `{}` | 1380 | 592 | 22 | `b76e11108c916030` | fails at tick 60 |
-| `Level2.replay` | `{ElapsedTicks: 1500}` | 1326 | 527 | 22 | `b6561b1a87177418` | fails at tick 60 |
-| `Level3.replay` | `{ElapsedTicks: 3600}` | 2693 | 802 | 44 | `b70a032036ffd6bc` | fails at tick 60 |
+| `Level1.replay` | `{}` | 1380 | 592 | 22 | `82d56b4a04f78563` | fails at tick 60 |
+| `Level2.replay` | `{ElapsedTicks: 1500}` | 1326 | 527 | 22 | `45aef3f330799dcf` | fails at tick 60 |
+| `Level3.replay` | `{ElapsedTicks: 3600}` | 2693 | 802 | 44 | `2da79e118facf52d` | fails at tick 60 |
+
+Re-recorded at engine 0.11.0 at phase 10's landing (2026-12-01; ADR 0060's phase 10 ledger, M54's Terrain 2), through the MCP bridge from the three autopilot suites (`test_run {filter: "Autopilot.LevelN", record: ...}`), after the recorded `Editor --upgrade` that wrote each level's `Backdrop` terrain in Terrain 2's canonical form (`CastShadows` false, as migrated, and the new layer fields at their defaults), which the state hash covers: the old replays failed at their first checkpoint, tick 60. The ticks, events and checkpoints are the same; each new replay verified twice with `input_replay {verify: true, strictHash: true}` and failed with `withoutInput: true` at tick 60, and `test_run` passed 33 of 33. The 0.5.0 recordings' hashes were `b76e11108c916030`, `b6561b1a87177418` and `b70a032036ffd6bc`.
 
 S3's recordings have S2's ticks, events and hashes: the state hash covers the world, never script tables (`Leaving`, the `Actions` names), and R06's banner change hides the CHECKPOINT banner one tick later, on a tick none of the 60-tick checkpoints falls on. S1's hashes were `1f9cac206c443940`, `3c1deb4cdbec7d27` and `752a493764eeca8a`. Level 1 finishes in 0:22.4 (par 0:30.0); Level 3's run ends `FINISHED  1:44.3`.
 

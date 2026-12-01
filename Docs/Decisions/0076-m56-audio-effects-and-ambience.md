@@ -632,5 +632,5 @@ changed, so no build or unit run beyond `DocExample*`.
 - [x] W56.3 committed (`99fb2962`); [x] the lead's review pass taken and every finding fixed (in its own checkpoint, with
   the lead's budget decision).
 - [ ] The landing: second in phase 10's batch (M55, M56, M57, M58, M54), the merge review's findings fixed, FeatureTest regenerated, every golden byte-identical against main's build, `CI.py --require-clang-cl` green, main fast-forwarded and pushed.
-- [ ] Architecture, the Roadmap, `Vendor/miniaudio/VENDOR.md`, the skills, the Backlog (§1, §2 `:117` and `:118` narrowed, decision 1's rows) and the generated references describe what landed.
+- [x] Architecture, the Roadmap, `Vendor/miniaudio/VENDOR.md`, the skills, the Backlog (§1, §2 `:117` and `:118` narrowed, decision 1's rows) and the generated references describe what landed (at the landing, 2026-12-01: merged on `landing/phase10`, Backlog §1's landed note added, the references regenerated on the merged tree).
 - [ ] S09's "How the game will check it" mapped to the cases, suites and metrics above, and reported to the Skerries session through the product owner, with the corrections above.

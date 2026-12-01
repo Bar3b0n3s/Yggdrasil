@@ -214,7 +214,8 @@ namespace Engine {
 		// Auto in every usage, mips included, to artifacts whose XXH64 is the committed digest, in Debug and in Release (never
 		// compared across compilers, plan §7 item 12). A different digest in one configuration is a determinism failure; a
 		// deliberate change to the cooked bytes (the codec's settings, the mips, the payload) updates it with the importer's
-		// version.
+		// version, and a fixture added to the set updates it too (M58's MaskShape.png, at phase 10's landing: the same digest
+		// in Debug and Release).
 		TEST_CASE("TextureImporter: the fixture set cooks to the committed BC bytes in every configuration")
 		{
 			Result<std::vector<std::string>> fixtures = Test::ListTestDataFiles("Assets/Textures", { ".png", ".jpg", ".jpeg", ".bmp", ".tga" });
@@ -237,7 +238,7 @@ namespace Engine {
 				}
 			}
 			CHECK(artifacts == 3 * (fixtures->size() - 1));
-			CHECK_MESSAGE(hasher.Digest() == 0xD8D523AA7431B0AFULL, std::format("digest {:016x}", hasher.Digest()));
+			CHECK_MESSAGE(hasher.Digest() == 0x175B27BBA8FCEDD3ULL, std::format("digest {:016x}", hasher.Digest()));
 		}
 
 		TEST_CASE("TextureImporter: a PNG imports with a full sRGB mip chain")

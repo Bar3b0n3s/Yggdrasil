@@ -434,5 +434,5 @@ W55.3, coverage and documents, on `milestone/m55` after W55.2 (`dfee809d`), with
 - [x] W55.2 committed; [x] the lead's review pass taken and every finding fixed (with W55.3).
 - [x] W55.3 committed; [ ] the lead's review pass taken and every finding fixed.
 - [ ] The landing: first in phase 10's batch (M55, M56, M57, M58, M54), the merge review's findings fixed, FeatureTest regenerated, every golden byte-identical against main's build, every committed replay at its hash but those the phase re-records with their reason, `CI.py --require-clang-cl` green, main fast-forwarded and pushed.
-- [ ] Architecture (§9.6 amended), the Roadmap, the skills, the Backlog (§2 and §6, `:102` closed, `:286` decided) and the generated references describe what landed.
+- [x] Architecture (§9.6 amended), the Roadmap, the skills, the Backlog (§2 and §6, `:102` closed, `:286` decided) and the generated references describe what landed (at the landing, 2026-12-01: merged on `landing/phase10`, Backlog §1's landed note added, the references regenerated on the merged tree).
 - [ ] S13's "How the game will check it" and S19's dinghy mapped to the cases, suites and replay above, and reported to the Skerries session through the product owner, with the corrections above.

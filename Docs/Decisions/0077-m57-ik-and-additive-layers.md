@@ -478,5 +478,5 @@ At M57's merge into `landing/phase10` (`6b46abbf`, after M55 and M56), its adapt
 - [x] W57.2 committed (`7e9e6186`); [x] the lead's review pass taken and every finding fixed (in W57.3's checkpoint).
 - [x] W57.3 committed (`7f8e9d67`); [x] the lead's review pass taken and every finding fixed (in its own checkpoint).
 - [ ] The landing: third in phase 10's batch (M55, M56, M57, M58, M54), the seated lap and the recipe's `Ground.Weight` step at its merge (decision 3K), the merge review's findings fixed, FeatureTest regenerated, every golden byte-identical against main's build, `CI.py --require-clang-cl` green, main fast-forwarded and pushed.
-- [ ] Architecture, the Roadmap, the skills, the Backlog (§2, §6, the joint-name list closed) and the generated references describe what landed.
+- [x] Architecture, the Roadmap, the skills, the Backlog (§2, §6, the joint-name list closed) and the generated references describe what landed (at the landing, 2026-12-01: merged on `landing/phase10`, Backlog §1's landed note added, the references regenerated on the merged tree).
 - [ ] S12's "How the game will check it" mapped to the cases, suites and metrics above, and reported to the Skerries session through the product owner, with the corrections above (the importer bump among them).

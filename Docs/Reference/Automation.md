@@ -1741,6 +1741,7 @@ Reports the physics body of an entity of the play scene (the body it owns, or th
 | `lastMove` | `String` | "Free" when a character's last update was a free move (CharacterController:MoveFree while the character was not grounded as the update began: on walkable ground and not leaving it faster than 0.1 m/s), so it can read "Free" beside grounded true in the update that lands; "Walk" otherwise; empty for other bodies. |
 | `rideBody` | `EntitySummary` | The owner of the body a character rode in its last physics step (CharacterController.RideGround), as CharacterController:GetRideBody reads it; empty when it rode none, for other bodies, and when that entity is disabled or destroyed. |
 | `airMomentum` | `Vec3` | A character's air momentum in m/s: the horizontal velocity a ride that ended in the air (a jump or a step off the body it rode) left it, which each of its updates in the air adds until it lands, is teleported or makes a free move; zero otherwise and for other bodies. |
+| `groundSurface` | `Variant` | For a grounded character on a TerrainCollider whose layers name surfaces, the terrain layer of the cell underfoot, as CharacterController:GetGroundSurface reads it: {layer (0-based), name (its Surface, empty when it names none)}; null otherwise and for other bodies. |
 | `tick` | `UInt32` | The play session's tick when the body was read. |
 
 Example: Check whether the ball rests on the ground.
@@ -3251,7 +3252,7 @@ Opens the session: the first request of every connection, with the token from th
 |---|---|---|
 | `protocolVersion` | `String` | The protocol version the server speaks. |
 | `engineVersion` | `String` | The engine's version. |
-| `build` | `String` | The server's build id, semantic-versioning build metadata: the engine's version, then "+\<commit>" (12 lowercase hex digits of the commit it was built from) and ".dirty" when its working tree had uncommitted changes, such as "0.10.0+3f2a9c1d4e5b.dirty"; the version alone for a build without a commit. |
+| `build` | `String` | The server's build id, semantic-versioning build metadata: the engine's version, then "+\<commit>" (12 lowercase hex digits of the commit it was built from) and ".dirty" when its working tree had uncommitted changes, such as "0.11.0+3f2a9c1d4e5b.dirty"; the version alone for a build without a commit. |
 | `clientId` | `UInt32` | This connection's client id, unique for the server's lifetime. |
 | `capabilities` | `Array<String>` | The optional protocol features the server offers: dryRun, ifRevision, batch, pendingOperations, offload, and testHooks. |
 | `project` | `SessionProjectSummary` | The open project. |
@@ -3396,7 +3397,7 @@ Example: Read the counters only, without the per-view render statistics.
 
 ### terrain.edit
 
-Sculpts (Raise, Lower, Smooth, Flatten) or paints (Paint) an edit scene's Terrain with one brush stroke, exactly as the editor's terrain tools do: rewrites the heightfield's or splat map's source and records one undo step.
+Sculpts (Raise, Lower, Smooth, Flatten), cuts or fills holes (Hole, Fill) or paints (Paint) an edit scene's Terrain with one brush stroke, exactly as the editor's terrain tools do: rewrites the heightfield's or splat maps' sources and records one undo step.
 
 - Flags: tool `terrain_edit`, mutates, scene target
 - Timeout: 60 s
@@ -3410,14 +3411,16 @@ Sculpts (Raise, Lower, Smooth, Flatten) or paints (Paint) an edit scene's Terrai
 | `radius` | `Float` |  | `2` | The brush's radius in metres in the terrain's local space. |
 | `strength` | `Float` |  | `0.5` | The stroke's strength, from 0 to 1. |
 | `height` | `Float` |  | `0` | Flatten's target height above the terrain's origin, in metres. |
-| `layer` | `UInt32` |  | `0` | Paint's layer, 0 to 3 (the splat map's red, green, blue or alpha). |
+| `layer` | `UInt32` |  | `0` | Paint's layer, 0 to 7: 0 to 3 the splat map's red, green, blue or alpha, 4 to 7 the second splat map's (made at the first paint of one). |
 
 | Result | Type | Description |
 |---|---|---|
 | `entity` | `EntitySummary` | The edited terrain's entity. |
-| `path` | `String` | The rewritten source, project-relative: the heightfield's, or the splat map's PNG. |
+| `path` | `String` | The heightfield's source, or the first splat map's PNG, project-relative; a paint names the first map whether or not the stroke changed it (splatMap2 names the second when the stroke rewrote or made it). |
 | `createdSplatMap` | `Bool` | Whether the paint made and assigned the terrain's splat map. |
 | `changed` | `UInt32` | The samples or texels whose value changed. |
+| `splatMap2` | `String` | The second splat map's source, project-relative, when the paint rewrote or made it (layers 4 to 7); empty otherwise. |
+| `createdSplatMap2` | `Bool` | Whether the paint made and assigned the terrain's second splat map. |
 
 Example: Raise a hill at the terrain's middle.
 

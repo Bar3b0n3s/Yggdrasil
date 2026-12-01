@@ -8,7 +8,7 @@
 	"Parameters": {},
 	"Seed": 1414,
 	"FixedHz": 64,
-	"EngineVersion": "0.10.0",
+	"EngineVersion": "0.11.0",
 	"Config": "Editor",
 	"SaveData": {},
 	"Locale": "fr-CA",
@@ -156,7 +156,7 @@
 				"Hash": "c4e3bc175da6ada2",
 				"Components": {
 					"Transform": "7ee893e525f6ba49",
-					"CharacterController": "ef82fcf96ed4251a",
+					"CharacterController": "60256b970282b417",
 					"Script": "ea9ac09b94e118d6"
 				}
 			},
@@ -250,45 +250,45 @@
 	"Checkpoints": [
 		{
 			"Tick": 60,
-			"StateHash": "d394f16c5e9bc42a"
+			"StateHash": "d00524ff11d06bc7"
 		},
 		{
 			"Tick": 120,
-			"StateHash": "ed4a4550279d8e56"
+			"StateHash": "e3a84c4e5be146e1"
 		},
 		{
 			"Tick": 180,
-			"StateHash": "e56548f113d8bfa0"
+			"StateHash": "10f64868ab18eafa"
 		},
 		{
 			"Tick": 240,
-			"StateHash": "2b973e76f6a0dfca"
+			"StateHash": "7fa651fe19932d54"
 		},
 		{
 			"Tick": 300,
-			"StateHash": "1892f72848430adc"
+			"StateHash": "71bb0a68bc132c53"
 		},
 		{
 			"Tick": 360,
-			"StateHash": "618ec8276fd3c601"
+			"StateHash": "98cc052be8bb2db9"
 		},
 		{
 			"Tick": 420,
-			"StateHash": "89a1f16da6cf40eb"
+			"StateHash": "efe5b9a7cbcf1c53"
 		},
 		{
 			"Tick": 480,
-			"StateHash": "8db0db517916db6d"
+			"StateHash": "7c4d4a0e5d084b9d"
 		},
 		{
 			"Tick": 540,
-			"StateHash": "5b628cf5a558ff0b"
+			"StateHash": "e910429ad0a9ccb3"
 		},
 		{
 			"Tick": 600,
-			"StateHash": "8f67d5b652c98ec1"
+			"StateHash": "ac21fa00684e8462"
 		}
 	],
 	"FinalTick": 641,
-	"FinalStateHash": "d95d545be92b159f"
+	"FinalStateHash": "539051e1dbe88e36"
 }

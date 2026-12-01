@@ -8,10 +8,10 @@
 	"Parameters": {},
 	"Seed": 27,
 	"FixedHz": 60,
-	"EngineVersion": "0.5.0",
+	"EngineVersion": "0.11.0",
 	"Config": "Editor",
 	"SaveData": {},
-	"Locale": null,
+	"Locale": "",
 	"Fingerprint": {
 		"Entities": [
 			{
@@ -431,7 +431,7 @@
 				"Hash": "0fb86d4b9eabb57e",
 				"Components": {
 					"Transform": "29cbd54027d4aa8d",
-					"Terrain": "c5b637b8bdab3086"
+					"Terrain": "8313e205ecd9e031"
 				}
 			},
 			{
@@ -1353,7 +1353,7 @@
 				"Handle": "0e55e883241fed0b",
 				"Path": "Assets/Materials/CheckpointIdle.material",
 				"Type": "Material",
-				"Hash": "73e5ab980762a373"
+				"Hash": "eeb59adab300ad35"
 			},
 			{
 				"Handle": "1eceb26e386625cd",
@@ -1365,7 +1365,7 @@
 				"Handle": "2ad14fc1ecc93064",
 				"Path": "Assets/Materials/CheckpointActive.material",
 				"Type": "Material",
-				"Hash": "b6df2f5cfb6ecfe1"
+				"Hash": "4efe3e5100177558"
 			},
 			{
 				"Handle": "392c104c7cf0be3c",
@@ -1377,25 +1377,25 @@
 				"Handle": "4093d6d28bcb942f",
 				"Path": "Assets/Materials/Rail.material",
 				"Type": "Material",
-				"Hash": "99c5ce82c6db264d"
+				"Hash": "5eccef8c014848b9"
 			},
 			{
 				"Handle": "45f8255bdaac64b5",
 				"Path": "Assets/Materials/Ramp.material",
 				"Type": "Material",
-				"Hash": "009d507460c9ca52"
+				"Hash": "2673d88aeec2cfea"
 			},
 			{
 				"Handle": "48e98c526c4861dc",
 				"Path": "Assets/Scenes/Level2.scene",
 				"Type": "Scene",
-				"Hash": "42a222c854aef040"
+				"Hash": "3f37cae1128a7d80"
 			},
 			{
 				"Handle": "4f2bbc8785bc0c83",
 				"Path": "Assets/Terrain/Valley.heightfield",
 				"Type": "Heightfield",
-				"Hash": "73498a8922974f4e"
+				"Hash": "75b6f4be37675583"
 			},
 			{
 				"Handle": "4ff8134989f7a72c",
@@ -1407,13 +1407,13 @@
 				"Handle": "52eb3da5098abad7",
 				"Path": "Assets/Materials/Ball.material",
 				"Type": "Material",
-				"Hash": "2db11c6db90b3692"
+				"Hash": "b5bd0d19c3131d46"
 			},
 			{
 				"Handle": "58e646c6b861e94e",
 				"Path": "Assets/Scenes/Level1.scene",
 				"Type": "Scene",
-				"Hash": "19049dbd979c155a"
+				"Hash": "fcc131d9e7afcbf1"
 			},
 			{
 				"Handle": "5f8e51751c9ba2d5",
@@ -1449,7 +1449,7 @@
 				"Handle": "a5e946cae8e49ea3",
 				"Path": "Assets/Materials/Goal.material",
 				"Type": "Material",
-				"Hash": "2d86dd624bded945"
+				"Hash": "5fef7332aa546842"
 			},
 			{
 				"Handle": "b20be608a1f8d9e2",
@@ -1461,7 +1461,7 @@
 				"Handle": "b8de5701dfd6c86a",
 				"Path": "Assets/Materials/Track.material",
 				"Type": "Material",
-				"Hash": "9c855620e27a2106"
+				"Hash": "ddfe3dce518ce254"
 			},
 			{
 				"Handle": "c43e5548a88f6517",
@@ -1497,7 +1497,7 @@
 				"Handle": "f79a3e48177d86bc",
 				"Path": "Assets/Materials/Post.material",
 				"Type": "Material",
-				"Hash": "0b4f8029ddd0ee05"
+				"Hash": "336ca81533fe47db"
 			}
 		]
 	},
@@ -5059,93 +5059,93 @@
 	"Checkpoints": [
 		{
 			"Tick": 60,
-			"StateHash": "239fbe56ca8899b9"
+			"StateHash": "7cfbc8a06209fc91"
 		},
 		{
 			"Tick": 120,
-			"StateHash": "52fe3da6d6390545"
+			"StateHash": "55fe07d41d2a8572"
 		},
 		{
 			"Tick": 180,
-			"StateHash": "7a12c39fd651e60e"
+			"StateHash": "08519d03d9ce05e5"
 		},
 		{
 			"Tick": 240,
-			"StateHash": "a5f96f0e66539034"
+			"StateHash": "ebd3a28f4f44d9eb"
 		},
 		{
 			"Tick": 300,
-			"StateHash": "7e22412bb540b6e7"
+			"StateHash": "3309551d19a60d71"
 		},
 		{
 			"Tick": 360,
-			"StateHash": "3d547d81ca02a058"
+			"StateHash": "db1596fa36c7f74a"
 		},
 		{
 			"Tick": 420,
-			"StateHash": "51f9f55bb84b0796"
+			"StateHash": "99fb09339a45d80b"
 		},
 		{
 			"Tick": 480,
-			"StateHash": "98e37a4a3975d4b6"
+			"StateHash": "77abcb865d427464"
 		},
 		{
 			"Tick": 540,
-			"StateHash": "d059ba398f246e3a"
+			"StateHash": "7e92ee1017768ad2"
 		},
 		{
 			"Tick": 600,
-			"StateHash": "3784635fdcc27945"
+			"StateHash": "ba029297d49932b4"
 		},
 		{
 			"Tick": 660,
-			"StateHash": "e70dd5c51796d733"
+			"StateHash": "692c761f3d2108cb"
 		},
 		{
 			"Tick": 720,
-			"StateHash": "3b1369040b62ac52"
+			"StateHash": "e1d5461c8916aa82"
 		},
 		{
 			"Tick": 780,
-			"StateHash": "24af7e9d0572a851"
+			"StateHash": "0ccef1544df36196"
 		},
 		{
 			"Tick": 840,
-			"StateHash": "8227ead7d91ed986"
+			"StateHash": "57cf848657f99f66"
 		},
 		{
 			"Tick": 900,
-			"StateHash": "b71401910a03da49"
+			"StateHash": "657da4a290e0fa53"
 		},
 		{
 			"Tick": 960,
-			"StateHash": "bbfa400959ec81fd"
+			"StateHash": "d242079e9bb8aff6"
 		},
 		{
 			"Tick": 1020,
-			"StateHash": "5dacedcaf66f6f52"
+			"StateHash": "577ba51ee90adc50"
 		},
 		{
 			"Tick": 1080,
-			"StateHash": "df8fd0b978f94e71"
+			"StateHash": "67b2fc5492473781"
 		},
 		{
 			"Tick": 1140,
-			"StateHash": "8507930c77f67bc8"
+			"StateHash": "77f25560aac7639a"
 		},
 		{
 			"Tick": 1200,
-			"StateHash": "0687e76d71e96782"
+			"StateHash": "370c20cb6205f772"
 		},
 		{
 			"Tick": 1260,
-			"StateHash": "7b961eef78005e27"
+			"StateHash": "f037144b5218c730"
 		},
 		{
 			"Tick": 1320,
-			"StateHash": "037c17b8faa3a148"
+			"StateHash": "7a544088728fa2cf"
 		}
 	],
 	"FinalTick": 1380,
-	"FinalStateHash": "b76e11108c916030"
+	"FinalStateHash": "82d56b4a04f78563"
 }

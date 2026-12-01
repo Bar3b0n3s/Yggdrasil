@@ -22,7 +22,7 @@
 		"UiImage": 1,
 		"UiText": 1,
 		"ParticleEmitter": 1,
-		"Terrain": 1
+		"Terrain": 2
 	},
 	"Entities": [
 		{
@@ -153,12 +153,20 @@
 							"Tint": [0.16, 0.24, 0.1],
 							"Tiling": 8,
 							"Roughness": 0.95,
-							"Metallic": 0
+							"Metallic": 0,
+							"Triplanar": false,
+							"Surface": "",
+							"Friction": 0.5,
+							"Restitution": 0
 						}
 					],
 					"SplatMap": null,
+					"SplatMap2": null,
 					"ReceiveShadows": true,
-					"LodBias": 1
+					"CastShadows": false,
+					"LodBias": 1,
+					"ShadowLodOffset": 0,
+					"TriplanarSlope": 50
 				}
 			}
 		},

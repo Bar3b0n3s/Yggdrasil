@@ -8,7 +8,7 @@
 	"Parameters": {},
 	"Seed": 1414,
 	"FixedHz": 64,
-	"EngineVersion": "0.10.0",
+	"EngineVersion": "0.11.0",
 	"Config": "Editor",
 	"SaveData": {},
 	"Locale": "fr-CA",
@@ -78,7 +78,7 @@
 				"Hash": "fbb8b35007dc2aa9",
 				"Components": {
 					"Transform": "a1ae873a176f09da",
-					"Terrain": "29c1128e05642f71",
+					"Terrain": "56ea59de60436fff",
 					"TerrainCollider": "09e2020dfade94e3",
 					"Foliage": "750752d25009eb0c"
 				}
@@ -152,7 +152,7 @@
 				"Handle": "ed26cbde37358cb3",
 				"Path": "Assets/Heightfields/Foliage/Foliage.heightfield",
 				"Type": "Heightfield",
-				"Hash": "35c129a2d7df23b5"
+				"Hash": "3089c5c3348e20e2"
 			}
 		]
 	},
@@ -227,41 +227,41 @@
 	"Checkpoints": [
 		{
 			"Tick": 60,
-			"StateHash": "cfc3e03905e1b079"
+			"StateHash": "9c2d1c892f595469"
 		},
 		{
 			"Tick": 120,
-			"StateHash": "6b39899dc04bb04e"
+			"StateHash": "f0f6a6492921bf56"
 		},
 		{
 			"Tick": 180,
-			"StateHash": "7a7514065d240c27"
+			"StateHash": "6651e0785e483829"
 		},
 		{
 			"Tick": 240,
-			"StateHash": "9f3cd4b4725ca5db"
+			"StateHash": "3cbfc1eaba18e8f4"
 		},
 		{
 			"Tick": 300,
-			"StateHash": "232849ea94aa8f29"
+			"StateHash": "0a4288972cdfe2bf"
 		},
 		{
 			"Tick": 360,
-			"StateHash": "b66ca2672bcebd1f"
+			"StateHash": "e7ae4a38d21109c3"
 		},
 		{
 			"Tick": 420,
-			"StateHash": "c2d9304ccb9b632a"
+			"StateHash": "c8b6d335c6905186"
 		},
 		{
 			"Tick": 480,
-			"StateHash": "d6f5b7ea0bdbbccd"
+			"StateHash": "727b0dbd076a9b79"
 		},
 		{
 			"Tick": 540,
-			"StateHash": "a9f88d69fa100743"
+			"StateHash": "0c865fb32c98f2cc"
 		}
 	],
 	"FinalTick": 577,
-	"FinalStateHash": "c6ccb4cd944056c6"
+	"FinalStateHash": "c60486127d19be24"
 }
