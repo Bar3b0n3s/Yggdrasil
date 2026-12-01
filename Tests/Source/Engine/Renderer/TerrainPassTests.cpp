@@ -926,6 +926,57 @@ namespace Engine {
 			CHECK(std::abs(motion.y) < 1e-2f);
 		}
 
+		// M54's Layers8 fix (Docs/Decisions/0074-m54-terrain-for-islands.md): the eight-layer surface samples the base colour
+		// maps in TerrainDepthNormal only where the blended Metallic is above 0, since SceneRoughness reads the base colour only
+		// through F0. A flat terrain seen straight down, its one layer's 1 x 1 base colour map red: drawn by the eight-layer
+		// surface (the layer Triplanar, never steep here), SceneRoughness's word 0 (the prefiltered radiance's multiplier, which
+		// F0 colours, and the roughness) is the four-layer surface's, red with the layer metallic and grey (F0 0.04) without.
+		TEST_CASE("TerrainPass: an eight-layer terrain's prepass writes the four-layer surface's specular inputs, a metallic layer's base colour included"
+			* doctest::test_suite(Test::GpuSuite))
+		{
+			Test::HeadlessGpuFixture gpu;
+			ENGINE_REQUIRE_GPU(gpu);
+			Test::SceneRendererIntegrationFixture fixture(gpu, 64, 64);
+			constexpr AssetHandle RedHandle{ 0x9b30 };
+			fixture.Assets().Publish(HeightfieldHandle, CreateRef<HeightfieldData>(MakeFlatHeightfield(65, 1000)));
+			fixture.Assets().Publish(RedHandle, MakeSplatMap(1, 1, [](uint32_t /*x*/, uint32_t /*y*/)
+			{
+				return glm::u8vec4(230, 26, 26, 255);
+			}));
+			RenderSnapshot snapshot = MakeTerrainSnapshot(fixture, RenderProjection::Orthographic, glm::vec3(16.0f, 20.0f, 16.0f),
+				glm::vec3(16.0f, 0.0f, 16.0f), 60.0f, 8.0f, 32.0f, 4.0f);
+			const AssetHandle red = RedHandle;
+			// Word 0's four bytes at the image's centre: the multiplier's red, green and blue, and the sampled roughness.
+			const auto render = [&gpu, &fixture, &snapshot, red](bool triplanar, float metallic)
+			{
+				snapshot.Terrains.front().Layers = { TerrainLayerItem{
+					.BaseColorMap = red, .Tint = glm::vec3(1.0f), .Tiling = 4.0f, .Roughness = 0.5f, .Metallic = metallic, .Triplanar = triplanar } };
+				snapshot.FrameIndex += 1;
+				fixture.Submit(snapshot);
+				Readback readback(gpu.GetDevice());
+				const Result<Image> roughness = readback.ReadTexture(*fixture.Renderer().GetSceneRoughnessTexture());
+				REQUIRE_MESSAGE(roughness.has_value(), roughness.error().ToString());
+				std::array<uint32_t, 2> words{};
+				std::memcpy(words.data(), roughness->GetRow(32).data() + 32 * sizeof(words), sizeof(words));
+				return glm::ivec4(static_cast<int>(words[0] & 0xFFU), static_cast<int>((words[0] >> 8) & 0xFFU), static_cast<int>((words[0] >> 16) & 0xFFU),
+					static_cast<int>(words[0] >> 24));
+			};
+			const auto checkSame = [](const glm::ivec4& eight, const glm::ivec4& four)
+			{
+				INFO("eight layers (", eight.x, ", ", eight.y, ", ", eight.z, ", ", eight.w, "), four (", four.x, ", ", four.y, ", ", four.z, ", ", four.w, ")");
+				for (glm::length_t channel = 0; channel < 4; ++channel)
+					CHECK(std::abs(eight[channel] - four[channel]) <= 1);
+			};
+			const glm::ivec4 metallicFour = render(false, 1.0f);
+			const glm::ivec4 metallicEight = render(true, 1.0f);
+			CHECK(metallicFour.x > metallicFour.y + 100);
+			checkSame(metallicEight, metallicFour);
+			const glm::ivec4 dielectricFour = render(false, 0.0f);
+			const glm::ivec4 dielectricEight = render(true, 0.0f);
+			CHECK(std::abs(dielectricFour.x - dielectricFour.y) <= 1);
+			checkSame(dielectricEight, dielectricFour);
+		}
+
 		// A terrain's constant buffer or a chunk mesh's buffer that cannot be created (out of memory) leaves that terrain or chunk
 		// out of the render, whose first error is the Gpu one; nothing is kept half-made, so the next render makes and draws them.
 		TEST_CASE("SceneRenderer: a terrain buffer that cannot be created leaves its terrain or chunk out with a Gpu error, and the next render draws them"

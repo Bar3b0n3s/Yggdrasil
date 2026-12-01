@@ -76,11 +76,11 @@ the chassis's forward, local -Z, negative backward), `GetEngineRpm()`, `GetGear(
 `IsShifting()`; per wheel, `VehicleWheel:IsTouching()`, `GetContact()` (the point, the ground's normal and the collider
 entity, three nils in the air: `Physics.GetSurface` reads that collider's friction for dust or skid sounds),
 `GetContactSurface()` (that surface, and on a terrain whose layers name surfaces the layer of the cell under the tyre:
-its 1-based `Layer` and its `Name`, nil in the air), `GetSuspensionLength()` (m), `GetSuspensionForce()` (N), `GetRotation()` (degrees, 0 to 360), `GetSteerAngle()`
-(degrees, positive right), `GetAngularVelocity()` (degrees per second, positive rolling forward) and `GetSlip()` (the
-slip ratio and the slip angle in degrees). They raise "entity has no vehicle in force" for a vehicle that is refused,
-disabled or not made yet, and "physics is unavailable" outside a play session. `physics.vehicleInfo` reports the same
-to an agent (`skills/game-debugging`).
+its 1-based `Layer` and its `Name`, nil in the air), `GetSuspensionLength()` (m), `GetSuspensionForce()` (N),
+`GetRotation()` (degrees, 0 to 360), `GetSteerAngle()` (degrees, positive right), `GetAngularVelocity()` (degrees per
+second, positive rolling forward) and `GetSlip()` (the slip ratio and the slip angle in degrees). They raise "entity has
+no vehicle in force" for a vehicle that is refused, disabled or not made yet, and "physics is unavailable" outside a
+play session. `physics.vehicleInfo` reports the same to an agent (`skills/game-debugging`).
 
 ## Tuning against the numbers
 
