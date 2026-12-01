@@ -9,8 +9,9 @@
 -- - three Surf loops in the Ambience group with RandomStartOffset on the beach, a Drip in the cave with every
 --   AudioSourceEffects field set, a Radio with ReverbSend 0 and a Chime, a non-spatial 5 kHz tone in the Sfx group;
 -- - the Grotto, a Distance anchor (Center (-28, 0, 0), LoadDistance 6, UnloadDistance 8, ActivationDelayTicks 8) whose
---   island (AudioEffects/Grotto.scene) holds the Chamber, a Cave Box of half extents (12, 8, 8) around the Center with a
---   BlendDistance of 1 m, and the Seep, a looping drip with RandomStartOffset.
+--   island (AudioEffects/Grotto.scene) holds the View, a primary camera that placement demotes, the Chamber, a Cave Box
+--   of half extents (12, 8, 8) around the Center with a BlendDistance of 1 m, and the Seep, a looping drip with
+--   RandomStartOffset.
 -- Each case starts the scene afresh (Isolation "Case"). Test runs pull the mix by simulation time, 48000 / 64 = 750 frames
 -- per tick, and Test.GetAudioSource reads a source's voice now: right after a start, at its start frame.
 local Support = require("../Api/Support")

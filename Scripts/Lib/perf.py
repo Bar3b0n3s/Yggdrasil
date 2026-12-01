@@ -83,7 +83,7 @@ PERF_REPORT_NAME = "Perf.json"
 # brief S07's "its cost at 1080p measured", Docs/Decisions/0071-m52-camera-targets-and-render-layers.md decision 3M,
 # whose CPU time has none; M56's cost of every effect on a mix of 64 voices, about 3 % of a 15.6 ms tick, the Skerries
 # brief S09's cost of the effects, Docs/Decisions/0076-m56-audio-effects-and-ambience.md decision 3L, whose baseline
-# without effects has none). Exceeding one is a warning.
+# (64 voices, the always-on reverb processing their default sends at wet 0) has none). Exceeding one is a warning.
 BUDGETS = {"playCopy/1000Entities": 30.0, "fog/Fog/gpuCostMs": 0.5, "navigation/150Agents/tickMs": 8.0,
            "reflections/Mirrors3/gpuMs": 2.0, "staticScenery/20000Entities/cpuMs": 2.0, "sky/Static/gpuMs": 0.3,
            "sky/Turning/gpuMs": 0.6, "lod/Forest/gpuMs": 3.0, "water/Ocean/gpuMs": 1.0, "water/Underwater/gpuMs": 0.3,

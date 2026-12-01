@@ -8388,7 +8388,7 @@
 		},
 		{
 			"Path": "Assets/Tests/AudioEffects/AudioEffects.test.luau",
-			"XXH64": "53d7d4eb5446e008",
+			"XXH64": "2876de3d064cb683",
 			"Method": "script.write",
 			"RequestId": 14,
 			"Client": "batch",

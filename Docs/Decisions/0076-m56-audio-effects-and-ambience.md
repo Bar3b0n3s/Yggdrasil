@@ -137,7 +137,7 @@ One builder, on `milestone/m56` in `D:/Engine/.claude/worktrees/m56`, works the 
 **K. Validation.** No code: the registry's ranges, the two type rules (`LowPass`/`HighPass` below 10 Hz; none else) and `.Requires` cover every authored value. `AUDIO_NO_LISTENER` stays about spatial sources.
 
 **L. Perf** (`Scripts/Perf.py`, `Scripts/Lib/perf.py`, warning-only), a capture part `audio` appended after `foliage` (`Perf.py:191`), the first of phase 10's parts, over the setup's Perf.py; CPU only, so ADR 0073's GPU-state rule does not apply: its metrics go through the setup's `cpu_metric` (`look_metric`'s new name; the builder re-reads the setup's `Scripts/Perf.py` and `Scripts/Lib/perf.py` on the fork base, UNVERIFIED until `p10s-perf` lands). A generated `Assets/Perf/Audio64.scene` (64 looping spatial sources on a 48 kHz `.sfx` clip, a listener inside a `Cave` zone) in a lockstep `--renderer none` editor; a new profiler zone `AudioEngine::Pull` (compiled out in Dist):
-- `audio/Voices64/pullMs`, no budget: the zone's median per tick with no effects (the baseline, M43's twin precedent);
+- `audio/Voices64/pullMs`, no budget: the zone's median per tick without an `AudioSourceEffects`, a zone or a group filter (the baseline, M43's twin precedent; the default mix sends Sfx and Ambience at 1 and the always-on reverb processes those sends at wet 0, decision 3D, so the baseline includes them);
 - `audio/Effects64/pullCostMs`, budget 0.5 ms (about 3 % of a 15.6 ms tick; UNVERIFIED until W56.3 measures it): every voice filtered with a send, every group filtered, the reverb at its Cave wet; each pull less the median of the baseline's pulls, in `fog/Fog/gpuCostMs`'s cost form: what the per-voice filters, the group filters and the Cave's wet add over the always-on reverb at wet 0, whose own cost is in `audio/Voices64/pullMs` (the baseline sends Sfx and Ambience at 1 by the default mix, and the reverb processes at wet 0, decision 3D: the lead keeps it so, the cost every game pays) (amended in W56.3 by the lead's decision, ledger amendment `7c85f282`: the pull of 64 voices alone measured 0.548 ms, above a 0.5 ms budget on the whole pull; the W56.3 record).
 
 **M. FeatureTest and Python** (IdSeed 5301 in M56's block 5300-5399, phase 10's ledger's blocks by milestone number; the scaffold listed after M55's, second in the train order; every gate in each mode the feature supports):
@@ -610,8 +610,10 @@ lead's budget decision (ledger amendment `7c85f282`: `audio/Effects64/pullCostMs
    chime plays on (the `Sfx` volume read 1, a capture above 0), then stops the chime and finds silence.
 6. **nit:** `test_audio.py` checks the Music send the session set is restored too.
 7. **nit:** `Grotto.scene` has a primary `Camera` on a `View` entity, as M50's islands do; placement demotes it, so
-   FeatureTest's validation gains no `SCENE_NO_PRIMARY_CAMERA` or `AUDIO_NO_LISTENER`. The new entity takes an id from
-   the scaffold's seed, so `AudioEffects.scene`'s later ids moved (the scene and its `.meta`); no replay moved.
+   FeatureTest's validation gains no `SCENE_NO_PRIMARY_CAMERA` or `AUDIO_NO_LISTENER`. The new entity takes the next id
+   IdSeed 5301 draws, so every id the scaffold draws after it moved: `Grotto.scene`'s `Chamber` and `Seep`, both scenes'
+   `.meta` handles (and with `Grotto.scene`'s the anchor's `SubScene.Scene`), `AudioEffects.scene`'s entities and the
+   suite's `.meta` handle; no replay moved. The suite's header names the `View` (the last-fixes recheck's finding 4).
 8. **nit:** the Roadmap's accepted limits name the streamed offset as Backlog §6 does.
 9. **nit:** `test_perf.py`'s comment names the sustain its assertion checks.
 
