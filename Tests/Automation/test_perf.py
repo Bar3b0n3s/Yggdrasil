@@ -490,6 +490,57 @@ class PerfTests(unittest.TestCase):
         for boat in boats:
             self.assertEqual(boat["params"]["components"]["RigidBody"]["Type"], "Dynamic")
 
+    def test_the_animation_part_walks_100_rigs_on_a_slope_with_and_without_their_animator_iks(self) -> None:
+        """M57 (Docs/Decisions/0077-m57-ik-and-additive-layers.md decision 3L): the animation part's two scenes, its two
+        metrics and its one budget."""
+        self.assertEqual(Perf.CAPTURE_PARTS[9:11], ("audio", "animation"))
+        self.assertEqual(perf.BUDGETS[Perf.ANIMATION_IK_METRIC], 2.0)
+        self.assertNotIn(Perf.ANIMATION_PLAIN_METRIC, perf.BUDGETS)
+        for solving in (False, True):
+            ops = Perf.animation_ops(solving)
+            rigs = [op for op in ops if op["method"] == "prefab.instantiate"]
+            updates = [op for op in ops if op["method"] == "entity.update"]
+            self.assertEqual(len(rigs), Perf.ANIMATION_CHARACTERS)
+            self.assertEqual(len(updates), Perf.ANIMATION_CHARACTERS)
+            self.assertEqual(len(Perf.batches(ops)), 1)
+            # Every instance comes before the updates of the Armatures it makes.
+            self.assertLess(max(ops.index(op) for op in rigs), min(ops.index(op) for op in updates))
+            solved = [op for op in updates if "AnimatorIk" in op["params"]["components"]]
+            self.assertEqual(len(solved), Perf.ANIMATION_CHARACTERS if solving else 0)
+            for op in updates:
+                layers = op["params"]["components"]["Animator"]["Layers"]
+                self.assertEqual([layer["Clip"] for layer in layers], [Perf.ANIMATION_WALK])
+            # Each rig's soles on the slope: its height is tan(30 degrees) times its x.
+            for op in rigs:
+                x, y, _ = op["params"]["transform"]["Translation"]
+                self.assertAlmostEqual(y, x * Perf.ANIMATION_SLOPE_RISE, places=3)
+
+    def test_the_animation_part_keeps_both_metrics_when_its_profiler_capture_fails(self) -> None:
+        # W57.3's review: the solving pass's zone is printed from a profiler capture of its own, whose failure is one
+        # warning under the zone's name and costs neither metric.
+        class FakeEditor:
+            def __init__(self) -> None:
+                self.calls: list[str] = []
+
+            def call(self, method: str, params: dict[str, Any], timeout: float) -> dict[str, Any]:
+                self.calls.append(method)
+                if method == "play.step":
+                    return {"ticks": params["ticks"]}
+                if method == "profiler.capture":
+                    raise engine_client.EngineError(method, -32000, "the profiler is busy", {})
+                return {}
+
+        capture = Perf.Capture(Console(json_mode=True), engine_client, "none")
+        editor = FakeEditor()
+        capture.animation(editor)
+        self.assertEqual([metric.name for metric in capture.metrics],
+                         [Perf.ANIMATION_IK_METRIC, Perf.ANIMATION_PLAIN_METRIC])
+        self.assertEqual(len(capture.warnings), 1)
+        self.assertIn(Perf.ANIMATION_PASS_ZONE, capture.warnings[0])
+        self.assertIn("the profiler is busy", capture.warnings[0])
+        # Both sessions and the profiled one are stopped.
+        self.assertEqual(editor.calls.count("play.start"), editor.calls.count("play.stop"))
+
     def test_the_water_look_sums_the_surfaces_rows_and_the_underwater_row_of_a_generated_sea(self) -> None:
         """M47 (Docs/Decisions/0065-m47-water.md decision 3): water/Ocean/gpuMs sums the WaterRefraction and Water rows,
         water/Underwater/gpuMs is the Underwater row; budgets 1.0 and 0.3 ms."""
@@ -1079,7 +1130,7 @@ class PerfTests(unittest.TestCase):
         # instance in every cell of each layer's grid (about S04's 20,000 grass, 2,000 trees and 4,000 rocks), under
         # a gale and a shadowed sun; its CPU budget 1 ms, its GPU budget (the DepthNormal, Shadows and ForwardOpaque
         # rows) 3 ms.
-        self.assertEqual(Perf.CAPTURE_PARTS[8], "foliage")
+        self.assertEqual(Perf.CAPTURE_PARTS[7:9], ("subScenes", "foliage"))
         self.assertEqual(perf.BUDGETS[Perf.FOLIAGE_CPU_METRIC], 1.0)
         self.assertEqual(perf.BUDGETS[Perf.FOLIAGE_GPU_METRIC], 3.0)
         self.assertEqual(Perf.FOLIAGE_PASSES, Perf.FOREST_PASSES)
@@ -1109,7 +1160,7 @@ class PerfTests(unittest.TestCase):
         # 48 kHz clip around a listener, alternately in Sfx and Ambience; the effects scene gives each voice an
         # AudioSourceEffects and puts the listener inside a Cave zone. The baseline has no budget; the effects' cost
         # (each pull with them less the baseline's median, as fog/Fog/gpuCostMs) 0.5 ms.
-        self.assertEqual(Perf.CAPTURE_PARTS[-1], "audio")
+        self.assertEqual(Perf.CAPTURE_PARTS[9], "audio")
         self.assertNotIn(Perf.AUDIO_VOICES_METRIC, perf.BUDGETS)
         self.assertEqual(Perf.AUDIO_EFFECTS_METRIC, "audio/Effects64/pullCostMs")
         self.assertEqual(perf.BUDGETS[Perf.AUDIO_EFFECTS_METRIC], 0.5)

@@ -249,6 +249,8 @@ return true
 				// M23 (Docs/Decisions/0034-m23-contract.md decision 31): the pose of the last AnimationSystem phase (none here).
 				{ "Animator.GetJointTransform", "assert(holders.Animator.Animator:GetJointTransform(\"Hips\") == nil)" },
 				{ "Animator.GetRootMotion", "assert(holders.Animator.Animator:GetRootMotion() == vector.zero)" },
+				// M57 (Docs/Decisions/0077-m57-ik-and-additive-layers.md decision 3I): the holder's Animator has no Skeleton.
+				{ "Animator.GetJointNames", "assert(#holders.Animator.Animator:GetJointNames() == 0)" },
 				// M26 (Docs/Decisions/0037-m26-contract.md decision 26): the particles of the last Particles phase (none here).
 				{ "ParticleEmitter.GetParticleCount", "assert(holders.ParticleEmitter.ParticleEmitter:GetParticleCount() == 0)" },
 				// M26 (Docs/Decisions/0037-m26-contract.md decision 26): the surface of a terrain without a loaded heightfield.
@@ -359,6 +361,10 @@ return true
 				{ "Animator.Play", "holders.Animator.Animator:Play(1, nil)" },
 				{ "Animator.SetWeight", "holders.Animator.Animator:SetWeight(1, 0.5)" },
 				{ "SkinnedMesh.SetMorphWeight", "holders.SkinnedMesh.SkinnedMesh:SetMorphWeight(\"Smile\", 0.5)" },
+				// M57 (Docs/Decisions/0077-m57-ik-and-additive-layers.md decision 3I).
+				{ "AnimatorIk.SetLimbTarget", "holders.AnimatorIk.AnimatorIk:SetLimbTarget(1, vector.zero)" },
+				{ "AnimatorIk.SetLimbWeight", "holders.AnimatorIk.AnimatorIk:SetLimbWeight(1, 0.5)" },
+				{ "AnimatorIk.SetLookAt", "holders.AnimatorIk.AnimatorIk:SetLookAt(vector.zero)" },
 				// M26 (Docs/Decisions/0037-m26-contract.md decision 26).
 				{ "ParticleEmitter.Emit", "holders.ParticleEmitter.ParticleEmitter:Emit(1)" },
 				{ "ParticleEmitter.Clear", "holders.ParticleEmitter.ParticleEmitter:Clear()" },

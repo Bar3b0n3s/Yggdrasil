@@ -7,10 +7,13 @@
 #include "Engine/Asset/SkeletonData.h"
 #include "Engine/Core/Time.h"
 #include "Engine/Scene/AnimationSystem.h"
+#include "Engine/Scene/Components/AnimationPoseComponent.h"
 #include "Engine/Scene/Components/AnimatorComponent.h"
+#include "Engine/Scene/Components/AnimatorIkComponent.h"
 #include "Engine/Scene/Components/MeshRendererComponent.h"
 #include "Engine/Scene/Components/ScriptComponent.h"
 #include "Engine/Scene/Components/SkinnedMeshComponent.h"
+#include "Engine/Scene/Components/TransformComponent.h"
 #include "Engine/Scene/Entity.h"
 #include "Engine/Scene/PhysicsSystem.h"
 #include "Engine/Scene/Scene.h"
@@ -38,6 +41,17 @@ namespace Engine {
 
 		const AssetHandle SkeletonHandle(0x5ce1e70000000011);
 		const AssetHandle WalkHandle(0xa41c000000000011);
+		// M57: an arm of three joints (a shoulder 1.4 m up, an elbow and a hand 0.3 m below each), for the AnimatorIk's helpers.
+		const AssetHandle ArmHandle(0x5ce1e70000000012);
+
+		void PublishArm(Test::InMemoryAssetManager& assets)
+		{
+			Ref<SkeletonData> arm = CreateRef<SkeletonData>();
+			arm->Joints.push_back({ .Name = "Shoulder", .Translation = { 0.0f, 1.4f, 0.0f } });
+			arm->Joints.push_back({ .Name = "Elbow", .Parent = 0, .Translation = { 0.0f, -0.3f, 0.0f } });
+			arm->Joints.push_back({ .Name = "Hand", .Parent = 1, .Translation = { 0.0f, -0.3f, 0.0f } });
+			assets.Publish(ArmHandle, arm, "Assets/Models/Arm.gltf");
+		}
 
 		void PublishRig(Test::InMemoryAssetManager& assets)
 		{
@@ -136,6 +150,12 @@ return Script.Define("EventFields", T)
 			Entity bare = scene.CreateEntity("Bare");
 			bare.AddComponent<MeshRendererComponent>();
 			bare.AddComponent<SkinnedMeshComponent>();
+			// M57 (decision 3I): an AnimatorIk with one limb, for its helpers' coverage.
+			Entity rigger = scene.CreateEntity("Rigger");
+			rigger.AddComponent<AnimatorComponent>(AnimatorComponent{ .Skeleton = TypedAssetHandle<AssetType::Skeleton>(SkeletonHandle) });
+			AnimatorIkComponent ik;
+			ik.Limbs = { AnimatorIkLimb{ .Root = "Hips", .Mid = "Hips", .Tip = "Hips", .Weight = 0.0f } };
+			rigger.AddComponent<AnimatorIkComponent>(ik);
 			REQUIRE(fixture.Start());
 
 			// Play replaces a layer's clip and time and keeps its Speed, Weight and Loop; a layer 0, a gap and a negative
@@ -163,6 +183,20 @@ local position, rotation = animator:GetJointTransform("Hips")
 assert(position == nil and rotation == nil)
 local moved, turned = animator:GetRootMotion()
 assert(moved == vector.zero and turned.w == 1)
+return true
+)");
+
+			// M57: GetJointNames lists the Skeleton's joints; the AnimatorIk's helpers write its limb and its look.
+			CheckAnimationScript(fixture, R"(
+local rigger = Scene.FindByName("Rigger")
+local names = rigger.Animator:GetJointNames()
+assert(#names == 1 and names[1] == "Hips")
+local ik = rigger.AnimatorIk
+ik:SetLimbTarget(1, vector.create(0, 1, 0))
+ik:SetLimbWeight(1, 0.5, 0.25)
+ik:SetLookAt(vector.create(0, 2, 3), 0.5)
+assert(ik.Limbs[1].Position == vector.create(0, 1, 0) and ik.Limbs[1].Weight == 0.5 and ik.Limbs[1].RotationWeight == 0.25)
+assert(ik.LookAt.Position == vector.create(0, 2, 3) and ik.LookAt.Weight == 0.5)
 return true
 )");
 
@@ -300,6 +334,213 @@ local moved, turned = animator:GetRootMotion()
 assert(math.abs(moved.z - 0.5) < 1e-4, "the extracted delta of a quarter second's walk")
 return true
 )");
+			CHECK(fixture.Errors.empty());
+		}
+
+		// M57 (Docs/Decisions/0077-m57-ik-and-additive-layers.md decision 3A; the risk "A silent reset of Additive"): Play and
+		// SetWeight write the whole Layers array, each layer built field by field, so both keep an Additive layer additive and
+		// leave a plain one plain; the layer Play appends is not additive.
+		TEST_CASE("ScriptAnimation: Play and SetWeight keep a layer's Additive")
+		{
+			Test::ScriptTestFixture fixture({ .TestMode = true });
+			Scene& scene = fixture.GetScene();
+			PublishRig(fixture.GetAssetManager());
+			Entity hero = scene.CreateEntity("Hero");
+			hero.AddComponent<AnimatorComponent>(AnimatorComponent{ .Skeleton = TypedAssetHandle<AssetType::Skeleton>(SkeletonHandle),
+				.Layers = { AnimatorLayer{ .Clip = TypedAssetHandle<AssetType::AnimationClip>(WalkHandle) },
+					AnimatorLayer{ .Clip = TypedAssetHandle<AssetType::AnimationClip>(WalkHandle), .Weight = 0.5f, .Additive = true } } });
+			REQUIRE(fixture.Start());
+
+			CheckAnimationScript(fixture, R"(
+local animator = Scene.FindByName("Hero").Animator
+local walk = animator.Layers[1].Clip
+assert(animator.Layers[1].Additive == false and animator.Layers[2].Additive == true)
+animator:Play(2, walk, 0.25)
+assert(animator.Layers[2].Additive == true and animator.Layers[2].Time == 0.25 and animator.Layers[2].Weight == 0.5)
+animator:SetWeight(2, 0.75)
+assert(animator.Layers[2].Additive == true and animator.Layers[2].Weight == 0.75)
+animator:SetWeight(1, 0.5)
+animator:Play(1, walk, 0.5)
+assert(animator.Layers[1].Additive == false and animator.Layers[2].Additive == true)
+animator:Play(3, walk)
+assert(#animator.Layers == 3 and animator.Layers[3].Additive == false)
+local layers = animator.Layers
+layers[1].Additive = true
+animator.Layers = layers
+animator:SetWeight(3, 0.25)
+assert(animator.Layers[1].Additive == true and animator.Layers[2].Additive == true and animator.Layers[3].Additive == false)
+return true
+)");
+			const std::vector<AnimatorLayer>& layers = hero.GetComponent<AnimatorComponent>().Layers;
+			REQUIRE(layers.size() == 3);
+			CHECK(layers[0].Additive);
+			CHECK(layers[1].Additive);
+			CHECK_FALSE(layers[2].Additive);
+			CHECK(fixture.Errors.empty());
+		}
+
+		// M57 (the W57.1 review's finding 5, the lead's decision; ledger amendment 02cfbf2b): a script written before Additive
+		// existed, which builds a layer table without it, still runs: the member it leaves out takes its default (false), the
+		// write goes through and the Animator plays the layer. Strict type-checking still asks for the member, which the games
+		// take as a correction.
+		TEST_CASE("ScriptAnimation: a layer table without Additive takes false and plays")
+		{
+			Test::ScriptTestFixture fixture({ .TestMode = true });
+			Scene& scene = fixture.GetScene();
+			PublishRig(fixture.GetAssetManager());
+			Entity hero = scene.CreateEntity("Hero");
+			hero.AddComponent<AnimatorComponent>(AnimatorComponent{ .Skeleton = TypedAssetHandle<AssetType::Skeleton>(SkeletonHandle),
+				.Layers = { AnimatorLayer{ .Clip = TypedAssetHandle<AssetType::AnimationClip>(WalkHandle), .Additive = true } } });
+			REQUIRE(fixture.Start());
+			CheckAnimationScript(fixture, R"(
+local animator = Scene.FindByName("Hero").Animator
+local walk = animator.Layers[1].Clip
+animator.Layers = { { Clip = walk, Time = 0, Speed = 1, Weight = 1, Loop = true } }
+assert(#animator.Layers == 1 and animator.Layers[1].Additive == false and animator.Layers[1].Clip == walk)
+return true
+)");
+			CHECK_FALSE(hero.GetComponent<AnimatorComponent>().Layers[0].Additive);
+			Result<Scope<AnimationSystem>> system =
+				AnimationSystem::Create({ .RuntimeScene = &scene, .Assets = &fixture.GetAssetManager() });
+			REQUIRE_MESSAGE(system.has_value(), system.error().ToString());
+			TransformSystem::Update(scene);
+			(*system)->Step(SimStep::FromTick(0, 0.25));
+			CHECK(hero.GetComponent<AnimatorComponent>().Layers[0].Time == 0.25f);
+			CHECK(hero.HasComponent<AnimationPoseComponent>());
+			CHECK(fixture.Errors.empty());
+		}
+
+		// M57 (Docs/Decisions/0077-m57-ik-and-additive-layers.md decision 3I): GetJointNames loads the Skeleton through the
+		// host's asset service, so it lists its joints in joint order before any pose; a null Skeleton lists none; a Skeleton that
+		// does not load, or an asset of another type, raises an error naming it.
+		TEST_CASE("ScriptAnimation: GetJointNames lists the Skeleton's joints in joint order")
+		{
+			Test::ScriptTestFixture fixture({ .TestMode = true });
+			Scene& scene = fixture.GetScene();
+			PublishRig(fixture.GetAssetManager());
+			PublishArm(fixture.GetAssetManager());
+			scene.CreateEntity("Arm").AddComponent<AnimatorComponent>(
+				AnimatorComponent{ .Skeleton = TypedAssetHandle<AssetType::Skeleton>(ArmHandle) });
+			scene.CreateEntity("Empty").AddComponent<AnimatorComponent>();
+			scene.CreateEntity("Missing").AddComponent<AnimatorComponent>(
+				AnimatorComponent{ .Skeleton = TypedAssetHandle<AssetType::Skeleton>(AssetHandle(0x404404)) });
+			scene.CreateEntity("Wrong").AddComponent<AnimatorComponent>(
+				AnimatorComponent{ .Skeleton = TypedAssetHandle<AssetType::Skeleton>(WalkHandle) });
+			REQUIRE(fixture.Start());
+			CheckAnimationScript(fixture, R"(
+local names = Scene.FindByName("Arm").Animator:GetJointNames()
+assert(#names == 3 and names[1] == "Shoulder" and names[2] == "Elbow" and names[3] == "Hand")
+assert(#Scene.FindByName("Empty").Animator:GetJointNames() == 0)
+local loaded, missing = pcall(function() return Scene.FindByName("Missing").Animator:GetJointNames() end)
+assert(not loaded and string.find(tostring(missing), "Animator:GetJointNames", 1, true))
+assert(not pcall(function() return Scene.FindByName("Wrong").Animator:GetJointNames() end))
+return true
+)");
+			CHECK(fixture.Errors.empty());
+		}
+
+		// M57 (decision 3I): the helpers write whole fields through the reflected path, keeping every member they do not name
+		// (the limb's names and Pole, the look's axes), and the next AnimationSystem step solves what they wrote: the hand on
+		// the ball (an Entity), then on a world point (a vector, with a rotation), then animated at weight 0; the look's target,
+		// point and weight. A limb out of range, a grounded limb's target, a weight outside [0, 1], an entity that is not alive and
+		// a write of the read-only state are refused, leaving the component as it was.
+		TEST_CASE("ScriptAnimation: SetLimbTarget, SetLimbWeight and SetLookAt write what the next solve reads, and bad arguments are refused")
+		{
+			Test::ScriptTestFixture fixture({ .TestMode = true });
+			Scene& scene = fixture.GetScene();
+			PublishArm(fixture.GetAssetManager());
+			Entity ball = scene.CreateEntity("Ball");
+			ball.Patch<TransformComponent>([](TransformComponent& transform)
+			{
+				transform.Translation = glm::vec3(0.2f, 1.0f, 0.3f);
+			});
+			Entity reacher = scene.CreateEntity("Reacher");
+			reacher.AddComponent<AnimatorComponent>(AnimatorComponent{ .Skeleton = TypedAssetHandle<AssetType::Skeleton>(ArmHandle) });
+			AnimatorIkComponent ik;
+			ik.Limbs = { AnimatorIkLimb{
+							 .Root = "Shoulder", .Mid = "Elbow", .Tip = "Hand", .Pole = glm::vec3(0.0f, 0.0f, -1.0f), .Weight = 0.0f },
+				AnimatorIkLimb{ .Root = "Shoulder", .Mid = "Elbow", .Tip = "Hand", .Weight = 0.0f, .Ground = true } };
+			ik.LookAt.Forward = glm::vec3(1.0f, 0.0f, 0.0f);
+			ik.LookAt.Up = glm::vec3(0.0f, 0.0f, 1.0f);
+			reacher.AddComponent<AnimatorIkComponent>(ik);
+			static_cast<void>(scene.CreateEntity("Doomed"));
+			REQUIRE(fixture.Start());
+			Result<Scope<AnimationSystem>> system =
+				AnimationSystem::Create({ .RuntimeScene = &scene, .Assets = &fixture.GetAssetManager() });
+			REQUIRE_MESSAGE(system.has_value(), system.error().ToString());
+			const auto step = [&scene, &system](uint64_t tick)
+			{
+				TransformSystem::Update(scene);
+				(*system)->Step(SimStep::FromTick(tick, 1.0 / 60.0));
+				TransformSystem::Update(scene);
+			};
+
+			CheckAnimationScript(fixture, R"(
+local ik = Scene.FindByName("Reacher").AnimatorIk
+ik:SetLimbTarget(1, Scene.FindByName("Ball"))
+ik:SetLimbWeight(1, 1)
+local limb = ik.Limbs[1]
+assert(limb.Target == Scene.FindByName("Ball") and limb.Position == vector.zero and limb.Weight == 1)
+assert(limb.Root == "Shoulder" and limb.Tip == "Hand" and limb.Pole == vector.create(0, 0, -1) and limb.RotationWeight == 0)
+return true
+)");
+			step(0);
+			CheckAnimationScript(fixture, R"(
+local position = Scene.FindByName("Reacher").Animator:GetJointTransform("Hand")
+assert(vector.magnitude(position - vector.create(0.2, 1, 0.3)) < 1e-4)
+local ik = Scene.FindByName("Reacher").AnimatorIk
+ik:SetLimbTarget(1, vector.create(-0.25, 1.1, 0.2), Quat.FromEuler(0, 90, 0))
+ik:SetLimbWeight(1, 1, 1)
+assert(ik.Limbs[1].Target == nil and ik.Limbs[1].Position == vector.create(-0.25, 1.1, 0.2) and ik.Limbs[1].RotationWeight == 1)
+return true
+)");
+			step(1);
+			CheckAnimationScript(fixture, R"(
+local animator = Scene.FindByName("Reacher").Animator
+local position, rotation = animator:GetJointTransform("Hand")
+assert(vector.magnitude(position - vector.create(-0.25, 1.1, 0.2)) < 1e-4)
+local turned = rotation * vector.create(0, 0, 1)
+assert(vector.magnitude(turned - vector.create(1, 0, 0)) < 1e-3)
+Scene.FindByName("Reacher").AnimatorIk:SetLimbWeight(1, 0)
+return true
+)");
+			step(2);
+			CheckAnimationScript(fixture, R"(
+local position = Scene.FindByName("Reacher").Animator:GetJointTransform("Hand")
+assert(vector.magnitude(position - vector.create(0, 0.8, 0)) < 1e-4)
+local ik = Scene.FindByName("Reacher").AnimatorIk
+ik:SetLookAt(Scene.FindByName("Ball"))
+assert(ik.LookAt.Target == Scene.FindByName("Ball") and ik.LookAt.Position == vector.zero and ik.LookAt.Weight == 1)
+ik:SetLookAt(nil)
+assert(ik.LookAt.Target == Scene.FindByName("Ball") and ik.LookAt.Weight == 0)
+ik:SetLookAt(vector.create(1, 2, 3), 0.5)
+assert(ik.LookAt.Target == nil and ik.LookAt.Position == vector.create(1, 2, 3) and ik.LookAt.Weight == 0.5)
+assert(ik.LookAt.Forward == vector.create(1, 0, 0) and ik.LookAt.Up == vector.create(0, 0, 1))
+return true
+)");
+			// The refusals, each before any write.
+			CheckAnimationScript(fixture, R"(
+local ik = Scene.FindByName("Reacher").AnimatorIk
+local doomed = Scene.FindByName("Doomed")
+doomed:Destroy()
+assert(not pcall(function() ik:SetLookAt(doomed) end))
+assert(not pcall(function() ik:SetLimbTarget(1, doomed) end))
+assert(not pcall(function() ik:SetLimbTarget(0, vector.zero) end))
+assert(not pcall(function() ik:SetLimbTarget(3, vector.zero) end))
+assert(not pcall(function() ik:SetLimbTarget(2, vector.zero) end))
+assert(not pcall(function() ik:SetLimbTarget(1, 42) end))
+assert(not pcall(function() ik:SetLimbWeight(1, 1.5) end))
+assert(not pcall(function() ik:SetLimbWeight(1, 0.5, -1) end))
+assert(not pcall(function() ik:SetLimbWeight(5, 0.5) end))
+assert(not pcall(function() ik:SetLookAt(vector.zero, 2) end))
+assert(not pcall(function() ik:SetLookAt("Ball") end))
+assert(not pcall(function() ik.PelvisOffset = -0.1 end))
+assert(not pcall(function() ik.LookDirection = vector.create(0, 0, 1) end))
+assert(ik.Limbs[1].Weight == 0 and ik.Limbs[1].Target == nil and ik.LookAt.Weight == 0.5)
+return true
+)");
+			CHECK(reacher.GetComponent<AnimatorIkComponent>().LookAt.Weight == 0.5f);
+			CHECK(reacher.GetComponent<AnimatorIkComponent>().Limbs[1].Ground);
 			CHECK(fixture.Errors.empty());
 		}
 

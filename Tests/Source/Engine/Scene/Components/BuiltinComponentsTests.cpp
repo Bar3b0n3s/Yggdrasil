@@ -50,9 +50,10 @@ namespace Engine {
 			// (Docs/Decisions/0069-m50-island-scenes-in-one-world.md decision 3A) 74, then M51's NavLink
 			// (Docs/Decisions/0070-m51-tiled-navigation.md decision 3D) 75, then M49's Foliage (Docs/Decisions/0068-m49-scatter.md
 			// decision 3B) 76, then M52's CameraTarget, CameraLayers, RenderLayer and UiRawImage
-			// (Docs/Decisions/0071-m52-camera-targets-and-render-layers.md decision 3A) 80, then M56's AudioSourceEffects and
-			// AudioReverbZone (Docs/Decisions/0076-m56-audio-effects-and-ambience.md decision 3F) 82.
-			static_assert(BuiltinComponents::Size == 82);
+			// (Docs/Decisions/0071-m52-camera-targets-and-render-layers.md decision 3A) 80; phase 10's in train order: M56's
+			// AudioSourceEffects and AudioReverbZone (Docs/Decisions/0076-m56-audio-effects-and-ambience.md decision 3F) 82,
+			// then M57's AnimatorIk (Docs/Decisions/0077-m57-ik-and-additive-layers.md decision 3C) 83.
+			static_assert(BuiltinComponents::Size == 83);
 			size_t count = 0;
 			ForEachType(BuiltinComponents{}, [&count]<typename T>()
 			{
@@ -545,6 +546,8 @@ namespace Engine {
 			CHECK(layer.Speed == 1.0f);
 			CHECK(layer.Weight == 1.0f);
 			CHECK(layer.Loop);
+			// M57 (Docs/Decisions/0077-m57-ik-and-additive-layers.md decision 3A).
+			CHECK_FALSE(layer.Additive);
 
 			CHECK(SkinnedMeshComponent{}.MorphWeights.empty());
 
@@ -553,6 +556,39 @@ namespace Engine {
 			CHECK(attachment.Bone.empty());
 			CHECK(attachment.Offset == glm::vec3(0.0f));
 			CHECK(attachment.Rotation == glm::quat(1.0f, 0.0f, 0.0f, 0.0f));
+
+			// M57 (Docs/Decisions/0077-m57-ik-and-additive-layers.md decision 3C).
+			const AnimatorIkComponent ik;
+			CHECK(ik.Limbs.empty());
+			CHECK(ik.PelvisOffset == 0.0f);
+			CHECK(ik.LookDirection == glm::vec3(0.0f));
+			const AnimatorIkLimb limb;
+			CHECK(limb.Root.empty());
+			CHECK_FALSE(limb.Target.IsValid());
+			CHECK(limb.Position == glm::vec3(0.0f));
+			CHECK(limb.Rotation == glm::quat(1.0f, 0.0f, 0.0f, 0.0f));
+			CHECK(limb.Pole == glm::vec3(0.0f));
+			CHECK(limb.Weight == 1.0f);
+			CHECK(limb.RotationWeight == 0.0f);
+			CHECK_FALSE(limb.Ground);
+			CHECK(ik.LookAt.Head.empty());
+			CHECK(ik.LookAt.Forward == glm::vec3(0.0f, 0.0f, 1.0f));
+			CHECK(ik.LookAt.Up == glm::vec3(0.0f, 1.0f, 0.0f));
+			CHECK(ik.LookAt.MaxYaw == 70.0f);
+			CHECK(ik.LookAt.MaxPitch == 40.0f);
+			CHECK(ik.LookAt.EyeMaxAngle == 25.0f);
+			CHECK(ik.LookAt.NeckShare == 0.4f);
+			CHECK(ik.LookAt.TurnSpeed == 0.0f);
+			CHECK(ik.LookAt.Weight == 1.0f);
+			CHECK(ik.Ground.Pelvis.empty());
+			CHECK(ik.Ground.Layers.empty());
+			CHECK(ik.Ground.ProbeAbove == 0.5f);
+			CHECK(ik.Ground.ProbeBelow == 0.75f);
+			CHECK(ik.Ground.FootHeight == 0.08f);
+			CHECK(ik.Ground.MaxPelvisDrop == 0.4f);
+			CHECK(ik.Ground.PelvisSpeed == 1.6f);
+			CHECK(ik.Ground.AlignToSlope == 1.0f);
+			CHECK(ik.Ground.Weight == 1.0f);
 		}
 
 		// M26 (C26.1, Docs/Decisions/0037-m26-contract.md decisions 4, 5 and 20).
@@ -881,6 +917,8 @@ namespace Engine {
 				"SkinnedMesh",
 				// M41 (Docs/Decisions/0058-m41-bone-attachments.md decision 3): in Animation, after SkinnedMesh.
 				"BoneAttachment",
+				// M57 (Docs/Decisions/0077-m57-ik-and-additive-layers.md decision 3C): in Animation, after BoneAttachment.
+				"AnimatorIk",
 				// M26 (Docs/Decisions/0037-m26-contract.md decision 4): ADR 0028's phase-3 ledger's categories after Animation,
 				// Particles, Probes and Terrain in that order. M33's ParticleLook follows the emitter (Docs/Decisions/0048-m33-particle-look.md
 				// decision 1).

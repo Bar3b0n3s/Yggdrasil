@@ -35,6 +35,8 @@ python Scripts/GenerateDocs.py --config Debug
 
 A scriptable component is also visible to visual-scripting graphs: the node library derives `Get.Entity.<Name>` (the proxy, an optional value unless every entity has the component, as `Transform`) and `Get.<Name>.<Field>` and `Set.<Name>.<Field>` nodes from its proxy, and `Call.<Name>.<Method>` from its methods (the `add-script-api` skill's note), so a renamed or removed field makes the graphs that use it `GRAPH_INVALID`.
 
+**A new field of a script-visible struct** (a registry struct a proxy field holds, such as M57's `AnimatorLayer.Additive`) changes the struct's declared table type in `Engine.d.luau`, which lists every member: a `--!strict` script's table literal of that struct no longer type-checks until it names the field (script errors block Play). At run time a member a table leaves out takes its registered default (Architecture §11.4, "Struct values"), so non-strict scripts keep running. Name the break in the milestone's corrections for the games, and keep the engine's own scripts, skills and FeatureTest literals naming every member (or changing a copy of the current value).
+
 ## FeatureTest coverage
 
 Every new component, field and enum value is covered in `Projects/FeatureTest` in every run mode (Roadmap rule 5, §15.5, §15.6), through the project's scaffolds (`Projects/FeatureTest/Scaffold/*.jsonl`, regenerated with `python Scripts/Scaffold.py`; never edit project files by hand):

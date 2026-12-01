@@ -1200,14 +1200,6 @@ namespace Engine {
 			ClearPendingTransition();
 			return;
 		}
-		// M23 (decision 29): the new scene's animation, likewise.
-		Result<Scope<AnimationSystem>> animation = AnimationSystem::Create({ .RuntimeScene = PendingScene.get(), .Assets = Assets });
-		if (!animation)
-		{
-			ReportSessionError(animation.error(), transition);
-			ClearPendingTransition();
-			return;
-		}
 		PlaySessionSpecification specification{};
 		specification.Project = Project;
 		specification.Assets = Assets;
@@ -1222,6 +1214,18 @@ namespace Engine {
 		if (!physics2D)
 		{
 			ReportSessionError(physics2D.error(), transition);
+			physics->reset();
+			ClearPendingTransition();
+			return;
+		}
+		// M23 (decision 29): the new scene's animation, after its physics, as at the start: M57's ground probes query that
+		// physics (Docs/Decisions/0077-m57-ik-and-additive-layers.md decision 3G).
+		Result<Scope<AnimationSystem>> animation =
+			AnimationSystem::Create({ .RuntimeScene = PendingScene.get(), .Assets = Assets, .Physics = physics->get() });
+		if (!animation)
+		{
+			ReportSessionError(animation.error(), transition);
+			physics2D->reset();
 			physics->reset();
 			ClearPendingTransition();
 			return;
@@ -1994,8 +1998,10 @@ namespace Engine {
 		if (!spriteAnimation)
 			return std::unexpected(std::move(spriteAnimation).error().WithContext("while starting the play session"));
 		state.SpriteAnimation = std::move(*spriteAnimation);
-		// M23 (decision 29): the AnimationSystem phase's system, after the physics systems and M21's sprite animation.
-		Result<Scope<AnimationSystem>> animation = AnimationSystem::Create({ .RuntimeScene = state.RuntimeScene.get(), .Assets = state.Assets });
+		// M23 (decision 29): the AnimationSystem phase's system, after the physics systems and M21's sprite animation; M57's
+		// ground probes query the session's physics.
+		Result<Scope<AnimationSystem>> animation =
+			AnimationSystem::Create({ .RuntimeScene = state.RuntimeScene.get(), .Assets = state.Assets, .Physics = state.Physics.get() });
 		if (!animation)
 			return std::unexpected(std::move(animation).error().WithContext("while starting the play session"));
 		state.Animation = std::move(*animation);

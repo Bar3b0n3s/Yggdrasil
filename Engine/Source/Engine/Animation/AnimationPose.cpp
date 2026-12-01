@@ -8,8 +8,10 @@
 #include <algorithm>
 #include <array>
 #include <bit>
+#include <cmath>
 #include <cstddef>
 #include <optional>
+#include <span>
 #include <string_view>
 #include <utility>
 #include <vector>
@@ -152,6 +154,61 @@ namespace Engine {
 			{
 				float& value = base->Weights[index];
 				value = copy ? morph.Weights[index] : value + (morph.Weights[index] - value) * clamped;
+			}
+		}
+	}
+
+	void AddAnimationPose(AnimationPose& result, const AnimationPose& layer, const AnimationPose& reference, float weight)
+	{
+		const float clamped = std::clamp(weight, 0.0f, 1.0f);
+		if (!(clamped > 0.0f))
+			return;
+		if (result.Keyed.size() < result.Joints.size())
+			result.Keyed.resize(result.Joints.size(), 0);
+		const size_t joints = std::min({ result.Joints.size(), layer.Joints.size(), layer.Keyed.size(), reference.Joints.size() });
+		const glm::quat identity(1.0f, 0.0f, 0.0f, 0.0f);
+		for (size_t index = 0; index < joints; ++index)
+		{
+			const uint8_t keyed = layer.Keyed[index];
+			if (keyed == 0)
+				continue;
+			JointTransform& target = result.Joints[index];
+			const JointTransform& sample = layer.Joints[index];
+			const JointTransform& base = reference.Joints[index];
+			if ((keyed & AnimationPoseTranslationBit) != 0 && sample.Translation != base.Translation)
+				target.Translation += (sample.Translation - base.Translation) * clamped;
+			if ((keyed & AnimationPoseRotationBit) != 0 && sample.Rotation != base.Rotation)
+			{
+				const glm::quat delta = glm::conjugate(base.Rotation) * sample.Rotation;
+				target.Rotation = Utils::NormalizeAnimationRotation(target.Rotation * Utils::BlendAnimationRotation(identity, delta, clamped));
+			}
+			if ((keyed & AnimationPoseScaleBit) != 0 && sample.Scale != base.Scale)
+			{
+				const bool divisible = std::abs(base.Scale.x) >= MinAdditiveReferenceScale && std::abs(base.Scale.y) >= MinAdditiveReferenceScale
+					&& std::abs(base.Scale.z) >= MinAdditiveReferenceScale;
+				if (divisible)
+					target.Scale *= glm::vec3(1.0f) + (sample.Scale / base.Scale - glm::vec3(1.0f)) * clamped;
+			}
+			result.Keyed[index] |= keyed;
+		}
+		for (const AnimationMorphWeights& morph : layer.Morphs)
+		{
+			const auto first = std::ranges::find(reference.Morphs, morph.Target, &AnimationMorphWeights::Target);
+			const std::span<const float> start = first != reference.Morphs.end() ? std::span<const float>(first->Weights) : std::span<const float>();
+			auto sum = std::ranges::find(result.Morphs, morph.Target, &AnimationMorphWeights::Target);
+			for (size_t index = 0; index < morph.Weights.size(); ++index)
+			{
+				const float difference = morph.Weights[index] - (index < start.size() ? start[index] : 0.0f);
+				if (difference == 0.0f)
+					continue;
+				if (sum == result.Morphs.end())
+				{
+					result.Morphs.push_back(AnimationMorphWeights{ .Target = morph.Target });
+					sum = result.Morphs.end() - 1;
+				}
+				if (sum->Weights.size() <= index)
+					sum->Weights.resize(index + 1, 0.0f);
+				sum->Weights[index] += difference * clamped;
 			}
 		}
 	}

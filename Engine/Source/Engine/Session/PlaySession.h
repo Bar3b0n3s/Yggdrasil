@@ -116,8 +116,9 @@ namespace Engine {
 		SpriteAnimation,         // 4b: SpriteAnimationSystem::Step, every playing SpriteAnimator advanced one tick (M21,
 								 //     Docs/Decisions/0032-m21-contract.md decision 5); Play and Simulate
 		AnimationSystem,         // 4c: AnimationSystem::Step, every Animator's layers advanced, its pose sampled, root motion
-								 //     applied, then every BoneAttachment placed on its bone (M41, Scene/BoneAttachments.h), and
-								 //     events delivered (M23, Docs/Decisions/0034-m23-contract.md decision 29); Play and Simulate
+								 //     applied, then every AnimatorIk solved (M57, Scene/AnimatorIk.h), every BoneAttachment placed
+								 //     on its bone (M41, Scene/BoneAttachments.h), and events delivered (M23,
+								 //     Docs/Decisions/0034-m23-contract.md decision 29); Play and Simulate
 		PreStepTransformUpdate,  // 5: TransformSystem::Update, before PhysicsSystem::PreStep
 		PhysicsPreStep,          // 5: PhysicsSystem::PreStep: create, rebuild or remove bodies; teleports; MoveKinematic (M11)
 		PhysicsStep,             // 6: PhysicsSystem::Step: PhysicsWorld::Step(fixedDt) (M11)
@@ -664,15 +665,16 @@ namespace Engine {
 		[[nodiscard]] const UiSystem& GetUi() const;
 
 		// M23 (Docs/Decisions/0034-m23-contract.md decision 29): the session's animation (Scene/AnimationSystem.h), created
-		// after the physics systems (and again with them at a scene transition, for the new scene) with the session's asset
-		// manager, in Play and Simulate alike; the fixed step calls its Step in the AnimationSystem phase. Its event listener
-		// is the session's ScriptEngine in Play, set wherever the physics system's is (PrepareScripts, after it creates the
-		// engine at the start, a Scene.Load or a Scene.Reload, AnimationSystem::SetEventListener beside
-		// PhysicsSystem::SetEventListener) and cleared wherever that one is cleared (the transition and the destructor, before
-		// the engine is destroyed), so events reach scripts from the session's first tick and after every transition, and
-		// never a destroyed engine; none in Simulate. Never null (a session without an asset manager gets one too, which
-		// poses nothing), and valid until the next scene transition replaces it. A scene without an Animator or a SkinnedMesh
-		// costs it two empty views per tick and changes nothing (decision 29).
+		// after the physics systems (and again after them at a scene transition, for the new scene) with the session's asset
+		// manager and, for M57's ground probes, that scene's physics, in Play and Simulate alike; the fixed step calls its Step
+		// in the AnimationSystem phase. Its event listener is the session's ScriptEngine in Play, set wherever the physics
+		// system's is (PrepareScripts, after it creates the engine at the start, a Scene.Load or a Scene.Reload,
+		// AnimationSystem::SetEventListener beside PhysicsSystem::SetEventListener) and cleared wherever that one is cleared
+		// (the transition and the destructor, before the engine is destroyed), so events reach scripts from the session's
+		// first tick and after every transition, and never a destroyed engine; none in Simulate. Never null (a session
+		// without an asset manager gets one too, which poses nothing), and valid until the next scene transition replaces
+		// it. A scene without an Animator or a SkinnedMesh costs it two empty views per tick and changes nothing (decision
+		// 29).
 		[[nodiscard]] AnimationSystem* GetAnimation();
 		[[nodiscard]] const AnimationSystem* GetAnimation() const;
 

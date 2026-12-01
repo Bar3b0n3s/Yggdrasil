@@ -1,0 +1,118 @@
+{
+	"Format": "Scene",
+	"Version": 1,
+	"Name": "Main",
+	"Seed": 0,
+	"ComponentVersions": {
+		"Transform": 1,
+		"Camera": 1,
+		"DirectionalLight": 1,
+		"AudioListener": 1,
+		"Animator": 1,
+		"AnimatorIk": 1
+	},
+	"Entities": [
+		{
+			"ID": "e000000000000001",
+			"Name": "Camera",
+			"Parent": null,
+			"Active": true,
+			"Tags": [],
+			"Components": {
+				"Transform": {
+					"Translation": [0, 2, 10],
+					"Rotation": [0, 0, 0, 1],
+					"Scale": [1, 1, 1]
+				},
+				"Camera": {
+					"Primary": true
+				},
+				"AudioListener": {
+					"Primary": true
+				}
+			}
+		},
+		{
+			"ID": "e000000000000002",
+			"Name": "Sun",
+			"Parent": null,
+			"Active": true,
+			"Tags": [],
+			"Components": {
+				"Transform": {
+					"Translation": [0, 10, 0],
+					"Rotation": [0, 0, 0, 1],
+					"Scale": [1, 1, 1]
+				},
+				"DirectionalLight": {
+					"Intensity": 3
+				}
+			}
+		},
+		{
+			"ID": "e000000000000057",
+			"Name": "Reacher",
+			"Parent": null,
+			"Active": true,
+			"Tags": [],
+			"Components": {
+				"Transform": {
+					"Translation": [0, 0, 0],
+					"Rotation": [0, 0, 0, 1],
+					"Scale": [1, 1, 1]
+				},
+				"Animator": {
+					"Skeleton": "8adfa186cd6ee26f",
+					"Layers": [],
+					"Playing": true,
+					"RootMotion": "None"
+				},
+				"AnimatorIk": {
+					"Limbs": [
+						{
+							"Root": "Root",
+							"Mid": "Mid",
+							"Tip": "Tipp",
+							"Target": null,
+							"Position": [0, 0, 0],
+							"Rotation": [0, 0, 0, 1],
+							"Pole": [0, 0, 0],
+							"Weight": 1,
+							"RotationWeight": 0,
+							"Ground": false
+						}
+					],
+					"LookAt": {
+						"Head": "",
+						"Neck": "",
+						"LeftEye": "",
+						"RightEye": "",
+						"Target": null,
+						"Position": [0, 0, 0],
+						"Forward": [0, 0, 1],
+						"Up": [0, 1, 0],
+						"MaxYaw": 70,
+						"MaxPitch": 40,
+						"EyeMaxAngle": 25,
+						"NeckShare": 0.4,
+						"TurnSpeed": 0,
+						"Weight": 1
+					},
+					"Ground": {
+						"Pelvis": "",
+						"Layers": [],
+						"ProbeAbove": 0.5,
+						"ProbeBelow": 0.75,
+						"FootHeight": 0.08,
+						"MaxPelvisDrop": 0.4,
+						"PelvisSpeed": 1.6,
+						"AlignToSlope": 1,
+						"Weight": 1
+					},
+					"PelvisOffset": 0,
+					"LookDirection": [0, 0, 0]
+				}
+			}
+		}
+	]
+}

@@ -83,13 +83,15 @@ PERF_REPORT_NAME = "Perf.json"
 # brief S07's "its cost at 1080p measured", Docs/Decisions/0071-m52-camera-targets-and-render-layers.md decision 3M,
 # whose CPU time has none; M56's cost of every effect on a mix of 64 voices, about 3 % of a 15.6 ms tick, the Skerries
 # brief S09's cost of the effects, Docs/Decisions/0076-m56-audio-effects-and-ambience.md decision 3L, whose baseline
-# (64 voices, the always-on reverb processing their default sends at wet 0) has none). Exceeding one is a warning.
+# (64 voices, the always-on reverb processing their default sends at wet 0) has none; M57's 100 walking characters
+# with grounded legs and a look-at, the Skerries brief S12, Docs/Decisions/0077-m57-ik-and-additive-layers.md
+# decision 3L). Exceeding one is a warning.
 BUDGETS = {"playCopy/1000Entities": 30.0, "fog/Fog/gpuCostMs": 0.5, "navigation/150Agents/tickMs": 8.0,
            "reflections/Mirrors3/gpuMs": 2.0, "staticScenery/20000Entities/cpuMs": 2.0, "sky/Static/gpuMs": 0.3,
            "sky/Turning/gpuMs": 0.6, "lod/Forest/gpuMs": 3.0, "water/Ocean/gpuMs": 1.0, "water/Underwater/gpuMs": 0.3,
            "water/Buoyancy64/tickMs": 1.0, "subScenes/Activate1500/tickMs": 16.0, "navigation/Bake1600m/seconds": 300.0,
            "foliage/Landfall26k/cpuMs": 1.0, "foliage/Landfall26k/gpuMs": 3.0, "cameraTarget/Minimap256/gpuMs": 0.5,
-           "audio/Effects64/pullCostMs": 0.5}
+           "audio/Effects64/pullCostMs": 0.5, "animation/IkCharacters100/tickMs": 2.0}
 # The GPU's working state (module docstring): the reference row, the percentile of its readings that is its fast value,
 # the ratio above the fast value that marks a slow-state sample, the share of a metric's samples that must be kept for
 # its median to be the working state's, and how close a cost's two sets' kept reference medians must lie (a share of

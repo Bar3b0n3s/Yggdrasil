@@ -1,0 +1,1341 @@
+{
+	"Format": "Scene",
+	"Version": 1,
+	"Name": "AnimationIk",
+	"Seed": 0,
+	"ComponentVersions": {
+		"Transform": 1,
+		"Prefab": 2,
+		"PrefabLink": 1,
+		"MeshRenderer": 1,
+		"Camera": 1,
+		"DirectionalLight": 1,
+		"PointLight": 2,
+		"Environment": 1,
+		"PostProcess": 2,
+		"RigidBody": 1,
+		"BoxCollider": 1,
+		"CharacterController": 1,
+		"Script": 2,
+		"Animator": 1,
+		"SkinnedMesh": 1,
+		"BoneAttachment": 1,
+		"AnimatorIk": 1
+	},
+	"Entities": [
+		{
+			"ID": "0a80782985171b7c",
+			"Name": "Rendering",
+			"Parent": null,
+			"Active": true,
+			"Tags": [],
+			"Components": {
+				"Transform": {
+					"Translation": [0, 0, 0],
+					"Rotation": [0, 0, 0, 1],
+					"Scale": [1, 1, 1]
+				},
+				"Environment": {
+					"Environment": null,
+					"Intensity": 1,
+					"Rotation": 0,
+					"ShowSkybox": true,
+					"SkyboxBlur": 0,
+					"FallbackColor": [0.03, 0.03, 0.035]
+				},
+				"PostProcess": {
+					"ExposureEV": 0,
+					"ExposureMode": "Manual",
+					"AutoExposureMinEV": -6,
+					"AutoExposureMaxEV": 12,
+					"AutoExposureSpeedUp": 3,
+					"AutoExposureSpeedDown": 1,
+					"Tonemap": "AgX",
+					"Lut": null,
+					"LutIntensity": 1,
+					"SsaoEnabled": false,
+					"SsaoRadius": 0.5,
+					"SsaoIntensity": 1,
+					"SsaoQuality": "Medium",
+					"SsrEnabled": false,
+					"SsrIntensity": 1,
+					"SsrMaxDistance": 50,
+					"SsrThickness": 0.2,
+					"SsrMaxRoughness": 0.6,
+					"BloomEnabled": false,
+					"BloomIntensity": 0.04,
+					"AntiAliasing": "Fxaa"
+				}
+			}
+		},
+		{
+			"ID": "3646d66f15ec5221",
+			"Name": "Camera",
+			"Parent": null,
+			"Active": true,
+			"Tags": [],
+			"Components": {
+				"Transform": {
+					"Translation": [0, 2.5, 10],
+					"Rotation": [-0.06975647, 0, 0, 0.9975641],
+					"Scale": [1, 1, 1]
+				},
+				"Camera": {
+					"Projection": "Perspective",
+					"VerticalFov": 50,
+					"OrthographicSize": 10,
+					"NearClip": 0.1,
+					"FarClip": 1000,
+					"Primary": true,
+					"Clear": "Color",
+					"ClearColor": [0.02, 0.025, 0.035]
+				}
+			}
+		},
+		{
+			"ID": "0406a97475dd71aa",
+			"Name": "Sun",
+			"Parent": null,
+			"Active": true,
+			"Tags": [],
+			"Components": {
+				"Transform": {
+					"Translation": [0, 0, 0],
+					"Rotation": [-0.3339129, 0.20338671, 0.07402671, 0.9174182],
+					"Scale": [1, 1, 1]
+				},
+				"DirectionalLight": {
+					"Color": [1, 1, 1],
+					"Intensity": 2.5,
+					"CastShadows": false,
+					"ShadowDistance": 100,
+					"CascadeCount": 4,
+					"CascadeSplitLambda": 0.75,
+					"LightAngle": 1,
+					"DepthBias": 1,
+					"NormalBias": 1
+				}
+			}
+		},
+		{
+			"ID": "a17d0dc27f66b162",
+			"Name": "Floor",
+			"Parent": null,
+			"Active": true,
+			"Tags": [],
+			"Components": {
+				"Transform": {
+					"Translation": [0, 0, 0],
+					"Rotation": [0, 0, 0, 1],
+					"Scale": [24, 1, 16]
+				},
+				"MeshRenderer": {
+					"Mesh": "0000000000000103",
+					"Materials": ["6b489bfc90dcec5d"],
+					"CastShadows": true,
+					"ReceiveShadows": true,
+					"Visible": true
+				}
+			}
+		},
+		{
+			"ID": "00ee16f70cccb8ea",
+			"Name": "Ground",
+			"Parent": null,
+			"Active": true,
+			"Tags": [],
+			"Components": {
+				"Transform": {
+					"Translation": [0, -0.5, 0],
+					"Rotation": [0, 0, 0, 1],
+					"Scale": [1, 1, 1]
+				},
+				"RigidBody": {
+					"Type": "Static",
+					"Mass": 1,
+					"Friction": 0.5,
+					"Restitution": 0,
+					"LinearDamping": 0.05,
+					"AngularDamping": 0.05,
+					"GravityFactor": 1,
+					"MotionQuality": "Discrete",
+					"AllowSleeping": true,
+					"LockTranslation": [false, false, false],
+					"LockRotation": [false, false, false],
+					"Layer": "Default",
+					"MaxLinearVelocity": 500,
+					"MaxAngularVelocity": 47.12,
+					"EnhancedInternalEdgeRemoval": false,
+					"InitialLinearVelocity": [0, 0, 0],
+					"InitialAngularVelocity": [0, 0, 0]
+				},
+				"BoxCollider": {
+					"HalfExtents": [12, 0.5, 8],
+					"Offset": [0, 0, 0],
+					"Rotation": [0, 0, 0, 1],
+					"IsTrigger": false
+				}
+			}
+		},
+		{
+			"ID": "71390f07cc59d992",
+			"Name": "Dune",
+			"Parent": null,
+			"Active": true,
+			"Tags": [],
+			"Components": {
+				"Transform": {
+					"Translation": [-4.75, 0.0669873, 0],
+					"Rotation": [0, 0, 0.25881904, 0.9659258],
+					"Scale": [1, 1, 1]
+				},
+				"RigidBody": {
+					"Type": "Static",
+					"Mass": 1,
+					"Friction": 0.5,
+					"Restitution": 0,
+					"LinearDamping": 0.05,
+					"AngularDamping": 0.05,
+					"GravityFactor": 1,
+					"MotionQuality": "Discrete",
+					"AllowSleeping": true,
+					"LockTranslation": [false, false, false],
+					"LockRotation": [false, false, false],
+					"Layer": "Default",
+					"MaxLinearVelocity": 500,
+					"MaxAngularVelocity": 47.12,
+					"EnhancedInternalEdgeRemoval": false,
+					"InitialLinearVelocity": [0, 0, 0],
+					"InitialAngularVelocity": [0, 0, 0]
+				},
+				"BoxCollider": {
+					"HalfExtents": [3, 0.5, 2.5],
+					"Offset": [0, 0, 0],
+					"Rotation": [0, 0, 0, 1],
+					"IsTrigger": false
+				}
+			}
+		},
+		{
+			"ID": "9f1e981a1359d035",
+			"Name": "Sand",
+			"Parent": "71390f07cc59d992",
+			"Active": true,
+			"Tags": [],
+			"Components": {
+				"Transform": {
+					"Translation": [0, 0, 0],
+					"Rotation": [0, 0, 0, 1],
+					"Scale": [6, 1, 5]
+				},
+				"MeshRenderer": {
+					"Mesh": "0000000000000101",
+					"Materials": ["6b489bfc90dcec5d"],
+					"CastShadows": true,
+					"ReceiveShadows": true,
+					"Visible": true
+				}
+			}
+		},
+		{
+			"ID": "033c086cd7f50261",
+			"Name": "Stander",
+			"Parent": null,
+			"Active": true,
+			"Tags": [],
+			"Components": {
+				"Transform": {
+					"Translation": [-4.5, 1.1, 0],
+					"Rotation": [0, 0, 0, 1],
+					"Scale": [1, 1, 1]
+				},
+				"CharacterController": {
+					"Height": 1.8,
+					"Radius": 0.3,
+					"MaxSlopeAngle": 45,
+					"StepHeight": 0.3,
+					"Mass": 70,
+					"GravityFactor": 1,
+					"Layer": "Default",
+					"InheritGroundVelocity": false
+				}
+			}
+		},
+		{
+			"ID": "ba04097e6c52dd91",
+			"Name": "Rig",
+			"Parent": "033c086cd7f50261",
+			"Active": true,
+			"Tags": [],
+			"Components": {
+				"Transform": {
+					"Translation": [0, 0, 0],
+					"Rotation": [0, 0, 0, 1],
+					"Scale": [1, 1, 1]
+				},
+				"Prefab": {
+					"Prefab": "1adf6399f45afca5",
+					"Overrides": [
+						{
+							"Path": ["94c1dc3fde2f67ac"],
+							"Kind": "AddComponent",
+							"Component": "AnimatorIk",
+							"Field": "",
+							"Value": {
+								"Limbs": [
+									{
+										"Root": "ThighL",
+										"Mid": "ShinL",
+										"Tip": "FootL",
+										"Target": null,
+										"Position": [0, 0, 0],
+										"Rotation": [0, 0, 0, 1],
+										"Pole": [0, 0, 0],
+										"Weight": 1,
+										"RotationWeight": 1,
+										"Ground": true
+									},
+									{
+										"Root": "ThighR",
+										"Mid": "ShinR",
+										"Tip": "FootR",
+										"Target": null,
+										"Position": [0, 0, 0],
+										"Rotation": [0, 0, 0, 1],
+										"Pole": [0, 0, 0],
+										"Weight": 1,
+										"RotationWeight": 1,
+										"Ground": true
+									}
+								],
+								"LookAt": {
+									"Head": "",
+									"Neck": "",
+									"LeftEye": "",
+									"RightEye": "",
+									"Target": null,
+									"Position": [0, 0, 0],
+									"Forward": [0, 0, 1],
+									"Up": [0, 1, 0],
+									"MaxYaw": 70,
+									"MaxPitch": 40,
+									"EyeMaxAngle": 25,
+									"NeckShare": 0.4,
+									"TurnSpeed": 0,
+									"Weight": 1
+								},
+								"Ground": {
+									"Pelvis": "Pelvis",
+									"Layers": ["Default"],
+									"ProbeAbove": 0.6,
+									"ProbeBelow": 0.8,
+									"FootHeight": 0.08,
+									"MaxPelvisDrop": 0.5,
+									"PelvisSpeed": 2,
+									"AlignToSlope": 0.8,
+									"Weight": 1
+								},
+								"PelvisOffset": 0,
+								"LookDirection": [0, 0, 0]
+							}
+						}
+					]
+				},
+				"PrefabLink": {
+					"PrefabEntityID": "ae0398a7bf6d1a84",
+					"InstanceRoot": "ba04097e6c52dd91",
+					"OuterPrefabEntityID": null
+				}
+			}
+		},
+		{
+			"ID": "bcc29e39bd8b6608",
+			"Name": "Armature",
+			"Parent": "ba04097e6c52dd91",
+			"Active": true,
+			"Tags": [],
+			"Components": {
+				"Transform": {
+					"Translation": [0, 0, 0],
+					"Rotation": [0, 0, 0, 1],
+					"Scale": [1, 1, 1]
+				},
+				"PrefabLink": {
+					"PrefabEntityID": "94c1dc3fde2f67ac",
+					"InstanceRoot": "ba04097e6c52dd91",
+					"OuterPrefabEntityID": null
+				},
+				"Animator": {
+					"Skeleton": "2b90e96697c3a98f",
+					"Layers": [
+						{
+							"Clip": "44e0ad9b0b72ed49",
+							"Time": 0,
+							"Speed": 1,
+							"Weight": 1,
+							"Loop": true,
+							"Additive": false
+						}
+					],
+					"Playing": true,
+					"RootMotion": "None"
+				},
+				"AnimatorIk": {
+					"Limbs": [
+						{
+							"Root": "ThighL",
+							"Mid": "ShinL",
+							"Tip": "FootL",
+							"Target": null,
+							"Position": [0, 0, 0],
+							"Rotation": [0, 0, 0, 1],
+							"Pole": [0, 0, 0],
+							"Weight": 1,
+							"RotationWeight": 1,
+							"Ground": true
+						},
+						{
+							"Root": "ThighR",
+							"Mid": "ShinR",
+							"Tip": "FootR",
+							"Target": null,
+							"Position": [0, 0, 0],
+							"Rotation": [0, 0, 0, 1],
+							"Pole": [0, 0, 0],
+							"Weight": 1,
+							"RotationWeight": 1,
+							"Ground": true
+						}
+					],
+					"LookAt": {
+						"Head": "",
+						"Neck": "",
+						"LeftEye": "",
+						"RightEye": "",
+						"Target": null,
+						"Position": [0, 0, 0],
+						"Forward": [0, 0, 1],
+						"Up": [0, 1, 0],
+						"MaxYaw": 70,
+						"MaxPitch": 40,
+						"EyeMaxAngle": 25,
+						"NeckShare": 0.4,
+						"TurnSpeed": 0,
+						"Weight": 1
+					},
+					"Ground": {
+						"Pelvis": "Pelvis",
+						"Layers": ["Default"],
+						"ProbeAbove": 0.6,
+						"ProbeBelow": 0.8,
+						"FootHeight": 0.08,
+						"MaxPelvisDrop": 0.5,
+						"PelvisSpeed": 2,
+						"AlignToSlope": 0.8,
+						"Weight": 1
+					},
+					"PelvisOffset": 0,
+					"LookDirection": [0, 0, 0]
+				}
+			}
+		},
+		{
+			"ID": "20636cb59f18e142",
+			"Name": "Body",
+			"Parent": "bcc29e39bd8b6608",
+			"Active": true,
+			"Tags": [],
+			"Components": {
+				"Transform": {
+					"Translation": [0, 0, 0],
+					"Rotation": [0, 0, 0, 1],
+					"Scale": [1, 1, 1]
+				},
+				"PrefabLink": {
+					"PrefabEntityID": "e4f9096925b914ed",
+					"InstanceRoot": "ba04097e6c52dd91",
+					"OuterPrefabEntityID": null
+				},
+				"MeshRenderer": {
+					"Mesh": "0edda31d9ff5b729",
+					"Materials": [],
+					"CastShadows": true,
+					"ReceiveShadows": true,
+					"Visible": true
+				},
+				"SkinnedMesh": {
+					"MorphWeights": []
+				}
+			}
+		},
+		{
+			"ID": "6b77d9e4d0b43525",
+			"Name": "Walker",
+			"Parent": null,
+			"Active": true,
+			"Tags": [],
+			"Components": {
+				"Transform": {
+					"Translation": [-6.5, 0.05, 1.5],
+					"Rotation": [0, 0, 0, 1],
+					"Scale": [1, 1, 1]
+				},
+				"CharacterController": {
+					"Height": 1.8,
+					"Radius": 0.3,
+					"MaxSlopeAngle": 45,
+					"StepHeight": 0.3,
+					"Mass": 70,
+					"GravityFactor": 1,
+					"Layer": "Default",
+					"InheritGroundVelocity": false
+				}
+			}
+		},
+		{
+			"ID": "8f4485328fa7f3b2",
+			"Name": "Rig",
+			"Parent": "6b77d9e4d0b43525",
+			"Active": true,
+			"Tags": [],
+			"Components": {
+				"Transform": {
+					"Translation": [0, 0, 0],
+					"Rotation": [0, 0, 0, 1],
+					"Scale": [1, 1, 1]
+				},
+				"Prefab": {
+					"Prefab": "1adf6399f45afca5",
+					"Overrides": [
+						{
+							"Path": ["94c1dc3fde2f67ac"],
+							"Kind": "Field",
+							"Component": "Animator",
+							"Field": "Layers",
+							"Value": [
+								{
+									"Clip": "60ae93bc37b239c3",
+									"Time": 0,
+									"Speed": 1,
+									"Weight": 1,
+									"Loop": true,
+									"Additive": false
+								}
+							]
+						},
+						{
+							"Path": ["94c1dc3fde2f67ac"],
+							"Kind": "Field",
+							"Component": "Animator",
+							"Field": "Playing",
+							"Value": false
+						},
+						{
+							"Path": ["94c1dc3fde2f67ac"],
+							"Kind": "AddComponent",
+							"Component": "AnimatorIk",
+							"Field": "",
+							"Value": {
+								"Limbs": [
+									{
+										"Root": "ThighL",
+										"Mid": "ShinL",
+										"Tip": "FootL",
+										"Target": null,
+										"Position": [0, 0, 0],
+										"Rotation": [0, 0, 0, 1],
+										"Pole": [0, 0, 0],
+										"Weight": 0.8,
+										"RotationWeight": 1,
+										"Ground": true
+									},
+									{
+										"Root": "ThighR",
+										"Mid": "ShinR",
+										"Tip": "FootR",
+										"Target": null,
+										"Position": [0, 0, 0],
+										"Rotation": [0, 0, 0, 1],
+										"Pole": [0, 0, 0],
+										"Weight": 0.8,
+										"RotationWeight": 1,
+										"Ground": true
+									}
+								],
+								"LookAt": {
+									"Head": "Head",
+									"Neck": "",
+									"LeftEye": "",
+									"RightEye": "",
+									"Target": null,
+									"Position": [0, 1.6, 8],
+									"Forward": [0, 0, 1],
+									"Up": [0, 1, 0],
+									"MaxYaw": 70,
+									"MaxPitch": 40,
+									"EyeMaxAngle": 25,
+									"NeckShare": 0.4,
+									"TurnSpeed": 0,
+									"Weight": 0.75
+								},
+								"Ground": {
+									"Pelvis": "Pelvis",
+									"Layers": [],
+									"ProbeAbove": 0.5,
+									"ProbeBelow": 0.75,
+									"FootHeight": 0.09,
+									"MaxPelvisDrop": 0.4,
+									"PelvisSpeed": 1.6,
+									"AlignToSlope": 1,
+									"Weight": 0.9
+								},
+								"PelvisOffset": 0,
+								"LookDirection": [0, 0, 0]
+							}
+						}
+					]
+				},
+				"PrefabLink": {
+					"PrefabEntityID": "ae0398a7bf6d1a84",
+					"InstanceRoot": "8f4485328fa7f3b2",
+					"OuterPrefabEntityID": null
+				}
+			}
+		},
+		{
+			"ID": "cfc4b181c3365cc3",
+			"Name": "Armature",
+			"Parent": "8f4485328fa7f3b2",
+			"Active": true,
+			"Tags": [],
+			"Components": {
+				"Transform": {
+					"Translation": [0, 0, 0],
+					"Rotation": [0, 0, 0, 1],
+					"Scale": [1, 1, 1]
+				},
+				"PrefabLink": {
+					"PrefabEntityID": "94c1dc3fde2f67ac",
+					"InstanceRoot": "8f4485328fa7f3b2",
+					"OuterPrefabEntityID": null
+				},
+				"Animator": {
+					"Skeleton": "2b90e96697c3a98f",
+					"Layers": [
+						{
+							"Clip": "60ae93bc37b239c3",
+							"Time": 0,
+							"Speed": 1,
+							"Weight": 1,
+							"Loop": true,
+							"Additive": false
+						}
+					],
+					"Playing": false,
+					"RootMotion": "None"
+				},
+				"AnimatorIk": {
+					"Limbs": [
+						{
+							"Root": "ThighL",
+							"Mid": "ShinL",
+							"Tip": "FootL",
+							"Target": null,
+							"Position": [0, 0, 0],
+							"Rotation": [0, 0, 0, 1],
+							"Pole": [0, 0, 0],
+							"Weight": 0.8,
+							"RotationWeight": 1,
+							"Ground": true
+						},
+						{
+							"Root": "ThighR",
+							"Mid": "ShinR",
+							"Tip": "FootR",
+							"Target": null,
+							"Position": [0, 0, 0],
+							"Rotation": [0, 0, 0, 1],
+							"Pole": [0, 0, 0],
+							"Weight": 0.8,
+							"RotationWeight": 1,
+							"Ground": true
+						}
+					],
+					"LookAt": {
+						"Head": "Head",
+						"Neck": "",
+						"LeftEye": "",
+						"RightEye": "",
+						"Target": null,
+						"Position": [0, 1.6, 8],
+						"Forward": [0, 0, 1],
+						"Up": [0, 1, 0],
+						"MaxYaw": 70,
+						"MaxPitch": 40,
+						"EyeMaxAngle": 25,
+						"NeckShare": 0.4,
+						"TurnSpeed": 0,
+						"Weight": 0.75
+					},
+					"Ground": {
+						"Pelvis": "Pelvis",
+						"Layers": [],
+						"ProbeAbove": 0.5,
+						"ProbeBelow": 0.75,
+						"FootHeight": 0.09,
+						"MaxPelvisDrop": 0.4,
+						"PelvisSpeed": 1.6,
+						"AlignToSlope": 1,
+						"Weight": 0.9
+					},
+					"PelvisOffset": 0,
+					"LookDirection": [0, 0, 0]
+				}
+			}
+		},
+		{
+			"ID": "6d509ea8ff0daf45",
+			"Name": "Body",
+			"Parent": "cfc4b181c3365cc3",
+			"Active": true,
+			"Tags": [],
+			"Components": {
+				"Transform": {
+					"Translation": [0, 0, 0],
+					"Rotation": [0, 0, 0, 1],
+					"Scale": [1, 1, 1]
+				},
+				"PrefabLink": {
+					"PrefabEntityID": "e4f9096925b914ed",
+					"InstanceRoot": "8f4485328fa7f3b2",
+					"OuterPrefabEntityID": null
+				},
+				"MeshRenderer": {
+					"Mesh": "0edda31d9ff5b729",
+					"Materials": [],
+					"CastShadows": true,
+					"ReceiveShadows": true,
+					"Visible": true
+				},
+				"SkinnedMesh": {
+					"MorphWeights": []
+				}
+			}
+		},
+		{
+			"ID": "8e8a6b544c376549",
+			"Name": "Cart",
+			"Parent": null,
+			"Active": true,
+			"Tags": [],
+			"Components": {
+				"Transform": {
+					"Translation": [6, 0.25, 2.5],
+					"Rotation": [0, 0, 0, 1],
+					"Scale": [1, 1, 1]
+				},
+				"RigidBody": {
+					"Type": "Kinematic",
+					"Mass": 1,
+					"Friction": 0.5,
+					"Restitution": 0,
+					"LinearDamping": 0.05,
+					"AngularDamping": 0.05,
+					"GravityFactor": 1,
+					"MotionQuality": "Discrete",
+					"AllowSleeping": true,
+					"LockTranslation": [false, false, false],
+					"LockRotation": [false, false, false],
+					"Layer": "Default",
+					"MaxLinearVelocity": 500,
+					"MaxAngularVelocity": 47.12,
+					"EnhancedInternalEdgeRemoval": false,
+					"InitialLinearVelocity": [0, 0, 0],
+					"InitialAngularVelocity": [0, 0, 0]
+				},
+				"BoxCollider": {
+					"HalfExtents": [0.6, 0.25, 0.8],
+					"Offset": [0, 0, 0],
+					"Rotation": [0, 0, 0, 1],
+					"IsTrigger": false
+				}
+			}
+		},
+		{
+			"ID": "bddd29e762dbcf6c",
+			"Name": "Body",
+			"Parent": "8e8a6b544c376549",
+			"Active": true,
+			"Tags": [],
+			"Components": {
+				"Transform": {
+					"Translation": [0, 0, 0],
+					"Rotation": [0, 0, 0, 1],
+					"Scale": [1.2, 0.5, 1.6]
+				},
+				"MeshRenderer": {
+					"Mesh": "0000000000000101",
+					"Materials": [],
+					"CastShadows": true,
+					"ReceiveShadows": true,
+					"Visible": true
+				}
+			}
+		},
+		{
+			"ID": "e697beff88722d75",
+			"Name": "Wheel",
+			"Parent": "8e8a6b544c376549",
+			"Active": true,
+			"Tags": [],
+			"Components": {
+				"Transform": {
+					"Translation": [0, 1.25, 0],
+					"Rotation": [0, 0, 0, 1],
+					"Scale": [1, 1, 1]
+				}
+			}
+		},
+		{
+			"ID": "9da825e022a63e42",
+			"Name": "Rim",
+			"Parent": "e697beff88722d75",
+			"Active": true,
+			"Tags": [],
+			"Components": {
+				"Transform": {
+					"Translation": [0, 0, 0],
+					"Rotation": [0, 0, 0, 1],
+					"Scale": [0.45, 0.45, 0.03]
+				},
+				"MeshRenderer": {
+					"Mesh": "0000000000000101",
+					"Materials": [],
+					"CastShadows": true,
+					"ReceiveShadows": true,
+					"Visible": true
+				}
+			}
+		},
+		{
+			"ID": "b576e62df6906937",
+			"Name": "GripL",
+			"Parent": "e697beff88722d75",
+			"Active": true,
+			"Tags": [],
+			"Components": {
+				"Transform": {
+					"Translation": [0.2, 0, 0],
+					"Rotation": [0, 0, 0, 1],
+					"Scale": [1, 1, 1]
+				}
+			}
+		},
+		{
+			"ID": "fadd1523ed737ff7",
+			"Name": "GripR",
+			"Parent": "e697beff88722d75",
+			"Active": true,
+			"Tags": [],
+			"Components": {
+				"Transform": {
+					"Translation": [-0.2, 0, 0],
+					"Rotation": [0, 0, 0, 1],
+					"Scale": [1, 1, 1]
+				}
+			}
+		},
+		{
+			"ID": "25b837981f2559c1",
+			"Name": "Driver",
+			"Parent": "8e8a6b544c376549",
+			"Active": true,
+			"Tags": [],
+			"Components": {
+				"Transform": {
+					"Translation": [0, 0.05, -0.3],
+					"Rotation": [0, 0, 0, 1],
+					"Scale": [1, 1, 1]
+				},
+				"Prefab": {
+					"Prefab": "1adf6399f45afca5",
+					"Overrides": [
+						{
+							"Path": ["94c1dc3fde2f67ac"],
+							"Kind": "Field",
+							"Component": "Animator",
+							"Field": "Layers",
+							"Value": [
+								{
+									"Clip": "44e0ad9b0b72ed49",
+									"Time": 0,
+									"Speed": 1,
+									"Weight": 1,
+									"Loop": true,
+									"Additive": false
+								},
+								{
+									"Clip": "d2abaa557a879614",
+									"Time": 1,
+									"Speed": 0,
+									"Weight": 0,
+									"Loop": false,
+									"Additive": true
+								}
+							]
+						},
+						{
+							"Path": ["94c1dc3fde2f67ac"],
+							"Kind": "AddComponent",
+							"Component": "AnimatorIk",
+							"Field": "",
+							"Value": {
+								"Limbs": [
+									{
+										"Root": "UpperArmL",
+										"Mid": "ForearmL",
+										"Tip": "HandL",
+										"Target": "b576e62df6906937",
+										"Position": [0, 0, -0.02],
+										"Rotation": [0, 0, 0.3826834, 0.9238795],
+										"Pole": [0, -1, -0.5],
+										"Weight": 1,
+										"RotationWeight": 0.5,
+										"Ground": false
+									},
+									{
+										"Root": "UpperArmR",
+										"Mid": "ForearmR",
+										"Tip": "HandR",
+										"Target": "fadd1523ed737ff7",
+										"Position": [0, 0, -0.02],
+										"Rotation": [0, 0, 0.3826834, 0.9238795],
+										"Pole": [0, -1, -0.5],
+										"Weight": 1,
+										"RotationWeight": 0.5,
+										"Ground": false
+									}
+								],
+								"LookAt": {
+									"Head": "",
+									"Neck": "",
+									"LeftEye": "",
+									"RightEye": "",
+									"Target": null,
+									"Position": [0, 0, 0],
+									"Forward": [0, 0, 1],
+									"Up": [0, 1, 0],
+									"MaxYaw": 70,
+									"MaxPitch": 40,
+									"EyeMaxAngle": 25,
+									"NeckShare": 0.4,
+									"TurnSpeed": 0,
+									"Weight": 1
+								},
+								"Ground": {
+									"Pelvis": "",
+									"Layers": [],
+									"ProbeAbove": 0.5,
+									"ProbeBelow": 0.75,
+									"FootHeight": 0.08,
+									"MaxPelvisDrop": 0.4,
+									"PelvisSpeed": 1.6,
+									"AlignToSlope": 1,
+									"Weight": 1
+								},
+								"PelvisOffset": 0,
+								"LookDirection": [0, 0, 0]
+							}
+						}
+					]
+				},
+				"PrefabLink": {
+					"PrefabEntityID": "ae0398a7bf6d1a84",
+					"InstanceRoot": "25b837981f2559c1",
+					"OuterPrefabEntityID": null
+				}
+			}
+		},
+		{
+			"ID": "1c01e280a98ad7b0",
+			"Name": "Armature",
+			"Parent": "25b837981f2559c1",
+			"Active": true,
+			"Tags": [],
+			"Components": {
+				"Transform": {
+					"Translation": [0, 0, 0],
+					"Rotation": [0, 0, 0, 1],
+					"Scale": [1, 1, 1]
+				},
+				"PrefabLink": {
+					"PrefabEntityID": "94c1dc3fde2f67ac",
+					"InstanceRoot": "25b837981f2559c1",
+					"OuterPrefabEntityID": null
+				},
+				"Animator": {
+					"Skeleton": "2b90e96697c3a98f",
+					"Layers": [
+						{
+							"Clip": "44e0ad9b0b72ed49",
+							"Time": 0,
+							"Speed": 1,
+							"Weight": 1,
+							"Loop": true,
+							"Additive": false
+						},
+						{
+							"Clip": "d2abaa557a879614",
+							"Time": 1,
+							"Speed": 0,
+							"Weight": 0,
+							"Loop": false,
+							"Additive": true
+						}
+					],
+					"Playing": true,
+					"RootMotion": "None"
+				},
+				"AnimatorIk": {
+					"Limbs": [
+						{
+							"Root": "UpperArmL",
+							"Mid": "ForearmL",
+							"Tip": "HandL",
+							"Target": "b576e62df6906937",
+							"Position": [0, 0, -0.02],
+							"Rotation": [0, 0, 0.3826834, 0.9238795],
+							"Pole": [0, -1, -0.5],
+							"Weight": 1,
+							"RotationWeight": 0.5,
+							"Ground": false
+						},
+						{
+							"Root": "UpperArmR",
+							"Mid": "ForearmR",
+							"Tip": "HandR",
+							"Target": "fadd1523ed737ff7",
+							"Position": [0, 0, -0.02],
+							"Rotation": [0, 0, 0.3826834, 0.9238795],
+							"Pole": [0, -1, -0.5],
+							"Weight": 1,
+							"RotationWeight": 0.5,
+							"Ground": false
+						}
+					],
+					"LookAt": {
+						"Head": "",
+						"Neck": "",
+						"LeftEye": "",
+						"RightEye": "",
+						"Target": null,
+						"Position": [0, 0, 0],
+						"Forward": [0, 0, 1],
+						"Up": [0, 1, 0],
+						"MaxYaw": 70,
+						"MaxPitch": 40,
+						"EyeMaxAngle": 25,
+						"NeckShare": 0.4,
+						"TurnSpeed": 0,
+						"Weight": 1
+					},
+					"Ground": {
+						"Pelvis": "",
+						"Layers": [],
+						"ProbeAbove": 0.5,
+						"ProbeBelow": 0.75,
+						"FootHeight": 0.08,
+						"MaxPelvisDrop": 0.4,
+						"PelvisSpeed": 1.6,
+						"AlignToSlope": 1,
+						"Weight": 1
+					},
+					"PelvisOffset": 0,
+					"LookDirection": [0, 0, 0]
+				}
+			}
+		},
+		{
+			"ID": "497b9ee30d1d4e9f",
+			"Name": "Body",
+			"Parent": "1c01e280a98ad7b0",
+			"Active": true,
+			"Tags": [],
+			"Components": {
+				"Transform": {
+					"Translation": [0, 0, 0],
+					"Rotation": [0, 0, 0, 1],
+					"Scale": [1, 1, 1]
+				},
+				"PrefabLink": {
+					"PrefabEntityID": "e4f9096925b914ed",
+					"InstanceRoot": "25b837981f2559c1",
+					"OuterPrefabEntityID": null
+				},
+				"MeshRenderer": {
+					"Mesh": "0edda31d9ff5b729",
+					"Materials": [],
+					"CastShadows": true,
+					"ReceiveShadows": true,
+					"Visible": true
+				},
+				"SkinnedMesh": {
+					"MorphWeights": []
+				}
+			}
+		},
+		{
+			"ID": "bfe817a100c08cb1",
+			"Name": "Lamp",
+			"Parent": "1c01e280a98ad7b0",
+			"Active": true,
+			"Tags": [],
+			"Components": {
+				"Transform": {
+					"Translation": [0, 0, 0],
+					"Rotation": [0, 0, 0, 1],
+					"Scale": [1, 1, 1]
+				},
+				"PointLight": {
+					"Color": [1, 0.8, 0.5],
+					"Intensity": 2,
+					"Range": 2,
+					"CastShadows": false,
+					"SourceRadius": 0.05
+				},
+				"BoneAttachment": {
+					"Bone": "HandR",
+					"Offset": [0, -0.08, 0],
+					"Rotation": [0, 0, 0, 1]
+				}
+			}
+		},
+		{
+			"ID": "4433cc1087f3c8f7",
+			"Name": "Visitor",
+			"Parent": null,
+			"Active": true,
+			"Tags": [],
+			"Components": {
+				"Transform": {
+					"Translation": [3.5, 1.57, 0],
+					"Rotation": [0, 0, 0, 1],
+					"Scale": [0.2, 0.2, 0.2]
+				},
+				"MeshRenderer": {
+					"Mesh": "0000000000000101",
+					"Materials": [],
+					"CastShadows": true,
+					"ReceiveShadows": true,
+					"Visible": true
+				}
+			}
+		},
+		{
+			"ID": "ba819a35bfdb5e92",
+			"Name": "Director",
+			"Parent": null,
+			"Active": true,
+			"Tags": [],
+			"Components": {
+				"Transform": {
+					"Translation": [0, 0, 0],
+					"Rotation": [0, 0, 0, 1],
+					"Scale": [1, 1, 1]
+				},
+				"Script": {
+					"Scripts": [
+						{
+							"Script": "31fa64acecabfaac",
+							"Fields": {},
+							"ExecutionOrder": 0
+						}
+					]
+				}
+			}
+		},
+		{
+			"ID": "8a7ba13b3f247f83",
+			"Name": "Goat",
+			"Parent": null,
+			"Active": true,
+			"Tags": [],
+			"Components": {
+				"Transform": {
+					"Translation": [1.5, 0, -2.5],
+					"Rotation": [0, 0, 0, 1],
+					"Scale": [1, 1, 1]
+				},
+				"Prefab": {
+					"Prefab": "1adf6399f45afca5",
+					"Overrides": [
+						{
+							"Path": ["94c1dc3fde2f67ac"],
+							"Kind": "AddComponent",
+							"Component": "AnimatorIk",
+							"Field": "",
+							"Value": {
+								"Limbs": [],
+								"LookAt": {
+									"Head": "Head",
+									"Neck": "Neck",
+									"LeftEye": "EyeL",
+									"RightEye": "EyeR",
+									"Target": "4433cc1087f3c8f7",
+									"Position": [0, 0, 0],
+									"Forward": [0, 0, 2],
+									"Up": [0, 3, 0],
+									"MaxYaw": 60,
+									"MaxPitch": 30,
+									"EyeMaxAngle": 20,
+									"NeckShare": 0.5,
+									"TurnSpeed": 360,
+									"Weight": 1
+								},
+								"Ground": {
+									"Pelvis": "",
+									"Layers": [],
+									"ProbeAbove": 0.5,
+									"ProbeBelow": 0.75,
+									"FootHeight": 0.08,
+									"MaxPelvisDrop": 0.4,
+									"PelvisSpeed": 1.6,
+									"AlignToSlope": 1,
+									"Weight": 1
+								},
+								"PelvisOffset": 0,
+								"LookDirection": [0, 0, 0]
+							}
+						}
+					]
+				},
+				"PrefabLink": {
+					"PrefabEntityID": "ae0398a7bf6d1a84",
+					"InstanceRoot": "8a7ba13b3f247f83",
+					"OuterPrefabEntityID": null
+				}
+			}
+		},
+		{
+			"ID": "947906c0364afb65",
+			"Name": "Armature",
+			"Parent": "8a7ba13b3f247f83",
+			"Active": true,
+			"Tags": [],
+			"Components": {
+				"Transform": {
+					"Translation": [0, 0, 0],
+					"Rotation": [0, 0, 0, 1],
+					"Scale": [1, 1, 1]
+				},
+				"PrefabLink": {
+					"PrefabEntityID": "94c1dc3fde2f67ac",
+					"InstanceRoot": "8a7ba13b3f247f83",
+					"OuterPrefabEntityID": null
+				},
+				"Animator": {
+					"Skeleton": "2b90e96697c3a98f",
+					"Layers": [
+						{
+							"Clip": "44e0ad9b0b72ed49",
+							"Time": 0,
+							"Speed": 1,
+							"Weight": 1,
+							"Loop": true,
+							"Additive": false
+						}
+					],
+					"Playing": true,
+					"RootMotion": "None"
+				},
+				"AnimatorIk": {
+					"Limbs": [],
+					"LookAt": {
+						"Head": "Head",
+						"Neck": "Neck",
+						"LeftEye": "EyeL",
+						"RightEye": "EyeR",
+						"Target": "4433cc1087f3c8f7",
+						"Position": [0, 0, 0],
+						"Forward": [0, 0, 2],
+						"Up": [0, 3, 0],
+						"MaxYaw": 60,
+						"MaxPitch": 30,
+						"EyeMaxAngle": 20,
+						"NeckShare": 0.5,
+						"TurnSpeed": 360,
+						"Weight": 1
+					},
+					"Ground": {
+						"Pelvis": "",
+						"Layers": [],
+						"ProbeAbove": 0.5,
+						"ProbeBelow": 0.75,
+						"FootHeight": 0.08,
+						"MaxPelvisDrop": 0.4,
+						"PelvisSpeed": 1.6,
+						"AlignToSlope": 1,
+						"Weight": 1
+					},
+					"PelvisOffset": 0,
+					"LookDirection": [0, 0, 0]
+				}
+			}
+		},
+		{
+			"ID": "eba46c30191098d0",
+			"Name": "Body",
+			"Parent": "947906c0364afb65",
+			"Active": true,
+			"Tags": [],
+			"Components": {
+				"Transform": {
+					"Translation": [0, 0, 0],
+					"Rotation": [0, 0, 0, 1],
+					"Scale": [1, 1, 1]
+				},
+				"PrefabLink": {
+					"PrefabEntityID": "e4f9096925b914ed",
+					"InstanceRoot": "8a7ba13b3f247f83",
+					"OuterPrefabEntityID": null
+				},
+				"MeshRenderer": {
+					"Mesh": "0edda31d9ff5b729",
+					"Materials": [],
+					"CastShadows": true,
+					"ReceiveShadows": true,
+					"Visible": true
+				},
+				"SkinnedMesh": {
+					"MorphWeights": []
+				}
+			}
+		},
+		{
+			"ID": "aa3c2801bbabb13b",
+			"Name": "Bell",
+			"Parent": "947906c0364afb65",
+			"Active": true,
+			"Tags": [],
+			"Components": {
+				"Transform": {
+					"Translation": [0, 0, 0],
+					"Rotation": [0, 0, 0, 1],
+					"Scale": [0.08, 0.08, 0.08]
+				},
+				"MeshRenderer": {
+					"Mesh": "0000000000000101",
+					"Materials": [],
+					"CastShadows": true,
+					"ReceiveShadows": true,
+					"Visible": true
+				},
+				"BoneAttachment": {
+					"Bone": "Head",
+					"Offset": [0, -0.15, 0.1],
+					"Rotation": [0, 0, 0, 1]
+				}
+			}
+		}
+	]
+}

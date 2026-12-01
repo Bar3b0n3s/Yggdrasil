@@ -1,0 +1,447 @@
+{
+	"Format": "Replay",
+	"Version": 5,
+	"Scene": {
+		"Handle": "6bd9fce5306996d5",
+		"Path": "Assets/Scenes/AnimationIk.scene"
+	},
+	"Parameters": {},
+	"Seed": 1414,
+	"FixedHz": 64,
+	"EngineVersion": "0.10.0",
+	"Config": "Editor",
+	"SaveData": {},
+	"Locale": "fr-CA",
+	"Fingerprint": {
+		"Entities": [
+			{
+				"Id": "00ee16f70cccb8ea",
+				"Path": "/Ground",
+				"Hash": "effb766c58073ad6",
+				"Components": {
+					"Transform": "ea712709ea9d5e96",
+					"RigidBody": "cea9cf4aa5bfe949",
+					"BoxCollider": "3863c6354388468a"
+				}
+			},
+			{
+				"Id": "033c086cd7f50261",
+				"Path": "/Stander",
+				"Hash": "2a7f2a9ffce2d38b",
+				"Components": {
+					"Transform": "584fc6dc38a1e8c5",
+					"CharacterController": "ef82fcf96ed4251a"
+				}
+			},
+			{
+				"Id": "0406a97475dd71aa",
+				"Path": "/Sun",
+				"Hash": "c66e26adf638396b",
+				"Components": {
+					"Transform": "b07ea994b8623969",
+					"DirectionalLight": "988225f78560efee"
+				}
+			},
+			{
+				"Id": "0a80782985171b7c",
+				"Path": "/Rendering",
+				"Hash": "da98de1987bf891a",
+				"Components": {
+					"Transform": "82125f902860db21",
+					"Environment": "5a9e8ee47e819a01",
+					"PostProcess": "8a0da1673d97fdb6"
+				}
+			},
+			{
+				"Id": "1c01e280a98ad7b0",
+				"Path": "/Cart/Driver/Armature",
+				"Hash": "d7193151d08ada39",
+				"Components": {
+					"Transform": "82125f902860db21",
+					"PrefabLink": "104988c693bc4f4a",
+					"Animator": "eff14c7cae40801e",
+					"AnimatorIk": "f356bfbb3b72eb76"
+				}
+			},
+			{
+				"Id": "20636cb59f18e142",
+				"Path": "/Stander/Rig/Armature/Body",
+				"Hash": "1d2a730ab1013476",
+				"Components": {
+					"Transform": "82125f902860db21",
+					"PrefabLink": "9441e413892cfca3",
+					"MeshRenderer": "2a200c528e791a35",
+					"SkinnedMesh": "ae47028c186d2e58"
+				}
+			},
+			{
+				"Id": "25b837981f2559c1",
+				"Path": "/Cart/Driver",
+				"Hash": "783e3f2d8ca0b2b3",
+				"Components": {
+					"Transform": "76c42c20bd3fb326",
+					"Prefab": "25ef74cbe7f0b259",
+					"PrefabLink": "09ba19ec27372888"
+				}
+			},
+			{
+				"Id": "3646d66f15ec5221",
+				"Path": "/Camera",
+				"Hash": "14dea9a8eabbff3d",
+				"Components": {
+					"Transform": "fafee7f0e15cba6c",
+					"Camera": "d977094c717d8d53"
+				}
+			},
+			{
+				"Id": "4433cc1087f3c8f7",
+				"Path": "/Visitor",
+				"Hash": "214c021b3fc1aded",
+				"Components": {
+					"Transform": "ba097ff7fa134d9c",
+					"MeshRenderer": "f3111dc3c6cae010"
+				}
+			},
+			{
+				"Id": "497b9ee30d1d4e9f",
+				"Path": "/Cart/Driver/Armature/Body",
+				"Hash": "86166731f742c92f",
+				"Components": {
+					"Transform": "82125f902860db21",
+					"PrefabLink": "5f74f9c5e29e0511",
+					"MeshRenderer": "2a200c528e791a35",
+					"SkinnedMesh": "ae47028c186d2e58"
+				}
+			},
+			{
+				"Id": "6b77d9e4d0b43525",
+				"Path": "/Walker",
+				"Hash": "941d78cc6d6eb766",
+				"Components": {
+					"Transform": "9e3eb1cc19e86d5b",
+					"CharacterController": "ef82fcf96ed4251a"
+				}
+			},
+			{
+				"Id": "6d509ea8ff0daf45",
+				"Path": "/Walker/Rig/Armature/Body",
+				"Hash": "e34df1acf9504017",
+				"Components": {
+					"Transform": "82125f902860db21",
+					"PrefabLink": "3018a2a590be4c48",
+					"MeshRenderer": "2a200c528e791a35",
+					"SkinnedMesh": "ae47028c186d2e58"
+				}
+			},
+			{
+				"Id": "71390f07cc59d992",
+				"Path": "/Dune",
+				"Hash": "bf2ef54241e6d5e8",
+				"Components": {
+					"Transform": "7b3efa9825550ebe",
+					"RigidBody": "cea9cf4aa5bfe949",
+					"BoxCollider": "b9a7d7dbba183260"
+				}
+			},
+			{
+				"Id": "8a7ba13b3f247f83",
+				"Path": "/Goat",
+				"Hash": "c7a5dd2ae7b58ded",
+				"Components": {
+					"Transform": "9367aa062263c8b4",
+					"Prefab": "dd9de6081f1416ea",
+					"PrefabLink": "bd70b847982801c9"
+				}
+			},
+			{
+				"Id": "8e8a6b544c376549",
+				"Path": "/Cart",
+				"Hash": "8009a54437672877",
+				"Components": {
+					"Transform": "9237f4125297ed61",
+					"RigidBody": "c9a59017b40e7d52",
+					"BoxCollider": "51c079ec1fbf5f3d"
+				}
+			},
+			{
+				"Id": "8f4485328fa7f3b2",
+				"Path": "/Walker/Rig",
+				"Hash": "ef0040814796a63a",
+				"Components": {
+					"Transform": "82125f902860db21",
+					"Prefab": "3657ec1a573406d1",
+					"PrefabLink": "50a2fd431c95feaf"
+				}
+			},
+			{
+				"Id": "947906c0364afb65",
+				"Path": "/Goat/Armature",
+				"Hash": "5bbaf7e8972d45d0",
+				"Components": {
+					"Transform": "82125f902860db21",
+					"PrefabLink": "f19bfd8a4dda5564",
+					"Animator": "e0b9489404438378",
+					"AnimatorIk": "9918b266c0f931e6"
+				}
+			},
+			{
+				"Id": "9da825e022a63e42",
+				"Path": "/Cart/Wheel/Rim",
+				"Hash": "cd703750143845a2",
+				"Components": {
+					"Transform": "edd247059b0b92b2",
+					"MeshRenderer": "f3111dc3c6cae010"
+				}
+			},
+			{
+				"Id": "9f1e981a1359d035",
+				"Path": "/Dune/Sand",
+				"Hash": "0a59f45d71857361",
+				"Components": {
+					"Transform": "996e9b14efa26d50",
+					"MeshRenderer": "868b2255b0fa3ce8"
+				}
+			},
+			{
+				"Id": "a17d0dc27f66b162",
+				"Path": "/Floor",
+				"Hash": "c54ec38662aa7c6d",
+				"Components": {
+					"Transform": "efeff74b73a80681",
+					"MeshRenderer": "03647ffe46ad3dcf"
+				}
+			},
+			{
+				"Id": "aa3c2801bbabb13b",
+				"Path": "/Goat/Armature/Bell",
+				"Hash": "77bc1e6f18656602",
+				"Components": {
+					"Transform": "540ca3c0e3f4e8db",
+					"MeshRenderer": "f3111dc3c6cae010",
+					"BoneAttachment": "cde502323f843c86"
+				}
+			},
+			{
+				"Id": "b576e62df6906937",
+				"Path": "/Cart/Wheel/GripL",
+				"Hash": "c53a586a5fa3ed6e",
+				"Components": {
+					"Transform": "6981ba7b51123314"
+				}
+			},
+			{
+				"Id": "ba04097e6c52dd91",
+				"Path": "/Stander/Rig",
+				"Hash": "e94bc2c881386387",
+				"Components": {
+					"Transform": "82125f902860db21",
+					"Prefab": "977859255527038f",
+					"PrefabLink": "b20f03e57d59b1cf"
+				}
+			},
+			{
+				"Id": "ba819a35bfdb5e92",
+				"Path": "/Director",
+				"Hash": "b9de61b3d3a47021",
+				"Components": {
+					"Transform": "82125f902860db21",
+					"Script": "62f5b199f69cb8e9"
+				}
+			},
+			{
+				"Id": "bcc29e39bd8b6608",
+				"Path": "/Stander/Rig/Armature",
+				"Hash": "c34441275e7ed984",
+				"Components": {
+					"Transform": "82125f902860db21",
+					"PrefabLink": "f787b432fc4c6007",
+					"Animator": "e0b9489404438378",
+					"AnimatorIk": "040108c8bb53fcc0"
+				}
+			},
+			{
+				"Id": "bddd29e762dbcf6c",
+				"Path": "/Cart/Body",
+				"Hash": "d0863e6a907e740c",
+				"Components": {
+					"Transform": "6d3c2dcaa0ac7214",
+					"MeshRenderer": "f3111dc3c6cae010"
+				}
+			},
+			{
+				"Id": "bfe817a100c08cb1",
+				"Path": "/Cart/Driver/Armature/Lamp",
+				"Hash": "256d85ce316def4e",
+				"Components": {
+					"Transform": "82125f902860db21",
+					"PointLight": "7ae9e9114c2b80f3",
+					"BoneAttachment": "5709dc94f2e3910b"
+				}
+			},
+			{
+				"Id": "cfc4b181c3365cc3",
+				"Path": "/Walker/Rig/Armature",
+				"Hash": "dedd224726328206",
+				"Components": {
+					"Transform": "82125f902860db21",
+					"PrefabLink": "19ddbdab46134645",
+					"Animator": "968839fa9ec27725",
+					"AnimatorIk": "74f9006b93922fc3"
+				}
+			},
+			{
+				"Id": "e697beff88722d75",
+				"Path": "/Cart/Wheel",
+				"Hash": "ae25a6e6f40b16d5",
+				"Components": {
+					"Transform": "c0719b3d3742f57a"
+				}
+			},
+			{
+				"Id": "eba46c30191098d0",
+				"Path": "/Goat/Armature/Body",
+				"Hash": "50e712d7fd30a8bd",
+				"Components": {
+					"Transform": "82125f902860db21",
+					"PrefabLink": "dcd481588fdd7745",
+					"MeshRenderer": "2a200c528e791a35",
+					"SkinnedMesh": "ae47028c186d2e58"
+				}
+			},
+			{
+				"Id": "fadd1523ed737ff7",
+				"Path": "/Cart/Wheel/GripR",
+				"Hash": "480960fd0783c173",
+				"Components": {
+					"Transform": "3831b7c189e979d4"
+				}
+			}
+		],
+		"Assets": [
+			{
+				"Handle": "0edda31d9ff5b729",
+				"Path": "Assets/Models/AnimationIk/IkRig.gltf#mesh:0:Body",
+				"Type": "Mesh",
+				"Hash": "46929689a963a198"
+			},
+			{
+				"Handle": "1adf6399f45afca5",
+				"Path": "Assets/Models/AnimationIk/IkRig.gltf",
+				"Type": "Prefab",
+				"Hash": "b01420f2aa4dd1f3"
+			},
+			{
+				"Handle": "2b90e96697c3a98f",
+				"Path": "Assets/Models/AnimationIk/IkRig.gltf#skin:0",
+				"Type": "Skeleton",
+				"Hash": "9fdfec3d2942fb30"
+			},
+			{
+				"Handle": "31fa64acecabfaac",
+				"Path": "Assets/Scripts/AnimationIk/IkDirector.luau",
+				"Type": "Script",
+				"Hash": "8f4a08c2c23365b6"
+			},
+			{
+				"Handle": "44e0ad9b0b72ed49",
+				"Path": "Assets/Models/AnimationIk/IkRig.gltf#animation:0:Stand",
+				"Type": "AnimationClip",
+				"Hash": "6a80211551aecec6"
+			},
+			{
+				"Handle": "60ae93bc37b239c3",
+				"Path": "Assets/Models/AnimationIk/IkRig.gltf#animation:1:Walk",
+				"Type": "AnimationClip",
+				"Hash": "1327c6690a4c9dac"
+			},
+			{
+				"Handle": "6b489bfc90dcec5d",
+				"Path": "Assets/Materials/Animation/Floor.material",
+				"Type": "Material",
+				"Hash": "4de4994f12b359e3"
+			},
+			{
+				"Handle": "d2abaa557a879614",
+				"Path": "Assets/Models/AnimationIk/IkRig.gltf#animation:2:Lean",
+				"Type": "AnimationClip",
+				"Hash": "a30e3c6be591c8a7"
+			}
+		]
+	},
+	"Events": [
+		{
+			"Tick": 11,
+			"Type": "Key",
+			"State": "Down",
+			"Key": "Space"
+		},
+		{
+			"Tick": 12,
+			"Type": "Key",
+			"State": "Up",
+			"Key": "Space"
+		},
+		{
+			"Tick": 31,
+			"Type": "Key",
+			"State": "Down",
+			"Key": "D"
+		},
+		{
+			"Tick": 71,
+			"Type": "Key",
+			"State": "Up",
+			"Key": "D"
+		},
+		{
+			"Tick": 71,
+			"Type": "Key",
+			"State": "Down",
+			"Key": "W"
+		},
+		{
+			"Tick": 111,
+			"Type": "Key",
+			"State": "Up",
+			"Key": "W"
+		},
+		{
+			"Tick": 111,
+			"Type": "Key",
+			"State": "Down",
+			"Key": "A"
+		},
+		{
+			"Tick": 151,
+			"Type": "Key",
+			"State": "Up",
+			"Key": "A"
+		}
+	],
+	"Expect": [
+		{
+			"Tick": 230,
+			"Luau": "local walker = Scene.FindByPath(\"/Walker\").Transform.WorldPosition\nlocal visitor = Scene.FindByPath(\"/Visitor\").Transform.WorldPosition\nlocal look = Scene.FindByPath(\"/Goat/Armature\").AnimatorIk.LookDirection\nreturn walker.x > -5.5 and visitor.x > 4.4 and look.x > 0.7"
+		}
+	],
+	"Checkpoints": [
+		{
+			"Tick": 60,
+			"StateHash": "5c32c1bd05677c05"
+		},
+		{
+			"Tick": 120,
+			"StateHash": "01af90e10f10f006"
+		},
+		{
+			"Tick": 180,
+			"StateHash": "547ae81f0728c2c4"
+		},
+		{
+			"Tick": 240,
+			"StateHash": "9bb5ccfce7eba485"
+		}
+	],
+	"FinalTick": 241,
+	"FinalStateHash": "518273a2b019d44c"
+}

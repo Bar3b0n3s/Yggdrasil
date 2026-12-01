@@ -113,8 +113,11 @@ namespace Engine {
 		// IsNoneOrNil and do not call CheckEnum; calling it anyway raises a type error rather than inventing an enum value.
 		[[nodiscard]] int64_t CheckEnum(ScriptCall& call, int index, std::string_view enumName);
 		// Reflection-driven recursive marshalling; conversion does not write a component or increment proxy counters.
-		// Field validation/setters still run at WriteField. Array/map/struct/Variant schema traversal preserves canonical
-		// order, detects cycles, and rejects unsupported userdata/functions/threads instead of leaking pointers.
+		// Field validation/setters still run at WriteField. A struct member the table leaves out (nil) takes its registered
+		// default (M57: a table written before a field was added still converts), except an EntityRef or AssetRef member,
+		// whose nil is null, and a Variant member, whose nil is JSON null; strict type-checking still asks for every member.
+		// Array/map/struct/Variant schema traversal preserves canonical order, detects cycles, and rejects unsupported
+		// userdata/functions/threads instead of leaking pointers.
 		// One native allowance covers the entire conversion, including all aliases and resolved/unresolved Variants:
 		// min(4 MiB, VM soft limit), charged 256 bytes/value, 256/entry and 4/string or key byte before copying. A value for
 		// a component (a component proxy at argument 1) holds at most MaxScriptComponentStringBytes of text in its strings,

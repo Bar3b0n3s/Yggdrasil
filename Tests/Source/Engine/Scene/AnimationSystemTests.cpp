@@ -8,6 +8,7 @@
 #include "Engine/Core/DetMath.h"
 #include "Engine/Scene/Components/AnimationPoseComponent.h"
 #include "Engine/Scene/Components/AnimatorComponent.h"
+#include "Engine/Scene/Components/AnimatorIkComponent.h"
 #include "Engine/Scene/Components/MeshRendererComponent.h"
 #include "Engine/Scene/Components/SkinnedMeshComponent.h"
 #include "Engine/Scene/Components/TransformComponent.h"
@@ -38,6 +39,7 @@ namespace Engine {
 		constexpr AssetHandle FlickerHandle(0xa41c000000000003);
 		constexpr AssetHandle OverflowHandle(0xa41c000000000004);
 		constexpr AssetHandle FarWalkHandle(0xa41c000000000005);
+		constexpr AssetHandle SwayHandle(0xa41c000000000006);
 
 		// Hips at y = 1 with a hand one unit above them.
 		Ref<SkeletonData> MakeSkeleton()
@@ -88,11 +90,37 @@ namespace Engine {
 			return clip;
 		}
 
+		// M57: a one-second sway of the hips, 0.5 m along +X, 0.2 m up and 30 degrees about +Y (linear), from their rest pose:
+		// played additively, its planar part is root motion.
+		Ref<AnimationClipData> MakeSway()
+		{
+			const double half = 30.0 * 3.14159265358979323846 / 360.0;
+			const float sine = static_cast<float>(DetMath::Sin(half));
+			const float cosine = static_cast<float>(DetMath::Cos(half));
+			Ref<AnimationClipData> clip = CreateRef<AnimationClipData>();
+			clip->Duration = 1.0f;
+			clip->Channels.push_back(AnimationChannel{ .Target = "Hips", .Path = AnimationPath::Translation, .Interpolation = AnimationInterpolation::Linear, .Times = { 0.0f, 1.0f }, .Values = { 0.0f, 1.0f, 0.0f, 0.5f, 1.2f, 0.0f } });
+			clip->Channels.push_back(AnimationChannel{ .Target = "Hips", .Path = AnimationPath::Rotation, .Interpolation = AnimationInterpolation::Linear, .Times = { 0.0f, 1.0f }, .Values = { 0.0f, 0.0f, 0.0f, 1.0f, 0.0f, sine, 0.0f, cosine } });
+			return clip;
+		}
+
 		void PublishRig(Test::InMemoryAssetManager& assets)
 		{
 			assets.Publish(SkeletonHandle, MakeSkeleton(), "Assets/Models/Hero.gltf");
 			assets.Publish(WalkHandle, MakeWalk(), "Assets/Models/Hero.gltf");
 			assets.Publish(WaveHandle, MakeWave(), "Assets/Models/Hero.gltf");
+			assets.Publish(SwayHandle, MakeSway(), "Assets/Models/Hero.gltf");
+		}
+
+		// The walk with the sway added on top at `weight`.
+		AnimatorComponent MakeSwayingAnimator(AnimatorRootMotion rootMotion, float weight)
+		{
+			AnimatorComponent animator;
+			animator.Skeleton = TypedAssetHandle<AssetType::Skeleton>(SkeletonHandle);
+			animator.Layers.push_back(AnimatorLayer{ .Clip = TypedAssetHandle<AssetType::AnimationClip>(WalkHandle) });
+			animator.Layers.push_back(AnimatorLayer{ .Clip = TypedAssetHandle<AssetType::AnimationClip>(SwayHandle), .Weight = weight, .Additive = true });
+			animator.RootMotion = rootMotion;
+			return animator;
 		}
 
 		AnimatorComponent MakeAnimator(AnimatorRootMotion rootMotion = AnimatorRootMotion::None)
@@ -237,6 +265,102 @@ namespace Engine {
 			CHECK(kept.GetComponent<TransformComponent>().Translation == glm::vec3(0.0f));
 			CHECK(std::abs(kept.GetComponent<AnimationPoseComponent>().JointModel[0][3][2] - 0.5f) < 1e-4f);
 			CHECK(kept.GetComponent<AnimationPoseComponent>().RootMotion == RootMotionDelta{});
+		}
+
+		// M57 (Docs/Decisions/0077-m57-ik-and-additive-layers.md decision 3A): under Apply and Extract an additive layer's
+		// sample and its first frame are both held, so the sway's planar part (its X and its turn about +Y) adds nothing to the
+		// pose or to the blended delta: the entity moves exactly as the walk alone moves it, and the hips differ only by the
+		// sway's lift. Under None the sway's root moves like any joint, so the hips slide along +X by the weighted sway.
+		TEST_CASE("AnimationSystem: an additive layer holds its root motion and adds no root delta")
+		{
+			Test::SceneTestFixture fixture(1, true);
+			Scene& scene = fixture.GetScene();
+			Test::InMemoryAssetManager assets;
+			PublishRig(assets);
+			Entity walker = scene.CreateEntity("Walker");
+			AnimatorComponent walk = MakeAnimator(AnimatorRootMotion::Apply);
+			walk.Layers.pop_back();
+			walker.AddComponent<AnimatorComponent>(walk);
+			Entity swaying = scene.CreateEntity("Swaying");
+			swaying.AddComponent<AnimatorComponent>(MakeSwayingAnimator(AnimatorRootMotion::Apply, 1.0f));
+			Entity extracted = scene.CreateEntity("Extracted");
+			extracted.AddComponent<AnimatorComponent>(MakeSwayingAnimator(AnimatorRootMotion::Extract, 1.0f));
+			Entity kept = scene.CreateEntity("Kept");
+			kept.AddComponent<AnimatorComponent>(MakeSwayingAnimator(AnimatorRootMotion::None, 0.5f));
+			TransformSystem::Update(scene);
+			Result<Scope<AnimationSystem>> system = AnimationSystem::Create({ .RuntimeScene = &scene, .Assets = &assets });
+			REQUIRE_MESSAGE(system.has_value(), system.error().ToString());
+			for (uint64_t tick = 0; tick < 24; ++tick)
+			{
+				CAPTURE(tick);
+				(*system)->Step(SimStep::FromTick(tick, FixedDelta));
+				CHECK(swaying.GetComponent<TransformComponent>().Translation == walker.GetComponent<TransformComponent>().Translation);
+				CHECK(swaying.GetComponent<TransformComponent>().Rotation == walker.GetComponent<TransformComponent>().Rotation);
+				CHECK(swaying.GetComponent<AnimationPoseComponent>().RootMotion == walker.GetComponent<AnimationPoseComponent>().RootMotion);
+				CHECK(extracted.GetComponent<AnimationPoseComponent>().RootMotion == walker.GetComponent<AnimationPoseComponent>().RootMotion);
+				CHECK(extracted.GetComponent<TransformComponent>().Translation == glm::vec3(0.0f));
+			}
+			// 24 ticks: the walk and the sway at 0.4 s.
+			const float time = swaying.GetComponent<AnimatorComponent>().Layers[1].Time;
+			CHECK(std::abs(time - 0.4f) < 1e-5f);
+			const glm::mat4& hips = swaying.GetComponent<AnimationPoseComponent>().JointModel[0];
+			const glm::mat4& walkingHips = walker.GetComponent<AnimationPoseComponent>().JointModel[0];
+			CHECK(std::abs(hips[3][0] - walkingHips[3][0]) < 1e-6f);
+			CHECK(std::abs(hips[3][2] - walkingHips[3][2]) < 1e-6f);
+			CHECK(std::abs(hips[3][1] - (walkingHips[3][1] + 0.2f * time)) < 1e-5f);
+			// The held turn: the hips still face +Z.
+			CHECK(std::abs(hips[2][0]) < 1e-5f);
+			CHECK(std::abs(hips[2][2] - 1.0f) < 1e-5f);
+			// None: the sway's slide and turn stay in the pose, by its weight.
+			const glm::mat4& keptHips = kept.GetComponent<AnimationPoseComponent>().JointModel[0];
+			CHECK(std::abs(keptHips[3][0] - 0.5f * 0.5f * time) < 1e-5f);
+			CHECK(std::abs(keptHips[2][0]) > 0.05f);
+			CHECK(kept.GetComponent<AnimationPoseComponent>().RootMotion == RootMotionDelta{});
+		}
+
+		// M57 (decisions 3A and 3D): the editor's preview (PoseAnimator) builds the pose as the phase does, so an additive layer
+		// adds its difference there too: a paused Animator stepped by the phase and one posed by the preview at the same layer
+		// times hold the same joint matrices, bit for bit, and both differ from the pose without the additive layer. The preview
+		// solves no IK: an AnimatorIk turning the hand toward a point leaves the previewed pose as it was, and its state
+		// unwritten, while the phase turns it.
+		TEST_CASE("AnimationSystem: the preview poses additive layers as the phase does and solves no IK")
+		{
+			Test::SceneTestFixture fixture(1, true);
+			Scene& scene = fixture.GetScene();
+			Test::InMemoryAssetManager assets;
+			PublishRig(assets);
+			AnimatorComponent animator = MakeSwayingAnimator(AnimatorRootMotion::None, 0.75f);
+			animator.Playing = false;
+			animator.Layers[0].Time = 0.3f;
+			animator.Layers[1].Time = 0.6f;
+			Entity stepped = scene.CreateEntity("Stepped");
+			stepped.AddComponent<AnimatorComponent>(animator);
+			Entity previewed = scene.CreateEntity("Previewed");
+			previewed.AddComponent<AnimatorComponent>(animator);
+			Entity plain = scene.CreateEntity("Plain");
+			animator.Layers[1].Additive = false;
+			animator.Layers[1].Weight = 0.0f;
+			plain.AddComponent<AnimatorComponent>(animator);
+			TransformSystem::Update(scene);
+			Result<Scope<AnimationSystem>> system = AnimationSystem::Create({ .RuntimeScene = &scene, .Assets = &assets });
+			REQUIRE_MESSAGE(system.has_value(), system.error().ToString());
+			(*system)->Step(SimStep::FromTick(0, FixedDelta));
+			REQUIRE(PoseAnimator(previewed, assets).has_value());
+			const std::vector<glm::mat4> phase = stepped.GetComponent<AnimationPoseComponent>().JointModel;
+			CHECK(phase == previewed.GetComponent<AnimationPoseComponent>().JointModel);
+			CHECK(phase != plain.GetComponent<AnimationPoseComponent>().JointModel);
+
+			// The IK half: a look at (0, 2, 5) from the hand, solved by the phase and not by the preview.
+			AnimatorIkComponent ik;
+			ik.LookAt = AnimatorIkLookAt{ .Head = "Hand", .Position = glm::vec3(0.0f, 2.0f, 5.0f) };
+			stepped.AddComponent<AnimatorIkComponent>(ik);
+			(*system)->Step(SimStep::FromTick(1, FixedDelta));
+			previewed.AddComponent<AnimatorIkComponent>(ik);
+			REQUIRE(PoseAnimator(previewed, assets).has_value());
+			CHECK(previewed.GetComponent<AnimationPoseComponent>().JointModel == phase);
+			CHECK(previewed.GetComponent<AnimatorIkComponent>().LookDirection == glm::vec3(0.0f));
+			CHECK(stepped.GetComponent<AnimatorIkComponent>().LookDirection != glm::vec3(0.0f));
+			CHECK(stepped.GetComponent<AnimationPoseComponent>().JointModel != phase);
 		}
 
 		// M23's milestone review (Docs/Decisions/0034-m23-contract.md): a pose or a root motion that is not finite is never

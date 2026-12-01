@@ -158,14 +158,16 @@
 									"Time": 0,
 									"Speed": 1,
 									"Weight": 1,
-									"Loop": true
+									"Loop": true,
+									"Additive": false
 								},
 								{
 									"Clip": "79e581911985caaf",
 									"Time": 0.25,
 									"Speed": 0.5,
 									"Weight": 0.5,
-									"Loop": false
+									"Loop": false,
+									"Additive": false
 								}
 							]
 						},
@@ -234,14 +236,16 @@
 							"Time": 0,
 							"Speed": 1,
 							"Weight": 1,
-							"Loop": true
+							"Loop": true,
+							"Additive": false
 						},
 						{
 							"Clip": "79e581911985caaf",
 							"Time": 0.25,
 							"Speed": 0.5,
 							"Weight": 0.5,
-							"Loop": false
+							"Loop": false,
+							"Additive": false
 						}
 					],
 					"Playing": true,
@@ -467,7 +471,8 @@
 							"Time": 0,
 							"Speed": 1,
 							"Weight": 1,
-							"Loop": true
+							"Loop": true,
+							"Additive": false
 						}
 					],
 					"Playing": false,

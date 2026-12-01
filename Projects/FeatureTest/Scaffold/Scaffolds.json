@@ -776,6 +776,16 @@
 			"Renderer": "none"
 		},
 		{
+			"File": "AnimationIk.jsonl",
+			"IdSeed": 5401,
+			"Renderer": "none"
+		},
+		{
+			"File": "AnimationIkReplay.jsonl",
+			"IdSeed": 5402,
+			"Renderer": "none"
+		},
+		{
 			"File": "Suites.jsonl",
 			"IdSeed": 1515,
 			"Renderer": "none"

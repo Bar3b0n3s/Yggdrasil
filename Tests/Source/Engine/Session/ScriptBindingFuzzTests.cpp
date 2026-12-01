@@ -3,6 +3,8 @@
 
 #include "EditorCore/Play/EditorPlayController.h"
 #include "Engine/Core/Random.h"
+#include "Engine/Scene/Components/AnimatorComponent.h"
+#include "Engine/Scene/Components/AnimatorIkComponent.h"
 #include "Engine/Scene/Components/AudioSourceComponent.h"
 #include "Engine/Scene/Components/CharacterControllerComponent.h"
 #include "Engine/Scene/Components/TransformComponent.h"
@@ -129,6 +131,26 @@ namespace Engine {
 			AddFuzzFamily(cases, "Audio.GetGroupSend", "Audio.GetGroupSend(@)", invalidGroups, groups);
 			const std::array<std::string_view, 7> invalidOffsets = { "-1", "0/0", "math.huge", "3601", "'1'", "{}", "true" };
 			AddFuzzFamily(cases, "AudioSource:Play", "radio:Play(@)", invalidOffsets, std::span<const std::string_view>{});
+			// M57 (Docs/Decisions/0077-m57-ik-and-additive-layers.md decision 3I): the Rig's AnimatorIk helpers (two arms, then a
+			// grounded leg) and its Animator's joint names, without a Skeleton: a limb, a goal, the weights, a look target, and the
+			// read-only state refused. Finite vectors are goals, whatever their size, so only non-finite ones and other types fail.
+			const std::array<std::string_view, 7> invalidGoals = { "vector.create(0/0,0,0)", "vector.create(0,math.huge,0)",
+				"vector.create(0,0,-math.huge)", "'vector'", "{}", "42", "Color.New(1,1,1)" };
+			const std::array<std::string_view, 8> invalidLimbs = { "0", "4", "-1", "0.5", "0/0", "'1'", "nil", "{}" };
+			const std::array<std::string_view, 2> validLimbs = { "1", "2" };
+			const std::array<std::string_view, 7> invalidWeights = { "0/0", "math.huge", "-1", "1.5", "'1'", "{}", "true" };
+			const std::array<std::string_view, 3> validWeights = { "0", "0.5", "1" };
+			AddFuzzFamily(cases, "AnimatorIk:SetLimbTarget", "rig.AnimatorIk:SetLimbTarget(1, @)", invalidGoals, finiteVectors);
+			AddFuzzFamily(cases, "AnimatorIk:SetLimbTarget", "rig.AnimatorIk:SetLimbTarget(@, vector.zero)", invalidLimbs, validLimbs);
+			AddFuzzFamily(cases, "AnimatorIk:SetLimbWeight", "rig.AnimatorIk:SetLimbWeight(2, @)", invalidWeights, validWeights);
+			AddFuzzFamily(cases, "AnimatorIk:SetLimbWeight", "rig.AnimatorIk:SetLimbWeight(1, 1, @)", invalidWeights, validWeights);
+			AddFuzzFamily(cases, "AnimatorIk:SetLookAt", "rig.AnimatorIk:SetLookAt(@)", invalidGoals, finiteVectors);
+			AddFuzzFamily(cases, "AnimatorIk:SetLookAt", "rig.AnimatorIk:SetLookAt(vector.zero, @)", invalidWeights, validWeights);
+			cases.push_back({ "Animator:GetJointNames", "assert(#rig.Animator:GetJointNames() == 0)", {}, true });
+			cases.push_back({ "grounded limb target", "rig.AnimatorIk:SetLimbTarget(3, vector.zero)", "AnimatorIk:SetLimbTarget" });
+			cases.push_back({ "stale look target", "rig.AnimatorIk:SetLookAt(saved.Stale)", "AnimatorIk:SetLookAt" });
+			cases.push_back({ "read-only pelvis offset", "rig.AnimatorIk.PelvisOffset = -0.1", "PelvisOffset" });
+			cases.push_back({ "read-only look direction", "rig.AnimatorIk.LookDirection = vector.create(0,0,1)", "LookDirection" });
 			AddFuzzFamily(cases, "Time.SetTimeScale", "Time.SetTimeScale(@); assert(Time.GetTimeScale() == @)", invalidNumbers, durations);
 			AddFuzzFamily(cases, "Task.Delay", "local task = Task.Delay(@, function() end); Task.Cancel(task)", invalidNumbers, durations);
 			AddFuzzFamily(cases, "Input.IsGamepadConnected", "Input.IsGamepadConnected(@)", invalidNumbers, durations);
@@ -189,7 +211,7 @@ namespace Engine {
 							   "local kinematic = Scene.FindByName('Kinematic').RigidBody\n"
 							   "local fixed = Scene.FindByName('Fixed').RigidBody\n"
 							   "local character = Scene.FindByName('Character').CharacterController\n"
-							   "local saved = Scene.FindByName('Keeper'):GetScript(); local k = {} / 4; local water = Scene.FindByName('Pool').Water; local anchor = Scene.FindByName('Island').SubScene; local radio = Scene.FindByName('Radio').AudioSource\n"
+							   "local saved = Scene.FindByName('Keeper'):GetScript(); local k = {} / 4; local water = Scene.FindByName('Pool').Water; local anchor = Scene.FindByName('Island').SubScene; local radio = Scene.FindByName('Radio').AudioSource; local rig = Scene.FindByName('Rig')\n"
 							   "{}\nreturn true",
 				magnitude, item.Statement);
 		}
@@ -383,6 +405,15 @@ return true
 			const Entity island = edit.CreateEntity("Island");
 			island.AddComponent<SubSceneComponent>();
 			island.SetActive(false);
+			// M57: the AnimatorIk helpers' receiver, two arms and a grounded leg on an Animator without a Skeleton, which poses nothing.
+			const Entity rig = edit.CreateEntity("Rig");
+			rig.AddComponent<AnimatorComponent>();
+			AnimatorIkComponent ik;
+			ik.Limbs = { AnimatorIkLimb{ .Root = "UpperArmL", .Mid = "ForearmL", .Tip = "HandL" },
+				AnimatorIkLimb{ .Root = "UpperArmR", .Mid = "ForearmR", .Tip = "HandR" },
+				AnimatorIkLimb{ .Root = "ThighL", .Mid = "ShinL", .Tip = "FootL", .Ground = true } };
+			ik.Ground.Pelvis = "Pelvis";
+			rig.AddComponent<AnimatorIkComponent>(ik);
 			Test::AddBoxBody(edit, "FuzzBody", glm::vec3(120, 0, 0), glm::vec3(0.5f), BodyType::Dynamic);
 			REQUIRE(fixture.Call("prefab.create", Json{ { "entity", "/FuzzBody" }, { "path", "Assets/Prefabs/FuzzBody.prefab" }, { "replaceWithInstance", false } }));
 			REQUIRE(fixture.Call("entity.destroy", Json{ { "entities", Json::array({ "/FuzzBody" }) } }));

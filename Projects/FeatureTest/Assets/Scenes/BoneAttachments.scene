@@ -253,7 +253,8 @@
 							"Time": 0,
 							"Speed": 1,
 							"Weight": 1,
-							"Loop": true
+							"Loop": true,
+							"Additive": false
 						}
 					],
 					"Playing": true,
@@ -452,7 +453,8 @@
 							"Time": 0,
 							"Speed": 1,
 							"Weight": 1,
-							"Loop": true
+							"Loop": true,
+							"Additive": false
 						}
 					],
 					"Playing": false,
@@ -573,7 +575,8 @@
 							"Time": 0,
 							"Speed": 1,
 							"Weight": 1,
-							"Loop": true
+							"Loop": true,
+							"Additive": false
 						}
 					],
 					"Playing": true,

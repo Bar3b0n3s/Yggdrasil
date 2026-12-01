@@ -21,7 +21,7 @@
 				"Components": {
 					"Transform": "82125f902860db21",
 					"PrefabLink": "b8d1ecf7306802bb",
-					"Animator": "753bcce248d0b023"
+					"Animator": "846b0cf347158b4e"
 				}
 			},
 			{
@@ -31,7 +31,7 @@
 				"Components": {
 					"Transform": "82125f902860db21",
 					"PrefabLink": "33e65a5e8898541b",
-					"Animator": "bc7313e24fa0e102"
+					"Animator": "701ce6529c0983fe"
 				}
 			},
 			{
@@ -201,7 +201,7 @@
 				"Components": {
 					"Transform": "82125f902860db21",
 					"PrefabLink": "0cf536f6f3983838",
-					"Animator": "bc7313e24fa0e102"
+					"Animator": "701ce6529c0983fe"
 				}
 			},
 			{
@@ -231,7 +231,7 @@
 				"Handle": "10c984b59171edd4",
 				"Path": "Assets/Models/Animation/SkinnedRigs.gltf#mesh:0:BodyMesh",
 				"Type": "Mesh",
-				"Hash": "60f103d3fb7bbc4f"
+				"Hash": "021d815641a608b2"
 			},
 			{
 				"Handle": "59e02d6792ed2ed9",
@@ -243,7 +243,7 @@
 				"Handle": "5a831424c6906c00",
 				"Path": "Assets/Models/Animation/Skinned.gltf#mesh:0:Strip",
 				"Type": "Mesh",
-				"Hash": "9794aadc9aa2c8e7"
+				"Hash": "1451e26591048bd2"
 			},
 			{
 				"Handle": "682acfd37297fedb",
@@ -261,49 +261,49 @@
 				"Handle": "6edf887d5f78a42a",
 				"Path": "Assets/Models/Animation/SkinnedRigs.gltf#skin:1",
 				"Type": "Skeleton",
-				"Hash": "01c1e521a42b2fa9"
+				"Hash": "53c51bc748754589"
 			},
 			{
 				"Handle": "79e581911985caaf",
 				"Path": "Assets/Models/Animation/Skinned.gltf#animation:0:Wave",
 				"Type": "AnimationClip",
-				"Hash": "837aec4be3220f2d"
+				"Hash": "bb1e291ab0412b00"
 			},
 			{
 				"Handle": "aa94bd7ed48f6cb8",
 				"Path": "Assets/Models/Animation/Skinned.gltf#skin:0",
 				"Type": "Skeleton",
-				"Hash": "9566f21343172cc1"
+				"Hash": "823ce31ee7a83f0a"
 			},
 			{
 				"Handle": "ad0bee37d93bd2f2",
 				"Path": "Assets/Models/Animation/SkinnedRigs.gltf#animation:0:Walk",
 				"Type": "AnimationClip",
-				"Hash": "cd633c4c1904803e"
+				"Hash": "c3d0088bc55e88e4"
 			},
 			{
 				"Handle": "cb7763da4e141bc8",
 				"Path": "Assets/Models/Animation/SkinnedRigs.gltf#skin:0",
 				"Type": "Skeleton",
-				"Hash": "d7c481113e42d878"
+				"Hash": "d3c3e0c451c923f3"
 			},
 			{
 				"Handle": "d47740a9e11d0fd1",
 				"Path": "Assets/Models/Animation/SkinnedRigs.gltf#mesh:1:TailMesh",
 				"Type": "Mesh",
-				"Hash": "fb63c7549764e05e"
+				"Hash": "99556dd31cbaa81b"
 			},
 			{
 				"Handle": "e707c63160b28aa4",
 				"Path": "Assets/Models/Animation/Skinned.gltf",
 				"Type": "Prefab",
-				"Hash": "59accd089014e2c0"
+				"Hash": "82fa9d5cc9e4cbc6"
 			},
 			{
 				"Handle": "f8760c5951025770",
 				"Path": "Assets/Models/Animation/SkinnedRigs.gltf",
 				"Type": "Prefab",
-				"Hash": "9ed1f9a6c1894306"
+				"Hash": "dc34049617154fbc"
 			}
 		]
 	},
@@ -350,17 +350,17 @@
 	"Checkpoints": [
 		{
 			"Tick": 60,
-			"StateHash": "f2c410b3aded7ac1"
+			"StateHash": "d5c140a736beb845"
 		},
 		{
 			"Tick": 120,
-			"StateHash": "4d2ab3a115a35a83"
+			"StateHash": "eb81e5d02568a223"
 		},
 		{
 			"Tick": 180,
-			"StateHash": "e50372049c9e05ed"
+			"StateHash": "1fe5b9c401304ab7"
 		}
 	],
 	"FinalTick": 240,
-	"FinalStateHash": "f9463e643fb5ea7e"
+	"FinalStateHash": "dfe5c3f43bfe814d"
 }

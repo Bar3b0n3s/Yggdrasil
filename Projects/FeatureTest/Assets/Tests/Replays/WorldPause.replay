@@ -148,7 +148,7 @@
 				"Components": {
 					"Transform": "82125f902860db21",
 					"PrefabLink": "7a9ca25f507d6265",
-					"Animator": "bc7313e24fa0e102"
+					"Animator": "701ce6529c0983fe"
 				}
 			},
 			{
@@ -196,13 +196,13 @@
 				"Handle": "5a831424c6906c00",
 				"Path": "Assets/Models/Animation/Skinned.gltf#mesh:0:Strip",
 				"Type": "Mesh",
-				"Hash": "9794aadc9aa2c8e7"
+				"Hash": "1451e26591048bd2"
 			},
 			{
 				"Handle": "79e581911985caaf",
 				"Path": "Assets/Models/Animation/Skinned.gltf#animation:0:Wave",
 				"Type": "AnimationClip",
-				"Hash": "837aec4be3220f2d"
+				"Hash": "bb1e291ab0412b00"
 			},
 			{
 				"Handle": "8437e42391ce559f",
@@ -214,7 +214,7 @@
 				"Handle": "aa94bd7ed48f6cb8",
 				"Path": "Assets/Models/Animation/Skinned.gltf#skin:0",
 				"Type": "Skeleton",
-				"Hash": "9566f21343172cc1"
+				"Hash": "823ce31ee7a83f0a"
 			},
 			{
 				"Handle": "aad4995e348d4030",
@@ -226,7 +226,7 @@
 				"Handle": "e707c63160b28aa4",
 				"Path": "Assets/Models/Animation/Skinned.gltf",
 				"Type": "Prefab",
-				"Hash": "59accd089014e2c0"
+				"Hash": "82fa9d5cc9e4cbc6"
 			}
 		]
 	},
@@ -281,13 +281,13 @@
 	"Checkpoints": [
 		{
 			"Tick": 60,
-			"StateHash": "ed905f6c4dbe505e"
+			"StateHash": "587dd69c42b056ca"
 		},
 		{
 			"Tick": 120,
-			"StateHash": "d8ac6e97f09f4cf6"
+			"StateHash": "8446a21fe555d8e5"
 		}
 	],
 	"FinalTick": 150,
-	"FinalStateHash": "b2a52e826c57d7ef"
+	"FinalStateHash": "d96306947dee6980"
 }

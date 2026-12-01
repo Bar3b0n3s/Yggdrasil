@@ -1,0 +1,59 @@
+{
+	"Format": "AssetMeta",
+	"Version": 1,
+	"Handle": "1adf6399f45afca5",
+	"Type": "Prefab",
+	"Importer": "Gltf",
+	"ImporterVersion": 6,
+	"Settings": {
+		"Scale": 1,
+		"GenerateMissingTangents": true,
+		"ImportMaterials": true,
+		"MergeMeshes": false,
+		"AnimationEvents": [],
+		"Lods": "None",
+		"LodScreenSizes": [0.5, 0.25, 0.125, 0.0625],
+		"LodTriangleRatios": [0.5, 0.25, 0.125, 0.0625],
+		"LodMaxError": 0.05,
+		"Wind": {
+			"Enabled": false,
+			"Bend": 0.1,
+			"Branch": 0.1,
+			"Flutter": 0.02,
+			"Stiffness": 0.5
+		},
+		"CullDistance": 0
+	},
+	"SubAssets": [
+		{
+			"Key": "animation:0:Stand",
+			"Handle": "44e0ad9b0b72ed49",
+			"Type": "AnimationClip"
+		},
+		{
+			"Key": "animation:1:Walk",
+			"Handle": "60ae93bc37b239c3",
+			"Type": "AnimationClip"
+		},
+		{
+			"Key": "animation:2:Lean",
+			"Handle": "d2abaa557a879614",
+			"Type": "AnimationClip"
+		},
+		{
+			"Key": "material:0:RigMaterial",
+			"Handle": "9e0eeda41b0da35a",
+			"Type": "Material"
+		},
+		{
+			"Key": "mesh:0:Body",
+			"Handle": "0edda31d9ff5b729",
+			"Type": "Mesh"
+		},
+		{
+			"Key": "skin:0",
+			"Handle": "2b90e96697c3a98f",
+			"Type": "Skeleton"
+		}
+	]
+}

@@ -631,6 +631,9 @@ namespace Engine {
 			std::vector<Value> Values{};
 			std::vector<std::string> Keys{};
 			StructOwner Owner{}; // a struct with resolved members: the members read so far
+			// M57: a struct's default object (StructInfo::CreateDefault), made at its first member the table leaves out and kept
+			// for the frame's other members, whose registered defaults it holds.
+			ObjectPtr Defaults{ nullptr, nullptr };
 		};
 
 		static ValueReadFrame BeginValueTable(ScriptCall& call, int index, const TypeInfo& type, const FieldInfo* field,
@@ -809,6 +812,20 @@ namespace Engine {
 					lua_rawget(state, frame.TableIndex);
 					field = kind == FieldType::Struct ? frame.Type->GetStruct()->GetFields()[element].get() : frame.Field;
 					nextType = kind == FieldType::Struct ? &field->GetType() : frame.Type->GetElement();
+					// M57 (Docs/Decisions/0077-m57-ik-and-additive-layers.md, the W57.1 review's finding 5): a struct member the
+					// table leaves out (nil) takes its registered default, so a table written before a field was added still
+					// converts; an EntityRef or AssetRef member keeps nil as null, and a Variant member's nil stays JSON null.
+					const FieldType memberKind = nextType->GetKind();
+					if (kind == FieldType::Struct && lua_isnil(state, -1) && memberKind != FieldType::EntityRef
+						&& memberKind != FieldType::AssetRef && memberKind != FieldType::Variant && frame.Type->GetOps().Create != nullptr)
+					{
+						if (frame.Defaults == nullptr)
+							frame.Defaults = frame.Type->GetStruct()->CreateDefault();
+						value = field->GetValue(FieldContext{ .Object = frame.Defaults.get() });
+						index = lua_gettop(state);
+						completed = true;
+						continue;
+					}
 					if (kind == FieldType::Map)
 						resolve.Key = frame.Keys[element];
 					if (kind == FieldType::Struct && frame.Owner.Object != nullptr)

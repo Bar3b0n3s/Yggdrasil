@@ -239,8 +239,10 @@ namespace Engine {
 		// M23: version 2 imports TEXCOORD_1 and COLOR_0 (MeshData version 2) and each map's UV set (Material version 2);
 		// version 3 (C23.3, ADR 0028's phase-2 ledger) skins, animations and morph targets, and the AnimationEvents setting;
 		// version 4 (M46) levels of detail, _WIND and the Lods, LodScreenSizes, LodTriangleRatios, LodMaxError and Wind
-		// settings (MeshData and Material version 3); version 5 (M49) the CullDistance setting (MeshData version 4).
-		static constexpr uint32_t Version = 5;
+		// settings (MeshData and Material version 3); version 5 (M49) the CullDistance setting (MeshData version 4); version 6
+		// (M57, Docs/Decisions/0077-m57-ik-and-additive-layers.md decision 3J) a rigged model's cooked prefab writes its
+		// Animator's layers with AnimatorLayer::Additive, bytes that change at an unchanged payload version (CookedFormat.h).
+		static constexpr uint32_t Version = 6;
 
 		[[nodiscard]] std::string_view GetId() const override { return Id; }
 		[[nodiscard]] uint32_t GetVersion() const override { return Version; }

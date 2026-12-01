@@ -69,7 +69,7 @@ return Test.Suite("Api.Animator", function()
 		Test.ExpectEqual(Support.RoundTrip(animator, "RootMotion", "Apply"), "Extract")
 		Support.RoundTrip(animator, "RootMotion", "None")
 		local wave = Animation.Load(Animation.WAVE)
-		animator.Layers = { { Clip = wave, Time = 0.5, Speed = 2, Weight = 0.25, Loop = false } }
+		animator.Layers = { { Clip = wave, Time = 0.5, Speed = 2, Weight = 0.25, Loop = false, Additive = true } }
 		local layers = animator.Layers
 		Test.ExpectEqual(#layers, 1)
 		Test.ExpectEqual(layers[1].Clip, wave)
@@ -77,6 +77,7 @@ return Test.Suite("Api.Animator", function()
 		Test.ExpectEqual(layers[1].Speed, 2)
 		Test.ExpectEqual(layers[1].Weight, 0.25)
 		Test.ExpectEqual(layers[1].Loop, false)
+		Test.ExpectEqual(layers[1].Additive, true)
 		animator.Layers = {}
 		Test.ExpectEqual(#animator.Layers, 0)
 	end)

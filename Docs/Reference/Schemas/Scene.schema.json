@@ -2980,6 +2980,51 @@
 			},
 			"additionalProperties": false
 		},
+		"AnimatorIk": {
+			"description": "Inverse kinematics on the entity's Animator each fixed step, after its layers' pose: two-bone limbs put on targets or the ground, the pelvis lowered to the lower foot, and a head and eyes turned toward a point.",
+			"type": "object",
+			"properties": {
+				"Limbs": {
+					"description": "At most four two-bone chains (legs, arms), solved in order after the ground placement.",
+					"type": "array",
+					"items": {
+						"$ref": "#/$defs/AnimatorIkLimb"
+					}
+				},
+				"LookAt": {
+					"description": "The head, neck and eyes turned toward a point, solved after the limbs.",
+					"$ref": "#/$defs/AnimatorIkLookAt"
+				},
+				"Ground": {
+					"description": "How the grounded limbs probe the ground and how far the pelvis drops.",
+					"$ref": "#/$defs/AnimatorIkGround"
+				},
+				"PelvisOffset": {
+					"description": "The pelvis's current drop toward the ground, in metres (0 or below); written by the engine only.",
+					"type": "number",
+					"minimum": -2,
+					"maximum": 0
+				},
+				"LookDirection": {
+					"description": "The direction the head looks, a unit vector in the Animator entity's space (zero before its first look); written by the engine only.",
+					"type": "array",
+					"prefixItems": [
+						{
+							"type": "number"
+						},
+						{
+							"type": "number"
+						},
+						{
+							"type": "number"
+						}
+					],
+					"minItems": 3,
+					"maxItems": 3
+				}
+			},
+			"additionalProperties": false
+		},
 		"ParticleEmitter": {
 			"description": "Emits camera-facing textured particles from the entity: a presentation-only, seeded simulation that never changes the state hash and has no gameplay collision.",
 			"type": "object",
@@ -5159,7 +5204,7 @@
 					"maximum": 100
 				},
 				"Weight": {
-					"description": "How much the layer's animated joints override the layers before it, from 0 (none) to 1 (fully).",
+					"description": "How much the layer's animated joints override the layers before it, from 0 (none) to 1 (fully); for an Additive layer, how much of its clip's difference from the clip's first frame is added.",
 					"type": "number",
 					"minimum": 0,
 					"maximum": 1
@@ -5167,6 +5212,279 @@
 				"Loop": {
 					"description": "Whether the clip starts again at its end; otherwise its last pose holds.",
 					"type": "boolean"
+				},
+				"Additive": {
+					"description": "Whether the layer adds its clip's difference from the clip's first frame to the layers before it (a lean or a breath on top of a walk), by its Weight, instead of overriding them; an additive layer's root moves no entity.",
+					"type": "boolean"
+				}
+			},
+			"additionalProperties": false
+		},
+		"AnimatorIkLimb": {
+			"description": "One two-bone chain an AnimatorIk poses (a thigh, its shin and its foot; an upper arm, its forearm and its hand), put on a goal.",
+			"type": "object",
+			"properties": {
+				"Root": {
+					"description": "The chain's first joint (a thigh, an upper arm), named as the Animator's Skeleton names it, matched exactly.",
+					"type": "string"
+				},
+				"Mid": {
+					"description": "The chain's middle joint (a shin, a forearm), below Root; it bends toward Pole.",
+					"type": "string"
+				},
+				"Tip": {
+					"description": "The chain's last joint (a foot, a hand), below Mid; it is put on the goal.",
+					"type": "string"
+				},
+				"Target": {
+					"description": "The entity whose space Position and Rotation are in; none puts them in world space. Not read when the limb is grounded.",
+					"type": ["string", "null"],
+					"pattern": "^[0-9a-fA-F]{16}$"
+				},
+				"Position": {
+					"description": "The tip's goal, in metres in Target's space (in world space without a Target). Not read when the limb is grounded.",
+					"type": "array",
+					"prefixItems": [
+						{
+							"type": "number"
+						},
+						{
+							"type": "number"
+						},
+						{
+							"type": "number"
+						}
+					],
+					"minItems": 3,
+					"maxItems": 3
+				},
+				"Rotation": {
+					"description": "The tip's goal rotation in Target's space (in world space without a Target), a unit quaternion that RotationWeight reaches. Not read when the limb is grounded.",
+					"type": "array",
+					"prefixItems": [
+						{
+							"type": "number"
+						},
+						{
+							"type": "number"
+						},
+						{
+							"type": "number"
+						},
+						{
+							"type": "number"
+						}
+					],
+					"minItems": 4,
+					"maxItems": 4
+				},
+				"Pole": {
+					"description": "The direction the middle joint bends toward, in the Animator entity's space; zero keeps the animated bend (+Z for a straight chain).",
+					"type": "array",
+					"prefixItems": [
+						{
+							"type": "number"
+						},
+						{
+							"type": "number"
+						},
+						{
+							"type": "number"
+						}
+					],
+					"minItems": 3,
+					"maxItems": 3
+				},
+				"Weight": {
+					"description": "How much of the solved chain replaces the animated one, from 0 (none) to 1 (all); a grounded limb's is multiplied by Ground.Weight.",
+					"type": "number",
+					"minimum": 0,
+					"maximum": 1
+				},
+				"RotationWeight": {
+					"description": "How far the tip turns to the goal's rotation, from 0 (it keeps its own, turning with its parent) to 1 (exactly); a grounded tip's goal rotation is its animated one turned onto the slope by Ground.AlignToSlope.",
+					"type": "number",
+					"minimum": 0,
+					"maximum": 1
+				},
+				"Ground": {
+					"description": "Whether the goal comes from the ground under the animated tip (the AnimatorIk's Ground settings) instead of Target, Position and Rotation.",
+					"type": "boolean"
+				}
+			},
+			"additionalProperties": false
+		},
+		"AnimatorIkLookAt": {
+			"description": "A head, with a neck above it and two eyes below it, turned toward a point within limits.",
+			"type": "object",
+			"properties": {
+				"Head": {
+					"description": "The head joint, named as the Animator's Skeleton names it; empty looks at nothing.",
+					"type": "string"
+				},
+				"Neck": {
+					"description": "The neck joint above the head, which takes NeckShare of the turn; empty for none.",
+					"type": "string"
+				},
+				"LeftEye": {
+					"description": "The left eye joint below the head, turned toward the point within EyeMaxAngle; empty for none.",
+					"type": "string"
+				},
+				"RightEye": {
+					"description": "The right eye joint below the head, turned toward the point within EyeMaxAngle; empty for none.",
+					"type": "string"
+				},
+				"Target": {
+					"description": "The entity whose space Position is in; none puts it in world space.",
+					"type": ["string", "null"],
+					"pattern": "^[0-9a-fA-F]{16}$"
+				},
+				"Position": {
+					"description": "The point looked at, in metres in Target's space (in world space without a Target).",
+					"type": "array",
+					"prefixItems": [
+						{
+							"type": "number"
+						},
+						{
+							"type": "number"
+						},
+						{
+							"type": "number"
+						}
+					],
+					"minItems": 3,
+					"maxItems": 3
+				},
+				"Forward": {
+					"description": "The head's forward axis in the head joint's own space (the eyes take it in theirs); not zero and not parallel to Up.",
+					"type": "array",
+					"prefixItems": [
+						{
+							"type": "number"
+						},
+						{
+							"type": "number"
+						},
+						{
+							"type": "number"
+						}
+					],
+					"minItems": 3,
+					"maxItems": 3
+				},
+				"Up": {
+					"description": "The head's up axis in the head joint's own space, about which it turns left and right; not zero and not parallel to Forward.",
+					"type": "array",
+					"prefixItems": [
+						{
+							"type": "number"
+						},
+						{
+							"type": "number"
+						},
+						{
+							"type": "number"
+						}
+					],
+					"minItems": 3,
+					"maxItems": 3
+				},
+				"MaxYaw": {
+					"description": "The most the head turns left or right of its animated forward, in degrees; beyond it the head holds there.",
+					"type": "number",
+					"minimum": 0,
+					"maximum": 180
+				},
+				"MaxPitch": {
+					"description": "The most the head tilts up or down from its animated forward, in degrees.",
+					"type": "number",
+					"minimum": 0,
+					"maximum": 90
+				},
+				"EyeMaxAngle": {
+					"description": "The most the eyes look away from the head's new forward, in degrees.",
+					"type": "number",
+					"minimum": 0,
+					"maximum": 90
+				},
+				"NeckShare": {
+					"description": "The share of the turn the neck takes, from 0 to 1; the head takes the rest.",
+					"type": "number",
+					"minimum": 0,
+					"maximum": 1
+				},
+				"TurnSpeed": {
+					"description": "How fast the look turns toward a moving point, in degrees per second; 0 turns at once.",
+					"type": "number",
+					"minimum": 0,
+					"maximum": 3600
+				},
+				"Weight": {
+					"description": "How much of the solved look replaces the animated head, neck and eyes, from 0 (none) to 1 (all).",
+					"type": "number",
+					"minimum": 0,
+					"maximum": 1
+				}
+			},
+			"additionalProperties": false
+		},
+		"AnimatorIkGround": {
+			"description": "How an AnimatorIk's grounded limbs find the ground, and how far its pelvis drops to reach it.",
+			"type": "object",
+			"properties": {
+				"Pelvis": {
+					"description": "The joint lowered toward the lower foot (the hips), named as the Animator's Skeleton names it.",
+					"type": "string"
+				},
+				"Layers": {
+					"description": "The physics layers the ground probes hit, by name from project settings; empty probes every layer. The character's own bodies and triggers are never ground.",
+					"type": "array",
+					"items": {
+						"type": "string"
+					}
+				},
+				"ProbeAbove": {
+					"description": "How far above the animated tip a ground probe starts, in metres.",
+					"type": "number",
+					"minimum": 0,
+					"maximum": 10
+				},
+				"ProbeBelow": {
+					"description": "How far below the animated tip a ground probe reaches, in metres.",
+					"type": "number",
+					"minimum": 0,
+					"maximum": 10
+				},
+				"FootHeight": {
+					"description": "The tip joint's height above its sole, in metres: a grounded foot rests this far above the ground along its normal.",
+					"type": "number",
+					"minimum": 0,
+					"maximum": 1
+				},
+				"MaxPelvisDrop": {
+					"description": "The most the pelvis drops toward the lower foot, in metres.",
+					"type": "number",
+					"minimum": 0,
+					"maximum": 2
+				},
+				"PelvisSpeed": {
+					"description": "How fast the pelvis's drop eases, in metres per second; 0 drops at once.",
+					"type": "number",
+					"minimum": 0,
+					"maximum": 100
+				},
+				"AlignToSlope": {
+					"description": "How far a grounded tip's goal rotation turns from world up onto the ground's normal, from 0 (level) to 1 (along the slope).",
+					"type": "number",
+					"minimum": 0,
+					"maximum": 1
+				},
+				"Weight": {
+					"description": "How much of the ground placement applies, from 0 (none: the pelvis eases back) to 1 (all); each grounded limb's Weight multiplies it.",
+					"type": "number",
+					"minimum": 0,
+					"maximum": 1
 				}
 			},
 			"additionalProperties": false
@@ -5832,6 +6150,9 @@
 						},
 						"BoneAttachment": {
 							"$ref": "#/$defs/BoneAttachment"
+						},
+						"AnimatorIk": {
+							"$ref": "#/$defs/AnimatorIk"
 						},
 						"ParticleEmitter": {
 							"$ref": "#/$defs/ParticleEmitter"
