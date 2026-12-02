@@ -5,9 +5,11 @@ machine-wide lock while editor_launch waits for it, with the seconds waited coun
 answering with LockUnavailable; a request without one gets none; a notification that cannot be sent never fails the
 call; the launch's default wait ends before a client that hears nothing gives up; a launch waiting for the GPU lock
 keeps its place in the lock's queue across its tries; and a launch whose call the client cancels stops waiting at once,
-spawns nothing and leaves the bridge free for the next call (ADR 0036's milestone review). No editor is spawned: the
-waits are for a lock of a test's own lock directory (lock_holder), and the long calls and the launches that proceed are
-stand-ins."""
+spawns nothing and leaves the bridge free for the next call (ADR 0036's milestone review). From phase 11's setup
+(Docs/Decisions/0079-phase-11-setup-follow-ups.md decision 1 item 6, the p11s-tools record), a launch whose call
+carries a progress token waits up to the scripts' lock timeout, keeping its place in the queue past the bound of a
+call without one, in both protocol eras over stdio. No editor is spawned: the waits are for a lock of a test's own lock
+directory (lock_holder), and the long calls and the launches that proceed are stand-ins."""
 
 from __future__ import annotations
 
@@ -26,7 +28,7 @@ from unittest import mock
 
 import anyio
 import mcp_types as types
-from mcp import Client
+from mcp import Client, StdioServerParameters
 from mcp.server.session import ServerSession
 
 MCP_ROOT = Path(__file__).resolve().parents[1]
@@ -51,6 +53,15 @@ HEARTBEAT_SECONDS = 0.05
 NOTIFY_BOUND_SECONDS = 0.2
 # A launch's wait that must run out: the lock stays held throughout, so the outcome does not depend on its length.
 SHORT_WAIT_SECONDS = 0.5
+# The longer wait of a call with a progress token where a test sets the two apart; it runs out too.
+PROGRESS_WAIT_SECONDS = 2.0
+# A bridge process for the stdio test: run.py's server, with the heartbeat's interval lowered to the test's (its
+# arguments: the MCP root and the interval).
+STDIO_BRIDGE = ("import sys\n"
+                "sys.path.insert(0, sys.argv[1])\n"
+                "from engine_mcp import server\n"
+                "server.PROGRESS_INTERVAL_SECONDS = float(sys.argv[2])\n"
+                "sys.exit(server.main())\n")
 # Bound a session that never ends and a wait for a notification that never comes; no passing outcome depends on them.
 SESSION_TIMEOUT_SECONDS = 120.0
 WAIT_SECONDS = lock_holder.DEADLINE_SECONDS
@@ -128,7 +139,9 @@ class ProgressTests(unittest.TestCase):
         self.project = self.directory / "Game"
         self.project.mkdir()
         (self.project / "Game.eproj").write_text('{"Format": "Project", "Version": 1}\n', encoding="utf-8")
-        self.launcher = Launcher(REPOSITORY_ROOT, self.directory / "UserData", lock_wait_seconds=SHORT_WAIT_SECONDS)
+        # Calls with and without a progress token wait alike, unless a test sets them apart.
+        self.launcher = Launcher(REPOSITORY_ROOT, self.directory / "UserData", lock_wait_seconds=SHORT_WAIT_SECONDS,
+                                 progress_lock_wait_seconds=SHORT_WAIT_SECONDS)
         self.bridge = server.Bridge(REPOSITORY_ROOT, [], self.launcher)
         heartbeat = mock.patch.object(server, "PROGRESS_INTERVAL_SECONDS", HEARTBEAT_SECONDS)
         heartbeat.start()
@@ -168,8 +181,147 @@ class ProgressTests(unittest.TestCase):
         # A client that asks for no progress still hears LockUnavailable naming the holder (F14's second part).
         self.assertLess(launcher.LOCK_WAIT_SECONDS, CLIENT_IDLE_TIMEOUT_SECONDS)
         self.assertEqual(Launcher(REPOSITORY_ROOT).lock_wait_seconds, launcher.LOCK_WAIT_SECONDS)
-        # A client that asks for progress hears from a waiting call many times within its idle timeout.
+        self.assertEqual(Launcher(REPOSITORY_ROOT).lock_wait_bound(False), launcher.LOCK_WAIT_SECONDS)
+        # A client that asks for progress hears from a waiting call many times within its idle timeout, so its launch
+        # waits as long as the scripts wait for a lock (phase 11's setup, the p11s-tools record).
         self.assertLessEqual(DEFAULT_PROGRESS_INTERVAL_SECONDS * 10, CLIENT_IDLE_TIMEOUT_SECONDS)
+        self.assertEqual(launcher.PROGRESS_LOCK_WAIT_SECONDS, locks.DEFAULT_WAIT_SECONDS)
+        self.assertEqual(Launcher(REPOSITORY_ROOT).lock_wait_bound(True), locks.DEFAULT_WAIT_SECONDS)
+
+    def test_a_request_carries_a_progress_token_when_its_meta_names_one(self) -> None:
+        # The SDK's request context holds _meta with Python names: a JSON-RPC request's progressToken, a string or an
+        # integer, reads as progress_token.
+        self.assertTrue(server.carries_progress_token({"progress_token": 2}))
+        self.assertTrue(server.carries_progress_token({"progress_token": "call-7", "other": 1}))
+        self.assertFalse(server.carries_progress_token(None))
+        self.assertFalse(server.carries_progress_token({}))
+        self.assertFalse(server.carries_progress_token({"io.modelcontextprotocol/protocolVersion": "2026-07-28"}))
+
+    def test_a_launch_waits_longer_with_a_progress_token_than_without_one(self) -> None:
+        # Skerries' S07: a launch gave up its place in the GPU queue after 25 minutes, though its progress kept its
+        # client waiting. A call without a token keeps the short bound, and its hint names the longer one.
+        self.launcher.progress_lock_wait_seconds = PROGRESS_WAIT_SECONDS
+        with lock_holder.LockHolder(locks.GPU, marker="bound-holder") as holder:
+            holder.ready()
+            outcomes: dict[bool, types.CallToolResult] = {}
+            for progress in (False, True):
+                recorder = ProgressRecorder(f"pid {holder.pid}") if progress else None
+                # With a token, the wait's reports return once the client heard one (bounded), so the progress comes
+                # before the wait runs out whatever the timing.
+                self.launcher.activity = HeldActivity(recorder.heard) if recorder is not None else launcher.Activity()
+                with mock.patch.object(engine_client, "find_editor_executable", return_value=Path("Editor")), \
+                        mock.patch.object(engine_client, "launch_editor") as launch_editor:
+                    outcomes[progress] = self.call("legacy", "editor_launch",
+                                                   {"project": str(self.project), "renderer": "vulkan"}, recorder)
+                launch_editor.assert_not_called()
+                if recorder is not None:
+                    self.assertTrue(recorder.heard.is_set(), recorder.notifications)
+                    heard = [message for _, message in recorder.notifications if f"pid {holder.pid}" in message]
+                    self.assertIn(f"of at most {PROGRESS_WAIT_SECONDS:.0f} s", heard[0])
+            for progress, bound in ((False, SHORT_WAIT_SECONDS), (True, PROGRESS_WAIT_SECONDS)):
+                with self.subTest(progress=progress):
+                    structured = outcomes[progress].structured_content
+                    self.assertTrue(outcomes[progress].is_error)
+                    self.assertEqual(structured["error"], "LockUnavailable")
+                    self.assertEqual(structured["waitBoundSeconds"], bound)
+                    # The lock stays held throughout, so each wait ends only once its bound has passed.
+                    self.assertGreaterEqual(structured["waitedSeconds"], round(bound, 1))
+                    self.assertEqual(f"waits up to {PROGRESS_WAIT_SECONDS:.0f} s" in structured["hint"], not progress,
+                                     structured["hint"])
+
+    def test_a_launch_with_a_progress_token_keeps_its_place_in_the_queue_past_the_short_bound(self) -> None:
+        # The S07 brief's expectation: a launch that keeps its place while it waits. Past the bound of a call without a
+        # token, the launch still waits from its one place, ahead of a run that began to wait after it, and takes the
+        # lock before that run once the holder ends.
+        self.launcher.progress_lock_wait_seconds = WAIT_SECONDS
+        recorder = WaitRecorder("of at most")
+        later: list[lock_holder.LockHolder] = []
+        observed: dict[str, list[int]] = {}
+        launch_editor = mock.Mock(return_value=mock.Mock())
+        mcp_server, _ = server._build_server(self.bridge)
+
+        with lock_holder.LockHolder(locks.GPU, marker="queue-holder") as running:
+            running.ready()
+
+            def past_the_short_bound() -> None:
+                # Once the client heard the launch wait longer than a call without a token may (bounded), a later run
+                # queues behind it; then the holder ends.
+                deadline = time.monotonic() + WAIT_SECONDS
+                while not any(waited > SHORT_WAIT_SECONDS for waited in recorder.waited):
+                    if time.monotonic() > deadline:
+                        raise AssertionError(f"the launch never waited past the short bound: {recorder.notifications}")
+                    time.sleep(locks.POLL_SECONDS)
+                queued = lock_holder.LockHolder(locks.GPU, timeout=WAIT_SECONDS)
+                later.append(queued)
+                queued.wait_for("waiting")
+                observed["waiters"] = [waiter.pid for waiter in locks.waiters(locks.GPU)]
+                running.release()
+
+            async def session() -> types.CallToolResult:
+                with anyio.fail_after(SESSION_TIMEOUT_SECONDS):
+                    async with Client(mcp_server, mode="legacy") as client:
+                        async with anyio.create_task_group() as group:
+                            group.start_soon(anyio.to_thread.run_sync, past_the_short_bound)
+                            return await client.call_tool("editor_launch",
+                                                          {"project": str(self.project), "renderer": "vulkan"},
+                                                          progress_callback=recorder.record)
+
+            try:
+                with self.stand_in_spawn(launch_editor):
+                    result = anyio.run(session)
+                    observed["holders"] = [holder.pid for holder in locks.holders(locks.GPU)]
+                    observed["after"] = [waiter.pid for waiter in locks.waiters(locks.GPU)]
+                    # The launched editor exits: the later run takes the lock.
+                    self.launcher.release_when_exits.call_args.args[1].release()
+                later[0].ready()
+            finally:
+                for queued in later:
+                    queued.stop()
+        self.assertFalse(result.is_error, result.content)
+        self.assertTrue(self.text_of(result).startswith("Launched editor (pid 4242)"))
+        launch_editor.assert_called_once()
+        self.assertEqual(observed["waiters"], [os.getpid(), later[0].pid], "the launch kept its place, first")
+        self.assertEqual(observed["holders"], [os.getpid()], "the launch took the lock before the later run")
+        self.assertEqual(observed["after"], [later[0].pid], "the launch's place is given up once it has the lock")
+
+    def test_a_launch_through_stdio_carries_its_progress_token_in_both_protocol_eras(self) -> None:
+        # The bridge serves Claude Code over stdio, whose JSON-RPC transport carries the progress token in either era
+        # (the SDK's in-process transport of the 2026-07-28 era hands progress to a callback without one, so the tests
+        # above speak the handshake era in process). A bridge process with a quick heartbeat waits with the scripts'
+        # bound, which its progress names; the call is then cancelled.
+        environment = {locks.LOCK_DIRECTORY_VARIABLE: os.environ[locks.LOCK_DIRECTORY_VARIABLE],
+                       server.USER_DATA_ENVIRONMENT_VARIABLE: str(self.directory / "UserData"),
+                       transcript.TRANSCRIPT_ENVIRONMENT_VARIABLE: str(self.directory / "BuildLog.jsonl")}
+        parameters = StdioServerParameters(command=sys.executable,
+                                           args=["-c", STDIO_BRIDGE, str(MCP_ROOT), str(HEARTBEAT_SECONDS)],
+                                           env=environment, cwd=str(REPOSITORY_ROOT))
+        expected = f"of at most {locks.DEFAULT_WAIT_SECONDS:.0f} s"
+        with lock_holder.LockHolder(locks.GPU, marker="stdio-holder") as holder:
+            holder.ready()
+            for mode in MODES:
+                with self.subTest(mode=mode):
+                    recorder = ProgressRecorder(expected)
+
+                    async def session() -> None:
+                        launch_scope = anyio.CancelScope()
+                        with anyio.fail_after(SESSION_TIMEOUT_SECONDS):
+                            async with Client(parameters, mode=mode) as client:
+                                async def launch_rendering() -> None:
+                                    with launch_scope:
+                                        await client.call_tool("editor_launch",
+                                                               {"project": str(self.project), "renderer": "vulkan"},
+                                                               progress_callback=recorder.record)
+
+                                async with anyio.create_task_group() as group:
+                                    group.start_soon(launch_rendering)
+                                    await anyio.to_thread.run_sync(recorder.heard.wait, WAIT_SECONDS)
+                                    launch_scope.cancel()
+
+                    anyio.run(session)
+                    self.assertTrue(recorder.heard.is_set(), recorder.notifications)
+                    heard = [message for _, message in recorder.notifications if expected in message]
+                    self.assertIn(f"pid {holder.pid}", heard[0])
+            self.assertEqual([entry.pid for entry in locks.holders(locks.GPU)], [holder.pid])
 
     def test_a_launch_waiting_for_the_gpu_lock_reports_its_holder_then_answers_lock_unavailable(self) -> None:
         with lock_holder.LockHolder(locks.GPU, marker="progress-holder") as holder:
@@ -246,6 +398,7 @@ class ProgressTests(unittest.TestCase):
         # while it waited for the GPU lock kept waiting, holding the bridge (the hint's renderer "none" launch queued
         # behind it), then spawned a rendering editor nobody asked for once the lock came free.
         self.launcher.lock_wait_seconds = CANCELLED_WAIT_SECONDS
+        self.launcher.progress_lock_wait_seconds = CANCELLED_WAIT_SECONDS
         with lock_holder.LockHolder(locks.GPU, marker="cancel-holder") as holder:
             holder.ready()
             for mode in MODES:

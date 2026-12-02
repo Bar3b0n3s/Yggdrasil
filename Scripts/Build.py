@@ -47,6 +47,14 @@ cannot be removed (a running Tests.exe), the build fails, or the output is still
 
 After a build that builds the Runtime (every project, Runtime itself, or a project that depends on it, such as Tests),
 on every generator (Docs/Decisions/0024-m15-contract.md decisions 2, 5 and 8):
+  - first, the Runtime's build id bin/<OutputDir>/Runtime/BuildId.txt (stage_runtime_build_id; Docs/Decisions/
+    0079-phase-11-setup-follow-ups.md, the p11s-tools record): one line, the build id of the Runtime this build made as
+    Core/BuildId.h's FormatBuildId writes it ("0.11.0+3f2a9c1d4e5b.dirty"), the engine's version read from
+    EngineVersionString in Engine/Source/Engine/Core/BuildId.h and the build stamp this build compiled. Every export
+    reads it: it refuses a Runtime without the file, or of another engine version than the exporting editor's, naming
+    the build command, and warns when only the build ids differ (Docs/Architecture.md §14.2 step 4). A header without
+    the version fails the build, naming the file. A build that fails after it wrote the Runtime executable removes the
+    file (discard_runtime_build_id), so that executable has no build id until a build succeeds;
   - the notices file bin/<OutputDir>/Runtime/THIRD_PARTY_NOTICES.txt is generated from Vendor/*/VENDOR.md and
     Resources/LICENSES.md (Lib/notices.py; stage_runtime_notices), which every export packages; a missing or malformed
     "## Notices" section fails the build, naming the file;
@@ -55,8 +63,8 @@ on every generator (Docs/Decisions/0024-m15-contract.md decisions 2, 5 and 8):
     SHA-256 in the report;
   - a Dist build archives the Runtime's symbols (.pdb and .map on Windows, .map and any .dSYM on macOS, .map on Linux)
     in bin/Symbols/<OutputDir>/Runtime/ (archive_dist_symbols), which exports never package.
-Each step's --json result carries what it did ("notices", "macosFrameworks", "distSymbols", "vendorCache",
-"buildStamp"), like "crtRedist".
+Each step's --json result carries what it did ("runtimeBuildId", "notices", "macosFrameworks", "distSymbols",
+"vendorCache", "buildStamp"), like "crtRedist".
 
 Before each configuration's build, on every generator, the build stamp (write_build_stamp; Docs/Decisions/
 0030-m19-contract.md decision 13): git (rev-parse, status and ls-files, without optional locks) gives HEAD's commit
@@ -177,6 +185,14 @@ BUILD_STAMP_GIT_TIMEOUT_SECONDS = 120.0
 # The objects of Engine/Source/Engine/Core/BuildId.cpp in the Engine project's intermediate directory: MSVC's and the
 # GCC/Clang generators' names.
 BUILD_STAMP_OBJECTS = ("BuildId.obj", "BuildId.o")
+# The Runtime's build id (stage_runtime_build_id; Docs/Decisions/0079-phase-11-setup-follow-ups.md, the p11s-tools
+# record): the file beside every Runtime a build builds, which exports read (EditorCore/Export/Exporter.cpp), and the
+# header whose EngineVersionString names the engine's version, MAJOR.MINOR.PATCH without leading zeros as
+# Core/BuildId.cpp requires.
+RUNTIME_BUILD_ID_FILE_NAME = "BuildId.txt"
+ENGINE_VERSION_HEADER = Path("Engine") / "Source" / "Engine" / "Core" / "BuildId.h"
+ENGINE_VERSION_PATTERN = re.compile(r'^\s*inline constexpr std::string_view EngineVersionString = '
+                                    r'"((?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*))";', re.MULTILINE)
 # The source stamps (begin_source_stamps, end_source_stamps): below the workspace's bin-int/, the record, its lock and
 # the running builds' marks, and the record's format version; the inputs it covers, each directory with its suffixes:
 # the C and C++ files the generated projects compile or include, and every input of the shader rule (Shaders.json and
@@ -1109,6 +1125,48 @@ def write_if_changed(target: Path, data: bytes) -> bool:
     return True
 
 
+def read_engine_version(repository: Path) -> str:
+    """The engine's version, EngineVersionString of Engine/Source/Engine/Core/BuildId.h in the checkout at
+    `repository` ("0.11.0"). Raises ValueError, naming the file, when it declares no such version, and OSError when it
+    cannot be read."""
+    header = repository / ENGINE_VERSION_HEADER
+    found = ENGINE_VERSION_PATTERN.search(header.read_text(encoding="utf-8"))
+    if found is None:
+        raise ValueError(f"{paths.display_path(header)} declares no EngineVersionString of the form MAJOR.MINOR.PATCH")
+    return found.group(1)
+
+
+def format_build_id(version: str, stamp: BuildStamp) -> str:
+    """The build id of `version` built from `stamp`, as Core/BuildId.h's FormatBuildId writes it: the version alone
+    without a commit, else "<version>+<commit>" and ".dirty" for a dirty tree."""
+    return f"{version}+{stamp.describe()}" if stamp.commit else version
+
+
+def stage_runtime_build_id(root: Path, config: str, build_id: str) -> dict[str, object]:
+    """Writes BuildId.txt, `build_id` and a newline, next to the `config` Runtime of the workspace at `root`
+    (bin/<OutputDir>/Runtime/), where every export reads it (§14.2 step 4). An unchanged file is not rewritten."""
+    target = runtime_output(root, config) / RUNTIME_BUILD_ID_FILE_NAME
+    written = write_if_changed(target, f"{build_id}\n".encode("utf-8"))
+    return {"path": str(target), "written": written, "build": build_id}
+
+
+def discard_runtime_build_id(root: Path, config: str, started: float) -> bool:
+    """After a build of the `config` Runtime that failed: removes its BuildId.txt when the build wrote the Runtime
+    executable (modified at or after `started`, the build's start in time.time() seconds), since the file no longer
+    names that executable and no export may take the two together; True when it removed the file. Raises OSError when
+    the file cannot be removed."""
+    runtime = runtime_output(root, config)
+    target = runtime / RUNTIME_BUILD_ID_FILE_NAME
+    try:
+        written = (runtime / paths.executable_name(RUNTIME_PROJECT)).stat().st_mtime >= started
+    except OSError:
+        written = False
+    if not written or not target.is_file():
+        return False
+    target.unlink()
+    return True
+
+
 def stage_runtime_notices(root: Path, config: str, system: str) -> dict[str, object]:
     """Writes THIRD_PARTY_NOTICES.txt for exports on `system` ("windows", "linux" or "macosx") next to the `config`
     Runtime of the workspace at `root` (bin/<OutputDir>/Runtime/), where every export takes it from (decision 8). An
@@ -1203,10 +1261,15 @@ def builds_runtime_in(generated: workspace.Workspace, config: str, project: str 
         return False
 
 
-def stage_runtime_outputs(step: Step, root: Path, config: str, host: paths.Host) -> None:
-    """After `step` built the `config` Runtime: the notices file, on macOS the bundle's SDK files, and for Dist the
-    archived symbols. A failure fails the step, naming what is wrong."""
+def stage_runtime_outputs(step: Step, root: Path, config: str, host: paths.Host, stamp: BuildStamp) -> None:
+    """After `step` built the `config` Runtime from the tree `stamp` describes: first its build id, then the notices
+    file, on macOS the bundle's SDK files, and for Dist the archived symbols. A failure fails the step, naming what is
+    wrong. The build id goes first, so a later failure never leaves the Runtime beside an earlier build's id."""
     try:
+        version = read_engine_version(paths.REPOSITORY_ROOT)
+        build_id = stage_runtime_build_id(root, config, format_build_id(version, stamp))
+        step.data["runtimeBuildId"] = build_id
+        step.detail += f"; build id {build_id['build']} -> {paths.display_path(Path(str(build_id['path'])))}"
         staged = stage_runtime_notices(root, config, host.system)
         step.data["notices"] = staged
         step.detail += f"; notices -> {paths.display_path(Path(str(staged['path'])))}"
@@ -1383,7 +1446,15 @@ def main(argv: list[str] | None = None) -> int:
             step.detail += f"; build stamp {stamp['description']}"
             if not step.failed and builds_runtime_in(generated, config, projects[config], started,
                                                      generated.path.parent):
-                stage_runtime_outputs(step, generated.path.parent, config, host)
+                stage_runtime_outputs(step, generated.path.parent, config, host,
+                                      BuildStamp(str(stamp["commit"]), stamp["dirty"] is True))
+            elif step.failed:
+                try:
+                    if discard_runtime_build_id(generated.path.parent, config, started):
+                        step.detail += "; the Runtime it wrote has no build id until a build succeeds"
+                except OSError as error:
+                    step.detail += (f"; the Runtime it wrote keeps an earlier build's id, which cannot be removed: "
+                                    f"{error}")
             steps.append(step)
             console.result(step)
             if step.failed:

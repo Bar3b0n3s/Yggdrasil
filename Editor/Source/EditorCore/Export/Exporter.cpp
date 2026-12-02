@@ -42,6 +42,7 @@
 #include "Engine/Core/Json/JsonReader.h"
 #include "Engine/Core/Log.h"
 #include "Engine/Core/UUIDGenerator.h"
+#include "Engine/Core/Utf8.h"
 #include "Engine/Core/VirtualFileSystem.h"
 #include "Engine/Platform/Paths.h"
 #include "Engine/Platform/Process.h"
@@ -109,6 +110,10 @@ namespace Engine {
 		constexpr size_t SmokeTestOutputLines = 20;
 		// The notices file Scripts/Build.py writes next to the Runtime and every package carries (ADR 0024 decision 8).
 		constexpr std::string_view NoticesFileName = "THIRD_PARTY_NOTICES.txt";
+		// The build id Scripts/Build.py writes next to every Runtime it builds, FormatBuildId's text and a newline
+		// (Docs/Decisions/0079-phase-11-setup-follow-ups.md, the p11s-tools record), which step 4 compares with this
+		// editor's (CheckRuntimeBuild); never packaged.
+		constexpr std::string_view RuntimeBuildIdFileName = "BuildId.txt";
 #if defined(ENGINE_PLATFORM_MACOS)
 		// What Scripts/Build.py stages beside the macOS Runtime from the pinned Vulkan SDK (AppBundle.h, ADR 0024 decision 5).
 		constexpr std::string_view FrameworksDirectoryName = "Frameworks";
@@ -938,7 +943,7 @@ namespace Engine {
 		}
 
 		// The target configuration's build outputs (§14.2 step 4). The editor never builds: a missing binary is NotFound, and its
-		// message names the build command.
+		// message names the build command; so does a Runtime of another engine version, InvalidState (CheckRuntimeBuild).
 		[[nodiscard]] Status LocateBinaries()
 		{
 			const ExportConfiguration configuration = Specification.Configuration;
@@ -960,6 +965,7 @@ namespace Engine {
 										 FileSystem::PathToUtf8(NoticesFile), name),
 					NoticesFile);
 			}
+			ENGINE_TRY(CheckRuntimeBuild());
 			Redist.clear();
 #if defined(ENGINE_PLATFORM_WINDOWS)
 			// The app-local CRT that Scripts/Build.py copies next to every Runtime it builds (§2.3).
@@ -990,6 +996,55 @@ namespace Engine {
 			if (!std::filesystem::is_regular_file(icd, error))
 				return MissingBinary(std::format("the {} Runtime's MoltenVK ICD manifest '{}' is missing", name, FileSystem::PathToUtf8(icd)), icd);
 #endif
+			return {};
+		}
+
+		// Step 4's check of the Runtime's build id (Docs/Decisions/0079-phase-11-setup-follow-ups.md, the p11s-tools record):
+		// BuildId.txt, which Scripts/Build.py writes beside every Runtime it builds. A missing file is a missing build output
+		// (MissingBinary: a Runtime that Build.py did not build, or that a Build.py before the file built, whose version
+		// nothing tells); a file that holds no build id, or one of another engine version than this editor's, which would
+		// read the paks this editor writes as another engine's, is InvalidState located at the file and naming the build
+		// command; another build of this version (another commit, or a dirty tree) is a warning, since its formats match.
+		[[nodiscard]] Status CheckRuntimeBuild()
+		{
+			const ExportConfiguration configuration = Specification.Configuration;
+			const std::string_view name = ExportConfigurationToString(configuration);
+			const std::filesystem::path file = RuntimeDirectory / RuntimeBuildIdFileName;
+			const std::string path = FileSystem::PathToUtf8(file);
+			std::error_code error;
+			if (!std::filesystem::is_regular_file(file, error))
+				return MissingBinary(std::format("the build id file '{}' of the {} Runtime is missing (Scripts/Build.py writes it beside every Runtime it builds)", path, name), file);
+			ENGINE_TRY_ASSIGN(const Buffer bytes, WithContext(FileSystem::ReadFile(file), "while reading the Runtime's build id"));
+			const std::string_view text = AsStringView(bytes);
+			const BuildId& editor = GetBuildId();
+			const auto refuse = [&path, configuration](std::string what)
+			{
+				ErrorLocation location;
+				location.File = path;
+				return std::unexpected(Error(ErrorCode::InvalidState, std::format("{}: build it with {}", what, BuildCommand(configuration)))
+						.WithLocation(std::move(location))
+						.WithHint("an export packages the Runtime that Scripts/Build.py last built, which must be this editor's engine version: build the "
+								  "Runtime from the tree the editor was built from"));
+			};
+			// A file that is not UTF-8 text is not quoted: the error's message must stay valid text.
+			if (!IsValidUtf8(text))
+				return refuse(std::format("the build id file '{}' of the {} Runtime is not UTF-8 text", path, name));
+			// The id without its line's end (LF as Build.py writes it, or CRLF) or other trailing white space.
+			const size_t last = text.find_last_not_of(" \t\r\n");
+			const Result<BuildId> runtime = ParseBuildId(text.substr(0, last == std::string_view::npos ? 0 : last + 1));
+			if (!runtime.has_value())
+				return refuse(std::format("the build id file '{}' of the {} Runtime holds no build id ({})", path, name, runtime.error().GetMessageText()));
+			if (runtime->Version != editor.Version)
+			{
+				return refuse(std::format("the {} Runtime was built by engine {} (build {}, '{}'), but this editor is engine {}", name, runtime->Version,
+					FormatBuildId(*runtime), path, editor.Version));
+			}
+			if (*runtime != editor)
+			{
+				Report.Warnings.push_back(std::format("the {} Runtime is build {} ('{}') and this editor is build {}: they were built from different "
+													  "commits or working trees; build both from one tree ({} builds the Runtime)",
+					name, FormatBuildId(*runtime), path, FormatBuildId(editor), BuildCommand(configuration)));
+			}
 			return {};
 		}
 

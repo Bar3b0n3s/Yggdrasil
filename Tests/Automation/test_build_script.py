@@ -4,7 +4,9 @@ where project.export takes it from; a build that does not build the Runtime copi
 0024-m15-contract.md, stream A owns this file) the same builds also stage the notices file and, on macOS, the bundle's
 SDK files, and a Dist build archives the Runtime's symbols. From M19 (Docs/Decisions/0030-m19-contract.md decision 13,
 stream D) every build first writes the build stamp of its configuration. From phase 6's setup every build first takes
-the source stamps, which give a source put back with an older modification time the current one.
+the source stamps, which give a source put back with an older modification time the current one. From phase 11's setup
+(Docs/Decisions/0079-phase-11-setup-follow-ups.md, the p11s-tools record) the builds that build the Runtime first write
+its build id beside it, which exports compare with their editor's.
 
 The solution is a small .slnx written into a temporary directory with the shape premake writes (the Tests project
 depends on Runtime through a BuildDependency, Editor links EditorCore through a ProjectReference), so the test runs on
@@ -140,14 +142,88 @@ class RuntimeStagingTests(unittest.TestCase):
     def test_a_malformed_notices_section_fails_the_build_step_naming_the_file(self) -> None:
         step = Build.Step("build Release", Build.Status.PASSED, "16 project(s) built")
         broken = ValueError("Vendor/Example/VENDOR.md: no '## Notices' section")
+        stamp = Build.BuildStamp("3f2a9c1d4e5b", False)
         with mock.patch.object(Build.notices, "generate_notices", side_effect=broken):
-            Build.stage_runtime_outputs(step, self.root, "Release", paths.Host("windows", "x86_64", "x86_64"))
+            Build.stage_runtime_outputs(step, self.root, "Release", paths.Host("windows", "x86_64", "x86_64"), stamp)
         self.assertTrue(step.failed)
         self.assertIn("Vendor/Example/VENDOR.md", step.detail)
         healthy = Build.Step("build Release", Build.Status.PASSED, "16 project(s) built")
-        Build.stage_runtime_outputs(healthy, self.root, "Release", paths.Host("windows", "x86_64", "x86_64"))
+        Build.stage_runtime_outputs(healthy, self.root, "Release", paths.Host("windows", "x86_64", "x86_64"), stamp)
         self.assertFalse(healthy.failed)
         self.assertTrue(Path(str(healthy.data["notices"]["path"])).is_file())
+
+    def test_the_build_id_is_written_next_to_the_runtime_before_anything_else_is_staged(self) -> None:
+        # Docs/Decisions/0079-phase-11-setup-follow-ups.md (the p11s-tools record): exports refuse a Runtime without
+        # BuildId.txt or of another engine version, and warn on another build of the same one. It names the engine's
+        # version and the stamp the build compiled, as Core/BuildId.h's FormatBuildId writes the build id.
+        version = Build.read_engine_version(REPOSITORY_ROOT)
+        runtime = self.root / "bin" / paths.output_directory_name("Release") / "Runtime"
+        target = runtime / Build.RUNTIME_BUILD_ID_FILE_NAME
+        host = paths.Host("windows", "x86_64", "x86_64")
+        for stamp, expected in ((Build.BuildStamp("3f2a9c1d4e5b", False), f"{version}+3f2a9c1d4e5b"),
+                                (Build.BuildStamp("3f2a9c1d4e5b", True), f"{version}+3f2a9c1d4e5b.dirty"),
+                                (Build.BuildStamp("", False), version)):
+            with self.subTest(stamp=stamp):
+                step = Build.Step("build Release", Build.Status.PASSED, "16 project(s) built")
+                Build.stage_runtime_outputs(step, self.root, "Release", host, stamp)
+                self.assertFalse(step.failed, step.detail)
+                self.assertEqual(target.read_bytes(), f"{expected}\n".encode("utf-8"))
+                self.assertEqual(step.data["runtimeBuildId"], {"path": str(target), "written": True, "build": expected})
+                self.assertIn(f"build id {expected}", step.detail)
+        unchanged = Build.stage_runtime_build_id(self.root, "Release", version)
+        self.assertFalse(unchanged["written"], "an unchanged build id is not written again")
+
+        # Staged first: a later staging failure leaves this build's id, never an earlier build's.
+        target.write_text("0.1.0+000000000000\n", encoding="utf-8")
+        step = Build.Step("build Release", Build.Status.PASSED, "16 project(s) built")
+        broken = ValueError("Vendor/Example/VENDOR.md: no '## Notices' section")
+        with mock.patch.object(Build.notices, "generate_notices", side_effect=broken):
+            Build.stage_runtime_outputs(step, self.root, "Release", host, Build.BuildStamp("3f2a9c1d4e5b", False))
+        self.assertTrue(step.failed)
+        self.assertEqual(target.read_text(encoding="utf-8"), f"{version}+3f2a9c1d4e5b\n")
+
+    def test_a_failed_build_that_wrote_the_runtime_removes_its_build_id(self) -> None:
+        # The id names the executable the last successful build wrote: once a failed build has written another one, no
+        # export may take the two together, so the id goes; a failed build that did not touch the Runtime keeps it.
+        runtime = self.root / "bin" / paths.output_directory_name("Release") / "Runtime"
+        runtime.mkdir(parents=True)
+        executable = runtime / paths.executable_name("Runtime")
+        executable.write_bytes(b"runtime")
+        os.utime(executable, (1000.0, 1000.0))
+        target = runtime / Build.RUNTIME_BUILD_ID_FILE_NAME
+        target.write_text("0.11.0+3f2a9c1d4e5b\n", encoding="utf-8")
+        self.assertFalse(Build.discard_runtime_build_id(self.root, "Release", 1100.0))
+        self.assertTrue(target.is_file(), "an executable older than the build keeps its id")
+        self.assertTrue(Build.discard_runtime_build_id(self.root, "Release", 900.0))
+        self.assertFalse(target.exists())
+        self.assertFalse(Build.discard_runtime_build_id(self.root, "Release", 900.0), "nothing left to remove")
+        executable.unlink()
+        target.write_text("0.11.0+3f2a9c1d4e5b\n", encoding="utf-8")
+        self.assertFalse(Build.discard_runtime_build_id(self.root, "Release", 900.0))
+        self.assertTrue(target.is_file(), "no executable, nothing the id could be taken with")
+
+    def test_the_engine_version_comes_from_the_build_id_header_and_a_header_without_it_fails_the_step(self) -> None:
+        checkout = self.root / "Checkout"
+        header = checkout / Build.ENGINE_VERSION_HEADER
+        header.parent.mkdir(parents=True)
+        declaration = 'inline constexpr std::string_view EngineVersionString = "12.0.7";'
+        header.write_text(f"namespace Engine {{\n\t{declaration}\n}}\n", encoding="utf-8")
+        self.assertEqual(Build.read_engine_version(checkout), "12.0.7")
+        self.assertRegex(Build.read_engine_version(REPOSITORY_ROOT), r"^\d+\.\d+\.\d+$")
+        for text in ('inline constexpr std::string_view EngineVersionString = "01.2.3";\n',
+                     'inline constexpr std::string_view EngineVersionString = "1.2";\n', "#pragma once\n"):
+            with self.subTest(text=text):
+                header.write_text(text, encoding="utf-8")
+                with self.assertRaisesRegex(ValueError, "BuildId.h"):
+                    Build.read_engine_version(checkout)
+        step = Build.Step("build Release", Build.Status.PASSED, "16 project(s) built")
+        with mock.patch.object(Build.paths, "REPOSITORY_ROOT", checkout):
+            Build.stage_runtime_outputs(step, self.root, "Release", paths.Host("windows", "x86_64", "x86_64"),
+                                        Build.BuildStamp("3f2a9c1d4e5b", False))
+        self.assertTrue(step.failed)
+        self.assertIn("BuildId.h", step.detail)
+        self.assertFalse((self.root / "bin" / paths.output_directory_name("Release") / "Runtime" /
+                          Build.RUNTIME_BUILD_ID_FILE_NAME).exists())
 
     def test_dist_symbols_are_archived_and_never_beside_the_shipped_files(self) -> None:
         runtime = self.root / "bin" / paths.output_directory_name("Dist") / "Runtime"

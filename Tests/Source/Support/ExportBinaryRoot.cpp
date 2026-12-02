@@ -54,6 +54,8 @@ namespace Engine {
 				REQUIRE(FileSystem::WriteFileAtomic(target / "THIRD_PARTY_NOTICES.txt", AsBytes(*options.Notices), { .KeepBackup = false })
 						.has_value());
 			}
+			if (options.BuildId.has_value())
+				REQUIRE(FileSystem::WriteFileAtomic(target / "BuildId.txt", AsBytes(*options.BuildId), { .KeepBackup = false }).has_value());
 			return root;
 		}
 
