@@ -71,6 +71,7 @@ namespace Engine {
 			{
 				pass.CpuMilliseconds = ToStatsTelemetry(pass.CpuMilliseconds);
 				pass.GpuMilliseconds = ToStatsTelemetry(pass.GpuMilliseconds);
+				pass.LastGpuMilliseconds = ToStatsTelemetry(pass.LastGpuMilliseconds);
 			}
 		}
 		return result;
@@ -147,6 +148,8 @@ namespace Engine {
 				.DrawCalls = pass.DrawCalls,
 				.Dispatches = pass.Dispatches,
 				.Triangles = pass.Triangles,
+				.LastGpuMilliseconds = pass.LastGpuAvailable ? ToStatsTelemetry(pass.LastGpuMilliseconds) : 0.0f,
+				.LastGpuFrame = pass.LastGpuAvailable ? std::to_string(pass.LastGpuFrameIndex) : std::string(),
 			});
 		}
 		return result;
@@ -165,7 +168,16 @@ namespace Engine {
 			.Field("gpuAvailable", &StatsPassSummary::GpuAvailable, "Whether this pass has a completed GPU sample.")
 			.Field("drawCalls", &StatsPassSummary::DrawCalls, "Recorded draw calls in the CPU frame.")
 			.Field("dispatches", &StatsPassSummary::Dispatches, "Recorded compute dispatches in the CPU frame.")
-			.Field("triangles", &StatsPassSummary::Triangles, "Submitted triangles in the CPU frame.");
+			.Field("triangles", &StatsPassSummary::Triangles, "Submitted triangles in the CPU frame.")
+			.Field("lastGpuMilliseconds", &StatsPassSummary::LastGpuMilliseconds,
+				"Approximate GPU duration in milliseconds of the pass in lastGpuFrame, the last completed GPU frame that timed it, kept "
+				"across the frames that do not record it; 0 when none has. gpuMilliseconds belongs to the view's gpuFrame alone, which "
+				"a pass recorded only on some frames may never meet: a texture view's TextureView<k> row, recorded on its "
+				"UpdateInterval's renders only, reads its GPU time here. Application.GetStats' GPU time sums the gpuAvailable rows' "
+				"gpuMilliseconds, never this.")
+			.Field("lastGpuFrame", &StatsPassSummary::LastGpuFrame,
+				"Exact decimal frame of lastGpuMilliseconds: gpuFrame when gpuAvailable, an earlier completed GPU frame otherwise; empty "
+				"while no completed GPU frame of the view has timed the pass.");
 		registry.Struct<StatsViewSummary>("StatsViewSummary", "Latest observations for one displayed view; transient screenshots never replace it.")
 			.Field("name", &StatsViewSummary::Name, "View name: scene or game.")
 			.Field("available", &StatsViewSummary::Available, "Whether a displayed frame has been recorded.")

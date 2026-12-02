@@ -37424,6 +37424,14 @@
 								"type": "integer",
 								"minimum": 0,
 								"maximum": 4294967295
+							},
+							"lastGpuMilliseconds": {
+								"description": "Approximate GPU duration in milliseconds of the pass in lastGpuFrame, the last completed GPU frame that timed it, kept across the frames that do not record it; 0 when none has. gpuMilliseconds belongs to the view's gpuFrame alone, which a pass recorded only on some frames may never meet: a texture view's TextureView<k> row, recorded on its UpdateInterval's renders only, reads its GPU time here. Application.GetStats' GPU time sums the gpuAvailable rows' gpuMilliseconds, never this.",
+								"type": "number"
+							},
+							"lastGpuFrame": {
+								"description": "Exact decimal frame of lastGpuMilliseconds: gpuFrame when gpuAvailable, an earlier completed GPU frame otherwise; empty while no completed GPU frame of the view has timed the pass.",
+								"type": "string"
 							}
 						},
 						"additionalProperties": false

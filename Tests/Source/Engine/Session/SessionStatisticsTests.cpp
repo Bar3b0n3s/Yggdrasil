@@ -1,8 +1,14 @@
 #include "TestsPCH.h"
 #include "Engine/Session/SessionStatistics.h"
 
+#include "Engine/Asset/AudioClipData.h"
 #include "Engine/Asset/BuiltinAssets.h"
+#include "Engine/Audio/AudioEngine.h"
+#include "Engine/Core/VirtualFileSystem.h"
+#include "Engine/Platform/ProcessHeap.h"
 #include "Engine/Renderer/RenderStats.h"
+#include "Engine/Scene/AudioSystem.h"
+#include "Engine/Scene/Components/AudioSourceComponent.h"
 #include "Engine/Scene/Components/BoxColliderComponent.h"
 #include "Engine/Scene/Components/MeshRendererComponent.h"
 #include "Engine/Scene/Components/RigidBodyComponent.h"
@@ -269,6 +275,69 @@ return Script.Define("Readout", Readout)
 			const auto foliageCounters = session->GetScripts()->Evaluate("local s = Application.GetStats() return {s.FoliageInstances, s.FoliageInstancesVisible}", {});
 			REQUIRE(foliageCounters);
 			CHECK(foliageCounters->Value.Get() == Json::array({ 0, 0 }));
+		}
+
+		// Phase 11's setup (Docs/Decisions/0079-phase-11-setup-follow-ups.md decision 1 item 4; Skerries' S06): the readout's
+		// process heap is ProcessHeap's committed bytes, available where the platform measures them, and its voices the session's
+		// audio engine's live voices, as stats.get reads both; a session without an audio engine reports none.
+		TEST_CASE("PlaySession: Application.GetStats reports the process heap and the audio engine's voices as stats.get reads them")
+		{
+			VirtualFileSystem vfs;
+			Result<Scope<AudioEngine>> audio = AudioEngine::Create({ .Device = AudioDeviceKind::None, .Decoding = AudioDecoding::Deterministic }, vfs);
+			REQUIRE_MESSAGE(audio.has_value(), audio.error().ToString());
+			Test::ScriptTestFixture fixture;
+			const AssetHandle clip(0x7a2810);
+			fixture.GetAssetManager().Publish(clip, CreateRef<AudioClipData>(CreateSilentAudioClip()));
+			for (const char* name : { "Surf", "Gulls" })
+			{
+				AudioSourceComponent source{};
+				source.Clip.SetHandle(clip);
+				source.Loop = true;
+				source.PlayOnStart = true;
+				fixture.GetScene().CreateEntity(name).AddComponent<AudioSourceComponent>(source);
+			}
+			PlaySessionSpecification specification{};
+			specification.Registry = &fixture.GetTypes();
+			specification.Assets = &fixture.GetAssetManager();
+			specification.ScriptSchemas = fixture.GetSchemaSnapshot();
+			specification.Audio = audio->get();
+			specification.OwnsAudioTime = true;
+			auto created = PlaySession::CreateFromScene(specification, fixture.GetScene());
+			REQUIRE(created);
+			auto session = std::move(*created);
+			session->SetExtractionEnabled(false);
+			session->Tick();
+			session->Tick();
+			const auto read = [&session]()
+			{
+				const auto evaluated = session->GetScripts()->Evaluate(
+					"local s = Application.GetStats() return {s.Voices, s.ProcessHeapAvailable, s.ProcessHeapBytes > 0, s.ProcessHeapBytes == 0}", {});
+				REQUIRE(evaluated);
+				return evaluated->Value.Get();
+			};
+			const Result<uint64_t> heap = ProcessHeap::GetCommittedBytes();
+			const bool measured = heap.has_value();
+			const uint32_t playing = (*audio)->GetStats().LiveVoices;
+			CHECK(playing == 2);
+			CHECK(read() == Json::array({ playing, measured, measured, !measured }));
+			// A stopped source's voice goes, and the readout follows the engine.
+			REQUIRE(session->GetAudioSystem() != nullptr);
+			REQUIRE(session->GetAudioSystem()->Stop(session->GetScene().FindEntityByPath("/Gulls")).has_value());
+			CHECK((*audio)->GetStats().LiveVoices == playing - 1);
+			CHECK(read() == Json::array({ playing - 1, measured, measured, !measured }));
+#if defined(ENGINE_PLATFORM_WINDOWS)
+			// Windows measures the heap the C runtime allocates from (ADR 0028 decision 10: Windows backends only).
+			CHECK(measured);
+#endif
+
+			// Without an audio engine the session has no voices; the heap is the process's either way.
+			specification.Audio = nullptr;
+			specification.OwnsAudioTime = false;
+			auto silent = PlaySession::CreateFromScene(specification, fixture.GetScene());
+			REQUIRE(silent);
+			const auto quiet = (*silent)->GetScripts()->Evaluate("local s = Application.GetStats() return {s.Voices, s.ProcessHeapAvailable}", {});
+			REQUIRE(quiet);
+			CHECK(quiet->Value.Get() == Json::array({ 0, measured }));
 		}
 
 		// M43 (Docs/Decisions/0061-m43-static-scenery.md decision 3): the readout's StaticItems is the session scene's static

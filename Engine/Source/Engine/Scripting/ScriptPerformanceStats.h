@@ -83,6 +83,15 @@ namespace Engine {
 		// RenderStats' TextureViews and DroppedTextureViews; a texture view waiting for its interval is in neither.
 		uint32_t TextureViews = 0;
 		uint32_t DroppedTextureViews = 0;
+		// Phase 11's setup (Docs/Decisions/0079-phase-11-setup-follow-ups.md decision 1 item 4; after M52's members): the
+		// process's memory and its audio, read in every host as stats.get reads them. ProcessHeapBytes: the committed bytes of
+		// the heap the C runtime allocates from (Platform/ProcessHeap.h, stats.get's processHeapCommittedBytes), with
+		// ProcessHeapAvailable false and the bytes 0 where the platform has no measure (Linux and macOS) or the query fails.
+		// Voices: the audio engine's live voices (AudioEngineStats::LiveVoices, stats.get's voices), playing or paused; 0 in a
+		// session without an audio engine.
+		bool ProcessHeapAvailable = false;
+		uint64_t ProcessHeapBytes = 0;
+		uint32_t Voices = 0;
 	};
 
 }

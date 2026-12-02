@@ -8804,7 +8804,7 @@
 		},
 		{
 			"Path": "Assets/Tests/Audio/Audio.test.luau",
-			"XXH64": "47b5598329ece648",
+			"XXH64": "df94cf294e5f4aa7",
 			"Method": "script.write",
 			"RequestId": 4,
 			"Client": "batch",
@@ -9092,7 +9092,7 @@
 		},
 		{
 			"Path": "Assets/Tests/GameServices/GameServices.test.luau",
-			"XXH64": "238c33899f96add2",
+			"XXH64": "b945d45819f584a8",
 			"Method": "script.write",
 			"RequestId": 5,
 			"Client": "batch",
