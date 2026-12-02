@@ -1366,16 +1366,33 @@ namespace Engine {
 				std::error_code exists;
 				CHECK_FALSE(std::filesystem::exists(fixture.GetProjectRoot() / "Build", exists));
 			}
-			const Test::TempDirectory binaries("ExportBinaries");
-			Result<Scope<Exporter>> exporter = Exporter::Start(fixture.GetEditor(),
-				MakeSpecification(MakeRealBinaryRoot(binaries, { .BuildId = std::format("{}+3f2a9c1d4e5b.dirty\n", OtherVersion) })));
-			REQUIRE(exporter.has_value());
-			const std::optional<Result<ExportReport>> outcome = RunToEnd(**exporter);
-			REQUIRE(outcome.has_value());
-			REQUIRE_FALSE(outcome->has_value());
-			// The message names both engine versions.
-			CHECK(outcome->error().GetMessageText().contains(std::format("engine {} (build {}+3f2a9c1d4e5b.dirty", OtherVersion, OtherVersion)));
-			CHECK(outcome->error().GetMessageText().contains(std::format("this editor is engine {}", EngineVersionString)));
+			// The message names both engine versions and the older side to rebuild (the review's finding 5): an older Runtime is
+			// built again; a newer one means this editor is the older side, to rebuild and restart, so the Runtime's command,
+			// which would stamp the Runtime at the same version again, is not offered.
+			const auto refusal = [&fixture](std::string text)
+			{
+				const Test::TempDirectory binaries("ExportBinaries");
+				Result<Scope<Exporter>> exporter = Exporter::Start(fixture.GetEditor(), MakeSpecification(MakeRealBinaryRoot(binaries, { .BuildId = std::move(text) })));
+				REQUIRE(exporter.has_value());
+				const std::optional<Result<ExportReport>> outcome = RunToEnd(**exporter);
+				REQUIRE(outcome.has_value());
+				REQUIRE_FALSE(outcome->has_value());
+				CHECK(outcome->error().GetCode() == ErrorCode::InvalidState);
+				return std::string(outcome->error().GetMessageText());
+			};
+			const std::string older = refusal(std::format("{}+3f2a9c1d4e5b.dirty\n", OtherVersion));
+			INFO(older);
+			CHECK(older.contains(std::format("engine {} (build {}+3f2a9c1d4e5b.dirty", OtherVersion, OtherVersion)));
+			CHECK(older.contains(std::format("this editor's engine {}", EngineVersionString)));
+			CHECK(older.contains("--project Runtime"));
+			constexpr std::string_view NewerVersion = "99.0.0";
+			const std::string newer = refusal(std::format("{}+3f2a9c1d4e5b\n", NewerVersion));
+			INFO(newer);
+			CHECK(newer.contains(std::format("this editor is engine {}, older than the Release Runtime's engine {}", EngineVersionString, NewerVersion)));
+			CHECK(newer.contains("python Scripts/Build.py --config"));
+			CHECK(newer.contains("--project Editor"));
+			CHECK(newer.contains("restart"));
+			CHECK_FALSE(newer.contains("--project Runtime"));
 		}
 
 		TEST_CASE("Exporter: a Runtime without its build id is NotFound naming the build command")

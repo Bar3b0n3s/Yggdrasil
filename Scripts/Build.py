@@ -49,12 +49,14 @@ After a build that builds the Runtime (every project, Runtime itself, or a proje
 on every generator (Docs/Decisions/0024-m15-contract.md decisions 2, 5 and 8):
   - first, the Runtime's build id bin/<OutputDir>/Runtime/BuildId.txt (stage_runtime_build_id; Docs/Decisions/
     0079-phase-11-setup-follow-ups.md, the p11s-tools record): one line, the build id of the Runtime this build made as
-    Core/BuildId.h's FormatBuildId writes it ("0.11.0+3f2a9c1d4e5b.dirty"), the engine's version read from
-    EngineVersionString in Engine/Source/Engine/Core/BuildId.h and the build stamp this build compiled. Every export
-    reads it: it refuses a Runtime without the file, or of another engine version than the exporting editor's, naming
-    the build command, and warns when only the build ids differ (Docs/Architecture.md §14.2 step 4). A header without
-    the version fails the build, naming the file. A build that fails after it wrote the Runtime executable removes the
-    file (discard_runtime_build_id), so that executable has no build id until a build succeeds;
+    Core/BuildId.h's FormatBuildId writes it ("0.11.0+3f2a9c1d4e5b.dirty"): the engine's version, EngineVersionString
+    in Engine/Source/Engine/Core/BuildId.h, and the build stamp this build compiled, both read before the build
+    (runtime_build_id), so a header without the version fails the configuration before it builds (exit code 3, naming
+    the file). Every export reads it: it refuses a Runtime without the file, or of another engine version than the
+    exporting editor's, naming what to rebuild, and warns when only the build ids differ (Docs/Architecture.md §14.2
+    step 4). A build that fails before this build's file is written (the build itself, or the file's write), after it
+    wrote the Runtime executable, removes the earlier build's file (finish_runtime_outputs, discard_runtime_build_id),
+    so that executable has no build id until a build succeeds;
   - the notices file bin/<OutputDir>/Runtime/THIRD_PARTY_NOTICES.txt is generated from Vendor/*/VENDOR.md and
     Resources/LICENSES.md (Lib/notices.py; stage_runtime_notices), which every export packages; a missing or malformed
     "## Notices" section fails the build, naming the file;
@@ -1261,15 +1263,27 @@ def builds_runtime_in(generated: workspace.Workspace, config: str, project: str 
         return False
 
 
-def stage_runtime_outputs(step: Step, root: Path, config: str, host: paths.Host, stamp: BuildStamp) -> None:
-    """After `step` built the `config` Runtime from the tree `stamp` describes: first its build id, then the notices
-    file, on macOS the bundle's SDK files, and for Dist the archived symbols. A failure fails the step, naming what is
-    wrong. The build id goes first, so a later failure never leaves the Runtime beside an earlier build's id."""
+def runtime_build_id(repository: Path, stamp: BuildStamp) -> str:
+    """The build id of the Runtime a build of the checkout at `repository` makes from the tree `stamp` describes, read
+    with the stamp before the build (so the version and the commit are those of one tree): EngineVersionString and the
+    stamp, as FormatBuildId writes it. Raises BuildSetupError, naming the header, when it declares no version or cannot
+    be read, so the configuration fails before anything builds."""
     try:
-        version = read_engine_version(paths.REPOSITORY_ROOT)
-        build_id = stage_runtime_build_id(root, config, format_build_id(version, stamp))
-        step.data["runtimeBuildId"] = build_id
-        step.detail += f"; build id {build_id['build']} -> {paths.display_path(Path(str(build_id['path'])))}"
+        return format_build_id(read_engine_version(repository), stamp)
+    except (ValueError, OSError) as error:
+        raise BuildSetupError(f"cannot read the engine's version for the Runtime's build id: {error}") from error
+
+
+def stage_runtime_outputs(step: Step, root: Path, config: str, host: paths.Host, build_id: str) -> None:
+    """After `step` built the `config` Runtime whose build id is `build_id` (runtime_build_id): first its BuildId.txt,
+    then the notices file, on macOS the bundle's SDK files, and for Dist the archived symbols. A failure fails the
+    step, naming what is wrong. The build id goes first, so a later failure leaves this build's id beside the Runtime;
+    one before it is written (the write itself) leaves step.data without "runtimeBuildId", and finish_runtime_outputs
+    then removes the earlier build's."""
+    try:
+        staged_id = stage_runtime_build_id(root, config, build_id)
+        step.data["runtimeBuildId"] = staged_id
+        step.detail += f"; build id {build_id} -> {paths.display_path(Path(str(staged_id['path'])))}"
         staged = stage_runtime_notices(root, config, host.system)
         step.data["notices"] = staged
         step.detail += f"; notices -> {paths.display_path(Path(str(staged['path'])))}"
@@ -1289,6 +1303,23 @@ def stage_runtime_outputs(step: Step, root: Path, config: str, host: paths.Host,
         step.status = Status.FAILED
         step.detail += f"; staging beside the Runtime failed: {error}"
 
+
+
+def finish_runtime_outputs(step: Step, root: Path, config: str, host: paths.Host, build_id: str, built_runtime: bool,
+                           started: float) -> None:
+    """After `step`, the build of `config` that began at `started` (time.time()): when it succeeded and built the
+    Runtime (`built_runtime`), the files staged beside it (stage_runtime_outputs). Then, when the step failed before
+    this build's BuildId.txt was written (the build itself, or the id's write), the earlier build's id is removed if the
+    build wrote the Runtime executable (discard_runtime_build_id), so no export takes the two together; a step that
+    failed after the id was written keeps this build's id."""
+    if not step.failed and built_runtime:
+        stage_runtime_outputs(step, root, config, host, build_id)
+    if step.failed and "runtimeBuildId" not in step.data:
+        try:
+            if discard_runtime_build_id(root, config, started):
+                step.detail += "; the Runtime it wrote has no build id until a build succeeds"
+        except OSError as error:
+            step.detail += f"; the Runtime it wrote keeps an earlier build's id, which cannot be removed: {error}"
 
 # --------------------------------------------------------------------------------------------------------------------
 # Entry point
@@ -1432,6 +1463,7 @@ def main(argv: list[str] | None = None) -> int:
                 stamp = write_build_stamp(generated.path.parent, config, paths.REPOSITORY_ROOT)
             except OSError as error:
                 raise BuildSetupError(f"cannot write the build stamp of {config}: {error}") from error
+            build_id = runtime_build_id(paths.REPOSITORY_ROOT, BuildStamp(str(stamp["commit"]), stamp["dirty"] is True))
             started = time.time()
             if isinstance(generated, workspace.Solution):
                 step = build_msbuild(generated, config, projects[config], arguments, console)
@@ -1444,17 +1476,9 @@ def main(argv: list[str] | None = None) -> int:
                 step = build_xcode(generated, config, projects[config], arguments, console)
             step.data["buildStamp"] = stamp
             step.detail += f"; build stamp {stamp['description']}"
-            if not step.failed and builds_runtime_in(generated, config, projects[config], started,
-                                                     generated.path.parent):
-                stage_runtime_outputs(step, generated.path.parent, config, host,
-                                      BuildStamp(str(stamp["commit"]), stamp["dirty"] is True))
-            elif step.failed:
-                try:
-                    if discard_runtime_build_id(generated.path.parent, config, started):
-                        step.detail += "; the Runtime it wrote has no build id until a build succeeds"
-                except OSError as error:
-                    step.detail += (f"; the Runtime it wrote keeps an earlier build's id, which cannot be removed: "
-                                    f"{error}")
+            built_runtime = not step.failed and builds_runtime_in(generated, config, projects[config], started,
+                                                                  generated.path.parent)
+            finish_runtime_outputs(step, generated.path.parent, config, host, build_id, built_runtime, started)
             steps.append(step)
             console.result(step)
             if step.failed:

@@ -142,13 +142,14 @@ class RuntimeStagingTests(unittest.TestCase):
     def test_a_malformed_notices_section_fails_the_build_step_naming_the_file(self) -> None:
         step = Build.Step("build Release", Build.Status.PASSED, "16 project(s) built")
         broken = ValueError("Vendor/Example/VENDOR.md: no '## Notices' section")
-        stamp = Build.BuildStamp("3f2a9c1d4e5b", False)
+        build_id = "0.11.0+3f2a9c1d4e5b"
         with mock.patch.object(Build.notices, "generate_notices", side_effect=broken):
-            Build.stage_runtime_outputs(step, self.root, "Release", paths.Host("windows", "x86_64", "x86_64"), stamp)
+            Build.stage_runtime_outputs(step, self.root, "Release", paths.Host("windows", "x86_64", "x86_64"),
+                                        build_id)
         self.assertTrue(step.failed)
         self.assertIn("Vendor/Example/VENDOR.md", step.detail)
         healthy = Build.Step("build Release", Build.Status.PASSED, "16 project(s) built")
-        Build.stage_runtime_outputs(healthy, self.root, "Release", paths.Host("windows", "x86_64", "x86_64"), stamp)
+        Build.stage_runtime_outputs(healthy, self.root, "Release", paths.Host("windows", "x86_64", "x86_64"), build_id)
         self.assertFalse(healthy.failed)
         self.assertTrue(Path(str(healthy.data["notices"]["path"])).is_file())
 
@@ -165,7 +166,8 @@ class RuntimeStagingTests(unittest.TestCase):
                                 (Build.BuildStamp("", False), version)):
             with self.subTest(stamp=stamp):
                 step = Build.Step("build Release", Build.Status.PASSED, "16 project(s) built")
-                Build.stage_runtime_outputs(step, self.root, "Release", host, stamp)
+                self.assertEqual(Build.runtime_build_id(REPOSITORY_ROOT, stamp), expected)
+                Build.stage_runtime_outputs(step, self.root, "Release", host, expected)
                 self.assertFalse(step.failed, step.detail)
                 self.assertEqual(target.read_bytes(), f"{expected}\n".encode("utf-8"))
                 self.assertEqual(step.data["runtimeBuildId"], {"path": str(target), "written": True, "build": expected})
@@ -178,7 +180,7 @@ class RuntimeStagingTests(unittest.TestCase):
         step = Build.Step("build Release", Build.Status.PASSED, "16 project(s) built")
         broken = ValueError("Vendor/Example/VENDOR.md: no '## Notices' section")
         with mock.patch.object(Build.notices, "generate_notices", side_effect=broken):
-            Build.stage_runtime_outputs(step, self.root, "Release", host, Build.BuildStamp("3f2a9c1d4e5b", False))
+            Build.finish_runtime_outputs(step, self.root, "Release", host, f"{version}+3f2a9c1d4e5b", True, 0.0)
         self.assertTrue(step.failed)
         self.assertEqual(target.read_text(encoding="utf-8"), f"{version}+3f2a9c1d4e5b\n")
 
@@ -202,7 +204,31 @@ class RuntimeStagingTests(unittest.TestCase):
         self.assertFalse(Build.discard_runtime_build_id(self.root, "Release", 900.0))
         self.assertTrue(target.is_file(), "no executable, nothing the id could be taken with")
 
-    def test_the_engine_version_comes_from_the_build_id_header_and_a_header_without_it_fails_the_step(self) -> None:
+    def test_a_step_that_fails_before_its_build_id_is_written_removes_the_earlier_one(self) -> None:
+        # The review's finding 1: a staging failure before this build's id was written (the write itself) left the
+        # earlier build's id beside the Runtime the build relinked. finish_runtime_outputs removes it, as for a failed
+        # build; a failure after the id was written keeps this build's (the case above).
+        runtime = self.root / "bin" / paths.output_directory_name("Release") / "Runtime"
+        runtime.mkdir(parents=True)
+        executable = runtime / paths.executable_name("Runtime")
+        target = runtime / Build.RUNTIME_BUILD_ID_FILE_NAME
+        host = paths.Host("windows", "x86_64", "x86_64")
+        for build_failed in (False, True):
+            with self.subTest(build_failed=build_failed):
+                executable.write_bytes(b"runtime")
+                os.utime(executable, (2000.0, 2000.0))
+                target.write_text("0.10.0+000000000000\n", encoding="utf-8")
+                step = Build.Step("build Release", Build.Status.FAILED if build_failed else Build.Status.PASSED,
+                                  "16 project(s) built")
+                with mock.patch.object(Build, "stage_runtime_build_id", side_effect=OSError("the disk is full")):
+                    Build.finish_runtime_outputs(step, self.root, "Release", host, "0.11.0+3f2a9c1d4e5b",
+                                                 not build_failed, 1000.0)
+                self.assertTrue(step.failed)
+                self.assertNotIn("runtimeBuildId", step.data)
+                self.assertFalse(target.exists(), "the earlier build's id is gone")
+                self.assertIn("no build id until a build succeeds", step.detail)
+
+    def test_the_engine_version_comes_from_the_build_id_header_and_a_header_without_it_fails_the_build(self) -> None:
         checkout = self.root / "Checkout"
         header = checkout / Build.ENGINE_VERSION_HEADER
         header.parent.mkdir(parents=True)
@@ -216,14 +242,10 @@ class RuntimeStagingTests(unittest.TestCase):
                 header.write_text(text, encoding="utf-8")
                 with self.assertRaisesRegex(ValueError, "BuildId.h"):
                     Build.read_engine_version(checkout)
-        step = Build.Step("build Release", Build.Status.PASSED, "16 project(s) built")
-        with mock.patch.object(Build.paths, "REPOSITORY_ROOT", checkout):
-            Build.stage_runtime_outputs(step, self.root, "Release", paths.Host("windows", "x86_64", "x86_64"),
-                                        Build.BuildStamp("3f2a9c1d4e5b", False))
-        self.assertTrue(step.failed)
-        self.assertIn("BuildId.h", step.detail)
-        self.assertFalse((self.root / "bin" / paths.output_directory_name("Release") / "Runtime" /
-                          Build.RUNTIME_BUILD_ID_FILE_NAME).exists())
+        # Read with the stamp before the build (main), so a header without the version fails the configuration before
+        # anything builds (BuildSetupError, exit code 3), naming the header.
+        with self.assertRaisesRegex(Build.BuildSetupError, "BuildId.h"):
+            Build.runtime_build_id(checkout, Build.BuildStamp("3f2a9c1d4e5b", False))
 
     def test_dist_symbols_are_archived_and_never_beside_the_shipped_files(self) -> None:
         runtime = self.root / "bin" / paths.output_directory_name("Dist") / "Runtime"
