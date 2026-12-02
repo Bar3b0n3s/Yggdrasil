@@ -159,7 +159,11 @@ namespace Engine {
 		// MaxNavigationCoordinate (asserted): nullopt when either end has no point on the mesh within
 		// NavigationEndpointSearchDistance; otherwise the corners from the start's point to the goal's point (Complete), or
 		// to the point of the corridor's last polygon closest to the goal when the goal is unreachable or a cap cuts the
-		// path (not Complete). At most `maxCorners` corners (at least 1, asserted).
+		// path (not Complete): the corridor's MaxNavigationPathPolygons, the search's MaxNavigationQueryNodes, or the
+		// `maxCorners` corners (at least 1, asserted). A gridded mesh's first and last corners are those points on the
+		// detail surface, an end on a polygon's edge (every point of a tile's border) included, and the path is Complete
+		// when its last corner is the end Detour reached at the goal's polygon (ADR 0079 decision 1, item 1(a)); a version 1
+		// mesh's are Detour's, as engine 0.9.0 returned them (a goal Detour moved onto its polygon's coarse edge not Complete).
 		// The path lists each off-mesh link it crosses (Detour's straight path flags the corner that starts one).
 		[[nodiscard]] std::optional<NavigationPath> FindPath(size_t agent, const glm::vec3& from, const glm::vec3& to, size_t maxCorners,
 			const NavigationQueryOptions& options = {});
@@ -182,8 +186,9 @@ namespace Engine {
 		[[nodiscard]] std::optional<glm::vec3> FindRandomPoint(size_t agent, Random& random, const NavigationQueryOptions& options = {});
 
 		// A random point within `radius` (in (0, MaxNavigationSearchDistance], asserted) of `center` in XZ, on polygons
-		// reachable from `center`'s: the polygon of the closest point within `radius` of `center` (nullopt, no draw, when
-		// there is none), then every polygon reached across an edge that comes within `radius` of `center` in XZ. Each
+		// reachable from `center`'s by walking: the polygon of the closest point within `radius` of `center` (nullopt, no draw,
+		// when there is none), then every polygon reached across an edge that comes within `radius` of `center` in XZ, never
+		// across an off-mesh link (ADR 0070 decision 3F). Each
 		// attempt draws as FindRandomPoint does over those polygons; the first point within `radius` in XZ is the result,
 		// and after MaxNavigationRandomPointAttempts the last drawn polygon's point closest to `center`. nullopt (no draw)
 		// when the reached polygons have no area.

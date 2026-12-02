@@ -814,7 +814,7 @@ All modes; Runtime|Test; pure/read.
 
 `(from: vector, to: vector, agent: string?, options: NavigationQueryOptions?) -> ({vector}?, boolean, {NavigationLinkCrossing}?)`
 
-The path's corners (at most 256) from from's point on the mesh to to's, whether it reaches to, and the off-mesh links it crosses (nil when none): an unreachable goal gives the partial path to the closest reachable point. nil and false when either end is more than 2 m from the mesh or the scene has no mesh. agent names an agent type of the Navigation component (default: its first).
+The path's corners (at most 256) from from's point on the mesh to to's, whether it reaches to, and the off-mesh links it crosses (nil when none): an unreachable goal gives the partial path to the closest reachable point. The search visits at most 8,192 polygons and keeps a corridor of at most 4,096: a search that runs out of polygons to visit ends at the polygon it reached nearest the goal, a longer corridor where it is cut, and either reports that it does not reach to, as an unreachable goal does; so does a path cut at 256 corners. nil and false when either end is more than 2 m from the mesh or the scene has no mesh. agent names an agent type of the Navigation component (default: its first).
 
 All modes; Runtime|Test; pure/read.
 
@@ -830,7 +830,7 @@ All modes; Runtime|Test; pure/read.
 
 `(center: vector?, radius: number?, agent: string?, generator: RandomGenerator?, options: NavigationQueryOptions?) -> vector?`
 
-A random point of the surface, uniform over its area: anywhere, or within radius metres (in XZ) of center on polygons reachable from it. Draws from generator, or from the session's Random stream when omitted; nil, without a draw, when there is no area to draw from.
+A random point of the surface, uniform over its area: anywhere, or within radius metres (in XZ) of center on polygons reachable from it by walking, never across an off-mesh link. Draws from generator, or from the session's Random stream when omitted; nil, without a draw, when there is no area to draw from.
 
 All modes; Runtime|Test; mutates.
 

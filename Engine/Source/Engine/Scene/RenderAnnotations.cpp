@@ -107,7 +107,7 @@ namespace Engine {
 	}
 
 	Status AppendRenderAnnotations(const Scene& scene, AssetManager& assets, const PhysicsLayerTable& layers,
-		const PhysicsSystem* physics, RenderSnapshot& snapshot, const Physics2DSystem* physics2D)
+		const PhysicsSystem* physics, RenderSnapshot& snapshot, const Physics2DSystem* physics2D, NavigationDebugDrawLog* navigationLog)
 	{
 		const RenderAnnotations& options = snapshot.Annotations;
 		if (!std::isfinite(snapshot.Alpha) || snapshot.Alpha < 0 || snapshot.Alpha > 1
@@ -201,7 +201,7 @@ namespace Engine {
 		// M30 (Docs/Decisions/0045-m30-navigation.md decision 12): the baked navigation mesh's polygon edges, after the colliders,
 		// at their own colour: the mesh has no pose, so the snapshot's interpolation alpha does not apply to it.
 		if (HasFlag(snapshot.Flags, RenderViewFlags::Navigation))
-			static_cast<void>(AppendNavigationDebugDraw(scene, assets, debug));
+			static_cast<void>(AppendNavigationDebugDraw(scene, assets, debug, navigationLog));
 		snapshot.AnnotationDraw = std::move(debug);
 		snapshot.Icons = std::move(icons);
 		return {};
