@@ -182,7 +182,7 @@ Item 1, on `setup/p11s-nav` from main `54d71f8a`.
 
 ### Determinism, the demos and the goldens
 
-- **The demos hold no navigation mesh:** `Projects/Tetris`, `Projects/RollingBall` and `Tests/Projects/*` stage no `.navmesh` and no `Navigation` component (their `.eproj` "Navigation" is the UI's). FeatureTest's `Navigation.navmesh` and `NavigationLinks.navmesh` are gridded, so their paths take the new ends; whether `Navigation.replay` or `NavigationLinks.replay` moves is `Scaffold.py --check`'s to say (below).
+- **The demos hold no navigation mesh:** `Projects/Tetris`, `Projects/RollingBall` and `Tests/Projects/*` stage no `.navmesh` and no `Navigation` component (their `.eproj` "Navigation" is the UI's). FeatureTest's `Navigation.navmesh` and `NavigationLinks.navmesh` are gridded, so their paths take the new ends, yet no replay moves: `Scaffold.py --check` re-records `Navigation.replay` and `NavigationLinks.replay` byte for byte (below). Their floors are flat or planar (the arena's floor and ramp, the terraces), where a coarse edge and the detail surface agree, which is the likely reason. The Skerries session's replays may still move where their paths end on an edge of its hills.
 - **No golden draws the overlay** (decision 3), so no golden can move; the order change reaches only the annotations of `viewport.screenshot {annotate: {navMesh}}` and the scene view.
 - The version stays 0.11.0.
 
@@ -197,7 +197,10 @@ Item 1, on `setup/p11s-nav` from main `54d71f8a`.
 - unit, Debug, unfiltered, sharded (`--parallel 4 --timeout 14400`): 5,992 passed, 48 child targets skipped (`unit-full-2.log`). The first run (`unit-full-1.log`, before the review's test additions) lost two shards to two cases past their 120 s limit while the machine was loaded (each shard ran about four times its expected time): "ScriptApi: every registered function, ..." and "Bindings: 10,000 seeded play-session calls ..."; the final run passed `--test-timeout-scale 2`.
 - `Lint.py` (0 findings, `lint-1.log`), `Format.py --check` (`format-check-2.log`) and `GenerateDocs.py --check --config Debug` (23 references, `gendocs-check-1.log`): passed.
 - The commit-review pass: 4 findings, all fixed: `FindPath`'s description read "nearest to to"; the partial path's end had no case; the editor host's once-per-mesh log had no case; the warning said "once per mesh and view", which a capture without a log is not.
-- **The GPU chain** (the engine assets' bake with the slot's Release editor, `Scaffold.py --check`, and `Test.py --suite automation --filter test_navigation --require-gpu`, under one GPU hold): queued behind the Skerries session's look-pass editor; its result follows in this record.
+- **The GPU chain,** under one GPU hold after the commit `56284d16` (`gpu_chain.py`, `chain1-summary.log`):
+  - the engine assets' bake with the slot's Release editor (`--renderer vulkan`): 14 baked (`chain1-bake.log`);
+  - `Scaffold.py --check`: passed, the scaffolds reproduce FeatureTest byte for byte outside `Library/`, both navigation replays included (`chain1-scaffold-check.log`), so no replay is re-recorded and no hash moves;
+  - `Test.py --suite automation --filter test_navigation --require-gpu` (the Release editor): 7 tests passed, none skipped (`chain1-automation-navigation.log`).
 
 ## Before phase 11 forks
 
