@@ -14,6 +14,7 @@ after a change to reach stats.get; no passing outcome depends on how long that t
 
 from __future__ import annotations
 
+import json
 import shutil
 import struct
 import time
@@ -162,7 +163,8 @@ class FoliageTests(AutomationTestCase):
 
     def test_the_gltf_cull_distance_setting_is_a_model_draw_distance(self) -> None:
         # Decision 3D: GltfImporter version 5's CullDistance, after Wind, 0 by default (only the camera's FarClip
-        # culls), set through asset.setImportSettings, kept in the .meta with the importer's version.
+        # culls), set through asset.setImportSettings, kept in the .meta with the importer's version (5 or later: a
+        # later importer keeps the setting).
         client, root = self.open_editor_with_scene()
         downloads = self.directory / "Downloads"
         downloads.mkdir()
@@ -173,9 +175,9 @@ class FoliageTests(AutomationTestCase):
         client.call("asset.setImportSettings", {"asset": "Assets/Models/Pebble.gltf", "settings": {"CullDistance": 40}})
         settings = client.call("asset.getImportSettings", {"asset": "Assets/Models/Pebble.gltf"})["settings"]
         self.assertEqual(settings["CullDistance"], 40)
-        meta = (root / "Assets" / "Models" / "Pebble.gltf.meta").read_text(encoding="utf-8")
-        self.assertIn('"ImporterVersion": 5', meta)
-        self.assertIn('"CullDistance": 40', meta)
+        meta = json.loads((root / "Assets" / "Models" / "Pebble.gltf.meta").read_text(encoding="utf-8"))
+        self.assertGreaterEqual(meta["ImporterVersion"], 5)
+        self.assertEqual(meta["Settings"]["CullDistance"], 40)
         with self.assertRaises(engine_client.EngineError) as refused:
             client.call("asset.setImportSettings",
                         {"asset": "Assets/Models/Pebble.gltf", "settings": {"CullDistance": -1}})
