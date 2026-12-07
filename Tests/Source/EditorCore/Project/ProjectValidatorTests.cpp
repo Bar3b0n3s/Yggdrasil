@@ -1401,8 +1401,7 @@ end
 			// M51's NavLinkDiagnosticCodes, then M49's FoliageDiagnosticCodes, then M52's CameraTargetDiagnosticCodes), and phase 10's
 			// in train order (M57's AnimatorIkDiagnosticCodes, then M58's UiMaskDiagnosticCodes, then M54's
 			// TerrainLayerDiagnosticCodes), and phase 11's in train order (M61's ParticleWorldDiagnosticCodes last); M46's
-			// ASSET_LOD_INVALID, an asset code (Asset/AssetDiagnostic.h), counted in the
-			// constant.
+			// ASSET_LOD_INVALID, an asset code (Asset/AssetDiagnostic.h), counted in the constant.
 			CHECK(codes.size()
 				== 60 + PhysicsDiagnosticCodes.size() + Physics2DDiagnosticCodes.size() + PhysicsSurfaceDiagnosticCodes.size() + PhysicsJointDiagnosticCodes.size()
 					+ BoneAttachmentDiagnosticCodes.size() + PlanarReflectionDiagnosticCodes.size() + StaticSceneryDiagnosticCodes.size()

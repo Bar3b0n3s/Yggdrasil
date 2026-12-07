@@ -4804,7 +4804,7 @@
 		},
 		{
 			"Path": "Assets/Scenes/GoldenParticleLook/ParticleLook.scene",
-			"XXH64": "321f1a32b7fa214d",
+			"XXH64": "80ee98572e417c32",
 			"Method": "scene.save",
 			"RequestId": 5,
 			"Client": "batch",
@@ -4820,7 +4820,7 @@
 		},
 		{
 			"Path": "Assets/Scenes/GoldenParticleLook/ParticlesInFog.scene",
-			"XXH64": "9f3bd2fd9f7b606b",
+			"XXH64": "a39fb9501dd68202",
 			"Method": "scene.save",
 			"RequestId": 8,
 			"Client": "batch",
@@ -5652,7 +5652,7 @@
 		},
 		{
 			"Path": "Assets/Scenes/ParticleLook.scene",
-			"XXH64": "4cc14329883ca326",
+			"XXH64": "b94c38f0823e0cd3",
 			"Method": "scene.save",
 			"RequestId": 5,
 			"Client": "batch",

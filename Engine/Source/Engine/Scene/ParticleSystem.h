@@ -78,9 +78,11 @@ namespace Engine {
 	class ParticleSystem
 	{
 	public:
-		// `fixedDelta`: the session's fixed step in seconds (> 0, finite, asserted). M61: `assets`, the session's asset manager,
-		// loads the terrains a ParticleWorld meets (null: none is met), as PhysicsSystemSpecification::Assets does.
-		explicit ParticleSystem(float fixedDelta, AssetManager* assets = nullptr);
+		// `fixedDelta`: the session's fixed step in seconds (> 0 as a float, finite, asserted); each step takes it as a float.
+		// M61: a step at tick k reads the world time k * fixedDelta in double precision, as every other reader of the world's
+		// clock does (scripts, water sampling, the renderer); `assets`, the session's asset manager, loads the terrains a
+		// ParticleWorld meets (null: none is met), as PhysicsSystemSpecification::Assets does.
+		explicit ParticleSystem(double fixedDelta, AssetManager* assets = nullptr);
 
 		// The phase's work (see the file comment). `tick` is the session's tick after the frame's fixed steps.
 		void Step(Scene& scene, uint64_t tick);
@@ -105,6 +107,7 @@ namespace Engine {
 		void BuildWorldContext(const Scene& scene);
 
 		float m_FixedDelta = 0.0f;
+		double m_WorldFixedDelta = 0.0;   // M61: the session's, for the world time of a ParticleWorld's steps
 		AssetManager* m_Assets = nullptr; // M61: the session's (not owned)
 		ParticleSystemStats m_Stats{};
 		uint64_t m_Incarnations = 0;            // M33: the last incarnation an anchored state took

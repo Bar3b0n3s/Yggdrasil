@@ -2017,7 +2017,7 @@ namespace Engine {
 		state.Animation = std::move(*animation);
 		// M26 (Docs/Decisions/0037-m26-contract.md decision 6): the Particles phase's system, stepping at the fixed delta; M61
 		// (Docs/Decisions/0082-m61-weather.md decision 3B): with the session's asset manager, for the terrains a ParticleWorld meets.
-		state.Particles = CreateScope<ParticleSystem>(static_cast<float>(state.FixedDelta), state.Assets);
+		state.Particles = CreateScope<ParticleSystem>(state.FixedDelta, state.Assets);
 		// M30 (Docs/Decisions/0045-m30-navigation.md decision 11): the scene's navigation, from its baked mesh.
 		state.Navigation = Utils::CreateSceneNavigation(*state.RuntimeScene, state.Assets);
 

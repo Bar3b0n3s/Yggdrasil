@@ -103,7 +103,9 @@
 					"Alignment": "Camera",
 					"VelocityStretch": 0.1,
 					"SoftDistance": 0.4,
-					"Intensity": 1.5
+					"Intensity": 1.5,
+					"Lighting": "Unlit",
+					"Anisotropy": 0
 				}
 			}
 		},
@@ -154,7 +156,9 @@
 					"Alignment": "Velocity",
 					"VelocityStretch": 0.06,
 					"SoftDistance": 0,
-					"Intensity": 6
+					"Intensity": 6,
+					"Lighting": "Unlit",
+					"Anisotropy": 0
 				}
 			}
 		},
@@ -214,7 +218,9 @@
 					"Alignment": "Flat",
 					"VelocityStretch": 0.1,
 					"SoftDistance": 0,
-					"Intensity": 1
+					"Intensity": 1,
+					"Lighting": "Unlit",
+					"Anisotropy": 0
 				}
 			}
 		}

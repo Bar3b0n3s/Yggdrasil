@@ -33,8 +33,8 @@ namespace Engine {
 	//   - The drops: round(Rate * MaxPrecipitationDrops) (Renderer/RenderSnapshot.h, 65,536) rain streaks or snow flakes in a
 	//     box of half side Area round the camera, falling at FallSpeed along the fall direction (straight down, slanted by the
 	//     scene Wind's steady velocity, at most 45 degrees), each a pure function of Seed, its index, the world time and the
-	//     camera's cell, so a capture at one time is exact. They stop at what casts a shadow and at every terrain (the occlusion map above the camera), at the
-	//     Ocean's base plane, and at the box. Rain draws streaks DropLength long and DropWidth wide; Snow draws discs DropWidth
+	//     camera's cell, so a capture at one time is exact. They stop at what casts a shadow and at every terrain (the
+	//     occlusion map above the camera), at the Ocean's base plane, and at the box. Rain draws streaks DropLength long and DropWidth wide; Snow draws discs DropWidth
 	//     wide swaying about their line. Color is their linear albedo and opacity, lit by the view's lights.
 	//   - Splashes (Rain with Splashes): crowns SplashSize wide on the tops the occlusion map holds, round(Rate *
 	//     MaxPrecipitationSplashes) slots (4,096) of 0.25 s each.

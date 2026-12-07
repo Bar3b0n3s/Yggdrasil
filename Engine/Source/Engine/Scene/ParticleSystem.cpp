@@ -75,10 +75,6 @@ namespace Engine {
 			}
 		}
 
-	}
-
-	namespace Utils {
-
 		// M61: the world box of a terrain's local box from (0, 0, 0) to (Size.x, HeightScale, Size.y) at `world`.
 		static Aabb MakeTerrainWorldBounds(const TerrainComponent& terrain, const glm::mat4& world)
 		{
@@ -112,10 +108,10 @@ namespace Engine {
 
 	}
 
-	ParticleSystem::ParticleSystem(float fixedDelta, AssetManager* assets)
-		: m_FixedDelta(fixedDelta), m_Assets(assets)
+	ParticleSystem::ParticleSystem(double fixedDelta, AssetManager* assets)
+		: m_FixedDelta(static_cast<float>(fixedDelta)), m_WorldFixedDelta(fixedDelta), m_Assets(assets)
 	{
-		ENGINE_CORE_ASSERT(std::isfinite(fixedDelta) && fixedDelta > 0.0f, "A particle step of {} s", fixedDelta);
+		ENGINE_CORE_ASSERT(std::isfinite(fixedDelta) && m_FixedDelta > 0.0f, "A particle step of {} s", fixedDelta);
 	}
 
 	void ParticleSystem::BuildWorldContext(const Scene& scene)
@@ -249,7 +245,7 @@ namespace Engine {
 					m_StepWorld.Tick = at;
 					m_StepWorld.World = step.ParticleWorld;
 					m_StepWorld.Context = &m_WorldContext;
-					m_StepWorld.Time = static_cast<double>(at) * static_cast<double>(m_FixedDelta);
+					m_StepWorld.Time = static_cast<double>(at) * m_WorldFixedDelta;
 					m_StepWorld.Contacts.clear();
 					m_StepWorld.SubEmitted = 0;
 					stepWorld = &m_StepWorld;

@@ -413,6 +413,151 @@ namespace Engine {
 				CHECK(run(false, frames, contact, spawn) == reference);
 			}
 		}
+
+		// Decision 3B (the W61.1 review's finding 2): a Local emitter's particles meet the ground in world space through its world
+		// matrix, and a bounce puts the particle back in the emitter's space at the contact, its velocity reflected there.
+		TEST_CASE("ParticleSimulation: a Local emitter's particles meet the ground in world space, the bounce taken back into its space")
+		{
+			ParticleWorldContext context;
+			context.Terrains.push_back(MakeWorldTerrain(MakeHoledField(), glm::mat4(1.0f)));
+			const std::optional<float> surface = SampleTerrainHeight(*context.Terrains[0].Heightfield, context.Terrains[0].Extent, glm::vec2(2.25f, 1.75f));
+			REQUIRE(surface.has_value());
+			ParticleEmitterComponent emitter = MakeDropper();
+			emitter.SimulationSpace = ParticleSimulationSpace::Local;
+			const ParticleWorldComponent bounce{ .CollideWater = false, .Response = ParticleCollisionResponse::Bounce, .Bounce = 0.5f, .Friction = 0.0f };
+			const DropResult killed = Drop(emitter, glm::vec3(2.25f, 3.0f, 1.75f), ParticleWorldComponent{ .CollideWater = false }, context, 90);
+			REQUIRE(killed.FirstContactStep > 0);
+			REQUIRE(killed.Contacts.size() == 1);
+			CHECK(killed.Contacts[0] == glm::vec3(2.25f, *surface, 1.75f));
+			CHECK(killed.State.Particles.empty());
+
+			const DropResult bounced = Drop(emitter, glm::vec3(2.25f, 3.0f, 1.75f), bounce, context, killed.FirstContactStep);
+			const DropResult before = Drop(emitter, glm::vec3(2.25f, 3.0f, 1.75f), ParticleWorldComponent{ .CollideTerrain = false, .CollideWater = false },
+				context, killed.FirstContactStep);
+			REQUIRE(bounced.State.Particles.size() == 1);
+			REQUIRE(before.State.Particles.size() == 1);
+			// In the emitter's space: the contact less the emitter's translation.
+			const Particle& particle = bounced.State.Particles[0];
+			CHECK(particle.Position.x == doctest::Approx(0.0f));
+			CHECK(particle.Position.y == doctest::Approx(*surface - 3.0f));
+			CHECK(particle.Position.z == doctest::Approx(0.0f));
+			CHECK(particle.Velocity.y == doctest::Approx(-0.5f * before.State.Particles[0].Velocity.y));
+		}
+
+		// Decision 3B (the W61.1 review's finding 2): a Local emitter whose world matrix has no inverse meets nothing: its
+		// particles are neither tested against the ground nor blown.
+		TEST_CASE("ParticleSimulation: a Local emitter whose world matrix cannot be inverted meets nothing")
+		{
+			ParticleWorldContext context;
+			context.Wind = WindComponent{ .Strength = 6.0f, .GustStrength = 0.0f };
+			ParticleEmitterComponent emitter = MakeDropper();
+			emitter.SimulationSpace = ParticleSimulationSpace::Local;
+			// A plane far above: every particle the emitter maps to the world is below it.
+			const ParticleWorldComponent above{ .CollideTerrain = false, .CollideWater = false, .CollidePlane = true, .PlaneHeight = 100.0f, .WindInfluence = 5.0f };
+			ParticleEmitterState state(MakeParticleEmitterSeed(UUID(0x63), emitter.Seed));
+			const glm::mat4 flattened = glm::scale(glm::mat4(1.0f), glm::vec3(0.0f));
+			ParticleStepWorld stepWorld{ .World = &above, .Context = &context };
+			for (uint32_t step = 1; step <= 30; ++step)
+			{
+				stepWorld.Tick = step;
+				stepWorld.Time = step * FixedDelta;
+				StepParticleEmitter(emitter, flattened, FixedDelta, state, nullptr, &stepWorld);
+			}
+			CHECK(stepWorld.Contacts.empty());
+			REQUIRE(state.Particles.size() == 1);
+			CHECK(state.Particles[0].Velocity.x == 0.0f);
+
+			// The same emitter with an invertible matrix stops at the plane at once.
+			ParticleEmitterState placed(MakeParticleEmitterSeed(UUID(0x63), emitter.Seed));
+			uint32_t contacts = 0;
+			for (uint32_t step = 1; step <= 2; ++step)
+			{
+				stepWorld.Tick = step;
+				stepWorld.Contacts.clear();
+				StepParticleEmitter(emitter, glm::mat4(1.0f), FixedDelta, placed, nullptr, &stepWorld);
+				contacts += static_cast<uint32_t>(stepWorld.Contacts.size());
+			}
+			CHECK(contacts == 1);
+		}
+
+		// Decision 3B (the W61.1 review's finding 2): a positioned emit spawns at its point, a World emitter's particles there and
+		// a Local emitter's at the point taken into its space; past MaxParticles the rest are dropped and counted in Capped; and an
+		// emit stamped at the step's tick waits for a later step.
+		TEST_CASE("ParticleSimulation: a positioned emit spawns at its point in the emitter's space, past MaxParticles counted in Capped")
+		{
+			ParticleEmitterComponent emitter = MakeDropper();
+			emitter.Burst = 0;
+			emitter.Playing = false;
+			emitter.Acceleration = glm::vec3(0.0f);
+			const glm::mat4 world = glm::translate(glm::mat4(1.0f), glm::vec3(5.0f, 0.0f, 0.0f));
+			const glm::vec3 point(1.0f, 2.0f, 3.0f);
+
+			ParticleEmitterState state(MakeParticleEmitterSeed(UUID(0x64), emitter.Seed));
+			state.PositionedEmits = { ParticlePositionedEmit{ .Position = point, .Tick = 0, .Count = 10 },
+				ParticlePositionedEmit{ .Position = point, .Tick = 1, .Count = 2 } };
+			ParticleStepWorld stepWorld{ .Tick = 1 };
+			StepParticleEmitter(emitter, world, FixedDelta, state, nullptr, &stepWorld);
+			REQUIRE(state.Particles.size() == emitter.MaxParticles);
+			for (const Particle& particle : state.Particles)
+				CHECK(particle.Position == point);
+			CHECK(state.Capped == 10 - emitter.MaxParticles);
+			CHECK(stepWorld.SubEmitted == emitter.MaxParticles);
+			// The tick-1 emit waits for the step after tick 1.
+			REQUIRE(state.PositionedEmits.size() == 1);
+			CHECK(state.PositionedEmits[0].Tick == 1);
+
+			emitter.SimulationSpace = ParticleSimulationSpace::Local;
+			ParticleEmitterState local(MakeParticleEmitterSeed(UUID(0x65), emitter.Seed));
+			local.PositionedEmits = { ParticlePositionedEmit{ .Position = point, .Tick = 0, .Count = 2 } };
+			ParticleStepWorld localWorld{ .Tick = 1 };
+			StepParticleEmitter(emitter, world, FixedDelta, local, nullptr, &localWorld);
+			REQUIRE(local.Particles.size() == 2);
+			for (const Particle& particle : local.Particles)
+				CHECK(particle.Position == point - glm::vec3(5.0f, 0.0f, 0.0f));
+			CHECK(local.Capped == 0);
+		}
+
+		// Decision 3B (the W61.1 review's finding 2): the phase queues a contact's sub-emits only on another effectively enabled
+		// entity with a ParticleEmitter; naming the emitter itself, a disabled emitter or an entity without one queues nothing.
+		TEST_CASE("ParticleSystem: a contact queues nothing on a SubEmitter that is the emitter itself, disabled or without a ParticleEmitter")
+		{
+			for (const int target : { 0, 1, 2 })
+			{
+				CAPTURE(target);
+				Test::SceneTestFixture fixture;
+				Scene& scene = fixture.GetScene();
+				Entity disabled = scene.CreateEntityWithID(UUID(0x5b1), "Disabled");
+				disabled.AddComponent<ParticleEmitterComponent>(ParticleEmitterComponent{ .Playing = false, .Burst = 0 });
+				disabled.SetActive(false);
+				Entity plain = scene.CreateEntityWithID(UUID(0x5b2), "Plain");
+				Entity rain = scene.CreateEntityWithID(UUID(0x5b3), "Rain");
+				rain.Patch<TransformComponent>([](TransformComponent& transform)
+				{
+					transform.Translation = glm::vec3(0.0f, 1.0f, 0.0f);
+				});
+				rain.AddComponent<ParticleEmitterComponent>(MakeDropper());
+				const UUID subEmitter = target == 0 ? rain.GetUUID() : target == 1 ? disabled.GetUUID()
+																				   : plain.GetUUID();
+				rain.AddComponent<ParticleWorldComponent>(
+					ParticleWorldComponent{ .CollideTerrain = false, .CollideWater = false, .CollidePlane = true, .SubEmitter = subEmitter, .SubEmitCount = 3 });
+				ParticleSystem system(FixedDelta);
+				uint32_t collisions = 0;
+				uint32_t subEmits = 0;
+				for (uint64_t tick = 0; tick <= 60; ++tick)
+				{
+					system.Step(scene, tick);
+					collisions += system.GetStats().Collisions;
+					subEmits += system.GetStats().SubEmits;
+				}
+				CHECK(collisions == 1);
+				CHECK(subEmits == 0);
+				const ParticleEmitterState& state = rain.GetComponent<ParticleStateComponent>().State;
+				CHECK(state.PositionedEmits.empty());
+				CHECK(state.Particles.empty());
+				CHECK_FALSE(disabled.HasComponent<ParticleStateComponent>());
+				CHECK_FALSE(plain.HasComponent<ParticleStateComponent>());
+			}
+		}
 	}
 
 }

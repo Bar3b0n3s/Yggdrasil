@@ -67,7 +67,8 @@
 //     each placed at its point: a World emitter's as if its world matrix's translation were the point (so its shape's
 //     offset and direction keep the emitter's rotation), a Local emitter's at the point taken into its space plus the
 //     shape's offset. Those of the step's tick or later wait.
-// Without a ParticleStepWorld (or with no ParticleWorld in it) step 1 is M26's, and every positioned emit spawns.
+// Without a ParticleWorld in the step's world step 1 is M26's; the positioned emits stamped at the step's Tick or later still
+// wait. Without a ParticleStepWorld at all, step 1 is M26's and every positioned emit spawns.
 
 namespace Engine {
 
