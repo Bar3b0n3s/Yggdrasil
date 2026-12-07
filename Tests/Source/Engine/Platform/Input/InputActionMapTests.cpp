@@ -4,6 +4,11 @@
 
 #include "Support/DeathTest.h"
 
+#include <optional>
+#include <string>
+#include <string_view>
+#include <vector>
+
 namespace Engine {
 
 	static void Press(InputState& input, Key key)
@@ -335,6 +340,187 @@ namespace Engine {
 		TEST_CASE("InputActionMap: an action index out of range asserts")
 		{
 			ENGINE_CHECK_DEATH("Platform/InputActionIndexOutOfRange", "Input action index 2 is out of range (2 actions)");
+		}
+
+		// M63 (Docs/Decisions/0084-m63-rumble-and-rebinding.md decision 3A): rebinding.
+		TEST_CASE("InputActionMap: WithBindings replaces one action's bindings and keeps every action, index and type")
+		{
+			const std::vector<InputActionDefinition> definitions = MakeDefinitions();
+			const Result<InputActionMap> actions = InputActionMap::Create(definitions);
+			REQUIRE(actions.has_value());
+			const uint32_t jump = actions->FindAction("Jump").value_or(99);
+			const uint32_t move = actions->FindAction("MoveX").value_or(99);
+
+			// A binding is stored by its canonical name, whatever its case.
+			const Result<InputActionMap> rebound =
+				actions->WithBindings({ .Name = "Jump", .Type = InputActionType::Button, .Bindings = { "key.k", "GAMEPAD.lefttrigger" } });
+			REQUIRE_MESSAGE(rebound.has_value(), rebound.error().ToString());
+			CHECK(rebound->GetActionCount() == 2);
+			CHECK(rebound->FindAction("Jump") == jump);
+			CHECK(rebound->FindAction("MoveX") == move);
+			CHECK(rebound->GetDefinition(jump).Type == InputActionType::Button);
+			CHECK(rebound->GetDefinition(jump).Bindings == std::vector<std::string>{ "Key.K", "Gamepad.LeftTrigger" });
+			CHECK(rebound->GetDefinition(move) == actions->GetDefinition(move));
+			// The original is a value: unchanged.
+			CHECK(actions->GetDefinition(jump).Bindings == definitions[1].Bindings);
+
+			// The new bindings drive the action, the old ones no longer do.
+			InputState input;
+			Press(input, Key::K);
+			input.LatchStep();
+			CHECK(rebound->IsDown(input, InputPhase::Step, jump));
+			CHECK(rebound->WasPressed(input, InputPhase::Step, jump));
+			CHECK_FALSE(actions->IsDown(input, InputPhase::Step, jump));
+			Release(input, Key::K);
+			Press(input, Key::Space);
+			input.LatchStep();
+			CHECK_FALSE(rebound->IsDown(input, InputPhase::Step, jump));
+			CHECK(actions->IsDown(input, InputPhase::Step, jump));
+
+			// An Axis action takes its Positive, Negative, Gamepad and Invert.
+			const Result<InputActionMap> axis = rebound->WithBindings(
+				{ .Name = "MoveX", .Type = InputActionType::Axis, .Positive = { "Key.L" }, .Negative = {}, .Gamepad = "gamepad.rightx", .Invert = true });
+			REQUIRE_MESSAGE(axis.has_value(), axis.error().ToString());
+			CHECK(axis->GetDefinition(move)
+				== InputActionDefinition{ .Name = "MoveX", .Type = InputActionType::Axis, .Positive = { "Key.L" }, .Gamepad = "Gamepad.RightX", .Invert = true });
+			CHECK(axis->GetDefinition(jump) == rebound->GetDefinition(jump));
+			Press(input, Key::L);
+			MoveStick(input, 0, GamepadAxis::RightX, 1.0f);
+			input.LatchStep();
+			// Inverted, the stick's -1 outweighs nothing: the key's +1 and the stick's -1 tie, and the key value wins.
+			CHECK(axis->GetAxis(input, InputPhase::Step, move) == 1.0f);
+			Release(input, Key::L);
+			input.LatchStep();
+			CHECK(axis->GetAxis(input, InputPhase::Step, move) == -1.0f);
+		}
+
+		TEST_CASE("InputActionMap: WithBindings refuses what Create refuses, another type and a list over 32, naming the binding")
+		{
+			const std::vector<InputActionDefinition> definitions = MakeDefinitions();
+			const Result<InputActionMap> actions = InputActionMap::Create(definitions);
+			REQUIRE(actions.has_value());
+
+			const Result<InputActionMap> unknown = actions->WithBindings({ .Name = "Dash", .Bindings = { "Key.D" } });
+			REQUIRE_FALSE(unknown.has_value());
+			CHECK(unknown.error().GetCode() == ErrorCode::NotFound);
+			CHECK(unknown.error().GetMessageText().contains("INPUT_UNKNOWN_ACTION"));
+
+			struct Row
+			{
+				InputActionDefinition Definition;
+				std::string Pointer;
+				std::string Named;
+			};
+			std::vector<std::string> tooMany;
+			for (int index = 0; index < 33; ++index)
+				tooMany.push_back(index % 2 == 0 ? "Key.A" : "Key.B");
+			const std::vector<Row> rows = {
+				{ { .Name = "Jump", .Type = InputActionType::Axis, .Positive = { "Key.K" } }, "/Jump/Type", "type" },
+				{ { .Name = "Jump", .Bindings = { "Key.Space", "Key.Nope" } }, "/Jump/Bindings/1", "Key.Nope" },
+				{ { .Name = "Jump", .Bindings = { "Gamepad.LeftY" } }, "/Jump/Bindings/0", "Gamepad.LeftY" },
+				{ { .Name = "Jump", .Bindings = { "Space" } }, "/Jump/Bindings/0", "Space" },
+				{ { .Name = "Jump", .Positive = { "Key.K" } }, "/Jump/Positive", "Positive" },
+				{ { .Name = "MoveX", .Type = InputActionType::Axis, .Gamepad = "Gamepad.South" }, "/MoveX/Gamepad", "Gamepad.South" },
+				{ { .Name = "MoveX", .Type = InputActionType::Axis, .Bindings = { "Key.K" } }, "/MoveX/Bindings", "Bindings" },
+				{ { .Name = "Jump", .Bindings = tooMany }, "/Jump/Bindings", "33" },
+			};
+			for (const Row& row : rows)
+			{
+				CAPTURE(row.Pointer);
+				const Result<InputActionMap> refused = actions->WithBindings(row.Definition);
+				REQUIRE_FALSE(refused.has_value());
+				CHECK(refused.error().GetCode() == ErrorCode::Validation);
+				const std::vector<ErrorIssue>& issues = refused.error().GetIssues();
+				REQUIRE_FALSE(issues.empty());
+				CHECK(issues[0].JsonPointer == row.Pointer);
+				CHECK(refused.error().ToString().contains(row.Named));
+			}
+			// Exactly 32 names is a rebinding's limit, not over it.
+			tooMany.pop_back();
+			CHECK(actions->WithBindings({ .Name = "Jump", .Bindings = tooMany }).has_value());
+			// Create caps no list: a project's own longer list stays valid.
+			tooMany.push_back("Key.C");
+			CHECK(InputActionMap::Create(std::vector<InputActionDefinition>{ { .Name = "Jump", .Bindings = tooMany } }).has_value());
+		}
+
+		TEST_CASE("InputActionMap: FindActionsUsing lists the actions that bind a control, in name order")
+		{
+			const std::vector<InputActionDefinition> definitions = {
+				{ .Name = "Zoom", .Type = InputActionType::Axis, .Positive = { "Key.F" }, .Gamepad = "Gamepad.LeftTrigger" },
+				{ .Name = "Fire", .Bindings = { "Key.F", "Gamepad.RightTrigger" } },
+				{ .Name = "Aim", .Bindings = { "Gamepad.LeftTrigger" } },
+				{ .Name = "MoveX", .Type = InputActionType::Axis, .Negative = { "key.f" }, .Gamepad = "Gamepad.LeftX" },
+				{ .Name = "Jump", .Bindings = { "Key.Space" } },
+			};
+			const Result<InputActionMap> actions = InputActionMap::Create(definitions);
+			REQUIRE(actions.has_value());
+			const auto names = [&actions](std::string_view control)
+			{
+				std::vector<std::string> found;
+				for (const uint32_t action : actions->FindActionsUsing(InputBinding::Parse(control).value_or(InputBinding{})))
+					found.push_back(actions->GetDefinition(action).Name);
+				return found;
+			};
+			CHECK(names("Key.F") == std::vector<std::string>{ "Fire", "MoveX", "Zoom" });
+			// A trigger in a button list and as an Axis action's Gamepad is one control.
+			CHECK(names("Gamepad.LeftTrigger") == std::vector<std::string>{ "Aim", "Zoom" });
+			CHECK(names("Gamepad.LeftX") == std::vector<std::string>{ "MoveX" });
+			CHECK(names("Key.Space") == std::vector<std::string>{ "Jump" });
+			CHECK(names("Mouse.Left").empty());
+		}
+
+		TEST_CASE("InputBinding: FindPressedControl names the first control pressed in the view, in canonical order and by device")
+		{
+			const auto pressed = [](const InputState& input, std::optional<InputDevice> device = std::nullopt)
+			{
+				const std::optional<InputBinding> found = FindPressedControl(input, InputPhase::Step, device);
+				return found.has_value() ? found->ToString() : std::string("none");
+			};
+			InputState input;
+			input.LatchStep();
+			CHECK(pressed(input) == "none");
+
+			// Keys come first, in Key order; then mouse buttons; then gamepad buttons, triggers and sticks.
+			input.Inject(GamepadEvent{ .Gamepad = 2, .Kind = GamepadEventKind::Connected });
+			input.Inject(GamepadEvent{ .Gamepad = 2, .Kind = GamepadEventKind::Axis, .Axis = GamepadAxis::RightY, .Value = -0.6f });
+			input.Inject(GamepadEvent{ .Gamepad = 2, .Kind = GamepadEventKind::Axis, .Axis = GamepadAxis::RightTrigger, .Value = 0.9f });
+			input.Inject(GamepadEvent{ .Gamepad = 2, .Kind = GamepadEventKind::Button, .Button = GamepadButton::North, .Pressed = true });
+			input.Inject(MouseButtonEvent{ .Button = MouseButton::Right });
+			Press(input, Key::Z);
+			Press(input, Key::B);
+			input.LatchStep();
+			CHECK(pressed(input) == "Key.B");
+			CHECK(pressed(input, InputDevice::Key) == "Key.B");
+			CHECK(pressed(input, InputDevice::Mouse) == "Mouse.Right");
+			CHECK(pressed(input, InputDevice::Gamepad) == "Gamepad.North");
+			// The frame view has latched nothing yet.
+			CHECK_FALSE(FindPressedControl(input, InputPhase::Frame).has_value());
+
+			// Edges last one latch: held keys and buttons are no press, the trigger neither; a held stick still is.
+			input.LatchStep();
+			CHECK(pressed(input) == "Gamepad.RightY");
+			CHECK(pressed(input, InputDevice::Key) == "none");
+			CHECK(pressed(input, InputDevice::Mouse) == "none");
+
+			// A trigger's press edge comes before the sticks.
+			input.Inject(GamepadEvent{ .Gamepad = 2, .Kind = GamepadEventKind::Axis, .Axis = GamepadAxis::RightTrigger, .Value = 0.0f });
+			input.LatchStep();
+			input.Inject(GamepadEvent{ .Gamepad = 2, .Kind = GamepadEventKind::Axis, .Axis = GamepadAxis::LeftTrigger, .Value = 0.7f });
+			input.LatchStep();
+			CHECK(pressed(input, InputDevice::Gamepad) == "Gamepad.LeftTrigger");
+
+			// A stick under the threshold is no press; at it, it is.
+			input.LatchStep();
+			input.Inject(GamepadEvent{ .Gamepad = 2, .Kind = GamepadEventKind::Axis, .Axis = GamepadAxis::RightY, .Value = 0.49f });
+			input.LatchStep();
+			CHECK(pressed(input) == "none");
+			input.Inject(GamepadEvent{ .Gamepad = 2, .Kind = GamepadEventKind::Axis, .Axis = GamepadAxis::LeftX, .Value = PressedStickThreshold });
+			input.LatchStep();
+			CHECK(pressed(input) == "Gamepad.LeftX");
+			// A disconnected gamepad presses nothing.
+			input.Inject(GamepadEvent{ .Gamepad = 2, .Kind = GamepadEventKind::Disconnected });
+			input.LatchStep();
+			CHECK(pressed(input) == "none");
 		}
 	}
 

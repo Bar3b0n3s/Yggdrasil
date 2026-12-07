@@ -169,6 +169,23 @@ namespace Engine {
 			AddFuzzFamily(cases, "Time.SetTimeScale", "Time.SetTimeScale(@); assert(Time.GetTimeScale() == @)", invalidNumbers, durations);
 			AddFuzzFamily(cases, "Task.Delay", "local task = Task.Delay(@, function() end); Task.Cancel(task)", invalidNumbers, durations);
 			AddFuzzFamily(cases, "Input.IsGamepadConnected", "Input.IsGamepadConnected(@)", invalidNumbers, durations);
+			// M63 (Docs/Decisions/0084-m63-rumble-and-rebinding.md decision 6): rebinding, in a session whose project has no
+			// action, so every name is unknown and a reset of every action changes nothing; editor play keeps no player bindings.
+			const std::array<std::string_view, 5> invalidActionNames = { "'Jump'", "''", "{}", "1", "true" };
+			AddFuzzFamily(cases, "Input.GetBindings", "Input.GetBindings(@)", invalidActionNames, std::span<const std::string_view>{});
+			AddFuzzFamily(cases, "Input.SetBindings", "Input.SetBindings(@, {})", invalidActionNames, std::span<const std::string_view>{});
+			AddFuzzFamily(cases, "Input.SetBindings", "Input.SetBindings('Jump', @)", std::array<std::string_view, 4>{ "nil", "'Key.K'", "1", "{ Bindings = 'Key.K' }" },
+				std::span<const std::string_view>{});
+			AddFuzzFamily(cases, "Input.ResetBindings", "Input.ResetBindings(@)", invalidActionNames, std::array<std::string_view, 1>{ "nil" });
+			const std::array<std::string_view, 8> invalidBindings = { "'Key.Nope'", "'Space'", "'Gamepad.Up'", "string.rep('K', 100)", "''", "{}", "nil", "1" };
+			const std::array<std::string_view, 4> validBindings = { "'Key.F'", "'mouse.left'", "'Gamepad.LeftTrigger'", "'Gamepad.RightY'" };
+			AddFuzzFamily(cases, "Input.FindBindingConflicts", "assert(#Input.FindBindingConflicts(@) == 0)", invalidBindings, validBindings);
+			AddFuzzFamily(cases, "Input.FindBindingConflicts", "Input.FindBindingConflicts('Key.F', @)", invalidActionNames, std::array<std::string_view, 1>{ "nil" });
+			AddFuzzFamily(cases, "Input.GetPressedControl", "Input.GetPressedControl(@)", std::array<std::string_view, 5>{ "'Joystick'", "''", "{}", "1", "true" },
+				std::array<std::string_view, 4>{ "nil", "'Key'", "'Mouse'", "'Gamepad'" });
+			cases.push_back({ "Input.GetActions", "assert(#Input.GetActions() == 0)", {}, true });
+			cases.push_back({ "Input.SaveBindings", "local saved, reason = Input.SaveBindings(); assert(saved == false and type(reason) == 'string')", {}, true });
+			cases.push_back({ "Input.GetBindingsLoadError", "assert(Input.GetBindingsLoadError() == nil)", {}, true });
 			AddFuzzFamily(cases, "Random.Integer", "Random.Integer(0, @)", invalidNumbers, durations);
 			AddFuzzFamily(cases, "Mass", "dynamic.Mass = @", invalidNumbers, std::array<std::string_view, 1>{ "2" });
 			// Zero is a valid velocity and wait duration, but not a cast direction or collision volume.

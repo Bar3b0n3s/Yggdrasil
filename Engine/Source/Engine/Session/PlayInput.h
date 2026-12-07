@@ -12,6 +12,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <map>
+#include <optional>
 #include <span>
 #include <string>
 #include <string_view>
@@ -207,6 +208,23 @@ namespace Engine {
 
 		[[nodiscard]] const InputState& GetDevices() const;
 		[[nodiscard]] const InputActionMap& GetActions() const;
+
+		// M63 (Docs/Decisions/0084-m63-rumble-and-rebinding.md decision 3B; a reviewed append to the frozen header): rebinding
+		// at run time. SetActionBindings gives the action `definition.Name` `definition`'s bindings (InputActionMap::WithBindings:
+		// its errors, nothing changed on one); ResetActionBindings gives one action, or every one when `action` is nullopt, the
+		// project's definition again (NotFound for an unknown action). A rebinding applies at once to both views:
+		// IsActionDown and GetActionAxis follow the new bindings, while the rebound action reports no press or release edge from
+		// its bindings until each view's next latch that holds no edge from before the rebinding, so the press that chose a
+		// control is not also a press of its action: the step view's next ApplyTick, and the frame view's next LatchFrame, or
+		// the one after it when a tick was applied since the previous LatchFrame (whose edges that LatchFrame latches).
+		// Injected action states and their edges are untouched.
+		[[nodiscard]] Status SetActionBindings(const InputActionDefinition& definition);
+		[[nodiscard]] Status ResetActionBindings(std::optional<std::string_view> action);
+		// The project's actions, as Create built them: what ResetActionBindings restores.
+		[[nodiscard]] const InputActionMap& GetProjectActions() const;
+		// The definitions in force whose bindings differ from the project's (compared by canonical binding names), in name
+		// order: what the player's bindings file keeps.
+		[[nodiscard]] std::vector<InputActionDefinition> GetChangedActions() const;
 
 		// The combined action queries of the class comment, for the action `action` (< GetActions().GetActionCount(),
 		// asserted) in the view of `phase`.

@@ -104,6 +104,9 @@ export type GraphValueKind = "Number" | "Integer" | "Bool" | "String" | "Vector"
 -- How an input action reads its controls.
 export type InputActionType = "Button" | "Axis"
 
+-- The devices a pressed control comes from.
+export type InputDevice = "Key" | "Mouse" | "Gamepad"
+
 -- The state of a button-like input event (§13.6).
 export type InputEventState = "Down" | "Up" | "Tap"
 
@@ -334,6 +337,12 @@ export type DisplaySettingsRequest = {WindowMode: ("Windowed" | "Borderless" | "
 
 -- Editor metadata and numeric validation bounds for a field.
 export type FieldOptions = {Min: number?, Max: number?, Step: number?, Tooltip: string?}
+
+-- An input action's bindings in force (Input.GetBindings), by canonical binding name: a Button action's Bindings; an Axis action's Positive and Negative keys and buttons, its Gamepad axis (empty for none) and whether Invert flips that axis. The lists of the other type are empty.
+export type InputBindings = {Type: "Button" | "Axis", Bindings: {string}, Positive: {string}, Negative: {string}, Gamepad: string, Invert: boolean}
+
+-- A rebinding of Input.SetBindings: the InputBindings members to replace, each list at most 32 binding names; a member left out keeps its value in force. An action keeps its type.
+export type InputBindingsRequest = {Bindings: {string}?, Positive: {string}?, Negative: {string}?, Gamepad: string?, Invert: boolean?}
 
 -- Audio.PlayMusic's options: Volume, the music's linear level (0 to 1; default 1; louder music raises the Music group with SetGroupVolume); FadeSeconds, the fade to it (0 to 60; default 0, at once); Loop (default true), which loops the clip after its intro; Intro, a clip played once before the clip, which follows it from the first frame after its last (both of one sample rate, channel count and sample format: two sound effects or two imported files). No other key is accepted.
 export type MusicOptions = {Volume: number?, FadeSeconds: number?, Loop: boolean?, Intro: AssetRef?}
@@ -2580,8 +2589,16 @@ declare Field: {
 
 -- Queries the current step or frame latch, including injected input; gamepad indexes are zero-based.
 declare Input: {
+	-- Returns the names of the actions other than except whose bindings in force use the control binding ("Key.F", "Gamepad.LeftTrigger"), sorted byte-wise: the conflicts a controls menu reports before a rebinding. A trigger counts both as a button and as an Axis action's Gamepad. A binding that does not parse or an unknown except raises. [All modes; Runtime|Test; pure/read]
+	FindBindingConflicts: (binding: string, except: string?) -> {string},
+	-- Returns the project's input action names, sorted byte-wise. [All modes; Runtime|Test; pure/read]
+	GetActions: () -> {string},
 	-- Returns a configured action's combined axis value. [All modes; Runtime|Test; pure/read]
 	GetAxis: (name: string) -> number,
+	-- Returns the bindings in force of the action name, the player's rebinding or the project's, by canonical binding name; an unknown name raises INPUT_UNKNOWN_ACTION. [All modes; Runtime|Test; pure/read]
+	GetBindings: (name: string) -> InputBindings,
+	-- Returns why the player's bindings, or an action in them, were not applied when the session started (a file that does not read, an action the game no longer has or of another type, a binding that no longer parses); nil when every one applied, and in test runs, replays, recordings and lockstep sessions. [All modes; Runtime|Test; pure/read]
+	GetBindingsLoadError: () -> string?,
 	-- Returns the canonical cursor mode name. [All modes; Runtime|Test; pure/read]
 	GetCursorMode: () -> CursorMode,
 	-- Returns an engine-convention axis, or zero for a disconnected pad. [All modes; Runtime|Test; pure/read]
@@ -2590,6 +2607,8 @@ declare Input: {
 	GetMouseDelta: () -> vector,
 	-- Returns the cursor position in view coordinates as vector(x, y, 0): the pixels of the session's view, origin top-left (the game view's image in ordinary play, the project's Window.Width x Window.Height in lockstep, recording, replay and test sessions). [All modes; Runtime|Test; pure/read]
 	GetMousePosition: () -> vector,
+	-- Returns the binding name of the first control pressed in this phase's view, of device only when given, or nil: keys, then mouse buttons, gamepad buttons and triggers by their press edge, then a stick axis held at 0.5 or more. A "press a key" row reads it in the fixed step from the tick after the one that opened it, so the press that opened it is not captured. [All modes; Runtime|Test; pure/read]
+	GetPressedControl: (device: InputDevice?) -> string?,
 	-- Returns accumulated scroll, right-positive and up-positive. [All modes; Runtime|Test; pure/read]
 	GetScrollDelta: () -> vector,
 	-- Returns the characters typed in the latched view as UTF-8: in the fixed step (OnFixedUpdate, tasks, physics and UI callbacks) the tick's committed characters, in the frame phase (OnUpdate, OnLateUpdate) those of every tick since the previous frame; empty when none were typed. [All modes; Runtime|Test; pure/read]
@@ -2618,6 +2637,12 @@ declare Input: {
 	IsMouseButtonReleased: (button: MouseButton) -> boolean,
 	-- Posts the frame-time signal name (1 to 64 bytes of UTF-8) for the next fixed step, where Input.WasSignalled reads it: a decision taken on frame-paced observations (ending a run whose frame time stays over a budget) recorded as input, so input.record records it and a replay plays it back. Returns whether the session takes live signals: ordinary play and recordings do; replays, test runs and lockstep sessions ignore them (false) and take only played-back signals and those Test.InjectSignal or input.inject injects. A name already posted for the same tick counts once; a tick takes at most 64 distinct signals. A fixed-step gameplay callback raises an error: it decides deterministically and acts directly. [All modes; Runtime|Test; mutates]
 	PostSignal: (name: string) -> boolean,
+	-- Gives the action name, or every action when name is nil, the project's bindings again, at once and with SetBindings' rules: an unknown name raises, and gameplay resets in the fixed step. [All modes; Runtime|Test; mutates]
+	ResetBindings: (name: string?) -> (),
+	-- Keeps the player's bindings, the actions rebound away from the project's, for the next launch: the windowed Runtime writes them to user://Input.json and applies them when it next starts. Returns true, or false and the reason where nothing is kept (editor play, which keeps a rebinding for its session, and headless runs). Test runs, replays, recordings and lockstep sessions return true and write nothing, and never start with the player's bindings, so replays stay valid. [All modes; Runtime|Test; mutates]
+	SaveBindings: () -> (boolean, string?),
+	-- Rebinds the action name at once: the members bindings gives replace those in force, and the action keeps its type. The action reports no press or release from its bindings until the next tick (the frame view: until the next frame without an earlier tick's edges), so the key that chose a binding does not also press the action. An unknown action, an unknown or misplaced binding (a stick axis among keys and buttons, a button as Gamepad), the other type's members or a list of more than 32 names raises and changes nothing. A rebinding changes what the fixed step reads, so gameplay makes it in OnFixedUpdate, a task or a UI event, where a recording replays it, and OnUpdate or OnLateUpdate raises. Input.SaveBindings keeps it for the next launch. [All modes; Runtime|Test; mutates]
+	SetBindings: (name: string, bindings: InputBindingsRequest) -> (),
 	-- Changes cursor visibility/capture; refused during read-only evaluation. [All modes; Runtime|Test; mutates]
 	SetCursorMode: (mode: CursorMode) -> (),
 	-- Returns whether the signal name was latched: in the fixed step (OnFixedUpdate, tasks, physics and UI callbacks) by this tick, in the frame phase (OnUpdate, OnLateUpdate) by any tick since the previous frame. [All modes; Runtime|Test; pure/read]

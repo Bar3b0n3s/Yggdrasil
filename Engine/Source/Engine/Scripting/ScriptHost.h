@@ -26,6 +26,7 @@ namespace Engine {
 	class AudioSystem;
 	class DebugDrawList;
 	class IFieldSchemaSource;
+	class InputActionMap;
 	class NavigationWorld;
 	class Physics2DSystem;
 	class PhysicsSystem;
@@ -34,6 +35,7 @@ namespace Engine {
 	class SessionMusic;
 	class TypeRegistry;
 	class UiSystem;
+	struct InputActionDefinition;
 
 	// M35 (Docs/Decisions/0050-m35-pause-entity-state.md decision 3): what a world pause does to the world's playing voices
 	// (Time.PauseWorld's `sounds`, play.setWorldPaused's): Pause holds the voices of every group but Music and Ui (the Sfx
@@ -89,6 +91,18 @@ namespace Engine {
 		bool Pressed = false;
 		bool Released = false;
 		float Axis = 0.0f;
+	};
+
+	// M63 (Docs/Decisions/0084-m63-rumble-and-rebinding.md decision 3G): one pad's rumble request (Input.SetGamepadRumble):
+	// the low-frequency (left) and high-frequency (right) motor speeds in [0, 1] for Ticks session ticks; presentation, never
+	// read by the simulation.
+	struct ScriptGamepadRumble
+	{
+		float Low = 0.0f;
+		float High = 0.0f;
+		uint64_t Ticks = 0;
+
+		[[nodiscard]] bool operator==(const ScriptGamepadRumble&) const = default;
 	};
 
 	// The only upward-facing boundary of Scripting (§3). A Session adapter supplies these lower-layer services; the VM
@@ -266,8 +280,41 @@ namespace Engine {
 		{
 			return MakeError(ErrorCode::Unsupported, "this host has no sub-scenes: SubScene:Load and SubScene:Unload work in a play session");
 		}
+		// M63 (Docs/Decisions/0084-m63-rumble-and-rebinding.md decision 3H): rebinding. GetInputActions is the action map in
+		// force (PlayInput::GetActions), which Input.GetActions, GetBindings, FindBindingConflicts and the action functions
+		// read; SetInputActionBindings and ResetInputActionBindings rebind (PlayInput::SetActionBindings, ResetActionBindings);
+		// SaveInputBindings keeps the player's bindings where the host keeps them (a fixed-view session writes nothing and
+		// succeeds); GetInputBindingsLoadError is why the player's bindings, or an action in them, were not applied at the
+		// session's start. A play session's host answers them; every other host (the edit evaluation, test fixtures without a
+		// session) keeps the defaults: no map, Unsupported, which the module raises but for SaveInputBindings, which
+		// Input.SaveBindings returns as false and the reason.
+		[[nodiscard]] virtual const InputActionMap* GetInputActions() const { return nullptr; }
+		[[nodiscard]] virtual Status SetInputActionBindings(const InputActionDefinition& /*definition*/)
+		{
+			return MakeError(ErrorCode::Unsupported, "{}", NoRebindingReason);
+		}
+		[[nodiscard]] virtual Status ResetInputActionBindings(std::optional<std::string_view> /*action*/)
+		{
+			return MakeError(ErrorCode::Unsupported, "{}", NoRebindingReason);
+		}
+		[[nodiscard]] virtual Status SaveInputBindings() { return MakeError(ErrorCode::Unsupported, "{}", NoRebindingReason); }
+		[[nodiscard]] virtual Result<std::optional<std::string>> GetInputBindingsLoadError() const
+		{
+			return MakeError(ErrorCode::Unsupported, "{}", NoRebindingReason);
+		}
+		// M63 (decision 3G): gamepad rumble. SetGamepadRumble keeps `rumble` as pad `gamepad`'s request (0 to 3; 0 ticks stops
+		// it), GetGamepadRumble is the running request, and IsGamepadRumbleSupported whether a request on that pad reaches a
+		// motor now (false in every fixed-view session). A play session's host answers them; every other host keeps the
+		// defaults: Unsupported, no request and false.
+		[[nodiscard]] virtual Status SetGamepadRumble(uint32_t /*gamepad*/, const ScriptGamepadRumble& /*rumble*/)
+		{
+			return MakeError(ErrorCode::Unsupported, "this host has no gamepad rumble: Input.SetGamepadRumble works in a play session");
+		}
+		[[nodiscard]] virtual std::optional<ScriptGamepadRumble> GetGamepadRumble(uint32_t /*gamepad*/) const { return std::nullopt; }
+		[[nodiscard]] virtual bool IsGamepadRumbleSupported(uint32_t /*gamepad*/) const { return false; }
 	private:
 		static constexpr std::string_view NoSaveDataReason = "this host has no save data: SaveData works in a play session";
+		static constexpr std::string_view NoRebindingReason = "this host has no input actions to rebind: rebinding works in a play session";
 	};
 
 }

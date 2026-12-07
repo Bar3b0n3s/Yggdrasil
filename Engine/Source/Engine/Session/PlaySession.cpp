@@ -486,6 +486,9 @@ namespace Engine {
 		// M28 (decision 8): the session's save data, which a scene replacement keeps, and why the host's store could not be read.
 		SaveDataStore SaveData{};
 		std::optional<std::string> SaveDataLoadError{};
+		// M63 (Docs/Decisions/0084-m63-rumble-and-rebinding.md decision 3C): why the player's bindings, or an action in them,
+		// were not applied at the start (the specification's InputBindingsLoadError and Prepare's dropped actions).
+		std::optional<std::string> InputBindingsLoadError{};
 		Utils::UiCommandBindings UiCommands{};
 		// M23 (Docs/Decisions/0034-m23-contract.md decision 29): the scene's animation (GetAnimation), created after the physics
 		// systems and replaced with them at a scene transition; never null once the session is created.
@@ -726,6 +729,27 @@ namespace Engine {
 			if (Host == nullptr)
 				return MakeError(ErrorCode::Unsupported, "the session has no host display");
 			return Host->RequestDisplaySettings(settings);
+		}
+		// M63 (Docs/Decisions/0084-m63-rumble-and-rebinding.md decision 3C): a fixed-view session (a test run, replay, recording
+		// or lockstep session), which never starts with the player's bindings and whose rebindings gameplay replays.
+		[[nodiscard]] bool IsFixedView() const { return TestMode || Lockstep || (Recorder != nullptr && Recorder->IsRecording()); }
+		// M63 (decision 3C): rebinding works in every session; the player's bindings are saved by a live session's host only,
+		// and a fixed-view session reports no load error, as its replay would.
+		[[nodiscard]] const InputActionMap* GetInputActions() const override { return &Input.GetActions(); }
+		[[nodiscard]] Status SetInputActionBindings(const InputActionDefinition& definition) override { return Input.SetActionBindings(definition); }
+		[[nodiscard]] Status ResetInputActionBindings(std::optional<std::string_view> action) override { return Input.ResetActionBindings(action); }
+		[[nodiscard]] Status SaveInputBindings() override
+		{
+			if (IsFixedView() || Host == nullptr)
+				return {};
+			const std::vector<InputActionDefinition> changed = Input.GetChangedActions();
+			return Host->SaveInputBindings(changed);
+		}
+		[[nodiscard]] Result<std::optional<std::string>> GetInputBindingsLoadError() const override
+		{
+			if (IsFixedView())
+				return std::optional<std::string>{};
+			return InputBindingsLoadError;
 		}
 		// ADR 0038 decision 14: before each round of a start flush, the bodies of both worlds whose components changed, from
 		// world matrices brought up to date first, so an entity has its body from its OnStart on.
@@ -1938,6 +1962,28 @@ namespace Engine {
 		state.IdGenerator = UUIDGenerator::CreateDeterministic(specification.Seed);
 		state.Stream.Seed(specification.Seed);
 		state.Input = std::move(*input);
+		// M63 (Docs/Decisions/0084-m63-rumble-and-rebinding.md decision 3C): the player's bindings, in name order; one the
+		// session's actions refuse is dropped, logged and named by the load error after the host's own problem.
+		{
+			std::vector<const InputActionDefinition*> bindings;
+			for (const InputActionDefinition& definition : specification.InputBindings)
+				bindings.push_back(&definition);
+			std::ranges::stable_sort(bindings, std::ranges::less{}, [](const InputActionDefinition* definition)
+			{
+				return std::string_view(definition->Name);
+			});
+			std::optional<std::string> loadError = specification.InputBindingsLoadError;
+			for (const InputActionDefinition* definition : bindings)
+			{
+				const Status applied = state.Input.SetActionBindings(*definition);
+				if (applied.has_value())
+					continue;
+				const std::string reason = std::format("the player's bindings of action '{}' are not applied: {}", definition->Name, applied.error().ToString());
+				ENGINE_CORE_WARN("{}", reason);
+				loadError = loadError.has_value() ? std::format("{}; {}", *loadError, reason) : reason;
+			}
+			state.InputBindingsLoadError = std::move(loadError);
+		}
 		state.UiCommands = std::move(uiCommands);
 		state.ViewWidth = specification.ViewWidth;
 		state.ViewHeight = specification.ViewHeight;

@@ -37,6 +37,38 @@ namespace Engine {
 		[[nodiscard]] bool operator==(const InputBinding& other) const = default;
 	};
 
+	// M63 (Docs/Decisions/0084-m63-rumble-and-rebinding.md decision 3A): the devices a control comes from, FindPressedControl's
+	// filter (script enum "InputDevice", Input.GetPressedControl's argument).
+	enum class InputDevice : uint8_t
+	{
+		Key,
+		Mouse,
+		Gamepad
+	};
+
+	// "Key", "Mouse" or "Gamepad"; empty for a value outside the enumeration.
+	[[nodiscard]] std::string_view InputDeviceToString(InputDevice device);
+
+	// M63 (decision 3A): the magnitude at which FindPressedControl reports a stick axis.
+	inline constexpr float PressedStickThreshold = 0.5f;
+
+	// M63 (decision 3A): the first control pressed in `phase`'s view of `input` (a "press a key" row's capture), of `device`
+	// only when it is given, in this order: keys in Key order, mouse buttons in MouseButton order, gamepad buttons in
+	// GamepadButton order (pressed on any connected gamepad), the triggers' press edges (M34's hysteresis), then a stick axis
+	// in GamepadAxis order whose value on a connected gamepad is PressedStickThreshold or more in magnitude. Keys, buttons and
+	// triggers report their press edge; a stick has no edge, so it is reported while it is held. nullopt when nothing is
+	// pressed. Pure, so deterministic in the step view.
+	[[nodiscard]] std::optional<InputBinding> FindPressedControl(const InputState& input, InputPhase phase,
+		std::optional<InputDevice> device = std::nullopt);
+
+	// M63 (decision 3A): the most binding names one list (Bindings, Positive or Negative) of a rebinding may hold:
+	// InputActionMap::WithBindings' requests and the player's user://Input.json. Create caps no list, so a project's own
+	// longer list stays valid, and resetting an action restores it whole.
+	inline constexpr size_t MaxActionBindings = 32;
+	// M63: the longest binding name a player supplies may be (the longest control name, "Gamepad.RightTrigger", is 20 bytes):
+	// a longer string is no binding, refused before it is copied (Input.SetBindings, user://Input.json).
+	inline constexpr size_t MaxInputBindingNameBytes = 64;
+
 	enum class InputActionType : uint8_t
 	{
 		Button, // down while any binding is down
@@ -54,10 +86,12 @@ namespace Engine {
 		std::vector<std::string> Negative{}; // Axis: ... that give -1
 		std::string Gamepad{};               // Axis: an optional gamepad axis ("Gamepad.LeftY"); empty for none
 		bool Invert = false;                 // Axis: flips the gamepad axis (not the Positive/Negative bindings)
+
+		[[nodiscard]] bool operator==(const InputActionDefinition& other) const = default;
 	};
 
-	// Resolves named actions against InputState (§4.3). A value type built once from the project's definitions; the
-	// queries are pure functions of the definitions and the InputState view, so they are deterministic and phase-aware
+	// Resolves named actions against InputState (§4.3). A value type built once from the project's definitions (M63: a
+	// rebinding is a copy made by WithBindings, with the same actions in the same order); the queries are pure functions of the definitions and the InputState view, so they are deterministic and phase-aware
 	// exactly like InputState. Thread-compatible (const queries may run concurrently).
 	//
 	// Every query works for both action types:
@@ -89,6 +123,18 @@ namespace Engine {
 		// Gamepad or Invert on a Button action.
 		[[nodiscard]] static Result<InputActionMap> Create(std::span<const InputActionDefinition> definitions);
 
+		// M63 (Docs/Decisions/0084-m63-rumble-and-rebinding.md decision 3A): a copy of this map in which the action named
+		// `definition.Name` takes `definition`'s Bindings, Positive, Negative, Gamepad and Invert, each binding stored by its
+		// canonical name (InputBinding::ToString). Every other action, the indexes and their order are unchanged, so state kept
+		// parallel to the indexes stays valid. Errors: NotFound ("INPUT_UNKNOWN_ACTION: no action '<Name>'") for a name the
+		// map lacks; Validation, with one ErrorIssue per problem at "/<Name>/<Field>[/<i>]", for another Type (an action
+		// keeps the project's type), for what Create refuses, and for a list of more than MaxActionBindings names.
+		[[nodiscard]] Result<InputActionMap> WithBindings(const InputActionDefinition& definition) const;
+
+		// M63 (decision 3A): the actions, in index order (byte-wise names), whose Bindings, Positive, Negative or Gamepad
+		// resolve to `control`; a trigger in a button list and as an Axis action's Gamepad is one control.
+		[[nodiscard]] std::vector<uint32_t> FindActionsUsing(const InputBinding& control) const;
+
 		// The index of the action named `name` (exact, case-sensitive); nullopt when there is none. Scripts report an
 		// unknown name as INPUT_UNKNOWN_ACTION (M13).
 		[[nodiscard]] std::optional<uint32_t> FindAction(std::string_view name) const;
@@ -117,6 +163,9 @@ namespace Engine {
 			std::vector<InputBinding::Control> Negative{}; // Axis action
 			std::optional<GamepadAxis> Gamepad{};          // Axis action
 		};
+
+		// Parses `definition`'s lists into `resolved`, with an issue for every problem Create refuses (but a duplicated name).
+		static void Resolve(const InputActionDefinition& definition, ResolvedAction& resolved, std::vector<ErrorIssue>& issues);
 
 		[[nodiscard]] bool IsValidAction(uint32_t action) const;
 	private:

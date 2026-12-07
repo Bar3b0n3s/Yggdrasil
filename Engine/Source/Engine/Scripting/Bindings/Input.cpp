@@ -1,14 +1,24 @@
 #include "EnginePCH.h"
 #include "Engine/Scripting/Private/BindingRegistration.h"
 
+#include "Engine/Platform/Input/InputActionMap.h"
 #include "Engine/Platform/Input/InputState.h"
 #include "Engine/Platform/Input/KeyCodes.h"
 #include "Engine/Platform/Window.h"
+#include "Engine/Reflection/FuzzySuggest.h"
 #include "Engine/Scripting/ScriptEngine.h"
 #include "Engine/Scripting/ScriptHost.h"
 #include "Engine/Scripting/ScriptLimits.h"
 
+#include <lua.h>
+#include <lualib.h>
+
+#include <format>
+#include <optional>
+#include <string>
+#include <string_view>
 #include <type_traits>
+#include <vector>
 
 namespace Engine {
 
@@ -134,6 +144,242 @@ namespace Engine {
 			return 1;
 		}
 
+		// M63 (Docs/Decisions/0084-m63-rumble-and-rebinding.md decision 3H): rebinding. The action map in force, or an empty
+		// one where the host has none (every name unknown, no action listed).
+		static const InputActionMap& InputActions(const ScriptCall& call)
+		{
+			static const InputActionMap Empty;
+			const InputActionMap* actions = call.Engine->GetHost().GetInputActions();
+			return actions != nullptr ? *actions : Empty;
+		}
+
+		// The index of the action named `name`, or raises INPUT_UNKNOWN_ACTION with a did-you-mean hint, as every action
+		// function does.
+		static uint32_t InputCheckAction(ScriptCall& call, const InputActionMap& actions, std::string_view name)
+		{
+			if (const std::optional<uint32_t> action = actions.FindAction(name); action.has_value())
+				return *action;
+			std::vector<std::string_view> names;
+			for (uint32_t index = 0; index < actions.GetActionCount(); ++index)
+				names.push_back(actions.GetDefinition(index).Name);
+			Lua::RaiseError(call, Error(ErrorCode::NotFound, std::format("INPUT_UNKNOWN_ACTION: no action '{}'", name)).WithHint(MakeDidYouMeanHint(FuzzySuggest(name, names))));
+			return 0;
+		}
+
+		// A rebinding changes what the fixed step reads, so gameplay makes it in the fixed step, where a recording captures the
+		// tick it lands at; test drivers and evaluations make it in any phase.
+		static void InputCheckRebindPhase(ScriptCall& call)
+		{
+			const bool gameplay = call.Execution != nullptr && call.Execution->Origin == ScriptExecutionOrigin::Gameplay;
+			if (gameplay && call.Engine->GetHost().GetFrameState().Phase == InputPhase::Frame)
+				Lua::RaiseError(call, "a rebinding changes what the fixed step reads; make it in OnFixedUpdate, a task or a UI event");
+		}
+
+		// The canonical name of the binding `name` (a project's own spelling may differ in case).
+		static std::string InputCanonicalBinding(const std::string& name)
+		{
+			const Result<InputBinding> binding = InputBinding::Parse(name);
+			return binding.has_value() ? binding->ToString() : name;
+		}
+
+		static void InputPushBindingList(ScriptCall& call, const std::vector<std::string>& names, const char* member)
+		{
+			lua_createtable(call.State, static_cast<int>(names.size()), 0);
+			for (size_t index = 0; index < names.size(); ++index)
+			{
+				Lua::PushString(call, InputCanonicalBinding(names[index]));
+				lua_rawseti(call.State, -2, static_cast<int>(index + 1));
+			}
+			lua_setfield(call.State, -2, member);
+		}
+
+		static int InputGetActions(ScriptCall& call)
+		{
+			const InputActionMap& actions = InputActions(call);
+			lua_createtable(call.State, static_cast<int>(actions.GetActionCount()), 0);
+			// The map's index order is byte-wise name order.
+			for (uint32_t index = 0; index < actions.GetActionCount(); ++index)
+			{
+				Lua::PushString(call, actions.GetDefinition(index).Name);
+				lua_rawseti(call.State, -2, static_cast<int>(index + 1));
+			}
+			return 1;
+		}
+
+		static int InputGetBindings(ScriptCall& call)
+		{
+			const std::string name = Lua::Check<std::string>(call, 1);
+			const InputActionMap& actions = InputActions(call);
+			const InputActionDefinition& definition = actions.GetDefinition(InputCheckAction(call, actions, name));
+			lua_createtable(call.State, 0, 6);
+			Lua::PushString(call, definition.Type == InputActionType::Axis ? "Axis" : "Button");
+			lua_setfield(call.State, -2, "Type");
+			InputPushBindingList(call, definition.Bindings, "Bindings");
+			InputPushBindingList(call, definition.Positive, "Positive");
+			InputPushBindingList(call, definition.Negative, "Negative");
+			Lua::PushString(call, definition.Gamepad.empty() ? std::string() : InputCanonicalBinding(definition.Gamepad));
+			lua_setfield(call.State, -2, "Gamepad");
+			Lua::Push(call, definition.Invert);
+			lua_setfield(call.State, -2, "Invert");
+			return 1;
+		}
+
+		// A binding name a script passes: a string of at most MaxInputBindingNameBytes bytes (a longer one is no binding).
+		static std::string InputCheckBindingText(ScriptCall& call, size_t length, const char* text, std::string_view what)
+		{
+			if (length > MaxInputBindingNameBytes)
+				Lua::RaiseError(call, std::format("{} is a string of {} bytes, longer than any input binding ({} bytes at most)", what, length, MaxInputBindingNameBytes));
+			return std::string(text, length);
+		}
+
+		// The member `member` of the request table at index 2, a list of binding names, into `names`; nil keeps `names`.
+		static void InputReadBindingList(ScriptCall& call, const char* member, std::vector<std::string>& names)
+		{
+			lua_rawgetfield(call.State, 2, member);
+			if (!lua_isnil(call.State, -1))
+			{
+				if (!lua_istable(call.State, -1))
+					Lua::RaiseError(call, std::format("bindings.{} expected table, got {}", member, luaL_typename(call.State, -1)));
+				const int count = lua_objlen(call.State, -1);
+				if (count > static_cast<int>(MaxActionBindings))
+					Lua::RaiseError(call, std::format("bindings.{} lists {} bindings, more than the {} a rebinding may hold", member, count, MaxActionBindings));
+				std::vector<std::string> read;
+				read.reserve(static_cast<size_t>(count));
+				for (int index = 1; index <= count; ++index)
+				{
+					lua_rawgeti(call.State, -1, index);
+					if (lua_type(call.State, -1) != LUA_TSTRING)
+						Lua::RaiseError(call, std::format("bindings.{}[{}] expected string, got {}", member, index, luaL_typename(call.State, -1)));
+					size_t length = 0;
+					const char* text = lua_tolstring(call.State, -1, &length);
+					read.push_back(InputCheckBindingText(call, length, text, std::format("bindings.{}[{}]", member, index)));
+					lua_pop(call.State, 1);
+				}
+				names = std::move(read);
+			}
+			lua_pop(call.State, 1);
+		}
+
+		static int InputSetBindings(ScriptCall& call)
+		{
+			const std::string name = Lua::Check<std::string>(call, 1);
+			if (!lua_istable(call.State, 2))
+				return Lua::RaiseError(call, std::format("argument #2 expected table, got {}", luaL_typename(call.State, 2)));
+			InputCheckRebindPhase(call);
+			const InputActionMap& actions = InputActions(call);
+			InputActionDefinition definition = actions.GetDefinition(InputCheckAction(call, actions, name));
+			InputReadBindingList(call, "Bindings", definition.Bindings);
+			InputReadBindingList(call, "Positive", definition.Positive);
+			InputReadBindingList(call, "Negative", definition.Negative);
+			lua_rawgetfield(call.State, 2, "Gamepad");
+			if (!lua_isnil(call.State, -1))
+			{
+				if (lua_type(call.State, -1) != LUA_TSTRING)
+					Lua::RaiseError(call, std::format("bindings.Gamepad expected string, got {}", luaL_typename(call.State, -1)));
+				size_t length = 0;
+				const char* text = lua_tolstring(call.State, -1, &length);
+				definition.Gamepad = InputCheckBindingText(call, length, text, "bindings.Gamepad");
+			}
+			lua_pop(call.State, 1);
+			lua_rawgetfield(call.State, 2, "Invert");
+			if (!lua_isnil(call.State, -1))
+			{
+				if (lua_type(call.State, -1) != LUA_TBOOLEAN)
+					Lua::RaiseError(call, std::format("bindings.Invert expected boolean, got {}", luaL_typename(call.State, -1)));
+				definition.Invert = lua_toboolean(call.State, -1) != 0;
+			}
+			lua_pop(call.State, 1);
+			// Every check before the host mutation, so a refused rebinding changes nothing.
+			if (const Result<InputActionMap> checked = actions.WithBindings(definition); !checked)
+				return Lua::RaiseError(call, checked.error());
+			const auto permission = call.PrepareHostMutation();
+			if (!permission)
+				return Lua::RaiseError(call, permission.error());
+			if (const Status rebound = call.Engine->GetHost().SetInputActionBindings(definition); !rebound)
+				return Lua::RaiseError(call, rebound.error());
+			return 0;
+		}
+
+		static int InputResetBindings(ScriptCall& call)
+		{
+			std::optional<std::string> name;
+			if (!Lua::IsNoneOrNil(call, 1))
+				name = Lua::Check<std::string>(call, 1);
+			InputCheckRebindPhase(call);
+			if (name.has_value())
+				static_cast<void>(InputCheckAction(call, InputActions(call), *name));
+			const auto permission = call.PrepareHostMutation();
+			if (!permission)
+				return Lua::RaiseError(call, permission.error());
+			const Status reset = call.Engine->GetHost().ResetInputActionBindings(name.has_value() ? std::optional<std::string_view>(*name) : std::nullopt);
+			if (!reset)
+				return Lua::RaiseError(call, reset.error());
+			return 0;
+		}
+
+		static int InputFindBindingConflicts(ScriptCall& call)
+		{
+			if (lua_type(call.State, 1) != LUA_TSTRING)
+				return Lua::RaiseError(call, std::format("argument #1 expected string, got {}", luaL_typename(call.State, 1)));
+			size_t length = 0;
+			const char* text = lua_tolstring(call.State, 1, &length);
+			const std::string bindingName = InputCheckBindingText(call, length, text, "the binding");
+			const Result<InputBinding> binding = InputBinding::Parse(bindingName);
+			if (!binding)
+				return Lua::RaiseError(call, binding.error());
+			const InputActionMap& actions = InputActions(call);
+			std::optional<uint32_t> except;
+			if (!Lua::IsNoneOrNil(call, 2))
+				except = InputCheckAction(call, actions, Lua::Check<std::string>(call, 2));
+			std::vector<uint32_t> users = actions.FindActionsUsing(*binding);
+			std::erase(users, except.value_or(actions.GetActionCount()));
+			lua_createtable(call.State, static_cast<int>(users.size()), 0);
+			for (size_t index = 0; index < users.size(); ++index)
+			{
+				Lua::PushString(call, actions.GetDefinition(users[index]).Name);
+				lua_rawseti(call.State, -2, static_cast<int>(index + 1));
+			}
+			return 1;
+		}
+
+		static int InputGetPressedControl(ScriptCall& call)
+		{
+			std::optional<InputDevice> device;
+			if (!Lua::IsNoneOrNil(call, 1))
+				device = static_cast<InputDevice>(Lua::CheckEnum(call, 1, "InputDevice"));
+			const auto& host = call.Engine->GetHost();
+			const std::optional<InputBinding> pressed = FindPressedControl(host.GetInput(), host.GetFrameState().Phase, device);
+			if (!pressed.has_value())
+			{
+				Lua::PushNil(call);
+				return 1;
+			}
+			Lua::PushString(call, pressed->ToString());
+			return 1;
+		}
+
+		static int InputSaveBindings(ScriptCall& call)
+		{
+			const Status saved = call.Engine->GetHost().SaveInputBindings();
+			Lua::Push(call, saved.has_value());
+			if (saved.has_value())
+				return 1;
+			Lua::PushString(call, saved.error().GetMessageText());
+			return 2;
+		}
+
+		static int InputGetBindingsLoadError(ScriptCall& call)
+		{
+			const Result<std::optional<std::string>> error = call.Engine->GetHost().GetInputBindingsLoadError();
+			if (!error)
+				return Lua::RaiseError(call, error.error());
+			if (error->has_value())
+				Lua::PushString(call, **error);
+			else
+				Lua::PushNil(call);
+			return 1;
+		}
+
 		template<typename Code, auto Name>
 		static Status RegisterInputEnum(ScriptApiRegistry& api, std::string name, std::string description, size_t count)
 		{
@@ -158,6 +404,15 @@ namespace Engine {
 			ENGINE_TRY((Utils::RegisterInputEnum<GamepadButton, GamepadButtonToString>(api, "GamepadButton", "Gamepad button positions.", GamepadButtonCount)));
 			ENGINE_TRY((Utils::RegisterInputEnum<GamepadAxis, GamepadAxisToString>(api, "GamepadAxis", "Up-positive stick axes and zero-to-one triggers.", GamepadAxisCount)));
 			ENGINE_TRY((Utils::RegisterInputEnum<CursorMode, CursorModeToString>(api, "CursorMode", "Native cursor visibility and capture.", 3)));
+			// M63 (Docs/Decisions/0084-m63-rumble-and-rebinding.md decision 3H).
+			ENGINE_TRY((Utils::RegisterInputEnum<InputDevice, InputDeviceToString>(api, "InputDevice", "The devices a pressed control comes from.", 3)));
+			ENGINE_TRY(api.RegisterAlias("InputBindings", "{Type: \"Button\" | \"Axis\", Bindings: {string}, Positive: {string}, Negative: {string}, Gamepad: string, Invert: boolean}",
+				"An input action's bindings in force (Input.GetBindings), by canonical binding name: a Button action's Bindings; an Axis action's "
+				"Positive and Negative keys and buttons, its Gamepad axis (empty for none) and whether Invert flips that axis. The lists of the "
+				"other type are empty."));
+			ENGINE_TRY(api.RegisterAlias("InputBindingsRequest", "{Bindings: {string}?, Positive: {string}?, Negative: {string}?, Gamepad: string?, Invert: boolean?}",
+				"A rebinding of Input.SetBindings: the InputBindings members to replace, each list at most 32 binding names; a member left out "
+				"keeps its value in force. An action keeps its type."));
 			const ScriptMemberOptions read{ .Mutates = false };
 			const ScriptMemberOptions key{ .Mutates = false, .EnumParameters = { { 1, "Key" } } };
 			const ScriptMemberOptions mouse{ .Mutates = false, .EnumParameters = { { 1, "MouseButton" } } };
@@ -205,6 +460,41 @@ namespace Engine {
 				.Function("WasSignalled", &Utils::InputWasSignalled, "(name: string) -> boolean",
 					"Returns whether the signal name was latched: in the fixed step (OnFixedUpdate, tasks, physics and UI callbacks) by this "
 					"tick, in the frame phase (OnUpdate, OnLateUpdate) by any tick since the previous frame.",
+					read)
+				.Function("GetActions", &Utils::InputGetActions, "() -> {string}", "Returns the project's input action names, sorted byte-wise.", read)
+				.Function("GetBindings", &Utils::InputGetBindings, "(name: string) -> InputBindings",
+					"Returns the bindings in force of the action name, the player's rebinding or the project's, by canonical binding name; an "
+					"unknown name raises INPUT_UNKNOWN_ACTION.",
+					read)
+				.Function("SetBindings", &Utils::InputSetBindings, "(name: string, bindings: InputBindingsRequest) -> ()",
+					"Rebinds the action name at once: the members bindings gives replace those in force, and the action keeps its type. The action "
+					"reports no press or release from its bindings until the next tick (the frame view: until the next frame without an earlier "
+					"tick's edges), so the key that chose a binding does not also press the action. An unknown action, an unknown or misplaced "
+					"binding (a stick axis among keys and buttons, a button as Gamepad), the other type's members or a list of more than 32 names "
+					"raises and changes nothing. A rebinding changes what the fixed step reads, so gameplay makes it in OnFixedUpdate, a task or a "
+					"UI event, where a recording replays it, and OnUpdate or OnLateUpdate raises. Input.SaveBindings keeps it for the next launch.")
+				.Function("ResetBindings", &Utils::InputResetBindings, "(name: string?) -> ()",
+					"Gives the action name, or every action when name is nil, the project's bindings again, at once and with SetBindings' rules: an "
+					"unknown name raises, and gameplay resets in the fixed step.")
+				.Function("FindBindingConflicts", &Utils::InputFindBindingConflicts, "(binding: string, except: string?) -> {string}",
+					"Returns the names of the actions other than except whose bindings in force use the control binding (\"Key.F\", "
+					"\"Gamepad.LeftTrigger\"), sorted byte-wise: the conflicts a controls menu reports before a rebinding. A trigger counts both as "
+					"a button and as an Axis action's Gamepad. A binding that does not parse or an unknown except raises.",
+					read)
+				.Function("GetPressedControl", &Utils::InputGetPressedControl, "(device: InputDevice?) -> string?",
+					"Returns the binding name of the first control pressed in this phase's view, of device only when given, or nil: keys, then "
+					"mouse buttons, gamepad buttons and triggers by their press edge, then a stick axis held at 0.5 or more. A \"press a key\" "
+					"row reads it in the fixed step from the tick after the one that opened it, so the press that opened it is not captured.",
+					{ .Mutates = false, .EnumParameters = { { .ArgumentIndex = 1, .EnumName = "InputDevice", .Optional = true } } })
+				.Function("SaveBindings", &Utils::InputSaveBindings, "() -> (boolean, string?)",
+					"Keeps the player's bindings, the actions rebound away from the project's, for the next launch: the windowed Runtime writes "
+					"them to user://Input.json and applies them when it next starts. Returns true, or false and the reason where nothing is "
+					"kept (editor play, which keeps a rebinding for its session, and headless runs). Test runs, replays, recordings and lockstep "
+					"sessions return true and write nothing, and never start with the player's bindings, so replays stay valid.")
+				.Function("GetBindingsLoadError", &Utils::InputGetBindingsLoadError, "() -> string?",
+					"Returns why the player's bindings, or an action in them, were not applied when the session started (a file that does not "
+					"read, an action the game no longer has or of another type, a binding that no longer parses); nil when every one applied, "
+					"and in test runs, replays, recordings and lockstep sessions.",
 					read);
 			return {};
 		}

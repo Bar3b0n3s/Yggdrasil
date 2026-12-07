@@ -384,11 +384,43 @@ All modes; LoadTime|Runtime|Test; pure/read.
 
 Queries the current step or frame latch, including injected input; gamepad indexes are zero-based.
 
+### Input.FindBindingConflicts
+
+`(binding: string, except: string?) -> {string}`
+
+Returns the names of the actions other than except whose bindings in force use the control binding ("Key.F", "Gamepad.LeftTrigger"), sorted byte-wise: the conflicts a controls menu reports before a rebinding. A trigger counts both as a button and as an Axis action's Gamepad. A binding that does not parse or an unknown except raises.
+
+All modes; Runtime|Test; pure/read.
+
+### Input.GetActions
+
+`() -> {string}`
+
+Returns the project's input action names, sorted byte-wise.
+
+All modes; Runtime|Test; pure/read.
+
 ### Input.GetAxis
 
 `(name: string) -> number`
 
 Returns a configured action's combined axis value.
+
+All modes; Runtime|Test; pure/read.
+
+### Input.GetBindings
+
+`(name: string) -> InputBindings`
+
+Returns the bindings in force of the action name, the player's rebinding or the project's, by canonical binding name; an unknown name raises INPUT_UNKNOWN_ACTION.
+
+All modes; Runtime|Test; pure/read.
+
+### Input.GetBindingsLoadError
+
+`() -> string?`
+
+Returns why the player's bindings, or an action in them, were not applied when the session started (a file that does not read, an action the game no longer has or of another type, a binding that no longer parses); nil when every one applied, and in test runs, replays, recordings and lockstep sessions.
 
 All modes; Runtime|Test; pure/read.
 
@@ -425,6 +457,16 @@ All modes; Runtime|Test; pure/read.
 Returns the cursor position in view coordinates as vector(x, y, 0): the pixels of the session's view, origin top-left (the game view's image in ordinary play, the project's Window.Width x Window.Height in lockstep, recording, replay and test sessions).
 
 All modes; Runtime|Test; pure/read.
+
+### Input.GetPressedControl
+
+`(device: InputDevice?) -> string?`
+
+Returns the binding name of the first control pressed in this phase's view, of device only when given, or nil: keys, then mouse buttons, gamepad buttons and triggers by their press edge, then a stick axis held at 0.5 or more. A "press a key" row reads it in the fixed step from the tick after the one that opened it, so the press that opened it is not captured.
+
+All modes; Runtime|Test; pure/read.
+
+Argument 1: InputDevice (optional).
 
 ### Input.GetScrollDelta
 
@@ -549,6 +591,30 @@ Argument 1: MouseButton.
 `(name: string) -> boolean`
 
 Posts the frame-time signal name (1 to 64 bytes of UTF-8) for the next fixed step, where Input.WasSignalled reads it: a decision taken on frame-paced observations (ending a run whose frame time stays over a budget) recorded as input, so input.record records it and a replay plays it back. Returns whether the session takes live signals: ordinary play and recordings do; replays, test runs and lockstep sessions ignore them (false) and take only played-back signals and those Test.InjectSignal or input.inject injects. A name already posted for the same tick counts once; a tick takes at most 64 distinct signals. A fixed-step gameplay callback raises an error: it decides deterministically and acts directly.
+
+All modes; Runtime|Test; mutates.
+
+### Input.ResetBindings
+
+`(name: string?) -> ()`
+
+Gives the action name, or every action when name is nil, the project's bindings again, at once and with SetBindings' rules: an unknown name raises, and gameplay resets in the fixed step.
+
+All modes; Runtime|Test; mutates.
+
+### Input.SaveBindings
+
+`() -> (boolean, string?)`
+
+Keeps the player's bindings, the actions rebound away from the project's, for the next launch: the windowed Runtime writes them to user://Input.json and applies them when it next starts. Returns true, or false and the reason where nothing is kept (editor play, which keeps a rebinding for its session, and headless runs). Test runs, replays, recordings and lockstep sessions return true and write nothing, and never start with the player's bindings, so replays stay valid.
+
+All modes; Runtime|Test; mutates.
+
+### Input.SetBindings
+
+`(name: string, bindings: InputBindingsRequest) -> ()`
+
+Rebinds the action name at once: the members bindings gives replace those in force, and the action keeps its type. The action reports no press or release from its bindings until the next tick (the frame view: until the next frame without an earlier tick's edges), so the key that chose a binding does not also press the action. An unknown action, an unknown or misplaced binding (a stick axis among keys and buttons, a button as Gamepad), the other type's members or a list of more than 32 names raises and changes nothing. A rebinding changes what the fixed step reads, so gameplay makes it in OnFixedUpdate, a task or a UI event, where a recording replays it, and OnUpdate or OnLateUpdate raises. Input.SaveBindings keeps it for the next launch.
 
 All modes; Runtime|Test; mutates.
 
@@ -9280,6 +9346,16 @@ How an input action reads its controls.
 
 - `Axis`: A value in [-1, 1] from the Positive and Negative controls and the Gamepad axis.
 
+## InputDevice
+
+The devices a pressed control comes from.
+
+- `Key`: The Key input value.
+
+- `Mouse`: The Mouse input value.
+
+- `Gamepad`: The Gamepad input value.
+
 ## InputEventState
 
 The state of a button-like input event (§13.6).
@@ -10277,6 +10353,18 @@ A request of Application.SetDisplaySettings: the DisplaySettings members to chan
 `{Min: number?, Max: number?, Step: number?, Tooltip: string?}`
 
 Editor metadata and numeric validation bounds for a field.
+
+## InputBindings
+
+`{Type: "Button" | "Axis", Bindings: {string}, Positive: {string}, Negative: {string}, Gamepad: string, Invert: boolean}`
+
+An input action's bindings in force (Input.GetBindings), by canonical binding name: a Button action's Bindings; an Axis action's Positive and Negative keys and buttons, its Gamepad axis (empty for none) and whether Invert flips that axis. The lists of the other type are empty.
+
+## InputBindingsRequest
+
+`{Bindings: {string}?, Positive: {string}?, Negative: {string}?, Gamepad: string?, Invert: boolean?}`
+
+A rebinding of Input.SetBindings: the InputBindings members to replace, each list at most 32 binding names; a member left out keeps its value in force. An action keeps its type.
 
 ## MusicOptions
 
