@@ -6,6 +6,7 @@
 #include "Engine/Asset/NavMeshData.h"
 #include "Engine/AssetPipeline/EditorAssetManager.h"
 #include "Engine/Core/FileSystem.h"
+#include "Engine/Core/Json/JsonReader.h"
 #include "Engine/Physics/PhysicsLayers.h"
 #include "Engine/Renderer/DebugDrawList.h"
 #include "Engine/Scene/Components/CameraComponent.h"
@@ -18,7 +19,9 @@
 #include "Engine/Scene/Scene.h"
 #include "Engine/Scene/TransformSystem.h"
 #include "Support/AutomationTestClient.h"
+#include "Support/ExpectLog.h"
 #include "Support/NavigationTestScene.h"
+#include "Support/TempDirectory.h"
 
 #include <doctest/doctest.h>
 
@@ -29,6 +32,7 @@
 #include <cstdint>
 #include <filesystem>
 #include <span>
+#include <string>
 #include <utility>
 #include <variant>
 #include <vector>
@@ -208,9 +212,10 @@ namespace Engine {
 			CHECK_FALSE(ExtractRenderSnapshot(scene, unknown).has_value());
 		}
 
-		// M51 (Docs/Decisions/0070-m51-tiled-navigation.md decision 3H): after the polygons (each tile's, a portal once), each
-		// baked link as an arc of 8 segments in its agent type's colour (two more lines of an arrowhead when one-way), then each
-		// authored NavLink as a white arc, so a link the bake left out still shows.
+		// M51 (Docs/Decisions/0070-m51-tiled-navigation.md decision 3H): each baked link as an arc of 8 segments in its agent
+		// type's colour (two more lines of an arrowhead when one-way), then each authored NavLink as a white arc, so a link the
+		// bake left out still shows, then the polygons (each tile's, a portal once): the links first since ADR 0079 decision
+		// 1, item 1(b).
 		TEST_CASE("NavigationDebugDraw: the view draws each tile's polygons, each portal once, and baked and authored links as arcs")
 		{
 			Test::AutomationFixture setup("NavigationDebugDrawLinks");
@@ -271,19 +276,21 @@ namespace Engine {
 			const size_t lines = AppendNavigationDebugDraw(scene, setup.GetEditor().GetAssets(), debug);
 			CHECK(lines == polygonLines + bakedArcLines + authoredLines);
 			REQUIRE(debug.GetSize() == lines);
-			// The last lines are the authored arcs, white; the first of them starts at Leap's entity, lifted.
+			// The first lines are the baked arcs, in their agent type's colour.
 			const std::span<const DebugDrawCommand> commands = debug.GetCommands();
-			const DebugLine* authored = std::get_if<DebugLine>(&commands[lines - authoredLines].Shape);
+			CHECK(glm::vec3(commands[0].Color) == glm::vec3(GetNavigationDebugColor(0, true)));
+			// Then the authored arcs, white; the first of them starts at Leap's entity, lifted.
+			const DebugLine* authored = std::get_if<DebugLine>(&commands[bakedArcLines].Shape);
 			REQUIRE(authored != nullptr);
-			CHECK(commands[lines - authoredLines].Color == NavigationDebugAuthoredLinkColor);
+			CHECK(commands[bakedArcLines].Color == NavigationDebugAuthoredLinkColor);
+			CHECK(commands[bakedArcLines + authoredLines - 1].Color == NavigationDebugAuthoredLinkColor);
 			CHECK(authored->From == glm::vec3(62.0f, NavigationDebugLift, 7.0f));
 			// The arc rises above the line between its ends at its middle.
-			const DebugLine* middle = std::get_if<DebugLine>(&commands[lines - authoredLines + NavigationDebugArcSegments / 2].Shape);
+			const DebugLine* middle = std::get_if<DebugLine>(&commands[bakedArcLines + NavigationDebugArcSegments / 2].Shape);
 			REQUIRE(middle != nullptr);
 			CHECK(middle->From.y > 1.0f + NavigationDebugLift + 0.25f);
-			// The baked arcs are in their agent type's colour.
-			const DebugDrawCommand& firstBaked = commands[polygonLines];
-			CHECK(glm::vec3(firstBaked.Color) == glm::vec3(GetNavigationDebugColor(0, true)));
+			// Then the polygons' edges.
+			CHECK(commands[bakedArcLines + authoredLines].Color != NavigationDebugAuthoredLinkColor);
 			// Without a mesh the authored arcs still show.
 			scene.FindEntityByPath("/Navigation").Patch<NavigationComponent>([](NavigationComponent& navigation)
 			{
@@ -334,6 +341,105 @@ namespace Engine {
 			CHECK(joinedLines == 7);
 			REQUIRE(joinedColors.size() == 1);
 			CHECK(joinedColors[0] == GetNavigationDebugColor(0, false));
+		}
+
+		// Skerries' S14 (ADR 0079 decision 1, item 1(b)): a world mesh has well over the list's 65,536 polygon edges, which,
+		// drawn first, left no room for the links. The links come first, and the lines the list drops are logged once per
+		// mesh for a host that keeps a NavigationDebugDrawLog (an editor viewport, every frame), at each call otherwise.
+		TEST_CASE("NavigationDebugDraw: a mesh whose edges pass the list's cap still draws its links")
+		{
+			Test::AutomationFixture setup("NavigationDebugDrawCap");
+			static_cast<void>(BakeArena(setup));
+			Scene& scene = setup.GetEditor().GetScene();
+			AssetManager& assets = setup.GetEditor().GetAssets();
+			// Two tiles of 128 x 128 one-cell squares, 33,024 edges each, and a one-way link baked in the first.
+			const std::string path = "Assets/Navigation/Scenes/Main.navmesh";
+			REQUIRE(FileSystem::WriteFileAtomic(setup.GetEditorFixture().GetProjectRoot() / path, WriteNavMeshSource(Test::MakeLargeTestNavMesh()), {}).has_value());
+			const Result<Json> reimported = setup.Call("asset.reimport", Json{ { "asset", path } });
+			REQUIRE_MESSAGE(reimported.has_value(), reimported.error().ToString());
+			const glm::vec3 authoredStart(10.0f, 0.0f, 10.0f);
+			static_cast<void>(Test::AddNavLink(scene, "Authored", authoredStart, glm::vec3(12.0f, 1.0f, 10.0f), NavLinkComponent{}));
+
+			constexpr size_t BakedLines = NavigationDebugArcSegments + 2;
+			constexpr size_t AuthoredLines = NavigationDebugArcSegments;
+			static_assert(Test::NavLargeMeshEdges > DebugDrawList::MaxCommands);
+			constexpr size_t Lines = BakedLines + AuthoredLines + Test::NavLargeMeshEdges;
+			constexpr size_t Dropped = Lines - DebugDrawList::MaxCommands;
+			Test::ExpectLog named(LogLevel::Warn, path);
+			Test::ExpectLog counted(LogLevel::Warn, std::to_string(Dropped));
+			NavigationDebugDrawLog log;
+			DebugDrawList debug;
+			CHECK(AppendNavigationDebugDraw(scene, assets, debug, &log) == Lines);
+			CHECK(debug.GetSize() == DebugDrawList::MaxCommands);
+			CHECK(debug.GetDroppedCount() == Dropped);
+			CHECK(named.GetMatchCount() == 1);
+			CHECK(counted.GetMatchCount() == 1);
+			// The links first: the baked arc in its agent type's colour, from its start, lifted; then the authored arc, white.
+			const std::span<const DebugDrawCommand> commands = debug.GetCommands();
+			const DebugLine* baked = std::get_if<DebugLine>(&commands[0].Shape);
+			REQUIRE(baked != nullptr);
+			CHECK(baked->From == Test::NavLargeMeshLinkStart + glm::vec3(0.0f, NavigationDebugLift, 0.0f));
+			for (size_t index = 0; index < BakedLines; ++index)
+				CHECK(commands[index].Color == GetNavigationDebugColor(0, true));
+			const DebugLine* authored = std::get_if<DebugLine>(&commands[BakedLines].Shape);
+			REQUIRE(authored != nullptr);
+			CHECK(authored->From == authoredStart + glm::vec3(0.0f, NavigationDebugLift, 0.0f));
+			for (size_t index = BakedLines; index < BakedLines + AuthoredLines; ++index)
+				CHECK(commands[index].Color == NavigationDebugAuthoredLinkColor);
+			CHECK(commands[BakedLines + AuthoredLines].Color != NavigationDebugAuthoredLinkColor);
+
+			// The next frame of the same host logs nothing more; a call without a log (a capture) logs again.
+			DebugDrawList next;
+			CHECK(AppendNavigationDebugDraw(scene, assets, next, &log) == Lines);
+			CHECK(next.GetDroppedCount() == Dropped);
+			CHECK(named.GetMatchCount() == 1);
+			// Another large mesh (the scene view showing another scene's): the same log warns again, once, and holds it.
+			const Test::TempDirectory source("NavigationDebugDrawOther");
+			const std::filesystem::path otherFile = source.GetPath() / "Other.navmesh";
+			REQUIRE(FileSystem::WriteFileAtomic(otherFile, WriteNavMeshSource(Test::MakeLargeTestNavMesh()), {}).has_value());
+			const Result<Json> imported = setup.Call("asset.import", Json{ { "source", otherFile.generic_string() }, { "destDir", "Assets/Navigation/Scenes" } });
+			REQUIRE_MESSAGE(imported.has_value(), imported.error().ToString());
+			const std::string otherPath = "Assets/Navigation/Scenes/Other.navmesh";
+			const auto otherId = JsonReader((*imported)["asset"]["id"]).ReadUUID();
+			REQUIRE(otherId);
+			const AssetHandle otherHandle = *otherId;
+			const AssetHandle meshHandle = scene.FindEntityByPath("/Navigation").GetComponent<NavigationComponent>().NavMesh.GetHandle();
+			REQUIRE(otherHandle.IsValid());
+			REQUIRE(otherHandle != meshHandle);
+			scene.FindEntityByPath("/Navigation").Patch<NavigationComponent>([&otherHandle](NavigationComponent& navigation)
+			{
+				navigation.NavMesh.SetHandle(otherHandle);
+			});
+			Test::ExpectLog other(LogLevel::Warn, otherPath);
+			for (int frame = 0; frame < 2; ++frame)
+			{
+				DebugDrawList switched;
+				CHECK(AppendNavigationDebugDraw(scene, assets, switched, &log) == Lines);
+				CHECK(switched.GetDroppedCount() == Dropped);
+			}
+			CHECK(other.GetMatchCount() == 1);
+			CHECK(counted.GetMatchCount() == 2);
+			CHECK(log.LoggedMesh == otherHandle);
+			CHECK(named.GetMatchCount() == 1);
+			scene.FindEntityByPath("/Navigation").Patch<NavigationComponent>([&meshHandle](NavigationComponent& navigation)
+			{
+				navigation.NavMesh.SetHandle(meshHandle);
+			});
+			DebugDrawList capture;
+			CHECK(AppendNavigationDebugDraw(scene, assets, capture) == Lines);
+			CHECK(named.GetMatchCount() == 2);
+			CHECK(counted.GetMatchCount() == 3);
+			// A list with room for every line drops none and logs nothing.
+			NavigationDebugDrawLog quiet;
+			scene.FindEntityByPath("/Navigation").Patch<NavigationComponent>([](NavigationComponent& navigation)
+			{
+				navigation.NavMesh.SetHandle(AssetHandle{});
+			});
+			DebugDrawList links;
+			CHECK(AppendNavigationDebugDraw(scene, assets, links, &quiet) == AuthoredLines);
+			CHECK(links.GetDroppedCount() == 0);
+			CHECK_FALSE(quiet.LoggedMesh.has_value());
+			CHECK(named.GetMatchCount() == 2);
 		}
 	}
 

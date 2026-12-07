@@ -73,8 +73,10 @@ namespace Engine {
 		AssetType Type = AssetType::None;
 		// Kind Asset: the importer id (IAssetImporter::GetId, "Gltf"); empty for dependencies.
 		std::string Importer{};
-		// Kind Asset: the version of the importer that last wrote this meta. Informational: cache keys use the registered
-		// importer's current version (§7.5).
+		// Kind Asset: the importer's version when this meta was created (EditorAssetManager's new metas), or rewritten for
+		// another importer by project.validate's fix (AssetScanFixKind::RewriteImporter); nothing else rewrites it, not
+		// project.upgrade, a re-import or asset.setImportSettings (Docs/Decisions/0079-phase-11-setup-follow-ups.md decision 1
+		// item 7). Informational: imports and the cache keys use the registered importer's current version (§6.4, §7.5).
 		uint32_t ImporterVersion = 0;
 		// Kind Asset: the importer's settings as a JSON object holding every field of its settings struct (canonical, registry
 		// order; JSON null only for an importer without settings). Kind Dependency: null.

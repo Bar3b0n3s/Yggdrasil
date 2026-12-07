@@ -26,7 +26,7 @@
 			"enum": ["Audio", "Environment", "Foliage", "Font", "Gltf", "Graph", "Heightfield", "IrradianceVolume", "Lut", "Material", "NavMesh", "Prefab", "Replay", "Scene", "Script", "SoundEffect", "SpriteSheet", "StringTable", "Texture", "Tilemap"]
 		},
 		"ImporterVersion": {
-			"description": "The version of that importer when it last wrote the meta (asset metas only).",
+			"description": "The importer's version when the meta was created, or rewritten for another importer by project.validate's fix (asset metas only). Informational: imports and the cache key use the registered importer's version, and no upgrade, re-import or settings change rewrites it.",
 			"type": "integer",
 			"minimum": 0
 		},

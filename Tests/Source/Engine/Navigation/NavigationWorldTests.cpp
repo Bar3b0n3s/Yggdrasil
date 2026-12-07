@@ -178,6 +178,45 @@ namespace Engine {
 			return mesh;
 		}
 
+		// The point of MakeSlopedBorderMesh's border where its surface leaves the coarse edge: the middle of x = 64 m.
+		constexpr glm::vec3 SlopedBorderPoint{ 64.0f, 6.0f, 32.0f };
+
+		// Two tiles at 0.25 m cells (64 m tiles, MakeGriddedTestMesh's squares, joined across their border when `joined`)
+		// sloping up along +Z, from y = 0 at z = 0 to 16 m at z = 64 m, whose detail surface dips at their shared border: each
+		// square's detail mesh adds a vertex at SlopedBorderPoint, 2 m below the coarse border edge's 8 m there, and fans three
+		// triangles over it. Detour clamps an end on the border onto the coarse edge (its point-in-polygon test puts tile
+		// (0, 0)'s +X edge outside).
+		NavMeshData MakeSlopedBorderMesh(bool joined = true)
+		{
+			NavMeshData mesh = Test::MakeGriddedTestMesh(0, 0, 2, joined);
+			NavMeshAgent& agent = mesh.Agents[0];
+			constexpr uint16_t T = static_cast<uint16_t>(NavTileCells);
+			constexpr uint16_t Top = 64; // 16 m in 0.25 m cells
+			for (size_t index = 0; index < agent.Tiles.size(); ++index)
+			{
+				NavMeshTile& tile = agent.Tiles[index];
+				tile.BoundsMax.y = 16.0f;
+				// The square's corners (0, 0), (0, T), (T, T) and (T, 0), those at z = T raised to the top.
+				tile.Vertices = { 0, 0, 0, 0, Top, T, T, Top, T, T, 0, 0 };
+				tile.DetailMeshes = { 0, 5, 0, 3 };
+				tile.DetailVertices.clear();
+				for (size_t vertex = 0; vertex < 4; ++vertex)
+				{
+					const glm::vec3 position = GetNavMeshVertexPosition(agent, tile, vertex);
+					tile.DetailVertices.insert(tile.DetailVertices.end(), { position.x, position.y, position.z });
+				}
+				tile.DetailVertices.insert(tile.DetailVertices.end(), { SlopedBorderPoint.x, SlopedBorderPoint.y, SlopedBorderPoint.z });
+				// Tile (0, 0)'s border is its +X edge (vertices 2 to 3), tile (1, 0)'s its -X edge (0 to 1): a fan from the
+				// opposite corner, each triangle flagging its edges on the square's boundary (Recast's flags).
+				if (index == 0)
+					tile.DetailTriangles = { 0, 1, 2, 0x05, 0, 2, 4, 0x04, 0, 4, 3, 0x14 };
+				else
+					tile.DetailTriangles = { 2, 3, 0, 0x05, 2, 0, 4, 0x04, 2, 4, 1, 0x14 };
+			}
+			REQUIRE(ValidateNavMeshData(mesh).has_value());
+			return mesh;
+		}
+
 		// Appends a query's point (a presence byte, then its coordinates' bits) to a digest.
 		void WriteDigestPoint(BinaryWriter& digest, const std::optional<glm::vec3>& point)
 		{
@@ -702,6 +741,66 @@ namespace Engine {
 			REQUIRE(wall.has_value());
 			CHECK_FALSE(wall->Clear);
 			CHECK(wall->Point.z == doctest::Approx(32.0f));
+		}
+
+		// Skerries' S14 (ADR 0079 decision 1, item 1(a)): every point of a tile's border lies on a polygon's edge, which Detour's
+		// straight path moves onto the coarse edge between the polygon's vertices, off the surface; the path's ends are the
+		// start's and the goal's points on the surface, and a goal there is reached. An interior goal comes back as given.
+		TEST_CASE("NavigationWorld: a goal on a tile border is reached, its last corner at the surface's height")
+		{
+			Scope<NavigationWorld> world = CreateWorld(MakeSlopedBorderMesh());
+			const std::optional<glm::vec3> surface = world->FindClosestPoint(0, SlopedBorderPoint, 1.0f);
+			REQUIRE(surface.has_value());
+			REQUIRE(*surface == SlopedBorderPoint);
+			const glm::vec3 west(16.0f, 10.0f, 40.0f); // on tile (0, 0)'s surface, y = z / 4 there
+			const glm::vec3 east(100.0f, 7.5f, 30.0f); // on tile (1, 0)'s
+			REQUIRE(world->FindClosestPoint(0, west, 1.0f) == west);
+			REQUIRE(world->FindClosestPoint(0, east, 1.0f) == east);
+
+			// To the border from either side, its last corner the surface's point, 2 m below the coarse edge.
+			for (const glm::vec3& from : { west, east })
+			{
+				CAPTURE(from);
+				const std::optional<NavigationPath> path = world->FindPath(0, from, SlopedBorderPoint, AnyCorners);
+				REQUIRE(path.has_value());
+				CHECK(path->Complete);
+				CHECK(path->Corners.front() == from);
+				CHECK(path->Corners.back() == SlopedBorderPoint);
+			}
+			// From the border, its first corner the surface's point; the interior goal comes back as given.
+			const std::optional<NavigationPath> away = world->FindPath(0, SlopedBorderPoint, east, AnyCorners);
+			REQUIRE(away.has_value());
+			CHECK(away->Complete);
+			CHECK(away->Corners.front() == SlopedBorderPoint);
+			CHECK(away->Corners.back() == east);
+			// A goal at the start, on the border (the brief's goat at its home): one corner, on the surface, reached.
+			const std::optional<NavigationPath> here = world->FindPath(0, SlopedBorderPoint, SlopedBorderPoint, AnyCorners);
+			REQUIRE(here.has_value());
+			CHECK(here->Complete);
+			REQUIRE(here->Corners.size() == 1);
+			CHECK(here->Corners[0] == SlopedBorderPoint);
+			// A corner cap that cuts the path before the border leaves it not reached.
+			const std::optional<NavigationPath> cut = world->FindPath(0, west, SlopedBorderPoint, 1);
+			REQUIRE(cut.has_value());
+			CHECK_FALSE(cut->Complete);
+			REQUIRE(cut->Corners.size() == 1);
+			CHECK(cut->Corners[0] == west);
+		}
+
+		// ADR 0079 decision 1, item 1(a): an unreachable goal's partial path ends at the point of the corridor's last polygon
+		// closest to the goal, which lies on that polygon's edge, and Detour moved it onto the coarse edge as it moved a goal.
+		TEST_CASE("NavigationWorld: a partial path ends on the surface at the point closest to its unreachable goal")
+		{
+			Scope<NavigationWorld> world = CreateWorld(MakeSlopedBorderMesh(false));
+			// Across the unjoined border: tile (0, 0)'s point closest to the goal, on its border's surface 1.875 m below the
+			// coarse edge's 7.5 m there.
+			const glm::vec3 west(16.0f, 10.0f, 40.0f);
+			const glm::vec3 east(100.0f, 7.5f, 30.0f);
+			const std::optional<NavigationPath> path = world->FindPath(0, west, east, AnyCorners);
+			REQUIRE(path.has_value());
+			CHECK_FALSE(path->Complete);
+			CHECK(path->Corners.front() == west);
+			CHECK(path->Corners.back() == glm::vec3(64.0f, 5.625f, 30.0f));
 		}
 
 		// A link is a path's to take, never a random point's: with the two tiles joined, points around a center by their border

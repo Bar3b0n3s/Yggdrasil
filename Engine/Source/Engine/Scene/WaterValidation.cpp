@@ -14,6 +14,7 @@
 #include <algorithm>
 #include <cmath>
 #include <format>
+#include <functional>
 #include <optional>
 #include <utility>
 
@@ -65,7 +66,7 @@ namespace Engine {
 		return levelX && levelZ && verticalY && perpendicular && rightHanded;
 	}
 
-	std::vector<WaterSceneIssue> FindWaterIssues(const Scene& scene, const PhysicsLayerTable* layers)
+	std::vector<WaterSceneIssue> FindWaterIssues(const Scene& scene, const PhysicsLayerTable* layers, const std::function<bool(UUID)>& isOutsideWater)
 	{
 		std::vector<WaterSceneIssue> issues;
 		const bool hasWater = !scene.GetRegistry().view<WaterComponent>().empty();
@@ -77,7 +78,7 @@ namespace Engine {
 		if (hasBuoyancy && layers != nullptr)
 			composition = ComposePhysicsBodies(scene, *layers);
 		std::optional<ConstEntity> firstOcean;
-		scene.ForEachCanonical([&scene, &issues, &composition, &firstOcean](ConstEntity entity)
+		scene.ForEachCanonical([&scene, &issues, &composition, &firstOcean, &isOutsideWater](ConstEntity entity)
 		{
 			if (entity.HasComponent<HierarchyDisabledTag>())
 				return;
@@ -132,7 +133,8 @@ namespace Engine {
 				if (buoyancy->Water.IsValid())
 				{
 					const ConstEntity target = scene.FindEntityByID(buoyancy->Water);
-					if (!target.IsValid() || !target.HasComponent<WaterComponent>())
+					const bool water = target.IsValid() ? target.HasComponent<WaterComponent>() : isOutsideWater && isOutsideWater(buoyancy->Water);
+					if (!water)
 					{
 						issues.push_back(WaterSceneIssue{
 							.Code = std::string(PhysicsBuoyancyInvalidCode),

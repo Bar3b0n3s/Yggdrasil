@@ -1579,7 +1579,7 @@ Draws a texture, a camera's texture view or a plain colour over a UI element's r
 |---|---|---|---|---|---|---|
 | `Texture` | `AssetRef(Texture)` | `null` |  |  |  | The texture drawn; one that does not load draws nothing. Camera wins over it. |
 | `Camera` | `EntityRef` | `null` |  |  |  | A camera with a CameraTarget whose texture view is drawn; without an image this render (no target, past a view's four) the element draws Color. |
-| `UvRect` | `Vec4` | `[0,0,1,1]` | -16 to 16 |  |  | The texture rectangle drawn, in normalized texture coordinates: x and y its corner (-16 to 16), z and w its width and height (1/4096 to 16), clamped to the edge outside 0 to 1. |
+| `UvRect` | `Vec4` | `[0,0,1,1]` | -16 to 16 |  |  | The texture rectangle drawn, in normalized texture coordinates: x and y its corner (-16 to 16), z and w its width and height (1/4096 to 16), clamped to the edge outside 0 to 1. Scripts read and write it as a Color, whose r, g, b and a are x, y, width and height. |
 | `Color` | `Color4` | `[1,1,1,1]` | 0 to 1 |  |  | The linear tint multiplied with the texels, with opacity in the fourth component; the colour drawn without a source. |
 | `Filter` | `UiImageFilter` | `"Point"` |  |  |  | How the texture is sampled. |
 | `RaycastTarget` | `Bool` | `true` |  |  |  | Whether the image catches the pointer for its nearest widget; false lets the pointer pass through it. |
@@ -1593,7 +1593,7 @@ Script members of `UiRawImage`:
 | `Filter` | proxy field | `UiImageFilter` | read/write | All | How the texture is sampled. |
 | `RaycastTarget` | proxy field | `boolean` | read/write | All | Whether the image catches the pointer for its nearest widget; false lets the pointer pass through it. |
 | `Texture` | proxy field | `AssetRef?` | read/write | All | The texture drawn; one that does not load draws nothing. Camera wins over it. |
-| `UvRect` | proxy field | `Color` | read/write | All | The texture rectangle drawn, in normalized texture coordinates: x and y its corner (-16 to 16), z and w its width and height (1/4096 to 16), clamped to the edge outside 0 to 1. |
+| `UvRect` | proxy field | `Color` | read/write | All | The texture rectangle drawn, in normalized texture coordinates: x and y its corner (-16 to 16), z and w its width and height (1/4096 to 16), clamped to the edge outside 0 to 1. Scripts read and write it as a Color, whose r, g, b and a are x, y, width and height. |
 
 ## UiText
 

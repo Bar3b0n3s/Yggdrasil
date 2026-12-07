@@ -16,6 +16,7 @@ namespace Engine {
 	class Physics2DSystem;
 	class PhysicsSystem;
 	class Scene;
+	struct NavigationDebugDrawLog;
 
 	// Asset-dependent view overlays (§8.13), after ExtractRenderSnapshot/PlaySession::ExtractView. Main thread.
 	// Uses snapshot.Flags, Annotations, SelectedEntities and Alpha; does not alter scene, editor selection or options.
@@ -36,11 +37,13 @@ namespace Engine {
 	// colliders as an edit scene's, Dynamic bodies awake and asleep alike. Where the view's icons are on, a Light2D shows the
 	// PointLight icon in its Color (decision 20, stream L).
 	// M30 (Docs/Decisions/0045-m30-navigation.md decision 12): with Navigation, the scene's baked navigation mesh follows the
-	// colliders as polygon edges (AppendNavigationDebugDraw, Scene/NavigationDebugDraw.h), in edit and play alike.
+	// colliders as polygon edges (AppendNavigationDebugDraw, Scene/NavigationDebugDraw.h), in edit and play alike; a host
+	// that draws a view every frame passes its `navigationLog`, so the lines a large mesh loses to the list's cap are logged
+	// once (ADR 0079 decision 1, item 1(b)).
 	// M22 (C22.1, Docs/Decisions/0033-m22-contract.md decision 9): the UI elements' bounds and labels go to snapshot.Ui's
 	// annotations in scene pixels (AppendUiRenderAnnotations, Scene/UiExtraction.h), whether or not the view has a camera.
 	[[nodiscard]] Status AppendRenderAnnotations(const Scene& scene, AssetManager& assets, const PhysicsLayerTable& layers,
-		const PhysicsSystem* physics, RenderSnapshot& snapshot, const Physics2DSystem* physics2D = nullptr);
+		const PhysicsSystem* physics, RenderSnapshot& snapshot, const Physics2DSystem* physics2D = nullptr, NavigationDebugDrawLog* navigationLog = nullptr);
 
 	inline constexpr std::string_view RenderNoLightingCode = "RENDER_NO_LIGHTING";
 

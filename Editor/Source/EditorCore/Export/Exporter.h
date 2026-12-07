@@ -103,7 +103,12 @@
 //   4. Copy the Runtime executable of the target configuration, renamed, and on Windows its Redist/*.dll. A missing binary
 //      is NotFound naming "python Scripts/Build.py --config <Config> --project Runtime"; the editor never builds the engine
 //      (M19: it builds only a native game's Runtime, step 3a, whose executable this step copies instead). M15: on macOS the
-//      bundle's frameworks and ICD manifest, staged by Build.py in Runtime/Frameworks and Runtime/Vulkan/icd.d.
+//      bundle's frameworks and ICD manifest, staged by Build.py in Runtime/Frameworks and Runtime/Vulkan/icd.d. Phase 11's
+//      setup (Docs/Decisions/0079-phase-11-setup-follow-ups.md, the p11s-tools record): the Runtime's BuildId.txt, which
+//      Build.py writes beside every Runtime it builds (FormatBuildId's text), is required like the notices file (NotFound
+//      when missing); one that holds no build id, or names another engine version than this editor's EngineVersionString,
+//      is InvalidState located at the file, naming the same command; another build of this version is a report warning.
+//      Step 1 checks all of this (LocateBinaries), so a stale Runtime fails the export before anything is cooked.
 //   4a. M15 PatchResources: Windows patches the copied executable (BuildExecutableResourceSet, ResourcePatcher::Patch);
 //      macOS writes Info.plist and, with an icon, AppIcon.icns; Linux has nothing to write. ExportReport::ResourcesPatched.
 //   5. Write Game.json and THIRD_PARTY_NOTICES.txt: the staged package is complete.
@@ -365,10 +370,11 @@ namespace Engine {
 		// (premake5.lua OutputDir: "Release-windows-x86_64", "Dist-linux-x86_64", "Debug-macosx-AARCH64").
 		[[nodiscard]] static std::string GetBuildOutputDirectoryName(ExportConfiguration configuration);
 		// Whether `error`, an export's failure, is a missing build output of BinaryRoot: step 4's NotFound for the Runtime,
-		// its shaders, its Redist DLLs (Windows), its THIRD_PARTY_NOTICES.txt or the bundle's frameworks and ICD manifest
-		// (macOS). Those errors, and no other, carry the missing path as ErrorLocation::File and name
-		// "python Scripts/Build.py --config <Config> --project Runtime"; `Editor --export` exits 3 for them (§4.1 "required
-		// file missing") and 1 for every other export failure, NotFound of a project asset included (M15, ADR 0024 decision 3).
+		// its shaders, its Redist DLLs (Windows), its THIRD_PARTY_NOTICES.txt, its BuildId.txt (phase 11's setup) or the
+		// bundle's frameworks and ICD manifest (macOS). Those NotFound errors, and no other, carry the missing path as
+		// ErrorLocation::File and name "python Scripts/Build.py --config <Config> --project Runtime"; `Editor --export` exits 3
+		// for them (§4.1 "required file missing") and 1 for every other export failure, NotFound of a project asset and the
+		// InvalidState of a Runtime of another engine version included (M15, ADR 0024 decision 3).
 		[[nodiscard]] static bool IsMissingBuildOutput(const Error& error);
 	private:
 		// The editor, the specification, the phase, the staging directory, the cooking jobs, the smoke test's process and the

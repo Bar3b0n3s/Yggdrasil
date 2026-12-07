@@ -2162,7 +2162,7 @@ declare extern type UiRawImage with
 	RaycastTarget: boolean
 	-- The texture drawn; one that does not load draws nothing. Camera wins over it. [All modes; Runtime|Test; pure/read; setter mutates]
 	Texture: AssetRef?
-	-- The texture rectangle drawn, in normalized texture coordinates: x and y its corner (-16 to 16), z and w its width and height (1/4096 to 16), clamped to the edge outside 0 to 1. [All modes; Runtime|Test; pure/read; setter mutates]
+	-- The texture rectangle drawn, in normalized texture coordinates: x and y its corner (-16 to 16), z and w its width and height (1/4096 to 16), clamped to the edge outside 0 to 1. Scripts read and write it as a Color, whose r, g, b and a are x, y, width and height. [All modes; Runtime|Test; pure/read; setter mutates]
 	UvRect: Color
 end
 
@@ -2694,11 +2694,11 @@ declare Math: {
 declare Navigation: {
 	-- The point of the agent type's surface nearest to position within maxDistance metres (default 2, at most 10,000), or nil. [All modes; Runtime|Test; pure/read]
 	ClosestPoint: (position: vector, maxDistance: number?, agent: string?, options: NavigationQueryOptions?) -> vector?,
-	-- The path's corners (at most 256) from from's point on the mesh to to's, whether it reaches to, and the off-mesh links it crosses (nil when none): an unreachable goal gives the partial path to the closest reachable point. nil and false when either end is more than 2 m from the mesh or the scene has no mesh. agent names an agent type of the Navigation component (default: its first). [All modes; Runtime|Test; pure/read]
+	-- The path's corners (at most 256) from from's point on the mesh to to's, whether it reaches to, and the off-mesh links it crosses (nil when none): an unreachable goal gives the partial path to the closest reachable point. The search visits at most 8,192 polygons and keeps a corridor of at most 4,096: a search that runs out of polygons to visit ends at the polygon it reached nearest the goal, a longer corridor where it is cut, and either reports that it does not reach to, as an unreachable goal does; so does a path cut at 256 corners. nil and false when either end is more than 2 m from the mesh or the scene has no mesh. agent names an agent type of the Navigation component (default: its first). [All modes; Runtime|Test; pure/read]
 	FindPath: (from: vector, to: vector, agent: string?, options: NavigationQueryOptions?) -> ({vector}?, boolean, {NavigationLinkCrossing}?),
 	-- The agent types of the scene's navigation mesh in its order, each as it was baked; empty when the scene has no mesh. [All modes; Runtime|Test; pure/read]
 	GetAgentTypes: () -> {NavigationAgentType},
-	-- A random point of the surface, uniform over its area: anywhere, or within radius metres (in XZ) of center on polygons reachable from it. Draws from generator, or from the session's Random stream when omitted; nil, without a draw, when there is no area to draw from. [All modes; Runtime|Test; mutates]
+	-- A random point of the surface, uniform over its area: anywhere, or within radius metres (in XZ) of center on polygons reachable from it by walking, never across an off-mesh link. Draws from generator, or from the session's Random stream when omitted; nil, without a draw, when there is no area to draw from. [All modes; Runtime|Test; mutates]
 	RandomPoint: (center: vector?, radius: number?, agent: string?, generator: RandomGenerator?, options: NavigationQueryOptions?) -> vector?,
 	-- A straight walk along the surface from from's point on the mesh toward to's XZ: whether it is clear, where it stops and the blocking edge's normal; nil when from is more than 2 m from the mesh. [All modes; Runtime|Test; pure/read]
 	Raycast: (from: vector, to: vector, agent: string?, options: NavigationQueryOptions?) -> NavigationRaycast?,

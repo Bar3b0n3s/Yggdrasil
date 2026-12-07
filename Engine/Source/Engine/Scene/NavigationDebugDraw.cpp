@@ -3,6 +3,7 @@
 
 #include "Engine/Asset/AssetManager.h"
 #include "Engine/Asset/NavMeshData.h"
+#include "Engine/Core/Log.h"
 #include "Engine/Renderer/DebugDrawList.h"
 #include "Engine/Scene/Components/NavLinkComponent.h"
 #include "Engine/Scene/Entity.h"
@@ -13,7 +14,11 @@
 #include <algorithm>
 #include <array>
 #include <cmath>
+#include <cstddef>
 #include <cstdint>
+#include <format>
+#include <optional>
+#include <string>
 #include <utility>
 
 // The navigation view (NavigationDebugDraw.h; Docs/Decisions/0045-m30-navigation.md decision 12,
@@ -62,9 +67,23 @@ namespace Engine {
 			return NavigationDebugArcSegments + 2;
 		}
 
-		// The lines of `mesh`: each tile's polygon edges (a shared one once, a portal to a held tile once, from the lower tile),
-		// then each baked link as an arc in its agent type's colour.
-		static size_t AppendMeshLines(const NavMeshData& mesh, DebugDrawList& debug)
+		// Each baked link of `mesh` as an arc in its agent type's colour.
+		static size_t AppendMeshLinks(const NavMeshData& mesh, DebugDrawList& debug)
+		{
+			size_t lines = 0;
+			for (size_t agentIndex = 0; agentIndex < mesh.Agents.size(); ++agentIndex)
+			{
+				for (const NavMeshTile& tile : mesh.Agents[agentIndex].Tiles)
+				{
+					for (const NavMeshTileLink& link : tile.Links)
+						lines += AddLinkArc(debug, link.Start, link.End, !link.Bidirectional, GetNavigationDebugColor(agentIndex, true));
+				}
+			}
+			return lines;
+		}
+
+		// Each tile's polygon edges of `mesh` (a shared one once, a portal to a held tile once, from the lower tile).
+		static size_t AppendMeshEdges(const NavMeshData& mesh, DebugDrawList& debug)
 		{
 			size_t lines = 0;
 			const glm::vec3 lift(0.0f, NavigationDebugLift, 0.0f);
@@ -107,14 +126,6 @@ namespace Engine {
 					}
 				}
 			}
-			for (size_t agentIndex = 0; agentIndex < mesh.Agents.size(); ++agentIndex)
-			{
-				for (const NavMeshTile& tile : mesh.Agents[agentIndex].Tiles)
-				{
-					for (const NavMeshTileLink& link : tile.Links)
-						lines += AddLinkArc(debug, link.Start, link.End, !link.Bidirectional, GetNavigationDebugColor(agentIndex, true));
-				}
-			}
 			return lines;
 		}
 
@@ -127,17 +138,20 @@ namespace Engine {
 		return glm::vec4(Colors[agent % Colors.size()], border ? 1.0f : 0.4f);
 	}
 
-	size_t AppendNavigationDebugDraw(const Scene& scene, AssetManager& assets, DebugDrawList& debug)
+	size_t AppendNavigationDebugDraw(const Scene& scene, AssetManager& assets, DebugDrawList& debug, NavigationDebugDrawLog* log)
 	{
+		const size_t droppedBefore = debug.GetDroppedCount();
 		size_t lines = 0;
 		const AssetHandle handle = FindSceneNavMesh(scene);
+		AssetRef<NavMeshData> mesh;
 		if (handle.IsValid())
 		{
 			const Result<AssetRef<Asset>> loaded = assets.Load(handle);
-			const AssetRef<NavMeshData> mesh = loaded.has_value() ? AssetCast<NavMeshData>(*loaded) : nullptr;
-			if (mesh != nullptr)
-				lines += Utils::AppendMeshLines(*mesh, debug);
+			mesh = loaded.has_value() ? AssetCast<NavMeshData>(*loaded) : nullptr;
 		}
+		// ADR 0079 decision 1, item 1(b): the links before the polygon edges, which on a large mesh fill the list's cap.
+		if (mesh != nullptr)
+			lines += Utils::AppendMeshLinks(*mesh, debug);
 		// M51: every authored link, joined or not, white.
 		scene.ForEachCanonical([&debug, &lines](ConstEntity entity)
 		{
@@ -150,6 +164,19 @@ namespace Engine {
 					NavigationDebugAuthoredLinkColor);
 			}
 		});
+		if (mesh != nullptr)
+			lines += Utils::AppendMeshEdges(*mesh, debug);
+		const size_t dropped = debug.GetDroppedCount() - droppedBefore;
+		const AssetHandle shown = mesh != nullptr ? handle : AssetHandle{};
+		if (dropped > 0 && (log == nullptr || log->LoggedMesh != shown))
+		{
+			if (log != nullptr)
+				log->LoggedMesh = shown;
+			const std::string subject = shown.IsValid() ? std::format("navigation mesh '{}'", assets.GetReferencePath(shown)) : std::string("the scene's NavLinks");
+			ENGINE_CORE_WARN("The navigation view left out {} of the {} line(s) of {} beyond the debug draw list's {} commands, the polygon edges after "
+							 "the links (an editor view logs it once per mesh)",
+				dropped, lines, subject, DebugDrawList::MaxCommands);
+		}
 		return lines;
 	}
 
