@@ -252,7 +252,7 @@ The lead's review of `6f63d22a` (`bin/Reviews/P11/p11s-validate-review.md`: 0 bl
 - **Builds:** Debug Tests and the Debug editor, and the Release editor, with 0 warnings (`build-r2-debug-tests-5.log`, `build-r2-release-editor-1.log`; the last Debug build only renamed two test constants).
 - **unit, Debug, `ProjectValidator*`, `Validation*` and `Water*`:** 126 passed (`unit-r2-final.log`). The island, `SUBSCENE_*` and `WaterValidation` cases passed 15 of 15 again after the constants' rename (`unit-r2-islands-final.log`).
 - **The guard's proof:** above (`unit-r2-noguard-case1.log`, 1 of 1 failed), with the guard restored and rebuilt after it (`build-r2-debug-tests-3.log`).
-- **automation (Release editor), `test_sub_scenes` and `test_validate`:** queued behind the GPU lock when the fixes were committed; its result is recorded in the next commit.
+- **automation (Release editor), `test_sub_scenes` and `test_validate`:** 13 of 13 passed, `test_project_validate_reads_an_island_with_the_world_that_names_it` among them (`automation-r2-1.log`); it ran once the GPU lock was free, after the fixes' commit.
 - **The validation fixtures** did not change, so their generator's `--check` did not run.
 - **`GenerateDocs.py --config Debug`:** `Docs/Reference/Validation.md` regenerated (`gendocs-r2-1.log`), then `--check` on the final build: 23 verified (`gendocs-r2-check.log`).
 - **`Format.py`:** it re-aligned the comments of `IslandWorld`'s new members; then `--check` passed (`format-r2-3.log`).
