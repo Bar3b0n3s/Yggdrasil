@@ -503,5 +503,9 @@ Runs of the fixes (2026-12-06, `review_fix_runs.py`, logs `r2-*` in `bin/Reviews
 
 ## Before phase 11 forks
 
-- [ ] Items 1 to 7 landed on main, each reviewed with its findings fixed, in the landing order.
-- [ ] The Skerries session told, through the product owner: the corrections (`bin/Reviews/P11/relay-corrections-2026-12-02.md`), then what landed.
+- [x] Items 1 to 7 landed on main, each reviewed with its findings fixed, in the landing order:
+  - `p11s-validate` (`2bccc74f`), item 2;
+  - `p11s-tools` (`bf7888ca`), items 5 to 7;
+  - `p11s-nav` (`387510b6`), item 1;
+  - `p11s-stats` (`2eceb788`), items 3 and 4, last on the merged tree.
+- [x] The Skerries session told, through the product owner: the corrections (`bin/Reviews/P11/relay-corrections-2026-12-02.md`), then what landed (`bin/Reviews/P11/relay-setup.md`), both given to the product owner on 2026-12-07.
