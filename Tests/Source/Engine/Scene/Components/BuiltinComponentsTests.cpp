@@ -53,8 +53,9 @@ namespace Engine {
 			// (Docs/Decisions/0071-m52-camera-targets-and-render-layers.md decision 3A) 80; phase 10's in train order: M56's
 			// AudioSourceEffects and AudioReverbZone (Docs/Decisions/0076-m56-audio-effects-and-ambience.md decision 3F) 82,
 			// then M57's AnimatorIk (Docs/Decisions/0077-m57-ik-and-additive-layers.md decision 3C) 83, then M58's UiRotation and
-			// UiMask (Docs/Decisions/0078-m58-ui-rotation-and-masks.md decision 3A) 85.
-			static_assert(BuiltinComponents::Size == 85);
+			// UiMask (Docs/Decisions/0078-m58-ui-rotation-and-masks.md decision 3A) 85; phase 11's in train order: M62's NavAgent
+			// and NavObstacle (Docs/Decisions/0083-m62-wildlife-crowds.md decision 3A) 87.
+			static_assert(BuiltinComponents::Size == 87);
 			size_t count = 0;
 			ForEachType(BuiltinComponents{}, [&count]<typename T>()
 			{
@@ -946,6 +947,9 @@ namespace Engine {
 				"NavModifier",
 				// M51 (Docs/Decisions/0070-m51-tiled-navigation.md decision 3D): ADR 0060's phase 9 ledger, after NavModifier.
 				"NavLink",
+				// M62 (Docs/Decisions/0083-m62-wildlife-crowds.md decision 3A): ADR 0060's phase 11 ledger, after NavLink.
+				"NavAgent",
+				"NavObstacle",
 				// M37 (Docs/Decisions/0054-m37-joints.md decision 1): ADR 0052's phase-6 ledger's Joints category after Navigation.
 				"HingeJoint",
 				"SliderJoint",

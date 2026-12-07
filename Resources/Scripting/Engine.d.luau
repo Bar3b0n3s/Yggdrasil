@@ -140,8 +140,14 @@ export type MouseButton = "Left" | "Right" | "Middle" | "Button4" | "Button5" | 
 -- What a type of a game's native module is.
 export type NativeTypeRole = "Component" | "Resource"
 
+-- How the engine moves a NavAgent at its avoidance velocity each tick.
+export type NavAgentMove = "Engine" | "Character" | "Report"
+
 -- What a NavModifier does to the navigation mesh inside its box.
 export type NavModifierKind = "NotWalkable" | "Cost" | "HeightBands"
+
+-- The shape of a NavObstacle.
+export type NavObstacleShape = "Cylinder" | "Box"
 
 -- How a particle's quad is laid in the world.
 export type ParticleAlignment = "Camera" | "Velocity" | "Flat"
@@ -700,7 +706,7 @@ end
 declare extern type CharacterController with
 	-- The collider entity the last update stood on (another character's entity when it stood on one), or nil while not grounded or when that entity is disabled or destroyed; Physics.GetSurface reads its friction and surface velocity. [All modes; Runtime|Test; pure/read]
 	GetGroundCollider: (self: CharacterController) -> Entity?
-	-- Ground normal from the last update. [All modes; Runtime|Test; pure/read]
+	-- Ground normal from the last update; straight up until a controller added this tick has its character, at the next physics step. [All modes; Runtime|Test; pure/read]
 	GetGroundNormal: (self: CharacterController) -> vector
 	-- The surface the last update stood on, as Physics.GetSurface(self:GetGroundCollider()) reads it, and on a terrain whose layers name surfaces the layer of the cell underfoot (its Layer and Name: a footstep's sound); nil while not grounded or when the ground is disabled or destroyed. [All modes; Runtime|Test; pure/read]
 	GetGroundSurface: (self: CharacterController) -> SurfaceInfo?
@@ -716,7 +722,7 @@ declare extern type CharacterController with
 	Height: number
 	-- While grounded, the character also moves with the horizontal velocity of what it stands on, so a moving platform carries it; a Dynamic platform lighter than the character never does. A ColliderSurface's SurfaceVelocity carries it either way. [All modes; Runtime|Test; pure/read; setter mutates]
 	InheritGroundVelocity: boolean
-	-- Whether the last character update found supporting ground. [All modes; Runtime|Test; pure/read]
+	-- Whether the last character update found supporting ground; false (in the air) until a controller added this tick has its character, at the next physics step. [All modes; Runtime|Test; pure/read]
 	IsGrounded: (self: CharacterController) -> boolean
 	-- Whether the last character update found the character squeezed: a Kinematic body, or a Dynamic one not lighter than it, pushing it while something else holds it (a press onto the floor, a piston against a wall). Read in the next fixed update; the engine makes no escape and deals no damage. [All modes; Runtime|Test; pure/read]
 	IsSqueezed: (self: CharacterController) -> boolean
@@ -726,7 +732,7 @@ declare extern type CharacterController with
 	Mass: number
 	-- The steepest slope the character can walk up, in degrees. [All modes; Runtime|Test; pure/read; setter mutates]
 	MaxSlopeAngle: number
-	-- Supply desired velocity for the next fixed character update. [All modes; Runtime|Test; mutates]
+	-- Supply desired velocity for the next fixed character update; a controller added this tick takes it in its character's first update, at the next physics step. [All modes; Runtime|Test; mutates]
 	Move: (self: CharacterController, velocity: vector) -> ()
 	-- Supply the velocity of the next fixed character update as a free move: in the air the character takes it whole, its vertical part included, with no gravity and no floor sticking (swimming, climbing, gliding); grounded as the update begins (on walkable ground and not leaving it faster than 0.1 m/s) it is Move. Call it every OnFixedUpdate; the last Move or MoveFree of a tick wins. [All modes; Runtime|Test; mutates]
 	MoveFree: (self: CharacterController, velocity: vector) -> ()
@@ -956,6 +962,8 @@ declare extern type Entity with
 	function GetComponent(self, name: "Foliage"): Foliage?
 	function GetComponent(self, name: "MaterialParameters"): MaterialParameters?
 	function GetComponent(self, name: "Fog"): Fog?
+	function GetComponent(self, name: "NavAgent"): NavAgent?
+	function GetComponent(self, name: "NavObstacle"): NavObstacle?
 	function GetComponent(self, name: "HingeJoint"): HingeJoint?
 	function GetComponent(self, name: "SliderJoint"): SliderJoint?
 	function GetComponent(self, name: "DistanceJoint"): DistanceJoint?
@@ -1004,6 +1012,10 @@ declare extern type Entity with
 	MeshRenderer: MeshRenderer?
 	-- The entity name; a written name is UTF-8 without NUL and at most 256 bytes. [All modes; Runtime|Test; pure/read; setter mutates]
 	Name: string
+	-- The entity's NavAgent component, or nil when absent. [All modes; Runtime|Test; pure/read]
+	NavAgent: NavAgent?
+	-- The entity's NavObstacle component, or nil when absent. [All modes; Runtime|Test; pure/read]
+	NavObstacle: NavObstacle?
 	-- The entity's ParticleEmitter component, or nil when absent. [All modes; Runtime|Test; pure/read]
 	ParticleEmitter: ParticleEmitter?
 	-- The entity's ParticleLook component, or nil when absent. [All modes; Runtime|Test; pure/read]
@@ -1324,6 +1336,42 @@ declare extern type MeshRenderer with
 	SetMaterial: (self: MeshRenderer, index: number, asset: AssetRef?) -> ()
 	-- Whether the mesh is drawn at all. [All modes; Runtime|Test; pure/read; setter mutates]
 	Visible: boolean
+end
+
+-- An agent of the crowd: each tick the engine avoids every other agent and NavObstacle at DesiredVelocity, moves the entity by Move and writes Velocity.
+declare extern type NavAgent with
+	-- The Navigation component's agent type whose mesh an Engine agent walks and whose height (and radius when Radius is 0) it takes; empty: the mesh's first. A value a script writes holds at most 4096 bytes of text. [All modes; Runtime|Test; pure/read; setter mutates]
+	AgentType: string
+	-- Whether the agent avoids the others; false walks DesiredVelocity through the crowd, its neighbours taking the whole avoidance. [All modes; Runtime|Test; pure/read; setter mutates]
+	Avoidance: boolean
+	-- The velocity the script wants, in metres per second (toward its path's next corner); its horizontal part is avoided with. [All modes; Runtime|Test; pure/read; setter mutates]
+	DesiredVelocity: vector
+	-- How fast the agent's velocity changes, in metres per second squared. [All modes; Runtime|Test; pure/read; setter mutates]
+	MaxAcceleration: number
+	-- The fastest the agent moves, in metres per second. [All modes; Runtime|Test; pure/read; setter mutates]
+	MaxSpeed: number
+	-- An Engine agent never enters the mesh where its surface dips below this height, in metres (a tide's water line). [All modes; Runtime|Test; pure/read; setter mutates]
+	MinY: number
+	-- How the engine moves the agent: along the mesh, through its CharacterController, or not at all. [All modes; Runtime|Test; pure/read; setter mutates]
+	Move: NavAgentMove
+	-- Of two neighbours the one of lower Priority takes the whole avoidance; equals take half each. [All modes; Runtime|Test; pure/read; setter mutates]
+	Priority: number
+	-- The agent's radius in the crowd, in metres; 0 takes its agent type's (0.5 m without one). [All modes; Runtime|Test; pure/read; setter mutates]
+	Radius: number
+	-- The horizontal velocity the engine gave the agent at the last tick, in metres per second; written by the engine only. [All modes; Runtime|Test; pure/read]
+	Velocity: vector
+end
+
+-- A cylinder or box that every NavAgent avoids and Navigation.FindPath {AroundObstacles = true} routes round; it never changes the navigation mesh.
+declare extern type NavObstacle with
+	-- Half the box's size along the entity's axes, in metres; the entity's scale applies and its rotation's yaw turns it. [All modes; Runtime|Test; pure/read; setter mutates]
+	HalfExtents: vector
+	-- The cylinder's height, centred on the entity, in metres. [All modes; Runtime|Test; pure/read; setter mutates]
+	Height: number
+	-- The cylinder's radius, in metres. [All modes; Runtime|Test; pure/read; setter mutates]
+	Radius: number
+	-- A cylinder (Radius and Height) or a box (HalfExtents), centred on the entity. [All modes; Runtime|Test; pure/read; setter mutates]
+	Shape: NavObstacleShape
 end
 
 -- Emits camera-facing textured particles from the entity: a presentation-only, seeded simulation that never changes the state hash and has no gameplay collision.
@@ -2936,7 +2984,7 @@ declare Time: {
 	GetTimeScale: () -> number,
 	-- Returns whether the world is paused for the next fixed step: the latest Time.PauseWorld or Time.ResumeWorld, which takes effect then. [All modes; Runtime|Test; pure/read]
 	IsWorldPaused: () -> boolean,
-	-- Pauses the world from the next fixed step on: physics and 2D physics, sprite and skeletal animation, particles and the native module's systems hold, and only behaviours whose class sets RunsWhileWorldPaused run OnFixedUpdate, OnUpdate, OnLateUpdate and tasks, while input, the UI, its OnUi callbacks, the start and destroy flushes and the transform updates run on. The world's clock (Time.GetTick, Time.GetTime) holds. sounds: Pause (the default) holds the world's voices, those of every group but Music and Ui (the Sfx and Ambience groups'), Finish lets them play on; the Music and Ui groups play on either way, so music and stingers sound under a pause menu. Not the host's session pause (play.pause), which stops every tick. It is session state, like the time scale: it lasts across Scene.Load and Scene.Reload, so call Time.ResumeWorld before loading or restarting a scene (a level's restart), or the new scene starts with its world paused. Refused during read-only evaluation. [All modes; Runtime|Test; mutates]
+	-- Pauses the world from the next fixed step on: physics and 2D physics, sprite and skeletal animation, the crowd's NavAgents, particles and the native module's systems hold, and only behaviours whose class sets RunsWhileWorldPaused run OnFixedUpdate, OnUpdate, OnLateUpdate and tasks, while input, the UI, its OnUi callbacks, the start and destroy flushes and the transform updates run on. The world's clock (Time.GetTick, Time.GetTime) holds. sounds: Pause (the default) holds the world's voices, those of every group but Music and Ui (the Sfx and Ambience groups'), Finish lets them play on; the Music and Ui groups play on either way, so music and stingers sound under a pause menu. Not the host's session pause (play.pause), which stops every tick. It is session state, like the time scale: it lasts across Scene.Load and Scene.Reload, so call Time.ResumeWorld before loading or restarting a scene (a level's restart), or the new scene starts with its world paused. Refused during read-only evaluation. [All modes; Runtime|Test; mutates]
 	PauseWorld: (sounds: WorldPauseSounds?) -> (),
 	-- Resumes the world from the next fixed step on, its bodies with the velocities they had, its held voices playing again. Refused during read-only evaluation. [All modes; Runtime|Test; mutates]
 	ResumeWorld: () -> (),

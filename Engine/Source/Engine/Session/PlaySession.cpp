@@ -49,6 +49,7 @@
 #include "Engine/Scripting/ScriptEngine.h"
 #include "Engine/Scripting/ScriptProxy.h"
 #include "Engine/Session/NativeWorld.h"
+#include "Engine/Session/NavigationAgents.h"
 #include "Engine/Session/ReplayRecorder.h"
 #include "Engine/Session/SaveDataStore.h"
 #include "Engine/Session/SessionStatistics.h"
@@ -1785,6 +1786,7 @@ namespace Engine {
 			case PlaySessionPhase::NativeStep:              return "NativeStep";
 			case PlaySessionPhase::SpriteAnimation:         return "SpriteAnimation";
 			case PlaySessionPhase::AnimationSystem:         return "AnimationSystem";
+			case PlaySessionPhase::NavigationAgents:        return "NavigationAgents";
 			case PlaySessionPhase::PreStepTransformUpdate:  return "PreStepTransformUpdate";
 			case PlaySessionPhase::PhysicsPreStep:          return "PhysicsPreStep";
 			case PlaySessionPhase::PhysicsStep:             return "PhysicsStep";
@@ -2102,9 +2104,9 @@ namespace Engine {
 			state.Recorder->CaptureCheckpoint(*this);
 		// M35 (Docs/Decisions/0050-m35-pause-entity-state.md decisions 1 and 2): the world pause requested since the last step
 		// takes effect now, so this tick runs wholly paused or wholly not. While it holds, the world's phases (NativeStep,
-		// SpriteAnimation, AnimationSystem and the physics phases of both worlds) do not run, scripts' OnFixedUpdate and tasks
-		// reach only the behaviours that run while the world is paused, and the world's clock holds; the world's systems step
-		// on the world's clock (worldStep), which is the session's in a session that never paused.
+		// SpriteAnimation, AnimationSystem, M62's NavigationAgents and the physics phases of both worlds) do not run, scripts'
+		// OnFixedUpdate and tasks reach only the behaviours that run while the world is paused, and the world's clock holds; the
+		// world's systems step on the world's clock (worldStep), which is the session's in a session that never paused.
 		state.ApplyWorldPauseRequest();
 		const bool worldPaused = state.WorldPaused;
 		const SimStep worldStep = SimStep::FromTick(state.WorldTick, state.FixedDelta);
@@ -2184,6 +2186,12 @@ namespace Engine {
 			// Simulate alike. Its events reach the scripts after every Animator was stepped.
 			state.EnterPhase(*this, PlaySessionPhase::AnimationSystem, tick);
 			state.Animation->Step(worldStep);
+			// M62 (Docs/Decisions/0083-m62-wildlife-crowds.md decision 3C): the crowd, after the tick's scripts, native systems
+			// and root motion, so its positions are current, and before the transform update and physics, so a Character
+			// agent's move is the tick's last and PreStep's update takes it; in Play and Simulate alike.
+			ENGINE_PROFILE_SCOPE("PlaySession::NavigationAgents");
+			state.EnterPhase(*this, PlaySessionPhase::NavigationAgents, tick);
+			StepNavigationAgents(*state.RuntimeScene, state.Navigation.get(), *state.Physics, static_cast<float>(worldStep.FixedDelta));
 		}
 		state.EnterPhase(*this, PlaySessionPhase::PreStepTransformUpdate, tick);
 		state.UpdateTransforms();

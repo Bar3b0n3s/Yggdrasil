@@ -4007,6 +4007,147 @@
 			},
 			"additionalProperties": false
 		},
+		"NavAgent": {
+			"description": "An agent of the crowd: each tick the engine avoids every other agent and NavObstacle at DesiredVelocity, moves the entity by Move and writes Velocity.",
+			"type": "object",
+			"properties": {
+				"AgentType": {
+					"description": "The Navigation component's agent type whose mesh an Engine agent walks and whose height (and radius when Radius is 0) it takes; empty: the mesh's first.",
+					"type": "string"
+				},
+				"Radius": {
+					"description": "The agent's radius in the crowd, in metres; 0 takes its agent type's (0.5 m without one).",
+					"type": "number",
+					"minimum": 0,
+					"maximum": 10
+				},
+				"MaxSpeed": {
+					"description": "The fastest the agent moves, in metres per second.",
+					"type": "number",
+					"minimum": 0,
+					"maximum": 100
+				},
+				"MaxAcceleration": {
+					"description": "How fast the agent's velocity changes, in metres per second squared.",
+					"type": "number",
+					"minimum": 0.1,
+					"maximum": 1000
+				},
+				"DesiredVelocity": {
+					"description": "The velocity the script wants, in metres per second (toward its path's next corner); its horizontal part is avoided with.",
+					"type": "array",
+					"prefixItems": [
+						{
+							"type": "number",
+							"minimum": -500,
+							"maximum": 500
+						},
+						{
+							"type": "number",
+							"minimum": -500,
+							"maximum": 500
+						},
+						{
+							"type": "number",
+							"minimum": -500,
+							"maximum": 500
+						}
+					],
+					"minItems": 3,
+					"maxItems": 3
+				},
+				"Velocity": {
+					"description": "The horizontal velocity the engine gave the agent at the last tick, in metres per second; written by the engine only.",
+					"type": "array",
+					"prefixItems": [
+						{
+							"type": "number",
+							"minimum": -500,
+							"maximum": 500
+						},
+						{
+							"type": "number",
+							"minimum": -500,
+							"maximum": 500
+						},
+						{
+							"type": "number",
+							"minimum": -500,
+							"maximum": 500
+						}
+					],
+					"minItems": 3,
+					"maxItems": 3
+				},
+				"Avoidance": {
+					"description": "Whether the agent avoids the others; false walks DesiredVelocity through the crowd, its neighbours taking the whole avoidance.",
+					"type": "boolean"
+				},
+				"Priority": {
+					"description": "Of two neighbours the one of lower Priority takes the whole avoidance; equals take half each.",
+					"type": "integer",
+					"minimum": 0,
+					"maximum": 100
+				},
+				"Move": {
+					"description": "How the engine moves the agent: along the mesh, through its CharacterController, or not at all.",
+					"enum": ["Engine", "Character", "Report"]
+				},
+				"MinY": {
+					"description": "An Engine agent never enters the mesh where its surface dips below this height, in metres (a tide's water line).",
+					"type": "number",
+					"minimum": -1000000000,
+					"maximum": 1000000000
+				}
+			},
+			"additionalProperties": false
+		},
+		"NavObstacle": {
+			"description": "A cylinder or box that every NavAgent avoids and Navigation.FindPath {AroundObstacles = true} routes round; it never changes the navigation mesh.",
+			"type": "object",
+			"properties": {
+				"Shape": {
+					"description": "A cylinder (Radius and Height) or a box (HalfExtents), centred on the entity.",
+					"enum": ["Cylinder", "Box"]
+				},
+				"Radius": {
+					"description": "The cylinder's radius, in metres.",
+					"type": "number",
+					"minimum": 0.05,
+					"maximum": 100
+				},
+				"Height": {
+					"description": "The cylinder's height, centred on the entity, in metres.",
+					"type": "number",
+					"minimum": 0.01,
+					"maximum": 1000
+				},
+				"HalfExtents": {
+					"description": "Half the box's size along the entity's axes, in metres; the entity's scale applies and its rotation's yaw turns it.",
+					"type": "array",
+					"prefixItems": [
+						{
+							"type": "number",
+							"minimum": 0.01,
+							"maximum": 1000
+						},
+						{
+							"type": "number",
+							"minimum": 0.01,
+							"maximum": 1000
+						},
+						{
+							"type": "number",
+							"minimum": 0.01,
+							"maximum": 1000
+						}
+					],
+					"minItems": 3,
+					"maxItems": 3
+				}
+			},
+			"additionalProperties": false
+		},
 		"HingeJoint": {
 			"description": "Joins the body of the RigidBody at or above the entity to another body or the world so it only turns about an axis, like a door or a trap door, with optional limits, motor and breaking.",
 			"type": "object",
@@ -6265,6 +6406,12 @@
 						},
 						"NavLink": {
 							"$ref": "#/$defs/NavLink"
+						},
+						"NavAgent": {
+							"$ref": "#/$defs/NavAgent"
+						},
+						"NavObstacle": {
+							"$ref": "#/$defs/NavObstacle"
 						},
 						"HingeJoint": {
 							"$ref": "#/$defs/HingeJoint"

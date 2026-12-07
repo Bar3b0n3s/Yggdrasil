@@ -5,8 +5,12 @@
 #include "Engine/Asset/NavMeshData.h"
 #include "Engine/Core/Error.h"
 #include "Engine/Reflection/FuzzySuggest.h"
+#include "Engine/Scene/Components/CharacterControllerComponent.h"
+#include "Engine/Scene/Components/NavAgentComponent.h"
 #include "Engine/Scene/Components/NavLinkComponent.h"
+#include "Engine/Scene/Components/NavObstacleComponent.h"
 #include "Engine/Scene/Components/NavigationComponent.h"
+#include "Engine/Scene/Components/RigidBodyComponent.h"
 #include "Engine/Scene/Entity.h"
 #include "Engine/Scene/NavigationBakeInput.h"
 #include "Engine/Scene/Scene.h"
@@ -214,6 +218,160 @@ namespace Engine {
 			}
 		}
 
+		// M62 (Docs/Decisions/0083-m62-wildlife-crowds.md decision 3G): NAV_AGENT_INVALID for each NavAgent of an effectively
+		// enabled entity, in canonical order (see FindNavigationSceneIssues), against `settings` (the Navigation component the
+		// bake reads; null without one) or, for an island, `islandWorlds`.
+		static void AppendNavAgentIssues(const Scene& scene, const NavigationComponent* settings, const NavAgentWorldCheck& islandWorlds,
+			std::vector<NavigationSceneIssue>& issues)
+		{
+			if (scene.GetRegistry().view<NavAgentComponent>().empty())
+				return;
+			std::vector<std::string> names;
+			if (settings != nullptr)
+			{
+				for (const NavAgentType& type : settings->AgentTypes)
+					names.push_back(type.Name);
+			}
+			scene.ForEachCanonical([&scene, settings, &islandWorlds, &names, &issues](ConstEntity entity)
+			{
+				const NavAgentComponent* agent = entity.IsActive() ? entity.TryGetComponent<NavAgentComponent>() : nullptr;
+				if (agent == nullptr)
+					return;
+				const std::string subject = std::format("the NavAgent of '{}'", scene.GetEntityPath(entity));
+				NavigationSceneIssue issue;
+				issue.Code = std::string(NavAgentInvalidCode);
+				issue.Severity = DiagnosticSeverity::Warning;
+				issue.Entity = entity.GetUUID();
+				issue.Component = "NavAgent";
+				issue.Field = "Move";
+				const bool engine = agent->Move == NavAgentMove::Engine;
+				if (islandWorlds)
+				{
+					if (engine)
+					{
+						if (const std::optional<std::string> lacking = islandWorlds(NavAgentWorldNeed::Navigation, {}))
+						{
+							issue.Message = std::format("{} moves along the navigation mesh of the world that places the island, but of the worlds "
+														"that name it, {}: it stands",
+								subject, *lacking);
+							issue.Hint = "Give each world that names the island a baked Navigation component, or set Move to Character or Report.";
+							issues.push_back(std::move(issue));
+							return;
+						}
+					}
+					if (!agent->AgentType.empty())
+					{
+						if (const std::optional<std::string> lacking = islandWorlds(NavAgentWorldNeed::AgentType, agent->AgentType))
+						{
+							issue.Field = "AgentType";
+							issue.Message = std::format("{} names the agent type '{}', but of the worlds that name the island, {}", subject,
+								agent->AgentType, *lacking);
+							issue.Hint = "Name an agent type of the worlds' Navigation components, or leave AgentType empty for the mesh's first.";
+							issues.push_back(std::move(issue));
+							return;
+						}
+					}
+				}
+				else
+				{
+					if (engine && settings == nullptr)
+					{
+						issue.Message = std::format("{} moves along the navigation mesh, but scene '{}' has no Navigation component: it stands", subject,
+							scene.GetName());
+						issue.Hint = "Add a Navigation component and bake it (navigation.bake), or set Move to Character or Report.";
+						issues.push_back(std::move(issue));
+						return;
+					}
+					if (settings != nullptr && !agent->AgentType.empty() && std::find(names.begin(), names.end(), agent->AgentType) == names.end())
+					{
+						const std::vector<std::string> suggestions = FuzzySuggest(agent->AgentType, names);
+						issue.Field = "AgentType";
+						issue.Message = std::format("{} names the agent type '{}'{}, which the scene's Navigation component does not hold{}", subject,
+							agent->AgentType, suggestions.empty() ? std::string() : std::format(" ({})", MakeDidYouMeanHint(suggestions)),
+							engine ? ": it stands" : ": it takes the default radius and height");
+						issue.Hint = "Name an agent type of the Navigation component's AgentTypes, or leave AgentType empty for the mesh's first.";
+						issues.push_back(std::move(issue));
+						return;
+					}
+				}
+				if (agent->Move == NavAgentMove::Character && !entity.HasComponent<CharacterControllerComponent>())
+				{
+					issue.Message = std::format("{} moves through a CharacterController, but its entity holds none: the crowd leaves it out", subject);
+					issue.Hint = "Add a CharacterController (a seated character's stand adds it back), or set Move to Engine or Report.";
+					issues.push_back(std::move(issue));
+					return;
+				}
+				const RigidBodyComponent* body = entity.TryGetComponent<RigidBodyComponent>();
+				if (engine && (entity.HasComponent<CharacterControllerComponent>() || (body != nullptr && body->Type == BodyType::Dynamic)))
+				{
+					issue.Message = std::format("{} moves along the navigation mesh, but the physics writes its entity's Transform (a {}): the two "
+												"fight over it",
+						subject, entity.HasComponent<CharacterControllerComponent>() ? "CharacterController" : "Dynamic RigidBody");
+					issue.Hint = "Set Move to Character for a CharacterController, or remove the Dynamic RigidBody.";
+					issues.push_back(std::move(issue));
+					return;
+				}
+				if (entity.HasComponent<NavObstacleComponent>())
+				{
+					issue.Component = "NavObstacle";
+					issue.Field.clear();
+					issue.Message = std::format("{} shares its entity with a NavObstacle, which the crowd leaves out: the agent already counts", subject);
+					issue.Hint = "Remove the NavObstacle, or move it to another entity.";
+					issues.push_back(std::move(issue));
+				}
+			});
+		}
+
+		// The mesh's and the links' checks of FindNavigationSceneIssues on the Navigation component of `owner`, appended to `issues`
+		// (empty).
+		static void AppendNavigationMeshIssues(const Scene& scene, AssetManager& assets, const PhysicsLayerTable* layers, ConstEntity owner,
+			std::vector<NavigationSceneIssue>& issues)
+		{
+			const NavigationComponent& settings = owner.GetComponent<NavigationComponent>();
+			// The scene as its bake reads it, a world's islands placed once for the staleness check and for their links (M51's
+			// W51.4). A world whose islands cannot be placed has its own links checked alone, and the staleness check reports why.
+			const Result<NavigationBakeScene> read = NavigationBakeScene::Create(scene, assets);
+			const NavigationBakeScene* placed = read.has_value() ? &*read : nullptr;
+			const AssetHandle handle = settings.NavMesh.GetHandle();
+			AssetRef<NavMeshData> mesh;
+			if (handle.IsValid())
+			{
+				const Result<AssetRef<Asset>> loaded = assets.Load(handle);
+				if (loaded.has_value())
+					mesh = AssetCast<NavMeshData>(*loaded);
+			}
+			if (mesh == nullptr)
+			{
+				issues.push_back(Utils::MakeNavigationIssue(NavMeshNotBakedCode, owner,
+					handle.IsValid()
+						? std::format("the navigation mesh of scene '{}' ({}) does not load: every navigation query finds nothing", scene.GetName(), handle.ToString())
+						: std::format("the navigation of scene '{}' is not baked: every navigation query finds nothing", scene.GetName())));
+				Utils::AppendNavLinkIssues(scene, placed, settings, nullptr, issues);
+				return;
+			}
+			if (layers == nullptr)
+			{
+				Utils::AppendNavLinkIssues(scene, placed, settings, nullptr, issues);
+				return;
+			}
+
+			const Result<NavigationBakeInput> input =
+				placed != nullptr ? CollectNavigationBakeInput(*placed, *layers, assets) : Result<NavigationBakeInput>(std::unexpected(read.error()));
+			if (!input.has_value())
+			{
+				issues.push_back(Utils::MakeNavigationIssue(NavMeshStaleCode, owner,
+					std::format("the navigation mesh of scene '{}' cannot be checked against the scene, whose bake input cannot be read: {}", scene.GetName(),
+						Utils::DescribeFailure(input.error()))));
+			}
+			else if (HashNavigationBakeInput(*input) != mesh->InputHash)
+			{
+				issues.push_back(Utils::MakeNavigationIssue(NavMeshStaleCode, owner,
+					std::format("the navigation mesh of scene '{}' is stale: its static colliders, NavModifiers, NavLinks, sub-scene islands or Navigation settings changed after the bake",
+						scene.GetName())));
+			}
+			Utils::AppendNavLinkIssues(scene, placed, settings, issues.empty() ? mesh.get() : nullptr, issues);
+		}
+
 	}
 
 	AssetHandle FindSceneNavMesh(const Scene& scene)
@@ -233,63 +391,23 @@ namespace Engine {
 		return handle;
 	}
 
-	std::vector<NavigationSceneIssue> FindNavigationSceneIssues(const Scene& scene, AssetManager& assets, const PhysicsLayerTable* layers)
+	std::vector<NavigationSceneIssue> FindNavigationSceneIssues(const Scene& scene, AssetManager& assets, const PhysicsLayerTable* layers,
+		const NavAgentWorldCheck& islandWorlds)
 	{
 		std::vector<NavigationSceneIssue> issues;
-		if (scene.GetRegistry().view<NavigationComponent>().empty())
-			return issues;
 		std::optional<ConstEntity> owner;
-		scene.ForEachCanonical([&owner](ConstEntity entity)
+		if (!scene.GetRegistry().view<NavigationComponent>().empty())
 		{
-			if (!owner.has_value() && entity.IsActive() && entity.HasComponent<NavigationComponent>())
-				owner = entity;
-		});
-		if (!owner.has_value())
-			return issues;
-
-		const NavigationComponent& settings = owner->GetComponent<NavigationComponent>();
-		// The scene as its bake reads it, a world's islands placed once for the staleness check and for their links (M51's
-		// W51.4). A world whose islands cannot be placed has its own links checked alone, and the staleness check reports why.
-		const Result<NavigationBakeScene> read = NavigationBakeScene::Create(scene, assets);
-		const NavigationBakeScene* placed = read.has_value() ? &*read : nullptr;
-		const AssetHandle handle = settings.NavMesh.GetHandle();
-		AssetRef<NavMeshData> mesh;
-		if (handle.IsValid())
-		{
-			const Result<AssetRef<Asset>> loaded = assets.Load(handle);
-			if (loaded.has_value())
-				mesh = AssetCast<NavMeshData>(*loaded);
+			scene.ForEachCanonical([&owner](ConstEntity entity)
+			{
+				if (!owner.has_value() && entity.IsActive() && entity.HasComponent<NavigationComponent>())
+					owner = entity;
+			});
 		}
-		if (mesh == nullptr)
-		{
-			issues.push_back(Utils::MakeNavigationIssue(NavMeshNotBakedCode, *owner,
-				handle.IsValid()
-					? std::format("the navigation mesh of scene '{}' ({}) does not load: every navigation query finds nothing", scene.GetName(), handle.ToString())
-					: std::format("the navigation of scene '{}' is not baked: every navigation query finds nothing", scene.GetName())));
-			Utils::AppendNavLinkIssues(scene, placed, settings, nullptr, issues);
-			return issues;
-		}
-		if (layers == nullptr)
-		{
-			Utils::AppendNavLinkIssues(scene, placed, settings, nullptr, issues);
-			return issues;
-		}
-
-		const Result<NavigationBakeInput> input =
-			placed != nullptr ? CollectNavigationBakeInput(*placed, *layers, assets) : Result<NavigationBakeInput>(std::unexpected(read.error()));
-		if (!input.has_value())
-		{
-			issues.push_back(Utils::MakeNavigationIssue(NavMeshStaleCode, *owner,
-				std::format("the navigation mesh of scene '{}' cannot be checked against the scene, whose bake input cannot be read: {}", scene.GetName(),
-					Utils::DescribeFailure(input.error()))));
-		}
-		else if (HashNavigationBakeInput(*input) != mesh->InputHash)
-		{
-			issues.push_back(Utils::MakeNavigationIssue(NavMeshStaleCode, *owner,
-				std::format("the navigation mesh of scene '{}' is stale: its static colliders, NavModifiers, NavLinks, sub-scene islands or Navigation settings changed after the bake",
-					scene.GetName())));
-		}
-		Utils::AppendNavLinkIssues(scene, placed, settings, issues.empty() ? mesh.get() : nullptr, issues);
+		if (owner.has_value())
+			Utils::AppendNavigationMeshIssues(scene, assets, layers, *owner, issues);
+		// M62: the agents, after the mesh's and the links' codes.
+		Utils::AppendNavAgentIssues(scene, owner.has_value() ? &owner->GetComponent<NavigationComponent>() : nullptr, islandWorlds, issues);
 		return issues;
 	}
 

@@ -93,6 +93,7 @@ namespace Engine {
 				PlaySessionPhase::SubScenes, // M50 (Docs/Decisions/0069-m50-island-scenes-in-one-world.md decision 3C)
 				PlaySessionPhase::SpriteAnimation,
 				PlaySessionPhase::AnimationSystem,
+				PlaySessionPhase::NavigationAgents, // M62 (Docs/Decisions/0083-m62-wildlife-crowds.md decision 3C)
 				PlaySessionPhase::PreStepTransformUpdate,
 				PlaySessionPhase::PhysicsPreStep,
 				PlaySessionPhase::PhysicsStep,

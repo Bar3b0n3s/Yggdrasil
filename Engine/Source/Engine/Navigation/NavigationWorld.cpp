@@ -14,6 +14,7 @@
 #include <DetourStatus.h>
 
 #include <algorithm>
+#include <array>
 #include <cfloat>
 #include <cmath>
 #include <cstddef>
@@ -129,6 +130,10 @@ namespace Engine {
 			dtPolyRef Ref = 0;
 			glm::vec3 Point{ 0.0f };
 		};
+
+		// MoveAlongSurface's buffer of the polygons Detour's walk visits: one more than the walk's node pool (Detour's tiny
+		// pool of 64 nodes, dtNavMeshQuery::init), so the walk never reports it too small.
+		inline constexpr size_t NavigationMoveVisitCapacity = 65;
 
 		// Read only by the queries' ENGINE_CORE_ASSERTs, which Dist compiles out.
 		[[maybe_unused]] [[nodiscard]] static bool IsNavigationQueryPosition(const glm::vec3& position)
@@ -897,6 +902,38 @@ namespace Engine {
 		result.Fraction = std::clamp(farthest, 0.0f, 1.0f);
 		result.Point = ClosestPointOnPolygon(agent, current, origin + (to - origin) * result.Fraction);
 		return result;
+	}
+
+	std::optional<glm::vec3> NavigationWorld::MoveAlongSurface(size_t agentIndex, const glm::vec3& from, const glm::vec3& to, const NavigationQueryOptions& options)
+	{
+		ENGINE_CORE_ASSERT(agentIndex < m_Agents.size(), "Navigation agent index {} of {}", agentIndex, m_Agents.size());
+		ENGINE_CORE_ASSERT(Utils::IsNavigationQueryPosition(from) && Utils::IsNavigationQueryPosition(to), "MoveAlongSurface's ends are finite and in range");
+		ENGINE_CORE_ASSERT(Utils::IsQueryOptions(options), "MoveAlongSurface's MinY is finite and in range");
+		Agent& agent = *m_Agents[agentIndex];
+		agent.Filter.SetMinY(options.MinY);
+		const std::optional<Utils::NavigationSurfacePoint> start = FindNearest(agent, from, NavigationEndpointSearchDistance);
+		if (!start.has_value())
+			return std::nullopt;
+
+		// Detour's walk keeps its polygons in its small node pool (64 nodes), so its path from the start's polygon to the end's
+		// holds at most 64 and never fills a buffer one longer: the last polygon it lists holds the end.
+		std::array<dtPolyRef, Utils::NavigationMoveVisitCapacity> visited{};
+		int visitedCount = 0;
+		float moved[3] = {};
+		const dtStatus status = agent.Query->moveAlongSurface(start->Ref, &start->Point.x, &to.x, &agent.Filter, moved, visited.data(), &visitedCount,
+			static_cast<int>(visited.size()));
+		if (dtStatusFailed(status) || visitedCount <= 0)
+			return start->Point;
+		const dtPolyRef last = visited[static_cast<size_t>(visitedCount) - 1];
+		glm::vec3 end = Utils::ToVector(moved);
+		float height = 0.0f;
+		if (dtStatusSucceed(agent.Query->getPolyHeight(last, &end.x, &height)))
+		{
+			end.y = height;
+			return end;
+		}
+		// The end lies on the polygon's boundary, where Detour's point-in-polygon test fails: its closest point.
+		return ClosestPointOnPolygon(agent, last, end);
 	}
 
 	std::optional<glm::vec3> NavigationWorld::FindRandomPoint(size_t agentIndex, Random& random, const NavigationQueryOptions& options)

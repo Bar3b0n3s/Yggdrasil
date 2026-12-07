@@ -1690,7 +1690,7 @@ All modes; Runtime|Test; pure/read.
 
 `(sounds: WorldPauseSounds?) -> ()`
 
-Pauses the world from the next fixed step on: physics and 2D physics, sprite and skeletal animation, particles and the native module's systems hold, and only behaviours whose class sets RunsWhileWorldPaused run OnFixedUpdate, OnUpdate, OnLateUpdate and tasks, while input, the UI, its OnUi callbacks, the start and destroy flushes and the transform updates run on. The world's clock (Time.GetTick, Time.GetTime) holds. sounds: Pause (the default) holds the world's voices, those of every group but Music and Ui (the Sfx and Ambience groups'), Finish lets them play on; the Music and Ui groups play on either way, so music and stingers sound under a pause menu. Not the host's session pause (play.pause), which stops every tick. It is session state, like the time scale: it lasts across Scene.Load and Scene.Reload, so call Time.ResumeWorld before loading or restarting a scene (a level's restart), or the new scene starts with its world paused. Refused during read-only evaluation.
+Pauses the world from the next fixed step on: physics and 2D physics, sprite and skeletal animation, the crowd's NavAgents, particles and the native module's systems hold, and only behaviours whose class sets RunsWhileWorldPaused run OnFixedUpdate, OnUpdate, OnLateUpdate and tasks, while input, the UI, its OnUi callbacks, the start and destroy flushes and the transform updates run on. The world's clock (Time.GetTick, Time.GetTime) holds. sounds: Pause (the default) holds the world's voices, those of every group but Music and Ui (the Sfx and Ambience groups'), Finish lets them play on; the Music and Ui groups play on either way, so music and stingers sound under a pause menu. Not the host's session pause (play.pause), which stops every tick. It is session state, like the time scale: it lasts across Scene.Load and Scene.Reload, so call Time.ResumeWorld before loading or restarting a scene (a level's restart), or the new scene starts with its world paused. Refused during read-only evaluation.
 
 All modes; Runtime|Test; mutates.
 
@@ -2780,7 +2780,7 @@ All modes; Runtime|Test; pure/read.
 
 `(self: CharacterController) -> vector`
 
-Ground normal from the last update.
+Ground normal from the last update; straight up until a controller added this tick has its character, at the next physics step.
 
 All modes; Runtime|Test; pure/read.
 
@@ -2844,7 +2844,7 @@ All modes; Runtime|Test; pure/read; setter mutates.
 
 `(self: CharacterController) -> boolean`
 
-Whether the last character update found supporting ground.
+Whether the last character update found supporting ground; false (in the air) until a controller added this tick has its character, at the next physics step.
 
 All modes; Runtime|Test; pure/read.
 
@@ -2884,7 +2884,7 @@ All modes; Runtime|Test; pure/read; setter mutates.
 
 `(self: CharacterController, velocity: vector) -> ()`
 
-Supply desired velocity for the next fixed character update.
+Supply desired velocity for the next fixed character update; a controller added this tick takes it in its character's first update, at the next physics step.
 
 All modes; Runtime|Test; mutates.
 
@@ -3450,7 +3450,7 @@ All modes; Runtime|Test; pure/read.
 
 ### Entity.GetComponent
 
-`((self: Entity, name: "Transform") -> Transform?) & ((self: Entity, name: "Static") -> Static?) & ((self: Entity, name: "SubScene") -> SubScene?) & ((self: Entity, name: "MeshRenderer") -> MeshRenderer?) & ((self: Entity, name: "Camera") -> Camera?) & ((self: Entity, name: "CameraTarget") -> CameraTarget?) & ((self: Entity, name: "CameraLayers") -> CameraLayers?) & ((self: Entity, name: "RenderLayer") -> RenderLayer?) & ((self: Entity, name: "DirectionalLight") -> DirectionalLight?) & ((self: Entity, name: "PointLight") -> PointLight?) & ((self: Entity, name: "SpotLight") -> SpotLight?) & ((self: Entity, name: "Environment") -> Environment?) & ((self: Entity, name: "Sky") -> Sky?) & ((self: Entity, name: "PostProcess") -> PostProcess?) & ((self: Entity, name: "Text") -> Text?) & ((self: Entity, name: "RigidBody") -> RigidBody?) & ((self: Entity, name: "BoxCollider") -> BoxCollider?) & ((self: Entity, name: "SphereCollider") -> SphereCollider?) & ((self: Entity, name: "CapsuleCollider") -> CapsuleCollider?) & ((self: Entity, name: "MeshCollider") -> MeshCollider?) & ((self: Entity, name: "CharacterController") -> CharacterController?) & ((self: Entity, name: "ColliderSurface") -> ColliderSurface?) & ((self: Entity, name: "MassProperties") -> MassProperties?) & ((self: Entity, name: "AudioSource") -> AudioSource?) & ((self: Entity, name: "AudioListener") -> AudioListener?) & ((self: Entity, name: "AudioSourceEffects") -> AudioSourceEffects?) & ((self: Entity, name: "AudioReverbZone") -> AudioReverbZone?) & ((self: Entity, name: "Script") -> Script?) & ((self: Entity, name: "SpriteRenderer") -> SpriteRenderer?) & ((self: Entity, name: "SpriteAnimator") -> SpriteAnimator?) & ((self: Entity, name: "PixelPerfectCamera") -> PixelPerfectCamera?) & ((self: Entity, name: "Light2D") -> Light2D?) & ((self: Entity, name: "TilemapRenderer") -> TilemapRenderer?) & ((self: Entity, name: "RigidBody2D") -> RigidBody2D?) & ((self: Entity, name: "BoxCollider2D") -> BoxCollider2D?) & ((self: Entity, name: "CircleCollider2D") -> CircleCollider2D?) & ((self: Entity, name: "PolygonCollider2D") -> PolygonCollider2D?) & ((self: Entity, name: "TilemapCollider") -> TilemapCollider?) & ((self: Entity, name: "UiCanvas") -> UiCanvas?) & ((self: Entity, name: "UiRect") -> UiRect?) & ((self: Entity, name: "UiRotation") -> UiRotation?) & ((self: Entity, name: "UiMask") -> UiMask?) & ((self: Entity, name: "UiImage") -> UiImage?) & ((self: Entity, name: "UiRawImage") -> UiRawImage?) & ((self: Entity, name: "UiText") -> UiText?) & ((self: Entity, name: "UiLayout") -> UiLayout?) & ((self: Entity, name: "UiLayoutElement") -> UiLayoutElement?) & ((self: Entity, name: "UiButton") -> UiButton?) & ((self: Entity, name: "UiToggle") -> UiToggle?) & ((self: Entity, name: "UiSlider") -> UiSlider?) & ((self: Entity, name: "UiScrollView") -> UiScrollView?) & ((self: Entity, name: "UiTextInput") -> UiTextInput?) & ((self: Entity, name: "Animator") -> Animator?) & ((self: Entity, name: "SkinnedMesh") -> SkinnedMesh?) & ((self: Entity, name: "BoneAttachment") -> BoneAttachment?) & ((self: Entity, name: "AnimatorIk") -> AnimatorIk?) & ((self: Entity, name: "ParticleEmitter") -> ParticleEmitter?) & ((self: Entity, name: "ParticleLook") -> ParticleLook?) & ((self: Entity, name: "IrradianceVolume") -> IrradianceVolume?) & ((self: Entity, name: "ReflectionProbe") -> ReflectionProbe?) & ((self: Entity, name: "PlanarReflection") -> PlanarReflection?) & ((self: Entity, name: "Terrain") -> Terrain?) & ((self: Entity, name: "TerrainCollider") -> TerrainCollider?) & ((self: Entity, name: "Foliage") -> Foliage?) & ((self: Entity, name: "MaterialParameters") -> MaterialParameters?) & ((self: Entity, name: "Fog") -> Fog?) & ((self: Entity, name: "HingeJoint") -> HingeJoint?) & ((self: Entity, name: "SliderJoint") -> SliderJoint?) & ((self: Entity, name: "DistanceJoint") -> DistanceJoint?) & ((self: Entity, name: "FixedJoint") -> FixedJoint?) & ((self: Entity, name: "WheeledVehicle") -> WheeledVehicle?) & ((self: Entity, name: "VehicleWheel") -> VehicleWheel?) & ((self: Entity, name: "RenderDistance") -> RenderDistance?) & ((self: Entity, name: "Wind") -> Wind?) & ((self: Entity, name: "Water") -> Water?) & ((self: Entity, name: "Buoyancy") -> Buoyancy?)`
+`((self: Entity, name: "Transform") -> Transform?) & ((self: Entity, name: "Static") -> Static?) & ((self: Entity, name: "SubScene") -> SubScene?) & ((self: Entity, name: "MeshRenderer") -> MeshRenderer?) & ((self: Entity, name: "Camera") -> Camera?) & ((self: Entity, name: "CameraTarget") -> CameraTarget?) & ((self: Entity, name: "CameraLayers") -> CameraLayers?) & ((self: Entity, name: "RenderLayer") -> RenderLayer?) & ((self: Entity, name: "DirectionalLight") -> DirectionalLight?) & ((self: Entity, name: "PointLight") -> PointLight?) & ((self: Entity, name: "SpotLight") -> SpotLight?) & ((self: Entity, name: "Environment") -> Environment?) & ((self: Entity, name: "Sky") -> Sky?) & ((self: Entity, name: "PostProcess") -> PostProcess?) & ((self: Entity, name: "Text") -> Text?) & ((self: Entity, name: "RigidBody") -> RigidBody?) & ((self: Entity, name: "BoxCollider") -> BoxCollider?) & ((self: Entity, name: "SphereCollider") -> SphereCollider?) & ((self: Entity, name: "CapsuleCollider") -> CapsuleCollider?) & ((self: Entity, name: "MeshCollider") -> MeshCollider?) & ((self: Entity, name: "CharacterController") -> CharacterController?) & ((self: Entity, name: "ColliderSurface") -> ColliderSurface?) & ((self: Entity, name: "MassProperties") -> MassProperties?) & ((self: Entity, name: "AudioSource") -> AudioSource?) & ((self: Entity, name: "AudioListener") -> AudioListener?) & ((self: Entity, name: "AudioSourceEffects") -> AudioSourceEffects?) & ((self: Entity, name: "AudioReverbZone") -> AudioReverbZone?) & ((self: Entity, name: "Script") -> Script?) & ((self: Entity, name: "SpriteRenderer") -> SpriteRenderer?) & ((self: Entity, name: "SpriteAnimator") -> SpriteAnimator?) & ((self: Entity, name: "PixelPerfectCamera") -> PixelPerfectCamera?) & ((self: Entity, name: "Light2D") -> Light2D?) & ((self: Entity, name: "TilemapRenderer") -> TilemapRenderer?) & ((self: Entity, name: "RigidBody2D") -> RigidBody2D?) & ((self: Entity, name: "BoxCollider2D") -> BoxCollider2D?) & ((self: Entity, name: "CircleCollider2D") -> CircleCollider2D?) & ((self: Entity, name: "PolygonCollider2D") -> PolygonCollider2D?) & ((self: Entity, name: "TilemapCollider") -> TilemapCollider?) & ((self: Entity, name: "UiCanvas") -> UiCanvas?) & ((self: Entity, name: "UiRect") -> UiRect?) & ((self: Entity, name: "UiRotation") -> UiRotation?) & ((self: Entity, name: "UiMask") -> UiMask?) & ((self: Entity, name: "UiImage") -> UiImage?) & ((self: Entity, name: "UiRawImage") -> UiRawImage?) & ((self: Entity, name: "UiText") -> UiText?) & ((self: Entity, name: "UiLayout") -> UiLayout?) & ((self: Entity, name: "UiLayoutElement") -> UiLayoutElement?) & ((self: Entity, name: "UiButton") -> UiButton?) & ((self: Entity, name: "UiToggle") -> UiToggle?) & ((self: Entity, name: "UiSlider") -> UiSlider?) & ((self: Entity, name: "UiScrollView") -> UiScrollView?) & ((self: Entity, name: "UiTextInput") -> UiTextInput?) & ((self: Entity, name: "Animator") -> Animator?) & ((self: Entity, name: "SkinnedMesh") -> SkinnedMesh?) & ((self: Entity, name: "BoneAttachment") -> BoneAttachment?) & ((self: Entity, name: "AnimatorIk") -> AnimatorIk?) & ((self: Entity, name: "ParticleEmitter") -> ParticleEmitter?) & ((self: Entity, name: "ParticleLook") -> ParticleLook?) & ((self: Entity, name: "IrradianceVolume") -> IrradianceVolume?) & ((self: Entity, name: "ReflectionProbe") -> ReflectionProbe?) & ((self: Entity, name: "PlanarReflection") -> PlanarReflection?) & ((self: Entity, name: "Terrain") -> Terrain?) & ((self: Entity, name: "TerrainCollider") -> TerrainCollider?) & ((self: Entity, name: "Foliage") -> Foliage?) & ((self: Entity, name: "MaterialParameters") -> MaterialParameters?) & ((self: Entity, name: "Fog") -> Fog?) & ((self: Entity, name: "NavAgent") -> NavAgent?) & ((self: Entity, name: "NavObstacle") -> NavObstacle?) & ((self: Entity, name: "HingeJoint") -> HingeJoint?) & ((self: Entity, name: "SliderJoint") -> SliderJoint?) & ((self: Entity, name: "DistanceJoint") -> DistanceJoint?) & ((self: Entity, name: "FixedJoint") -> FixedJoint?) & ((self: Entity, name: "WheeledVehicle") -> WheeledVehicle?) & ((self: Entity, name: "VehicleWheel") -> VehicleWheel?) & ((self: Entity, name: "RenderDistance") -> RenderDistance?) & ((self: Entity, name: "Wind") -> Wind?) & ((self: Entity, name: "Water") -> Water?) & ((self: Entity, name: "Buoyancy") -> Buoyancy?)`
 
 Get a component proxy, or nil when absent.
 
@@ -3607,6 +3607,22 @@ All modes; Runtime|Test; pure/read.
 The entity name; a written name is UTF-8 without NUL and at most 256 bytes.
 
 All modes; Runtime|Test; pure/read; setter mutates.
+
+### Entity.NavAgent
+
+`NavAgent?`
+
+The entity's NavAgent component, or nil when absent.
+
+All modes; Runtime|Test; pure/read.
+
+### Entity.NavObstacle
+
+`NavObstacle?`
+
+The entity's NavObstacle component, or nil when absent.
+
+All modes; Runtime|Test; pure/read.
 
 ### Entity.ParticleEmitter
 
@@ -4741,6 +4757,126 @@ All modes; Runtime|Test; mutates.
 `boolean`
 
 Whether the mesh is drawn at all.
+
+All modes; Runtime|Test; pure/read; setter mutates.
+
+## NavAgent
+
+An agent of the crowd: each tick the engine avoids every other agent and NavObstacle at DesiredVelocity, moves the entity by Move and writes Velocity.
+
+### NavAgent.AgentType
+
+`string`
+
+The Navigation component's agent type whose mesh an Engine agent walks and whose height (and radius when Radius is 0) it takes; empty: the mesh's first. A value a script writes holds at most 4096 bytes of text.
+
+All modes; Runtime|Test; pure/read; setter mutates.
+
+### NavAgent.Avoidance
+
+`boolean`
+
+Whether the agent avoids the others; false walks DesiredVelocity through the crowd, its neighbours taking the whole avoidance.
+
+All modes; Runtime|Test; pure/read; setter mutates.
+
+### NavAgent.DesiredVelocity
+
+`vector`
+
+The velocity the script wants, in metres per second (toward its path's next corner); its horizontal part is avoided with.
+
+All modes; Runtime|Test; pure/read; setter mutates.
+
+### NavAgent.MaxAcceleration
+
+`number`
+
+How fast the agent's velocity changes, in metres per second squared.
+
+All modes; Runtime|Test; pure/read; setter mutates.
+
+### NavAgent.MaxSpeed
+
+`number`
+
+The fastest the agent moves, in metres per second.
+
+All modes; Runtime|Test; pure/read; setter mutates.
+
+### NavAgent.MinY
+
+`number`
+
+An Engine agent never enters the mesh where its surface dips below this height, in metres (a tide's water line).
+
+All modes; Runtime|Test; pure/read; setter mutates.
+
+### NavAgent.Move
+
+`NavAgentMove`
+
+How the engine moves the agent: along the mesh, through its CharacterController, or not at all.
+
+All modes; Runtime|Test; pure/read; setter mutates.
+
+### NavAgent.Priority
+
+`number`
+
+Of two neighbours the one of lower Priority takes the whole avoidance; equals take half each.
+
+All modes; Runtime|Test; pure/read; setter mutates.
+
+### NavAgent.Radius
+
+`number`
+
+The agent's radius in the crowd, in metres; 0 takes its agent type's (0.5 m without one).
+
+All modes; Runtime|Test; pure/read; setter mutates.
+
+### NavAgent.Velocity
+
+`vector`
+
+The horizontal velocity the engine gave the agent at the last tick, in metres per second; written by the engine only.
+
+All modes; Runtime|Test; pure/read.
+
+## NavObstacle
+
+A cylinder or box that every NavAgent avoids and Navigation.FindPath {AroundObstacles = true} routes round; it never changes the navigation mesh.
+
+### NavObstacle.HalfExtents
+
+`vector`
+
+Half the box's size along the entity's axes, in metres; the entity's scale applies and its rotation's yaw turns it.
+
+All modes; Runtime|Test; pure/read; setter mutates.
+
+### NavObstacle.Height
+
+`number`
+
+The cylinder's height, centred on the entity, in metres.
+
+All modes; Runtime|Test; pure/read; setter mutates.
+
+### NavObstacle.Radius
+
+`number`
+
+The cylinder's radius, in metres.
+
+All modes; Runtime|Test; pure/read; setter mutates.
+
+### NavObstacle.Shape
+
+`NavObstacleShape`
+
+A cylinder (Radius and Height) or a box (HalfExtents), centred on the entity.
 
 All modes; Runtime|Test; pure/read; setter mutates.
 
@@ -9656,6 +9792,16 @@ What a type of a game's native module is.
 
 - `Resource`: One value per play session, part of the state hash, never saved.
 
+## NavAgentMove (enum)
+
+How the engine moves a NavAgent at its avoidance velocity each tick.
+
+- `Engine`: Along its agent type's navigation mesh: the entity is placed on the mesh's surface, sliding along walls.
+
+- `Character`: Through its CharacterController: the avoidance velocity is the character's walk.
+
+- `Report`: Nowhere: the engine only writes Velocity, and the script moves the entity (a leap across a link).
+
 ## NavModifierKind
 
 What a NavModifier does to the navigation mesh inside its box.
@@ -9665,6 +9811,14 @@ What a NavModifier does to the navigation mesh inside its box.
 - `Cost`: Walkable at Cost times the distance, so paths avoid it unless no cheaper way exists.
 
 - `HeightBands`: Walkable as around it, its polygons cut along height contours every 0.25 m, so a query's MinY (a tide's line) follows the surface closely.
+
+## NavObstacleShape (enum)
+
+The shape of a NavObstacle.
+
+- `Cylinder`: Radius and Height, centred on the entity: a moving obstacle, avoided at its velocity.
+
+- `Box`: HalfExtents, centred on the entity and turned by its yaw: a parked vehicle, avoided as standing still.
 
 ## ParticleAlignment
 

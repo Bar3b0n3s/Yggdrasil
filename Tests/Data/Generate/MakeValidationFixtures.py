@@ -95,7 +95,7 @@ COMPONENT_ORDER = [
     "UiScrollView", "UiTextInput",
     "Animator", "SkinnedMesh", "BoneAttachment", "AnimatorIk", "ParticleEmitter", "ParticleLook", "IrradianceVolume",
     "ReflectionProbe", "PlanarReflection", "Terrain", "TerrainCollider", "Foliage", "MaterialParameters", "Fog",
-    "Navigation", "NavModifier", "NavLink",
+    "Navigation", "NavModifier", "NavLink", "NavAgent", "NavObstacle",
     "HingeJoint", "SliderJoint", "DistanceJoint", "FixedJoint", "WheeledVehicle", "VehicleWheel", "RenderDistance",
     "Wind", "Water", "Buoyancy", "ValidatorTarget",
     "ValidatorFollower",
@@ -1269,6 +1269,12 @@ return Script.Define("Jumper", Jumper)
                   meta("3a7e00000000001c", "Heightfield", "Heightfield"))
     item.entities.append(entity("e000000000000003", "Island", {
         "Transform": transform(), "Terrain": {"Heightfield": "3a7e00000000001c", "Layers": [{}, {"Surface": "rock"}]}}))
+
+    # M62 (Docs/Decisions/0083-m62-wildlife-crowds.md decision 3G): a Character agent without a CharacterController,
+    # which the NavigationAgents phase leaves out.
+    item = fixture("NAV_AGENT_INVALID")
+    item.entities.append(entity("e000000000000043", "Goat", {
+        "Transform": transform(), "NavAgent": {"Move": "Character"}}))
 
     return fixtures
 

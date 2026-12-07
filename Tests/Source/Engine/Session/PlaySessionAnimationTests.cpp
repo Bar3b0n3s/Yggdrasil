@@ -150,7 +150,10 @@ return Script.Define("Patrol", Patrol)
 				CHECK(FindPhase(recorder.Phases, PlaySessionPhase::ApplyInput) < animation);
 				if (mode == PlayMode::Play)
 					CHECK(FindPhase(recorder.Phases, PlaySessionPhase::Tasks) < animation);
-				CHECK(animation + 1 == FindPhase(recorder.Phases, PlaySessionPhase::PreStepTransformUpdate));
+				// M62 (Docs/Decisions/0083-m62-wildlife-crowds.md decision 7): the crowd's NavigationAgents phase (step 4d) follows it,
+				// and the transform update follows that.
+				CHECK(animation + 1 == FindPhase(recorder.Phases, PlaySessionPhase::NavigationAgents));
+				CHECK(animation + 2 == FindPhase(recorder.Phases, PlaySessionPhase::PreStepTransformUpdate));
 			}
 		}
 

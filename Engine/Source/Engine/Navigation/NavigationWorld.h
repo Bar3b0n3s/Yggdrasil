@@ -61,6 +61,30 @@ namespace Engine {
 	// The draws RandomPoint makes around a center before it settles for the drawn polygon's point nearest the center.
 	inline constexpr uint32_t MaxNavigationRandomPointAttempts = 8;
 
+	// The shape of a NavigationObstacle (M62, Docs/Decisions/0083-m62-wildlife-crowds.md decision 3B; the Scene's
+	// NavObstacleShape, which Navigation does not include).
+	enum class NavigationObstacleShape : uint8_t
+	{
+		Cylinder,
+		Box
+	};
+
+	// A run-time obstacle in world space (M62, decisions 3B and 3E; a NavObstacle as the crowd and FindPath read it): its XZ
+	// footprint and its vertical span. Every value finite.
+	struct NavigationObstacle
+	{
+		NavigationObstacleShape Shape = NavigationObstacleShape::Cylinder;
+		glm::vec2 Center{ 0.0f }; // the footprint's centre (x, z)
+		float MinY = 0.0f;        // the vertical span, MinY <= MaxY
+		float MaxY = 0.0f;
+		float Radius = 0.0f;           // Cylinder: the footprint's radius, above 0
+		glm::vec2 AxisX{ 1.0f, 0.0f }; // Box: its yawed axes in XZ, unit and perpendicular
+		glm::vec2 AxisZ{ 0.0f, 1.0f };
+		glm::vec2 HalfExtents{ 0.0f }; // Box: the footprint's half sizes along AxisX and AxisZ, above 0
+
+		bool operator==(const NavigationObstacle&) const = default;
+	};
+
 	// A query's options (M51, Docs/Decisions/0070-m51-tiled-navigation.md decision 3G; the tide): MinY, when set, leaves out
 	// every polygon whose detail surface dips below it, and an off-mesh link whose ends do, so no point or corner a query
 	// returns lies below it.
@@ -177,6 +201,14 @@ namespace Engine {
 		// NavigationEndpointSearchDistance) toward `to`'s XZ, polygon to polygon, as Detour's raycast walks: nullopt when
 		// `from` has no point on the mesh; otherwise where it ends and what blocks it (NavigationRaycast).
 		[[nodiscard]] std::optional<NavigationRaycast> Raycast(size_t agent, const glm::vec3& from, const glm::vec3& to, const NavigationQueryOptions& options = {});
+
+		// M62 (Docs/Decisions/0083-m62-wildlife-crowds.md decision 3C; the crowd's Engine move): a move along agent type
+		// `agent`'s surface from `from`'s point on the mesh (its polygon the nearest within NavigationEndpointSearchDistance
+		// that the options pass) toward `to`'s XZ, each a position within MaxNavigationCoordinate (asserted), as Detour's
+		// moveAlongSurface walks: the polygons the walk crosses the options pass, a wall stops it and the move slides along it,
+		// never across an off-mesh link. The end stands on the detail surface of the polygon it ends in (Detour's getPolyHeight;
+		// that polygon's closest point when the end lies on its boundary). nullopt when `from` has no point on the mesh.
+		[[nodiscard]] std::optional<glm::vec3> MoveAlongSurface(size_t agent, const glm::vec3& from, const glm::vec3& to, const NavigationQueryOptions& options = {});
 
 		// A random point of agent type `agent`'s surface, uniform over its polygons' area: one draw of random.NextDouble()
 		// picks the polygon (by cumulative area in polygon order, so polygons of zero area are never picked) and two of

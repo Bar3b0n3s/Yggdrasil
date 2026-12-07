@@ -12,7 +12,9 @@
 
 #include <algorithm>
 #include <cmath>
+#include <functional>
 #include <limits>
+#include <utility>
 
 // Characters in the play session (Architecture §9.6: CharacterController:Move, IsGrounded, GetGroundNormal, GetVelocity; the
 // inner body seen by sensors and raycasts; character contacts as events; M48's free moves). "Physics: trigger detects a
@@ -40,6 +42,24 @@ namespace Engine {
 			}
 		private:
 			glm::vec3 m_Velocity = glm::vec3(0.0f);
+		};
+
+		// Runs `action` in every fixed update, as a script's OnFixedUpdate.
+		class FixedAction final : public IPlaySessionObserver
+		{
+		public:
+			explicit FixedAction(std::function<void(PlaySession&, uint64_t)> action)
+				: m_Action(std::move(action))
+			{
+			}
+
+			void OnPhase(PlaySession& session, PlaySessionPhase phase, uint64_t tick) override
+			{
+				if (phase == PlaySessionPhase::FixedUpdate)
+					m_Action(session, tick);
+			}
+		private:
+			std::function<void(PlaySession&, uint64_t)> m_Action{};
 		};
 
 		// Writes "/Player"'s Transform at the start of the fixed update of tick `tick`, as a script's respawn would.
@@ -582,6 +602,65 @@ namespace Engine {
 			session->Tick();
 			CHECK(state().LastMove == CharacterMoveMode::Walk);
 			CHECK(state().Velocity.y == doctest::Approx(2.0f - 9.81f / 60.0f).epsilon(1.0e-4));
+		}
+
+		// M62 (Docs/Decisions/0083-m62-wildlife-crowds.md decision 3D; S13's first finding): a CharacterController added in the
+		// tick's fixed update has no character until that tick's PreStep makes it, and until then its queries answer as a
+		// character in the air and its move is kept for the character's first update. Before M62 both raised "has no
+		// character". An entity without a controller keeps NotFound.
+		TEST_CASE("PhysicsSystem: a CharacterController added this tick answers as a character in the air until its character exists, and its first update takes the tick's move")
+		{
+			const auto run = [](bool move)
+			{
+				Test::SceneTestFixture fixture;
+				static_cast<void>(Test::AddGround(fixture.GetScene()));
+				Entity rider = fixture.GetScene().CreateEntity("Player");
+				rider.Patch<TransformComponent>([](TransformComponent& transform)
+				{
+					transform.Translation = glm::vec3(0.0f, 0.05f, 0.0f);
+				});
+				bool answered = false;
+				const auto mount = [move, &answered](PlaySession& session, uint64_t tick)
+				{
+					if (tick != 5)
+						return;
+					Entity player = session.GetScene().FindEntityByPath("/Player");
+					player.AddComponent<CharacterControllerComponent>();
+					const Result<PhysicsCharacterState> state = session.GetPhysics().GetCharacterState(player.GetUUID());
+					REQUIRE_MESSAGE(state.has_value(), state.error().ToString());
+					CHECK_FALSE(state->IsGrounded);
+					CHECK(state->GroundNormal == glm::vec3(0.0f, 1.0f, 0.0f));
+					CHECK(state->Velocity == glm::vec3(0.0f));
+					CHECK_FALSE(state->GroundCollider.IsValid());
+					CHECK_FALSE(state->RideBody.IsValid());
+					if (move)
+						CHECK(session.GetPhysics().MoveCharacter(player.GetUUID(), glm::vec3(3.0f, 0.0f, 0.0f)).has_value());
+					answered = true;
+				};
+				FixedAction observer(mount);
+				PlaySessionSpecification specification = Test::MakePhysicsSessionSpecification(fixture);
+				specification.Observer = &observer;
+				Result<Scope<PlaySession>> started = Test::StartPhysicsSession(fixture, specification);
+				REQUIRE_MESSAGE(started.has_value(), started.error().ToString());
+				PlaySession& session = **started;
+				const UUID player = Test::GetEntityId(session.GetScene(), "/Player");
+				Test::RunTicks(session, 5);
+				const Result<PhysicsCharacterState> before = session.GetPhysics().GetCharacterState(player);
+				REQUIRE_FALSE(before.has_value());
+				CHECK(before.error().GetCode() == ErrorCode::NotFound);
+				CHECK(session.GetPhysics().MoveCharacter(player, glm::vec3(1.0f, 0.0f, 0.0f)).error().GetCode() == ErrorCode::NotFound);
+				Test::RunTicks(session, 1);
+				REQUIRE(answered);
+				// The tick's PreStep made the character, and its first update took the move.
+				const Result<PhysicsCharacterState> after = session.GetPhysics().GetCharacterState(player);
+				REQUIRE_MESSAGE(after.has_value(), after.error().ToString());
+				return std::pair(Test::GetWorldPosition(session, "/Player").x, after->Velocity.x);
+			};
+			const auto [moved, velocity] = run(true);
+			const auto [stood, still] = run(false);
+			CHECK(velocity == doctest::Approx(3.0f));
+			CHECK(still == 0.0f);
+			CHECK(moved - stood == doctest::Approx(3.0f / 60.0f).epsilon(0.05));
 		}
 	}
 

@@ -571,15 +571,24 @@ namespace Engine {
 				.Method("IsSleeping", Utils::BodyRead<&PhysicsSystem::IsSleeping>, "(self: RigidBody) -> boolean", "Whether the body is sleeping.", read)
 				.Method("WakeUp", Utils::BodyWake, "(self: RigidBody) -> ()", "Wake a sleeping body.", write);
 			api.Type("CharacterController")
-				.Method("Move", Utils::CharacterMove<CharacterMoveMode::Walk>, "(self: CharacterController, velocity: vector) -> ()", "Supply desired velocity for the next fixed character update.", write)
+				.Method("Move", Utils::CharacterMove<CharacterMoveMode::Walk>, "(self: CharacterController, velocity: vector) -> ()",
+					"Supply desired velocity for the next fixed character update; a controller added this tick takes it in its character's first "
+					"update, at the next physics step.",
+					write)
 				.Method("MoveFree", Utils::CharacterMove<CharacterMoveMode::Free>, "(self: CharacterController, velocity: vector) -> ()",
 					"Supply the velocity of the next fixed character update as a free move: in the air the character takes it whole, its vertical "
 					"part included, with no gravity and no floor sticking (swimming, climbing, gliding); grounded as the update begins (on walkable "
 					"ground and not leaving it faster than 0.1 m/s) it is Move. Call it every OnFixedUpdate; the last Move or MoveFree of a tick "
 					"wins.",
 					write)
-				.Method("IsGrounded", Utils::CharacterRead<0>, "(self: CharacterController) -> boolean", "Whether the last character update found supporting ground.", read)
-				.Method("GetGroundNormal", Utils::CharacterRead<1>, "(self: CharacterController) -> vector", "Ground normal from the last update.", read)
+				.Method("IsGrounded", Utils::CharacterRead<0>, "(self: CharacterController) -> boolean",
+					"Whether the last character update found supporting ground; false (in the air) until a controller added this tick has its "
+					"character, at the next physics step.",
+					read)
+				.Method("GetGroundNormal", Utils::CharacterRead<1>, "(self: CharacterController) -> vector",
+					"Ground normal from the last update; straight up until a controller added this tick has its character, at the next physics "
+					"step.",
+					read)
 				.Method("GetVelocity", Utils::CharacterRead<2>, "(self: CharacterController) -> vector",
 					"The velocity the last update asked for (its step velocity), not the distance it covered; off the ground, without its part "
 					"into a steep face the character touches, which the update drops.",

@@ -72,10 +72,10 @@ namespace Engine {
 	// The documented step order (§5.7), one value per phase in the order a tick runs them. A tick is one fixed step; the
 	// frame phase runs once per frame, and once per tick in lockstep and with a ManualClock (Tick()). M35
 	// (Docs/Decisions/0050-m35-pause-entity-state.md decision 2) classifies each phase as the world's or the UI's: while the
-	// world is paused the world's phases (M50's SubScenes, NativeStep, SpriteAnimation, AnimationSystem, PhysicsPreStep to
-	// Physics2DPostStep, Particles) do not run, FixedUpdate, Tasks, Update and LateUpdate run only for the behaviours that run
-	// while the world is paused, and every other phase (the UI's) runs as always; a phase added later is classified when it
-	// lands.
+	// world is paused the world's phases (M50's SubScenes, NativeStep, SpriteAnimation, AnimationSystem, M62's
+	// NavigationAgents, PhysicsPreStep to Physics2DPostStep, Particles) do not run, FixedUpdate, Tasks, Update and LateUpdate
+	// run only for the behaviours that run while the world is paused, and every other phase (the UI's) runs as always; a phase
+	// added later is classified when it lands.
 	enum class PlaySessionPhase : uint8_t
 	{
 		// Fixed step.
@@ -119,6 +119,13 @@ namespace Engine {
 								 //     applied, then every AnimatorIk solved (M57, Scene/AnimatorIk.h), every BoneAttachment placed
 								 //     on its bone (M41, Scene/BoneAttachments.h), and events delivered (M23,
 								 //     Docs/Decisions/0034-m23-contract.md decision 29); Play and Simulate
+		NavigationAgents,        // 4d: StepNavigationAgents (M62, Docs/Decisions/0083-m62-wildlife-crowds.md decision 3C;
+								 //     Session/NavigationAgents.h): every NavAgent's avoidance velocity solved among the agents and
+								 //     NavObstacles (Navigation/NavigationCrowd.h), then each moved by its Move: along its mesh
+								 //     (Transform), through its CharacterController (the tick's last MoveCharacter, which PreStep
+								 //     consumes) or not at all, its Velocity written; after the tick's scripts, native systems and
+								 //     root motion, before the transform update. A world phase, in Play and Simulate; it reads
+								 //     nothing further in a scene without an effectively enabled NavAgent
 		PreStepTransformUpdate,  // 5: TransformSystem::Update, before PhysicsSystem::PreStep
 		PhysicsPreStep,          // 5: PhysicsSystem::PreStep: create, rebuild or remove bodies; teleports; MoveKinematic (M11)
 		PhysicsStep,             // 6: PhysicsSystem::Step: PhysicsWorld::Step(fixedDt) (M11)

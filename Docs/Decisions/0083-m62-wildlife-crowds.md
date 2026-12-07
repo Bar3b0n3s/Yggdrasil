@@ -424,9 +424,108 @@ The Roadmap's M62 acceptance, each a named test or check:
 - **The ASan run** gains about 35 unit cases in the sharded run.
 - **Skerries' replays:** a goat search that ran out now goes on, which may move a replay; the session re-records it in its own session.
 
+## The W62.1 record
+
+W62.1, the agents, on `milestone/m62` over main `694b3f5f` (phase 11's plans landed on engine 0.11.0 with ADR 0079's setup).
+
+- **The components** (decision 3A) as decided, after `NavLink` (`BuiltinComponents.h`; `NavigationRegistration.cpp`, whose
+  file comment names them the category's script-visible, run-time components): 87 components in 20 categories.
+  - `NavAgentComponent` (`Scene/Components/NavAgentComponent.h`): `std::string AgentType{}`; `float Radius = 0` ([0,
+    `MaxNavAgentRadius`] = [0, 10], m); `float MaxSpeed = 3.5` ([0, `MaxNavAgentSpeed`] = [0, 100], m/s); `float
+    MaxAcceleration = 20` ([`MinNavAgentAcceleration`, `MaxNavAgentAcceleration`] = [0.1, 1,000], m/s^2); `glm::vec3
+    DesiredVelocity{0}` and `glm::vec3 Velocity{0}` (each component in [-`MaxCharacterSpeed`, `MaxCharacterSpeed`], m/s;
+    `Velocity` `ReadOnly`); `bool Avoidance = true`; `int32_t Priority = 50` ([0, `MaxNavAgentPriority`] = [0, 100]);
+    `NavAgentMove Move = Engine`; `float MinY = NavAgentNoMinY` (-1e9, the range [-1e9, 1e9], m). `AgentType` is checked by
+    `.Validate` (at most `MaxNavAgentNameLength`, 64 bytes; `.Generate` clears a longer one).
+  - `NavObstacleComponent` (`Scene/Components/NavObstacleComponent.h`): `NavObstacleShape Shape = Cylinder`; `float Radius
+    = 0.5` ([0.05, 100], m); `float Height = 2` ([0.01, 1,000], m); `glm::vec3 HalfExtents{0.5}` (each in [0.01, 1,000],
+    m).
+  - The registry enums `NavAgentMove` {Engine, Character, Report} and `NavObstacleShape` {Cylinder, Box}, registered
+    before the components.
+  - **Exact where 3A left a choice:** an agent's height is its agent type's whenever the type resolves (so a crab of an
+    explicit `Radius` still spans its type's height), else `DefaultNavAgentHeight`; its radius is `Radius` when above 0,
+    else the type's, else `DefaultNavAgentRadius`. `Velocity` takes `DesiredVelocity`'s range, and the phase clamps each
+    component it writes into it.
+- **The footprint of an obstacle** (`Scene/NavigationObstacles.{h,cpp}`, new; an addition to the files decision 8 lists,
+  in an existing module, no rule): `NavObstacleFootprint` (the entity, the shape, the world centre, the vertical span, a
+  cylinder's radius, a box's yaw axes and scaled half extents), `GetNavObstacleFootprint` and `CollectNavObstacles` (the
+  NavObstacles of effectively enabled entities without a `NavAgent`, in canonical order, a non-finite footprint or a zero
+  world scale left out; it returns the holders visited). Scene does not include Navigation, so the crowd, `FindPath`'s
+  detour (W62.2) and the navigation view (W62.2) each read the footprint there and make their own value; the box's yaw
+  axes are NavModifier's (`NavigationBakeInput.cpp`'s `MakeModifier`).
+- **The solver** (decision 3B; `Navigation/NavigationCrowd.{h,cpp}`, new), the value types frozen at this checkpoint:
+  `NavigationObstacleShape` {Cylinder, Box} and `NavigationObstacle` {Shape, Center (XZ), MinY, MaxY, Radius, AxisX,
+  AxisZ, HalfExtents} in `NavigationWorld.h` (FindPath's `Obstacles` in W62.2 takes the same type);
+  `NavigationCrowdAgent` {Entity, Position (XZ), BaseY, Height, Radius, Velocity, DesiredVelocity, MaxSpeed,
+  MaxAcceleration, Priority, Avoidance, Moves}, `NavigationCrowdObstacle` {Entity, Shape, Velocity},
+  `NavigationCrowdResult` {Velocity, Candidate} and `SolveNavigationCrowd(agents, obstacles, deltaTime, results)`; the
+  constants of 3B in `NavigationCrowd.h`.
+  - Neighbours through a grid of (cell z, cell x, index) entries sorted once, each cell a range; the cell is the largest
+    reach (`GetReach` with the largest radius), so every neighbour lies in the 3 x 3 cells. A box counts when the agent's
+    distance to its outline is below `MaxSpeed` x `NavAgentTimeHorizon` plus its radius (at most 30 m); its lines are
+    ordered by the box's UUID. The program, its infeasible branch (the least violation of the worst line, the boxes'
+    lines held) and the fallbacks as 3B; the X rule's line, when a pair is coincident or w is zero, makes up w's part
+    along the axis to r / dt.
+  - **Departure: overlapping agents share equally.** Two agents that already overlap take half the avoidance each
+    whatever their priorities (all of it against one without `Avoidance` or one that does not move), and the separation
+    pushes each pair half its overlap each whatever their priorities. Decision 3B split both by priority. Reason, measured
+    on the digest case's sixty agents with priorities 40, 50 and 60 mixed: with priority shares two agents of higher
+    priority, which ignore a lower one, pressed it between them, its pushes cancelled, and pairs overlapped by up to
+    0.149 m for 114 ticks (0.086 m at an unlimited acceleration); with equal shares in the overlapping case and the
+    separation, 1.1 mm for one tick (2.8 mm, seven ticks, unlimited). Equal priorities, the crabs of a beach, never came
+    within 1 micrometre of overlapping either way. Priority still decides the avoidance of agents apart, as 3B says.
+    The residual millimetres of unequal priorities are an accepted limit, in Backlog §6's crowd row, which W62.1 adds with decision 1's accepted limits of the crowd and the refused controller's (W62.3 adds the pool's and the detour's).
+- **`NavigationWorld::MoveAlongSurface(agent, from, to, options)`** (3C): `FindNearest` under the options' `MinY` (the
+  start's polygon within `NavigationEndpointSearchDistance`), Detour's `moveAlongSurface` with the agent type's filter
+  and a visited buffer of 65 (one more than Detour's tiny node pool, so it is never reported too small), then
+  `getPolyHeight` on the last visited polygon, or that polygon's closest point when the end lies on its boundary;
+  nullopt without a start polygon; the start's point when Detour fails.
+- **The phase** (3C): `PlaySessionPhase::NavigationAgents` (4d) after `AnimationSystem`, inside the world block after
+  `state.Animation->Step(worldStep)`, with a `PlaySession::NavigationAgents` profile zone; the name table and the world
+  phases' comments (`PlaySession.h:72-78`, `PlaySession.cpp`'s world pause) take it. Its pass is
+  `StepNavigationAgents(scene, navigation, physics, deltaTime)` (`Session/NavigationAgents.{h,cpp}`), stateless (no
+  `State` member). Exact:
+  - the live guard is the `NavAgent` view's emptiness (nothing visited); then the holders are collected and counted, and
+    an agent is read when its entity is valid and not `HierarchyDisabledTag`'s; with none such the pass returns before
+    the obstacles;
+  - an agent **sits out** (no move, no neighbour, `Velocity` zero) when it is a `Character` agent without a
+    `CharacterController` or its world position is not finite or beyond `MaxNavigationCoordinate`;
+  - an `Engine` agent whose agent type the navigation lacks (or without a navigation) is solved as not moving
+    (`Moves` false) and stands; one whose `MoveAlongSurface` finds no start polygon stands; both write `Velocity` zero;
+  - `MinY` reaches the query only above `NavAgentNoMinY`; a position whose bits do not change is not written;
+    `Velocity` is written only when its bits change; a `Character` agent whose `MoveCharacter` the physics refuses stands
+    (`Velocity` zero).
+  - `Time.PauseWorld`'s description names the crowd among what the world pause holds.
+- **S13's controller added this tick** (3D): `PhysicsSystem::State::AwaitsCharacter(entity)` (present, holding a
+  `CharacterController`, no character in `Characters`); `GetCharacterState` returns the default `PhysicsCharacterState`
+  for it and `MoveCharacter` stores the move, as decided; `PhysicsSystem.h`'s two comments, the three binding
+  descriptions (`Move`, `IsGrounded`, `GetGroundNormal`), Architecture §9.6 and the recipe's two lines
+  (`characters-and-input.md`, step 2's seated path and the crowd's seated agent, step 3's first update).
+- **`NAV_AGENT_INVALID`** (3G), the 98th code, after `TERRAIN_SURFACE_UNUSED` in both tables, `NavAgentDiagnosticCodes`
+  (1) after `NavLinkDiagnosticCodes`: `FindNavigationSceneIssues` now reads the agents whether or not the scene holds a
+  `Navigation` (the mesh's and the links' checks moved, unchanged, into `AppendNavigationMeshIssues`) and appends one
+  finding an agent after the links' codes, its causes and fields as 3G (an obstacle on the agent's entity: component
+  `NavObstacle`, no field). An island's check is the new parameter `NavAgentWorldCheck` (need, agent type) -> how the
+  worlds lack it, which `CheckNavigation` builds from `FindLackingWorlds` over the worlds' new
+  `IslandWorld::NavAgentTypes` (the agent types of the Navigation their bake reads, `FindNavAgentTypes`). The fixture (a
+  `Character` agent without a controller), the `validation-codes` row and §13.7's sentence.
+- **Tests** (unit, Debug): the Acceptance's eight `NavigationCrowd` cases (`Tests/Source/Engine/Navigation/
+  NavigationCrowdTests.cpp`; the priority case also proves the departure), the two `MoveAlongSurface` cases
+  (`NavigationWorldSurfaceTests.cpp`, beside `NavigationWorldTests.cpp`), the six `NavigationAgents` and phase cases
+  (`Tests/Source/Engine/Session/NavigationAgentsTests.cpp`; the live guard reuses the scene and the hashes pinned before
+  M62 by "PlaySession: a scene without the animation components gains no pose and hashes as at the contract"), the two
+  S13 regression cases (`PhysicsSystemCharactersTests.cpp`, `Bindings/PhysicsTests.cpp`), and the validation case
+  (`ProjectValidatorSubSceneTests.cpp`, beside the island helpers). Amended in place, none weakened: the seven phase-list
+  cases of decision 7 and `BuiltinComponentsTests.cpp`'s count and list; `ProjectValidatorTests.cpp`'s count and order
+  lines.
+- **Left for W62.2 and W62.3:** the goat round the parked box ("NavigationAgents: a goat agent walks round a parked box
+  obstacle to its goal behind it") needs W62.2's `AroundObstacles`; the seeds and fuzz families are W62.2's; FeatureTest's
+  coverage of the two components (gates 1, 1b, 2, 4 and 7 red for them until W62.3's scaffolds) and the generated
+  references' component pages are regenerated here.
+
 ## Before milestone completion
 
-- [ ] W62.1 committed; [ ] the lead's review pass taken and every finding fixed.
+- [x] W62.1 committed; [ ] the lead's review pass taken and every finding fixed.
 - [ ] W62.2 committed; [ ] the lead's review pass taken and every finding fixed.
 - [ ] W62.3 committed; [ ] the lead's review pass taken and every finding fixed.
 - [ ] The landing: first in phase 11's batch (M62, M63, M60, M59, M61), the merge review's findings fixed, FeatureTest regenerated, every golden byte-identical against main's build, `CI.py --require-clang-cl` green, main fast-forwarded and pushed.
