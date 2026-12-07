@@ -22,6 +22,13 @@ then a --renderer none editor measures:
     world past 1,700 m): navigation.bake of a generated scene (Assets/Perf/NavigationBake1600m.scene), a 1.6 km x 0.4 km
     floor of static boxes with 200 pillars on it, at 0.2 m cells for two agent types (256 tiles each), its wall-clock
     seconds once; budget 300 s, half the call's 600 s timeout (measured at 0.8 s for 512 tiles, W51.3);
+  - navigation/Crowd200/tickMs (M62, Docs/Decisions/0083-m62-wildlife-crowds.md decision 3I; Skerries' brief S14,
+    dozens of crabs scattering and goats round a parked buggy): the baked Assets/Scenes/NavigationCrowd.scene saved as a
+    copy without its crabs, herd, Watcher and Stray, with 200 Engine NavAgents of the Crab agent type and no script in
+    two groups of 10 x 10 that walk through each other along X at 2 m/s while MoveY walks the Cartographer's cylinder
+    NavObstacle across them along +Z; in a lockstep session, the play.step time per tick of 8 calls of 30 ticks with
+    render "None", after a warm-up, all 200 moving through the crowd's avoidance, separation and surface moves; budget
+    3.0 ms;
   - replay/Determinism/tickMs: Assets/Tests/Replays/Determinism.replay replayed 3 times;
 and (M32, Docs/Decisions/0047-m32-fog-ssr.md Acceptance 5 and 6; the "look" part) a --headless-game-view editor whose
 game view renders at 1920 x 1080 measures, over LOOK_SAMPLES samples each (a GPU sample: below), the GPU time fog adds
@@ -255,6 +262,17 @@ NAVIGATION_METRIC = "navigation/150Agents/tickMs"
 NAVIGATION_BAKE_METRIC = "navigation/Bake1600m/seconds"
 NAVIGATION_BAKE_SCENE = "Assets/Perf/NavigationBake1600m.scene"
 NAVIGATION_BAKE_TIMEOUT_SECONDS = 600.0
+# M62 (Docs/Decisions/0083-m62-wildlife-crowds.md decision 3I): 200 crowd agents crossing on a copy of FeatureTest's
+# NavigationCrowd.scene, whose own agents are left out.
+NAVIGATION_CROWD_METRIC = "navigation/Crowd200/tickMs"
+NAVIGATION_CROWD_SCENE = "Assets/Scenes/NavigationCrowd.scene"
+NAVIGATION_CROWD_PERF_SCENE = "Assets/Scenes/PerfNavigationCrowd200.scene"  # beside the scene it copies
+NAVIGATION_CROWD_REMOVED = ("/Crabs", "/Herd", "/Watcher", "/Stray")
+NAVIGATION_CROWD_GROUP = 10  # each group's agents a side
+NAVIGATION_CROWD_SPACING = 0.7  # metres between two neighbours of a group, more than two Crab radii (0.4 m)
+NAVIGATION_CROWD_GAP = 4.0  # metres between the two groups' fronts along X
+NAVIGATION_CROWD_SPEED = 2.0  # metres per second, each group toward the other
+NAVIGATION_CROWD_CARTOGRAPHER = [0.0, 0.05, -10.0]  # its start: MoveY walks it along +Z through the crossing
 CAPTURE_PARTS = ("playCopy", "scenes", "navigation", "replay", "look", "staticScenery", "water", "subScenes", "foliage",
                  "audio", "animation", "terrain")
 # M57 (Docs/Decisions/0077-m57-ik-and-additive-layers.md decision 3L; phase 10's ledger: the part animation, after the
@@ -1644,6 +1662,36 @@ class Capture:
         tiles = [int(agent.get("tiles", 0)) for agent in baked.get("agents", []) if isinstance(agent, dict)]
         self.console.print(f"  {NAVIGATION_BAKE_METRIC}: {seconds:.1f} s for {sum(tiles)} tiles")
 
+    def navigation_crowd(self, client: Any) -> None:
+        """navigation/Crowd200/tickMs (module docstring); an engine error makes it a warning."""
+        playing = False
+        crossing = [{"tick": 0, "type": "Action", "name": "MoveY", "value": -1.0}]
+        try:
+            self.call(client, "scene.open", {"path": NAVIGATION_CROWD_SCENE, "discardChanges": True},
+                      timeout=STEP_TIMEOUT_SECONDS)
+            self.call(client, "scene.save", {"path": NAVIGATION_CROWD_PERF_SCENE})
+            self.call(client, "edit.batch", {"label": "Perf: 200 crowd agents", "ops": navigation_crowd_ops()},
+                      timeout=STEP_TIMEOUT_SECONDS)
+            self.call(client, "scene.save", {})
+            self.call(client, "play.start", {"lockstep": True})
+            playing = True
+            self.call(client, "play.step", {"ticks": WARM_UP_TICKS, "render": "None", "input": crossing},
+                      timeout=STEP_TIMEOUT_SECONDS)
+            metric = perf.summarize(NAVIGATION_CROWD_METRIC, "ms", self.step_chunks(client, "None"))
+        except (self.engine_client.EngineError, ValueError) as error:
+            engine_error = isinstance(error, self.engine_client.EngineError)
+            detail = f"{error.method}: {error.detail}" if engine_error else str(error)
+            self.warnings.append(f"{NAVIGATION_CROWD_METRIC}: {detail}; not captured")
+            return
+        finally:
+            if playing:
+                try:
+                    self.call(client, "play.stop", {})
+                except self.engine_client.EngineError as error:
+                    self.warnings.append(f"{NAVIGATION_CROWD_METRIC}: play.stop failed: {error.detail}")
+        self.metrics.append(metric)
+        self.console.print(f"  {NAVIGATION_CROWD_METRIC}: median {metric.median:.3f} ms per tick")
+
     def water(self, client: Any) -> None:
         """water/Buoyancy64/tickMs (module docstring); an engine error makes it a warning."""
         ops = water_buoyancy_ops()
@@ -2199,6 +2247,30 @@ def navigation_bake_ops() -> list[dict[str, Any]]:
     return ops
 
 
+def navigation_crowd_ops() -> list[dict[str, Any]]:
+    """navigation/Crowd200/tickMs's edit.batch ops on the copy of NavigationCrowd.scene (module docstring): its agents'
+    entities destroyed, the Cartographer moved to its start, then the two groups of NAVIGATION_CROWD_GROUP x
+    NAVIGATION_CROWD_GROUP Crab agents, the west one walking +X and the east one -X, each centred on Z = 0."""
+    start = {"Transform": {"Translation": NAVIGATION_CROWD_CARTOGRAPHER}}
+    ops: list[dict[str, Any]] = [{"method": "entity.destroy", "params": {"entities": list(NAVIGATION_CROWD_REMOVED)}},
+                                 {"method": "entity.update",
+                                  "params": {"entity": "/Cartographer", "components": start}}]
+    depth = NAVIGATION_CROWD_SPACING * (NAVIGATION_CROWD_GROUP - 1)
+    for group, direction in (("West", 1.0), ("East", -1.0)):
+        front = -direction * NAVIGATION_CROWD_GAP / 2.0
+        for column in range(NAVIGATION_CROWD_GROUP):
+            for row in range(NAVIGATION_CROWD_GROUP):
+                x = front - direction * NAVIGATION_CROWD_SPACING * column
+                z = -depth / 2.0 + NAVIGATION_CROWD_SPACING * row
+                agent = {"AgentType": "Crab", "MaxSpeed": NAVIGATION_CROWD_SPEED,
+                         "DesiredVelocity": [direction * NAVIGATION_CROWD_SPEED, 0.0, 0.0]}
+                ops.append({"method": "entity.create",
+                            "params": {"name": f"Perf{group}{column}{row}",
+                                       "components": {"Transform": {"Translation": [round(x, 4), 0.0, round(z, 4)]},
+                                                      "NavAgent": agent}}})
+    return ops
+
+
 def water_buoyancy_ops() -> list[dict[str, Any]]:
     """The edit.batch ops of water/Buoyancy64/tickMs's scene: an Ocean with a three-wave swell, then WATER_BOATS Dynamic
     400 kg boats on an 8-column grid 6 m apart, each with a Buoyancy and four 1 m x 0.6 m x 0.8 m box pontoons on child
@@ -2713,6 +2785,7 @@ def capture_perf(config: str, output: Path, gpu_optional: bool, console: Console
                 if "navigation" in parts:
                     capture.navigation(client)
                     capture.navigation_bake(client)
+                    capture.navigation_crowd(client)
                 if "replay" in parts:
                     capture.replay(client)
                 if "water" in parts:

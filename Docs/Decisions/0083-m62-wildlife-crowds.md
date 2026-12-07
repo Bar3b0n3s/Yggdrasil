@@ -658,11 +658,79 @@ departures accepted. Every finding is fixed in one pass, in the commit before W6
 8. **nit:** `ClosestPoint`, `Raycast` and `RandomPoint` answer an unknown or a non-string options key with "expected the
    NavigationQueryOptions key MinY", `FindPath` with "MinY or AroundObstacles".
 
+## The W62.3 record
+
+W62.3, coverage, tools and documents, on the W62.2 review's fixes.
+
+- **FeatureTest** (decision 3J; IdSeeds 5901 and 5902, listed before `Suites.jsonl` in `Scaffold/Scaffolds.json`, the
+  first of phase 11's): 143 scaffolds, 142 suites, 40 replays and 136 scenes.
+  - **`NavigationCrowd.jsonl`** makes `NavigationCrowd.scene`: a 56 m x 40 m `Strand` (top at y = 0) and a `Beach`
+    sloping 10 degrees into the sea on its +Z side under a `HeightBands` `NavModifier` `Tide`; a `Navigation` of two
+    agent types, `Crab` (0.2 m, 0.4 m tall, 0.2 m steps) and `Goat` (0.35 m, 1.2 m tall, 0.4 m steps), 0.25 m cells,
+    `Layers` `["Default"]`, baked by `navigation.bake`. Then, after the bake: the `Cartographer` (a `CharacterController`
+    with a `Cylinder` `NavObstacle` of radius 0.45 m and height 3 m, `Cartographer.luau`: `MoveX` walks it along +X and
+    `MoveY` along -Z at 3 m/s); sixty crabs under `/Crabs` (6 x 10, 1.1 m apart round the origin; `Engine` agents of
+    `Crab`, `MaxSpeed` 4, `MaxAcceleration` 30, `MinY` -0.75, `CrabFlee.luau`: within 4 m of the Cartographer each wants
+    to run straight away from it at its `MaxSpeed`, else to stand, and a standing crab writes nothing); a herd under
+    `/Herd`, `Goat`, `Kid` and `Nanny` (`Character` agents of `Goat`, `Radius` 0.4, `MaxSpeed` 2.5, `Priority` 60, each
+    with a 1.2 m `CharacterController`, `HerdGoat.luau`: every 32 steps until it arrives it plans to its `Goal`, 18 to
+    21 m away behind the Buggy, with `FindPath {AroundObstacles = true}` and steers toward the next corner); the `Buggy`,
+    a `Static` body on the `Track` layer with a box collider and a `Box` `NavObstacle` (1.2 x 0.75 x 2 m half extents)
+    across the herd's way; the `Watcher` (`Report`, `DesiredVelocity` (1.5, 0, 0), `MaxAcceleration` 4) and the `Stray`
+    (a crab without `Avoidance`, `Priority` 20). **Exact where 3J left it:** the Buggy's body stays out of the mesh by
+    the `Navigation`'s `Layers` (the bake reads Static bodies, so a parked vehicle on the bake's layer would be baked in
+    and the detour never tried); a parked vehicle is placed after the bake, as a game parks it.
+  - **Its suite `NavigationCrowd`** (`Isolation` Case; Editor, Release and Dist), four cases: every field of both proxies
+    read and written through `Entity.NavAgent`, `Entity.NavObstacle` and `GetComponent`, an enum value and a non-finite
+    `MaxSpeed` refused, `Velocity` read only (gates 2 and 4); the sixty crabs scattering from the walking Cartographer
+    over 600 ticks, no two closer than the sum of their radii less 1 mm at any tick, none below the tide, at least ten
+    moved a metre; the goat's plain path crossing the Buggy and its `AroundObstacles` path complete, not cut, with no
+    crossing and clear of the box, then the goat walking it to its goal (515 ticks in the trial), never inside the box
+    (the W62.2 review's follow-up 1: the suite proves the route, not only the avoidance); the Watcher's `Velocity`
+    turning toward 1.5 m/s while it stands, and the Stray walking its desired 1 m/s straight.
+  - **`NavigationCrowdReplay.jsonl`** writes the recording suite `Record.NavigationCrowd` (`Modes: ["Editor"]`) and
+    records `NavigationCrowd.replay` with `test.run {filter, record, expect}` (701 ticks; `FinalStateHash`
+    `82238a4f773590fa`, the same as the trial's Debug recording before the review's fixes): `MoveX` from tick 10,
+    `MoveY` from tick 410, both released at tick 470; its expect at tick 690 checks the Cartographer past x = 4, the goat
+    arrived and at least ten crabs out of their block. It fails without its input at its first checkpoint (tick 60).
+  - **`Scaffold/Scripting.jsonl`** extends `Api/CharacterController.test.luau` with "a controller added this tick answers
+    as in the air and its first update takes the tick's Move" (a `Mount` created and given a controller in the case's
+    step, then `Move` (2, 0, 0) read back as its velocity a tick later).
+  - `Suites.jsonl`'s settings line lists the two suites after `TerrainIslands`' pair. `Navigation.replay` and
+    `NavigationLinks.replay` are byte-identical (`Scaffold.py --check`).
+- **Python** (3K): `Tests/Automation/test_navigation.py`'s `NavigationCrowdTests`: two head-on agents and a Report heron
+  made through `edit.batch` beside a parked box, every tick of a 480-tick lockstep play read for the agents' distance
+  (never below 0.7 m less 1 mm), `entity.get`'s `Velocity` and `entity.update`'s refusal of it; `NAV_AGENT_INVALID` on a
+  `Character` agent without a controller, gone with one; and, with `require_gpu()`, the view's capture with the crowd
+  differing from one without it.
+- **Perf** (3I): `navigation/Crowd200/tickMs`, budget 3.0 ms, the last entry of `BUDGETS` (the first of phase 11's), in
+  the `navigation` part after `navigation/Bake1600m/seconds` (`navigation_crowd`, `navigation_crowd_ops`): the copy of
+  `NavigationCrowd.scene` without `/Crabs`, `/Herd`, `/Watcher` and `/Stray`, two groups of 10 x 10 scriptless `Crab`
+  agents 0.7 m apart, their fronts 4 m apart, walking through each other at 2 m/s, and the Cartographer moved to
+  (0, 0.05, -10) and walked along +Z by `MoveY` from the warm-up's first tick. **Measured: 1.778 ms** (median of 8 x 30
+  ticks, Release, `w623-gpu-perf.log`), so the budget is no longer UNVERIFIED. Two `test_perf.py` cases (the ops, the
+  calls and the failure path).
+- **Documents** (3L): Architecture §3's Navigation row, §6.13 (the queries' phase sentence, the view's crowd, "The crowd"),
+  §15.5's `NavigationCrowd.scene` row; the Roadmap's avoidance sentence (departure 1 of W62.1); Backlog §1's M62 row
+  (its landed note, without a date: the landing's), §2's navigation row closed for what M62 built ("through float
+  arithmetic and square roots", not "through DetMath": the W62.2 review's follow-up 3), §6's tile row and the crowd's
+  row (the lead's note on reciprocity across reaches); luau-gameplay `navigation.md` (the queries' four values and the
+  pool, "The crowd" with the `Goat.luau` steering fence `DocExamples` checks, "Obstacles in paths", the view),
+  game-building `navigation.md` ("Crowds": a crab beach, a herd, a parked vehicle) and game-debugging `SKILL.md`'s line
+  "An agent stands still" (228 bytes; the skill 47,254 bytes, "fits inline" passing). The generated references hold no
+  W62.3 change.
+- **The lead's notes:** "NavigationCrowd: sixty agents scattering ..." passes in a Release unit run
+  (`w623-unit-release-digest.log`); the reciprocity sentence is in Backlog §6's crowd row.
+- **Runs** (logs in `bin/Reviews/P11/scratch/M62-builder/`, `w623-*`): the engine-asset bake, `Scaffold.py` and
+  `Scaffold.py --check` (byte-identical); the Debug feature suite (598 cases, gates 1, 1b, 2, 3, 4 and 9 green;
+  Projects/FeatureTest unchanged); the automation suite filtered to `test_navigation` and `test_perf` (57 tests,
+  `--require-gpu`); Perf's navigation part; Lint; Format.
+
 ## Before milestone completion
 
 - [x] W62.1 committed; [x] the lead's review pass taken and every finding fixed.
 - [x] W62.2 committed; [x] the lead's review pass taken and every finding fixed.
-- [ ] W62.3 committed; [ ] the lead's review pass taken and every finding fixed.
+- [x] W62.3 committed; [ ] the lead's review pass taken and every finding fixed.
 - [ ] The landing: first in phase 11's batch (M62, M63, M60, M59, M61), the merge review's findings fixed, FeatureTest regenerated, every golden byte-identical against main's build, `CI.py --require-clang-cl` green, main fast-forwarded and pushed.
 - [ ] Architecture, the Roadmap, the skills, the Backlog (§1, §2, §6) and the generated references describe what landed.
 - [ ] S14 part 2's "How the game will check it" and S13's two findings met in the cases, suites and metrics above, and reported to the Skerries session through the product owner, with the corrections above.

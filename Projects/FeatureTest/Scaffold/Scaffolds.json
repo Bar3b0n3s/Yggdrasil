@@ -843,6 +843,16 @@
 			]
 		},
 		{
+			"File": "NavigationCrowd.jsonl",
+			"IdSeed": 5901,
+			"Renderer": "none"
+		},
+		{
+			"File": "NavigationCrowdReplay.jsonl",
+			"IdSeed": 5902,
+			"Renderer": "none"
+		},
+		{
 			"File": "Suites.jsonl",
 			"IdSeed": 1515,
 			"Renderer": "none"
