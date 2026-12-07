@@ -50,8 +50,12 @@ like every other waiting run. While it waits, the launcher's current activity (A
 lock, its holder's pid, worktree and command and the earlier requests queued for it, when the wait began and its
 bound), which the server's progress notifications carry to the client with the seconds waited
 counted when each is sent (server.py, "Progress"); the bridge's log gets the same report when the wait starts, when the
-holder changes and every locks.REPORT_SECONDS. A wait lasts at most the launcher's lock_wait_seconds (LOCK_WAIT_SECONDS
-by default); then the launch fails with LockUnavailable naming the holder, and no editor is spawned. A launch whose tool
+holder changes and every locks.REPORT_SECONDS. A wait lasts at most its bound (Launcher.lock_wait_bound): the
+launcher's progress_lock_wait_seconds (PROGRESS_LOCK_WAIT_SECONDS, the scripts' lock timeout, by default) when the
+launch's tool call carries a progress token, so the server's progress notifications keep the client waiting, and its
+lock_wait_seconds (LOCK_WAIT_SECONDS by default) when it carries none (Docs/Decisions/0079-phase-11-setup-follow-ups.md
+decision 1 item 6, the p11s-tools record); then the launch fails with LockUnavailable naming the holder, and no editor
+is spawned. Either way the wait keeps its one place in the GPU lock's queue to its end. A launch whose tool
 call the client cancels (the server sets the call's cancel event) ends its wait at the next try and raises
 LaunchCancelled: it spawns nothing, and a lock it took as the call was cancelled is released again (a hold under an
 ancestor's releases nothing of that hold), so the bridge is free for the next call at once
@@ -77,11 +81,16 @@ from Lib import locks
 ALREADY_OPEN_HINT = "enable Allow AI automation in the editor's Automation panel, then call editor_attach"
 PROJECT_FILE_EXTENSION = ".eproj"
 RENDERERS = ("vulkan", "none")
-# How long editor_launch waits for a running gate or GPU run before it fails naming the holder: 25 min, below the
-# 30 min (1,800 s) a Claude Code client waits for a tool call that sends it nothing, so a client that asks for no
-# progress notifications still receives the LockUnavailable that names the holder (Docs/Decisions/
-# 0036-m25-tetris-pixel-art.md, friction F14).
+# How long editor_launch waits for a running gate or GPU run before it fails naming the holder, when its tool call
+# carries no progress token: 25 min, below the 30 min (1,800 s) a Claude Code client waits for a tool call that sends it
+# nothing, so a client that asks for no progress notifications still receives the LockUnavailable that names the holder
+# (Docs/Decisions/0036-m25-tetris-pixel-art.md, friction F14).
 LOCK_WAIT_SECONDS = 1500.0
+# The same bound for a call that carries a progress token: the scripts' lock timeout (locks.DEFAULT_WAIT_SECONDS, 3 h),
+# since the server's progress notifications, every 30 s, keep such a client waiting past its 30 min, as a 41-minute
+# test_run through the bridge showed (Skerries' brief S20; Docs/Decisions/0079-phase-11-setup-follow-ups.md decision 1
+# item 6, the p11s-tools record).
+PROGRESS_LOCK_WAIT_SECONDS = locks.DEFAULT_WAIT_SECONDS
 # How long a launch's wait for a machine-wide lock pauses between two no-wait tries of it (locks' own poll interval),
 # and so the longest it keeps waiting once its tool call is cancelled, besides one try's settle polls.
 WAIT_POLL_SECONDS = locks.POLL_SECONDS
@@ -189,13 +198,16 @@ class Launcher:
 
     def __init__(self, repository_root: Path, user_data_root: Path | None = None,
                  configurations: tuple[str, ...] = ("Release", "Debug"),
-                 lock_wait_seconds: float = LOCK_WAIT_SECONDS) -> None:
+                 lock_wait_seconds: float = LOCK_WAIT_SECONDS,
+                 progress_lock_wait_seconds: float = PROGRESS_LOCK_WAIT_SECONDS) -> None:
         self.repository_root = repository_root
         self.user_data_root = user_data_root
         # The build configurations whose editor is spawned, in order of preference (§13.8: Release first).
         self.configurations = configurations
-        # The bound of a launch's wait for the machine-wide locks (0: fail at once when one is held).
+        # The bound of a launch's wait for the machine-wide locks when its tool call carries no progress token, and when
+        # it carries one (lock_wait_bound; 0: fail at once when one is held).
         self.lock_wait_seconds = lock_wait_seconds
+        self.progress_lock_wait_seconds = progress_lock_wait_seconds
         # The latest report of a launch's wait for those locks while it waits (take_machine_locks).
         self.activity = Activity()
 
@@ -212,11 +224,18 @@ class Launcher:
         project = project.expanduser()
         return (project if project.is_absolute() else self.repository_root / project).resolve()
 
-    def launch(self, request: LaunchRequest, cancelled: threading.Event | None = None) -> EditorConnection:
-        """editor_launch (see the module comment); `cancelled` is set when the client cancels the tool call. Raises
-        EditorAlreadyOpen, ValueError for an unknown renderer or for headlessGameView without headless and renderer
-        vulkan, FileNotFoundError for a missing binary, locks.LockUnavailable when a gate or another GPU run
-        kept the machine-wide locks for lock_wait_seconds, LaunchCancelled when `cancelled` was set while the launch
+    def lock_wait_bound(self, progress: bool) -> float:
+        """The bound of a launch's wait for the machine-wide locks: progress_lock_wait_seconds when its tool call
+        carries a progress token (`progress`), lock_wait_seconds when it carries none (module comment)."""
+        return self.progress_lock_wait_seconds if progress else self.lock_wait_seconds
+
+    def launch(self, request: LaunchRequest, cancelled: threading.Event | None = None,
+               progress: bool = False) -> EditorConnection:
+        """editor_launch (see the module comment); `cancelled` is set when the client cancels the tool call, and
+        `progress` tells whether the call carries a progress token. Raises EditorAlreadyOpen, ValueError for an unknown
+        renderer or for headlessGameView without headless and renderer vulkan, FileNotFoundError for a missing binary,
+        locks.LockUnavailable when a gate or another GPU run kept the machine-wide locks for the wait's bound
+        (lock_wait_bound), LaunchCancelled when `cancelled` was set while the launch
         waited for them (nothing is spawned then), or RuntimeError when the spawned editor exits before it listens (with
         its exit code), when
         project.create or project.open fails (a locked or invalid project, a refused recovery), or when recover asks to
@@ -250,7 +269,7 @@ class Launcher:
         executable = engine_client.find_editor_executable(self.repository_root, self.configurations)
         arguments = ["--automation", "--renderer", request.renderer, *(["--headless"] if request.headless else []),
                      *(["--headless-game-view"] if request.headless_game_view else [])]
-        hold = self.take_machine_locks(request.renderer, project, cancelled)
+        hold = self.take_machine_locks(request.renderer, project, cancelled, self.lock_wait_bound(progress))
         try:
             editor = engine_client.launch_editor(executable, arguments, self.user_data_directory(), self.app_name)
         except BaseException:
@@ -351,25 +370,28 @@ class Launcher:
 
     # ----------------------------------------------------------------------------------------------------------------
 
-    def take_machine_locks(self, renderer: str, project: Path,
-                           cancelled: threading.Event | None = None) -> locks.Hold | None:
+    def take_machine_locks(self, renderer: str, project: Path, cancelled: threading.Event | None = None,
+                           bound: float | None = None) -> locks.Hold | None:
         """Before an editor is spawned: the GPU lock for a rendering editor (the caller hands it to
         release_when_exits), or for any other only the wait until no gate runs (wait_for_lock). Raises
-        locks.LockUnavailable after lock_wait_seconds, or LaunchCancelled once `cancelled` is set."""
+        locks.LockUnavailable after `bound` seconds (default: lock_wait_seconds), or LaunchCancelled once `cancelled`
+        is set."""
+        bound = self.lock_wait_seconds if bound is None else bound
         if renderer == "vulkan":
             command = f"MCP bridge (pid {os.getpid()}): a rendering editor for {project}"
             # One place in the GPU lock's queue for the whole wait, so the tries take their turn first come, first
             # served instead of coming after every queued request each time.
             with locks.queued(locks.GPU, command):
                 return self.wait_for_lock(f"{locks.GPU} lock", lambda: locks.acquire_gpu(0.0, _unreported, command),
-                                          cancelled)
-        return self.wait_for_lock("end of the running gate", lambda: locks.wait_for_gate(0.0, _unreported), cancelled)
+                                          cancelled, bound)
+        return self.wait_for_lock("end of the running gate", lambda: locks.wait_for_gate(0.0, _unreported), cancelled,
+                                  bound)
 
     def wait_for_lock(self, description: str, attempt: Callable[[], locks.Hold | None],
-                      cancelled: threading.Event | None) -> locks.Hold | None:
+                      cancelled: threading.Event | None, bound: float) -> locks.Hold | None:
         """Tries `attempt` (one of locks' no-wait acquisitions, which raises LockUnavailable when the lock is held)
-        every WAIT_POLL_SECONDS until it succeeds, lock_wait_seconds have passed (LockUnavailable naming the holders
-        and the seconds waited) or `cancelled` is set (LaunchCancelled). A hold taken just as `cancelled` was set is
+        every WAIT_POLL_SECONDS until it succeeds, `bound` seconds have passed (LockUnavailable naming the holders and
+        the seconds waited) or `cancelled` is set (LaunchCancelled). A hold taken just as `cancelled` was set is
         released again, which releases nothing of an ancestor's hold (locks.Hold). While it waits, the wait is the
         current activity, and its report goes to the bridge's log when it starts, when the holders change and every
         locks.REPORT_SECONDS."""
@@ -385,18 +407,17 @@ class Launcher:
                     hold = attempt()
                 except locks.LockUnavailable as error:
                     now = time.monotonic()
-                    if now - started >= self.lock_wait_seconds:
-                        raise locks.LockUnavailable(error.lock, error.holders, now - started,
-                                                    timed_out=self.lock_wait_seconds > 0,
+                    if now - started >= bound:
+                        raise locks.LockUnavailable(error.lock, error.holders, now - started, timed_out=bound > 0,
                                                     waiting=error.waiting) from None
                     holders = locks.describe_blockers(error.holders, error.waiting)
-                    wait = LockWait(description, error.lock, holders, started, self.lock_wait_seconds)
+                    wait = LockWait(description, error.lock, holders, started, bound)
                     self.activity.set(wait)
                     if holders != logged or now >= next_log:
                         LOGGER.info("%s", wait.describe(now))
                         logged = holders
                         next_log = now + locks.REPORT_SECONDS
-                    pause = min(WAIT_POLL_SECONDS, max(0.0, started + self.lock_wait_seconds - now))
+                    pause = min(WAIT_POLL_SECONDS, max(0.0, started + bound - now))
                     if cancelled is not None:
                         cancelled.wait(pause)
                     else:

@@ -7,7 +7,9 @@ Runs bin/<editor config>/Editor/Editor --headless --project P --export D --confi
 given (tests pass both, so nothing is written to the profile or the checkout's bin/EngineCache), then prints the
 outcome: the package directory and its files, or the error and its issues. The editor exports from the checkout's bin
 directory, so the Runtime of the target configuration must be built (python Scripts/Build.py --config C --project
-Runtime); a missing build output is the editor's exit code 3. With --json the report document is printed with an
+Runtime); a missing build output, the BuildId.txt that Build.py writes beside the Runtime included, is the editor's exit
+code 3, and a Runtime of another engine version than the editor's is refused with exit code 1 (Docs/Decisions/
+0079-phase-11-setup-follow-ups.md, the p11s-tools record). With --json the report document is printed with an
 "exitCode" member added: {"success": true, "result": <project.export's result>, "exitCode": 0} or {"success": false,
 "error": {"code", "message", "issues", ...}, "exitCode": 1}.
 

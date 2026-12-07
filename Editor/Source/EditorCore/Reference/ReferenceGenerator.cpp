@@ -1027,7 +1027,11 @@ namespace Engine {
 			properties["Handle"] = HandleSchema("The asset's handle: 16 hex digits, unique in the project.");
 			properties["Type"] = EnumSchema(metaTypes, "The asset's main type, or \"Dependency\" for a file a glTF references.");
 			properties["Importer"] = EnumSchema(importerIds, "The importer that cooks the source (asset metas only).");
-			properties["ImporterVersion"] = IntegerSchema("The version of that importer when it last wrote the meta (asset metas only).", 0, std::nullopt);
+			properties["ImporterVersion"] = IntegerSchema(
+				"The importer's version when the meta was created, or rewritten for another importer by project.validate's fix (asset metas "
+				"only). Informational: imports and the cache key use the registered importer's version, and no upgrade, re-import or "
+				"settings change rewrites it.",
+				0, std::nullopt);
 			properties["Settings"] = Described(Json{ { "type", Json::array({ "object", "null" }) } },
 				"The importer's settings object (its *ImportSettings struct; asset.getImportSettings shows the schema), or null.");
 			properties["SubAssets"] = Described(

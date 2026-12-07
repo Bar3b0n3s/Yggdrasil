@@ -1230,7 +1230,8 @@ class LauncherTests(BridgeTestCase):
         bridge = server.Bridge(REPOSITORY_ROOT, [], launcher)
         requests: list[LaunchRequest] = []
 
-        def launch(request: LaunchRequest, cancelled: threading.Event | None = None) -> EditorConnection:
+        def launch(request: LaunchRequest, cancelled: threading.Event | None = None,
+                   progress: bool = False) -> EditorConnection:
             requests.append(request)
             return EditorConnection(root, supervised=False)
 
@@ -1320,7 +1321,7 @@ class LauncherTests(BridgeTestCase):
                 connection = EditorConnection(root, supervised=True, client=self.connect(editor))
                 connection.recovery = recovery
 
-                def launch(request: LaunchRequest, cancelled: threading.Event | None = None,
+                def launch(request: LaunchRequest, cancelled: threading.Event | None = None, progress: bool = False,
                            launched: EditorConnection = connection) -> EditorConnection:
                     requests.append(request)
                     return launched

@@ -61,9 +61,16 @@ worktree and command, the seconds waited, counted when the message is sent, and 
 while a test_run, input_record or input_replay runs, by the editor's latest $/progress report (the suite or replay, its
 tick, and a recording's run, 1 to 3; connection.EditorProgress; Skerries' brief S20). The
 heartbeat stops when the call returns, is cancelled or raises. Each notification is bounded by NOTIFY_TIMEOUT_SECONDS,
-and one that cannot be sent ends the heartbeat (logged), never the call. A launch that gives up its wait
-(launcher.LOCK_WAIT_SECONDS, below that client's 30 min) fails with LockUnavailable naming the lock, its holders and the
-seconds waited, and a hint: call editor_launch again to keep waiting, or, for the GPU lock, launch with renderer "none"
+and one that cannot be sent ends the heartbeat (logged), never the call. Whether a call carries a progress token is
+read from its request's _meta (carries_progress_token), where the SDK's JSON-RPC transport, stdio's, puts it in both
+protocol eras; the SDK's in-process transport of the 2026-07-28 era hands progress to a callback without a token, so a
+call there counts as carrying none. editor_launch's wait for a machine-wide lock is bounded by whether it carries one
+(Launcher.lock_wait_bound; Docs/Decisions/0079-phase-11-setup-follow-ups.md decision 1 item 6, the p11s-tools record):
+with a token, the heartbeat keeps the client waiting, so the wait takes up to the scripts' lock timeout
+(launcher.PROGRESS_LOCK_WAIT_SECONDS, 3 h), keeping its place in the lock's queue; without one, up to
+launcher.LOCK_WAIT_SECONDS, below a silent client's 30 min. A launch that gives up its wait fails with LockUnavailable
+naming the lock, its holders, the seconds waited and the wait's bound, and a hint: call editor_launch again to keep
+waiting (and, without a token, that a call with one waits longer), or, for the GPU lock, launch with renderer "none"
 when no rendering is needed (lock_unavailable).
 
 Cancellation (Docs/Decisions/0036-m25-tetris-pixel-art.md, the milestone review): a call runs on a worker thread, which
@@ -94,12 +101,20 @@ import re
 import sys
 import threading
 import time
+from collections.abc import Mapping
 from pathlib import Path
 from typing import Any, Callable
 
 import engine_client
 from engine_mcp.connection import EditorConnection, EditorCrashed, EditorProgress
-from engine_mcp.launcher import EditorAlreadyOpen, LaunchCancelled, Launcher, LaunchRequest
+from engine_mcp.launcher import (
+    LOCK_WAIT_SECONDS,
+    PROGRESS_LOCK_WAIT_SECONDS,
+    EditorAlreadyOpen,
+    LaunchCancelled,
+    Launcher,
+    LaunchRequest,
+)
 from Lib import locks
 
 CATALOG_PATH = Path(__file__).resolve().parent.parent / "catalog.json"
@@ -284,8 +299,10 @@ _LOCAL_TOOL_DESCRIPTIONS = {
                      "scene). A start waits while a gate (CI.py) runs and, with renderer vulkan, while another GPU run "
                      "holds the machine-wide GPU lock, which the bridge then holds until the editor exits or the "
                      "bridge itself exits (an editor left running with unsaved changes holds none). While it waits, "
-                     "its progress notifications name the lock's holder; after 25 min it fails with LockUnavailable, "
-                     "naming the holder: call it again to keep waiting.",
+                     "its progress notifications name the lock's holder. A call that asks for progress (a progress "
+                     f"token) waits up to {PROGRESS_LOCK_WAIT_SECONDS / 3600:.0f} h, keeping its place in the lock's "
+                     f"queue; one that does not, up to {LOCK_WAIT_SECONDS / 60:.0f} min. Then it fails with "
+                     "LockUnavailable, naming the holder: call it again to keep waiting.",
     "editor_attach": "Attaches to a running editor with automation, by project or process id; reports its session, the "
                      "active scene included.",
     "editor_status": "Reports the connected editor: process, project, active scene, versions and whether it crashed. "
@@ -350,16 +367,29 @@ def queued_message(name: str, queued: float, running: str) -> str:
     return f"{name} queued for {queued:.0f} s behind {behind}"
 
 
-def lock_unavailable(error: locks.LockUnavailable) -> tuple[dict[str, Any], str, bool]:
-    """editor_launch's failure when its wait for a machine-wide lock ran out (launcher.LOCK_WAIT_SECONDS): the lock, its
-    holders (pid, worktree, command, since), the seconds waited, and a hint that offers renderer "none" only for the GPU
-    lock, since every launch waits while a gate runs."""
+def carries_progress_token(meta: Mapping[str, Any] | None) -> bool:
+    """Whether a tool call's request carries a progress token, given its _meta as the SDK's request context holds it
+    (wire names as Python names: "progress_token"): its client asked for notifications/progress, which the heartbeat
+    sends it (module comment, "Progress")."""
+    return isinstance(meta, Mapping) and meta.get("progress_token") is not None
+
+
+def lock_unavailable(error: locks.LockUnavailable, bound: float,
+                     progress_bound: float | None = None) -> tuple[dict[str, Any], str, bool]:
+    """editor_launch's failure when its wait for a machine-wide lock ran out after `bound` seconds
+    (Launcher.lock_wait_bound): the lock, its holders (pid, worktree, command, since), the seconds waited, the bound
+    (waitBoundSeconds), and a hint that offers renderer "none" only for the GPU lock, since every launch waits while a
+    gate runs. `progress_bound` is given for a call without a progress token: the longer bound a call with one waits,
+    which the hint names."""
     hint = f"call editor_launch again to keep waiting for the {error.lock} lock"
     if error.lock == locks.GPU:
         hint += ', or launch with renderer "none" when no rendering is needed (no screenshot and no smoke test)'
     elif error.lock == locks.GATE:
         hint += " (every launch waits while a gate runs, whatever its renderer)"
-    structured = {**error.to_json(), "message": str(error), "hint": hint}
+    if progress_bound is not None:
+        hint += (f"; a call that asks for progress notifications (a progress token) waits up to "
+                 f"{progress_bound:.0f} s, keeping its place in the lock's queue")
+    structured = {**error.to_json(), "waitBoundSeconds": bound, "message": str(error), "hint": hint}
     return structured, f"LockUnavailable: {error}\nhint: {hint}", True
 
 
@@ -613,23 +643,24 @@ class Bridge:
         self.catalog_revision = 0
         self.catalog_error = ""
 
-    def call_tool(self, name: str, arguments: dict[str, Any],
-                  cancelled: threading.Event | None = None) -> tuple[dict[str, Any], str, bool]:
+    def call_tool(self, name: str, arguments: dict[str, Any], cancelled: threading.Event | None = None,
+                  progress: bool = False) -> tuple[dict[str, Any], str, bool]:
         """Runs one tool: (structuredContent, text, isError). `cancelled` is set when the client cancels the call (the
-        server's run_with_progress), which ends editor_launch's wait for a machine-wide lock (Launcher.wait_for_lock).
-        A launch or attach result, a failed one too, reports what its reload of catalog.json found
-        (with_catalog_status)."""
+        server's run_with_progress), which ends editor_launch's wait for a machine-wide lock (Launcher.wait_for_lock);
+        `progress` tells whether the call carries a progress token (carries_progress_token), which bounds that wait
+        (Launcher.lock_wait_bound). A launch or attach result, a failed one too, reports what its reload of
+        catalog.json found (with_catalog_status)."""
         revision = self.catalog_revision
-        structured, text, is_error = self.run_tool(name, arguments, cancelled)
+        structured, text, is_error = self.run_tool(name, arguments, cancelled, progress)
         if name in CATALOG_RELOADING_TOOL_NAMES:
             return self.with_catalog_status(structured, text, is_error, self.catalog_revision != revision)
         return structured, text, is_error
 
-    def run_tool(self, name: str, arguments: dict[str, Any],
-                 cancelled: threading.Event | None = None) -> tuple[dict[str, Any], str, bool]:
+    def run_tool(self, name: str, arguments: dict[str, Any], cancelled: threading.Event | None = None,
+                 progress: bool = False) -> tuple[dict[str, Any], str, bool]:
         """call_tool's dispatch, with the bridge's and the editor's expected failures mapped to error results."""
         local: dict[str, Callable[[dict[str, Any]], tuple[dict[str, Any], str, bool]]] = {
-            "editor_launch": functools.partial(self.editor_launch, cancelled=cancelled),
+            "editor_launch": functools.partial(self.editor_launch, cancelled=cancelled, progress=progress),
             "editor_attach": self.editor_attach,
             "editor_status": self.editor_status,
             "editor_shutdown": self.editor_shutdown,
@@ -654,8 +685,6 @@ class Bridge:
             return crashed.to_json(), f"EditorCrashed: {crashed}\n" + "\n".join(crashed.last_log_lines[-10:]), True
         except EditorAlreadyOpen as already_open:
             return already_open.to_json(), str(already_open), True
-        except locks.LockUnavailable as error:
-            return lock_unavailable(error)
         except LaunchCancelled as error:
             # The client cancelled the call, so it never reads this answer; the bridge is free for the next call.
             return _failure("Cancelled", str(error))
@@ -679,8 +708,10 @@ class Bridge:
         structured, text = format_result(response)
         return structured, text, "error" in response
 
-    def editor_launch(self, arguments: dict[str, Any],
-                      cancelled: threading.Event | None = None) -> tuple[dict[str, Any], str, bool]:
+    def editor_launch(self, arguments: dict[str, Any], cancelled: threading.Event | None = None,
+                      progress: bool = False) -> tuple[dict[str, Any], str, bool]:
+        """editor_launch (launcher.py); `progress` tells whether its call carries a progress token, which bounds the
+        launch's wait for the machine-wide locks (Launcher.lock_wait_bound)."""
         self.reload_catalog()
         project = arguments.get("project")
         if not isinstance(project, str) or not project:
@@ -696,7 +727,11 @@ class Bridge:
                                 renderer=str(arguments.get("renderer", "none")),
                                 headless_game_view=boolean_argument(arguments, "headlessGameView", False),
                                 recover=boolean_argument(arguments, "recover", False))
-        self.connection = self.launcher.launch(request, cancelled)
+        try:
+            self.connection = self.launcher.launch(request, cancelled, progress)
+        except locks.LockUnavailable as error:
+            return lock_unavailable(error, self.launcher.lock_wait_bound(progress),
+                                    None if progress else self.launcher.lock_wait_bound(True))
         status = self.connection.describe()
         verb = "Launched" if self.connection.supervised else "Attached to the running"
         text = f"{verb} editor (pid {status['pid']}) on {status['project'] or 'no project'}"
@@ -1068,8 +1103,10 @@ def _build_server(bridge: Bridge) -> tuple[Any, Bridge]:
             try:
                 # The editor connection blocks on its socket (each call bounded by its method's timeoutSeconds, for a
                 # method that reports progress from its last advance), so the call runs on a worker thread and the
-                # event loop keeps serving the MCP session meanwhile, the heartbeats included.
-                return await anyio.to_thread.run_sync(bridge.call_tool, name, arguments, cancelled)
+                # event loop keeps serving the MCP session meanwhile, the heartbeats included. Whether the request
+                # carries a progress token, which the heartbeat answers, bounds editor_launch's lock wait.
+                return await anyio.to_thread.run_sync(bridge.call_tool, name, arguments, cancelled,
+                                                      carries_progress_token(context.meta))
             finally:
                 running_tool = ""
                 # Also when the client cancelled the call (the worker thread still finished the reload) or it raised,
