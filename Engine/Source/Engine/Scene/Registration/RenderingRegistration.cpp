@@ -43,6 +43,15 @@ namespace Engine {
 		constexpr double MaxSsrThickness = 10.0;
 		// The smallest SSAO radius, in metres.
 		constexpr float MinSsaoRadius = 0.01f;
+		// M60 (Docs/Decisions/0081-m60-photo-mode.md decision 3E): CameraLens's bounds: the focus distance in metres, the
+		// f-number, the largest blur radius in pixels of a 1080-pixel-high image and the vignette's smallest smoothness.
+		constexpr float MinFocusDistance = 0.1f;
+		constexpr double MaxFocusDistance = 10000.0;
+		constexpr float MinFStop = 0.7f;
+		constexpr double MaxFStop = 32.0;
+		constexpr double MinLensBlur = 1.0;
+		constexpr double MaxLensBlur = 64.0;
+		constexpr float MinVignetteSmoothness = 0.01f;
 		// The text size range, in pixels per em at the 1080p reference height: the largest is about 93 screen heights per em on
 		// the screen and 1 km per em in the world (WorldTextPixelsPerMetre, Renderer/RenderSnapshot.h).
 		constexpr double MinTextSize = 1.0;
@@ -181,6 +190,12 @@ namespace Engine {
 			.Entry(CameraTargetPath::Full, "Full",
 				"The scene's PostProcess with the texture view's own TAA and exposure history, its own shadows and planar reflections.");
 
+		// M60 (Docs/Decisions/0081-m60-photo-mode.md decision 3E).
+		registry.Enum<DepthOfFieldQuality>("DepthOfFieldQuality", "How many taps a camera lens's depth-of-field blur gathers.")
+			.Entry(DepthOfFieldQuality::Low, "Low", "16 taps: fastest, grainiest at large blurs.")
+			.Entry(DepthOfFieldQuality::Medium, "Medium", "32 taps (the default).")
+			.Entry(DepthOfFieldQuality::High, "High", "48 taps: smoothest, slowest.");
+
 		registry.Enum<Tonemapper>("Tonemapper", "The curve that maps HDR scene colours to the display.")
 			.Entry(Tonemapper::AgX, "AgX", "AgX: filmic, hue-preserving highlight roll-off (the default).")
 			.Entry(Tonemapper::ACES, "ACES", "The ACES filmic approximation: higher contrast and saturation.")
@@ -275,6 +290,29 @@ namespace Engine {
 				"empty list, or one of undeclared names, draws nothing.")
 			.Validate(&Utils::ValidateCameraLayers)
 			.Generate(&Utils::MakeCameraLayersValid);
+
+		// M60 (Docs/Decisions/0081-m60-photo-mode.md decision 3E; ADR 0060's phase 11 ledger): after CameraLayers.
+		RegisterComponent<CameraLensComponent>(registry, "CameraLens",
+			"The entity's camera lens: depth of field and a vignette, drawn in the views its camera renders.")
+			.Category("Rendering")
+			.Version(1)
+			.Requires<CameraComponent>()
+			.Field("DepthOfField", &CameraLensComponent::DepthOfField,
+				"Whether what lies nearer or farther than FocusDistance is blurred (a perspective camera only, RENDER_CAMERA_LENS_IGNORED).")
+			.Field("FocusDistance", &CameraLensComponent::FocusDistance,
+				"The distance in sharp focus, in metres; set it from a raycast in OnFixedUpdate to focus on what the camera looks at.",
+				{ .Min = Utils::MinFocusDistance, .Max = Utils::MaxFocusDistance, .Unit = "m" })
+			.Field("FStop", &CameraLensComponent::FStop,
+				"The aperture's f-number: a smaller one blurs more, as a real lens's does at the camera's field of view.",
+				{ .Min = Utils::MinFStop, .Max = Utils::MaxFStop })
+			.Field("Quality", &CameraLensComponent::Quality, "How many taps the blur gathers.")
+			.Field("MaxBlur", &CameraLensComponent::MaxBlur, "The largest blur radius, in pixels of a 1080-pixel-high image (scaled with the view).",
+				{ .Min = Utils::MinLensBlur, .Max = Utils::MaxLensBlur, .Unit = "px" })
+			.Field("VignetteIntensity", &CameraLensComponent::VignetteIntensity, "How much the corners darken, from 0 (no vignette) to 1 (black).",
+				{ .Min = 0.0, .Max = 1.0 })
+			.Field("VignetteSmoothness", &CameraLensComponent::VignetteSmoothness,
+				"How far from the corners the darkening starts, as a share of the centre-to-corner distance.",
+				{ .Min = Utils::MinVignetteSmoothness, .Max = 1.0 });
 
 		RegisterComponent<RenderLayerComponent>(registry, "RenderLayer",
 			"The render layer the entity and its descendants down to the next RenderLayer draw in.")

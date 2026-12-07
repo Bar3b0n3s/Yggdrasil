@@ -9,6 +9,7 @@
 #include "Engine/Scene/BoneAttachments.h"
 #include "Engine/Scene/Components/AnimationPoseComponent.h"
 #include "Engine/Scene/Components/CameraComponent.h"
+#include "Engine/Scene/Components/CameraLensComponent.h"
 #include "Engine/Scene/Components/CameraTargetComponent.h"
 #include "Engine/Scene/Components/DirectionalLightComponent.h"
 #include "Engine/Scene/Components/EnvironmentComponent.h"
@@ -463,6 +464,27 @@ namespace Engine {
 			return data;
 		}
 
+		// M60 (Docs/Decisions/0081-m60-photo-mode.md decision 3E): the lens of the camera `entity`, its CameraLens as the
+		// snapshot's RenderLens (disabled without one). The values pass unchanged: the renderer bounds them where it applies
+		// them (Renderer/DepthOfFieldPass.h, Renderer/TonemapPass.h).
+		static RenderLens MakeRenderLens(ConstEntity entity)
+		{
+			static_assert(std::to_underlying(DepthOfFieldQuality::Low) == std::to_underlying(RenderLensQuality::Low)
+				&& std::to_underlying(DepthOfFieldQuality::Medium) == std::to_underlying(RenderLensQuality::Medium)
+				&& std::to_underlying(DepthOfFieldQuality::High) == std::to_underlying(RenderLensQuality::High));
+			const CameraLensComponent* lens = entity.TryGetComponent<CameraLensComponent>();
+			if (lens == nullptr)
+				return {};
+			return RenderLens{ .Enabled = true,
+				.DepthOfField = lens->DepthOfField,
+				.FocusDistance = lens->FocusDistance,
+				.FStop = lens->FStop,
+				.Quality = static_cast<RenderLensQuality>(std::to_underlying(lens->Quality)),
+				.MaxBlur = lens->MaxBlur,
+				.VignetteIntensity = lens->VignetteIntensity,
+				.VignetteSmoothness = lens->VignetteSmoothness };
+		}
+
 		static CameraData MakeExplicitCameraData(const ExplicitRenderCamera& camera, uint32_t width, uint32_t height)
 		{
 			CameraData data;
@@ -735,6 +757,7 @@ namespace Engine {
 					snapshot.Camera = MakeEntityCameraData(camera, camera.GetComponent<CameraComponent>(), ComputeRenderedWorldMatrix(camera, request.Alpha),
 						request.Width, request.Height, snapshot.Output);
 					snapshot.Camera.LayerMask = ComputeCameraLayerMask(camera, request.RenderLayers); // M52
+					snapshot.Camera.Lens = MakeRenderLens(camera);                                    // M60
 					snapshot.HasCamera = true;
 					return {};
 				}
@@ -753,6 +776,7 @@ namespace Engine {
 					snapshot.Camera = MakeEntityCameraData(camera, *component, ComputeRenderedWorldMatrix(camera, request.Alpha), request.Width,
 						request.Height, snapshot.Output);
 					snapshot.Camera.LayerMask = ComputeCameraLayerMask(camera, request.RenderLayers); // M52
+					snapshot.Camera.Lens = MakeRenderLens(camera);                                    // M60
 					snapshot.HasCamera = true;
 					return {};
 				}
@@ -830,6 +854,7 @@ namespace Engine {
 					.Path = target.Path == CameraTargetPath::Full ? RenderTextureViewPath::Full : RenderTextureViewPath::Simple,
 				};
 				view.Camera.LayerMask = ComputeCameraLayerMask(camera, request.RenderLayers);
+				view.Camera.Lens = MakeRenderLens(camera); // M60 (decision 3E): the view's renderer applies it on the Full path only
 				snapshot.TextureViews.push_back(std::move(view));
 			}
 			for (const auto& [index, handle] : shown)

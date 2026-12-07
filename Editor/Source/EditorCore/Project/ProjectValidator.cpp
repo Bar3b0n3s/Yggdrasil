@@ -89,6 +89,7 @@
 #include "Engine/Scene/SubSceneValidation.h"
 #include "Engine/Scene/TerrainValidation.h"
 #include "Engine/Scene/UiMaskValidation.h"
+#include "Engine/Scene/CameraLensValidation.h"
 #include "Engine/Scene/WaterValidation.h"
 #include "Engine/Scripting/ScriptAssetLoads.h"
 #include "Engine/Session/PlayInput.h"
@@ -299,6 +300,10 @@ namespace Engine {
 			// (TerrainLayerDiagnosticCodes).
 			TerrainLayerUnweightedCode,
 			TerrainSurfaceUnusedCode,
+			// M60 (Scene/CameraLensValidation.h, Docs/Decisions/0081-m60-photo-mode.md decision 3H), appended in train order (ADR
+			// 0060's phase 11 ledger: after M62's NAV_AGENT_INVALID, before M59's and M61's), an array of its own
+			// (CameraLensDiagnosticCodes).
+			RenderCameraLensIgnoredCode,
 		};
 
 		// The documentation of every code, in ValidatorCodes order (M14, ADR 0022 decision 10): Docs/Reference/Validation.md, the
@@ -699,6 +704,11 @@ namespace Engine {
 				"data texture, so the collider's cells carry no layers and the collider's surface applies everywhere.",
 				"Add a TerrainCollider to the Terrain's entity, or import its splat maps with Usage Linear and Compression None "
 				"(asset.setImportSettings)." },
+			ValidationCodeInfo{ RenderCameraLensIgnoredCode, "Warning", false,
+				"A CameraLens draws nothing: its DepthOfField is on but its camera is orthographic (depth of field needs a perspective camera), "
+				"or its camera renders a Simple texture view (CameraTarget.Path Simple), which applies no lens.",
+				"Give the camera a Perspective projection or turn CameraLens.DepthOfField off; for a camera target, set CameraTarget.Path to Full "
+				"or remove the CameraLens." },
 		};
 
 		// The code documentation lists exactly the codes, in order.
@@ -2159,6 +2169,20 @@ namespace Engine {
 			}
 		}
 
+		// The camera lens check of §13.7 (M60, Scene/CameraLensValidation.h): RENDER_CAMERA_LENS_IGNORED. Not fixable.
+		static void CheckCameraLenses(const CheckedScene& checked, std::vector<CollectedDiagnostic>& diagnostics)
+		{
+			for (CameraLensSceneIssue& issue : FindCameraLensIssues(*checked.Target))
+			{
+				DiagnosticSite site;
+				site.File = checked.File;
+				site.Entity = FormatOptionalUUID(issue.Entity);
+				site.Component = std::move(issue.Component);
+				site.Field = std::move(issue.Field);
+				diagnostics.push_back(MakeDiagnostic(issue.Code, issue.Severity, std::move(issue.Message), site, std::move(issue.Hint), false));
+			}
+		}
+
 		static Status CheckRenderScene(const EditorContext& editor, const CheckedScene& checked, std::vector<CollectedDiagnostic>& diagnostics)
 		{
 			// M52 (the W52.1 review's finding 2): with the project's render layers, the list the scene's views extract with.
@@ -2470,6 +2494,8 @@ namespace Engine {
 			CheckCameraTargets(editor, checked, diagnostics);
 			// M58 (phase 10's ledger: after CheckCameraTargets, the phase's only new call).
 			CheckUiMasks(checked, diagnostics);
+			// M60 (phase 11's ledger: after CheckUiMasks, the first of the phase's two new calls).
+			CheckCameraLenses(checked, diagnostics);
 			return CheckRenderScene(editor, checked, diagnostics);
 		}
 

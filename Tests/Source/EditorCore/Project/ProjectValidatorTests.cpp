@@ -28,6 +28,7 @@
 #include "Engine/Renderer/RenderPrepare.h"
 #include "Engine/Renderer/SpotShadowAtlas.h"
 #include "Engine/Scene/AnimationValidation.h"
+#include "Engine/Scene/CameraLensValidation.h"
 #include "Engine/Scene/CameraTargetValidation.h"
 #include "Engine/Scene/AudioSystem.h"
 #include "Engine/Scene/AnimatorIk.h"
@@ -1399,15 +1400,15 @@ end
 			// SkyDiagnosticCodes, then M47's WaterDiagnosticCodes), and phase 9's in train order (M50's SubSceneDiagnosticCodes, then
 			// M51's NavLinkDiagnosticCodes, then M49's FoliageDiagnosticCodes, then M52's CameraTargetDiagnosticCodes), and phase 10's
 			// in train order (M57's AnimatorIkDiagnosticCodes, then M58's UiMaskDiagnosticCodes, then M54's
-			// TerrainLayerDiagnosticCodes last); M46's ASSET_LOD_INVALID, an asset code (Asset/AssetDiagnostic.h), counted in the
-			// constant.
+			// TerrainLayerDiagnosticCodes last), and phase 11's in train order (M60's CameraLensDiagnosticCodes); M46's
+			// ASSET_LOD_INVALID, an asset code (Asset/AssetDiagnostic.h), counted in the constant.
 			CHECK(codes.size()
 				== 60 + PhysicsDiagnosticCodes.size() + Physics2DDiagnosticCodes.size() + PhysicsSurfaceDiagnosticCodes.size() + PhysicsJointDiagnosticCodes.size()
 					+ BoneAttachmentDiagnosticCodes.size() + PlanarReflectionDiagnosticCodes.size() + StaticSceneryDiagnosticCodes.size()
 					+ PhysicsMassDiagnosticCodes.size() + PhysicsVehicleDiagnosticCodes.size() + SkyDiagnosticCodes.size()
 					+ WaterDiagnosticCodes.size() + SubSceneDiagnosticCodes.size() + NavLinkDiagnosticCodes.size() + FoliageDiagnosticCodes.size()
 					+ CameraTargetDiagnosticCodes.size() + AnimatorIkDiagnosticCodes.size() + UiMaskDiagnosticCodes.size()
-					+ TerrainLayerDiagnosticCodes.size());
+					+ TerrainLayerDiagnosticCodes.size() + CameraLensDiagnosticCodes.size());
 			std::vector<std::string_view> sorted(codes.begin(), codes.end());
 			std::sort(sorted.begin(), sorted.end());
 			CHECK(std::adjacent_find(sorted.begin(), sorted.end()) == sorted.end());
@@ -1505,7 +1506,8 @@ end
 			CHECK(position(AnimationIkInvalidCode) + 1 == position(UiMaskInvalidCode));
 			CHECK(position(UiMaskInvalidCode) + 1 == position(TerrainLayerUnweightedCode));
 			CHECK(position(TerrainLayerUnweightedCode) + 1 == position(TerrainSurfaceUnusedCode));
-			CHECK(codes.back() == TerrainSurfaceUnusedCode);
+			CHECK(position(TerrainSurfaceUnusedCode) + 1 == position(RenderCameraLensIgnoredCode));
+			CHECK(codes.back() == RenderCameraLensIgnoredCode);
 			CHECK(position(AudioNoListenerCode) + 1 == position(AudioMultiplePrimaryListenersCode));
 			CHECK(position(AudioMultiplePrimaryListenersCode) < position(RenderLightLimitExceededCode));
 			CHECK(position(RenderLightLimitExceededCode) < position(BuildStartSceneMissingCode));

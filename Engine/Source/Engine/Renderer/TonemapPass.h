@@ -5,6 +5,7 @@
 #include "Engine/Graphics/PipelineFactory.h"
 #include "Engine/Renderer/PassBindingCache.h"
 #include "Engine/Renderer/RenderSnapshot.h"
+#include "Shared/TonemapConstants.h"
 
 #include <glm/glm.hpp>
 #include <nvrhi/nvrhi.h>
@@ -18,7 +19,9 @@
 //      resolution, when TonemapPassInputs::Bloom is set;
 //   2. exposure: times ViewConstants::Exposure (2^ExposureEV), and with TonemapPassInputs::AdaptedExposure (M26) also times
 //      the Exposure pass's adapted exposure (ExposureState::Multiplier, Renderer/ExposurePass.h), ExposureEV then being the
-//      compensation;
+//      compensation; M60 (Docs/Decisions/0081-m60-photo-mode.md decision 3G): with a VignetteIntensity above 0
+//      (TonemapFlagVignette), also times the camera lens's vignette, 1 - intensity smoothstep(1 - smoothness, 1, r), r the
+//      pixel's aspect-corrected distance from the image's centre over the corner's (Shared/TonemapConstants.h);
 //   3. the tonemapper, on c = max(exposed radiance, 0) per channel, giving display-linear values in [0, 1] (the formulas
 //      below, which Common/Tonemapping.slang and Tests/Source/Support/RenderReference.h both implement from this text; the
 //      GPU test "TonemapPass: every tonemapper matches its CPU reference at 1,024 points" compares them); then, M26
@@ -102,7 +105,19 @@ namespace Engine {
 		glm::vec3 LutDomainMin = glm::vec3(0.0f);
 		glm::vec3 LutDomainMax = glm::vec3(1.0f);
 		float LutIntensity = 0.0f;
+		// M60 (Docs/Decisions/0081-m60-photo-mode.md decision 3G; ADR 0060's phase 11 ledger: after LutIntensity): the camera
+		// lens's vignette (RenderLens' VignetteIntensity and VignetteSmoothness), which the Tonemap stage passes where a lens
+		// applies. An intensity of 0 (the default), or a non-finite one, applies none; the intensity is bounded to [0, 1] and the
+		// smoothness to [0.01, 1] (a non-finite smoothness takes 0.5).
+		float VignetteIntensity = 0.0f;
+		float VignetteSmoothness = 0.5f;
 	};
+
+	// M60 (decision 3G): the push constants of one record of `inputs` over a `width` x `height` LdrColor
+	// (Shared/TonemapConstants.h): the flags follow the inputs that are present (TonemapFlagVignette for a bounded
+	// VignetteIntensity above 0, with the view's aspect width / height in Vignette.z), BloomIntensity bounded, and the LUT's
+	// scale and offset from inputs.Lut's size when it is set. Pure but for reading that size.
+	[[nodiscard]] TonemapConstants MakeTonemapConstants(const TonemapPassInputs& inputs, uint32_t width, uint32_t height);
 
 	class TonemapPass
 	{

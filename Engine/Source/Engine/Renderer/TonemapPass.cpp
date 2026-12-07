@@ -123,27 +123,34 @@ namespace Engine {
 			return texture;
 		}
 
-		// The push constants of one record: the flags follow the inputs that are present (TonemapPass.h).
-		static TonemapConstants MakeTonemapConstants(const TonemapPassInputs& inputs)
-		{
-			TonemapConstants constants;
-			constants.Tonemapper = std::to_underlying(inputs.Settings.Tonemapper);
-			if (inputs.Bloom != nullptr)
-				constants.Flags |= TonemapFlagBloom;
-			if (inputs.Settings.EncodeSrgb)
-				constants.Flags |= TonemapFlagEncodeSrgb;
-			if (inputs.Settings.Dither && inputs.BlueNoise != nullptr)
-				constants.Flags |= TonemapFlagDither;
-			// M26 (R-AEX, stream X-A): the Exposure pass's adapted exposure multiplies the view's.
-			if (inputs.AdaptedExposure != nullptr)
-				constants.Flags |= TonemapFlagAutoExposure;
-			// PostProcessSettings::BloomIntensity is documented in [0, 1]; a value from outside (a scene file) is clamped, and
-			// a non-finite one composites no bloom.
-			constants.BloomIntensity = std::isfinite(inputs.BloomIntensity) ? std::clamp(inputs.BloomIntensity, 0.0f, 1.0f) : 0.0f;
-			ApplyLutConstants(inputs, constants);
-			return constants;
-		}
+	}
 
+	TonemapConstants MakeTonemapConstants(const TonemapPassInputs& inputs, uint32_t width, uint32_t height)
+	{
+		TonemapConstants constants;
+		constants.Tonemapper = std::to_underlying(inputs.Settings.Tonemapper);
+		if (inputs.Bloom != nullptr)
+			constants.Flags |= TonemapFlagBloom;
+		if (inputs.Settings.EncodeSrgb)
+			constants.Flags |= TonemapFlagEncodeSrgb;
+		if (inputs.Settings.Dither && inputs.BlueNoise != nullptr)
+			constants.Flags |= TonemapFlagDither;
+		// M26 (R-AEX, stream X-A): the Exposure pass's adapted exposure multiplies the view's.
+		if (inputs.AdaptedExposure != nullptr)
+			constants.Flags |= TonemapFlagAutoExposure;
+		// PostProcessSettings::BloomIntensity is documented in [0, 1]; a value from outside (a scene file) is clamped, and
+		// a non-finite one composites no bloom.
+		constants.BloomIntensity = std::isfinite(inputs.BloomIntensity) ? std::clamp(inputs.BloomIntensity, 0.0f, 1.0f) : 0.0f;
+		Utils::ApplyLutConstants(inputs, constants);
+		// M60 (Docs/Decisions/0081-m60-photo-mode.md decision 3G): the lens's vignette, only for an intensity above 0.
+		const float vignette = std::isfinite(inputs.VignetteIntensity) ? std::clamp(inputs.VignetteIntensity, 0.0f, 1.0f) : 0.0f;
+		if (vignette > 0.0f)
+		{
+			constants.Flags |= TonemapFlagVignette;
+			const float smoothness = std::isfinite(inputs.VignetteSmoothness) ? std::clamp(inputs.VignetteSmoothness, 0.01f, 1.0f) : 0.5f;
+			constants.Vignette = Float4(vignette, smoothness, static_cast<float>(std::max(width, 1U)) / static_cast<float>(std::max(height, 1U)), 0.0f);
+		}
+		return constants;
 	}
 
 	struct TonemapPass::State
@@ -203,7 +210,7 @@ namespace Engine {
 		ENGINE_CORE_ASSERT(inputs.SceneColor->getDesc().width == target.width && inputs.SceneColor->getDesc().height == target.height,
 			"TonemapPass::Record needs SceneColor and LdrColor of the same size");
 		State& state = *m_State;
-		const TonemapConstants constants = Utils::MakeTonemapConstants(inputs);
+		const TonemapConstants constants = MakeTonemapConstants(inputs, target.width, target.height);
 
 		// The bloom chain is read at its mip 0 only, where BloomPass leaves the bloom.
 		nvrhi::ITexture* bloom = inputs.Bloom != nullptr ? inputs.Bloom : inputs.SceneColor;

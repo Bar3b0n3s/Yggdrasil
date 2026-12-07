@@ -14,6 +14,7 @@
 #include "Engine/Scene/Components/BuoyancyComponent.h"
 #include "Engine/Scene/Components/CameraComponent.h"
 #include "Engine/Scene/Components/CameraLayersComponent.h"
+#include "Engine/Scene/Components/CameraLensComponent.h"
 #include "Engine/Scene/Components/CameraTargetComponent.h"
 #include "Engine/Scene/Components/CapsuleColliderComponent.h"
 #include "Engine/Scene/Components/CharacterControllerComponent.h"
@@ -105,8 +106,9 @@ namespace Engine {
 		// Rendering (Registration/RenderingRegistration.cpp). M45's Sky follows the Environment
 		// (Docs/Decisions/0063-m45-sky-and-time-of-day.md decision 3; ADR 0060's phase-8 ledger, the components row). M52's
 		// CameraTarget, CameraLayers and RenderLayer follow the Camera (Docs/Decisions/0071-m52-camera-targets-and-render-layers.md
-		// decision 3A; ADR 0060's phase-9 ledger, the components row).
-		MeshRendererComponent, CameraComponent, CameraTargetComponent, CameraLayersComponent, RenderLayerComponent,
+		// decision 3A; ADR 0060's phase-9 ledger, the components row). M60's CameraLens follows CameraLayers
+		// (Docs/Decisions/0081-m60-photo-mode.md decision 3E; ADR 0060's phase 11 ledger, the components row).
+		MeshRendererComponent, CameraComponent, CameraTargetComponent, CameraLayersComponent, CameraLensComponent, RenderLayerComponent,
 		DirectionalLightComponent, PointLightComponent, SpotLightComponent, EnvironmentComponent, SkyComponent, PostProcessComponent,
 		TextComponent,
 		// Physics (Registration/PhysicsRegistration.cpp). M36's ColliderSurface follows CharacterController

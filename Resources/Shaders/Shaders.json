@@ -63,6 +63,24 @@
 			]
 		},
 		{
+			"Name": "DepthOfField",
+			"File": "Passes/DepthOfField.slang",
+			"Entries": [
+				{
+					"Name": "CSPrefilter",
+					"Stage": "compute"
+				},
+				{
+					"Name": "CSGather",
+					"Stage": "compute"
+				},
+				{
+					"Name": "CSComposite",
+					"Stage": "compute"
+				}
+			]
+		},
+		{
 			"Name": "DepthPyramid",
 			"File": "Passes/DepthPyramid.slang",
 			"Entries": [

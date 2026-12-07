@@ -431,6 +431,51 @@
 			},
 			"additionalProperties": false
 		},
+		"CameraLens": {
+			"description": "The entity's camera lens: depth of field and a vignette, drawn in the views its camera renders.",
+			"type": "object",
+			"properties": {
+				"DepthOfField": {
+					"description": "Whether what lies nearer or farther than FocusDistance is blurred (a perspective camera only, RENDER_CAMERA_LENS_IGNORED).",
+					"type": "boolean"
+				},
+				"FocusDistance": {
+					"description": "The distance in sharp focus, in metres; set it from a raycast in OnFixedUpdate to focus on what the camera looks at.",
+					"type": "number",
+					"minimum": 0.1,
+					"maximum": 10000
+				},
+				"FStop": {
+					"description": "The aperture's f-number: a smaller one blurs more, as a real lens's does at the camera's field of view.",
+					"type": "number",
+					"minimum": 0.7,
+					"maximum": 32
+				},
+				"Quality": {
+					"description": "How many taps the blur gathers.",
+					"enum": ["Low", "Medium", "High"]
+				},
+				"MaxBlur": {
+					"description": "The largest blur radius, in pixels of a 1080-pixel-high image (scaled with the view).",
+					"type": "number",
+					"minimum": 1,
+					"maximum": 64
+				},
+				"VignetteIntensity": {
+					"description": "How much the corners darken, from 0 (no vignette) to 1 (black).",
+					"type": "number",
+					"minimum": 0,
+					"maximum": 1
+				},
+				"VignetteSmoothness": {
+					"description": "How far from the corners the darkening starts, as a share of the centre-to-corner distance.",
+					"type": "number",
+					"minimum": 0.01,
+					"maximum": 1
+				}
+			},
+			"additionalProperties": false
+		},
 		"RenderLayer": {
 			"description": "The render layer the entity and its descendants down to the next RenderLayer draw in.",
 			"type": "object",
@@ -6080,6 +6125,9 @@
 						},
 						"CameraLayers": {
 							"$ref": "#/$defs/CameraLayers"
+						},
+						"CameraLens": {
+							"$ref": "#/$defs/CameraLens"
 						},
 						"RenderLayer": {
 							"$ref": "#/$defs/RenderLayer"

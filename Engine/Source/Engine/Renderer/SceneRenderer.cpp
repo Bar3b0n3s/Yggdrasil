@@ -129,6 +129,11 @@
 // mapping) draw with the unjittered constants of frame.OverlayView, so they never shake; the Taa pass then resolves
 // SceneColor against the view's TaaHistory first in HdrPost (RecordTaa).
 //
+// The camera's lens (M60, Docs/Decisions/0081-m60-photo-mode.md decisions 3E to 3G). A render applies its camera's
+// RenderLens (CameraData::Lens, Utils::GetAppliedLens) in a Lit view outside the wireframe and pixel-art mode, never in a
+// Simple texture view: the DepthOfField pass after TAA's resolve (RecordDepthOfField, a perspective camera only), and the
+// vignette inside Tonemap (RecordTonemapStage). Without a lens no pass records and the Tonemap flag stays clear.
+//
 // Deformation (M23, C23.3, C-SKEL, C-MORPH; Docs/Decisions/0034-m23-contract.md decision 27). The Prepare stage resolves each
 // item it looks at (ResolveItemDeform) from its mesh's mirror: an item is deformed when its mesh has a skin its JointPalette
 // covers, or morph targets with a resolved weight that is not 0 (MeshDrawItem's rule). A deformed item's submeshes are culled
@@ -149,7 +154,7 @@ namespace Engine {
 			+ SelectionPass::PipelineCount + 1 + QuadBatcher::PipelineCount + UpscalePass::PipelineCount + SkinningPass::PipelineCount + Lights2DPass::PipelineCount
 			+ ExposurePass::PipelineCount + TaaPass::PipelineCount + SsrPass::PipelineCount + TerrainPass::PipelineCount
 			+ ParticlePass::PipelineCount + PlanarReflectionPass::PipelineCount + SkyLightingPass::PipelineCount + SkyPass::PipelineCount
-			+ WaterPass::PipelineCount);
+			+ WaterPass::PipelineCount + DepthOfFieldPass::PipelineCount);
 	// M42: the forward set binds one planar reflection per slot (Private/ForwardPipelines.h).
 	static_assert(Utils::PlanarReflectionSlotCount == MaxPlanarReflectionsPerView);
 	static_assert(SceneRendererPipelines::MeshPipelineCount == 2 * Utils::PrepassVariantCount + Utils::ForwardVariantCount + Utils::MeshCullModeCount);
@@ -476,6 +481,18 @@ namespace Engine {
 			return static_cast<size_t>(std::find(RenderStatsOrder.begin(), RenderStatsOrder.end(), name) - RenderStatsOrder.begin());
 		}
 
+		// M60 (Docs/Decisions/0081-m60-photo-mode.md decision 3E): the lens `frame` applies, its camera's enabled lens in a Lit
+		// view with a camera outside the wireframe and pixel-art mode, and never in a Simple texture view's child render; null
+		// otherwise.
+		static const RenderLens* GetAppliedLens(const Detail::SceneRendererFrame& frame)
+		{
+			if (!frame.HasCamera || !frame.Camera.Lens.Enabled || !frame.IsLit || frame.Wireframe || frame.PixelArt)
+				return nullptr;
+			if (frame.TextureView != nullptr && frame.TextureView->Path == RenderTextureViewPath::Simple)
+				return nullptr;
+			return &frame.Camera.Lens;
+		}
+
 	}
 
 	namespace Detail {
@@ -606,6 +623,8 @@ namespace Engine {
 		ENGINE_TRY_ASSIGN(created.Skybox, SkyboxPass::Create(device, pipelines));
 		ENGINE_TRY_ASSIGN(created.Bloom, BloomPass::Create(device, pipelines, device.GetInfo().BloomFormat));
 		ENGINE_TRY_ASSIGN(created.Tonemap, TonemapPass::Create(device, pipelines));
+		// M60 (Docs/Decisions/0081-m60-photo-mode.md decision 3F; ADR 0060's phase 11 ledger): the DepthOfField pass.
+		ENGINE_TRY_ASSIGN(created.DepthOfField, DepthOfFieldPass::Create(device, pipelines));
 		ENGINE_TRY_ASSIGN(created.Fxaa, FxaaPass::Create(device, pipelines));
 		ENGINE_TRY_ASSIGN(created.Debug, DebugRenderer::Create(device, pipelines));
 		ENGINE_TRY_ASSIGN(created.Text, TextRenderer::Create(device, pipelines));
@@ -636,7 +655,8 @@ namespace Engine {
 			+ created.Quads->GetPipelineCount() + created.Upscale->GetPipelineCount() + created.Lights2D->GetPipelineCount()
 			+ created.Exposure->GetPipelineCount() + created.Taa->GetPipelineCount() + created.Ssr->GetPipelineCount()
 			+ created.Terrain->GetPipelineCount() + created.Particles->GetPipelineCount() + PlanarReflectionPass::PipelineCount
-			+ created.SkyLighting->GetPipelineCount() + created.Sky->GetPipelineCount() + created.Water->GetPipelineCount();
+			+ created.SkyLighting->GetPipelineCount() + created.Sky->GetPipelineCount() + created.Water->GetPipelineCount()
+			+ created.DepthOfField->GetPipelineCount();
 
 		// Every creation succeeded: the new passes replace the current ones, and the set keeps its back-references and its
 		// registration (moving an empty registration over another calls nothing on the registry, so this also runs inside a
@@ -661,6 +681,7 @@ namespace Engine {
 		Utils::AppendDescriptions(descriptions, SkyboxPass::GetLayoutDescriptions());
 		Utils::AppendDescriptions(descriptions, BloomPass::GetLayoutDescriptions(bloomFormat));
 		Utils::AppendDescriptions(descriptions, TonemapPass::GetLayoutDescriptions());
+		Utils::AppendDescriptions(descriptions, DepthOfFieldPass::GetLayoutDescriptions()); // M60
 		Utils::AppendDescriptions(descriptions, FxaaPass::GetLayoutDescriptions());
 		Utils::AppendDescriptions(descriptions, DebugRenderer::GetLayoutDescriptions());
 		Utils::AppendDescriptions(descriptions, TextRenderer::GetLayoutDescriptions());
@@ -836,6 +857,7 @@ namespace Engine {
 		ExposureBindings.Clear();
 		SsrBindings.Clear();
 		TaaBindings.Clear();
+		DepthOfFieldBindings.Clear(); // M60: its sets bind its targets, SceneColor and SceneDepth
 		ReflectionBindings.Clear();
 		// M45 (Docs/Decisions/0063-m45-sky-and-time-of-day.md decision 3): the Sky pass's sets (the view's targets and constants).
 		SkyBindings.Clear();
@@ -879,6 +901,7 @@ namespace Engine {
 		ExposureBindings.ReleaseUnused();
 		SsrBindings.ReleaseUnused();
 		TaaBindings.ReleaseUnused();
+		DepthOfFieldBindings.ReleaseUnused();
 		ReflectionBindings.ReleaseUnused();
 		SkyLightingBindings.ReleaseUnused();
 		SkyBindings.ReleaseUnused();
@@ -3684,6 +3707,7 @@ namespace Engine {
 		// M47 (Docs/Decisions/0065-m47-water.md decision 3): the view under a water first, so TAA resolves it.
 		RecordUnderwater(frame);
 		RecordTaa(frame);
+		RecordDepthOfField(frame); // M60 (decision 3F): after the resolve, before bloom and exposure
 		const PostProcessSettings& post = *frame.Post;
 		frame.Bloom = nullptr;
 		frame.BloomIntensity = std::isfinite(post.BloomIntensity) ? std::clamp(post.BloomIntensity, 0.0f, 1.0f) : 0.0f;
@@ -3745,6 +3769,47 @@ namespace Engine {
 		frame.Recording->EndPass(counters);
 		TaaHistoryValid = recorded.has_value();
 		TaaHistoryIndex = resolved;
+		frame.KeepFirstError(recorded);
+	}
+
+	Status SceneRenderer::State::EnsureDepthOfFieldTargets()
+	{
+		if (std::ranges::all_of(Targets.DepthOfFieldHalf, [](const nvrhi::TextureHandle& image)
+		{
+			return image != nullptr;
+		}) && Targets.DepthOfFieldColor != nullptr)
+			return {};
+		std::array<nvrhi::TextureHandle, 3> half{};
+		for (nvrhi::TextureHandle& image : half)
+		{
+			ENGINE_TRY_ASSIGN(image, TargetPool->Acquire(DepthOfFieldPass::GetHalfDesc(Targets.Width, Targets.Height)));
+		}
+		ENGINE_TRY_ASSIGN(nvrhi::TextureHandle color, TargetPool->Acquire(DepthOfFieldPass::GetColorDesc(Targets.Width, Targets.Height)));
+		Targets.DepthOfFieldHalf = std::move(half);
+		Targets.DepthOfFieldColor = std::move(color);
+		return {};
+	}
+
+	void SceneRenderer::State::RecordDepthOfField(Detail::SceneRendererFrame& frame)
+	{
+		const RenderLens* lens = Utils::GetAppliedLens(frame);
+		if (lens == nullptr || !lens->DepthOfField || frame.Camera.ProjectionKind != RenderProjection::Perspective)
+			return;
+		if (const Status ensured = EnsureDepthOfFieldTargets(); !ensured)
+		{
+			frame.KeepFirstError(ensured);
+			return;
+		}
+		nvrhi::ICommandList& commandList = *frame.CommandList;
+		frame.Recording->BeginPass("DepthOfField", &commandList);
+		RenderPassCounters counters;
+		const DepthOfFieldPassInputs inputs{ .SceneColor = Targets.SceneColor,
+			.SceneDepth = Targets.SceneDepth,
+			.Half = { Targets.DepthOfFieldHalf[0].Get(), Targets.DepthOfFieldHalf[1].Get(), Targets.DepthOfFieldHalf[2].Get() },
+			.Color = Targets.DepthOfFieldColor,
+			.Constants = MakeDepthOfFieldConstants(*lens, frame.Camera.VerticalFov, frame.Camera.NearClip, Targets.Width, Targets.Height) };
+		const Status recorded = Pipelines->DepthOfField->Record(commandList, DepthOfFieldBindings, inputs, counters);
+		frame.Recording->EndPass(counters);
 		frame.KeepFirstError(recorded);
 	}
 
@@ -3853,6 +3918,13 @@ namespace Engine {
 				? frame.TextureView->AdaptedExposure
 				: frame.AdaptedExposure;
 			TonemapPassInputs inputs{ .ViewConstants = ViewConstantsBuffer, .SceneColor = Targets.SceneColor, .Bloom = frame.Bloom, .BloomIntensity = frame.Bloom != nullptr ? frame.BloomIntensity : 0.0f, .BlueNoise = frame.BlueNoise, .LdrColor = Targets.Ldr[0], .Settings = settings, .AdaptedExposure = adaptedExposure };
+			// M60 (Docs/Decisions/0081-m60-photo-mode.md decision 3G): the camera lens's vignette, where a lens applies (a Lit
+			// view outside the wireframe and pixel-art mode, whose tonemapper follows Post).
+			if (const RenderLens* lens = Utils::GetAppliedLens(frame); lens != nullptr)
+			{
+				inputs.VignetteIntensity = lens->VignetteIntensity;
+				inputs.VignetteSmoothness = lens->VignetteSmoothness;
+			}
 			if (lut != nullptr)
 			{
 				inputs.Lut = lut->Texture;

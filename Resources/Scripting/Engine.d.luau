@@ -53,6 +53,9 @@ export type CommandOrigin = "User" | "Agent"
 -- Native cursor visibility and capture.
 export type CursorMode = "Normal" | "Hidden" | "Locked"
 
+-- How many taps a camera lens's depth-of-field blur gathers.
+export type DepthOfFieldQuality = "Low" | "Medium" | "High"
+
 -- How serious a diagnostic is.
 export type DiagnosticSeverity = "Warning" | "Error"
 
@@ -676,6 +679,24 @@ declare extern type CameraLayers with
 	Layers: {string}
 end
 
+-- The entity's camera lens: depth of field and a vignette, drawn in the views its camera renders.
+declare extern type CameraLens with
+	-- Whether what lies nearer or farther than FocusDistance is blurred (a perspective camera only, RENDER_CAMERA_LENS_IGNORED). [All modes; Runtime|Test; pure/read; setter mutates]
+	DepthOfField: boolean
+	-- The aperture's f-number: a smaller one blurs more, as a real lens's does at the camera's field of view. [All modes; Runtime|Test; pure/read; setter mutates]
+	FStop: number
+	-- The distance in sharp focus, in metres; set it from a raycast in OnFixedUpdate to focus on what the camera looks at. [All modes; Runtime|Test; pure/read; setter mutates]
+	FocusDistance: number
+	-- The largest blur radius, in pixels of a 1080-pixel-high image (scaled with the view). [All modes; Runtime|Test; pure/read; setter mutates]
+	MaxBlur: number
+	-- How many taps the blur gathers. [All modes; Runtime|Test; pure/read; setter mutates]
+	Quality: DepthOfFieldQuality
+	-- How much the corners darken, from 0 (no vignette) to 1 (black). [All modes; Runtime|Test; pure/read; setter mutates]
+	VignetteIntensity: number
+	-- How far from the corners the darkening starts, as a share of the centre-to-corner distance. [All modes; Runtime|Test; pure/read; setter mutates]
+	VignetteSmoothness: number
+end
+
 -- Renders the entity's camera into a texture view that UI raw images show, instead of the game view.
 declare extern type CameraTarget with
 	-- The texture view's height in pixels. [All modes; Runtime|Test; pure/read; setter mutates]
@@ -867,6 +888,8 @@ declare extern type Entity with
 	Camera: Camera?
 	-- The entity's CameraLayers component, or nil when absent. [All modes; Runtime|Test; pure/read]
 	CameraLayers: CameraLayers?
+	-- The entity's CameraLens component, or nil when absent. [All modes; Runtime|Test; pure/read]
+	CameraLens: CameraLens?
 	-- The entity's CameraTarget component, or nil when absent. [All modes; Runtime|Test; pure/read]
 	CameraTarget: CameraTarget?
 	-- The entity's CapsuleCollider component, or nil when absent. [All modes; Runtime|Test; pure/read]
@@ -903,6 +926,7 @@ declare extern type Entity with
 	function GetComponent(self, name: "Camera"): Camera?
 	function GetComponent(self, name: "CameraTarget"): CameraTarget?
 	function GetComponent(self, name: "CameraLayers"): CameraLayers?
+	function GetComponent(self, name: "CameraLens"): CameraLens?
 	function GetComponent(self, name: "RenderLayer"): RenderLayer?
 	function GetComponent(self, name: "DirectionalLight"): DirectionalLight?
 	function GetComponent(self, name: "PointLight"): PointLight?

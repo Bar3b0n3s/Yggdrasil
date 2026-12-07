@@ -219,9 +219,10 @@ namespace Engine {
 		// TerrainPass (7: TerrainDepthNormal's prepass and picking prepass and TerrainForward's forward pass, M54's
 		// TERRAIN_HOLES variant of each and its TerrainShadows caster), M33's ParticlePass (3), M42's PlanarReflectionPass (1,
 		// the planar reflections' mip chain), M45's SkyLightingPass (10: the Sky program's six computes and EnvironmentBake's
-		// four) and SkyPass (1), and M47's WaterPass (3: the Water pass's two surfaces and the Underwater pass): 99, the
-		// declarations' sum (GetDeclaredPipelineCount, RenderPassDeclaration.h), which SceneRenderer.cpp checks against each
-		// pass's PipelineCount.
+		// four) and SkyPass (1), and M47's WaterPass (3: the Water pass's two surfaces and the Underwater pass); M60's
+		// DepthOfFieldPass (3: the prefilter, the gather and the composite; Docs/Decisions/0081-m60-photo-mode.md decision 3F):
+		// 102, the declarations' sum (GetDeclaredPipelineCount, RenderPassDeclaration.h), which SceneRenderer.cpp checks against
+		// each pass's PipelineCount.
 		static constexpr uint32_t StartupPipelineCount = GetDeclaredPipelineCount();
 
 		// Restricts construction to Create; CreateScope still reaches the constructor.
