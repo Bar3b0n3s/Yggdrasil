@@ -66,7 +66,7 @@ namespace Engine {
 			return self < other ? glm::vec2(1.0f, 0.0f) : glm::vec2(-1.0f, 0.0f);
 		}
 
-		// The share of the avoidance (and of a separation push) agent `self` takes against agent `other`: none against a lower
+		// The share of the avoidance agent `self` takes against agent `other` while the two are apart: none against a lower
 		// Priority value, half against an equal one, all of it against a higher one or a neighbour that avoids nothing.
 		[[nodiscard]] float GetShare(const NavigationCrowdAgent& self, const NavigationCrowdAgent& other)
 		{

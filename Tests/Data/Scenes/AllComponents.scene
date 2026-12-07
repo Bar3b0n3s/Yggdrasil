@@ -38,6 +38,8 @@
 		"AnimatorIk": 1,
 		"Terrain": 2,
 		"Foliage": 1,
+		"NavAgent": 1,
+		"NavObstacle": 1,
 		"Water": 1,
 		"Buoyancy": 1
 	},
@@ -811,6 +813,52 @@
 					},
 					"PelvisOffset": -0.05,
 					"LookDirection": [0, 0, 1]
+				}
+			}
+		},
+		{
+			"ID": "2b00000000000012",
+			"Name": "Crab",
+			"Parent": null,
+			"Active": true,
+			"Tags": [],
+			"Components": {
+				"Transform": {
+					"Translation": [6, 0, -6],
+					"Rotation": [0, 0, 0, 1],
+					"Scale": [1, 1, 1]
+				},
+				"NavAgent": {
+					"AgentType": "Crab",
+					"Radius": 0.25,
+					"MaxSpeed": 3,
+					"MaxAcceleration": 30,
+					"DesiredVelocity": [1, 0, -0.5],
+					"Velocity": [0.5, 0, 0],
+					"Avoidance": false,
+					"Priority": 40,
+					"Move": "Report",
+					"MinY": -0.05
+				}
+			}
+		},
+		{
+			"ID": "2b00000000000013",
+			"Name": "Buggy",
+			"Parent": null,
+			"Active": true,
+			"Tags": [],
+			"Components": {
+				"Transform": {
+					"Translation": [9, 0.75, -6],
+					"Rotation": [0, 0.258819, 0, 0.9659258],
+					"Scale": [1, 1, 1]
+				},
+				"NavObstacle": {
+					"Shape": "Box",
+					"Radius": 0.8,
+					"Height": 1.5,
+					"HalfExtents": [1, 0.75, 2]
 				}
 			}
 		}

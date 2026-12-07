@@ -13,6 +13,7 @@
 #include "Support/NavigationTestScene.h"
 #include "Support/TestData.h"
 
+#include <array>
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
@@ -998,6 +999,15 @@ namespace Engine {
 					static_cast<void>((*world)->FindClosestPoint(agent, center, 1.0f, options));
 					static_cast<void>((*world)->FindRandomPoint(agent, queries, options));
 					static_cast<void>((*world)->FindRandomPointAround(agent, center, 1.0f, queries, options));
+					// M62 (Docs/Decisions/0083-m62-wildlife-crowds.md decision 6): the crowd's surface move, with and without MinY,
+					// and a path round a cylinder and a box at the bounds' middle.
+					static_cast<void>((*world)->MoveAlongSurface(agent, center, high));
+					static_cast<void>((*world)->MoveAlongSurface(agent, low, center, options));
+					const std::array<NavigationObstacle, 2> obstacles = {
+						NavigationObstacle{ .Center = glm::vec2(center.x, center.z), .MinY = low.y - 1.0f, .MaxY = high.y + 1.0f, .Radius = 0.5f },
+						NavigationObstacle{ .Shape = NavigationObstacleShape::Box, .Center = glm::vec2(center.x, center.z), .MinY = low.y - 1.0f, .MaxY = high.y + 1.0f, .HalfExtents = glm::vec2(1.0f, 0.5f) }
+					};
+					static_cast<void>((*world)->FindPath(agent, low, high, 16, NavigationQueryOptions{ .Obstacles = obstacles }));
 					for (const NavMeshTile& tile : baked.Tiles)
 					{
 						for (const NavMeshTileLink& link : tile.Links)

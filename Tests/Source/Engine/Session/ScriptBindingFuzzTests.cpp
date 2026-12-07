@@ -7,6 +7,8 @@
 #include "Engine/Scene/Components/AnimatorIkComponent.h"
 #include "Engine/Scene/Components/AudioSourceComponent.h"
 #include "Engine/Scene/Components/CharacterControllerComponent.h"
+#include "Engine/Scene/Components/NavAgentComponent.h"
+#include "Engine/Scene/Components/NavObstacleComponent.h"
 #include "Engine/Scene/Components/TransformComponent.h"
 #include "Engine/Scene/Components/SubSceneComponent.h"
 #include "Engine/Scene/Components/TerrainComponent.h"
@@ -166,6 +168,25 @@ namespace Engine {
 			cases.push_back({ "stale look target", "rig.AnimatorIk:SetLookAt(saved.Stale)", "AnimatorIk:SetLookAt" });
 			cases.push_back({ "read-only pelvis offset", "rig.AnimatorIk.PelvisOffset = -0.1", "PelvisOffset" });
 			cases.push_back({ "read-only look direction", "rig.AnimatorIk.LookDirection = vector.create(0,0,1)", "LookDirection" });
+			// M62 (Docs/Decisions/0083-m62-wildlife-crowds.md decision 6): FindPath's options and the other queries' refusal of
+			// AroundObstacles (the scene has no navigation mesh, so the arguments are checked and nothing is found), the
+			// crowd's proxies' writes with Velocity read only, and Move on a CharacterController added in the call, before its
+			// character exists, removed again whether Move accepts or refuses (so the session's bodies stay ExpectedBodies).
+			const std::array<std::string_view, 5> invalidOptions = { "{AroundObstacles = 1}", "{AroundObstacles = 'yes'}", "{Around = true}", "5",
+				"{MinY = 0/0, AroundObstacles = true}" };
+			const std::array<std::string_view, 3> validOptions = { "{AroundObstacles = true}", "{AroundObstacles = false, MinY = -1}", "nil" };
+			AddFuzzFamily(cases, "Navigation.FindPath", "Navigation.FindPath(vector.zero, vector.create(1,0,1), nil, @)", invalidOptions, validOptions);
+			AddFuzzFamily(cases, "Navigation.ClosestPoint", "Navigation.ClosestPoint(vector.zero, nil, nil, @)",
+				std::array<std::string_view, 2>{ "{AroundObstacles = true}", "{AroundObstacles = false}" }, std::array<std::string_view, 1>{ "{MinY = -1}" });
+			AddFuzzFamily(cases, "MaxSpeed", "herd.MaxSpeed = @", invalidNumbers, std::array<std::string_view, 2>{ "0", "7" });
+			AddFuzzFamily(cases, "DesiredVelocity", "herd.DesiredVelocity = @", invalidVectors, finiteVectors);
+			AddFuzzFamily(cases, "Radius", "post.Radius = @", invalidNumbers, positiveNumbers);
+			cases.push_back({ "read-only agent velocity", "herd.Velocity = vector.zero", "Velocity" });
+			AddFuzzFamily(cases, "CharacterController:Move",
+				"local fresh = Scene.FindByName('Fresh'); fresh:AddComponent('CharacterController'); "
+				"local moved, failure = pcall(function() fresh.CharacterController:Move(@) end); fresh:RemoveComponent('CharacterController'); "
+				"if not moved then error(failure, 0) end",
+				invalidVectors, finiteVectors);
 			AddFuzzFamily(cases, "Time.SetTimeScale", "Time.SetTimeScale(@); assert(Time.GetTimeScale() == @)", invalidNumbers, durations);
 			AddFuzzFamily(cases, "Task.Delay", "local task = Task.Delay(@, function() end); Task.Cancel(task)", invalidNumbers, durations);
 			AddFuzzFamily(cases, "Input.IsGamepadConnected", "Input.IsGamepadConnected(@)", invalidNumbers, durations);
@@ -226,7 +247,7 @@ namespace Engine {
 							   "local kinematic = Scene.FindByName('Kinematic').RigidBody\n"
 							   "local fixed = Scene.FindByName('Fixed').RigidBody\n"
 							   "local character = Scene.FindByName('Character').CharacterController\n"
-							   "local saved = Scene.FindByName('Keeper'):GetScript(); local k = {} / 4; local water = Scene.FindByName('Pool').Water; local anchor = Scene.FindByName('Island').SubScene; local radio = Scene.FindByName('Radio').AudioSource; local rig = Scene.FindByName('Rig'); local terrain = Scene.FindByName('Islet').Terrain; local wheel = Scene.FindByName('Rim').VehicleWheel\n"
+							   "local saved = Scene.FindByName('Keeper'):GetScript(); local k = {} / 4; local water = Scene.FindByName('Pool').Water; local anchor = Scene.FindByName('Island').SubScene; local radio = Scene.FindByName('Radio').AudioSource; local rig = Scene.FindByName('Rig'); local herd = Scene.FindByName('Herd').NavAgent; local post = Scene.FindByName('Post').NavObstacle; local terrain = Scene.FindByName('Islet').Terrain; local wheel = Scene.FindByName('Rim').VehicleWheel\n"
 							   "{}\nreturn true",
 				magnitude, item.Statement);
 		}
@@ -433,6 +454,24 @@ return true
 			// without a WheeledVehicle above it (no vehicle in force).
 			edit.CreateEntity("Islet").AddComponent<TerrainComponent>();
 			edit.CreateEntity("Rim").AddComponent<VehicleWheelComponent>();
+			// M62: the crowd's proxies' receivers, a Report agent and a cylinder obstacle far from the bodies, and an entity a
+			// CharacterController is added to and removed from.
+			const Entity herd = edit.CreateEntity("Herd");
+			herd.Patch<TransformComponent>([](auto& transform)
+			{
+				transform.Translation = glm::vec3(140, 0, 0);
+			});
+			herd.AddComponent<NavAgentComponent>(NavAgentComponent{ .Move = NavAgentMove::Report });
+			const Entity post = edit.CreateEntity("Post");
+			post.Patch<TransformComponent>([](auto& transform)
+			{
+				transform.Translation = glm::vec3(150, 0, 0);
+			});
+			post.AddComponent<NavObstacleComponent>();
+			edit.CreateEntity("Fresh").Patch<TransformComponent>([](auto& transform)
+			{
+				transform.Translation = glm::vec3(160, 0, 0);
+			});
 			Test::AddBoxBody(edit, "FuzzBody", glm::vec3(120, 0, 0), glm::vec3(0.5f), BodyType::Dynamic);
 			REQUIRE(fixture.Call("prefab.create", Json{ { "entity", "/FuzzBody" }, { "path", "Assets/Prefabs/FuzzBody.prefab" }, { "replaceWithInstance", false } }));
 			REQUIRE(fixture.Call("entity.destroy", Json{ { "entities", Json::array({ "/FuzzBody" }) } }));

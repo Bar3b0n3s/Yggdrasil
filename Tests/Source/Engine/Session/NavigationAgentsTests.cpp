@@ -3,6 +3,7 @@
 
 #include "Engine/Asset/NavMeshData.h"
 #include "Engine/Navigation/NavigationCrowd.h"
+#include "Engine/Navigation/NavigationWorld.h"
 #include "Engine/Physics/CharacterController.h"
 #include "Engine/Scene/Components/CameraComponent.h"
 #include "Engine/Scene/Components/CharacterControllerComponent.h"
@@ -13,10 +14,12 @@
 #include "Engine/Scene/Components/ScriptComponent.h"
 #include "Engine/Scene/Components/TransformComponent.h"
 #include "Engine/Scene/Entity.h"
+#include "Engine/Scene/NavigationObstacles.h"
 #include "Engine/Scene/PhysicsSystem.h"
 #include "Engine/Scene/Scene.h"
 #include "Engine/Scene/TransformSystem.h"
 #include "Engine/Session/PlaySession.h"
+#include "Support/AssetTestFixture.h"
 #include "Support/InMemoryAssetManager.h"
 #include "Support/NavigationTestScene.h"
 #include "Support/PhysicsTestScene.h"
@@ -26,6 +29,7 @@
 #include <doctest/doctest.h>
 
 #include <glm/glm.hpp>
+#include <glm/gtc/quaternion.hpp>
 
 #include <algorithm>
 #include <cmath>
@@ -33,6 +37,7 @@
 #include <format>
 #include <functional>
 #include <iterator>
+#include <optional>
 #include <string>
 #include <string_view>
 #include <utility>
@@ -355,6 +360,222 @@ return Script.Define("Patrol", Patrol)
 				CHECK(recorder.PhaseVisits == 0);
 				CHECK(std::format("{:016x}", (*session)->ComputeStateHash()) == expected);
 			}
+		}
+
+		// S14's "a goat walks round the parked buggy": a goat agent behind whose goal a buggy is parked, its script (here a
+		// fixed update of the test) planning with FindPath {AroundObstacles} every half second and steering its
+		// DesiredVelocity toward the path's next corner; it reaches the goal without ever entering the buggy's footprint
+		// grown by its radius less the separation's tolerance.
+		TEST_CASE("NavigationAgents: a goat agent walks round a parked box obstacle to its goal behind it")
+		{
+			Test::SceneTestFixture fixture;
+			Test::InMemoryAssetManager assets;
+			AddFloorNavigation(fixture.GetScene(), assets);
+			constexpr float Radius = 0.35f;
+			const glm::vec3 goal(30.0f, 0.0f, 20.0f);
+			static_cast<void>(AddAgent(fixture.GetScene(), "Goat", glm::vec3(20.0f, 0.0f, 20.0f),
+				NavAgentComponent{ .Radius = Radius, .MaxSpeed = 2.5f, .MaxAcceleration = 20.0f }));
+			Entity buggy = fixture.GetScene().CreateEntity("Buggy");
+			buggy.Patch<TransformComponent>([](TransformComponent& transform)
+			{
+				transform.Translation = glm::vec3(25.0f, 0.75f, 20.2f);
+				transform.Rotation = glm::normalize(glm::quat(0.9659258f, 0.0f, 0.2588190f, 0.0f)); // 30 degrees about up
+			});
+			buggy.AddComponent<NavObstacleComponent>(NavObstacleComponent{ .Shape = NavObstacleShape::Box, .HalfExtents = glm::vec3(1.0f, 0.75f, 2.0f) });
+			std::vector<glm::vec3> corners;
+			FixedActions steer([&corners, goal](PlaySession& session, uint64_t tick)
+			{
+				Entity goat = session.GetScene().FindEntityByPath("/Goat");
+				const glm::vec3 position = TransformSystem::GetWorldPosition(goat);
+				if (tick % 30 == 0)
+				{
+					std::vector<NavObstacleFootprint> footprints;
+					static_cast<void>(CollectNavObstacles(session.GetScene(), footprints));
+					std::vector<NavigationObstacle> obstacles;
+					for (const NavObstacleFootprint& footprint : footprints)
+					{
+						obstacles.push_back(NavigationObstacle{ .Shape = NavigationObstacleShape::Box, .Center = glm::vec2(footprint.Center.x, footprint.Center.z), .MinY = footprint.MinY, .MaxY = footprint.MaxY, .AxisX = footprint.AxisX, .AxisZ = footprint.AxisZ, .HalfExtents = footprint.HalfExtents });
+					}
+					const std::optional<NavigationPath> path = session.GetNavigation()->FindPath(0, position, goal, 256, NavigationQueryOptions{ .Obstacles = obstacles });
+					REQUIRE(path.has_value());
+					corners = path->Corners;
+				}
+				// Toward the path's first corner after its start that is more than 0.2 m away, slowing within a metre of the goal.
+				glm::vec3 next = goal;
+				for (size_t corner = 1; corner < corners.size(); ++corner)
+				{
+					if (glm::length(glm::vec2(corners[corner].x - position.x, corners[corner].z - position.z)) > 0.2f)
+					{
+						next = corners[corner];
+						break;
+					}
+				}
+				const glm::vec2 offset(next.x - position.x, next.z - position.z);
+				const float distance = glm::length(offset);
+				const glm::vec2 desired = distance > 1.0e-3f ? offset * (std::min(2.5f, 2.5f * distance) / distance) : glm::vec2(0.0f);
+				goat.Patch<NavAgentComponent>([&desired](NavAgentComponent& agent)
+				{
+					agent.DesiredVelocity = glm::vec3(desired.x, 0.0f, desired.y);
+				});
+			});
+			Scope<PlaySession> session = StartSession(fixture, &assets, &steer);
+			const std::optional<NavObstacleFootprint> footprint = GetNavObstacleFootprint(session->GetScene().FindEntityByPath("/Buggy"));
+			REQUIRE(footprint.has_value());
+			float clearance = 1.0e9f;
+			for (int tick = 0; tick < 600; ++tick)
+			{
+				session->Tick();
+				const glm::vec3 position = Test::GetWorldPosition(*session, "/Goat");
+				const glm::vec2 relative(position.x - footprint->Center.x, position.z - footprint->Center.z);
+				const glm::vec2 local(glm::dot(relative, footprint->AxisX), glm::dot(relative, footprint->AxisZ));
+				const glm::vec2 outside = glm::max(glm::abs(local) - footprint->HalfExtents, glm::vec2(0.0f));
+				clearance = std::min(clearance, glm::length(outside));
+			}
+			CHECK(clearance >= Radius - 1.0e-3f);
+			const glm::vec3 end = Test::GetWorldPosition(*session, "/Goat");
+			CHECK(glm::length(glm::vec2(end.x - goal.x, end.z - goal.z)) < 0.3f);
+		}
+
+		// The W62.1 review's finding 2: a cylinder obstacle's velocity is its body's. A standing agent with a Kinematic post
+		// 3 m away: the post driven toward it at 2 m/s makes it give way; the post standing, it stands.
+		TEST_CASE("NavigationAgents: a cylinder obstacle is avoided at its body's velocity")
+		{
+			const auto run = [](bool driven)
+			{
+				Test::SceneTestFixture fixture;
+				Test::InMemoryAssetManager assets;
+				AddFloorNavigation(fixture.GetScene(), assets);
+				static_cast<void>(AddAgent(fixture.GetScene(), "Crab", glm::vec3(20.0f, 0.0f, 20.0f), NavAgentComponent{ .Radius = 0.3f, .MaxAcceleration = 1000.0f }));
+				Entity post = Test::AddBoxBody(fixture.GetScene(), "Post", glm::vec3(23.0f, 0.5f, 20.1f), glm::vec3(0.3f), BodyType::Kinematic);
+				post.AddComponent<NavObstacleComponent>(NavObstacleComponent{ .Radius = 0.4f });
+				FixedActions drive([driven](PlaySession& session, uint64_t tick)
+				{
+					if (!driven)
+						return;
+					const float x = 23.0f - 2.0f * static_cast<float>(tick + 1) * TickSeconds;
+					const UUID id = Test::GetEntityId(session.GetScene(), "/Post");
+					REQUIRE(session.GetPhysics().MoveKinematic(id, glm::vec3(x, 0.5f, 20.1f), glm::quat(1.0f, 0.0f, 0.0f, 0.0f)).has_value());
+				});
+				Scope<PlaySession> session = StartSession(fixture, &assets, &drive);
+				Test::RunTicks(*session, 5);
+				return GetAgent(*session, "/Crab").Velocity;
+			};
+			CHECK(glm::length(run(true)) > 0.1f);
+			CHECK(run(false) == glm::vec3(0.0f));
+		}
+
+		// The W62.1 review's finding 3: an Engine agent whose agent type the mesh lacks, or that stands off the mesh, stands
+		// with Velocity zero, its position kept bit for bit.
+		TEST_CASE("NavigationAgents: an Engine agent of an unknown agent type or off the mesh stands")
+		{
+			Test::SceneTestFixture fixture;
+			Test::InMemoryAssetManager assets;
+			AddFloorNavigation(fixture.GetScene(), assets);
+			const glm::vec3 lost(20.0f, 0.0f, 20.0f);
+			const glm::vec3 off(-20.0f, 0.0f, 20.0f);
+			static_cast<void>(AddAgent(fixture.GetScene(), "Lost", lost,
+				NavAgentComponent{ .AgentType = "Goat", .MaxAcceleration = 1000.0f, .DesiredVelocity = glm::vec3(1.0f, 0.0f, 0.0f) }));
+			static_cast<void>(AddAgent(fixture.GetScene(), "Off", off, NavAgentComponent{ .MaxAcceleration = 1000.0f, .DesiredVelocity = glm::vec3(1.0f, 0.0f, 0.0f) }));
+			Scope<PlaySession> session = StartSession(fixture, &assets);
+			Test::RunTicks(*session, 10);
+			CHECK(Test::GetWorldPosition(*session, "/Lost") == lost);
+			CHECK(Test::GetWorldPosition(*session, "/Off") == off);
+			CHECK(GetAgent(*session, "/Lost").Velocity == glm::vec3(0.0f));
+			CHECK(GetAgent(*session, "/Off").Velocity == glm::vec3(0.0f));
+		}
+
+		// The W62.1 review's finding 3(b): the phase hands an agent's MinY to its move. On the tide's beach, two crabs walk down
+		// toward the sea: the one with MinY -0.5 stops above it, the other walks below it.
+		TEST_CASE("NavigationAgents: an Engine agent never walks below its MinY")
+		{
+			NavMeshData beach;
+			{
+				Test::AssetTestFixture baking;
+				baking.OpenProject();
+				Test::SceneTestFixture source;
+				static_cast<void>(Test::AddNavigationBeach(source.GetScene()));
+				beach = Test::BakeNavigationScene(source.GetScene(), baking.GetManager());
+			}
+			Test::SceneTestFixture fixture;
+			Test::InMemoryAssetManager assets;
+			assets.Publish(FloorMesh, CreateRef<NavMeshData>(std::move(beach)), "Assets/Navigation/Beach.navmesh");
+			NavigationComponent navigation;
+			navigation.AgentTypes = { NavAgentType{ .Name = "Crab" } };
+			navigation.NavMesh.SetHandle(FloorMesh);
+			fixture.GetScene().CreateEntity("Navigation").AddComponent<NavigationComponent>(navigation);
+			const NavAgentComponent crab{ .MaxSpeed = 2.0f, .MaxAcceleration = 1000.0f, .DesiredVelocity = glm::vec3(2.0f, 0.0f, 0.0f) };
+			NavAgentComponent tidal = crab;
+			tidal.MinY = -0.5f;
+			static_cast<void>(AddAgent(fixture.GetScene(), "Tidal", glm::vec3(-1.0f, 0.0f, -4.0f), tidal));
+			static_cast<void>(AddAgent(fixture.GetScene(), "Wader", glm::vec3(-1.0f, 0.0f, 4.0f), crab));
+			Scope<PlaySession> session = StartSession(fixture, &assets);
+			REQUIRE(session->GetNavigation() != nullptr);
+			Test::RunTicks(*session, 180);
+			CHECK(Test::GetWorldPosition(*session, "/Tidal").y >= -0.5f);
+			CHECK(Test::GetWorldPosition(*session, "/Wader").y < -0.5f);
+		}
+
+		// The W62.1 review's finding 3(d): an agent spans its agent type's height (the floor's "Grid", 1.8 m), whatever its
+		// Radius. Two Report agents head-on, one 1.9 m above the other, ignore each other; 1.7 m above, they avoid.
+		TEST_CASE("NavigationAgents: an agent spans its agent type's height, so agents above it ignore it")
+		{
+			const auto run = [](float above)
+			{
+				Test::SceneTestFixture fixture;
+				Test::InMemoryAssetManager assets;
+				AddFloorNavigation(fixture.GetScene(), assets);
+				const NavAgentComponent report{ .Radius = 0.4f, .MaxSpeed = 3.0f, .MaxAcceleration = 1000.0f, .Move = NavAgentMove::Report };
+				NavAgentComponent west = report;
+				west.DesiredVelocity = glm::vec3(2.0f, 0.0f, 0.0f);
+				NavAgentComponent east = report;
+				east.DesiredVelocity = glm::vec3(-2.0f, 0.0f, 0.0f);
+				static_cast<void>(AddAgent(fixture.GetScene(), "West", glm::vec3(10.0f, 0.0f, 10.0f), west));
+				static_cast<void>(AddAgent(fixture.GetScene(), "East", glm::vec3(12.0f, above, 10.05f), east));
+				Scope<PlaySession> session = StartSession(fixture, &assets);
+				session->Tick();
+				return GetAgent(*session, "/West").Velocity;
+			};
+			CHECK(run(1.9f) == glm::vec3(2.0f, 0.0f, 0.0f));
+			CHECK(run(1.7f) != glm::vec3(2.0f, 0.0f, 0.0f));
+		}
+
+		// The W62.1 review's finding 1: scene data never reaches the move's or the transform's asserts. (a) An agent at the
+		// navigation's reach pushed beyond it by an obstacle's separation: its target is bounded, and it stands (no mesh
+		// there). (b) An agent under four parents scaled 0.0001, whose world matrix does not invert: its move is not written,
+		// and it stands.
+		TEST_CASE("NavigationAgents: an agent whose move its coordinates or its parents cannot hold stands")
+		{
+			Test::SceneTestFixture fixture;
+			Test::InMemoryAssetManager assets;
+			AddFloorNavigation(fixture.GetScene(), assets);
+			Scene& scene = fixture.GetScene();
+			static_cast<void>(AddAgent(scene, "Rim", glm::vec3(1.0e9f, 0.0f, 0.0f), NavAgentComponent{}));
+			Entity post = scene.CreateEntity("Post");
+			post.Patch<TransformComponent>([](TransformComponent& transform)
+			{
+				transform.Translation = glm::vec3(1.0e9f - 50.0f, 0.0f, 0.0f);
+			});
+			post.AddComponent<NavObstacleComponent>(NavObstacleComponent{ .Radius = 100.0f });
+			Entity parent{};
+			for (int level = 0; level < 4; ++level)
+			{
+				parent = scene.CreateEntity(std::format("Tiny{}", level), parent);
+				parent.Patch<TransformComponent>([level](TransformComponent& transform)
+				{
+					transform.Translation = level == 0 ? glm::vec3(20.0f, 0.0f, 20.0f) : glm::vec3(0.0f);
+					transform.Scale = glm::vec3(0.0001f);
+				});
+			}
+			Entity deep = scene.CreateEntity("Deep", parent);
+			deep.AddComponent<NavAgentComponent>(NavAgentComponent{ .MaxAcceleration = 1000.0f, .DesiredVelocity = glm::vec3(1.0f, 0.0f, 0.0f) });
+			Scope<PlaySession> session = StartSession(fixture, &assets);
+			Test::RunTicks(*session, 3);
+			CHECK(Test::GetWorldPosition(*session, "/Rim").x <= 1.0e9f);
+			CHECK(GetAgent(*session, "/Rim").Velocity == glm::vec3(0.0f));
+			const Entity moved = session->GetScene().FindEntityByPath("/Tiny0/Tiny1/Tiny2/Tiny3/Deep");
+			REQUIRE(moved.IsValid());
+			CHECK(moved.GetComponent<TransformComponent>().Translation == glm::vec3(0.0f));
+			CHECK(moved.GetComponent<NavAgentComponent>().Velocity == glm::vec3(0.0f));
 		}
 	}
 

@@ -203,8 +203,8 @@ namespace Engine {
 			.Version(1)
 			.Requires<TransformComponent>()
 			.Field("AgentType", &NavAgentComponent::AgentType,
-				"The Navigation component's agent type whose mesh an Engine agent walks and whose height (and radius when Radius is 0) it takes; "
-				"empty: the mesh's first.")
+				"The Navigation component's agent type whose mesh an Engine agent walks and whose height (and radius when Radius is 0) it takes, "
+				"at most 64 bytes; empty: the mesh's first.")
 			.Field("Radius", &NavAgentComponent::Radius, "The agent's radius in the crowd, in metres; 0 takes its agent type's (0.5 m without one).",
 				{ .Min = 0.0, .Max = static_cast<double>(MaxNavAgentRadius), .Unit = "m" })
 			.Field("MaxSpeed", &NavAgentComponent::MaxSpeed, "The fastest the agent moves, in metres per second.",
@@ -220,7 +220,8 @@ namespace Engine {
 			.Field("Avoidance", &NavAgentComponent::Avoidance,
 				"Whether the agent avoids the others; false walks DesiredVelocity through the crowd, its neighbours taking the whole avoidance.")
 			.Field("Priority", &NavAgentComponent::Priority,
-				"Of two neighbours the one of lower Priority takes the whole avoidance; equals take half each.",
+				"Of two neighbours apart, the one of lower Priority takes the whole avoidance and equals take half each; two that already overlap "
+				"share it, and their separation, equally.",
 				{ .Min = 0.0, .Max = static_cast<double>(MaxNavAgentPriority) })
 			.Field("Move", &NavAgentComponent::Move, "How the engine moves the agent: along the mesh, through its CharacterController, or not at all.")
 			.Field("MinY", &NavAgentComponent::MinY,

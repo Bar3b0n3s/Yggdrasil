@@ -353,8 +353,8 @@ export type NavigationAgentType = {Name: string, Radius: number, Height: number,
 -- An off-mesh link a path crosses: corners[Corner] is where it starts and corners[Corner + 1] where it ends, Link the NavLink's entity and Kind its Kind (Jump, Leap, Drop), so the script plays the leap. A link of a world's SubScene island, which the world's bake joins, names the id its placement under the anchor gives it, an entity that exists only while the island is loaded.
 export type NavigationLinkCrossing = {Corner: number, Link: Entity, Kind: string}
 
--- A navigation query's options: MinY leaves out every polygon of the surface that dips below it (a tide's water line), so nothing the query returns lies below it.
-export type NavigationQueryOptions = {MinY: number?}
+-- A navigation query's options: MinY leaves out every polygon of the surface that dips below it (a tide's water line), so nothing the query returns lies below it. AroundObstacles, FindPath's only (the other queries refuse it), routes the path round the scene's NavObstacles where the way round is walkable (a parked vehicle in the open); an obstacle that closes the only way leaves the path across it.
+export type NavigationQueryOptions = {MinY: number?, AroundObstacles: boolean?}
 
 -- A walk along the navigation surface: Clear when nothing blocks it, Point where it ends on the surface, the blocking edge's horizontal Normal (pointing back along the walk; zero when Clear) and the Fraction of the way it got in XZ.
 export type NavigationRaycast = {Clear: boolean, Point: vector, Normal: vector, Fraction: number}
@@ -1340,7 +1340,7 @@ end
 
 -- An agent of the crowd: each tick the engine avoids every other agent and NavObstacle at DesiredVelocity, moves the entity by Move and writes Velocity.
 declare extern type NavAgent with
-	-- The Navigation component's agent type whose mesh an Engine agent walks and whose height (and radius when Radius is 0) it takes; empty: the mesh's first. A value a script writes holds at most 4096 bytes of text. [All modes; Runtime|Test; pure/read; setter mutates]
+	-- The Navigation component's agent type whose mesh an Engine agent walks and whose height (and radius when Radius is 0) it takes, at most 64 bytes; empty: the mesh's first. A value a script writes holds at most 4096 bytes of text. [All modes; Runtime|Test; pure/read; setter mutates]
 	AgentType: string
 	-- Whether the agent avoids the others; false walks DesiredVelocity through the crowd, its neighbours taking the whole avoidance. [All modes; Runtime|Test; pure/read; setter mutates]
 	Avoidance: boolean
@@ -1354,7 +1354,7 @@ declare extern type NavAgent with
 	MinY: number
 	-- How the engine moves the agent: along the mesh, through its CharacterController, or not at all. [All modes; Runtime|Test; pure/read; setter mutates]
 	Move: NavAgentMove
-	-- Of two neighbours the one of lower Priority takes the whole avoidance; equals take half each. [All modes; Runtime|Test; pure/read; setter mutates]
+	-- Of two neighbours apart, the one of lower Priority takes the whole avoidance and equals take half each; two that already overlap share it, and their separation, equally. [All modes; Runtime|Test; pure/read; setter mutates]
 	Priority: number
 	-- The agent's radius in the crowd, in metres; 0 takes its agent type's (0.5 m without one). [All modes; Runtime|Test; pure/read; setter mutates]
 	Radius: number
@@ -2742,8 +2742,8 @@ declare Math: {
 declare Navigation: {
 	-- The point of the agent type's surface nearest to position within maxDistance metres (default 2, at most 10,000), or nil. [All modes; Runtime|Test; pure/read]
 	ClosestPoint: (position: vector, maxDistance: number?, agent: string?, options: NavigationQueryOptions?) -> vector?,
-	-- The path's corners (at most 256) from from's point on the mesh to to's, whether it reaches to, and the off-mesh links it crosses (nil when none): an unreachable goal gives the partial path to the closest reachable point. The search visits at most 8,192 polygons and keeps a corridor of at most 4,096: a search that runs out of polygons to visit ends at the polygon it reached nearest the goal, a longer corridor where it is cut, and either reports that it does not reach to, as an unreachable goal does; so does a path cut at 256 corners. nil and false when either end is more than 2 m from the mesh or the scene has no mesh. agent names an agent type of the Navigation component (default: its first). [All modes; Runtime|Test; pure/read]
-	FindPath: (from: vector, to: vector, agent: string?, options: NavigationQueryOptions?) -> ({vector}?, boolean, {NavigationLinkCrossing}?),
+	-- Four values: the path's corners (at most 256) from from's point on the mesh to to's, whether it reaches to, the off-mesh links it crosses (nil when none) and whether a cap cut it. An unreachable goal gives the partial path to the closest reachable point, not cut. The search visits the polygons of a tiled mesh's agent type it can reach (at most 65,535; 8,192 on a single-tile mesh baked before 0.10.0) and keeps a corridor of at most 4,096: a search that runs out ends at the polygon it reached nearest the goal, a longer corridor where it is cut, and a path at 256 corners; each reports that it does not reach to and that it was cut, so plan on from the path's end. With AroundObstacles the path goes round the scene's NavObstacles. nil, false, nil and false when either end is more than 2 m from the mesh or the scene has no mesh. agent names an agent type of the Navigation component (default: its first). [All modes; Runtime|Test; pure/read]
+	FindPath: (from: vector, to: vector, agent: string?, options: NavigationQueryOptions?) -> ({vector}?, boolean, {NavigationLinkCrossing}?, boolean),
 	-- The agent types of the scene's navigation mesh in its order, each as it was baked; empty when the scene has no mesh. [All modes; Runtime|Test; pure/read]
 	GetAgentTypes: () -> {NavigationAgentType},
 	-- A random point of the surface, uniform over its area: anywhere, or within radius metres (in XZ) of center on polygons reachable from it by walking, never across an off-mesh link. Draws from generator, or from the session's Random stream when omitted; nil, without a draw, when there is no area to draw from. [All modes; Runtime|Test; mutates]

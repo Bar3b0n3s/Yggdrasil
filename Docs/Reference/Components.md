@@ -2386,14 +2386,14 @@ An agent of the crowd: each tick the engine avoids every other agent and NavObst
 
 | Field | Type | Default | Range | Unit | Notes | Description |
 |---|---|---|---|---|---|---|
-| `AgentType` | `String` | `""` |  |  |  | The Navigation component's agent type whose mesh an Engine agent walks and whose height (and radius when Radius is 0) it takes; empty: the mesh's first. |
+| `AgentType` | `String` | `""` |  |  |  | The Navigation component's agent type whose mesh an Engine agent walks and whose height (and radius when Radius is 0) it takes, at most 64 bytes; empty: the mesh's first. |
 | `Radius` | `Float` | `0` | 0 to 10 | m |  | The agent's radius in the crowd, in metres; 0 takes its agent type's (0.5 m without one). |
 | `MaxSpeed` | `Float` | `3.5` | 0 to 100 | m/s |  | The fastest the agent moves, in metres per second. |
 | `MaxAcceleration` | `Float` | `20` | 0.1 to 1000 | m/s^2 |  | How fast the agent's velocity changes, in metres per second squared. |
 | `DesiredVelocity` | `Vec3` | `[0,0,0]` | -500 to 500 | m/s |  | The velocity the script wants, in metres per second (toward its path's next corner); its horizontal part is avoided with. |
 | `Velocity` | `Vec3` | `[0,0,0]` | -500 to 500 | m/s | read-only | The horizontal velocity the engine gave the agent at the last tick, in metres per second; written by the engine only. |
 | `Avoidance` | `Bool` | `true` |  |  |  | Whether the agent avoids the others; false walks DesiredVelocity through the crowd, its neighbours taking the whole avoidance. |
-| `Priority` | `Int32` | `50` | 0 to 100 |  |  | Of two neighbours the one of lower Priority takes the whole avoidance; equals take half each. |
+| `Priority` | `Int32` | `50` | 0 to 100 |  |  | Of two neighbours apart, the one of lower Priority takes the whole avoidance and equals take half each; two that already overlap share it, and their separation, equally. |
 | `Move` | `NavAgentMove` | `"Engine"` |  |  |  | How the engine moves the agent: along the mesh, through its CharacterController, or not at all. |
 | `MinY` | `Float` | `-1e+09` | -1e+09 to 1e+09 | m |  | An Engine agent never enters the mesh where its surface dips below this height, in metres (a tide's water line). |
 
@@ -2401,14 +2401,14 @@ Script members of `NavAgent`:
 
 | Member | Kind | Signature | Access | Modes | Description |
 |---|---|---|---|---|---|
-| `AgentType` | proxy field | `string` | read/write | All | The Navigation component's agent type whose mesh an Engine agent walks and whose height (and radius when Radius is 0) it takes; empty: the mesh's first. A value a script writes holds at most 4096 bytes of text. |
+| `AgentType` | proxy field | `string` | read/write | All | The Navigation component's agent type whose mesh an Engine agent walks and whose height (and radius when Radius is 0) it takes, at most 64 bytes; empty: the mesh's first. A value a script writes holds at most 4096 bytes of text. |
 | `Avoidance` | proxy field | `boolean` | read/write | All | Whether the agent avoids the others; false walks DesiredVelocity through the crowd, its neighbours taking the whole avoidance. |
 | `DesiredVelocity` | proxy field | `vector` | read/write | All | The velocity the script wants, in metres per second (toward its path's next corner); its horizontal part is avoided with. |
 | `MaxAcceleration` | proxy field | `number` | read/write | All | How fast the agent's velocity changes, in metres per second squared. |
 | `MaxSpeed` | proxy field | `number` | read/write | All | The fastest the agent moves, in metres per second. |
 | `MinY` | proxy field | `number` | read/write | All | An Engine agent never enters the mesh where its surface dips below this height, in metres (a tide's water line). |
 | `Move` | proxy field | `NavAgentMove` | read/write | All | How the engine moves the agent: along the mesh, through its CharacterController, or not at all. |
-| `Priority` | proxy field | `number` | read/write | All | Of two neighbours the one of lower Priority takes the whole avoidance; equals take half each. |
+| `Priority` | proxy field | `number` | read/write | All | Of two neighbours apart, the one of lower Priority takes the whole avoidance and equals take half each; two that already overlap share it, and their separation, equally. |
 | `Radius` | proxy field | `number` | read/write | All | The agent's radius in the crowd, in metres; 0 takes its agent type's (0.5 m without one). |
 | `Velocity` | proxy field | `vector` | read | All | The horizontal velocity the engine gave the agent at the last tick, in metres per second; written by the engine only. |
 

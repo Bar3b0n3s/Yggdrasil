@@ -10,6 +10,7 @@
 #include <glm/glm.hpp>
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
@@ -173,6 +174,9 @@ namespace Engine {
 				agents[1].Velocity = agents[1].DesiredVelocity;
 				agents[0].Priority = first;
 				agents[1].Priority = second;
+				// No acceleration clamp, so the whole avoidance shows (the W62.1 review's finding 4).
+				agents[0].MaxAcceleration = 1000.0f;
+				agents[1].MaxAcceleration = 1000.0f;
 				std::vector<NavigationCrowdResult> results;
 				SolveNavigationCrowd(agents, {}, Step, results);
 				return std::pair(glm::length(results[0].Velocity - agents[0].DesiredVelocity), glm::length(results[1].Velocity - agents[1].DesiredVelocity));
@@ -183,11 +187,11 @@ namespace Engine {
 			CHECK(equalFirst == doctest::Approx(equalSecond).epsilon(1.0e-3));
 			// The lower Priority value takes it all: the other keeps its preferred velocity.
 			const auto [lowFirst, highSecond] = solve(30, 70);
-			CHECK(lowFirst > 0.01f);
+			CHECK(lowFirst == doctest::Approx(equalFirst + equalSecond).epsilon(1.0e-3));
 			CHECK(highSecond == 0.0f);
 			const auto [highFirst, lowSecond] = solve(70, 30);
 			CHECK(highFirst == 0.0f);
-			CHECK(lowSecond > 0.01f);
+			CHECK(lowSecond == doctest::Approx(equalFirst + equalSecond).epsilon(1.0e-3));
 
 			// Overlapping already, they separate equally whatever their priorities (the W62.1 record): each moves away from the
 			// other, and the separation pushes each half the overlap.
@@ -379,6 +383,42 @@ namespace Engine {
 			const uint64_t value = XXH64(digest.TakeBuffer());
 			CAPTURE(value);
 			CHECK(value == 0x3af257b7d2aaf588ULL);
+		}
+
+		// The W62.1 review's finding 3(c): agents and obstacles whose vertical spans do not overlap ignore each other, in the
+		// avoidance and in the separation.
+		TEST_CASE("NavigationCrowd: agents and obstacles whose vertical spans do not overlap ignore each other")
+		{
+			std::vector<NavigationCrowdAgent> agents = { MakeAgent(1, glm::vec2(-2.0f, 0.0f), glm::vec2(2.0f, 0.0f)),
+				MakeAgent(2, glm::vec2(2.0f, 0.05f), glm::vec2(-2.0f, 0.0f)), MakeAgent(3, glm::vec2(8.0f, 0.0f), glm::vec2(0.0f)),
+				MakeAgent(4, glm::vec2(8.0f, 0.0f), glm::vec2(0.0f)) };
+			for (NavigationCrowdAgent& agent : agents)
+				agent.MaxAcceleration = 1000.0f;
+			agents[1].BaseY = 5.0f; // above the first's span [0, 2]
+			agents[3].BaseY = 2.5f; // coincident with the third, above it
+			NavigationCrowdObstacle high = MakeCylinder(9, glm::vec2(0.0f, 0.0f), 0.5f, glm::vec2(0.0f));
+			high.Shape.MinY = 3.0f;
+			high.Shape.MaxY = 4.0f;
+			NavigationCrowdObstacle box;
+			box.Entity = UUID(10);
+			box.Shape.Shape = NavigationObstacleShape::Box;
+			box.Shape.Center = glm::vec2(8.0f, 0.0f);
+			box.Shape.MinY = -3.0f;
+			box.Shape.MaxY = -1.0f;
+			box.Shape.HalfExtents = glm::vec2(1.0f);
+			const std::array<NavigationCrowdObstacle, 2> obstacles = { high, box };
+			std::vector<NavigationCrowdResult> results;
+			SolveNavigationCrowd(agents, obstacles, Step, results);
+			CHECK(results[0].Velocity == glm::vec2(2.0f, 0.0f));
+			CHECK(results[1].Velocity == glm::vec2(-2.0f, 0.0f));
+			CHECK(results[2].Velocity == glm::vec2(0.0f));
+			CHECK(results[3].Velocity == glm::vec2(0.0f));
+			CHECK(results[2].Candidate == agents[2].Position);
+			CHECK(results[3].Candidate == agents[3].Position);
+			// The same pair at one height is separated.
+			agents[3].BaseY = 0.0f;
+			SolveNavigationCrowd(agents, obstacles, Step, results);
+			CHECK(results[2].Candidate != agents[2].Position);
 		}
 	}
 

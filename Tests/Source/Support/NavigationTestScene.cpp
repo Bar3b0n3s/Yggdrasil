@@ -239,6 +239,64 @@ namespace Engine {
 			return mesh;
 		}
 
+		NavMeshData MakeWalledGridMesh(const std::function<bool(uint16_t column, uint16_t row)>& isWall)
+		{
+			constexpr uint16_t N = NavMeshNullIndex;
+			constexpr uint16_t Side = NavWalledGridSide;
+			constexpr uint16_t Row = Side + 1;
+			NavMeshData mesh = MakeGriddedTestMesh(0, 0, 1, false);
+			NavMeshAgent& agent = mesh.Agents[0];
+			NavMeshTile& tile = agent.Tiles[0];
+			tile.Vertices.clear();
+			tile.Polygons.clear();
+			tile.Areas.clear();
+			tile.DetailMeshes.clear();
+			tile.DetailVertices.clear();
+			tile.DetailTriangles.clear();
+			for (uint16_t row = 0; row <= Side; ++row)
+				for (uint16_t column = 0; column <= Side; ++column)
+					tile.Vertices.insert(tile.Vertices.end(), { column, 0, row });
+			for (uint16_t row = 0; row < Side; ++row)
+			{
+				for (uint16_t column = 0; column < Side; ++column)
+				{
+					const uint16_t polygon = static_cast<uint16_t>(row * Side + column);
+					const uint16_t corner = static_cast<uint16_t>(row * Row + column);
+					// As MakeLargeTestNavMesh's squares: corners (0, 0), (0, 1), (1, 1), (1, 0), edges facing -X, +Z, +X, -Z.
+					const uint16_t vertices[4] = { corner, static_cast<uint16_t>(corner + Row), static_cast<uint16_t>(corner + Row + 1),
+						static_cast<uint16_t>(corner + 1) };
+					const bool wall = isWall(column, row);
+					const auto joined = [wall, &isWall](bool inside, int neighbourColumn, int neighbourRow, int index)
+					{
+						if (!inside || wall || isWall(static_cast<uint16_t>(neighbourColumn), static_cast<uint16_t>(neighbourRow)))
+							return N;
+						return static_cast<uint16_t>(index);
+					};
+					const uint16_t neighbours[4] = { joined(column > 0, column - 1, row, polygon - 1), joined(row + 1 < Side, column, row + 1, polygon + Side),
+						joined(column + 1 < Side, column + 1, row, polygon + 1), joined(row > 0, column, row - 1, polygon - Side) };
+					tile.Polygons.insert(tile.Polygons.end(), { vertices[0], vertices[1], vertices[2], vertices[3], N, N });
+					tile.Polygons.insert(tile.Polygons.end(), { neighbours[0], neighbours[1], neighbours[2], neighbours[3], N, N });
+					tile.Areas.push_back(NavMeshWalkableArea);
+					const uint32_t detailBase = static_cast<uint32_t>(tile.DetailVertices.size() / 3);
+					tile.DetailMeshes.insert(tile.DetailMeshes.end(), { detailBase, 4, 2 * static_cast<uint32_t>(polygon), 2 });
+					for (const uint16_t vertex : vertices)
+					{
+						const glm::vec3 position = GetNavMeshVertexPosition(agent, tile, vertex);
+						tile.DetailVertices.insert(tile.DetailVertices.end(), { position.x, position.y, position.z });
+					}
+					tile.DetailTriangles.insert(tile.DetailTriangles.end(), { 0, 1, 2, 0x05, 0, 2, 3, 0x14 });
+				}
+			}
+			const Status valid = ValidateNavMeshData(mesh);
+			REQUIRE_MESSAGE(valid.has_value(), valid.error().ToString());
+			return mesh;
+		}
+
+		glm::vec3 GetWalledGridPoint(float column, float row)
+		{
+			return glm::vec3((column + 0.5f) * 0.25f, 0.0f, (row + 0.5f) * 0.25f);
+		}
+
 	}
 
 }

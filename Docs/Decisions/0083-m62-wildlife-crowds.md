@@ -520,8 +520,102 @@ W62.1, the agents, on `milestone/m62` over main `694b3f5f` (phase 11's plans lan
   lines.
 - **Left for W62.2 and W62.3:** the goat round the parked box ("NavigationAgents: a goat agent walks round a parked box
   obstacle to its goal behind it") needs W62.2's `AroundObstacles`; the seeds and fuzz families are W62.2's; FeatureTest's
-  coverage of the two components (gates 1, 1b, 2, 4 and 7 red for them until W62.3's scaffolds) and the generated
+  coverage of the two components (gates 1, 1b, 2 and 4 red for them until W62.3's scaffolds) and the generated
   references' component pages are regenerated here.
+
+### The W62.1 review's fixes
+
+The lead's review (`bin/Reviews/P11/M62-W1-review.md`): changes requested, 0 blocker, 0 major, 6 minor, 5 nits; the four
+departures accepted. Every finding is fixed in W62.2's commit, after main's merge (the ledger's amendments through
+`009ab3ac`):
+1. **minor, scene data at two asserts:** the Engine move clamps its separated candidate's x and z into
+   [-`MaxNavigationCoordinate`, `MaxNavigationCoordinate`] before `MoveAlongSurface`, and checks the moved position with
+   `ScriptProxy::ValidateWorldPosition(parent, moved)` before `SetWorldPosition`: one the parents cannot hold is not
+   written, and the agent stands with `Velocity` zero. Regression case "NavigationAgents: an agent whose move its
+   coordinates or its parents cannot hold stands" (an agent at x = 1e9 pushed +X by a `Radius` 100 cylinder 50 m behind
+   it; an agent under four parents scaled 0.0001), which fails without each guard: without the clamp `MoveAlongSurface`'s assert fires (`w622-unit-without-guards.log`), and with the clamp but without the parent check `SetWorldPosition`'s does (`w622-unit-without-guard-b.log`), both in `bin/Reviews/P11/scratch/M62-builder/`.
+2. **minor, obstacles untested:** `Tests/Source/Engine/Scene/NavigationObstaclesTests.cpp`: "NavigationObstacles: a box
+   takes its world yaw's axes, its world scale and its span, and a cylinder its own size" (a parent yawed 90 degrees and
+   scaled (2, 1, 3); the X-up fallback) and "... the crowd reads the obstacles of enabled entities without a NavAgent, in
+   canonical order, and counts every holder"; and "NavigationAgents: a cylinder obstacle is avoided at its body's velocity"
+   (a Kinematic post driven toward a standing crab, and standing).
+3. **minor, untested paths:** "NavigationAgents: an Engine agent of an unknown agent type or off the mesh stands",
+   "NavigationAgents: an Engine agent never walks below its MinY" (the tide's beach baked and published),
+   "NavigationAgents: an agent spans its agent type's height, so agents above it ignore it" (two Report agents 1.9 m and
+   1.7 m apart in height under "Grid"'s 1.8 m) and "NavigationCrowd: agents and obstacles whose vertical spans do not
+   overlap ignore each other" (agents, a cylinder and a box, in the avoidance and the separation).
+4. **minor, the priority case:** both agents' `MaxAcceleration` is 1,000, and the lower agent's deviation equals the sum of
+   the two equal shares (within 0.1 %).
+5. **minor, `SCENE_STATIC_MOVES`:** `FindMovingComponent` lists a `NavAgent` whose `Move` is `Engine` after `VehicleWheel`
+   (Component `NavAgent`, Field `Move`), with `StaticScenery.h`'s two lists, `ProjectValidator.cpp`'s description, the
+   `validation-codes` row and §13.7's sentence (the ledger's `009ab3ac`); case "StaticScenery: an Engine NavAgent in a
+   static subtree moves every tick, and a Report one does not" (`Tests/Source/Engine/Scene/StaticSceneryTests.cpp`, new).
+   No fixture changes.
+6. **minor, departure 1 where users read it:** `Priority`'s description, `NavAgentComponent.h` and Architecture §5.3's
+   `NavAgent` row say that two agents that already overlap share the avoidance and their separation equally.
+7. **nit:** `GetShare`'s comment covers agents apart only.
+8. **nit:** `SolveNavigationCrowd`'s comment no longer claims distinctness is asserted.
+9. **nit:** `AgentType`'s description names its 64 bytes.
+10. **nit:** the feature suite's red gates at W62.1 were 1, 1b, 2 and 4 (gate 7 is a unit case, green), not "1, 1b, 2, 4
+    and 7" as the record and the commit said; they stay red until W62.3.
+11. **nit:** W62.1's filtered run of its cases failed 1 of 606 ("PlaySession: step order matches the documented
+    sequence", its 21/22 split, the self-review's third finding) and was not rerun alone; its green evidence is the
+    unfiltered run on the fixed build (`w621-unit-full.log`, 6025 of 6025). Every run a trailer names has its log.
+
+## The W62.2 record
+
+W62.2, paths, scripts and the view, on W62.1's checkpoint.
+
+- **`FindPath`'s options and result** (decision 3E): `NavigationQueryOptions::Obstacles` (`std::span<const
+  NavigationObstacle>`, every value finite, asserted with `MinY`), `NavigationPath::Cut` and the constants
+  `MaxNavigationPoolNodes` (65,535) and `MaxNavigationObstacleDetours` (16) in `NavigationWorld.h`.
+  - **The cut:** `Cut = !Complete && (searchCut || cornersCut)`, `searchCut` Detour's `DT_OUT_OF_NODES` or
+    `DT_BUFFER_TOO_SMALL` on a corridor that does not end at the goal, `cornersCut` Detour finding more corners than the
+    cap keeps (its buffer is one longer than the cap). So a complete path is never cut, even when the pool ran out on the
+    way, and an unreachable goal is not. A version 1 mesh computes it alike; its `Complete` is unchanged.
+  - **The pool sized to the mesh:** `CountSearchNodes` counts every polygon of every tile (off-mesh connections
+    included) plus each distinct (polygon, side / 2) a border link enters it across with a nonzero state (Detour's
+    `findPath` node state, `crossSide`), clamped to [`MaxNavigationQueryNodes`, `MaxNavigationPoolNodes`]. **Exact where 3E
+    left it:** the floor of 8,192, so every mesh whose count is below it (FeatureTest's) keeps exactly today's pool.
+    A version 1 agent type keeps 8,192. Memory: Detour's pool, its hash (a power of two of a quarter of the nodes) and the
+    open list, about 40 bytes a node.
+  - **The detour** (`NavigationWorld::DetourObstacles`, a private member, after the straight path, only with obstacles):
+    the obstacles in their order, each over the path's segments in order (a link crossing's segment skipped), an
+    obstacle's vertical span tested against the segment's heights up to the agent type's height above the higher end;
+    the grown outline counter-clockwise (a box's corners at its half extents plus the radius; a cylinder's octagon at
+    (radius + the agent's) / cos 22.5 degrees, a literal constant); the crossing by Cyrus-Beck, strictly between the
+    segment's ends (a graze below 1e-4 of the segment, or an end inside, takes no detour); the two ways round (forward
+    from the entering edge's end, backward from its start), the shorter in XZ first; each corner lifted by
+    `FindClosestPoint` within `NavigationEndpointSearchDistance` at the segment's height where the corner projects onto
+    it, and refused when the lifted point lies more than `NavigationDetourCornerTolerance` (1 cm) from the corner in XZ
+    (off the mesh, or under the options' `MinY`); each new segment `Raycast` clear; a way that would pass the corner cap
+    is skipped. The inserted corners shift the crossings after them; a later obstacle's detour may cross an earlier one's
+    outline again (each obstacle is tried once, in order: an accepted limit of the Backlog's row).
+- **The binding** (3F): `CheckNavigationOptions(call, index, bool* aroundObstacles)`: FindPath passes the out-parameter,
+  the other queries refuse the key whatever its value ("options.AroundObstacles is Navigation.FindPath's only"); a
+  non-boolean raises. `FindPath` gathers `CollectNavObstacles` of the host's scene into `NavigationObstacle`s and always
+  pushes four values. The alias and the description as 3F.
+- **The navigation view** (3H): `NavigationDebugCircleSegments` (16), `NavigationDebugAgentColor` (green) and
+  `NavigationDebugObstacleColor` (red); the unit circle's points from four literal cosines (no trigonometry). An agent's
+  radius: its `Radius`, else its agent type's in the mesh by name (the first agent type's for an empty or unknown name),
+  else `NavAgentFallbackRadius` (0.5 m, `NavAgentComponent.h`; Scene does not include the crowd's
+  `DefaultNavAgentRadius`, and `Session/NavigationAgents.cpp` asserts they agree). Every effectively enabled
+  `NavObstacle` is drawn, one on an agent's entity included (the view shows what is authored).
+- **Seeds and families** (decision 6): `AllComponents.scene` holds a `Report` crab with every `NavAgent` field off its
+  default and a turned `Box` obstacle; the bindings fuzz case's families: `FindPath`'s options (five refused, three
+  accepted), `ClosestPoint` refusing `AroundObstacles`, `NavAgent.MaxSpeed` and `DesiredVelocity`, `NavObstacle.Radius`,
+  `Velocity` read only, and `Move` on a controller added in the call (then removed); the navmesh fuzz case runs
+  `MoveAlongSurface` with and without `MinY` and `FindPath` round a cylinder and a box on every accepted payload.
+- **Tests:** "NavigationWorld: a path with AroundObstacles ...", "... a detour whose corners are not walkable ...",
+  "... a gridded mesh's path across more polygons than 8,192 ...", "... a path the 8,192-node pool completes is the same
+  ..." (its digest, `0x6976eb88031993f6`, recorded on this wave's code with the 8,192-node pool, before `CountSearchNodes`; that run also proved the pool's cases: under 8,192 nodes the walled grid's long path was neither complete nor uncut and its walled-in goal read as cut, `bin/Reviews/P11/scratch/M62-builder/w622-unit-8192pool.log`), "... a path cut by a cap reports
+  the cut ..." (`NavigationWorldSurfaceTests.cpp`, on `Test::MakeWalledGridMesh`, a 180 x 180 grid of one-cell squares
+  with walls a predicate names, new in `Support/NavigationTestScene.*`); "NavigationAgents: a goat agent walks round a
+  parked box obstacle ..."; "ScriptNavigation: FindPath takes AroundObstacles ..." (a serpentine of walls whose
+  corridor passes 4,096 polygons gives a cut path); "NavigationDebugDraw: the navigation view draws each agent and
+  obstacle ...". Amended in place: "ScriptNavigation: FindPath reports each link it crosses ..." (4 values) and
+  "NavigationWorld: a path ends where its corner cap cuts it ..." (`Cut`), and "NavigationWorld: an unreachable goal
+  gives the partial path ..." checks that it is not cut.
 
 ## Before milestone completion
 

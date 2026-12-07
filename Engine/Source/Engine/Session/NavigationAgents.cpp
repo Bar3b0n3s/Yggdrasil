@@ -13,6 +13,7 @@
 #include "Engine/Scene/PhysicsSystem.h"
 #include "Engine/Scene/Scene.h"
 #include "Engine/Scene/TransformSystem.h"
+#include "Engine/Scripting/ScriptProxy.h"
 
 #include <algorithm>
 #include <bit>
@@ -26,6 +27,8 @@
 // The NavigationAgents phase's pass (NavigationAgents.h; Docs/Decisions/0083-m62-wildlife-crowds.md decision 3C).
 
 namespace Engine {
+
+	static_assert(NavAgentFallbackRadius == DefaultNavAgentRadius, "the navigation view draws an agent at the crowd's default radius");
 
 	namespace {
 
@@ -195,8 +198,14 @@ namespace Engine {
 						NavigationQueryOptions options;
 						if (agent.Agent.MinY > NavAgentNoMinY)
 							options.MinY = agent.Agent.MinY;
-						const glm::vec3 target(result.Candidate.x, agent.Position.y, result.Candidate.y);
-						if (const std::optional<glm::vec3> moved = navigation->MoveAlongSurface(*agent.AgentType, agent.Position, target, options))
+						// The separated candidate is scene data pushed by any overlap, so it is bounded as a query takes it (the W62.1
+						// review's finding 1).
+						const glm::vec2 bounded = glm::clamp(result.Candidate, glm::vec2(-MaxNavigationCoordinate), glm::vec2(MaxNavigationCoordinate));
+						const glm::vec3 target(bounded.x, agent.Position.y, bounded.y);
+						const std::optional<glm::vec3> moved = navigation->MoveAlongSurface(*agent.AgentType, agent.Position, target, options);
+						// A position the entity's parents cannot hold (a parent chain whose scale does not invert) is not written:
+						// the agent stands, as every other world-position writer refuses it.
+						if (moved.has_value() && (SameBits(*moved, agent.Position) || ScriptProxy::ValidateWorldPosition(entity.GetParent(), *moved)))
 						{
 							if (!SameBits(*moved, agent.Position))
 								TransformSystem::SetWorldPosition(entity, *moved);

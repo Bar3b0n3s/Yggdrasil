@@ -7,7 +7,9 @@
 #include "Engine/Core/Random.h"
 #include "Engine/Navigation/NavigationWorld.h"
 #include "Engine/Scene/Components/NavLinkComponent.h"
+#include "Engine/Scene/Components/NavObstacleComponent.h"
 #include "Engine/Scene/Components/NavigationComponent.h"
+#include "Engine/Scene/Components/TransformComponent.h"
 #include "Engine/Scene/Entity.h"
 #include "Engine/Scene/Scene.h"
 #include "Engine/Scripting/ScriptApiRegistry.h"
@@ -23,6 +25,7 @@
 
 #include <nlohmann/json.hpp>
 
+#include <cstdint>
 #include <optional>
 #include <string>
 #include <string_view>
@@ -287,12 +290,13 @@ return {crossing.Kind, crossing.Link == Scene.FindByName("Leap"), start.x < 20 a
 			CHECK(crossed[1] == true);
 			CHECK(crossed[2] == true);
 			CHECK(crossed[3] == true); // the link rises the terrace's 2 m
-			// A path on one terrace crosses nothing: the third value is nil, so existing callers see two values.
+			// A path on one terrace crosses nothing: the third value is nil. M62 (Docs/Decisions/0083-m62-wildlife-crowds.md decision
+			// 3F): FindPath always returns four values, the fourth whether a cap cut the path, so the count is 4, not 2.
 			const Json none = Evaluate(setup, R"(
 local path, complete, crossings = Navigation.FindPath(vector.create(5, 0, 7), vector.create(15, 0, 7))
 return {path ~= nil, complete, crossings == nil, select("#", Navigation.FindPath(vector.create(5, 0, 7), vector.create(15, 0, 7)))}
 )");
-			CHECK(none == Json::array({ true, true, true, 2 }));
+			CHECK(none == Json::array({ true, true, true, 4 }));
 			static_cast<void>(leap);
 			CallOrFail(setup, "play.stop", Json::object());
 		}
@@ -379,6 +383,69 @@ return {listed, near(types[1].Radius, 0.4), near(types[2].Radius, 1), near(types
 			CallOrFail(setup, "play.start", Json{ { "lockstep", true } });
 			CHECK(Evaluate(setup, "return #Navigation.GetAgentTypes()") == 0);
 			CallOrFail(setup, "play.stop", Json::object());
+		}
+
+		// M62 (Docs/Decisions/0083-m62-wildlife-crowds.md decision 3F): FindPath takes AroundObstacles, gathering the scene's
+		// effectively enabled NavObstacles in canonical order, and always returns four values, the fourth whether a cap cut
+		// the path; ClosestPoint, Raycast and RandomPoint refuse the key, and a non-boolean AroundObstacles is refused.
+		TEST_CASE("ScriptNavigation: FindPath takes AroundObstacles and returns whether a cap cut it, and the other queries refuse AroundObstacles")
+		{
+			{
+				Result<Scope<NavigationWorld>> world = NavigationWorld::Create(Test::MakeGriddedTestMesh(0, 0, 1, false));
+				REQUIRE_MESSAGE(world.has_value(), world.error().ToString());
+				Test::ScriptTestFixture fixture({ .Mode = RunModes::Editor, .TestMode = true });
+				fixture.Navigation = world->get();
+				Entity buggy = fixture.GetScene().CreateEntity("Buggy");
+				buggy.Patch<TransformComponent>([](TransformComponent& transform)
+				{
+					transform.Translation = glm::vec3(15.0f, 0.5f, 1.6f);
+				});
+				buggy.AddComponent<NavObstacleComponent>(NavObstacleComponent{ .Shape = NavObstacleShape::Box, .HalfExtents = glm::vec3(1.0f, 0.5f, 1.5f) });
+				REQUIRE(fixture.Start());
+				const auto result = fixture.Evaluate(R"(
+local from, to = vector.create(10, 0, 1.2), vector.create(20, 0, 1.2)
+local straight, complete, crossings, cut = Navigation.FindPath(from, to)
+assert(#straight == 2 and complete and crossings == nil and cut == false)
+assert(select("#", Navigation.FindPath(from, to)) == 4)
+local round, roundComplete, _, roundCut = Navigation.FindPath(from, to, nil, {AroundObstacles = true})
+assert(#round == 4 and roundComplete and roundCut == false, "round the buggy's +Z side")
+assert(round[2].z > 3.4 and round[3].z > 3.4)
+local off = Navigation.FindPath(from, to, nil, {AroundObstacles = false})
+assert(#off == 2)
+-- A corner cap of 256 is not reached here; no path at all gives nil, false, nil, false.
+local none, noneComplete, noneCrossings, noneCut = Navigation.FindPath(vector.create(10, 50, 1), to)
+assert(none == nil and noneComplete == false and noneCrossings == nil and noneCut == false)
+assert(not pcall(function() return Navigation.ClosestPoint(from, nil, nil, {AroundObstacles = true}) end))
+assert(not pcall(function() return Navigation.Raycast(from, to, nil, {AroundObstacles = true}) end))
+assert(not pcall(function() return Navigation.RandomPoint(nil, nil, nil, Random.New(1), {AroundObstacles = true}) end))
+assert(not pcall(function() return Navigation.FindPath(from, to, nil, {AroundObstacles = 1} :: any) end))
+return true
+)");
+				REQUIRE_MESSAGE(result.has_value(), result.error().ToString());
+				CHECK(result->Value.Get() == Json(true));
+				CHECK(fixture.Errors.empty());
+			}
+			{
+				// A serpentine of walls in every other column, their gaps alternating top and bottom: the corridor round them all
+				// passes the 4,096-polygon cap, so the path is cut and says so.
+				Result<Scope<NavigationWorld>> serpentine = NavigationWorld::Create(Test::MakeWalledGridMesh([](uint16_t column, uint16_t row)
+				{
+					if (column % 2 == 0)
+						return false;
+					return (column / 2) % 2 == 0 ? row + 1 < Test::NavWalledGridSide : row > 0;
+				}));
+				REQUIRE_MESSAGE(serpentine.has_value(), serpentine.error().ToString());
+				Test::ScriptTestFixture fixture({ .Mode = RunModes::Editor, .TestMode = true });
+				fixture.Navigation = serpentine->get();
+				REQUIRE(fixture.Start());
+				const auto result = fixture.Evaluate(R"(
+local path, complete, _, cut = Navigation.FindPath(vector.create(0.125, 0, 0.125), vector.create(44.875, 0, 0.125))
+assert(path ~= nil and not complete and cut, "cut, not unreachable")
+return true
+)");
+				REQUIRE_MESSAGE(result.has_value(), result.error().ToString());
+				CHECK(result->Value.Get() == Json(true));
+			}
 		}
 	}
 

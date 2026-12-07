@@ -2,6 +2,8 @@
 #include "Engine/Navigation/NavigationWorld.h"
 
 #include "Engine/Asset/NavMeshData.h"
+#include "Engine/Core/BinaryWriter.h"
+#include "Engine/Core/Hash.h"
 #include "Support/AssetTestFixture.h"
 #include "Support/NavigationTestScene.h"
 #include "Support/SceneTestFixture.h"
@@ -10,13 +12,21 @@
 
 #include <glm/glm.hpp>
 
+#include <algorithm>
+#include <array>
 #include <cmath>
+#include <cstddef>
+#include <cstdint>
+#include <limits>
 #include <optional>
+#include <span>
 #include <utility>
+#include <vector>
 
 // M62's navigation queries (Navigation/NavigationWorld.h; Docs/Decisions/0083-m62-wildlife-crowds.md decisions 3C and 3E): the
-// crowd's surface move, on the shared arena and beach (Support/NavigationTestScene.h). A file of its own beside
-// NavigationWorldTests.cpp.
+// crowd's surface move on the shared arena and beach, and FindPath's detour round obstacles, its node pool sized to a
+// gridded mesh and its cut, on the hand-made floor and walled grid (Support/NavigationTestScene.h). A file of its own
+// beside NavigationWorldTests.cpp.
 
 namespace Engine {
 
@@ -38,6 +48,71 @@ namespace Engine {
 			Test::SceneTestFixture fixture;
 			build(fixture.GetScene());
 			return Test::BakeNavigationScene(fixture.GetScene(), assets.GetManager());
+		}
+
+		// The smallest XZ distance from a point along `corners` (sampled every 5 cm) to the footprint of the box at `center`
+		// with `halfExtents` (x, y, z; y unused): 0 when the path enters it.
+		float GetFootprintClearance(const std::vector<glm::vec3>& corners, const glm::vec3& center, const glm::vec3& halfExtents)
+		{
+			float clearance = std::numeric_limits<float>::max();
+			for (size_t index = 0; index + 1 < corners.size(); ++index)
+			{
+				const glm::vec3 from = corners[index];
+				const glm::vec3 to = corners[index + 1];
+				const int samples = static_cast<int>(glm::length(to - from) / 0.05f) + 1;
+				for (int sample = 0; sample <= samples; ++sample)
+				{
+					const glm::vec3 point = from + (to - from) * (static_cast<float>(sample) / static_cast<float>(samples));
+					const glm::vec2 outside = glm::max(glm::abs(glm::vec2(point.x - center.x, point.z - center.z)) - glm::vec2(halfExtents.x, halfExtents.z), glm::vec2(0.0f));
+					clearance = std::min(clearance, glm::length(outside));
+				}
+			}
+			return clearance;
+		}
+
+		// M62's walled grid (Support/NavigationTestScene.h): column 90 a wall below row 176, so a path from one side to the
+		// other goes round its end and A* floods the first side (about 15,800 squares) on the way.
+		constexpr uint16_t WallColumn = 90;
+		constexpr uint16_t WallGap = 176;
+
+		NavMeshData MakeWallMesh()
+		{
+			return Test::MakeWalledGridMesh([](uint16_t column, uint16_t row)
+			{
+				return column == WallColumn && row < WallGap;
+			});
+		}
+
+		// The XXH64 of FindPath's answers on the walled grid between fixed points whose searches stay within 8,192 nodes (both
+		// ends on one side of the wall, or across it near its gap), under two corner caps: every corner's bits, Complete, Cut
+		// and the corner count.
+		uint64_t DigestShortPaths(NavigationWorld& world)
+		{
+			BinaryWriter digest;
+			const std::array<std::pair<glm::vec2, glm::vec2>, 6> ends = { std::pair(glm::vec2(2.0f, 2.0f), glm::vec2(60.0f, 40.0f)),
+				std::pair(glm::vec2(10.0f, 150.0f), glm::vec2(80.0f, 3.0f)), std::pair(glm::vec2(120.0f, 20.0f), glm::vec2(170.0f, 170.0f)),
+				std::pair(glm::vec2(85.0f, 178.0f), glm::vec2(95.0f, 170.0f)), std::pair(glm::vec2(30.0f, 30.0f), glm::vec2(31.0f, 31.0f)),
+				std::pair(glm::vec2(89.0f, 100.0f), glm::vec2(89.0f, 175.0f)) };
+			for (const auto& [from, to] : ends)
+			{
+				for (const size_t corners : { size_t{ 256 }, size_t{ 3 } })
+				{
+					const std::optional<NavigationPath> path = world.FindPath(0, Test::GetWalledGridPoint(from.x, from.y), Test::GetWalledGridPoint(to.x, to.y), corners);
+					digest.WriteU8(path.has_value() ? 1 : 0);
+					if (!path.has_value())
+						continue;
+					digest.WriteU8(path->Complete ? 1 : 0);
+					digest.WriteU8(path->Cut ? 1 : 0);
+					digest.WriteU32(static_cast<uint32_t>(path->Corners.size()));
+					for (const glm::vec3& corner : path->Corners)
+					{
+						digest.WriteF32(corner.x);
+						digest.WriteF32(corner.y);
+						digest.WriteF32(corner.z);
+					}
+				}
+			}
+			return XXH64(digest.TakeBuffer());
 		}
 
 	}
@@ -102,6 +177,128 @@ namespace Engine {
 			CHECK(kept->y >= Tide);
 			// A start below the tide has no polygon to start from.
 			CHECK_FALSE(world->MoveAlongSurface(0, *waded, shore, NavigationQueryOptions{ .MinY = Tide }).has_value());
+		}
+
+		TEST_CASE("NavigationWorld: a path with AroundObstacles goes round a box obstacle it would cross, on its walkable side")
+		{
+			// The flat square of one tile from the origin (agent type "Grid", radius 0.4 m): a parked box across the straight
+			// path, its -Z way round (the shorter) off the mesh's -Z edge, so the path takes the +Z way.
+			Scope<NavigationWorld> world = CreateWorld(Test::MakeGriddedTestMesh(0, 0, 1, false));
+			constexpr float Radius = 0.4f;
+			NavigationObstacle buggy;
+			buggy.Shape = NavigationObstacleShape::Box;
+			buggy.Center = glm::vec2(15.0f, 1.6f);
+			buggy.MinY = -1.0f;
+			buggy.MaxY = 1.0f;
+			buggy.HalfExtents = glm::vec2(1.0f, 1.5f);
+			const glm::vec3 from(10.0f, 0.0f, 1.2f);
+			const glm::vec3 to(20.0f, 0.0f, 1.2f);
+			const std::optional<NavigationPath> straight = world->FindPath(0, from, to, 256);
+			REQUIRE(straight.has_value());
+			REQUIRE(straight->Corners.size() == 2);
+			const std::optional<NavigationPath> round = world->FindPath(0, from, to, 256, NavigationQueryOptions{ .Obstacles = std::span(&buggy, 1) });
+			REQUIRE(round.has_value());
+			CHECK(round->Complete);
+			CHECK_FALSE(round->Cut);
+			REQUIRE(round->Corners.size() == 4);
+			CHECK(round->Corners.front() == straight->Corners.front());
+			CHECK(round->Corners.back() == straight->Corners.back());
+			// Round the +Z side, at the grown box's corners, never inside the box grown by the agent's radius.
+			for (size_t corner = 1; corner + 1 < round->Corners.size(); ++corner)
+			{
+				CHECK(round->Corners[corner].z == doctest::Approx(1.6f + 1.5f + Radius));
+				CHECK(std::abs(round->Corners[corner].x - 15.0f) == doctest::Approx(1.0f + Radius));
+			}
+			CHECK(GetFootprintClearance(round->Corners, glm::vec3(15.0f, 0.0f, 1.6f), glm::vec3(1.0f, 1.0f, 1.5f)) >= Radius - 1.0e-3f);
+			// A cylinder in the way: the way round its octagon, clear of the cylinder by the radius.
+			NavigationObstacle post;
+			post.Center = glm::vec2(15.0f, 30.0f);
+			post.MinY = -1.0f;
+			post.MaxY = 1.0f;
+			post.Radius = 0.6f;
+			const std::optional<NavigationPath> rounded =
+				world->FindPath(0, glm::vec3(10.0f, 0.0f, 30.1f), glm::vec3(20.0f, 0.0f, 30.1f), 256, NavigationQueryOptions{ .Obstacles = std::span(&post, 1) });
+			REQUIRE(rounded.has_value());
+			CHECK(rounded->Complete);
+			CHECK(rounded->Corners.size() > 2);
+			for (const glm::vec3& corner : rounded->Corners)
+				CHECK(glm::length(glm::vec2(corner.x - 15.0f, corner.z - 30.0f)) >= 1.0f - 1.0e-3f);
+			// An obstacle whose span lies above the path's is not in its way.
+			NavigationObstacle bridge = buggy;
+			bridge.MinY = 5.0f;
+			bridge.MaxY = 6.0f;
+			const std::optional<NavigationPath> under = world->FindPath(0, from, to, 256, NavigationQueryOptions{ .Obstacles = std::span(&bridge, 1) });
+			REQUIRE(under.has_value());
+			CHECK(under->Corners == straight->Corners);
+		}
+
+		TEST_CASE("NavigationWorld: a detour whose corners are not walkable leaves the path as it was")
+		{
+			Scope<NavigationWorld> world = CreateWorld(Test::MakeGriddedTestMesh(0, 0, 1, false));
+			// A box across the whole square: both ways round lie off the mesh.
+			NavigationObstacle wall;
+			wall.Shape = NavigationObstacleShape::Box;
+			wall.Center = glm::vec2(15.0f, 1.2f);
+			wall.MinY = -1.0f;
+			wall.MaxY = 1.0f;
+			wall.HalfExtents = glm::vec2(1.0f, 70.0f);
+			const glm::vec3 from(10.0f, 0.0f, 1.2f);
+			const glm::vec3 to(20.0f, 0.0f, 1.2f);
+			const std::optional<NavigationPath> straight = world->FindPath(0, from, to, 256);
+			const std::optional<NavigationPath> blocked = world->FindPath(0, from, to, 256, NavigationQueryOptions{ .Obstacles = std::span(&wall, 1) });
+			REQUIRE(straight.has_value());
+			REQUIRE(blocked.has_value());
+			CHECK(blocked->Corners == straight->Corners);
+			CHECK(blocked->Complete);
+			// A corner cap too small for the way round leaves it too.
+			NavigationObstacle buggy = wall;
+			buggy.HalfExtents = glm::vec2(1.0f, 1.0f);
+			const std::optional<NavigationPath> capped = world->FindPath(0, from, to, 3, NavigationQueryOptions{ .Obstacles = std::span(&buggy, 1) });
+			REQUIRE(capped.has_value());
+			CHECK(capped->Corners == straight->Corners);
+		}
+
+		TEST_CASE("NavigationWorld: a gridded mesh's path across more polygons than 8,192 reaches its goal")
+		{
+			Scope<NavigationWorld> world = CreateWorld(MakeWallMesh());
+			// From one side of the wall to the other: A* floods the first side (about 15,800 squares) before the gap.
+			const std::optional<NavigationPath> path = world->FindPath(0, Test::GetWalledGridPoint(5.0f, 20.0f), Test::GetWalledGridPoint(175.0f, 20.0f), 256);
+			REQUIRE(path.has_value());
+			CHECK(path->Complete);
+			CHECK_FALSE(path->Cut);
+			// It went round the wall's end.
+			CHECK(std::any_of(path->Corners.begin(), path->Corners.end(), [](const glm::vec3& corner)
+			{
+				return corner.z >= static_cast<float>(WallGap) * 0.25f;
+			}));
+		}
+
+		// Recorded on the W62.1 tree, before the pool was sized to the mesh (the W62.2 record): these searches complete within
+		// 8,192 nodes, so the larger pool gives the same paths bit for bit.
+		TEST_CASE("NavigationWorld: a path the 8,192-node pool completes is the same under the pool sized to the mesh")
+		{
+			Scope<NavigationWorld> world = CreateWorld(MakeWallMesh());
+			CHECK(DigestShortPaths(*world) == 0x6976eb88031993f6ULL);
+		}
+
+		TEST_CASE("NavigationWorld: a path cut by a cap reports the cut, and an unreachable goal does not")
+		{
+			Scope<NavigationWorld> world = CreateWorld(MakeWallMesh());
+			// The corner cap: the way round the wall needs more corners than 2.
+			const std::optional<NavigationPath> capped = world->FindPath(0, Test::GetWalledGridPoint(5.0f, 20.0f), Test::GetWalledGridPoint(175.0f, 20.0f), 2);
+			REQUIRE(capped.has_value());
+			CHECK_FALSE(capped->Complete);
+			CHECK(capped->Cut);
+			// An unreachable goal: a wall square, joined to nothing.
+			const std::optional<NavigationPath> walled = world->FindPath(0, Test::GetWalledGridPoint(5.0f, 20.0f), Test::GetWalledGridPoint(90.0f, 20.0f), 256);
+			REQUIRE(walled.has_value());
+			CHECK_FALSE(walled->Complete);
+			CHECK_FALSE(walled->Cut);
+			// A complete path is not cut.
+			const std::optional<NavigationPath> open = world->FindPath(0, Test::GetWalledGridPoint(5.0f, 20.0f), Test::GetWalledGridPoint(50.0f, 60.0f), 256);
+			REQUIRE(open.has_value());
+			CHECK(open->Complete);
+			CHECK_FALSE(open->Cut);
 		}
 	}
 

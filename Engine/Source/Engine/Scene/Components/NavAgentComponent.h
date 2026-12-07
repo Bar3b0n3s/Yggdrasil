@@ -18,6 +18,10 @@ namespace Engine {
 		Report     // nowhere: the engine only writes Velocity, and the script moves the entity (a leap across a link)
 	};
 
+	// The radius an agent takes when its Radius is 0 and no agent type gives one (metres): the crowd's DefaultNavAgentRadius
+	// (Navigation/NavigationCrowd.h), which Scene does not include, for the navigation view; Session/NavigationAgents.cpp
+	// checks that the two agree.
+	inline constexpr float NavAgentFallbackRadius = 0.5f;
 	// The default of NavAgent.MinY (metres): far below anything, so it leaves out no polygon.
 	inline constexpr float NavAgentNoMinY = -1.0e9f;
 	// The bounds of NavAgent's numeric fields (its Radius is at most MaxNavAgentRadius, Asset/NavMeshData.h).
@@ -46,7 +50,9 @@ namespace Engine {
 		// m/s, horizontal; written by the engine each tick (read only to scripts, automation and the inspector).
 		glm::vec3 Velocity = glm::vec3(0.0f);
 		bool Avoidance = true; // false: walks DesiredVelocity through the crowd, and its neighbours take the whole avoidance
-		int32_t Priority = 50; // [0, MaxNavAgentPriority]: of two neighbours the lower takes the whole avoidance
+		// [0, MaxNavAgentPriority]: of two neighbours apart, the lower takes the whole avoidance and equals half each; two that
+		// already overlap share it, and their separation, equally (Navigation/NavigationCrowd.h).
+		int32_t Priority = 50;
 		NavAgentMove Move = NavAgentMove::Engine;
 		// metres, within MaxNavigationCoordinate: an Engine agent never enters a polygon whose surface dips below it (a tide's
 		// water line, as a query's MinY); the default leaves out nothing.

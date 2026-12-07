@@ -93,8 +93,8 @@ namespace Engine {
 		bool operator==(const NavigationCrowdResult&) const = default;
 	};
 
-	// Solves one tick of `deltaTime` seconds (above 0, asserted) for `agents` (distinct entities, every value finite;
-	// asserted) among `obstacles`: `results` gets one entry per agent, in the agents' order.
+	// Solves one tick of `deltaTime` seconds (above 0, asserted) for `agents` (distinct entities; every value finite and
+	// every radius above 0, asserted) among `obstacles`: `results` gets one entry per agent, in the agents' order.
 	void SolveNavigationCrowd(std::span<const NavigationCrowdAgent> agents, std::span<const NavigationCrowdObstacle> obstacles, float deltaTime,
 		std::vector<NavigationCrowdResult>& results);
 

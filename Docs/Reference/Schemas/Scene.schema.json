@@ -4013,7 +4013,7 @@
 			"type": "object",
 			"properties": {
 				"AgentType": {
-					"description": "The Navigation component's agent type whose mesh an Engine agent walks and whose height (and radius when Radius is 0) it takes; empty: the mesh's first.",
+					"description": "The Navigation component's agent type whose mesh an Engine agent walks and whose height (and radius when Radius is 0) it takes, at most 64 bytes; empty: the mesh's first.",
 					"type": "string"
 				},
 				"Radius": {
@@ -4085,7 +4085,7 @@
 					"type": "boolean"
 				},
 				"Priority": {
-					"description": "Of two neighbours the one of lower Priority takes the whole avoidance; equals take half each.",
+					"description": "Of two neighbours apart, the one of lower Priority takes the whole avoidance and equals take half each; two that already overlap share it, and their separation, equally.",
 					"type": "integer",
 					"minimum": 0,
 					"maximum": 100
