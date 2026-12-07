@@ -29,10 +29,12 @@ namespace Engine {
 		// completed GPU frame that timed a scope of its name (summed as GpuMilliseconds is), and that frame, which
 		// RenderStatsHistory keeps across the frames that do not record the pass. GpuMilliseconds belongs to GpuFrameIndex
 		// alone, the render as many renders before the latest as there are frames in flight, so a pass recorded only on some
-		// frames may never meet it: a texture view's TextureView<k> row (Renderer/TextureViews.h) does only when its
-		// UpdateInterval divides the frames in flight (GraphicsSpecification::FramesInFlight, 2 by default). LastGpuAvailable is false, and the others 0, while no
-		// completed frame timed the name since the history started or was reset. Never part of the frame's GPU sum (the
-		// GpuAvailable rows' GpuMilliseconds, AddRenderStatistics).
+		// frames may not meet it: a texture view's TextureView<k> row (Renderer/TextureViews.h) meets it when the render that
+		// many renders before drew the view too, which in steady state happens only when its UpdateInterval divides the frames
+		// in flight (GraphicsSpecification::FramesInFlight, 2 by default), and otherwise only after a render off the interval
+		// (the slot's first image, a history reset, a new size or projection). LastGpuAvailable is false, and the others 0,
+		// while no completed frame timed the name since the history started or was reset. Never part of the frame's GPU sum
+		// (the GpuAvailable rows' GpuMilliseconds, AddRenderStatistics).
 		bool LastGpuAvailable = false;
 		double LastGpuMilliseconds = 0.0;
 		uint64_t LastGpuFrameIndex = 0;

@@ -460,6 +460,18 @@ namespace Engine {
 			history.PublishGpu({ .Available = true, .FrameIndex = 104, .Samples = { { .Name = "TextureView0", .Milliseconds = 9.0 } } });
 			CHECK(history.GetLatest().Passes[0].LastGpuFrameIndex == 108);
 			CHECK(history.GetLatest().Passes[0].LastGpuMilliseconds == viewTime(108));
+			// A frame published again sums its scopes once: its time is not added twice (the review of the p11s-stats record,
+			// finding 2).
+			const GpuTimingFrame again{ .Available = true,
+				.FrameIndex = 112,
+				.Samples = { { .Name = "TextureView0", .Milliseconds = 0.5 }, { .Name = "TextureView0", .Milliseconds = 0.5 } } };
+			history.PublishGpu(again);
+			history.PublishGpu(again);
+			CHECK(history.GetLatest().GpuFrameIndex == 112);
+			CHECK(history.GetLatest().Passes[0].LastGpuFrameIndex == 112);
+			CHECK(history.GetLatest().Passes[0].LastGpuMilliseconds == 1.0);
+			CHECK(history.GetLatest().Passes[0].GpuAvailable);
+			CHECK(history.GetLatest().Passes[0].GpuMilliseconds == 1.0);
 			// Reset forgets it.
 			history.Reset();
 			history.PublishCpu({ .Available = true, .FrameIndex = 2, .Passes = { { .Name = "TextureView0" } } });
