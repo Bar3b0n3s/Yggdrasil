@@ -21,6 +21,10 @@ namespace Engine {
 				.Version(1)
 				.Requires<ValidatorTargetComponent>()
 				.Field("Speed", &ValidatorFollowerComponent::Speed, "How fast it follows, in metres per second.", { .Min = 0.0, .Unit = "m/s" });
+			RegisterComponent<ValidatorCrewComponent>(registry, "ValidatorCrew", "Names crews of other entities of the scene (validator tests).")
+				.Category("Tests")
+				.Version(1)
+				.Field("Crews", &ValidatorCrewComponent::Crews, "The entities of each crew, by the crew's name.");
 		}
 
 	}
