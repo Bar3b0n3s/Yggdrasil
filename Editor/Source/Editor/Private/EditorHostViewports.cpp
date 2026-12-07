@@ -330,7 +330,7 @@ namespace Engine {
 			const auto& physics = m_Editor.GetProject().GetSettings().Physics;
 			ENGINE_TRY_ASSIGN(const PhysicsLayerTable layers, PhysicsLayerTable::Create(physics.Layers, physics.Collisions));
 			ENGINE_TRY(AppendRenderAnnotations(*scene, m_Editor.GetAssets(), layers, session && !preview ? &session->GetPhysics() : nullptr, snapshot,
-				session && !preview ? session->GetPhysics2D() : nullptr));
+				session && !preview ? session->GetPhysics2D() : nullptr, &m_NavigationLog));
 		}
 		return snapshot;
 	}

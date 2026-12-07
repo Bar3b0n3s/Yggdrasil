@@ -189,6 +189,56 @@ namespace Engine {
 			return mesh;
 		}
 
+		NavMeshData MakeLargeTestNavMesh()
+		{
+			constexpr uint16_t N = NavMeshNullIndex;
+			constexpr uint16_t Side = NavLargeMeshSide;
+			constexpr uint16_t Row = Side + 1;
+			NavMeshData mesh = MakeGriddedTestMesh(0, 0, 2, false);
+			NavMeshAgent& agent = mesh.Agents[0];
+			for (NavMeshTile& tile : agent.Tiles)
+			{
+				tile.Vertices.clear();
+				tile.Polygons.clear();
+				tile.Areas.clear();
+				tile.DetailMeshes.clear();
+				tile.DetailVertices.clear();
+				tile.DetailTriangles.clear();
+				for (uint16_t z = 0; z <= Side; ++z)
+					for (uint16_t column = 0; column <= Side; ++column)
+						tile.Vertices.insert(tile.Vertices.end(), { column, 0, z });
+				for (uint16_t z = 0; z < Side; ++z)
+				{
+					for (uint16_t column = 0; column < Side; ++column)
+					{
+						const uint16_t polygon = static_cast<uint16_t>(z * Side + column);
+						const uint16_t corner = static_cast<uint16_t>(z * Row + column);
+						// Its corners (0, 0), (0, 1), (1, 1) and (1, 0), as MakeGriddedTestMesh's square; its edges face -X, +Z, +X
+						// and -Z.
+						const uint16_t vertices[4] = { corner, static_cast<uint16_t>(corner + Row), static_cast<uint16_t>(corner + Row + 1),
+							static_cast<uint16_t>(corner + 1) };
+						const uint16_t neighbours[4] = { column > 0 ? static_cast<uint16_t>(polygon - 1) : N, z + 1 < Side ? static_cast<uint16_t>(polygon + Side) : N,
+							column + 1 < Side ? static_cast<uint16_t>(polygon + 1) : N, z > 0 ? static_cast<uint16_t>(polygon - Side) : N };
+						tile.Polygons.insert(tile.Polygons.end(), { vertices[0], vertices[1], vertices[2], vertices[3], N, N });
+						tile.Polygons.insert(tile.Polygons.end(), { neighbours[0], neighbours[1], neighbours[2], neighbours[3], N, N });
+						tile.Areas.push_back(NavMeshWalkableArea);
+						const uint32_t detailBase = static_cast<uint32_t>(tile.DetailVertices.size() / 3);
+						tile.DetailMeshes.insert(tile.DetailMeshes.end(), { detailBase, 4, 2 * static_cast<uint32_t>(polygon), 2 });
+						for (const uint16_t vertex : vertices)
+						{
+							const glm::vec3 position = GetNavMeshVertexPosition(agent, tile, vertex);
+							tile.DetailVertices.insert(tile.DetailVertices.end(), { position.x, position.y, position.z });
+						}
+						tile.DetailTriangles.insert(tile.DetailTriangles.end(), { 0, 1, 2, 0x05, 0, 2, 3, 0x14 });
+					}
+				}
+			}
+			mesh.Links = { NavMeshLink{ .Entity = UUID(0x51), .Kind = "Leap" } };
+			agent.Tiles[0].Links = { NavMeshTileLink{ .Start = NavLargeMeshLinkStart, .End = glm::vec3(6.0f, 0.0f, 3.0f), .Bidirectional = false } };
+			REQUIRE(ValidateNavMeshData(mesh).has_value());
+			return mesh;
+		}
+
 	}
 
 }

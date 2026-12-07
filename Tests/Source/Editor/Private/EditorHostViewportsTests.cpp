@@ -6,12 +6,15 @@
 #include "EditorCore/Viewport/EditorCamera.h"
 #include "EditorCore/Viewport/GizmoController.h"
 #include "Engine/Asset/BuiltinAssets.h"
+#include "Engine/Asset/NavMeshData.h"
 #include "Engine/AssetPipeline/EditorAssetManager.h"
+#include "Engine/Core/FileSystem.h"
 #include "Engine/Graphics/GpuOutOfMemory.h"
 #include "Engine/Graphics/GraphicsDevice.h"
 #include "Engine/Graphics/Readback.h"
 #include "Engine/Graphics/RenderContext.h"
 #include "Engine/ImGui/ImGuiRenderer.h"
+#include "Engine/Renderer/DebugDrawList.h"
 #include "Engine/Renderer/GpuResourceCache.h"
 #include "Engine/Renderer/TemporalHistory.h"
 #include "Engine/Renderer/ViewportCapture.h"
@@ -27,7 +30,9 @@
 #include "Support/AutomationTestClient.h"
 #include "Support/DeviceLossTest.h"
 #include "Support/EditorTestFixture.h"
+#include "Support/ExpectLog.h"
 #include "Support/HeadlessGpuFixture.h"
+#include "Support/NavigationTestScene.h"
 #include "Support/TrimCounter.h"
 #include "Support/WaitUntil.h"
 
@@ -1401,6 +1406,33 @@ end)
 				REQUIRE(host.ConfigureSceneSnapshot(snapshot, options, {}).has_value());
 				CHECK(HasFlag(snapshot.Flags, RenderViewFlags::Navigation) == shown);
 			}
+		}
+		// ADR 0079 decision 1, item 1(b): the scene view extracts the navigation view every frame, so the host keeps its
+		// NavigationDebugDrawLog and a mesh whose lines pass the debug draw list's cap is logged once, not every frame.
+		TEST_CASE("EditorHostViewports: the scene view logs the lines a navigation mesh leaves out once")
+		{
+			Test::AutomationFixture setup("HostNavigationLog");
+			EditorContext& editor = setup.GetEditor();
+			static_cast<void>(Test::AddNavigationArena(editor.GetScene()));
+			const Result<Json> baked = setup.Call("navigation.bake", Json::object());
+			REQUIRE_MESSAGE(baked.has_value(), baked.error().ToString());
+			const std::string path = "Assets/Navigation/Scenes/Main.navmesh";
+			REQUIRE(FileSystem::WriteFileAtomic(setup.GetEditorFixture().GetProjectRoot() / path, WriteNavMeshSource(Test::MakeLargeTestNavMesh()), {}).has_value());
+			const Result<Json> reimported = setup.Call("asset.reimport", Json{ { "asset", path } });
+			REQUIRE_MESSAGE(reimported.has_value(), reimported.error().ToString());
+			GizmoController gizmos(editor);
+			EditorHostViewports host(editor, gizmos);
+			editor.GetViewportState().SetOptions({ .Icons = false, .NavMesh = true });
+			Test::ExpectLog dropped(LogLevel::Warn, path);
+			for (int frame = 0; frame < 3; ++frame)
+			{
+				CAPTURE(frame);
+				const Result<RenderSnapshot> snapshot = host.Extract(ViewportView::Scene, 320, 180);
+				REQUIRE(snapshot.has_value());
+				CHECK(snapshot->AnnotationDraw.GetSize() == DebugDrawList::MaxCommands);
+				CHECK(snapshot->AnnotationDraw.GetDroppedCount() > 0);
+			}
+			CHECK(dropped.GetMatchCount() == 1);
 		}
 		TEST_CASE("EditorHostViewports: no device refuses picking and unavailable images preserve the camera aspect")
 		{

@@ -10,6 +10,7 @@
 #include "Engine/Platform/Events.h"
 #include "Engine/Renderer/SceneRenderer.h"
 #include "Engine/Renderer/TemporalHistory.h"
+#include "Engine/Scene/NavigationDebugDraw.h"
 #include "Engine/Scene/RenderContextExtraction.h"
 
 #include <array>
@@ -256,6 +257,9 @@ namespace Engine {
 		// The Scene view's static decisions between its extractions (RenderContextCache).
 		RenderContextCache m_ContextCache{};
 		bool m_ContextBoundWarned = false;
+		// The navigation view's report of a mesh's lines past the debug draw list's cap, logged once per mesh (ADR 0079
+		// decision 1, item 1(b)); only the Scene view draws the view.
+		NavigationDebugDrawLog m_NavigationLog{};
 	};
 
 }

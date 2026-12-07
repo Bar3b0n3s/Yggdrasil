@@ -7,6 +7,7 @@
 
 #include <glm/glm.hpp>
 
+#include <cstddef>
 #include <cstdint>
 #include <string_view>
 #include <vector>
@@ -55,6 +56,16 @@ namespace Engine {
 		// tiles beside it when `joined` (borders otherwise), with a detail mesh of its two triangles. Valid within the grid's reach
 		// (ValidateNavMeshData is the caller's).
 		[[nodiscard]] NavMeshData MakeGriddedTestMesh(int32_t firstX, int32_t z, int32_t count, bool joined, float height = 0.0f, float cellSize = 0.25f);
+
+		// ADR 0079 decision 1, item 1(b): a hand-made mesh of one agent type, "Grid", at 0.25 m cells, whose polygon edges pass
+		// the debug draw list's cap: tiles (0, 0) and (1, 0), each covered from its -X, -Z corner by NavLargeMeshSide x
+		// NavLargeMeshSide squares of one cell joined across their shared edges (2 x side x (side + 1) distinct edges a tile),
+		// and a one-way link baked in the first from NavLargeMeshLinkStart to (6, 0, 3), entry 0 of its link table ("Leap").
+		// Valid (ValidateNavMeshData, required).
+		inline constexpr uint16_t NavLargeMeshSide = 128;
+		inline constexpr size_t NavLargeMeshEdges = 2 * 2 * size_t{ NavLargeMeshSide } * (size_t{ NavLargeMeshSide } + 1);
+		inline constexpr glm::vec3 NavLargeMeshLinkStart{ 2.0f, 0.0f, 2.0f };
+		[[nodiscard]] NavMeshData MakeLargeTestNavMesh();
 
 		// M51: a ridge of terraces along +X over z in [2, 12] m, terrace i from ledges[i] to ledges[i + 1] with its top
 		// NavRidgeStepHeight x i above y = 0, so each ledge is a wall no agent steps up (implicit static boxes Terrace0, ...),

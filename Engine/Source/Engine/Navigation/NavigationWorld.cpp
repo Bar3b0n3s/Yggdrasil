@@ -76,6 +76,9 @@ namespace Engine {
 	struct NavigationWorld::Agent
 	{
 		NavigationAgentType Type{};
+		// A mesh on the world grid (format 2); false for a version 1 mesh's one ungridded tile, which answers as engine 0.9.0
+		// does (FindPath's ends, ADR 0079 decision 1, item 1(a)).
+		bool Gridded = false;
 		glm::vec3 BoundsMin{ 0.0f }; // the union of its tiles' bounds
 		glm::vec3 BoundsMax{ 0.0f };
 		Utils::NavigationQueryFilter Filter{};
@@ -672,6 +675,7 @@ namespace Engine {
 		{
 			Scope<Agent> agent = CreateScope<Agent>();
 			agent->Type = NavigationAgentType{ .Name = source.Name, .Radius = source.Radius, .Height = source.Height, .MaxSlope = source.MaxSlope, .MaxStep = source.MaxStep };
+			agent->Gridded = source.IsGridded();
 			agent->ConnectedLinks.assign(mesh.Links.size(), 0);
 			for (size_t cost = 0; cost < mesh.AreaCosts.size(); ++cost)
 				agent->Filter.setAreaCost(static_cast<int>(1 + cost), mesh.AreaCosts[cost]);
@@ -749,14 +753,20 @@ namespace Engine {
 		// An unreachable goal (or a search cut by a cap): the corridor's last polygon is the closest to it reached.
 		const glm::vec3 end = complete ? goal->Point : ClosestPointOnPolygon(agent, agent.Corridor[static_cast<size_t>(corridorSize) - 1], goal->Point);
 
-		std::vector<float> corners(maxCorners * 3);
-		std::vector<unsigned char> flags(maxCorners);
-		std::vector<dtPolyRef> entered(maxCorners);
-		int cornerCount = 0;
+		// One corner more than the cap (ADR 0079 decision 1, item 1(a)): Detour stops at a full buffer before it flags the
+		// corner that filled it as the end when the end coincides with it (a goal at the start, under a cap of 1), so a path
+		// within the cap ends with the corner Detour flags as its end, and a longer one is cut at the cap below. The first
+		// corners are the same whatever the buffer (Detour only merges an equal point into the last one).
+		const size_t capacity = maxCorners + 1;
+		std::vector<float> corners(capacity * 3);
+		std::vector<unsigned char> flags(capacity);
+		std::vector<dtPolyRef> entered(capacity);
+		int found = 0;
 		const dtStatus straightened = agent.Query->findStraightPath(&start->Point.x, &end.x, agent.Corridor.data(), corridorSize, corners.data(), flags.data(),
-			entered.data(), &cornerCount, static_cast<int>(maxCorners), 0);
-		if (dtStatusFailed(straightened) || cornerCount <= 0)
+			entered.data(), &found, static_cast<int>(capacity), 0);
+		if (dtStatusFailed(straightened) || found <= 0)
 			return std::nullopt;
+		const int cornerCount = std::min(found, static_cast<int>(maxCorners));
 
 		NavigationPath path;
 		path.Corners.reserve(static_cast<size_t>(cornerCount));
@@ -771,9 +781,27 @@ namespace Engine {
 			if (link != nullptr && link->userId < m_Links.size())
 				path.Crossings.push_back(NavigationLinkCrossing{ .Corner = static_cast<size_t>(corner), .Link = link->userId });
 		}
-		// Detour reports a full corner buffer even when the corner that filled it is the end (the review of W30.2), so the
-		// path reaches its goal when its last corner is the goal's point, which Detour appends unchanged.
-		path.Complete = complete && path.Corners.back() == end;
+		if (!agent.Gridded)
+		{
+			// A version 1 mesh answers as engine 0.9.0 does (ADR 0070 decision 12, its query digest): Detour reports a full
+			// corner buffer even when the corner that filled it is the end (the review of W30.2), so the path reaches its goal
+			// when its last corner is the goal's point as Detour returned it.
+			path.Complete = complete && path.Corners.back() == end;
+			return path;
+		}
+		// ADR 0079 decision 1, item 1(a): Detour clamps the ends onto their polygons (closestPointOnPolyBoundary), and its
+		// point-in-polygon test can put an end on a polygon's edge, every point of a tile's border among them, outside, moving
+		// it onto the coarse edge between the polygon's vertices, off the detail surface. So the corner Detour flags as the
+		// start takes the start's point on the surface, the corner it flags as the end (the last of a path within the cap)
+		// takes `end`, and the path reaches its goal when Detour ended it at the goal's polygon. Interior ends come back from
+		// Detour as given, so their corners do not change; a crossing's corners (Detour flags a link's start as a link's) keep
+		// Detour's points.
+		if ((flags[0] & DT_STRAIGHTPATH_START) != 0)
+			path.Corners.front() = start->Point;
+		const bool ended = (flags[static_cast<size_t>(cornerCount) - 1] & DT_STRAIGHTPATH_END) != 0;
+		if (ended)
+			path.Corners.back() = end;
+		path.Complete = complete && ended;
 		return path;
 	}
 
