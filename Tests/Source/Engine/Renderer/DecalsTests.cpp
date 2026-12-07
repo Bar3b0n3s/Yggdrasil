@@ -1,0 +1,667 @@
+#include "TestsPCH.h"
+
+#include "Engine/Renderer/SceneRenderer.h"
+
+#include "Engine/Asset/HeightfieldData.h"
+#include "Engine/Asset/MaterialData.h"
+#include "Engine/Asset/TextureData.h"
+#include "Engine/Graphics/GraphicsDevice.h"
+#include "Engine/Graphics/Image.h"
+#include "Engine/Graphics/Readback.h"
+#include "Engine/Graphics/RenderTargetPool.h"
+#include "Engine/Renderer/GpuResourceCache.h"
+#include "Engine/Renderer/Private/SceneRendererIntegrationFixture.h"
+#include "Engine/Renderer/ProbeCapture.h"
+#include "Engine/Renderer/RenderSnapshot.h"
+#include "Engine/Renderer/RenderStats.h"
+#include "Support/DeviceLossTest.h"
+#include "Support/ExpectLog.h"
+#include "Support/HeadlessGpuFixture.h"
+#include "Support/TextureCreationFails.h"
+
+#include <glm/glm.hpp>
+#include <glm/gtc/matrix_transform.hpp>
+#include <glm/gtc/packing.hpp>
+
+#include <array>
+#include <cmath>
+#include <cstddef>
+#include <cstdint>
+#include <cstdlib>
+#include <cstring>
+#include <string>
+#include <utility>
+#include <vector>
+
+// The clustered decals on the GPU (M59, Docs/Decisions/0080-m59-decals-and-trails.md decisions 3E and 3F): the Decals pass's
+// cluster masks and layer fill, the surface functions of the mesh and terrain programs, and where no decal shows. The fixture's
+// view (64 x 64, a 60-degree camera at the origin looking down -Z) sees its quad (2 m square, facing +Z) at z = -3, about 18.5
+// pixels a metre; a decal's box there projects along -Z (QuadDecalBox). Colours are read in the material debug views, which
+// output the surface's quantities.
+
+namespace Engine {
+
+	namespace {
+
+		constexpr AssetHandle QuadMesh{ 8910 }; // the fixture's quad
+		constexpr AssetHandle RedDecal{ 0x5902000000000001ULL };
+		constexpr AssetHandle GreenDecal{ 0x5902000000000002ULL };
+		constexpr AssetHandle TiltedDecal{ 0x5902000000000003ULL }; // red, a normal map leaning toward the box's +X
+		constexpr AssetHandle GlassMaterial{ 0x5902000000000004ULL };
+		constexpr AssetHandle GreyEmissive{ 0x5902000000000005ULL };
+		constexpr AssetHandle RedEmissiveDecal{ 0x5902000000000006ULL };
+		constexpr AssetHandle GreenEmissiveDecal{ 0x5902000000000007ULL };
+		constexpr AssetHandle MirrorMaterial{ 0x5902000000000008ULL };
+		constexpr AssetHandle SplitTexture{ 0x5902000000000010ULL }; // 4 x 1 sRGB: red on its left half, blue on its right
+		constexpr AssetHandle MaskTexture{ 0x5902000000000012ULL };  // 4 x 1 sRGB white: alpha 1 on its left half, 0.25 right
+		constexpr AssetHandle TiltTexture{ 0x5902000000000011ULL };  // 1 x 1 linear normal (0.8, 0, 0.6)
+		constexpr AssetHandle HeightfieldHandle{ 0x5902000000000020ULL };
+		constexpr uint32_t Centre = 32;
+
+		Ref<MaterialData> MakeMaterial(const glm::vec4& baseColor, const glm::vec3& emissive = glm::vec3(0.0f))
+		{
+			auto material = CreateRef<MaterialData>();
+			material->BaseColor = baseColor;
+			material->Emissive = emissive;
+			return material;
+		}
+
+		Ref<TextureData> MakeTexture(TextureFormat format, uint32_t width, const std::vector<glm::u8vec4>& texels)
+		{
+			auto texture = CreateRef<TextureData>();
+			texture->Format = format;
+			texture->Width = width;
+			texture->Height = 1;
+			texture->Mips.push_back({ .Width = width, .Height = 1, .Offset = 0, .Size = static_cast<uint64_t>(width) * 4 });
+			for (const glm::u8vec4& texel : texels)
+			{
+				for (glm::length_t channel = 0; channel < 4; ++channel)
+					texture->Pixels.push_back(std::byte{ texel[channel] });
+			}
+			return texture;
+		}
+
+		void PublishAssets(Test::SceneRendererIntegrationFixture& fixture)
+		{
+			Test::InMemoryAssetManager& assets = fixture.Assets();
+			assets.Publish(RedDecal, MakeMaterial(glm::vec4(1.0f, 0.0f, 0.0f, 1.0f)));
+			assets.Publish(GreenDecal, MakeMaterial(glm::vec4(0.0f, 1.0f, 0.0f, 1.0f)));
+			assets.Publish(TiltTexture, MakeTexture(TextureFormat::RGBA8Unorm, 1, { glm::u8vec4(230, 128, 204, 255) }));
+			Ref<MaterialData> tilted = MakeMaterial(glm::vec4(1.0f, 0.0f, 0.0f, 1.0f));
+			tilted->NormalMap = TypedAssetHandle<AssetType::Texture>(TiltTexture);
+			assets.Publish(TiltedDecal, tilted);
+			Ref<MaterialData> glass = MakeMaterial(glm::vec4(1.0f));
+			glass->AlphaMode = AlphaMode::Blend;
+			assets.Publish(GlassMaterial, glass);
+			assets.Publish(GreyEmissive, MakeMaterial(glm::vec4(0.0f, 0.0f, 0.0f, 1.0f), glm::vec3(0.3f)));
+			assets.Publish(RedEmissiveDecal, MakeMaterial(glm::vec4(0.0f, 0.0f, 0.0f, 1.0f), glm::vec3(1.0f, 0.0f, 0.0f)));
+			assets.Publish(GreenEmissiveDecal, MakeMaterial(glm::vec4(0.0f, 0.0f, 0.0f, 1.0f), glm::vec3(0.0f, 1.0f, 0.0f)));
+			Ref<MaterialData> mirror = MakeMaterial(glm::vec4(1.0f));
+			mirror->Metallic = 1.0f;
+			mirror->Roughness = 0.0f;
+			assets.Publish(MirrorMaterial, mirror);
+			assets.Publish(SplitTexture, MakeTexture(TextureFormat::RGBA8Srgb, 4, { glm::u8vec4(255, 0, 0, 255), glm::u8vec4(255, 0, 0, 255), glm::u8vec4(0, 0, 255, 255), glm::u8vec4(0, 0, 255, 255) }));
+			assets.Publish(MaskTexture, MakeTexture(TextureFormat::RGBA8Srgb, 4, { glm::u8vec4(255, 255, 255, 255), glm::u8vec4(255, 255, 255, 255), glm::u8vec4(255, 255, 255, 64), glm::u8vec4(255, 255, 255, 64) }));
+		}
+
+		// The box of a decal on a surface facing +Z at `centre`: `size` m across X and Y, projecting along -Z over `depth` m.
+		glm::mat4 QuadDecalBox(const glm::vec3& centre, float size, float depth = 1.0f)
+		{
+			return glm::translate(glm::mat4(1.0f), centre) * glm::rotate(glm::mat4(1.0f), glm::radians(90.0f), glm::vec3(1.0f, 0.0f, 0.0f))
+				* glm::scale(glm::mat4(1.0f), glm::vec3(size, depth, size));
+		}
+
+		DecalItem MakeDecal(AssetHandle material, const glm::mat4& world, uint64_t entity, int32_t sortOrder = 0)
+		{
+			return DecalItem{ .World = world, .Material = material, .SortOrder = sortOrder, .Entity = UUID(entity) };
+		}
+
+		// The fixture's snapshot in `view`, frame `frame`.
+		RenderSnapshot MakeSnapshot(const Test::SceneRendererIntegrationFixture& fixture, RenderDebugView view, uint64_t frame)
+		{
+			RenderSnapshot snapshot = fixture.Snapshot();
+			snapshot.DebugView = view;
+			snapshot.FrameIndex = frame;
+			return snapshot;
+		}
+
+		glm::ivec3 Pixel(const Image& image, uint32_t x, uint32_t y)
+		{
+			using Fixture = Test::SceneRendererIntegrationFixture;
+			return { Fixture::Channel(image, x, y, 0), Fixture::Channel(image, x, y, 1), Fixture::Channel(image, x, y, 2) };
+		}
+
+		bool Recorded(SceneRenderer& renderer, std::string_view row)
+		{
+			const RenderStats stats = renderer.GetRenderStats();
+			return Test::SceneRendererIntegrationFixture::FindPass(stats, row) != nullptr;
+		}
+
+		// The pixels of `a` and `b` that differ outside the square of half-size `half` around (cx, cy).
+		uint32_t CountDifferencesOutside(const Image& a, const Image& b, uint32_t cx, uint32_t cy, uint32_t half)
+		{
+			uint32_t differences = 0;
+			for (uint32_t y = 0; y < a.Height; ++y)
+			{
+				for (uint32_t x = 0; x < a.Width; ++x)
+				{
+					if (std::abs(static_cast<int>(x) - static_cast<int>(cx)) <= static_cast<int>(half)
+						&& std::abs(static_cast<int>(y) - static_cast<int>(cy)) <= static_cast<int>(half))
+						continue;
+					if (Pixel(a, x, y) != Pixel(b, x, y))
+						++differences;
+				}
+			}
+			return differences;
+		}
+
+		// The octahedral view-space normal SceneNormals holds at (x, y) after the last render.
+		glm::vec2 ReadSceneNormal(GraphicsDevice& device, SceneRenderer& renderer, uint32_t x, uint32_t y)
+		{
+			nvrhi::ITexture* texture = renderer.GetSceneNormalsTexture();
+			REQUIRE(texture != nullptr);
+			Readback readback(device);
+			const Result<Image> image = readback.ReadTexture(*texture);
+			REQUIRE_MESSAGE(image.has_value(), image.error().ToString());
+			std::array<uint16_t, 2> halves{};
+			std::memcpy(halves.data(), image->GetRow(y).data() + static_cast<size_t>(x) * sizeof(halves), sizeof(halves));
+			return { glm::unpackHalf1x16(halves[0]), glm::unpackHalf1x16(halves[1]) };
+		}
+
+	}
+
+	TEST_SUITE("Renderer")
+	{
+		// Decision 3F: inside its box a decal replaces the surface's base colour; outside it the image is the one without it,
+		// and a box that stops short of the surface colours nothing.
+		TEST_CASE("Decals: a decal colours a mesh inside its box and nothing outside it" * doctest::test_suite(Test::GpuSuite))
+		{
+			Test::HeadlessGpuFixture gpu;
+			ENGINE_REQUIRE_GPU(gpu);
+			Test::SceneRendererIntegrationFixture fixture(gpu);
+			PublishAssets(fixture);
+			const Image plain = fixture.Render(MakeSnapshot(fixture, RenderDebugView::Albedo, 20));
+			CHECK_FALSE(Recorded(fixture.Renderer(), "Decals"));
+			RenderSnapshot decaled = MakeSnapshot(fixture, RenderDebugView::Albedo, 21);
+			decaled.Decals.push_back(MakeDecal(RedDecal, QuadDecalBox(glm::vec3(0.0f, 0.0f, -3.0f), 1.0f), 1));
+			const Image drawn = fixture.Render(decaled);
+			CHECK(Recorded(fixture.Renderer(), "Decals"));
+			const glm::ivec3 inside = Pixel(drawn, Centre, Centre);
+			CHECK(inside.r > 200);
+			CHECK(inside.g < 40);
+			CHECK(inside.b < 40);
+			CHECK(Pixel(plain, Centre, Centre).g > 200);
+			// The box covers 0.5 m either side of the centre: about 9 pixels; outside 11 the image is the plain one.
+			CHECK(CountDifferencesOutside(drawn, plain, Centre, Centre, 11) == 0);
+			CHECK(Pixel(drawn, Centre + 14, Centre) == Pixel(plain, Centre + 14, Centre));
+
+			// A box in front of the surface (z from -2 to -1) reaches no point of it.
+			decaled.FrameIndex = 22;
+			decaled.Decals.front().World = QuadDecalBox(glm::vec3(0.0f, 0.0f, -1.5f), 1.0f);
+			CHECK(fixture.Render(decaled).Pixels == plain.Pixels);
+		}
+
+		// Decisions 3F and 4's twelfth answer: a terrain's surface takes a decal as a mesh's does, in the prepass too, so its
+		// normal reaches SceneNormals: a flat terrain seen straight down, and the fixture's quad lying on it.
+		TEST_CASE("Decals: a decal draws on a terrain as on a mesh, and its normal reaches SceneNormals" * doctest::test_suite(Test::GpuSuite))
+		{
+			Test::HeadlessGpuFixture gpu;
+			ENGINE_REQUIRE_GPU(gpu);
+			Test::SceneRendererIntegrationFixture fixture(gpu);
+			PublishAssets(fixture);
+			fixture.Assets().Publish(HeightfieldHandle, CreateRef<HeightfieldData>(MakeFlatHeightfield(33)));
+			// An orthographic camera 16 m across looking down at (16, 0, 16): 4 pixels a metre, +X to the right, -Z up the image.
+			RenderSnapshot snapshot = MakeSnapshot(fixture, RenderDebugView::Albedo, 30);
+			CameraData& camera = snapshot.Camera;
+			camera.ProjectionKind = RenderProjection::Orthographic;
+			camera.OrthographicSize = 8.0f;
+			camera.NearClip = 0.1f;
+			camera.FarClip = 100.0f;
+			camera.Position = glm::vec3(16.0f, 20.0f, 16.0f);
+			camera.View = glm::lookAt(camera.Position, glm::vec3(16.0f, 0.0f, 16.0f), glm::vec3(0.0f, 0.0f, -1.0f));
+			camera.Projection = ComputeReverseZProjection(RenderProjection::Orthographic, 60.0f, 8.0f, 0.1f, 100.0f, 64, 64);
+			TerrainItem terrain;
+			terrain.Heightfield = HeightfieldHandle;
+			terrain.Size = glm::vec2(32.0f);
+			terrain.HeightScale = 1.0f;
+			terrain.Layers = { TerrainLayerItem{ .Tint = glm::vec3(0.0f, 1.0f, 0.0f), .Tiling = 4.0f, .Roughness = 0.8f } };
+			terrain.Entity = UUID(0x7e44);
+			snapshot.Terrains.push_back(terrain);
+			// The quad lying face up at x = 19 (its 2 m from 18 to 20), 0.25 m above the ground.
+			snapshot.Meshes.front().World = glm::translate(glm::mat4(1.0f), glm::vec3(19.0f, 0.25f, 16.0f))
+				* glm::rotate(glm::mat4(1.0f), glm::radians(-90.0f), glm::vec3(1.0f, 0.0f, 0.0f));
+			const Image plain = fixture.Render(snapshot);
+			const glm::vec2 flatNormal = ReadSceneNormal(gpu.GetDevice(), fixture.Renderer(), 24, Centre);
+			// One decal from x = 12 to 20 (its box's identity rotation projects down), over the ground and the quad.
+			snapshot.FrameIndex = 31;
+			snapshot.Decals.push_back(MakeDecal(TiltedDecal,
+				glm::translate(glm::mat4(1.0f), glm::vec3(16.0f, 0.0f, 16.0f)) * glm::scale(glm::mat4(1.0f), glm::vec3(8.0f, 2.0f, 4.0f)), 1));
+			const Image drawn = fixture.Render(snapshot);
+			// The green ground at x = 14 (pixel 24) and the white quad at x = 19 (pixel 44) turn red; the ground at x = 22 (pixel
+			// 56) stays green.
+			CHECK(Pixel(plain, 24, Centre).r < 40);
+			CHECK(Pixel(plain, 44, Centre).g > 200);
+			for (const uint32_t x : { 24U, 44U })
+			{
+				CAPTURE(x);
+				CHECK(Pixel(drawn, x, Centre).r > 200);
+				CHECK(Pixel(drawn, x, Centre).g < 40);
+			}
+			CHECK(Pixel(drawn, 56, Centre) == Pixel(plain, 56, Centre));
+			// SceneNormals: the flat ground faces the camera (0, 0); under the decal its normal leans toward +X (view +x).
+			CHECK(std::abs(flatNormal.x) < 0.02f);
+			const glm::vec2 tilted = ReadSceneNormal(gpu.GetDevice(), fixture.Renderer(), 24, Centre);
+			CHECK(tilted.x > 0.3f);
+			CHECK(std::abs(tilted.y) < 0.05f);
+			const glm::vec2 meshTilted = ReadSceneNormal(gpu.GetDevice(), fixture.Renderer(), 44, Centre);
+			CHECK(meshTilted.x == doctest::Approx(tilted.x).epsilon(0.02));
+			// The forward pass shades the same normal (the Normals view's n * 0.5 + 0.5: x above the half).
+			snapshot.FrameIndex = 32;
+			snapshot.DebugView = RenderDebugView::Normals;
+			const Image normals = fixture.Render(snapshot);
+			CHECK(Pixel(normals, 24, Centre).r > 160);
+		}
+
+		// Decision 3F, and the W59.1 review's follow-up (a): a surface turned past AngleFadeEnd from the projection, or farther
+		// from the camera than FadeDistanceEnd, takes none of the decal; equal starts and ends cut hard, never dividing by the
+		// zero span.
+		TEST_CASE("Decals: a surface turned past AngleFadeEnd or farther than FadeDistanceEnd takes no decal" * doctest::test_suite(Test::GpuSuite))
+		{
+			Test::HeadlessGpuFixture gpu;
+			ENGINE_REQUIRE_GPU(gpu);
+			Test::SceneRendererIntegrationFixture fixture(gpu);
+			PublishAssets(fixture);
+			uint64_t frame = 40;
+			// The centre's red with the quad turned by `turn` degrees about Y at z = -3, and the decal's fades.
+			const auto render = [&fixture, &frame](float turn, float angleStart, float angleEnd, float distanceStart, float distanceEnd, bool decal)
+			{
+				RenderSnapshot snapshot = MakeSnapshot(fixture, RenderDebugView::Albedo, ++frame);
+				snapshot.Meshes.front().World = glm::translate(glm::mat4(1.0f), glm::vec3(0.0f, 0.0f, -3.0f))
+					* glm::rotate(glm::mat4(1.0f), glm::radians(turn), glm::vec3(0.0f, 1.0f, 0.0f));
+				if (decal)
+				{
+					DecalItem item = MakeDecal(RedDecal, QuadDecalBox(glm::vec3(0.0f, 0.0f, -3.0f), 1.0f, 2.0f), 1);
+					item.AngleFadeStart = angleStart;
+					item.AngleFadeEnd = angleEnd;
+					item.FadeDistanceStart = distanceStart;
+					item.FadeDistanceEnd = distanceEnd;
+					snapshot.Decals.push_back(item);
+				}
+				return fixture.Render(snapshot);
+			};
+			const auto isRed = [](const Image& image)
+			{
+				const glm::ivec3 pixel = Pixel(image, Centre, Centre);
+				return pixel.r > 200 && pixel.g < 40;
+			};
+			CHECK(isRed(render(0.0f, 10.0f, 20.0f, 0.0f, 0.0f, true)));
+			CHECK(render(30.0f, 10.0f, 20.0f, 0.0f, 0.0f, true).Pixels == render(30.0f, 0.0f, 0.0f, 0.0f, 0.0f, false).Pixels);
+			// Between the two angles a part of the decal: neither red nor white.
+			const glm::ivec3 between = Pixel(render(15.0f, 10.0f, 20.0f, 0.0f, 0.0f, true), Centre, Centre);
+			CHECK(between.r > 200);
+			CHECK(between.g > 40);
+			CHECK(between.g < 220);
+			// Equal angles cut: within them the whole decal, past them none.
+			CHECK(isRed(render(20.0f, 25.0f, 25.0f, 0.0f, 0.0f, true)));
+			CHECK(render(30.0f, 25.0f, 25.0f, 0.0f, 0.0f, true).Pixels == render(30.0f, 0.0f, 0.0f, 0.0f, 0.0f, false).Pixels);
+			// The quad's centre lies 3 m from the camera: past a FadeDistanceEnd of 2 none; within an equal start and end of
+			// 3.5 all of it; past one of 2.5 none.
+			const std::vector<std::byte> unturned = render(0.0f, 0.0f, 0.0f, 0.0f, 0.0f, false).Pixels;
+			CHECK(render(0.0f, 60.0f, 80.0f, 1.0f, 2.0f, true).Pixels == unturned);
+			CHECK(isRed(render(0.0f, 60.0f, 80.0f, 3.5f, 3.5f, true)));
+			CHECK(render(0.0f, 60.0f, 80.0f, 2.5f, 2.5f, true).Pixels == unturned);
+		}
+
+		// Decisions 3E and 3F (ADR 0060 decision 9): a receiver tagged NoDecals (its draw flag), a Blend material, a mirror view
+		// and a probe capture take no decal: each image is the one without the decal.
+		TEST_CASE("Decals: a NoDecals receiver, a Blend material, a mirror view and a probe capture take no decal" * doctest::test_suite(Test::GpuSuite))
+		{
+			Test::HeadlessGpuFixture gpu;
+			ENGINE_REQUIRE_GPU(gpu);
+			{
+				Test::SceneRendererIntegrationFixture fixture(gpu);
+				PublishAssets(fixture);
+				const DecalItem decal = MakeDecal(RedDecal, QuadDecalBox(glm::vec3(0.0f, 0.0f, -3.0f), 1.0f), 1);
+				uint64_t frame = 50;
+				const auto render = [&fixture, &frame, &decal](const RenderSnapshot& base, bool withDecal)
+				{
+					RenderSnapshot snapshot = base;
+					snapshot.FrameIndex = ++frame;
+					if (withDecal)
+						snapshot.Decals.push_back(decal);
+					return fixture.Render(snapshot);
+				};
+				RenderSnapshot tagged = MakeSnapshot(fixture, RenderDebugView::Albedo, 0);
+				tagged.Meshes.front().ReceiveDecals = false;
+				CHECK(render(tagged, true).Pixels == render(tagged, false).Pixels);
+				CHECK(Recorded(fixture.Renderer(), "Decals") == false);
+				static_cast<void>(render(tagged, true));
+				CHECK(Recorded(fixture.Renderer(), "Decals"));
+				RenderSnapshot glass = MakeSnapshot(fixture, RenderDebugView::Albedo, 0);
+				glass.Meshes.front().Materials = { GlassMaterial };
+				CHECK(render(glass, true).Pixels == render(glass, false).Pixels);
+
+				// A mirror at z = -3 reflects a grey quad behind the camera at z = 1, facing it; a decal on that quad, its box
+				// reaching in front of the camera (z from -2 to 4) so the main view keeps it, shows in no mirror view.
+				RenderSnapshot mirrored = MakeSnapshot(fixture, RenderDebugView::Lit, 0);
+				mirrored.Meshes.front().Materials = { MirrorMaterial };
+				mirrored.PlanarReflections.push_back(PlanarReflectionItem{ .World = mirrored.Meshes.front().World, .Entity = UUID(900) });
+				mirrored.Meshes.push_back(MeshDrawItem{ .World = glm::translate(glm::mat4(1.0f), glm::vec3(0.0f, 0.0f, 1.0f))
+						* glm::rotate(glm::mat4(1.0f), glm::radians(180.0f), glm::vec3(0.0f, 1.0f, 0.0f)),
+					.Mesh = QuadMesh,
+					.Materials = { GreyEmissive },
+					.Entity = UUID(40),
+					.PickId = 2 });
+				const DecalItem behind = MakeDecal(RedEmissiveDecal,
+					glm::translate(glm::mat4(1.0f), glm::vec3(0.0f, 0.0f, 1.0f)) * glm::rotate(glm::mat4(1.0f), glm::radians(-90.0f), glm::vec3(1.0f, 0.0f, 0.0f))
+						* glm::scale(glm::mat4(1.0f), glm::vec3(1.0f, 6.0f, 1.0f)),
+					2);
+				const Image mirrorPlain = render(mirrored, false);
+				CHECK(Pixel(mirrorPlain, Centre, Centre).g > 10); // the grey quad, reflected
+				RenderSnapshot withBehind = mirrored;
+				withBehind.Decals.push_back(behind);
+				const Image mirrorDecaled = render(withBehind, false);
+				CHECK(Recorded(fixture.Renderer(), "Decals"));
+				CHECK(mirrorDecaled.Pixels == mirrorPlain.Pixels);
+
+				// A probe capture of the quad's view with and without the decal: the same texels.
+				Result<Scope<ProbeCapture>> capture = ProbeCapture::Create(gpu.GetDevice(), fixture.Pipelines(), fixture.Cache(), fixture.Assets());
+				REQUIRE_MESSAGE(capture.has_value(), capture.error().ToString());
+				RenderSnapshot probed = MakeSnapshot(fixture, RenderDebugView::Lit, 0);
+				probed.Meshes.front().Materials = { GreyEmissive };
+				const Result<ProbeCubeCapture> without = (*capture)->Capture(probed, glm::vec3(0.0f), 16);
+				REQUIRE_MESSAGE(without.has_value(), without.error().ToString());
+				probed.Decals.push_back(MakeDecal(RedEmissiveDecal, QuadDecalBox(glm::vec3(0.0f, 0.0f, -3.0f), 1.0f), 1));
+				const Result<ProbeCubeCapture> with = (*capture)->Capture(probed, glm::vec3(0.0f), 16);
+				REQUIRE_MESSAGE(with.has_value(), with.error().ToString());
+				CHECK(with->Faces == without->Faces);
+			}
+			gpu.GetDevice().RunGarbageCollection();
+		}
+
+		// Decision 3E: a texture view's child renderer selects its own decals, by its camera's layers, frustum and cap: through a
+		// camera of the Default layer at x = 10 (outside the view's own frustum, which keeps none of them) a quad shows the red
+		// decal on the Default layer and not the green one on layer 1.
+		TEST_CASE("Decals: a texture view draws the decals its camera's layers keep, under its own cap" * doctest::test_suite(Test::GpuSuite))
+		{
+			Test::HeadlessGpuFixture gpu;
+			ENGINE_REQUIRE_GPU(gpu);
+			{
+				Test::SceneRendererIntegrationFixture fixture(gpu);
+				PublishAssets(fixture);
+				RenderSnapshot snapshot = MakeSnapshot(fixture, RenderDebugView::Lit, 60);
+				snapshot.Meshes.front().Materials = { GreyEmissive };
+				snapshot.Meshes.push_back(MeshDrawItem{ .World = glm::translate(glm::mat4(1.0f), glm::vec3(10.0f, 0.0f, -3.0f)),
+					.Mesh = QuadMesh,
+					.Materials = { GreyEmissive },
+					.Entity = UUID(41),
+					.PickId = 2 });
+				DecalItem red = MakeDecal(RedEmissiveDecal, QuadDecalBox(glm::vec3(9.6f, 0.0f, -3.0f), 0.6f), 1);
+				DecalItem green = MakeDecal(GreenEmissiveDecal, QuadDecalBox(glm::vec3(10.4f, 0.0f, -3.0f), 0.6f), 2);
+				green.LayerMask = 2;
+				snapshot.Decals = { red, green };
+				CameraData camera = snapshot.Camera;
+				camera.Position = glm::vec3(10.0f, 0.0f, 0.0f);
+				camera.View = glm::lookAt(camera.Position, glm::vec3(10.0f, 0.0f, -3.0f), glm::vec3(0.0f, 1.0f, 0.0f));
+				camera.Projection = ComputeReverseZProjection(RenderProjection::Perspective, 60.0f, 2.0f, 0.1f, 20.0f, 32, 32);
+				camera.ViewportWidth = 32;
+				camera.ViewportHeight = 32;
+				camera.LayerMask = DefaultRenderLayerMask;
+				camera.Entity = UUID(77);
+				snapshot.TextureViews.push_back(TextureViewItem{ .Camera = camera, .Width = 32, .Height = 32 });
+				snapshot.Ui.Items.push_back(UiDrawItem{ .Kind = UiDrawKind::RawImage,
+					.Entity = UUID(700),
+					.Min = glm::vec2(0.0f),
+					.Max = glm::vec2(32.0f),
+					.Color = glm::vec4(1.0f),
+					.Filter = UiDrawFilter::Point,
+					.TextureView = 0 });
+				const Image image = fixture.Render(snapshot);
+				// In the texture view (32 pixels, about 9 a metre at 3 m): the red decal at x = 9.6 (pixel 12), the green one's
+				// place at x = 10.4 (pixel 20) grey.
+				const glm::ivec3 redPlace = Pixel(image, 12, 16);
+				const glm::ivec3 greenPlace = Pixel(image, 20, 16);
+				CHECK(redPlace.r > redPlace.g + 40);
+				CHECK(std::abs(greenPlace.g - greenPlace.r) < 8);
+				CHECK(greenPlace.g > 10);
+			}
+			gpu.GetDevice().RunGarbageCollection();
+		}
+
+		// Decision 3E: overlapping decals blend in SortOrder, then entity, then serial order, the last on top.
+		TEST_CASE("Decals: overlapping decals blend in their order" * doctest::test_suite(Test::GpuSuite))
+		{
+			Test::HeadlessGpuFixture gpu;
+			ENGINE_REQUIRE_GPU(gpu);
+			Test::SceneRendererIntegrationFixture fixture(gpu);
+			PublishAssets(fixture);
+			const glm::mat4 box = QuadDecalBox(glm::vec3(0.0f, 0.0f, -3.0f), 1.0f);
+			uint64_t frame = 70;
+			const auto top = [&fixture, &frame](std::vector<DecalItem> decals)
+			{
+				RenderSnapshot snapshot = MakeSnapshot(fixture, RenderDebugView::Albedo, ++frame);
+				snapshot.Decals.assign(decals.begin(), decals.end());
+				return Pixel(fixture.Render(snapshot), Centre, Centre);
+			};
+			const auto isRed = [](const glm::ivec3& pixel)
+			{
+				return pixel.r > 200 && pixel.g < 40;
+			};
+			const auto isGreen = [](const glm::ivec3& pixel)
+			{
+				return pixel.g > 200 && pixel.r < 40;
+			};
+			CHECK(isGreen(top({ MakeDecal(RedDecal, box, 1, 0), MakeDecal(GreenDecal, box, 2, 1) })));
+			CHECK(isRed(top({ MakeDecal(RedDecal, box, 1, 1), MakeDecal(GreenDecal, box, 2, 0) })));
+			// At one SortOrder the later entity, whatever the snapshot's order.
+			CHECK(isRed(top({ MakeDecal(RedDecal, box, 2), MakeDecal(GreenDecal, box, 1) })));
+			// At one entity the later serial.
+			DecalItem first = MakeDecal(GreenDecal, box, 3);
+			first.Serial = 2;
+			DecalItem second = MakeDecal(RedDecal, box, 3);
+			second.Serial = 1;
+			CHECK(isGreen(top({ first, second })));
+		}
+
+		// Decision 3F: a view whose decals all lie outside it keeps none, records no Decals row and binds the neutral items
+		// (Grid.w 0), so its image is the one without them, byte for byte.
+		TEST_CASE("Decals: a decal outside the view leaves the image byte-identical to a render without it" * doctest::test_suite(Test::GpuSuite))
+		{
+			Test::HeadlessGpuFixture gpu;
+			ENGINE_REQUIRE_GPU(gpu);
+			Test::SceneRendererIntegrationFixture fixture(gpu);
+			PublishAssets(fixture);
+			const Image plain = fixture.Render(MakeSnapshot(fixture, RenderDebugView::Lit, 80));
+			RenderSnapshot behind = MakeSnapshot(fixture, RenderDebugView::Lit, 81);
+			behind.Decals.push_back(MakeDecal(RedDecal, QuadDecalBox(glm::vec3(0.0f, 0.0f, 5.0f), 1.0f), 1));
+			CHECK(fixture.Render(behind).Pixels == plain.Pixels);
+			CHECK_FALSE(Recorded(fixture.Renderer(), "Decals"));
+		}
+
+		// Decision 3F: a layer holds the material's base colour map times its factor (its UV transform applied) and its
+		// roughness, metallic and emission factors reach the surface; a Mask material cuts at its AlphaCutoff. The split texture
+		// is red on its left half and blue on its right, the mask texture white with alpha 1 left and 0.25 right; the box's u runs
+		// with x.
+		TEST_CASE("Decals: a material's layer takes its maps, factors and UV transform, and a Mask material cuts at its AlphaCutoff"
+			* doctest::test_suite(Test::GpuSuite))
+		{
+			Test::HeadlessGpuFixture gpu;
+			ENGINE_REQUIRE_GPU(gpu);
+			Test::SceneRendererIntegrationFixture fixture(gpu);
+			PublishAssets(fixture);
+			uint64_t frame = 90;
+			const auto render = [&fixture, &frame](RenderDebugView view, const MaterialData& material)
+			{
+				const AssetHandle handle(0x5902000000000100ULL + frame);
+				fixture.Assets().Publish(handle, CreateRef<MaterialData>(material));
+				RenderSnapshot snapshot = MakeSnapshot(fixture, view, ++frame);
+				snapshot.Decals.push_back(MakeDecal(handle, QuadDecalBox(glm::vec3(0.0f, 0.0f, -3.0f), 1.0f), 1));
+				return fixture.Render(snapshot);
+			};
+			// x = -0.25 m (pixel 27, u 0.25) and +0.25 m (pixel 37, u 0.75).
+			constexpr uint32_t Left = 27;
+			constexpr uint32_t Right = 37;
+			MaterialData split;
+			split.BaseColorMap = TypedAssetHandle<AssetType::Texture>(SplitTexture);
+			Image image = render(RenderDebugView::Albedo, split);
+			CHECK(Pixel(image, Left, Centre).r > 200);
+			CHECK(Pixel(image, Left, Centre).b < 40);
+			CHECK(Pixel(image, Right, Centre).b > 200);
+			CHECK(Pixel(image, Right, Centre).r < 40);
+			// The UV transform: u + 0.5 puts the blue half on the left.
+			MaterialData shifted = split;
+			shifted.UVOffset = glm::vec2(0.5f, 0.0f);
+			image = render(RenderDebugView::Albedo, shifted);
+			CHECK(Pixel(image, Left, Centre).b > 200);
+			CHECK(Pixel(image, Left, Centre).r < 40);
+			// The factor multiplies the map: no red left.
+			MaterialData factored = split;
+			factored.BaseColor = glm::vec4(0.0f, 1.0f, 1.0f, 1.0f);
+			image = render(RenderDebugView::Albedo, factored);
+			CHECK(Pixel(image, Left, Centre).r < 40);
+			// A red Mask material at 0.5: the left half (alpha 1) draws, the right (0.25) leaves the white quad.
+			MaterialData masked;
+			masked.BaseColorMap = TypedAssetHandle<AssetType::Texture>(MaskTexture);
+			masked.BaseColor = glm::vec4(1.0f, 0.0f, 0.0f, 1.0f);
+			masked.AlphaMode = AlphaMode::Mask;
+			masked.AlphaCutoff = 0.5f;
+			image = render(RenderDebugView::Albedo, masked);
+			CHECK(Pixel(image, Left, Centre).r > 200);
+			CHECK(Pixel(image, Left, Centre).g < 40);
+			const glm::ivec3 cut = Pixel(image, Right, Centre);
+			CHECK(cut.r > 200);
+			CHECK(cut.g > 200);
+			// Roughness, metallic and emission factors.
+			MaterialData surface;
+			surface.Roughness = 0.2f;
+			surface.Metallic = 1.0f;
+			surface.Emissive = glm::vec3(0.0f, 1.0f, 0.0f);
+			const glm::ivec3 roughness = Pixel(render(RenderDebugView::Roughness, surface), Centre, Centre);
+			const glm::ivec3 quadRoughness = Pixel(render(RenderDebugView::Roughness, surface), Centre + 14, Centre);
+			CHECK(roughness.r < quadRoughness.r - 40);
+			CHECK(Pixel(render(RenderDebugView::Metallic, surface), Centre, Centre).r > 200);
+			const glm::ivec3 emission = Pixel(render(RenderDebugView::Emissive, surface), Centre, Centre);
+			CHECK(emission.g > 200);
+			CHECK(emission.r < 40);
+		}
+
+		// Decision 3F (§8.14 item 7): when the decal arrays cannot be created, even after the trim and retry, the view draws
+		// without its decals and Render reports OutOfMemory, logged once; the next render creates them and draws its decals.
+		TEST_CASE("Decals: a decal array the device cannot create drops the view's decals alone" * doctest::test_suite(Test::GpuSuite))
+		{
+			Test::HeadlessGpuFixture gpu;
+			ENGINE_REQUIRE_GPU(gpu);
+			GraphicsDevice& device = gpu.GetDevice();
+			{
+				Test::SceneRendererIntegrationFixture fixture(gpu);
+				PublishAssets(fixture);
+				const Image plain = fixture.Render(MakeSnapshot(fixture, RenderDebugView::Albedo, 100));
+				RenderSnapshot decaled = MakeSnapshot(fixture, RenderDebugView::Albedo, 101);
+				decaled.Decals.push_back(MakeDecal(RedDecal, QuadDecalBox(glm::vec3(0.0f, 0.0f, -3.0f), 1.0f), 1));
+				{
+					const Test::TextureCreationFails failing(device, [](const nvrhi::TextureDesc& desc)
+					{
+						return desc.width == DecalLayerSize && desc.dimension == nvrhi::TextureDimension::Texture2DArray;
+					});
+					const Test::ExpectLog retried(LogLevel::Warn, "the decal layer of material");
+					const Test::ExpectLog dropped(LogLevel::Warn, "decal(s) of the view are not drawn");
+					Result<nvrhi::CommandListHandle> list = device.CreateCommandList();
+					REQUIRE(list.has_value());
+					(*list)->open();
+					const Status rendered = fixture.Renderer().Render(**list, decaled);
+					(*list)->close();
+					fixture.Renderer().OnSubmitted(decaled.FrameIndex, device.ExecuteCommandList(**list));
+					REQUIRE_FALSE(rendered.has_value());
+					CHECK(rendered.error().GetCode() == ErrorCode::OutOfMemory);
+					CHECK(failing.GetFailedCount() >= 2);
+					CHECK_FALSE(Recorded(fixture.Renderer(), "Decals"));
+					CHECK(fixture.Read().Pixels == plain.Pixels);
+				}
+				decaled.FrameIndex = 102;
+				const Image drawn = fixture.Render(decaled);
+				CHECK(Pixel(drawn, Centre, Centre).r > 200);
+				CHECK(Pixel(drawn, Centre, Centre).g < 40);
+				CHECK_FALSE(device.IsLost());
+
+				// The cache's layers (GpuResourceCache::GetDecalLayer): grown to MaxDecalLayers as materials ask, then a material
+				// past them is refused with Unsupported (its decals dropped) while every layer was asked for since the last
+				// collection; after one, the first layer no render asked for is taken again.
+				GpuResourceCache& cache = fixture.Cache();
+				cache.CollectStale();
+				const DecalLayerFill fill = [](nvrhi::ICommandList&, const GpuMaterial&, const DecalLayerArrays&, uint32_t) -> Status
+				{
+					return {};
+				};
+				for (uint32_t index = 0; index < MaxDecalLayers; ++index)
+				{
+					const AssetHandle material(0x5902000000000200ULL + index);
+					fixture.Assets().Publish(material, MakeMaterial(glm::vec4(1.0f)));
+					const Result<uint32_t> layer = cache.GetDecalLayer(material, fill);
+					REQUIRE_MESSAGE(layer.has_value(), layer.error().ToString());
+					CHECK(*layer < MaxDecalLayers);
+				}
+				CHECK(cache.GetDecalLayers().Capacity == MaxDecalLayers);
+				const AssetHandle extra(0x5902000000000300ULL);
+				fixture.Assets().Publish(extra, MakeMaterial(glm::vec4(1.0f)));
+				const Result<uint32_t> refused = cache.GetDecalLayer(extra, fill);
+				REQUIRE_FALSE(refused.has_value());
+				CHECK(refused.error().GetCode() == ErrorCode::Unsupported);
+				cache.CollectStale();
+				const Result<uint32_t> reused = cache.GetDecalLayer(extra, fill);
+				REQUIRE_MESSAGE(reused.has_value(), reused.error().ToString());
+				CHECK(*reused == 0);
+			}
+			device.RunGarbageCollection();
+		}
+
+		// §8.14 item 7: the decal arrays (the cache's), the view's decal buffers (the renderer's) and the pass's pipelines and
+		// neutral items (the pipeline set's) are released by a device loss and made again, with the same image.
+		TEST_CASE("Decals: a renderer drawing decals and trails recovers from a device loss with the same image" * doctest::test_suite(Test::GpuSuite))
+		{
+			Test::HeadlessGpuFixture gpu;
+			ENGINE_REQUIRE_GPU(gpu);
+			GraphicsDevice& device = gpu.GetDevice();
+			Test::SceneRendererIntegrationFixture fixture(gpu);
+			PublishAssets(fixture);
+			RenderSnapshot snapshot = MakeSnapshot(fixture, RenderDebugView::Lit, 110);
+			snapshot.Meshes.front().Materials = { GreyEmissive };
+			snapshot.Decals.push_back(MakeDecal(RedEmissiveDecal, QuadDecalBox(glm::vec3(0.0f, 0.0f, -3.0f), 1.0f), 1));
+			uint64_t frame = 110;
+			Test::DeviceLossTest test;
+			test.Owners = { "GpuResourceCache", "SceneRendererPipelines", "SceneRenderer" };
+			test.Use = [&device, &fixture, &snapshot, &frame]() -> Result<std::vector<std::byte>>
+			{
+				std::vector<std::byte> pixels;
+				for (uint32_t slot = 0; slot < device.GetFramesInFlight(); ++slot)
+				{
+					snapshot.FrameIndex = ++frame;
+					ENGINE_TRY_ASSIGN(nvrhi::CommandListHandle list, device.CreateCommandList());
+					list->open();
+					const Status rendered = fixture.Renderer().Render(*list, snapshot);
+					list->close();
+					fixture.Renderer().OnSubmitted(snapshot.FrameIndex, device.ExecuteCommandList(*list));
+					ENGINE_TRY(rendered);
+					nvrhi::ITexture* image = fixture.Renderer().GetFinalTexture();
+					if (image == nullptr)
+						return MakeError(ErrorCode::InvalidState, "the renderer has no final texture");
+					Readback readback(device);
+					ENGINE_TRY_ASSIGN(Image read, readback.ReadTexture(*image));
+					pixels = std::move(read.Pixels);
+				}
+				return pixels;
+			};
+			for (uint32_t warmUp = 0; warmUp <= RenderTargetPool::DefaultKeepFrames; ++warmUp)
+			{
+				const Result<std::vector<std::byte>> steady = test.Use();
+				REQUIRE_MESSAGE(steady.has_value(), steady.error().ToString());
+			}
+			const Result<Test::DeviceLossReport> report = Test::RunDeviceLossTest(gpu, test);
+			REQUIRE_MESSAGE(report.has_value(), report.error().ToString());
+			// The decal's red emission at the centre.
+			const size_t centre = (static_cast<size_t>(Centre) * 64 + Centre) * 4;
+			REQUIRE(report->Before.size() > centre + 2);
+			CHECK(std::to_integer<int>(report->Before[centre]) > std::to_integer<int>(report->Before[centre + 1]) + 40);
+		}
+	}
+
+}

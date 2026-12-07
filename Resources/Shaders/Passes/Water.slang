@@ -84,6 +84,9 @@ SamplerState LinearClamp : register(s0, space0);
 SamplerComparisonState ShadowCompare : register(s1, space0);
 SamplerState AnisoWrap : register(s2, space0);
 [[vk::push_constant]] ConstantBuffer<WaterDrawConstants> Draw;
+// M59 (Docs/Decisions/0080-m59-decals-and-trails.md decision 3F): the view's clustered decals (b9, t23 to t27, s3), the mesh
+// draws' items of the forward set the water shares, unread: the water takes no decal.
+#include "Common/Decals.slang"
 
 // Set 1: the water's (Renderer/WaterPass.h).
 StructuredBuffer<WaterRecord> Records : register(t0, space1);

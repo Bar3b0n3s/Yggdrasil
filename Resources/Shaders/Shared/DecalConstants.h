@@ -52,6 +52,20 @@ namespace Engine {
 		uint32_t Padding = 0;
 	};
 
+	// DecalRecord::Affect's bits (W59.2), RenderSnapshot.h's DecalAffect for the shaders (Renderer/DecalPrepare.cpp checks both
+	// agree): the base colour, the normal, the roughness and metallic, the emission.
+#if defined(ENGINE_SHADER)
+	static const uint DecalAffectBaseColorBit = 1;
+	static const uint DecalAffectNormalBit = 2;
+	static const uint DecalAffectRoughnessBit = 4;
+	static const uint DecalAffectEmissiveBit = 8;
+#else
+inline constexpr uint32_t DecalAffectBaseColorBit = 1;
+inline constexpr uint32_t DecalAffectNormalBit = 2;
+inline constexpr uint32_t DecalAffectRoughnessBit = 4;
+inline constexpr uint32_t DecalAffectEmissiveBit = 8;
+#endif
+
 	// A kept decal's view-space bounds (decision 3F), at the same index as its record: the structured buffer the Decals pass's
 	// CSClusters reads. Sphere: the box's bounding sphere (xyz its centre, w its radius); BoxMin and BoxMax: the view-space box
 	// around its eight corners (w unused).

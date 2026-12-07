@@ -1073,7 +1073,7 @@ namespace Engine {
 		BaseColor = 1, // the material's base colour
 		Normal = 2,    // its normal map, reoriented on the surface's normal
 		Roughness = 4, // its roughness and metallic
-		Emissive = 8,  // its emission, added
+		Emissive = 8,  // its emission
 		All = 15
 	};
 

@@ -51,6 +51,10 @@
 //     LinearClamp, s1 ShadowCompare, s2 AnisoWrap and the push constants;
 //   - set 1 (every variant): b0 MaterialConstants and t0..t4 the base colour, metallic-roughness, normal, occlusion and
 //     emissive maps.
+// M59 (Docs/Decisions/0080-m59-decals-and-trails.md decision 3F): the prepass and forward sets 0 (and the terrain prepass's,
+// Renderer/TerrainPass.h) also hold the view's clustered decals after M46's b8: b9 DecalConstants, t23 the DecalRecords, t24
+// the decal cluster masks, t25 to t27 the decal texture arrays and s3 their sampler (DecalConstantsRegister and the six
+// after it); the overdraw set does not.
 
 namespace Engine {
 
@@ -190,6 +194,10 @@ namespace Engine {
 		// (see the file comment), which the terrain's forward pipeline shares (Renderer/TerrainPass.h), so one forward set of
 		// a view serves the meshes and the terrains.
 		[[nodiscard]] nvrhi::BindingLayoutDesc GetForwardViewLayout();
+
+		// M59 (Docs/Decisions/0080-m59-decals-and-trails.md decision 3F): every variant's set-1 layout (see the file comment), which
+		// the Decals pass's layer fill shares (Renderer/DecalPass.h), so it draws from a material's set 1.
+		[[nodiscard]] nvrhi::BindingLayoutDesc GetMaterialLayout();
 
 		// The binding layouts every mesh pipeline shares (see the file comment).
 		struct MeshBindingLayouts

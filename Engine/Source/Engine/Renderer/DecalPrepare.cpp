@@ -12,10 +12,15 @@
 #include <cmath>
 #include <initializer_list>
 #include <numbers>
+#include <utility>
 
 // The decals' preparation on the CPU (DecalPrepare.h; M59, Docs/Decisions/0080-m59-decals-and-trails.md decision 3E).
 
 namespace Engine {
+
+	// The shaders' DecalRecord::Affect bits (Shared/DecalConstants.h) are DecalAffect's.
+	static_assert(DecalAffectBaseColorBit == std::to_underlying(DecalAffect::BaseColor) && DecalAffectNormalBit == std::to_underlying(DecalAffect::Normal)
+		&& DecalAffectRoughnessBit == std::to_underlying(DecalAffect::Roughness) && DecalAffectEmissiveBit == std::to_underlying(DecalAffect::Emissive));
 
 	namespace Utils {
 

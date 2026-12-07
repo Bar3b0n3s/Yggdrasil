@@ -219,9 +219,9 @@ namespace Engine {
 		// TerrainPass (7: TerrainDepthNormal's prepass and picking prepass and TerrainForward's forward pass, M54's
 		// TERRAIN_HOLES variant of each and its TerrainShadows caster), M33's ParticlePass (3), M42's PlanarReflectionPass (1,
 		// the planar reflections' mip chain), M45's SkyLightingPass (10: the Sky program's six computes and EnvironmentBake's
-		// four) and SkyPass (1), and M47's WaterPass (3: the Water pass's two surfaces and the Underwater pass): 99, the
-		// declarations' sum (GetDeclaredPipelineCount, RenderPassDeclaration.h), which SceneRenderer.cpp checks against each
-		// pass's PipelineCount.
+		// four) and SkyPass (1), and M47's WaterPass (3: the Water pass's two surfaces and the Underwater pass), and M59's
+		// DecalPass (2: the decal cluster masks and the decal layers' fill): 101, the declarations' sum
+		// (GetDeclaredPipelineCount, RenderPassDeclaration.h), which SceneRenderer.cpp checks against each pass's PipelineCount.
 		static constexpr uint32_t StartupPipelineCount = GetDeclaredPipelineCount();
 
 		// Restricts construction to Create; CreateScope still reaches the constructor.
@@ -468,6 +468,10 @@ namespace Engine {
 		// tests and diagnostics: the renderer's own passes read them directly.
 		[[nodiscard]] nvrhi::ITexture* GetSceneVelocityTexture() const;
 		[[nodiscard]] nvrhi::ITexture* GetSceneRoughnessTexture() const;
+		// M59 (Docs/Decisions/0080-m59-decals-and-trails.md, the W59.2 record): the last Render's SceneNormals
+		// (SceneNormalsFormat: the prepass's octahedral view-space shading normals, the decals' included), borrowed as
+		// GetSceneColorTexture's; null before the first Render. For tests and diagnostics.
+		[[nodiscard]] nvrhi::ITexture* GetSceneNormalsTexture() const;
 		// Monotonic, nonzero; increments after actual resize or CancelPicks, never wraps/reuses a generation.
 		// Host calls CancelPicks on camera change, scene replacement, play target switch and hidden/minimized transition.
 		// M10 image.Generation is exactly this value; options that change visible geometry also invalidate it.

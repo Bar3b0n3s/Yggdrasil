@@ -17,6 +17,7 @@
 #include <array>
 #include <cstddef>
 #include <cstdint>
+#include <functional>
 #include <vector>
 
 // The GPU mirrors of mesh, texture, material and environment assets (Architecture §7.2, §8.14 item 1). M6 delivered mesh and
@@ -208,6 +209,33 @@ namespace Engine {
 		uint64_t Version = 0;
 	};
 
+	// M59 (Docs/Decisions/0080-m59-decals-and-trails.md decision 3F; §8.14's third place): the decal texture arrays, which
+	// GpuResourceCache::GetDecalLayer fills, a layer per decal material: DecalLayerSize texels a side with DecalLayerMipCount
+	// mips (down to 1 x 1), in the three layer formats (base colour and alpha; the normal's tangent x and y, roughness and
+	// metallic; the emission), DecalLayerCapacities layers in turn as they grow, at most MaxDecalLayers (RenderSnapshot.h's
+	// MaxDecalMaterials).
+	inline constexpr uint32_t DecalLayerSize = 512;
+	inline constexpr uint32_t DecalLayerMipCount = 10;
+	inline constexpr uint32_t MaxDecalLayers = 16;
+	inline constexpr std::array<uint32_t, 3> DecalLayerCapacities = { 4, 8, 16 };
+	inline constexpr nvrhi::Format DecalBaseColorFormat = nvrhi::Format::SRGBA8_UNORM;
+	inline constexpr nvrhi::Format DecalSurfaceFormat = nvrhi::Format::RGBA8_UNORM;
+	inline constexpr nvrhi::Format DecalEmissiveFormat = nvrhi::Format::SRGBA8_UNORM;
+
+	// M59: the decal texture arrays as GetDecalLayers gives them (null before the first layer and after a release), and their
+	// capacity in layers.
+	struct DecalLayerArrays
+	{
+		nvrhi::ITexture* BaseColor = nullptr;
+		nvrhi::ITexture* Surface = nullptr;
+		nvrhi::ITexture* Emissive = nullptr;
+		uint32_t Capacity = 0;
+	};
+
+	// M59: records into `commandList` the fill of layer `layer` of `arrays` from `material`, every mip (DecalPass's
+	// RecordLayerFill, which the scene renderer passes to GetDecalLayer).
+	using DecalLayerFill = std::function<Status(nvrhi::ICommandList& commandList, const GpuMaterial& material, const DecalLayerArrays& arrays, uint32_t layer)>;
+
 	struct GpuResourceCacheStats
 	{
 		size_t MeshCount = 0; // live mirrors, placeholders included
@@ -342,6 +370,24 @@ namespace Engine {
 		[[nodiscard]] nvrhi::IBuffer* GetStaticRecordBuffer() const;
 		// M43: the smallest capacity, in records, of the static record buffer (256 records, 52 KiB).
 		static constexpr uint32_t StaticRecordMinimumCapacity = 256;
+
+		// M59 (Docs/Decisions/0080-m59-decals-and-trails.md decision 3F; §8.14's third place): the layer of the decal texture
+		// arrays that holds material `material` (GetMaterial's mirror, the Default material for a null handle), shared by every
+		// renderer of the cache. A layer is keyed by the material and its mirror's Generation, so a changed material takes a
+		// new layer. A material without one takes, in turn: a layer the arrays have never held; the first held layer no call
+		// asked for since the previous CollectStale; or a layer of arrays grown to the next of DecalLayerCapacities, every held
+		// layer filled again into them. The arrays are created aside and the layers filled through `fill`, recorded into one
+		// command list executed at once (CommandListRecording), the whole through RetryAfterTrim (Graphics/GpuOutOfMemory.h),
+		// so it runs in a render's Prepare stage before the render holds a mirror reference. Errors: Unsupported when every one
+		// of the MaxDecalLayers layers holds a material asked for since the previous CollectStale (the caller drops that
+		// material's decals); OutOfMemory after the trim and retry (Gpu on a lost device) and those of `fill`, with every layer
+		// as it was.
+		[[nodiscard]] Result<uint32_t> GetDecalLayer(AssetHandle material, const DecalLayerFill& fill);
+		// M59: the decal texture arrays GetDecalLayer's last success left, all null before it and after their release: by
+		// Clear and ReleaseGpuObjects, and by TrimUnused and CollectStale(true) when no layer was asked for since the previous
+		// CollectStale. The handles stay valid until the next GetDecalLayer, CollectStale, Clear, ReleaseGpuObjects or
+		// TrimUnused.
+		[[nodiscard]] DecalLayerArrays GetDecalLayers() const;
 
 		// Releases mirrors (meshes, textures, materials, environments, irradiance volumes, LUTs, heightfields) whose version
 		// is older than their asset's current version, and those not used through Get since the previous CollectStale when

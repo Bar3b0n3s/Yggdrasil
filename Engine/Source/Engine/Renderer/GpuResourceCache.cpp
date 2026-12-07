@@ -168,7 +168,8 @@ namespace Engine {
 			for (size_t index = 0; index < cell.Items.size(); ++index)
 			{
 				const MeshDrawItem& item = cell.Items[index];
-				InstanceRecord record = MakeMeshInstanceRecord(item, item.ReceiveShadows ? DrawFlagReceiveShadows : 0U);
+				// M59 (Docs/Decisions/0080-m59-decals-and-trails.md decision 3E): DrawFlagNoDecals for an item tagged NoDecals.
+				InstanceRecord record = MakeMeshInstanceRecord(item, (item.ReceiveShadows ? DrawFlagReceiveShadows : 0U) | (item.ReceiveDecals ? 0U : DrawFlagNoDecals));
 				record.EntityId = StaticPickIdBase + first + static_cast<uint32_t>(index);
 				records.push_back(record);
 			}
@@ -1157,6 +1158,20 @@ namespace Engine {
 		std::map<uint32_t, StaticRecordRange> StaticRanges;
 		std::map<const RenderStaticCell*, uint32_t> StaticFirst;
 		std::map<uint32_t, uint32_t> StaticFree;
+		// M59 (Docs/Decisions/0080-m59-decals-and-trails.md decision 3F): the decal texture arrays (null until the first
+		// GetDecalLayer), their capacity in layers, and each held layer's material, its mirror's Generation and whether a
+		// GetDecalLayer asked for it since the previous CollectStale, by layer.
+		struct DecalLayerEntry
+		{
+			AssetHandle Material{};
+			uint64_t Generation = 0;
+			bool Used = false;
+		};
+		nvrhi::TextureHandle DecalBaseColor{};
+		nvrhi::TextureHandle DecalSurface{};
+		nvrhi::TextureHandle DecalEmissive{};
+		uint32_t DecalCapacity = 0;
+		std::vector<DecalLayerEntry> DecalLayers{};
 
 		[[nodiscard]] UploadContext GetContext()
 		{
@@ -1195,6 +1210,10 @@ namespace Engine {
 		void ClearStaticRecords();
 		// M43: the records the held static ranges hold.
 		[[nodiscard]] size_t CountStaticRecords() const;
+		// M59: drops the decal texture arrays with every layer.
+		void ClearDecalLayers();
+		// M59: whether a GetDecalLayer asked for a held decal layer since the previous CollectStale.
+		[[nodiscard]] bool IsAnyDecalLayerUsed() const;
 	};
 
 	GpuResourceCache::GpuResourceCache(GraphicsDevice& device, AssetManager& assets)
@@ -1498,6 +1517,12 @@ namespace Engine {
 			FreeStaticPlace(state.StaticFree, state.StaticEnd, range->first, range->second.Count);
 			range = state.StaticRanges.erase(range);
 		}
+		// M59: a scene unload releases the decal arrays no render asked for since the previous collection; the held layers
+		// start the next period unused, the first a new material takes when the arrays are full.
+		if (releaseUnused && !state.IsAnyDecalLayerUsed())
+			state.ClearDecalLayers();
+		for (State::DecalLayerEntry& layer : state.DecalLayers)
+			layer.Used = false;
 	}
 
 	void GpuResourceCache::Clear()
@@ -1513,6 +1538,7 @@ namespace Engine {
 		m_State->DefaultAttributes = {};
 		m_State->ClearStaticRecords(); // M43
 		m_State->DefaultWind = {};
+		m_State->ClearDecalLayers(); // M59
 	}
 
 	void GpuResourceCache::ReleaseGpuObjects()
@@ -1559,6 +1585,10 @@ namespace Engine {
 		// M43: the static records are rebuilt from their cells by the next acquisition, compacted, so the buffer goes with its
 		// free places; a command list recorded with it holds it until it completes.
 		m_State->ClearStaticRecords();
+		// M59: the decal arrays, when no render asked for a layer since the host's last collection (the next GetDecalLayer
+		// creates and fills them again).
+		if (!m_State->IsAnyDecalLayerUsed())
+			m_State->ClearDecalLayers();
 	}
 
 	GpuResourceCacheStats GpuResourceCache::GetStats() const
@@ -1712,6 +1742,144 @@ namespace Engine {
 		}
 		MarkStaticRecordsUsed(set, firsts);
 		return {};
+	}
+
+	void GpuResourceCache::State::ClearDecalLayers()
+	{
+		DecalBaseColor = nullptr;
+		DecalSurface = nullptr;
+		DecalEmissive = nullptr;
+		DecalCapacity = 0;
+		DecalLayers.clear();
+	}
+
+	bool GpuResourceCache::State::IsAnyDecalLayerUsed() const
+	{
+		return std::ranges::any_of(DecalLayers, [](const DecalLayerEntry& layer)
+		{
+			return layer.Used;
+		});
+	}
+
+	Result<uint32_t> GpuResourceCache::GetDecalLayer(AssetHandle material, const DecalLayerFill& fill)
+	{
+		static_assert(MaxDecalLayers == MaxDecalMaterials && DecalLayerCapacities.back() == MaxDecalLayers);
+		State& state = *m_State;
+		const AssetHandle resolved = material.IsValid() ? material : BuiltinAssetHandles::DefaultMaterial;
+		const auto findHeld = [&state, resolved](uint64_t generation) -> std::optional<uint32_t>
+		{
+			for (size_t layer = 0; layer < state.DecalLayers.size(); ++layer)
+			{
+				if (state.DecalLayers[layer].Material == resolved && state.DecalLayers[layer].Generation == generation)
+					return static_cast<uint32_t>(layer);
+			}
+			return std::nullopt;
+		};
+		if (const std::optional<uint32_t> held = findHeld(GetMaterial(resolved).Generation))
+		{
+			state.DecalLayers[*held].Used = true;
+			return *held;
+		}
+		uint32_t taken = 0;
+		ENGINE_TRY(RetryAfterTrim(*state.Device, std::format("the decal layer of material {}", resolved), [this, &state, resolved, &fill, &taken, &findHeld]() -> Status
+		{
+			// Each attempt plans again: a trim before a retry may have released the arrays.
+			const GpuMaterial mirror = GetMaterial(resolved);
+			if (const std::optional<uint32_t> held = findHeld(mirror.Generation))
+			{
+				state.DecalLayers[*held].Used = true;
+				taken = *held;
+				return {};
+			}
+			std::optional<uint32_t> place;
+			if (state.DecalLayers.size() < state.DecalCapacity)
+				place = static_cast<uint32_t>(state.DecalLayers.size());
+			for (size_t layer = 0; !place.has_value() && layer < state.DecalLayers.size(); ++layer)
+			{
+				if (!state.DecalLayers[layer].Used)
+					place = static_cast<uint32_t>(layer);
+			}
+			uint32_t capacity = state.DecalCapacity;
+			const bool grows = !place.has_value();
+			if (grows)
+			{
+				const auto next = std::ranges::find_if(DecalLayerCapacities, [capacity](uint32_t count)
+				{
+					return count > capacity;
+				});
+				if (next == DecalLayerCapacities.end())
+				{
+					return MakeError(ErrorCode::Unsupported, "every one of the {} decal layers holds a material a render asked for since the last collection",
+						MaxDecalLayers);
+				}
+				capacity = *next;
+				place = static_cast<uint32_t>(state.DecalLayers.size());
+			}
+
+			// Grown arrays are created aside, and every held layer is filled into them with the new one.
+			DecalLayerArrays arrays{ .BaseColor = state.DecalBaseColor, .Surface = state.DecalSurface, .Emissive = state.DecalEmissive, .Capacity = capacity };
+			std::array<nvrhi::TextureHandle, 3> created{};
+			if (grows)
+			{
+				constexpr std::array<nvrhi::Format, 3> Formats = { DecalBaseColorFormat, DecalSurfaceFormat, DecalEmissiveFormat };
+				constexpr std::array<const char*, 3> Names = { "GpuResourceCache.DecalBaseColor", "GpuResourceCache.DecalSurface", "GpuResourceCache.DecalEmissive" };
+				for (size_t index = 0; index < created.size(); ++index)
+				{
+					nvrhi::TextureDesc desc;
+					desc.dimension = nvrhi::TextureDimension::Texture2DArray;
+					desc.width = DecalLayerSize;
+					desc.height = DecalLayerSize;
+					desc.arraySize = capacity;
+					desc.mipLevels = DecalLayerMipCount;
+					desc.format = Formats[index];
+					desc.isRenderTarget = true;
+					desc.initialState = nvrhi::ResourceStates::ShaderResource;
+					desc.keepInitialState = true;
+					desc.debugName = Names[index];
+					ENGINE_TRY_ASSIGN(created[index], state.Device->CreateTexture(desc));
+				}
+				arrays.BaseColor = created[0];
+				arrays.Surface = created[1];
+				arrays.Emissive = created[2];
+			}
+			ENGINE_TRY_ASSIGN(const nvrhi::CommandListHandle commandList, state.Device->CreateCommandList(nvrhi::CommandListParameters().setEnableImmediateExecution(false)));
+			CommandListRecording recording(*state.Device, *commandList);
+			std::vector<uint64_t> refilled;
+			if (grows)
+			{
+				for (size_t layer = 0; layer < state.DecalLayers.size(); ++layer)
+				{
+					const GpuMaterial held = GetMaterial(state.DecalLayers[layer].Material);
+					ENGINE_TRY(fill(*commandList, held, arrays, static_cast<uint32_t>(layer)));
+					refilled.push_back(held.Generation);
+				}
+			}
+			ENGINE_TRY(fill(*commandList, mirror, arrays, *place));
+			recording.Execute();
+
+			// Committed: the arrays, the refilled layers' generations and the new layer.
+			if (grows)
+			{
+				state.DecalBaseColor = std::move(created[0]);
+				state.DecalSurface = std::move(created[1]);
+				state.DecalEmissive = std::move(created[2]);
+				state.DecalCapacity = capacity;
+				for (size_t layer = 0; layer < refilled.size(); ++layer)
+					state.DecalLayers[layer].Generation = refilled[layer];
+			}
+			if (*place == state.DecalLayers.size())
+				state.DecalLayers.emplace_back();
+			state.DecalLayers[*place] = { .Material = resolved, .Generation = mirror.Generation, .Used = true };
+			taken = *place;
+			return {};
+		}));
+		return taken;
+	}
+
+	DecalLayerArrays GpuResourceCache::GetDecalLayers() const
+	{
+		const State& state = *m_State;
+		return { .BaseColor = state.DecalBaseColor, .Surface = state.DecalSurface, .Emissive = state.DecalEmissive, .Capacity = state.DecalCapacity };
 	}
 
 	void GpuResourceCache::State::ClearStaticRecords()

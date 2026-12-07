@@ -74,6 +74,11 @@
 // to 0 where the fade removes a pixel, so two levels cross-fading split their pixels exactly.
 // W46.4: a static instance's fade is its view's entry's and its wind its draw's, both returned by Common/Instances.slang's
 // LoadInstanceRecord, so a static item fades and sways exactly as its dynamic twin does.
+// M59 (Docs/Decisions/0080-m59-decals-and-trails.md decision 3F): EvaluateSurface ends with the view's clustered decals
+// (Common/Decals.slang's ApplyDecals, b9, t23 to t27 and s3 of set 0, in the prepass and forward layouts alike) after the
+// back-face flip, over an Opaque or Mask material whose instance does not carry DrawFlagNoDecals (its entity or an ancestor
+// is tagged NoDecals): they blend its base colour, shading normal, roughness, metallic and emission, so PSPrepass, PSForward
+// and PSPicking see the same decals. A view without decals (DecalConstants::Grid.w 0) runs none of that code.
 
 #include "Shared/DrawConstants.h"
 #include "Shared/EnvironmentConstants.h"
@@ -166,6 +171,8 @@ const uint DebugView = 0;
 #include "Common/PlanarReflections.slang"
 // The instance records over the declarations above (M43, Docs/Decisions/0061-m43-static-scenery.md decision 3).
 #include "Common/Instances.slang"
+// The view's clustered decals of set 0 and ApplyDecals (M59, Docs/Decisions/0080-m59-decals-and-trails.md decision 3F).
+#include "Common/Decals.slang"
 
 struct VertexInput
 {
@@ -421,6 +428,23 @@ Surface EvaluateSurface(VertexOutput input, bool isFrontFace)
 	const bool frontFacing = isFrontFace != IsMirrored(input.Flags);
 	surface.Normal = frontFacing ? normal : -normal;
 	surface.GeometricNormal = frontFacing ? geometricNormal : -geometricNormal;
+	// M59 (Docs/Decisions/0080-m59-decals-and-trails.md decision 3F): the view's decals over an opaque or masked surface whose
+	// instance does not carry DrawFlagNoDecals, with the normals the pixel shades with; a view without decals runs none of it.
+	if (Decals.Grid.w != 0 && Material.AlphaMode != MaterialAlphaModeBlend && (input.Flags & DrawFlagNoDecals) == 0)
+	{
+		DecalSurface decal;
+		decal.BaseColor = surface.BaseColor.rgb;
+		decal.Normal = surface.Normal;
+		decal.PerceptualRoughness = surface.PerceptualRoughness;
+		decal.Metallic = surface.Metallic;
+		decal.Emissive = surface.Emissive;
+		ApplyDecals(input.WorldPosition, uint2(input.Position.xy), surface.GeometricNormal, decal);
+		surface.BaseColor.rgb = decal.BaseColor;
+		surface.Normal = decal.Normal;
+		surface.PerceptualRoughness = decal.PerceptualRoughness;
+		surface.Metallic = decal.Metallic;
+		surface.Emissive = decal.Emissive;
+	}
 	return surface;
 }
 

@@ -14,6 +14,7 @@
 #include "Engine/Renderer/RenderPrepare.h"
 #include "Engine/Renderer/SceneTargetFormats.h"
 #include "Engine/Renderer/TerrainLod.h"
+#include "Shared/DecalConstants.h"
 #include "Shared/DrawConstants.h"
 #include "Shared/EnvironmentConstants.h"
 #include "Shared/FogConstants.h"
@@ -104,12 +105,20 @@ namespace Engine {
 		}
 
 		// The prepass's set 0: the view's constants, the DFG LUT, the two samplers and the push constants, at the registers of
-		// the mesh forward passes' set 0.
+		// the mesh forward passes' set 0; M59 (Docs/Decisions/0080-m59-decals-and-trails.md decision 3F): and the view's clustered
+		// decals, b9, t23 to t27 and s3.
 		[[nodiscard]] static nvrhi::BindingLayoutDesc MakeTerrainPrepassViewLayout()
 		{
 			return MakeTerrainSetLayout(0, {
 											   nvrhi::BindingLayoutItem::ConstantBuffer(ViewConstantsRegister),
 											   nvrhi::BindingLayoutItem::Texture_SRV(BrdfLutRegister),
+											   nvrhi::BindingLayoutItem::ConstantBuffer(DecalConstantsRegister),
+											   nvrhi::BindingLayoutItem::StructuredBuffer_SRV(DecalsRegister),
+											   nvrhi::BindingLayoutItem::StructuredBuffer_SRV(DecalClusterMasksRegister),
+											   nvrhi::BindingLayoutItem::Texture_SRV(DecalBaseColorRegister),
+											   nvrhi::BindingLayoutItem::Texture_SRV(DecalSurfaceRegister),
+											   nvrhi::BindingLayoutItem::Texture_SRV(DecalEmissiveRegister),
+											   nvrhi::BindingLayoutItem::Sampler(DecalSamplerRegister),
 											   nvrhi::BindingLayoutItem::Sampler(LinearClampRegister),
 											   nvrhi::BindingLayoutItem::Sampler(AnisoWrapRegister),
 											   nvrhi::BindingLayoutItem::PushConstants(DrawConstantsSlot, sizeof(TerrainDrawConstants)),
@@ -167,6 +176,7 @@ namespace Engine {
 				.BindingLayouts = { MakeTerrainPrepassViewLayout(), MakeTerrainLayout() },
 				.ConstantBuffers = {
 					{ .Set = 0, .Register = ViewConstantsRegister, .ByteSize = sizeof(ViewConstants) },
+					{ .Set = 0, .Register = DecalConstantsRegister, .ByteSize = sizeof(DecalConstants) }, // M59
 					{ .Set = 1, .Register = TerrainConstantsRegister, .ByteSize = sizeof(TerrainConstants) },
 				},
 			};
@@ -190,6 +200,8 @@ namespace Engine {
 					{ .Set = 0, .Register = PlanarReflectionConstantsRegister, .ByteSize = sizeof(PlanarReflectionConstants) },
 					// M46 (Docs/Decisions/0064-m46-mesh-lods-draw-distance-and-wind.md decision 3G): the mesh draws' wind, declared unread.
 					{ .Set = 0, .Register = WindConstantsRegister, .ByteSize = sizeof(WindConstants) },
+					// M59 (Docs/Decisions/0080-m59-decals-and-trails.md decision 3F): the view's clustered decals.
+					{ .Set = 0, .Register = DecalConstantsRegister, .ByteSize = sizeof(DecalConstants) },
 					{ .Set = 1, .Register = TerrainConstantsRegister, .ByteSize = sizeof(TerrainConstants) },
 				},
 			};
@@ -298,7 +310,7 @@ namespace Engine {
 		// M54: the second map weighs layers 4 to 7 only beside the first (without it layer 0 is drawn alone).
 		constants.Flags = (terrain.ReceiveShadows ? TerrainFlagReceiveShadows : 0U) | (splatMap ? TerrainFlagSplatMap : 0U)
 			| (glm::determinant(glm::mat3(terrain.World)) < 0.0f ? TerrainFlagMirrored : 0U) | (splatMap && splatMap2 ? TerrainFlagSplatMap2 : 0U)
-			| (holes ? TerrainFlagHoles : 0U);
+			| (holes ? TerrainFlagHoles : 0U) | (terrain.ReceiveDecals ? 0U : TerrainFlagNoDecals);
 		constants.PickId = terrain.PickId;
 		constants.DebugView = static_cast<uint32_t>(debugView);
 		// M54: the slope's cosine, a slope that is not finite taking the default and the rest clamped to [0, 89] degrees.

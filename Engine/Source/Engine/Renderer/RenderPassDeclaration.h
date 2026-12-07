@@ -46,7 +46,9 @@
 // and without pipelines until W47.2's render stream (Water's two) and W47.3 (Underwater's one) set them, both of the program
 // Water (91 pipelines). Phase 9's (ADR 0060's ledger) add no stage: M52's TextureViews first in Deform, before Skinning (rows
 // TextureView0 to TextureView3, after Prepare in the stats order), with no pipeline, program or target
-// (Docs/Decisions/0071-m52-camera-targets-and-render-layers.md decision 3F).
+// (Docs/Decisions/0071-m52-camera-targets-and-render-layers.md decision 3F). Phase 11's add no stage: M59's Decals first in
+// DepthNormal, before DepthNormal (row Decals: the decal cluster masks the prepass's surface functions read; no target), two
+// pipelines of the program Decals (Docs/Decisions/0080-m59-decals-and-trails.md decision 3F).
 
 namespace Engine {
 
@@ -80,6 +82,10 @@ namespace Engine {
 		// Renderer/TerrainPass.h's RecordShadowDraws).
 		inline constexpr std::array<std::string_view, 1> TerrainShadowPrograms = { "TerrainShadow" };
 		inline constexpr std::array<std::string_view, 1> TerrainShadowsRows = { "TerrainShadows" };
+		// M59 (Docs/Decisions/0080-m59-decals-and-trails.md decision 3F): the Decals pass (Passes/Decals.slang,
+		// Renderer/DecalPass.h): its CSClusters and its layer fill.
+		inline constexpr std::array<std::string_view, 1> DecalsPrograms = { "Decals" };
+		inline constexpr std::array<std::string_view, 1> DecalsRows = { "Decals" };
 		inline constexpr std::array<std::string_view, 1> ScenePrograms = { "Scene" };
 		inline constexpr std::array<std::string_view, 1> DepthNormalRows = { "DepthNormal" };
 		// M26 (C26.1, R-TAA-VEL, R-SSR-IN; decision 14): the prepass's motion vectors and specular inputs after EntityId
@@ -200,6 +206,8 @@ namespace Engine {
 	// M54 (Docs/Decisions/0074-m54-terrain-for-islands.md decisions 3D and 3E) gives TerrainDepthNormal 4 and TerrainForward 2
 	// (the TERRAIN_HOLES variants of the program Terrain) and adds TerrainShadows after PointShadows (1, program
 	// TerrainShadow, row TerrainShadows, drawn into the Shadows and PointShadows targets): 99, over M58's 95.
+	// M59 (Docs/Decisions/0080-m59-decals-and-trails.md decision 3F) adds Decals first in DepthNormal (2, program Decals: the
+	// decal cluster masks and the decal layers' fill, row Decals): 101 on its branch.
 	inline constexpr std::array ScenePassDeclarations = std::to_array<RenderPassDeclaration>({
 		{ .Name = "Prepare", .Stage = RenderStage::Prepare, .StatsRows = Detail::PrepareRows },
 		// M52 (Docs/Decisions/0071-m52-camera-targets-and-render-layers.md decision 3F; ADR 0060's phase-9 ledger): the view's
@@ -221,6 +229,10 @@ namespace Engine {
 		// the cascades, the spot atlas and the point lights' cubes the rows above cleared, with TerrainPass's TerrainShadow
 		// pipeline (ShadowPass::Record's TerrainShadows row); no target of its own.
 		{ .Name = "TerrainShadows", .Stage = RenderStage::Shadows, .PipelineCount = 1, .Programs = Detail::TerrainShadowPrograms, .StatsRows = Detail::TerrainShadowsRows },
+		// M59 (Docs/Decisions/0080-m59-decals-and-trails.md decision 3F; ADR 0060's phase-11 ledger): the view's decal cluster
+		// masks, which the prepass's surface functions read (a per-view buffer, no target), recorded only when the view keeps a
+		// decal: DecalPass's CSClusters and its layer fill (GpuResourceCache::GetDecalLayer's), of the program Decals.
+		{ .Name = "Decals", .Stage = RenderStage::DepthNormal, .PipelineCount = 2, .Programs = Detail::DecalsPrograms, .StatsRows = Detail::DecalsRows },
 		// The prepass and the picking prepass, {Opaque, Mask} x {CullBack, CullFront, CullNone} each.
 		{ .Name = "DepthNormal", .Stage = RenderStage::DepthNormal, .PipelineCount = 12, .Programs = Detail::ScenePrograms, .StatsRows = Detail::DepthNormalRows, .Targets = Detail::DepthNormalTargets },
 		// M26 (C26.1, C-TERR; Docs/Decisions/0037-m26-contract.md decisions 13 and 22): the terrains' prepass and picking prepass
