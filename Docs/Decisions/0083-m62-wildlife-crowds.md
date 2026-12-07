@@ -7,7 +7,7 @@
 - **Decided by:**
   - the product owner: the program, M62's design default and its gate (ADR 0060 decisions 2, 4 and 7), carving and DetourCrowd out (decision 1, the owner's answer 6) and the research's recommendations (answer 8);
   - the lead: the waves, the design defaults below, the research's open choices (decision 4), the five items Backlog §2's navigation row listed for M62's plan and S13's two findings placed in this milestone, and the ledger needs; recorded by the lead.
-- **Base:** main `e0d7bde1`, engine 0.11.0, with phase 11's setup (`Docs/Decisions/0079-phase-11-setup-follow-ups.md`) landed. Its item 1 is the navigation M62 builds on: a goal on a polygon's edge is reached on a gridded mesh (`Engine/Source/Engine/Navigation/NavigationWorld.cpp:792-805`), the overlay draws the links before the edges (`Scene/NavigationDebugDraw.h:51-65`), and `FindPath`'s description names the 8,192-node search and the 4,096-polygon corridor (`Scripting/Bindings/Navigation.cpp:294-299`). Every value this record calls today's was read at `e0d7bde1`. `Docs/Backlog.md`'s lines are cited at phase 11's documents commit, which split §1's phase 11 row into five and added two §2 rows: four lines past those at `e0d7bde1` from its line 60 on, five from 106 on and six from 200 on.
+- **Base:** main `e0d7bde1`, engine 0.11.0, with phase 11's setup (`Docs/Decisions/0079-phase-11-setup-follow-ups.md`) landed. Its item 1 is the navigation M62 builds on: a goal on a polygon's edge is reached on a gridded mesh (`Engine/Source/Engine/Navigation/NavigationWorld.cpp:792-805`), the overlay draws the links before the edges (`Scene/NavigationDebugDraw.h:51-65`), and `FindPath`'s description names the 8,192-node search and the 4,096-polygon corridor (`Scripting/Bindings/Navigation.cpp:294-299`). Every value this record calls today's was read at `e0d7bde1`. `Docs/Backlog.md`'s lines are cited at phase 11's documents commit, which split §1's phase 11 row into five and added one §2 row: four lines past those at `e0d7bde1` from its line 60 on and five from 106 on.
 - **Authority:**
   - Roadmap "Rules for every milestone"; ADR 0023; ADR 0028 decisions 10, 11 and 17; ADR 0051;
   - ADR 0060 decisions 1, 2, 4, 6, 7, 8 and 9, and the owner's answers 6 and 8;
@@ -75,7 +75,7 @@ S14 part 2 as one milestone, M62, in phase 11 (ADR 0060 decision 2, "any"): **fi
 
 | Phase | # | Name | Brief | Lands | Gate | Size (builder-sessions) |
 |---|---|---|---|---|---|---|
-| 11 | M62 | Wildlife crowds | S14 part 2; S13's two findings | "any" (ADR 0060 decision 2): **first** in phase 11's fixed train order (M62, M63, M60, M59, M61; ADR 0060's phase 11 ledger), owning `Session/PlaySession.{h,cpp}` for the phase (decision 8's fifth hottest file), so its 32nd phase and the six phase-list cases it amends are on the tree before the other landers' session cases run; no adaptation at its merge beyond the shared lists' appends | phase 11's batch gate, `CI.py --require-clang-cl` | ~5.5 (W62.1 ~2.5, W62.2 ~1.5, W62.3 ~1.5), +0.5 at risk |
+| 11 | M62 | Wildlife crowds | S14 part 2; S13's two findings | "any" (ADR 0060 decision 2): **first** in phase 11's fixed train order (M62, M63, M60, M59, M61; ADR 0060's phase 11 ledger), owning `Session/PlaySession.{h,cpp}` for the phase (decision 8's fifth hottest file), so its 32nd phase and the seven phase-list cases it amends are on the tree before the other landers' session cases run; no adaptation at its merge beyond the shared lists' appends | phase 11's batch gate, `CI.py --require-clang-cl` | ~5.5 (W62.1 ~2.5, W62.2 ~1.5, W62.3 ~1.5), +0.5 at risk |
 
 One builder, on `milestone/m62` in `D:/Engine/.claude/worktrees/m62`, works the waves in order. No contract (ADR 0060 decision 7).
 - **W62.1, the agents (~2.5):**
@@ -179,7 +179,7 @@ One builder, on `milestone/m62` in `D:/Engine/.claude/worktrees/m62`, works the 
 **F. Scripts** (`Scripting/Bindings/Navigation.cpp`; no namespace, function or `RegisterBindings.cpp` line):
 - The generated proxies `NavAgent` and `NavObstacle` read and write every field, with `Velocity` read only (a write raises), and the shortcuts `Entity.NavAgent` and `Entity.NavObstacle`.
 - `NavigationQueryOptions` becomes `{MinY: number?, AroundObstacles: boolean?}`. With `AroundObstacles` true, `FindPath` gathers the scene's effectively enabled `NavObstacle`s in canonical order (through `IScriptHost::GetScene`, `ScriptHost.h:102`); the other queries raise for the key.
-- `FindPath(...) -> ({vector}?, boolean, {NavigationLinkCrossing}?, boolean)`: the fourth value says whether a cap cut the search (the node pool, the 4,096-polygon corridor or the 256 corners). So `false, ..., true` means "plan on from the path's end", not "unreachable". Existing callers are unchanged.
+- `FindPath(...) -> ({vector}?, boolean, {NavigationLinkCrossing}?, boolean)`: after M62 it always returns these four values, in this order: the path's corners (nil when no path is found), whether the path reaches the goal, the links it crosses (nil when it crosses none) and whether a cap cut the search (the node pool, the 4,096-polygon corridor or the 256 corners; false when no path is found). So `false, ..., true` means "plan on from the path's end", not "unreachable". Callers that name their values are unchanged; a count of the values (`select("#", ...)`), which reads 2 or 3 today (`Bindings/Navigation.cpp:146`, `:157`, `:173`), reads 4. "ScriptNavigation: FindPath reports each link it crosses with its corner, entity and kind" (`ScriptNavigationTests.cpp:269`, `:293-295`), which counts 2 on a path that crosses no link, is amended in place to 4, kept (decision 7).
 
 **G. Validation** (`Scene/NavigationValidation.{h,cpp}`):
 - `NAV_AGENT_INVALID` (Warning, not fixable), the 98th code: the first of phase 11's four, appended to both tables after `TERRAIN_SURFACE_UNUSED` (`ProjectValidator.cpp:301`, `:697-701`), before M60's, M59's and M61's (ADR 0060's phase 11 ledger). It sits in its own array `NavAgentDiagnosticCodes` (1) after `NavLinkDiagnosticCodes` (`NavigationValidation.h:37-38`). `FindNavigationSceneIssues` reports it inside `CheckNavigation` (`EditorCore/Project/ProjectValidator.cpp:1861-1875`), so there is no new `CheckScene` call.
@@ -231,7 +231,7 @@ One builder, on `milestone/m62` in `D:/Engine/.claude/worktrees/m62`, works the 
 - **The Roadmap's M62 section and `Docs/Backlog.md`:**
   - §1's M62 row (its landed note);
   - §2's navigation row (`:101`, worded at phase 11's documents commit: the pool and the cut flag M62's, the other four items with no milestone) closed for what M62 built (decisions 1 and 4.10), and decision 1's rows (the ride turn's §2 Physics row, `:110`, and the four navigation items are already written);
-  - §6's tile row (`:420`) and reaches row (`:426`: the pool, the cut).
+  - §6's tile row (`:419`) and reaches row (`:425`: the pool, the cut).
 - **Header comments:** `NavigationWorld.h`, `NavigationDebugDraw.h`, `PlaySession.h` (the enum, the world's phases) and `PhysicsSystem.h` (3D).
 - **Skills:**
   - luau-gameplay `navigation.md` (agents, a steering fence that `DocExamples` runs, obstacles, the detour, the cut, the leap in Report) and `characters-and-input.md` (3D);
@@ -275,21 +275,21 @@ None. Nothing is downloaded or vendored: `moveAlongSurface` and `getPolyHeight` 
 
 ### 6. Determinism, platforms and goldens
 
-- **No committed hash moves** (ADR 0060 decision 6's M62 row, amended 2026-12-07 in phase 11's documents commit: new components, a world phase and the pool; no tracked hash moves).
+- **No committed hash moves** (ADR 0060 decision 6's M62 entry, on its "new components only" row, amended 2026-12-07 in phase 11's documents commit: new components, a world phase and the pool; no tracked hash moves).
   - The components are new and no tracked scene holds them; a scene without agents takes no new path.
   - The controller fix answers where a call raised, and no committed suite or replay calls a query or `Move` on a controller in its first tick: no "has no character" expectation exists in `Tests/` or FeatureTest.
   - The pool changes only searches that ran out of 8,192 nodes, which FeatureTest's small meshes never do. `Scaffold.py --check` re-records `Navigation.replay` and `NavigationLinks.replay` byte for byte, as at the setup (`0079:393`).
 - **The crowd is deterministic by construction:** tick-start inputs (Jacobi), neighbours by (squared distance, UUID), the fallbacks above, float arithmetic and `sqrt` under the precise model, Detour's exact surface move, no randomness, the main thread.
   - "NavigationCrowd: sixty agents scattering ... matches its pinned digest" holds in both unit runs, and `NavigationCrowd.replay` verifies in Debug, Release and Dist.
   - Agents' state is component data in the scene block; Character agents move through the physics block. No new block.
-- **The games.** A game replay whose path search ran out of 8,192 nodes may move under the pool sized to the mesh (ADR 0060 decision 6's M62 row and its games paragraph, amended in phase 11's documents commit); Skerries dropped its bands, so probably none does. The session hears it with the corrections and re-records such a replay in its own session.
+- **The games.** A game replay whose path search ran out of 8,192 nodes may move under the pool sized to the mesh (ADR 0060 decision 6's M62 entry, on its "new components only" row, and its games paragraph, amended in phase 11's documents commit); Skerries dropped its bands, so probably none does. The session hears it with the corrections and re-records such a replay in its own session.
 - **`project.upgrade`:** none.
 - **Platforms:** only Windows is verified (ADR 0028 decision 10); no platform capability.
 - **Goldens:** none added; the 70 stay byte-identical, since none draws the navigation view (`0070:219`); 75 after phase 11 with M60's, M59's and M61's.
 - **Fuzz:** no target (54 of the bound's 56, `Tests/Automation/test_hardening.py:343-346`; 55 after phase 11 with M63's `InputBindingsFile`). Seeds and families:
   - `Tests/Data/Scenes/AllComponents.scene` gains `NavAgent` and `NavObstacle` (it holds no navigation component today);
   - "Bindings: 10,000 seeded play-session calls reject invalid inputs before physics" (`Tests/Source/Engine/Session/ScriptBindingFuzzTests.cpp:381`) gains a `Navigation` family (`FindPath`'s options, the proxies' writes) and the calls on a controller added this tick;
-  - "NavMeshData: 10,000 seeded mutations of a payload never crash" (`Tests/Source/Engine/Asset/NavMeshDataTests.cpp:940`) runs `MoveAlongSurface` and `FindPath` with obstacles on every accepted payload. The extended reader's 1,000,000-iteration run waits for phase 12's hardened gate (ADR 0060 decision 7), as `Docs/Backlog.md` §3's hardening row (`:233`) says.
+  - "NavMeshData: 10,000 seeded mutations of a payload never crash" (`Tests/Source/Engine/Asset/NavMeshDataTests.cpp:940`) runs `MoveAlongSurface` and `FindPath` with obstacles on every accepted payload. The extended reader's 1,000,000-iteration run waits for phase 12's hardened gate (ADR 0060 decision 7), as `Docs/Backlog.md` §3's hardening row (`:232`) says.
 
 ### 7. Process
 
@@ -298,6 +298,8 @@ None. Nothing is downloaded or vendored: `moveAlongSurface` and `getPolyHeight` 
 - **Existing cases amended, none weakened:**
   - "PlaySession: step order matches the documented sequence" (`PlaySessionTests.cpp:455`) and "PlaySessionPhase: every phase has its enumerator name" (`:1784`) gain the phase;
   - four more exact phase lists take `NavigationAgents` after `AnimationSystem` in place, since the phase runs in Play and Simulate and is the world's: "PlaySession: Simulate mode skips the script and audio phases" (`PlaySessionTests.cpp:512`, `:528`), "PlaySession: UiInput follows ApplyInput and UiEvents follows StartFlush, and Simulate drops the UI events" (`:686`, `:694`, `:703`), "PlaySession: SpriteAnimation runs before the transform update and the 2D phases after the 3D post-step, in Simulate too" (`PlaySession2DTests.cpp:74`, `:88-110`) and the world phases' list of "PlaySession: a paused world runs none of the world's phases, and its bodies and particles hold until it resumes" (`PlaySessionWorldPauseTests.cpp:196`, `:243`);
+  - a seventh, "PlaySession: AnimationSystem runs after the gameplay phases and before the transform update, in Simulate too" (`PlaySessionAnimationTests.cpp:135`), checks that `PreStepTransformUpdate` directly follows `AnimationSystem` (`:153`), in Play and Simulate; it is amended in place, kept, not weakened: `NavigationAgents` follows `AnimationSystem`, and `PreStepTransformUpdate` follows `NavigationAgents`;
+  - "ScriptNavigation: FindPath reports each link it crosses with its corner, entity and kind" (`ScriptNavigationTests.cpp:269`, `:293-295`) counts `FindPath`'s values on a path that crosses no link: 2 becomes 4 (decision 3F), kept;
   - "NavigationWorld: a path ends where its corner cap cuts it, as an unreachable goal's does" (`NavigationWorldTests.cpp:378`) checks `Cut`.
 - **GPU discipline:** only W62.3's automation filter (the overlay case) uses the GPU; the metric is CPU.
 - **Checkpoint commits** run their targeted checks.
@@ -326,7 +328,7 @@ Today's values are read at `e0d7bde1`. "+" counts M62's own, on its branch. ADR 
 | `RegisterBindings.cpp` | `RegisterSubScenes` last (`:69`) | none (M60's `RegisterPhotos`, then M59's `RegisterDecals`) |
 | Methods, MCP tools | 129 (`Docs/Architecture.md:2015`), 87 (`Tools/MCP/catalog.json`) | none (129 and 87 after phase 11) |
 | Stats | `stats.get` 23 top-level and 54 view fields (`Automation/Methods/StatsMethods.h:44-171`); `RenderStats`; the Stats panel | none (25 top-level and 61 view fields after phase 11, M60's, M59's and M61's) |
-| `PlaySessionPhase` | 31 (`PlaySession.h:79-153`) | +1: `NavigationAgents` after `AnimationSystem` (`:118`), before `PreStepTransformUpdate` (`:122`); 32 on its branch and **32 after phase 11** (the phase's only new phase); six phase-list cases amended in place (decision 7) |
+| `PlaySessionPhase` | 31 (`PlaySession.h:79-153`) | +1: `NavigationAgents` after `AnimationSystem` (`:118`), before `PreStepTransformUpdate` (`:122`); 32 on its branch and **32 after phase 11** (the phase's only new phase); seven phase-list cases amended in place (decision 7) |
 | State-hash blocks | scene, tick, Random, id draws, physics, native, physics2d, ui, save data, world pause, locale (`PlaySession.cpp:2490-2540`) | none: agents' state is scene data (no new block after phase 11) |
 | Passes, rows, pipelines, programs | 40, 53, 99, 37 (`RenderPassDeclaration.h:203-339`; `RenderPassDeclarationTests.cpp:132`, `:380`; `Shaders.json`) | none (**44, 57, 108, 40 after phase 11**: M60's, M59's and M61's) |
 | `ViewConstants`, `DrawConstants`, draw flags, `InstanceRecord`, the forward layout | 512, 16 bytes; 1 to 32; 208 bytes | none |
@@ -394,6 +396,9 @@ The Roadmap's M62 acceptance, each a named test or check:
 - "NavigationDebugDraw: the navigation view draws each agent and obstacle after the links and before the polygon edges"
 - "PlaySession: step order matches the documented sequence" and "PlaySessionPhase: every phase has its enumerator name" (amended with the phase)
 - "PlaySession: Simulate mode skips the script and audio phases", "PlaySession: UiInput follows ApplyInput and UiEvents follows StartFlush, and Simulate drops the UI events", "PlaySession: SpriteAnimation runs before the transform update and the 2D phases after the 3D post-step, in Simulate too" and "PlaySession: a paused world runs none of the world's phases, and its bodies and particles hold until it resumes" (their phase lists amended in place with `NavigationAgents` after `AnimationSystem`)
+- "PlaySession: AnimationSystem runs after the gameplay phases and before the transform update, in Simulate too" (amended in place: `NavigationAgents` follows `AnimationSystem`, and `PreStepTransformUpdate` follows `NavigationAgents`)
+- "ScriptNavigation: FindPath reports each link it crosses with its corner, entity and kind" (amended in place: a path that crosses no link returns four values, so its count is 4, not 2)
+- "NavigationWorld: a path ends where its corner cap cuts it, as an unreachable goal's does" (amended in place: it checks `Cut`)
 - "SceneSerializer: 10,000 seeded mutations of a scene file never crash", "Bindings: 10,000 seeded play-session calls reject invalid inputs before physics" and "NavMeshData: 10,000 seeded mutations of a payload never crash" (their seeds and families)
 - `test_navigation.py` passes; the `NavigationCrowd` suite and `Api/CharacterController.test.luau` pass in the editor, Release and Dist; `NavigationCrowd.replay` verifies at one hash in Debug, Release and Dist and fails without its input.
 - Perf.py's `navigation/Crowd200/tickMs` within 3.0 ms (warning-only).
@@ -415,7 +420,7 @@ The Roadmap's M62 acceptance, each a named test or check:
 - **The pool's memory.** Up to about 2.6 MB per gridded agent type, about 10.5 MB for four.
 - **The detour.** `AroundObstacles` adjusts the straight path, not the A* search, so it may take a longer way than the mesh offers elsewhere; a vehicle closing the only way leaves the path across it (no carving).
 - **The controller fix's reach.** Queries answer where they raised. A controller the physics refuses answers as in the air for good (§6); validation already reports why it is refused.
-- **The contended phase list.** M62 lands first and owns `Session/PlaySession.{h,cpp}` for the phase (ADR 0060's phase 11 ledger): M63's, M60's and M61's hunks there are disjoint from its own and follow them, and the 32nd phase with its six amended phase-list cases is on the tree before their session cases run.
+- **The contended phase list.** M62 lands first and owns `Session/PlaySession.{h,cpp}` for the phase (ADR 0060's phase 11 ledger): M63's, M60's and M61's hunks there are disjoint from its own and follow them, and the 32nd phase with its seven amended phase-list cases is on the tree before their session cases run.
 - **The ASan run** gains about 35 unit cases in the sharded run.
 - **Skerries' replays:** a goat search that ran out now goes on, which may move a replay; the session re-records it in its own session.
 
