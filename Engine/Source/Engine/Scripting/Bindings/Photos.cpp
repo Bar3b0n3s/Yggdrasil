@@ -111,6 +111,10 @@ namespace Engine {
 			if (!lua_isnil(call.State, -1))
 			{
 				IScriptHost& host = call.Engine->GetHost();
+				// The W60.1 review's finding 8: a value that is no entity is refused by the option's name, not by the stack slot
+				// the field was read into.
+				if (lua_userdatatag(call.State, -1) != std::to_underlying(Detail::ScriptValueTag::Entity))
+					Lua::RaiseError(call, std::format("options.Camera expected Entity, got {}", luaL_typename(call.State, -1)));
 				const auto identity = Lua::Check<ScriptEntityIdentity>(call, lua_gettop(call.State));
 				if (const Status live = ScriptProxy::ValidateEntity(host, identity); !live)
 					Lua::RaiseError(call, live.error());

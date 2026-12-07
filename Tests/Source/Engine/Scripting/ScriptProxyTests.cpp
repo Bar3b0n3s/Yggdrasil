@@ -260,6 +260,8 @@ return true
 				{ "Terrain.SampleLayer", "assert(holders.Terrain.Terrain:SampleLayer(vector.zero) == nil)" },
 				// M28 (Docs/Decisions/0043-m28-game-services.md decision 5): the fixture has no game UI, so no presentation text.
 				{ "UiText.GetPresentationText", "assert(holders.UiText.UiText:GetPresentationText() == nil)" },
+				// M60 (Docs/Decisions/0081-m60-photo-mode.md decision 3A; the W60.1 review's unfiltered run): no presentation image.
+				{ "UiRawImage.GetPresentationImage", "assert(holders.UiRawImage.UiRawImage:GetPresentationImage() == nil)" },
 				// M46 (Docs/Decisions/0064-m46-mesh-lods-draw-distance-and-wind.md decision 3J): the default Wind's velocity at the
 				// origin at time 0, its steady Strength along +X.
 				{ "Wind.Sample", "assert(holders.Wind.Wind:Sample(vector.zero, 0) == vector.create(5, 0, 0))" },
@@ -376,6 +378,8 @@ return true
 				{ "ParticleEmitter.Clear", "holders.ParticleEmitter.ParticleEmitter:Clear()" },
 				// M28 (Docs/Decisions/0043-m28-game-services.md decision 5).
 				{ "UiText.SetPresentationText", "holders.UiText.UiText:SetPresentationText(\"16.7 ms\")" },
+				// M60 (decision 3A).
+				{ "UiRawImage.SetPresentationImage", "holders.UiRawImage.UiRawImage:SetPresentationImage(\"Goat\")" },
 				// M50 (Docs/Decisions/0069-m50-island-scenes-in-one-world.md decision 3E).
 				{ "SubScene.Load", "holders.SubScene.SubScene:Load()" },
 				{ "SubScene.Unload", "holders.SubScene.SubScene:Unload()" },

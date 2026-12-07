@@ -14,7 +14,7 @@
 #include "Engine/Reflection/VariantValue.h"
 #include "Engine/Renderer/RenderSnapshot.h"
 #include "Engine/Scripting/ScriptHost.h"
-#include "Engine/Session/PhotoAlbum.h"
+#include "Engine/Session/PhotoAlbumSpecification.h"
 #include "Engine/Session/PlayInput.h"
 
 #include <glm/glm.hpp>
@@ -59,8 +59,10 @@ namespace Engine {
 	class NativeWorld;
 	class NavigationWorld;
 	class ParticleSystem;
+	class PhotoAlbum;
 	class TypeRegistry;
 	class UiSystem;
+	struct PhotoCapture;
 	struct RenderExtractionRequest;
 
 	// Play runs scripts and audio; Simulate is Play without them (§5.6), viewed through the editor camera.
@@ -241,10 +243,9 @@ namespace Engine {
 		// its asset loads are published (AssetManager::WaitIdle, PlaySession::ExtractView, ViewportCapture::Capture, §8.13),
 		// with the time the host took. Asked only of a session whose album has a folder; the session reads no clock. A host
 		// that renders nothing keeps the default, Unsupported, and its photo reads Failed.
-		[[nodiscard]] virtual Result<PhotoCapture> CapturePhoto(PlaySession& /*session*/, const RenderExtractionRequest& /*request*/)
-		{
-			return MakeError(ErrorCode::Unsupported, "the host renders nothing, so it takes no photos");
-		}
+		// The default body is PlaySession.cpp's, so this header names PhotoCapture without including Session/PhotoAlbum.h
+		// (the W60.1 review's follow-up 1).
+		[[nodiscard]] virtual Result<PhotoCapture> CapturePhoto(PlaySession& session, const RenderExtractionRequest& request);
 	};
 
 	// Instrumentation of the step order (§5.7 "documented and tested"; "PlaySession: step order matches the documented

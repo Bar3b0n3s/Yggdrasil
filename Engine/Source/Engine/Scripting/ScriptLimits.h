@@ -92,6 +92,8 @@ namespace Engine {
 	// photo's sides; the requests one session keeps waiting for the host's capture (one is served a frame) and the photos one
 	// folder holds, past which Photos.Take's request reads Failed; and a shown photo's file size, sides and the images an album
 	// keeps shown (count and bytes), each released once no element has shown it for MaxShownPhotoIdleFrames frame phases.
+	// The W60.1 review's follow-up 2: the request states an album keeps (Session/PhotoAlbum.h): a Saved state is the folder
+	// index's to answer, and past MaxKeptPhotoStates Failed states the oldest is forgotten.
 	inline constexpr size_t MaxPhotoNameBytes = 64;
 	inline constexpr uint32_t MinPhotoDimension = 16;
 	inline constexpr uint32_t MaxPhotoDimension = 8192;
@@ -102,5 +104,6 @@ namespace Engine {
 	inline constexpr size_t MaxShownPhotos = 64;
 	inline constexpr uint64_t MaxShownPhotoBytes = 256ull * 1024 * 1024;
 	inline constexpr uint64_t MaxShownPhotoIdleFrames = 120;
+	inline constexpr size_t MaxKeptPhotoStates = 4096;
 
 }

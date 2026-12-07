@@ -801,6 +801,20 @@ namespace Engine {
 				.Max = glm::vec2(14.0f),
 				.Texture = SheetTexture,
 				.PresentationImage = photo });
+			// The W60.1 review's finding 6: a photo that cannot be uploaded (no mip level) draws nothing, never a white quad.
+			{
+				Test::ExpectLog failed(LogLevel::Warn, "Cannot upload a photo");
+				snapshot.Ui.Items.push_back(UiDrawItem{ .Kind = UiDrawKind::RawImage,
+					.Min = glm::vec2(18.0f),
+					.Max = glm::vec2(26.0f),
+					.Texture = SheetTexture,
+					.PresentationImage = CreateRef<TextureData>() });
+				const Image clear = setup.Render(snapshot);
+				CHECK(failed.GetMatchCount() == 1);
+				for (size_t channel = 0; channel < 3; ++channel)
+					CHECK(Test::SceneRendererIntegrationFixture::Channel(clear, 22, 22, channel) == Test::SceneRendererIntegrationFixture::Channel(clear, 30, 30, channel));
+				snapshot.Ui.Items.pop_back();
+			}
 			const Image image = setup.Render(snapshot);
 			for (uint32_t y = 6; y < 14; ++y)
 			{
@@ -811,11 +825,11 @@ namespace Engine {
 						CHECK(Test::SceneRendererIntegrationFixture::Channel(image, x, y, channel) == expected[static_cast<glm::length_t>(channel)]);
 				}
 			}
-			CHECK(setup.Cache().GetStats().PresentationTextureCount == 1);
+			CHECK(setup.Cache().GetStats().PresentationTextureCount == 2); // the photo and the failed upload's mirror
 			// The mirror lives while anything else holds its image (the album, a snapshot); once the cache holds the last
 			// reference, the next collection releases it.
 			setup.Cache().CollectStale();
-			CHECK(setup.Cache().GetStats().PresentationTextureCount == 1);
+			CHECK(setup.Cache().GetStats().PresentationTextureCount == 1); // the failed upload's image went with its snapshot
 			snapshot.Ui.Items.clear();
 			photo.reset();
 			setup.Cache().CollectStale();

@@ -32,6 +32,7 @@
 #include "Engine/Scene/SubScenes.h"
 #include "Engine/Scripting/ScriptApiRegistry.h"
 #include "Engine/Scripting/ScriptEngine.h"
+#include "Engine/Session/PhotoAlbum.h"
 #include "Engine/Session/PlaySession.h"
 #include "Engine/Session/ReplayRecorder.h"
 

@@ -91,7 +91,9 @@ namespace Engine {
 																												 "Test.WaitTicks(2) Test.Expect(Photos.GetStatus('Suite') ~= 'Unavailable') end) end)" } });
 			CallPhotoHost(fixture, "project.setSettings",
 				Json{ { "patch", Json{ { "Testing", Json{ { "Suites", Json::array({ Json{ { "Script", "Assets/Tests/Album.test.luau" }, { "Modes", Json::array({ "Editor" }) } } }) } } } } } });
-			CallPhotoHost(fixture, "test.run", Json::object());
+			// The W60.1 review's finding 5: the run passes, so the test case's frame-paced Photos.GetStatus answered.
+			const Json run = CallPhotoHost(fixture, "test.run", Json::object());
+			CHECK_MESSAGE(run["passed"] == Json(true), run.dump());
 			CHECK(FileSystem::Exists(photos / "Suite.png"));
 
 			// A read-only editor writes nothing to the project: its sessions take no photos.

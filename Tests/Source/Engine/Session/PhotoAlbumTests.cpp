@@ -4,6 +4,7 @@
 #include "Engine/Graphics/Image.h"
 #include "Engine/Scene/Components/CameraComponent.h"
 #include "Engine/Scene/Components/ScriptComponent.h"
+#include "Engine/Scene/Components/UiButtonComponent.h"
 #include "Engine/Scene/Components/UiCanvasComponent.h"
 #include "Engine/Scene/Components/UiRawImageComponent.h"
 #include "Engine/Scene/Components/UiRectComponent.h"
@@ -223,6 +224,11 @@ return {
 	refused(string.rep("a", 64)), refused("Goat_2-b", { Width = 16, Height = 8192, Ui = true, Camera = Scene.FindByName("Camera") }),
 }
 )") == Json::array({ true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, false, false }));
+			// The W60.1 review's finding 8: a camera option that is no entity is refused by the option's name.
+			CHECK(play.Evaluate(R"(
+local _, message = pcall(Photos.Take, "Goat", { Camera = 1 })
+return { string.find(tostring(message), "options.Camera expected Entity", 1, true) ~= nil, string.find(tostring(message), "argument #", 1, true) == nil }
+)") == Json::array({ true, true }));
 			// Every refused call queued nothing.
 			CHECK(play.Session->GetPhotos().GetStats().Pending == 2);
 			CHECK(play.Evaluate(R"(return { pcall(Photos.GetStatus, "two words") })")[0] == Json(false));
@@ -504,6 +510,23 @@ return Script.Define("Album", Album)
 			CHECK(images.size() == MaxShownPhotos);
 			CHECK(images.contains(UUID(1000 + MaxShownPhotos)));
 			CHECK_FALSE(album.IsShown("P00"));
+			// The W60.1 review's finding 1: every element moves to the previous photo, so P64 goes idle and P00 comes back. Only
+			// P64 is released: no photo still on screen is, whichever element the walk reaches first.
+			names.clear();
+			for (size_t index = 1; index <= MaxShownPhotos; ++index)
+				names.emplace(UUID(1000 + index), std::format("P{:02}", index - 1));
+			album.BeginFrame();
+			album.ResolveShown(names, images);
+			CHECK(images.size() == MaxShownPhotos - 1);
+			CHECK_FALSE(images.contains(UUID(1001)));
+			CHECK_FALSE(album.IsShown("P64"));
+			CHECK(album.IsShown("P01"));
+			CHECK(album.IsShown("P63"));
+			// The inline load of P00 lands at the next frame phase.
+			album.BeginFrame();
+			album.ResolveShown(names, images);
+			CHECK(images.size() == MaxShownPhotos);
+			CHECK(album.IsShown("P00"));
 			// Nothing shown for 120 frame phases releases every image.
 			names.clear();
 			for (uint64_t frame = 0; frame <= MaxShownPhotoIdleFrames; ++frame)
@@ -513,6 +536,43 @@ return Script.Define("Album", Album)
 			}
 			CHECK(album.GetStats().Shown == 0);
 			CHECK(album.GetStats().ShownBytes == 0);
+		}
+
+		// The W60.1 review's follow-up 2: a session's request states stay bounded however many names it takes. A saved photo's
+		// state is the folder index's (it reads Saved alike), and past MaxKeptPhotoStates Failed states the oldest is forgotten.
+		TEST_CASE("PhotoAlbum: a saved photo's state is the folder's, and the oldest failed states are forgotten past 4096")
+		{
+			Test::TempDirectory directory("PhotoStates");
+			PhotoAlbum album({ .Folder = directory / "Photos" });
+			const auto capture = [](const PhotoRequest& /*request*/) -> Result<PhotoCapture>
+			{
+				return PhotoCapture{ .Pixels = MakePhotoImage(16, 16, 7), .Milliseconds = 1.0 };
+			};
+			for (int index = 0; index < 8; ++index)
+			{
+				album.Request({ .Name = std::format("Unique{}", index) });
+				CHECK(album.GetStats().KeptStates == 1);
+				album.ServeNext(capture);
+				album.BeginFrame();
+				CHECK(album.GetStats().KeptStates == 0);
+			}
+			for (int index = 0; index < 8; ++index)
+				CHECK(album.GetState(std::format("Unique{}", index)) == PhotoState{ PhotoStatus::Saved, {} });
+			CHECK(album.List().size() == 8);
+
+			// Four requests wait; every later one in the frame reads Failed, and only the newest MaxKeptPhotoStates of those stay.
+			for (int index = 0; index < 4; ++index)
+				album.Request({ .Name = std::format("Waiting{}", index) });
+			for (size_t index = 0; index < MaxKeptPhotoStates + 2; ++index)
+				album.Request({ .Name = std::format("Refused{}", index) });
+			CHECK(album.GetStats().KeptStates == 4 + MaxKeptPhotoStates);
+			CHECK_FALSE(album.GetState("Refused0").has_value());
+			CHECK_FALSE(album.GetState("Refused1").has_value());
+			const std::optional<PhotoState> kept = album.GetState("Refused2");
+			REQUIRE(kept.has_value());
+			CHECK(kept->Status == PhotoStatus::Failed);
+			CHECK(album.GetState(std::format("Refused{}", MaxKeptPhotoStates + 1))->Status == PhotoStatus::Failed);
+			CHECK(album.GetState("Waiting3")->Status == PhotoStatus::Pending);
 		}
 
 		TEST_CASE("PhotoAlbum: a name that differs from a saved photo's only in letter case reads Failed")
@@ -556,6 +616,9 @@ return { goat, goatReason, ram, loud, loudReason }
 local Shutter = {}
 function Shutter:OnFixedUpdate()
 	self.Shots = (self.Shots or 0) + 1
+	if self.Shots == 1 then
+		Ui.SetFocus(Scene.FindByName("Button"))
+	end
 	if self.Shots % 3 == 0 then
 		Photos.Take("Shot" .. self.Shots)
 		self.Entity.UiRawImage.Color = Color.New(self.Shots / 100, 1, 1, 1)
@@ -568,6 +631,10 @@ end
 return Script.Define("Shutter", Shutter)
 )"));
 				Entity page = play.Fixture.GetScene().FindEntityByPath("/Canvas/Page");
+				// The W60.1 review's finding 4: a button the script focuses, so the ui block is written in every compared hash.
+				Entity button = play.Fixture.GetScene().CreateEntity("Button", play.Fixture.GetScene().FindEntityByPath("/Canvas"));
+				button.AddComponent<UiRectComponent>(UiRectComponent{ .AnchorMin = glm::vec2(0.0f), .AnchorMax = glm::vec2(0.0f), .Pivot = glm::vec2(0.0f), .Position = glm::vec2(0.0f, 60.0f), .Size = glm::vec2(40.0f, 20.0f) });
+				button.AddComponent<UiButtonComponent>(UiButtonComponent{});
 				ScriptSlot slot{};
 				slot.Script.SetHandle(script);
 				page.AddComponent<ScriptComponent>(ScriptComponent{ { slot } });
@@ -581,6 +648,7 @@ return Script.Define("Shutter", Shutter)
 					hashes.push_back(play.Session->ComputeStateHash());
 				}
 				CHECK(play.Host.Requests.size() == 4);
+				CHECK_FALSE(play.Session->GetUi().GetInteraction().IsEmpty());
 				if (capture)
 				{
 					CHECK(FileSystem::Exists(directory / folder / "Shot12.png"));

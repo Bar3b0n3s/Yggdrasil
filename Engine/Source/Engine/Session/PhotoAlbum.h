@@ -8,6 +8,7 @@
 #include "Engine/Project/ProjectSettings.h"
 #include "Engine/Scene/RenderExtraction.h"
 #include "Engine/Scripting/PhotoTypes.h"
+#include "Engine/Session/PhotoAlbumSpecification.h"
 
 #include <glm/glm.hpp>
 
@@ -49,17 +50,6 @@ namespace Engine {
 
 	struct TextureData;
 
-	// Where a session's photos go (PlaySessionSpecification::Photos): a native folder (the Runtime's user://Photos, editor
-	// play's <project>/Library/Photos; never a VFS path, whose dry-run overlay would swallow a job's write), or none.
-	struct PhotoAlbumSpecification
-	{
-		// Empty: the album is unavailable, and UnavailableReason says why ("a replay takes no photos").
-		std::filesystem::path Folder{};
-		std::string UnavailableReason{};
-		// Borrowed, outliving the album: the pool that encodes, writes and loads; null runs them on the calling thread.
-		JobSystem* Jobs = nullptr;
-	};
-
 	// A host's capture of one photo (IPlaySessionHost::CapturePhoto): the image, and how long the host took (stats.get's
 	// photos.lastCaptureMilliseconds; the session reads no clock).
 	struct PhotoCapture
@@ -76,6 +66,9 @@ namespace Engine {
 		uint64_t Shown = 0;
 		uint64_t ShownBytes = 0;
 		double LastCaptureMilliseconds = 0.0;
+		// The W60.1 review's follow-up 2: the request states the album keeps (Pending and Failed ones; a Saved photo the
+		// folder holds is answered by its index), at most MaxKeptPhotoStates besides the Pending ones.
+		uint64_t KeptStates = 0;
 	};
 
 	// The size of a photo of `width` x `height` (PhotoRequest's: each 0 or in [MinPhotoDimension, MaxPhotoDimension]) for a
@@ -114,7 +107,9 @@ namespace Engine {
 		// comment). Nothing in an unavailable album.
 		void Request(const PhotoRequest& request);
 		// Photos.GetStatus: the session's last request of `name`, else Saved for a photo the folder holds, else nullopt;
-		// Unavailable with its reason in an unavailable album.
+		// Unavailable with its reason in an unavailable album. A request that reads Saved hands its state to the folder index,
+		// which answers the same, and past MaxKeptPhotoStates (ScriptLimits.h) Failed states the oldest request's is forgotten
+		// (its name then reads as one never requested), so a session's states stay bounded however many names it takes.
 		[[nodiscard]] std::optional<PhotoState> GetState(std::string_view name) const;
 		// Photos.Delete: removes the folder's <name>.png and its shown image; whether there was one (false in an unavailable
 		// album). A Saved or Failed state of the name is forgotten; a Pending one stays, and its write creates the file again.
@@ -165,6 +160,8 @@ namespace Engine {
 
 		void EnsureIndexed() const;
 		void SetState(std::string_view name, uint64_t serial, PhotoState state);
+		// Forgets the states the folder index answers alike (Saved) and, past MaxKeptPhotoStates, the oldest Failed ones.
+		void PruneStates();
 		[[nodiscard]] std::optional<std::string> FindCaseClash(std::string_view name) const;
 		void KeepShown(const std::string& name, Ref<const TextureData> image);
 		// Releases the least recently shown images not shown in this frame phase while the album holds more than `count`

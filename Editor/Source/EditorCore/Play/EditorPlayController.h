@@ -28,6 +28,7 @@ namespace Engine {
 
 	class EditorContext;
 	class EditorFeatureTestHost;
+	struct Image; // M60: SetPhotoCapture's image (Graphics/Image.h), named without including NVRHI
 	class ScriptApiRegistry;
 	class PlaySession;
 	class Watchdog;

@@ -7,6 +7,7 @@
 #include "Engine/Reflection/TypeRegistry.h"
 #include "Engine/Renderer/RenderStats.h"
 #include "Engine/Scripting/ScriptEngine.h"
+#include "Engine/Session/PhotoAlbum.h"
 #include "Engine/Session/PlaySession.h"
 #include "Engine/Session/SessionStatistics.h"
 

@@ -52,6 +52,7 @@
 #include "Engine/Scene/SceneSerializer.h"
 #include "Engine/Scripting/ScriptApiRegistry.h"
 #include "Engine/Scripting/ScriptEngine.h"
+#include "Engine/Session/PhotoAlbum.h"
 #include "Engine/Session/PlaySession.h"
 #include "Engine/Session/ReplayPlayer.h"
 #include "Engine/Session/SaveDataStore.h"
@@ -59,6 +60,7 @@
 #include "Engine/Testing/CoverageGates.h"
 #include "Engine/Testing/FeatureTestRunner.h"
 #include "Runtime/RuntimeCursor.h"
+#include "Runtime/RuntimePhotos.h"
 
 #if !defined(ENGINE_DIST)
 	#include "Engine/App/VulkanErrorHandler.h"
@@ -561,13 +563,9 @@ namespace Engine {
 
 	PhotoAlbumSpecification RuntimeApp::State::MakePhotoAlbum(bool suite, bool replay)
 	{
-		if (App.GetSpecification().Renderer == RendererMode::None)
-			return { .UnavailableReason = "the game renders nothing (--renderer none), so it takes no photos" };
-		if (replay)
-			return { .UnavailableReason = "a replay takes no photos" };
-		if (!suite && App.GetSpecification().Window == WindowMode::Headless)
-			return { .UnavailableReason = "a headless run writes no user data, so it takes no photos" };
-		return { .Folder = App.GetProcessContext().GetUserDataPaths().Root / "Photos", .Jobs = &App.GetContext().GetJobSystem() };
+		// The W60.1 review's finding 7: the choice is RuntimePhotos.h's, tested without a window.
+		return MakeRuntimePhotoAlbum(App.GetSpecification().Renderer, App.GetSpecification().Window == WindowMode::Headless, suite, replay,
+			App.GetProcessContext().GetUserDataPaths().Root, &App.GetContext().GetJobSystem());
 	}
 
 	Result<Scope<PlaySession>> RuntimeApp::State::PrepareSession(AssetHandle scene, ProjectSettings project, const PlayStartOptions& options,

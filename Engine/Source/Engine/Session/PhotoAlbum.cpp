@@ -138,6 +138,29 @@ namespace Engine {
 			found->second.State = std::move(state);
 	}
 
+	void PhotoAlbum::PruneStates()
+	{
+		std::erase_if(m_Requests, [this](const auto& entry)
+		{
+			return entry.second.State.Status == PhotoStatus::Saved && m_Folder.contains(entry.first);
+		});
+		size_t failed = static_cast<size_t>(std::ranges::count_if(m_Requests, [](const auto& entry)
+		{
+			return entry.second.State.Status == PhotoStatus::Failed;
+		}));
+		while (failed > MaxKeptPhotoStates)
+		{
+			auto oldest = m_Requests.end();
+			for (auto entry = m_Requests.begin(); entry != m_Requests.end(); ++entry)
+			{
+				if (entry->second.State.Status == PhotoStatus::Failed && (oldest == m_Requests.end() || entry->second.Serial < oldest->second.Serial))
+					oldest = entry;
+			}
+			m_Requests.erase(oldest);
+			--failed;
+		}
+	}
+
 	std::optional<std::string> PhotoAlbum::FindCaseClash(std::string_view name) const
 	{
 		const auto clashes = [name](std::string_view other)
@@ -174,12 +197,14 @@ namespace Engine {
 		if (m_Waiting.size() >= MaxPendingPhotos)
 		{
 			requested.State = { PhotoStatus::Failed, std::format("{} photos are already waiting to be taken (one is taken each frame)", MaxPendingPhotos) };
+			PruneStates();
 			return;
 		}
 		if (const std::optional<std::string> clash = FindCaseClash(request.Name))
 		{
 			requested.State = { PhotoStatus::Failed,
 				std::format("the name differs from the photo '{}' only in letter case, which some file systems cannot tell apart", *clash) };
+			PruneStates();
 			return;
 		}
 		if (!m_Folder.contains(request.Name))
@@ -196,6 +221,7 @@ namespace Engine {
 			if (!coming.contains(request.Name) && total >= MaxPhotosPerFolder)
 			{
 				requested.State = { PhotoStatus::Failed, std::format("the photo folder already holds {} photos", MaxPhotosPerFolder) };
+				PruneStates();
 				return;
 			}
 		}
@@ -271,6 +297,7 @@ namespace Engine {
 				SetState(writing->Name, writing->Serial, { PhotoStatus::Failed, writing->Done->error().GetMessageText() });
 			writing = m_Writing.erase(writing);
 		}
+		PruneStates();
 		for (auto loading = m_Loading.begin(); loading != m_Loading.end();)
 		{
 			if (!loading->second.Done.has_value())
@@ -337,6 +364,7 @@ namespace Engine {
 		if (!captured)
 		{
 			SetState(served.Request.Name, served.Serial, { PhotoStatus::Failed, std::format("the capture failed: {}", captured.error().GetMessageText()) });
+			PruneStates();
 			return;
 		}
 		m_LastCaptureMilliseconds = captured->Milliseconds;
@@ -367,15 +395,19 @@ namespace Engine {
 		images.clear();
 		if (!IsAvailable())
 			return;
+		// The W60.1 review's finding 1: every image an element shows is marked shown in this frame phase first, so the loads
+		// below never trim an image a later element of the walk still shows.
 		for (const auto& [element, name] : names)
 		{
 			if (const auto shown = m_Shown.find(name); shown != m_Shown.end())
 			{
 				shown->second.LastShownFrame = m_Frame;
 				images.emplace(element, shown->second.Image);
-				continue;
 			}
-			if (m_Loading.contains(name) || m_LoadFailed.contains(name))
+		}
+		for (const auto& [element, name] : names)
+		{
+			if (images.contains(element) || m_Loading.contains(name) || m_LoadFailed.contains(name))
 				continue;
 			EnsureIndexed();
 			// A photo the folder does not hold, and one waiting to be taken, has nothing to load yet: its capture shows it.
@@ -406,6 +438,7 @@ namespace Engine {
 		for (const auto& [name, shown] : m_Shown)
 			stats.ShownBytes += shown.Image->Pixels.size();
 		stats.LastCaptureMilliseconds = m_LastCaptureMilliseconds;
+		stats.KeptStates = m_Requests.size();
 		return stats;
 	}
 

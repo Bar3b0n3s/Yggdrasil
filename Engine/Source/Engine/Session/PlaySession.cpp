@@ -50,6 +50,7 @@
 #include "Engine/Scripting/ScriptEngine.h"
 #include "Engine/Scripting/ScriptProxy.h"
 #include "Engine/Session/NativeWorld.h"
+#include "Engine/Session/PhotoAlbum.h"
 #include "Engine/Session/ReplayRecorder.h"
 #include "Engine/Session/SaveDataStore.h"
 #include "Engine/Session/SessionStatistics.h"
@@ -1894,6 +1895,11 @@ namespace Engine {
 	glm::uvec2 GetDeterministicViewSize(const WindowSettings& window)
 	{
 		return { std::max(window.Width, 1u), std::max(window.Height, 1u) };
+	}
+
+	Result<PhotoCapture> IPlaySessionHost::CapturePhoto(PlaySession& /*session*/, const RenderExtractionRequest& /*request*/)
+	{
+		return MakeError(ErrorCode::Unsupported, "the host renders nothing, so it takes no photos");
 	}
 
 	PlaySession::PlaySession(ConstructionKey /*key*/)

@@ -156,8 +156,15 @@ namespace Engine {
 			Entity count = scene.CreateEntity("Count", canvas);
 			count.AddComponent<UiRectComponent>(UiRectComponent{});
 			count.AddComponent<UiTextComponent>(UiTextComponent{ .Text = "0" });
+			// M60's W60.1 review (its follow-up 3): a focused button, so the ui block is written and a presentation text that
+			// reached it would change its digest.
+			Entity button = AddUiSystemElement(scene, "Button", canvas, glm::vec2(0.0f, 30.0f), glm::vec2(40.0f, 10.0f));
+			button.AddComponent<UiButtonComponent>(UiButtonComponent{});
 
 			UiSystem ui;
+			ui.LayoutStep(scene, glm::uvec2(100, 50));
+			REQUIRE(ui.SetFocus(scene, button.GetUUID()).has_value());
+			REQUIRE_FALSE(ui.GetInteraction().IsEmpty());
 			const auto digest = [&ui]()
 			{
 				XXH64Hasher hasher(0);
@@ -207,8 +214,15 @@ namespace Engine {
 			Entity cover = scene.CreateEntity("Cover", canvas);
 			cover.AddComponent<UiRectComponent>(UiRectComponent{});
 			cover.AddComponent<UiRawImageComponent>(UiRawImageComponent{});
+			// The W60.1 review's finding 4: a focused button, so the ui block is written and a presentation image that reached it
+			// would change its digest.
+			Entity button = AddUiSystemElement(scene, "Button", canvas, glm::vec2(0.0f, 30.0f), glm::vec2(40.0f, 10.0f));
+			button.AddComponent<UiButtonComponent>(UiButtonComponent{});
 
 			UiSystem ui;
+			ui.LayoutStep(scene, glm::uvec2(100, 50));
+			REQUIRE(ui.SetFocus(scene, button.GetUUID()).has_value());
+			REQUIRE_FALSE(ui.GetInteraction().IsEmpty());
 			const auto digest = [&ui]()
 			{
 				XXH64Hasher hasher(0);
