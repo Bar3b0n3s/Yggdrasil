@@ -145,7 +145,10 @@ namespace Engine {
 		FrameUiLayout,        // 2a: UiSystem::LayoutFrame (M22, decision 3): UI written in OnUpdate or OnLateUpdate is laid out
 							  //     as this frame draws it; in Play and Simulate
 		AudioUpdate,          // 3: AudioSystem::Update, then, while the session owns audio time, the simulation-time pulls of
-							  //    the ticks run since the last pull (M12; see "Audio" below)
+							  //    the ticks run since the last pull (M12; see "Audio" below); then, with or without an audio
+							  //    engine, the gamepads' rumble requests (M63, Docs/Decisions/0084-m63-rumble-and-rebinding.md
+							  //    decision 3G): each ends once the ticks run since it was made reach its duration, and a live
+							  //    session sends its host the running pads' speeds (IPlaySessionHost::SetGamepadRumble)
 		Particles,            // 3a: ParticleSystem::Step, every ParticleEmitter's presentation-only simulation advanced one fixed
 							  //     step per tick run since the last frame (M26, C26.1, Docs/Decisions/0037-m26-contract.md
 							  //     decision 6; ADR 0028's phase-3 ledger): after every phase that moves an emitter or queues an

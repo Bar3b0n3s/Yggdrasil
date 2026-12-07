@@ -13,6 +13,8 @@
 #include <lua.h>
 #include <lualib.h>
 
+#include <algorithm>
+#include <cmath>
 #include <format>
 #include <optional>
 #include <string>
@@ -380,6 +382,90 @@ namespace Engine {
 			return 1;
 		}
 
+		// M63 (Docs/Decisions/0084-m63-rumble-and-rebinding.md decision 3H): rumble. The longest request, in seconds.
+		constexpr double MaxGamepadRumbleSeconds = 10.0;
+
+		// A motor speed argument: a number from 0 to 1.
+		static float InputCheckMotorSpeed(ScriptCall& call, int index, std::string_view motor)
+		{
+			const double speed = Lua::Check<double>(call, index);
+			if (!(speed >= 0.0 && speed <= 1.0))
+				Lua::RaiseError(call, std::format("the {}-frequency motor's speed must be 0 to 1 (got {})", motor, speed));
+			return static_cast<float>(speed);
+		}
+
+		static int InputSetGamepadRumble(ScriptCall& call)
+		{
+			const uint32_t index = InputGamepadIndex(call);
+			const float low = InputCheckMotorSpeed(call, 2, "low");
+			const float high = InputCheckMotorSpeed(call, 3, "high");
+			const double duration = Lua::Check<double>(call, 4);
+			if (!(duration > 0.0 && duration <= MaxGamepadRumbleSeconds))
+				return Lua::RaiseError(call, std::format("the duration must be more than 0 and at most {} seconds (got {})", MaxGamepadRumbleSeconds, duration));
+			IScriptHost& host = call.Engine->GetHost();
+			// Rounded to the nearest tick at the fixed rate, at least one.
+			const double fixedDelta = host.GetFrameState().FixedDeltaTime;
+			const double ticks = fixedDelta > 0.0 ? std::round(duration / fixedDelta) : 1.0;
+			const ScriptGamepadRumble rumble{ .Low = low, .High = high, .Ticks = std::max<uint64_t>(1, static_cast<uint64_t>(ticks)) };
+			const auto permission = call.PrepareHostMutation();
+			if (!permission)
+				return Lua::RaiseError(call, permission.error());
+			if (const Status set = host.SetGamepadRumble(index, rumble); !set)
+				return Lua::RaiseError(call, set.error());
+			return 0;
+		}
+
+		static int InputStopGamepadRumble(ScriptCall& call)
+		{
+			const std::optional<uint32_t> index = Lua::IsNoneOrNil(call, 1) ? std::nullopt : std::optional<uint32_t>(InputGamepadIndex(call));
+			const auto permission = call.PrepareHostMutation();
+			if (!permission)
+				return Lua::RaiseError(call, permission.error());
+			IScriptHost& host = call.Engine->GetHost();
+			for (uint32_t gamepad = index.value_or(0); gamepad < (index.has_value() ? *index + 1 : MaxGamepads); ++gamepad)
+			{
+				if (const Status stopped = host.SetGamepadRumble(gamepad, ScriptGamepadRumble{}); !stopped)
+					return Lua::RaiseError(call, stopped.error());
+			}
+			return 0;
+		}
+
+		// Frame-paced presentation, as Application.GetStats: a fixed-step gameplay callback cannot read it back, so no
+		// gameplay branches on the countdown.
+		static int InputGetGamepadRumble(ScriptCall& call)
+		{
+			const uint32_t index = InputGamepadIndex(call);
+			const IScriptHost& host = call.Engine->GetHost();
+			const bool gameplay = call.Execution != nullptr && call.Execution->Origin == ScriptExecutionOrigin::Gameplay;
+			if (gameplay && host.GetFrameState().Phase == InputPhase::Step)
+			{
+				return Lua::RaiseError(call, "a rumble request counts down in the frame phase, which the fixed step must not read, so a fixed-step "
+											 "callback (OnFixedUpdate, a task, a physics, animation or UI event) cannot call Input.GetGamepadRumble; "
+											 "read it in OnUpdate or OnLateUpdate");
+			}
+			const std::optional<ScriptGamepadRumble> rumble = host.GetGamepadRumble(index);
+			if (!rumble.has_value())
+			{
+				Lua::PushNil(call);
+				return 1;
+			}
+			lua_createtable(call.State, 0, 3);
+			Lua::Push(call, static_cast<double>(rumble->Low));
+			lua_setfield(call.State, -2, "Low");
+			Lua::Push(call, static_cast<double>(rumble->High));
+			lua_setfield(call.State, -2, "High");
+			Lua::Push(call, static_cast<double>(rumble->Ticks) * host.GetFrameState().FixedDeltaTime);
+			lua_setfield(call.State, -2, "Remaining");
+			return 1;
+		}
+
+		static int InputIsGamepadRumbleSupported(ScriptCall& call)
+		{
+			const uint32_t index = InputGamepadIndex(call);
+			Lua::Push(call, call.Engine->GetHost().IsGamepadRumbleSupported(index));
+			return 1;
+		}
+
 		template<typename Code, auto Name>
 		static Status RegisterInputEnum(ScriptApiRegistry& api, std::string name, std::string description, size_t count)
 		{
@@ -413,6 +499,9 @@ namespace Engine {
 			ENGINE_TRY(api.RegisterAlias("InputBindingsRequest", "{Bindings: {string}?, Positive: {string}?, Negative: {string}?, Gamepad: string?, Invert: boolean?}",
 				"A rebinding of Input.SetBindings: the InputBindings members to replace, each list at most 32 binding names; a member left out "
 				"keeps its value in force. An action keeps its type."));
+			ENGINE_TRY(api.RegisterAlias("GamepadRumble", "{Low: number, High: number, Remaining: number}",
+				"A gamepad's running rumble request (Input.GetGamepadRumble): the low-frequency (left) and high-frequency (right) motor "
+				"speeds from 0 to 1, and the seconds left at the fixed rate."));
 			const ScriptMemberOptions read{ .Mutates = false };
 			const ScriptMemberOptions key{ .Mutates = false, .EnumParameters = { { 1, "Key" } } };
 			const ScriptMemberOptions mouse{ .Mutates = false, .EnumParameters = { { 1, "MouseButton" } } };
@@ -495,6 +584,25 @@ namespace Engine {
 					"Returns why the player's bindings, or an action in them, were not applied when the session started (a file that does not "
 					"read, an action the game no longer has or of another type, a binding that no longer parses); nil when every one applied, "
 					"and in test runs, replays, recordings and lockstep sessions.",
+					read)
+				.Function("SetGamepadRumble", &Utils::InputSetGamepadRumble, "(index: number, low: number, high: number, duration: number) -> ()",
+					"Rumbles gamepad index (0 to 3, connected or not): its low-frequency (left) and high-frequency (right) motors at low and high, "
+					"each 0 to 1, for duration seconds (more than 0, at most 10), counted in the session's ticks (rounded to the nearest, at "
+					"least one) in the frame phase, so a request made in OnFixedUpdate counts that tick. A request replaces the pad's; a "
+					"world pause taking effect, a session pause and the session's end stop it, while one made during a world pause runs (a "
+					"pause menu's feedback). Presentation only: the request is kept in every session and read back by "
+					"Input.GetGamepadRumble, but only live play drives a pad (the Runtime, and editor play while the Game view holds input), "
+					"only Xbox-compatible pads on Windows, and it returns nothing, so no gameplay branches on the hardware. Refresh short "
+					"requests from the fixed step (a landing's thump) rather than holding long ones.")
+				.Function("StopGamepadRumble", &Utils::InputStopGamepadRumble, "(index: number?) -> ()",
+					"Ends gamepad index's rumble request, or every pad's when index is nil.")
+				.Function("GetGamepadRumble", &Utils::InputGetGamepadRumble, "(index: number) -> GamepadRumble?",
+					"Returns gamepad index's running rumble request, with the seconds it has left, or nil. Frame-paced: OnUpdate, OnLateUpdate, "
+					"test cases and evaluations read it, and a fixed-step callback raises an error.",
+					read)
+				.Function("IsGamepadRumbleSupported", &Utils::InputIsGamepadRumbleSupported, "(index: number) -> boolean",
+					"Returns whether a rumble request on gamepad index reaches its motors now: an Xbox-compatible pad on Windows, in live play. "
+					"False in every test run, replay, recording and lockstep session, so a fixed-step branch on it replays alike.",
 					read);
 			return {};
 		}

@@ -17,6 +17,8 @@
 
 #include <format>
 #include <optional>
+#include <string>
+#include <string_view>
 #include <vector>
 
 namespace Engine {
@@ -129,6 +131,11 @@ assert(Input.GetPressedControl("Gamepad") == "Gamepad.South")
 local saved, reason = Input.SaveBindings()
 assert(saved == false and type(reason) == "string")
 assert(not pcall(Input.GetBindingsLoadError))
+-- Nor does it keep rumble requests or drive a pad (IScriptHost's defaults); the session's cases do.
+assert(not pcall(Input.SetGamepadRumble, 0, 1, 1, 1))
+assert(not pcall(Input.StopGamepadRumble))
+assert(Input.GetGamepadRumble(0) == nil)
+assert(not Input.IsGamepadRumbleSupported(0))
 for _, mode in {"Normal", "Hidden", "Locked"} do
 	Input.SetCursorMode(mode)
 	assert(Input.GetCursorMode() == mode)
@@ -471,6 +478,118 @@ return table.concat({ show(Input.GetPressedControl()), show(Input.GetPressedCont
 			CHECK(read() == Json("Key.Escape Key.Escape nil Gamepad.LeftY"));
 			fixture.Input.LatchStep();
 			CHECK(read() == Json("Gamepad.LeftY nil nil Gamepad.LeftY"));
+		}
+
+		TEST_CASE("InputBindings: SetGamepadRumble, StopGamepadRumble and GetGamepadRumble keep a pad's request, and a fixed-step read raises")
+		{
+			Test::ScriptTestFixture compiler;
+			const AssetHandle script(473);
+			REQUIRE(compiler.AddScript(script, "Assets/Scripts/RumbleProbe.luau", R"(local T = {}
+function T:OnCreate() self.Log = {} end
+function T:OnFixedUpdate()
+	if Time.GetTick() == 0 then
+		Input.SetGamepadRumble(3, 0.5, 1, 1)
+		local ok, message = pcall(Input.GetGamepadRumble, 3)
+		table.insert(self.Log, "fixed " .. tostring(ok) .. " " .. tostring(string.find(tostring(message), "OnUpdate", 1, true) ~= nil))
+	end
+end
+function T:OnUpdate()
+	local rumble = Input.GetGamepadRumble(3)
+	table.insert(self.Log, string.format("frame %.2f %.2f %d", rumble.Low, rumble.High, math.round(rumble.Remaining * 60)))
+end
+return Script.Define("RumbleProbe", T))"));
+			ScriptSlot component;
+			component.Script.SetHandle(script);
+			const UUID probe = compiler.GetScene().CreateEntity("Probe").GetUUID();
+			compiler.GetScene().FindEntityByID(probe).AddComponent<ScriptComponent>(ScriptComponent{ { component } });
+			Scope<PlaySession> session = Test::MakeRebindingSession(compiler);
+			session->Tick();
+			const auto path = VfsPath::Parse("project://Assets/Tests/RumbleProbe.luau");
+			REQUIRE(path.has_value());
+			const auto log = session->GetScripts()->Evaluate("return table.concat(self.Log, '|')", *path, probe);
+			REQUIRE_MESSAGE(log.has_value(), (log ? "" : log.error().ToString()));
+			// The fixed step requests and cannot read the request back; the frame phase reads it, the fixed step's tick counted.
+			CHECK(log->Value.Get() == Json("fixed false true|frame 0.50 1.00 59"));
+
+			const auto result = session->GetScripts()->Evaluate(R"(
+-- An evaluation reads in any phase; a request replaces the pad's; a stop ends one pad's, or every pad's.
+local rumble = Input.GetGamepadRumble(3)
+assert(rumble.Low == 0.5 and rumble.High == 1)
+Input.SetGamepadRumble(3, 0, 0.25, 0.5)
+rumble = Input.GetGamepadRumble(3)
+assert(rumble.Low == 0 and rumble.High == 0.25 and math.abs(rumble.Remaining - 0.5) < 1e-9)
+Input.SetGamepadRumble(0, 1, 1, 2)
+Input.StopGamepadRumble(3)
+assert(Input.GetGamepadRumble(3) == nil and Input.GetGamepadRumble(0) ~= nil)
+Input.SetGamepadRumble(3, 1, 1, 2)
+Input.StopGamepadRumble()
+assert(Input.GetGamepadRumble(0) == nil and Input.GetGamepadRumble(3) == nil)
+-- Out of range: refused, changing nothing.
+local function refused(f, ...)
+	local ok, message = pcall(f, ...)
+	assert(not ok)
+	return tostring(message)
+end
+for _, index in { -1, 4, 0.5, 0 / 0, "0" } do
+	refused(Input.SetGamepadRumble, index, 1, 1, 1)
+	refused(Input.GetGamepadRumble, index)
+	refused(Input.IsGamepadRumbleSupported, index)
+	refused(Input.StopGamepadRumble, index)
+end
+for _, speed in { -0.1, 1.5, 0 / 0, math.huge, "1" } do
+	refused(Input.SetGamepadRumble, 0, speed, 0, 1)
+	refused(Input.SetGamepadRumble, 0, 0, speed, 1)
+end
+for _, duration in { 0, -1, 10.5, 0 / 0, math.huge, "1" } do
+	refused(Input.SetGamepadRumble, 0, 1, 1, duration)
+end
+return Input.GetGamepadRumble(0) == nil
+)",
+				{});
+			REQUIRE_MESSAGE(result.has_value(), (result ? "" : result.error().ToString()));
+			CHECK(result->Value.Get() == Json(true));
+		}
+
+		TEST_CASE("InputBindings: IsGamepadRumbleSupported is false in every fixed-view session and asks the host in live play")
+		{
+			// A host whose pad 1 rumbles.
+			class PadHost final : public IPlaySessionHost
+			{
+			public:
+				ScriptEnvironment GetScriptEnvironment() const override { return { .IsEditor = false, .IsHeadless = false }; }
+				Status SetScriptCursorMode(CursorMode) override { return {}; }
+				CursorMode GetScriptCursorMode() const override { return CursorMode::Normal; }
+				void OnScriptError(const ScriptError&, bool) override {}
+				void OnScriptPhase(std::string_view, std::string_view) override {}
+				bool IsGamepadRumbleSupported(uint32_t gamepad) const override { return gamepad == 1; }
+			} host;
+			const auto supported = [&host](bool testMode, bool lockstep)
+			{
+				Test::ScriptTestFixture compiler;
+				const auto document = SceneSerializer::ToJson(compiler.GetScene());
+				REQUIRE(document.has_value());
+				PlaySessionSpecification specification;
+				specification.Registry = &compiler.GetTypes();
+				specification.Assets = &compiler.GetAssetManager();
+				specification.ScriptSchemas = compiler.GetSchemaSnapshot();
+				specification.TestMode = testMode;
+				specification.Host = &host;
+				auto session = PlaySession::Create(specification, *document);
+				REQUIRE_MESSAGE(session.has_value(), (session ? "" : session.error().ToString()));
+				(*session)->SetLockstep(lockstep, 1);
+				const auto read = (*session)->GetScripts()->Evaluate("return { Input.IsGamepadRumbleSupported(0), Input.IsGamepadRumbleSupported(1) }", {});
+				REQUIRE_MESSAGE(read.has_value(), (read ? "" : read.error().ToString()));
+				return read->Value.Get();
+			};
+			CHECK(supported(false, false) == Json::array({ false, true }));
+			CHECK(supported(true, false) == Json::array({ false, false }));
+			CHECK(supported(false, true) == Json::array({ false, false }));
+			// Without a host (and in every host but a play session's: the coverage run's fixture), no pad rumbles.
+			Test::ScriptTestFixture fixture;
+			REQUIRE(fixture.Start().has_value());
+			const auto none = fixture.Evaluate("return Input.IsGamepadRumbleSupported(0)");
+			REQUIRE(none.has_value());
+			CHECK(none->Value.Get() == Json(false));
 		}
 	}
 

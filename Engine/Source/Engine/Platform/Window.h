@@ -56,7 +56,11 @@ namespace Engine {
 	// Gamepads are process-wide in GLFW and are polled, not reported: GLFW joysticks 1 to 4 that have a gamepad mapping are
 	// gamepads 0 to 3. Each poll compares their state with the previous poll and queues GamepadEvents for the changes, in
 	// gamepad order, then connection, buttons in GamepadButton order and axes in GamepadAxis order. Axis values are
-	// converted with GamepadAxisValueFromGlfw.
+	// converted with GamepadAxisValueFromGlfw. M63 (Docs/Decisions/0084-m63-rumble-and-rebinding.md decision 3F): an
+	// Xbox-compatible pad rumbles on Windows (Platform/GamepadRumble.h): a gamepad whose joystick connects as an XInput device
+	// takes an XInput user index (AssignRumbleDevice, at the poll that sees it connect; a disconnect frees it), and
+	// SetGamepadRumble drives its motors, only while the window has focus. Losing focus and destroying the window stop every
+	// pad it drove.
 	//
 	// Minimized: IsMinimized is true while the window is iconified or its framebuffer has a zero width or height. The
 	// frame loop then waits in WaitEventsTimeout instead of PollEvents, so the CPU idles (§4.2).
@@ -130,6 +134,15 @@ namespace Engine {
 		// (glfwCreateWindowSurface) and queries instance extensions and presentation support (§8.1; ADR 0005 decision 8).
 		// Never null for a live Window.
 		[[nodiscard]] void* GetNativeHandle() const;
+
+		// M63 (decision 3F): drives gamepad `gamepad`'s low-frequency (left) and high-frequency (right) motors at `low` and
+		// `high` in [0, 1] (0 and 0 stop them) while the window has focus; without focus it stops them instead and succeeds.
+		// Errors: InvalidArgument for an index of MaxGamepads or more, or a speed outside [0, 1] or not finite; Unsupported on
+		// the null platform, on Linux and macOS (naming the platform), and for a gamepad without an XInput device; the
+		// backend's NotFound or Io when XInput refuses.
+		[[nodiscard]] Status SetGamepadRumble(uint32_t gamepad, float low, float high);
+		// Whether SetGamepadRumble reaches gamepad `gamepad`'s motors: an XInput device on Windows, in a native window.
+		[[nodiscard]] bool IsGamepadRumbleSupported(uint32_t gamepad) const;
 	private:
 		struct Impl;
 

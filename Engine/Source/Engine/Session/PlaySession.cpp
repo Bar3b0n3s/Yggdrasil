@@ -14,6 +14,7 @@
 #include "Engine/Core/Profiler.h"
 #include "Engine/Native/NativeComponents.h"
 #include "Engine/Navigation/NavigationWorld.h"
+#include "Engine/Platform/GamepadRumble.h"
 #include "Engine/Platform/Input/InputActionMap.h"
 #include "Engine/Platform/Input/InputState.h"
 #include "Engine/Platform/ProcessHeap.h"
@@ -489,6 +490,17 @@ namespace Engine {
 		// M63 (Docs/Decisions/0084-m63-rumble-and-rebinding.md decision 3C): why the player's bindings, or an action in them,
 		// were not applied at the start (the specification's InputBindingsLoadError and Prepare's dropped actions).
 		std::optional<std::string> InputBindingsLoadError{};
+		// M63 (decision 3G): each gamepad's rumble request, which ends at EndTick (the session's tick when it was made plus its
+		// ticks, so a request made in a fixed step counts that step), and the pads whose motors the session set running
+		// through its host (a live session's). Presentation: outside the state hash, never read by the simulation.
+		struct RumbleRequest
+		{
+			float Low = 0.0f;
+			float High = 0.0f;
+			uint64_t EndTick = 0;
+		};
+		std::array<std::optional<RumbleRequest>, MaxGamepads> Rumble{};
+		std::array<bool, MaxGamepads> RumbleDriven{};
 		Utils::UiCommandBindings UiCommands{};
 		// M23 (Docs/Decisions/0034-m23-contract.md decision 29): the scene's animation (GetAnimation), created after the physics
 		// systems and replaced with them at a scene transition; never null once the session is created.
@@ -751,6 +763,32 @@ namespace Engine {
 				return std::optional<std::string>{};
 			return InputBindingsLoadError;
 		}
+		// M63 (decision 3G): rumble requests are kept and read back in every session; only a live one reaches its host's pads.
+		[[nodiscard]] Status SetGamepadRumble(uint32_t gamepad, const ScriptGamepadRumble& rumble) override
+		{
+			ENGINE_TRY(ValidateGamepadRumble(gamepad, MaxGamepads, rumble.Low, rumble.High));
+			if (rumble.Ticks == 0)
+				Rumble[gamepad].reset();
+			else
+				Rumble[gamepad] = RumbleRequest{ .Low = rumble.Low, .High = rumble.High, .EndTick = Tick + rumble.Ticks };
+			return {};
+		}
+		[[nodiscard]] std::optional<ScriptGamepadRumble> GetGamepadRumble(uint32_t gamepad) const override
+		{
+			if (gamepad >= MaxGamepads || !Rumble[gamepad].has_value() || Rumble[gamepad]->EndTick <= Tick)
+				return std::nullopt;
+			const RumbleRequest& request = *Rumble[gamepad];
+			return ScriptGamepadRumble{ .Low = request.Low, .High = request.High, .Ticks = request.EndTick - Tick };
+		}
+		[[nodiscard]] bool IsGamepadRumbleSupported(uint32_t gamepad) const override
+		{
+			return !IsFixedView() && Host != nullptr && gamepad < MaxGamepads && Host->IsGamepadRumbleSupported(gamepad);
+		}
+		// M63 (decision 3G): the AudioUpdate phase's rumble update (PlaySession.h), and the stops: one pad's motors when the
+		// session set them running, and every request ended with every pad stopped.
+		void UpdateRumble();
+		void StopDrivenRumble(uint32_t gamepad);
+		void EndRumble();
 		// ADR 0038 decision 14: before each round of a start flush, the bodies of both worlds whose components changed, from
 		// world matrices brought up to date first, so an entity has its body from its OnStart on.
 		void SynchronizePhysicsBodies() override
@@ -1540,6 +1578,10 @@ namespace Engine {
 			return;
 		const WorldPauseRequest request = *PendingWorldPause;
 		PendingWorldPause.reset();
+		// M63 (decision 3G): a world pause taking effect ends the running rumble requests; one made while the world is paused
+		// (a pause menu's own feedback) runs.
+		if (request.Paused && !WorldPaused)
+			EndRumble();
 		WorldPaused = request.Paused;
 		if (request.Paused)
 			WorldPauseSoundsInForce = request.Sounds;
@@ -1605,6 +1647,7 @@ namespace Engine {
 		{
 			EnterPhase(session, PlaySessionPhase::AudioUpdate, tick);
 			UpdateAudio(frame.DeltaTime);
+			UpdateRumble();
 		}
 		// M26 (decision 6): the particles, one fixed step per tick run since each emitter's last phase, in Play and Simulate,
 		// whether or not the game view is extracted; it writes nothing the state hash covers. M35 (decision 2): they are the
@@ -1760,6 +1803,43 @@ namespace Engine {
 			Music->Update();
 	}
 
+	void PlaySession::State::UpdateRumble()
+	{
+		// A live session (no test run, lockstep or recording, with a host, not paused) drives its host's pads; a fixed-view or
+		// paused one never drives them, and stops once the pads it drove while it was live.
+		const bool live = !IsFixedView() && Host != nullptr && !(Paused && !Lockstep);
+		for (uint32_t gamepad = 0; gamepad < MaxGamepads; ++gamepad)
+		{
+			std::optional<RumbleRequest>& request = Rumble[gamepad];
+			if (request.has_value() && request->EndTick <= Tick)
+				request.reset();
+			if (live && request.has_value())
+				RumbleDriven[gamepad] = Host->SetGamepadRumble(gamepad, request->Low, request->High).has_value();
+			else
+				StopDrivenRumble(gamepad);
+		}
+	}
+
+	void PlaySession::State::StopDrivenRumble(uint32_t gamepad)
+	{
+		if (!RumbleDriven[gamepad])
+			return;
+		RumbleDriven[gamepad] = false;
+		if (Host == nullptr)
+			return;
+		if (const Status stopped = Host->SetGamepadRumble(gamepad, 0.0f, 0.0f); !stopped)
+			ENGINE_CORE_WARN("Gamepad {}'s rumble did not stop: {}", gamepad, stopped.error().ToString());
+	}
+
+	void PlaySession::State::EndRumble()
+	{
+		for (uint32_t gamepad = 0; gamepad < MaxGamepads; ++gamepad)
+		{
+			Rumble[gamepad].reset();
+			StopDrivenRumble(gamepad);
+		}
+	}
+
 	void PlaySession::State::ApplyAudioRunState()
 	{
 		if (SceneAudio == nullptr)
@@ -1892,6 +1972,8 @@ namespace Engine {
 
 	PlaySession::~PlaySession()
 	{
+		// M63 (decision 3G): the session's end stops the pads it drove.
+		m_State->EndRumble();
 		m_State->ReplacingScene = true;
 		if (m_State->Scripts != nullptr)
 			m_State->Scripts->Stop();
@@ -2647,6 +2729,9 @@ namespace Engine {
 	{
 		m_State->Paused = paused;
 		m_State->ApplyAudioRunState();
+		// M63 (decision 3G): a session pause outside lockstep ends every rumble request, as it holds the voices.
+		if (paused && !m_State->Lockstep)
+			m_State->EndRumble();
 	}
 
 	double PlaySession::GetTimeScale() const

@@ -338,6 +338,9 @@ export type DisplaySettingsRequest = {WindowMode: ("Windowed" | "Borderless" | "
 -- Editor metadata and numeric validation bounds for a field.
 export type FieldOptions = {Min: number?, Max: number?, Step: number?, Tooltip: string?}
 
+-- A gamepad's running rumble request (Input.GetGamepadRumble): the low-frequency (left) and high-frequency (right) motor speeds from 0 to 1, and the seconds left at the fixed rate.
+export type GamepadRumble = {Low: number, High: number, Remaining: number}
+
 -- An input action's bindings in force (Input.GetBindings), by canonical binding name: a Button action's Bindings; an Axis action's Positive and Negative keys and buttons, its Gamepad axis (empty for none) and whether Invert flips that axis. The lists of the other type are empty.
 export type InputBindings = {Type: "Button" | "Axis", Bindings: {string}, Positive: {string}, Negative: {string}, Gamepad: string, Invert: boolean}
 
@@ -2603,6 +2606,8 @@ declare Input: {
 	GetCursorMode: () -> CursorMode,
 	-- Returns an engine-convention axis, or zero for a disconnected pad. [All modes; Runtime|Test; pure/read]
 	GetGamepadAxis: (index: number, axis: GamepadAxis) -> number,
+	-- Returns gamepad index's running rumble request, with the seconds it has left, or nil. Frame-paced: OnUpdate, OnLateUpdate, test cases and evaluations read it, and a fixed-step callback raises an error. [All modes; Runtime|Test; pure/read]
+	GetGamepadRumble: (index: number) -> GamepadRumble?,
 	-- Returns accumulated cursor movement in this phase. [All modes; Runtime|Test; pure/read]
 	GetMouseDelta: () -> vector,
 	-- Returns the cursor position in view coordinates as vector(x, y, 0): the pixels of the session's view, origin top-left (the game view's image in ordinary play, the project's Window.Width x Window.Height in lockstep, recording, replay and test sessions). [All modes; Runtime|Test; pure/read]
@@ -2623,6 +2628,8 @@ declare Input: {
 	IsGamepadButtonDown: (index: number, button: GamepadButton) -> boolean,
 	-- Returns whether gamepad 0 through 3 is connected. [All modes; Runtime|Test; pure/read]
 	IsGamepadConnected: (index: number) -> boolean,
+	-- Returns whether a rumble request on gamepad index reaches its motors now: an Xbox-compatible pad on Windows, in live play. False in every test run, replay, recording and lockstep session, so a fixed-step branch on it replays alike. [All modes; Runtime|Test; pure/read]
+	IsGamepadRumbleSupported: (index: number) -> boolean,
 	-- Returns the held key state in this phase. [All modes; Runtime|Test; pure/read]
 	IsKeyDown: (key: Key) -> boolean,
 	-- Returns this phase's press edge; repeated keys do not add an edge. [All modes; Runtime|Test; pure/read]
@@ -2645,6 +2652,10 @@ declare Input: {
 	SetBindings: (name: string, bindings: InputBindingsRequest) -> (),
 	-- Changes cursor visibility/capture; refused during read-only evaluation. [All modes; Runtime|Test; mutates]
 	SetCursorMode: (mode: CursorMode) -> (),
+	-- Rumbles gamepad index (0 to 3, connected or not): its low-frequency (left) and high-frequency (right) motors at low and high, each 0 to 1, for duration seconds (more than 0, at most 10), counted in the session's ticks (rounded to the nearest, at least one) in the frame phase, so a request made in OnFixedUpdate counts that tick. A request replaces the pad's; a world pause taking effect, a session pause and the session's end stop it, while one made during a world pause runs (a pause menu's feedback). Presentation only: the request is kept in every session and read back by Input.GetGamepadRumble, but only live play drives a pad (the Runtime, and editor play while the Game view holds input), only Xbox-compatible pads on Windows, and it returns nothing, so no gameplay branches on the hardware. Refresh short requests from the fixed step (a landing's thump) rather than holding long ones. [All modes; Runtime|Test; mutates]
+	SetGamepadRumble: (index: number, low: number, high: number, duration: number) -> (),
+	-- Ends gamepad index's rumble request, or every pad's when index is nil. [All modes; Runtime|Test; mutates]
+	StopGamepadRumble: (index: number?) -> (),
 	-- Returns whether the signal name was latched: in the fixed step (OnFixedUpdate, tasks, physics and UI callbacks) by this tick, in the frame phase (OnUpdate, OnLateUpdate) by any tick since the previous frame. [All modes; Runtime|Test; pure/read]
 	WasSignalled: (name: string) -> boolean,
 }

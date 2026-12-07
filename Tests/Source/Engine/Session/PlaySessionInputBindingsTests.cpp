@@ -206,6 +206,15 @@ return saved == true and reason == nil
 			REQUIRE(result.size() == 2);
 			CHECK(result[0] == Json(false));
 			CHECK(result[1].is_string());
+
+			// A session without a host keeps nothing, and succeeds as a fixed-view session does.
+			specification.Host = nullptr;
+			auto hostless = PlaySession::CreateFromScene(specification, fixture.GetScene());
+			REQUIRE_MESSAGE(hostless.has_value(), (hostless ? "" : hostless.error().ToString()));
+			const auto kept = (*hostless)->GetScripts()->Evaluate(
+				"Input.SetBindings('Jump', { Bindings = { 'Key.K' } }) local saved, reason = Input.SaveBindings() return saved == true and reason == nil", {});
+			REQUIRE_MESSAGE(kept.has_value(), (kept ? "" : kept.error().ToString()));
+			CHECK(kept->Value.Get() == Json(true));
 		}
 	}
 

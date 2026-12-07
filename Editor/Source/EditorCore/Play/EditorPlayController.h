@@ -102,6 +102,19 @@ namespace Engine {
 		// counters. EditorApp sets it; without one (an editor context without a frame loop) the readout has the session's
 		// counters only.
 		void SetFrameStatisticsSource(std::function<void(ScriptPerformanceStats&)> source);
+		// M63 (Docs/Decisions/0084-m63-rumble-and-rebinding.md decision 3G; a reviewed append to the frozen header): editor
+		// play's gamepad rumble (IPlaySessionHost::SetGamepadRumble and IsGamepadRumbleSupported). EditorApp sets the output
+		// to its window's (Window::SetGamepadRumble, IsGamepadRumbleSupported); without one (an editor context without a
+		// window) play keeps the host's defaults. The play host drives a pad only while the Game view holds input
+		// (SetGameInputCaptured, which EditorHostViewports::SetGameInputFocused calls), and a release stops the pads it drove;
+		// IsSupported answers whatever the capture.
+		struct GamepadRumbleOutput
+		{
+			std::function<Status(uint32_t gamepad, float low, float high)> Drive{};
+			std::function<bool(uint32_t gamepad)> IsSupported{};
+		};
+		void SetGamepadRumbleOutput(GamepadRumbleOutput output);
+		void SetGameInputCaptured(bool captured);
 
 		// M28 (Docs/Decisions/0043-m28-game-services.md decision 8): editor play's save data, which a live session starts with
 		// and SaveData.Commit writes (savedata.get, savedata.set, savedata.clear and the Save Data panel): the project's

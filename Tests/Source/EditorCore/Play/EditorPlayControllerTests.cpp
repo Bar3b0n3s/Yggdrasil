@@ -60,6 +60,7 @@
 #include <string>
 #include <string_view>
 #include <system_error>
+#include <tuple>
 #include <utility>
 #include <vector>
 
@@ -1856,6 +1857,62 @@ return Script.Define("Host", Host)
 			REQUIRE(editor.CloseProject().has_value());
 			openReadOnly(first);
 			CHECK(readStore() == Json::object());
+		}
+
+		TEST_CASE("EditorPlayController: ordinary play reaches the pads only while the Game view holds input")
+		{
+			// M63 (Docs/Decisions/0084-m63-rumble-and-rebinding.md decision 3G). No CI machine has a pad: a recording output stands
+			// in for the editor window's, and SetGameInputCaptured for the Game view's capture (EditorHostViewports).
+			using Sent = std::vector<std::tuple<uint32_t, float, float>>;
+			Sent sent; // outlives the fixture, whose play host holds the output
+			Test::AutomationFixture fixture("EditorRumble");
+			auto& play = fixture.GetEditor().GetPlay();
+			play.SetGamepadRumbleOutput({ .Drive = [&sent](uint32_t gamepad, float low, float high) -> Status
+			{
+				sent.emplace_back(gamepad, low, high);
+				return {};
+			},
+				.IsSupported = [](uint32_t gamepad)
+			{
+				return gamepad == 0;
+			} });
+			const auto evaluate = [&fixture](std::string_view code)
+			{
+				return CallEditorHost(fixture, "script.eval", Json{ { "context", "play" }, { "code", code } })["value"];
+			};
+			CallEditorHost(fixture, "play.start", Json::object());
+			// Whether a pad rumbles is the output's answer, whatever the capture.
+			CHECK(evaluate("return { Input.IsGamepadRumbleSupported(0), Input.IsGamepadRumbleSupported(1) }") == Json::array({ true, false }));
+			evaluate("Input.SetGamepadRumble(0, 0.5, 0.25, 1)");
+			play.GetSession()->Tick();
+			CHECK(sent.empty());
+			// The Game view takes input: the running request reaches the pad in the next frame.
+			play.SetGameInputCaptured(true);
+			play.GetSession()->Tick();
+			CHECK(sent == Sent{ { 0, 0.5f, 0.25f } });
+			// A release stops the pad at once, and the frames after it drive nothing.
+			play.SetGameInputCaptured(false);
+			CHECK(sent == Sent{ { 0, 0.5f, 0.25f }, { 0, 0.0f, 0.0f } });
+			play.GetSession()->Tick();
+			CHECK(sent.size() == 2);
+			// Captured again, the request still running drives the pad; the end of play stops it.
+			play.SetGameInputCaptured(true);
+			play.GetSession()->Tick();
+			CHECK(sent.size() == 3);
+			CallEditorHost(fixture, "play.stop");
+			CHECK(sent.back() == std::tuple<uint32_t, float, float>{ 0, 0.0f, 0.0f });
+
+			// A lockstep session never reaches the pads, captured or not.
+			sent.clear();
+			CallEditorHost(fixture, "play.start", Json{ { "lockstep", true } });
+			CHECK(evaluate("return Input.IsGamepadRumbleSupported(0)") == Json(false));
+			evaluate("Input.SetGamepadRumble(0, 1, 1, 1)");
+			play.GetSession()->Tick();
+			play.GetSession()->Tick();
+			CHECK(sent.empty());
+			CallEditorHost(fixture, "play.stop");
+			play.SetGameInputCaptured(false);
+			CHECK(sent.empty());
 		}
 	}
 

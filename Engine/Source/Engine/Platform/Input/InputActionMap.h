@@ -91,8 +91,9 @@ namespace Engine {
 	};
 
 	// Resolves named actions against InputState (§4.3). A value type built once from the project's definitions (M63: a
-	// rebinding is a copy made by WithBindings, with the same actions in the same order); the queries are pure functions of the definitions and the InputState view, so they are deterministic and phase-aware
-	// exactly like InputState. Thread-compatible (const queries may run concurrently).
+	// rebinding is a copy made by WithBindings, with the same actions in the same order); the queries are pure functions of
+	// the definitions and the InputState view, so they are deterministic and phase-aware exactly like InputState.
+	// Thread-compatible (const queries may run concurrently).
 	//
 	// Every query works for both action types:
 	//   - Button action: IsDown while any binding is down. WasPressed / WasReleased when any binding reported that edge in

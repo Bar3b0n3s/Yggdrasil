@@ -2,9 +2,9 @@
 
 #include "Engine/App/CommandLine.h"
 #include "Engine/App/DisplaySettingsFile.h"
-#include "Engine/App/InputBindingsFile.h"
 #include "Engine/App/EngineContext.h"
 #include "Engine/App/ExitCode.h"
+#include "Engine/App/InputBindingsFile.h"
 #include "Engine/App/ProcessContext.h"
 #include "Engine/App/ProjectSettingsApplication.h"
 #include "Engine/Asset/Asset.h"
@@ -343,6 +343,13 @@ namespace Engine {
 				return MakeError(ErrorCode::Unsupported, "a headless run never writes the player's bindings");
 			return WriteInputBindingsFile(App.GetContext().GetVfs(), actions);
 		}
+		// M63 (decision 3G): a live session's pads, through the window (Window::SetGamepadRumble: an Xbox-compatible pad on
+		// Windows while the window has focus; unsupported headless).
+		[[nodiscard]] Status SetGamepadRumble(uint32_t gamepad, float low, float high) override
+		{
+			return App.GetContext().GetWindow()->SetGamepadRumble(gamepad, low, high);
+		}
+		[[nodiscard]] bool IsGamepadRumbleSupported(uint32_t gamepad) const override { return App.GetContext().GetWindow()->IsGamepadRumbleSupported(gamepad); }
 		// The droppedSeconds baseline of the session just installed (TimingSession).
 		void BeginSessionTiming()
 		{

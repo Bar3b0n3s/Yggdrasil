@@ -754,6 +754,9 @@ namespace Engine {
 				session->GetInput().QueueReleaseAll(session->GetTick());
 		}
 		m_GameFocused = focused;
+		// M63 (Docs/Decisions/0084-m63-rumble-and-rebinding.md decision 3G): editor play's pads rumble only while the Game view
+		// holds input.
+		m_Editor.GetPlay().SetGameInputCaptured(focused);
 		if (!captured)
 			return;
 		// The capturing press itself is not game input; the game's cursor starts where that press happened.

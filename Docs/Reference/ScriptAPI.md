@@ -442,6 +442,14 @@ All modes; Runtime|Test; pure/read.
 
 Argument 2: GamepadAxis.
 
+### Input.GetGamepadRumble
+
+`(index: number) -> GamepadRumble?`
+
+Returns gamepad index's running rumble request, with the seconds it has left, or nil. Frame-paced: OnUpdate, OnLateUpdate, test cases and evaluations read it, and a fixed-step callback raises an error.
+
+All modes; Runtime|Test; pure/read.
+
 ### Input.GetMouseDelta
 
 `() -> vector`
@@ -523,6 +531,14 @@ Argument 2: GamepadButton.
 `(index: number) -> boolean`
 
 Returns whether gamepad 0 through 3 is connected.
+
+All modes; Runtime|Test; pure/read.
+
+### Input.IsGamepadRumbleSupported
+
+`(index: number) -> boolean`
+
+Returns whether a rumble request on gamepad index reaches its motors now: an Xbox-compatible pad on Windows, in live play. False in every test run, replay, recording and lockstep session, so a fixed-step branch on it replays alike.
 
 All modes; Runtime|Test; pure/read.
 
@@ -627,6 +643,22 @@ Changes cursor visibility/capture; refused during read-only evaluation.
 All modes; Runtime|Test; mutates.
 
 Argument 1: CursorMode.
+
+### Input.SetGamepadRumble
+
+`(index: number, low: number, high: number, duration: number) -> ()`
+
+Rumbles gamepad index (0 to 3, connected or not): its low-frequency (left) and high-frequency (right) motors at low and high, each 0 to 1, for duration seconds (more than 0, at most 10), counted in the session's ticks (rounded to the nearest, at least one) in the frame phase, so a request made in OnFixedUpdate counts that tick. A request replaces the pad's; a world pause taking effect, a session pause and the session's end stop it, while one made during a world pause runs (a pause menu's feedback). Presentation only: the request is kept in every session and read back by Input.GetGamepadRumble, but only live play drives a pad (the Runtime, and editor play while the Game view holds input), only Xbox-compatible pads on Windows, and it returns nothing, so no gameplay branches on the hardware. Refresh short requests from the fixed step (a landing's thump) rather than holding long ones.
+
+All modes; Runtime|Test; mutates.
+
+### Input.StopGamepadRumble
+
+`(index: number?) -> ()`
+
+Ends gamepad index's rumble request, or every pad's when index is nil.
+
+All modes; Runtime|Test; mutates.
 
 ### Input.WasSignalled
 
@@ -10353,6 +10385,12 @@ A request of Application.SetDisplaySettings: the DisplaySettings members to chan
 `{Min: number?, Max: number?, Step: number?, Tooltip: string?}`
 
 Editor metadata and numeric validation bounds for a field.
+
+## GamepadRumble
+
+`{Low: number, High: number, Remaining: number}`
+
+A gamepad's running rumble request (Input.GetGamepadRumble): the low-frequency (left) and high-frequency (right) motor speeds from 0 to 1, and the seconds left at the fixed rate.
 
 ## InputBindings
 

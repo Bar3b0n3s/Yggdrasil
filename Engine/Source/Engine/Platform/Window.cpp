@@ -2,6 +2,8 @@
 #include "Engine/Platform/Window.h"
 
 #include "Engine/Core/Assert.h"
+#include "Engine/Core/Log.h"
+#include "Engine/Platform/GamepadRumble.h"
 #include "Engine/Platform/GlfwLibrary.h"
 #include "Engine/Platform/Input/InputState.h"
 
@@ -106,6 +108,14 @@ namespace Engine {
 		std::optional<WindowEventCallback> PendingCallback{};
 
 		std::array<PolledGamepad, MaxGamepads> Gamepads{};
+		// M63 (decision 3F): the rumble backend, opened once (at the first XInput gamepad or request; null where it is
+		// refused, RumbleError then holding why), the XInput user index each gamepad drives, and the gamepads whose motors
+		// this window set running.
+		Scope<GamepadRumbleBackend> Rumble{};
+		bool RumbleOpened = false;
+		std::optional<Error> RumbleError{};
+		GamepadRumbleSlots RumbleSlots{};
+		std::array<bool, MaxGamepads> RumbleDriven{};
 
 		Impl(GLFWwindow* handle, std::string title)
 			: Handle(handle), Title(std::move(title))
@@ -140,6 +150,7 @@ namespace Engine {
 		~Impl()
 		{
 			ENGINE_CORE_ASSERT(GlfwLibrary::IsMainThread(), "A Window was destroyed off the main thread or after GLFW shut down");
+			StopRumble();
 			glfwDestroyWindow(Handle);
 			GlfwLibrary::UnregisterWindow();
 		}
@@ -172,6 +183,57 @@ namespace Engine {
 			Queue.emplace_back(resize);
 		}
 
+		// M63: opens the rumble backend the first time it is needed; false where the platform has none.
+		bool OpenRumble()
+		{
+			if (!RumbleOpened)
+			{
+				RumbleOpened = true;
+				if (GlfwLibrary::GetPlatform() == GlfwPlatform::Null)
+				{
+					RumbleError = Error(ErrorCode::Unsupported, "a headless window drives no gamepad motors");
+				}
+				else if (Result<Scope<GamepadRumbleBackend>> opened = GamepadRumbleBackend::Open(); opened.has_value())
+				{
+					Rumble = std::move(*opened);
+				}
+				else
+				{
+					RumbleError = std::move(opened).error();
+				}
+			}
+			return Rumble != nullptr;
+		}
+
+		// M63: the slot map at a gamepad's connection (Window.h).
+		void AssignRumbleSlot(uint32_t gamepad)
+		{
+			RumbleSlots[gamepad].reset();
+			RumbleDriven[gamepad] = false;
+			const char* guid = glfwGetJoystickGUID(GLFW_JOYSTICK_1 + static_cast<int>(gamepad));
+			if (guid == nullptr || !std::string_view(guid).starts_with(XInputJoystickGuidPrefix) || !OpenRumble())
+				return;
+			RumbleSlots[gamepad] = AssignRumbleDevice(RumbleSlots, gamepad, guid, Rumble->GetConnectedUsers());
+		}
+
+		// M63: stops the motors of gamepad `gamepad` when this window set them running.
+		void StopRumble(uint32_t gamepad)
+		{
+			if (!RumbleDriven[gamepad])
+				return;
+			RumbleDriven[gamepad] = false;
+			if (Rumble == nullptr || !RumbleSlots[gamepad].has_value())
+				return;
+			if (const Status stopped = Rumble->SetVibration(*RumbleSlots[gamepad], 0.0f, 0.0f); !stopped)
+				ENGINE_CORE_WARN("Gamepad {}'s motors did not stop: {}", gamepad, stopped.error().ToString());
+		}
+
+		void StopRumble()
+		{
+			for (uint32_t gamepad = 0; gamepad < MaxGamepads; ++gamepad)
+				StopRumble(gamepad);
+		}
+
 		// Compares every gamepad with the previous poll and queues one GamepadEvent per change (Window.h).
 		void PollGamepads()
 		{
@@ -186,6 +248,8 @@ namespace Engine {
 					{
 						Queue.emplace_back(GamepadEvent{ .Gamepad = gamepad, .Kind = GamepadEventKind::Disconnected });
 						previous = PolledGamepad{};
+						RumbleSlots[gamepad].reset();
+						RumbleDriven[gamepad] = false;
 					}
 					continue;
 				}
@@ -194,6 +258,7 @@ namespace Engine {
 				{
 					Queue.emplace_back(GamepadEvent{ .Gamepad = gamepad, .Kind = GamepadEventKind::Connected });
 					previous.Connected = true;
+					AssignRumbleSlot(gamepad);
 				}
 				for (size_t index = 0; index < GamepadButtonCount; ++index)
 				{
@@ -284,6 +349,9 @@ namespace Engine {
 		{
 			Impl& impl = FromHandle(handle);
 			impl.IsFocused = focused == GLFW_TRUE;
+			// M63: a window without focus drives no pad.
+			if (!impl.IsFocused)
+				impl.StopRumble();
 			impl.Queue.emplace_back(WindowFocusEvent{ .Focused = impl.IsFocused });
 		}
 
@@ -603,6 +671,32 @@ namespace Engine {
 	{
 		Impl::CheckUsable(m_Impl.get(), "GetNativeHandle");
 		return m_Impl->Handle;
+	}
+
+	Status Window::SetGamepadRumble(uint32_t gamepad, float low, float high)
+	{
+		Impl::CheckUsable(m_Impl.get(), "SetGamepadRumble");
+		ENGINE_TRY(ValidateGamepadRumble(gamepad, MaxGamepads, low, high));
+		Impl& impl = *m_Impl;
+		if (!impl.OpenRumble())
+			return std::unexpected(*impl.RumbleError);
+		const std::optional<uint32_t> user = impl.RumbleSlots[gamepad];
+		if (!user.has_value())
+			return MakeError(ErrorCode::Unsupported, "gamepad {} is no Xbox-compatible (XInput) pad: only those rumble", gamepad);
+		if (!impl.IsFocused)
+		{
+			impl.StopRumble(gamepad);
+			return {};
+		}
+		ENGINE_TRY(impl.Rumble->SetVibration(*user, low, high));
+		impl.RumbleDriven[gamepad] = low > 0.0f || high > 0.0f;
+		return {};
+	}
+
+	bool Window::IsGamepadRumbleSupported(uint32_t gamepad) const
+	{
+		Impl::CheckUsable(m_Impl.get(), "IsGamepadRumbleSupported");
+		return gamepad < MaxGamepads && m_Impl->Rumble != nullptr && m_Impl->RumbleSlots[gamepad].has_value();
 	}
 
 	std::string_view CursorModeToString(CursorMode mode)
