@@ -167,8 +167,8 @@ Item 1, on `setup/p11s-nav` from main `54d71f8a`.
   - The line names the mesh's path, the dropped count, the lines tried and the list's cap.
 - **The case:** "NavigationDebugDraw: a mesh whose edges pass the list's cap still draws its links". The mesh is hand-made: two tiles of 128 x 128 one-cell squares (66,048 edges) with a one-way baked link, and the scene holds an authored `NavLink`. It checks:
   - the list holds 65,536 lines: first the 10 of the baked arc in its agent type's colour, then the 8 of the authored arc, white;
-  - 528 are dropped, logged once, naming the mesh's path and the count;
-  - the same host's next call logs nothing, a call without a log logs again, and a scene whose lines fit logs nothing.
+  - 530 are dropped, logged once, naming the mesh's path and the count;
+  - the same host's next call logs nothing, the same log warns again once for another large mesh (and then holds it), a call without a log logs again, and a scene whose lines fit logs nothing.
 
   "EditorHostViewports: the scene view logs the lines a navigation mesh leaves out once" extracts the scene view three times over the same mesh: each snapshot's annotations hold 65,536 lines and drop the rest, and one warning is logged. `Test::MakeLargeTestNavMesh` (`Support/NavigationTestScene`) builds the mesh for both. M51's links case now reads the new order.
 
@@ -201,6 +201,21 @@ Item 1, on `setup/p11s-nav` from main `54d71f8a`.
   - the engine assets' bake with the slot's Release editor (`--renderer vulkan`): 14 baked (`chain1-bake.log`);
   - `Scaffold.py --check`: passed, the scaffolds reproduce FeatureTest byte for byte outside `Library/`, both navigation replays included (`chain1-scaffold-check.log`), so no replay is re-recorded and no hash moves;
   - `Test.py --suite automation --filter test_navigation --require-gpu` (the Release editor): 7 tests passed, none skipped (`chain1-automation-navigation.log`).
+
+### The review's fixes
+
+The lead's review of `56284d16` and `6f8ef1bd` (`bin/Reviews/P11/p11s-nav-review.md`: 0 blocker, 0 major, 2 minor, 3 nit) found no code defect and accepted the departures above. Every finding is fixed in one checkpoint:
+- **Finding 1, Architecture §8.13.** Its navigation-view sentence gives the new order (baked links, authored links, then the polygon edges), and says that the edges past the list's 65,536 commands are left out and counted in the log, in place of "cut there".
+- **Finding 2, `FindPath`'s header.** The corner cap has its own sentence: a path longer than `maxCorners` ends at its `maxCorners`-th corner, not at the corridor's point closest to the goal, as "a path ends where its corner cap cuts it" pins. The surface-point sentence names the last corner of a path within the cap.
+- **Finding 3, the count.** The record says 530 dropped lines (66,066 lines less 65,536), as the case's constant and `unit-3.log` do.
+- **Finding 4, "once per mesh".** Architecture §6.13 and §8.13 and Backlog §6's reaches row add the exception: once per mesh in an editor view, and at each `viewport.screenshot` capture.
+- **Finding 5, the other half of the rule.** "NavigationDebugDraw: a mesh whose edges pass the list's cap still draws its links" now also imports a second large mesh (`Other.navmesh`, through `asset.import`) and points the scene's `Navigation` at it. The same log then warns once more, naming the second mesh, holds its handle in `LoggedMesh`, and stays quiet on the next frame. It is an addition to a new case, so it has no proof on main's code.
+
+Runs of the fixes (2026-12-06, logs in `bin/Reviews/P11/scratch/p11s-nav/`):
+- Debug build of every project: 0 warnings (`build-debug-5.log`).
+- unit, Debug, filtered as before (the navigation cases, `EditorHostViewports*`, `DocExamples*`): 149 passed, the second mesh's one warning in the log (`unit-4.log`).
+- `GenerateDocs.py --check --config Debug` (23 references, `gendocs-check-2.log`), `Format.py --check` (`format-check-3.log`), and `Lint.py` on the whole tree as the last check (0 findings, `lint-2.log`): passed.
+- No GPU run: the fixes change a header comment, documents and a unit case, and none reaches FeatureTest or a GPU case.
 
 ## Before phase 11 forks
 

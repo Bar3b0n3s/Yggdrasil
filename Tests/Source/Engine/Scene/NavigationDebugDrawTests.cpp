@@ -6,6 +6,7 @@
 #include "Engine/Asset/NavMeshData.h"
 #include "Engine/AssetPipeline/EditorAssetManager.h"
 #include "Engine/Core/FileSystem.h"
+#include "Engine/Core/Json/JsonReader.h"
 #include "Engine/Physics/PhysicsLayers.h"
 #include "Engine/Renderer/DebugDrawList.h"
 #include "Engine/Scene/Components/CameraComponent.h"
@@ -20,6 +21,7 @@
 #include "Support/AutomationTestClient.h"
 #include "Support/ExpectLog.h"
 #include "Support/NavigationTestScene.h"
+#include "Support/TempDirectory.h"
 
 #include <doctest/doctest.h>
 
@@ -391,10 +393,42 @@ namespace Engine {
 			CHECK(AppendNavigationDebugDraw(scene, assets, next, &log) == Lines);
 			CHECK(next.GetDroppedCount() == Dropped);
 			CHECK(named.GetMatchCount() == 1);
+			// Another large mesh (the scene view showing another scene's): the same log warns again, once, and holds it.
+			const Test::TempDirectory source("NavigationDebugDrawOther");
+			const std::filesystem::path otherFile = source.GetPath() / "Other.navmesh";
+			REQUIRE(FileSystem::WriteFileAtomic(otherFile, WriteNavMeshSource(Test::MakeLargeTestNavMesh()), {}).has_value());
+			const Result<Json> imported = setup.Call("asset.import", Json{ { "source", otherFile.generic_string() }, { "destDir", "Assets/Navigation/Scenes" } });
+			REQUIRE_MESSAGE(imported.has_value(), imported.error().ToString());
+			const std::string otherPath = "Assets/Navigation/Scenes/Other.navmesh";
+			const auto otherId = JsonReader((*imported)["asset"]["id"]).ReadUUID();
+			REQUIRE(otherId);
+			const AssetHandle otherHandle = *otherId;
+			const AssetHandle meshHandle = scene.FindEntityByPath("/Navigation").GetComponent<NavigationComponent>().NavMesh.GetHandle();
+			REQUIRE(otherHandle.IsValid());
+			REQUIRE(otherHandle != meshHandle);
+			scene.FindEntityByPath("/Navigation").Patch<NavigationComponent>([&otherHandle](NavigationComponent& navigation)
+			{
+				navigation.NavMesh.SetHandle(otherHandle);
+			});
+			Test::ExpectLog other(LogLevel::Warn, otherPath);
+			for (int frame = 0; frame < 2; ++frame)
+			{
+				DebugDrawList switched;
+				CHECK(AppendNavigationDebugDraw(scene, assets, switched, &log) == Lines);
+				CHECK(switched.GetDroppedCount() == Dropped);
+			}
+			CHECK(other.GetMatchCount() == 1);
+			CHECK(counted.GetMatchCount() == 2);
+			CHECK(log.LoggedMesh == otherHandle);
+			CHECK(named.GetMatchCount() == 1);
+			scene.FindEntityByPath("/Navigation").Patch<NavigationComponent>([&meshHandle](NavigationComponent& navigation)
+			{
+				navigation.NavMesh.SetHandle(meshHandle);
+			});
 			DebugDrawList capture;
 			CHECK(AppendNavigationDebugDraw(scene, assets, capture) == Lines);
 			CHECK(named.GetMatchCount() == 2);
-			CHECK(counted.GetMatchCount() == 2);
+			CHECK(counted.GetMatchCount() == 3);
 			// A list with room for every line drops none and logs nothing.
 			NavigationDebugDrawLog quiet;
 			scene.FindEntityByPath("/Navigation").Patch<NavigationComponent>([](NavigationComponent& navigation)
