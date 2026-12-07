@@ -214,8 +214,10 @@ class SubSceneTests(AutomationTestCase):
         # ADR 0079 decision 1 item 2 (Skerries' S06): the island's Lookout names the world's Boat by a script field, its
         # Speaker plays a spatial source and it has no camera. Read with the world, whose primary camera is its view and
         # listener, it reports neither SCENE_NO_PRIMARY_CAMERA nor AUDIO_NO_LISTENER, and the Lookout's reference is not
-        # dangling, so the fix clears only the Stray's, which names no entity of either scene. Each call reads the
-        # scenes afresh: with the world's anchor gone the island is a scene on its own again and reports all three.
+        # dangling. First the world is the active scene and the island another tab, as in S06, where only the Stray's
+        # reference, which names no entity of either scene, is reported, not fixable there; then, with the island
+        # active, the fix clears it alone. Each call reads the scenes afresh: with the world's anchor gone the island is
+        # a scene on its own again and reports all three.
         client = self.make_world()
         boat = client.call("entity.get", {"entity": "/Boat"})["entity"]["id"]
         client.call("script.write", {"path": LOOKOUT, "source": LOOKOUT_SOURCE})
@@ -231,8 +233,13 @@ class SubSceneTests(AutomationTestCase):
         lookout, stray, speaker = (result["entity"]["id"] for result in created["results"])
         client.call("scene.save")
         target = "Scripts[0].Fields.Target"
-        self.assertEqual(island_findings(client.call("project.validate")),
-                         {("ENTITY_DANGLING_REFERENCE", stray, target)})
+        client.call("scene.activate", {"scene": open_scene_id(client, WORLD)})
+        from_world = client.call("project.validate")
+        self.assertEqual(island_findings(from_world), {("ENTITY_DANGLING_REFERENCE", stray, target)})
+        self.assertEqual([diagnostic["autoFixable"] for diagnostic in from_world["diagnostics"]
+                          if diagnostic.get("file") == ISLAND and diagnostic["code"] == "ENTITY_DANGLING_REFERENCE"],
+                         [False])
+        client.call("scene.activate", {"scene": open_scene_id(client, ISLAND)})
         fixed = client.call("project.validate", {"fix": ["ENTITY_DANGLING_REFERENCE"]})
         self.assertEqual(len(fixed["fixed"]), 1)
         self.assertEqual(island_findings(fixed), set())

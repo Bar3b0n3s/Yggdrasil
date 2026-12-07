@@ -7,6 +7,7 @@
 #include <glm/glm.hpp>
 
 #include <array>
+#include <functional>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -64,12 +65,15 @@ namespace Engine {
 	//     enabled one (Water.Shape, naming the first);
 	//   - WATER_WAVES_TOO_STEEP: a Water whose ComputeWaterSteepnessSum at its WaveScale exceeds MaxWaterSteepnessSum
 	//     (Water.Waves), naming the factor MaxWaterSteepnessSum / sum every Steepness is scaled by;
-	//   - PHYSICS_BUOYANCY_INVALID: a Buoyancy whose Water names no live entity holding a Water (Buoyancy.Water); else, with
+	//   - PHYSICS_BUOYANCY_INVALID: a Buoyancy whose Water names no live entity holding a Water (Buoyancy.Water), an id the
+	//     scene does not hold counting as one when `isOutsideWater` says so (an island's Water in the worlds that place it,
+	//     Docs/Decisions/0079-phase-11-setup-follow-ups.md, the p11s-validate record); else, with
 	//     `layers`, one whose RigidBody is not Dynamic (RigidBody.Type), whose body the composition (ComposePhysicsBodies)
 	//     does not make or makes with no solid collider (no field), or whose RigidBody locks every translation axis
 	//     (RigidBody.LockTranslation), in that order, as PhysicsSystem's PreStep item 4c reports the same causes on the same
 	//     component and field. Without `layers` (a project whose physics settings do not load) the body is not checked.
 	// Pure function of its inputs; main thread.
-	[[nodiscard]] std::vector<WaterSceneIssue> FindWaterIssues(const Scene& scene, const PhysicsLayerTable* layers);
+	[[nodiscard]] std::vector<WaterSceneIssue> FindWaterIssues(const Scene& scene, const PhysicsLayerTable* layers,
+		const std::function<bool(UUID)>& isOutsideWater = {});
 
 }

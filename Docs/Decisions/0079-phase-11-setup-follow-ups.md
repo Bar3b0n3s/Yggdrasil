@@ -151,10 +151,10 @@ Item 2, on `setup/p11s-validate` from main `54d71f8a`.
 - **The worlds, read at each validation.** `FindIslandWorlds` maps each island's path to the worlds whose `SubScene` anchors name it, from the scenes as the validation reads them:
   - every open scene's in-memory state: the addressed one, the other tabs, and a scene never saved, named by its tab (`NameOpenScene`);
   - then every other scene file under `Assets/` whose parsed document's `SubScene`s name a scene asset (`FindSubSceneAssets`). Such a file is loaded as a Repair-mode scratch copy, the copy's own anchors deciding, as the checks read the file.
-  - The project scope keeps every island's worlds. The scene scope keeps only the addressed scene's and loads no other world's file; it reads nothing for a scene never saved, which no anchor can name.
+  - Both scopes read every world, so an unreadable file is never missed (the review's fixes below); the scene scope reads nothing for a scene never saved, which no anchor can name.
   - A scene naming itself is not its own world (`SUBSCENE_NESTED`'s case), and a handle that is not a scene asset names no island.
   - Nothing is kept between validations, so `project.validate` and the editor's Diagnostics panel always read the files and tabs as they are. The map lives in the validation's `Collection`, and the fix reads the addressed scene's worlds from it.
-- **What a world gives.** Its entity ids, whether `FindPrimaryCamera` finds a camera, and whether `SelectAudioListener` finds a listener (a primary `AudioListener`, or the primary camera, §10.2): what a placed island renders through and is heard from.
+- **What a world gives.** Its entity ids, the ids of its entities that hold a `Water`, whether `FindPrimaryCamera` finds a camera, and whether `SelectAudioListener` finds a listener (a primary `AudioListener`, or the primary camera, §10.2): what a placed island renders through, is heard from and floats on. An unreadable file and a prefab are worlds too, of which nothing is known (the review's fixes below).
 - **References.** An `EntityRef` value the island does not hold (a component field, or a script field override, a prefab member's included) resolves against its worlds:
   - **held by every world:** not reported;
   - **held by none:** `ENTITY_DANGLING_REFERENCE` as before, its message naming the worlds, fixable in the addressed scene;
@@ -215,6 +215,48 @@ In `Tests/Source/EditorCore/Project/ProjectValidatorSubSceneTests.cpp`:
   4. game-building's islands section did not say how validation reads an island.
   5. Two cases repeated the setup of another scene; it is now `WriteOtherScene`.
   6. Two lines of the Python case were wider than 120 columns.
+
+### The review's fixes
+
+The lead's review of `6f63d22a` (`bin/Reviews/P11/p11s-validate-review.md`: 0 blocker, 0 major, 5 minor, 1 nit; every departure accepted, "each" read as "every" among them), fixed in one checkpoint with the lead's decisions and three of its follow-ups.
+
+1. **(minor) An unreadable world.** A file never makes an island read as unnamed.
+   - `FindIslandWorlds` reads the text of every scene and prefab file that no tab holds, in both scopes. A file whose bytes cannot be read is a world of every scene. One whose text names a `SubScene` and does not parse is a world of each scene whose handle its text holds (16 hex digits, either case, `FindHandlesInText`). A scene file whose document names scenes and does not load is a world of those. Each is an Unreadable world: nothing of it is known.
+   - **The rule** (the lead's decision 1): while any file is unreadable, no island's unresolved reference is fixable. It is still reported, and its message names the unreadable files. A world of the island that is not known keeps its references unfixable too, and counts as having no camera, listener or water.
+   - **The file is reported in its own right** as `ASSET_IMPORT_FAILED` (`ReportUnreadableWorlds`): by the project scope, unless `CheckSceneFile` or the import diagnostics report it already, and by the scene scope when the addressed scene is an island.
+   - **The case:** "ProjectValidator: an island's reference to a world that cannot be read is reported and the fix leaves it". Broken.scene names a `SubScene` and does not parse. The island's Stray, which no world holds, is reported unfixable, naming Broken.scene, which is reported once, with either scope. World, the island's one world, broken too: the Follower's reference to its Viewer is reported unfixable, naming World, and `fix: true` leaves both references. World is a registered asset, so the editor's import of the changed file logs the parse error, declared with `Test::ExpectLog`.
+2. **(minor) The scopes.** "ProjectValidator: an island read from its file or from another tab is validated against its worlds". The island is saved, then replaced in its tab by an empty scene: the project scope reads it from its file. It is then opened again in a tab of its own while the empty scene stays addressed. Both times only the Stray's reference is reported, not fixable. The Python case validates first with the world active and the island another tab, asserting the Stray's report is not fixable there, then fixes with the island active.
+3. **(minor) The fix walk's guard.** `ValidatorCrew` (`Tests/Source/Support/ValidatorTestTypes.{h,cpp}`) holds crews of references by name. In the first case, its "Deck" names the missing id and World's Viewer, two references under one subject. `fix: true` with the project scope makes it `[null, Viewer]`.
+   - With the guard disabled (`(worlds.empty() && IsWorldEntity(worlds, id))`, which keeps the function referenced, since removing it outright fails the build on C4505), the case fails, 1 of 1, run alone: the list becomes `[null, null]` (`unit-r2-noguard-case1.log`).
+4. **(minor) A camera or listener only some worlds lack.** On an island, `SCENE_NO_PRIMARY_CAMERA` and `AUDIO_NO_LISTENER` name the worlds that lack one (`DescribeLackingWorlds`) and are never fixable. Their hints say to give those worlds one, since a placement demotes the island's own. The camera case's island gains EditCam, a camera that is not Primary: once Harbour lacks a camera, the report names Harbour and is not fixable, and `fix: true` leaves EditCam as it is. Without the listener too, `AUDIO_NO_LISTENER` names Harbour.
+5. **(minor) The cost.**
+   - A file whose text holds no `"SubScene"`, the component key the serializer always writes, is skipped before it is parsed.
+   - The island's handle is not used as a second filter in the scene scope. Every world has to be parsed and loaded to know whether one is unreadable, and the decision 1 rule covers every island; a handle filter would hide an unreadable world from the scene scope.
+   - Each world is kept once (`IslandWorldMap`: the worlds, and per island the indices of its worlds), whatever the number of islands it names. The map lives in a `Scope`, so the checks' pointers into it survive the collection's moves.
+   - No measurement was added. "Validation: each fixture reports exactly its expected codes", which validates every validation fixture project, took 170.5 s in the final run, against its kept cost of 194 s (`unit-r2-final.xml`). The Backlog row says what a validation reads.
+6. **(nit) The include order.** `ProbeValidation.h` comes before `RenderAnnotations.h` and `RenderExtraction.h`.
+
+**The follow-ups:**
+- **(1) `PHYSICS_BUOYANCY_INVALID`.** `FindWaterIssues` takes `isOutsideWater`, how a `Buoyancy.Water` the scene does not hold resolves. For an island, the Water is valid when every world that names it is known and holds it as a `Water`, by the references' rule. Otherwise the report names the worlds that lack it. It is never fixable.
+  - "ProjectValidator: an island's Buoyancy whose Water is a water of every world that names it is valid": the Boat floats on World's Sea. Harbour, which has no Sea, brings the report back, naming it, and so does Harbour broken.
+  - "WaterValidation: a Buoyancy whose Water lies outside the scene floats where the caller resolves it to a water" checks the parameter itself.
+- **(2) Prefab assets that hold an anchor.** Such a prefab is a world of the island it names whose entities are not known. The island's references that no known world holds are never fixable, and its camera and listener reports stay.
+  - "ProjectValidator: an island that a prefab's anchor names keeps its unresolved references unfixable": the Follower's reference to World's Viewer resolves; the Stray's is reported unfixable, naming the prefab.
+  - Documented in Architecture §13.7 and `prefabs-and-levels.md`.
+- **(4) `ListSceneFiles`** now sorts its files by path, as its comment says, through the new `ListAssetFiles`.
+- **(3)** A world's reference to an island's derived id is named in Backlog §2's cross-island row.
+
+**Documents:** Architecture §13.7, `ProjectValidator.h`, the codes' documentation of `SCENE_NO_PRIMARY_CAMERA` and `ENTITY_DANGLING_REFERENCE` (regenerated into `Docs/Reference/Validation.md`), game-debugging's rows for those two and `PHYSICS_BUOYANCY_INVALID`, game-building's islands section, and the Backlog's cost row and §2 cross-island row.
+
+**Runs of the fixes** (2026-12-06, logs in `bin/Reviews/P11/scratch/p11s-validate/`, the `r2-` logs):
+- **Builds:** Debug Tests and the Debug editor, and the Release editor, with 0 warnings (`build-r2-debug-tests-5.log`, `build-r2-release-editor-1.log`; the last Debug build only renamed two test constants).
+- **unit, Debug, `ProjectValidator*`, `Validation*` and `Water*`:** 126 passed (`unit-r2-final.log`). The island, `SUBSCENE_*` and `WaterValidation` cases passed 15 of 15 again after the constants' rename (`unit-r2-islands-final.log`).
+- **The guard's proof:** above (`unit-r2-noguard-case1.log`, 1 of 1 failed), with the guard restored and rebuilt after it (`build-r2-debug-tests-3.log`).
+- **automation (Release editor), `test_sub_scenes` and `test_validate`:** queued behind the GPU lock when the fixes were committed; its result is recorded in the next commit.
+- **The validation fixtures** did not change, so their generator's `--check` did not run.
+- **`GenerateDocs.py --config Debug`:** `Docs/Reference/Validation.md` regenerated (`gendocs-r2-1.log`), then `--check` on the final build: 23 verified (`gendocs-r2-check.log`).
+- **`Format.py`:** it re-aligned the comments of `IslandWorld`'s new members; then `--check` passed (`format-r2-3.log`).
+- **`Lint.py` on the whole tree:** the first run found the two new tests' `constexpr` locals named in camelCase (`lint-r2-1.log`). They became the file's `IslandBrokenPath` and `IslandPrefabPath`, and the last run, last of all checks, found nothing (`lint-r2-2.log`).
 
 ## Before phase 11 forks
 

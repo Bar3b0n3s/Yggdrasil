@@ -13,14 +13,20 @@
 #include "Engine/Scene/ComponentAccess.h"
 #include "Engine/Scene/Components/AudioListenerComponent.h"
 #include "Engine/Scene/Components/AudioSourceComponent.h"
+#include "Engine/Scene/Components/BoxColliderComponent.h"
+#include "Engine/Scene/Components/BuoyancyComponent.h"
 #include "Engine/Scene/Components/CameraComponent.h"
+#include "Engine/Scene/Components/RigidBodyComponent.h"
 #include "Engine/Scene/Components/ScriptComponent.h"
 #include "Engine/Scene/Components/SubSceneComponent.h"
+#include "Engine/Scene/Components/WaterComponent.h"
 #include "Engine/Scene/Entity.h"
 #include "Engine/Scene/Scene.h"
 #include "Engine/Scene/SceneSerializer.h"
 #include "Engine/Scene/SubSceneValidation.h"
+#include "Engine/Scene/WaterValidation.h"
 #include "Support/EditorTestFixture.h"
+#include "Support/ExpectLog.h"
 #include "Support/TestData.h"
 #include "Support/ValidatorTestTypes.h"
 
@@ -31,6 +37,7 @@
 #include <cstdint>
 #include <filesystem>
 #include <format>
+#include <map>
 #include <optional>
 #include <set>
 #include <span>
@@ -62,6 +69,9 @@ namespace Engine {
 		constexpr std::string_view IslandScenePath = "Assets/Scenes/Island.scene";
 		constexpr std::string_view IslandWorldPath = "Assets/Scenes/World.scene";
 		constexpr std::string_view IslandHarbourPath = "Assets/Scenes/Harbour.scene";
+		// A scene file that does not parse, and a prefab that holds an anchor (the review's decision 1 and follow-up 2).
+		constexpr std::string_view IslandBrokenPath = "Assets/Scenes/Broken.scene";
+		constexpr std::string_view IslandPrefabPath = "Assets/Prefabs/Ferry.prefab";
 
 		// One diagnostic's place: its entity, component and field.
 		using IslandSite = std::tuple<std::string, std::string, std::string>;
@@ -180,6 +190,61 @@ namespace Engine {
 	static UUID ReadIslandReference(EditorContext& editor, UUID entity)
 	{
 		return editor.GetScene().FindEntityByID(entity).GetComponent<Test::ValidatorTargetComponent>().Target;
+	}
+
+	// The diagnostics of `code` that `report` holds in the island's file.
+	static std::vector<ProjectDiagnostic> FindIslandDiagnostics(const ValidationReport& report, std::string_view code)
+	{
+		std::vector<ProjectDiagnostic> found;
+		for (const ProjectDiagnostic& diagnostic : report.Diagnostics)
+		{
+			if (diagnostic.Code == code && diagnostic.File == IslandScenePath)
+				found.push_back(diagnostic);
+		}
+		return found;
+	}
+
+	// Validates with `scope`, failing the case on an error, the report described for failure messages.
+	static ValidationReport ValidateIsland(EditorContext& editor, ValidationScope scope)
+	{
+		Result<ValidationReport> report = ProjectValidator::Validate(editor, scope);
+		REQUIRE_MESSAGE(report.has_value(), (report ? "" : report.error().ToString()));
+		return std::move(*report);
+	}
+
+	// Breaks the JSON of the project file `path` with a comma before its last brace, keeping every other byte: a world that does
+	// not parse, whose text still holds the anchors' handles.
+	static void BreakIslandFile(EditorContext& editor, std::string_view path)
+	{
+		const Result<VfsPath> file = VfsPath::Create("project", path);
+		REQUIRE(file.has_value());
+		Result<std::string> text = editor.GetVfs().ReadText(*file);
+		REQUIRE(text.has_value());
+		const size_t brace = text->rfind('}');
+		REQUIRE(brace != std::string::npos);
+		text->insert(brace, ",");
+		REQUIRE(editor.WriteProjectFile(*file, std::as_bytes(std::span(text->data(), text->size()))).has_value());
+	}
+
+	// The open island gains an entity Crew whose ValidatorCrew names `crew` under the one key "Deck", so its references share
+	// one diagnostic subject; its id.
+	static UUID AddIslandCrew(EditorContext& editor, const std::vector<UUID>& crew)
+	{
+		SceneEdit edit(editor, "Crew");
+		const Entity entity = editor.GetScene().CreateEntity("Crew");
+		Test::ValidatorCrewComponent component;
+		component.Crews.emplace("Deck", crew);
+		entity.AddComponent<Test::ValidatorCrewComponent>(component);
+		REQUIRE(edit.Commit().has_value());
+		return entity.GetUUID();
+	}
+
+	// The ids the ValidatorCrew of the open scene's entity `entity` names under "Deck".
+	static std::vector<UUID> ReadIslandCrew(EditorContext& editor, UUID entity)
+	{
+		const std::map<std::string, std::vector<UUID>>& crews = editor.GetScene().FindEntityByID(entity).GetComponent<Test::ValidatorCrewComponent>().Crews;
+		const auto deck = crews.find("Deck");
+		return deck == crews.end() ? std::vector<UUID>() : deck->second;
 	}
 
 	TEST_SUITE("EditorCore")
@@ -356,8 +421,10 @@ namespace Engine {
 		// entity of the world that places the island resolves there. Validation reads the world as it reads every scene, here
 		// its file, both with the scene scope and with the project scope: the Follower's component and script field naming the
 		// world's Viewer are not dangling, and the fix clears only the Stray's reference, which names an entity of neither
-		// scene. The worlds are read again at each validation: the world saved without its Viewer leaves both of the
-		// Follower's references dangling, and fixable.
+		// scene, and the Crew's missing member, whose list under "Deck" also names the Viewer: the fix walk's guard keeps that
+		// one (the p11s-validate review's finding 3; without the guard the subject "Deck" matches both). The worlds are read
+		// again at each validation: the world saved without its Viewer leaves the Follower's and the Crew's references to it
+		// dangling, and fixable.
 		TEST_CASE("ProjectValidator: an island's reference to an entity of a world that names it is not dangling, and the fix leaves it")
 		{
 			Test::EditorTestFixture fixture("ValidatorIslandReferences", {}, &Test::RegisterValidatorTestTypes);
@@ -381,24 +448,25 @@ namespace Engine {
 				editor.GetScene().FindEntityByID(follower).AddComponent<ScriptComponent>(ScriptComponent{ { std::move(slot) } });
 				REQUIRE(edit.Commit().has_value());
 			}
-			const UUID stray = AddIslandReference(editor, "Stray", UUID(0xffffffffffffff01ull));
+			const UUID missing(0xffffffffffffff01ull);
+			const UUID stray = AddIslandReference(editor, "Stray", missing);
+			const UUID crew = AddIslandCrew(editor, { missing, world.Viewer });
 
 			const IslandSite strayTarget{ stray.ToString(), "ValidatorTarget", "Target" };
+			const IslandSite crewDeck{ crew.ToString(), "ValidatorCrew", "Crews" };
 			for (const ValidationScope scope : { ValidationScope::Scene, ValidationScope::Project })
 			{
-				const Result<ValidationReport> report = ProjectValidator::Validate(editor, scope);
-				REQUIRE_MESSAGE(report.has_value(), (report ? "" : report.error().ToString()));
-				INFO(DescribeSubSceneDiagnostics(*report));
-				CHECK(FindIslandSites(*report, EntityDanglingReferenceCode) == std::set<IslandSite>{ strayTarget });
+				const ValidationReport report = ValidateIsland(editor, scope);
+				INFO(DescribeSubSceneDiagnostics(report));
+				CHECK(FindIslandSites(report, EntityDanglingReferenceCode) == std::set<IslandSite>{ strayTarget, crewDeck });
 			}
 
-			const Result<FixReport> fixed =
-				ProjectValidator::Fix(editor, ValidationScope::Project, FixSelection{ .All = false, .IdsOrCodes = { std::string(EntityDanglingReferenceCode) } });
+			const Result<FixReport> fixed = ProjectValidator::Fix(editor, ValidationScope::Project, FixSelection{ .All = true });
 			REQUIRE_MESSAGE(fixed.has_value(), (fixed ? "" : fixed.error().ToString()));
-			CHECK(fixed->Fixed.size() == 1);
 			CHECK(FindIslandSites(fixed->After, EntityDanglingReferenceCode).empty());
 			CHECK_FALSE(ReadIslandReference(editor, stray).IsValid());
 			CHECK(ReadIslandReference(editor, follower) == world.Viewer);
+			CHECK(ReadIslandCrew(editor, crew) == std::vector<UUID>{ UUID(), world.Viewer });
 			const ScriptComponent& scripts = editor.GetScene().FindEntityByID(follower).GetComponent<ScriptComponent>();
 			REQUIRE(scripts.Scripts.size() == 1);
 			const auto target = scripts.Scripts.front().Fields.find("Target");
@@ -411,7 +479,7 @@ namespace Engine {
 			REQUIRE_MESSAGE(without.has_value(), (without ? "" : without.error().ToString()));
 			INFO(DescribeSubSceneDiagnostics(*without));
 			CHECK(FindIslandSites(*without, EntityDanglingReferenceCode)
-				== std::set<IslandSite>{ { follower.ToString(), "Script", "Scripts[0].Fields.Target" }, { follower.ToString(), "ValidatorTarget", "Target" } });
+				== std::set<IslandSite>{ { follower.ToString(), "Script", "Scripts[0].Fields.Target" }, { follower.ToString(), "ValidatorTarget", "Target" }, crewDeck });
 			for (const ProjectDiagnostic& diagnostic : without->Diagnostics)
 			{
 				if (diagnostic.Code == EntityDanglingReferenceCode)
@@ -484,16 +552,23 @@ namespace Engine {
 
 		// ADR 0079 decision 1 item 2: an island renders through the primary camera of the world that places it (its own Primary is
 		// placed false) and is heard from that world's listener, or its primary camera (§10.2). World, a file, has a Viewer with
-		// both; Harbour, open with only unsaved edits, has a primary camera. With both naming the island, its Speaker reports
-		// neither code, with either scope. Each code then follows the worlds as they are at each validation: Harbour's Viewer
-		// trading its camera for an AudioListener brings back only SCENE_NO_PRIMARY_CAMERA, and without the listener too,
-		// both.
+		// both; Harbour, open with only unsaved edits, has a primary camera. With both naming the island, its Speaker and its
+		// EditCam, a camera that is not Primary, report neither code, with either scope. Each code then follows the worlds as
+		// they are at each validation: Harbour's Viewer trading its camera for an AudioListener brings back only
+		// SCENE_NO_PRIMARY_CAMERA, naming Harbour and never fixable, though the island has one camera (the p11s-validate
+		// review's finding 4: a placement demotes the island's own); without the listener too, AUDIO_NO_LISTENER as well,
+		// naming Harbour.
 		TEST_CASE("ProjectValidator: an island whose worlds have a primary camera and a listener reports neither code")
 		{
 			Test::EditorTestFixture fixture("ValidatorIslandViewers");
 			const AssetHandle island = OpenIslandScene(fixture);
 			EditorContext& editor = fixture.GetEditor();
 			AddIslandSpeaker(editor);
+			{
+				SceneEdit edit(editor, "EditCam");
+				editor.GetScene().CreateEntity("EditCam").AddComponent<CameraComponent>();
+				REQUIRE(edit.Commit().has_value());
+			}
 			const IslandWorldScene world = MakeIslandWorld(editor, "World", island, true, true);
 			SaveIslandWorld(editor, *world.World, IslandWorldPath);
 			const OpenSceneId islandId = editor.GetActiveSceneId();
@@ -512,7 +587,8 @@ namespace Engine {
 				CHECK(FindIslandViewerCodes(*report).empty());
 			}
 
-			// Edits Harbour's Viewer through `change`, then validates the island with the scene scope: the viewer codes it reports.
+			// Edits Harbour's Viewer through `change`, then validates the island with the scene scope: the viewer codes it reports,
+			// each checked to name Harbour and to be unfixable.
 			const auto editHarbour = [&editor, &harbourId, islandId, viewer = harbour.Viewer](auto change)
 			{
 				REQUIRE(editor.ActivateScene(*harbourId).has_value());
@@ -522,10 +598,18 @@ namespace Engine {
 					REQUIRE(edit.Commit().has_value());
 				}
 				REQUIRE(editor.ActivateScene(islandId).has_value());
-				const Result<ValidationReport> report = ProjectValidator::Validate(editor, ValidationScope::Scene);
-				REQUIRE_MESSAGE(report.has_value(), (report ? "" : report.error().ToString()));
-				INFO(DescribeSubSceneDiagnostics(*report));
-				return FindIslandViewerCodes(*report);
+				const ValidationReport report = ValidateIsland(editor, ValidationScope::Scene);
+				INFO(DescribeSubSceneDiagnostics(report));
+				for (const std::string_view code : { SceneNoPrimaryCameraCode, AudioNoListenerCode })
+				{
+					for (const ProjectDiagnostic& diagnostic : FindIslandDiagnostics(report, code))
+					{
+						CHECK_FALSE(diagnostic.AutoFixable);
+						CHECK(diagnostic.Message.contains(IslandHarbourPath));
+						CHECK_FALSE(diagnostic.Message.contains(IslandWorldPath));
+					}
+				}
+				return FindIslandViewerCodes(report);
 			};
 			CHECK(editHarbour([](Entity viewer)
 			{
@@ -536,6 +620,10 @@ namespace Engine {
 			{
 				viewer.RemoveComponent<AudioListenerComponent>();
 			}) == std::set<std::string>{ std::string(SceneNoPrimaryCameraCode), std::string(AudioNoListenerCode) });
+			// The fix leaves the island's EditCam as it is: making it Primary would not give Harbour a view.
+			const Result<FixReport> fixed = ProjectValidator::Fix(editor, ValidationScope::Scene, FixSelection{ .All = true });
+			REQUIRE_MESSAGE(fixed.has_value(), (fixed ? "" : fixed.error().ToString()));
+			CHECK_FALSE(editor.GetScene().FindEntityByPath("/EditCam").GetComponent<CameraComponent>().Primary);
 		}
 
 		// ADR 0079 decision 1 item 2, the kept case: a scene that no world's anchor names is validated as a scene on its own. World
@@ -559,6 +647,224 @@ namespace Engine {
 				CHECK(FindIslandViewerCodes(*report) == std::set<std::string>{ std::string(SceneNoPrimaryCameraCode), std::string(AudioNoListenerCode) });
 				CHECK(FindIslandSites(*report, EntityDanglingReferenceCode) == std::set<IslandSite>{ { follower.ToString(), "ValidatorTarget", "Target" } });
 			}
+		}
+
+		// The p11s-validate review's finding 2: an island checked from its file, with no tab holding it, and from a tab that is
+		// not the addressed scene, the two paths Skerries' 242 warnings came from (S06: islands on disk, a project-scope
+		// project_validate, the world open). The island, saved with its Follower naming World's Viewer and its Stray naming no
+		// entity, is replaced in its tab by an empty scene: the project scope reads it from its file and reports only the
+		// Stray's reference, not fixable there. Opened again in a tab of its own while the empty scene stays addressed, it
+		// reports the same.
+		TEST_CASE("ProjectValidator: an island read from its file or from another tab is validated against its worlds")
+		{
+			Test::EditorTestFixture fixture("ValidatorIslandScopes", {}, &Test::RegisterValidatorTestTypes);
+			const AssetHandle island = OpenIslandScene(fixture);
+			EditorContext& editor = fixture.GetEditor();
+			const IslandWorldScene world = MakeIslandWorld(editor, "World", island, true, true);
+			SaveIslandWorld(editor, *world.World, IslandWorldPath);
+			const UUID follower = AddIslandReference(editor, "Follower", world.Viewer);
+			const UUID stray = AddIslandReference(editor, "Stray", UUID(0xffffffffffffff01ull));
+			SaveIslandWorld(editor, editor.GetScene(), IslandScenePath);
+
+			// The island's dangling references with the project scope, each checked unfixable.
+			const auto findDangling = [&editor]()
+			{
+				const ValidationReport report = ValidateIsland(editor, ValidationScope::Project);
+				INFO(DescribeSubSceneDiagnostics(report));
+				for (const ProjectDiagnostic& diagnostic : FindIslandDiagnostics(report, EntityDanglingReferenceCode))
+					CHECK_FALSE(diagnostic.AutoFixable);
+				return FindIslandSites(report, EntityDanglingReferenceCode);
+			};
+			const std::set<IslandSite> strayOnly{ { stray.ToString(), "ValidatorTarget", "Target" } };
+			const Result<VfsPath> islandPath = VfsPath::Create("project", IslandScenePath);
+			const Result<VfsPath> otherPath = VfsPath::Create("project", "Assets/Scenes/Other.scene");
+			REQUIRE(islandPath.has_value());
+			REQUIRE(otherPath.has_value());
+			editor.SetScene(editor.CreateScene("Other"), *otherPath, true);
+			REQUIRE(editor.FindOpenScene(*islandPath) == NoOpenScene);
+			CHECK(findDangling() == strayOnly);
+
+			const OpenSceneId otherId = editor.GetActiveSceneId();
+			Scope<Scene> reopened = editor.CreateScene("Island");
+			LoadReport report;
+			const Status loaded = SceneSerializer::LoadFromFile(*reopened, editor.GetVfs(), *islandPath, LoadOptions{}, report);
+			REQUIRE_MESSAGE(loaded.has_value(), (loaded ? "" : loaded.error().ToString()));
+			REQUIRE(reopened->FindEntityByID(follower).IsValid());
+			REQUIRE(editor.AddScene(std::move(reopened), *islandPath).has_value());
+			REQUIRE(editor.ActivateScene(otherId).has_value());
+			CHECK(findDangling() == strayOnly);
+		}
+
+		// The p11s-validate review's finding 1 and the lead's decision 1: a file that cannot be read never makes an island read as
+		// unnamed. Broken.scene's text names a SubScene but does not parse: while it cannot be read, the fix clears no island's
+		// unresolved reference, so the island's Stray, which names no entity, is reported unfixable, naming Broken.scene, which is
+		// reported in its own right, once, with either scope. Then World, the island's one world, is broken too, its text still
+		// holding the island's handle: World is an unreadable world of the island, so the Follower's reference to World's Viewer
+		// is reported unfixable, naming World, and the fix leaves both references.
+		TEST_CASE("ProjectValidator: an island's reference to a world that cannot be read is reported and the fix leaves it")
+		{
+			Test::EditorTestFixture fixture("ValidatorIslandUnreadable", {}, &Test::RegisterValidatorTestTypes);
+			const AssetHandle island = OpenIslandScene(fixture);
+			EditorContext& editor = fixture.GetEditor();
+			const IslandWorldScene world = MakeIslandWorld(editor, "World", island, true, true);
+			SaveIslandWorld(editor, *world.World, IslandWorldPath);
+			const UUID follower = AddIslandReference(editor, "Follower", world.Viewer);
+			const UUID missing(0xffffffffffffff01ull);
+			const UUID stray = AddIslandReference(editor, "Stray", missing);
+			const IslandWorldScene broken = MakeIslandWorld(editor, "Broken", WriteOtherScene(editor), true, true);
+			SaveIslandWorld(editor, *broken.World, IslandBrokenPath);
+			BreakIslandFile(editor, IslandBrokenPath);
+
+			// Validates with `scope`: the island's dangling references, each checked unfixable and naming `named`; Broken.scene's
+			// ASSET_IMPORT_FAILED checked reported once.
+			const auto findDangling = [&editor](ValidationScope scope, std::string_view named)
+			{
+				const ValidationReport report = ValidateIsland(editor, scope);
+				INFO(DescribeSubSceneDiagnostics(report));
+				for (const ProjectDiagnostic& diagnostic : FindIslandDiagnostics(report, EntityDanglingReferenceCode))
+				{
+					CHECK_FALSE(diagnostic.AutoFixable);
+					CHECK(diagnostic.Message.contains(named));
+				}
+				CHECK(std::ranges::count_if(report.Diagnostics, [](const ProjectDiagnostic& diagnostic)
+				{
+					return diagnostic.Code == AssetImportFailedCode && diagnostic.File == IslandBrokenPath;
+				}) == 1);
+				return FindIslandSites(report, EntityDanglingReferenceCode);
+			};
+			const IslandSite strayTarget{ stray.ToString(), "ValidatorTarget", "Target" };
+			const IslandSite followerTarget{ follower.ToString(), "ValidatorTarget", "Target" };
+			for (const ValidationScope scope : { ValidationScope::Scene, ValidationScope::Project })
+				CHECK(findDangling(scope, IslandBrokenPath) == std::set<IslandSite>{ strayTarget });
+
+			// World is a registered scene asset, so the editor's import of the changed file reports it too.
+			const Test::ExpectLog worldImport(LogLevel::Error, IslandWorldPath);
+			BreakIslandFile(editor, IslandWorldPath);
+			for (const ValidationScope scope : { ValidationScope::Scene, ValidationScope::Project })
+				CHECK(findDangling(scope, IslandWorldPath) == std::set<IslandSite>{ strayTarget, followerTarget });
+			const Result<FixReport> fixed = ProjectValidator::Fix(editor, ValidationScope::Scene, FixSelection{ .All = true });
+			REQUIRE_MESSAGE(fixed.has_value(), (fixed ? "" : fixed.error().ToString()));
+			CHECK(ReadIslandReference(editor, follower) == world.Viewer);
+			CHECK(ReadIslandReference(editor, stray) == missing);
+		}
+
+		// The p11s-validate review's follow-up 2: a prefab asset that holds a SubScene anchor is a world of the island it names,
+		// which a session may place in any scene, so its entities are not known. World, a scene file, names the island and
+		// holds the Viewer the Follower names, so that reference resolves; the Stray's, which no known world holds, is reported
+		// and never fixable while the prefab names the island, naming the prefab.
+		TEST_CASE("ProjectValidator: an island that a prefab's anchor names keeps its unresolved references unfixable")
+		{
+			Test::EditorTestFixture fixture("ValidatorIslandPrefab", {}, &Test::RegisterValidatorTestTypes);
+			const AssetHandle island = OpenIslandScene(fixture);
+			EditorContext& editor = fixture.GetEditor();
+			const IslandWorldScene world = MakeIslandWorld(editor, "World", island, true, true);
+			SaveIslandWorld(editor, *world.World, IslandWorldPath);
+			const UUID follower = AddIslandReference(editor, "Follower", world.Viewer);
+			const UUID missing(0xffffffffffffff01ull);
+			const UUID stray = AddIslandReference(editor, "Stray", missing);
+			const std::string prefab = std::format(R"({{
+	"Format": "Prefab",
+	"Version": 1,
+	"Name": "Ferry",
+	"Root": "e000000000000301",
+	"ComponentVersions": {{
+		"Transform": 1,
+		"SubScene": 1
+	}},
+	"Entities": [
+		{{
+			"ID": "e000000000000301",
+			"Name": "Ferry",
+			"Parent": null,
+			"Active": true,
+			"Tags": [],
+			"Components": {{
+				"Transform": {{
+					"Translation": [0, 0, 0],
+					"Rotation": [0, 0, 0, 1],
+					"Scale": [1, 1, 1]
+				}},
+				"SubScene": {{
+					"Scene": "{}"
+				}}
+			}}
+		}}
+	]
+}}
+)",
+				island.ToString());
+			const Result<VfsPath> prefabFile = VfsPath::Create("project", IslandPrefabPath);
+			REQUIRE(prefabFile.has_value());
+			REQUIRE(editor.WriteProjectFile(*prefabFile, std::as_bytes(std::span(prefab.data(), prefab.size()))).has_value());
+
+			for (const ValidationScope scope : { ValidationScope::Scene, ValidationScope::Project })
+			{
+				const ValidationReport report = ValidateIsland(editor, scope);
+				INFO(DescribeSubSceneDiagnostics(report));
+				CHECK(FindIslandSites(report, EntityDanglingReferenceCode) == std::set<IslandSite>{ { stray.ToString(), "ValidatorTarget", "Target" } });
+				for (const ProjectDiagnostic& diagnostic : FindIslandDiagnostics(report, EntityDanglingReferenceCode))
+				{
+					CHECK_FALSE(diagnostic.AutoFixable);
+					CHECK(diagnostic.Message.contains(IslandPrefabPath));
+				}
+			}
+			const Result<FixReport> fixed = ProjectValidator::Fix(editor, ValidationScope::Scene, FixSelection{ .All = true });
+			REQUIRE_MESSAGE(fixed.has_value(), (fixed ? "" : fixed.error().ToString()));
+			CHECK(ReadIslandReference(editor, stray) == missing);
+			CHECK(ReadIslandReference(editor, follower) == world.Viewer);
+		}
+
+		// The p11s-validate review's follow-up 1: an island's Buoyancy whose Water names a water of the world that places it floats
+		// there, so PHYSICS_BUOYANCY_INVALID resolves its Water against the worlds that name the island, by the references' rule.
+		// The Boat's Water is World's Sea: valid, with either scope. Harbour, which names the island and has no Sea, brings the
+		// report back, naming Harbour; Harbour broken, unreadable, keeps it, naming Harbour; it is never fixable.
+		TEST_CASE("ProjectValidator: an island's Buoyancy whose Water is a water of every world that names it is valid")
+		{
+			Test::EditorTestFixture fixture("ValidatorIslandBuoyancy");
+			const AssetHandle island = OpenIslandScene(fixture);
+			EditorContext& editor = fixture.GetEditor();
+			IslandWorldScene world = MakeIslandWorld(editor, "World", island, true, true);
+			const Entity seaEntity = world.World->CreateEntity("Sea");
+			seaEntity.AddComponent<WaterComponent>();
+			const UUID sea = seaEntity.GetUUID();
+			SaveIslandWorld(editor, *world.World, IslandWorldPath);
+			{
+				SceneEdit edit(editor, "Boat");
+				const Entity boat = editor.GetScene().CreateEntity("Boat");
+				boat.AddComponent<RigidBodyComponent>();
+				boat.AddComponent<BoxColliderComponent>();
+				BuoyancyComponent buoyancy;
+				buoyancy.Water = sea;
+				boat.AddComponent<BuoyancyComponent>(buoyancy);
+				REQUIRE(edit.Commit().has_value());
+			}
+
+			// The island's PHYSICS_BUOYANCY_INVALID findings on Buoyancy.Water with `scope`, each checked unfixable and, with `named`,
+			// naming it.
+			const auto findWater = [&editor](ValidationScope scope, std::string_view named)
+			{
+				const ValidationReport report = ValidateIsland(editor, scope);
+				INFO(DescribeSubSceneDiagnostics(report));
+				size_t found = 0;
+				for (const ProjectDiagnostic& diagnostic : FindIslandDiagnostics(report, PhysicsBuoyancyInvalidCode))
+				{
+					if (diagnostic.Component != "Buoyancy" || diagnostic.Field != "Water")
+						continue;
+					++found;
+					CHECK_FALSE(diagnostic.AutoFixable);
+					CHECK(diagnostic.Message.contains(named));
+				}
+				return found;
+			};
+			for (const ValidationScope scope : { ValidationScope::Scene, ValidationScope::Project })
+				CHECK(findWater(scope, "") == 0);
+			const IslandWorldScene harbour = MakeIslandWorld(editor, "Harbour", island, true, true);
+			SaveIslandWorld(editor, *harbour.World, IslandHarbourPath);
+			for (const ValidationScope scope : { ValidationScope::Scene, ValidationScope::Project })
+				CHECK(findWater(scope, IslandHarbourPath) == 1);
+			BreakIslandFile(editor, IslandHarbourPath);
+			for (const ValidationScope scope : { ValidationScope::Scene, ValidationScope::Project })
+				CHECK(findWater(scope, IslandHarbourPath) == 1);
 		}
 	}
 

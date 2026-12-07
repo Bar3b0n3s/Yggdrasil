@@ -50,7 +50,9 @@ An archipelago sailed without a loading screen is one world scene with island sc
   no `SubScene` (`SUBSCENE_NESTED`). Its entity references may name world entities (the player, the HUD), which a
   placement keeps: `project_validate` checks an island with the worlds whose anchors name it, so such a reference is
   not dangling and its fix leaves it, and the island needs no camera or listener of its own when each of those worlds
-  has one.
+  has one. An anchor in a prefab asset names its island too, but the scene a session places the prefab in is not known,
+  so the island's unresolved references are never fixed and its camera and listener reports stay; a world file that
+  cannot be read keeps every island's unresolved references from being fixed until it is corrected.
 - **The silhouette** is the anchor's `Proxy`, a world entity disabled while the island is loaded: a far model, or a beacon
   that must stay visible at night (an emissive mesh, a camera `FarClip` of a few kilometres, `Fog.MaxOpacity` below 1).
 - **Editing one island among its neighbours:** `viewport.setOptions {worldContext: "Assets/Scenes/World.scene"}` (the
