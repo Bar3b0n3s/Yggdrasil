@@ -3336,6 +3336,138 @@
 			},
 			"additionalProperties": false
 		},
+		"Trail": {
+			"description": "Draws a ribbon behind the entity from the positions it recorded, unlit and fogged, after the particles: width and colour over its age or length, a texture along it, facing the camera or lying on a surface. Presentation only, like particles.",
+			"type": "object",
+			"properties": {
+				"Emitting": {
+					"description": "Whether the trail records new points; its recorded points age out either way.",
+					"type": "boolean"
+				},
+				"Lifetime": {
+					"description": "How long a point lives on the world's clock, in seconds.",
+					"type": "number",
+					"minimum": 0.01,
+					"maximum": 60
+				},
+				"Spacing": {
+					"description": "Whether a new point is recorded by the distance moved or by the time passed since the last.",
+					"enum": ["Distance", "Time"]
+				},
+				"Interval": {
+					"description": "The distance in metres (Distance) or the time in seconds (Time) between points; 0 records one every tick.",
+					"type": "number",
+					"minimum": 0,
+					"maximum": 100
+				},
+				"MaxPoints": {
+					"description": "The most points held; past it the oldest drops.",
+					"type": "integer",
+					"minimum": 2,
+					"maximum": 1024
+				},
+				"Width": {
+					"description": "The ribbon's width in metres, which WidthKeys scale along it.",
+					"type": "number",
+					"minimum": 0.001,
+					"maximum": 100
+				},
+				"WidthKeys": {
+					"description": "At most eight factors of Width along the trail, in ascending Time (by CurveAxis), interpolated linearly; empty keeps Width.",
+					"type": "array",
+					"items": {
+						"$ref": "#/$defs/ParticleSizeKey"
+					}
+				},
+				"Color": {
+					"description": "The ribbon's linear colour with opacity in the fourth component.",
+					"type": "array",
+					"prefixItems": [
+						{
+							"type": "number",
+							"minimum": 0,
+							"maximum": 1
+						},
+						{
+							"type": "number",
+							"minimum": 0,
+							"maximum": 1
+						},
+						{
+							"type": "number",
+							"minimum": 0,
+							"maximum": 1
+						},
+						{
+							"type": "number",
+							"minimum": 0,
+							"maximum": 1
+						}
+					],
+					"minItems": 4,
+					"maxItems": 4
+				},
+				"ColorKeys": {
+					"description": "At most eight colours multiplying Color along the trail, in ascending Time (by CurveAxis), interpolated linearly; empty keeps Color.",
+					"type": "array",
+					"items": {
+						"$ref": "#/$defs/ParticleColorKey"
+					}
+				},
+				"CurveAxis": {
+					"description": "Whether the keys' Time is a point's age over Lifetime or its distance from the head over the trail's length.",
+					"enum": ["Age", "Length"]
+				},
+				"Intensity": {
+					"description": "Multiplies the colour (not its opacity), so above 1 the ribbon is brighter than white and blooms.",
+					"type": "number",
+					"minimum": 0,
+					"maximum": 100
+				},
+				"Texture": {
+					"description": "The ribbon's texture, its U across and V along the trail; null draws it white.",
+					"type": ["string", "null"],
+					"pattern": "^([0-9a-fA-F]{16}|Assets/.+|engine://.+)$",
+					"x-assetType": "Texture"
+				},
+				"TextureMode": {
+					"description": "Whether the texture stretches once over the trail or repeats every TileLength metres.",
+					"enum": ["Stretch", "Tile"]
+				},
+				"TileLength": {
+					"description": "The length one repeat of the texture covers with Tile, in metres.",
+					"type": "number",
+					"minimum": 0.01,
+					"maximum": 100
+				},
+				"Alignment": {
+					"description": "Whether the ribbon faces the camera or lies flat across SurfaceNormal.",
+					"enum": ["Camera", "Surface"]
+				},
+				"SurfaceNormal": {
+					"description": "The world-space normal of the plane a Surface ribbon lies in (up for a wake); not zero.",
+					"type": "array",
+					"prefixItems": [
+						{
+							"type": "number"
+						},
+						{
+							"type": "number"
+						},
+						{
+							"type": "number"
+						}
+					],
+					"minItems": 3,
+					"maxItems": 3
+				},
+				"Blend": {
+					"description": "How the ribbon is blended into the image.",
+					"enum": ["Alpha", "Additive"]
+				}
+			},
+			"additionalProperties": false
+		},
 		"IrradianceVolume": {
 			"description": "A box of baked irradiance probes that lights the diffuse surfaces inside it with the light their surroundings bounce; lighting.bake bakes it.",
 			"type": "object",
@@ -4996,6 +5128,212 @@
 			},
 			"additionalProperties": false
 		},
+		"Decal": {
+			"description": "Projects a Material onto the meshes and terrains inside a box below the entity (along its -Y), fading by angle and distance; receivers tagged NoDecals, and their children, take none. Presentation only.",
+			"type": "object",
+			"properties": {
+				"Material": {
+					"description": "The material projected: its base colour and alpha, normal, roughness, metallic and emission, with its factors and UV transform; a Mask material cuts at its AlphaCutoff. Null draws nothing.",
+					"type": ["string", "null"],
+					"pattern": "^([0-9a-fA-F]{16}|Assets/.+|engine://.+)$",
+					"x-assetType": "Material"
+				},
+				"Size": {
+					"description": "The box in metres before the entity's scale: X and Z across the surface, Y the projection depth along the entity's -Y.",
+					"type": "array",
+					"prefixItems": [
+						{
+							"type": "number",
+							"minimum": 0.01,
+							"maximum": 1000
+						},
+						{
+							"type": "number",
+							"minimum": 0.01,
+							"maximum": 1000
+						},
+						{
+							"type": "number",
+							"minimum": 0.01,
+							"maximum": 1000
+						}
+					],
+					"minItems": 3,
+					"maxItems": 3
+				},
+				"Opacity": {
+					"description": "Multiplies the material's alpha.",
+					"type": "number",
+					"minimum": 0,
+					"maximum": 1
+				},
+				"AngleFadeStart": {
+					"description": "The angle between a surface's normal and the projection's reverse (the entity's +Y) at which the decal starts to fade, in degrees; at most AngleFadeEnd.",
+					"type": "number",
+					"minimum": 0,
+					"maximum": 90
+				},
+				"AngleFadeEnd": {
+					"description": "The angle at and past which the decal is gone, in degrees.",
+					"type": "number",
+					"minimum": 0,
+					"maximum": 90
+				},
+				"FadeDistanceStart": {
+					"description": "The camera distance at which the decal starts to fade, in metres; at most FadeDistanceEnd (both 0: no distance fade).",
+					"type": "number",
+					"minimum": 0,
+					"maximum": 100000
+				},
+				"FadeDistanceEnd": {
+					"description": "The camera distance at and past which the decal is gone, in metres; 0 with Start 0: no distance fade.",
+					"type": "number",
+					"minimum": 0,
+					"maximum": 100000
+				},
+				"SortOrder": {
+					"description": "The order overlapping decals blend in: higher blends later (on top); ties by entity, then placement.",
+					"type": "integer",
+					"minimum": -1000,
+					"maximum": 1000
+				},
+				"AffectBaseColor": {
+					"description": "Whether the decal blends its material's base colour into the surface's.",
+					"type": "boolean"
+				},
+				"AffectNormal": {
+					"description": "Whether the decal blends its material's normal map into the surface's normal.",
+					"type": "boolean"
+				},
+				"AffectRoughness": {
+					"description": "Whether the decal blends its material's roughness and metallic into the surface's.",
+					"type": "boolean"
+				},
+				"AffectEmissive": {
+					"description": "Whether the decal adds its material's emission to the surface.",
+					"type": "boolean"
+				}
+			},
+			"additionalProperties": false
+		},
+		"DecalSet": {
+			"description": "A ring of decals of one Material that scripts place at run time (DecalSet:Place) for tracks and footprints: past Capacity the oldest is recycled, each fades in and out by its age on the world's clock. Presentation only: the placements are never saved or hashed.",
+			"type": "object",
+			"properties": {
+				"Material": {
+					"description": "The material every placement projects, as a Decal's. Null draws nothing.",
+					"type": ["string", "null"],
+					"pattern": "^([0-9a-fA-F]{16}|Assets/.+|engine://.+)$",
+					"x-assetType": "Material"
+				},
+				"Capacity": {
+					"description": "The most placements held; a placement past it recycles the oldest.",
+					"type": "integer",
+					"minimum": 1,
+					"maximum": 4096
+				},
+				"Size": {
+					"description": "The box of a placement that names none, in metres: X and Z across the surface, Y the projection depth.",
+					"type": "array",
+					"prefixItems": [
+						{
+							"type": "number",
+							"minimum": 0.01,
+							"maximum": 1000
+						},
+						{
+							"type": "number",
+							"minimum": 0.01,
+							"maximum": 1000
+						},
+						{
+							"type": "number",
+							"minimum": 0.01,
+							"maximum": 1000
+						}
+					],
+					"minItems": 3,
+					"maxItems": 3
+				},
+				"Opacity": {
+					"description": "Multiplies every placement's opacity.",
+					"type": "number",
+					"minimum": 0,
+					"maximum": 1
+				},
+				"Lifetime": {
+					"description": "How long a placement lives on the world's clock, in seconds; 0 keeps it until recycled or cleared.",
+					"type": "number",
+					"minimum": 0,
+					"maximum": 3600
+				},
+				"FadeInTime": {
+					"description": "How long a new placement takes to fade in, in seconds.",
+					"type": "number",
+					"minimum": 0,
+					"maximum": 60
+				},
+				"FadeOutTime": {
+					"description": "How long a placement fades out before its Lifetime ends, in seconds.",
+					"type": "number",
+					"minimum": 0,
+					"maximum": 60
+				},
+				"RecycleFade": {
+					"description": "The oldest share of a full ring that fades out by rank, so the placement the next one recycles is already invisible; 0 fades none.",
+					"type": "number",
+					"minimum": 0,
+					"maximum": 1
+				},
+				"AngleFadeStart": {
+					"description": "The angle between a surface's normal and the projection's reverse (the entity's +Y) at which the decal starts to fade, in degrees; at most AngleFadeEnd.",
+					"type": "number",
+					"minimum": 0,
+					"maximum": 90
+				},
+				"AngleFadeEnd": {
+					"description": "The angle at and past which the decal is gone, in degrees.",
+					"type": "number",
+					"minimum": 0,
+					"maximum": 90
+				},
+				"FadeDistanceStart": {
+					"description": "The camera distance at which the decal starts to fade, in metres; at most FadeDistanceEnd (both 0: no distance fade).",
+					"type": "number",
+					"minimum": 0,
+					"maximum": 100000
+				},
+				"FadeDistanceEnd": {
+					"description": "The camera distance at and past which the decal is gone, in metres; 0 with Start 0: no distance fade.",
+					"type": "number",
+					"minimum": 0,
+					"maximum": 100000
+				},
+				"SortOrder": {
+					"description": "The order overlapping decals blend in: higher blends later (on top); ties by entity, then placement.",
+					"type": "integer",
+					"minimum": -1000,
+					"maximum": 1000
+				},
+				"AffectBaseColor": {
+					"description": "Whether the decal blends its material's base colour into the surface's.",
+					"type": "boolean"
+				},
+				"AffectNormal": {
+					"description": "Whether the decal blends its material's normal map into the surface's normal.",
+					"type": "boolean"
+				},
+				"AffectRoughness": {
+					"description": "Whether the decal blends its material's roughness and metallic into the surface's.",
+					"type": "boolean"
+				},
+				"AffectEmissive": {
+					"description": "Whether the decal adds its material's emission to the surface.",
+					"type": "boolean"
+				}
+			},
+			"additionalProperties": false
+		},
 		"PrefabOverride": {
 			"description": "One recorded difference between an outermost prefab instance and its prefab.",
 			"type": "object",
@@ -6233,6 +6571,9 @@
 						"ParticleLook": {
 							"$ref": "#/$defs/ParticleLook"
 						},
+						"Trail": {
+							"$ref": "#/$defs/Trail"
+						},
 						"IrradianceVolume": {
 							"$ref": "#/$defs/IrradianceVolume"
 						},
@@ -6295,6 +6636,12 @@
 						},
 						"Buoyancy": {
 							"$ref": "#/$defs/Buoyancy"
+						},
+						"Decal": {
+							"$ref": "#/$defs/Decal"
+						},
+						"DecalSet": {
+							"$ref": "#/$defs/DecalSet"
 						}
 					},
 					"additionalProperties": true

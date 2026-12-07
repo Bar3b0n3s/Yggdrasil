@@ -1095,6 +1095,7 @@ namespace Engine {
 			uint32_t LayerMask = DefaultRenderLayerMask;
 			std::vector<Ref<const RenderStaticCell>> Cells{};
 			bool IsUsed = false;
+			bool ReceiveDecals = true; // M59 (Docs/Decisions/0080-m59-decals-and-trails.md decision 3D): the item's, every cell item's
 		};
 
 		// M49 (Docs/Decisions/0068-m49-scatter.md decision 3F): one foliage mirror, or the remembered failure of its (handle,
@@ -2007,7 +2008,7 @@ namespace Engine {
 		const auto build = std::ranges::find_if(builds, [&item](const FoliageCellsEntry& cells)
 		{
 			return cells.Entity == item.Entity && std::memcmp(&cells.World, &item.World, sizeof(glm::mat4)) == 0 && cells.Layers == item.Layers
-				&& cells.LayerMask == item.LayerMask;
+				&& cells.LayerMask == item.LayerMask && cells.ReceiveDecals == item.ReceiveDecals;
 		});
 		if (build != builds.end())
 		{
@@ -2019,6 +2020,7 @@ namespace Engine {
 		made.World = item.World;
 		made.Layers = item.Layers;
 		made.LayerMask = item.LayerMask;
+		made.ReceiveDecals = item.ReceiveDecals; // M59
 		made.Cells = BuildFoliageCells(item, *mirror->Data, mirror->Cells, state.NextFoliageCellVersion);
 		state.NextFoliageCellVersion += made.Cells.size();
 		made.IsUsed = true;

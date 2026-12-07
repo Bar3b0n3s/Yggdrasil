@@ -36,7 +36,8 @@
 //     (RenderSnapshot::Waters), as the fog is: the sea is out of probe bakes, and a bake under water sees the seabed dry. M52
 //     (Docs/Decisions/0071-m52-camera-targets-and-render-layers.md decision 3K): the UI is out, so are its texture views
 //     (RenderSnapshot::TextureViews), and every face draws the layers of the snapshot's camera (CameraData::LayerMask; a
-//     lighting bake's is its scene's primary camera's).
+//     lighting bake's is its scene's primary camera's). M59 (Docs/Decisions/0080-m59-decals-and-trails.md decision 3D): no
+//     decals and no trails (RenderSnapshot::Decals, Trails and TrailPoints).
 //   - Deterministic for a device class, as the environment bake is (no temporal noise, no atomics deciding a sum or an
 //     order): two captures of one snapshot give equal texels, and the CPU steps below are pure with IEEE-exact operations,
 //     sqrt and DetMath only, so two bakes of one scene write byte-identical files (the acceptance "two probe bakes are

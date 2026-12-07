@@ -17,7 +17,8 @@
 // M26's components go in categories of their own after Animation, Particles, Probes and Terrain in that order): the
 // ParticleEmitter, whose presentation-only simulation the Particles frame phase advances (Scene/ParticleSystem.h), then
 // M33's ParticleLook (Docs/Decisions/0048-m33-particle-look.md decision 1; ADR 0042's phase-5 ledger, the ParticleEmitter
-// row), how the emitter's particles look, in a component of its own so the emitter stays version 1.
+// row), how the emitter's particles look, in a component of its own so the emitter stays version 1, then M59's Trail
+// (Docs/Decisions/0080-m59-decals-and-trails.md decision 3A; ADR 0060's phase 11 ledger), a ribbon the same phase records.
 
 namespace Engine {
 
@@ -89,6 +90,26 @@ namespace Engine {
 		{
 			OrderRange(look.StartRotation);
 			OrderRange(look.Spin);
+		}
+
+		// M59 (Docs/Decisions/0080-m59-decals-and-trails.md decision 3A): a trail's keys are curves like an emitter's, and a
+		// Surface ribbon needs a plane: SurfaceNormal not zero (its length in double, so no finite vector overflows).
+		static void ValidateTrail(const TrailComponent& trail, ValidationContext& context)
+		{
+			CheckCurve(trail.WidthKeys, "WidthKeys", context);
+			CheckCurve(trail.ColorKeys, "ColorKeys", context);
+			const glm::dvec3 normal(trail.SurfaceNormal);
+			if (!(glm::dot(normal, normal) > 0.0))
+				context.Error("SurfaceNormal", "must not be zero: it names the plane a Surface ribbon lies in");
+		}
+
+		static void MakeTrailValid(TrailComponent& trail, Random& /*random*/)
+		{
+			MakeCurveValid(trail.WidthKeys);
+			MakeCurveValid(trail.ColorKeys);
+			const glm::dvec3 normal(trail.SurfaceNormal);
+			if (!(glm::dot(normal, normal) > 0.0))
+				trail.SurfaceNormal = glm::vec3(0.0f, 1.0f, 0.0f);
 		}
 
 	}
@@ -212,6 +233,57 @@ namespace Engine {
 				{ .Min = 0.0, .Max = static_cast<double>(MaxParticleIntensity) })
 			.Validate(&Utils::ValidateParticleLook)
 			.Generate(&Utils::MakeParticleLookValid);
+
+		// M59 (Docs/Decisions/0080-m59-decals-and-trails.md decision 3A; ADR 0060's phase 11 ledger: after the ParticleLook).
+		registry.Enum<TrailSpacing>("TrailSpacing", "When a Trail records a new point.")
+			.Entry(TrailSpacing::Distance, "Distance", "Once its entity is Interval metres from the last point.")
+			.Entry(TrailSpacing::Time, "Time", "Interval seconds after the last point.");
+
+		registry.Enum<TrailCurveAxis>("TrailCurveAxis", "What a Trail's width and colour keys' Time measures.")
+			.Entry(TrailCurveAxis::Age, "Age", "A point's age over the trail's Lifetime: 0 new, 1 dying.")
+			.Entry(TrailCurveAxis::Length, "Length", "A point's distance from the head over the trail's length: 0 the head, 1 the tail.");
+
+		registry.Enum<TrailTextureMode>("TrailTextureMode", "How a Trail's texture runs along it.")
+			.Entry(TrailTextureMode::Stretch, "Stretch", "Once over the whole trail, head to tail.")
+			.Entry(TrailTextureMode::Tile, "Tile", "Repeating every TileLength metres from the head.");
+
+		registry.Enum<TrailAlignment>("TrailAlignment", "How a Trail's ribbon is laid.")
+			.Entry(TrailAlignment::Camera, "Camera", "Each segment's width across the view direction, facing the camera.")
+			.Entry(TrailAlignment::Surface, "Surface", "Each segment's width across SurfaceNormal, lying flat on that plane, as a wake on water.");
+
+		RegisterComponent<TrailComponent>(registry, "Trail",
+			"Draws a ribbon behind the entity from the positions it recorded, unlit and fogged, after the particles: width and colour over "
+			"its age or length, a texture along it, facing the camera or lying on a surface. Presentation only, like particles.")
+			.Category("Particles")
+			.Version(1)
+			.Requires<TransformComponent>()
+			.Field("Emitting", &TrailComponent::Emitting, "Whether the trail records new points; its recorded points age out either way.")
+			.Field("Lifetime", &TrailComponent::Lifetime, "How long a point lives on the world's clock, in seconds.",
+				{ .Min = static_cast<double>(MinTrailLifetime), .Max = static_cast<double>(MaxTrailLifetime), .Unit = "s" })
+			.Field("Spacing", &TrailComponent::Spacing, "Whether a new point is recorded by the distance moved or by the time passed since the last.")
+			.Field("Interval", &TrailComponent::Interval, "The distance in metres (Distance) or the time in seconds (Time) between points; 0 records one every tick.",
+				{ .Min = 0.0, .Max = static_cast<double>(MaxTrailInterval) })
+			.Field("MaxPoints", &TrailComponent::MaxPoints, "The most points held; past it the oldest drops.",
+				{ .Min = static_cast<double>(MinTrailPoints), .Max = static_cast<double>(MaxTrailPoints) })
+			.Field("Width", &TrailComponent::Width, "The ribbon's width in metres, which WidthKeys scale along it.",
+				{ .Min = static_cast<double>(MinTrailWidth), .Max = static_cast<double>(MaxTrailWidth), .Unit = "m" })
+			.Field("WidthKeys", &TrailComponent::WidthKeys,
+				"At most eight factors of Width along the trail, in ascending Time (by CurveAxis), interpolated linearly; empty keeps Width.")
+			.ColorField("Color", &TrailComponent::Color, "The ribbon's linear colour with opacity in the fourth component.", { .Min = 0.0, .Max = 1.0 })
+			.Field("ColorKeys", &TrailComponent::ColorKeys,
+				"At most eight colours multiplying Color along the trail, in ascending Time (by CurveAxis), interpolated linearly; empty keeps Color.")
+			.Field("CurveAxis", &TrailComponent::CurveAxis, "Whether the keys' Time is a point's age over Lifetime or its distance from the head over the trail's length.")
+			.Field("Intensity", &TrailComponent::Intensity, "Multiplies the colour (not its opacity), so above 1 the ribbon is brighter than white and blooms.",
+				{ .Min = 0.0, .Max = static_cast<double>(MaxTrailIntensity) })
+			.Field("Texture", &TrailComponent::Texture, "The ribbon's texture, its U across and V along the trail; null draws it white.")
+			.Field("TextureMode", &TrailComponent::TextureMode, "Whether the texture stretches once over the trail or repeats every TileLength metres.")
+			.Field("TileLength", &TrailComponent::TileLength, "The length one repeat of the texture covers with Tile, in metres.",
+				{ .Min = static_cast<double>(MinTrailTileLength), .Max = static_cast<double>(MaxTrailTileLength), .Unit = "m" })
+			.Field("Alignment", &TrailComponent::Alignment, "Whether the ribbon faces the camera or lies flat across SurfaceNormal.")
+			.Field("SurfaceNormal", &TrailComponent::SurfaceNormal, "The world-space normal of the plane a Surface ribbon lies in (up for a wake); not zero.")
+			.Field("Blend", &TrailComponent::Blend, "How the ribbon is blended into the image.")
+			.Validate(&Utils::ValidateTrail)
+			.Generate(&Utils::MakeTrailValid);
 	}
 
 }

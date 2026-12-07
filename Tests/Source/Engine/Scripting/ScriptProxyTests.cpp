@@ -260,6 +260,9 @@ return true
 				{ "Terrain.SampleLayer", "assert(holders.Terrain.Terrain:SampleLayer(vector.zero) == nil)" },
 				// M28 (Docs/Decisions/0043-m28-game-services.md decision 5): the fixture has no game UI, so no presentation text.
 				{ "UiText.GetPresentationText", "assert(holders.UiText.UiText:GetPresentationText() == nil)" },
+				// M59 (Docs/Decisions/0080-m59-decals-and-trails.md decision 3I): no ring and no recorded point.
+				{ "DecalSet.GetCount", "assert(holders.DecalSet.DecalSet:GetCount() == 0)" },
+				{ "Trail.GetPointCount", "assert(holders.Trail.Trail:GetPointCount() == 0)" },
 				// M46 (Docs/Decisions/0064-m46-mesh-lods-draw-distance-and-wind.md decision 3J): the default Wind's velocity at the
 				// origin at time 0, its steady Strength along +X.
 				{ "Wind.Sample", "assert(holders.Wind.Wind:Sample(vector.zero, 0) == vector.create(5, 0, 0))" },
@@ -379,6 +382,10 @@ return true
 				// M50 (Docs/Decisions/0069-m50-island-scenes-in-one-world.md decision 3E).
 				{ "SubScene.Load", "holders.SubScene.SubScene:Load()" },
 				{ "SubScene.Unload", "holders.SubScene.SubScene:Unload()" },
+				// M59 (Docs/Decisions/0080-m59-decals-and-trails.md decision 3I).
+				{ "DecalSet.Place", "holders.DecalSet.DecalSet:Place(vector.zero)" },
+				{ "DecalSet.Clear", "holders.DecalSet.DecalSet:Clear()" },
+				{ "Trail.Clear", "holders.Trail.Trail:Clear()" },
 			};
 
 			Test::ScriptTestFixture fixture({ .ConfigureApi = RegisterIdentityProbe });

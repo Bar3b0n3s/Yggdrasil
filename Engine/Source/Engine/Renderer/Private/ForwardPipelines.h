@@ -120,6 +120,20 @@ namespace Engine {
 		// SelectionMask programs' (Renderer/ShadowPass.h, Renderer/SelectionPass.h), so Common/Wind.slang declares one register.
 		// The Terrain program declares it unread, since it shares the forward set.
 		inline constexpr uint32_t WindConstantsRegister = 8;
+		// M59 (Docs/Decisions/0080-m59-decals-and-trails.md decision 3F; ADR 0060's phase 11 ledger): the view's clustered decals
+		// (Shared/DecalConstants.h; Common/Decals.slang): its DecalConstants at b9, its DecalRecords and the decal cluster masks
+		// (one word per 32 kept decals a cluster) at t23 and t24, the decal texture arrays' base colour, surface (normal xy,
+		// roughness, metallic) and emission layers at t25 to t27, and their sampler (anisotropic, clamp) at s3: in the prepass,
+		// forward and terrain prepass layouts, after M46's b8. The Terrain program reads them as the Scene program does; the Water
+		// program declares them unread, since it shares the forward set. A view without decals, a mirror view and the water bind
+		// the pipeline set's neutral items (Grid.w 0, one record, one word, a 1 x 1 x 1 array).
+		inline constexpr uint32_t DecalConstantsRegister = 9;
+		inline constexpr uint32_t DecalsRegister = 23;
+		inline constexpr uint32_t DecalClusterMasksRegister = 24;
+		inline constexpr uint32_t DecalBaseColorRegister = 25;
+		inline constexpr uint32_t DecalSurfaceRegister = 26;
+		inline constexpr uint32_t DecalEmissiveRegister = 27;
+		inline constexpr uint32_t DecalSamplerRegister = 3;
 		inline constexpr uint32_t LinearClampRegister = 0;
 		inline constexpr uint32_t ShadowCompareRegister = 1;
 		inline constexpr uint32_t AnisoWrapRegister = 2;

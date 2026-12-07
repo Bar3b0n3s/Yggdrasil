@@ -1394,6 +1394,14 @@ Returns the voice of entity's AudioSource now, or nil without one (not playing, 
 
 All modes; Test; pure/read.
 
+### Test.GetDecalSetDigest
+
+`(entity: Entity) -> string?`
+
+Returns the hash of a DecalSet entity's placements (the XXH64 of each held placement's position, rotation, size, opacity, time and serial, oldest first) as 16 hexadecimal digits, or nil before its first placement or without a DecalSet; the same in every configuration, so a suite compares it across runs; test suites only.
+
+All modes; Test; pure/read.
+
 ### Test.GetExtractedPosition
 
 `(entity: Entity) -> vector?`
@@ -1455,6 +1463,14 @@ All modes; Test; pure/read.
 `() -> string`
 
 Read the canonical simulated state hash: the world (every entity with its serialized components, the tick, the session's Random state, the id draws and every body's physics state), never script tables, audio or input. It includes the tick, so two reads at different ticks always differ: compare two runs with input.replay's stateHash instead.
+
+All modes; Test; pure/read.
+
+### Test.GetTrailDigest
+
+`(entity: Entity) -> string?`
+
+Returns the hash of a Trail entity's recorded points (the XXH64 of each point's position and tick, oldest first) as 16 hexadecimal digits, or nil before its first Particles phase or without a Trail; the same in every configuration, so a suite compares it across runs; test suites only.
 
 All modes; Test; pure/read.
 
@@ -3044,6 +3060,270 @@ The local linear red channel, finite and unclamped.
 
 All modes; LoadTime|Runtime|Test; pure/read; local setter.
 
+## Decal
+
+Projects a Material onto the meshes and terrains inside a box below the entity (along its -Y), fading by angle and distance; receivers tagged NoDecals, and their children, take none. Presentation only.
+
+### Decal.AffectBaseColor
+
+`boolean`
+
+Whether the decal blends its material's base colour into the surface's.
+
+All modes; Runtime|Test; pure/read; setter mutates.
+
+### Decal.AffectEmissive
+
+`boolean`
+
+Whether the decal adds its material's emission to the surface.
+
+All modes; Runtime|Test; pure/read; setter mutates.
+
+### Decal.AffectNormal
+
+`boolean`
+
+Whether the decal blends its material's normal map into the surface's normal.
+
+All modes; Runtime|Test; pure/read; setter mutates.
+
+### Decal.AffectRoughness
+
+`boolean`
+
+Whether the decal blends its material's roughness and metallic into the surface's.
+
+All modes; Runtime|Test; pure/read; setter mutates.
+
+### Decal.AngleFadeEnd
+
+`number`
+
+The angle at and past which the decal is gone, in degrees.
+
+All modes; Runtime|Test; pure/read; setter mutates.
+
+### Decal.AngleFadeStart
+
+`number`
+
+The angle between a surface's normal and the projection's reverse (the entity's +Y) at which the decal starts to fade, in degrees; at most AngleFadeEnd.
+
+All modes; Runtime|Test; pure/read; setter mutates.
+
+### Decal.FadeDistanceEnd
+
+`number`
+
+The camera distance at and past which the decal is gone, in metres; 0 with Start 0: no distance fade.
+
+All modes; Runtime|Test; pure/read; setter mutates.
+
+### Decal.FadeDistanceStart
+
+`number`
+
+The camera distance at which the decal starts to fade, in metres; at most FadeDistanceEnd (both 0: no distance fade).
+
+All modes; Runtime|Test; pure/read; setter mutates.
+
+### Decal.Material
+
+`AssetRef?`
+
+The material projected: its base colour and alpha, normal, roughness, metallic and emission, with its factors and UV transform; a Mask material cuts at its AlphaCutoff. Null draws nothing.
+
+All modes; Runtime|Test; pure/read; setter mutates.
+
+### Decal.Opacity
+
+`number`
+
+Multiplies the material's alpha.
+
+All modes; Runtime|Test; pure/read; setter mutates.
+
+### Decal.Size
+
+`vector`
+
+The box in metres before the entity's scale: X and Z across the surface, Y the projection depth along the entity's -Y.
+
+All modes; Runtime|Test; pure/read; setter mutates.
+
+### Decal.SortOrder
+
+`number`
+
+The order overlapping decals blend in: higher blends later (on top); ties by entity, then placement.
+
+All modes; Runtime|Test; pure/read; setter mutates.
+
+## DecalSet
+
+A ring of decals of one Material that scripts place at run time (DecalSet:Place) for tracks and footprints: past Capacity the oldest is recycled, each fades in and out by its age on the world's clock. Presentation only: the placements are never saved or hashed.
+
+### DecalSet.AffectBaseColor
+
+`boolean`
+
+Whether the decal blends its material's base colour into the surface's.
+
+All modes; Runtime|Test; pure/read; setter mutates.
+
+### DecalSet.AffectEmissive
+
+`boolean`
+
+Whether the decal adds its material's emission to the surface.
+
+All modes; Runtime|Test; pure/read; setter mutates.
+
+### DecalSet.AffectNormal
+
+`boolean`
+
+Whether the decal blends its material's normal map into the surface's normal.
+
+All modes; Runtime|Test; pure/read; setter mutates.
+
+### DecalSet.AffectRoughness
+
+`boolean`
+
+Whether the decal blends its material's roughness and metallic into the surface's.
+
+All modes; Runtime|Test; pure/read; setter mutates.
+
+### DecalSet.AngleFadeEnd
+
+`number`
+
+The angle at and past which the decal is gone, in degrees.
+
+All modes; Runtime|Test; pure/read; setter mutates.
+
+### DecalSet.AngleFadeStart
+
+`number`
+
+The angle between a surface's normal and the projection's reverse (the entity's +Y) at which the decal starts to fade, in degrees; at most AngleFadeEnd.
+
+All modes; Runtime|Test; pure/read; setter mutates.
+
+### DecalSet.Capacity
+
+`number`
+
+The most placements held; a placement past it recycles the oldest.
+
+All modes; Runtime|Test; pure/read; setter mutates.
+
+### DecalSet.Clear
+
+`(self: DecalSet) -> ()`
+
+Remove every placement of the set; serials go on from the last.
+
+All modes; Runtime|Test; mutates.
+
+### DecalSet.FadeDistanceEnd
+
+`number`
+
+The camera distance at and past which the decal is gone, in metres; 0 with Start 0: no distance fade.
+
+All modes; Runtime|Test; pure/read; setter mutates.
+
+### DecalSet.FadeDistanceStart
+
+`number`
+
+The camera distance at which the decal starts to fade, in metres; at most FadeDistanceEnd (both 0: no distance fade).
+
+All modes; Runtime|Test; pure/read; setter mutates.
+
+### DecalSet.FadeInTime
+
+`number`
+
+How long a new placement takes to fade in, in seconds.
+
+All modes; Runtime|Test; pure/read; setter mutates.
+
+### DecalSet.FadeOutTime
+
+`number`
+
+How long a placement fades out before its Lifetime ends, in seconds.
+
+All modes; Runtime|Test; pure/read; setter mutates.
+
+### DecalSet.GetCount
+
+`(self: DecalSet) -> number`
+
+Read the placements alive at the world's time (Time.GetTime): those placed and not yet past the set's Lifetime, at most Capacity.
+
+All modes; Runtime|Test; pure/read.
+
+### DecalSet.Lifetime
+
+`number`
+
+How long a placement lives on the world's clock, in seconds; 0 keeps it until recycled or cleared.
+
+All modes; Runtime|Test; pure/read; setter mutates.
+
+### DecalSet.Material
+
+`AssetRef?`
+
+The material every placement projects, as a Decal's. Null draws nothing.
+
+All modes; Runtime|Test; pure/read; setter mutates.
+
+### DecalSet.Opacity
+
+`number`
+
+Multiplies every placement's opacity.
+
+All modes; Runtime|Test; pure/read; setter mutates.
+
+### DecalSet.Place
+
+`(self: DecalSet, position: vector, rotation: Quat?, size: vector?, opacity: number?) -> number`
+
+Place a decal of the set at a world position, turned by rotation (none by default) so the box projects down its -Y, size metres across X and Z and deep along Y (the set's Size by default, each from 0.01 to 1000) and of opacity 0 to 1 (1 by default), at the world's time; returns its serial, counting from 1. Past Capacity it recycles the oldest. A non-finite input or a value outside its range raises an error. Decals are presentation, so the simulated state does not change; in a play session only.
+
+All modes; Runtime|Test; mutates.
+
+### DecalSet.RecycleFade
+
+`number`
+
+The oldest share of a full ring that fades out by rank, so the placement the next one recycles is already invisible; 0 fades none.
+
+All modes; Runtime|Test; pure/read; setter mutates.
+
+### DecalSet.Size
+
+`vector`
+
+The box of a placement that names none, in metres: X and Z across the surface, Y the projection depth.
+
+All modes; Runtime|Test; pure/read; setter mutates.
+
+### DecalSet.SortOrder
+
+`number`
+
+The order overlapping decals blend in: higher blends later (on top); ties by entity, then placement.
+
+All modes; Runtime|Test; pure/read; setter mutates.
+
 ## DirectionalLight
 
 A sun-like light shining down the entity's local -Z axis.
@@ -3376,6 +3656,22 @@ The entity's ColliderSurface component, or nil when absent.
 
 All modes; Runtime|Test; pure/read.
 
+### Entity.Decal
+
+`Decal?`
+
+The entity's Decal component, or nil when absent.
+
+All modes; Runtime|Test; pure/read.
+
+### Entity.DecalSet
+
+`DecalSet?`
+
+The entity's DecalSet component, or nil when absent.
+
+All modes; Runtime|Test; pure/read.
+
 ### Entity.Destroy
 
 `(self: Entity) -> ()`
@@ -3450,7 +3746,7 @@ All modes; Runtime|Test; pure/read.
 
 ### Entity.GetComponent
 
-`((self: Entity, name: "Transform") -> Transform?) & ((self: Entity, name: "Static") -> Static?) & ((self: Entity, name: "SubScene") -> SubScene?) & ((self: Entity, name: "MeshRenderer") -> MeshRenderer?) & ((self: Entity, name: "Camera") -> Camera?) & ((self: Entity, name: "CameraTarget") -> CameraTarget?) & ((self: Entity, name: "CameraLayers") -> CameraLayers?) & ((self: Entity, name: "RenderLayer") -> RenderLayer?) & ((self: Entity, name: "DirectionalLight") -> DirectionalLight?) & ((self: Entity, name: "PointLight") -> PointLight?) & ((self: Entity, name: "SpotLight") -> SpotLight?) & ((self: Entity, name: "Environment") -> Environment?) & ((self: Entity, name: "Sky") -> Sky?) & ((self: Entity, name: "PostProcess") -> PostProcess?) & ((self: Entity, name: "Text") -> Text?) & ((self: Entity, name: "RigidBody") -> RigidBody?) & ((self: Entity, name: "BoxCollider") -> BoxCollider?) & ((self: Entity, name: "SphereCollider") -> SphereCollider?) & ((self: Entity, name: "CapsuleCollider") -> CapsuleCollider?) & ((self: Entity, name: "MeshCollider") -> MeshCollider?) & ((self: Entity, name: "CharacterController") -> CharacterController?) & ((self: Entity, name: "ColliderSurface") -> ColliderSurface?) & ((self: Entity, name: "MassProperties") -> MassProperties?) & ((self: Entity, name: "AudioSource") -> AudioSource?) & ((self: Entity, name: "AudioListener") -> AudioListener?) & ((self: Entity, name: "AudioSourceEffects") -> AudioSourceEffects?) & ((self: Entity, name: "AudioReverbZone") -> AudioReverbZone?) & ((self: Entity, name: "Script") -> Script?) & ((self: Entity, name: "SpriteRenderer") -> SpriteRenderer?) & ((self: Entity, name: "SpriteAnimator") -> SpriteAnimator?) & ((self: Entity, name: "PixelPerfectCamera") -> PixelPerfectCamera?) & ((self: Entity, name: "Light2D") -> Light2D?) & ((self: Entity, name: "TilemapRenderer") -> TilemapRenderer?) & ((self: Entity, name: "RigidBody2D") -> RigidBody2D?) & ((self: Entity, name: "BoxCollider2D") -> BoxCollider2D?) & ((self: Entity, name: "CircleCollider2D") -> CircleCollider2D?) & ((self: Entity, name: "PolygonCollider2D") -> PolygonCollider2D?) & ((self: Entity, name: "TilemapCollider") -> TilemapCollider?) & ((self: Entity, name: "UiCanvas") -> UiCanvas?) & ((self: Entity, name: "UiRect") -> UiRect?) & ((self: Entity, name: "UiRotation") -> UiRotation?) & ((self: Entity, name: "UiMask") -> UiMask?) & ((self: Entity, name: "UiImage") -> UiImage?) & ((self: Entity, name: "UiRawImage") -> UiRawImage?) & ((self: Entity, name: "UiText") -> UiText?) & ((self: Entity, name: "UiLayout") -> UiLayout?) & ((self: Entity, name: "UiLayoutElement") -> UiLayoutElement?) & ((self: Entity, name: "UiButton") -> UiButton?) & ((self: Entity, name: "UiToggle") -> UiToggle?) & ((self: Entity, name: "UiSlider") -> UiSlider?) & ((self: Entity, name: "UiScrollView") -> UiScrollView?) & ((self: Entity, name: "UiTextInput") -> UiTextInput?) & ((self: Entity, name: "Animator") -> Animator?) & ((self: Entity, name: "SkinnedMesh") -> SkinnedMesh?) & ((self: Entity, name: "BoneAttachment") -> BoneAttachment?) & ((self: Entity, name: "AnimatorIk") -> AnimatorIk?) & ((self: Entity, name: "ParticleEmitter") -> ParticleEmitter?) & ((self: Entity, name: "ParticleLook") -> ParticleLook?) & ((self: Entity, name: "IrradianceVolume") -> IrradianceVolume?) & ((self: Entity, name: "ReflectionProbe") -> ReflectionProbe?) & ((self: Entity, name: "PlanarReflection") -> PlanarReflection?) & ((self: Entity, name: "Terrain") -> Terrain?) & ((self: Entity, name: "TerrainCollider") -> TerrainCollider?) & ((self: Entity, name: "Foliage") -> Foliage?) & ((self: Entity, name: "MaterialParameters") -> MaterialParameters?) & ((self: Entity, name: "Fog") -> Fog?) & ((self: Entity, name: "HingeJoint") -> HingeJoint?) & ((self: Entity, name: "SliderJoint") -> SliderJoint?) & ((self: Entity, name: "DistanceJoint") -> DistanceJoint?) & ((self: Entity, name: "FixedJoint") -> FixedJoint?) & ((self: Entity, name: "WheeledVehicle") -> WheeledVehicle?) & ((self: Entity, name: "VehicleWheel") -> VehicleWheel?) & ((self: Entity, name: "RenderDistance") -> RenderDistance?) & ((self: Entity, name: "Wind") -> Wind?) & ((self: Entity, name: "Water") -> Water?) & ((self: Entity, name: "Buoyancy") -> Buoyancy?)`
+`((self: Entity, name: "Transform") -> Transform?) & ((self: Entity, name: "Static") -> Static?) & ((self: Entity, name: "SubScene") -> SubScene?) & ((self: Entity, name: "MeshRenderer") -> MeshRenderer?) & ((self: Entity, name: "Camera") -> Camera?) & ((self: Entity, name: "CameraTarget") -> CameraTarget?) & ((self: Entity, name: "CameraLayers") -> CameraLayers?) & ((self: Entity, name: "RenderLayer") -> RenderLayer?) & ((self: Entity, name: "DirectionalLight") -> DirectionalLight?) & ((self: Entity, name: "PointLight") -> PointLight?) & ((self: Entity, name: "SpotLight") -> SpotLight?) & ((self: Entity, name: "Environment") -> Environment?) & ((self: Entity, name: "Sky") -> Sky?) & ((self: Entity, name: "PostProcess") -> PostProcess?) & ((self: Entity, name: "Text") -> Text?) & ((self: Entity, name: "RigidBody") -> RigidBody?) & ((self: Entity, name: "BoxCollider") -> BoxCollider?) & ((self: Entity, name: "SphereCollider") -> SphereCollider?) & ((self: Entity, name: "CapsuleCollider") -> CapsuleCollider?) & ((self: Entity, name: "MeshCollider") -> MeshCollider?) & ((self: Entity, name: "CharacterController") -> CharacterController?) & ((self: Entity, name: "ColliderSurface") -> ColliderSurface?) & ((self: Entity, name: "MassProperties") -> MassProperties?) & ((self: Entity, name: "AudioSource") -> AudioSource?) & ((self: Entity, name: "AudioListener") -> AudioListener?) & ((self: Entity, name: "AudioSourceEffects") -> AudioSourceEffects?) & ((self: Entity, name: "AudioReverbZone") -> AudioReverbZone?) & ((self: Entity, name: "Script") -> Script?) & ((self: Entity, name: "SpriteRenderer") -> SpriteRenderer?) & ((self: Entity, name: "SpriteAnimator") -> SpriteAnimator?) & ((self: Entity, name: "PixelPerfectCamera") -> PixelPerfectCamera?) & ((self: Entity, name: "Light2D") -> Light2D?) & ((self: Entity, name: "TilemapRenderer") -> TilemapRenderer?) & ((self: Entity, name: "RigidBody2D") -> RigidBody2D?) & ((self: Entity, name: "BoxCollider2D") -> BoxCollider2D?) & ((self: Entity, name: "CircleCollider2D") -> CircleCollider2D?) & ((self: Entity, name: "PolygonCollider2D") -> PolygonCollider2D?) & ((self: Entity, name: "TilemapCollider") -> TilemapCollider?) & ((self: Entity, name: "UiCanvas") -> UiCanvas?) & ((self: Entity, name: "UiRect") -> UiRect?) & ((self: Entity, name: "UiRotation") -> UiRotation?) & ((self: Entity, name: "UiMask") -> UiMask?) & ((self: Entity, name: "UiImage") -> UiImage?) & ((self: Entity, name: "UiRawImage") -> UiRawImage?) & ((self: Entity, name: "UiText") -> UiText?) & ((self: Entity, name: "UiLayout") -> UiLayout?) & ((self: Entity, name: "UiLayoutElement") -> UiLayoutElement?) & ((self: Entity, name: "UiButton") -> UiButton?) & ((self: Entity, name: "UiToggle") -> UiToggle?) & ((self: Entity, name: "UiSlider") -> UiSlider?) & ((self: Entity, name: "UiScrollView") -> UiScrollView?) & ((self: Entity, name: "UiTextInput") -> UiTextInput?) & ((self: Entity, name: "Animator") -> Animator?) & ((self: Entity, name: "SkinnedMesh") -> SkinnedMesh?) & ((self: Entity, name: "BoneAttachment") -> BoneAttachment?) & ((self: Entity, name: "AnimatorIk") -> AnimatorIk?) & ((self: Entity, name: "ParticleEmitter") -> ParticleEmitter?) & ((self: Entity, name: "ParticleLook") -> ParticleLook?) & ((self: Entity, name: "Trail") -> Trail?) & ((self: Entity, name: "IrradianceVolume") -> IrradianceVolume?) & ((self: Entity, name: "ReflectionProbe") -> ReflectionProbe?) & ((self: Entity, name: "PlanarReflection") -> PlanarReflection?) & ((self: Entity, name: "Terrain") -> Terrain?) & ((self: Entity, name: "TerrainCollider") -> TerrainCollider?) & ((self: Entity, name: "Foliage") -> Foliage?) & ((self: Entity, name: "MaterialParameters") -> MaterialParameters?) & ((self: Entity, name: "Fog") -> Fog?) & ((self: Entity, name: "HingeJoint") -> HingeJoint?) & ((self: Entity, name: "SliderJoint") -> SliderJoint?) & ((self: Entity, name: "DistanceJoint") -> DistanceJoint?) & ((self: Entity, name: "FixedJoint") -> FixedJoint?) & ((self: Entity, name: "WheeledVehicle") -> WheeledVehicle?) & ((self: Entity, name: "VehicleWheel") -> VehicleWheel?) & ((self: Entity, name: "RenderDistance") -> RenderDistance?) & ((self: Entity, name: "Wind") -> Wind?) & ((self: Entity, name: "Water") -> Water?) & ((self: Entity, name: "Buoyancy") -> Buoyancy?) & ((self: Entity, name: "Decal") -> Decal?) & ((self: Entity, name: "DecalSet") -> DecalSet?)`
 
 Get a component proxy, or nil when absent.
 
@@ -3845,6 +4141,14 @@ All modes; Runtime|Test; pure/read.
 `TilemapRenderer?`
 
 The entity's TilemapRenderer component, or nil when absent.
+
+All modes; Runtime|Test; pure/read.
+
+### Entity.Trail
+
+`Trail?`
+
+The entity's Trail component, or nil when absent.
 
 All modes; Runtime|Test; pure/read.
 
@@ -7104,6 +7408,162 @@ The tilemap whose tiles are drawn; null draws nothing.
 
 All modes; Runtime|Test; pure/read; setter mutates.
 
+## Trail
+
+Draws a ribbon behind the entity from the positions it recorded, unlit and fogged, after the particles: width and colour over its age or length, a texture along it, facing the camera or lying on a surface. Presentation only, like particles.
+
+### Trail.Alignment
+
+`TrailAlignment`
+
+Whether the ribbon faces the camera or lies flat across SurfaceNormal.
+
+All modes; Runtime|Test; pure/read; setter mutates.
+
+### Trail.Blend
+
+`ParticleBlend`
+
+How the ribbon is blended into the image.
+
+All modes; Runtime|Test; pure/read; setter mutates.
+
+### Trail.Clear
+
+`(self: Trail) -> ()`
+
+Drop every recorded point of the trail; it records on from its entity's next position.
+
+All modes; Runtime|Test; mutates.
+
+### Trail.Color
+
+`Color`
+
+The ribbon's linear colour with opacity in the fourth component.
+
+All modes; Runtime|Test; pure/read; setter mutates.
+
+### Trail.ColorKeys
+
+`{{Time: number, Color: Color}}`
+
+At most eight colours multiplying Color along the trail, in ascending Time (by CurveAxis), interpolated linearly; empty keeps Color.
+
+All modes; Runtime|Test; pure/read; setter mutates.
+
+### Trail.CurveAxis
+
+`TrailCurveAxis`
+
+Whether the keys' Time is a point's age over Lifetime or its distance from the head over the trail's length.
+
+All modes; Runtime|Test; pure/read; setter mutates.
+
+### Trail.Emitting
+
+`boolean`
+
+Whether the trail records new points; its recorded points age out either way.
+
+All modes; Runtime|Test; pure/read; setter mutates.
+
+### Trail.GetPointCount
+
+`(self: Trail) -> number`
+
+Read the trail's recorded points after the last Particles phase (0 before the first). Trails are presentation state the frame phase records, so the count depends on frame pacing: it raises an error in a fixed-step callback (OnFixedUpdate, a task, a physics, animation or UI event) and is read in OnUpdate, OnLateUpdate or a test case; never let it drive gameplay.
+
+All modes; Runtime|Test; pure/read.
+
+### Trail.Intensity
+
+`number`
+
+Multiplies the colour (not its opacity), so above 1 the ribbon is brighter than white and blooms.
+
+All modes; Runtime|Test; pure/read; setter mutates.
+
+### Trail.Interval
+
+`number`
+
+The distance in metres (Distance) or the time in seconds (Time) between points; 0 records one every tick.
+
+All modes; Runtime|Test; pure/read; setter mutates.
+
+### Trail.Lifetime
+
+`number`
+
+How long a point lives on the world's clock, in seconds.
+
+All modes; Runtime|Test; pure/read; setter mutates.
+
+### Trail.MaxPoints
+
+`number`
+
+The most points held; past it the oldest drops.
+
+All modes; Runtime|Test; pure/read; setter mutates.
+
+### Trail.Spacing
+
+`TrailSpacing`
+
+Whether a new point is recorded by the distance moved or by the time passed since the last.
+
+All modes; Runtime|Test; pure/read; setter mutates.
+
+### Trail.SurfaceNormal
+
+`vector`
+
+The world-space normal of the plane a Surface ribbon lies in (up for a wake); not zero.
+
+All modes; Runtime|Test; pure/read; setter mutates.
+
+### Trail.Texture
+
+`AssetRef?`
+
+The ribbon's texture, its U across and V along the trail; null draws it white.
+
+All modes; Runtime|Test; pure/read; setter mutates.
+
+### Trail.TextureMode
+
+`TrailTextureMode`
+
+Whether the texture stretches once over the trail or repeats every TileLength metres.
+
+All modes; Runtime|Test; pure/read; setter mutates.
+
+### Trail.TileLength
+
+`number`
+
+The length one repeat of the texture covers with Tile, in metres.
+
+All modes; Runtime|Test; pure/read; setter mutates.
+
+### Trail.Width
+
+`number`
+
+The ribbon's width in metres, which WidthKeys scale along it.
+
+All modes; Runtime|Test; pure/read; setter mutates.
+
+### Trail.WidthKeys
+
+`{{Time: number, Size: number}}`
+
+At most eight factors of Width along the trail, in ascending Time (by CurveAxis), interpolated linearly; empty keeps Width.
+
+All modes; Runtime|Test; pure/read; setter mutates.
+
 ## Transform
 
 Positions, rotates and scales the entity relative to its parent.
@@ -10063,6 +10523,38 @@ The curve that maps HDR scene colours to the display.
 - `PbrNeutral`: Khronos PBR Neutral: keeps base colours faithful up to the highlights.
 
 - `Linear`: No curve: exposure only, then clamped to the display range.
+
+## TrailAlignment (enum)
+
+How a Trail's ribbon is laid.
+
+- `Camera`: Each segment's width across the view direction, facing the camera.
+
+- `Surface`: Each segment's width across SurfaceNormal, lying flat on that plane, as a wake on water.
+
+## TrailCurveAxis (enum)
+
+What a Trail's width and colour keys' Time measures.
+
+- `Age`: A point's age over the trail's Lifetime: 0 new, 1 dying.
+
+- `Length`: A point's distance from the head over the trail's length: 0 the head, 1 the tail.
+
+## TrailSpacing (enum)
+
+When a Trail records a new point.
+
+- `Distance`: Once its entity is Interval metres from the last point.
+
+- `Time`: Interval seconds after the last point.
+
+## TrailTextureMode (enum)
+
+How a Trail's texture runs along it.
+
+- `Stretch`: Once over the whole trail, head to tail.
+
+- `Tile`: Repeating every TileLength metres from the head.
 
 ## UiCanvasRenderMode (enum)
 

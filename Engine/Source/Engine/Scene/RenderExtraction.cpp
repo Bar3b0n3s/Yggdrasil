@@ -7,9 +7,13 @@
 #include "Engine/Renderer/RenderStaticSet.h"
 #include "Engine/Scene/AnimationSystem.h"
 #include "Engine/Scene/BoneAttachments.h"
+#include "Engine/Scene/DecalSets.h"
 #include "Engine/Scene/Components/AnimationPoseComponent.h"
 #include "Engine/Scene/Components/CameraComponent.h"
 #include "Engine/Scene/Components/CameraTargetComponent.h"
+#include "Engine/Scene/Components/DecalComponent.h"
+#include "Engine/Scene/Components/DecalSetComponent.h"
+#include "Engine/Scene/Components/DecalSetStateComponent.h"
 #include "Engine/Scene/Components/DirectionalLightComponent.h"
 #include "Engine/Scene/Components/EnvironmentComponent.h"
 #include "Engine/Scene/Components/FogComponent.h"
@@ -34,6 +38,8 @@
 #include "Engine/Scene/Components/TerrainComponent.h"
 #include "Engine/Scene/Components/TextComponent.h"
 #include "Engine/Scene/Components/TilemapRendererComponent.h"
+#include "Engine/Scene/Components/TrailComponent.h"
+#include "Engine/Scene/Components/TrailStateComponent.h"
 #include "Engine/Scene/Components/UiRawImageComponent.h"
 #include "Engine/Scene/Components/WaterComponent.h"
 #include "Engine/Scene/Components/WindComponent.h"
@@ -47,12 +53,14 @@
 #include "Engine/Scene/RenderStaticCache.h"
 #include "Engine/Scene/Scene.h"
 #include "Engine/Scene/SkyExtraction.h"
+#include "Engine/Scene/TrailSystem.h"
 #include "Engine/Scene/TransformSystem.h"
 #include "Engine/Scene/UiExtraction.h"
 #include "Engine/Scene/UiLayout.h"
 #include "Engine/Scene/WaterQueries.h"
 #include "Engine/Scene/Wind.h"
 
+#include <glm/gtc/matrix_transform.hpp>
 #include <glm/gtc/quaternion.hpp>
 
 #include <algorithm>
@@ -681,6 +689,7 @@ namespace Engine {
 			if (scene.GetRegistry().view<FoliageComponent>().empty())
 				return;
 			const bool layered = HasRenderLayers(scene);
+			const bool decaled = HasDecals(scene); // M59 (Docs/Decisions/0080-m59-decals-and-trails.md decision 3D)
 			std::vector<entt::entity> holders;
 			scene.CollectCanonical<FoliageComponent>(holders);
 			for (const entt::entity handle : holders)
@@ -700,7 +709,149 @@ namespace Engine {
 					item.Layers.push_back(std::move(drawn));
 				}
 				item.LayerMask = layered ? ResolveRenderLayerMask(entity, request.RenderLayers) : DefaultRenderLayerMask;
+				item.ReceiveDecals = !decaled || ResolveReceiveDecals(entity); // M59
 				snapshot.Foliage.push_back(std::move(item));
+			}
+		}
+
+		// M59 (Docs/Decisions/0080-m59-decals-and-trails.md decision 3D): the decal items, every effectively enabled Decal with a
+		// Material in canonical order, then every effectively enabled DecalSet's live placements oldest first, in canonical order
+		// of their entities, at the request's alpha (a Decal's rendered matrix) and SimulationTime (a placement's fades).
+		static void AppendDecalItems(const Scene& scene, const RenderExtractionRequest& request, RenderSnapshot& snapshot)
+		{
+			if (!HasDecals(scene))
+				return;
+			const bool layered = HasRenderLayers(scene);
+			const auto affect = [](const auto& component)
+			{
+				DecalAffect bits = DecalAffect::None;
+				if (component.AffectBaseColor)
+					bits |= DecalAffect::BaseColor;
+				if (component.AffectNormal)
+					bits |= DecalAffect::Normal;
+				if (component.AffectRoughness)
+					bits |= DecalAffect::Roughness;
+				if (component.AffectEmissive)
+					bits |= DecalAffect::Emissive;
+				return static_cast<uint32_t>(bits);
+			};
+			std::vector<entt::entity> holders;
+			scene.CollectCanonical<DecalComponent>(holders);
+			for (const entt::entity handle : holders)
+			{
+				const ConstEntity entity(handle, &scene);
+				const DecalComponent& decal = entity.GetComponent<DecalComponent>();
+				if (!IsEffectivelyEnabled(entity) || !decal.Material.IsValid())
+					continue;
+				snapshot.Decals.push_back(DecalItem{
+					.World = glm::scale(ComputeRenderedWorldMatrix(entity, request.Alpha), decal.Size),
+					.Material = decal.Material.GetHandle(),
+					.Opacity = decal.Opacity,
+					.AngleFadeStart = decal.AngleFadeStart,
+					.AngleFadeEnd = decal.AngleFadeEnd,
+					.FadeDistanceStart = decal.FadeDistanceStart,
+					.FadeDistanceEnd = decal.FadeDistanceEnd,
+					.SortOrder = decal.SortOrder,
+					.Affect = affect(decal),
+					.Entity = entity.GetUUID(),
+					.Serial = 0,
+					.LayerMask = layered ? ResolveRenderLayerMask(entity, request.RenderLayers) : DefaultRenderLayerMask,
+				});
+			}
+			scene.CollectCanonical<DecalSetComponent>(holders);
+			for (const entt::entity handle : holders)
+			{
+				const ConstEntity entity(handle, &scene);
+				const DecalSetComponent& set = entity.GetComponent<DecalSetComponent>();
+				const DecalSetStateComponent* state = entity.TryGetComponent<DecalSetStateComponent>();
+				if (state == nullptr || !IsEffectivelyEnabled(entity) || !set.Material.IsValid())
+					continue;
+				const uint32_t layer = layered ? ResolveRenderLayerMask(entity, request.RenderLayers) : DefaultRenderLayerMask;
+				const uint32_t bits = affect(set);
+				const uint32_t held = std::min(static_cast<uint32_t>(state->Ring.size()), set.Capacity);
+				ForEachDecalPlacement(*state, set.Capacity, [&](const DecalPlacement& placement, uint32_t rank)
+				{
+					const std::optional<float> opacity = ComputeDecalOpacity(set, placement, request.SimulationTime, rank, held);
+					if (!opacity.has_value())
+						return;
+					snapshot.Decals.push_back(DecalItem{
+						.World = glm::scale(glm::translate(glm::mat4(1.0f), placement.Position) * glm::mat4_cast(placement.Rotation), placement.Size),
+						.Material = set.Material.GetHandle(),
+						.Opacity = *opacity,
+						.AngleFadeStart = set.AngleFadeStart,
+						.AngleFadeEnd = set.AngleFadeEnd,
+						.FadeDistanceStart = set.FadeDistanceStart,
+						.FadeDistanceEnd = set.FadeDistanceEnd,
+						.SortOrder = set.SortOrder,
+						.Affect = bits,
+						.Entity = entity.GetUUID(),
+						.Serial = placement.Serial,
+						.LayerMask = layer,
+					});
+				});
+			}
+		}
+
+		// M59 (decision 3D): the trail items, every effectively enabled Trail with a recorded point, in canonical order: while
+		// it is Emitting a head at its entity's rendered position, then its points newest first, each with its distance from the
+		// head along the trail and its width and colour at its age over Lifetime (the head's 0; ages at the request's
+		// SimulationTime) or at its distance over the trail's length (CurveAxis). A trail that is not Emitting keeps its points
+		// without a head.
+		static void AppendTrailItems(const Scene& scene, const RenderExtractionRequest& request, RenderSnapshot& snapshot)
+		{
+			if (scene.GetRegistry().view<TrailStateComponent>().empty())
+				return;
+			const bool layered = HasRenderLayers(scene);
+			std::vector<entt::entity> holders;
+			std::vector<double> ages;
+			scene.CollectCanonical<TrailComponent>(holders);
+			for (const entt::entity handle : holders)
+			{
+				const ConstEntity entity(handle, &scene);
+				const TrailStateComponent* state = entity.TryGetComponent<TrailStateComponent>();
+				if (state == nullptr || state->Points.empty() || !IsEffectivelyEnabled(entity))
+					continue;
+				const TrailComponent& trail = entity.GetComponent<TrailComponent>();
+				const auto first = static_cast<uint32_t>(snapshot.TrailPoints.size());
+				// The positions head first, each with its distance from the head along the trail and its age.
+				double distance = 0.0;
+				ages.clear();
+				const auto append = [&snapshot, &distance, &ages, first](const glm::vec3& position, double age)
+				{
+					if (snapshot.TrailPoints.size() > first)
+						distance += glm::length(glm::dvec3(position) - glm::dvec3(snapshot.TrailPoints.back().Position));
+					snapshot.TrailPoints.push_back(TrailPointItem{ .Position = position, .Width = 0.0f, .Color = glm::vec4(1.0f), .Distance = static_cast<float>(distance) });
+					ages.push_back(age);
+				};
+				if (trail.Emitting)
+					append(glm::vec3(ComputeRenderedWorldMatrix(entity, request.Alpha)[3]), 0.0);
+				for (auto point = state->Points.rbegin(); point != state->Points.rend(); ++point)
+					append(point->Position, std::max(request.SimulationTime - point->Time, 0.0));
+				const auto count = static_cast<uint32_t>(snapshot.TrailPoints.size()) - first;
+				// The width and colour of each, by its age over Lifetime or its distance over the trail's length.
+				const float length = snapshot.TrailPoints.back().Distance;
+				for (uint32_t index = 0; index < count; ++index)
+				{
+					TrailPointItem& point = snapshot.TrailPoints[first + index];
+					const float at = trail.CurveAxis == TrailCurveAxis::Age ? static_cast<float>(ages[index] / static_cast<double>(trail.Lifetime))
+																			: (length > 0.0f ? point.Distance / length : 0.0f);
+					point.Width = EvaluateTrailWidth(trail, at);
+					point.Color = EvaluateTrailColor(trail, at);
+				}
+				const glm::dvec3 normal(trail.SurfaceNormal);
+				const double normalLength = glm::length(normal);
+				snapshot.Trails.push_back(TrailItem{
+					.Entity = entity.GetUUID(),
+					.First = first,
+					.Count = count,
+					.Texture = trail.Texture.GetHandle(),
+					.Blend = trail.Blend == ParticleBlend::Additive ? RenderParticleBlend::Additive : RenderParticleBlend::Alpha,
+					.Alignment = trail.Alignment == TrailAlignment::Surface ? RenderTrailAlignment::Surface : RenderTrailAlignment::Camera,
+					.SurfaceNormal = normalLength > 0.0 ? glm::vec3(normal / normalLength) : glm::vec3(0.0f, 1.0f, 0.0f),
+					.TextureMode = trail.TextureMode == TrailTextureMode::Tile ? RenderTrailTextureMode::Tile : RenderTrailTextureMode::Stretch,
+					.TileLength = trail.TileLength,
+					.LayerMask = layered ? ResolveRenderLayerMask(entity, request.RenderLayers) : DefaultRenderLayerMask,
+				});
 			}
 		}
 
@@ -995,8 +1146,11 @@ namespace Engine {
 		// M52 (Docs/Decisions/0071-m52-camera-targets-and-render-layers.md decision 3C): items resolve their entities' layers
 		// only in a scene that holds a RenderLayer.
 		const bool layered = HasRenderLayers(scene);
+		// M59 (Docs/Decisions/0080-m59-decals-and-trails.md decision 3D): meshes and terrains resolve whether they receive decals
+		// only in a scene that holds a Decal or a DecalSet.
+		const bool decaled = HasDecals(scene);
 		const auto extractEntity = [&snapshot, &environment, &post, &fog, &request, &spriteKeys, &tilemapPositions, &canonicalPosition, staticCache, &ocean,
-									   layered](ConstEntity entity)
+									   layered, decaled](ConstEntity entity)
 		{
 			if (!Utils::IsEffectivelyEnabled(entity))
 				return;
@@ -1043,7 +1197,8 @@ namespace Engine {
 				{
 					item.Distance = MeshDrawDistance{ .CullDistance = distance->CullDistance, .LodBias = distance->LodBias, .ShadowLodOffset = distance->ShadowLodOffset, .FadeWidth = distance->FadeWidth };
 				}
-				item.LayerMask = getLayer(); // M52
+				item.LayerMask = getLayer();                                   // M52
+				item.ReceiveDecals = !decaled || ResolveReceiveDecals(entity); // M59
 				snapshot.PickTable.push_back(id);
 				item.PickId = static_cast<uint32_t>(snapshot.PickTable.size());
 				snapshot.Meshes.push_back(std::move(item));
@@ -1213,7 +1368,8 @@ namespace Engine {
 			if (const TerrainComponent* terrain = entity.TryGetComponent<TerrainComponent>(); terrain != nullptr && terrain->Heightfield.IsValid())
 			{
 				snapshot.Terrains.push_back(Utils::MakeTerrainItem(*terrain, getWorld(), id));
-				snapshot.Terrains.back().LayerMask = getLayer(); // M52
+				snapshot.Terrains.back().LayerMask = getLayer();                                   // M52
+				snapshot.Terrains.back().ReceiveDecals = !decaled || ResolveReceiveDecals(entity); // M59
 			}
 			// M47 (Docs/Decisions/0065-m47-water.md decision 3): a water in canonical order, in every view (an edit scene's
 			// included, at time 0), but an Ocean after the scene's first, which is neither drawn nor sampled (WATER_INVALID).
@@ -1257,6 +1413,10 @@ namespace Engine {
 		// M49 (Docs/Decisions/0068-m49-scatter.md decision 3E; phase 9's ledger: after M46's Wind): the scatters, in canonical
 		// order, each at its entity's rendered world matrix.
 		Utils::AppendFoliageItems(scene, request, snapshot);
+		// M59 (Docs/Decisions/0080-m59-decals-and-trails.md decision 3D; phase 11's ledger: after M49's scatters): the decals and
+		// the trails.
+		Utils::AppendDecalItems(scene, request, snapshot);
+		Utils::AppendTrailItems(scene, request, snapshot);
 		Utils::SortSpritesForDrawing(snapshot.Sprites);
 		Utils::PlaceTilemapsForDrawing(snapshot.Tilemaps, tilemapPositions, std::move(spriteKeys));
 		// M22 (C22.1, Docs/Decisions/0033-m22-contract.md decision 7): the view's UI, laid out at the scene resolution of the

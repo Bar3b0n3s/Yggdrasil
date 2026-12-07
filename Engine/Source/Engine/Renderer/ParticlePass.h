@@ -116,6 +116,10 @@ namespace Engine {
 		float FrameBlend = 0.0f;
 		float InverseSoftDistance = 0.0f;
 		std::array<glm::vec3, 4> PreviousCorners{};
+		// M59 (Docs/Decisions/0080-m59-decals-and-trails.md decision 3G; ADR 0060's phase 11 ledger: appended): the colour of the
+		// bottom corners (bottom-right, bottom-left), Color being the top ones': a trail segment's tail end. A particle's equals
+		// its Color, so its vertices are byte-identical to before.
+		glm::vec4 EndColor = glm::vec4(1.0f);
 
 		bool operator==(const ParticlePassQuad&) const = default;
 	};

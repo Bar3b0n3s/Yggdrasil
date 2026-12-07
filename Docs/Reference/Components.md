@@ -70,6 +70,7 @@ Every component of the type registry, in canonical component order: the order of
 | `AnimatorIk` | Animation | Serializable, ScriptVisible, EditorVisible, Removable | Inverse kinematics on the entity's Animator each fixed step, after its layers' pose: two-bone limbs put on targets or the ground, the pelvis lowered to the lower foot, and a head and eyes turned toward a point. |
 | `ParticleEmitter` | Particles | Serializable, ScriptVisible, EditorVisible, Removable | Emits camera-facing textured particles from the entity: a presentation-only, seeded simulation that never changes the state hash and has no gameplay collision. |
 | `ParticleLook` | Particles | Serializable, ScriptVisible, EditorVisible, Removable | How the entity's ParticleEmitter's particles look: a flipbook from a sprite sheet, rotation and spin, soft edges against the scene, alignment and HDR intensity. Presentation only, like the emitter. |
+| `Trail` | Particles | Serializable, ScriptVisible, EditorVisible, Removable | Draws a ribbon behind the entity from the positions it recorded, unlit and fogged, after the particles: width and colour over its age or length, a texture along it, facing the camera or lying on a surface. Presentation only, like particles. |
 | `IrradianceVolume` | Probes | Serializable, ScriptVisible, EditorVisible, Removable | A box of baked irradiance probes that lights the diffuse surfaces inside it with the light their surroundings bounce; lighting.bake bakes it. |
 | `ReflectionProbe` | Probes | Serializable, ScriptVisible, EditorVisible, Removable | A baked reflection of the probe's surroundings that glossy surfaces inside its box reflect instead of the Environment; lighting.bake bakes it. |
 | `PlanarReflection` | Probes | Serializable, ScriptVisible, EditorVisible, Removable | Makes the flat surface this entity's MeshRenderer draws a true mirror: each view renders the scene again from its camera mirrored in the plane, clipped at the plane, and the surface reflects that image in place of its probe and screen-space reflections, blurred by its roughness. At most 4 mirrors a view render, the largest on screen first; the others, and those out of view or seen from behind, reflect the probes and screen-space reflections as before. On an entity with a Water, the water reflects in its base plane (its Normal and Offset are not read). |
@@ -91,6 +92,8 @@ Every component of the type registry, in canonical component order: the order of
 | `Wind` | Wind | Serializable, ScriptVisible, EditorVisible, Removable, UniquePerScene | The scene's wind (one per scene): it bends, sways and flutters the meshes whose material has wind enabled, and scripts read it with Wind:Sample. |
 | `Water` | Water | Serializable, ScriptVisible, EditorVisible, Removable | A body of water at the entity's world height: an unbounded Ocean or a bounded Rectangle, with Gerstner waves of the world's time that scripts, the physics and the renderer sample alike. |
 | `Buoyancy` | Water | Serializable, ScriptVisible, EditorVisible, Removable | Floats the Dynamic body of the entity's RigidBody on water: each solid collider is submerged against the surface under it, with the water's density and drag. |
+| `Decal` | Decals | Serializable, ScriptVisible, EditorVisible, Removable | Projects a Material onto the meshes and terrains inside a box below the entity (along its -Y), fading by angle and distance; receivers tagged NoDecals, and their children, take none. Presentation only. |
+| `DecalSet` | Decals | Serializable, ScriptVisible, EditorVisible, Removable | A ring of decals of one Material that scripts place at run time (DecalSet:Place) for tracks and footprints: past Capacity the oldest is recycled, each fades in and out by its age on the world's clock. Presentation only: the placements are never saved or hashed. |
 
 ## ID
 
@@ -2057,6 +2060,60 @@ Script members of `ParticleLook`:
 | `StartRotation` | proxy field | `vector` | read/write | All | The range a new particle's angle is drawn from, in degrees: (minimum, maximum); positive turns counter-clockwise as seen. |
 | `VelocityStretch` | proxy field | `number` | read/write | All | With Velocity alignment, the quad's length is its size plus its speed across the view times this, in seconds. |
 
+## Trail
+
+Draws a ribbon behind the entity from the positions it recorded, unlit and fogged, after the particles: width and colour over its age or length, a texture along it, facing the camera or lying on a surface. Presentation only, like particles.
+
+- Category: Particles
+- Version: 1
+- Flags: Serializable, ScriptVisible, EditorVisible, Removable
+- Requires: `Transform`
+- Excludes: none
+
+| Field | Type | Default | Range | Unit | Notes | Description |
+|---|---|---|---|---|---|---|
+| `Emitting` | `Bool` | `true` |  |  |  | Whether the trail records new points; its recorded points age out either way. |
+| `Lifetime` | `Float` | `1` | 0.01 to 60 | s |  | How long a point lives on the world's clock, in seconds. |
+| `Spacing` | `TrailSpacing` | `"Distance"` |  |  |  | Whether a new point is recorded by the distance moved or by the time passed since the last. |
+| `Interval` | `Float` | `0.25` | 0 to 100 |  |  | The distance in metres (Distance) or the time in seconds (Time) between points; 0 records one every tick. |
+| `MaxPoints` | `UInt32` | `256` | 2 to 1024 |  |  | The most points held; past it the oldest drops. |
+| `Width` | `Float` | `0.5` | 0.001 to 100 | m |  | The ribbon's width in metres, which WidthKeys scale along it. |
+| `WidthKeys` | `Array<ParticleSizeKey>` | `[]` |  |  |  | At most eight factors of Width along the trail, in ascending Time (by CurveAxis), interpolated linearly; empty keeps Width. |
+| `Color` | `Color4` | `[1,1,1,1]` | 0 to 1 |  |  | The ribbon's linear colour with opacity in the fourth component. |
+| `ColorKeys` | `Array<ParticleColorKey>` | `[]` |  |  |  | At most eight colours multiplying Color along the trail, in ascending Time (by CurveAxis), interpolated linearly; empty keeps Color. |
+| `CurveAxis` | `TrailCurveAxis` | `"Age"` |  |  |  | Whether the keys' Time is a point's age over Lifetime or its distance from the head over the trail's length. |
+| `Intensity` | `Float` | `1` | 0 to 100 |  |  | Multiplies the colour (not its opacity), so above 1 the ribbon is brighter than white and blooms. |
+| `Texture` | `AssetRef(Texture)` | `null` |  |  |  | The ribbon's texture, its U across and V along the trail; null draws it white. |
+| `TextureMode` | `TrailTextureMode` | `"Stretch"` |  |  |  | Whether the texture stretches once over the trail or repeats every TileLength metres. |
+| `TileLength` | `Float` | `1` | 0.01 to 100 | m |  | The length one repeat of the texture covers with Tile, in metres. |
+| `Alignment` | `TrailAlignment` | `"Camera"` |  |  |  | Whether the ribbon faces the camera or lies flat across SurfaceNormal. |
+| `SurfaceNormal` | `Vec3` | `[0,1,0]` |  |  |  | The world-space normal of the plane a Surface ribbon lies in (up for a wake); not zero. |
+| `Blend` | `ParticleBlend` | `"Alpha"` |  |  |  | How the ribbon is blended into the image. |
+
+Script members of `Trail`:
+
+| Member | Kind | Signature | Access | Modes | Description |
+|---|---|---|---|---|---|
+| `Alignment` | proxy field | `TrailAlignment` | read/write | All | Whether the ribbon faces the camera or lies flat across SurfaceNormal. |
+| `Blend` | proxy field | `ParticleBlend` | read/write | All | How the ribbon is blended into the image. |
+| `Clear` | method | `(self: Trail) -> ()` |  | All | Drop every recorded point of the trail; it records on from its entity's next position. |
+| `Color` | proxy field | `Color` | read/write | All | The ribbon's linear colour with opacity in the fourth component. |
+| `ColorKeys` | proxy field | `{{Time: number, Color: Color}}` | read/write | All | At most eight colours multiplying Color along the trail, in ascending Time (by CurveAxis), interpolated linearly; empty keeps Color. |
+| `CurveAxis` | proxy field | `TrailCurveAxis` | read/write | All | Whether the keys' Time is a point's age over Lifetime or its distance from the head over the trail's length. |
+| `Emitting` | proxy field | `boolean` | read/write | All | Whether the trail records new points; its recorded points age out either way. |
+| `GetPointCount` | method | `(self: Trail) -> number` |  | All | Read the trail's recorded points after the last Particles phase (0 before the first). Trails are presentation state the frame phase records, so the count depends on frame pacing: it raises an error in a fixed-step callback (OnFixedUpdate, a task, a physics, animation or UI event) and is read in OnUpdate, OnLateUpdate or a test case; never let it drive gameplay. |
+| `Intensity` | proxy field | `number` | read/write | All | Multiplies the colour (not its opacity), so above 1 the ribbon is brighter than white and blooms. |
+| `Interval` | proxy field | `number` | read/write | All | The distance in metres (Distance) or the time in seconds (Time) between points; 0 records one every tick. |
+| `Lifetime` | proxy field | `number` | read/write | All | How long a point lives on the world's clock, in seconds. |
+| `MaxPoints` | proxy field | `number` | read/write | All | The most points held; past it the oldest drops. |
+| `Spacing` | proxy field | `TrailSpacing` | read/write | All | Whether a new point is recorded by the distance moved or by the time passed since the last. |
+| `SurfaceNormal` | proxy field | `vector` | read/write | All | The world-space normal of the plane a Surface ribbon lies in (up for a wake); not zero. |
+| `Texture` | proxy field | `AssetRef?` | read/write | All | The ribbon's texture, its U across and V along the trail; null draws it white. |
+| `TextureMode` | proxy field | `TrailTextureMode` | read/write | All | Whether the texture stretches once over the trail or repeats every TileLength metres. |
+| `TileLength` | proxy field | `number` | read/write | All | The length one repeat of the texture covers with Tile, in metres. |
+| `Width` | proxy field | `number` | read/write | All | The ribbon's width in metres, which WidthKeys scale along it. |
+| `WidthKeys` | proxy field | `{{Time: number, Size: number}}` | read/write | All | At most eight factors of Width along the trail, in ascending Time (by CurveAxis), interpolated linearly; empty keeps Width. |
+
 ## IrradianceVolume
 
 A box of baked irradiance probes that lights the diffuse surfaces inside it with the light their surroundings bounce; lighting.bake bakes it.
@@ -2830,6 +2887,103 @@ Script members of `Buoyancy`:
 | `LinearDrag` | proxy field | `number` | read/write | All | The water's drag on the body's motion relative to the water (Jolt's linear drag coefficient). |
 | `Water` | proxy field | `Entity?` | read/write | All | The entity whose Water floats the body (a Rectangle only within its footprint and volume); null takes, per collider, the water that holds its centre. |
 
+## Decal
+
+Projects a Material onto the meshes and terrains inside a box below the entity (along its -Y), fading by angle and distance; receivers tagged NoDecals, and their children, take none. Presentation only.
+
+- Category: Decals
+- Version: 1
+- Flags: Serializable, ScriptVisible, EditorVisible, Removable
+- Requires: `Transform`
+- Excludes: none
+
+| Field | Type | Default | Range | Unit | Notes | Description |
+|---|---|---|---|---|---|---|
+| `Material` | `AssetRef(Material)` | `null` |  |  |  | The material projected: its base colour and alpha, normal, roughness, metallic and emission, with its factors and UV transform; a Mask material cuts at its AlphaCutoff. Null draws nothing. |
+| `Size` | `Vec3` | `[1,1,1]` | 0.01 to 1000 | m |  | The box in metres before the entity's scale: X and Z across the surface, Y the projection depth along the entity's -Y. |
+| `Opacity` | `Float` | `1` | 0 to 1 |  |  | Multiplies the material's alpha. |
+| `AngleFadeStart` | `Float` | `60` | 0 to 90 | deg |  | The angle between a surface's normal and the projection's reverse (the entity's +Y) at which the decal starts to fade, in degrees; at most AngleFadeEnd. |
+| `AngleFadeEnd` | `Float` | `80` | 0 to 90 | deg |  | The angle at and past which the decal is gone, in degrees. |
+| `FadeDistanceStart` | `Float` | `0` | 0 to 1e+05 | m |  | The camera distance at which the decal starts to fade, in metres; at most FadeDistanceEnd (both 0: no distance fade). |
+| `FadeDistanceEnd` | `Float` | `0` | 0 to 1e+05 | m |  | The camera distance at and past which the decal is gone, in metres; 0 with Start 0: no distance fade. |
+| `SortOrder` | `Int32` | `0` | -1000 to 1000 |  |  | The order overlapping decals blend in: higher blends later (on top); ties by entity, then placement. |
+| `AffectBaseColor` | `Bool` | `true` |  |  |  | Whether the decal blends its material's base colour into the surface's. |
+| `AffectNormal` | `Bool` | `true` |  |  |  | Whether the decal blends its material's normal map into the surface's normal. |
+| `AffectRoughness` | `Bool` | `true` |  |  |  | Whether the decal blends its material's roughness and metallic into the surface's. |
+| `AffectEmissive` | `Bool` | `true` |  |  |  | Whether the decal adds its material's emission to the surface. |
+
+Script members of `Decal`:
+
+| Member | Kind | Signature | Access | Modes | Description |
+|---|---|---|---|---|---|
+| `AffectBaseColor` | proxy field | `boolean` | read/write | All | Whether the decal blends its material's base colour into the surface's. |
+| `AffectEmissive` | proxy field | `boolean` | read/write | All | Whether the decal adds its material's emission to the surface. |
+| `AffectNormal` | proxy field | `boolean` | read/write | All | Whether the decal blends its material's normal map into the surface's normal. |
+| `AffectRoughness` | proxy field | `boolean` | read/write | All | Whether the decal blends its material's roughness and metallic into the surface's. |
+| `AngleFadeEnd` | proxy field | `number` | read/write | All | The angle at and past which the decal is gone, in degrees. |
+| `AngleFadeStart` | proxy field | `number` | read/write | All | The angle between a surface's normal and the projection's reverse (the entity's +Y) at which the decal starts to fade, in degrees; at most AngleFadeEnd. |
+| `FadeDistanceEnd` | proxy field | `number` | read/write | All | The camera distance at and past which the decal is gone, in metres; 0 with Start 0: no distance fade. |
+| `FadeDistanceStart` | proxy field | `number` | read/write | All | The camera distance at which the decal starts to fade, in metres; at most FadeDistanceEnd (both 0: no distance fade). |
+| `Material` | proxy field | `AssetRef?` | read/write | All | The material projected: its base colour and alpha, normal, roughness, metallic and emission, with its factors and UV transform; a Mask material cuts at its AlphaCutoff. Null draws nothing. |
+| `Opacity` | proxy field | `number` | read/write | All | Multiplies the material's alpha. |
+| `Size` | proxy field | `vector` | read/write | All | The box in metres before the entity's scale: X and Z across the surface, Y the projection depth along the entity's -Y. |
+| `SortOrder` | proxy field | `number` | read/write | All | The order overlapping decals blend in: higher blends later (on top); ties by entity, then placement. |
+
+## DecalSet
+
+A ring of decals of one Material that scripts place at run time (DecalSet:Place) for tracks and footprints: past Capacity the oldest is recycled, each fades in and out by its age on the world's clock. Presentation only: the placements are never saved or hashed.
+
+- Category: Decals
+- Version: 1
+- Flags: Serializable, ScriptVisible, EditorVisible, Removable
+- Requires: `Transform`
+- Excludes: none
+
+| Field | Type | Default | Range | Unit | Notes | Description |
+|---|---|---|---|---|---|---|
+| `Material` | `AssetRef(Material)` | `null` |  |  |  | The material every placement projects, as a Decal's. Null draws nothing. |
+| `Capacity` | `UInt32` | `256` | 1 to 4096 |  |  | The most placements held; a placement past it recycles the oldest. |
+| `Size` | `Vec3` | `[0.5,0.5,0.5]` | 0.01 to 1000 | m |  | The box of a placement that names none, in metres: X and Z across the surface, Y the projection depth. |
+| `Opacity` | `Float` | `1` | 0 to 1 |  |  | Multiplies every placement's opacity. |
+| `Lifetime` | `Float` | `30` | 0 to 3600 | s |  | How long a placement lives on the world's clock, in seconds; 0 keeps it until recycled or cleared. |
+| `FadeInTime` | `Float` | `0` | 0 to 60 | s |  | How long a new placement takes to fade in, in seconds. |
+| `FadeOutTime` | `Float` | `1` | 0 to 60 | s |  | How long a placement fades out before its Lifetime ends, in seconds. |
+| `RecycleFade` | `Float` | `0.1` | 0 to 1 |  |  | The oldest share of a full ring that fades out by rank, so the placement the next one recycles is already invisible; 0 fades none. |
+| `AngleFadeStart` | `Float` | `60` | 0 to 90 | deg |  | The angle between a surface's normal and the projection's reverse (the entity's +Y) at which the decal starts to fade, in degrees; at most AngleFadeEnd. |
+| `AngleFadeEnd` | `Float` | `80` | 0 to 90 | deg |  | The angle at and past which the decal is gone, in degrees. |
+| `FadeDistanceStart` | `Float` | `0` | 0 to 1e+05 | m |  | The camera distance at which the decal starts to fade, in metres; at most FadeDistanceEnd (both 0: no distance fade). |
+| `FadeDistanceEnd` | `Float` | `0` | 0 to 1e+05 | m |  | The camera distance at and past which the decal is gone, in metres; 0 with Start 0: no distance fade. |
+| `SortOrder` | `Int32` | `0` | -1000 to 1000 |  |  | The order overlapping decals blend in: higher blends later (on top); ties by entity, then placement. |
+| `AffectBaseColor` | `Bool` | `true` |  |  |  | Whether the decal blends its material's base colour into the surface's. |
+| `AffectNormal` | `Bool` | `true` |  |  |  | Whether the decal blends its material's normal map into the surface's normal. |
+| `AffectRoughness` | `Bool` | `true` |  |  |  | Whether the decal blends its material's roughness and metallic into the surface's. |
+| `AffectEmissive` | `Bool` | `true` |  |  |  | Whether the decal adds its material's emission to the surface. |
+
+Script members of `DecalSet`:
+
+| Member | Kind | Signature | Access | Modes | Description |
+|---|---|---|---|---|---|
+| `AffectBaseColor` | proxy field | `boolean` | read/write | All | Whether the decal blends its material's base colour into the surface's. |
+| `AffectEmissive` | proxy field | `boolean` | read/write | All | Whether the decal adds its material's emission to the surface. |
+| `AffectNormal` | proxy field | `boolean` | read/write | All | Whether the decal blends its material's normal map into the surface's normal. |
+| `AffectRoughness` | proxy field | `boolean` | read/write | All | Whether the decal blends its material's roughness and metallic into the surface's. |
+| `AngleFadeEnd` | proxy field | `number` | read/write | All | The angle at and past which the decal is gone, in degrees. |
+| `AngleFadeStart` | proxy field | `number` | read/write | All | The angle between a surface's normal and the projection's reverse (the entity's +Y) at which the decal starts to fade, in degrees; at most AngleFadeEnd. |
+| `Capacity` | proxy field | `number` | read/write | All | The most placements held; a placement past it recycles the oldest. |
+| `Clear` | method | `(self: DecalSet) -> ()` |  | All | Remove every placement of the set; serials go on from the last. |
+| `FadeDistanceEnd` | proxy field | `number` | read/write | All | The camera distance at and past which the decal is gone, in metres; 0 with Start 0: no distance fade. |
+| `FadeDistanceStart` | proxy field | `number` | read/write | All | The camera distance at which the decal starts to fade, in metres; at most FadeDistanceEnd (both 0: no distance fade). |
+| `FadeInTime` | proxy field | `number` | read/write | All | How long a new placement takes to fade in, in seconds. |
+| `FadeOutTime` | proxy field | `number` | read/write | All | How long a placement fades out before its Lifetime ends, in seconds. |
+| `GetCount` | method | `(self: DecalSet) -> number` |  | All | Read the placements alive at the world's time (Time.GetTime): those placed and not yet past the set's Lifetime, at most Capacity. |
+| `Lifetime` | proxy field | `number` | read/write | All | How long a placement lives on the world's clock, in seconds; 0 keeps it until recycled or cleared. |
+| `Material` | proxy field | `AssetRef?` | read/write | All | The material every placement projects, as a Decal's. Null draws nothing. |
+| `Opacity` | proxy field | `number` | read/write | All | Multiplies every placement's opacity. |
+| `Place` | method | `(self: DecalSet, position: vector, rotation: Quat?, size: vector?, opacity: number?) -> number` |  | All | Place a decal of the set at a world position, turned by rotation (none by default) so the box projects down its -Y, size metres across X and Z and deep along Y (the set's Size by default, each from 0.01 to 1000) and of opacity 0 to 1 (1 by default), at the world's time; returns its serial, counting from 1. Past Capacity it recycles the oldest. A non-finite input or a value outside its range raises an error. Decals are presentation, so the simulated state does not change; in a play session only. |
+| `RecycleFade` | proxy field | `number` | read/write | All | The oldest share of a full ring that fades out by rank, so the placement the next one recycles is already invisible; 0 fades none. |
+| `Size` | proxy field | `vector` | read/write | All | The box of a placement that names none, in metres: X and Z across the surface, Y the projection depth. |
+| `SortOrder` | proxy field | `number` | read/write | All | The order overlapping decals blend in: higher blends later (on top); ties by entity, then placement. |
+
 ## Structs
 
 The structs component fields hold, in name order.
@@ -3365,6 +3519,42 @@ The curve that maps HDR scene colours to the display.
 | `ACES` | The ACES filmic approximation: higher contrast and saturation. |
 | `PbrNeutral` | Khronos PBR Neutral: keeps base colours faithful up to the highlights. |
 | `Linear` | No curve: exposure only, then clamped to the display range. |
+
+### TrailAlignment
+
+How a Trail's ribbon is laid.
+
+| Value | Description |
+|---|---|
+| `Camera` | Each segment's width across the view direction, facing the camera. |
+| `Surface` | Each segment's width across SurfaceNormal, lying flat on that plane, as a wake on water. |
+
+### TrailCurveAxis
+
+What a Trail's width and colour keys' Time measures.
+
+| Value | Description |
+|---|---|
+| `Age` | A point's age over the trail's Lifetime: 0 new, 1 dying. |
+| `Length` | A point's distance from the head over the trail's length: 0 the head, 1 the tail. |
+
+### TrailSpacing
+
+When a Trail records a new point.
+
+| Value | Description |
+|---|---|
+| `Distance` | Once its entity is Interval metres from the last point. |
+| `Time` | Interval seconds after the last point. |
+
+### TrailTextureMode
+
+How a Trail's texture runs along it.
+
+| Value | Description |
+|---|---|
+| `Stretch` | Once over the whole trail, head to tail. |
+| `Tile` | Repeating every TileLength metres from the head. |
 
 ### UiCanvasRenderMode
 

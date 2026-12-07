@@ -378,6 +378,7 @@ namespace Engine {
 						ParticleDrawState{ .Position = particle.Position, .Size = particle.Size, .Rotation = particle.Rotation, .Velocity = particle.Velocity }),
 					.Color = particle.Color,
 					.InverseSoftDistance = inverseSoftDistance,
+					.EndColor = particle.Color, // M59: one colour a particle
 				};
 				// A size or position near the float range overflows a corner.
 				if (!std::ranges::all_of(quad.Corners, &Utils::IsFiniteVector))

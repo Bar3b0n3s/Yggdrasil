@@ -93,11 +93,12 @@ COMPONENT_ORDER = [
     "BoxCollider2D", "CircleCollider2D", "PolygonCollider2D", "TilemapCollider", "UiCanvas", "UiRect", "UiRotation",
     "UiMask", "UiImage", "UiRawImage", "UiText", "UiLayout", "UiLayoutElement", "UiButton", "UiToggle", "UiSlider",
     "UiScrollView", "UiTextInput",
-    "Animator", "SkinnedMesh", "BoneAttachment", "AnimatorIk", "ParticleEmitter", "ParticleLook", "IrradianceVolume",
-    "ReflectionProbe", "PlanarReflection", "Terrain", "TerrainCollider", "Foliage", "MaterialParameters", "Fog",
+    "Animator", "SkinnedMesh", "BoneAttachment", "AnimatorIk", "ParticleEmitter", "ParticleLook", "Trail",
+    "IrradianceVolume", "ReflectionProbe", "PlanarReflection", "Terrain", "TerrainCollider", "Foliage",
+    "MaterialParameters", "Fog",
     "Navigation", "NavModifier", "NavLink",
     "HingeJoint", "SliderJoint", "DistanceJoint", "FixedJoint", "WheeledVehicle", "VehicleWheel", "RenderDistance",
-    "Wind", "Water", "Buoyancy", "ValidatorTarget",
+    "Wind", "Water", "Buoyancy", "Decal", "DecalSet", "ValidatorTarget",
     "ValidatorFollower",
 ]
 
@@ -1269,6 +1270,10 @@ return Script.Define("Jumper", Jumper)
                   meta("3a7e00000000001c", "Heightfield", "Heightfield"))
     item.entities.append(entity("e000000000000003", "Island", {
         "Transform": transform(), "Terrain": {"Heightfield": "3a7e00000000001c", "Layers": [{}, {"Surface": "rock"}]}}))
+
+    # M59 (Docs/Decisions/0080-m59-decals-and-trails.md decision 3H): a Decal without a Material, which draws nothing.
+    item = fixture("RENDER_DECAL_INVALID")
+    item.entities.append(entity("e000000000000003", "Scorch", {"Transform": transform(), "Decal": {}}))
 
     return fixtures
 

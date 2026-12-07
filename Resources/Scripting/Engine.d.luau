@@ -260,6 +260,18 @@ export type TextureUsage = "Color" | "Linear" | "NormalMap"
 -- The curve that maps HDR scene colours to the display.
 export type Tonemapper = "AgX" | "ACES" | "PbrNeutral" | "Linear"
 
+-- How a Trail's ribbon is laid.
+export type TrailAlignment = "Camera" | "Surface"
+
+-- What a Trail's width and colour keys' Time measures.
+export type TrailCurveAxis = "Age" | "Length"
+
+-- When a Trail records a new point.
+export type TrailSpacing = "Distance" | "Time"
+
+-- How a Trail's texture runs along it.
+export type TrailTextureMode = "Stretch" | "Tile"
+
 -- Where a UI canvas is drawn: over the scene image, or in the world.
 export type UiCanvasRenderMode = "Screen" | "World"
 
@@ -781,6 +793,78 @@ declare Color: {
 	New: (r: number, g: number, b: number, a: number?) -> Color,
 }
 
+-- Projects a Material onto the meshes and terrains inside a box below the entity (along its -Y), fading by angle and distance; receivers tagged NoDecals, and their children, take none. Presentation only.
+declare extern type Decal with
+	-- Whether the decal blends its material's base colour into the surface's. [All modes; Runtime|Test; pure/read; setter mutates]
+	AffectBaseColor: boolean
+	-- Whether the decal adds its material's emission to the surface. [All modes; Runtime|Test; pure/read; setter mutates]
+	AffectEmissive: boolean
+	-- Whether the decal blends its material's normal map into the surface's normal. [All modes; Runtime|Test; pure/read; setter mutates]
+	AffectNormal: boolean
+	-- Whether the decal blends its material's roughness and metallic into the surface's. [All modes; Runtime|Test; pure/read; setter mutates]
+	AffectRoughness: boolean
+	-- The angle at and past which the decal is gone, in degrees. [All modes; Runtime|Test; pure/read; setter mutates]
+	AngleFadeEnd: number
+	-- The angle between a surface's normal and the projection's reverse (the entity's +Y) at which the decal starts to fade, in degrees; at most AngleFadeEnd. [All modes; Runtime|Test; pure/read; setter mutates]
+	AngleFadeStart: number
+	-- The camera distance at and past which the decal is gone, in metres; 0 with Start 0: no distance fade. [All modes; Runtime|Test; pure/read; setter mutates]
+	FadeDistanceEnd: number
+	-- The camera distance at which the decal starts to fade, in metres; at most FadeDistanceEnd (both 0: no distance fade). [All modes; Runtime|Test; pure/read; setter mutates]
+	FadeDistanceStart: number
+	-- The material projected: its base colour and alpha, normal, roughness, metallic and emission, with its factors and UV transform; a Mask material cuts at its AlphaCutoff. Null draws nothing. [All modes; Runtime|Test; pure/read; setter mutates]
+	Material: AssetRef?
+	-- Multiplies the material's alpha. [All modes; Runtime|Test; pure/read; setter mutates]
+	Opacity: number
+	-- The box in metres before the entity's scale: X and Z across the surface, Y the projection depth along the entity's -Y. [All modes; Runtime|Test; pure/read; setter mutates]
+	Size: vector
+	-- The order overlapping decals blend in: higher blends later (on top); ties by entity, then placement. [All modes; Runtime|Test; pure/read; setter mutates]
+	SortOrder: number
+end
+
+-- A ring of decals of one Material that scripts place at run time (DecalSet:Place) for tracks and footprints: past Capacity the oldest is recycled, each fades in and out by its age on the world's clock. Presentation only: the placements are never saved or hashed.
+declare extern type DecalSet with
+	-- Whether the decal blends its material's base colour into the surface's. [All modes; Runtime|Test; pure/read; setter mutates]
+	AffectBaseColor: boolean
+	-- Whether the decal adds its material's emission to the surface. [All modes; Runtime|Test; pure/read; setter mutates]
+	AffectEmissive: boolean
+	-- Whether the decal blends its material's normal map into the surface's normal. [All modes; Runtime|Test; pure/read; setter mutates]
+	AffectNormal: boolean
+	-- Whether the decal blends its material's roughness and metallic into the surface's. [All modes; Runtime|Test; pure/read; setter mutates]
+	AffectRoughness: boolean
+	-- The angle at and past which the decal is gone, in degrees. [All modes; Runtime|Test; pure/read; setter mutates]
+	AngleFadeEnd: number
+	-- The angle between a surface's normal and the projection's reverse (the entity's +Y) at which the decal starts to fade, in degrees; at most AngleFadeEnd. [All modes; Runtime|Test; pure/read; setter mutates]
+	AngleFadeStart: number
+	-- The most placements held; a placement past it recycles the oldest. [All modes; Runtime|Test; pure/read; setter mutates]
+	Capacity: number
+	-- Remove every placement of the set; serials go on from the last. [All modes; Runtime|Test; mutates]
+	Clear: (self: DecalSet) -> ()
+	-- The camera distance at and past which the decal is gone, in metres; 0 with Start 0: no distance fade. [All modes; Runtime|Test; pure/read; setter mutates]
+	FadeDistanceEnd: number
+	-- The camera distance at which the decal starts to fade, in metres; at most FadeDistanceEnd (both 0: no distance fade). [All modes; Runtime|Test; pure/read; setter mutates]
+	FadeDistanceStart: number
+	-- How long a new placement takes to fade in, in seconds. [All modes; Runtime|Test; pure/read; setter mutates]
+	FadeInTime: number
+	-- How long a placement fades out before its Lifetime ends, in seconds. [All modes; Runtime|Test; pure/read; setter mutates]
+	FadeOutTime: number
+	-- Read the placements alive at the world's time (Time.GetTime): those placed and not yet past the set's Lifetime, at most Capacity. [All modes; Runtime|Test; pure/read]
+	GetCount: (self: DecalSet) -> number
+	-- How long a placement lives on the world's clock, in seconds; 0 keeps it until recycled or cleared. [All modes; Runtime|Test; pure/read; setter mutates]
+	Lifetime: number
+	-- The material every placement projects, as a Decal's. Null draws nothing. [All modes; Runtime|Test; pure/read; setter mutates]
+	Material: AssetRef?
+	-- Multiplies every placement's opacity. [All modes; Runtime|Test; pure/read; setter mutates]
+	Opacity: number
+	-- Place a decal of the set at a world position, turned by rotation (none by default) so the box projects down its -Y, size metres across X and Z and deep along Y (the set's Size by default, each from 0.01 to 1000) and of opacity 0 to 1 (1 by default), at the world's time; returns its serial, counting from 1. Past Capacity it recycles the oldest. A non-finite input or a value outside its range raises an error. Decals are presentation, so the simulated state does not change; in a play session only. [All modes; Runtime|Test; mutates]
+	Place: (self: DecalSet, position: vector, rotation: Quat?, size: vector?, opacity: number?) -> number
+	-- The oldest share of a full ring that fades out by rank, so the placement the next one recycles is already invisible; 0 fades none. [All modes; Runtime|Test; pure/read; setter mutates]
+	RecycleFade: number
+	-- The box of a placement that names none, in metres: X and Z across the surface, Y the projection depth. [All modes; Runtime|Test; pure/read; setter mutates]
+	Size: vector
+	-- The order overlapping decals blend in: higher blends later (on top); ties by entity, then placement. [All modes; Runtime|Test; pure/read; setter mutates]
+	SortOrder: number
+end
+
 -- A sun-like light shining down the entity's local -Z axis.
 declare extern type DirectionalLight with
 	-- The number of shadow cascades, from 1 to 4. [All modes; Runtime|Test; pure/read; setter mutates]
@@ -871,6 +955,10 @@ declare extern type Entity with
 	CircleCollider2D: CircleCollider2D?
 	-- The entity's ColliderSurface component, or nil when absent. [All modes; Runtime|Test; pure/read]
 	ColliderSurface: ColliderSurface?
+	-- The entity's Decal component, or nil when absent. [All modes; Runtime|Test; pure/read]
+	Decal: Decal?
+	-- The entity's DecalSet component, or nil when absent. [All modes; Runtime|Test; pure/read]
+	DecalSet: DecalSet?
 	-- Mark this subtree for the normal destruction flush. [All modes; Runtime|Test; mutates]
 	Destroy: (self: Entity) -> ()
 	-- The entity's DirectionalLight component, or nil when absent. [All modes; Runtime|Test; pure/read]
@@ -948,6 +1036,7 @@ declare extern type Entity with
 	function GetComponent(self, name: "AnimatorIk"): AnimatorIk?
 	function GetComponent(self, name: "ParticleEmitter"): ParticleEmitter?
 	function GetComponent(self, name: "ParticleLook"): ParticleLook?
+	function GetComponent(self, name: "Trail"): Trail?
 	function GetComponent(self, name: "IrradianceVolume"): IrradianceVolume?
 	function GetComponent(self, name: "ReflectionProbe"): ReflectionProbe?
 	function GetComponent(self, name: "PlanarReflection"): PlanarReflection?
@@ -966,6 +1055,8 @@ declare extern type Entity with
 	function GetComponent(self, name: "Wind"): Wind?
 	function GetComponent(self, name: "Water"): Water?
 	function GetComponent(self, name: "Buoyancy"): Buoyancy?
+	function GetComponent(self, name: "Decal"): Decal?
+	function GetComponent(self, name: "DecalSet"): DecalSet?
 	-- Get the parent, or nil for a root. [All modes; Runtime|Test; pure/read]
 	GetParent: (self: Entity) -> Entity?
 	-- Get the instance of the first script slot whose behaviour has this name, or of the first slot without a name; nil when there is none. [All modes; Runtime|Test; pure/read]
@@ -1064,6 +1155,8 @@ declare extern type Entity with
 	TilemapCollider: TilemapCollider?
 	-- The entity's TilemapRenderer component, or nil when absent. [All modes; Runtime|Test; pure/read]
 	TilemapRenderer: TilemapRenderer?
+	-- The entity's Trail component, or nil when absent. [All modes; Runtime|Test; pure/read]
+	Trail: Trail?
 	-- The entity's Transform component, which every entity has. [All modes; Runtime|Test; pure/read]
 	Transform: Transform
 	-- The entity's UiButton component, or nil when absent. [All modes; Runtime|Test; pure/read]
@@ -2012,6 +2105,48 @@ declare extern type TilemapRenderer with
 	Tilemap: AssetRef?
 end
 
+-- Draws a ribbon behind the entity from the positions it recorded, unlit and fogged, after the particles: width and colour over its age or length, a texture along it, facing the camera or lying on a surface. Presentation only, like particles.
+declare extern type Trail with
+	-- Whether the ribbon faces the camera or lies flat across SurfaceNormal. [All modes; Runtime|Test; pure/read; setter mutates]
+	Alignment: TrailAlignment
+	-- How the ribbon is blended into the image. [All modes; Runtime|Test; pure/read; setter mutates]
+	Blend: ParticleBlend
+	-- Drop every recorded point of the trail; it records on from its entity's next position. [All modes; Runtime|Test; mutates]
+	Clear: (self: Trail) -> ()
+	-- The ribbon's linear colour with opacity in the fourth component. [All modes; Runtime|Test; pure/read; setter mutates]
+	Color: Color
+	-- At most eight colours multiplying Color along the trail, in ascending Time (by CurveAxis), interpolated linearly; empty keeps Color. [All modes; Runtime|Test; pure/read; setter mutates]
+	ColorKeys: {{Time: number, Color: Color}}
+	-- Whether the keys' Time is a point's age over Lifetime or its distance from the head over the trail's length. [All modes; Runtime|Test; pure/read; setter mutates]
+	CurveAxis: TrailCurveAxis
+	-- Whether the trail records new points; its recorded points age out either way. [All modes; Runtime|Test; pure/read; setter mutates]
+	Emitting: boolean
+	-- Read the trail's recorded points after the last Particles phase (0 before the first). Trails are presentation state the frame phase records, so the count depends on frame pacing: it raises an error in a fixed-step callback (OnFixedUpdate, a task, a physics, animation or UI event) and is read in OnUpdate, OnLateUpdate or a test case; never let it drive gameplay. [All modes; Runtime|Test; pure/read]
+	GetPointCount: (self: Trail) -> number
+	-- Multiplies the colour (not its opacity), so above 1 the ribbon is brighter than white and blooms. [All modes; Runtime|Test; pure/read; setter mutates]
+	Intensity: number
+	-- The distance in metres (Distance) or the time in seconds (Time) between points; 0 records one every tick. [All modes; Runtime|Test; pure/read; setter mutates]
+	Interval: number
+	-- How long a point lives on the world's clock, in seconds. [All modes; Runtime|Test; pure/read; setter mutates]
+	Lifetime: number
+	-- The most points held; past it the oldest drops. [All modes; Runtime|Test; pure/read; setter mutates]
+	MaxPoints: number
+	-- Whether a new point is recorded by the distance moved or by the time passed since the last. [All modes; Runtime|Test; pure/read; setter mutates]
+	Spacing: TrailSpacing
+	-- The world-space normal of the plane a Surface ribbon lies in (up for a wake); not zero. [All modes; Runtime|Test; pure/read; setter mutates]
+	SurfaceNormal: vector
+	-- The ribbon's texture, its U across and V along the trail; null draws it white. [All modes; Runtime|Test; pure/read; setter mutates]
+	Texture: AssetRef?
+	-- Whether the texture stretches once over the trail or repeats every TileLength metres. [All modes; Runtime|Test; pure/read; setter mutates]
+	TextureMode: TrailTextureMode
+	-- The length one repeat of the texture covers with Tile, in metres. [All modes; Runtime|Test; pure/read; setter mutates]
+	TileLength: number
+	-- The ribbon's width in metres, which WidthKeys scale along it. [All modes; Runtime|Test; pure/read; setter mutates]
+	Width: number
+	-- At most eight factors of Width along the trail, in ascending Time (by CurveAxis), interpolated linearly; empty keeps Width. [All modes; Runtime|Test; pure/read; setter mutates]
+	WidthKeys: {{Time: number, Size: number}}
+end
+
 -- Positions, rotates and scales the entity relative to its parent.
 declare extern type Transform with
 	-- Rotation relative to the parent as Euler angles in degrees, applied Z, then X, then Y. [All modes; Runtime|Test; pure/read; setter mutates]
@@ -2864,6 +2999,8 @@ declare Test: {
 	GetAudioClipDigest: (clip: AssetRef) -> string,
 	-- Returns the voice of entity's AudioSource now, or nil without one (not playing, a once-played clip that ended, no AudioSource): Voice, the engine's voice handle as 16 hexadecimal digits; CursorFrames and LengthFrames, its position and length in its clip's frames; StartFrame, the frame it started at (AudioSourceEffects' StartOffset or RandomStartOffset, or AudioSource:Play's offset); LowPass and HighPass, its filter's cutoffs in Hz (0 off); Send, its reverb send. Deterministic, since a test run owns audio time; gameplay never reads a playback position. Test suites only. [All modes; Test; pure/read]
 	GetAudioSource: (entity: Entity) -> TestAudioSource?,
+	-- Returns the hash of a DecalSet entity's placements (the XXH64 of each held placement's position, rotation, size, opacity, time and serial, oldest first) as 16 hexadecimal digits, or nil before its first placement or without a DecalSet; the same in every configuration, so a suite compares it across runs; test suites only. [All modes; Test; pure/read]
+	GetDecalSetDigest: (entity: Entity) -> string?,
 	-- Read an entity's position in the last render snapshot. [All modes; Test; pure/read]
 	GetExtractedPosition: (entity: Entity) -> vector?,
 	-- Read the last completed render extraction. [All modes; Test; pure/read]
@@ -2880,6 +3017,8 @@ declare Test: {
 	GetScriptErrors: (since: number?) -> {ScriptError},
 	-- Read the canonical simulated state hash: the world (every entity with its serialized components, the tick, the session's Random state, the id draws and every body's physics state), never script tables, audio or input. It includes the tick, so two reads at different ticks always differ: compare two runs with input.replay's stateHash instead. [All modes; Test; pure/read]
 	GetStateHash: () -> string,
+	-- Returns the hash of a Trail entity's recorded points (the XXH64 of each point's position and tick, oldest first) as 16 hexadecimal digits, or nil before its first Particles phase or without a Trail; the same in every configuration, so a suite compares it across runs; test suites only. [All modes; Test; pure/read]
+	GetTrailDigest: (entity: Entity) -> string?,
 	-- Queue a named button state or analog value (with a nil or Down state) for the next unapplied input tick. A button stays down until an Up (Tap releases it on the next tick), and an analog value holds on every later tick until another value is injected for the action (0 releases it). [All modes; Test; mutates]
 	InjectAction: (name: string, state: InputEventState?, value: number?) -> (),
 	-- Queue a gamepad button state, or an engine-convention axis value when the third argument is a number. [All modes; Test; mutates]

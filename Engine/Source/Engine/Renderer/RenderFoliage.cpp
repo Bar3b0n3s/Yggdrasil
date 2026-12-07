@@ -47,6 +47,7 @@ namespace Engine {
 					draw.Entity = item.Entity;
 					draw.Distance = layer.Distance;
 					draw.LayerMask = item.LayerMask;
+					draw.ReceiveDecals = item.ReceiveDecals; // M59 (Docs/Decisions/0080-m59-decals-and-trails.md decision 3D)
 					cell->Items.push_back(std::move(draw));
 				}
 				cell->PickTable.resize(cell->Items.size(), item.Entity);

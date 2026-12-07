@@ -389,6 +389,19 @@ namespace Engine {
 				view.Foliage.push_back(std::move(placed));
 				++result.Items;
 			}
+			// M59 (Docs/Decisions/0080-m59-decals-and-trails.md decision 3D): each decal at its context placement, salted as the
+			// meshes are, so a context island's decals draw where its meshes and terrains do (each item's ReceiveDecals rides with it).
+			for (const DecalItem& item : source.Decals)
+			{
+				if (hidden.contains(item.Entity))
+					continue;
+				DecalItem placed = item;
+				placed.World = context.Placement * item.World;
+				placed.LayerMask = layerOf(item.Entity, item.LayerMask);
+				placed.Entity = Utils::SaltContextEntity(context.Salt, item.Entity);
+				view.Decals.push_back(placed);
+				++result.Items;
+			}
 			if (source.StaticSet != nullptr)
 			{
 				for (const Ref<const RenderStaticCell>& cell : source.StaticSet->Cells)

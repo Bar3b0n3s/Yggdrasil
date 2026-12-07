@@ -84,9 +84,14 @@ namespace Engine {
 			const ComponentInfo& emitter = RequireParticlesComponent(*registry, "ParticleEmitter");
 			const ComponentInfo& look = RequireParticlesComponent(*registry, "ParticleLook");
 			const ComponentInfo& volume = RequireParticlesComponent(*registry, "IrradianceVolume");
-			// ADR 0042's phase-5 ledger: appended to the Particles category, right after the emitter, before M26's Probes.
+			// ADR 0042's phase-5 ledger: appended to the Particles category, right after the emitter, before M26's Probes. M59
+			// (Docs/Decisions/0080-m59-decals-and-trails.md decision 3A): the Trail follows the look, last in the category, so the
+			// Probes' IrradianceVolume follows the Trail.
+			const ComponentInfo& trail = RequireParticlesComponent(*registry, "Trail");
 			CHECK(look.GetIndex() == emitter.GetIndex() + 1);
-			CHECK(volume.GetIndex() == look.GetIndex() + 1);
+			CHECK(trail.GetIndex() == look.GetIndex() + 1);
+			CHECK(trail.GetCategory() == "Particles");
+			CHECK(volume.GetIndex() == trail.GetIndex() + 1);
 			CHECK(look.GetCategory() == "Particles");
 			CHECK(look.GetVersion() == 1);
 			REQUIRE(look.GetRequires().size() == 1);

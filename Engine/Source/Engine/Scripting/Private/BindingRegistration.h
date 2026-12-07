@@ -159,6 +159,8 @@ namespace Engine {
 		[[nodiscard]] Status RegisterWater(ScriptApiRegistry& api);
 		// M50 (Docs/Decisions/0069-m50-island-scenes-in-one-world.md decision 3E): the SubScene proxy's Load and Unload.
 		[[nodiscard]] Status RegisterSubScenes(ScriptApiRegistry& api);
+		// M59 (Docs/Decisions/0080-m59-decals-and-trails.md decision 3I): the DecalSet and Trail proxies' methods.
+		[[nodiscard]] Status RegisterDecals(ScriptApiRegistry& api);
 
 	}
 

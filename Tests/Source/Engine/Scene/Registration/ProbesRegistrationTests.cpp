@@ -35,8 +35,9 @@ namespace Engine {
 			const ComponentInfo& emitter = RequireProbesComponent(*registry, "ParticleEmitter");
 			const ComponentInfo& volume = RequireProbesComponent(*registry, "IrradianceVolume");
 			const ComponentInfo& probe = RequireProbesComponent(*registry, "ReflectionProbe");
-			// After the Particles category, which ends with M33's ParticleLook (Docs/Decisions/0048-m33-particle-look.md decision 1).
-			CHECK(volume.GetIndex() == RequireProbesComponent(*registry, "ParticleLook").GetIndex() + 1);
+			// After the Particles category, which ends with M59's Trail (Docs/Decisions/0080-m59-decals-and-trails.md decision 3A),
+			// after M33's ParticleLook (Docs/Decisions/0048-m33-particle-look.md decision 1).
+			CHECK(volume.GetIndex() == RequireProbesComponent(*registry, "Trail").GetIndex() + 1);
 			CHECK(volume.GetIndex() > emitter.GetIndex());
 			CHECK(probe.GetIndex() == volume.GetIndex() + 1);
 			for (const ComponentInfo* info : { &volume, &probe })

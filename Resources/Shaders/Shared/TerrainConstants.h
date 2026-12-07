@@ -41,6 +41,7 @@ namespace Engine {
 	static const uint TerrainFlagMirrored = 4;
 	static const uint TerrainFlagSplatMap2 = 8;
 	static const uint TerrainFlagHoles = 16;
+	static const uint TerrainFlagNoDecals = 32;
 	static const float TerrainShaderTriplanarBlendDegrees = 10.0;
 #else
 inline constexpr uint32_t MaxTerrainShaderLayers = 8;
@@ -49,6 +50,7 @@ inline constexpr uint32_t TerrainFlagSplatMap = 2;       // the splat map weighs
 inline constexpr uint32_t TerrainFlagMirrored = 4;       // World's determinant is negative: normals and the bitangent flip
 inline constexpr uint32_t TerrainFlagSplatMap2 = 8;      // M54: the second splat map weighs layers 4 to 7 (t10 of set 1)
 inline constexpr uint32_t TerrainFlagHoles = 16;         // M54: the heightfield has holes (t19 of set 1)
+inline constexpr uint32_t TerrainFlagNoDecals = 32;      // M59: the terrain's entity or an ancestor is tagged NoDecals
 // M54: the band past TriplanarSlope over which a Triplanar layer blends to its side projections (TerrainComponent.h's
 // TerrainTriplanarBlendDegrees).
 inline constexpr float TerrainShaderTriplanarBlendDegrees = 10.0f;

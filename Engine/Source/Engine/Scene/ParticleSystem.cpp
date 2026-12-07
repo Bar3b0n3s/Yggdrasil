@@ -9,6 +9,7 @@
 #include "Engine/Scene/Entity.h"
 #include "Engine/Scene/ParticleSimulation.h"
 #include "Engine/Scene/Scene.h"
+#include "Engine/Scene/TrailSystem.h"
 #include "Engine/Scene/TransformSystem.h"
 
 #include <entt/entity/registry.hpp>
@@ -82,6 +83,11 @@ namespace Engine {
 	{
 		m_Stats = {};
 		entt::registry& registry = scene.GetRegistry();
+		// M59 (Docs/Decisions/0080-m59-decals-and-trails.md decision 3C): the trails and the orphaned decal-set states, before the
+		// emitter guard below, so a scene without a ParticleEmitter records its trails.
+		const TrailStepStats trails = StepTrails(scene, tick, m_FixedDelta, m_Trails);
+		m_Stats.Trails = trails.Trails;
+		m_Stats.TrailPoints = trails.Points;
 		if (!registry.view<ParticleStateComponent>().empty())
 			Utils::EndOrphanedStates(scene);
 		// A scene without emitters (every scene before M26) costs two empty views.

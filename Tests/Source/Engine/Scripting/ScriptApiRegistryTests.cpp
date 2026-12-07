@@ -68,6 +68,9 @@ namespace Engine {
 		// M50 (Docs/Decisions/0069-m50-island-scenes-in-one-world.md decision 3E): SubScene:Load and :Unload and their callbacks
 		// (Session/PlaySessionSubScenesTests.cpp).
 		void RunSubSceneCoverage(RunModes mode, std::vector<ScriptApiCoverage>& snapshots);
+		// M59 (Docs/Decisions/0080-m59-decals-and-trails.md decision 3I): the DecalSet and Trail proxies' methods and the two Test
+		// digests (Bindings/DecalsTests.cpp).
+		void RunDecalsBindingsCoverage(RunModes mode, std::vector<ScriptApiCoverage>& snapshots);
 
 	}
 
@@ -197,7 +200,8 @@ namespace Engine {
 				&Test::RunVehiclesBindingsCoverage,
 				&Test::RunWindBindingsCoverage,
 				&Test::RunWaterBindingsCoverage,
-				&Test::RunSubSceneCoverage
+				&Test::RunSubSceneCoverage,
+				&Test::RunDecalsBindingsCoverage
 			};
 			Test::ScriptTestFixture catalog;
 			REQUIRE(catalog.Start());
