@@ -793,6 +793,60 @@ namespace Engine {
 			lamp.RemoveTag(NoDecalsTag);
 			CHECK(UpdateAndRefresh(scene) == untagged);
 		}
+
+		// The W59.1 review's finding 4: the refresh after a structural change resolves each entity once a pass (a memo by entity
+		// index, as M52's layer masks), with the answer ResolveReceiveDecals gives every held item: siblings, a tag three levels
+		// above them, reparents across passes and an entity index reused.
+		TEST_CASE("RenderStaticCache: a structural change resolves every static item's ReceiveDecals as ResolveReceiveDecals does")
+		{
+			Test::SceneTestFixture fixture;
+			Scene& scene = fixture.GetScene();
+			const Entity island = CreateStaticRoot(scene, "Island");
+			const Entity first = scene.CreateEntity("First", island);
+			const Entity second = scene.CreateEntity("Second", first);
+			const Entity third = scene.CreateEntity("Third", second);
+			const Entity left = CreateMesh(scene, "Left", third, glm::vec3(1.0f, 0.0f, 1.0f));
+			const Entity right = CreateMesh(scene, "Right", third, glm::vec3(2.0f, 0.0f, 1.0f));
+			const Entity rock = CreateMesh(scene, "Rock", island, glm::vec3(40.0f, 0.0f, 1.0f));
+			first.AddTag(NoDecalsTag);
+			const auto check = [&scene](const RenderStaticSet& set)
+			{
+				size_t items = 0;
+				for (const Ref<const RenderStaticCell>& cell : set.Cells)
+				{
+					for (const MeshDrawItem& item : cell->Items)
+					{
+						const ConstEntity entity = std::as_const(scene).FindEntityByID(item.Entity);
+						REQUIRE(entity.IsValid());
+						CAPTURE(entity.GetName());
+						CHECK(item.ReceiveDecals == ResolveReceiveDecals(entity));
+						++items;
+					}
+				}
+				return items;
+			};
+			const Ref<const RenderStaticSet> tagged = UpdateAndRefresh(scene);
+			CHECK(check(*tagged) == 3);
+			CHECK_FALSE(FindCell(*tagged, glm::ivec2(0, 0))->Items[0].ReceiveDecals);
+
+			// A structural change elsewhere, then the siblings' parent moved out from under the tag and back, then an entity
+			// destroyed and its index reused by a new mesh under the tagged one.
+			static_cast<void>(scene.CreateEntity("Spawned"));
+			CHECK(check(*UpdateAndRefresh(scene)) == 3);
+			REQUIRE(scene.SetParent(third, island));
+			const Ref<const RenderStaticSet> moved = UpdateAndRefresh(scene);
+			CHECK(check(*moved) == 3);
+			CHECK(FindCell(*moved, glm::ivec2(0, 0))->Items[0].ReceiveDecals);
+			REQUIRE(scene.SetParent(third, second));
+			CHECK(check(*UpdateAndRefresh(scene)) == 3);
+			scene.DestroyEntity(right);
+			const Entity reused = CreateMesh(scene, "Reused", second, glm::vec3(3.0f, 0.0f, 1.0f));
+			REQUIRE(scene.SetParent(rock, third));
+			const Ref<const RenderStaticSet> last = UpdateAndRefresh(scene);
+			CHECK(check(*last) == 3);
+			static_cast<void>(left);
+			static_cast<void>(reused);
+		}
 	}
 
 }

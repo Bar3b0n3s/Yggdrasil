@@ -163,8 +163,12 @@ namespace Engine {
 		// whose items changed, and clears the record.
 		void RefreshChangedDecalTags();
 		// M59: resolves again whether every held item receives decals after a structural change, dirtying the cells whose items
-		// changed.
+		// changed. Each entity is resolved once a pass (ResolveMemoizedReceiveDecals; the W59.1 review's finding 4, M52's memo).
 		void RefreshReceiveDecals();
+		// M59: whether `entity` receives decals (ResolveReceiveDecals' rule: no NoDecals tag on it or an ancestor), walking up to a
+		// tagged entity, a root or an entity this pass resolved (m_DecalMemo), and recording the answer for every entity it
+		// passed.
+		[[nodiscard]] bool ResolveMemoizedReceiveDecals(entt::entity entity);
 		// M52: resolves again the mask of each held item in the recorded entities' subtrees, dirtying the cells whose masks
 		// changed, and clears the record.
 		void RefreshChangedLayers();
@@ -226,6 +230,16 @@ namespace Engine {
 		std::vector<entt::entity> m_NoDecalsEntities;
 		std::vector<entt::entity> m_DecalTagChanges;
 		bool m_DecalTagged = false;
+		// M59: RefreshReceiveDecals' memo by entity index (an entry is current when its Pass is m_DecalPass, as MaskMemoEntry's),
+		// and the walk's scratch list.
+		struct DecalMemoEntry
+		{
+			uint32_t Pass = 0;
+			bool Receives = true;
+		};
+		std::vector<DecalMemoEntry> m_DecalMemo;
+		std::vector<entt::entity> m_DecalChain;
+		uint32_t m_DecalPass = 0;
 	};
 
 }

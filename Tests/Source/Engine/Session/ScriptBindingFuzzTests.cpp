@@ -182,8 +182,10 @@ namespace Engine {
 			cases.push_back({ "DecalSet:GetCount", "assert(tracks:GetCount() >= 0)", {}, true });
 			cases.push_back({ "DecalSet:Clear", "tracks:Clear(); assert(tracks:GetCount() == 0)", {}, true });
 			cases.push_back({ "Trail:Clear", "wake:Clear()", {}, true });
+			cases.push_back({ "Trail:GetPointCount", "assert(wake:GetPointCount() >= 0)", {}, true });
 			cases.push_back({ "wrong decal set receiver", "tracks.Place(wake, vector.zero)", "DecalSet:Place" });
 			cases.push_back({ "wrong trail receiver", "wake.Clear(tracks)", "Trail:Clear" });
+			cases.push_back({ "wrong trail count receiver", "wake.GetPointCount(tracks)", "Trail:GetPointCount" });
 			AddFuzzFamily(cases, "Time.SetTimeScale", "Time.SetTimeScale(@); assert(Time.GetTimeScale() == @)", invalidNumbers, durations);
 			AddFuzzFamily(cases, "Task.Delay", "local task = Task.Delay(@, function() end); Task.Cancel(task)", invalidNumbers, durations);
 			AddFuzzFamily(cases, "Input.IsGamepadConnected", "Input.IsGamepadConnected(@)", invalidNumbers, durations);

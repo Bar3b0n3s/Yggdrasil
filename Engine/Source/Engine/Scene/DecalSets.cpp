@@ -10,7 +10,6 @@
 #include "Engine/Scene/Scene.h"
 
 #include <entt/entity/registry.hpp>
-
 #include <glm/glm.hpp>
 #include <glm/gtc/quaternion.hpp>
 
@@ -33,10 +32,12 @@ namespace Engine {
 		}
 
 		// Puts the ring's placements in placement order from slot 0, the newest `capacity` of them, so the next placement
-		// appends (fewer than `capacity` held) or overwrites slot 0 (full).
+		// appends (fewer than `capacity` held) or overwrites slot 0 (full). Only a ring that must change shape is rebuilt: a
+		// full one overwrites its oldest slot (Next) in place and one appending in order appends (the W59.1 review's finding
+		// 2), so only a lowered Capacity, or one raised after the ring wrapped, copies it.
 		static void Linearize(DecalSetStateComponent& state, uint32_t capacity)
 		{
-			if (state.Next == 0 && state.Ring.size() <= capacity)
+			if ((state.Ring.size() == capacity && state.Next < capacity) || (state.Next == 0 && state.Ring.size() < capacity))
 				return;
 			std::vector<DecalPlacement> ordered;
 			ordered.reserve(std::min<size_t>(state.Ring.size(), capacity));

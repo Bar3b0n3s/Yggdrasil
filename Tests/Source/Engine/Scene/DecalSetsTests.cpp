@@ -7,13 +7,18 @@
 #include "Engine/Scene/Components/DecalSetStateComponent.h"
 #include "Engine/Scene/Entity.h"
 #include "Engine/Scene/Scene.h"
+#include "Engine/Scripting/ScriptEngine.h"
 #include "Support/SceneTestFixture.h"
+#include "Support/ScriptTestFixture.h"
 
 #include <glm/glm.hpp>
+#include <nlohmann/json.hpp>
 
 #include <cstdint>
 #include <limits>
 #include <optional>
+#include <string>
+#include <string_view>
 #include <vector>
 
 // Decal sets (M59, Docs/Decisions/0080-m59-decals-and-trails.md decision 3B): the ring, its fades by the world's time, Clear
@@ -68,11 +73,15 @@ namespace Engine {
 			// A ring not yet full fades none.
 			CHECK(ComputeDecalOpacity(set, state.Ring[0], 1.0, 0, 3) == 1.0f);
 
-			// Two more recycle the two oldest, in order.
+			// Two more recycle the two oldest, in order, each overwriting the oldest slot of the full ring in place (the W59.1
+			// review's finding 2: no copy of the ring).
+			const DecalPlacement* slots = state.Ring.data();
 			CHECK(PlaceDecal(tracks, MakePlacement(5.0f), 0.0).value_or(0) == 5);
 			CHECK(PlaceDecal(tracks, MakePlacement(6.0f), 0.0).value_or(0) == 6);
 			CHECK(HeldSerials(tracks) == std::vector<uint64_t>{ 3, 4, 5, 6 });
 			CHECK(tracks.GetComponent<DecalSetStateComponent>().Ring.size() == 4);
+			CHECK(tracks.GetComponent<DecalSetStateComponent>().Next == 2);
+			CHECK(tracks.GetComponent<DecalSetStateComponent>().Ring.data() == slots);
 
 			// A lowered Capacity keeps the newest; the next placement trims the ring to it.
 			tracks.Patch<DecalSetComponent>([](DecalSetComponent& component)
@@ -131,8 +140,6 @@ namespace Engine {
 			REQUIRE(at(109.999).has_value());
 			CHECK_FALSE(at(110.0).has_value());
 			CHECK_FALSE(at(500.0).has_value());
-			// A world pause holds the world's time, so the opacity at a held time is the same at every frame.
-			CHECK(at(103.0) == at(103.0));
 			CHECK(CountLiveDecals(tracks, 109.0) == 1);
 			CHECK(CountLiveDecals(tracks, 110.0) == 0);
 			// Lifetime 0 keeps a placement for ever, unfaded out.
@@ -142,6 +149,36 @@ namespace Engine {
 			});
 			CHECK(at(1.0e6) == doctest::Approx(0.25));
 			CHECK(CountLiveDecals(tracks, 1.0e6) == 1);
+
+			// A world pause the bindings see (the W59.1 review's finding 7): at session tick 100 with 40 ticks held, the world's
+			// tick is 60, so Place stamps 1 s, not the session's 100 / 60 s; 200 paused frames later the session's clock is past
+			// the 2 s Lifetime, the world's is not, and the placement is still live and unfaded.
+			Test::ScriptTestFixture script({ .TestMode = true });
+			Entity held = script.GetScene().CreateEntity("Held");
+			held.AddComponent<DecalSetComponent>(DecalSetComponent{ .Capacity = 8, .Lifetime = 2.0f, .FadeOutTime = 1.0f, .RecycleFade = 0.0f });
+			REQUIRE(script.Start());
+			script.Frame.Phase = InputPhase::Frame;
+			script.Frame.Tick = 100;
+			script.Frame.WorldHeldTicks = 40;
+			const auto evaluate = [&script](std::string_view source)
+			{
+				const Result<ScriptEvaluation> result = script.Evaluate(source);
+				REQUIRE_MESSAGE(result.has_value(), (result ? std::string() : result.error().ToString()));
+				CHECK(result->Value.Get() == Json(true));
+			};
+			evaluate("return Scene.FindByName(\"Held\").DecalSet:Place(vector.zero) == 1");
+			REQUIRE(held.HasComponent<DecalSetStateComponent>());
+			const DecalPlacement& stamped = held.GetComponent<DecalSetStateComponent>().Ring[0];
+			CHECK(stamped.Time == doctest::Approx(1.0));
+			script.Frame.Tick = 300;
+			script.Frame.WorldHeldTicks = 240;
+			evaluate("return Scene.FindByName(\"Held\").DecalSet:GetCount() == 1");
+			const DecalSetComponent& heldSet = held.GetComponent<DecalSetComponent>();
+			CHECK(ComputeDecalOpacity(heldSet, stamped, 1.0, 0, 1) == 1.0f);
+			CHECK_FALSE(ComputeDecalOpacity(heldSet, stamped, 300.0 / 60.0, 0, 1).has_value());
+			// The world resumes and runs past the Lifetime (world tick 260, 4.3 s): the placement dies.
+			script.Frame.Tick = 500;
+			evaluate("return Scene.FindByName(\"Held\").DecalSet:GetCount() == 0");
 		}
 
 		TEST_CASE("DecalSets: Clear empties the ring and GetCount counts the live placements")

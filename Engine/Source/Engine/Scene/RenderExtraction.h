@@ -308,7 +308,8 @@ namespace Engine {
 	//   - Trails and TrailPoints: every effectively enabled Trail with a recorded point (play scenes only), in canonical order: a
 	//     head at its entity's rendered position at request.Alpha while Emitting, then its points newest first, each with its
 	//     distance from the head and its width and colour at its age (request.SimulationTime) over Lifetime or its distance over
-	//     the trail's length (Scene/TrailSystem.h's EvaluateTrailWidth and EvaluateTrailColor).
+	//     the trail's length (Scene/TrailSystem.h's EvaluateTrailWidth and EvaluateTrailColor). At an Alpha below 1 a drawn head
+	//     lies behind the trail's last tick's pose, so the points recorded at that tick are left out.
 	//   - ReceiveDecals of every mesh, terrain and foliage item (and the static cache's items): false for an entity that or
 	//     whose ancestor holds the tag NoDecals (ResolveReceiveDecals), resolved only in a scene that holds a Decal or DecalSet
 	//     (HasDecals; the cache's while the scene holds a tagged entity), true otherwise.

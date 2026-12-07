@@ -9,8 +9,8 @@
 
 #include <algorithm>
 #include <array>
-#include <initializer_list>
 #include <cmath>
+#include <initializer_list>
 #include <numbers>
 
 // The decals' preparation on the CPU (DecalPrepare.h; M59, Docs/Decisions/0080-m59-decals-and-trails.md decision 3E).

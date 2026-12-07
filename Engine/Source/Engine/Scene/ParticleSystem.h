@@ -31,7 +31,7 @@
 // (ParticleStateComponent.h), and no simulation phase reads it, so the phase changes no state hash: "PlaySession: particles
 // never change the state hash" pins it.
 //
-// M59 (Docs/Decisions/0080-m59-decals-and-trails.md decision 3C): before its emitters, whether or not the scene holds one,
+// M59 (Docs/Decisions/0080-m59-decals-and-trails.md decision 3C): after its emitters, whether or not the scene holds one,
 // Step records every Trail's points and drops orphaned trail and decal-set state (StepTrails, Scene/TrailSystem.h) with the
 // same tick and fixed step, and counts the trails and their points in its stats.
 //

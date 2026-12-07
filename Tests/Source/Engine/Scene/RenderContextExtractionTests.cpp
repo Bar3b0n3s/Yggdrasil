@@ -620,6 +620,27 @@ namespace Engine {
 			static_cast<void>(AppendRenderContext(*islandView, *island, around, request));
 			REQUIRE(islandView->Decals.size() == 2);
 			CHECK(glm::vec3(islandView->Decals[1].World[3]) == glm::vec3(-105.0f, 0.0f, 0.0f));
+
+			// The W59.1 review's finding 3: without a decal of its own, the island still resolves its statue's tag, since the
+			// world's Shore draws in both tabs (in play the islands are one runtime scene with the world).
+			scorch.RemoveComponent<DecalComponent>();
+			Result<RenderSnapshot> bareView = ExtractRenderSnapshot(*world, request);
+			REQUIRE(bareView.has_value());
+			static_cast<void>(AppendRenderContext(*bareView, *world, islands, request));
+			REQUIRE(bareView->Decals.size() == 1);
+			const MeshDrawItem* bareStatue = FindItem(*bareView, glm::vec3(103.0f, 0.0f, 0.0f));
+			REQUIRE(bareStatue != nullptr);
+			CHECK_FALSE(bareStatue->ReceiveDecals);
+			Result<RenderSnapshot> bareIsland = ExtractRenderSnapshot(*island, request);
+			REQUIRE(bareIsland.has_value());
+			const MeshDrawItem* ownStatue = FindItem(*bareIsland, glm::vec3(3.0f, 0.0f, 0.0f));
+			REQUIRE(ownStatue != nullptr);
+			CHECK(ownStatue->ReceiveDecals); // alone, a scene without decals skips the walk
+			static_cast<void>(AppendRenderContext(*bareIsland, *island, around, request));
+			REQUIRE(bareIsland->Decals.size() == 1);
+			ownStatue = FindItem(*bareIsland, glm::vec3(3.0f, 0.0f, 0.0f));
+			REQUIRE(ownStatue != nullptr);
+			CHECK_FALSE(ownStatue->ReceiveDecals);
 		}
 
 		// M52's merge over M50 (ADR 0060's phase 9 ledger, the layer filter: "M50's context items carry their own

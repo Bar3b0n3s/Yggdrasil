@@ -1,5 +1,6 @@
 #include "TestsPCH.h"
 
+#include "Engine/Core/Random.h"
 #include "Engine/Reflection/TypeRegistry.h"
 #include "Engine/Reflection/ValidationContext.h"
 #include "Engine/Scene/Components/BuiltinComponents.h"
@@ -76,6 +77,40 @@ namespace Engine {
 			emitter.ColorOverLife.clear();
 			emitter.SizeOverLife = { { .Time = 0.0f, .Size = 1.0f }, { .Time = 1.0f, .Size = 0.0f } };
 			CHECK(CountParticlesErrors(*registry, info, &emitter) == 0);
+		}
+
+		// M59 (Docs/Decisions/0080-m59-decals-and-trails.md decision 3A; the W59.1 review's finding 8): a trail's two key lists
+		// follow the emitter's curve rule and its SurfaceNormal is not zero; Generate sorts and trims the keys and turns a zero
+		// normal up.
+		TEST_CASE("ParticlesRegistration: a trail's keys are short and ascending and its surface normal is not zero")
+		{
+			const Scope<TypeRegistry> registry = Test::CreateBuiltinRegistry();
+			const ComponentInfo& info = RequireParticlesComponent(*registry, "Trail");
+			TrailComponent trail;
+			CHECK(CountParticlesErrors(*registry, info, &trail) == 0);
+			trail.WidthKeys = { { .Time = 0.5f }, { .Time = 0.25f } };
+			CHECK(CountParticlesErrors(*registry, info, &trail) == 1);
+			trail.WidthKeys.assign(MaxParticleCurveKeys + 1, ParticleSizeKey{});
+			CHECK(CountParticlesErrors(*registry, info, &trail) == 1);
+			trail.WidthKeys.clear();
+			trail.ColorKeys = { { .Time = 1.0f }, { .Time = 0.0f } };
+			CHECK(CountParticlesErrors(*registry, info, &trail) == 1);
+			trail.ColorKeys.clear();
+			trail.SurfaceNormal = glm::vec3(0.0f);
+			CHECK(CountParticlesErrors(*registry, info, &trail) == 1);
+
+			trail.WidthKeys = { { .Time = 0.75f, .Size = 2.0f }, { .Time = 0.25f, .Size = 1.0f } };
+			trail.ColorKeys.assign(MaxParticleCurveKeys + 2, ParticleColorKey{});
+			CHECK(CountParticlesErrors(*registry, info, &trail) == 3);
+			Random random(7);
+			info.Generate(&trail, random);
+			REQUIRE(trail.WidthKeys.size() == 2);
+			CHECK(trail.WidthKeys[0].Time == 0.25f);
+			CHECK(trail.WidthKeys[0].Size == 1.0f);
+			CHECK(trail.WidthKeys[1].Time == 0.75f);
+			CHECK(trail.ColorKeys.size() == MaxParticleCurveKeys);
+			CHECK(trail.SurfaceNormal == glm::vec3(0.0f, 1.0f, 0.0f));
+			CHECK(CountParticlesErrors(*registry, info, &trail) == 0);
 		}
 
 		TEST_CASE("ParticlesRegistration: the ParticleLook follows the ParticleEmitter in Particles, requiring it")

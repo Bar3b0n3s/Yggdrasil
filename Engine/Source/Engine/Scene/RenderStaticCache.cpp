@@ -486,20 +486,56 @@ namespace Engine {
 
 	void RenderStaticCache::RefreshReceiveDecals()
 	{
-		const Scene& scene = *m_Scene;
-		const entt::registry& registry = scene.GetRegistry();
+		const entt::registry& registry = m_Scene->GetRegistry();
+		// A new pass makes every memo entry stale; at the counter's wrap the entries are cleared instead.
+		if (++m_DecalPass == 0)
+		{
+			m_DecalMemo.clear();
+			m_DecalPass = 1;
+		}
 		for (const EntitySlot& slot : m_Slots)
 		{
 			if (slot.Item == NoItem || !registry.valid(slot.Handle))
 				continue;
 			++m_LastEvaluations;
-			const bool receives = ResolveReceiveDecals(ConstEntity(slot.Handle, &scene));
+			const bool receives = ResolveMemoizedReceiveDecals(slot.Handle);
 			MeshDrawItem& item = m_Items[slot.Item];
 			if (item.ReceiveDecals == receives)
 				continue;
 			item.ReceiveDecals = receives;
 			MarkCellDirty(slot.Cell);
 		}
+	}
+
+	bool RenderStaticCache::ResolveMemoizedReceiveDecals(entt::entity entity)
+	{
+		const Scene& scene = *m_Scene;
+		m_DecalChain.clear();
+		bool receives = true;
+		for (ConstEntity current(entity, &scene); current.IsValid(); current = current.GetParent())
+		{
+			const entt::entity handle = current.GetHandle();
+			const auto index = static_cast<size_t>(entt::to_entity(handle));
+			if (index < m_DecalMemo.size() && m_DecalMemo[index].Pass == m_DecalPass)
+			{
+				receives = m_DecalMemo[index].Receives;
+				break;
+			}
+			m_DecalChain.push_back(handle);
+			if (current.HasTag(NoDecalsTag))
+			{
+				receives = false;
+				break;
+			}
+		}
+		for (const entt::entity handle : m_DecalChain)
+		{
+			const auto index = static_cast<size_t>(entt::to_entity(handle));
+			if (index >= m_DecalMemo.size())
+				m_DecalMemo.resize(index + 1);
+			m_DecalMemo[index] = { .Pass = m_DecalPass, .Receives = receives };
+		}
+		return receives;
 	}
 
 	void RenderStaticCache::RefreshChangedLayers()

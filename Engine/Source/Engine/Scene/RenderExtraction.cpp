@@ -7,7 +7,6 @@
 #include "Engine/Renderer/RenderStaticSet.h"
 #include "Engine/Scene/AnimationSystem.h"
 #include "Engine/Scene/BoneAttachments.h"
-#include "Engine/Scene/DecalSets.h"
 #include "Engine/Scene/Components/AnimationPoseComponent.h"
 #include "Engine/Scene/Components/CameraComponent.h"
 #include "Engine/Scene/Components/CameraTargetComponent.h"
@@ -43,6 +42,7 @@
 #include "Engine/Scene/Components/UiRawImageComponent.h"
 #include "Engine/Scene/Components/WaterComponent.h"
 #include "Engine/Scene/Components/WindComponent.h"
+#include "Engine/Scene/DecalSets.h"
 #include "Engine/Scene/Entity.h"
 #include "Engine/Scene/ParticleSimulation.h"
 #include "Engine/Scene/PixelPerfectCamera.h"
@@ -796,7 +796,8 @@ namespace Engine {
 		// it is Emitting a head at its entity's rendered position, then its points newest first, each with its distance from the
 		// head along the trail and its width and colour at its age over Lifetime (the head's 0; ages at the request's
 		// SimulationTime) or at its distance over the trail's length (CurveAxis). A trail that is not Emitting keeps its points
-		// without a head.
+		// without a head. The W59.1 review's finding 1: the head lies between the poses of the trail's last two ticks at an
+		// alpha below 1, so the points recorded at its last tick (at the newer pose, ahead of the head) are left out then.
 		static void AppendTrailItems(const Scene& scene, const RenderExtractionRequest& request, RenderSnapshot& snapshot)
 		{
 			if (scene.GetRegistry().view<TrailStateComponent>().empty())
@@ -823,10 +824,15 @@ namespace Engine {
 					snapshot.TrailPoints.push_back(TrailPointItem{ .Position = position, .Width = 0.0f, .Color = glm::vec4(1.0f), .Distance = static_cast<float>(distance) });
 					ages.push_back(age);
 				};
+				const bool ahead = trail.Emitting && request.Alpha < 1.0f && state->LastTick.has_value();
 				if (trail.Emitting)
 					append(glm::vec3(ComputeRenderedWorldMatrix(entity, request.Alpha)[3]), 0.0);
 				for (auto point = state->Points.rbegin(); point != state->Points.rend(); ++point)
+				{
+					if (ahead && point->Tick >= *state->LastTick)
+						continue;
 					append(point->Position, std::max(request.SimulationTime - point->Time, 0.0));
+				}
 				const auto count = static_cast<uint32_t>(snapshot.TrailPoints.size()) - first;
 				// The width and colour of each, by its age over Lifetime or its distance over the trail's length.
 				const float length = snapshot.TrailPoints.back().Distance;

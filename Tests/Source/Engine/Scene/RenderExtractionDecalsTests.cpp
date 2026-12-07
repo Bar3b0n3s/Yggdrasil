@@ -257,6 +257,17 @@ namespace Engine {
 			CHECK(still.Entity == idle.GetUUID());
 			REQUIRE(still.Count == 2);
 			CHECK(snapshot->TrailPoints[still.First].Position == glm::vec3(3.0f, 0.0f, 0.0f));
+			// The W59.1 review's finding 1: at an alpha below 1 the head lies between the poses of the trails' last two ticks, so
+			// a drawn head is followed by the points before the last tick (3): the head, then x = 0; a trail without a head keeps
+			// every point.
+			const Result<RenderSnapshot> between = ExtractRenderSnapshot(scene, { .Width = 8, .Height = 8, .Alpha = 0.5f, .SimulationTime = 3.5 });
+			REQUIRE_MESSAGE(between.has_value(), between.error().ToString());
+			REQUIRE(between->Trails.size() == 3);
+			REQUIRE(between->Trails[0].Count == 2);
+			CHECK(between->TrailPoints[between->Trails[0].First].Position == glm::vec3(4.0f, 0.0f, 0.0f));
+			CHECK(between->TrailPoints[between->Trails[0].First + 1].Position == glm::vec3(0.0f));
+			CHECK(between->TrailPoints[between->Trails[0].First + 1].Distance == 4.0f);
+			CHECK(between->Trails[2].Count == 2);
 			// An edit scene (no trail state) extracts no trail.
 			idle.RemoveComponent<TrailStateComponent>();
 			byAge.RemoveComponent<TrailStateComponent>();

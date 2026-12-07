@@ -13,11 +13,11 @@
 // Trails (M59; Docs/Decisions/0080-m59-decals-and-trails.md decision 3C): the Particles frame phase's recording of every
 // Trail's points, and the sweep of orphaned trail and decal-set state.
 //
-// StepTrails(scene, tick, fixedDelta, scratch), called by ParticleSystem::Step before its emitter guard, so the Particles
-// phase's one call covers it, a scene without a ParticleEmitter included: it first drops the TrailStateComponent of every
-// entity that lost its Trail or became effectively disabled, and the DecalSetStateComponent of every entity that lost its
-// DecalSet or became effectively disabled; then, for every effectively enabled Trail in canonical order (counted in
-// EntitiesVisited), it
+// StepTrails(scene, tick, fixedDelta, scratch), called last by ParticleSystem::Step, outside its emitter guard, so the
+// Particles phase's one call covers it, a scene without a ParticleEmitter included: it first drops the
+// TrailStateComponent of every entity that lost its Trail or became effectively disabled, and the
+// DecalSetStateComponent of every entity that lost its DecalSet or became effectively disabled; then, for every
+// effectively enabled Trail in canonical order (counted in EntitiesVisited), it
 //   1. creates the entity's TrailStateComponent when it has none, and anchors it at its first phase: LastTick `tick`, its
 //      position the entity's, and, while Emitting, a first point there (no tick before its first phase is caught up);
 //   2. otherwise, for each world tick k after LastTick up to `tick` (at most MaxTrailStepsPerPhase of the latest; a longer

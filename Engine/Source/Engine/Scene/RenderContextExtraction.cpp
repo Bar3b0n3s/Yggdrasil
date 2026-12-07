@@ -15,6 +15,7 @@
 #include "Engine/Scene/Components/TransformComponent.h"
 #include "Engine/Scene/Components/WaterComponent.h"
 #include "Engine/Scene/Components/WindComponent.h"
+#include "Engine/Scene/DecalSets.h"
 #include "Engine/Scene/Entity.h"
 #include "Engine/Scene/RenderExtraction.h"
 #include "Engine/Scene/RenderLayers.h"
@@ -32,6 +33,23 @@
 namespace Engine {
 
 	namespace Utils {
+
+		// M59 (the W59.1 review's finding 3): ReceiveDecals of `snapshot`'s mesh, terrain and Foliage items, each resolved on its
+		// entity in `scene` (ResolveReceiveDecals; an item whose entity `scene` does not hold receives decals).
+		static void ResolveSnapshotReceiveDecals(RenderSnapshot& snapshot, const Scene& scene)
+		{
+			const auto receives = [&scene](UUID id)
+			{
+				const ConstEntity entity = scene.FindEntityByID(id);
+				return !entity.IsValid() || ResolveReceiveDecals(entity);
+			};
+			for (MeshDrawItem& item : snapshot.Meshes)
+				item.ReceiveDecals = receives(item.Entity);
+			for (TerrainItem& item : snapshot.Terrains)
+				item.ReceiveDecals = receives(item.Entity);
+			for (FoliageItem& item : snapshot.Foliage)
+				item.ReceiveDecals = receives(item.Entity);
+		}
 
 		// The world matrix of `entity` as the last transform update left it.
 		static glm::mat4 GetContextWorldMatrix(const Scene& scene, entt::entity entity)
@@ -228,6 +246,15 @@ namespace Engine {
 		RenderContextResult result;
 		RenderExtractionRequest contextRequest = request;
 		contextRequest.SelectedEntities.clear();
+		// M59 (the W59.1 review's finding 3): when the view's scene or a context scene holds a decal, the NoDecals tag is resolved
+		// for the dynamic items of every scene of the view, as play's one runtime scene resolves it, a scene without a decal of
+		// its own (whose extraction skipped the walk) included.
+		const bool decals = HasDecals(viewScene) || std::ranges::any_of(scenes, [](const RenderContextScene& context)
+		{
+			return context.Source != nullptr && HasDecals(*context.Source);
+		});
+		if (decals && !HasDecals(viewScene))
+			Utils::ResolveSnapshotReceiveDecals(view, viewScene);
 		std::vector<Ref<const RenderStaticCell>> cells;
 		if (view.StaticSet != nullptr)
 			cells = view.StaticSet->Cells;
@@ -255,6 +282,8 @@ namespace Engine {
 			{
 				if (Result<RenderSnapshot> snapshot = ExtractRenderSnapshot(*context.Source, contextRequest); snapshot)
 				{
+					if (decals && !HasDecals(*context.Source))
+						Utils::ResolveSnapshotReceiveDecals(*snapshot, *context.Source); // M59: its unsalted entities
 					sources.push_back(std::move(*snapshot));
 					extracted = true;
 				}

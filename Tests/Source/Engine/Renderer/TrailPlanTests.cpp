@@ -78,6 +78,28 @@ namespace Engine {
 			CHECK(glm::length(edge) == doctest::Approx(0.5));
 			CHECK(glm::dot(edge, glm::vec3(1.0f, 0.0f, 0.0f) - eye) == doctest::Approx(0.0).epsilon(1e-5));
 			CHECK(glm::dot(edge, glm::vec3(1.0f, 0.0f, 0.0f)) == doctest::Approx(0.0).epsilon(1e-5));
+			// An orthographic camera (the w row of its view-projection constant: the W59.1 review's finding 9) lays each edge
+			// across its forward, not across the view vector to its point: a trail along Z at x = 3, off the view's centre, takes
+			// edges along X, where a perspective view's would lean toward the camera.
+			{
+				const glm::mat4 orthographic = ComputeReverseZProjection(RenderProjection::Orthographic, 60.0f, 10.0f, 0.1f, 100.0f, 64, 64) * camera.View;
+				const std::vector<TrailPointItem> along = { TrailPointItem{ .Position = glm::vec3(3.0f, 0.0f, 1.0f), .Width = 0.5f, .Color = glm::vec4(1.0f) },
+					TrailPointItem{ .Position = glm::vec3(3.0f, 0.0f, 0.0f), .Width = 0.5f, .Color = glm::vec4(1.0f), .Distance = 1.0f },
+					TrailPointItem{ .Position = glm::vec3(3.0f, 0.0f, -1.0f), .Width = 0.5f, .Color = glm::vec4(1.0f), .Distance = 2.0f } };
+				const std::vector<TrailItem> facingTrails = { TrailItem{ .Entity = UUID(3), .First = 0, .Count = 3, .Alignment = RenderTrailAlignment::Camera } };
+				ParticlePassPlan flat;
+				const TrailPlanResult laid = AppendTrailQuads(facingTrails, along, camera.View, orthographic, AllRenderLayers, flat);
+				REQUIRE(laid.Error.has_value());
+				REQUIRE(flat.Quads.size() == 2);
+				const glm::vec3 forward = glm::normalize(glm::vec3(0.0f) - eye);
+				for (const ParticlePassQuad& quad : flat.Quads)
+				{
+					const glm::vec3 across = quad.Corners[0] - quad.Corners[1];
+					CHECK(glm::length(across) == doctest::Approx(0.5));
+					CHECK(glm::dot(across, forward) == doctest::Approx(0.0).epsilon(1e-5));
+					CHECK(across.y == doctest::Approx(0.0).epsilon(1e-5));
+				}
+			}
 			// Additive keeps segment order; adjacent segments share their edge's corners exactly.
 			CHECK(head.Corners[3] == tail.Corners[0]);
 			CHECK(head.Corners[2] == tail.Corners[1]);
