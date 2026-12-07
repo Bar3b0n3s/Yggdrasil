@@ -137,3 +137,56 @@ end
 
 return Script.Define("HordeHud", HordeHud)
 ```
+
+**A controls tab** (M63). `Input.GetActions()` lists the project's actions and `Input.GetBindings(name)` an action's bindings in force (`Type`, a Button action's `Bindings`, an Axis action's `Positive`, `Negative`, `Gamepad` and `Invert`, by canonical names), which a row shows. A "press a key" row opens on its button's click and, from the next tick, reads `Input.GetPressedControl(device?)` in the fixed step (the first key, mouse button, gamepad button or trigger pressed, or a stick held past 0.5; `"Key"`, `"Mouse"` or `"Gamepad"` for a keyboard or a pad row): read in the tick that opened it, it would capture the click, or the `Ui.Submit` key, that opened it, and the `Ui` navigation bindings are never rebound. `Input.FindBindingConflicts(binding, except)` names the other actions that use the control, for the row to warn or swap; `Input.SetBindings(name, {Bindings = {...}})` replaces the bindings at once (a member left out keeps its value; an action keeps its type), and the press that chose the control is no press of the action. Rebind in the fixed step (`OnFixedUpdate`, a task or a UI event): from `OnUpdate` or `OnLateUpdate` it raises, since a recording replays a rebinding at its tick. `Input.ResetBindings(name?)` restores one action, or all, to the project's. `Input.SaveBindings()` keeps the player's bindings in `user://Input.json`, which the windowed Runtime applies at its next start; it returns `false` and the reason in editor play (a rebinding lasts for the session there) and headless runs, and `true` without writing in test runs, replays and lockstep sessions, which always play the project's bindings. `Input.GetBindingsLoadError()` says why the player's file, or an action in it the game no longer has, was not applied: show it once.
+
+```luau path=Assets/Scripts/ControlsRow.luau
+--!strict
+-- One row of a controls tab, on a UiButton: its click opens it, and from the next tick the first key pressed becomes the
+-- action's binding, unless another action uses it.
+export type ControlsRow = ScriptInstance & {
+	Action: string,
+	Listening: boolean,
+	OpenedTick: number,
+	Conflict: string,
+}
+
+local ControlsRow = {}
+
+ControlsRow.Fields = {
+	Action = Field.String("Jump"),
+}
+
+function ControlsRow.OnCreate(self: ControlsRow)
+	self.Listening = false
+	self.OpenedTick = -1
+	self.Conflict = ""
+end
+
+function ControlsRow.OnUiClick(self: ControlsRow, _element: Entity): boolean?
+	self.Listening = true
+	self.OpenedTick = Time.GetSessionTick()
+	return true
+end
+
+function ControlsRow.OnFixedUpdate(self: ControlsRow)
+	-- The click, or the Submit key, that opened the row is this tick's input: capture from the next tick on.
+	if not self.Listening or Time.GetSessionTick() <= self.OpenedTick then
+		return
+	end
+	local control = Input.GetPressedControl("Key")
+	if control == nil then
+		return
+	end
+	self.Listening = false
+	local others = Input.FindBindingConflicts(control, self.Action)
+	if #others > 0 then
+		self.Conflict = others[1]
+		return
+	end
+	Input.SetBindings(self.Action, { Bindings = { control } })
+	Input.SaveBindings()
+end
+
+return Script.Define("ControlsRow", ControlsRow)
+```

@@ -1,0 +1,192 @@
+{
+	"Format": "Replay",
+	"Version": 5,
+	"Scene": {
+		"Handle": "cf25f5f8090c1aed",
+		"Path": "Assets/Scenes/RumbleRebinding.scene"
+	},
+	"Parameters": {},
+	"Seed": 1414,
+	"FixedHz": 64,
+	"EngineVersion": "0.11.0",
+	"Config": "Editor",
+	"SaveData": {},
+	"Locale": "fr-CA",
+	"Fingerprint": {
+		"Entities": [
+			{
+				"Id": "63e68341434e058e",
+				"Path": "/Jumper",
+				"Hash": "f4d601ca6dff9598",
+				"Components": {
+					"Transform": "e88b8a27a0db1398",
+					"Script": "45dc7643f5d69fbd"
+				}
+			},
+			{
+				"Id": "6bc906ca7b3ebc79",
+				"Path": "/Camera",
+				"Hash": "d95353249639412e",
+				"Components": {
+					"Transform": "57998d965142d1d5",
+					"Camera": "06bc5d3b8e2a9794"
+				}
+			},
+			{
+				"Id": "854ed62bfe001cd9",
+				"Path": "/Rebinder",
+				"Hash": "ce6cc5eaaf591741",
+				"Components": {
+					"Transform": "82125f902860db21",
+					"Script": "231114eb1e4097a4"
+				}
+			},
+			{
+				"Id": "96a3d00c14a1d4f5",
+				"Path": "/UpdateProbe",
+				"Hash": "6c893c50f4957401",
+				"Components": {
+					"Transform": "32110aa52c2b7fcf",
+					"Script": "6b825df28b0d9cf5"
+				}
+			},
+			{
+				"Id": "b88873fa877ecdbb",
+				"Path": "/FixedProbe",
+				"Hash": "39c02504b72fd431",
+				"Components": {
+					"Transform": "704a4068feb77325",
+					"Script": "6b825df28b0d9cf5"
+				}
+			}
+		],
+		"Assets": [
+			{
+				"Handle": "10fdc716fbacf76f",
+				"Path": "Assets/Scripts/RumbleRebinding/Rebinder.luau",
+				"Type": "Script",
+				"Hash": "104485ff79e968f0"
+			},
+			{
+				"Handle": "d5dd5615af70b2c9",
+				"Path": "Assets/Scripts/RumbleRebinding/Jumper.luau",
+				"Type": "Script",
+				"Hash": "0b08594af3c97e63"
+			},
+			{
+				"Handle": "fe0e82385da6f23d",
+				"Path": "Assets/Scripts/RumbleRebinding/RumbleProbe.luau",
+				"Type": "Script",
+				"Hash": "122ac199ffd91114"
+			}
+		]
+	},
+	"Events": [
+		{
+			"Tick": 5,
+			"Type": "Key",
+			"State": "Down",
+			"Key": "Space"
+		},
+		{
+			"Tick": 6,
+			"Type": "Key",
+			"State": "Up",
+			"Key": "Space"
+		},
+		{
+			"Tick": 13,
+			"Type": "Key",
+			"State": "Down",
+			"Key": "Space"
+		},
+		{
+			"Tick": 14,
+			"Type": "Key",
+			"State": "Up",
+			"Key": "Space"
+		},
+		{
+			"Tick": 21,
+			"Type": "Key",
+			"State": "Down",
+			"Key": "R"
+		},
+		{
+			"Tick": 22,
+			"Type": "Key",
+			"State": "Up",
+			"Key": "R"
+		},
+		{
+			"Tick": 29,
+			"Type": "Key",
+			"State": "Down",
+			"Key": "K"
+		},
+		{
+			"Tick": 30,
+			"Type": "Key",
+			"State": "Up",
+			"Key": "K"
+		},
+		{
+			"Tick": 37,
+			"Type": "Key",
+			"State": "Down",
+			"Key": "Space"
+		},
+		{
+			"Tick": 38,
+			"Type": "Key",
+			"State": "Up",
+			"Key": "Space"
+		},
+		{
+			"Tick": 45,
+			"Type": "Key",
+			"State": "Down",
+			"Key": "K"
+		},
+		{
+			"Tick": 46,
+			"Type": "Key",
+			"State": "Up",
+			"Key": "K"
+		},
+		{
+			"Tick": 53,
+			"Type": "Key",
+			"State": "Down",
+			"Key": "K"
+		},
+		{
+			"Tick": 54,
+			"Type": "Key",
+			"State": "Up",
+			"Key": "K"
+		}
+	],
+	"Expect": [
+		{
+			"Tick": 24,
+			"Luau": "local jumper = Scene.FindByName(\"Jumper\"):GetScript(\"Jumper\")\nlocal rebinder = Scene.FindByName(\"Rebinder\"):GetScript(\"Rebinder\")\nreturn jumper.Jumps == 2 and rebinder.Captured == \"\""
+		},
+		{
+			"Tick": 40,
+			"Luau": "local jumper = Scene.FindByName(\"Jumper\"):GetScript(\"Jumper\")\nlocal rebinder = Scene.FindByName(\"Rebinder\"):GetScript(\"Rebinder\")\nreturn jumper.Jumps == 2 and rebinder.Captured == \"Key.K\""
+		},
+		{
+			"Tick": 60,
+			"Luau": "local jumper = Scene.FindByName(\"Jumper\"):GetScript(\"Jumper\")\nreturn jumper.Jumps == 4"
+		}
+	],
+	"Checkpoints": [
+		{
+			"Tick": 60,
+			"StateHash": "7dcdfb814f3a4c11"
+		}
+	],
+	"FinalTick": 69,
+	"FinalStateHash": "cf127957cffc9287"
+}

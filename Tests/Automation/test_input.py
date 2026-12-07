@@ -140,6 +140,46 @@ class InputTests(AutomationTestCase):
         with self.assertRaises(engine_client.EngineError):
             reopened.call("play.start", {"lockstep": True})
 
+    def test_script_eval_rebinds_an_action_and_a_stepped_key_drives_it(self) -> None:
+        # M63 (Docs/Decisions/0084-m63-rumble-and-rebinding.md decision 3L): an agent rebinds through script.eval in
+        # play; the old key no longer presses the action, the new one does.
+        client, _ = self.open_editor_with_scene()
+        self.start_lockstep_with_jump(client)
+        bindings = client.call("script.eval", {"context": "play", "code": "return Input.GetBindings('Jump').Bindings"})
+        self.assertEqual(bindings["value"], ["Key.Space"])
+        client.call("script.eval", {"context": "play",
+                                    "code": "Input.SetBindings('Jump', { Bindings = { 'Key.K' } })"})
+        rebound = client.call("script.eval", {"context": "play", "code": "return Input.GetBindings('Jump').Bindings"})
+        self.assertEqual(rebound["value"], ["Key.K"])
+        client.call("play.step", {"ticks": 1, "input": [{"tick": 0, "type": "key", "key": "Space", "state": "tap"}]})
+        self.assertNotIn("Action.Jump", client.call("play.state")["input"]["pressed"])
+        client.call("play.step", {"ticks": 1})
+        client.call("play.step", {"ticks": 1, "input": [{"tick": 0, "type": "key", "key": "K", "state": "tap"}]})
+        seen = client.call("play.state")["input"]
+        self.assertIn("Action.Jump", seen["pressed"], seen)
+        self.assertIn("Key.K", seen["pressed"], seen)
+        conflicts = client.call("script.eval", {"context": "play",
+                                                "code": "return Input.FindBindingConflicts('Key.K')"})
+        self.assertEqual(conflicts["value"], ["Jump"])
+        client.call("play.stop")
+
+    def test_a_rumble_request_reads_back_and_counts_down_in_a_lockstep_session(self) -> None:
+        # M63 (decision 3L): a lockstep session keeps and counts a request and reaches no pad.
+        client, _ = self.open_editor_with_scene()
+        client.call("play.start", {"lockstep": True})
+        supported = client.call("script.eval", {"context": "play", "code": "return Input.IsGamepadRumbleSupported(0)"})
+        self.assertIs(supported["value"], False)
+        fixed_hz = client.call("project.getSettings", {})["settings"]["Simulation"]["FixedHz"]
+        client.call("script.eval", {"context": "play", "code": f"Input.SetGamepadRumble(0, 0.5, 1, 10 / {fixed_hz})"})
+        read = ("local r = Input.GetGamepadRumble(0) "
+                f"return r and {{r.Low, r.High, math.round(r.Remaining * {fixed_hz})}}")
+        self.assertEqual(client.call("script.eval", {"context": "play", "code": read})["value"], [0.5, 1, 10])
+        client.call("play.step", {"ticks": 4})
+        self.assertEqual(client.call("script.eval", {"context": "play", "code": read})["value"], [0.5, 1, 6])
+        client.call("play.step", {"ticks": 6})
+        self.assertIsNone(client.call("script.eval", {"context": "play", "code": read}).get("value"))
+        client.call("play.stop")
+
 
 if __name__ == "__main__":
     unittest.main()

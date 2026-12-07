@@ -141,7 +141,8 @@ namespace Engine {
 		// the null platform, on Linux and macOS (naming the platform), and for a gamepad without an XInput device; the
 		// backend's NotFound or Io when XInput refuses.
 		[[nodiscard]] Status SetGamepadRumble(uint32_t gamepad, float low, float high);
-		// Whether SetGamepadRumble reaches gamepad `gamepad`'s motors: an XInput device on Windows, in a native window.
+		// Whether gamepad `gamepad` is an XInput device that SetGamepadRumble drives (on Windows, in a native window); without
+		// focus a request stops it instead.
 		[[nodiscard]] bool IsGamepadRumbleSupported(uint32_t gamepad) const;
 	private:
 		struct Impl;

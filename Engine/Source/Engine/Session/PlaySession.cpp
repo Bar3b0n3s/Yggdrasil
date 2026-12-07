@@ -768,9 +768,14 @@ namespace Engine {
 		{
 			ENGINE_TRY(ValidateGamepadRumble(gamepad, MaxGamepads, rumble.Low, rumble.High));
 			if (rumble.Ticks == 0)
+			{
 				Rumble[gamepad].reset();
-			else
-				Rumble[gamepad] = RumbleRequest{ .Low = rumble.Low, .High = rumble.High, .EndTick = Tick + rumble.Ticks };
+				return {};
+			}
+			// A request made in a fixed step counts that tick, which no frame has driven yet, so it keeps at least one more for
+			// the frame after it; one made between frames counts from the next tick.
+			const uint64_t ticks = InFixedStep ? std::max<uint64_t>(rumble.Ticks, 2) : rumble.Ticks;
+			Rumble[gamepad] = RumbleRequest{ .Low = rumble.Low, .High = rumble.High, .EndTick = Tick + ticks };
 			return {};
 		}
 		[[nodiscard]] std::optional<ScriptGamepadRumble> GetGamepadRumble(uint32_t gamepad) const override

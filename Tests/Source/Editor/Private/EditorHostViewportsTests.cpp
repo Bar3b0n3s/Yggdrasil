@@ -46,6 +46,7 @@
 #include <optional>
 #include <string>
 #include <string_view>
+#include <tuple>
 #include <utility>
 #include <variant>
 #include <vector>
@@ -286,6 +287,40 @@ return vector.magnitude(direction - vector.create(0, 0, -1)) < 0.001)")
 				CHECK(session.GetInput().GetSummary(InputPhase::Step).Down.empty());
 				CHECK(session.GetInput().GetSummary(InputPhase::Step).Released == std::vector<std::string>{ "Key.A" });
 			}
+			REQUIRE(client.Call("play.stop", Json::object()).has_value());
+		}
+
+		TEST_CASE("EditorHostViewports: the Game view's capture lets editor play drive the pads and its release stops them")
+		{
+			// M63 (Docs/Decisions/0084-m63-rumble-and-rebinding.md decision 3G; the W63.2 review's finding 2): SetGameInputFocused
+			// tells the play host whether the Game view holds input. A recording output stands in for the window's pads.
+			std::vector<std::tuple<uint32_t, float, float>> sent; // outlives the fixture, whose play host holds the output
+			Test::EditorTestFixture fixture("HostGameRumble");
+			fixture.CreateAndOpenProject();
+			fixture.CreateAndOpenScene();
+			auto& editor = fixture.GetEditor();
+			editor.GetPlay().SetGamepadRumbleOutput({ .Drive = [&sent](uint32_t gamepad, float low, float high) -> Status
+			{
+				sent.emplace_back(gamepad, low, high);
+				return {};
+			},
+				.IsSupported = [](uint32_t /*gamepad*/)
+			{
+				return true;
+			} });
+			Test::AutomationTestClient client(editor);
+			GizmoController gizmos(editor);
+			EditorHostViewports host(editor, gizmos);
+			REQUIRE(client.Call("play.start", Json::object()).has_value());
+			REQUIRE(client.Call("script.eval", Json{ { "context", "play" }, { "code", "Input.SetGamepadRumble(0, 1, 1, 1)" } }).has_value());
+			PlaySession& session = *editor.GetPlay().GetSession();
+			session.Tick();
+			CHECK(sent.empty());
+			host.SetGameInputFocused(true);
+			session.Tick();
+			CHECK(sent == std::vector<std::tuple<uint32_t, float, float>>{ { 0, 1.0f, 1.0f } });
+			host.SetGameInputFocused(false);
+			CHECK(sent == std::vector<std::tuple<uint32_t, float, float>>{ { 0, 1.0f, 1.0f }, { 0, 0.0f, 0.0f } });
 			REQUIRE(client.Call("play.stop", Json::object()).has_value());
 		}
 

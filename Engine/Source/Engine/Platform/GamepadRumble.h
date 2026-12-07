@@ -39,8 +39,10 @@ namespace Engine {
 	// which it frees when destroyed. Main thread only, as the Window that owns it.
 	class GamepadRumbleBackend
 	{
-		struct Impl;
 	public:
+		// Defined by the platform's backend only (Platform/Windows/, Platform/Posix/).
+		struct Impl;
+
 		// Restricts construction to Open; CreateScope still reaches the constructor.
 		class ConstructionKey
 		{

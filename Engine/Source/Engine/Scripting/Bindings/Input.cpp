@@ -588,7 +588,8 @@ namespace Engine {
 				.Function("SetGamepadRumble", &Utils::InputSetGamepadRumble, "(index: number, low: number, high: number, duration: number) -> ()",
 					"Rumbles gamepad index (0 to 3, connected or not): its low-frequency (left) and high-frequency (right) motors at low and high, "
 					"each 0 to 1, for duration seconds (more than 0, at most 10), counted in the session's ticks (rounded to the nearest, at "
-					"least one) in the frame phase, so a request made in OnFixedUpdate counts that tick. A request replaces the pad's; a "
+					"least one tick after the fixed step it is made in) in the frame phase: a request made in OnFixedUpdate counts that tick, "
+					"one made between frames the next. A request replaces the pad's; a "
 					"world pause taking effect, a session pause and the session's end stop it, while one made during a world pause runs (a "
 					"pause menu's feedback). Presentation only: the request is kept in every session and read back by "
 					"Input.GetGamepadRumble, but only live play drives a pad (the Runtime, and editor play while the Game view holds input), "
@@ -601,8 +602,9 @@ namespace Engine {
 					"test cases and evaluations read it, and a fixed-step callback raises an error.",
 					read)
 				.Function("IsGamepadRumbleSupported", &Utils::InputIsGamepadRumbleSupported, "(index: number) -> boolean",
-					"Returns whether a rumble request on gamepad index reaches its motors now: an Xbox-compatible pad on Windows, in live play. "
-					"False in every test run, replay, recording and lockstep session, so a fixed-step branch on it replays alike.",
+					"Returns whether gamepad index can rumble in this session: an Xbox-compatible pad on Windows, in live play; a request reaches "
+					"its motors while the Runtime's window has focus, and in editor play while the Game view holds input. False in every test "
+					"run, replay, recording and lockstep session, so a fixed-step branch on it replays alike.",
 					read);
 			return {};
 		}

@@ -42,14 +42,15 @@ namespace Engine {
 			std::vector<std::tuple<uint32_t, float, float>> Driven{};
 		};
 
-		// Rumbler.luau: pad 1 for two ticks from tick 0's fixed step, and in OnUpdate the ticks its request has left (0 without
-		// one), so a request made in a fixed step counts that step.
+		// Rumbler.luau: pad 1 for two ticks and pad 2 for one from tick 0's fixed step, and in OnUpdate the ticks pad 1's request
+		// has left (0 without one), so a request made in a fixed step counts that step, and keeps a tick for the frame after it.
 		constexpr std::string_view RumblerSource = R"(
 local Rumbler = {}
 function Rumbler:OnCreate() self.Log = {} end
 function Rumbler:OnFixedUpdate()
 	if Time.GetTick() == 0 then
 		Input.SetGamepadRumble(1, 0.2, 0.4, 2 / 60)
+		Input.SetGamepadRumble(2, 0.5, 0.5, 1 / 60)
 	end
 end
 function Rumbler:OnUpdate()
@@ -136,6 +137,9 @@ return Script.Define("Rumbler", Rumbler)
 			live.Session->Tick();
 			CHECK(live.Remaining(0) == Json(0));
 			CHECK(live.SentTo(0) == Sent{ { 0, 1.0f, 0.5f }, { 0, 1.0f, 0.5f }, { 0, 0.0f, 0.0f } });
+			// A one-tick request made in tick 0's fixed step still reaches the pad in that tick's frame, once (the W63.2 review's
+			// finding 1: it counts its own tick, so without a tick kept for the frame no frame would drive it).
+			CHECK(live.SentTo(2) == Sent{ { 2, 0.5f, 0.5f }, { 2, 0.0f, 0.0f } });
 			live.Session->Tick();
 			CHECK(live.SentTo(0).size() == 3);
 			// A request made in tick 0's fixed step counted that step: one tick left in its frame, none in the next.

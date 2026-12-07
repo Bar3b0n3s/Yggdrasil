@@ -2210,6 +2210,36 @@
 				"ExpectQuit": -1,
 				"Modes": ["Editor"],
 				"Locale": ""
+			},
+			{
+				"Script": "Assets/Tests/RumbleRebinding/RumbleRebinding.test.luau",
+				"Scene": "Assets/Scenes/RumbleRebinding.scene",
+				"Parameters": null,
+				"Isolation": "Case",
+				"Clock": [],
+				"Overrides": {
+					"CallbackBudgetMs": 0,
+					"MemoryLimitMB": 0,
+					"PauseOnError": "Inherit"
+				},
+				"ExpectQuit": -1,
+				"Modes": ["Editor", "Release", "Dist"],
+				"Locale": ""
+			},
+			{
+				"Script": "Assets/Tests/Record/RumbleRebinding.test.luau",
+				"Scene": "Assets/Scenes/RumbleRebinding.scene",
+				"Parameters": null,
+				"Isolation": "Suite",
+				"Clock": [],
+				"Overrides": {
+					"CallbackBudgetMs": 0,
+					"MemoryLimitMB": 0,
+					"PauseOnError": "Inherit"
+				},
+				"ExpectQuit": -1,
+				"Modes": ["Editor"],
+				"Locale": ""
 			}
 		],
 		"Replays": ["Assets/Tests/Replays/*.replay"],

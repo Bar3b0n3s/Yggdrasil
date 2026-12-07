@@ -8,6 +8,7 @@
 #if defined(ENGINE_PLATFORM_WINDOWS)
 
 	#include "Engine/Core/Error.h"
+	#include "Engine/Core/Log.h"
 
 	#include <windows.h>
 	#include <Xinput.h>
@@ -33,8 +34,11 @@ namespace Engine {
 		Impl& operator=(const Impl&) = delete;
 		~Impl()
 		{
-			if (Library != nullptr)
-				FreeLibrary(Library);
+			if (Library != nullptr && FreeLibrary(Library) == FALSE)
+			{
+				const DWORD code = GetLastError();
+				ENGINE_CORE_WARN("Cannot unload xinput1_4.dll: {} (error {})", std::system_category().message(static_cast<int>(code)), code);
+			}
 		}
 	};
 

@@ -275,39 +275,6 @@ namespace Engine {
 			if (FrameStatistics)
 				FrameStatistics(stats);
 		}
-		// M63 (Docs/Decisions/0084-m63-rumble-and-rebinding.md decision 3G): the output of editor play's rumble
-		// (SetGamepadRumbleOutput), whether the Game view holds input (SetGameInputCaptured), and the pads this host set running.
-		GamepadRumbleOutput RumbleOutput{};
-		bool GameInputCaptured = false;
-		std::array<bool, MaxGamepads> RumbleDriven{};
-		[[nodiscard]] Status SetGamepadRumble(uint32_t gamepad, float low, float high) override
-		{
-			if (!RumbleOutput.Drive)
-				return IPlaySessionHost::SetGamepadRumble(gamepad, low, high);
-			if (gamepad >= MaxGamepads)
-				return MakeError(ErrorCode::InvalidArgument, "gamepad index {} is out of range: 0 to {}", gamepad, MaxGamepads - 1);
-			if (!GameInputCaptured)
-			{
-				StopRumble(gamepad);
-				return {};
-			}
-			ENGINE_TRY(RumbleOutput.Drive(gamepad, low, high));
-			RumbleDriven[gamepad] = low > 0.0f || high > 0.0f;
-			return {};
-		}
-		[[nodiscard]] bool IsGamepadRumbleSupported(uint32_t gamepad) const override
-		{
-			return RumbleOutput.IsSupported && RumbleOutput.IsSupported(gamepad);
-		}
-		// Stops pad `gamepad` when this host set it running.
-		void StopRumble(uint32_t gamepad)
-		{
-			if (gamepad >= MaxGamepads || !RumbleDriven[gamepad])
-				return;
-			RumbleDriven[gamepad] = false;
-			if (const Status stopped = RumbleOutput.Drive(gamepad, 0.0f, 0.0f); !stopped)
-				ENGINE_WARN("Gamepad {}'s rumble did not stop: {}", gamepad, stopped.error().ToString());
-		}
 		// M28 (Docs/Decisions/0043-m28-game-services.md decision 8): editor play's save data (ReadPlaySaveData): the project
 		// whose private store PrivateSaveData is (a read-only editor's), and its values.
 		std::filesystem::path PrivateSaveDataProject{};
@@ -345,6 +312,39 @@ namespace Engine {
 			return WriteSaveDataFile(GetSaveDataFile(), store.ToJson());
 		}
 		[[nodiscard]] Status CommitSaveData(const Json& values) override { return WriteSaveData(values); }
+		// M63 (Docs/Decisions/0084-m63-rumble-and-rebinding.md decision 3G): the output of editor play's rumble
+		// (SetGamepadRumbleOutput), whether the Game view holds input (SetGameInputCaptured), and the pads this host set running.
+		GamepadRumbleOutput RumbleOutput{};
+		bool GameInputCaptured = false;
+		std::array<bool, MaxGamepads> RumbleDriven{};
+		[[nodiscard]] Status SetGamepadRumble(uint32_t gamepad, float low, float high) override
+		{
+			if (!RumbleOutput.Drive)
+				return IPlaySessionHost::SetGamepadRumble(gamepad, low, high);
+			if (gamepad >= MaxGamepads)
+				return MakeError(ErrorCode::InvalidArgument, "gamepad index {} is out of range: 0 to {}", gamepad, MaxGamepads - 1);
+			if (!GameInputCaptured)
+			{
+				StopRumble(gamepad);
+				return {};
+			}
+			ENGINE_TRY(RumbleOutput.Drive(gamepad, low, high));
+			RumbleDriven[gamepad] = low > 0.0f || high > 0.0f;
+			return {};
+		}
+		[[nodiscard]] bool IsGamepadRumbleSupported(uint32_t gamepad) const override
+		{
+			return RumbleOutput.IsSupported && RumbleOutput.IsSupported(gamepad);
+		}
+		// Stops pad `gamepad` when this host set it running.
+		void StopRumble(uint32_t gamepad)
+		{
+			if (gamepad >= MaxGamepads || !RumbleDriven[gamepad])
+				return;
+			RumbleDriven[gamepad] = false;
+			if (const Status stopped = RumbleOutput.Drive(gamepad, 0.0f, 0.0f); !stopped)
+				ENGINE_WARN("Gamepad {}'s rumble did not stop: {}", gamepad, stopped.error().ToString());
+		}
 		// The serial of the next session (PlaySessionSpecification::Serial): sessions are counted from 1 and never share one.
 		uint64_t NextSerial = 1;
 		// True while this controller holds the asset manager's reload deferral (§7.5 race rule 4): from the start of a lockstep
