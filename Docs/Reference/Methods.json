@@ -37884,6 +37884,18 @@
 								"type": "integer",
 								"minimum": 0,
 								"maximum": 4294967295
+							},
+							"precipitationDrops": {
+								"description": "Rain or snow drops the view's Precipitation row drew: round(Rate x 65,536) of a Weather with drops in a Lit view with a camera outside the wireframe, those under a roof or below the Ocean's base included (they draw nothing); 0 in a view that draws none (mirror and texture views, probe captures, the data views).",
+								"type": "integer",
+								"minimum": 0,
+								"maximum": 4294967295
+							},
+							"precipitationSplashes": {
+								"description": "Splash slots the view's Precipitation row drew: round(Rate x 4,096) of a Rain Weather with Splashes, those over no surface of the occlusion map included (they draw nothing); 0 otherwise.",
+								"type": "integer",
+								"minimum": 0,
+								"maximum": 4294967295
 							}
 						},
 						"additionalProperties": false

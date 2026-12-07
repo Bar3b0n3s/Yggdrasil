@@ -149,7 +149,7 @@ namespace Engine {
 			+ SelectionPass::PipelineCount + 1 + QuadBatcher::PipelineCount + UpscalePass::PipelineCount + SkinningPass::PipelineCount + Lights2DPass::PipelineCount
 			+ ExposurePass::PipelineCount + TaaPass::PipelineCount + SsrPass::PipelineCount + TerrainPass::PipelineCount
 			+ ParticlePass::PipelineCount + PlanarReflectionPass::PipelineCount + SkyLightingPass::PipelineCount + SkyPass::PipelineCount
-			+ WaterPass::PipelineCount);
+			+ WaterPass::PipelineCount + PrecipitationPass::PipelineCount);
 	// M42: the forward set binds one planar reflection per slot (Private/ForwardPipelines.h).
 	static_assert(Utils::PlanarReflectionSlotCount == MaxPlanarReflectionsPerView);
 	static_assert(SceneRendererPipelines::MeshPipelineCount == 2 * Utils::PrepassVariantCount + Utils::ForwardVariantCount + Utils::MeshCullModeCount);
@@ -629,6 +629,8 @@ namespace Engine {
 		ENGINE_TRY_ASSIGN(created.Sky, SkyPass::Create(device, pipelines));
 		// M47 (Docs/Decisions/0065-m47-water.md decision 3): the Water pass, whose set 0 is the mesh forward passes'.
 		ENGINE_TRY_ASSIGN(created.Water, WaterPass::Create(device, pipelines, *created.Layouts.ForwardView));
+		// M61 (Docs/Decisions/0082-m61-weather.md decision 3D): the Precipitation pass, whose set 0 is the mesh forward passes'.
+		ENGINE_TRY_ASSIGN(created.Precipitation, PrecipitationPass::Create(device, pipelines, *created.Layouts.ForwardView));
 		created.PipelineCount = MeshPipelineCount + created.Skybox->GetPipelineCount() + created.Bloom->GetPipelineCount()
 			+ created.Tonemap->GetPipelineCount() + created.Fxaa->GetPipelineCount() + created.Debug->GetPipelineCount()
 			+ created.Text->GetPipelineCount() + created.DfgLut->GetPipelineCount() + ShadowPass::PipelineCount + DepthPyramidPass::PipelineCount
@@ -636,7 +638,8 @@ namespace Engine {
 			+ created.Quads->GetPipelineCount() + created.Upscale->GetPipelineCount() + created.Lights2D->GetPipelineCount()
 			+ created.Exposure->GetPipelineCount() + created.Taa->GetPipelineCount() + created.Ssr->GetPipelineCount()
 			+ created.Terrain->GetPipelineCount() + created.Particles->GetPipelineCount() + PlanarReflectionPass::PipelineCount
-			+ created.SkyLighting->GetPipelineCount() + created.Sky->GetPipelineCount() + created.Water->GetPipelineCount();
+			+ created.SkyLighting->GetPipelineCount() + created.Sky->GetPipelineCount() + created.Water->GetPipelineCount()
+			+ created.Precipitation->GetPipelineCount();
 
 		// Every creation succeeded: the new passes replace the current ones, and the set keeps its back-references and its
 		// registration (moving an empty registration over another calls nothing on the registry, so this also runs inside a
@@ -682,6 +685,7 @@ namespace Engine {
 		Utils::AppendDescriptions(descriptions, SkyLightingPass::GetLayoutDescriptions());
 		Utils::AppendDescriptions(descriptions, SkyPass::GetLayoutDescriptions());
 		Utils::AppendDescriptions(descriptions, WaterPass::GetLayoutDescriptions());
+		Utils::AppendDescriptions(descriptions, PrecipitationPass::GetLayoutDescriptions());
 		descriptions.push_back(Utils::GetSceneDataViewLayout());
 		return descriptions;
 	}
@@ -723,6 +727,9 @@ namespace Engine {
 		// M33 (decision 4): the particles' colour and motion targets, each alone.
 		ENGINE_TRY_ASSIGN(targets.ParticleColorFramebuffer, device.CreateFramebuffer(nvrhi::FramebufferDesc().addColorAttachment(targets.SceneColor)));
 		ENGINE_TRY_ASSIGN(targets.ParticleVelocityFramebuffer, device.CreateFramebuffer(nvrhi::FramebufferDesc().addColorAttachment(targets.SceneVelocity)));
+		// M61 (Docs/Decisions/0082-m61-weather.md decision 3D): the drops' motion, depth tested.
+		ENGINE_TRY_ASSIGN(targets.PrecipitationVelocityFramebuffer,
+			device.CreateFramebuffer(nvrhi::FramebufferDesc().addColorAttachment(targets.SceneVelocity).setDepthAttachment(targets.SceneDepth)));
 		// The overlays test against SceneDepth without writing it (their pipelines disable depth writes). The attachment is
 		// not marked read-only: NVRHI stores a read-only depth attachment with STORE_OP_STORE, a depth write the read-only
 		// state's barriers do not cover (synchronization validation reports the next layout transition), and keeping
@@ -1685,6 +1692,9 @@ namespace Engine {
 		stats.TerrainChunks = frame.TerrainChunks;
 		stats.TerrainShadowChunks = frame.TerrainShadowChunks;
 		stats.TerrainShadowDraws = frame.TerrainShadowDraws;
+		// M61 (Docs/Decisions/0082-m61-weather.md decision 3J; the phase 11 ledger: after M54's fields).
+		stats.PrecipitationDrops = frame.PrecipitationDrops;
+		stats.PrecipitationSplashes = frame.PrecipitationSplashes;
 		for (const RenderPassStats& pass : stats.Passes)
 			if (pass.Name == "DirectionalShadows" || pass.Name == "SpotShadows" || pass.Name == "PointShadows")
 				stats.ShadowDraws += pass.DrawCalls;
@@ -2042,6 +2052,9 @@ namespace Engine {
 		// M58 (Docs/Decisions/0078-m58-ui-rotation-and-masks.md decision 3F): the Ui pass's mask buffer, grown before any pass
 		// records (its creation may trim).
 		frame.KeepFirstError(PrepareUiMasks(snapshot));
+		// M61 (Docs/Decisions/0082-m61-weather.md decisions 3D and 3F): the view's weather and its occlusion map, before any pass
+		// records and before the shadow casters (the map's creation may trim).
+		PrepareWeather(frame);
 		// M23 (C23.3): this render's deformations, resolved as the passes look at their items.
 		++DeformRender;
 		ItemDeforms.assign(snapshot.Meshes.size(), Detail::SceneRendererItemDeform{});
@@ -2061,7 +2074,8 @@ namespace Engine {
 		// M23 (R-INST): the shadow casters' and the selection's draws, with their instance records after the camera's. The
 		// casters are the full snapshot list (off-screen casters shadow visible receivers), the ones with a finite world matrix;
 		// one caster set serves every cascade, spot tile and point face (R-PLS), each culling it against its own frustum.
-		if (frame.Cascades.Count != 0 || !frame.Spots.Tiles.empty() || !frame.Points.Lights.empty())
+		// M61 (decision 3D): and for the precipitation occlusion face, which draws the shadow casters.
+		if (frame.Cascades.Count != 0 || !frame.Spots.Tiles.empty() || !frame.Points.Lights.empty() || frame.PrecipitationOcclusion)
 		{
 			// M23 (C23.3): a deformed caster draws its deformed vertices; every shadow-casting item is a candidate of every
 			// face, so each deformed one is deformed whether or not the camera sees it.
@@ -2446,10 +2460,23 @@ namespace Engine {
 
 	void SceneRenderer::State::RecordShadowsStage(Detail::SceneRendererFrame& frame)
 	{
+		RecordShadowMaps(frame);
+		// M61 (Docs/Decisions/0082-m61-weather.md decision 3F): the view's weather constants (zero without a Weather), once the
+		// occlusion face recorded or was kept (WeatherFlagOcclusion), before any pass reads them.
+		if (frame.Weather)
+		{
+			frame.WeatherView = MakeWeatherConstants(frame.WeatherSource, frame.WeatherGeometry, frame.WeatherPreviousTime, frame.WeatherOcean,
+				frame.PrecipitationOcclusionRecorded);
+		}
+		frame.CommandList->writeBuffer(WeatherConstantsBuffer, &frame.WeatherView, sizeof(frame.WeatherView));
+	}
+
+	void SceneRenderer::State::RecordShadowMaps(Detail::SceneRendererFrame& frame)
+	{
 		const ShadowCascadeSet& cascades = frame.Cascades;
 		const SpotShadowAtlas& spots = frame.Spots;
 		const PointShadowSet& points = frame.Points;
-		if (cascades.Count == 0 && spots.Tiles.empty() && points.Lights.empty())
+		if (cascades.Count == 0 && spots.Tiles.empty() && points.Lights.empty() && !frame.PrecipitationOcclusion)
 			return;
 		const RenderSnapshot& snapshot = *frame.Snapshot;
 		const ShadowRenderInputs inputs{
@@ -2480,6 +2507,10 @@ namespace Engine {
 			.TerrainDraws = &frame.TerrainShadows,
 			.Terrain = Pipelines->Terrain.get(),
 			.TerrainResources = &TerrainResources,
+			// M61 (decision 3D): the precipitation occlusion face.
+			.PrecipitationViewProjection = frame.PrecipitationOcclusion ? &frame.PrecipitationViewProjection : nullptr,
+			.PrecipitationTarget = frame.PrecipitationOcclusion ? PrecipitationOcclusionTarget.Get() : nullptr,
+			.PrecipitationFramebuffer = frame.PrecipitationOcclusion ? PrecipitationOcclusionFramebuffer.Get() : nullptr,
 		};
 		auto result = Pipelines->Shadows->Record(*frame.CommandList, *frame.Recording, ShadowBindings, inputs);
 		if (!result)
@@ -2491,6 +2522,7 @@ namespace Engine {
 		frame.CachedSpotShadows = result->CachedSpotLights;
 		frame.TerrainShadowChunks = result->TerrainChunks;
 		frame.TerrainShadowDraws = result->TerrainDraws;
+		frame.PrecipitationOcclusionRecorded = result->PrecipitationOcclusion;
 	}
 
 	void SceneRenderer::State::RecordDepthNormalStage(Detail::SceneRendererFrame& frame)
@@ -2513,6 +2545,9 @@ namespace Engine {
 				nvrhi::BindingSetItem::StructuredBuffer_SRV(Utils::StaticInstancesRegister, GetStaticInstancesBinding(frame)),
 				nvrhi::BindingSetItem::StructuredBuffer_SRV(Utils::InstanceIndicesRegister, InstanceIndexBuffer),
 				nvrhi::BindingSetItem::ConstantBuffer(Utils::WindConstantsRegister, WindConstantsBuffer),
+				// M61 (Docs/Decisions/0082-m61-weather.md decision 3F): the view's weather, which the surface's wetness reads.
+				nvrhi::BindingSetItem::ConstantBuffer(Utils::WeatherConstantsRegister, WeatherConstantsBuffer),
+				nvrhi::BindingSetItem::Texture_SRV(Utils::PrecipitationOcclusionRegister, GetPrecipitationOcclusionBinding(frame)),
 			};
 			auto created = ViewBindings.GetOrCreate(*Device, desc, *Pipelines->Layouts.PrepassView);
 			if (created)
@@ -2565,7 +2600,9 @@ namespace Engine {
 			frame.KeepFirstError(MakeError(ErrorCode::InvalidState, "the scene renderer's pipelines have no terrain pass; the terrains are not drawn"));
 			return;
 		}
-		const TerrainPassInputs inputs{ .Snapshot = &snapshot, .Camera = &frame.Camera, .DebugView = frame.DebugView, .Shadows = shadows };
+		const TerrainPassInputs inputs{
+			.Snapshot = &snapshot, .Camera = &frame.Camera, .DebugView = frame.DebugView, .Shadows = shadows, .PrecipitationOcclusion = frame.PrecipitationOcclusion
+		};
 		frame.KeepFirstError(Pipelines->Terrain->Prepare(*frame.CommandList, *Cache, TerrainResources, inputs));
 	}
 
@@ -2575,7 +2612,8 @@ namespace Engine {
 		if (TerrainResources.Draws.empty() || Pipelines->Terrain == nullptr)
 			return;
 		frame.TerrainShadows = ShadowPass::PrepareTerrainFaces(TerrainResources.Draws, frame.Cascades.Count != 0 ? &frame.Cascades : nullptr,
-			!frame.Spots.Tiles.empty() ? &frame.Spots : nullptr, !frame.Points.Lights.empty() ? &frame.Points : nullptr, Device->GetInfo().DepthClamp);
+			!frame.Spots.Tiles.empty() ? &frame.Spots : nullptr, !frame.Points.Lights.empty() ? &frame.Points : nullptr, Device->GetInfo().DepthClamp,
+			frame.PrecipitationOcclusion ? &frame.PrecipitationViewProjection : nullptr); // M61: the occlusion face's terrains
 		// The origins once a render; without them no terrain casts this render (the error kept).
 		const Status written = Pipelines->Terrain->WriteShadowOrigins(*frame.CommandList, TerrainResources, frame.TerrainShadows.Origins);
 		if (!written.has_value())
@@ -2599,6 +2637,9 @@ namespace Engine {
 			nvrhi::BindingSetItem::Sampler(Utils::LinearClampRegister, Pipelines->LinearClamp),
 			nvrhi::BindingSetItem::Sampler(Utils::AnisoWrapRegister, Pipelines->AnisoWrap),
 			nvrhi::BindingSetItem::PushConstants(Utils::DrawConstantsSlot, sizeof(TerrainDrawConstants)),
+			// M61 (Docs/Decisions/0082-m61-weather.md decision 3F): the view's weather, which the surface's wetness reads.
+			nvrhi::BindingSetItem::ConstantBuffer(Utils::WeatherConstantsRegister, WeatherConstantsBuffer),
+			nvrhi::BindingSetItem::Texture_SRV(Utils::PrecipitationOcclusionRegister, GetPrecipitationOcclusionBinding(frame)),
 		};
 		auto set = ViewBindings.GetOrCreate(*Device, desc, Pipelines->Terrain->GetPrepassViewLayout());
 		if (!set)
@@ -2743,6 +2784,10 @@ namespace Engine {
 		desc.bindings.push_back(nvrhi::BindingSetItem::StructuredBuffer_SRV(Utils::StaticInstancesRegister, GetStaticInstancesBinding(frame)));
 		desc.bindings.push_back(nvrhi::BindingSetItem::StructuredBuffer_SRV(Utils::InstanceIndicesRegister, InstanceIndexBuffer));
 		desc.bindings.push_back(nvrhi::BindingSetItem::ConstantBuffer(Utils::WindConstantsRegister, WindConstantsBuffer)); // M46
+		// M61 (Docs/Decisions/0082-m61-weather.md decision 3F): the view's weather and occlusion map; a mirror view's set binds its
+		// main view's, so it wets as its main view does.
+		desc.bindings.push_back(nvrhi::BindingSetItem::ConstantBuffer(Utils::WeatherConstantsRegister, WeatherConstantsBuffer));
+		desc.bindings.push_back(nvrhi::BindingSetItem::Texture_SRV(Utils::PrecipitationOcclusionRegister, GetPrecipitationOcclusionBinding(frame)));
 		return desc;
 	}
 
@@ -3093,6 +3138,8 @@ namespace Engine {
 		RecordSpritesAndTilemaps(frame);
 		// M26 (C26.1, decision 7): the particles after the sprites, the tilemaps and the 2D lights.
 		RecordParticles(frame);
+		// M61 (Docs/Decisions/0082-m61-weather.md decision 3D): the rain or snow after the particles.
+		RecordPrecipitation(frame);
 	}
 
 	void SceneRenderer::State::RecordSpritesAndTilemaps(Detail::SceneRendererFrame& frame)

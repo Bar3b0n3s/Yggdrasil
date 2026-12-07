@@ -18,6 +18,7 @@
 #include "Shared/ShadowConstants.h"
 #include "Shared/ViewConstants.h"
 #include "Shared/WaterConstants.h"
+#include "Shared/WeatherConstants.h"
 #include "Shared/WindConstants.h"
 
 #include <glm/gtc/type_precision.hpp>
@@ -102,6 +103,8 @@ namespace Engine {
 					{ .Set = 0, .Register = PlanarReflectionConstantsRegister, .ByteSize = sizeof(PlanarReflectionConstants) },
 					// M46's wind (phase 8's landing): the mesh draws' item of the forward set, declared unread by Water.slang.
 					{ .Set = 0, .Register = WindConstantsRegister, .ByteSize = sizeof(WindConstants) },
+					// M61's weather (Docs/Decisions/0082-m61-weather.md decision 3F): the forward set's, declared unread by Water.slang.
+					{ .Set = 0, .Register = WeatherConstantsRegister, .ByteSize = sizeof(WeatherConstants) },
 				},
 			};
 		}

@@ -35,10 +35,12 @@ namespace Engine {
 
 	// The caster-constant slots of one record: one per cascade (slots [0, 4)), then one per spot tile (from slot 4), then one per
 	// point-shadow face (M23; M29's 16 spots and 16 point lights: from slot 20, the plan's light i's faces at 20 + 6 i in
-	// PointShadowFaceCount order), 116 in all. A slot is 256 bytes, the largest minUniformBufferOffsetAlignment Vulkan allows,
-	// so every slot offset is a valid binding offset.
+	// PointShadowFaceCount order), then (M61, Docs/Decisions/0082-m61-weather.md decision 3D) the precipitation occlusion
+	// face's (slot 116), 117 in all. A slot is 256 bytes, the largest minUniformBufferOffsetAlignment Vulkan allows, so every
+	// slot offset is a valid binding offset.
 	inline constexpr uint32_t ShadowCasterFirstPointSlot = MaxShadowCascades + MaxSpotShadowLights;
-	inline constexpr uint32_t ShadowCasterSlotCount = ShadowCasterFirstPointSlot + MaxPointShadowLights * PointShadowFaceCount;
+	inline constexpr uint32_t ShadowCasterPrecipitationSlot = ShadowCasterFirstPointSlot + MaxPointShadowLights * PointShadowFaceCount;
+	inline constexpr uint32_t ShadowCasterSlotCount = ShadowCasterPrecipitationSlot + 1;
 	inline constexpr uint32_t ShadowCasterSlotStride = 256;
 
 	// M23 (C23.1, R-INST; Docs/Decisions/0034-m23-contract.md decision 2): one submesh draw of a view's shadow casters,
@@ -67,6 +69,9 @@ namespace Engine {
 		// GpuMaterial::Generation, and a deformed caster's entity, joint palette and morph weights (PrepareCasters). M46: and its
 		// level, and for a wind caster its wind response and the render's wind (so a map holding one re-renders every frame).
 		uint64_t Signature = 0;
+		// M61 (Docs/Decisions/0082-m61-weather.md decision 3D): the same without the render's wind, which the precipitation
+		// occlusion face hashes: it draws every caster unswayed, so a swaying caster keeps its map.
+		uint64_t CalmSignature = 0;
 	};
 
 	// M46 (Docs/Decisions/0064-m46-mesh-lods-draw-distance-and-wind.md decisions 3E and 3G): the view whose shadows the casters
@@ -206,6 +211,8 @@ namespace Engine {
 		std::array<StaticShadowFace, MaxShadowCascades> Cascades{};
 		std::array<StaticShadowFace, MaxSpotShadowLights> Spots{};
 		std::array<std::array<StaticShadowFace, PointShadowFaceCount>, MaxPointShadowLights> Points{};
+		// M61 (decision 3D): the precipitation occlusion face's, hashed without the render's wind (it draws them unswayed).
+		StaticShadowFace Precipitation{};
 	};
 
 	// M43: ShadowPass::PrepareStaticFaces' working buckets: for each StaticShadowKey, the records and M29 signatures of the
@@ -257,6 +264,8 @@ namespace Engine {
 		std::array<TerrainShadowFace, MaxShadowCascades> Cascades{};
 		std::array<TerrainShadowFace, MaxSpotShadowLights> Spots{};
 		std::array<std::array<TerrainShadowFace, PointShadowFaceCount>, MaxPointShadowLights> Points{};
+		// M61 (decision 3D): the precipitation occlusion face's, of every terrain (TerrainDraw::CastShadows or not), hashed.
+		TerrainShadowFace Precipitation{};
 	};
 
 	// M29 (Docs/Decisions/0044-m29-light-limits.md decision 4): the static shadow cache, per-view renderer state that
@@ -266,12 +275,16 @@ namespace Engine {
 	// view-projection and clip planes with its draws. Record skips a point light whose layer group holds its own signature, and
 	// the whole atlas when it holds its own, counting them as cached, and stores a map's signature once it is drawn. The owner
 	// clears it (Clear) whenever the maps may no longer hold what the signatures say: a render that does not continue its
-	// view's temporal history, a new or re-acquired shadow target, a shader reload and a device loss.
+	// view's temporal history, a new or re-acquired shadow target, a shader reload and a device loss. M61
+	// (Docs/Decisions/0082-m61-weather.md decision 3D): Precipitation, the precipitation occlusion map's: its size and
+	// view-projection with its dynamic casters' calm signatures, its static face's and its terrain face's, the render's wind
+	// left out, so a still scene, and a camera inside one cell, redraw nothing.
 	struct ShadowMapCache
 	{
 		std::array<uint64_t, MaxFullPointShadowLights> Full{};
 		std::array<uint64_t, MaxHalfPointShadowLights> Half{};
 		uint64_t Atlas = 0;
+		uint64_t Precipitation = 0;
 
 		void Clear() { *this = {}; }
 	};
@@ -329,6 +342,14 @@ namespace Engine {
 		const TerrainShadowSet* TerrainDraws = nullptr;
 		const TerrainPass* Terrain = nullptr;
 		const TerrainViewResources* TerrainResources = nullptr;
+		// M61 (Docs/Decisions/0082-m61-weather.md decision 3D; ADR 0060's phase 11 ledger: after M54's terrain inputs): the
+		// view's precipitation occlusion face: its view-projection (Renderer/Weather.h's WeatherFrame::OcclusionViewProjection,
+		// orthographic, reverse depth; null draws no face), its target (GetPrecipitationTargetDesc) and the target's framebuffer.
+		// The face draws the casters of Casters, StaticDraws' Precipitation face and TerrainDraws' Precipitation face, unswayed
+		// (the pass's calm wind), pancaked as the cascades are, without a depth bias.
+		const glm::mat4* PrecipitationViewProjection = nullptr;
+		nvrhi::ITexture* PrecipitationTarget = nullptr;
+		nvrhi::IFramebuffer* PrecipitationFramebuffer = nullptr;
 	};
 
 	struct ShadowRenderResult
@@ -342,6 +363,11 @@ namespace Engine {
 		// instanced draws, one per (face, terrain, chunk mesh) drawn.
 		uint32_t TerrainChunks = 0;
 		uint32_t TerrainDraws = 0;
+		// M61 (decision 3D; the phase 11 ledger: appended): the PrecipitationOcclusion row's draws (the mesh casters', the static
+		// draws' and the terrains' instanced draws; 0 when the map was kept), and whether the occlusion map holds this render's
+		// face (the face was requested and recorded or kept).
+		uint32_t PrecipitationDraws = 0;
+		bool PrecipitationOcclusion = false;
 	};
 
 	// Shared immutable pipelines; per-view targets, framebuffers, caster constants, instance buffer and binding cache supplied
@@ -379,6 +405,9 @@ namespace Engine {
 		// GetPointShadowFaceSize) texels in the shadows' depth format; M29: for PointShadowTier::Half, the PointShadowMapsHalf
 		// cube array, PointShadowFaceCount x MaxHalfPointShadowLights layers of `faceSize` (a GetPointShadowHalfFaceSize).
 		[[nodiscard]] static nvrhi::TextureDesc GetPointTargetDesc(uint32_t faceSize, PointShadowTier tier = PointShadowTier::Full);
+		// M61 (decision 3D): the precipitation occlusion map, PrecipitationOcclusionSize (Renderer/Weather.h) texels square in
+		// the shadows' depth format, shader-readable (t28 of the forward set).
+		[[nodiscard]] static nvrhi::TextureDesc GetPrecipitationTargetDesc();
 		// The per-view caster-constant buffer ShadowRenderInputs::CasterConstants takes.
 		[[nodiscard]] static nvrhi::BufferDesc GetCasterConstantsDesc();
 		// One depth-only framebuffer per array slice of `target` (a cascade, atlas or point-shadow target). Gpu errors propagate.
@@ -425,9 +454,11 @@ namespace Engine {
 		// beyond its CullDistance; null draws level 0), once per render for the cells the faces look at (a caster without
 		// levels or CullDistance takes level 0 unmeasured), its draws keyed and signed by that level; and a face whose visible
 		// casters hold a wind caster hashes `view`'s wind (its phases change every frame), which also sets the set's Wind.
+		// M61 (Docs/Decisions/0082-m61-weather.md decision 3D): with `precipitation`, the occlusion face's view-projection, its
+		// face last, selected and culled as a cascade's (every cell, the pancake with `depthClamp`) and hashed without the wind.
 		[[nodiscard]] static StaticShadowSet PrepareStaticFaces(std::span<const StaticShadowCell> cells, size_t keyCount, const ShadowCascadeSet* cascades,
 			const SpotShadowAtlas* spots, const PointShadowSet* points, bool depthClamp, StaticShadowBuckets& buckets, std::vector<InstanceIndex>& indices,
-			const ShadowCasterView& view = {});
+			const ShadowCasterView& view = {}, const glm::mat4* precipitation = nullptr);
 
 		// M54 (Docs/Decisions/0074-m54-terrain-for-islands.md decision 3E): the terrains' shadow draws of every face of the plan
 		// (`cascades`, `spots`, `points`; null for none) from `terrains` (TerrainViewResources::Draws: each terrain's
@@ -436,9 +467,11 @@ namespace Engine {
 		// every face by its frustum (IsOutsideShadow of the chunk's local box, with the directional maps' pancake when
 		// `depthClamp`); its visible chunks become one draw per run of one terrain's chunks of one mesh (each terrain's chunks
 		// come sorted by mesh), in terrain then chunk order, their origins appended to the set's Origins. Only a spot tile's and
-		// a point face's signatures are hashed. Pure.
+		// a point face's signatures are hashed. Pure. M61 (Docs/Decisions/0082-m61-weather.md decision 3D): the light faces take
+		// only the terrains with CastShadows (TerrainDraw::CastShadows); with `precipitation`, the occlusion face's
+		// view-projection, its face last, culled as a cascade's (the pancake with `depthClamp`) over every terrain, and hashed.
 		[[nodiscard]] static TerrainShadowSet PrepareTerrainFaces(std::span<const TerrainDraw> terrains, const ShadowCascadeSet* cascades,
-			const SpotShadowAtlas* spots, const PointShadowSet* points, bool depthClamp);
+			const SpotShadowAtlas* spots, const PointShadowSet* points, bool depthClamp, const glm::mat4* precipitation = nullptr);
 
 		// Culls the prepared casters per face and records shadow passes only (M43: each face's dynamic draws as before, then its
 		// static draws, one indexed draw each of DrawConstantsStaticInstances). All inputs borrowed for this call;
@@ -448,7 +481,9 @@ namespace Engine {
 			const ShadowRenderInputs& inputs);
 		// Record opens/closes DirectionalShadows, SpotShadows and PointShadows (M23), and (M54) TerrainShadows when a face it
 		// draws has terrain draws. M54: a spot tile's and a point face's terrain signature joins its map's after its static
-		// casters'.
+		// casters'. M61 (decision 3D): then, with inputs.PrecipitationViewProjection, the PrecipitationOcclusion row: the map
+		// from the cache (Precipitation) when it holds the face's signature, else cleared to 0 and drawn with the face's
+		// caster-constant slot (ShadowCasterPrecipitationSlot): its dynamic casters, its static draws and its terrain chunks.
 		// Borrow recording only for this call; disabled work has no row, errors still close scopes and report recorded counters.
 	private:
 		struct State;

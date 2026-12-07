@@ -64,6 +64,17 @@ namespace Engine {
 		float OcclusionBias = 0.0f;
 	};
 
+	// The Precipitation program's push constants (Renderer/PrecipitationPass.h), at the forward set's DrawConstants range:
+	// Splashes 1 draws the splashes' instances, 0 the drops'; Velocity 1 the drops' motion (the PrecipitationVelocity
+	// pipeline), whose vertices skip the lighting.
+	struct PrecipitationDrawConstants
+	{
+		uint32_t Splashes = 0;
+		uint32_t Velocity = 0;
+		uint32_t Padding0 = 0;
+		uint32_t Padding1 = 0;
+	};
+
 	// WeatherConstants::Flags.
 #if defined(ENGINE_SHADER)
 	static const uint WeatherFlagEnabled = 1;   // the view draws a Weather (drops or wetness)
@@ -79,6 +90,7 @@ inline constexpr double WeatherSplashSlotSeconds = 0.25;
 inline constexpr double WeatherSnowSwayFrequency = 0.5;
 
 static_assert(sizeof(WeatherConstants) == 272, "WeatherConstants must match its 272-byte constant buffer layout");
+static_assert(sizeof(PrecipitationDrawConstants) == 16, "PrecipitationDrawConstants take the forward set's 16-byte push-constant range");
 static_assert(offsetof(WeatherConstants, OcclusionInverseViewProjection) == 64 && offsetof(WeatherConstants, FallDirection) == 128
 	&& offsetof(WeatherConstants, BoxMin) == 144 && offsetof(WeatherConstants, FallOffset) == 160 && offsetof(WeatherConstants, CameraFold) == 176
 	&& offsetof(WeatherConstants, PreviousFallDelta) == 192 && offsetof(WeatherConstants, Color) == 208 && offsetof(WeatherConstants, DropCount) == 224

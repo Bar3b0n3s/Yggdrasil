@@ -11,6 +11,7 @@
 #include "Engine/Renderer/MeshLod.h"
 #include "Engine/Renderer/Private/ForwardPipelines.h"
 #include "Engine/Renderer/SceneTargetFormats.h"
+#include "Engine/Renderer/Weather.h"
 #include "Shared/DrawConstants.h"
 #include "Shared/MaterialConstants.h"
 #include "Shared/ShadowCasterConstants.h"
@@ -402,22 +403,28 @@ namespace Engine {
 					if (material.AlphaMode == AlphaMode::Mask)
 						Utils::HashShadowValue(signature, candidate.Record.UVOffset);
 				}
-				// M46 (decision 3E): a wind caster's response and the render's wind, which change its depth every frame.
+				// M46 (decision 3E): a wind caster's response and the render's wind, which change its depth every frame. M61
+				// (Docs/Decisions/0082-m61-weather.md decision 3D): the calm signature leaves the render's wind out.
 				signature.UpdateU64(swaying ? 1U : 0U);
 				if (swaying)
-				{
 					signature.UpdateU64(candidate.Record.WindResponse);
-					if (windFrame != nullptr)
-						Utils::HashShadowValue(signature, *windFrame);
-				}
-				signature.UpdateU64(source.Vertices != nullptr ? 1U : 0U);
-				if (source.Vertices != nullptr)
+				XXH64Hasher calm = signature;
+				if (swaying && windFrame != nullptr)
+					Utils::HashShadowValue(signature, *windFrame);
+				const auto hashDeformation = [&item, &source](XXH64Hasher& hasher)
 				{
-					signature.UpdateU64(item.Entity.GetValue());
-					Utils::HashShadowValues(signature, std::span<const glm::mat4>(item.JointPalette));
-					Utils::HashShadowValues(signature, std::span<const float>(item.MorphWeights));
-				}
+					hasher.UpdateU64(source.Vertices != nullptr ? 1U : 0U);
+					if (source.Vertices != nullptr)
+					{
+						hasher.UpdateU64(item.Entity.GetValue());
+						Utils::HashShadowValues(hasher, std::span<const glm::mat4>(item.JointPalette));
+						Utils::HashShadowValues(hasher, std::span<const float>(item.MorphWeights));
+					}
+				};
+				hashDeformation(signature);
+				hashDeformation(calm);
 				candidate.Draw.Signature = Utils::FinishShadowSignature(signature);
+				candidate.Draw.CalmSignature = Utils::FinishShadowSignature(calm);
 				candidates.push_back(std::move(candidate));
 			}
 		}
@@ -451,8 +458,9 @@ namespace Engine {
 		// M43: the Mask static keys' material sets (null for Opaque keys), one per key of `keys`, from the caller's cache.
 		[[nodiscard]] Result<std::vector<nvrhi::IBindingSet*>> ResolveStaticMaterialSets(PassBindingCache& bindings, std::span<const StaticShadowKey> keys);
 		// The Opaque and the Mask casters' set 0 of caster-constant slot `slot`, from the caller's cache.
+		// M61 (decision 3D): with `calm`, the pass's calm wind in the renderer's place (the precipitation occlusion face).
 		[[nodiscard]] Result<std::array<nvrhi::IBindingSet*, 2>> GetViewSets(PassBindingCache& bindings, const ShadowRenderInputs& inputs, nvrhi::ITexture& noise,
-			uint32_t slot);
+			uint32_t slot, bool calm = false);
 		// One face: the runs of `visible` (the face's CullShadowView, ascending) that are adjacent draws of one batch
 		// (`batchOf`: each draw's batch), each one instanced draw with the face's `viewSets`. `reflected`: the face's projection
 		// is a reflection (a point-shadow face), so the draws use their ReflectedVariant.
@@ -613,6 +621,15 @@ namespace Engine {
 		return desc;
 	}
 
+	nvrhi::TextureDesc ShadowPass::GetPrecipitationTargetDesc()
+	{
+		nvrhi::TextureDesc desc = GetCascadeTargetDesc(PrecipitationOcclusionSize);
+		desc.arraySize = 1;
+		desc.dimension = nvrhi::TextureDimension::Texture2D;
+		desc.debugName = "PrecipitationOcclusion";
+		return desc;
+	}
+
 	nvrhi::BufferDesc ShadowPass::GetCasterConstantsDesc()
 	{
 		nvrhi::BufferDesc desc;
@@ -729,7 +746,7 @@ namespace Engine {
 
 	StaticShadowSet ShadowPass::PrepareStaticFaces(std::span<const StaticShadowCell> cells, size_t keyCount, const ShadowCascadeSet* cascades,
 		const SpotShadowAtlas* spots, const PointShadowSet* points, bool depthClamp, StaticShadowBuckets& buckets, std::vector<InstanceIndex>& indices,
-		const ShadowCasterView& view)
+		const ShadowCasterView& view, const glm::mat4* precipitation)
 	{
 		StaticShadowSet set;
 		set.Wind = view.Wind != nullptr;
@@ -780,11 +797,18 @@ namespace Engine {
 				}
 			}
 		}
+		// M61 (decision 3D): the occlusion face, a cascade's candidates and cull, hashed without the wind (drawn unswayed).
+		if (precipitation != nullptr)
+		{
+			Utils::SelectStaticFaceCandidates(cells, nullptr, candidates);
+			Utils::CullStaticFace(cells, candidates, nullptr, *precipitation, depthClamp, view.Camera, buckets);
+			set.Precipitation = Utils::FinishStaticFace(buckets, true, set, indices, nullptr);
+		}
 		return set;
 	}
 
 	TerrainShadowSet ShadowPass::PrepareTerrainFaces(std::span<const TerrainDraw> terrains, const ShadowCascadeSet* cascades, const SpotShadowAtlas* spots,
-		const PointShadowSet* points, bool depthClamp)
+		const PointShadowSet* points, bool depthClamp, const glm::mat4* precipitation)
 	{
 		TerrainShadowSet set;
 		// The chunks' world boxes, once a render.
@@ -798,13 +822,17 @@ namespace Engine {
 		}
 		if (!any)
 			return set;
-		// One face: its visible chunks, a draw per run of one terrain's chunks of one mesh, and when `hashed` its signature.
-		const auto cullFace = [&set, &terrains, &boxes](const ShadowBox* light, const glm::mat4& viewProjection, bool pancake, bool hashed)
+		// One face: its visible chunks, a draw per run of one terrain's chunks of one mesh, and when `hashed` its signature. M61:
+		// a light's face takes the terrains with CastShadows, the precipitation occlusion face (`everyTerrain`) every terrain.
+		const auto cullFace = [&set, &terrains, &boxes](const ShadowBox* light, const glm::mat4& viewProjection, bool pancake, bool hashed,
+								  bool everyTerrain = false)
 		{
 			TerrainShadowFace face{ .FirstDraw = static_cast<uint32_t>(set.Draws.size()) };
 			for (uint32_t terrain = 0; terrain < terrains.size(); ++terrain)
 			{
 				const TerrainDraw& draw = terrains[terrain];
+				if (!draw.CastShadows && !everyTerrain)
+					continue;
 				const glm::mat4 worldViewProjection = viewProjection * draw.World;
 				bool open = false;
 				for (size_t index = 0; index < draw.ShadowChunks.size(); ++index)
@@ -865,6 +893,9 @@ namespace Engine {
 					set.Points[index][face] = cullFace(&light, planned.FaceViewProjections[face], false, true);
 			}
 		}
+		// M61 (decision 3D): the occlusion face, culled as a cascade over every terrain, and hashed (M29's cache holds it).
+		if (precipitation != nullptr)
+			set.Precipitation = cullFace(nullptr, *precipitation, depthClamp, true, true);
 		return set;
 	}
 
@@ -899,7 +930,7 @@ namespace Engine {
 	}
 
 	Result<std::array<nvrhi::IBindingSet*, 2>> ShadowPass::State::GetViewSets(PassBindingCache& bindings, const ShadowRenderInputs& inputs, nvrhi::ITexture& noise,
-		uint32_t slot)
+		uint32_t slot, bool calm)
 	{
 		// The slot's range of the caller's buffer (NVRHI binds constant-buffer ranges in whole 256-byte units): the same desc
 		// every frame, so the caller's cache keeps the sets. M43: the static records and the view's indices, or the view's
@@ -908,8 +939,8 @@ namespace Engine {
 		const nvrhi::BufferRange range(static_cast<uint64_t>(slot) * ShadowCasterSlotStride, ShadowCasterSlotStride);
 		nvrhi::IBuffer* staticInstances = inputs.StaticInstances != nullptr ? inputs.StaticInstances : inputs.Instances;
 		nvrhi::IBuffer* instanceIndices = inputs.InstanceIndices != nullptr ? inputs.InstanceIndices : inputs.Instances;
-		// M46 (decision 3G): the renderer's wind, or the pass's calm constants without it.
-		nvrhi::IBuffer* wind = inputs.Wind != nullptr ? inputs.Wind : CalmWind.Get();
+		// M46 (decision 3G): the renderer's wind, or the pass's calm constants without it (M61: or for an unswayed face).
+		nvrhi::IBuffer* wind = inputs.Wind != nullptr && !calm ? inputs.Wind : CalmWind.Get();
 		std::array<nvrhi::IBindingSet*, 2> viewSets{};
 		for (uint32_t mask = 0; mask < 2; ++mask)
 		{
@@ -1028,7 +1059,9 @@ namespace Engine {
 		const bool directional = inputs.Cascades && inputs.Cascades->Count != 0;
 		const bool spots = inputs.Spots && !inputs.Spots->Tiles.empty();
 		const bool points = inputs.Points && !inputs.Points->Lights.empty();
-		if (!directional && !spots && !points)
+		// M61 (Docs/Decisions/0082-m61-weather.md decision 3D): the precipitation occlusion face.
+		const bool precipitation = inputs.PrecipitationViewProjection != nullptr;
+		if (!directional && !spots && !points && !precipitation)
 			return ShadowRenderResult{};
 		const ShadowCasterSet noCasters;
 		const ShadowCasterSet& casters = inputs.Casters != nullptr ? *inputs.Casters : noCasters;
@@ -1146,6 +1179,14 @@ namespace Engine {
 					usedSlots = slot + 1;
 				}
 			}
+		}
+		if (precipitation)
+		{
+			// M61: orthographic and pancaked as a cascade (with the depth clamp), without a depth bias: the drops test the map
+			// with WeatherConstants::OcclusionBias.
+			constants[ShadowCasterPrecipitationSlot].ViewProjection = *inputs.PrecipitationViewProjection;
+			constants[ShadowCasterPrecipitationSlot].Bias = glm::vec4(0, 0, m_State->Device->GetInfo().DepthClamp ? 1.0f : 0.0f, 0);
+			usedSlots = ShadowCasterSlotCount;
 		}
 		for (uint32_t slot = 0; slot < usedSlots; ++slot)
 			std::memcpy(slots[slot].data(), &constants[slot], sizeof(ShadowCasterConstants));
@@ -1403,9 +1444,75 @@ namespace Engine {
 			}
 			result.TerrainDraws += scope.Counters.DrawCalls;
 		}
+		// M61 (decision 3D): the precipitation occlusion face, after every light's maps: its map from the cache when it holds the
+		// face's signature (its size and view-projection, its dynamic casters' calm signatures, its static face's and its
+		// terrain face's: the render's wind left out), else cleared and drawn with the calm wind.
+		std::optional<uint64_t> drawnPrecipitation;
+		if (precipitation)
+		{
+			ENGINE_CORE_ASSERT(inputs.PrecipitationTarget && inputs.PrecipitationFramebuffer
+					&& inputs.PrecipitationFramebuffer->getDesc().depthAttachment.texture == inputs.PrecipitationTarget,
+				"Precipitation occlusion target or framebuffer is missing");
+			const nvrhi::TextureDesc& desc = inputs.PrecipitationTarget->getDesc();
+			ENGINE_CORE_ASSERT(desc.format == ShadowDepthFormat && desc.width == PrecipitationOcclusionSize && desc.height == PrecipitationOcclusionSize
+					&& desc.arraySize == 1,
+				"Invalid precipitation occlusion target");
+			recording.BeginPass("PrecipitationOcclusion", &commandList);
+			ShadowRecordingScope scope{ recording };
+			const glm::mat4& viewProjection = *inputs.PrecipitationViewProjection;
+			const bool pancake = constants[ShadowCasterPrecipitationSlot].Bias.z != 0.0f;
+			const StaticShadowFace& staticFace = hasStatic ? inputs.StaticDraws->Precipitation : noFace;
+			const TerrainShadowFace& terrainFace = hasTerrain ? inputs.TerrainDraws->Precipitation : noTerrainFace;
+			std::vector<uint32_t>& visible = state.FaceVisible[0];
+			Utils::CullShadowView(casters, state.EveryDraw, viewProjection, pancake, visible);
+			XXH64Hasher signature;
+			signature.UpdateU64(desc.width);
+			Utils::HashShadowValue(signature, viewProjection);
+			for (const uint32_t index : visible)
+				signature.UpdateU64(casters.Draws[index].CalmSignature);
+			if (staticFace.DrawCount != 0)
+				signature.UpdateU64(staticFace.Signature);
+			if (terrainFace.DrawCount != 0)
+				signature.UpdateU64(terrainFace.Signature);
+			const uint64_t map = Utils::FinishShadowSignature(signature);
+			const bool cached = inputs.Cache != nullptr && inputs.Cache->Precipitation == map;
+			if (!cached)
+			{
+				if (inputs.Cache != nullptr)
+					inputs.Cache->Precipitation = 0;
+				commandList.clearDepthStencilTexture(inputs.PrecipitationTarget, nvrhi::AllSubresources, true, 0, false, 0);
+				const nvrhi::Viewport viewport(static_cast<float>(desc.width), static_cast<float>(desc.height));
+				if (!visible.empty() || staticFace.DrawCount != 0)
+				{
+					ENGINE_TRY_ASSIGN(const auto viewSets, state.GetViewSets(bindings, inputs, noise, ShadowCasterPrecipitationSlot, true));
+					if (!visible.empty())
+					{
+						state.RecordView(commandList, casters, materialSets, viewSets, *inputs.PrecipitationFramebuffer, viewport, visible, state.BatchOf,
+							scope.Counters, false);
+					}
+					state.RecordStaticFace(commandList, inputs, staticMaterialSets, viewSets, staticFace, *inputs.PrecipitationFramebuffer, viewport,
+						scope.Counters, false);
+				}
+				if (terrainFace.DrawCount != 0)
+				{
+					const nvrhi::BufferRange range(static_cast<uint64_t>(ShadowCasterPrecipitationSlot) * ShadowCasterSlotStride, ShadowCasterSlotStride);
+					const nvrhi::BindingSetDesc setDesc = TerrainPass::MakeShadowViewSetDesc(inputs.CasterConstants, range, inputs.TerrainResources->ShadowOrigins.Get());
+					ENGINE_TRY_ASSIGN(nvrhi::IBindingSet* const viewSet, bindings.GetOrCreate(*state.Device, setDesc, inputs.Terrain->GetShadowViewLayout()));
+					const std::span<const TerrainShadowDraw> draws = std::span<const TerrainShadowDraw>(inputs.TerrainDraws->Draws).subspan(terrainFace.FirstDraw, terrainFace.DrawCount);
+					inputs.Terrain->RecordShadowDraws(commandList, *inputs.TerrainResources, draws, *inputs.PrecipitationFramebuffer, viewport, *viewSet,
+						scope.Counters);
+				}
+				if (inputs.Cache != nullptr)
+					drawnPrecipitation = map;
+			}
+			result.PrecipitationDraws = scope.Counters.DrawCalls;
+			result.PrecipitationOcclusion = true;
+		}
 		// Every map drawn has recorded: the cache takes their signatures.
 		if (drawnAtlas.has_value())
 			inputs.Cache->Atlas = *drawnAtlas;
+		if (drawnPrecipitation.has_value())
+			inputs.Cache->Precipitation = *drawnPrecipitation;
 		for (size_t index = 0; index < drawnPointSlots.size(); ++index)
 		{
 			if (drawnPointSlots[index] != nullptr)

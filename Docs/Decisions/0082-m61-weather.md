@@ -401,11 +401,100 @@ W61.2, the occlusion face and the precipitation, on `milestone/m61`, in checkpoi
     of each FeatureTest scene keeps its document, load diagnostics and state hash" are green again; W61.4 runs it again with its
     scaffolds, and the landing on the merged tree. The lead's ruling moves that case's green point from W61.4 to this
     checkpoint: a failing unit case is not a red the checkpoint rule allows.
+- **Second checkpoint: the occlusion face and the precipitation** (decisions 3D, 3F and 3J, exact).
+  - **Layouts.** `WeatherConstantsRegister` b10 and `PrecipitationOcclusionRegister` t28 in the forward set 0, the mesh
+    prepass and picking set 0 (`MakePrepassViewLayout`) and the terrain prepass's view layout (`MakeTerrainPrepassViewLayout`),
+    after M46's b8; the Scene, Terrain (prepass and forward) and Water descriptions' `ConstantBuffers` lists take b10's 272
+    bytes after b8. `Scene.slang` and `Terrain.slang` declare `ConstantBuffer<WeatherConstants> Weather : register(b10,
+    space0)` and `Texture2D<float> PrecipitationOcclusion : register(t28, space0)` (read from W61.3), `Water.slang` declares
+    them unread. Every set binds them: `MakeForwardSetDesc` (so a mirror view and the water bind the main view's), the mesh
+    prepass's and the terrain prepass's sets, and the mirror's prepass and terrain sets. t28 binds the view's occlusion map
+    when it draws the face, else the pipeline set's `EmptyAtlas` (D32, depth 0: nothing occludes), so a view without weather
+    runs exactly its arithmetic without weather.
+  - **`WeatherConstants` lives with the per-view buffers.** A departure from decision 3D's placement ("created at a view's
+    first Weather"): the buffer is `SceneRenderer::State::WeatherConstantsBuffer`, created with the other per-view buffers in
+    `RecreateGpuObjects` as M46's wind constants are, since every forward and prepass set binds b10 in every view; the
+    Shadows stage writes it every render (zero without a Weather), after the occlusion face recorded, so
+    `WeatherFlagOcclusion` says whether the map holds this render's face. The occlusion map and its framebuffer follow
+    decision 3D: `PrecipitationOcclusionTarget` and `PrecipitationOcclusionFramebuffer`, acquired from the target pool through
+    `RetryAfterTrim` at the view's first render that draws the face, in the Prepare stage before any pass records and before
+    the shadow casters hold the cache's mirrors (as M58's mask records), kept whatever the view's size until a device loss
+    releases them with the state (`ShadowMapCache::Precipitation` cleared when the map is created).
+  - **The views** (`SceneRendererWeather.cpp`, `PrepareWeather`): a Lit view with a camera outside the wireframe and an
+    enabled Weather with drops (round(Rate x 65,536) above 0 and not None) or wetness shades with it; a main view draws the
+    drops, the splashes and the face; a texture view's child shades with its wetness and the neutral map and draws no drops
+    (its constants made with Precipitation None); a mirror view binds its main view's constants and map and draws no drops;
+    a probe capture's snapshot has no Weather (W61.1); the data, material and Overdraw views and the wireframe have none. A
+    map that cannot be created keeps its error and leaves the view without a Weather that render: nothing drops and nothing
+    wets, so the image is the dry one. The previous render's weather time (`PreviousWeatherTime`) is kept only for a render
+    that continues the view's history; the Ocean the camera's layers draw gives `OceanHeight` (its World's translation y).
+  - **The occlusion face** (`ShadowPass.{h,cpp}`): `ShadowCasterPrecipitationSlot` 116, `ShadowCasterSlotCount` 117;
+    `ShadowCasterDraw::CalmSignature` (the M29 signature without the render's wind); `StaticShadowSet::Precipitation` and
+    `TerrainShadowSet::Precipitation`; `ShadowMapCache::Precipitation`; `ShadowRenderInputs`' `PrecipitationViewProjection`,
+    `PrecipitationTarget` and `PrecipitationFramebuffer` after M54's terrain inputs; `ShadowRenderResult`'s
+    `PrecipitationDraws` and `PrecipitationOcclusion` (the map holds this render's face) after `TerrainDraws`;
+    `GetPrecipitationTargetDesc` (D32, 1,024 square, "PrecipitationOcclusion"). `PrepareStaticFaces` and
+    `PrepareTerrainFaces` take the face's view-projection as a last parameter defaulted to null (the existing callers and
+    tests unchanged): a cascade's candidates and cull with the depth clamp's pancake, hashed, the static face without the
+    render's wind. `Record` opens the `PrecipitationOcclusion` row after `TerrainShadows`: the map's signature (its size, its
+    view-projection, the visible dynamic casters' calm signatures, its static and terrain faces' signatures) against the
+    cache; when it differs, the map is cleared to 0 and drawn with the calm wind (`GetViewSets`' `calm`), without a depth
+    bias (Bias.z the depth clamp), its dynamic casters, its static draws and its terrain chunks; the row's draws are 0 when
+    the map was kept. `Record` runs for a face alone (no light's map). The casters are prepared for a view that draws the face
+    as for one with a shadowed light.
+  - **Every terrain stops rain** (the ledger's amendment d54b6d22, the lead's answer): `TerrainPassInputs::
+    PrecipitationOcclusion` (after `Shadows`) lists every terrain's shadow chunks; `TerrainDraw::CastShadows` (after
+    `ShadowSignature`, true by default as a Terrain's) keeps a non-casting terrain out of the light faces
+    (`PrepareTerrainFaces`), in the occlusion face only. Without a Weather every list is as before.
+  - **The pass** (`Renderer/PrecipitationPass.{h,cpp}`, `Passes/Precipitation.slang`, `Common/ParticleLighting.slang`): two
+    pipelines on the forward view layout, `PrecipitationColor` (drops, then splashes: two instanced draws of one quad from a
+    six-index buffer, into `ForwardFramebuffer`, SceneDepth tested GreaterOrEqual and not written, straight alpha as
+    ParticlesAlpha, nothing culled) and `PrecipitationVelocity` (the drops into SceneVelocity with SceneDepth tested, through
+    the new `PrecipitationVelocityFramebuffer` of the targets, with TAA), their push constants `PrecipitationDrawConstants`
+    (`Shared/WeatherConstants.h`, 16 bytes: Splashes, Velocity). In `SceneRendererPipelines` (place 1), the Sprites stage's
+    `Precipitation` row after the particles (`RecordPrecipitation`, the forward set from the view's cache). The program:
+    drops at `BoxMin + mod(base + FallOffset - CameraFold, 2 Area)` (PCG hashes of Seed and the index), hidden when the map
+    holds a surface above the drop's centre by more than `OcclusionBias` (a texel's load) or below the Ocean's base; a rain
+    streak along the fall tilted by the gust at the drop (`Common/Wind.slang`'s along speed), a snow disc of DropWidth
+    swaying 0.15 m about its line; splash slot i's position hashed from (Seed, i, its cycle), in the map's central two thirds
+    (the drops' box), on the map's top through `OcclusionInverseViewProjection` (none over depth 0), a crown of SplashSize
+    growing from 0.4 to 1 and fading over its slot; lit at each corner by `ShadeParticleLight` (anisotropy Rain 0.6, Snow 0.2)
+    and fogged per fragment; motion where the shape's own alpha is at least `ParticleVelocityAlpha` (a faint streak still
+    writes its motion).
+  - **`Common/ParticleLighting.slang`** (decision 3C, here for the drops): `GetParticlePhase` (Henyey-Greenstein times 4 pi, 1
+    at g 0), `ShadeParticleLights` (the vertex's cluster's lights, their attenuation, their shadow visibility with the receiver
+    offset toward the light, and the phase toward the eye), `ShadeParticleAmbient` (the environment's SH9 or constant ambient
+    with the irradiance volumes, averaged over the six axes: the SH9's constant term) and `ShadeParticleLight`.
+  - **Declarations:** `PrecipitationOcclusion` (Shadows, after `TerrainShadows`: no pipeline, its row and target) and
+    `Precipitation` (Sprites, after `Particles`: 2 pipelines, program `Precipitation`, its row): 42 declarations, 55 rows, 101
+    pipelines, 38 programs on the branch (W61.3's two lit pipelines make 103). The amended cases, in place: the stats order
+    and the pipeline totals in `RenderPassDeclarationTests.cpp` and `SceneRendererTests.cpp`.
+  - **Stats:** `RenderStats::PrecipitationDrops` and `PrecipitationSplashes` after `TerrainShadowDraws`; `stats.get`'s view
+    fields `precipitationDrops` and `precipitationSplashes`; the Stats panel's "Weather" row after "Terrain" ("N drops / N
+    splashes"; W61.3 appends the lit particles).
+  - **Tests:** "ShadowPass: the occlusion face draws the casters unswayed and every terrain, and keeps its map while its
+    signature holds" (CPU: `ShadowPassTerrainTests.cpp`), "RenderPassDeclarations: the occlusion row follows TerrainShadows and
+    the Precipitation pass follows Particles", the seven "Precipitation:" gpu cases (`PrecipitationPassTests.cpp`; the
+    occlusion case also renders a terrain without CastShadows alone, drawn into the map and into no light's face, the lead's
+    check), `WeatherConstants` and `PrecipitationDrawConstants` in "Shaders: LayoutsMatchReflection"'s shared structs, the
+    view fields in "StatsGet: renderer summaries preserve exact frame identifiers and hide unavailable samples", and
+    "StatsPanel: a displayed view shows its weather's drops and splashes after its terrain".
+  - **Runs** (logs in `bin/Reviews/P11/scratch/M61-builder/`): Debug and Release builds; the filtered Debug unit cases; the
+    unfiltered Debug unit suite (sharded, `--test-timeout-scale 3`): 6,029 passed, 48 skipped (the child-process targets);
+    the gpu cases of the Precipitation, ShadowPass, Shadows, SpotShadowAtlas, TerrainPass, terrain SceneRenderer, Pipelines
+    and RenderPassDeclarations groups at Vulkan 1.4 and 1.3 (the first run found the drops' `SV_InstanceID`, which needs the
+    DrawParameters capability the device does not enable, now `SV_VulkanInstanceID` as Scene.slang's; the second the tests'
+    row reads through a temporary's stats and the splashes' bounds without the crowns' width, both test fixes); every golden
+    in Release (`--test-timeout-scale 3` under the machine's load): 70 matched, 64 at 0/255 and the six shadow goldens at the
+    differences main's own run shows on this device class (PointShadows, ShadowsNear, ShadowsFar, SpotShadows and
+    SelectionOutline 1/255, ShadowsOrtho 5/255 on one pixel; phase 10's landing run, `P10/scratch/LAND10/final-golden.log`),
+    the six editor-UI images included (the "Weather" row reaches none); `GenerateDocs.py --config Debug` (Methods.json) and
+    `--check`; `Lint.py`; `Format.py --check`.
 
 ## Before milestone completion
 
 - [x] W61.1 committed; [ ] the lead's review pass taken and every finding fixed.
-- [ ] W61.2 committed; [ ] the lead's review pass taken and every finding fixed.
+- [x] W61.2 committed; [ ] the lead's review pass taken and every finding fixed.
 - [ ] W61.3 committed; [ ] the lead's review pass taken and every finding fixed.
 - [ ] W61.4 committed; [ ] the lead's review pass taken and every finding fixed.
 - [ ] The landing: last in phase 11's batch (M62, M63, M60, M59, M61), right after M59, its adaptation over M59's hunks reviewed in the merge review; the last lander's duties done on the merged tree (`EngineVersionString` 0.12.0, FeatureTest regenerated with its three look scenes re-saved, the six editor-UI images rendered and reviewed, the pipeline totals' comments at 108, the references); the merge review's findings fixed, the Debug gpu bound measured, every golden byte-identical against main's build, `CI.py --require-clang-cl` green, main fast-forwarded and pushed.

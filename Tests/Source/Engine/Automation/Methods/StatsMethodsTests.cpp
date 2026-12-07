@@ -78,6 +78,9 @@ namespace Engine {
 			stats.TerrainChunks = 61;
 			stats.TerrainShadowChunks = 140;
 			stats.TerrainShadowDraws = 23;
+			// M61 (Docs/Decisions/0082-m61-weather.md decision 3J): the view's drops and splashes.
+			stats.PrecipitationDrops = 65536;
+			stats.PrecipitationSplashes = 4096;
 			stats.Passes.push_back({ .Name = "Prepare", .CpuMilliseconds = 2.5, .GpuMilliseconds = 7.0, .GpuAvailable = false });
 			stats.Passes.push_back({ .Name = "Opaque",
 				.CpuMilliseconds = 1.5,
@@ -120,6 +123,8 @@ namespace Engine {
 			CHECK(summary.TerrainChunks == 61);
 			CHECK(summary.TerrainShadowChunks == 140);
 			CHECK(summary.TerrainShadowDraws == 23);
+			CHECK(summary.PrecipitationDrops == 65536);
+			CHECK(summary.PrecipitationSplashes == 4096);
 			CHECK(summary.PlanarReflectionEntities == std::vector<std::string>{ UUID(0x2a).ToString(), UUID(0x17).ToString() });
 			CHECK(summary.StaticItems == 20000);
 			CHECK(summary.StaticCells == 64);

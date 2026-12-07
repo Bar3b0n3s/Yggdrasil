@@ -37,9 +37,9 @@
 // bytes, the binding's stride 16).
 //
 // Binding layouts (§8.4), shared through PipelineFactory::CreateBindingLayouts so one binding set serves every variant:
-//   - prepass set 0: b0 ViewConstants, t5 BRDFLut, t10 Instances, t16 the dissolve noise (M31), b8 WindConstants (M46), s0
-//     LinearClamp, s2 AnisoWrap and the DrawConstants push constants (M26: the DFG LUT and its sampler for SceneRoughness's
-//     specular inputs);
+//   - prepass set 0: b0 ViewConstants, t5 BRDFLut, t10 Instances, t16 the dissolve noise (M31), b8 WindConstants (M46), b10
+//     WeatherConstants and t28 the precipitation occlusion map (M61), s0 LinearClamp, s2 AnisoWrap and the DrawConstants push
+//     constants (M26: the DFG LUT and its sampler for SceneRoughness's specular inputs);
 //   - overdraw set 0 (the Overdraw data view's pipelines, M26: the prepass's before M26): b0 ViewConstants, t10 Instances,
 //     b8 WindConstants (M46), s2 AnisoWrap and the push constants;
 //   - forward set 0: b0 ViewConstants, b1 ShadowConstants, b2 EnvironmentConstants, b3 LightClusterConstants, b4
@@ -47,7 +47,8 @@
 //     t8 ViewDepth, t9 SceneNormals, t10 Instances, t11 the light cluster masks (M23, Renderer/LightClusterPass.h), t12
 //     PointShadowMaps, t13 the irradiance volumes' coefficients and t14 the reflection probes' cubes (M26), t15
 //     PointShadowMapsHalf (M29), t16 the dissolve noise (M31), b7 PlanarReflectionConstants and t17 to t20 the planar
-//     reflections' images (M42, Docs/Decisions/0059-m42-planar-reflections.md decision 3), b8 WindConstants (M46), s0
+//     reflections' images (M42, Docs/Decisions/0059-m42-planar-reflections.md decision 3), b8 WindConstants (M46), b10
+//     WeatherConstants and t28 the precipitation occlusion map (M61, Docs/Decisions/0082-m61-weather.md decision 3F), s0
 //     LinearClamp, s1 ShadowCompare, s2 AnisoWrap and the push constants;
 //   - set 1 (every variant): b0 MaterialConstants and t0..t4 the base colour, metallic-roughness, normal, occlusion and
 //     emissive maps.
@@ -124,7 +125,8 @@ namespace Engine {
 		// taken from W61.1's first checkpoint so its merge renumbers nothing; t23 to t27 are a gap on its branch, legal as t4
 		// and t7 are): the view's WeatherConstants (Shared/WeatherConstants.h) and its precipitation occlusion map, which the
 		// surface functions' wetness reads and the Precipitation program draws with, in the forward set 0, the mesh prepass and
-		// picking set 0 and the terrain prepass's view layout alike; the Water program declares them unread. Bound from W61.2.
+		// picking set 0 and the terrain prepass's view layout alike; the Water program declares them unread. A view without a
+		// Weather binds its zero constants and the pipeline set's empty shadow atlas (depth 0: nothing occludes) at t28.
 		inline constexpr uint32_t WeatherConstantsRegister = 10;
 		inline constexpr uint32_t PrecipitationOcclusionRegister = 28;
 		inline constexpr uint32_t LinearClampRegister = 0;

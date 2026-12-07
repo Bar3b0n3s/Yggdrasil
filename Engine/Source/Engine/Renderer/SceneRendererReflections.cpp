@@ -417,6 +417,9 @@ namespace Engine {
 				nvrhi::BindingSetItem::StructuredBuffer_SRV(Utils::StaticInstancesRegister, GetStaticInstancesBinding(frame)),
 				nvrhi::BindingSetItem::StructuredBuffer_SRV(Utils::InstanceIndicesRegister, InstanceIndexBuffer),
 				nvrhi::BindingSetItem::ConstantBuffer(Utils::WindConstantsRegister, WindConstantsBuffer),
+				// M61 (Docs/Decisions/0082-m61-weather.md decision 3D): the main view's weather and occlusion map.
+				nvrhi::BindingSetItem::ConstantBuffer(Utils::WeatherConstantsRegister, WeatherConstantsBuffer),
+				nvrhi::BindingSetItem::Texture_SRV(Utils::PrecipitationOcclusionRegister, GetPrecipitationOcclusionBinding(frame)),
 			};
 			auto prepassSet = ViewBindings.GetOrCreate(*Device, prepassDesc, *Pipelines->Layouts.PrepassView);
 			if (prepassSet)
@@ -436,6 +439,9 @@ namespace Engine {
 						nvrhi::BindingSetItem::Sampler(Utils::LinearClampRegister, Pipelines->LinearClamp),
 						nvrhi::BindingSetItem::Sampler(Utils::AnisoWrapRegister, Pipelines->AnisoWrap),
 						nvrhi::BindingSetItem::PushConstants(Utils::DrawConstantsSlot, sizeof(TerrainDrawConstants)),
+						// M61: the main view's weather and occlusion map.
+						nvrhi::BindingSetItem::ConstantBuffer(Utils::WeatherConstantsRegister, WeatherConstantsBuffer),
+						nvrhi::BindingSetItem::Texture_SRV(Utils::PrecipitationOcclusionRegister, GetPrecipitationOcclusionBinding(frame)),
 					};
 					auto terrainSet = ViewBindings.GetOrCreate(*Device, terrainDesc, Pipelines->Terrain->GetPrepassViewLayout());
 					if (terrainSet)

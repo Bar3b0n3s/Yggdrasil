@@ -22,6 +22,7 @@
 #include "Engine/Renderer/PlanarReflectionPass.h"
 #include "Engine/Renderer/PlanarReflections.h"
 #include "Engine/Renderer/PointShadowMaps.h"
+#include "Engine/Renderer/PrecipitationPass.h"
 #include "Engine/Renderer/Private/ForwardPipelines.h"
 #include "Engine/Renderer/Private/MaterialBindingCache.h"
 #include "Engine/Renderer/Private/ProbeShading.h"
@@ -47,6 +48,7 @@
 #include "Engine/Renderer/TonemapPass.h"
 #include "Engine/Renderer/UpscalePass.h"
 #include "Engine/Renderer/WaterPass.h"
+#include "Engine/Renderer/Weather.h"
 #include "Shared/EnvironmentConstants.h"
 #include "Shared/FogConstants.h"
 #include "Shared/InstanceRecord.h"
@@ -55,6 +57,7 @@
 #include "Shared/ShaderLight.h"
 #include "Shared/ShadowConstants.h"
 #include "Shared/ViewConstants.h"
+#include "Shared/WeatherConstants.h"
 #include "Shared/WindConstants.h"
 
 #include <algorithm>
@@ -366,6 +369,9 @@ namespace Engine {
 			// SceneVelocity alone (no depth attachment: the particles read SceneDepth as a texture).
 			nvrhi::FramebufferHandle ParticleColorFramebuffer{};
 			nvrhi::FramebufferHandle ParticleVelocityFramebuffer{};
+			// M61 (Docs/Decisions/0082-m61-weather.md decision 3D): the Precipitation pass's motion target, SceneVelocity with
+			// SceneDepth (tested, not written); its colour pipeline draws into ForwardFramebuffer.
+			nvrhi::FramebufferHandle PrecipitationVelocityFramebuffer{};
 			std::array<nvrhi::FramebufferHandle, 2> OverlayFramebuffers{}; // each LDR target with SceneDepth (tested, not written)
 			// M21 (C21.2, Docs/Decisions/0032-m21-contract.md decision 22): the Lights2D pass's targets, created by the first
 			// render that draws a lit 2D item (SceneRenderer::State::EnsureLights2DTargets) and kept like the other lazily
@@ -760,6 +766,28 @@ namespace Engine {
 			uint32_t TerrainChunks = 0;
 			uint32_t TerrainShadowChunks = 0;
 			uint32_t TerrainShadowDraws = 0;
+			// M61 (Docs/Decisions/0082-m61-weather.md decisions 3D and 3F; ADR 0060's phase 11 ledger: after M54's members, M59's
+			// at the merge). Set by the Prepare stage (PrepareWeather): whether the view shades with its snapshot's Weather (an
+			// enabled Weather with drops or wetness in a Lit view with a camera outside the wireframe, a texture view's child
+			// included), whether it draws its drops and splashes (Precipitation: not a child) and their occlusion face
+			// (PrecipitationOcclusion: the map and its framebuffer exist; its view-projection), the weather the constants are
+			// made of (WeatherSource: the snapshot's, without drops in a child), the render's weather geometry, the previous
+			// render's weather time (none when the render starts a new history) and the view's Ocean's base height. Set by the
+			// Shadows stage: whether the occlusion map holds this render's face and the view's WeatherConstants (zero without a
+			// Weather), which it writes. Set by the Sprites stage: the drops and splashes
+			// drawn (RenderStats' two Precipitation fields).
+			bool Weather = false;
+			bool Precipitation = false;
+			bool PrecipitationOcclusion = false;
+			bool PrecipitationOcclusionRecorded = false;
+			RenderWeather WeatherSource{};
+			WeatherFrame WeatherGeometry{};
+			std::optional<double> WeatherPreviousTime{};
+			std::optional<float> WeatherOcean{};
+			glm::mat4 PrecipitationViewProjection = glm::mat4(1.0f);
+			WeatherConstants WeatherView{};
+			uint32_t PrecipitationDrops = 0;
+			uint32_t PrecipitationSplashes = 0;
 
 			// Keeps `result` when it is the render's first error.
 			void KeepFirstError(Status result)
@@ -890,6 +918,8 @@ namespace Engine {
 		Scope<SkyPass> Sky{};
 		// M47 (Docs/Decisions/0065-m47-water.md decision 3): the Water pass's pipelines and clipmap meshes (place 1).
 		Scope<WaterPass> Water{};
+		// M61 (Docs/Decisions/0082-m61-weather.md decision 3D): the Precipitation pass's two pipelines (place 1).
+		Scope<PrecipitationPass> Precipitation{};
 		uint32_t PipelineCount = 0;
 		// M18 (C18.1): SceneRendererPipelines::GetGeneration: 0 until Create's CreatePipelines, which makes it 1, and increased
 		// by every later successful CreatePipelines.
@@ -1171,6 +1201,18 @@ namespace Engine {
 		bool TextureViewLimitLogged = false;
 		bool TextureViewsEveryRender = false;
 		const Detail::TextureViewOverride* TextureViewOverride = nullptr;
+		// M61 (Docs/Decisions/0082-m61-weather.md decisions 3D and 3F; ADR 0060's phase 11 ledger: after M60's and M59's
+		// members): the renderer's WeatherConstants (b10 of the forward, mesh prepass and picking sets and the terrain prepass's,
+		// created with the other per-view buffers, since every one of those sets binds it, and written by every Render: zero
+		// without a Weather); the last render's weather time, the drops' previous time for their motion vectors unless the
+		// render starts a new history; and the precipitation occlusion map and its framebuffer (ShadowPass::
+		// GetPrecipitationTargetDesc, from the target pool through RetryAfterTrim at the view's first render that draws the
+		// face, before any pass records, and kept, whatever the view's size, until a device loss releases it with the state),
+		// whose signature the static shadow cache keeps (ShadowMapCache::Precipitation, cleared when the map is created).
+		nvrhi::BufferHandle WeatherConstantsBuffer{};
+		std::optional<double> PreviousWeatherTime{};
+		nvrhi::TextureHandle PrecipitationOcclusionTarget{};
+		nvrhi::FramebufferHandle PrecipitationOcclusionFramebuffer{};
 
 		// The targets of `width` x `height` with their framebuffers.
 		[[nodiscard]] Result<Detail::SceneRendererTargets> CreateTargets(uint32_t width, uint32_t height) const;
@@ -1321,6 +1363,22 @@ namespace Engine {
 		// their origins.
 		void PrepareTerrains(Detail::SceneRendererFrame& frame);
 		void PrepareTerrainShadows(Detail::SceneRendererFrame& frame);
+		// M61 (Docs/Decisions/0082-m61-weather.md decisions 3D and 3F): in the Prepare stage, after the camera and before any
+		// pass records: the view's weather (frame.Weather, Precipitation, PrecipitationOcclusion, WeatherGeometry and
+		// WeatherView) from the snapshot's Weather and Wind and the camera's position, its previous time from
+		// PreviousWeatherTime, and, for a view that draws drops or wetness, the occlusion map (PrecipitationOcclusionTarget)
+		// through RetryAfterTrim. A map that cannot be created keeps its error and leaves the view without a Weather this render
+		// (nothing drops, nothing wets).
+		void PrepareWeather(Detail::SceneRendererFrame& frame);
+		// M61: the texture t28 binds for `frame`: the occlusion map when the view draws its face, else the pipeline set's empty
+		// atlas (depth 0: nothing occludes).
+		[[nodiscard]] nvrhi::ITexture* GetPrecipitationOcclusionBinding(const Detail::SceneRendererFrame& frame) const;
+		// M61: the Shadows stage's maps (RecordShadowsStage before M61), the occlusion face included.
+		void RecordShadowMaps(Detail::SceneRendererFrame& frame);
+		// M61 (decision 3D): the Sprites stage's Precipitation row after the particles, for a view that draws them: the drops
+		// and splashes into ForwardFramebuffer and, with frame.Taa, the drops' motion into PrecipitationVelocityFramebuffer,
+		// with the view's forward set (ViewBindings). An error is kept as frame's.
+		void RecordPrecipitation(Detail::SceneRendererFrame& frame);
 		// M26 (C26.1, C-TERR; Docs/Decisions/0037-m26-contract.md decision 22, stream T-C): the end of the DepthNormal stage,
 		// whenever the mesh prepass records: with terrains prepared (M54: by PrepareTerrains), records the TerrainDepthNormal row
 		// into the prepass's framebuffer, or the picking prepass's when picking, with the view's terrain prepass set

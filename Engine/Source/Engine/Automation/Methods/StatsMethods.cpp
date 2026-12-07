@@ -139,6 +139,8 @@ namespace Engine {
 		result.TerrainChunks = stats.TerrainChunks; // M54 (decision 3J)
 		result.TerrainShadowChunks = stats.TerrainShadowChunks;
 		result.TerrainShadowDraws = stats.TerrainShadowDraws;
+		result.PrecipitationDrops = stats.PrecipitationDrops; // M61 (decision 3J)
+		result.PrecipitationSplashes = stats.PrecipitationSplashes;
 		for (const RenderPassStats& pass : stats.Passes)
 		{
 			const bool available = stats.GpuAvailable && pass.GpuAvailable;
@@ -297,7 +299,14 @@ namespace Engine {
 				"the shadow cache kept draws none.")
 			.Field("terrainShadowDraws", &StatsViewSummary::TerrainShadowDraws,
 				"Instanced draws of the TerrainShadows row: one per face, terrain and chunk mesh it drew. shadowDraws counts the mesh "
-				"casters' rows alone.");
+				"casters' rows alone.")
+			.Field("precipitationDrops", &StatsViewSummary::PrecipitationDrops,
+				"Rain or snow drops the view's Precipitation row drew: round(Rate x 65,536) of a Weather with drops in a Lit view with a "
+				"camera outside the wireframe, those under a roof or below the Ocean's base included (they draw nothing); 0 in a view that "
+				"draws none (mirror and texture views, probe captures, the data views).")
+			.Field("precipitationSplashes", &StatsViewSummary::PrecipitationSplashes,
+				"Splash slots the view's Precipitation row drew: round(Rate x 4,096) of a Rain Weather with Splashes, those over no "
+				"surface of the occlusion map included (they draw nothing); 0 otherwise.");
 		registry.Struct<StatsGetResult>("StatsGetResult", "A nonblocking copy of host observations; unavailable services are identified explicitly.")
 			.Field("fps", &StatsGetResult::Fps, "Approximate observed host frames per second.")
 			.Field("cpuMilliseconds", &StatsGetResult::CpuMilliseconds, "Approximate observed host CPU frame time in milliseconds.")

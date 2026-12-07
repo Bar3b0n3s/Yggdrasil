@@ -4,10 +4,12 @@
 #include "Engine/Renderer/RenderPrepare.h"
 #include "Engine/Renderer/TerrainLod.h"
 #include "Engine/Renderer/TerrainPass.h"
+#include "Shared/InstanceRecord.h"
 
 #include <glm/gtc/matrix_transform.hpp>
 
 #include <algorithm>
+#include <array>
 #include <cstdint>
 #include <set>
 #include <vector>
@@ -168,6 +170,65 @@ namespace Engine {
 			cascades.Cascades[0].ViewProjection = MakeTopDownProjection(glm::vec3(64.0f, 0.0f, 100.0f), 80.0f);
 			const TerrainShadowSet set = ShadowPass::PrepareTerrainFaces(terrains, &cascades, nullptr, nullptr, false);
 			CHECK(CountFaceChunks(set, set.Cascades[0], terrains) == 16);
+		}
+
+		// M61 (Docs/Decisions/0082-m61-weather.md decision 3D): the precipitation occlusion face. Of two terrains, the second
+		// without CastShadows, a cascade over both draws the first's chunks alone and the occlusion face every chunk of both,
+		// hashed (M29's cache holds the map): the same terrains hash alike, a changed terrain does not. A static wind caster's
+		// occlusion face draws it and hashes alike under two winds (it is drawn unswayed), where a spot tile's signature follows
+		// the wind; the dynamic casters' calm signature and the map's reuse are "Precipitation: a still scene keeps the
+		// occlusion map, and a moved caster redraws it".
+		TEST_CASE("ShadowPass: the occlusion face draws the casters unswayed and every terrain, and keeps its map while its signature holds")
+		{
+			std::vector<TerrainDraw> terrains = { MakeShadowTerrain(glm::mat4(1.0f), 7),
+				MakeShadowTerrain(glm::translate(glm::mat4(1.0f), glm::vec3(0.0f, 0.0f, 130.0f)), 9) };
+			terrains[1].CastShadows = false;
+			ShadowCascadeSet cascades;
+			cascades.Count = 1;
+			cascades.Cascades[0].ViewProjection = MakeTopDownProjection(glm::vec3(64.0f, 0.0f, 128.0f), 140.0f);
+			const glm::mat4 occlusion = MakeTopDownProjection(glm::vec3(64.0f, 0.0f, 128.0f), 140.0f);
+			const TerrainShadowSet set = ShadowPass::PrepareTerrainFaces(terrains, &cascades, nullptr, nullptr, true, &occlusion);
+			CHECK(CountFaceChunks(set, set.Cascades[0], terrains) == 16);
+			for (uint32_t index = set.Cascades[0].FirstDraw; index < set.Cascades[0].FirstDraw + set.Cascades[0].DrawCount; ++index)
+				CHECK(set.Draws[index].Terrain == 0);
+			CHECK(CountFaceChunks(set, set.Precipitation, terrains) == 32);
+			CHECK(set.Precipitation.Signature != 0);
+			CHECK(ShadowPass::PrepareTerrainFaces(terrains, &cascades, nullptr, nullptr, true, &occlusion).Precipitation.Signature == set.Precipitation.Signature);
+			std::vector<TerrainDraw> changed = terrains;
+			changed[1].ShadowSignature = 10;
+			CHECK(ShadowPass::PrepareTerrainFaces(changed, &cascades, nullptr, nullptr, true, &occlusion).Precipitation.Signature != set.Precipitation.Signature);
+			// Without the face, nothing of it.
+			const TerrainShadowSet without = ShadowPass::PrepareTerrainFaces(terrains, &cascades, nullptr, nullptr, true);
+			CHECK(without.Precipitation.DrawCount == 0);
+			CHECK(without.Precipitation.Signature == 0);
+
+			// One static wind caster, a unit box at (10, 1, 10), in one cell.
+			const Aabb bounds{ .Min = glm::vec3(-0.5f), .Max = glm::vec3(0.5f) };
+			const glm::mat4 world = glm::translate(glm::mat4(1.0f), glm::vec3(10.0f, 1.0f, 10.0f));
+			const std::array<StaticShadowCaster, 1> casters = { StaticShadowCaster{
+				.Key = 0, .Item = 0, .Bounds = bounds, .World = world, .Box = ComputeShadowCasterBox(bounds, world), .Signature = 5, .Wind = true } };
+			const std::array<StaticShadowCell, 1> cells = { StaticShadowCell{
+				.Box = { .Min = glm::vec3(9.5f, 0.5f, 9.5f), .Max = glm::vec3(10.5f, 1.5f, 10.5f) }, .FirstRecord = 0, .Casters = casters } };
+			SpotShadowAtlas spots;
+			spots.Tiles.push_back(SpotShadowTile{ .ViewProjection = glm::perspectiveRH_ZO(glm::radians(40.0f), 1.0f, 0.1f, 60.0f)
+					* glm::lookAt(glm::vec3(10.0f, 20.0f, 10.0f), glm::vec3(10.0f, 0.0f, 10.0f), glm::vec3(0.0f, 0.0f, -1.0f)),
+				.FarClip = 60.0f });
+			const WindFrame calm{};
+			const WindFrame gusty{ .Strength = 4.0f, .GustStrength = 2.0f, .InverseGustWavelength = 0.1f, .GustPhase = 0.3f };
+			const auto prepare = [&cells, &spots, &occlusion](const WindFrame& wind)
+			{
+				StaticShadowBuckets buckets;
+				std::vector<InstanceIndex> indices;
+				return ShadowPass::PrepareStaticFaces(cells, 1, nullptr, &spots, nullptr, true, buckets, indices, { .Wind = &wind }, &occlusion);
+			};
+			const StaticShadowSet still = prepare(calm);
+			const StaticShadowSet swaying = prepare(gusty);
+			REQUIRE(still.Precipitation.DrawCount == 1);
+			CHECK(still.Draws[still.Precipitation.FirstDraw].Count == 1);
+			CHECK(still.Precipitation.Signature != 0);
+			CHECK(swaying.Precipitation.Signature == still.Precipitation.Signature);
+			REQUIRE(still.Spots[0].DrawCount == 1);
+			CHECK(swaying.Spots[0].Signature != still.Spots[0].Signature);
 		}
 	}
 

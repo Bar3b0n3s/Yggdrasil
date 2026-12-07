@@ -203,6 +203,8 @@ namespace Engine {
 				// view's terrain chunks, and those its shadow maps drew in how many draws.
 				Utils::DrawSupportingMetric("Terrain",
 					std::format("{} chunks / {} shadow chunks in {} draws", view.TerrainChunks, view.TerrainShadowChunks, view.TerrainShadowDraws));
+				// M61 (Docs/Decisions/0082-m61-weather.md decision 3J; phase 11's ledger: after M59's "Decals"): the view's rain or snow.
+				Utils::DrawSupportingMetric("Weather", std::format("{} drops / {} splashes", view.PrecipitationDrops, view.PrecipitationSplashes));
 				Utils::DrawSupportingMetric("Shadow draws", std::to_string(view.ShadowDraws));
 				Utils::DrawSupportingMetric("Shadowed spot lights", std::to_string(view.ShadowedSpotLights));
 				Utils::DrawSupportingMetric("Dropped spot shadows", std::to_string(view.DroppedSpotShadows));
