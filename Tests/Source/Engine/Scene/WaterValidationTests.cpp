@@ -215,6 +215,41 @@ namespace Engine {
 			CHECK(unlayered[0].Entity == lost.GetUUID());
 			CHECK(unlayered[1].Entity == stray.GetUUID());
 		}
+
+		// Docs/Decisions/0079-phase-11-setup-follow-ups.md, the p11s-validate record (its review's follow-up 1): a Buoyancy whose
+		// Water the scene does not hold is checked by the caller's resolution, as an island's is by the worlds that place it. The
+		// one the caller resolves to a water floats, so only its body is checked; the one it does not stays PHYSICS_BUOYANCY_INVALID
+		// on its Water; without a resolution, both are.
+		TEST_CASE("WaterValidation: a Buoyancy whose Water lies outside the scene floats where the caller resolves it to a water")
+		{
+			Test::SceneTestFixture fixture;
+			Scene& scene = fixture.GetScene();
+			const PhysicsLayerTable layers;
+			const UUID outsideSea(0x5e0000000000a001ull);
+			const UUID outsideRock(0x5e0000000000a002ull);
+			const auto addFloater = [&scene](std::string_view name, float x, UUID water)
+			{
+				Entity entity = Test::AddBoxBody(scene, name, glm::vec3(x, 0.0f, 0.0f), glm::vec3(0.5f), BodyType::Dynamic);
+				BuoyancyComponent buoyancy;
+				buoyancy.Water = water;
+				entity.AddComponent<BuoyancyComponent>(buoyancy);
+				return entity;
+			};
+			const Entity sailing = addFloater("Sailing", 0.0f, outsideSea);
+			const Entity aground = addFloater("Aground", 3.0f, outsideRock);
+			const auto isOutsideWater = [outsideSea](UUID water)
+			{
+				return water == outsideSea;
+			};
+
+			const std::vector<WaterSceneIssue> resolved = FindWaterIssues(scene, &layers, isOutsideWater);
+			CHECK(IssuesOf(resolved, sailing).empty());
+			const std::vector<WaterSceneIssue> lost = IssuesOf(resolved, aground);
+			REQUIRE(lost.size() == 1);
+			CHECK(lost[0].Code == PhysicsBuoyancyInvalidCode);
+			CHECK(lost[0].Field == "Water");
+			CHECK(FindWaterIssues(scene, &layers).size() == 2);
+		}
 	}
 
 }
