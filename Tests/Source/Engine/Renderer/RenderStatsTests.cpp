@@ -9,6 +9,8 @@
 #include "Engine/Renderer/Private/SceneRendererIntegrationFixture.h"
 #include "Engine/Renderer/RenderPassDeclaration.h"
 #include "Engine/Renderer/ViewportCapture.h"
+#include "Engine/Scripting/ScriptPerformanceStats.h"
+#include "Engine/Session/SessionStatistics.h"
 #include "Support/ExpectLog.h"
 #include "Support/HeadlessGpuFixture.h"
 
@@ -365,6 +367,118 @@ namespace Engine {
 
 	TEST_SUITE("Renderer")
 	{
+		// Phase 11's setup (Docs/Decisions/0079-phase-11-setup-follow-ups.md decision 1 item 3; Skerries' S07): a texture view at an
+		// UpdateInterval of 4 records its TextureView0 row on every fourth frame, and the GPU samples arrive two frames late, from a
+		// frame that did not record it. Its row keeps the GPU time of the last frame that recorded it, tagged with that frame, while
+		// its own GPU time stays unavailable and out of the frame's GPU sum; an unavailable collection keeps the last sample, and
+		// Reset forgets it.
+		TEST_CASE("RenderStatsHistory: a pass recorded every fourth frame keeps the GPU time of the last frame that recorded it")
+		{
+			constexpr uint64_t FirstFrame = 100;
+			constexpr uint64_t Latency = 2;
+			constexpr uint64_t Interval = 4;
+			const auto forwardTime = [](uint64_t frame)
+			{
+				return 1.0 + 0.125 * static_cast<double>(frame - FirstFrame);
+			};
+			const auto viewTime = [](uint64_t frame)
+			{
+				return 0.5 + 0.0625 * static_cast<double>(frame - FirstFrame);
+			};
+			const auto records = [](uint64_t frame)
+			{
+				return (frame - FirstFrame) % Interval == 0;
+			};
+			RenderStatsHistory history;
+			uint32_t staleRows = 0;
+			for (uint64_t frame = FirstFrame; frame <= FirstFrame + 12; ++frame)
+			{
+				CAPTURE(frame);
+				RenderStats cpu{ .Available = true, .FrameIndex = frame, .Passes = { { .Name = "Forward", .DrawCalls = 3 } } };
+				if (records(frame))
+					cpu.Passes.insert(cpu.Passes.begin(), RenderPassStats{ .Name = "TextureView0", .DrawCalls = 5 });
+				history.PublishCpu(cpu);
+				GpuTimingFrame gpu;
+				if (frame >= FirstFrame + Latency)
+				{
+					const uint64_t timed = frame - Latency;
+					gpu = { .Available = true, .FrameIndex = timed, .Samples = { { .Name = "Stage:Deform" }, { .Name = "Forward", .Milliseconds = forwardTime(timed) } } };
+					if (records(timed))
+					{
+						// A view's render is one scope, and a repeated scope of the name sums.
+						gpu.Samples.push_back({ .Name = "TextureView0", .Milliseconds = viewTime(timed) * 0.5 });
+						gpu.Samples.push_back({ .Name = "TextureView0", .Milliseconds = viewTime(timed) * 0.5 });
+					}
+				}
+				history.PublishGpu(gpu);
+				const RenderStats& stats = history.GetLatest();
+				const RenderPassStats* forward = Test::SceneRendererIntegrationFixture::FindPass(stats, "Forward");
+				REQUIRE(forward != nullptr);
+				if (frame >= FirstFrame + Latency)
+				{
+					// The frame's own pass: this GPU frame's time, which is also its last sample.
+					CHECK(forward->GpuAvailable);
+					CHECK(forward->GpuMilliseconds == forwardTime(frame - Latency));
+					CHECK(forward->LastGpuAvailable);
+					CHECK(forward->LastGpuMilliseconds == forwardTime(frame - Latency));
+					CHECK(forward->LastGpuFrameIndex == frame - Latency);
+				}
+				const RenderPassStats* view = Test::SceneRendererIntegrationFixture::FindPass(stats, "TextureView0");
+				CHECK((view != nullptr) == records(frame));
+				if (view == nullptr)
+					continue;
+				// The GPU frame two before never recorded the view: no GPU time of its own.
+				CHECK_FALSE(view->GpuAvailable);
+				CHECK(view->GpuMilliseconds == 0.0);
+				CHECK(view->DrawCalls == 5);
+				if (frame < FirstFrame + Interval)
+				{
+					CHECK_FALSE(view->LastGpuAvailable);
+					CHECK(view->LastGpuMilliseconds == 0.0);
+					CHECK(view->LastGpuFrameIndex == 0);
+					continue;
+				}
+				// The last frame that recorded it and whose GPU samples completed: the one an interval before.
+				++staleRows;
+				CHECK(view->LastGpuAvailable);
+				CHECK(view->LastGpuFrameIndex == frame - Interval);
+				CHECK(view->LastGpuMilliseconds == viewTime(frame - Interval));
+				// The frame's GPU sum, which Application.GetStats reads, stays this frame's own.
+				ScriptPerformanceStats readout;
+				AddRenderStatistics(readout, stats);
+				CHECK(readout.GpuMilliseconds == forward->GpuMilliseconds);
+			}
+			CHECK(staleRows == 3);
+
+			// An unavailable collection keeps the last sample, and an older frame cannot replace it.
+			history.PublishCpu({ .Available = true, .FrameIndex = 113, .Passes = { { .Name = "TextureView0" } } });
+			history.PublishGpu({});
+			CHECK_FALSE(history.GetLatest().GpuAvailable);
+			REQUIRE(history.GetLatest().Passes.size() == 1);
+			CHECK(history.GetLatest().Passes[0].LastGpuAvailable);
+			CHECK(history.GetLatest().Passes[0].LastGpuFrameIndex == 108);
+			history.PublishGpu({ .Available = true, .FrameIndex = 104, .Samples = { { .Name = "TextureView0", .Milliseconds = 9.0 } } });
+			CHECK(history.GetLatest().Passes[0].LastGpuFrameIndex == 108);
+			CHECK(history.GetLatest().Passes[0].LastGpuMilliseconds == viewTime(108));
+			// A frame published again sums its scopes once: its time is not added twice (the review of the p11s-stats record,
+			// finding 2).
+			const GpuTimingFrame again{ .Available = true,
+				.FrameIndex = 112,
+				.Samples = { { .Name = "TextureView0", .Milliseconds = 0.5 }, { .Name = "TextureView0", .Milliseconds = 0.5 } } };
+			history.PublishGpu(again);
+			history.PublishGpu(again);
+			CHECK(history.GetLatest().GpuFrameIndex == 112);
+			CHECK(history.GetLatest().Passes[0].LastGpuFrameIndex == 112);
+			CHECK(history.GetLatest().Passes[0].LastGpuMilliseconds == 1.0);
+			CHECK(history.GetLatest().Passes[0].GpuAvailable);
+			CHECK(history.GetLatest().Passes[0].GpuMilliseconds == 1.0);
+			// Reset forgets it.
+			history.Reset();
+			history.PublishCpu({ .Available = true, .FrameIndex = 2, .Passes = { { .Name = "TextureView0" } } });
+			CHECK_FALSE(history.GetLatest().Passes[0].LastGpuAvailable);
+			CHECK(history.GetLatest().Passes[0].LastGpuFrameIndex == 0);
+		}
+
 		TEST_CASE("RenderStats: toggling passes preserves CPU and GPU source-frame separation")
 		{
 			RenderStatsHistory history;

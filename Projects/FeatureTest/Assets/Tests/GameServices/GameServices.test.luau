@@ -30,6 +30,16 @@ return Test.Suite("GameServices", function()
 		Test.Expect(stats.ScriptHeapBytes > 0, "the script heap is counted")
 		Test.ExpectEqual(type(stats.RenderAvailable), "boolean")
 		Test.ExpectEqual(type(stats.Fps), "number")
+		-- Phase 11's setup (ADR 0079 decision 1 item 4): the process heap, as stats.get reads it, measured on Windows.
+		Test.ExpectEqual(type(stats.ProcessHeapAvailable), "boolean")
+		if Application.GetPlatform() == "Windows" then
+			Test.Expect(stats.ProcessHeapAvailable, "Windows measures the process heap")
+		end
+		if stats.ProcessHeapAvailable then
+			Test.Expect(stats.ProcessHeapBytes > 0, `the process heap is counted ({stats.ProcessHeapBytes} bytes)`)
+		else
+			Test.ExpectEqual(stats.ProcessHeapBytes, 0)
+		end
 		Test.ExpectEqual(hudScript().StatsRefused, true)
 	end)
 

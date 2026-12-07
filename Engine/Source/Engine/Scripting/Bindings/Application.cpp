@@ -81,7 +81,7 @@ namespace Engine {
 			if (!read)
 				return Lua::RaiseError(call, read.error());
 			const ScriptPerformanceStats& stats = *read;
-			lua_createtable(call.State, 0, 39);
+			lua_createtable(call.State, 0, 42);
 			const auto field = [&call](const char* name, const auto& value)
 			{
 				Lua::Push(call, value);
@@ -126,6 +126,9 @@ namespace Engine {
 			field("FoliageInstancesVisible", stats.FoliageInstancesVisible);
 			field("TextureViews", stats.TextureViews); // M52
 			field("DroppedTextureViews", stats.DroppedTextureViews);
+			field("ProcessHeapAvailable", stats.ProcessHeapAvailable); // phase 11's setup (ADR 0079 decision 1 item 4)
+			field("ProcessHeapBytes", static_cast<double>(stats.ProcessHeapBytes));
+			field("Voices", stats.Voices);
 			return 1;
 		}
 
@@ -281,7 +284,7 @@ namespace Engine {
 				"DroppedPlanarReflections: number, TransformsUpdated: number, EntitiesVisited: number, StaticCellRebuilds: number, "
 				"StaticItems: number, StaticCellsVisible: number, SkyUpdates: number, LodCrossFades: number, DistanceCulledMeshes: number, WaterSurfaces: number, "
 				"SubScenesLoaded: number, SubSceneEntities: number, FoliageInstances: number, FoliageInstancesVisible: number, TextureViews: number, "
-				"DroppedTextureViews: number}",
+				"DroppedTextureViews: number, ProcessHeapAvailable: boolean, ProcessHeapBytes: number, Voices: number}",
 				"The performance readout of Application.GetStats: frame-paced observations, never simulation state."));
 			ENGINE_TRY(api.RegisterAlias("DisplayMode", "{Width: number, Height: number, RefreshRate: number}", "One video mode of the monitor: its size in pixels and refresh rate in Hz."));
 			ENGINE_TRY(api.RegisterAlias("DisplaySettings", "{WindowMode: \"Windowed\" | \"Borderless\" | \"Exclusive\", Width: number, Height: number, RefreshRate: number, VSync: boolean}",
@@ -327,7 +330,11 @@ namespace Engine {
 					"extraction never counts), StaticItems, the static items of the last extraction's set (these four in every mode), and "
 					"StaticCellsVisible, the static cells the game view's camera did not cull whole (0 without a renderer); and the "
 					"sub-scenes' SubScenesLoaded, the SubScene anchors whose island is Loaded, and SubSceneEntities, the entities those "
-					"islands' placements created (both in every mode). Frame-paced, "
+					"islands' placements created (both in every mode); and the process's memory and audio as stats.get reads them, in "
+					"every host: ProcessHeapBytes, the committed bytes of the heap the C runtime allocates from (stats.get's "
+					"processHeapCommittedBytes), ProcessHeapAvailable false and the bytes 0 where the platform has no measure (Linux "
+					"and macOS) or the query fails, and Voices, the audio engine's live voices, playing or paused (stats.get's voices; 0 "
+					"without an audio engine). Frame-paced, "
 					"like ParticleEmitter:GetParticleCount: a fixed-step "
 					"gameplay callback (OnFixedUpdate, a task, a physics, animation or UI event) raises an error; read it in OnUpdate, "
 					"OnLateUpdate or a test case, and never keep it in hashed state. An edit-scene evaluation, which has no play session, raises.",

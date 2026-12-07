@@ -39,6 +39,9 @@ end
 return Test.Suite("Audio", function()
 	Test.Case("a source with PlayOnStart plays from the first tick and ends with its clip", function()
 		Test.Expect(source("Intro"):IsPlaying(), "Intro started with the session")
+		-- Phase 11's setup (ADR 0079 decision 1 item 4): the readout counts the audio engine's live voices, as stats.get does.
+		local voices = Application.GetStats().Voices
+		Test.Expect(voices >= 1, `the playing Intro's voice is counted ({voices})`)
 		local opening = Test.CaptureAudio(4)
 		Test.Expect(opening.Peak > 0.1, `the Blip sound effect is audible (peak {opening.Peak})`)
 		Test.WaitTicks(8)

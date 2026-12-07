@@ -79,7 +79,17 @@ namespace Engine {
 			stats.TerrainShadowChunks = 140;
 			stats.TerrainShadowDraws = 23;
 			stats.Passes.push_back({ .Name = "Prepare", .CpuMilliseconds = 2.5, .GpuMilliseconds = 7.0, .GpuAvailable = false });
-			stats.Passes.push_back({ .Name = "Opaque", .CpuMilliseconds = 1.5, .GpuMilliseconds = 3.0, .GpuAvailable = true, .DrawCalls = 9 });
+			stats.Passes.push_back({ .Name = "Opaque",
+				.CpuMilliseconds = 1.5,
+				.GpuMilliseconds = 3.0,
+				.GpuAvailable = true,
+				.DrawCalls = 9,
+				.LastGpuAvailable = true,
+				.LastGpuMilliseconds = 3.0,
+				.LastGpuFrameIndex = stats.GpuFrameIndex });
+			// Phase 11's setup (Docs/Decisions/0079-phase-11-setup-follow-ups.md decision 1 item 3): a texture view's row from a
+			// frame that rendered it, whose GPU time is the last frame's that did.
+			stats.Passes.push_back({ .Name = "TextureView0", .GpuMilliseconds = 6.0, .LastGpuAvailable = true, .LastGpuMilliseconds = 0.75, .LastGpuFrameIndex = stats.FrameIndex - 4 });
 			const auto summary = MakeStatsViewSummary("scene", stats);
 			CHECK(summary.Frame == "18446744073709551615");
 			CHECK(summary.GpuFrame == "18446744073709551613");
@@ -124,11 +134,19 @@ namespace Engine {
 			CHECK(summary.FoliageCells == 410);
 			CHECK(summary.FoliageCellsVisible == 57);
 			CHECK(summary.FoliageInstancesVisible == 3120);
-			REQUIRE(summary.Passes.size() == 2);
+			REQUIRE(summary.Passes.size() == 3);
 			CHECK_FALSE(summary.Passes[0].GpuAvailable);
 			CHECK(summary.Passes[0].GpuMilliseconds == 0.0f);
+			CHECK(summary.Passes[0].LastGpuMilliseconds == 0.0f);
+			CHECK(summary.Passes[0].LastGpuFrame.empty());
 			CHECK(summary.Passes[1].GpuMilliseconds == 3.0f);
 			CHECK(summary.Passes[1].DrawCalls == 9);
+			CHECK(summary.Passes[1].LastGpuMilliseconds == 3.0f);
+			CHECK(summary.Passes[1].LastGpuFrame == summary.GpuFrame);
+			CHECK_FALSE(summary.Passes[2].GpuAvailable);
+			CHECK(summary.Passes[2].GpuMilliseconds == 0.0f);
+			CHECK(summary.Passes[2].LastGpuMilliseconds == 0.75f);
+			CHECK(summary.Passes[2].LastGpuFrame == "18446744073709551611");
 			stats.GpuAvailable = false;
 			stats.SsrAreaAvailable = false;
 			const auto cpuOnly = MakeStatsViewSummary("game", stats);
@@ -136,6 +154,9 @@ namespace Engine {
 			CHECK(cpuOnly.SsrAreaFrame.empty());
 			CHECK_FALSE(cpuOnly.Passes[1].GpuAvailable);
 			CHECK(cpuOnly.Passes[1].GpuMilliseconds == 0.0f);
+			// The last sample is tagged with its own frame, so it stays without a GPU frame of the view.
+			CHECK(cpuOnly.Passes[2].LastGpuMilliseconds == 0.75f);
+			CHECK(cpuOnly.Passes[2].LastGpuFrame == "18446744073709551611");
 			stats.Available = false;
 			const auto unavailable = MakeStatsViewSummary("game", stats);
 			CHECK(unavailable.Name == "game");
@@ -306,7 +327,7 @@ namespace Engine {
 			REQUIRE(method != nullptr);
 			Test::RenderQueryTestContext context(fixture.GetScene(), assets, settings, { .Method = method, .Params = Json::object(), .Registry = &methods });
 			context.Statistics.Fps = ToStatsTelemetry(59.123456789);
-			context.Statistics.Views = { { .Name = "scene", .Available = true, .Frame = "9007199254740997", .GpuFrame = "9007199254740993", .GpuAvailable = true, .Width = 640, .Height = 360, .CpuMilliseconds = 1.25, .Passes = { { .Name = "Forward", .CpuMilliseconds = 0.25, .GpuMilliseconds = 1.75, .GpuAvailable = true, .DrawCalls = 2, .Triangles = 24 } } },
+			context.Statistics.Views = { { .Name = "scene", .Available = true, .Frame = "9007199254740997", .GpuFrame = "9007199254740993", .GpuAvailable = true, .Width = 640, .Height = 360, .CpuMilliseconds = 1.25, .Passes = { { .Name = "Forward", .CpuMilliseconds = 0.25, .GpuMilliseconds = 1.75, .GpuAvailable = true, .DrawCalls = 2, .Triangles = 24, .LastGpuMilliseconds = 1.75, .LastGpuFrame = "9007199254740993" } } },
 				{ .Name = "game", .Available = true, .Frame = "42", .GpuFrame = "40", .GpuAvailable = true, .Width = 320, .Height = 180, .ShadowMapSize = 512, .SsaoHalfResolution = true, .MaxShadedLights = 2048, .CachedPointShadows = 7, .CachedSpotShadows = 2 } };
 			const auto result = methods.Invoke(context);
 			REQUIRE(std::holds_alternative<Json>(result));
@@ -324,6 +345,8 @@ namespace Engine {
 			CHECK(json["views"][1]["cachedPointShadows"] == Json(7));
 			CHECK(json["views"][1]["cachedSpotShadows"] == Json(2));
 			CHECK(json["views"][0]["passes"][0]["gpuMilliseconds"] == Json(1.75));
+			CHECK(json["views"][0]["passes"][0]["lastGpuMilliseconds"] == Json(1.75));
+			CHECK(json["views"][0]["passes"][0]["lastGpuFrame"] == Json("9007199254740993"));
 			CHECK(context.StatisticsReads == 1);
 			CHECK(method->Specification.SupportsDryRun);
 			CHECK(method->Specification.AllowedInBatch);
@@ -337,6 +360,7 @@ namespace Engine {
 			context.Statistics.Views[0].CpuMilliseconds = -1.0f;
 			context.Statistics.Views[0].Passes[0].CpuMilliseconds = std::numeric_limits<float>::quiet_NaN();
 			context.Statistics.Views[0].Passes[0].GpuMilliseconds = std::numeric_limits<float>::infinity();
+			context.Statistics.Views[0].Passes[0].LastGpuMilliseconds = std::numeric_limits<float>::quiet_NaN();
 			const auto sanitized = methods.Invoke(context);
 			REQUIRE(std::holds_alternative<Json>(sanitized));
 			const auto& safe = std::get<Json>(sanitized);
@@ -349,6 +373,7 @@ namespace Engine {
 			CHECK(safe["views"][0]["cpuMilliseconds"] == Json(0.0f));
 			CHECK(safe["views"][0]["passes"][0]["cpuMilliseconds"] == Json(0.0f));
 			CHECK(safe["views"][0]["passes"][0]["gpuMilliseconds"] == Json(std::numeric_limits<float>::max()));
+			CHECK(safe["views"][0]["passes"][0]["lastGpuMilliseconds"] == Json(0.0f));
 			CHECK(safe["views"][0]["frame"] == Json("9007199254740997"));
 			CHECK(safe["views"][0]["gpuFrame"] == Json("9007199254740993"));
 			context.HasStatistics = false;

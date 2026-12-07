@@ -8,6 +8,7 @@
 #include <array>
 #include <cstdint>
 #include <functional>
+#include <map>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -24,6 +25,19 @@ namespace Engine {
 		uint32_t DrawCalls = 0;
 		uint32_t Dispatches = 0;
 		uint32_t Triangles = 0;
+		// Phase 11's setup (Docs/Decisions/0079-phase-11-setup-follow-ups.md decision 1 item 3): the pass's GPU time in the last
+		// completed GPU frame that timed a scope of its name (summed as GpuMilliseconds is), and that frame, which
+		// RenderStatsHistory keeps across the frames that do not record the pass. GpuMilliseconds belongs to GpuFrameIndex
+		// alone, the render as many renders before the latest as there are frames in flight, so a pass recorded only on some
+		// frames may not meet it: a texture view's TextureView<k> row (Renderer/TextureViews.h) meets it when the render that
+		// many renders before drew the view too, which in steady state happens only when its UpdateInterval divides the frames
+		// in flight (GraphicsSpecification::FramesInFlight, 2 by default), and otherwise only after a render off the interval
+		// (the slot's first image, a history reset, a new size or projection). LastGpuAvailable is false, and the others 0,
+		// while no completed frame timed the name since the history started or was reset. Never part of the frame's GPU sum
+		// (the GpuAvailable rows' GpuMilliseconds, AddRenderStatistics).
+		bool LastGpuAvailable = false;
+		double LastGpuMilliseconds = 0.0;
+		uint64_t LastGpuFrameIndex = 0;
 	};
 
 	struct RenderStats
@@ -238,10 +252,27 @@ namespace Engine {
 		void PublishSsrArea(const RenderSsrAreaSample& sample);
 		// Owns this value; reference valid until the next Publish/Reset. A renderer keeps one history for its lifetime (a scene
 		// replacement does not reset it: rows carry their frame indices); Reset returns it to the unavailable state.
+		//
+		// Phase 11's setup (Docs/Decisions/0079-phase-11-setup-follow-ups.md decision 1 item 3): beside the GPU frame's own
+		// values, every row carries the last GPU sample of its name (RenderPassStats' LastGpu members). PublishGpu keeps, for
+		// each scope name an available frame timed (its repeated scopes summed; the stages' names too, which no row reads), the
+		// time and that frame, replacing what an earlier frame left; an unavailable frame and an older one change nothing kept.
+		// PublishCpu and PublishGpu give each row the sample of its name. Reset forgets them.
 		[[nodiscard]] const RenderStats& GetLatest() const;
 		void Reset();
 	private:
+		// The last GPU sample of one scope name: its time summed over the frame's scopes of the name, and that frame.
+		struct LastGpuSample
+		{
+			double Milliseconds = 0.0;
+			uint64_t FrameIndex = 0;
+		};
+
+		// Gives `pass` the last sample of its name, or none.
+		void ApplyLastGpuSample(RenderPassStats& pass) const;
+	private:
 		RenderStats m_Latest{};
+		std::map<std::string, LastGpuSample, std::less<>> m_LastGpuSamples{};
 		uint64_t m_LastGpuFrameIndex = 0;
 		bool m_HasGpuFrame = false;
 		uint64_t m_LastSsrAreaFrameIndex = 0;

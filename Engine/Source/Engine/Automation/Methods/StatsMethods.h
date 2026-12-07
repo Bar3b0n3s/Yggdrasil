@@ -35,6 +35,10 @@ namespace Engine {
 		uint32_t DrawCalls = 0;
 		uint32_t Dispatches = 0;
 		uint32_t Triangles = 0;
+		// Phase 11's setup (Docs/Decisions/0079-phase-11-setup-follow-ups.md decision 1 item 3): RenderPassStats'
+		// LastGpuMilliseconds and LastGpuFrameIndex (exact decimal; 0 and empty while LastGpuAvailable is false).
+		float LastGpuMilliseconds = 0.0f;
+		std::string LastGpuFrame{};
 	};
 
 	struct StatsViewSummary

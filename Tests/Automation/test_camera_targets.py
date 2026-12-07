@@ -3,7 +3,9 @@ decision 3P; Docs/Architecture.md §5.3, §8.3, §13.7): a target camera and a S
 through edit.batch, give the game view (--headless-game-view) one texture view: stats.get reports textureViews 1, the
 camera in textureViewCameras and a TextureView0 row; ui.tree reports the raw image's camera and UV rectangle; a
 viewport.screenshot of the game view shows the camera's image where the raw image is, not its Color; and with the raw
-image removed the view renders no texture view and records no row.
+image removed the view renders no texture view and records no row. A texture view rendered every fourth render
+(Docs/Decisions/0079-phase-11-setup-follow-ups.md decision 1 item 3) reports, in the frames that render it, the GPU time
+of the last frame that rendered it in its TextureView0 row: lastGpuMilliseconds and lastGpuFrame.
 
 The game view renders at the editor's frames, so the test waits, bounded by FRAME_WAIT_SECONDS, for a frame of the state
 it expects; no passing outcome depends on how long that takes.
@@ -37,10 +39,10 @@ def magenta_share(path: Path) -> float:
     return magenta / (width * height)
 
 
-def scene_ops() -> list[dict[str, Any]]:
+def scene_ops(interval: int = 1) -> list[dict[str, Any]]:
     """A lit floor and a box seen by the primary camera; MapCamera, a top-down orthographic camera with a 64 x 64
-    CameraTarget; and the Screen canvas Hud whose Map raw image, magenta where it has no image, covers the whole view
-    and shows MapCamera."""
+    CameraTarget rendered every `interval`-th render; and the Screen canvas Hud whose Map raw image, magenta where it
+    has no image, covers the whole view and shows MapCamera."""
     return [
         {"method": "entity.create", "params": {"name": "Camera", "components": {
             "Transform": {"Translation": [0, 2, 6], "EulerAngles": [-15, 0, 0]}, "Camera": {"Primary": True}}}},
@@ -53,7 +55,7 @@ def scene_ops() -> list[dict[str, Any]]:
         {"method": "entity.create", "params": {"name": "MapCamera", "components": {
             "Transform": {"Translation": [0, 10, 0], "EulerAngles": [-90, 0, 0]},
             "Camera": {"Projection": "Orthographic", "OrthographicSize": 4},
-            "CameraTarget": {"Width": 64, "Height": 64}}}},
+            "CameraTarget": {"Width": 64, "Height": 64, "UpdateInterval": interval}}}},
         {"method": "entity.create", "params": {"name": "Hud", "components": {"UiCanvas": {}}}},
         {"method": "entity.create", "params": {"name": "Map", "parent": "/Hud", "components": {
             "UiRect": {"AnchorMin": [0, 0], "AnchorMax": [1, 1], "Size": [0, 0]},
@@ -111,6 +113,43 @@ class CameraTargetTests(AutomationTestCase):
                                           "no texture view")
         self.assertEqual(removed["textureViewCameras"], [])
         self.assertEqual(removed["skippedTextureViews"], 0)
+        client.call("scene.save")
+
+    def test_a_texture_view_at_an_interval_of_4_reports_the_gpu_time_of_the_last_frame_that_rendered_it(self) -> None:
+        if not self.require_gpu():
+            return
+        client = self.connect(self.start_editor(["--headless-game-view"], renderer="vulkan"))
+        self.create_project(client)
+        client.call("scene.new", {"path": "Assets/Scenes/Main.scene"})
+        client.call("edit.batch", {"label": "Map", "ops": scene_ops(interval=4)})
+
+        def timed_row(view: dict[str, Any]) -> dict[str, Any] | None:
+            """The TextureView0 row of a frame that rendered the map, once a completed GPU frame has timed it."""
+            row = next((entry for entry in view["passes"] if entry["name"] == "TextureView0"), None)
+            return row if row is not None and row["lastGpuFrame"] else None
+
+        shown = self.wait_for_game_view(client, lambda view: timed_row(view) is not None,
+                                        "a TextureView0 row with its last GPU sample")
+        row = timed_row(shown)
+        if row is None:
+            self.fail(f"the game view lost its timed TextureView0 row: {shown}")
+        self.assertEqual(shown["textureViews"], 1)
+        self.assertTrue(row["lastGpuFrame"].isdigit(), row)
+        self.assertGreater(row["lastGpuMilliseconds"], 0, row)
+        # The sample comes from a frame that rendered the map, before this one; the row's own GPU time is the view's
+        # delayed GPU frame's, and the same sample when that frame rendered the map too.
+        self.assertLess(int(row["lastGpuFrame"]), int(shown["frame"]), row)
+        if row["gpuAvailable"]:
+            self.assertEqual(row["lastGpuFrame"], shown["gpuFrame"], row)
+            self.assertEqual(row["lastGpuMilliseconds"], row["gpuMilliseconds"], row)
+        else:
+            self.assertEqual(row["gpuMilliseconds"], 0, row)
+        # Every row with a GPU time of its own carries it as its last sample.
+        if shown["gpuAvailable"]:
+            for entry in shown["passes"]:
+                if entry["gpuAvailable"]:
+                    self.assertEqual(entry["lastGpuFrame"], shown["gpuFrame"], entry)
+                    self.assertEqual(entry["lastGpuMilliseconds"], entry["gpuMilliseconds"], entry)
         client.call("scene.save")
 
 

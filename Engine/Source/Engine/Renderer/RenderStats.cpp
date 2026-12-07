@@ -102,6 +102,9 @@ namespace Engine {
 				pass.GpuAvailable = previous->GpuAvailable;
 				pass.GpuMilliseconds = previous->GpuMilliseconds;
 			}
+			// Phase 11's setup (ADR 0079 decision 1 item 3): the last frame that timed the name, whatever the previous CPU
+			// frame recorded.
+			ApplyLastGpuSample(pass);
 		}
 		m_Latest = std::move(stats);
 	}
@@ -115,20 +118,26 @@ namespace Engine {
 
 		m_Latest.GpuAvailable = frame.Available;
 		m_Latest.GpuFrameIndex = frame.Available ? frame.FrameIndex : 0;
-		for (RenderPassStats& pass : m_Latest.Passes)
+		// Phase 11's setup (ADR 0079 decision 1 item 3): every name a new frame timed, its repeated scopes summed, replaces its
+		// last sample; a name it did not time keeps the frame that last did. A row's GPU time is its name's last sample when
+		// that is this frame's.
+		if (isNewFrame)
 		{
-			pass.GpuAvailable = false;
-			pass.GpuMilliseconds = 0.0;
-			if (!frame.Available)
-				continue;
 			for (const GpuTimingSample& sample : frame.Samples)
 			{
-				if (sample.Name != pass.Name)
-					continue;
 				ENGINE_CORE_ASSERT(std::isfinite(sample.Milliseconds) && sample.Milliseconds >= 0.0, "Invalid GPU timing for '{}'", sample.Name);
-				pass.GpuMilliseconds += sample.Milliseconds;
-				pass.GpuAvailable = true;
+				const auto [kept, inserted] = m_LastGpuSamples.try_emplace(sample.Name);
+				if (inserted || kept->second.FrameIndex != frame.FrameIndex)
+					kept->second = { .Milliseconds = sample.Milliseconds, .FrameIndex = frame.FrameIndex };
+				else
+					kept->second.Milliseconds += sample.Milliseconds;
 			}
+		}
+		for (RenderPassStats& pass : m_Latest.Passes)
+		{
+			ApplyLastGpuSample(pass);
+			pass.GpuAvailable = frame.Available && pass.LastGpuAvailable && pass.LastGpuFrameIndex == frame.FrameIndex;
+			pass.GpuMilliseconds = pass.GpuAvailable ? pass.LastGpuMilliseconds : 0.0;
 		}
 		if (frame.Available)
 		{
@@ -165,10 +174,19 @@ namespace Engine {
 	void RenderStatsHistory::Reset()
 	{
 		m_Latest = {};
+		m_LastGpuSamples.clear();
 		m_LastGpuFrameIndex = 0;
 		m_HasGpuFrame = false;
 		m_LastSsrAreaFrameIndex = 0;
 		m_HasSsrArea = false;
+	}
+
+	void RenderStatsHistory::ApplyLastGpuSample(RenderPassStats& pass) const
+	{
+		const auto found = m_LastGpuSamples.find(pass.Name);
+		pass.LastGpuAvailable = found != m_LastGpuSamples.end();
+		pass.LastGpuMilliseconds = pass.LastGpuAvailable ? found->second.Milliseconds : 0.0;
+		pass.LastGpuFrameIndex = pass.LastGpuAvailable ? found->second.FrameIndex : 0;
 	}
 
 	struct RenderRecordingContext::State

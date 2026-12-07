@@ -14,6 +14,8 @@
 #include "Engine/Renderer/TemporalHistory.h"
 #include "Engine/Renderer/UiDrawList.h"
 #include "Engine/Renderer/ViewportCapture.h"
+#include "Engine/Scripting/ScriptPerformanceStats.h"
+#include "Engine/Session/SessionStatistics.h"
 #include "Support/DeviceLossTest.h"
 #include "Support/ExpectLog.h"
 #include "Support/HeadlessGpuFixture.h"
@@ -616,6 +618,76 @@ namespace Engine {
 				CHECK(shown[2] == shown[0]);
 				CHECK(shown[3] == shown[0]);
 				CHECK(shown[4] != shown[0]);
+			}
+			gpu.GetDevice().RunGarbageCollection();
+		}
+
+		// Phase 11's setup (Docs/Decisions/0079-phase-11-setup-follow-ups.md decision 1 item 3; Skerries' S07): a texture view at
+		// interval 4, each render's submission retired before the next, so every render reads back the timings of the render the
+		// frames in flight before it. Every render that draws the view has its TextureView0 row, whose own GPU time is the
+		// timed frame's (available only when that frame drew the view too), and whose last GPU sample is the last timed frame
+		// that drew it, a measured time; the frame's GPU sum (Application.GetStats' GpuMilliseconds) adds only the timed frame's.
+		TEST_CASE("TextureViews: a texture view at an interval of 4 keeps the GPU time of the last frame that rendered it in its row" * doctest::test_suite(Test::GpuSuite))
+		{
+			Test::HeadlessGpuFixture gpu;
+			ENGINE_REQUIRE_GPU(gpu);
+			{
+				Test::SceneRendererIntegrationFixture fixture(gpu, Size, Size);
+				PublishAssets(fixture);
+				RenderViewHistory history;
+				constexpr uint64_t FirstFrame = 300;
+				constexpr uint32_t Interval = 4;
+				const uint32_t framesInFlight = gpu.GetDevice().GetFramesInFlight();
+				std::vector<uint64_t> drawn;
+				uint32_t staleRows = 0;
+				for (uint32_t render = 0; render < 13; ++render)
+				{
+					RenderSnapshot snapshot = MakeIsland(fixture, MakeCamera(glm::vec3(0.0f, 0.3f, 1.5f), glm::vec3(0.0f, -0.5f, -3.5f), Size, Size, 1));
+					snapshot.TextureViews.push_back(MakeTextureView(32, 32, RenderTextureViewPath::Simple, Interval));
+					snapshot.Ui.Items.push_back(MakeRawImage(glm::vec2(0.0f), glm::vec2(32.0f), 0));
+					snapshot.FrameIndex = FirstFrame + render;
+					history.Apply(snapshot, 1.0f / 60.0f);
+					fixture.Submit(snapshot);
+					gpu.GetDevice().WaitForIdle();
+					const RenderStats stats = fixture.Renderer().GetRenderStats();
+					const bool due = render % Interval == 0;
+					CAPTURE(render);
+					CHECK(stats.TextureViews == (due ? 1U : 0U));
+					const RenderPassStats* row = Test::SceneRendererIntegrationFixture::FindPass(stats, "TextureView0");
+					REQUIRE((row != nullptr) == due);
+					if (due)
+						drawn.push_back(snapshot.FrameIndex);
+					if (row == nullptr || !stats.GpuAvailable)
+						continue;
+					// The timed frame is the render the frames in flight before this one.
+					CHECK(stats.GpuFrameIndex == snapshot.FrameIndex - framesInFlight);
+					const bool timedDrew = std::find(drawn.begin(), drawn.end(), stats.GpuFrameIndex) != drawn.end();
+					CHECK(row->GpuAvailable == timedDrew);
+					// The last frame that drew the view and was timed.
+					uint64_t expected = 0;
+					for (const uint64_t frame : drawn)
+						if (frame <= stats.GpuFrameIndex)
+							expected = frame;
+					REQUIRE(expected != 0);
+					CHECK(row->LastGpuAvailable);
+					CHECK(row->LastGpuFrameIndex == expected);
+					CHECK(row->LastGpuMilliseconds > 0.0);
+					if (row->GpuAvailable)
+						CHECK(row->GpuMilliseconds == row->LastGpuMilliseconds);
+					else
+						++staleRows;
+					ScriptPerformanceStats readout;
+					AddRenderStatistics(readout, stats);
+					double timed = 0.0;
+					for (const RenderPassStats& pass : stats.Passes)
+						if (pass.GpuAvailable)
+							timed += pass.GpuMilliseconds;
+					CHECK(readout.GpuMilliseconds == timed);
+				}
+				// With the frames in flight not a multiple of 4 (2 by default), no timed frame drew the view: each render after the
+				// first that draws it (4, 8 and 12) reads its GPU time from the last sample alone.
+				if (framesInFlight % Interval != 0)
+					CHECK(staleRows == 3);
 			}
 			gpu.GetDevice().RunGarbageCollection();
 		}

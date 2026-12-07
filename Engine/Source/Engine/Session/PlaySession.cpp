@@ -16,6 +16,7 @@
 #include "Engine/Navigation/NavigationWorld.h"
 #include "Engine/Platform/Input/InputActionMap.h"
 #include "Engine/Platform/Input/InputState.h"
+#include "Engine/Platform/ProcessHeap.h"
 #include "Engine/Reflection/FuzzySuggest.h"
 #include "Engine/Renderer/RenderSnapshot.h"
 #include "Engine/Scene/AnimationSystem.h"
@@ -647,6 +648,15 @@ namespace Engine {
 			stats.SubSceneEntities = counters.SubSceneEntities;
 			if (Scripts != nullptr)
 				stats.ScriptHeapBytes = Scripts->GetMemoryState().UsedBytes;
+			// Phase 11's setup (Docs/Decisions/0079-phase-11-setup-follow-ups.md decision 1 item 4): the process heap and the
+			// audio engine's live voices, as stats.get reads them (StatsMethods.cpp); telemetry, never simulation state.
+			if (const Result<uint64_t> heap = ProcessHeap::GetCommittedBytes(); heap.has_value())
+			{
+				stats.ProcessHeapAvailable = true;
+				stats.ProcessHeapBytes = *heap;
+			}
+			if (Audio != nullptr)
+				stats.Voices = Audio->GetStats().LiveVoices;
 			return stats;
 		}
 		// M28 (decision 6): live signals reach ordinary play and recordings only; replays, suites, FeatureTest runs and
