@@ -78,6 +78,11 @@ The roadmap goes from an empty repository to a finished engine and editor (M15),
 | M56 Audio effects and ambience (phase 10, lands second) | phase 9 and phase 10's setup | M54, M55, M57, M58 |
 | M57 IK and additive layers (phase 10, lands third, adding the seated driver's lap over M55's seating at its landing) | phase 9 and phase 10's setup | M54 to M56, M58 |
 | M58 UI rotation and masks (phase 10, lands fourth) | phase 9 and phase 10's setup | M54 to M57 |
+| M59 Decals and trails (phase 11, lands fourth, appending after M60's in the shared render lists) | phase 10 and phase 11's setup | M60 to M63 |
+| M60 Photo mode (phase 11, lands third, appending its host members after M63's) | phase 10 and phase 11's setup | M59, M61 to M63 |
+| M61 Weather (phase 11, lands last, adapting over M59's forward layout, surface functions and particle pass at its landing; 0.12.0) | phase 10 and phase 11's setup | M59, M60, M62, M63 |
+| M62 Wildlife crowds (phase 11, lands first) | phase 10 and phase 11's setup | M59 to M61, M63 |
+| M63 Rumble and rebinding (phase 11, lands second) | phase 10 and phase 11's setup | M59 to M62 |
 
 Milestones run in phases: the milestones of a phase are developed in parallel, each on its own branch in its own worktree, and their milestone-end `CI.py` runs go one at a time on the one GPU. Phase end: once the phase's last milestone has landed, main is pushed to `origin` as an off-site backup, and the work pauses for the product owner's go-ahead (`Docs/Decisions/0028-backlog-program.md` decision 14). Each phase lands in its merge train (ADR 0028 decision 17): phase 1 M18 and M19 in readiness order, then M20; phase 2 M21 and M22 in readiness order, then M23; phase 3 M24 at any time, M25 before M26, M26 last; phase 5 (M28 to M35, one phase without a hardened gate, `Docs/Decisions/0042-world-tree-engine-program.md` decision 2) M28, M29, M31, M32, M34 and M35 in readiness order, M32 before M33, then M30 and M33 in readiness order, landing in two batch gates (`Docs/Decisions/0051-gates-in-proportion.md`); phase 6 (M36 to M40, `Docs/Decisions/0052-world-tree-phase-6.md`) M36 before M37, and M38, M39 and M40 in readiness order with them, landing in at most two batch gates, the last with the hardening stage (`CI.py --milestone`); phase 7 (`Docs/Decisions/0058-m41-bone-attachments.md`, as amended) M41 then M42, after brief 21's three fixes reach main, in one batch with the hardening stage (`CI.py --milestone`) unless M41 lands ahead of a late M42 with `CI.py --require-clang-cl`. Rolling Ball was M18 until ADR 0028 and M24 in its first version; "M18" in the M16 and M17 sections below and in the ADRs up to 0027 means Rolling Ball, now M27.
 
@@ -2007,3 +2012,319 @@ Its milestone end is phase 10's batch gate: `CI.py --require-clang-cl`.
   - The measure: Perf.py's `ui/RoundMinimap/gpuMs` beside M52's `cameraTarget/Minimap256` metrics; `test_ui_rotation_masks.py`'s screenshot. Its rate, layers and turn are M52's (the target camera turns).
 - **The compass rose turns with the camera; the chart pans and zooms with the mouse and the stick.** The rose is a `UiRotation` written in `OnFixedUpdate` from the simulated camera: "UiLayout: a UiRotation turns its element clockwise about its pivot, and its descendants with it" and the golden's turned elements. The chart's pan and zoom is M52's `UvRect`; its player arrow is a turned image.
 - **FeatureTest-style screenshots of a mask and a rotated widget, focus and clicks landing on the rotated button.** `Golden: UiRotationMasks`; "UiInteraction: a point hits a turned element only inside its turned rectangle", "UiSystem: a pointer press at a turned button's corner clicks it", "UiInteraction: directional navigation measures the turned centres"; the `UiRotationMasks` suite's taps and focus, and `UiRotationMasks.replay`.
+
+## M59 — Decals and trails
+
+**Scope.** Phase 11, readiness order: fourth in its fixed train order (M62, M63, M60, M59, M61), after M60 and before M61, which builds on the forward layout and the particle pass it leaves; it owns the mesh pipelines' surface functions, the forward layout, the particle pass and `RenderSnapshot.h` for the phase, and its merge appends after M60's in the shared lists, the pipeline totals at 104 (`Docs/Decisions/0060-skerries-engine-program.md` decisions 2 and 4 and its phase 11 ledger; `Docs/Decisions/0080-m59-decals-and-trails.md` decisions 2 to 4). Skerries' S10: box-projected decals with a material, evaluated per light cluster inside the one surface function that the prepass, the forward pass and picking share, on meshes and terrains alike, with a `NoDecals` tag for characters and vehicles; trails recorded by distance or time and drawn by the particle pass, unlit and fogged. No decals in mirrors, probe captures or transparent surfaces. Delivered in four waves:
+- **W59.1:** `Decal`, `DecalSet` and `Trail`, the decal sets' ring, trail recording (with or without an emitter in the scene), extraction with the `NoDecals` tag (dynamic, static, scattered and context items), Prepare's cap and order, the trail plan, validation, the script API.
+- **W59.2:** the `Decals` pass (the decal clusters and the materials' layers) first in the DepthNormal stage, the decal arrays, the surface functions of `Scene.slang` and `Terrain.slang`, the layouts and sets, the flags, texture views' and the world context's decals, out-of-memory and device loss.
+- **W59.3:** trails drawn by the Particles pass, in mirror views too.
+- **W59.4:** stats, Perf.py's metric, FeatureTest's suite and golden scaffold, the two goldens, the Python case and the documents.
+
+Its milestone end is phase 11's batch gate: `CI.py --require-clang-cl`.
+
+**Deliverables**
+- **Decals.** `Decal {Material, Size, Opacity, AngleFadeStart, AngleFadeEnd, FadeDistanceStart, FadeDistanceEnd, SortOrder, AffectBaseColor, AffectNormal, AffectRoughness, AffectEmissive}` (a new category `Decals`), a box projecting a Material's base colour, normal, roughness and metallic and emission along its -Y, drawn in edit scenes and in play. `DecalSet` (the same look, plus `Capacity` up to 4,096, `Lifetime`, `FadeInTime`, `FadeOutTime`, `RecycleFade`): a ring of world-space placements made by script, the oldest recycled and faded out first, faded by the world's time, never serialized or hashed.
+- **Shading.** A `Decals` pass first in the DepthNormal stage (two pipelines of the program `Decals`: the clusters on the light grid with their own masks, and each decal material's 512 x 512 layer in three arrays); `Common/Decals.slang`'s `ApplyDecals` in both programs' surface functions, so `SceneNormals`, `SceneRoughness`, GTAO, SSR and the lit colour see a decal, fog after it. At most 1,024 decals a view (the most important, with the light cap's hysteresis) and 16 materials at once; a texture view and the editor's world context draw decals too, each view under its own cap. A view without decals runs none of it.
+- **Receivers.** An entity tagged `NoDecals`, or below one, receives no decal: `DrawFlagNoDecals` (64) and `TerrainFlagNoDecals` (32). Blend materials, mirrors, probe captures, the water and 2D items take none.
+- **Trails.** `Trail {Emitting, Lifetime, Spacing, Interval, MaxPoints, Width, WidthKeys, Color, ColorKeys, CurveAxis, Intensity, Texture, TextureMode, TileLength, Alignment, SurfaceNormal, Blend}` (Particles): points recorded per tick in the Particles phase by distance or time, widths and colours by age or by length, a head at the rendered pose; drawn after the particles as ribbons facing the camera or lying across a surface normal (a wake on the water), the texture stretched or tiled, unlit and fogged. No new pipeline.
+- **Scripts.** `DecalSet:Place(position, rotation?, size?, opacity?)`, `Clear`, `GetCount`; `Trail:Clear`, `GetPointCount`; `Test.GetDecalSetDigest`, `Test.GetTrailDigest`.
+- **Observation.** `stats.get`'s `decals`, `droppedDecals`, `decalMaterials`, `trailSegments`; the Stats panel's "Decals" row; the `Decals` row; a decal's box with the editor's overlays.
+- **Validation.** `RENDER_DECAL_INVALID` (Warning): a decal without a material, or a scene with more than 16 decal materials.
+- **Perf.** Perf.py's `decals/Decals1000Trails4/gpuCostMs` (budget 1.5 ms, warning-only): 1,000 decals and 4 trails at 1920 x 1080, its two sets sampled interleaved in one session.
+- **FeatureTest.** `Decals.scene` and its suite in every mode, and `Golden: Decals` and `Golden: Trails` (`Decals.jsonl`, `GoldenDecals.jsonl`, IdSeeds 5601 and 5602).
+- **Accepted limits** (`Docs/Decisions/0080-m59-decals-and-trails.md` decision 1; `Docs/Backlog.md` §2 and §6): trails' points paced by the frames beyond two ticks a phase; trails' and moving decals' motion from the camera alone; decals past the view's cap or the 16 materials dropped; no decals in mirrors, probe captures, transparent surfaces, the water or 2D; no project settings for the budgets.
+
+**Acceptance**
+- "DecalSets: a placement past Capacity recycles the oldest, and the oldest RecycleFade of a full ring fade out by rank"
+- "DecalSets: a placement fades in and out by the world's time, holds under a world pause and dies at its Lifetime"
+- "DecalSets: Clear empties the ring and GetCount counts the live placements"
+- "RenderExtraction: a Decal and a DecalSet's live placements become decal items in canonical order with their fades"
+- "RenderExtraction: an entity tagged NoDecals and its subtree give meshes, terrains and scatter that receive no decal"
+- "RenderStaticCache: a NoDecals tag added to or removed from an ancestor of static items rebuilds their cells"
+- "RenderContextExtraction: a context island's decals draw at its placement, salted as its meshes"
+- "RenderExtraction: a trail's points take their widths and colours by age or by length, with a head at the rendered pose"
+- "DecalPrepare: a view keeps at most MaxDecalsPerView decals, the most important, holding last frame's by the hysteresis"
+- "DecalPrepare: the camera's layers and the frustum cull decals, and the kept ones blend in SortOrder, entity and serial order"
+- "DecalPrepare: decals of a material past the sixteen layers are dropped and counted"
+- "TrailSystem: a trail records a point at each Interval of distance or of time, and one a tick at 0"
+- "TrailSystem: points past Lifetime or MaxPoints drop, and a trail that is not Emitting records none"
+- "TrailSystem: a world pause holds a trail, and a removed or disabled Trail drops its points"
+- "TrailSystem: a trail records its points in a scene without a ParticleEmitter"
+- "TrailPlan: a Camera trail's segments face the camera and a Surface trail's lie across its normal, joined edge to edge"
+- "TrailPlan: a trail's texture stretches over its length or tiles every TileLength, and its Alpha segments draw back to front"
+- "PlaySession: decals and trails never change the state hash"
+- "DecalBindings: DecalSet:Place returns ascending serials, and Clear and GetCount reach the set's ring"
+- "TrailBindings: Trail:GetPointCount raises in a fixed-step callback, and Clear drops the points"
+- "TestBindings: every registered member has its frozen availability and mutation metadata" (34 names)
+- "ParticlesRegistration: the ParticleLook follows the ParticleEmitter in Particles, requiring it" and "ProbesRegistration: the probes are registered after the ParticleEmitter, a reflection probe's data an Environment" (amended in place: `IrradianceVolume` follows the Particles category's last component, `Trail`)
+- "ProjectValidator: RENDER_DECAL_INVALID reports a decal without a material and a scene with more than sixteen decal materials"
+- "RenderPassDeclarations: the Decals pass declares two pipelines of the program Decals, first in the DepthNormal stage"
+- "StatsGet: stats.get reports a view's decals, dropped decals, decal materials and trail segments"
+- "Shaders: SharedStructsMatchReflection" and "Shaders: LayoutsMatchReflection" (the decal structs and layouts)
+- "SceneSerializer: 10,000 seeded mutations of a scene file never crash" and "Bindings: 10,000 seeded play-session calls reject invalid inputs before physics" (their seeds)
+- "Decals: a decal colours a mesh inside its box and nothing outside it"
+- "Decals: a decal draws on a terrain as on a mesh, and its normal reaches SceneNormals"
+- "Decals: a surface turned past AngleFadeEnd or farther than FadeDistanceEnd takes no decal"
+- "Decals: a NoDecals receiver, a Blend material, a mirror view and a probe capture take no decal"
+- "Decals: a texture view draws the decals its camera's layers keep, under its own cap"
+- "Decals: overlapping decals blend in their order"
+- "Decals: a decal outside the view leaves the image byte-identical to a render without it"
+- "Decals: a material's layer takes its maps, factors and UV transform, and a Mask material cuts at its AlphaCutoff"
+- "Decals: a decal array the device cannot create drops the view's decals alone"
+- "Decals: a renderer drawing decals and trails recovers from a device loss with the same image"
+- "Trails: a trail draws its texture along its length, fogged, after the particles"
+- `Golden: Decals` and `Golden: Trails`, with every existing golden byte-identical (70; M60's `CameraLens` too at its merge), the six editor-UI images included.
+- `test_decals.py` passes; the `Decals` suite passes in the editor, Release and Dist; every committed replay still verifies at its hash.
+- Perf.py's `decals/Decals1000Trails4/gpuCostMs` is within 1.5 ms (warning-only).
+
+**How the game will check it**
+- **Screenshots of the buggy's tracks across a dune and of the boat's wake at speed; the oldest tracks fade and recycle.** The tracks are one `DecalSet` per surface on the buggy, placed at `VehicleWheel:GetContact()`'s point and normal: `Golden: Decals` (tracks across a terrain dune, the oldest fading), "DecalSets: a placement past Capacity recycles the oldest…" and "…fades in and out by the world's time…". The wake is a `Surface` trail at the boat's waterline whose widths grow with age: `Golden: Trails`. `test_decals.py`'s screenshot.
+- **The cost of 1,000 decals and 4 trails at 1080p, measured.** Perf.py's `decals/Decals1000Trails4/gpuCostMs`; the `Decals` row and `stats.get`'s `decals` and `trailSegments`.
+- **Every replay still verifies.** Placements and trail points are runtime state outside the hash: "PlaySession: decals and trails never change the state hash" and the determinism suite. Tagging the game's characters and vehicles `NoDecals` is a scene edit, so the game re-records those scenes' replays once.
+
+## M60 — Photo mode
+
+**Scope.** Phase 11, readiness order: third in its fixed train order (M62, M63, M60, M59, M61), its host members after M63's; the first renderer lander, it owns Tonemap, HdrPost's `DepthOfField`, the Ui pass's photos and `CameraData::Lens` for the phase and lands first in the shared render lists (102 pipelines), M59's and M61's appends after its own (`Docs/Decisions/0060-skerries-engine-program.md` decisions 2 and 4 and its phase 11 ledger; `Docs/Decisions/0081-m60-photo-mode.md` decisions 2 to 4). Skerries' S08: photos a game takes from scripts by a blocking re-render, written as PNGs below the user's folder and shown again in UI after a restart, outside the state hash; and a per-camera lens with depth of field and a vignette. It builds on M52's `UiRawImage` and texture views and changes `UiPass.cpp` after M58. Delivered in three waves:
+- **W60.1:** the `Photos` module and the session's photo album; the host members and the Runtime's, the editor's and the test runs' captures and folders; presentation images through extraction, the snapshot, the Ui pass and `GpuResourceCache`; `ui.tree`'s and `stats.get`'s fields.
+- **W60.2:** `CameraLens`; the DepthOfField pass (three compute pipelines in HdrPost after TAA); the vignette in Tonemap; the validation code; device loss and out-of-memory; the golden.
+- **W60.3:** FeatureTest's suite, replay and golden, the Python case, Perf.py's `photo` part and the documents.
+
+Its milestone end is phase 11's batch gate: `CI.py --require-clang-cl`.
+
+**Deliverables**
+- **Photos.** `Photos.Take(name, {Width?, Height?, Ui?, Camera?})` in any callback, the fixed step included, raising only for its arguments; `Photos.GetStatus(name)` (`Pending`, `Saved`, `Failed`, `Unavailable`, with a reason), `Photos.Delete(name)` and `Photos.List()`, frame-paced. The frame phase serves one request a frame after the game view's extraction, through the host's capture (`ViewportCapture`, warm-up included); a job encodes and writes `<name>.png` atomically. The Runtime writes `user://Photos/` (a testing export's testing root included); editor play and test runs `Library/Photos/`; a replay, `--renderer none`, a plain headless run and a read-only editor read `Unavailable`.
+- **Presentation images.** `UiRawImage:SetPresentationImage(name)` and `GetPresentationImage()`: a photo shown in place of the raw image's texture or camera, never serialized, hashed or recorded; loaded on a job through `GetPngSize` and `DecodePng`, downscaled to 1024 pixels, at most 64 or 256 MiB; until loaded, or missing, the authored image shows. Their GPU mirrors live in `GpuResourceCache`.
+- **The lens.** `CameraLens {DepthOfField, FocusDistance, FStop, Quality: Low | Medium | High, MaxBlur, VignetteIntensity, VignetteSmoothness}` on a camera (requires `Camera`): the game view, captures, photos and Full texture views take their camera's lens; the editor's Scene view and Simple texture views never. Depth of field is a physical circle of confusion (a 24 mm sensor), gathered at half resolution; the vignette is a Tonemap term behind a flag, so a view without a lens renders today's bytes.
+- **Automation and the editor.** `ui.tree`'s `rawImage.presentationImage` and `stats.get`'s `photos {pending, shown, shownBytes, lastCaptureMilliseconds}`; no new method. The generic inspector edits the lens.
+- **Validation.** `RENDER_CAMERA_LENS_IGNORED` (Warning): depth of field on an orthographic camera, or a lens on a Simple camera target.
+- **Perf.** Perf.py's part `photo`: `photo/DepthOfField1080p/gpuMs` (budget 1.5 ms) and `photo/Capture1080p/ms` (150 ms), warning-only.
+- **FeatureTest.** `Photos.scene` and its suite in every mode, `Photos.replay` from `Record.Photos`, and `Golden: CameraLens` (`Photos.jsonl`, `PhotosReplay.jsonl`, `GoldenCameraLens.jsonl`, IdSeeds 5701 to 5703).
+- **Accepted limits** (`Docs/Decisions/0081-m60-photo-mode.md` decision 1; `Docs/Backlog.md` §2 and §6): the capture's hitch; one photo a frame, four waiting; photos shown at 1024 pixels; no photos in replays, `--renderer none`, plain headless runs or read-only editors; names differing only in case refused; a half-resolution gather.
+
+**Acceptance**
+- "Photos: Take refuses a name outside 1 to 64 bytes of letters, digits, underscores and hyphens, a size outside 16 to 8192 and a camera that is not one"
+- "Photos: Take never raises for the host's state, and a request past the four waiting reads Failed"
+- "Photos: GetStatus, Delete and List raise in a gameplay fixed-step callback and answer in OnUpdate and test cases"
+- "Photos: a session whose album is unavailable reads Unavailable with its reason for every name"
+- "PhotoAlbum: the frame phase serves one request through the host's capture, after the game view's extraction"
+- "PhotoAlbum: a served photo is written atomically as a PNG below the folder and reads Saved, or Failed with the write's error"
+- "PhotoAlbum: a photo saved by one session lists, reads Saved and loads in the next session over the same folder"
+- "PhotoAlbum: a missing, oversized or corrupt photo fails to load, and its element keeps its authored image"
+- "PhotoAlbum: shown photos are downscaled to 1024 pixels a side and released past 64 images or 256 MiB"
+- "PhotoAlbum: a name that differs from a saved photo's only in letter case reads Failed"
+- "PlaySession: a session that takes and shows photos hashes as one whose host cannot capture"
+- "EditorPlayController: live play and a test run's suites save photos below Library/Photos, and a replay, a read-only editor and an editor without a renderer read Unavailable"
+- "UiSystem: presentation images are cleared with the scene and never reach the ui block"
+- "UiExtraction: a raw image's loaded photo replaces its texture and camera, and a request without Screen UI keeps the World canvases"
+- "RenderExtraction: a camera's CameraLens reaches its CameraData and its texture view's, and an Explicit camera has none"
+- "UiMethods: ui.tree reports a raw image's presentation image"
+- "UiMethods: ui.tree reports a raw image's texture, camera and UV rectangle, and null without one" (amended in place: its `rawImage` pin takes `presentationImage`; `test_camera_targets.py`'s pin likewise)
+- "StatsGet: stats.get reports the session's photos"
+- "Image: GetPngSize reads a PNG's size without decoding it"
+- "ProjectValidator: RENDER_CAMERA_LENS_IGNORED reports depth of field on an orthographic camera and a lens on a Simple camera target"
+- "RenderPassDeclarations: the DepthOfField pass follows TAA in HdrPost with three pipelines of its program"
+- "RenderPassDeclarations: M26's passes take the ledger's places and targets" (amended in place: `Taa` + 1 is `DepthOfField`, `DepthOfField` + 1 is `Bloom`)
+- "TonemapPass: a lens without a vignette sets no vignette flag"
+- "Image: 2,000 seeded mutations of a PNG decode to a valid image or are Parse errors" (with `GetPngSize`'s check); "SceneSerializer: 10,000 seeded mutations of a scene file never crash" (its seed with `CameraLens`); "Bindings: 10,000 seeded play-session calls reject invalid inputs before physics" (the `Photos` family)
+- "Photos: a photo equals a viewport.screenshot of the same view and size"
+- "Photos: a photo without UI leaves the Screen canvases out and keeps the World canvases"
+- "UiPass: a raw image shows its presentation image's texels"
+- "UiPass: a device loss drops the presentation textures, and the next frame shows the photo again"
+- "DepthOfField: focused near, the near prop stays sharp and the far one blurs, and focused far the reverse"
+- "DepthOfField: a camera without a lens, or with depth of field off and no vignette, renders the same bytes as before"
+- "DepthOfField: two captures with TAA render the same bytes"
+- "DepthOfField: the debug views, pixel-art mode, the Scene view and a Simple texture view draw no lens, and a Full texture view draws its camera's"
+- "DepthOfField: a device loss and an out-of-memory target leave one render without depth of field, and the next draws it"
+- "TonemapPass: a vignette darkens the corners by its intensity and leaves the centre"
+- `Golden: CameraLens`, with every existing golden byte-identical (70), the six editor-UI images included.
+- `test_photos.py` and `test_camera_targets.py` pass; the `Photos` suite passes in the editor, Release and Dist; `Photos.replay` verifies at one hash in Debug, Release and Dist and fails without its input.
+- Perf.py's `photo/DepthOfField1080p/gpuMs` is within 1.5 ms and `photo/Capture1080p/ms` within 150 ms (warning-only).
+
+**How the game will check it**
+- **In a Dist build, taking a photo writes a PNG to the user data folder; after quitting and relaunching, the journal's page shows it.**
+  - The `Photos` suite in the Dist export: its first case writes `Photos/Suite.png` below the testing user-data root; its second, a new session, finds it `Saved` and shows it on the page.
+  - "PhotoAlbum: a photo saved by one session lists, reads Saved and loads in the next session over the same folder" and `test_photos.py`'s restart in editor play. The relaunch on the player's machine is the game's own check.
+- **Screenshots with depth of field off and on, focused near and far.** `Golden: CameraLens` (focused near, with its far-focus and no-lens renders checked to differ); "DepthOfField: focused near, the near prop stays sharp and the far one blurs, and focused far the reverse"; `test_photos.py`'s game-view screenshots with the lens on and off.
+- **Every replay still verifies, with photo taking in a recording suite.** `Record.Photos` takes photos while it records, and `Photos.replay`, which takes none, verifies at one hash in Debug, Release and Dist; "PlaySession: a session that takes and shows photos hashes as one whose host cannot capture"; every other replay at its kept hash.
+
+## M61 — Weather
+
+**Scope.** Phase 11, after M59 (the forward layout): last in its fixed train order (M62, M63, M60, M59, M61), its merge adapting over M59's hunks (its registers, wetness, lit runs and tick-major particle step after M59's) and setting the pipeline totals to 108; as the last lander it sets `EngineVersionString` 0.12.0, regenerates FeatureTest, renders the six editor-UI images and regenerates the references (`Docs/Decisions/0060-skerries-engine-program.md` decisions 2 and 4 and its phase 11 ledger; `Docs/Decisions/0082-m61-weather.md` decisions 2 to 4). Skerries' S11, part 1: rain and snow round the camera on the GPU that stop at roofs whose meshes cast shadows and at terrains, with splashes; scene-wide wetness on meshes and terrains; lit particles; particle collision with terrains, water and a plane on the CPU, with sub-emitters and the scene wind. It reopens World Tree's deferral 2f (lit smoke). Volumetric light, S11 part 2, is M64's (phase 12). Delivered in four waves:
+- **W61.1:** `Weather`, `ParticleWorld` and `ParticleLook`'s two fields (version 1, no migration); the particle system's assets, tick-major stepping, collisions, bounce, wind and sub-emits with their digests; the snapshot's weather and the emitters' lighting; the validation code.
+- **W61.2:** the forward and prepass layouts' two registers and `WeatherConstants`; the `PrecipitationOcclusion` face in the shadows with its cache; the `Precipitation` pass and program (drops, splashes, motion); device loss.
+- **W61.3:** wetness in the mesh and terrain surface functions; the Particles program's lit permutation and its two pipelines.
+- **W61.4:** FeatureTest's suite and goldens, the Python case, Perf.py's part and the documents.
+
+Its milestone end is phase 11's batch gate: `CI.py --require-clang-cl`.
+
+**Deliverables**
+- **The components.** `Weather` (unique per scene, a category of its own): `Precipitation` (None, Rain, Snow), `Rate` (a share of 65,536 drops), `Area`, `FallSpeed`, `DropLength`, `DropWidth`, `Color`, `Splashes`, `SplashSize`, `Wetness`, `Seed`. `ParticleWorld` (requires `ParticleEmitter`): `CollideTerrain`, `CollideWater`, `CollidePlane`, `PlaneHeight`, `Response` (Kill, Bounce), `Bounce`, `Friction`, `SubEmitter`, `SubEmitCount`, `WindInfluence`. `ParticleLook`, still version 1: `Lighting` (Unlit, Lit; Unlit by default, so a default look draws as none and every look draws as before until a game sets it Lit) and `Anisotropy`, appended with no migration; every scene holding a look re-hashes once (none a committed replay's).
+- **Rain and snow.** Drops are a pure function of the seed, their index, the world's clock and the camera's cell, one instanced draw, falling along the steady wind's slant (capped at 45°) and lit at their vertices by the view's lights, shadows and ambient light, fogged; an orthographic occlusion map along the fall (1,024², the shadow casters drawn unswayed and every terrain, moved by cells of half the area and kept by M29's signature rule) stops them at roofs and places the splashes; rain also stops at the Ocean's base plane. A `PrecipitationOcclusion` row after `TerrainShadows` and a `Precipitation` pass after `Particles` (two pipelines, a new program), in edit scenes at time 0, held by a world pause; none in mirrors, texture views or probe captures.
+- **Wetness.** `Weather.Wetness` darkens porous dielectrics and lowers roughness on surfaces facing up that the occlusion map leaves under the open sky, meshes and terrains alike, in the surface function the prepass, the forward pass and picking share, so SSR reflects the wet ground; without a Weather, or at 0, every image is as before.
+- **Lit particles.** A Lit look's particles take the clustered lights with their shadows, the sun and the ambient light at their quads' corners through Henyey-Greenstein's phase of `Anisotropy`, through the Particles program's `PARTICLE_LIT` permutation on the forward set (two pipelines: 99 to 103 on its branch with Precipitation's two, 108 after phase 11).
+- **Collision.** A ParticleWorld emitter's particles meet the highest of a terrain (holes respected), the water and a plane under them, die or bounce, and queue `SubEmitCount` particles on a sub-emitter at the contact, spawned at the next tick whatever the frames; `WindInfluence` pulls them toward the scene wind. Presentation only and digest-pinned: the state hash never moves.
+- **Observation.** `stats.get`'s `precipitationDrops`, `precipitationSplashes`, `litParticles` and `particleCollisions`; a "Weather" Stats row; no new method.
+- **Validation.** `PARTICLE_SUBEMITTER_INVALID` (Warning): a sub-emitter without a ParticleEmitter, or the emitter itself.
+- **Perf.** Perf.py's `weather` part: `weather/Storm/gpuMs` (1.0 ms), `particles/Lit/gpuCostMs` (0.3 ms), `particles/World4096/stepMs` (1.0 ms CPU), warning-only.
+- **FeatureTest.** `Weather.scene` and its suite in every mode, and `Golden: Weather` and `Golden: ParticlesLit` (`Weather.jsonl`, `GoldenWeather.jsonl`, IdSeeds 5801 and 5802); `ParticleLook.jsonl` sets one of its looks Lit, and the `ParticleLook` and `ParticlesInFog` goldens stay byte-identical (their looks Unlit by default).
+- **Accepted limits** (`Docs/Decisions/0082-m61-weather.md` decision 1; `Docs/Backlog.md` §2 and §6): only shadow casters and terrains stop rain, and beyond the occlusion map every upward surface is exposed; gusts tilt streaks without moving them; wetness is scene-wide and leaves Blend surfaces dry; lit particles have no normal; particles collide with no mesh; the 4,096-particle cap stays.
+
+**Acceptance**
+- "WeatherRegistration: the Weather is unique per scene in a category of its own, its ranges enforced"
+- "ParticlesRegistration: the ParticleWorld follows the ParticleLook in Particles, requiring the ParticleEmitter"
+- "ParticlesRegistration: a ParticleLook is Unlit by default, so a default look draws as none and a scene from before loads unchanged"
+- "ParticlesRegistration: the ParticleLook follows the ParticleEmitter in Particles, requiring it" and "ProbesRegistration: the probes are registered after the ParticleEmitter, a reflection probe's data an Environment" (amended in place at the merge: `IrradianceVolume` follows `ParticleWorld`, the Particles category's last)
+- "ParticleSimulation: a ParticleWorld kills or bounces a particle at a terrain, lets it through a hole, and stops it at a plane and at the water"
+- "ParticleSimulation: WindInfluence pulls a particle's horizontal velocity toward the scene wind"
+- "ParticleSimulation: an emitter with a ParticleWorld hashes to its committed digest in every configuration"
+- "ParticleSystem: a sub-emit spawns at the tick after its contact, whatever the frames and the emitters' order"
+- "ParticleSystem: an emitter without a ParticleWorld steps and hashes as before"
+- "PlaySession: weather, lit looks and particle collisions never change the state hash"
+- "Weather: the drops' box and the occlusion face move only when the camera crosses a cell"
+- "Weather: the fall direction slants with the steady wind, capped at 45 degrees"
+- "Weather: the constants fold the world time in double, so a long session's phases match a short one's"
+- "RenderExtraction: a scene's Weather reaches the snapshot at the request's time, and a Lit look's emitter carries its lighting"
+- "RenderContextExtraction: an island's edit view takes the world's Weather"
+- "ShadowPass: the occlusion face draws the casters unswayed and every terrain, and keeps its map while its signature holds"
+- "ParticlePass: a Lit emitter's quads run apart from an Unlit one's"
+- "ProjectValidator: PARTICLE_SUBEMITTER_INVALID reports a sub-emitter without a ParticleEmitter, or the emitter itself"
+- "RenderPassDeclarations: the occlusion row follows TerrainShadows and the Precipitation pass follows Particles"
+- "StatsGet: the view summary reports precipitation drops, splashes and lit particles, and the session its particle collisions"
+- "SceneSerializer: 10,000 seeded mutations of a scene file never crash" (its seed with Weather, ParticleWorld and a Lit ParticleLook)
+- "Precipitation: no drop draws under a roof, and splashes sit on its top"
+- "Precipitation: drops in a spot light's cone are brighter than drops outside it"
+- "Precipitation: snow falls as discs and makes no splash"
+- "Precipitation: a still scene keeps the occlusion map, and a moved caster redraws it"
+- "Precipitation: two captures at one time are byte-identical, and an edit scene draws its drops at time 0"
+- "Precipitation: mirror views, texture views and probe captures draw no precipitation"
+- "Precipitation: an occlusion map that cannot be created draws no precipitation and fails nothing else"
+- "Wetness: a wet surface under the open sky darkens and glosses, and one under a roof or facing down stays dry"
+- "Wetness: a terrain under the open sky wets like a mesh, and SceneRoughness carries the wet roughness"
+- "Wetness: without a Weather, or at Wetness 0, a view draws the same bytes as before"
+- "Particles: a lit particle takes its lights' colour through its phase, and with no light only the ambient"
+- "Particles: a lit particle in a cascade's shadow is darker than one in the sun"
+- "Weather: a renderer drawing rain, wet surfaces and lit particles recovers from a device loss with the same image"
+- `Golden: Weather` and `Golden: ParticlesLit` (with its night check), with every existing golden byte-identical (70 at the base, 73 on the merged tree before M61's), the six editor-UI images included unless M59's Decals or M61's Weather Stats row reaches them (rendered and reviewed at the landing).
+- `test_weather.py` and `test_particle_look.py` (its field list amended) pass; the `Weather` suite passes in the editor, Release and Dist; every committed replay verifies at its kept hash in the determinism suite.
+- Perf.py's `weather/Storm/gpuMs`, `particles/Lit/gpuCostMs` and `particles/World4096/stepMs` are within their budgets (warning-only).
+
+**How the game will check it**
+- **Storm screenshots: rain stopping at the lighthouse's roof with splashes on its gallery, the beam visible through the rain, wet rocks shining under the lamp.** The roof stops rain when it casts shadows: "Precipitation: no drop draws under a roof, and splashes sit on its top", "Precipitation: drops in a spot light's cone are brighter than drops outside it", "Wetness: a wet surface under the open sky darkens and glosses…" and `Golden: Weather`. The beam's shafts in the air are M64's volumetric light.
+- **Spray at dusk lit orange by the sun and dark at night.** A `ParticleLook` with `Lighting` Lit: "Particles: a lit particle takes its lights' colour through its phase…", "Particles: a lit particle in a cascade's shadow is darker than one in the sun" and `Golden: ParticlesLit` with its night check.
+- **The cost at 1080p of the storm's particles and the volumetric fog, measured.** Perf.py's `weather/Storm/gpuMs` and `particles/Lit/gpuCostMs` at 1920 × 1080; the fog's is M64's.
+- **Replays verify: all of it presentation only.** "PlaySession: weather, lit looks and particle collisions never change the state hash", the determinism suite's replays at their kept hashes (a game replay whose scene holds a `ParticleLook` re-records once at 0.12.0, its two new fields being scene data), and the `Weather` suite's ParticleWorld digests equal in the Editor, Release and Dist.
+
+## M62 — Wildlife crowds
+
+**Scope.** Phase 11, "any": first in its fixed train order (M62, M63, M60, M59, M61), owning `Session/PlaySession.{h,cpp}` for the phase, so its 32nd phase and the six phase-list cases it amends are on the tree before the other landers' session cases run, with no adaptation at its merge beyond appends (`Docs/Decisions/0060-skerries-engine-program.md` decisions 2 and 4 and its phase 11 ledger; `Docs/Decisions/0083-m62-wildlife-crowds.md` decisions 2 to 4). Skerries' S14, part 2: agents that avoid each other and obstacles, deterministic in the fixed step, so sixty crabs scatter without overlapping and a goat walks round a parked buggy. It builds on M51's tiles and links and phase 11's setup (ADR 0079 decision 1), and takes S14's long-path finding and S13's two findings on a controller added this tick and a seated character's path. Delivered in three waves:
+- **W62.1:** `NavAgent` and `NavObstacle`; first-party ORCA avoidance with a separation pass; the `NavigationAgents` phase after AnimationSystem with its Engine, Character and Report moves; a controller added this tick answering as in the air; the validation code.
+- **W62.2:** `FindPath`'s `AroundObstacles` detour, a node pool sized to a gridded mesh and a fourth value that tells a cut search; the script binding; the navigation view's agents and obstacles; the fuzz families.
+- **W62.3:** FeatureTest's suite and replay, the Python case, Perf.py's metric and the documents.
+
+Its milestone end is phase 11's batch gate: `CI.py --require-clang-cl`.
+
+**Deliverables**
+- **The components.** `NavAgent {AgentType, Radius, MaxSpeed, MaxAcceleration, DesiredVelocity, Velocity (engine-written, read only), Avoidance, Priority, Move: Engine | Character | Report, MinY}` and `NavObstacle {Shape: Cylinder | Box, Radius, Height, HalfExtents}`, both script-visible, in the Navigation category after `NavLink`. Obstacles are run-time only, never the bake's input, and never carve the mesh.
+- **Avoidance.** ORCA over each agent's 10 nearest neighbours within its reach (a 2 s horizon, 1 s for boxes), shared by priority, through float arithmetic and square roots only. Every velocity comes from tick-start values (Jacobi), so the result does not depend on agent order. A separation pass keeps the centres of moving agents the sum of their radii apart on open ground. Every agent avoids every other, whatever its agent type. Its only state is component data.
+- **The phase.** `NavigationAgents` (4d, a world phase, Play and Simulate) after AnimationSystem and before the transform update; it visits nothing in a scene without agents. `Engine` agents move along their mesh (Detour's surface move, walls sliding, on the detail surface, above their `MinY`); `Character` agents hand their velocity to their `CharacterController`, which M55's `RideGround` still carries on a deck; `Report` agents only write `Velocity`.
+- **Characters added this tick.** A `CharacterController`'s queries answer as for a character in the air until the physics makes its character, and its `Move` is taken by the first update. The seating recipe says so, and that a seated character's path is its seat's.
+- **Paths.** `FindPath {AroundObstacles = true}` routes round the scene's obstacles where the detour is walkable. A gridded mesh's search has a node pool sized to it (at most 65,535; version 1 meshes keep 8,192). `FindPath`'s fourth value tells a search a cap cut from an unreachable goal.
+- **The view.** The navigation view draws each agent's circle and velocity and each obstacle's outline after the links, before the polygon edges.
+- **Validation.** `NAV_AGENT_INVALID` (Warning): an agent naming an unknown agent type, an Engine agent without a `Navigation` or whose `Transform` physics writes, a Character agent without a `CharacterController`, or an obstacle on an agent's entity.
+- **Perf.** Perf.py's `navigation/Crowd200/tickMs` (budget 3.0 ms, warning-only): 200 crossing agents and a moving obstacle in a `--renderer none` lockstep tick.
+- **FeatureTest.** `NavigationCrowd.scene` and its suite in every mode, `NavigationCrowd.replay` from `Record.NavigationCrowd` (`NavigationCrowd.jsonl`, `NavigationCrowdReplay.jsonl`, IdSeeds 5901 and 5902), and `Api/CharacterController.test.luau` extended in place through `Scaffold/Scripting.jsonl`.
+- **Accepted limits** (`Docs/Decisions/0083-m62-wildlife-crowds.md` decision 1; `Docs/Backlog.md` §2 and §6): 10 neighbours within at most 30 m; a box obstacle avoided as standing still; obstacle velocity from physics; Engine agents never turn or cross links; a Character agent's `Velocity` is its walk, not its ride; no carving, so an obstacle closing the only way is not routed round; `NavModifier` agent types, `MaxY`, `RandomPoint` across links, a readable `NavLink` and the rider's turn left for later.
+
+**Acceptance**
+- "NavigationCrowd: two agents head-on pass each other without overlapping"
+- "NavigationCrowd: an agent's velocity does not depend on the order the agents are given in"
+- "NavigationCrowd: of two neighbours the lower priority takes the whole avoidance, and equals share it"
+- "NavigationCrowd: an agent without Avoidance walks its desired velocity and its neighbours take the whole avoidance"
+- "NavigationCrowd: an agent avoids a moving cylinder obstacle and stays out of a box obstacle"
+- "NavigationCrowd: coincident agents and an infeasible program take their defined fallbacks"
+- "NavigationCrowd: the velocity change is clamped to MaxAcceleration and the speed to MaxSpeed"
+- "NavigationCrowd: sixty agents scattering from a moving obstacle never come closer than the sum of their radii, and their state after 600 ticks matches its pinned digest" (both unit runs)
+- "NavigationWorld: MoveAlongSurface slides along a wall and stands on the detail surface"
+- "NavigationWorld: MoveAlongSurface never enters a polygon below MinY"
+- "NavigationWorld: a path with AroundObstacles goes round a box obstacle it would cross, on its walkable side"
+- "NavigationWorld: a detour whose corners are not walkable leaves the path as it was"
+- "NavigationWorld: a gridded mesh's path across more polygons than 8,192 reaches its goal"
+- "NavigationWorld: a path the 8,192-node pool completes is the same under the pool sized to the mesh"
+- "NavigationWorld: a path cut by a cap reports the cut, and an unreachable goal does not"
+- "NavigationWorld: a version 1 mesh answers every query as engine 0.9.0 does" (kept, its digest unchanged)
+- "PlaySession: NavigationAgents runs after AnimationSystem and before the transform update, in Simulate too, and not while the world is paused"
+- "NavigationAgents: an Engine agent moves along the mesh at its avoidance velocity and writes its Velocity"
+- "NavigationAgents: a Character agent's velocity reaches its CharacterController's update, and a deck it stands on still carries it"
+- "NavigationAgents: a Report agent writes its Velocity and never moves"
+- "NavigationAgents: a Character agent whose CharacterController the seating recipe removed sits out"
+- "NavigationAgents: a scene without a NavAgent visits no entity in the phase and hashes as before"
+- "NavigationAgents: a goat agent walks round a parked box obstacle to its goal behind it"
+- "PhysicsSystem: a CharacterController added this tick answers as a character in the air until its character exists, and its first update takes the tick's move" (fails on `e0d7bde1`)
+- "PhysicsBindings: a CharacterController added in OnFixedUpdate reads IsGrounded false and takes Move in the same callback instead of raising" (fails on `e0d7bde1`)
+- "ScriptNavigation: FindPath takes AroundObstacles and returns whether a cap cut it, and the other queries refuse AroundObstacles"
+- "ProjectValidator: NAV_AGENT_INVALID reports a misconfigured agent, and an island's agents against the worlds that name it"
+- "NavigationDebugDraw: the navigation view draws each agent and obstacle after the links and before the polygon edges"
+- "PlaySession: step order matches the documented sequence" and "PlaySessionPhase: every phase has its enumerator name" (amended with the phase)
+- "PlaySession: Simulate mode skips the script and audio phases", "PlaySession: UiInput follows ApplyInput and UiEvents follows StartFlush, and Simulate drops the UI events", "PlaySession: SpriteAnimation runs before the transform update and the 2D phases after the 3D post-step, in Simulate too" and "PlaySession: a paused world runs none of the world's phases, and its bodies and particles hold until it resumes" (their phase lists amended in place with `NavigationAgents` after `AnimationSystem`)
+- "SceneSerializer: 10,000 seeded mutations of a scene file never crash", "Bindings: 10,000 seeded play-session calls reject invalid inputs before physics" and "NavMeshData: 10,000 seeded mutations of a payload never crash" (their seeds and families)
+- `test_navigation.py` passes; the `NavigationCrowd` suite and `Api/CharacterController.test.luau` pass in the editor, Release and Dist; `NavigationCrowd.replay` verifies at one hash in Debug, Release and Dist and fails without its input.
+- Perf.py's `navigation/Crowd200/tickMs` is within 3.0 ms (warning-only); every golden stays byte-identical (70).
+
+**How the game will check it**
+- **A goat paths from one end of Ridgeback to the other, leaping two ledges by links.** The links are M51's (`NavigationLinks` suite and replay). The goats' banded mesh no longer runs out of the search's nodes: "NavigationWorld: a gridded mesh's path across more polygons than 8,192 reaches its goal", and a path a cap still cuts says so ("... a path cut by a cap reports the cut ...").
+- **Sixty crabs scatter from the cartographer without overlapping (their centres never closer than their radii).** Engine agents with the separation pass: "NavigationCrowd: sixty agents scattering from a moving obstacle never come closer than the sum of their radii ...", the `NavigationCrowd` suite's sixty crabs fleeing the cartographer's cylinder obstacle, and its replay.
+- **A goat walks round the parked buggy.** The buggy is a `Box` `NavObstacle`: "NavigationWorld: a path with AroundObstacles goes round a box obstacle ...", "NavigationAgents: a goat agent walks round a parked box obstacle to its goal behind it", the suite's goat and the replay.
+- **Their replays verify in every configuration.** `NavigationCrowd.replay` at one hash in Debug, Release and Dist, failing without its input; the crowd's pinned digest in both unit runs; the determinism suite.
+- **S13's findings.** A controller added this tick is asked without a guard: "PhysicsBindings: a CharacterController added in OnFixedUpdate reads IsGrounded false ..." and `Api/CharacterController.test.luau` in every mode; the seated path is a recipe line.
+
+## M63 — Rumble and rebinding
+
+**Scope.** Phase 11, "any": second in its fixed train order (M62, M63, M60, M59, M61), with no adaptation at its merge beyond keeping M62's `PlaySession.{h,cpp}` hunks and the shared lists' appends; its host members, setters and hooks land before M60's, which append after them, and its fuzz target is the 55th (`Docs/Decisions/0060-skerries-engine-program.md` decisions 2 and 4 and its phase 11 ledger; `Docs/Decisions/0084-m63-rumble-and-rebinding.md` decisions 2 to 4). Skerries' S15: a game's controls tab rebinds its input actions at run time, the player's bindings persist in `user://Input.json` and apply to the next live Runtime run, and scripts rumble an Xbox-compatible pad for a duration, presentation outside the state hash. A player's bindings never reach a test run, replay, recording or lockstep session, and no fixed-view session drives a motor, so every replay and hash stays as it is. Delivered in three waves:
+- **W63.1:** rebinding: `InputActionMap::WithBindings`, `FindActionsUsing` and `FindPressedControl`; `PlayInput`'s rebind, reset and changed actions (M7's frozen header, reviewed); the session's player bindings and save rule; eight `Input` functions; `user://Input.json`'s reader and writer, a fuzz target; the Runtime's read and save; `INPUT_UNKNOWN_ACTION`'s rule over the new functions.
+- **W63.2:** rumble: the `GamepadRumble` Platform unit (XInput on Windows, loaded from System32 at run time; `Unsupported` on Linux and macOS), the XInput slot map, the `Window`'s members; the session's requests, countdown and forwarding; the Runtime's and the editor's hosts; four `Input` functions.
+- **W63.3:** FeatureTest's suite and replay, the Python cases and the documents.
+
+Its milestone end is phase 11's batch gate: `CI.py --require-clang-cl`.
+
+**Deliverables**
+- **Rebinding.** `Input.GetActions()`, `GetBindings(name)`, `SetBindings(name, bindings)` (a member left out keeps its value), `ResetBindings(name?)`, `FindBindingConflicts(binding, except?)`, `GetPressedControl(device?)` (the first control pressed in the phase's view: keys, mouse buttons, gamepad buttons, triggers, then a stick past 0.5; the script enum `InputDevice`), `SaveBindings()` and `GetBindingsLoadError()`, with the aliases `InputBindings` and `InputBindingsRequest`. A rebinding applies at once, refused as the project's bindings are (M34's rules) and past `MaxActionBindings`, a new cap of 32 names a list on what a player supplies (`SetBindings` and `Input.json`; `ResetBindings` restores a project's list of any length); the rebound action reports no binding edge until each view's next latch, so the press that chose a control is not also a press of its action. It is made in the fixed step: a frame-phase call raises.
+- **The player's file.** `user://Input.json` (`{"Format": "InputBindings", "Version": 1, "Actions": {...}}`, the actions that differ from the project's; `App/InputBindingsFile`, the 55th fuzz target of the hardening bound's 56, its long run at phase 12's hardened gate): read by the live session of a windowed Runtime run and written by `SaveBindings` there; an action it names that no longer applies is dropped, logged and named by `GetBindingsLoadError`. `--feature-test`, `--replay`, recordings, lockstep, headless runs and the editor never read it; a fixed-view session's `SaveBindings` writes nothing and returns true, editor play's returns false.
+- **Rumble.** `Input.SetGamepadRumble(index, low, high, duration)` (both motors in [0, 1], up to 10 s, in ticks), `StopGamepadRumble(index?)`, `GetGamepadRumble(index)` (frame phase, tests and evaluations; the alias `GamepadRumble`) and `IsGamepadRumbleSupported(index)` (false in every fixed-view session). A request counts down in the frame phase, ends at its duration, when a world pause takes effect or the session pauses, and outlives `Scene.Load`. A live session drives the pad through its host: the Runtime's window while it has focus, the editor while the Game view holds input; it stops at focus loss, release, pause and end.
+- **No new** component, validation code, settings section, method, stats field, pass, golden, perf metric, format version or library. `EngineVersionString` 0.12.0 is M61's, the last lander's.
+- **FeatureTest.** `RumbleRebinding.scene` and its suite in every mode, `RumbleRebinding.replay` from `Record.RumbleRebinding` (an in-game "press a key" rebinding) (`RumbleRebinding.jsonl`, `RumbleRebindingReplay.jsonl`, IdSeeds 6001 and 6002).
+- **Accepted limits** (`Docs/Decisions/0084-m63-rumble-and-rebinding.md` decision 1; `Docs/Backlog.md` §2 and §6): XInput pads on Windows only; the slot map exact for one pad and pads connected one at a time; a request held by a time scale of 0; a stick reported while held; editor play keeps a rebinding for its session; the `Ui` navigation bindings neither rebound nor reported as conflicts; a crash or a killed process may leave a pad's motors running.
+
+**Acceptance**
+- "InputActionMap: WithBindings replaces one action's bindings and keeps every action, index and type"
+- "InputActionMap: WithBindings refuses what Create refuses, another type and a list over 32, naming the binding"
+- "InputActionMap: FindActionsUsing lists the actions that bind a control, in name order"
+- "InputBinding: FindPressedControl names the first control pressed in the view, in canonical order and by device"
+- "PlayInput: a rebound action takes its new bindings at once and reports no binding edge until each view's next latch"
+- "PlayInput: ResetActionBindings restores the project's bindings and GetChangedActions lists the others"
+- "PlaySession: a player's bindings apply at the start, and a stale one is dropped, logged and named by the load error"
+- "PlaySession: SaveBindings hands the changed actions to the host in live play and writes nothing in a fixed-view session"
+- "InputBindings: GetActions, GetBindings and SetBindings read and replace an action's bindings, and FindBindingConflicts names the others"
+- "InputBindings: an unknown action, a malformed or misplaced binding and a frame-phase rebinding raise and change nothing"
+- "InputBindings: GetPressedControl reads this phase's first pressed control, by device"
+- "ScriptTypeChecker: a GetBindings, SetBindings or ResetBindings literal naming no action reports INPUT_UNKNOWN_ACTION"
+- "InputBindingsFile: the changed actions round-trip through Input.json's text"
+- "InputBindingsFile: another format, a newer version, a malformed action or an oversized file is refused at its member"
+- "InputBindingsFile: 1,000 seeded mutations of Input.json never crash"
+- "RuntimeApp: a windowed run applies Input.json, names a stale action and saves a rebinding that the next run applies"
+- "RuntimeApp: a headless or feature-test run plays the project's bindings beside a player's Input.json"
+- "GamepadRumble: a newly connected XInput gamepad takes the lowest connected user index no other gamepad holds"
+- "GamepadRumble: the backend drives XInput on Windows and refuses on Linux and macOS, naming the platform"
+- "Window: gamepad rumble is unsupported on the null platform and refused for an index or speed out of range"
+- "PlaySession: a rumble request counts down in ticks and ends at its duration, a world pause, a session pause and the session's end"
+- "PlaySession: rumble reaches the host in live play and never in a test, replay, recording or lockstep session"
+- "InputBindings: SetGamepadRumble, StopGamepadRumble and GetGamepadRumble keep a pad's request, and a fixed-step read raises"
+- "InputBindings: IsGamepadRumbleSupported is false in every fixed-view session and asks the host in live play"
+- "EditorPlayController: ordinary play reaches the pads only while the Game view holds input"
+- "Bindings: 10,000 seeded play-session calls reject invalid inputs before physics" (its families with the 12 functions)
+- `test_input.py` passes; the `RumbleRebinding` suite passes in the editor, Release and Dist; `RumbleRebinding.replay` verifies at one hash in Debug, Release and Dist and fails without its input; every golden byte-identical (70).
+
+**How the game will check it**
+- **In a Dist build, rebinding Jump to another key in the options, quitting and relaunching: the new key jumps.** "RuntimeApp: a windowed run applies Input.json, names a stale action and saves a rebinding that the next run applies": a rebinding saved through `Input.SaveBindings`, then a second run whose key press drives `Jump`. Dist runs the same code, and its `RumbleRebinding` suite in the export suite; the Dist relaunch itself is the game's.
+- **A suite sets and reads a binding back and sees a conflict reported.** The `RumbleRebinding` suite in every mode; "InputBindings: GetActions, GetBindings and SetBindings read and replace an action's bindings, and FindBindingConflicts names the others".
+- **A hand check with a pad: the buggy's landing rumbles.** The rules up to the device are cases ("PlaySession: rumble reaches the host in live play…", "GamepadRumble: a newly connected XInput gamepad takes…", "EditorPlayController: ordinary play reaches the pads…"); the motor itself is the game's hand check with an Xbox-compatible pad, since no CI machine has one.

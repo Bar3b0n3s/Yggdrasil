@@ -2517,6 +2517,11 @@ Every milestone ends with one `python Scripts/CI.py` green on Windows: every sta
 | M56 | Audio effects and ambience (phase 10, second) | low-pass and high-pass filters per group and per source, one reverb at the listener (verblib's Freeverb) blended across `AudioReverbZone`s with a per-source send, start offsets, and a fixed `Ambience` group (ADR 0076) |
 | M57 | IK and additive layers (phase 10, third) | two-bone and look-at IK through an `AnimatorIk` component, solved in the animation phase before the attaching pass, with ground placement of the feet and the pelvis; `Additive` Animator layers; `Animator:GetJointNames()` (ADR 0077) |
 | M58 | UI rotation and masks (phase 10, fourth) | UI elements that turn about their pivot with their descendants, hit tests, navigation and drags included, and `UiMask`s that clip an element's descendants to its rectangle, an ellipse or its image's alpha on Screen and World canvases (ADR 0078) |
+| M59 | Decals and trails (phase 11, fourth) | box-projected `Decal`s and script-placed `DecalSet` rings, evaluated per light cluster in the surface function the prepass, the forward pass and picking share, on meshes and terrains, with a `NoDecals` tag over a subtree; `Trail` ribbons drawn by the particle pass, unlit and fogged (ADR 0080) |
+| M60 | Photo mode (phase 11, third) | photos a script takes by a blocking re-render, written as PNGs below the user's folder and shown again through `UiRawImage`, outside the state hash; a per-camera `CameraLens` with depth of field and a vignette (ADR 0081) |
+| M61 | Weather (phase 11, last) | a `Weather` component's GPU rain and snow stopped by an occlusion map, with splashes, and scene-wide wetness; lit particles (`ParticleLook.Lighting`); `ParticleWorld` collision with terrains, the water and a plane, with sub-emitters and the scene wind; engine 0.12.0 (ADR 0082) |
+| M62 | Wildlife crowds (phase 11, first) | `NavAgent` and `NavObstacle` with first-party ORCA avoidance in a world phase of their own; `FindPath`'s obstacle detour, a node pool sized to the mesh and a cut search reported (ADR 0083) |
+| M63 | Rumble and rebinding (phase 11, second) | rebinding input actions through the `Input` namespace, the player's bindings in `user://Input.json` applied only in live Runtime runs; rumble on Xbox-compatible pads through XInput (ADR 0084) |
 
 ---
 
