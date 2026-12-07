@@ -138,6 +138,84 @@ The rest are features for phase 11 or 12 or the Backlog, recorded below. The Ske
 - **The gate.** No `PreCommit.py`. Main is not pushed until phase 11's gate passes on a tree that holds this setup.
 - **Relay.** The corrections go to the Skerries session now. What this setup lands goes after it lands, with the replays that may move.
 
+## The p11s-validate record
+
+Item 2, on `setup/p11s-validate` from main `54d71f8a`.
+
+### What the code did
+
+`ProjectValidator` checked every scene alone. `CheckDanglingReferences` and `CheckSceneScripts` looked an `EntityRef` value up in the checked scene only, and `ENTITY_DANGLING_REFERENCE` is fixable in the addressed scene, so `project.validate {fix: true}` with an island addressed cleared the references to world entities that a placement keeps (Scene/SubScenes.h). `CheckCameras` and `CheckAudio` read the island alone, though a placement demotes its own primary camera and listener.
+
+### The rule
+
+- **The worlds, read at each validation.** `FindIslandWorlds` maps each island's path to the worlds whose `SubScene` anchors name it, from the scenes as the validation reads them:
+  - every open scene's in-memory state: the addressed one, the other tabs, and a scene never saved, named by its tab (`NameOpenScene`);
+  - then every other scene file under `Assets/` whose parsed document's `SubScene`s name a scene asset (`FindSubSceneAssets`). Such a file is loaded as a Repair-mode scratch copy, the copy's own anchors deciding, as the checks read the file.
+  - The project scope keeps every island's worlds. The scene scope keeps only the addressed scene's and loads no other world's file; it reads nothing for a scene never saved, which no anchor can name.
+  - A scene naming itself is not its own world (`SUBSCENE_NESTED`'s case), and a handle that is not a scene asset names no island.
+  - Nothing is kept between validations, so `project.validate` and the editor's Diagnostics panel always read the files and tabs as they are. The map lives in the validation's `Collection`, and the fix reads the addressed scene's worlds from it.
+- **What a world gives.** Its entity ids, whether `FindPrimaryCamera` finds a camera, and whether `SelectAudioListener` finds a listener (a primary `AudioListener`, or the primary camera, §10.2): what a placed island renders through and is heard from.
+- **References.** An `EntityRef` value the island does not hold (a component field, or a script field override, a prefab member's included) resolves against its worlds:
+  - **held by every world:** not reported;
+  - **held by none:** `ENTITY_DANGLING_REFERENCE` as before, its message naming the worlds, fixable in the addressed scene;
+  - **held by some, not all:** `ENTITY_DANGLING_REFERENCE`, naming the worlds that hold the entity and those that lack it, and never fixable. Clearing the reference would break it in the world that holds the entity. Its hint: point it at an entity every naming world holds, or stop naming the island from the others.
+  - Decision 1 says the reference "is resolved against each world that names it". The builder reads that as every world, as the camera rule does, so a reference that dangles where one world places the island is still reported, while the fix leaves any reference a world holds. The fix's own walk (`FixOpenScene`) skips a value that a naming world holds too, so a world reference sharing a map key's subject with a selected diagnostic is never cleared.
+- **Camera and listener, each on its own.** `SCENE_NO_PRIMARY_CAMERA` is left out when every naming world has a primary camera, and `AUDIO_NO_LISTENER` when every naming world has a listener. A world with an `AudioListener` but no camera leaves the island's camera report and drops its listener report.
+- **An island that no world names** is checked as a scene on its own, as before.
+
+### The cases
+
+In `Tests/Source/EditorCore/Project/ProjectValidatorSubSceneTests.cpp`:
+- "ProjectValidator: an island's reference to an entity of a world that names it is not dangling, and the fix leaves it". The world is a file with a Viewer. The island's Follower names the Viewer by a `ValidatorTarget` and by a script field; its Stray names an id of neither scene.
+  - With the scene scope and with the project scope, only the Stray's reference is reported.
+  - The project scope's fix clears the Stray's alone, and both of the Follower's keep the Viewer.
+  - The world saved again without its Viewer: the next validation reports both of the Follower's, fixable, naming the world.
+- "ProjectValidator: an island's reference that another world naming it lacks is reported, and the fix leaves it". Two world files name the island, and only one holds the Viewer.
+  - The Follower's reference is reported, naming the other world, not fixable, and the fix leaves it.
+  - The other world saved naming another scene: nothing is reported.
+  - An open scene never saved whose anchor names the island, without the Viewer, brings the unfixable report back.
+- "ProjectValidator: an island whose worlds have a primary camera and a listener reports neither code". The island has a spatial `AudioSource` and no camera. The worlds are a file with a Viewer holding both, and an open tab, never written to disk, with a primary camera.
+  - Neither code is reported, with either scope.
+  - The tab's Viewer trading its camera for an `AudioListener` brings back `SCENE_NO_PRIMARY_CAMERA` alone; without the listener too, both.
+- The kept case, "ProjectValidator: a scene that no world names reports SCENE_NO_PRIMARY_CAMERA and AUDIO_NO_LISTENER". The world file has a camera and a listener, but its anchor names another scene. The island reports both codes, and its reference to the world's Viewer dangles, with either scope.
+- **Without the fix,** the first three fail and the kept case passes, each run alone (1 test case each). Logs in `bin/Reviews/P11/scratch/p11s-validate/`: `unit-without-fix-case1.log` to `case4.log`, and `unit-baseline-without-fix.log` (3 of 4 failed).
+- **`Tests/Automation/test_sub_scenes.py`,** `test_project_validate_reads_an_island_with_the_world_that_names_it`. The world (open in a tab, with a primary camera) names the island. The island's Lookout names the world's Boat by a script field, its Stray names no entity, and its Speaker plays a spatial source.
+  - `project.validate` reports only the Stray's reference on the island, and the fix clears it alone.
+  - The world's anchor destroyed and saved: the next call reports `SCENE_NO_PRIMARY_CAMERA`, `AUDIO_NO_LISTENER` and the Lookout's reference.
+
+### Documents
+
+- Architecture §13.7, after the sub-scene codes.
+- `ProjectValidator.h`'s `Validate`.
+- The three codes' documentation (`ValidatorCodeInfos`), regenerated into `Docs/Reference/Validation.md`.
+- game-debugging's `validation-codes` page, and game-building's islands section (`prefabs-and-levels`).
+- `Docs/Backlog.md` §6 gains the cost: each validation, the scene scope's included, parses every scene file that no tab holds, and loads each world of a checked island once more.
+
+### Runs
+
+2026-12-02, logs in `bin/Reviews/P11/scratch/p11s-validate/`:
+- **Builds:** Debug Tests and the Debug editor, the Release editor and the Release Runtime, with 0 warnings (`build-debug-tests-5.log`, `build-release-editor-4.log`, `build-release-runtime-1.log`).
+- **The proof without the fix:** above. With the fix, the four cases and the file's three `SUBSCENE_*` cases: 7 passed (`unit-with-fix-final-subscenes.log`).
+- **unit, Debug, `ProjectValidator*` and `Validation*`:** 94 passed, first on the fix's first build (`unit-with-fix-validator.log`), then on the final build (`unit-final-validator.log`).
+- **unit, Debug, unfiltered and sharded** (`--parallel 4 --timeout 14400`, `unit-debug-sharded.log`): 35 of 37 shards passed.
+  - Two shards stopped at a case's time limit, every shard taking about 2.5 times its expected time on the loaded machine: 'Validation: each fixture reports exactly its expected codes' (600 s; its kept cost is 194 s), and 'Bindings: 10,000 seeded play-session calls reject invalid inputs before physics' (120 s; kept cost 27.8 s), a scripting fuzz case this change does not reach.
+  - Both shards' 170 cases, listed from `Lib/shards.py`'s plan (`shard_cases.py`), ran again: 173 passed (the wildcards that stand for commas match 3 more). The fixture case took 226.6 s and the fuzz case 43.1 s (`unit-rerun-shards-18-35.log` and `.xml`). The worlds' search adds no measurable cost there.
+- **automation (Release editor), `test_sub_scenes` and `test_validate`** (the `-k` patterns match 13 tests: the audio, input, physics, sky and terrain validate cases among them):
+  - The first run failed two tests (`automation-1.log`). The new case called `entity.destroy` with `entity` for `entities`. The pruned export's case found no Release Runtime, which this worktree had not built.
+  - After the case's fix and `Build.py --config Release --project Runtime`, `test_sub_scenes` passed 7 of 7 (`automation-2.log`).
+  - On a Release editor built from main's `ProjectValidator.cpp`, the new case fails, 1 of 1 (`automation-nofix.log`): the island reports `SCENE_NO_PRIMARY_CAMERA`, `AUDIO_NO_LISTENER` and the Lookout's reference.
+  - Rebuilt with the fix, the filter passed 13 of 13 (`automation-3.log`), and again on the final build (`automation-4.log`).
+- **`GenerateDocs.py --config Debug`:** `Docs/Reference/Validation.md` regenerated, then `--check`: 23 verified (`gendocs-check-1.log`).
+- **`Format.py --check`:** passed (`format-check-3.log`).
+- **`Lint.py` on the whole tree, last:** 0 findings (`lint-3.log`).
+- **The commit-review pass:** 6 findings, all fixed.
+  1. The test-local struct and alias sat outside an unnamed namespace (CodeStyle §14).
+  2. `std::less<>` was used without `<functional>`.
+  3. No case read an open scene never saved as a world, or a world that stops naming the island. The partial case now does both.
+  4. game-building's islands section did not say how validation reads an island.
+  5. Two cases repeated the setup of another scene; it is now `WriteOtherScene`.
+  6. Two lines of the Python case were wider than 120 columns.
+
 ## Before phase 11 forks
 
 - [ ] Items 1 to 7 landed on main, each reviewed with its findings fixed, in the landing order.

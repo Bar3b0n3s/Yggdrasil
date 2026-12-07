@@ -8,14 +8,14 @@ The `PHYSICS_*` codes also report the 2D world (RigidBody2D, BoxCollider2D, Circ
 
 | Code | Severity | What it means | Fix |
 |---|---|---|---|
-| `SCENE_NO_PRIMARY_CAMERA` | Warning | A scene with entities has no Primary camera. | Set Primary on the camera, or add one with `entity.create {components: {Camera: {Primary: true}}}`; the fix makes a scene's only camera Primary. |
+| `SCENE_NO_PRIMARY_CAMERA` | Warning | A scene with entities has no Primary camera. An island (a scene a `SubScene` names) renders through its world's camera, so it is reported only when a world that names it has none either. | Set Primary on the camera, or add one with `entity.create {components: {Camera: {Primary: true}}}`; the fix makes a scene's only camera Primary. |
 | `SCENE_MULTIPLE_PRIMARY_CAMERAS` | Error | Several cameras are Primary. | Clear Primary on all but one; the fix keeps the first in scene order. |
 | `SCENE_DUPLICATE_UNIQUE_COMPONENT` | Error | A scene file holds more than one component that is unique per scene (Environment, PostProcess, Sky, Fog, Navigation, Wind). | `scene.open {repair: true}`, then `scene.save`. |
 | `SCENE_NONCANONICAL_ORDER` | Warning | A child is listed before its parent in a scene file. | `scene.open {repair: true}`, then `scene.save`. |
 | `SCENE_INVALID_HIERARCHY` | Error | A Parent names no entity, or parents form a cycle. | `scene.open {repair: true}`, then `scene.save`. |
 | `SCENE_INCONSISTENT_PREFAB_LINK` | Error | A prefab member's PrefabLink does not match its instance root, an OuterPrefabEntityID names no enclosing instance, or a nested instance root records overrides. | `scene.open {repair: true}` (unpacks the member, clears the OuterPrefabEntityID or drops the nested root's overrides), then `scene.save`, or re-instantiate the prefab. |
 | `ENTITY_DUPLICATE_ID` | Error | Two entities of a file share an ID. | `scene.open {repair: true}`, then `scene.save`. |
-| `ENTITY_DANGLING_REFERENCE` | Warning | An entity reference names no entity of its scene. | Point it at an existing entity; the fix clears it in the open scene. |
+| `ENTITY_DANGLING_REFERENCE` | Warning | An entity reference names no entity of its scene. An island's reference resolves against every world whose `SubScene` names the island too, so it is reported only where such a world lacks the entity, the message naming that world. | Point it at an existing entity; the fix clears it in the open scene, unless a world that names the island holds the entity. |
 | `COMPONENT_FIELD_OUT_OF_RANGE` | Error | A component value in a file fails the registry's checks. | Correct the value through automation, or `scene.open {repair: true}` (drops the component). |
 | `COMPONENT_MISSING_REQUIREMENT` | Error | A component lacks a component it requires. | Add the required component, or repair-load the scene. |
 | `COMPONENT_CONFLICT` | Error | A component shares its entity with one it excludes. | Remove one of them, or repair-load the scene. |
@@ -47,7 +47,7 @@ The `PHYSICS_*` codes also report the 2D world (RigidBody2D, BoxCollider2D, Circ
 | `SCRIPT_UNKNOWN_FIELD_OVERRIDE` | Error | An override names no declared field. | Remove or rename the override. |
 | `SCRIPT_FIELD_TYPE_MISMATCH` | Error | An override does not match its declared type. | Correct the override's value. |
 | `INPUT_UNKNOWN_ACTION` | Error | An `Input` call names an undeclared action. | Declare it in `Input.Actions`, or fix the literal. |
-| `AUDIO_NO_LISTENER` | Warning | Spatial sources but no primary listener or camera. | Add a Primary AudioListener to the camera or player. |
+| `AUDIO_NO_LISTENER` | Warning | Spatial sources but no primary listener or camera. An island is heard from its world's listener or camera, so it is reported only when a world that names it has neither. | Add a Primary AudioListener to the camera or player. |
 | `AUDIO_MULTIPLE_PRIMARY_LISTENERS` | Warning | Several listeners are Primary. | Clear all but one; the fix clears the later ones. |
 | `RENDER_NO_LIGHTING` | Warning | Non-emissive meshes but no light or ambient light. | Add a light, or raise the environment's intensity. |
 | `RENDER_LIGHT_LIMIT_EXCEEDED` | Warning | More enabled lights than one view shades: the project's `Rendering.MaxShadedLights` (256 by default; 512, 1024 or 2048). | Raise `Rendering.MaxShadedLights`, or disable or remove lights. |

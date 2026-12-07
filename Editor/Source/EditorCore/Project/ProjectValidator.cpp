@@ -76,12 +76,14 @@
 #include "Engine/Scene/PlanarReflectionValidation.h"
 #include "Engine/Scene/Prefab.h"
 #include "Engine/Scene/RenderAnnotations.h"
+#include "Engine/Scene/RenderExtraction.h"
 #include "Engine/Scene/ProbeValidation.h"
 #include "Engine/Scene/Scene.h"
 #include "Engine/Scene/SceneSerializer.h"
 #include "Engine/Scene/SkyValidation.h"
 #include "Engine/Scene/SpriteValidation.h"
 #include "Engine/Scene/StaticScenery.h"
+#include "Engine/Scene/SubScenes.h"
 #include "Engine/Scene/SubSceneValidation.h"
 #include "Engine/Scene/TerrainValidation.h"
 #include "Engine/Scene/UiMaskValidation.h"
@@ -94,10 +96,12 @@
 #include <algorithm>
 #include <charconv>
 #include <format>
+#include <functional>
 #include <iterator>
 #include <map>
 #include <optional>
 #include <set>
+#include <span>
 #include <string>
 #include <string_view>
 #include <system_error>
@@ -299,7 +303,8 @@ namespace Engine {
 		// report; a code is AutoFixable when project.validate {fix} can fix at least some of its diagnostics.
 		constexpr std::array ValidatorCodeInfos = {
 			ValidationCodeInfo{ SceneNoPrimaryCameraCode, "Warning", true,
-				"A scene that has entities has no Primary camera, so it renders through none.",
+				"A scene that has entities has no Primary camera, so it renders through none; an island (a scene a SubScene names) only when a "
+				"world that names it has none either, since it renders through its world's.",
 				"Set Primary on the camera the scene renders through or add one with entity.create {components: {Camera: {Primary: true}}}; the fix makes a scene's only camera Primary." },
 			ValidationCodeInfo{ SceneMultiplePrimaryCamerasCode, "Error", true,
 				"Several cameras of one scene are Primary, but a scene renders through exactly one.",
@@ -322,8 +327,10 @@ namespace Engine {
 				"Two entities of a scene file carry the same ID.",
 				"Open the scene with scene.open {repair: true}, which gives the later duplicate a fresh ID, then scene.save." },
 			ValidationCodeInfo{ EntityDanglingReferenceCode, "Warning", true,
-				"An entity reference field (a component field or a script field override) names no entity of its scene.",
-				"Point the reference at an existing entity; the fix in the open scene clears it." },
+				"An entity reference field (a component field or a script field override) names no entity of its scene, nor, for an island (a "
+				"scene a SubScene names), of every world that names it.",
+				"Point the reference at an existing entity; the fix in the open scene clears it, unless a world that names the island holds the "
+				"entity." },
 			ValidationCodeInfo{ ComponentFieldOutOfRangeCode, "Error", false,
 				"A component value in a scene file fails the registry's checks: a value out of range, of the wrong type or not finite.",
 				"Correct the value in the file, or load it with scene.open {repair: true}, which drops the component, and scene.save." },
@@ -424,7 +431,8 @@ namespace Engine {
 				"A string literal passed to an Input action function names no action of Input.Actions.",
 				"Declare the action in Input.Actions with project.setSettings, or correct the literal." },
 			ValidationCodeInfo{ AudioNoListenerCode, "Warning", false,
-				"A scene has spatial AudioSources but no primary AudioListener and no primary camera, so they are heard from the origin.",
+				"A scene has spatial AudioSources but no primary AudioListener and no primary camera, so they are heard from the origin; an island "
+				"(a scene a SubScene names) only when a world that names it has neither, since it is heard from its world's.",
 				"Add an AudioListener with Primary to the camera or the player." },
 			ValidationCodeInfo{ AudioMultiplePrimaryListenersCode, "Warning", true,
 				"Several active AudioListeners are Primary; the first in canonical order is used.",
@@ -741,17 +749,50 @@ namespace Engine {
 			File       // a scratch copy of a scene file that no tab holds: fixed by opening it
 		};
 
+		// One world scene whose SubScene anchors name an island (Docs/Decisions/0079-phase-11-setup-follow-ups.md decision 1 item
+		// 2): what the island's checks read of it, since a placement creates the island in the world's one scene, keeping the
+		// island's references out of it and demoting its own primary camera and listener (Scene/SubScenes.h).
+		struct IslandWorld
+		{
+			std::string File{};            // the world's project-relative path; empty for an open scene never saved
+			std::string Name{};            // how a message names it: its quoted path, or NameOpenScene's words for an unsaved one
+			std::set<UUID> Entities{};     // the ids of its entities
+			bool HasPrimaryCamera = false; // FindPrimaryCamera finds one: the view the placed island renders through
+			bool HasListener = false;      // SelectAudioListener finds one: what the placed island's spatial sources are heard from
+		};
+
+		// The worlds that name each island, by the island's project-relative path; each island's worlds sorted by file.
+		using IslandWorldMap = std::map<std::string, std::vector<IslandWorld>, std::less<>>;
+
 		// One scene the validator checks: the addressed open scene (whose checks may fix it), another open scene or a scratch
 		// copy of a file. Layers is the project's physics layer table (M11), null when the settings give none (the physics
-		// checks are skipped then).
+		// checks are skipped then). Worlds are the worlds whose SubScene anchors name the scene (ADR 0079 decision 1 item 2),
+		// empty when none does: an entity reference the scene does not hold resolves against them, and SCENE_NO_PRIMARY_CAMERA
+		// and AUDIO_NO_LISTENER are left to them.
 		struct CheckedScene
 		{
 			const Scene* Target = nullptr;
 			std::string File{};
 			CheckedSceneKind Kind = CheckedSceneKind::File;
 			const PhysicsLayerTable* Layers = nullptr;
+			std::span<const IslandWorld> Worlds{};
 
 			[[nodiscard]] bool IsAddressed() const { return Kind == CheckedSceneKind::Addressed; }
+		};
+
+		// Where an entity reference of a checked scene resolves (ADR 0079 decision 1 item 2).
+		enum class ReferenceResolution : uint8_t
+		{
+			Resolved, // an entity of the scene, or of every world that names it
+			Partial,  // an entity of some of the worlds that name the scene, not of all: dangling where the others place it
+			Dangling  // an entity of neither the scene nor any world that names it
+		};
+
+		// The hint of an ENTITY_DANGLING_REFERENCE, and whether project.validate {fix} clears the reference.
+		struct DanglingAdvice
+		{
+			std::string Hint{};
+			bool Fixable = false;
 		};
 
 		// The first part of the hint of a fixable problem in a scene that project.validate {fix} does not fix where it is
@@ -799,11 +840,13 @@ namespace Engine {
 			std::optional<ScriptReferenceFix> ScriptReference{};
 		};
 
-		// What a validation found: the diagnostics, and the scan of the Assets folder that their asset fixes are planned on.
+		// What a validation found: the diagnostics, the scan of the Assets folder that their asset fixes are planned on, and the
+		// worlds of the islands it checked (ADR 0079 decision 1 item 2), whose entities the fix never clears a reference to.
 		struct Collection
 		{
 			std::vector<CollectedDiagnostic> Diagnostics{};
 			std::optional<AssetRegistry> Scanned{};
+			IslandWorldMap IslandWorlds{};
 		};
 
 		// What one validation's graph checks share (M24, Docs/Decisions/0035-m24-contract.md decision 5): the node library,
@@ -1001,6 +1044,75 @@ namespace Engine {
 			return entity.HasComponent<CameraComponent>() && !entity.HasComponent<CameraTargetComponent>();
 		}
 
+		// The worlds of `worlds` that name the scene `file`; none for a scene never saved, which no anchor can name.
+		static std::span<const IslandWorld> FindWorldsOf(const IslandWorldMap& worlds, std::string_view file)
+		{
+			if (file.empty())
+				return {};
+			const auto found = worlds.find(file);
+			return found == worlds.end() ? std::span<const IslandWorld>() : std::span<const IslandWorld>(found->second);
+		}
+
+		// Whether a world of `worlds` holds the entity `id`: a reference that project.validate {fix} never clears, since a
+		// placement there resolves it.
+		static bool IsWorldEntity(std::span<const IslandWorld> worlds, UUID id)
+		{
+			return std::ranges::any_of(worlds, [id](const IslandWorld& world)
+			{
+				return world.Entities.contains(id);
+			});
+		}
+
+		// Where the entity reference `id` of `checked` resolves: in the scene, else in the worlds that name it (a placement keeps
+		// the island's references out of it, so one resolves in the world that places the island).
+		static ReferenceResolution ResolveEntityReference(const CheckedScene& checked, UUID id)
+		{
+			if (checked.Target->FindEntityByID(id).IsValid())
+				return ReferenceResolution::Resolved;
+			const auto holders = static_cast<size_t>(std::ranges::count_if(checked.Worlds, [id](const IslandWorld& world)
+			{
+				return world.Entities.contains(id);
+			}));
+			if (holders == 0)
+				return ReferenceResolution::Dangling;
+			return holders == checked.Worlds.size() ? ReferenceResolution::Resolved : ReferenceResolution::Partial;
+		}
+
+		// How an ENTITY_DANGLING_REFERENCE message names the target `id` of a reference that does not resolve: "<id>, which is
+		// not an entity of the scene", and for an island the worlds that name it and lack the entity, after those that hold it.
+		static std::string DescribeDanglingTarget(const CheckedScene& checked, UUID id)
+		{
+			if (checked.Worlds.empty())
+				return std::format("{}, which is not an entity of the scene", id.ToString());
+			std::string holding;
+			std::string lacking;
+			size_t lackingCount = 0;
+			for (const IslandWorld& world : checked.Worlds)
+			{
+				const bool holds = world.Entities.contains(id);
+				std::string& names = holds ? holding : lacking;
+				names += std::format("{}{}", names.empty() ? "" : ", ", world.Name);
+				lackingCount += holds ? 0 : 1;
+			}
+			if (holding.empty())
+				return std::format("{}, which is an entity neither of the scene nor of the {} that name{} it ({})", id.ToString(),
+					lackingCount == 1 ? "world" : "worlds", lackingCount == 1 ? "s" : "", lacking);
+			return std::format("{}, which is an entity of {} but not of the scene or of {}, which name{} the scene too", id.ToString(), holding, lacking,
+				lackingCount == 1 ? "s" : "");
+		}
+
+		// The advice for a reference of `checked` that resolves as `resolution` (Dangling or Partial): the addressed scene's fix
+		// clears one that no world holds ("fix it to clear <what>"); one that a world naming the scene holds is never cleared,
+		// since that would break it there.
+		static DanglingAdvice AdviseDanglingReference(const CheckedScene& checked, ReferenceResolution resolution, std::string_view what)
+		{
+			if (resolution == ReferenceResolution::Partial)
+				return { "point it at an entity that every world naming the scene holds, or stop naming the scene from the worlds that lack it", false };
+			if (checked.IsAddressed())
+				return { std::format("fix it to clear {}, or point it at an existing entity", what), true };
+			return { MakeFixElsewhereHint(checked) + ", or point it at an existing entity", false };
+		}
+
 		static void CheckCameras(const CheckedScene& checked, std::vector<CollectedDiagnostic>& diagnostics)
 		{
 			const Scene& scene = *checked.Target;
@@ -1032,6 +1144,13 @@ namespace Engine {
 				return;
 			}
 			if (!primaries.empty() || scene.GetEntityCount() == 0)
+				return;
+			// ADR 0079 decision 1 item 2: an island renders through the primary camera of the world that places it (a placement
+			// demotes its own), so it needs none of its own when every world that names it has one.
+			if (!checked.Worlds.empty() && std::ranges::all_of(checked.Worlds, [](const IslandWorld& world)
+			{
+				return world.HasPrimaryCamera;
+			}))
 				return;
 
 			if (cameras.empty())
@@ -1072,11 +1191,19 @@ namespace Engine {
 		}
 
 		// The audio checks of §13.7 (FindAudioSceneIssues): AUDIO_MULTIPLE_PRIMARY_LISTENERS on each extra primary listener
-		// (fixable in the open scene: its Primary is cleared) and AUDIO_NO_LISTENER on the first spatial AudioSource.
+		// (fixable in the open scene: its Primary is cleared) and AUDIO_NO_LISTENER on the first spatial AudioSource, which an
+		// island leaves out when every world that names it has a listener (ADR 0079 decision 1 item 2: a placed island's sources
+		// are heard from the world's listener, or its primary camera, a placement demoting the island's own).
 		static void CheckAudio(const CheckedScene& checked, std::vector<CollectedDiagnostic>& diagnostics)
 		{
+			const bool heardInWorlds = !checked.Worlds.empty() && std::ranges::all_of(checked.Worlds, [](const IslandWorld& world)
+			{
+				return world.HasListener;
+			});
 			for (AudioSceneIssue& issue : FindAudioSceneIssues(*checked.Target))
 			{
+				if (heardInWorlds && issue.Code == AudioNoListenerCode)
+					continue;
 				DiagnosticSite site;
 				site.File = checked.File;
 				site.Entity = FormatOptionalUUID(issue.Entity);
@@ -1122,7 +1249,8 @@ namespace Engine {
 						continue;
 					const auto visit = [&](const EntityRefSite& site, UUID id)
 					{
-						if (scene.FindEntityByID(id).IsValid())
+						const ReferenceResolution resolution = ResolveEntityReference(checked, id);
+						if (resolution == ReferenceResolution::Resolved)
 							return false;
 						DiagnosticSite where;
 						where.File = checked.File;
@@ -1130,12 +1258,11 @@ namespace Engine {
 						where.Component = info->GetName();
 						where.Field = site.Field;
 						where.Subject = MakeReferenceSubject(site, id);
-						std::string hint = checked.IsAddressed() ? std::string("fix it to clear the reference, or point it at an existing entity")
-																 : MakeFixElsewhereHint(checked) + ", or point it at an existing entity";
+						DanglingAdvice advice = AdviseDanglingReference(checked, resolution, "the reference");
 						diagnostics.push_back(MakeDiagnostic(EntityDanglingReferenceCode, DiagnosticSeverity::Warning,
-							std::format("'{}.{}' of '{}' refers to {}, which is not an entity of the scene", info->GetName(), site.Field,
-								scene.GetEntityPath(entity), id.ToString()),
-							where, std::move(hint), checked.IsAddressed()));
+							std::format("'{}.{}' of '{}' refers to {}", info->GetName(), site.Field, scene.GetEntityPath(entity),
+								DescribeDanglingTarget(checked, id)),
+							where, std::move(advice.Hint), advice.Fixable));
 						return false;
 					};
 					VisitComponentEntityRefs(*component, *info, visit);
@@ -1627,6 +1754,25 @@ namespace Engine {
 			}
 		}
 
+		// A scratch copy of the scene file `path` in Repair mode, as the checks read a file that no tab holds, its ids from `ids`
+		// (which outlives it); null when the file cannot be loaded (the file's own check reports that).
+		static Scope<Scene> LoadScratchScene(const EditorContext& editor, const VfsPath& path, UUIDGenerator& ids)
+		{
+			SceneSpecification specification;
+			specification.Name = std::string(path.GetStem());
+			specification.Registry = &editor.GetTypeRegistry();
+			specification.IdGenerator = &ids;
+			Scope<Scene> scratch = Scene::Create(specification);
+			LoadOptions options;
+			options.Mode = LoadMode::Repair;
+			options.RepairIdGenerator = &ids;
+			options.SourcePath = std::string(path.GetPath());
+			LoadReport report;
+			if (!SceneSerializer::LoadFromFile(*scratch, editor.GetVfs(), path, options, report))
+				return nullptr;
+			return scratch;
+		}
+
 		// The island `handle` as the checks read it: the open scene holding its file (its unsaved edits included), the checked scene
 		// itself when it names itself, else a scratch copy of its file in Repair mode (`scratch` keeps it); null when it names no
 		// scene file (ASSET_MISSING reports that) or the file cannot be loaded (the island's own check reports that).
@@ -1648,18 +1794,7 @@ namespace Engine {
 			const Result<VfsPath> file = VfsPath::Create("project", path);
 			if (!file)
 				return nullptr;
-			SceneSpecification specification;
-			specification.Name = std::string(file->GetStem());
-			specification.Registry = &editor.GetTypeRegistry();
-			specification.IdGenerator = &ids;
-			scratch = Scene::Create(specification);
-			LoadOptions options;
-			options.Mode = LoadMode::Repair;
-			options.RepairIdGenerator = &ids;
-			options.SourcePath = path;
-			LoadReport report;
-			if (!SceneSerializer::LoadFromFile(*scratch, editor.GetVfs(), *file, options, report))
-				return nullptr;
+			scratch = LoadScratchScene(editor, *file, ids);
 			return scratch.get();
 		}
 
@@ -1957,13 +2092,12 @@ namespace Engine {
 							CheckAssetReference(editor, target, reference.GetMeta().AssetFilter, where, describe, diagnostics);
 							return;
 						}
-						if (checked.Target->FindEntityByID(target).IsValid())
+						const ReferenceResolution resolution = ResolveEntityReference(checked, target);
+						if (resolution == ReferenceResolution::Resolved)
 							return;
+						DanglingAdvice advice = AdviseDanglingReference(checked, resolution, "this reference override");
 						auto diagnostic = MakeDiagnostic(EntityDanglingReferenceCode, DiagnosticSeverity::Warning,
-							std::format("{} refers to {}, which is not an entity of the scene", owner, target.ToString()), where,
-							checked.IsAddressed() ? std::string("fix it to clear this reference override, or point it at an existing entity")
-												  : MakeFixElsewhereHint(checked) + ", or point it at an existing entity",
-							checked.IsAddressed());
+							std::format("{} refers to {}", owner, DescribeDanglingTarget(checked, target)), where, std::move(advice.Hint), advice.Fixable);
 						const auto stored = component.Fields.find(name);
 						diagnostic.ScriptReference = ScriptReferenceFix{ .Slot = instance.Slot, .Script = handle, .Version = schema.Version, .Field = name, .Stored = stored == component.Fields.end() ? std::nullopt : std::optional(stored->second), .Effective = value, .Indices = indices, .Schemas = schema.Schemas };
 						diagnostics.push_back(std::move(diagnostic));
@@ -2110,8 +2244,8 @@ namespace Engine {
 		}
 
 		// Loads the scene file `path` into a scratch scene in Repair mode and checks it; a file that cannot be loaded at all is
-		// ASSET_IMPORT_FAILED. `layers` as CheckedScene::Layers.
-		static Status CheckSceneFile(const EditorContext& editor, const VfsPath& path, const PhysicsLayerTable* layers,
+		// ASSET_IMPORT_FAILED. `layers` as CheckedScene::Layers, `islandWorlds` the worlds of every island (CheckedScene::Worlds).
+		static Status CheckSceneFile(const EditorContext& editor, const VfsPath& path, const PhysicsLayerTable* layers, const IslandWorldMap& islandWorlds,
 			std::vector<CollectedDiagnostic>& diagnostics)
 		{
 			UUIDGenerator scratchIds = UUIDGenerator::CreateDeterministic(0);
@@ -2126,7 +2260,7 @@ namespace Engine {
 			options.RepairIdGenerator = &scratchIds;
 			options.SourcePath = std::string(path.GetPath());
 			LoadReport report;
-			CheckedScene checked{ scratch.get(), std::string(path.GetPath()), CheckedSceneKind::File, layers };
+			CheckedScene checked{ scratch.get(), std::string(path.GetPath()), CheckedSceneKind::File, layers, FindWorldsOf(islandWorlds, path.GetPath()) };
 			const Status loaded = SceneSerializer::LoadFromFile(*scratch, editor.GetVfs(), path, options, report);
 			if (!loaded)
 			{
@@ -2304,6 +2438,102 @@ namespace Engine {
 					scenes.push_back(entry.Path);
 			}
 			return scenes;
+		}
+
+		// The scene assets the SubScene anchors of `scene` name, in canonical order (repeats kept).
+		static std::vector<AssetHandle> FindAnchorScenes(const Scene& scene)
+		{
+			std::vector<AssetHandle> handles;
+			scene.ForEachCanonical([&handles](ConstEntity entity)
+			{
+				const SubSceneComponent* subScene = entity.TryGetComponent<SubSceneComponent>();
+				if (subScene != nullptr && subScene->Scene.IsValid())
+					handles.push_back(subScene->Scene.GetHandle());
+			});
+			return handles;
+		}
+
+		// The worlds that name each island (Docs/Decisions/0079-phase-11-setup-follow-ups.md decision 1 item 2), read as the
+		// validation reads every scene: each open scene's in-memory state, then each other scene file under Assets/ whose
+		// document's SubScenes name a scene (FindSubSceneAssets), loaded as a scratch copy (LoadScratchScene). Built afresh by
+		// each validation and never kept, so it follows every edit and every file written since the last one. With `island`,
+		// only the worlds of that island are kept, and no other world's file is loaded (the scene scope's addressed scene). A
+		// scene naming itself is not its own world (SUBSCENE_NESTED reports it), and a handle that is not a scene asset names
+		// no island (ASSET_MISSING or ASSET_TYPE_MISMATCH reports it). A file that cannot be read or loaded is no world (its own
+		// check reports it).
+		static Result<IslandWorldMap> FindIslandWorlds(const EditorContext& editor, std::optional<std::string_view> island)
+		{
+			IslandWorldMap worlds;
+			const AssetManager* assets = editor.GetEngine().GetAssetManager();
+			if (assets == nullptr)
+				return worlds;
+			// The islands of `handles` that the world `file` names: scene assets other than itself, within `island`.
+			const auto findIslands = [assets, island](const std::vector<AssetHandle>& handles, std::string_view file)
+			{
+				std::vector<std::string> paths;
+				for (const AssetHandle handle : handles)
+				{
+					if (assets->GetAssetType(handle) != AssetType::Scene)
+						continue;
+					std::string path = assets->GetReferencePath(handle);
+					if (path != file && (!island.has_value() || path == *island) && std::ranges::find(paths, path) == paths.end())
+						paths.push_back(std::move(path));
+				}
+				return paths;
+			};
+			// Records `scene` as the world of each island of `paths`.
+			const auto addWorld = [&worlds](const Scene& scene, std::string file, std::string name, const std::vector<std::string>& paths)
+			{
+				IslandWorld world{ .File = std::move(file), .Name = std::move(name) };
+				scene.ForEachCanonical([&world](ConstEntity entity)
+				{
+					world.Entities.insert(entity.GetUUID());
+				});
+				world.HasPrimaryCamera = FindPrimaryCamera(scene).IsValid();
+				world.HasListener = SelectAudioListener(scene).Source != AudioListenerSource::None;
+				for (const std::string& path : paths)
+					worlds[path].push_back(world);
+			};
+
+			std::vector<VfsPath> inMemory;
+			for (const Utils::OpenSceneState& open : Utils::ListOpenScenes(editor))
+			{
+				const Scene* scene = open.Addressed && editor.HasScene() ? &editor.GetScene() : editor.FindScene(open.Id);
+				if (scene == nullptr)
+					continue;
+				if (open.Path.has_value())
+					inMemory.push_back(*open.Path);
+				const std::string file = open.Path.has_value() ? std::string(open.Path->GetPath()) : std::string();
+				const std::vector<std::string> paths = findIslands(FindAnchorScenes(*scene), file);
+				if (!paths.empty())
+					addWorld(*scene, file, file.empty() ? Utils::NameOpenScene(open) : std::format("'{}'", file), paths);
+			}
+
+			ENGINE_TRY_ASSIGN(const std::vector<VfsPath> files, ListSceneFiles(editor));
+			for (const VfsPath& path : files)
+			{
+				if (std::ranges::find(inMemory, path) != inMemory.end())
+					continue;
+				const Result<std::string> text = editor.GetVfs().ReadText(path);
+				const Result<Json> document = text.has_value() ? JsonReader::Parse(*text) : Result<Json>(Json());
+				if (!document.has_value())
+					continue;
+				const std::string file(path.GetPath());
+				const std::vector<std::string> paths = findIslands(FindSubSceneAssets(*document), file);
+				if (paths.empty())
+					continue;
+				UUIDGenerator ids = UUIDGenerator::CreateDeterministic(0);
+				const Scope<Scene> scratch = LoadScratchScene(editor, path, ids);
+				if (scratch == nullptr)
+					continue;
+				// The loaded copy's anchors decide, as the checks read the file.
+				const std::vector<std::string> loaded = findIslands(FindAnchorScenes(*scratch), file);
+				if (!loaded.empty())
+					addWorld(*scratch, file, std::format("'{}'", file), loaded);
+			}
+			for (auto& entry : worlds)
+				std::ranges::stable_sort(entry.second, {}, &IslandWorld::File);
+			return worlds;
 		}
 
 		// The validator's own scan of the Assets folder (a copy of the editor's registry, so the keeper rule sees the registered
@@ -3113,8 +3343,8 @@ namespace Engine {
 			return std::move(*layers);
 		}
 
-		// Every diagnostic of `scope`, sorted, with its subject, and the asset scan their fixes are planned on
-		// (ProjectValidator::Validate's work).
+		// Every diagnostic of `scope`, sorted, with its subject, the asset scan their fixes are planned on and the worlds of the
+		// islands it checked (ProjectValidator::Validate's work).
 		static Result<Collection> CollectDiagnostics(const EditorContext& context, ValidationScope scope)
 		{
 			if (!context.HasProject())
@@ -3132,9 +3362,21 @@ namespace Engine {
 			const std::optional<PhysicsLayerTable> layers = MakePhysicsLayers(context);
 			const PhysicsLayerTable* physicsLayers = layers.has_value() ? &*layers : nullptr;
 			const std::optional<VfsPath>& openPath = context.GetScenePath();
+			const std::string addressedFile = context.HasScene() && openPath.has_value() ? std::string(openPath->GetPath()) : std::string();
+			// ADR 0079 decision 1 item 2: the worlds of every island the project scope checks; for the scene scope only the
+			// addressed scene's, and none when it was never saved, since no anchor can name it.
+			if (scope == ValidationScope::Project)
+			{
+				ENGINE_TRY_ASSIGN(collection.IslandWorlds, FindIslandWorlds(context, std::nullopt));
+			}
+			else if (!addressedFile.empty())
+			{
+				ENGINE_TRY_ASSIGN(collection.IslandWorlds, FindIslandWorlds(context, std::string_view(addressedFile)));
+			}
+			const IslandWorldMap& islandWorlds = collection.IslandWorlds;
 			if (context.HasScene())
 			{
-				const CheckedScene open{ &context.GetScene(), openPath.has_value() ? std::string(openPath->GetPath()) : std::string(), CheckedSceneKind::Addressed, physicsLayers };
+				const CheckedScene open{ &context.GetScene(), addressedFile, CheckedSceneKind::Addressed, physicsLayers, FindWorldsOf(islandWorlds, addressedFile) };
 				ENGINE_TRY(CheckScene(context, open, diagnostics));
 			}
 
@@ -3161,7 +3403,8 @@ namespace Engine {
 						continue;
 					if (open.Path.has_value())
 						inMemory.push_back(*open.Path);
-					const CheckedScene other{ scene, open.Path.has_value() ? std::string(open.Path->GetPath()) : std::string(), CheckedSceneKind::OtherOpen, physicsLayers };
+					const std::string file = open.Path.has_value() ? std::string(open.Path->GetPath()) : std::string();
+					const CheckedScene other{ scene, file, CheckedSceneKind::OtherOpen, physicsLayers, FindWorldsOf(islandWorlds, file) };
 					ENGINE_TRY(CheckScene(context, other, diagnostics));
 				}
 				ENGINE_TRY_ASSIGN(const std::vector<VfsPath> scenes, ListSceneFiles(context));
@@ -3170,7 +3413,7 @@ namespace Engine {
 					// An open scene's in-memory state replaces its file (it was checked above).
 					if (std::ranges::find(inMemory, scene) != inMemory.end())
 						continue;
-					ENGINE_TRY(CheckSceneFile(context, scene, physicsLayers, diagnostics));
+					ENGINE_TRY(CheckSceneFile(context, scene, physicsLayers, islandWorlds, diagnostics));
 				}
 			}
 			SortDiagnostics(diagnostics);
@@ -3232,8 +3475,9 @@ namespace Engine {
 		}
 
 		// The scene fixes (cameras, audio listeners, adjacent static bodies, dangling references) of the selected diagnostics,
-		// as one SceneEdit of the open scene.
-		static Status FixOpenScene(EditorContext& editor, const std::vector<const CollectedDiagnostic*>& selected)
+		// as one SceneEdit of the open scene. `worlds` are the worlds that name the open scene (CheckedScene::Worlds): a reference
+		// to one of their entities is never cleared.
+		static Status FixOpenScene(EditorContext& editor, const std::vector<const CollectedDiagnostic*>& selected, std::span<const IslandWorld> worlds)
 		{
 			const bool hasSceneFix = std::ranges::any_of(selected, [](const CollectedDiagnostic* collected)
 			{
@@ -3333,9 +3577,9 @@ namespace Engine {
 					continue;
 				}
 				ENGINE_TRY_ASSIGN(Json component, ComponentAccess::GetComponentJson(entity, key.second));
-				const auto visit = [&scene, &fixes](const EntityRefSite& site, UUID id)
+				const auto visit = [&scene, &fixes, worlds](const EntityRefSite& site, UUID id)
 				{
-					if (scene.FindEntityByID(id).IsValid())
+					if (scene.FindEntityByID(id).IsValid() || IsWorldEntity(worlds, id))
 						return false;
 					const std::string subject = MakeReferenceSubject(site, id);
 					return std::ranges::any_of(fixes, [&site, &subject](const CollectedDiagnostic* fix)
@@ -3509,7 +3753,9 @@ namespace Engine {
 		}
 
 		EditorTransaction transaction(context, std::string(FixLabel));
-		Status applied = Utils::FixOpenScene(context, selected);
+		const std::optional<VfsPath>& addressed = context.GetScenePath();
+		Status applied = Utils::FixOpenScene(context, selected,
+			Utils::FindWorldsOf(collection.IslandWorlds, addressed.has_value() ? addressed->GetPath() : std::string_view()));
 		if (applied)
 			applied = Utils::FixSettings(context, selected);
 		if (applied)

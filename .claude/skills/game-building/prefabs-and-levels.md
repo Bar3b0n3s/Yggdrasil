@@ -47,7 +47,10 @@ An archipelago sailed without a loading screen is one world scene with island sc
 - **An island** is an ordinary scene authored in world space: its scenery under a `Static` root, its scripts and sounds.
   It may keep its own camera, light and settings for playing and editing it alone: placed in the world, its settings
   are left out and its primary camera and listener demoted (`SUBSCENE_SETTINGS_IGNORED` lists them). An island holds
-  no `SubScene` (`SUBSCENE_NESTED`).
+  no `SubScene` (`SUBSCENE_NESTED`). Its entity references may name world entities (the player, the HUD), which a
+  placement keeps: `project_validate` checks an island with the worlds whose anchors name it, so such a reference is
+  not dangling and its fix leaves it, and the island needs no camera or listener of its own when each of those worlds
+  has one.
 - **The silhouette** is the anchor's `Proxy`, a world entity disabled while the island is loaded: a far model, or a beacon
   that must stay visible at night (an emissive mesh, a camera `FarClip` of a few kilometres, `Fog.MaxOpacity` below 1).
 - **Editing one island among its neighbours:** `viewport.setOptions {worldContext: "Assets/Scenes/World.scene"}` (the

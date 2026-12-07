@@ -2,8 +2,9 @@
 3H, 3I, 3J and 3L; Docs/Architecture.md §5.5 "Sub-scenes", §5.6, §12.1, §13.5, §13.7): an anchor authored with
 entity.update, its engine-written fields refused; play.state's subScenes and stats.get's counters across a lockstep
 crossing; Play of a world with an open island's unsaved edits; the scene view's world context, its item counts and
-viewport.pick through it; the three validation codes; and a pruned export that packages the island a world's anchor
-names.
+viewport.pick through it; the three validation codes; an island validated against the world that names it
+(Docs/Decisions/0079-phase-11-setup-follow-ups.md decision 1 item 2); and a pruned export that packages the island a
+world's anchor names.
 
 The Scene view renders at the editor's frames, so the rendering test waits, bounded by FRAME_WAIT_SECONDS, for the frame
 after a change to reach stats.get; no passing outcome depends on how long that takes.
@@ -21,6 +22,15 @@ FRAME_WAIT_SECONDS = 30.0
 WORLD = "Assets/Scenes/Main.scene"
 ISLAND = "Assets/Scenes/Landfall.scene"
 CUBE = "engine://Meshes/Cube"
+LOOKOUT = "Assets/Scripts/Lookout.luau"
+LOOKOUT_SOURCE = """
+local Lookout = { Fields = { Target = Field.Entity() } }
+return Script.Define("Lookout", Lookout)
+"""
+# An id no entity of the project has.
+STRAY_TARGET = "ffffffffffffff01"
+# The codes an island leaves to the worlds that name it (ADR 0079 decision 1 item 2).
+ISLAND_WORLD_CODES = {"ENTITY_DANGLING_REFERENCE", "SCENE_NO_PRIMARY_CAMERA", "AUDIO_NO_LISTENER"}
 
 
 def island_ops() -> list[dict[str, Any]]:
@@ -49,6 +59,13 @@ def scene_view(client: engine_client.EngineClient) -> dict[str, Any]:
 def open_scene_id(client: engine_client.EngineClient, path: str) -> int:
     """The open-scene id of the open scene whose file is `path`."""
     return next(entry["id"] for entry in client.call("scene.list")["scenes"] if entry["scene"]["path"] == path)
+
+
+def island_findings(report: dict[str, Any]) -> set[tuple[str, str, str]]:
+    """The island's diagnostics of ISLAND_WORLD_CODES in a project.validate result, as (code, entity, field)."""
+    return {(diagnostic["code"], diagnostic.get("entity", ""), diagnostic.get("field", ""))
+            for diagnostic in report["diagnostics"]
+            if diagnostic.get("file") == ISLAND and diagnostic["code"] in ISLAND_WORLD_CODES}
 
 
 class SubSceneTests(AutomationTestCase):
@@ -192,6 +209,47 @@ class SubSceneTests(AutomationTestCase):
                  if diagnostic["code"].startswith("SUBSCENE_")}
         self.assertEqual(found, {("SUBSCENE_INVALID", WORLD, "Warning"), ("SUBSCENE_NESTED", ISLAND, "Error"),
                                  ("SUBSCENE_SETTINGS_IGNORED", ISLAND, "Warning")})
+
+    def test_project_validate_reads_an_island_with_the_world_that_names_it(self) -> None:
+        # ADR 0079 decision 1 item 2 (Skerries' S06): the island's Lookout names the world's Boat by a script field, its
+        # Speaker plays a spatial source and it has no camera. Read with the world, whose primary camera is its view and
+        # listener, it reports neither SCENE_NO_PRIMARY_CAMERA nor AUDIO_NO_LISTENER, and the Lookout's reference is not
+        # dangling, so the fix clears only the Stray's, which names no entity of either scene. Each call reads the
+        # scenes afresh: with the world's anchor gone the island is a scene on its own again and reports all three.
+        client = self.make_world()
+        boat = client.call("entity.get", {"entity": "/Boat"})["entity"]["id"]
+        client.call("script.write", {"path": LOOKOUT, "source": LOOKOUT_SOURCE})
+        client.call("scene.open", {"path": ISLAND, "keepOpen": True})
+        created = client.call("edit.batch", {"label": "Island references", "ops": [
+            {"method": "entity.create", "params": {"name": "Lookout", "components": {
+                "Script": {"Scripts": [{"Script": LOOKOUT, "Fields": {"Target": boat}}]}}}},
+            {"method": "entity.create", "params": {"name": "Stray", "components": {
+                "Script": {"Scripts": [{"Script": LOOKOUT, "Fields": {"Target": STRAY_TARGET}}]}}}},
+            {"method": "entity.create", "params": {"name": "Speaker", "components": {
+                "AudioSource": {"Spatial": True}}}},
+        ]})
+        lookout, stray, speaker = (result["entity"]["id"] for result in created["results"])
+        client.call("scene.save")
+        target = "Scripts[0].Fields.Target"
+        self.assertEqual(island_findings(client.call("project.validate")),
+                         {("ENTITY_DANGLING_REFERENCE", stray, target)})
+        fixed = client.call("project.validate", {"fix": ["ENTITY_DANGLING_REFERENCE"]})
+        self.assertEqual(len(fixed["fixed"]), 1)
+        self.assertEqual(island_findings(fixed), set())
+
+        def target_of(path: str) -> Any:
+            script = client.call("entity.get", {"entity": path})["entity"]["components"]["Script"]
+            return script["Scripts"][0]["Fields"].get("Target")
+
+        self.assertEqual(target_of("/Lookout"), boat)
+        self.assertIsNone(target_of("/Stray"))
+        client.call("scene.save")
+        client.call("scene.activate", {"scene": open_scene_id(client, WORLD)})
+        client.call("entity.destroy", {"entities": ["/Landfall"]})
+        client.call("scene.save")
+        self.assertEqual(island_findings(client.call("project.validate")), {
+            ("SCENE_NO_PRIMARY_CAMERA", "", "Primary"), ("AUDIO_NO_LISTENER", speaker, ""),
+            ("ENTITY_DANGLING_REFERENCE", lookout, target)})
 
     def test_a_pruned_export_packages_the_island_its_world_names(self) -> None:
         client = self.make_world(anchor={"LoadOnStart": True})
