@@ -106,6 +106,7 @@ namespace Engine {
 	class ConstEntity;
 	class Scene;
 	struct MaterialParametersComponent;
+	struct TextureData;
 	struct UiInteractionState;
 
 	// The camera a view renders through.
@@ -170,6 +171,15 @@ namespace Engine {
 		// drawn in place of their elements' Text; a borrowed pointer valid for the call, set where UiInteraction is, null
 		// elsewhere (every element then draws its Text).
 		const std::map<UUID, std::string>* UiPresentation = nullptr; // a UiPresentationTexts (Scene/UiInteraction.h)
+		// M60 (Docs/Decisions/0081-m60-photo-mode.md decision 3D; ADR 0060's phase 11 ledger, appended): the play session's
+		// presentation images, the photos its album has loaded for the elements that show one (UiRawImage:SetPresentationImage),
+		// by element id, each drawn in place of its raw image's Texture or Camera (UiDrawItem::PresentationImage); a borrowed
+		// pointer valid for the call, set where UiPresentation is, null elsewhere (every raw image then draws as authored). A
+		// raw image that shows one names no texture view, so its camera renders no view for it.
+		const std::map<UUID, Ref<const TextureData>>* UiPresentationImages = nullptr; // a UiPresentationImages (Scene/UiExtraction.h)
+		// M60 (decision 3D): whether the view draws its Screen canvases; false (a photo without UI, PhotoRequest::Ui) draws only
+		// the World canvases, as the Explicit source does.
+		bool ScreenUi = true;
 	};
 
 	// M31 (Docs/Decisions/0046-m31-material-parameters.md decision 3): `component` as the renderer draws it at `time` seconds

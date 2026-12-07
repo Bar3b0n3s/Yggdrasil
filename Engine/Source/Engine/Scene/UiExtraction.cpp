@@ -264,7 +264,7 @@ namespace Engine {
 	}
 
 	void AppendUiDrawItems(const Scene& scene, const UiLayoutTable& table, UiDrawList& list, const UiInteractionState* interaction, bool worldOnly,
-		float alpha, const UiPresentationTexts* presentation)
+		float alpha, const UiPresentationTexts* presentation, const UiPresentationImages* images)
 	{
 		for (const UiCanvasLayout& canvas : table.Canvases)
 		{
@@ -334,6 +334,14 @@ namespace Engine {
 				// (UiDrawItem::TextureView), or leaves none and the item draws its Color.
 				else if (const UiRawImageComponent* raw = entity.TryGetComponent<UiRawImageComponent>(); raw != nullptr && showGraphic)
 				{
+					// M60 (Docs/Decisions/0081-m60-photo-mode.md decision 3D): a loaded presentation image wins over the Texture
+					// and the Camera; the authored ones stay on the item.
+					Ref<const TextureData> photo;
+					if (images != nullptr)
+					{
+						if (const auto shown = images->find(node.Entity); shown != images->end())
+							photo = shown->second;
+					}
 					list.Items.push_back(UiDrawItem{
 						.Kind = UiDrawKind::RawImage,
 						.Entity = node.Entity,
@@ -345,6 +353,7 @@ namespace Engine {
 						.Filter = Utils::ToUiDrawFilter(raw->Filter),
 						.Texture = raw->Camera.IsValid() ? AssetHandle() : raw->Texture.GetHandle(),
 						.UvRect = raw->UvRect,
+						.PresentationImage = std::move(photo),
 					});
 					itemNodes.push_back(index);
 				}

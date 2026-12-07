@@ -37059,6 +37059,10 @@
 						"minimum": 0,
 						"maximum": 4294967295
 					},
+					"photos": {
+						"description": "The play session's photos (Photos.Take, UiRawImage:SetPresentationImage); zeros without a session.",
+						"$ref": "#/$defs/StatsPhotos"
+					},
 					"_meta": {
 						"description": "The diagnostics delta every response carries: revision, dirty, undoLabel, tick, playState, diagnostics. The editor's revision advances with every change to the open scene or the project settings; asset and script files are outside it, so writing one alone leaves it unchanged. The Runtime's is its play scene's.",
 						"type": "object"
@@ -37383,6 +37387,33 @@
 								"type": "integer",
 								"minimum": 0,
 								"maximum": 4294967295
+							}
+						},
+						"additionalProperties": false
+					},
+					"StatsPhotos": {
+						"description": "The play session's photo album (Photos): its waiting photos, its shown images and its last capture.",
+						"type": "object",
+						"properties": {
+							"pending": {
+								"description": "Photos waiting to be captured or written.",
+								"type": "integer",
+								"minimum": 0,
+								"maximum": 4294967295
+							},
+							"shown": {
+								"description": "Photo images the album keeps to show in UI (at most 64).",
+								"type": "integer",
+								"minimum": 0,
+								"maximum": 4294967295
+							},
+							"shownBytes": {
+								"description": "The bytes of those images.",
+								"type": "number"
+							},
+							"lastCaptureMilliseconds": {
+								"description": "How long the host's last photo capture took in milliseconds (its warm-up renders and read-back), the hitch a player sees; 0 before the first.",
+								"type": "number"
 							}
 						},
 						"additionalProperties": false
@@ -38819,7 +38850,7 @@
 								}
 							},
 							"rawImage": {
-								"description": "Its UiRawImage as {texture, camera, uvRect}: the texture's reference path (empty for none), the id of the camera whose texture view it shows (empty for none; it wins over texture) and the texture rectangle [x, y, width, height]; null without one."
+								"description": "Its UiRawImage as {texture, camera, uvRect, presentationImage}: the texture's reference path (empty for none), the id of the camera whose texture view it shows (empty for none; it wins over texture), the texture rectangle [x, y, width, height] and the play session's photo it shows (empty for none); null without one."
 							},
 							"rotation": {
 								"description": "The sum of the UiRotation angles of the element and its parent elements, in degrees clockwise on screen; 0 unturned. A non-finite angle counts as 0, and a sum past a float's range is given as its remainder of 360.",

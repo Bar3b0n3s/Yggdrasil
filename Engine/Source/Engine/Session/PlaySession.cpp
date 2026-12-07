@@ -42,6 +42,7 @@
 #include "Engine/Scene/SpriteAnimationSystem.h"
 #include "Engine/Scene/SubScenes.h"
 #include "Engine/Scene/TransformSystem.h"
+#include "Engine/Scene/UiExtraction.h"
 #include "Engine/Scene/UiInteraction.h"
 #include "Engine/Scene/UiSystem.h"
 #include "Engine/Scripting/RegisterBindings.h"
@@ -416,6 +417,11 @@ namespace Engine {
 		Scope<SubSceneSystem> PendingSubScenes{};
 		std::vector<SubSceneEvent> SubSceneEvents{};
 		std::vector<SubSceneEvent> PendingSubSceneEvents{};
+		// M60 (Docs/Decisions/0081-m60-photo-mode.md decision 3B): the session's photo album, kept across scene transitions,
+		// and the presentation images it resolved for the last view extracted (the game view's or ExtractView's), which the
+		// extraction request borrows.
+		Scope<PhotoAlbum> Photos{};
+		UiPresentationImages ShownPhotos{};
 		PlayInput Input;
 		uint64_t Tick = 0;       // the next tick
 		uint64_t FrameIndex = 0; // frame phases run so far
@@ -742,6 +748,17 @@ namespace Engine {
 		{
 			return SubScenes->Request(*RuntimeScene, anchor, load, WorldTick);
 		}
+		// M60 (Docs/Decisions/0081-m60-photo-mode.md decision 3B): the Photos module over the session's album.
+		[[nodiscard]] Status RequestPhoto(const PhotoRequest& request) override
+		{
+			Photos->Request(request);
+			return {};
+		}
+		[[nodiscard]] Result<std::optional<PhotoState>> GetPhotoState(std::string_view name) const override { return Photos->GetState(name); }
+		[[nodiscard]] Result<bool> DeletePhoto(std::string_view name) override { return Photos->Delete(name); }
+		[[nodiscard]] Result<std::vector<std::string>> ListPhotos() const override { return Photos->List(); }
+		// M60 (decision 3B): the end of a frame phase serves the oldest waiting photo through the host's capture.
+		void ServePhoto(PlaySession& session);
 		// M50: a sub-scene system over the session's assets, schemas and cap.
 		[[nodiscard]] Scope<SubSceneSystem> CreateSubScenes() const
 		{
@@ -1545,6 +1562,8 @@ namespace Engine {
 			ConsumeRequests();
 			return;
 		}
+		// M60 (decision 3B): the photos written and loaded since the last frame phase, before any script reads their state.
+		Photos->BeginFrame();
 		const uint64_t tick = Tick;
 		const auto alpha = static_cast<float>(frame.Alpha);
 		Scene& scene = *RuntimeScene;
@@ -1606,12 +1625,27 @@ namespace Engine {
 				.StaticCellRebuilds = scene.GetStaticCellRebuilds() - std::min(TickWorkRebuildsStart, scene.GetStaticCellRebuilds()) };
 			TickWorkOpen = false;
 		}
+		// M60 (decision 3B): one waiting photo, after the game view's extraction and before the scene's requests are consumed
+		// (a Scene.Load's replacement keeps the album), so it shows the frame the game view shows; not a phase of its own.
+		ServePhoto(session);
 		ConsumeRequests();
+	}
+
+	void PlaySession::State::ServePhoto(PlaySession& session)
+	{
+		Photos->ServeNext([this, &session](const PhotoRequest& request) -> Result<PhotoCapture>
+		{
+			if (Host == nullptr)
+				return MakeError(ErrorCode::Unsupported, "the session has no host to capture its view");
+			return Host->CapturePhoto(session, MakePhotoExtractionRequest(request, glm::uvec2(ViewWidth, ViewHeight), Project));
+		});
 	}
 
 	void PlaySession::State::ExtractGameView(float alpha)
 	{
 		++ExtractionCount;
+		// M60 (decision 3B): the photos the UI shows, as far as the album has them.
+		Photos->ResolveShown(Ui.GetPresentationImages(), ShownPhotos);
 		const RenderExtractionRequest request{ .Camera = RenderCameraSource::Primary,
 			.CameraEntity = UUID(),
 			.ExplicitCamera = ExplicitRenderCamera{},
@@ -1627,7 +1661,8 @@ namespace Engine {
 			.RenderLayers = Project.RenderLayers.Layers, // M52
 			// M22 (C22.2, decision 25): the widgets' tints follow the session's interaction state.
 			.UiInteraction = &Ui.GetInteraction(),
-			.UiPresentation = &Ui.GetPresentationTexts() };
+			.UiPresentation = &Ui.GetPresentationTexts(),
+			.UiPresentationImages = &ShownPhotos };
 		Result<RenderSnapshot> snapshot = ExtractRenderSnapshot(*RuntimeScene, request);
 		if (snapshot)
 		{
@@ -1985,6 +2020,8 @@ namespace Engine {
 		// the startup flush.
 		state.SubSceneDocuments = specification.SubSceneDocuments;
 		state.SubScenes = state.CreateSubScenes();
+		// M60 (Docs/Decisions/0081-m60-photo-mode.md decision 3B): the album, for the session's life.
+		state.Photos = CreateScope<PhotoAlbum>(specification.Photos);
 		state.UpdateTransforms();
 		state.SubScenes->PlaceStartIslands(*state.RuntimeScene, state.SubSceneEvents);
 		// M20: the start document Scene.Reload restarts from while this scene is current, and the asset it came from.
@@ -2422,6 +2459,11 @@ namespace Engine {
 		return *m_State->SubScenes;
 	}
 
+	const PhotoAlbum& PlaySession::GetPhotos() const
+	{
+		return *m_State->Photos;
+	}
+
 	NavigationWorld* PlaySession::GetNavigation()
 	{
 		return m_State->Navigation.get();
@@ -2754,6 +2796,9 @@ namespace Engine {
 		// M22 (C22.2, decision 25): the widgets' tints follow the session's interaction state, as in its game view.
 		view.UiInteraction = &m_State->Ui.GetInteraction();
 		view.UiPresentation = &m_State->Ui.GetPresentationTexts();
+		// M60 (Docs/Decisions/0081-m60-photo-mode.md decision 3B): its photos, so a capture shows those the game view shows.
+		m_State->Photos->ResolveShown(m_State->Ui.GetPresentationImages(), m_State->ShownPhotos);
+		view.UiPresentationImages = &m_State->ShownPhotos;
 		ENGINE_TRY_ASSIGN(auto snapshot, ExtractRenderSnapshot(*m_State->RuntimeScene, view));
 		snapshot.DebugDraw.Append(m_State->DebugDraw);
 		return snapshot;

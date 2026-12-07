@@ -117,6 +117,11 @@ namespace Engine {
 		// M52 (decision 3J): UiNoTextureView, or the texture view (an index of RenderSnapshot::TextureViews) whose image the quad
 		// samples in Texture's place (a raw image's): RecordUiPass's UiPassInputs::TextureViews, the white texel without one.
 		uint32_t TextureView = UiNoTextureView;
+		// M60 (Docs/Decisions/0081-m60-photo-mode.md decision 3D; appended): a raw image's presentation image (its item's
+		// UiDrawItem::PresentationImage), which the quad samples in place of Texture and TextureView through its sRGB view:
+		// RecordUiPass resolves it with GpuResourceCache::GetPresentationTexture and skips the quad when its mirror has no
+		// texture (a failed upload).
+		Ref<const TextureData> PresentationImage{};
 
 		bool operator==(const UiPassQuad&) const = default;
 	};

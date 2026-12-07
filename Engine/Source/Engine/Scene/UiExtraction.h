@@ -5,6 +5,8 @@
 #include "Engine/Scene/UiInteraction.h"
 #include "Engine/Scene/UiLayout.h"
 
+#include <map>
+
 // The UI's render extraction (M22, C22.1, R-UI-RENDER and R-UI-AUTO; Docs/Decisions/0033-m22-contract.md decisions 7 and
 // 9): from a laid-out scene to the snapshot's UI draw list (RenderSnapshot::Ui, Renderer/UiDrawList.h). ExtractRenderSnapshot
 // (Scene/RenderExtraction.h) lays the scene out at the snapshot's scene resolution (ComputeUiLayout of the scene resolution
@@ -16,6 +18,12 @@
 namespace Engine {
 
 	class Scene;
+	struct TextureData;
+
+	// M60 (Docs/Decisions/0081-m60-photo-mode.md decision 3D): a play session's loaded presentation images by element id, the
+	// photos its album resolved for UiSystem's presentation images (Session/PhotoAlbum.h), which AppendUiDrawItems draws in
+	// place of their raw images' sources. Presentation only: never serialized, hashed or recorded.
+	using UiPresentationImages = std::map<UUID, Ref<const TextureData>>;
 
 	// Appends to `list.Items` the draw items of `table`'s visible elements (UiLayoutNode::Visible), in the table's order (its
 	// canvases in draw order, each canvas's elements in canonical order): for each element its UiImage, then its UiText when
@@ -50,8 +58,12 @@ namespace Engine {
 	// whose node has a nearest mask (UiLayoutNode::Mask) names it (UiDrawItem::Mask), one UiDrawMask per mask element the
 	// canvas's items name, appended to list.Masks in the table's order after the canvas's items: its rectangle, transform and
 	// shape (UiDrawMask's rule). An element whose UiMask's ShowGraphic is false draws no UiImage or UiRawImage item.
+	// M60 (Docs/Decisions/0081-m60-photo-mode.md decision 3D): `images` (the play session's loaded presentation images, by
+	// element id; null elsewhere) gives an element's UiRawImage item its photo (UiDrawItem::PresentationImage), drawn in place
+	// of its Texture and its camera's texture view; an element without a loaded image draws as authored. `worldOnly` also
+	// serves a request without Screen UI (RenderExtractionRequest::ScreenUi false).
 	void AppendUiDrawItems(const Scene& scene, const UiLayoutTable& table, UiDrawList& list, const UiInteractionState* interaction = nullptr,
-		bool worldOnly = false, float alpha = 1.0f, const UiPresentationTexts* presentation = nullptr);
+		bool worldOnly = false, float alpha = 1.0f, const UiPresentationTexts* presentation = nullptr, const UiPresentationImages* images = nullptr);
 
 	// The UI's capture annotations (viewport.screenshot's annotations, §8.13): with snapshot.Annotations.Bounds, an Outline in
 	// yellow (1, 1, 0, 1) around every element that has a draw item in snapshot.Ui; with a label mode other than None, a

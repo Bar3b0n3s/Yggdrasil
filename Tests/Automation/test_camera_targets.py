@@ -92,7 +92,7 @@ class CameraTargetTests(AutomationTestCase):
         self.assertIn("TextureView0", [entry["name"] for entry in shown["passes"]])
         elements = client.call("ui.tree", {"format": "Json"})["elements"]
         raw = next(element["rawImage"] for element in elements if element["name"] == "Map")
-        self.assertEqual(raw, {"texture": "", "camera": camera, "uvRect": [0, 0, 1, 1]})
+        self.assertEqual(raw, {"texture": "", "camera": camera, "uvRect": [0, 0, 1, 1], "presentationImage": ""})
         self.assertIsNone(next(element["rawImage"] for element in elements if element["name"] == "Hud"))
 
         # The game view's screenshot shows the map camera's image over the whole view, not the raw image's magenta.

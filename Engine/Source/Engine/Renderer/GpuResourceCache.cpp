@@ -1135,7 +1135,16 @@ namespace Engine {
 		std::map<MirrorKey, LutEntry> Luts;                           // M26, stream X-B
 		std::map<MirrorKey, HeightfieldEntry> Heightfields;           // M26, stream T-C
 		std::map<MirrorKey, FoliageEntry> Foliage;                    // M49
-		uint64_t NextFoliageCellVersion = 1;                          // M49: the foliage cells' Version, unique in the cache
+		// M60 (decision 3D): the presentation textures by their image, each holding its image, its mirror and whether a draw
+		// used it since the previous CollectStale.
+		struct PresentationEntry
+		{
+			Ref<const TextureData> Image{};
+			GpuTexture Mirror{};
+			bool IsUsed = false;
+		};
+		std::map<const TextureData*, PresentationEntry> Presentation;
+		uint64_t NextFoliageCellVersion = 1; // M49: the foliage cells' Version, unique in the cache
 		size_t UploadFailures = 0;
 		uint64_t NextGeneration = 1; // GpuMaterial::Generation: only increases
 		// M23 (decision 9): the shared default attribute stream of the meshes without one. Dropped with every mirror (Clear,
@@ -1227,6 +1236,27 @@ namespace Engine {
 	const GpuTexture& GpuResourceCache::GetTexture(AssetHandle handle)
 	{
 		return m_State->Textures.Get(m_State->GetContext(), handle);
+	}
+
+	const GpuTexture& GpuResourceCache::GetPresentationTexture(const Ref<const TextureData>& image)
+	{
+		ENGINE_CORE_ASSERT(image != nullptr, "GetPresentationTexture takes an image");
+		State& state = *m_State;
+		const auto [entry, inserted] = state.Presentation.try_emplace(image.get());
+		entry->second.IsUsed = true;
+		if (!inserted)
+			return entry->second.Mirror;
+		entry->second.Image = image;
+		Result<GpuTexture> uploaded = TextureTraits::Upload(state.GetContext(), *image, "Photo");
+		if (uploaded.has_value())
+			entry->second.Mirror = std::move(*uploaded);
+		else if (Utils::IsUploadFailure(*state.Device))
+		{
+			++state.UploadFailures;
+			ENGINE_CORE_WARN("Cannot upload a photo of {}x{} texels (its element draws nothing until the album releases it): {}", image->Width, image->Height,
+				uploaded.error());
+		}
+		return entry->second.Mirror;
 	}
 
 	const GpuTexture& GpuResourceCache::State::ResolveSlot(const TypedAssetHandle<AssetType::Texture>& slot, AssetHandle fallback)
@@ -1483,6 +1513,13 @@ namespace Engine {
 		m_State->Meshes.CollectStale(*m_State->Assets, releaseUnused);
 		m_State->Textures.CollectStale(*m_State->Assets, releaseUnused);
 		m_State->ReleaseUnboundDefaultAttributes();
+		// M60: a presentation texture whose image only the cache still holds, and with `releaseUnused` one no draw used.
+		std::erase_if(m_State->Presentation, [releaseUnused](const auto& item)
+		{
+			return item.second.Image.use_count() == 1 || (releaseUnused && !item.second.IsUsed);
+		});
+		for (auto& [image, entry] : m_State->Presentation)
+			entry.IsUsed = false;
 		// M43: the static ranges no acquisition used since the last collection are free from now on, in record order.
 		State& state = *m_State;
 		for (auto range = state.StaticRanges.begin(); range != state.StaticRanges.end();)
@@ -1507,6 +1544,7 @@ namespace Engine {
 		m_State->Luts.clear();
 		m_State->Heightfields.clear();
 		m_State->Foliage.clear();
+		m_State->Presentation.clear(); // M60
 		m_State->Meshes.Clear();
 		m_State->Textures.Clear();
 		m_State->DefaultAttributes = {};
@@ -1552,6 +1590,11 @@ namespace Engine {
 		{
 			return IsTrimmable(assets, item.first, false);
 		});
+		// M60: the presentation textures no draw used since the previous CollectStale; the next draw uploads one again.
+		std::erase_if(m_State->Presentation, [](const auto& item)
+		{
+			return !item.second.IsUsed;
+		});
 		m_State->Meshes.TrimUnused(assets);
 		m_State->Textures.TrimUnused(assets);
 		m_State->ReleaseUnboundDefaultAttributes();
@@ -1575,6 +1618,7 @@ namespace Engine {
 			.StaticRecordCount = m_State->CountStaticRecords(),
 			.StaticRecordCapacity = m_State->StaticCapacity,
 			.FoliageCount = m_State->Foliage.size(),
+			.PresentationTextureCount = m_State->Presentation.size(),
 		};
 	}
 

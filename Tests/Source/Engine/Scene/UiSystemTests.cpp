@@ -8,6 +8,7 @@
 #include "Engine/Scene/Components/UiButtonComponent.h"
 #include "Engine/Scene/Components/UiCanvasComponent.h"
 #include "Engine/Scene/Components/UiImageComponent.h"
+#include "Engine/Scene/Components/UiRawImageComponent.h"
 #include "Engine/Scene/Components/UiRectComponent.h"
 #include "Engine/Scene/Components/UiRotationComponent.h"
 #include "Engine/Scene/Components/UiScrollViewComponent.h"
@@ -191,6 +192,59 @@ namespace Engine {
 			ui.SetPresentationText(again.GetUUID(), std::string("x"));
 			ui.ResetInteraction();
 			CHECK(ui.GetPresentationTexts().empty());
+		}
+
+		TEST_CASE("UiSystem: presentation images are cleared with the scene and never reach the ui block")
+		{
+			// M60 (Docs/Decisions/0081-m60-photo-mode.md decision 3A): held as the presentation texts are.
+			Test::SceneTestFixture fixture;
+			Scene& scene = fixture.GetScene();
+			Entity canvas = scene.CreateEntity("Canvas");
+			canvas.AddComponent<UiCanvasComponent>(UiCanvasComponent{});
+			Entity page = scene.CreateEntity("Page", canvas);
+			page.AddComponent<UiRectComponent>(UiRectComponent{});
+			page.AddComponent<UiRawImageComponent>(UiRawImageComponent{});
+			Entity cover = scene.CreateEntity("Cover", canvas);
+			cover.AddComponent<UiRectComponent>(UiRectComponent{});
+			cover.AddComponent<UiRawImageComponent>(UiRawImageComponent{});
+
+			UiSystem ui;
+			const auto digest = [&ui]()
+			{
+				XXH64Hasher hasher(0);
+				ui.AppendStateHash(hasher);
+				return hasher.Digest();
+			};
+			const uint64_t before = digest();
+			ui.SetPresentationImage(page.GetUUID(), std::string("Goat"));
+			ui.SetPresentationImage(cover.GetUUID(), std::string("Cliff"));
+			CHECK(digest() == before);
+			REQUIRE(ui.FindPresentationImage(page.GetUUID()) != nullptr);
+			CHECK(*ui.FindPresentationImage(page.GetUUID()) == "Goat");
+			ui.SetPresentationImage(page.GetUUID(), std::string("Ram"));
+			CHECK(*ui.FindPresentationImage(page.GetUUID()) == "Ram");
+			ui.SetPresentationImage(page.GetUUID(), std::nullopt);
+			CHECK(ui.FindPresentationImage(page.GetUUID()) == nullptr);
+			CHECK(ui.GetPresentationImages().size() == 1);
+
+			// The frame's layout drops an image whose element lost its UiRawImage or is gone.
+			ui.SetPresentationImage(page.GetUUID(), std::string("Goat"));
+			cover.RemoveComponent<UiRawImageComponent>();
+			ui.LayoutFrame(scene, glm::uvec2(100, 50));
+			CHECK(ui.FindPresentationImage(cover.GetUUID()) == nullptr);
+			REQUIRE(ui.FindPresentationImage(page.GetUUID()) != nullptr);
+			scene.DestroyEntity(page);
+			ui.LayoutFrame(scene, glm::uvec2(100, 50));
+			CHECK(ui.GetPresentationImages().empty());
+
+			// A scene replacement clears them, and the ui block never held them.
+			Entity again = scene.CreateEntity("Again", canvas);
+			again.AddComponent<UiRectComponent>(UiRectComponent{});
+			again.AddComponent<UiRawImageComponent>(UiRawImageComponent{});
+			ui.SetPresentationImage(again.GetUUID(), std::string("Goat"));
+			CHECK(digest() == before);
+			ui.ResetInteraction();
+			CHECK(ui.GetPresentationImages().empty());
 		}
 
 		// Decision 24: hover follows the pointer, a press focuses and presses the widget under it, and a release over the

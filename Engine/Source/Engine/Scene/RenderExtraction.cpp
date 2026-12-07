@@ -794,7 +794,8 @@ namespace Engine {
 			for (size_t index = 0; index < ui.Items.size(); ++index)
 			{
 				const UiDrawItem& item = ui.Items[index];
-				if (item.Kind != UiDrawKind::RawImage)
+				// M60 (decision 3D): a raw image showing a presentation image draws it in place of its camera's view.
+				if (item.Kind != UiDrawKind::RawImage || item.PresentationImage != nullptr)
 					continue;
 				if (item.WorldCanvas != UiScreenCanvas
 					&& (item.WorldCanvas >= ui.WorldCanvases.size() || (ui.WorldCanvases[item.WorldCanvas].LayerMask & snapshot.Camera.LayerMask) == 0))
@@ -1265,8 +1266,10 @@ namespace Engine {
 		// World canvases draw in every view that draws the world, so the editor's scene view (Explicit) draws them and no
 		// Screen canvas, each at the request's alpha, as the meshes (the milestone review).
 		const RenderOutputMapping mapping = ComputeRenderOutputMapping(request.Width, request.Height, snapshot.Output);
+		// M60 (Docs/Decisions/0081-m60-photo-mode.md decision 3D): a request without Screen UI (a photo without UI) draws the
+		// World canvases alone, as the Explicit source does; the session's presentation images replace their raw images'.
 		AppendUiDrawItems(scene, ComputeUiLayout(scene, glm::uvec2(mapping.SceneWidth, mapping.SceneHeight)), snapshot.Ui, request.UiInteraction,
-			request.Camera == RenderCameraSource::Explicit, request.Alpha, request.UiPresentation);
+			request.Camera == RenderCameraSource::Explicit || !request.ScreenUi, request.Alpha, request.UiPresentation, request.UiPresentationImages);
 		// M52 (Docs/Decisions/0071-m52-camera-targets-and-render-layers.md decision 3D): the World canvases' layers, then the
 		// texture views the drawn raw images name.
 		if (layered)

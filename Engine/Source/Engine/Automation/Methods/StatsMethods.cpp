@@ -10,6 +10,7 @@
 #include "Engine/Session/PlaySession.h"
 #include "Engine/Session/SessionStatistics.h"
 
+#include <algorithm>
 #include <cstdint>
 #include <limits>
 
@@ -43,6 +44,12 @@ namespace Engine {
 			// M50: the loaded islands.
 			result.SubScenesLoaded = counters.SubScenesLoaded;
 			result.SubSceneEntities = counters.SubSceneEntities;
+			// M60: the session's photos.
+			const PhotoAlbumStats photos = session->GetPhotos().GetStats();
+			result.Photos = StatsPhotos{ .Pending = static_cast<uint32_t>(std::min<uint64_t>(photos.Pending, std::numeric_limits<uint32_t>::max())),
+				.Shown = static_cast<uint32_t>(std::min<uint64_t>(photos.Shown, std::numeric_limits<uint32_t>::max())),
+				.ShownBytes = ToStatsTelemetry(static_cast<double>(photos.ShownBytes)),
+				.LastCaptureMilliseconds = ToStatsTelemetry(photos.LastCaptureMilliseconds) };
 		}
 		if (const PlaySession* session = context.GetPlaySession(); session != nullptr && session->GetScripts() != nullptr)
 		{
@@ -296,6 +303,13 @@ namespace Engine {
 			.Field("terrainShadowDraws", &StatsViewSummary::TerrainShadowDraws,
 				"Instanced draws of the TerrainShadows row: one per face, terrain and chunk mesh it drew. shadowDraws counts the mesh "
 				"casters' rows alone.");
+		registry.Struct<StatsPhotos>("StatsPhotos", "The play session's photo album (Photos): its waiting photos, its shown images and its last capture.")
+			.Field("pending", &StatsPhotos::Pending, "Photos waiting to be captured or written.")
+			.Field("shown", &StatsPhotos::Shown, "Photo images the album keeps to show in UI (at most 64).")
+			.Field("shownBytes", &StatsPhotos::ShownBytes, "The bytes of those images.")
+			.Field("lastCaptureMilliseconds", &StatsPhotos::LastCaptureMilliseconds,
+				"How long the host's last photo capture took in milliseconds (its warm-up renders and read-back), the hitch a player sees; 0 "
+				"before the first.");
 		registry.Struct<StatsGetResult>("StatsGetResult", "A nonblocking copy of host observations; unavailable services are identified explicitly.")
 			.Field("fps", &StatsGetResult::Fps, "Approximate observed host frames per second.")
 			.Field("cpuMilliseconds", &StatsGetResult::CpuMilliseconds, "Approximate observed host CPU frame time in milliseconds.")
@@ -346,7 +360,8 @@ namespace Engine {
 				"SubScene anchors of the play scene whose island is Loaded (Application.GetStats' SubScenesLoaded); 0 without a session.")
 			.Field("subSceneEntities", &StatsGetResult::SubSceneEntities,
 				"Entities the loaded islands' placements created, counted at each placement (Application.GetStats' SubSceneEntities); 0 "
-				"without a session.");
+				"without a session.")
+			.Field("photos", &StatsGetResult::Photos, "The play session's photos (Photos.Take, UiRawImage:SetPresentationImage); zeros without a session.");
 	}
 
 	void RegisterStatsMethods(MethodRegistry& methods)

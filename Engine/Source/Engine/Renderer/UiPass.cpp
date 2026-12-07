@@ -440,8 +440,11 @@ namespace Engine {
 		// white texel, over its rectangle with UvRect's texture coordinates.
 		static bool PlanRawImage(const UiDrawItem& item, UiPlanResolver& resolver, UiPassPlan& plan, const UiRunState& state)
 		{
-			const bool textureView = item.TextureView != UiNoTextureView;
-			if (!textureView && item.Texture.IsValid() && !resolver.LoadsTexture(item.Texture))
+			// M60 (Docs/Decisions/0081-m60-photo-mode.md decision 3D): a presentation image wins over the texture view and the
+			// Texture, which then is neither resolved nor counted.
+			const bool photo = item.PresentationImage != nullptr;
+			const bool textureView = !photo && item.TextureView != UiNoTextureView;
+			if (!photo && !textureView && item.Texture.IsValid() && !resolver.LoadsTexture(item.Texture))
 			{
 				++plan.SkippedItems;
 				return false;
@@ -456,9 +459,10 @@ namespace Engine {
 				.TexCoordMin = uvMin,
 				.TexCoordMax = uvMax,
 				.Color = item.Color,
-				.Texture = textureView ? AssetHandle{} : item.Texture,
+				.Texture = textureView || photo ? AssetHandle{} : item.Texture,
 				.Filter = item.Filter,
-				.TextureView = item.TextureView };
+				.TextureView = textureView ? item.TextureView : UiNoTextureView,
+				.PresentationImage = item.PresentationImage };
 			AppendQuad(plan, quad, state);
 			return true;
 		}
@@ -904,6 +908,14 @@ namespace Engine {
 				return found->second.Get();
 			return textures.emplace_back(handle, inputs.Resources->GetTexture(handle).Texture).second.Get();
 		};
+		// M60 (decision 3D): the presentation images' mirrors, likewise each resolved once and held until the record ends.
+		std::vector<std::pair<const TextureData*, nvrhi::TextureHandle>> photos;
+		const auto resolvePhoto = [&photos, &inputs](const Ref<const TextureData>& image) -> nvrhi::ITexture*
+		{
+			if (const auto found = std::ranges::find(photos, image.get(), &std::pair<const TextureData*, nvrhi::TextureHandle>::first); found != photos.end())
+				return found->second.Get();
+			return photos.emplace_back(image.get(), inputs.Resources->GetPresentationTexture(image).Texture).second.Get();
+		};
 
 		Status firstError{};
 		const auto keepError = [&firstError](Status status)
@@ -992,8 +1004,15 @@ namespace Engine {
 				for (const UiPassQuad& quad : std::span<const UiPassQuad>(plan.Quads).subspan(run.First, run.Count))
 				{
 					nvrhi::ITexture* texture = nullptr;
+					// M60 (decision 3D): a presentation image's mirror; a failed upload draws nothing rather than white.
+					if (quad.PresentationImage != nullptr)
+					{
+						texture = resolvePhoto(quad.PresentationImage);
+						if (texture == nullptr)
+							continue;
+					}
 					// M52 (decision 3J): a texture view's image, or the white texel without one (its raw image's Color).
-					if (quad.TextureView != UiNoTextureView)
+					else if (quad.TextureView != UiNoTextureView)
 						texture = quad.TextureView < inputs.TextureViews.size() ? inputs.TextureViews[quad.TextureView] : nullptr;
 					else if (quad.Texture.IsValid())
 					{

@@ -41,6 +41,9 @@ namespace Engine {
 		std::string Texture{}; // the texture's reference path (its handle when the assets cannot name it); empty for none
 		std::string Camera{};  // the id of the camera whose texture view it shows; empty for none
 		glm::vec4 UvRect = glm::vec4(0.0f, 0.0f, 1.0f, 1.0f);
+		// M60 (Docs/Decisions/0081-m60-photo-mode.md decision 3I; appended): the play session's presentation image, the photo it
+		// shows (UiRawImage:SetPresentationImage); empty for none and in the edit scene.
+		std::string PresentationImage{};
 	};
 
 	// Registry struct "UiTreeEntry": one canvas or element of the JSON tree, in draw order.

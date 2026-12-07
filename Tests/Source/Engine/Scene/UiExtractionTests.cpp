@@ -2,7 +2,9 @@
 
 #include "Engine/Scene/UiExtraction.h"
 
+#include "Engine/Asset/TextureData.h"
 #include "Engine/Scene/Components/CameraComponent.h"
+#include "Engine/Scene/Components/CameraTargetComponent.h"
 #include "Engine/Scene/Components/RuntimeComponents.h"
 #include "Engine/Scene/Components/TransformComponent.h"
 #include "Engine/Scene/Components/UiButtonComponent.h"
@@ -245,6 +247,75 @@ namespace Engine {
 			CHECK(plain.Color == glm::vec4(0.0f, 1.0f, 0.0f, 1.0f));
 			CHECK(plain.UvRect == glm::vec4(0.0f, 0.0f, 1.0f, 1.0f));
 			CHECK(plain.Filter == UiDrawFilter::Point);
+		}
+
+		// M60 (Docs/Decisions/0081-m60-photo-mode.md decision 3D): a loaded presentation image wins over a raw image's Texture
+		// and Camera (whose camera then renders no view for it), and a photo without UI draws the World canvases alone.
+		TEST_CASE("UiExtraction: a raw image's loaded photo replaces its texture and camera, and a request without Screen UI keeps the World canvases")
+		{
+			Test::SceneTestFixture fixture;
+			Scene& scene = fixture.GetScene();
+			Entity camera = scene.CreateEntity("Camera");
+			camera.AddComponent<CameraComponent>(CameraComponent{ .Primary = true });
+			Entity lens = scene.CreateEntity("Lens");
+			lens.AddComponent<CameraComponent>(CameraComponent{});
+			lens.AddComponent<CameraTargetComponent>(CameraTargetComponent{});
+			Entity hud = scene.CreateEntity("Hud");
+			hud.AddComponent<UiCanvasComponent>(UiCanvasComponent{});
+			const AssetHandle chart(0x6001);
+			Entity page = AddElement(scene, "Page", hud, glm::vec2(0.0f), glm::vec2(16.0f));
+			page.AddComponent<UiRawImageComponent>(UiRawImageComponent{ .Texture = TypedAssetHandle<AssetType::Texture>(chart), .UvRect = glm::vec4(0.0f, 0.0f, 0.5f, 0.5f) });
+			Entity viewfinder = AddElement(scene, "Viewfinder", hud, glm::vec2(16.0f), glm::vec2(16.0f));
+			viewfinder.AddComponent<UiRawImageComponent>(UiRawImageComponent{ .Camera = lens.GetUUID() });
+			Entity board = scene.CreateEntity("Board");
+			board.AddComponent<UiCanvasComponent>(
+				UiCanvasComponent{ .RenderMode = UiCanvasRenderMode::World, .WorldWidth = 64, .WorldHeight = 32, .PixelsPerUnit = 32.0f });
+			AddElement(scene, "Sign", board, glm::vec2(8.0f), glm::vec2(16.0f)).AddComponent<UiRawImageComponent>(UiRawImageComponent{});
+			TransformSystem::Update(scene);
+			const auto itemOf = [](const RenderSnapshot& snapshot, const Entity& element) -> const UiDrawItem*
+			{
+				const auto found = std::ranges::find_if(snapshot.Ui.Items, [&element](const UiDrawItem& item)
+				{
+					return item.Entity == element.GetUUID();
+				});
+				return found != snapshot.Ui.Items.end() ? &*found : nullptr;
+			};
+
+			// Without presentation images: the page draws its texture, the viewfinder its camera's view.
+			const Result<RenderSnapshot> authored = ExtractRenderSnapshot(scene, { .Width = 200, .Height = 100 });
+			REQUIRE_MESSAGE(authored.has_value(), authored.error().ToString());
+			REQUIRE(itemOf(*authored, page) != nullptr);
+			CHECK(itemOf(*authored, page)->PresentationImage == nullptr);
+			REQUIRE(itemOf(*authored, viewfinder) != nullptr);
+			CHECK(itemOf(*authored, viewfinder)->TextureView == 0u);
+			CHECK(authored->TextureViews.size() == 1);
+
+			// Loaded photos: each item carries its own, the authored texture stays on the page's item, and the viewfinder's camera
+			// renders no view.
+			auto goat = CreateRef<TextureData>();
+			auto cliff = CreateRef<TextureData>();
+			const UiPresentationImages images{ { page.GetUUID(), goat }, { viewfinder.GetUUID(), cliff } };
+			RenderExtractionRequest request{ .Width = 200, .Height = 100 };
+			request.UiPresentationImages = &images;
+			const Result<RenderSnapshot> shown = ExtractRenderSnapshot(scene, request);
+			REQUIRE_MESSAGE(shown.has_value(), shown.error().ToString());
+			REQUIRE(itemOf(*shown, page) != nullptr);
+			CHECK(itemOf(*shown, page)->PresentationImage.get() == goat.get());
+			CHECK(itemOf(*shown, page)->Texture == chart);
+			CHECK(itemOf(*shown, page)->UvRect == glm::vec4(0.0f, 0.0f, 0.5f, 0.5f));
+			REQUIRE(itemOf(*shown, viewfinder) != nullptr);
+			CHECK(itemOf(*shown, viewfinder)->PresentationImage.get() == cliff.get());
+			CHECK(itemOf(*shown, viewfinder)->TextureView == UiNoTextureView);
+			CHECK(shown->TextureViews.empty());
+
+			// Without Screen UI: the World canvas alone, as the editor's scene view draws it.
+			request.ScreenUi = false;
+			const Result<RenderSnapshot> photo = ExtractRenderSnapshot(scene, request);
+			REQUIRE_MESSAGE(photo.has_value(), photo.error().ToString());
+			REQUIRE(photo->Ui.Items.size() == 1);
+			CHECK(photo->Ui.Items[0].WorldCanvas == 0u);
+			CHECK(photo->Ui.WorldCanvases.size() == 1);
+			CHECK(photo->TextureViews.empty());
 		}
 
 		TEST_CASE("RenderExtraction: a presentation text draws in place of its element's Text in the element's own rectangle")

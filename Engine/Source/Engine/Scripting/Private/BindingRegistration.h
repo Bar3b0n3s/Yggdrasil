@@ -159,6 +159,9 @@ namespace Engine {
 		[[nodiscard]] Status RegisterWater(ScriptApiRegistry& api);
 		// M50 (Docs/Decisions/0069-m50-island-scenes-in-one-world.md decision 3E): the SubScene proxy's Load and Unload.
 		[[nodiscard]] Status RegisterSubScenes(ScriptApiRegistry& api);
+		// M60 (Docs/Decisions/0081-m60-photo-mode.md decision 3A): the Photos module (Take, GetStatus, Delete, List) and the
+		// PhotoOptions and PhotoStatus aliases.
+		[[nodiscard]] Status RegisterPhotos(ScriptApiRegistry& api);
 
 	}
 

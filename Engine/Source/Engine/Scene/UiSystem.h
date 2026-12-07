@@ -8,6 +8,7 @@
 
 #include <glm/glm.hpp>
 
+#include <map>
 #include <optional>
 #include <string>
 #include <vector>
@@ -152,7 +153,8 @@ namespace Engine {
 		[[nodiscard]] size_t GetQueuedEventCount() const { return m_Events.size(); }
 
 		// A scene replacement (Scene.Load, Scene.Reload): the interaction state returns to its default and the queue is
-		// emptied, before the replacement's LayoutStep; the presentation texts are cleared too (M28).
+		// emptied, before the replacement's LayoutStep; the presentation texts are cleared too (M28), and the presentation
+		// images (M60).
 		void ResetInteraction();
 
 		// --- Presentation texts (M28, Docs/Decisions/0043-m28-game-services.md decision 5) -------------------------------
@@ -164,6 +166,19 @@ namespace Engine {
 		// The element's presentation text; nullptr when none is set.
 		[[nodiscard]] const std::string* FindPresentationText(UUID element) const;
 		[[nodiscard]] const UiPresentationTexts& GetPresentationTexts() const { return m_PresentationTexts; }
+
+		// --- Presentation images (M60, Docs/Decisions/0081-m60-photo-mode.md decision 3A) --------------------------------
+
+		// UiRawImage:SetPresentationImage: sets the photo `element`'s UiRawImage shows (a photo's name, Scripting/PhotoTypes.h),
+		// drawn in place of its Texture or Camera once the play session's album has loaded it (RenderExtractionRequest's
+		// UiPresentationImages), or clears it with nullopt. Held and dropped as the presentation texts are (LayoutFrame drops
+		// one whose element no longer holds a UiRawImage, ResetInteraction clears them all); never serialized, hashed
+		// (AppendStateHash leaves it out) or recorded. The caller checks the element holds a UiRawImage and the name.
+		void SetPresentationImage(UUID element, std::optional<std::string> photo);
+		// The photo the element shows; nullptr when none is set.
+		[[nodiscard]] const std::string* FindPresentationImage(UUID element) const;
+		// Every element's photo, by element id.
+		[[nodiscard]] const std::map<UUID, std::string>& GetPresentationImages() const { return m_PresentationImages; }
 
 		// The state hash's ui block (decision 29; ADR 0028's ledger: after the physics2d block): nothing while the
 		// interaction state IsEmpty and the event queue is empty, so every scene without a canvas (which keeps both empty)
@@ -182,6 +197,7 @@ namespace Engine {
 		UiInteractionState m_Interaction{};
 		std::vector<UiEvent> m_Events{};
 		UiPresentationTexts m_PresentationTexts{};
+		std::map<UUID, std::string> m_PresentationImages{};
 	};
 
 }

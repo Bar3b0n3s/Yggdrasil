@@ -87,5 +87,20 @@ namespace Engine {
 	// M30 (Docs/Decisions/0045-m30-navigation.md decision 10): the corners Navigation.FindPath returns; a longer path is cut
 	// after this many and reported as not reaching its goal, as an unreachable goal's partial path is.
 	inline constexpr size_t MaxScriptNavigationPathCorners = 256;
+	// M60 (Docs/Decisions/0081-m60-photo-mode.md decisions 3A and 3B): a photo's name (Photos.Take, Photos.GetStatus,
+	// Photos.Delete, UiRawImage:SetPresentationImage), 1 to MaxPhotoNameBytes bytes of [A-Za-z0-9_-], its file <name>.png; a
+	// photo's sides; the requests one session keeps waiting for the host's capture (one is served a frame) and the photos one
+	// folder holds, past which Photos.Take's request reads Failed; and a shown photo's file size, sides and the images an album
+	// keeps shown (count and bytes), each released once no element has shown it for MaxShownPhotoIdleFrames frame phases.
+	inline constexpr size_t MaxPhotoNameBytes = 64;
+	inline constexpr uint32_t MinPhotoDimension = 16;
+	inline constexpr uint32_t MaxPhotoDimension = 8192;
+	inline constexpr size_t MaxPendingPhotos = 4;
+	inline constexpr size_t MaxPhotosPerFolder = 4096;
+	inline constexpr uint64_t MaxPhotoFileBytes = 256ull * 1024 * 1024;
+	inline constexpr uint32_t MaxShownPhotoDimension = 1024;
+	inline constexpr size_t MaxShownPhotos = 64;
+	inline constexpr uint64_t MaxShownPhotoBytes = 256ull * 1024 * 1024;
+	inline constexpr uint64_t MaxShownPhotoIdleFrames = 120;
 
 }

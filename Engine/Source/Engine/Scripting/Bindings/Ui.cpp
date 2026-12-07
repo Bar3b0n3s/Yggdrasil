@@ -8,6 +8,7 @@
 #include "Engine/Scene/UiInteraction.h"
 #include "Engine/Scene/UiLayout.h"
 #include "Engine/Scene/UiSystem.h"
+#include "Engine/Scripting/PhotoTypes.h"
 #include "Engine/Scripting/ScriptApiRegistry.h"
 #include "Engine/Scripting/ScriptEngine.h"
 #include "Engine/Scripting/ScriptHost.h"
@@ -19,6 +20,7 @@
 #include <format>
 #include <optional>
 #include <string>
+#include <string_view>
 #include <utility>
 
 // The Ui module (M22, C22.2, R-UI-EVENTS; Docs/Decisions/0033-m22-contract.md decision 28): the game UI's interaction state
@@ -142,28 +144,32 @@ namespace Engine {
 			return 0;
 		}
 
-		// M28 (Docs/Decisions/0043-m28-game-services.md decision 5): the receiver of a UiText presentation method, a UiText on
-		// a live entity (or, to read, one still readable), and the session's UI, which holds the presentation texts. Both
-		// methods are frame-paced like Application.GetStats: a fixed-step gameplay callback raises, so a frame-paced value
-		// shown through them never reaches the fixed step.
-		static std::pair<Entity, UiSystem*> UiTextSelf(ScriptCall& call, bool read)
+		// M28 (Docs/Decisions/0043-m28-game-services.md decision 5): the receiver of a presentation method, a `component` (UiText,
+		// or M60's UiRawImage) on a live entity (or, to read, one still readable), and the session's UI, which holds the
+		// presentation values. The methods are frame-paced like Application.GetStats: a fixed-step gameplay callback raises
+		// `refusal`, so a frame-paced value shown through them never reaches the fixed step.
+		static std::pair<Entity, UiSystem*> UiPresentationSelf(ScriptCall& call, bool read, std::string_view component, std::string_view refusal)
 		{
 			const auto proxy = Lua::Check<ScriptProxyIdentity>(call, 1);
 			IScriptHost& host = call.Engine->GetHost();
 			const Status valid = read ? ScriptProxy::ValidateComponentForRead(host, proxy) : ScriptProxy::ValidateComponent(host, proxy);
 			if (!valid)
 				Lua::RaiseError(call, valid.error());
-			if (host.GetTypes().GetComponents()[proxy.ComponentTypeIndex]->GetName() != "UiText")
+			if (host.GetTypes().GetComponents()[proxy.ComponentTypeIndex]->GetName() != component)
 				Lua::RaiseError(call, "wrong component receiver");
 			const bool gameplay = call.Execution != nullptr && call.Execution->Origin == ScriptExecutionOrigin::Gameplay;
 			if (gameplay && host.GetFrameState().Phase == InputPhase::Step)
-			{
-				Lua::RaiseError(call, "presentation text is frame-paced and outside the state hash, so a fixed-step callback (OnFixedUpdate, a task, "
-									  "a physics, animation or UI event) cannot set or read it; use it in OnUpdate or OnLateUpdate, or write "
-									  "UiText.Text in the fixed step");
-			}
+				Lua::RaiseError(call, refusal);
 			Entity entity = read ? host.GetScene().FindReadableEntityByID(proxy.Entity.ID) : host.GetScene().FindEntityByID(proxy.Entity.ID);
 			return { entity, host.GetUi() };
+		}
+
+		static std::pair<Entity, UiSystem*> UiTextSelf(ScriptCall& call, bool read)
+		{
+			return UiPresentationSelf(call, read, "UiText",
+				"presentation text is frame-paced and outside the state hash, so a fixed-step callback (OnFixedUpdate, a task, "
+				"a physics, animation or UI event) cannot set or read it; use it in OnUpdate or OnLateUpdate, or write "
+				"UiText.Text in the fixed step");
 		}
 
 		static int UiTextSetPresentationText(ScriptCall& call)
@@ -195,6 +201,45 @@ namespace Engine {
 				Lua::PushNil(call);
 			else
 				Lua::PushString(call, *text);
+			return 1;
+		}
+
+		// M60 (Docs/Decisions/0081-m60-photo-mode.md decision 3A): a UiRawImage presentation method's receiver.
+		static std::pair<Entity, UiSystem*> UiRawImageSelf(ScriptCall& call, bool read)
+		{
+			return UiPresentationSelf(call, read, "UiRawImage",
+				"a presentation image is frame-paced and outside the state hash, so a fixed-step callback (OnFixedUpdate, a task, a "
+				"physics, animation or UI event) cannot set or read it; use it in OnUpdate or OnLateUpdate");
+		}
+
+		static int UiRawImageSetPresentationImage(ScriptCall& call)
+		{
+			const auto [entity, ui] = UiRawImageSelf(call, false);
+			std::optional<std::string> photo;
+			if (!Lua::IsNoneOrNil(call, 2))
+			{
+				photo = Lua::CheckBoundedString(call, 2, MaxPhotoNameBytes);
+				if (const Status valid = ValidatePhotoName(*photo); !valid)
+					return Lua::RaiseError(call, valid.error());
+			}
+			if (ui == nullptr)
+			{
+				return Lua::RaiseError(call,
+					Error(ErrorCode::InvalidState, "there is no game UI to show a presentation image: it works in a running play session")
+						.WithHint("call it from a behaviour or a test case, not from an edit-scene evaluation"));
+			}
+			ui->SetPresentationImage(entity.GetUUID(), std::move(photo));
+			return 0;
+		}
+
+		static int UiRawImageGetPresentationImage(ScriptCall& call)
+		{
+			const auto [entity, ui] = UiRawImageSelf(call, true);
+			const std::string* photo = ui == nullptr ? nullptr : ui->FindPresentationImage(entity.GetUUID());
+			if (photo == nullptr)
+				Lua::PushNil(call);
+			else
+				Lua::PushString(call, *photo);
 			return 1;
 		}
 
@@ -245,6 +290,18 @@ namespace Engine {
 				.Method("GetPresentationText", Utils::UiTextGetPresentationText, "(self: UiText) -> string?",
 					"Returns the presentation text SetPresentationText set, or nil. Frame-paced: a fixed-step gameplay callback raises an error.",
 					read);
+			// M60 (Docs/Decisions/0081-m60-photo-mode.md decision 3A): presentation images, a photo a UiRawImage shows in place of
+			// its Texture or Camera without reaching the state hash.
+			api.Type("UiRawImage")
+				.Method("SetPresentationImage", Utils::UiRawImageSetPresentationImage, "(self: UiRawImage, photo: string?) -> ()",
+					"Shows the photo named photo (Photos.Take's name; loaded from the photo folder when this session did not take it) in place of "
+					"the element's Texture or Camera until it is cleared with nil, the element or its UiRawImage is removed, or the scene is "
+					"replaced; never serialized, hashed or recorded. Until the photo is loaded, and when it is missing or unreadable, the "
+					"element draws its Texture, its camera's view or its Color as authored. A fixed-step gameplay callback (OnFixedUpdate, a "
+					"task, a physics, animation or UI event) raises an error: set it in OnUpdate or OnLateUpdate.",
+					write)
+				.Method("GetPresentationImage", Utils::UiRawImageGetPresentationImage, "(self: UiRawImage) -> string?",
+					"Returns the photo SetPresentationImage shows, or nil. Frame-paced: a fixed-step gameplay callback raises an error.", read);
 			return {};
 		}
 

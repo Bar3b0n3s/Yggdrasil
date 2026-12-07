@@ -7,6 +7,7 @@
 #include "Engine/Platform/DisplayModes.h"
 #include "Engine/Platform/Input/InputState.h"
 #include "Engine/Platform/Window.h"
+#include "Engine/Scripting/PhotoTypes.h"
 #include "Engine/Scripting/ScriptError.h"
 #include "Engine/Scripting/ScriptPerformanceStats.h"
 
@@ -266,8 +267,25 @@ namespace Engine {
 		{
 			return MakeError(ErrorCode::Unsupported, "this host has no sub-scenes: SubScene:Load and SubScene:Unload work in a play session");
 		}
+		// M60 (Docs/Decisions/0081-m60-photo-mode.md decision 3A): the Photos module over a play session's photo album
+		// (Session/PhotoAlbum.h). RequestPhoto queues `request`, which the module checked (CheckPhotoRequest, and a camera
+		// entity's Camera); what becomes of it (a full queue or folder, a name that clashes in letter case included) is
+		// GetPhotoState's to report, never an error. GetPhotoState: the session's last request of `name`, else Saved for a
+		// photo its album's folder holds, else nullopt; Unavailable with its reason for every name in a session that takes no
+		// photos. DeletePhoto removes a saved photo and its shown image (false for none, or a session that takes no photos);
+		// ListPhotos returns the saved photos' names in byte order (none in a session that takes no photos). A play session's
+		// host answers from its album; every other host (the edit evaluation, test fixtures without a session) keeps the
+		// defaults, Unsupported, which the module raises.
+		[[nodiscard]] virtual Status RequestPhoto(const PhotoRequest& /*request*/) { return MakeError(ErrorCode::Unsupported, "{}", NoPhotosReason); }
+		[[nodiscard]] virtual Result<std::optional<PhotoState>> GetPhotoState(std::string_view /*name*/) const
+		{
+			return MakeError(ErrorCode::Unsupported, "{}", NoPhotosReason);
+		}
+		[[nodiscard]] virtual Result<bool> DeletePhoto(std::string_view /*name*/) { return MakeError(ErrorCode::Unsupported, "{}", NoPhotosReason); }
+		[[nodiscard]] virtual Result<std::vector<std::string>> ListPhotos() const { return MakeError(ErrorCode::Unsupported, "{}", NoPhotosReason); }
 	private:
 		static constexpr std::string_view NoSaveDataReason = "this host has no save data: SaveData works in a play session";
+		static constexpr std::string_view NoPhotosReason = "this host takes no photos: Photos works in a play session";
 	};
 
 }

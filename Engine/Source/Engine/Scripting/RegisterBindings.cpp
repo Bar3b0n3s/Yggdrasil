@@ -67,6 +67,9 @@ namespace Engine {
 			// M50 (Docs/Decisions/0069-m50-island-scenes-in-one-world.md decision 3E): the SubScene proxy's methods, after M47's
 			// RegisterWater (ADR 0060's phase 9 ledger: the phase's one line).
 			ENGINE_TRY(ScriptBindings::RegisterSubScenes(api));
+			// M60 (Docs/Decisions/0081-m60-photo-mode.md decision 3A): the Photos module and its two aliases, after M50's
+			// RegisterSubScenes (ADR 0060's phase 11 ledger: the first of the phase's two lines, M59's RegisterDecals after it).
+			ENGINE_TRY(ScriptBindings::RegisterPhotos(api));
 			return {};
 		}
 

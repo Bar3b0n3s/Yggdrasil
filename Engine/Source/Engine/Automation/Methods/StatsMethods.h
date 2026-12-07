@@ -128,6 +128,16 @@ namespace Engine {
 		uint32_t TerrainShadowDraws = 0;
 	};
 
+	// M60 (Docs/Decisions/0081-m60-photo-mode.md decision 3I): the play session's photo album (PhotoAlbum::GetStats): the
+	// photos waiting for a capture or a write, the images kept to show and their bytes, and the host's last capture time.
+	struct StatsPhotos
+	{
+		uint32_t Pending = 0;
+		uint32_t Shown = 0;
+		float ShownBytes = 0.0f;
+		float LastCaptureMilliseconds = 0.0f;
+	};
+
 	struct StatsGetResult
 	{
 		float Fps = 0.0f;
@@ -168,6 +178,9 @@ namespace Engine {
 		// (SessionStatistics); 0 without a session.
 		uint32_t SubScenesLoaded = 0;
 		uint32_t SubSceneEntities = 0;
+		// M60 (Docs/Decisions/0081-m60-photo-mode.md decision 3I; phase 11's ledger: after subSceneEntities): the play
+		// session's photos (StatsPhotos); zeros without a session.
+		StatsPhotos Photos{};
 	};
 
 	// Owned diagnostic copy of one displayed renderer's history, preserving both CPU and delayed GPU identities.

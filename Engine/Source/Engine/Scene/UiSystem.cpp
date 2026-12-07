@@ -2,6 +2,7 @@
 #include "Engine/Scene/UiSystem.h"
 
 #include "Engine/Core/Hash.h"
+#include "Engine/Scene/Components/UiRawImageComponent.h"
 #include "Engine/Scene/Components/UiScrollViewComponent.h"
 #include "Engine/Scene/Components/UiTextComponent.h"
 #include "Engine/Scene/Entity.h"
@@ -191,6 +192,12 @@ namespace Engine {
 		{
 			const ConstEntity entity = scene.FindEntityByID(entry.first);
 			return !entity.IsValid() || !entity.HasComponent<UiTextComponent>();
+		});
+		// M60 (decision 3A): nor does a presentation image outlive its element or the element's UiRawImage.
+		std::erase_if(m_PresentationImages, [&scene](const auto& entry)
+		{
+			const ConstEntity entity = scene.FindEntityByID(entry.first);
+			return !entity.IsValid() || !entity.HasComponent<UiRawImageComponent>();
 		});
 	}
 
@@ -434,6 +441,7 @@ namespace Engine {
 		m_Interaction = {};
 		m_Events.clear();
 		m_PresentationTexts.clear();
+		m_PresentationImages.clear();
 	}
 
 	void UiSystem::SetPresentationText(UUID element, std::optional<std::string> text)
@@ -448,6 +456,20 @@ namespace Engine {
 	{
 		const auto found = m_PresentationTexts.find(element);
 		return found != m_PresentationTexts.end() ? &found->second : nullptr;
+	}
+
+	void UiSystem::SetPresentationImage(UUID element, std::optional<std::string> photo)
+	{
+		if (photo.has_value())
+			m_PresentationImages.insert_or_assign(element, std::move(*photo));
+		else
+			m_PresentationImages.erase(element);
+	}
+
+	const std::string* UiSystem::FindPresentationImage(UUID element) const
+	{
+		const auto found = m_PresentationImages.find(element);
+		return found != m_PresentationImages.end() ? &found->second : nullptr;
 	}
 
 	void UiSystem::AppendStateHash(XXH64Hasher& hasher) const

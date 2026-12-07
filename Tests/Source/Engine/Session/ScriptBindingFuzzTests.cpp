@@ -10,6 +10,9 @@
 #include "Engine/Scene/Components/TransformComponent.h"
 #include "Engine/Scene/Components/SubSceneComponent.h"
 #include "Engine/Scene/Components/TerrainComponent.h"
+#include "Engine/Scene/Components/UiCanvasComponent.h"
+#include "Engine/Scene/Components/UiRawImageComponent.h"
+#include "Engine/Scene/Components/UiRectComponent.h"
 #include "Engine/Scene/Components/VehicleWheelComponent.h"
 #include "Engine/Scene/Components/WaterComponent.h"
 #include "Engine/Scene/Entity.h"
@@ -212,6 +215,24 @@ namespace Engine {
 			cases.push_back({ "CharacterController:GetRideBody", "assert(character:GetRideBody() == nil)", {}, true });
 			cases.push_back({ "wrong ride-body receiver", "character.GetRideBody(dynamic)", "CharacterController:GetRideBody" });
 			cases.push_back({ "known ray hit", "local hit = Physics.Raycast(vector.create(0,0,3), vector.create(0,0,-7), 10); assert(hit and hit.Entity.Name == 'Fixed' and math.abs(hit.Distance - 2.5) < 0.001)", {}, true });
+			// M60 (Docs/Decisions/0081-m60-photo-mode.md decision 6): the Photos family's arguments, refused before the album (this
+			// editor renders nothing, so every valid name reads Unavailable), and the UiRawImage presentation methods' receiver. One
+			// case per check: the Debug run's count is the corpus's first round (`minimum` below), which grows with every case.
+			const std::array<std::string_view, 4> invalidPhotoNames = { "''", "string.rep('a', 65)", "'two words'", "42" };
+			const std::array<std::string_view, 2> validPhotoNames = { "'Goat'", "string.rep('a', 64)" };
+			AddFuzzFamily(cases, "Photos.Take", "Photos.Take(@)", invalidPhotoNames, validPhotoNames);
+			const std::array<std::string_view, 6> invalidPhotoOptions = { "{ Width = 15 }", "{ Height = 8193 }", "{ Width = 0/0 }", "{ Ui = 'yes' }",
+				"{ Camera = dynamic }", "{ Depth = 1 }" };
+			const std::array<std::string_view, 2> validPhotoOptions = { "{ Width = 16, Height = 8192 }", "{ Ui = true }" };
+			AddFuzzFamily(cases, "Photos.Take", "Photos.Take('Goat', @)", invalidPhotoOptions, validPhotoOptions);
+			const std::array<std::string_view, 1> invalidPhotoName = { "'goat.png'" };
+			const std::array<std::string_view, 1> validPhotoName = { "'a_B-9'" };
+			AddFuzzFamily(cases, "Photos.GetStatus", "assert(Photos.GetStatus(@) == 'Unavailable')", invalidPhotoName, validPhotoName);
+			AddFuzzFamily(cases, "Photos.Delete", "assert(Photos.Delete(@) == false)", invalidPhotoName, validPhotoName);
+			AddFuzzFamily(cases, "UiRawImage:SetPresentationImage", "page:SetPresentationImage(@)", invalidPhotoName, validPhotoName);
+			cases.push_back({ "Photos.List", "assert(#Photos.List() == 0)", {}, true });
+			cases.push_back({ "UiRawImage:GetPresentationImage", "page:SetPresentationImage(nil); assert(page:GetPresentationImage() == nil)", {}, true });
+			cases.push_back({ "wrong presentation image receiver", "page.SetPresentationImage(dynamic, 'Goat')", "UiRawImage:SetPresentationImage" });
 			cases.push_back({ "zero mask excludes all", "assert(Physics.Raycast(vector.create(0,0,3), vector.create(0,0,-1), 10, 0) == nil)", {}, true });
 			cases.push_back({ "known overlap", "local hits = Physics.OverlapSphere(vector.zero, 0.6); assert(#hits == 1 and hits[1].Name == 'Fixed')", {}, true });
 			cases.push_back({ "finite huge direction normalizes safely", "local hit = Physics.Raycast(vector.create(0,0,3), vector.create(0,0,-1e30), 10); assert(hit and hit.Entity.Name == 'Fixed')", {}, true });
@@ -226,7 +247,7 @@ namespace Engine {
 							   "local kinematic = Scene.FindByName('Kinematic').RigidBody\n"
 							   "local fixed = Scene.FindByName('Fixed').RigidBody\n"
 							   "local character = Scene.FindByName('Character').CharacterController\n"
-							   "local saved = Scene.FindByName('Keeper'):GetScript(); local k = {} / 4; local water = Scene.FindByName('Pool').Water; local anchor = Scene.FindByName('Island').SubScene; local radio = Scene.FindByName('Radio').AudioSource; local rig = Scene.FindByName('Rig'); local terrain = Scene.FindByName('Islet').Terrain; local wheel = Scene.FindByName('Rim').VehicleWheel\n"
+							   "local saved = Scene.FindByName('Keeper'):GetScript(); local k = {} / 4; local water = Scene.FindByName('Pool').Water; local anchor = Scene.FindByName('Island').SubScene; local radio = Scene.FindByName('Radio').AudioSource; local rig = Scene.FindByName('Rig'); local terrain = Scene.FindByName('Islet').Terrain; local wheel = Scene.FindByName('Rim').VehicleWheel; local page = Scene.FindByName('Page').UiRawImage\n"
 							   "{}\nreturn true",
 				magnitude, item.Statement);
 		}
@@ -433,6 +454,12 @@ return true
 			// without a WheeledVehicle above it (no vehicle in force).
 			edit.CreateEntity("Islet").AddComponent<TerrainComponent>();
 			edit.CreateEntity("Rim").AddComponent<VehicleWheelComponent>();
+			// M60: the UiRawImage presentation methods' receiver, a raw image on a Screen canvas.
+			const Entity journal = edit.CreateEntity("Journal");
+			journal.AddComponent<UiCanvasComponent>();
+			const Entity page = edit.CreateEntity("Page", journal);
+			page.AddComponent<UiRectComponent>();
+			page.AddComponent<UiRawImageComponent>();
 			Test::AddBoxBody(edit, "FuzzBody", glm::vec3(120, 0, 0), glm::vec3(0.5f), BodyType::Dynamic);
 			REQUIRE(fixture.Call("prefab.create", Json{ { "entity", "/FuzzBody" }, { "path", "Assets/Prefabs/FuzzBody.prefab" }, { "replaceWithInstance", false } }));
 			REQUIRE(fixture.Call("entity.destroy", Json{ { "entities", Json::array({ "/FuzzBody" }) } }));

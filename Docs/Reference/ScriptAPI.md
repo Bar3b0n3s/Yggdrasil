@@ -842,6 +842,42 @@ A straight walk along the surface from from's point on the mesh toward to's XZ: 
 
 All modes; Runtime|Test; pure/read.
 
+## Photos
+
+Photos the game takes for its player: the view rendered again at the end of the frame, written as a PNG file in the game's photo folder (user://Photos/ in a game, the project's Library/Photos/ in editor play and editor test runs) and shown in UI with UiRawImage:SetPresentationImage. Photos never reach the state hash or a recording.
+
+### Photos.Delete
+
+`(name: string) -> boolean`
+
+Deletes the saved photo named name and the image shown for it; returns whether there was one. Frame-paced: a fixed-step gameplay callback raises an error.
+
+All modes; Runtime|Test; mutates.
+
+### Photos.GetStatus
+
+`(name: string) -> (PhotoStatus?, string?)`
+
+Returns the state of this session's last photo named name (Pending, Saved or Failed), else Saved for a photo the folder holds, else nil; Failed and Unavailable come with the reason. A session that takes no photos (a replay, no renderer, a plain headless run, a read-only editor) reads Unavailable for every name. Frame-paced: a fixed-step gameplay callback raises an error.
+
+All modes; Runtime|Test; pure/read.
+
+### Photos.List
+
+`() -> {string}`
+
+Returns the names of the saved photos, sorted by their bytes (none in a session that takes no photos). Frame-paced: a fixed-step gameplay callback raises an error.
+
+All modes; Runtime|Test; pure/read.
+
+### Photos.Take
+
+`(name: string, options: PhotoOptions?) -> ()`
+
+Takes a photo named name (1 to 64 bytes of letters, digits, underscores and hyphens; its file is <name>.png, replaced when present), captured at the end of this frame or a later one (one photo a frame, at most 4 waiting). It raises only for its arguments, so any callback may call it, the fixed step included: record the name in your game's state when you call it, and read its state with Photos.GetStatus. A full queue, a folder of 4096 photos or a name that differs from a saved photo's only in letter case reads Failed.
+
+All modes; Runtime|Test; mutates.
+
 ## Physics
 
 Queries and gravity for the active scene's physics system.
@@ -7604,6 +7640,14 @@ How the texture is sampled.
 
 All modes; Runtime|Test; pure/read; setter mutates.
 
+### UiRawImage.GetPresentationImage
+
+`(self: UiRawImage) -> string?`
+
+Returns the photo SetPresentationImage shows, or nil. Frame-paced: a fixed-step gameplay callback raises an error.
+
+All modes; Runtime|Test; pure/read.
+
 ### UiRawImage.RaycastTarget
 
 `boolean`
@@ -7611,6 +7655,14 @@ All modes; Runtime|Test; pure/read; setter mutates.
 Whether the image catches the pointer for its nearest widget; false lets the pointer pass through it.
 
 All modes; Runtime|Test; pure/read; setter mutates.
+
+### UiRawImage.SetPresentationImage
+
+`(self: UiRawImage, photo: string?) -> ()`
+
+Shows the photo named photo (Photos.Take's name; loaded from the photo folder when this session did not take it) in place of the element's Texture or Camera until it is cleared with nil, the element or its UiRawImage is removed, or the scene is replaced; never serialized, hashed or recorded. Until the photo is loaded, and when it is missing or unreadable, the element draws its Texture, its camera's view or its Color as authored. A fixed-step gameplay callback (OnFixedUpdate, a task, a physics, animation or UI event) raises an error: set it in OnUpdate or OnLateUpdate.
+
+All modes; Runtime|Test; mutates.
 
 ### UiRawImage.Texture
 
@@ -10319,6 +10371,18 @@ A walk along the navigation surface: Clear when nothing blocks it, Point where i
 `{RenderAvailable: boolean, GpuAvailable: boolean, Fps: number, CpuMilliseconds: number, GpuMilliseconds: number, VisibleLights: number, DroppedLights: number, ShadowedLights: number, DrawCalls: number, Triangles: number, Particles: number, SkinnedMeshes: number, Bodies: number, ActiveBodies: number, Entities: number, ScriptHeapBytes: number, MaxShadedLights: number, CachedPointShadows: number, CachedSpotShadows: number, SsrTiles: number, SsrTracedTiles: number, SsrTracedPixels: number, PlanarReflections: number, DroppedPlanarReflections: number, TransformsUpdated: number, EntitiesVisited: number, StaticCellRebuilds: number, StaticItems: number, StaticCellsVisible: number, SkyUpdates: number, LodCrossFades: number, DistanceCulledMeshes: number, WaterSurfaces: number, SubScenesLoaded: number, SubSceneEntities: number, FoliageInstances: number, FoliageInstancesVisible: number, TextureViews: number, DroppedTextureViews: number, ProcessHeapAvailable: boolean, ProcessHeapBytes: number, Voices: number}`
 
 The performance readout of Application.GetStats: frame-paced observations, never simulation state.
+
+## PhotoOptions
+
+`{Width: number?, Height: number?, Ui: boolean?, Camera: Entity?}`
+
+A photo's options: its Width and Height in pixels (16 to 8192; one given, the other follows the view's aspect; neither, the view's size), Ui (true draws the Screen canvases too; World canvases are always drawn) and Camera (an entity with a Camera; the primary camera by default).
+
+## PhotoStatus
+
+`"Pending" | "Saved" | "Failed" | "Unavailable"`
+
+A photo's state: Pending until its image is written, Saved once it is, Failed or Unavailable with a reason.
 
 ## RaycastHit
 
