@@ -307,7 +307,8 @@ namespace Engine {
 		constexpr std::array ValidatorCodeInfos = {
 			ValidationCodeInfo{ SceneNoPrimaryCameraCode, "Warning", true,
 				"A scene that has entities has no Primary camera, so it renders through none; an island (a scene a SubScene names) only when a "
-				"world that names it has none either, since it renders through its world's.",
+				"known world that names it has none either, or none is known (a prefab, or a file that cannot be read), since it renders through "
+				"its world's.",
 				"Set Primary on the camera the scene renders through or add one with entity.create {components: {Camera: {Primary: true}}}, or give an "
 				"island's worlds one; the fix makes a scene's only camera Primary, never an island's, whose own a placement demotes." },
 			ValidationCodeInfo{ SceneMultiplePrimaryCamerasCode, "Error", true,
@@ -332,7 +333,7 @@ namespace Engine {
 				"Open the scene with scene.open {repair: true}, which gives the later duplicate a fresh ID, then scene.save." },
 			ValidationCodeInfo{ EntityDanglingReferenceCode, "Warning", true,
 				"An entity reference field (a component field or a script field override) names no entity of its scene, nor, for an island (a "
-				"scene a SubScene names), of every world that names it.",
+				"scene a SubScene names), of every known world that names it (not a prefab or a file that cannot be read), at least one.",
 				"Point the reference at an existing entity; the fix in the open scene clears it, but never an island's while a world that names it "
 				"holds the entity, is a prefab or cannot be read, or while any file that may name an island cannot be read." },
 			ValidationCodeInfo{ ComponentFieldOutOfRangeCode, "Error", false,
@@ -436,7 +437,8 @@ namespace Engine {
 				"Declare the action in Input.Actions with project.setSettings, or correct the literal." },
 			ValidationCodeInfo{ AudioNoListenerCode, "Warning", false,
 				"A scene has spatial AudioSources but no primary AudioListener and no primary camera, so they are heard from the origin; an island "
-				"(a scene a SubScene names) only when a world that names it has neither, since it is heard from its world's.",
+				"(a scene a SubScene names) only when a known world that names it has neither, or none is known (a prefab, or a file that cannot "
+				"be read), since it is heard from its world's.",
 				"Add an AudioListener with Primary to the camera or the player." },
 			ValidationCodeInfo{ AudioMultiplePrimaryListenersCode, "Warning", true,
 				"Several active AudioListeners are Primary; the first in canonical order is used.",
@@ -764,7 +766,8 @@ namespace Engine {
 		// One world whose SubScene anchors name an island (Docs/Decisions/0079-phase-11-setup-follow-ups.md decision 1 item 2):
 		// what the island's checks read of it, since a placement creates the island in the world's one scene, keeping the
 		// island's references out of it and demoting its own primary camera and listener (Scene/SubScenes.h). Only a Scene's
-		// members are known; an Unreadable or Prefab world holds no known entity, water, camera or listener.
+		// members are known; an Unreadable or Prefab world holds no known entity, water, camera or listener, and so neither
+		// meets nor lacks what an island needs (FindLackingWorlds).
 		struct IslandWorld
 		{
 			std::string File{}; // the world's project-relative path; empty for an open scene never saved
@@ -1122,6 +1125,28 @@ namespace Engine {
 			return selected;
 		}
 
+		// The worlds of an island's `worlds` (not empty) that lack what the island needs of them, by the one rule every need
+		// follows, the references' (the p11s-validate recheck's R1): a need is met when at least one world that names the island
+		// is known and every known world meets it (`meets`). A world that is not known (unreadable, or a prefab) neither meets
+		// nor lacks it: it only keeps the fix off (AdviseDanglingReference), and an unreadable one is reported as
+		// ASSET_IMPORT_FAILED (ReportUnreadableWorlds). So: the known worlds that do not meet it, or every world when none is
+		// known (an island that only prefabs or unreadable files name keeps its reports, as does every scene that no anchor
+		// names while a file's bytes cannot be read); empty when the need is met.
+		template<typename Meets>
+		static std::vector<const IslandWorld*> FindLackingWorlds(const std::vector<const IslandWorld*>& worlds, Meets meets)
+		{
+			const std::vector<const IslandWorld*> known = SelectWorlds(worlds, [](const IslandWorld& world)
+			{
+				return world.IsKnown();
+			});
+			if (known.empty())
+				return worlds;
+			return SelectWorlds(known, [&meets](const IslandWorld& world)
+			{
+				return !meets(world);
+			});
+		}
+
 		// "'A'" or "'A', 'B'": how a message names `worlds`.
 		static std::string JoinWorldNames(const std::vector<const IslandWorld*>& worlds)
 		{
@@ -1181,23 +1206,24 @@ namespace Engine {
 			});
 		}
 
-		// Where the entity reference `id` of `checked` resolves: in the scene, else in the known worlds that name it (a placement
-		// keeps the island's references out of it, so one resolves in the world that places the island). A world whose entities
-		// are unknown neither holds nor lacks it: it only keeps the fix from clearing it (AdviseDanglingReference).
+		// Where the entity reference `id` of `checked` resolves: in the scene, else, for an island, in the worlds that name it,
+		// by FindLackingWorlds' rule (a placement keeps the island's references out of it, so one resolves in the world that
+		// places the island): Resolved when every known world holds it, Partial when only some do, Dangling when none does. A
+		// world whose entities are unknown neither holds nor lacks it: it only keeps the fix from clearing it
+		// (AdviseDanglingReference).
 		static ReferenceResolution ResolveEntityReference(const CheckedScene& checked, UUID id)
 		{
 			if (checked.Target->FindEntityByID(id).IsValid())
 				return ReferenceResolution::Resolved;
-			size_t known = 0;
-			size_t holders = 0;
-			for (const IslandWorld* world : checked.Worlds)
-			{
-				known += world->IsKnown() ? 1 : 0;
-				holders += world->Entities.contains(id) ? 1 : 0;
-			}
-			if (holders == 0)
+			if (!checked.IsIsland())
 				return ReferenceResolution::Dangling;
-			return holders == known ? ReferenceResolution::Resolved : ReferenceResolution::Partial;
+			const auto holds = [id](const IslandWorld& world)
+			{
+				return world.Entities.contains(id);
+			};
+			if (FindLackingWorlds(checked.Worlds, holds).empty())
+				return ReferenceResolution::Resolved;
+			return IsWorldEntity(checked.Worlds, id) ? ReferenceResolution::Partial : ReferenceResolution::Dangling;
 		}
 
 		// How an ENTITY_DANGLING_REFERENCE message names the target `id` of a reference that does not resolve: "<id>, which is
@@ -1237,7 +1263,7 @@ namespace Engine {
 		static DanglingAdvice AdviseDanglingReference(const CheckedScene& checked, ReferenceResolution resolution, std::string_view what)
 		{
 			if (resolution == ReferenceResolution::Partial)
-				return { "point it at an entity that every world naming the scene holds, or stop naming the scene from the worlds that lack it", false };
+				return { "point it at an entity that every known world naming the scene holds, or stop naming the scene from the worlds that lack it", false };
 			const bool unknownWorld = std::ranges::any_of(checked.Worlds, [](const IslandWorld* world)
 			{
 				return !world->IsKnown();
@@ -1289,13 +1315,14 @@ namespace Engine {
 			if (!primaries.empty() || scene.GetEntityCount() == 0)
 				return;
 			// ADR 0079 decision 1 item 2: an island renders through the primary camera of the world that places it (a placement
-			// demotes its own), so it needs none of its own when every world that names it has one. Otherwise the report names
-			// the worlds that lack one and is never fixable: the island's own camera made Primary would be demoted again.
+			// demotes its own), so it needs none of its own when the worlds that name it have one, by FindLackingWorlds' rule:
+			// every known world, and at least one. Otherwise the report names the worlds that lack one and is never fixable: the
+			// island's own camera made Primary would be demoted again.
 			if (checked.IsIsland())
 			{
-				const std::vector<const IslandWorld*> lacking = SelectWorlds(checked.Worlds, [](const IslandWorld& world)
+				const std::vector<const IslandWorld*> lacking = FindLackingWorlds(checked.Worlds, [](const IslandWorld& world)
 				{
-					return !world.HasPrimaryCamera;
+					return world.HasPrimaryCamera;
 				});
 				if (lacking.empty())
 					return;
@@ -1355,14 +1382,14 @@ namespace Engine {
 
 		// The audio checks of §13.7 (FindAudioSceneIssues): AUDIO_MULTIPLE_PRIMARY_LISTENERS on each extra primary listener
 		// (fixable in the open scene: its Primary is cleared) and AUDIO_NO_LISTENER on the first spatial AudioSource, which an
-		// island leaves out when every world that names it has a listener (ADR 0079 decision 1 item 2: a placed island's sources
-		// are heard from the world's listener, or its primary camera, a placement demoting the island's own), and otherwise
-		// reports naming the worlds that lack one.
+		// island leaves out when the worlds that name it have a listener, by FindLackingWorlds' rule (ADR 0079 decision 1 item 2:
+		// a placed island's sources are heard from the world's listener, or its primary camera, a placement demoting the
+		// island's own), and otherwise reports naming the worlds that lack one.
 		static void CheckAudio(const CheckedScene& checked, std::vector<CollectedDiagnostic>& diagnostics)
 		{
-			const std::vector<const IslandWorld*> unheard = SelectWorlds(checked.Worlds, [](const IslandWorld& world)
+			const std::vector<const IslandWorld*> unheard = FindLackingWorlds(checked.Worlds, [](const IslandWorld& world)
 			{
-				return !world.HasListener;
+				return world.HasListener;
 			});
 			for (AudioSceneIssue& issue : FindAudioSceneIssues(*checked.Target))
 			{
@@ -1917,16 +1944,23 @@ namespace Engine {
 		// The water checks of §13.7 (M47, Scene/WaterValidation.h): WATER_INVALID, WATER_WAVES_TOO_STEEP and
 		// PHYSICS_BUOYANCY_INVALID on each Water or Buoyancy they name, the bodies composed with the project's layers when they
 		// load. Not fixable. An island's Buoyancy.Water that the island does not hold resolves against the worlds that name it,
-		// by the references' rule (the p11s-validate review's follow-up 1): valid when every world that names the island is
-		// known and holds it as a Water, and otherwise reported naming the worlds that lack it.
+		// by the references' rule, which every need of an island follows (FindLackingWorlds; the p11s-validate review's
+		// follow-up 1 and its recheck's R1): valid when at least one world that names the island is known and every known one
+		// holds it as a Water, a world that is not known neither holding nor lacking it, and otherwise reported naming the
+		// worlds that lack it.
 		static void CheckWater(const CheckedScene& checked, std::vector<CollectedDiagnostic>& diagnostics)
 		{
-			const auto isWorldWater = [&checked](UUID water)
+			// Whether a world holds `water` as a Water: what an island's Buoyancy.Water needs of it.
+			const auto holdsWater = [](UUID water)
 			{
-				return checked.IsIsland() && std::ranges::all_of(checked.Worlds, [water](const IslandWorld* world)
+				return [water](const IslandWorld& world)
 				{
-					return world->Waters.contains(water);
-				});
+					return world.Waters.contains(water);
+				};
+			};
+			const auto isWorldWater = [&checked, &holdsWater](UUID water)
+			{
+				return checked.IsIsland() && FindLackingWorlds(checked.Worlds, holdsWater(water)).empty();
 			};
 			for (WaterSceneIssue& issue : FindWaterIssues(*checked.Target, checked.Layers, isWorldWater))
 			{
@@ -1936,11 +1970,7 @@ namespace Engine {
 				const BuoyancyComponent* buoyancy = owner.IsValid() ? owner.TryGetComponent<BuoyancyComponent>() : nullptr;
 				if (buoyancy != nullptr && !checked.Target->FindEntityByID(buoyancy->Water).IsValid())
 				{
-					const UUID water = buoyancy->Water;
-					const std::vector<const IslandWorld*> lacking = SelectWorlds(checked.Worlds, [water](const IslandWorld& world)
-					{
-						return !world.Waters.contains(water);
-					});
+					const std::vector<const IslandWorld*> lacking = FindLackingWorlds(checked.Worlds, holdsWater(buoyancy->Water));
 					issue.Message += std::format("; of the worlds that name the island, {}", DescribeLackingWorlds(lacking, "it as a Water"));
 				}
 				DiagnosticSite site;

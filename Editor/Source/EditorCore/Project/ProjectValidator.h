@@ -172,10 +172,12 @@ namespace Engine {
 		// data prevents render illumination classification. Render lighting and spot-shadow warnings never have fixes.
 		// Docs/Decisions/0079-phase-11-setup-follow-ups.md decision 1 item 2: a scene that the SubScene anchors of other scenes
 		// or of prefabs name, an island, is checked with those worlds, read at each call as every scene is (each open scene's
-		// in-memory state, else its file): an entity reference the island does not hold, and a Buoyancy's Water, resolve against
-		// them (ENTITY_DANGLING_REFERENCE only where a world that names it lacks the entity, fixable only when none holds it,
-		// every world that names it is a readable scene and no file that may name an island is unreadable), and
-		// SCENE_NO_PRIMARY_CAMERA and AUDIO_NO_LISTENER are left out when every such world has a primary camera, or a listener
+		// in-memory state, else its file), by one rule for everything the island needs of them: a need is met when at least one
+		// of those worlds is known and every known world meets it; a prefab, or a file that cannot be read, is a world that is
+		// not known, which neither meets nor lacks it. An entity reference the island does not hold, and a Buoyancy's Water,
+		// resolve against them (ENTITY_DANGLING_REFERENCE otherwise, fixable only when no world holds the entity, every world
+		// that names the island is a readable scene and no file that may name an island is unreadable), and
+		// SCENE_NO_PRIMARY_CAMERA and AUDIO_NO_LISTENER are left out when the worlds have a primary camera, or a listener
 		// (SelectAudioListener), and otherwise name the worlds that lack one, never fixable.
 		[[nodiscard]] static Result<ValidationReport> Validate(const EditorContext& context, ValidationScope scope);
 
