@@ -168,6 +168,9 @@ namespace Engine {
 		// (SessionStatistics); 0 without a session.
 		uint32_t SubScenesLoaded = 0;
 		uint32_t SubSceneEntities = 0;
+		// M61 (Docs/Decisions/0082-m61-weather.md decision 3J; ADR 0060's phase 11 ledger: after M60's photos): the play
+		// session's ParticleWorld contacts in its last Particles phase (SessionStatistics); 0 without a session.
+		uint32_t ParticleCollisions = 0;
 	};
 
 	// Owned diagnostic copy of one displayed renderer's history, preserving both CPU and delayed GPU identities.

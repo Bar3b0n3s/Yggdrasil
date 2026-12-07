@@ -120,6 +120,13 @@ namespace Engine {
 		// SelectionMask programs' (Renderer/ShadowPass.h, Renderer/SelectionPass.h), so Common/Wind.slang declares one register.
 		// The Terrain program declares it unread, since it shares the forward set.
 		inline constexpr uint32_t WindConstantsRegister = 8;
+		// M61 (Docs/Decisions/0082-m61-weather.md decision 3F; ADR 0060's phase 11 ledger: after M59's b9, t23 to t27 and s3,
+		// taken from W61.1's first checkpoint so its merge renumbers nothing; t23 to t27 are a gap on its branch, legal as t4
+		// and t7 are): the view's WeatherConstants (Shared/WeatherConstants.h) and its precipitation occlusion map, which the
+		// surface functions' wetness reads and the Precipitation program draws with, in the forward set 0, the mesh prepass and
+		// picking set 0 and the terrain prepass's view layout alike; the Water program declares them unread. Bound from W61.2.
+		inline constexpr uint32_t WeatherConstantsRegister = 10;
+		inline constexpr uint32_t PrecipitationOcclusionRegister = 28;
 		inline constexpr uint32_t LinearClampRegister = 0;
 		inline constexpr uint32_t ShadowCompareRegister = 1;
 		inline constexpr uint32_t AnisoWrapRegister = 2;

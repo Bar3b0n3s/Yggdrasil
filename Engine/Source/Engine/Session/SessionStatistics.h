@@ -30,6 +30,9 @@ namespace Engine {
 		// entities their placements created (PlaySession::GetSubScenes).
 		uint32_t SubScenesLoaded = 0;
 		uint32_t SubSceneEntities = 0;
+		// M61 (Docs/Decisions/0082-m61-weather.md decision 3J): the ParticleWorld contacts of the last Particles phase
+		// (ParticleSystemStats::Collisions).
+		uint32_t ParticleCollisions = 0;
 	};
 
 	// The counters of `session` now. Main thread; reads only.

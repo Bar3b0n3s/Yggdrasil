@@ -395,6 +395,8 @@ namespace Engine {
 			// M52 (Docs/Decisions/0071-m52-camera-targets-and-render-layers.md decision 3K): no UI, so no texture view; every face
 			// keeps the source camera's LayerMask (a bake's, its scene's primary camera's: LightingBake.cpp).
 			snapshot.TextureViews.clear();
+			// M61 (Docs/Decisions/0082-m61-weather.md decision 3D): no precipitation and no wetness, so a bake is dry.
+			snapshot.Weather = {};
 			return snapshot;
 		}
 

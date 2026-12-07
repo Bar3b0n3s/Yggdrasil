@@ -105,8 +105,8 @@ namespace Engine {
 	// mask its island inherits, no entity of `viewScene` and no entity of a cell joined before it (ids are unique only within a
 	// scene: a scene saved as a copy keeps its ids); a cell already in the set is not added twice. Every other cell is copied
 	// as dynamic items, as above. Never its point and spot lights, cameras, texts, UI, sprites, tilemaps, particles, probes,
-	// icons or annotations. A scene that lends its settings gives the view its Environment, PostProcess, Fog, Sky and Wind,
-	// each where `viewScene` has no effectively enabled component of the kind, its directional lights where it has no
+	// icons or annotations. A scene that lends its settings gives the view its Environment, PostProcess, Fog, Sky, Wind and
+	// (M61) Weather, each where `viewScene` has no effectively enabled component of the kind, its directional lights where it has no
 	// DirectionalLight, and its Waters unless it has its own Ocean (an effectively enabled Water whose Shape is Ocean, which
 	// placement leaves out of an island, decision 3D): placed (the lights, the moon and the wind turned, the environment's
 	// rotation turned by the placement's yaw, the fog's base raised by its height), salted and not pickable. The merged static

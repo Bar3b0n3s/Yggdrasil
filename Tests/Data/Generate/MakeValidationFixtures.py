@@ -93,11 +93,12 @@ COMPONENT_ORDER = [
     "BoxCollider2D", "CircleCollider2D", "PolygonCollider2D", "TilemapCollider", "UiCanvas", "UiRect", "UiRotation",
     "UiMask", "UiImage", "UiRawImage", "UiText", "UiLayout", "UiLayoutElement", "UiButton", "UiToggle", "UiSlider",
     "UiScrollView", "UiTextInput",
-    "Animator", "SkinnedMesh", "BoneAttachment", "AnimatorIk", "ParticleEmitter", "ParticleLook", "IrradianceVolume",
+    "Animator", "SkinnedMesh", "BoneAttachment", "AnimatorIk", "ParticleEmitter", "ParticleLook", "ParticleWorld",
+    "IrradianceVolume",
     "ReflectionProbe", "PlanarReflection", "Terrain", "TerrainCollider", "Foliage", "MaterialParameters", "Fog",
     "Navigation", "NavModifier", "NavLink",
     "HingeJoint", "SliderJoint", "DistanceJoint", "FixedJoint", "WheeledVehicle", "VehicleWheel", "RenderDistance",
-    "Wind", "Water", "Buoyancy", "ValidatorTarget",
+    "Wind", "Water", "Buoyancy", "Weather", "ValidatorTarget",
     "ValidatorFollower",
 ]
 
@@ -1269,6 +1270,17 @@ return Script.Define("Jumper", Jumper)
                   meta("3a7e00000000001c", "Heightfield", "Heightfield"))
     item.entities.append(entity("e000000000000003", "Island", {
         "Transform": transform(), "Terrain": {"Heightfield": "3a7e00000000001c", "Layers": [{}, {"Surface": "rock"}]}}))
+
+    # M61 (Docs/Decisions/0082-m61-weather.md decision 3H): a ParticleWorld whose SubEmitter names its own entity, and
+    # one whose SubEmitter holds no ParticleEmitter: neither sub-emits anything.
+    item = fixture("PARTICLE_SUBEMITTER_INVALID")
+    item.entities.append(entity("e000000000000003", "Spray", {
+        "Transform": transform(), "ParticleEmitter": {},
+        "ParticleWorld": {"SubEmitter": "e000000000000003"}}))
+    item.entities.append(entity("e000000000000004", "Rain", {
+        "Transform": transform(), "ParticleEmitter": {},
+        "ParticleWorld": {"SubEmitter": "e000000000000005"}}))
+    item.entities.append(entity("e000000000000005", "Rock", {"Transform": transform()}))
 
     return fixtures
 

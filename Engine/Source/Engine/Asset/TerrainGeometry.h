@@ -28,7 +28,8 @@
 //     the cells. A hole triangle has no surface: nothing is drawn or collides there, and the queries find nothing.
 //
 // Frozen by the M26 contract C26.1; stream T-A implements it. M54 adds the hole rule (TerrainHoles, IsTerrainTriangleHole,
-// the queries' holes argument) and FindTerrainSurfaceCell, reviewed as a change to a frozen interface.
+// the queries' holes argument) and FindTerrainSurfaceCell, reviewed as a change to a frozen interface; M61 adds
+// SampleValidatedTerrainSurface the same way (Docs/Decisions/0082-m61-weather.md, the W61.1 record).
 
 namespace Engine {
 
@@ -74,5 +75,19 @@ namespace Engine {
 	// height. Pure; IEEE-exact operations and sqrt only.
 	[[nodiscard]] std::optional<glm::vec3> SampleTerrainNormal(const HeightfieldData& heightfield, const TerrainExtent& extent, glm::vec2 localXZ,
 		TerrainHoles holes = TerrainHoles::Respect);
+
+	// M61 (Docs/Decisions/0082-m61-weather.md decision 3B): the local surface under a point, height and unit normal.
+	struct TerrainSurfaceSample
+	{
+		float Height = 0.0f;
+		glm::vec3 Normal = glm::vec3(0.0f, 1.0f, 0.0f);
+	};
+
+	// M61: SampleTerrainHeight and SampleTerrainNormal at once, bit for bit, for a heightfield the caller has checked with
+	// ValidateHeightfieldData, which this does not repeat (its scan of the holes costs a sample of a holed field its whole
+	// size): a ParticleWorld samples a terrain per particle per step. Nullopt where SampleTerrainHeight is, for a valid
+	// heightfield. Pure; IEEE-exact operations and sqrt only.
+	[[nodiscard]] std::optional<TerrainSurfaceSample> SampleValidatedTerrainSurface(const HeightfieldData& heightfield, const TerrainExtent& extent,
+		glm::vec2 localXZ, TerrainHoles holes = TerrainHoles::Respect);
 
 }

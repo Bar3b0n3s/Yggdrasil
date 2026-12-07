@@ -36,6 +36,7 @@
 #include "Engine/Scene/Components/TilemapRendererComponent.h"
 #include "Engine/Scene/Components/UiRawImageComponent.h"
 #include "Engine/Scene/Components/WaterComponent.h"
+#include "Engine/Scene/Components/WeatherComponent.h"
 #include "Engine/Scene/Components/WindComponent.h"
 #include "Engine/Scene/Entity.h"
 #include "Engine/Scene/ParticleSimulation.h"
@@ -51,6 +52,7 @@
 #include "Engine/Scene/UiExtraction.h"
 #include "Engine/Scene/UiLayout.h"
 #include "Engine/Scene/WaterQueries.h"
+#include "Engine/Scene/Weather.h"
 #include "Engine/Scene/Wind.h"
 
 #include <glm/gtc/quaternion.hpp>
@@ -257,6 +259,9 @@ namespace Engine {
 				item.Alignment = Utils::ToRenderParticleAlignment(look->Alignment);
 				item.VelocityStretch = look->VelocityStretch;
 				item.SoftDistance = look->SoftDistance;
+				// M61 (Docs/Decisions/0082-m61-weather.md decision 3C): a Lit look's emitter carries its lighting.
+				item.Lit = look->Lighting == ParticleLighting::Lit;
+				item.Anisotropy = look->Anisotropy;
 				if (look->Alignment == ParticleAlignment::Flat)
 				{
 					item.PlaneRight = Utils::NormalizeAxisOr(glm::vec3(emitterWorld[0]), glm::vec3(0.0f));
@@ -264,6 +269,34 @@ namespace Engine {
 				}
 			}
 			snapshot.ParticleEmitters.push_back(item);
+		}
+
+		// M61 (Docs/Decisions/0082-m61-weather.md decision 3G): the snapshot's Weather from `weather` on `entity` at `time`.
+		static RenderWeather MakeRenderWeather(const WeatherComponent& weather, UUID entity, double time)
+		{
+			RenderPrecipitation precipitation = RenderPrecipitation::None;
+			switch (weather.Precipitation)
+			{
+				case WeatherPrecipitation::None: precipitation = RenderPrecipitation::None; break;
+				case WeatherPrecipitation::Rain: precipitation = RenderPrecipitation::Rain; break;
+				case WeatherPrecipitation::Snow: precipitation = RenderPrecipitation::Snow; break;
+			}
+			return RenderWeather{
+				.Enabled = true,
+				.Precipitation = precipitation,
+				.Rate = weather.Rate,
+				.Area = weather.Area,
+				.FallSpeed = weather.FallSpeed,
+				.DropLength = weather.DropLength,
+				.DropWidth = weather.DropWidth,
+				.Color = weather.Color,
+				.Splashes = weather.Splashes,
+				.SplashSize = weather.SplashSize,
+				.Wetness = weather.Wetness,
+				.Seed = weather.Seed,
+				.Time = time,
+				.Entity = entity,
+			};
 		}
 
 		static RenderProjection ToRenderProjection(ProjectionType projection)
@@ -1254,6 +1287,10 @@ namespace Engine {
 		{
 			snapshot.Wind = RenderWind{ .Enabled = true, .Direction = wind->Direction, .Strength = wind->Strength, .GustStrength = wind->GustStrength, .GustFrequency = wind->GustFrequency, .Turbulence = wind->Turbulence, .Time = request.SimulationTime };
 		}
+		// M61 (Docs/Decisions/0082-m61-weather.md decision 3G; ADR 0060's phase 11 ledger: after the Wind): the scene's
+		// effectively enabled Weather at the request's time.
+		if (const SceneWeather weather = FindSceneWeather(scene); weather.Weather != nullptr)
+			snapshot.Weather = Utils::MakeRenderWeather(*weather.Weather, weather.Entity, request.SimulationTime);
 		// M49 (Docs/Decisions/0068-m49-scatter.md decision 3E; phase 9's ledger: after M46's Wind): the scatters, in canonical
 		// order, each at its entity's rendered world matrix.
 		Utils::AppendFoliageItems(scene, request, snapshot);

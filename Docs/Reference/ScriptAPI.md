@@ -3450,7 +3450,7 @@ All modes; Runtime|Test; pure/read.
 
 ### Entity.GetComponent
 
-`((self: Entity, name: "Transform") -> Transform?) & ((self: Entity, name: "Static") -> Static?) & ((self: Entity, name: "SubScene") -> SubScene?) & ((self: Entity, name: "MeshRenderer") -> MeshRenderer?) & ((self: Entity, name: "Camera") -> Camera?) & ((self: Entity, name: "CameraTarget") -> CameraTarget?) & ((self: Entity, name: "CameraLayers") -> CameraLayers?) & ((self: Entity, name: "RenderLayer") -> RenderLayer?) & ((self: Entity, name: "DirectionalLight") -> DirectionalLight?) & ((self: Entity, name: "PointLight") -> PointLight?) & ((self: Entity, name: "SpotLight") -> SpotLight?) & ((self: Entity, name: "Environment") -> Environment?) & ((self: Entity, name: "Sky") -> Sky?) & ((self: Entity, name: "PostProcess") -> PostProcess?) & ((self: Entity, name: "Text") -> Text?) & ((self: Entity, name: "RigidBody") -> RigidBody?) & ((self: Entity, name: "BoxCollider") -> BoxCollider?) & ((self: Entity, name: "SphereCollider") -> SphereCollider?) & ((self: Entity, name: "CapsuleCollider") -> CapsuleCollider?) & ((self: Entity, name: "MeshCollider") -> MeshCollider?) & ((self: Entity, name: "CharacterController") -> CharacterController?) & ((self: Entity, name: "ColliderSurface") -> ColliderSurface?) & ((self: Entity, name: "MassProperties") -> MassProperties?) & ((self: Entity, name: "AudioSource") -> AudioSource?) & ((self: Entity, name: "AudioListener") -> AudioListener?) & ((self: Entity, name: "AudioSourceEffects") -> AudioSourceEffects?) & ((self: Entity, name: "AudioReverbZone") -> AudioReverbZone?) & ((self: Entity, name: "Script") -> Script?) & ((self: Entity, name: "SpriteRenderer") -> SpriteRenderer?) & ((self: Entity, name: "SpriteAnimator") -> SpriteAnimator?) & ((self: Entity, name: "PixelPerfectCamera") -> PixelPerfectCamera?) & ((self: Entity, name: "Light2D") -> Light2D?) & ((self: Entity, name: "TilemapRenderer") -> TilemapRenderer?) & ((self: Entity, name: "RigidBody2D") -> RigidBody2D?) & ((self: Entity, name: "BoxCollider2D") -> BoxCollider2D?) & ((self: Entity, name: "CircleCollider2D") -> CircleCollider2D?) & ((self: Entity, name: "PolygonCollider2D") -> PolygonCollider2D?) & ((self: Entity, name: "TilemapCollider") -> TilemapCollider?) & ((self: Entity, name: "UiCanvas") -> UiCanvas?) & ((self: Entity, name: "UiRect") -> UiRect?) & ((self: Entity, name: "UiRotation") -> UiRotation?) & ((self: Entity, name: "UiMask") -> UiMask?) & ((self: Entity, name: "UiImage") -> UiImage?) & ((self: Entity, name: "UiRawImage") -> UiRawImage?) & ((self: Entity, name: "UiText") -> UiText?) & ((self: Entity, name: "UiLayout") -> UiLayout?) & ((self: Entity, name: "UiLayoutElement") -> UiLayoutElement?) & ((self: Entity, name: "UiButton") -> UiButton?) & ((self: Entity, name: "UiToggle") -> UiToggle?) & ((self: Entity, name: "UiSlider") -> UiSlider?) & ((self: Entity, name: "UiScrollView") -> UiScrollView?) & ((self: Entity, name: "UiTextInput") -> UiTextInput?) & ((self: Entity, name: "Animator") -> Animator?) & ((self: Entity, name: "SkinnedMesh") -> SkinnedMesh?) & ((self: Entity, name: "BoneAttachment") -> BoneAttachment?) & ((self: Entity, name: "AnimatorIk") -> AnimatorIk?) & ((self: Entity, name: "ParticleEmitter") -> ParticleEmitter?) & ((self: Entity, name: "ParticleLook") -> ParticleLook?) & ((self: Entity, name: "IrradianceVolume") -> IrradianceVolume?) & ((self: Entity, name: "ReflectionProbe") -> ReflectionProbe?) & ((self: Entity, name: "PlanarReflection") -> PlanarReflection?) & ((self: Entity, name: "Terrain") -> Terrain?) & ((self: Entity, name: "TerrainCollider") -> TerrainCollider?) & ((self: Entity, name: "Foliage") -> Foliage?) & ((self: Entity, name: "MaterialParameters") -> MaterialParameters?) & ((self: Entity, name: "Fog") -> Fog?) & ((self: Entity, name: "HingeJoint") -> HingeJoint?) & ((self: Entity, name: "SliderJoint") -> SliderJoint?) & ((self: Entity, name: "DistanceJoint") -> DistanceJoint?) & ((self: Entity, name: "FixedJoint") -> FixedJoint?) & ((self: Entity, name: "WheeledVehicle") -> WheeledVehicle?) & ((self: Entity, name: "VehicleWheel") -> VehicleWheel?) & ((self: Entity, name: "RenderDistance") -> RenderDistance?) & ((self: Entity, name: "Wind") -> Wind?) & ((self: Entity, name: "Water") -> Water?) & ((self: Entity, name: "Buoyancy") -> Buoyancy?)`
+`((self: Entity, name: "Transform") -> Transform?) & ((self: Entity, name: "Static") -> Static?) & ((self: Entity, name: "SubScene") -> SubScene?) & ((self: Entity, name: "MeshRenderer") -> MeshRenderer?) & ((self: Entity, name: "Camera") -> Camera?) & ((self: Entity, name: "CameraTarget") -> CameraTarget?) & ((self: Entity, name: "CameraLayers") -> CameraLayers?) & ((self: Entity, name: "RenderLayer") -> RenderLayer?) & ((self: Entity, name: "DirectionalLight") -> DirectionalLight?) & ((self: Entity, name: "PointLight") -> PointLight?) & ((self: Entity, name: "SpotLight") -> SpotLight?) & ((self: Entity, name: "Environment") -> Environment?) & ((self: Entity, name: "Sky") -> Sky?) & ((self: Entity, name: "PostProcess") -> PostProcess?) & ((self: Entity, name: "Text") -> Text?) & ((self: Entity, name: "RigidBody") -> RigidBody?) & ((self: Entity, name: "BoxCollider") -> BoxCollider?) & ((self: Entity, name: "SphereCollider") -> SphereCollider?) & ((self: Entity, name: "CapsuleCollider") -> CapsuleCollider?) & ((self: Entity, name: "MeshCollider") -> MeshCollider?) & ((self: Entity, name: "CharacterController") -> CharacterController?) & ((self: Entity, name: "ColliderSurface") -> ColliderSurface?) & ((self: Entity, name: "MassProperties") -> MassProperties?) & ((self: Entity, name: "AudioSource") -> AudioSource?) & ((self: Entity, name: "AudioListener") -> AudioListener?) & ((self: Entity, name: "AudioSourceEffects") -> AudioSourceEffects?) & ((self: Entity, name: "AudioReverbZone") -> AudioReverbZone?) & ((self: Entity, name: "Script") -> Script?) & ((self: Entity, name: "SpriteRenderer") -> SpriteRenderer?) & ((self: Entity, name: "SpriteAnimator") -> SpriteAnimator?) & ((self: Entity, name: "PixelPerfectCamera") -> PixelPerfectCamera?) & ((self: Entity, name: "Light2D") -> Light2D?) & ((self: Entity, name: "TilemapRenderer") -> TilemapRenderer?) & ((self: Entity, name: "RigidBody2D") -> RigidBody2D?) & ((self: Entity, name: "BoxCollider2D") -> BoxCollider2D?) & ((self: Entity, name: "CircleCollider2D") -> CircleCollider2D?) & ((self: Entity, name: "PolygonCollider2D") -> PolygonCollider2D?) & ((self: Entity, name: "TilemapCollider") -> TilemapCollider?) & ((self: Entity, name: "UiCanvas") -> UiCanvas?) & ((self: Entity, name: "UiRect") -> UiRect?) & ((self: Entity, name: "UiRotation") -> UiRotation?) & ((self: Entity, name: "UiMask") -> UiMask?) & ((self: Entity, name: "UiImage") -> UiImage?) & ((self: Entity, name: "UiRawImage") -> UiRawImage?) & ((self: Entity, name: "UiText") -> UiText?) & ((self: Entity, name: "UiLayout") -> UiLayout?) & ((self: Entity, name: "UiLayoutElement") -> UiLayoutElement?) & ((self: Entity, name: "UiButton") -> UiButton?) & ((self: Entity, name: "UiToggle") -> UiToggle?) & ((self: Entity, name: "UiSlider") -> UiSlider?) & ((self: Entity, name: "UiScrollView") -> UiScrollView?) & ((self: Entity, name: "UiTextInput") -> UiTextInput?) & ((self: Entity, name: "Animator") -> Animator?) & ((self: Entity, name: "SkinnedMesh") -> SkinnedMesh?) & ((self: Entity, name: "BoneAttachment") -> BoneAttachment?) & ((self: Entity, name: "AnimatorIk") -> AnimatorIk?) & ((self: Entity, name: "ParticleEmitter") -> ParticleEmitter?) & ((self: Entity, name: "ParticleLook") -> ParticleLook?) & ((self: Entity, name: "ParticleWorld") -> ParticleWorld?) & ((self: Entity, name: "IrradianceVolume") -> IrradianceVolume?) & ((self: Entity, name: "ReflectionProbe") -> ReflectionProbe?) & ((self: Entity, name: "PlanarReflection") -> PlanarReflection?) & ((self: Entity, name: "Terrain") -> Terrain?) & ((self: Entity, name: "TerrainCollider") -> TerrainCollider?) & ((self: Entity, name: "Foliage") -> Foliage?) & ((self: Entity, name: "MaterialParameters") -> MaterialParameters?) & ((self: Entity, name: "Fog") -> Fog?) & ((self: Entity, name: "HingeJoint") -> HingeJoint?) & ((self: Entity, name: "SliderJoint") -> SliderJoint?) & ((self: Entity, name: "DistanceJoint") -> DistanceJoint?) & ((self: Entity, name: "FixedJoint") -> FixedJoint?) & ((self: Entity, name: "WheeledVehicle") -> WheeledVehicle?) & ((self: Entity, name: "VehicleWheel") -> VehicleWheel?) & ((self: Entity, name: "RenderDistance") -> RenderDistance?) & ((self: Entity, name: "Wind") -> Wind?) & ((self: Entity, name: "Water") -> Water?) & ((self: Entity, name: "Buoyancy") -> Buoyancy?) & ((self: Entity, name: "Weather") -> Weather?)`
 
 Get a component proxy, or nil when absent.
 
@@ -3621,6 +3621,14 @@ All modes; Runtime|Test; pure/read.
 `ParticleLook?`
 
 The entity's ParticleLook component, or nil when absent.
+
+All modes; Runtime|Test; pure/read.
+
+### Entity.ParticleWorld
+
+`ParticleWorld?`
+
+The entity's ParticleWorld component, or nil when absent.
 
 All modes; Runtime|Test; pure/read.
 
@@ -3981,6 +3989,14 @@ All modes; Runtime|Test; pure/read.
 `Water?`
 
 The entity's Water component, or nil when absent.
+
+All modes; Runtime|Test; pure/read.
+
+### Entity.Weather
+
+`Weather?`
+
+The entity's Weather component, or nil when absent.
 
 All modes; Runtime|Test; pure/read.
 
@@ -4952,6 +4968,14 @@ How each particle's quad is laid: facing the camera, along its velocity, or flat
 
 All modes; Runtime|Test; pure/read; setter mutates.
 
+### ParticleLook.Anisotropy
+
+`number`
+
+How a Lit particle scatters its lights: above 0 toward the eye (backlit spray glows), below 0 back toward the light, 0 evenly.
+
+All modes; Runtime|Test; pure/read; setter mutates.
+
 ### ParticleLook.BlendFrames
 
 `boolean`
@@ -5000,6 +5024,14 @@ Multiplies the particles' colour (not their opacity), so above 1 they are bright
 
 All modes; Runtime|Test; pure/read; setter mutates.
 
+### ParticleLook.Lighting
+
+`ParticleLighting`
+
+Whether the particles take the view's lights (Lit: the sun, its shadows, spot and point lights and the ambient light) or draw their colour as it is (Unlit, the default).
+
+All modes; Runtime|Test; pure/read; setter mutates.
+
 ### ParticleLook.SoftDistance
 
 `number`
@@ -5037,6 +5069,90 @@ All modes; Runtime|Test; pure/read; setter mutates.
 `number`
 
 With Velocity alignment, the quad's length is its size plus its speed across the view times this, in seconds.
+
+All modes; Runtime|Test; pure/read; setter mutates.
+
+## ParticleWorld
+
+How the entity's ParticleEmitter's particles meet the world: collision with terrains, water and a plane (never meshes), bounce, sub-emitted particles at each contact and the scene wind. Presentation only, like the emitter.
+
+### ParticleWorld.Bounce
+
+`number`
+
+The share of a bouncing particle's speed into the ground that it keeps away from it, along the ground's normal.
+
+All modes; Runtime|Test; pure/read; setter mutates.
+
+### ParticleWorld.CollidePlane
+
+`boolean`
+
+Whether particles reach the horizontal plane at PlaneHeight.
+
+All modes; Runtime|Test; pure/read; setter mutates.
+
+### ParticleWorld.CollideTerrain
+
+`boolean`
+
+Whether particles reach the surface of every enabled Terrain (its holes let them through).
+
+All modes; Runtime|Test; pure/read; setter mutates.
+
+### ParticleWorld.CollideWater
+
+`boolean`
+
+Whether particles reach the surface of the water that holds them.
+
+All modes; Runtime|Test; pure/read; setter mutates.
+
+### ParticleWorld.Friction
+
+`number`
+
+The share of a bouncing particle's speed along the ground that the contact takes away.
+
+All modes; Runtime|Test; pure/read; setter mutates.
+
+### ParticleWorld.PlaneHeight
+
+`number`
+
+The world height of the plane CollidePlane enables, in metres.
+
+All modes; Runtime|Test; pure/read; setter mutates.
+
+### ParticleWorld.Response
+
+`ParticleCollisionResponse`
+
+Whether a particle that reaches the ground dies or bounces.
+
+All modes; Runtime|Test; pure/read; setter mutates.
+
+### ParticleWorld.SubEmitCount
+
+`number`
+
+The particles each contact sub-emits.
+
+All modes; Runtime|Test; pure/read; setter mutates.
+
+### ParticleWorld.SubEmitter
+
+`Entity?`
+
+An entity with a ParticleEmitter that spawns SubEmitCount particles at each contact, at the tick after it; null: none.
+
+All modes; Runtime|Test; pure/read; setter mutates.
+
+### ParticleWorld.WindInfluence
+
+`number`
+
+How quickly the scene Wind carries the particles: the share per second of the difference between their horizontal velocity and the wind's that they take; 0 ignores the wind.
 
 All modes; Runtime|Test; pure/read; setter mutates.
 
@@ -8424,6 +8540,98 @@ At most eight Gerstner waves summed over the base; empty is a calm surface.
 
 All modes; Runtime|Test; pure/read; setter mutates.
 
+## Weather
+
+The scene's rain or snow round the camera, which stops at what casts a shadow and at terrains, and its wetness, which darkens and glosses the surfaces open to the sky (one per scene). Presentation only.
+
+### Weather.Area
+
+`number`
+
+The half side of the box of drops round the camera, in metres.
+
+All modes; Runtime|Test; pure/read; setter mutates.
+
+### Weather.Color
+
+`Color`
+
+The linear colour of the drops and splashes, lit by the view's lights, with their opacity in the fourth component.
+
+All modes; Runtime|Test; pure/read; setter mutates.
+
+### Weather.DropLength
+
+`number`
+
+The length of a rain streak, in metres; snow ignores it.
+
+All modes; Runtime|Test; pure/read; setter mutates.
+
+### Weather.DropWidth
+
+`number`
+
+The width of a rain streak or the diameter of a snow flake, in metres.
+
+All modes; Runtime|Test; pure/read; setter mutates.
+
+### Weather.FallSpeed
+
+`number`
+
+How fast the drops fall, in metres per second: rain about 9, snow about 1.
+
+All modes; Runtime|Test; pure/read; setter mutates.
+
+### Weather.Precipitation
+
+`WeatherPrecipitation`
+
+What falls: nothing, rain or snow.
+
+All modes; Runtime|Test; pure/read; setter mutates.
+
+### Weather.Rate
+
+`number`
+
+The share of the most drops (65,536) that fall round the camera, from none (0) to all (1).
+
+All modes; Runtime|Test; pure/read; setter mutates.
+
+### Weather.Seed
+
+`number`
+
+Seeds where the drops and splashes fall, so a capture at one time is the same in every build.
+
+All modes; Runtime|Test; pure/read; setter mutates.
+
+### Weather.SplashSize
+
+`number`
+
+The width of a splash's crown, in metres.
+
+All modes; Runtime|Test; pure/read; setter mutates.
+
+### Weather.Splashes
+
+`boolean`
+
+Whether rain splashes on the tops it lands on.
+
+All modes; Runtime|Test; pure/read; setter mutates.
+
+### Weather.Wetness
+
+`number`
+
+How wet the surfaces facing up and open to the sky are, from dry (0) to soaked (1): they darken and gloss. Ramp it with the rain.
+
+All modes; Runtime|Test; pure/read; setter mutates.
+
 ## WheeledVehicle
 
 Makes the entity's Dynamic RigidBody a wheeled vehicle, driven by an engine through a transmission and differentials on the VehicleWheel entities below it; scripts or graphs set its Throttle, Steering, Brake and HandBrake every tick.
@@ -9684,6 +9892,14 @@ How a particle's colour reaches the image.
 
 - `Additive`: Added to the image (colour times alpha): glows, sparks and fire, in any order.
 
+## ParticleCollisionResponse
+
+What a ParticleWorld does to a particle that reaches the ground.
+
+- `Kill`: The particle dies at once.
+
+- `Bounce`: The particle is put on the surface, its velocity reflected about the ground's normal by Bounce and Friction.
+
 ## ParticleEmitterShape (enum)
 
 Where a ParticleEmitter's new particles start and which way they move.
@@ -9703,6 +9919,14 @@ Which frame of a ParticleLook's flipbook range a particle shows.
 - `OverLife`: The range played over the particle's life, FrameCycles times.
 
 - `Random`: One frame of the range picked per particle at its birth and held.
+
+## ParticleLighting
+
+Whether a ParticleLook's particles take the view's lights.
+
+- `Unlit`: Drawn in their colour as it is, as bright at night as at noon.
+
+- `Lit`: Lit at their corners by the sun, its shadows, spot and point lights and the ambient light, through Anisotropy's phase.
 
 ## ParticleSimulationSpace
 
@@ -10221,6 +10445,16 @@ What a Water covers.
 - `Ocean`: An unbounded sea: all of X and Z and everything below its surface; one a scene.
 
 - `Rectangle`: A bounded water (a pool, a canal, a cave lake): Size along the entity's local X and Z centred on it, from Depth below its base to Headroom above it.
+
+## WeatherPrecipitation (enum)
+
+What a Weather lets fall round the camera.
+
+- `None`: Nothing falls; Wetness still wets the surfaces.
+
+- `Rain`: Streaks DropLength long that splash where they land.
+
+- `Snow`: Soft flakes DropWidth wide that sway as they fall, without splashes.
 
 ## WorldPauseSounds
 

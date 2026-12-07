@@ -1,14 +1,23 @@
 #pragma once
 
+#include "Engine/Asset/Asset.h"
+#include "Engine/Asset/HeightfieldData.h"
+#include "Engine/Asset/TerrainGeometry.h"
+#include "Engine/Core/Aabb.h"
 #include "Engine/Core/Base.h"
 #include "Engine/Core/Random.h"
 #include "Engine/Core/UUID.h"
 #include "Engine/Scene/Components/ParticleEmitterComponent.h"
 #include "Engine/Scene/Components/ParticleLookComponent.h"
+#include "Engine/Scene/Components/ParticleWorldComponent.h"
+#include "Engine/Scene/Components/WindComponent.h"
+#include "Engine/Scene/WaterQueries.h"
 
 #include <glm/glm.hpp>
 
 #include <cstdint>
+#include <limits>
+#include <optional>
 #include <vector>
 
 // The particle simulation of one emitter (M26, C26.1, C-PART; Docs/Decisions/0037-m26-contract.md decision 5), ECS-agnostic:
@@ -42,6 +51,23 @@
 // radians), its spin (uniform in Spin, radians per second) and its FrameDraw (uniform in [0, 1)); without a look all three
 // are 0 and LookGenerator is not drawn, so the first stream, and with it every particle's motion, is the same with a look or
 // without. Every new particle takes Serial = Emitted, which then increases. The first step taken with a look sets HasLook.
+//
+// M61 (Docs/Decisions/0082-m61-weather.md decision 3B): a step may take the world its particles meet (ParticleStepWorld):
+//   - in step 1, with the entity's ParticleWorld, after the drag and before the move, each particle's horizontal velocity
+//     takes min(1, WindInfluence * dt) of its difference from the scene Wind at its world position at the step's world time
+//     (SampleWind; nothing without a Wind or at WindInfluence 0); after the move, a particle still alive is tested against
+//     the ground at its world X and Z (ParticleWorldComponent.h's rule; FindParticleGround): one below it is a contact,
+//     appended to the step's Contacts as the point on the surface, and is removed (Kill, the survivors keeping their order)
+//     or put on the surface with its velocity reflected (Bounce: Bounce times its part into the ground's normal, 1 - Friction
+//     times its part across it; a particle already moving away from the ground keeps its velocity). A Local emitter's
+//     particles are tested and blown in world space through the emitter's world matrix at the step (and nothing when that
+//     matrix has no inverse);
+//   - in step 2, after the queued emits, the positioned emits a contact queued on the state at a tick before the step's
+//     (PositionedEmits), in order: each spawns its Count particles as any emit does (the same draws, the cap and Capped),
+//     each placed at its point: a World emitter's as if its world matrix's translation were the point (so its shape's
+//     offset and direction keep the emitter's rotation), a Local emitter's at the point taken into its space plus the
+//     shape's offset. Those of the step's tick or later wait.
+// Without a ParticleStepWorld (or with no ParticleWorld in it) step 1 is M26's, and every positioned emit spawns.
 
 namespace Engine {
 
@@ -72,6 +98,17 @@ namespace Engine {
 		bool operator==(const Particle&) const = default;
 	};
 
+	// M61: one sub-emit a contact queued (ParticleEmitterState::PositionedEmits): Count particles at the world point Position,
+	// spawned at the first step after Tick.
+	struct ParticlePositionedEmit
+	{
+		glm::vec3 Position{ 0.0f };
+		uint64_t Tick = 0;
+		uint32_t Count = 0;
+
+		bool operator==(const ParticlePositionedEmit&) const = default;
+	};
+
 	// One emitter's live particles and its random stream: the runtime state ParticleStateComponent holds.
 	struct ParticleEmitterState
 	{
@@ -94,6 +131,55 @@ namespace Engine {
 		Random LookGenerator;
 		bool HasLook = false;
 		uint64_t Emitted = 0;
+		// M61 (Docs/Decisions/0082-m61-weather.md decision 3B): the particles another emitter's contacts queued here (its
+		// ParticleWorld's SubEmitter), in the order they were queued, each spawned at the state's first step after its tick.
+		std::vector<ParticlePositionedEmit> PositionedEmits{};
+	};
+
+	// M61: one Terrain a ParticleWorld meets, resolved once per Particles phase: its heightfield (checked with
+	// ValidateHeightfieldData), its extent, its world matrix, that matrix's inverse and its normal matrix (the inverse's
+	// transpose), and Bounds, the world box of its local box from (0, 0, 0) to (Size.x, HeightScale, Size.y).
+	struct ParticleWorldTerrain
+	{
+		AssetRef<HeightfieldData> Heightfield{};
+		TerrainExtent Extent{};
+		glm::mat4 World{ 1.0f };
+		glm::mat4 InverseWorld{ 1.0f };
+		glm::mat3 NormalMatrix{ 1.0f };
+		Aabb Bounds{};
+	};
+
+	// M61: what the ParticleWorlds of one Particles phase meet (ParticleSystem.h builds it): the effectively enabled Terrains
+	// whose heightfields load, in canonical order; the scene's waters (CollectSceneWaters) and WaterCrest, the highest any of
+	// their surfaces reaches (a base height plus its waves' amplitudes; no particle above it samples them); and the scene's
+	// Wind (FindSceneWind), if any.
+	struct ParticleWorldContext
+	{
+		std::vector<ParticleWorldTerrain> Terrains{};
+		SceneWaters Waters{};
+		double WaterCrest = -std::numeric_limits<double>::infinity();
+		std::optional<WindComponent> Wind{};
+	};
+
+	// M61: the ground FindParticleGround finds under a point: its world height and unit normal.
+	struct ParticleGround
+	{
+		float Height = 0.0f;
+		glm::vec3 Normal = glm::vec3(0.0f, 1.0f, 0.0f);
+	};
+
+	// M61: the world one step of an emitter meets, and what the step reports. In: Tick, the step's tick (the positioned emits
+	// queued at an earlier one spawn; the default spawns them all); World, the entity's ParticleWorld or null; Context, the
+	// phase's (required with World); Time, the step's world time in seconds. Out, appended by the step: Contacts, each
+	// contact's point on the ground, in particle order; SubEmitted, the particles spawned from positioned emits.
+	struct ParticleStepWorld
+	{
+		uint64_t Tick = std::numeric_limits<uint64_t>::max();
+		const ParticleWorldComponent* World = nullptr;
+		const ParticleWorldContext* Context = nullptr;
+		double Time = 0.0;
+		std::vector<glm::vec3> Contacts{};
+		uint32_t SubEmitted = 0;
 	};
 
 	// The emitter's random seed: XXH64 (seed 0) over the entity's UUID and `seed` (ParticleEmitter.Seed), both as
@@ -105,7 +191,16 @@ namespace Engine {
 	// world matrix at the step), with the entity's ParticleLook `look` or null (M33), as the file comment states. Pure apart
 	// from `state`; deterministic in every configuration.
 	void StepParticleEmitter(const ParticleEmitterComponent& emitter, const glm::mat4& emitterWorld, float deltaTime, ParticleEmitterState& state,
-		const ParticleLookComponent* look = nullptr);
+		const ParticleLookComponent* look = nullptr, ParticleStepWorld* world = nullptr);
+
+	// M61: the ground of `particleWorld` under the world point at `time` seconds of world time: the highest of its enabled
+	// grounds at the point's X and Z (ParticleWorldComponent.h): a terrain of `context` whose Bounds hold the point's X and Z
+	// and reach its height, sampled with SampleValidatedTerrainSurface (holes respected) in its local space and carried back by
+	// its world matrix; the water that holds the point (SampleSceneWater), for a point no higher than WaterCrest; the plane at
+	// PlaneHeight. Terrains first in their order, then the water, then the plane, a later one taken only when strictly higher.
+	// Nullopt where none is. Pure; IEEE-exact operations and sqrt, and the water's double arithmetic.
+	[[nodiscard]] std::optional<ParticleGround> FindParticleGround(const ParticleWorldComponent& particleWorld, const ParticleWorldContext& context,
+		const glm::vec3& point, double time);
 
 	// ColorOverLife at `normalizedAge` (Age / Lifetime, clamped to [0, 1]): white and opaque without keys, held before the
 	// first key and after the last, linear between keys. Pure.
@@ -120,8 +215,9 @@ namespace Engine {
 	// CycleTime, Cycles, EmitAccumulator, PendingEmits (4 bytes each) and Steps (8 bytes), every value little-endian; then,
 	// only when HasLook (M33, decision 2), every live particle's Rotation, PreviousRotation, Spin and FrameDraw as the bits of
 	// their floats, in order, and LookGenerator's state (its four 64-bit words), so an emitter that never had a ParticleLook
-	// hashes exactly as before M33. Serial and Emitted are not hashed. Test.GetParticleDigest returns it as 16 hexadecimal
-	// digits. Pure.
+	// hashes exactly as before M33. Serial and Emitted are not hashed. M61: then, only when PositionedEmits is not empty, their
+	// count (8 bytes) and each one's Position (the bits of its floats), Tick (8 bytes) and Count (4 bytes), so a state without
+	// them hashes exactly as before M61. Test.GetParticleDigest returns it as 16 hexadecimal digits. Pure.
 	[[nodiscard]] uint64_t ComputeParticleDigest(const ParticleEmitterState& state);
 
 }

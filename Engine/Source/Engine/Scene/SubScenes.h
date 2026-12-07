@@ -33,8 +33,8 @@
 // children, in the document's root order, with their local transforms as written (an island is authored in world space under
 // an identity anchor, and the anchor's transform moves it as a parent's does). Every placed entity carries the runtime-only
 // SubSceneMemberTag, its roots marked Root. The scene settings are the world's (decision 3D, GetSubSceneSettingRule): the
-// island's UniquePerScene components (Environment, Sky, PostProcess, Fog, Navigation, Wind), an Ocean Water and a nested
-// SubScene are left out, and a Camera or AudioListener whose Primary is true is placed with Primary false, whatever the
+// island's UniquePerScene components (Environment, Sky, PostProcess, Fog, Navigation, Wind, M61's Weather), an Ocean Water
+// and a nested SubScene are left out, and a Camera or AudioListener whose Primary is true is placed with Primary false, whatever the
 // canonical or UUID order. A successful placement then disables the anchor's Proxy (when it names an entity of the scene that
 // is neither the anchor nor one of its ancestors, SUBSCENE_INVALID's case) and sets State to Loaded; its ActivationTick is the
 // caller's. A failure (a document the strict read refuses, a derived id already used, the entity cap) creates nothing and

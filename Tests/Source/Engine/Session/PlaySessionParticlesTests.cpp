@@ -8,6 +8,9 @@
 #include "Engine/Scene/Components/ParticleEmitterComponent.h"
 #include "Engine/Scene/Components/ParticleLookComponent.h"
 #include "Engine/Scene/Components/ParticleStateComponent.h"
+#include "Engine/Scene/Components/ParticleWorldComponent.h"
+#include "Engine/Scene/Components/WeatherComponent.h"
+#include "Engine/Scene/Components/WindComponent.h"
 #include "Engine/Scene/Entity.h"
 #include "Engine/Scene/ParticleSystem.h"
 #include "Engine/Scene/Scene.h"
@@ -147,6 +150,45 @@ namespace Engine {
 				}));
 				const uint64_t withParticles = (*session)->ComputeStateHash();
 				sparks.RemoveComponent<ParticleStateComponent>();
+				CHECK((*session)->ComputeStateHash() == withParticles);
+			}
+		}
+
+		// M61 (Docs/Decisions/0082-m61-weather.md decisions 3B and 6): a Weather is scene data that nothing steps, a Lit look's
+		// lighting reaches only the drawing, and a ParticleWorld's collisions, bounces, wind and sub-emits write only the runtime
+		// particle states: after 60 ticks of a rainy scene whose sparks bounce on a plane and sub-emit onto a splash emitter, the
+		// session's hash is the same with the particles as after they are removed, in Play and in Simulate.
+		TEST_CASE("PlaySession: weather, lit looks and particle collisions never change the state hash")
+		{
+			for (const PlayMode mode : { PlayMode::Play, PlayMode::Simulate })
+			{
+				CAPTURE(static_cast<int>(mode));
+				Test::SceneTestFixture fixture;
+				Scene& scene = fixture.GetScene();
+				static_cast<void>(Test::AddGround(scene));
+				scene.CreateEntity("Camera").AddComponent<CameraComponent>(CameraComponent{ .Primary = true });
+				scene.CreateEntity("Weather").AddComponent<WeatherComponent>(WeatherComponent{ .Precipitation = WeatherPrecipitation::Snow, .Wetness = 0.75f, .Seed = 9 });
+				scene.CreateEntity("Wind").AddComponent<WindComponent>();
+				Entity splash = scene.CreateEntity("Splash");
+				splash.AddComponent<ParticleEmitterComponent>(ParticleEmitterComponent{ .Playing = false, .Rate = 0.0f, .Burst = 0, .Seed = 4 });
+				Entity emitter = AddFallingEmitter(scene);
+				emitter.AddComponent<ParticleLookComponent>(ParticleLookComponent{ .Lighting = ParticleLighting::Lit, .Anisotropy = 0.6f });
+				emitter.AddComponent<ParticleWorldComponent>(ParticleWorldComponent{ .CollidePlane = true,
+					.PlaneHeight = 2.0f,
+					.Response = ParticleCollisionResponse::Bounce,
+					.SubEmitter = splash.GetUUID(),
+					.SubEmitCount = 2,
+					.WindInfluence = 2.0f });
+				Result<Scope<PlaySession>> session = Test::StartPhysicsSession(fixture, Test::MakePhysicsSessionSpecification(fixture, 42, mode));
+				REQUIRE_MESSAGE(session.has_value(), session.error().ToString());
+				Test::RunTicks(**session, 60);
+				Scene& played = (*session)->GetScene();
+				Entity splashes = played.FindEntityByPath("/Splash");
+				REQUIRE(splashes.HasComponent<ParticleStateComponent>());
+				CHECK_FALSE(splashes.GetComponent<ParticleStateComponent>().State.Particles.empty());
+				const uint64_t withParticles = (*session)->ComputeStateHash();
+				for (const char* path : { "/Splash", "/Box/Sparks" })
+					played.FindEntityByPath(path).RemoveComponent<ParticleStateComponent>();
 				CHECK((*session)->ComputeStateHash() == withParticles);
 			}
 		}

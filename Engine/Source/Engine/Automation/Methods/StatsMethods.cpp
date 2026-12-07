@@ -43,6 +43,8 @@ namespace Engine {
 			// M50: the loaded islands.
 			result.SubScenesLoaded = counters.SubScenesLoaded;
 			result.SubSceneEntities = counters.SubSceneEntities;
+			// M61: the last Particles phase's ParticleWorld contacts.
+			result.ParticleCollisions = counters.ParticleCollisions;
 		}
 		if (const PlaySession* session = context.GetPlaySession(); session != nullptr && session->GetScripts() != nullptr)
 		{
@@ -346,7 +348,10 @@ namespace Engine {
 				"SubScene anchors of the play scene whose island is Loaded (Application.GetStats' SubScenesLoaded); 0 without a session.")
 			.Field("subSceneEntities", &StatsGetResult::SubSceneEntities,
 				"Entities the loaded islands' placements created, counted at each placement (Application.GetStats' SubSceneEntities); 0 "
-				"without a session.");
+				"without a session.")
+			.Field("particleCollisions", &StatsGetResult::ParticleCollisions,
+				"Particles that reached the ground of their emitter's ParticleWorld (a terrain, the water or its plane) in the play session's "
+				"last Particles phase; 0 without a session.");
 	}
 
 	void RegisterStatsMethods(MethodRegistry& methods)

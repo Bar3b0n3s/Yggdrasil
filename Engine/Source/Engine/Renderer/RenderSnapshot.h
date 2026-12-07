@@ -62,8 +62,10 @@
 // M49's foliage item, the ledger's LayerMask rule) and the texture views (the bounds, RenderTextureViewPath,
 // TextureViewItem, TextureViews) last. M54 (Docs/Decisions/0074-m54-terrain-for-islands.md decision 3; ADR 0060's phase-10
 // ledger: M54 alone) added TerrainLayerItem::Triplanar and the TerrainItem's CastShadows, SplatMap2, ShadowLodOffset and
-// TriplanarSlope after its LayerMask. Additions are frozen-header changes reviewed by their contract owner; no member here
-// changes meaning.
+// TriplanarSlope after its LayerMask. M61 (Docs/Decisions/0082-m61-weather.md decisions 3C, 3D and 3G; ADR 0060's phase-11
+// ledger: after M59's members) added the weather (MaxPrecipitationDrops, MaxPrecipitationSplashes, RenderPrecipitation,
+// RenderWeather after RenderWind, Weather last) and ParticleEmitterItem's Lit and Anisotropy after its LayerMask. Additions
+// are frozen-header changes reviewed by their contract owner; no member here changes meaning.
 // A plain value type: copyable, movable, thread-compatible.
 //
 // Containers (M18, R-ARENA): the snapshot's own containers that grow with the scene (Meshes, Lights, Texts, PickTable,
@@ -740,6 +742,11 @@ namespace Engine {
 		float FrameCycles = 1.0f;
 		uint64_t Incarnation = 0;
 		uint32_t LayerMask = DefaultRenderLayerMask; // M52 (decision 3D): the emitter entity's render layer
+		// M61 (Docs/Decisions/0082-m61-weather.md decision 3C), appended, from the emitter's ParticleLook (false and 0 without
+		// one): whether the Particles pass lights its particles (ParticleLook's Lighting Lit) and Henyey-Greenstein's g of their
+		// phase (Anisotropy).
+		bool Lit = false;
+		float Anisotropy = 0.0f;
 	};
 
 	// One IrradianceVolume to light with (M26, C26.1, R-GI-PROBE; decision 16), from render extraction: every effectively
@@ -917,6 +924,45 @@ namespace Engine {
 		double Time = 0.0; // seconds
 
 		bool operator==(const RenderWind&) const = default;
+	};
+
+	// M61 (Docs/Decisions/0082-m61-weather.md decision 3D; ADR 0060's phase 11 ledger: after M46's RenderWind): the most drops
+	// a Weather draws (Rate 1) and the most splash slots (Rate 1, Rain with Splashes), the GPU path's counts (ADR 0060 decision
+	// 9), here so that Scene and Renderer share them.
+	inline constexpr uint32_t MaxPrecipitationDrops = 65536;
+	inline constexpr uint32_t MaxPrecipitationSplashes = 4096;
+
+	// M61: what a Weather lets fall (WeatherComponent::Precipitation).
+	enum class RenderPrecipitation : uint8_t
+	{
+		None,
+		Rain,
+		Snow
+	};
+
+	// M61 (decision 3G): the scene's Weather component (Scene/Components/WeatherComponent.h), from render extraction: the
+	// effectively enabled one (Scene/Weather.h's FindSceneWeather), its fields as they are with Enabled set, Time, the request's
+	// SimulationTime (the world clock's rendered time in play, 0 at edit time and in bakes), and its entity; Enabled false (the
+	// defaults) without one. The renderer turns it into the view's WeatherConstants (Shared/WeatherConstants.h), which the
+	// Precipitation pass draws, the PrecipitationOcclusion face is drawn for and the surface functions wet with.
+	struct RenderWeather
+	{
+		bool Enabled = false;
+		RenderPrecipitation Precipitation = RenderPrecipitation::Rain;
+		float Rate = 0.5f;
+		float Area = 25.0f;     // metres, the box's half side
+		float FallSpeed = 9.0f; // m/s
+		float DropLength = 0.4f;
+		float DropWidth = 0.01f;
+		glm::vec4 Color = glm::vec4(1.0f, 1.0f, 1.0f, 0.25f);
+		bool Splashes = true;
+		float SplashSize = 0.15f;
+		float Wetness = 0.0f;
+		uint32_t Seed = 0;
+		double Time = 0.0; // seconds
+		UUID Entity{};
+
+		bool operator==(const RenderWeather&) const = default;
 	};
 
 	// M47 (Docs/Decisions/0065-m47-water.md decision 3; phase 8's ledger: after M46's RenderWind): the most waves a water sums,
@@ -1150,6 +1196,10 @@ namespace Engine {
 		// (UiDrawItem::TextureView indexes it), in canonical order of the cameras, each once. The renderer renders the first
 		// four into images its Ui pass samples (Renderer/TextureViews.h); a camera nothing shows renders nothing.
 		std::pmr::vector<TextureViewItem> TextureViews{};
+		// M61 (Docs/Decisions/0082-m61-weather.md decision 3G; ADR 0060's phase 11 ledger: after M59's members): the scene's
+		// weather, which a Lit view with a camera outside the wireframe draws (its Precipitation pass and occlusion face) and wets
+		// its surfaces with; probe captures clear it, so a bake is dry.
+		RenderWeather Weather{};
 	};
 
 	// World ray through pixel centre (x + 0.5, y + 0.5), top-left origin, in Camera.ViewportWidth/Height: scene pixels (M18:

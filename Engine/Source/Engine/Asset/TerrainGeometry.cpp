@@ -43,10 +43,10 @@ namespace Engine {
 
 		// The cell under (localX, localZ), or nullopt outside the terrain, for an extent that is not positive and finite or for
 		// a heightfield that fails ValidateHeightfieldData.
-		[[nodiscard]] static std::optional<TerrainCellPoint> FindTerrainCell(const HeightfieldData& heightfield, const TerrainExtent& extent, glm::vec2 localXZ)
+		// M61: the same for a heightfield the caller has validated (SampleValidatedTerrainSurface), without checking it again.
+		[[nodiscard]] static std::optional<TerrainCellPoint> FindValidatedTerrainCell(const HeightfieldData& heightfield, const TerrainExtent& extent,
+			glm::vec2 localXZ)
 		{
-			if (!ValidateHeightfieldData(heightfield).has_value())
-				return std::nullopt;
 			if (!(extent.Size.x > 0.0f) || !(extent.Size.y > 0.0f) || !std::isfinite(extent.Size.x) || !std::isfinite(extent.Size.y))
 				return std::nullopt;
 			// Written so a NaN coordinate fails the test: the edges are inside.
@@ -57,6 +57,13 @@ namespace Engine {
 			FindCell(localXZ.x, extent.Size.x, cells, point.X, point.FractionX);
 			FindCell(localXZ.y, extent.Size.y, cells, point.Z, point.FractionZ);
 			return point;
+		}
+
+		[[nodiscard]] static std::optional<TerrainCellPoint> FindTerrainCell(const HeightfieldData& heightfield, const TerrainExtent& extent, glm::vec2 localXZ)
+		{
+			if (!ValidateHeightfieldData(heightfield).has_value())
+				return std::nullopt;
+			return FindValidatedTerrainCell(heightfield, extent, localXZ);
 		}
 
 		// M54: whether the triangle under `point` is a hole, unless `holes` ignores them.
@@ -99,26 +106,77 @@ namespace Engine {
 		return glm::uvec2(point->X, point->Z);
 	}
 
+	namespace Utils {
+
+		// The height of the triangle under `point` (SampleTerrainHeight's arithmetic).
+		[[nodiscard]] static float ComputeCellHeight(const HeightfieldData& heightfield, const TerrainExtent& extent, const TerrainCellPoint& point)
+		{
+			const uint32_t x = point.X;
+			const uint32_t z = point.Z;
+			const float fx = point.FractionX;
+			const float fz = point.FractionZ;
+			const float corner = GetSampleHeight(heightfield, extent, x, z);
+			const float diagonal = GetSampleHeight(heightfield, extent, x + 1, z + 1);
+			if (fz >= fx)
+			{
+				// The triangle (x, z), (x, z + 1), (x + 1, z + 1): along +Z from the corner, then along +X to the diagonal's end.
+				const float side = GetSampleHeight(heightfield, extent, x, z + 1);
+				return corner + fz * (side - corner) + fx * (diagonal - side);
+			}
+			// The triangle (x, z), (x + 1, z + 1), (x + 1, z): along +X from the corner, then along +Z to the diagonal's end.
+			const float side = GetSampleHeight(heightfield, extent, x + 1, z);
+			return corner + fx * (side - corner) + fz * (diagonal - side);
+		}
+
+		// The unit normal of the triangle under `point` (SampleTerrainNormal's arithmetic).
+		[[nodiscard]] static glm::vec3 ComputeCellNormal(const HeightfieldData& heightfield, const TerrainExtent& extent, const TerrainCellPoint& point)
+		{
+			const uint32_t x = point.X;
+			const uint32_t z = point.Z;
+			const float cells = static_cast<float>(heightfield.Resolution - 1);
+			const float cellX = extent.Size.x / cells;
+			const float cellZ = extent.Size.y / cells;
+			const float corner = GetSampleHeight(heightfield, extent, x, z);
+			const float diagonal = GetSampleHeight(heightfield, extent, x + 1, z + 1);
+			// The triangle's rise across the cell along X and along Z (the same triangle SampleTerrainHeight picks).
+			float riseX = 0.0f;
+			float riseZ = 0.0f;
+			if (point.FractionZ >= point.FractionX)
+			{
+				const float side = GetSampleHeight(heightfield, extent, x, z + 1);
+				riseX = diagonal - side;
+				riseZ = side - corner;
+			}
+			else
+			{
+				const float side = GetSampleHeight(heightfield, extent, x + 1, z);
+				riseX = side - corner;
+				riseZ = diagonal - side;
+			}
+			// The plane's normal (-dh/dx, 1, -dh/dz) scaled by the cell's area, so no division by a rise: (-riseX cellZ, cellX
+			// cellZ, -riseZ cellX), then normalized.
+			const glm::vec3 normal(0.0f - riseX * cellZ, cellX * cellZ, 0.0f - riseZ * cellX);
+			const float length = std::sqrt(normal.x * normal.x + normal.y * normal.y + normal.z * normal.z);
+			return glm::vec3(normal.x / length, normal.y / length, normal.z / length);
+		}
+
+	}
+
 	std::optional<float> SampleTerrainHeight(const HeightfieldData& heightfield, const TerrainExtent& extent, glm::vec2 localXZ, TerrainHoles holes)
 	{
 		const std::optional<Utils::TerrainCellPoint> point = Utils::FindTerrainCell(heightfield, extent, localXZ);
 		if (!point.has_value() || Utils::IsPointInHole(heightfield, *point, holes))
 			return std::nullopt;
-		const uint32_t x = point->X;
-		const uint32_t z = point->Z;
-		const float fx = point->FractionX;
-		const float fz = point->FractionZ;
-		const float corner = Utils::GetSampleHeight(heightfield, extent, x, z);
-		const float diagonal = Utils::GetSampleHeight(heightfield, extent, x + 1, z + 1);
-		if (fz >= fx)
-		{
-			// The triangle (x, z), (x, z + 1), (x + 1, z + 1): along +Z from the corner, then along +X to the diagonal's end.
-			const float side = Utils::GetSampleHeight(heightfield, extent, x, z + 1);
-			return corner + fz * (side - corner) + fx * (diagonal - side);
-		}
-		// The triangle (x, z), (x + 1, z + 1), (x + 1, z): along +X from the corner, then along +Z to the diagonal's end.
-		const float side = Utils::GetSampleHeight(heightfield, extent, x + 1, z);
-		return corner + fx * (side - corner) + fz * (diagonal - side);
+		return Utils::ComputeCellHeight(heightfield, extent, *point);
+	}
+
+	std::optional<TerrainSurfaceSample> SampleValidatedTerrainSurface(const HeightfieldData& heightfield, const TerrainExtent& extent, glm::vec2 localXZ,
+		TerrainHoles holes)
+	{
+		const std::optional<Utils::TerrainCellPoint> point = Utils::FindValidatedTerrainCell(heightfield, extent, localXZ);
+		if (!point.has_value() || Utils::IsPointInHole(heightfield, *point, holes))
+			return std::nullopt;
+		return TerrainSurfaceSample{ .Height = Utils::ComputeCellHeight(heightfield, extent, *point), .Normal = Utils::ComputeCellNormal(heightfield, extent, *point) };
 	}
 
 	std::optional<glm::vec3> SampleTerrainNormal(const HeightfieldData& heightfield, const TerrainExtent& extent, glm::vec2 localXZ,
@@ -127,33 +185,7 @@ namespace Engine {
 		const std::optional<Utils::TerrainCellPoint> point = Utils::FindTerrainCell(heightfield, extent, localXZ);
 		if (!point.has_value() || Utils::IsPointInHole(heightfield, *point, holes))
 			return std::nullopt;
-		const uint32_t x = point->X;
-		const uint32_t z = point->Z;
-		const float cells = static_cast<float>(heightfield.Resolution - 1);
-		const float cellX = extent.Size.x / cells;
-		const float cellZ = extent.Size.y / cells;
-		const float corner = Utils::GetSampleHeight(heightfield, extent, x, z);
-		const float diagonal = Utils::GetSampleHeight(heightfield, extent, x + 1, z + 1);
-		// The triangle's rise across the cell along X and along Z (the same triangle SampleTerrainHeight picks).
-		float riseX = 0.0f;
-		float riseZ = 0.0f;
-		if (point->FractionZ >= point->FractionX)
-		{
-			const float side = Utils::GetSampleHeight(heightfield, extent, x, z + 1);
-			riseX = diagonal - side;
-			riseZ = side - corner;
-		}
-		else
-		{
-			const float side = Utils::GetSampleHeight(heightfield, extent, x + 1, z);
-			riseX = side - corner;
-			riseZ = diagonal - side;
-		}
-		// The plane's normal (-dh/dx, 1, -dh/dz) scaled by the cell's area, so no division by a rise: (-riseX cellZ, cellX
-		// cellZ, -riseZ cellX), then normalized.
-		const glm::vec3 normal(0.0f - riseX * cellZ, cellX * cellZ, 0.0f - riseZ * cellX);
-		const float length = std::sqrt(normal.x * normal.x + normal.y * normal.y + normal.z * normal.z);
-		return glm::vec3(normal.x / length, normal.y / length, normal.z / length);
+		return Utils::ComputeCellNormal(heightfield, extent, *point);
 	}
 
 }

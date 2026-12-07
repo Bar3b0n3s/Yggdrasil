@@ -4,6 +4,9 @@
 #include "Engine/Core/Assert.h"
 #include "Engine/Core/DetMath.h"
 #include "Engine/Core/Hash.h"
+#include "Engine/Scene/Wind.h"
+
+#include <glm/gtc/matrix_inverse.hpp>
 
 #include <algorithm>
 #include <array>
@@ -15,7 +18,8 @@
 // The particle simulation of one emitter (ParticleSimulation.h; M26, stream P-A, Docs/Decisions/0037-m26-contract.md decision
 // 5; M33's look, Docs/Decisions/0048-m33-particle-look.md decision 2). On the simulation path: IEEE-exact operations (+, -, *,
 // /, sqrt, floor), DetMath and the emitter's two seeded Random streams only, so a step gives the same bits in every
-// configuration.
+// configuration. M61's world (Docs/Decisions/0082-m61-weather.md decision 3B) adds the wind (Scene/Wind.h, double
+// precision) and the ground (terrains, Scene/WaterQueries.h's double arithmetic, a plane), with the same operations.
 
 namespace Engine {
 
@@ -144,6 +148,59 @@ namespace Engine {
 			state.Capped = SaturatingAdd(state.Capped, count);
 		}
 
+		// M61: emits up to `count` particles placed at the world point `point` (ParticleSimulation.h's step 2): a World
+		// emitter's as if its world matrix's translation were the point, a Local emitter's at the point in its space
+		// (`inverseWorld`) plus its shape's offset. The rest are dropped and counted in Capped.
+		static uint32_t EmitAt(const ParticleEmitterComponent& emitter, const ParticleLookComponent* look, const glm::mat4& emitterWorld,
+			const glm::mat4& inverseWorld, const glm::vec3& point, uint64_t count, size_t cap, ParticleEmitterState& state)
+		{
+			const bool world = emitter.SimulationSpace == ParticleSimulationSpace::World;
+			glm::mat4 placed = emitterWorld;
+			placed[3] = glm::vec4(point, 1.0f);
+			const glm::vec3 local = glm::vec3(inverseWorld * glm::vec4(point, 1.0f));
+			uint32_t spawned = 0;
+			for (; count > 0 && state.Particles.size() < cap; --count)
+			{
+				Particle particle = SpawnParticle(emitter, look, placed, state);
+				if (!world)
+				{
+					particle.Position += local;
+					particle.PreviousPosition = particle.Position;
+				}
+				state.Particles.push_back(particle);
+				++spawned;
+			}
+			state.Capped = SaturatingAdd(state.Capped, count);
+			return spawned;
+		}
+
+		// Whether every element of `matrix` is finite (an emitter's world matrix whose inverse the world tests can use).
+		static bool IsFiniteMatrix(const glm::mat4& matrix)
+		{
+			for (int column = 0; column < 4; ++column)
+			{
+				for (int row = 0; row < 4; ++row)
+				{
+					if (!std::isfinite(matrix[column][row]))
+						return false;
+				}
+			}
+			return true;
+		}
+
+		// M61: a particle's velocity after a contact with a ground of unit normal `normal`: a particle moving into it keeps
+		// `bounce` of its part along the normal, turned away, and 1 - `friction` of its part across it; one moving away keeps
+		// its velocity.
+		static glm::vec3 BounceVelocity(const glm::vec3& velocity, const glm::vec3& normal, float bounce, float friction)
+		{
+			const float into = velocity.x * normal.x + velocity.y * normal.y + velocity.z * normal.z;
+			if (!(into < 0.0f))
+				return velocity;
+			const glm::vec3 along = normal * into;
+			const glm::vec3 across = velocity - along;
+			return across * (1.0f - friction) - along * bounce;
+		}
+
 		// The whole particles of a fractional count: at most 2^32 (a count only fields outside their ranges reach), none for a
 		// count that is not a number.
 		static uint64_t WholeParticles(float count)
@@ -218,14 +275,69 @@ namespace Engine {
 		return hasher.Digest();
 	}
 
+	std::optional<ParticleGround> FindParticleGround(const ParticleWorldComponent& particleWorld, const ParticleWorldContext& context, const glm::vec3& point,
+		double time)
+	{
+		std::optional<ParticleGround> ground;
+		const auto take = [&ground](float height, const glm::vec3& normal)
+		{
+			if (!ground.has_value() || height > ground->Height)
+				ground = ParticleGround{ .Height = height, .Normal = normal };
+		};
+		if (particleWorld.CollideTerrain)
+		{
+			for (const ParticleWorldTerrain& terrain : context.Terrains)
+			{
+				const Aabb& bounds = terrain.Bounds;
+				if (!(point.x >= bounds.Min.x && point.x <= bounds.Max.x && point.z >= bounds.Min.z && point.z <= bounds.Max.z && point.y <= bounds.Max.y))
+					continue;
+				const glm::vec3 local = glm::vec3(terrain.InverseWorld * glm::vec4(point, 1.0f));
+				const std::optional<TerrainSurfaceSample> surface =
+					SampleValidatedTerrainSurface(*terrain.Heightfield, terrain.Extent, glm::vec2(local.x, local.z));
+				if (!surface.has_value())
+					continue;
+				const glm::vec4 onSurface = terrain.World * glm::vec4(local.x, surface->Height, local.z, 1.0f);
+				const glm::vec3 normal = terrain.NormalMatrix * surface->Normal;
+				const float length = std::sqrt(normal.x * normal.x + normal.y * normal.y + normal.z * normal.z);
+				take(onSurface.y, length > 0.0f ? glm::vec3(normal.x / length, normal.y / length, normal.z / length) : glm::vec3(0.0f, 1.0f, 0.0f));
+			}
+		}
+		if (particleWorld.CollideWater && static_cast<double>(point.y) <= context.WaterCrest)
+		{
+			if (const std::optional<SceneWaterSample> water = SampleSceneWater(context.Waters, glm::dvec3(point), time); water.has_value())
+				take(static_cast<float>(water->Height), glm::vec3(water->Normal));
+		}
+		if (particleWorld.CollidePlane)
+			take(particleWorld.PlaneHeight, glm::vec3(0.0f, 1.0f, 0.0f));
+		return ground;
+	}
+
 	void StepParticleEmitter(const ParticleEmitterComponent& emitter, const glm::mat4& emitterWorld, float deltaTime, ParticleEmitterState& state,
-		const ParticleLookComponent* look)
+		const ParticleLookComponent* look, ParticleStepWorld* world)
 	{
 		ENGINE_CORE_ASSERT(std::isfinite(deltaTime) && deltaTime > 0.0f, "A particle step of {} s", deltaTime);
+		ENGINE_CORE_ASSERT(world == nullptr || world->World == nullptr || world->Context != nullptr, "A ParticleWorld step needs its phase's context");
 		if (look != nullptr)
 			state.HasLook = true;
 
+		// M61: the world the step meets. A Local emitter's particles reach it through its world matrix and that matrix's inverse;
+		// one whose inverse is not finite meets nothing.
+		const bool local = emitter.SimulationSpace == ParticleSimulationSpace::Local;
+		const glm::mat4 inverseWorld = glm::affineInverse(emitterWorld);
+		const ParticleWorldComponent* particleWorld = world != nullptr ? world->World : nullptr;
+		const ParticleWorldContext* context = world != nullptr ? world->Context : nullptr;
+		if (particleWorld != nullptr && (context == nullptr || (local && !Utils::IsFiniteMatrix(inverseWorld))))
+			particleWorld = nullptr;
+		const glm::mat3 toWorld = glm::mat3(emitterWorld);
+		const glm::mat3 fromWorld = glm::mat3(inverseWorld);
+		const WindComponent* wind = particleWorld != nullptr && particleWorld->WindInfluence > 0.0f && context->Wind.has_value() ? &*context->Wind : nullptr;
+		const float windShare = std::min(1.0f, (particleWorld != nullptr ? particleWorld->WindInfluence : 0.0f) * deltaTime);
+		const double time = world != nullptr ? world->Time : 0.0;
+		const bool collides = particleWorld != nullptr && (particleWorld->CollideTerrain || particleWorld->CollideWater || particleWorld->CollidePlane);
+
 		// 1. Integrate and age every live particle; those that reach their lifetime die, the survivors keeping their order.
+		// M61: the wind after the drag, the ground after the move; a killed particle's age is set past its lifetime, so the
+		// removal below takes it with those that died of age.
 		const float drag = std::max(0.0f, 1.0f - emitter.Drag * deltaTime);
 		const glm::vec3 acceleration = emitter.Acceleration * deltaTime;
 		for (Particle& particle : state.Particles)
@@ -233,10 +345,36 @@ namespace Engine {
 			particle.PreviousPosition = particle.Position;
 			particle.Velocity += acceleration;
 			particle.Velocity *= drag;
+			if (wind != nullptr)
+			{
+				const glm::vec3 position = local ? glm::vec3(emitterWorld * glm::vec4(particle.Position, 1.0f)) : particle.Position;
+				const glm::vec3 blow = glm::vec3(SampleWind(*wind, glm::dvec3(position), time));
+				glm::vec3 velocity = local ? toWorld * particle.Velocity : particle.Velocity;
+				velocity.x += (blow.x - velocity.x) * windShare;
+				velocity.z += (blow.z - velocity.z) * windShare;
+				particle.Velocity = local ? fromWorld * velocity : velocity;
+			}
 			particle.Position += particle.Velocity * deltaTime;
 			particle.Age += deltaTime;
 			particle.PreviousRotation = particle.Rotation;
 			particle.Rotation += particle.Spin * deltaTime;
+			if (!collides || !(particle.Age < particle.Lifetime))
+				continue;
+			const glm::vec3 position = local ? glm::vec3(emitterWorld * glm::vec4(particle.Position, 1.0f)) : particle.Position;
+			const std::optional<ParticleGround> ground = FindParticleGround(*particleWorld, *context, position, time);
+			if (!ground.has_value() || !(position.y < ground->Height))
+				continue;
+			const glm::vec3 contact(position.x, ground->Height, position.z);
+			world->Contacts.push_back(contact);
+			if (particleWorld->Response == ParticleCollisionResponse::Kill)
+			{
+				particle.Age = std::numeric_limits<float>::infinity();
+				continue;
+			}
+			const glm::vec3 velocity = Utils::BounceVelocity(local ? toWorld * particle.Velocity : particle.Velocity, ground->Normal,
+				particleWorld->Bounce, particleWorld->Friction);
+			particle.Position = local ? glm::vec3(inverseWorld * glm::vec4(contact, 1.0f)) : contact;
+			particle.Velocity = local ? fromWorld * velocity : velocity;
 		}
 		std::erase_if(state.Particles, [](const Particle& particle)
 		{
@@ -261,6 +399,25 @@ namespace Engine {
 		const uint32_t pending = state.PendingEmits;
 		state.PendingEmits = 0;
 		Utils::Emit(emitter, look, emitterWorld, pending, cap, state);
+		// M61: then the positioned emits queued before the step's tick, in order; later ones wait.
+		if (!state.PositionedEmits.empty())
+		{
+			const uint64_t tick = world != nullptr ? world->Tick : std::numeric_limits<uint64_t>::max();
+			size_t kept = 0;
+			for (size_t index = 0; index < state.PositionedEmits.size(); ++index)
+			{
+				const ParticlePositionedEmit entry = state.PositionedEmits[index];
+				if (entry.Tick >= tick)
+				{
+					state.PositionedEmits[kept++] = entry;
+					continue;
+				}
+				const uint32_t spawned = Utils::EmitAt(emitter, look, emitterWorld, inverseWorld, entry.Position, entry.Count, cap, state);
+				if (world != nullptr)
+					world->SubEmitted = Utils::SaturatingAdd(world->SubEmitted, spawned);
+			}
+			state.PositionedEmits.resize(kept);
+		}
 
 		// 3. The cycle: a looping emitter restarts at exactly 0 (so every cycle bursts), a one-shot one stays at Duration.
 		if (cycling)
@@ -323,6 +480,17 @@ namespace Engine {
 			}
 			for (const uint64_t word : state.LookGenerator.GetState())
 				hasher.UpdateU64(word);
+		}
+		// M61 (decision 3B): the pending positioned emits, only when there are any, so M26's and M33's digests keep their values.
+		if (!state.PositionedEmits.empty())
+		{
+			hasher.UpdateU64(state.PositionedEmits.size());
+			for (const ParticlePositionedEmit& entry : state.PositionedEmits)
+			{
+				Utils::HashVector(hasher, entry.Position);
+				hasher.UpdateU64(entry.Tick);
+				Utils::HashU32(hasher, entry.Count);
+			}
 		}
 		return hasher.Digest();
 	}

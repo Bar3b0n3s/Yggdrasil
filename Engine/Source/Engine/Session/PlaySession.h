@@ -148,7 +148,10 @@ namespace Engine {
 							  //     step per tick run since the last frame (M26, C26.1, Docs/Decisions/0037-m26-contract.md
 							  //     decision 6; ADR 0028's phase-3 ledger): after every phase that moves an emitter or queues an
 							  //     emit, right before the extraction that copies the particles; in Play and Simulate, whether
-							  //     or not extraction is enabled; it writes nothing the state hash covers
+							  //     or not extraction is enabled; it writes nothing the state hash covers. M61
+							  //     (Docs/Decisions/0082-m61-weather.md decision 3B): the steps run tick-major, with collisions
+							  //     against terrains, water and a plane and sub-emits spawned at the tick after their contact,
+							  //     still writing nothing the state hash covers
 		RenderExtraction      // 4: the game view's snapshot (ExtractRenderSnapshot), unless extraction is disabled
 	};
 

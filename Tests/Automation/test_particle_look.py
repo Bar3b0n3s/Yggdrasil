@@ -63,10 +63,13 @@ class ParticleLookTests(AutomationTestCase):
 
         schema = client.call("component.schema", {"name": "ParticleLook"})
         fields = [field["name"] for field in schema["fields"]]
+        # M61 (Docs/Decisions/0082-m61-weather.md decision 3A) appended Lighting and Anisotropy at version 1.
         self.assertEqual(fields, ["SpriteSheet", "FirstFrame", "FrameCount", "FrameMode", "FrameCycles", "BlendFrames",
-                                  "StartRotation", "Spin", "Alignment", "VelocityStretch", "SoftDistance", "Intensity"],
+                                  "StartRotation", "Spin", "Alignment", "VelocityStretch", "SoftDistance", "Intensity",
+                                  "Lighting", "Anisotropy"],
                          schema)
         by_name = {field["name"]: field for field in schema["fields"]}
+        self.assertEqual(by_name["Lighting"]["enumValues"], ["Unlit", "Lit"])
         self.assertEqual(by_name["Alignment"]["enumValues"], ["Camera", "Velocity", "Flat"])
         self.assertEqual(by_name["FrameMode"]["enumValues"], ["OverLife", "Random"])
         self.assertEqual(by_name["Spin"]["unit"], "deg/s")

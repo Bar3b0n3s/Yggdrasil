@@ -3333,6 +3333,74 @@
 					"type": "number",
 					"minimum": 0,
 					"maximum": 1000
+				},
+				"Lighting": {
+					"description": "Whether the particles take the view's lights (Lit: the sun, its shadows, spot and point lights and the ambient light) or draw their colour as it is (Unlit, the default).",
+					"enum": ["Unlit", "Lit"]
+				},
+				"Anisotropy": {
+					"description": "How a Lit particle scatters its lights: above 0 toward the eye (backlit spray glows), below 0 back toward the light, 0 evenly.",
+					"type": "number",
+					"minimum": -0.9,
+					"maximum": 0.9
+				}
+			},
+			"additionalProperties": false
+		},
+		"ParticleWorld": {
+			"description": "How the entity's ParticleEmitter's particles meet the world: collision with terrains, water and a plane (never meshes), bounce, sub-emitted particles at each contact and the scene wind. Presentation only, like the emitter.",
+			"type": "object",
+			"properties": {
+				"CollideTerrain": {
+					"description": "Whether particles reach the surface of every enabled Terrain (its holes let them through).",
+					"type": "boolean"
+				},
+				"CollideWater": {
+					"description": "Whether particles reach the surface of the water that holds them.",
+					"type": "boolean"
+				},
+				"CollidePlane": {
+					"description": "Whether particles reach the horizontal plane at PlaneHeight.",
+					"type": "boolean"
+				},
+				"PlaneHeight": {
+					"description": "The world height of the plane CollidePlane enables, in metres.",
+					"type": "number",
+					"minimum": -100000,
+					"maximum": 100000
+				},
+				"Response": {
+					"description": "Whether a particle that reaches the ground dies or bounces.",
+					"enum": ["Kill", "Bounce"]
+				},
+				"Bounce": {
+					"description": "The share of a bouncing particle's speed into the ground that it keeps away from it, along the ground's normal.",
+					"type": "number",
+					"minimum": 0,
+					"maximum": 1
+				},
+				"Friction": {
+					"description": "The share of a bouncing particle's speed along the ground that the contact takes away.",
+					"type": "number",
+					"minimum": 0,
+					"maximum": 1
+				},
+				"SubEmitter": {
+					"description": "An entity with a ParticleEmitter that spawns SubEmitCount particles at each contact, at the tick after it; null: none.",
+					"type": ["string", "null"],
+					"pattern": "^[0-9a-fA-F]{16}$"
+				},
+				"SubEmitCount": {
+					"description": "The particles each contact sub-emits.",
+					"type": "integer",
+					"minimum": 1,
+					"maximum": 64
+				},
+				"WindInfluence": {
+					"description": "How quickly the scene Wind carries the particles: the share per second of the difference between their horizontal velocity and the wind's that they take; 0 ignores the wind.",
+					"type": "number",
+					"minimum": 0,
+					"maximum": 10
 				}
 			},
 			"additionalProperties": false
@@ -4997,6 +5065,97 @@
 			},
 			"additionalProperties": false
 		},
+		"Weather": {
+			"description": "The scene's rain or snow round the camera, which stops at what casts a shadow and at terrains, and its wetness, which darkens and glosses the surfaces open to the sky (one per scene). Presentation only.",
+			"type": "object",
+			"properties": {
+				"Precipitation": {
+					"description": "What falls: nothing, rain or snow.",
+					"enum": ["None", "Rain", "Snow"]
+				},
+				"Rate": {
+					"description": "The share of the most drops (65,536) that fall round the camera, from none (0) to all (1).",
+					"type": "number",
+					"minimum": 0,
+					"maximum": 1
+				},
+				"Area": {
+					"description": "The half side of the box of drops round the camera, in metres.",
+					"type": "number",
+					"minimum": 5,
+					"maximum": 100
+				},
+				"FallSpeed": {
+					"description": "How fast the drops fall, in metres per second: rain about 9, snow about 1.",
+					"type": "number",
+					"minimum": 0.1,
+					"maximum": 50
+				},
+				"DropLength": {
+					"description": "The length of a rain streak, in metres; snow ignores it.",
+					"type": "number",
+					"minimum": 0,
+					"maximum": 2
+				},
+				"DropWidth": {
+					"description": "The width of a rain streak or the diameter of a snow flake, in metres.",
+					"type": "number",
+					"minimum": 0.001,
+					"maximum": 0.1
+				},
+				"Color": {
+					"description": "The linear colour of the drops and splashes, lit by the view's lights, with their opacity in the fourth component.",
+					"type": "array",
+					"prefixItems": [
+						{
+							"type": "number",
+							"minimum": 0,
+							"maximum": 1
+						},
+						{
+							"type": "number",
+							"minimum": 0,
+							"maximum": 1
+						},
+						{
+							"type": "number",
+							"minimum": 0,
+							"maximum": 1
+						},
+						{
+							"type": "number",
+							"minimum": 0,
+							"maximum": 1
+						}
+					],
+					"minItems": 4,
+					"maxItems": 4
+				},
+				"Splashes": {
+					"description": "Whether rain splashes on the tops it lands on.",
+					"type": "boolean"
+				},
+				"SplashSize": {
+					"description": "The width of a splash's crown, in metres.",
+					"type": "number",
+					"minimum": 0,
+					"maximum": 1
+				},
+				"Wetness": {
+					"description": "How wet the surfaces facing up and open to the sky are, from dry (0) to soaked (1): they darken and gloss. Ramp it with the rain.",
+					"type": "number",
+					"minimum": 0,
+					"maximum": 1
+				},
+				"Seed": {
+					"description": "Seeds where the drops and splashes fall, so a capture at one time is the same in every build.",
+					"type": "integer",
+					"minimum": 0,
+					"maximum": 4294967295
+				}
+			},
+			"additionalProperties": false
+		},
 		"PrefabOverride": {
 			"description": "One recorded difference between an outermost prefab instance and its prefab.",
 			"type": "object",
@@ -6234,6 +6393,9 @@
 						"ParticleLook": {
 							"$ref": "#/$defs/ParticleLook"
 						},
+						"ParticleWorld": {
+							"$ref": "#/$defs/ParticleWorld"
+						},
 						"IrradianceVolume": {
 							"$ref": "#/$defs/IrradianceVolume"
 						},
@@ -6296,6 +6458,9 @@
 						},
 						"Buoyancy": {
 							"$ref": "#/$defs/Buoyancy"
+						},
+						"Weather": {
+							"$ref": "#/$defs/Weather"
 						}
 					},
 					"additionalProperties": true

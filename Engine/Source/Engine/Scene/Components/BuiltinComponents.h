@@ -39,6 +39,7 @@
 #include "Engine/Scene/Components/NavigationComponent.h"
 #include "Engine/Scene/Components/ParticleEmitterComponent.h"
 #include "Engine/Scene/Components/ParticleLookComponent.h"
+#include "Engine/Scene/Components/ParticleWorldComponent.h"
 #include "Engine/Scene/Components/PixelPerfectCameraComponent.h"
 #include "Engine/Scene/Components/PlanarReflectionComponent.h"
 #include "Engine/Scene/Components/PointLightComponent.h"
@@ -85,6 +86,7 @@
 #include "Engine/Scene/Components/UiToggleComponent.h"
 #include "Engine/Scene/Components/VehicleWheelComponent.h"
 #include "Engine/Scene/Components/WaterComponent.h"
+#include "Engine/Scene/Components/WeatherComponent.h"
 #include "Engine/Scene/Components/WheeledVehicleComponent.h"
 #include "Engine/Scene/Components/WindComponent.h"
 
@@ -146,7 +148,9 @@ namespace Engine {
 		// phase-5 ledger, the ParticleEmitter and categories rows). M42's PlanarReflection follows the ReflectionProbe in Probes
 		// (Docs/Decisions/0059-m42-planar-reflections.md decision 3; its ledger's BuiltinComponents row). M49's Foliage follows the
 		// TerrainCollider in Terrain (Docs/Decisions/0068-m49-scatter.md decision 3B; ADR 0060's phase 9 ledger, the components row).
-		ParticleEmitterComponent, ParticleLookComponent, IrradianceVolumeComponent, ReflectionProbeComponent, PlanarReflectionComponent,
+		// M61's ParticleWorld follows the ParticleLook (and M59's Trail) in Particles (Docs/Decisions/0082-m61-weather.md decision
+		// 3A; ADR 0060's phase 11 ledger, the components row).
+		ParticleEmitterComponent, ParticleLookComponent, ParticleWorldComponent, IrradianceVolumeComponent, ReflectionProbeComponent, PlanarReflectionComponent,
 		TerrainComponent, TerrainColliderComponent, FoliageComponent,
 		// MaterialParameters (Registration/MaterialParametersRegistration.cpp; M31, Docs/Decisions/0046-m31-material-parameters.md
 		// decision 1). ADR 0042's phase-5 ledger: phase 5's categories (M30's Navigation, M31's MaterialParameters, M32's Fog)
@@ -173,7 +177,10 @@ namespace Engine {
 		// Water (Registration/WaterRegistration.cpp; M47, Docs/Decisions/0065-m47-water.md decision 3). Phase 8's ledger
 		// (Docs/Decisions/0060-skerries-engine-program.md): the twentieth category, after M44's Vehicles and M46's
 		// RenderDistance and Wind, in the train order.
-		WaterComponent, BuoyancyComponent>;
+		WaterComponent, BuoyancyComponent,
+		// Weather (Registration/WeatherRegistration.cpp; M61, Docs/Decisions/0082-m61-weather.md decision 3A). Phase 11's ledger
+		// (Docs/Decisions/0060-skerries-engine-program.md): the 22nd category, after M47's Water and M59's Decals.
+		WeatherComponent>;
 
 	// The category registration functions, each registering its enums, structs and components in BuiltinComponents order
 	// through RegisterComponent<T> (Scene/ComponentRegistration.h). Each is called exactly once per registry, in this
@@ -209,10 +216,12 @@ namespace Engine {
 	// 0060's phase-8 ledger's train order.
 	void RegisterRenderDistanceComponents(TypeRegistry& registry);
 	void RegisterWindComponents(TypeRegistry& registry);
-	// M47 (Docs/Decisions/0065-m47-water.md decision 3), last, in phase 8's ledger's train order.
+	// M47 (Docs/Decisions/0065-m47-water.md decision 3), in phase 8's ledger's train order.
 	void RegisterWaterComponents(TypeRegistry& registry);
+	// M61 (Docs/Decisions/0082-m61-weather.md decision 3A), last, after M59's Decals in phase 11's ledger's train order.
+	void RegisterWeatherComponents(TypeRegistry& registry);
 
-	// Registers every built-in component (the twenty functions above, in order) into a registry that is not frozen yet, then
+	// Registers every built-in component (the twenty-one functions above, in order) into a registry that is not frozen yet, then
 	// asserts that every BuiltinComponents type is registered and that the registration order equals the list order
 	// (the startup check of §5.4). The caller adds its own types (project settings, automation structs) and then freezes
 	// the registry.

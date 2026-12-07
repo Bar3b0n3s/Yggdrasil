@@ -149,11 +149,17 @@ export type ParticleAlignment = "Camera" | "Velocity" | "Flat"
 -- How a particle's colour reaches the image.
 export type ParticleBlend = "Alpha" | "Additive"
 
+-- What a ParticleWorld does to a particle that reaches the ground.
+export type ParticleCollisionResponse = "Kill" | "Bounce"
+
 -- Where a ParticleEmitter's new particles start and which way they move.
 export type ParticleEmitterShape = "Point" | "Sphere" | "Cone" | "Box"
 
 -- Which frame of a ParticleLook's flipbook range a particle shows.
 export type ParticleFrameMode = "OverLife" | "Random"
+
+-- Whether a ParticleLook's particles take the view's lights.
+export type ParticleLighting = "Unlit" | "Lit"
 
 -- Which space a ParticleEmitter's live particles move in.
 export type ParticleSimulationSpace = "World" | "Local"
@@ -307,6 +313,9 @@ export type ViewportView = "Scene" | "Game"
 
 -- What a Water covers.
 export type WaterShape = "Ocean" | "Rectangle"
+
+-- What a Weather lets fall round the camera.
+export type WeatherPrecipitation = "None" | "Rain" | "Snow"
 
 -- What a world pause does to the world's playing voices, those of every group but Music and Ui (the Sfx and Ambience groups'); the Music and Ui groups' play on either way.
 export type WorldPauseSounds = "Pause" | "Finish"
@@ -948,6 +957,7 @@ declare extern type Entity with
 	function GetComponent(self, name: "AnimatorIk"): AnimatorIk?
 	function GetComponent(self, name: "ParticleEmitter"): ParticleEmitter?
 	function GetComponent(self, name: "ParticleLook"): ParticleLook?
+	function GetComponent(self, name: "ParticleWorld"): ParticleWorld?
 	function GetComponent(self, name: "IrradianceVolume"): IrradianceVolume?
 	function GetComponent(self, name: "ReflectionProbe"): ReflectionProbe?
 	function GetComponent(self, name: "PlanarReflection"): PlanarReflection?
@@ -966,6 +976,7 @@ declare extern type Entity with
 	function GetComponent(self, name: "Wind"): Wind?
 	function GetComponent(self, name: "Water"): Water?
 	function GetComponent(self, name: "Buoyancy"): Buoyancy?
+	function GetComponent(self, name: "Weather"): Weather?
 	-- Get the parent, or nil for a root. [All modes; Runtime|Test; pure/read]
 	GetParent: (self: Entity) -> Entity?
 	-- Get the instance of the first script slot whose behaviour has this name, or of the first slot without a name; nil when there is none. [All modes; Runtime|Test; pure/read]
@@ -1008,6 +1019,8 @@ declare extern type Entity with
 	ParticleEmitter: ParticleEmitter?
 	-- The entity's ParticleLook component, or nil when absent. [All modes; Runtime|Test; pure/read]
 	ParticleLook: ParticleLook?
+	-- The entity's ParticleWorld component, or nil when absent. [All modes; Runtime|Test; pure/read]
+	ParticleWorld: ParticleWorld?
 	-- The entity's PixelPerfectCamera component, or nil when absent. [All modes; Runtime|Test; pure/read]
 	PixelPerfectCamera: PixelPerfectCamera?
 	-- The entity's PlanarReflection component, or nil when absent. [All modes; Runtime|Test; pure/read]
@@ -1098,6 +1111,8 @@ declare extern type Entity with
 	VehicleWheel: VehicleWheel?
 	-- The entity's Water component, or nil when absent. [All modes; Runtime|Test; pure/read]
 	Water: Water?
+	-- The entity's Weather component, or nil when absent. [All modes; Runtime|Test; pure/read]
+	Weather: Weather?
 	-- The entity's WheeledVehicle component, or nil when absent. [All modes; Runtime|Test; pure/read]
 	WheeledVehicle: WheeledVehicle?
 	-- The entity's Wind component, or nil when absent. [All modes; Runtime|Test; pure/read]
@@ -1382,6 +1397,8 @@ end
 declare extern type ParticleLook with
 	-- How each particle's quad is laid: facing the camera, along its velocity, or flat. [All modes; Runtime|Test; pure/read; setter mutates]
 	Alignment: ParticleAlignment
+	-- How a Lit particle scatters its lights: above 0 toward the eye (backlit spray glows), below 0 back toward the light, 0 evenly. [All modes; Runtime|Test; pure/read; setter mutates]
+	Anisotropy: number
 	-- Whether OverLife cross-fades each frame into the next, so a short range plays smoothly. [All modes; Runtime|Test; pure/read; setter mutates]
 	BlendFrames: boolean
 	-- The first frame of the flipbook's range, an index into the sheet's frames. [All modes; Runtime|Test; pure/read; setter mutates]
@@ -1394,6 +1411,8 @@ declare extern type ParticleLook with
 	FrameMode: ParticleFrameMode
 	-- Multiplies the particles' colour (not their opacity), so above 1 they are brighter than white and bloom. [All modes; Runtime|Test; pure/read; setter mutates]
 	Intensity: number
+	-- Whether the particles take the view's lights (Lit: the sun, its shadows, spot and point lights and the ambient light) or draw their colour as it is (Unlit, the default). [All modes; Runtime|Test; pure/read; setter mutates]
+	Lighting: ParticleLighting
 	-- The depth over which a particle fades out as it nears the surface behind it, in metres; 0 cuts it hard where it meets it. [All modes; Runtime|Test; pure/read; setter mutates]
 	SoftDistance: number
 	-- The range a new particle's spin is drawn from, in degrees per second: (minimum, maximum); positive turns counter-clockwise as seen. [All modes; Runtime|Test; pure/read; setter mutates]
@@ -1404,6 +1423,30 @@ declare extern type ParticleLook with
 	StartRotation: vector
 	-- With Velocity alignment, the quad's length is its size plus its speed across the view times this, in seconds. [All modes; Runtime|Test; pure/read; setter mutates]
 	VelocityStretch: number
+end
+
+-- How the entity's ParticleEmitter's particles meet the world: collision with terrains, water and a plane (never meshes), bounce, sub-emitted particles at each contact and the scene wind. Presentation only, like the emitter.
+declare extern type ParticleWorld with
+	-- The share of a bouncing particle's speed into the ground that it keeps away from it, along the ground's normal. [All modes; Runtime|Test; pure/read; setter mutates]
+	Bounce: number
+	-- Whether particles reach the horizontal plane at PlaneHeight. [All modes; Runtime|Test; pure/read; setter mutates]
+	CollidePlane: boolean
+	-- Whether particles reach the surface of every enabled Terrain (its holes let them through). [All modes; Runtime|Test; pure/read; setter mutates]
+	CollideTerrain: boolean
+	-- Whether particles reach the surface of the water that holds them. [All modes; Runtime|Test; pure/read; setter mutates]
+	CollideWater: boolean
+	-- The share of a bouncing particle's speed along the ground that the contact takes away. [All modes; Runtime|Test; pure/read; setter mutates]
+	Friction: number
+	-- The world height of the plane CollidePlane enables, in metres. [All modes; Runtime|Test; pure/read; setter mutates]
+	PlaneHeight: number
+	-- Whether a particle that reaches the ground dies or bounces. [All modes; Runtime|Test; pure/read; setter mutates]
+	Response: ParticleCollisionResponse
+	-- The particles each contact sub-emits. [All modes; Runtime|Test; pure/read; setter mutates]
+	SubEmitCount: number
+	-- An entity with a ParticleEmitter that spawns SubEmitCount particles at each contact, at the tick after it; null: none. [All modes; Runtime|Test; pure/read; setter mutates]
+	SubEmitter: Entity?
+	-- How quickly the scene Wind carries the particles: the share per second of the difference between their horizontal velocity and the wind's that they take; 0 ignores the wind. [All modes; Runtime|Test; pure/read; setter mutates]
+	WindInfluence: number
 end
 
 -- Renders the entity's camera at a reference resolution, upscaled by the largest whole factor that fits the view in a letterbox.
@@ -2390,6 +2433,32 @@ declare extern type Water with
 	WaveScale: number
 	-- At most eight Gerstner waves summed over the base; empty is a calm surface. [All modes; Runtime|Test; pure/read; setter mutates]
 	Waves: {{Direction: number, Wavelength: number, Amplitude: number, Steepness: number, Speed: number, Phase: number}}
+end
+
+-- The scene's rain or snow round the camera, which stops at what casts a shadow and at terrains, and its wetness, which darkens and glosses the surfaces open to the sky (one per scene). Presentation only.
+declare extern type Weather with
+	-- The half side of the box of drops round the camera, in metres. [All modes; Runtime|Test; pure/read; setter mutates]
+	Area: number
+	-- The linear colour of the drops and splashes, lit by the view's lights, with their opacity in the fourth component. [All modes; Runtime|Test; pure/read; setter mutates]
+	Color: Color
+	-- The length of a rain streak, in metres; snow ignores it. [All modes; Runtime|Test; pure/read; setter mutates]
+	DropLength: number
+	-- The width of a rain streak or the diameter of a snow flake, in metres. [All modes; Runtime|Test; pure/read; setter mutates]
+	DropWidth: number
+	-- How fast the drops fall, in metres per second: rain about 9, snow about 1. [All modes; Runtime|Test; pure/read; setter mutates]
+	FallSpeed: number
+	-- What falls: nothing, rain or snow. [All modes; Runtime|Test; pure/read; setter mutates]
+	Precipitation: WeatherPrecipitation
+	-- The share of the most drops (65,536) that fall round the camera, from none (0) to all (1). [All modes; Runtime|Test; pure/read; setter mutates]
+	Rate: number
+	-- Seeds where the drops and splashes fall, so a capture at one time is the same in every build. [All modes; Runtime|Test; pure/read; setter mutates]
+	Seed: number
+	-- The width of a splash's crown, in metres. [All modes; Runtime|Test; pure/read; setter mutates]
+	SplashSize: number
+	-- Whether rain splashes on the tops it lands on. [All modes; Runtime|Test; pure/read; setter mutates]
+	Splashes: boolean
+	-- How wet the surfaces facing up and open to the sky are, from dry (0) to soaked (1): they darken and gloss. Ramp it with the rain. [All modes; Runtime|Test; pure/read; setter mutates]
+	Wetness: number
 end
 
 -- Makes the entity's Dynamic RigidBody a wheeled vehicle, driven by an engine through a transmission and differentials on the VehicleWheel entities below it; scripts or graphs set its Throttle, Steering, Brake and HandBrake every tick.
