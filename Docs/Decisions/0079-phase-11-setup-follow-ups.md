@@ -278,7 +278,7 @@ The lead's recheck of `75d5a539` (`bin/Reviews/P11/p11s-validate-review.md`, "Re
 - **Builds:** Debug Tests and the Debug editor, and the Release editor, with 0 warnings, on the final tree (`build-r3-final-*.log`; a comment of `FindLackingWorlds` was reworded after the first builds, `build-r3-debug-tests-1.log` and `build-r3-release-editor-1.log`).
 - **unit, Debug, `ProjectValidator*`, `Validation*` and `Water*`:** 126 passed (`unit-r3-final.log`; "Validation: each fixture reports exactly its expected codes" took 117.5 s, `unit-r3-final.xml`). On the final build, the island, `SUBSCENE_*` and `WaterValidation` cases and the `DocExamples` cases, which read the two edited skill pages, passed 22 of 22 (`unit-r3-docs-islands.log`).
 - **R1 without the fix:** above, with the fixed validator restored and rebuilt after it (`build-r3-debug-tests-2.log`).
-- **automation (Release editor), `test_sub_scenes` and `test_validate`:** queued behind the GPU lock (the Skerries look pass) when these fixes were committed; its result is recorded in the next commit.
+- **automation (Release editor), `test_sub_scenes` and `test_validate`:** 13 of 13 passed on the final Release editor, `test_project_validate_reads_an_island_with_the_world_that_names_it` among them (`automation-r3-1.log`); it ran once the GPU lock was free, after the fixes' commit.
 - **`GenerateDocs.py --config Debug`:** `Docs/Reference/Validation.md` regenerated (`gendocs-r3-1.log`), then `--check` on the final build: 23 verified (`gendocs-r3-check.log`).
 - **`Format.py --check`:** passed (`format-r3-2.log`).
 - **`Lint.py` on the whole tree, last of the code checks:** 0 findings (`lint-r3-1.log`).
