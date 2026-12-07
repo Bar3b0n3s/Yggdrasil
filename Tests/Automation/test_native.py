@@ -11,7 +11,8 @@ import sys
 import unittest
 from pathlib import Path
 
-from harness import EXIT_SUCCESS, REPOSITORY_ROOT, AutomationTestCase, app_name, automation_config, engine_client
+from harness import (EXIT_SUCCESS, REPOSITORY_ROOT, AutomationTestCase, app_name, automation_config, engine_client,
+                     runtime_executable)
 
 sys.path.insert(0, str(REPOSITORY_ROOT / "Scripts"))
 
@@ -269,7 +270,14 @@ class NativeModuleTests(AutomationTestCase):
         self.assertTrue(exported["nativeModule"])
         self.assertIn("NativeBuild", [timing["phase"] for timing in exported["phaseTimings"]])
         self.assertEqual(exported["smokeTestExitCode"], 0)
-        self.assertEqual(exported["warnings"], [])
+        # No warning, except the one the exporter gives when bin/'s Runtime is another build of this engine version
+        # than the editor (Docs/Decisions/0079-phase-11-setup-follow-ups.md, the p11s-tools record), which depends on
+        # which projects were last built: exactly one when the two build ids differ.
+        runtime_build = (runtime_executable(config).parent / "BuildId.txt").read_text(encoding="utf-8").strip()
+        editor_build = client.call("session.info", {})["build"]
+        self.assertEqual([warning for warning in exported["warnings"] if "BuildId.txt" not in warning], [])
+        self.assertEqual(sum("BuildId.txt" in warning for warning in exported["warnings"]),
+                         int(runtime_build != editor_build), exported["warnings"])
         symbols = root / "Library" / "Native" / "Symbols" / config
         self.assertEqual(sorted(path.name for path in symbols.iterdir()), ["Runtime.map", "Runtime.pdb"])
 

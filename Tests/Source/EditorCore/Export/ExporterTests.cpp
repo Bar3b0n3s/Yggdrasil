@@ -1337,6 +1337,127 @@ namespace Engine {
 			CHECK(error.GetLocation().File.ends_with("THIRD_PARTY_NOTICES.txt"));
 		}
 
+		// Docs/Decisions/0079-phase-11-setup-follow-ups.md decision 1 item 5 (the p11s-tools record; Skerries' S04): an export
+		// packaged whatever Runtime bin/ held, so a Runtime left from an older engine shipped beside paks it could not read.
+		// Scripts/Build.py writes the Runtime's build id beside it, and step 1 compares it with the editor's.
+		TEST_CASE("Exporter: a Runtime built by another engine version is refused, naming the build command")
+		{
+			Test::EditorTestFixture fixture("ExportStaleRuntime");
+			MakeExportableProject(fixture);
+			constexpr std::string_view OtherVersion = "0.0.1";
+			REQUIRE(OtherVersion != EngineVersionString);
+			// Another engine's Runtime, a file that holds no build id, and one that is not even UTF-8 text.
+			for (const std::string& text : { std::format("{}+3f2a9c1d4e5b\n", OtherVersion), std::string("a Runtime\n"), std::string("\xff\xfe\n") })
+			{
+				CAPTURE(text);
+				const Test::TempDirectory binaries("ExportBinaries");
+				Result<Scope<Exporter>> exporter = Exporter::Start(fixture.GetEditor(), MakeSpecification(MakeRealBinaryRoot(binaries, { .BuildId = text })));
+				REQUIRE(exporter.has_value());
+				const std::optional<Result<ExportReport>> outcome = RunToEnd(**exporter);
+				REQUIRE(outcome.has_value());
+				REQUIRE_FALSE(outcome->has_value());
+				const Error& error = outcome->error();
+				INFO(error.ToString());
+				CHECK(error.GetCode() == ErrorCode::InvalidState);
+				CHECK(error.GetMessageText().contains("python Scripts/Build.py --config Release --project Runtime"));
+				CHECK(error.GetLocation().File.ends_with("BuildId.txt"));
+				CHECK_FALSE(Exporter::IsMissingBuildOutput(error));
+				CHECK((*exporter)->GetPhase() == ExportPhase::Validate);
+				std::error_code exists;
+				CHECK_FALSE(std::filesystem::exists(fixture.GetProjectRoot() / "Build", exists));
+			}
+			// The message names both engine versions and the older side to rebuild (the review's finding 5): an older Runtime is
+			// built again; a newer one means this editor is the older side, to rebuild and restart, so the Runtime's command,
+			// which would stamp the Runtime at the same version again, is not offered.
+			const auto refusal = [&fixture](std::string text)
+			{
+				const Test::TempDirectory binaries("ExportBinaries");
+				Result<Scope<Exporter>> exporter = Exporter::Start(fixture.GetEditor(), MakeSpecification(MakeRealBinaryRoot(binaries, { .BuildId = std::move(text) })));
+				REQUIRE(exporter.has_value());
+				const std::optional<Result<ExportReport>> outcome = RunToEnd(**exporter);
+				REQUIRE(outcome.has_value());
+				REQUIRE_FALSE(outcome->has_value());
+				CHECK(outcome->error().GetCode() == ErrorCode::InvalidState);
+				return std::string(outcome->error().GetMessageText());
+			};
+			const std::string older = refusal(std::format("{}+3f2a9c1d4e5b.dirty\n", OtherVersion));
+			INFO(older);
+			CHECK(older.contains(std::format("engine {} (build {}+3f2a9c1d4e5b.dirty", OtherVersion, OtherVersion)));
+			CHECK(older.contains(std::format("this editor's engine {}", EngineVersionString)));
+			CHECK(older.contains("--project Runtime"));
+			constexpr std::string_view NewerVersion = "99.0.0";
+			const std::string newer = refusal(std::format("{}+3f2a9c1d4e5b\n", NewerVersion));
+			INFO(newer);
+			CHECK(newer.contains(std::format("this editor is engine {}, older than the Release Runtime's engine {}", EngineVersionString, NewerVersion)));
+			CHECK(newer.contains("python Scripts/Build.py --config"));
+			CHECK(newer.contains("--project Editor"));
+			CHECK(newer.contains("restart"));
+			CHECK_FALSE(newer.contains("--project Runtime"));
+		}
+
+		TEST_CASE("Exporter: a Runtime without its build id is NotFound naming the build command")
+		{
+			// A Runtime that Scripts/Build.py did not build, or that a Build.py before the build id built: its version is
+			// unknown, so it is a missing build output like the notices file.
+			Test::EditorTestFixture fixture("ExportNoBuildId");
+			MakeExportableProject(fixture);
+			const Test::TempDirectory binaries("ExportBinaries");
+			Result<Scope<Exporter>> exporter = Exporter::Start(fixture.GetEditor(), MakeSpecification(MakeRealBinaryRoot(binaries, { .BuildId = std::nullopt })));
+			REQUIRE(exporter.has_value());
+			const std::optional<Result<ExportReport>> outcome = RunToEnd(**exporter);
+			REQUIRE(outcome.has_value());
+			REQUIRE_FALSE(outcome->has_value());
+			const Error& error = outcome->error();
+			INFO(error.ToString());
+			CHECK(error.GetCode() == ErrorCode::NotFound);
+			CHECK(error.GetMessageText().contains("python Scripts/Build.py --config Release --project Runtime"));
+			CHECK(Exporter::IsMissingBuildOutput(error));
+			CHECK(error.GetLocation().File.ends_with("BuildId.txt"));
+		}
+
+		TEST_CASE("Exporter: a Runtime of another build of this engine version exports with a warning naming both builds")
+		{
+			Test::EditorTestFixture fixture("ExportOtherBuild");
+			MakeExportableProject(fixture);
+			const BuildId& editor = GetBuildId();
+			const BuildId other{ .Version = editor.Version, .Commit = editor.Commit == "0123456789ab" ? "ba9876543210" : "0123456789ab", .Dirty = false };
+			const auto buildIdWarnings = [](const ExportReport& report)
+			{
+				return std::ranges::count_if(report.Warnings, [](const std::string& warning)
+				{
+					return warning.contains("BuildId.txt");
+				});
+			};
+			// This build's id, as Build.py writes it beside the Runtime it builds with this binary (a CRLF too): no warning.
+			for (const std::string_view ending : { "\n", "\r\n" })
+			{
+				const Test::TempDirectory binaries("ExportBinaries");
+				const std::string text = FormatBuildId(editor) + std::string(ending);
+				Result<Scope<Exporter>> exporter = Exporter::Start(fixture.GetEditor(), MakeSpecification(MakeRealBinaryRoot(binaries, { .BuildId = text })));
+				REQUIRE(exporter.has_value());
+				const std::optional<Result<ExportReport>> outcome = RunToEnd(**exporter);
+				REQUIRE(outcome.has_value());
+				REQUIRE_MESSAGE(outcome->has_value(), outcome->error().ToString());
+				CHECK(buildIdWarnings(**outcome) == 0);
+			}
+			const Test::TempDirectory binaries("ExportBinaries");
+			Result<Scope<Exporter>> exporter = Exporter::Start(fixture.GetEditor(),
+				MakeSpecification(MakeRealBinaryRoot(binaries, { .BuildId = FormatBuildId(other) + "\n" })));
+			REQUIRE(exporter.has_value());
+			const std::optional<Result<ExportReport>> outcome = RunToEnd(**exporter);
+			REQUIRE(outcome.has_value());
+			REQUIRE_MESSAGE(outcome->has_value(), outcome->error().ToString());
+			REQUIRE(buildIdWarnings(**outcome) == 1);
+			const auto warning = std::ranges::find_if((*outcome)->Warnings, [](const std::string& text)
+			{
+				return text.contains("BuildId.txt");
+			});
+			INFO(*warning);
+			CHECK(warning->contains(FormatBuildId(other)));
+			CHECK(warning->contains(FormatBuildId(editor)));
+			CHECK(warning->contains("python Scripts/Build.py --config Release --project Runtime"));
+		}
+
 		TEST_CASE("Exporter: only a missing build output counts as one")
 		{
 			// Editor --export exits 3 for these and 1 for every other failure (ADR 0024 decision 3, review finding n3).

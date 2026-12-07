@@ -299,7 +299,8 @@ namespace Engine {
 				"the element draws Color.")
 			.Field("UvRect", &UiRawImageComponent::UvRect,
 				"The texture rectangle drawn, in normalized texture coordinates: x and y its corner (-16 to 16), z and w its width and "
-				"height (1/4096 to 16), clamped to the edge outside 0 to 1.",
+				"height (1/4096 to 16), clamped to the edge outside 0 to 1. Scripts read and write it as a Color, whose r, g, b and a "
+				"are x, y, width and height.",
 				{ .Min = -Utils::MaxUiRawImageUv, .Max = Utils::MaxUiRawImageUv })
 			.ColorField("Color", &UiRawImageComponent::Color,
 				"The linear tint multiplied with the texels, with opacity in the fourth component; the colour drawn without a source.",

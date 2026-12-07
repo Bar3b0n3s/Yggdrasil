@@ -21,6 +21,8 @@ from tiny_game import TINY_GAME_NAME, TINY_SCENE, WINDOW_HEIGHT, WINDOW_WIDTH, b
 
 CRT_FILES = ("vcruntime140.dll", "vcruntime140_1.dll", "msvcp140.dll")
 NOTICES_FILE = "THIRD_PARTY_NOTICES.txt"
+# The build id Scripts/Build.py writes beside every Runtime it builds, which exports compare with their editor's.
+RUNTIME_BUILD_ID_FILE = "BuildId.txt"
 # The hint of an environment that needs a bake no cache holds (Docs/Decisions/0013-m8-decisions.md decision 9).
 ENVIRONMENT_GPU_HINT = "start the editor with a GPU once to bake this environment"
 # The version strings Windows reads from an executable's VS_VERSIONINFO (§14.2 step 5).
@@ -250,14 +252,28 @@ class ExportTests(AutomationTestCase):
 
     def test_export_dist_smoke_test_without_a_device_is_reported_not_run(self) -> None:
         # A Dist Runtime has no --renderer none and exits 3 without a device, so an editor without one cannot run the
-        # Dist smoke test: the export succeeds and says so (Exporter.h step 6). Without a Dist build the export names
-        # the build command instead; either way nothing is accepted and ignored.
+        # Dist smoke test: the export succeeds and says so (Exporter.h step 6). Without a current Dist build the export
+        # names the build command instead; either way nothing is accepted and ignored. The case reads the state of bin/
+        # and expects what the exporter does with it (Docs/Decisions/0079-phase-11-setup-follow-ups.md, the p11s-tools
+        # record): no Dist Runtime, or one Scripts/Build.py did not stamp (no BuildId.txt), is a missing build output;
+        # one another engine version built is refused; a current one exports.
         client, _ = self.open_tiny_game()
-        if not runtime_executable("Dist").is_file():
+        command = "python Scripts/Build.py --config Dist --project Runtime"
+        runtime = runtime_executable("Dist")
+        build_id = runtime.parent / RUNTIME_BUILD_ID_FILE
+        if not runtime.is_file() or not build_id.is_file():
             with self.assertRaises(engine_client.EngineError) as missing:
                 export_tiny_game(client, "Dist", smoke_test=True)
             self.assert_engine_error(missing.exception, engine_client.NOT_FOUND)
-            self.assertIn("python Scripts/Build.py --config Dist --project Runtime", missing.exception.detail)
+            self.assertIn(command, missing.exception.detail)
+            return
+        engine_version = client.call("session.info", {})["engineVersion"]
+        if build_id.read_text(encoding="utf-8").strip().split("+", 1)[0] != engine_version:
+            with self.assertRaises(engine_client.EngineError) as stale:
+                export_tiny_game(client, "Dist", smoke_test=True)
+            self.assert_engine_error(stale.exception, engine_client.INVALID_STATE)
+            self.assertIn(RUNTIME_BUILD_ID_FILE, stale.exception.detail)
+            self.assertIn("python Scripts/Build.py --config", stale.exception.detail)
             return
         report = export_tiny_game(client, "Dist", smoke_test=True)
         self.assertFalse(report["smokeTestRan"])
