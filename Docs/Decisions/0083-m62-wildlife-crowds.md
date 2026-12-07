@@ -584,7 +584,8 @@ W62.2, paths, scripts and the view, on W62.1's checkpoint.
     obstacle's vertical span tested against the segment's heights up to the agent type's height above the higher end;
     the grown outline counter-clockwise (a box's corners at its half extents plus the radius; a cylinder's octagon at
     (radius + the agent's) / cos 22.5 degrees, a literal constant); the crossing by Cyrus-Beck, strictly between the
-    segment's ends (a graze below 1e-4 of the segment, or an end inside, takes no detour); the two ways round (forward
+    segment's ends (a graze below 1e-4 of the segment takes no detour; an end inside the grown outline: the W62.2 review's
+    fixes, item 1); the two ways round (forward
     from the entering edge's end, backward from its start), the shorter in XZ first; each corner lifted by
     `FindClosestPoint` within `NavigationEndpointSearchDistance` at the segment's height where the corner projects onto
     it, and refused when the lifted point lies more than `NavigationDetourCornerTolerance` (1 cm) from the corner in XZ
@@ -617,10 +618,50 @@ W62.2, paths, scripts and the view, on W62.1's checkpoint.
   "NavigationWorld: a path ends where its corner cap cuts it ..." (`Cut`), and "NavigationWorld: an unreachable goal
   gives the partial path ..." checks that it is not cut.
 
+### The W62.2 review's fixes
+
+The lead's review (`bin/Reviews/P11/M62-W2-review.md`): changes requested, 0 blocker, 1 major, 4 minor, 3 nits; the five
+departures accepted. Every finding is fixed in one pass, in the commit before W62.3's:
+1. **major, an end inside the grown outline:** `CrossOutline` (`NavigationWorld.cpp`) counts a segment's end on or inside
+   the grown outline but outside the obstacle's own footprint (a box's rectangle at its half extents, a cylinder's circle
+   at its radius) as entering, or leaving, through the outline's edge nearest it (the largest signed distance, the first
+   of equals); a way-round vertex equal to an end is left out, and a segment that enters and leaves by the same edge takes
+   no detour. Only an end inside the footprint itself (an agent standing in the obstacle, or carrying it) is refused. The
+   rule is in this record's detour sentence (an end inside the grown outline no longer "takes no detour"),
+   `NavigationQueryOptions`' header comment, the `NavigationQueryOptions` alias's description, Architecture §11.5 and
+   Backlog §6's detour row. Regression checks in "NavigationWorld: a path with AroundObstacles goes round a box obstacle
+   ...": paths from (14.9, 0, 3.45) (above the box's top face, inside the margin), from the way round's first corner and
+   from the midpoint of its first two corners, and from the start to (16.2, 0, 1.6) (beside the box), each clear of the
+   box's own footprint; and a start inside the box keeps the plain path. Without the fix all four fail, each path
+   entering the box (`bin/Reviews/P11/scratch/M62-builder/w623-unit-without-review-fixes.log`). The self-review of the fixes removed
+   `OutlineCrossing`'s unused `EnterAt`.
+2. **minor, the view's radius:** an agent whose `Radius` is 0 is drawn at its agent type's radius, the mesh's first
+   type's for an empty `AgentType`, and at `NavAgentFallbackRadius` for an agent type the mesh lacks, as the crowd solves
+   it; the W62.2 record's sentence said otherwise and is corrected by this one. The view case gains a heron of the
+   unbaked agent type "Heron" drawn at 0.5 m (without the fix it is drawn at the first type's 0.35 m, the same log). The view's
+   warning of left-out lines names the crowd among what comes before the polygon edges (the review's follow-up 4).
+3. **minor, the detour's untested rules:** "NavigationWorld: a detour before a link shifts its crossing onto the link's
+   own corners, and never splits the link" (the ridge with its Leap: a box before the link shifts the crossing by the
+   corners inserted, a box across the link's own segment changes nothing), "... a detour whose way round a Raycast finds
+   blocked takes the other way" (a wall of squares across the shorter way's segment, its corners on open squares) and
+   "... a path takes at most 16 detours" (17 posts across one path, the 17th crossed).
+4. **minor, a multi-tile pool:** "NavigationWorld: a search that floods two tiles fits the pool sized to the mesh", on
+   `Test::MakeTwoTileGridMesh` (`Support/NavigationTestScene.*`: two tiles of 10,000 squares joined by portals at
+   x = 64 m; `MakeWalledGridMesh` now fills its tile through the same square filler, its data unchanged, so the pinned
+   digest holds): a search for a wall square in the second tile floods both tiles, its border squares entered again
+   across the border, and ends uncut; a far goal in the second tile is reached.
+5. **minor, Architecture §11.5:** a gridded mesh's search runs out only on a mesh of more search nodes than Detour's
+   65,535, which the fourth value reports; `FindPath {AroundObstacles = true}` also reads the scene's `NavObstacle`s, in
+   canonical order.
+6. **nit:** the digest case's comment says it was recorded on W62.2's code under the 8,192-node pool.
+7. **nit:** "Before milestone completion" ticks W62.1's review item and "W62.2 committed".
+8. **nit:** `ClosestPoint`, `Raycast` and `RandomPoint` answer an unknown or a non-string options key with "expected the
+   NavigationQueryOptions key MinY", `FindPath` with "MinY or AroundObstacles".
+
 ## Before milestone completion
 
-- [x] W62.1 committed; [ ] the lead's review pass taken and every finding fixed.
-- [ ] W62.2 committed; [ ] the lead's review pass taken and every finding fixed.
+- [x] W62.1 committed; [x] the lead's review pass taken and every finding fixed.
+- [x] W62.2 committed; [x] the lead's review pass taken and every finding fixed.
 - [ ] W62.3 committed; [ ] the lead's review pass taken and every finding fixed.
 - [ ] The landing: first in phase 11's batch (M62, M63, M60, M59, M61), the merge review's findings fixed, FeatureTest regenerated, every golden byte-identical against main's build, `CI.py --require-clang-cl` green, main fast-forwarded and pushed.
 - [ ] Architecture, the Roadmap, the skills, the Backlog (§1, §2, §6) and the generated references describe what landed.

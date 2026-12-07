@@ -353,7 +353,7 @@ export type NavigationAgentType = {Name: string, Radius: number, Height: number,
 -- An off-mesh link a path crosses: corners[Corner] is where it starts and corners[Corner + 1] where it ends, Link the NavLink's entity and Kind its Kind (Jump, Leap, Drop), so the script plays the leap. A link of a world's SubScene island, which the world's bake joins, names the id its placement under the anchor gives it, an entity that exists only while the island is loaded.
 export type NavigationLinkCrossing = {Corner: number, Link: Entity, Kind: string}
 
--- A navigation query's options: MinY leaves out every polygon of the surface that dips below it (a tide's water line), so nothing the query returns lies below it. AroundObstacles, FindPath's only (the other queries refuse it), routes the path round the scene's NavObstacles where the way round is walkable (a parked vehicle in the open); an obstacle that closes the only way leaves the path across it.
+-- A navigation query's options: MinY leaves out every polygon of the surface that dips below it (a tide's water line), so nothing the query returns lies below it. AroundObstacles, FindPath's only (the other queries refuse it), routes the path round the scene's NavObstacles where the way round is walkable (a parked vehicle in the open), also from a start or to a goal right beside one; an obstacle that closes the only way, or one the start or the goal lies in, leaves the path across it.
 export type NavigationQueryOptions = {MinY: number?, AroundObstacles: boolean?}
 
 -- A walk along the navigation surface: Clear when nothing blocks it, Point where it ends on the surface, the blocking edge's horizontal Normal (pointing back along the walk; zero when Clear) and the Fraction of the way it got in XZ.

@@ -110,10 +110,13 @@ namespace Engine {
 				const glm::vec3 position = TransformSystem::GetWorldPosition(entity);
 				if (const NavAgentComponent* agent = entity.TryGetComponent<NavAgentComponent>())
 				{
+					// Its Radius, else its agent type's (the mesh's first for an empty AgentType), else the crowd's fallback for an agent
+					// type the mesh lacks, as the crowd solves it.
 					float radius = agent->Radius;
 					if (radius <= 0.0f && mesh != nullptr && !mesh->Agents.empty())
 					{
-						radius = mesh->Agents.front().Radius;
+						if (agent->AgentType.empty())
+							radius = mesh->Agents.front().Radius;
 						for (const NavMeshAgent& type : mesh->Agents)
 						{
 							if (type.Name == agent->AgentType)
@@ -261,9 +264,9 @@ namespace Engine {
 		{
 			if (log != nullptr)
 				log->LoggedMesh = shown;
-			const std::string subject = shown.IsValid() ? std::format("navigation mesh '{}'", assets.GetReferencePath(shown)) : std::string("the scene's NavLinks");
+			const std::string subject = shown.IsValid() ? std::format("navigation mesh '{}'", assets.GetReferencePath(shown)) : std::string("the scene's NavLinks and crowd");
 			ENGINE_CORE_WARN("The navigation view left out {} of the {} line(s) of {} beyond the debug draw list's {} commands, the polygon edges after "
-							 "the links (an editor view logs it once per mesh)",
+							 "the links and the crowd (an editor view logs it once per mesh)",
 				dropped, lines, subject, DebugDrawList::MaxCommands);
 		}
 		return lines;

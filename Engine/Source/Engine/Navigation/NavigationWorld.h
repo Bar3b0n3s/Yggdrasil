@@ -103,8 +103,10 @@ namespace Engine {
 	// widened by the agent type's height) is replaced by the shorter way round the grown outline (a box's corners, a
 	// cylinder's circumscribed octagon), each corner lifted onto the mesh (its closest point within
 	// NavigationEndpointSearchDistance) and each new segment found clear by Raycast under MinY; else the other way round;
-	// else the segment stays. At most MaxNavigationObstacleDetours detours a path, within its corner cap, never splitting a
-	// link crossing's two corners.
+	// else the segment stays. A segment's end within the grown footprint but outside the obstacle's own (a start beside it,
+	// a goal next to it, a path re-planned from a way round) goes round from, or to, the outline's edge nearest it; an end
+	// inside the obstacle's own footprint takes no detour. At most MaxNavigationObstacleDetours detours a path, within its
+	// corner cap, never splitting a link crossing's two corners.
 	struct NavigationQueryOptions
 	{
 		std::optional<float> MinY{};                     // metres; finite and within MaxNavigationCoordinate (asserted)

@@ -62,8 +62,9 @@ namespace Engine {
 	// white arc from the entity to its End (NavigationDebugAuthoredLinkColor), with its arrowhead when one-way, so a link
 	// the bake did not join shows; then (M62) every effectively enabled NavAgent and NavObstacle of the scene, in canonical
 	// order, an agent's before an obstacle on the same entity: an agent's circle at its radius (its Radius, else its agent
-	// type's in the mesh, else NavAgentFallbackRadius; NavigationDebugAgentColor) and the line of its Velocity over a second,
-	// an obstacle's outline (NavigationDebugObstacleColor), with or without a mesh; then the edges of every agent type's
+	// type's in the mesh, the first one's for an empty AgentType, else NavAgentFallbackRadius; NavigationDebugAgentColor)
+	// and the line of its Velocity over a second, an obstacle's outline (NavigationDebugObstacleColor), with or without a
+	// mesh; then the edges of every agent type's
 	// polygons in GetNavigationDebugColor: one line per
 	// edge, an edge shared by two polygons of a tile drawn once (from the polygon of the lower index), a portal to a tile
 	// the agent type holds drawn once, from the lower of the two tiles in grid order (M51), as an edge between two

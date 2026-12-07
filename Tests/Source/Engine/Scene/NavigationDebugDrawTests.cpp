@@ -464,16 +464,18 @@ namespace Engine {
 				});
 				return entity;
 			};
-			// A goat (its agent type's radius, 0.35 m), walking +X; a crab with its own radius; a post and a buggy.
+			// A goat (its agent type's radius, 0.35 m), walking +X; a crab with its own radius; a heron of an agent type the mesh
+			// lacks (the crowd's 0.5 m, as the crowd solves it: the W62.2 review, finding 2); a post and a buggy.
 			place("Goat", glm::vec3(10.0f, 0.0f, 7.0f)).AddComponent<NavAgentComponent>(NavAgentComponent{ .AgentType = "Goat", .Velocity = glm::vec3(1.5f, 0.0f, 0.0f) });
 			place("Crab", glm::vec3(12.0f, 0.0f, 7.0f)).AddComponent<NavAgentComponent>(NavAgentComponent{ .Radius = 0.25f });
+			place("Heron", glm::vec3(13.0f, 0.0f, 7.0f)).AddComponent<NavAgentComponent>(NavAgentComponent{ .AgentType = "Heron" });
 			place("Post", glm::vec3(14.0f, 1.0f, 7.0f)).AddComponent<NavObstacleComponent>(NavObstacleComponent{ .Radius = 0.6f });
 			place("Buggy", glm::vec3(16.0f, 0.5f, 7.0f)).AddComponent<NavObstacleComponent>(NavObstacleComponent{ .Shape = NavObstacleShape::Box, .HalfExtents = glm::vec3(1.0f, 0.5f, 2.0f) });
 			Entity hidden = place("Hidden", glm::vec3(18.0f, 0.0f, 7.0f));
 			hidden.AddComponent<NavAgentComponent>();
 			hidden.SetActive(false);
 
-			const size_t crowdLines = 2 * (NavigationDebugCircleSegments + 1) + NavigationDebugCircleSegments + 4;
+			const size_t crowdLines = 3 * (NavigationDebugCircleSegments + 1) + NavigationDebugCircleSegments + 4;
 			DebugDrawList debug;
 			const size_t lines = AppendNavigationDebugDraw(scene, setup.GetEditor().GetAssets(), debug);
 			REQUIRE(debug.GetSize() == lines);
@@ -499,7 +501,10 @@ namespace Engine {
 			const DebugLine* crab = std::get_if<DebugLine>(&commands[links + NavigationDebugCircleSegments + 1].Shape);
 			REQUIRE(crab != nullptr);
 			CHECK(crab->From.x == doctest::Approx(12.25f));
-			CHECK(commands[links + 2 * (NavigationDebugCircleSegments + 1)].Color == NavigationDebugObstacleColor);
+			const DebugLine* heron = std::get_if<DebugLine>(&commands[links + 2 * (NavigationDebugCircleSegments + 1)].Shape);
+			REQUIRE(heron != nullptr);
+			CHECK(heron->From.x == doctest::Approx(13.5f));
+			CHECK(commands[links + 3 * (NavigationDebugCircleSegments + 1)].Color == NavigationDebugObstacleColor);
 			CHECK(commands[links + crowdLines - 1].Color == NavigationDebugObstacleColor);
 			// Then the polygon edges.
 			CHECK(commands[links + crowdLines].Color != NavigationDebugObstacleColor);

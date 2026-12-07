@@ -19,6 +19,7 @@
 #include <cmath>
 #include <cstddef>
 #include <format>
+#include <limits>
 #include <optional>
 #include <string>
 #include <string_view>
@@ -735,23 +736,60 @@ namespace Engine {
 			return outline;
 		}
 
-		// The edges by which the segment from `a` to `b` enters and leaves the convex counter-clockwise `outline` (Cyrus-Beck),
-		// when it enters and leaves strictly between its ends; nullopt when it misses it, grazes it or an end lies inside.
+		// Whether `point` lies strictly inside the obstacle's own footprint in XZ: a box's rectangle at its half extents, a
+		// cylinder's circle at its radius.
+		[[nodiscard]] bool IsInsideFootprint(const NavigationObstacle& obstacle, const glm::vec2& point)
+		{
+			const glm::vec2 offset = point - obstacle.Center;
+			if (obstacle.Shape == NavigationObstacleShape::Box)
+				return std::abs(glm::dot(offset, obstacle.AxisX)) < obstacle.HalfExtents.x && std::abs(glm::dot(offset, obstacle.AxisZ)) < obstacle.HalfExtents.y;
+			return glm::dot(offset, offset) < obstacle.Radius * obstacle.Radius;
+		}
+
+		// The edge of the convex counter-clockwise `outline` nearest `point`, which lies on or inside it: the edge of the
+		// largest signed distance (none is positive), the first of equals.
+		[[nodiscard]] size_t GetNearestEdge(const std::vector<glm::vec2>& outline, const glm::vec2& point)
+		{
+			size_t nearest = 0;
+			float best = -std::numeric_limits<float>::infinity();
+			for (size_t edge = 0; edge < outline.size(); ++edge)
+			{
+				const glm::vec2 start = outline[edge];
+				const glm::vec2 side = outline[(edge + 1) % outline.size()] - start;
+				const float distance = glm::dot(glm::vec2(side.y, -side.x), point - start) / glm::length(side);
+				if (distance > best)
+				{
+					best = distance;
+					nearest = edge;
+				}
+			}
+			return nearest;
+		}
+
+		// The edges by which the segment from `a` to `b` enters and leaves the convex counter-clockwise `outline` of `obstacle`
+		// (Cyrus-Beck). An end on or inside the outline but outside the obstacle's own footprint (an agent narrower than its
+		// agent type, a path re-planned from a way round) counts as entering, or leaving, through the outline's edge nearest it
+		// (the W62.2 review, finding 1). nullopt when the segment misses or grazes the outline, enters and leaves it by the same
+		// edge, or has an end inside the footprint itself (an agent standing in the obstacle, or carrying it).
 		struct OutlineCrossing
 		{
 			size_t Enter = 0;
 			size_t Leave = 0;
-			float EnterAt = 0.0f; // of the way from a to b
 		};
 
-		[[nodiscard]] std::optional<OutlineCrossing> CrossOutline(const std::vector<glm::vec2>& outline, const glm::vec2& a, const glm::vec2& b)
+		[[nodiscard]] std::optional<OutlineCrossing> CrossOutline(const std::vector<glm::vec2>& outline, const NavigationObstacle& obstacle, const glm::vec2& a,
+			const glm::vec2& b)
 		{
 			constexpr float Graze = 1.0e-4f;
+			if (IsInsideFootprint(obstacle, a) || IsInsideFootprint(obstacle, b))
+				return std::nullopt;
 			const glm::vec2 along = b - a;
 			float enter = 0.0f;
 			float leave = 1.0f;
 			std::optional<size_t> enterEdge;
 			std::optional<size_t> leaveEdge;
+			bool startsInside = true;
+			bool endsInside = true;
 			for (size_t edge = 0; edge < outline.size(); ++edge)
 			{
 				const glm::vec2 start = outline[edge];
@@ -759,6 +797,8 @@ namespace Engine {
 				const glm::vec2 outward(side.y, -side.x);
 				const float denominator = glm::dot(outward, along);
 				const float numerator = glm::dot(outward, a - start);
+				startsInside = startsInside && numerator <= 0.0f;
+				endsInside = endsInside && glm::dot(outward, b - start) <= 0.0f;
 				if (denominator == 0.0f)
 				{
 					if (numerator >= 0.0f)
@@ -780,9 +820,13 @@ namespace Engine {
 					leaveEdge = edge;
 				}
 			}
-			if (!enterEdge.has_value() || !leaveEdge.has_value() || leave - enter <= Graze)
+			if (!enterEdge.has_value() && startsInside)
+				enterEdge = GetNearestEdge(outline, a);
+			if (!leaveEdge.has_value() && endsInside)
+				leaveEdge = GetNearestEdge(outline, b);
+			if (!enterEdge.has_value() || !leaveEdge.has_value() || *enterEdge == *leaveEdge || leave - enter <= Graze)
 				return std::nullopt;
-			return OutlineCrossing{ .Enter = *enterEdge, .Leave = *leaveEdge, .EnterAt = enter };
+			return OutlineCrossing{ .Enter = *enterEdge, .Leave = *leaveEdge };
 		}
 
 		// One way round `outline` for a segment that enters it by edge `enter` and leaves by edge `leave`: forward, the vertices
@@ -825,9 +869,10 @@ namespace Engine {
 
 	// M62 (decision 3E): the detours of `path` (agent type `agentIndex`, at most `maxCorners` corners) round `options`'
 	// obstacles, in their order: each segment that is not a link crossing and that crosses an obstacle's grown footprint, its
-	// vertical span overlapping the segment's, takes the shorter way round whose corners lie on the mesh (each the closest
-	// point within NavigationEndpointSearchDistance, within NavigationDetourCornerTolerance of the corner in XZ) and whose
-	// segments a Raycast finds clear, else the other way, else stays. The new corners shift the crossings after them.
+	// vertical span overlapping the segment's (an end within the grown footprint but outside the obstacle's own counts as
+	// crossing it there, CrossOutline), takes the shorter way round whose corners lie on the mesh (each the closest point
+	// within NavigationEndpointSearchDistance, within NavigationDetourCornerTolerance of the corner in XZ) and whose segments
+	// a Raycast finds clear, else the other way, else stays. The new corners shift the crossings after them.
 	void NavigationWorld::DetourObstacles(size_t agentIndex, NavigationPath& path, size_t maxCorners, const NavigationQueryOptions& options)
 	{
 		const NavigationAgentType& type = m_Agents[agentIndex]->Type;
@@ -854,16 +899,24 @@ namespace Engine {
 					continue;
 				const glm::vec2 a(from.x, from.z);
 				const glm::vec2 b(to.x, to.z);
-				const std::optional<OutlineCrossing> crossing = CrossOutline(outline, a, b);
+				const std::optional<OutlineCrossing> crossing = CrossOutline(outline, obstacle, a, b);
 				if (!crossing.has_value())
 					continue;
 				std::array<std::vector<glm::vec2>, 2> ways = { GetWayRound(outline, crossing->Enter, crossing->Leave, true),
 					GetWayRound(outline, crossing->Enter, crossing->Leave, false) };
+				// An end on a vertex of the outline is not a corner of its own way.
+				for (std::vector<glm::vec2>& way : ways)
+				{
+					std::erase_if(way, [a, b](const glm::vec2& corner)
+					{
+						return corner == a || corner == b;
+					});
+				}
 				if (GetWayLength(a, ways[1], b) < GetWayLength(a, ways[0], b))
 					std::swap(ways[0], ways[1]);
 				for (const std::vector<glm::vec2>& way : ways)
 				{
-					if (path.Corners.size() + way.size() > maxCorners)
+					if (way.empty() || path.Corners.size() + way.size() > maxCorners)
 						continue;
 					// Each corner lifted onto the mesh at the height of the segment where it lies across it.
 					std::vector<glm::vec3> corners;

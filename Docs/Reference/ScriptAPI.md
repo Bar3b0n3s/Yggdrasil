@@ -10460,7 +10460,7 @@ An off-mesh link a path crosses: corners[Corner] is where it starts and corners[
 
 `{MinY: number?, AroundObstacles: boolean?}`
 
-A navigation query's options: MinY leaves out every polygon of the surface that dips below it (a tide's water line), so nothing the query returns lies below it. AroundObstacles, FindPath's only (the other queries refuse it), routes the path round the scene's NavObstacles where the way round is walkable (a parked vehicle in the open); an obstacle that closes the only way leaves the path across it.
+A navigation query's options: MinY leaves out every polygon of the surface that dips below it (a tide's water line), so nothing the query returns lies below it. AroundObstacles, FindPath's only (the other queries refuse it), routes the path round the scene's NavObstacles where the way round is walkable (a parked vehicle in the open), also from a start or to a goal right beside one; an obstacle that closes the only way, or one the start or the goal lies in, leaves the path across it.
 
 ## NavigationRaycast (type)
 

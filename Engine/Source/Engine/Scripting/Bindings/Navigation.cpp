@@ -101,11 +101,13 @@ namespace Engine {
 				return options;
 			if (!lua_istable(call.State, index))
 				Lua::RaiseError(call, std::format("argument #{} expected NavigationQueryOptions table, got {}", index, luaL_typename(call.State, index)));
+			// The keys this query takes: AroundObstacles is FindPath's only (the W62.2 review, finding 8).
+			const std::string_view expected = aroundObstacles != nullptr ? "MinY or AroundObstacles" : "MinY";
 			lua_pushnil(call.State);
 			while (lua_next(call.State, index) != 0)
 			{
 				if (lua_type(call.State, -2) != LUA_TSTRING)
-					Lua::RaiseError(call, std::format("options has a {} key; NavigationQueryOptions keys are MinY and AroundObstacles", luaL_typename(call.State, -2)));
+					Lua::RaiseError(call, std::format("options has a {} key: expected the NavigationQueryOptions key {}", luaL_typename(call.State, -2), expected));
 				size_t length = 0;
 				const char* text = lua_tolstring(call.State, -2, &length);
 				const std::string_view key(text, length);
@@ -114,7 +116,7 @@ namespace Engine {
 				if (key != "MinY" && key != "AroundObstacles")
 				{
 					const std::string shown = length <= MaxShownNavigationOptionKeyBytes ? std::string(key) : std::format("a key of {} bytes", length);
-					Lua::RaiseError(call, std::format("unknown NavigationQueryOptions key '{}': expected MinY or AroundObstacles", shown));
+					Lua::RaiseError(call, std::format("unknown NavigationQueryOptions key '{}': expected {}", shown, expected));
 				}
 				lua_pop(call.State, 1);
 			}
@@ -344,7 +346,8 @@ namespace Engine {
 			ENGINE_TRY(api.RegisterAlias("NavigationQueryOptions", "{MinY: number?, AroundObstacles: boolean?}",
 				"A navigation query's options: MinY leaves out every polygon of the surface that dips below it (a tide's water line), so nothing the query "
 				"returns lies below it. AroundObstacles, FindPath's only (the other queries refuse it), routes the path round the scene's NavObstacles "
-				"where the way round is walkable (a parked vehicle in the open); an obstacle that closes the only way leaves the path across it."));
+				"where the way round is walkable (a parked vehicle in the open), also from a start or to a goal right beside one; an obstacle that closes "
+				"the only way, or one the start or the goal lies in, leaves the path across it."));
 			ENGINE_TRY(api.RegisterAlias("NavigationLinkCrossing", "{Corner: number, Link: Entity, Kind: string}",
 				"An off-mesh link a path crosses: corners[Corner] is where it starts and corners[Corner + 1] where it ends, Link the NavLink's entity and Kind "
 				"its Kind (Jump, Leap, Drop), so the script plays the leap. A link of a world's SubScene island, which the world's bake joins, names the id "

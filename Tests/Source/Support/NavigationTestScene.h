@@ -76,6 +76,16 @@ namespace Engine {
 		[[nodiscard]] NavMeshData MakeWalledGridMesh(const std::function<bool(uint16_t column, uint16_t row)>& isWall);
 		[[nodiscard]] glm::vec3 GetWalledGridPoint(float column, float row);
 
+		// M62 (the W62.2 review, finding 4): a hand-made mesh of one agent type, "Grid" (radius 0.4 m), at 0.25 m cells over
+		// tiles (0, 0) and (1, 0): NavTwoTileGridSide x NavTwoTileGridSide squares of one cell in each (10,000 polygons a tile),
+		// tile 0's against its +X border and tile 1's against its -X border, joined across their shared edges and, across
+		// x = 64 m, by portals; but for the squares `isWall(column, row)` names (columns counted from tile 0's first, 0 to
+		// 2 x NavTwoTileGridSide - 1), which are joined to nothing. Valid (ValidateNavMeshData, required). GetTwoTileGridPoint
+		// is a square's centre.
+		inline constexpr uint16_t NavTwoTileGridSide = 100;
+		[[nodiscard]] NavMeshData MakeTwoTileGridMesh(const std::function<bool(uint16_t column, uint16_t row)>& isWall);
+		[[nodiscard]] glm::vec3 GetTwoTileGridPoint(float column, float row);
+
 		// M51: a ridge of terraces along +X over z in [2, 12] m, terrace i from ledges[i] to ledges[i + 1] with its top
 		// NavRidgeStepHeight x i above y = 0, so each ledge is a wall no agent steps up (implicit static boxes Terrace0, ...),
 		// under a Navigation component of two agent types, "Goat" (0.35 m radius, 1.2 m tall, 42 degrees, 0.4 m steps) and
