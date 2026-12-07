@@ -1304,7 +1304,6 @@ def stage_runtime_outputs(step: Step, root: Path, config: str, host: paths.Host,
         step.detail += f"; staging beside the Runtime failed: {error}"
 
 
-
 def finish_runtime_outputs(step: Step, root: Path, config: str, host: paths.Host, build_id: str, built_runtime: bool,
                            started: float) -> None:
     """After `step`, the build of `config` that began at `started` (time.time()): when it succeeded and built the
@@ -1320,6 +1319,7 @@ def finish_runtime_outputs(step: Step, root: Path, config: str, host: paths.Host
                 step.detail += "; the Runtime it wrote has no build id until a build succeeds"
         except OSError as error:
             step.detail += f"; the Runtime it wrote keeps an earlier build's id, which cannot be removed: {error}"
+
 
 # --------------------------------------------------------------------------------------------------------------------
 # Entry point
