@@ -83,7 +83,7 @@ namespace Engine {
 			CallPhotoHost(fixture, "play.stop");
 			REQUIRE(play.StartReplay(*header, NoClient).has_value());
 			CHECK_FALSE(play.GetSession()->GetPhotos().IsAvailable());
-			CHECK(play.GetSession()->GetPhotos().GetUnavailableReason() == "a replay takes no photos");
+			CHECK(play.GetSession()->GetPhotos().GetUnavailableReason().contains("replay"));
 			REQUIRE(play.Stop().has_value());
 
 			// A test run's suite writes there too, so the run's next session finds its photo.

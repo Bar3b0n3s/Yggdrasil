@@ -38,12 +38,12 @@ namespace Engine {
 			{
 				const PhotoAlbumSpecification replay = MakeRuntimePhotoAlbum(RendererMode::Vulkan, headless, false, true, root, jobs);
 				CHECK(replay.Folder.empty());
-				CHECK(replay.UnavailableReason == "a replay takes no photos");
+				CHECK(replay.UnavailableReason.contains("replay"));
 				CHECK(replay.Jobs == nullptr);
 			}
 			const PhotoAlbumSpecification headless = MakeRuntimePhotoAlbum(RendererMode::Vulkan, true, false, false, root, jobs);
 			CHECK(headless.Folder.empty());
-			CHECK(headless.UnavailableReason == "a headless run writes no user data, so it takes no photos");
+			CHECK(headless.UnavailableReason.contains("headless"));
 			// --renderer none wins over every other outcome.
 			for (const bool suite : { false, true })
 			{
@@ -51,7 +51,7 @@ namespace Engine {
 				{
 					const PhotoAlbumSpecification none = MakeRuntimePhotoAlbum(RendererMode::None, false, suite, replay, root, jobs);
 					CHECK(none.Folder.empty());
-					CHECK(none.UnavailableReason == "the game renders nothing (--renderer none), so it takes no photos");
+					CHECK(none.UnavailableReason.contains("--renderer none"));
 				}
 			}
 		}

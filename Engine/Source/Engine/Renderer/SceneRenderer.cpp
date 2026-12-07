@@ -3794,7 +3794,13 @@ namespace Engine {
 	{
 		const RenderLens* lens = Utils::GetAppliedLens(frame);
 		if (lens == nullptr || !lens->DepthOfField || frame.Camera.ProjectionKind != RenderProjection::Perspective)
+		{
+			// A render without depth of field gives its targets back to the pool (the pass keeps no history), as a render
+			// without water gives back WaterRefraction: the pool releases them after its keep frames, and its TrimUnused can.
+			Targets.DepthOfFieldHalf = {};
+			Targets.DepthOfFieldColor = nullptr;
 			return;
+		}
 		if (const Status ensured = EnsureDepthOfFieldTargets(); !ensured)
 		{
 			frame.KeepFirstError(ensured);

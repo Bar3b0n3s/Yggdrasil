@@ -3,6 +3,7 @@
 #include "Engine/Renderer/DepthOfFieldPass.h"
 
 #include "Engine/Asset/MaterialData.h"
+#include "Engine/Graphics/GpuResourceTracker.h"
 #include "Engine/Graphics/GraphicsDevice.h"
 #include "Engine/Graphics/GraphicsSpecification.h"
 #include "Engine/Graphics/Image.h"
@@ -251,6 +252,8 @@ namespace Engine {
 				PublishWhite(fixture);
 				const Image sharp = fixture.Render(MakeProps(fixture));
 				CHECK_FALSE(Recorded(fixture.Renderer(), "DepthOfField"));
+				gpu.GetDevice().RunGarbageCollection();
+				const uint64_t texturesWithoutLens = gpu.GetDevice().GetResourceTracker().GetLiveCount(GpuResourceType::Texture);
 				const uint32_t sharpNear = CountNear(sharp);
 				const uint32_t sharpFar = CountFar(sharp);
 				CHECK(sharpNear < 20);
@@ -272,6 +275,17 @@ namespace Engine {
 				CAPTURE(farOfFar);
 				CHECK(nearOfFar > 3 * farOfFar);
 				CHECK(nearOfFar > 500);
+
+				// The W60.2 review's finding 1: renders without depth of field give its four targets back to the pool, which
+				// releases them after its keep frames, so the device holds the textures it held before the lens. Each render is
+				// a frame: the device's garbage collection retires its command list, as a frame loop's does.
+				CHECK(gpu.GetDevice().GetResourceTracker().GetLiveCount(GpuResourceType::Texture) > texturesWithoutLens);
+				for (uint32_t render = 0; render < RenderTargetPool::DefaultKeepFrames + 3; ++render)
+				{
+					CHECK(fixture.Render(MakeProps(fixture)).IsValid());
+					gpu.GetDevice().RunGarbageCollection();
+				}
+				CHECK(gpu.GetDevice().GetResourceTracker().GetLiveCount(GpuResourceType::Texture) == texturesWithoutLens);
 			}
 			gpu.GetDevice().RunGarbageCollection();
 		}

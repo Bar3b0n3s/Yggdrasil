@@ -400,8 +400,9 @@ namespace Engine {
 			// M60 (Docs/Decisions/0081-m60-photo-mode.md decision 3F): the DepthOfField pass's targets, the declaration's
 			// DepthOfFieldHalf (DepthOfFieldPass::GetHalfDesc: the prefiltered image, the far field and the near field) and
 			// DepthOfFieldColor (GetColorDesc, the composite it copies into SceneColor), from the pool, created by the first
-			// render with depth of field at this size (SceneRenderer::State::EnsureDepthOfFieldTargets) and kept like TAA's
-			// history until the size changes, ReleaseTargets or a device loss's release drops them.
+			// render with depth of field at this size (SceneRenderer::State::EnsureDepthOfFieldTargets) and kept while each
+			// render applies it; a render without depth of field gives them back to the pool (RecordDepthOfField), as do a size
+			// change, ReleaseTargets and a device loss's release.
 			std::array<nvrhi::TextureHandle, 3> DepthOfFieldHalf{};
 			nvrhi::TextureHandle DepthOfFieldColor{};
 		};
