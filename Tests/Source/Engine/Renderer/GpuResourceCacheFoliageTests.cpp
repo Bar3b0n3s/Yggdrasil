@@ -164,6 +164,39 @@ namespace Engine {
 			}
 			gpu.GetDevice().RunGarbageCollection();
 		}
+
+		// M59 (Docs/Decisions/0080-m59-decals-and-trails.md decision 3D; the lead's ledger amendment 48883751): the cells' key
+		// holds the item's ReceiveDecals, so a Foliage tagged NoDecals after its first draw gets cells whose items take no decal,
+		// and untagged again its first build.
+		TEST_CASE("GpuResourceCache: a Foliage tagged NoDecals after its first draw rebuilds its cells without decals" * doctest::test_suite(Test::GpuSuite))
+		{
+			Test::HeadlessGpuFixture gpu;
+			ENGINE_REQUIRE_GPU(gpu);
+			Test::InMemoryAssetManager assets;
+			const AssetHandle handle(0x9602);
+			assets.Publish(handle, CreateRef<FoliageData>(MakeInstances()));
+			{
+				GpuResourceCache cache(gpu.GetDevice(), assets);
+				FoliageItem item = MakeItem(handle, glm::mat4(1.0f));
+				const std::vector<Ref<const RenderStaticCell>> receiving = *cache.GetFoliageCells(item);
+				REQUIRE_FALSE(receiving.empty());
+				CHECK(receiving.front()->Items.front().ReceiveDecals);
+				item.ReceiveDecals = false;
+				const std::vector<Ref<const RenderStaticCell>> tagged = *cache.GetFoliageCells(item);
+				REQUIRE(tagged.size() == receiving.size());
+				CHECK(tagged.front() != receiving.front());
+				for (const Ref<const RenderStaticCell>& cell : tagged)
+				{
+					CHECK(std::ranges::none_of(cell->Items, [](const MeshDrawItem& drawn)
+					{
+						return drawn.ReceiveDecals;
+					}));
+				}
+				item.ReceiveDecals = true;
+				CHECK(*cache.GetFoliageCells(item) == receiving);
+			}
+			gpu.GetDevice().RunGarbageCollection();
+		}
 	}
 
 }

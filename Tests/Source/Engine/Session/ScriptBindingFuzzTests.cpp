@@ -7,11 +7,13 @@
 #include "Engine/Scene/Components/AnimatorIkComponent.h"
 #include "Engine/Scene/Components/AudioSourceComponent.h"
 #include "Engine/Scene/Components/CharacterControllerComponent.h"
+#include "Engine/Scene/Components/DecalSetComponent.h"
 #include "Engine/Scene/Components/NavAgentComponent.h"
 #include "Engine/Scene/Components/NavObstacleComponent.h"
 #include "Engine/Scene/Components/TransformComponent.h"
 #include "Engine/Scene/Components/SubSceneComponent.h"
 #include "Engine/Scene/Components/TerrainComponent.h"
+#include "Engine/Scene/Components/TrailComponent.h"
 #include "Engine/Scene/Components/UiCanvasComponent.h"
 #include "Engine/Scene/Components/UiRawImageComponent.h"
 #include "Engine/Scene/Components/UiRectComponent.h"
@@ -191,6 +193,24 @@ namespace Engine {
 				"local moved, failure = pcall(function() fresh.CharacterController:Move(@) end); fresh:RemoveComponent('CharacterController'); "
 				"if not moved then error(failure, 0) end",
 				invalidVectors, finiteVectors);
+			// M59 (Docs/Decisions/0080-m59-decals-and-trails.md decision 6): DecalSet:Place's position, rotation, size and opacity,
+			// each refused before the ring, the set's and the trail's other methods, and their receivers refused.
+			const std::array<std::string_view, 4> invalidDecalRotations = { "vector.zero", "{}", "42", "Color.New(1,1,1)" };
+			const std::array<std::string_view, 2> decalRotations = { "Quat.Identity()", "Quat.New(0,0,0,7)" };
+			const std::array<std::string_view, 8> invalidDecalSizes = { "vector.create(0,1,1)", "vector.create(1,-1,1)", "vector.create(1,1,1001)",
+				"vector.create(0/0,1,1)", "vector.create(1,math.huge,1)", "'vector'", "{}", "42" };
+			const std::array<std::string_view, 2> decalSizes = { "vector.create(0.5,0.5,0.5)", "vector.create(0.01,1000,2)" };
+			AddFuzzFamily(cases, "DecalSet:Place", "tracks:Place(@)", invalidVectors, finiteVectors);
+			AddFuzzFamily(cases, "DecalSet:Place", "tracks:Place(vector.zero, @)", invalidDecalRotations, decalRotations);
+			AddFuzzFamily(cases, "DecalSet:Place", "tracks:Place(vector.zero, nil, @)", invalidDecalSizes, decalSizes);
+			AddFuzzFamily(cases, "DecalSet:Place", "tracks:Place(vector.zero, nil, nil, @)", invalidWeights, validWeights);
+			cases.push_back({ "DecalSet:GetCount", "assert(tracks:GetCount() >= 0)", {}, true });
+			cases.push_back({ "DecalSet:Clear", "tracks:Clear(); assert(tracks:GetCount() == 0)", {}, true });
+			cases.push_back({ "Trail:Clear", "wake:Clear()", {}, true });
+			cases.push_back({ "Trail:GetPointCount", "assert(wake:GetPointCount() >= 0)", {}, true });
+			cases.push_back({ "wrong decal set receiver", "tracks.Place(wake, vector.zero)", "DecalSet:Place" });
+			cases.push_back({ "wrong trail receiver", "wake.Clear(tracks)", "Trail:Clear" });
+			cases.push_back({ "wrong trail count receiver", "wake.GetPointCount(tracks)", "Trail:GetPointCount" });
 			AddFuzzFamily(cases, "Time.SetTimeScale", "Time.SetTimeScale(@); assert(Time.GetTimeScale() == @)", invalidNumbers, durations);
 			AddFuzzFamily(cases, "Task.Delay", "local task = Task.Delay(@, function() end); Task.Cancel(task)", invalidNumbers, durations);
 			AddFuzzFamily(cases, "Input.IsGamepadConnected", "Input.IsGamepadConnected(@)", invalidNumbers, durations);
@@ -298,7 +318,7 @@ namespace Engine {
 							   "local kinematic = Scene.FindByName('Kinematic').RigidBody\n"
 							   "local fixed = Scene.FindByName('Fixed').RigidBody\n"
 							   "local character = Scene.FindByName('Character').CharacterController\n"
-							   "local saved = Scene.FindByName('Keeper'):GetScript(); local k = {} / 4; local water = Scene.FindByName('Pool').Water; local anchor = Scene.FindByName('Island').SubScene; local radio = Scene.FindByName('Radio').AudioSource; local rig = Scene.FindByName('Rig'); local herd = Scene.FindByName('Herd').NavAgent; local post = Scene.FindByName('Post').NavObstacle; local terrain = Scene.FindByName('Islet').Terrain; local wheel = Scene.FindByName('Rim').VehicleWheel; local page = Scene.FindByName('Page').UiRawImage\n"
+							   "local saved = Scene.FindByName('Keeper'):GetScript(); local k = {} / 4; local water = Scene.FindByName('Pool').Water; local anchor = Scene.FindByName('Island').SubScene; local radio = Scene.FindByName('Radio').AudioSource; local rig = Scene.FindByName('Rig'); local herd = Scene.FindByName('Herd').NavAgent; local post = Scene.FindByName('Post').NavObstacle; local terrain = Scene.FindByName('Islet').Terrain; local wheel = Scene.FindByName('Rim').VehicleWheel; local page = Scene.FindByName('Page').UiRawImage; local tracks = Scene.FindByName('Tracks').DecalSet; local wake = Scene.FindByName('Wake').Trail\n"
 							   "{}\nreturn true",
 				magnitude, item.Statement);
 		}
@@ -531,6 +551,9 @@ return true
 			const Entity page = edit.CreateEntity("Page", journal);
 			page.AddComponent<UiRectComponent>();
 			page.AddComponent<UiRawImageComponent>();
+			// M59: a DecalSet's ring and a Trail's points, written by the corpus's decal and trail families.
+			edit.CreateEntity("Tracks").AddComponent<DecalSetComponent>();
+			edit.CreateEntity("Wake").AddComponent<TrailComponent>();
 			Test::AddBoxBody(edit, "FuzzBody", glm::vec3(120, 0, 0), glm::vec3(0.5f), BodyType::Dynamic);
 			REQUIRE(fixture.Call("prefab.create", Json{ { "entity", "/FuzzBody" }, { "path", "Assets/Prefabs/FuzzBody.prefab" }, { "replaceWithInstance", false } }));
 			REQUIRE(fixture.Call("entity.destroy", Json{ { "entities", Json::array({ "/FuzzBody" }) } }));

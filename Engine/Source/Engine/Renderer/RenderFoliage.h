@@ -20,7 +20,8 @@
 // distance at World x Translate(Position) x Rotate x Scale, never skinned, morphed or tinted (neutral parameters), and its
 // PickTable names the Foliage's entity for every item, so a static pick id of an instance resolves to the terrain. At M52's
 // merge (the LayerMask rule, ADR 0060 decision 2) every item and the cell take the item's LayerMask, the Foliage's render
-// layer, so the static path's layer filter leaves the scatter out of a camera whose layers miss it.
+// layer, so the static path's layer filter leaves the scatter out of a camera whose layers miss it. M59
+// (Docs/Decisions/0080-m59-decals-and-trails.md decision 3D): every item takes the item's ReceiveDecals.
 
 namespace Engine {
 

@@ -13,6 +13,7 @@
 #include "Engine/Scene/Components/SkinnedMeshComponent.h"
 #include "Engine/Scene/Components/StaticComponent.h"
 #include "Engine/Scene/Components/TransformComponent.h"
+#include "Engine/Scene/DecalSets.h"
 #include "Engine/Scene/Entity.h"
 #include "Engine/Scene/Scene.h"
 #include "Engine/Scene/SceneSerializer.h"
@@ -739,6 +740,112 @@ namespace Engine {
 			CHECK(FindCell(*removed, origin)->Items[0].Distance == MeshDrawDistance{});
 			CHECK(FindCell(*removed, east) == FindCell(*first, east));
 			CHECK(FindCell(*removed, east)->PickTable == std::vector<UUID>{ rock.GetUUID() });
+		}
+
+		// M59 (Docs/Decisions/0080-m59-decals-and-trails.md decision 3D): an item's ReceiveDecals follows the NoDecals tag on its
+		// entity or an ancestor; the tag gained or lost rebuilds the cells of the tagged subtree's items, a structural move under
+		// or out of a tagged entity rebuilds the moved items' cells, and a tag on an entity with no static item below rebuilds
+		// nothing.
+		TEST_CASE("RenderStaticCache: a NoDecals tag added to or removed from an ancestor of static items rebuilds their cells")
+		{
+			Test::SceneTestFixture fixture;
+			Scene& scene = fixture.GetScene();
+			const Entity island = CreateStaticRoot(scene, "Island");
+			const Entity statue = scene.CreateEntity("Statue", island);
+			const Entity head = CreateMesh(scene, "Head", statue, glm::vec3(1.0f, 0.0f, 1.0f));
+			const Entity rock = CreateMesh(scene, "Rock", island, glm::vec3(40.0f, 0.0f, 1.0f));
+			const Entity lamp = scene.CreateEntity("Lamp");
+			const glm::ivec2 origin(0, 0);
+			const glm::ivec2 east(1, 0);
+			const Ref<const RenderStaticSet> first = UpdateAndRefresh(scene);
+			const RenderStaticCache* cache = scene.GetStaticCache();
+			REQUIRE(cache != nullptr);
+			CHECK(FindCell(*first, origin)->Items[0].ReceiveDecals);
+			CHECK(FindCell(*first, east)->Items[0].ReceiveDecals);
+
+			statue.AddTag(NoDecalsTag);
+			const Ref<const RenderStaticSet> tagged = UpdateAndRefresh(scene);
+			CHECK(cache->GetLastCellRebuilds() == 1);
+			CHECK_FALSE(FindCell(*tagged, origin)->Items[0].ReceiveDecals);
+			CHECK(FindCell(*tagged, east) == FindCell(*first, east));
+			CHECK(FindCell(*first, origin)->Items[0].ReceiveDecals); // copy on write
+
+			// A tag on an entity with no static item below it, and a Tags write that keeps NoDecals, rebuild nothing.
+			lamp.AddTag(NoDecalsTag);
+			statue.AddTag("Monument");
+			CHECK(UpdateAndRefresh(scene) == tagged);
+			CHECK(cache->GetLastCellRebuilds() == 0);
+
+			// The rock moved under the statue loses its decals; moved back, it takes them again.
+			REQUIRE(scene.SetParent(rock, statue));
+			const Ref<const RenderStaticSet> moved = UpdateAndRefresh(scene);
+			CHECK_FALSE(FindCell(*moved, east)->Items[0].ReceiveDecals);
+			REQUIRE(scene.SetParent(rock, island));
+			const Ref<const RenderStaticSet> back = UpdateAndRefresh(scene);
+			CHECK(FindCell(*back, east)->Items[0].ReceiveDecals);
+
+			statue.RemoveTag(NoDecalsTag);
+			const Ref<const RenderStaticSet> untagged = UpdateAndRefresh(scene);
+			CHECK(cache->GetLastCellRebuilds() == 1);
+			CHECK(FindCell(*untagged, origin)->Items[0].ReceiveDecals);
+			CHECK(FindCell(*untagged, origin)->PickTable == std::vector<UUID>{ head.GetUUID() });
+			// With the last tag gone (the lamp's), a later move rebuilds by order alone.
+			lamp.RemoveTag(NoDecalsTag);
+			CHECK(UpdateAndRefresh(scene) == untagged);
+		}
+
+		// The W59.1 review's finding 4: the refresh after a structural change resolves each entity once a pass (a memo by entity
+		// index, as M52's layer masks), with the answer ResolveReceiveDecals gives every held item: siblings, a tag three levels
+		// above them, reparents across passes and an entity index reused.
+		TEST_CASE("RenderStaticCache: a structural change resolves every static item's ReceiveDecals as ResolveReceiveDecals does")
+		{
+			Test::SceneTestFixture fixture;
+			Scene& scene = fixture.GetScene();
+			const Entity island = CreateStaticRoot(scene, "Island");
+			const Entity first = scene.CreateEntity("First", island);
+			const Entity second = scene.CreateEntity("Second", first);
+			const Entity third = scene.CreateEntity("Third", second);
+			const Entity left = CreateMesh(scene, "Left", third, glm::vec3(1.0f, 0.0f, 1.0f));
+			const Entity right = CreateMesh(scene, "Right", third, glm::vec3(2.0f, 0.0f, 1.0f));
+			const Entity rock = CreateMesh(scene, "Rock", island, glm::vec3(40.0f, 0.0f, 1.0f));
+			first.AddTag(NoDecalsTag);
+			const auto check = [&scene](const RenderStaticSet& set)
+			{
+				size_t items = 0;
+				for (const Ref<const RenderStaticCell>& cell : set.Cells)
+				{
+					for (const MeshDrawItem& item : cell->Items)
+					{
+						const ConstEntity entity = std::as_const(scene).FindEntityByID(item.Entity);
+						REQUIRE(entity.IsValid());
+						CAPTURE(entity.GetName());
+						CHECK(item.ReceiveDecals == ResolveReceiveDecals(entity));
+						++items;
+					}
+				}
+				return items;
+			};
+			const Ref<const RenderStaticSet> tagged = UpdateAndRefresh(scene);
+			CHECK(check(*tagged) == 3);
+			CHECK_FALSE(FindCell(*tagged, glm::ivec2(0, 0))->Items[0].ReceiveDecals);
+
+			// A structural change elsewhere, then the siblings' parent moved out from under the tag and back, then an entity
+			// destroyed and its index reused by a new mesh under the tagged one.
+			static_cast<void>(scene.CreateEntity("Spawned"));
+			CHECK(check(*UpdateAndRefresh(scene)) == 3);
+			REQUIRE(scene.SetParent(third, island));
+			const Ref<const RenderStaticSet> moved = UpdateAndRefresh(scene);
+			CHECK(check(*moved) == 3);
+			CHECK(FindCell(*moved, glm::ivec2(0, 0))->Items[0].ReceiveDecals);
+			REQUIRE(scene.SetParent(third, second));
+			CHECK(check(*UpdateAndRefresh(scene)) == 3);
+			scene.DestroyEntity(right);
+			const Entity reused = CreateMesh(scene, "Reused", second, glm::vec3(3.0f, 0.0f, 1.0f));
+			REQUIRE(scene.SetParent(rock, third));
+			const Ref<const RenderStaticSet> last = UpdateAndRefresh(scene);
+			CHECK(check(*last) == 3);
+			static_cast<void>(left);
+			static_cast<void>(reused);
 		}
 	}
 

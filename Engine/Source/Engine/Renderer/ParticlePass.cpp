@@ -296,6 +296,7 @@ namespace Engine {
 			RenderParticleBlend Blend = RenderParticleBlend::Alpha;
 			uint32_t FirstQuad = 0;
 			uint32_t QuadCount = 0;
+			bool Wrap = false; // M59: the run's ParticlePassRun::Wrap
 		};
 
 	}
@@ -378,6 +379,7 @@ namespace Engine {
 						ParticleDrawState{ .Position = particle.Position, .Size = particle.Size, .Rotation = particle.Rotation, .Velocity = particle.Velocity }),
 					.Color = particle.Color,
 					.InverseSoftDistance = inverseSoftDistance,
+					.EndColor = particle.Color, // M59: one colour a particle
 				};
 				// A size or position near the float range overflows a corner.
 				if (!std::ranges::all_of(quad.Corners, &Utils::IsFiniteVector))
@@ -427,6 +429,8 @@ namespace Engine {
 		GraphicsDevice* Device = nullptr; // documented back-reference
 		std::array<GraphicsPipeline, PipelineCount> Pipelines{};
 		std::array<nvrhi::SamplerHandle, 2> Samplers{}; // QuadSampler's values
+		// M59: QuadSampler's values again, each wrapping v, for the runs with Wrap (a Tile trail's).
+		std::array<nvrhi::SamplerHandle, 2> WrapSamplers{};
 		nvrhi::BufferHandle Vertices{};
 		nvrhi::BufferHandle Indices{};
 		uint32_t VertexCapacity = 0; // quads
@@ -462,6 +466,19 @@ namespace Engine {
 		ENGINE_TRY_ASSIGN(state.Samplers[static_cast<size_t>(QuadSampler::Linear)],
 			WithContext(device.CreateSampler(nvrhi::SamplerDesc().setAllFilters(true).setMipFilter(false).setAllAddressModes(nvrhi::SamplerAddressMode::Clamp)),
 				"while creating the particle pass"));
+		// M59 (Docs/Decisions/0080-m59-decals-and-trails.md decision 3G, amended at the W59.3 and W59.4 reviews): a Tile
+		// trail's v repeats, point-sampled or filtered as the caller's QuadSampler asks.
+		for (const QuadSampler filter : { QuadSampler::Point, QuadSampler::Linear })
+		{
+			ENGINE_TRY_ASSIGN(state.WrapSamplers[static_cast<size_t>(filter)],
+				WithContext(device.CreateSampler(nvrhi::SamplerDesc()
+									.setAllFilters(filter == QuadSampler::Linear)
+									.setMipFilter(false)
+									.setAddressU(nvrhi::SamplerAddressMode::Clamp)
+									.setAddressV(nvrhi::SamplerAddressMode::Wrap)
+									.setAddressW(nvrhi::SamplerAddressMode::Clamp)),
+					"while creating the particle pass"));
+		}
 
 		nvrhi::BufferDesc indexDesc;
 		indexDesc.byteSize = static_cast<uint64_t>(MaxQuadsPerBatch) * Utils::ParticleIndicesPerQuad * sizeof(uint32_t);
@@ -568,17 +585,20 @@ namespace Engine {
 				};
 				for (size_t corner = 0; corner < quad.Corners.size(); ++corner)
 				{
+					// M59 (Docs/Decisions/0080-m59-decals-and-trails.md decision 3G): the bottom corners take EndColor (a trail
+					// segment's tail end; a particle's EndColor is its Color).
 					state.Staging.push_back(ParticleVertex{ .Position = quad.Corners[corner],
 						.PreviousPosition = quad.PreviousCorners[corner],
-						.Color = quad.Color,
+						.Color = corner < 2 ? quad.Color : quad.EndColor,
 						.TexCoords = glm::vec4(texCoords[corner], nextTexCoords[corner]),
 						.Params = glm::vec2(quad.FrameBlend, quad.InverseSoftDistance) });
 				}
 				const auto index = static_cast<uint32_t>(state.Staging.size() / Utils::ParticleVerticesPerQuad) - 1;
-				if (!batches.empty() && batches.back().Texture == texture && batches.back().Blend == run.Blend && index % MaxQuadsPerBatch != 0)
+				if (!batches.empty() && batches.back().Texture == texture && batches.back().Blend == run.Blend && batches.back().Wrap == run.Wrap
+					&& index % MaxQuadsPerBatch != 0)
 					++batches.back().QuadCount;
 				else
-					batches.push_back({ .Texture = texture, .Blend = run.Blend, .FirstQuad = index, .QuadCount = 1 });
+					batches.push_back({ .Texture = texture, .Blend = run.Blend, .FirstQuad = index, .QuadCount = 1, .Wrap = run.Wrap });
 			}
 		}
 		const size_t quadTotal = state.Staging.size() / Utils::ParticleVerticesPerQuad;
@@ -590,6 +610,7 @@ namespace Engine {
 			const auto samplerIndex = static_cast<size_t>(inputs.Sampler);
 			ENGINE_CORE_ASSERT(samplerIndex < state.Samplers.size(), "unknown quad sampler {}", samplerIndex);
 			nvrhi::ISampler* sampler = state.Samplers[std::min(samplerIndex, state.Samplers.size() - 1)].Get();
+			nvrhi::ISampler* wrapSampler = state.WrapSamplers[std::min(samplerIndex, state.WrapSamplers.size() - 1)].Get();
 			std::vector<nvrhi::IBindingSet*> sets;
 			sets.reserve(batches.size());
 			Status prepared{};
@@ -601,7 +622,7 @@ namespace Engine {
 					nvrhi::BindingSetItem::ConstantBuffer(Utils::ParticleFogConstantsSlot, inputs.Fog),
 					nvrhi::BindingSetItem::Texture_SRV(Utils::ParticleTextureSlot, batch.Texture),
 					nvrhi::BindingSetItem::Texture_SRV(Utils::ParticleSceneDepthSlot, inputs.SceneDepth),
-					nvrhi::BindingSetItem::Sampler(Utils::ParticleSamplerSlot, sampler),
+					nvrhi::BindingSetItem::Sampler(Utils::ParticleSamplerSlot, batch.Wrap ? wrapSampler : sampler),
 				};
 				Result<nvrhi::IBindingSet*> set = WithContext(bindings.GetOrCreate(*state.Device, desc, layout), "while recording the particles");
 				if (!set)

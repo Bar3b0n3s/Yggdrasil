@@ -12,6 +12,8 @@
 #include "Engine/Scene/Components/RenderLayerComponent.h"
 #include "Engine/Scene/Components/RuntimeComponents.h"
 #include "Engine/Scene/Components/SkinnedMeshComponent.h"
+#include "Engine/Scene/Components/TagsComponent.h"
+#include "Engine/Scene/DecalSets.h"
 #include "Engine/Scene/Entity.h"
 #include "Engine/Scene/RenderExtraction.h"
 #include "Engine/Scene/RenderLayers.h"
@@ -68,7 +70,9 @@ namespace Engine {
 		// The static item of `entity` (IsStaticItem holds): render extraction's MeshRenderer item at the entity's current
 		// world matrix, without interpolation, its MaterialParameters resolved at time 0 (they do not scroll), (M52) its
 		// render layer against `renderLayers` when `layered` (the scene holds a RenderLayer).
-		static StaticItem MakeStaticItem(const Scene& scene, entt::entity entity, std::span<const std::string> renderLayers, bool layered)
+		// M59 (Docs/Decisions/0080-m59-decals-and-trails.md decision 3D): `tagged`, the scene holds an entity tagged NoDecals, so
+		// the item resolves whether it receives decals (ResolveReceiveDecals); otherwise it does.
+		static StaticItem MakeStaticItem(const Scene& scene, entt::entity entity, std::span<const std::string> renderLayers, bool layered, bool tagged)
 		{
 			const entt::registry& registry = scene.GetRegistry();
 			const MeshRendererComponent& renderer = registry.get<MeshRendererComponent>(entity);
@@ -100,6 +104,8 @@ namespace Engine {
 			}
 			if (layered)
 				item.LayerMask = ResolveRenderLayerMask(ConstEntity(entity, &scene), renderLayers); // M52
+			if (tagged)
+				item.ReceiveDecals = ResolveReceiveDecals(ConstEntity(entity, &scene)); // M59
 			return made;
 		}
 
@@ -166,6 +172,8 @@ namespace Engine {
 				return "Distance"; // M46
 			if (first.LayerMask != second.LayerMask)
 				return "LayerMask"; // M52
+			if (first.ReceiveDecals != second.ReceiveDecals)
+				return "ReceiveDecals"; // M59
 			return {};
 		}
 
@@ -207,6 +215,17 @@ namespace Engine {
 		registry.on_construct<RenderLayerComponent>().connect<&RenderStaticCache::OnRenderLayerChanged>(*this);
 		registry.on_update<RenderLayerComponent>().connect<&RenderStaticCache::OnRenderLayerChanged>(*this);
 		registry.on_destroy<RenderLayerComponent>().connect<&RenderStaticCache::OnRenderLayerChanged>(*this);
+		// M59: a Tags write that gains or loses NoDecals may change whether the static items below it receive decals; the
+		// entities tagged before the cache was made are read once here.
+		registry.on_construct<TagsComponent>().connect<&RenderStaticCache::OnTagsChanged>(*this);
+		registry.on_update<TagsComponent>().connect<&RenderStaticCache::OnTagsChanged>(*this);
+		registry.on_destroy<TagsComponent>().connect<&RenderStaticCache::OnTagsDestroyed>(*this);
+		for (const auto [entity, tags] : registry.view<TagsComponent>().each())
+		{
+			if (std::ranges::find(tags.Tags, NoDecalsTag) != tags.Tags.end())
+				m_NoDecalsEntities.push_back(entity);
+		}
+		std::ranges::sort(m_NoDecalsEntities);
 		m_WorldChangeList = scene.OpenWorldChangeList();
 		m_StructureRevision = scene.GetStructureRevision();
 	}
@@ -229,6 +248,7 @@ namespace Engine {
 		disconnect(std::type_identity<HierarchyDisabledTag>{});
 		registry.on_construct<PendingDestroyTag>().disconnect(this);
 		disconnect(std::type_identity<RenderLayerComponent>{}); // M52
+		disconnect(std::type_identity<TagsComponent>{});        // M59
 		m_Scene->CloseWorldChangeList(m_WorldChangeList);
 	}
 
@@ -277,8 +297,12 @@ namespace Engine {
 			}
 		}
 		// A full pass resolves every item's mask; otherwise the recorded RenderLayer changes' subtrees are resolved again below.
+		// M59: and whether every item receives decals; otherwise the recorded NoDecals changes' subtrees.
 		if (m_RebuildAll)
+		{
 			m_LayerChanges.clear();
+			m_DecalTagChanges.clear();
+		}
 		m_RebuildAll = false;
 		m_Dirty.insert(m_Dirty.end(), m_ChainMatrixEntities.begin(), m_ChainMatrixEntities.end());
 		m_ChainMatrixEntities.clear();
@@ -287,15 +311,19 @@ namespace Engine {
 		for (const entt::entity entity : m_Dirty)
 			Evaluate(entity);
 		m_Dirty.clear();
-		RefreshChangedLayers(); // M52
+		RefreshChangedLayers();    // M52
+		RefreshChangedDecalTags(); // M59
 
 		// Only a reparent or a sibling move reorders entities that stay, and neither need change a matrix. M52: either may move
-		// an item under another RenderLayer.
+		// an item under another RenderLayer. M59: or under or out of an entity tagged NoDecals, while the scene holds one or held
+		// one at the last refresh.
 		if (scene.GetStructureRevision() != m_StructureRevision)
 		{
 			m_StructureRevision = scene.GetStructureRevision();
 			if (m_Layered)
 				RefreshLayerMasks();
+			if (m_DecalTagged || !m_NoDecalsEntities.empty())
+				RefreshReceiveDecals();
 			// M50's zone (W50.3) times the order check alone, never M52's layer pass above (M52's W52.3 review).
 			ENGINE_PROFILE_SCOPE("RenderStaticCache::CheckOrder");
 			for (auto& [key, cell] : m_Cells)
@@ -331,6 +359,7 @@ namespace Engine {
 			m_Set = std::move(set);
 		}
 		m_CellRebuilds += m_LastCellRebuilds;
+		m_DecalTagged = !m_NoDecalsEntities.empty(); // M59
 #if defined(ENGINE_DEBUG)
 		VerifyAgainstFullRebuild();
 #endif
@@ -378,6 +407,135 @@ namespace Engine {
 			return;
 		}
 		m_LayerChanges.push_back(entity);
+	}
+
+	void RenderStaticCache::OnTagsChanged(entt::registry& registry, entt::entity entity)
+	{
+		const std::vector<std::string>& tags = registry.get<TagsComponent>(entity).Tags;
+		UpdateNoDecals(entity, std::ranges::find(tags, NoDecalsTag) != tags.end());
+	}
+
+	void RenderStaticCache::OnTagsDestroyed(entt::registry& /*registry*/, entt::entity entity)
+	{
+		UpdateNoDecals(entity, false);
+	}
+
+	void RenderStaticCache::UpdateNoDecals(entt::entity entity, bool tagged)
+	{
+		const auto found = std::ranges::lower_bound(m_NoDecalsEntities, entity);
+		const bool held = found != m_NoDecalsEntities.end() && *found == entity;
+		if (held == tagged)
+			return; // a Tags write that neither gains nor loses NoDecals changes no item
+		if (tagged)
+			m_NoDecalsEntities.insert(found, entity);
+		else
+			m_NoDecalsEntities.erase(found);
+		// The entity, for its subtree's items, bounded as the layer changes are (an overflow makes the next refresh a full pass).
+		if (m_RebuildAll)
+			return;
+		const size_t capacity = std::max(Utils::MinStaticDirtyEntries, Utils::StaticDirtyEntriesPerEntity * m_Scene->GetEntityCount());
+		if (m_DecalTagChanges.size() >= capacity)
+		{
+			m_DecalTagChanges = {};
+			m_LayerChanges = {};
+			m_Dirty = {};
+			m_RebuildAll = true;
+			return;
+		}
+		m_DecalTagChanges.push_back(entity);
+	}
+
+	void RenderStaticCache::RefreshChangedDecalTags()
+	{
+		if (m_DecalTagChanges.empty())
+			return;
+		const Scene& scene = *m_Scene;
+		const entt::registry& registry = scene.GetRegistry();
+		std::ranges::sort(m_DecalTagChanges);
+		m_DecalTagChanges.erase(std::unique(m_DecalTagChanges.begin(), m_DecalTagChanges.end()), m_DecalTagChanges.end());
+		std::vector<ConstEntity> pending;
+		for (const entt::entity root : m_DecalTagChanges)
+		{
+			if (!registry.valid(root))
+				continue; // destroyed: its subtree left through the structural change
+			pending.emplace_back(root, &scene);
+			while (!pending.empty())
+			{
+				const ConstEntity entity = pending.back();
+				pending.pop_back();
+				if (const EntitySlot* slot = FindSlot(entity.GetHandle()); slot != nullptr && slot->Item != NoItem)
+				{
+					++m_LastEvaluations;
+					MeshDrawItem& item = m_Items[slot->Item];
+					const bool receives = ResolveReceiveDecals(entity);
+					if (item.ReceiveDecals != receives)
+					{
+						item.ReceiveDecals = receives;
+						MarkCellDirty(slot->Cell);
+					}
+				}
+				for (const UUID child : entity.GetChildren())
+				{
+					if (const ConstEntity found = scene.FindEntityByID(child); found.IsValid())
+						pending.push_back(found);
+				}
+			}
+		}
+		m_DecalTagChanges.clear();
+	}
+
+	void RenderStaticCache::RefreshReceiveDecals()
+	{
+		const entt::registry& registry = m_Scene->GetRegistry();
+		// A new pass makes every memo entry stale; at the counter's wrap the entries are cleared instead.
+		if (++m_DecalPass == 0)
+		{
+			m_DecalMemo.clear();
+			m_DecalPass = 1;
+		}
+		for (const EntitySlot& slot : m_Slots)
+		{
+			if (slot.Item == NoItem || !registry.valid(slot.Handle))
+				continue;
+			++m_LastEvaluations;
+			const bool receives = ResolveMemoizedReceiveDecals(slot.Handle);
+			MeshDrawItem& item = m_Items[slot.Item];
+			if (item.ReceiveDecals == receives)
+				continue;
+			item.ReceiveDecals = receives;
+			MarkCellDirty(slot.Cell);
+		}
+	}
+
+	bool RenderStaticCache::ResolveMemoizedReceiveDecals(entt::entity entity)
+	{
+		const Scene& scene = *m_Scene;
+		m_DecalChain.clear();
+		bool receives = true;
+		for (ConstEntity current(entity, &scene); current.IsValid(); current = current.GetParent())
+		{
+			const entt::entity handle = current.GetHandle();
+			const auto index = static_cast<size_t>(entt::to_entity(handle));
+			if (index < m_DecalMemo.size() && m_DecalMemo[index].Pass == m_DecalPass)
+			{
+				receives = m_DecalMemo[index].Receives;
+				break;
+			}
+			m_DecalChain.push_back(handle);
+			if (current.HasTag(NoDecalsTag))
+			{
+				receives = false;
+				break;
+			}
+		}
+		for (const entt::entity handle : m_DecalChain)
+		{
+			const auto index = static_cast<size_t>(entt::to_entity(handle));
+			if (index >= m_DecalMemo.size())
+				m_DecalMemo.resize(index + 1);
+			m_DecalMemo[index] = { .Pass = m_DecalPass, .Receives = receives };
+		}
+		return receives;
 	}
 
 	void RenderStaticCache::RefreshChangedLayers()
@@ -511,7 +669,7 @@ namespace Engine {
 			return;
 		}
 
-		Utils::StaticItem made = Utils::MakeStaticItem(*m_Scene, entity, m_RenderLayers, m_Layered);
+		Utils::StaticItem made = Utils::MakeStaticItem(*m_Scene, entity, m_RenderLayers, m_Layered, !m_NoDecalsEntities.empty());
 		if (made.ChainMatrix)
 			m_ChainMatrixEntities.push_back(entity);
 		const glm::ivec2 key = Utils::ComputeCellKey(made.Item.World);
@@ -646,7 +804,8 @@ namespace Engine {
 		{
 			if (!Utils::IsStaticItem(registry, entity))
 				continue;
-			Utils::StaticItem made = Utils::MakeStaticItem(scene, entity, m_RenderLayers, m_Layered);
+			// M59: whether it receives decals by the tags themselves, so the cache's NoDecals record is checked too.
+			Utils::StaticItem made = Utils::MakeStaticItem(scene, entity, m_RenderLayers, m_Layered, true);
 			expected[Utils::ComputeCellKey(made.Item.World)].push_back(std::move(made.Item));
 			++expectedItems;
 		}

@@ -70,6 +70,9 @@ namespace Engine {
 			// M60 (Docs/Decisions/0081-m60-photo-mode.md decision 3A): the Photos module and its two aliases, after M50's
 			// RegisterSubScenes (ADR 0060's phase 11 ledger: the first of the phase's two lines, M59's RegisterDecals after it).
 			ENGINE_TRY(ScriptBindings::RegisterPhotos(api));
+			// M59 (Docs/Decisions/0080-m59-decals-and-trails.md decision 3I): the DecalSet and Trail proxies' methods, after M50's
+			// RegisterSubScenes (ADR 0060's phase 11 ledger: after M60's RegisterPhotos at the merge).
+			ENGINE_TRY(ScriptBindings::RegisterDecals(api));
 			return {};
 		}
 

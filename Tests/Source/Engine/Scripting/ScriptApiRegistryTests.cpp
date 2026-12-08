@@ -71,6 +71,9 @@ namespace Engine {
 		// M60 (Docs/Decisions/0081-m60-photo-mode.md decision 3A): the Photos module and the UiRawImage presentation methods
 		// (Session/PhotoAlbumTests.cpp).
 		void RunPhotosBindingsCoverage(RunModes mode, std::vector<ScriptApiCoverage>& snapshots);
+		// M59 (Docs/Decisions/0080-m59-decals-and-trails.md decision 3I): the DecalSet and Trail proxies' methods and the two Test
+		// digests (Bindings/DecalsTests.cpp).
+		void RunDecalsBindingsCoverage(RunModes mode, std::vector<ScriptApiCoverage>& snapshots);
 
 	}
 
@@ -201,7 +204,8 @@ namespace Engine {
 				&Test::RunWindBindingsCoverage,
 				&Test::RunWaterBindingsCoverage,
 				&Test::RunSubSceneCoverage,
-				&Test::RunPhotosBindingsCoverage
+				&Test::RunPhotosBindingsCoverage,
+				&Test::RunDecalsBindingsCoverage
 			};
 			Test::ScriptTestFixture catalog;
 			REQUIRE(catalog.Start());

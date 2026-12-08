@@ -196,6 +196,44 @@ namespace Engine {
 			CHECK(unavailable.TextureViewCameras.empty());
 		}
 
+		// M59 (Docs/Decisions/0080-m59-decals-and-trails.md decision 3J): the view's decals drawn, dropped and their material
+		// layers, and the trail segments its Particles row drew.
+		TEST_CASE("StatsGet: stats.get reports a view's decals, dropped decals, decal materials and trail segments")
+		{
+			RenderStats stats;
+			stats.Available = true;
+			stats.Decals = 1000;
+			stats.DroppedDecals = 24;
+			stats.DecalMaterials = 3;
+			stats.TrailSegments = 412;
+			const auto summary = MakeStatsViewSummary("game", stats);
+			CHECK(summary.Decals == 1000);
+			CHECK(summary.DroppedDecals == 24);
+			CHECK(summary.DecalMaterials == 3);
+			CHECK(summary.TrailSegments == 412);
+			stats.Available = false;
+			const auto unavailable = MakeStatsViewSummary("game", stats);
+			CHECK(unavailable.Decals == 0);
+			CHECK(unavailable.DroppedDecals == 0);
+			CHECK(unavailable.DecalMaterials == 0);
+			CHECK(unavailable.TrailSegments == 0);
+
+			// The method reports the four fields of every view by their names.
+			Test::AutomationFixture setup("StatsDecals");
+			const auto result = setup.Call("stats.get", Json::object());
+			REQUIRE_MESSAGE(result.has_value(), result.error().ToString());
+			REQUIRE((*result)["views"].size() == 2);
+			for (const auto& view : (*result)["views"])
+			{
+				for (const char* field : { "decals", "droppedDecals", "decalMaterials", "trailSegments" })
+				{
+					INFO(field);
+					REQUIRE(view.contains(field));
+					CHECK(view[field] == Json(0));
+				}
+			}
+		}
+
 		TEST_CASE("StatsGet: play reports the live script heap and limits without advancing time")
 		{
 			Test::AutomationFixture setup("ScriptHeapStatistics");

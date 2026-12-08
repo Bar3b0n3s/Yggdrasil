@@ -311,6 +311,18 @@ namespace Engine {
 	//     with its own ComputeCameraLayerMask and empty temporal inputs, and the target's UpdateInterval and Path. Each such
 	//     raw image's item names its view (UiDrawItem::TextureView); a raw image whose Camera names any other entity keeps
 	//     UiNoTextureView and draws its Color.
+	// M59 (Docs/Decisions/0080-m59-decals-and-trails.md decision 3D): decals and trails, after the scatters.
+	//   - Decals: every effectively enabled Decal with a Material, in canonical order, its box its rendered world matrix times
+	//     its Size; then every effectively enabled DecalSet's placements alive at request.SimulationTime, oldest first, in
+	//     canonical order of their entities, with their fades by time (Scene/DecalSets.h); each with its entity's layer.
+	//   - Trails and TrailPoints: every effectively enabled Trail with a recorded point (play scenes only), in canonical order: a
+	//     head at its entity's rendered position at request.Alpha while Emitting, then its points newest first, each with its
+	//     distance from the head and its width and colour at its age (request.SimulationTime) over Lifetime or its distance over
+	//     the trail's length (Scene/TrailSystem.h's EvaluateTrailWidth and EvaluateTrailColor). At an Alpha below 1 a drawn head
+	//     lies behind the trail's last tick's pose, so the points recorded at that tick are left out.
+	//   - ReceiveDecals of every mesh, terrain and foliage item (and the static cache's items): false for an entity that or
+	//     whose ancestor holds the tag NoDecals (ResolveReceiveDecals), resolved only in a scene that holds a Decal or DecalSet
+	//     (HasDecals; the cache's while the scene holds a tagged entity), true otherwise.
 	// Asset-dependent overlays are appended afterwards with AppendRenderAnnotations at the snapshot's Alpha.
 	// Errors: InvalidArgument for a zero Width or Height, an Alpha that is not finite or outside [0, 1] or (M31) a
 	// SimulationTime that is not finite or is negative; NotFound for an

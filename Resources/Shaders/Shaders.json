@@ -63,6 +63,24 @@
 			]
 		},
 		{
+			"Name": "Decals",
+			"File": "Passes/Decals.slang",
+			"Entries": [
+				{
+					"Name": "CSClusters",
+					"Stage": "compute"
+				},
+				{
+					"Name": "VSLayer",
+					"Stage": "vertex"
+				},
+				{
+					"Name": "PSLayer",
+					"Stage": "fragment"
+				}
+			]
+		},
+		{
 			"Name": "DepthOfField",
 			"File": "Passes/DepthOfField.slang",
 			"Entries": [

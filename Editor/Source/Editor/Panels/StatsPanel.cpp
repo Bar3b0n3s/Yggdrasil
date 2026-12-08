@@ -203,6 +203,11 @@ namespace Engine {
 				// view's terrain chunks, and those its shadow maps drew in how many draws.
 				Utils::DrawSupportingMetric("Terrain",
 					std::format("{} chunks / {} shadow chunks in {} draws", view.TerrainChunks, view.TerrainShadowChunks, view.TerrainShadowDraws));
+				// M59 (Docs/Decisions/0080-m59-decals-and-trails.md decision 3J; phase 11's ledger: after "Terrain"): the view's
+				// decals drawn and dropped, their material layers, and the trail segments drawn.
+				Utils::DrawSupportingMetric("Decals",
+					std::format("{} drawn / {} dropped, {} materials, {} trail segments", view.Decals, view.DroppedDecals, view.DecalMaterials,
+						view.TrailSegments));
 				Utils::DrawSupportingMetric("Shadow draws", std::to_string(view.ShadowDraws));
 				Utils::DrawSupportingMetric("Shadowed spot lights", std::to_string(view.ShadowedSpotLights));
 				Utils::DrawSupportingMetric("Dropped spot shadows", std::to_string(view.DroppedSpotShadows));

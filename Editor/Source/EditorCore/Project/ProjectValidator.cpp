@@ -65,6 +65,7 @@
 #include "Engine/Scene/Components/UiTextInputComponent.h"
 #include "Engine/Scene/Components/UiToggleComponent.h"
 #include "Engine/Scene/Components/WaterComponent.h"
+#include "Engine/Scene/DecalValidation.h"
 #include "Engine/Scene/Entity.h"
 #include "Engine/Scene/FoliageValidation.h"
 #include "Engine/Scene/LoadReport.h"
@@ -308,6 +309,10 @@ namespace Engine {
 			// 0060's phase 11 ledger: after M62's NAV_AGENT_INVALID, before M59's and M61's), an array of its own
 			// (CameraLensDiagnosticCodes).
 			RenderCameraLensIgnoredCode,
+			// M59 (Scene/DecalValidation.h, Docs/Decisions/0080-m59-decals-and-trails.md decision 3H), appended in train order (ADR
+			// 0060's phase 11 ledger: after M62's NAV_AGENT_INVALID and M60's RENDER_CAMERA_LENS_IGNORED, before M61's
+			// PARTICLE_SUBEMITTER_INVALID), an array of its own (DecalDiagnosticCodes).
+			RenderDecalInvalidCode,
 		};
 
 		// The documentation of every code, in ValidatorCodes order (M14, ADR 0022 decision 10): Docs/Reference/Validation.md, the
@@ -721,6 +726,10 @@ namespace Engine {
 				"or its camera renders a Simple texture view (CameraTarget.Path Simple), which applies no lens.",
 				"Give the camera a Perspective projection or turn CameraLens.DepthOfField off; for a camera target, set CameraTarget.Path to Full "
 				"or remove the CameraLens." },
+			ValidationCodeInfo{ RenderDecalInvalidCode, "Warning", false,
+				"A Decal or DecalSet has no Material, so it draws nothing; or the scene's decals name more than sixteen materials, and a view "
+				"draws the decals of at most sixteen materials at once, dropping the rest.",
+				"Assign the decal's Material; share materials between decals so a scene names at most sixteen." },
 		};
 
 		// The code documentation lists exactly the codes, in order.
@@ -2217,6 +2226,20 @@ namespace Engine {
 			}
 		}
 
+		// The decal check of §13.7 (M59, Scene/DecalValidation.h): RENDER_DECAL_INVALID. Not fixable.
+		static void CheckDecals(const CheckedScene& checked, std::vector<CollectedDiagnostic>& diagnostics)
+		{
+			for (DecalSceneIssue& issue : FindDecalIssues(*checked.Target))
+			{
+				DiagnosticSite site;
+				site.File = checked.File;
+				site.Entity = FormatOptionalUUID(issue.Entity);
+				site.Component = std::move(issue.Component);
+				site.Field = std::move(issue.Field);
+				diagnostics.push_back(MakeDiagnostic(issue.Code, issue.Severity, std::move(issue.Message), site, std::move(issue.Hint), false));
+			}
+		}
+
 		static Status CheckRenderScene(const EditorContext& editor, const CheckedScene& checked, std::vector<CollectedDiagnostic>& diagnostics)
 		{
 			// M52 (the W52.1 review's finding 2): with the project's render layers, the list the scene's views extract with.
@@ -2530,6 +2553,8 @@ namespace Engine {
 			CheckUiMasks(checked, diagnostics);
 			// M60 (phase 11's ledger: after CheckUiMasks, the first of the phase's two new calls).
 			CheckCameraLenses(checked, diagnostics);
+			// M59 (phase 11's ledger: after CheckUiMasks and M60's CheckCameraLenses).
+			CheckDecals(checked, diagnostics);
 			return CheckRenderScene(editor, checked, diagnostics);
 		}
 

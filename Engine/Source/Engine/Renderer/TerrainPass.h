@@ -27,7 +27,9 @@
 // DepthNormal stage's final targets (SceneDepth written; SceneNormals, SceneVelocity and SceneRoughness, and EntityId when
 // picking, in SceneTargetFormats.h's attachment order), so GTAO, SSR and picking see the terrain; and TerrainForward, recorded
 // after ForwardOpaque and before the skybox into SceneColor, depth-tested against the prepass without writing, with the mesh
-// forward passes' set 0 (the lights, shadows, environment, GTAO and probes) as it is.
+// forward passes' set 0 (the lights, shadows, environment, GTAO and probes) as it is. M59 (Docs/Decisions/0080-m59-decals-
+// and-trails.md decision 3F): the prepass's own set 0 also holds the view's clustered decals (b9, t23 to t27, s3), which every
+// entry's surface reads, as the forward set does.
 //   - Each frame (Prepare; M54: from the Prepare stage, after the mesh draws, so the Shadows stage can draw what it
 //     prepared): every snapshot terrain whose heightfield mirrors
 //     (GpuResourceCache::GetHeightfield) with a finite world matrix, a positive finite Size and HeightScale, gets its
@@ -176,7 +178,8 @@ namespace Engine {
 	// 7), CellSize and InverseSize from Size, the flags (ReceiveShadows, `splatMap`, a mirroring World and, M54,
 	// TerrainFlagHoles when `holes`: its heightfield has hole samples, and TerrainFlagSplatMap2 when `splatMap2` beside
 	// `splatMap`: the second map weighs layers 4 to 7) and PickId; M54 (decision 3F): its Triplanar layers' bits and the cosine
-	// of its TriplanarSlope (clamped to [0, 89] degrees, 50 when not finite). Pure.
+	// of its TriplanarSlope (clamped to [0, 89] degrees, 50 when not finite); M59 (Docs/Decisions/0080-m59-decals-and-trails.md
+	// decision 3E): TerrainFlagNoDecals for a terrain that does not ReceiveDecals. Pure.
 	[[nodiscard]] TerrainConstants MakeTerrainConstants(const TerrainItem& terrain, uint32_t resolution, RenderDebugView debugView, bool splatMap,
 		uint32_t twoChannel, uint32_t normalMaps, bool holes = false, bool splatMap2 = false);
 

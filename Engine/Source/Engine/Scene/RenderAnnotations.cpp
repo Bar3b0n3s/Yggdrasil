@@ -12,6 +12,7 @@
 #include "Engine/Scene/Components/AudioReverbZoneComponent.h"
 #include "Engine/Scene/Components/AudioSourceComponent.h"
 #include "Engine/Scene/Components/CameraComponent.h"
+#include "Engine/Scene/Components/DecalComponent.h"
 #include "Engine/Scene/Components/DirectionalLightComponent.h"
 #include "Engine/Scene/Components/Light2DComponent.h"
 #include "Engine/Scene/Components/MeshRendererComponent.h"
@@ -53,6 +54,8 @@ namespace Engine {
 		constexpr glm::vec4 WaterVolumeColor = glm::vec4(0.2f, 0.65f, 1.0f, 1.0f);
 		// M56: an AudioReverbZone's outline, in the audio icons' green.
 		constexpr glm::vec4 ReverbZoneColor = glm::vec4(0.4f, 1.0f, 0.6f, 1.0f);
+		// M59: a Decal's box, in an orange no other outline uses.
+		constexpr glm::vec4 DecalBoxColor = glm::vec4(1.0f, 0.55f, 0.15f, 1.0f);
 
 		// A Rectangle water's volume as a box: its footprint (the frame's axes, the half extents in world metres) from Depth
 		// below its base to Headroom above it. The frame's X and Z axes and +Y are a rotation (MakeWaterFrame), turned into a
@@ -88,6 +91,21 @@ namespace Engine {
 			const glm::vec3 halfExtents = zone.HalfExtents * scale;
 			if (IsFiniteAnnotationVector(halfExtents))
 				debug.AddBox(center, halfExtents, glm::normalize(glm::quat_cast(axes)), ReverbZoneColor);
+		}
+
+		// M59 (Docs/Decisions/0080-m59-decals-and-trails.md decision 3J): a Decal's projection box at the entity's rendered
+		// pose, as extraction places it (Scene/RenderExtraction.h's DecalItem::World): Size along the entity's axes, each scaled
+		// by its axis, centred on the entity; it projects along the entity's -Y.
+		static void AddDecalBox(DebugDrawList& debug, const DecalComponent& decal, const glm::mat4& world)
+		{
+			const glm::vec3 center(world[3]);
+			const glm::vec3 scale(glm::length(glm::vec3(world[0])), glm::length(glm::vec3(world[1])), glm::length(glm::vec3(world[2])));
+			if (!IsFiniteAnnotationVector(center) || !IsFiniteAnnotationVector(scale) || scale.x <= 0.0f || scale.y <= 0.0f || scale.z <= 0.0f)
+				return;
+			const glm::mat3 axes(glm::vec3(world[0]) / scale.x, glm::vec3(world[1]) / scale.y, glm::vec3(world[2]) / scale.z);
+			const glm::vec3 halfExtents = decal.Size * scale * 0.5f;
+			if (IsFiniteAnnotationVector(halfExtents))
+				debug.AddBox(center, halfExtents, glm::normalize(glm::quat_cast(axes)), DecalBoxColor);
 		}
 
 		static bool IsContributingRenderLight(const LightData& light)
@@ -185,6 +203,10 @@ namespace Engine {
 				// outline): an AudioReverbZone's box or sphere, where the listener hears its reverb.
 				if (const auto* zone = entity.TryGetComponent<AudioReverbZoneComponent>())
 					Utils::AddReverbZoneOutline(debug, *zone, world);
+				// M59 (Docs/Decisions/0080-m59-decals-and-trails.md decision 3J; phase 11's ledger: after M56's zone outline): a
+				// Decal's projection box. A decal takes no pick id: it is selected in the hierarchy.
+				if (const auto* decal = entity.TryGetComponent<DecalComponent>())
+					Utils::AddDecalBox(debug, *decal, world);
 			}
 		}
 		if (HasFlag(snapshot.Flags, RenderViewFlags::Colliders))

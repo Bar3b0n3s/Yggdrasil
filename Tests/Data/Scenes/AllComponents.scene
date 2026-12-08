@@ -37,12 +37,15 @@
 		"UiRawImage": 1,
 		"Animator": 1,
 		"AnimatorIk": 1,
+		"Trail": 1,
 		"Terrain": 2,
 		"Foliage": 1,
 		"NavAgent": 1,
 		"NavObstacle": 1,
 		"Water": 1,
-		"Buoyancy": 1
+		"Buoyancy": 1,
+		"Decal": 1,
+		"DecalSet": 1
 	},
 	"Entities": [
 		{
@@ -869,6 +872,104 @@
 					"Radius": 0.8,
 					"Height": 1.5,
 					"HalfExtents": [1, 0.75, 2]
+				}
+			}
+		},
+		{
+			"ID": "2b00000000000020",
+			"Name": "Tracks",
+			"Parent": null,
+			"Active": true,
+			"Tags": [],
+			"Components": {
+				"Transform": {
+					"Translation": [0, 1, 4],
+					"Rotation": [0, 0, 0, 1],
+					"Scale": [1, 1, 1]
+				},
+				"Decal": {
+					"Material": "a41f0c2290b1d3e4",
+					"Size": [2, 0.5, 3],
+					"Opacity": 0.75,
+					"AngleFadeStart": 45,
+					"AngleFadeEnd": 70,
+					"FadeDistanceStart": 20,
+					"FadeDistanceEnd": 40,
+					"SortOrder": 3,
+					"AffectBaseColor": true,
+					"AffectNormal": false,
+					"AffectRoughness": true,
+					"AffectEmissive": false
+				},
+				"DecalSet": {
+					"Material": "a41f0c2290b1d3e4",
+					"Capacity": 512,
+					"Size": [0.4, 0.25, 0.6],
+					"Opacity": 0.9,
+					"Lifetime": 20,
+					"FadeInTime": 0.1,
+					"FadeOutTime": 2,
+					"RecycleFade": 0.2,
+					"AngleFadeStart": 50,
+					"AngleFadeEnd": 85,
+					"FadeDistanceStart": 0,
+					"FadeDistanceEnd": 60,
+					"SortOrder": -2,
+					"AffectBaseColor": true,
+					"AffectNormal": true,
+					"AffectRoughness": false,
+					"AffectEmissive": true
+				}
+			}
+		},
+		{
+			"ID": "2b00000000000021",
+			"Name": "Wake",
+			"Parent": null,
+			"Active": true,
+			"Tags": ["NoDecals"],
+			"Components": {
+				"Transform": {
+					"Translation": [6, 0, 6],
+					"Rotation": [0, 0, 0, 1],
+					"Scale": [1, 1, 1]
+				},
+				"Trail": {
+					"Emitting": true,
+					"Lifetime": 3,
+					"Spacing": "Time",
+					"Interval": 0.1,
+					"MaxPoints": 128,
+					"Width": 1.5,
+					"WidthKeys": [
+						{
+							"Time": 0,
+							"Size": 0.5
+						},
+						{
+							"Time": 1,
+							"Size": 2
+						}
+					],
+					"Color": [0.9, 0.95, 1, 0.8],
+					"ColorKeys": [
+						{
+							"Time": 0,
+							"Color": [1, 1, 1, 1]
+						},
+						{
+							"Time": 1,
+							"Color": [1, 1, 1, 0]
+						}
+					],
+					"CurveAxis": "Length",
+					"Intensity": 1.5,
+					"Texture": null,
+					"TextureMode": "Tile",
+					"TileLength": 2,
+					"Alignment": "Surface",
+					"SurfaceNormal": [0, 1, 0],
+					"Blend": "Additive"
 				}
 			}
 		}

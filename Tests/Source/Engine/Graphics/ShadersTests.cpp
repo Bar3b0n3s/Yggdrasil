@@ -17,6 +17,7 @@
 #include "Engine/Renderer/TrianglePass.h"
 #include "Engine/Renderer/UpscalePass.h"
 #include "Shared/BloomConstants.h"
+#include "Shared/DecalConstants.h"
 #include "Shared/DrawConstants.h"
 #include "Shared/InstanceRecord.h"
 #include "Shared/EnvironmentBakeConstants.h"
@@ -923,6 +924,50 @@ namespace Engine {
 				},
 				.Program = "DepthOfField",
 				.Entry = "CSGather",
+			},
+			// M59 (Docs/Decisions/0080-m59-decals-and-trails.md decision 3F; ADR 0060's phase-11 ledger: after M60's): the view's
+			// clustered decals: its constants and bounds, read by the Decals pass's CSClusters, and its records, read by the mesh
+			// surface functions (Common/Decals.slang).
+			{
+				.Name = "DecalConstants",
+				.Size = sizeof(DecalConstants),
+				.Fields = {
+					ENGINE_TEST_SHARED_FIELD(DecalConstants, Grid),
+					ENGINE_TEST_SHARED_FIELD(DecalConstants, Slicing),
+					ENGINE_TEST_SHARED_FIELD(DecalConstants, Counts),
+				},
+				.Program = "Decals",
+				.Entry = "CSClusters",
+			},
+			{
+				.Name = "DecalRecord",
+				.Size = sizeof(DecalRecord),
+				.Fields = {
+					ENGINE_TEST_SHARED_FIELD(DecalRecord, WorldToBox),
+					ENGINE_TEST_SHARED_FIELD(DecalRecord, Axis),
+					ENGINE_TEST_SHARED_FIELD(DecalRecord, Opacity),
+					ENGINE_TEST_SHARED_FIELD(DecalRecord, Fades),
+					ENGINE_TEST_SHARED_FIELD(DecalRecord, EmissiveFactor),
+					ENGINE_TEST_SHARED_FIELD(DecalRecord, Layer),
+					ENGINE_TEST_SHARED_FIELD(DecalRecord, Affect),
+					ENGINE_TEST_SHARED_FIELD(DecalRecord, NormalScale),
+					ENGINE_TEST_SHARED_FIELD(DecalRecord, AlphaCutoff),
+					ENGINE_TEST_SHARED_FIELD(DecalRecord, Padding),
+				},
+				.Program = "Scene",
+				.Entry = "PSForward",
+				.Permutation = { { .Key = "ALPHA_MASK", .Value = "0" } },
+			},
+			{
+				.Name = "DecalBounds",
+				.Size = sizeof(DecalBounds),
+				.Fields = {
+					ENGINE_TEST_SHARED_FIELD(DecalBounds, Sphere),
+					ENGINE_TEST_SHARED_FIELD(DecalBounds, BoxMin),
+					ENGINE_TEST_SHARED_FIELD(DecalBounds, BoxMax),
+				},
+				.Program = "Decals",
+				.Entry = "CSClusters",
 			},
 		};
 	}

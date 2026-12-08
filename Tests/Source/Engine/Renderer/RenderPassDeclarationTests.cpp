@@ -8,6 +8,7 @@
 #include "Engine/Graphics/Image.h"
 #include "Engine/Renderer/BloomPass.h"
 #include "Engine/Renderer/BrdfLut.h"
+#include "Engine/Renderer/DecalPass.h"
 #include "Engine/Renderer/DebugRenderer.h"
 #include "Engine/Renderer/DepthOfFieldPass.h"
 #include "Engine/Renderer/DepthPyramidPass.h"
@@ -130,9 +131,10 @@ namespace Engine {
 			// (Docs/Decisions/0071-m52-camera-targets-and-render-layers.md decision 3F; ADR 0060's phase-9 ledger), TextureView0 to
 			// TextureView3 after Prepare: 52. Phase 10's: M54's TerrainShadows after PointShadows
 			// (Docs/Decisions/0074-m54-terrain-for-islands.md decision 3E): 53. Phase 11's: M60's DepthOfField after TAA
-			// (Docs/Decisions/0081-m60-photo-mode.md decision 3F; ADR 0060's phase 11 ledger): 54.
-			constexpr std::array<std::string_view, 54> Expected = { "Prepare", "TextureView0", "TextureView1", "TextureView2", "TextureView3", "Skinning", "DirectionalShadows", "SpotShadows", "PointShadows", "TerrainShadows",
-				"DepthNormal", "TerrainDepthNormal", "DepthPyramid", "GTAO", "GTAODenoiseHorizontal", "GTAODenoiseVertical", "LightClusters", "SkyLuts",
+			// (Docs/Decisions/0081-m60-photo-mode.md decision 3F; ADR 0060's phase 11 ledger): 54, then M59's Decals first in the
+			// DepthNormal stage (Docs/Decisions/0080-m59-decals-and-trails.md decision 3F): 55.
+			constexpr std::array<std::string_view, 55> Expected = { "Prepare", "TextureView0", "TextureView1", "TextureView2", "TextureView3", "Skinning", "DirectionalShadows", "SpotShadows", "PointShadows", "TerrainShadows",
+				"Decals", "DepthNormal", "TerrainDepthNormal", "DepthPyramid", "GTAO", "GTAODenoiseHorizontal", "GTAODenoiseVertical", "LightClusters", "SkyLuts",
 				"SkyIbl", "ProbeRelight", "PlanarReflection0", "PlanarReflection1", "PlanarReflection2", "PlanarReflection3", "ForwardOpaque",
 				"TerrainForward", "Skybox", "Sky", "WaterRefraction", "Water", "SSR", "ForwardTransparent", "Overdraw", "Sprites", "Lights2D",
 				"Particles", "Underwater", "TAA", "DepthOfField", "Bloom",
@@ -189,6 +191,8 @@ namespace Engine {
 			// M54 (decision 3E): and its shadow casters' pipeline.
 			CHECK(GetDeclaredPipelineCountOf("TerrainShadows") == TerrainPass::ShadowPipelineCount);
 			CHECK(TerrainPass::GetLayoutDescriptions().size() == TerrainPass::PipelineCount);
+			// M59 (Docs/Decisions/0080-m59-decals-and-trails.md decision 3F): the Decals pass's two.
+			CHECK(GetDeclaredPipelineCountOf("Decals") == DecalPass::PipelineCount);
 		}
 
 		// M26 (C26.1, Docs/Decisions/0037-m26-contract.md decisions 13 and 14): the six passes at phase 3's ledger's places, in
@@ -332,6 +336,32 @@ namespace Engine {
 				CHECK(found->StatsRows[slot] == std::format("TextureView{}", slot));
 		}
 
+		// M59 (Docs/Decisions/0080-m59-decals-and-trails.md decision 3F; ADR 0060's phase-11 ledger): the decal cluster masks
+		// come before the prepass, whose surface functions read them, in the DepthNormal stage, with no target.
+		TEST_CASE("RenderPassDeclarations: the Decals pass declares two pipelines of the program Decals, first in the DepthNormal stage")
+		{
+			const auto found = std::find_if(ScenePassDeclarations.begin(), ScenePassDeclarations.end(), [](const RenderPassDeclaration& declaration)
+			{
+				return declaration.Name == "Decals";
+			});
+			REQUIRE(found != ScenePassDeclarations.end());
+			CHECK(found->Stage == RenderStage::DepthNormal);
+			CHECK(found->PipelineCount == 2);
+			CHECK(DecalPass::PipelineCount == 2);
+			REQUIRE(found->Programs.size() == 1);
+			CHECK(found->Programs[0] == "Decals");
+			REQUIRE(found->StatsRows.size() == 1);
+			CHECK(found->StatsRows[0] == "Decals");
+			CHECK(found->Targets.empty());
+			REQUIRE(found != ScenePassDeclarations.begin());
+			CHECK((found - 1)->Stage != RenderStage::DepthNormal);
+			CHECK((found + 1)->Name == "DepthNormal");
+			const std::vector<PipelineLayoutDescription> descriptions = DecalPass::GetLayoutDescriptions();
+			REQUIRE(descriptions.size() == DecalPass::PipelineCount);
+			for (const PipelineLayoutDescription& description : descriptions)
+				CHECK(description.Program == "Decals");
+		}
+
 		TEST_CASE("RenderPassDeclarations: the sky's lighting ends the Ambient stage and the Sky follows the Skybox")
 		{
 			// M45 (Docs/Decisions/0063-m45-sky-and-time-of-day.md decision 3; ADR 0060's phase-8 ledger).
@@ -416,8 +446,9 @@ namespace Engine {
 			// Water pass (2) and Underwater pass (1) (Docs/Decisions/0065-m47-water.md decision 3); 95 with M58's masked twins of the
 			// QuadBatcher's Ldr and LdrDepth and the Text pass's two (Docs/Decisions/0078-m58-ui-rotation-and-masks.md decision 3F);
 			// 99 with M54's terrain hole variants and shadow casters (Docs/Decisions/0074-m54-terrain-for-islands.md decisions 3D
-			// and 3E); 102 with M60's DepthOfField pass (Docs/Decisions/0081-m60-photo-mode.md decision 3F).
-			CHECK(GetDeclaredPipelineCount() == 102);
+			// and 3E); 102 with M60's DepthOfField pass (Docs/Decisions/0081-m60-photo-mode.md decision 3F); 104 with M59's Decals
+			// pass (Docs/Decisions/0080-m59-decals-and-trails.md decision 3F).
+			CHECK(GetDeclaredPipelineCount() == 104);
 		}
 
 		// M21 (C21.2, Docs/Decisions/0032-m21-contract.md decision 22): the Lights2D declaration has its pipeline of the Lights2D
@@ -449,8 +480,8 @@ namespace Engine {
 			CHECK(QuadBatcher::PipelineCount == 7);
 			// 76 since M33's merge (Docs/Decisions/0048-m33-particle-look.md decisions 4 and 10), 77 with M42's mip chain, 88 with
 			// M45's sky, 91 with M47's Water and Underwater passes, 95 with M58's masked twins, 99 with M54's terrain hole variants
-			// and shadow casters, 102 with M60's DepthOfField pass.
-			CHECK(GetDeclaredPipelineCount() == 102);
+			// and shadow casters, 102 with M60's DepthOfField pass, 104 with M59's Decals pass.
+			CHECK(GetDeclaredPipelineCount() == 104);
 			CHECK(GetDeclaredPipelineCountOf("Lights2D") == Lights2DPass::PipelineCount);
 			CHECK(Lights2DPass::GetLayoutDescriptions().size() == Lights2DPass::PipelineCount);
 			CHECK(QuadBatcher::GetLayoutDescriptions().size() == QuadBatcher::PipelineCount);
@@ -526,10 +557,11 @@ namespace Engine {
 			// (decision 10), and M42's 1 (the planar reflections' mip chain, Docs/Decisions/0059-m42-planar-reflections.md decision 3),
 			// M45's 11 (Docs/Decisions/0063-m45-sky-and-time-of-day.md decision 3), M47's 3 (the Water pass's surfaces and the
 			// Underwater pass, Docs/Decisions/0065-m47-water.md decision 3), M58's 4 (the QuadBatcher's LdrMasked and
-			// LdrDepthMasked and the Text pass's two masked twins, Docs/Decisions/0078-m58-ui-rotation-and-masks.md decision 3F) and
+			// LdrDepthMasked and the Text pass's two masked twins, Docs/Decisions/0078-m58-ui-rotation-and-masks.md decision 3F),
 			// M54's 4 (the three TERRAIN_HOLES variants and the TerrainShadow pipeline, Docs/Decisions/0074-m54-terrain-for-islands.md
-			// decisions 3D and 3E) and M60's 3 (the DepthOfField pass, Docs/Decisions/0081-m60-photo-mode.md decision 3F).
-			static_assert(GetDeclaredPipelineCount() == 102);
+			// decisions 3D and 3E), M60's 3 (the DepthOfField pass, Docs/Decisions/0081-m60-photo-mode.md decision 3F) and M59's 2
+			// (the Decals pass, Docs/Decisions/0080-m59-decals-and-trails.md decision 3F).
+			static_assert(GetDeclaredPipelineCount() == 104);
 			Test::HeadlessGpuFixture gpu;
 			ENGINE_REQUIRE_GPU(gpu);
 			Result<Scope<SceneRendererPipelines>> pipelines = SceneRendererPipelines::Create(gpu.GetDevice(), gpu.GetPipelines());

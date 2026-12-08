@@ -162,6 +162,8 @@ namespace Engine {
 		// M60 (Docs/Decisions/0081-m60-photo-mode.md decision 3A): the Photos module (Take, GetStatus, Delete, List) and the
 		// PhotoOptions and PhotoStatus aliases.
 		[[nodiscard]] Status RegisterPhotos(ScriptApiRegistry& api);
+		// M59 (Docs/Decisions/0080-m59-decals-and-trails.md decision 3I): the DecalSet and Trail proxies' methods.
+		[[nodiscard]] Status RegisterDecals(ScriptApiRegistry& api);
 
 	}
 

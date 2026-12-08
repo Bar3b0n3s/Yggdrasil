@@ -213,6 +213,10 @@ namespace Engine {
 			CHECK(moved.LayerSurfaces[0] == glm::vec4(0.9f, 0.0f, 0.0f, 0.0f));
 			CHECK(moved.Flags == TerrainFlagReceiveShadows);
 			CHECK(moved.DebugView == static_cast<uint32_t>(RenderDebugView::Lit));
+			// M59 (Docs/Decisions/0080-m59-decals-and-trails.md decision 3E; the W59.2 review's finding 3): a terrain tagged
+			// NoDecals (ReceiveDecals false) takes TerrainFlagNoDecals, and one that receives decals (above) does not.
+			terrain.ReceiveDecals = false;
+			CHECK(MakeTerrainConstants(terrain, 33, RenderDebugView::Lit, false, 0, 0).Flags == (TerrainFlagReceiveShadows | TerrainFlagNoDecals));
 		}
 
 		// The acceptance "LOD seams are crack-free" on the GPU: a bumpy terrain seen from just above, its chunks at several

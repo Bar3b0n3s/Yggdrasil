@@ -9,6 +9,7 @@
 #include "Engine/Renderer/Private/ForwardPipelines.h"
 #include "Engine/Renderer/SceneTargetFormats.h"
 #include "Engine/Renderer/WaterGeometry.h"
+#include "Shared/DecalConstants.h"
 #include "Shared/DrawConstants.h"
 #include "Shared/EnvironmentConstants.h"
 #include "Shared/FogConstants.h"
@@ -102,6 +103,8 @@ namespace Engine {
 					{ .Set = 0, .Register = PlanarReflectionConstantsRegister, .ByteSize = sizeof(PlanarReflectionConstants) },
 					// M46's wind (phase 8's landing): the mesh draws' item of the forward set, declared unread by Water.slang.
 					{ .Set = 0, .Register = WindConstantsRegister, .ByteSize = sizeof(WindConstants) },
+					// M59's decals (Docs/Decisions/0080-m59-decals-and-trails.md decision 3F), declared unread by Water.slang.
+					{ .Set = 0, .Register = DecalConstantsRegister, .ByteSize = sizeof(DecalConstants) },
 				},
 			};
 		}

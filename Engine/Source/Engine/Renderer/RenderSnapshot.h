@@ -62,8 +62,11 @@
 // M49's foliage item, the ledger's LayerMask rule) and the texture views (the bounds, RenderTextureViewPath,
 // TextureViewItem, TextureViews) last. M54 (Docs/Decisions/0074-m54-terrain-for-islands.md decision 3; ADR 0060's phase-10
 // ledger: M54 alone) added TerrainLayerItem::Triplanar and the TerrainItem's CastShadows, SplatMap2, ShadowLodOffset and
-// TriplanarSlope after its LayerMask. Additions are frozen-header changes reviewed by their contract owner; no member here
-// changes meaning.
+// TriplanarSlope after its LayerMask. M59 (Docs/Decisions/0080-m59-decals-and-trails.md decision 3D; ADR 0060's phase 11
+// ledger, which gives M59 the snapshot for the phase) added ReceiveDecals last in the mesh, terrain and foliage items, the
+// decals and trails (MaxDecalsPerView, MaxDecalMaterials, DecalAffect, DecalItem, RenderTrailAlignment,
+// RenderTrailTextureMode, TrailItem, TrailPointItem) after the foliage item, and their members (Decals, Trails, TrailPoints)
+// last. Additions are frozen-header changes reviewed by their contract owner; no member here changes meaning.
 // A plain value type: copyable, movable, thread-compatible.
 //
 // Containers (M18, R-ARENA): the snapshot's own containers that grow with the scene (Meshes, Lights, Texts, PickTable,
@@ -74,9 +77,10 @@
 // resource. SelectedEntities (a handful of UUIDs, copied from the host's selection) and the nested containers (a mesh
 // item's Materials, JointPalette and MorphWeights, a text's Text, the annotations' label list, a terrain item's Layers)
 // keep the default allocator; M26's ParticleEmitters, Particles, IrradianceVolumes, ReflectionProbes and Terrains, M42's
-// PlanarReflections, M47's Waters, M49's Foliage and M52's TextureViews are the snapshot's own containers and follow the rule
-// (a foliage item's Layers keep the default allocator). M43's StaticSet is no container of the snapshot's: it is shared,
-// immutable data (Ref<const RenderStaticSet>) that snapshots of the same scene hold together.
+// PlanarReflections, M47's Waters, M49's Foliage, M52's TextureViews and M59's Decals, Trails and TrailPoints are the
+// snapshot's own containers and follow the rule (a foliage item's Layers keep the default allocator). M43's StaticSet is no
+// container of the snapshot's: it is shared, immutable data (Ref<const RenderStaticSet>) that snapshots of the same scene
+// hold together.
 //
 // The output stage (M18, decisions 5 to 8): a view renders its scene at the scene resolution of RenderOutputSettings (the
 // view's size by default, which renders exactly as before the output stage), then the output stage upscales the scene image
@@ -443,6 +447,9 @@ namespace Engine {
 		MeshDrawDistance Distance{};
 		// M52 (decision 3D; ADR 0060's phase-9 ledger: last): the entity's render layer (ResolveRenderLayerMask).
 		uint32_t LayerMask = DefaultRenderLayerMask;
+		// M59 (Docs/Decisions/0080-m59-decals-and-trails.md decision 3D; ADR 0060's phase 11 ledger: last): false when the entity
+		// or an ancestor holds the tag NoDecals (ResolveReceiveDecals, Scene/RenderExtraction.h), so no decal draws on it.
+		bool ReceiveDecals = true;
 	};
 
 	// One light (§8.2: directional, point, spot). The renderer culls them on the CPU and lights with at most
@@ -841,6 +848,9 @@ namespace Engine {
 		AssetHandle SplatMap2{};
 		uint32_t ShadowLodOffset = 0;
 		float TriplanarSlope = 50.0f;
+		// M59 (Docs/Decisions/0080-m59-decals-and-trails.md decision 3D): false when the entity or an ancestor holds the tag
+		// NoDecals, as a mesh item's.
+		bool ReceiveDecals = true;
 	};
 
 	// M32 (Docs/Decisions/0047-m32-fog-ssr.md decisions 3 and 4): the scene's FogComponent, from render extraction: the first
@@ -1077,6 +1087,93 @@ namespace Engine {
 		// their items (Renderer/RenderFoliage.h), so the layer filter of the static path leaves the whole scatter out
 		// of a camera whose layers miss it.
 		uint32_t LayerMask = DefaultRenderLayerMask;
+		// M59 (Docs/Decisions/0080-m59-decals-and-trails.md decision 3D): false when the Foliage entity or an ancestor holds the
+		// tag NoDecals, which every instance takes as the LayerMask (Renderer/RenderFoliage.h).
+		bool ReceiveDecals = true;
+	};
+
+	// M59 (Docs/Decisions/0080-m59-decals-and-trails.md decisions 3D and 3E): a view draws at most MaxDecalsPerView decals, the
+	// most important (Renderer/DecalPrepare.h), and the decals of at most MaxDecalMaterials materials at once.
+	inline constexpr uint32_t MaxDecalsPerView = 1024;
+	inline constexpr uint32_t MaxDecalMaterials = 16;
+
+	// M59 (decision 3D): what a decal blends into the surface, the bits of DecalItem::Affect (the Decal's and DecalSet's Affect
+	// flags).
+	enum class DecalAffect : uint32_t
+	{
+		None = 0,
+		BaseColor = 1, // the material's base colour
+		Normal = 2,    // its normal map, reoriented on the surface's normal
+		Roughness = 4, // its roughness and metallic
+		Emissive = 8,  // its emission
+		All = 15
+	};
+
+	template<>
+	inline constexpr bool EnableFlagOperators<DecalAffect> = true;
+
+	// M59 (decision 3D): one decal to draw, from render extraction: every effectively enabled Decal with a Material, then each
+	// effectively enabled DecalSet's live placements oldest first, in canonical order of their entities (RenderSnapshot::Decals).
+	// World maps the unit box [-0.5, 0.5]^3 onto the decal's box: a Decal's rendered world matrix times its Size, a placement's
+	// position, rotation and size; the box projects along its -Y. Opacity is after the fades by time (a placement's in, out and
+	// recycle fades, DecalSets.h); the fades by angle (degrees) and distance (metres, 0 and 0: none) are the renderer's.
+	struct DecalItem
+	{
+		glm::mat4 World = glm::mat4(1.0f);
+		AssetHandle Material{};
+		float Opacity = 1.0f;
+		float AngleFadeStart = 60.0f;
+		float AngleFadeEnd = 80.0f;
+		float FadeDistanceStart = 0.0f;
+		float FadeDistanceEnd = 0.0f;
+		int32_t SortOrder = 0;
+		uint32_t Affect = static_cast<uint32_t>(DecalAffect::All); // DecalAffect bits
+		UUID Entity{};
+		uint64_t Serial = 0;                         // a DecalSet placement's serial; 0 for a Decal
+		uint32_t LayerMask = DefaultRenderLayerMask; // the entity's render layer
+	};
+
+	// M59 (decision 3G): how a trail's ribbon is laid (TrailComponent's TrailAlignment) and how its texture runs along it
+	// (TrailTextureMode).
+	enum class RenderTrailAlignment : uint8_t
+	{
+		Camera, // each segment's width across the view direction
+		Surface // each segment's width across SurfaceNormal
+	};
+
+	enum class RenderTrailTextureMode : uint8_t
+	{
+		Stretch, // once over the trail, head (V 0) to tail (V 1)
+		Tile     // repeating every TileLength metres from the head
+	};
+
+	// M59 (decision 3D): one Trail to draw, from render extraction: every effectively enabled Trail with at least one recorded
+	// point (a play scene's: edit scenes hold no points), in canonical order (RenderSnapshot::Trails). Its points are
+	// RenderSnapshot::TrailPoints[First, First + Count), the head (its entity's rendered position) first. The Particles pass draws
+	// the trails after every emitter's particles, unlit and fogged (Renderer/TrailPlan.h).
+	struct TrailItem
+	{
+		UUID Entity{};
+		uint32_t First = 0;
+		uint32_t Count = 0;
+		AssetHandle Texture{}; // null: white
+		RenderParticleBlend Blend = RenderParticleBlend::Alpha;
+		RenderTrailAlignment Alignment = RenderTrailAlignment::Camera;
+		glm::vec3 SurfaceNormal = glm::vec3(0.0f, 1.0f, 0.0f); // normalized (Surface)
+		RenderTrailTextureMode TextureMode = RenderTrailTextureMode::Stretch;
+		float TileLength = 1.0f;
+		uint32_t LayerMask = DefaultRenderLayerMask; // the entity's render layer
+	};
+
+	// M59 (decision 3D): one point of a trail's ribbon, head first: its world position, its width (Width times the WidthKeys'
+	// factor) and colour (Color times the ColorKeys' colour, RGB times Intensity, straight alpha) at its age or its distance
+	// from the head over the trail's length (CurveAxis), and its distance from the head along the trail, metres.
+	struct TrailPointItem
+	{
+		glm::vec3 Position = glm::vec3(0.0f);
+		float Width = 0.5f;
+		glm::vec4 Color = glm::vec4(1.0f);
+		float Distance = 0.0f;
 	};
 
 	// One view's render snapshot (§8.2). Vectors are in canonical entity order (§5.1), so a snapshot of a deterministic scene
@@ -1182,6 +1279,13 @@ namespace Engine {
 		// (UiDrawItem::TextureView indexes it), in canonical order of the cameras, each once. The renderer renders the first
 		// four into images its Ui pass samples (Renderer/TextureViews.h); a camera nothing shows renders nothing.
 		std::pmr::vector<TextureViewItem> TextureViews{};
+		// M59 (Docs/Decisions/0080-m59-decals-and-trails.md decision 3D; ADR 0060's phase 11 ledger: after M52's TextureViews):
+		// the view's decals (DecalItem: the Decals, then each DecalSet's live placements, in canonical order of their entities),
+		// trails (TrailItem, in canonical order) and the trails' points (TrailPointItem, each trail's run head first). Probe
+		// captures clear all three (Renderer/ProbeCapture.h).
+		std::pmr::vector<DecalItem> Decals{};
+		std::pmr::vector<TrailItem> Trails{};
+		std::pmr::vector<TrailPointItem> TrailPoints{};
 	};
 
 	// World ray through pixel centre (x + 0.5, y + 0.5), top-left origin, in Camera.ViewportWidth/Height: scene pixels (M18:

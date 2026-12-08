@@ -4,6 +4,7 @@
 #include "Engine/Asset/MeshData.h"
 #include "Engine/Core/Assert.h"
 #include "Engine/Renderer/SceneTargetFormats.h"
+#include "Shared/DecalConstants.h"
 #include "Shared/DrawConstants.h"
 #include "Shared/EnvironmentConstants.h"
 #include "Shared/FogConstants.h"
@@ -51,6 +52,14 @@ namespace Engine {
 										nvrhi::BindingLayoutItem::StructuredBuffer_SRV(StaticInstancesRegister),
 										nvrhi::BindingLayoutItem::StructuredBuffer_SRV(InstanceIndicesRegister),
 										nvrhi::BindingLayoutItem::ConstantBuffer(WindConstantsRegister),
+										// M59: the view's clustered decals.
+										nvrhi::BindingLayoutItem::ConstantBuffer(DecalConstantsRegister),
+										nvrhi::BindingLayoutItem::StructuredBuffer_SRV(DecalsRegister),
+										nvrhi::BindingLayoutItem::StructuredBuffer_SRV(DecalClusterMasksRegister),
+										nvrhi::BindingLayoutItem::Texture_SRV(DecalBaseColorRegister),
+										nvrhi::BindingLayoutItem::Texture_SRV(DecalSurfaceRegister),
+										nvrhi::BindingLayoutItem::Texture_SRV(DecalEmissiveRegister),
+										nvrhi::BindingLayoutItem::Sampler(DecalSamplerRegister),
 										nvrhi::BindingLayoutItem::Sampler(LinearClampRegister),
 										nvrhi::BindingLayoutItem::Sampler(AnisoWrapRegister),
 										nvrhi::BindingLayoutItem::PushConstants(DrawConstantsSlot, sizeof(DrawConstants)),
@@ -72,7 +81,8 @@ namespace Engine {
 
 		[[nodiscard]] static nvrhi::BindingLayoutDesc MakeForwardViewLayout()
 		{
-			// M42: b7 and t17 to t20 (PlanarReflectionSlotCount images) after the M31 items; M43: t21 and t22 after them.
+			// M42: b7 and t17 to t20 (PlanarReflectionSlotCount images) after the M31 items; M43: t21 and t22 after them; M59: b9, t23
+			// to t27 and s3 after M46's b8.
 			static_assert(PlanarReflectionSlotCount == 4);
 			return MakeSetLayout(0, {
 										nvrhi::BindingLayoutItem::ConstantBuffer(ViewConstantsRegister),
@@ -104,6 +114,14 @@ namespace Engine {
 										nvrhi::BindingLayoutItem::StructuredBuffer_SRV(StaticInstancesRegister),
 										nvrhi::BindingLayoutItem::StructuredBuffer_SRV(InstanceIndicesRegister),
 										nvrhi::BindingLayoutItem::ConstantBuffer(WindConstantsRegister),
+										// M59: the view's clustered decals.
+										nvrhi::BindingLayoutItem::ConstantBuffer(DecalConstantsRegister),
+										nvrhi::BindingLayoutItem::StructuredBuffer_SRV(DecalsRegister),
+										nvrhi::BindingLayoutItem::StructuredBuffer_SRV(DecalClusterMasksRegister),
+										nvrhi::BindingLayoutItem::Texture_SRV(DecalBaseColorRegister),
+										nvrhi::BindingLayoutItem::Texture_SRV(DecalSurfaceRegister),
+										nvrhi::BindingLayoutItem::Texture_SRV(DecalEmissiveRegister),
+										nvrhi::BindingLayoutItem::Sampler(DecalSamplerRegister),
 										nvrhi::BindingLayoutItem::Sampler(LinearClampRegister),
 										nvrhi::BindingLayoutItem::Sampler(ShadowCompareRegister),
 										nvrhi::BindingLayoutItem::Sampler(AnisoWrapRegister),
@@ -136,6 +154,7 @@ namespace Engine {
 				.ConstantBuffers = {
 					{ .Set = 0, .Register = ViewConstantsRegister, .ByteSize = sizeof(ViewConstants) },
 					{ .Set = 0, .Register = WindConstantsRegister, .ByteSize = sizeof(WindConstants) },
+					{ .Set = 0, .Register = DecalConstantsRegister, .ByteSize = sizeof(DecalConstants) }, // M59
 					{ .Set = 1, .Register = MaterialConstantsRegister, .ByteSize = sizeof(MaterialConstants) },
 				},
 			};
@@ -178,6 +197,7 @@ namespace Engine {
 					{ .Set = 0, .Register = FogConstantsRegister, .ByteSize = sizeof(FogConstants) },
 					{ .Set = 0, .Register = PlanarReflectionConstantsRegister, .ByteSize = sizeof(PlanarReflectionConstants) },
 					{ .Set = 0, .Register = WindConstantsRegister, .ByteSize = sizeof(WindConstants) },
+					{ .Set = 0, .Register = DecalConstantsRegister, .ByteSize = sizeof(DecalConstants) }, // M59
 					{ .Set = 1, .Register = MaterialConstantsRegister, .ByteSize = sizeof(MaterialConstants) },
 				},
 			};
@@ -341,6 +361,11 @@ namespace Engine {
 		nvrhi::BindingLayoutDesc GetForwardViewLayout()
 		{
 			return MakeForwardViewLayout();
+		}
+
+		nvrhi::BindingLayoutDesc GetMaterialLayout()
+		{
+			return MakeMaterialLayout();
 		}
 
 		PipelineLayoutDescription GetSceneDataViewLayout()

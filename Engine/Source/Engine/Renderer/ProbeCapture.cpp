@@ -395,6 +395,10 @@ namespace Engine {
 			// M52 (Docs/Decisions/0071-m52-camera-targets-and-render-layers.md decision 3K): no UI, so no texture view; every face
 			// keeps the source camera's LayerMask (a bake's, its scene's primary camera's: LightingBake.cpp).
 			snapshot.TextureViews.clear();
+			// M59 (Docs/Decisions/0080-m59-decals-and-trails.md decision 3D; ADR 0060 decision 9): no decal and no trail bakes.
+			snapshot.Decals.clear();
+			snapshot.Trails.clear();
+			snapshot.TrailPoints.clear();
 			return snapshot;
 		}
 

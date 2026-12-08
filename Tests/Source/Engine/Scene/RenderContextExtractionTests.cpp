@@ -6,6 +6,7 @@
 #include "Engine/Reflection/TypeRegistry.h"
 #include "Engine/Renderer/RenderSnapshot.h"
 #include "Engine/Renderer/RenderStaticSet.h"
+#include "Engine/Scene/Components/DecalComponent.h"
 #include "Engine/Scene/Components/DirectionalLightComponent.h"
 #include "Engine/Scene/Components/EnvironmentComponent.h"
 #include "Engine/Scene/Components/FogComponent.h"
@@ -18,6 +19,7 @@
 #include "Engine/Scene/Components/TransformComponent.h"
 #include "Engine/Scene/Components/WaterComponent.h"
 #include "Engine/Scene/Components/WindComponent.h"
+#include "Engine/Scene/DecalSets.h"
 #include "Engine/Scene/Entity.h"
 #include "Engine/Scene/RenderExtraction.h"
 #include "Engine/Scene/Scene.h"
@@ -558,6 +560,87 @@ namespace Engine {
 			REQUIRE(around.size() == 1);
 			static_cast<void>(AppendRenderContext(*islandView, *island, around, request));
 			CHECK(islandView->Foliage.size() == 1);
+		}
+
+		// M59 (Docs/Decisions/0080-m59-decals-and-trails.md decision 3D): a context island's decals join the view at its placement,
+		// salted as its meshes, and its NoDecals receivers keep their ReceiveDecals; in the island's tab the world's join around it.
+		TEST_CASE("RenderContextExtraction: a context island's decals draw at its placement, salted as its meshes")
+		{
+			const Scope<TypeRegistry> registry = Test::CreateBuiltinRegistry();
+			UUIDGenerator ids = UUIDGenerator::CreateDeterministic(0xdec1);
+			const auto makeScene = [&registry, &ids](std::string_view name)
+			{
+				return Scene::Create({ .Name = std::string(name), .Seed = 0, .Registry = registry.get(), .IdGenerator = &ids, .Runtime = false });
+			};
+			const auto addDecal = [](Scene& scene, std::string_view name, const glm::vec3& position)
+			{
+				const Entity entity = AddEntity(scene, name, position);
+				DecalComponent decal;
+				decal.Material.SetHandle(AssetHandle(0xdec));
+				decal.Size = glm::vec3(2.0f);
+				entity.AddComponent<DecalComponent>(decal);
+				return entity;
+			};
+			const Scope<Scene> world = makeScene("World");
+			const Entity shore = addDecal(*world, "Shore", glm::vec3(-5.0f, 0.0f, 0.0f));
+			const Entity landfall = AddAnchor(*world, "Landfall", LandfallHandle, glm::vec3(100.0f, 0.0f, 0.0f));
+			const Scope<Scene> island = makeScene("Landfall");
+			const Entity scorch = addDecal(*island, "Scorch", glm::vec3(2.0f, 0.0f, 0.0f));
+			const Entity statue = AddMesh(*island, "Statue", glm::vec3(3.0f, 0.0f, 0.0f));
+			statue.AddTag(NoDecalsTag);
+			for (Scene* scene : { world.get(), island.get() })
+				static_cast<void>(TransformSystem::Update(*scene));
+			const auto findIsland = [&island](AssetHandle handle) -> const Scene*
+			{
+				return handle == LandfallHandle ? island.get() : nullptr;
+			};
+			const RenderExtractionRequest request{ .Camera = RenderCameraSource::Explicit, .Width = 64, .Height = 64, .Flags = RenderViewFlags::Picking };
+
+			Result<RenderSnapshot> view = ExtractRenderSnapshot(*world, request);
+			REQUIRE(view.has_value());
+			REQUIRE(view->Decals.size() == 1);
+			CHECK(view->Decals[0].Entity == shore.GetUUID());
+			const std::vector<RenderContextScene> islands = PlanRenderContext(*world, WorldHandle, true, AssetHandle(), findIsland);
+			REQUIRE(islands.size() == 1);
+			static_cast<void>(AppendRenderContext(*view, *world, islands, request));
+			REQUIRE(view->Decals.size() == 2);
+			const DecalItem& placed = view->Decals[1];
+			CHECK(placed.Entity == DeriveSubSceneEntityID(landfall.GetUUID(), scorch.GetUUID()));
+			CHECK(placed.Material == AssetHandle(0xdec));
+			CHECK(glm::vec3(placed.World[3]) == glm::vec3(102.0f, 0.0f, 0.0f));
+			CHECK(placed.World[0][0] == 2.0f);
+			const MeshDrawItem* placedStatue = FindItem(*view, glm::vec3(103.0f, 0.0f, 0.0f));
+			REQUIRE(placedStatue != nullptr);
+			CHECK_FALSE(placedStatue->ReceiveDecals);
+
+			// In the island's tab the world's decal joins around it, at the inverse of the anchor.
+			Result<RenderSnapshot> islandView = ExtractRenderSnapshot(*island, request);
+			REQUIRE(islandView.has_value());
+			const std::vector<RenderContextScene> around = PlanRenderContext(*world, WorldHandle, false, LandfallHandle, findIsland);
+			static_cast<void>(AppendRenderContext(*islandView, *island, around, request));
+			REQUIRE(islandView->Decals.size() == 2);
+			CHECK(glm::vec3(islandView->Decals[1].World[3]) == glm::vec3(-105.0f, 0.0f, 0.0f));
+
+			// The W59.1 review's finding 3: without a decal of its own, the island still resolves its statue's tag, since the
+			// world's Shore draws in both tabs (in play the islands are one runtime scene with the world).
+			scorch.RemoveComponent<DecalComponent>();
+			Result<RenderSnapshot> bareView = ExtractRenderSnapshot(*world, request);
+			REQUIRE(bareView.has_value());
+			static_cast<void>(AppendRenderContext(*bareView, *world, islands, request));
+			REQUIRE(bareView->Decals.size() == 1);
+			const MeshDrawItem* bareStatue = FindItem(*bareView, glm::vec3(103.0f, 0.0f, 0.0f));
+			REQUIRE(bareStatue != nullptr);
+			CHECK_FALSE(bareStatue->ReceiveDecals);
+			Result<RenderSnapshot> bareIsland = ExtractRenderSnapshot(*island, request);
+			REQUIRE(bareIsland.has_value());
+			const MeshDrawItem* ownStatue = FindItem(*bareIsland, glm::vec3(3.0f, 0.0f, 0.0f));
+			REQUIRE(ownStatue != nullptr);
+			CHECK(ownStatue->ReceiveDecals); // alone, a scene without decals skips the walk
+			static_cast<void>(AppendRenderContext(*bareIsland, *island, around, request));
+			REQUIRE(bareIsland->Decals.size() == 1);
+			ownStatue = FindItem(*bareIsland, glm::vec3(3.0f, 0.0f, 0.0f));
+			REQUIRE(ownStatue != nullptr);
+			CHECK_FALSE(ownStatue->ReceiveDecals);
 		}
 
 		// M52's merge over M50 (ADR 0060's phase 9 ledger, the layer filter: "M50's context items carry their own

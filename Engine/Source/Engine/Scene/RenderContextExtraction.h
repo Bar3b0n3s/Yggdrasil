@@ -75,7 +75,7 @@ namespace Engine {
 		// joined. No two hold one entity, and none holds an entity of the view's scene, so an entity a static pick names belongs
 		// to one scene. Lookup only.
 		std::vector<RenderContextCell> Cells{};
-		uint32_t Items = 0; // the mesh, terrain and Foliage items the context added, those of its static cells included
+		uint32_t Items = 0; // the mesh, terrain, Foliage and (M59) decal items the context added, those of its static cells included
 	};
 
 	// What AppendRenderContext keeps between a view's extractions (the review of W50.2, finding 7): which of the context's static
@@ -104,8 +104,11 @@ namespace Engine {
 	// renderer keys a cell by its object) under the identity placement when the cell holds no hidden item, no item taking a
 	// mask its island inherits, no entity of `viewScene` and no entity of a cell joined before it (ids are unique only within a
 	// scene: a scene saved as a copy keeps its ids); a cell already in the set is not added twice. Every other cell is copied
-	// as dynamic items, as above. Never its point and spot lights, cameras, texts, UI, sprites, tilemaps, particles, probes,
-	// icons or annotations. A scene that lends its settings gives the view its Environment, PostProcess, Fog, Sky and Wind,
+	// as dynamic items, as above. M59 (Docs/Decisions/0080-m59-decals-and-trails.md decision 3D): its decals too, placed, masked
+	// and salted as its meshes; when `viewScene` or a context scene holds a decal, every scene's mesh, terrain and Foliage
+	// items resolve their ReceiveDecals (the NoDecals tag on their entities in their own scene), a scene without a decal of
+	// its own included. Never its point and spot lights, cameras, texts, UI, sprites, tilemaps, particles, probes, icons or
+	// annotations. A scene that lends its settings gives the view its Environment, PostProcess, Fog, Sky and Wind,
 	// each where `viewScene` has no effectively enabled component of the kind, its directional lights where it has no
 	// DirectionalLight, and its Waters unless it has its own Ocean (an effectively enabled Water whose Shape is Ocean, which
 	// placement leaves out of an island, decision 3D): placed (the lights, the moon and the wind turned, the environment's

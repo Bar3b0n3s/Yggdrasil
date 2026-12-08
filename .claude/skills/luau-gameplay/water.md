@@ -142,6 +142,42 @@ end
 return Script.Define("Wader", Wader)
 ```
 
+## A boat's wake
+
+A wake is a `Trail` (`skills/game-building/effects`) on a child of the boat at its stern and at the waterline:
+`Alignment` `Surface` with `SurfaceNormal` up lays the ribbon flat on the water at its points' heights, so keep the child
+at the waterline (a crest above it hides the ribbon), and `WidthKeys` growing toward Time 1 fan it out with age
+(`CurveAxis` `Age`) or with its length (`Length`); `ColorKeys` fading to alpha 0 let its end dissolve. A wake that
+shows only under way:
+
+```luau
+--!strict
+-- On the boat's wake child: its Trail emits only while the boat moves faster than MIN_SPEED, so a boat at rest leaves
+-- its last wake to fade where it was.
+local MIN_SPEED = 1.5
+
+local WakeSwitch = {}
+
+function WakeSwitch.OnFixedUpdate(self: ScriptInstance)
+	local trail = self.Entity.Trail
+	local boat = self.Entity:GetParent()
+	local body = if boat then boat.RigidBody else nil
+	if trail == nil or body == nil then
+		return
+	end
+	local moving = vector.magnitude(body:GetLinearVelocity()) > MIN_SPEED
+	if trail.Emitting ~= moving then
+		trail.Emitting = moving
+	end
+end
+
+return Script.Define("WakeSwitch", WakeSwitch)
+```
+
+A trail's points are presentation state, recorded in the frame's Particles phase: `Trail:GetPointCount()` reads them in
+`OnUpdate`, `OnLateUpdate` or a test case and raises in fixed-step code. The water draws no decal, so a wake is never a
+decal.
+
 ## The view under water
 
 A camera needs no script under the surface: where its near plane lies under a water the view is fogged toward the

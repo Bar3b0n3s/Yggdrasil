@@ -57,11 +57,15 @@
 //     overlapping emitters do not interleave by depth (a kept limit, Backlog §6). The sampler is the caller's: the
 //     SceneRenderer samples Linear, and Point in pixel-art mode (RenderOutputSettings::PixelArt), whose texels stay crisp at
 //     any quad size.
+//   - M59 (Docs/Decisions/0080-m59-decals-and-trails.md decision 3G): Record also draws the runs AppendTrailQuads
+//     (Renderer/TrailPlan.h) appends after every emitter's, a trail's segments; a quad's bottom corners take its EndColor
+//     (a particle's is its Color), and a run with Wrap (a Tile trail's, whose v repeats) samples with the wrapping
+//     variant of the caller's sampler, point or linear, its v repeating (amended at the W59.3 and W59.4 reviews).
 // A particle without a look (or with a default one) gives the corners, texture coordinates and colour M26's quads had and is
 // tested and blended as they were, so it draws the same image (decision 4).
 //
 // ParticlePass is created once per device at startup and owned by SceneRendererPipelines (place 1 of ADR 0029 decision 27):
-// its three pipelines (the declaration "Particles" in RenderPassDeclaration.h), its two samplers and its vertex and index
+// its three pipelines (the declaration "Particles" in RenderPassDeclaration.h), its three samplers and its vertex and index
 // buffers, so the recreation protocol covers it with the pipeline set; it keeps no binding sets (each Record takes them from
 // the view's PassBindingCache, place 2) and its textures are the GpuResourceCache's mirrors (place 3) ("Particles: a renderer
 // drawing particles recovers from a device loss with the same image").
@@ -89,14 +93,20 @@ namespace Engine {
 		bool operator==(const ParticleFlipbook&) const = default;
 	};
 
-	// One emitter's quads in a plan: ParticlePassPlan::Quads[First, First + Count), drawn with Texture and Blend.
+	// One emitter's or one trail's quads in a plan: ParticlePassPlan::Quads[First, First + Count), drawn with Texture and Blend.
 	struct ParticlePassRun
 	{
-		AssetHandle Texture{}; // the emitter's texture (BuiltinAssetHandles::ParticleTexture for a null one) or its flipbook's
+		// The emitter's texture (BuiltinAssetHandles::ParticleTexture for a null one) or its flipbook's, or a trail's
+		// (BuiltinAssetHandles::WhiteTexture for a null one).
+		AssetHandle Texture{};
 		RenderParticleBlend Blend = RenderParticleBlend::Alpha;
 		uint32_t First = 0;
 		uint32_t Count = 0;
 		UUID Entity{};
+		// M59 (Docs/Decisions/0080-m59-decals-and-trails.md decision 3G, amended at the W59.3 review; ADR 0060's phase 11
+		// ledger: appended, before M61's members): a Tile trail's run, whose texture v runs past 1 and repeats: sampled with
+		// the wrapping variant of the caller's sampler. Every particle's run keeps false, and the caller's clamped sampler.
+		bool Wrap = false;
 
 		bool operator==(const ParticlePassRun&) const = default;
 	};
@@ -116,6 +126,10 @@ namespace Engine {
 		float FrameBlend = 0.0f;
 		float InverseSoftDistance = 0.0f;
 		std::array<glm::vec3, 4> PreviousCorners{};
+		// M59 (Docs/Decisions/0080-m59-decals-and-trails.md decision 3G; ADR 0060's phase 11 ledger: appended): the colour of the
+		// bottom corners (bottom-right, bottom-left), Color being the top ones': a trail segment's tail end. A particle's equals
+		// its Color, so its vertices are byte-identical to before.
+		glm::vec4 EndColor = glm::vec4(1.0f);
 
 		bool operator==(const ParticlePassQuad&) const = default;
 	};
@@ -125,7 +139,7 @@ namespace Engine {
 	{
 		std::vector<ParticlePassQuad> Quads{};
 		std::vector<ParticlePassRun> Runs{}; // in the snapshot's emitter order; an emitter without a drawn quad has none
-		uint32_t Culled = 0;                 // particles wholly outside the clip volume
+		uint32_t Culled = 0;                 // particles and trail segments wholly outside the clip volume
 		uint32_t Skipped = 0;                // particles with a non-finite position, colour or angle, or a size not finite and positive
 
 		bool operator==(const ParticlePassPlan&) const = default;
@@ -189,9 +203,10 @@ namespace Engine {
 		ParticlePass(const ParticlePass&) = delete;
 		ParticlePass& operator=(const ParticlePass&) = delete;
 
-		// Creates the three pipelines (checked against their reflection), the two samplers (Point and Linear, clamp to edge,
-		// without mips: QuadSampler's values) and the index buffer. `device` is a documented back-reference that outlives the
-		// pass. Errors: those of PipelineFactory and the GraphicsDevice wrappers (Gpu: an out-of-memory creation, §8.14 item 7).
+		// Creates the three pipelines (checked against their reflection), the three samplers (Point and Linear, clamp to edge,
+		// without mips: QuadSampler's values; M59: each again wrapping v, for the runs with Wrap) and the index buffer.
+		// `device` is a documented back-reference that outlives the pass. Errors: those of PipelineFactory and the
+		// GraphicsDevice wrappers (Gpu: an out-of-memory creation, §8.14 item 7).
 		[[nodiscard]] static Result<Scope<ParticlePass>> Create(GraphicsDevice& device, PipelineFactory& pipelines);
 
 		// The layout descriptions of the three pipelines, for "Shaders: LayoutsMatchReflection".

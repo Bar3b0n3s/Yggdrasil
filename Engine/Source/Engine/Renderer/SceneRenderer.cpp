@@ -51,6 +51,7 @@
 #include "Engine/Renderer/TerrainPass.h"
 #include "Engine/Renderer/TextRenderer.h"
 #include "Engine/Renderer/TonemapPass.h"
+#include "Engine/Renderer/TrailPlan.h"
 #include "Engine/Renderer/WaterGeometry.h"
 #include "Shared/DrawConstants.h"
 #include "Shared/EnvironmentConstants.h"
@@ -154,7 +155,7 @@ namespace Engine {
 			+ SelectionPass::PipelineCount + 1 + QuadBatcher::PipelineCount + UpscalePass::PipelineCount + SkinningPass::PipelineCount + Lights2DPass::PipelineCount
 			+ ExposurePass::PipelineCount + TaaPass::PipelineCount + SsrPass::PipelineCount + TerrainPass::PipelineCount
 			+ ParticlePass::PipelineCount + PlanarReflectionPass::PipelineCount + SkyLightingPass::PipelineCount + SkyPass::PipelineCount
-			+ WaterPass::PipelineCount + DepthOfFieldPass::PipelineCount);
+			+ WaterPass::PipelineCount + DepthOfFieldPass::PipelineCount + DecalPass::PipelineCount);
 	// M42: the forward set binds one planar reflection per slot (Private/ForwardPipelines.h).
 	static_assert(Utils::PlanarReflectionSlotCount == MaxPlanarReflectionsPerView);
 	static_assert(SceneRendererPipelines::MeshPipelineCount == 2 * Utils::PrepassVariantCount + Utils::ForwardVariantCount + Utils::MeshCullModeCount);
@@ -648,6 +649,9 @@ namespace Engine {
 		ENGINE_TRY_ASSIGN(created.Sky, SkyPass::Create(device, pipelines));
 		// M47 (Docs/Decisions/0065-m47-water.md decision 3): the Water pass, whose set 0 is the mesh forward passes'.
 		ENGINE_TRY_ASSIGN(created.Water, WaterPass::Create(device, pipelines, *created.Layouts.ForwardView));
+		// M59 (Docs/Decisions/0080-m59-decals-and-trails.md decision 3F): the Decals pass, whose layer fill shares the mesh
+		// pipelines' material layout, with the neutral decal items.
+		ENGINE_TRY_ASSIGN(created.Decals, DecalPass::Create(device, pipelines, *created.Layouts.Material));
 		created.PipelineCount = MeshPipelineCount + created.Skybox->GetPipelineCount() + created.Bloom->GetPipelineCount()
 			+ created.Tonemap->GetPipelineCount() + created.Fxaa->GetPipelineCount() + created.Debug->GetPipelineCount()
 			+ created.Text->GetPipelineCount() + created.DfgLut->GetPipelineCount() + ShadowPass::PipelineCount + DepthPyramidPass::PipelineCount
@@ -656,7 +660,7 @@ namespace Engine {
 			+ created.Exposure->GetPipelineCount() + created.Taa->GetPipelineCount() + created.Ssr->GetPipelineCount()
 			+ created.Terrain->GetPipelineCount() + created.Particles->GetPipelineCount() + PlanarReflectionPass::PipelineCount
 			+ created.SkyLighting->GetPipelineCount() + created.Sky->GetPipelineCount() + created.Water->GetPipelineCount()
-			+ created.DepthOfField->GetPipelineCount();
+			+ created.DepthOfField->GetPipelineCount() + DecalPass::PipelineCount;
 
 		// Every creation succeeded: the new passes replace the current ones, and the set keeps its back-references and its
 		// registration (moving an empty registration over another calls nothing on the registry, so this also runs inside a
@@ -703,6 +707,7 @@ namespace Engine {
 		Utils::AppendDescriptions(descriptions, SkyLightingPass::GetLayoutDescriptions());
 		Utils::AppendDescriptions(descriptions, SkyPass::GetLayoutDescriptions());
 		Utils::AppendDescriptions(descriptions, WaterPass::GetLayoutDescriptions());
+		Utils::AppendDescriptions(descriptions, DecalPass::GetLayoutDescriptions()); // M59
 		descriptions.push_back(Utils::GetSceneDataViewLayout());
 		return descriptions;
 	}
@@ -868,6 +873,7 @@ namespace Engine {
 	{
 		ClearTargetBindings();
 		LightClusterBindings.Clear();
+		DecalBindings.Clear();       // M59: made for the Decals pass's layout
 		SkyLightingBindings.Clear(); // M45: made for the sky's computes' layouts
 		// M42: the mirror views' terrain sets, made for the terrain pass's set-1 layout.
 		for (Detail::SceneRendererReflectionSlot& slot : ReflectionSlots)
@@ -896,6 +902,7 @@ namespace Engine {
 		DataViewBindings.ReleaseUnused();
 		SkinningBindings.ReleaseUnused();
 		LightClusterBindings.ReleaseUnused();
+		DecalBindings.ReleaseUnused(); // M59
 		SpriteBindings.ReleaseUnused();
 		Lights2DBindings.ReleaseUnused();
 		ExposureBindings.ReleaseUnused();
@@ -1192,8 +1199,10 @@ namespace Engine {
 				// M26 (stream X-C): a deformed item that continues its view's history (it has a PreviousWorld) moves from its
 				// previous deformation; otherwise its motion is its world matrix's alone (none after a reset).
 				const uint32_t previousPositions = draw.PreviousPositions != nullptr && item.PreviousWorld.has_value() ? DrawFlagPreviousPositions : 0U;
-				InstanceRecord record =
-					MakeMeshInstanceRecord(item, (item.ReceiveShadows ? DrawFlagReceiveShadows : 0U) | previousPositions | (draw.Wind ? DrawFlagWind : 0U));
+				// M59 (Docs/Decisions/0080-m59-decals-and-trails.md decision 3E): DrawFlagNoDecals for an item tagged NoDecals.
+				InstanceRecord record = MakeMeshInstanceRecord(item,
+					(item.ReceiveShadows ? DrawFlagReceiveShadows : 0U) | previousPositions | (draw.Wind ? DrawFlagWind : 0U)
+						| (item.ReceiveDecals ? 0U : DrawFlagNoDecals));
 				// M46 (decisions 3E and 3G): the draw's level fade and its material's wind response.
 				record.LodFade = draw.LodFade;
 				record.WindResponse = draw.WindResponse;
@@ -1708,6 +1717,12 @@ namespace Engine {
 		stats.TerrainChunks = frame.TerrainChunks;
 		stats.TerrainShadowChunks = frame.TerrainShadowChunks;
 		stats.TerrainShadowDraws = frame.TerrainShadowDraws;
+		// M59 (Docs/Decisions/0080-m59-decals-and-trails.md decision 3J; the phase-11 ledger: after M54's fields): the decals
+		// PrepareDecals kept, dropped and gave layers, and the Particles row's trail segments.
+		stats.Decals = state.Decals.Kept;
+		stats.DroppedDecals = state.Decals.Dropped;
+		stats.DecalMaterials = state.Decals.Materials;
+		stats.TrailSegments = frame.TrailSegments;
 		for (const RenderPassStats& pass : stats.Passes)
 			if (pass.Name == "DirectionalShadows" || pass.Name == "SpotShadows" || pass.Name == "PointShadows")
 				stats.ShadowDraws += pass.DrawCalls;
@@ -2065,6 +2080,9 @@ namespace Engine {
 		// M58 (Docs/Decisions/0078-m58-ui-rotation-and-masks.md decision 3F): the Ui pass's mask buffer, grown before any pass
 		// records (its creation may trim).
 		frame.KeepFirstError(PrepareUiMasks(snapshot));
+		// M59 (Docs/Decisions/0080-m59-decals-and-trails.md decision 3E): the view's decals, their layers and buffers, before the
+		// render takes a mirror reference (their creations may trim).
+		frame.KeepFirstError(PrepareDecals(frame, camera, hasCamera));
 		// M23 (C23.3): this render's deformations, resolved as the passes look at their items.
 		++DeformRender;
 		ItemDeforms.assign(snapshot.Meshes.size(), Detail::SceneRendererItemDeform{});
@@ -2520,6 +2538,9 @@ namespace Engine {
 	{
 		nvrhi::ICommandList& commandList = *frame.CommandList;
 		frame.PrepassSet = nullptr;
+		// M59 (Docs/Decisions/0080-m59-decals-and-trails.md decision 3F): the Decals row first: the view's decal cluster masks,
+		// which the prepass's surface functions read.
+		RecordDecals(frame);
 		if (frame.HasCamera)
 		{
 			// M26 (stream X-C): the DFG LUT and its sampler for SceneRoughness's specular inputs.
@@ -2537,6 +2558,7 @@ namespace Engine {
 				nvrhi::BindingSetItem::StructuredBuffer_SRV(Utils::InstanceIndicesRegister, InstanceIndexBuffer),
 				nvrhi::BindingSetItem::ConstantBuffer(Utils::WindConstantsRegister, WindConstantsBuffer),
 			};
+			Detail::AppendDecalBindings(desc, GetDecalBindings()); // M59
 			auto created = ViewBindings.GetOrCreate(*Device, desc, *Pipelines->Layouts.PrepassView);
 			if (created)
 				frame.PrepassSet = *created;
@@ -2623,6 +2645,7 @@ namespace Engine {
 			nvrhi::BindingSetItem::Sampler(Utils::AnisoWrapRegister, Pipelines->AnisoWrap),
 			nvrhi::BindingSetItem::PushConstants(Utils::DrawConstantsSlot, sizeof(TerrainDrawConstants)),
 		};
+		Detail::AppendDecalBindings(desc, GetDecalBindings()); // M59
 		auto set = ViewBindings.GetOrCreate(*Device, desc, Pipelines->Terrain->GetPrepassViewLayout());
 		if (!set)
 		{
@@ -2725,7 +2748,8 @@ namespace Engine {
 
 	nvrhi::BindingSetDesc SceneRenderer::State::MakeForwardSetDesc(const Detail::SceneRendererFrame& frame, nvrhi::IBuffer* viewConstants, nvrhi::IBuffer* fog,
 		nvrhi::IBuffer* lights, nvrhi::IBuffer* clusterConstants, nvrhi::IBuffer* clusterMasks, nvrhi::ITexture* occlusion, nvrhi::ITexture* linearDepth,
-		nvrhi::ITexture* sceneNormals, const std::array<nvrhi::ITexture*, MaxPlanarReflectionsPerView>& planarReflections) const
+		nvrhi::ITexture* sceneNormals, const std::array<nvrhi::ITexture*, MaxPlanarReflectionsPerView>& planarReflections,
+		const Detail::SceneRendererDecalBindings& decals) const
 	{
 		// M26 (stream Q-B): the probes' resources (Private/ProbeShading.h), or the neutral ones without probes of a kind.
 		const bool hasVolumes = !frame.Probes.Volumes.empty();
@@ -2766,6 +2790,7 @@ namespace Engine {
 		desc.bindings.push_back(nvrhi::BindingSetItem::StructuredBuffer_SRV(Utils::StaticInstancesRegister, GetStaticInstancesBinding(frame)));
 		desc.bindings.push_back(nvrhi::BindingSetItem::StructuredBuffer_SRV(Utils::InstanceIndicesRegister, InstanceIndexBuffer));
 		desc.bindings.push_back(nvrhi::BindingSetItem::ConstantBuffer(Utils::WindConstantsRegister, WindConstantsBuffer)); // M46
+		Detail::AppendDecalBindings(desc, decals);                                                                         // M59
 		return desc;
 	}
 
@@ -2786,7 +2811,7 @@ namespace Engine {
 			for (uint32_t slot = 0; slot < MaxPlanarReflectionsPerView; ++slot)
 				planarReflections[slot] = slot < frame.PlanarReflectionCount ? ReflectionSlots[slot].Color.Get() : Pipelines->EmptyPlanarReflection.Get();
 			const nvrhi::BindingSetDesc desc = MakeForwardSetDesc(frame, ViewConstantsBuffer, FogConstantsBuffer, LightBuffer, LightClusterConstantsBuffer,
-				LightClusterBuffer, frame.Occlusion, frame.LinearDepth, Targets.SceneNormals, planarReflections);
+				LightClusterBuffer, frame.Occlusion, frame.LinearDepth, Targets.SceneNormals, planarReflections, GetDecalBindings());
 			auto forwardSet = ViewBindings.GetOrCreate(*Device, desc, *Pipelines->Layouts.ForwardView);
 			if (!forwardSet)
 				frame.KeepFirstError(std::unexpected(std::move(forwardSet).error()));
@@ -2961,6 +2986,15 @@ namespace Engine {
 			else if (item.type == nvrhi::ResourceType::Texture_SRV && item.slot == Utils::SceneNormalsRegister)
 				item.resourceHandle = Pipelines->FarDepth;
 		}
+		// M59 (Docs/Decisions/0080-m59-decals-and-trails.md decision 3F): the water takes no decal, so it binds the neutral items.
+		std::erase_if(desc.bindings, [](const nvrhi::BindingSetItem& item)
+		{
+			return (item.type == nvrhi::ResourceType::ConstantBuffer && item.slot == Utils::DecalConstantsRegister)
+				|| (item.type == nvrhi::ResourceType::StructuredBuffer_SRV && (item.slot == Utils::DecalsRegister || item.slot == Utils::DecalClusterMasksRegister))
+				|| (item.type == nvrhi::ResourceType::Texture_SRV && item.slot >= Utils::DecalBaseColorRegister && item.slot <= Utils::DecalEmissiveRegister)
+				|| (item.type == nvrhi::ResourceType::Sampler && item.slot == Utils::DecalSamplerRegister);
+		});
+		Detail::AppendDecalBindings(desc, GetDecalBindings(true));
 		auto set = ViewBindings.GetOrCreate(*Device, desc, *Pipelines->Layouts.ForwardView);
 		if (!set)
 		{
@@ -3275,9 +3309,9 @@ namespace Engine {
 	void SceneRenderer::State::RecordParticles(Detail::SceneRendererFrame& frame)
 	{
 		const RenderSnapshot& snapshot = *frame.Snapshot;
-		// Particles draw in the Lit view only, as sprites do: the data views, the material views, the Overdraw view and the
-		// wireframe show none.
-		if (snapshot.Particles.empty() || !frame.HasCamera || !frame.IsLit || frame.Wireframe)
+		// Particles and trails draw in the Lit view only, as sprites do: the data views, the material views, the Overdraw view
+		// and the wireframe show none.
+		if ((snapshot.Particles.empty() && snapshot.Trails.empty()) || !frame.HasCamera || !frame.IsLit || frame.Wireframe)
 			return;
 		ENGINE_CORE_ASSERT(Pipelines->Particles != nullptr, "the pipeline set has no Particles pass");
 		if (Pipelines->Particles == nullptr)
@@ -3292,6 +3326,12 @@ namespace Engine {
 		ResolveParticleFlipbooks(emitters);
 		const glm::mat4 viewProjection = frame.Camera.Projection * frame.Camera.View;
 		frame.KeepFirstError(PlanParticlePass(emitters, snapshot.Particles, ParticleFlipbooks, frame.Camera.View, viewProjection, ParticlePlan));
+		// M59 (Docs/Decisions/0080-m59-decals-and-trails.md decision 3G): the trails after every emitter, so they never interleave
+		// with particles by depth, the camera's layers filtering them.
+		const TrailPlanResult trails =
+			AppendTrailQuads(snapshot.Trails, snapshot.TrailPoints, frame.Camera.View, viewProjection, frame.Camera.LayerMask, ParticlePlan);
+		frame.KeepFirstError(trails.Error);
+		frame.TrailSegments = trails.Segments;
 		if (!ParticlePlan.Quads.empty())
 		{
 			nvrhi::ICommandList& commandList = *frame.CommandList;

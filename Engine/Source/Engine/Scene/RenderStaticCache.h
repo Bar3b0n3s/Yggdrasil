@@ -52,7 +52,13 @@
 // from the last one's while the scene holds a RenderLayer, and one where the scene came to hold a RenderLayer or ceased to,
 // is a full pass, which rebuilds only the cells whose items' masks changed; a refresh after the structure revision moved in
 // a scene that holds a RenderLayer resolves every held item's mask again (a walk up its ancestors an item) and dirties the
-// cells whose masks changed. A scene without a RenderLayer does none of it.
+// cells whose masks changed. A scene without a RenderLayer does none of it. M59 (Docs/Decisions/0080-m59-decals-and-trails.md
+// decision 3D): an item's ReceiveDecals is ResolveReceiveDecals of its entity (Scene/DecalSets.h) while the scene holds an
+// entity tagged NoDecals, true otherwise. The cache keeps the tagged entities from Tags' on_construct, on_update and
+// on_destroy (read once at its creation); a Tags write that gains or loses NoDecals records its entity (at most the dirty
+// marks' bound between two refreshes; beyond it, a full pass) and the next refresh resolves again each held item in its
+// subtree; a refresh after the structure revision moved, while the scene holds a tagged entity or held one at the last
+// refresh, resolves every held item again (a walk up its ancestors an item). A scene without the tag does none of it.
 //
 // Refresh. Each dirty entity's membership and item are computed again; an item whose cell, matrix bits or content changed
 // marks its old and new cells dirty, and an item written to the same bits rebuilds nothing. When the scene's structure
@@ -148,6 +154,21 @@ namespace Engine {
 		void OnChanged(entt::registry& registry, entt::entity entity);
 		// M52: the listener of RenderLayer's signals: records `entity` for the next refresh (a full pass beyond the bound).
 		void OnRenderLayerChanged(entt::registry& registry, entt::entity entity);
+		// M59: the listeners of Tags' signals: keep the record of the entities tagged NoDecals, and record an entity that gained
+		// or lost the tag for the next refresh (a full pass beyond the bound).
+		void OnTagsChanged(entt::registry& registry, entt::entity entity);
+		void OnTagsDestroyed(entt::registry& registry, entt::entity entity);
+		void UpdateNoDecals(entt::entity entity, bool tagged);
+		// M59: resolves again whether each held item in the recorded entities' subtrees receives decals, dirtying the cells
+		// whose items changed, and clears the record.
+		void RefreshChangedDecalTags();
+		// M59: resolves again whether every held item receives decals after a structural change, dirtying the cells whose items
+		// changed. Each entity is resolved once a pass (ResolveMemoizedReceiveDecals; the W59.1 review's finding 4, M52's memo).
+		void RefreshReceiveDecals();
+		// M59: whether `entity` receives decals (ResolveReceiveDecals' rule: no NoDecals tag on it or an ancestor), walking up to a
+		// tagged entity, a root or an entity this pass resolved (m_DecalMemo), and recording the answer for every entity it
+		// passed.
+		[[nodiscard]] bool ResolveMemoizedReceiveDecals(entt::entity entity);
 		// M52: resolves again the mask of each held item in the recorded entities' subtrees, dirtying the cells whose masks
 		// changed, and clears the record.
 		void RefreshChangedLayers();
@@ -204,6 +225,21 @@ namespace Engine {
 		std::vector<MaskMemoEntry> m_MaskMemo;
 		std::vector<entt::entity> m_MaskChain;
 		uint32_t m_MaskPass = 0;
+		// M59: the entities whose Tags hold NoDecals, sorted; those that gained or lost it since the last refresh; and whether
+		// the scene held one at the last refresh.
+		std::vector<entt::entity> m_NoDecalsEntities;
+		std::vector<entt::entity> m_DecalTagChanges;
+		bool m_DecalTagged = false;
+		// M59: RefreshReceiveDecals' memo by entity index (an entry is current when its Pass is m_DecalPass, as MaskMemoEntry's),
+		// and the walk's scratch list.
+		struct DecalMemoEntry
+		{
+			uint32_t Pass = 0;
+			bool Receives = true;
+		};
+		std::vector<DecalMemoEntry> m_DecalMemo;
+		std::vector<entt::entity> m_DecalChain;
+		uint32_t m_DecalPass = 0;
 	};
 
 }

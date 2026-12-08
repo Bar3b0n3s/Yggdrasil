@@ -51,6 +51,10 @@
 //     LinearClamp, s1 ShadowCompare, s2 AnisoWrap and the push constants;
 //   - set 1 (every variant): b0 MaterialConstants and t0..t4 the base colour, metallic-roughness, normal, occlusion and
 //     emissive maps.
+// M59 (Docs/Decisions/0080-m59-decals-and-trails.md decision 3F): the prepass and forward sets 0 (and the terrain prepass's,
+// Renderer/TerrainPass.h) also hold the view's clustered decals after M46's b8: b9 DecalConstants, t23 the DecalRecords, t24
+// the decal cluster masks, t25 to t27 the decal texture arrays and s3 their sampler (DecalConstantsRegister and the six
+// after it); the overdraw set does not.
 
 namespace Engine {
 
@@ -120,6 +124,20 @@ namespace Engine {
 		// SelectionMask programs' (Renderer/ShadowPass.h, Renderer/SelectionPass.h), so Common/Wind.slang declares one register.
 		// The Terrain program declares it unread, since it shares the forward set.
 		inline constexpr uint32_t WindConstantsRegister = 8;
+		// M59 (Docs/Decisions/0080-m59-decals-and-trails.md decision 3F; ADR 0060's phase 11 ledger): the view's clustered decals
+		// (Shared/DecalConstants.h; Common/Decals.slang): its DecalConstants at b9, its DecalRecords and the decal cluster masks
+		// (one word per 32 kept decals a cluster) at t23 and t24, the decal texture arrays' base colour, surface (normal xy,
+		// roughness, metallic) and emission layers at t25 to t27, and their sampler (anisotropic, clamp) at s3: in the prepass,
+		// forward and terrain prepass layouts, after M46's b8. The Terrain program reads them as the Scene program does; the Water
+		// program declares them unread, since it shares the forward set. A view without decals, a mirror view and the water bind
+		// the pipeline set's neutral items (Grid.w 0, one record, one word, a 1 x 1 x 1 array).
+		inline constexpr uint32_t DecalConstantsRegister = 9;
+		inline constexpr uint32_t DecalsRegister = 23;
+		inline constexpr uint32_t DecalClusterMasksRegister = 24;
+		inline constexpr uint32_t DecalBaseColorRegister = 25;
+		inline constexpr uint32_t DecalSurfaceRegister = 26;
+		inline constexpr uint32_t DecalEmissiveRegister = 27;
+		inline constexpr uint32_t DecalSamplerRegister = 3;
 		inline constexpr uint32_t LinearClampRegister = 0;
 		inline constexpr uint32_t ShadowCompareRegister = 1;
 		inline constexpr uint32_t AnisoWrapRegister = 2;
@@ -176,6 +194,10 @@ namespace Engine {
 		// (see the file comment), which the terrain's forward pipeline shares (Renderer/TerrainPass.h), so one forward set of
 		// a view serves the meshes and the terrains.
 		[[nodiscard]] nvrhi::BindingLayoutDesc GetForwardViewLayout();
+
+		// M59 (Docs/Decisions/0080-m59-decals-and-trails.md decision 3F): every variant's set-1 layout (see the file comment), which
+		// the Decals pass's layer fill shares (Renderer/DecalPass.h), so it draws from a material's set 1.
+		[[nodiscard]] nvrhi::BindingLayoutDesc GetMaterialLayout();
 
 		// The binding layouts every mesh pipeline shares (see the file comment).
 		struct MeshBindingLayouts

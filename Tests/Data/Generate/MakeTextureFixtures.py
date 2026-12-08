@@ -17,6 +17,8 @@ The fixtures (paths relative to Tests/Data/Assets/Textures), each exercising one
   Deep.png       3 x 2, 16-bit RGB (reduced to the high byte)
   Normal.png     8 x 8, 8-bit RGB tangent-space normal map of a dome (for the NormalMap usage)
   MaskShape.png  64 x 64, 8-bit RGBA, a four-pointed star in its alpha (M58's Image mask, UiMask Shape Image)
+  DecalTrack.png  64 x 64, 8-bit RGBA, a tyre track's chevron treads, darker and more opaque than their gaps (M59)
+  DecalTrackNormal.png  64 x 64, 8-bit RGB, the track's tangent-space normal map: the treads' slopes, flat outside it
   Photo.jpg      16 x 16, baseline JPEG, YCbCr 4:4:4, quality 90
   GreyPhoto.jpg  8 x 8, baseline JPEG, one greyscale component
   Baseline.jpeg  16 x 8, baseline JPEG, YCbCr 4:4:4, quality 90, with the .jpeg extension (its own source format row)
@@ -160,6 +162,42 @@ def make_mask_shape() -> bytes:
         alpha = 255 if edge <= 52 else 0 if edge >= 60 else (60 - edge) * 255 // 8
         return (250, 236, 200, alpha)
     return png(64, 64, 8, 6, pack_rows(64, 64, texel))
+
+
+def track_texel(x: int, y: int) -> tuple[int, int, int]:
+    """The track's frame at texel (x, y), in integers (M59, Docs/Decisions/0080-m59-decals-and-trails.md decision
+    3L): the texel centre's distance across the track from its middle line, |2 x + 1 - 64| in half texels (the track
+    spans 48 of them either side, with an eight-unit ramp at its edges), and the chevrons' phase 2 y + that distance,
+    modulo 32: a tread over its first half, a gap over its second."""
+    across = abs(2 * x + 1 - 64)
+    phase = (2 * y + across) % 32
+    return across, phase, 1 if phase < 16 else -1
+
+
+def make_decal_track() -> bytes:
+    """A tyre track: dark treads (alpha 230) and lighter gaps (alpha 110) in chevrons along v, clear past its edges."""
+    def texel(x: int, y: int) -> Pixel:
+        across, phase, _ = track_texel(x, y)
+        edge = 255 if across <= 40 else 0 if across >= 48 else (48 - across) * 255 // 8
+        tread = phase < 16
+        alpha = (230 if tread else 110) * edge // 255
+        return (68, 50, 34, alpha) if tread else (104, 82, 60, alpha)
+    return png(64, 64, 8, 6, pack_rows(64, 64, texel))
+
+
+def make_decal_track_normal() -> bytes:
+    """The track's normal map: the chevrons' height rises over a tread and falls over a gap, so its slope along v is
+    +-0.5 and across it +-0.5 away from the middle line; flat (0.5, 0.5, 1) outside the track. Encoded as
+    value = (n + 1) / 2 * 255, the components normalized by the one square root sqrt(1.5)."""
+    def texel(x: int, y: int) -> Pixel:
+        across, _, slope = track_texel(x, y)
+        if across >= 48:
+            return (128, 128, 255)
+        side = 1 if 2 * x + 1 > 64 else -1
+        normal = (-0.5 * side * slope, -0.5 * slope, 1.0)
+        length = math.sqrt(1.5)
+        return tuple(math.floor((component / length * 0.5 + 0.5) * 255.0 + 0.5) for component in normal)
+    return png(64, 64, 8, 2, pack_rows(64, 64, texel))
 
 
 def make_truncated() -> bytes:
@@ -451,6 +489,8 @@ FIXTURES: dict[str, Callable[[], bytes]] = {
     "Deep.png": make_deep,
     "Normal.png": make_normal,
     "MaskShape.png": make_mask_shape,
+    "DecalTrack.png": make_decal_track,
+    "DecalTrackNormal.png": make_decal_track_normal,
     "Photo.jpg": make_photo,
     "GreyPhoto.jpg": make_grey_photo,
     "Baseline.jpeg": make_baseline_jpeg,

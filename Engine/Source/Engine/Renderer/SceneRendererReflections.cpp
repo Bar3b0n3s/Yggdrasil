@@ -19,6 +19,7 @@
 #include "Engine/Renderer/SkyAtmosphere.h"
 #include "Engine/Renderer/SkyboxPass.h"
 #include "Engine/Renderer/TerrainPass.h"
+#include "Engine/Renderer/TrailPlan.h"
 #include "Engine/Renderer/WaterGeometry.h"
 #include "Shared/DrawConstants.h"
 #include "Shared/FogConstants.h"
@@ -418,6 +419,9 @@ namespace Engine {
 				nvrhi::BindingSetItem::StructuredBuffer_SRV(Utils::InstanceIndicesRegister, InstanceIndexBuffer),
 				nvrhi::BindingSetItem::ConstantBuffer(Utils::WindConstantsRegister, WindConstantsBuffer),
 			};
+			// M59 (Docs/Decisions/0080-m59-decals-and-trails.md decision 3F): a mirror view takes no decal (ADR 0060 decision 9).
+			const Detail::SceneRendererDecalBindings noDecals = GetDecalBindings(true);
+			Detail::AppendDecalBindings(prepassDesc, noDecals);
 			auto prepassSet = ViewBindings.GetOrCreate(*Device, prepassDesc, *Pipelines->Layouts.PrepassView);
 			if (prepassSet)
 				RecordMeshPass(commandList, Detail::SceneRendererMeshPass::Prepass, slot.OpaqueDraws, **prepassSet, frame.DebugView, counters, &prepassTarget);
@@ -437,6 +441,7 @@ namespace Engine {
 						nvrhi::BindingSetItem::Sampler(Utils::AnisoWrapRegister, Pipelines->AnisoWrap),
 						nvrhi::BindingSetItem::PushConstants(Utils::DrawConstantsSlot, sizeof(TerrainDrawConstants)),
 					};
+					Detail::AppendDecalBindings(terrainDesc, noDecals); // M59
 					auto terrainSet = ViewBindings.GetOrCreate(*Device, terrainDesc, Pipelines->Terrain->GetPrepassViewLayout());
 					if (terrainSet)
 						Pipelines->Terrain->RecordDepthNormal(commandList, slot.TerrainResources, *scratch.PrepassFramebuffer, false, **terrainSet, counters, slot.Scissor);
@@ -475,7 +480,7 @@ namespace Engine {
 
 			// The mirror view's forward passes, then its mip chain.
 			const nvrhi::BindingSetDesc forwardDesc = MakeForwardSetDesc(frame, slot.ViewConstantsBuffer, slot.FogConstantsBuffer, slot.LightBuffer,
-				slot.LightClusterConstantsBuffer, slot.LightClusterBuffer, Pipelines->WhiteAo, Pipelines->FarDepth, scratch.Normals, neutral);
+				slot.LightClusterConstantsBuffer, slot.LightClusterBuffer, Pipelines->WhiteAo, Pipelines->FarDepth, scratch.Normals, neutral, noDecals);
 			auto forwardSet = ViewBindings.GetOrCreate(*Device, forwardDesc, *Pipelines->Layouts.ForwardView);
 			if (forwardSet)
 			{
@@ -517,7 +522,7 @@ namespace Engine {
 			}
 			else
 				frame.KeepFirstError(std::unexpected(std::move(forwardSet).error()));
-			if (!snapshot.Particles.empty() && Pipelines->Particles != nullptr)
+			if ((!snapshot.Particles.empty() || !snapshot.Trails.empty()) && Pipelines->Particles != nullptr)
 			{
 				// M52 (decision 3I): the emitters the view's layers draw (the mirror camera keeps its view's mask).
 				std::vector<ParticleEmitterItem> drawnEmitters;
@@ -526,6 +531,10 @@ namespace Engine {
 				ResolveParticleFlipbooks(emitters);
 				frame.KeepFirstError(PlanParticlePass(emitters, snapshot.Particles, ParticleFlipbooks, slot.Camera.View,
 					slot.Camera.Projection * slot.Camera.View, slot.ParticlePlan));
+				// M59 (Docs/Decisions/0080-m59-decals-and-trails.md decision 3G): the trails after the emitters, as the main view's.
+				const TrailPlanResult trails = AppendTrailQuads(snapshot.Trails, snapshot.TrailPoints, slot.Camera.View,
+					slot.Camera.Projection * slot.Camera.View, slot.Camera.LayerMask, slot.ParticlePlan);
+				frame.KeepFirstError(trails.Error);
 				if (!slot.ParticlePlan.Quads.empty())
 				{
 					const Result<uint32_t> particles = Pipelines->Particles->Record(commandList, ParticleBindings,

@@ -1438,8 +1438,10 @@ class PerfTests(unittest.TestCase):
         # M54 (Docs/Decisions/0074-m54-terrain-for-islands.md decision 3L): terrain/Shadows/gpuMs reads the
         # TerrainShadows row of a 1 km island of a generated 1,025 x 1,025 ridged heightmap under a low sun with four
         # cascades (budget 0.5 ms); terrain/Layers8/gpuCostMs the TerrainDepthNormal and TerrainForward rows with eight
-        # layers, two Triplanar, less the same island with four (budget 0.3 ms). The terrain part follows animation.
+        # layers, two Triplanar, less the same island with four (budget 0.3 ms). The terrain part follows animation, the
+        # last of phase 10's; M59's decals part follows it.
         self.assertEqual(Perf.CAPTURE_PARTS[10:12], ("animation", "terrain"))
+        self.assertLess(Perf.CAPTURE_PARTS.index("terrain"), Perf.CAPTURE_PARTS.index("decals"))
         self.assertEqual(perf.BUDGETS[Perf.TERRAIN_SHADOWS_METRIC], 0.5)
         self.assertEqual(perf.BUDGETS[Perf.TERRAIN_LAYERS_METRIC], 0.3)
         stats = {"views": [{"name": "game", "gpuAvailable": True, "passes": [
@@ -1655,6 +1657,124 @@ class PerfTests(unittest.TestCase):
         self.assertEqual([run["components"]["Terrain"] for run in runs], [eight, four] * Perf.LOOK_SAMPLES)
         self.assertTrue(all(run["target"] == "play" and run["entity"] == Perf.TERRAIN_ENTITY for run in runs))
         self.assertEqual(methods[2:-1], ["entity.update", "play.step", "stats.get"] * (2 * Perf.LOOK_SAMPLES))
+
+    def test_the_decals_part_draws_1000_decals_and_four_trails_over_a_dune_against_its_budget(self) -> None:
+        # M59 (Docs/Decisions/0080-m59-decals-and-trails.md decision 3K): decals/Decals1000Trails4/gpuCostMs reads the
+        # rows the decals and trails reach, with them less without them (budget 1.5 ms). The decals part is the last.
+        self.assertEqual(Perf.CAPTURE_PARTS[-1], "decals")
+        self.assertEqual(perf.BUDGETS[Perf.DECALS_METRIC], 1.5)
+        stats = {"views": [{"name": "game", "gpuAvailable": True, "passes": [
+            {"name": "Decals", "gpuAvailable": True, "gpuMilliseconds": 0.125},
+            {"name": "DepthNormal", "gpuAvailable": True, "gpuMilliseconds": 0.25},
+            {"name": "ForwardOpaque", "gpuAvailable": True, "gpuMilliseconds": 0.5},
+            {"name": "Particles", "gpuAvailable": True, "gpuMilliseconds": 0.0625},
+            {"name": "Bloom", "gpuAvailable": True, "gpuMilliseconds": 0.0625}]}]}
+        self.assertEqual(Perf.gpu_sample(Perf.game_view(stats), Perf.DECALS_PASSES), perf.GpuSample(0.9375, 0.0625))
+        ops = Perf.decals_ops()
+        components = {op["params"]["name"]: op["params"]["components"] for op in ops}
+        terrain = components["Dune"]["Terrain"]
+        self.assertEqual(terrain["Size"], [Perf.DECALS_EXTENT, Perf.DECALS_EXTENT])
+        self.assertEqual(terrain["Heightfield"], Perf.DECALS_HEIGHTFIELD)
+        # The set holds the 1,000 placements its placer makes, on the layer the camera's second set leaves out.
+        tracks = components["Tracks"]
+        self.assertGreaterEqual(tracks["DecalSet"]["Capacity"], Perf.DECALS_COUNT)
+        self.assertEqual(tracks["DecalSet"]["Lifetime"], 0)
+        self.assertEqual(tracks["DecalSet"]["Material"], Perf.DECALS_MATERIAL)
+        self.assertEqual(tracks["RenderLayer"], {"Layer": "Effects"})
+        self.assertEqual(tracks["Script"]["Scripts"], [{"Script": Perf.DECALS_PLACER}])
+        self.assertIn(f"local ROWS = {Perf.DECALS_ROWS}\nlocal PER_ROW = {Perf.DECALS_PER_ROW}\n",
+                      Perf.DECALS_PLACER_SOURCE)
+        self.assertEqual(Perf.DECALS_ROWS * Perf.DECALS_PER_ROW, Perf.DECALS_COUNT)
+        # Every print lies inside the camera's view at 1920 x 1080 with a margin for its box: at the ground's height,
+        # and up to the terrain's full HeightScale within the dune stroke's radius of its line (the only place it
+        # raises).
+        camera = components["Camera"]
+        self.assertEqual(camera["Transform"]["Translation"], Perf.DECALS_CAMERA_POSITION)
+        pitch = math.radians(camera["Transform"]["EulerAngles"][0])
+        forward = (0.0, math.sin(pitch), -math.cos(pitch))
+        up = (0.0, math.cos(pitch), math.sin(pitch))
+        tan_vertical = math.tan(math.radians(camera["Camera"]["VerticalFov"]) / 2)
+        tan_horizontal = tan_vertical * Perf.LOOK_WIDTH / Perf.LOOK_HEIGHT
+        stroke = Perf.decals_dune_stroke()
+        dune_z = stroke["points"][0][2]
+        placements = Perf.decals_placements()
+        self.assertEqual(len(placements), Perf.DECALS_COUNT)
+        for x, z in placements:
+            heights = [0.0, Perf.DECALS_HEIGHT_SCALE] if abs(z - dune_z) <= stroke["radius"] else [0.0]
+            for height in heights:
+                relative = (x - Perf.DECALS_CAMERA_POSITION[0], height - Perf.DECALS_CAMERA_POSITION[1],
+                            z - Perf.DECALS_CAMERA_POSITION[2])
+                depth = sum(a * b for a, b in zip(relative, forward))
+                self.assertGreater(depth, 1.0, (x, z, height))
+                self.assertLess(abs(relative[0]) / depth, 0.95 * tan_horizontal, (x, z, height))
+                self.assertLess(abs(sum(a * b for a, b in zip(relative, up))) / depth, 0.95 * tan_vertical,
+                                (x, z, height))
+        trails = [name for name, entity in components.items() if "Trail" in entity]
+        self.assertEqual(len(trails), Perf.DECALS_TRAILS)
+        for name in trails:
+            self.assertEqual(components[name]["RenderLayer"], {"Layer": "Effects"}, name)
+            self.assertEqual(components[name]["Script"]["Scripts"], [{"Script": Perf.DECALS_CIRCLER}], name)
+        self.assertEqual(sum(1 for entity in components.values() if "MeshRenderer" in entity), Perf.DECALS_CUBES)
+        self.assertEqual(components["Camera"]["CameraLayers"], {"Layers": Perf.DECALS_LAYERS})
+        self.assertTrue(components["Rendering"]["PostProcess"]["BloomEnabled"])
+        self.assertEqual(Perf.decals_dune_stroke()["tool"], "Raise")
+
+    def test_the_decals_cost_alternates_its_two_sets_and_is_captured_only_when_the_view_drew_them(self) -> None:
+        # The two sets alternate run by run in one session (M54's Layers8 fix), by the play camera's layers: Default and
+        # Effects, where the set and the trails draw, then Default alone.
+        class AlternatingEditor:
+            def __init__(self, decals: int = 1000, segments: int = 250) -> None:
+                self.calls: list[tuple[str, dict[str, Any]]] = []
+                self.layers: list[str] = []
+                self.decals = decals
+                self.segments = segments
+
+            def call(self, method: str, params: dict[str, Any], timeout: float) -> dict[str, Any]:
+                self.calls.append((method, params))
+                if method == "entity.update":
+                    self.layers = params["components"]["CameraLayers"]["Layers"]
+                if method != "stats.get":
+                    return {}
+                drawn = self.layers == Perf.DECALS_LAYERS
+                return {"views": [{"name": "game", "gpuAvailable": True, "decals": self.decals if drawn else 0,
+                                   "trailSegments": self.segments if drawn else 0, "passes": [
+                                       {"name": "ForwardOpaque", "gpuAvailable": True,
+                                        "gpuMilliseconds": 1.5 if drawn else 1.0},
+                                       {"name": "Bloom", "gpuAvailable": True, "gpuMilliseconds": 0.0625}]}]}
+
+        editor = AlternatingEditor()
+        capture = Perf.Capture(Console(json_mode=True), engine_client, "vulkan")
+        decals, plain, view = capture.decals_samples(editor)
+        self.assertEqual(decals, samples(*([(1.5, 0.0625)] * Perf.LOOK_SAMPLES)))
+        self.assertEqual(plain, samples(*([(1.0, 0.0625)] * Perf.LOOK_SAMPLES)))
+        self.assertEqual(view["decals"], 1000)
+        methods = [method for method, _ in editor.calls]
+        self.assertEqual(methods[:2], ["play.start", "play.step"])
+        self.assertEqual(methods[-1], "play.stop")
+        runs = [params for method, params in editor.calls if method == "entity.update"]
+        self.assertEqual([run["components"]["CameraLayers"]["Layers"] for run in runs],
+                         [Perf.DECALS_LAYERS, ["Default"]] * Perf.LOOK_SAMPLES)
+        self.assertTrue(all(run["target"] == "play" and run["entity"] == Perf.DECALS_CAMERA for run in runs))
+
+        capture = Perf.Capture(Console(json_mode=True), engine_client, "vulkan")
+        capture.decals_cost(AlternatingEditor())
+        capture.finish_gpu_metrics()
+        self.assertEqual(capture.warnings, [])
+        self.assertEqual([(metric.name, metric.median) for metric in capture.metrics], [(Perf.DECALS_METRIC, 0.5)])
+        # A view that drew fewer than all 1,000 decals measures another load: nothing is captured, and the warning says
+        # how many it drew.
+        short = Perf.Capture(Console(json_mode=True), engine_client, "vulkan")
+        short.decals_cost(AlternatingEditor(decals=998))
+        self.assertIsNone(short.finish_gpu_metrics())
+        self.assertEqual(short.metrics, [])
+        self.assertEqual(len(short.warnings), 1)
+        self.assertIn("998 of the 1000 decals", short.warnings[0])
+        # A view that drew no trail segment captures nothing.
+        hidden = Perf.Capture(Console(json_mode=True), engine_client, "vulkan")
+        hidden.decals_cost(AlternatingEditor(segments=0))
+        self.assertIsNone(hidden.finish_gpu_metrics())
+        self.assertEqual(hidden.metrics, [])
+        self.assertEqual(len(hidden.warnings), 1)
 
     def test_the_capture_reads_scene_names_gpu_passes_and_the_device_line(self) -> None:
         self.assertEqual(Perf.scene_name("Assets/Scenes/Golden/Bloom.scene"), "Golden/Bloom")

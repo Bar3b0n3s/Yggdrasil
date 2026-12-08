@@ -22,7 +22,9 @@
 // absorption over the water column from ViewDepth, the forward pass's specular image-based light and light loop, foam,
 // detail normals and fog; it writes SceneColor, SceneNormals, SceneVelocity and SceneRoughness (and EntityId with picking)
 // and tests and writes SceneDepth, so the SSR pass traces and composites over it. Set 0 is the forward view set's variant with
-// SceneNormals and the ambient occlusion swapped for neutral textures; set 1 is the water's own (its records, the refraction,
+// SceneNormals and the ambient occlusion swapped for neutral textures, and (M59, Docs/Decisions/0080-m59-decals-and-trails.md
+// decision 3F) the view's seven decal items for the pipeline set's neutral ones (DecalPass::GetNeutralItems: Grid.w 0), which
+// Passes/Water.slang declares and never reads, so the water takes no decal; set 1 is the water's own (its records, the refraction,
 // the depth pyramid, the normal and foam maps, the planar slot). An Ocean fragment inside a Rectangle's volume writes zero
 // coverage. Main thread.
 //

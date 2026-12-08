@@ -31,6 +31,10 @@
 // (ParticleStateComponent.h), and no simulation phase reads it, so the phase changes no state hash: "PlaySession: particles
 // never change the state hash" pins it.
 //
+// M59 (Docs/Decisions/0080-m59-decals-and-trails.md decision 3C): after its emitters, whether or not the scene holds one,
+// Step records every Trail's points and drops orphaned trail and decal-set state (StepTrails, Scene/TrailSystem.h) with the
+// same tick and fixed step, and counts the trails and their points in its stats.
+//
 // Scripts reach the emitters through QueueParticleEmit and ClearParticles (ParticleEmitter:Emit and Clear), whose effects
 // show at the next Particles phase; Test.GetParticleDigest reads FindParticleDigest. Main thread only (the ECS, §4.11).
 //
@@ -54,6 +58,10 @@ namespace Engine {
 		uint32_t Particles = 0; // live particles after the step
 		uint32_t Steps = 0;     // emitter steps taken (emitters times ticks)
 		uint32_t Capped = 0;    // emits dropped at MaxParticles during the step
+		// M59 (Docs/Decisions/0080-m59-decals-and-trails.md decision 3C; ADR 0060's phase 11 ledger: appended): the effectively
+		// enabled Trails the phase visited and their points after it (Scene/TrailSystem.h).
+		uint32_t Trails = 0;
+		uint32_t TrailPoints = 0;
 	};
 
 	class ParticleSystem
@@ -72,6 +80,7 @@ namespace Engine {
 		ParticleSystemStats m_Stats{};
 		uint64_t m_Incarnations = 0;            // M33: the last incarnation an anchored state took
 		std::vector<entt::entity> m_Emitters{}; // the step's emitters in canonical order (M43: the view), kept to reuse its capacity
+		std::vector<entt::entity> m_Trails{};   // M59: StepTrails' scratch list of the step's trails
 	};
 
 	// ParticleEmitter:Emit: queues `count` particles (1 to MaxParticlesPerEmitter) for the emitter's next Particles phase,

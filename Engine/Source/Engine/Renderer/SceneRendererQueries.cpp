@@ -34,6 +34,11 @@ namespace Engine {
 		return m_State->ImageGeneration != 0 ? m_State->Targets.SceneRoughness.Get() : nullptr;
 	}
 
+	nvrhi::ITexture* SceneRenderer::GetSceneNormalsTexture() const
+	{
+		return m_State->ImageGeneration != 0 ? m_State->Targets.SceneNormals.Get() : nullptr;
+	}
+
 	uint64_t SceneRenderer::GetViewGeneration() const
 	{
 		return m_State->Generation;

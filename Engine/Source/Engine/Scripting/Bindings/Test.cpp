@@ -11,10 +11,12 @@
 #include "Engine/Reflection/EnumInfo.h"
 #include "Engine/Scene/AudioSystem.h"
 #include "Engine/Scene/Components/AnimationPoseComponent.h"
+#include "Engine/Scene/DecalSets.h"
 #include "Engine/Scene/Entity.h"
 #include "Engine/Scene/ParticleSystem.h"
 #include "Engine/Scene/Scene.h"
 #include "Engine/Scene/SessionMusic.h"
+#include "Engine/Scene/TrailSystem.h"
 #include "Engine/Scripting/Private/ScriptEngineAccess.h"
 #include "Engine/Scripting/ScriptEngine.h"
 #include "Engine/Scripting/ScriptLimits.h"
@@ -520,6 +522,36 @@ namespace Engine {
 			return 1;
 		}
 
+		// M59 (Docs/Decisions/0080-m59-decals-and-trails.md decision 3I): Test.GetDecalSetDigest(entity) and
+		// Test.GetTrailDigest(entity), the hashes of a DecalSet's placements (FindDecalSetDigest) and a Trail's points
+		// (FindTrailDigest) a suite compares across the Editor, Release and Dist runs; nil without the component's state.
+		static int PushDigest(ScriptCall& call, const std::optional<uint64_t>& digest)
+		{
+			if (!digest.has_value())
+			{
+				Lua::PushNil(call);
+				return 1;
+			}
+			Lua::PushString(call, std::format("{:016x}", *digest));
+			return 1;
+		}
+
+		static int GetDecalSetDigest(ScriptCall& call)
+		{
+			const auto identity = Lua::Check<ScriptEntityIdentity>(call, 1);
+			IScriptHost& host = call.Engine->GetHost();
+			Checked(call, ScriptProxy::ValidateEntityForRead(host, identity));
+			return PushDigest(call, FindDecalSetDigest(host.GetScene().FindReadableEntityByID(identity.ID)));
+		}
+
+		static int GetTrailDigest(ScriptCall& call)
+		{
+			const auto identity = Lua::Check<ScriptEntityIdentity>(call, 1);
+			IScriptHost& host = call.Engine->GetHost();
+			Checked(call, ScriptProxy::ValidateEntityForRead(host, identity));
+			return PushDigest(call, FindTrailDigest(host.GetScene().FindReadableEntityByID(identity.ID)));
+		}
+
 		static int Screenshot(ScriptCall& call)
 		{
 			IScriptTestHost& host = Host(call);
@@ -854,6 +886,16 @@ namespace Engine {
 					"Returns the listener's reverb as the last AudioUpdate phase blended it from the scene's AudioReverbZones at the "
 					"listener's heard pose (RoomSize, Damping, Width and Wet, each 0 to 1; Wet 0 outside every zone), or nil in a session "
 					"without audio. Test suites only.",
+					pure)
+				.Function("GetDecalSetDigest", Utils::GetDecalSetDigest, "(entity: Entity) -> string?",
+					"Returns the hash of a DecalSet entity's placements (the XXH64 of each held placement's position, rotation, size, opacity, "
+					"time and serial, oldest first) as 16 hexadecimal digits, or nil before its first placement or without a DecalSet; the same "
+					"in every configuration, so a suite compares it across runs; test suites only.",
+					pure)
+				.Function("GetTrailDigest", Utils::GetTrailDigest, "(entity: Entity) -> string?",
+					"Returns the hash of a Trail entity's recorded points (the XXH64 of each point's position and tick, oldest first) as 16 "
+					"hexadecimal digits, or nil before its first Particles phase or without a Trail; the same in every configuration, so a "
+					"suite compares it across runs; test suites only.",
 					pure);
 			return {};
 		}

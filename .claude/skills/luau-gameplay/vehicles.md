@@ -127,6 +127,63 @@ deck with `RideGround` is carried as well, but a driver sits.
   whose dominant layer names a `Surface` with that layer's `Friction` (M54): a buggy stops shorter on a terrain's rock
   layer than on its sand, and `GetContactSurface().Name` picks the tyre's sound.
 
+## Tyre tracks
+
+Tracks are decals (`skills/game-building/effects`): put one `DecalSet` per ground surface on an entity of its own
+that never moves (a placement is in world space), `SandTracks` and `AshTracks` say, never an entity per print. Its
+`Material` is the print (its base colour map's alpha shapes it, its normal map the treads), `Capacity` the prints a
+buggy leaves before the oldest recycle, `Lifetime` and `FadeOutTime` how they fade, `RecycleFade` the share of a full
+ring that fades out by age (the oldest, which the next `Place` recycles, is invisible whenever `RecycleFade` is above
+0, so a full ring draws one fewer than it holds; a set of `Capacity` 1 needs `RecycleFade` 0). Tag the buggy and its riders `NoDecals`, so a print under a wheel never lands on them. Each
+wheel's contact point and the ground's normal are where a print goes; the contact's surface picks the set:
+
+```luau
+--!strict
+-- On the buggy: every TRACK_TICKS fixed steps each touching wheel prints a tyre track at its contact, turned onto the
+-- ground and along the buggy, into the DecalSet of the ground's surface.
+export type TrackLayer = ScriptInstance & {
+	Ticks: number,
+}
+
+local TRACK_TICKS = 4
+
+local TrackLayer = {}
+
+function TrackLayer.OnCreate(self: TrackLayer)
+	self.Ticks = 0
+end
+
+local function tracksFor(surface: SurfaceInfo?): DecalSet?
+	local holder = Scene.FindByName(if surface and surface.Name == "ash" then "AshTracks" else "SandTracks")
+	return if holder then holder.DecalSet else nil
+end
+
+function TrackLayer.OnFixedUpdate(self: TrackLayer)
+	self.Ticks += 1
+	local transform = self.Entity.Transform
+	if self.Ticks % TRACK_TICKS ~= 0 or transform == nil then
+		return
+	end
+	local forward = transform:Forward()
+	for _, child in self.Entity:GetChildren() do
+		local wheel = child.VehicleWheel
+		if wheel then
+			local point, normal = wheel:GetContact()
+			local tracks = tracksFor(wheel:GetContactSurface())
+			if point and normal and tracks then
+				tracks:Place(point, Quat.LookRotation(forward, normal))
+			end
+		end
+	end
+end
+
+return Script.Define("TrackLayer", TrackLayer)
+```
+
+`Place` takes the set's `Size` unless given one (X across the print, Z along it, Y the depth it projects through: keep
+it a little over the ground's bumps under the print) and returns the placement's serial. Placements are presentation
+state, never hashed: a replay shows the same tracks, and `GetCount()` reads the live ones in any callback.
+
 ## Things to know
 
 - **Disable a wheel to take it off**, don't destroy it: a destroyed wheel that a differential or bar names makes the

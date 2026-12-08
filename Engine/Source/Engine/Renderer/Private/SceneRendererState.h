@@ -8,6 +8,8 @@
 #include "Engine/Renderer/AsyncPicker.h"
 #include "Engine/Renderer/BloomPass.h"
 #include "Engine/Renderer/BrdfLut.h"
+#include "Engine/Renderer/DecalPass.h"
+#include "Engine/Renderer/DecalPrepare.h"
 #include "Engine/Renderer/DebugRenderer.h"
 #include "Engine/Renderer/DepthOfFieldPass.h"
 #include "Engine/Renderer/DepthPyramidPass.h"
@@ -48,6 +50,7 @@
 #include "Engine/Renderer/TonemapPass.h"
 #include "Engine/Renderer/UpscalePass.h"
 #include "Engine/Renderer/WaterPass.h"
+#include "Shared/DecalConstants.h"
 #include "Shared/EnvironmentConstants.h"
 #include "Shared/FogConstants.h"
 #include "Shared/InstanceRecord.h"
@@ -566,6 +569,53 @@ namespace Engine {
 			uint32_t Height = 0;
 		};
 
+		// M59 (Docs/Decisions/0080-m59-decals-and-trails.md decision 3F; the placement rule's place 2): a view's decals,
+		// SceneRenderer::State::Decals, one per renderer (a texture view's child renderer has its own). Set by the Prepare stage
+		// (PrepareDecals): the selection's counts (the kept decals, those dropped past the cap, by the material limit, or with the
+		// view when its layers or buffers failed, and the layers they use), the grid (ComputeLightClusterGrid with
+		// MaxDecalsPerView), the constants (Grid.w the mask words, 0 without a kept decal), records and bounds in blend order,
+		// the decal texture arrays the records' layers index (the cache's at the Prepare stage, held for the render) and Drawn:
+		// the view keeps a decal and its buffers exist, so the DepthNormal stage records the Decals row (RecordDecals) and the
+		// mesh and terrain sets bind its items; cleared when the row fails (its error kept, its kept decals counted dropped), so
+		// they bind the neutral items. RenderStats' Decals, DroppedDecals and DecalMaterials read the counts.
+		// History is the last render's kept keys (SelectDecals' hysteresis). The buffers (DecalPass's descs) are created by the
+		// first render that keeps a decal, grown to its needs and never shrunk, and dropped with the state by a device loss.
+		struct SceneRendererDecals
+		{
+			uint32_t Kept = 0;
+			uint32_t Dropped = 0;
+			uint32_t Materials = 0;
+			LightClusterGrid Grid{};
+			DecalConstants Constants{};
+			std::vector<DecalRecord> Records{};
+			std::vector<DecalBounds> Bounds{};
+			nvrhi::TextureHandle BaseColorLayers{};
+			nvrhi::TextureHandle SurfaceLayers{};
+			nvrhi::TextureHandle EmissiveLayers{};
+			bool Drawn = false;
+			std::vector<DecalKey> History{};
+			nvrhi::BufferHandle ConstantsBuffer{};
+			nvrhi::BufferHandle RecordBuffer{};
+			nvrhi::BufferHandle BoundsBuffer{};
+			nvrhi::BufferHandle MaskBuffer{};
+		};
+
+		// M59: the seven decal items of a mesh or terrain set 0 (Private/ForwardPipelines.h's DecalConstantsRegister and the six
+		// after it): a view's own (SceneRendererDecals with Drawn) or the pipeline set's neutral ones (DecalPass::GetNeutralItems).
+		struct SceneRendererDecalBindings
+		{
+			nvrhi::IBuffer* Constants = nullptr;
+			nvrhi::IBuffer* Records = nullptr;
+			nvrhi::IBuffer* Masks = nullptr;
+			nvrhi::ITexture* BaseColor = nullptr;
+			nvrhi::ITexture* Surface = nullptr;
+			nvrhi::ITexture* Emissive = nullptr;
+			nvrhi::ISampler* Sampler = nullptr;
+		};
+
+		// M59: appends `decals`' seven items to `desc` at their registers, in DecalConstantsRegister's order.
+		void AppendDecalBindings(nvrhi::BindingSetDesc& desc, const SceneRendererDecalBindings& decals);
+
 		// M18 (C18.1, decision 1): what the stage functions of one Render share (SceneRenderer::State's Record*Stage). Render
 		// fills the first group before the Prepare stage; each later group is filled by the stage it names and read by the
 		// stages after it. These members are the frozen hand-over between stream A (Prepare to LdrPost) and stream F
@@ -769,6 +819,9 @@ namespace Engine {
 			uint32_t TerrainChunks = 0;
 			uint32_t TerrainShadowChunks = 0;
 			uint32_t TerrainShadowDraws = 0;
+			// M59 (Docs/Decisions/0080-m59-decals-and-trails.md decision 3G; ADR 0060's phase-11 ledger: after M54's members): set by
+			// the Particles row: the trail segments it drew (AppendTrailQuads' Segments; RenderStats::TrailSegments).
+			uint32_t TrailSegments = 0;
 
 			// Keeps `result` when it is the render's first error.
 			void KeepFirstError(Status result)
@@ -901,6 +954,9 @@ namespace Engine {
 		Scope<WaterPass> Water{};
 		// M60 (Docs/Decisions/0081-m60-photo-mode.md decision 3F; ADR 0060's phase 11 ledger): the DepthOfField pass (place 1).
 		Scope<DepthOfFieldPass> DepthOfField{};
+		// M59 (Docs/Decisions/0080-m59-decals-and-trails.md decision 3F): the Decals pass's pipelines, the layers' sampler and
+		// the mesh and terrain sets' neutral decal items (place 1).
+		Scope<DecalPass> Decals{};
 		uint32_t PipelineCount = 0;
 		// M18 (C18.1): SceneRendererPipelines::GetGeneration: 0 until Create's CreatePipelines, which makes it 1, and increased
 		// by every later successful CreatePipelines.
@@ -946,6 +1002,7 @@ namespace Engine {
 		PassBindingCache DataViewBindings{};
 		PassBindingCache SkinningBindings{};     // M23 (C23.3, stream C): the Skinning pass's sets
 		PassBindingCache LightClusterBindings{}; // M23 (stream C): the LightClusters pass's sets
+		PassBindingCache DecalBindings{};        // M59: the Decals pass's sets (its view's buffers)
 		// M21 (Docs/Decisions/0032-m21-contract.md decision 4): the Sprites stage's sets, the QuadBatcher's one per texture and
 		// sampler (place 2 of ADR 0029 decision 27: released with the state on a device loss, like every set above).
 		PassBindingCache SpriteBindings{};
@@ -1185,6 +1242,12 @@ namespace Engine {
 		bool TextureViewLimitLogged = false;
 		bool TextureViewsEveryRender = false;
 		const Detail::TextureViewOverride* TextureViewOverride = nullptr;
+		// M59 (Docs/Decisions/0080-m59-decals-and-trails.md decision 3F; ADR 0060's phase-11 ledger): the view's decals (place
+		// 2, Detail::SceneRendererDecals), and whether a view's decals dropped by a failed layer or buffer, or by the cache's
+		// full layers, were logged (once per renderer each, kept across a device loss).
+		Detail::SceneRendererDecals Decals{};
+		bool DecalFailureLogged = false;
+		bool DecalLayerLimitLogged = false;
 
 		// The targets of `width` x `height` with their framebuffers.
 		[[nodiscard]] Result<Detail::SceneRendererTargets> CreateTargets(uint32_t width, uint32_t height) const;
@@ -1367,10 +1430,11 @@ namespace Engine {
 		// M42 (Docs/Decisions/0059-m42-planar-reflections.md decision 3): the forward set 0 of a view (Private/ForwardPipelines.h)
 		// with the frame's shadows, environment, probes and dissolve noise, and the view's own `viewConstants`, `fog`, `lights`,
 		// light clusters (`clusterConstants`, `clusterMasks`), occlusion and linear depth, `sceneNormals` and the planar
-		// reflections it samples (the neutral black texture for a slot without one).
+		// reflections it samples (the neutral black texture for a slot without one); M59: and its `decals` (GetDecalBindings).
 		[[nodiscard]] nvrhi::BindingSetDesc MakeForwardSetDesc(const Detail::SceneRendererFrame& frame, nvrhi::IBuffer* viewConstants, nvrhi::IBuffer* fog,
 			nvrhi::IBuffer* lights, nvrhi::IBuffer* clusterConstants, nvrhi::IBuffer* clusterMasks, nvrhi::ITexture* occlusion, nvrhi::ITexture* linearDepth,
-			nvrhi::ITexture* sceneNormals, const std::array<nvrhi::ITexture*, MaxPlanarReflectionsPerView>& planarReflections) const;
+			nvrhi::ITexture* sceneNormals, const std::array<nvrhi::ITexture*, MaxPlanarReflectionsPerView>& planarReflections,
+			const Detail::SceneRendererDecalBindings& decals) const;
 		// M42 (decision 3; SceneRendererReflections.cpp): the end of the Prepare stage, after the main view's draws, shadow
 		// casters and selection: the snapshot's planar reflections that the view draws, ranked and capped
 		// (RankPlanarReflections; the drops logged once per renderer), each prepared in its slot (PrepareReflectionSlot) or,
@@ -1564,6 +1628,18 @@ namespace Engine {
 		void AbandonTextureViews();
 		// M52: each child's RenderTargetPool trimmed (the registration's TrimUnused hook, after the parent's own).
 		void TrimTextureViews();
+		// M59 (Docs/Decisions/0080-m59-decals-and-trails.md decision 3E): the Prepare stage's decals of a view seen by `camera`
+		// (none without `hasCamera`): SelectDecals with the view's history, each kept material's layer
+		// (GpuResourceCache::GetDecalLayer with the Decals pass's fill; the decals of a material the cache's full layers refuse
+		// are dropped, logged once), the records with the materials' factors, the bounds, the constants and the view's buffers
+		// (through RetryAfterTrim). A layer or buffer that fails drops the view's decals for the render, logged once. Runs before
+		// the render takes a mirror reference (the creations may trim). Errors: the failure that dropped them.
+		[[nodiscard]] Status PrepareDecals(Detail::SceneRendererFrame& frame, const CameraData& camera, bool hasCamera);
+		// M59: the DepthNormal stage's Decals row, first in the stage: the view's constants, records and bounds written, then
+		// the Decals pass's CSClusters, when the view keeps a decal (Decals.Drawn), which a failure clears (its error kept).
+		void RecordDecals(Detail::SceneRendererFrame& frame);
+		// M59: the view's decal items when Decals.Drawn, else the neutral ones (`neutral` forces them: mirror views).
+		[[nodiscard]] Detail::SceneRendererDecalBindings GetDecalBindings(bool neutral = false) const;
 	};
 
 }

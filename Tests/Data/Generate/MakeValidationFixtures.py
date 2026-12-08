@@ -93,11 +93,12 @@ COMPONENT_ORDER = [
     "BoxCollider2D", "CircleCollider2D", "PolygonCollider2D", "TilemapCollider", "UiCanvas", "UiRect", "UiRotation",
     "UiMask", "UiImage", "UiRawImage", "UiText", "UiLayout", "UiLayoutElement", "UiButton", "UiToggle", "UiSlider",
     "UiScrollView", "UiTextInput",
-    "Animator", "SkinnedMesh", "BoneAttachment", "AnimatorIk", "ParticleEmitter", "ParticleLook", "IrradianceVolume",
-    "ReflectionProbe", "PlanarReflection", "Terrain", "TerrainCollider", "Foliage", "MaterialParameters", "Fog",
+    "Animator", "SkinnedMesh", "BoneAttachment", "AnimatorIk", "ParticleEmitter", "ParticleLook", "Trail",
+    "IrradianceVolume", "ReflectionProbe", "PlanarReflection", "Terrain", "TerrainCollider", "Foliage",
+    "MaterialParameters", "Fog",
     "Navigation", "NavModifier", "NavLink", "NavAgent", "NavObstacle",
     "HingeJoint", "SliderJoint", "DistanceJoint", "FixedJoint", "WheeledVehicle", "VehicleWheel", "RenderDistance",
-    "Wind", "Water", "Buoyancy", "ValidatorTarget",
+    "Wind", "Water", "Buoyancy", "Decal", "DecalSet", "ValidatorTarget",
     "ValidatorFollower",
 ]
 
@@ -1282,6 +1283,10 @@ return Script.Define("Jumper", Jumper)
     item.entities.append(entity("e000000000000003", "TopDown", {
         "Transform": transform(0, 40, 0), "Camera": {"Projection": "Orthographic"},
         "CameraLens": {"DepthOfField": True}}))
+
+    # M59 (Docs/Decisions/0080-m59-decals-and-trails.md decision 3H): a Decal without a Material, which draws nothing.
+    item = fixture("RENDER_DECAL_INVALID")
+    item.entities.append(entity("e000000000000003", "Scorch", {"Transform": transform(), "Decal": {}}))
 
     return fixtures
 

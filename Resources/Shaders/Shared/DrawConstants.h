@@ -28,6 +28,9 @@ namespace Engine {
 	// DrawFlagWind (M46, Docs/Decisions/0064-m46-mesh-lods-draw-distance-and-wind.md decision 3G): the instance's material has
 	// wind enabled and the scene has a Wind, so every vertex entry displaces its vertices by the view's WindConstants and the
 	// record's WindResponse (Common/Wind.slang); without it no entry reads either, and the instance draws as before M46.
+	// DrawFlagNoDecals (M59, Docs/Decisions/0080-m59-decals-and-trails.md decision 3E): the instance's entity or an ancestor
+	// holds the tag NoDecals (MeshDrawItem::ReceiveDecals false), so the surface functions apply no decal to it
+	// (Common/Decals.slang).
 #if defined(ENGINE_SHADER)
 	static const uint DrawConstantsStaticInstances = 1; // M43: DrawConstants::Flags, not an InstanceRecord draw flag
 	static const uint DrawConstantsWind = 2;            // M46: DrawConstants::Flags (W46.4)
@@ -37,6 +40,7 @@ namespace Engine {
 	static const uint DrawFlagMaterialParameters = 8;
 	static const uint DrawFlagPlanarReflection = 16;
 	static const uint DrawFlagWind = 32;
+	static const uint DrawFlagNoDecals = 64;
 #else
 inline constexpr uint32_t DrawConstantsStaticInstances = 1; // M43: DrawConstants::Flags, not an InstanceRecord draw flag
 inline constexpr uint32_t DrawConstantsWind = 2;            // M46: DrawConstants::Flags (W46.4)
@@ -46,6 +50,7 @@ inline constexpr uint32_t DrawFlagPreviousPositions = 4;
 inline constexpr uint32_t DrawFlagMaterialParameters = 8;
 inline constexpr uint32_t DrawFlagPlanarReflection = 16;
 inline constexpr uint32_t DrawFlagWind = 32;
+inline constexpr uint32_t DrawFlagNoDecals = 64;
 #endif
 
 	// The Scene program's debug views (§8.5): Vulkan specialization constant SceneDebugViewConstantId of the forward

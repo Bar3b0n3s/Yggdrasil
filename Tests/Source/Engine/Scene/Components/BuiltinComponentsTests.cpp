@@ -55,8 +55,9 @@ namespace Engine {
 			// then M57's AnimatorIk (Docs/Decisions/0077-m57-ik-and-additive-layers.md decision 3C) 83, then M58's UiRotation and
 			// UiMask (Docs/Decisions/0078-m58-ui-rotation-and-masks.md decision 3A) 85; phase 11's in train order: M62's NavAgent
 			// and NavObstacle (Docs/Decisions/0083-m62-wildlife-crowds.md decision 3A) 87, then M60's CameraLens
-			// (Docs/Decisions/0081-m60-photo-mode.md decision 3E) 88.
-			static_assert(BuiltinComponents::Size == 88);
+			// (Docs/Decisions/0081-m60-photo-mode.md decision 3E) 88, then M59's Trail, Decal and DecalSet
+			// (Docs/Decisions/0080-m59-decals-and-trails.md decision 3A) 91.
+			static_assert(BuiltinComponents::Size == 91);
 			size_t count = 0;
 			ForEachType(BuiltinComponents{}, [&count]<typename T>()
 			{
@@ -941,6 +942,8 @@ namespace Engine {
 				// decision 1).
 				"ParticleEmitter",
 				"ParticleLook",
+				// M59 (Docs/Decisions/0080-m59-decals-and-trails.md decision 3A): after the ParticleLook.
+				"Trail",
 				"IrradianceVolume",
 				"ReflectionProbe",
 				// M42 (Docs/Decisions/0059-m42-planar-reflections.md decision 3): after the ReflectionProbe in Probes.
@@ -977,6 +980,9 @@ namespace Engine {
 				// M47 (Docs/Decisions/0065-m47-water.md decision 3): phase 8's ledger's Water category, last.
 				"Water",
 				"Buoyancy",
+				// M59 (Docs/Decisions/0080-m59-decals-and-trails.md decision 3A): phase 11's ledger's Decals category, after Water.
+				"Decal",
+				"DecalSet",
 			};
 			std::vector<std::string> names;
 			for (const ComponentInfo* component : registry->GetComponents())
@@ -989,7 +995,7 @@ namespace Engine {
 			const Scope<TypeRegistry> registry = Test::CreateBuiltinRegistry();
 			const std::vector<std::string> categories = { "Core", "Rendering", "Physics", "Audio", "Scripting", "Rendering2D", "Physics2D", "Ui",
 				"Animation", "Particles", "Probes", "Terrain", "MaterialParameters", "Fog", "Navigation", "Joints", "Vehicles", "RenderDistance",
-				"Wind", "Water" };
+				"Wind", "Water", "Decals" };
 			// The components that migrated since their first version: Prefab's override paths and Script's list of slots (M20,
 			// Docs/Decisions/0031-m20-contract.md decisions 10 and 17), PointLight's CastShadows (M23,
 			// Docs/Decisions/0034-m23-contract.md decision 3) and PostProcess's AntiAliasing, exposure, LUT and SSR members (M26,

@@ -83,6 +83,10 @@ namespace Engine {
 		// the released state.
 		state.TextureViewLimitLogged = released.TextureViewLimitLogged;
 		state.TextureViewsEveryRender = released.TextureViewsEveryRender;
+		// M59 (Docs/Decisions/0080-m59-decals-and-trails.md decision 3F): the dropped decals' once-per-renderer flags; the view's
+		// decal buffers, arrays and history go with the released state.
+		state.DecalFailureLogged = released.DecalFailureLogged;
+		state.DecalLayerLimitLogged = released.DecalLayerLimitLogged;
 		// M18 (C18.4, decision 44): the mode a failed debug-view switch falls back to, and its once-per-view log flags.
 		state.RenderedDebugView = released.RenderedDebugView;
 		state.DebugViewFailureLogged = released.DebugViewFailureLogged;

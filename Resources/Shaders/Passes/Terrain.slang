@@ -37,6 +37,12 @@
 // full-resolution rule at every level (Common/TerrainSurface.slang's IsTerrainHole of its local XZ), writing a zero
 // SV_Coverage as Scene.slang's ALPHA_MASK does. A terrain without holes keeps the TERRAIN_HOLES = 0 pipelines, whose
 // arithmetic is the one before M54 (and keeps early depth); set 1's t19 (the holes) is declared in both.
+// M59 (Docs/Decisions/0080-m59-decals-and-trails.md decision 3F): EvaluateSurface ends with the view's clustered decals
+// (Common/Decals.slang's ApplyDecals, b9, t23 to t27 and s3 of set 0, which the prepass's own set 0 holds too) unless the
+// terrain carries TerrainFlagNoDecals (its entity or an ancestor is tagged NoDecals): they blend its base colour, shading
+// normal, roughness, metallic and emission (TerrainSurface::Emissive, 0 without a decal, which PSForward adds). The prepass
+// and picking also evaluate the base colour where the pixel's cluster holds a decal (DecalsMayCover), so a decal's metallic
+// meets the forward pass's F0. A view without decals (DecalConstants::Grid.w 0) runs none of that code.
 
 #if !defined(TERRAIN_HOLES)
 	#define TERRAIN_HOLES 0
@@ -134,6 +140,8 @@ Texture2D<uint> Holes : register(t19, space1);
 #include "Common/Probes.slang"
 #include "Common/Fog.slang"
 #include "Common/TerrainSurface.slang"
+// M59: the view's clustered decals of set 0 and ApplyDecals (Docs/Decisions/0080-m59-decals-and-trails.md decision 3F).
+#include "Common/Decals.slang"
 
 struct TerrainVertexInput
 {
@@ -170,6 +178,7 @@ struct TerrainSurface
 	float PerceptualRoughness; // clamped to [MinPerceptualRoughness, 1]
 	float3 Normal;             // the shading normal (normal-mapped), world space, unit, on the viewer's side
 	float3 GeometricNormal;    // the interpolated vertex normal, world space, unit, on the same side
+	float3 Emissive;           // M59: the decals' emission (linear radiance), 0 without a decal
 };
 
 // The forward pass's specular inputs at a point, shared by PSForward and the prepass's SceneRoughness.
@@ -317,6 +326,7 @@ TerrainSurface EvaluateFourLayerSurface(TerrainVertexOutput input, bool isFrontF
 	const float3 normal3 = DecodeLayerNormal(LayerNormal3.Sample(AnisoWrap, input.LocalXZ * Terrain.LayerTints[3].a), 3);
 
 	TerrainSurface surface;
+	surface.Emissive = float3(0.0);
 	surface.BaseColor = weights.x * base0.rgb * Terrain.LayerTints[0].rgb + weights.y * base1.rgb * Terrain.LayerTints[1].rgb
 		+ weights.z * base2.rgb * Terrain.LayerTints[2].rgb + weights.w * base3.rgb * Terrain.LayerTints[3].rgb;
 	const float4 roughness = float4(Terrain.LayerSurfaces[0].x, Terrain.LayerSurfaces[1].x, Terrain.LayerSurfaces[2].x, Terrain.LayerSurfaces[3].x);
@@ -592,6 +602,7 @@ TerrainSurface EvaluateEightLayerSurface(TerrainVertexOutput input, bool isFront
 	AddLayer(LayerBaseColor7, LayerNormal7, 7, second.w, sampling, sums);
 
 	TerrainSurface surface;
+	surface.Emissive = float3(0.0);
 	surface.BaseColor = sums.BaseColor;
 	surface.PerceptualRoughness = clamp(roughness, MinPerceptualRoughness, 1.0);
 	surface.Metallic = saturate(metallic);
@@ -607,12 +618,32 @@ TerrainSurface EvaluateEightLayerSurface(TerrainVertexOutput input, bool isFront
 // The layers blended and the normal-mapped shading frame: the four-layer surface, or M54's eight-layer one for a terrain with
 // a second splat map or a Triplanar layer (a uniform branch). `withBaseColor` false (the prepass and picking) lets the
 // eight-layer surface leave the base colour out where nothing reads it (EvaluateEightLayerSurface); the four-layer surface
-// keeps the arithmetic before M54.
+// keeps the arithmetic before M54. M59: then the view's decals (the file comment), the base colour read wherever the pixel's
+// cluster holds a decal.
 TerrainSurface EvaluateSurface(TerrainVertexOutput input, bool isFrontFace, bool withBaseColor)
 {
+	const bool decals = Decals.Grid.w != 0 && (Terrain.Flags & TerrainFlagNoDecals) == 0;
+	TerrainSurface surface;
 	if ((Terrain.Flags & TerrainFlagSplatMap2) != 0 || Terrain.TriplanarLayers != 0)
-		return EvaluateEightLayerSurface(input, isFrontFace, withBaseColor);
-	return EvaluateFourLayerSurface(input, isFrontFace);
+		surface = EvaluateEightLayerSurface(input, isFrontFace, withBaseColor || (decals && DecalsMayCover(input.WorldPosition, uint2(input.Position.xy))));
+	else
+		surface = EvaluateFourLayerSurface(input, isFrontFace);
+	if (decals)
+	{
+		DecalSurface decal;
+		decal.BaseColor = surface.BaseColor;
+		decal.Normal = surface.Normal;
+		decal.PerceptualRoughness = surface.PerceptualRoughness;
+		decal.Metallic = surface.Metallic;
+		decal.Emissive = surface.Emissive;
+		ApplyDecals(input.WorldPosition, uint2(input.Position.xy), surface.GeometricNormal, decal);
+		surface.BaseColor = decal.BaseColor;
+		surface.Normal = decal.Normal;
+		surface.PerceptualRoughness = decal.PerceptualRoughness;
+		surface.Metallic = decal.Metallic;
+		surface.Emissive = decal.Emissive;
+	}
+	return surface;
 }
 
 // ShadeForward's specular inputs (Passes/Scene.slang) for `surface` at `worldPosition`.
@@ -699,7 +730,7 @@ TerrainPickingOutput PSPicking(TerrainPrepassVertexOutput input, bool isFrontFac
 	return output;
 }
 
-// The quantity a material debug view outputs (RenderDebugView), linear: a terrain has no emission.
+// The quantity a material debug view outputs (RenderDebugView), linear: a terrain's emission is its decals' (M59).
 float3 GetDebugViewValue(TerrainSurface surface)
 {
 	switch (Terrain.DebugView)
@@ -708,6 +739,7 @@ float3 GetDebugViewValue(TerrainSurface surface)
 		case SceneDebugViewNormals:   return surface.Normal * 0.5 + 0.5;
 		case SceneDebugViewRoughness: return float3(surface.PerceptualRoughness);
 		case SceneDebugViewMetallic:  return float3(surface.Metallic);
+		case SceneDebugViewEmissive:  return saturate(surface.Emissive);
 		default:                      return float3(0.0);
 	}
 }
@@ -746,6 +778,9 @@ float4 ShadeTerrainForward(TerrainVertexOutput input, bool isFrontFace)
 	const float occlusion = SampleGtao(AmbientOcclusion, LinearViewDepth, SceneNormals, uint2(input.Position.xy));
 	radiance += irradiance * specular.DiffuseColor * saturate(float3(1.0) - multiScatter) * MultiBounceAmbientOcclusion(occlusion, specular.DiffuseColor);
 	radiance += prefiltered * multiScatter * (SpecularOcclusion(specular.NDotV, occlusion, specular.Alpha) * HorizonOcclusion(specular.Reflection, surface.GeometricNormal));
+	// M59: the decals' emission, in a view with decals.
+	if (Decals.Grid.w != 0)
+		radiance += surface.Emissive;
 	if (Fog.Enabled != 0)
 		radiance = ApplyFog(radiance, EvaluateViewFog(input.WorldPosition, View.ReflectionView != 0, View.ClipPlane));
 	return float4(radiance, 1.0);

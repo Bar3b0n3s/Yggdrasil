@@ -1,0 +1,351 @@
+{
+	"Format": "Scene",
+	"Version": 1,
+	"Name": "Decals",
+	"Seed": 0,
+	"ComponentVersions": {
+		"Transform": 1,
+		"Static": 1,
+		"MeshRenderer": 1,
+		"Camera": 1,
+		"DirectionalLight": 1,
+		"Environment": 1,
+		"PostProcess": 2,
+		"Terrain": 2,
+		"Decal": 1,
+		"DecalSet": 1
+	},
+	"Entities": [
+		{
+			"ID": "355ff4c5eba456a2",
+			"Name": "Rendering",
+			"Parent": null,
+			"Active": true,
+			"Tags": [],
+			"Components": {
+				"Transform": {
+					"Translation": [0, 0, 0],
+					"Rotation": [0, 0, 0, 1],
+					"Scale": [1, 1, 1]
+				},
+				"Environment": {
+					"Environment": null,
+					"Intensity": 1,
+					"Rotation": 0,
+					"ShowSkybox": true,
+					"SkyboxBlur": 0,
+					"FallbackColor": [0.34, 0.4, 0.5]
+				},
+				"PostProcess": {
+					"ExposureEV": 0,
+					"ExposureMode": "Manual",
+					"AutoExposureMinEV": -6,
+					"AutoExposureMaxEV": 12,
+					"AutoExposureSpeedUp": 3,
+					"AutoExposureSpeedDown": 1,
+					"Tonemap": "AgX",
+					"Lut": null,
+					"LutIntensity": 1,
+					"SsaoEnabled": false,
+					"SsaoRadius": 0.5,
+					"SsaoIntensity": 1,
+					"SsaoQuality": "Medium",
+					"SsrEnabled": false,
+					"SsrIntensity": 1,
+					"SsrMaxDistance": 50,
+					"SsrThickness": 0.2,
+					"SsrMaxRoughness": 0.6,
+					"BloomEnabled": false,
+					"BloomIntensity": 0.04,
+					"AntiAliasing": "Fxaa"
+				}
+			}
+		},
+		{
+			"ID": "6894dd8c24b57645",
+			"Name": "Camera",
+			"Parent": null,
+			"Active": true,
+			"Tags": [],
+			"Components": {
+				"Transform": {
+					"Translation": [0, 7, 18],
+					"Rotation": [-0.190809, 0, 0, 0.98162717],
+					"Scale": [1, 1, 1]
+				},
+				"Camera": {
+					"Projection": "Perspective",
+					"VerticalFov": 50,
+					"OrthographicSize": 10,
+					"NearClip": 0.1,
+					"FarClip": 1000,
+					"Primary": true,
+					"Clear": "Color",
+					"ClearColor": [0.5, 0.64, 0.82]
+				}
+			}
+		},
+		{
+			"ID": "51889cb9ee9fe42b",
+			"Name": "Sun",
+			"Parent": null,
+			"Active": true,
+			"Tags": [],
+			"Components": {
+				"Transform": {
+					"Translation": [0, 0, 0],
+					"Rotation": [-0.17031129, 0.5610424, 0.11925325, 0.8012516],
+					"Scale": [1, 1, 1]
+				},
+				"DirectionalLight": {
+					"Color": [1, 1, 1],
+					"Intensity": 3,
+					"CastShadows": true,
+					"ShadowDistance": 100,
+					"CascadeCount": 4,
+					"CascadeSplitLambda": 0.75,
+					"LightAngle": 1,
+					"DepthBias": 1,
+					"NormalBias": 1
+				}
+			}
+		},
+		{
+			"ID": "5a8a3a017156165f",
+			"Name": "Dune",
+			"Parent": null,
+			"Active": true,
+			"Tags": [],
+			"Components": {
+				"Transform": {
+					"Translation": [-32, 0, -32],
+					"Rotation": [0, 0, 0, 1],
+					"Scale": [1, 1, 1]
+				},
+				"Terrain": {
+					"Heightfield": "0815aca25c04ce98",
+					"Size": [64, 64],
+					"HeightScale": 16,
+					"Layers": [
+						{
+							"BaseColorMap": null,
+							"NormalMap": null,
+							"Tint": [0.78, 0.67, 0.5],
+							"Tiling": 4,
+							"Roughness": 0.95,
+							"Metallic": 0,
+							"Triplanar": false,
+							"Surface": "",
+							"Friction": 0.5,
+							"Restitution": 0
+						}
+					],
+					"SplatMap": null,
+					"SplatMap2": null,
+					"ReceiveShadows": true,
+					"CastShadows": true,
+					"LodBias": 1,
+					"ShadowLodOffset": 0,
+					"TriplanarSlope": 50
+				}
+			}
+		},
+		{
+			"ID": "6d098edcb23d833a",
+			"Name": "Ramp",
+			"Parent": null,
+			"Active": true,
+			"Tags": [],
+			"Components": {
+				"Transform": {
+					"Translation": [3.5, 0.2, 4.5],
+					"Rotation": [-0.043619387, 0, 0, 0.99904823],
+					"Scale": [3, 0.3, 5]
+				},
+				"Static": {
+					"Scope": "Subtree"
+				},
+				"MeshRenderer": {
+					"Mesh": "0000000000000101",
+					"Materials": ["2ba77729973cd6de"],
+					"CastShadows": true,
+					"ReceiveShadows": true,
+					"Visible": true
+				}
+			}
+		},
+		{
+			"ID": "1953ea783015b375",
+			"Name": "Tracks",
+			"Parent": null,
+			"Active": true,
+			"Tags": [],
+			"Components": {
+				"Transform": {
+					"Translation": [0, 0, 0],
+					"Rotation": [0, 0, 0, 1],
+					"Scale": [1, 1, 1]
+				},
+				"DecalSet": {
+					"Material": "d4936beb8669a39f",
+					"Capacity": 40,
+					"Size": [0.5, 0.5, 0.5],
+					"Opacity": 1,
+					"Lifetime": 0,
+					"FadeInTime": 0,
+					"FadeOutTime": 1,
+					"RecycleFade": 0.3,
+					"AngleFadeStart": 70,
+					"AngleFadeEnd": 85,
+					"FadeDistanceStart": 0,
+					"FadeDistanceEnd": 0,
+					"SortOrder": 0,
+					"AffectBaseColor": true,
+					"AffectNormal": true,
+					"AffectRoughness": true,
+					"AffectEmissive": true
+				}
+			}
+		},
+		{
+			"ID": "0b5ab26525d6fcbb",
+			"Name": "Wall",
+			"Parent": null,
+			"Active": true,
+			"Tags": [],
+			"Components": {
+				"Transform": {
+					"Translation": [-6, 1.5, 0],
+					"Rotation": [0, 0.25881904, 0, 0.9659258],
+					"Scale": [3, 3, 3]
+				},
+				"MeshRenderer": {
+					"Mesh": "0000000000000101",
+					"Materials": ["bb8fd32ab32e4e06"],
+					"CastShadows": true,
+					"ReceiveShadows": true,
+					"Visible": true
+				}
+			}
+		},
+		{
+			"ID": "36fb7df33bf030cf",
+			"Name": "Scorch",
+			"Parent": null,
+			"Active": true,
+			"Tags": [],
+			"Components": {
+				"Transform": {
+					"Translation": [-6.55, 1.6, 1.6],
+					"Rotation": [0.70710677, 0, 0, 0.70710677],
+					"Scale": [1, 1, 1]
+				},
+				"Decal": {
+					"Material": "709019ade4738f2d",
+					"Size": [3, 4.6, 2.6],
+					"Opacity": 1,
+					"AngleFadeStart": 40,
+					"AngleFadeEnd": 70,
+					"FadeDistanceStart": 0,
+					"FadeDistanceEnd": 0,
+					"SortOrder": 0,
+					"AffectBaseColor": true,
+					"AffectNormal": true,
+					"AffectRoughness": true,
+					"AffectEmissive": true
+				}
+			}
+		},
+		{
+			"ID": "282abef8020c7806",
+			"Name": "Statue",
+			"Parent": null,
+			"Active": true,
+			"Tags": ["NoDecals"],
+			"Components": {
+				"Transform": {
+					"Translation": [-1.5, 0, 7],
+					"Rotation": [0, 0, 0, 1],
+					"Scale": [1, 1, 1]
+				}
+			}
+		},
+		{
+			"ID": "07cf458bafea738b",
+			"Name": "Figure",
+			"Parent": "282abef8020c7806",
+			"Active": true,
+			"Tags": [],
+			"Components": {
+				"Transform": {
+					"Translation": [0, 0.9, 0],
+					"Rotation": [0, 0, 0, 1],
+					"Scale": [0.8, 0.9, 0.8]
+				},
+				"MeshRenderer": {
+					"Mesh": "0000000000000106",
+					"Materials": ["2f4fa74dd39bbb91"],
+					"CastShadows": true,
+					"ReceiveShadows": true,
+					"Visible": true
+				}
+			}
+		},
+		{
+			"ID": "df69c20baf122e4e",
+			"Name": "Moss",
+			"Parent": null,
+			"Active": true,
+			"Tags": [],
+			"Components": {
+				"Transform": {
+					"Translation": [-1.5, 0.5, 7],
+					"Rotation": [0, 0, 0, 1],
+					"Scale": [1, 1, 1]
+				},
+				"Decal": {
+					"Material": "188e76d8515415db",
+					"Size": [3.5, 3, 3.5],
+					"Opacity": 1,
+					"AngleFadeStart": 60,
+					"AngleFadeEnd": 80,
+					"FadeDistanceStart": 0,
+					"FadeDistanceEnd": 0,
+					"SortOrder": 0,
+					"AffectBaseColor": true,
+					"AffectNormal": true,
+					"AffectRoughness": true,
+					"AffectEmissive": true
+				}
+			}
+		},
+		{
+			"ID": "f3a6cf7adf50adc1",
+			"Name": "Footprint",
+			"Parent": null,
+			"Active": true,
+			"Tags": [],
+			"Components": {
+				"Transform": {
+					"Translation": [2.6, 0.5, 8],
+					"Rotation": [0, 0.17364818, 0, 0.9848077],
+					"Scale": [1, 1, 1]
+				},
+				"Decal": {
+					"Material": "2f96574b504b4f04",
+					"Size": [0.9, 2, 1.6],
+					"Opacity": 1,
+					"AngleFadeStart": 60,
+					"AngleFadeEnd": 80,
+					"FadeDistanceStart": 0,
+					"FadeDistanceEnd": 0,
+					"SortOrder": 0,
+					"AffectBaseColor": true,
+					"AffectNormal": true,
+					"AffectRoughness": true,
+					"AffectEmissive": true
+				}
+			}
+		}
+	]
+}

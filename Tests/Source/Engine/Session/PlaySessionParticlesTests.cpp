@@ -5,9 +5,14 @@
 #include "Engine/Core/Error.h"
 #include "Engine/Physics/PhysicsTypes.h"
 #include "Engine/Scene/Components/CameraComponent.h"
+#include "Engine/Scene/Components/DecalSetComponent.h"
+#include "Engine/Scene/Components/DecalSetStateComponent.h"
 #include "Engine/Scene/Components/ParticleEmitterComponent.h"
 #include "Engine/Scene/Components/ParticleLookComponent.h"
 #include "Engine/Scene/Components/ParticleStateComponent.h"
+#include "Engine/Scene/Components/TrailComponent.h"
+#include "Engine/Scene/Components/TrailStateComponent.h"
+#include "Engine/Scene/DecalSets.h"
 #include "Engine/Scene/Entity.h"
 #include "Engine/Scene/ParticleSystem.h"
 #include "Engine/Scene/Scene.h"
@@ -148,6 +153,39 @@ namespace Engine {
 				const uint64_t withParticles = (*session)->ComputeStateHash();
 				sparks.RemoveComponent<ParticleStateComponent>();
 				CHECK((*session)->ComputeStateHash() == withParticles);
+			}
+		}
+
+		// M59 (Docs/Decisions/0080-m59-decals-and-trails.md decision 6): a DecalSet's placements and a Trail's points are runtime
+		// state outside the hash, in Play and Simulate: after 60 ticks of a trail riding a falling body and placements made every
+		// tick, the session's hash is the same with that state as after it is removed.
+		TEST_CASE("PlaySession: decals and trails never change the state hash")
+		{
+			for (const PlayMode mode : { PlayMode::Play, PlayMode::Simulate })
+			{
+				CAPTURE(static_cast<int>(mode));
+				Test::SceneTestFixture fixture;
+				Scene& scene = fixture.GetScene();
+				static_cast<void>(Test::AddGround(scene));
+				scene.CreateEntity("Camera").AddComponent<CameraComponent>(CameraComponent{ .Primary = true });
+				Entity box = Test::AddBoxBody(scene, "Box", glm::vec3(0.0f, 3.0f, 0.0f), glm::vec3(0.5f), BodyType::Dynamic);
+				box.AddComponent<TrailComponent>(TrailComponent{ .Interval = 0.0f });
+				box.AddComponent<DecalSetComponent>(DecalSetComponent{ .Capacity = 16 });
+				Result<Scope<PlaySession>> session = Test::StartPhysicsSession(fixture, Test::MakePhysicsSessionSpecification(fixture, 42, mode));
+				REQUIRE_MESSAGE(session.has_value(), session.error().ToString());
+				Entity played = (*session)->GetScene().FindEntityByPath("/Box");
+				for (uint64_t tick = 0; tick < 60; ++tick)
+				{
+					REQUIRE(PlaceDecal(played, DecalPlacement{ .Position = glm::vec3(static_cast<float>(tick), 0.0f, 0.0f) }, static_cast<double>(tick)).has_value());
+					Test::RunTicks(**session, 1);
+				}
+				REQUIRE(played.HasComponent<TrailStateComponent>());
+				CHECK(played.GetComponent<TrailStateComponent>().Points.size() > 1);
+				REQUIRE(played.HasComponent<DecalSetStateComponent>());
+				const uint64_t withState = (*session)->ComputeStateHash();
+				played.RemoveComponent<TrailStateComponent>();
+				played.RemoveComponent<DecalSetStateComponent>();
+				CHECK((*session)->ComputeStateHash() == withState);
 			}
 		}
 
