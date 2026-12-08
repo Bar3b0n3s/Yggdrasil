@@ -37,9 +37,10 @@
 // bytes, the binding's stride 16).
 //
 // Binding layouts (§8.4), shared through PipelineFactory::CreateBindingLayouts so one binding set serves every variant:
-//   - prepass set 0: b0 ViewConstants, t5 BRDFLut, t10 Instances, t16 the dissolve noise (M31), b8 WindConstants (M46), b10
-//     WeatherConstants and t28 the precipitation occlusion map (M61), s0 LinearClamp, s2 AnisoWrap and the DrawConstants push
-//     constants (M26: the DFG LUT and its sampler for SceneRoughness's specular inputs);
+//   - prepass set 0: b0 ViewConstants, t5 BRDFLut, t10 Instances, t16 the dissolve noise (M31), b8 WindConstants (M46), b9
+//     DecalConstants, t23 the DecalRecords, t24 the decal cluster masks, t25 to t27 the decal texture arrays and s3 their
+//     sampler (M59), b10 WeatherConstants and t28 the precipitation occlusion map (M61), s0 LinearClamp, s2 AnisoWrap and the
+//     DrawConstants push constants (M26: the DFG LUT and its sampler for SceneRoughness's specular inputs);
 //   - overdraw set 0 (the Overdraw data view's pipelines, M26: the prepass's before M26): b0 ViewConstants, t10 Instances,
 //     b8 WindConstants (M46), s2 AnisoWrap and the push constants;
 //   - forward set 0: b0 ViewConstants, b1 ShadowConstants, b2 EnvironmentConstants, b3 LightClusterConstants, b4
@@ -47,15 +48,15 @@
 //     t8 ViewDepth, t9 SceneNormals, t10 Instances, t11 the light cluster masks (M23, Renderer/LightClusterPass.h), t12
 //     PointShadowMaps, t13 the irradiance volumes' coefficients and t14 the reflection probes' cubes (M26), t15
 //     PointShadowMapsHalf (M29), t16 the dissolve noise (M31), b7 PlanarReflectionConstants and t17 to t20 the planar
-//     reflections' images (M42, Docs/Decisions/0059-m42-planar-reflections.md decision 3), b8 WindConstants (M46), b10
-//     WeatherConstants and t28 the precipitation occlusion map (M61, Docs/Decisions/0082-m61-weather.md decision 3F), s0
-//     LinearClamp, s1 ShadowCompare, s2 AnisoWrap and the push constants;
+//     reflections' images (M42, Docs/Decisions/0059-m42-planar-reflections.md decision 3), b8 WindConstants (M46), b9
+//     DecalConstants, t23 to t27 and s3 the clustered decals as in the prepass (M59,
+//     Docs/Decisions/0080-m59-decals-and-trails.md decision 3F), b10 WeatherConstants and t28 the precipitation occlusion
+//     map (M61, Docs/Decisions/0082-m61-weather.md decision 3F), s0 LinearClamp, s1 ShadowCompare, s2 AnisoWrap and the push
+//     constants;
 //   - set 1 (every variant): b0 MaterialConstants and t0..t4 the base colour, metallic-roughness, normal, occlusion and
 //     emissive maps.
-// M59 (Docs/Decisions/0080-m59-decals-and-trails.md decision 3F): the prepass and forward sets 0 (and the terrain prepass's,
-// Renderer/TerrainPass.h) also hold the view's clustered decals after M46's b8: b9 DecalConstants, t23 the DecalRecords, t24
-// the decal cluster masks, t25 to t27 the decal texture arrays and s3 their sampler (DecalConstantsRegister and the six
-// after it); the overdraw set does not.
+// M59's decal items (DecalConstantsRegister and the six after it) are also in the terrain prepass's set 0
+// (Renderer/TerrainPass.h), and not in the overdraw set.
 
 namespace Engine {
 
