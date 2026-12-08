@@ -10,7 +10,9 @@
 #include "Engine/Physics/PhysicsLayers.h"
 #include "Engine/Renderer/DebugDrawList.h"
 #include "Engine/Scene/Components/CameraComponent.h"
+#include "Engine/Scene/Components/NavAgentComponent.h"
 #include "Engine/Scene/Components/NavLinkComponent.h"
+#include "Engine/Scene/Components/NavObstacleComponent.h"
 #include "Engine/Scene/Components/NavigationComponent.h"
 #include "Engine/Scene/Components/TransformComponent.h"
 #include "Engine/Scene/Entity.h"
@@ -33,6 +35,7 @@
 #include <filesystem>
 #include <span>
 #include <string>
+#include <string_view>
 #include <utility>
 #include <variant>
 #include <vector>
@@ -440,6 +443,78 @@ namespace Engine {
 			CHECK(links.GetDroppedCount() == 0);
 			CHECK_FALSE(quiet.LoggedMesh.has_value());
 			CHECK(named.GetMatchCount() == 2);
+		}
+
+		// M62 (Docs/Decisions/0083-m62-wildlife-crowds.md decision 3H): after the authored links and before the polygon edges,
+		// each agent's circle and velocity line and each obstacle's outline, in canonical order, with or without a mesh.
+		TEST_CASE("NavigationDebugDraw: the navigation view draws each agent and obstacle after the links and before the polygon edges")
+		{
+			Test::AutomationFixture setup("NavigationDebugDrawCrowd");
+			Scene& scene = setup.GetEditor().GetScene();
+			static_cast<void>(Test::AddNavigationRidge(scene, { 0.0f, 64.0f, 128.0f }));
+			static_cast<void>(Test::AddNavLink(scene, "Leap", glm::vec3(62.0f, 0.0f, 7.0f), glm::vec3(66.0f, 2.0f, 7.0f), NavLinkComponent{ .Kind = "Leap" }));
+			const Result<Json> baked = setup.Call("navigation.bake", Json::object());
+			REQUIRE_MESSAGE(baked.has_value(), baked.error().ToString());
+			const auto place = [&scene](std::string_view name, const glm::vec3& position)
+			{
+				Entity entity = scene.CreateEntity(name);
+				entity.Patch<TransformComponent>([&position](TransformComponent& transform)
+				{
+					transform.Translation = position;
+				});
+				return entity;
+			};
+			// A goat (its agent type's radius, 0.35 m), walking +X; a crab with its own radius; a heron of an agent type the mesh
+			// lacks (the crowd's 0.5 m, as the crowd solves it: the W62.2 review, finding 2); a post and a buggy.
+			place("Goat", glm::vec3(10.0f, 0.0f, 7.0f)).AddComponent<NavAgentComponent>(NavAgentComponent{ .AgentType = "Goat", .Velocity = glm::vec3(1.5f, 0.0f, 0.0f) });
+			place("Crab", glm::vec3(12.0f, 0.0f, 7.0f)).AddComponent<NavAgentComponent>(NavAgentComponent{ .Radius = 0.25f });
+			place("Heron", glm::vec3(13.0f, 0.0f, 7.0f)).AddComponent<NavAgentComponent>(NavAgentComponent{ .AgentType = "Heron" });
+			place("Post", glm::vec3(14.0f, 1.0f, 7.0f)).AddComponent<NavObstacleComponent>(NavObstacleComponent{ .Radius = 0.6f });
+			place("Buggy", glm::vec3(16.0f, 0.5f, 7.0f)).AddComponent<NavObstacleComponent>(NavObstacleComponent{ .Shape = NavObstacleShape::Box, .HalfExtents = glm::vec3(1.0f, 0.5f, 2.0f) });
+			Entity hidden = place("Hidden", glm::vec3(18.0f, 0.0f, 7.0f));
+			hidden.AddComponent<NavAgentComponent>();
+			hidden.SetActive(false);
+
+			const size_t crowdLines = 3 * (NavigationDebugCircleSegments + 1) + NavigationDebugCircleSegments + 4;
+			DebugDrawList debug;
+			const size_t lines = AppendNavigationDebugDraw(scene, setup.GetEditor().GetAssets(), debug);
+			REQUIRE(debug.GetSize() == lines);
+			const std::span<const DebugDrawCommand> commands = debug.GetCommands();
+			// The baked arcs (Goat and Crab: two-way, 8 segments each) and the authored one come first.
+			const size_t links = 3 * NavigationDebugArcSegments;
+			REQUIRE(lines > links + crowdLines);
+			CHECK(commands[links - 1].Color == NavigationDebugAuthoredLinkColor);
+			// The goat's circle at its agent type's radius, from its +X point, then its velocity line over a second.
+			const DebugLine* first = std::get_if<DebugLine>(&commands[links].Shape);
+			REQUIRE(first != nullptr);
+			CHECK(commands[links].Color == NavigationDebugAgentColor);
+			CHECK(first->From.x == doctest::Approx(10.35f));
+			CHECK(first->From.y == doctest::Approx(NavigationDebugLift));
+			const DebugLine* velocity = std::get_if<DebugLine>(&commands[links + NavigationDebugCircleSegments].Shape);
+			REQUIRE(velocity != nullptr);
+			CHECK(velocity->To.x - velocity->From.x == doctest::Approx(1.5f));
+			// The circle closes on itself.
+			const DebugLine* last = std::get_if<DebugLine>(&commands[links + NavigationDebugCircleSegments - 1].Shape);
+			REQUIRE(last != nullptr);
+			CHECK(glm::length(last->To - first->From) < 1.0e-5f);
+			// The crab's own radius; then the post (a circle) and the buggy (four lines) in the obstacle colour.
+			const DebugLine* crab = std::get_if<DebugLine>(&commands[links + NavigationDebugCircleSegments + 1].Shape);
+			REQUIRE(crab != nullptr);
+			CHECK(crab->From.x == doctest::Approx(12.25f));
+			const DebugLine* heron = std::get_if<DebugLine>(&commands[links + 2 * (NavigationDebugCircleSegments + 1)].Shape);
+			REQUIRE(heron != nullptr);
+			CHECK(heron->From.x == doctest::Approx(13.5f));
+			CHECK(commands[links + 3 * (NavigationDebugCircleSegments + 1)].Color == NavigationDebugObstacleColor);
+			CHECK(commands[links + crowdLines - 1].Color == NavigationDebugObstacleColor);
+			// Then the polygon edges.
+			CHECK(commands[links + crowdLines].Color != NavigationDebugObstacleColor);
+			// Without a mesh the crowd still shows, after the authored arc.
+			scene.FindEntityByPath("/Navigation").Patch<NavigationComponent>([](NavigationComponent& navigation)
+			{
+				navigation.NavMesh.SetHandle(AssetHandle{});
+			});
+			DebugDrawList unbaked;
+			CHECK(AppendNavigationDebugDraw(scene, setup.GetEditor().GetAssets(), unbaked) == NavigationDebugArcSegments + crowdLines);
 		}
 	}
 

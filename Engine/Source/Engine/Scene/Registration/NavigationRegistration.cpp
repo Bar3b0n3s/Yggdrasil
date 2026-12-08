@@ -3,10 +3,13 @@
 
 #include "Engine/Asset/NavMeshData.h"
 #include "Engine/Core/Random.h"
+#include "Engine/Physics/CharacterController.h"
 #include "Engine/Reflection/TypeRegistry.h"
 #include "Engine/Reflection/ValidationContext.h"
 #include "Engine/Scene/ComponentRegistration.h"
+#include "Engine/Scene/Components/NavAgentComponent.h"
 #include "Engine/Scene/Components/NavLinkComponent.h"
+#include "Engine/Scene/Components/NavObstacleComponent.h"
 
 #include <format>
 #include <set>
@@ -17,8 +20,10 @@
 // The Navigation category (M30, Docs/Decisions/0045-m30-navigation.md decision 5; ADR 0042's phase-5 ledger: after Terrain,
 // in landing order): the scene's Navigation (its baked mesh, agent types and bake settings), the NavModifier boxes that
 // mark areas of it and, after them (M51, Docs/Decisions/0070-m51-tiled-navigation.md decision 3D), the NavLink off-mesh
-// links. All are the editor's bake's input, so none is script-visible: scripts reach the baked mesh through the Navigation
-// namespace's queries, which name each link a path crosses.
+// links. These three are the editor's bake's input, so none is script-visible: scripts reach the baked mesh through the
+// Navigation namespace's queries, which name each link a path crosses. After them (M62,
+// Docs/Decisions/0083-m62-wildlife-crowds.md decision 3A), the run-time NavAgent and NavObstacle, never the bake's input, are
+// the category's script-visible components: the crowd the NavigationAgents phase moves and the shapes it avoids.
 
 namespace Engine {
 
@@ -76,6 +81,19 @@ namespace Engine {
 			{
 				return agent.empty() || !seen.insert(agent).second;
 			});
+		}
+
+		// M62: an AgentType of at most MaxNavAgentNameLength bytes (empty names the mesh's first).
+		static void ValidateNavAgent(const NavAgentComponent& agent, ValidationContext& context)
+		{
+			if (agent.AgentType.size() > MaxNavAgentNameLength)
+				context.Error("AgentType", std::format("must have at most {} bytes, not {}", MaxNavAgentNameLength, agent.AgentType.size()));
+		}
+
+		static void MakeNavAgentValid(NavAgentComponent& agent, Random& /*random*/)
+		{
+			if (agent.AgentType.size() > MaxNavAgentNameLength)
+				agent.AgentType.clear();
 		}
 
 		static void MakeNavigationValid(NavigationComponent& navigation, Random& /*random*/)
@@ -168,6 +186,62 @@ namespace Engine {
 			.Field("Kind", &NavLinkComponent::Kind, "What the link is to scripts (Jump, Leap, Drop), reported with each crossing; 1 to 32 bytes.")
 			.Validate(&Utils::ValidateNavLink)
 			.Generate(&Utils::MakeNavLinkValid);
+
+		// M62 (Docs/Decisions/0083-m62-wildlife-crowds.md decision 3A): the crowd's agents and obstacles, after NavLink.
+		registry.Enum<NavAgentMove>("NavAgentMove", "How the engine moves a NavAgent at its avoidance velocity each tick.")
+			.Entry(NavAgentMove::Engine, "Engine", "Along its agent type's navigation mesh: the entity is placed on the mesh's surface, sliding along walls.")
+			.Entry(NavAgentMove::Character, "Character", "Through its CharacterController: the avoidance velocity is the character's walk.")
+			.Entry(NavAgentMove::Report, "Report", "Nowhere: the engine only writes Velocity, and the script moves the entity (a leap across a link).");
+		registry.Enum<NavObstacleShape>("NavObstacleShape", "The shape of a NavObstacle.")
+			.Entry(NavObstacleShape::Cylinder, "Cylinder", "Radius and Height, centred on the entity: a moving obstacle, avoided at its velocity.")
+			.Entry(NavObstacleShape::Box, "Box", "HalfExtents, centred on the entity and turned by its yaw: a parked vehicle, avoided as standing still.");
+
+		RegisterComponent<NavAgentComponent>(registry, "NavAgent",
+			"An agent of the crowd: each tick the engine avoids every other agent and NavObstacle at DesiredVelocity, moves the entity by "
+			"Move and writes Velocity.")
+			.Category("Navigation")
+			.Version(1)
+			.Requires<TransformComponent>()
+			.Field("AgentType", &NavAgentComponent::AgentType,
+				"The Navigation component's agent type whose mesh an Engine agent walks and whose height (and radius when Radius is 0) it takes, "
+				"at most 64 bytes; empty: the mesh's first.")
+			.Field("Radius", &NavAgentComponent::Radius, "The agent's radius in the crowd, in metres; 0 takes its agent type's (0.5 m without one).",
+				{ .Min = 0.0, .Max = static_cast<double>(MaxNavAgentRadius), .Unit = "m" })
+			.Field("MaxSpeed", &NavAgentComponent::MaxSpeed, "The fastest the agent moves, in metres per second.",
+				{ .Min = 0.0, .Max = static_cast<double>(MaxNavAgentSpeed), .Unit = "m/s" })
+			.Field("MaxAcceleration", &NavAgentComponent::MaxAcceleration, "How fast the agent's velocity changes, in metres per second squared.",
+				{ .Min = static_cast<double>(MinNavAgentAcceleration), .Max = static_cast<double>(MaxNavAgentAcceleration), .Unit = "m/s^2" })
+			.Field("DesiredVelocity", &NavAgentComponent::DesiredVelocity,
+				"The velocity the script wants, in metres per second (toward its path's next corner); its horizontal part is avoided with.",
+				{ .Min = -static_cast<double>(MaxCharacterSpeed), .Max = static_cast<double>(MaxCharacterSpeed), .Unit = "m/s" })
+			.Field("Velocity", &NavAgentComponent::Velocity,
+				"The horizontal velocity the engine gave the agent at the last tick, in metres per second; written by the engine only.",
+				{ .Min = -static_cast<double>(MaxCharacterSpeed), .Max = static_cast<double>(MaxCharacterSpeed), .Unit = "m/s", .ReadOnly = true })
+			.Field("Avoidance", &NavAgentComponent::Avoidance,
+				"Whether the agent avoids the others; false walks DesiredVelocity through the crowd, its neighbours taking the whole avoidance.")
+			.Field("Priority", &NavAgentComponent::Priority,
+				"Of two neighbours apart, the one of lower Priority takes the whole avoidance and equals take half each; two that already overlap "
+				"share it, and their separation, equally.",
+				{ .Min = 0.0, .Max = static_cast<double>(MaxNavAgentPriority) })
+			.Field("Move", &NavAgentComponent::Move, "How the engine moves the agent: along the mesh, through its CharacterController, or not at all.")
+			.Field("MinY", &NavAgentComponent::MinY,
+				"An Engine agent never enters the mesh where its surface dips below this height, in metres (a tide's water line).",
+				{ .Min = static_cast<double>(NavAgentNoMinY), .Max = -static_cast<double>(NavAgentNoMinY), .Unit = "m" })
+			.Validate(&Utils::ValidateNavAgent)
+			.Generate(&Utils::MakeNavAgentValid);
+
+		RegisterComponent<NavObstacleComponent>(registry, "NavObstacle",
+			"A cylinder or box that every NavAgent avoids and Navigation.FindPath {AroundObstacles = true} routes round; it never changes the "
+			"navigation mesh.")
+			.Category("Navigation")
+			.Version(1)
+			.Requires<TransformComponent>()
+			.Field("Shape", &NavObstacleComponent::Shape, "A cylinder (Radius and Height) or a box (HalfExtents), centred on the entity.")
+			.Field("Radius", &NavObstacleComponent::Radius, "The cylinder's radius, in metres.", { .Min = 0.05, .Max = 100.0, .Unit = "m" })
+			.Field("Height", &NavObstacleComponent::Height, "The cylinder's height, centred on the entity, in metres.", { .Min = 0.01, .Max = 1000.0, .Unit = "m" })
+			.Field("HalfExtents", &NavObstacleComponent::HalfExtents,
+				"Half the box's size along the entity's axes, in metres; the entity's scale applies and its rotation's yaw turns it.",
+				{ .Min = 0.01, .Max = 1000.0, .Unit = "m" });
 	}
 
 }

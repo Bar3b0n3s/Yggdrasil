@@ -7,13 +7,18 @@
 #include "Engine/Scene/Components/TerrainColliderComponent.h"
 #include "Engine/Scene/Components/TerrainComponent.h"
 #include "Engine/Scene/Components/TransformComponent.h"
+#include "Engine/Scene/Components/ScriptComponent.h"
 #include "Engine/Scene/PhysicsSystem.h"
+#include "Engine/Session/PlaySession.h"
 #include "Support/InMemoryAssetManager.h"
 #include "Support/PhysicsTestScene.h"
 #include "Support/ScriptTestFixture.h"
 #include "Support/TerrainTestData.h"
 
 #include <doctest/doctest.h>
+
+#include <string>
+#include <string_view>
 
 namespace Engine {
 
@@ -460,6 +465,57 @@ return true
 			CHECK((*system)->GetDiagnostics().empty());
 			script.Stop();
 			script.Physics = nullptr;
+		}
+
+		// M62 (Docs/Decisions/0083-m62-wildlife-crowds.md decision 3D; S13's first finding, the seating recipe's stand): a
+		// behaviour that adds a CharacterController in OnFixedUpdate asks it at once, before the tick's PreStep makes its
+		// character. Before M62 IsGrounded, GetGroundNormal and Move raised "has no character"; now the controller answers as a
+		// character in the air and the character's first update, in the same tick, takes the move.
+		TEST_CASE("PhysicsBindings: a CharacterController added in OnFixedUpdate reads IsGrounded false and takes Move in the same callback instead of raising")
+		{
+			constexpr std::string_view MountSource = R"(
+local Mount = {}
+function Mount:OnFixedUpdate()
+	if Time.GetTick() ~= 3 then
+		return
+	end
+	self.Entity:AddComponent("CharacterController")
+	local controller = self.Entity.CharacterController
+	assert(controller:IsGrounded() == false, "in the air")
+	assert(controller:GetGroundNormal() == vector.create(0, 1, 0), "the up normal")
+	assert(controller:GetVelocity() == vector.zero, "no velocity")
+	assert(controller:GetGroundCollider() == nil and controller:GetRideBody() == nil, "no ground, no ride")
+	assert(not controller:IsSqueezed(), "not squeezed")
+	controller:Move(vector.create(2, 0, 0))
+end
+return Script.Define("Mount", Mount)
+)";
+			Test::ScriptTestFixture fixture;
+			const AssetHandle mount(0x620d0001);
+			REQUIRE(fixture.AddScript(mount, "Assets/Scripts/Mount.luau", std::string(MountSource)));
+			Scene& scene = fixture.GetScene();
+			static_cast<void>(Test::AddGround(scene));
+			Entity rider = scene.CreateEntity("Rider");
+			rider.Patch<TransformComponent>([](TransformComponent& transform)
+			{
+				transform.Translation = glm::vec3(0.0f, 0.05f, 0.0f);
+			});
+			ScriptSlot slot{};
+			slot.Script.SetHandle(mount);
+			rider.AddComponent<ScriptComponent>(ScriptComponent{ { slot } });
+			PlaySessionSpecification specification{};
+			specification.Registry = &fixture.GetTypes();
+			specification.Assets = &fixture.GetAssetManager();
+			specification.ScriptSchemas = fixture.GetSchemaSnapshot();
+			specification.Seed = 62;
+			Result<Scope<PlaySession>> session = PlaySession::CreateFromScene(specification, scene);
+			REQUIRE_MESSAGE(session.has_value(), session.error().ToString());
+			Test::RunTicks(**session, 4);
+			const auto& errors = (*session)->GetScriptErrors().GetErrors();
+			CHECK_MESSAGE(errors.empty(), (errors.empty() ? std::string() : errors.front().Message));
+			const Result<PhysicsCharacterState> state = (*session)->GetPhysics().GetCharacterState(Test::GetEntityId((*session)->GetScene(), "/Rider"));
+			REQUIRE_MESSAGE(state.has_value(), state.error().ToString());
+			CHECK(state->Velocity.x == doctest::Approx(2.0f));
 		}
 	}
 

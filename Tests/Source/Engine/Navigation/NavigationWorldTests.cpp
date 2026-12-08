@@ -368,6 +368,8 @@ namespace Engine {
 			const std::optional<NavigationPath> path = world->FindPath(Small, glm::vec3(-6.0f, 0.0f, 0.0f), islandTop, AnyCorners);
 			REQUIRE(path.has_value());
 			CHECK_FALSE(path->Complete);
+			// M62: an unreachable goal is not a cut search.
+			CHECK_FALSE(path->Cut);
 			const glm::vec3 end = path->Corners.back();
 			CHECK(std::abs(end.y) < 0.3f);
 			// The floor's point closest to the island: beside its footprint, at the agent's clearance.
@@ -388,6 +390,9 @@ namespace Engine {
 			REQUIRE(cut->Corners.size() == 2);
 			CHECK(cut->Corners[0] == full->Corners[0]);
 			CHECK(cut->Corners[1] == full->Corners[1]);
+			// M62 (Docs/Decisions/0083-m62-wildlife-crowds.md decision 3E): the cut path says so; the full one does not.
+			CHECK(cut->Cut);
+			CHECK_FALSE(full->Cut);
 		}
 
 		// The review of W30.2: Detour reports a full corner buffer even when the corner that filled it is the goal.

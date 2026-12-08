@@ -6,6 +6,9 @@
 #include "Engine/Reflection/ValidationContext.h"
 
 #include <array>
+#include <cstdint>
+#include <functional>
+#include <optional>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -36,13 +39,33 @@ namespace Engine {
 	// are checked as it places them and reported on their anchors (the merge review of phase 9's landing, finding 1).
 	inline constexpr std::string_view NavLinkInvalidCode = "NAV_LINK_INVALID";
 	inline constexpr std::array<std::string_view, 1> NavLinkDiagnosticCodes = { NavLinkInvalidCode };
+	// M62 (Docs/Decisions/0083-m62-wildlife-crowds.md decision 3G; ADR 0060's phase 11 ledger: appended after M54's codes in both of
+	// ProjectValidator.cpp's tables, the first of phase 11's, an array of its own). Warning, not fixable: a NavAgent the
+	// NavigationAgents phase cannot move as it says (FindNavigationSceneIssues).
+	inline constexpr std::string_view NavAgentInvalidCode = "NAV_AGENT_INVALID";
+	inline constexpr std::array<std::string_view, 1> NavAgentDiagnosticCodes = { NavAgentInvalidCode };
+
+	// M62: what an island's agents need of the worlds that name it (ADR 0079 decision 1 item 2): a Navigation component the
+	// bake reads, or one holding a named agent type.
+	enum class NavAgentWorldNeed : uint8_t
+	{
+		Navigation,
+		AgentType
+	};
+
+	// M62: how NAV_AGENT_INVALID checks an island's agents, which walk the mesh of the world that places the island: nullopt
+	// when the worlds that name it meet `need` (for AgentType, holding `agentType`), else how they lack it, which the finding's
+	// message appends.
+	using NavAgentWorldCheck = std::function<std::optional<std::string>(NavAgentWorldNeed need, std::string_view agentType)>;
 
 	// One navigation validation finding.
 	struct NavigationSceneIssue
 	{
-		std::string Code{}; // NavMeshNotBakedCode, NavMeshStaleCode or NavLinkInvalidCode
+		std::string Code{}; // NavMeshNotBakedCode, NavMeshStaleCode, NavLinkInvalidCode or NavAgentInvalidCode
 		DiagnosticSeverity Severity = DiagnosticSeverity::Warning;
-		UUID Entity{}; // the Navigation component's entity (for NAV_LINK_INVALID the NavLink's, or an island's link's anchor)
+		// The Navigation component's entity (for NAV_LINK_INVALID the NavLink's, or an island's link's anchor; for
+		// NAV_AGENT_INVALID the NavAgent's)
+		UUID Entity{};
 		std::string Component = "Navigation";
 		std::string Field = "NavMesh";
 		std::string Message{};
@@ -70,8 +93,15 @@ namespace Engine {
 	// canonical order of the anchors and then of each island, against the world's Navigation and mesh: each on its anchor
 	// (Component SubScene, Field Scene), the message naming the island's scene and the link's path in it. The islands are
 	// placed once for the staleness check and the links; a placement that fails leaves the islands' links unchecked
-	// (NAV_MESH_STALE names it when the mesh loads). Loads the mesh, the islands and the colliders' meshes and heightfields;
-	// main thread.
-	[[nodiscard]] std::vector<NavigationSceneIssue> FindNavigationSceneIssues(const Scene& scene, AssetManager& assets, const PhysicsLayerTable* layers);
+	// (NAV_MESH_STALE names it when the mesh loads). Then (M62) NAV_AGENT_INVALID for each NavAgent of an effectively enabled
+	// entity, in canonical order, whether or not the scene holds a Navigation component, the first of: an Engine agent in a
+	// scene without that Navigation component (Field Move); an AgentType it lacks (Field AgentType, with the names close to
+	// it); a Character agent without a CharacterController (Field Move), which the phase leaves out; an Engine agent whose
+	// Transform the physics writes, a CharacterController or a Dynamic RigidBody's (Field Move); a NavObstacle on its entity,
+	// which the crowd leaves out (Component NavObstacle, no field). With `islandWorlds` (an island: a scene that worlds name)
+	// the first two ask it instead of the scene's own Navigation, so an island without one reports nothing for it. Loads the
+	// mesh, the islands and the colliders' meshes and heightfields; main thread.
+	[[nodiscard]] std::vector<NavigationSceneIssue> FindNavigationSceneIssues(const Scene& scene, AssetManager& assets, const PhysicsLayerTable* layers,
+		const NavAgentWorldCheck& islandWorlds = {});
 
 }

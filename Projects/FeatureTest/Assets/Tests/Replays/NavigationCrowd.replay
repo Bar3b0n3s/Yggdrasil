@@ -1,0 +1,977 @@
+{
+	"Format": "Replay",
+	"Version": 5,
+	"Scene": {
+		"Handle": "9df3f6b553a17fb8",
+		"Path": "Assets/Scenes/NavigationCrowd.scene"
+	},
+	"Parameters": {},
+	"Seed": 1414,
+	"FixedHz": 64,
+	"EngineVersion": "0.11.0",
+	"Config": "Editor",
+	"SaveData": {},
+	"Locale": "fr-CA",
+	"Fingerprint": {
+		"Entities": [
+			{
+				"Id": "0571e48de2ebc64c",
+				"Path": "/Crabs/Crab19",
+				"Hash": "a2c728e10ad09ff9",
+				"Components": {
+					"Transform": "0aeeeb7053f559c2",
+					"MeshRenderer": "f433c3ab9a1171d2",
+					"Script": "096398d83e3ffad6",
+					"NavAgent": "06022bd5d1d584f1"
+				}
+			},
+			{
+				"Id": "059d849c673ecfaf",
+				"Path": "/Crabs/Crab17",
+				"Hash": "ad024ceb7fe3ac7e",
+				"Components": {
+					"Transform": "df402ef25865bed2",
+					"MeshRenderer": "f433c3ab9a1171d2",
+					"Script": "096398d83e3ffad6",
+					"NavAgent": "06022bd5d1d584f1"
+				}
+			},
+			{
+				"Id": "0c5ec5463626f9b3",
+				"Path": "/Crabs/Crab16",
+				"Hash": "6f4e8940fc5e4da9",
+				"Components": {
+					"Transform": "e3b8752517e6bbeb",
+					"MeshRenderer": "f433c3ab9a1171d2",
+					"Script": "096398d83e3ffad6",
+					"NavAgent": "06022bd5d1d584f1"
+				}
+			},
+			{
+				"Id": "164997190621865f",
+				"Path": "/Crabs/Crab36",
+				"Hash": "e96cc35210d60fbe",
+				"Components": {
+					"Transform": "53f359f32dd18f51",
+					"MeshRenderer": "f433c3ab9a1171d2",
+					"Script": "096398d83e3ffad6",
+					"NavAgent": "06022bd5d1d584f1"
+				}
+			},
+			{
+				"Id": "1c4f565e2d9b176f",
+				"Path": "/Crabs/Crab47",
+				"Hash": "9eda7308cd6a13a5",
+				"Components": {
+					"Transform": "1227c3d6f3a23750",
+					"MeshRenderer": "f433c3ab9a1171d2",
+					"Script": "096398d83e3ffad6",
+					"NavAgent": "06022bd5d1d584f1"
+				}
+			},
+			{
+				"Id": "1daa27c4481c6c40",
+				"Path": "/Crabs/Crab58",
+				"Hash": "dd77bbaf54968bfa",
+				"Components": {
+					"Transform": "97cfed42a8b7ac61",
+					"MeshRenderer": "f433c3ab9a1171d2",
+					"Script": "096398d83e3ffad6",
+					"NavAgent": "06022bd5d1d584f1"
+				}
+			},
+			{
+				"Id": "1e5a1d0785997210",
+				"Path": "/Crabs/Crab56",
+				"Hash": "61b3fc6fa0a37e9d",
+				"Components": {
+					"Transform": "9c07f22ac16ba62a",
+					"MeshRenderer": "f433c3ab9a1171d2",
+					"Script": "096398d83e3ffad6",
+					"NavAgent": "06022bd5d1d584f1"
+				}
+			},
+			{
+				"Id": "1fe2d0a9a8fc90a7",
+				"Path": "/Crabs/Crab31",
+				"Hash": "00729faae848a94a",
+				"Components": {
+					"Transform": "222798d071241226",
+					"MeshRenderer": "f433c3ab9a1171d2",
+					"Script": "096398d83e3ffad6",
+					"NavAgent": "06022bd5d1d584f1"
+				}
+			},
+			{
+				"Id": "202b83a4f40960d3",
+				"Path": "/Tide",
+				"Hash": "d8b7c341f6688737",
+				"Components": {
+					"Transform": "dde177dbdc640a0e",
+					"NavModifier": "923642d852f0c358"
+				}
+			},
+			{
+				"Id": "23a531885dcbe5de",
+				"Path": "/Crabs/Crab34",
+				"Hash": "adefb7be1ad99b6f",
+				"Components": {
+					"Transform": "876776dc38d77619",
+					"MeshRenderer": "f433c3ab9a1171d2",
+					"Script": "096398d83e3ffad6",
+					"NavAgent": "06022bd5d1d584f1"
+				}
+			},
+			{
+				"Id": "2690a770c27e77bf",
+				"Path": "/Crabs/Crab55",
+				"Hash": "1d162ad058394529",
+				"Components": {
+					"Transform": "2a1d4dba21d2d772",
+					"MeshRenderer": "f433c3ab9a1171d2",
+					"Script": "096398d83e3ffad6",
+					"NavAgent": "06022bd5d1d584f1"
+				}
+			},
+			{
+				"Id": "28a48aa870b48148",
+				"Path": "/Crabs/Crab25",
+				"Hash": "9b3f05a930bfa108",
+				"Components": {
+					"Transform": "a721c93b95eb03ee",
+					"MeshRenderer": "f433c3ab9a1171d2",
+					"Script": "096398d83e3ffad6",
+					"NavAgent": "06022bd5d1d584f1"
+				}
+			},
+			{
+				"Id": "2c603470df84a022",
+				"Path": "/Crabs/Crab27",
+				"Hash": "9adde08beea126e0",
+				"Components": {
+					"Transform": "ddbe27599c36002e",
+					"MeshRenderer": "f433c3ab9a1171d2",
+					"Script": "096398d83e3ffad6",
+					"NavAgent": "06022bd5d1d584f1"
+				}
+			},
+			{
+				"Id": "350f144aace34fa5",
+				"Path": "/Herd/Kid/Body",
+				"Hash": "947db1282b48ea06",
+				"Components": {
+					"Transform": "9e2521196a7108e1",
+					"MeshRenderer": "f3111dc3c6cae010"
+				}
+			},
+			{
+				"Id": "3b5254b55b190bf6",
+				"Path": "/Herd/Nanny",
+				"Hash": "6d4b33f0cc33b2f2",
+				"Components": {
+					"Transform": "b30d699856450148",
+					"CharacterController": "77218c5a208c8772",
+					"Script": "8591302f9147fac0",
+					"NavAgent": "fa0907ff8a6bffd8"
+				}
+			},
+			{
+				"Id": "3c7e1333d5f45d9f",
+				"Path": "/Crabs/Crab02",
+				"Hash": "d08cb63c957956f6",
+				"Components": {
+					"Transform": "2cf48b385f99eea9",
+					"MeshRenderer": "f433c3ab9a1171d2",
+					"Script": "096398d83e3ffad6",
+					"NavAgent": "06022bd5d1d584f1"
+				}
+			},
+			{
+				"Id": "3d93d9ae3c5652aa",
+				"Path": "/Herd/Kid",
+				"Hash": "32335bffad0da126",
+				"Components": {
+					"Transform": "f549961d481c77f4",
+					"CharacterController": "77218c5a208c8772",
+					"Script": "ef59f3ad39b9094f",
+					"NavAgent": "fa0907ff8a6bffd8"
+				}
+			},
+			{
+				"Id": "3ee09355e6ded522",
+				"Path": "/Crabs/Crab48",
+				"Hash": "04c5937ea6230c72",
+				"Components": {
+					"Transform": "c3e05bc91ce1784d",
+					"MeshRenderer": "f433c3ab9a1171d2",
+					"Script": "096398d83e3ffad6",
+					"NavAgent": "06022bd5d1d584f1"
+				}
+			},
+			{
+				"Id": "448873bf8aa84be8",
+				"Path": "/Crabs/Crab54",
+				"Hash": "ef2760f8df295c0e",
+				"Components": {
+					"Transform": "b89b7b9814c31d73",
+					"MeshRenderer": "f433c3ab9a1171d2",
+					"Script": "096398d83e3ffad6",
+					"NavAgent": "06022bd5d1d584f1"
+				}
+			},
+			{
+				"Id": "4eee3e071cd3e4cd",
+				"Path": "/Stray",
+				"Hash": "84b49b33e21d3e61",
+				"Components": {
+					"Transform": "a9ca1729636ab83c",
+					"MeshRenderer": "f433c3ab9a1171d2",
+					"NavAgent": "f132034ddde94a65"
+				}
+			},
+			{
+				"Id": "54edcd90b7bdecb1",
+				"Path": "/Crabs/Crab23",
+				"Hash": "558b8a06bb728246",
+				"Components": {
+					"Transform": "aecc55eaa15a1ef5",
+					"MeshRenderer": "f433c3ab9a1171d2",
+					"Script": "096398d83e3ffad6",
+					"NavAgent": "06022bd5d1d584f1"
+				}
+			},
+			{
+				"Id": "54f47511f811198e",
+				"Path": "/Crabs/Crab43",
+				"Hash": "9d974bcb103cd407",
+				"Components": {
+					"Transform": "167a6a27699f7b23",
+					"MeshRenderer": "f433c3ab9a1171d2",
+					"Script": "096398d83e3ffad6",
+					"NavAgent": "06022bd5d1d584f1"
+				}
+			},
+			{
+				"Id": "57c2dd9f61b447dd",
+				"Path": "/Crabs/Crab35",
+				"Hash": "6931dcbbe736d5e0",
+				"Components": {
+					"Transform": "0221e3b8f6e5bf72",
+					"MeshRenderer": "f433c3ab9a1171d2",
+					"Script": "096398d83e3ffad6",
+					"NavAgent": "06022bd5d1d584f1"
+				}
+			},
+			{
+				"Id": "586488bdc632247c",
+				"Path": "/Herd/Nanny/Body",
+				"Hash": "f1101b0cca839fe5",
+				"Components": {
+					"Transform": "9e2521196a7108e1",
+					"MeshRenderer": "f3111dc3c6cae010"
+				}
+			},
+			{
+				"Id": "5c28a72af323734d",
+				"Path": "/Crabs/Crab46",
+				"Hash": "927f0a2682fe58c9",
+				"Components": {
+					"Transform": "ff459594d73f41b5",
+					"MeshRenderer": "f433c3ab9a1171d2",
+					"Script": "096398d83e3ffad6",
+					"NavAgent": "06022bd5d1d584f1"
+				}
+			},
+			{
+				"Id": "5e1ce656a4bbf9e7",
+				"Path": "/Sun",
+				"Hash": "4644021ddcca8e6a",
+				"Components": {
+					"Transform": "277ec5c0817bbe09",
+					"DirectionalLight": "8121abd1da7e7bfd"
+				}
+			},
+			{
+				"Id": "67e0dae4d2faedeb",
+				"Path": "/Crabs/Crab37",
+				"Hash": "f36839d9e839205f",
+				"Components": {
+					"Transform": "ac4ef89dda65e825",
+					"MeshRenderer": "f433c3ab9a1171d2",
+					"Script": "096398d83e3ffad6",
+					"NavAgent": "06022bd5d1d584f1"
+				}
+			},
+			{
+				"Id": "6bbb02885183a737",
+				"Path": "/Strand",
+				"Hash": "941fe088053e208e",
+				"Components": {
+					"Transform": "7fa2b5faa6f79fe3",
+					"MeshRenderer": "f3111dc3c6cae010",
+					"BoxCollider": "5c8184944c7a623b"
+				}
+			},
+			{
+				"Id": "6bc990e7dfc32e23",
+				"Path": "/Crabs/Crab04",
+				"Hash": "9731825caebbaa84",
+				"Components": {
+					"Transform": "2ae94056bf998de6",
+					"MeshRenderer": "f433c3ab9a1171d2",
+					"Script": "096398d83e3ffad6",
+					"NavAgent": "06022bd5d1d584f1"
+				}
+			},
+			{
+				"Id": "6fc3147f7bc933f2",
+				"Path": "/Crabs/Crab33",
+				"Hash": "c0197b969ec6123f",
+				"Components": {
+					"Transform": "bed7f6fdd48ca6f5",
+					"MeshRenderer": "f433c3ab9a1171d2",
+					"Script": "096398d83e3ffad6",
+					"NavAgent": "06022bd5d1d584f1"
+				}
+			},
+			{
+				"Id": "73dd9d1a25d3e708",
+				"Path": "/Cartographer/Body",
+				"Hash": "a1763d200266c015",
+				"Components": {
+					"Transform": "880554f1a345332e",
+					"MeshRenderer": "68e2f227aeb86fce"
+				}
+			},
+			{
+				"Id": "746cc218f970be05",
+				"Path": "/Crabs/Crab45",
+				"Hash": "f0cbf004f13ae7bb",
+				"Components": {
+					"Transform": "4b8435bda48d57bd",
+					"MeshRenderer": "f433c3ab9a1171d2",
+					"Script": "096398d83e3ffad6",
+					"NavAgent": "06022bd5d1d584f1"
+				}
+			},
+			{
+				"Id": "77508112ae159474",
+				"Path": "/Buggy",
+				"Hash": "b35231fbd69f42f7",
+				"Components": {
+					"Transform": "2d75724f5af64388",
+					"RigidBody": "a82696f074acc412",
+					"BoxCollider": "9f6917218787f1d8",
+					"NavObstacle": "5731e0726014596c"
+				}
+			},
+			{
+				"Id": "77de97b8606f336e",
+				"Path": "/Crabs/Crab01",
+				"Hash": "01a5ad76a9e51845",
+				"Components": {
+					"Transform": "5eacbe243d78939c",
+					"MeshRenderer": "f433c3ab9a1171d2",
+					"Script": "096398d83e3ffad6",
+					"NavAgent": "06022bd5d1d584f1"
+				}
+			},
+			{
+				"Id": "7a9b7ef63bc4c592",
+				"Path": "/Camera",
+				"Hash": "82bb6df02131e72b",
+				"Components": {
+					"Transform": "9a1060a44024c83d",
+					"Camera": "acad7483d77b066a"
+				}
+			},
+			{
+				"Id": "831c418677287f6b",
+				"Path": "/Crabs/Crab60",
+				"Hash": "cae4effa9e8f64ef",
+				"Components": {
+					"Transform": "4ea9fb8b63856fd8",
+					"MeshRenderer": "f433c3ab9a1171d2",
+					"Script": "096398d83e3ffad6",
+					"NavAgent": "06022bd5d1d584f1"
+				}
+			},
+			{
+				"Id": "83dbb4f226b2678d",
+				"Path": "/Navigation",
+				"Hash": "03a98c5ea77e851a",
+				"Components": {
+					"Transform": "82125f902860db21",
+					"Navigation": "26fd6677e1f7732d"
+				}
+			},
+			{
+				"Id": "84d2122345d4d72d",
+				"Path": "/Crabs/Crab15",
+				"Hash": "48d685e62a668ef2",
+				"Components": {
+					"Transform": "b6f75d41a9e2a387",
+					"MeshRenderer": "f433c3ab9a1171d2",
+					"Script": "096398d83e3ffad6",
+					"NavAgent": "06022bd5d1d584f1"
+				}
+			},
+			{
+				"Id": "86d49f90515aa79f",
+				"Path": "/Beach",
+				"Hash": "e723cba51ba25366",
+				"Components": {
+					"Transform": "92bab80b128afec9",
+					"MeshRenderer": "f3111dc3c6cae010",
+					"BoxCollider": "5c8184944c7a623b"
+				}
+			},
+			{
+				"Id": "8bfea373ca06a592",
+				"Path": "/Crabs/Crab53",
+				"Hash": "6e3cafef57248fc7",
+				"Components": {
+					"Transform": "4e8844231f12cfaa",
+					"MeshRenderer": "f433c3ab9a1171d2",
+					"Script": "096398d83e3ffad6",
+					"NavAgent": "06022bd5d1d584f1"
+				}
+			},
+			{
+				"Id": "8d74f51c9c11bcd0",
+				"Path": "/Crabs/Crab18",
+				"Hash": "195fd65462ee3006",
+				"Components": {
+					"Transform": "53439970cac25b99",
+					"MeshRenderer": "f433c3ab9a1171d2",
+					"Script": "096398d83e3ffad6",
+					"NavAgent": "06022bd5d1d584f1"
+				}
+			},
+			{
+				"Id": "8dbd922c03c025a7",
+				"Path": "/Crabs/Crab51",
+				"Hash": "8817ed0b54b1fcdc",
+				"Components": {
+					"Transform": "174bb541a0488ff6",
+					"MeshRenderer": "f433c3ab9a1171d2",
+					"Script": "096398d83e3ffad6",
+					"NavAgent": "06022bd5d1d584f1"
+				}
+			},
+			{
+				"Id": "8e62280f4c0cf447",
+				"Path": "/Crabs/Crab24",
+				"Hash": "79275f4ab30329c0",
+				"Components": {
+					"Transform": "9a6ffa923dd7a8c0",
+					"MeshRenderer": "f433c3ab9a1171d2",
+					"Script": "096398d83e3ffad6",
+					"NavAgent": "06022bd5d1d584f1"
+				}
+			},
+			{
+				"Id": "910344c30857cbfd",
+				"Path": "/Crabs/Crab08",
+				"Hash": "4a2b0599b8f3f10f",
+				"Components": {
+					"Transform": "5f9e962758c91247",
+					"MeshRenderer": "f433c3ab9a1171d2",
+					"Script": "096398d83e3ffad6",
+					"NavAgent": "06022bd5d1d584f1"
+				}
+			},
+			{
+				"Id": "97b46f6195ee8987",
+				"Path": "/Crabs/Crab59",
+				"Hash": "b143ca1c78723151",
+				"Components": {
+					"Transform": "424be4673fb4a460",
+					"MeshRenderer": "f433c3ab9a1171d2",
+					"Script": "096398d83e3ffad6",
+					"NavAgent": "06022bd5d1d584f1"
+				}
+			},
+			{
+				"Id": "98527613575a0c5a",
+				"Path": "/Crabs/Crab42",
+				"Hash": "03e093c47aef46bf",
+				"Components": {
+					"Transform": "c122021f2d1da79e",
+					"MeshRenderer": "f433c3ab9a1171d2",
+					"Script": "096398d83e3ffad6",
+					"NavAgent": "06022bd5d1d584f1"
+				}
+			},
+			{
+				"Id": "9e45d906206774ee",
+				"Path": "/Crabs/Crab11",
+				"Hash": "d00711557c63a262",
+				"Components": {
+					"Transform": "6869a01cbd78849a",
+					"MeshRenderer": "f433c3ab9a1171d2",
+					"Script": "096398d83e3ffad6",
+					"NavAgent": "06022bd5d1d584f1"
+				}
+			},
+			{
+				"Id": "a4db4ecc5610a7e6",
+				"Path": "/Buggy/Body",
+				"Hash": "8fcda5b13bd92586",
+				"Components": {
+					"Transform": "b9b057086542001d",
+					"MeshRenderer": "f3111dc3c6cae010"
+				}
+			},
+			{
+				"Id": "a95283b923ddeb79",
+				"Path": "/Crabs/Crab05",
+				"Hash": "9c90c3bac8f79943",
+				"Components": {
+					"Transform": "f282c19e8af6d845",
+					"MeshRenderer": "f433c3ab9a1171d2",
+					"Script": "096398d83e3ffad6",
+					"NavAgent": "06022bd5d1d584f1"
+				}
+			},
+			{
+				"Id": "ae7bf97d76d06e62",
+				"Path": "/Herd",
+				"Hash": "8739022915e2d055",
+				"Components": {
+					"Transform": "82125f902860db21"
+				}
+			},
+			{
+				"Id": "b19c18ffcfc8819e",
+				"Path": "/Crabs/Crab38",
+				"Hash": "a99c1f6eed69b2c2",
+				"Components": {
+					"Transform": "f2d937e371c62f1f",
+					"MeshRenderer": "f433c3ab9a1171d2",
+					"Script": "096398d83e3ffad6",
+					"NavAgent": "06022bd5d1d584f1"
+				}
+			},
+			{
+				"Id": "bea476a49f44d992",
+				"Path": "/Crabs/Crab39",
+				"Hash": "331cd787386d9c53",
+				"Components": {
+					"Transform": "abba101b40cccb37",
+					"MeshRenderer": "f433c3ab9a1171d2",
+					"Script": "096398d83e3ffad6",
+					"NavAgent": "06022bd5d1d584f1"
+				}
+			},
+			{
+				"Id": "c6f6272fe1f9e526",
+				"Path": "/Crabs/Crab32",
+				"Hash": "7e54b68814f6f6d8",
+				"Components": {
+					"Transform": "b729eec4bd8c7bae",
+					"MeshRenderer": "f433c3ab9a1171d2",
+					"Script": "096398d83e3ffad6",
+					"NavAgent": "06022bd5d1d584f1"
+				}
+			},
+			{
+				"Id": "c71cae841e0d96ca",
+				"Path": "/Crabs/Crab14",
+				"Hash": "1f031675281066de",
+				"Components": {
+					"Transform": "efdc934053b59302",
+					"MeshRenderer": "f433c3ab9a1171d2",
+					"Script": "096398d83e3ffad6",
+					"NavAgent": "06022bd5d1d584f1"
+				}
+			},
+			{
+				"Id": "c7c80e2e60423c61",
+				"Path": "/Crabs/Crab07",
+				"Hash": "b12fd2c63ec2e719",
+				"Components": {
+					"Transform": "656a6a4c28d07701",
+					"MeshRenderer": "f433c3ab9a1171d2",
+					"Script": "096398d83e3ffad6",
+					"NavAgent": "06022bd5d1d584f1"
+				}
+			},
+			{
+				"Id": "ce3cad7fed9f2358",
+				"Path": "/Crabs/Crab30",
+				"Hash": "63d6d925001e0b64",
+				"Components": {
+					"Transform": "876b86bb2a3a88b2",
+					"MeshRenderer": "f433c3ab9a1171d2",
+					"Script": "096398d83e3ffad6",
+					"NavAgent": "06022bd5d1d584f1"
+				}
+			},
+			{
+				"Id": "cf0a897ea419555e",
+				"Path": "/Crabs/Crab10",
+				"Hash": "c621cb0cc5c253ae",
+				"Components": {
+					"Transform": "ff8d337c3094e8c3",
+					"MeshRenderer": "f433c3ab9a1171d2",
+					"Script": "096398d83e3ffad6",
+					"NavAgent": "06022bd5d1d584f1"
+				}
+			},
+			{
+				"Id": "d0b52a34204cc652",
+				"Path": "/Crabs/Crab50",
+				"Hash": "1af731a06adce5f5",
+				"Components": {
+					"Transform": "8f8141ae37fdbba1",
+					"MeshRenderer": "f433c3ab9a1171d2",
+					"Script": "096398d83e3ffad6",
+					"NavAgent": "06022bd5d1d584f1"
+				}
+			},
+			{
+				"Id": "d2d483b4d2fa5ddc",
+				"Path": "/Crabs/Crab06",
+				"Hash": "bc8aef1110990ef9",
+				"Components": {
+					"Transform": "43865b3846381086",
+					"MeshRenderer": "f433c3ab9a1171d2",
+					"Script": "096398d83e3ffad6",
+					"NavAgent": "06022bd5d1d584f1"
+				}
+			},
+			{
+				"Id": "d8488711b113b545",
+				"Path": "/Herd/Goat",
+				"Hash": "35bd9c3777ded1bf",
+				"Components": {
+					"Transform": "3b17603f02e244f9",
+					"CharacterController": "77218c5a208c8772",
+					"Script": "9082641ff943efca",
+					"NavAgent": "fa0907ff8a6bffd8"
+				}
+			},
+			{
+				"Id": "da696972378efa2b",
+				"Path": "/Crabs/Crab09",
+				"Hash": "fbbdfddd25132a47",
+				"Components": {
+					"Transform": "2452c8accf3dee75",
+					"MeshRenderer": "f433c3ab9a1171d2",
+					"Script": "096398d83e3ffad6",
+					"NavAgent": "06022bd5d1d584f1"
+				}
+			},
+			{
+				"Id": "dad5e0bf55418a16",
+				"Path": "/Cartographer",
+				"Hash": "9539b8e7dc896cc7",
+				"Components": {
+					"Transform": "d1e922d2c7d342af",
+					"CharacterController": "60256b970282b417",
+					"Script": "0231ada2fe69e414",
+					"NavObstacle": "41f14d606b005080"
+				}
+			},
+			{
+				"Id": "e1569ff3ad831352",
+				"Path": "/Crabs/Crab03",
+				"Hash": "56306a965bec6330",
+				"Components": {
+					"Transform": "41daa14d2c3e1e67",
+					"MeshRenderer": "f433c3ab9a1171d2",
+					"Script": "096398d83e3ffad6",
+					"NavAgent": "06022bd5d1d584f1"
+				}
+			},
+			{
+				"Id": "e63a253dd8545e10",
+				"Path": "/Watcher",
+				"Hash": "ac8c307c5e1e2b00",
+				"Components": {
+					"Transform": "777a80cc31f9cf35",
+					"MeshRenderer": "3c3993d6f0e17791",
+					"NavAgent": "c9a38f700440a81e"
+				}
+			},
+			{
+				"Id": "e6ffe6e9b2a220b0",
+				"Path": "/Crabs/Crab21",
+				"Hash": "1af5b89203e6508e",
+				"Components": {
+					"Transform": "6185a3d463483507",
+					"MeshRenderer": "f433c3ab9a1171d2",
+					"Script": "096398d83e3ffad6",
+					"NavAgent": "06022bd5d1d584f1"
+				}
+			},
+			{
+				"Id": "e7468cacf4a8267b",
+				"Path": "/Crabs/Crab20",
+				"Hash": "ecf0c8d25bbed56e",
+				"Components": {
+					"Transform": "be11b1111043482e",
+					"MeshRenderer": "f433c3ab9a1171d2",
+					"Script": "096398d83e3ffad6",
+					"NavAgent": "06022bd5d1d584f1"
+				}
+			},
+			{
+				"Id": "e818d7e5fe13dbcf",
+				"Path": "/Crabs/Crab12",
+				"Hash": "91da101f207cf9f1",
+				"Components": {
+					"Transform": "bfbe6b96588ad9e7",
+					"MeshRenderer": "f433c3ab9a1171d2",
+					"Script": "096398d83e3ffad6",
+					"NavAgent": "06022bd5d1d584f1"
+				}
+			},
+			{
+				"Id": "ee18e928220e74a1",
+				"Path": "/Crabs/Crab28",
+				"Hash": "28c3825f4858753c",
+				"Components": {
+					"Transform": "34c63666f96c5666",
+					"MeshRenderer": "f433c3ab9a1171d2",
+					"Script": "096398d83e3ffad6",
+					"NavAgent": "06022bd5d1d584f1"
+				}
+			},
+			{
+				"Id": "efb4e3e253c00795",
+				"Path": "/Crabs/Crab44",
+				"Hash": "341c1902dfa876cb",
+				"Components": {
+					"Transform": "a4fd53bd337841df",
+					"MeshRenderer": "f433c3ab9a1171d2",
+					"Script": "096398d83e3ffad6",
+					"NavAgent": "06022bd5d1d584f1"
+				}
+			},
+			{
+				"Id": "f1200030b57de844",
+				"Path": "/Crabs/Crab40",
+				"Hash": "9b5dabc7332db1c1",
+				"Components": {
+					"Transform": "9c2fec93e8fe9897",
+					"MeshRenderer": "f433c3ab9a1171d2",
+					"Script": "096398d83e3ffad6",
+					"NavAgent": "06022bd5d1d584f1"
+				}
+			},
+			{
+				"Id": "f16ba6b37cae37db",
+				"Path": "/Crabs/Crab29",
+				"Hash": "2df6f3dfa6768684",
+				"Components": {
+					"Transform": "ec2304acd88b382c",
+					"MeshRenderer": "f433c3ab9a1171d2",
+					"Script": "096398d83e3ffad6",
+					"NavAgent": "06022bd5d1d584f1"
+				}
+			},
+			{
+				"Id": "f5b84513c68a6b91",
+				"Path": "/Crabs/Crab26",
+				"Hash": "5cc8b3a7e63e462e",
+				"Components": {
+					"Transform": "51d134275b3a60c9",
+					"MeshRenderer": "f433c3ab9a1171d2",
+					"Script": "096398d83e3ffad6",
+					"NavAgent": "06022bd5d1d584f1"
+				}
+			},
+			{
+				"Id": "f6ac7c4813a4b968",
+				"Path": "/Crabs/Crab49",
+				"Hash": "cd058327c6683d7a",
+				"Components": {
+					"Transform": "7a1fa70d33fe655b",
+					"MeshRenderer": "f433c3ab9a1171d2",
+					"Script": "096398d83e3ffad6",
+					"NavAgent": "06022bd5d1d584f1"
+				}
+			},
+			{
+				"Id": "f9dbd4af597be86c",
+				"Path": "/Crabs/Crab13",
+				"Hash": "5c3ba9bb6a32957a",
+				"Components": {
+					"Transform": "f4815d2de3c2ad11",
+					"MeshRenderer": "f433c3ab9a1171d2",
+					"Script": "096398d83e3ffad6",
+					"NavAgent": "06022bd5d1d584f1"
+				}
+			},
+			{
+				"Id": "fc5635054001a78c",
+				"Path": "/Crabs/Crab41",
+				"Hash": "6d8e14253d079cb1",
+				"Components": {
+					"Transform": "3149f6f5638498bb",
+					"MeshRenderer": "f433c3ab9a1171d2",
+					"Script": "096398d83e3ffad6",
+					"NavAgent": "06022bd5d1d584f1"
+				}
+			},
+			{
+				"Id": "fd80fbf77158df8c",
+				"Path": "/Crabs/Crab22",
+				"Hash": "5a6b34c79ed4fc92",
+				"Components": {
+					"Transform": "b7960a04cf14875b",
+					"MeshRenderer": "f433c3ab9a1171d2",
+					"Script": "096398d83e3ffad6",
+					"NavAgent": "06022bd5d1d584f1"
+				}
+			},
+			{
+				"Id": "fd8194a6d4af89ba",
+				"Path": "/Crabs/Crab57",
+				"Hash": "529f72cc4fd3b6fb",
+				"Components": {
+					"Transform": "1a02a0bbe2bba8b0",
+					"MeshRenderer": "f433c3ab9a1171d2",
+					"Script": "096398d83e3ffad6",
+					"NavAgent": "06022bd5d1d584f1"
+				}
+			},
+			{
+				"Id": "fdcfb048535ee1ba",
+				"Path": "/Crabs/Crab52",
+				"Hash": "cdf7b7448016cdd3",
+				"Components": {
+					"Transform": "fb843bc9a1b7c725",
+					"MeshRenderer": "f433c3ab9a1171d2",
+					"Script": "096398d83e3ffad6",
+					"NavAgent": "06022bd5d1d584f1"
+				}
+			},
+			{
+				"Id": "ff11ad14aa5771a9",
+				"Path": "/Crabs",
+				"Hash": "9fd762d15a7dcbe5",
+				"Components": {
+					"Transform": "82125f902860db21"
+				}
+			},
+			{
+				"Id": "ffb94b199f113ab5",
+				"Path": "/Herd/Goat/Body",
+				"Hash": "f34c768442221a50",
+				"Components": {
+					"Transform": "9e2521196a7108e1",
+					"MeshRenderer": "f3111dc3c6cae010"
+				}
+			}
+		],
+		"Assets": [
+			{
+				"Handle": "0027426bb46c1fb1",
+				"Path": "Assets/Scripts/NavigationCrowd/HerdGoat.luau",
+				"Type": "Script",
+				"Hash": "c4bbd279b4d3a2b4"
+			},
+			{
+				"Handle": "7412b8b27afa0b2b",
+				"Path": "Assets/Navigation/Scenes/NavigationCrowd.navmesh",
+				"Type": "NavMesh",
+				"Hash": "44177b09a01cd741"
+			},
+			{
+				"Handle": "9ca69d18dff09023",
+				"Path": "Assets/Scripts/NavigationCrowd/Cartographer.luau",
+				"Type": "Script",
+				"Hash": "1a0b8c348babab29"
+			},
+			{
+				"Handle": "e1aebc1404cec487",
+				"Path": "Assets/Scripts/NavigationCrowd/CrabFlee.luau",
+				"Type": "Script",
+				"Hash": "077f352c7f4a9067"
+			}
+		]
+	},
+	"Events": [
+		{
+			"Tick": 11,
+			"Type": "Action",
+			"Name": "MoveX",
+			"Value": 1
+		},
+		{
+			"Tick": 411,
+			"Type": "Action",
+			"Name": "MoveY",
+			"Value": 1
+		},
+		{
+			"Tick": 471,
+			"Type": "Action",
+			"Name": "MoveX",
+			"Value": 0
+		},
+		{
+			"Tick": 471,
+			"Type": "Action",
+			"Name": "MoveY",
+			"Value": 0
+		}
+	],
+	"Expect": [
+		{
+			"Tick": 690,
+			"Luau": "local cartographer = Scene.FindByPath(\"/Cartographer\").Transform.WorldPosition\nlocal herd = Scene.FindByPath(\"/Herd/Goat\"):GetScript(\"HerdGoat\")\nlocal scattered = 0\nfor index = 1, 60 do\n\tlocal crab = Scene.FindByPath(string.format(\"/Crabs/Crab%02d\", index)).Transform.WorldPosition\n\tif math.abs(crab.x) > 3.25 or math.abs(crab.z) > 5.45 then\n\t\tscattered += 1\n\tend\nend\nreturn cartographer.x > 4 and herd.Arrived and scattered >= 10"
+		}
+	],
+	"Checkpoints": [
+		{
+			"Tick": 60,
+			"StateHash": "585dece581fcbeaa"
+		},
+		{
+			"Tick": 120,
+			"StateHash": "cfcd3b8f9dc6a179"
+		},
+		{
+			"Tick": 180,
+			"StateHash": "fbed399a10062f6e"
+		},
+		{
+			"Tick": 240,
+			"StateHash": "844fca24ed569ae4"
+		},
+		{
+			"Tick": 300,
+			"StateHash": "34f8f5c9345f1ec8"
+		},
+		{
+			"Tick": 360,
+			"StateHash": "0d903a8fba980622"
+		},
+		{
+			"Tick": 420,
+			"StateHash": "0c62c8991fd63a2f"
+		},
+		{
+			"Tick": 480,
+			"StateHash": "03292e2370c6d50d"
+		},
+		{
+			"Tick": 540,
+			"StateHash": "f95f7095035d0731"
+		},
+		{
+			"Tick": 600,
+			"StateHash": "9b0048d0442a3311"
+		},
+		{
+			"Tick": 660,
+			"StateHash": "d7a311f012dfe192"
+		}
+	],
+	"FinalTick": 701,
+	"FinalStateHash": "82238a4f773590fa"
+}

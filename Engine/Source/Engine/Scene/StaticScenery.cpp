@@ -4,6 +4,7 @@
 #include "Engine/Scene/Components/AnimatorComponent.h"
 #include "Engine/Scene/Components/BoneAttachmentComponent.h"
 #include "Engine/Scene/Components/CharacterControllerComponent.h"
+#include "Engine/Scene/Components/NavAgentComponent.h"
 #include "Engine/Scene/Components/RelationshipComponent.h"
 #include "Engine/Scene/Components/RigidBodyComponent.h"
 #include "Engine/Scene/Components/RuntimeComponents.h"
@@ -38,6 +39,11 @@ namespace Engine {
 			// wheel's suspension, steer and spin to its Transform every tick the wheel moves.
 			if (entity.HasComponent<VehicleWheelComponent>())
 				return std::pair<std::string_view, std::string_view>{ "VehicleWheel", "" };
+			// M62 (Docs/Decisions/0083-m62-wildlife-crowds.md, the W62.1 review's finding 5; ADR 0060's phase 11 ledger): the
+			// NavigationAgents phase places an Engine NavAgent on its mesh every tick it walks (a Character agent moves through
+			// its CharacterController, listed above).
+			if (const NavAgentComponent* agent = entity.TryGetComponent<NavAgentComponent>(); agent != nullptr && agent->Move == NavAgentMove::Engine)
+				return std::pair<std::string_view, std::string_view>{ "NavAgent", "Move" };
 			return std::nullopt;
 		}
 

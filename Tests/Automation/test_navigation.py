@@ -6,7 +6,10 @@ and a scene without a Navigation component are refused; a play session's scripts
 Navigation namespace; and the navigation view (viewport.setOptions navMesh, viewport.screenshot annotate.navMesh) draws
 the mesh's polygon edges. M51 (Docs/Decisions/0070-m51-tiled-navigation.md decisions 3D to 3G): navigation.bake reports
 each agent type's tiles and links and the NavLinks it could not join, and Navigation.FindPath reports the links a path
-crosses. W51.4 (decision 3C, at M51's merge over M50): a world's bake gathers its SubScene islands."""
+crosses. W51.4 (decision 3C, at M51's merge over M50): a world's bake gathers its SubScene islands. M62
+(Docs/Decisions/0083-m62-wildlife-crowds.md decision 3K): NavAgents and a NavObstacle made through edit.batch avoid
+each other in a lockstep play, entity.get reads each agent's Velocity, project.validate reports NAV_AGENT_INVALID, and
+the navigation view draws the agents and the obstacle."""
 
 from __future__ import annotations
 
@@ -284,6 +287,101 @@ class NavigationWorldTests(AutomationTestCase):
         client.call("project.refreshAssets")
         client.call("scene.activate", {"scene": open_scene_id(client, WORLD)})
         self.assertEqual(navigation_codes(client), ["NAV_MESH_STALE"])
+
+
+def build_crowd(client: engine_client.EngineClient) -> None:
+    """M62: a 40 m floor baked for one agent type, then through one edit.batch two agents walking head-on along X (a
+    little apart along Z), a Report heron and a parked box obstacle, both off the agents' line."""
+    client.call("entity.create", {"name": "Floor", "components": {
+        "Transform": {"Translation": [0, -0.5, 0]}, "BoxCollider": {"HalfExtents": [20, 0.5, 20]}}})
+    client.call("entity.create", {"name": "Navigation", "components": {"Navigation": {"AgentTypes": [
+        {"Name": "Goat", "Radius": 0.35, "Height": 1.2, "MaxSlope": 42, "MaxStep": 0.4}]}}})
+    client.call("scene.save")
+    client.call("navigation.bake")
+    agent = {"MaxSpeed": 2.5, "MaxAcceleration": 50}
+    client.call("edit.batch", {"label": "Crowd", "ops": [
+        {"method": "entity.create", "params": {"name": "West", "components": {
+            "Transform": {"Translation": [-6, 0, 0]}, "NavAgent": {**agent, "DesiredVelocity": [2, 0, 0]}}}},
+        {"method": "entity.create", "params": {"name": "East", "components": {
+            "Transform": {"Translation": [6, 0, 0.05]}, "NavAgent": {**agent, "DesiredVelocity": [-2, 0, 0]}}}},
+        {"method": "entity.create", "params": {"name": "Heron", "components": {
+            "Transform": {"Translation": [0, 0, 8]},
+            "NavAgent": {**agent, "DesiredVelocity": [0, 0, 1], "Move": "Report"}}}},
+        {"method": "entity.create", "params": {"name": "Buggy", "components": {
+            "Transform": {"Translation": [0, 0.75, -9]},
+            "NavObstacle": {"Shape": "Box", "HalfExtents": [1, 0.75, 2]}}}},
+    ]})
+    client.call("scene.save")
+
+
+class NavigationCrowdTests(AutomationTestCase):
+    def test_two_head_on_agents_pass_without_overlapping_and_report_their_velocity(self) -> None:
+        # M62 (Docs/Decisions/0083-m62-wildlife-crowds.md decision 3K): agents and an obstacle through edit.batch; in a
+        # lockstep play two head-on agents pass each other, their centres never closer than the sum of their radii (the
+        # agent type's 0.35 m each) at any tick, entity.get reads each one's Velocity (read only: entity.update refuses
+        # it), and the Report heron's Velocity is its desired one while it stands.
+        client, _ = self.open_editor_with_scene()
+        build_crowd(client)
+        built = client.call("entity.get", {"entity": "/West", "components": ["NavAgent"]})["entity"]["components"]
+        self.assertEqual((built["NavAgent"]["Move"], built["NavAgent"]["Velocity"]), ("Engine", [0, 0, 0]))
+        client.call("play.start", {"lockstep": True})
+        positions = ("local west = Scene.FindByName('West').Transform.WorldPosition "
+                     "local east = Scene.FindByName('East').Transform.WorldPosition "
+                     "return {west.x, west.z, east.x, east.z}")
+        closest = 1e9
+        for _ in range(480):
+            client.call("play.step", {"ticks": 1})
+            west_x, west_z, east_x, east_z = client.call("script.eval", {"context": "play", "code": positions})["value"]
+            closest = min(closest, ((west_x - east_x) ** 2 + (west_z - east_z) ** 2) ** 0.5)
+        self.assertGreaterEqual(closest, 0.7 - 1e-3)
+
+        def read(path: str) -> dict:
+            return client.call("entity.get", {"entity": path, "target": "play"})["entity"]["components"]
+
+        west = read("/West")
+        self.assertGreater(west["Transform"]["Translation"][0], 6.0)
+        self.assertLess(read("/East")["Transform"]["Translation"][0], -6.0)
+        self.assertAlmostEqual(west["NavAgent"]["Velocity"][0], 2.0, places=3)
+        self.assertAlmostEqual(west["NavAgent"]["Velocity"][2], 0.0, places=3)
+        heron = read("/Heron")
+        self.assertAlmostEqual(heron["NavAgent"]["Velocity"][2], 1.0, places=3)
+        self.assertEqual(heron["Transform"]["Translation"], [0, 0, 8])
+        with self.assertRaises(engine_client.EngineError):
+            client.call("entity.update", {"entity": "/West", "target": "play",
+                                          "components": {"NavAgent": {"Velocity": [0, 0, 0]}}})
+        client.call("play.stop")
+
+    def test_project_validate_reports_a_misconfigured_agent(self) -> None:
+        # M62 decision 3G: a Character agent without a CharacterController is NAV_AGENT_INVALID on its Move, a warning
+        # that is not fixable; with the controller it is not reported.
+        client, _ = self.open_editor_with_scene()
+        client.call("entity.create", {"name": "Goat", "components": {"NavAgent": {"Move": "Character"}}})
+        found = [diagnostic for diagnostic in client.call("project.validate")["diagnostics"]
+                 if diagnostic["code"] == "NAV_AGENT_INVALID"]
+        self.assertEqual(len(found), 1, found)
+        self.assertEqual((found[0]["component"], found[0]["field"]), ("NavAgent", "Move"))
+        self.assertFalse(found[0]["autoFixable"])
+        client.call("entity.update", {"entity": "/Goat", "components": {"CharacterController": {}}})
+        self.assertNotIn("NAV_AGENT_INVALID", navigation_codes(client))
+
+    def test_the_navigation_view_draws_the_crowd(self) -> None:
+        # M62 decision 3H: annotate.navMesh draws each agent's circle and velocity line and each obstacle's outline, so
+        # a capture with the crowd differs from one without it (the agents and the buggy destroyed: the same mesh), and
+        # the same capture twice gives the same image.
+        if not self.require_gpu():
+            return
+        client, _ = self.open_editor_with_scene(renderer="vulkan")
+        build_crowd(client)
+        client.call("entity.create", {"name": "Camera", "components": {
+            "Transform": {"Translation": [0, 24, 0.001], "EulerAngles": [-90, 0, 0]},
+            "Camera": {"Primary": True, "Clear": "Color", "ClearColor": [0, 0, 0]}}})
+        params = {"view": "game", "width": 160, "height": 120, "annotate": {"navMesh": True}}
+        crowded = Path(client.call("viewport.screenshot", params)["path"])
+        client.call("entity.destroy", {"entities": ["/West", "/East", "/Heron", "/Buggy"]})
+        empty = Path(client.call("viewport.screenshot", params)["path"])
+        repeated = Path(client.call("viewport.screenshot", params)["path"])
+        self.assertNotEqual(crowded.read_bytes(), empty.read_bytes())
+        self.assertEqual(repeated.read_bytes(), empty.read_bytes())
 
 
 if __name__ == "__main__":

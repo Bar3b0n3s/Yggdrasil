@@ -5,8 +5,11 @@
 #include "Engine/Asset/NavMeshData.h"
 #include "Engine/Core/Log.h"
 #include "Engine/Renderer/DebugDrawList.h"
+#include "Engine/Scene/Components/NavAgentComponent.h"
 #include "Engine/Scene/Components/NavLinkComponent.h"
+#include "Engine/Scene/Components/NavObstacleComponent.h"
 #include "Engine/Scene/Entity.h"
+#include "Engine/Scene/NavigationObstacles.h"
 #include "Engine/Scene/NavigationValidation.h"
 #include "Engine/Scene/Scene.h"
 #include "Engine/Scene/TransformSystem.h"
@@ -65,6 +68,93 @@ namespace Engine {
 			debug.AddLine(tip, tip + back + side, color);
 			debug.AddLine(tip, tip + back - side, color);
 			return NavigationDebugArcSegments + 2;
+		}
+
+		// M62: a circle of NavigationDebugCircleSegments lines of `radius` about `center` in XZ, lifted as the mesh's edges are.
+		// The unit circle's points are constants, so no trigonometry runs. Returns the lines appended.
+		static size_t AddCircle(DebugDrawList& debug, const glm::vec3& center, float radius, const glm::vec4& color)
+		{
+			// cos and sin of k x 22.5 degrees, k = 0 to 3; the rest by symmetry.
+			static constexpr std::array<float, 4> Cosines = { 1.0f, 0.92387953f, 0.70710678f, 0.38268343f };
+			const auto at = [&center, radius](uint32_t step)
+			{
+				const uint32_t quadrant = (step / 4) % 4;
+				const uint32_t within = step % 4;
+				const float cosine = Cosines[within];
+				const float sine = within == 0 ? 0.0f : Cosines[4 - within];
+				float x = cosine;
+				float z = sine;
+				for (uint32_t turn = 0; turn < quadrant; ++turn)
+				{
+					const float turned = -z;
+					z = x;
+					x = turned;
+				}
+				return center + glm::vec3(x * radius, NavigationDebugLift, z * radius);
+			};
+			for (uint32_t step = 0; step < NavigationDebugCircleSegments; ++step)
+				debug.AddLine(at(step), at(step + 1), color);
+			return NavigationDebugCircleSegments;
+		}
+
+		// M62: the agents and obstacles of `scene` (see AppendNavigationDebugDraw), `mesh` naming the agent types' radii.
+		static size_t AppendCrowd(const Scene& scene, const NavMeshData* mesh, DebugDrawList& debug)
+		{
+			if (scene.GetRegistry().view<NavAgentComponent>().empty() && scene.GetRegistry().view<NavObstacleComponent>().empty())
+				return 0;
+			size_t lines = 0;
+			scene.ForEachCanonical([mesh, &debug, &lines](ConstEntity entity)
+			{
+				if (!entity.IsActive())
+					return;
+				const glm::vec3 position = TransformSystem::GetWorldPosition(entity);
+				if (const NavAgentComponent* agent = entity.TryGetComponent<NavAgentComponent>())
+				{
+					// Its Radius, else its agent type's (the mesh's first for an empty AgentType), else the crowd's fallback for an agent
+					// type the mesh lacks, as the crowd solves it.
+					float radius = agent->Radius;
+					if (radius <= 0.0f && mesh != nullptr && !mesh->Agents.empty())
+					{
+						if (agent->AgentType.empty())
+							radius = mesh->Agents.front().Radius;
+						for (const NavMeshAgent& type : mesh->Agents)
+						{
+							if (type.Name == agent->AgentType)
+								radius = type.Radius;
+						}
+					}
+					if (radius <= 0.0f)
+						radius = NavAgentFallbackRadius;
+					lines += AddCircle(debug, position, radius, NavigationDebugAgentColor);
+					const glm::vec3 lift(0.0f, NavigationDebugLift, 0.0f);
+					debug.AddLine(position + lift, position + lift + glm::vec3(agent->Velocity.x, 0.0f, agent->Velocity.z), NavigationDebugAgentColor);
+					++lines;
+				}
+				if (entity.HasComponent<NavObstacleComponent>())
+				{
+					const std::optional<NavObstacleFootprint> footprint = GetNavObstacleFootprint(entity);
+					if (!footprint.has_value())
+						return;
+					if (footprint->Shape == NavObstacleShape::Cylinder)
+					{
+						lines += AddCircle(debug, footprint->Center, footprint->Radius, NavigationDebugObstacleColor);
+						return;
+					}
+					const glm::vec2 center(footprint->Center.x, footprint->Center.z);
+					const glm::vec2 alongX = footprint->AxisX * footprint->HalfExtents.x;
+					const glm::vec2 alongZ = footprint->AxisZ * footprint->HalfExtents.y;
+					const std::array<glm::vec2, 4> corners = { center - alongX - alongZ, center + alongX - alongZ, center + alongX + alongZ, center - alongX + alongZ };
+					const float height = footprint->Center.y + NavigationDebugLift;
+					for (size_t corner = 0; corner < corners.size(); ++corner)
+					{
+						const glm::vec2 from = corners[corner];
+						const glm::vec2 to = corners[(corner + 1) % corners.size()];
+						debug.AddLine(glm::vec3(from.x, height, from.y), glm::vec3(to.x, height, to.y), NavigationDebugObstacleColor);
+					}
+					lines += corners.size();
+				}
+			});
+			return lines;
 		}
 
 		// Each baked link of `mesh` as an arc in its agent type's colour.
@@ -164,6 +254,8 @@ namespace Engine {
 					NavigationDebugAuthoredLinkColor);
 			}
 		});
+		// M62: the crowd, after the links and before the polygon edges.
+		lines += Utils::AppendCrowd(scene, mesh.get(), debug);
 		if (mesh != nullptr)
 			lines += Utils::AppendMeshEdges(*mesh, debug);
 		const size_t dropped = debug.GetDroppedCount() - droppedBefore;
@@ -172,9 +264,9 @@ namespace Engine {
 		{
 			if (log != nullptr)
 				log->LoggedMesh = shown;
-			const std::string subject = shown.IsValid() ? std::format("navigation mesh '{}'", assets.GetReferencePath(shown)) : std::string("the scene's NavLinks");
+			const std::string subject = shown.IsValid() ? std::format("navigation mesh '{}'", assets.GetReferencePath(shown)) : std::string("the scene's NavLinks and crowd");
 			ENGINE_CORE_WARN("The navigation view left out {} of the {} line(s) of {} beyond the debug draw list's {} commands, the polygon edges after "
-							 "the links (an editor view logs it once per mesh)",
+							 "the links and the crowd (an editor view logs it once per mesh)",
 				dropped, lines, subject, DebugDrawList::MaxCommands);
 		}
 		return lines;

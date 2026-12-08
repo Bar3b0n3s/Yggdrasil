@@ -48,6 +48,7 @@
 #include "Engine/Scene/Components/CameraTargetComponent.h"
 #include "Engine/Scene/Components/DirectionalLightComponent.h"
 #include "Engine/Scene/Components/FoliageComponent.h"
+#include "Engine/Scene/Components/NavigationComponent.h"
 #include "Engine/Scene/Components/PointLightComponent.h"
 #include "Engine/Scene/Components/PrefabInstanceComponent.h"
 #include "Engine/Scene/Components/RigidBodyComponent.h"
@@ -299,6 +300,9 @@ namespace Engine {
 			// (TerrainLayerDiagnosticCodes).
 			TerrainLayerUnweightedCode,
 			TerrainSurfaceUnusedCode,
+			// M62 (Scene/NavigationValidation.h, Docs/Decisions/0083-m62-wildlife-crowds.md decision 3G), the first of phase 11's
+			// codes in train order (ADR 0060's phase 11 ledger), an array of its own (NavAgentDiagnosticCodes).
+			NavAgentInvalidCode,
 		};
 
 		// The documentation of every code, in ValidatorCodes order (M14, ADR 0022 decision 10): Docs/Reference/Validation.md, the
@@ -585,7 +589,8 @@ namespace Engine {
 				"faces +Z, the Plane +Y)." },
 			ValidationCodeInfo{ SceneStaticMovesCode, "Warning", false,
 				"A static entity (Static on it or on an ancestor's subtree) has a component that moves it every tick: a Dynamic or Kinematic "
-				"RigidBody, a CharacterController, a BoneAttachment, an Animator whose RootMotion is Apply or a VehicleWheel. It moves correctly, but "
+				"RigidBody, a CharacterController, a BoneAttachment, an Animator whose RootMotion is Apply, a VehicleWheel or a NavAgent whose Move is "
+				"Engine. It moves correctly, but "
 				"rebuilds its static cell each tick and renders without interpolation.",
 				"Move the moving entity out of the static subtree, or give it (or the root of its moving part) a Static with Scope NotStatic." },
 			ValidationCodeInfo{ PhysicsMassUnusedCode, "Warning", false,
@@ -699,6 +704,13 @@ namespace Engine {
 				"data texture, so the collider's cells carry no layers and the collider's surface applies everywhere.",
 				"Add a TerrainCollider to the Terrain's entity, or import its splat maps with Usage Linear and Compression None "
 				"(asset.setImportSettings)." },
+			ValidationCodeInfo{ NavAgentInvalidCode, "Warning", false,
+				"A NavAgent cannot move as its Move says: an Engine agent in a scene without a Navigation component (an island's: in a world that "
+				"names it without one), an AgentType the Navigation component lacks, a Character agent without a CharacterController (the crowd "
+				"leaves it out), an Engine agent whose Transform the physics writes (a CharacterController or a Dynamic RigidBody), or a "
+				"NavObstacle on the agent's entity (the crowd leaves the obstacle out).",
+				"Add and bake a Navigation component, name one of its agent types, add the CharacterController or set Move to the one that moves "
+				"the entity, or move the NavObstacle to another entity." },
 		};
 
 		// The code documentation lists exactly the codes, in order.
@@ -779,6 +791,10 @@ namespace Engine {
 			std::set<UUID> Waters{};       // the ids of its entities that hold a Water (a Buoyancy's Water resolves to one)
 			bool HasPrimaryCamera = false; // FindPrimaryCamera finds one: the view the placed island renders through
 			bool HasListener = false;      // SelectAudioListener finds one: what the placed island's spatial sources are heard from
+			// M62 (Docs/Decisions/0083-m62-wildlife-crowds.md decision 3G): the agent types of the Navigation component its bake reads
+			// (the first, in canonical order, on an effectively enabled entity), which the placed island's agents walk; nullopt
+			// without one.
+			std::optional<std::vector<std::string>> NavAgentTypes{};
 
 			[[nodiscard]] bool IsKnown() const { return Kind == IslandWorldKind::Scene; }
 		};
@@ -1857,13 +1873,31 @@ namespace Engine {
 
 		// The navigation checks of §13.7 (M30, Scene/NavigationValidation.h): NAV_MESH_NOT_BAKED and NAV_MESH_STALE on the scene's
 		// Navigation component, its mesh loaded and its bake input recomputed through the editor's asset manager. Neither is
-		// fixable: baking writes files (navigation.bake).
+		// fixable: baking writes files (navigation.bake). M62's NAV_AGENT_INVALID checks an island's agents against the worlds
+		// that name it (ADR 0079 decision 1 item 2), by the one rule every need of an island follows (FindLackingWorlds): a need
+		// is met when at least one world that names the island is known and every known one meets it.
 		static void CheckNavigation(const EditorContext& editor, const CheckedScene& checked, std::vector<CollectedDiagnostic>& diagnostics)
 		{
 			AssetManager* assets = editor.GetEngine().GetAssetManager();
 			if (assets == nullptr)
 				return;
-			for (NavigationSceneIssue& issue : FindNavigationSceneIssues(*checked.Target, *assets, checked.Layers))
+			NavAgentWorldCheck islandWorlds;
+			if (checked.IsIsland())
+			{
+				islandWorlds = [&checked](NavAgentWorldNeed need, std::string_view agentType) -> std::optional<std::string>
+				{
+					const std::vector<const IslandWorld*> lacking = FindLackingWorlds(checked.Worlds, [need, agentType](const IslandWorld& world)
+					{
+						if (!world.NavAgentTypes.has_value())
+							return false;
+						return need == NavAgentWorldNeed::Navigation || std::ranges::find(*world.NavAgentTypes, agentType) != world.NavAgentTypes->end();
+					});
+					if (lacking.empty())
+						return std::nullopt;
+					return DescribeLackingWorlds(lacking, need == NavAgentWorldNeed::Navigation ? "a Navigation component" : "the agent type");
+				};
+			}
+			for (NavigationSceneIssue& issue : FindNavigationSceneIssues(*checked.Target, *assets, checked.Layers, islandWorlds))
 			{
 				DiagnosticSite site;
 				site.File = checked.File;
@@ -2680,6 +2714,24 @@ namespace Engine {
 			return ListAssetFiles(editor, { ".scene" });
 		}
 
+		// M62: the agent types of the Navigation component `scene`'s bake reads (the first, in canonical order, on an effectively
+		// enabled entity), or nullopt without one (IslandWorld::NavAgentTypes).
+		static std::optional<std::vector<std::string>> FindNavAgentTypes(const Scene& scene)
+		{
+			if (scene.GetRegistry().view<NavigationComponent>().empty())
+				return std::nullopt;
+			std::optional<std::vector<std::string>> names;
+			scene.ForEachCanonical([&names](ConstEntity entity)
+			{
+				if (names.has_value() || !entity.IsActive() || !entity.HasComponent<NavigationComponent>())
+					return;
+				names.emplace();
+				for (const NavAgentType& type : entity.GetComponent<NavigationComponent>().AgentTypes)
+					names->push_back(type.Name);
+			});
+			return names;
+		}
+
 		// The scene assets the SubScene anchors of `scene` name, in canonical order (repeats kept).
 		static std::vector<AssetHandle> FindAnchorScenes(const Scene& scene)
 		{
@@ -2782,6 +2834,7 @@ namespace Engine {
 				});
 				world.HasPrimaryCamera = FindPrimaryCamera(scene).IsValid();
 				world.HasListener = SelectAudioListener(scene).Source != AudioListenerSource::None;
+				world.NavAgentTypes = FindNavAgentTypes(scene);
 				return world;
 			};
 

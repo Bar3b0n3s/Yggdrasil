@@ -16,12 +16,17 @@
 #include "Engine/Scene/Components/BoxColliderComponent.h"
 #include "Engine/Scene/Components/BuoyancyComponent.h"
 #include "Engine/Scene/Components/CameraComponent.h"
+#include "Engine/Scene/Components/CharacterControllerComponent.h"
+#include "Engine/Scene/Components/NavAgentComponent.h"
+#include "Engine/Scene/Components/NavObstacleComponent.h"
+#include "Engine/Scene/Components/NavigationComponent.h"
 #include "Engine/Scene/Components/RigidBodyComponent.h"
 #include "Engine/Scene/Components/ScriptComponent.h"
 #include "Engine/Scene/Components/SubSceneComponent.h"
 #include "Engine/Scene/Components/WaterComponent.h"
 #include "Engine/Scene/Entity.h"
 #include "Engine/Scene/Migrations.h"
+#include "Engine/Scene/NavigationValidation.h"
 #include "Engine/Scene/Scene.h"
 #include "Engine/Scene/SceneSerializer.h"
 #include "Engine/Scene/SubSceneValidation.h"
@@ -967,6 +972,168 @@ namespace Engine {
 				INFO(DescribeSubSceneDiagnostics(report));
 				CHECK(CountIslandWaterFindings(report, "") == 0);
 				CHECK(CountImportFailures(report, IslandHarbourPath) == 1);
+			}
+		}
+
+		// M62 (Docs/Decisions/0083-m62-wildlife-crowds.md decision 3G): one NAV_AGENT_INVALID finding an agent, the first of its
+		// causes, on its field; an agent the phase moves as it says reports nothing, nor does a disabled one. An island checks its
+		// agents against the worlds that name it (ADR 0079 decision 1 item 2), by FindLackingWorlds' rule, with no finding for
+		// its own missing Navigation. The case lives here beside the island helpers; the code's place in the tables is
+		// ProjectValidatorTests.cpp's.
+		TEST_CASE("ProjectValidator: NAV_AGENT_INVALID reports a misconfigured agent, and an island's agents against the worlds that name it")
+		{
+			// The (component, field) of each NAV_AGENT_INVALID finding by its entity's id, in the file `file`.
+			const auto findAgents = [](const ValidationReport& report, std::string_view file)
+			{
+				std::map<std::string, std::pair<std::string, std::string>> found;
+				for (const ProjectDiagnostic& diagnostic : report.Diagnostics)
+				{
+					if (diagnostic.Code == NavAgentInvalidCode && diagnostic.File == file)
+					{
+						CHECK_FALSE(diagnostic.AutoFixable);
+						CHECK(diagnostic.Severity == DiagnosticSeverity::Warning);
+						found.emplace(diagnostic.Entity, std::pair(diagnostic.Component, diagnostic.Field));
+					}
+				}
+				return found;
+			};
+			const auto addAgent = [](Scene& scene, std::string_view name, NavAgentComponent agent)
+			{
+				Entity entity = scene.CreateEntity(name);
+				entity.AddComponent<NavAgentComponent>(std::move(agent));
+				return entity;
+			};
+
+			SUBCASE("a scene's agents")
+			{
+				Test::EditorTestFixture fixture("ValidatorNavAgent");
+				fixture.CreateAndOpenProject();
+				fixture.CreateAndOpenScene("Assets/Scenes/Beach.scene");
+				EditorContext& editor = fixture.GetEditor();
+				constexpr std::string_view File = "Assets/Scenes/Beach.scene";
+				UUID crab;
+				{
+					SceneEdit edit(editor, "Agents");
+					crab = addAgent(editor.GetScene(), "Crab", NavAgentComponent{}).GetUUID();
+					static_cast<void>(addAgent(editor.GetScene(), "Heron", NavAgentComponent{ .Move = NavAgentMove::Report }));
+					REQUIRE(edit.Commit().has_value());
+				}
+				// Without a Navigation component the Engine agent stands; the Report agent is fine.
+				const auto before = findAgents(ValidateIsland(editor, ValidationScope::Scene), File);
+				REQUIRE(before.size() == 1);
+				CHECK(before.at(crab.ToString()) == std::pair<std::string, std::string>("NavAgent", "Move"));
+
+				UUID goat;
+				UUID seated;
+				UUID rider;
+				UUID ball;
+				UUID carrier;
+				UUID disabled;
+				{
+					SceneEdit edit(editor, "Navigation");
+					Scene& scene = editor.GetScene();
+					NavigationComponent navigation;
+					navigation.AgentTypes = { NavAgentType{ .Name = "Crab" }, NavAgentType{ .Name = "Goat" } };
+					scene.CreateEntity("Navigation").AddComponent<NavigationComponent>(navigation);
+					goat = addAgent(scene, "Goat", NavAgentComponent{ .AgentType = "Goats" }).GetUUID();
+					seated = addAgent(scene, "Seated", NavAgentComponent{ .AgentType = "Goat", .Move = NavAgentMove::Character }).GetUUID();
+					Entity riding = addAgent(scene, "Rider", NavAgentComponent{ .AgentType = "Goat" });
+					riding.AddComponent<CharacterControllerComponent>();
+					rider = riding.GetUUID();
+					Entity rolling = addAgent(scene, "Ball", NavAgentComponent{});
+					rolling.AddComponent<RigidBodyComponent>();
+					rolling.AddComponent<BoxColliderComponent>();
+					ball = rolling.GetUUID();
+					Entity carrying = addAgent(scene, "Carrier", NavAgentComponent{ .AgentType = "Crab" });
+					carrying.AddComponent<NavObstacleComponent>();
+					carrier = carrying.GetUUID();
+					// A Character agent with its controller, and a disabled misconfigured one: neither reports.
+					Entity walker = addAgent(scene, "Walker", NavAgentComponent{ .Move = NavAgentMove::Character });
+					walker.AddComponent<CharacterControllerComponent>();
+					Entity off = addAgent(scene, "Off", NavAgentComponent{ .AgentType = "Nobody" });
+					off.SetActive(false);
+					disabled = off.GetUUID();
+					REQUIRE(edit.Commit().has_value());
+				}
+				const ValidationReport report = ValidateIsland(editor, ValidationScope::Scene);
+				INFO(DescribeSubSceneDiagnostics(report));
+				const auto after = findAgents(report, File);
+				CHECK(after.size() == 5);
+				CHECK_FALSE(after.contains(crab.ToString()));
+				CHECK(after.at(goat.ToString()) == std::pair<std::string, std::string>("NavAgent", "AgentType"));
+				CHECK(after.at(seated.ToString()) == std::pair<std::string, std::string>("NavAgent", "Move"));
+				CHECK(after.at(rider.ToString()) == std::pair<std::string, std::string>("NavAgent", "Move"));
+				CHECK(after.at(ball.ToString()) == std::pair<std::string, std::string>("NavAgent", "Move"));
+				CHECK(after.at(carrier.ToString()) == std::pair<std::string, std::string>("NavObstacle", ""));
+				CHECK_FALSE(after.contains(disabled.ToString()));
+				// The unknown agent type names the close one.
+				for (const ProjectDiagnostic& diagnostic : report.Diagnostics)
+				{
+					if (diagnostic.Code == NavAgentInvalidCode && diagnostic.Entity == goat.ToString())
+						CHECK(diagnostic.Message.contains("'Goat'"));
+				}
+			}
+
+			SUBCASE("an island's agents against its worlds")
+			{
+				Test::EditorTestFixture fixture("ValidatorIslandNavAgent");
+				const AssetHandle island = OpenIslandScene(fixture);
+				EditorContext& editor = fixture.GetEditor();
+				UUID goat;
+				UUID seated;
+				{
+					SceneEdit edit(editor, "Agents");
+					goat = addAgent(editor.GetScene(), "Goat", NavAgentComponent{ .AgentType = "Goat" }).GetUUID();
+					seated = addAgent(editor.GetScene(), "Seated", NavAgentComponent{ .Move = NavAgentMove::Character }).GetUUID();
+					REQUIRE(edit.Commit().has_value());
+				}
+				// A world without a Navigation component: the goat stands where it places the island; the seated one reports as
+				// anywhere. The island's own missing Navigation is never reported.
+				IslandWorldScene world = MakeIslandWorld(editor, "World", island, true, true);
+				SaveIslandWorld(editor, *world.World, IslandWorldPath);
+				for (const ValidationScope scope : { ValidationScope::Scene, ValidationScope::Project })
+				{
+					const ValidationReport report = ValidateIsland(editor, scope);
+					INFO(DescribeSubSceneDiagnostics(report));
+					const auto found = findAgents(report, IslandScenePath);
+					REQUIRE(found.size() == 2);
+					CHECK(found.at(goat.ToString()) == std::pair<std::string, std::string>("NavAgent", "Move"));
+					CHECK(found.at(seated.ToString()) == std::pair<std::string, std::string>("NavAgent", "Move"));
+					for (const ProjectDiagnostic& diagnostic : report.Diagnostics)
+					{
+						if (diagnostic.Code == NavAgentInvalidCode && diagnostic.Entity == goat.ToString())
+							CHECK(diagnostic.Message.contains(IslandWorldPath));
+					}
+				}
+				// The world with a Navigation holding Goat: only the seated one.
+				NavigationComponent navigation;
+				navigation.AgentTypes = { NavAgentType{ .Name = "Goat" } };
+				world.World->CreateEntity("Navigation").AddComponent<NavigationComponent>(navigation);
+				SaveIslandWorld(editor, *world.World, IslandWorldPath);
+				{
+					const auto found = findAgents(ValidateIsland(editor, ValidationScope::Scene), IslandScenePath);
+					CHECK(found.size() == 1);
+					CHECK(found.contains(seated.ToString()));
+				}
+				// A second world whose Navigation holds only Crab: the goat's type is reported, naming Harbour.
+				IslandWorldScene harbour = MakeIslandWorld(editor, "Harbour", island, true, true);
+				NavigationComponent crabs;
+				crabs.AgentTypes = { NavAgentType{ .Name = "Crab" } };
+				harbour.World->CreateEntity("Navigation").AddComponent<NavigationComponent>(crabs);
+				SaveIslandWorld(editor, *harbour.World, IslandHarbourPath);
+				const ValidationReport report = ValidateIsland(editor, ValidationScope::Project);
+				INFO(DescribeSubSceneDiagnostics(report));
+				const auto found = findAgents(report, IslandScenePath);
+				REQUIRE(found.size() == 2);
+				CHECK(found.at(goat.ToString()) == std::pair<std::string, std::string>("NavAgent", "AgentType"));
+				for (const ProjectDiagnostic& diagnostic : report.Diagnostics)
+				{
+					if (diagnostic.Code == NavAgentInvalidCode && diagnostic.Entity == goat.ToString())
+					{
+						CHECK(diagnostic.Message.contains(IslandHarbourPath));
+						CHECK_FALSE(diagnostic.Message.contains(IslandWorldPath));
+					}
+				}
 			}
 		}
 	}

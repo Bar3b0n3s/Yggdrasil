@@ -81,6 +81,8 @@ Every component of the type registry, in canonical component order: the order of
 | `Navigation` | Navigation | Serializable, EditorVisible, Removable, UniquePerScene | The scene's navigation mesh (one per scene): its agent types and bake settings, and the mesh navigation.bake builds from the scene's static colliders for the Navigation script namespace's queries. |
 | `NavModifier` | Navigation | Serializable, EditorVisible, Removable | A box around the entity that marks the navigation mesh at the next bake: not walkable, walkable at a cost that paths avoid, or cut into height bands that a query's MinY follows. |
 | `NavLink` | Navigation | Serializable, EditorVisible, Removable | An off-mesh link from the entity to End (a jump, a drop) that the next bake joins to the navigation mesh, which paths take and Navigation.FindPath reports so a script plays the leap. |
+| `NavAgent` | Navigation | Serializable, ScriptVisible, EditorVisible, Removable | An agent of the crowd: each tick the engine avoids every other agent and NavObstacle at DesiredVelocity, moves the entity by Move and writes Velocity. |
+| `NavObstacle` | Navigation | Serializable, ScriptVisible, EditorVisible, Removable | A cylinder or box that every NavAgent avoids and Navigation.FindPath {AroundObstacles = true} routes round; it never changes the navigation mesh. |
 | `HingeJoint` | Joints | Serializable, ScriptVisible, EditorVisible, Removable | Joins the body of the RigidBody at or above the entity to another body or the world so it only turns about an axis, like a door or a trap door, with optional limits, motor and breaking. |
 | `SliderJoint` | Joints | Serializable, ScriptVisible, EditorVisible, Removable | Joins the body of the RigidBody at or above the entity to another body or the world so it only moves along an axis without turning, like a piston or a rail, with optional limits, motor and breaking. |
 | `DistanceJoint` | Joints | Serializable, ScriptVisible, EditorVisible, Removable | Keeps a point of the body of the RigidBody at or above the entity between a minimum and a maximum distance from a point of another body or of the world, like a rope, a chain link or a rod, with an optional spring and breaking. |
@@ -885,7 +887,7 @@ Script members of `CharacterController`:
 | Member | Kind | Signature | Access | Modes | Description |
 |---|---|---|---|---|---|
 | `GetGroundCollider` | method | `(self: CharacterController) -> Entity?` |  | All | The collider entity the last update stood on (another character's entity when it stood on one), or nil while not grounded or when that entity is disabled or destroyed; Physics.GetSurface reads its friction and surface velocity. |
-| `GetGroundNormal` | method | `(self: CharacterController) -> vector` |  | All | Ground normal from the last update. |
+| `GetGroundNormal` | method | `(self: CharacterController) -> vector` |  | All | Ground normal from the last update; straight up until a controller added this tick has its character, at the next physics step. |
 | `GetGroundSurface` | method | `(self: CharacterController) -> SurfaceInfo?` |  | All | The surface the last update stood on, as Physics.GetSurface(self:GetGroundCollider()) reads it, and on a terrain whose layers name surfaces the layer of the cell underfoot (its Layer and Name: a footstep's sound); nil while not grounded or when the ground is disabled or destroyed. |
 | `GetRideBody` | method | `(self: CharacterController) -> Entity?` |  | All | The entity whose body the character rode in its last physics step, or nil when it rode none or that entity is disabled or destroyed. |
 | `GetSqueezingBody` | method | `(self: CharacterController) -> Entity?` |  | All | The owner of the body that squeezed the character in its last update (the one with the lowest body handle when several did, a deterministic choice), or nil while it is not squeezed or that entity is disabled or destroyed. |
@@ -893,12 +895,12 @@ Script members of `CharacterController`:
 | `GravityFactor` | proxy field | `number` | read/write | All | The multiplier of the project's gravity for the character. |
 | `Height` | proxy field | `number` | read/write | All | The character's total height, in metres. |
 | `InheritGroundVelocity` | proxy field | `boolean` | read/write | All | While grounded, the character also moves with the horizontal velocity of what it stands on, so a moving platform carries it; a Dynamic platform lighter than the character never does. A ColliderSurface's SurfaceVelocity carries it either way. |
-| `IsGrounded` | method | `(self: CharacterController) -> boolean` |  | All | Whether the last character update found supporting ground. |
+| `IsGrounded` | method | `(self: CharacterController) -> boolean` |  | All | Whether the last character update found supporting ground; false (in the air) until a controller added this tick has its character, at the next physics step. |
 | `IsSqueezed` | method | `(self: CharacterController) -> boolean` |  | All | Whether the last character update found the character squeezed: a Kinematic body, or a Dynamic one not lighter than it, pushing it while something else holds it (a press onto the floor, a piston against a wall). Read in the next fixed update; the engine makes no escape and deals no damage. |
 | `Layer` | proxy field | `string` | read/write | All | Physics layer name from project settings. A value a script writes holds at most 4096 bytes of text. |
 | `Mass` | proxy field | `number` | read/write | All | The character's mass in kilograms, used when it pushes bodies; a Dynamic body lighter than it supports the character where it stands on it, and never pushes, launches or carries it. The character pushes such a body aside rather than climb it, unless joints hold the body to the world or to a body that is not Dynamic: then it walks up and steps onto it as onto any ground. |
 | `MaxSlopeAngle` | proxy field | `number` | read/write | All | The steepest slope the character can walk up, in degrees. |
-| `Move` | method | `(self: CharacterController, velocity: vector) -> ()` |  | All | Supply desired velocity for the next fixed character update. |
+| `Move` | method | `(self: CharacterController, velocity: vector) -> ()` |  | All | Supply desired velocity for the next fixed character update; a controller added this tick takes it in its character's first update, at the next physics step. |
 | `MoveFree` | method | `(self: CharacterController, velocity: vector) -> ()` |  | All | Supply the velocity of the next fixed character update as a free move: in the air the character takes it whole, its vertical part included, with no gravity and no floor sticking (swimming, climbing, gliding); grounded as the update begins (on walkable ground and not leaving it faster than 0.1 m/s) it is Move. Call it every OnFixedUpdate; the last Move or MoveFree of a tick wins. |
 | `Radius` | proxy field | `number` | read/write | All | The radius of the character's capsule, in metres. |
 | `RideGround` | proxy field | `boolean` | read/write | All | While grounded on a Kinematic body, a Dynamic body at least as heavy as the character, or a lighter one that joints or the water hold, the character rides it: each physics step moves and turns it with the body, and after a jump or a step off it keeps the body's velocity until it lands. InheritGroundVelocity adds nothing while it rides. |
@@ -2372,6 +2374,70 @@ An off-mesh link from the entity to End (a jump, a drop) that the next bake join
 | `AgentTypes` | `Array<String>` | `[]` |  |  |  | The Navigation component's agent types the link serves, by name; empty serves every one. |
 | `Kind` | `String` | `"Jump"` |  |  |  | What the link is to scripts (Jump, Leap, Drop), reported with each crossing; 1 to 32 bytes. |
 
+## NavAgent
+
+An agent of the crowd: each tick the engine avoids every other agent and NavObstacle at DesiredVelocity, moves the entity by Move and writes Velocity.
+
+- Category: Navigation
+- Version: 1
+- Flags: Serializable, ScriptVisible, EditorVisible, Removable
+- Requires: `Transform`
+- Excludes: none
+
+| Field | Type | Default | Range | Unit | Notes | Description |
+|---|---|---|---|---|---|---|
+| `AgentType` | `String` | `""` |  |  |  | The Navigation component's agent type whose mesh an Engine agent walks and whose height (and radius when Radius is 0) it takes, at most 64 bytes; empty: the mesh's first. |
+| `Radius` | `Float` | `0` | 0 to 10 | m |  | The agent's radius in the crowd, in metres; 0 takes its agent type's (0.5 m without one). |
+| `MaxSpeed` | `Float` | `3.5` | 0 to 100 | m/s |  | The fastest the agent moves, in metres per second. |
+| `MaxAcceleration` | `Float` | `20` | 0.1 to 1000 | m/s^2 |  | How fast the agent's velocity changes, in metres per second squared. |
+| `DesiredVelocity` | `Vec3` | `[0,0,0]` | -500 to 500 | m/s |  | The velocity the script wants, in metres per second (toward its path's next corner); its horizontal part is avoided with. |
+| `Velocity` | `Vec3` | `[0,0,0]` | -500 to 500 | m/s | read-only | The horizontal velocity the engine gave the agent at the last tick, in metres per second; written by the engine only. |
+| `Avoidance` | `Bool` | `true` |  |  |  | Whether the agent avoids the others; false walks DesiredVelocity through the crowd, its neighbours taking the whole avoidance. |
+| `Priority` | `Int32` | `50` | 0 to 100 |  |  | Of two neighbours apart, the one of lower Priority takes the whole avoidance and equals take half each; two that already overlap share it, and their separation, equally. |
+| `Move` | `NavAgentMove` | `"Engine"` |  |  |  | How the engine moves the agent: along the mesh, through its CharacterController, or not at all. |
+| `MinY` | `Float` | `-1e+09` | -1e+09 to 1e+09 | m |  | An Engine agent never enters the mesh where its surface dips below this height, in metres (a tide's water line). |
+
+Script members of `NavAgent`:
+
+| Member | Kind | Signature | Access | Modes | Description |
+|---|---|---|---|---|---|
+| `AgentType` | proxy field | `string` | read/write | All | The Navigation component's agent type whose mesh an Engine agent walks and whose height (and radius when Radius is 0) it takes, at most 64 bytes; empty: the mesh's first. A value a script writes holds at most 4096 bytes of text. |
+| `Avoidance` | proxy field | `boolean` | read/write | All | Whether the agent avoids the others; false walks DesiredVelocity through the crowd, its neighbours taking the whole avoidance. |
+| `DesiredVelocity` | proxy field | `vector` | read/write | All | The velocity the script wants, in metres per second (toward its path's next corner); its horizontal part is avoided with. |
+| `MaxAcceleration` | proxy field | `number` | read/write | All | How fast the agent's velocity changes, in metres per second squared. |
+| `MaxSpeed` | proxy field | `number` | read/write | All | The fastest the agent moves, in metres per second. |
+| `MinY` | proxy field | `number` | read/write | All | An Engine agent never enters the mesh where its surface dips below this height, in metres (a tide's water line). |
+| `Move` | proxy field | `NavAgentMove` | read/write | All | How the engine moves the agent: along the mesh, through its CharacterController, or not at all. |
+| `Priority` | proxy field | `number` | read/write | All | Of two neighbours apart, the one of lower Priority takes the whole avoidance and equals take half each; two that already overlap share it, and their separation, equally. |
+| `Radius` | proxy field | `number` | read/write | All | The agent's radius in the crowd, in metres; 0 takes its agent type's (0.5 m without one). |
+| `Velocity` | proxy field | `vector` | read | All | The horizontal velocity the engine gave the agent at the last tick, in metres per second; written by the engine only. |
+
+## NavObstacle
+
+A cylinder or box that every NavAgent avoids and Navigation.FindPath {AroundObstacles = true} routes round; it never changes the navigation mesh.
+
+- Category: Navigation
+- Version: 1
+- Flags: Serializable, ScriptVisible, EditorVisible, Removable
+- Requires: `Transform`
+- Excludes: none
+
+| Field | Type | Default | Range | Unit | Notes | Description |
+|---|---|---|---|---|---|---|
+| `Shape` | `NavObstacleShape` | `"Cylinder"` |  |  |  | A cylinder (Radius and Height) or a box (HalfExtents), centred on the entity. |
+| `Radius` | `Float` | `0.5` | 0.05 to 100 | m |  | The cylinder's radius, in metres. |
+| `Height` | `Float` | `2` | 0.01 to 1000 | m |  | The cylinder's height, centred on the entity, in metres. |
+| `HalfExtents` | `Vec3` | `[0.5,0.5,0.5]` | 0.01 to 1000 | m |  | Half the box's size along the entity's axes, in metres; the entity's scale applies and its rotation's yaw turns it. |
+
+Script members of `NavObstacle`:
+
+| Member | Kind | Signature | Access | Modes | Description |
+|---|---|---|---|---|---|
+| `HalfExtents` | proxy field | `vector` | read/write | All | Half the box's size along the entity's axes, in metres; the entity's scale applies and its rotation's yaw turns it. |
+| `Height` | proxy field | `number` | read/write | All | The cylinder's height, centred on the entity, in metres. |
+| `Radius` | proxy field | `number` | read/write | All | The cylinder's radius, in metres. |
+| `Shape` | proxy field | `NavObstacleShape` | read/write | All | A cylinder (Radius and Height) or a box (HalfExtents), centred on the entity. |
+
 ## HingeJoint
 
 Joins the body of the RigidBody at or above the entity to another body or the world so it only turns about an axis, like a door or a trap door, with optional limits, motor and breaking.
@@ -3214,6 +3280,16 @@ How a moving body is checked for collisions between steps.
 | `Discrete` | Collisions are checked at the end of each step (fast bodies can tunnel through thin ones). |
 | `LinearCast` | Continuous collision detection along the step's motion; prevents tunnelling. |
 
+### NavAgentMove
+
+How the engine moves a NavAgent at its avoidance velocity each tick.
+
+| Value | Description |
+|---|---|
+| `Engine` | Along its agent type's navigation mesh: the entity is placed on the mesh's surface, sliding along walls. |
+| `Character` | Through its CharacterController: the avoidance velocity is the character's walk. |
+| `Report` | Nowhere: the engine only writes Velocity, and the script moves the entity (a leap across a link). |
+
 ### NavModifierKind
 
 What a NavModifier does to the navigation mesh inside its box.
@@ -3223,6 +3299,15 @@ What a NavModifier does to the navigation mesh inside its box.
 | `NotWalkable` | No agent walks there: the box cuts a hole in the navigation mesh. |
 | `Cost` | Walkable at Cost times the distance, so paths avoid it unless no cheaper way exists. |
 | `HeightBands` | Walkable as around it, its polygons cut along height contours every 0.25 m, so a query's MinY (a tide's line) follows the surface closely. |
+
+### NavObstacleShape
+
+The shape of a NavObstacle.
+
+| Value | Description |
+|---|---|
+| `Cylinder` | Radius and Height, centred on the entity: a moving obstacle, avoided at its velocity. |
+| `Box` | HalfExtents, centred on the entity and turned by its yaw: a parked vehicle, avoided as standing still. |
 
 ### ParticleAlignment
 

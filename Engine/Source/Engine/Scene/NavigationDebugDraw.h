@@ -35,6 +35,12 @@ namespace Engine {
 	inline constexpr float NavigationDebugArcMinimumHeight = 0.5f;
 	// The colour of an authored NavLink's arc (linear RGBA), drawn whether or not a bake joined it.
 	inline constexpr glm::vec4 NavigationDebugAuthoredLinkColor{ 1.0f, 1.0f, 1.0f, 1.0f };
+	// M62 (Docs/Decisions/0083-m62-wildlife-crowds.md decision 3H): a NavAgent is drawn as a circle of this many segments at its
+	// radius with a line of its Velocity over a second, a cylinder NavObstacle as such a circle at its radius and a box one as
+	// its outline, each NavigationDebugLift above its entity's position, in these colours (linear RGBA).
+	inline constexpr uint32_t NavigationDebugCircleSegments = 16;
+	inline constexpr glm::vec4 NavigationDebugAgentColor{ 0.2f, 1.0f, 0.3f, 1.0f };
+	inline constexpr glm::vec4 NavigationDebugObstacleColor{ 1.0f, 0.2f, 0.2f, 1.0f };
 
 	// The colour of agent type `agent`'s edges (linear RGBA): cyan, orange, magenta and yellow for the four agent types a
 	// mesh may hold; a border edge (no polygon across it) at full opacity, an edge between two polygons at 40 %.
@@ -54,7 +60,12 @@ namespace Engine {
 	// type's tiles as an arc in its agent type's colour (GetNavigationDebugColor, opaque), with an arrowhead when one-way,
 	// in agent, tile and link order; then (M51) every effectively enabled NavLink of the scene, in canonical order, as a
 	// white arc from the entity to its End (NavigationDebugAuthoredLinkColor), with its arrowhead when one-way, so a link
-	// the bake did not join shows; then the edges of every agent type's polygons in GetNavigationDebugColor: one line per
+	// the bake did not join shows; then (M62) every effectively enabled NavAgent and NavObstacle of the scene, in canonical
+	// order, an agent's before an obstacle on the same entity: an agent's circle at its radius (its Radius, else its agent
+	// type's in the mesh, the first one's for an empty AgentType, else NavAgentFallbackRadius; NavigationDebugAgentColor)
+	// and the line of its Velocity over a second, an obstacle's outline (NavigationDebugObstacleColor), with or without a
+	// mesh; then the edges of every agent type's
+	// polygons in GetNavigationDebugColor: one line per
 	// edge, an edge shared by two polygons of a tile drawn once (from the polygon of the lower index), a portal to a tile
 	// the agent type holds drawn once, from the lower of the two tiles in grid order (M51), as an edge between two
 	// polygons, and a portal to a tile it does not hold drawn as a border, each end NavigationDebugLift above its vertex,

@@ -705,11 +705,16 @@ namespace Engine {
 		// consumed by that update: a script calls Move in every OnFixedUpdate it wants the character to move. M48: and that
 		// update's mode (CharacterMoveMode::Free for CharacterController:MoveFree), consumed with it; the last call of a tick
 		// decides both, also when the tick writes a field that creates the character again (the move waits apart from the
-		// character, so the one created again takes it). Errors, with nothing changed: NotFound "entity <id> has no character"
-		// when the entity owns no created character (or is disabled); InvalidArgument for a non-finite velocity or one with a
+		// character, so the one created again takes it). M62 (Docs/Decisions/0083-m62-wildlife-crowds.md decision 3D): a present
+		// entity's CharacterController whose character the physics has not made yet (one added this tick, which the next PreStep
+		// makes, or one it refuses) takes the move too, which the character's first update consumes, or which goes with the
+		// controller. Errors, with nothing changed: NotFound "entity <id> has no character" when the entity owns no created
+		// character and holds no CharacterController (or is disabled); InvalidArgument for a non-finite velocity or one with a
 		// component above MaxCharacterSpeed (Physics/CharacterController.h).
 		[[nodiscard]] Status MoveCharacter(UUID entity, const glm::vec3& velocity, CharacterMoveMode mode = CharacterMoveMode::Walk);
-		// The state after the last update. Errors: as MoveCharacter.
+		// The state after the last update; M62 (decision 3D): until the physics makes the character of a CharacterController
+		// (as MoveCharacter), the default PhysicsCharacterState, a character in the air (not grounded, the up normal, zero
+		// velocity, no ground collider, squeeze, ride body or air momentum, no layer). Errors: as MoveCharacter.
 		[[nodiscard]] Result<PhysicsCharacterState> GetCharacterState(UUID entity) const;
 
 		// --- Queries (§9.5; between steps) ----------------------------------------------------------------------------------

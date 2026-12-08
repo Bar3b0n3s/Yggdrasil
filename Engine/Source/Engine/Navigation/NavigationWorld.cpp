@@ -14,10 +14,12 @@
 #include <DetourStatus.h>
 
 #include <algorithm>
+#include <array>
 #include <cfloat>
 #include <cmath>
 #include <cstddef>
 #include <format>
+#include <limits>
 #include <optional>
 #include <string>
 #include <string_view>
@@ -130,17 +132,34 @@ namespace Engine {
 			glm::vec3 Point{ 0.0f };
 		};
 
-		// Read only by the queries' ENGINE_CORE_ASSERTs, which Dist compiles out.
-		[[maybe_unused]] [[nodiscard]] static bool IsNavigationQueryPosition(const glm::vec3& position)
+		// MoveAlongSurface's buffer of the polygons Detour's walk visits: one more than the walk's node pool (Detour's tiny
+		// pool of 64 nodes, dtNavMeshQuery::init), so the walk never reports it too small.
+		inline constexpr size_t NavigationMoveVisitCapacity = 65;
+		// M62: how far in XZ a detour's corner may lie from the mesh's closest point to it and still count as walkable (metres).
+		inline constexpr float NavigationDetourCornerTolerance = 0.01f;
+
+		// Whether a query takes `position` (the queries' ENGINE_CORE_ASSERTs; FindPath's detour checks its corners with it).
+		[[nodiscard]] static bool IsNavigationQueryPosition(const glm::vec3& position)
 		{
 			return std::isfinite(position.x) && std::isfinite(position.y) && std::isfinite(position.z)
 				&& !glm::any(glm::greaterThan(glm::abs(position), glm::vec3(MaxNavigationCoordinate)));
 		}
 
-		// Read only by the queries' ENGINE_CORE_ASSERTs: a MinY is finite and within MaxNavigationCoordinate.
+		// Read only by the queries' ENGINE_CORE_ASSERTs: a MinY is finite and within MaxNavigationCoordinate, and (M62) every
+		// obstacle's values are finite.
 		[[maybe_unused]] [[nodiscard]] static bool IsQueryOptions(const NavigationQueryOptions& options)
 		{
-			return !options.MinY.has_value() || (std::isfinite(*options.MinY) && std::abs(*options.MinY) <= MaxNavigationCoordinate);
+			if (options.MinY.has_value() && !(std::isfinite(*options.MinY) && std::abs(*options.MinY) <= MaxNavigationCoordinate))
+				return false;
+			return std::all_of(options.Obstacles.begin(), options.Obstacles.end(), [](const NavigationObstacle& obstacle)
+			{
+				const float values[] = { obstacle.Center.x, obstacle.Center.y, obstacle.MinY, obstacle.MaxY, obstacle.Radius, obstacle.AxisX.x, obstacle.AxisX.y,
+					obstacle.AxisZ.x, obstacle.AxisZ.y, obstacle.HalfExtents.x, obstacle.HalfExtents.y };
+				return std::all_of(std::begin(values), std::end(values), [](float value)
+				{
+					return std::isfinite(value);
+				});
+			});
 		}
 
 		[[nodiscard]] static glm::vec3 ToVector(const float* values)
@@ -491,6 +510,38 @@ namespace Engine {
 			}
 		}
 
+		// M62 (Docs/Decisions/0083-m62-wildlife-crowds.md decision 3E): the nodes a gridded agent type's A* can take, its node
+		// pool: Detour's findPath keeps one node per polygon and the tile side it entered it across (its node state, a border
+		// link's side / 2, 0 inside a tile), so one per polygon of every tile (off-mesh connections included) and one more per
+		// polygon and other side a border link enters it across; at least MaxNavigationQueryNodes, so a mesh whose search
+		// never ran out keeps its pool, and at most MaxNavigationPoolNodes. A search that completed under the smaller pool
+		// is the same under the larger: Detour allocates nodes in order and finds one by its polygon and state.
+		[[nodiscard]] uint32_t CountSearchNodes(const dtNavMesh& mesh)
+		{
+			size_t polygons = 0;
+			std::vector<uint64_t> entered;
+			for (int slot = 0; slot < mesh.getMaxTiles(); ++slot)
+			{
+				const dtMeshTile* tile = mesh.getTile(slot);
+				if (tile == nullptr || tile->header == nullptr)
+					continue;
+				polygons += static_cast<size_t>(tile->header->polyCount);
+				for (int polygon = 0; polygon < tile->header->polyCount; ++polygon)
+				{
+					for (unsigned int next = tile->polys[polygon].firstLink; next != DT_NULL_LINK; next = tile->links[next].next)
+					{
+						const dtLink& link = tile->links[next];
+						if (link.ref != 0 && link.side != 0xff && (link.side >> 1) != 0)
+							entered.push_back((static_cast<uint64_t>(link.ref) << 8) | static_cast<uint64_t>(link.side >> 1));
+					}
+				}
+			}
+			std::sort(entered.begin(), entered.end());
+			entered.erase(std::unique(entered.begin(), entered.end()), entered.end());
+			const size_t nodes = polygons + entered.size();
+			return static_cast<uint32_t>(std::clamp(nodes, size_t{ MaxNavigationQueryNodes }, size_t{ MaxNavigationPoolNodes }));
+		}
+
 		// Builds `agent`'s Detour mesh and query from `source` (validated, with tiles): a version 1 mesh's one ungridded tile
 		// through the single-tile init, as engine 0.9.0 did (its own origin and width, so the same references); a gridded
 		// mesh's tiles on the world grid (origin 0, tiles W wide, the payload's tile count and largest tile's polygons and links,
@@ -570,7 +621,8 @@ namespace Engine {
 			MarkConnectedLinks(agent, linkCount, GetDetourClimb(source) + source.CellHeight);
 
 			agent.Query = dtAllocNavMeshQuery();
-			if (agent.Query == nullptr || dtStatusFailed(agent.Query->init(agent.Mesh, static_cast<int>(MaxNavigationQueryNodes))))
+			const uint32_t nodes = source.IsGridded() ? CountSearchNodes(*agent.Mesh) : MaxNavigationQueryNodes;
+			if (agent.Query == nullptr || dtStatusFailed(agent.Query->init(agent.Mesh, static_cast<int>(nodes))))
 				return MakeError(ErrorCode::OutOfMemory, "Detour could not allocate the navigation query of agent type '{}'", source.Name);
 			agent.Corridor.resize(MaxNavigationPathPolygons);
 			agent.Reached.assign(static_cast<size_t>(agent.PolygonCount), 0);
@@ -656,6 +708,260 @@ namespace Engine {
 			return index;
 		}
 
+	}
+
+	namespace {
+
+		// M62 (decision 3E): an obstacle's footprint grown by `radius`, a convex polygon counter-clockwise in (x, z) as Detour's
+		// polygons: a box's four corners, or the octagon circumscribing a cylinder's grown circle.
+		[[nodiscard]] std::vector<glm::vec2> GetGrownOutline(const NavigationObstacle& obstacle, float radius)
+		{
+			if (obstacle.Shape == NavigationObstacleShape::Box)
+			{
+				const glm::vec2 alongX = obstacle.AxisX * (obstacle.HalfExtents.x + radius);
+				const glm::vec2 alongZ = obstacle.AxisZ * (obstacle.HalfExtents.y + radius);
+				return { obstacle.Center - alongX - alongZ, obstacle.Center + alongX - alongZ, obstacle.Center + alongX + alongZ,
+					obstacle.Center - alongX + alongZ };
+			}
+			// The vertices at (radius + the cylinder's) / cos(22.5 degrees) from the centre, every 45 degrees.
+			constexpr float Secant = 1.0823922f;
+			constexpr float Diagonal = 0.70710678f;
+			const float reach = (obstacle.Radius + radius) * Secant;
+			constexpr std::array<glm::vec2, 8> Directions = { glm::vec2(1.0f, 0.0f), glm::vec2(Diagonal, Diagonal), glm::vec2(0.0f, 1.0f),
+				glm::vec2(-Diagonal, Diagonal), glm::vec2(-1.0f, 0.0f), glm::vec2(-Diagonal, -Diagonal), glm::vec2(0.0f, -1.0f), glm::vec2(Diagonal, -Diagonal) };
+			std::vector<glm::vec2> outline;
+			outline.reserve(Directions.size());
+			for (const glm::vec2& direction : Directions)
+				outline.push_back(obstacle.Center + direction * reach);
+			return outline;
+		}
+
+		// Whether `point` lies strictly inside the obstacle's own footprint in XZ: a box's rectangle at its half extents, a
+		// cylinder's circle at its radius.
+		[[nodiscard]] bool IsInsideFootprint(const NavigationObstacle& obstacle, const glm::vec2& point)
+		{
+			const glm::vec2 offset = point - obstacle.Center;
+			if (obstacle.Shape == NavigationObstacleShape::Box)
+				return std::abs(glm::dot(offset, obstacle.AxisX)) < obstacle.HalfExtents.x && std::abs(glm::dot(offset, obstacle.AxisZ)) < obstacle.HalfExtents.y;
+			return glm::dot(offset, offset) < obstacle.Radius * obstacle.Radius;
+		}
+
+		// The edge of the convex counter-clockwise `outline` nearest `point`, which lies on or inside it: the edge of the
+		// largest signed distance (none is positive), the first of equals.
+		[[nodiscard]] size_t GetNearestEdge(const std::vector<glm::vec2>& outline, const glm::vec2& point)
+		{
+			size_t nearest = 0;
+			float best = -std::numeric_limits<float>::infinity();
+			for (size_t edge = 0; edge < outline.size(); ++edge)
+			{
+				const glm::vec2 start = outline[edge];
+				const glm::vec2 side = outline[(edge + 1) % outline.size()] - start;
+				const float distance = glm::dot(glm::vec2(side.y, -side.x), point - start) / glm::length(side);
+				if (distance > best)
+				{
+					best = distance;
+					nearest = edge;
+				}
+			}
+			return nearest;
+		}
+
+		// The edges by which the segment from `a` to `b` enters and leaves the convex counter-clockwise `outline` of `obstacle`
+		// (Cyrus-Beck). An end on or inside the outline but outside the obstacle's own footprint (an agent narrower than its
+		// agent type, a path re-planned from a way round) counts as entering, or leaving, through the outline's edge nearest it
+		// (the W62.2 review, finding 1). nullopt when the segment misses or grazes the outline, enters and leaves it by the same
+		// edge, or has an end inside the footprint itself (an agent standing in the obstacle, or carrying it).
+		struct OutlineCrossing
+		{
+			size_t Enter = 0;
+			size_t Leave = 0;
+		};
+
+		[[nodiscard]] std::optional<OutlineCrossing> CrossOutline(const std::vector<glm::vec2>& outline, const NavigationObstacle& obstacle, const glm::vec2& a,
+			const glm::vec2& b)
+		{
+			constexpr float Graze = 1.0e-4f;
+			if (IsInsideFootprint(obstacle, a) || IsInsideFootprint(obstacle, b))
+				return std::nullopt;
+			const glm::vec2 along = b - a;
+			float enter = 0.0f;
+			float leave = 1.0f;
+			std::optional<size_t> enterEdge;
+			std::optional<size_t> leaveEdge;
+			bool startsInside = true;
+			bool endsInside = true;
+			for (size_t edge = 0; edge < outline.size(); ++edge)
+			{
+				const glm::vec2 start = outline[edge];
+				const glm::vec2 side = outline[(edge + 1) % outline.size()] - start;
+				const glm::vec2 outward(side.y, -side.x);
+				const float denominator = glm::dot(outward, along);
+				const float numerator = glm::dot(outward, a - start);
+				startsInside = startsInside && numerator <= 0.0f;
+				endsInside = endsInside && glm::dot(outward, b - start) <= 0.0f;
+				if (denominator == 0.0f)
+				{
+					if (numerator >= 0.0f)
+						return std::nullopt; // parallel to the edge, outside it or on it
+					continue;
+				}
+				const float at = -numerator / denominator;
+				if (denominator < 0.0f)
+				{
+					if (at > enter)
+					{
+						enter = at;
+						enterEdge = edge;
+					}
+				}
+				else if (at < leave)
+				{
+					leave = at;
+					leaveEdge = edge;
+				}
+			}
+			if (!enterEdge.has_value() && startsInside)
+				enterEdge = GetNearestEdge(outline, a);
+			if (!leaveEdge.has_value() && endsInside)
+				leaveEdge = GetNearestEdge(outline, b);
+			if (!enterEdge.has_value() || !leaveEdge.has_value() || *enterEdge == *leaveEdge || leave - enter <= Graze)
+				return std::nullopt;
+			return OutlineCrossing{ .Enter = *enterEdge, .Leave = *leaveEdge };
+		}
+
+		// One way round `outline` for a segment that enters it by edge `enter` and leaves by edge `leave`: forward, the vertices
+		// from the end of the entering edge to the start of the leaving one; else backward, from the start of the entering edge
+		// to the end of the leaving one.
+		[[nodiscard]] std::vector<glm::vec2> GetWayRound(const std::vector<glm::vec2>& outline, size_t enter, size_t leave, bool forward)
+		{
+			const size_t count = outline.size();
+			std::vector<glm::vec2> way;
+			if (forward)
+			{
+				for (size_t vertex = (enter + 1) % count;; vertex = (vertex + 1) % count)
+				{
+					way.push_back(outline[vertex]);
+					if (vertex == leave)
+						break;
+				}
+			}
+			else
+			{
+				for (size_t vertex = enter;; vertex = (vertex + count - 1) % count)
+				{
+					way.push_back(outline[vertex]);
+					if (vertex == (leave + 1) % count)
+						break;
+				}
+			}
+			return way;
+		}
+
+		[[nodiscard]] float GetWayLength(const glm::vec2& from, const std::vector<glm::vec2>& way, const glm::vec2& to)
+		{
+			float length = glm::length(way.front() - from) + glm::length(to - way.back());
+			for (size_t corner = 1; corner < way.size(); ++corner)
+				length += glm::length(way[corner] - way[corner - 1]);
+			return length;
+		}
+
+	}
+
+	// M62 (decision 3E): the detours of `path` (agent type `agentIndex`, at most `maxCorners` corners) round `options`'
+	// obstacles, in their order: each segment that is not a link crossing and that crosses an obstacle's grown footprint, its
+	// vertical span overlapping the segment's (an end within the grown footprint but outside the obstacle's own counts as
+	// crossing it there, CrossOutline), takes the shorter way round whose corners lie on the mesh (each the closest point
+	// within NavigationEndpointSearchDistance, within NavigationDetourCornerTolerance of the corner in XZ) and whose segments
+	// a Raycast finds clear, else the other way, else stays. The new corners shift the crossings after them.
+	void NavigationWorld::DetourObstacles(size_t agentIndex, NavigationPath& path, size_t maxCorners, const NavigationQueryOptions& options)
+	{
+		const NavigationAgentType& type = m_Agents[agentIndex]->Type;
+		const NavigationQueryOptions walk{ .MinY = options.MinY };
+		uint32_t detours = 0;
+		for (const NavigationObstacle& obstacle : options.Obstacles)
+		{
+			if (detours >= MaxNavigationObstacleDetours)
+				return;
+			const std::vector<glm::vec2> outline = GetGrownOutline(obstacle, type.Radius);
+			for (size_t segment = 0; segment + 1 < path.Corners.size() && detours < MaxNavigationObstacleDetours; ++segment)
+			{
+				const bool link = std::any_of(path.Crossings.begin(), path.Crossings.end(), [segment](const NavigationLinkCrossing& crossing)
+				{
+					return crossing.Corner == segment;
+				});
+				if (link)
+					continue;
+				const glm::vec3 from = path.Corners[segment];
+				const glm::vec3 to = path.Corners[segment + 1];
+				const float low = std::min(from.y, to.y);
+				const float high = std::max(from.y, to.y) + type.Height;
+				if (obstacle.MaxY < low || obstacle.MinY > high)
+					continue;
+				const glm::vec2 a(from.x, from.z);
+				const glm::vec2 b(to.x, to.z);
+				const std::optional<OutlineCrossing> crossing = CrossOutline(outline, obstacle, a, b);
+				if (!crossing.has_value())
+					continue;
+				std::array<std::vector<glm::vec2>, 2> ways = { GetWayRound(outline, crossing->Enter, crossing->Leave, true),
+					GetWayRound(outline, crossing->Enter, crossing->Leave, false) };
+				// An end on a vertex of the outline is not a corner of its own way.
+				for (std::vector<glm::vec2>& way : ways)
+				{
+					std::erase_if(way, [a, b](const glm::vec2& corner)
+					{
+						return corner == a || corner == b;
+					});
+				}
+				// An end on the vertex the entering and leaving edges share: the leg already runs outside that corner, so it keeps no
+				// detour (the W62.3 review, finding 1).
+				if (ways[0].empty() || ways[1].empty())
+					continue;
+				if (GetWayLength(a, ways[1], b) < GetWayLength(a, ways[0], b))
+					std::swap(ways[0], ways[1]);
+				for (const std::vector<glm::vec2>& way : ways)
+				{
+					if (path.Corners.size() + way.size() > maxCorners)
+						continue;
+					// Each corner lifted onto the mesh at the height of the segment where it lies across it.
+					std::vector<glm::vec3> corners;
+					const glm::vec2 run = b - a;
+					const float runLength = glm::dot(run, run);
+					for (const glm::vec2& corner : way)
+					{
+						const float at = runLength > 0.0f ? std::clamp(glm::dot(corner - a, run) / runLength, 0.0f, 1.0f) : 0.0f;
+						const glm::vec3 guess(corner.x, from.y + (to.y - from.y) * at, corner.y);
+						if (!Utils::IsNavigationQueryPosition(guess))
+							break;
+						const std::optional<glm::vec3> lifted = FindClosestPoint(agentIndex, guess, NavigationEndpointSearchDistance, walk);
+						if (!lifted.has_value() || glm::length(glm::vec2(lifted->x - corner.x, lifted->z - corner.y)) > Utils::NavigationDetourCornerTolerance)
+							break;
+						corners.push_back(*lifted);
+					}
+					if (corners.size() != way.size())
+						continue;
+					bool clear = true;
+					glm::vec3 previous = from;
+					for (size_t corner = 0; corner <= corners.size() && clear; ++corner)
+					{
+						const glm::vec3 next = corner < corners.size() ? corners[corner] : to;
+						const std::optional<NavigationRaycast> ray = Raycast(agentIndex, previous, next, walk);
+						clear = ray.has_value() && ray->Clear;
+						previous = next;
+					}
+					if (!clear)
+						continue;
+					path.Corners.insert(path.Corners.begin() + static_cast<std::ptrdiff_t>(segment + 1), corners.begin(), corners.end());
+					for (NavigationLinkCrossing& shifted : path.Crossings)
+					{
+						if (shifted.Corner > segment)
+							shifted.Corner += corners.size();
+					}
+					segment += corners.size();
+					++detours;
+					break;
+				}
+			}
+		}
 	}
 
 	NavigationWorld::NavigationWorld(ConstructionKey /*key*/)
@@ -750,6 +1056,8 @@ namespace Engine {
 		if (dtStatusFailed(searched) || corridorSize <= 0)
 			return std::nullopt;
 		bool complete = agent.Corridor[static_cast<size_t>(corridorSize) - 1] == goal->Ref && !dtStatusDetail(searched, DT_PARTIAL_RESULT);
+		// M62 (decision 3E): the search ran out of its node pool, or the corridor of its polygons, before the goal.
+		const bool searchCut = !complete && (dtStatusDetail(searched, DT_OUT_OF_NODES) || dtStatusDetail(searched, DT_BUFFER_TOO_SMALL));
 		// An unreachable goal (or a search cut by a cap): the corridor's last polygon is the closest to it reached.
 		const glm::vec3 end = complete ? goal->Point : ClosestPointOnPolygon(agent, agent.Corridor[static_cast<size_t>(corridorSize) - 1], goal->Point);
 
@@ -787,6 +1095,9 @@ namespace Engine {
 			// corner buffer even when the corner that filled it is the end (the review of W30.2), so the path reaches its goal
 			// when its last corner is the goal's point as Detour returned it.
 			path.Complete = complete && path.Corners.back() == end;
+			path.Cut = !path.Complete && (searchCut || found > cornerCount);
+			if (!options.Obstacles.empty())
+				DetourObstacles(agentIndex, path, maxCorners, options);
 			return path;
 		}
 		// ADR 0079 decision 1, item 1(a): Detour clamps the ends onto their polygons (closestPointOnPolyBoundary), and its
@@ -802,6 +1113,10 @@ namespace Engine {
 		if (ended)
 			path.Corners.back() = end;
 		path.Complete = complete && ended;
+		// M62: a cap cut it, the search's or the corners' (Detour found more corners than the cap keeps).
+		path.Cut = !path.Complete && (searchCut || found > cornerCount);
+		if (!options.Obstacles.empty())
+			DetourObstacles(agentIndex, path, maxCorners, options);
 		return path;
 	}
 
@@ -897,6 +1212,38 @@ namespace Engine {
 		result.Fraction = std::clamp(farthest, 0.0f, 1.0f);
 		result.Point = ClosestPointOnPolygon(agent, current, origin + (to - origin) * result.Fraction);
 		return result;
+	}
+
+	std::optional<glm::vec3> NavigationWorld::MoveAlongSurface(size_t agentIndex, const glm::vec3& from, const glm::vec3& to, const NavigationQueryOptions& options)
+	{
+		ENGINE_CORE_ASSERT(agentIndex < m_Agents.size(), "Navigation agent index {} of {}", agentIndex, m_Agents.size());
+		ENGINE_CORE_ASSERT(Utils::IsNavigationQueryPosition(from) && Utils::IsNavigationQueryPosition(to), "MoveAlongSurface's ends are finite and in range");
+		ENGINE_CORE_ASSERT(Utils::IsQueryOptions(options), "MoveAlongSurface's MinY is finite and in range");
+		Agent& agent = *m_Agents[agentIndex];
+		agent.Filter.SetMinY(options.MinY);
+		const std::optional<Utils::NavigationSurfacePoint> start = FindNearest(agent, from, NavigationEndpointSearchDistance);
+		if (!start.has_value())
+			return std::nullopt;
+
+		// Detour's walk keeps its polygons in its small node pool (64 nodes), so its path from the start's polygon to the end's
+		// holds at most 64 and never fills a buffer one longer: the last polygon it lists holds the end.
+		std::array<dtPolyRef, Utils::NavigationMoveVisitCapacity> visited{};
+		int visitedCount = 0;
+		float moved[3] = {};
+		const dtStatus status = agent.Query->moveAlongSurface(start->Ref, &start->Point.x, &to.x, &agent.Filter, moved, visited.data(), &visitedCount,
+			static_cast<int>(visited.size()));
+		if (dtStatusFailed(status) || visitedCount <= 0)
+			return start->Point;
+		const dtPolyRef last = visited[static_cast<size_t>(visitedCount) - 1];
+		glm::vec3 end = Utils::ToVector(moved);
+		float height = 0.0f;
+		if (dtStatusSucceed(agent.Query->getPolyHeight(last, &end.x, &height)))
+		{
+			end.y = height;
+			return end;
+		}
+		// The end lies on the polygon's boundary, where Detour's point-in-polygon test fails: its closest point.
+		return ClosestPointOnPolygon(agent, last, end);
 	}
 
 	std::optional<glm::vec3> NavigationWorld::FindRandomPoint(size_t agentIndex, Random& random, const NavigationQueryOptions& options)

@@ -8,6 +8,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <optional>
+#include <span>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -35,8 +36,9 @@
 //     it in 3D within a search distance, ties going to the polygon Detour's BV tree visits first. Every search box is
 //     clipped to the mesh's bounds before Detour sees it, so a far position never makes Detour walk an unbounded range of
 //     tiles.
-//   - Crafted payloads cannot hang a query: A* is bounded by the node pool (MaxNavigationQueryNodes), the corridor and the
-//     corners by their caps, and Raycast's walk across polygons by the agent's polygon count (of every tile).
+//   - Crafted payloads cannot hang a query: A* is bounded by the node pool (MaxNavigationQueryNodes; M62: a gridded agent
+//     type's sized to its mesh, at most MaxNavigationPoolNodes), the corridor and the corners by their caps, Raycast's walk
+//     across polygons by the agent's polygon count (of every tile), and M62's MoveAlongSurface by Detour's small node pool.
 // Not thread-safe (the query objects are scratch state): the main thread, like the scene it serves.
 
 namespace Engine {
@@ -53,20 +55,66 @@ namespace Engine {
 	// How far FindPath and Raycast look for the polygon under each end (metres, ClosestPoint's distance), and ClosestPoint's
 	// default distance: an entity's origin may sit up to its height above the floor it stands on.
 	inline constexpr float NavigationEndpointSearchDistance = 2.0f;
-	// A* visits at most this many polygons per FindPath (Detour's node pool per agent type); a search that runs out ends at
-	// the polygon closest to the goal so far, as an unreachable goal does.
+	// A* visits at most this many polygons per FindPath (Detour's node pool per agent type) on a version 1 mesh, and at least
+	// this many on a gridded one (M62, Docs/Decisions/0083-m62-wildlife-crowds.md decision 3E: a gridded agent type's pool is
+	// sized to the nodes its search can take, at most MaxNavigationPoolNodes); a search that runs out ends at the polygon
+	// closest to the goal so far, as an unreachable goal does, and reports the cut (NavigationPath::Cut).
 	inline constexpr uint32_t MaxNavigationQueryNodes = 8192;
+	// M62: the largest node pool of a gridded agent type, Detour's (its 16-bit node indices).
+	inline constexpr uint32_t MaxNavigationPoolNodes = 65535;
 	// The polygons of one FindPath corridor; a longer corridor ends where it is cut, as an unreachable goal does.
 	inline constexpr uint32_t MaxNavigationPathPolygons = 4096;
+	// M62 (decision 3E): the obstacles FindPath with Obstacles detours round at most.
+	inline constexpr uint32_t MaxNavigationObstacleDetours = 16;
 	// The draws RandomPoint makes around a center before it settles for the drawn polygon's point nearest the center.
 	inline constexpr uint32_t MaxNavigationRandomPointAttempts = 8;
+
+	// The shape of a NavigationObstacle (M62, Docs/Decisions/0083-m62-wildlife-crowds.md decision 3B; the Scene's
+	// NavObstacleShape, which Navigation does not include).
+	enum class NavigationObstacleShape : uint8_t
+	{
+		Cylinder,
+		Box
+	};
+
+	// A run-time obstacle in world space (M62, decisions 3B and 3E; a NavObstacle as the crowd and FindPath read it): its XZ
+	// footprint and its vertical span. Every value finite.
+	struct NavigationObstacle
+	{
+		NavigationObstacleShape Shape = NavigationObstacleShape::Cylinder;
+		glm::vec2 Center{ 0.0f }; // the footprint's centre (x, z)
+		float MinY = 0.0f;        // the vertical span, MinY <= MaxY
+		float MaxY = 0.0f;
+		float Radius = 0.0f;           // Cylinder: the footprint's radius, above 0
+		glm::vec2 AxisX{ 1.0f, 0.0f }; // Box: its yawed axes in XZ, unit and perpendicular
+		glm::vec2 AxisZ{ 0.0f, 1.0f };
+		glm::vec2 HalfExtents{ 0.0f }; // Box: the footprint's half sizes along AxisX and AxisZ, above 0
+
+		bool operator==(const NavigationObstacle&) const = default;
+	};
 
 	// A query's options (M51, Docs/Decisions/0070-m51-tiled-navigation.md decision 3G; the tide): MinY, when set, leaves out
 	// every polygon whose detail surface dips below it, and an off-mesh link whose ends do, so no point or corner a query
 	// returns lies below it.
+	//
+	// M62 (Docs/Decisions/0083-m62-wildlife-crowds.md decision 3E; Navigation.FindPath {AroundObstacles = true}): Obstacles,
+	// read by FindPath only, are run-time obstacles the path goes round: after the straight path, each segment that crosses
+	// an obstacle's footprint grown by the agent type's radius (their vertical spans overlapping the segment's ends' heights
+	// widened by the agent type's height) is replaced by the shorter way round the grown outline (a box's corners, a
+	// cylinder's circumscribed octagon), each corner lifted onto the mesh (its closest point within
+	// NavigationEndpointSearchDistance) and each new segment found clear by Raycast under MinY; else the other way round;
+	// else the segment stays. A segment's end within the grown footprint but outside the obstacle's own (a start beside it,
+	// a goal next to it, a path re-planned from a way round) goes round from, or to, the outline's edge nearest it; an end
+	// inside the obstacle's own footprint takes no detour, and an end on a corner of the grown outline keeps a leg that runs
+	// outside that corner. Beside a cylinder, a leg whose two ends lie within one side of its grown octagon takes no detour,
+	// and the leg from an end inside the octagon to its first corner is not checked against the cylinder, so either may
+	// pass inside the cylinder by up to about 8 % of its radius; the crowd's separation keeps the agents out of it (an
+	// accepted limit, Docs/Backlog.md §6). At most MaxNavigationObstacleDetours detours a path, within its corner cap, never
+	// splitting a link crossing's two corners.
 	struct NavigationQueryOptions
 	{
-		std::optional<float> MinY{}; // metres; finite and within MaxNavigationCoordinate (asserted)
+		std::optional<float> MinY{};                     // metres; finite and within MaxNavigationCoordinate (asserted)
+		std::span<const NavigationObstacle> Obstacles{}; // every value finite (asserted); empty: no detour
 	};
 
 	// One off-mesh link a path crosses (M51 decision 3F): Corners[Corner] is its start and Corners[Corner + 1] its end (the
@@ -79,8 +127,8 @@ namespace Engine {
 		bool operator==(const NavigationLinkCrossing&) const = default;
 	};
 
-	// FindPath's result: the path's corners, from the start's point on the mesh to its end, whether it ends at the goal, and
-	// the links it crosses.
+	// FindPath's result: the path's corners, from the start's point on the mesh to its end, whether it ends at the goal, the
+	// links it crosses and (M62) whether a cap cut it.
 	struct NavigationPath
 	{
 		std::vector<glm::vec3> Corners{}; // at least one
@@ -90,6 +138,10 @@ namespace Engine {
 		bool Complete = false;
 		// In path order; a link whose end a corner cap cut off is not listed.
 		std::vector<NavigationLinkCrossing> Crossings{};
+		// M62 (decision 3E): true when a cap cut the path: the search ran out of its node pool (Detour's DT_OUT_OF_NODES), the
+		// corridor its MaxNavigationPathPolygons (DT_BUFFER_TOO_SMALL), or the corners the call's cap; false for a complete
+		// path and for one to an unreachable goal, so a false Complete with a true Cut means "plan on from the path's end".
+		bool Cut = false;
 	};
 
 	// An agent type of the mesh, as it was baked (Navigation.GetAgentTypes).
@@ -159,13 +211,15 @@ namespace Engine {
 		// MaxNavigationCoordinate (asserted): nullopt when either end has no point on the mesh within
 		// NavigationEndpointSearchDistance; otherwise the corners from the start's point to the goal's point (Complete), or
 		// to the point of the corridor's last polygon closest to the goal when the goal is unreachable or the corridor's
-		// MaxNavigationPathPolygons or the search's MaxNavigationQueryNodes cuts the search (not Complete). At most
+		// MaxNavigationPathPolygons or the search's node pool cuts the search (not Complete; M62: Cut). At most
 		// `maxCorners` corners (at least 1, asserted): a longer path ends at its `maxCorners`-th corner (not Complete). A
 		// gridded mesh's first corner, and the last of a path within the cap, are those points on the detail surface, an end
 		// on a polygon's edge (every point of a tile's border) included, and the path is Complete when its last corner is the
 		// end Detour reached at the goal's polygon (ADR 0079 decision 1, item 1(a)); a version 1 mesh's are Detour's, as
 		// engine 0.9.0 returned them (a goal Detour moved onto its polygon's coarse edge not Complete).
-		// The path lists each off-mesh link it crosses (Detour's straight path flags the corner that starts one).
+		// The path lists each off-mesh link it crosses (Detour's straight path flags the corner that starts one). M62: Cut tells
+		// a path a cap cut (the node pool, the corridor, the corners) from one to an unreachable goal, and with the options'
+		// Obstacles the path goes round them (NavigationQueryOptions), within the corner cap.
 		[[nodiscard]] std::optional<NavigationPath> FindPath(size_t agent, const glm::vec3& from, const glm::vec3& to, size_t maxCorners,
 			const NavigationQueryOptions& options = {});
 
@@ -177,6 +231,14 @@ namespace Engine {
 		// NavigationEndpointSearchDistance) toward `to`'s XZ, polygon to polygon, as Detour's raycast walks: nullopt when
 		// `from` has no point on the mesh; otherwise where it ends and what blocks it (NavigationRaycast).
 		[[nodiscard]] std::optional<NavigationRaycast> Raycast(size_t agent, const glm::vec3& from, const glm::vec3& to, const NavigationQueryOptions& options = {});
+
+		// M62 (Docs/Decisions/0083-m62-wildlife-crowds.md decision 3C; the crowd's Engine move): a move along agent type
+		// `agent`'s surface from `from`'s point on the mesh (its polygon the nearest within NavigationEndpointSearchDistance
+		// that the options pass) toward `to`'s XZ, each a position within MaxNavigationCoordinate (asserted), as Detour's
+		// moveAlongSurface walks: the polygons the walk crosses the options pass, a wall stops it and the move slides along it,
+		// never across an off-mesh link. The end stands on the detail surface of the polygon it ends in (Detour's getPolyHeight;
+		// that polygon's closest point when the end lies on its boundary). nullopt when `from` has no point on the mesh.
+		[[nodiscard]] std::optional<glm::vec3> MoveAlongSurface(size_t agent, const glm::vec3& from, const glm::vec3& to, const NavigationQueryOptions& options = {});
 
 		// A random point of agent type `agent`'s surface, uniform over its polygons' area: one draw of random.NextDouble()
 		// picks the polygon (by cumulative area in polygon order, so polygons of zero area are never picked) and two of
@@ -196,6 +258,9 @@ namespace Engine {
 		[[nodiscard]] std::optional<glm::vec3> FindRandomPointAround(size_t agent, const glm::vec3& center, float radius, Random& random,
 			const NavigationQueryOptions& options = {});
 	private:
+		// M62: FindPath's detours round its options' obstacles (NavigationQueryOptions; NavigationWorld.cpp).
+		void DetourObstacles(size_t agent, NavigationPath& path, size_t maxCorners, const NavigationQueryOptions& options);
+
 		std::vector<Scope<Agent>> m_Agents{};
 		std::vector<NavMeshLink> m_Links{};
 	};

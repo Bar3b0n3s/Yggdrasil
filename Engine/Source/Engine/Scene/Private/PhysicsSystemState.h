@@ -538,6 +538,10 @@ namespace Engine {
 		// The script-facing state of `controller`'s character after its last update (PhysicsSystemCharacters.cpp), its ground
 		// collider resolved through ResolveHit.
 		[[nodiscard]] PhysicsCharacterState MakeCharacterState(const CharacterController& controller) const;
+		// M62 (Docs/Decisions/0083-m62-wildlife-crowds.md decision 3D): whether `entity` is present (valid, not effectively
+		// disabled) and holds a CharacterController whose character the physics has not made yet (a controller added this tick,
+		// or one it refuses), which answers as a character in the air (PhysicsSystemCharacters.cpp).
+		[[nodiscard]] bool AwaitsCharacter(UUID entity) const;
 
 		// The query helpers (PhysicsSystemQueries.cpp):
 		//   - ResolveHit: the collider entity and the body owner of a world hit on collider index `collider` of `body`: the

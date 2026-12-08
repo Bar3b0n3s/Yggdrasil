@@ -4,6 +4,8 @@
 #include "Engine/Asset/NavMeshData.h"
 #include "Engine/Core/Random.h"
 #include "Engine/Navigation/NavigationWorld.h"
+#include "Engine/Scene/NavigationObstacles.h"
+#include "Engine/Scene/Scene.h"
 #include "Engine/Scripting/LuaHelpers.h"
 #include "Engine/Scripting/ScriptEngine.h"
 #include "Engine/Scripting/ScriptHost.h"
@@ -18,13 +20,16 @@
 #include <optional>
 #include <string>
 #include <string_view>
+#include <vector>
 
 // The Navigation script namespace (M30, Docs/Decisions/0045-m30-navigation.md decision 10; World Tree's brief 1): queries of
 // the play session's navigation mesh (Navigation/NavigationWorld.h), usable in every callback, the fixed step's included.
 // Every argument is checked before any query, so a call raises the same errors whether or not the scene has a mesh; a
 // scene without one (no Navigation component, no bake, or a mesh that did not load: NAV_MESH_NOT_BAKED) finds nothing.
 // M51 (Docs/Decisions/0070-m51-tiled-navigation.md decision 3G): each query takes NavigationQueryOptions last (the tide's
-// MinY), FindPath also returns the off-mesh links its path crosses, and GetAgentTypes lists the mesh's agent types.
+// MinY), FindPath also returns the off-mesh links its path crosses, and GetAgentTypes lists the mesh's agent types. M62
+// (Docs/Decisions/0083-m62-wildlife-crowds.md decision 3F): FindPath takes AroundObstacles, which the other queries refuse,
+// and returns four values, the fourth whether a cap cut the path.
 
 namespace Engine {
 
@@ -84,26 +89,45 @@ namespace Engine {
 		}
 
 		// NavigationQueryOptions (argument `index`, M51 decision 3G): nil, or a table holding only MinY, a finite number within
-		// MaxNavigationCoordinate of the origin. Raises for another key, a value of another type and one out of range.
-		static NavigationQueryOptions CheckNavigationOptions(ScriptCall& call, int index)
+		// MaxNavigationCoordinate of the origin, and (M62, FindPath's only: `aroundObstacles` set) AroundObstacles, a boolean
+		// stored there. Raises for another key, a value of another type, one out of range and AroundObstacles where a query
+		// does not take it.
+		static NavigationQueryOptions CheckNavigationOptions(ScriptCall& call, int index, bool* aroundObstacles = nullptr)
 		{
 			NavigationQueryOptions options;
+			if (aroundObstacles != nullptr)
+				*aroundObstacles = false;
 			if (Lua::IsNoneOrNil(call, index))
 				return options;
 			if (!lua_istable(call.State, index))
 				Lua::RaiseError(call, std::format("argument #{} expected NavigationQueryOptions table, got {}", index, luaL_typename(call.State, index)));
+			// The keys this query takes: AroundObstacles is FindPath's only (the W62.2 review, finding 8).
+			const std::string_view expected = aroundObstacles != nullptr ? "MinY or AroundObstacles" : "MinY";
 			lua_pushnil(call.State);
 			while (lua_next(call.State, index) != 0)
 			{
 				if (lua_type(call.State, -2) != LUA_TSTRING)
-					Lua::RaiseError(call, std::format("options has a {} key; NavigationQueryOptions keys are MinY", luaL_typename(call.State, -2)));
+					Lua::RaiseError(call, std::format("options has a {} key: expected the NavigationQueryOptions key {}", luaL_typename(call.State, -2), expected));
 				size_t length = 0;
 				const char* text = lua_tolstring(call.State, -2, &length);
 				const std::string_view key(text, length);
-				if (key != "MinY")
+				if (key == "AroundObstacles" && aroundObstacles == nullptr)
+					Lua::RaiseError(call, "options.AroundObstacles is Navigation.FindPath's only: the other queries do not go round obstacles");
+				if (key != "MinY" && key != "AroundObstacles")
 				{
 					const std::string shown = length <= MaxShownNavigationOptionKeyBytes ? std::string(key) : std::format("a key of {} bytes", length);
-					Lua::RaiseError(call, std::format("unknown NavigationQueryOptions key '{}': expected MinY", shown));
+					Lua::RaiseError(call, std::format("unknown NavigationQueryOptions key '{}': expected {}", shown, expected));
+				}
+				lua_pop(call.State, 1);
+			}
+			if (aroundObstacles != nullptr)
+			{
+				lua_rawgetfield(call.State, index, "AroundObstacles");
+				if (!lua_isnil(call.State, -1))
+				{
+					if (!lua_isboolean(call.State, -1))
+						Lua::RaiseError(call, std::format("options.AroundObstacles expected boolean, got {}", luaL_typename(call.State, -1)));
+					*aroundObstacles = lua_toboolean(call.State, -1) != 0;
 				}
 				lua_pop(call.State, 1);
 			}
@@ -130,20 +154,55 @@ namespace Engine {
 			return 1;
 		}
 
+		// M62 (decision 3F): the scene's effectively enabled NavObstacles in canonical order as FindPath's obstacles
+		// (Scene/NavigationObstacles.h: one on an agent's entity left out).
+		static std::vector<NavigationObstacle> CollectScriptObstacles(ScriptCall& call)
+		{
+			std::vector<NavigationObstacle> obstacles;
+			std::vector<NavObstacleFootprint> footprints;
+			static_cast<void>(CollectNavObstacles(call.Engine->GetHost().GetScene(), footprints));
+			obstacles.reserve(footprints.size());
+			for (const NavObstacleFootprint& footprint : footprints)
+			{
+				obstacles.push_back(NavigationObstacle{ .Shape = footprint.Shape == NavObstacleShape::Box ? NavigationObstacleShape::Box : NavigationObstacleShape::Cylinder,
+					.Center = glm::vec2(footprint.Center.x, footprint.Center.z),
+					.MinY = footprint.MinY,
+					.MaxY = footprint.MaxY,
+					.Radius = footprint.Radius,
+					.AxisX = footprint.AxisX,
+					.AxisZ = footprint.AxisZ,
+					.HalfExtents = footprint.HalfExtents });
+			}
+			return obstacles;
+		}
+
+		// FindPath's four values (M62, decision 3F): the corners (nil when no path is found), whether the path reaches the goal,
+		// the links it crosses (nil when it crosses none) and whether a cap cut it (false when no path is found).
 		static int ScriptNavigationFindPath(ScriptCall& call)
 		{
 			const glm::vec3 from = CheckNavigationPosition(call, 1);
 			const glm::vec3 to = CheckNavigationPosition(call, 2);
 			const std::optional<ScriptNavigationTarget> target = CheckNavigationAgent(call, 3);
-			const NavigationQueryOptions options = CheckNavigationOptions(call, 4);
+			bool aroundObstacles = false;
+			NavigationQueryOptions options = CheckNavigationOptions(call, 4, &aroundObstacles);
 			std::optional<NavigationPath> path;
 			if (target.has_value())
+			{
+				std::vector<NavigationObstacle> obstacles;
+				if (aroundObstacles)
+				{
+					obstacles = CollectScriptObstacles(call);
+					options.Obstacles = obstacles;
+				}
 				path = target->World->FindPath(target->Agent, from, to, MaxScriptNavigationPathCorners, options);
+			}
 			if (!path.has_value())
 			{
 				Lua::PushNil(call);
 				Lua::Push(call, false);
-				return 2;
+				Lua::PushNil(call);
+				Lua::Push(call, false);
+				return 4;
 			}
 			lua_createtable(call.State, static_cast<int>(path->Corners.size()), 0);
 			int slot = 1;
@@ -154,7 +213,11 @@ namespace Engine {
 			}
 			Lua::Push(call, path->Complete);
 			if (path->Crossings.empty())
-				return 2;
+			{
+				Lua::PushNil(call);
+				Lua::Push(call, path->Cut);
+				return 4;
+			}
 			// The links crossed, each {Corner, Link, Kind}: corners[Corner] starts it, corners[Corner + 1] ends it.
 			lua_createtable(call.State, static_cast<int>(path->Crossings.size()), 0);
 			int crossing = 1;
@@ -170,7 +233,8 @@ namespace Engine {
 				lua_setfield(call.State, -2, "Kind");
 				lua_rawseti(call.State, -2, crossing++);
 			}
-			return 3;
+			Lua::Push(call, path->Cut);
+			return 4;
 		}
 
 		static int ScriptNavigationClosestPoint(ScriptCall& call)
@@ -279,9 +343,11 @@ namespace Engine {
 			ENGINE_TRY(api.RegisterAlias("NavigationRaycast", "{Clear: boolean, Point: vector, Normal: vector, Fraction: number}",
 				"A walk along the navigation surface: Clear when nothing blocks it, Point where it ends on the surface, the blocking edge's horizontal Normal "
 				"(pointing back along the walk; zero when Clear) and the Fraction of the way it got in XZ."));
-			ENGINE_TRY(api.RegisterAlias("NavigationQueryOptions", "{MinY: number?}",
+			ENGINE_TRY(api.RegisterAlias("NavigationQueryOptions", "{MinY: number?, AroundObstacles: boolean?}",
 				"A navigation query's options: MinY leaves out every polygon of the surface that dips below it (a tide's water line), so nothing the query "
-				"returns lies below it."));
+				"returns lies below it. AroundObstacles, FindPath's only (the other queries refuse it), routes the path round the scene's NavObstacles "
+				"where the way round is walkable (a parked vehicle in the open), also from a start or to a goal right beside one; an obstacle that closes "
+				"the only way, or one the start or the goal lies in, leaves the path across it."));
 			ENGINE_TRY(api.RegisterAlias("NavigationLinkCrossing", "{Corner: number, Link: Entity, Kind: string}",
 				"An off-mesh link a path crosses: corners[Corner] is where it starts and corners[Corner + 1] where it ends, Link the NavLink's entity and Kind "
 				"its Kind (Jump, Leap, Drop), so the script plays the leap. A link of a world's SubScene island, which the world's bake joins, names the id "
@@ -290,13 +356,14 @@ namespace Engine {
 				"An agent type of the scene's navigation mesh as it was baked: its name, clearance, headroom, steepest slope (degrees) and highest step, in metres."));
 			api.Module("Navigation", "Queries of the play session's baked navigation mesh (the scene's Navigation component), deterministic and usable in every callback.")
 				.Function("FindPath", Utils::ScriptNavigationFindPath,
-					"(from: vector, to: vector, agent: string?, options: NavigationQueryOptions?) -> ({vector}?, boolean, {NavigationLinkCrossing}?)",
-					"The path's corners (at most 256) from from's point on the mesh to to's, whether it reaches to, and the off-mesh links it crosses (nil when "
-					"none): an unreachable goal gives the partial path to the closest reachable point. The search visits at most 8,192 polygons and keeps a "
-					"corridor of at most 4,096: a search that runs out of polygons to visit ends at the polygon it reached nearest the goal, a longer corridor "
-					"where it is cut, and either reports that it does not reach to, as an unreachable goal does; so does a path cut at 256 corners. nil and false "
-					"when either end is more than 2 m from the mesh or the scene has no mesh. agent names an agent type of the Navigation component (default: its "
-					"first).",
+					"(from: vector, to: vector, agent: string?, options: NavigationQueryOptions?) -> ({vector}?, boolean, {NavigationLinkCrossing}?, boolean)",
+					"Four values: the path's corners (at most 256) from from's point on the mesh to to's, whether it reaches to, the off-mesh links it crosses "
+					"(nil when none) and whether a cap cut it. An unreachable goal gives the partial path to the closest reachable point, not cut. The search "
+					"visits the polygons of a tiled mesh's agent type it can reach (at most 65,535; 8,192 on a single-tile mesh baked before 0.10.0) and keeps "
+					"a corridor of at most 4,096: a search that runs out ends at the polygon it reached nearest the goal, a longer corridor where it is cut, "
+					"and a path at 256 corners; each reports that it does not reach to and that it was cut, so plan on from the path's end. With "
+					"AroundObstacles the path goes round the scene's NavObstacles. nil, false, nil and false when either end is more than 2 m from the mesh or "
+					"the scene has no mesh. agent names an agent type of the Navigation component (default: its first).",
 					read)
 				.Function("ClosestPoint", Utils::ScriptNavigationClosestPoint,
 					"(position: vector, maxDistance: number?, agent: string?, options: NavigationQueryOptions?) -> vector?",

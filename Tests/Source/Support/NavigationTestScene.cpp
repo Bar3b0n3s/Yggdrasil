@@ -239,6 +239,98 @@ namespace Engine {
 			return mesh;
 		}
 
+		namespace {
+
+			// Covers `tile` with `columns` x `rows` squares of one cell from its cell (firstColumn, 0), as MakeLargeTestNavMesh's
+			// (corners (0, 0), (0, 1), (1, 1), (1, 0), edges facing -X, +Z, +X, -Z), each joined to the squares beside it unless
+			// either is a wall (`isWall` of its column among the tile's squares and its row); the -X edges of the first column and
+			// the +X edges of the last are `minusX` and `plusX` (a portal, or NavMeshNullIndex for a border), a wall's a border.
+			void FillSquares(const NavMeshAgent& agent, NavMeshTile& tile, uint16_t firstColumn, uint16_t columns, uint16_t rows,
+				const std::function<bool(uint16_t column, uint16_t row)>& isWall, uint16_t minusX, uint16_t plusX)
+			{
+				constexpr uint16_t N = NavMeshNullIndex;
+				const uint16_t stride = static_cast<uint16_t>(columns + 1);
+				tile.Vertices.clear();
+				tile.Polygons.clear();
+				tile.Areas.clear();
+				tile.DetailMeshes.clear();
+				tile.DetailVertices.clear();
+				tile.DetailTriangles.clear();
+				for (uint16_t row = 0; row <= rows; ++row)
+					for (uint16_t column = 0; column <= columns; ++column)
+						tile.Vertices.insert(tile.Vertices.end(), { static_cast<uint16_t>(firstColumn + column), 0, row });
+				for (uint16_t row = 0; row < rows; ++row)
+				{
+					for (uint16_t column = 0; column < columns; ++column)
+					{
+						const uint16_t polygon = static_cast<uint16_t>(row * columns + column);
+						const uint16_t corner = static_cast<uint16_t>(row * stride + column);
+						const uint16_t vertices[4] = { corner, static_cast<uint16_t>(corner + stride), static_cast<uint16_t>(corner + stride + 1),
+							static_cast<uint16_t>(corner + 1) };
+						const bool wall = isWall(column, row);
+						const auto joined = [wall, &isWall](bool inside, int neighbourColumn, int neighbourRow, int index)
+						{
+							if (!inside || wall || isWall(static_cast<uint16_t>(neighbourColumn), static_cast<uint16_t>(neighbourRow)))
+								return N;
+							return static_cast<uint16_t>(index);
+						};
+						const uint16_t left = column > 0 ? joined(true, column - 1, row, polygon - 1) : (wall ? N : minusX);
+						const uint16_t right = column + 1 < columns ? joined(true, column + 1, row, polygon + 1) : (wall ? N : plusX);
+						const uint16_t neighbours[4] = { left, joined(row + 1 < rows, column, row + 1, polygon + columns), right,
+							joined(row > 0, column, row - 1, polygon - columns) };
+						tile.Polygons.insert(tile.Polygons.end(), { vertices[0], vertices[1], vertices[2], vertices[3], N, N });
+						tile.Polygons.insert(tile.Polygons.end(), { neighbours[0], neighbours[1], neighbours[2], neighbours[3], N, N });
+						tile.Areas.push_back(NavMeshWalkableArea);
+						const uint32_t detailBase = static_cast<uint32_t>(tile.DetailVertices.size() / 3);
+						tile.DetailMeshes.insert(tile.DetailMeshes.end(), { detailBase, 4, 2 * static_cast<uint32_t>(polygon), 2 });
+						for (const uint16_t vertex : vertices)
+						{
+							const glm::vec3 position = GetNavMeshVertexPosition(agent, tile, vertex);
+							tile.DetailVertices.insert(tile.DetailVertices.end(), { position.x, position.y, position.z });
+						}
+						tile.DetailTriangles.insert(tile.DetailTriangles.end(), { 0, 1, 2, 0x05, 0, 2, 3, 0x14 });
+					}
+				}
+			}
+
+		}
+
+		NavMeshData MakeWalledGridMesh(const std::function<bool(uint16_t column, uint16_t row)>& isWall)
+		{
+			NavMeshData mesh = MakeGriddedTestMesh(0, 0, 1, false);
+			FillSquares(mesh.Agents[0], mesh.Agents[0].Tiles[0], 0, NavWalledGridSide, NavWalledGridSide, isWall, NavMeshNullIndex, NavMeshNullIndex);
+			const Status valid = ValidateNavMeshData(mesh);
+			REQUIRE_MESSAGE(valid.has_value(), valid.error().ToString());
+			return mesh;
+		}
+
+		NavMeshData MakeTwoTileGridMesh(const std::function<bool(uint16_t column, uint16_t row)>& isWall)
+		{
+			constexpr uint16_t Side = NavTwoTileGridSide;
+			NavMeshData mesh = MakeGriddedTestMesh(0, 0, 2, false);
+			NavMeshAgent& agent = mesh.Agents[0];
+			const auto second = [&isWall](uint16_t column, uint16_t row)
+			{
+				return isWall(static_cast<uint16_t>(column + Side), row);
+			};
+			FillSquares(agent, agent.Tiles[0], static_cast<uint16_t>(NavTileCells - Side), Side, Side, isWall, NavMeshNullIndex,
+				static_cast<uint16_t>(NavMeshPortalFlag | NavMeshPortalPlusX));
+			FillSquares(agent, agent.Tiles[1], 0, Side, Side, second, static_cast<uint16_t>(NavMeshPortalFlag | NavMeshPortalMinusX), NavMeshNullIndex);
+			const Status valid = ValidateNavMeshData(mesh);
+			REQUIRE_MESSAGE(valid.has_value(), valid.error().ToString());
+			return mesh;
+		}
+
+		glm::vec3 GetTwoTileGridPoint(float column, float row)
+		{
+			return glm::vec3((static_cast<float>(NavTileCells - NavTwoTileGridSide) + column + 0.5f) * 0.25f, 0.0f, (row + 0.5f) * 0.25f);
+		}
+
+		glm::vec3 GetWalledGridPoint(float column, float row)
+		{
+			return glm::vec3((column + 0.5f) * 0.25f, 0.0f, (row + 0.5f) * 0.25f);
+		}
+
 	}
 
 }

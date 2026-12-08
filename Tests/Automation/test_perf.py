@@ -541,6 +541,72 @@ class PerfTests(unittest.TestCase):
         # Both sessions and the profiled one are stopped.
         self.assertEqual(editor.calls.count("play.start"), editor.calls.count("play.stop"))
 
+    def test_the_navigation_crowd_part_walks_200_agents_through_each_other(self) -> None:
+        """M62 (Docs/Decisions/0083-m62-wildlife-crowds.md decision 3I): navigation/Crowd200/tickMs's scene and budget.
+        The copy of NavigationCrowd.scene loses its own agents, and 200 scriptless Crab agents in two groups walk toward
+        each other along X, no two closer than two Crab radii (0.4 m) at the start."""
+        self.assertEqual(perf.BUDGETS[Perf.NAVIGATION_CROWD_METRIC], 3.0)
+        self.assertEqual(list(perf.BUDGETS)[-1], Perf.NAVIGATION_CROWD_METRIC)  # the first of phase 11's budgets
+        ops = Perf.navigation_crowd_ops()
+        self.assertEqual(ops[0], {"method": "entity.destroy",
+                                  "params": {"entities": ["/Crabs", "/Herd", "/Watcher", "/Stray"]}})
+        self.assertEqual(ops[1]["params"]["entity"], "/Cartographer")
+        agents = ops[2:]
+        self.assertEqual(len(agents), 200)
+        self.assertEqual(len(Perf.batches(ops)), 1)
+        starts = []
+        for op in agents:
+            components = op["params"]["components"]
+            self.assertEqual(sorted(components), ["NavAgent", "Transform"])
+            agent = components["NavAgent"]
+            self.assertEqual(agent["AgentType"], "Crab")
+            x, _, z = components["Transform"]["Translation"]
+            # Each group walks toward the other.
+            self.assertEqual(agent["DesiredVelocity"], [-2.0 if x > 0 else 2.0, 0.0, 0.0])
+            self.assertLessEqual(abs(z), 3.2)
+            starts.append((x, z))
+        self.assertEqual(sum(1 for x, _ in starts if x < 0), 100)
+        closest = min(((a[0] - b[0]) ** 2 + (a[1] - b[1]) ** 2) ** 0.5
+                      for index, a in enumerate(starts) for b in starts[index + 1:])
+        self.assertGreater(closest, 0.4)
+
+    def test_the_navigation_crowd_part_walks_the_cartographer_across_and_stops_its_session(self) -> None:
+        # M62 decision 3I: the warm-up step holds MoveY at -1, which walks the Cartographer along +Z through the
+        # crossing; an engine error leaves the metric uncaptured with one warning, and the session is stopped either
+        # way.
+        class FakeEditor:
+            def __init__(self, failing: str = "") -> None:
+                self.calls: list[tuple[str, dict[str, Any]]] = []
+                self.failing = failing
+
+            def call(self, method: str, params: dict[str, Any], timeout: float) -> dict[str, Any]:
+                self.calls.append((method, params))
+                if method == self.failing:
+                    raise engine_client.EngineError(method, -32000, "the editor is busy", {})
+                if method == "play.step":
+                    return {"ticks": params["ticks"]}
+                return {}
+
+        capture = Perf.Capture(Console(json_mode=True), engine_client, "none")
+        editor = FakeEditor()
+        capture.navigation_crowd(editor)
+        self.assertEqual(capture.warnings, [])
+        self.assertEqual([metric.name for metric in capture.metrics], [Perf.NAVIGATION_CROWD_METRIC])
+        methods = [method for method, _ in editor.calls]
+        self.assertEqual(methods[:5], ["scene.open", "scene.save", "edit.batch", "scene.save", "play.start"])
+        self.assertEqual(methods[-1], "play.stop")
+        warm_up = editor.calls[5][1]
+        self.assertEqual(warm_up["input"], [{"tick": 0, "type": "Action", "name": "MoveY", "value": -1.0}])
+        self.assertEqual(methods.count("play.step"), 1 + Perf.SCENE_CHUNKS)
+        failed = Perf.Capture(Console(json_mode=True), engine_client, "none")
+        failing = FakeEditor("play.step")
+        failed.navigation_crowd(failing)
+        self.assertEqual(failed.metrics, [])
+        self.assertEqual(len(failed.warnings), 1)
+        self.assertIn(Perf.NAVIGATION_CROWD_METRIC, failed.warnings[0])
+        self.assertIn("not captured", failed.warnings[0])
+        self.assertEqual([method for method, _ in failing.calls][-1], "play.stop")
+
     def test_the_water_look_sums_the_surfaces_rows_and_the_underwater_row_of_a_generated_sea(self) -> None:
         """M47 (Docs/Decisions/0065-m47-water.md decision 3): water/Ocean/gpuMs sums the WaterRefraction and Water rows,
         water/Underwater/gpuMs is the Underwater row; budgets 1.0 and 0.3 ms."""

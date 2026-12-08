@@ -1,0 +1,3129 @@
+{
+	"Format": "Scene",
+	"Version": 1,
+	"Name": "NavigationCrowd",
+	"Seed": 0,
+	"ComponentVersions": {
+		"Transform": 1,
+		"MeshRenderer": 1,
+		"Camera": 1,
+		"DirectionalLight": 1,
+		"RigidBody": 1,
+		"BoxCollider": 1,
+		"CharacterController": 1,
+		"Script": 2,
+		"Navigation": 1,
+		"NavModifier": 1,
+		"NavAgent": 1,
+		"NavObstacle": 1
+	},
+	"Entities": [
+		{
+			"ID": "7a9b7ef63bc4c592",
+			"Name": "Camera",
+			"Parent": null,
+			"Active": true,
+			"Tags": [],
+			"Components": {
+				"Transform": {
+					"Translation": [0, 34, 30],
+					"Rotation": [-0.43837115, 0, 0, 0.89879405],
+					"Scale": [1, 1, 1]
+				},
+				"Camera": {
+					"Projection": "Perspective",
+					"VerticalFov": 60,
+					"OrthographicSize": 10,
+					"NearClip": 0.1,
+					"FarClip": 1000,
+					"Primary": true,
+					"Clear": "Color",
+					"ClearColor": [0.2, 0.24, 0.28]
+				}
+			}
+		},
+		{
+			"ID": "5e1ce656a4bbf9e7",
+			"Name": "Sun",
+			"Parent": null,
+			"Active": true,
+			"Tags": [],
+			"Components": {
+				"Transform": {
+					"Translation": [0, 0, 0],
+					"Rotation": [-0.45080334, 0.19198428, 0.099940695, 0.86598516],
+					"Scale": [1, 1, 1]
+				},
+				"DirectionalLight": {
+					"Color": [1, 1, 1],
+					"Intensity": 2,
+					"CastShadows": false,
+					"ShadowDistance": 100,
+					"CascadeCount": 4,
+					"CascadeSplitLambda": 0.75,
+					"LightAngle": 1,
+					"DepthBias": 1,
+					"NormalBias": 1
+				}
+			}
+		},
+		{
+			"ID": "6bbb02885183a737",
+			"Name": "Strand",
+			"Parent": null,
+			"Active": true,
+			"Tags": [],
+			"Components": {
+				"Transform": {
+					"Translation": [0, -1, -4],
+					"Rotation": [0, 0, 0, 1],
+					"Scale": [56, 2, 40]
+				},
+				"MeshRenderer": {
+					"Mesh": "0000000000000101",
+					"Materials": [],
+					"CastShadows": true,
+					"ReceiveShadows": true,
+					"Visible": true
+				},
+				"BoxCollider": {
+					"HalfExtents": [0.5, 0.5, 0.5],
+					"Offset": [0, 0, 0],
+					"Rotation": [0, 0, 0, 1],
+					"IsTrigger": false
+				}
+			}
+		},
+		{
+			"ID": "86d49f90515aa79f",
+			"Name": "Beach",
+			"Parent": null,
+			"Active": true,
+			"Tags": [],
+			"Components": {
+				"Transform": {
+					"Translation": [0, -0.966722, 20.906673],
+					"Rotation": [0.087155744, 0, 0, 0.9961947],
+					"Scale": [56, 0.2, 10]
+				},
+				"MeshRenderer": {
+					"Mesh": "0000000000000101",
+					"Materials": [],
+					"CastShadows": true,
+					"ReceiveShadows": true,
+					"Visible": true
+				},
+				"BoxCollider": {
+					"HalfExtents": [0.5, 0.5, 0.5],
+					"Offset": [0, 0, 0],
+					"Rotation": [0, 0, 0, 1],
+					"IsTrigger": false
+				}
+			}
+		},
+		{
+			"ID": "202b83a4f40960d3",
+			"Name": "Tide",
+			"Parent": null,
+			"Active": true,
+			"Tags": [],
+			"Components": {
+				"Transform": {
+					"Translation": [0, -1, 21],
+					"Rotation": [0, 0, 0, 1],
+					"Scale": [1, 1, 1]
+				},
+				"NavModifier": {
+					"Kind": "HeightBands",
+					"Cost": 4,
+					"HalfExtents": [28, 2, 6]
+				}
+			}
+		},
+		{
+			"ID": "83dbb4f226b2678d",
+			"Name": "Navigation",
+			"Parent": null,
+			"Active": true,
+			"Tags": [],
+			"Components": {
+				"Transform": {
+					"Translation": [0, 0, 0],
+					"Rotation": [0, 0, 0, 1],
+					"Scale": [1, 1, 1]
+				},
+				"Navigation": {
+					"NavMesh": "7412b8b27afa0b2b",
+					"AgentTypes": [
+						{
+							"Name": "Crab",
+							"Radius": 0.2,
+							"Height": 0.4,
+							"MaxSlope": 30,
+							"MaxStep": 0.2
+						},
+						{
+							"Name": "Goat",
+							"Radius": 0.35,
+							"Height": 1.2,
+							"MaxSlope": 42,
+							"MaxStep": 0.4
+						}
+					],
+					"Layers": ["Default"],
+					"CellSize": 0.25,
+					"CellHeight": 0.1,
+					"MinRegionArea": 1
+				}
+			}
+		},
+		{
+			"ID": "dad5e0bf55418a16",
+			"Name": "Cartographer",
+			"Parent": null,
+			"Active": true,
+			"Tags": [],
+			"Components": {
+				"Transform": {
+					"Translation": [-14, 0.05, 0],
+					"Rotation": [0, 0, 0, 1],
+					"Scale": [1, 1, 1]
+				},
+				"CharacterController": {
+					"Height": 1.8,
+					"Radius": 0.3,
+					"MaxSlopeAngle": 45,
+					"StepHeight": 0.3,
+					"Mass": 70,
+					"GravityFactor": 1,
+					"Layer": "Default",
+					"InheritGroundVelocity": false,
+					"RideGround": false
+				},
+				"Script": {
+					"Scripts": [
+						{
+							"Script": "9ca69d18dff09023",
+							"Fields": {},
+							"ExecutionOrder": 0
+						}
+					]
+				},
+				"NavObstacle": {
+					"Shape": "Cylinder",
+					"Radius": 0.45,
+					"Height": 3,
+					"HalfExtents": [0.5, 0.5, 0.5]
+				}
+			}
+		},
+		{
+			"ID": "73dd9d1a25d3e708",
+			"Name": "Body",
+			"Parent": "dad5e0bf55418a16",
+			"Active": true,
+			"Tags": [],
+			"Components": {
+				"Transform": {
+					"Translation": [0, 0.9, 0],
+					"Rotation": [0, 0, 0, 1],
+					"Scale": [0.6, 0.9, 0.6]
+				},
+				"MeshRenderer": {
+					"Mesh": "0000000000000106",
+					"Materials": [],
+					"CastShadows": true,
+					"ReceiveShadows": true,
+					"Visible": true
+				}
+			}
+		},
+		{
+			"ID": "ff11ad14aa5771a9",
+			"Name": "Crabs",
+			"Parent": null,
+			"Active": true,
+			"Tags": [],
+			"Components": {
+				"Transform": {
+					"Translation": [0, 0, 0],
+					"Rotation": [0, 0, 0, 1],
+					"Scale": [1, 1, 1]
+				}
+			}
+		},
+		{
+			"ID": "77de97b8606f336e",
+			"Name": "Crab01",
+			"Parent": "ff11ad14aa5771a9",
+			"Active": true,
+			"Tags": [],
+			"Components": {
+				"Transform": {
+					"Translation": [-2.75, 0, -4.95],
+					"Rotation": [0, 0, 0, 1],
+					"Scale": [0.4, 0.25, 0.4]
+				},
+				"MeshRenderer": {
+					"Mesh": "0000000000000102",
+					"Materials": [],
+					"CastShadows": true,
+					"ReceiveShadows": true,
+					"Visible": true
+				},
+				"Script": {
+					"Scripts": [
+						{
+							"Script": "e1aebc1404cec487",
+							"Fields": {},
+							"ExecutionOrder": 0
+						}
+					]
+				},
+				"NavAgent": {
+					"AgentType": "Crab",
+					"Radius": 0,
+					"MaxSpeed": 4,
+					"MaxAcceleration": 30,
+					"DesiredVelocity": [0, 0, 0],
+					"Velocity": [0, 0, 0],
+					"Avoidance": true,
+					"Priority": 50,
+					"Move": "Engine",
+					"MinY": -0.75
+				}
+			}
+		},
+		{
+			"ID": "3c7e1333d5f45d9f",
+			"Name": "Crab02",
+			"Parent": "ff11ad14aa5771a9",
+			"Active": true,
+			"Tags": [],
+			"Components": {
+				"Transform": {
+					"Translation": [-1.65, 0, -4.95],
+					"Rotation": [0, 0, 0, 1],
+					"Scale": [0.4, 0.25, 0.4]
+				},
+				"MeshRenderer": {
+					"Mesh": "0000000000000102",
+					"Materials": [],
+					"CastShadows": true,
+					"ReceiveShadows": true,
+					"Visible": true
+				},
+				"Script": {
+					"Scripts": [
+						{
+							"Script": "e1aebc1404cec487",
+							"Fields": {},
+							"ExecutionOrder": 0
+						}
+					]
+				},
+				"NavAgent": {
+					"AgentType": "Crab",
+					"Radius": 0,
+					"MaxSpeed": 4,
+					"MaxAcceleration": 30,
+					"DesiredVelocity": [0, 0, 0],
+					"Velocity": [0, 0, 0],
+					"Avoidance": true,
+					"Priority": 50,
+					"Move": "Engine",
+					"MinY": -0.75
+				}
+			}
+		},
+		{
+			"ID": "e1569ff3ad831352",
+			"Name": "Crab03",
+			"Parent": "ff11ad14aa5771a9",
+			"Active": true,
+			"Tags": [],
+			"Components": {
+				"Transform": {
+					"Translation": [-0.55, 0, -4.95],
+					"Rotation": [0, 0, 0, 1],
+					"Scale": [0.4, 0.25, 0.4]
+				},
+				"MeshRenderer": {
+					"Mesh": "0000000000000102",
+					"Materials": [],
+					"CastShadows": true,
+					"ReceiveShadows": true,
+					"Visible": true
+				},
+				"Script": {
+					"Scripts": [
+						{
+							"Script": "e1aebc1404cec487",
+							"Fields": {},
+							"ExecutionOrder": 0
+						}
+					]
+				},
+				"NavAgent": {
+					"AgentType": "Crab",
+					"Radius": 0,
+					"MaxSpeed": 4,
+					"MaxAcceleration": 30,
+					"DesiredVelocity": [0, 0, 0],
+					"Velocity": [0, 0, 0],
+					"Avoidance": true,
+					"Priority": 50,
+					"Move": "Engine",
+					"MinY": -0.75
+				}
+			}
+		},
+		{
+			"ID": "6bc990e7dfc32e23",
+			"Name": "Crab04",
+			"Parent": "ff11ad14aa5771a9",
+			"Active": true,
+			"Tags": [],
+			"Components": {
+				"Transform": {
+					"Translation": [0.55, 0, -4.95],
+					"Rotation": [0, 0, 0, 1],
+					"Scale": [0.4, 0.25, 0.4]
+				},
+				"MeshRenderer": {
+					"Mesh": "0000000000000102",
+					"Materials": [],
+					"CastShadows": true,
+					"ReceiveShadows": true,
+					"Visible": true
+				},
+				"Script": {
+					"Scripts": [
+						{
+							"Script": "e1aebc1404cec487",
+							"Fields": {},
+							"ExecutionOrder": 0
+						}
+					]
+				},
+				"NavAgent": {
+					"AgentType": "Crab",
+					"Radius": 0,
+					"MaxSpeed": 4,
+					"MaxAcceleration": 30,
+					"DesiredVelocity": [0, 0, 0],
+					"Velocity": [0, 0, 0],
+					"Avoidance": true,
+					"Priority": 50,
+					"Move": "Engine",
+					"MinY": -0.75
+				}
+			}
+		},
+		{
+			"ID": "a95283b923ddeb79",
+			"Name": "Crab05",
+			"Parent": "ff11ad14aa5771a9",
+			"Active": true,
+			"Tags": [],
+			"Components": {
+				"Transform": {
+					"Translation": [1.65, 0, -4.95],
+					"Rotation": [0, 0, 0, 1],
+					"Scale": [0.4, 0.25, 0.4]
+				},
+				"MeshRenderer": {
+					"Mesh": "0000000000000102",
+					"Materials": [],
+					"CastShadows": true,
+					"ReceiveShadows": true,
+					"Visible": true
+				},
+				"Script": {
+					"Scripts": [
+						{
+							"Script": "e1aebc1404cec487",
+							"Fields": {},
+							"ExecutionOrder": 0
+						}
+					]
+				},
+				"NavAgent": {
+					"AgentType": "Crab",
+					"Radius": 0,
+					"MaxSpeed": 4,
+					"MaxAcceleration": 30,
+					"DesiredVelocity": [0, 0, 0],
+					"Velocity": [0, 0, 0],
+					"Avoidance": true,
+					"Priority": 50,
+					"Move": "Engine",
+					"MinY": -0.75
+				}
+			}
+		},
+		{
+			"ID": "d2d483b4d2fa5ddc",
+			"Name": "Crab06",
+			"Parent": "ff11ad14aa5771a9",
+			"Active": true,
+			"Tags": [],
+			"Components": {
+				"Transform": {
+					"Translation": [2.75, 0, -4.95],
+					"Rotation": [0, 0, 0, 1],
+					"Scale": [0.4, 0.25, 0.4]
+				},
+				"MeshRenderer": {
+					"Mesh": "0000000000000102",
+					"Materials": [],
+					"CastShadows": true,
+					"ReceiveShadows": true,
+					"Visible": true
+				},
+				"Script": {
+					"Scripts": [
+						{
+							"Script": "e1aebc1404cec487",
+							"Fields": {},
+							"ExecutionOrder": 0
+						}
+					]
+				},
+				"NavAgent": {
+					"AgentType": "Crab",
+					"Radius": 0,
+					"MaxSpeed": 4,
+					"MaxAcceleration": 30,
+					"DesiredVelocity": [0, 0, 0],
+					"Velocity": [0, 0, 0],
+					"Avoidance": true,
+					"Priority": 50,
+					"Move": "Engine",
+					"MinY": -0.75
+				}
+			}
+		},
+		{
+			"ID": "c7c80e2e60423c61",
+			"Name": "Crab07",
+			"Parent": "ff11ad14aa5771a9",
+			"Active": true,
+			"Tags": [],
+			"Components": {
+				"Transform": {
+					"Translation": [-2.75, 0, -3.85],
+					"Rotation": [0, 0, 0, 1],
+					"Scale": [0.4, 0.25, 0.4]
+				},
+				"MeshRenderer": {
+					"Mesh": "0000000000000102",
+					"Materials": [],
+					"CastShadows": true,
+					"ReceiveShadows": true,
+					"Visible": true
+				},
+				"Script": {
+					"Scripts": [
+						{
+							"Script": "e1aebc1404cec487",
+							"Fields": {},
+							"ExecutionOrder": 0
+						}
+					]
+				},
+				"NavAgent": {
+					"AgentType": "Crab",
+					"Radius": 0,
+					"MaxSpeed": 4,
+					"MaxAcceleration": 30,
+					"DesiredVelocity": [0, 0, 0],
+					"Velocity": [0, 0, 0],
+					"Avoidance": true,
+					"Priority": 50,
+					"Move": "Engine",
+					"MinY": -0.75
+				}
+			}
+		},
+		{
+			"ID": "910344c30857cbfd",
+			"Name": "Crab08",
+			"Parent": "ff11ad14aa5771a9",
+			"Active": true,
+			"Tags": [],
+			"Components": {
+				"Transform": {
+					"Translation": [-1.65, 0, -3.85],
+					"Rotation": [0, 0, 0, 1],
+					"Scale": [0.4, 0.25, 0.4]
+				},
+				"MeshRenderer": {
+					"Mesh": "0000000000000102",
+					"Materials": [],
+					"CastShadows": true,
+					"ReceiveShadows": true,
+					"Visible": true
+				},
+				"Script": {
+					"Scripts": [
+						{
+							"Script": "e1aebc1404cec487",
+							"Fields": {},
+							"ExecutionOrder": 0
+						}
+					]
+				},
+				"NavAgent": {
+					"AgentType": "Crab",
+					"Radius": 0,
+					"MaxSpeed": 4,
+					"MaxAcceleration": 30,
+					"DesiredVelocity": [0, 0, 0],
+					"Velocity": [0, 0, 0],
+					"Avoidance": true,
+					"Priority": 50,
+					"Move": "Engine",
+					"MinY": -0.75
+				}
+			}
+		},
+		{
+			"ID": "da696972378efa2b",
+			"Name": "Crab09",
+			"Parent": "ff11ad14aa5771a9",
+			"Active": true,
+			"Tags": [],
+			"Components": {
+				"Transform": {
+					"Translation": [-0.55, 0, -3.85],
+					"Rotation": [0, 0, 0, 1],
+					"Scale": [0.4, 0.25, 0.4]
+				},
+				"MeshRenderer": {
+					"Mesh": "0000000000000102",
+					"Materials": [],
+					"CastShadows": true,
+					"ReceiveShadows": true,
+					"Visible": true
+				},
+				"Script": {
+					"Scripts": [
+						{
+							"Script": "e1aebc1404cec487",
+							"Fields": {},
+							"ExecutionOrder": 0
+						}
+					]
+				},
+				"NavAgent": {
+					"AgentType": "Crab",
+					"Radius": 0,
+					"MaxSpeed": 4,
+					"MaxAcceleration": 30,
+					"DesiredVelocity": [0, 0, 0],
+					"Velocity": [0, 0, 0],
+					"Avoidance": true,
+					"Priority": 50,
+					"Move": "Engine",
+					"MinY": -0.75
+				}
+			}
+		},
+		{
+			"ID": "cf0a897ea419555e",
+			"Name": "Crab10",
+			"Parent": "ff11ad14aa5771a9",
+			"Active": true,
+			"Tags": [],
+			"Components": {
+				"Transform": {
+					"Translation": [0.55, 0, -3.85],
+					"Rotation": [0, 0, 0, 1],
+					"Scale": [0.4, 0.25, 0.4]
+				},
+				"MeshRenderer": {
+					"Mesh": "0000000000000102",
+					"Materials": [],
+					"CastShadows": true,
+					"ReceiveShadows": true,
+					"Visible": true
+				},
+				"Script": {
+					"Scripts": [
+						{
+							"Script": "e1aebc1404cec487",
+							"Fields": {},
+							"ExecutionOrder": 0
+						}
+					]
+				},
+				"NavAgent": {
+					"AgentType": "Crab",
+					"Radius": 0,
+					"MaxSpeed": 4,
+					"MaxAcceleration": 30,
+					"DesiredVelocity": [0, 0, 0],
+					"Velocity": [0, 0, 0],
+					"Avoidance": true,
+					"Priority": 50,
+					"Move": "Engine",
+					"MinY": -0.75
+				}
+			}
+		},
+		{
+			"ID": "9e45d906206774ee",
+			"Name": "Crab11",
+			"Parent": "ff11ad14aa5771a9",
+			"Active": true,
+			"Tags": [],
+			"Components": {
+				"Transform": {
+					"Translation": [1.65, 0, -3.85],
+					"Rotation": [0, 0, 0, 1],
+					"Scale": [0.4, 0.25, 0.4]
+				},
+				"MeshRenderer": {
+					"Mesh": "0000000000000102",
+					"Materials": [],
+					"CastShadows": true,
+					"ReceiveShadows": true,
+					"Visible": true
+				},
+				"Script": {
+					"Scripts": [
+						{
+							"Script": "e1aebc1404cec487",
+							"Fields": {},
+							"ExecutionOrder": 0
+						}
+					]
+				},
+				"NavAgent": {
+					"AgentType": "Crab",
+					"Radius": 0,
+					"MaxSpeed": 4,
+					"MaxAcceleration": 30,
+					"DesiredVelocity": [0, 0, 0],
+					"Velocity": [0, 0, 0],
+					"Avoidance": true,
+					"Priority": 50,
+					"Move": "Engine",
+					"MinY": -0.75
+				}
+			}
+		},
+		{
+			"ID": "e818d7e5fe13dbcf",
+			"Name": "Crab12",
+			"Parent": "ff11ad14aa5771a9",
+			"Active": true,
+			"Tags": [],
+			"Components": {
+				"Transform": {
+					"Translation": [2.75, 0, -3.85],
+					"Rotation": [0, 0, 0, 1],
+					"Scale": [0.4, 0.25, 0.4]
+				},
+				"MeshRenderer": {
+					"Mesh": "0000000000000102",
+					"Materials": [],
+					"CastShadows": true,
+					"ReceiveShadows": true,
+					"Visible": true
+				},
+				"Script": {
+					"Scripts": [
+						{
+							"Script": "e1aebc1404cec487",
+							"Fields": {},
+							"ExecutionOrder": 0
+						}
+					]
+				},
+				"NavAgent": {
+					"AgentType": "Crab",
+					"Radius": 0,
+					"MaxSpeed": 4,
+					"MaxAcceleration": 30,
+					"DesiredVelocity": [0, 0, 0],
+					"Velocity": [0, 0, 0],
+					"Avoidance": true,
+					"Priority": 50,
+					"Move": "Engine",
+					"MinY": -0.75
+				}
+			}
+		},
+		{
+			"ID": "f9dbd4af597be86c",
+			"Name": "Crab13",
+			"Parent": "ff11ad14aa5771a9",
+			"Active": true,
+			"Tags": [],
+			"Components": {
+				"Transform": {
+					"Translation": [-2.75, 0, -2.75],
+					"Rotation": [0, 0, 0, 1],
+					"Scale": [0.4, 0.25, 0.4]
+				},
+				"MeshRenderer": {
+					"Mesh": "0000000000000102",
+					"Materials": [],
+					"CastShadows": true,
+					"ReceiveShadows": true,
+					"Visible": true
+				},
+				"Script": {
+					"Scripts": [
+						{
+							"Script": "e1aebc1404cec487",
+							"Fields": {},
+							"ExecutionOrder": 0
+						}
+					]
+				},
+				"NavAgent": {
+					"AgentType": "Crab",
+					"Radius": 0,
+					"MaxSpeed": 4,
+					"MaxAcceleration": 30,
+					"DesiredVelocity": [0, 0, 0],
+					"Velocity": [0, 0, 0],
+					"Avoidance": true,
+					"Priority": 50,
+					"Move": "Engine",
+					"MinY": -0.75
+				}
+			}
+		},
+		{
+			"ID": "c71cae841e0d96ca",
+			"Name": "Crab14",
+			"Parent": "ff11ad14aa5771a9",
+			"Active": true,
+			"Tags": [],
+			"Components": {
+				"Transform": {
+					"Translation": [-1.65, 0, -2.75],
+					"Rotation": [0, 0, 0, 1],
+					"Scale": [0.4, 0.25, 0.4]
+				},
+				"MeshRenderer": {
+					"Mesh": "0000000000000102",
+					"Materials": [],
+					"CastShadows": true,
+					"ReceiveShadows": true,
+					"Visible": true
+				},
+				"Script": {
+					"Scripts": [
+						{
+							"Script": "e1aebc1404cec487",
+							"Fields": {},
+							"ExecutionOrder": 0
+						}
+					]
+				},
+				"NavAgent": {
+					"AgentType": "Crab",
+					"Radius": 0,
+					"MaxSpeed": 4,
+					"MaxAcceleration": 30,
+					"DesiredVelocity": [0, 0, 0],
+					"Velocity": [0, 0, 0],
+					"Avoidance": true,
+					"Priority": 50,
+					"Move": "Engine",
+					"MinY": -0.75
+				}
+			}
+		},
+		{
+			"ID": "84d2122345d4d72d",
+			"Name": "Crab15",
+			"Parent": "ff11ad14aa5771a9",
+			"Active": true,
+			"Tags": [],
+			"Components": {
+				"Transform": {
+					"Translation": [-0.55, 0, -2.75],
+					"Rotation": [0, 0, 0, 1],
+					"Scale": [0.4, 0.25, 0.4]
+				},
+				"MeshRenderer": {
+					"Mesh": "0000000000000102",
+					"Materials": [],
+					"CastShadows": true,
+					"ReceiveShadows": true,
+					"Visible": true
+				},
+				"Script": {
+					"Scripts": [
+						{
+							"Script": "e1aebc1404cec487",
+							"Fields": {},
+							"ExecutionOrder": 0
+						}
+					]
+				},
+				"NavAgent": {
+					"AgentType": "Crab",
+					"Radius": 0,
+					"MaxSpeed": 4,
+					"MaxAcceleration": 30,
+					"DesiredVelocity": [0, 0, 0],
+					"Velocity": [0, 0, 0],
+					"Avoidance": true,
+					"Priority": 50,
+					"Move": "Engine",
+					"MinY": -0.75
+				}
+			}
+		},
+		{
+			"ID": "0c5ec5463626f9b3",
+			"Name": "Crab16",
+			"Parent": "ff11ad14aa5771a9",
+			"Active": true,
+			"Tags": [],
+			"Components": {
+				"Transform": {
+					"Translation": [0.55, 0, -2.75],
+					"Rotation": [0, 0, 0, 1],
+					"Scale": [0.4, 0.25, 0.4]
+				},
+				"MeshRenderer": {
+					"Mesh": "0000000000000102",
+					"Materials": [],
+					"CastShadows": true,
+					"ReceiveShadows": true,
+					"Visible": true
+				},
+				"Script": {
+					"Scripts": [
+						{
+							"Script": "e1aebc1404cec487",
+							"Fields": {},
+							"ExecutionOrder": 0
+						}
+					]
+				},
+				"NavAgent": {
+					"AgentType": "Crab",
+					"Radius": 0,
+					"MaxSpeed": 4,
+					"MaxAcceleration": 30,
+					"DesiredVelocity": [0, 0, 0],
+					"Velocity": [0, 0, 0],
+					"Avoidance": true,
+					"Priority": 50,
+					"Move": "Engine",
+					"MinY": -0.75
+				}
+			}
+		},
+		{
+			"ID": "059d849c673ecfaf",
+			"Name": "Crab17",
+			"Parent": "ff11ad14aa5771a9",
+			"Active": true,
+			"Tags": [],
+			"Components": {
+				"Transform": {
+					"Translation": [1.65, 0, -2.75],
+					"Rotation": [0, 0, 0, 1],
+					"Scale": [0.4, 0.25, 0.4]
+				},
+				"MeshRenderer": {
+					"Mesh": "0000000000000102",
+					"Materials": [],
+					"CastShadows": true,
+					"ReceiveShadows": true,
+					"Visible": true
+				},
+				"Script": {
+					"Scripts": [
+						{
+							"Script": "e1aebc1404cec487",
+							"Fields": {},
+							"ExecutionOrder": 0
+						}
+					]
+				},
+				"NavAgent": {
+					"AgentType": "Crab",
+					"Radius": 0,
+					"MaxSpeed": 4,
+					"MaxAcceleration": 30,
+					"DesiredVelocity": [0, 0, 0],
+					"Velocity": [0, 0, 0],
+					"Avoidance": true,
+					"Priority": 50,
+					"Move": "Engine",
+					"MinY": -0.75
+				}
+			}
+		},
+		{
+			"ID": "8d74f51c9c11bcd0",
+			"Name": "Crab18",
+			"Parent": "ff11ad14aa5771a9",
+			"Active": true,
+			"Tags": [],
+			"Components": {
+				"Transform": {
+					"Translation": [2.75, 0, -2.75],
+					"Rotation": [0, 0, 0, 1],
+					"Scale": [0.4, 0.25, 0.4]
+				},
+				"MeshRenderer": {
+					"Mesh": "0000000000000102",
+					"Materials": [],
+					"CastShadows": true,
+					"ReceiveShadows": true,
+					"Visible": true
+				},
+				"Script": {
+					"Scripts": [
+						{
+							"Script": "e1aebc1404cec487",
+							"Fields": {},
+							"ExecutionOrder": 0
+						}
+					]
+				},
+				"NavAgent": {
+					"AgentType": "Crab",
+					"Radius": 0,
+					"MaxSpeed": 4,
+					"MaxAcceleration": 30,
+					"DesiredVelocity": [0, 0, 0],
+					"Velocity": [0, 0, 0],
+					"Avoidance": true,
+					"Priority": 50,
+					"Move": "Engine",
+					"MinY": -0.75
+				}
+			}
+		},
+		{
+			"ID": "0571e48de2ebc64c",
+			"Name": "Crab19",
+			"Parent": "ff11ad14aa5771a9",
+			"Active": true,
+			"Tags": [],
+			"Components": {
+				"Transform": {
+					"Translation": [-2.75, 0, -1.65],
+					"Rotation": [0, 0, 0, 1],
+					"Scale": [0.4, 0.25, 0.4]
+				},
+				"MeshRenderer": {
+					"Mesh": "0000000000000102",
+					"Materials": [],
+					"CastShadows": true,
+					"ReceiveShadows": true,
+					"Visible": true
+				},
+				"Script": {
+					"Scripts": [
+						{
+							"Script": "e1aebc1404cec487",
+							"Fields": {},
+							"ExecutionOrder": 0
+						}
+					]
+				},
+				"NavAgent": {
+					"AgentType": "Crab",
+					"Radius": 0,
+					"MaxSpeed": 4,
+					"MaxAcceleration": 30,
+					"DesiredVelocity": [0, 0, 0],
+					"Velocity": [0, 0, 0],
+					"Avoidance": true,
+					"Priority": 50,
+					"Move": "Engine",
+					"MinY": -0.75
+				}
+			}
+		},
+		{
+			"ID": "e7468cacf4a8267b",
+			"Name": "Crab20",
+			"Parent": "ff11ad14aa5771a9",
+			"Active": true,
+			"Tags": [],
+			"Components": {
+				"Transform": {
+					"Translation": [-1.65, 0, -1.65],
+					"Rotation": [0, 0, 0, 1],
+					"Scale": [0.4, 0.25, 0.4]
+				},
+				"MeshRenderer": {
+					"Mesh": "0000000000000102",
+					"Materials": [],
+					"CastShadows": true,
+					"ReceiveShadows": true,
+					"Visible": true
+				},
+				"Script": {
+					"Scripts": [
+						{
+							"Script": "e1aebc1404cec487",
+							"Fields": {},
+							"ExecutionOrder": 0
+						}
+					]
+				},
+				"NavAgent": {
+					"AgentType": "Crab",
+					"Radius": 0,
+					"MaxSpeed": 4,
+					"MaxAcceleration": 30,
+					"DesiredVelocity": [0, 0, 0],
+					"Velocity": [0, 0, 0],
+					"Avoidance": true,
+					"Priority": 50,
+					"Move": "Engine",
+					"MinY": -0.75
+				}
+			}
+		},
+		{
+			"ID": "e6ffe6e9b2a220b0",
+			"Name": "Crab21",
+			"Parent": "ff11ad14aa5771a9",
+			"Active": true,
+			"Tags": [],
+			"Components": {
+				"Transform": {
+					"Translation": [-0.55, 0, -1.65],
+					"Rotation": [0, 0, 0, 1],
+					"Scale": [0.4, 0.25, 0.4]
+				},
+				"MeshRenderer": {
+					"Mesh": "0000000000000102",
+					"Materials": [],
+					"CastShadows": true,
+					"ReceiveShadows": true,
+					"Visible": true
+				},
+				"Script": {
+					"Scripts": [
+						{
+							"Script": "e1aebc1404cec487",
+							"Fields": {},
+							"ExecutionOrder": 0
+						}
+					]
+				},
+				"NavAgent": {
+					"AgentType": "Crab",
+					"Radius": 0,
+					"MaxSpeed": 4,
+					"MaxAcceleration": 30,
+					"DesiredVelocity": [0, 0, 0],
+					"Velocity": [0, 0, 0],
+					"Avoidance": true,
+					"Priority": 50,
+					"Move": "Engine",
+					"MinY": -0.75
+				}
+			}
+		},
+		{
+			"ID": "fd80fbf77158df8c",
+			"Name": "Crab22",
+			"Parent": "ff11ad14aa5771a9",
+			"Active": true,
+			"Tags": [],
+			"Components": {
+				"Transform": {
+					"Translation": [0.55, 0, -1.65],
+					"Rotation": [0, 0, 0, 1],
+					"Scale": [0.4, 0.25, 0.4]
+				},
+				"MeshRenderer": {
+					"Mesh": "0000000000000102",
+					"Materials": [],
+					"CastShadows": true,
+					"ReceiveShadows": true,
+					"Visible": true
+				},
+				"Script": {
+					"Scripts": [
+						{
+							"Script": "e1aebc1404cec487",
+							"Fields": {},
+							"ExecutionOrder": 0
+						}
+					]
+				},
+				"NavAgent": {
+					"AgentType": "Crab",
+					"Radius": 0,
+					"MaxSpeed": 4,
+					"MaxAcceleration": 30,
+					"DesiredVelocity": [0, 0, 0],
+					"Velocity": [0, 0, 0],
+					"Avoidance": true,
+					"Priority": 50,
+					"Move": "Engine",
+					"MinY": -0.75
+				}
+			}
+		},
+		{
+			"ID": "54edcd90b7bdecb1",
+			"Name": "Crab23",
+			"Parent": "ff11ad14aa5771a9",
+			"Active": true,
+			"Tags": [],
+			"Components": {
+				"Transform": {
+					"Translation": [1.65, 0, -1.65],
+					"Rotation": [0, 0, 0, 1],
+					"Scale": [0.4, 0.25, 0.4]
+				},
+				"MeshRenderer": {
+					"Mesh": "0000000000000102",
+					"Materials": [],
+					"CastShadows": true,
+					"ReceiveShadows": true,
+					"Visible": true
+				},
+				"Script": {
+					"Scripts": [
+						{
+							"Script": "e1aebc1404cec487",
+							"Fields": {},
+							"ExecutionOrder": 0
+						}
+					]
+				},
+				"NavAgent": {
+					"AgentType": "Crab",
+					"Radius": 0,
+					"MaxSpeed": 4,
+					"MaxAcceleration": 30,
+					"DesiredVelocity": [0, 0, 0],
+					"Velocity": [0, 0, 0],
+					"Avoidance": true,
+					"Priority": 50,
+					"Move": "Engine",
+					"MinY": -0.75
+				}
+			}
+		},
+		{
+			"ID": "8e62280f4c0cf447",
+			"Name": "Crab24",
+			"Parent": "ff11ad14aa5771a9",
+			"Active": true,
+			"Tags": [],
+			"Components": {
+				"Transform": {
+					"Translation": [2.75, 0, -1.65],
+					"Rotation": [0, 0, 0, 1],
+					"Scale": [0.4, 0.25, 0.4]
+				},
+				"MeshRenderer": {
+					"Mesh": "0000000000000102",
+					"Materials": [],
+					"CastShadows": true,
+					"ReceiveShadows": true,
+					"Visible": true
+				},
+				"Script": {
+					"Scripts": [
+						{
+							"Script": "e1aebc1404cec487",
+							"Fields": {},
+							"ExecutionOrder": 0
+						}
+					]
+				},
+				"NavAgent": {
+					"AgentType": "Crab",
+					"Radius": 0,
+					"MaxSpeed": 4,
+					"MaxAcceleration": 30,
+					"DesiredVelocity": [0, 0, 0],
+					"Velocity": [0, 0, 0],
+					"Avoidance": true,
+					"Priority": 50,
+					"Move": "Engine",
+					"MinY": -0.75
+				}
+			}
+		},
+		{
+			"ID": "28a48aa870b48148",
+			"Name": "Crab25",
+			"Parent": "ff11ad14aa5771a9",
+			"Active": true,
+			"Tags": [],
+			"Components": {
+				"Transform": {
+					"Translation": [-2.75, 0, -0.55],
+					"Rotation": [0, 0, 0, 1],
+					"Scale": [0.4, 0.25, 0.4]
+				},
+				"MeshRenderer": {
+					"Mesh": "0000000000000102",
+					"Materials": [],
+					"CastShadows": true,
+					"ReceiveShadows": true,
+					"Visible": true
+				},
+				"Script": {
+					"Scripts": [
+						{
+							"Script": "e1aebc1404cec487",
+							"Fields": {},
+							"ExecutionOrder": 0
+						}
+					]
+				},
+				"NavAgent": {
+					"AgentType": "Crab",
+					"Radius": 0,
+					"MaxSpeed": 4,
+					"MaxAcceleration": 30,
+					"DesiredVelocity": [0, 0, 0],
+					"Velocity": [0, 0, 0],
+					"Avoidance": true,
+					"Priority": 50,
+					"Move": "Engine",
+					"MinY": -0.75
+				}
+			}
+		},
+		{
+			"ID": "f5b84513c68a6b91",
+			"Name": "Crab26",
+			"Parent": "ff11ad14aa5771a9",
+			"Active": true,
+			"Tags": [],
+			"Components": {
+				"Transform": {
+					"Translation": [-1.65, 0, -0.55],
+					"Rotation": [0, 0, 0, 1],
+					"Scale": [0.4, 0.25, 0.4]
+				},
+				"MeshRenderer": {
+					"Mesh": "0000000000000102",
+					"Materials": [],
+					"CastShadows": true,
+					"ReceiveShadows": true,
+					"Visible": true
+				},
+				"Script": {
+					"Scripts": [
+						{
+							"Script": "e1aebc1404cec487",
+							"Fields": {},
+							"ExecutionOrder": 0
+						}
+					]
+				},
+				"NavAgent": {
+					"AgentType": "Crab",
+					"Radius": 0,
+					"MaxSpeed": 4,
+					"MaxAcceleration": 30,
+					"DesiredVelocity": [0, 0, 0],
+					"Velocity": [0, 0, 0],
+					"Avoidance": true,
+					"Priority": 50,
+					"Move": "Engine",
+					"MinY": -0.75
+				}
+			}
+		},
+		{
+			"ID": "2c603470df84a022",
+			"Name": "Crab27",
+			"Parent": "ff11ad14aa5771a9",
+			"Active": true,
+			"Tags": [],
+			"Components": {
+				"Transform": {
+					"Translation": [-0.55, 0, -0.55],
+					"Rotation": [0, 0, 0, 1],
+					"Scale": [0.4, 0.25, 0.4]
+				},
+				"MeshRenderer": {
+					"Mesh": "0000000000000102",
+					"Materials": [],
+					"CastShadows": true,
+					"ReceiveShadows": true,
+					"Visible": true
+				},
+				"Script": {
+					"Scripts": [
+						{
+							"Script": "e1aebc1404cec487",
+							"Fields": {},
+							"ExecutionOrder": 0
+						}
+					]
+				},
+				"NavAgent": {
+					"AgentType": "Crab",
+					"Radius": 0,
+					"MaxSpeed": 4,
+					"MaxAcceleration": 30,
+					"DesiredVelocity": [0, 0, 0],
+					"Velocity": [0, 0, 0],
+					"Avoidance": true,
+					"Priority": 50,
+					"Move": "Engine",
+					"MinY": -0.75
+				}
+			}
+		},
+		{
+			"ID": "ee18e928220e74a1",
+			"Name": "Crab28",
+			"Parent": "ff11ad14aa5771a9",
+			"Active": true,
+			"Tags": [],
+			"Components": {
+				"Transform": {
+					"Translation": [0.55, 0, -0.55],
+					"Rotation": [0, 0, 0, 1],
+					"Scale": [0.4, 0.25, 0.4]
+				},
+				"MeshRenderer": {
+					"Mesh": "0000000000000102",
+					"Materials": [],
+					"CastShadows": true,
+					"ReceiveShadows": true,
+					"Visible": true
+				},
+				"Script": {
+					"Scripts": [
+						{
+							"Script": "e1aebc1404cec487",
+							"Fields": {},
+							"ExecutionOrder": 0
+						}
+					]
+				},
+				"NavAgent": {
+					"AgentType": "Crab",
+					"Radius": 0,
+					"MaxSpeed": 4,
+					"MaxAcceleration": 30,
+					"DesiredVelocity": [0, 0, 0],
+					"Velocity": [0, 0, 0],
+					"Avoidance": true,
+					"Priority": 50,
+					"Move": "Engine",
+					"MinY": -0.75
+				}
+			}
+		},
+		{
+			"ID": "f16ba6b37cae37db",
+			"Name": "Crab29",
+			"Parent": "ff11ad14aa5771a9",
+			"Active": true,
+			"Tags": [],
+			"Components": {
+				"Transform": {
+					"Translation": [1.65, 0, -0.55],
+					"Rotation": [0, 0, 0, 1],
+					"Scale": [0.4, 0.25, 0.4]
+				},
+				"MeshRenderer": {
+					"Mesh": "0000000000000102",
+					"Materials": [],
+					"CastShadows": true,
+					"ReceiveShadows": true,
+					"Visible": true
+				},
+				"Script": {
+					"Scripts": [
+						{
+							"Script": "e1aebc1404cec487",
+							"Fields": {},
+							"ExecutionOrder": 0
+						}
+					]
+				},
+				"NavAgent": {
+					"AgentType": "Crab",
+					"Radius": 0,
+					"MaxSpeed": 4,
+					"MaxAcceleration": 30,
+					"DesiredVelocity": [0, 0, 0],
+					"Velocity": [0, 0, 0],
+					"Avoidance": true,
+					"Priority": 50,
+					"Move": "Engine",
+					"MinY": -0.75
+				}
+			}
+		},
+		{
+			"ID": "ce3cad7fed9f2358",
+			"Name": "Crab30",
+			"Parent": "ff11ad14aa5771a9",
+			"Active": true,
+			"Tags": [],
+			"Components": {
+				"Transform": {
+					"Translation": [2.75, 0, -0.55],
+					"Rotation": [0, 0, 0, 1],
+					"Scale": [0.4, 0.25, 0.4]
+				},
+				"MeshRenderer": {
+					"Mesh": "0000000000000102",
+					"Materials": [],
+					"CastShadows": true,
+					"ReceiveShadows": true,
+					"Visible": true
+				},
+				"Script": {
+					"Scripts": [
+						{
+							"Script": "e1aebc1404cec487",
+							"Fields": {},
+							"ExecutionOrder": 0
+						}
+					]
+				},
+				"NavAgent": {
+					"AgentType": "Crab",
+					"Radius": 0,
+					"MaxSpeed": 4,
+					"MaxAcceleration": 30,
+					"DesiredVelocity": [0, 0, 0],
+					"Velocity": [0, 0, 0],
+					"Avoidance": true,
+					"Priority": 50,
+					"Move": "Engine",
+					"MinY": -0.75
+				}
+			}
+		},
+		{
+			"ID": "1fe2d0a9a8fc90a7",
+			"Name": "Crab31",
+			"Parent": "ff11ad14aa5771a9",
+			"Active": true,
+			"Tags": [],
+			"Components": {
+				"Transform": {
+					"Translation": [-2.75, 0, 0.55],
+					"Rotation": [0, 0, 0, 1],
+					"Scale": [0.4, 0.25, 0.4]
+				},
+				"MeshRenderer": {
+					"Mesh": "0000000000000102",
+					"Materials": [],
+					"CastShadows": true,
+					"ReceiveShadows": true,
+					"Visible": true
+				},
+				"Script": {
+					"Scripts": [
+						{
+							"Script": "e1aebc1404cec487",
+							"Fields": {},
+							"ExecutionOrder": 0
+						}
+					]
+				},
+				"NavAgent": {
+					"AgentType": "Crab",
+					"Radius": 0,
+					"MaxSpeed": 4,
+					"MaxAcceleration": 30,
+					"DesiredVelocity": [0, 0, 0],
+					"Velocity": [0, 0, 0],
+					"Avoidance": true,
+					"Priority": 50,
+					"Move": "Engine",
+					"MinY": -0.75
+				}
+			}
+		},
+		{
+			"ID": "c6f6272fe1f9e526",
+			"Name": "Crab32",
+			"Parent": "ff11ad14aa5771a9",
+			"Active": true,
+			"Tags": [],
+			"Components": {
+				"Transform": {
+					"Translation": [-1.65, 0, 0.55],
+					"Rotation": [0, 0, 0, 1],
+					"Scale": [0.4, 0.25, 0.4]
+				},
+				"MeshRenderer": {
+					"Mesh": "0000000000000102",
+					"Materials": [],
+					"CastShadows": true,
+					"ReceiveShadows": true,
+					"Visible": true
+				},
+				"Script": {
+					"Scripts": [
+						{
+							"Script": "e1aebc1404cec487",
+							"Fields": {},
+							"ExecutionOrder": 0
+						}
+					]
+				},
+				"NavAgent": {
+					"AgentType": "Crab",
+					"Radius": 0,
+					"MaxSpeed": 4,
+					"MaxAcceleration": 30,
+					"DesiredVelocity": [0, 0, 0],
+					"Velocity": [0, 0, 0],
+					"Avoidance": true,
+					"Priority": 50,
+					"Move": "Engine",
+					"MinY": -0.75
+				}
+			}
+		},
+		{
+			"ID": "6fc3147f7bc933f2",
+			"Name": "Crab33",
+			"Parent": "ff11ad14aa5771a9",
+			"Active": true,
+			"Tags": [],
+			"Components": {
+				"Transform": {
+					"Translation": [-0.55, 0, 0.55],
+					"Rotation": [0, 0, 0, 1],
+					"Scale": [0.4, 0.25, 0.4]
+				},
+				"MeshRenderer": {
+					"Mesh": "0000000000000102",
+					"Materials": [],
+					"CastShadows": true,
+					"ReceiveShadows": true,
+					"Visible": true
+				},
+				"Script": {
+					"Scripts": [
+						{
+							"Script": "e1aebc1404cec487",
+							"Fields": {},
+							"ExecutionOrder": 0
+						}
+					]
+				},
+				"NavAgent": {
+					"AgentType": "Crab",
+					"Radius": 0,
+					"MaxSpeed": 4,
+					"MaxAcceleration": 30,
+					"DesiredVelocity": [0, 0, 0],
+					"Velocity": [0, 0, 0],
+					"Avoidance": true,
+					"Priority": 50,
+					"Move": "Engine",
+					"MinY": -0.75
+				}
+			}
+		},
+		{
+			"ID": "23a531885dcbe5de",
+			"Name": "Crab34",
+			"Parent": "ff11ad14aa5771a9",
+			"Active": true,
+			"Tags": [],
+			"Components": {
+				"Transform": {
+					"Translation": [0.55, 0, 0.55],
+					"Rotation": [0, 0, 0, 1],
+					"Scale": [0.4, 0.25, 0.4]
+				},
+				"MeshRenderer": {
+					"Mesh": "0000000000000102",
+					"Materials": [],
+					"CastShadows": true,
+					"ReceiveShadows": true,
+					"Visible": true
+				},
+				"Script": {
+					"Scripts": [
+						{
+							"Script": "e1aebc1404cec487",
+							"Fields": {},
+							"ExecutionOrder": 0
+						}
+					]
+				},
+				"NavAgent": {
+					"AgentType": "Crab",
+					"Radius": 0,
+					"MaxSpeed": 4,
+					"MaxAcceleration": 30,
+					"DesiredVelocity": [0, 0, 0],
+					"Velocity": [0, 0, 0],
+					"Avoidance": true,
+					"Priority": 50,
+					"Move": "Engine",
+					"MinY": -0.75
+				}
+			}
+		},
+		{
+			"ID": "57c2dd9f61b447dd",
+			"Name": "Crab35",
+			"Parent": "ff11ad14aa5771a9",
+			"Active": true,
+			"Tags": [],
+			"Components": {
+				"Transform": {
+					"Translation": [1.65, 0, 0.55],
+					"Rotation": [0, 0, 0, 1],
+					"Scale": [0.4, 0.25, 0.4]
+				},
+				"MeshRenderer": {
+					"Mesh": "0000000000000102",
+					"Materials": [],
+					"CastShadows": true,
+					"ReceiveShadows": true,
+					"Visible": true
+				},
+				"Script": {
+					"Scripts": [
+						{
+							"Script": "e1aebc1404cec487",
+							"Fields": {},
+							"ExecutionOrder": 0
+						}
+					]
+				},
+				"NavAgent": {
+					"AgentType": "Crab",
+					"Radius": 0,
+					"MaxSpeed": 4,
+					"MaxAcceleration": 30,
+					"DesiredVelocity": [0, 0, 0],
+					"Velocity": [0, 0, 0],
+					"Avoidance": true,
+					"Priority": 50,
+					"Move": "Engine",
+					"MinY": -0.75
+				}
+			}
+		},
+		{
+			"ID": "164997190621865f",
+			"Name": "Crab36",
+			"Parent": "ff11ad14aa5771a9",
+			"Active": true,
+			"Tags": [],
+			"Components": {
+				"Transform": {
+					"Translation": [2.75, 0, 0.55],
+					"Rotation": [0, 0, 0, 1],
+					"Scale": [0.4, 0.25, 0.4]
+				},
+				"MeshRenderer": {
+					"Mesh": "0000000000000102",
+					"Materials": [],
+					"CastShadows": true,
+					"ReceiveShadows": true,
+					"Visible": true
+				},
+				"Script": {
+					"Scripts": [
+						{
+							"Script": "e1aebc1404cec487",
+							"Fields": {},
+							"ExecutionOrder": 0
+						}
+					]
+				},
+				"NavAgent": {
+					"AgentType": "Crab",
+					"Radius": 0,
+					"MaxSpeed": 4,
+					"MaxAcceleration": 30,
+					"DesiredVelocity": [0, 0, 0],
+					"Velocity": [0, 0, 0],
+					"Avoidance": true,
+					"Priority": 50,
+					"Move": "Engine",
+					"MinY": -0.75
+				}
+			}
+		},
+		{
+			"ID": "67e0dae4d2faedeb",
+			"Name": "Crab37",
+			"Parent": "ff11ad14aa5771a9",
+			"Active": true,
+			"Tags": [],
+			"Components": {
+				"Transform": {
+					"Translation": [-2.75, 0, 1.65],
+					"Rotation": [0, 0, 0, 1],
+					"Scale": [0.4, 0.25, 0.4]
+				},
+				"MeshRenderer": {
+					"Mesh": "0000000000000102",
+					"Materials": [],
+					"CastShadows": true,
+					"ReceiveShadows": true,
+					"Visible": true
+				},
+				"Script": {
+					"Scripts": [
+						{
+							"Script": "e1aebc1404cec487",
+							"Fields": {},
+							"ExecutionOrder": 0
+						}
+					]
+				},
+				"NavAgent": {
+					"AgentType": "Crab",
+					"Radius": 0,
+					"MaxSpeed": 4,
+					"MaxAcceleration": 30,
+					"DesiredVelocity": [0, 0, 0],
+					"Velocity": [0, 0, 0],
+					"Avoidance": true,
+					"Priority": 50,
+					"Move": "Engine",
+					"MinY": -0.75
+				}
+			}
+		},
+		{
+			"ID": "b19c18ffcfc8819e",
+			"Name": "Crab38",
+			"Parent": "ff11ad14aa5771a9",
+			"Active": true,
+			"Tags": [],
+			"Components": {
+				"Transform": {
+					"Translation": [-1.65, 0, 1.65],
+					"Rotation": [0, 0, 0, 1],
+					"Scale": [0.4, 0.25, 0.4]
+				},
+				"MeshRenderer": {
+					"Mesh": "0000000000000102",
+					"Materials": [],
+					"CastShadows": true,
+					"ReceiveShadows": true,
+					"Visible": true
+				},
+				"Script": {
+					"Scripts": [
+						{
+							"Script": "e1aebc1404cec487",
+							"Fields": {},
+							"ExecutionOrder": 0
+						}
+					]
+				},
+				"NavAgent": {
+					"AgentType": "Crab",
+					"Radius": 0,
+					"MaxSpeed": 4,
+					"MaxAcceleration": 30,
+					"DesiredVelocity": [0, 0, 0],
+					"Velocity": [0, 0, 0],
+					"Avoidance": true,
+					"Priority": 50,
+					"Move": "Engine",
+					"MinY": -0.75
+				}
+			}
+		},
+		{
+			"ID": "bea476a49f44d992",
+			"Name": "Crab39",
+			"Parent": "ff11ad14aa5771a9",
+			"Active": true,
+			"Tags": [],
+			"Components": {
+				"Transform": {
+					"Translation": [-0.55, 0, 1.65],
+					"Rotation": [0, 0, 0, 1],
+					"Scale": [0.4, 0.25, 0.4]
+				},
+				"MeshRenderer": {
+					"Mesh": "0000000000000102",
+					"Materials": [],
+					"CastShadows": true,
+					"ReceiveShadows": true,
+					"Visible": true
+				},
+				"Script": {
+					"Scripts": [
+						{
+							"Script": "e1aebc1404cec487",
+							"Fields": {},
+							"ExecutionOrder": 0
+						}
+					]
+				},
+				"NavAgent": {
+					"AgentType": "Crab",
+					"Radius": 0,
+					"MaxSpeed": 4,
+					"MaxAcceleration": 30,
+					"DesiredVelocity": [0, 0, 0],
+					"Velocity": [0, 0, 0],
+					"Avoidance": true,
+					"Priority": 50,
+					"Move": "Engine",
+					"MinY": -0.75
+				}
+			}
+		},
+		{
+			"ID": "f1200030b57de844",
+			"Name": "Crab40",
+			"Parent": "ff11ad14aa5771a9",
+			"Active": true,
+			"Tags": [],
+			"Components": {
+				"Transform": {
+					"Translation": [0.55, 0, 1.65],
+					"Rotation": [0, 0, 0, 1],
+					"Scale": [0.4, 0.25, 0.4]
+				},
+				"MeshRenderer": {
+					"Mesh": "0000000000000102",
+					"Materials": [],
+					"CastShadows": true,
+					"ReceiveShadows": true,
+					"Visible": true
+				},
+				"Script": {
+					"Scripts": [
+						{
+							"Script": "e1aebc1404cec487",
+							"Fields": {},
+							"ExecutionOrder": 0
+						}
+					]
+				},
+				"NavAgent": {
+					"AgentType": "Crab",
+					"Radius": 0,
+					"MaxSpeed": 4,
+					"MaxAcceleration": 30,
+					"DesiredVelocity": [0, 0, 0],
+					"Velocity": [0, 0, 0],
+					"Avoidance": true,
+					"Priority": 50,
+					"Move": "Engine",
+					"MinY": -0.75
+				}
+			}
+		},
+		{
+			"ID": "fc5635054001a78c",
+			"Name": "Crab41",
+			"Parent": "ff11ad14aa5771a9",
+			"Active": true,
+			"Tags": [],
+			"Components": {
+				"Transform": {
+					"Translation": [1.65, 0, 1.65],
+					"Rotation": [0, 0, 0, 1],
+					"Scale": [0.4, 0.25, 0.4]
+				},
+				"MeshRenderer": {
+					"Mesh": "0000000000000102",
+					"Materials": [],
+					"CastShadows": true,
+					"ReceiveShadows": true,
+					"Visible": true
+				},
+				"Script": {
+					"Scripts": [
+						{
+							"Script": "e1aebc1404cec487",
+							"Fields": {},
+							"ExecutionOrder": 0
+						}
+					]
+				},
+				"NavAgent": {
+					"AgentType": "Crab",
+					"Radius": 0,
+					"MaxSpeed": 4,
+					"MaxAcceleration": 30,
+					"DesiredVelocity": [0, 0, 0],
+					"Velocity": [0, 0, 0],
+					"Avoidance": true,
+					"Priority": 50,
+					"Move": "Engine",
+					"MinY": -0.75
+				}
+			}
+		},
+		{
+			"ID": "98527613575a0c5a",
+			"Name": "Crab42",
+			"Parent": "ff11ad14aa5771a9",
+			"Active": true,
+			"Tags": [],
+			"Components": {
+				"Transform": {
+					"Translation": [2.75, 0, 1.65],
+					"Rotation": [0, 0, 0, 1],
+					"Scale": [0.4, 0.25, 0.4]
+				},
+				"MeshRenderer": {
+					"Mesh": "0000000000000102",
+					"Materials": [],
+					"CastShadows": true,
+					"ReceiveShadows": true,
+					"Visible": true
+				},
+				"Script": {
+					"Scripts": [
+						{
+							"Script": "e1aebc1404cec487",
+							"Fields": {},
+							"ExecutionOrder": 0
+						}
+					]
+				},
+				"NavAgent": {
+					"AgentType": "Crab",
+					"Radius": 0,
+					"MaxSpeed": 4,
+					"MaxAcceleration": 30,
+					"DesiredVelocity": [0, 0, 0],
+					"Velocity": [0, 0, 0],
+					"Avoidance": true,
+					"Priority": 50,
+					"Move": "Engine",
+					"MinY": -0.75
+				}
+			}
+		},
+		{
+			"ID": "54f47511f811198e",
+			"Name": "Crab43",
+			"Parent": "ff11ad14aa5771a9",
+			"Active": true,
+			"Tags": [],
+			"Components": {
+				"Transform": {
+					"Translation": [-2.75, 0, 2.75],
+					"Rotation": [0, 0, 0, 1],
+					"Scale": [0.4, 0.25, 0.4]
+				},
+				"MeshRenderer": {
+					"Mesh": "0000000000000102",
+					"Materials": [],
+					"CastShadows": true,
+					"ReceiveShadows": true,
+					"Visible": true
+				},
+				"Script": {
+					"Scripts": [
+						{
+							"Script": "e1aebc1404cec487",
+							"Fields": {},
+							"ExecutionOrder": 0
+						}
+					]
+				},
+				"NavAgent": {
+					"AgentType": "Crab",
+					"Radius": 0,
+					"MaxSpeed": 4,
+					"MaxAcceleration": 30,
+					"DesiredVelocity": [0, 0, 0],
+					"Velocity": [0, 0, 0],
+					"Avoidance": true,
+					"Priority": 50,
+					"Move": "Engine",
+					"MinY": -0.75
+				}
+			}
+		},
+		{
+			"ID": "efb4e3e253c00795",
+			"Name": "Crab44",
+			"Parent": "ff11ad14aa5771a9",
+			"Active": true,
+			"Tags": [],
+			"Components": {
+				"Transform": {
+					"Translation": [-1.65, 0, 2.75],
+					"Rotation": [0, 0, 0, 1],
+					"Scale": [0.4, 0.25, 0.4]
+				},
+				"MeshRenderer": {
+					"Mesh": "0000000000000102",
+					"Materials": [],
+					"CastShadows": true,
+					"ReceiveShadows": true,
+					"Visible": true
+				},
+				"Script": {
+					"Scripts": [
+						{
+							"Script": "e1aebc1404cec487",
+							"Fields": {},
+							"ExecutionOrder": 0
+						}
+					]
+				},
+				"NavAgent": {
+					"AgentType": "Crab",
+					"Radius": 0,
+					"MaxSpeed": 4,
+					"MaxAcceleration": 30,
+					"DesiredVelocity": [0, 0, 0],
+					"Velocity": [0, 0, 0],
+					"Avoidance": true,
+					"Priority": 50,
+					"Move": "Engine",
+					"MinY": -0.75
+				}
+			}
+		},
+		{
+			"ID": "746cc218f970be05",
+			"Name": "Crab45",
+			"Parent": "ff11ad14aa5771a9",
+			"Active": true,
+			"Tags": [],
+			"Components": {
+				"Transform": {
+					"Translation": [-0.55, 0, 2.75],
+					"Rotation": [0, 0, 0, 1],
+					"Scale": [0.4, 0.25, 0.4]
+				},
+				"MeshRenderer": {
+					"Mesh": "0000000000000102",
+					"Materials": [],
+					"CastShadows": true,
+					"ReceiveShadows": true,
+					"Visible": true
+				},
+				"Script": {
+					"Scripts": [
+						{
+							"Script": "e1aebc1404cec487",
+							"Fields": {},
+							"ExecutionOrder": 0
+						}
+					]
+				},
+				"NavAgent": {
+					"AgentType": "Crab",
+					"Radius": 0,
+					"MaxSpeed": 4,
+					"MaxAcceleration": 30,
+					"DesiredVelocity": [0, 0, 0],
+					"Velocity": [0, 0, 0],
+					"Avoidance": true,
+					"Priority": 50,
+					"Move": "Engine",
+					"MinY": -0.75
+				}
+			}
+		},
+		{
+			"ID": "5c28a72af323734d",
+			"Name": "Crab46",
+			"Parent": "ff11ad14aa5771a9",
+			"Active": true,
+			"Tags": [],
+			"Components": {
+				"Transform": {
+					"Translation": [0.55, 0, 2.75],
+					"Rotation": [0, 0, 0, 1],
+					"Scale": [0.4, 0.25, 0.4]
+				},
+				"MeshRenderer": {
+					"Mesh": "0000000000000102",
+					"Materials": [],
+					"CastShadows": true,
+					"ReceiveShadows": true,
+					"Visible": true
+				},
+				"Script": {
+					"Scripts": [
+						{
+							"Script": "e1aebc1404cec487",
+							"Fields": {},
+							"ExecutionOrder": 0
+						}
+					]
+				},
+				"NavAgent": {
+					"AgentType": "Crab",
+					"Radius": 0,
+					"MaxSpeed": 4,
+					"MaxAcceleration": 30,
+					"DesiredVelocity": [0, 0, 0],
+					"Velocity": [0, 0, 0],
+					"Avoidance": true,
+					"Priority": 50,
+					"Move": "Engine",
+					"MinY": -0.75
+				}
+			}
+		},
+		{
+			"ID": "1c4f565e2d9b176f",
+			"Name": "Crab47",
+			"Parent": "ff11ad14aa5771a9",
+			"Active": true,
+			"Tags": [],
+			"Components": {
+				"Transform": {
+					"Translation": [1.65, 0, 2.75],
+					"Rotation": [0, 0, 0, 1],
+					"Scale": [0.4, 0.25, 0.4]
+				},
+				"MeshRenderer": {
+					"Mesh": "0000000000000102",
+					"Materials": [],
+					"CastShadows": true,
+					"ReceiveShadows": true,
+					"Visible": true
+				},
+				"Script": {
+					"Scripts": [
+						{
+							"Script": "e1aebc1404cec487",
+							"Fields": {},
+							"ExecutionOrder": 0
+						}
+					]
+				},
+				"NavAgent": {
+					"AgentType": "Crab",
+					"Radius": 0,
+					"MaxSpeed": 4,
+					"MaxAcceleration": 30,
+					"DesiredVelocity": [0, 0, 0],
+					"Velocity": [0, 0, 0],
+					"Avoidance": true,
+					"Priority": 50,
+					"Move": "Engine",
+					"MinY": -0.75
+				}
+			}
+		},
+		{
+			"ID": "3ee09355e6ded522",
+			"Name": "Crab48",
+			"Parent": "ff11ad14aa5771a9",
+			"Active": true,
+			"Tags": [],
+			"Components": {
+				"Transform": {
+					"Translation": [2.75, 0, 2.75],
+					"Rotation": [0, 0, 0, 1],
+					"Scale": [0.4, 0.25, 0.4]
+				},
+				"MeshRenderer": {
+					"Mesh": "0000000000000102",
+					"Materials": [],
+					"CastShadows": true,
+					"ReceiveShadows": true,
+					"Visible": true
+				},
+				"Script": {
+					"Scripts": [
+						{
+							"Script": "e1aebc1404cec487",
+							"Fields": {},
+							"ExecutionOrder": 0
+						}
+					]
+				},
+				"NavAgent": {
+					"AgentType": "Crab",
+					"Radius": 0,
+					"MaxSpeed": 4,
+					"MaxAcceleration": 30,
+					"DesiredVelocity": [0, 0, 0],
+					"Velocity": [0, 0, 0],
+					"Avoidance": true,
+					"Priority": 50,
+					"Move": "Engine",
+					"MinY": -0.75
+				}
+			}
+		},
+		{
+			"ID": "f6ac7c4813a4b968",
+			"Name": "Crab49",
+			"Parent": "ff11ad14aa5771a9",
+			"Active": true,
+			"Tags": [],
+			"Components": {
+				"Transform": {
+					"Translation": [-2.75, 0, 3.85],
+					"Rotation": [0, 0, 0, 1],
+					"Scale": [0.4, 0.25, 0.4]
+				},
+				"MeshRenderer": {
+					"Mesh": "0000000000000102",
+					"Materials": [],
+					"CastShadows": true,
+					"ReceiveShadows": true,
+					"Visible": true
+				},
+				"Script": {
+					"Scripts": [
+						{
+							"Script": "e1aebc1404cec487",
+							"Fields": {},
+							"ExecutionOrder": 0
+						}
+					]
+				},
+				"NavAgent": {
+					"AgentType": "Crab",
+					"Radius": 0,
+					"MaxSpeed": 4,
+					"MaxAcceleration": 30,
+					"DesiredVelocity": [0, 0, 0],
+					"Velocity": [0, 0, 0],
+					"Avoidance": true,
+					"Priority": 50,
+					"Move": "Engine",
+					"MinY": -0.75
+				}
+			}
+		},
+		{
+			"ID": "d0b52a34204cc652",
+			"Name": "Crab50",
+			"Parent": "ff11ad14aa5771a9",
+			"Active": true,
+			"Tags": [],
+			"Components": {
+				"Transform": {
+					"Translation": [-1.65, 0, 3.85],
+					"Rotation": [0, 0, 0, 1],
+					"Scale": [0.4, 0.25, 0.4]
+				},
+				"MeshRenderer": {
+					"Mesh": "0000000000000102",
+					"Materials": [],
+					"CastShadows": true,
+					"ReceiveShadows": true,
+					"Visible": true
+				},
+				"Script": {
+					"Scripts": [
+						{
+							"Script": "e1aebc1404cec487",
+							"Fields": {},
+							"ExecutionOrder": 0
+						}
+					]
+				},
+				"NavAgent": {
+					"AgentType": "Crab",
+					"Radius": 0,
+					"MaxSpeed": 4,
+					"MaxAcceleration": 30,
+					"DesiredVelocity": [0, 0, 0],
+					"Velocity": [0, 0, 0],
+					"Avoidance": true,
+					"Priority": 50,
+					"Move": "Engine",
+					"MinY": -0.75
+				}
+			}
+		},
+		{
+			"ID": "8dbd922c03c025a7",
+			"Name": "Crab51",
+			"Parent": "ff11ad14aa5771a9",
+			"Active": true,
+			"Tags": [],
+			"Components": {
+				"Transform": {
+					"Translation": [-0.55, 0, 3.85],
+					"Rotation": [0, 0, 0, 1],
+					"Scale": [0.4, 0.25, 0.4]
+				},
+				"MeshRenderer": {
+					"Mesh": "0000000000000102",
+					"Materials": [],
+					"CastShadows": true,
+					"ReceiveShadows": true,
+					"Visible": true
+				},
+				"Script": {
+					"Scripts": [
+						{
+							"Script": "e1aebc1404cec487",
+							"Fields": {},
+							"ExecutionOrder": 0
+						}
+					]
+				},
+				"NavAgent": {
+					"AgentType": "Crab",
+					"Radius": 0,
+					"MaxSpeed": 4,
+					"MaxAcceleration": 30,
+					"DesiredVelocity": [0, 0, 0],
+					"Velocity": [0, 0, 0],
+					"Avoidance": true,
+					"Priority": 50,
+					"Move": "Engine",
+					"MinY": -0.75
+				}
+			}
+		},
+		{
+			"ID": "fdcfb048535ee1ba",
+			"Name": "Crab52",
+			"Parent": "ff11ad14aa5771a9",
+			"Active": true,
+			"Tags": [],
+			"Components": {
+				"Transform": {
+					"Translation": [0.55, 0, 3.85],
+					"Rotation": [0, 0, 0, 1],
+					"Scale": [0.4, 0.25, 0.4]
+				},
+				"MeshRenderer": {
+					"Mesh": "0000000000000102",
+					"Materials": [],
+					"CastShadows": true,
+					"ReceiveShadows": true,
+					"Visible": true
+				},
+				"Script": {
+					"Scripts": [
+						{
+							"Script": "e1aebc1404cec487",
+							"Fields": {},
+							"ExecutionOrder": 0
+						}
+					]
+				},
+				"NavAgent": {
+					"AgentType": "Crab",
+					"Radius": 0,
+					"MaxSpeed": 4,
+					"MaxAcceleration": 30,
+					"DesiredVelocity": [0, 0, 0],
+					"Velocity": [0, 0, 0],
+					"Avoidance": true,
+					"Priority": 50,
+					"Move": "Engine",
+					"MinY": -0.75
+				}
+			}
+		},
+		{
+			"ID": "8bfea373ca06a592",
+			"Name": "Crab53",
+			"Parent": "ff11ad14aa5771a9",
+			"Active": true,
+			"Tags": [],
+			"Components": {
+				"Transform": {
+					"Translation": [1.65, 0, 3.85],
+					"Rotation": [0, 0, 0, 1],
+					"Scale": [0.4, 0.25, 0.4]
+				},
+				"MeshRenderer": {
+					"Mesh": "0000000000000102",
+					"Materials": [],
+					"CastShadows": true,
+					"ReceiveShadows": true,
+					"Visible": true
+				},
+				"Script": {
+					"Scripts": [
+						{
+							"Script": "e1aebc1404cec487",
+							"Fields": {},
+							"ExecutionOrder": 0
+						}
+					]
+				},
+				"NavAgent": {
+					"AgentType": "Crab",
+					"Radius": 0,
+					"MaxSpeed": 4,
+					"MaxAcceleration": 30,
+					"DesiredVelocity": [0, 0, 0],
+					"Velocity": [0, 0, 0],
+					"Avoidance": true,
+					"Priority": 50,
+					"Move": "Engine",
+					"MinY": -0.75
+				}
+			}
+		},
+		{
+			"ID": "448873bf8aa84be8",
+			"Name": "Crab54",
+			"Parent": "ff11ad14aa5771a9",
+			"Active": true,
+			"Tags": [],
+			"Components": {
+				"Transform": {
+					"Translation": [2.75, 0, 3.85],
+					"Rotation": [0, 0, 0, 1],
+					"Scale": [0.4, 0.25, 0.4]
+				},
+				"MeshRenderer": {
+					"Mesh": "0000000000000102",
+					"Materials": [],
+					"CastShadows": true,
+					"ReceiveShadows": true,
+					"Visible": true
+				},
+				"Script": {
+					"Scripts": [
+						{
+							"Script": "e1aebc1404cec487",
+							"Fields": {},
+							"ExecutionOrder": 0
+						}
+					]
+				},
+				"NavAgent": {
+					"AgentType": "Crab",
+					"Radius": 0,
+					"MaxSpeed": 4,
+					"MaxAcceleration": 30,
+					"DesiredVelocity": [0, 0, 0],
+					"Velocity": [0, 0, 0],
+					"Avoidance": true,
+					"Priority": 50,
+					"Move": "Engine",
+					"MinY": -0.75
+				}
+			}
+		},
+		{
+			"ID": "2690a770c27e77bf",
+			"Name": "Crab55",
+			"Parent": "ff11ad14aa5771a9",
+			"Active": true,
+			"Tags": [],
+			"Components": {
+				"Transform": {
+					"Translation": [-2.75, 0, 4.95],
+					"Rotation": [0, 0, 0, 1],
+					"Scale": [0.4, 0.25, 0.4]
+				},
+				"MeshRenderer": {
+					"Mesh": "0000000000000102",
+					"Materials": [],
+					"CastShadows": true,
+					"ReceiveShadows": true,
+					"Visible": true
+				},
+				"Script": {
+					"Scripts": [
+						{
+							"Script": "e1aebc1404cec487",
+							"Fields": {},
+							"ExecutionOrder": 0
+						}
+					]
+				},
+				"NavAgent": {
+					"AgentType": "Crab",
+					"Radius": 0,
+					"MaxSpeed": 4,
+					"MaxAcceleration": 30,
+					"DesiredVelocity": [0, 0, 0],
+					"Velocity": [0, 0, 0],
+					"Avoidance": true,
+					"Priority": 50,
+					"Move": "Engine",
+					"MinY": -0.75
+				}
+			}
+		},
+		{
+			"ID": "1e5a1d0785997210",
+			"Name": "Crab56",
+			"Parent": "ff11ad14aa5771a9",
+			"Active": true,
+			"Tags": [],
+			"Components": {
+				"Transform": {
+					"Translation": [-1.65, 0, 4.95],
+					"Rotation": [0, 0, 0, 1],
+					"Scale": [0.4, 0.25, 0.4]
+				},
+				"MeshRenderer": {
+					"Mesh": "0000000000000102",
+					"Materials": [],
+					"CastShadows": true,
+					"ReceiveShadows": true,
+					"Visible": true
+				},
+				"Script": {
+					"Scripts": [
+						{
+							"Script": "e1aebc1404cec487",
+							"Fields": {},
+							"ExecutionOrder": 0
+						}
+					]
+				},
+				"NavAgent": {
+					"AgentType": "Crab",
+					"Radius": 0,
+					"MaxSpeed": 4,
+					"MaxAcceleration": 30,
+					"DesiredVelocity": [0, 0, 0],
+					"Velocity": [0, 0, 0],
+					"Avoidance": true,
+					"Priority": 50,
+					"Move": "Engine",
+					"MinY": -0.75
+				}
+			}
+		},
+		{
+			"ID": "fd8194a6d4af89ba",
+			"Name": "Crab57",
+			"Parent": "ff11ad14aa5771a9",
+			"Active": true,
+			"Tags": [],
+			"Components": {
+				"Transform": {
+					"Translation": [-0.55, 0, 4.95],
+					"Rotation": [0, 0, 0, 1],
+					"Scale": [0.4, 0.25, 0.4]
+				},
+				"MeshRenderer": {
+					"Mesh": "0000000000000102",
+					"Materials": [],
+					"CastShadows": true,
+					"ReceiveShadows": true,
+					"Visible": true
+				},
+				"Script": {
+					"Scripts": [
+						{
+							"Script": "e1aebc1404cec487",
+							"Fields": {},
+							"ExecutionOrder": 0
+						}
+					]
+				},
+				"NavAgent": {
+					"AgentType": "Crab",
+					"Radius": 0,
+					"MaxSpeed": 4,
+					"MaxAcceleration": 30,
+					"DesiredVelocity": [0, 0, 0],
+					"Velocity": [0, 0, 0],
+					"Avoidance": true,
+					"Priority": 50,
+					"Move": "Engine",
+					"MinY": -0.75
+				}
+			}
+		},
+		{
+			"ID": "1daa27c4481c6c40",
+			"Name": "Crab58",
+			"Parent": "ff11ad14aa5771a9",
+			"Active": true,
+			"Tags": [],
+			"Components": {
+				"Transform": {
+					"Translation": [0.55, 0, 4.95],
+					"Rotation": [0, 0, 0, 1],
+					"Scale": [0.4, 0.25, 0.4]
+				},
+				"MeshRenderer": {
+					"Mesh": "0000000000000102",
+					"Materials": [],
+					"CastShadows": true,
+					"ReceiveShadows": true,
+					"Visible": true
+				},
+				"Script": {
+					"Scripts": [
+						{
+							"Script": "e1aebc1404cec487",
+							"Fields": {},
+							"ExecutionOrder": 0
+						}
+					]
+				},
+				"NavAgent": {
+					"AgentType": "Crab",
+					"Radius": 0,
+					"MaxSpeed": 4,
+					"MaxAcceleration": 30,
+					"DesiredVelocity": [0, 0, 0],
+					"Velocity": [0, 0, 0],
+					"Avoidance": true,
+					"Priority": 50,
+					"Move": "Engine",
+					"MinY": -0.75
+				}
+			}
+		},
+		{
+			"ID": "97b46f6195ee8987",
+			"Name": "Crab59",
+			"Parent": "ff11ad14aa5771a9",
+			"Active": true,
+			"Tags": [],
+			"Components": {
+				"Transform": {
+					"Translation": [1.65, 0, 4.95],
+					"Rotation": [0, 0, 0, 1],
+					"Scale": [0.4, 0.25, 0.4]
+				},
+				"MeshRenderer": {
+					"Mesh": "0000000000000102",
+					"Materials": [],
+					"CastShadows": true,
+					"ReceiveShadows": true,
+					"Visible": true
+				},
+				"Script": {
+					"Scripts": [
+						{
+							"Script": "e1aebc1404cec487",
+							"Fields": {},
+							"ExecutionOrder": 0
+						}
+					]
+				},
+				"NavAgent": {
+					"AgentType": "Crab",
+					"Radius": 0,
+					"MaxSpeed": 4,
+					"MaxAcceleration": 30,
+					"DesiredVelocity": [0, 0, 0],
+					"Velocity": [0, 0, 0],
+					"Avoidance": true,
+					"Priority": 50,
+					"Move": "Engine",
+					"MinY": -0.75
+				}
+			}
+		},
+		{
+			"ID": "831c418677287f6b",
+			"Name": "Crab60",
+			"Parent": "ff11ad14aa5771a9",
+			"Active": true,
+			"Tags": [],
+			"Components": {
+				"Transform": {
+					"Translation": [2.75, 0, 4.95],
+					"Rotation": [0, 0, 0, 1],
+					"Scale": [0.4, 0.25, 0.4]
+				},
+				"MeshRenderer": {
+					"Mesh": "0000000000000102",
+					"Materials": [],
+					"CastShadows": true,
+					"ReceiveShadows": true,
+					"Visible": true
+				},
+				"Script": {
+					"Scripts": [
+						{
+							"Script": "e1aebc1404cec487",
+							"Fields": {},
+							"ExecutionOrder": 0
+						}
+					]
+				},
+				"NavAgent": {
+					"AgentType": "Crab",
+					"Radius": 0,
+					"MaxSpeed": 4,
+					"MaxAcceleration": 30,
+					"DesiredVelocity": [0, 0, 0],
+					"Velocity": [0, 0, 0],
+					"Avoidance": true,
+					"Priority": 50,
+					"Move": "Engine",
+					"MinY": -0.75
+				}
+			}
+		},
+		{
+			"ID": "ae7bf97d76d06e62",
+			"Name": "Herd",
+			"Parent": null,
+			"Active": true,
+			"Tags": [],
+			"Components": {
+				"Transform": {
+					"Translation": [0, 0, 0],
+					"Rotation": [0, 0, 0, 1],
+					"Scale": [1, 1, 1]
+				}
+			}
+		},
+		{
+			"ID": "d8488711b113b545",
+			"Name": "Goat",
+			"Parent": "ae7bf97d76d06e62",
+			"Active": true,
+			"Tags": [],
+			"Components": {
+				"Transform": {
+					"Translation": [-9, 0.05, -16],
+					"Rotation": [0, 0, 0, 1],
+					"Scale": [1, 1, 1]
+				},
+				"CharacterController": {
+					"Height": 1.2,
+					"Radius": 0.35,
+					"MaxSlopeAngle": 45,
+					"StepHeight": 0.3,
+					"Mass": 70,
+					"GravityFactor": 1,
+					"Layer": "Default",
+					"InheritGroundVelocity": false,
+					"RideGround": false
+				},
+				"Script": {
+					"Scripts": [
+						{
+							"Script": "0027426bb46c1fb1",
+							"Fields": {
+								"Goal": [9, 0, -16]
+							},
+							"ExecutionOrder": 0
+						}
+					]
+				},
+				"NavAgent": {
+					"AgentType": "Goat",
+					"Radius": 0.4,
+					"MaxSpeed": 2.5,
+					"MaxAcceleration": 20,
+					"DesiredVelocity": [0, 0, 0],
+					"Velocity": [0, 0, 0],
+					"Avoidance": true,
+					"Priority": 60,
+					"Move": "Character",
+					"MinY": -1e+09
+				}
+			}
+		},
+		{
+			"ID": "ffb94b199f113ab5",
+			"Name": "Body",
+			"Parent": "d8488711b113b545",
+			"Active": true,
+			"Tags": [],
+			"Components": {
+				"Transform": {
+					"Translation": [0, 0.6, 0],
+					"Rotation": [0, 0, 0, 1],
+					"Scale": [0.8, 0.8, 0.5]
+				},
+				"MeshRenderer": {
+					"Mesh": "0000000000000101",
+					"Materials": [],
+					"CastShadows": true,
+					"ReceiveShadows": true,
+					"Visible": true
+				}
+			}
+		},
+		{
+			"ID": "3d93d9ae3c5652aa",
+			"Name": "Kid",
+			"Parent": "ae7bf97d76d06e62",
+			"Active": true,
+			"Tags": [],
+			"Components": {
+				"Transform": {
+					"Translation": [-10.5, 0.05, -15],
+					"Rotation": [0, 0, 0, 1],
+					"Scale": [1, 1, 1]
+				},
+				"CharacterController": {
+					"Height": 1.2,
+					"Radius": 0.35,
+					"MaxSlopeAngle": 45,
+					"StepHeight": 0.3,
+					"Mass": 70,
+					"GravityFactor": 1,
+					"Layer": "Default",
+					"InheritGroundVelocity": false,
+					"RideGround": false
+				},
+				"Script": {
+					"Scripts": [
+						{
+							"Script": "0027426bb46c1fb1",
+							"Fields": {
+								"Goal": [10.5, 0, -15]
+							},
+							"ExecutionOrder": 0
+						}
+					]
+				},
+				"NavAgent": {
+					"AgentType": "Goat",
+					"Radius": 0.4,
+					"MaxSpeed": 2.5,
+					"MaxAcceleration": 20,
+					"DesiredVelocity": [0, 0, 0],
+					"Velocity": [0, 0, 0],
+					"Avoidance": true,
+					"Priority": 60,
+					"Move": "Character",
+					"MinY": -1e+09
+				}
+			}
+		},
+		{
+			"ID": "350f144aace34fa5",
+			"Name": "Body",
+			"Parent": "3d93d9ae3c5652aa",
+			"Active": true,
+			"Tags": [],
+			"Components": {
+				"Transform": {
+					"Translation": [0, 0.6, 0],
+					"Rotation": [0, 0, 0, 1],
+					"Scale": [0.8, 0.8, 0.5]
+				},
+				"MeshRenderer": {
+					"Mesh": "0000000000000101",
+					"Materials": [],
+					"CastShadows": true,
+					"ReceiveShadows": true,
+					"Visible": true
+				}
+			}
+		},
+		{
+			"ID": "3b5254b55b190bf6",
+			"Name": "Nanny",
+			"Parent": "ae7bf97d76d06e62",
+			"Active": true,
+			"Tags": [],
+			"Components": {
+				"Transform": {
+					"Translation": [-10.5, 0.05, -17],
+					"Rotation": [0, 0, 0, 1],
+					"Scale": [1, 1, 1]
+				},
+				"CharacterController": {
+					"Height": 1.2,
+					"Radius": 0.35,
+					"MaxSlopeAngle": 45,
+					"StepHeight": 0.3,
+					"Mass": 70,
+					"GravityFactor": 1,
+					"Layer": "Default",
+					"InheritGroundVelocity": false,
+					"RideGround": false
+				},
+				"Script": {
+					"Scripts": [
+						{
+							"Script": "0027426bb46c1fb1",
+							"Fields": {
+								"Goal": [10.5, 0, -17]
+							},
+							"ExecutionOrder": 0
+						}
+					]
+				},
+				"NavAgent": {
+					"AgentType": "Goat",
+					"Radius": 0.4,
+					"MaxSpeed": 2.5,
+					"MaxAcceleration": 20,
+					"DesiredVelocity": [0, 0, 0],
+					"Velocity": [0, 0, 0],
+					"Avoidance": true,
+					"Priority": 60,
+					"Move": "Character",
+					"MinY": -1e+09
+				}
+			}
+		},
+		{
+			"ID": "586488bdc632247c",
+			"Name": "Body",
+			"Parent": "3b5254b55b190bf6",
+			"Active": true,
+			"Tags": [],
+			"Components": {
+				"Transform": {
+					"Translation": [0, 0.6, 0],
+					"Rotation": [0, 0, 0, 1],
+					"Scale": [0.8, 0.8, 0.5]
+				},
+				"MeshRenderer": {
+					"Mesh": "0000000000000101",
+					"Materials": [],
+					"CastShadows": true,
+					"ReceiveShadows": true,
+					"Visible": true
+				}
+			}
+		},
+		{
+			"ID": "77508112ae159474",
+			"Name": "Buggy",
+			"Parent": null,
+			"Active": true,
+			"Tags": [],
+			"Components": {
+				"Transform": {
+					"Translation": [0, 0.75, -16],
+					"Rotation": [0, 0, 0, 1],
+					"Scale": [1, 1, 1]
+				},
+				"RigidBody": {
+					"Type": "Static",
+					"Mass": 1,
+					"Friction": 0.5,
+					"Restitution": 0,
+					"LinearDamping": 0.05,
+					"AngularDamping": 0.05,
+					"GravityFactor": 1,
+					"MotionQuality": "Discrete",
+					"AllowSleeping": true,
+					"LockTranslation": [false, false, false],
+					"LockRotation": [false, false, false],
+					"Layer": "Track",
+					"MaxLinearVelocity": 500,
+					"MaxAngularVelocity": 47.12,
+					"EnhancedInternalEdgeRemoval": false,
+					"InitialLinearVelocity": [0, 0, 0],
+					"InitialAngularVelocity": [0, 0, 0]
+				},
+				"BoxCollider": {
+					"HalfExtents": [1.2, 0.75, 2],
+					"Offset": [0, 0, 0],
+					"Rotation": [0, 0, 0, 1],
+					"IsTrigger": false
+				},
+				"NavObstacle": {
+					"Shape": "Box",
+					"Radius": 0.5,
+					"Height": 2,
+					"HalfExtents": [1.2, 0.75, 2]
+				}
+			}
+		},
+		{
+			"ID": "a4db4ecc5610a7e6",
+			"Name": "Body",
+			"Parent": "77508112ae159474",
+			"Active": true,
+			"Tags": [],
+			"Components": {
+				"Transform": {
+					"Translation": [0, 0, 0],
+					"Rotation": [0, 0, 0, 1],
+					"Scale": [2.4, 1.5, 4]
+				},
+				"MeshRenderer": {
+					"Mesh": "0000000000000101",
+					"Materials": [],
+					"CastShadows": true,
+					"ReceiveShadows": true,
+					"Visible": true
+				}
+			}
+		},
+		{
+			"ID": "e63a253dd8545e10",
+			"Name": "Watcher",
+			"Parent": null,
+			"Active": true,
+			"Tags": [],
+			"Components": {
+				"Transform": {
+					"Translation": [12, 0, 10],
+					"Rotation": [0, 0, 0, 1],
+					"Scale": [0.3, 1.2, 0.3]
+				},
+				"MeshRenderer": {
+					"Mesh": "0000000000000105",
+					"Materials": [],
+					"CastShadows": true,
+					"ReceiveShadows": true,
+					"Visible": true
+				},
+				"NavAgent": {
+					"AgentType": "Goat",
+					"Radius": 0,
+					"MaxSpeed": 2,
+					"MaxAcceleration": 4,
+					"DesiredVelocity": [1.5, 0, 0],
+					"Velocity": [0, 0, 0],
+					"Avoidance": true,
+					"Priority": 50,
+					"Move": "Report",
+					"MinY": -1e+09
+				}
+			}
+		},
+		{
+			"ID": "4eee3e071cd3e4cd",
+			"Name": "Stray",
+			"Parent": null,
+			"Active": true,
+			"Tags": [],
+			"Components": {
+				"Transform": {
+					"Translation": [-12, 0, 10],
+					"Rotation": [0, 0, 0, 1],
+					"Scale": [0.4, 0.25, 0.4]
+				},
+				"MeshRenderer": {
+					"Mesh": "0000000000000102",
+					"Materials": [],
+					"CastShadows": true,
+					"ReceiveShadows": true,
+					"Visible": true
+				},
+				"NavAgent": {
+					"AgentType": "Crab",
+					"Radius": 0,
+					"MaxSpeed": 3.5,
+					"MaxAcceleration": 20,
+					"DesiredVelocity": [0, 0, 0],
+					"Velocity": [0, 0, 0],
+					"Avoidance": false,
+					"Priority": 20,
+					"Move": "Engine",
+					"MinY": -1e+09
+				}
+			}
+		}
+	]
+}

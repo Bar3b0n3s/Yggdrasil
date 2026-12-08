@@ -240,7 +240,8 @@ return Script.Define("{}", B)
 			CHECK_FALSE(session.IsWorldPaused());
 			recorder.Phases.clear();
 			session.Tick();
-			for (const PlaySessionPhase phase : { PlaySessionPhase::SpriteAnimation, PlaySessionPhase::AnimationSystem, PlaySessionPhase::PhysicsPreStep,
+			for (const PlaySessionPhase phase : { PlaySessionPhase::SpriteAnimation, PlaySessionPhase::AnimationSystem, PlaySessionPhase::NavigationAgents,
+					 PlaySessionPhase::PhysicsPreStep,
 					 PlaySessionPhase::PhysicsStep, PlaySessionPhase::PhysicsPostStep, PlaySessionPhase::Physics2DPreStep, PlaySessionPhase::Physics2DStep,
 					 PlaySessionPhase::Physics2DPostStep, PlaySessionPhase::Particles })
 			{
