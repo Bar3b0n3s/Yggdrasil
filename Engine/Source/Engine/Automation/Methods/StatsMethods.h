@@ -132,6 +132,11 @@ namespace Engine {
 		uint32_t DroppedDecals = 0;
 		uint32_t DecalMaterials = 0;
 		uint32_t TrailSegments = 0;
+		// M61 (Docs/Decisions/0082-m61-weather.md decision 3J; ADR 0060's phase 11 ledger: after M54's fields, M59's four at the
+		// merge): RenderStats' PrecipitationDrops and PrecipitationSplashes.
+		uint32_t PrecipitationDrops = 0;
+		uint32_t PrecipitationSplashes = 0;
+		uint32_t LitParticles = 0; // M61 (decision 3C): RenderStats::LitParticles
 	};
 
 	// M60 (Docs/Decisions/0081-m60-photo-mode.md decision 3I): the play session's photo album (PhotoAlbum::GetStats): the
@@ -142,11 +147,6 @@ namespace Engine {
 		uint32_t Shown = 0;
 		float ShownBytes = 0.0f;
 		float LastCaptureMilliseconds = 0.0f;
-		// M61 (Docs/Decisions/0082-m61-weather.md decision 3J; ADR 0060's phase 11 ledger: after M54's fields, M59's four at the
-		// merge): RenderStats' PrecipitationDrops and PrecipitationSplashes.
-		uint32_t PrecipitationDrops = 0;
-		uint32_t PrecipitationSplashes = 0;
-		uint32_t LitParticles = 0; // M61 (decision 3C): RenderStats::LitParticles
 	};
 
 	struct StatsGetResult

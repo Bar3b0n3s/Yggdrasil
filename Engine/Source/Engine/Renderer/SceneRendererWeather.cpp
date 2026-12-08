@@ -101,7 +101,7 @@ namespace Engine {
 		for (uint32_t slot = 0; slot < MaxPlanarReflectionsPerView; ++slot)
 			planarReflections[slot] = slot < frame.PlanarReflectionCount ? ReflectionSlots[slot].Color.Get() : Pipelines->EmptyPlanarReflection.Get();
 		const nvrhi::BindingSetDesc desc = MakeForwardSetDesc(frame, ViewConstantsBuffer, FogConstantsBuffer, LightBuffer, LightClusterConstantsBuffer,
-			LightClusterBuffer, frame.Occlusion, frame.LinearDepth, Targets.SceneNormals, planarReflections);
+			LightClusterBuffer, frame.Occlusion, frame.LinearDepth, Targets.SceneNormals, planarReflections, GetDecalBindings());
 		return ViewBindings.GetOrCreate(*Device, desc, *Pipelines->Layouts.ForwardView);
 	}
 

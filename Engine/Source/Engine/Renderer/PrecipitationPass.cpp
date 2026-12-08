@@ -7,6 +7,7 @@
 #include "Engine/Renderer/Private/ForwardPipelines.h"
 #include "Engine/Renderer/RenderStats.h"
 #include "Engine/Renderer/SceneTargetFormats.h"
+#include "Shared/DecalConstants.h"
 #include "Shared/DrawConstants.h"
 #include "Shared/EnvironmentConstants.h"
 #include "Shared/FogConstants.h"
@@ -50,6 +51,9 @@ namespace Engine {
 					{ .Set = 0, .Register = FogConstantsRegister, .ByteSize = sizeof(FogConstants) },
 					{ .Set = 0, .Register = PlanarReflectionConstantsRegister, .ByteSize = sizeof(PlanarReflectionConstants) },
 					{ .Set = 0, .Register = WindConstantsRegister, .ByteSize = sizeof(WindConstants) },
+					// M59's decals (Docs/Decisions/0080-m59-decals-and-trails.md decision 3F): the forward set's, declared unread by
+					// Precipitation.slang (the declaring rule, phase 11's landing).
+					{ .Set = 0, .Register = DecalConstantsRegister, .ByteSize = sizeof(DecalConstants) },
 					{ .Set = 0, .Register = WeatherConstantsRegister, .ByteSize = sizeof(WeatherConstants) },
 				},
 			};
