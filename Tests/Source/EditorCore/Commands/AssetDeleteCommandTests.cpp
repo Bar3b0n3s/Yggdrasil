@@ -2,12 +2,18 @@
 
 #include "EditorCore/Commands/AssetDeleteCommand.h"
 
+#include "EditorCore/Automation/ProvenanceRecorder.h"
 #include "EditorCore/EditorContext.h"
 #include "Engine/AssetPipeline/EditorAssetManager.h"
+#include "Engine/Core/FileSystem.h"
 #include "Engine/Core/VirtualFileSystem.h"
 #include "Support/EditorTestFixture.h"
+#include "Support/RefusingFileMount.h"
 
 #include <algorithm>
+#include <filesystem>
+#include <string>
+#include <vector>
 
 namespace Engine {
 
@@ -86,6 +92,52 @@ namespace Engine {
 			Result<VfsPath> next = AssetDeleteCommand::ChooseTrashDirectory(editor, handle);
 			REQUIRE(next.has_value());
 			CHECK(next->ToString() == "project://Library/Trash/" + handle.ToString() + "-2");
+		}
+
+		// Docs/Decisions/0085-phase-12-setup.md decision 1 (Skerries' S20: the scene went to the trash, its .meta stayed and the
+		// record still named the scene). Each move that cannot save the record undoes itself, so the delete rolls back whole.
+		// The stand-in mount refuses the record's file with Io, which is never retried.
+		TEST_CASE("AssetDeleteCommand: a delete whose provenance cannot be saved leaves the asset and its .meta in place and nothing on the undo stack")
+		{
+			Test::EditorTestFixture fixture("AssetDeleteUnsaved");
+			fixture.CreateAndOpenProject();
+			EditorContext& editor = fixture.GetEditor();
+			const std::string material = R"({"Format": "Material", "Version": 1})";
+			REQUIRE(editor.WriteProjectFile(MakeProjectPath("Assets/Red.material"), AsBytes(material)).has_value());
+			REQUIRE(editor.GetAssets().Refresh().has_value());
+			const AssetHandle handle = editor.GetAssets().Resolve("Assets/Red.material").value_or(AssetHandle());
+			REQUIRE(handle.IsValid());
+			REQUIRE(editor.GetProvenance()->Find("Assets/Red.material.meta") != nullptr);
+			REQUIRE_FALSE(editor.GetHistory().CanUndo());
+			const std::vector<std::string> before = ListTrashTree(editor);
+			const std::filesystem::path recordFile = fixture.GetProjectRoot() / ProvenanceRecorder::FilePath;
+			const std::string recordOnDisk = FileSystem::ReadText(recordFile).value_or("");
+			const std::string recordInMemory = ProvenanceRecorder::ToText(editor.GetProvenance()->GetEntries());
+			REQUIRE(recordOnDisk == recordInMemory);
+
+			Test::RefusingFileMount& mount = Test::InstallRefusingFileMount(editor.GetVfs(), "project", std::string(ProvenanceRecorder::FilePath), ErrorCode::Io);
+			Result<Scope<AssetDeleteCommand>> command = AssetDeleteCommand::Create(editor, handle);
+			REQUIRE_MESSAGE(command.has_value(), command.error().ToString());
+			const Result<uint64_t> deleted = editor.Execute(std::move(*command));
+			REQUIRE_FALSE(deleted.has_value());
+			CHECK(deleted.error().GetCode() == ErrorCode::Io);
+			CHECK(mount.GetRefusals() == 1);
+			CHECK(ListTrashTree(editor) == before);
+			CHECK(editor.GetAssets().Resolve("Assets/Red.material") == handle);
+			CHECK_FALSE(editor.GetHistory().CanUndo());
+			CHECK(ProvenanceRecorder::ToText(editor.GetProvenance()->GetEntries()) == recordInMemory);
+			CHECK(FileSystem::ReadText(recordFile).value_or("") == recordOnDisk);
+
+			// Once the record can be written again, the same delete trashes the asset with its .meta and records it.
+			mount.SetRefusing(false);
+			Result<Scope<AssetDeleteCommand>> again = AssetDeleteCommand::Create(editor, handle);
+			REQUIRE_MESSAGE(again.has_value(), again.error().ToString());
+			REQUIRE(editor.Execute(std::move(*again)).has_value());
+			CHECK_FALSE(editor.GetVfs().Exists(MakeProjectPath("Assets/Red.material")));
+			CHECK_FALSE(editor.GetVfs().Exists(MakeProjectPath("Assets/Red.material.meta")));
+			CHECK(editor.GetProvenance()->Find("Assets/Red.material.meta") == nullptr);
+			CHECK(FileSystem::ReadText(recordFile).value_or("") == ProvenanceRecorder::ToText(editor.GetProvenance()->GetEntries()));
+			CHECK(editor.GetHistory().CanUndo());
 		}
 	}
 

@@ -13,7 +13,9 @@
 
 // What AssetMoveCommand and AssetDeleteCommand share: applying a planned list of renames through EditorContext's write path
 // atomically, in either direction (Command.h: a failed step restores the steps before it), and naming the assets that
-// found an asset by its path (EditorAssetManager::GetPathDependents).
+// found an asset by its path (EditorAssetManager::GetPathDependents). The rollbacks below rely on a failed
+// EditorContext::MoveProjectFile having moved nothing, which also holds when the move happened but its provenance could
+// not be saved: the call moves the file back itself (Docs/Decisions/0085-phase-12-setup.md decision 1 (c)).
 
 namespace Engine {
 

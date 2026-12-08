@@ -146,6 +146,68 @@ How the case holds the file open is the builder's choice: a probe in `PlatformPr
   - a refused save is retried, and otherwise undone;
   - a delete half-made before this setup is mended as the brief did, from the trash.
 
+## The p12s-prov record
+
+Decision 1, item 1, built on `setup/p12s-prov` from main `abfef485`.
+
+**(a) The retry.** `ProvenanceRecorder::Save` (`Editor/Source/EditorCore/Automation/ProvenanceRecorder.{h,cpp}`):
+- **Attempts and wait.** Up to `SaveAttempts` = 5 attempts. After the n-th refused one it waits `SaveRetryWaits[n - 1]`: 50, 100, 200 and 400 ms. That is 750 ms of waiting in all, which a `static_assert` keeps within one second.
+- **What it retries.** Only a write the VFS refused with `PermissionDenied`, which the C runtime reports for the rename that a reader without `FILE_SHARE_DELETE` blocks. Every other error returns at once.
+- **After the last attempt.** It returns the `PermissionDenied`, with a hint naming the file, the attempts and the 750 ms.
+- **The wait.** `Save(vfs)` sleeps between attempts (`std::this_thread::sleep_for`). `Save(vfs, wait)` calls `wait` instead: it is the tests' hook, where a refusal ends, so no passing outcome depends on timing.
+
+**(b) One step.** `EditorContext.cpp`'s `Utils::ProvenanceStep` replaces `ProvenanceErrorScope`:
+- **The save moves to the call's end.** While `WriteProjectFile`, `MoveProjectFile` or `RemoveProjectFile` runs, the write observer brings the in-memory record in step with each write but saves nothing (`EditorContext::ProvenanceSaveState`). The call then saves once, only when a write changed the record.
+- **What the call keeps first:**
+  - the entries of the paths its own change touches: the written or removed path, or a move's source and destination, each with everything below it;
+  - its own undo data:
+    - for a write, the file's previous bytes, read before the write (none for a new file);
+    - for a write or a move, the folders that do not exist yet and that it would make;
+    - for a file's removal, its bytes, read before the removal.
+- **When the save fails** (after the retry), the call:
+  - undoes its change through the asset writer:
+    - a write: writes the previous bytes back, or removes the new file, then removes the folders it made;
+    - a move: moves back, then removes the folders it made;
+    - a removal: writes the file's bytes back, or creates the folder again;
+  - removes the entries of its paths and restores the ones it kept, attribution included (`ProvenanceRecorder::Restore`);
+  - fails with the save's error, converted to `Io` (`ToEditorFileError`), and the context "the project's provenance could not be saved, so <the change> was undone".
+- **The result.** The disk record was never written, and the files and the in-memory record are as before the call. The tests compare both records byte for byte.
+- **How a removal stays undoable.** In memory, not moved aside below `Library/`. A move out of `Assets/` is a `Moved` event, for which the asset manager remaps every import's remembered paths to the new place, where a removal invalidates them; a removal undone by a write keeps the manager's ordinary removal-then-write handling. `RemoveProjectFile` removes only a creation being undone (`AssetEditCommand`, whose command already holds the bytes) or an empty folder, so the bytes are small.
+- **When the undo fails too**, the change stays and so do its entries, in memory, for the next save; the call returns both failures.
+- **A write's undo and the backup.** Writing the previous bytes back leaves the mount's `<file>.bak` holding the abandoned bytes, as any undo does. The audit leaves `*.bak` out.
+
+**(c) Multi-file commands.** `ApplyAssetFileMoves`, `RevertAssetFileMoves` and `AssetEditCommand` are unchanged: a failed call now changed nothing, so their loops are right. `AssetFileMoves.h` says so. "AssetDeleteCommand: a delete whose provenance cannot be saved leaves the asset and its .meta in place and nothing on the undo stack" proves it.
+- **The limit.** When the record cannot be saved for a later step and also not for the rollback of an earlier one (the reader outlasts both retries), the earlier steps stay applied, each with its record saved, and `ApplyAssetFileMoves` logs it. The record then names the files as they are. `Docs/Backlog.md` §6 lists it.
+
+**(d) The asset manager's own writes. Confirmed, with one gap closed.**
+- **Why they cannot be lost:**
+  - The observer applies a write to the in-memory record before it saves, and the record keeps it when the save fails.
+  - Every save writes the whole record.
+  - A failed write path call restores only the entries of its own paths, so a pending entry survives it.
+  - A `.meta` the manager writes during a call, at another path than the call's own, keeps its entry too. A main-thread import (a scene, an environment) runs inside the call's write, and its publication writes through the same writer. The asset commands move an asset's files one by one, so such a `.meta` is never one of the moved paths.
+  - So the next save that succeeds records every such write.
+- **The gap.** A project that closed before any later save lost them.
+  - `ProvenanceSaveState::Unsaved` now marks a record whose last save failed.
+  - `CloseProject` saves such a record once more before it unmounts `project://`, and logs an error when that save fails too.
+  - "EditorContext: the asset manager's writes whose provenance could not be saved are saved by the next save, at the latest as the project closes" covers the whole sequence.
+
+**(e) Other platforms.** The editor tests refuse the record's file with `Io`, which is never retried, so they prove (b) and (c) on every platform. Only the real reader needs Windows: the probe and the Windows-only cases.
+
+**How a test holds the record open.**
+- **The stand-in.** `Tests/Source/Support/RefusingFileMount.{h,cpp}` wraps a mount and, while told to, fails every write of one file with a chosen code before the wrapped mount sees it, counting the refusals. The editor's `project://` mount is swapped as a dry run swaps it.
+- **The real reader.** `Test::OpenForReadingWithoutSharingDeletion` (`PlatformProbes.cpp`) opens a file with `FILE_SHARE_READ | FILE_SHARE_WRITE`, the sharing of Python's `open()`. "ProvenanceRecorder: a save refused for a moment by a reader is retried and succeeds" holds the record with it and releases it in the wait hook.
+- **The Python case.** `test_asset.py`'s `test_asset_delete_while_another_process_reads_the_provenance_changes_nothing` holds the record with `open()` for the whole `asset.delete`, so the outcome is a failure whatever the timing. On Linux and macOS, where no reader blocks a rename, the same case checks that the delete goes through (automation tests never skip).
+
+**Tests.**
+- The six of decision 3, with the Python case in `Tests/Automation/test_asset.py` (the ADR's `test_assets.py`).
+- Three more:
+  - "ProvenanceRecorder: a refused save is retried within its bound, and any other failure fails at once" (portable);
+  - "ProvenanceRecorder: Restore puts an entry back as it was, in path order";
+  - the (d) case above.
+- Without the fix, the four editor cases failed (14 failed assertions; `bin/Reviews/P12/scratch/p12s-prov/regression-before-fix.log`). The recorder cases need the new API, so they cannot build without it.
+
+**Documents.** Architecture §13.4 "Provenance" states the rule. `Docs/Backlog.md` §6 lists the limit of (c). The `game-debugging` skill's `error-codes.md` tells an agent what the `Io` that names `Provenance.json` means: nothing was written, so the call can be repeated once the other program is done.
+
 ## Before phase 12 forks
 
 - [ ] `p12s-gate` built, reviewed, landed on main.

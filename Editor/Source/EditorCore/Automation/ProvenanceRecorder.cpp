@@ -8,7 +8,12 @@
 
 #include <nlohmann/json.hpp>
 
+#include <algorithm>
 #include <charconv>
+#include <chrono>
+#include <format>
+#include <thread>
+#include <utility>
 
 namespace Engine {
 
@@ -33,6 +38,23 @@ namespace Engine {
 			if (parsed.ec != std::errc() || parsed.ptr != text.data() + text.size())
 				return std::nullopt;
 			return value;
+		}
+
+		// The waits of a save's retry, summed: decision 1 (a) of Docs/Decisions/0085-phase-12-setup.md keeps them within about
+		// one second.
+		constexpr std::chrono::milliseconds SaveRetryTotal = []()
+		{
+			std::chrono::milliseconds total{ 0 };
+			for (const std::chrono::milliseconds wait : ProvenanceRecorder::SaveRetryWaits)
+				total += wait;
+			return total;
+		}();
+		static_assert(SaveRetryTotal <= std::chrono::seconds(1), "a refused provenance save waits one second at most");
+
+		// Whether `status` is a write the platform refused (PermissionDenied), which Save retries.
+		static bool IsRefusal(const Status& status)
+		{
+			return !status.has_value() && status.error().GetCode() == ErrorCode::PermissionDenied;
 		}
 
 		static Status RejectUnknownMembers(const JsonReader& object, std::span<const std::string_view> keys)
@@ -190,12 +212,16 @@ namespace Engine {
 		entry.RequestId = attribution.RequestId;
 		entry.Client = attribution.Client;
 		entry.TranscriptLine = attribution.TranscriptLine;
+		Restore(std::move(entry));
+	}
 
-		const auto position = std::lower_bound(m_Entries.begin(), m_Entries.end(), path, [](const ProvenanceEntry& existing, std::string_view key)
+	void ProvenanceRecorder::Restore(ProvenanceEntry entry)
+	{
+		const auto position = std::lower_bound(m_Entries.begin(), m_Entries.end(), entry.Path, [](const ProvenanceEntry& existing, std::string_view key)
 		{
 			return existing.Path < key;
 		});
-		if (position != m_Entries.end() && position->Path == path)
+		if (position != m_Entries.end() && position->Path == entry.Path)
 			*position = std::move(entry);
 		else
 			m_Entries.insert(position, std::move(entry));
@@ -203,13 +229,34 @@ namespace Engine {
 
 	Status ProvenanceRecorder::Save(VirtualFileSystem& vfs) const
 	{
+		return Save(vfs, [](std::chrono::milliseconds wait)
+		{
+			std::this_thread::sleep_for(wait);
+		});
+	}
+
+	Status ProvenanceRecorder::Save(VirtualFileSystem& vfs, const SaveWait& wait) const
+	{
+		ENGINE_ASSERT(wait != nullptr, "ProvenanceRecorder::Save needs a wait between its attempts");
 		const std::string text = ToText(m_Entries);
 		if (text.empty())
 			return MakeError(ErrorCode::Validation, "the provenance document cannot be written");
 		ENGINE_TRY_ASSIGN(const VfsPath directory, VfsPath::Create("project", Utils::ProvenanceDirectory));
 		ENGINE_TRY_ASSIGN(const VfsPath path, VfsPath::Create("project", FilePath));
 		ENGINE_TRY(vfs.CreateDirectories(directory));
-		return vfs.WriteFileAtomic(path, std::as_bytes(std::span(text.data(), text.size())));
+
+		const std::span<const std::byte> bytes = std::as_bytes(std::span(text.data(), text.size()));
+		Status written = vfs.WriteFileAtomic(path, bytes);
+		for (uint32_t attempt = 1; attempt < SaveAttempts && Utils::IsRefusal(written); ++attempt)
+		{
+			wait(SaveRetryWaits[attempt - 1]);
+			written = vfs.WriteFileAtomic(path, bytes);
+		}
+		if (!Utils::IsRefusal(written))
+			return written;
+		return std::unexpected(std::move(written).error().WithHint(std::format("another program held '{}' open through all {} attempts over {} ms (a "
+																			   "script or tool that reads it, an indexer or a scanner): let it finish, then try again",
+			path.ToString(), SaveAttempts, Utils::SaveRetryTotal.count())));
 	}
 
 	const ProvenanceEntry* ProvenanceRecorder::Find(std::string_view path) const

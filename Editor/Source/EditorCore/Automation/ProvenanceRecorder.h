@@ -5,7 +5,10 @@
 #include "Engine/Core/Result.h"
 #include "Engine/Reflection/VariantValue.h"
 
+#include <array>
+#include <chrono>
 #include <cstdint>
+#include <functional>
 #include <optional>
 #include <span>
 #include <string>
@@ -67,6 +70,20 @@ namespace Engine {
 		// Project-relative.
 		static constexpr std::string_view FilePath = "Automation/Provenance.json";
 
+		// How Save retries a write that the platform refused with PermissionDenied (Docs/Decisions/0085-phase-12-setup.md
+		// decision 1 (a)). On Windows another process that holds the file open without sharing deletion (Python's open(), an
+		// indexer, a scanner) makes the rename that replaces it fail (Engine/Platform/PublishedFile.h); such a reader holds
+		// it for a moment. So Save makes up to SaveAttempts attempts and waits SaveRetryWaits[n - 1] after the n-th refused
+		// one: 750 ms of waiting in all, which bounds a failure only; a save that succeeds never depends on it. Any other
+		// error fails at once. On Linux and macOS no reader blocks a rename, so the retry never triggers there.
+		static constexpr uint32_t SaveAttempts = 5;
+		static constexpr std::array<std::chrono::milliseconds, SaveAttempts - 1> SaveRetryWaits = { std::chrono::milliseconds(50),
+			std::chrono::milliseconds(100), std::chrono::milliseconds(200), std::chrono::milliseconds(400) };
+
+		// What Save does between two attempts, given the wait: Save(vfs) sleeps for it; a test passes its own, which ends the
+		// refusal instead, so no outcome depends on timing.
+		using SaveWait = std::function<void(std::chrono::milliseconds wait)>;
+
 		// Whether writes to `path` (project-relative) are recorded: a ".eproj" file at the project root, the root ".luaurc"
 		// (the type checker reads it; Docs/Decisions/0026-m16-contract.md decision 13, G5), every file under "Assets/"
 		// (§13.4) and every file under "Native/", the game's native module (Docs/Decisions/0030-m19-contract.md decision 35).
@@ -91,9 +108,17 @@ namespace Engine {
 		// Returns whether an entry was removed.
 		bool Remove(std::string_view path);
 
-		// Writes ToText(GetEntries()) atomically to project://Automation/Provenance.json (creating Automation/). This write is
-		// not itself recorded. Errors: the VFS write errors.
+		// Puts `entry` back exactly as it was, attribution included, replacing the entry of its path: EditorContext's write
+		// path, when it undoes a change whose record could not be saved (Docs/Decisions/0085-phase-12-setup.md decision 1).
+		void Restore(ProvenanceEntry entry);
+
+		// Writes ToText(GetEntries()) atomically to project://Automation/Provenance.json (creating Automation/), retrying a
+		// refused write as SaveAttempts describes and sleeping between the attempts. This write is not itself recorded.
+		// Errors: the VFS write errors; PermissionDenied, with a hint, when every attempt was refused.
 		[[nodiscard]] Status Save(VirtualFileSystem& vfs) const;
+
+		// Save, calling `wait` (not empty, asserted) between two attempts instead of sleeping.
+		[[nodiscard]] Status Save(VirtualFileSystem& vfs, const SaveWait& wait) const;
 
 		// Every entry, sorted by Path.
 		[[nodiscard]] std::span<const ProvenanceEntry> GetEntries() const { return m_Entries; }
