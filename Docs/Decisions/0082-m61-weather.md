@@ -612,12 +612,14 @@ W61.4's checkpoint.
    texels' world size (3.5 Area / 1,024 each, taken from the face's matrix) off the surface along its geometric normal,
    decision 3E's tuning, as a shadow receiver is offset: the offset point stands d / cos θ above the surface under it, more
    than the filter's reach of a texel's run up a slope of θ for d of two texels at any slope, and above its own coarser level
-   of detail in the map (a caster at its shadow level) while that lies less than two texels above it. The first Wetness case
+   of detail in the map (a caster at its shadow level) while that lies less than the offset and the map's one-texel bias
+   above it (about three texels on level ground under straight rain; corrected by the W61.4 review's finding 2). The first Wetness case
    adds a quad sloped 60 degrees at Area 30 (texels of 10 cm, several pixels each): its SceneRoughness over a 5 x 5 grid of
    its interior varies by one level at most and lies below the dry one; and a quad whose level 1, which its shadow faces
    draw, lies 5 cm above its level 0 at Area 10 (a texel 3.4 cm): it wets as the open floor does. Without the offset both
-   fail. The residual limit, a coarser level above its surface by more than the offset (7 Area / 1,024: 17 cm at the default
-   Area), is in `Docs/Backlog.md` §6.
+   fail. The residual limit, a coarser level above its surface by more than the offset and the bias (about three texels,
+   10.5 Area / 1,024: about 26 cm at the default Area, on level ground under straight rain; about 2.7 texels under the 45°
+   slant), is in `Docs/Backlog.md` §6.
 4. **Minor: two untested behaviours.** "PlanarReflections: particles show in a mirror as the mirror camera sees them"
    renders its emitter again under a red directional light without ambient light: Unlit, the particle's image keeps its
    orange; Lit, which lights it with the mirror's forward set, it is red without green. The first Wetness case adds a Blend
@@ -736,13 +738,32 @@ W61.4, coverage, tools and documents, on `milestone/m61` (the builder, 2026-12-0
   included); the automation cases test_weather, test_particle_look and test_perf (`auto-w4.log`, 54 passed, the GPU case
   run); Perf.py `--only weather` (`perf-w4.log`); `GenerateDocs.py --check --config Debug` (`gendocs-check-w4.log`);
   `Format.py --check` and `Lint.py` on the final tree (`format-w4.log`, `lint-w4.log`).
+- **Departures the record first left unnamed** (named by the W61.4 review, accepted):
+  - **A second golden directory.** `GoldenWeather.jsonl`'s `GoldenDirectories` holds `Assets/Materials/GoldenWeather`
+    beside decision 3K's `Assets/Scenes/GoldenWeather`: a golden scaffold writes only below its own directories, so its
+    materials need one, as M46's do.
+  - **The feature suite ran before the W61.3 review's fixes.** The Debug feature run (`feature-w4.log`) came before the
+    wetness shader's and `ParticlePass`'s fixes, which change no scaffold, suite, case or gate, so it was not run again.
+
+### The W61.4 review's fixes
+
+The lead's review of W61.4 (`bin/Reviews/P11/M61-W4-review.md`, of `b3b4e2db`): 4 nits, all fixed.
+1. **Nit:** `Scripts/Perf.py` takes two blank lines before `weather_world_ops` and `run_editor` (PEP 8); Lint's Python step
+   and `test_perf.py` run again (`lint-w4b.log`, `test-perf-w4b.log`).
+2. **Nit: the wetness limit understated.** A coarser level keeps its surface dry only above the lookup's offset and the
+   map's one-texel bias: about three texels (10.5 Area / 1,024, about 26 cm at the default Area) on level ground under
+   straight rain and about 2.7 under the 45° slant, not two texels (17 cm). `Docs/Backlog.md` §6, the Roadmap's accepted
+   limits and the W61.3 review's fix 3 above say so.
+3. **Nit:** `ParticlePassRun::Anisotropy`'s comment (`Renderer/ParticlePass.h`): a Lit run's value is its emitter's clamped
+   to ±0.9 (0 when not finite), an Unlit run's 0.
+4. **Nit:** Architecture §15.5's golden-scenes row names `GoldenWeather/Weather.scene` and `GoldenWeather/ParticlesLit.scene`.
 
 ## Before milestone completion
 
 - [x] W61.1 committed; [x] the lead's review pass taken and every finding fixed.
 - [x] W61.2 committed; [x] the lead's review pass taken and every finding fixed.
 - [x] W61.3 committed; [x] the lead's review pass taken and every finding fixed.
-- [x] W61.4 committed; [ ] the lead's review pass taken and every finding fixed.
+- [x] W61.4 committed; [x] the lead's review pass taken and every finding fixed.
 - [ ] The landing: last in phase 11's batch (M62, M63, M60, M59, M61), right after M59, its adaptation over M59's hunks reviewed in the merge review; the last lander's duties done on the merged tree (`EngineVersionString` 0.12.0, FeatureTest regenerated with its three look scenes re-saved, the six editor-UI images rendered and reviewed, the pipeline totals' comments at 108, the references); the merge review's findings fixed, the Debug gpu bound measured, every golden byte-identical against main's build, `CI.py --require-clang-cl` green, main fast-forwarded and pushed.
 - [ ] Architecture, the Roadmap, the skills, the Backlog (§2, §6) and the generated references describe what landed.
 - [ ] S11 part 1's "How the game will check it" met in the cases, suites and metrics above, and reported to the Skerries session through the product owner, with the corrections above.

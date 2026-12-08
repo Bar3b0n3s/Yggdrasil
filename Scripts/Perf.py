@@ -2821,7 +2821,6 @@ def terrain_paint_strokes() -> list[dict[str, Any]]:
     return strokes
 
 
-
 def weather_world_ops() -> list[dict[str, Any]]:
     """edit.batch ops of particles/World4096/stepMs's scene (module docstring): a camera, a Wind, an Ocean
     WEATHER_WORLD_OCEAN_HEIGHT up, the 1 km island of WEATHER_WORLD_HEIGHTFIELD and the emitter: 4,096 particles of a
@@ -2920,6 +2919,7 @@ def lit_particles_ops() -> list[dict[str, Any]]:
                                 "Size": [0.15, 0.3], "Shape": "Sphere", "ShapeRadius": 1.2},
             "ParticleLook": {"Lighting": "Lit", "Anisotropy": 0.4}}}})
     return ops
+
 
 def run_editor(capture: Capture, editor: Path, project_file: Path, renderer: str, user_data: Path, work: Any,
                extra_arguments: tuple[str, ...] = ()) -> None:

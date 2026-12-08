@@ -104,7 +104,8 @@ namespace Engine {
 		uint32_t Count = 0;
 		UUID Entity{};
 		// M61 (Docs/Decisions/0082-m61-weather.md decision 3C; ADR 0060's phase 11 ledger: after M59's members): the emitter's
-		// lighting (ParticleEmitterItem::Lit) and its look's Anisotropy, the lit pipelines' phase.
+		// lighting (ParticleEmitterItem::Lit) and the lit pipelines' phase: a Lit run's Anisotropy is the emitter's clamped to
+		// +-0.9 (0 when not finite), an Unlit run's 0, so Unlit runs batch whatever their looks hold.
 		bool Lit = false;
 		float Anisotropy = 0.0f;
 
