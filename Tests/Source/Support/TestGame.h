@@ -46,6 +46,8 @@ namespace Engine {
 			std::vector<Script> Scripts{};
 			// Localization.Locale of the project.
 			std::string Locale{};
+			// M63 (Docs/Decisions/0084-m63-rumble-and-rebinding.md decision 8): the project's Input settings, its actions.
+			InputSettings Input{};
 		};
 
 		// The start scene of a test game: "Main", a primary perspective camera at (0, 1.5, 5), a directional light and the

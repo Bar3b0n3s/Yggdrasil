@@ -159,6 +159,7 @@ namespace Engine {
 			}
 			project.Testing.Suites.insert(project.Testing.Suites.end(), specification.TestSuites.begin(), specification.TestSuites.end());
 			project.Localization.Locale = specification.Locale;
+			project.Input = specification.Input;
 
 			const std::filesystem::path data = directory / "Data";
 			ENGINE_TRY(FileSystem::CreateDirectories(data));

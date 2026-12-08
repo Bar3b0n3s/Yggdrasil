@@ -22,6 +22,7 @@
 #include "Support/ExpectLog.h"
 #include "Support/Fuzz.h"
 #include "Support/PhysicsTestScene.h"
+#include "Support/TestTimeout.h"
 
 #include <doctest/doctest.h>
 
@@ -190,6 +191,35 @@ namespace Engine {
 			AddFuzzFamily(cases, "Time.SetTimeScale", "Time.SetTimeScale(@); assert(Time.GetTimeScale() == @)", invalidNumbers, durations);
 			AddFuzzFamily(cases, "Task.Delay", "local task = Task.Delay(@, function() end); Task.Cancel(task)", invalidNumbers, durations);
 			AddFuzzFamily(cases, "Input.IsGamepadConnected", "Input.IsGamepadConnected(@)", invalidNumbers, durations);
+			// M63 (Docs/Decisions/0084-m63-rumble-and-rebinding.md decision 6): rebinding, in a session whose project has no
+			// action, so every name is unknown and a reset of every action changes nothing; editor play keeps no player bindings.
+			const std::array<std::string_view, 5> invalidActionNames = { "'Jump'", "''", "{}", "1", "true" };
+			AddFuzzFamily(cases, "Input.GetBindings", "Input.GetBindings(@)", invalidActionNames, std::span<const std::string_view>{});
+			AddFuzzFamily(cases, "Input.SetBindings", "Input.SetBindings(@, {})", invalidActionNames, std::span<const std::string_view>{});
+			AddFuzzFamily(cases, "Input.SetBindings", "Input.SetBindings('Jump', @)", std::array<std::string_view, 4>{ "nil", "'Key.K'", "1", "{ Bindings = 'Key.K' }" },
+				std::span<const std::string_view>{});
+			AddFuzzFamily(cases, "Input.ResetBindings", "Input.ResetBindings(@)", invalidActionNames, std::array<std::string_view, 1>{ "nil" });
+			const std::array<std::string_view, 8> invalidBindings = { "'Key.Nope'", "'Space'", "'Gamepad.Up'", "string.rep('K', 100)", "''", "{}", "nil", "1" };
+			const std::array<std::string_view, 4> validBindings = { "'Key.F'", "'mouse.left'", "'Gamepad.LeftTrigger'", "'Gamepad.RightY'" };
+			AddFuzzFamily(cases, "Input.FindBindingConflicts", "assert(#Input.FindBindingConflicts(@) == 0)", invalidBindings, validBindings);
+			AddFuzzFamily(cases, "Input.FindBindingConflicts", "Input.FindBindingConflicts('Key.F', @)", invalidActionNames, std::array<std::string_view, 1>{ "nil" });
+			AddFuzzFamily(cases, "Input.GetPressedControl", "Input.GetPressedControl(@)", std::array<std::string_view, 5>{ "'Joystick'", "''", "{}", "1", "true" },
+				std::array<std::string_view, 4>{ "nil", "'Key'", "'Mouse'", "'Gamepad'" });
+			cases.push_back({ "Input.GetActions", "assert(#Input.GetActions() == 0)", {}, true });
+			cases.push_back({ "Input.SaveBindings", "local saved, reason = Input.SaveBindings(); assert(saved == false and type(reason) == 'string')", {}, true });
+			cases.push_back({ "Input.GetBindingsLoadError", "assert(Input.GetBindingsLoadError() == nil)", {}, true });
+			// M63 (decision 3H): rumble requests, kept in the paused editor session whatever its pads.
+			const std::array<std::string_view, 7> invalidPads = { "-1", "4", "0.5", "0/0", "'0'", "{}", "nil" };
+			const std::array<std::string_view, 2> validPads = { "0", "3" };
+			AddFuzzFamily(cases, "Input.SetGamepadRumble", "Input.SetGamepadRumble(@, 1, 1, 0.5)", invalidPads, validPads);
+			AddFuzzFamily(cases, "Input.SetGamepadRumble", "Input.SetGamepadRumble(0, @, 0, 0.5)",
+				std::array<std::string_view, 7>{ "-0.1", "1.5", "0/0", "math.huge", "'1'", "{}", "nil" }, std::array<std::string_view, 3>{ "0", "0.5", "1" });
+			AddFuzzFamily(cases, "Input.SetGamepadRumble", "Input.SetGamepadRumble(0, 0, 1, @)",
+				std::array<std::string_view, 8>{ "0", "-1", "10.5", "0/0", "math.huge", "'1'", "{}", "nil" }, std::array<std::string_view, 3>{ "0.001", "1", "10" });
+			AddFuzzFamily(cases, "Input.StopGamepadRumble", "Input.StopGamepadRumble(@)", std::span<const std::string_view>(invalidPads).first(6),
+				std::array<std::string_view, 3>{ "nil", "0", "3" });
+			AddFuzzFamily(cases, "Input.GetGamepadRumble", "Input.GetGamepadRumble(@)", invalidPads, validPads);
+			AddFuzzFamily(cases, "Input.IsGamepadRumbleSupported", "assert(Input.IsGamepadRumbleSupported(@) == false)", invalidPads, validPads);
 			AddFuzzFamily(cases, "Random.Integer", "Random.Integer(0, @)", invalidNumbers, durations);
 			AddFuzzFamily(cases, "Mass", "dynamic.Mass = @", invalidNumbers, std::array<std::string_view, 1>{ "2" });
 			// Zero is a valid velocity and wait duration, but not a cast direction or collision volume.
@@ -396,11 +426,13 @@ return true
 
 	TEST_SUITE("Session")
 	{
-		// The watchdog's default limit applies, scaled by --test-timeout-scale, which the sanitized unit run and the hardening
-		// stage's 1,000,000-iteration shards rely on: the Debug unit run executes the first tenth of the count (Test.py's
-		// --fuzz-scale=0.1, ADR 0024 decision 14), and a manual Debug run of the whole count passes --test-timeout-scale=2.
+		// The case sets a limit of 300 s (M63, ADR 0060's phase 11 ledger): its Debug run, the first tenth of the count (Test.py's
+		// --fuzz-scale=0.1, ADR 0024 decision 14), is one corpus round, which every family appended to the corpus lengthens.
+		// --test-timeout-scale still multiplies it, which the sanitized unit run and the hardening stage's 1,000,000-iteration
+		// shards rely on; a manual Debug run of the whole count passes --test-timeout-scale=2.
 		TEST_CASE("Bindings: 10,000 seeded play-session calls reject invalid inputs before physics" * doctest::test_suite(Test::FuzzSuite))
 		{
+			Test::SetTestCaseTimeLimit(300.0);
 			Test::AutomationFixture fixture("ScriptBindingFuzz");
 			Scene& edit = fixture.GetEditor().GetScene();
 			Test::AddBoxBody(edit, "Fixed", glm::vec3(0), glm::vec3(0.5f), BodyType::Static);

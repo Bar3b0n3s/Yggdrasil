@@ -10,6 +10,8 @@
 #include "Support/WaitUntil.h"
 #include "Support/WindowedChild.h"
 
+#include <limits>
+
 namespace Engine {
 
 	static bool IsInputEvent(const Event& event)
@@ -424,6 +426,31 @@ namespace Engine {
 		TEST_CASE("Window: a native window created Borderless covers its monitor in a windowed child process")
 		{
 			ENGINE_CHECK_WINDOWED_CHILD("Window: a native window created Borderless covers its monitor");
+		}
+
+		TEST_CASE("Window: gamepad rumble is unsupported on the null platform and refused for an index or speed out of range")
+		{
+			// M63 (Docs/Decisions/0084-m63-rumble-and-rebinding.md decision 3F). The Tests binary runs headless: GLFW's null
+			// platform, which has no joystick, so no gamepad rumbles there.
+			REQUIRE(GlfwLibrary::GetPlatform() == GlfwPlatform::Null);
+			Result<Window> created = Window::Create({ .Title = "Rumble", .Width = 64, .Height = 48 });
+			REQUIRE(created.has_value());
+			Window& window = *created;
+			for (uint32_t gamepad = 0; gamepad < MaxGamepads; ++gamepad)
+			{
+				CAPTURE(gamepad);
+				CHECK_FALSE(window.IsGamepadRumbleSupported(gamepad));
+				const Status driven = window.SetGamepadRumble(gamepad, 0.5f, 0.5f);
+				REQUIRE_FALSE(driven.has_value());
+				CHECK(driven.error().GetCode() == ErrorCode::Unsupported);
+			}
+			CHECK_FALSE(window.IsGamepadRumbleSupported(MaxGamepads));
+			// The arguments are checked first, wherever the call is made.
+			CHECK(window.SetGamepadRumble(MaxGamepads, 0.0f, 0.0f).error().GetCode() == ErrorCode::InvalidArgument);
+			CHECK(window.SetGamepadRumble(0, 1.01f, 0.0f).error().GetCode() == ErrorCode::InvalidArgument);
+			CHECK(window.SetGamepadRumble(0, 0.0f, -0.5f).error().GetCode() == ErrorCode::InvalidArgument);
+			CHECK(window.SetGamepadRumble(0, std::numeric_limits<float>::infinity(), 0.0f).error().GetCode() == ErrorCode::InvalidArgument);
+			CHECK(window.SetGamepadRumble(0, 0.0f, std::numeric_limits<float>::quiet_NaN()).error().GetCode() == ErrorCode::InvalidArgument);
 		}
 	}
 

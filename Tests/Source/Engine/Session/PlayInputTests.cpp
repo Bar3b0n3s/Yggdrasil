@@ -10,6 +10,7 @@
 #include <map>
 #include <optional>
 #include <string>
+#include <string_view>
 #include <vector>
 
 // PlayInput (Architecture §4.3, §5.7 step 1, §13.6; Docs/Decisions/0012-m7-decisions.md decision 4): the tick-stamped
@@ -763,6 +764,122 @@ namespace Engine {
 			CHECK_FALSE(devices.WasKeyPressed(InputPhase::Frame, Key::B));
 			CHECK_FALSE(devices.WasKeyReleased(InputPhase::Frame, Key::B));
 			CHECK(input.GetSummary(InputPhase::Frame).Down == input.GetSummary(InputPhase::Step).Down);
+		}
+
+		// M63 (Docs/Decisions/0084-m63-rumble-and-rebinding.md decision 3B): rebinding at run time.
+		TEST_CASE("PlayInput: a rebound action takes its new bindings at once and reports no binding edge until each view's next latch")
+		{
+			Result<PlayInput> created = PlayInput::Create(MakeActions());
+			REQUIRE_MESSAGE(created.has_value(), created.error().ToString());
+			PlayInput& input = *created;
+			const uint32_t jump = *input.GetActions().FindAction("Jump");
+			const InputActionDefinition toK{ .Name = "Jump", .Type = InputActionType::Button, .Bindings = { "Key.K" } };
+
+			// Tick 0 presses K, and the fixed step rebinds Jump to it (a "press a key" row's capture).
+			REQUIRE(input.Queue(0, PlayInputEvent{ .Type = PlayInputEventType::KeyInput, .State = PlayInputEventState::Tap, .KeyCode = Key::K }).has_value());
+			input.ApplyTick(0);
+			CHECK_FALSE(input.WasActionPressed(InputPhase::Step, jump));
+			REQUIRE(input.SetActionBindings(toK).has_value());
+			// At once: K holds the action down, but its press chose the binding and is no press of the action.
+			CHECK(input.IsActionDown(InputPhase::Step, jump));
+			CHECK(input.GetActionAxis(InputPhase::Step, jump) == 1.0f);
+			CHECK_FALSE(input.WasActionPressed(InputPhase::Step, jump));
+			// The frame latched after the tick takes the tick's edges, K's press among them: still muted.
+			input.LatchFrame();
+			CHECK(input.IsActionDown(InputPhase::Frame, jump));
+			CHECK_FALSE(input.WasActionPressed(InputPhase::Frame, jump));
+
+			// Tick 1 releases K (the tap's Up): a new edge after the rebinding, reported by both views.
+			input.ApplyTick(1);
+			CHECK_FALSE(input.IsActionDown(InputPhase::Step, jump));
+			CHECK(input.WasActionReleased(InputPhase::Step, jump));
+			input.LatchFrame();
+			CHECK(input.WasActionReleased(InputPhase::Frame, jump));
+
+			// A later press of K is the action's press in both views; Space no longer is.
+			REQUIRE(input.Queue(2, PlayInputEvent{ .Type = PlayInputEventType::KeyInput, .State = PlayInputEventState::Down, .KeyCode = Key::K }).has_value());
+			REQUIRE(input.Queue(2, PlayInputEvent{ .Type = PlayInputEventType::KeyInput, .State = PlayInputEventState::Down, .KeyCode = Key::Space }).has_value());
+			input.ApplyTick(2);
+			CHECK(input.WasActionPressed(InputPhase::Step, jump));
+			input.LatchFrame();
+			CHECK(input.WasActionPressed(InputPhase::Frame, jump));
+
+			// A rebinding while no tick ran since the frame latch (an evaluation between frames) mutes the frame view for its
+			// next latch only. Space is held: the action is down at once, with no press in either view.
+			REQUIRE(input.SetActionBindings({ .Name = "Jump", .Type = InputActionType::Button, .Bindings = { "Key.Space" } }).has_value());
+			CHECK(input.IsActionDown(InputPhase::Step, jump));
+			CHECK_FALSE(input.WasActionPressed(InputPhase::Step, jump));
+			CHECK_FALSE(input.WasActionPressed(InputPhase::Frame, jump));
+			REQUIRE(input.Queue(3, PlayInputEvent{ .Type = PlayInputEventType::KeyInput, .State = PlayInputEventState::Up, .KeyCode = Key::Space }).has_value());
+			input.ApplyTick(3);
+			CHECK(input.WasActionReleased(InputPhase::Step, jump));
+			input.LatchFrame();
+			CHECK(input.WasActionReleased(InputPhase::Frame, jump));
+
+			// Injected action states and their edges are never muted.
+			REQUIRE(input.Queue(4, MakeActionEvent("Jump", PlayInputEventState::Down)).has_value());
+			input.ApplyTick(4);
+			REQUIRE(input.SetActionBindings(toK).has_value());
+			CHECK(input.WasActionPressed(InputPhase::Step, jump));
+			CHECK(input.IsActionDown(InputPhase::Step, jump));
+
+			// A refused rebinding changes nothing.
+			CHECK_FALSE(input.SetActionBindings({ .Name = "Jump", .Type = InputActionType::Button, .Bindings = { "Gamepad.LeftX" } }).has_value());
+			CHECK_FALSE(input.SetActionBindings({ .Name = "Dash", .Type = InputActionType::Button, .Bindings = { "Key.D" } }).has_value());
+			CHECK(input.GetActions().GetDefinition(jump).Bindings == std::vector<std::string>{ "Key.K" });
+		}
+
+		TEST_CASE("PlayInput: ResetActionBindings restores the project's bindings and GetChangedActions lists the others")
+		{
+			Result<PlayInput> created = PlayInput::Create(MakeActions());
+			REQUIRE_MESSAGE(created.has_value(), created.error().ToString());
+			PlayInput& input = *created;
+			CHECK(input.GetChangedActions().empty());
+			const InputActionDefinition jumpToK{ .Name = "Jump", .Type = InputActionType::Button, .Bindings = { "Key.K" } };
+			const InputActionDefinition moveToArrows{ .Name = "MoveX", .Type = InputActionType::Axis, .Positive = { "Key.Right" }, .Negative = { "Key.Left" } };
+			REQUIRE(input.SetActionBindings(moveToArrows).has_value());
+			REQUIRE(input.SetActionBindings(jumpToK).has_value());
+			CHECK(input.GetChangedActions() == std::vector<InputActionDefinition>{ jumpToK, moveToArrows });
+			// The project's actions are kept apart from the rebinding.
+			CHECK(input.GetProjectActions().GetDefinition(*input.GetProjectActions().FindAction("Jump")).Bindings == std::vector<std::string>{ "Key.Space" });
+
+			// Rebinding an action to the project's controls, in any spelling, leaves it unchanged.
+			REQUIRE(input.SetActionBindings({ .Name = "MoveX", .Type = InputActionType::Axis, .Positive = { "key.d" }, .Negative = { "KEY.A" } }).has_value());
+			CHECK(input.GetChangedActions() == std::vector<InputActionDefinition>{ jumpToK });
+			REQUIRE(input.SetActionBindings(moveToArrows).has_value());
+
+			// One action, then every one.
+			REQUIRE(input.ResetActionBindings("Jump").has_value());
+			CHECK(input.GetChangedActions() == std::vector<InputActionDefinition>{ moveToArrows });
+			const uint32_t jump = *input.GetActions().FindAction("Jump");
+			CHECK(input.GetActions().GetDefinition(jump).Bindings == std::vector<std::string>{ "Key.Space" });
+			CHECK(input.ResetActionBindings("Dash").error().GetCode() == ErrorCode::NotFound);
+			REQUIRE(input.SetActionBindings(jumpToK).has_value());
+			REQUIRE(input.ResetActionBindings(std::nullopt).has_value());
+			CHECK(input.GetChangedActions().empty());
+
+			// The restored bindings drive the action from the next latch: a held Space is down at once, with no press.
+			REQUIRE(input.Queue(0, PlayInputEvent{ .Type = PlayInputEventType::KeyInput, .State = PlayInputEventState::Down, .KeyCode = Key::Space }).has_value());
+			input.ApplyTick(0);
+			CHECK(input.WasActionPressed(InputPhase::Step, jump));
+			REQUIRE(input.SetActionBindings(jumpToK).has_value());
+			REQUIRE(input.ResetActionBindings("Jump").has_value());
+			CHECK(input.IsActionDown(InputPhase::Step, jump));
+			CHECK_FALSE(input.WasActionPressed(InputPhase::Step, jump));
+
+			// A project's own list longer than a rebinding may hold comes back whole.
+			InputSettings settings = MakeActions();
+			settings.Actions["Jump"].Bindings.clear();
+			for (const char letter : std::string_view("ABCDEFGHIJKLMNOPQRSTUVWXYZ"))
+				settings.Actions["Jump"].Bindings.push_back(std::format("Key.{}", letter));
+			for (int digit = 0; digit <= 9; ++digit)
+				settings.Actions["Jump"].Bindings.push_back(std::format("Key.D{}", digit));
+			Result<PlayInput> longList = PlayInput::Create(settings);
+			REQUIRE_MESSAGE(longList.has_value(), longList.error().ToString());
+			REQUIRE(longList->SetActionBindings(jumpToK).has_value());
+			REQUIRE(longList->ResetActionBindings("Jump").has_value());
+			CHECK(longList->GetActions().GetDefinition(jump).Bindings.size() == 36);
+			CHECK(longList->GetChangedActions().empty());
 		}
 	}
 

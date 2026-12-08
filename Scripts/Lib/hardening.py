@@ -109,8 +109,9 @@ FUZZ_REFERENCE_SECONDS = 52 * 60.0
 FUZZ_REFERENCE_TARGETS = 35
 FUZZ_REFERENCE_TIMEOUT_SECONDS = 5400.0
 FUZZ_REFERENCE_TIMEOUT_SCALE = 20
-# The Tests binary's default per-case limit (--test-timeout, Tests/Source/Support/TestOptions.h), which no fuzz case
-# replaces and --test-timeout-scale multiplies.
+# The Tests binary's default per-case limit (--test-timeout, Tests/Source/Support/TestOptions.h), which
+# --test-timeout-scale multiplies: the model computes the scale from it, the smallest limit any fuzz case has, so a
+# case's larger limit of its own (the Bindings case's 300 s, M63) only adds room.
 FUZZ_CASE_LIMIT_SECONDS = 120.0
 # The share of the fuzz step's budget, and of its timeout, the expected run may take; the rest absorbs the run-to-run
 # variance (stream C's run came within 8 minutes of the former 3,600 s timeout; M17's gate ran 3,312 s at 18 shards,

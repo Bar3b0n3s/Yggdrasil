@@ -288,6 +288,127 @@ namespace Engine {
 		return std::format("{}.{}", control.Device, control.Name);
 	}
 
+	std::string_view InputDeviceToString(InputDevice device)
+	{
+		switch (device)
+		{
+			case InputDevice::Key:     return "Key";
+			case InputDevice::Mouse:   return "Mouse";
+			case InputDevice::Gamepad: return "Gamepad";
+		}
+		return {};
+	}
+
+	std::optional<InputBinding> FindPressedControl(const InputState& input, InputPhase phase, std::optional<InputDevice> device)
+	{
+		const auto wants = [device](InputDevice candidate)
+		{
+			return !device.has_value() || *device == candidate;
+		};
+		if (wants(InputDevice::Key))
+		{
+			for (size_t code = 0; code < KeyCodeCount; ++code)
+			{
+				const auto key = static_cast<Key>(code);
+				if (!KeyToString(key).empty() && input.WasKeyPressed(phase, key))
+					return InputBinding{ .Target = key };
+			}
+		}
+		if (wants(InputDevice::Mouse))
+		{
+			for (size_t code = 0; code < MouseButtonCount; ++code)
+			{
+				const auto button = static_cast<MouseButton>(code);
+				if (input.WasMouseButtonPressed(phase, button))
+					return InputBinding{ .Target = button };
+			}
+		}
+		if (!wants(InputDevice::Gamepad))
+			return std::nullopt;
+
+		const auto anyConnected = [&input, phase](const auto& query)
+		{
+			for (uint32_t gamepad = 0; gamepad < MaxGamepads; ++gamepad)
+			{
+				if (input.IsGamepadConnected(phase, gamepad) && query(gamepad))
+					return true;
+			}
+			return false;
+		};
+		for (size_t code = 0; code < GamepadButtonCount; ++code)
+		{
+			const auto button = static_cast<GamepadButton>(code);
+			if (anyConnected([&input, phase, button](uint32_t gamepad)
+			{
+				return input.WasGamepadButtonPressed(phase, gamepad, button);
+			}))
+				return InputBinding{ .Target = button };
+		}
+		for (size_t code = 0; code < GamepadAxisCount; ++code)
+		{
+			const auto trigger = static_cast<GamepadAxis>(code);
+			if (IsGamepadTrigger(trigger)
+				&& anyConnected([&input, phase, trigger](uint32_t gamepad)
+			{
+				return input.WasGamepadTriggerPressed(phase, gamepad, trigger);
+			}))
+				return InputBinding{ .Target = trigger };
+		}
+		for (size_t code = 0; code < GamepadAxisCount; ++code)
+		{
+			const auto stick = static_cast<GamepadAxis>(code);
+			if (!IsGamepadTrigger(stick) && anyConnected([&input, phase, stick](uint32_t gamepad)
+			{
+				return std::abs(input.GetGamepadAxis(phase, gamepad, stick)) >= PressedStickThreshold;
+			}))
+				return InputBinding{ .Target = stick };
+		}
+		return std::nullopt;
+	}
+
+	void InputActionMap::Resolve(const InputActionDefinition& definition, ResolvedAction& resolved, std::vector<ErrorIssue>& issues)
+	{
+		const std::string_view name = definition.Name;
+		bool isKnownType = false;
+		switch (definition.Type)
+		{
+			case InputActionType::Button:
+			{
+				isKnownType = true;
+				Utils::ResolveButtonBindings(name, "Bindings", definition.Bindings, resolved.Bindings, issues);
+				constexpr std::string_view UseBindings = "a Button action lists its keys and buttons in Bindings";
+				if (!definition.Positive.empty())
+					issues.push_back(Utils::MakeUnexpectedFieldIssue(name, "Positive", "Button", UseBindings));
+				if (!definition.Negative.empty())
+					issues.push_back(Utils::MakeUnexpectedFieldIssue(name, "Negative", "Button", UseBindings));
+				if (!definition.Gamepad.empty())
+					issues.push_back(Utils::MakeUnexpectedFieldIssue(name, "Gamepad", "Button", "make it an Axis action"));
+				if (definition.Invert)
+					issues.push_back(Utils::MakeUnexpectedFieldIssue(name, "Invert", "Button", "Invert flips an Axis action's Gamepad"));
+				break;
+			}
+			case InputActionType::Axis:
+			{
+				isKnownType = true;
+				if (!definition.Bindings.empty())
+				{
+					issues.push_back(Utils::MakeUnexpectedFieldIssue(name, "Bindings", "Axis",
+						"an Axis action lists its keys and buttons in Positive and Negative"));
+				}
+				Utils::ResolveButtonBindings(name, "Positive", definition.Positive, resolved.Positive, issues);
+				Utils::ResolveButtonBindings(name, "Negative", definition.Negative, resolved.Negative, issues);
+				if (!definition.Gamepad.empty())
+					resolved.Gamepad = Utils::ResolveGamepadAxis(name, definition.Gamepad, issues);
+				break;
+			}
+		}
+		if (!isKnownType)
+		{
+			issues.push_back(Utils::MakeIssue(Utils::MakeIssuePointer(name, "Type"),
+				std::format("unknown action type {}", std::to_underlying(definition.Type)), "the action types are Button and Axis"));
+		}
+	}
+
 	Result<InputActionMap> InputActionMap::Create(std::span<const InputActionDefinition> definitions)
 	{
 		std::vector<ErrorIssue> issues;
@@ -296,7 +417,6 @@ namespace Engine {
 		for (size_t index = 0; index < definitions.size(); ++index)
 		{
 			const InputActionDefinition& definition = definitions[index];
-			ResolvedAction& resolved = resolvedActions[index];
 			const std::string_view name = definition.Name;
 
 			if (name.empty())
@@ -308,45 +428,7 @@ namespace Engine {
 				issues.push_back(Utils::MakeIssue(Utils::MakeIssuePointer(name, "Name"),
 					std::format("the action name '{}' is used more than once", name)));
 			}
-
-			bool isKnownType = false;
-			switch (definition.Type)
-			{
-				case InputActionType::Button:
-				{
-					isKnownType = true;
-					Utils::ResolveButtonBindings(name, "Bindings", definition.Bindings, resolved.Bindings, issues);
-					constexpr std::string_view UseBindings = "a Button action lists its keys and buttons in Bindings";
-					if (!definition.Positive.empty())
-						issues.push_back(Utils::MakeUnexpectedFieldIssue(name, "Positive", "Button", UseBindings));
-					if (!definition.Negative.empty())
-						issues.push_back(Utils::MakeUnexpectedFieldIssue(name, "Negative", "Button", UseBindings));
-					if (!definition.Gamepad.empty())
-						issues.push_back(Utils::MakeUnexpectedFieldIssue(name, "Gamepad", "Button", "make it an Axis action"));
-					if (definition.Invert)
-						issues.push_back(Utils::MakeUnexpectedFieldIssue(name, "Invert", "Button", "Invert flips an Axis action's Gamepad"));
-					break;
-				}
-				case InputActionType::Axis:
-				{
-					isKnownType = true;
-					if (!definition.Bindings.empty())
-					{
-						issues.push_back(Utils::MakeUnexpectedFieldIssue(name, "Bindings", "Axis",
-							"an Axis action lists its keys and buttons in Positive and Negative"));
-					}
-					Utils::ResolveButtonBindings(name, "Positive", definition.Positive, resolved.Positive, issues);
-					Utils::ResolveButtonBindings(name, "Negative", definition.Negative, resolved.Negative, issues);
-					if (!definition.Gamepad.empty())
-						resolved.Gamepad = Utils::ResolveGamepadAxis(name, definition.Gamepad, issues);
-					break;
-				}
-			}
-			if (!isKnownType)
-			{
-				issues.push_back(Utils::MakeIssue(Utils::MakeIssuePointer(name, "Type"),
-					std::format("unknown action type {}", std::to_underlying(definition.Type)), "the action types are Button and Axis"));
-			}
+			Resolve(definition, resolvedActions[index], issues);
 		}
 
 		if (!issues.empty())
@@ -373,6 +455,75 @@ namespace Engine {
 			map.m_Actions.push_back(std::move(resolvedActions[index]));
 		}
 		return map;
+	}
+
+	Result<InputActionMap> InputActionMap::WithBindings(const InputActionDefinition& definition) const
+	{
+		const std::optional<uint32_t> action = FindAction(definition.Name);
+		if (!action.has_value())
+		{
+			return std::unexpected(Error(ErrorCode::NotFound, std::format("INPUT_UNKNOWN_ACTION: no action '{}'", definition.Name))
+					.WithHint("a rebinding names one of the project's Input.Actions"));
+		}
+
+		const std::string_view name = definition.Name;
+		std::vector<ErrorIssue> issues;
+		if (definition.Type != m_Definitions[*action].Type)
+		{
+			issues.push_back(Utils::MakeIssue(Utils::MakeIssuePointer(name, "Type"), "an action keeps the project's type",
+				"give a Button action Bindings, and an Axis action Positive, Negative, Gamepad and Invert"));
+		}
+		for (const auto& [field, names] : { std::pair<std::string_view, const std::vector<std::string>*>{ "Bindings", &definition.Bindings },
+				 std::pair<std::string_view, const std::vector<std::string>*>{ "Positive", &definition.Positive },
+				 std::pair<std::string_view, const std::vector<std::string>*>{ "Negative", &definition.Negative } })
+		{
+			if (names->size() > MaxActionBindings)
+			{
+				issues.push_back(Utils::MakeIssue(Utils::MakeIssuePointer(name, field),
+					std::format("{} lists {} bindings, more than the {} a rebinding may hold", field, names->size(), MaxActionBindings),
+					"bind each control once"));
+			}
+		}
+		ResolvedAction resolved;
+		Resolve(definition, resolved, issues);
+		if (!issues.empty())
+		{
+			std::string message = std::format("{} problem{} in the bindings of action '{}'", issues.size(), issues.size() == 1 ? "" : "s", name);
+			return std::unexpected(Error(ErrorCode::Validation, std::move(message)).WithIssues(std::move(issues)));
+		}
+
+		const auto canonical = [](std::span<const std::string> names)
+		{
+			std::vector<std::string> spelled;
+			spelled.reserve(names.size());
+			for (const std::string& binding : names)
+				spelled.push_back(InputBinding::Parse(binding).value_or(InputBinding{}).ToString());
+			return spelled;
+		};
+		InputActionMap map = *this;
+		InputActionDefinition& stored = map.m_Definitions[*action];
+		stored.Bindings = canonical(definition.Bindings);
+		stored.Positive = canonical(definition.Positive);
+		stored.Negative = canonical(definition.Negative);
+		stored.Gamepad = definition.Gamepad.empty() ? std::string() : InputBinding::Parse(definition.Gamepad).value_or(InputBinding{}).ToString();
+		stored.Invert = definition.Invert;
+		map.m_Actions[*action] = std::move(resolved);
+		return map;
+	}
+
+	std::vector<uint32_t> InputActionMap::FindActionsUsing(const InputBinding& control) const
+	{
+		std::vector<uint32_t> actions;
+		for (uint32_t action = 0; action < m_Actions.size(); ++action)
+		{
+			const ResolvedAction& resolved = m_Actions[action];
+			const bool listed = std::ranges::contains(resolved.Bindings, control.Target) || std::ranges::contains(resolved.Positive, control.Target)
+				|| std::ranges::contains(resolved.Negative, control.Target);
+			const GamepadAxis* axis = std::get_if<GamepadAxis>(&control.Target);
+			if (listed || (axis != nullptr && resolved.Gamepad == *axis))
+				actions.push_back(action);
+		}
+		return actions;
 	}
 
 	std::optional<uint32_t> InputActionMap::FindAction(std::string_view name) const

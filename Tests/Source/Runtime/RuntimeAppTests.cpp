@@ -2,6 +2,7 @@
 
 #include "Engine/App/DisplaySettingsFile.h"
 #include "Engine/App/ExitCode.h"
+#include "Engine/App/InputBindingsFile.h"
 #include "Engine/Automation/Protocol/Framing.h"
 #include "Engine/Automation/Protocol/SessionFile.h"
 #include "Engine/Core/FileSystem.h"
@@ -677,6 +678,180 @@ end)
 			MESSAGE("RuntimeApp display settings: the display backend is Windows-only (Docs/Decisions/0028-backlog-program.md decision 10); "
 					"the restore's gate is covered by the DisplaySettingsFile cases");
 #endif
+		}
+
+		// M63 (Docs/Decisions/0084-m63-rumble-and-rebinding.md decisions 3D and 3E): the player's bindings. The test game's
+		// actions: Jump (Key.Space) and Fire (Key.F).
+		static InputSettings MakeBindingsGameActions()
+		{
+			InputSettings input;
+			input.Actions["Jump"].Bindings = { "Key.Space" };
+			input.Actions["Fire"].Bindings = { "Key.F" };
+			return input;
+		}
+
+		static void WriteInputBindings(const std::filesystem::path& gameData, std::string_view text)
+		{
+			REQUIRE(FileSystem::CreateDirectories(gameData).has_value());
+			REQUIRE(FileSystem::WriteFileAtomic(gameData / "Input.json", std::as_bytes(std::span(text.data(), text.size()))).has_value());
+		}
+
+		TEST_CASE("RuntimeApp: a windowed run applies Input.json, names a stale action and saves a rebinding that the next run applies")
+		{
+			// The brief's "rebind Jump, quit and relaunch: the new key jumps" (S15), with a windowed run without a renderer and
+			// the Runtime's automation, which a Windows machine reaches (Docs/Decisions/0028-backlog-program.md decision 10).
+#if defined(ENGINE_PLATFORM_WINDOWS)
+			Test::TempDirectory userData("RuntimeInputBindings");
+			Test::TestGameSpecification game;
+			game.Name = "BindingsGame";
+			game.Input = MakeBindingsGameActions();
+			const Result<std::filesystem::path> manifest = Test::WriteTestGame(userData / "Game", game);
+			REQUIRE_MESSAGE(manifest.has_value(), manifest.error().ToString());
+			const std::filesystem::path gameData = userData / "BindingsGame";
+			WriteInputBindings(gameData,
+				R"({"Format": "InputBindings", "Version": 1, "Actions": {"Dash": {"Type": "Button", "Bindings": ["Key.LeftShift"]}, "Jump": {"Type": "Button", "Bindings": ["Key.J"]}}})");
+			Result<std::filesystem::path> runtime = Test::GetBuiltExecutablePath("Runtime");
+			REQUIRE_MESSAGE(runtime.has_value(), runtime.error().ToString());
+
+			// One windowed run: `check` gets its script.eval, then the run shuts down cleanly.
+			const auto run = [&runtime, &manifest, &userData, &gameData](const auto& check)
+			{
+				Result<Process> process = Process::Spawn({ .Executable = *runtime,
+					.Arguments = Test::WithoutAudioDevice({ "--renderer", "none", "--automation", "--paused", ManifestArgument(*manifest),
+						"--user-data-dir=" + Test::PathToUtf8(userData.GetPath()) }) });
+				REQUIRE_MESSAGE(process.has_value(), process.error().ToString());
+				const uint32_t pid = process->GetId();
+				const std::filesystem::path sessions = gameData / "Automation" / "Sessions";
+				REQUIRE(Test::WaitUntil([&sessions, pid]()
+				{
+					return FileSystem::Exists(SessionFile::GetPath(sessions, pid));
+				}));
+				Result<RuntimeAutomationConnection> connection = RuntimeAutomationConnection::Open(sessions, pid);
+				REQUIRE_MESSAGE(connection.has_value(), connection.error().ToString());
+				const auto evaluate = [&connection](std::string_view code) -> Json
+				{
+					const Result<Json> evaluated = connection->Call("script.eval", Json{ { "code", code }, { "context", "Play" } });
+					REQUIRE_MESSAGE(evaluated.has_value(), evaluated.error().ToString());
+					const std::optional<JsonReader> value = JsonReader(*evaluated).FindMember("value");
+					return value.has_value() ? value->GetValue() : Json();
+				};
+				check(*connection, evaluate);
+				REQUIRE(connection->Call("session.shutdown", Json::object()).has_value());
+				const Result<ProcessResult> result = process->Wait(std::chrono::seconds(120));
+				REQUIRE_MESSAGE(result.has_value(), result.error().ToString());
+				INFO("runtime stderr: ", result->StandardError);
+				CHECK(result->ExitCode == ExitCode::Success);
+				return result->StandardError;
+			};
+
+			// The first run applies Jump's J and drops the stale Dash, logged once and named by the load error; it rebinds Jump
+			// to K and saves.
+			const std::string first = run([](RuntimeAutomationConnection&, const auto& evaluate)
+			{
+				CHECK(evaluate("return Input.GetBindings('Jump').Bindings[1]") == Json("Key.J"));
+				CHECK(evaluate("return Input.GetBindings('Fire').Bindings[1]") == Json("Key.F"));
+				CHECK(evaluate("local e = Input.GetBindingsLoadError() return e ~= nil and string.find(e, \"'Dash'\", 1, true) ~= nil") == Json(true));
+				CHECK(evaluate("Input.SetBindings('Jump', { Bindings = { 'Key.K' } }) local saved = Input.SaveBindings() return saved") == Json(true));
+			});
+			CHECK(first.contains("'Dash'"));
+			const Result<std::string> saved = FileSystem::ReadText(gameData / "Input.json");
+			REQUIRE_MESSAGE(saved.has_value(), saved.error().ToString());
+			// The changed actions only: Jump on K; the dropped Dash is gone.
+			CHECK(ParseInputBindingsFile(*saved).value_or(std::vector<InputActionDefinition>{})
+				== std::vector<InputActionDefinition>{ { .Name = "Jump", .Type = InputActionType::Button, .Bindings = { "Key.K" } } });
+
+			// The next run applies the saved rebinding: K drives Jump, Space no longer does; a recording (a fixed-view
+			// session) plays the project's bindings.
+			const std::string second = run([](RuntimeAutomationConnection& connection, const auto& evaluate)
+			{
+				CHECK(evaluate("return Input.GetBindings('Jump').Bindings[1]") == Json("Key.K"));
+				CHECK(evaluate("return Input.GetBindingsLoadError() == nil") == Json(true));
+				REQUIRE(connection.Call("play.step", Json{ { "ticks", 1 }, { "input", Json::array({ Json{ { "tick", 0 }, { "type", "key" }, { "key", "Space" }, { "state", "down" } } }) } })
+						.has_value());
+				CHECK(evaluate("return Input.IsActionDown('Jump')") == Json(false));
+				REQUIRE(connection.Call("play.step", Json{ { "ticks", 1 }, { "input", Json::array({ Json{ { "tick", 0 }, { "type", "key" }, { "key", "K" }, { "state", "down" } } }) } })
+						.has_value());
+				CHECK(evaluate("return Input.IsActionDown('Jump')") == Json(true));
+				const Result<Json> recording = connection.Call("input.record", Json{ { "action", "Start" }, { "restart", true } });
+				REQUIRE_MESSAGE(recording.has_value(), recording.error().ToString());
+				CHECK(evaluate("return Input.GetBindings('Jump').Bindings[1]") == Json("Key.Space"));
+				CHECK(evaluate("return Input.GetBindingsLoadError() == nil") == Json(true));
+			});
+			CHECK_FALSE(second.contains("Input.json"));
+#else
+			MESSAGE("RuntimeApp player bindings: the windowed run's automation is reached on Windows only (Docs/Decisions/0028-backlog-program.md "
+					"decision 10); the file's reader and the session's rule are covered by the InputBindingsFile and PlaySession cases");
+#endif
+		}
+
+		TEST_CASE("RuntimeApp: a headless or feature-test run plays the project's bindings beside a player's Input.json")
+		{
+			Test::TempDirectory directory("RuntimeInputBindingsFixed");
+			Test::TestGameSpecification game;
+			game.Name = "FixedBindingsGame";
+			game.Input = MakeBindingsGameActions();
+			game.Scripts = { { .Handle = AssetHandle(0x6300001), .Path = "Assets/Tests/Bindings.test.luau", .Source = R"(return Test.Suite("Bindings", function()
+	Test.Case("plays the project's bindings", function()
+		Test.ExpectEqual(Input.GetBindings("Jump").Bindings[1], "Key.Space")
+		Test.Expect(Input.GetBindingsLoadError() == nil, "no load error")
+		local saved = Input.SaveBindings()
+		Test.Expect(saved == true, "a test run's save succeeds and writes nothing")
+	end)
+end)
+)" } };
+			TestSuiteSettings suite;
+			suite.Script = "Assets/Tests/Bindings.test.luau";
+			game.TestSuites = { suite };
+			const auto manifest = Test::WriteTestGame(directory / "Game", game);
+			REQUIRE_MESSAGE(manifest.has_value(), (manifest ? "" : manifest.error().ToString()));
+			const std::filesystem::path file = directory / "FixedBindingsGame" / "Input.json";
+			const std::string_view player = R"({"Format": "InputBindings", "Version": 1, "Actions": {"Jump": {"Type": "Button", "Bindings": ["Key.J"]}}})";
+			WriteInputBindings(file.parent_path(), player);
+
+			// A headless run reads nothing: the project's bindings, no load error, and a save that writes nothing.
+			Result<std::filesystem::path> runtime = Test::GetBuiltExecutablePath("Runtime");
+			REQUIRE_MESSAGE(runtime.has_value(), runtime.error().ToString());
+			Result<Process> process = Process::Spawn({ .Executable = std::move(*runtime),
+				.Arguments = Test::WithoutAudioDevice({ "--headless", "--renderer", "none", "--automation", "--paused", ManifestArgument(*manifest),
+					"--user-data-dir=" + Test::PathToUtf8(directory.GetPath()) }) });
+			REQUIRE_MESSAGE(process.has_value(), process.error().ToString());
+			const uint32_t pid = process->GetId();
+			const std::filesystem::path sessions = directory / "FixedBindingsGame" / "Automation" / "Sessions";
+			REQUIRE(Test::WaitUntil([&sessions, pid]()
+			{
+				return FileSystem::Exists(SessionFile::GetPath(sessions, pid));
+			}));
+			Result<RuntimeAutomationConnection> connection = RuntimeAutomationConnection::Open(sessions, pid);
+			REQUIRE_MESSAGE(connection.has_value(), connection.error().ToString());
+			const Result<Json> evaluated = connection->Call("script.eval",
+				Json{ { "code", "local saved, reason = Input.SaveBindings() return { Input.GetBindings('Jump').Bindings[1], Input.GetBindingsLoadError() == nil, saved, reason }" },
+					{ "context", "Play" } });
+			REQUIRE_MESSAGE(evaluated.has_value(), evaluated.error().ToString());
+			const Json& value = (*evaluated)["value"];
+			REQUIRE(value.is_array());
+			REQUIRE(value.size() == 4);
+			CHECK(value[0] == Json("Key.Space"));
+			CHECK(value[1] == Json(true));
+			CHECK(value[2] == Json(false));
+			CHECK(value[3].is_string());
+			REQUIRE(connection->Call("session.shutdown", Json::object()).has_value());
+			const Result<ProcessResult> headless = process->Wait(std::chrono::seconds(120));
+			REQUIRE_MESSAGE(headless.has_value(), headless.error().ToString());
+			CHECK(headless->ExitCode == ExitCode::Success);
+			CHECK(FileSystem::ReadText(file).value_or("") == player);
+
+			// A FeatureTest run's suites play the project's bindings, and their save writes nothing.
+			EditFile(*manifest, "\"Testing\": false", "\"Testing\": true");
+			const Result<ProcessResult> suites = RunRuntime(directory, { "--headless", "--renderer", "none", "--feature-test", ManifestArgument(*manifest) }, directory.GetPath());
+			REQUIRE_MESSAGE(suites.has_value(), suites.error().ToString());
+			INFO("feature-test stderr: ", suites->StandardError);
+			CHECK(suites->ExitCode == ExitCode::Success);
+			const auto json = FileSystem::ReadText(directory / "bin/TestResults/FeatureTest-Release.json");
+			REQUIRE_MESSAGE(json.has_value(), json.error().ToString());
+			const auto report = JsonReader::Parse(*json);
+			REQUIRE(report.has_value());
+			CHECK((*report)["passed"] == Json(true));
+			CHECK(FileSystem::ReadText(file).value_or("") == player);
 		}
 
 		TEST_CASE("RuntimeApp: a live run reads the game's store, a headless run never writes it, and a corrupt one waits for a windowed run")

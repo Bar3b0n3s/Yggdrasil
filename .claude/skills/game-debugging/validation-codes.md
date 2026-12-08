@@ -46,7 +46,7 @@ The `PHYSICS_*` codes also report the 2D world (RigidBody2D, BoxCollider2D, Circ
 | `SCRIPT_NOT_A_BEHAVIOUR` | Error | A Script component names a Module or TestSuite. | Assign a script that returns `Script.Define`. |
 | `SCRIPT_UNKNOWN_FIELD_OVERRIDE` | Error | An override names no declared field. | Remove or rename the override. |
 | `SCRIPT_FIELD_TYPE_MISMATCH` | Error | An override does not match its declared type. | Correct the override's value. |
-| `INPUT_UNKNOWN_ACTION` | Error | An `Input` call names an undeclared action. | Declare it in `Input.Actions`, or fix the literal. |
+| `INPUT_UNKNOWN_ACTION` | Error | An `Input` call names an undeclared action: an action function, `GetAxis`, or (M63) `GetBindings`, `SetBindings` or `ResetBindings`. | Declare it in `Input.Actions`, or fix the literal. |
 | `AUDIO_NO_LISTENER` | Warning | Spatial sources but no primary listener or camera. An island is heard from its world's listener or camera, so it is reported only when a known world that names it has neither, or when none is known. | Add a Primary AudioListener to the camera or player. |
 | `AUDIO_MULTIPLE_PRIMARY_LISTENERS` | Warning | Several listeners are Primary. | Clear all but one; the fix clears the later ones. |
 | `RENDER_NO_LIGHTING` | Warning | Non-emissive meshes but no light or ambient light. | Add a light, or raise the environment's intensity. |

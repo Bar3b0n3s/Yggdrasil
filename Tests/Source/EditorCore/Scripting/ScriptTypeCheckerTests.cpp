@@ -2,6 +2,7 @@
 
 #include "EditorCore/Scripting/ScriptTypeChecker.h"
 
+#include "EditorCore/Scripting/Private/ScriptValidation.h"
 #include "Engine/Core/FileSystem.h"
 #include "Engine/Core/Json/JsonReader.h"
 #include "Engine/Core/Mounts/NativeDirectoryMount.h"
@@ -681,6 +682,40 @@ namespace Engine {
 			CHECK(Test::HasCheckerErrors(checker->CheckScript({ root, "return )", &scriptModuleSources[0] })));
 			CHECK_FALSE(Test::HasCheckerErrors(checker->CheckScript({ root, "return 1", &scriptModuleSources[0] })));
 			CHECK(checker->GetStatistics().DefinitionLoads == 2);
+		}
+
+		TEST_CASE("ScriptTypeChecker: a GetBindings, SetBindings or ResetBindings literal naming no action reports INPUT_UNKNOWN_ACTION")
+		{
+			// M63 (Docs/Decisions/0084-m63-rumble-and-rebinding.md decision 3I): the three rebinding functions name an action
+			// first; FindBindingConflicts' first argument is a binding, so the rule leaves it, and a dynamic name or a known
+			// action is no finding.
+			const std::vector<std::string> actions = { "Fire", "Jump" };
+			const std::vector<ScriptDiagnostic> findings = Detail::ValidateScriptSource("Assets/Rebind.luau", R"(
+local dynamic = "Jump"
+Input.GetBindings("Jump")
+Input.GetBindings("Jmup")
+Input.SetBindings("Dash", { Bindings = { "Key.D" } })
+Input.ResetBindings("Missing")
+Input.ResetBindings()
+Input.ResetBindings(dynamic)
+Input.FindBindingConflicts("Key.F", "Fire")
+Input.FindBindingConflicts("Unknown")
+Input.GetActions()
+)",
+				actions);
+			std::vector<std::pair<uint32_t, std::string>> found;
+			for (const ScriptDiagnostic& finding : findings)
+			{
+				CHECK(finding.Code == "INPUT_UNKNOWN_ACTION");
+				found.emplace_back(finding.Line, finding.Message);
+			}
+			REQUIRE(found.size() == 3);
+			CHECK(found[0].first == 4);
+			CHECK(found[0].second.contains("Jmup"));
+			CHECK(found[1].first == 5);
+			CHECK(found[1].second.contains("Dash"));
+			CHECK(found[2].first == 6);
+			CHECK(found[2].second.contains("Missing"));
 		}
 	}
 

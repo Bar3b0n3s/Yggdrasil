@@ -565,6 +565,20 @@ namespace Engine {
 				if (renderer != nullptr && app.m_State->Views->GetImage(ViewportView::Game).Texture != 0)
 					AddRenderStatistics(stats, renderer->GetRenderStats());
 			});
+			// M63 (Docs/Decisions/0084-m63-rumble-and-rebinding.md decision 3G): editor play's gamepad rumble, through the editor's
+			// window (an Xbox-compatible pad on Windows; unsupported headless).
+			state.Editor->GetPlay().SetGamepadRumbleOutput({ .Drive = [&app](uint32_t gamepad, float low, float high) -> Status
+			{
+				Window* window = app.GetContext().GetWindow();
+				if (window == nullptr)
+					return MakeError(ErrorCode::Unsupported, "the editor has no window to drive gamepads through");
+				return window->SetGamepadRumble(gamepad, low, high);
+			},
+				.IsSupported = [&app](uint32_t gamepad)
+			{
+				const Window* window = app.GetContext().GetWindow();
+				return window != nullptr && window->IsGamepadRumbleSupported(gamepad);
+			} });
 			AutomationServerSpecification serverSpecification;
 			serverSpecification.Listen = listens;
 			serverSpecification.PreferenceListeningAllowed = !options.IsOneShot();

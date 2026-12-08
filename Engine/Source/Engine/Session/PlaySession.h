@@ -22,8 +22,10 @@
 #include <cstdint>
 #include <map>
 #include <optional>
+#include <span>
 #include <string>
 #include <string_view>
+#include <vector>
 
 // The play session (Architecture §5.6, §5.7, §13.6): a runtime copy of a scene and the simulation that runs it in the
 // documented step order. The editor creates one per Play or Simulate from the open edit scene (serializer copy, §5.6), the
@@ -150,7 +152,10 @@ namespace Engine {
 		FrameUiLayout,        // 2a: UiSystem::LayoutFrame (M22, decision 3): UI written in OnUpdate or OnLateUpdate is laid out
 							  //     as this frame draws it; in Play and Simulate
 		AudioUpdate,          // 3: AudioSystem::Update, then, while the session owns audio time, the simulation-time pulls of
-							  //    the ticks run since the last pull (M12; see "Audio" below)
+							  //    the ticks run since the last pull (M12; see "Audio" below); then, with or without an audio
+							  //    engine, the gamepads' rumble requests (M63, Docs/Decisions/0084-m63-rumble-and-rebinding.md
+							  //    decision 3G): each ends once the ticks run since it was made reach its duration, and a live
+							  //    session sends its host the running pads' speeds (IPlaySessionHost::SetGamepadRumble)
 		Particles,            // 3a: ParticleSystem::Step, every ParticleEmitter's presentation-only simulation advanced one fixed
 							  //     step per tick run since the last frame (M26, C26.1, Docs/Decisions/0037-m26-contract.md
 							  //     decision 6; ADR 0028's phase-3 ledger): after every phase that moves an emitter or queues an
@@ -241,6 +246,21 @@ namespace Engine {
 		{
 			return MakeError(ErrorCode::Unsupported, "the host has no display: display settings apply in a windowed Runtime");
 		}
+		// M63 (Docs/Decisions/0084-m63-rumble-and-rebinding.md decisions 3C and 3G; a reviewed append to the frozen header):
+		// Input.SaveBindings of a live session (a fixed-view session saves nothing and succeeds without asking): keep
+		// `actions`, the actions whose bindings differ from the project's (PlayInput::GetChangedActions), where the host keeps
+		// the player's bindings (the windowed Runtime's user://Input.json). And the pads' motors of a live session: drive pad
+		// `gamepad`'s low- and high-frequency motors at `low` and `high` in [0, 1] (0 and 0 stop them), and whether a request on
+		// that pad reaches a motor now. A host without them keeps the defaults: Unsupported, Unsupported and false.
+		[[nodiscard]] virtual Status SaveInputBindings(std::span<const InputActionDefinition> /*actions*/)
+		{
+			return MakeError(ErrorCode::Unsupported, "this host keeps no player bindings: a rebinding lasts for the session, and a windowed Runtime saves them");
+		}
+		[[nodiscard]] virtual Status SetGamepadRumble(uint32_t /*gamepad*/, float /*low*/, float /*high*/)
+		{
+			return MakeError(ErrorCode::Unsupported, "the host drives no gamepad motors");
+		}
+		[[nodiscard]] virtual bool IsGamepadRumbleSupported(uint32_t /*gamepad*/) const { return false; }
 	};
 
 	// Instrumentation of the step order (§5.7 "documented and tested"; "PlaySession: step order matches the documented
@@ -334,6 +354,13 @@ namespace Engine {
 		// why the host's store could not be read (SaveData.GetLoadError).
 		VariantValue SaveData{};
 		std::optional<std::string> SaveDataLoadError{};
+		// M63 (Docs/Decisions/0084-m63-rumble-and-rebinding.md decision 3C): the player's bindings (the windowed Runtime's
+		// user://Input.json, read for a live session only), which Prepare applies after building the session's input, in name
+		// order; one naming no action, of another type or refused by InputActionMap::WithBindings is dropped with a Warn line
+		// naming its action and why, and the reasons join InputBindingsLoadError, the host's own read problem, which
+		// Input.GetBindingsLoadError returns.
+		std::vector<InputActionDefinition> InputBindings{};
+		std::optional<std::string> InputBindingsLoadError{};
 		// M20 (Docs/Decisions/0031-m20-contract.md decision 5): the scene asset the scene document came from (the editor's
 		// open scene or play.start's scene, a suite's or replay's scene, the Runtime's start scene); the invalid handle for a
 		// scene without an asset (an editor scene never saved). Scene.GetCurrent returns it until a Scene.Load. The document

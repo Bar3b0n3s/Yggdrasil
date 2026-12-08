@@ -233,6 +233,24 @@ namespace Engine {
 			return largest;
 		}
 
+		// M63: `definition` with every binding by its canonical name (InputBinding::ToString), so two spellings of one control
+		// compare equal; a name that does not parse is kept as written.
+		static InputActionDefinition CanonicalizeBindings(const InputActionDefinition& definition)
+		{
+			const auto canonical = [](std::string& name)
+			{
+				if (const Result<InputBinding> binding = InputBinding::Parse(name); binding.has_value())
+					name = binding->ToString();
+			};
+			InputActionDefinition canonicalized = definition;
+			std::ranges::for_each(canonicalized.Bindings, canonical);
+			std::ranges::for_each(canonicalized.Positive, canonical);
+			std::ranges::for_each(canonicalized.Negative, canonical);
+			if (!canonicalized.Gamepad.empty())
+				canonical(canonicalized.Gamepad);
+			return canonicalized;
+		}
+
 	}
 
 	namespace {
@@ -272,6 +290,13 @@ namespace Engine {
 		TrackedDevices Devices;
 		InputActionMap Actions;
 		std::vector<InjectedAction> Injected; // parallel to the actions' indexes
+		// M63 (Docs/Decisions/0084-m63-rumble-and-rebinding.md decision 3B): the project's actions (ResetActionBindings), and
+		// per action, parallel to the indexes, the latches of each view (indexed by InputPhase) that still report no edge from
+		// the action's bindings after a rebinding; TickSinceFrameLatch, whether ApplyTick ran since the last LatchFrame, so the
+		// next frame latch takes edges from before a rebinding made now.
+		InputActionMap ProjectActions;
+		std::vector<std::array<uint8_t, PhaseCount>> MutedLatches;
+		bool TickSinceFrameLatch = false;
 		// The events not applied yet, by tick; each tick's list in queue order. Ordered, so iteration is canonical.
 		std::map<uint64_t, std::vector<QueuedEvent>> Queued;
 		std::vector<PlayInputEvent> LastApplied;
@@ -302,8 +327,12 @@ namespace Engine {
 		void Apply(const PlayInputEvent& event);
 		// Sets the injected button level of action `action`, recording the edge for both phases.
 		void SetInjectedButton(uint32_t action, bool down);
-		// Latches the injected actions' view of `phase`.
+		// Latches the injected actions' view of `phase`, and counts that latch against the rebound actions' muted edges.
 		void LatchActions(InputPhase phase);
+		// M63: mutes the binding edges of action `action` after a rebinding (see the header).
+		void MuteBindingEdges(uint32_t action);
+		// Whether action `action`'s binding edges are muted in `phase`'s view.
+		[[nodiscard]] bool AreBindingEdgesMuted(InputPhase phase, uint32_t action) const;
 		// W-CLOCK: applies to Frame (created from Devices first) the device input queued for NextTick that it has not
 		// previewed yet, in queue order.
 		void PreviewDeviceEvents();
@@ -566,6 +595,25 @@ namespace Engine {
 			injected.PendingPressed[index] = false;
 			injected.PendingReleased[index] = false;
 		}
+		for (std::array<uint8_t, PhaseCount>& muted : MutedLatches)
+		{
+			if (muted[index] > 0)
+				--muted[index];
+		}
+	}
+
+	void PlayInput::State::MuteBindingEdges(uint32_t action)
+	{
+		// The step view's next latch holds only later ticks' edges; the frame view's next one also holds the edges of every
+		// tick applied since the previous frame latch, which came before this rebinding.
+		std::array<uint8_t, PhaseCount>& muted = MutedLatches[action];
+		muted[Utils::PhaseIndex(InputPhase::Step)] = 1;
+		muted[Utils::PhaseIndex(InputPhase::Frame)] = TickSinceFrameLatch ? 2 : 1;
+	}
+
+	bool PlayInput::State::AreBindingEdgesMuted(InputPhase phase, uint32_t action) const
+	{
+		return MutedLatches[action][Utils::PhaseIndex(phase)] > 0;
 	}
 
 	void PlayInput::State::PreviewDeviceEvents()
@@ -752,8 +800,10 @@ namespace Engine {
 			return std::unexpected(std::move(actions).error());
 
 		PlayInput input;
+		input.m_State->ProjectActions = *actions;
 		input.m_State->Actions = std::move(*actions);
 		input.m_State->Injected.resize(input.m_State->Actions.GetActionCount());
+		input.m_State->MutedLatches.resize(input.m_State->Actions.GetActionCount());
 		return input;
 	}
 
@@ -975,6 +1025,7 @@ namespace Engine {
 		state.PendingFrameSignals.insert(state.StepSignals.begin(), state.StepSignals.end());
 		state.Devices.Input.LatchStep();
 		state.LatchActions(InputPhase::Step);
+		state.TickSinceFrameLatch = true;
 		state.NextTick = tick + 1;
 		if (state.Frame.has_value())
 			state.CatchUpFrame(applied);
@@ -1001,6 +1052,7 @@ namespace Engine {
 			state.Devices.Input.LatchFrame();
 		}
 		state.LatchActions(InputPhase::Frame);
+		state.TickSinceFrameLatch = false;
 		// The text latch (C22.3): the frame's text is every step text latched since the previous frame.
 		state.FrameText = std::exchange(state.PendingFrameText, std::string());
 		// M28 (decision 6): the frame's signals are those of every tick applied since the previous frame.
@@ -1094,6 +1146,62 @@ namespace Engine {
 		return m_State->Actions;
 	}
 
+	Status PlayInput::SetActionBindings(const InputActionDefinition& definition)
+	{
+		State& state = *m_State;
+		ENGINE_TRY_ASSIGN(InputActionMap rebound, state.Actions.WithBindings(definition));
+		state.Actions = std::move(rebound);
+		if (const std::optional<uint32_t> action = state.Actions.FindAction(definition.Name); action.has_value())
+			state.MuteBindingEdges(*action);
+		return {};
+	}
+
+	Status PlayInput::ResetActionBindings(std::optional<std::string_view> action)
+	{
+		State& state = *m_State;
+		if (action.has_value() && !state.Actions.FindAction(*action).has_value())
+			return MakeError(ErrorCode::NotFound, "INPUT_UNKNOWN_ACTION: no action '{}'", *action);
+		// The project's map with every change kept but the reset ones: the project's own lists come back whole, a list longer
+		// than MaxActionBindings included, and each kept change went through WithBindings once already.
+		InputActionMap restored = state.ProjectActions;
+		std::vector<uint32_t> reset;
+		for (const InputActionDefinition& changed : GetChangedActions())
+		{
+			if (!action.has_value() || changed.Name == *action)
+			{
+				if (const std::optional<uint32_t> index = restored.FindAction(changed.Name); index.has_value())
+					reset.push_back(*index);
+				continue;
+			}
+			Result<InputActionMap> kept = restored.WithBindings(changed);
+			ENGINE_CORE_ASSERT(kept.has_value(), "a kept rebinding of '{}' is refused", changed.Name);
+			if (kept.has_value())
+				restored = std::move(*kept);
+		}
+		state.Actions = std::move(restored);
+		for (const uint32_t index : reset)
+			state.MuteBindingEdges(index);
+		return {};
+	}
+
+	const InputActionMap& PlayInput::GetProjectActions() const
+	{
+		return m_State->ProjectActions;
+	}
+
+	std::vector<InputActionDefinition> PlayInput::GetChangedActions() const
+	{
+		const State& state = *m_State;
+		std::vector<InputActionDefinition> changed;
+		for (uint32_t action = 0; action < state.Actions.GetActionCount(); ++action)
+		{
+			const InputActionDefinition& current = state.Actions.GetDefinition(action);
+			if (Utils::CanonicalizeBindings(current) != Utils::CanonicalizeBindings(state.ProjectActions.GetDefinition(action)))
+				changed.push_back(current);
+		}
+		return changed;
+	}
+
 	bool PlayInput::IsActionDown(InputPhase phase, uint32_t action) const
 	{
 		ENGINE_CORE_ASSERT(action < m_State->Actions.GetActionCount(), "PlayInput: action {} does not exist", action);
@@ -1103,13 +1211,15 @@ namespace Engine {
 	bool PlayInput::WasActionPressed(InputPhase phase, uint32_t action) const
 	{
 		ENGINE_CORE_ASSERT(action < m_State->Actions.GetActionCount(), "PlayInput: action {} does not exist", action);
-		return m_State->Actions.WasPressed(m_State->Devices.Input, phase, action) || m_State->Injected[action].Views[Utils::PhaseIndex(phase)].Pressed;
+		const bool bound = !m_State->AreBindingEdgesMuted(phase, action) && m_State->Actions.WasPressed(m_State->Devices.Input, phase, action);
+		return bound || m_State->Injected[action].Views[Utils::PhaseIndex(phase)].Pressed;
 	}
 
 	bool PlayInput::WasActionReleased(InputPhase phase, uint32_t action) const
 	{
 		ENGINE_CORE_ASSERT(action < m_State->Actions.GetActionCount(), "PlayInput: action {} does not exist", action);
-		return m_State->Actions.WasReleased(m_State->Devices.Input, phase, action) || m_State->Injected[action].Views[Utils::PhaseIndex(phase)].Released;
+		const bool bound = !m_State->AreBindingEdgesMuted(phase, action) && m_State->Actions.WasReleased(m_State->Devices.Input, phase, action);
+		return bound || m_State->Injected[action].Views[Utils::PhaseIndex(phase)].Released;
 	}
 
 	float PlayInput::GetActionAxis(InputPhase phase, uint32_t action) const

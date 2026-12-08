@@ -4,6 +4,7 @@
 #include "Engine/App/DisplaySettingsFile.h"
 #include "Engine/App/EngineContext.h"
 #include "Engine/App/ExitCode.h"
+#include "Engine/App/InputBindingsFile.h"
 #include "Engine/App/ProcessContext.h"
 #include "Engine/App/ProjectSettingsApplication.h"
 #include "Engine/Asset/Asset.h"
@@ -81,6 +82,7 @@
 #include <limits>
 #include <map>
 #include <optional>
+#include <span>
 #include <system_error>
 #include <utility>
 #include <vector>
@@ -333,6 +335,21 @@ namespace Engine {
 				return MakeError(ErrorCode::Unsupported, "a headless run reads the game's save data and never writes it");
 			return WriteSaveDataFile(GetSaveDataFile(), values);
 		}
+		// M63 (Docs/Decisions/0084-m63-rumble-and-rebinding.md decision 3E): a live session's player bindings,
+		// user://Input.json, which a windowed run reads when its live session starts; a headless run never writes them.
+		[[nodiscard]] Status SaveInputBindings(std::span<const InputActionDefinition> actions) override
+		{
+			if (App.GetSpecification().Window == WindowMode::Headless)
+				return MakeError(ErrorCode::Unsupported, "a headless run never writes the player's bindings");
+			return WriteInputBindingsFile(App.GetContext().GetVfs(), actions);
+		}
+		// M63 (decision 3G): a live session's pads, through the window (Window::SetGamepadRumble: an Xbox-compatible pad on
+		// Windows while the window has focus; unsupported headless).
+		[[nodiscard]] Status SetGamepadRumble(uint32_t gamepad, float low, float high) override
+		{
+			return App.GetContext().GetWindow()->SetGamepadRumble(gamepad, low, high);
+		}
+		[[nodiscard]] bool IsGamepadRumbleSupported(uint32_t gamepad) const override { return App.GetContext().GetWindow()->IsGamepadRumbleSupported(gamepad); }
 		// The droppedSeconds baseline of the session just installed (TimingSession).
 		void BeginSessionTiming()
 		{
@@ -599,6 +616,17 @@ namespace Engine {
 			SaveDataFileLoad saveData = LoadSaveDataFile(GetSaveDataFile(), corruption);
 			spec.SaveData = std::move(saveData.Values);
 			spec.SaveDataLoadError = std::move(saveData.Error);
+		}
+		// M63 (Docs/Decisions/0084-m63-rumble-and-rebinding.md decision 3E): the player's bindings, read for the live session of a
+		// windowed run only, as Display.json is: a fixed-view session (FeatureTest, a replay, a recording, lockstep) and a
+		// headless run play the project's bindings, so every replay plays as it was recorded.
+		if (!fixedView && App.GetSpecification().Window != WindowMode::Headless)
+		{
+			InputBindingsFileLoad bindings = ReadInputBindingsFile(App.GetContext().GetVfs());
+			if (bindings.Problem.has_value())
+				ENGINE_WARN("{}", *bindings.Problem);
+			spec.InputBindings = std::move(bindings.Actions);
+			spec.InputBindingsLoadError = std::move(bindings.Problem);
 		}
 		spec.ViewWidth = view.x;
 		spec.ViewHeight = view.y;

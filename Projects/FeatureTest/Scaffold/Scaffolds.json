@@ -853,6 +853,16 @@
 			"Renderer": "none"
 		},
 		{
+			"File": "RumbleRebinding.jsonl",
+			"IdSeed": 6001,
+			"Renderer": "none"
+		},
+		{
+			"File": "RumbleRebindingReplay.jsonl",
+			"IdSeed": 6002,
+			"Renderer": "none"
+		},
+		{
 			"File": "Suites.jsonl",
 			"IdSeed": 1515,
 			"Renderer": "none"

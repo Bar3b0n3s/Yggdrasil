@@ -98,8 +98,11 @@ namespace Engine {
 				}
 				const auto* global = receiver == nullptr ? nullptr : Unwrap(receiver)->as<Luau::AstExprGlobal>();
 				const auto* name = Unwrap(call->args.data[0])->as<Luau::AstExprConstantString>();
-				if (global == nullptr || std::string_view(global->name.value) != "Input" || name == nullptr
-					|| (!method.contains("Action") && method != "GetAxis"))
+				// The functions whose first argument names an action: the action functions, GetAxis and M63's GetBindings,
+				// SetBindings and ResetBindings (Docs/Decisions/0084-m63-rumble-and-rebinding.md decision 3I).
+				const bool namesAction = method.contains("Action") || method == "GetAxis" || method == "GetBindings" || method == "SetBindings"
+					|| method == "ResetBindings";
+				if (global == nullptr || std::string_view(global->name.value) != "Input" || name == nullptr || !namesAction)
 					return true;
 				const std::string action(name->value.data, name->value.size);
 				if (std::ranges::find(m_Actions, action) != m_Actions.end())
