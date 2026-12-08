@@ -185,8 +185,12 @@ return Test.Suite("NavigationCrowd", function()
 		Test.ExpectNear(agent.Velocity, vector.create(1.5, 0, 0), 1e-4, "then it reports its desired velocity")
 		Test.ExpectEqual(watcher.Transform.WorldPosition, position, "a Report agent never moves")
 
+		-- The Watcher, half a metre ahead and 0.1 m beside the Stray's line, well within both radii: an avoiding agent would
+		-- steer round it and the separation would push it aside along -X; the Stray, without Avoidance, walks straight
+		-- through it.
 		local stray = Find("/Stray")
 		local from = stray.Transform.WorldPosition
+		watcher.Transform.Translation = from + vector.create(0.1, 0, -0.5)
 		local walker = stray.NavAgent :: NavAgent
 		Test.ExpectEqual(walker.Avoidance, false)
 		walker.DesiredVelocity = vector.create(0, 0, -1)
@@ -194,6 +198,6 @@ return Test.Suite("NavigationCrowd", function()
 		Test.ExpectNear(walker.Velocity, vector.create(0, 0, -1), 1e-4, "the Stray walks at its desired velocity")
 		local moved = stray.Transform.WorldPosition - from
 		Test.ExpectNear(moved.z, -1, 0.05, "about a metre in 64 steps at 1 m/s")
-		Test.ExpectNear(moved.x, 0, 1e-4, "straight along -Z")
+		Test.ExpectNear(moved.x, 0, 1e-4, "it walks straight through the Watcher")
 	end)
 end)

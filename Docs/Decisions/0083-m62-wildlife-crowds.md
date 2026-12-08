@@ -687,7 +687,8 @@ W62.3, coverage, tools and documents, on the W62.2 review's fixes.
     moved a metre; the goat's plain path crossing the Buggy and its `AroundObstacles` path complete, not cut, with no
     crossing and clear of the box, then the goat walking it to its goal (515 ticks in the trial), never inside the box
     (the W62.2 review's follow-up 1: the suite proves the route, not only the avoidance); the Watcher's `Velocity`
-    turning toward 1.5 m/s while it stands, and the Stray walking its desired 1 m/s straight.
+    turning toward 1.5 m/s while it stands, and the Stray walking its desired 1 m/s straight through the Watcher (the
+    W62.3 review's fixes, item 3).
   - **`NavigationCrowdReplay.jsonl`** writes the recording suite `Record.NavigationCrowd` (`Modes: ["Editor"]`) and
     records `NavigationCrowd.replay` with `test.run {filter, record, expect}` (701 ticks; `FinalStateHash`
     `82238a4f773590fa`, the same as the trial's Debug recording before the review's fixes): `MoveX` from tick 10,
@@ -725,6 +726,32 @@ W62.3, coverage, tools and documents, on the W62.2 review's fixes.
   `Scaffold.py --check` (byte-identical); the Debug feature suite (598 cases, gates 1, 1b, 2, 3, 4 and 9 green;
   Projects/FeatureTest unchanged); the automation suite filtered to `test_navigation` and `test_perf` (57 tests,
   `--require-gpu`); Perf's navigation part; Lint; Format.
+
+### The W62.3 review's fixes
+
+The lead's review (`bin/Reviews/P11/M62-W3-review.md`): changes requested, 0 blocker, 1 major, 1 minor, 2 nits. Every
+finding is fixed in one pass, in one checkpoint commit:
+1. **major, an emptied way:** when a segment's end lies exactly on the grown outline's vertex that its entering and
+   leaving edges share, that vertex is its way's only corner, which the end's removal empties; `GetWayLength` then read
+   the empty way. `DetourObstacles` now skips such a segment before comparing the ways: the leg already runs outside that
+   corner, so it keeps no detour (`NavigationQueryOptions`' comment says so). Regression checks in "NavigationWorld: a
+   path with AroundObstacles goes round a box obstacle ...": a box in the open at (15, 20), the +Z way's corner (16.4,
+   21.9), and the paths from it to (15, 0, 21.7) and back, each two corners. Without the fix the Debug run dies on the
+   standard library's "front() called on empty vector" (`bin/Reviews/P11/scratch/M62-builder/w624-unit-without-fix.log`).
+2. **minor, beside a cylinder:** an accepted limit, since the crowd, not the path, keeps agents clear and the octagon is
+   already an approximation: a leg whose two ends lie within one side of a cylinder's grown octagon takes no detour, and
+   the leg from an end inside the octagon to its first corner is not checked against the cylinder, so either may pass
+   inside the cylinder by up to about 8 % of its radius (1 cm beside the Cartographer's 0.45 m cylinder, 11 cm beside a
+   2 m one at a 0.2 m agent); the crowd's separation keeps the agents out of it. In Backlog §6's detour row,
+   `NavigationQueryOptions`' comment and luau-gameplay's "Obstacles in paths". "NavigationWorld: a leg whose ends lie
+   beside one side of a cylinder's grown octagon keeps its straight line" pins it: ends 2.05 m from a 2 m cylinder at 2
+   and 43 degrees keep their two corners, and the leg passes inside the cylinder by less than 8 % of its radius.
+3. **nit, the Stray:** the suite's last case moves the Watcher half a metre ahead of the Stray and 0.1 m beside its line
+   before the walk, within both radii, so an avoiding agent would steer round it and be pushed aside along -X; the Stray
+   walks straight through it. `Scaffold.py` and `--check` regenerate FeatureTest; `NavigationCrowd.replay` keeps its hash
+   (its recording suite does not run the case).
+4. **nit, an unlogged run:** `test_perf` by unittest, 47 of 47, is logged (`w624-test-perf.log`); `test_navigation.py`
+   changed only by the line wraps after its automation run (16:28) and is unchanged by these fixes.
 
 ## Before milestone completion
 

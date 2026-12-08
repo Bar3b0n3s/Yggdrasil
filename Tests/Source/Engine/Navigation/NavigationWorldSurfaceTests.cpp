@@ -237,6 +237,26 @@ namespace Engine {
 			REQUIRE(plain.has_value());
 			REQUIRE(stuck.has_value());
 			CHECK(stuck->Corners == plain->Corners);
+			// An end on a corner of the grown box, the other inside the outline on that corner's other side: the leg already runs
+			// outside the corner, so it keeps no detour, both ways (the W62.3 review, finding 1). A box in the open, whose outline's
+			// corners lie inside the squares, and the +Z way round it gives the corner.
+			NavigationObstacle open = buggy;
+			open.Center = glm::vec2(15.0f, 20.0f);
+			const std::optional<NavigationPath> over = world->FindPath(0, glm::vec3(10.0f, 0.0f, 20.2f), glm::vec3(20.0f, 0.0f, 20.2f), 256,
+				NavigationQueryOptions{ .Obstacles = std::span(&open, 1) });
+			REQUIRE(over.has_value());
+			REQUIRE(over->Corners.size() == 4);
+			const glm::vec3 vertex = over->Corners[2];
+			CHECK(vertex.x == doctest::Approx(16.4f));
+			CHECK(vertex.z == doctest::Approx(21.9f));
+			const glm::vec3 beside(15.0f, 0.0f, 21.7f);
+			for (const auto& [start, goal] : { std::pair(vertex, beside), std::pair(beside, vertex) })
+			{
+				const std::optional<NavigationPath> along = world->FindPath(0, start, goal, 256, NavigationQueryOptions{ .Obstacles = std::span(&open, 1) });
+				REQUIRE(along.has_value());
+				CHECK(along->Complete);
+				CHECK(along->Corners.size() == 2);
+			}
 			// A cylinder in the way: the way round its octagon, clear of the cylinder by the radius.
 			NavigationObstacle post;
 			post.Center = glm::vec2(15.0f, 30.0f);
@@ -257,6 +277,31 @@ namespace Engine {
 			const std::optional<NavigationPath> under = world->FindPath(0, from, to, 256, NavigationQueryOptions{ .Obstacles = std::span(&bridge, 1) });
 			REQUIRE(under.has_value());
 			CHECK(under->Corners == straight->Corners);
+		}
+
+		TEST_CASE("NavigationWorld: a leg whose ends lie beside one side of a cylinder's grown octagon keeps its straight line")
+		{
+			// The W62.3 review, finding 2, an accepted limit (Docs/Backlog.md §6, the detour's row): two ends just outside a 2 m
+			// cylinder, both nearest the same edge of its grown octagon (agent type "Grid", 0.4 m), take no detour, and their
+			// straight leg passes inside the cylinder by less than 8 % of its radius.
+			Scope<NavigationWorld> world = CreateWorld(Test::MakeGriddedTestMesh(0, 0, 1, false));
+			constexpr float Radius = 2.0f;
+			const glm::vec3 center(32.0f, 0.0f, 32.0f);
+			NavigationObstacle rock;
+			rock.Center = glm::vec2(center.x, center.z);
+			rock.MinY = -1.0f;
+			rock.MaxY = 1.0f;
+			rock.Radius = Radius;
+			// 2.05 m from the centre at about 2 and 43 degrees, either side of the octagon edge between 0 and 45 degrees.
+			const glm::vec3 from = center + glm::vec3(2.0487f, 0.0f, 0.0715f);
+			const glm::vec3 to = center + glm::vec3(1.4993f, 0.0f, 1.3981f);
+			const std::optional<NavigationPath> leg = world->FindPath(0, from, to, 256, NavigationQueryOptions{ .Obstacles = std::span(&rock, 1) });
+			REQUIRE(leg.has_value());
+			CHECK(leg->Complete);
+			REQUIRE(leg->Corners.size() == 2);
+			const float closest = GetPathDistance(leg->Corners, center);
+			CHECK(closest < Radius);
+			CHECK(closest > 0.92f * Radius);
 		}
 
 		TEST_CASE("NavigationWorld: a detour whose corners are not walkable leaves the path as it was")

@@ -105,8 +105,12 @@ namespace Engine {
 	// NavigationEndpointSearchDistance) and each new segment found clear by Raycast under MinY; else the other way round;
 	// else the segment stays. A segment's end within the grown footprint but outside the obstacle's own (a start beside it,
 	// a goal next to it, a path re-planned from a way round) goes round from, or to, the outline's edge nearest it; an end
-	// inside the obstacle's own footprint takes no detour. At most MaxNavigationObstacleDetours detours a path, within its
-	// corner cap, never splitting a link crossing's two corners.
+	// inside the obstacle's own footprint takes no detour, and an end on a corner of the grown outline keeps a leg that runs
+	// outside that corner. Beside a cylinder, a leg whose two ends lie within one side of its grown octagon takes no detour,
+	// and the leg from an end inside the octagon to its first corner is not checked against the cylinder, so either may
+	// pass inside the cylinder by up to about 8 % of its radius; the crowd's separation keeps the agents out of it (an
+	// accepted limit, Docs/Backlog.md §6). At most MaxNavigationObstacleDetours detours a path, within its corner cap, never
+	// splitting a link crossing's two corners.
 	struct NavigationQueryOptions
 	{
 		std::optional<float> MinY{};                     // metres; finite and within MaxNavigationCoordinate (asserted)

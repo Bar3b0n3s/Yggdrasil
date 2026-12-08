@@ -9412,7 +9412,7 @@
 		},
 		{
 			"Path": "Assets/Tests/NavigationCrowd/NavigationCrowd.test.luau",
-			"XXH64": "588fb9d3f800b30d",
+			"XXH64": "3fa2338e95d4aa8a",
 			"Method": "script.write",
 			"RequestId": 11,
 			"Client": "batch",

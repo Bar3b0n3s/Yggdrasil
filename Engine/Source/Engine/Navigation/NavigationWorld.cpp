@@ -912,11 +912,15 @@ namespace Engine {
 						return corner == a || corner == b;
 					});
 				}
+				// An end on the vertex the entering and leaving edges share: the leg already runs outside that corner, so it keeps no
+				// detour (the W62.3 review, finding 1).
+				if (ways[0].empty() || ways[1].empty())
+					continue;
 				if (GetWayLength(a, ways[1], b) < GetWayLength(a, ways[0], b))
 					std::swap(ways[0], ways[1]);
 				for (const std::vector<glm::vec2>& way : ways)
 				{
-					if (way.empty() || path.Corners.size() + way.size() > maxCorners)
+					if (path.Corners.size() + way.size() > maxCorners)
 						continue;
 					// Each corner lifted onto the mesh at the height of the segment where it lies across it.
 					std::vector<glm::vec3> corners;
