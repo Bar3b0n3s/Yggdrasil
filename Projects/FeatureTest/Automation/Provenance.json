@@ -10404,7 +10404,7 @@
 		},
 		{
 			"Path": "Assets/Tests/RumbleRebinding/RumbleRebinding.test.luau",
-			"XXH64": "88c4fca00c4d76ca",
+			"XXH64": "03514089e0a2b5f8",
 			"Method": "script.write",
 			"RequestId": 8,
 			"Client": "batch",

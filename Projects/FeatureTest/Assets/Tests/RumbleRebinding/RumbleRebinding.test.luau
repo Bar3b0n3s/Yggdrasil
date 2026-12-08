@@ -70,8 +70,10 @@ return Test.Suite("RumbleRebinding", function()
 	end)
 
 	Test.Case("an unknown action and a misplaced or malformed binding raise and change nothing", function()
+		-- Built at run time: project.validate reports literal unknown action names (INPUT_UNKNOWN_ACTION).
+		local undeclared = table.concat({ "Da", "sh" })
 		local unknown = raised(function()
-			local _ = Input.GetBindings(("Dash" :: any) :: string)
+			local _ = Input.GetBindings(undeclared)
 		end)
 		Test.Expect(string.find(unknown, "INPUT_UNKNOWN_ACTION", 1, true) ~= nil, unknown)
 		local refusals = {

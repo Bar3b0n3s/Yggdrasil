@@ -305,8 +305,8 @@ namespace Engine {
 		// M63 (decision 3G): gamepad rumble. SetGamepadRumble keeps `rumble` as pad `gamepad`'s request (0 to 3; 0 ticks stops
 		// it; a play session counts the ticks from the one being stepped, keeping at least one tick after a fixed step for the
 		// frame that drives it, or from the next tick between frames), GetGamepadRumble is the running request, and
-		// IsGamepadRumbleSupported whether the pad can rumble in the session (false in every fixed-view session). A play session's host answers them; every other host keeps the
-		// defaults: Unsupported, no request and false.
+		// IsGamepadRumbleSupported whether the pad can rumble in the session (false in every fixed-view session). A play
+		// session's host answers them; every other host keeps the defaults: Unsupported, no request and false.
 		[[nodiscard]] virtual Status SetGamepadRumble(uint32_t /*gamepad*/, const ScriptGamepadRumble& /*rumble*/)
 		{
 			return MakeError(ErrorCode::Unsupported, "this host has no gamepad rumble: Input.SetGamepadRumble works in a play session");
