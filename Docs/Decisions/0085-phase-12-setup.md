@@ -116,7 +116,7 @@ Phase 11's landing also left three items due before phase 12's hardened gate (`b
   - gets one independent review, with every finding fixed;
   - runs the targeted checks ADR 0051 names;
   - is landed by the lead on main: `p12s-gate` first, then `p12s-prov`.
-- **Phase 12's milestones fork from main after both land.**
+- **Phase 12's milestones fork from main once its plans land** (amended 2026-12-08: the slots own no file the milestones own beyond lines of `Docs/Backlog.md` and `Docs/Architecture.md`, so M64 and M65 fork at `8d61cd0e` and each merges main at its next green checkpoint after both slots land).
 
 ### 3. Tests
 
