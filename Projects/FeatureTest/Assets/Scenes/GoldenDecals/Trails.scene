@@ -1,0 +1,309 @@
+{
+	"Format": "Scene",
+	"Version": 1,
+	"Name": "Trails",
+	"Seed": 0,
+	"ComponentVersions": {
+		"Transform": 1,
+		"MeshRenderer": 1,
+		"Camera": 1,
+		"DirectionalLight": 1,
+		"Environment": 1,
+		"PostProcess": 2,
+		"Trail": 1,
+		"Fog": 1,
+		"Water": 1
+	},
+	"Entities": [
+		{
+			"ID": "d37b564f1406c192",
+			"Name": "Rendering",
+			"Parent": null,
+			"Active": true,
+			"Tags": [],
+			"Components": {
+				"Transform": {
+					"Translation": [0, 0, 0],
+					"Rotation": [0, 0, 0, 1],
+					"Scale": [1, 1, 1]
+				},
+				"Environment": {
+					"Environment": "0000000000000202",
+					"Intensity": 0.8,
+					"Rotation": 0,
+					"ShowSkybox": true,
+					"SkyboxBlur": 0,
+					"FallbackColor": [0.2, 0.22, 0.25]
+				},
+				"PostProcess": {
+					"ExposureEV": 0,
+					"ExposureMode": "Manual",
+					"AutoExposureMinEV": -6,
+					"AutoExposureMaxEV": 12,
+					"AutoExposureSpeedUp": 3,
+					"AutoExposureSpeedDown": 1,
+					"Tonemap": "AgX",
+					"Lut": null,
+					"LutIntensity": 1,
+					"SsaoEnabled": false,
+					"SsaoRadius": 0.5,
+					"SsaoIntensity": 1,
+					"SsaoQuality": "Medium",
+					"SsrEnabled": false,
+					"SsrIntensity": 1,
+					"SsrMaxDistance": 50,
+					"SsrThickness": 0.2,
+					"SsrMaxRoughness": 0.6,
+					"BloomEnabled": false,
+					"BloomIntensity": 0.04,
+					"AntiAliasing": "Fxaa"
+				}
+			}
+		},
+		{
+			"ID": "b41ed3a3a9d4d6fb",
+			"Name": "Haze",
+			"Parent": null,
+			"Active": true,
+			"Tags": [],
+			"Components": {
+				"Transform": {
+					"Translation": [0, 0, 0],
+					"Rotation": [0, 0, 0, 1],
+					"Scale": [1, 1, 1]
+				},
+				"Fog": {
+					"Color": [0.62, 0.68, 0.75],
+					"AmbientTint": 0,
+					"Density": 0.03,
+					"StartDistance": 12,
+					"MaxOpacity": 0.85,
+					"HeightDensity": 0,
+					"HeightFalloff": 0.5,
+					"BaseHeight": 0,
+					"SunGlow": 0,
+					"SunGlowExponent": 8,
+					"FogSkybox": true
+				}
+			}
+		},
+		{
+			"ID": "4e831c8b5418261a",
+			"Name": "Camera",
+			"Parent": null,
+			"Active": true,
+			"Tags": [],
+			"Components": {
+				"Transform": {
+					"Translation": [0, 5, 14],
+					"Rotation": [-0.13052619, 0, 0, 0.9914449],
+					"Scale": [1, 1, 1]
+				},
+				"Camera": {
+					"Projection": "Perspective",
+					"VerticalFov": 55,
+					"OrthographicSize": 10,
+					"NearClip": 0.1,
+					"FarClip": 1000,
+					"Primary": true,
+					"Clear": "Skybox",
+					"ClearColor": [0.05, 0.05, 0.06]
+				}
+			}
+		},
+		{
+			"ID": "6154f79d96e0c97b",
+			"Name": "Sun",
+			"Parent": null,
+			"Active": true,
+			"Tags": [],
+			"Components": {
+				"Transform": {
+					"Translation": [0, 0, 0],
+					"Rotation": [-0.0669873, 0.9330127, 0.25, 0.25],
+					"Scale": [1, 1, 1]
+				},
+				"DirectionalLight": {
+					"Color": [1, 1, 1],
+					"Intensity": 2.5,
+					"CastShadows": true,
+					"ShadowDistance": 100,
+					"CascadeCount": 4,
+					"CascadeSplitLambda": 0.75,
+					"LightAngle": 1,
+					"DepthBias": 1,
+					"NormalBias": 1
+				}
+			}
+		},
+		{
+			"ID": "7d8d478542e20e1a",
+			"Name": "Sea",
+			"Parent": null,
+			"Active": true,
+			"Tags": [],
+			"Components": {
+				"Transform": {
+					"Translation": [0, 0, 0],
+					"Rotation": [0, 0, 0, 1],
+					"Scale": [1, 1, 1]
+				},
+				"Water": {
+					"Shape": "Ocean",
+					"Size": [20, 20],
+					"Depth": 5,
+					"Headroom": 10,
+					"Waves": [
+						{
+							"Direction": -80,
+							"Wavelength": 9,
+							"Amplitude": 0.04,
+							"Steepness": 0.3,
+							"Speed": 0,
+							"Phase": 0
+						},
+						{
+							"Direction": -120,
+							"Wavelength": 3.2,
+							"Amplitude": 0.015,
+							"Steepness": 0.5,
+							"Speed": 0,
+							"Phase": 90
+						}
+					],
+					"WaveScale": 1,
+					"Current": [0, 0],
+					"Density": 1000,
+					"ShallowColor": [0.1, 0.55, 0.5],
+					"DeepColor": [0.01, 0.07, 0.12],
+					"Clarity": 5,
+					"Roughness": 0.05,
+					"RefractionStrength": 0.3,
+					"FoamAmount": 0.3,
+					"ShoreFoamDepth": 0.5,
+					"DetailNormalStrength": 0.5,
+					"DetailScale": 4,
+					"DetailDrift": [2, 1],
+					"UnderwaterColor": [0.07, 0.3, 0.33],
+					"UnderwaterVisibility": 15,
+					"NormalMap": null,
+					"FoamTexture": null
+				}
+			}
+		},
+		{
+			"ID": "6e3b0a563705e7e0",
+			"Name": "Boat",
+			"Parent": null,
+			"Active": true,
+			"Tags": [],
+			"Components": {
+				"Transform": {
+					"Translation": [1.4, 0.2, 3.2],
+					"Rotation": [0, 0.1650476, 0, 0.9862856],
+					"Scale": [1.2, 0.5, 2.6]
+				},
+				"MeshRenderer": {
+					"Mesh": "0000000000000101",
+					"Materials": ["fe14d1642bce4852"],
+					"CastShadows": true,
+					"ReceiveShadows": true,
+					"Visible": true
+				}
+			}
+		},
+		{
+			"ID": "6ad72a84c20a053b",
+			"Name": "Wake",
+			"Parent": null,
+			"Active": true,
+			"Tags": [],
+			"Components": {
+				"Transform": {
+					"Translation": [1, 0.06, 2],
+					"Rotation": [0, 0, 0, 1],
+					"Scale": [1, 1, 1]
+				},
+				"Trail": {
+					"Emitting": true,
+					"Lifetime": 3,
+					"Spacing": "Distance",
+					"Interval": 0.4,
+					"MaxPoints": 256,
+					"Width": 0.9,
+					"WidthKeys": [
+						{
+							"Time": 0,
+							"Size": 1
+						},
+						{
+							"Time": 1,
+							"Size": 5
+						}
+					],
+					"Color": [0.92, 0.96, 1, 0.9],
+					"ColorKeys": [
+						{
+							"Time": 0,
+							"Color": [1, 1, 1, 1]
+						},
+						{
+							"Time": 1,
+							"Color": [1, 1, 1, 0]
+						}
+					],
+					"CurveAxis": "Length",
+					"Intensity": 1,
+					"Texture": null,
+					"TextureMode": "Stretch",
+					"TileLength": 1,
+					"Alignment": "Surface",
+					"SurfaceNormal": [0, 1, 0],
+					"Blend": "Alpha"
+				}
+			}
+		},
+		{
+			"ID": "7a375f7729633441",
+			"Name": "Gull",
+			"Parent": null,
+			"Active": true,
+			"Tags": [],
+			"Components": {
+				"Transform": {
+					"Translation": [-4, 4.5, -16],
+					"Rotation": [0, 0, 0, 1],
+					"Scale": [1, 1, 1]
+				},
+				"Trail": {
+					"Emitting": true,
+					"Lifetime": 2,
+					"Spacing": "Time",
+					"Interval": 0,
+					"MaxPoints": 256,
+					"Width": 0.18,
+					"WidthKeys": [],
+					"Color": [1, 0.55, 0.2, 1],
+					"ColorKeys": [
+						{
+							"Time": 0,
+							"Color": [1, 1, 1, 1]
+						},
+						{
+							"Time": 1,
+							"Color": [1, 0.4, 0.1, 0]
+						}
+					],
+					"CurveAxis": "Length",
+					"Intensity": 3,
+					"Texture": null,
+					"TextureMode": "Stretch",
+					"TileLength": 1,
+					"Alignment": "Camera",
+					"SurfaceNormal": [0, 1, 0],
+					"Blend": "Additive"
+				}
+			}
+		}
+	]
+}

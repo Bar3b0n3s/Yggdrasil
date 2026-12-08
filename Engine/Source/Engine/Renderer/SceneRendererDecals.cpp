@@ -229,7 +229,11 @@ namespace Engine {
 				.Masks = decals.MaskBuffer });
 		if (!recorded)
 		{
+			// The view draws none of its decals: RenderStats counts them dropped.
 			decals.Drawn = false;
+			decals.Dropped += decals.Kept;
+			decals.Kept = 0;
+			decals.Materials = 0;
 			frame.KeepFirstError(recorded);
 		}
 	}

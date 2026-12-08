@@ -168,6 +168,17 @@ in one lockstep session it measures, from GPU samples (below):
     two sessions in turn, the baseline's samples fell in a slower state, capture after capture);
 captured only when the game view drew the terrain's chunks and its shadow chunks.
 
+Then (M59, Docs/Decisions/0080-m59-decals-and-trails.md decision 3K; the "decals" part) another --headless-game-view
+editor at 1920 x 1080 generates Assets/Perf/Decals1000.scene: a 200 m terrain with a dune raised across it, 20 cubes
+on it, a DecalSet (on the Effects render layer) whose DecalPlacer fills it at the session's start with 1,000 tyre
+prints in ten tracks in view, each on the terrain's surface, and four Trails (Effects too) whose TrailCircler moves
+each round a circle, under a sun with the bloom on for the reference row; in one lockstep session it measures:
+  - decals/Decals1000Trails4/gpuCostMs (budget 1.5 ms): the Decals, DepthNormal, TerrainDepthNormal, ForwardOpaque,
+    TerrainForward and Particles rows with the decals and trails, less the median of the same rows without them,
+    fog/Fog/gpuCostMs's cost form; the two sets alternate run by run in the one session (the camera's CameraLayers
+    switched between Default and Effects and Default alone before each run), so both are taken in the same GPU state;
+captured only when the game view drew decals and trail segments.
+
 A GPU sample (Docs/Decisions/0073-phase-10-setup-follow-ups.md decision 1 item 3 and its p10s-perf record) is the game
 view's GPU rows after a play.step of a run of rendered ticks under sustained load, LOOK_SAMPLE_TICKS of them in the look
 part (SCENE_CHUNK_TICKS in the foliage part's calls), whose frames follow each other without the throttled frames' wait,
@@ -256,7 +267,7 @@ NAVIGATION_BAKE_METRIC = "navigation/Bake1600m/seconds"
 NAVIGATION_BAKE_SCENE = "Assets/Perf/NavigationBake1600m.scene"
 NAVIGATION_BAKE_TIMEOUT_SECONDS = 600.0
 CAPTURE_PARTS = ("playCopy", "scenes", "navigation", "replay", "look", "staticScenery", "water", "subScenes", "foliage",
-                 "audio", "animation", "terrain")
+                 "audio", "animation", "terrain", "decals")
 # M57 (Docs/Decisions/0077-m57-ik-and-additive-layers.md decision 3L; phase 10's ledger: the part animation, after the
 # parts before it): 100 walking IkRig instances on a slope, with and without their AnimatorIks, in a --renderer none
 # editor's lockstep ticks.
@@ -525,6 +536,81 @@ TERRAIN_LAYERS_PASSES = ("TerrainDepthNormal", "TerrainForward")
 # The ridges of the heightmap: (amplitude, cycles across the island, direction in degrees, phase in radians).
 TERRAIN_RIDGES = ((1.0, 3.0, 20.0, 0.4), (0.5, 7.0, 110.0, 1.3), (0.25, 15.0, 65.0, 2.1), (0.125, 31.0, 155.0, 0.7))
 BAKE_TIMEOUT_SECONDS = 3600.0
+# M59 (Docs/Decisions/0080-m59-decals-and-trails.md decision 3K; phase 11's ledger: the part decals): the generated
+# dune, its metric, the rows it reads and the render layers its two sets switch.
+DECALS_SCENE = "Assets/Perf/Decals1000.scene"
+DECALS_HEIGHTFIELD = "Assets/Perf/Decals1000.heightfield"
+DECALS_MATERIAL = "Assets/Perf/DecalTrack.material"
+DECALS_METRIC = "decals/Decals1000Trails4/gpuCostMs"
+DECALS_PASSES = ("Decals", "DepthNormal", "TerrainDepthNormal", "ForwardOpaque", "TerrainForward", "Particles")
+DECALS_LAYERS = ["Default", "Effects"]
+DECALS_CAMERA = "/Camera"
+DECALS_EXTENT = 200.0  # metres: the terrain's side
+DECALS_HEIGHT_SCALE = 20.0
+DECALS_COUNT = 1000
+DECALS_TRAILS = 4
+DECALS_CUBES = 20
+DECALS_PLACER = "Assets/Perf/DecalPlacer.luau"
+DECALS_PLACER_SOURCE = """--!strict
+-- Fills the perf dune's DecalSet at the session's start (Scripts/Perf.py's decals part): ROWS tracks of PER_ROW tyre
+-- prints running away from the camera, each print on the Dune's surface under it.
+export type DecalPlacer = ScriptInstance & {}
+
+local ROWS = 10
+local PER_ROW = 100
+local SPACING = 0.9
+
+local DecalPlacer = {}
+
+function DecalPlacer.OnStart(self: DecalPlacer)
+\tlocal set = self.Entity.DecalSet
+\tlocal dune = Scene.FindByName("Dune")
+\tlocal terrain = if dune then dune.Terrain else nil
+\tif set == nil or terrain == nil then
+\t\treturn
+\tend
+\tfor row = 0, ROWS - 1 do
+\t\tfor index = 0, PER_ROW - 1 do
+\t\t\tlocal x = -27 + row * 6 + (index % 20 - 10) * 0.08
+\t\t\tlocal z = 20 - index * SPACING
+\t\t\tlocal height = terrain:SampleHeight(vector.create(x, 0, z)) or 0
+\t\t\tset:Place(vector.create(x, height, z), nil, vector.create(0.5, 3, 0.95))
+\t\tend
+\tend
+end
+
+return Script.Define("DecalPlacer", DecalPlacer)
+"""
+DECALS_CIRCLER = "Assets/Perf/TrailCircler.luau"
+DECALS_CIRCLER_SOURCE = """--!strict
+-- Moves a perf trail's entity round a circle of RADIUS metres about where it starts, at SPEED metres a second, in the
+-- fixed step (Scripts/Perf.py's decals part).
+export type TrailCircler = ScriptInstance & {
+\tCentre: vector,
+\tAngle: number,
+}
+
+local RADIUS = 6
+local SPEED = 8
+
+local TrailCircler = {}
+
+function TrailCircler.OnStart(self: TrailCircler)
+\tlocal transform = self.Entity.Transform
+\tself.Centre = if transform then transform.Translation - vector.create(RADIUS, 0, 0) else vector.zero
+\tself.Angle = 0
+end
+
+function TrailCircler.OnFixedUpdate(self: TrailCircler, dt: number)
+\tself.Angle += SPEED / RADIUS * dt
+\tlocal transform = self.Entity.Transform
+\tif transform then
+\t\ttransform.Translation = self.Centre + vector.create(math.cos(self.Angle) * RADIUS, 0, math.sin(self.Angle) * RADIUS)
+\tend
+end
+
+return Script.Define("TrailCircler", TrailCircler)
+"""
 # M52 (Docs/Decisions/0071-m52-camera-targets-and-render-layers.md decision 3M; phase 9's ledger: the part look): the
 # minimap's island (module docstring), its two metrics, the row they read, its spawner and the samples they take.
 MINIMAP_SCENE = "Assets/Perf/Minimap.scene"
@@ -1552,6 +1638,74 @@ class Capture:
         self.gpu_metrics.append(GpuMetricSamples(TERRAIN_LAYERS_METRIC, eight, baseline=four,
                                                  detail=f", {chunks} chunks; the rows' medians {eight_ms:.3f} ms with "
                                                         f"eight layers and {four_ms:.3f} ms with four"))
+
+    def decals_samples(self, client: Any) -> tuple[list[perf.GpuSample], list[perf.GpuSample], dict[str, Any]]:
+        """The decals part's GPU samples of one lockstep session of the open scene (module docstring): after
+        LOOK_WARM_UP_TICKS rendered ticks, LOOK_SAMPLES rounds, each two runs of LOOK_SAMPLE_TICKS rendered ticks, the
+        play scene's camera drawing DECALS_LAYERS (the decals and trails) for the first and Default alone for the second
+        (entity.update of the play scene), so the two sets alternate through one GPU state. Returns the two sets'
+        DECALS_PASSES samples and the last run's game view with the decals."""
+        decals: list[perf.GpuSample] = []
+        plain: list[perf.GpuSample] = []
+        view: dict[str, Any] = {}
+        self.call(client, "play.start", {"lockstep": True})
+        try:
+            self.call(client, "play.step", {"ticks": LOOK_WARM_UP_TICKS, "render": "Every"},
+                      timeout=STEP_TIMEOUT_SECONDS)
+            for _ in range(LOOK_SAMPLES):
+                for layers, samples, first in ((DECALS_LAYERS, decals, True), (["Default"], plain, False)):
+                    self.call(client, "entity.update", {"entity": DECALS_CAMERA, "target": "play",
+                                                        "components": {"CameraLayers": {"Layers": layers}}})
+                    self.call(client, "play.step", {"ticks": LOOK_SAMPLE_TICKS, "render": "Every"},
+                              timeout=STEP_TIMEOUT_SECONDS)
+                    run_view = game_view(self.call(client, "stats.get", {}))
+                    sample = gpu_sample(run_view, DECALS_PASSES)
+                    if sample is not None:
+                        samples.append(sample)
+                    if first:
+                        view = run_view
+        finally:
+            self.call(client, "play.stop", {})
+        return decals, plain, view
+
+    def decals_cost(self, client: Any) -> None:
+        """decals/Decals1000Trails4/gpuCostMs (module docstring) over the dune generated in the project copy; an engine
+        error, or a game view that drew no decal or no trail segment, makes it a warning."""
+        try:
+            self.call(client, "project.setSettings", {"patch": {"RenderLayers": {"Layers": DECALS_LAYERS}}})
+            self.call(client, "asset.create", {"type": "Heightfield", "path": DECALS_HEIGHTFIELD})
+            self.call(client, "asset.create", {"type": "Material", "path": DECALS_MATERIAL, "values": {
+                "BaseColor": [0.3, 0.24, 0.18, 1], "BaseColorMap": "engine://Textures/SpriteCircle",
+                "NormalMap": "engine://Textures/FlatNormal", "Roughness": 0.95}})
+            self.call(client, "script.write", {"path": DECALS_PLACER, "source": DECALS_PLACER_SOURCE})
+            self.call(client, "script.write", {"path": DECALS_CIRCLER, "source": DECALS_CIRCLER_SOURCE})
+            self.call(client, "scene.new", {"path": DECALS_SCENE, "template": "Empty", "discardChanges": True})
+            self.call(client, "edit.batch", {"label": "Perf: decals", "ops": decals_ops()},
+                      timeout=STEP_TIMEOUT_SECONDS)
+            self.call(client, "terrain.edit", decals_dune_stroke(), timeout=STEP_TIMEOUT_SECONDS)
+            self.call(client, "scene.save", {}, timeout=STEP_TIMEOUT_SECONDS)
+            decals, plain, view = self.decals_samples(client)
+        except (self.engine_client.EngineError, OSError, ValueError) as error:
+            detail = (f"{error.method}: {error.detail}" if isinstance(error, self.engine_client.EngineError)
+                      else str(error))
+            self.warnings.append(f"{DECALS_METRIC} not captured: {detail}")
+            return
+        drawn = int(view.get("decals", 0))
+        segments = int(view.get("trailSegments", 0))
+        if not drawn or not segments:
+            self.warnings.append(f"{DECALS_METRIC} not captured: the game view drew {drawn} decals and {segments} "
+                                 f"trail segments")
+            return
+        if not decals or not plain:
+            self.warnings.append(f"{DECALS_METRIC}: the game view reported no GPU times; not captured")
+            return
+        decals_ms = statistics.median(sample.value for sample in decals)
+        plain_ms = statistics.median(sample.value for sample in plain)
+        self.gpu_metrics.append(GpuMetricSamples(
+            DECALS_METRIC, decals, baseline=plain,
+            detail=f", {drawn} decals ({view.get('droppedDecals', 0)} dropped, {view.get('decalMaterials', 0)} "
+                   f"materials) and {segments} trail segments; the rows' medians {decals_ms:.3f} ms with them and "
+                   f"{plain_ms:.3f} ms without"))
 
     def set_glossy_tiles(self, client: Any, glossy: int) -> None:
         """Gives the floor's first `glossy` tiles (in ssr_tile_names' order) the glossy material and the rest the
@@ -2637,6 +2791,52 @@ def terrain_paint_strokes() -> list[dict[str, Any]]:
     return strokes
 
 
+def decals_ops() -> list[dict[str, Any]]:
+    """edit.batch ops of the decals part's dune (module docstring): the bloom for the reference row, a camera above the
+    dune's near side looking across it at both layers, a sun, the DECALS_EXTENT terrain of DECALS_HEIGHTFIELD,
+    DECALS_CUBES cubes on it, the DecalSet DECALS_PLACER fills and DECALS_TRAILS trails DECALS_CIRCLER moves, the set
+    and the trails on the Effects layer."""
+    half = DECALS_EXTENT / 2
+    ops: list[dict[str, Any]] = [
+        {"method": "entity.create", "params": {"name": "Rendering", "components": {
+            "Environment": {"Environment": None, "FallbackColor": [0.35, 0.4, 0.48]},
+            "PostProcess": {"BloomEnabled": True}}}},
+        {"method": "entity.create", "params": {"name": DECALS_CAMERA.removeprefix("/"), "components": {
+            "Transform": {"Translation": [0, 18, 42], "EulerAngles": [-24, 0, 0]},
+            "Camera": {"Primary": True, "VerticalFov": 55, "FarClip": 1000},
+            "CameraLayers": {"Layers": DECALS_LAYERS}}}},
+        {"method": "entity.create", "params": {"name": "Sun", "components": {
+            "Transform": {"EulerAngles": [-40, 30, 0]}, "DirectionalLight": {"Intensity": 3, "CastShadows": True}}}},
+        {"method": "entity.create", "params": {"name": "Dune", "components": {
+            "Transform": {"Translation": [-half, 0, -half]},
+            "Terrain": {"Heightfield": DECALS_HEIGHTFIELD, "Size": [DECALS_EXTENT, DECALS_EXTENT],
+                        "HeightScale": DECALS_HEIGHT_SCALE,
+                        "Layers": [{"Tint": [0.78, 0.67, 0.5], "Roughness": 0.95}]}}}},
+        {"method": "entity.create", "params": {"name": "Tracks", "components": {
+            "DecalSet": {"Material": DECALS_MATERIAL, "Capacity": 1024, "Lifetime": 0},
+            "RenderLayer": {"Layer": "Effects"},
+            "Script": {"Scripts": [{"Script": DECALS_PLACER}]}}}},
+    ]
+    for index in range(DECALS_CUBES):
+        ops.append({"method": "entity.create", "params": {"name": f"Cube{index}", "components": {
+            "Transform": {"Translation": [-30 + (index % 5) * 15, 1, 20 - (index // 5) * 18], "Scale": [2, 2, 2]},
+            "MeshRenderer": {"Mesh": "engine://Meshes/Cube"}}}})
+    for index in range(DECALS_TRAILS):
+        ops.append({"method": "entity.create", "params": {"name": f"Trail{index}", "components": {
+            "Transform": {"Translation": [-18 + index * 12, 2, 5]},
+            "Trail": {"Lifetime": 2, "Width": 0.4, "Color": [1, 0.9, 0.7, 0.8]},
+            "RenderLayer": {"Layer": "Effects"},
+            "Script": {"Scripts": [{"Script": DECALS_CIRCLER}]}}}})
+    return ops
+
+
+def decals_dune_stroke() -> dict[str, Any]:
+    """The terrain.edit stroke raising the decals part's dune: a ridge across the terrain 15 m beyond the camera's view
+    centre."""
+    return {"entity": "/Dune", "tool": "Raise", "points": [[x, 0, -15] for x in range(-60, 61, 4)], "radius": 12,
+            "strength": 1}
+
+
 def run_editor(capture: Capture, editor: Path, project_file: Path, renderer: str, user_data: Path, work: Any,
                extra_arguments: tuple[str, ...] = ()) -> None:
     """Starts a headless editor with `renderer` (and `extra_arguments`) on `project_file`, runs `work(client, pid)`
@@ -2772,6 +2972,14 @@ def capture_perf(config: str, output: Path, gpu_optional: bool, console: Console
                     capture.terrain_cost(client, project_file.parent)
 
                 run_editor(capture, editor, project_file, renderer, root / "TerrainUserData", terrain,
+                           ("--headless-game-view",))
+            if "decals" in parts and renderer == "vulkan":
+                def decals(client: Any, _pid: int) -> None:
+                    capture.call(client, "project.setSettings",
+                                 {"patch": {"Window": {"Width": LOOK_WIDTH, "Height": LOOK_HEIGHT}}})
+                    capture.decals_cost(client)
+
+                run_editor(capture, editor, project_file, renderer, root / "DecalsUserData", decals,
                            ("--headless-game-view",))
     except CaptureError as error:
         return Step(name, Status.FAILED, f"the capture could not run: {error}", time.perf_counter() - started,

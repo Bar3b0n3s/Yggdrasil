@@ -1,0 +1,33 @@
+{
+	"Format": "Material",
+	"Version": 3,
+	"BaseColor": [0.06, 0.05, 0.04, 1],
+	"BaseColorMap": "000000000000018a",
+	"BaseColorUVSet": "UV0",
+	"Metallic": 0,
+	"Roughness": 1,
+	"MetallicRoughnessMap": null,
+	"MetallicRoughnessUVSet": "UV0",
+	"NormalMap": null,
+	"NormalUVSet": "UV0",
+	"NormalScale": 1,
+	"OcclusionMap": null,
+	"OcclusionUVSet": "UV0",
+	"OcclusionStrength": 1,
+	"Emissive": [1, 0.3, 0.05],
+	"EmissiveStrength": 0.6,
+	"EmissiveMap": "000000000000018a",
+	"EmissiveUVSet": "UV0",
+	"AlphaMode": "Opaque",
+	"AlphaCutoff": 0.5,
+	"DoubleSided": false,
+	"UVScale": [1, 1],
+	"UVOffset": [0, 0],
+	"Wind": {
+		"Enabled": false,
+		"Bend": 0.1,
+		"Branch": 0.1,
+		"Flutter": 0.02,
+		"Stiffness": 0.5
+	}
+}

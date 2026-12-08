@@ -1,6 +1,6 @@
 # Effects
 
-A reference page of the `game-building` skill (`skills/game-building`), for its steps "3. Scenes, assets and prefabs" and "5. Verify deterministically": particles and baked lighting probes, and what a builder checks.
+A reference page of the `game-building` skill (`skills/game-building`), for its steps "3. Scenes, assets and prefabs" and "5. Verify deterministically": particles, decals and trails, and baked lighting probes, and what a builder checks.
 
 ## Particles
 
@@ -10,6 +10,49 @@ A reference page of the `game-building` skill (`skills/game-building`), for its 
 - **Presentation only.** Particles advance in the frame phase, one fixed step per tick since the last frame, after the scripts' `OnUpdate` and `OnLateUpdate` and before the frame is drawn; a paused session freezes them. They never collide, never enter the state hash and never change a replay. Edit scenes simulate none: see them in play, `viewport_screenshot {view: "Game", target: "Play"}` after `play_step`. Colour and size change at the tick rate (positions are interpolated between ticks).
 - **Seeded.** Each emitter's stream is seeded by its `Seed` and its entity's id, so a replay shows the same particles in every build, and two emitters with one `Seed` still differ. A suite pins an emitter with `Test.GetParticleDigest(entity)` after a fixed number of ticks, the same in the Editor, Release and Dist runs; bind such a suite with `Isolation: "Case"` so each case starts from the scene's first tick.
 - **Scripts.** `ParticleEmitter:Emit(count)` (1 to 4096) queues particles for the next frame whatever `Playing` says (a stopped emitter is a one-shot effect a script fires), and `Clear()` kills them and drops what is queued. `GetParticleCount()` reads them in `OnUpdate`, `OnLateUpdate` or a test case and raises in fixed-step code: never let particles decide gameplay (`skills/luau-gameplay`).
+
+## Decals
+
+- **A decal** (`component_schema {name: "Decal"}`) projects its `Material` from a box (`Size`: X and Z across the
+  surface, Y the depth it reaches along the entity's -Y; turn the entity to aim it) onto the meshes, static scenery,
+  scatter and terrains inside it: base colour (its alpha the base colour map's, times `Opacity`; a Mask material cuts at
+  its `AlphaCutoff`), the normal map, roughness and metallic, and emission, each on its `Affect*` flag. It fades out as
+  the surface turns away from the projection, from `AngleFadeStart` to `AngleFadeEnd` degrees, and, when
+  `FadeDistanceEnd` is not 0, with the camera's distance. Overlapping decals blend in `SortOrder`, then entity order.
+  Authored decals draw in edit scenes: check them with `viewport_screenshot`, the box outlined in orange with the editor's
+  overlays.
+- **A decal set** (`DecalSet`) is a ring of up to `Capacity` (4,096) world-space placements a script makes in play with
+  `DecalSet:Place(position, rotation?, size?, opacity?)`: tyre tracks, footprints, scorch marks. Each fades in over
+  `FadeInTime`, out over the last `FadeOutTime` of its `Lifetime` (0: never) by the world's clock, so a world pause holds
+  them; a full ring recycles the oldest, and its oldest `RecycleFade` share fades out first. One set per kind of mark,
+  never an entity per mark. Recipes: `skills/luau-gameplay/vehicles` (tracks).
+- **Receivers.** Tag an entity `NoDecals` (its `Tags`) to keep every decal off it and its children: characters, vehicles,
+  pick-ups. Blend (transparent) materials, the water, sprites, tilemaps, particles and UI never take one, and mirrors
+  and probe captures show none. A decal casts no shadow.
+- **Budgets.** A view draws at most 1,024 decals, the most important (big and near first); the views a frame renders
+  share 16 decal materials at once. `stats.get` reports each view's `decals`, `droppedDecals` and `decalMaterials` (the
+  Stats panel's "Decals" row); `project_validate` warns `RENDER_DECAL_INVALID` for a decal without a material or a scene
+  naming more than 16. Texture views (a minimap camera) draw decals with their own camera's layers.
+- **Presentation only.** Placements are never saved or hashed, so replays never change with them; the components'
+  fields are scene data like any other.
+
+## Trails
+
+- **A trail** (`component_schema {name: "Trail"}`) is a ribbon behind its entity: while `Emitting` it records a point
+  each `Interval` metres (`Spacing` `Distance`) or seconds (`Time`; 0 a point every tick), keeps at most `MaxPoints` for
+  `Lifetime` seconds, and draws `Width` wide, times its `WidthKeys`, in `Color` times its `ColorKeys` and `Intensity`,
+  the keys read by a point's age (`CurveAxis` `Age`) or its distance from the head (`Length`). Its `Texture` (null:
+  white) stretches over the whole ribbon (`TextureMode` `Stretch`) or repeats every `TileLength` metres (`Tile`), at its
+  first mip only, and a tiled pattern slides along the ribbon as the entity moves. `Alignment` `Camera` turns it to face
+  the view (a gull's wingtip, a sword's swing); `Surface` lays it flat across `SurfaceNormal` (a wake, tyre smoke).
+  `Blend` as particles.
+- **Drawing.** Trails are unlit and fogged, drawn after every emitter's particles (so a trail and a particle never
+  interleave by depth), an `Alpha` trail's segments back to front; mirror views show them. `stats.get`'s
+  `trailSegments` counts a view's segments.
+- **Presentation only.** Points are recorded in the frame's Particles phase, never hashed: `Trail:GetPointCount()`
+  reads them in `OnUpdate`, `OnLateUpdate` or a test case, and `Trail:Clear()` drops them. A suite pins them with
+  `Test.GetTrailDigest(entity)` (and a set with `Test.GetDecalSetDigest`) in a lockstep run, bound with `Isolation:
+  "Case"`. Recipes: `skills/luau-gameplay/water` (a boat's wake).
 
 ## Baked lighting probes
 

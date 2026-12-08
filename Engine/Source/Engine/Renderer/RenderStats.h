@@ -168,6 +168,15 @@ namespace Engine {
 		uint32_t TerrainChunks = 0;
 		uint32_t TerrainShadowChunks = 0;
 		uint32_t TerrainShadowDraws = 0;
+		// M59 (Docs/Decisions/0080-m59-decals-and-trails.md decision 3J; ADR 0060's phase-11 ledger: after M54's fields): the
+		// view's decals (Renderer/DecalPrepare.h) and trails (Renderer/TrailPlan.h). Decals: the decals the view drew; DroppedDecals:
+		// those its layers and frustum kept but its cap of MaxDecalsPerView, the material layers the frame's views share, or a
+		// failed creation dropped; DecalMaterials: the material layers its drawn decals use; TrailSegments: the trail segments the
+		// Particles row drew.
+		uint32_t Decals = 0;
+		uint32_t DroppedDecals = 0;
+		uint32_t DecalMaterials = 0;
+		uint32_t TrailSegments = 0;
 	};
 
 	// M32 (decision 13): the SSR area of one completed frame, which RenderStatsHistory::PublishSsrArea merges into the

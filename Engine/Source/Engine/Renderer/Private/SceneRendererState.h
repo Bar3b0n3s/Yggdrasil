@@ -567,7 +567,8 @@ namespace Engine {
 		// MaxDecalsPerView), the constants (Grid.w the mask words, 0 without a kept decal), records and bounds in blend order,
 		// the decal texture arrays the records' layers index (the cache's at the Prepare stage, held for the render) and Drawn:
 		// the view keeps a decal and its buffers exist, so the DepthNormal stage records the Decals row (RecordDecals) and the
-		// mesh and terrain sets bind its items; cleared when the row fails (its error kept), so they bind the neutral items.
+		// mesh and terrain sets bind its items; cleared when the row fails (its error kept, its kept decals counted dropped), so
+		// they bind the neutral items. RenderStats' Decals, DroppedDecals and DecalMaterials read the counts.
 		// History is the last render's kept keys (SelectDecals' hysteresis). The buffers (DecalPass's descs) are created by the
 		// first render that keeps a decal, grown to its needs and never shrunk, and dropped with the state by a device loss.
 		struct SceneRendererDecals
@@ -810,7 +811,7 @@ namespace Engine {
 			uint32_t TerrainShadowChunks = 0;
 			uint32_t TerrainShadowDraws = 0;
 			// M59 (Docs/Decisions/0080-m59-decals-and-trails.md decision 3G; ADR 0060's phase-11 ledger: after M54's members): set by
-			// the Particles row: the trail segments it drew (AppendTrailQuads' Segments; RenderStats::TrailSegments at W59.4).
+			// the Particles row: the trail segments it drew (AppendTrailQuads' Segments; RenderStats::TrailSegments).
 			uint32_t TrailSegments = 0;
 
 			// Keeps `result` when it is the render's first error.

@@ -126,6 +126,12 @@ namespace Engine {
 		uint32_t TerrainChunks = 0;
 		uint32_t TerrainShadowChunks = 0;
 		uint32_t TerrainShadowDraws = 0;
+		// M59 (Docs/Decisions/0080-m59-decals-and-trails.md decision 3J; phase 11's ledger: after M54's fields): RenderStats'
+		// Decals, DroppedDecals, DecalMaterials and TrailSegments.
+		uint32_t Decals = 0;
+		uint32_t DroppedDecals = 0;
+		uint32_t DecalMaterials = 0;
+		uint32_t TrailSegments = 0;
 	};
 
 	struct StatsGetResult

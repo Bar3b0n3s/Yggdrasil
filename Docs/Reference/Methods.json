@@ -38424,6 +38424,30 @@
 								"type": "integer",
 								"minimum": 0,
 								"maximum": 4294967295
+							},
+							"decals": {
+								"description": "Decals the view drew (Decal components and DecalSet placements): those its camera's layers and frustum kept, at most 1,024, the most important, each of a material that took one of the 16 decal layers. Mirror views and probe captures draw none.",
+								"type": "integer",
+								"minimum": 0,
+								"maximum": 4294967295
+							},
+							"droppedDecals": {
+								"description": "Decals in the view's layers and frustum that it did not draw: past its cap of 1,024 (the least important), of a material that found none of the 16 decal layers free (the layers are shared by every view a frame renders), or with the view when a decal layer or buffer could not be created.",
+								"type": "integer",
+								"minimum": 0,
+								"maximum": 4294967295
+							},
+							"decalMaterials": {
+								"description": "Decal material layers the view's drawn decals use, at most 16.",
+								"type": "integer",
+								"minimum": 0,
+								"maximum": 4294967295
+							},
+							"trailSegments": {
+								"description": "Trail segments the view's Particles row drew: one between each two adjacent points of a Trail its camera's layers keep, inside the view.",
+								"type": "integer",
+								"minimum": 0,
+								"maximum": 4294967295
 							}
 						},
 						"additionalProperties": false

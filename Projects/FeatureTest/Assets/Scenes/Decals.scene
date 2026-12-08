@@ -1,0 +1,404 @@
+{
+	"Format": "Scene",
+	"Version": 1,
+	"Name": "Decals",
+	"Seed": 0,
+	"ComponentVersions": {
+		"Transform": 1,
+		"Static": 1,
+		"MeshRenderer": 1,
+		"Camera": 1,
+		"DirectionalLight": 1,
+		"Script": 2,
+		"Trail": 1,
+		"Terrain": 2,
+		"Decal": 1,
+		"DecalSet": 1
+	},
+	"Entities": [
+		{
+			"ID": "301eb4b85c9288e9",
+			"Name": "Camera",
+			"Parent": null,
+			"Active": true,
+			"Tags": [],
+			"Components": {
+				"Transform": {
+					"Translation": [0, 7, 14],
+					"Rotation": [-0.22495106, 0, 0, 0.97437006],
+					"Scale": [1, 1, 1]
+				},
+				"Camera": {
+					"Projection": "Perspective",
+					"VerticalFov": 55,
+					"OrthographicSize": 10,
+					"NearClip": 0.1,
+					"FarClip": 1000,
+					"Primary": true,
+					"Clear": "Color",
+					"ClearColor": [0.45, 0.58, 0.75]
+				}
+			}
+		},
+		{
+			"ID": "adb91ad9154253e5",
+			"Name": "Sun",
+			"Parent": null,
+			"Active": true,
+			"Tags": [],
+			"Components": {
+				"Transform": {
+					"Translation": [0, 0, 0],
+					"Rotation": [-0.33036608, 0.24321035, 0.088521324, 0.90767336],
+					"Scale": [1, 1, 1]
+				},
+				"DirectionalLight": {
+					"Color": [1, 1, 1],
+					"Intensity": 3,
+					"CastShadows": true,
+					"ShadowDistance": 100,
+					"CascadeCount": 4,
+					"CascadeSplitLambda": 0.75,
+					"LightAngle": 1,
+					"DepthBias": 1,
+					"NormalBias": 1
+				}
+			}
+		},
+		{
+			"ID": "ea7365a4fdbd63bd",
+			"Name": "Sands",
+			"Parent": null,
+			"Active": true,
+			"Tags": [],
+			"Components": {
+				"Transform": {
+					"Translation": [-16, 0, -16],
+					"Rotation": [0, 0, 0, 1],
+					"Scale": [1, 1, 1]
+				},
+				"Terrain": {
+					"Heightfield": "818d5461543a0db4",
+					"Size": [32, 32],
+					"HeightScale": 8,
+					"Layers": [
+						{
+							"BaseColorMap": null,
+							"NormalMap": null,
+							"Tint": [0.78, 0.67, 0.5],
+							"Tiling": 4,
+							"Roughness": 0.95,
+							"Metallic": 0,
+							"Triplanar": false,
+							"Surface": "",
+							"Friction": 0.5,
+							"Restitution": 0
+						}
+					],
+					"SplatMap": null,
+					"SplatMap2": null,
+					"ReceiveShadows": true,
+					"CastShadows": true,
+					"LodBias": 1,
+					"ShadowLodOffset": 0,
+					"TriplanarSlope": 50
+				}
+			}
+		},
+		{
+			"ID": "9d3c5276cc979cea",
+			"Name": "Crate",
+			"Parent": null,
+			"Active": true,
+			"Tags": [],
+			"Components": {
+				"Transform": {
+					"Translation": [-4, 0.5, 0],
+					"Rotation": [0, 0, 0, 1],
+					"Scale": [1, 1, 1]
+				},
+				"Static": {
+					"Scope": "Subtree"
+				},
+				"MeshRenderer": {
+					"Mesh": "0000000000000101",
+					"Materials": ["c026dd1dd869a1f6"],
+					"CastShadows": true,
+					"ReceiveShadows": true,
+					"Visible": true
+				}
+			}
+		},
+		{
+			"ID": "76c76c4b79f28995",
+			"Name": "Barrel",
+			"Parent": null,
+			"Active": true,
+			"Tags": [],
+			"Components": {
+				"Transform": {
+					"Translation": [4, 0.6, -1],
+					"Rotation": [0, 0, 0, 1],
+					"Scale": [1, 1, 1]
+				},
+				"MeshRenderer": {
+					"Mesh": "0000000000000105",
+					"Materials": ["c026dd1dd869a1f6"],
+					"CastShadows": true,
+					"ReceiveShadows": true,
+					"Visible": true
+				}
+			}
+		},
+		{
+			"ID": "a6858e7761d22995",
+			"Name": "Scorch",
+			"Parent": null,
+			"Active": true,
+			"Tags": [],
+			"Components": {
+				"Transform": {
+					"Translation": [-4, 1, 0.5],
+					"Rotation": [0.70710677, 0, 0, 0.70710677],
+					"Scale": [1, 1, 1]
+				},
+				"Decal": {
+					"Material": "3e90ed058452de41",
+					"Size": [2, 0.5, 3],
+					"Opacity": 0.75,
+					"AngleFadeStart": 45,
+					"AngleFadeEnd": 70,
+					"FadeDistanceStart": 20,
+					"FadeDistanceEnd": 40,
+					"SortOrder": 3,
+					"AffectBaseColor": true,
+					"AffectNormal": false,
+					"AffectRoughness": true,
+					"AffectEmissive": false
+				}
+			}
+		},
+		{
+			"ID": "8f9b8b70bdb26123",
+			"Name": "Moss",
+			"Parent": null,
+			"Active": true,
+			"Tags": [],
+			"Components": {
+				"Transform": {
+					"Translation": [0, 0.5, 3],
+					"Rotation": [0, 0, 0, 1],
+					"Scale": [1, 1, 1]
+				},
+				"Decal": {
+					"Material": "615dae9085c75b9b",
+					"Size": [1, 1, 1],
+					"Opacity": 1,
+					"AngleFadeStart": 60,
+					"AngleFadeEnd": 80,
+					"FadeDistanceStart": 0,
+					"FadeDistanceEnd": 0,
+					"SortOrder": 0,
+					"AffectBaseColor": false,
+					"AffectNormal": true,
+					"AffectRoughness": false,
+					"AffectEmissive": true
+				}
+			}
+		},
+		{
+			"ID": "828ccbcd2dbbb0b3",
+			"Name": "Tracks",
+			"Parent": null,
+			"Active": true,
+			"Tags": [],
+			"Components": {
+				"Transform": {
+					"Translation": [0, 0, 0],
+					"Rotation": [0, 0, 0, 1],
+					"Scale": [1, 1, 1]
+				},
+				"DecalSet": {
+					"Material": "3e90ed058452de41",
+					"Capacity": 4,
+					"Size": [0.4, 0.25, 0.6],
+					"Opacity": 0.9,
+					"Lifetime": 2,
+					"FadeInTime": 0.1,
+					"FadeOutTime": 0.5,
+					"RecycleFade": 0.5,
+					"AngleFadeStart": 50,
+					"AngleFadeEnd": 85,
+					"FadeDistanceStart": 10,
+					"FadeDistanceEnd": 60,
+					"SortOrder": -2,
+					"AffectBaseColor": true,
+					"AffectNormal": false,
+					"AffectRoughness": true,
+					"AffectEmissive": false
+				}
+			}
+		},
+		{
+			"ID": "550dcb218e152f69",
+			"Name": "Prints",
+			"Parent": null,
+			"Active": true,
+			"Tags": [],
+			"Components": {
+				"Transform": {
+					"Translation": [0, 0, 0],
+					"Rotation": [0, 0, 0, 1],
+					"Scale": [1, 1, 1]
+				},
+				"DecalSet": {
+					"Material": "615dae9085c75b9b",
+					"Capacity": 256,
+					"Size": [0.5, 0.5, 0.5],
+					"Opacity": 1,
+					"Lifetime": 30,
+					"FadeInTime": 0,
+					"FadeOutTime": 1,
+					"RecycleFade": 0.1,
+					"AngleFadeStart": 60,
+					"AngleFadeEnd": 80,
+					"FadeDistanceStart": 0,
+					"FadeDistanceEnd": 0,
+					"SortOrder": 0,
+					"AffectBaseColor": false,
+					"AffectNormal": true,
+					"AffectRoughness": false,
+					"AffectEmissive": true
+				}
+			}
+		},
+		{
+			"ID": "89444dc5f836eb80",
+			"Name": "Statue",
+			"Parent": null,
+			"Active": true,
+			"Tags": ["NoDecals"],
+			"Components": {
+				"Transform": {
+					"Translation": [0, 0, 3],
+					"Rotation": [0, 0, 0, 1],
+					"Scale": [1, 1, 1]
+				}
+			}
+		},
+		{
+			"ID": "06bf569a50883b7a",
+			"Name": "Figure",
+			"Parent": "89444dc5f836eb80",
+			"Active": true,
+			"Tags": [],
+			"Components": {
+				"Transform": {
+					"Translation": [0, 0.9, 0],
+					"Rotation": [0, 0, 0, 1],
+					"Scale": [1, 1, 1]
+				},
+				"MeshRenderer": {
+					"Mesh": "0000000000000106",
+					"Materials": ["c026dd1dd869a1f6"],
+					"CastShadows": true,
+					"ReceiveShadows": true,
+					"Visible": true
+				}
+			}
+		},
+		{
+			"ID": "5a05c96a514098d1",
+			"Name": "Dust",
+			"Parent": null,
+			"Active": true,
+			"Tags": [],
+			"Components": {
+				"Transform": {
+					"Translation": [-6, 0.3, 5],
+					"Rotation": [0, 0, 0, 1],
+					"Scale": [1, 1, 1]
+				},
+				"Script": {
+					"Scripts": [
+						{
+							"Script": "9ae7c9f43e21fb4c",
+							"Fields": {},
+							"ExecutionOrder": 0
+						}
+					]
+				},
+				"Trail": {
+					"Emitting": true,
+					"Lifetime": 1,
+					"Spacing": "Distance",
+					"Interval": 0.25,
+					"MaxPoints": 256,
+					"Width": 0.5,
+					"WidthKeys": [],
+					"Color": [1, 1, 1, 1],
+					"ColorKeys": [],
+					"CurveAxis": "Age",
+					"Intensity": 1,
+					"Texture": null,
+					"TextureMode": "Stretch",
+					"TileLength": 1,
+					"Alignment": "Camera",
+					"SurfaceNormal": [0, 1, 0],
+					"Blend": "Alpha"
+				}
+			}
+		},
+		{
+			"ID": "8b766f8ea5b33ec7",
+			"Name": "Wake",
+			"Parent": null,
+			"Active": true,
+			"Tags": [],
+			"Components": {
+				"Transform": {
+					"Translation": [2, 0.05, 6],
+					"Rotation": [0, 0, 0, 1],
+					"Scale": [1, 1, 1]
+				},
+				"Trail": {
+					"Emitting": false,
+					"Lifetime": 3,
+					"Spacing": "Time",
+					"Interval": 0.1,
+					"MaxPoints": 128,
+					"Width": 1.5,
+					"WidthKeys": [
+						{
+							"Time": 0,
+							"Size": 0.5
+						},
+						{
+							"Time": 1,
+							"Size": 2
+						}
+					],
+					"Color": [0.9, 0.95, 1, 0.8],
+					"ColorKeys": [
+						{
+							"Time": 0,
+							"Color": [1, 1, 1, 1]
+						},
+						{
+							"Time": 1,
+							"Color": [1, 1, 1, 0]
+						}
+					],
+					"CurveAxis": "Length",
+					"Intensity": 1.5,
+					"Texture": "293bb3a6965f2d0a",
+					"TextureMode": "Tile",
+					"TileLength": 2,
+					"Alignment": "Surface",
+					"SurfaceNormal": [0.1, 1, 0],
+					"Blend": "Additive"
+				}
+			}
+		}
+	]
+}

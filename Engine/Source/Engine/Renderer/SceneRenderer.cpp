@@ -1694,6 +1694,12 @@ namespace Engine {
 		stats.TerrainChunks = frame.TerrainChunks;
 		stats.TerrainShadowChunks = frame.TerrainShadowChunks;
 		stats.TerrainShadowDraws = frame.TerrainShadowDraws;
+		// M59 (Docs/Decisions/0080-m59-decals-and-trails.md decision 3J; the phase-11 ledger: after M54's fields): the decals
+		// PrepareDecals kept, dropped and gave layers, and the Particles row's trail segments.
+		stats.Decals = state.Decals.Kept;
+		stats.DroppedDecals = state.Decals.Dropped;
+		stats.DecalMaterials = state.Decals.Materials;
+		stats.TrailSegments = frame.TrailSegments;
 		for (const RenderPassStats& pass : stats.Passes)
 			if (pass.Name == "DirectionalShadows" || pass.Name == "SpotShadows" || pass.Name == "PointShadows")
 				stats.ShadowDraws += pass.DrawCalls;

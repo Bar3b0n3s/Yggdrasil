@@ -659,6 +659,22 @@
 			"TranscriptLine": null
 		},
 		{
+			"Path": "Assets/Heightfields/Decals/Sands.heightfield",
+			"XXH64": "c76e8f0b8bae8672",
+			"Method": "asset.create",
+			"RequestId": 2,
+			"Client": "batch",
+			"TranscriptLine": null
+		},
+		{
+			"Path": "Assets/Heightfields/Decals/Sands.heightfield.meta",
+			"XXH64": "9cb483e187f89341",
+			"Method": "asset.create",
+			"RequestId": 2,
+			"Client": "batch",
+			"TranscriptLine": null
+		},
+		{
 			"Path": "Assets/Heightfields/Foliage/Foliage.f37dcb3dc8c2c777.foliage",
 			"XXH64": "e45fa664050afa7e",
 			"Method": "foliage.edit",
@@ -703,6 +719,22 @@
 			"XXH64": "4c6a2b3e78169c5f",
 			"Method": "asset.create",
 			"RequestId": 1,
+			"Client": "batch",
+			"TranscriptLine": null
+		},
+		{
+			"Path": "Assets/Heightfields/GoldenDecals/Dune.heightfield",
+			"XXH64": "64d49f4fd68f948a",
+			"Method": "terrain.edit",
+			"RequestId": 15,
+			"Client": "batch",
+			"TranscriptLine": null
+		},
+		{
+			"Path": "Assets/Heightfields/GoldenDecals/Dune.heightfield.meta",
+			"XXH64": "083401f0b99bd190",
+			"Method": "asset.create",
+			"RequestId": 3,
 			"Client": "batch",
 			"TranscriptLine": null
 		},
@@ -1231,6 +1263,54 @@
 			"XXH64": "d7323fc2beca6a77",
 			"Method": "asset.create",
 			"RequestId": 4,
+			"Client": "batch",
+			"TranscriptLine": null
+		},
+		{
+			"Path": "Assets/Materials/Decals/Moss.material",
+			"XXH64": "5252850397433d90",
+			"Method": "asset.create",
+			"RequestId": 4,
+			"Client": "batch",
+			"TranscriptLine": null
+		},
+		{
+			"Path": "Assets/Materials/Decals/Moss.material.meta",
+			"XXH64": "ef411d85c2341a5c",
+			"Method": "asset.create",
+			"RequestId": 4,
+			"Client": "batch",
+			"TranscriptLine": null
+		},
+		{
+			"Path": "Assets/Materials/Decals/Stone.material",
+			"XXH64": "95f4414ec658730e",
+			"Method": "asset.create",
+			"RequestId": 5,
+			"Client": "batch",
+			"TranscriptLine": null
+		},
+		{
+			"Path": "Assets/Materials/Decals/Stone.material.meta",
+			"XXH64": "5b07650a1e886caf",
+			"Method": "asset.create",
+			"RequestId": 5,
+			"Client": "batch",
+			"TranscriptLine": null
+		},
+		{
+			"Path": "Assets/Materials/Decals/Track.material",
+			"XXH64": "f4c9a48a8ab1e6be",
+			"Method": "asset.create",
+			"RequestId": 3,
+			"Client": "batch",
+			"TranscriptLine": null
+		},
+		{
+			"Path": "Assets/Materials/Decals/Track.material.meta",
+			"XXH64": "4d960c72c9628a3a",
+			"Method": "asset.create",
+			"RequestId": 3,
 			"Client": "batch",
 			"TranscriptLine": null
 		},
@@ -2303,6 +2383,134 @@
 			"XXH64": "e8922046e4df1332",
 			"Method": "asset.create",
 			"RequestId": 3,
+			"Client": "batch",
+			"TranscriptLine": null
+		},
+		{
+			"Path": "Assets/Materials/GoldenDecals/Bronze.material",
+			"XXH64": "662b928b496241c0",
+			"Method": "asset.create",
+			"RequestId": 10,
+			"Client": "batch",
+			"TranscriptLine": null
+		},
+		{
+			"Path": "Assets/Materials/GoldenDecals/Bronze.material.meta",
+			"XXH64": "abf260e701d8ffcd",
+			"Method": "asset.create",
+			"RequestId": 10,
+			"Client": "batch",
+			"TranscriptLine": null
+		},
+		{
+			"Path": "Assets/Materials/GoldenDecals/Footprint.material",
+			"XXH64": "bd6e100d4967c4cc",
+			"Method": "asset.create",
+			"RequestId": 5,
+			"Client": "batch",
+			"TranscriptLine": null
+		},
+		{
+			"Path": "Assets/Materials/GoldenDecals/Footprint.material.meta",
+			"XXH64": "988b9f61c11f8db7",
+			"Method": "asset.create",
+			"RequestId": 5,
+			"Client": "batch",
+			"TranscriptLine": null
+		},
+		{
+			"Path": "Assets/Materials/GoldenDecals/Hull.material",
+			"XXH64": "eaa0b31f0d10809d",
+			"Method": "asset.create",
+			"RequestId": 11,
+			"Client": "batch",
+			"TranscriptLine": null
+		},
+		{
+			"Path": "Assets/Materials/GoldenDecals/Hull.material.meta",
+			"XXH64": "fc0320c737a5c3f0",
+			"Method": "asset.create",
+			"RequestId": 11,
+			"Client": "batch",
+			"TranscriptLine": null
+		},
+		{
+			"Path": "Assets/Materials/GoldenDecals/Moss.material",
+			"XXH64": "5252850397433d90",
+			"Method": "asset.create",
+			"RequestId": 7,
+			"Client": "batch",
+			"TranscriptLine": null
+		},
+		{
+			"Path": "Assets/Materials/GoldenDecals/Moss.material.meta",
+			"XXH64": "f4a3f992b0458b74",
+			"Method": "asset.create",
+			"RequestId": 7,
+			"Client": "batch",
+			"TranscriptLine": null
+		},
+		{
+			"Path": "Assets/Materials/GoldenDecals/Plaster.material",
+			"XXH64": "b60dfa039ac713c4",
+			"Method": "asset.create",
+			"RequestId": 9,
+			"Client": "batch",
+			"TranscriptLine": null
+		},
+		{
+			"Path": "Assets/Materials/GoldenDecals/Plaster.material.meta",
+			"XXH64": "d87126dd73de3cbd",
+			"Method": "asset.create",
+			"RequestId": 9,
+			"Client": "batch",
+			"TranscriptLine": null
+		},
+		{
+			"Path": "Assets/Materials/GoldenDecals/Scorch.material",
+			"XXH64": "4bee467c26768842",
+			"Method": "asset.create",
+			"RequestId": 6,
+			"Client": "batch",
+			"TranscriptLine": null
+		},
+		{
+			"Path": "Assets/Materials/GoldenDecals/Scorch.material.meta",
+			"XXH64": "b36acbb9ce99a7c1",
+			"Method": "asset.create",
+			"RequestId": 6,
+			"Client": "batch",
+			"TranscriptLine": null
+		},
+		{
+			"Path": "Assets/Materials/GoldenDecals/Stone.material",
+			"XXH64": "28e7d22bffbe7fa5",
+			"Method": "asset.create",
+			"RequestId": 8,
+			"Client": "batch",
+			"TranscriptLine": null
+		},
+		{
+			"Path": "Assets/Materials/GoldenDecals/Stone.material.meta",
+			"XXH64": "27805c21c9e865ef",
+			"Method": "asset.create",
+			"RequestId": 8,
+			"Client": "batch",
+			"TranscriptLine": null
+		},
+		{
+			"Path": "Assets/Materials/GoldenDecals/Track.material",
+			"XXH64": "ab147ca526e18b43",
+			"Method": "asset.create",
+			"RequestId": 4,
+			"Client": "batch",
+			"TranscriptLine": null
+		},
+		{
+			"Path": "Assets/Materials/GoldenDecals/Track.material.meta",
+			"XXH64": "33c4c686e37e24be",
+			"Method": "asset.create",
+			"RequestId": 4,
 			"Client": "batch",
 			"TranscriptLine": null
 		},
@@ -4371,6 +4579,22 @@
 			"TranscriptLine": null
 		},
 		{
+			"Path": "Assets/Scenes/Decals.scene",
+			"XXH64": "85ad426071e4de11",
+			"Method": "scene.save",
+			"RequestId": 9,
+			"Client": "batch",
+			"TranscriptLine": null
+		},
+		{
+			"Path": "Assets/Scenes/Decals.scene.meta",
+			"XXH64": "fcba66aabec6e557",
+			"Method": "edit.batch",
+			"RequestId": 8,
+			"Client": "batch",
+			"TranscriptLine": null
+		},
+		{
 			"Path": "Assets/Scenes/Determinism.scene",
 			"XXH64": "bc29650306d34633",
 			"Method": "scene.save",
@@ -4655,6 +4879,38 @@
 			"XXH64": "15b3f984e4b7ac78",
 			"Method": "edit.batch",
 			"RequestId": 5,
+			"Client": "batch",
+			"TranscriptLine": null
+		},
+		{
+			"Path": "Assets/Scenes/GoldenDecals/Decals.scene",
+			"XXH64": "f030c7a6b857c1e0",
+			"Method": "scene.save",
+			"RequestId": 16,
+			"Client": "batch",
+			"TranscriptLine": null
+		},
+		{
+			"Path": "Assets/Scenes/GoldenDecals/Decals.scene.meta",
+			"XXH64": "62d2a0bcd414a733",
+			"Method": "edit.batch",
+			"RequestId": 13,
+			"Client": "batch",
+			"TranscriptLine": null
+		},
+		{
+			"Path": "Assets/Scenes/GoldenDecals/Trails.scene",
+			"XXH64": "f2ed45f151a5a1a4",
+			"Method": "scene.save",
+			"RequestId": 19,
+			"Client": "batch",
+			"TranscriptLine": null
+		},
+		{
+			"Path": "Assets/Scenes/GoldenDecals/Trails.scene.meta",
+			"XXH64": "58a6cf7b079690f1",
+			"Method": "edit.batch",
+			"RequestId": 18,
 			"Client": "batch",
 			"TranscriptLine": null
 		},
@@ -6447,6 +6703,22 @@
 			"XXH64": "0a5e57d4bffe0c30",
 			"Method": "script.write",
 			"RequestId": 1,
+			"Client": "batch",
+			"TranscriptLine": null
+		},
+		{
+			"Path": "Assets/Scripts/Decals/TrailRunner.luau",
+			"XXH64": "e526bef94a1edfd8",
+			"Method": "script.write",
+			"RequestId": 6,
+			"Client": "batch",
+			"TranscriptLine": null
+		},
+		{
+			"Path": "Assets/Scripts/Decals/TrailRunner.luau.meta",
+			"XXH64": "f87609d5f3094e3e",
+			"Method": "script.write",
+			"RequestId": 6,
 			"Client": "batch",
 			"TranscriptLine": null
 		},
@@ -8963,6 +9235,22 @@
 			"TranscriptLine": null
 		},
 		{
+			"Path": "Assets/Tests/Decals/Decals.test.luau",
+			"XXH64": "6c5be65e4628e7c7",
+			"Method": "script.write",
+			"RequestId": 10,
+			"Client": "batch",
+			"TranscriptLine": null
+		},
+		{
+			"Path": "Assets/Tests/Decals/Decals.test.luau.meta",
+			"XXH64": "8a8eb654efa8e1c2",
+			"Method": "script.write",
+			"RequestId": 10,
+			"Client": "batch",
+			"TranscriptLine": null
+		},
+		{
 			"Path": "Assets/Tests/Errors/Errors.test.luau",
 			"XXH64": "0f3a14fd1c63c2b0",
 			"Method": "script.write",
@@ -10659,6 +10947,22 @@
 			"TranscriptLine": null
 		},
 		{
+			"Path": "Assets/Textures/Decals/DecalTrack.png",
+			"XXH64": "0445c26a7a8c8626",
+			"Method": "asset.import",
+			"RequestId": 1,
+			"Client": "batch",
+			"TranscriptLine": null
+		},
+		{
+			"Path": "Assets/Textures/Decals/DecalTrack.png.meta",
+			"XXH64": "95636043a66d65f1",
+			"Method": "asset.import",
+			"RequestId": 1,
+			"Client": "batch",
+			"TranscriptLine": null
+		},
+		{
 			"Path": "Assets/Textures/Golden/Rgba.png",
 			"XXH64": "2a4bed42f9a31ba0",
 			"Method": "asset.import",
@@ -10669,6 +10973,38 @@
 		{
 			"Path": "Assets/Textures/Golden/Rgba.png.meta",
 			"XXH64": "42cb24a12abbf95a",
+			"Method": "asset.import",
+			"RequestId": 2,
+			"Client": "batch",
+			"TranscriptLine": null
+		},
+		{
+			"Path": "Assets/Textures/GoldenDecals/DecalTrack.png",
+			"XXH64": "0445c26a7a8c8626",
+			"Method": "asset.import",
+			"RequestId": 1,
+			"Client": "batch",
+			"TranscriptLine": null
+		},
+		{
+			"Path": "Assets/Textures/GoldenDecals/DecalTrack.png.meta",
+			"XXH64": "0d42613daeea23ea",
+			"Method": "asset.import",
+			"RequestId": 1,
+			"Client": "batch",
+			"TranscriptLine": null
+		},
+		{
+			"Path": "Assets/Textures/GoldenDecals/DecalTrackNormal.png",
+			"XXH64": "822d50eeb0a1a95e",
+			"Method": "asset.import",
+			"RequestId": 2,
+			"Client": "batch",
+			"TranscriptLine": null
+		},
+		{
+			"Path": "Assets/Textures/GoldenDecals/DecalTrackNormal.png.meta",
+			"XXH64": "98553d24b9030662",
 			"Method": "asset.import",
 			"RequestId": 2,
 			"Client": "batch",
@@ -11204,7 +11540,7 @@
 		},
 		{
 			"Path": "FeatureTest.eproj",
-			"XXH64": "4c91f5ba897f80c0",
+			"XXH64": "45826148538d59fc",
 			"Method": "project.setSettings",
 			"RequestId": 1,
 			"Client": "batch",

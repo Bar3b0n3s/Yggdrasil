@@ -2033,7 +2033,7 @@ Its milestone end is phase 11's batch gate: `CI.py --require-clang-cl`.
 - **Validation.** `RENDER_DECAL_INVALID` (Warning): a decal without a material, or a scene with more than 16 decal materials.
 - **Perf.** Perf.py's `decals/Decals1000Trails4/gpuCostMs` (budget 1.5 ms, warning-only): 1,000 decals and 4 trails at 1920 x 1080, its two sets sampled interleaved in one session.
 - **FeatureTest.** `Decals.scene` and its suite in every mode, and `Golden: Decals` and `Golden: Trails` (`Decals.jsonl`, `GoldenDecals.jsonl`, IdSeeds 5601 and 5602).
-- **Accepted limits** (`Docs/Decisions/0080-m59-decals-and-trails.md` decision 1; `Docs/Backlog.md` §2 and §6): trails' points paced by the frames beyond two ticks a phase; trails' and moving decals' motion from the camera alone; decals past the view's cap or the 16 materials dropped; no decals in mirrors, probe captures, transparent surfaces, the water or 2D; no project settings for the budgets.
+- **Accepted limits** (`Docs/Decisions/0080-m59-decals-and-trails.md` decision 1; `Docs/Backlog.md` §2 and §6): trails' points paced by the frames beyond two ticks a phase; trails' and moving decals' motion from the camera alone; a trail's texture sampled at its first mip only, and a Tile trail's pattern sliding along the ribbon as its entity moves (its v runs from the head); decals past the view's cap or the 16 materials, which every view a frame renders shares, dropped; no decals in mirrors, probe captures, transparent surfaces, the water or 2D; no project settings for the budgets.
 
 **Acceptance**
 - "DecalSets: a placement past Capacity recycles the oldest, and the oldest RecycleFade of a full ring fade out by rank"

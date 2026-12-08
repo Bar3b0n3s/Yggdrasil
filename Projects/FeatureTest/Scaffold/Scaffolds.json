@@ -843,6 +843,22 @@
 			]
 		},
 		{
+			"File": "Decals.jsonl",
+			"IdSeed": 5601,
+			"Renderer": "none"
+		},
+		{
+			"File": "GoldenDecals.jsonl",
+			"IdSeed": 5602,
+			"Renderer": "none",
+			"GoldenDirectories": [
+				"Assets/Heightfields/GoldenDecals",
+				"Assets/Materials/GoldenDecals",
+				"Assets/Scenes/GoldenDecals",
+				"Assets/Textures/GoldenDecals"
+			]
+		},
+		{
 			"File": "Suites.jsonl",
 			"IdSeed": 1515,
 			"Renderer": "none"

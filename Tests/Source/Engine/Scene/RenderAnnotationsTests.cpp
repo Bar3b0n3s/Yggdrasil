@@ -12,6 +12,7 @@
 #include "Engine/Scene/Components/BoxCollider2DComponent.h"
 #include "Engine/Scene/Components/BoxColliderComponent.h"
 #include "Engine/Scene/Components/CameraComponent.h"
+#include "Engine/Scene/Components/DecalComponent.h"
 #include "Engine/Scene/Components/EnvironmentComponent.h"
 #include "Engine/Scene/Components/Light2DComponent.h"
 #include "Engine/Scene/Components/MeshRendererComponent.h"
@@ -592,6 +593,41 @@ namespace Engine {
 			REQUIRE(sphere != nullptr);
 			CHECK(sphere->Center == glm::vec3(-6.0f, 0.0f, 0.0f));
 			CHECK(sphere->Radius == doctest::Approx(6.0f));
+			// Without the editor's overlays, no outline.
+			auto plain = AnnotationView();
+			REQUIRE(AppendRenderAnnotations(fixture.GetScene(), assets, {}, nullptr, plain));
+			CHECK(plain.AnnotationDraw.IsEmpty());
+		}
+
+		// M59 (Docs/Decisions/0080-m59-decals-and-trails.md decision 3J): with the editor's overlays, a Decal's projection box is
+		// outlined at its rendered pose: Size along the entity's axes, each scaled by its axis, centred on the entity.
+		TEST_CASE("RenderAnnotations: a Decal's box is outlined at its rendered pose with the editor's overlays")
+		{
+			Test::SceneTestFixture fixture;
+			Test::InMemoryAssetManager assets;
+			Entity track = fixture.GetScene().CreateEntity("Track");
+			track.Patch<TransformComponent>([](TransformComponent& transform)
+			{
+				transform.Translation = glm::vec3(1.0f, 2.0f, 3.0f);
+				transform.Rotation = glm::angleAxis(glm::radians(90.0f), glm::vec3(0.0f, 1.0f, 0.0f));
+				transform.Scale = glm::vec3(2.0f, 1.0f, 1.0f);
+			});
+			track.AddComponent<DecalComponent>(DecalComponent{ .Size = glm::vec3(1.0f, 0.5f, 3.0f) });
+			TransformSystem::Update(fixture.GetScene());
+			auto view = AnnotationView();
+			view.Flags = RenderViewFlags::EditorOverlays;
+			REQUIRE(AppendRenderAnnotations(fixture.GetScene(), assets, {}, nullptr, view));
+			REQUIRE(view.AnnotationDraw.GetSize() == 1);
+			const auto* box = std::get_if<DebugBox>(&view.AnnotationDraw.GetCommands()[0].Shape);
+			REQUIRE(box != nullptr);
+			CHECK(box->Center == glm::vec3(1.0f, 2.0f, 3.0f));
+			CHECK(box->HalfExtents.x == doctest::Approx(1.0f));
+			CHECK(box->HalfExtents.y == doctest::Approx(0.25f));
+			CHECK(box->HalfExtents.z == doctest::Approx(1.5f));
+			// A quarter turn about +Y: local +X lies along world -Z.
+			const glm::vec3 axisX = box->Rotation * glm::vec3(1.0f, 0.0f, 0.0f);
+			CHECK(axisX.x == doctest::Approx(0.0f).epsilon(1e-5));
+			CHECK(axisX.z == doctest::Approx(-1.0f));
 			// Without the editor's overlays, no outline.
 			auto plain = AnnotationView();
 			REQUIRE(AppendRenderAnnotations(fixture.GetScene(), assets, {}, nullptr, plain));

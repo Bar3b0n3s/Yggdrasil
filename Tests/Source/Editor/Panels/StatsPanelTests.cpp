@@ -304,6 +304,29 @@ namespace Engine {
 			CHECK(Utils::HasStatsTextRow(text, "Terrain", "61 chunks / 140 shadow chunks in 23 draws"));
 			CHECK(text.find("Terrain", text.find("Texture views")) != std::string::npos);
 		}
+
+		TEST_CASE("StatsPanel: a displayed view shows its decals drawn and dropped, their materials and its trail segments")
+		{
+			// M59 (Docs/Decisions/0080-m59-decals-and-trails.md decision 3J): the Decals row, after Terrain (phase 11's ledger).
+			Test::UtilityPanelFixture fixture;
+			fixture.SetHostViews({ StatsViewSummary{ .Name = "game",
+				.Available = true,
+				.Frame = "12",
+				.Width = 640,
+				.Height = 360,
+				.Decals = 1000,
+				.DroppedDecals = 24,
+				.DecalMaterials = 3,
+				.TrailSegments = 412 } });
+			fixture.OpenProject();
+			StatsPanel panel;
+			fixture.Draw(panel);
+			fixture.Pump();
+			const std::string text = fixture.Draw(panel);
+			INFO(text);
+			CHECK(Utils::HasStatsTextRow(text, "Decals", "1000 drawn / 24 dropped, 3 materials, 412 trail segments"));
+			CHECK(text.find("Decals", text.find("Terrain")) != std::string::npos);
+		}
 	}
 
 }

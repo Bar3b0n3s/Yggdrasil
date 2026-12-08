@@ -137,6 +137,10 @@ namespace Engine {
 		result.TerrainChunks = stats.TerrainChunks; // M54 (decision 3J)
 		result.TerrainShadowChunks = stats.TerrainShadowChunks;
 		result.TerrainShadowDraws = stats.TerrainShadowDraws;
+		result.Decals = stats.Decals; // M59 (decision 3J)
+		result.DroppedDecals = stats.DroppedDecals;
+		result.DecalMaterials = stats.DecalMaterials;
+		result.TrailSegments = stats.TrailSegments;
 		for (const RenderPassStats& pass : stats.Passes)
 		{
 			const bool available = stats.GpuAvailable && pass.GpuAvailable;
@@ -295,7 +299,20 @@ namespace Engine {
 				"the shadow cache kept draws none.")
 			.Field("terrainShadowDraws", &StatsViewSummary::TerrainShadowDraws,
 				"Instanced draws of the TerrainShadows row: one per face, terrain and chunk mesh it drew. shadowDraws counts the mesh "
-				"casters' rows alone.");
+				"casters' rows alone.")
+			.Field("decals", &StatsViewSummary::Decals,
+				"Decals the view drew (Decal components and DecalSet placements): those its camera's layers and frustum kept, at most "
+				"1,024, the most important, each of a material that took one of the 16 decal layers. Mirror views and probe captures "
+				"draw none.")
+			.Field("droppedDecals", &StatsViewSummary::DroppedDecals,
+				"Decals in the view's layers and frustum that it did not draw: past its cap of 1,024 (the least important), of a "
+				"material that found none of the 16 decal layers free (the layers are shared by every view a frame renders), or "
+				"with the view when a decal layer or buffer could not be created.")
+			.Field("decalMaterials", &StatsViewSummary::DecalMaterials,
+				"Decal material layers the view's drawn decals use, at most 16.")
+			.Field("trailSegments", &StatsViewSummary::TrailSegments,
+				"Trail segments the view's Particles row drew: one between each two adjacent points of a Trail its camera's layers "
+				"keep, inside the view.");
 		registry.Struct<StatsGetResult>("StatsGetResult", "A nonblocking copy of host observations; unavailable services are identified explicitly.")
 			.Field("fps", &StatsGetResult::Fps, "Approximate observed host frames per second.")
 			.Field("cpuMilliseconds", &StatsGetResult::CpuMilliseconds, "Approximate observed host CPU frame time in milliseconds.")
