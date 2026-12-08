@@ -50,7 +50,8 @@
 // in HdrPost after Taa and before Bloom (row DepthOfField after TAA; Docs/Decisions/0081-m60-photo-mode.md decision 3F);
 // M59's Decals first in DepthNormal, before DepthNormal (row Decals: the decal cluster masks the prepass's surface
 // functions read; no target), two pipelines of the program Decals (Docs/Decisions/0080-m59-decals-and-trails.md decision
-// 3F).
+// 3F); M61's PrecipitationOcclusion in Shadows after TerrainShadows (no pipeline: its row and target) and Precipitation in
+// Sprites after Particles (Docs/Decisions/0082-m61-weather.md decision 3F).
 
 namespace Engine {
 
@@ -88,6 +89,9 @@ namespace Engine {
 		// Renderer/DecalPass.h): its CSClusters and its layer fill.
 		inline constexpr std::array<std::string_view, 1> DecalsPrograms = { "Decals" };
 		inline constexpr std::array<std::string_view, 1> DecalsRows = { "Decals" };
+		// M61 (Docs/Decisions/0082-m61-weather.md decision 3F): the precipitation occlusion face and the Precipitation pass.
+		inline constexpr std::array<std::string_view, 1> PrecipitationOcclusionRows = { "PrecipitationOcclusion" };
+		inline constexpr std::array<std::string_view, 1> PrecipitationOcclusionTargets = { "PrecipitationOcclusion" };
 		inline constexpr std::array<std::string_view, 1> ScenePrograms = { "Scene" };
 		inline constexpr std::array<std::string_view, 1> DepthNormalRows = { "DepthNormal" };
 		// M26 (C26.1, R-TAA-VEL, R-SSR-IN; decision 14): the prepass's motion vectors and specular inputs after EntityId
@@ -151,6 +155,8 @@ namespace Engine {
 		// Renderer/ParticlePass.h).
 		inline constexpr std::array<std::string_view, 1> ParticlesPrograms = { "Particles" };
 		inline constexpr std::array<std::string_view, 1> ParticlesRows = { "Particles" };
+		inline constexpr std::array<std::string_view, 1> PrecipitationPrograms = { "Precipitation" };
+		inline constexpr std::array<std::string_view, 1> PrecipitationRows = { "Precipitation" };
 		// M26 (C26.1, R-TAA; decision 17, stream X-C): the Taa program (Passes/Taa.slang, Renderer/TaaPass.h).
 		inline constexpr std::array<std::string_view, 1> TaaPrograms = { "Taa" };
 		inline constexpr std::array<std::string_view, 1> TaaRows = { "TAA" };
@@ -217,6 +223,10 @@ namespace Engine {
 	// program DepthOfField, row DepthOfField, targets DepthOfFieldHalf and DepthOfFieldColor): 102. M59
 	// (Docs/Decisions/0080-m59-decals-and-trails.md decision 3F) adds Decals first in DepthNormal (2, program Decals: the decal
 	// cluster masks and the decal layers' fill, row Decals): 104.
+	// M61 (Docs/Decisions/0082-m61-weather.md decision 3F; ADR 0060's phase 11 ledger) adds PrecipitationOcclusion after
+	// TerrainShadows (no pipeline: the Shadows casters' and TerrainShadow; its row and target) and Precipitation after Particles
+	// (2, program Precipitation, its row), and gives Particles 5 (ParticlesAlphaLit and ParticlesAdditiveLit, the Particles
+	// program's PARTICLE_LIT permutation): 108.
 	inline constexpr std::array ScenePassDeclarations = std::to_array<RenderPassDeclaration>({
 		{ .Name = "Prepare", .Stage = RenderStage::Prepare, .StatsRows = Detail::PrepareRows },
 		// M52 (Docs/Decisions/0071-m52-camera-targets-and-render-layers.md decision 3F; ADR 0060's phase-9 ledger): the view's
@@ -238,6 +248,11 @@ namespace Engine {
 		// the cascades, the spot atlas and the point lights' cubes the rows above cleared, with TerrainPass's TerrainShadow
 		// pipeline (ShadowPass::Record's TerrainShadows row); no target of its own.
 		{ .Name = "TerrainShadows", .Stage = RenderStage::Shadows, .PipelineCount = 1, .Programs = Detail::TerrainShadowPrograms, .StatsRows = Detail::TerrainShadowsRows },
+		// M61 (Docs/Decisions/0082-m61-weather.md decision 3D; ADR 0060's phase 11 ledger: after TerrainShadows): the view's
+		// precipitation occlusion map, an orthographic depth face looking along the fall direction over the box round the
+		// camera, holding its shadow casters, unswayed, and every terrain (ShadowPass::Record's PrecipitationOcclusion row),
+		// drawn with the Shadows declaration's caster pipelines and TerrainShadow into its own target; no pipeline of its own.
+		{ .Name = "PrecipitationOcclusion", .Stage = RenderStage::Shadows, .StatsRows = Detail::PrecipitationOcclusionRows, .Targets = Detail::PrecipitationOcclusionTargets },
 		// M59 (Docs/Decisions/0080-m59-decals-and-trails.md decision 3F; ADR 0060's phase-11 ledger): the view's decal cluster
 		// masks, which the prepass's surface functions read (a per-view buffer, no target), recorded only when the view keeps a
 		// decal: DecalPass's CSClusters and its layer fill (GpuResourceCache::GetDecalLayer's), of the program Decals.
@@ -319,7 +334,14 @@ namespace Engine {
 		// three pipelines of ParticlePass, ParticlesAlpha and ParticlesAdditive into SceneColor and ParticlesVelocity into
 		// SceneVelocity in a view with TAA, SceneDepth read as a texture; before M33 it drew with the QuadBatcher's Hdr and
 		// HdrAdditive pipelines and declared none.
-		{ .Name = "Particles", .Stage = RenderStage::Sprites, .PipelineCount = 3, .Programs = Detail::ParticlesPrograms, .StatsRows = Detail::ParticlesRows },
+		// M61 (Docs/Decisions/0082-m61-weather.md decision 3C): and ParticlesAlphaLit and ParticlesAdditiveLit, the lit looks'
+		// runs, on the mesh forward passes' set 0.
+		{ .Name = "Particles", .Stage = RenderStage::Sprites, .PipelineCount = 5, .Programs = Detail::ParticlesPrograms, .StatsRows = Detail::ParticlesRows },
+		// M61 (Docs/Decisions/0082-m61-weather.md decision 3D; ADR 0060's phase 11 ledger: after Particles): the view's rain or
+		// snow round the camera and the rain's splashes, two instanced draws into SceneColor with SceneDepth tested and not
+		// written (PrecipitationColor) and, in a view with TAA, the drops' motion into SceneVelocity (PrecipitationVelocity):
+		// PrecipitationPass's two pipelines of the program Precipitation (Renderer/PrecipitationPass.h).
+		{ .Name = "Precipitation", .Stage = RenderStage::Sprites, .PipelineCount = 2, .Programs = Detail::PrecipitationPrograms, .StatsRows = Detail::PrecipitationRows },
 		// M47 (Docs/Decisions/0065-m47-water.md decisions 2 and 3; phase 8's ledger: first in HdrPost, before Taa): the view under
 		// a water's surface fogged toward its UnderwaterColor over its UnderwaterVisibility, with the waterline where the camera
 		// straddles the surface, recorded when the camera's near plane may lie under a water, before TAA so the transparents and

@@ -418,6 +418,9 @@ namespace Engine {
 				nvrhi::BindingSetItem::StructuredBuffer_SRV(Utils::StaticInstancesRegister, GetStaticInstancesBinding(frame)),
 				nvrhi::BindingSetItem::StructuredBuffer_SRV(Utils::InstanceIndicesRegister, InstanceIndexBuffer),
 				nvrhi::BindingSetItem::ConstantBuffer(Utils::WindConstantsRegister, WindConstantsBuffer),
+				// M61 (Docs/Decisions/0082-m61-weather.md decision 3D): the main view's weather and occlusion map.
+				nvrhi::BindingSetItem::ConstantBuffer(Utils::WeatherConstantsRegister, WeatherConstantsBuffer),
+				nvrhi::BindingSetItem::Texture_SRV(Utils::PrecipitationOcclusionRegister, GetPrecipitationOcclusionBinding(frame)),
 			};
 			// M59 (Docs/Decisions/0080-m59-decals-and-trails.md decision 3F): a mirror view takes no decal (ADR 0060 decision 9).
 			const Detail::SceneRendererDecalBindings noDecals = GetDecalBindings(true);
@@ -440,6 +443,9 @@ namespace Engine {
 						nvrhi::BindingSetItem::Sampler(Utils::LinearClampRegister, Pipelines->LinearClamp),
 						nvrhi::BindingSetItem::Sampler(Utils::AnisoWrapRegister, Pipelines->AnisoWrap),
 						nvrhi::BindingSetItem::PushConstants(Utils::DrawConstantsSlot, sizeof(TerrainDrawConstants)),
+						// M61: the main view's weather and occlusion map.
+						nvrhi::BindingSetItem::ConstantBuffer(Utils::WeatherConstantsRegister, WeatherConstantsBuffer),
+						nvrhi::BindingSetItem::Texture_SRV(Utils::PrecipitationOcclusionRegister, GetPrecipitationOcclusionBinding(frame)),
 					};
 					Detail::AppendDecalBindings(terrainDesc, noDecals); // M59
 					auto terrainSet = ViewBindings.GetOrCreate(*Device, terrainDesc, Pipelines->Terrain->GetPrepassViewLayout());
@@ -546,7 +552,9 @@ namespace Engine {
 							.Fog = slot.FogConstantsBuffer,
 							.SceneDepth = scratch.Depth,
 							.Sampler = frame.PixelArt ? QuadSampler::Point : QuadSampler::Linear,
-							.Scissor = slot.Scissor },
+							.Scissor = slot.Scissor,
+							// M61 (Docs/Decisions/0082-m61-weather.md decision 3C): the mirror's forward set lights its lit runs.
+							.ForwardSet = forwardSet ? *forwardSet : nullptr },
 						counters);
 					if (!particles)
 						frame.KeepFirstError(std::unexpected(particles.error()));

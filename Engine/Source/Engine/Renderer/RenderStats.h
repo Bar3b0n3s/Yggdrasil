@@ -177,6 +177,12 @@ namespace Engine {
 		uint32_t DroppedDecals = 0;
 		uint32_t DecalMaterials = 0;
 		uint32_t TrailSegments = 0;
+		// M61 (Docs/Decisions/0082-m61-weather.md decision 3J; ADR 0060's phase 11 ledger: after M54's fields, M59's four at the
+		// merge): the view's Precipitation row's drops and splashes drawn (their instances; 0 when the view draws none).
+		uint32_t PrecipitationDrops = 0;
+		uint32_t PrecipitationSplashes = 0;
+		// M61 (decision 3C): the particles the view's Particles row drew lit (their emitters' ParticleLook Lit).
+		uint32_t LitParticles = 0;
 	};
 
 	// M32 (decision 13): the SSR area of one completed frame, which RenderStatsHistory::PublishSsrArea merges into the

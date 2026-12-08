@@ -146,6 +146,10 @@ namespace Engine {
 		std::vector<TerrainShadowChunk> ShadowChunks{};
 		glm::mat4 World = glm::mat4(1.0f);
 		uint64_t ShadowSignature = 0;
+		// M61 (Docs/Decisions/0082-m61-weather.md decision 3D; ADR 0060's phase 11 ledger, d54b6d22): the terrain's CastShadows.
+		// With TerrainPassInputs::PrecipitationOcclusion a terrain without it lists its ShadowChunks too, which only the
+		// precipitation occlusion face draws (ShadowPass::PrepareTerrainFaces). True by default, as a Terrain's.
+		bool CastShadows = true;
 	};
 
 	// A SceneRenderer's terrain state (place 2; see the file comment): its chunk meshes, its terrains' constant buffers (one
@@ -169,6 +173,9 @@ namespace Engine {
 		// M54 (decision 3E): the view draws shadow maps, so each terrain with CastShadows lists its shadow chunks (a mirror
 		// view's terrains list none: it shades with its view's maps).
 		bool Shadows = false;
+		// M61 (Docs/Decisions/0082-m61-weather.md decision 3D): the view draws the precipitation occlusion face, which holds
+		// every terrain whatever its CastShadows, so every terrain lists its shadow chunks.
+		bool PrecipitationOcclusion = false;
 	};
 
 	// The constants of `terrain` drawn with a heightfield of `resolution` samples a side in `debugView`

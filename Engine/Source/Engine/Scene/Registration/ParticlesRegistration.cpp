@@ -17,8 +17,10 @@
 // M26's components go in categories of their own after Animation, Particles, Probes and Terrain in that order): the
 // ParticleEmitter, whose presentation-only simulation the Particles frame phase advances (Scene/ParticleSystem.h), then
 // M33's ParticleLook (Docs/Decisions/0048-m33-particle-look.md decision 1; ADR 0042's phase-5 ledger, the ParticleEmitter
-// row), how the emitter's particles look, in a component of its own so the emitter stays version 1, then M59's Trail
-// (Docs/Decisions/0080-m59-decals-and-trails.md decision 3A; ADR 0060's phase 11 ledger), a ribbon the same phase records.
+// row), how the emitter's particles look, in a component of its own so the emitter stays version 1, with M61's Lighting and
+// Anisotropy appended (Docs/Decisions/0082-m61-weather.md decision 3A); then M59's Trail
+// (Docs/Decisions/0080-m59-decals-and-trails.md decision 3A; ADR 0060's phase 11 ledger), a ribbon the same phase records,
+// and M61's ParticleWorld, how the particles meet the world (after M59's Trail, ADR 0060's phase 11 ledger).
 
 namespace Engine {
 
@@ -189,6 +191,11 @@ namespace Engine {
 			.Entry(ParticleFrameMode::OverLife, "OverLife", "The range played over the particle's life, FrameCycles times.")
 			.Entry(ParticleFrameMode::Random, "Random", "One frame of the range picked per particle at its birth and held.");
 
+		registry.Enum<ParticleLighting>("ParticleLighting", "Whether a ParticleLook's particles take the view's lights.")
+			.Entry(ParticleLighting::Unlit, "Unlit", "Drawn in their colour as it is, as bright at night as at noon.")
+			.Entry(ParticleLighting::Lit, "Lit",
+				"Lit at their corners by the sun, its shadows, spot and point lights and the ambient light, through Anisotropy's phase.");
+
 		registry.Enum<ParticleAlignment>("ParticleAlignment", "How a particle's quad is laid in the world.")
 			.Entry(ParticleAlignment::Camera, "Camera", "A square facing the camera, turned by the particle's angle.")
 			.Entry(ParticleAlignment::Velocity, "Velocity",
@@ -231,6 +238,13 @@ namespace Engine {
 			.Field("Intensity", &ParticleLookComponent::Intensity,
 				"Multiplies the particles' colour (not their opacity), so above 1 they are brighter than white and bloom.",
 				{ .Min = 0.0, .Max = static_cast<double>(MaxParticleIntensity) })
+			// M61 (Docs/Decisions/0082-m61-weather.md decision 3A): appended at version 1, no migration; Unlit draws as before.
+			.Field("Lighting", &ParticleLookComponent::Lighting,
+				"Whether the particles take the view's lights (Lit: the sun, its shadows, spot and point lights and the ambient light) or draw "
+				"their colour as it is (Unlit, the default).")
+			.Field("Anisotropy", &ParticleLookComponent::Anisotropy,
+				"How a Lit particle scatters its lights: above 0 toward the eye (backlit spray glows), below 0 back toward the light, 0 evenly.",
+				{ .Min = -static_cast<double>(MaxParticleAnisotropy), .Max = static_cast<double>(MaxParticleAnisotropy) })
 			.Validate(&Utils::ValidateParticleLook)
 			.Generate(&Utils::MakeParticleLookValid);
 
@@ -284,6 +298,38 @@ namespace Engine {
 			.Field("Blend", &TrailComponent::Blend, "How the ribbon is blended into the image.")
 			.Validate(&Utils::ValidateTrail)
 			.Generate(&Utils::MakeTrailValid);
+
+		// M61 (Docs/Decisions/0082-m61-weather.md decision 3A; ADR 0060's phase 11 ledger: after the ParticleLook and M59's Trail).
+		registry.Enum<ParticleCollisionResponse>("ParticleCollisionResponse", "What a ParticleWorld does to a particle that reaches the ground.")
+			.Entry(ParticleCollisionResponse::Kill, "Kill", "The particle dies at once.")
+			.Entry(ParticleCollisionResponse::Bounce, "Bounce",
+				"The particle is put on the surface, its velocity reflected about the ground's normal by Bounce and Friction.");
+
+		RegisterComponent<ParticleWorldComponent>(registry, "ParticleWorld",
+			"How the entity's ParticleEmitter's particles meet the world: collision with terrains, water and a plane (never meshes), bounce, "
+			"sub-emitted particles at each contact and the scene wind. Presentation only, like the emitter.")
+			.Category("Particles")
+			.Version(1)
+			.Requires<ParticleEmitterComponent>()
+			.Field("CollideTerrain", &ParticleWorldComponent::CollideTerrain,
+				"Whether particles reach the surface of every enabled Terrain (its holes let them through).")
+			.Field("CollideWater", &ParticleWorldComponent::CollideWater, "Whether particles reach the surface of the water that holds them.")
+			.Field("CollidePlane", &ParticleWorldComponent::CollidePlane, "Whether particles reach the horizontal plane at PlaneHeight.")
+			.Field("PlaneHeight", &ParticleWorldComponent::PlaneHeight, "The world height of the plane CollidePlane enables, in metres.",
+				{ .Min = -static_cast<double>(MaxParticlePlaneHeight), .Max = static_cast<double>(MaxParticlePlaneHeight), .Unit = "m" })
+			.Field("Response", &ParticleWorldComponent::Response, "Whether a particle that reaches the ground dies or bounces.")
+			.Field("Bounce", &ParticleWorldComponent::Bounce,
+				"The share of a bouncing particle's speed into the ground that it keeps away from it, along the ground's normal.", { .Min = 0.0, .Max = 1.0 })
+			.Field("Friction", &ParticleWorldComponent::Friction,
+				"The share of a bouncing particle's speed along the ground that the contact takes away.", { .Min = 0.0, .Max = 1.0 })
+			.Field("SubEmitter", &ParticleWorldComponent::SubEmitter,
+				"An entity with a ParticleEmitter that spawns SubEmitCount particles at each contact, at the tick after it; null: none.")
+			.Field("SubEmitCount", &ParticleWorldComponent::SubEmitCount, "The particles each contact sub-emits.",
+				{ .Min = static_cast<double>(MinParticleSubEmitCount), .Max = static_cast<double>(MaxParticleSubEmitCount) })
+			.Field("WindInfluence", &ParticleWorldComponent::WindInfluence,
+				"How quickly the scene Wind carries the particles: the share per second of the difference between their horizontal velocity and "
+				"the wind's that they take; 0 ignores the wind.",
+				{ .Min = 0.0, .Max = static_cast<double>(MaxParticleWindInfluence), .Unit = "1/s" });
 	}
 
 }

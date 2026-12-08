@@ -1027,6 +1027,22 @@
 			"TranscriptLine": null
 		},
 		{
+			"Path": "Assets/Heightfields/Weather/Island.heightfield",
+			"XXH64": "fbf37f90aab10eb3",
+			"Method": "terrain.edit",
+			"RequestId": 6,
+			"Client": "batch",
+			"TranscriptLine": null
+		},
+		{
+			"Path": "Assets/Heightfields/Weather/Island.heightfield.meta",
+			"XXH64": "f402795572e21b06",
+			"Method": "asset.create",
+			"RequestId": 1,
+			"Client": "batch",
+			"TranscriptLine": null
+		},
+		{
 			"Path": "Assets/Lighting/Scenes/GoldenProbes/Probes/48ef89721215f626.hdr",
 			"XXH64": "23e5c72c6a14a86c",
 			"Method": "lighting.bake",
@@ -3475,6 +3491,70 @@
 			"TranscriptLine": null
 		},
 		{
+			"Path": "Assets/Materials/GoldenWeather/Rock.material",
+			"XXH64": "ef76bb1b29f33c2c",
+			"Method": "asset.create",
+			"RequestId": 3,
+			"Client": "batch",
+			"TranscriptLine": null
+		},
+		{
+			"Path": "Assets/Materials/GoldenWeather/Rock.material.meta",
+			"XXH64": "385811741282353b",
+			"Method": "asset.create",
+			"RequestId": 3,
+			"Client": "batch",
+			"TranscriptLine": null
+		},
+		{
+			"Path": "Assets/Materials/GoldenWeather/Roof.material",
+			"XXH64": "7ce37ab36f4a3934",
+			"Method": "asset.create",
+			"RequestId": 2,
+			"Client": "batch",
+			"TranscriptLine": null
+		},
+		{
+			"Path": "Assets/Materials/GoldenWeather/Roof.material.meta",
+			"XXH64": "e67431ac13ce80db",
+			"Method": "asset.create",
+			"RequestId": 2,
+			"Client": "batch",
+			"TranscriptLine": null
+		},
+		{
+			"Path": "Assets/Materials/GoldenWeather/Stone.material",
+			"XXH64": "dfe2a6f70f8a35d1",
+			"Method": "asset.create",
+			"RequestId": 1,
+			"Client": "batch",
+			"TranscriptLine": null
+		},
+		{
+			"Path": "Assets/Materials/GoldenWeather/Stone.material.meta",
+			"XXH64": "d366a958459ee4a1",
+			"Method": "asset.create",
+			"RequestId": 1,
+			"Client": "batch",
+			"TranscriptLine": null
+		},
+		{
+			"Path": "Assets/Materials/GoldenWeather/Wood.material",
+			"XXH64": "0b26446887f66313",
+			"Method": "asset.create",
+			"RequestId": 4,
+			"Client": "batch",
+			"TranscriptLine": null
+		},
+		{
+			"Path": "Assets/Materials/GoldenWeather/Wood.material.meta",
+			"XXH64": "223cdfcc39a28f83",
+			"Method": "asset.create",
+			"RequestId": 4,
+			"Client": "batch",
+			"TranscriptLine": null
+		},
+		{
 			"Path": "Assets/Materials/GoldenWind/Bark.material",
 			"XXH64": "16ac064cfbd8e3bd",
 			"Method": "asset.create",
@@ -3791,6 +3871,38 @@
 			"XXH64": "90af279f03a177fc",
 			"Method": "asset.create",
 			"RequestId": 1,
+			"Client": "batch",
+			"TranscriptLine": null
+		},
+		{
+			"Path": "Assets/Materials/Weather/Deck.material",
+			"XXH64": "b09e8dce057047c2",
+			"Method": "asset.create",
+			"RequestId": 2,
+			"Client": "batch",
+			"TranscriptLine": null
+		},
+		{
+			"Path": "Assets/Materials/Weather/Deck.material.meta",
+			"XXH64": "64ab0a26ef6269c2",
+			"Method": "asset.create",
+			"RequestId": 2,
+			"Client": "batch",
+			"TranscriptLine": null
+		},
+		{
+			"Path": "Assets/Materials/Weather/Rock.material",
+			"XXH64": "3ad757247f2bd6a1",
+			"Method": "asset.create",
+			"RequestId": 3,
+			"Client": "batch",
+			"TranscriptLine": null
+		},
+		{
+			"Path": "Assets/Materials/Weather/Rock.material.meta",
+			"XXH64": "4a5fbc74d66f8346",
+			"Method": "asset.create",
+			"RequestId": 3,
 			"Client": "batch",
 			"TranscriptLine": null
 		},
@@ -5204,7 +5316,7 @@
 		},
 		{
 			"Path": "Assets/Scenes/GoldenParticleLook/ParticleLook.scene",
-			"XXH64": "321f1a32b7fa214d",
+			"XXH64": "80ee98572e417c32",
 			"Method": "scene.save",
 			"RequestId": 5,
 			"Client": "batch",
@@ -5220,7 +5332,7 @@
 		},
 		{
 			"Path": "Assets/Scenes/GoldenParticleLook/ParticlesInFog.scene",
-			"XXH64": "9f3bd2fd9f7b606b",
+			"XXH64": "a39fb9501dd68202",
 			"Method": "scene.save",
 			"RequestId": 8,
 			"Client": "batch",
@@ -5747,6 +5859,38 @@
 			"TranscriptLine": null
 		},
 		{
+			"Path": "Assets/Scenes/GoldenWeather/ParticlesLit.scene",
+			"XXH64": "2eff15c1edff8077",
+			"Method": "scene.save",
+			"RequestId": 10,
+			"Client": "batch",
+			"TranscriptLine": null
+		},
+		{
+			"Path": "Assets/Scenes/GoldenWeather/ParticlesLit.scene.meta",
+			"XXH64": "921759b52363a8a9",
+			"Method": "edit.batch",
+			"RequestId": 9,
+			"Client": "batch",
+			"TranscriptLine": null
+		},
+		{
+			"Path": "Assets/Scenes/GoldenWeather/Weather.scene",
+			"XXH64": "6cada866d61dba58",
+			"Method": "scene.save",
+			"RequestId": 7,
+			"Client": "batch",
+			"TranscriptLine": null
+		},
+		{
+			"Path": "Assets/Scenes/GoldenWeather/Weather.scene.meta",
+			"XXH64": "10eebf97abfe0ef9",
+			"Method": "edit.batch",
+			"RequestId": 6,
+			"Client": "batch",
+			"TranscriptLine": null
+		},
+		{
 			"Path": "Assets/Scenes/GoldenWind/Wind.scene",
 			"XXH64": "f842991d8161da62",
 			"Method": "scene.save",
@@ -6068,7 +6212,7 @@
 		},
 		{
 			"Path": "Assets/Scenes/ParticleLook.scene",
-			"XXH64": "4cc14329883ca326",
+			"XXH64": "b904a7585614cffd",
 			"Method": "scene.save",
 			"RequestId": 5,
 			"Client": "batch",
@@ -6623,6 +6767,22 @@
 			"XXH64": "0793f377b3aff5f2",
 			"Method": "edit.batch",
 			"RequestId": 6,
+			"Client": "batch",
+			"TranscriptLine": null
+		},
+		{
+			"Path": "Assets/Scenes/Weather.scene",
+			"XXH64": "4768e1ddd75a3afb",
+			"Method": "scene.save",
+			"RequestId": 7,
+			"Client": "batch",
+			"TranscriptLine": null
+		},
+		{
+			"Path": "Assets/Scenes/Weather.scene.meta",
+			"XXH64": "c53ec430a2a9a148",
+			"Method": "edit.batch",
+			"RequestId": 5,
 			"Client": "batch",
 			"TranscriptLine": null
 		},
@@ -8852,7 +9012,7 @@
 		},
 		{
 			"Path": "Assets/Tests/Api/ParticleLook.test.luau",
-			"XXH64": "bb66b9163d3621d5",
+			"XXH64": "63eac89b72ba08e5",
 			"Method": "script.write",
 			"RequestId": 6,
 			"Client": "batch",
@@ -11363,6 +11523,22 @@
 			"TranscriptLine": null
 		},
 		{
+			"Path": "Assets/Tests/Weather/Weather.test.luau",
+			"XXH64": "48b8f5930b345669",
+			"Method": "script.write",
+			"RequestId": 8,
+			"Client": "batch",
+			"TranscriptLine": null
+		},
+		{
+			"Path": "Assets/Tests/Weather/Weather.test.luau.meta",
+			"XXH64": "cdacfabc65ff39aa",
+			"Method": "script.write",
+			"RequestId": 8,
+			"Client": "batch",
+			"TranscriptLine": null
+		},
+		{
 			"Path": "Assets/Tests/Wind/Wind.test.luau",
 			"XXH64": "1d3eb3a9e39ef91f",
 			"Method": "script.write",
@@ -11988,7 +12164,7 @@
 		},
 		{
 			"Path": "FeatureTest.eproj",
-			"XXH64": "6e67f6d931f95f25",
+			"XXH64": "34bcbddb0344763e",
 			"Method": "project.setSettings",
 			"RequestId": 1,
 			"Client": "batch",

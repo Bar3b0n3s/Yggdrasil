@@ -165,7 +165,10 @@ namespace Engine {
 							  //     emit, right before the extraction that copies the particles; in Play and Simulate, whether
 							  //     or not extraction is enabled; it writes nothing the state hash covers. M59
 							  //     (Docs/Decisions/0080-m59-decals-and-trails.md decision 3C): it also records every Trail's
-							  //     points and drops orphaned decal-set state (Scene/TrailSystem.h), with or without an emitter
+							  //     points and drops orphaned decal-set state (Scene/TrailSystem.h), with or without an emitter;
+							  //     M61 (Docs/Decisions/0082-m61-weather.md decision 3B): the steps run tick-major, with collisions against
+							  //     terrains, water and a plane and sub-emits spawned at the tick after their contact, still writing nothing the
+							  //     state hash covers
 		RenderExtraction      // 4: the game view's snapshot (ExtractRenderSnapshot), unless extraction is disabled
 	};
 

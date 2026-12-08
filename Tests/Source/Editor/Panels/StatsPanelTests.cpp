@@ -327,6 +327,32 @@ namespace Engine {
 			CHECK(Utils::HasStatsTextRow(text, "Decals", "1000 drawn / 24 dropped, 3 materials, 412 trail segments"));
 			CHECK(text.find("Decals", text.find("Terrain")) != std::string::npos);
 		}
+
+		TEST_CASE("StatsPanel: a displayed view shows its weather's drops, splashes and lit particles after its terrain")
+		{
+			// M61 (Docs/Decisions/0082-m61-weather.md decision 3J): the Weather row, after Terrain (phase 11's ledger: after
+			// M59's Decals at the merge).
+			Test::UtilityPanelFixture fixture;
+			fixture.SetHostViews({ StatsViewSummary{
+				.Name = "game",
+				.Available = true,
+				.Frame = "12",
+				.Width = 640,
+				.Height = 360,
+				.PrecipitationDrops = 32768,
+				.PrecipitationSplashes = 2048,
+				.LitParticles = 75 } });
+			fixture.OpenProject();
+			StatsPanel panel;
+			fixture.Draw(panel);
+			fixture.Pump();
+			const std::string text = fixture.Draw(panel);
+			INFO(text);
+			CHECK(Utils::HasStatsTextRow(text, "Weather", "32768 drops / 2048 splashes / 75 lit particles"));
+			CHECK(text.find("Weather", text.find("Terrain")) != std::string::npos);
+			// The landing (phase 11's ledger): after M59's Decals row, which every displayed view shows.
+			CHECK(text.find("Weather", text.find("Decals")) != std::string::npos);
+		}
 	}
 
 }

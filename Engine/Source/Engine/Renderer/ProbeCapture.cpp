@@ -399,6 +399,8 @@ namespace Engine {
 			snapshot.Decals.clear();
 			snapshot.Trails.clear();
 			snapshot.TrailPoints.clear();
+			// M61 (Docs/Decisions/0082-m61-weather.md decision 3D): no precipitation and no wetness, so a bake is dry.
+			snapshot.Weather = {};
 			return snapshot;
 		}
 

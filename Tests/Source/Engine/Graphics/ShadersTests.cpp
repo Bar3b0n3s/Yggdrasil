@@ -26,6 +26,7 @@
 #include "Shared/FogConstants.h"
 #include "Shared/ImGuiConstants.h"
 #include "Shared/MaterialConstants.h"
+#include "Shared/ParticleVertex.h"
 #include "Shared/PlanarReflectionConstants.h"
 #include "Shared/ProbeConstants.h"
 #include "Shared/DepthPyramidConstants.h"
@@ -52,6 +53,7 @@
 #include "Shared/TonemapConstants.h"
 #include "Shared/ViewConstants.h"
 #include "Shared/WaterConstants.h"
+#include "Shared/WeatherConstants.h"
 #include "Shared/WindConstants.h"
 #include "Support/HeadlessGpuFixture.h"
 #include "Support/MatrixConventionProgram.h"
@@ -968,6 +970,67 @@ namespace Engine {
 				},
 				.Program = "Decals",
 				.Entry = "CSClusters",
+			},
+			// M61 (Docs/Decisions/0082-m61-weather.md decision 3F; ADR 0060's phase 11 ledger: after M58's, M60's and M59's at the
+			// merge): the view's weather, b10 of the forward set, and the Precipitation program's push constants.
+			{
+				.Name = "WeatherConstants",
+				.Size = sizeof(WeatherConstants),
+				.Fields = {
+					ENGINE_TEST_SHARED_FIELD(WeatherConstants, OcclusionViewProjection),
+					ENGINE_TEST_SHARED_FIELD(WeatherConstants, OcclusionInverseViewProjection),
+					ENGINE_TEST_SHARED_FIELD(WeatherConstants, FallDirection),
+					ENGINE_TEST_SHARED_FIELD(WeatherConstants, FallSpeed),
+					ENGINE_TEST_SHARED_FIELD(WeatherConstants, BoxMin),
+					ENGINE_TEST_SHARED_FIELD(WeatherConstants, Area),
+					ENGINE_TEST_SHARED_FIELD(WeatherConstants, FallOffset),
+					ENGINE_TEST_SHARED_FIELD(WeatherConstants, DropLength),
+					ENGINE_TEST_SHARED_FIELD(WeatherConstants, CameraFold),
+					ENGINE_TEST_SHARED_FIELD(WeatherConstants, DropWidth),
+					ENGINE_TEST_SHARED_FIELD(WeatherConstants, PreviousFallDelta),
+					ENGINE_TEST_SHARED_FIELD(WeatherConstants, SplashSize),
+					ENGINE_TEST_SHARED_FIELD(WeatherConstants, Color),
+					ENGINE_TEST_SHARED_FIELD(WeatherConstants, DropCount),
+					ENGINE_TEST_SHARED_FIELD(WeatherConstants, SplashCount),
+					ENGINE_TEST_SHARED_FIELD(WeatherConstants, Seed),
+					ENGINE_TEST_SHARED_FIELD(WeatherConstants, Precipitation),
+					ENGINE_TEST_SHARED_FIELD(WeatherConstants, SplashPhase),
+					ENGINE_TEST_SHARED_FIELD(WeatherConstants, SplashCycle),
+					ENGINE_TEST_SHARED_FIELD(WeatherConstants, SwayPhase),
+					ENGINE_TEST_SHARED_FIELD(WeatherConstants, PreviousSwayPhase),
+					ENGINE_TEST_SHARED_FIELD(WeatherConstants, Wetness),
+					ENGINE_TEST_SHARED_FIELD(WeatherConstants, OceanHeight),
+					ENGINE_TEST_SHARED_FIELD(WeatherConstants, Flags),
+					ENGINE_TEST_SHARED_FIELD(WeatherConstants, OcclusionBias),
+				},
+				.Program = "Precipitation",
+				.Entry = "VSMain",
+			},
+			{
+				.Name = "PrecipitationDrawConstants",
+				.Size = sizeof(PrecipitationDrawConstants),
+				.Fields = {
+					ENGINE_TEST_SHARED_FIELD(PrecipitationDrawConstants, Splashes),
+					ENGINE_TEST_SHARED_FIELD(PrecipitationDrawConstants, Velocity),
+					ENGINE_TEST_SHARED_FIELD(PrecipitationDrawConstants, Padding0),
+					ENGINE_TEST_SHARED_FIELD(PrecipitationDrawConstants, Padding1),
+				},
+				.Program = "Precipitation",
+				.Entry = "VSMain",
+			},
+			// M61 (decision 3C): the lit particles' push constants, the Particles program's PARTICLE_LIT permutation.
+			{
+				.Name = "ParticleLitConstants",
+				.Size = sizeof(ParticleLitConstants),
+				.Fields = {
+					ENGINE_TEST_SHARED_FIELD(ParticleLitConstants, Anisotropy),
+					ENGINE_TEST_SHARED_FIELD(ParticleLitConstants, Padding0),
+					ENGINE_TEST_SHARED_FIELD(ParticleLitConstants, Padding1),
+					ENGINE_TEST_SHARED_FIELD(ParticleLitConstants, Padding2),
+				},
+				.Program = "Particles",
+				.Entry = "VSLit",
+				.Permutation = { { .Key = "PARTICLE_LIT", .Value = "1" } },
 			},
 		};
 	}

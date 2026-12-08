@@ -162,6 +162,45 @@ namespace Engine {
 			// and the lower one of cell (7, 6).
 			CHECK(holes == 6 + 3);
 		}
+
+		// M61 (Docs/Decisions/0082-m61-weather.md decision 3B): the ParticleWorld's per-particle sample is the two queries' at
+		// once, bit for bit, holes included, without their per-call validation of the heightfield.
+		TEST_CASE("TerrainGeometry: a validated surface sample is SampleTerrainHeight's and SampleTerrainNormal's, holes included")
+		{
+			const TerrainExtent extent{ .Size = glm::vec2(8.0f, 6.0f), .HeightScale = 4.0f };
+			HeightfieldData field = MakeFlatHeightfield(9, 16384);
+			for (uint32_t index = 0; index < 81; ++index)
+				field.Heights[index] = static_cast<uint16_t>((index * 7919u) % 65536u);
+			field.Holes.assign(81, 0);
+			field.Holes[4 + 9 * 4] = 1;
+			REQUIRE(ValidateHeightfieldData(field).has_value());
+			uint32_t holes = 0;
+			for (float z = -0.5f; z <= 6.5f; z += 0.37f)
+			{
+				for (float x = -0.5f; x <= 8.5f; x += 0.41f)
+				{
+					CAPTURE(x);
+					CAPTURE(z);
+					const glm::vec2 point(x, z);
+					for (const TerrainHoles mode : { TerrainHoles::Respect, TerrainHoles::Ignore })
+					{
+						const std::optional<TerrainSurfaceSample> sample = SampleValidatedTerrainSurface(field, extent, point, mode);
+						const std::optional<float> height = SampleTerrainHeight(field, extent, point, mode);
+						const std::optional<glm::vec3> normal = SampleTerrainNormal(field, extent, point, mode);
+						REQUIRE(sample.has_value() == height.has_value());
+						REQUIRE(sample.has_value() == normal.has_value());
+						if (!sample.has_value())
+						{
+							holes += mode == TerrainHoles::Respect && x >= 0.0f && x <= 8.0f && z >= 0.0f && z <= 6.0f ? 1 : 0;
+							continue;
+						}
+						CHECK(sample->Height == *height);
+						CHECK(sample->Normal == *normal);
+					}
+				}
+			}
+			CHECK(holes > 0);
+		}
 	}
 
 }

@@ -37,7 +37,10 @@
 		"UiRawImage": 1,
 		"Animator": 1,
 		"AnimatorIk": 1,
+		"ParticleEmitter": 1,
+		"ParticleLook": 1,
 		"Trail": 1,
+		"ParticleWorld": 1,
 		"Terrain": 2,
 		"Foliage": 1,
 		"NavAgent": 1,
@@ -45,7 +48,8 @@
 		"Water": 1,
 		"Buoyancy": 1,
 		"Decal": 1,
-		"DecalSet": 1
+		"DecalSet": 1,
+		"Weather": 1
 	},
 	"Entities": [
 		{
@@ -970,6 +974,98 @@
 					"Alignment": "Surface",
 					"SurfaceNormal": [0, 1, 0],
 					"Blend": "Additive"
+				}
+			}
+		},
+		{
+			"ID": "2b00000000000061",
+			"Name": "Spray",
+			"Parent": null,
+			"Active": true,
+			"Tags": [],
+			"Components": {
+				"Transform": {
+					"Translation": [6, 1, -3],
+					"Rotation": [0, 0, 0, 1],
+					"Scale": [1, 1, 1]
+				},
+				"ParticleEmitter": {
+					"Playing": true,
+					"Loop": true,
+					"Duration": 2,
+					"Rate": 40,
+					"Burst": 8,
+					"MaxParticles": 256,
+					"Seed": 11,
+					"Lifetime": [0.5, 1.5],
+					"Speed": [2, 4],
+					"Size": [0.05, 0.2],
+					"Shape": "Cone",
+					"ShapeRadius": 0.25,
+					"ConeAngle": 30,
+					"BoxHalfExtents": [0.5, 0.5, 0.5],
+					"Acceleration": [0, -9.81, 0],
+					"Drag": 0.5,
+					"SimulationSpace": "World",
+					"Texture": null,
+					"Blend": "Alpha",
+					"ColorOverLife": [],
+					"SizeOverLife": []
+				},
+				"ParticleLook": {
+					"SpriteSheet": null,
+					"FirstFrame": 0,
+					"FrameCount": 0,
+					"FrameMode": "OverLife",
+					"FrameCycles": 1,
+					"BlendFrames": false,
+					"StartRotation": [0, 0],
+					"Spin": [0, 0],
+					"Alignment": "Camera",
+					"VelocityStretch": 0.1,
+					"SoftDistance": 0.25,
+					"Intensity": 1.5,
+					"Lighting": "Lit",
+					"Anisotropy": 0.5
+				},
+				"ParticleWorld": {
+					"CollideTerrain": true,
+					"CollideWater": true,
+					"CollidePlane": true,
+					"PlaneHeight": -1,
+					"Response": "Bounce",
+					"Bounce": 0.4,
+					"Friction": 0.3,
+					"SubEmitter": null,
+					"SubEmitCount": 3,
+					"WindInfluence": 1.5
+				}
+			}
+		},
+		{
+			"ID": "2b00000000000062",
+			"Name": "Storm",
+			"Parent": null,
+			"Active": true,
+			"Tags": [],
+			"Components": {
+				"Transform": {
+					"Translation": [0, 0, 0],
+					"Rotation": [0, 0, 0, 1],
+					"Scale": [1, 1, 1]
+				},
+				"Weather": {
+					"Precipitation": "Snow",
+					"Rate": 0.75,
+					"Area": 30,
+					"FallSpeed": 1.5,
+					"DropLength": 0.2,
+					"DropWidth": 0.02,
+					"Color": [0.9, 0.95, 1, 0.5],
+					"Splashes": false,
+					"SplashSize": 0.25,
+					"Wetness": 0.6,
+					"Seed": 7
 				}
 			}
 		}

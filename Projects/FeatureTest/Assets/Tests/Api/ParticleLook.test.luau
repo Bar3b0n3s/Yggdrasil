@@ -1,7 +1,8 @@
 --!strict
--- The ParticleLook component (M33; Docs/Decisions/0048-m33-particle-look.md decisions 1, 2, 7 and 8) in ParticleLook.scene
--- (ParticleLook.jsonl, IdSeed 3001), whose three emitters' looks hold every field off its default and every value of
--- ParticleFrameMode and ParticleAlignment: Test.GetParticleDigest of emitters with a look against digests committed from
+-- The ParticleLook component (M33; Docs/Decisions/0048-m33-particle-look.md decisions 1, 2, 7 and 8; M61's Lighting and
+-- Anisotropy, Docs/Decisions/0082-m61-weather.md decision 3K) in ParticleLook.scene (ParticleLook.jsonl, IdSeed 3001),
+-- whose three emitters' looks hold every field off its default and every value of ParticleFrameMode, ParticleAlignment
+-- and ParticleLighting (the Ring's look is Lit): Test.GetParticleDigest of emitters with a look against digests committed from
 -- the Editor run, so the Release and Dist runs prove the look's second random stream (angles, spins and frames) equal in
 -- every configuration; and every field read and written through the proxy, the look's rules refusing what breaks them. The
 -- suite runs each case on a fresh load of the scene (Isolation "Case"), so a digest depends only on the ticks its case waits.
@@ -46,8 +47,12 @@ return Test.Suite("Api.ParticleLook", function()
 		Test.ExpectNear(Support.RoundTrip(flame, "VelocityStretch", 0.25, 1e-6), 0.1, 1e-6)
 		Test.ExpectNear(Support.RoundTrip(flame, "SoftDistance", 1.25, 1e-6), 0.4, 1e-6)
 		Test.ExpectNear(Support.RoundTrip(flame, "Intensity", 12, 1e-6), 1.5, 1e-6)
+		Test.ExpectEqual(Support.RoundTrip(flame, "Lighting", "Lit"), "Unlit")
+		Test.ExpectNear(Support.RoundTrip(flame, "Anisotropy", 0.5, 1e-6), 0, 1e-6)
 		Test.ExpectEqual(look("Sparks").Alignment, "Velocity", "the sparks stretch along their velocity")
 		Test.ExpectEqual(look("Ring").FrameMode, "Random", "the ring picks a frame per particle")
+		Test.ExpectEqual(look("Ring").Lighting, "Lit", "the ring's discs take the view's lights")
+		Test.ExpectNear(look("Ring").Anisotropy, -0.4, 1e-6, "and scatter them back toward the light")
 
 		Test.Expect(not pcall(function()
 			flame.StartRotation = vector.create(30, -30, 0)
@@ -67,6 +72,12 @@ return Test.Suite("Api.ParticleLook", function()
 		Test.Expect(not pcall(function()
 			(flame :: any).Alignment = "Diagonal"
 		end), "an alignment ParticleAlignment lacks is refused")
+		Test.Expect(not pcall(function()
+			flame.Anisotropy = 0.95
+		end), "an anisotropy beyond 0.9 is refused")
+		Test.Expect(not pcall(function()
+			(flame :: any).Lighting = "Glow"
+		end), "a lighting ParticleLighting lacks is refused")
 		Test.ExpectNear(flame.Intensity, 12, 1e-6, "a refused write leaves the field")
 	end)
 end)

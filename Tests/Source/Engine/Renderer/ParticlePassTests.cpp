@@ -239,6 +239,35 @@ namespace Engine {
 			CHECK(again == plan);
 		}
 
+		// M61 (Docs/Decisions/0082-m61-weather.md decision 3C): an emitter's lighting and anisotropy reach its run, so a Lit
+		// emitter's quads run apart from an Unlit one's of the same texture and blend (two runs, each drawn with its own
+		// pipelines); an anisotropy outside the look's range or not finite is drawn at the range's bound or at 0.
+		TEST_CASE("ParticlePass: a Lit emitter's quads run apart from an Unlit one's")
+		{
+			const std::vector<ParticleItem> particles = { { .Position = glm::vec3(-1.0f, 0.0f, 0.0f), .Size = 0.5f },
+				{ .Position = glm::vec3(1.0f, 0.0f, 0.0f), .Size = 0.5f }, { .Position = glm::vec3(0.0f, 1.0f, 0.0f), .Size = 0.5f },
+				{ .Position = glm::vec3(0.0f, -1.0f, 0.0f), .Size = 0.5f } };
+			const std::vector<ParticleEmitterItem> emitters = {
+				{ .Texture = WhiteParticleTextureHandle, .Blend = RenderParticleBlend::Alpha, .First = 0, .Count = 1, .Entity = UUID(1), .Anisotropy = 0.5f },
+				{ .Texture = WhiteParticleTextureHandle, .Blend = RenderParticleBlend::Alpha, .First = 1, .Count = 1, .Entity = UUID(2), .Lit = true, .Anisotropy = 0.4f },
+				{ .Texture = WhiteParticleTextureHandle, .Blend = RenderParticleBlend::Alpha, .First = 2, .Count = 1, .Entity = UUID(3), .Lit = true, .Anisotropy = 2.0f },
+				{ .Texture = WhiteParticleTextureHandle, .Blend = RenderParticleBlend::Alpha, .First = 3, .Count = 1, .Entity = UUID(4), .Lit = true, .Anisotropy = std::numeric_limits<float>::quiet_NaN() },
+			};
+			ParticlePassPlan plan;
+			const Status planned = PlanParticlePass(emitters, particles, {}, MakeFrontView(), MakeFrontViewProjection(), plan);
+			REQUIRE_MESSAGE(planned.has_value(), planned.error().ToString());
+			REQUIRE(plan.Runs.size() == 4);
+			// An Unlit run takes no anisotropy, whatever its look holds, so Unlit emitters batch as before M61 (the W61.3 review's
+			// finding 5).
+			CHECK_FALSE(plan.Runs[0].Lit);
+			CHECK(plan.Runs[0].Anisotropy == 0.0f);
+			CHECK(plan.Runs[1] == ParticlePassRun{ .Texture = WhiteParticleTextureHandle, .Blend = RenderParticleBlend::Alpha, .First = 1, .Count = 1, .Entity = UUID(2), .Lit = true, .Anisotropy = 0.4f });
+			CHECK(plan.Runs[2].Lit);
+			CHECK(plan.Runs[2].Anisotropy == 0.9f);
+			CHECK(plan.Runs[3].Lit);
+			CHECK(plan.Runs[3].Anisotropy == 0.0f);
+		}
+
 		TEST_CASE("ParticlePass: particles outside the view are culled, and non-finite or empty ones skipped, neither an error")
 		{
 			constexpr float Infinity = std::numeric_limits<float>::infinity();
@@ -1034,6 +1063,80 @@ namespace Engine {
 			CHECK(byte(17, 33, 1) >= 240);
 			CHECK(byte(49, 33, 0) == 255);
 			CHECK(byte(49, 33, 1) == 0);
+		}
+
+		// M61 (Docs/Decisions/0082-m61-weather.md decision 3C): a Lit particle of anisotropy 0.8 lit by a red sun whose light
+		// travels toward the camera (forward scattering) is bright red, far brighter than with the sun behind the camera (back
+		// scattering), and takes none of the other channels; with no light it takes the ambient's colour alone; an Unlit
+		// particle beside it stays white whatever the lights.
+		TEST_CASE("Particles: a lit particle takes its lights' colour through its phase, and with no light only the ambient"
+			* doctest::test_suite(Test::GpuSuite))
+		{
+			Test::HeadlessGpuFixture gpu;
+			ENGINE_REQUIRE_GPU(gpu);
+			Test::SceneRendererIntegrationFixture setup(gpu);
+			setup.Assets().Publish(WhiteParticleTextureHandle, MakeParticleTexture(false));
+			RenderSnapshot snapshot = MakeParticleSnapshot(setup);
+			snapshot.Environment = RenderEnvironment{ .ShowSkybox = false, .FallbackColor = glm::vec3(0.0f) };
+			const std::array<ParticleItem, 1> lit = { ParticleItem{ .Position = glm::vec3(-2.0f, 0.0f, 0.0f), .Size = 2.0f } };
+			const std::array<ParticleItem, 1> unlit = { ParticleItem{ .Position = glm::vec3(2.0f, 0.0f, 0.0f), .Size = 2.0f } };
+			AddEmitter(snapshot, WhiteParticleTextureHandle, RenderParticleBlend::Alpha, lit, UUID(80));
+			snapshot.ParticleEmitters.back().Lit = true;
+			snapshot.ParticleEmitters.back().Anisotropy = 0.8f;
+			AddEmitter(snapshot, WhiteParticleTextureHandle, RenderParticleBlend::Alpha, unlit, UUID(81));
+			// Scene pixel (4, 8) is the lit particle's centre, (12, 8) the unlit one's (view pixels 16 and 48, row 32).
+			const auto sun = [](const glm::vec3& direction)
+			{
+				return LightData{ .Type = RenderLightType::Directional, .Color = glm::vec3(1.0f, 0.0f, 0.0f), .Intensity = 0.5f, .Direction = direction };
+			};
+			snapshot.Lights = { sun(glm::vec3(0.0f, 0.0f, 1.0f)) };
+			const Image forward = setup.Render(snapshot);
+			snapshot.Lights = { sun(glm::vec3(0.0f, 0.0f, -1.0f)) };
+			const Image backward = setup.Render(snapshot);
+			const glm::u8vec4 front = ParticlePixel(forward, 16, 32);
+			const glm::u8vec4 back = ParticlePixel(backward, 16, 32);
+			CHECK(front.r > back.r + 100);
+			CHECK(back.r > 0);
+			CHECK(front.g == 0);
+			CHECK(front.b == 0);
+			CHECK(ParticlePixel(forward, 48, 32) == glm::u8vec4(255, 255, 255, 255));
+			CHECK(ParticlePixel(backward, 48, 32) == glm::u8vec4(255, 255, 255, 255));
+			CHECK(setup.Renderer().GetRenderStats().LitParticles == 1);
+
+			snapshot.Lights.clear();
+			snapshot.Environment.FallbackColor = glm::vec3(0.1f, 0.3f, 0.6f);
+			const glm::u8vec4 ambient = ParticlePixel(setup.Render(snapshot), 16, 32);
+			CHECK(ambient.r > 0);
+			CHECK(ambient.g > ambient.r);
+			CHECK(ambient.b > ambient.g);
+			snapshot.Environment.FallbackColor = glm::vec3(0.0f);
+			CHECK(ParticlePixel(setup.Render(snapshot), 16, 32) == glm::u8vec4(0, 0, 0, 255));
+		}
+
+		// M61 (decision 3C): two Lit particles under a sun casting shadows, a quad over the left one: the left particle, in the
+		// cascade's shadow, is darker than the right one in the sun.
+		TEST_CASE("Particles: a lit particle in a cascade's shadow is darker than one in the sun" * doctest::test_suite(Test::GpuSuite))
+		{
+			Test::HeadlessGpuFixture gpu;
+			ENGINE_REQUIRE_GPU(gpu);
+			Test::SceneRendererIntegrationFixture setup(gpu);
+			setup.Assets().Publish(WhiteParticleTextureHandle, MakeParticleTexture(false));
+			RenderSnapshot snapshot = MakeParticleSnapshot(setup);
+			snapshot.Environment = RenderEnvironment{ .ShowSkybox = false, .FallbackColor = glm::vec3(0.02f) };
+			const std::array<ParticleItem, 2> particles = { ParticleItem{ .Position = glm::vec3(-2.0f, 0.0f, 0.0f), .Size = 2.0f },
+				ParticleItem{ .Position = glm::vec3(2.0f, 0.0f, 0.0f), .Size = 2.0f } };
+			AddEmitter(snapshot, WhiteParticleTextureHandle, RenderParticleBlend::Alpha, particles, UUID(82));
+			snapshot.ParticleEmitters.back().Lit = true;
+			snapshot.Lights = { LightData{ .Type = RenderLightType::Directional, .Intensity = 1.0f, .Direction = glm::vec3(0.0f, -1.0f, 0.0f), .CastShadows = true } };
+			// The blocker: the fixture's quad laid flat 2 m over the left particle, edge-on to the camera.
+			const glm::mat4 blocker = glm::translate(glm::mat4(1.0f), glm::vec3(-2.0f, 2.0f, 0.0f))
+				* glm::rotate(glm::mat4(1.0f), glm::radians(-90.0f), glm::vec3(1.0f, 0.0f, 0.0f)) * glm::scale(glm::mat4(1.0f), glm::vec3(1.5f, 1.5f, 1.0f));
+			snapshot.Meshes.push_back(MeshDrawItem{ .World = blocker, .Mesh = UUID(8910), .Materials = { UUID(8911) }, .CastShadows = true, .Entity = UUID(83) });
+			const Image image = setup.Render(snapshot);
+			const glm::u8vec4 shaded = ParticlePixel(image, 16, 32);
+			const glm::u8vec4 sunlit = ParticlePixel(image, 48, 32);
+			CHECK(static_cast<int>(sunlit.r) > static_cast<int>(shaded.r) + 60);
+			CHECK(sunlit.g == sunlit.r);
 		}
 	}
 

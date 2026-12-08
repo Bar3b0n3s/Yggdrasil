@@ -24,6 +24,7 @@
 #include "Shared/ShadowCasterConstants.h"
 #include "Shared/ShadowConstants.h"
 #include "Shared/ViewConstants.h"
+#include "Shared/WeatherConstants.h"
 #include "Shared/WindConstants.h"
 
 #include <glm/matrix.hpp>
@@ -106,7 +107,8 @@ namespace Engine {
 
 		// The prepass's set 0: the view's constants, the DFG LUT, the two samplers and the push constants, at the registers of
 		// the mesh forward passes' set 0; M59 (Docs/Decisions/0080-m59-decals-and-trails.md decision 3F): and the view's clustered
-		// decals, b9, t23 to t27 and s3.
+		// decals, b9, t23 to t27 and s3; M61 (Docs/Decisions/0082-m61-weather.md decision 3F): and the view's WeatherConstants
+		// (b10) and precipitation occlusion map (t28), which the surface's wetness reads.
 		[[nodiscard]] static nvrhi::BindingLayoutDesc MakeTerrainPrepassViewLayout()
 		{
 			return MakeTerrainSetLayout(0, {
@@ -119,6 +121,8 @@ namespace Engine {
 											   nvrhi::BindingLayoutItem::Texture_SRV(DecalSurfaceRegister),
 											   nvrhi::BindingLayoutItem::Texture_SRV(DecalEmissiveRegister),
 											   nvrhi::BindingLayoutItem::Sampler(DecalSamplerRegister),
+											   nvrhi::BindingLayoutItem::ConstantBuffer(WeatherConstantsRegister),
+											   nvrhi::BindingLayoutItem::Texture_SRV(PrecipitationOcclusionRegister),
 											   nvrhi::BindingLayoutItem::Sampler(LinearClampRegister),
 											   nvrhi::BindingLayoutItem::Sampler(AnisoWrapRegister),
 											   nvrhi::BindingLayoutItem::PushConstants(DrawConstantsSlot, sizeof(TerrainDrawConstants)),
@@ -177,6 +181,7 @@ namespace Engine {
 				.ConstantBuffers = {
 					{ .Set = 0, .Register = ViewConstantsRegister, .ByteSize = sizeof(ViewConstants) },
 					{ .Set = 0, .Register = DecalConstantsRegister, .ByteSize = sizeof(DecalConstants) }, // M59
+					{ .Set = 0, .Register = WeatherConstantsRegister, .ByteSize = sizeof(WeatherConstants) },
 					{ .Set = 1, .Register = TerrainConstantsRegister, .ByteSize = sizeof(TerrainConstants) },
 				},
 			};
@@ -202,6 +207,8 @@ namespace Engine {
 					{ .Set = 0, .Register = WindConstantsRegister, .ByteSize = sizeof(WindConstants) },
 					// M59 (Docs/Decisions/0080-m59-decals-and-trails.md decision 3F): the view's clustered decals.
 					{ .Set = 0, .Register = DecalConstantsRegister, .ByteSize = sizeof(DecalConstants) },
+					// M61 (Docs/Decisions/0082-m61-weather.md decision 3F): the view's weather, which the surface's wetness reads.
+					{ .Set = 0, .Register = WeatherConstantsRegister, .ByteSize = sizeof(WeatherConstants) },
 					{ .Set = 1, .Register = TerrainConstantsRegister, .ByteSize = sizeof(TerrainConstants) },
 				},
 			};
@@ -567,7 +574,8 @@ namespace Engine {
 			const nvrhi::TextureHandle heights = heightfield->Heights;
 			const uint32_t resolution = heightfield->Resolution;
 			// M54 (decision 3E): the chunks' height ranges, for the shadow chunks' boxes.
-			const bool shadows = inputs.Shadows && terrain.CastShadows;
+			// M61 (Docs/Decisions/0082-m61-weather.md decision 3D): every terrain for the precipitation occlusion face.
+			const bool shadows = (inputs.Shadows && terrain.CastShadows) || inputs.PrecipitationOcclusion;
 			const uint64_t heightfieldVersion = heightfield->Version;
 			std::vector<glm::vec2> chunkHeights;
 			if (shadows)
@@ -699,6 +707,7 @@ namespace Engine {
 				return left.Mesh < right.Mesh;
 			});
 			draw.World = terrain.World;
+			draw.CastShadows = terrain.CastShadows; // M61
 			// M54 (decision 3E): every chunk at its shadow level, in view or not, each key's chunks together as the view's; a
 			// chunk whose mesh cannot be made casts nothing this render.
 			if (shadows)

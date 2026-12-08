@@ -108,8 +108,8 @@ namespace Engine {
 	// and salted as its meshes; when `viewScene` or a context scene holds a decal, every scene's mesh, terrain and Foliage
 	// items resolve their ReceiveDecals (the NoDecals tag on their entities in their own scene), a scene without a decal of
 	// its own included. Never its point and spot lights, cameras, texts, UI, sprites, tilemaps, particles, probes, icons or
-	// annotations. A scene that lends its settings gives the view its Environment, PostProcess, Fog, Sky and Wind,
-	// each where `viewScene` has no effectively enabled component of the kind, its directional lights where it has no
+	// annotations. A scene that lends its settings gives the view its Environment, PostProcess, Fog, Sky, Wind and (M61)
+	// Weather, each where `viewScene` has no effectively enabled component of the kind, its directional lights where it has no
 	// DirectionalLight, and its Waters unless it has its own Ocean (an effectively enabled Water whose Shape is Ocean, which
 	// placement leaves out of an island, decision 3D): placed (the lights, the moon and the wind turned, the environment's
 	// rotation turned by the placement's yaw, the fog's base raised by its height), salted and not pickable. The merged static

@@ -58,6 +58,7 @@
 #include "Shared/ShaderLight.h"
 #include "Shared/TerrainConstants.h"
 #include "Shared/ViewConstants.h"
+#include "Shared/WeatherConstants.h"
 #include "Shared/WindConstants.h"
 #include "Common/ClipPlane.slang"
 #include "Common/Shadows.slang"
@@ -103,6 +104,10 @@ Texture2D<float4> PlanarReflections3 : register(t20, space0);
 // M43: the mesh draws' static records and their indices, which the terrain does not read (it shares the forward set).
 StructuredBuffer<InstanceRecord> StaticInstances : register(t21, space0);
 StructuredBuffer<InstanceIndex> InstanceIndices : register(t22, space0);
+// M61 (Docs/Decisions/0082-m61-weather.md decision 3F): the view's weather and its precipitation occlusion map, in the
+// forward set and the prepass's own set 0 alike.
+ConstantBuffer<WeatherConstants> Weather : register(b10, space0);
+Texture2D<float> PrecipitationOcclusion : register(t28, space0);
 SamplerState LinearClamp : register(s0, space0);
 SamplerComparisonState ShadowCompare : register(s1, space0);
 SamplerState AnisoWrap : register(s2, space0);
@@ -142,6 +147,8 @@ Texture2D<uint> Holes : register(t19, space1);
 #include "Common/TerrainSurface.slang"
 // M59: the view's clustered decals of set 0 and ApplyDecals (Docs/Decisions/0080-m59-decals-and-trails.md decision 3F).
 #include "Common/Decals.slang"
+// M61 (Docs/Decisions/0082-m61-weather.md decision 3E): the wetness of the view's Weather, at EvaluateSurface's end.
+#include "Common/Wetness.slang"
 
 struct TerrainVertexInput
 {
@@ -643,6 +650,9 @@ TerrainSurface EvaluateSurface(TerrainVertexOutput input, bool isFrontFace, bool
 		surface.Metallic = decal.Metallic;
 		surface.Emissive = decal.Emissive;
 	}
+	// M61 (Docs/Decisions/0082-m61-weather.md decision 3E): the terrain wets under the view's Weather as a mesh does (a uniform
+	// branch: without one, or at Wetness 0, the surface is the one above).
+	ApplyWetness(surface.BaseColor, surface.PerceptualRoughness, surface.Metallic, surface.GeometricNormal, input.WorldPosition);
 	return surface;
 }
 

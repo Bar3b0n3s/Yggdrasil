@@ -71,6 +71,7 @@
 #include "Engine/Scene/LoadReport.h"
 #include "Engine/Scene/Migrations.h"
 #include "Engine/Scene/NavigationValidation.h"
+#include "Engine/Scene/ParticleWorldValidation.h"
 #include "Engine/Scene/Physics2DValidation.h"
 #include "Engine/Scene/PhysicsComposition.h"
 #include "Engine/Scene/PhysicsJoints.h"
@@ -313,6 +314,10 @@ namespace Engine {
 			// 0060's phase 11 ledger: after M62's NAV_AGENT_INVALID and M60's RENDER_CAMERA_LENS_IGNORED, before M61's
 			// PARTICLE_SUBEMITTER_INVALID), an array of its own (DecalDiagnosticCodes).
 			RenderDecalInvalidCode,
+			// M61 (Scene/ParticleWorldValidation.h, Docs/Decisions/0082-m61-weather.md decision 3H), appended in train order (ADR
+			// 0060's phase 11 ledger: after M62's, M60's and M59's codes, the last), an array of its own
+			// (ParticleWorldDiagnosticCodes).
+			ParticleSubemitterInvalidCode,
 		};
 
 		// The documentation of every code, in ValidatorCodes order (M14, ADR 0022 decision 10): Docs/Reference/Validation.md, the
@@ -329,7 +334,8 @@ namespace Engine {
 				"Several cameras of one scene are Primary, but a scene renders through exactly one.",
 				"Clear Primary on all but one camera; the fix keeps the first Primary camera in scene order." },
 			ValidationCodeInfo{ SceneDuplicateUniqueComponentCode, "Error", false,
-				"A scene file holds more than one component that is unique per scene (Environment, PostProcess, Sky, Fog, Navigation, Wind).",
+				"A scene file holds more than one component that is unique per scene (Environment, PostProcess, Sky, Fog, Navigation, Wind, "
+				"Weather).",
 				"Open the scene with scene.open {repair: true}, which keeps the first in canonical order, then scene.save." },
 			ValidationCodeInfo{ SceneNonCanonicalOrderCode, "Warning", false,
 				"A scene file lists a child entity before its parent, which is not the canonical order.",
@@ -666,8 +672,8 @@ namespace Engine {
 				"inner anchor out.",
 				"Move the anchor into the world scene, or stop naming that scene from a SubScene." },
 			ValidationCodeInfo{ SubSceneSettingsIgnoredCode, "Warning", false,
-				"A scene a SubScene names holds a scene setting its world keeps (Environment, Sky, PostProcess, Fog, Navigation, Wind, an Ocean "
-				"Water), which a placement leaves out, or a primary Camera or AudioListener, which it places as non-primary; one finding per "
+				"A scene a SubScene names holds a scene setting its world keeps (Environment, Sky, PostProcess, Fog, Navigation, Wind, Weather, an "
+				"Ocean Water), which a placement leaves out, or a primary Camera or AudioListener, which it places as non-primary; one finding per "
 				"component.",
 				"Keep it for playing or editing the island alone, or move the setting into the world scene." },
 			ValidationCodeInfo{ NavLinkInvalidCode, "Warning", false,
@@ -730,6 +736,10 @@ namespace Engine {
 				"A Decal or DecalSet has no Material, so it draws nothing; or the scene's decals name more than sixteen materials, and a view "
 				"draws the decals of at most sixteen materials at once, dropping the rest.",
 				"Assign the decal's Material; share materials between decals so a scene names at most sixteen." },
+			ValidationCodeInfo{ ParticleSubemitterInvalidCode, "Warning", false,
+				"A ParticleWorld's SubEmitter names an entity that is not in the scene, holds no ParticleEmitter, or is the ParticleWorld's own "
+				"entity: its contacts sub-emit nothing.",
+				"Set ParticleWorld.SubEmitter to another entity with a ParticleEmitter (the splash), or to null." },
 		};
 
 		// The code documentation lists exactly the codes, in order.
@@ -1457,11 +1467,21 @@ namespace Engine {
 
 		// The sprite checks (M21, Scene/SpriteValidation.h): SPRITE_UNKNOWN_SORTING_LAYER against the project's
 		// SortingLayers.Layers, and SPRITE_FRAME_OUT_OF_RANGE, SPRITE_UNKNOWN_CLIP and M33's PARTICLE_FRAME_OUT_OF_RANGE against
-		// each sheet that loads; none is fixable.
+		// each sheet that loads; then M61's PARTICLE_SUBEMITTER_INVALID (Scene/ParticleWorldValidation.h, beside the particles'
+		// other finding, so CheckScene gains no call); none is fixable.
 		static void CheckSprites(const EditorContext& editor, const CheckedScene& checked, std::vector<CollectedDiagnostic>& diagnostics)
 		{
 			const std::vector<std::string>& layers = editor.GetProject().GetSettings().SortingLayers.Layers;
 			for (SpriteSceneIssue& issue : FindSpriteSceneIssues(*checked.Target, editor.GetEngine().GetAssetManager(), layers))
+			{
+				DiagnosticSite site;
+				site.File = checked.File;
+				site.Entity = FormatOptionalUUID(issue.Entity);
+				site.Component = std::move(issue.Component);
+				site.Field = std::move(issue.Field);
+				diagnostics.push_back(MakeDiagnostic(issue.Code, issue.Severity, std::move(issue.Message), site, std::move(issue.Hint), false));
+			}
+			for (ParticleWorldSceneIssue& issue : FindParticleWorldIssues(*checked.Target))
 			{
 				DiagnosticSite site;
 				site.File = checked.File;

@@ -18,6 +18,8 @@ namespace Engine {
 	inline constexpr float MaxParticleVelocityStretch = 100.0f; // seconds
 	inline constexpr float MaxParticleSoftDistance = 1000.0f;   // metres
 	inline constexpr float MaxParticleIntensity = 1000.0f;
+	// M61 (Docs/Decisions/0082-m61-weather.md decision 3A): the bound of Anisotropy, Henyey-Greenstein's g, either sign.
+	inline constexpr float MaxParticleAnisotropy = 0.9f;
 
 	// Registry enum "ParticleFrameMode": which frame of a ParticleLook's flipbook range a particle shows.
 	enum class ParticleFrameMode : uint8_t
@@ -32,6 +34,14 @@ namespace Engine {
 		Camera,   // a square facing the camera, turned by the particle's angle
 		Velocity, // stretched along the particle's velocity across the view; its angle is not used
 		Flat      // a square in the emitter's local XZ plane (normal +Y), turned about that normal by the particle's angle
+	};
+
+	// Registry enum "ParticleLighting" (M61, Docs/Decisions/0082-m61-weather.md decision 3A): whether a ParticleLook's
+	// particles take the view's lights.
+	enum class ParticleLighting : uint8_t
+	{
+		Unlit, // the texel times the colour, as bright at night as at noon (every look before M61)
+		Lit    // lit at the quad's corners by the view's lights, shadows and ambient light, through Anisotropy's phase
 	};
 
 	// Registry name "ParticleLook", version 1, category Particles (M33; Docs/Decisions/0048-m33-particle-look.md decisions 1 to
@@ -56,6 +66,11 @@ namespace Engine {
 	//   - SoftDistance: above 0, a particle fades over that view-depth distance as it nears the surface behind it instead of
 	//     being cut where it meets it.
 	//   - Intensity: multiplies the colour's RGB (not its alpha), so a particle can be brighter than white and bloom.
+	//   - Lighting and Anisotropy (M61, Docs/Decisions/0082-m61-weather.md decision 3C), appended at version 1 with no
+	//     migration (a look written before reads them at their defaults): Lit shades each particle at its quad's corners by the
+	//     view's clustered lights, the sun's cascades and the spot and point shadows, each through Henyey-Greenstein's phase of
+	//     Anisotropy between the light and the eye (positive scatters toward the eye: backlit spray glows), plus the ambient
+	//     light, without a normal; Unlit, the default, draws as before, so the rule above holds for both fields.
 	struct ParticleLookComponent
 	{
 		TypedAssetHandle<AssetType::SpriteSheet> SpriteSheet{}; // null: the emitter's Texture, drawn whole
@@ -67,9 +82,11 @@ namespace Engine {
 		glm::vec2 StartRotation{ 0.0f }; // degrees, each in [-MaxParticleStartRotation, MaxParticleStartRotation], x <= y
 		glm::vec2 Spin{ 0.0f };          // degrees per second, each in [-MaxParticleSpin, MaxParticleSpin], x <= y
 		ParticleAlignment Alignment = ParticleAlignment::Camera;
-		float VelocityStretch = 0.1f; // seconds, [0, MaxParticleVelocityStretch]
-		float SoftDistance = 0.0f;    // metres, [0, MaxParticleSoftDistance]; 0: a hard cut
-		float Intensity = 1.0f;       // [0, MaxParticleIntensity]
+		float VelocityStretch = 0.1f;                        // seconds, [0, MaxParticleVelocityStretch]
+		float SoftDistance = 0.0f;                           // metres, [0, MaxParticleSoftDistance]; 0: a hard cut
+		float Intensity = 1.0f;                              // [0, MaxParticleIntensity]
+		ParticleLighting Lighting = ParticleLighting::Unlit; // M61
+		float Anisotropy = 0.0f;                             // M61: [-MaxParticleAnisotropy, MaxParticleAnisotropy]
 	};
 
 }

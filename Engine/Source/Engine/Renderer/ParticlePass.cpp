@@ -6,11 +6,20 @@
 #include "Engine/Graphics/CommandListRecording.h"
 #include "Engine/Graphics/GraphicsDevice.h"
 #include "Engine/Renderer/GpuResourceCache.h"
+#include "Engine/Renderer/Private/ForwardPipelines.h"
 #include "Engine/Renderer/RenderStats.h"
 #include "Engine/Renderer/SceneTargetFormats.h"
+#include "Shared/DrawConstants.h"
+#include "Shared/EnvironmentConstants.h"
 #include "Shared/FogConstants.h"
+#include "Shared/LightClusterConstants.h"
 #include "Shared/ParticleVertex.h"
+#include "Shared/PlanarReflectionConstants.h"
+#include "Shared/ProbeConstants.h"
+#include "Shared/ShadowConstants.h"
 #include "Shared/ViewConstants.h"
+#include "Shared/WeatherConstants.h"
+#include "Shared/WindConstants.h"
 
 #include <algorithm>
 #include <array>
@@ -38,11 +47,18 @@ namespace Engine {
 	namespace Utils {
 
 		constexpr std::string_view ParticlesProgram = "Particles";
-		// Indices of the three pipelines (GetLayoutDescriptions' order).
+		// Indices of the five pipelines (GetLayoutDescriptions' order); M61 (Docs/Decisions/0082-m61-weather.md decision 3C):
+		// the lit two after M33's three.
 		constexpr size_t ParticlesAlphaPipeline = 0;
 		constexpr size_t ParticlesAdditivePipeline = 1;
 		constexpr size_t ParticlesVelocityPipeline = 2;
-		static_assert(ParticlesVelocityPipeline + 1 == ParticlePass::PipelineCount);
+		constexpr size_t ParticlesAlphaLitPipeline = 3;
+		constexpr size_t ParticlesAdditiveLitPipeline = 4;
+		static_assert(ParticlesAdditiveLitPipeline + 1 == ParticlePass::PipelineCount);
+		static_assert(sizeof(ParticleLitConstants) == sizeof(DrawConstants), "the lit particles' push constants take the forward set's range");
+		constexpr std::string_view ParticleLitDefine = "PARTICLE_LIT";
+		// The largest anisotropy a lit run draws with (ParticleLook's range), against a snapshot built outside it.
+		constexpr float MaxParticleAnisotropy = 0.9f;
 		constexpr uint32_t ParticleVerticesPerQuad = 4;
 		constexpr uint32_t ParticleIndicesPerQuad = 6;
 		constexpr std::array<uint32_t, ParticleIndicesPerQuad> ParticleCornerIndices = { 0, 1, 2, 0, 2, 3 };
@@ -196,7 +212,46 @@ namespace Engine {
 		// Whether the pipeline blends additively.
 		static bool IsAdditivePipeline(size_t pipeline)
 		{
-			return pipeline == ParticlesAdditivePipeline;
+			return pipeline == ParticlesAdditivePipeline || pipeline == ParticlesAdditiveLitPipeline;
+		}
+
+		[[nodiscard]] static std::vector<ShaderDefine> MakeParticlePermutation(bool lit)
+		{
+			return { { .Key = std::string(ParticleLitDefine), .Value = lit ? "1" : "0" } };
+		}
+
+		// M61 (decision 3C): a lit pipeline's description, the PARTICLE_LIT permutation: set 0 the forward view layout, set 1 the
+		// texture (t0), its sampler (s0) and SceneDepth (t1).
+		static PipelineLayoutDescription MakeLitParticleDescription(std::string name, std::string fragmentEntry)
+		{
+			nvrhi::BindingLayoutDesc layout;
+			layout.visibility = nvrhi::ShaderType::All;
+			layout.registerSpace = 1;
+			layout.registerSpaceIsDescriptorSet = true;
+			layout.bindings = {
+				nvrhi::BindingLayoutItem::Texture_SRV(ParticleTextureSlot),
+				nvrhi::BindingLayoutItem::Texture_SRV(ParticleSceneDepthSlot),
+				nvrhi::BindingLayoutItem::Sampler(ParticleSamplerSlot),
+			};
+			return {
+				.Name = std::move(name),
+				.Program = std::string(ParticlesProgram),
+				.Entries = { "VSLit", std::move(fragmentEntry) },
+				.Permutation = MakeParticlePermutation(true),
+				.BindingLayouts = { GetForwardViewLayout(), layout },
+				.StorageImages = {},
+				.ConstantBuffers = {
+					{ .Set = 0, .Register = ViewConstantsRegister, .ByteSize = sizeof(ViewConstants) },
+					{ .Set = 0, .Register = EnvironmentConstantsRegister, .ByteSize = sizeof(EnvironmentConstants) },
+					{ .Set = 0, .Register = ShadowConstantsRegister, .ByteSize = sizeof(ShadowConstants) },
+					{ .Set = 0, .Register = LightClusterConstantsRegister, .ByteSize = sizeof(LightClusterConstants) },
+					{ .Set = 0, .Register = ProbeConstantsRegister, .ByteSize = sizeof(ProbeConstants) },
+					{ .Set = 0, .Register = FogConstantsRegister, .ByteSize = sizeof(FogConstants) },
+					{ .Set = 0, .Register = PlanarReflectionConstantsRegister, .ByteSize = sizeof(PlanarReflectionConstants) },
+					{ .Set = 0, .Register = WindConstantsRegister, .ByteSize = sizeof(WindConstants) },
+					{ .Set = 0, .Register = WeatherConstantsRegister, .ByteSize = sizeof(WeatherConstants) },
+				},
+			};
 		}
 
 		static PipelineLayoutDescription MakeParticleDescription(std::string name, std::string fragmentEntry)
@@ -216,7 +271,7 @@ namespace Engine {
 				.Name = std::move(name),
 				.Program = std::string(ParticlesProgram),
 				.Entries = { "VSMain", std::move(fragmentEntry) },
-				.Permutation = {},
+				.Permutation = MakeParticlePermutation(false),
 				.BindingLayouts = { layout },
 				.StorageImages = {},
 				.ConstantBuffers = { { .Set = 0, .Register = ParticleViewConstantsSlot, .ByteSize = sizeof(ViewConstants) },
@@ -227,7 +282,8 @@ namespace Engine {
 		static std::vector<PipelineLayoutDescription> MakeParticleDescriptions()
 		{
 			return { MakeParticleDescription("ParticlesAlpha", "PSColor"), MakeParticleDescription("ParticlesAdditive", "PSAdditive"),
-				MakeParticleDescription("ParticlesVelocity", "PSVelocity") };
+				MakeParticleDescription("ParticlesVelocity", "PSVelocity"), MakeLitParticleDescription("ParticlesAlphaLit", "PSColor"),
+				MakeLitParticleDescription("ParticlesAdditiveLit", "PSAdditive") };
 		}
 
 		static std::vector<nvrhi::VertexAttributeDesc> MakeParticleVertexAttributes()
@@ -269,7 +325,7 @@ namespace Engine {
 					.setDestBlendAlpha(nvrhi::BlendFactor::One)
 					.setBlendOpAlpha(nvrhi::BlendOp::Add);
 			}
-			else if (pipeline == ParticlesAlphaPipeline)
+			else if (pipeline == ParticlesAlphaPipeline || pipeline == ParticlesAlphaLitPipeline)
 			{
 				blend.enableBlend()
 					.setSrcBlend(nvrhi::BlendFactor::SrcAlpha)
@@ -297,6 +353,9 @@ namespace Engine {
 			uint32_t FirstQuad = 0;
 			uint32_t QuadCount = 0;
 			bool Wrap = false; // M59: the run's ParticlePassRun::Wrap
+			// M61 (decision 3C): drawn lit, with the run's anisotropy (a lit run without the view's forward set draws unlit).
+			bool Lit = false;
+			float Anisotropy = 0.0f;
 		};
 
 	}
@@ -419,7 +478,15 @@ namespace Engine {
 				continue;
 			const AssetHandle texture = flipbook != nullptr ? flipbook->Texture
 															: (emitter.Texture.IsValid() ? emitter.Texture : BuiltinAssetHandles::ParticleTexture);
-			plan.Runs.push_back(ParticlePassRun{ .Texture = texture, .Blend = emitter.Blend, .First = first, .Count = count, .Entity = emitter.Entity });
+			plan.Runs.push_back(ParticlePassRun{ .Texture = texture,
+				.Blend = emitter.Blend,
+				.First = first,
+				.Count = count,
+				.Entity = emitter.Entity,
+				.Lit = emitter.Lit,
+				.Anisotropy = emitter.Lit && std::isfinite(emitter.Anisotropy)
+					? std::clamp(emitter.Anisotropy, -Utils::MaxParticleAnisotropy, Utils::MaxParticleAnisotropy)
+					: 0.0f });
 		}
 		return firstError;
 	}
@@ -428,6 +495,7 @@ namespace Engine {
 	{
 		GraphicsDevice* Device = nullptr; // documented back-reference
 		std::array<GraphicsPipeline, PipelineCount> Pipelines{};
+		nvrhi::BindingLayoutHandle LitLayout{};         // M61: the lit pipelines' set 1
 		std::array<nvrhi::SamplerHandle, 2> Samplers{}; // QuadSampler's values
 		// M59: QuadSampler's values again, each wrapping v, for the runs with Wrap (a Tile trail's).
 		std::array<nvrhi::SamplerHandle, 2> WrapSamplers{};
@@ -445,19 +513,26 @@ namespace Engine {
 
 	ParticlePass::~ParticlePass() = default;
 
-	Result<Scope<ParticlePass>> ParticlePass::Create(GraphicsDevice& device, PipelineFactory& pipelines)
+	Result<Scope<ParticlePass>> ParticlePass::Create(GraphicsDevice& device, PipelineFactory& pipelines, nvrhi::IBindingLayout& forwardViewLayout)
 	{
 		Scope<ParticlePass> pass = CreateScope<ParticlePass>(ConstructionKey());
 		State& state = *pass->m_State;
 		state.Device = &device;
 		std::vector<PipelineLayoutDescription> descriptions = Utils::MakeParticleDescriptions();
-		// The three pipelines share one binding layout, so one binding set per texture serves every draw of a view.
+		// The three unlit pipelines share one binding layout, so one binding set per texture serves every draw of a view; the
+		// two lit ones (M61) the forward view layout and a set 1 of their own.
 		ENGINE_TRY_ASSIGN(const std::vector<nvrhi::BindingLayoutHandle> sharedLayouts,
 			WithContext(pipelines.CreateBindingLayouts(descriptions[Utils::ParticlesAlphaPipeline]), "while creating the particle pipelines"));
+		ENGINE_TRY_ASSIGN(const std::vector<nvrhi::BindingLayoutHandle> litLayouts,
+			WithContext(pipelines.CreateBindingLayouts(descriptions[Utils::ParticlesAlphaLitPipeline]), "while creating the particle pipelines"));
+		state.LitLayout = litLayouts[1];
+		const std::vector<nvrhi::BindingLayoutHandle> litSharedLayouts = { nvrhi::BindingLayoutHandle(&forwardViewLayout), state.LitLayout };
 		for (size_t index = 0; index < descriptions.size(); ++index)
 		{
+			const bool lit = index == Utils::ParticlesAlphaLitPipeline || index == Utils::ParticlesAdditiveLitPipeline;
 			ENGINE_TRY_ASSIGN(state.Pipelines[index],
-				WithContext(pipelines.CreateGraphicsPipeline(Utils::MakeParticleSpecification(std::move(descriptions[index]), index, sharedLayouts)),
+				WithContext(pipelines.CreateGraphicsPipeline(
+								Utils::MakeParticleSpecification(std::move(descriptions[index]), index, lit ? litSharedLayouts : sharedLayouts)),
 					"while creating the particle pipelines"));
 		}
 		ENGINE_TRY_ASSIGN(state.Samplers[static_cast<size_t>(QuadSampler::Point)],
@@ -569,6 +644,7 @@ namespace Engine {
 			nvrhi::ITexture* texture = resolveTexture(run.Texture);
 			if (texture == nullptr)
 				continue;
+			const bool lit = run.Lit && inputs.ForwardSet != nullptr;
 			for (const ParticlePassQuad& quad : std::span<const ParticlePassQuad>(plan.Quads).subspan(run.First, run.Count))
 			{
 				const std::array<glm::vec2, 4> texCoords = {
@@ -595,10 +671,10 @@ namespace Engine {
 				}
 				const auto index = static_cast<uint32_t>(state.Staging.size() / Utils::ParticleVerticesPerQuad) - 1;
 				if (!batches.empty() && batches.back().Texture == texture && batches.back().Blend == run.Blend && batches.back().Wrap == run.Wrap
-					&& index % MaxQuadsPerBatch != 0)
+					&& batches.back().Lit == lit && batches.back().Anisotropy == run.Anisotropy && index % MaxQuadsPerBatch != 0)
 					++batches.back().QuadCount;
 				else
-					batches.push_back({ .Texture = texture, .Blend = run.Blend, .FirstQuad = index, .QuadCount = 1, .Wrap = run.Wrap });
+					batches.push_back({ .Texture = texture, .Blend = run.Blend, .FirstQuad = index, .QuadCount = 1, .Wrap = run.Wrap, .Lit = lit, .Anisotropy = run.Anisotropy });
 			}
 		}
 		const size_t quadTotal = state.Staging.size() / Utils::ParticleVerticesPerQuad;
@@ -613,9 +689,31 @@ namespace Engine {
 			nvrhi::ISampler* wrapSampler = state.WrapSamplers[std::min(samplerIndex, state.WrapSamplers.size() - 1)].Get();
 			std::vector<nvrhi::IBindingSet*> sets;
 			sets.reserve(batches.size());
+			// M61: a lit batch's set 1 (the texture, SceneDepth and the sampler, M59's wrapping variant for a Wrap run, as the
+			// unlit set's), null for an unlit one.
+			std::vector<nvrhi::IBindingSet*> litSets(batches.size(), nullptr);
 			Status prepared{};
+			for (size_t index = 0; index < batches.size() && prepared; ++index)
+			{
+				const ParticleBatch& batch = batches[index];
+				if (!batch.Lit)
+					continue;
+				nvrhi::BindingSetDesc desc;
+				desc.bindings = {
+					nvrhi::BindingSetItem::Texture_SRV(Utils::ParticleTextureSlot, batch.Texture),
+					nvrhi::BindingSetItem::Texture_SRV(Utils::ParticleSceneDepthSlot, inputs.SceneDepth),
+					nvrhi::BindingSetItem::Sampler(Utils::ParticleSamplerSlot, batch.Wrap ? wrapSampler : sampler),
+				};
+				Result<nvrhi::IBindingSet*> set = WithContext(bindings.GetOrCreate(*state.Device, desc, *state.LitLayout), "while recording the lit particles");
+				if (set)
+					litSets[index] = *set;
+				else
+					prepared = std::unexpected(set.error());
+			}
 			for (const ParticleBatch& batch : batches)
 			{
+				if (!prepared)
+					break;
 				nvrhi::BindingSetDesc desc;
 				desc.bindings = {
 					nvrhi::BindingSetItem::ConstantBuffer(Utils::ParticleViewConstantsSlot, inputs.ViewConstants),
@@ -665,21 +763,36 @@ namespace Engine {
 				graphics.addVertexBuffer(nvrhi::VertexBufferBinding().setBuffer(state.Vertices).setSlot(0).setOffset(0));
 				graphics.setIndexBuffer(nvrhi::IndexBufferBinding().setBuffer(state.Indices).setFormat(nvrhi::Format::R32_UINT).setOffset(0));
 				// Draws batches [begin, end) of the current chunk (starting at quad `chunkStart`) with `pipelineOf` into
-				// `framebuffer`, setting the graphics state at the first draw and wherever the pipeline or the set changes.
+				// `framebuffer`, setting the graphics state at the first draw and wherever the pipeline or the sets change. M61: a lit
+				// pipeline binds the view's forward set and the batch's set 1, and pushes the batch's anisotropy before each draw.
 				const auto drawBatches = [&](size_t begin, size_t end, size_t chunkStart, nvrhi::IFramebuffer* framebuffer, auto pipelineOf)
 				{
 					bool stateSet = false;
 					for (size_t index = begin; index < end; ++index)
 					{
 						const ParticleBatch& batch = batches[index];
-						nvrhi::IGraphicsPipeline* pipeline = state.Pipelines[pipelineOf(batch)].Pipeline.Get();
-						if (!stateSet || graphics.pipeline != pipeline || graphics.bindings[0] != sets[index])
+						const size_t pipelineIndex = pipelineOf(batch);
+						const bool lit = pipelineIndex == Utils::ParticlesAlphaLitPipeline || pipelineIndex == Utils::ParticlesAdditiveLitPipeline;
+						nvrhi::IGraphicsPipeline* pipeline = state.Pipelines[pipelineIndex].Pipeline.Get();
+						nvrhi::IBindingSet* first = lit ? inputs.ForwardSet : sets[index];
+						nvrhi::IBindingSet* second = lit ? litSets[index] : nullptr;
+						const bool setsChanged = graphics.bindings.size() != (lit ? 2U : 1U) || graphics.bindings[0] != first
+							|| (lit && graphics.bindings[1] != second);
+						if (!stateSet || graphics.pipeline != pipeline || setsChanged)
 						{
 							stateSet = true;
 							graphics.pipeline = pipeline;
 							graphics.framebuffer = framebuffer;
-							graphics.bindings[0] = sets[index];
+							graphics.bindings.resize(lit ? 2U : 1U);
+							graphics.bindings[0] = first;
+							if (lit)
+								graphics.bindings[1] = second;
 							commandList.setGraphicsState(graphics);
+						}
+						if (lit)
+						{
+							const ParticleLitConstants push{ .Anisotropy = batch.Anisotropy };
+							commandList.setPushConstants(&push, sizeof(push));
 						}
 						const auto firstInChunk = static_cast<uint32_t>(batch.FirstQuad - chunkStart);
 						commandList.drawIndexed(nvrhi::DrawArguments()
@@ -700,6 +813,8 @@ namespace Engine {
 						++last;
 					drawBatches(first, last, chunkStart, inputs.ColorFramebuffer, [](const ParticleBatch& batch)
 					{
+						if (batch.Lit)
+							return batch.Blend == RenderParticleBlend::Additive ? Utils::ParticlesAdditiveLitPipeline : Utils::ParticlesAlphaLitPipeline;
 						return batch.Blend == RenderParticleBlend::Additive ? Utils::ParticlesAdditivePipeline : Utils::ParticlesAlphaPipeline;
 					});
 					if (inputs.VelocityFramebuffer != nullptr)

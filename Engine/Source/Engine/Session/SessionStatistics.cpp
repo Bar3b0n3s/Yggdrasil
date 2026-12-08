@@ -25,7 +25,10 @@ namespace Engine {
 		const Physics2DSystem* physics2D = session.GetPhysics2D();
 		result.ActiveBodies = session.GetPhysics().GetStats().ActiveBodyCount + (physics2D != nullptr ? physics2D->GetStats().ActiveBodyCount : 0);
 		if (const ParticleSystem* particles = session.GetParticles(); particles != nullptr)
+		{
 			result.Particles = particles->GetStats().Particles;
+			result.ParticleCollisions = particles->GetStats().Collisions; // M61
+		}
 		// M43: the last tick's work (its static cell rebuilds those of its own frame phase, never an editor view's) and the
 		// static set of the scene's last extraction.
 		const auto clamp = [](uint64_t value)

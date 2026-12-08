@@ -51,6 +51,8 @@ namespace Engine {
 				.Shown = static_cast<uint32_t>(std::min<uint64_t>(photos.Shown, std::numeric_limits<uint32_t>::max())),
 				.ShownBytes = ToStatsTelemetry(static_cast<double>(photos.ShownBytes)),
 				.LastCaptureMilliseconds = ToStatsTelemetry(photos.LastCaptureMilliseconds) };
+			// M61: the last Particles phase's ParticleWorld contacts.
+			result.ParticleCollisions = counters.ParticleCollisions;
 		}
 		if (const PlaySession* session = context.GetPlaySession(); session != nullptr && session->GetScripts() != nullptr)
 		{
@@ -149,6 +151,9 @@ namespace Engine {
 		result.DroppedDecals = stats.DroppedDecals;
 		result.DecalMaterials = stats.DecalMaterials;
 		result.TrailSegments = stats.TrailSegments;
+		result.PrecipitationDrops = stats.PrecipitationDrops; // M61 (decision 3J)
+		result.PrecipitationSplashes = stats.PrecipitationSplashes;
+		result.LitParticles = stats.LitParticles;
 		for (const RenderPassStats& pass : stats.Passes)
 		{
 			const bool available = stats.GpuAvailable && pass.GpuAvailable;
@@ -321,7 +326,17 @@ namespace Engine {
 				"Decal material layers the view's drawn decals use, at most 16.")
 			.Field("trailSegments", &StatsViewSummary::TrailSegments,
 				"Trail segments the view's Particles row drew: one between each two adjacent points of a Trail its camera's layers "
-				"keep, inside the view.");
+				"keep, inside the view.")
+			.Field("precipitationDrops", &StatsViewSummary::PrecipitationDrops,
+				"Rain or snow drops the view's Precipitation row drew: round(Rate x 65,536) of a Weather with drops in a Lit view with a "
+				"camera outside the wireframe, those under a roof or below the Ocean's base included (they draw nothing); 0 in a view that "
+				"draws none (mirror and texture views, probe captures, the data views).")
+			.Field("precipitationSplashes", &StatsViewSummary::PrecipitationSplashes,
+				"Splash slots the view's Precipitation row drew: round(Rate x 4,096) of a Rain Weather with Splashes, those over no "
+				"surface of the occlusion map included (they draw nothing); 0 otherwise.")
+			.Field("litParticles", &StatsViewSummary::LitParticles,
+				"Particles the view's Particles row drew lit: those of emitters whose ParticleLook has Lighting Lit, shaded at their quads' "
+				"corners by the view's lights and ambient; 0 without one.");
 		registry.Struct<StatsPhotos>("StatsPhotos", "The play session's photo album (Photos): its waiting photos, its shown images and its last capture.")
 			.Field("pending", &StatsPhotos::Pending, "Photos waiting to be captured or written.")
 			.Field("shown", &StatsPhotos::Shown, "Photo images the album keeps to show in UI (at most 64).")
@@ -380,7 +395,10 @@ namespace Engine {
 			.Field("subSceneEntities", &StatsGetResult::SubSceneEntities,
 				"Entities the loaded islands' placements created, counted at each placement (Application.GetStats' SubSceneEntities); 0 "
 				"without a session.")
-			.Field("photos", &StatsGetResult::Photos, "The play session's photos (Photos.Take, UiRawImage:SetPresentationImage); zeros without a session.");
+			.Field("photos", &StatsGetResult::Photos, "The play session's photos (Photos.Take, UiRawImage:SetPresentationImage); zeros without a session.")
+			.Field("particleCollisions", &StatsGetResult::ParticleCollisions,
+				"Particles that reached the ground of their emitter's ParticleWorld (a terrain, the water or its plane) in the play session's "
+				"last Particles phase; 0 without a session.");
 	}
 
 	void RegisterStatsMethods(MethodRegistry& methods)

@@ -237,6 +237,10 @@
 					"Stage": "vertex"
 				},
 				{
+					"Name": "VSLit",
+					"Stage": "vertex"
+				},
+				{
 					"Name": "PSColor",
 					"Stage": "fragment"
 				},
@@ -248,7 +252,13 @@
 					"Name": "PSVelocity",
 					"Stage": "fragment"
 				}
-			]
+			],
+			"Permutations": {
+				"PARTICLE_LIT": [
+					"0",
+					"1"
+				]
+			}
 		},
 		{
 			"Name": "PlanarReflection",
@@ -257,6 +267,24 @@
 				{
 					"Name": "CSDownsample",
 					"Stage": "compute"
+				}
+			]
+		},
+		{
+			"Name": "Precipitation",
+			"File": "Passes/Precipitation.slang",
+			"Entries": [
+				{
+					"Name": "VSMain",
+					"Stage": "vertex"
+				},
+				{
+					"Name": "PSColor",
+					"Stage": "fragment"
+				},
+				{
+					"Name": "PSVelocity",
+					"Stage": "fragment"
 				}
 			]
 		},

@@ -41,7 +41,19 @@ inline constexpr float ParticleVelocityAlpha = 0.5f;
 		Float2 Params;
 	};
 
+	// M61 (Docs/Decisions/0082-m61-weather.md decision 3C): the push constants of the Particles program's PARTICLE_LIT
+	// permutation (the ParticlesAlphaLit and ParticlesAdditiveLit pipelines), at the forward set's DrawConstants range: the
+	// run's ParticleLook Anisotropy, Henyey-Greenstein's g toward the eye (Common/ParticleLighting.slang).
+	struct ParticleLitConstants
+	{
+		float Anisotropy = 0.0f;
+		uint32_t Padding0 = 0;
+		uint32_t Padding1 = 0;
+		uint32_t Padding2 = 0;
+	};
+
 #if !defined(ENGINE_SHADER)
+	static_assert(sizeof(ParticleLitConstants) == 16, "ParticleLitConstants take the forward set's 16-byte push-constant range");
 	static_assert(sizeof(ParticleVertex) == 64, "ParticleVertex must match its 64-byte vertex layout");
 	static_assert(offsetof(ParticleVertex, Position) == 0 && offsetof(ParticleVertex, PreviousPosition) == 12 && offsetof(ParticleVertex, Color) == 24
 			&& offsetof(ParticleVertex, TexCoords) == 40 && offsetof(ParticleVertex, Params) == 56,

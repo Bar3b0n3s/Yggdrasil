@@ -34,6 +34,7 @@ namespace Engine {
 		RegisterWindComponents(registry);
 		RegisterWaterComponents(registry);
 		RegisterDecalsComponents(registry);
+		RegisterWeatherComponents(registry);
 
 		// The startup check of §5.4: every listed type is registered, in list order and nothing else, so the registration
 		// order (the canonical component order of files) is exactly BuiltinComponents. A mismatch would reorder or drop

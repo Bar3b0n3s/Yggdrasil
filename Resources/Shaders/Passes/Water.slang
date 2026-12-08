@@ -40,6 +40,7 @@
 #include "Shared/ShaderLight.h"
 #include "Shared/ViewConstants.h"
 #include "Shared/WaterConstants.h"
+#include "Shared/WeatherConstants.h"
 #include "Shared/WindConstants.h"
 #include "Common/Shadows.slang"
 
@@ -80,6 +81,9 @@ Texture2D<float4> PlanarReflections3 : register(t20, space0);
 StructuredBuffer<InstanceRecord> StaticInstances : register(t21, space0);
 StructuredBuffer<InstanceIndex> InstanceIndices : register(t22, space0);
 ConstantBuffer<WindConstants> Wind : register(b8, space0);
+// M61's weather (Docs/Decisions/0082-m61-weather.md decision 3F): the forward set's, unread (the water stays dry).
+ConstantBuffer<WeatherConstants> Weather : register(b10, space0);
+Texture2D<float> PrecipitationOcclusion : register(t28, space0);
 SamplerState LinearClamp : register(s0, space0);
 SamplerComparisonState ShadowCompare : register(s1, space0);
 SamplerState AnisoWrap : register(s2, space0);

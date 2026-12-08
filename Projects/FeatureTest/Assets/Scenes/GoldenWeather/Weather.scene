@@ -1,0 +1,330 @@
+{
+	"Format": "Scene",
+	"Version": 1,
+	"Name": "Weather",
+	"Seed": 0,
+	"ComponentVersions": {
+		"Transform": 1,
+		"MeshRenderer": 1,
+		"Camera": 1,
+		"DirectionalLight": 1,
+		"SpotLight": 1,
+		"Environment": 1,
+		"PostProcess": 2,
+		"Weather": 1
+	},
+	"Entities": [
+		{
+			"ID": "182abe98e7fab177",
+			"Name": "Rendering",
+			"Parent": null,
+			"Active": true,
+			"Tags": [],
+			"Components": {
+				"Transform": {
+					"Translation": [0, 0, 0],
+					"Rotation": [0, 0, 0, 1],
+					"Scale": [1, 1, 1]
+				},
+				"Environment": {
+					"Environment": null,
+					"Intensity": 1,
+					"Rotation": 0,
+					"ShowSkybox": true,
+					"SkyboxBlur": 0,
+					"FallbackColor": [0.03, 0.04, 0.06]
+				},
+				"PostProcess": {
+					"ExposureEV": 0,
+					"ExposureMode": "Manual",
+					"AutoExposureMinEV": -6,
+					"AutoExposureMaxEV": 12,
+					"AutoExposureSpeedUp": 3,
+					"AutoExposureSpeedDown": 1,
+					"Tonemap": "AgX",
+					"Lut": null,
+					"LutIntensity": 1,
+					"SsaoEnabled": false,
+					"SsaoRadius": 0.5,
+					"SsaoIntensity": 1,
+					"SsaoQuality": "Medium",
+					"SsrEnabled": false,
+					"SsrIntensity": 1,
+					"SsrMaxDistance": 50,
+					"SsrThickness": 0.2,
+					"SsrMaxRoughness": 0.6,
+					"BloomEnabled": false,
+					"BloomIntensity": 0.04,
+					"AntiAliasing": "Fxaa"
+				}
+			}
+		},
+		{
+			"ID": "e5930f5a8614ee43",
+			"Name": "Camera",
+			"Parent": null,
+			"Active": true,
+			"Tags": [],
+			"Components": {
+				"Transform": {
+					"Translation": [0, 4.5, 7.5],
+					"Rotation": [-0.2419219, 0, 0, 0.9702957],
+					"Scale": [1, 1, 1]
+				},
+				"Camera": {
+					"Projection": "Perspective",
+					"VerticalFov": 60,
+					"OrthographicSize": 10,
+					"NearClip": 0.1,
+					"FarClip": 1000,
+					"Primary": true,
+					"Clear": "Color",
+					"ClearColor": [0.015, 0.02, 0.03]
+				}
+			}
+		},
+		{
+			"ID": "5e44eba5a7061e8e",
+			"Name": "Moon",
+			"Parent": null,
+			"Active": true,
+			"Tags": [],
+			"Components": {
+				"Transform": {
+					"Translation": [0, 0, 0],
+					"Rotation": [-0.4460149, 0.22957529, 0.11950933, 0.85678667],
+					"Scale": [1, 1, 1]
+				},
+				"DirectionalLight": {
+					"Color": [0.6, 0.7, 1],
+					"Intensity": 0.25,
+					"CastShadows": true,
+					"ShadowDistance": 100,
+					"CascadeCount": 4,
+					"CascadeSplitLambda": 0.75,
+					"LightAngle": 1,
+					"DepthBias": 1,
+					"NormalBias": 1
+				}
+			}
+		},
+		{
+			"ID": "3d9fb12eb638843d",
+			"Name": "Lamp",
+			"Parent": null,
+			"Active": true,
+			"Tags": [],
+			"Components": {
+				"Transform": {
+					"Translation": [-1.6, 2.9, -1.6],
+					"Rotation": [-0.11507513, -0.88111955, -0.27781594, 0.36497167],
+					"Scale": [1, 1, 1]
+				},
+				"SpotLight": {
+					"Color": [1, 0.78, 0.5],
+					"Intensity": 60,
+					"Range": 14,
+					"InnerConeAngle": 18,
+					"OuterConeAngle": 32,
+					"CastShadows": true,
+					"SourceRadius": 0.05
+				}
+			}
+		},
+		{
+			"ID": "cc8514efe944df34",
+			"Name": "Storm",
+			"Parent": null,
+			"Active": true,
+			"Tags": [],
+			"Components": {
+				"Transform": {
+					"Translation": [0, 0, 0],
+					"Rotation": [0, 0, 0, 1],
+					"Scale": [1, 1, 1]
+				},
+				"Weather": {
+					"Precipitation": "Rain",
+					"Rate": 0.8,
+					"Area": 16,
+					"FallSpeed": 9,
+					"DropLength": 0.5,
+					"DropWidth": 0.025,
+					"Color": [0.8, 0.85, 0.95, 0.35],
+					"Splashes": true,
+					"SplashSize": 0.25,
+					"Wetness": 0.9,
+					"Seed": 11
+				}
+			}
+		},
+		{
+			"ID": "031b32c83f30c1f0",
+			"Name": "Gallery",
+			"Parent": null,
+			"Active": true,
+			"Tags": [],
+			"Components": {
+				"Transform": {
+					"Translation": [0, -0.2, 0],
+					"Rotation": [0, 0, 0, 1],
+					"Scale": [10, 0.4, 10]
+				},
+				"MeshRenderer": {
+					"Mesh": "0000000000000101",
+					"Materials": ["065bb4c383b999db"],
+					"CastShadows": true,
+					"ReceiveShadows": true,
+					"Visible": true
+				}
+			}
+		},
+		{
+			"ID": "794745070d8e00e3",
+			"Name": "Roof",
+			"Parent": null,
+			"Active": true,
+			"Tags": [],
+			"Components": {
+				"Transform": {
+					"Translation": [0, 3.2, 0],
+					"Rotation": [0, 0, 0, 1],
+					"Scale": [5.4, 0.3, 5.4]
+				},
+				"MeshRenderer": {
+					"Mesh": "0000000000000101",
+					"Materials": ["12dca69c339fd1af"],
+					"CastShadows": true,
+					"ReceiveShadows": true,
+					"Visible": true
+				}
+			}
+		},
+		{
+			"ID": "a1262f3c9bec5783",
+			"Name": "PostA",
+			"Parent": null,
+			"Active": true,
+			"Tags": [],
+			"Components": {
+				"Transform": {
+					"Translation": [-2.4, 1.5, -2.4],
+					"Rotation": [0, 0, 0, 1],
+					"Scale": [0.25, 3, 0.25]
+				},
+				"MeshRenderer": {
+					"Mesh": "0000000000000101",
+					"Materials": ["065bb4c383b999db"],
+					"CastShadows": true,
+					"ReceiveShadows": true,
+					"Visible": true
+				}
+			}
+		},
+		{
+			"ID": "af611b2903c88bb9",
+			"Name": "PostB",
+			"Parent": null,
+			"Active": true,
+			"Tags": [],
+			"Components": {
+				"Transform": {
+					"Translation": [2.4, 1.5, -2.4],
+					"Rotation": [0, 0, 0, 1],
+					"Scale": [0.25, 3, 0.25]
+				},
+				"MeshRenderer": {
+					"Mesh": "0000000000000101",
+					"Materials": ["065bb4c383b999db"],
+					"CastShadows": true,
+					"ReceiveShadows": true,
+					"Visible": true
+				}
+			}
+		},
+		{
+			"ID": "668c142ae1ea8a29",
+			"Name": "PostC",
+			"Parent": null,
+			"Active": true,
+			"Tags": [],
+			"Components": {
+				"Transform": {
+					"Translation": [-2.4, 1.5, 2.4],
+					"Rotation": [0, 0, 0, 1],
+					"Scale": [0.25, 3, 0.25]
+				},
+				"MeshRenderer": {
+					"Mesh": "0000000000000101",
+					"Materials": ["065bb4c383b999db"],
+					"CastShadows": true,
+					"ReceiveShadows": true,
+					"Visible": true
+				}
+			}
+		},
+		{
+			"ID": "9cb12ac1de3ed40a",
+			"Name": "PostD",
+			"Parent": null,
+			"Active": true,
+			"Tags": [],
+			"Components": {
+				"Transform": {
+					"Translation": [2.4, 1.5, 2.4],
+					"Rotation": [0, 0, 0, 1],
+					"Scale": [0.25, 3, 0.25]
+				},
+				"MeshRenderer": {
+					"Mesh": "0000000000000101",
+					"Materials": ["065bb4c383b999db"],
+					"CastShadows": true,
+					"ReceiveShadows": true,
+					"Visible": true
+				}
+			}
+		},
+		{
+			"ID": "8af0a51d4f496ddf",
+			"Name": "DryRock",
+			"Parent": null,
+			"Active": true,
+			"Tags": [],
+			"Components": {
+				"Transform": {
+					"Translation": [-0.6, 0.45, 0.8],
+					"Rotation": [0, 0, 0, 1],
+					"Scale": [1.4, 0.9, 1.2]
+				},
+				"MeshRenderer": {
+					"Mesh": "0000000000000102",
+					"Materials": ["61977a0b79df21ae"],
+					"CastShadows": true,
+					"ReceiveShadows": true,
+					"Visible": true
+				}
+			}
+		},
+		{
+			"ID": "57a0764fdb1560fd",
+			"Name": "WetRock",
+			"Parent": null,
+			"Active": true,
+			"Tags": [],
+			"Components": {
+				"Transform": {
+					"Translation": [3.4, 0.45, 2.6],
+					"Rotation": [0, 0, 0, 1],
+					"Scale": [1.4, 0.9, 1.2]
+				},
+				"MeshRenderer": {
+					"Mesh": "0000000000000102",
+					"Materials": ["61977a0b79df21ae"],
+					"CastShadows": true,
+					"ReceiveShadows": true,
+					"Visible": true
+				}
+			}
+		}
+	]
+}

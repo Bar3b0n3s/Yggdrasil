@@ -17,6 +17,7 @@
 #include "Engine/Renderer/LightClusterPass.h"
 #include "Engine/Renderer/Lights2DPass.h"
 #include "Engine/Renderer/ParticlePass.h"
+#include "Engine/Renderer/PrecipitationPass.h"
 #include "Engine/Renderer/Private/SceneRendererIntegrationFixture.h"
 #include "Engine/Renderer/QuadBatcher.h"
 #include "Engine/Renderer/RenderStage.h"
@@ -41,6 +42,7 @@
 #include <cstdint>
 #include <format>
 #include <set>
+#include <span>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -132,12 +134,13 @@ namespace Engine {
 			// TextureView3 after Prepare: 52. Phase 10's: M54's TerrainShadows after PointShadows
 			// (Docs/Decisions/0074-m54-terrain-for-islands.md decision 3E): 53. Phase 11's: M60's DepthOfField after TAA
 			// (Docs/Decisions/0081-m60-photo-mode.md decision 3F; ADR 0060's phase 11 ledger): 54, then M59's Decals first in the
-			// DepthNormal stage (Docs/Decisions/0080-m59-decals-and-trails.md decision 3F): 55.
-			constexpr std::array<std::string_view, 55> Expected = { "Prepare", "TextureView0", "TextureView1", "TextureView2", "TextureView3", "Skinning", "DirectionalShadows", "SpotShadows", "PointShadows", "TerrainShadows",
+			// DepthNormal stage (Docs/Decisions/0080-m59-decals-and-trails.md decision 3F): 55, then M61's PrecipitationOcclusion
+			// after TerrainShadows and Precipitation after Particles (Docs/Decisions/0082-m61-weather.md decision 3F): 57.
+			constexpr std::array<std::string_view, 57> Expected = { "Prepare", "TextureView0", "TextureView1", "TextureView2", "TextureView3", "Skinning", "DirectionalShadows", "SpotShadows", "PointShadows", "TerrainShadows", "PrecipitationOcclusion",
 				"Decals", "DepthNormal", "TerrainDepthNormal", "DepthPyramid", "GTAO", "GTAODenoiseHorizontal", "GTAODenoiseVertical", "LightClusters", "SkyLuts",
 				"SkyIbl", "ProbeRelight", "PlanarReflection0", "PlanarReflection1", "PlanarReflection2", "PlanarReflection3", "ForwardOpaque",
 				"TerrainForward", "Skybox", "Sky", "WaterRefraction", "Water", "SSR", "ForwardTransparent", "Overdraw", "Sprites", "Lights2D",
-				"Particles", "Underwater", "TAA", "DepthOfField", "Bloom",
+				"Particles", "Precipitation", "Underwater", "TAA", "DepthOfField", "Bloom",
 				"Exposure", "Tonemap", "FXAA", "Text",
 				"Ui", "Upscale", "SelectionMask", "SelectionDilateHorizontal", "SelectionDilateVertical", "SelectionComposite", "Wireframe",
 				"Overlays", "Labels", "Letterbox" };
@@ -285,6 +288,51 @@ namespace Engine {
 			REQUIRE(underwater->Programs.size() == 1);
 			CHECK(underwater->Programs[0] == "Water");
 			CHECK(WaterPass::GetLayoutDescriptions().size() == WaterPass::PipelineCount);
+		}
+
+		// M61 (Docs/Decisions/0082-m61-weather.md decisions 3D and 3F; ADR 0060's phase 11 ledger): the precipitation occlusion
+		// face's row after TerrainShadows in Shadows, with its target and no pipeline of its own (the caster pipelines draw it),
+		// and the Precipitation pass after Particles in Sprites, with its two pipelines of the program Precipitation.
+		TEST_CASE("RenderPassDeclarations: the occlusion row follows TerrainShadows and the Precipitation pass follows Particles")
+		{
+			const auto find = [](std::string_view name)
+			{
+				const auto found = std::find_if(ScenePassDeclarations.begin(), ScenePassDeclarations.end(), [name](const RenderPassDeclaration& declaration)
+				{
+					return declaration.Name == name;
+				});
+				REQUIRE_MESSAGE(found != ScenePassDeclarations.end(), name);
+				return found;
+			};
+			const auto occlusion = find("PrecipitationOcclusion");
+			CHECK(occlusion->Stage == RenderStage::Shadows);
+			CHECK((occlusion - 1)->Name == "TerrainShadows");
+			CHECK((occlusion + 1)->Stage == RenderStage::DepthNormal);
+			CHECK(occlusion->PipelineCount == 0);
+			CHECK(occlusion->Programs.empty());
+			REQUIRE(occlusion->StatsRows.size() == 1);
+			CHECK(occlusion->StatsRows[0] == "PrecipitationOcclusion");
+			REQUIRE(occlusion->Targets.size() == 1);
+			CHECK(occlusion->Targets[0] == "PrecipitationOcclusion");
+			const auto precipitation = find("Precipitation");
+			CHECK(precipitation->Stage == RenderStage::Sprites);
+			CHECK((precipitation - 1)->Name == "Particles");
+			CHECK((precipitation + 1)->Name == "Underwater");
+			CHECK(precipitation->PipelineCount == PrecipitationPass::PipelineCount);
+			CHECK(precipitation->PipelineCount == 2);
+			REQUIRE(precipitation->Programs.size() == 1);
+			CHECK(precipitation->Programs[0] == "Precipitation");
+			REQUIRE(precipitation->StatsRows.size() == 1);
+			CHECK(precipitation->StatsRows[0] == "Precipitation");
+			CHECK(precipitation->Targets.empty());
+			CHECK(PrecipitationPass::GetLayoutDescriptions().size() == PrecipitationPass::PipelineCount);
+			const auto rows = std::span<const std::string_view>(RenderStatsOrder);
+			const auto row = [&rows](std::string_view name)
+			{
+				return std::ranges::find(rows, name) - rows.begin();
+			};
+			CHECK(row("PrecipitationOcclusion") == row("TerrainShadows") + 1);
+			CHECK(row("Precipitation") == row("Particles") + 1);
 		}
 
 		// M42 (Docs/Decisions/0059-m42-planar-reflections.md decision 3; its ledger): the planar reflections first in the Forward
@@ -447,8 +495,9 @@ namespace Engine {
 			// QuadBatcher's Ldr and LdrDepth and the Text pass's two (Docs/Decisions/0078-m58-ui-rotation-and-masks.md decision 3F);
 			// 99 with M54's terrain hole variants and shadow casters (Docs/Decisions/0074-m54-terrain-for-islands.md decisions 3D
 			// and 3E); 102 with M60's DepthOfField pass (Docs/Decisions/0081-m60-photo-mode.md decision 3F); 104 with M59's Decals
-			// pass (Docs/Decisions/0080-m59-decals-and-trails.md decision 3F).
-			CHECK(GetDeclaredPipelineCount() == 104);
+			// pass (Docs/Decisions/0080-m59-decals-and-trails.md decision 3F); 108 with M61's Precipitation pass and lit particles
+			// (Docs/Decisions/0082-m61-weather.md decisions 3C and 3F).
+			CHECK(GetDeclaredPipelineCount() == 108);
 		}
 
 		// M21 (C21.2, Docs/Decisions/0032-m21-contract.md decision 22): the Lights2D declaration has its pipeline of the Lights2D
@@ -480,8 +529,9 @@ namespace Engine {
 			CHECK(QuadBatcher::PipelineCount == 7);
 			// 76 since M33's merge (Docs/Decisions/0048-m33-particle-look.md decisions 4 and 10), 77 with M42's mip chain, 88 with
 			// M45's sky, 91 with M47's Water and Underwater passes, 95 with M58's masked twins, 99 with M54's terrain hole variants
-			// and shadow casters, 102 with M60's DepthOfField pass, 104 with M59's Decals pass.
-			CHECK(GetDeclaredPipelineCount() == 104);
+			// and shadow casters, 102 with M60's DepthOfField pass, 104 with M59's Decals pass, 108 with M61's Precipitation pass and
+			// lit particles.
+			CHECK(GetDeclaredPipelineCount() == 108);
 			CHECK(GetDeclaredPipelineCountOf("Lights2D") == Lights2DPass::PipelineCount);
 			CHECK(Lights2DPass::GetLayoutDescriptions().size() == Lights2DPass::PipelineCount);
 			CHECK(QuadBatcher::GetLayoutDescriptions().size() == QuadBatcher::PipelineCount);
@@ -559,9 +609,10 @@ namespace Engine {
 			// Underwater pass, Docs/Decisions/0065-m47-water.md decision 3), M58's 4 (the QuadBatcher's LdrMasked and
 			// LdrDepthMasked and the Text pass's two masked twins, Docs/Decisions/0078-m58-ui-rotation-and-masks.md decision 3F),
 			// M54's 4 (the three TERRAIN_HOLES variants and the TerrainShadow pipeline, Docs/Decisions/0074-m54-terrain-for-islands.md
-			// decisions 3D and 3E), M60's 3 (the DepthOfField pass, Docs/Decisions/0081-m60-photo-mode.md decision 3F) and M59's 2
-			// (the Decals pass, Docs/Decisions/0080-m59-decals-and-trails.md decision 3F).
-			static_assert(GetDeclaredPipelineCount() == 104);
+			// decisions 3D and 3E), M60's 3 (the DepthOfField pass, Docs/Decisions/0081-m60-photo-mode.md decision 3F), M59's 2
+			// (the Decals pass, Docs/Decisions/0080-m59-decals-and-trails.md decision 3F) and M61's 4 (the Precipitation pass's 2 and
+			// the lit particles' 2, Docs/Decisions/0082-m61-weather.md decisions 3C and 3F).
+			static_assert(GetDeclaredPipelineCount() == 108);
 			Test::HeadlessGpuFixture gpu;
 			ENGINE_REQUIRE_GPU(gpu);
 			Result<Scope<SceneRendererPipelines>> pipelines = SceneRendererPipelines::Create(gpu.GetDevice(), gpu.GetPipelines());

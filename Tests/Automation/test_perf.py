@@ -1442,7 +1442,7 @@ class PerfTests(unittest.TestCase):
         # TerrainShadows row of a 1 km island of a generated 1,025 x 1,025 ridged heightmap under a low sun with four
         # cascades (budget 0.5 ms); terrain/Layers8/gpuCostMs the TerrainDepthNormal and TerrainForward rows with eight
         # layers, two Triplanar, less the same island with four (budget 0.3 ms). The terrain part follows animation, the
-        # last of phase 10's; M59's decals part follows it.
+        # last of phase 10's; M59's decals part follows it, and M61's weather part comes after that.
         self.assertEqual(Perf.CAPTURE_PARTS[10:12], ("animation", "terrain"))
         self.assertLess(Perf.CAPTURE_PARTS.index("terrain"), Perf.CAPTURE_PARTS.index("decals"))
         self.assertEqual(perf.BUDGETS[Perf.TERRAIN_SHADOWS_METRIC], 0.5)
@@ -1663,8 +1663,9 @@ class PerfTests(unittest.TestCase):
 
     def test_the_decals_part_draws_1000_decals_and_four_trails_over_a_dune_against_its_budget(self) -> None:
         # M59 (Docs/Decisions/0080-m59-decals-and-trails.md decision 3K): decals/Decals1000Trails4/gpuCostMs reads the
-        # rows the decals and trails reach, with them less without them (budget 1.5 ms). The decals part is the last.
-        self.assertEqual(Perf.CAPTURE_PARTS[-1], "decals")
+        # rows the decals and trails reach, with them less without them (budget 1.5 ms). The decals part is the last of
+        # M59's, after M60's photo part; M61's weather part follows it (the landing, phase 11's train order).
+        self.assertEqual(Perf.CAPTURE_PARTS[-3:], ("photo", "decals", "weather"))
         self.assertEqual(perf.BUDGETS[Perf.DECALS_METRIC], 1.5)
         stats = {"views": [{"name": "game", "gpuAvailable": True, "passes": [
             {"name": "Decals", "gpuAvailable": True, "gpuMilliseconds": 0.125},
@@ -1778,6 +1779,194 @@ class PerfTests(unittest.TestCase):
         self.assertIsNone(hidden.finish_gpu_metrics())
         self.assertEqual(hidden.metrics, [])
         self.assertEqual(len(hidden.warnings), 1)
+
+    def test_the_weather_part_measures_a_storm_lit_clouds_and_a_particle_world_against_its_budgets(self) -> None:
+        # M61 (Docs/Decisions/0082-m61-weather.md decision 3J): weather/Storm/gpuMs reads the PrecipitationOcclusion
+        # and Precipitation rows of rain at Rate 1 over a harbour of 64 roofed houses, the camera crossing a cell of the
+        # drops' grid every two seconds (budget 1.0 ms); particles/Lit/gpuCostMs the Particles row of four clouds of
+        # 4,096 particles Lit less Unlit (budget 0.3 ms); particles/World4096/stepMs a tick of 4,096 particles stepped
+        # with a ParticleWorld over the terrain part's island and an Ocean (budget 1.0 ms). The weather part is the
+        # last.
+        self.assertEqual(Perf.CAPTURE_PARTS[-1], "weather")
+        self.assertEqual(perf.BUDGETS[Perf.WEATHER_STORM_METRIC], 1.0)
+        self.assertEqual(perf.BUDGETS[Perf.WEATHER_LIT_METRIC], 0.3)
+        self.assertEqual(perf.BUDGETS[Perf.WEATHER_WORLD_METRIC], 1.0)
+        self.assertEqual(list(perf.BUDGETS)[-3:],
+                         [Perf.WEATHER_STORM_METRIC, Perf.WEATHER_LIT_METRIC, Perf.WEATHER_WORLD_METRIC])
+        view = Perf.game_view(game_stats({"PrecipitationOcclusion": 0.125, "Precipitation": 0.5, "Particles": 0.75,
+                                          "Bloom": 0.0625}))
+        self.assertEqual(Perf.gpu_sample(view, Perf.WEATHER_STORM_PASSES), perf.GpuSample(0.625, 0.0625))
+        self.assertEqual(Perf.gpu_sample(view, Perf.WEATHER_LIT_PASSES), perf.GpuSample(0.75, 0.0625))
+
+        # The storm: rain at Rate 1 with splashes over the default 25 m box, the camera moved a cell (12.5 m) every two
+        # seconds by its dolly, the bloom on for the reference row, and 64 houses, each a body and a roof.
+        components = {op["params"]["name"]: op["params"]["components"] for op in Perf.storm_ops()}
+        weather = components["Storm"]["Weather"]
+        self.assertEqual((weather["Precipitation"], weather["Rate"], weather["Splashes"]), ("Rain", 1, True))
+        self.assertNotIn("Area", weather)
+        self.assertEqual(Perf.WEATHER_DOLLY_SPEED * 2.0, 25.0 / 2.0)
+        self.assertIn(f"{Perf.WEATHER_DOLLY_SPEED} * dt", Perf.WEATHER_DOLLY_SOURCE)
+        self.assertEqual(components["Camera"]["Script"]["Scripts"], [{"Script": Perf.WEATHER_DOLLY}])
+        self.assertTrue(components["Camera"]["Camera"]["Primary"])
+        self.assertTrue(components["Rendering"]["PostProcess"]["BloomEnabled"])
+        self.assertTrue(components["Sun"]["DirectionalLight"]["CastShadows"])
+        self.assertEqual(components["Ground"]["Terrain"]["Heightfield"], Perf.WEATHER_STORM_HEIGHTFIELD)
+        self.assertEqual(sum(name.startswith("House") for name in components), 64)
+        self.assertEqual(sum(name.startswith("Roof") for name in components), 64)
+        for stroke in Perf.storm_ground_strokes():
+            self.assertEqual((stroke["entity"], stroke["tool"]), ("/Ground", "Raise"))
+
+        # The lit clouds: four emitters bursting their 4,096 particles at once, living through the session, Lit.
+        components = {op["params"]["name"]: op["params"]["components"] for op in Perf.lit_particles_ops()}
+        self.assertTrue(components["Rendering"]["PostProcess"]["BloomEnabled"])
+        self.assertTrue(components["Sun"]["DirectionalLight"]["CastShadows"])
+        self.assertEqual(sum("PointLight" in entity for entity in components.values()), 4)
+        for name in Perf.WEATHER_LIT_EMITTERS:
+            emitter = components[name.removeprefix("/")]
+            self.assertEqual(emitter["ParticleEmitter"]["Burst"], Perf.WEATHER_LIT_PARTICLES)
+            self.assertEqual(emitter["ParticleEmitter"]["MaxParticles"], 4096)
+            self.assertNotIn("Blend", emitter["ParticleEmitter"])  # Alpha, the default
+            self.assertGreater(emitter["ParticleEmitter"]["Lifetime"][0], 60)
+            self.assertEqual(emitter["ParticleLook"]["Lighting"], "Lit")
+
+        # The ParticleWorld: 4,096 particles of a 2 s lifetime (Rate 2,048) bouncing off the 1 km island of the
+        # terrain part's heightmap and an Ocean, carried by a Wind.
+        components = {op["params"]["name"]: op["params"]["components"] for op in Perf.weather_world_ops()}
+        spray = components[Perf.WEATHER_WORLD_EMITTER.removeprefix("/")]
+        emitter = spray["ParticleEmitter"]
+        self.assertEqual(emitter["MaxParticles"], Perf.WEATHER_WORLD_PARTICLES)
+        self.assertEqual(emitter["Rate"] * emitter["Lifetime"][0], Perf.WEATHER_WORLD_PARTICLES)
+        self.assertEqual(emitter["Lifetime"][0], emitter["Lifetime"][1])
+        self.assertLess(emitter["Lifetime"][0] * 64, Perf.WEATHER_WORLD_WARM_UP_TICKS)
+        self.assertEqual(spray["ParticleWorld"]["Response"], "Bounce")
+        self.assertGreater(spray["ParticleWorld"]["WindInfluence"], 0)
+        terrain = components["Island"]["Terrain"]
+        self.assertEqual((terrain["Heightfield"], terrain["Size"]),
+                         (Perf.WEATHER_WORLD_HEIGHTFIELD, [Perf.TERRAIN_EXTENT, Perf.TERRAIN_EXTENT]))
+        self.assertEqual(components["Sea"]["Transform"]["Translation"][1], Perf.WEATHER_WORLD_OCEAN_HEIGHT)
+        self.assertLess(Perf.WEATHER_WORLD_OCEAN_HEIGHT, Perf.TERRAIN_HEIGHT_SCALE)
+        self.assertIn("Wind", components["Gale"])
+
+    def test_the_weather_costs_are_captured_only_when_the_view_drew_the_drops_and_the_lit_particles(self) -> None:
+        class FakeEditor:
+            def __init__(self) -> None:
+                self.calls: list[tuple[str, dict[str, Any]]] = []
+
+            def call(self, method: str, params: dict[str, Any], timeout: float) -> dict[str, Any]:
+                self.calls.append((method, params))
+                return {}
+
+        class FixedSamples(Perf.Capture):
+            drops = 65536
+            lit_particles = 16384
+
+            def play_samples(self, client: Any, passes: tuple[str, ...],
+                             required: tuple[str, ...] = ()) -> tuple[list[perf.GpuSample], dict[str, Any]]:
+                return (samples((0.5, 0.06), (0.75, 0.06), (0.625, 0.06)),
+                        {"precipitationDrops": self.drops, "precipitationSplashes": 4096})
+
+            def lit_samples(self, client: Any) -> tuple[list[perf.GpuSample], list[perf.GpuSample], dict[str, Any]]:
+                return (samples((1.25, 0.06), (1.5, 0.06), (1.375, 0.06)),
+                        samples((1.0, 0.06), (1.125, 0.06), (1.0, 0.06)), {"litParticles": self.lit_particles})
+
+        capture = FixedSamples(Console(json_mode=True), engine_client, "vulkan")
+        editor = FakeEditor()
+        capture.weather_storm(editor)
+        capture.lit_particles_cost(editor)
+        capture.finish_gpu_metrics()
+        self.assertEqual(capture.warnings, [])
+        self.assertEqual([(metric.name, metric.median) for metric in capture.metrics],
+                         [(Perf.WEATHER_STORM_METRIC, 0.625), (Perf.WEATHER_LIT_METRIC, 0.375)])
+        methods = [method for method, _ in editor.calls]
+        self.assertEqual(methods[:3], ["script.write", "project.refreshAssets", "asset.create"])
+        self.assertEqual(methods.count("terrain.edit"), len(Perf.storm_ground_strokes()))
+        self.assertEqual(methods.count("scene.save"), 2)
+
+        dry = FixedSamples(Console(json_mode=True), engine_client, "vulkan")
+        dry.drops = 0
+        dry.lit_particles = 0
+        dry.weather_storm(FakeEditor())
+        dry.lit_particles_cost(FakeEditor())
+        self.assertIsNone(dry.finish_gpu_metrics())
+        self.assertEqual(dry.metrics, [])
+        self.assertEqual(len(dry.warnings), 2)
+        self.assertIn("0 drops", dry.warnings[0])
+        self.assertIn("no lit particle", dry.warnings[1])
+
+    def test_the_lit_cost_alternates_its_two_sets_run_by_run_in_one_session(self) -> None:
+        # The Layers8 fix's form (Docs/Decisions/0074-m54-terrain-for-islands.md): the Lit and Unlit sets alternate run
+        # by run in one session, the play scene's four looks switched before each run.
+        class AlternatingEditor:
+            def __init__(self) -> None:
+                self.calls: list[tuple[str, dict[str, Any]]] = []
+                self.lighting = ""
+
+            def call(self, method: str, params: dict[str, Any], timeout: float) -> dict[str, Any]:
+                self.calls.append((method, params))
+                if method == "entity.update":
+                    self.lighting = params["components"]["ParticleLook"]["Lighting"]
+                if method != "stats.get":
+                    return {}
+                row = 1.0 if self.lighting == "Lit" else 0.75
+                stats = game_stats({"Particles": row, "Bloom": 0.0625})
+                stats["views"][0]["litParticles"] = 16384 if self.lighting == "Lit" else 0
+                return stats
+
+        editor = AlternatingEditor()
+        capture = Perf.Capture(Console(json_mode=True), engine_client, "vulkan")
+        lit, unlit, view = capture.lit_samples(editor)
+        self.assertEqual(lit, samples(*([(1.0, 0.0625)] * Perf.LOOK_SAMPLES)))
+        self.assertEqual(unlit, samples(*([(0.75, 0.0625)] * Perf.LOOK_SAMPLES)))
+        self.assertEqual(view["litParticles"], 16384)
+        methods = [method for method, _ in editor.calls]
+        self.assertEqual(methods[:2], ["play.start", "play.step"])
+        self.assertEqual(methods[-1], "play.stop")
+        self.assertEqual(methods.count("play.start"), 1)
+        updates = [params for method, params in editor.calls if method == "entity.update"]
+        emitters = len(Perf.WEATHER_LIT_EMITTERS)
+        self.assertEqual(len(updates), 2 * emitters * Perf.LOOK_SAMPLES)
+        self.assertTrue(all(update["target"] == "play" for update in updates))
+        self.assertEqual([update["entity"] for update in updates[:emitters]], list(Perf.WEATHER_LIT_EMITTERS))
+        self.assertEqual([update["components"]["ParticleLook"]["Lighting"] for update in updates[::emitters]],
+                         ["Lit", "Unlit"] * Perf.LOOK_SAMPLES)
+        self.assertEqual(methods[2:-1],
+                         (["entity.update"] * emitters + ["play.step", "stats.get"]) * (2 * Perf.LOOK_SAMPLES))
+
+    def test_the_particle_world_step_is_captured_only_when_its_emitter_holds_its_4096_particles(self) -> None:
+        class FakeEditor:
+            def __init__(self, particles: int) -> None:
+                self.calls: list[tuple[str, dict[str, Any]]] = []
+                self.particles = particles
+
+            def call(self, method: str, params: dict[str, Any], timeout: float) -> dict[str, Any]:
+                self.calls.append((method, params))
+                if method == "script.eval":
+                    return {"value": self.particles}
+                if method == "play.step":
+                    return {"ticks": params["ticks"]}
+                return {}
+
+        with tempfile.TemporaryDirectory() as directory:
+            capture = Perf.Capture(Console(json_mode=True), engine_client, "none")
+            editor = FakeEditor(Perf.WEATHER_WORLD_PARTICLES)
+            capture.weather_world(editor, Path(directory))
+            self.assertEqual(capture.warnings, [])
+            self.assertEqual([metric.name for metric in capture.metrics], [Perf.WEATHER_WORLD_METRIC])
+            self.assertEqual((Path(directory) / Perf.TERRAIN_HEIGHTMAP).stat().st_size,
+                             Perf.TERRAIN_RESOLUTION ** 2 * 2)
+            methods = [method for method, _ in editor.calls]
+            self.assertEqual(methods[0], "terrain.importHeightmap")
+            self.assertEqual(editor.calls[0][1]["path"], Perf.WEATHER_WORLD_HEIGHTFIELD)
+            steps = [params for method, params in editor.calls if method == "play.step"]
+            self.assertEqual(steps[0], {"ticks": Perf.WEATHER_WORLD_WARM_UP_TICKS, "render": "None"})
+            self.assertTrue(all(step["render"] == "None" for step in steps))
+            self.assertEqual(methods[-1], "play.stop")
+
+            short = Perf.Capture(Console(json_mode=True), engine_client, "none")
+            short.weather_world(FakeEditor(1000), Path(directory))
+            self.assertEqual(short.metrics, [])
+            self.assertEqual(len(short.warnings), 1)
+            self.assertIn("1000 particles", short.warnings[0])
 
     def test_the_capture_reads_scene_names_gpu_passes_and_the_device_line(self) -> None:
         self.assertEqual(Perf.scene_name("Assets/Scenes/Golden/Bloom.scene"), "Golden/Bloom")

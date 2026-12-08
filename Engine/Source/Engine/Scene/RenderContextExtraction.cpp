@@ -14,6 +14,7 @@
 #include "Engine/Scene/Components/SubSceneComponent.h"
 #include "Engine/Scene/Components/TransformComponent.h"
 #include "Engine/Scene/Components/WaterComponent.h"
+#include "Engine/Scene/Components/WeatherComponent.h"
 #include "Engine/Scene/Components/WindComponent.h"
 #include "Engine/Scene/DecalSets.h"
 #include "Engine/Scene/Entity.h"
@@ -481,6 +482,10 @@ namespace Engine {
 				view.Wind = source.Wind;
 				view.Wind.Direction = turn(source.Wind.Direction);
 			}
+			// M61 (Docs/Decisions/0082-m61-weather.md decision 3G): the world's Weather, as its Wind; it holds no direction (its
+			// fall slants with the wind the view draws).
+			if (!Utils::HasEnabled<WeatherComponent>(viewScene))
+				view.Weather = source.Weather;
 			// Waters are not one a scene: placement leaves out only an island's Ocean, so the world's waters show around an island
 			// unless the island has its own Ocean (the review of W50.2, finding 4).
 			if (!Utils::HasEnabledOcean(viewScene))

@@ -90,6 +90,7 @@
 #include "Shared/ProbeConstants.h"
 #include "Shared/ShaderLight.h"
 #include "Shared/ViewConstants.h"
+#include "Shared/WeatherConstants.h"
 #include "Common/ClipPlane.slang"
 #include "Common/LodFade.slang"
 #include "Common/Shadows.slang"
@@ -144,6 +145,10 @@ Texture2D<float4> PlanarReflections3 : register(t20, space0);
 // into them, which a static draw's instances read (Common/Instances.slang).
 StructuredBuffer<InstanceRecord> StaticInstances : register(t21, space0);
 StructuredBuffer<InstanceIndex> InstanceIndices : register(t22, space0);
+// M61 (Docs/Decisions/0082-m61-weather.md decision 3F): the view's weather and its precipitation occlusion map, in the
+// prepass, picking and forward sets alike.
+ConstantBuffer<WeatherConstants> Weather : register(b10, space0);
+Texture2D<float> PrecipitationOcclusion : register(t28, space0);
 SamplerState LinearClamp : register(s0, space0);
 SamplerComparisonState ShadowCompare : register(s1, space0);
 SamplerState AnisoWrap : register(s2, space0);
@@ -160,6 +165,9 @@ Texture2D<float4> EmissiveMap : register(t4, space1);
 // The debug view (SceneDebugViewConstantId = 0; SceneDebugViewLit unless the pipeline is specialized).
 [vk::constant_id(0)]
 const uint DebugView = 0;
+
+// M61 (Docs/Decisions/0082-m61-weather.md decision 3E): the wetness of the view's Weather, at EvaluateSurface's end.
+#include "Common/Wetness.slang"
 
 // The forward passes' light loop over the declarations above (M23, Docs/Decisions/0034-m23-contract.md decision 4).
 #include "Common/LightLoop.slang"
@@ -445,6 +453,10 @@ Surface EvaluateSurface(VertexOutput input, bool isFrontFace)
 		surface.Metallic = decal.Metallic;
 		surface.Emissive = decal.Emissive;
 	}
+	// M61 (Docs/Decisions/0082-m61-weather.md decision 3E): an Opaque or Mask surface wets under the view's Weather (a uniform
+	// branch: without one, or at Wetness 0, the arithmetic above is all); a Blend surface stays dry.
+	if (Material.AlphaMode != MaterialAlphaModeBlend)
+		ApplyWetness(surface.BaseColor.rgb, surface.PerceptualRoughness, surface.Metallic, surface.GeometricNormal, input.WorldPosition);
 	return surface;
 }
 
