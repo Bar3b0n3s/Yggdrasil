@@ -137,7 +137,7 @@ namespace Engine {
 			// The W59.2 review's finding 2: a material without a normal map of its own (ADR 0067 item 7) blends no normal.
 			const AssetHandle mirrored = handle.IsValid() ? handle : BuiltinAssetHandles::DefaultMaterial;
 			const bool hasNormalMap = (Cache->GetMaterial(mirrored).Flags & MaterialFlagNormalMap) != 0;
-			const AssetRef<MaterialData> material = Assets->GetOrPlaceholder<MaterialData>(handle.IsValid() ? handle : BuiltinAssetHandles::DefaultMaterial);
+			const AssetRef<MaterialData> material = Assets->GetOrPlaceholder<MaterialData>(mirrored);
 			factors[slot] = { .EmissiveFactor = material->Emissive * material->EmissiveStrength,
 				.NormalScale = material->NormalScale,
 				.AlphaCutoff = material->AlphaMode == Engine::AlphaMode::Mask ? material->AlphaCutoff : 0.0f,

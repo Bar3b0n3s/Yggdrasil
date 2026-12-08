@@ -133,7 +133,8 @@ Tracks are decals (`skills/game-building/effects`): put one `DecalSet` per groun
 that never moves (a placement is in world space), `SandTracks` and `AshTracks` say, never an entity per print. Its
 `Material` is the print (its base colour map's alpha shapes it, its normal map the treads), `Capacity` the prints a
 buggy leaves before the oldest recycle, `Lifetime` and `FadeOutTime` how they fade, `RecycleFade` the share of a full
-ring that fades out by age. Tag the buggy and its riders `NoDecals`, so a print under a wheel never lands on them. Each
+ring that fades out by age (the oldest, which the next `Place` recycles, is invisible whenever `RecycleFade` is above
+0, so a full ring draws one fewer than it holds; a set of `Capacity` 1 needs `RecycleFade` 0). Tag the buggy and its riders `NoDecals`, so a print under a wheel never lands on them. Each
 wheel's contact point and the ground's normal are where a print goes; the contact's surface picks the set:
 
 ```luau

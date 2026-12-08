@@ -26,6 +26,7 @@
 #include <glm/gtc/matrix_transform.hpp>
 #include <glm/gtc/packing.hpp>
 
+#include <algorithm>
 #include <array>
 #include <cmath>
 #include <cstddef>
@@ -144,6 +145,16 @@ namespace Engine {
 		{
 			const RenderStats stats = renderer.GetRenderStats();
 			return Test::SceneRendererIntegrationFixture::FindPass(stats, row) != nullptr;
+		}
+
+		// The W59.4 review's finding 1: the stats of a render whose one kept decal was dropped by a failure (RenderStats'
+		// Decals, DroppedDecals and DecalMaterials).
+		void CheckDroppedDecalStats(SceneRenderer& renderer)
+		{
+			const RenderStats stats = renderer.GetRenderStats();
+			CHECK(stats.Decals == 0);
+			CHECK(stats.DroppedDecals == 1);
+			CHECK(stats.DecalMaterials == 0);
 		}
 
 		// The pixels of `a` and `b` that differ outside the square of half-size `half` around (cx, cy).
@@ -703,6 +714,8 @@ namespace Engine {
 					CHECK(failing.GetFailedCount() >= 2);
 					CHECK_FALSE(Recorded(fixture.Renderer(), "Decals"));
 					CHECK(fixture.Read().Pixels == plain.Pixels);
+					// The W59.4 review's finding 1: the view counts the decal it did not draw as dropped, with no material.
+					CheckDroppedDecalStats(fixture.Renderer());
 				}
 				decaled.FrameIndex = 102;
 				const Image drawn = fixture.Render(decaled);
@@ -733,11 +746,44 @@ namespace Engine {
 					CHECK(failing.GetFailedCount() == 2);
 					CHECK_FALSE(Recorded(fixture.Renderer(), "Decals"));
 					CHECK(fixture.Read().Pixels == plain.Pixels);
+					CheckDroppedDecalStats(fixture.Renderer());
 				}
 				green.FrameIndex = 104;
 				const glm::ivec3 greened = Pixel(fixture.Render(green), Centre, Centre);
 				CHECK(greened.g > 200);
 				CHECK(greened.r < 40);
+
+				// The W59.4 review's finding 1: the Decals row's own binding set the device cannot create fails the row, so
+				// Render reports Gpu, the view draws none of its decals (the sets bind the neutral items) and its stats count
+				// them dropped. A render without decals first, so the view's binding cache no longer holds the clusters' set.
+				CHECK(fixture.Render(MakeSnapshot(fixture, RenderDebugView::Albedo, 105)).Pixels == plain.Pixels);
+				green.FrameIndex = 106;
+				{
+					const auto clusterMasks = [](const nvrhi::BindingSetItem& item)
+					{
+						if (item.type != nvrhi::ResourceType::StructuredBuffer_UAV || item.resourceHandle == nullptr)
+							return false;
+						const nvrhi::BufferDesc& buffer = static_cast<const nvrhi::IBuffer*>(item.resourceHandle)->getDesc();
+						return buffer.debugName == "SceneRenderer.DecalClusterMasks";
+					};
+					const auto selector = [clusterMasks](const nvrhi::BindingSetDesc& desc, const nvrhi::IBindingLayout&)
+					{
+						return std::ranges::any_of(desc.bindings, clusterMasks);
+					};
+					const Test::BindingSetCreationFails failing(device, selector);
+					Result<nvrhi::CommandListHandle> list = device.CreateCommandList();
+					REQUIRE(list.has_value());
+					(*list)->open();
+					const Status rendered = fixture.Renderer().Render(**list, green);
+					(*list)->close();
+					fixture.Renderer().OnSubmitted(green.FrameIndex, device.ExecuteCommandList(**list));
+					REQUIRE_FALSE(rendered.has_value());
+					CHECK(rendered.error().GetCode() == ErrorCode::Gpu);
+					CHECK(failing.GetFailedCount() == 1);
+					CHECK_FALSE(Recorded(fixture.Renderer(), "Decals"));
+					CHECK(fixture.Read().Pixels == plain.Pixels);
+					CheckDroppedDecalStats(fixture.Renderer());
+				}
 
 				// The cache's layers (GpuResourceCache::GetDecalLayer): grown to MaxDecalLayers as materials ask, then a material
 				// past them is refused with Unsupported (its decals dropped) while every layer was asked for since the last
@@ -956,6 +1002,35 @@ namespace Engine {
 			mirrored.Trails.push_back(TrailItem{ .Entity = UUID(5), .First = 0, .Count = 3 });
 			mirrored.FrameIndex = 126;
 			CHECK(Pixel(fixture.Render(mirrored), Centre, Centre).r > unreflected.r + 60);
+
+			// The W59.4 review: in pixel-art mode the quads are point-sampled, a Tile trail's wrapping sampler too, so along the
+			// ribbon every pixel takes one of its texture's two colours and none between them (a linear sampler blends them at
+			// each texel row's edge and at each tile's seam).
+			RenderSnapshot pixelArt = MakeSnapshot(fixture, RenderDebugView::Lit, 127);
+			pixelArt.Meshes.clear();
+			pixelArt.PickTable.clear();
+			pixelArt.Output.PixelArt = true;
+			for (const float x : { -1.2f, 0.0f, 1.2f })
+			{
+				pixelArt.TrailPoints.push_back(
+					TrailPointItem{ .Position = glm::vec3(x, 0.0f, -3.0f), .Width = 0.6f, .Color = Red, .Distance = x + 1.2f });
+			}
+			pixelArt.Trails.push_back(TrailItem{ .Entity = UUID(5),
+				.First = 0,
+				.Count = 3,
+				.Texture = TrailTexture,
+				.TextureMode = RenderTrailTextureMode::Tile,
+				.TileLength = 1.2f });
+			const Image crisp = fixture.Render(pixelArt);
+			std::vector<int> reds;
+			for (uint32_t x = 14; x <= 50; ++x)
+			{
+				const int red = Pixel(crisp, x, Centre).r;
+				if (std::ranges::find(reds, red) == reds.end())
+					reds.push_back(red);
+			}
+			CAPTURE(reds.size());
+			CHECK(reds.size() == 2);
 		}
 	}
 

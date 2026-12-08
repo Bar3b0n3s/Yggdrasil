@@ -177,7 +177,7 @@ each round a circle, under a sun with the bloom on for the reference row; in one
     TerrainForward and Particles rows with the decals and trails, less the median of the same rows without them,
     fog/Fog/gpuCostMs's cost form; the two sets alternate run by run in the one session (the camera's CameraLayers
     switched between Default and Effects and Default alone before each run), so both are taken in the same GPU state;
-captured only when the game view drew decals and trail segments.
+captured only when the game view drew all 1,000 decals and trail segments.
 
 A GPU sample (Docs/Decisions/0073-phase-10-setup-follow-ups.md decision 1 item 3 and its p10s-perf record) is the game
 view's GPU rows after a play.step of a run of rendered ticks under sustained load, LOOK_SAMPLE_TICKS of them in the look
@@ -548,19 +548,34 @@ DECALS_CAMERA = "/Camera"
 DECALS_EXTENT = 200.0  # metres: the terrain's side
 DECALS_HEIGHT_SCALE = 20.0
 DECALS_COUNT = 1000
+# The placer's layout (DECALS_PLACER_SOURCE, decals_placements): DECALS_ROWS tracks DECALS_ROW_STEP metres apart
+# from DECALS_ROW_START along X, each DECALS_PER_ROW prints DECALS_SPACING metres apart from DECALS_TRACK_START
+# toward -Z, every print inside the camera's view (decals_ops), so the view draws all DECALS_COUNT.
+DECALS_ROWS = 10
+DECALS_PER_ROW = 100
+DECALS_SPACING = 0.9
+DECALS_ROW_START = -18.0
+DECALS_ROW_STEP = 4.0
+DECALS_TRACK_START = 20.0
+DECALS_CAMERA_POSITION = [0, 18, 42]
+DECALS_CAMERA_PITCH = -16.0  # degrees: the view's centre meets the ground 20 m beyond the tracks' middle
+DECALS_CAMERA_FOV = 55.0
 DECALS_TRAILS = 4
 DECALS_CUBES = 20
 DECALS_PLACER = "Assets/Perf/DecalPlacer.luau"
-DECALS_PLACER_SOURCE = """--!strict
+DECALS_PLACER_SOURCE = f"""--!strict
 -- Fills the perf dune's DecalSet at the session's start (Scripts/Perf.py's decals part): ROWS tracks of PER_ROW tyre
 -- prints running away from the camera, each print on the Dune's surface under it.
-export type DecalPlacer = ScriptInstance & {}
+export type DecalPlacer = ScriptInstance & {{}}
 
-local ROWS = 10
-local PER_ROW = 100
-local SPACING = 0.9
+local ROWS = {DECALS_ROWS}
+local PER_ROW = {DECALS_PER_ROW}
+local SPACING = {DECALS_SPACING}
+local ROW_START = {DECALS_ROW_START}
+local ROW_STEP = {DECALS_ROW_STEP}
+local TRACK_START = {DECALS_TRACK_START}
 
-local DecalPlacer = {}
+local DecalPlacer = {{}}
 
 function DecalPlacer.OnStart(self: DecalPlacer)
 \tlocal set = self.Entity.DecalSet
@@ -571,8 +586,8 @@ function DecalPlacer.OnStart(self: DecalPlacer)
 \tend
 \tfor row = 0, ROWS - 1 do
 \t\tfor index = 0, PER_ROW - 1 do
-\t\t\tlocal x = -27 + row * 6 + (index % 20 - 10) * 0.08
-\t\t\tlocal z = 20 - index * SPACING
+\t\t\tlocal x = ROW_START + row * ROW_STEP + (index % 20 - 10) * 0.08
+\t\t\tlocal z = TRACK_START - index * SPACING
 \t\t\tlocal height = terrain:SampleHeight(vector.create(x, 0, z)) or 0
 \t\t\tset:Place(vector.create(x, height, z), nil, vector.create(0.5, 3, 0.95))
 \t\tend
@@ -1692,9 +1707,9 @@ class Capture:
             return
         drawn = int(view.get("decals", 0))
         segments = int(view.get("trailSegments", 0))
-        if not drawn or not segments:
-            self.warnings.append(f"{DECALS_METRIC} not captured: the game view drew {drawn} decals and {segments} "
-                                 f"trail segments")
+        if drawn != DECALS_COUNT or not segments:
+            self.warnings.append(f"{DECALS_METRIC} not captured: the game view drew {drawn} of the {DECALS_COUNT} "
+                                 f"decals and {segments} trail segments")
             return
         if not decals or not plain:
             self.warnings.append(f"{DECALS_METRIC}: the game view reported no GPU times; not captured")
@@ -2802,8 +2817,8 @@ def decals_ops() -> list[dict[str, Any]]:
             "Environment": {"Environment": None, "FallbackColor": [0.35, 0.4, 0.48]},
             "PostProcess": {"BloomEnabled": True}}}},
         {"method": "entity.create", "params": {"name": DECALS_CAMERA.removeprefix("/"), "components": {
-            "Transform": {"Translation": [0, 18, 42], "EulerAngles": [-24, 0, 0]},
-            "Camera": {"Primary": True, "VerticalFov": 55, "FarClip": 1000},
+            "Transform": {"Translation": DECALS_CAMERA_POSITION, "EulerAngles": [DECALS_CAMERA_PITCH, 0, 0]},
+            "Camera": {"Primary": True, "VerticalFov": DECALS_CAMERA_FOV, "FarClip": 1000},
             "CameraLayers": {"Layers": DECALS_LAYERS}}}},
         {"method": "entity.create", "params": {"name": "Sun", "components": {
             "Transform": {"EulerAngles": [-40, 30, 0]}, "DirectionalLight": {"Intensity": 3, "CastShadows": True}}}},
@@ -2828,6 +2843,13 @@ def decals_ops() -> list[dict[str, Any]]:
             "RenderLayer": {"Layer": "Effects"},
             "Script": {"Scripts": [{"Script": DECALS_CIRCLER}]}}}})
     return ops
+
+
+def decals_placements() -> list[tuple[float, float]]:
+    """The world X and Z of DECALS_PLACER_SOURCE's prints, in its order (its heights are the terrain's)."""
+    return [(DECALS_ROW_START + row * DECALS_ROW_STEP + (index % 20 - 10) * 0.08,
+             DECALS_TRACK_START - index * DECALS_SPACING)
+            for row in range(DECALS_ROWS) for index in range(DECALS_PER_ROW)]
 
 
 def decals_dune_stroke() -> dict[str, Any]:

@@ -307,7 +307,8 @@ namespace Engine {
 			.Field("droppedDecals", &StatsViewSummary::DroppedDecals,
 				"Decals in the view's layers and frustum that it did not draw: past its cap of 1,024 (the least important), of a "
 				"material that found none of the 16 decal layers free (the layers are shared by every view a frame renders), or "
-				"with the view when a decal layer or buffer could not be created.")
+				"with the view when a decal layer or buffer could not be created or the view's Decals row could not be "
+				"recorded.")
 			.Field("decalMaterials", &StatsViewSummary::DecalMaterials,
 				"Decal material layers the view's drawn decals use, at most 16.")
 			.Field("trailSegments", &StatsViewSummary::TrailSegments,

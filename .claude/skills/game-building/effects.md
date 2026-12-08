@@ -24,8 +24,9 @@ A reference page of the `game-building` skill (`skills/game-building`), for its 
 - **A decal set** (`DecalSet`) is a ring of up to `Capacity` (4,096) world-space placements a script makes in play with
   `DecalSet:Place(position, rotation?, size?, opacity?)`: tyre tracks, footprints, scorch marks. Each fades in over
   `FadeInTime`, out over the last `FadeOutTime` of its `Lifetime` (0: never) by the world's clock, so a world pause holds
-  them; a full ring recycles the oldest, and its oldest `RecycleFade` share fades out first. One set per kind of mark,
-  never an entity per mark. Recipes: `skills/luau-gameplay/vehicles` (tracks).
+  them; a full ring recycles the oldest, and its oldest `RecycleFade` share fades out first (the oldest, which the next
+  `Place` recycles, is invisible whenever `RecycleFade` is above 0, so a full ring draws one fewer than it holds; a set
+  of `Capacity` 1 needs `RecycleFade` 0). One set per kind of mark, never an entity per mark. Recipes: `skills/luau-gameplay/vehicles` (tracks).
 - **Receivers.** Tag an entity `NoDecals` (its `Tags`) to keep every decal off it and its children: characters, vehicles,
   pick-ups. Blend (transparent) materials, the water, sprites, tilemaps, particles and UI never take one, and mirrors
   and probe captures show none. A decal casts no shadow.

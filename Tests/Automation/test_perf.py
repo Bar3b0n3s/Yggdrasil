@@ -1547,7 +1547,33 @@ class PerfTests(unittest.TestCase):
         self.assertEqual(tracks["DecalSet"]["Material"], Perf.DECALS_MATERIAL)
         self.assertEqual(tracks["RenderLayer"], {"Layer": "Effects"})
         self.assertEqual(tracks["Script"]["Scripts"], [{"Script": Perf.DECALS_PLACER}])
-        self.assertIn("local ROWS = 10\nlocal PER_ROW = 100\n", Perf.DECALS_PLACER_SOURCE)
+        self.assertIn(f"local ROWS = {Perf.DECALS_ROWS}\nlocal PER_ROW = {Perf.DECALS_PER_ROW}\n",
+                      Perf.DECALS_PLACER_SOURCE)
+        self.assertEqual(Perf.DECALS_ROWS * Perf.DECALS_PER_ROW, Perf.DECALS_COUNT)
+        # Every print lies inside the camera's view at 1920 x 1080 with a margin for its box: at the ground's height,
+        # and up to the terrain's full HeightScale within the dune stroke's radius of its line (the only place it
+        # raises).
+        camera = components["Camera"]
+        self.assertEqual(camera["Transform"]["Translation"], Perf.DECALS_CAMERA_POSITION)
+        pitch = math.radians(camera["Transform"]["EulerAngles"][0])
+        forward = (0.0, math.sin(pitch), -math.cos(pitch))
+        up = (0.0, math.cos(pitch), math.sin(pitch))
+        tan_vertical = math.tan(math.radians(camera["Camera"]["VerticalFov"]) / 2)
+        tan_horizontal = tan_vertical * Perf.LOOK_WIDTH / Perf.LOOK_HEIGHT
+        stroke = Perf.decals_dune_stroke()
+        dune_z = stroke["points"][0][2]
+        placements = Perf.decals_placements()
+        self.assertEqual(len(placements), Perf.DECALS_COUNT)
+        for x, z in placements:
+            heights = [0.0, Perf.DECALS_HEIGHT_SCALE] if abs(z - dune_z) <= stroke["radius"] else [0.0]
+            for height in heights:
+                relative = (x - Perf.DECALS_CAMERA_POSITION[0], height - Perf.DECALS_CAMERA_POSITION[1],
+                            z - Perf.DECALS_CAMERA_POSITION[2])
+                depth = sum(a * b for a, b in zip(relative, forward))
+                self.assertGreater(depth, 1.0, (x, z, height))
+                self.assertLess(abs(relative[0]) / depth, 0.95 * tan_horizontal, (x, z, height))
+                self.assertLess(abs(sum(a * b for a, b in zip(relative, up))) / depth, 0.95 * tan_vertical,
+                                (x, z, height))
         trails = [name for name, entity in components.items() if "Trail" in entity]
         self.assertEqual(len(trails), Perf.DECALS_TRAILS)
         for name in trails:
@@ -1600,6 +1626,14 @@ class PerfTests(unittest.TestCase):
         capture.finish_gpu_metrics()
         self.assertEqual(capture.warnings, [])
         self.assertEqual([(metric.name, metric.median) for metric in capture.metrics], [(Perf.DECALS_METRIC, 0.5)])
+        # A view that drew fewer than all 1,000 decals measures another load: nothing is captured, and the warning says
+        # how many it drew.
+        short = Perf.Capture(Console(json_mode=True), engine_client, "vulkan")
+        short.decals_cost(AlternatingEditor(decals=998))
+        self.assertIsNone(short.finish_gpu_metrics())
+        self.assertEqual(short.metrics, [])
+        self.assertEqual(len(short.warnings), 1)
+        self.assertIn("998 of the 1000 decals", short.warnings[0])
         # A view that drew no trail segment captures nothing.
         hidden = Perf.Capture(Console(json_mode=True), engine_client, "vulkan")
         hidden.decals_cost(AlternatingEditor(segments=0))

@@ -59,8 +59,8 @@
 //     any quad size.
 //   - M59 (Docs/Decisions/0080-m59-decals-and-trails.md decision 3G): Record also draws the runs AppendTrailQuads
 //     (Renderer/TrailPlan.h) appends after every emitter's, a trail's segments; a quad's bottom corners take its EndColor
-//     (a particle's is its Color), and a run with Wrap (a Tile trail's, whose v repeats) samples with the pass's third
-//     sampler, linear and wrapping v, whatever the caller's (amended at the W59.3 review).
+//     (a particle's is its Color), and a run with Wrap (a Tile trail's, whose v repeats) samples with the wrapping
+//     variant of the caller's sampler, point or linear, its v repeating (amended at the W59.3 and W59.4 reviews).
 // A particle without a look (or with a default one) gives the corners, texture coordinates and colour M26's quads had and is
 // tested and blended as they were, so it draws the same image (decision 4).
 //
@@ -105,7 +105,7 @@ namespace Engine {
 		UUID Entity{};
 		// M59 (Docs/Decisions/0080-m59-decals-and-trails.md decision 3G, amended at the W59.3 review; ADR 0060's phase 11
 		// ledger: appended, before M61's members): a Tile trail's run, whose texture v runs past 1 and repeats: sampled with
-		// the pass's linear sampler that wraps v. Every particle's run keeps false, and the caller's clamped sampler.
+		// the wrapping variant of the caller's sampler. Every particle's run keeps false, and the caller's clamped sampler.
 		bool Wrap = false;
 
 		bool operator==(const ParticlePassRun&) const = default;
@@ -204,7 +204,7 @@ namespace Engine {
 		ParticlePass& operator=(const ParticlePass&) = delete;
 
 		// Creates the three pipelines (checked against their reflection), the three samplers (Point and Linear, clamp to edge,
-		// without mips: QuadSampler's values; M59: a linear one wrapping v, for the runs with Wrap) and the index buffer.
+		// without mips: QuadSampler's values; M59: each again wrapping v, for the runs with Wrap) and the index buffer.
 		// `device` is a documented back-reference that outlives the pass. Errors: those of PipelineFactory and the
 		// GraphicsDevice wrappers (Gpu: an out-of-memory creation, §8.14 item 7).
 		[[nodiscard]] static Result<Scope<ParticlePass>> Create(GraphicsDevice& device, PipelineFactory& pipelines);
