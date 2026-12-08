@@ -1,9 +1,9 @@
 # Post-processing
 
-A reference page of the `game-building` skill (`skills/game-building`), for its step "3. Scenes, assets and prefabs": the `PostProcess` component's exposure, colour grading, reflections and anti-aliasing (version 2, M26), and the `Fog` component (M32). Lights, shadows, glow, GTAO and framing are on `skills/game-building/look`; every field's range and default is in `reference/Components`.
+A reference page of the `game-building` skill (`skills/game-building`), for its step "3. Scenes, assets and prefabs": the `PostProcess` component's exposure, colour grading, reflections and anti-aliasing (version 2, M26), the `Fog` component (M32) and a camera's `CameraLens`, its depth of field and vignette (M60). Lights, shadows, glow, GTAO and framing are on `skills/game-building/look`; every field's range and default is in `reference/Components`.
 
 - **Defaults render as before.** A scene's one `PostProcess` (or its absence) gives manual exposure at `ExposureEV` 0, AgX, no LUT, SSR off and FXAA (`AntiAliasing` `"Fxaa"`). Each effect below is opt-in; set it before recording replays, since the `PostProcess` is hashed like every look component, so changing one later means re-recording (`skills/game-building/replays`).
-- **The order.** The HDR image is anti-aliased (TAA), bloomed and metered (auto-exposure), then exposed, tone-mapped, graded by the LUT, encoded and dithered; FXAA runs on the encoded image. `stats.get`'s pass rows show what ran: `SSR`, `TAA`, `Exposure`, `Tonemap` and `FXAA`.
+- **The order.** The HDR image is anti-aliased (TAA), blurred by the camera's depth of field, bloomed and metered (auto-exposure), then exposed, vignetted, tone-mapped, graded by the LUT, encoded and dithered; FXAA runs on the encoded image. `stats.get`'s pass rows show what ran: `SSR`, `TAA`, `DepthOfField`, `Exposure`, `Tonemap` and `FXAA`.
 
 ## Automatic exposure
 
@@ -44,6 +44,13 @@ A reference page of the `game-building` skill (`skills/game-building`), for its 
 - `AntiAliasing` `"Fxaa"` (the default) smooths edges on the final image in one pass; `"Taa"` jitters the camera by a sub-pixel offset every frame and resolves each frame against the view's history, reprojected by each pixel's motion and clamped to its neighbourhood, which smooths thin and moving edges and specular shimmer better; `"None"` keeps hard edges.
 - TAA needs a few frames after a reset to resolve: the first frame after play starts, a scene change or a camera cut shows the plain jittered image. Particles write the motion they were drawn with where they are at least half opaque, so they stay sharp under TAA and only their faint fringes ghost slightly; a terrain carries the camera's motion but not its own, so only a moving terrain ghosts.
 - Pixel-art mode ignores TAA (it acts as `"None"`), as it ignores FXAA.
+
+## The camera lens (`CameraLens`)
+
+- **A lens is the camera's** (M60): add `CameraLens` to the camera entity, not to the `PostProcess`. `DepthOfField` blurs what lies off `FocusDistance` (metres) by a thin lens's circle of confusion at `FStop` (a smaller number blurs more; the camera's `VerticalFov` matters too: a narrow view blurs much more than a wide one at the same f-number), up to `MaxBlur` pixels of a 1080-pixel-high image; `Quality` gathers 16, 32 or 48 taps (`Low`, `Medium`, `High`). `VignetteIntensity` darkens the corners (0 is off, 1 black) over `VignetteSmoothness` of the way from the centre.
+- **Where it applies.** The game view, `viewport_screenshot`'s game view, photos (`skills/game-building/game-services`) and a `CameraTarget` with `Path: "Full"` take their own camera's lens: a viewfinder shows its camera's focus. The editor's Scene view, thumbnails, bakes, a `Simple` camera target, the debug views and pixel-art mode never draw one; depth of field needs a perspective camera. `project_validate` reports `RENDER_CAMERA_LENS_IGNORED` for a lens that draws nothing (depth of field on an orthographic camera, any lens on a `Simple` target).
+- **Focus is the game's.** There is no autofocus: set `FocusDistance` from a raycast (`Physics.Raycast` from the camera) in `OnFixedUpdate`, where it is deterministic. The lens is a component, hashed like every look component, so a write from `OnUpdate` would split replays; add it before recording them.
+- **Cost.** The `DepthOfField` row: a half-resolution gather (`Perf.py`'s `photo/DepthOfField1080p/gpuMs` measures it at 1920 × 1080, Medium, against a 1.5 ms budget); the vignette costs nothing measurable inside `Tonemap`. A camera without a lens, or with `DepthOfField` off and no vignette, renders exactly as before. The gather is approximate where a blurred near object overlaps a sharp background.
 
 ## Screenshots, goldens and tests
 

@@ -1372,8 +1372,8 @@ class PerfTests(unittest.TestCase):
         # M54 (Docs/Decisions/0074-m54-terrain-for-islands.md decision 3L): terrain/Shadows/gpuMs reads the
         # TerrainShadows row of a 1 km island of a generated 1,025 x 1,025 ridged heightmap under a low sun with four
         # cascades (budget 0.5 ms); terrain/Layers8/gpuCostMs the TerrainDepthNormal and TerrainForward rows with eight
-        # layers, two Triplanar, less the same island with four (budget 0.3 ms). The terrain part is the last.
-        self.assertEqual(Perf.CAPTURE_PARTS[-1], "terrain")
+        # layers, two Triplanar, less the same island with four (budget 0.3 ms). The terrain part follows animation.
+        self.assertEqual(Perf.CAPTURE_PARTS[10:12], ("animation", "terrain"))
         self.assertEqual(perf.BUDGETS[Perf.TERRAIN_SHADOWS_METRIC], 0.5)
         self.assertEqual(perf.BUDGETS[Perf.TERRAIN_LAYERS_METRIC], 0.3)
         stats = {"views": [{"name": "game", "gpuAvailable": True, "passes": [
@@ -1478,6 +1478,75 @@ class PerfTests(unittest.TestCase):
             self.assertIsNone(unpainted.finish_gpu_metrics())
             self.assertEqual(len(unpainted.warnings), 1)
             self.assertIn("SplatMap2", unpainted.warnings[0])
+
+    def test_the_photo_part_measures_the_forests_depth_of_field_and_a_1080p_photo_against_its_budgets(self) -> None:
+        # M60 (Docs/Decisions/0081-m60-photo-mode.md decision 3J): photo/DepthOfField1080p/gpuMs reads the DepthOfField
+        # row of the forest under a camera lens at Medium quality (budget 1.5 ms); photo/Capture1080p/ms the capture
+        # time of 1920 x 1080 photos with TAA (budget 150 ms). The photo part follows terrain.
+        self.assertEqual(Perf.CAPTURE_PARTS[11:13], ("terrain", "photo"))
+        self.assertEqual(perf.BUDGETS[Perf.PHOTO_DEPTH_OF_FIELD_METRIC], 1.5)
+        self.assertEqual(perf.BUDGETS[Perf.PHOTO_CAPTURE_METRIC], 150.0)
+        self.assertTrue(Perf.PHOTO_LENS["DepthOfField"])
+        self.assertEqual(Perf.PHOTO_LENS["Quality"], "Medium")
+        stats = {"views": [{"name": "game", "gpuAvailable": True, "passes": [
+            {"name": "DepthOfField", "gpuAvailable": True, "gpuMilliseconds": 0.5},
+            {"name": "Bloom", "gpuAvailable": True, "gpuMilliseconds": 0.0625}]}]}
+        self.assertEqual(Perf.gpu_sample(Perf.game_view(stats), Perf.PHOTO_DEPTH_OF_FIELD_PASSES),
+                         perf.GpuSample(0.5, 0.0625))
+
+    def test_the_photo_cost_reads_the_depth_of_field_row_and_each_photos_capture_time(self) -> None:
+        class FakeEditor:
+            def __init__(self, served: str = "Pending") -> None:
+                self.calls: list[tuple[str, dict[str, Any]]] = []
+                self.served = served
+                self.captures = 0
+
+            def call(self, method: str, params: dict[str, Any], timeout: float) -> dict[str, Any]:
+                self.calls.append((method, params))
+                if method == "script.eval":
+                    taken = "Photos.Take" in params["code"]
+                    return {"value": "Pending" if taken else [self.served, "the capture failed"]}
+                if method == "play.step" and params.get("render") == "None":
+                    self.captures += 1
+                if method == "stats.get":
+                    return {"photos": {"lastCaptureMilliseconds": 100.0 + self.captures}}
+                return {}
+
+        class FixedSamples(Perf.Capture):
+            def play_samples(self, client: Any, passes: tuple[str, ...],
+                             required: tuple[str, ...] = ()) -> tuple[list[perf.GpuSample], dict[str, Any]]:
+                return samples((0.75, 0.06), (1.0, 0.06), (0.875, 0.06)), {}
+
+        with tempfile.TemporaryDirectory() as directory:
+            capture = FixedSamples(Console(json_mode=True), engine_client, "vulkan")
+            editor = FakeEditor()
+            capture.photo_cost(editor, Path(directory))
+            capture.finish_gpu_metrics()
+            self.assertEqual(capture.warnings, [])
+            measured = {metric.name: metric for metric in capture.metrics}
+            self.assertEqual(measured[Perf.PHOTO_DEPTH_OF_FIELD_METRIC].median, 0.875)
+            capture_metric = measured[Perf.PHOTO_CAPTURE_METRIC]
+            self.assertEqual(capture_metric.samples, Perf.PHOTO_CAPTURES)
+            self.assertEqual(capture_metric.median, 104.5)
+            methods = [method for method, _ in editor.calls]
+            # No forest in the copy: the part generates it, then lends its camera the lens and its view TAA, unsaved.
+            self.assertEqual(methods[0], "scene.new")
+            updates = [params for method, params in editor.calls if method == "entity.update"]
+            self.assertEqual(updates[0], {"entity": "/Camera", "components": {"CameraLens": Perf.PHOTO_LENS}})
+            self.assertEqual(updates[1]["components"]["PostProcess"], {"AntiAliasing": "Taa"})
+            self.assertEqual(methods.count("scene.save"), 1)
+            takes = [params["code"] for method, params in editor.calls
+                     if method == "script.eval" and "Photos.Take" in params["code"]]
+            self.assertEqual(len(takes), Perf.PHOTO_CAPTURES)
+            self.assertIn("Width = 1920, Height = 1080", takes[0])
+
+            # A photo that fails leaves the capture metric out, with a warning naming it.
+            failing = FixedSamples(Console(json_mode=True), engine_client, "vulkan")
+            failing.photo_cost(FakeEditor(served="Failed"), Path(directory))
+            failing.finish_gpu_metrics()
+            self.assertEqual([metric.name for metric in failing.metrics], [Perf.PHOTO_DEPTH_OF_FIELD_METRIC])
+            self.assertEqual(len(failing.warnings), 1)
+            self.assertIn("the capture failed", failing.warnings[0])
 
     def test_the_terrain_cost_alternates_its_two_sets_run_by_run_in_one_session(self) -> None:
         # The Layers8 fix (Docs/Decisions/0074-m54-terrain-for-islands.md): two sessions in turn left the four-layer

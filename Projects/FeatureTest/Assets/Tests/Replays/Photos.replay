@@ -1,0 +1,218 @@
+{
+	"Format": "Replay",
+	"Version": 5,
+	"Scene": {
+		"Handle": "45ddf170668d1762",
+		"Path": "Assets/Scenes/Photos.scene"
+	},
+	"Parameters": {},
+	"Seed": 1414,
+	"FixedHz": 64,
+	"EngineVersion": "0.11.0",
+	"Config": "Editor",
+	"SaveData": {},
+	"Locale": "fr-CA",
+	"Fingerprint": {
+		"Entities": [
+			{
+				"Id": "22805a0e36a8d27b",
+				"Path": "/Ground",
+				"Hash": "25387da002c2963d",
+				"Components": {
+					"Transform": "d9c7a3103bf45390",
+					"MeshRenderer": "a16e1935b6238dc9"
+				}
+			},
+			{
+				"Id": "2493eb08d3d94e78",
+				"Path": "/Sun",
+				"Hash": "61de9349f4ae100d",
+				"Components": {
+					"Transform": "bc04203b80466696",
+					"DirectionalLight": "a097c37b57c06fa5"
+				}
+			},
+			{
+				"Id": "30d3821d01ee1a55",
+				"Path": "/Camera",
+				"Hash": "8f841aa79dd58ce9",
+				"Components": {
+					"Transform": "8164fc9d6f0610ca",
+					"Camera": "7df5525c9c3d5e17",
+					"CameraLens": "c620616bec031846"
+				}
+			},
+			{
+				"Id": "30f0bc1373b265ed",
+				"Path": "/FarProp",
+				"Hash": "69ef88b89ae31bc0",
+				"Components": {
+					"Transform": "322f8c47e24a61ca",
+					"MeshRenderer": "4a47ea8c9bcbfacb"
+				}
+			},
+			{
+				"Id": "39ed9304eec10bcf",
+				"Path": "/Journal/Finder",
+				"Hash": "9fc0e14c4e316b46",
+				"Components": {
+					"Transform": "82125f902860db21",
+					"UiRect": "b335942cc83b445c",
+					"UiRawImage": "59d5aafcc210527f"
+				}
+			},
+			{
+				"Id": "42a3420dd106058b",
+				"Path": "/Journal/Shutter",
+				"Hash": "404637f5bb85a6db",
+				"Components": {
+					"Transform": "82125f902860db21",
+					"Script": "c2c703c88f649ed4",
+					"UiRect": "23dfb37c6ebfb4d7",
+					"UiImage": "59b943dde178c3a4",
+					"UiButton": "2a3523b8a133ae8f"
+				}
+			},
+			{
+				"Id": "5179339fbd3936da",
+				"Path": "/Journal/Page",
+				"Hash": "3e16abbbedbbca91",
+				"Components": {
+					"Transform": "82125f902860db21",
+					"UiRect": "8941caa3e7635435",
+					"UiRawImage": "abfac648032d945b"
+				}
+			},
+			{
+				"Id": "6268062b7fd08de0",
+				"Path": "/NearProp",
+				"Hash": "aaef324887485b99",
+				"Components": {
+					"Transform": "d957cb1f2dcbacec",
+					"MeshRenderer": "8c47ef36af83a4b9"
+				}
+			},
+			{
+				"Id": "86a9fbcf38e7012f",
+				"Path": "/Journal",
+				"Hash": "1576cfc80e56dea5",
+				"Components": {
+					"Transform": "82125f902860db21",
+					"UiCanvas": "a5af45cc50283b9c"
+				}
+			},
+			{
+				"Id": "b7ad627cddecafa4",
+				"Path": "/Survey",
+				"Hash": "5fac82438361083a",
+				"Components": {
+					"Transform": "31fe972efa05ff00",
+					"Camera": "e7ef15d1d6f29349",
+					"CameraLens": "81dc7cb2f900eabb"
+				}
+			},
+			{
+				"Id": "bac48358b14782b9",
+				"Path": "/Rendering",
+				"Hash": "ef7f9abc41e23812",
+				"Components": {
+					"Transform": "82125f902860db21",
+					"Environment": "7586b358e68ddc60",
+					"PostProcess": "8a0da1673d97fdb6"
+				}
+			},
+			{
+				"Id": "d93bd5f7bd0db10f",
+				"Path": "/Journal/Shutter/Label",
+				"Hash": "ae66395bddbf96d4",
+				"Components": {
+					"Transform": "82125f902860db21",
+					"UiRect": "03793cb79c1eb999",
+					"UiText": "7c6c0b06774dbb5f"
+				}
+			},
+			{
+				"Id": "f004b0af17383360",
+				"Path": "/Viewfinder",
+				"Hash": "b5a8e5feb0b64026",
+				"Components": {
+					"Transform": "14efb9e8727ea2d1",
+					"Camera": "f8a4239d533910a4",
+					"CameraTarget": "303c01a296b3af3d",
+					"CameraLens": "d856f208cbc13152"
+				}
+			}
+		],
+		"Assets": [
+			{
+				"Handle": "0000000000000202",
+				"Path": "engine://Environments/Sky",
+				"Type": "Environment",
+				"Hash": "326cd6c99922bd8b"
+			},
+			{
+				"Handle": "77ad6f14ca5a82d4",
+				"Path": "Assets/Scripts/Photos/Shutter.luau",
+				"Type": "Script",
+				"Hash": "7a56c203c01eb71c"
+			},
+			{
+				"Handle": "b518e426191e70b0",
+				"Path": "Assets/Textures/Uncompressed/Rgba.png",
+				"Type": "Texture",
+				"Hash": "a103b47d529add8e"
+			},
+			{
+				"Handle": "bc3ed1996c566ff3",
+				"Path": "Assets/Materials/Photos/Prop.material",
+				"Type": "Material",
+				"Hash": "06f5ce57a5f41948"
+			},
+			{
+				"Handle": "f5ef6dc3ad44bc45",
+				"Path": "Assets/Materials/Photos/Ground.material",
+				"Type": "Material",
+				"Hash": "9e83bd8b667dc5ed"
+			}
+		]
+	},
+	"Events": [
+		{
+			"Tick": 3,
+			"Type": "MouseButton",
+			"State": "Down",
+			"Button": "Left",
+			"Position": [640, 40]
+		},
+		{
+			"Tick": 4,
+			"Type": "MouseButton",
+			"State": "Up",
+			"Button": "Left",
+			"Position": [640, 40]
+		},
+		{
+			"Tick": 15,
+			"Type": "MouseButton",
+			"State": "Down",
+			"Button": "Left",
+			"Position": [640, 40]
+		},
+		{
+			"Tick": 16,
+			"Type": "MouseButton",
+			"State": "Up",
+			"Button": "Left",
+			"Position": [640, 40]
+		}
+	],
+	"Expect": [
+		{
+			"Tick": 36,
+			"Luau": "local shutter = Scene.FindByName(\"Shutter\"):GetScript()\nreturn shutter.Shots == 2 and Scene.FindByName(\"Label\").UiText.Text == \"Shot2\""
+		}
+	],
+	"Checkpoints": [],
+	"FinalTick": 41,
+	"FinalStateHash": "ced9dde5258ef30e"
+}

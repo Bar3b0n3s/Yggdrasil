@@ -168,6 +168,17 @@ in one lockstep session it measures, from GPU samples (below):
     two sessions in turn, the baseline's samples fell in a slower state, capture after capture);
 captured only when the game view drew the terrain's chunks and its shadow chunks.
 
+Then (M60, Docs/Decisions/0081-m60-photo-mode.md decision 3J and its W60.3 record; the "photo" part) another
+--headless-game-view editor at 1920 x 1080 opens the forest (Assets/Perf/Forest.scene, which the look part generates,
+or generates it) and gives its camera a CameraLens, unsaved: depth of field focused at 40 m at f/2.8, Medium (32 taps);
+in a lockstep session it measures:
+  - photo/DepthOfField1080p/gpuMs (budget 1.5 ms): the game view's DepthOfField row, from GPU samples (below), with the
+    bloom of the forest's default post-processing as the reference row;
+  - photo/Capture1080p/ms (budget 150 ms): stats.get's photos.lastCaptureMilliseconds after each of PHOTO_CAPTURES
+    photos of the view at 1920 x 1080 with TAA on (unsaved), one a tick through script.eval's Photos.Take and a
+    play.step of one unrendered tick: the hitch a player's photo costs (its warm-up renders and read-back; the encode
+    and write are a job's); a photo that fails makes it a warning.
+
 A GPU sample (Docs/Decisions/0073-phase-10-setup-follow-ups.md decision 1 item 3 and its p10s-perf record) is the game
 view's GPU rows after a play.step of a run of rendered ticks under sustained load, LOOK_SAMPLE_TICKS of them in the look
 part (SCENE_CHUNK_TICKS in the foliage part's calls), whose frames follow each other without the throttled frames' wait,
@@ -190,7 +201,7 @@ budget), and the capture prints the difference with the median of the solving pa
 (AnimatorIkPass::Run) over a profiler capture of the IK scene's running session (a capture that fails is a warning of
 its own).
 --only selects some of the parts (playCopy, scenes, navigation, replay, look, staticScenery, water, subScenes, foliage,
-audio, animation, terrain), a development aid for one measurement.
+audio, animation, terrain, photo), a development aid for one measurement.
 
 The numbers are warning-only: an over-budget metric, a scene whose calls failed, or a capture without a Vulkan device
 (--gpu-optional: no frame or GPU times) makes the step a warning. Only a capture that cannot run fails it: a missing
@@ -256,7 +267,7 @@ NAVIGATION_BAKE_METRIC = "navigation/Bake1600m/seconds"
 NAVIGATION_BAKE_SCENE = "Assets/Perf/NavigationBake1600m.scene"
 NAVIGATION_BAKE_TIMEOUT_SECONDS = 600.0
 CAPTURE_PARTS = ("playCopy", "scenes", "navigation", "replay", "look", "staticScenery", "water", "subScenes", "foliage",
-                 "audio", "animation", "terrain")
+                 "audio", "animation", "terrain", "photo")
 # M57 (Docs/Decisions/0077-m57-ik-and-additive-layers.md decision 3L; phase 10's ledger: the part animation, after the
 # parts before it): 100 walking IkRig instances on a slope, with and without their AnimatorIks, in a --renderer none
 # editor's lockstep ticks.
@@ -524,6 +535,13 @@ TERRAIN_LAYERS_METRIC = "terrain/Layers8/gpuCostMs"
 TERRAIN_LAYERS_PASSES = ("TerrainDepthNormal", "TerrainForward")
 # The ridges of the heightmap: (amplitude, cycles across the island, direction in degrees, phase in radians).
 TERRAIN_RIDGES = ((1.0, 3.0, 20.0, 0.4), (0.5, 7.0, 110.0, 1.3), (0.25, 15.0, 65.0, 2.1), (0.125, 31.0, 155.0, 0.7))
+# M60 (Docs/Decisions/0081-m60-photo-mode.md decision 3J; phase 11's ledger: the part photo, after terrain): the
+# forest's camera lens, the row its GPU metric reads, and the photos its capture metric takes.
+PHOTO_DEPTH_OF_FIELD_METRIC = "photo/DepthOfField1080p/gpuMs"
+PHOTO_DEPTH_OF_FIELD_PASSES = ("DepthOfField",)
+PHOTO_LENS = {"DepthOfField": True, "FocusDistance": 40, "FStop": 2.8, "Quality": "Medium"}
+PHOTO_CAPTURE_METRIC = "photo/Capture1080p/ms"
+PHOTO_CAPTURES = 8
 BAKE_TIMEOUT_SECONDS = 3600.0
 # M52 (Docs/Decisions/0071-m52-camera-targets-and-render-layers.md decision 3M; phase 9's ledger: the part look): the
 # minimap's island (module docstring), its two metrics, the row they read, its spawner and the samples they take.
@@ -1275,14 +1293,7 @@ class Capture:
         """lod/Forest/gpuMs (module docstring); an engine error, a view without GPU times or a view that drew no coarser
         level makes it a warning."""
         try:
-            self.call(client, "scene.new", {"path": FOREST_SCENE, "template": "Empty", "discardChanges": True})
-            # The meshes by path: a batch refreshes the project's assets once, at its first project path
-            # (Docs/Decisions/0067-phase-9-setup-skerries-follow-ups.md decision 1 item 8).
-            ops = forest_ops()
-            for start in range(0, len(ops), FOREST_BATCH_OPS):
-                self.call(client, "edit.batch", {"label": "Perf: forest", "ops": ops[start:start + FOREST_BATCH_OPS]},
-                          timeout=STEP_TIMEOUT_SECONDS)
-            self.call(client, "scene.save", {}, timeout=STEP_TIMEOUT_SECONDS)
+            self.make_forest(client)
             samples, view = self.play_samples(client, FOREST_PASSES)
         except (self.engine_client.EngineError, ValueError) as error:
             detail = (f"{error.method}: {error.detail}" if isinstance(error, self.engine_client.EngineError)
@@ -1296,6 +1307,72 @@ class Capture:
             return
         self.gpu_metric(FOREST_METRIC, samples,
                         f", draws per level {draws}, {view.get('lodCrossFades', 0)} cross-fades")
+
+    def make_forest(self, client: Any) -> None:
+        """Generates and saves FOREST_SCENE (forest_ops), the open scene afterwards."""
+        self.call(client, "scene.new", {"path": FOREST_SCENE, "template": "Empty", "discardChanges": True})
+        # The meshes by path: a batch refreshes the project's assets once, at its first project path
+        # (Docs/Decisions/0067-phase-9-setup-skerries-follow-ups.md decision 1 item 8).
+        ops = forest_ops()
+        for start in range(0, len(ops), FOREST_BATCH_OPS):
+            self.call(client, "edit.batch", {"label": "Perf: forest", "ops": ops[start:start + FOREST_BATCH_OPS]},
+                      timeout=STEP_TIMEOUT_SECONDS)
+        self.call(client, "scene.save", {}, timeout=STEP_TIMEOUT_SECONDS)
+
+    def photo_cost(self, client: Any, project: Path) -> None:
+        """photo/DepthOfField1080p/gpuMs and photo/Capture1080p/ms (module docstring) over the forest of the project
+        copy at `project`; an engine error makes both a warning, a view without GPU times the first, and a photo that
+        fails the second."""
+        both = f"{PHOTO_DEPTH_OF_FIELD_METRIC} and {PHOTO_CAPTURE_METRIC} not captured"
+        try:
+            if (project / FOREST_SCENE).is_file():
+                self.call(client, "scene.open", {"path": FOREST_SCENE, "discardChanges": True},
+                          timeout=STEP_TIMEOUT_SECONDS)
+            else:
+                self.make_forest(client)
+            self.call(client, "entity.update", {"entity": "/Camera", "components": {"CameraLens": PHOTO_LENS}})
+            samples, _ = self.play_samples(client, PHOTO_DEPTH_OF_FIELD_PASSES, PHOTO_DEPTH_OF_FIELD_PASSES)
+            self.call(client, "entity.update",
+                      {"entity": "/Rendering", "components": {"PostProcess": {"AntiAliasing": "Taa"}}})
+            captures, failed = self.photo_captures(client)
+        except (self.engine_client.EngineError, ValueError) as error:
+            detail = (f"{error.method}: {error.detail}" if isinstance(error, self.engine_client.EngineError)
+                      else str(error))
+            self.warnings.append(f"photo: {detail}; {both}")
+            return
+        self.gpu_metric(PHOTO_DEPTH_OF_FIELD_METRIC, samples)
+        if failed:
+            self.warnings.append(f"{PHOTO_CAPTURE_METRIC}: {failed}; not captured")
+            return
+        metric = perf.summarize(PHOTO_CAPTURE_METRIC, "ms", captures)
+        self.metrics.append(metric)
+        self.console.print(f"  {PHOTO_CAPTURE_METRIC}: median {metric.median:.1f} ms over {metric.samples} photos at "
+                           f"{LOOK_WIDTH} x {LOOK_HEIGHT} with TAA")
+
+    def photo_captures(self, client: Any) -> tuple[list[float], str]:
+        """The capture times of PHOTO_CAPTURES photos of a lockstep session of the open scene (module docstring), and
+        the first failure's description (empty when every photo was taken)."""
+        self.call(client, "play.start", {"lockstep": True})
+        try:
+            self.call(client, "play.step", {"ticks": LOOK_WARM_UP_TICKS, "render": "Every"},
+                      timeout=STEP_TIMEOUT_SECONDS)
+            values: list[float] = []
+            for index in range(PHOTO_CAPTURES):
+                code = (f'Photos.Take("Perf{index}", {{ Width = {LOOK_WIDTH}, Height = {LOOK_HEIGHT} }}) '
+                        f'return Photos.GetStatus("Perf{index}")')
+                taken = self.call(client, "script.eval", {"context": "play", "code": code}).get("value")
+                self.call(client, "play.step", {"ticks": 1, "render": "None"}, timeout=STEP_TIMEOUT_SECONDS)
+                code = f'local status, reason = Photos.GetStatus("Perf{index}") return {{ status, reason }}'
+                served = self.call(client, "script.eval", {"context": "play", "code": code}).get("value")
+                status = served[0] if isinstance(served, list) and served else None
+                if taken != "Pending" or status not in ("Pending", "Saved"):
+                    reason = served[1] if isinstance(served, list) and len(served) > 1 else ""
+                    return values, f"photo {index + 1} read {taken}, then {status}: {reason}"
+                photos = self.call(client, "stats.get", {}).get("photos", {})
+                values.append(float(photos.get("lastCaptureMilliseconds", 0.0)))
+            return values, ""
+        finally:
+            self.call(client, "play.stop", {})
 
     def wait_for_views(self, client: Any, condition: Callable[[dict[str, Any]], bool], what: str) -> dict[str, Any]:
         """The stats.get result once the scene and the game view have each rendered FOLIAGE_SETTLE_FRAMES frames for
@@ -2772,6 +2849,14 @@ def capture_perf(config: str, output: Path, gpu_optional: bool, console: Console
                     capture.terrain_cost(client, project_file.parent)
 
                 run_editor(capture, editor, project_file, renderer, root / "TerrainUserData", terrain,
+                           ("--headless-game-view",))
+            if "photo" in parts and renderer == "vulkan":
+                def photo(client: Any, _pid: int) -> None:
+                    capture.call(client, "project.setSettings",
+                                 {"patch": {"Window": {"Width": LOOK_WIDTH, "Height": LOOK_HEIGHT}}})
+                    capture.photo_cost(client, project_file.parent)
+
+                run_editor(capture, editor, project_file, renderer, root / "PhotoUserData", photo,
                            ("--headless-game-view",))
     except CaptureError as error:
         return Step(name, Status.FAILED, f"the capture could not run: {error}", time.perf_counter() - started,
