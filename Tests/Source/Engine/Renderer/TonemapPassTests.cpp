@@ -31,6 +31,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <functional>
+#include <limits>
 #include <span>
 #include <string>
 #include <vector>
@@ -747,6 +748,98 @@ namespace Engine {
 						CHECK(GetChannel(image, 1, 2) == 0);
 					}
 				}
+			}
+			gpu.GetDevice().RunGarbageCollection();
+		}
+
+		// M60 (Docs/Decisions/0081-m60-photo-mode.md decision 3G): the vignette's flag follows a bounded intensity above 0, so
+		// a view without a lens, and a lens whose vignette is 0 or not finite, records today's constants.
+		TEST_CASE("TonemapPass: a lens without a vignette sets no vignette flag")
+		{
+			const TonemapPassInputs plain{};
+			const TonemapConstants without = MakeTonemapConstants(plain, 64, 32);
+			CHECK((without.Flags & TonemapFlagVignette) == 0);
+			CHECK(without.Vignette == Float4(0.0f));
+			for (const float intensity : { 0.0f, -0.5f, std::numeric_limits<float>::quiet_NaN(), std::numeric_limits<float>::infinity() })
+			{
+				CAPTURE(intensity);
+				TonemapPassInputs inputs{};
+				inputs.VignetteIntensity = intensity;
+				inputs.VignetteSmoothness = 0.25f;
+				const TonemapConstants constants = MakeTonemapConstants(inputs, 64, 32);
+				CHECK((constants.Flags & TonemapFlagVignette) == 0);
+				CHECK(constants.Flags == without.Flags);
+				CHECK(constants.Vignette == Float4(0.0f));
+			}
+
+			// A vignette sets the flag, its intensity bounded to 1, its smoothness to [0.01, 1] (0.5 for a non-finite one), and
+			// the view's aspect.
+			TonemapPassInputs vignetted{};
+			vignetted.VignetteIntensity = 1.5f;
+			vignetted.VignetteSmoothness = 0.0f;
+			TonemapConstants constants = MakeTonemapConstants(vignetted, 64, 32);
+			CHECK((constants.Flags & TonemapFlagVignette) != 0);
+			CHECK(constants.Flags == (without.Flags | TonemapFlagVignette));
+			CHECK(constants.Vignette == Float4(1.0f, 0.01f, 2.0f, 0.0f));
+			vignetted.VignetteIntensity = 0.25f;
+			vignetted.VignetteSmoothness = std::numeric_limits<float>::quiet_NaN();
+			constants = MakeTonemapConstants(vignetted, 30, 60);
+			CHECK(constants.Vignette == Float4(0.25f, 0.5f, 0.5f, 0.0f));
+		}
+
+		// M60 (decision 3G): through a SceneRenderer, the camera's lens darkens the exposed radiance towards the corners by
+		// 1 - intensity smoothstep(1 - smoothness, 1, r) before the curve, and a smoothness of 0.5 leaves every pixel within half
+		// the centre-to-corner distance unchanged; the debug views and pixel-art mode draw no vignette.
+		TEST_CASE("TonemapPass: a vignette darkens the corners by its intensity and leaves the centre" * doctest::test_suite(Test::GpuSuite))
+		{
+			Test::HeadlessGpuFixture gpu;
+			ENGINE_REQUIRE_GPU(gpu);
+			{
+				Test::SceneRendererIntegrationFixture setup(gpu);
+				const Image plain = setup.Render(MakeClearSnapshot(setup, AssetHandle()));
+				CHECK(GetCentre(plain) == glm::ivec3(137, 0, 255));
+				for (const float intensity : { 0.5f, 1.0f })
+				{
+					CAPTURE(intensity);
+					RenderSnapshot snapshot = MakeClearSnapshot(setup, AssetHandle());
+					snapshot.Camera.Lens = RenderLens{ .Enabled = true, .VignetteIntensity = intensity, .VignetteSmoothness = 0.5f };
+					const Image vignetted = setup.Render(snapshot);
+					CHECK(GetCentre(vignetted) == GetCentre(plain));
+					// The pixel (16, 32) lies within half the distance to the corner (r about 0.35): unchanged.
+					CHECK(Test::SceneRendererIntegrationFixture::Channel(vignetted, 16, 32, 2) == Test::SceneRendererIntegrationFixture::Channel(plain, 16, 32, 2));
+					// The corner pixel (0, 0): r = |(-0.4921875, -0.4921875)| / |(0.5, 0.5)| on the square view.
+					const double r = 0.4921875 / 0.5;
+					const double t = std::clamp((r - 0.5) / 0.5, 0.0, 1.0);
+					const double factor = 1.0 - intensity * t * t * (3.0 - 2.0 * t);
+					const glm::ivec3 expected(static_cast<int>(std::lround(Test::LinearToSrgb(0.25 * factor) * 255.0)), 0,
+						static_cast<int>(std::lround(Test::LinearToSrgb(factor) * 255.0)));
+					for (const glm::uvec2 corner : { glm::uvec2(0, 0), glm::uvec2(63, 0), glm::uvec2(0, 63), glm::uvec2(63, 63) })
+					{
+						CAPTURE(corner.x);
+						CAPTURE(corner.y);
+						const glm::ivec3 actual(Test::SceneRendererIntegrationFixture::Channel(vignetted, corner.x, corner.y, 0),
+							Test::SceneRendererIntegrationFixture::Channel(vignetted, corner.x, corner.y, 1),
+							Test::SceneRendererIntegrationFixture::Channel(vignetted, corner.x, corner.y, 2));
+						CHECK(IsWithinOneLevel(actual, expected));
+					}
+				}
+
+				// No vignette in a debug view or in pixel-art mode.
+				RenderSnapshot pixelArt = MakeClearSnapshot(setup, AssetHandle());
+				pixelArt.Camera.Lens = RenderLens{ .Enabled = true, .VignetteIntensity = 1.0f };
+				pixelArt.Output.PixelArt = true;
+				const Image pixelArtPlain = [&setup]()
+				{
+					RenderSnapshot snapshot = MakeClearSnapshot(setup, AssetHandle());
+					snapshot.Output.PixelArt = true;
+					return setup.Render(snapshot);
+				}();
+				CHECK(setup.Render(pixelArt).Pixels == pixelArtPlain.Pixels);
+				RenderSnapshot albedo = MakeClearSnapshot(setup, AssetHandle());
+				albedo.DebugView = RenderDebugView::Albedo;
+				const Image albedoPlain = setup.Render(albedo);
+				albedo.Camera.Lens = RenderLens{ .Enabled = true, .VignetteIntensity = 1.0f };
+				CHECK(setup.Render(albedo).Pixels == albedoPlain.Pixels);
 			}
 			gpu.GetDevice().RunGarbageCollection();
 		}

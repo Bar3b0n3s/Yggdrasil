@@ -3380,6 +3380,7 @@ Reads host and displayed-view statistics without waiting for the GPU or advancin
 | `staticCellRebuilds` | `UInt32` | Static cells the play session's scene rebuilt or removed during its last tick (a write to a static entity rebuilds its cell at the next extraction): its frame phase's extraction, or a script's capture inside the tick; 0 when nothing in the tick extracted; an extraction between ticks (an editor view's, a capture's or a query's) never counts; 0 without a session. |
 | `subScenesLoaded` | `UInt32` | SubScene anchors of the play scene whose island is Loaded (Application.GetStats' SubScenesLoaded); 0 without a session. |
 | `subSceneEntities` | `UInt32` | Entities the loaded islands' placements created, counted at each placement (Application.GetStats' SubSceneEntities); 0 without a session. |
+| `photos` | `StatsPhotos` | The play session's photos (Photos.Take, UiRawImage:SetPresentationImage); zeros without a session. |
 
 Example: Inspect current host and renderer observations.
 

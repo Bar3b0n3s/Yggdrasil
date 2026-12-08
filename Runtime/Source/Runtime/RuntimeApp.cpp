@@ -53,6 +53,7 @@
 #include "Engine/Scene/SceneSerializer.h"
 #include "Engine/Scripting/ScriptApiRegistry.h"
 #include "Engine/Scripting/ScriptEngine.h"
+#include "Engine/Session/PhotoAlbum.h"
 #include "Engine/Session/PlaySession.h"
 #include "Engine/Session/ReplayPlayer.h"
 #include "Engine/Session/SaveDataStore.h"
@@ -60,6 +61,7 @@
 #include "Engine/Testing/CoverageGates.h"
 #include "Engine/Testing/FeatureTestRunner.h"
 #include "Runtime/RuntimeCursor.h"
+#include "Runtime/RuntimePhotos.h"
 
 #if !defined(ENGINE_DIST)
 	#include "Engine/App/VulkanErrorHandler.h"
@@ -77,6 +79,7 @@
 #include <algorithm>
 #include <array>
 #include <charconv>
+#include <chrono>
 #include <cstddef>
 #include <format>
 #include <limits>
@@ -350,6 +353,12 @@ namespace Engine {
 			return App.GetContext().GetWindow()->SetGamepadRumble(gamepad, low, high);
 		}
 		[[nodiscard]] bool IsGamepadRumbleSupported(uint32_t gamepad) const override { return App.GetContext().GetWindow()->IsGamepadRumbleSupported(gamepad); }
+		// M60 (Docs/Decisions/0081-m60-photo-mode.md decision 3C): a photo of the session's view, re-rendered through the
+		// screenshot capture after the asset loads are published, as --screenshot-at renders (§8.13).
+		[[nodiscard]] Result<PhotoCapture> CapturePhoto(PlaySession& session, const RenderExtractionRequest& request) override;
+		// M60 (decision 3C): where a session's photos go: user://Photos for a windowed live run (a recording included) and a
+		// test run's suites; none for a replay, a headless run that is not a test run and --renderer none.
+		[[nodiscard]] PhotoAlbumSpecification MakePhotoAlbum(bool suite, bool replay);
 		// The droppedSeconds baseline of the session just installed (TimingSession).
 		void BeginSessionTiming()
 		{
@@ -379,9 +388,10 @@ namespace Engine {
 		[[nodiscard]] Result<Json> Evaluate(PlaySession& session, const ReplayBytecodeExpectation& expectation) override;
 		// The session keeps the fixed deterministic view (PlaySession.h, view coordinates) with `fixedView`, a test host or
 		// options.Lockstep; otherwise it starts with the framebuffer, which OnUpdate keeps it at.
+		// M60: `replay` for a replay's session, which takes no photos.
 		[[nodiscard]] Result<Scope<PlaySession>> PrepareSession(AssetHandle scene, ProjectSettings project, const PlayStartOptions& options,
 			bool ownsAudio = false, IPlaySessionTestHook* hook = nullptr, IScriptTestHost* testHost = nullptr, bool deferActivation = false,
-			bool fixedView = false);
+			bool fixedView = false, bool replay = false);
 		[[nodiscard]] Result<PlaySession*> Restart(const ReplayHeader& header, const PlayStartOptions& options, bool replay);
 		[[nodiscard]] Result<std::string> ValidateReplayOutput(std::string_view path) const;
 		[[nodiscard]] Result<std::string> WriteReplay(std::string_view path, const ReplayDocument& document);
@@ -556,8 +566,27 @@ namespace Engine {
 		return found->second;
 	}
 
+	Result<PhotoCapture> RuntimeApp::State::CapturePhoto(PlaySession& session, const RenderExtractionRequest& request)
+	{
+		if (Capture == nullptr)
+			return MakeError(ErrorCode::Unsupported, "the game renders nothing (--renderer none), so it takes no photos");
+		const auto start = std::chrono::steady_clock::now();
+		App.m_Assets->WaitIdle();
+		ENGINE_TRY_ASSIGN(const RenderSnapshot snapshot, session.ExtractView(request));
+		ENGINE_TRY_ASSIGN(Image image, Capture->Capture({ .Width = request.Width, .Height = request.Height, .MaxDimension = 0 }, snapshot));
+		const double milliseconds = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - start).count();
+		return PhotoCapture{ .Pixels = std::move(image), .Milliseconds = milliseconds };
+	}
+
+	PhotoAlbumSpecification RuntimeApp::State::MakePhotoAlbum(bool suite, bool replay)
+	{
+		// The W60.1 review's finding 7: the choice is RuntimePhotos.h's, tested without a window.
+		return MakeRuntimePhotoAlbum(App.GetSpecification().Renderer, App.GetSpecification().Window == WindowMode::Headless, suite, replay,
+			App.GetProcessContext().GetUserDataPaths().Root, &App.GetContext().GetJobSystem());
+	}
+
 	Result<Scope<PlaySession>> RuntimeApp::State::PrepareSession(AssetHandle scene, ProjectSettings project, const PlayStartOptions& options,
-		bool ownsAudio, IPlaySessionTestHook* hook, IScriptTestHost* testHost, bool deferActivation, bool fixedView)
+		bool ownsAudio, IPlaySessionTestHook* hook, IScriptTestHost* testHost, bool deferActivation, bool fixedView, bool replay)
 	{
 		// The session keeps the start document (Scene.Reload, M20): the cooked asset's own immutable document, not a copy.
 		Ref<const Json> document;
@@ -630,6 +659,8 @@ namespace Engine {
 		}
 		spec.ViewWidth = view.x;
 		spec.ViewHeight = view.y;
+		// M60 (Docs/Decisions/0081-m60-photo-mode.md decision 3C): the photo album (MakePhotoAlbum).
+		spec.Photos = MakePhotoAlbum(testHost != nullptr, replay);
 		spec.Audio = GetAudioEngine();
 		spec.OwnsAudioTime = ownsAudio;
 		spec.Host = this;
@@ -705,7 +736,7 @@ namespace Engine {
 		// without one; never --locale.
 		options.Locale = header.Locale.value_or(project.Localization.Locale);
 		ResetTestCursor();
-		return PrepareSession(header.Scene.Handle, std::move(project), options, true);
+		return PrepareSession(header.Scene.Handle, std::move(project), options, true, nullptr, nullptr, false, false, true);
 	}
 
 	Result<Json> RuntimeApp::State::Evaluate(PlaySession& session, const ReplayBytecodeExpectation& expectation)
@@ -722,7 +753,7 @@ namespace Engine {
 		ProjectSettings project = Project;
 		project.Simulation.FixedHz = header.FixedHz;
 		// Recording and replay sessions are deterministic: they keep the fixed view, lockstep or not.
-		ENGINE_TRY_ASSIGN(auto prepared, PrepareSession(header.Scene.Handle, std::move(project), options, false, nullptr, nullptr, true, true));
+		ENGINE_TRY_ASSIGN(auto prepared, PrepareSession(header.Scene.Handle, std::move(project), options, false, nullptr, nullptr, true, true, replay));
 		Session.reset();
 		Session = std::move(prepared);
 		SessionViewFixed = true;

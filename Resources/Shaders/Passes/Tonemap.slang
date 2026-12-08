@@ -1,6 +1,7 @@
 // Tonemap: §8.3 pass 11, tonemap and encode (Renderer/TonemapPass.h): SceneColor (RGBA16_FLOAT, linear radiance) to
 // LdrColor (RGBA8_UNORM, display-encoded values, §8.9) in the order TonemapPass.h fixes: the bloom composite, the
-// exposure (M26: times the Exposure pass's adapted exposure with TonemapFlagAutoExposure), the tonemapper
+// exposure (M26: times the Exposure pass's adapted exposure with TonemapFlagAutoExposure; M60: and the camera lens's vignette
+// with TonemapFlagVignette), the tonemapper
 // (Common/Tonemapping.slang), the grading LUT (M26), the sRGB OETF and the blue-noise triangular dither. Alpha is 1.
 
 #include "Shared/ExposureConstants.h"
@@ -73,6 +74,18 @@ float3 ApplyLut(float3 display)
 	return lerp(display, graded, Settings.LutIntensity);
 }
 
+// M60 (Docs/Decisions/0081-m60-photo-mode.md decision 3G): the camera lens's vignette factor at `pixel`,
+// 1 - intensity smoothstep(1 - smoothness, 1, r), r the pixel's distance from the image's centre over the corner's, both in
+// aspect-corrected units (TonemapConstants' Vignette).
+float GetVignette(uint2 pixel)
+{
+	const float aspect = Settings.Vignette.z;
+	const float2 corner = float2(0.5 * aspect, 0.5);
+	const float2 offset = ((float2(pixel) + 0.5) * View.InverseViewportSize - 0.5) * float2(aspect, 1.0);
+	const float r = length(offset) / length(corner);
+	return 1.0 - Settings.Vignette.x * smoothstep(1.0 - Settings.Vignette.y, 1.0, r);
+}
+
 [shader("compute")]
 [numthreads(8, 8, 1)]
 void CSMain(uint3 threadID : SV_DispatchThreadID)
@@ -86,7 +99,9 @@ void CSMain(uint3 threadID : SV_DispatchThreadID)
 		const float2 uv = (float2(pixel) + 0.5) * View.InverseViewportSize;
 		radiance = lerp(radiance, Bloom.SampleLevel(LinearClamp, uv, 0.0).rgb, Settings.BloomIntensity);
 	}
-	const float3 exposed = radiance * GetExposure();
+	float3 exposed = radiance * GetExposure();
+	if ((Settings.Flags & TonemapFlagVignette) != 0)
+		exposed *= GetVignette(pixel);
 	const float3 finite = select(isnan(exposed), float3(0.0), exposed);
 	float3 display = ApplyTonemapper(Settings.Tonemapper, clamp(finite, 0.0, MaxRadiance));
 	if ((Settings.Flags & TonemapFlagLut) != 0)

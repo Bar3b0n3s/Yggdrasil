@@ -1,0 +1,9 @@
+{
+	"Format": "ValidationFixture",
+	"Version": 1,
+	"Scope": "Project",
+	"Codes": ["RENDER_CAMERA_LENS_IGNORED"],
+	"TestComponents": false,
+	"Expand": [],
+	"NonCanonical": []
+}

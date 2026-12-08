@@ -46,7 +46,8 @@
 // and without pipelines until W47.2's render stream (Water's two) and W47.3 (Underwater's one) set them, both of the program
 // Water (91 pipelines). Phase 9's (ADR 0060's ledger) add no stage: M52's TextureViews first in Deform, before Skinning (rows
 // TextureView0 to TextureView3, after Prepare in the stats order), with no pipeline, program or target
-// (Docs/Decisions/0071-m52-camera-targets-and-render-layers.md decision 3F).
+// (Docs/Decisions/0071-m52-camera-targets-and-render-layers.md decision 3F). Phase 11's add no stage: M60's DepthOfField
+// in HdrPost after Taa and before Bloom (row DepthOfField after TAA; Docs/Decisions/0081-m60-photo-mode.md decision 3F).
 
 namespace Engine {
 
@@ -147,6 +148,11 @@ namespace Engine {
 		inline constexpr std::array<std::string_view, 1> TaaPrograms = { "Taa" };
 		inline constexpr std::array<std::string_view, 1> TaaRows = { "TAA" };
 		inline constexpr std::array<std::string_view, 1> TaaTargets = { "TaaHistory" };
+		// M60 (Docs/Decisions/0081-m60-photo-mode.md decision 3F): the DepthOfField program (Passes/DepthOfField.slang,
+		// Renderer/DepthOfFieldPass.h), its half-resolution images and its full-resolution composite.
+		inline constexpr std::array<std::string_view, 1> DepthOfFieldPrograms = { "DepthOfField" };
+		inline constexpr std::array<std::string_view, 1> DepthOfFieldRows = { "DepthOfField" };
+		inline constexpr std::array<std::string_view, 2> DepthOfFieldTargets = { "DepthOfFieldHalf", "DepthOfFieldColor" };
 		inline constexpr std::array<std::string_view, 1> BloomPrograms = { "Bloom" };
 		inline constexpr std::array<std::string_view, 1> BloomRows = { "Bloom" };
 		inline constexpr std::array<std::string_view, 1> BloomTargets = { "Bloom" };
@@ -200,6 +206,8 @@ namespace Engine {
 	// M54 (Docs/Decisions/0074-m54-terrain-for-islands.md decisions 3D and 3E) gives TerrainDepthNormal 4 and TerrainForward 2
 	// (the TERRAIN_HOLES variants of the program Terrain) and adds TerrainShadows after PointShadows (1, program
 	// TerrainShadow, row TerrainShadows, drawn into the Shadows and PointShadows targets): 99, over M58's 95.
+	// M60 (Docs/Decisions/0081-m60-photo-mode.md decision 3F; ADR 0060's phase 11 ledger) adds DepthOfField after Taa (3, the
+	// program DepthOfField, row DepthOfField, targets DepthOfFieldHalf and DepthOfFieldColor): 102.
 	inline constexpr std::array ScenePassDeclarations = std::to_array<RenderPassDeclaration>({
 		{ .Name = "Prepare", .Stage = RenderStage::Prepare, .StatsRows = Detail::PrepareRows },
 		// M52 (Docs/Decisions/0071-m52-camera-targets-and-render-layers.md decision 3F; ADR 0060's phase-9 ledger): the view's
@@ -310,6 +318,12 @@ namespace Engine {
 		// AntiAliasing Taa in a Lit view outside the wireframe and pixel-art mode. TaaPass's one compute pipeline of the program
 		// Taa (stream X-C).
 		{ .Name = "Taa", .Stage = RenderStage::HdrPost, .PipelineCount = 1, .Programs = Detail::TaaPrograms, .StatsRows = Detail::TaaRows, .Targets = Detail::TaaTargets },
+		// M60 (Docs/Decisions/0081-m60-photo-mode.md decision 3F; ADR 0060's phase 11 ledger: after Taa, before Bloom): a camera
+		// lens's depth of field over the resolved image, so TAA's history keeps the unblurred one and bloom, exposure and the
+		// tonemap read the blurred one; recorded only for a lens with DepthOfField in a Lit view with a perspective camera,
+		// outside the wireframe, pixel-art mode and Simple texture views. DepthOfFieldPass's three compute pipelines of the
+		// program DepthOfField (the prefilter, the gather and the composite).
+		{ .Name = "DepthOfField", .Stage = RenderStage::HdrPost, .PipelineCount = 3, .Programs = Detail::DepthOfFieldPrograms, .StatsRows = Detail::DepthOfFieldRows, .Targets = Detail::DepthOfFieldTargets },
 		{ .Name = "Bloom", .Stage = RenderStage::HdrPost, .PipelineCount = 3, .Programs = Detail::BloomPrograms, .StatsRows = Detail::BloomRows, .Targets = Detail::BloomTargets },
 		// M26 (C26.1, R-AEX; decisions 13 and 15): the luminance histogram of the image Tonemap exposes and the adapted exposure,
 		// ExposurePass's two compute pipelines of the program Exposure (the histogram and the adaptation, stream X-A) writing the

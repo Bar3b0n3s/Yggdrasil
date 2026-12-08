@@ -4,6 +4,7 @@
 #include "Engine/Core/Buffer.h"
 #include "Engine/Core/Result.h"
 
+#include <glm/glm.hpp>
 #include <nvrhi/nvrhi.h>
 
 #include <cstddef>
@@ -58,6 +59,12 @@ namespace Engine {
 	// Parse for data that is not a PNG or is truncated or corrupt, naming stb_image's reason. Never crashes on malformed
 	// input.
 	[[nodiscard]] Result<Image> DecodePng(std::span<const std::byte> bytes);
+	// M60 (Docs/Decisions/0081-m60-photo-mode.md decision 3B): the width and height PNG `bytes` declare, read from the header
+	// without decoding the pixels (stb_image's stbi_info_from_memory), so a reader can refuse an image by its size first.
+	// DecodePng runs the same checks first: it fails with this error for any input this refuses, and a decoded image has
+	// this size. Errors: Parse as DecodePng's for data that is not a PNG, a corrupt header or a header declaring more pixels
+	// than the bytes can hold. Never crashes on malformed input.
+	[[nodiscard]] Result<glm::uvec2> GetPngSize(std::span<const std::byte> bytes);
 
 	// EncodePng, then FileSystem::WriteFileAtomic. Errors: those of EncodePng and of the write.
 	[[nodiscard]] Status WritePng(const std::filesystem::path& path, const Image& image);

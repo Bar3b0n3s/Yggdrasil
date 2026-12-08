@@ -12,6 +12,7 @@
 		"Camera": 1,
 		"CameraTarget": 1,
 		"CameraLayers": 1,
+		"CameraLens": 1,
 		"RenderLayer": 1,
 		"DirectionalLight": 1,
 		"PointLight": 2,
@@ -123,6 +124,15 @@
 					"Primary": true,
 					"Clear": "Color",
 					"ClearColor": [0.2, 0.3, 0.4]
+				},
+				"CameraLens": {
+					"DepthOfField": true,
+					"FocusDistance": 4.5,
+					"FStop": 1.8,
+					"Quality": "High",
+					"MaxBlur": 24,
+					"VignetteIntensity": 0.35,
+					"VignetteSmoothness": 0.75
 				},
 				"AudioListener": {
 					"Primary": false

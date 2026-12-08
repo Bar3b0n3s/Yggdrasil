@@ -1,0 +1,434 @@
+{
+	"Format": "Scene",
+	"Version": 1,
+	"Name": "Photos",
+	"Seed": 0,
+	"ComponentVersions": {
+		"Transform": 1,
+		"MeshRenderer": 1,
+		"Camera": 1,
+		"CameraTarget": 1,
+		"CameraLens": 1,
+		"DirectionalLight": 1,
+		"Environment": 1,
+		"PostProcess": 2,
+		"Script": 2,
+		"UiCanvas": 1,
+		"UiRect": 1,
+		"UiImage": 1,
+		"UiRawImage": 1,
+		"UiText": 1,
+		"UiButton": 1
+	},
+	"Entities": [
+		{
+			"ID": "bac48358b14782b9",
+			"Name": "Rendering",
+			"Parent": null,
+			"Active": true,
+			"Tags": [],
+			"Components": {
+				"Transform": {
+					"Translation": [0, 0, 0],
+					"Rotation": [0, 0, 0, 1],
+					"Scale": [1, 1, 1]
+				},
+				"Environment": {
+					"Environment": "0000000000000202",
+					"Intensity": 0.8,
+					"Rotation": 0,
+					"ShowSkybox": true,
+					"SkyboxBlur": 0,
+					"FallbackColor": [0.2, 0.22, 0.25]
+				},
+				"PostProcess": {
+					"ExposureEV": 0,
+					"ExposureMode": "Manual",
+					"AutoExposureMinEV": -6,
+					"AutoExposureMaxEV": 12,
+					"AutoExposureSpeedUp": 3,
+					"AutoExposureSpeedDown": 1,
+					"Tonemap": "AgX",
+					"Lut": null,
+					"LutIntensity": 1,
+					"SsaoEnabled": false,
+					"SsaoRadius": 0.5,
+					"SsaoIntensity": 1,
+					"SsaoQuality": "Medium",
+					"SsrEnabled": false,
+					"SsrIntensity": 1,
+					"SsrMaxDistance": 50,
+					"SsrThickness": 0.2,
+					"SsrMaxRoughness": 0.6,
+					"BloomEnabled": false,
+					"BloomIntensity": 0.04,
+					"AntiAliasing": "Fxaa"
+				}
+			}
+		},
+		{
+			"ID": "2493eb08d3d94e78",
+			"Name": "Sun",
+			"Parent": null,
+			"Active": true,
+			"Tags": [],
+			"Components": {
+				"Transform": {
+					"Translation": [0, 0, 0],
+					"Rotation": [-0.33036608, 0.24321035, 0.088521324, 0.90767336],
+					"Scale": [1, 1, 1]
+				},
+				"DirectionalLight": {
+					"Color": [1, 1, 1],
+					"Intensity": 2.5,
+					"CastShadows": true,
+					"ShadowDistance": 100,
+					"CascadeCount": 4,
+					"CascadeSplitLambda": 0.75,
+					"LightAngle": 1,
+					"DepthBias": 1,
+					"NormalBias": 1
+				}
+			}
+		},
+		{
+			"ID": "22805a0e36a8d27b",
+			"Name": "Ground",
+			"Parent": null,
+			"Active": true,
+			"Tags": [],
+			"Components": {
+				"Transform": {
+					"Translation": [0, 0, 0],
+					"Rotation": [0, 0, 0, 1],
+					"Scale": [40, 1, 60]
+				},
+				"MeshRenderer": {
+					"Mesh": "0000000000000103",
+					"Materials": ["f5ef6dc3ad44bc45"],
+					"CastShadows": true,
+					"ReceiveShadows": true,
+					"Visible": true
+				}
+			}
+		},
+		{
+			"ID": "6268062b7fd08de0",
+			"Name": "NearProp",
+			"Parent": null,
+			"Active": true,
+			"Tags": [],
+			"Components": {
+				"Transform": {
+					"Translation": [-0.8, 0.4, 2],
+					"Rotation": [0, 0.25881904, 0, 0.9659258],
+					"Scale": [0.8, 0.8, 0.8]
+				},
+				"MeshRenderer": {
+					"Mesh": "0000000000000101",
+					"Materials": ["bc3ed1996c566ff3"],
+					"CastShadows": true,
+					"ReceiveShadows": true,
+					"Visible": true
+				}
+			}
+		},
+		{
+			"ID": "30f0bc1373b265ed",
+			"Name": "FarProp",
+			"Parent": null,
+			"Active": true,
+			"Tags": [],
+			"Components": {
+				"Transform": {
+					"Translation": [3, 2, -24],
+					"Rotation": [0, 0, 0, 1],
+					"Scale": [4, 4, 4]
+				},
+				"MeshRenderer": {
+					"Mesh": "0000000000000102",
+					"Materials": ["bc3ed1996c566ff3"],
+					"CastShadows": true,
+					"ReceiveShadows": true,
+					"Visible": true
+				}
+			}
+		},
+		{
+			"ID": "30d3821d01ee1a55",
+			"Name": "Camera",
+			"Parent": null,
+			"Active": true,
+			"Tags": [],
+			"Components": {
+				"Transform": {
+					"Translation": [0, 1.2, 6],
+					"Rotation": [-0.034899496, 0, 0, 0.99939084],
+					"Scale": [1, 1, 1]
+				},
+				"Camera": {
+					"Projection": "Perspective",
+					"VerticalFov": 40,
+					"OrthographicSize": 10,
+					"NearClip": 0.1,
+					"FarClip": 1000,
+					"Primary": true,
+					"Clear": "Skybox",
+					"ClearColor": [0.05, 0.05, 0.06]
+				},
+				"CameraLens": {
+					"DepthOfField": true,
+					"FocusDistance": 4,
+					"FStop": 2,
+					"Quality": "High",
+					"MaxBlur": 24,
+					"VignetteIntensity": 0.25,
+					"VignetteSmoothness": 0.75
+				}
+			}
+		},
+		{
+			"ID": "f004b0af17383360",
+			"Name": "Viewfinder",
+			"Parent": null,
+			"Active": true,
+			"Tags": [],
+			"Components": {
+				"Transform": {
+					"Translation": [0, 1.5, 4],
+					"Rotation": [-0.017452406, 0, 0, 0.9998477],
+					"Scale": [1, 1, 1]
+				},
+				"Camera": {
+					"Projection": "Perspective",
+					"VerticalFov": 25,
+					"OrthographicSize": 10,
+					"NearClip": 0.1,
+					"FarClip": 1000,
+					"Primary": false,
+					"Clear": "Skybox",
+					"ClearColor": [0.05, 0.05, 0.06]
+				},
+				"CameraTarget": {
+					"Width": 256,
+					"Height": 144,
+					"UpdateInterval": 1,
+					"Path": "Full"
+				},
+				"CameraLens": {
+					"DepthOfField": true,
+					"FocusDistance": 28,
+					"FStop": 4,
+					"Quality": "Low",
+					"MaxBlur": 16,
+					"VignetteIntensity": 0,
+					"VignetteSmoothness": 0.5
+				}
+			}
+		},
+		{
+			"ID": "b7ad627cddecafa4",
+			"Name": "Survey",
+			"Parent": null,
+			"Active": true,
+			"Tags": [],
+			"Components": {
+				"Transform": {
+					"Translation": [-6, 3, 4],
+					"Rotation": [-0.12607862, -0.25660482, -0.033782665, 0.9576622],
+					"Scale": [1, 1, 1]
+				},
+				"Camera": {
+					"Projection": "Perspective",
+					"VerticalFov": 50,
+					"OrthographicSize": 10,
+					"NearClip": 0.1,
+					"FarClip": 1000,
+					"Primary": false,
+					"Clear": "Skybox",
+					"ClearColor": [0.05, 0.05, 0.06]
+				},
+				"CameraLens": {
+					"DepthOfField": true,
+					"FocusDistance": 8,
+					"FStop": 5.6,
+					"Quality": "Medium",
+					"MaxBlur": 16,
+					"VignetteIntensity": 0,
+					"VignetteSmoothness": 0.5
+				}
+			}
+		},
+		{
+			"ID": "86a9fbcf38e7012f",
+			"Name": "Journal",
+			"Parent": null,
+			"Active": true,
+			"Tags": [],
+			"Components": {
+				"Transform": {
+					"Translation": [0, 0, 0],
+					"Rotation": [0, 0, 0, 1],
+					"Scale": [1, 1, 1]
+				},
+				"UiCanvas": {
+					"SortOrder": 0,
+					"ScaleMode": "ConstantPixelSize",
+					"ScaleFactor": 1,
+					"ReferenceHeight": 1080,
+					"PixelSnap": true,
+					"Font": null,
+					"Theme": {
+						"Normal": [1, 1, 1, 1],
+						"Hovered": [0.85, 0.85, 0.85, 1],
+						"Pressed": [0.6, 0.6, 0.6, 1],
+						"Focused": [0.75, 0.85, 1, 1],
+						"Disabled": [0.5, 0.5, 0.5, 0.5]
+					},
+					"DefaultFocus": null,
+					"RenderMode": "Screen",
+					"WorldWidth": 1024,
+					"WorldHeight": 576,
+					"PixelsPerUnit": 512
+				}
+			}
+		},
+		{
+			"ID": "5179339fbd3936da",
+			"Name": "Page",
+			"Parent": "86a9fbcf38e7012f",
+			"Active": true,
+			"Tags": [],
+			"Components": {
+				"Transform": {
+					"Translation": [0, 0, 0],
+					"Rotation": [0, 0, 0, 1],
+					"Scale": [1, 1, 1]
+				},
+				"UiRect": {
+					"AnchorMin": [1, 1],
+					"AnchorMax": [1, 1],
+					"Pivot": [1, 1],
+					"Position": [-16, -16],
+					"Size": [256, 144],
+					"ClipChildren": false
+				},
+				"UiRawImage": {
+					"Texture": "b518e426191e70b0",
+					"Camera": null,
+					"UvRect": [0, 0, 1, 1],
+					"Color": [1, 1, 1, 1],
+					"Filter": "Point",
+					"RaycastTarget": false
+				}
+			}
+		},
+		{
+			"ID": "39ed9304eec10bcf",
+			"Name": "Finder",
+			"Parent": "86a9fbcf38e7012f",
+			"Active": true,
+			"Tags": [],
+			"Components": {
+				"Transform": {
+					"Translation": [0, 0, 0],
+					"Rotation": [0, 0, 0, 1],
+					"Scale": [1, 1, 1]
+				},
+				"UiRect": {
+					"AnchorMin": [0, 1],
+					"AnchorMax": [0, 1],
+					"Pivot": [0, 1],
+					"Position": [16, -16],
+					"Size": [256, 144],
+					"ClipChildren": false
+				},
+				"UiRawImage": {
+					"Texture": null,
+					"Camera": "f004b0af17383360",
+					"UvRect": [0, 0, 1, 1],
+					"Color": [1, 1, 1, 1],
+					"Filter": "Point",
+					"RaycastTarget": false
+				}
+			}
+		},
+		{
+			"ID": "42a3420dd106058b",
+			"Name": "Shutter",
+			"Parent": "86a9fbcf38e7012f",
+			"Active": true,
+			"Tags": [],
+			"Components": {
+				"Transform": {
+					"Translation": [0, 0, 0],
+					"Rotation": [0, 0, 0, 1],
+					"Scale": [1, 1, 1]
+				},
+				"Script": {
+					"Scripts": [
+						{
+							"Script": "77ad6f14ca5a82d4",
+							"Fields": {},
+							"ExecutionOrder": 0
+						}
+					]
+				},
+				"UiRect": {
+					"AnchorMin": [0.5, 0],
+					"AnchorMax": [0.5, 0],
+					"Pivot": [0.5, 0],
+					"Position": [0, 16],
+					"Size": [160, 48],
+					"ClipChildren": false
+				},
+				"UiImage": {
+					"Sheet": null,
+					"Frame": 0,
+					"Color": [0.85, 0.85, 0.8, 1],
+					"Type": "Simple",
+					"BorderScale": 1,
+					"Filter": "Point",
+					"RaycastTarget": true
+				},
+				"UiButton": {
+					"Interactable": true,
+					"Focusable": true
+				}
+			}
+		},
+		{
+			"ID": "d93bd5f7bd0db10f",
+			"Name": "Label",
+			"Parent": "42a3420dd106058b",
+			"Active": true,
+			"Tags": [],
+			"Components": {
+				"Transform": {
+					"Translation": [0, 0, 0],
+					"Rotation": [0, 0, 0, 1],
+					"Scale": [1, 1, 1]
+				},
+				"UiRect": {
+					"AnchorMin": [0, 0],
+					"AnchorMax": [1, 1],
+					"Pivot": [0.5, 0.5],
+					"Position": [0, 0],
+					"Size": [0, 0],
+					"ClipChildren": false
+				},
+				"UiText": {
+					"Text": "Shutter",
+					"Font": null,
+					"Size": 24,
+					"Color": [0.1, 0.1, 0.12, 1],
+					"Alignment": "Center",
+					"VerticalAlignment": "Middle",
+					"Wrap": true,
+					"LineSpacing": 1,
+					"RaycastTarget": true
+				}
+			}
+		}
+	]
+}

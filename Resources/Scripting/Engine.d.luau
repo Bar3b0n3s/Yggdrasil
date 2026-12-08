@@ -53,6 +53,9 @@ export type CommandOrigin = "User" | "Agent"
 -- Native cursor visibility and capture.
 export type CursorMode = "Normal" | "Hidden" | "Locked"
 
+-- How many taps a camera lens's depth-of-field blur gathers.
+export type DepthOfFieldQuality = "Low" | "Medium" | "High"
+
 -- How serious a diagnostic is.
 export type DiagnosticSeverity = "Warning" | "Error"
 
@@ -374,6 +377,12 @@ export type NavigationRaycast = {Clear: boolean, Point: vector, Normal: vector, 
 -- The performance readout of Application.GetStats: frame-paced observations, never simulation state.
 export type PerformanceStats = {RenderAvailable: boolean, GpuAvailable: boolean, Fps: number, CpuMilliseconds: number, GpuMilliseconds: number, VisibleLights: number, DroppedLights: number, ShadowedLights: number, DrawCalls: number, Triangles: number, Particles: number, SkinnedMeshes: number, Bodies: number, ActiveBodies: number, Entities: number, ScriptHeapBytes: number, MaxShadedLights: number, CachedPointShadows: number, CachedSpotShadows: number, SsrTiles: number, SsrTracedTiles: number, SsrTracedPixels: number, PlanarReflections: number, DroppedPlanarReflections: number, TransformsUpdated: number, EntitiesVisited: number, StaticCellRebuilds: number, StaticItems: number, StaticCellsVisible: number, SkyUpdates: number, LodCrossFades: number, DistanceCulledMeshes: number, WaterSurfaces: number, SubScenesLoaded: number, SubSceneEntities: number, FoliageInstances: number, FoliageInstancesVisible: number, TextureViews: number, DroppedTextureViews: number, ProcessHeapAvailable: boolean, ProcessHeapBytes: number, Voices: number}
 
+-- A photo's options: its Width and Height in pixels (16 to 8192; one given, the other follows the view's aspect; neither, the view's size), Ui (true draws the Screen canvases too; World canvases are always drawn) and Camera (an entity with a Camera; the primary camera by default).
+export type PhotoOptions = {Width: number?, Height: number?, Ui: boolean?, Camera: Entity?}
+
+-- A photo's state: Pending until its image is written, Saved once it is, Failed or Unavailable with a reason.
+export type PhotoStatus = "Pending" | "Saved" | "Failed" | "Unavailable"
+
 -- A query hit distinguishes the collider entity from its body owner.
 export type RaycastHit = {Entity: Entity, Body: Entity, Point: vector, Normal: vector, Distance: number}
 
@@ -688,6 +697,24 @@ declare extern type CameraLayers with
 	Layers: {string}
 end
 
+-- The entity's camera lens: depth of field and a vignette, drawn in the views its camera renders.
+declare extern type CameraLens with
+	-- Whether what lies nearer or farther than FocusDistance is blurred (a perspective camera only, RENDER_CAMERA_LENS_IGNORED). [All modes; Runtime|Test; pure/read; setter mutates]
+	DepthOfField: boolean
+	-- The aperture's f-number: a smaller one blurs more, as a real lens's does at the camera's field of view. [All modes; Runtime|Test; pure/read; setter mutates]
+	FStop: number
+	-- The distance in sharp focus, in metres; set it from a raycast in OnFixedUpdate to focus on what the camera looks at. [All modes; Runtime|Test; pure/read; setter mutates]
+	FocusDistance: number
+	-- The largest blur radius, in pixels of a 1080-pixel-high image (scaled with the view). [All modes; Runtime|Test; pure/read; setter mutates]
+	MaxBlur: number
+	-- How many taps the blur gathers. [All modes; Runtime|Test; pure/read; setter mutates]
+	Quality: DepthOfFieldQuality
+	-- How much the corners darken, from 0 (no vignette) to 1 (black). [All modes; Runtime|Test; pure/read; setter mutates]
+	VignetteIntensity: number
+	-- How far from the corners the darkening starts, as a share of the centre-to-corner distance. [All modes; Runtime|Test; pure/read; setter mutates]
+	VignetteSmoothness: number
+end
+
 -- Renders the entity's camera into a texture view that UI raw images show, instead of the game view.
 declare extern type CameraTarget with
 	-- The texture view's height in pixels. [All modes; Runtime|Test; pure/read; setter mutates]
@@ -879,6 +906,8 @@ declare extern type Entity with
 	Camera: Camera?
 	-- The entity's CameraLayers component, or nil when absent. [All modes; Runtime|Test; pure/read]
 	CameraLayers: CameraLayers?
+	-- The entity's CameraLens component, or nil when absent. [All modes; Runtime|Test; pure/read]
+	CameraLens: CameraLens?
 	-- The entity's CameraTarget component, or nil when absent. [All modes; Runtime|Test; pure/read]
 	CameraTarget: CameraTarget?
 	-- The entity's CapsuleCollider component, or nil when absent. [All modes; Runtime|Test; pure/read]
@@ -915,6 +944,7 @@ declare extern type Entity with
 	function GetComponent(self, name: "Camera"): Camera?
 	function GetComponent(self, name: "CameraTarget"): CameraTarget?
 	function GetComponent(self, name: "CameraLayers"): CameraLayers?
+	function GetComponent(self, name: "CameraLens"): CameraLens?
 	function GetComponent(self, name: "RenderLayer"): RenderLayer?
 	function GetComponent(self, name: "DirectionalLight"): DirectionalLight?
 	function GetComponent(self, name: "PointLight"): PointLight?
@@ -2218,8 +2248,12 @@ declare extern type UiRawImage with
 	Color: Color
 	-- How the texture is sampled. [All modes; Runtime|Test; pure/read; setter mutates]
 	Filter: UiImageFilter
+	-- Returns the photo SetPresentationImage shows, or nil. Frame-paced: a fixed-step gameplay callback raises an error. [All modes; Runtime|Test; pure/read]
+	GetPresentationImage: (self: UiRawImage) -> string?
 	-- Whether the image catches the pointer for its nearest widget; false lets the pointer pass through it. [All modes; Runtime|Test; pure/read; setter mutates]
 	RaycastTarget: boolean
+	-- Shows the photo named photo (Photos.Take's name; loaded from the photo folder when this session did not take it) in place of the element's Texture or Camera until it is cleared with nil, the element or its UiRawImage is removed, or the scene is replaced; never serialized, hashed or recorded. Until the photo is loaded, and when it is missing or unreadable, the element draws its Texture, its camera's view or its Color as authored. A fixed-step gameplay callback (OnFixedUpdate, a task, a physics, animation or UI event) raises an error: set it in OnUpdate or OnLateUpdate. [All modes; Runtime|Test; mutates]
+	SetPresentationImage: (self: UiRawImage, photo: string?) -> ()
 	-- The texture drawn; one that does not load draws nothing. Camera wins over it. [All modes; Runtime|Test; pure/read; setter mutates]
 	Texture: AssetRef?
 	-- The texture rectangle drawn, in normalized texture coordinates: x and y its corner (-16 to 16), z and w its width and height (1/4096 to 16), clamped to the edge outside 0 to 1. Scripts read and write it as a Color, whose r, g, b and a are x, y, width and height. [All modes; Runtime|Test; pure/read; setter mutates]
@@ -2786,6 +2820,18 @@ declare Navigation: {
 	RandomPoint: (center: vector?, radius: number?, agent: string?, generator: RandomGenerator?, options: NavigationQueryOptions?) -> vector?,
 	-- A straight walk along the surface from from's point on the mesh toward to's XZ: whether it is clear, where it stops and the blocking edge's normal; nil when from is more than 2 m from the mesh. [All modes; Runtime|Test; pure/read]
 	Raycast: (from: vector, to: vector, agent: string?, options: NavigationQueryOptions?) -> NavigationRaycast?,
+}
+
+-- Photos the game takes for its player: the view rendered again at the end of the frame, written as a PNG file in the game's photo folder (user://Photos/ in a game, the project's Library/Photos/ in editor play and editor test runs) and shown in UI with UiRawImage:SetPresentationImage. Photos never reach the state hash or a recording.
+declare Photos: {
+	-- Deletes the saved photo named name and the image shown for it; returns whether there was one. Frame-paced: a fixed-step gameplay callback raises an error. [All modes; Runtime|Test; mutates]
+	Delete: (name: string) -> boolean,
+	-- Returns the state of this session's last photo named name (Pending, Saved or Failed), else Saved for a photo the folder holds, else nil; Failed and Unavailable come with the reason. A session that takes no photos (a replay, no renderer, a plain headless run, a read-only editor) reads Unavailable for every name. Frame-paced: a fixed-step gameplay callback raises an error. [All modes; Runtime|Test; pure/read]
+	GetStatus: (name: string) -> (PhotoStatus?, string?),
+	-- Returns the names of the saved photos, sorted by their bytes (none in a session that takes no photos). Frame-paced: a fixed-step gameplay callback raises an error. [All modes; Runtime|Test; pure/read]
+	List: () -> {string},
+	-- Takes a photo named name (1 to 64 bytes of letters, digits, underscores and hyphens; its file is <name>.png, replaced when present), captured at the end of this frame or a later one (one photo a frame, at most 4 waiting). It raises only for its arguments, so any callback may call it, the fixed step included: record the name in your game's state when you call it, and read its state with Photos.GetStatus. A full queue, a folder of 4096 photos or a name that differs from a saved photo's only in letter case reads Failed. [All modes; Runtime|Test; mutates]
+	Take: (name: string, options: PhotoOptions?) -> (),
 }
 
 -- Queries and gravity for the active scene's physics system.

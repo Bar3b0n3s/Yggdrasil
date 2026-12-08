@@ -19,6 +19,7 @@ Every component of the type registry, in canonical component order: the order of
 | `Camera` | Rendering | Serializable, ScriptVisible, EditorVisible, Removable | Renders the scene from the entity, looking down its local -Z axis. |
 | `CameraTarget` | Rendering | Serializable, ScriptVisible, EditorVisible, Removable | Renders the entity's camera into a texture view that UI raw images show, instead of the game view. |
 | `CameraLayers` | Rendering | Serializable, ScriptVisible, EditorVisible, Removable | The render layers the entity's camera draws; a camera without one draws every layer. |
+| `CameraLens` | Rendering | Serializable, ScriptVisible, EditorVisible, Removable | The entity's camera lens: depth of field and a vignette, drawn in the views its camera renders. |
 | `RenderLayer` | Rendering | Serializable, ScriptVisible, EditorVisible, Removable | The render layer the entity and its descendants down to the next RenderLayer draw in. |
 | `DirectionalLight` | Rendering | Serializable, ScriptVisible, EditorVisible, Removable | A sun-like light shining down the entity's local -Z axis. |
 | `PointLight` | Rendering | Serializable, ScriptVisible, EditorVisible, Removable | A light shining in every direction from the entity. |
@@ -402,6 +403,38 @@ Script members of `CameraLayers`:
 | Member | Kind | Signature | Access | Modes | Description |
 |---|---|---|---|---|---|
 | `Layers` | proxy field | `{string}` | read/write | All | Names of the project's RenderLayers the camera draws, at most 32; an undeclared name adds none (RENDER_LAYER_UNKNOWN), so an empty list, or one of undeclared names, draws nothing. A value a script writes holds at most 4096 bytes of text. |
+
+## CameraLens
+
+The entity's camera lens: depth of field and a vignette, drawn in the views its camera renders.
+
+- Category: Rendering
+- Version: 1
+- Flags: Serializable, ScriptVisible, EditorVisible, Removable
+- Requires: `Camera`
+- Excludes: none
+
+| Field | Type | Default | Range | Unit | Notes | Description |
+|---|---|---|---|---|---|---|
+| `DepthOfField` | `Bool` | `false` |  |  |  | Whether what lies nearer or farther than FocusDistance is blurred (a perspective camera only, RENDER_CAMERA_LENS_IGNORED). |
+| `FocusDistance` | `Float` | `10` | 0.1 to 10000 | m |  | The distance in sharp focus, in metres; set it from a raycast in OnFixedUpdate to focus on what the camera looks at. |
+| `FStop` | `Float` | `5.6` | 0.7 to 32 |  |  | The aperture's f-number: a smaller one blurs more, as a real lens's does at the camera's field of view. |
+| `Quality` | `DepthOfFieldQuality` | `"Medium"` |  |  |  | How many taps the blur gathers. |
+| `MaxBlur` | `Float` | `16` | 1 to 64 | px |  | The largest blur radius, in pixels of a 1080-pixel-high image (scaled with the view). |
+| `VignetteIntensity` | `Float` | `0` | 0 to 1 |  |  | How much the corners darken, from 0 (no vignette) to 1 (black). |
+| `VignetteSmoothness` | `Float` | `0.5` | 0.01 to 1 |  |  | How far from the corners the darkening starts, as a share of the centre-to-corner distance. |
+
+Script members of `CameraLens`:
+
+| Member | Kind | Signature | Access | Modes | Description |
+|---|---|---|---|---|---|
+| `DepthOfField` | proxy field | `boolean` | read/write | All | Whether what lies nearer or farther than FocusDistance is blurred (a perspective camera only, RENDER_CAMERA_LENS_IGNORED). |
+| `FStop` | proxy field | `number` | read/write | All | The aperture's f-number: a smaller one blurs more, as a real lens's does at the camera's field of view. |
+| `FocusDistance` | proxy field | `number` | read/write | All | The distance in sharp focus, in metres; set it from a raycast in OnFixedUpdate to focus on what the camera looks at. |
+| `MaxBlur` | proxy field | `number` | read/write | All | The largest blur radius, in pixels of a 1080-pixel-high image (scaled with the view). |
+| `Quality` | proxy field | `DepthOfFieldQuality` | read/write | All | How many taps the blur gathers. |
+| `VignetteIntensity` | proxy field | `number` | read/write | All | How much the corners darken, from 0 (no vignette) to 1 (black). |
+| `VignetteSmoothness` | proxy field | `number` | read/write | All | How far from the corners the darkening starts, as a share of the centre-to-corner distance. |
 
 ## RenderLayer
 
@@ -1593,7 +1626,9 @@ Script members of `UiRawImage`:
 | `Camera` | proxy field | `Entity?` | read/write | All | A camera with a CameraTarget whose texture view is drawn; without an image this render (no target, past a view's four) the element draws Color. |
 | `Color` | proxy field | `Color` | read/write | All | The linear tint multiplied with the texels, with opacity in the fourth component; the colour drawn without a source. |
 | `Filter` | proxy field | `UiImageFilter` | read/write | All | How the texture is sampled. |
+| `GetPresentationImage` | method | `(self: UiRawImage) -> string?` |  | All | Returns the photo SetPresentationImage shows, or nil. Frame-paced: a fixed-step gameplay callback raises an error. |
 | `RaycastTarget` | proxy field | `boolean` | read/write | All | Whether the image catches the pointer for its nearest widget; false lets the pointer pass through it. |
+| `SetPresentationImage` | method | `(self: UiRawImage, photo: string?) -> ()` |  | All | Shows the photo named photo (Photos.Take's name; loaded from the photo folder when this session did not take it) in place of the element's Texture or Camera until it is cleared with nil, the element or its UiRawImage is removed, or the scene is replaced; never serialized, hashed or recorded. Until the photo is loaded, and when it is missing or unreadable, the element draws its Texture, its camera's view or its Color as authored. A fixed-step gameplay callback (OnFixedUpdate, a task, a physics, animation or UI event) raises an error: set it in OnUpdate or OnLateUpdate. |
 | `Texture` | proxy field | `AssetRef?` | read/write | All | The texture drawn; one that does not load draws nothing. Camera wins over it. |
 | `UvRect` | proxy field | `Color` | read/write | All | The texture rectangle drawn, in normalized texture coordinates: x and y its corner (-16 to 16), z and w its width and height (1/4096 to 16), clamped to the edge outside 0 to 1. Scripts read and write it as a Color, whose r, g, b and a are x, y, width and height. |
 
@@ -3231,6 +3266,16 @@ What a camera draws behind the scene's geometry.
 |---|---|
 | `Skybox` | The scene's Sky, or its Environment skybox (its fallback colour when none is shown). |
 | `Color` | The camera's ClearColor. |
+
+### DepthOfFieldQuality
+
+How many taps a camera lens's depth-of-field blur gathers.
+
+| Value | Description |
+|---|---|
+| `Low` | 16 taps: fastest, grainiest at large blurs. |
+| `Medium` | 32 taps (the default). |
+| `High` | 48 taps: smoothest, slowest. |
 
 ### ExposureMode
 

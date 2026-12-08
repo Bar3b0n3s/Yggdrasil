@@ -863,6 +863,25 @@
 			"Renderer": "none"
 		},
 		{
+			"File": "Photos.jsonl",
+			"IdSeed": 5701,
+			"Renderer": "none"
+		},
+		{
+			"File": "PhotosReplay.jsonl",
+			"IdSeed": 5702,
+			"Renderer": "none"
+		},
+		{
+			"File": "GoldenCameraLens.jsonl",
+			"IdSeed": 5703,
+			"Renderer": "none",
+			"GoldenDirectories": [
+				"Assets/Materials/GoldenCameraLens",
+				"Assets/Scenes/GoldenCameraLens"
+			]
+		},
+		{
 			"File": "Suites.jsonl",
 			"IdSeed": 1515,
 			"Renderer": "none"

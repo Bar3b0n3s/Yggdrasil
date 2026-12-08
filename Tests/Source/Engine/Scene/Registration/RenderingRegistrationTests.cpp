@@ -13,6 +13,7 @@
 #include <format>
 #include <limits>
 #include <string>
+#include <tuple>
 #include <vector>
 
 namespace Engine {
@@ -241,6 +242,36 @@ namespace Engine {
 			CHECK(ValidateRendering(*registry, layersType, &layers).empty());
 		}
 
+		// M60 (Docs/Decisions/0081-m60-photo-mode.md decision 3E): CameraLens follows CameraLayers, requires a Camera, and bounds
+		// every number: the focus distance and the blur carry units, the f-number and the vignette none.
+		TEST_CASE("RenderingRegistration: a camera lens requires a Camera and bounds its focus, aperture, blur and vignette")
+		{
+			const Scope<TypeRegistry> registry = Test::CreateBuiltinRegistry();
+			const ComponentInfo& lens = FindRenderingComponent(*registry, "CameraLens");
+			CHECK(lens.GetVersion() == 1);
+			REQUIRE(lens.GetRequires().size() == 1);
+			CHECK(lens.GetRequires()[0] == registry->FindComponent("Camera"));
+			const auto bounds = [&lens](std::string_view field)
+			{
+				const FieldMeta& meta = lens.FindField(field)->GetMeta();
+				REQUIRE(meta.Min.has_value());
+				REQUIRE(meta.Max.has_value());
+				return std::tuple{ static_cast<float>(*meta.Min), static_cast<float>(*meta.Max), meta.Unit };
+			};
+			CHECK(bounds("FocusDistance") == std::tuple{ 0.1f, 10000.0f, std::string("m") });
+			CHECK(bounds("FStop") == std::tuple{ 0.7f, 32.0f, std::string() });
+			CHECK(bounds("MaxBlur") == std::tuple{ 1.0f, 64.0f, std::string("px") });
+			CHECK(bounds("VignetteIntensity") == std::tuple{ 0.0f, 1.0f, std::string() });
+			CHECK(bounds("VignetteSmoothness") == std::tuple{ 0.01f, 1.0f, std::string() });
+			CHECK(lens.FindField("Quality")->GetType().GetEnum() == registry->FindEnum("DepthOfFieldQuality"));
+
+			CameraLensComponent value;
+			CHECK(ValidateRendering(*registry, lens, &value).empty());
+			value.FStop = 0.5f;
+			value.MaxBlur = 65.0f;
+			CHECK(ValidateRendering(*registry, lens, &value) == std::vector<std::string>{ "/FStop", "/MaxBlur" });
+		}
+
 		// M52 (decision 3A; the W52.1 review's finding 5): a raw image's UV rectangle is at least 1/4096 wide and high; a NaN
 		// size is refused, and Generate raises a size to the minimum.
 		TEST_CASE("UiRegistration: a raw image's UV rectangle is at least 1/4096 wide and high")
@@ -304,6 +335,7 @@ namespace Engine {
 				{ "AntiAliasing", { "None", "Fxaa", "Taa" } },
 				{ "TextSpace", { "Screen", "World" } },
 				{ "TextAlignment", { "Left", "Center", "Right", "Start", "End" } }, // M38 appends Start and End (ADR 0055 decision 11)
+				{ "DepthOfFieldQuality", { "Low", "Medium", "High" } },             // M60 (ADR 0081 decision 3E)
 			};
 			for (const auto& [name, values] : enums)
 			{

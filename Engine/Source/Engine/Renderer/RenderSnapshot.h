@@ -283,6 +283,35 @@ namespace Engine {
 	inline constexpr uint32_t AllRenderLayers = 0xFFFFFFFFu;
 	static_assert(DefaultRenderLayerMask == 1u, "UiWorldCanvas::LayerMask's default (UiDrawList.h, included above) spells it");
 
+	// M60 (Docs/Decisions/0081-m60-photo-mode.md decision 3E; ADR 0060's phase 11 ledger: M60's region of the snapshot): the
+	// depth-of-field quality of a lens, the CameraLens component's DepthOfFieldQuality: 16, 32 or 48 gather taps.
+	enum class RenderLensQuality : uint8_t
+	{
+		Low,
+		Medium,
+		High
+	};
+
+	// M60 (decision 3E): a camera's lens, its CameraLens component as render extraction resolves it (Scene/RenderExtraction.h)
+	// for the Primary and Entity sources and for each texture view's camera, never for the Explicit camera (the editor's
+	// scene view, thumbnails, bakes). Enabled is false without the component, and a disabled lens draws nothing. Applied only
+	// in a Lit view outside wireframe and pixel-art mode, and never in a Simple texture view: the DepthOfField pass (HdrPost,
+	// after TAA) blurs by DepthOfField, FocusDistance, FStop, Quality and MaxBlur for a perspective camera; Tonemap darkens
+	// the corners by VignetteIntensity (0 off) over VignetteSmoothness. The defaults are CameraLens's.
+	struct RenderLens
+	{
+		bool Enabled = false;
+		bool DepthOfField = false;
+		float FocusDistance = 10.0f; // metres, 0.1 to 10,000
+		float FStop = 5.6f;          // 0.7 to 32
+		RenderLensQuality Quality = RenderLensQuality::Medium;
+		float MaxBlur = 16.0f;           // the largest blur radius, in pixels of a 1080-pixel-high image (scaled by the view's height)
+		float VignetteIntensity = 0.0f;  // 0 to 1; 0 is off
+		float VignetteSmoothness = 0.5f; // 0.01 to 1
+
+		bool operator==(const RenderLens&) const = default;
+	};
+
 	// The view's camera (§8.2 "view, projection (reverse-Z), position, viewport, exposure").
 	struct CameraData
 	{
@@ -318,6 +347,9 @@ namespace Engine {
 		// CameraLayers resolved (ComputeCameraLayerMask) for the Primary and Entity sources, ExplicitRenderCamera::LayerMask
 		// for Explicit (every layer by default).
 		uint32_t LayerMask = AllRenderLayers;
+		// M60 (decision 3E; ADR 0060's phase 11 ledger: after LayerMask): the camera's lens (RenderLens), disabled without a
+		// CameraLens and for the Explicit source.
+		RenderLens Lens{};
 	};
 
 	// M31 (Docs/Decisions/0046-m31-material-parameters.md decisions 2 and 3): an item's per-entity material parameters, its

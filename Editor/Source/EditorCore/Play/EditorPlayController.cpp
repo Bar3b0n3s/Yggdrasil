@@ -32,11 +32,13 @@
 #include "Engine/Scene/SubScenes.h"
 #include "Engine/Scripting/ScriptApiRegistry.h"
 #include "Engine/Scripting/ScriptEngine.h"
+#include "Engine/Session/PhotoAlbum.h"
 #include "Engine/Session/PlaySession.h"
 #include "Engine/Session/ReplayRecorder.h"
 
 #include <algorithm>
 #include <array>
+#include <chrono>
 #include <cmath>
 #include <format>
 #include <set>
@@ -345,6 +347,36 @@ namespace Engine {
 			if (const Status stopped = RumbleOutput.Drive(gamepad, 0.0f, 0.0f); !stopped)
 				ENGINE_WARN("Gamepad {}'s rumble did not stop: {}", gamepad, stopped.error().ToString());
 		}
+		// M60 (Docs/Decisions/0081-m60-photo-mode.md decision 3C): the editor application's photo capture (SetPhotoCapture),
+		// and whether the session being prepared is a recording's (StartRecording), which takes photos as live play does.
+		std::function<Result<Image>(const RenderSnapshot&, uint32_t, uint32_t)> PhotoCaptureSource{};
+		bool PreparingRecording = false;
+		[[nodiscard]] Result<PhotoCapture> CapturePhoto(PlaySession& session, const RenderExtractionRequest& request) override
+		{
+			if (!PhotoCaptureSource)
+				return MakeError(ErrorCode::Unsupported, "this editor renders nothing, so it takes no photos");
+			const auto start = std::chrono::steady_clock::now();
+			ENGINE_TRY_ASSIGN(const RenderSnapshot snapshot, session.ExtractView(request));
+			ENGINE_TRY_ASSIGN(Image image, PhotoCaptureSource(snapshot, request.Width, request.Height));
+			const double milliseconds = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - start).count();
+			return PhotoCapture{ .Pixels = std::move(image), .Milliseconds = milliseconds };
+		}
+		// M60 (decision 3C): where a session's photos go: <project>/Library/Photos for live play (`live`: Start's Play,
+		// Simulate and play.start, lockstep included), recordings and a test run's suites (`suite`); none for a replay (a
+		// replay, its input check and a test run's replays), a read-only editor, the feature host's scratch sessions and an
+		// editor without a renderer.
+		[[nodiscard]] PhotoAlbumSpecification MakePhotoAlbum(bool live, bool suite, bool scratch) const
+		{
+			if (scratch)
+				return { .UnavailableReason = "a test run's preparation takes no photos" };
+			if (!PhotoCaptureSource)
+				return { .UnavailableReason = "this editor renders nothing (--renderer none), so it takes no photos" };
+			if (Editor->IsReadOnly())
+				return { .UnavailableReason = "a read-only editor writes nothing to the project, so it takes no photos" };
+			if (!live && !suite && !PreparingRecording)
+				return { .UnavailableReason = "a replay takes no photos" };
+			return { .Folder = Editor->GetProject().GetRoot() / "Library" / "Photos", .Jobs = &Editor->GetEngine().GetJobSystem() };
+		}
 		// The serial of the next session (PlaySessionSpecification::Serial): sessions are counted from 1 and never share one.
 		uint64_t NextSerial = 1;
 		// True while this controller holds the asset manager's reload deferral (§7.5 race rule 4): from the start of a lockstep
@@ -509,6 +541,8 @@ namespace Engine {
 		const glm::uvec2 view = fixedView ? GetDeterministicViewSize(project.Window) : m_State->GetGameViewSize(project.Window);
 		specification.ViewWidth = view.x;
 		specification.ViewHeight = view.y;
+		// M60 (Docs/Decisions/0081-m60-photo-mode.md decision 3C): the photo album; Start alone plays with its open islands.
+		specification.Photos = m_State->MakePhotoAlbum(openIslands, testHost != nullptr, scratch);
 		specification.Serial = m_State->NextSerial++;
 		specification.Audio = scratch ? nullptr : editor.GetEngine().GetAudioEngine();
 		specification.OwnsAudioTime = ownsAudio;
@@ -1055,6 +1089,11 @@ namespace Engine {
 			m_State->StopRumble(gamepad);
 	}
 
+	void EditorPlayController::SetPhotoCapture(std::function<Result<Image>(const RenderSnapshot&, uint32_t, uint32_t)> capture)
+	{
+		m_State->PhotoCaptureSource = std::move(capture);
+	}
+
 	ScriptEnvironment EditorPlayController::GetScriptEnvironment() const
 	{
 		return m_State->GetScriptEnvironment();
@@ -1213,7 +1252,11 @@ namespace Engine {
 			recording.SaveData = std::move(saveData.Values);
 		}
 		ENGINE_TRY(editor.PrepareForPlay());
-		ENGINE_TRY(ReplaceSession(recording, editor.GetProject().GetSettings()));
+		// M60 (decision 3C): a recording takes photos as live play does.
+		state.PreparingRecording = true;
+		const Status replaced = ReplaceSession(recording, editor.GetProject().GetSettings());
+		state.PreparingRecording = false;
+		ENGINE_TRY(replaced);
 		state.RecordingOwner = options.LockstepOwner;
 		return {};
 	}

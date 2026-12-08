@@ -84,8 +84,8 @@ PLANE_MESH = "0000000000000103"
 # The registry's canonical component order (BuiltinComponents, then the validator test components).
 COMPONENT_ORDER = [
     "ID", "Name", "Tags", "Relationship", "Transform", "Prefab", "PrefabLink", "Static", "SubScene", "MeshRenderer",
-    "Camera", "CameraTarget", "CameraLayers", "RenderLayer", "DirectionalLight", "PointLight", "SpotLight",
-    "Environment", "Sky", "PostProcess", "Text", "RigidBody",
+    "Camera", "CameraTarget", "CameraLayers", "CameraLens", "RenderLayer", "DirectionalLight", "PointLight",
+    "SpotLight", "Environment", "Sky", "PostProcess", "Text", "RigidBody",
     "BoxCollider", "SphereCollider", "CapsuleCollider", "MeshCollider", "CharacterController", "ColliderSurface",
     "MassProperties",
     "AudioSource", "AudioListener", "AudioSourceEffects", "AudioReverbZone",
@@ -1275,6 +1275,13 @@ return Script.Define("Jumper", Jumper)
     item = fixture("NAV_AGENT_INVALID")
     item.entities.append(entity("e000000000000043", "Goat", {
         "Transform": transform(), "NavAgent": {"Move": "Character"}}))
+
+    # M60 (Docs/Decisions/0081-m60-photo-mode.md decision 3H): a CameraLens with depth of field on an orthographic
+    # camera, which draws none.
+    item = fixture("RENDER_CAMERA_LENS_IGNORED")
+    item.entities.append(entity("e000000000000003", "TopDown", {
+        "Transform": transform(0, 40, 0), "Camera": {"Projection": "Orthographic"},
+        "CameraLens": {"DepthOfField": True}}))
 
     return fixtures
 

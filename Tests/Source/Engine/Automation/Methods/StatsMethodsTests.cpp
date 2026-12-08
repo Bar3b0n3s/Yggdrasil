@@ -2,8 +2,11 @@
 
 #include "Engine/Automation/Methods/StatsMethods.h"
 
+#include "EditorCore/EditorContext.h"
+#include "EditorCore/Play/EditorPlayController.h"
 #include "Engine/Automation/Methods/Private/RenderQueryTestContext.h"
 #include "Engine/Automation/Methods/RaycastMethods.h"
+#include "Engine/Graphics/Image.h"
 #include "Engine/Renderer/RenderStats.h"
 #include "Support/AutomationTestClient.h"
 #include "Support/InMemoryAssetManager.h"
@@ -232,6 +235,37 @@ namespace Engine {
 			const auto stopped = setup.Call("stats.get", Json::object());
 			REQUIRE(stopped);
 			CHECK((*stopped)["bodies"] == Json(0));
+		}
+
+		// M60 (Docs/Decisions/0081-m60-photo-mode.md decision 3I): the play session's photos, zeros without a session.
+		TEST_CASE("StatsGet: stats.get reports the session's photos")
+		{
+			Test::AutomationFixture setup("StatsPhotos");
+			EditorPlayController& play = setup.GetEditor().GetPlay();
+			play.SetPhotoCapture([](const RenderSnapshot&, uint32_t width, uint32_t height)
+			{
+				return CreateImage(width, height, nvrhi::Format::RGBA8_UNORM);
+			});
+			const Json zeros{ { "pending", 0 }, { "shown", 0 }, { "shownBytes", 0.0 }, { "lastCaptureMilliseconds", 0.0 } };
+			const auto photos = [&setup]()
+			{
+				const Result<Json> stats = setup.Call("stats.get", Json{ { "views", false } });
+				REQUIRE_MESSAGE(stats.has_value(), stats.error().ToString());
+				return (*stats)["photos"];
+			};
+			CHECK(photos() == zeros);
+			REQUIRE(setup.Call("play.start", Json{ { "lockstep", true } }));
+			REQUIRE(setup.Call("script.eval", Json{ { "context", "play" }, { "code", R"(Photos.Take("One", { Width = 32, Height = 16 }) Photos.Take("Two", { Width = 16, Height = 16 }))" } }));
+			CHECK(photos()["pending"] == Json(2));
+			REQUIRE(setup.Call("play.step", Json{ { "ticks", 1 }, { "render", "none" } }));
+			// One served: its image is shown at once; the second still waits.
+			const Json served = photos();
+			CHECK(served["shown"] == Json(1));
+			CHECK(served["shownBytes"] == Json(32.0 * 16.0 * 4.0));
+			CHECK(served["pending"].is_number_unsigned());
+			CHECK(served["lastCaptureMilliseconds"].is_number());
+			REQUIRE(setup.Call("play.stop", Json::object()));
+			CHECK(photos() == zeros);
 		}
 
 		TEST_CASE("StatsGet: telemetry conversion stays finite and range safe")

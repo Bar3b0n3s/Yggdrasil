@@ -68,6 +68,9 @@ namespace Engine {
 		// M50 (Docs/Decisions/0069-m50-island-scenes-in-one-world.md decision 3E): SubScene:Load and :Unload and their callbacks
 		// (Session/PlaySessionSubScenesTests.cpp).
 		void RunSubSceneCoverage(RunModes mode, std::vector<ScriptApiCoverage>& snapshots);
+		// M60 (Docs/Decisions/0081-m60-photo-mode.md decision 3A): the Photos module and the UiRawImage presentation methods
+		// (Session/PhotoAlbumTests.cpp).
+		void RunPhotosBindingsCoverage(RunModes mode, std::vector<ScriptApiCoverage>& snapshots);
 
 	}
 
@@ -197,7 +200,8 @@ namespace Engine {
 				&Test::RunVehiclesBindingsCoverage,
 				&Test::RunWindBindingsCoverage,
 				&Test::RunWaterBindingsCoverage,
-				&Test::RunSubSceneCoverage
+				&Test::RunSubSceneCoverage,
+				&Test::RunPhotosBindingsCoverage
 			};
 			Test::ScriptTestFixture catalog;
 			REQUIRE(catalog.Start());

@@ -821,6 +821,12 @@ namespace Engine {
 		rendering->Probes = std::move(*probes);
 		m_State->Editor->SetProbeCapture(rendering->Probes.get());
 		m_Rendering = std::move(rendering);
+		// M60 (Docs/Decisions/0081-m60-photo-mode.md decision 3C): editor play's photos, through the viewport capture; an
+		// editor that renders nothing sets none, so its sessions' photos read Unavailable.
+		m_State->Editor->GetPlay().SetPhotoCapture([this](const RenderSnapshot& snapshot, uint32_t width, uint32_t height)
+		{
+			return CaptureView(snapshot, { .Width = width, .Height = height, .MaxDimension = 0 });
+		});
 		// Adopt dependencies before constructing views: partial startup failure tears the views down first too. The views
 		// and the thumbnails register their ImGui texture keys with the device's recreation registry after the ImGui
 		// renderer (M18, decision 33), so a recovery releases them first.
@@ -1191,7 +1197,10 @@ namespace Engine {
 		m_State->Thumbnails.reset();
 		m_State->Views.reset();
 		if (m_State->Editor)
+		{
 			m_State->Editor->SetProbeCapture(nullptr);
+			m_State->Editor->GetPlay().SetPhotoCapture({});
+		}
 		m_Rendering.reset();
 		m_State->Inspector.reset();
 		m_State->Gizmos.reset();

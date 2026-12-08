@@ -785,6 +785,99 @@ namespace Engine {
 			CHECK(ui < upscale);
 		}
 
+		// M60 (Docs/Decisions/0081-m60-photo-mode.md decision 3D): a photo drawn 1:1 with the point sampler gives each pixel its
+		// texel's bytes (sampled through its sRGB view and encoded again by the Ldr pipeline), in place of the item's Texture.
+		TEST_CASE("UiPass: a raw image shows its presentation image's texels")
+		{
+			Test::HeadlessGpuFixture gpu;
+			ENGINE_REQUIRE_GPU(gpu);
+			Test::SceneRendererIntegrationFixture setup(gpu, 32, 32);
+			PublishUiAssets(setup.Assets());
+			RenderSnapshot snapshot = setup.Snapshot();
+			snapshot.Meshes.clear();
+			Ref<const TextureData> photo = MakeTexture(8, 8);
+			snapshot.Ui.Items.push_back(UiDrawItem{ .Kind = UiDrawKind::RawImage,
+				.Min = glm::vec2(6.0f),
+				.Max = glm::vec2(14.0f),
+				.Texture = SheetTexture,
+				.PresentationImage = photo });
+			// The W60.1 review's finding 6: a photo that cannot be uploaded (no mip level) draws nothing, never a white quad.
+			{
+				Test::ExpectLog failed(LogLevel::Warn, "Cannot upload a photo");
+				snapshot.Ui.Items.push_back(UiDrawItem{ .Kind = UiDrawKind::RawImage,
+					.Min = glm::vec2(18.0f),
+					.Max = glm::vec2(26.0f),
+					.Texture = SheetTexture,
+					.PresentationImage = CreateRef<TextureData>() });
+				const Image clear = setup.Render(snapshot);
+				CHECK(failed.GetMatchCount() == 1);
+				for (size_t channel = 0; channel < 3; ++channel)
+					CHECK(Test::SceneRendererIntegrationFixture::Channel(clear, 22, 22, channel) == Test::SceneRendererIntegrationFixture::Channel(clear, 30, 30, channel));
+				snapshot.Ui.Items.pop_back();
+			}
+			const Image image = setup.Render(snapshot);
+			for (uint32_t y = 6; y < 14; ++y)
+			{
+				for (uint32_t x = 6; x < 14; ++x)
+				{
+					const glm::u8vec4 expected = MakeTexel(x - 6, y - 6);
+					for (size_t channel = 0; channel < 3; ++channel)
+						CHECK(Test::SceneRendererIntegrationFixture::Channel(image, x, y, channel) == expected[static_cast<glm::length_t>(channel)]);
+				}
+			}
+			CHECK(setup.Cache().GetStats().PresentationTextureCount == 2); // the photo and the failed upload's mirror
+			// The mirror lives while anything else holds its image (the album, a snapshot); once the cache holds the last
+			// reference, the next collection releases it.
+			setup.Cache().CollectStale();
+			CHECK(setup.Cache().GetStats().PresentationTextureCount == 1); // the failed upload's image went with its snapshot
+			snapshot.Ui.Items.clear();
+			photo.reset();
+			setup.Cache().CollectStale();
+			CHECK(setup.Cache().GetStats().PresentationTextureCount == 0);
+		}
+
+		TEST_CASE("UiPass: a device loss drops the presentation textures, and the next frame shows the photo again")
+		{
+			Test::HeadlessGpuFixture gpu;
+			ENGINE_REQUIRE_GPU(gpu);
+			Test::SceneRendererIntegrationFixture setup(gpu, 32, 32);
+			PublishUiAssets(setup.Assets());
+			RenderSnapshot snapshot = setup.Snapshot();
+			snapshot.Meshes.clear();
+			snapshot.Ui.Items.push_back(UiDrawItem{ .Kind = UiDrawKind::RawImage, .Min = glm::vec2(2.0f), .Max = glm::vec2(10.0f), .PresentationImage = MakeTexture(8, 8) });
+			// The photo mirrors the cache holds as each use starts: none before the first, the first's on the lost device, and
+			// none after the recovery, which released them.
+			std::vector<size_t> mirrors;
+			Test::DeviceLossTest test;
+			test.Owners = { "SceneRendererPipelines", "SceneRenderer", "GpuResourceCache" };
+			test.Use = [&gpu, &setup, &snapshot, &mirrors]() -> Result<std::vector<std::byte>>
+			{
+				mirrors.push_back(setup.Cache().GetStats().PresentationTextureCount);
+				ENGINE_TRY_ASSIGN(nvrhi::CommandListHandle list, gpu.GetDevice().CreateCommandList());
+				list->open();
+				const Status rendered = setup.Renderer().Render(*list, snapshot);
+				list->close();
+				setup.Renderer().OnSubmitted(snapshot.FrameIndex, gpu.GetDevice().ExecuteCommandList(*list));
+				++snapshot.FrameIndex;
+				ENGINE_TRY(rendered);
+				nvrhi::ITexture* image = setup.Renderer().GetFinalTexture();
+				if (image == nullptr)
+					return MakeError(ErrorCode::InvalidState, "the renderer has no final texture");
+				Readback readback(gpu.GetDevice());
+				ENGINE_TRY_ASSIGN(const Image pixels, readback.ReadTexture(*image));
+				return pixels.Pixels;
+			};
+			const Result<Test::DeviceLossReport> report = Test::RunDeviceLossTest(gpu, test);
+			REQUIRE_MESSAGE(report.has_value(), report.error().ToString());
+			// The loss released the photo's mirror (the cache's Release hook); the recovered frame uploaded it again and drew it:
+			// texel (1, 1) at pixel (3, 3).
+			CHECK(mirrors == std::vector<size_t>{ 0, 1, 0 });
+			CHECK(setup.Cache().GetStats().PresentationTextureCount == 1);
+			const size_t texel = (static_cast<size_t>(3) * 32 + 3) * 4;
+			REQUIRE(report->After.size() > texel);
+			CHECK(std::to_integer<int>(report->After[texel]) == MakeTexel(1, 1).r);
+		}
+
 		TEST_CASE("UiPass: a device loss recreates nothing of the pass's own and the UI draws the same image afterwards")
 		{
 			// The recreation protocol (C18.3): the pass owns no GPU object; its QuadBatcher and TextRenderer are

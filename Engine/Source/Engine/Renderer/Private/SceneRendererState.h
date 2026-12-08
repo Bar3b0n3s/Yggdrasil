@@ -9,6 +9,7 @@
 #include "Engine/Renderer/BloomPass.h"
 #include "Engine/Renderer/BrdfLut.h"
 #include "Engine/Renderer/DebugRenderer.h"
+#include "Engine/Renderer/DepthOfFieldPass.h"
 #include "Engine/Renderer/DepthPyramidPass.h"
 #include "Engine/Renderer/ExposurePass.h"
 #include "Engine/Renderer/FxaaPass.h"
@@ -396,6 +397,14 @@ namespace Engine {
 			// W47.3: the Underwater pass's framebuffer, SceneColor alone, created by the first render it records in and dropped
 			// with the water's.
 			nvrhi::FramebufferHandle UnderwaterFramebuffer{};
+			// M60 (Docs/Decisions/0081-m60-photo-mode.md decision 3F): the DepthOfField pass's targets, the declaration's
+			// DepthOfFieldHalf (DepthOfFieldPass::GetHalfDesc: the prefiltered image, the far field and the near field) and
+			// DepthOfFieldColor (GetColorDesc, the composite it copies into SceneColor), from the pool, created by the first
+			// render with depth of field at this size (SceneRenderer::State::EnsureDepthOfFieldTargets) and kept while each
+			// render applies it; a render without depth of field gives them back to the pool (RecordDepthOfField), as do a size
+			// change, ReleaseTargets and a device loss's release.
+			std::array<nvrhi::TextureHandle, 3> DepthOfFieldHalf{};
+			nvrhi::TextureHandle DepthOfFieldColor{};
 		};
 
 		// M32 (Docs/Decisions/0047-m32-fog-ssr.md decision 13): one timing slot's SSR area readback: the copy of the arguments
@@ -890,6 +899,8 @@ namespace Engine {
 		Scope<SkyPass> Sky{};
 		// M47 (Docs/Decisions/0065-m47-water.md decision 3): the Water pass's pipelines and clipmap meshes (place 1).
 		Scope<WaterPass> Water{};
+		// M60 (Docs/Decisions/0081-m60-photo-mode.md decision 3F; ADR 0060's phase 11 ledger): the DepthOfField pass (place 1).
+		Scope<DepthOfFieldPass> DepthOfField{};
 		uint32_t PipelineCount = 0;
 		// M18 (C18.1): SceneRendererPipelines::GetGeneration: 0 until Create's CreatePipelines, which makes it 1, and increased
 		// by every later successful CreatePipelines.
@@ -1022,6 +1033,9 @@ namespace Engine {
 		PassBindingCache TaaBindings{};
 		uint32_t TaaHistoryIndex = 0;
 		bool TaaHistoryValid = false;
+		// M60 (Docs/Decisions/0081-m60-photo-mode.md decision 3F): the DepthOfField pass's sets (its targets, SceneColor and
+		// SceneDepth).
+		PassBindingCache DepthOfFieldBindings{};
 		// M26 (W26.2's review): RenderStats::HistoryFrames of the last render, which the next continues; 0 in the new state a
 		// device loss's release makes.
 		uint32_t HistoryFrames = 0;
@@ -1473,7 +1487,8 @@ namespace Engine {
 		// C21.2, the Sprites row: SpriteQuads in their order, each run of one lit-ness one QuadBatcher record (Hdr, or HdrLit
 		// sampling `light`); a lit run without `light` is not drawn (RecordLights2D kept its error).
 		void RecordSpriteQuads(Detail::SceneRendererFrame& frame, const glm::mat4& viewProjection, nvrhi::ITexture* light);
-		// M26's Taa pass (RecordTaa), then Bloom, then M26's Exposure pass (RecordExposure).
+		// M47's Underwater pass, M26's Taa pass (RecordTaa), M60's DepthOfField pass (RecordDepthOfField), then Bloom, then
+		// M26's Exposure pass (RecordExposure).
 		void RecordHdrPostStage(Detail::SceneRendererFrame& frame);
 		// M26 (C26.1, R-TAA; decisions 10 and 17, stream X-C): the TAA row, with frame.Taa: Targets.TaaHistory created when
 		// missing (EnsureTaaHistory), then the Taa pass resolving SceneColor against the view's history (from scratch when the
@@ -1485,6 +1500,15 @@ namespace Engine {
 		// M26 (stream X-C): Targets.TaaHistory at the scene resolution when they are missing, clearing TaaHistoryValid.
 		// Errors: those of the pool (Gpu, OutOfMemory after its trim and retry).
 		[[nodiscard]] Status EnsureTaaHistory();
+		// M60 (Docs/Decisions/0081-m60-photo-mode.md decisions 3E and 3F): the DepthOfField row, after the TAA row, when the
+		// render applies a lens (Utils::GetAppliedLens in SceneRenderer.cpp) with DepthOfField through a perspective camera:
+		// its targets created when missing (EnsureDepthOfFieldTargets), then the pass from the camera's lens
+		// (MakeDepthOfFieldConstants at the scene resolution). A creation or record error is the render's (§8.14 item 7: the
+		// host trims), and the chain then reads the unblurred SceneColor; the next render tries again.
+		void RecordDepthOfField(Detail::SceneRendererFrame& frame);
+		// M60: Targets' DepthOfFieldHalf and DepthOfFieldColor at the scene resolution when any is missing, each replaced only
+		// when every creation succeeded. Errors: those of the pool (Gpu, OutOfMemory after its trim and retry).
+		[[nodiscard]] Status EnsureDepthOfFieldTargets();
 		// M26 (C26.1, R-AEX; decisions 10 and 15, stream X-A): the Exposure row, with ExposureMode Auto in a Lit view outside the
 		// wireframe and pixel-art mode (where Auto acts as Manual), from the view's exposure buffers (EnsureExposureBuffers),
 		// resetting the adapted exposure when the snapshot's history was reset (CameraData::PreviousViewProjection empty) or

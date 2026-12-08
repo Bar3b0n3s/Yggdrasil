@@ -142,13 +142,20 @@ namespace Engine {
 			{
 				Buffer mutated = *valid;
 				Test::MutateBytes(mutated, random);
+				// M60 (Docs/Decisions/0081-m60-photo-mode.md decision 6): GetPngSize never crashes, refuses what DecodePng refuses
+				// by its header, and agrees with a successful decode's size.
+				const Result<glm::uvec2> size = GetPngSize(mutated);
 				const Result<Image> decoded = DecodePng(mutated);
 				if (decoded.has_value())
 				{
 					CHECK(decoded->IsValid());
+					REQUIRE(size.has_value());
+					CHECK(*size == glm::uvec2(decoded->Width, decoded->Height));
 					return true;
 				}
 				CHECK(decoded.error().GetCode() == ErrorCode::Parse);
+				if (!size.has_value())
+					CHECK(size.error().GetCode() == ErrorCode::Parse);
 				return false;
 			});
 			if (Test::IsFuzzSample(run.Range))
@@ -183,6 +190,38 @@ namespace Engine {
 			REQUIRE_FALSE(oversized.has_value());
 			CHECK(oversized.error().GetCode() == ErrorCode::Parse);
 			CHECK(oversized.error().GetMessageText().contains("4096x4096"));
+		}
+
+		TEST_CASE("Image: GetPngSize reads a PNG's size without decoding it")
+		{
+			// M60 (Docs/Decisions/0081-m60-photo-mode.md decision 3B): the size a photo's reader checks before decoding.
+			Result<Buffer> encoded = EncodePng(MakeGradient(24, 10));
+			REQUIRE(encoded.has_value());
+			const Result<glm::uvec2> size = GetPngSize(*encoded);
+			REQUIRE(size.has_value());
+			CHECK(*size == glm::uvec2(24, 10));
+			// Only the header is read: a PNG cut after its IHDR chunk (8 + 25 bytes) and the length and type of its first IDAT
+			// chunk (8 more, where stb_image's header scan stops) still names its size, which DecodePng refuses.
+			const Buffer header(encoded->begin(), encoded->begin() + 41);
+			REQUIRE(GetPngSize(header).has_value());
+			CHECK(*GetPngSize(header) == glm::uvec2(24, 10));
+			CHECK_FALSE(DecodePng(header).has_value());
+			// Not a PNG, and a header declaring more pixels than the bytes can hold, are Parse errors as DecodePng's.
+			std::array<std::byte, 64> bitmap{};
+			bitmap[0] = std::byte{ 'B' };
+			bitmap[1] = std::byte{ 'M' };
+			REQUIRE_FALSE(GetPngSize(bitmap).has_value());
+			CHECK(GetPngSize(bitmap).error().GetCode() == ErrorCode::Parse);
+			Buffer& bytes = *encoded;
+			for (const size_t offset : { size_t{ 16 }, size_t{ 20 } })
+			{
+				bytes[offset + 0] = std::byte{ 0x00 };
+				bytes[offset + 1] = std::byte{ 0x00 };
+				bytes[offset + 2] = std::byte{ 0x10 };
+				bytes[offset + 3] = std::byte{ 0x00 };
+			}
+			REQUIRE_FALSE(GetPngSize(bytes).has_value());
+			CHECK(GetPngSize(bytes).error().GetCode() == ErrorCode::Parse);
 		}
 
 		TEST_CASE("Image: DownscaleImage averages the pixels each output pixel covers")

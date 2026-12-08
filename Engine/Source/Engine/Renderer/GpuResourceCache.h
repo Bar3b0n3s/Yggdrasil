@@ -228,6 +228,9 @@ namespace Engine {
 		size_t StaticRecordCapacity = 0;
 		// M49 (Docs/Decisions/0068-m49-scatter.md decision 3F): the live foliage mirrors.
 		size_t FoliageCount = 0;
+		// M60 (Docs/Decisions/0081-m60-photo-mode.md decision 3D; phase 11's ledger: after FoliageCount): the live
+		// presentation texture mirrors (GetPresentationTexture), failed uploads included.
+		size_t PresentationTextureCount = 0;
 	};
 
 	// Owns every asset GPU mirror (§8.14 item 1), keyed by (handle, version): a hot reload bumps the asset's version, the
@@ -270,6 +273,18 @@ namespace Engine {
 		// never replaced by its placeholder for want of the feature. The cache logs one Info line naming the path at its first
 		// block-compressed texture or BC6H environment cube (GetEnvironment).
 		[[nodiscard]] const GpuTexture& GetTexture(AssetHandle handle);
+
+		// M60 (Docs/Decisions/0081-m60-photo-mode.md decision 3D; the placement rule's place 3, §8.14 item 10): the mirror of a
+		// presentation image (UiDrawItem::PresentationImage, a photo a play session's album loaded or captured: one RGBA8Srgb
+		// level), keyed by the image and uploaded once through the texture upload path, holding a reference to it. A photo is
+		// no asset: an upload that fails leaves a mirror whose Texture is null (counted in UploadFailures unless the device is
+		// lost, never reported as an asset's diagnostic), which the Ui pass skips rather than drawing a placeholder photo; it
+		// is not tried again while the mirror lives. CollectStale releases a mirror once the cache holds its image's last
+		// reference (the album released it), and with `releaseUnused` one not used since the previous CollectStale; TrimUnused
+		// releases one not used since the previous CollectStale; Clear and ReleaseGpuObjects release every one, and the next
+		// draw uploads again from the snapshot's image. The reference stays valid until the next CollectStale, TrimUnused or
+		// Clear.
+		[[nodiscard]] const GpuTexture& GetPresentationTexture(const Ref<const TextureData>& image);
 
 		// M8: the mirror of material `handle` at its current version (a null handle: the Default material; a missing or failed
 		// one: the Error material's mirror with IsPlaceholder), resolving and uploading its textures through GetTexture and

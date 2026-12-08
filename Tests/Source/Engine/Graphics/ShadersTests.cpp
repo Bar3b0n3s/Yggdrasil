@@ -36,6 +36,7 @@
 #include "Shared/SkinningConstants.h"
 #include "Shared/SsrConstants.h"
 #include "Shared/UiMaskConstants.h"
+#include "Shared/DepthOfFieldConstants.h"
 #include "Shared/Private/SceneDataViewConstants.h"
 #include "Shared/Private/SelectionPassConstants.h"
 #include "Shared/Private/UpscaleConstants.h"
@@ -336,6 +337,7 @@ namespace Engine {
 					ENGINE_TEST_SHARED_FIELD(TonemapConstants, LutIntensity),
 					ENGINE_TEST_SHARED_FIELD(TonemapConstants, LutScale),
 					ENGINE_TEST_SHARED_FIELD(TonemapConstants, LutOffset),
+					ENGINE_TEST_SHARED_FIELD(TonemapConstants, Vignette), // M60 (Docs/Decisions/0081-m60-photo-mode.md decision 3G)
 				},
 				.Program = "Tonemap",
 				.Entry = "CSMain",
@@ -901,6 +903,27 @@ namespace Engine {
 				.Program = "Quad",
 				.Entry = "PSLdrMasked",
 			},
+			// M60 (Docs/Decisions/0081-m60-photo-mode.md decision 3F): the DepthOfField pass's constants, read by its three entries.
+			{
+				.Name = "DepthOfFieldConstants",
+				.Size = sizeof(DepthOfFieldConstants),
+				.Fields = {
+					ENGINE_TEST_SHARED_FIELD(DepthOfFieldConstants, ImageSize),
+					ENGINE_TEST_SHARED_FIELD(DepthOfFieldConstants, InverseImageSize),
+					ENGINE_TEST_SHARED_FIELD(DepthOfFieldConstants, HalfSize),
+					ENGINE_TEST_SHARED_FIELD(DepthOfFieldConstants, InverseHalfSize),
+					ENGINE_TEST_SHARED_FIELD(DepthOfFieldConstants, Near),
+					ENGINE_TEST_SHARED_FIELD(DepthOfFieldConstants, FocusDistance),
+					ENGINE_TEST_SHARED_FIELD(DepthOfFieldConstants, CocScale),
+					ENGINE_TEST_SHARED_FIELD(DepthOfFieldConstants, MaxRadius),
+					ENGINE_TEST_SHARED_FIELD(DepthOfFieldConstants, TapCount),
+					ENGINE_TEST_SHARED_FIELD(DepthOfFieldConstants, Padding0),
+					ENGINE_TEST_SHARED_FIELD(DepthOfFieldConstants, Padding1),
+					ENGINE_TEST_SHARED_FIELD(DepthOfFieldConstants, Padding2),
+				},
+				.Program = "DepthOfField",
+				.Entry = "CSGather",
+			},
 		};
 	}
 
@@ -974,6 +997,7 @@ namespace Engine {
 				{ "EnvironmentBake", nvrhi::Format::RGBA16_FLOAT },
 				{ "BrdfLut", nvrhi::Format::RG16_FLOAT },
 				{ "Ssr", nvrhi::Format::RGBA16_FLOAT },
+				{ "DepthOfField", nvrhi::Format::RGBA16_FLOAT }, // M60: its half images and composite
 			};
 			for (const auto& [program, format] : expected)
 			{

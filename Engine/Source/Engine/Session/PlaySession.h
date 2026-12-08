@@ -14,6 +14,7 @@
 #include "Engine/Reflection/VariantValue.h"
 #include "Engine/Renderer/RenderSnapshot.h"
 #include "Engine/Scripting/ScriptHost.h"
+#include "Engine/Session/PhotoAlbumSpecification.h"
 #include "Engine/Session/PlayInput.h"
 
 #include <glm/glm.hpp>
@@ -60,8 +61,10 @@ namespace Engine {
 	class NativeWorld;
 	class NavigationWorld;
 	class ParticleSystem;
+	class PhotoAlbum;
 	class TypeRegistry;
 	class UiSystem;
+	struct PhotoCapture;
 	struct RenderExtractionRequest;
 
 	// Play runs scripts and audio; Simulate is Play without them (§5.6), viewed through the editor camera.
@@ -261,6 +264,15 @@ namespace Engine {
 			return MakeError(ErrorCode::Unsupported, "the host drives no gamepad motors");
 		}
 		[[nodiscard]] virtual bool IsGamepadRumbleSupported(uint32_t /*gamepad*/) const { return false; }
+		// M60 (Docs/Decisions/0081-m60-photo-mode.md decision 3B; ADR 0060's phase 11 ledger: the interface's last member):
+		// one photo of `session`, served at the end of a frame phase (after RenderExtraction, before the scene's requests are
+		// consumed): `request` (MakePhotoExtractionRequest, Session/PhotoAlbum.h) rendered through the host's capture after
+		// its asset loads are published (AssetManager::WaitIdle, PlaySession::ExtractView, ViewportCapture::Capture, §8.13),
+		// with the time the host took. Asked only of a session whose album has a folder; the session reads no clock. A host
+		// that renders nothing keeps the default, Unsupported, and its photo reads Failed.
+		// The default body is PlaySession.cpp's, so this header names PhotoCapture without including Session/PhotoAlbum.h
+		// (the W60.1 review's follow-up 1).
+		[[nodiscard]] virtual Result<PhotoCapture> CapturePhoto(PlaySession& session, const RenderExtractionRequest& request);
 	};
 
 	// Instrumentation of the step order (§5.7 "documented and tested"; "PlaySession: step order matches the documented
@@ -384,6 +396,11 @@ namespace Engine {
 		// assets' when a SubScene places them (the editor's open island tabs, copied at Play with their unsaved edits); every
 		// other island loads from its asset. Shared and immutable; empty in the Runtime.
 		std::map<AssetHandle, Ref<const Json>> SubSceneDocuments{};
+		// M60 (Docs/Decisions/0081-m60-photo-mode.md decisions 3B and 3C): the session's photo album, which it owns for its
+		// life (a scene transition keeps it): the folder its photos go to (the Runtime's user://Photos for a windowed live run
+		// and a test run's suites; editor play's <project>/Library/Photos for live play, recordings, lockstep and a test run's
+		// suites), or none with the reason (a replay, no renderer, a plain headless Runtime, a read-only editor).
+		PhotoAlbumSpecification Photos{};
 	};
 
 	// M43 (Docs/Decisions/0061-m43-static-scenery.md decision 3): the work of the last tick, deterministic counters of what a
@@ -732,6 +749,13 @@ namespace Engine {
 		// the SubScenes phase's system, which a scene transition replaces with the new scene's; never null once the session is
 		// prepared.
 		[[nodiscard]] const SubSceneSystem& GetSubScenes() const;
+
+		// M60 (Docs/Decisions/0081-m60-photo-mode.md decision 3B): the session's photo album (PlaySessionSpecification::Photos),
+		// which its script host answers the Photos module from. Each frame phase collects its finished writes and loads at its
+		// start, resolves the UI's presentation images for its game view and ExtractView, and serves one waiting photo at its
+		// end, after RenderExtraction, through IPlaySessionHost::CapturePhoto (a session without a host fails it). Nothing of
+		// it reaches the state hash, a recording or a phase of its own. Valid for the session's lifetime.
+		[[nodiscard]] const PhotoAlbum& GetPhotos() const;
 
 		// The state hash (§13.7, §5.1): XXH64 (seed 0) over the scene's minified canonical serialization
 		// (SceneSerializer::SaveToString, JsonStyle::Minified), followed by the tick, the Random state and the UUIDGenerator's

@@ -190,3 +190,45 @@ end
 
 return Script.Define("ControlsRow", ControlsRow)
 ```
+
+**Photos.** `Photos.Take(name, options?)` (M60) asks for a photo named `name` (1 to 64 bytes of letters, digits, `_` and `-`; its file `<name>.png` is replaced when present) of the view at the end of this frame or a later one: `options` holds `Width` and `Height` (16 to 8192; one given, the other follows the view's aspect; neither, the view's size), `Ui` (true keeps the Screen canvases; World canvases are always in) and `Camera` (a camera entity, default the primary). It raises only for its arguments, so any callback may call it, the fixed step included: record the name in your game's state when you call it, never when it reads `Saved`. `Photos.GetStatus(name)` returns `"Pending"`, `"Saved"`, `"Failed"` or `"Unavailable"` (the last two with the reason) or nil, `Photos.List()` the saved names and `Photos.Delete(name)` removes one; all three are frame-paced: a fixed-step gameplay callback raises, as `Application.GetStats` does. A full queue (four waiting), a folder of 4096 photos or a name that differs from a saved one only in letter case reads `Failed`; a session that takes no photos (a replay, no renderer, a plain headless run, a read-only editor) reads `Unavailable` for every name. `UiRawImage:SetPresentationImage(name)` shows a photo in place of the element's image, presentation like `SetPresentationText`: set it in `OnUpdate`. Focus a `CameraLens` (`skills/game-building/post-processing`) by writing its `FocusDistance` in `OnFixedUpdate`.
+
+```luau path=Assets/Scripts/Shutter.luau
+--!strict
+export type Shutter = ScriptInstance & {
+	Shots: number,
+	LastShot: string?,
+	Shown: number,
+}
+
+local Shutter = {}
+
+function Shutter.OnCreate(self: Shutter)
+	self.Shots = 0
+	self.LastShot = nil
+	self.Shown = 0
+end
+
+-- The click is the fixed step: the photo's name is game state from here on, whatever becomes of the photo.
+function Shutter.OnUiClick(self: Shutter, element: Entity): boolean?
+	self.Shots += 1
+	local name = "Shot" .. tostring(self.Shots)
+	Photos.Take(name, { Width = 1280, Height = 720 })
+	self.LastShot = name
+	return true
+end
+
+-- The frame phase shows the last photo on the journal's page, which keeps its placeholder until the photo is there.
+function Shutter.OnUpdate(self: Shutter)
+	if self.LastShot == nil or self.Shown == self.Shots then
+		return
+	end
+	self.Shown = self.Shots
+	local page = Scene.FindByName("Page")
+	if page ~= nil and page.UiRawImage ~= nil then
+		(page.UiRawImage :: UiRawImage):SetPresentationImage(self.LastShot)
+	end
+end
+
+return Script.Define("Shutter", Shutter)
+```

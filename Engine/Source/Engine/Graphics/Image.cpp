@@ -168,7 +168,7 @@ namespace Engine {
 		return encoded;
 	}
 
-	Result<Image> DecodePng(std::span<const std::byte> bytes)
+	Result<glm::uvec2> GetPngSize(std::span<const std::byte> bytes)
 	{
 		if (bytes.size() < Utils::PngSignature.size()
 			|| !std::equal(Utils::PngSignature.begin(), Utils::PngSignature.end(), bytes.begin(), [](uint8_t expected, std::byte actual)
@@ -191,6 +191,18 @@ namespace Engine {
 		const uint64_t declaredPixels = static_cast<uint64_t>(width) * static_cast<uint64_t>(height);
 		if (width <= 0 || height <= 0 || declaredPixels > Utils::MaxPixelsPerPngByte * bytes.size())
 			return MakeError(ErrorCode::Parse, "corrupt PNG: it declares {}x{} pixels, more than its {} bytes can hold", width, height, bytes.size());
+		return glm::uvec2(static_cast<uint32_t>(width), static_cast<uint32_t>(height));
+	}
+
+	Result<Image> DecodePng(std::span<const std::byte> bytes)
+	{
+		// M60: the signature, size and header checks are GetPngSize's, so the two agree on every input.
+		ENGINE_TRY(GetPngSize(bytes));
+		const auto* data = reinterpret_cast<const stbi_uc*>(bytes.data());
+		const int length = static_cast<int>(bytes.size());
+		int width = 0;
+		int height = 0;
+		int channels = 0;
 
 		stbi_uc* pixels = stbi_load_from_memory(data, length, &width, &height, &channels, static_cast<int>(Utils::Rgba8BytesPerPixel));
 		if (pixels == nullptr)

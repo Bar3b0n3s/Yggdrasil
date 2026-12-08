@@ -46,8 +46,17 @@
 // to its canvas's pixels (UiTransform; the identity for an element without a UiRotation on it or an ancestor); an item under
 // a mask names its element's nearest mask (UiDrawItem::Mask, an index of UiDrawList::Masks, UiNoMask for none), whose shape
 // the Ui pass draws it inside (Renderer/UiPass.h). An item without a turn or a mask is drawn exactly as before M58.
+//
+// M60 (Docs/Decisions/0081-m60-photo-mode.md decision 3D; a frozen-header change, appended): presentation images. A raw
+// image's item carries the photo its element shows (UiDrawItem::PresentationImage), an image a play session's album loaded
+// or captured (Session/PhotoAlbum.h): the one member of the list that is not a handle, since a photo is the player's file,
+// never a project asset. It is shared and immutable, so copying a list copies a reference; extraction still touches no
+// asset, and the Ui pass uploads the image once into its texture mirror (Renderer/GpuResourceCache.h). An item without
+// one is drawn exactly as before M60.
 
 namespace Engine {
+
+	struct TextureData;
 
 	// A clip rectangle in whole scene pixels: the pixels (x, y) with MinX <= x < MaxX and MinY <= y < MaxY. A rectangle in
 	// scene pixels from Min to Max covers the pixels whose centres it holds (Min <= x + 0.5 < Max, y likewise, the
@@ -221,6 +230,13 @@ namespace Engine {
 		// UiNoMask.
 		UiTransform Transform{};
 		uint32_t Mask = UiNoMask;
+
+		// M60 (Docs/Decisions/0081-m60-photo-mode.md decision 3D; appended), RawImage: the photo the element shows
+		// (UiRawImage:SetPresentationImage, loaded by the play session's album: one RGBA8Srgb level of display-encoded
+		// texels), drawn over the item's rectangle with UvRect, Filter and Color in place of Texture and TextureView; null:
+		// the item draws as authored. Shared and immutable: the Ui pass's texture mirror is keyed by it
+		// (GpuResourceCache::GetPresentationTexture). An Image UiMask over the element keeps masking by its authored Texture.
+		Ref<const TextureData> PresentationImage{};
 	};
 
 	// One capture annotation of a UI element (viewport.screenshot's bounds and labels, Scene/UiExtraction.h): with Outline a

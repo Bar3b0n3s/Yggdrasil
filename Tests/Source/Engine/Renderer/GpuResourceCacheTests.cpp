@@ -1443,6 +1443,43 @@ namespace Engine {
 				gpu.GetDevice().TrimUnused();
 				CHECK(cache.GetStats().TextureCount == 2);
 				CHECK(cache.GetTexture(kept).Texture == current);
+
+				// M60 (Docs/Decisions/0081-m60-photo-mode.md decision 3D; the W60.1 review's finding 6): a presentation image the
+				// test still holds. TrimUnused keeps its mirror when a draw used it since the last collection and releases it once
+				// a collection passed without a use; its next use uploads it again; a collection that releases unused mirrors
+				// releases it after one without a use.
+				auto photo = CreateRef<TextureData>();
+				photo->Format = TextureFormat::RGBA8Srgb;
+				photo->Width = 2;
+				photo->Height = 1;
+				photo->Mips.push_back({ .Width = 2, .Height = 1, .Offset = 0, .Size = 8 });
+				photo->Pixels.assign(8, std::byte{ 50 });
+				const Ref<const TextureData> image = photo;
+				REQUIRE(cache.GetPresentationTexture(image).Texture != nullptr);
+				cache.TrimUnused();
+				CHECK(cache.GetStats().PresentationTextureCount == 1);
+				cache.CollectStale();
+				CHECK(cache.GetStats().PresentationTextureCount == 1);
+				cache.TrimUnused();
+				CHECK(cache.GetStats().PresentationTextureCount == 0);
+				CHECK(cache.GetPresentationTexture(image).Texture != nullptr);
+				CHECK(cache.GetStats().PresentationTextureCount == 1);
+				cache.CollectStale(true);
+				CHECK(cache.GetStats().PresentationTextureCount == 1);
+				cache.CollectStale(true);
+				CHECK(cache.GetStats().PresentationTextureCount == 0);
+
+				// An image that cannot be uploaded keeps a mirror without a texture, counted once and reported once, and is not
+				// uploaded again while the mirror lives.
+				const size_t failures = cache.GetStats().UploadFailures;
+				Test::ExpectLog failed(LogLevel::Warn, "Cannot upload a photo");
+				const Ref<const TextureData> empty = CreateRef<TextureData>();
+				CHECK(cache.GetPresentationTexture(empty).Texture == nullptr);
+				CHECK(cache.GetStats().UploadFailures == failures + 1);
+				CHECK(cache.GetPresentationTexture(empty).Texture == nullptr);
+				CHECK(cache.GetStats().UploadFailures == failures + 1);
+				CHECK(cache.GetStats().PresentationTextureCount == 1);
+				CHECK(failed.GetMatchCount() == 1);
 			}
 			gpu.GetDevice().RunGarbageCollection();
 		}

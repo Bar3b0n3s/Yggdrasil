@@ -54,8 +54,9 @@ namespace Engine {
 			// AudioSourceEffects and AudioReverbZone (Docs/Decisions/0076-m56-audio-effects-and-ambience.md decision 3F) 82,
 			// then M57's AnimatorIk (Docs/Decisions/0077-m57-ik-and-additive-layers.md decision 3C) 83, then M58's UiRotation and
 			// UiMask (Docs/Decisions/0078-m58-ui-rotation-and-masks.md decision 3A) 85; phase 11's in train order: M62's NavAgent
-			// and NavObstacle (Docs/Decisions/0083-m62-wildlife-crowds.md decision 3A) 87.
-			static_assert(BuiltinComponents::Size == 87);
+			// and NavObstacle (Docs/Decisions/0083-m62-wildlife-crowds.md decision 3A) 87, then M60's CameraLens
+			// (Docs/Decisions/0081-m60-photo-mode.md decision 3E) 88.
+			static_assert(BuiltinComponents::Size == 88);
 			size_t count = 0;
 			ForEachType(BuiltinComponents{}, [&count]<typename T>()
 			{
@@ -158,6 +159,16 @@ namespace Engine {
 			CHECK_FALSE(camera.Primary);
 			CHECK(camera.Clear == ClearMode::Skybox);
 			CHECK(camera.ClearColor == glm::vec3(0.05f, 0.05f, 0.06f));
+
+			// M60 (Docs/Decisions/0081-m60-photo-mode.md decision 3E): a lens draws nothing by default.
+			const CameraLensComponent lens;
+			CHECK_FALSE(lens.DepthOfField);
+			CHECK(lens.FocusDistance == 10.0f);
+			CHECK(lens.FStop == 5.6f);
+			CHECK(lens.Quality == DepthOfFieldQuality::Medium);
+			CHECK(lens.MaxBlur == 16.0f);
+			CHECK(lens.VignetteIntensity == 0.0f);
+			CHECK(lens.VignetteSmoothness == 0.5f);
 
 			const DirectionalLightComponent sun;
 			CHECK(sun.Color == glm::vec3(1.0f));
@@ -865,6 +876,8 @@ namespace Engine {
 				// M52 (Docs/Decisions/0071-m52-camera-targets-and-render-layers.md decision 3A): after the Camera.
 				"CameraTarget",
 				"CameraLayers",
+				// M60 (Docs/Decisions/0081-m60-photo-mode.md decision 3E): after CameraLayers.
+				"CameraLens",
 				"RenderLayer",
 				"DirectionalLight",
 				"PointLight",

@@ -570,6 +570,8 @@ namespace Engine {
 			const UiInteractionState* Interaction = nullptr;
 			// M28 (decision 5): the play session's presentation texts when Target is its scene; null for the edit scene.
 			const UiPresentationTexts* Presentation = nullptr;
+			// M60 (decision 3I): the play session's presentation images when Target is its scene; null for the edit scene.
+			const std::map<UUID, std::string>* PresentationImages = nullptr;
 			uint32_t DepthLimit = 0; // 0: unlimited
 			UiTreeResult* Result = nullptr;
 			bool Text = false;
@@ -777,6 +779,12 @@ namespace Engine {
 					}
 					image.Camera = FormatOptionalUUID(raw->Camera);
 					image.UvRect = raw->UvRect;
+					// M60 (decision 3I): the photo it shows.
+					if (writer.PresentationImages != nullptr)
+					{
+						if (const auto shown = writer.PresentationImages->find(node.Entity); shown != writer.PresentationImages->end())
+							image.PresentationImage = shown->second;
+					}
 					writer.RawImages->emplace_back(result.Elements.size(), std::move(image));
 				}
 				// M58 (decision 3H): its turn, its corners where they are drawn and its nearest mask.
@@ -843,6 +851,7 @@ namespace Engine {
 				.Assets = context.GetAssets(),
 				.Interaction = interaction,
 				.Presentation = presentation,
+				.PresentationImages = played ? &session->GetUi().GetPresentationImages() : nullptr,
 				.DepthLimit = params.Depth,
 				.Result = &result,
 				.Text = params.Format == SceneTreeFormat::Text,
@@ -885,7 +894,10 @@ namespace Engine {
 		registry.Struct<UiTreeRawImage>("UiTreeRawImage", "An element's UiRawImage, as ui.tree reports it.")
 			.Field("texture", &UiTreeRawImage::Texture, "The texture's reference path (its handle when the project cannot name it); empty for none.")
 			.Field("camera", &UiTreeRawImage::Camera, "The id of the camera whose texture view it shows, which wins over texture; empty for none.")
-			.Field("uvRect", &UiTreeRawImage::UvRect, "The texture rectangle drawn: x and y its corner, z and w its width and height, normalized.");
+			.Field("uvRect", &UiTreeRawImage::UvRect, "The texture rectangle drawn: x and y its corner, z and w its width and height, normalized.")
+			.Field("presentationImage", &UiTreeRawImage::PresentationImage,
+				"The play session's presentation image (UiRawImage:SetPresentationImage), the photo it shows in place of texture and camera "
+				"once loaded; empty when none is set and in the edit scene. Never serialized or hashed.");
 
 		registry.Struct<UiTreeEntry>("UiTreeEntry", "One canvas or UI element of ui.tree's JSON list, in draw order.")
 			.Field("id", &UiTreeEntry::Id, "The entity's id.")
@@ -931,8 +943,9 @@ namespace Engine {
 				"the line feed or the space the line broke at, so lines wrapped at UAX #14's other opportunities (between ideographs, after a "
 				"hyphen) join to the text; empty when it draws none (as textBounds).")
 			.Field("rawImage", &UiTreeEntry::RawImage,
-				"Its UiRawImage as {texture, camera, uvRect}: the texture's reference path (empty for none), the id of the camera whose texture "
-				"view it shows (empty for none; it wins over texture) and the texture rectangle [x, y, width, height]; null without one.")
+				"Its UiRawImage as {texture, camera, uvRect, presentationImage}: the texture's reference path (empty for none), the id of the "
+				"camera whose texture view it shows (empty for none; it wins over texture), the texture rectangle [x, y, width, height] and the "
+				"play session's photo it shows (empty for none); null without one.")
 			.Field("rotation", &UiTreeEntry::Rotation,
 				"The sum of the UiRotation angles of the element and its parent elements, in degrees clockwise on screen; 0 unturned. A non-finite "
 				"angle counts as 0, and a sum past a float's range is given as its remainder of 360.",

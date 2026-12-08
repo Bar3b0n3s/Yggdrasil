@@ -89,15 +89,17 @@ PERF_REPORT_NAME = "Perf.json"
 # decision 3I; M54's terrain shadows of a 1 km island in four cascades at 1920 x 1080 under a low sun, and the cost of
 # its eight layers over four, Skerries' brief S05, Docs/Decisions/0074-m54-terrain-for-islands.md decision 3L; M62's
 # crowd of 200 agents crossing through each other round a moving obstacle, about a fifth of FeatureTest's 15.6 ms
-# fixed step, Skerries' brief S14's crabs and goats, Docs/Decisions/0083-m62-wildlife-crowds.md decision 3I).
-# Exceeding one is a warning.
+# fixed step, Skerries' brief S14's crabs and goats, Docs/Decisions/0083-m62-wildlife-crowds.md decision 3I; M60's
+# depth of field at 1920 x 1080 and the hitch of a 1920 x 1080 photo with TAA, Skerries' brief S08's capture,
+# Docs/Decisions/0081-m60-photo-mode.md decision 3J). Exceeding one is a warning.
 BUDGETS = {"playCopy/1000Entities": 30.0, "fog/Fog/gpuCostMs": 0.5, "navigation/150Agents/tickMs": 8.0,
            "reflections/Mirrors3/gpuMs": 2.0, "staticScenery/20000Entities/cpuMs": 2.0, "sky/Static/gpuMs": 0.3,
            "sky/Turning/gpuMs": 0.6, "lod/Forest/gpuMs": 3.0, "water/Ocean/gpuMs": 1.0, "water/Underwater/gpuMs": 0.3,
            "water/Buoyancy64/tickMs": 1.0, "subScenes/Activate1500/tickMs": 16.0, "navigation/Bake1600m/seconds": 300.0,
            "foliage/Landfall26k/cpuMs": 1.0, "foliage/Landfall26k/gpuMs": 3.0, "cameraTarget/Minimap256/gpuMs": 0.5,
            "audio/Effects64/pullCostMs": 0.5, "animation/IkCharacters100/tickMs": 2.0, "ui/RoundMinimap/gpuMs": 0.1,
-           "terrain/Shadows/gpuMs": 0.5, "terrain/Layers8/gpuCostMs": 0.3, "navigation/Crowd200/tickMs": 3.0}
+           "terrain/Shadows/gpuMs": 0.5, "terrain/Layers8/gpuCostMs": 0.3, "navigation/Crowd200/tickMs": 3.0,
+           "photo/DepthOfField1080p/gpuMs": 1.5, "photo/Capture1080p/ms": 150.0}
 # The GPU's working state (module docstring): the reference row, the percentile of its readings that is its fast value,
 # the ratio above the fast value that marks a slow-state sample, the share of a metric's samples that must be kept for
 # its median to be the working state's, and how close a cost's two sets' kept reference medians must lie (a share of

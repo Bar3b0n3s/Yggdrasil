@@ -549,7 +549,7 @@ namespace Engine {
 			const Json& elements = (*listed)["elements"];
 			REQUIRE(elements.size() == 3);
 			CHECK(elements[0]["rawImage"].is_null());
-			CHECK(elements[1]["rawImage"] == Json{ { "texture", "" }, { "camera", camera }, { "uvRect", Json::array({ 0.25, 0.5, 0.5, 0.25 }) } });
+			CHECK(elements[1]["rawImage"] == Json{ { "texture", "" }, { "camera", camera }, { "uvRect", Json::array({ 0.25, 0.5, 0.5, 0.25 }) }, { "presentationImage", "" } });
 			CHECK(elements[1]["components"] == Json::array({ "UiRect", "UiRawImage" }));
 			CHECK(elements[2]["rawImage"].is_null());
 			Result<Json> text = setup.Call("ui.tree", Json::object());
@@ -583,15 +583,49 @@ namespace Engine {
 			for (const Json& element : (*listed)["elements"])
 				byName[JsonReader(element["name"]).ReadString().value_or(std::string())] = element;
 			const Json whole = Json::array({ 0.0, 0.0, 1.0, 1.0 });
-			CHECK(byName["Chart"]["rawImage"] == Json{ { "texture", "Assets/Textures/Chart.png" }, { "camera", "" }, { "uvRect", whole } });
-			CHECK(byName["Blank"]["rawImage"] == Json{ { "texture", "" }, { "camera", "" }, { "uvRect", whole } });
-			CHECK(byName["Lost"]["rawImage"] == Json{ { "texture", "" }, { "camera", lost }, { "uvRect", whole } });
+			CHECK(byName["Chart"]["rawImage"] == Json{ { "texture", "Assets/Textures/Chart.png" }, { "camera", "" }, { "uvRect", whole }, { "presentationImage", "" } });
+			CHECK(byName["Blank"]["rawImage"] == Json{ { "texture", "" }, { "camera", "" }, { "uvRect", whole }, { "presentationImage", "" } });
+			CHECK(byName["Lost"]["rawImage"] == Json{ { "texture", "" }, { "camera", lost }, { "uvRect", whole }, { "presentationImage", "" } });
 			text = setup.Call("ui.tree", Json::object());
 			REQUIRE(text.has_value());
 			const std::string outline = JsonReader((*text)["text"]).ReadString().value_or(std::string());
 			CHECK(outline.contains("UiRawImage(Textures/Chart.png, uv 0,0 1x1)"));
 			CHECK(outline.contains("UiRawImage(none, uv 0,0 1x1)"));
 			CHECK(outline.contains(std::format("UiRawImage({}, uv 0,0 1x1)", lost.substr(0, 8))));
+		}
+
+		// M60 (Docs/Decisions/0081-m60-photo-mode.md decision 3I): the play session's presentation image of a raw image, never
+		// the edit scene's.
+		TEST_CASE("UiMethods: ui.tree reports a raw image's presentation image")
+		{
+			Test::AutomationFixture setup("UiTreePhoto");
+			REQUIRE(setup.Call("edit.batch", ParseUiMethodJson(R"({"label":"Journal","ops":[
+				{"method":"entity.create","params":{"name":"Journal","components":{"UiCanvas":{}}}},
+				{"method":"entity.create","params":{"name":"Page","parent":{"$ref":"0.entity.id"},"components":{
+					"UiRect":{"AnchorMin":[0,0],"AnchorMax":[0,0],"Pivot":[0,0],"Size":[64,48]},"UiRawImage":{}}}}]})"))
+					.has_value());
+			REQUIRE(setup.Call("play.start", Json{ { "lockstep", true } }).has_value());
+			const Result<Json> shown = setup.Call("script.eval",
+				Json{ { "context", "play" }, { "code", R"(Scene.FindByName("Page").UiRawImage:SetPresentationImage("Goat_1"))" } });
+			REQUIRE_MESSAGE(shown.has_value(), shown.error().ToString());
+			const auto rawImage = [&setup](std::string_view target)
+			{
+				const Result<Json> listed = setup.Call("ui.tree", Json{ { "format", "Json" }, { "target", target } });
+				REQUIRE_MESSAGE(listed.has_value(), listed.error().ToString());
+				for (const Json& element : (*listed)["elements"])
+				{
+					if (element["name"] == Json("Page"))
+						return element["rawImage"];
+				}
+				FAIL("ui.tree lists no Page");
+				return Json();
+			};
+			const Json whole = Json::array({ 0.0, 0.0, 1.0, 1.0 });
+			CHECK(rawImage("play") == Json{ { "texture", "" }, { "camera", "" }, { "uvRect", whole }, { "presentationImage", "Goat_1" } });
+			CHECK(rawImage("edit")["presentationImage"] == Json(""));
+			REQUIRE(setup.Call("script.eval", Json{ { "context", "play" }, { "code", R"(Scene.FindByName("Page").UiRawImage:SetPresentationImage(nil))" } }).has_value());
+			CHECK(rawImage("play")["presentationImage"] == Json(""));
+			REQUIRE(setup.Call("play.stop", Json::object()).has_value());
 		}
 
 		// C22.3 (decision 53; stream W): a World canvas in ui.tree, in its own pixels, whatever the scene resolution.

@@ -9,6 +9,7 @@
 #include "Engine/Renderer/BloomPass.h"
 #include "Engine/Renderer/BrdfLut.h"
 #include "Engine/Renderer/DebugRenderer.h"
+#include "Engine/Renderer/DepthOfFieldPass.h"
 #include "Engine/Renderer/DepthPyramidPass.h"
 #include "Engine/Renderer/FxaaPass.h"
 #include "Engine/Renderer/GtaoPass.h"
@@ -128,12 +129,13 @@ namespace Engine {
 			// Underwater after Particles, first in HdrPost: 48. Phase 9's: M52's four
 			// (Docs/Decisions/0071-m52-camera-targets-and-render-layers.md decision 3F; ADR 0060's phase-9 ledger), TextureView0 to
 			// TextureView3 after Prepare: 52. Phase 10's: M54's TerrainShadows after PointShadows
-			// (Docs/Decisions/0074-m54-terrain-for-islands.md decision 3E): 53.
-			constexpr std::array<std::string_view, 53> Expected = { "Prepare", "TextureView0", "TextureView1", "TextureView2", "TextureView3", "Skinning", "DirectionalShadows", "SpotShadows", "PointShadows", "TerrainShadows",
+			// (Docs/Decisions/0074-m54-terrain-for-islands.md decision 3E): 53. Phase 11's: M60's DepthOfField after TAA
+			// (Docs/Decisions/0081-m60-photo-mode.md decision 3F; ADR 0060's phase 11 ledger): 54.
+			constexpr std::array<std::string_view, 54> Expected = { "Prepare", "TextureView0", "TextureView1", "TextureView2", "TextureView3", "Skinning", "DirectionalShadows", "SpotShadows", "PointShadows", "TerrainShadows",
 				"DepthNormal", "TerrainDepthNormal", "DepthPyramid", "GTAO", "GTAODenoiseHorizontal", "GTAODenoiseVertical", "LightClusters", "SkyLuts",
 				"SkyIbl", "ProbeRelight", "PlanarReflection0", "PlanarReflection1", "PlanarReflection2", "PlanarReflection3", "ForwardOpaque",
 				"TerrainForward", "Skybox", "Sky", "WaterRefraction", "Water", "SSR", "ForwardTransparent", "Overdraw", "Sprites", "Lights2D",
-				"Particles", "Underwater", "TAA", "Bloom",
+				"Particles", "Underwater", "TAA", "DepthOfField", "Bloom",
 				"Exposure", "Tonemap", "FXAA", "Text",
 				"Ui", "Upscale", "SelectionMask", "SelectionDilateHorizontal", "SelectionDilateVertical", "SelectionComposite", "Wireframe",
 				"Overlays", "Labels", "Letterbox" };
@@ -161,6 +163,8 @@ namespace Engine {
 			CHECK(GetDeclaredPipelineCountOf("Sky") == SkyPass::PipelineCount);
 			CHECK(GetDeclaredPipelineCountOf("QuadBatcher") == QuadBatcher::PipelineCount);
 			CHECK(GetDeclaredPipelineCountOf("Bloom") == BloomPass::PipelineCount);
+			// M60 (Docs/Decisions/0081-m60-photo-mode.md decision 3F).
+			CHECK(GetDeclaredPipelineCountOf("DepthOfField") == DepthOfFieldPass::PipelineCount);
 			// The tonemap pass and the data views' composite.
 			CHECK(GetDeclaredPipelineCountOf("Tonemap") == TonemapPass::PipelineCount + 1);
 			CHECK(GetDeclaredPipelineCountOf("Fxaa") == FxaaPass::PipelineCount);
@@ -216,7 +220,10 @@ namespace Engine {
 			CHECK(find("Particles")->Stage == RenderStage::Sprites);
 			CHECK((find("Particles") - 1)->Name == "Lights2D");
 			CHECK(find("Taa")->Stage == RenderStage::HdrPost);
-			CHECK((find("Taa") + 1)->Name == "Bloom");
+			// M60's DepthOfField sits between TAA and Bloom (Docs/Decisions/0081-m60-photo-mode.md decision 3F; ADR 0060's phase 11
+			// ledger, amended in place).
+			CHECK((find("Taa") + 1)->Name == "DepthOfField");
+			CHECK((find("DepthOfField") + 1)->Name == "Bloom");
 			CHECK(find("Exposure")->Stage == RenderStage::HdrPost);
 			CHECK((find("Exposure") - 1)->Name == "Bloom");
 			CHECK((find("Exposure") + 1)->Stage == RenderStage::Tonemap);
@@ -358,6 +365,39 @@ namespace Engine {
 			CHECK(sky->Targets[0] == "SceneColor");
 		}
 
+		// M60 (Docs/Decisions/0081-m60-photo-mode.md decision 3F; ADR 0060's phase 11 ledger): the camera lens's depth of field
+		// in HdrPost after TAA's resolve and before Bloom, three pipelines of its program (prefilter, gather, composite), its own
+		// stats row after TAA and its two targets.
+		TEST_CASE("RenderPassDeclarations: the DepthOfField pass follows TAA in HdrPost with three pipelines of its program")
+		{
+			const auto found = std::find_if(ScenePassDeclarations.begin(), ScenePassDeclarations.end(), [](const RenderPassDeclaration& declaration)
+			{
+				return declaration.Name == "DepthOfField";
+			});
+			REQUIRE(found != ScenePassDeclarations.end());
+			CHECK(found->Stage == RenderStage::HdrPost);
+			CHECK(found->PipelineCount == 3);
+			CHECK(DepthOfFieldPass::PipelineCount == 3);
+			CHECK(DepthOfFieldPass::GetLayoutDescriptions().size() == DepthOfFieldPass::PipelineCount);
+			for (const PipelineLayoutDescription& description : DepthOfFieldPass::GetLayoutDescriptions())
+				CHECK(description.Program == "DepthOfField");
+			REQUIRE(found->Programs.size() == 1);
+			CHECK(found->Programs[0] == "DepthOfField");
+			REQUIRE(found->StatsRows.size() == 1);
+			CHECK(found->StatsRows[0] == "DepthOfField");
+			REQUIRE(found->Targets.size() == 2);
+			CHECK(found->Targets[0] == "DepthOfFieldHalf");
+			CHECK(found->Targets[1] == "DepthOfFieldColor");
+			REQUIRE(found != ScenePassDeclarations.begin());
+			CHECK((found - 1)->Name == "Taa");
+			CHECK((found + 1)->Name == "Bloom");
+			const auto row = std::find(RenderStatsOrder.begin(), RenderStatsOrder.end(), "DepthOfField");
+			REQUIRE(row != RenderStatsOrder.end());
+			REQUIRE(row != RenderStatsOrder.begin());
+			CHECK(*(row - 1) == "TAA");
+			CHECK(*(row + 1) == "Bloom");
+		}
+
 		// M23 (C23.3, Docs/Decisions/0034-m23-contract.md decision 27; stream C): the Skinning pass's one compute pipeline joins
 		// its declaration with the pass, and the deformed draws keep the 24 mesh pipelines (Roadmap M23: "there are still 24
 		// mesh pipelines").
@@ -376,8 +416,8 @@ namespace Engine {
 			// Water pass (2) and Underwater pass (1) (Docs/Decisions/0065-m47-water.md decision 3); 95 with M58's masked twins of the
 			// QuadBatcher's Ldr and LdrDepth and the Text pass's two (Docs/Decisions/0078-m58-ui-rotation-and-masks.md decision 3F);
 			// 99 with M54's terrain hole variants and shadow casters (Docs/Decisions/0074-m54-terrain-for-islands.md decisions 3D
-			// and 3E).
-			CHECK(GetDeclaredPipelineCount() == 99);
+			// and 3E); 102 with M60's DepthOfField pass (Docs/Decisions/0081-m60-photo-mode.md decision 3F).
+			CHECK(GetDeclaredPipelineCount() == 102);
 		}
 
 		// M21 (C21.2, Docs/Decisions/0032-m21-contract.md decision 22): the Lights2D declaration has its pipeline of the Lights2D
@@ -409,8 +449,8 @@ namespace Engine {
 			CHECK(QuadBatcher::PipelineCount == 7);
 			// 76 since M33's merge (Docs/Decisions/0048-m33-particle-look.md decisions 4 and 10), 77 with M42's mip chain, 88 with
 			// M45's sky, 91 with M47's Water and Underwater passes, 95 with M58's masked twins, 99 with M54's terrain hole variants
-			// and shadow casters.
-			CHECK(GetDeclaredPipelineCount() == 99);
+			// and shadow casters, 102 with M60's DepthOfField pass.
+			CHECK(GetDeclaredPipelineCount() == 102);
 			CHECK(GetDeclaredPipelineCountOf("Lights2D") == Lights2DPass::PipelineCount);
 			CHECK(Lights2DPass::GetLayoutDescriptions().size() == Lights2DPass::PipelineCount);
 			CHECK(QuadBatcher::GetLayoutDescriptions().size() == QuadBatcher::PipelineCount);
@@ -488,8 +528,8 @@ namespace Engine {
 			// Underwater pass, Docs/Decisions/0065-m47-water.md decision 3), M58's 4 (the QuadBatcher's LdrMasked and
 			// LdrDepthMasked and the Text pass's two masked twins, Docs/Decisions/0078-m58-ui-rotation-and-masks.md decision 3F) and
 			// M54's 4 (the three TERRAIN_HOLES variants and the TerrainShadow pipeline, Docs/Decisions/0074-m54-terrain-for-islands.md
-			// decisions 3D and 3E).
-			static_assert(GetDeclaredPipelineCount() == 99);
+			// decisions 3D and 3E) and M60's 3 (the DepthOfField pass, Docs/Decisions/0081-m60-photo-mode.md decision 3F).
+			static_assert(GetDeclaredPipelineCount() == 102);
 			Test::HeadlessGpuFixture gpu;
 			ENGINE_REQUIRE_GPU(gpu);
 			Result<Scope<SceneRendererPipelines>> pipelines = SceneRendererPipelines::Create(gpu.GetDevice(), gpu.GetPipelines());

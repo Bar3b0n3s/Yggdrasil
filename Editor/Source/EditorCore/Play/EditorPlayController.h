@@ -28,6 +28,7 @@ namespace Engine {
 
 	class EditorContext;
 	class EditorFeatureTestHost;
+	struct Image; // M60: SetPhotoCapture's image (Graphics/Image.h), named without including NVRHI
 	class ScriptApiRegistry;
 	class PlaySession;
 	class Watchdog;
@@ -115,6 +116,14 @@ namespace Engine {
 		};
 		void SetGamepadRumbleOutput(GamepadRumbleOutput output);
 		void SetGameInputCaptured(bool captured);
+		// M60 (Docs/Decisions/0081-m60-photo-mode.md decision 3C; a reviewed append to the frozen M7 header): the editor
+		// application's capture of a photo, `snapshot` rendered at `width` x `height` (EditorApp::CaptureView: after the asset
+		// loads are published, through its viewport capture). EditorApp sets it when it renders; without one (--renderer none,
+		// an editor context without a renderer) every session's photos read Unavailable ("this editor renders nothing").
+		// Sessions that take photos write them below <project>/Library/Photos: live play (Play, Simulate, play.start, lockstep),
+		// recordings and a test run's suites; a replay (input.replay, its input check, a test run's replays), a read-only
+		// editor and the feature host's scratch sessions take none.
+		void SetPhotoCapture(std::function<Result<Image>(const RenderSnapshot&, uint32_t, uint32_t)> capture);
 
 		// M28 (Docs/Decisions/0043-m28-game-services.md decision 8): editor play's save data, which a live session starts with
 		// and SaveData.Commit writes (savedata.get, savedata.set, savedata.clear and the Save Data panel): the project's
