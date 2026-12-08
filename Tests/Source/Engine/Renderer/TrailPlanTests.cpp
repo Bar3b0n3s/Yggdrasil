@@ -10,6 +10,7 @@
 #include <glm/gtc/matrix_transform.hpp>
 
 #include <cstdint>
+#include <limits>
 #include <vector>
 
 // The trails' plan (M59, Docs/Decisions/0080-m59-decals-and-trails.md decision 3G): the segments' quads the Particles pass
@@ -121,6 +122,32 @@ namespace Engine {
 			CHECK_FALSE(outside.Error.has_value());
 			CHECK(none.Quads.empty());
 			CHECK(none.Runs.empty());
+
+			// The W59.3 review: where the entity stood still at a turn (a run of coincident points) every point of the run lays
+			// the same edge, from the nearest points either side at another position, so the segments either side of the run
+			// share their corners (an Additive Surface trail keeps the segment order).
+			const std::vector<TrailPointItem> turn = {
+				TrailPointItem{ .Position = glm::vec3(1.0f, 0.0f, 0.0f), .Width = 0.5f, .Distance = 0.0f },
+				TrailPointItem{ .Position = glm::vec3(0.0f), .Width = 0.5f, .Distance = 1.0f },
+				TrailPointItem{ .Position = glm::vec3(0.0f), .Width = 0.5f, .Distance = 1.0f },
+				TrailPointItem{ .Position = glm::vec3(0.0f, 0.0f, 1.0f), .Width = 0.5f, .Distance = 2.0f }
+			};
+			ParticlePassPlan turned;
+			const std::vector<TrailItem> turning = {
+				TrailItem{ .First = 0, .Count = 4, .Blend = RenderParticleBlend::Additive, .Alignment = RenderTrailAlignment::Surface }
+			};
+			REQUIRE(AppendTrailQuads(turning, turn, camera.View, camera.ViewProjection, AllRenderLayers, turned).Segments == 2);
+			CHECK(turned.Quads[0].Corners[3] == turned.Quads[1].Corners[0]);
+			CHECK(turned.Quads[0].Corners[2] == turned.Quads[1].Corners[1]);
+
+			// The W59.3 review's follow-up: a point whose colour is not finite (a C++ write past the registry's range) lays no
+			// edge, so neither segment that meets it draws.
+			std::vector<TrailPointItem> unlit = MakePoints();
+			unlit[1].Color.g = std::numeric_limits<float>::quiet_NaN();
+			ParticlePassPlan poisoned;
+			const std::vector<TrailItem> plain = { TrailItem{ .First = 0, .Count = 3 } };
+			CHECK(AppendTrailQuads(plain, unlit, camera.View, camera.ViewProjection, AllRenderLayers, poisoned).Segments == 0);
+			CHECK(poisoned.Quads.empty());
 		}
 
 		TEST_CASE("TrailPlan: a trail's texture stretches over its length or tiles every TileLength, and its Alpha segments draw back to front")
@@ -139,7 +166,9 @@ namespace Engine {
 			CHECK(first.TexCoords == glm::vec4(0.0f, 0.0f, 1.0f, 0.5f));
 			CHECK(first.NextTexCoords == first.TexCoords);
 			CHECK(plan.Quads[plan.Runs[0].First + 1].TexCoords == glm::vec4(0.0f, 0.5f, 1.0f, 1.0f));
-			// Tile every 0.5 m: v is the distance over 0.5.
+			// Tile every 0.5 m: v is the distance over 0.5, and its run wraps v (the W59.3 review); a Stretch run does not.
+			CHECK_FALSE(plan.Runs[0].Wrap);
+			CHECK(plan.Runs[1].Wrap);
 			CHECK(plan.Quads[plan.Runs[1].First].TexCoords == glm::vec4(0.0f, 0.0f, 1.0f, 2.0f));
 			CHECK(plan.Quads[plan.Runs[1].First + 1].TexCoords == glm::vec4(0.0f, 2.0f, 1.0f, 4.0f));
 			// A Tile trail whose TileLength is not above 0 (a C++ write past the registry's range) draws nothing: its texture

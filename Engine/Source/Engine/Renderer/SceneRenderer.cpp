@@ -3280,8 +3280,8 @@ namespace Engine {
 	void SceneRenderer::State::RecordParticles(Detail::SceneRendererFrame& frame)
 	{
 		const RenderSnapshot& snapshot = *frame.Snapshot;
-		// Particles draw in the Lit view only, as sprites do: the data views, the material views, the Overdraw view and the
-		// wireframe show none.
+		// Particles and trails draw in the Lit view only, as sprites do: the data views, the material views, the Overdraw view
+		// and the wireframe show none.
 		if ((snapshot.Particles.empty() && snapshot.Trails.empty()) || !frame.HasCamera || !frame.IsLit || frame.Wireframe)
 			return;
 		ENGINE_CORE_ASSERT(Pipelines->Particles != nullptr, "the pipeline set has no Particles pass");

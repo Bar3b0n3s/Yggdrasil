@@ -296,6 +296,7 @@ namespace Engine {
 			RenderParticleBlend Blend = RenderParticleBlend::Alpha;
 			uint32_t FirstQuad = 0;
 			uint32_t QuadCount = 0;
+			bool Wrap = false; // M59: the run's ParticlePassRun::Wrap
 		};
 
 	}
@@ -428,6 +429,7 @@ namespace Engine {
 		GraphicsDevice* Device = nullptr; // documented back-reference
 		std::array<GraphicsPipeline, PipelineCount> Pipelines{};
 		std::array<nvrhi::SamplerHandle, 2> Samplers{}; // QuadSampler's values
+		nvrhi::SamplerHandle WrapSampler{};             // M59: linear, wrapping v, for the runs with Wrap (a Tile trail's)
 		nvrhi::BufferHandle Vertices{};
 		nvrhi::BufferHandle Indices{};
 		uint32_t VertexCapacity = 0; // quads
@@ -462,6 +464,15 @@ namespace Engine {
 				"while creating the particle pass"));
 		ENGINE_TRY_ASSIGN(state.Samplers[static_cast<size_t>(QuadSampler::Linear)],
 			WithContext(device.CreateSampler(nvrhi::SamplerDesc().setAllFilters(true).setMipFilter(false).setAllAddressModes(nvrhi::SamplerAddressMode::Clamp)),
+				"while creating the particle pass"));
+		// M59 (Docs/Decisions/0080-m59-decals-and-trails.md decision 3G, amended at the W59.3 review): a Tile trail's v repeats.
+		ENGINE_TRY_ASSIGN(state.WrapSampler,
+			WithContext(device.CreateSampler(nvrhi::SamplerDesc()
+								.setAllFilters(true)
+								.setMipFilter(false)
+								.setAddressU(nvrhi::SamplerAddressMode::Clamp)
+								.setAddressV(nvrhi::SamplerAddressMode::Wrap)
+								.setAddressW(nvrhi::SamplerAddressMode::Clamp)),
 				"while creating the particle pass"));
 
 		nvrhi::BufferDesc indexDesc;
@@ -578,10 +589,11 @@ namespace Engine {
 						.Params = glm::vec2(quad.FrameBlend, quad.InverseSoftDistance) });
 				}
 				const auto index = static_cast<uint32_t>(state.Staging.size() / Utils::ParticleVerticesPerQuad) - 1;
-				if (!batches.empty() && batches.back().Texture == texture && batches.back().Blend == run.Blend && index % MaxQuadsPerBatch != 0)
+				if (!batches.empty() && batches.back().Texture == texture && batches.back().Blend == run.Blend && batches.back().Wrap == run.Wrap
+					&& index % MaxQuadsPerBatch != 0)
 					++batches.back().QuadCount;
 				else
-					batches.push_back({ .Texture = texture, .Blend = run.Blend, .FirstQuad = index, .QuadCount = 1 });
+					batches.push_back({ .Texture = texture, .Blend = run.Blend, .FirstQuad = index, .QuadCount = 1, .Wrap = run.Wrap });
 			}
 		}
 		const size_t quadTotal = state.Staging.size() / Utils::ParticleVerticesPerQuad;
@@ -604,7 +616,7 @@ namespace Engine {
 					nvrhi::BindingSetItem::ConstantBuffer(Utils::ParticleFogConstantsSlot, inputs.Fog),
 					nvrhi::BindingSetItem::Texture_SRV(Utils::ParticleTextureSlot, batch.Texture),
 					nvrhi::BindingSetItem::Texture_SRV(Utils::ParticleSceneDepthSlot, inputs.SceneDepth),
-					nvrhi::BindingSetItem::Sampler(Utils::ParticleSamplerSlot, sampler),
+					nvrhi::BindingSetItem::Sampler(Utils::ParticleSamplerSlot, batch.Wrap ? state.WrapSampler.Get() : sampler),
 				};
 				Result<nvrhi::IBindingSet*> set = WithContext(bindings.GetOrCreate(*state.Device, desc, layout), "while recording the particles");
 				if (!set)

@@ -42,6 +42,11 @@ namespace Engine {
 			return std::isfinite(value.x) && std::isfinite(value.y) && std::isfinite(value.z);
 		}
 
+		static bool IsFiniteColor(const glm::vec4& value)
+		{
+			return std::isfinite(value.r) && std::isfinite(value.g) && std::isfinite(value.b) && std::isfinite(value.a);
+		}
+
 		// `value` normalized in double, or nullopt for one of no direction (zero or not finite).
 		static bool Normalize(const glm::dvec3& value, glm::dvec3& normalized)
 		{
@@ -72,6 +77,8 @@ namespace Engine {
 		std::vector<Utils::TrailSegment> segments;
 		std::vector<std::array<glm::vec3, 2>> edges; // each point's (left, right) corners
 		std::vector<uint8_t> edged;
+		std::vector<size_t> earlier; // each point's nearest earlier point at another position (itself without one)
+		std::vector<size_t> later;   // and nearest later one
 		for (const TrailItem& trail : trails)
 		{
 			if ((trail.LayerMask & cameraLayers) == 0)
@@ -90,13 +97,24 @@ namespace Engine {
 			if (trail.Count < 2 || (trail.TextureMode == RenderTrailTextureMode::Tile && !(trail.TileLength > 0.0f)))
 				continue;
 			const std::span<const TrailPointItem> run = points.subspan(trail.First, trail.Count);
-			// Each point's edge.
+			// Each point's tangent neighbours: the nearest points either side at another position (the W59.3 review), so every
+			// point of a run where the entity stood still lays the same edge.
+			earlier.assign(run.size(), 0);
+			later.assign(run.size(), run.size() - 1);
+			for (size_t index = 1; index < run.size(); ++index)
+				earlier[index] = run[index - 1].Position != run[index].Position ? index - 1 : earlier[index - 1];
+			for (size_t index = run.size() - 1; index-- > 0;)
+				later[index] = run[index + 1].Position != run[index].Position ? index + 1 : later[index + 1];
+			// Each point's edge; a point whose colour is not finite (a C++ write past the registry's range) lays none, so its
+			// segments are skipped (the W59.3 review's follow-up).
 			edges.assign(run.size(), {});
 			edged.assign(run.size(), 0);
 			for (size_t index = 0; index < run.size(); ++index)
 			{
-				const glm::dvec3 previous(run[index == 0 ? 0 : index - 1].Position);
-				const glm::dvec3 next(run[index + 1 < run.size() ? index + 1 : index].Position);
+				if (!Utils::IsFiniteColor(run[index].Color))
+					continue;
+				const glm::dvec3 previous(run[earlier[index]].Position);
+				const glm::dvec3 next(run[later[index]].Position);
 				glm::dvec3 tangent(0.0);
 				if (!Utils::Normalize(previous - next, tangent))
 					continue;
@@ -161,6 +179,7 @@ namespace Engine {
 				.First = first,
 				.Count = static_cast<uint32_t>(segments.size()),
 				.Entity = trail.Entity,
+				.Wrap = trail.TextureMode == RenderTrailTextureMode::Tile,
 			});
 			result.Segments += static_cast<uint32_t>(segments.size());
 		}

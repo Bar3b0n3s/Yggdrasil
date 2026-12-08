@@ -766,6 +766,21 @@ namespace Engine {
 				const Result<uint32_t> reused = cache.GetDecalLayer(extra, fill);
 				REQUIRE_MESSAGE(reused.has_value(), reused.error().ToString());
 				CHECK(*reused == 0);
+
+				// The W59.2 review's finding 1, its other half: DecalPass::Create (the pipeline set's) creates its neutral layer
+				// arrays before its command list opens, so their failure fails the set's creation with the error, never on the
+				// recording's assert, and nothing of the failed set stays alive (the fixture's end checks the device's objects). A
+				// whole pipeline set's creation: about 7 s a cap in Debug.
+				{
+					const Test::TextureCreationFails neutral(device, [](const nvrhi::TextureDesc& desc)
+					{
+						return desc.debugName == "DecalPass.NeutralLayers";
+					});
+					const Result<Scope<SceneRendererPipelines>> refusedSet = SceneRendererPipelines::Create(device, gpu.GetPipelines());
+					REQUIRE_FALSE(refusedSet.has_value());
+					CHECK((refusedSet.error().GetCode() == ErrorCode::Gpu || refusedSet.error().GetCode() == ErrorCode::OutOfMemory));
+					CHECK(neutral.GetFailedCount() == 1);
+				}
 			}
 			device.RunGarbageCollection();
 		}
@@ -862,13 +877,32 @@ namespace Engine {
 			CHECK(Pixel(plain, Centre, 16) == glm::ivec3(0));
 			CHECK(Recorded(fixture.Renderer(), "Particles"));
 
+			// Decision 3G (amended at the W59.3 review): a Tile trail repeats its texture every TileLength (1.2 m, half the
+			// ribbon): the first half of each tile bright (x = -0.9 and +0.3 m, pixels 15 and 37), the second dark (x = -0.3 and
+			// +0.9 m, pixels 26 and 48).
+			snapshot.Trails.front().TextureMode = RenderTrailTextureMode::Tile;
+			snapshot.Trails.front().TileLength = 1.2f;
+			snapshot.FrameIndex = 121;
+			const Image tiled = fixture.Render(snapshot);
+			for (const uint32_t x : { 15U, 37U })
+			{
+				CAPTURE(x);
+				CHECK(Pixel(tiled, x, Centre).r > 200);
+			}
+			for (const uint32_t x : { 26U, 48U })
+			{
+				CAPTURE(x);
+				CHECK(Pixel(tiled, x, Centre).r < bright.r - 60);
+			}
+			snapshot.Trails.front().TextureMode = RenderTrailTextureMode::Stretch;
+
 			// A blue particle in front of the ribbon's middle (z = -2), drawn before the trail, which covers it: a solid square (the
 			// built-in white texture, not the particle texture's soft disc).
 			snapshot.Particles.push_back(
 				ParticleItem{ .Position = glm::vec3(0.0f, 0.0f, -2.0f), .Size = 0.6f, .Color = glm::vec4(0.0f, 0.0f, 1.0f, 1.0f) });
 			snapshot.ParticleEmitters.push_back(
 				ParticleEmitterItem{ .Texture = BuiltinAssetHandles::WhiteTexture, .First = 0, .Count = 1, .Entity = UUID(6) });
-			snapshot.FrameIndex = 121;
+			snapshot.FrameIndex = 122;
 			const Image covered = fixture.Render(snapshot);
 			const glm::ivec3 middle = Pixel(covered, Centre, Centre);
 			CHECK(middle.r > 150);
@@ -880,10 +914,48 @@ namespace Engine {
 			snapshot.Particles.clear();
 			snapshot.ParticleEmitters.clear();
 			snapshot.Fog = RenderFog{ .Enabled = true, .Color = glm::vec3(1.0f), .Density = 0.2f, .MaxOpacity = 1.0f, .FogSkybox = false };
-			snapshot.FrameIndex = 122;
+			snapshot.FrameIndex = 123;
 			const glm::ivec3 fogged = Pixel(fixture.Render(snapshot), 21, Centre);
 			CHECK(fogged.g > bright.g + 40);
 			CHECK(fogged.b > bright.b + 40);
+
+			// The W59.3 review: a segment's colour runs from its head point's (its top corners) to its tail point's (its bottom
+			// corners, EndColor): one white segment from a red head at x = -1.2 to a blue tail at +1.2.
+			snapshot.Fog = RenderFog{};
+			constexpr glm::vec4 Red(1.0f, 0.0f, 0.0f, 1.0f);
+			constexpr glm::vec4 Blue(0.0f, 0.0f, 1.0f, 1.0f);
+			snapshot.TrailPoints.clear();
+			snapshot.TrailPoints.push_back(
+				TrailPointItem{ .Position = glm::vec3(-1.2f, 0.0f, -3.0f), .Width = 0.6f, .Color = Red, .Distance = 0.0f });
+			snapshot.TrailPoints.push_back(
+				TrailPointItem{ .Position = glm::vec3(1.2f, 0.0f, -3.0f), .Width = 0.6f, .Color = Blue, .Distance = 2.4f });
+			snapshot.Trails.clear();
+			snapshot.Trails.push_back(TrailItem{ .Entity = UUID(5), .First = 0, .Count = 2 });
+			snapshot.FrameIndex = 124;
+			const Image graded = fixture.Render(snapshot);
+			const glm::ivec3 headward = Pixel(graded, 21, Centre);
+			const glm::ivec3 tailward = Pixel(graded, 43, Centre);
+			const glm::ivec3 midway = Pixel(graded, Centre, Centre);
+			CHECK(headward.r > headward.b + 40);
+			CHECK(tailward.b > tailward.r + 40);
+			CHECK(midway.r > 60);
+			CHECK(midway.b > 60);
+
+			// The W59.3 review: a mirror view draws the trails through its own camera. The fixture's quad is a mirror at z = -3
+			// (as the NoDecals case's), and a red trail behind the camera (z = +1), which the main view culls, shows in it; the
+			// snapshot holds no particle.
+			RenderSnapshot mirrored = MakeSnapshot(fixture, RenderDebugView::Lit, 125);
+			mirrored.Meshes.front().Materials = { MirrorMaterial };
+			mirrored.PlanarReflections.push_back(PlanarReflectionItem{ .World = mirrored.Meshes.front().World, .Entity = UUID(900) });
+			const glm::ivec3 unreflected = Pixel(fixture.Render(mirrored), Centre, Centre);
+			for (const float x : { -1.2f, 0.0f, 1.2f })
+			{
+				mirrored.TrailPoints.push_back(
+					TrailPointItem{ .Position = glm::vec3(x, 0.0f, 1.0f), .Width = 0.6f, .Color = Red, .Distance = x + 1.2f });
+			}
+			mirrored.Trails.push_back(TrailItem{ .Entity = UUID(5), .First = 0, .Count = 3 });
+			mirrored.FrameIndex = 126;
+			CHECK(Pixel(fixture.Render(mirrored), Centre, Centre).r > unreflected.r + 60);
 		}
 	}
 
