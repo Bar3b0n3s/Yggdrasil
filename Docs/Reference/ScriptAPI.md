@@ -940,6 +940,42 @@ A straight walk along the surface from from's point on the mesh toward to's XZ: 
 
 All modes; Runtime|Test; pure/read.
 
+## Photos
+
+Photos the game takes for its player: the view rendered again at the end of the frame, written as a PNG file in the game's photo folder (user://Photos/ in a game, the project's Library/Photos/ in editor play and editor test runs) and shown in UI with UiRawImage:SetPresentationImage. Photos never reach the state hash or a recording.
+
+### Photos.Delete
+
+`(name: string) -> boolean`
+
+Deletes the saved photo named name and the image shown for it; returns whether there was one. Frame-paced: a fixed-step gameplay callback raises an error.
+
+All modes; Runtime|Test; mutates.
+
+### Photos.GetStatus
+
+`(name: string) -> (PhotoStatus?, string?)`
+
+Returns the state of this session's last photo named name (Pending, Saved or Failed), else Saved for a photo the folder holds, else nil; Failed and Unavailable come with the reason. A session that takes no photos (a replay, no renderer, a plain headless run, a read-only editor) reads Unavailable for every name. Frame-paced: a fixed-step gameplay callback raises an error.
+
+All modes; Runtime|Test; pure/read.
+
+### Photos.List
+
+`() -> {string}`
+
+Returns the names of the saved photos, sorted by their bytes (none in a session that takes no photos). Frame-paced: a fixed-step gameplay callback raises an error.
+
+All modes; Runtime|Test; pure/read.
+
+### Photos.Take
+
+`(name: string, options: PhotoOptions?) -> ()`
+
+Takes a photo named name (1 to 64 bytes of letters, digits, underscores and hyphens; its file is <name>.png, replaced when present), captured at the end of this frame or a later one (one photo a frame, at most 4 waiting). It raises only for its arguments, so any callback may call it, the fixed step included: record the name in your game's state when you call it, and read its state with Photos.GetStatus. A full queue, a folder of 4096 photos or a name that differs from a saved photo's only in letter case reads Failed.
+
+All modes; Runtime|Test; mutates.
+
 ## Physics
 
 Queries and gravity for the active scene's physics system.
@@ -2782,6 +2818,66 @@ Names of the project's RenderLayers the camera draws, at most 32; an undeclared 
 
 All modes; Runtime|Test; pure/read; setter mutates.
 
+## CameraLens
+
+The entity's camera lens: depth of field and a vignette, drawn in the views its camera renders.
+
+### CameraLens.DepthOfField
+
+`boolean`
+
+Whether what lies nearer or farther than FocusDistance is blurred (a perspective camera only, RENDER_CAMERA_LENS_IGNORED).
+
+All modes; Runtime|Test; pure/read; setter mutates.
+
+### CameraLens.FStop
+
+`number`
+
+The aperture's f-number: a smaller one blurs more, as a real lens's does at the camera's field of view.
+
+All modes; Runtime|Test; pure/read; setter mutates.
+
+### CameraLens.FocusDistance
+
+`number`
+
+The distance in sharp focus, in metres; set it from a raycast in OnFixedUpdate to focus on what the camera looks at.
+
+All modes; Runtime|Test; pure/read; setter mutates.
+
+### CameraLens.MaxBlur
+
+`number`
+
+The largest blur radius, in pixels of a 1080-pixel-high image (scaled with the view).
+
+All modes; Runtime|Test; pure/read; setter mutates.
+
+### CameraLens.Quality
+
+`DepthOfFieldQuality`
+
+How many taps the blur gathers.
+
+All modes; Runtime|Test; pure/read; setter mutates.
+
+### CameraLens.VignetteIntensity
+
+`number`
+
+How much the corners darken, from 0 (no vignette) to 1 (black).
+
+All modes; Runtime|Test; pure/read; setter mutates.
+
+### CameraLens.VignetteSmoothness
+
+`number`
+
+How far from the corners the darkening starts, as a share of the centre-to-corner distance.
+
+All modes; Runtime|Test; pure/read; setter mutates.
+
 ## CameraTarget
 
 Renders the entity's camera into a texture view that UI raw images show, instead of the game view.
@@ -3434,6 +3530,14 @@ The entity's CameraLayers component, or nil when absent.
 
 All modes; Runtime|Test; pure/read.
 
+### Entity.CameraLens
+
+`CameraLens?`
+
+The entity's CameraLens component, or nil when absent.
+
+All modes; Runtime|Test; pure/read.
+
 ### Entity.CameraTarget
 
 `CameraTarget?`
@@ -3548,7 +3652,7 @@ All modes; Runtime|Test; pure/read.
 
 ### Entity.GetComponent
 
-`((self: Entity, name: "Transform") -> Transform?) & ((self: Entity, name: "Static") -> Static?) & ((self: Entity, name: "SubScene") -> SubScene?) & ((self: Entity, name: "MeshRenderer") -> MeshRenderer?) & ((self: Entity, name: "Camera") -> Camera?) & ((self: Entity, name: "CameraTarget") -> CameraTarget?) & ((self: Entity, name: "CameraLayers") -> CameraLayers?) & ((self: Entity, name: "RenderLayer") -> RenderLayer?) & ((self: Entity, name: "DirectionalLight") -> DirectionalLight?) & ((self: Entity, name: "PointLight") -> PointLight?) & ((self: Entity, name: "SpotLight") -> SpotLight?) & ((self: Entity, name: "Environment") -> Environment?) & ((self: Entity, name: "Sky") -> Sky?) & ((self: Entity, name: "PostProcess") -> PostProcess?) & ((self: Entity, name: "Text") -> Text?) & ((self: Entity, name: "RigidBody") -> RigidBody?) & ((self: Entity, name: "BoxCollider") -> BoxCollider?) & ((self: Entity, name: "SphereCollider") -> SphereCollider?) & ((self: Entity, name: "CapsuleCollider") -> CapsuleCollider?) & ((self: Entity, name: "MeshCollider") -> MeshCollider?) & ((self: Entity, name: "CharacterController") -> CharacterController?) & ((self: Entity, name: "ColliderSurface") -> ColliderSurface?) & ((self: Entity, name: "MassProperties") -> MassProperties?) & ((self: Entity, name: "AudioSource") -> AudioSource?) & ((self: Entity, name: "AudioListener") -> AudioListener?) & ((self: Entity, name: "AudioSourceEffects") -> AudioSourceEffects?) & ((self: Entity, name: "AudioReverbZone") -> AudioReverbZone?) & ((self: Entity, name: "Script") -> Script?) & ((self: Entity, name: "SpriteRenderer") -> SpriteRenderer?) & ((self: Entity, name: "SpriteAnimator") -> SpriteAnimator?) & ((self: Entity, name: "PixelPerfectCamera") -> PixelPerfectCamera?) & ((self: Entity, name: "Light2D") -> Light2D?) & ((self: Entity, name: "TilemapRenderer") -> TilemapRenderer?) & ((self: Entity, name: "RigidBody2D") -> RigidBody2D?) & ((self: Entity, name: "BoxCollider2D") -> BoxCollider2D?) & ((self: Entity, name: "CircleCollider2D") -> CircleCollider2D?) & ((self: Entity, name: "PolygonCollider2D") -> PolygonCollider2D?) & ((self: Entity, name: "TilemapCollider") -> TilemapCollider?) & ((self: Entity, name: "UiCanvas") -> UiCanvas?) & ((self: Entity, name: "UiRect") -> UiRect?) & ((self: Entity, name: "UiRotation") -> UiRotation?) & ((self: Entity, name: "UiMask") -> UiMask?) & ((self: Entity, name: "UiImage") -> UiImage?) & ((self: Entity, name: "UiRawImage") -> UiRawImage?) & ((self: Entity, name: "UiText") -> UiText?) & ((self: Entity, name: "UiLayout") -> UiLayout?) & ((self: Entity, name: "UiLayoutElement") -> UiLayoutElement?) & ((self: Entity, name: "UiButton") -> UiButton?) & ((self: Entity, name: "UiToggle") -> UiToggle?) & ((self: Entity, name: "UiSlider") -> UiSlider?) & ((self: Entity, name: "UiScrollView") -> UiScrollView?) & ((self: Entity, name: "UiTextInput") -> UiTextInput?) & ((self: Entity, name: "Animator") -> Animator?) & ((self: Entity, name: "SkinnedMesh") -> SkinnedMesh?) & ((self: Entity, name: "BoneAttachment") -> BoneAttachment?) & ((self: Entity, name: "AnimatorIk") -> AnimatorIk?) & ((self: Entity, name: "ParticleEmitter") -> ParticleEmitter?) & ((self: Entity, name: "ParticleLook") -> ParticleLook?) & ((self: Entity, name: "IrradianceVolume") -> IrradianceVolume?) & ((self: Entity, name: "ReflectionProbe") -> ReflectionProbe?) & ((self: Entity, name: "PlanarReflection") -> PlanarReflection?) & ((self: Entity, name: "Terrain") -> Terrain?) & ((self: Entity, name: "TerrainCollider") -> TerrainCollider?) & ((self: Entity, name: "Foliage") -> Foliage?) & ((self: Entity, name: "MaterialParameters") -> MaterialParameters?) & ((self: Entity, name: "Fog") -> Fog?) & ((self: Entity, name: "NavAgent") -> NavAgent?) & ((self: Entity, name: "NavObstacle") -> NavObstacle?) & ((self: Entity, name: "HingeJoint") -> HingeJoint?) & ((self: Entity, name: "SliderJoint") -> SliderJoint?) & ((self: Entity, name: "DistanceJoint") -> DistanceJoint?) & ((self: Entity, name: "FixedJoint") -> FixedJoint?) & ((self: Entity, name: "WheeledVehicle") -> WheeledVehicle?) & ((self: Entity, name: "VehicleWheel") -> VehicleWheel?) & ((self: Entity, name: "RenderDistance") -> RenderDistance?) & ((self: Entity, name: "Wind") -> Wind?) & ((self: Entity, name: "Water") -> Water?) & ((self: Entity, name: "Buoyancy") -> Buoyancy?)`
+`((self: Entity, name: "Transform") -> Transform?) & ((self: Entity, name: "Static") -> Static?) & ((self: Entity, name: "SubScene") -> SubScene?) & ((self: Entity, name: "MeshRenderer") -> MeshRenderer?) & ((self: Entity, name: "Camera") -> Camera?) & ((self: Entity, name: "CameraTarget") -> CameraTarget?) & ((self: Entity, name: "CameraLayers") -> CameraLayers?) & ((self: Entity, name: "CameraLens") -> CameraLens?) & ((self: Entity, name: "RenderLayer") -> RenderLayer?) & ((self: Entity, name: "DirectionalLight") -> DirectionalLight?) & ((self: Entity, name: "PointLight") -> PointLight?) & ((self: Entity, name: "SpotLight") -> SpotLight?) & ((self: Entity, name: "Environment") -> Environment?) & ((self: Entity, name: "Sky") -> Sky?) & ((self: Entity, name: "PostProcess") -> PostProcess?) & ((self: Entity, name: "Text") -> Text?) & ((self: Entity, name: "RigidBody") -> RigidBody?) & ((self: Entity, name: "BoxCollider") -> BoxCollider?) & ((self: Entity, name: "SphereCollider") -> SphereCollider?) & ((self: Entity, name: "CapsuleCollider") -> CapsuleCollider?) & ((self: Entity, name: "MeshCollider") -> MeshCollider?) & ((self: Entity, name: "CharacterController") -> CharacterController?) & ((self: Entity, name: "ColliderSurface") -> ColliderSurface?) & ((self: Entity, name: "MassProperties") -> MassProperties?) & ((self: Entity, name: "AudioSource") -> AudioSource?) & ((self: Entity, name: "AudioListener") -> AudioListener?) & ((self: Entity, name: "AudioSourceEffects") -> AudioSourceEffects?) & ((self: Entity, name: "AudioReverbZone") -> AudioReverbZone?) & ((self: Entity, name: "Script") -> Script?) & ((self: Entity, name: "SpriteRenderer") -> SpriteRenderer?) & ((self: Entity, name: "SpriteAnimator") -> SpriteAnimator?) & ((self: Entity, name: "PixelPerfectCamera") -> PixelPerfectCamera?) & ((self: Entity, name: "Light2D") -> Light2D?) & ((self: Entity, name: "TilemapRenderer") -> TilemapRenderer?) & ((self: Entity, name: "RigidBody2D") -> RigidBody2D?) & ((self: Entity, name: "BoxCollider2D") -> BoxCollider2D?) & ((self: Entity, name: "CircleCollider2D") -> CircleCollider2D?) & ((self: Entity, name: "PolygonCollider2D") -> PolygonCollider2D?) & ((self: Entity, name: "TilemapCollider") -> TilemapCollider?) & ((self: Entity, name: "UiCanvas") -> UiCanvas?) & ((self: Entity, name: "UiRect") -> UiRect?) & ((self: Entity, name: "UiRotation") -> UiRotation?) & ((self: Entity, name: "UiMask") -> UiMask?) & ((self: Entity, name: "UiImage") -> UiImage?) & ((self: Entity, name: "UiRawImage") -> UiRawImage?) & ((self: Entity, name: "UiText") -> UiText?) & ((self: Entity, name: "UiLayout") -> UiLayout?) & ((self: Entity, name: "UiLayoutElement") -> UiLayoutElement?) & ((self: Entity, name: "UiButton") -> UiButton?) & ((self: Entity, name: "UiToggle") -> UiToggle?) & ((self: Entity, name: "UiSlider") -> UiSlider?) & ((self: Entity, name: "UiScrollView") -> UiScrollView?) & ((self: Entity, name: "UiTextInput") -> UiTextInput?) & ((self: Entity, name: "Animator") -> Animator?) & ((self: Entity, name: "SkinnedMesh") -> SkinnedMesh?) & ((self: Entity, name: "BoneAttachment") -> BoneAttachment?) & ((self: Entity, name: "AnimatorIk") -> AnimatorIk?) & ((self: Entity, name: "ParticleEmitter") -> ParticleEmitter?) & ((self: Entity, name: "ParticleLook") -> ParticleLook?) & ((self: Entity, name: "IrradianceVolume") -> IrradianceVolume?) & ((self: Entity, name: "ReflectionProbe") -> ReflectionProbe?) & ((self: Entity, name: "PlanarReflection") -> PlanarReflection?) & ((self: Entity, name: "Terrain") -> Terrain?) & ((self: Entity, name: "TerrainCollider") -> TerrainCollider?) & ((self: Entity, name: "Foliage") -> Foliage?) & ((self: Entity, name: "MaterialParameters") -> MaterialParameters?) & ((self: Entity, name: "Fog") -> Fog?) & ((self: Entity, name: "NavAgent") -> NavAgent?) & ((self: Entity, name: "NavObstacle") -> NavObstacle?) & ((self: Entity, name: "HingeJoint") -> HingeJoint?) & ((self: Entity, name: "SliderJoint") -> SliderJoint?) & ((self: Entity, name: "DistanceJoint") -> DistanceJoint?) & ((self: Entity, name: "FixedJoint") -> FixedJoint?) & ((self: Entity, name: "WheeledVehicle") -> WheeledVehicle?) & ((self: Entity, name: "VehicleWheel") -> VehicleWheel?) & ((self: Entity, name: "RenderDistance") -> RenderDistance?) & ((self: Entity, name: "Wind") -> Wind?) & ((self: Entity, name: "Water") -> Water?) & ((self: Entity, name: "Buoyancy") -> Buoyancy?)`
 
 Get a component proxy, or nil when absent.
 
@@ -7838,6 +7942,14 @@ How the texture is sampled.
 
 All modes; Runtime|Test; pure/read; setter mutates.
 
+### UiRawImage.GetPresentationImage
+
+`(self: UiRawImage) -> string?`
+
+Returns the photo SetPresentationImage shows, or nil. Frame-paced: a fixed-step gameplay callback raises an error.
+
+All modes; Runtime|Test; pure/read.
+
 ### UiRawImage.RaycastTarget
 
 `boolean`
@@ -7845,6 +7957,14 @@ All modes; Runtime|Test; pure/read; setter mutates.
 Whether the image catches the pointer for its nearest widget; false lets the pointer pass through it.
 
 All modes; Runtime|Test; pure/read; setter mutates.
+
+### UiRawImage.SetPresentationImage
+
+`(self: UiRawImage, photo: string?) -> ()`
+
+Shows the photo named photo (Photos.Take's name; loaded from the photo folder when this session did not take it) in place of the element's Texture or Camera until it is cleared with nil, the element or its UiRawImage is removed, or the scene is replaced; never serialized, hashed or recorded. Until the photo is loaded, and when it is missing or unreadable, the element draws its Texture, its camera's view or its Color as authored. A fixed-step gameplay callback (OnFixedUpdate, a task, a physics, animation or UI event) raises an error: set it in OnUpdate or OnLateUpdate.
+
+All modes; Runtime|Test; mutates.
 
 ### UiRawImage.Texture
 
@@ -9189,6 +9309,16 @@ Native cursor visibility and capture.
 - `Hidden`: The Hidden input value.
 
 - `Locked`: The Locked input value.
+
+## DepthOfFieldQuality
+
+How many taps a camera lens's depth-of-field blur gathers.
+
+- `Low`: 16 taps: fastest, grainiest at large blurs.
+
+- `Medium`: 32 taps (the default).
+
+- `High`: 48 taps: smoothest, slowest.
 
 ## DiagnosticSeverity
 
@@ -10599,6 +10729,18 @@ A walk along the navigation surface: Clear when nothing blocks it, Point where i
 `{RenderAvailable: boolean, GpuAvailable: boolean, Fps: number, CpuMilliseconds: number, GpuMilliseconds: number, VisibleLights: number, DroppedLights: number, ShadowedLights: number, DrawCalls: number, Triangles: number, Particles: number, SkinnedMeshes: number, Bodies: number, ActiveBodies: number, Entities: number, ScriptHeapBytes: number, MaxShadedLights: number, CachedPointShadows: number, CachedSpotShadows: number, SsrTiles: number, SsrTracedTiles: number, SsrTracedPixels: number, PlanarReflections: number, DroppedPlanarReflections: number, TransformsUpdated: number, EntitiesVisited: number, StaticCellRebuilds: number, StaticItems: number, StaticCellsVisible: number, SkyUpdates: number, LodCrossFades: number, DistanceCulledMeshes: number, WaterSurfaces: number, SubScenesLoaded: number, SubSceneEntities: number, FoliageInstances: number, FoliageInstancesVisible: number, TextureViews: number, DroppedTextureViews: number, ProcessHeapAvailable: boolean, ProcessHeapBytes: number, Voices: number}`
 
 The performance readout of Application.GetStats: frame-paced observations, never simulation state.
+
+## PhotoOptions
+
+`{Width: number?, Height: number?, Ui: boolean?, Camera: Entity?}`
+
+A photo's options: its Width and Height in pixels (16 to 8192; one given, the other follows the view's aspect; neither, the view's size), Ui (true draws the Screen canvases too; World canvases are always drawn) and Camera (an entity with a Camera; the primary camera by default).
+
+## PhotoStatus
+
+`"Pending" | "Saved" | "Failed" | "Unavailable"`
+
+A photo's state: Pending until its image is written, Saved once it is, Failed or Unavailable with a reason.
 
 ## RaycastHit
 
