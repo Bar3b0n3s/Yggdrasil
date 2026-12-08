@@ -94,11 +94,12 @@ from Lib.report import (
 from Lib.scripts import CONTRACT_FLAG_HELP, mode_note, run_script, run_static_checks, test_mode_arguments
 
 # Hang bounds only. The Debug tests step runs the unit, gpu (both API caps), golden, feature, automation and games
-# suites, about 3,600 s on an unloaded machine (ADR 0039: the automation suite alone takes 1,562 s); at phase 3's
-# setup gate, beside four other agents' builds, it took 8,098 s, and its Debug unit, gpu (each API cap) and automation
-# runs are bounded by 3,600 s, 3,600 s and 7,200 s (Test.py), so its bound leaves four times the unloaded time for a
-# loaded machine.
-TIMEOUTS = {"generate": 600.0, "build": 7200.0, "references": 180.0, "tests": 14400.0}
+# suites, about 3,600 s on an unloaded machine at phase 3's setup gate (ADR 0039: the automation suite alone took
+# 1,562 s), when, beside four other agents' builds, it took 8,098 s. Its Debug unit, gpu (each API cap) and
+# automation runs are bounded by 5,400 s, 5,400 s and 7,200 s (Test.py); at phase 10's gate the unit suite took
+# 3,170 s and the gpu suite about 5,000 s for its two caps, which phase 11's cases project to about 3,270 s and
+# 6,600 s (ADR 0039 decision 5, amended 2026-12-08), so the bound leaves under twice the step's unloaded time.
+TIMEOUTS = {"generate": 600.0, "build": 7200.0, "references": 180.0, "tests": 21600.0}
 
 
 def run_step(name: str, script: str, arguments: list[str], console: Console) -> Step:

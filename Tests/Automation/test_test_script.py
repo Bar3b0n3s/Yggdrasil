@@ -239,13 +239,17 @@ class SuiteBoundTests(unittest.TestCase):
     # The Debug automation suite took 1,562 s on an unloaded machine and timed out at the 1,800 s every run had, beside
     # PreCommit's other suites (Docs/Decisions/0039-script-budget-cpu-time.md decision 5).
     UNLOADED_DEBUG_AUTOMATION_SECONDS = 1562.0
-    # The Debug unit suite takes about 880 s unloaded; it took 1,212 s beside the phase's other worktrees and passed
-    # 1,800 s under heavier load.
+    # The Debug unit suite took about 880 s unloaded at the decision; it took 1,212 s beside the phase's other worktrees
+    # and passed 1,800 s under heavier load.
     UNLOADED_DEBUG_UNIT_SECONDS = 880.0
-    # One cap of the Debug gpu suite needs about 2,550 s: 3.6 s a case for its about 702 cases at phase 8's gate
-    # (2026-11-25), whose Vulkan 1.4 run reached the 1,800 s every run had after 497 of them (the same decision's
-    # 2026-11-25 amendment).
-    MEASURED_DEBUG_GPU_CAP_SECONDS = 2550.0
+    # One Tests process ran it in 3,170 s at phase 10's gate (2026-12-01), and phase 11's landing (2026-12-08) projects
+    # it to about 3,270 s (the same decision's 2026-12-08 amendment).
+    MEASURED_DEBUG_UNIT_GATE_SECONDS = 3270.0
+    # One cap of the Debug gpu suite needs about 3,300 s: phase 8's gate (2026-11-25) measured 3.6 s a case for its
+    # about 702 cases, whose Vulkan 1.4 run reached the 1,800 s every run had after 497 of them, and phase 11's landing
+    # (2026-12-08) projects its 801 cases at about 3,300 s a cap (the same decision's 2026-11-25 and 2026-12-08
+    # amendments).
+    MEASURED_DEBUG_GPU_CAP_SECONDS = 3300.0
 
     def automation_bound(self, config: str, *options: str) -> float:
         """The timeout run_automation gives the suite's runner in `config`, which a stand-in run_streamed records."""
@@ -286,6 +290,7 @@ class SuiteBoundTests(unittest.TestCase):
 
     def test_the_debug_unit_run_is_bounded_by_three_times_its_unloaded_time(self) -> None:
         self.assertGreaterEqual(test_script.DEBUG_UNIT_TIMEOUT_SECONDS, 3 * self.UNLOADED_DEBUG_UNIT_SECONDS)
+        self.assertGreater(test_script.DEBUG_UNIT_TIMEOUT_SECONDS, self.MEASURED_DEBUG_UNIT_GATE_SECONDS)
         self.assertEqual(self.run_tests_bound("unit", "Debug"), test_script.DEBUG_UNIT_TIMEOUT_SECONDS)
         self.assertEqual(self.run_tests_bound("unit", "Release"), test_script.SUITE_TIMEOUT_SECONDS)
         self.assertEqual(self.run_tests_bound("golden", "Debug"), test_script.SUITE_TIMEOUT_SECONDS)

@@ -36,9 +36,9 @@ suite named in --suite must take every configuration --config names (a usage err
 all, each suite runs in the requested configurations it takes and reports each other one as a "skipped" step ("not run
 in <Config>"), so `--config Debug` runs every suite that has a Debug run.
 A suite that does not exist yet is reported with the distinct status "not-available"; it neither passes nor fails.
-Without --timeout every run is bounded by 1800 s (SUITE_TIMEOUT_SECONDS), except the Debug unit run, by 3600 s, each
-Debug gpu run (one per API cap), by 3600 s, which phase 8's gate on 2026-11-25 put at about 2,550 s, and the Debug
-automation run, by 7200 s, which took 3,210 s at the phase-3 setup gate on 2026-11-11 (DEBUG_UNIT_TIMEOUT_SECONDS,
+Without --timeout every run is bounded by 1800 s (SUITE_TIMEOUT_SECONDS), except the Debug unit run, by 5400 s, each
+Debug gpu run (one per API cap), by 5400 s, which phase 11's landing on 2026-12-08 put at about 3,300 s, and the
+Debug automation run, by 7200 s, which took 3,210 s at the phase-3 setup gate on 2026-11-11 (DEBUG_UNIT_TIMEOUT_SECONDS,
 DEBUG_GPU_TIMEOUT_SECONDS, DEBUG_AUTOMATION_TIMEOUT_SECONDS; Docs/Decisions/0039-script-budget-cpu-time.md decision 5
 and its amendments); a bound only catches a hang.
 
@@ -341,14 +341,19 @@ SUITE_TIMEOUT_SECONDS = 1800.0
 # about 1,410 s at that gate. Like every run's bound, it only catches a hang.
 DEBUG_AUTOMATION_TIMEOUT_SECONDS = 7200.0
 # The Debug unit suite's bound without --timeout (the same decision): that run took 1,212 s beside the phase's other
-# worktrees and passed SUITE_TIMEOUT_SECONDS under heavier load; this is three times its unloaded time of about 880 s.
-DEBUG_UNIT_TIMEOUT_SECONDS = 3600.0
+# worktrees and passed SUITE_TIMEOUT_SECONDS under heavier load, three times its unloaded time of about 880 s then.
+# Raised from 3,600 s at phase 11's landing (the 2026-12-08 amendment): one Tests process ran it in 3,170 s at phase
+# 10's gate, and phase 11's cases project it to about 3,270 s.
+DEBUG_UNIT_TIMEOUT_SECONDS = 5400.0
 # The bound of each Debug gpu run, one per API cap, without --timeout (the same decision's 2026-11-25 amendment): at
 # phase 8's gate (2026-11-25) the Vulkan 1.4 run reached SUITE_TIMEOUT_SECONDS after 497 of its about 702 cases. Nothing
 # hung: the suite had 631 cases at phase 7's gate (1,286 s and 1,218 s per cap), and each case got slower, since
 # creating the renderer's pipelines on a case's device went from a 2.1 s median for 77 pipelines at that gate to 4.9 s
-# for 91. At the 3.6 s a case measured, one cap needs about 2,550 s. Like every run's bound, it only catches a hang.
-DEBUG_GPU_TIMEOUT_SECONDS = 3600.0
+# for 91. At the 3.6 s a case measured, one cap needs about 2,550 s. Raised from 3,600 s at phase 11's landing (the
+# 2026-12-08 amendment): phase 10's gate took 2,500 s and 2,517 s per cap for 770 cases, and the merged tree's 801
+# cases project to about 3,300 s per cap, the pipelines' creation on each case's device at a 5.0 s median for 108
+# against 3.8 s for 99. Like every run's bound, it only catches a hang.
+DEBUG_GPU_TIMEOUT_SECONDS = 5400.0
 # The bound of the package's --feature-test run inside project.export {featureTest: true} (RunTimeout in
 # Editor/Source/EditorCore/Export/ExportFeatureTest.cpp, Exporter.h step 6a): the games suite's Dist half waits that
 # much longer for such an export than --timeout, which bounds the export's other phases and the smoke test.
