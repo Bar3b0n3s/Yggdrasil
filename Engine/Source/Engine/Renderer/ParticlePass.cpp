@@ -482,7 +482,9 @@ namespace Engine {
 				.Count = count,
 				.Entity = emitter.Entity,
 				.Lit = emitter.Lit,
-				.Anisotropy = std::isfinite(emitter.Anisotropy) ? std::clamp(emitter.Anisotropy, -Utils::MaxParticleAnisotropy, Utils::MaxParticleAnisotropy) : 0.0f });
+				.Anisotropy = emitter.Lit && std::isfinite(emitter.Anisotropy)
+					? std::clamp(emitter.Anisotropy, -Utils::MaxParticleAnisotropy, Utils::MaxParticleAnisotropy)
+					: 0.0f });
 		}
 		return firstError;
 	}

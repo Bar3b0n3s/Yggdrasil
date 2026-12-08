@@ -248,7 +248,7 @@ namespace Engine {
 				{ .Position = glm::vec3(1.0f, 0.0f, 0.0f), .Size = 0.5f }, { .Position = glm::vec3(0.0f, 1.0f, 0.0f), .Size = 0.5f },
 				{ .Position = glm::vec3(0.0f, -1.0f, 0.0f), .Size = 0.5f } };
 			const std::vector<ParticleEmitterItem> emitters = {
-				{ .Texture = WhiteParticleTextureHandle, .Blend = RenderParticleBlend::Alpha, .First = 0, .Count = 1, .Entity = UUID(1) },
+				{ .Texture = WhiteParticleTextureHandle, .Blend = RenderParticleBlend::Alpha, .First = 0, .Count = 1, .Entity = UUID(1), .Anisotropy = 0.5f },
 				{ .Texture = WhiteParticleTextureHandle, .Blend = RenderParticleBlend::Alpha, .First = 1, .Count = 1, .Entity = UUID(2), .Lit = true, .Anisotropy = 0.4f },
 				{ .Texture = WhiteParticleTextureHandle, .Blend = RenderParticleBlend::Alpha, .First = 2, .Count = 1, .Entity = UUID(3), .Lit = true, .Anisotropy = 2.0f },
 				{ .Texture = WhiteParticleTextureHandle, .Blend = RenderParticleBlend::Alpha, .First = 3, .Count = 1, .Entity = UUID(4), .Lit = true, .Anisotropy = std::numeric_limits<float>::quiet_NaN() },
@@ -257,6 +257,8 @@ namespace Engine {
 			const Status planned = PlanParticlePass(emitters, particles, {}, MakeFrontView(), MakeFrontViewProjection(), plan);
 			REQUIRE_MESSAGE(planned.has_value(), planned.error().ToString());
 			REQUIRE(plan.Runs.size() == 4);
+			// An Unlit run takes no anisotropy, whatever its look holds, so Unlit emitters batch as before M61 (the W61.3 review's
+			// finding 5).
 			CHECK_FALSE(plan.Runs[0].Lit);
 			CHECK(plan.Runs[0].Anisotropy == 0.0f);
 			CHECK(plan.Runs[1] == ParticlePassRun{ .Texture = WhiteParticleTextureHandle, .Blend = RenderParticleBlend::Alpha, .First = 1, .Count = 1, .Entity = UUID(2), .Lit = true, .Anisotropy = 0.4f });

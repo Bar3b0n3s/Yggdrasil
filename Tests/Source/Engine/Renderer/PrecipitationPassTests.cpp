@@ -443,9 +443,9 @@ namespace Engine {
 				CHECK(render(3.6) == 0);
 
 				// The W61.2 review's finding 5 (b): the face draws its casters unswayed. A sloped roof of a swaying material, its
-				// vertices up to 1 m above its origin so the gusts bend it, wholly above the eye, over snow (whose flakes take no gust): two renders
-				// that each start a new history (the map redrawn) at two gust phases hide the same flakes under the roof, so the
-				// rows below the eye's level, which see the space under it and not the roof, are the same bytes.
+				// vertices up to 1 m above its origin so the gusts bend it, wholly above the eye, over snow (whose flakes take no
+				// gust): two renders that each start a new history (the map redrawn) at two gust phases hide the same flakes under
+				// the roof, so the rows below the eye's level, which see the space under it and not the roof, are the same bytes.
 				RenderSnapshot calm = MakeView(fixture, glm::vec3(0.0f, 1.0f, 0.0f), glm::vec3(0.0f, 1.0f, -5.0f));
 				calm.Weather = MakeRain();
 				calm.Weather.Precipitation = RenderPrecipitation::Snow;

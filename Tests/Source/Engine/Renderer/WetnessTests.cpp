@@ -2,6 +2,7 @@
 
 #include "Engine/Asset/HeightfieldData.h"
 #include "Engine/Asset/MaterialData.h"
+#include "Engine/Asset/MeshData.h"
 #include "Engine/Asset/TextureData.h"
 #include "Engine/Graphics/GraphicsDevice.h"
 #include "Engine/Graphics/Image.h"
@@ -15,6 +16,7 @@
 
 #include <glm/gtc/matrix_transform.hpp>
 
+#include <algorithm>
 #include <array>
 #include <cstddef>
 #include <cstdint>
@@ -35,8 +37,39 @@ namespace Engine {
 		constexpr AssetHandle RoughMaterialHandle{ 0x6111 };
 		constexpr AssetHandle HeightfieldHandle{ 0x6112 };
 		constexpr AssetHandle ParticleTextureHandle{ 0x6113 };
+		constexpr AssetHandle GlassMaterialHandle{ 0x6114 };
+		constexpr AssetHandle LodQuadMeshHandle{ 0x6115 };
+		// How far above its level 0 the LOD quad's level 1 lies, metres: between the occlusion map's depth bias of one texel and
+		// the wetness lookup's offset of two at Area 10 (3.5 x 10 m / 1,024, 3.4 cm, a texel).
+		constexpr float LodQuadRaise = 0.05f;
 
-		// A rough grey dielectric, double-sided, and a flat heightfield.
+		// A quad of half side 1 in its local XY plane facing +Z, whose level 1 (taken below a screen size of 0.01, so a view near
+		// it draws level 0 and its shadow faces level 1) lies LodQuadRaise above it along +Z.
+		Ref<MeshData> MakeLodQuad()
+		{
+			auto mesh = CreateRef<MeshData>();
+			for (const float z : { 0.0f, LodQuadRaise })
+			{
+				std::vector<MeshVertex>& vertices = z == 0.0f ? mesh->Vertices : mesh->LodVertices;
+				vertices = {
+					{ .Position = { -1, -1, z }, .Normal = { 0, 0, 1 }, .Tangent = { 1, 0, 0, 1 }, .TexCoord = { 0, 1 } },
+					{ .Position = { 1, -1, z }, .Normal = { 0, 0, 1 }, .Tangent = { 1, 0, 0, 1 }, .TexCoord = { 1, 1 } },
+					{ .Position = { 1, 1, z }, .Normal = { 0, 0, 1 }, .Tangent = { 1, 0, 0, 1 }, .TexCoord = { 1, 0 } },
+					{ .Position = { -1, 1, z }, .Normal = { 0, 0, 1 }, .Tangent = { 1, 0, 0, 1 }, .TexCoord = { 0, 0 } },
+				};
+			}
+			mesh->Indices = { 0, 1, 2, 0, 2, 3 };
+			mesh->Bounds = { { -1, -1, 0 }, { 1, 1, 0 } }; // level 0's, which the submesh's bounds must equal
+			mesh->Submeshes = { { .IndexCount = 6, .Bounds = mesh->Bounds } };
+			mesh->Slots = { {} };
+			mesh->LodIndices = { 4, 5, 6, 4, 6, 7 };
+			mesh->Lods = { { .ScreenSize = 0.01f, .Submeshes = { { .IndexOffset = 0, .IndexCount = 6 } } } };
+			const Status valid = ValidateMeshData(*mesh);
+			REQUIRE_MESSAGE(valid.has_value(), valid.error().ToString());
+			return mesh;
+		}
+
+		// A rough grey dielectric, double-sided, its Blend twin, a flat heightfield and the LOD quad.
 		void PublishAssets(Test::SceneRendererIntegrationFixture& fixture)
 		{
 			MaterialData rough;
@@ -45,6 +78,11 @@ namespace Engine {
 			rough.Metallic = 0.0f;
 			rough.DoubleSided = true;
 			fixture.Assets().Publish(RoughMaterialHandle, CreateRef<MaterialData>(rough));
+			MaterialData glass = rough;
+			glass.BaseColor.a = 0.5f;
+			glass.AlphaMode = AlphaMode::Blend;
+			fixture.Assets().Publish(GlassMaterialHandle, CreateRef<MaterialData>(glass));
+			fixture.Assets().Publish(LodQuadMeshHandle, MakeLodQuad());
 			fixture.Assets().Publish(HeightfieldHandle, CreateRef<HeightfieldData>(MakeFlatHeightfield(33)));
 			Ref<TextureData> white = CreateRef<TextureData>();
 			white->Format = TextureFormat::RGBA8Srgb;
@@ -109,15 +147,27 @@ namespace Engine {
 			return true;
 		}
 
-		// SceneRoughness's sampled roughness (word 0's a) at `pixel` of the renderer's last render.
-		uint32_t ReadRoughness(GraphicsDevice& device, Test::SceneRendererIntegrationFixture& fixture, const glm::uvec2& pixel)
+		// SceneRoughness of the renderer's last render.
+		Image ReadRoughnessImage(GraphicsDevice& device, Test::SceneRendererIntegrationFixture& fixture)
 		{
 			Readback readback(device);
-			const Result<Image> roughness = readback.ReadTexture(*fixture.Renderer().GetSceneRoughnessTexture());
+			Result<Image> roughness = readback.ReadTexture(*fixture.Renderer().GetSceneRoughnessTexture());
 			REQUIRE_MESSAGE(roughness.has_value(), roughness.error().ToString());
+			return std::move(*roughness);
+		}
+
+		// The sampled roughness (word 0's a) at `pixel` of a SceneRoughness image.
+		uint32_t RoughnessAt(const Image& roughness, const glm::uvec2& pixel)
+		{
 			std::array<uint32_t, 2> words{};
-			std::memcpy(words.data(), roughness->GetRow(pixel.y).data() + pixel.x * sizeof(words), sizeof(words));
+			std::memcpy(words.data(), roughness.GetRow(pixel.y).data() + pixel.x * sizeof(words), sizeof(words));
 			return words[0] >> 24;
+		}
+
+		// SceneRoughness's sampled roughness at `pixel` of the renderer's last render.
+		uint32_t ReadRoughness(GraphicsDevice& device, Test::SceneRendererIntegrationFixture& fixture, const glm::uvec2& pixel)
+		{
+			return RoughnessAt(ReadRoughnessImage(device, fixture), pixel);
 		}
 
 	}
@@ -125,7 +175,11 @@ namespace Engine {
 	TEST_SUITE(Test::GpuSuite)
 	{
 		// A floor under the open sky, a roof over part of it and a quad facing down: wet, the open floor is darker and its
-		// SceneRoughness lower than dry; the floor under the roof and the face turned down draw the dry bytes.
+		// SceneRoughness lower than dry; the floor under the roof and the face turned down draw the dry bytes. The W61.3 review's
+		// fixes: a floor below the occlusion face's depth range wets in the open and stays dry under a roof the face holds
+		// (finding 1); a quad whose coarser level, the one its shadow faces draw, lies 5 cm above it wets as the floor does, and a
+		// quad sloped 60 degrees wets evenly, without the map's texel-period stripes (finding 3); a Blend quad stays dry (finding
+		// 4).
 		TEST_CASE("Wetness: a wet surface under the open sky darkens and glosses, and one under a roof or facing down stays dry")
 		{
 			Test::HeadlessGpuFixture gpu;
@@ -135,19 +189,26 @@ namespace Engine {
 				Test::SceneRendererIntegrationFixture fixture(gpu, Size, Size);
 				PublishAssets(fixture);
 				RenderSnapshot dry = MakeView(fixture, glm::vec3(0.0f, 1.2f, 4.0f), glm::vec3(0.0f, 0.0f, 0.0f));
+				MeshDrawItem lodQuad = MakeQuad(glm::vec3(-1.0f, 0.3f, 2.2f), 0.4f, false, UUID(75));
+				lodQuad.Mesh = LodQuadMeshHandle;
 				dry.Meshes = { MakeQuad(glm::vec3(0.0f), 4.0f, false, UUID(70)), MakeQuad(glm::vec3(-1.5f, 0.9f, 0.0f), 1.0f, false, UUID(71)),
-					MakeQuad(glm::vec3(1.5f, 0.8f, -1.0f), 0.4f, true, UUID(72)) };
+					MakeQuad(glm::vec3(1.5f, 0.8f, -1.0f), 0.4f, true, UUID(72)), lodQuad };
 				const glm::uvec2 open = Project(dry, glm::vec3(1.5f, 0.0f, 1.5f));
 				const glm::uvec2 sheltered = Project(dry, glm::vec3(-1.5f, 0.0f, 0.0f));
+				const glm::uvec2 levelled = Project(dry, glm::vec3(-1.0f, 0.3f, 2.2f));
 				const Image dryImage = fixture.Render(dry);
-				const uint32_t dryRoughness = ReadRoughness(device, fixture, open);
+				const Image dryRoughness = ReadRoughnessImage(device, fixture);
+				CHECK(fixture.Renderer().GetRenderStats().MeshLodDraws[0] == 4);
 				RenderSnapshot wet = dry;
 				wet.Weather = MakeWet();
 				const Image wetImage = fixture.Render(wet);
-				const uint32_t wetRoughness = ReadRoughness(device, fixture, open);
+				const Image wetRoughness = ReadRoughnessImage(device, fixture);
 				CHECK(SumRgb(wetImage, open) < SumRgb(dryImage, open));
-				CHECK(wetRoughness < dryRoughness);
+				CHECK(RoughnessAt(wetRoughness, open) < RoughnessAt(dryRoughness, open));
 				CHECK(SamePixel(wetImage, dryImage, sheltered));
+				// The LOD quad's view draws level 0 and its shadow faces level 1, 5 cm above it: it wets as the open floor does.
+				CHECK(SumRgb(wetImage, levelled) < SumRgb(dryImage, levelled));
+				CHECK(RoughnessAt(wetRoughness, levelled) == RoughnessAt(wetRoughness, open));
 				// The quad turned down is seen from above through its back face, shaded with its normals flipped: facing up, so
 				// it wets; seen from below it faces down and stays dry.
 				RenderSnapshot fromBelow = MakeView(fixture, glm::vec3(1.5f, 0.2f, 1.0f), glm::vec3(1.5f, 0.8f, -1.0f));
@@ -156,6 +217,65 @@ namespace Engine {
 				const Image belowDry = fixture.Render(fromBelow);
 				fromBelow.Weather = MakeWet();
 				CHECK(SamePixel(fixture.Render(fromBelow), belowDry, underside));
+
+				// Below the face: a Weather of Area 5 round a camera 12 m up centres the face 11.25 m up with a half depth of
+				// 8.75 m, so the floor lies below it; the roof 5 m up is in it.
+				RenderSnapshot high = MakeView(fixture, glm::vec3(0.0f, 12.0f, 4.0f), glm::vec3(0.0f, 0.0f, 0.0f));
+				high.Meshes = { MakeQuad(glm::vec3(0.0f), 8.0f, false, UUID(70)), MakeQuad(glm::vec3(-4.0f, 5.0f, -2.0f), 1.5f, false, UUID(71)) };
+				const glm::uvec2 openBelow = Project(high, glm::vec3(3.0f, 0.0f, 2.0f));
+				const glm::uvec2 shelteredBelow = Project(high, glm::vec3(-4.0f, 0.0f, -2.0f));
+				const Image highDry = fixture.Render(high);
+				const uint32_t highDryRoughness = ReadRoughness(device, fixture, openBelow);
+				high.Weather = MakeWet();
+				high.Weather.Area = 5.0f;
+				const Image highWet = fixture.Render(high);
+				CHECK(SumRgb(highWet, openBelow) < SumRgb(highDry, openBelow));
+				CHECK(ReadRoughness(device, fixture, openBelow) < highDryRoughness);
+				CHECK(SamePixel(highWet, highDry, shelteredBelow));
+
+				// A quad sloped 60 degrees (its normal's y 0.5) under the open sky at Area 30, whose texels (10 cm) span several
+				// pixels: its SceneRoughness is even over its interior, and below the dry roughness.
+				RenderSnapshot slope = MakeView(fixture, glm::vec3(0.0f, 1.0f, 2.0f), glm::vec3(0.0f, 0.0f, 0.0f));
+				MeshDrawItem sloped = MakeQuad(glm::vec3(0.0f), 1.0f, false, UUID(76));
+				sloped.World = glm::rotate(glm::mat4(1.0f), glm::radians(-30.0f), glm::vec3(1.0f, 0.0f, 0.0f));
+				slope.Meshes = { sloped };
+				std::vector<glm::uvec2> interior;
+				for (const float u : { -0.6f, -0.3f, 0.0f, 0.3f, 0.6f })
+				{
+					for (const float v : { -0.6f, -0.3f, 0.0f, 0.3f, 0.6f })
+						interior.push_back(Project(slope, glm::vec3(sloped.World * glm::vec4(u, v, 0.0f, 1.0f))));
+				}
+				const Image slopeDryImage = fixture.Render(slope);
+				const uint32_t slopeDry = ReadRoughness(device, fixture, interior[12]);
+				slope.Weather = MakeWet();
+				slope.Weather.Area = 30.0f;
+				const Image slopeWetImage = fixture.Render(slope);
+				const Image slopeWet = ReadRoughnessImage(device, fixture);
+				CHECK(SumRgb(slopeWetImage, interior[12]) < SumRgb(slopeDryImage, interior[12]));
+				uint32_t lowest = 255;
+				uint32_t highest = 0;
+				for (const glm::uvec2& pixel : interior)
+				{
+					lowest = std::min(lowest, RoughnessAt(slopeWet, pixel));
+					highest = std::max(highest, RoughnessAt(slopeWet, pixel));
+				}
+				CAPTURE(slopeDry);
+				CAPTURE(lowest);
+				CAPTURE(highest);
+				CHECK(highest < slopeDry);
+				CHECK(highest - lowest <= 1);
+
+				// A Blend quad facing up under the open sky, with only the clear colour behind it, draws the dry bytes.
+				RenderSnapshot glass = MakeView(fixture, glm::vec3(0.0f, 3.0f, 1.0f), glm::vec3(0.0f, 0.0f, 0.0f));
+				const glm::uvec2 paneCentre = Project(glass, glm::vec3(0.0f));
+				const Image empty = fixture.Render(glass);
+				MeshDrawItem pane = MakeQuad(glm::vec3(0.0f), 0.5f, false, UUID(77));
+				pane.Materials = { GlassMaterialHandle };
+				glass.Meshes = { pane };
+				const Image glassDry = fixture.Render(glass);
+				CHECK_FALSE(SamePixel(glassDry, empty, paneCentre));
+				glass.Weather = MakeWet();
+				CHECK(SamePixel(fixture.Render(glass), glassDry, paneCentre));
 			}
 			device.RunGarbageCollection();
 		}

@@ -1,0 +1,678 @@
+{
+	"Format": "Scene",
+	"Version": 1,
+	"Name": "Weather",
+	"Seed": 0,
+	"ComponentVersions": {
+		"Transform": 1,
+		"MeshRenderer": 1,
+		"Camera": 1,
+		"DirectionalLight": 1,
+		"SpotLight": 1,
+		"ParticleEmitter": 1,
+		"ParticleLook": 1,
+		"ParticleWorld": 1,
+		"Terrain": 2,
+		"Wind": 1,
+		"Water": 1,
+		"Weather": 1
+	},
+	"Entities": [
+		{
+			"ID": "00d46f66471d1ef3",
+			"Name": "Camera",
+			"Parent": null,
+			"Active": true,
+			"Tags": [],
+			"Components": {
+				"Transform": {
+					"Translation": [32, 7, 62],
+					"Rotation": [-0.1391731, 0, 0, 0.99026805],
+					"Scale": [1, 1, 1]
+				},
+				"Camera": {
+					"Projection": "Perspective",
+					"VerticalFov": 55,
+					"OrthographicSize": 10,
+					"NearClip": 0.1,
+					"FarClip": 1000,
+					"Primary": true,
+					"Clear": "Color",
+					"ClearColor": [0.18, 0.2, 0.24]
+				}
+			}
+		},
+		{
+			"ID": "8694bc38d5c86e2f",
+			"Name": "Sun",
+			"Parent": null,
+			"Active": true,
+			"Tags": [],
+			"Components": {
+				"Transform": {
+					"Translation": [0, 0, 0],
+					"Rotation": [-0.33036608, -0.24321035, -0.088521324, 0.90767336],
+					"Scale": [1, 1, 1]
+				},
+				"DirectionalLight": {
+					"Color": [1, 1, 1],
+					"Intensity": 1.5,
+					"CastShadows": true,
+					"ShadowDistance": 100,
+					"CascadeCount": 4,
+					"CascadeSplitLambda": 0.75,
+					"LightAngle": 1,
+					"DepthBias": 1,
+					"NormalBias": 1
+				}
+			}
+		},
+		{
+			"ID": "c7c2e57858fc7cb6",
+			"Name": "Lamp",
+			"Parent": null,
+			"Active": true,
+			"Tags": [],
+			"Components": {
+				"Transform": {
+					"Translation": [32, 2.9, 40],
+					"Rotation": [-2.8273947e-17, 0.8870108, 0.4617486, 5.4313748e-17],
+					"Scale": [1, 1, 1]
+				},
+				"SpotLight": {
+					"Color": [1, 0.75, 0.45],
+					"Intensity": 30,
+					"Range": 10,
+					"InnerConeAngle": 20,
+					"OuterConeAngle": 35,
+					"CastShadows": false,
+					"SourceRadius": 0.05
+				}
+			}
+		},
+		{
+			"ID": "f05310db0e8bdf0f",
+			"Name": "Storm",
+			"Parent": null,
+			"Active": true,
+			"Tags": [],
+			"Components": {
+				"Transform": {
+					"Translation": [0, 0, 0],
+					"Rotation": [0, 0, 0, 1],
+					"Scale": [1, 1, 1]
+				},
+				"Weather": {
+					"Precipitation": "Snow",
+					"Rate": 0.3,
+					"Area": 20,
+					"FallSpeed": 1.2,
+					"DropLength": 0.3,
+					"DropWidth": 0.02,
+					"Color": [0.9, 0.92, 1, 0.6],
+					"Splashes": false,
+					"SplashSize": 0.2,
+					"Wetness": 0.4,
+					"Seed": 7
+				}
+			}
+		},
+		{
+			"ID": "4fe716a509d88537",
+			"Name": "Gale",
+			"Parent": null,
+			"Active": true,
+			"Tags": [],
+			"Components": {
+				"Transform": {
+					"Translation": [0, 0, 0],
+					"Rotation": [0, 0, 0, 1],
+					"Scale": [1, 1, 1]
+				},
+				"Wind": {
+					"Direction": [1, 0, 0],
+					"Strength": 3,
+					"GustStrength": 1.5,
+					"GustFrequency": 0.2,
+					"Turbulence": 0.25
+				}
+			}
+		},
+		{
+			"ID": "225b576c509916bb",
+			"Name": "Sea",
+			"Parent": null,
+			"Active": true,
+			"Tags": [],
+			"Components": {
+				"Transform": {
+					"Translation": [0, -1, 0],
+					"Rotation": [0, 0, 0, 1],
+					"Scale": [1, 1, 1]
+				},
+				"Water": {
+					"Shape": "Ocean",
+					"Size": [20, 20],
+					"Depth": 5,
+					"Headroom": 10,
+					"Waves": [
+						{
+							"Direction": 30,
+							"Wavelength": 12,
+							"Amplitude": 0.2,
+							"Steepness": 0.4,
+							"Speed": 0,
+							"Phase": 0
+						}
+					],
+					"WaveScale": 1,
+					"Current": [0, 0],
+					"Density": 1000,
+					"ShallowColor": [0.1, 0.55, 0.5],
+					"DeepColor": [0.01, 0.07, 0.12],
+					"Clarity": 4,
+					"Roughness": 0.05,
+					"RefractionStrength": 0.3,
+					"FoamAmount": 0.5,
+					"ShoreFoamDepth": 0.5,
+					"DetailNormalStrength": 0.5,
+					"DetailScale": 4,
+					"DetailDrift": [2, 1],
+					"UnderwaterColor": [0.07, 0.3, 0.33],
+					"UnderwaterVisibility": 15,
+					"NormalMap": null,
+					"FoamTexture": null
+				}
+			}
+		},
+		{
+			"ID": "92622b9efe70b30e",
+			"Name": "Island",
+			"Parent": null,
+			"Active": true,
+			"Tags": [],
+			"Components": {
+				"Transform": {
+					"Translation": [0, 0, 0],
+					"Rotation": [0, 0, 0, 1],
+					"Scale": [1, 1, 1]
+				},
+				"Terrain": {
+					"Heightfield": "d7d953bd03117016",
+					"Size": [64, 64],
+					"HeightScale": 8,
+					"Layers": [
+						{
+							"BaseColorMap": null,
+							"NormalMap": null,
+							"Tint": [0.4, 0.45, 0.3],
+							"Tiling": 4,
+							"Roughness": 0.9,
+							"Metallic": 0,
+							"Triplanar": false,
+							"Surface": "",
+							"Friction": 0.5,
+							"Restitution": 0
+						}
+					],
+					"SplatMap": null,
+					"SplatMap2": null,
+					"ReceiveShadows": true,
+					"CastShadows": true,
+					"LodBias": 1,
+					"ShadowLodOffset": 0,
+					"TriplanarSlope": 50
+				}
+			}
+		},
+		{
+			"ID": "367feae073ff127a",
+			"Name": "Deck",
+			"Parent": null,
+			"Active": true,
+			"Tags": [],
+			"Components": {
+				"Transform": {
+					"Translation": [32, 0.15, 40],
+					"Rotation": [0, 0, 0, 1],
+					"Scale": [8, 0.3, 6]
+				},
+				"MeshRenderer": {
+					"Mesh": "0000000000000101",
+					"Materials": ["e8153e17939de32a"],
+					"CastShadows": true,
+					"ReceiveShadows": true,
+					"Visible": true
+				}
+			}
+		},
+		{
+			"ID": "b1dfb5439fe2776e",
+			"Name": "Roof",
+			"Parent": null,
+			"Active": true,
+			"Tags": [],
+			"Components": {
+				"Transform": {
+					"Translation": [32, 3.3, 40],
+					"Rotation": [0, 0, 0, 1],
+					"Scale": [5, 0.3, 4]
+				},
+				"MeshRenderer": {
+					"Mesh": "0000000000000101",
+					"Materials": ["e8153e17939de32a"],
+					"CastShadows": true,
+					"ReceiveShadows": true,
+					"Visible": true
+				}
+			}
+		},
+		{
+			"ID": "b9ab9548e96657ef",
+			"Name": "PostA",
+			"Parent": null,
+			"Active": true,
+			"Tags": [],
+			"Components": {
+				"Transform": {
+					"Translation": [29.8, 1.8, 38.3],
+					"Rotation": [0, 0, 0, 1],
+					"Scale": [0.2, 3, 0.2]
+				},
+				"MeshRenderer": {
+					"Mesh": "0000000000000101",
+					"Materials": ["e8153e17939de32a"],
+					"CastShadows": true,
+					"ReceiveShadows": true,
+					"Visible": true
+				}
+			}
+		},
+		{
+			"ID": "c53b479baf5c4731",
+			"Name": "PostB",
+			"Parent": null,
+			"Active": true,
+			"Tags": [],
+			"Components": {
+				"Transform": {
+					"Translation": [34.2, 1.8, 38.3],
+					"Rotation": [0, 0, 0, 1],
+					"Scale": [0.2, 3, 0.2]
+				},
+				"MeshRenderer": {
+					"Mesh": "0000000000000101",
+					"Materials": ["e8153e17939de32a"],
+					"CastShadows": true,
+					"ReceiveShadows": true,
+					"Visible": true
+				}
+			}
+		},
+		{
+			"ID": "4f597c1ccd0a1a57",
+			"Name": "PostC",
+			"Parent": null,
+			"Active": true,
+			"Tags": [],
+			"Components": {
+				"Transform": {
+					"Translation": [29.8, 1.8, 41.7],
+					"Rotation": [0, 0, 0, 1],
+					"Scale": [0.2, 3, 0.2]
+				},
+				"MeshRenderer": {
+					"Mesh": "0000000000000101",
+					"Materials": ["e8153e17939de32a"],
+					"CastShadows": true,
+					"ReceiveShadows": true,
+					"Visible": true
+				}
+			}
+		},
+		{
+			"ID": "a93f0e79483127c6",
+			"Name": "PostD",
+			"Parent": null,
+			"Active": true,
+			"Tags": [],
+			"Components": {
+				"Transform": {
+					"Translation": [34.2, 1.8, 41.7],
+					"Rotation": [0, 0, 0, 1],
+					"Scale": [0.2, 3, 0.2]
+				},
+				"MeshRenderer": {
+					"Mesh": "0000000000000101",
+					"Materials": ["e8153e17939de32a"],
+					"CastShadows": true,
+					"ReceiveShadows": true,
+					"Visible": true
+				}
+			}
+		},
+		{
+			"ID": "51abbb2494ca7954",
+			"Name": "Rock",
+			"Parent": null,
+			"Active": true,
+			"Tags": [],
+			"Components": {
+				"Transform": {
+					"Translation": [33, 0.6, 40],
+					"Rotation": [0, 0, 0, 1],
+					"Scale": [1, 0.6, 0.8]
+				},
+				"MeshRenderer": {
+					"Mesh": "0000000000000102",
+					"Materials": ["d323d285ac6b0990"],
+					"CastShadows": true,
+					"ReceiveShadows": true,
+					"Visible": true
+				}
+			}
+		},
+		{
+			"ID": "5e31af8273bb8194",
+			"Name": "WetRock",
+			"Parent": null,
+			"Active": true,
+			"Tags": [],
+			"Components": {
+				"Transform": {
+					"Translation": [35.5, 0.6, 42.2],
+					"Rotation": [0, 0, 0, 1],
+					"Scale": [1, 0.6, 0.8]
+				},
+				"MeshRenderer": {
+					"Mesh": "0000000000000102",
+					"Materials": ["d323d285ac6b0990"],
+					"CastShadows": true,
+					"ReceiveShadows": true,
+					"Visible": true
+				}
+			}
+		},
+		{
+			"ID": "2dbde9a26d8110cf",
+			"Name": "GroundDrop",
+			"Parent": null,
+			"Active": true,
+			"Tags": [],
+			"Components": {
+				"Transform": {
+					"Translation": [20, 2, 40],
+					"Rotation": [0, 0, 0, 1],
+					"Scale": [1, 1, 1]
+				},
+				"ParticleEmitter": {
+					"Playing": true,
+					"Loop": false,
+					"Duration": 5,
+					"Rate": 0,
+					"Burst": 8,
+					"MaxParticles": 8,
+					"Seed": 64,
+					"Lifetime": [8, 8],
+					"Speed": [0, 0],
+					"Size": [0.15, 0.15],
+					"Shape": "Point",
+					"ShapeRadius": 0.25,
+					"ConeAngle": 25,
+					"BoxHalfExtents": [0.5, 0.5, 0.5],
+					"Acceleration": [0, -9.81, 0],
+					"Drag": 0,
+					"SimulationSpace": "World",
+					"Texture": null,
+					"Blend": "Alpha",
+					"ColorOverLife": [],
+					"SizeOverLife": []
+				},
+				"ParticleWorld": {
+					"CollideTerrain": true,
+					"CollideWater": true,
+					"CollidePlane": false,
+					"PlaneHeight": 0,
+					"Response": "Kill",
+					"Bounce": 0.3,
+					"Friction": 0.2,
+					"SubEmitter": null,
+					"SubEmitCount": 4,
+					"WindInfluence": 0
+				}
+			}
+		},
+		{
+			"ID": "76ab6ab61a58061e",
+			"Name": "HoleDrop",
+			"Parent": null,
+			"Active": true,
+			"Tags": [],
+			"Components": {
+				"Transform": {
+					"Translation": [16, 2, 40],
+					"Rotation": [0, 0, 0, 1],
+					"Scale": [1, 1, 1]
+				},
+				"ParticleEmitter": {
+					"Playing": true,
+					"Loop": false,
+					"Duration": 5,
+					"Rate": 0,
+					"Burst": 8,
+					"MaxParticles": 8,
+					"Seed": 65,
+					"Lifetime": [8, 8],
+					"Speed": [0, 0],
+					"Size": [0.15, 0.15],
+					"Shape": "Point",
+					"ShapeRadius": 0.25,
+					"ConeAngle": 25,
+					"BoxHalfExtents": [0.5, 0.5, 0.5],
+					"Acceleration": [0, -9.81, 0],
+					"Drag": 0,
+					"SimulationSpace": "World",
+					"Texture": null,
+					"Blend": "Alpha",
+					"ColorOverLife": [],
+					"SizeOverLife": []
+				},
+				"ParticleWorld": {
+					"CollideTerrain": true,
+					"CollideWater": false,
+					"CollidePlane": true,
+					"PlaneHeight": -3,
+					"Response": "Kill",
+					"Bounce": 0.3,
+					"Friction": 0.2,
+					"SubEmitter": null,
+					"SubEmitCount": 4,
+					"WindInfluence": 0
+				}
+			}
+		},
+		{
+			"ID": "aac0ec42a8c5d82e",
+			"Name": "Splash",
+			"Parent": null,
+			"Active": true,
+			"Tags": [],
+			"Components": {
+				"Transform": {
+					"Translation": [44, 0, 40],
+					"Rotation": [0, 0, 0, 1],
+					"Scale": [1, 1, 1]
+				},
+				"ParticleEmitter": {
+					"Playing": true,
+					"Loop": true,
+					"Duration": 5,
+					"Rate": 0,
+					"Burst": 0,
+					"MaxParticles": 256,
+					"Seed": 63,
+					"Lifetime": [0.3, 0.5],
+					"Speed": [0.8, 1.6],
+					"Size": [0.03, 0.06],
+					"Shape": "Sphere",
+					"ShapeRadius": 0.05,
+					"ConeAngle": 25,
+					"BoxHalfExtents": [0.5, 0.5, 0.5],
+					"Acceleration": [0, -9.81, 0],
+					"Drag": 0,
+					"SimulationSpace": "World",
+					"Texture": null,
+					"Blend": "Additive",
+					"ColorOverLife": [],
+					"SizeOverLife": []
+				},
+				"ParticleLook": {
+					"SpriteSheet": null,
+					"FirstFrame": 0,
+					"FrameCount": 0,
+					"FrameMode": "OverLife",
+					"FrameCycles": 1,
+					"BlendFrames": false,
+					"StartRotation": [0, 0],
+					"Spin": [0, 0],
+					"Alignment": "Camera",
+					"VelocityStretch": 0.1,
+					"SoftDistance": 0,
+					"Intensity": 1,
+					"Lighting": "Lit",
+					"Anisotropy": -0.3
+				}
+			}
+		},
+		{
+			"ID": "a1d48b34a6f14f8e",
+			"Name": "Bouncer",
+			"Parent": null,
+			"Active": true,
+			"Tags": [],
+			"Components": {
+				"Transform": {
+					"Translation": [44, 0.05, 40],
+					"Rotation": [0.70710677, 0, 0, 0.70710677],
+					"Scale": [1, 1, 1]
+				},
+				"ParticleEmitter": {
+					"Playing": true,
+					"Loop": true,
+					"Duration": 5,
+					"Rate": 20,
+					"Burst": 0,
+					"MaxParticles": 128,
+					"Seed": 62,
+					"Lifetime": [3, 3.5],
+					"Speed": [2, 3],
+					"Size": [0.05, 0.1],
+					"Shape": "Cone",
+					"ShapeRadius": 0.25,
+					"ConeAngle": 30,
+					"BoxHalfExtents": [0.5, 0.5, 0.5],
+					"Acceleration": [0, -9.81, 0],
+					"Drag": 0,
+					"SimulationSpace": "World",
+					"Texture": null,
+					"Blend": "Alpha",
+					"ColorOverLife": [],
+					"SizeOverLife": []
+				},
+				"ParticleLook": {
+					"SpriteSheet": null,
+					"FirstFrame": 0,
+					"FrameCount": 0,
+					"FrameMode": "OverLife",
+					"FrameCycles": 1,
+					"BlendFrames": false,
+					"StartRotation": [0, 0],
+					"Spin": [0, 0],
+					"Alignment": "Camera",
+					"VelocityStretch": 0.1,
+					"SoftDistance": 0,
+					"Intensity": 1,
+					"Lighting": "Unlit",
+					"Anisotropy": 0.2
+				},
+				"ParticleWorld": {
+					"CollideTerrain": true,
+					"CollideWater": true,
+					"CollidePlane": false,
+					"PlaneHeight": 0,
+					"Response": "Bounce",
+					"Bounce": 0.6,
+					"Friction": 0.4,
+					"SubEmitter": "aac0ec42a8c5d82e",
+					"SubEmitCount": 6,
+					"WindInfluence": 0
+				}
+			}
+		},
+		{
+			"ID": "502fc616def18eff",
+			"Name": "Spray",
+			"Parent": null,
+			"Active": true,
+			"Tags": [],
+			"Components": {
+				"Transform": {
+					"Translation": [-12, 0, 40],
+					"Rotation": [0.70710677, 0, 0, 0.70710677],
+					"Scale": [1, 1, 1]
+				},
+				"ParticleEmitter": {
+					"Playing": true,
+					"Loop": true,
+					"Duration": 5,
+					"Rate": 40,
+					"Burst": 0,
+					"MaxParticles": 256,
+					"Seed": 61,
+					"Lifetime": [1.5, 2],
+					"Speed": [3, 5],
+					"Size": [0.2, 0.4],
+					"Shape": "Cone",
+					"ShapeRadius": 0.25,
+					"ConeAngle": 20,
+					"BoxHalfExtents": [0.5, 0.5, 0.5],
+					"Acceleration": [0, -9.81, 0],
+					"Drag": 0,
+					"SimulationSpace": "World",
+					"Texture": null,
+					"Blend": "Alpha",
+					"ColorOverLife": [],
+					"SizeOverLife": []
+				},
+				"ParticleLook": {
+					"SpriteSheet": null,
+					"FirstFrame": 0,
+					"FrameCount": 0,
+					"FrameMode": "OverLife",
+					"FrameCycles": 1,
+					"BlendFrames": false,
+					"StartRotation": [0, 0],
+					"Spin": [0, 0],
+					"Alignment": "Camera",
+					"VelocityStretch": 0.1,
+					"SoftDistance": 0,
+					"Intensity": 1,
+					"Lighting": "Lit",
+					"Anisotropy": 0.6
+				},
+				"ParticleWorld": {
+					"CollideTerrain": false,
+					"CollideWater": true,
+					"CollidePlane": false,
+					"PlaneHeight": 0,
+					"Response": "Kill",
+					"Bounce": 0.3,
+					"Friction": 0.2,
+					"SubEmitter": null,
+					"SubEmitCount": 4,
+					"WindInfluence": 2
+				}
+			}
+		}
+	]
+}

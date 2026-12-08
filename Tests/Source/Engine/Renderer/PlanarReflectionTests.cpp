@@ -1408,6 +1408,25 @@ namespace Engine {
 				const glm::dvec3 orange = Texel(view, 30, 30);
 				CHECK(orange.r > 0.8);
 				CHECK(orange.b < 0.4);
+
+				// M61 (the W61.3 review's finding 4): a Lit emitter in a mirror lights with the mirror's forward set. Under a red
+				// directional light and no ambient light, the first particle's image is red without green when its emitter is Lit,
+				// and keeps its orange when it is Unlit.
+				snapshot.Lights = { LightData{ .Type = RenderLightType::Directional,
+					.Color = glm::vec3(1.0f, 0.0f, 0.0f),
+					.Intensity = 3.0f,
+					.Direction = glm::normalize(glm::vec3(0.2f, -1.0f, -0.4f)) } };
+				const glm::dvec3 unlit = Texel(RenderSceneColor(device, fixture, snapshot), 30, 30);
+				CAPTURE(unlit.r);
+				CAPTURE(unlit.g);
+				CHECK(unlit.r > 0.8);
+				CHECK(unlit.g > 0.3);
+				snapshot.ParticleEmitters.front().Lit = true;
+				const glm::dvec3 lit = Texel(RenderSceneColor(device, fixture, snapshot), 30, 30);
+				CAPTURE(lit.r);
+				CAPTURE(lit.g);
+				CHECK(lit.r > 0.05);
+				CHECK(lit.g < 1e-3);
 			}
 			device.RunGarbageCollection();
 		}

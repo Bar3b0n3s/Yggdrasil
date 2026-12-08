@@ -219,8 +219,8 @@
 					"VelocityStretch": 0.1,
 					"SoftDistance": 0,
 					"Intensity": 1,
-					"Lighting": "Unlit",
-					"Anisotropy": 0
+					"Lighting": "Lit",
+					"Anisotropy": -0.4
 				}
 			}
 		}

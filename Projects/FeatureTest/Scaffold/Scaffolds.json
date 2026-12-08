@@ -843,6 +843,20 @@
 			]
 		},
 		{
+			"File": "Weather.jsonl",
+			"IdSeed": 5801,
+			"Renderer": "none"
+		},
+		{
+			"File": "GoldenWeather.jsonl",
+			"IdSeed": 5802,
+			"Renderer": "none",
+			"GoldenDirectories": [
+				"Assets/Materials/GoldenWeather",
+				"Assets/Scenes/GoldenWeather"
+			]
+		},
+		{
 			"File": "Suites.jsonl",
 			"IdSeed": 1515,
 			"Renderer": "none"

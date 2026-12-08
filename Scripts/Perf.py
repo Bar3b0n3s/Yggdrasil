@@ -168,6 +168,27 @@ in one lockstep session it measures, from GPU samples (below):
     two sessions in turn, the baseline's samples fell in a slower state, capture after capture);
 captured only when the game view drew the terrain's chunks and its shadow chunks.
 
+Then (M61, Docs/Decisions/0082-m61-weather.md decision 3J; the "weather" part, the last) the --renderer none editor
+imports the terrain part's generated heightmap again (Assets/Perf/World1025.heightfield) and measures:
+  - particles/World4096/stepMs (budget 1.0 ms): Assets/Perf/ParticleWorld4096.scene, one emitter of 4,096 particles
+    (Rate 2,048 a second, each living 2 s) thrown down from a flat box 90 m up over the whole 1 km island, its
+    ParticleWorld bouncing them off the terrain and an Ocean 30 m up and carrying them in a Wind, so every particle's
+    ground (the terrain's surface, and the water's below its crest) is sampled every step; in a lockstep session, after
+    WEATHER_WORLD_WARM_UP_TICKS (the emitter at its 4,096), the play.step time per tick of 8 calls of 30 ticks with
+    render "None", a Particles phase a tick (the rest of the tick of a scene of four entities is small); captured only
+    when the emitter holds its 4,096 particles;
+and another --headless-game-view editor at 1920 x 1080 measures, from GPU samples (below):
+  - weather/Storm/gpuMs (budget 1.0 ms): Assets/Perf/Storm.scene, a generated harbour of 64 roofed houses on a sculpted
+    terrain under rain at Rate 1 (65,536 drops, 4,096 splash slots) over the Weather's default 25 m box, its camera
+    moved at 6.25 m/s by Assets/Perf/StormDolly.luau, a cell of the drops' grid (Area / 2) every two seconds: the game
+    view's PrecipitationOcclusion and Precipitation rows, the occlusion face redrawn once a cell and kept in between
+    (the amortized redraw); captured only when the game view drew the drops and the splashes;
+  - particles/Lit/gpuCostMs (budget 0.3 ms): Assets/Perf/LitParticles.scene, four clouds of 4,096 Alpha particles
+    each under a sun with cascades and four point lights, the Particles row with the four looks Lit less the median of
+    the same row with them Unlit, fog/Fog/gpuCostMs's cost form; the two sets alternate run by run in the one session
+    (the play scene's looks switched before each run), as terrain/Layers8/gpuCostMs's do; captured only when the game
+    view drew the lit particles.
+
 A GPU sample (Docs/Decisions/0073-phase-10-setup-follow-ups.md decision 1 item 3 and its p10s-perf record) is the game
 view's GPU rows after a play.step of a run of rendered ticks under sustained load, LOOK_SAMPLE_TICKS of them in the look
 part (SCENE_CHUNK_TICKS in the foliage part's calls), whose frames follow each other without the throttled frames' wait,
@@ -256,7 +277,7 @@ NAVIGATION_BAKE_METRIC = "navigation/Bake1600m/seconds"
 NAVIGATION_BAKE_SCENE = "Assets/Perf/NavigationBake1600m.scene"
 NAVIGATION_BAKE_TIMEOUT_SECONDS = 600.0
 CAPTURE_PARTS = ("playCopy", "scenes", "navigation", "replay", "look", "staticScenery", "water", "subScenes", "foliage",
-                 "audio", "animation", "terrain")
+                 "audio", "animation", "terrain", "weather")
 # M57 (Docs/Decisions/0077-m57-ik-and-additive-layers.md decision 3L; phase 10's ledger: the part animation, after the
 # parts before it): 100 walking IkRig instances on a slope, with and without their AnimatorIks, in a --renderer none
 # editor's lockstep ticks.
@@ -524,6 +545,41 @@ TERRAIN_LAYERS_METRIC = "terrain/Layers8/gpuCostMs"
 TERRAIN_LAYERS_PASSES = ("TerrainDepthNormal", "TerrainForward")
 # The ridges of the heightmap: (amplitude, cycles across the island, direction in degrees, phase in radians).
 TERRAIN_RIDGES = ((1.0, 3.0, 20.0, 0.4), (0.5, 7.0, 110.0, 1.3), (0.25, 15.0, 65.0, 2.1), (0.125, 31.0, 155.0, 0.7))
+# M61 (Docs/Decisions/0082-m61-weather.md decision 3J; phase 11's ledger: the part weather, the last): the storm over a
+# generated harbour, the lit particles' clouds and the ParticleWorld over the terrain part's island (module docstring),
+# their metrics, the rows they read and the scripts and entities they name.
+WEATHER_STORM_SCENE = "Assets/Perf/Storm.scene"
+WEATHER_STORM_HEIGHTFIELD = "Assets/Perf/StormGround.heightfield"
+WEATHER_STORM_METRIC = "weather/Storm/gpuMs"
+WEATHER_STORM_PASSES = ("PrecipitationOcclusion", "Precipitation")
+WEATHER_STORM_HOUSES = 8  # a side: 64 houses
+WEATHER_STORM_SPACING = 10.0  # metres between houses
+WEATHER_DOLLY = "Assets/Perf/StormDolly.luau"
+WEATHER_DOLLY_SPEED = 6.25  # m/s: the Weather's default Area (25 m) / 2 every two seconds
+WEATHER_DOLLY_SOURCE = """--!strict
+-- Moves Scripts/Perf.py's storm camera along +X at 6.25 m/s, a cell of its Weather's grid (Area / 2, 12.5 m) every two
+-- seconds, so the precipitation's occlusion face redraws once a cell (weather/Storm/gpuMs, the amortized redraw).
+local StormDolly = {}
+
+function StormDolly.OnFixedUpdate(self: ScriptInstance, dt: number)
+\tself.Entity.Transform.Translation += vector.create(6.25 * dt, 0, 0)
+end
+
+return Script.Define("StormDolly", StormDolly)
+"""
+WEATHER_LIT_SCENE = "Assets/Perf/LitParticles.scene"
+WEATHER_LIT_METRIC = "particles/Lit/gpuCostMs"
+WEATHER_LIT_PASSES = ("Particles",)
+WEATHER_LIT_EMITTERS = ("/LitCloud1", "/LitCloud2", "/LitCloud3", "/LitCloud4")
+WEATHER_LIT_PARTICLES = 4096  # an emitter's, MaxParticlesPerEmitter
+WEATHER_WORLD_SCENE = "Assets/Perf/ParticleWorld4096.scene"
+WEATHER_WORLD_HEIGHTFIELD = "Assets/Perf/World1025.heightfield"
+WEATHER_WORLD_METRIC = "particles/World4096/stepMs"
+WEATHER_WORLD_EMITTER = "/Spray"
+WEATHER_WORLD_PARTICLES = 4096
+WEATHER_WORLD_OCEAN_HEIGHT = 30.0  # metres: under the island's ridges, over its valleys
+WEATHER_WORLD_WARM_UP_TICKS = 160  # 2.5 s: the emitter's 2 s lifetimes filled
+WEATHER_WORLD_COUNT_CODE = 'return Scene.FindByName("Spray").ParticleEmitter:GetParticleCount()'
 BAKE_TIMEOUT_SECONDS = 3600.0
 # M52 (Docs/Decisions/0071-m52-camera-targets-and-render-layers.md decision 3M; phase 9's ledger: the part look): the
 # minimap's island (module docstring), its two metrics, the row they read, its spawner and the samples they take.
@@ -1552,6 +1608,134 @@ class Capture:
         self.gpu_metrics.append(GpuMetricSamples(TERRAIN_LAYERS_METRIC, eight, baseline=four,
                                                  detail=f", {chunks} chunks; the rows' medians {eight_ms:.3f} ms with "
                                                         f"eight layers and {four_ms:.3f} ms with four"))
+
+    def weather_world(self, client: Any, project: Path) -> None:
+        """particles/World4096/stepMs (module docstring) over the island generated in the project copy at `project`; an
+        engine error, or an emitter that does not hold its 4,096 particles, makes it a warning."""
+        playing = False
+        try:
+            heightmap = project / TERRAIN_HEIGHTMAP
+            heightmap.parent.mkdir(parents=True, exist_ok=True)
+            heightmap.write_bytes(terrain_heightmap())
+            self.call(client, "terrain.importHeightmap",
+                      {"source": TERRAIN_HEIGHTMAP, "path": WEATHER_WORLD_HEIGHTFIELD}, timeout=STEP_TIMEOUT_SECONDS)
+            self.call(client, "scene.new", {"path": WEATHER_WORLD_SCENE, "template": "Empty", "discardChanges": True},
+                      timeout=STEP_TIMEOUT_SECONDS)
+            self.call(client, "edit.batch",
+                      {"label": "Perf: a ParticleWorld over the island", "ops": weather_world_ops()},
+                      timeout=STEP_TIMEOUT_SECONDS)
+            self.call(client, "scene.save", {}, timeout=STEP_TIMEOUT_SECONDS)
+            self.call(client, "play.start", {"lockstep": True})
+            playing = True
+            self.call(client, "play.step", {"ticks": WEATHER_WORLD_WARM_UP_TICKS, "render": "None"},
+                      timeout=STEP_TIMEOUT_SECONDS)
+            counted = self.call(client, "script.eval", {"context": "play", "code": WEATHER_WORLD_COUNT_CODE})
+            particles = int(counted["value"])
+            metric = perf.summarize(WEATHER_WORLD_METRIC, "ms", self.step_chunks(client, "None"))
+        except (self.engine_client.EngineError, OSError, ValueError) as error:
+            detail = (f"{error.method}: {error.detail}" if isinstance(error, self.engine_client.EngineError)
+                      else str(error))
+            self.warnings.append(f"{WEATHER_WORLD_METRIC}: {detail}; not captured")
+            return
+        finally:
+            if playing:
+                try:
+                    self.call(client, "play.stop", {})
+                except self.engine_client.EngineError as error:
+                    self.warnings.append(f"{WEATHER_WORLD_METRIC}: play.stop failed: {error.detail}")
+        if particles != WEATHER_WORLD_PARTICLES:
+            self.warnings.append(f"{WEATHER_WORLD_METRIC}: the emitter held {particles} particles, not "
+                                 f"{WEATHER_WORLD_PARTICLES}; not captured")
+            return
+        self.metrics.append(metric)
+        self.console.print(f"  {WEATHER_WORLD_METRIC}: median {metric.median:.3f} ms per tick")
+
+    def weather_storm(self, client: Any) -> None:
+        """weather/Storm/gpuMs (module docstring); an engine error, or a game view that did not draw the drops and the
+        splashes, makes it a warning."""
+        try:
+            self.call(client, "script.write", {"path": WEATHER_DOLLY, "source": WEATHER_DOLLY_SOURCE})
+            self.call(client, "project.refreshAssets", {}, timeout=STEP_TIMEOUT_SECONDS)
+            self.call(client, "asset.create", {"type": "Heightfield", "path": WEATHER_STORM_HEIGHTFIELD})
+            self.call(client, "scene.new", {"path": WEATHER_STORM_SCENE, "template": "Empty", "discardChanges": True},
+                      timeout=STEP_TIMEOUT_SECONDS)
+            self.call(client, "edit.batch", {"label": "Perf: the storm's harbour", "ops": storm_ops()},
+                      timeout=STEP_TIMEOUT_SECONDS)
+            for stroke in storm_ground_strokes():
+                self.call(client, "terrain.edit", stroke, timeout=STEP_TIMEOUT_SECONDS)
+            self.call(client, "scene.save", {}, timeout=STEP_TIMEOUT_SECONDS)
+            samples, view = self.play_samples(client, WEATHER_STORM_PASSES, WEATHER_STORM_PASSES)
+        except (self.engine_client.EngineError, ValueError) as error:
+            detail = (f"{error.method}: {error.detail}" if isinstance(error, self.engine_client.EngineError)
+                      else str(error))
+            self.warnings.append(f"{WEATHER_STORM_METRIC}: {detail}; not captured")
+            return
+        drops = int(view.get("precipitationDrops", 0))
+        splashes = int(view.get("precipitationSplashes", 0))
+        if not drops or not splashes:
+            self.warnings.append(f"{WEATHER_STORM_METRIC}: the game view drew {drops} drops and {splashes} splashes; "
+                                 f"not captured")
+            return
+        self.gpu_metric(WEATHER_STORM_METRIC, samples, f", {drops} drops and {splashes} splashes")
+
+    def lit_samples(self, client: Any) -> tuple[list[perf.GpuSample], list[perf.GpuSample], dict[str, Any]]:
+        """particles/Lit/gpuCostMs's GPU samples of one lockstep session of the open scene (module docstring): after
+        LOOK_WARM_UP_TICKS rendered ticks, LOOK_SAMPLES rounds, each two runs of LOOK_SAMPLE_TICKS rendered ticks, the
+        play scene's four looks set Lit before the first run and Unlit before the second (entity.update of the play
+        scene), so the two sets alternate through one GPU state. Returns the Lit runs' and the Unlit runs'
+        WEATHER_LIT_PASSES samples, and the last Lit run's game view."""
+        lit: list[perf.GpuSample] = []
+        unlit: list[perf.GpuSample] = []
+        view: dict[str, Any] = {}
+        self.call(client, "play.start", {"lockstep": True})
+        try:
+            self.call(client, "play.step", {"ticks": LOOK_WARM_UP_TICKS, "render": "Every"},
+                      timeout=STEP_TIMEOUT_SECONDS)
+            for _ in range(LOOK_SAMPLES):
+                for lighting, samples in (("Lit", lit), ("Unlit", unlit)):
+                    for emitter in WEATHER_LIT_EMITTERS:
+                        self.call(client, "entity.update", {"entity": emitter, "target": "play",
+                                                            "components": {"ParticleLook": {"Lighting": lighting}}})
+                    self.call(client, "play.step", {"ticks": LOOK_SAMPLE_TICKS, "render": "Every"},
+                              timeout=STEP_TIMEOUT_SECONDS)
+                    run_view = game_view(self.call(client, "stats.get", {}))
+                    sample = gpu_sample(run_view, WEATHER_LIT_PASSES, WEATHER_LIT_PASSES)
+                    if sample is not None:
+                        samples.append(sample)
+                    if lighting == "Lit":
+                        view = run_view
+        finally:
+            self.call(client, "play.stop", {})
+        return lit, unlit, view
+
+    def lit_particles_cost(self, client: Any) -> None:
+        """particles/Lit/gpuCostMs (module docstring); an engine error, or a game view that drew no lit particle, makes
+        it a warning."""
+        try:
+            self.call(client, "scene.new", {"path": WEATHER_LIT_SCENE, "template": "Empty", "discardChanges": True},
+                      timeout=STEP_TIMEOUT_SECONDS)
+            self.call(client, "edit.batch", {"label": "Perf: four clouds of lit particles", "ops": lit_particles_ops()},
+                      timeout=STEP_TIMEOUT_SECONDS)
+            self.call(client, "scene.save", {}, timeout=STEP_TIMEOUT_SECONDS)
+            lit, unlit, view = self.lit_samples(client)
+        except (self.engine_client.EngineError, ValueError) as error:
+            detail = (f"{error.method}: {error.detail}" if isinstance(error, self.engine_client.EngineError)
+                      else str(error))
+            self.warnings.append(f"{WEATHER_LIT_METRIC}: {detail}; not captured")
+            return
+        lit_particles = int(view.get("litParticles", 0))
+        if not lit_particles:
+            self.warnings.append(f"{WEATHER_LIT_METRIC}: the game view drew no lit particle; not captured")
+            return
+        if not lit or not unlit:
+            self.warnings.append(f"{WEATHER_LIT_METRIC}: the game view reported no GPU times; not captured")
+            return
+        # The two sets' own medians beside the cost: the Particles row with the looks Lit and Unlit.
+        lit_ms = statistics.median(sample.value for sample in lit)
+        unlit_ms = statistics.median(sample.value for sample in unlit)
+        self.gpu_metrics.append(GpuMetricSamples(WEATHER_LIT_METRIC, lit, baseline=unlit,
+                                                 detail=f", {lit_particles} lit particles; the row's medians "
+                                                        f"{lit_ms:.3f} ms Lit and {unlit_ms:.3f} ms Unlit"))
 
     def set_glossy_tiles(self, client: Any, glossy: int) -> None:
         """Gives the floor's first `glossy` tiles (in ssr_tile_names' order) the glossy material and the rest the
@@ -2637,6 +2821,106 @@ def terrain_paint_strokes() -> list[dict[str, Any]]:
     return strokes
 
 
+
+def weather_world_ops() -> list[dict[str, Any]]:
+    """edit.batch ops of particles/World4096/stepMs's scene (module docstring): a camera, a Wind, an Ocean
+    WEATHER_WORLD_OCEAN_HEIGHT up, the 1 km island of WEATHER_WORLD_HEIGHTFIELD and the emitter: 4,096 particles of a
+    2 s lifetime thrown down from a flat box 90 m up over the whole island, bouncing off the terrain and the water and
+    carried by the wind."""
+    half = TERRAIN_EXTENT / 2
+    return [
+        {"method": "entity.create", "params": {"name": "Camera", "components": {
+            "Transform": {"Translation": [0, TERRAIN_HEIGHT_SCALE * 1.5, half + 50], "EulerAngles": [-20, 0, 0]},
+            "Camera": {"Primary": True, "VerticalFov": 50, "FarClip": 3000}}}},
+        {"method": "entity.create", "params": {"name": "Gale", "components": {
+            "Wind": {"Direction": [0.8, 0, 0.6], "Strength": 8, "GustStrength": 3}}}},
+        {"method": "entity.create", "params": {"name": "Sea", "components": {
+            "Transform": {"Translation": [0, WEATHER_WORLD_OCEAN_HEIGHT, 0]},
+            "Water": {"Waves": [{"Direction": 30, "Wavelength": 40, "Amplitude": 0.6, "Steepness": 0.4},
+                                {"Direction": 75, "Wavelength": 12, "Amplitude": 0.2, "Steepness": 0.5}]}}}},
+        {"method": "entity.create", "params": {"name": "Island", "components": {
+            "Transform": {"Translation": [-half, 0, -half]},
+            "Terrain": {"Heightfield": WEATHER_WORLD_HEIGHTFIELD, "Size": [TERRAIN_EXTENT, TERRAIN_EXTENT],
+                        "HeightScale": TERRAIN_HEIGHT_SCALE}}}},
+        {"method": "entity.create", "params": {"name": WEATHER_WORLD_EMITTER.removeprefix("/"), "components": {
+            "Transform": {"Translation": [0, TERRAIN_HEIGHT_SCALE * 0.75, 0], "EulerAngles": [-90, 0, 0]},
+            "ParticleEmitter": {"Rate": WEATHER_WORLD_PARTICLES / 2, "MaxParticles": WEATHER_WORLD_PARTICLES,
+                                "Lifetime": [2, 2], "Speed": [30, 60], "Size": [0.2, 0.4], "Shape": "Box",
+                                "BoxHalfExtents": [half - 10, half - 10, 1], "Acceleration": [0, -9.81, 0]},
+            "ParticleWorld": {"Response": "Bounce", "Bounce": 0.4, "Friction": 0.3, "WindInfluence": 1}}}},
+    ]
+
+
+def storm_ops() -> list[dict[str, Any]]:
+    """edit.batch ops of weather/Storm/gpuMs's harbour (module docstring): the bloom for the reference row, a camera
+    with the StormDolly over the harbour's south-west corner looking north and down, a sun with cascades, the rain at
+    Rate 1 with splashes, the 200 m ground of WEATHER_STORM_HEIGHTFIELD and WEATHER_STORM_HOUSES squared houses, each a
+    body and a roof, every one casting."""
+    ops: list[dict[str, Any]] = [
+        {"method": "entity.create", "params": {"name": "Rendering", "components": {
+            "Environment": {"Environment": None, "FallbackColor": [0.25, 0.28, 0.33]},
+            "PostProcess": {"BloomEnabled": True}}}},
+        {"method": "entity.create", "params": {"name": "Camera", "components": {
+            "Transform": {"Translation": [-30, 14, 40], "EulerAngles": [-20, 0, 0]},
+            "Camera": {"Primary": True, "VerticalFov": 55, "FarClip": 500},
+            "Script": {"Scripts": [{"Script": WEATHER_DOLLY}]}}}},
+        {"method": "entity.create", "params": {"name": "Sun", "components": {
+            "Transform": {"EulerAngles": [-35, 30, 0]},
+            "DirectionalLight": {"Intensity": 1.5, "CastShadows": True, "CascadeCount": 4}}}},
+        {"method": "entity.create", "params": {"name": "Storm", "components": {
+            "Weather": {"Precipitation": "Rain", "Rate": 1, "Splashes": True, "Wetness": 0.6}}}},
+        {"method": "entity.create", "params": {"name": "Ground", "components": {
+            "Transform": {"Translation": [-100, -0.5, -100]},
+            "Terrain": {"Heightfield": WEATHER_STORM_HEIGHTFIELD, "Size": [200, 200], "HeightScale": 20}}}},
+    ]
+    offset = (WEATHER_STORM_HOUSES - 1) * WEATHER_STORM_SPACING / 2
+    for row in range(WEATHER_STORM_HOUSES):
+        for column in range(WEATHER_STORM_HOUSES):
+            x, z = column * WEATHER_STORM_SPACING - offset, row * WEATHER_STORM_SPACING - offset
+            ops.append({"method": "entity.create", "params": {"name": f"House{row}{column}", "components": {
+                "Transform": {"Translation": [x, 2, z], "Scale": [6, 4, 6]},
+                "MeshRenderer": {"Mesh": "engine://Meshes/Cube"}}}})
+            ops.append({"method": "entity.create", "params": {"name": f"Roof{row}{column}", "components": {
+                "Transform": {"Translation": [x, 4.2, z], "Scale": [7, 0.4, 7]},
+                "MeshRenderer": {"Mesh": "engine://Meshes/Cube"}}}})
+    return ops
+
+
+def storm_ground_strokes() -> list[dict[str, Any]]:
+    """terrain.edit strokes raising hills round the harbour on the storm's 200 m ground, outside the houses' square."""
+    hills = ([70, 0, 30], [130, 0, 40], [40, 0, 160], [160, 0, 150], [100, 0, 180])
+    return [{"entity": "/Ground", "tool": "Raise", "points": [point] * 4, "radius": 25, "strength": 1}
+            for point in hills]
+
+
+def lit_particles_ops() -> list[dict[str, Any]]:
+    """edit.batch ops of particles/Lit/gpuCostMs's scene (module docstring): the bloom for the reference row, a
+    camera, a sun with cascades, four point lights and four clouds of WEATHER_LIT_PARTICLES Alpha particles, burst at
+    their first step and living through the session, their looks Lit with an Anisotropy."""
+    ops: list[dict[str, Any]] = [
+        {"method": "entity.create", "params": {"name": "Rendering", "components": {
+            "Environment": {"Environment": None, "FallbackColor": [0.3, 0.33, 0.38]},
+            "PostProcess": {"BloomEnabled": True}}}},
+        {"method": "entity.create", "params": {"name": "Camera", "components": {
+            "Transform": {"Translation": [0, 2, 9], "EulerAngles": [-5, 0, 0]},
+            "Camera": {"Primary": True, "VerticalFov": 50}}}},
+        {"method": "entity.create", "params": {"name": "Sun", "components": {
+            "Transform": {"EulerAngles": [-30, 150, 0]},
+            "DirectionalLight": {"Intensity": 2, "CastShadows": True, "CascadeCount": 4}}}},
+    ]
+    for index, name in enumerate(WEATHER_LIT_EMITTERS):
+        x = -4.5 + 3 * index
+        ops.append({"method": "entity.create", "params": {"name": f"Lamp{index + 1}", "components": {
+            "Transform": {"Translation": [x, 3.5, 0]},
+            "PointLight": {"Color": [1, 0.7, 0.4], "Intensity": 20, "Range": 6}}}})
+        ops.append({"method": "entity.create", "params": {"name": name.removeprefix("/"), "components": {
+            "Transform": {"Translation": [x, 2, 0]},
+            "ParticleEmitter": {"Loop": False, "Rate": 0, "Burst": WEATHER_LIT_PARTICLES,
+                                "MaxParticles": WEATHER_LIT_PARTICLES, "Lifetime": [600, 600], "Speed": [0.02, 0.1],
+                                "Size": [0.15, 0.3], "Shape": "Sphere", "ShapeRadius": 1.2},
+            "ParticleLook": {"Lighting": "Lit", "Anisotropy": 0.4}}}})
+    return ops
+
 def run_editor(capture: Capture, editor: Path, project_file: Path, renderer: str, user_data: Path, work: Any,
                extra_arguments: tuple[str, ...] = ()) -> None:
     """Starts a headless editor with `renderer` (and `extra_arguments`) on `project_file`, runs `work(client, pid)`
@@ -2721,10 +3005,12 @@ def capture_perf(config: str, output: Path, gpu_optional: bool, console: Console
                     capture.audio(client)
                 if "animation" in parts:
                     capture.animation(client)
+                if "weather" in parts:
+                    capture.weather_world(client, project_file.parent)
 
             if "playCopy" in parts or "scenes" in parts:
                 run_editor(capture, editor, project_file, renderer, root / "UserData", measure)
-            if any(part in parts for part in ("navigation", "replay", "water", "audio", "animation")):
+            if any(part in parts for part in ("navigation", "replay", "water", "audio", "animation", "weather")):
                 run_editor(capture, editor, project_file, "none", root / "ReplayUserData", measure_cpu)
             if "look" in parts and renderer == "vulkan":
                 def look(client: Any, _pid: int) -> None:
@@ -2772,6 +3058,15 @@ def capture_perf(config: str, output: Path, gpu_optional: bool, console: Console
                     capture.terrain_cost(client, project_file.parent)
 
                 run_editor(capture, editor, project_file, renderer, root / "TerrainUserData", terrain,
+                           ("--headless-game-view",))
+            if "weather" in parts and renderer == "vulkan":
+                def weather(client: Any, _pid: int) -> None:
+                    capture.call(client, "project.setSettings",
+                                 {"patch": {"Window": {"Width": LOOK_WIDTH, "Height": LOOK_HEIGHT}}})
+                    capture.weather_storm(client)
+                    capture.lit_particles_cost(client)
+
+                run_editor(capture, editor, project_file, renderer, root / "WeatherUserData", weather,
                            ("--headless-game-view",))
     except CaptureError as error:
         return Step(name, Status.FAILED, f"the capture could not run: {error}", time.perf_counter() - started,

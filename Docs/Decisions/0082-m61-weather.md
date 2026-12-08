@@ -509,7 +509,9 @@ The lead's review of W61.2 (`bin/Reviews/P11/M61-W2-review.md`, of `ab7acf58` an
 all fixed in W61.3's checkpoint.
 1. **Major: the splashes fell off the drops' box** (`(h x 2 + 1) / 3` is [1/3, 1), not the central two thirds). A splash slot
    now hashes a point of the drops' box's horizontal extent at its mid-height, world-anchored as the drops are
-   (`BoxMin + wrap(base - CameraFold)`), and takes the map's texel of its fall line, so it lands in the box at any slant.
+   (`BoxMin + wrap(base - CameraFold)`), and takes the map's texel of its fall line: straight down it lands in the box; under
+   a slant it lands downwind by the height from the box's mid-plane to the surface times the slant (worded so by the W61.3
+   review's finding 6).
    "Precipitation: no drop draws under a roof, and splashes sit on its top" also renders the rain's box from far above (the
    camera's `Position` the box's, its view matrix elsewhere) over a roof under all of it: every splash lies inside the box's
    footprint and each of its quarters gets some. Without the fix the case fails.
@@ -586,13 +588,161 @@ W61.3, wetness and lit particles, on `milestone/m61` (the builder, 2026-12-07).
   groups Wetness, Particles, Weather, Precipitation, Pipelines, terrain SceneRenderer and RenderPassDeclarations at Vulkan 1.4
   and 1.3 (`gpu-w3b.log`, 36 cases each); every golden in Release (`golden-w3.log`); `GenerateDocs.py --config Debug`
   (Methods.json's `litParticles`) and `--check`; `Lint.py`; `Format.py --check` (`format-w3.log`).
+- **A departure the record first missed** (the W61.3 review's finding 2): **a third shared struct,** `ParticleLitConstants`
+  (`Shared/ParticleVertex.h`, 16 bytes: the run's anisotropy and padding), beside decision 3's one: the `PARTICLE_LIT`
+  permutation's push constants, filling the forward view layout's 16-byte push-constant range (a `static_assert` and "Shaders:
+  LayoutsMatchReflection" check it), after `PrecipitationDrawConstants` in `ShadersTests.cpp`'s list. A header only M61
+  touches in phase 11; main's ledger lists it at `3a93023b`, merged at `beb22a2d`.
+
+### The W61.3 review's fixes
+
+The lead's review of W61.3 (`bin/Reviews/P11/M61-W3-review.md`, of `000ea6cb`): 1 major, 3 minor and 5 nits, all fixed in
+W61.4's checkpoint.
+1. **Major: wetness dried every surface below the occlusion face's depth range.** The map is cleared to depth 0 and a caster
+   below the face is clamped to 0, so an empty texel compared above a point below the face (its depth negative) and read as
+   an occluder. An empty texel now holds no surface (`occluder > 0.0 && occluder > clip.z + OcclusionBias`,
+   `Common/Wetness.slang`), so a point below the face is exposed unless a surface the face holds lies above it. "Wetness: a
+   wet surface under the open sky darkens and glosses, and one under a roof or facing down stays dry" adds a Weather of Area
+   5 round a camera 12 m up (the face centred 11.25 m up, its half depth 8.75 m) over a floor at 0 with a roof 5 m up over
+   part of it: the open floor wet (darker, its SceneRoughness lower), the floor under the roof the dry bytes. Without the fix
+   the open floor stays dry and the case fails.
+2. **Minor: `ParticleLitConstants` without its ledger line.** Main's ledger lists it (`3a93023b`), merged; the departure is
+   recorded above.
+3. **Minor: a surface met its own image in the map.** The lookup point moves `WetLookupOffsetTexels` (2) of the map's
+   texels' world size (3.5 Area / 1,024 each, taken from the face's matrix) off the surface along its geometric normal,
+   decision 3E's tuning, as a shadow receiver is offset: the offset point stands d / cos θ above the surface under it, more
+   than the filter's reach of a texel's run up a slope of θ for d of two texels at any slope, and above its own coarser level
+   of detail in the map (a caster at its shadow level) while that lies less than two texels above it. The first Wetness case
+   adds a quad sloped 60 degrees at Area 30 (texels of 10 cm, several pixels each): its SceneRoughness over a 5 x 5 grid of
+   its interior varies by one level at most and lies below the dry one; and a quad whose level 1, which its shadow faces
+   draw, lies 5 cm above its level 0 at Area 10 (a texel 3.4 cm): it wets as the open floor does. Without the offset both
+   fail. The residual limit, a coarser level above its surface by more than the offset (7 Area / 1,024: 17 cm at the default
+   Area), is in `Docs/Backlog.md` §6.
+4. **Minor: two untested behaviours.** "PlanarReflections: particles show in a mirror as the mirror camera sees them"
+   renders its emitter again under a red directional light without ambient light: Unlit, the particle's image keeps its
+   orange; Lit, which lights it with the mirror's forward set, it is red without green. The first Wetness case adds a Blend
+   quad facing up under the open sky with only the clear colour behind it: wet, its pixels are the dry bytes.
+5. **Nit: Unlit batches split by anisotropy.** An Unlit run takes no anisotropy (`PlanParticlePass`), so Unlit emitters
+   whose looks' `Anisotropy` differ batch as before M61. "ParticlePass: a Lit emitter's quads run apart from an Unlit one's"
+   gives its Unlit emitter's look an anisotropy of 0.5 and asserts its run's 0 (it fails without the fix).
+6. **Nit:** item 1 of the W61.2 review's fixes reworded (the splashes under a slant land downwind).
+7. **Nit:** `SceneRenderer.h`'s pipeline list and `PrecipitationPassTests.cpp`'s calm-wind comment re-flowed.
+8. **Nit:** W61.1's review box ticked.
+9. **Nit:** `Lint.py` and `Format.py --check` run on W61.4's final tree, after its last edit, their logs kept.
+
+## The W61.4 record
+
+W61.4, coverage, tools and documents, on `milestone/m61` (the builder, 2026-12-07).
+
+- **FeatureTest** (decision 3K, exact):
+  - `Scaffold/Weather.jsonl` (IdSeed 5801, Renderer none) writes `Assets/Heightfields/Weather/Island.heightfield`,
+    `Assets/Materials/Weather/Deck.material` and `Rock.material`, `Assets/Scenes/Weather.scene` and the suite
+    `Assets/Tests/Weather/Weather.test.luau`, bound in `Suites.jsonl` with `Isolation` Case in every mode. The scene: a 64 m
+    `Terrain` (`Island`, flat) with a hole of 2.5 m at (16, 40) cut by `terrain.edit`; an Ocean (`Sea`, 1 m down, one wave);
+    `Storm`'s Weather (Snow, Rate 0.3, Area 20, FallSpeed 1.2, DropLength 0.3, DropWidth 0.02, Color (0.9, 0.92, 1, 0.6),
+    Splashes false, SplashSize 0.2, Wetness 0.4, Seed 7: every field off its default); `Gale`'s Wind; a deck and a roof on
+    four posts, two rocks, a sun and a spot lamp; `GroundDrop` (a burst of 8 at rest 2 m above the terrain, a default
+    ParticleWorld), `HoleDrop` (the same over the hole, `CollideWater` false, `CollidePlane` at -3 m), `Bouncer` (Bounce 0.6,
+    Friction 0.4, `SubEmitter` `/Splash`, `SubEmitCount` 6; an Unlit look of Anisotropy 0.2), `Splash` (Rate 0, a Lit look of
+    Anisotropy -0.3) and `Spray` (over the sea, `CollideTerrain` false, `WindInfluence` 2; a Lit look of Anisotropy 0.6).
+  - The suite's seven cases: each ParticleWorld emitter's and `Splash`'s digest after 96 ticks, committed from the Release
+    editor's run and equal in the Debug editor's (`e036492c53e603a2`, `8eac0ea67901ea54`, `e1c03a39f03aafb2`,
+    `3df4f6a71ade04d9`, `a7574a6e54fddce6`); the bursts after 30, 52 and 80 ticks (both whole; none beside the hole and the
+    whole burst through it; none left at the plane); `Splash` empty without a `SubEmitter`; every Weather field through the
+    proxy with six refusals, ending at Rain; the storm passing, ending at None; every ParticleWorld field with six refusals;
+    the looks' `Lighting` and `Anisotropy` with two refusals. `Test.Screenshot` where `Application.GetStats().RenderAvailable`
+    holds.
+  - **A departure from decision 3K: gate 1b's Rain and None come from the suite, not the golden scenes.** The coverage
+    recorder counts only the scenes the FeatureTestRunner simulates (`Engine/Testing/CoverageGates.h`: "Golden scenes are
+    rendered only by the doctest goldens and never count"), so the golden scenes' Rain and None would leave both values
+    uncovered. Two of the suite's cases end with the precipitation at Rain and at None, which the recorder records at the
+    cases' ends, as `SubScenes`' cases do for `SubSceneState`; the golden scenes keep their Rain and None.
+  - `Scaffold/GoldenWeather.jsonl` (IdSeed 5802, Renderer none, `GoldenDirectories` `Assets/Materials/GoldenWeather` and
+    `Assets/Scenes/GoldenWeather`; both scaffolds listed last before `Suites.jsonl`): materials Stone, Roof, Rock and Wood;
+    `Weather.scene`, a lamp-lit gallery at night in rain (a 10 m stone deck and a 5.4 m roof 3.2 m up on four posts, a dim
+    casting moon, a casting warm spot lamp under the roof's back corner shining out over the deck's open ring, `DryRock` under
+    the roof and `WetRock` in the lamp's cone; Rain, Rate 0.8, Area 16, FallSpeed 9, DropLength 0.5, DropWidth 0.025, Color
+    (0.8, 0.85, 0.95, 0.35), Splashes, SplashSize 0.25, Wetness 0.9, Seed 11; manual exposure, FXAA, no SSAO or bloom); and
+    `ParticlesLit.scene`, sea spray at dusk (a Sky naming a casting sun 4 degrees above the sea ahead, an Ocean of two waves,
+    a wooden pier, six rocks, an orange point lamp of range 2.2 m on a post at x = -0.6; spray columns of 80 particles a
+    second fading over their lives at x = -5.6, -4.0 and -2.4 with a look Lit of Anisotropy 0.6, and at 2.4, 4.0 and 5.6 with
+    the same look Unlit; a Weather of None with Wetness 0.7, the wet pier; AgX, manual exposure, FXAA, no SSAO or bloom).
+  - `ParticleLook.jsonl` (3001): the Ring's look Lit with Anisotropy -0.4; its suite round-trips `Lighting` and `Anisotropy`
+    on the flame, reads the ring's and refuses an Anisotropy of 0.95 and a Lighting "Glow"; its digests do not move.
+  - `Scaffold.py` regenerated FeatureTest on the branch (143 scaffolds; `ParticleLook.scene` re-saved with its Ring Lit; no
+    replay re-recorded) and `Scaffold.py --check` passed byte for byte.
+- **The goldens** (`Tests/Source/Golden/WeatherGoldenTests.cpp`):
+  - `Golden: Weather`: the scene at time 0 twice, the same bytes, and without its Weather other bytes; the snapshot's Weather
+    Rain with splashes, wetness and time 0.
+  - `Golden: ParticlesLit`: the emitters stepped 64 ticks, as `Golden: ParticleLook`'s are; the spray alone over black (the
+    meshes, terrains and waters removed, the camera's clear black instead of the sky) at dusk and at night (the sun's light
+    turned 25 degrees below the horizon and `ApplySkyLightDriving` again, as `Golden: SkyDay` does): the two Lit columns out
+    of the lamp's reach (every particle left of x = -2.9) have a night mean luma below a tenth of their dusk one,
+    and the three Unlit columns draw the same bytes at dusk and at night; the scene twice, the same bytes. The night check
+    measures the spray alone, so the sky's and the sea's own darkening cannot stand in for the spray's, and leaves out the
+    lamp's column, which the lamp lights by night too.
+  - The images (`Tests/Golden/nvidia-62x/Weather.png`, `ParticlesLit.png`) written by `--update-golden` on the tree with the
+    W61.3 review's fixes and reviewed: in `Weather`, rain streaks over the whole
+    view but in the space under the roof, crowns on the roof's top and the deck's open ring, the deck dark and glossy in the
+    open and lighter under the roof, the wet rock dark with the lamp's highlight beside the dry rock under the roof, and the
+    lamp's pool and the drops lit in its cone; in `ParticlesLit`, the Lit columns orange against the sunset and the Unlit
+    ones white, the sun's path glinting on the wet pier.
+- **Python** (decision 3L): `Tests/Automation/test_weather.py`: a Weather and a ParticleWorld with a Lit look through
+  `edit.batch`, read back through `entity.get`, their schemas (field order, enum values, units) and ParticleLook's two
+  fields through `component.schema`, a second Weather and three out-of-range values refused; in play, `stats.get`'s
+  `particleCollisions` above 0 for a hose shot down at a plane, 0 without a session and after `play.stop`; with
+  `require_gpu()`, an editor with `--headless-game-view` whose game view counts 32,768 `precipitationDrops` and some
+  `precipitationSplashes` with the `Precipitation` and `PrecipitationOcclusion` rows, and whose game-view screenshot's
+  bottom third, which sees only the floor under a 12 m roof from a camera under it, is the same bytes with Rate 0.5 as with
+  Rate 0 while its top third, beyond the roof's edge, is not. `test_particle_look.py`'s field list was amended at W61.1.
+- **Perf.py's `weather` part** (decision 3J; the last part, its three budgets last in `BUDGETS`): a `--renderer none` editor
+  measures `particles/World4096/stepMs` (`Assets/Perf/ParticleWorld4096.scene`: the terrain part's 1,025-sample island,
+  imported again as `Assets/Perf/World1025.heightfield`, an Ocean 30 m up, a Wind and one emitter of 4,096 particles
+  (Rate 2,048, lifetimes of 2 s) thrown down from a flat box 90 m up over the island, its ParticleWorld bouncing them, its
+  `WindInfluence` 1; after 160 warm-up ticks, the play.step time per tick of 8 calls of 30 ticks with render "None", one
+  Particles phase a tick; captured only when the emitter holds its 4,096), and a `--headless-game-view` editor at 1920 x
+  1080 measures `weather/Storm/gpuMs` (`Assets/Perf/Storm.scene`: 64 roofed houses on a 200 m ground with raised hills,
+  rain at Rate 1 with splashes over the default 25 m box and a camera moved at 6.25 m/s by `Assets/Perf/StormDolly.luau`;
+  the `PrecipitationOcclusion` and `Precipitation` rows) and `particles/Lit/gpuCostMs` (`Assets/Perf/LitParticles.scene`:
+  four clouds of 4,096 Alpha particles burst at once under a casting sun with four cascades and four point lamps; the
+  `Particles` row with the looks Lit less the median with them Unlit, the sets alternating run by run in one session). Tests
+  in `test_perf.py`: the part's budgets, scenes and order; both GPU metrics captured only when the view drew the drops and
+  splashes and the lit particles; the Lit and Unlit sets alternating run by run; the CPU metric captured only with its
+  4,096 particles; the terrain case's part-order assertion amended in place (the terrain part is no longer the last).
+  Measured on `nvidia-62x` under the builders' load (`perf-w4.json`, `perf-w4.log`), all within their
+  budgets: `particles/World4096/stepMs` 0.438 ms a tick (1.0), `weather/Storm/gpuMs` 0.183 ms (1.0; 32 of 32 samples
+  kept) and `particles/Lit/gpuCostMs` 0.011 ms (0.3; the row's medians 0.386 ms Lit and 0.375 ms Unlit, 63 of 64
+  samples kept), with the partial capture's usual warning (no look part to judge the GPU's state against).
+- **Documents:** Architecture §5.3 (the `ParticleLook` fields, the `ParticleWorld` and `Weather` rows), §5.7 step 3a, §8.2,
+  §8.3 (the `PrecipitationOcclusion` and `Precipitation` rows, the Particles row's lit pipelines, the "Weather", "Wetness"
+  and "Lit particles" paragraphs), §8.4 (b10 and t28, "The weather's layouts"), §8.7 (the occlusion face, 117 caster
+  slots), §11.5, §13.7 (the code and the stats fields), §15.4 and §15.5; the Roadmap's M61 FeatureTest and accepted-limit
+  bullets; `Docs/Backlog.md` §2 (the lit-smoke row closed, the wind row narrowed to terrains, water and cloth, three rows
+  of decision 1's deferrals) and §6 (the collision row amended, six rows of decision 1's accepted limits and the W61.3
+  review's residual); game-building's `effects.md` (lit looks, collisions and a Weather section) and its index line,
+  game-debugging's `SKILL.md` line (237 bytes, after M54's), golden-images' scene list. `validation-codes.md`'s row landed
+  at W61.1. The landing writes §1's landed note, the totals at 108 and their comments.
+- **The references:** unchanged by W61.4; `GenerateDocs.py --check --config Debug` passed.
+- **Runs** (logs in `bin/Reviews/P11/scratch/M61-builder/`): the scaffolds run alone by hand in a `--renderer none` Release
+  editor and their suite with `--run-tests --filter "Weather/"` in the Release and Debug editors (`w4/`), the digests
+  committed from it; `Scaffold.py` and `--check` (`scaffold-w4.log`, `scaffold-check-w4.log`); the Debug feature suite once,
+  unfiltered (`feature-w4.log`: 598 cases, the six gates green, the project unchanged; before the W61.3 review's fixes, which
+  change no scaffold, suite or gate); Debug and Release builds, 0 warnings; the W61.3 review's regression proofs on the
+  tree without the fixes (`unit-w4-broken.log`: the Unlit anisotropy; `gpu-w4-broken2.log`: the LOD quad, the floor below
+  the face and the slope's stripes, the tests fixed and the shader not) and on the fixed one (`unit-w4.log`: ParticlePass
+  and DocExamples, 17 cases; `gpu-w4.log`: Wetness, PlanarReflections' particles, Particles, Precipitation and Weather, 27
+  cases at Vulkan 1.4 and 1.3); every golden in Release (`golden-w4.log`, `--test-timeout-scale 3` under the machine's
+  load: 72 matched, 66 at 0/255, the six shadow goldens at main's own known differences, the six editor-UI images
+  included); the automation cases test_weather, test_particle_look and test_perf (`auto-w4.log`, 54 passed, the GPU case
+  run); Perf.py `--only weather` (`perf-w4.log`); `GenerateDocs.py --check --config Debug` (`gendocs-check-w4.log`);
+  `Format.py --check` and `Lint.py` on the final tree (`format-w4.log`, `lint-w4.log`).
 
 ## Before milestone completion
 
-- [x] W61.1 committed; [ ] the lead's review pass taken and every finding fixed.
+- [x] W61.1 committed; [x] the lead's review pass taken and every finding fixed.
 - [x] W61.2 committed; [x] the lead's review pass taken and every finding fixed.
-- [x] W61.3 committed; [ ] the lead's review pass taken and every finding fixed.
-- [ ] W61.4 committed; [ ] the lead's review pass taken and every finding fixed.
+- [x] W61.3 committed; [x] the lead's review pass taken and every finding fixed.
+- [x] W61.4 committed; [ ] the lead's review pass taken and every finding fixed.
 - [ ] The landing: last in phase 11's batch (M62, M63, M60, M59, M61), right after M59, its adaptation over M59's hunks reviewed in the merge review; the last lander's duties done on the merged tree (`EngineVersionString` 0.12.0, FeatureTest regenerated with its three look scenes re-saved, the six editor-UI images rendered and reviewed, the pipeline totals' comments at 108, the references); the merge review's findings fixed, the Debug gpu bound measured, every golden byte-identical against main's build, `CI.py --require-clang-cl` green, main fast-forwarded and pushed.
 - [ ] Architecture, the Roadmap, the skills, the Backlog (§2, §6) and the generated references describe what landed.
 - [ ] S11 part 1's "How the game will check it" met in the cases, suites and metrics above, and reported to the Skerries session through the product owner, with the corrections above.
