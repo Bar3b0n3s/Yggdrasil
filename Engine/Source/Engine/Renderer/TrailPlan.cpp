@@ -85,7 +85,9 @@ namespace Engine {
 				}
 				continue;
 			}
-			if (trail.Count < 2)
+			// The W59.1 review's follow-up (b): a Tile trail needs a TileLength above 0 (a C++ write past the registry's range
+			// would give its texture coordinates no number).
+			if (trail.Count < 2 || (trail.TextureMode == RenderTrailTextureMode::Tile && !(trail.TileLength > 0.0f)))
 				continue;
 			const std::span<const TrailPointItem> run = points.subspan(trail.First, trail.Count);
 			// Each point's edge.

@@ -142,6 +142,14 @@ namespace Engine {
 			// Tile every 0.5 m: v is the distance over 0.5.
 			CHECK(plan.Quads[plan.Runs[1].First].TexCoords == glm::vec4(0.0f, 0.0f, 1.0f, 2.0f));
 			CHECK(plan.Quads[plan.Runs[1].First + 1].TexCoords == glm::vec4(0.0f, 2.0f, 1.0f, 4.0f));
+			// A Tile trail whose TileLength is not above 0 (a C++ write past the registry's range) draws nothing: its texture
+			// coordinates would have no number (the W59.1 review's follow-up (b)).
+			ParticlePassPlan untiled;
+			const std::vector<TrailItem> zeroTile{ TrailItem{ .First = 0, .Count = 3, .TextureMode = RenderTrailTextureMode::Tile, .TileLength = 0.0f } };
+			const TrailPlanResult skipped = AppendTrailQuads(zeroTile, points, camera.View, camera.ViewProjection, AllRenderLayers, untiled);
+			CHECK(skipped.Error.has_value());
+			CHECK(skipped.Segments == 0);
+			CHECK(untiled.Quads.empty());
 
 			// Alpha back to front: a trail running toward the camera draws its far (tail) segment first.
 			std::vector<TrailPointItem> toward = MakePoints();

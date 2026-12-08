@@ -2,6 +2,7 @@
 
 #include "Engine/Renderer/SceneRenderer.h"
 
+#include "Engine/Asset/BuiltinAssets.h"
 #include "Engine/Asset/HeightfieldData.h"
 #include "Engine/Asset/MaterialData.h"
 #include "Engine/Asset/TextureData.h"
@@ -56,6 +57,7 @@ namespace Engine {
 		constexpr AssetHandle MaskTexture{ 0x5902000000000012ULL };  // 4 x 1 sRGB white: alpha 1 on its left half, 0.25 right
 		constexpr AssetHandle TiltTexture{ 0x5902000000000011ULL };  // 1 x 1 linear normal (0.8, 0, 0.6)
 		constexpr AssetHandle HeightfieldHandle{ 0x5902000000000020ULL };
+		constexpr AssetHandle TrailTexture{ 0x5902000000000013ULL }; // 1 x 4 sRGB: white on its first half (v), dark on its second
 		constexpr uint32_t Centre = 32;
 
 		Ref<MaterialData> MakeMaterial(const glm::vec4& baseColor, const glm::vec3& emissive = glm::vec3(0.0f))
@@ -66,13 +68,14 @@ namespace Engine {
 			return material;
 		}
 
-		Ref<TextureData> MakeTexture(TextureFormat format, uint32_t width, const std::vector<glm::u8vec4>& texels)
+		// A `width` x `height` texture of `texels`, row by row.
+		Ref<TextureData> MakeTexture(TextureFormat format, uint32_t width, uint32_t height, const std::vector<glm::u8vec4>& texels)
 		{
 			auto texture = CreateRef<TextureData>();
 			texture->Format = format;
 			texture->Width = width;
-			texture->Height = 1;
-			texture->Mips.push_back({ .Width = width, .Height = 1, .Offset = 0, .Size = static_cast<uint64_t>(width) * 4 });
+			texture->Height = height;
+			texture->Mips.push_back({ .Width = width, .Height = height, .Offset = 0, .Size = static_cast<uint64_t>(width) * height * 4 });
 			for (const glm::u8vec4& texel : texels)
 			{
 				for (glm::length_t channel = 0; channel < 4; ++channel)
@@ -86,7 +89,7 @@ namespace Engine {
 			Test::InMemoryAssetManager& assets = fixture.Assets();
 			assets.Publish(RedDecal, MakeMaterial(glm::vec4(1.0f, 0.0f, 0.0f, 1.0f)));
 			assets.Publish(GreenDecal, MakeMaterial(glm::vec4(0.0f, 1.0f, 0.0f, 1.0f)));
-			assets.Publish(TiltTexture, MakeTexture(TextureFormat::RGBA8Unorm, 1, { glm::u8vec4(230, 128, 204, 255) }));
+			assets.Publish(TiltTexture, MakeTexture(TextureFormat::RGBA8Unorm, 1, 1, { glm::u8vec4(230, 128, 204, 255) }));
 			Ref<MaterialData> tilted = MakeMaterial(glm::vec4(1.0f, 0.0f, 0.0f, 1.0f));
 			tilted->NormalMap = TypedAssetHandle<AssetType::Texture>(TiltTexture);
 			assets.Publish(TiltedDecal, tilted);
@@ -100,8 +103,12 @@ namespace Engine {
 			mirror->Metallic = 1.0f;
 			mirror->Roughness = 0.0f;
 			assets.Publish(MirrorMaterial, mirror);
-			assets.Publish(SplitTexture, MakeTexture(TextureFormat::RGBA8Srgb, 4, { glm::u8vec4(255, 0, 0, 255), glm::u8vec4(255, 0, 0, 255), glm::u8vec4(0, 0, 255, 255), glm::u8vec4(0, 0, 255, 255) }));
-			assets.Publish(MaskTexture, MakeTexture(TextureFormat::RGBA8Srgb, 4, { glm::u8vec4(255, 255, 255, 255), glm::u8vec4(255, 255, 255, 255), glm::u8vec4(255, 255, 255, 64), glm::u8vec4(255, 255, 255, 64) }));
+			assets.Publish(SplitTexture,
+				MakeTexture(TextureFormat::RGBA8Srgb, 4, 1,
+					{ glm::u8vec4(255, 0, 0, 255), glm::u8vec4(255, 0, 0, 255), glm::u8vec4(0, 0, 255, 255), glm::u8vec4(0, 0, 255, 255) }));
+			assets.Publish(MaskTexture,
+				MakeTexture(TextureFormat::RGBA8Srgb, 4, 1,
+					{ glm::u8vec4(255, 255, 255, 255), glm::u8vec4(255, 255, 255, 255), glm::u8vec4(255, 255, 255, 64), glm::u8vec4(255, 255, 255, 64) }));
 		}
 
 		// The box of a decal on a surface facing +Z at `centre`: `size` m across X and Y, projecting along -Z over `depth` m.
@@ -626,6 +633,11 @@ namespace Engine {
 			RenderSnapshot snapshot = MakeSnapshot(fixture, RenderDebugView::Lit, 110);
 			snapshot.Meshes.front().Materials = { GreyEmissive };
 			snapshot.Decals.push_back(MakeDecal(RedEmissiveDecal, QuadDecalBox(glm::vec3(0.0f, 0.0f, -3.0f), 1.0f), 1));
+			// W59.3: a trail across the view's top, through the Particles pass.
+			for (const float x : { -1.0f, 0.0f, 1.0f })
+				snapshot.TrailPoints.push_back(
+					TrailPointItem{ .Position = glm::vec3(x, 1.2f, -3.0f), .Width = 0.3f, .Color = glm::vec4(0.0f, 1.0f, 0.0f, 1.0f), .Distance = x + 1.0f });
+			snapshot.Trails.push_back(TrailItem{ .Entity = UUID(5), .First = 0, .Count = 3 });
 			uint64_t frame = 110;
 			Test::DeviceLossTest test;
 			test.Owners = { "GpuResourceCache", "SceneRendererPipelines", "SceneRenderer" };
@@ -661,6 +673,68 @@ namespace Engine {
 			const size_t centre = (static_cast<size_t>(Centre) * 64 + Centre) * 4;
 			REQUIRE(report->Before.size() > centre + 2);
 			CHECK(std::to_integer<int>(report->Before[centre]) > std::to_integer<int>(report->Before[centre + 1]) + 40);
+			// The trail's green at (32, 10): y = 1.2 m.
+			const size_t ribbon = (static_cast<size_t>(10) * 64 + Centre) * 4;
+			CHECK(std::to_integer<int>(report->Before[ribbon + 1]) > 150);
+		}
+
+		// Decision 3G (M59, W59.3): a trail draws as the Particles pass's quads after every emitter's, unlit and fogged, its
+		// texture stretched along its length: a red Camera trail across the view at z = -3 over a black background, its texture
+		// white on its first half and dark on its second, and a blue particle in front of its middle, drawn under it.
+		TEST_CASE("Trails: a trail draws its texture along its length, fogged, after the particles" * doctest::test_suite(Test::GpuSuite))
+		{
+			Test::HeadlessGpuFixture gpu;
+			ENGINE_REQUIRE_GPU(gpu);
+			Test::SceneRendererIntegrationFixture fixture(gpu);
+			PublishAssets(fixture);
+			fixture.Assets().Publish(TrailTexture,
+				MakeTexture(TextureFormat::RGBA8Srgb, 1, 4,
+					{ glm::u8vec4(255), glm::u8vec4(255), glm::u8vec4(40, 40, 40, 255), glm::u8vec4(40, 40, 40, 255) }));
+			RenderSnapshot snapshot = MakeSnapshot(fixture, RenderDebugView::Lit, 120);
+			snapshot.Meshes.clear();
+			snapshot.PickTable.clear();
+			// Head first: x = -1.2 (the head) to +1.2, 0.6 m wide, opaque red.
+			for (const float x : { -1.2f, 0.0f, 1.2f })
+			{
+				snapshot.TrailPoints.push_back(TrailPointItem{ .Position = glm::vec3(x, 0.0f, -3.0f),
+					.Width = 0.6f,
+					.Color = glm::vec4(1.0f, 0.0f, 0.0f, 1.0f),
+					.Distance = x + 1.2f });
+			}
+			snapshot.Trails.push_back(TrailItem{ .Entity = UUID(5), .First = 0, .Count = 3, .Texture = TrailTexture });
+			const Image plain = fixture.Render(snapshot);
+			// x = -0.6 m (pixel 21) on the white half, +0.6 m (pixel 43) on the dark half; above the ribbon (pixel 32, 16) black.
+			const glm::ivec3 bright = Pixel(plain, 21, Centre);
+			const glm::ivec3 dark = Pixel(plain, 43, Centre);
+			CHECK(bright.r > 200);
+			CHECK(bright.g < 30);
+			CHECK(dark.r > 20);
+			CHECK(dark.r < bright.r - 60);
+			CHECK(Pixel(plain, Centre, 16) == glm::ivec3(0));
+			CHECK(Recorded(fixture.Renderer(), "Particles"));
+
+			// A blue particle in front of the ribbon's middle (z = -2), drawn before the trail, which covers it: a solid square (the
+			// built-in white texture, not the particle texture's soft disc).
+			snapshot.Particles.push_back(
+				ParticleItem{ .Position = glm::vec3(0.0f, 0.0f, -2.0f), .Size = 0.6f, .Color = glm::vec4(0.0f, 0.0f, 1.0f, 1.0f) });
+			snapshot.ParticleEmitters.push_back(
+				ParticleEmitterItem{ .Texture = BuiltinAssetHandles::WhiteTexture, .First = 0, .Count = 1, .Entity = UUID(6) });
+			snapshot.FrameIndex = 121;
+			const Image covered = fixture.Render(snapshot);
+			const glm::ivec3 middle = Pixel(covered, Centre, Centre);
+			CHECK(middle.r > 150);
+			CHECK(middle.b < 40);
+			// The particle (about 8 pixels either side at 2 m) beyond the ribbon's width (about 5.5 at 3 m) still shows.
+			CHECK(Pixel(covered, Centre, Centre + 7).b > 150);
+
+			// A white fog over the view lightens the ribbon toward its colour.
+			snapshot.Particles.clear();
+			snapshot.ParticleEmitters.clear();
+			snapshot.Fog = RenderFog{ .Enabled = true, .Color = glm::vec3(1.0f), .Density = 0.2f, .MaxOpacity = 1.0f, .FogSkybox = false };
+			snapshot.FrameIndex = 122;
+			const glm::ivec3 fogged = Pixel(fixture.Render(snapshot), 21, Centre);
+			CHECK(fogged.g > bright.g + 40);
+			CHECK(fogged.b > bright.b + 40);
 		}
 	}
 

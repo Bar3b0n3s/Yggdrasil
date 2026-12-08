@@ -569,9 +569,11 @@ namespace Engine {
 				};
 				for (size_t corner = 0; corner < quad.Corners.size(); ++corner)
 				{
+					// M59 (Docs/Decisions/0080-m59-decals-and-trails.md decision 3G): the bottom corners take EndColor (a trail
+					// segment's tail end; a particle's EndColor is its Color).
 					state.Staging.push_back(ParticleVertex{ .Position = quad.Corners[corner],
 						.PreviousPosition = quad.PreviousCorners[corner],
-						.Color = quad.Color,
+						.Color = corner < 2 ? quad.Color : quad.EndColor,
 						.TexCoords = glm::vec4(texCoords[corner], nextTexCoords[corner]),
 						.Params = glm::vec2(quad.FrameBlend, quad.InverseSoftDistance) });
 				}

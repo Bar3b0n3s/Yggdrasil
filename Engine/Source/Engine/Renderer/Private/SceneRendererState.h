@@ -809,6 +809,9 @@ namespace Engine {
 			uint32_t TerrainChunks = 0;
 			uint32_t TerrainShadowChunks = 0;
 			uint32_t TerrainShadowDraws = 0;
+			// M59 (Docs/Decisions/0080-m59-decals-and-trails.md decision 3G; ADR 0060's phase-11 ledger: after M54's members): set by
+			// the Particles row: the trail segments it drew (AppendTrailQuads' Segments; RenderStats::TrailSegments at W59.4).
+			uint32_t TrailSegments = 0;
 
 			// Keeps `result` when it is the render's first error.
 			void KeepFirstError(Status result)

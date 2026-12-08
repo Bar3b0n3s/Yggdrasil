@@ -423,11 +423,30 @@ W59.2 makes decisions 3E and 3F exact for the GPU: the Decals pass, the cache's 
   - golden, Release, `Golden: *`: 70 passed on `nvidia-62x` (`w2-golden-2.log`), each image's count of differing pixels and largest difference equal to phase 10's gate run's (`bin/Reviews/P10/scratch/GATE/ci-1.log`): no image moved (the 1/255 and 5/255 of the shadow images are the committed goldens' own against this driver, on main too).
   - `Format.py --check` (`w2-format-check.log`), `GenerateDocs.py --config Debug --check` (`w2-gendocs-check-1.log`: 23 references, none changed) and `Lint.py` on the whole tree (`w2-lint-1.log`: one finding, the test's unused `PlainMaterial`, removed; the file then passed, `w2-lint-2.log`, and `Format.py --check` again, `w2-format-check-3.log`).
 
+## The W59.3 record
+
+W59.3 makes decision 3G exact on the GPU: the trails drawn by the Particles pass after every emitter's particles, in the main view and in mirror views, with no pipeline, vertex or shader change.
+
+- **The main view** (`SceneRenderer::State::RecordParticles`): the Particles row records when the snapshot holds particles or trails (in the Lit view outside the wireframe, as particles); after `PlanParticlePass`, `AppendTrailQuads(snapshot.Trails, snapshot.TrailPoints, camera.View, viewProjection, camera.LayerMask, ParticlePlan)` appends each layer-drawn trail's run, so trails never interleave by depth with particles; its error is the render's; `SceneRendererFrame::TrailSegments` holds its segments for W59.4's `RenderStats::TrailSegments`.
+- **Mirror views** (`SceneRendererReflections.cpp`'s particle block): the same after the mirror's emitters, through the mirror camera, so a wake shows in a planar reflection as particles do.
+- **`ParticlePass::Record`** writes `EndColor` into the bottom corners (bottom-right and bottom-left) and `Color` into the top ones; a particle's `EndColor` is its `Color`, so its vertices are byte-identical.
+- **`AppendTrailQuads`** skips a Tile trail whose `TileLength` is not above 0 (a C++ write past the registry's range), whose texture coordinates would have no number (the W59.1 review's follow-up (b)).
+- **Choices:** trails draw where particles draw (the Lit view; the material and data views, the Overdraw view and the wireframe show none), unlit and fogged by `Passes/Particles.slang` as a particle is; the Particles row's counts include their quads.
+- **Tests:** "Trails: a trail draws its texture along its length, fogged, after the particles" (gpu, `Renderer/DecalsTests.cpp`: a Camera trail's 1 x 4 texture bright on its first half and dark on its second, a particle nearer the camera drawn under it, a white fog lightening it); "Decals: a renderer drawing decals and trails recovers from a device loss with the same image" takes a trail; "TrailPlan: a trail's texture stretches over its length or tiles every TileLength, and its Alpha segments draw back to front" checks the TileLength skip.
+- **The red checks at this checkpoint:** the feature suite's per-mode gates, as at W59.1 (green at W59.4).
+- **The review** (one pass of the diff against `Docs/ReviewChecklist.md`), 2 findings, both fixed: the two `AppendTrailQuads` calls and five test lines ran past CodeStyle §3.5's soft limit (wrapped); and the trail case's particle check, which the first gpu runs failed, the particle first inside the ribbon's width (`w3-gpu-2.log`), then at the edge of the built-in particle texture's soft disc (`w3-gpu-5.log`): the particle is now a solid square (0.6 m across, the built-in white texture), checked 7 pixels below the centre, outside the ribbon's 5.5.
+- **Runs** (2026-12-07, logs `w3-*` in `bin/Reviews/P11/scratch/M59-builder/`):
+  - Debug and Release builds of 0 warnings (`w3-build-debug-1.log` to `-8.log`, `w3-build-release-1.log` to `-3.log`; a Debug build stopped in its link left MSBuild's link logs empty, so `-5.log` and `-6.log` linked nothing until `-7.log` relinked without them).
+  - unit, Debug: `TrailPlan: *`, `ParticlePass*`, `TrailSystem: *` and `RenderExtraction: a trail*` passed (`w3-unit-2.log`); `TrailPlan: *` again after the wrap (`w3-unit-5.log`).
+  - gpu, Debug, both caps: `Trails: *`, the device-loss case, `Particle*` and `PlanarReflections: *`, 40 of 41 at each cap (`w3-gpu-2.log`: the trail case's check above); `Trails: *` and the device-loss case after the fix, 2 of 2 at Vulkan 1.4 and 1.3 (`w3-gpu-6.log`).
+  - golden, Release: `Golden: Particle*`, `Golden: PlanarReflections*` and `Golden: Fog*`, 8 passed, each image's largest difference 0/255 (`w3-golden-3.log`).
+  - `Format.py --check` and `Lint.py` on the whole tree (`w3-format-check-6.log`, `w3-lint-3.log`).
+
 ## Before milestone completion
 
 - [x] W59.1 committed; [x] the lead's review pass taken and every finding fixed.
 - [x] W59.2 committed; [ ] the lead's review pass taken and every finding fixed.
-- [ ] W59.3 committed; [ ] the lead's review pass taken and every finding fixed.
+- [x] W59.3 committed; [ ] the lead's review pass taken and every finding fixed.
 - [ ] W59.4 committed; [ ] the lead's review pass taken and every finding fixed.
 - [ ] The landing: fourth in phase 11's batch (M62, M63, M60, M59, M61), after M60 and before M61; the merge review's findings fixed, FeatureTest regenerated, every golden byte-identical against main's build, `CI.py --require-clang-cl` green, main fast-forwarded and pushed.
 - [ ] Architecture, the Roadmap, the skills, the Backlog (§2, §6) and the generated references describe what landed.

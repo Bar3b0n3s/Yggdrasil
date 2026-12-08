@@ -51,6 +51,7 @@
 #include "Engine/Renderer/TerrainPass.h"
 #include "Engine/Renderer/TextRenderer.h"
 #include "Engine/Renderer/TonemapPass.h"
+#include "Engine/Renderer/TrailPlan.h"
 #include "Engine/Renderer/WaterGeometry.h"
 #include "Shared/DrawConstants.h"
 #include "Shared/EnvironmentConstants.h"
@@ -3279,7 +3280,7 @@ namespace Engine {
 		const RenderSnapshot& snapshot = *frame.Snapshot;
 		// Particles draw in the Lit view only, as sprites do: the data views, the material views, the Overdraw view and the
 		// wireframe show none.
-		if (snapshot.Particles.empty() || !frame.HasCamera || !frame.IsLit || frame.Wireframe)
+		if ((snapshot.Particles.empty() && snapshot.Trails.empty()) || !frame.HasCamera || !frame.IsLit || frame.Wireframe)
 			return;
 		ENGINE_CORE_ASSERT(Pipelines->Particles != nullptr, "the pipeline set has no Particles pass");
 		if (Pipelines->Particles == nullptr)
@@ -3294,6 +3295,12 @@ namespace Engine {
 		ResolveParticleFlipbooks(emitters);
 		const glm::mat4 viewProjection = frame.Camera.Projection * frame.Camera.View;
 		frame.KeepFirstError(PlanParticlePass(emitters, snapshot.Particles, ParticleFlipbooks, frame.Camera.View, viewProjection, ParticlePlan));
+		// M59 (Docs/Decisions/0080-m59-decals-and-trails.md decision 3G): the trails after every emitter, so they never interleave
+		// with particles by depth, the camera's layers filtering them.
+		const TrailPlanResult trails =
+			AppendTrailQuads(snapshot.Trails, snapshot.TrailPoints, frame.Camera.View, viewProjection, frame.Camera.LayerMask, ParticlePlan);
+		frame.KeepFirstError(trails.Error);
+		frame.TrailSegments = trails.Segments;
 		if (!ParticlePlan.Quads.empty())
 		{
 			nvrhi::ICommandList& commandList = *frame.CommandList;

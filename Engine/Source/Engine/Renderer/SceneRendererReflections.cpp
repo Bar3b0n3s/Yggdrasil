@@ -19,6 +19,7 @@
 #include "Engine/Renderer/SkyAtmosphere.h"
 #include "Engine/Renderer/SkyboxPass.h"
 #include "Engine/Renderer/TerrainPass.h"
+#include "Engine/Renderer/TrailPlan.h"
 #include "Engine/Renderer/WaterGeometry.h"
 #include "Shared/DrawConstants.h"
 #include "Shared/FogConstants.h"
@@ -521,7 +522,7 @@ namespace Engine {
 			}
 			else
 				frame.KeepFirstError(std::unexpected(std::move(forwardSet).error()));
-			if (!snapshot.Particles.empty() && Pipelines->Particles != nullptr)
+			if ((!snapshot.Particles.empty() || !snapshot.Trails.empty()) && Pipelines->Particles != nullptr)
 			{
 				// M52 (decision 3I): the emitters the view's layers draw (the mirror camera keeps its view's mask).
 				std::vector<ParticleEmitterItem> drawnEmitters;
@@ -530,6 +531,10 @@ namespace Engine {
 				ResolveParticleFlipbooks(emitters);
 				frame.KeepFirstError(PlanParticlePass(emitters, snapshot.Particles, ParticleFlipbooks, slot.Camera.View,
 					slot.Camera.Projection * slot.Camera.View, slot.ParticlePlan));
+				// M59 (Docs/Decisions/0080-m59-decals-and-trails.md decision 3G): the trails after the emitters, as the main view's.
+				const TrailPlanResult trails = AppendTrailQuads(snapshot.Trails, snapshot.TrailPoints, slot.Camera.View,
+					slot.Camera.Projection * slot.Camera.View, slot.Camera.LayerMask, slot.ParticlePlan);
+				frame.KeepFirstError(trails.Error);
 				if (!slot.ParticlePlan.Quads.empty())
 				{
 					const Result<uint32_t> particles = Pipelines->Particles->Record(commandList, ParticleBindings,
