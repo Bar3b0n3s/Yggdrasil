@@ -543,7 +543,9 @@ namespace Engine {
 							.Fog = slot.FogConstantsBuffer,
 							.SceneDepth = scratch.Depth,
 							.Sampler = frame.PixelArt ? QuadSampler::Point : QuadSampler::Linear,
-							.Scissor = slot.Scissor },
+							.Scissor = slot.Scissor,
+							// M61 (Docs/Decisions/0082-m61-weather.md decision 3C): the mirror's forward set lights its lit runs.
+							.ForwardSet = forwardSet ? *forwardSet : nullptr },
 						counters);
 					if (!particles)
 						frame.KeepFirstError(std::unexpected(particles.error()));

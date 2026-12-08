@@ -30,12 +30,13 @@ namespace Engine {
 	// §5.3, §8.3 "Weather" and "Wetness"): the scene's precipitation and wetness, unique per scene, in a category of its own;
 	// script-visible through its generated proxy. Presentation only: nothing it draws is simulated or hashed, while its fields
 	// are ordinary scene data, which the scene's serialization (and so the state hash) covers.
-	//   - The drops: round(Rate * MaxPrecipitationDrops) (Renderer/RenderSnapshot.h, 65,536) rain streaks or snow flakes in a
-	//     box of half side Area round the camera, falling at FallSpeed along the fall direction (straight down, slanted by the
-	//     scene Wind's steady velocity, at most 45 degrees), each a pure function of Seed, its index, the world time and the
-	//     camera's cell, so a capture at one time is exact. They stop at what casts a shadow and at every terrain (the
-	//     occlusion map above the camera), at the Ocean's base plane, and at the box. Rain draws streaks DropLength long and DropWidth wide; Snow draws discs DropWidth
-	//     wide swaying about their line. Color is their linear albedo and opacity, lit by the view's lights.
+	//   - The drops: round(Rate * MaxPrecipitationDrops) (Renderer/RenderSnapshot.h, 65,536) rain streaks or snow flakes
+	//     in a box of half side Area round the camera, falling at FallSpeed along the fall direction (straight down, slanted
+	//     by the scene Wind's steady velocity, at most 45 degrees), each a pure function of Seed, its index, the world time
+	//     and the camera's cell, so a capture at one time is exact. They stop at what casts a shadow and at every terrain
+	//     (the occlusion map above the camera), at the Ocean's base plane, and at the box. Rain draws streaks DropLength
+	//     long and DropWidth wide; Snow draws discs DropWidth wide swaying about their line. Color is their linear albedo
+	//     and opacity, lit by the view's lights.
 	//   - Splashes (Rain with Splashes): crowns SplashSize wide on the tops the occlusion map holds, round(Rate *
 	//     MaxPrecipitationSplashes) slots (4,096) of 0.25 s each.
 	//   - Wetness: from 0 (dry) to 1 (soaked), every Opaque and Mask surface facing up and open to the sky darkens and

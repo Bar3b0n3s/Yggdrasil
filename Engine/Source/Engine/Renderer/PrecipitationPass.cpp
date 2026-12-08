@@ -88,7 +88,6 @@ namespace Engine {
 
 	struct PrecipitationPass::State
 	{
-		GraphicsDevice* Device = nullptr; // documented back-reference
 		GraphicsPipeline Color{};
 		GraphicsPipeline Velocity{};
 		nvrhi::BufferHandle Indices{};
@@ -106,7 +105,6 @@ namespace Engine {
 	{
 		Scope<PrecipitationPass> pass = CreateScope<PrecipitationPass>(ConstructionKey());
 		State& state = *pass->m_State;
-		state.Device = &device;
 		ENGINE_TRY_ASSIGN(state.Color, pipelines.CreateGraphicsPipeline(Utils::MakePrecipitationSpecification(false, forwardViewLayout)));
 		ENGINE_TRY_ASSIGN(state.Velocity, pipelines.CreateGraphicsPipeline(Utils::MakePrecipitationSpecification(true, forwardViewLayout)));
 		nvrhi::BufferDesc indexDesc;

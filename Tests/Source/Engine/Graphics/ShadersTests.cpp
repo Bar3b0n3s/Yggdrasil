@@ -25,6 +25,7 @@
 #include "Shared/FogConstants.h"
 #include "Shared/ImGuiConstants.h"
 #include "Shared/MaterialConstants.h"
+#include "Shared/ParticleVertex.h"
 #include "Shared/PlanarReflectionConstants.h"
 #include "Shared/ProbeConstants.h"
 #include "Shared/DepthPyramidConstants.h"
@@ -948,6 +949,20 @@ namespace Engine {
 				},
 				.Program = "Precipitation",
 				.Entry = "VSMain",
+			},
+			// M61 (decision 3C): the lit particles' push constants, the Particles program's PARTICLE_LIT permutation.
+			{
+				.Name = "ParticleLitConstants",
+				.Size = sizeof(ParticleLitConstants),
+				.Fields = {
+					ENGINE_TEST_SHARED_FIELD(ParticleLitConstants, Anisotropy),
+					ENGINE_TEST_SHARED_FIELD(ParticleLitConstants, Padding0),
+					ENGINE_TEST_SHARED_FIELD(ParticleLitConstants, Padding1),
+					ENGINE_TEST_SHARED_FIELD(ParticleLitConstants, Padding2),
+				},
+				.Program = "Particles",
+				.Entry = "VSLit",
+				.Permutation = { { .Key = "PARTICLE_LIT", .Value = "1" } },
 			},
 		};
 	}

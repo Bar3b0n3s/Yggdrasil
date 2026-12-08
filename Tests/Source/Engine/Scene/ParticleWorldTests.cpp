@@ -26,6 +26,7 @@
 #include <cmath>
 #include <cstdint>
 #include <format>
+#include <limits>
 #include <optional>
 #include <string>
 #include <vector>
@@ -95,12 +96,12 @@ namespace Engine {
 		};
 
 		// `steps` steps of `emitter` at `start` meeting `particleWorld` in `context`.
-		DropResult Drop(const ParticleEmitterComponent& emitter, const glm::vec3& start, const ParticleWorldComponent& particleWorld,
+		// `steps` steps of `emitter` under `world` with `particleWorld` in `context`.
+		DropResult DropUnder(const ParticleEmitterComponent& emitter, const glm::mat4& world, const ParticleWorldComponent& particleWorld,
 			const ParticleWorldContext& context, uint32_t steps)
 		{
 			DropResult result;
 			result.State = ParticleEmitterState(MakeParticleEmitterSeed(UUID(0x61), emitter.Seed));
-			const glm::mat4 world = glm::translate(glm::mat4(1.0f), start);
 			ParticleStepWorld stepWorld{ .World = &particleWorld, .Context = &context };
 			for (uint32_t step = 1; step <= steps; ++step)
 			{
@@ -113,6 +114,12 @@ namespace Engine {
 				result.Contacts.insert(result.Contacts.end(), stepWorld.Contacts.begin(), stepWorld.Contacts.end());
 			}
 			return result;
+		}
+
+		DropResult Drop(const ParticleEmitterComponent& emitter, const glm::vec3& start, const ParticleWorldComponent& particleWorld,
+			const ParticleWorldContext& context, uint32_t steps)
+		{
+			return DropUnder(emitter, glm::translate(glm::mat4(1.0f), start), particleWorld, context, steps);
 		}
 
 		// A fountain that meets a ParticleWorld: a cone of fast particles under gravity, a burst and a rate.
@@ -442,6 +449,83 @@ namespace Engine {
 			CHECK(particle.Position.y == doctest::Approx(*surface - 3.0f));
 			CHECK(particle.Position.z == doctest::Approx(0.0f));
 			CHECK(particle.Velocity.y == doctest::Approx(-0.5f * before.State.Particles[0].Velocity.y));
+
+			// The W61.2 review's finding 6: under a matrix turned 30 degrees about Z and scaled by 2, the local gravity falls
+			// slanted in world space; the bounce reflects the world velocity (Bounce 0.5 along the flat ground's +Y, 1 - Friction
+			// 0.8 across it) and carries it back into the emitter's space, the particle at the world contact.
+			const glm::mat4 turned = glm::translate(glm::mat4(1.0f), glm::vec3(2.25f, 3.0f, 1.75f))
+				* glm::rotate(glm::mat4(1.0f), glm::radians(30.0f), glm::vec3(0.0f, 0.0f, 1.0f)) * glm::scale(glm::mat4(1.0f), glm::vec3(2.0f));
+			const glm::mat3 toWorld(turned);
+			const ParticleWorldComponent slantedBounce{ .CollideWater = false, .Response = ParticleCollisionResponse::Bounce, .Bounce = 0.5f, .Friction = 0.2f };
+			const DropResult slantedKill = DropUnder(emitter, turned, ParticleWorldComponent{ .CollideWater = false }, context, 90);
+			REQUIRE(slantedKill.FirstContactStep > 0);
+			REQUIRE(slantedKill.Contacts.size() == 1);
+			const DropResult slanted = DropUnder(emitter, turned, slantedBounce, context, slantedKill.FirstContactStep);
+			const DropResult slantedBefore = DropUnder(emitter, turned, ParticleWorldComponent{ .CollideTerrain = false, .CollideWater = false }, context,
+				slantedKill.FirstContactStep);
+			REQUIRE(slanted.State.Particles.size() == 1);
+			REQUIRE(slantedBefore.State.Particles.size() == 1);
+			const glm::vec3 contact = slantedKill.Contacts[0];
+			CHECK(contact.x > 2.25f + 0.5f); // the fall leaned toward +X
+			const glm::vec3 worldPosition(turned * glm::vec4(slanted.State.Particles[0].Position, 1.0f));
+			CHECK(worldPosition.x == doctest::Approx(contact.x));
+			CHECK(worldPosition.y == doctest::Approx(contact.y));
+			CHECK(worldPosition.z == doctest::Approx(contact.z));
+			const glm::vec3 incoming = toWorld * slantedBefore.State.Particles[0].Velocity;
+			const glm::vec3 outgoing = toWorld * slanted.State.Particles[0].Velocity;
+			REQUIRE(incoming.y < 0.0f);
+			CHECK(outgoing.x == doctest::Approx(0.8f * incoming.x));
+			CHECK(outgoing.y == doctest::Approx(-0.5f * incoming.y));
+			CHECK(outgoing.z == doctest::Approx(0.8f * incoming.z).epsilon(1e-4));
+		}
+
+		// The W61.2 review's finding 11: a ParticleWorld step reads the waters at world time tick x FixedDelta in double, so an
+		// hour into a session (tick 216,000 at 60 Hz) a particle bounced onto a moving sea sits at the double time's surface:
+		// the system's digest is a reference's stepped at the double times, and not one stepped at the float delta's.
+		TEST_CASE("ParticleSystem: a ParticleWorld's step reads the waters at the session's world time in double")
+		{
+			Test::SceneTestFixture fixture;
+			Scene& scene = fixture.GetScene();
+			WaterComponent ocean;
+			ocean.Waves = { WaterWave{ .Direction = 30.0f, .Wavelength = 6.0f, .Amplitude = 0.4f, .Steepness = 0.4f } };
+			Entity sea = scene.CreateEntityWithID(UUID(0x6111), "Sea");
+			sea.AddComponent<WaterComponent>(ocean);
+			Entity spray = scene.CreateEntityWithID(UUID(0x6112), "Spray");
+			ParticleEmitterComponent emitter = MakeDropper();
+			spray.AddComponent<ParticleEmitterComponent>(emitter);
+			const ParticleWorldComponent particleWorld{ .CollideTerrain = false, .Response = ParticleCollisionResponse::Bounce, .Bounce = 0.3f };
+			spray.AddComponent<ParticleWorldComponent>(particleWorld);
+			spray.Patch<TransformComponent>([](TransformComponent& transform)
+			{
+				transform.Translation = glm::vec3(0.7f, -3.0f, 0.3f);
+			});
+			constexpr uint64_t Start = 216000;
+			constexpr double Delta = 1.0 / 60.0;
+			ParticleSystem system(Delta);
+			system.Step(scene, Start);
+			system.Step(scene, Start + 4);
+			CHECK(system.GetStats().Collisions > 0);
+			const auto reference = [&scene, &spray, &emitter, &particleWorld](bool doubleTime)
+			{
+				ParticleWorldContext context;
+				context.Waters = CollectSceneWaters(scene);
+				context.WaterCrest = std::numeric_limits<double>::infinity();
+				ParticleEmitterState state(MakeParticleEmitterSeed(spray.GetUUID(), emitter.Seed));
+				const glm::mat4 world = TransformSystem::ComputeWorldMatrix(spray);
+				ParticleStepWorld stepWorld{ .World = &particleWorld, .Context = &context };
+				// The system's first phase steps its new state once, at Start (its anchor is the tick before), then Start + 1 to
+				// Start + 4.
+				for (uint64_t tick = Start; tick <= Start + 4; ++tick)
+				{
+					stepWorld.Tick = tick;
+					stepWorld.Time = static_cast<double>(tick) * (doubleTime ? Delta : static_cast<double>(static_cast<float>(Delta)));
+					stepWorld.Contacts.clear();
+					StepParticleEmitter(emitter, world, static_cast<float>(Delta), state, nullptr, &stepWorld);
+				}
+				return std::format("{:016x}", ComputeParticleDigest(state));
+			};
+			CHECK(DigestOf(spray) == reference(true));
+			CHECK(reference(true) != reference(false));
 		}
 
 		// Decision 3B (the W61.1 review's finding 2): a Local emitter whose world matrix has no inverse meets nothing: its

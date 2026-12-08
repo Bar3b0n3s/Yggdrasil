@@ -424,8 +424,8 @@ namespace Engine {
 			// Water pass (2) and Underwater pass (1) (Docs/Decisions/0065-m47-water.md decision 3); 95 with M58's masked twins of the
 			// QuadBatcher's Ldr and LdrDepth and the Text pass's two (Docs/Decisions/0078-m58-ui-rotation-and-masks.md decision 3F);
 			// 99 with M54's terrain hole variants and shadow casters (Docs/Decisions/0074-m54-terrain-for-islands.md decisions 3D
-			// and 3E); 101 with M61's Precipitation pass (Docs/Decisions/0082-m61-weather.md decision 3F).
-			CHECK(GetDeclaredPipelineCount() == 101);
+			// and 3E); 103 with M61's Precipitation pass and lit particles (Docs/Decisions/0082-m61-weather.md decisions 3C and 3F).
+			CHECK(GetDeclaredPipelineCount() == 103);
 		}
 
 		// M21 (C21.2, Docs/Decisions/0032-m21-contract.md decision 22): the Lights2D declaration has its pipeline of the Lights2D
@@ -457,8 +457,8 @@ namespace Engine {
 			CHECK(QuadBatcher::PipelineCount == 7);
 			// 76 since M33's merge (Docs/Decisions/0048-m33-particle-look.md decisions 4 and 10), 77 with M42's mip chain, 88 with
 			// M45's sky, 91 with M47's Water and Underwater passes, 95 with M58's masked twins, 99 with M54's terrain hole variants
-			// and shadow casters, 101 with M61's Precipitation pass.
-			CHECK(GetDeclaredPipelineCount() == 101);
+			// and shadow casters, 103 with M61's Precipitation pass and lit particles.
+			CHECK(GetDeclaredPipelineCount() == 103);
 			CHECK(GetDeclaredPipelineCountOf("Lights2D") == Lights2DPass::PipelineCount);
 			CHECK(Lights2DPass::GetLayoutDescriptions().size() == Lights2DPass::PipelineCount);
 			CHECK(QuadBatcher::GetLayoutDescriptions().size() == QuadBatcher::PipelineCount);
@@ -536,8 +536,9 @@ namespace Engine {
 			// Underwater pass, Docs/Decisions/0065-m47-water.md decision 3), M58's 4 (the QuadBatcher's LdrMasked and
 			// LdrDepthMasked and the Text pass's two masked twins, Docs/Decisions/0078-m58-ui-rotation-and-masks.md decision 3F) and
 			// M54's 4 (the three TERRAIN_HOLES variants and the TerrainShadow pipeline, Docs/Decisions/0074-m54-terrain-for-islands.md
-			// decisions 3D and 3E) and M61's 2 (the Precipitation pass's, Docs/Decisions/0082-m61-weather.md decision 3F).
-			static_assert(GetDeclaredPipelineCount() == 101);
+			// decisions 3D and 3E) and M61's 4 (the Precipitation pass's 2 and the lit particles' 2,
+			// Docs/Decisions/0082-m61-weather.md decisions 3C and 3F).
+			static_assert(GetDeclaredPipelineCount() == 103);
 			Test::HeadlessGpuFixture gpu;
 			ENGINE_REQUIRE_GPU(gpu);
 			Result<Scope<SceneRendererPipelines>> pipelines = SceneRendererPipelines::Create(gpu.GetDevice(), gpu.GetPipelines());

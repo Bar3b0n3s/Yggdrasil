@@ -774,8 +774,8 @@ namespace Engine {
 			// made of (WeatherSource: the snapshot's, without drops in a child), the render's weather geometry, the previous
 			// render's weather time (none when the render starts a new history) and the view's Ocean's base height. Set by the
 			// Shadows stage: whether the occlusion map holds this render's face and the view's WeatherConstants (zero without a
-			// Weather), which it writes. Set by the Sprites stage: the drops and splashes
-			// drawn (RenderStats' two Precipitation fields).
+			// Weather), which it writes. Set by the Sprites stage: the drops and splashes drawn (RenderStats' two Precipitation
+			// fields).
 			bool Weather = false;
 			bool Precipitation = false;
 			bool PrecipitationOcclusion = false;
@@ -788,6 +788,8 @@ namespace Engine {
 			WeatherConstants WeatherView{};
 			uint32_t PrecipitationDrops = 0;
 			uint32_t PrecipitationSplashes = 0;
+			// M61 (decision 3C): set by the Sprites stage: the particles its lit runs drew (RenderStats::LitParticles).
+			uint32_t LitParticles = 0;
 
 			// Keeps `result` when it is the render's first error.
 			void KeepFirstError(Status result)
@@ -1379,6 +1381,9 @@ namespace Engine {
 		// and splashes into ForwardFramebuffer and, with frame.Taa, the drops' motion into PrecipitationVelocityFramebuffer,
 		// with the view's forward set (ViewBindings). An error is kept as frame's.
 		void RecordPrecipitation(Detail::SceneRendererFrame& frame);
+		// M61: the view's forward set (RecordForwardStage's desc, from ViewBindings), which the Precipitation pass and the lit
+		// particles bind. Errors: InvalidState without the light clusters or the probe constants; the set's creation's.
+		[[nodiscard]] Result<nvrhi::IBindingSet*> GetViewForwardSet(const Detail::SceneRendererFrame& frame);
 		// M26 (C26.1, C-TERR; Docs/Decisions/0037-m26-contract.md decision 22, stream T-C): the end of the DepthNormal stage,
 		// whenever the mesh prepass records: with terrains prepared (M54: by PrepareTerrains), records the TerrainDepthNormal row
 		// into the prepass's framebuffer, or the picking prepass's when picking, with the view's terrain prepass set

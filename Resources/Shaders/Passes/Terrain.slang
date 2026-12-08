@@ -139,6 +139,8 @@ Texture2D<uint> Holes : register(t19, space1);
 #include "Common/Probes.slang"
 #include "Common/Fog.slang"
 #include "Common/TerrainSurface.slang"
+// M61 (Docs/Decisions/0082-m61-weather.md decision 3E): the wetness of the view's Weather, at EvaluateSurface's end.
+#include "Common/Wetness.slang"
 
 struct TerrainVertexInput
 {
@@ -615,9 +617,13 @@ TerrainSurface EvaluateEightLayerSurface(TerrainVertexOutput input, bool isFront
 // keeps the arithmetic before M54.
 TerrainSurface EvaluateSurface(TerrainVertexOutput input, bool isFrontFace, bool withBaseColor)
 {
-	if ((Terrain.Flags & TerrainFlagSplatMap2) != 0 || Terrain.TriplanarLayers != 0)
-		return EvaluateEightLayerSurface(input, isFrontFace, withBaseColor);
-	return EvaluateFourLayerSurface(input, isFrontFace);
+	TerrainSurface surface = (Terrain.Flags & TerrainFlagSplatMap2) != 0 || Terrain.TriplanarLayers != 0
+		? EvaluateEightLayerSurface(input, isFrontFace, withBaseColor)
+		: EvaluateFourLayerSurface(input, isFrontFace);
+	// M61 (Docs/Decisions/0082-m61-weather.md decision 3E): the terrain wets under the view's Weather as a mesh does (a uniform
+	// branch: without one, or at Wetness 0, the surface is the one above).
+	ApplyWetness(surface.BaseColor, surface.PerceptualRoughness, surface.Metallic, surface.GeometricNormal, input.WorldPosition);
+	return surface;
 }
 
 // ShadeForward's specular inputs (Passes/Scene.slang) for `surface` at `worldPosition`.

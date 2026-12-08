@@ -130,6 +130,7 @@ namespace Engine {
 		// merge): RenderStats' PrecipitationDrops and PrecipitationSplashes.
 		uint32_t PrecipitationDrops = 0;
 		uint32_t PrecipitationSplashes = 0;
+		uint32_t LitParticles = 0; // M61 (decision 3C): RenderStats::LitParticles
 	};
 
 	struct StatsGetResult

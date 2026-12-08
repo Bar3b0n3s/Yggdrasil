@@ -161,6 +161,9 @@ Texture2D<float4> EmissiveMap : register(t4, space1);
 [vk::constant_id(0)]
 const uint DebugView = 0;
 
+// M61 (Docs/Decisions/0082-m61-weather.md decision 3E): the wetness of the view's Weather, at EvaluateSurface's end.
+#include "Common/Wetness.slang"
+
 // The forward passes' light loop over the declarations above (M23, Docs/Decisions/0034-m23-contract.md decision 4).
 #include "Common/LightLoop.slang"
 // The probes' indirect term over the declarations above (M26, Docs/Decisions/0037-m26-contract.md decision 16).
@@ -426,6 +429,10 @@ Surface EvaluateSurface(VertexOutput input, bool isFrontFace)
 	const bool frontFacing = isFrontFace != IsMirrored(input.Flags);
 	surface.Normal = frontFacing ? normal : -normal;
 	surface.GeometricNormal = frontFacing ? geometricNormal : -geometricNormal;
+	// M61 (Docs/Decisions/0082-m61-weather.md decision 3E): an Opaque or Mask surface wets under the view's Weather (a uniform
+	// branch: without one, or at Wetness 0, the arithmetic above is all); a Blend surface stays dry.
+	if (Material.AlphaMode != MaterialAlphaModeBlend)
+		ApplyWetness(surface.BaseColor.rgb, surface.PerceptualRoughness, surface.Metallic, surface.GeometricNormal, input.WorldPosition);
 	return surface;
 }
 

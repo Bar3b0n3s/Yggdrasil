@@ -201,6 +201,10 @@
 					"Stage": "vertex"
 				},
 				{
+					"Name": "VSLit",
+					"Stage": "vertex"
+				},
+				{
 					"Name": "PSColor",
 					"Stage": "fragment"
 				},
@@ -212,7 +216,13 @@
 					"Name": "PSVelocity",
 					"Stage": "fragment"
 				}
-			]
+			],
+			"Permutations": {
+				"PARTICLE_LIT": [
+					"0",
+					"1"
+				]
+			}
 		},
 		{
 			"Name": "PlanarReflection",

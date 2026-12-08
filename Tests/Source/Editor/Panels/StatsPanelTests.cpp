@@ -305,20 +305,27 @@ namespace Engine {
 			CHECK(text.find("Terrain", text.find("Texture views")) != std::string::npos);
 		}
 
-		TEST_CASE("StatsPanel: a displayed view shows its weather's drops and splashes after its terrain")
+		TEST_CASE("StatsPanel: a displayed view shows its weather's drops, splashes and lit particles after its terrain")
 		{
 			// M61 (Docs/Decisions/0082-m61-weather.md decision 3J): the Weather row, after Terrain (phase 11's ledger: after
 			// M59's Decals at the merge).
 			Test::UtilityPanelFixture fixture;
 			fixture.SetHostViews({ StatsViewSummary{
-				.Name = "game", .Available = true, .Frame = "12", .Width = 640, .Height = 360, .PrecipitationDrops = 32768, .PrecipitationSplashes = 2048 } });
+				.Name = "game",
+				.Available = true,
+				.Frame = "12",
+				.Width = 640,
+				.Height = 360,
+				.PrecipitationDrops = 32768,
+				.PrecipitationSplashes = 2048,
+				.LitParticles = 75 } });
 			fixture.OpenProject();
 			StatsPanel panel;
 			fixture.Draw(panel);
 			fixture.Pump();
 			const std::string text = fixture.Draw(panel);
 			INFO(text);
-			CHECK(Utils::HasStatsTextRow(text, "Weather", "32768 drops / 2048 splashes"));
+			CHECK(Utils::HasStatsTextRow(text, "Weather", "32768 drops / 2048 splashes / 75 lit particles"));
 			CHECK(text.find("Weather", text.find("Terrain")) != std::string::npos);
 		}
 	}

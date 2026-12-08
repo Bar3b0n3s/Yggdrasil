@@ -60,8 +60,14 @@
 // A particle without a look (or with a default one) gives the corners, texture coordinates and colour M26's quads had and is
 // tested and blended as they were, so it draws the same image (decision 4).
 //
+// M61 (Docs/Decisions/0082-m61-weather.md decision 3C): a run of an emitter whose ParticleLook is Lit (ParticleEmitterItem::
+// Lit) draws with the ParticlesAlphaLit or ParticlesAdditiveLit pipeline, the Particles program's PARTICLE_LIT permutation:
+// its vertex colour times the light at each corner (Common/ParticleLighting.slang: the cluster's lights through
+// Henyey-Greenstein's phase of the run's Anisotropy, their shadows, and the ambient without a normal), with the view's
+// forward set as set 0 (ParticlePassInputs::ForwardSet) and the texture, sampler and SceneDepth as set 1; its fragments,
+// fog and motion are an unlit run's. An Unlit run keeps today's pipelines and bytes.
 // ParticlePass is created once per device at startup and owned by SceneRendererPipelines (place 1 of ADR 0029 decision 27):
-// its three pipelines (the declaration "Particles" in RenderPassDeclaration.h), its two samplers and its vertex and index
+// its five pipelines (the declaration "Particles" in RenderPassDeclaration.h), its two samplers and its vertex and index
 // buffers, so the recreation protocol covers it with the pipeline set; it keeps no binding sets (each Record takes them from
 // the view's PassBindingCache, place 2) and its textures are the GpuResourceCache's mirrors (place 3) ("Particles: a renderer
 // drawing particles recovers from a device loss with the same image").
@@ -97,6 +103,10 @@ namespace Engine {
 		uint32_t First = 0;
 		uint32_t Count = 0;
 		UUID Entity{};
+		// M61 (Docs/Decisions/0082-m61-weather.md decision 3C; ADR 0060's phase 11 ledger: after M59's members): the emitter's
+		// lighting (ParticleEmitterItem::Lit) and its look's Anisotropy, the lit pipelines' phase.
+		bool Lit = false;
+		float Anisotropy = 0.0f;
 
 		bool operator==(const ParticlePassRun&) const = default;
 	};
@@ -163,13 +173,17 @@ namespace Engine {
 		// M42 (Docs/Decisions/0059-m42-planar-reflections.md decision 3): the rectangle rasterization is limited to (a mirror
 		// view's glass rectangle, widened by its blur's footprint); the whole framebuffer when empty.
 		std::optional<nvrhi::Rect> Scissor{};
+		// M61 (Docs/Decisions/0082-m61-weather.md decision 3C; the phase 11 ledger: after M59's members): the view's forward set
+		// (set 0 of the mesh forward passes, a mirror view's for its reflection), which the lit runs bind as their set 0; null
+		// draws the lit runs unlit.
+		nvrhi::IBindingSet* ForwardSet = nullptr;
 	};
 
 	class ParticlePass
 	{
 	public:
-		// ParticlesAlpha, ParticlesAdditive and ParticlesVelocity.
-		static constexpr uint32_t PipelineCount = 3;
+		// ParticlesAlpha, ParticlesAdditive and ParticlesVelocity, then (M61) ParticlesAlphaLit and ParticlesAdditiveLit.
+		static constexpr uint32_t PipelineCount = 5;
 		// The vertex buffer's capacity in quads (2^18 vertices, 16 MiB of vertex data): the most one chunk draws. A Record of
 		// more draws them all, in their order, chunk by chunk, each written into the vertex buffer and drawn before the next is
 		// written (as the QuadBatcher's records).
@@ -189,12 +203,13 @@ namespace Engine {
 		ParticlePass(const ParticlePass&) = delete;
 		ParticlePass& operator=(const ParticlePass&) = delete;
 
-		// Creates the three pipelines (checked against their reflection), the two samplers (Point and Linear, clamp to edge,
-		// without mips: QuadSampler's values) and the index buffer. `device` is a documented back-reference that outlives the
-		// pass. Errors: those of PipelineFactory and the GraphicsDevice wrappers (Gpu: an out-of-memory creation, §8.14 item 7).
-		[[nodiscard]] static Result<Scope<ParticlePass>> Create(GraphicsDevice& device, PipelineFactory& pipelines);
+		// Creates the five pipelines (checked against their reflection; M61: the lit two on `forwardViewLayout`, the mesh forward
+		// passes' set 0), the two samplers (Point and Linear, clamp to edge, without mips: QuadSampler's values) and the index
+		// buffer. `device` is a documented back-reference that outlives the pass. Errors: those of PipelineFactory and the
+		// GraphicsDevice wrappers (Gpu: an out-of-memory creation, §8.14 item 7).
+		[[nodiscard]] static Result<Scope<ParticlePass>> Create(GraphicsDevice& device, PipelineFactory& pipelines, nvrhi::IBindingLayout& forwardViewLayout);
 
-		// The layout descriptions of the three pipelines, for "Shaders: LayoutsMatchReflection".
+		// The layout descriptions of the five pipelines, for "Shaders: LayoutsMatchReflection".
 		[[nodiscard]] static std::vector<PipelineLayoutDescription> GetLayoutDescriptions();
 		// SceneColor alone (the colour pipelines' framebuffer) and SceneVelocity alone (the velocity pipeline's).
 		[[nodiscard]] static nvrhi::FramebufferInfo GetColorFramebufferInfo();

@@ -23,8 +23,8 @@ namespace Engine {
 
 	TEST_SUITE("Renderer")
 	{
-		// Decision 3D: the drops' box is centred on the camera's cell of Area / 2 and the occlusion face on its cell in the fall
-		// direction's frame, so a camera moving inside a cell moves neither, and one crossing into the next moves both by a cell.
+		// Decision 3D: the drops' box is centred on the camera's cell of Area / 2 and the occlusion face on the box (the W61.2
+		// review's finding 2), so a camera moving inside a cell moves neither, and one crossing into the next moves both by a cell.
 		TEST_CASE("Weather: the drops' box and the occlusion face move only when the camera crosses a cell")
 		{
 			const RenderWeather rain = MakeRain();
@@ -44,7 +44,7 @@ namespace Engine {
 			// Across a cell's edge along +X: the box moves by a cell.
 			const WeatherFrame crossed = MakeWeatherFrame(rain, wind, glm::dvec3(10.5, 2.0, 3.0));
 			CHECK(crossed.BoxMin == start.BoxMin + glm::dvec3(10.0, 0.0, 0.0));
-			// Walking down the fall's frame far enough moves the occlusion face.
+			// Walking into another cell moves the occlusion face with the box.
 			const WeatherFrame walked = MakeWeatherFrame(rain, wind, glm::dvec3(1.0, 2.0, 40.0));
 			CHECK(walked.OcclusionCell != start.OcclusionCell);
 			CHECK(walked.OcclusionViewProjection != start.OcclusionViewProjection);
@@ -57,6 +57,38 @@ namespace Engine {
 			// Higher toward the sky is nearer the top.
 			const glm::dvec4 above = start.OcclusionViewProjection * glm::dvec4(glm::dvec3(1.0, 2.0, 3.0) - start.FallDirection * 5.0, 1.0);
 			CHECK(above.z > clip.z);
+
+			// The W61.2 review's finding 2: the face follows the drops' box and holds all of it whatever the slant. Straight down,
+			// 20 and 45 degrees along X and along the diagonal, over cameras across a cell: every corner of the box maps inside the
+			// face's clip box.
+			for (const float degrees : { 0.0f, 20.0f, 45.0f })
+			{
+				for (const glm::vec3 direction : { glm::vec3(1.0f, 0.0f, 0.0f), glm::vec3(1.0f, 0.0f, 1.0f), glm::vec3(-1.0f, 0.0f, 0.5f) })
+				{
+					const RenderWind slanting{ .Enabled = degrees > 0.0f,
+						.Direction = direction,
+						.Strength = rain.FallSpeed * std::tan(glm::radians(degrees)) };
+					for (const double offset : { 0.0, 2.5, 4.99, 7.5 })
+					{
+						const glm::dvec3 camera(offset, 3.0 + offset, -offset);
+						const WeatherFrame frame = MakeWeatherFrame(rain, slanting, camera);
+						CHECK(frame.OcclusionCell == frame.BoxCell);
+						for (uint32_t corner = 0; corner < 8; ++corner)
+						{
+							CAPTURE(degrees);
+							CAPTURE(offset);
+							CAPTURE(corner);
+							const glm::dvec3 point = frame.BoxMin
+								+ glm::dvec3((corner & 1) != 0 ? 2.0 : 0.0, (corner & 2) != 0 ? 2.0 : 0.0, (corner & 4) != 0 ? 2.0 : 0.0) * static_cast<double>(rain.Area);
+							const glm::dvec4 cornerClip = frame.OcclusionViewProjection * glm::dvec4(point, 1.0);
+							CHECK(std::abs(cornerClip.x) <= 1.0);
+							CHECK(std::abs(cornerClip.y) <= 1.0);
+							CHECK(cornerClip.z >= 0.0);
+							CHECK(cornerClip.z <= 1.0);
+						}
+					}
+				}
+			}
 		}
 
 		// Decision 3D: the fall leans toward the steady wind by its speed over the fall speed (no gusts), at most 45 degrees.

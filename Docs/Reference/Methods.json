@@ -37896,6 +37896,12 @@
 								"type": "integer",
 								"minimum": 0,
 								"maximum": 4294967295
+							},
+							"litParticles": {
+								"description": "Particles the view's Particles row drew lit: those of emitters whose ParticleLook has Lighting Lit, shaded at their quads' corners by the view's lights and ambient; 0 without one.",
+								"type": "integer",
+								"minimum": 0,
+								"maximum": 4294967295
 							}
 						},
 						"additionalProperties": false

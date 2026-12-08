@@ -18,7 +18,7 @@ namespace Engine {
 	// the Water program declares it unread. Every time the shader reads is a phase the CPU folds in double precision, so a
 	// long session keeps float precision:
 	//   - OcclusionViewProjection: world to the occlusion map's clip space (orthographic, looking along FallDirection over a
-	//     box of side 3 x Area centred on the camera's position snapped to a grid of Area / 2 in the fall direction's frame);
+	//     box of half side 1.75 x Area about the drops' box's centre in the fall direction's frame, holding the whole box);
 	//     OcclusionInverseViewProjection: its inverse, which places a splash on the map's top;
 	//   - FallDirection: the unit fall direction (-Y slanted by the steady wind, at most 45 degrees); FallSpeed in m/s;
 	//   - BoxMin: the camera's position less Area on every axis (the drops' box, world metres); Area its half side;

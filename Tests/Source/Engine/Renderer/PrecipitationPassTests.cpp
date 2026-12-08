@@ -5,6 +5,7 @@
 #include "Engine/Asset/MaterialData.h"
 #include "Engine/Graphics/GraphicsDevice.h"
 #include "Engine/Graphics/Image.h"
+#include "Engine/Graphics/Readback.h"
 #include "Engine/Renderer/Private/SceneRendererIntegrationFixture.h"
 #include "Engine/Renderer/ProbeCapture.h"
 #include "Engine/Renderer/RenderSnapshot.h"
@@ -15,11 +16,14 @@
 #include "Support/TextureCreationFails.h"
 
 #include <glm/gtc/matrix_transform.hpp>
+#include <glm/gtc/packing.hpp>
 
 #include <algorithm>
 #include <cstddef>
 #include <cstdint>
+#include <cstring>
 #include <limits>
+#include <vector>
 
 // The Precipitation pass (M61, Docs/Decisions/0082-m61-weather.md decision 3D; Renderer/PrecipitationPass.h): a view's rain or
 // snow round the camera over its precipitation occlusion map (ShadowPass's PrecipitationOcclusion row), its splashes on the
@@ -132,6 +136,65 @@ namespace Engine {
 			return sum;
 		}
 
+		// The renderer's SceneVelocity, a motion per scene pixel in row-major order.
+		std::vector<glm::vec2> ReadVelocity(GraphicsDevice& device, SceneRenderer& renderer)
+		{
+			nvrhi::ITexture* texture = renderer.GetSceneVelocityTexture();
+			REQUIRE(texture != nullptr);
+			Readback readback(device);
+			const Result<Image> image = readback.ReadTexture(*texture);
+			REQUIRE_MESSAGE(image.has_value(), image.error().ToString());
+			std::vector<uint16_t> halves(image->Pixels.size() / sizeof(uint16_t));
+			std::memcpy(halves.data(), image->Pixels.data(), halves.size() * sizeof(uint16_t));
+			std::vector<glm::vec2> motion;
+			for (size_t index = 0; index + 1 < halves.size(); index += 2)
+				motion.emplace_back(glm::unpackHalf1x16(halves[index]), glm::unpackHalf1x16(halves[index + 1]));
+			return motion;
+		}
+
+		// The pixels where `a` and `b` differ.
+		std::vector<glm::uvec2> DifferingPixels(const Image& a, const Image& b)
+		{
+			std::vector<glm::uvec2> pixels;
+			for (uint32_t y = 0; y < Size; ++y)
+			{
+				for (uint32_t x = 0; x < Size; ++x)
+				{
+					for (size_t channel = 0; channel < 4; ++channel)
+					{
+						if (Test::SceneRendererIntegrationFixture::Channel(a, x, y, channel) != Test::SceneRendererIntegrationFixture::Channel(b, x, y, channel))
+						{
+							pixels.emplace_back(x, y);
+							break;
+						}
+					}
+				}
+			}
+			return pixels;
+		}
+
+		// The screen rectangle of world box [low, high] seen by `viewProjection`, widened by `margin` pixels.
+		std::pair<glm::vec2, glm::vec2> ProjectBox(const glm::mat4& viewProjection, const glm::vec3& low, const glm::vec3& high, float margin)
+		{
+			glm::vec2 first(std::numeric_limits<float>::max());
+			glm::vec2 last(std::numeric_limits<float>::lowest());
+			for (uint32_t corner = 0; corner < 8; ++corner)
+			{
+				const glm::vec3 point((corner & 1) != 0 ? high.x : low.x, (corner & 2) != 0 ? high.y : low.y, (corner & 4) != 0 ? high.z : low.z);
+				const glm::vec4 clip = viewProjection * glm::vec4(point, 1.0f);
+				const glm::vec2 pixel((clip.x / clip.w * 0.5f + 0.5f) * Size, (0.5f - clip.y / clip.w * 0.5f) * Size);
+				first = glm::min(first, pixel);
+				last = glm::max(last, pixel);
+			}
+			return { first - margin, last + margin };
+		}
+
+		bool IsInside(const glm::uvec2& pixel, const std::pair<glm::vec2, glm::vec2>& rectangle)
+		{
+			const glm::vec2 centre(static_cast<float>(pixel.x) + 0.5f, static_cast<float>(pixel.y) + 0.5f);
+			return !glm::any(glm::lessThan(centre, rectangle.first)) && !glm::any(glm::greaterThan(centre, rectangle.second));
+		}
+
 		// Whether `a` and `b` hold the same bytes in rows [y0, y1).
 		bool RowsEqual(const Image& a, const Image& b, uint32_t y0, uint32_t y1)
 		{
@@ -221,6 +284,55 @@ namespace Engine {
 				}
 				CHECK(changed > 0);
 				CHECK(outside == 0);
+
+				// The W61.2 review's finding 1: the splashes spread over the drops' box. The rain's box is about a camera at (0, 6, 0)
+				// (CameraData::Position), seen from far above (the view's own matrix); a 30 m roof under the whole box takes every
+				// splash, which lands inside the box's footprint and in each of its quarters.
+				RenderSnapshot spread = MakeView(fixture, glm::vec3(0.0f, 24.0f, 12.0f), glm::vec3(0.0f, 2.5f, 0.0f));
+				spread.Camera.Position = glm::vec3(0.0f, 6.0f, 0.0f);
+				spread.Meshes.push_back(MakeRoof(glm::vec3(0.0f, 2.5f, 0.0f), 30.0f));
+				spread.Weather = MakeRain();
+				spread.Weather.SplashSize = 1.0f;
+				spread.Weather.Splashes = false;
+				const Image spreadWithout = fixture.Render(spread);
+				spread.Weather.Splashes = true;
+				const Image spreadWith = fixture.Render(spread);
+				const WeatherFrame frame = MakeWeatherFrame(spread.Weather, spread.Wind, glm::dvec3(spread.Camera.Position));
+				const glm::vec3 boxLow(frame.BoxMin);
+				const float side = 2.0f * spread.Weather.Area;
+				const glm::mat4 spreadViewProjection = spread.Camera.Projection * spread.Camera.View;
+				const float crown = spread.Weather.SplashSize;
+				const auto footprint = ProjectBox(spreadViewProjection, glm::vec3(boxLow.x - crown, 2.5f, boxLow.z - crown),
+					glm::vec3(boxLow.x + side + crown, 2.5f + crown, boxLow.z + side + crown), 2.0f);
+				const std::vector<glm::uvec2> splashed = DifferingPixels(spreadWith, spreadWithout);
+				CHECK(splashed.size() > 100);
+				CHECK(std::ranges::all_of(splashed, [&footprint](const glm::uvec2& pixel)
+				{
+					return IsInside(pixel, footprint);
+				}));
+				for (uint32_t quarter = 0; quarter < 4; ++quarter)
+				{
+					CAPTURE(quarter);
+					const glm::vec3 corner(boxLow.x + 0.5f * side * static_cast<float>(quarter & 1), 2.5f, boxLow.z + 0.5f * side * static_cast<float>(quarter >> 1));
+					const auto rectangle = ProjectBox(spreadViewProjection, corner + glm::vec3(1.0f, 0.0f, 1.0f),
+						corner + glm::vec3(0.5f * side - 1.0f, 0.0f, 0.5f * side - 1.0f), 0.0f);
+					CHECK(std::ranges::any_of(splashed, [&rectangle](const glm::uvec2& pixel)
+					{
+						return IsInside(pixel, rectangle);
+					}));
+				}
+
+				// The W61.2 review's finding 3: under the sea no splash lands on the seabed (correction 8): a camera under an
+				// Ocean whose base is 2 m above the floor sees the same bytes with and without splashes.
+				RenderSnapshot underwater = MakeView(fixture, glm::vec3(0.0f, 1.0f, 3.0f), glm::vec3(0.0f, 0.0f, -2.0f));
+				underwater.Meshes.push_back(MakeRoof(glm::vec3(0.0f), 30.0f));
+				underwater.Waters.push_back(WaterItem{ .World = glm::translate(glm::mat4(1.0f), glm::vec3(0.0f, 2.0f, 0.0f)), .Entity = UUID(64) });
+				underwater.Weather = MakeRain();
+				underwater.Weather.SplashSize = 0.5f;
+				underwater.Weather.Splashes = false;
+				const Image seabed = fixture.Render(underwater);
+				underwater.Weather.Splashes = true;
+				CHECK(DifferingPixels(fixture.Render(underwater), seabed).empty());
 			}
 			device.RunGarbageCollection();
 		}
@@ -330,6 +442,27 @@ namespace Engine {
 				CHECK(render(3.2) > 0);
 				CHECK(render(3.6) == 0);
 
+				// The W61.2 review's finding 5 (b): the face draws its casters unswayed. A sloped roof of a swaying material, its
+				// vertices up to 1 m above its origin so the gusts bend it, wholly above the eye, over snow (whose flakes take no gust): two renders
+				// that each start a new history (the map redrawn) at two gust phases hide the same flakes under the roof, so the
+				// rows below the eye's level, which see the space under it and not the roof, are the same bytes.
+				RenderSnapshot calm = MakeView(fixture, glm::vec3(0.0f, 1.0f, 0.0f), glm::vec3(0.0f, 1.0f, -5.0f));
+				calm.Weather = MakeRain();
+				calm.Weather.Precipitation = RenderPrecipitation::Snow;
+				calm.Weather.DropWidth = 0.05f;
+				calm.Wind = RenderWind{ .Enabled = true, .Strength = 2.0f, .GustStrength = 6.0f, .GustFrequency = 0.5f, .Turbulence = 0.0f };
+				MeshDrawItem sloped = MakeRoof(glm::vec3(0.0f, 2.8f, -3.0f), 2.0f, WindMaterialHandle);
+				sloped.World = glm::translate(glm::mat4(1.0f), glm::vec3(0.0f, 2.8f, -3.0f))
+					* glm::rotate(glm::mat4(1.0f), glm::radians(-60.0f), glm::vec3(1.0f, 0.0f, 0.0f)) * glm::scale(glm::mat4(1.0f), glm::vec3(2.0f, 2.0f, 1.0f));
+				calm.Meshes = { sloped };
+				calm.Wind.Time = 1.0;
+				const Image firstPhase = fixture.Render(calm);
+				CHECK(GetRowDraws(fixture, "PrecipitationOcclusion") > 0);
+				calm.Wind.Time = 2.3;
+				const Image secondPhase = fixture.Render(calm);
+				CHECK(GetRowDraws(fixture, "PrecipitationOcclusion") > 0);
+				CHECK(RowsEqual(firstPhase, secondPhase, 70, Size));
+
 				// The terrain alone, without CastShadows.
 				view.Meshes.clear();
 				view.Terrains.push_back(MakeTerrain(-1.0f));
@@ -372,6 +505,45 @@ namespace Engine {
 				CHECK(editAgain.Pixels == edit.Pixels);
 				view.Weather.Time = 0.1;
 				CHECK(fixture.Render(view).Pixels != edit.Pixels);
+
+				// The W61.2 review's finding 5 (a): under TAA the drops write their motion (PrecipitationVelocity, the row's third
+				// draw): a render continuing the history 0.1 s later moves the drops down the screen, where the dry scene's
+				// motion is zero.
+				RenderSnapshot taa = view;
+				taa.Post.AntiAliasing = RenderAntiAliasing::Taa;
+				taa.Weather.Splashes = false;
+				const auto renderTaa = [&fixture, &device](RenderSnapshot& snapshot, double time)
+				{
+					snapshot.Camera.PreviousViewProjection.reset();
+					snapshot.Weather.Time = time;
+					fixture.Submit(snapshot);
+					snapshot.Camera.PreviousViewProjection = snapshot.Camera.Projection * snapshot.Camera.View;
+					snapshot.Weather.Time = time + 0.1;
+					snapshot.FrameIndex += 1;
+					fixture.Submit(snapshot);
+					return ReadVelocity(device, fixture.Renderer());
+				};
+				const std::vector<glm::vec2> wetMotion = renderTaa(taa, 2.0);
+				CHECK(GetRowDraws(fixture, "Precipitation") == 2);
+				RenderSnapshot dryTaa = taa;
+				dryTaa.Weather = {};
+				const std::vector<glm::vec2> dryMotion = renderTaa(dryTaa, 2.0);
+				REQUIRE(wetMotion.size() == dryMotion.size());
+				uint32_t falling = 0;
+				uint32_t rising = 0;
+				for (size_t index = 0; index < wetMotion.size(); ++index)
+				{
+					if (wetMotion[index] == dryMotion[index])
+						continue;
+					CHECK(dryMotion[index] == glm::vec2(0.0f));
+					// Screen Y grows downward: a falling drop moved toward larger Y since the previous render.
+					if (wetMotion[index].y > 0.5f)
+						++falling;
+					else if (wetMotion[index].y < -0.5f)
+						++rising;
+				}
+				CHECK(falling > 0);
+				CHECK(rising == 0);
 			}
 			device.RunGarbageCollection();
 		}

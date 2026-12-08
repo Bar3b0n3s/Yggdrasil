@@ -12,10 +12,11 @@
 //     map), or below the view's Ocean's base. Rain: a streak of DropLength by DropWidth along its velocity (the fall, tilted
 //     by the wind's gust at the drop: Common/Wind.slang's along speed less the steady Strength) facing the camera; Snow: a
 //     camera-facing disc of DropWidth swaying about its line (WeatherSnowSwayFrequency, its own phase).
-//   - A splash (Rain with Splashes): slot i's position hashed from (Seed, i, its cycle) in the occlusion map's central two
-//     thirds (the drops' box), its point the map's top there (OcclusionInverseViewProjection of the texel's depth); none where
-//     the map is empty (depth 0) or without it. A crown of SplashSize standing on the point, facing the camera, growing and
-//     fading over its slot of WeatherSplashSlotSeconds, offset by its own phase.
+//   - A splash (Rain with Splashes): slot i's point hashed from (Seed, i, its cycle) over the drops' box's horizontal extent
+//     at its mid-height (world-anchored as the drops are), its fall line's texel of the occlusion map, its point the map's top
+//     there (OcclusionInverseViewProjection of the texel's depth); none where the map is empty (depth 0), without it, or
+//     below the view's Ocean's base (correction 8: rain on the sea makes no splash). A crown of SplashSize standing on the
+//     point, facing the camera, growing and fading over its slot of WeatherSplashSlotSeconds, offset by its own phase.
 //   - Lit at each corner through Common/ParticleLighting.slang with a fixed anisotropy (Rain 0.6, Snow 0.2), times Color's
 //     RGB, its alpha Color's times the shape's; fogged per fragment as an Alpha particle (Common/Fog.slang).
 //   - PSVelocity: the drop's motion from its previous position (less PreviousFallDelta, the snow's sway at
@@ -88,7 +89,7 @@ static const float RainAnisotropy = 0.6;
 static const float SnowAnisotropy = 0.2;
 // The snow's sway about its line, metres.
 static const float SnowSwayAmplitude = 0.15;
-// The corners of a quad, in [-1, 1]^2: SV_VertexID 0 to 3 (the index buffer's two triangles 0, 1, 2 and 2, 1, 3).
+// The corners of a quad, in [-1, 1]^2: SV_VulkanVertexID 0 to 3 (the index buffer's two triangles 0, 1, 2 and 2, 1, 3).
 static const float2 Corners[4] = { float2(-1.0, -1.0), float2(1.0, -1.0), float2(-1.0, 1.0), float2(1.0, 1.0) };
 // Where a hidden instance's corners go: one point outside the clip volume, so its triangles cover nothing.
 static const float4 HiddenPosition = float4(2.0, 2.0, 2.0, 1.0);
@@ -225,18 +226,30 @@ VertexOutput SplashVertex(uint index, float2 corner)
 	const uint cycle = Weather.SplashCycle + (phase >= 1.0 ? 1u : 0u);
 	const float age = frac(phase);
 	const uint hash = HashUint(slot ^ HashUint(cycle));
-	// The map's central two thirds: the drops' box (the map's side is 3 Area, the box's 2 Area).
-	const float2 uv = (float2(HashUnit(hash), HashUnit(HashUint(hash + 1u))) * 2.0 + 1.0) / 3.0;
+	// The W61.2 review's finding 1: a point of the drops' box (world-anchored, its horizontal extent at mid-height), whose
+	// fall line meets the map at its texel; the box lies inside the map at any slant (Renderer/Weather.h).
+	const float period = 2.0 * Weather.Area;
+	const float2 base = float2(HashUnit(hash), HashUnit(HashUint(hash + 1u))) * period;
+	const float2 anchored = base - float2(Weather.CameraFold.x, Weather.CameraFold.z);
+	const float2 wrapped = min(anchored - period * floor(anchored / period), float2(period * 0.99999994));
+	const float3 boxPoint = float3(Weather.BoxMin.x + wrapped.x, Weather.BoxMin.y + Weather.Area, Weather.BoxMin.z + wrapped.y);
+	const float4 boxClip = mul(Weather.OcclusionViewProjection, float4(boxPoint, 1.0));
+	const float2 uv = float2(boxClip.x * 0.5 + 0.5, 0.5 - boxClip.y * 0.5);
+	if (any(uv < 0.0) || any(uv >= 1.0))
+		return HiddenVertex();
 	uint width;
 	uint height;
 	PrecipitationOcclusion.GetDimensions(width, height);
-	const int2 texel = clamp(int2(uv * float2(width, height)), int2(0), int2(width, height) - 1);
+	const int2 texel = int2(uv * float2(width, height));
 	const float depth = PrecipitationOcclusion.Load(int3(texel, 0));
 	if (!(depth > 0.0))
 		return HiddenVertex();
 	const float2 texelUv = (float2(texel) + 0.5) / float2(width, height);
 	const float4 point = mul(Weather.OcclusionInverseViewProjection, float4(texelUv.x * 2.0 - 1.0, 1.0 - texelUv.y * 2.0, depth, 1.0));
 	const float3 ground = point.xyz / point.w;
+	// The W61.2 review's finding 3: as the drops, no splash below the view's Ocean's base (on the seabed under the sea).
+	if ((Weather.Flags & WeatherFlagOcean) != 0 && ground.y < Weather.OceanHeight)
+		return HiddenVertex();
 	const float size = Weather.SplashSize * (0.4 + 0.6 * age);
 	const float3 up = float3(0.0, 1.0, 0.0);
 	const float3 right = GetFacingRight(ground, up);

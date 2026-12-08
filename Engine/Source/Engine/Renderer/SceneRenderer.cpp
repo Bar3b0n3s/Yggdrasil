@@ -618,8 +618,9 @@ namespace Engine {
 		ENGINE_TRY_ASSIGN(created.Taa, TaaPass::Create(device, pipelines));
 		// M26 (C26.1, C-TERR; decision 22, stream T-C): its forward pipeline shares the mesh forward passes' set-0 layout.
 		ENGINE_TRY_ASSIGN(created.Terrain, TerrainPass::Create(device, pipelines, *created.Layouts.ForwardView));
-		// M33 (Docs/Decisions/0048-m33-particle-look.md decision 4): the particles' own program.
-		ENGINE_TRY_ASSIGN(created.Particles, ParticlePass::Create(device, pipelines));
+		// M33 (Docs/Decisions/0048-m33-particle-look.md decision 4): the particles' own program. M61
+		// (Docs/Decisions/0082-m61-weather.md decision 3C): its lit pipelines' set 0 is the mesh forward passes'.
+		ENGINE_TRY_ASSIGN(created.Particles, ParticlePass::Create(device, pipelines, *created.Layouts.ForwardView));
 		// M42 (Docs/Decisions/0059-m42-planar-reflections.md decision 3): the planar reflections' mip chain and the forward set's
 		// neutral black reflection.
 		ENGINE_TRY_ASSIGN(created.PlanarReflections, PlanarReflectionPass::Create(device, pipelines));
@@ -1695,6 +1696,7 @@ namespace Engine {
 		// M61 (Docs/Decisions/0082-m61-weather.md decision 3J; the phase 11 ledger: after M54's fields).
 		stats.PrecipitationDrops = frame.PrecipitationDrops;
 		stats.PrecipitationSplashes = frame.PrecipitationSplashes;
+		stats.LitParticles = frame.LitParticles;
 		for (const RenderPassStats& pass : stats.Passes)
 			if (pass.Name == "DirectionalShadows" || pass.Name == "SpotShadows" || pass.Name == "PointShadows")
 				stats.ShadowDraws += pass.DrawCalls;
@@ -3319,6 +3321,16 @@ namespace Engine {
 		if (!ParticlePlan.Quads.empty())
 		{
 			nvrhi::ICommandList& commandList = *frame.CommandList;
+			// M61 (Docs/Decisions/0082-m61-weather.md decision 3C): the view's forward set, which the lit runs bind as their set 0.
+			nvrhi::IBindingSet* forwardSet = nullptr;
+			if (std::ranges::any_of(ParticlePlan.Runs, &ParticlePassRun::Lit))
+			{
+				Result<nvrhi::IBindingSet*> set = GetViewForwardSet(frame);
+				if (set)
+					forwardSet = *set;
+				else
+					frame.KeepFirstError(std::unexpected(std::move(set).error()));
+			}
 			frame.Recording->BeginPass("Particles", &commandList);
 			RenderPassCounters counters;
 			const Result<uint32_t> drawn = Pipelines->Particles->Record(commandList, ParticleBindings,
@@ -3329,11 +3341,17 @@ namespace Engine {
 					.ViewConstants = ViewConstantsBuffer,
 					.Fog = FogConstantsBuffer,
 					.SceneDepth = Targets.SceneDepth,
-					.Sampler = frame.PixelArt ? QuadSampler::Point : QuadSampler::Linear },
+					.Sampler = frame.PixelArt ? QuadSampler::Point : QuadSampler::Linear,
+					.ForwardSet = forwardSet },
 				counters);
 			frame.Recording->EndPass(counters);
 			if (!drawn)
 				frame.KeepFirstError(std::unexpected(drawn.error()));
+			else if (forwardSet != nullptr)
+			{
+				for (const ParticlePassRun& run : ParticlePlan.Runs)
+					frame.LitParticles += run.Lit ? run.Count : 0U;
+			}
 		}
 		// An outsized render keeps no memory after it (as the Sprites stage's quad vectors, M21's milestone review).
 		if (ParticlePlan.Quads.capacity() > ParticlePass::MaxQuadsPerBatch)

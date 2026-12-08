@@ -93,6 +93,18 @@ namespace Engine {
 		return frame.PrecipitationOcclusion ? PrecipitationOcclusionTarget.Get() : Pipelines->EmptyAtlas.Get();
 	}
 
+	Result<nvrhi::IBindingSet*> SceneRenderer::State::GetViewForwardSet(const Detail::SceneRendererFrame& frame)
+	{
+		if (LightClusterConstantsBuffer == nullptr || LightClusterBuffer == nullptr || ProbeResources.Constants == nullptr)
+			return MakeError(ErrorCode::InvalidState, "the view's forward set has no light clusters or probe constants this render");
+		std::array<nvrhi::ITexture*, MaxPlanarReflectionsPerView> planarReflections{};
+		for (uint32_t slot = 0; slot < MaxPlanarReflectionsPerView; ++slot)
+			planarReflections[slot] = slot < frame.PlanarReflectionCount ? ReflectionSlots[slot].Color.Get() : Pipelines->EmptyPlanarReflection.Get();
+		const nvrhi::BindingSetDesc desc = MakeForwardSetDesc(frame, ViewConstantsBuffer, FogConstantsBuffer, LightBuffer, LightClusterConstantsBuffer,
+			LightClusterBuffer, frame.Occlusion, frame.LinearDepth, Targets.SceneNormals, planarReflections);
+		return ViewBindings.GetOrCreate(*Device, desc, *Pipelines->Layouts.ForwardView);
+	}
+
 	void SceneRenderer::State::RecordPrecipitation(Detail::SceneRendererFrame& frame)
 	{
 		const WeatherConstants& constants = frame.WeatherView;
@@ -105,13 +117,7 @@ namespace Engine {
 			frame.KeepFirstError(MakeError(ErrorCode::InvalidState, "the scene renderer's pipelines have no Precipitation pass; the precipitation is not drawn"));
 			return;
 		}
-		// The forward passes' set (RecordForwardStage's), from the view's cache.
-		std::array<nvrhi::ITexture*, MaxPlanarReflectionsPerView> planarReflections{};
-		for (uint32_t slot = 0; slot < MaxPlanarReflectionsPerView; ++slot)
-			planarReflections[slot] = slot < frame.PlanarReflectionCount ? ReflectionSlots[slot].Color.Get() : Pipelines->EmptyPlanarReflection.Get();
-		const nvrhi::BindingSetDesc desc = MakeForwardSetDesc(frame, ViewConstantsBuffer, FogConstantsBuffer, LightBuffer, LightClusterConstantsBuffer,
-			LightClusterBuffer, frame.Occlusion, frame.LinearDepth, Targets.SceneNormals, planarReflections);
-		auto set = ViewBindings.GetOrCreate(*Device, desc, *Pipelines->Layouts.ForwardView);
+		auto set = GetViewForwardSet(frame);
 		if (!set)
 		{
 			frame.KeepFirstError(std::unexpected(std::move(set).error()));

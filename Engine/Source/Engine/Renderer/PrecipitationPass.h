@@ -64,8 +64,8 @@ namespace Engine {
 		PrecipitationPass& operator=(const PrecipitationPass&) = delete;
 
 		// Creates the two pipelines (checked against their reflection) on `forwardViewLayout`, the mesh forward passes' set 0, and
-		// the index buffer. `device` is a documented back-reference that outlives the pass. Errors: those of PipelineFactory and
-		// the GraphicsDevice wrappers (Gpu: an out-of-memory creation, §8.14 item 7).
+		// the index buffer, uploaded through `device` (the pass keeps no reference to it). Errors: those of PipelineFactory and the
+		// GraphicsDevice wrappers (Gpu: an out-of-memory creation, §8.14 item 7).
 		[[nodiscard]] static Result<Scope<PrecipitationPass>> Create(GraphicsDevice& device, PipelineFactory& pipelines,
 			nvrhi::IBindingLayout& forwardViewLayout);
 

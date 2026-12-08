@@ -72,13 +72,14 @@ namespace Engine {
 		const glm::dvec3 back = -frame.FallDirection;
 		const glm::dvec3 right = glm::normalize(glm::cross(glm::dvec3(0.0, 0.0, 1.0), back));
 		const glm::dvec3 up = glm::cross(back, right);
-		const glm::dvec3 local(glm::dot(right, camera), glm::dot(up, camera), glm::dot(back, camera));
-		frame.OcclusionCell = Utils::FindCell(local, grid);
-		const glm::dvec3 centre = Utils::CellCentre(frame.OcclusionCell, grid);
-		// A box of side 3 Area across, and 4 Area deep, so a drop of the drops' box (within 1.25 Area of the centre along the fall)
-		// is always inside it; casters above its top pancake onto it.
-		const double extent = 1.5 * area;
-		const double depthHalf = 2.0 * area;
+		// The W61.2 review's finding 2: the face is centred on the drops' box's centre, so it moves exactly when the box moves,
+		// and its half side and half depth are 1.75 Area, above sqrt(3) Area, the longest the box's half diagonal projects on
+		// any axis: every drop lies inside it whatever the fall's slant. Casters above its top pancake onto it.
+		frame.OcclusionCell = frame.BoxCell;
+		const glm::dvec3 boxCentre = frame.BoxMin + glm::dvec3(area);
+		const glm::dvec3 centre(glm::dot(right, boxCentre), glm::dot(up, boxCentre), glm::dot(back, boxCentre));
+		const double extent = WeatherOcclusionHalfExtent * area;
+		const double depthHalf = WeatherOcclusionHalfExtent * area;
 		const double depthRange = 2.0 * depthHalf;
 		glm::dmat4 projection(0.0);
 		for (glm::length_t component = 0; component < 3; ++component)

@@ -374,7 +374,7 @@ The lead's review of W61.1 (`bin/Reviews/P11/M61-W1-review.md`): 1 major, 2 mino
 3. **Minor: the red gates.** The W61.1 record named gates 1, 1b, 2 and 7; they are 1, 1b, 2 and 4 (gate 7 is a unit case and passes). Corrected above.
 4. **Nit:** `ParticleSimulation.h`'s step comment: without a ParticleWorld in the step's world, the positioned emits of the step's tick or later still wait; only without a step world at all does every one spawn.
 5. **Nit: the world time.** `ParticleSystem` now takes the session's fixed delta as a double (`explicit ParticleSystem(double fixedDelta, AssetManager* assets = nullptr)`, a reviewed change to the frozen header), steps with it as a float as before, and computes a step's world time `k * FixedDelta` in double as scripts, water sampling and the renderer do. The ParticleWorld digest `e292146dd0fe964e` does not move: its case drives `StepParticleEmitter` with its own times.
-6. **Nit:** the comments the edits left long or broken are re-wrapped (`WeatherComponent.h`, `SubScenes.h`, `RenderContextExtraction.h`, `ProjectValidatorTests.cpp`), and `ParticleSystem.cpp`'s two `Utils` blocks are one.
+6. **Nit:** the comments the edits left long or broken are re-wrapped (`WeatherComponent.h`, `SubScenes.h`, `RenderContextExtraction.h`, `ProjectValidatorTests.cpp`; the first three only in part at W61.2, finished by the W61.2 review's fix 7), and `ParticleSystem.cpp`'s two `Utils` blocks are one.
 7. **Nit:** `MakeValidationFixtures.py --check` is run with its log kept (`fixtures-check-w2.log`).
 
 ## The W61.2 record
@@ -490,12 +490,108 @@ W61.2, the occlusion face and the precipitation, on `milestone/m61`, in checkpoi
     SelectionOutline 1/255, ShadowsOrtho 5/255 on one pixel; phase 10's landing run, `P10/scratch/LAND10/final-golden.log`),
     the six editor-UI images included (the "Weather" row reaches none); `GenerateDocs.py --config Debug` (Methods.json) and
     `--check`; `Lint.py`; `Format.py --check`.
+  - **Departures the record first missed** (the W61.2 review's finding 10):
+    - **A second shared struct,** `PrecipitationDrawConstants` (`Shared/WeatherConstants.h`, the Precipitation program's push
+      constants, after `WeatherConstants` in `ShadersTests.cpp`'s list), beside decision 3's one (the ledger's `12b240fc`).
+    - **The occlusion map is kept across resizes,** not "released and recreated with the shadow targets" (decision 3D): it
+      does not depend on the view's size, and recreating it would only clear its cache; a device loss releases it.
+    - **The device-loss case moves to W61.3:** "Weather: a renderer drawing rain, wet surfaces and lit particles recovers from
+      a device loss with the same image" needs wetness and lit particles, so it lands with them.
+  - **The ledger** (the W61.2 review's finding 4): main's `12b240fc` records `PrepareWeather`'s call after M59's
+    `PrepareDecals` call, both after `PrepareUiMasks`; `PrecipitationVelocityFramebuffer` in `CreateTargets`; the occlusion
+    input in `PrepareTerrains` and `PrepareTerrainShadows`; the M61-only `SceneRendererWeather.cpp`; `PrecipitationDrawConstants`
+    after `WeatherConstants`; and `ParticleSystem(double)`; `5830bc8a` lists `SceneRendererRecovery.cpp` (M61's after `:132`
+    and `:142`). Both merged at `8476c4ba`.
+
+### The W61.2 review's fixes
+
+The lead's review of W61.2 (`bin/Reviews/P11/M61-W2-review.md`, of `ab7acf58` and `e044305f`): 1 major, 5 minor and 5 nits,
+all fixed in W61.3's checkpoint.
+1. **Major: the splashes fell off the drops' box** (`(h x 2 + 1) / 3` is [1/3, 1), not the central two thirds). A splash slot
+   now hashes a point of the drops' box's horizontal extent at its mid-height, world-anchored as the drops are
+   (`BoxMin + wrap(base - CameraFold)`), and takes the map's texel of its fall line, so it lands in the box at any slant.
+   "Precipitation: no drop draws under a roof, and splashes sit on its top" also renders the rain's box from far above (the
+   camera's `Position` the box's, its view matrix elsewhere) over a roof under all of it: every splash lies inside the box's
+   footprint and each of its quarters gets some. Without the fix the case fails.
+2. **Minor: the face did not hold the box under a wind.** `MakeWeatherFrame` centres the face on the drops' box's centre
+   (`OcclusionCell` is now the box's cell, so the face moves exactly when the box does) with a half side and half depth of
+   `WeatherOcclusionHalfExtent` 1.75 Area, above sqrt(3) Area; "Weather: the drops' box and the occlusion face move only when
+   the camera crosses a cell" checks every corner of the box inside the face for straight-down, 20 and 45 degree falls along
+   X, the diagonal and another direction over cameras across a cell (it fails with the W61.2 face).
+3. **Minor: splashes on the seabed.** `SplashVertex` hides a splash below the view's Ocean's base, as the drops; the roof case
+   renders a camera under an Ocean 2 m above the floor: the same bytes with and without splashes (it fails without the
+   check).
+4. **Minor: the ledger.** Main's `12b240fc` and `5830bc8a`, merged (above).
+5. **Minor: test gaps.** (a) "Precipitation: two captures at one time are byte-identical, and an edit scene draws its drops at
+   time 0" renders under TAA continuing the history: the drops write a motion down the screen where the dry scene's is zero,
+   none up. (b) "Precipitation: a still scene keeps the occlusion map, and a moved caster redraws it" renders a sloped roof of
+   a swaying material over snow at two gust phases, each with a new history (the map redrawn): the rows under it are the same
+   bytes.
+6. **Minor: the Local bounce's velocity transform.** "ParticleSimulation: a Local emitter's particles meet the ground in world
+   space, the bounce taken back into its space" adds a dropper turned 30 degrees about Z and scaled by 2: its particle sits at
+   the world contact and its world velocity is the reflection (Bounce 0.5 along +Y, 0.8 across) of the incoming one (it fails
+   with the velocity not carried into world space).
+7. **Nit: the re-wrap,** finished: `WeatherComponent.h`, `SubScenes.h`, `RenderContextExtraction.h` and `SceneRendererState.h`.
+8. **Nit:** `PrecipitationPass::State::Device` removed (`Create`'s comment says the device only uploads the indices), and the
+   shader's comment says `SV_VulkanVertexID`.
+9. **Nit: the Format log.** `Format.py --check` runs on the checkpoint's final code with its log kept.
+10. **Nit: the record's departures,** added above, and item 6 of the W61.1 review's fixes corrected.
+11. **Nit: the world time's regression test,** "ParticleSystem: a ParticleWorld's step reads the waters at the session's world
+    time in double": a dropper bouncing on a waved Ocean an hour into a session (tick 216,000) hashes as a reference stepped at
+    the double times and not as one stepped at the float delta's (it fails with the float delta).
+
+## The W61.3 record
+
+W61.3, wetness and lit particles, on `milestone/m61` (the builder, 2026-12-07).
+
+- **Wetness** (decision 3E, exact; `Resources/Shaders/Common/Wetness.slang`): `ApplyWetness(baseColor, perceptualRoughness,
+  metallic, geometricNormal, worldPosition)`, a uniform branch on `WeatherFlagEnabled` and `Wetness` above 0, then a branch on
+  the facing: e = Wetness x smoothstep(0.3, 0.8, the geometric normal's y) x the occlusion verdict (1 without
+  `WeatherFlagOcclusion` or outside the map; else the 2 x 2 texels round the point, each 1 unless its depth lies above the
+  point's by more than `OcclusionBias`, bilinearly weighted); the base colour times 1 - 0.5 e (1 - Metallic)
+  PerceptualRoughness and the perceptual roughness min(r, lerp(r, `WetRoughness` 0.1, e)). The constants are decision 3E's,
+  untuned. `Scene.slang` calls it at `EvaluateSurface`'s end for an Opaque or Mask material (a Blend one stays dry), so the
+  prepass, the forward pass and picking share it (`PSOverdraw` does not call `EvaluateSurface`, so the overdraw layout keeps
+  no b10 or t28); `Terrain.slang` at its `EvaluateSurface`'s end, for both the four- and the eight-layer surfaces. Without a
+  Weather, or at Wetness 0, the function returns before any arithmetic: every existing golden stays byte-identical.
+- **Lit particles** (decision 3C, exact): `Particles.slang`'s `PARTICLE_LIT` permutation (`Shaders.json`) declares the forward
+  view set whole as set 0 (b10 and t28 among the unread) and the texture, sampler and SceneDepth as set 1, with the push
+  constants `ParticleLitConstants` (`Shared/ParticleVertex.h`, 16 bytes: `Anisotropy` and padding); `VSLit` is `VSMain`
+  with the vertex colour times `ShadeParticleLight` (W61.2's `Common/ParticleLighting.slang`) at the corner, the unlit
+  permutation's `VSLit` being `VSMain`. `ParticlePass`: `PipelineCount` 5 (`ParticlesAlphaLit` 3, `ParticlesAdditiveLit` 4,
+  the unlit pipelines taking `PARTICLE_LIT` 0), `Create` taking the forward view layout, `ParticlePassRun::Lit` and
+  `Anisotropy` (the emitter's, clamped to +-0.9 and 0 when not finite), `ParticlePassInputs::ForwardSet` (null draws the lit
+  runs unlit), batches split where the lighting or the anisotropy changes, the anisotropy pushed before each lit draw; the
+  motion of a lit run is drawn with `ParticlesVelocity` as an unlit run's. `SceneRenderer::State::GetViewForwardSet` (the
+  forward stage's set from the view's cache) serves the Precipitation pass and the main view's particles; a mirror view's
+  particles light with the mirror's forward set.
+- **Stats:** `RenderStats::LitParticles` after `PrecipitationSplashes` (the particles of the Lit runs the row drew),
+  `stats.get`'s `litParticles`, and the Stats panel's "Weather" row "N drops / N splashes / N lit particles" (its W61.2 test
+  renamed in place: "StatsPanel: a displayed view shows its weather's drops, splashes and lit particles after its terrain").
+- **Declarations:** `Particles` 5: 103 pipelines on the branch; the totals' cases amended in place.
+- **Tests:** "ParticlePass: a Lit emitter's quads run apart from an Unlit one's" (CPU); "Particles: a lit particle takes its
+  lights' colour through its phase, and with no light only the ambient" and "Particles: a lit particle in a cascade's shadow
+  is darker than one in the sun" (`ParticlePassTests.cpp`); "Wetness: a wet surface under the open sky darkens and glosses,
+  and one under a roof or facing down stays dry", "Wetness: a terrain under the open sky wets like a mesh, and SceneRoughness
+  carries the wet roughness", "Wetness: without a Weather, or at Wetness 0, a view draws the same bytes as before" and
+  "Weather: a renderer drawing rain, wet surfaces and lit particles recovers from a device loss with the same image"
+  (`WetnessTests.cpp`); "StatsGet: the view summary reports precipitation drops, splashes and lit particles, and the session
+  its particle collisions" (a non-zero `particleCollisions` in play, the lead's rule, 0 once play stops);
+  `ParticleLitConstants` in the shared structs.
+- **Runs** (logs in `bin/Reviews/P11/scratch/M61-builder/`), with the W61.2 review's fixes: Debug and Release builds; the
+  fixes' regression cases on a deliberately broken tree (`unit-broken.log`, `unit-float.log`: the face's box check, the
+  turned Local bounce and the world-time case fail; `gpu-broken.log`: the splash spread and the seabed fail) and on the fixed
+  one (`unit-w3d.log`); the unfiltered Debug unit suite (sharded, `--test-timeout-scale 3`, `unit-w3-full.log`): every case
+  passed but the world-time case, whose reference missed the system's first step (a test fix), rerun alone after it; the gpu
+  groups Wetness, Particles, Weather, Precipitation, Pipelines, terrain SceneRenderer and RenderPassDeclarations at Vulkan 1.4
+  and 1.3 (`gpu-w3b.log`, 36 cases each); every golden in Release (`golden-w3.log`); `GenerateDocs.py --config Debug`
+  (Methods.json's `litParticles`) and `--check`; `Lint.py`; `Format.py --check` (`format-w3.log`).
 
 ## Before milestone completion
 
 - [x] W61.1 committed; [ ] the lead's review pass taken and every finding fixed.
-- [x] W61.2 committed; [ ] the lead's review pass taken and every finding fixed.
-- [ ] W61.3 committed; [ ] the lead's review pass taken and every finding fixed.
+- [x] W61.2 committed; [x] the lead's review pass taken and every finding fixed.
+- [x] W61.3 committed; [ ] the lead's review pass taken and every finding fixed.
 - [ ] W61.4 committed; [ ] the lead's review pass taken and every finding fixed.
 - [ ] The landing: last in phase 11's batch (M62, M63, M60, M59, M61), right after M59, its adaptation over M59's hunks reviewed in the merge review; the last lander's duties done on the merged tree (`EngineVersionString` 0.12.0, FeatureTest regenerated with its three look scenes re-saved, the six editor-UI images rendered and reviewed, the pipeline totals' comments at 108, the references); the merge review's findings fixed, the Debug gpu bound measured, every golden byte-identical against main's build, `CI.py --require-clang-cl` green, main fast-forwarded and pushed.
 - [ ] Architecture, the Roadmap, the skills, the Backlog (§2, §6) and the generated references describe what landed.

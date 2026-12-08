@@ -21,6 +21,17 @@
 //     (the ParticlesVelocity pipeline, recorded with TAA). Fog changes no alpha, so it moves no motion.
 // Textures are sampled at their first mip level (no mips), as the QuadBatcher samples them, so a particle without a look
 // shades exactly as M26's quads did.
+// M61 (Docs/Decisions/0082-m61-weather.md decision 3C): the PARTICLE_LIT permutation, the ParticlesAlphaLit and
+// ParticlesAdditiveLit pipelines' (a ParticleLook with Lighting Lit). Its set 0 is the mesh forward passes' per-view set,
+// declared whole (the items it does not read included), so the pipelines take the forward view layout, and its set 1 the
+// particle's texture, sampler and SceneDepth; VSLit is VSMain with the vertex colour times the light at the corner
+// (Common/ParticleLighting.slang's ShadeParticleLight with the look's Anisotropy, the push constants' ParticleLitConstants).
+// PSColor and PSAdditive are unchanged, so a lit run differs from an unlit one only in its vertex colour; the unlit
+// permutation (PARTICLE_LIT 0) keeps today's set 0, and its VSLit is VSMain.
+
+#if !defined(PARTICLE_LIT)
+	#define PARTICLE_LIT 0
+#endif
 
 #include "Shared/FogConstants.h"
 #include "Shared/ParticleVertex.h"
@@ -28,12 +39,75 @@
 
 import Common.Motion;
 
+#if PARTICLE_LIT
+	#include "Shared/DrawConstants.h"
+	#include "Shared/EnvironmentConstants.h"
+	#include "Shared/InstanceRecord.h"
+	#include "Shared/LightClusterConstants.h"
+	#include "Shared/PlanarReflectionConstants.h"
+	#include "Shared/ProbeConstants.h"
+	#include "Shared/ShaderLight.h"
+	#include "Shared/ShadowConstants.h"
+	#include "Shared/WeatherConstants.h"
+	#include "Common/Shadows.slang"
+	#include "Common/Wind.slang"
+
+import Common.Brdf;
+import Common.Environment;
+import Common.Lighting;
+
+// Set 0: the mesh forward passes' per-view set (Renderer/Private/ForwardPipelines.h), declared whole.
+ConstantBuffer<ViewConstants> View : register(b0, space0);
+ConstantBuffer<ShadowConstants> Shadows : register(b1, space0);
+ConstantBuffer<EnvironmentConstants> Env : register(b2, space0);
+ConstantBuffer<LightClusterConstants> Clusters : register(b3, space0);
+StructuredBuffer<ShaderLight> Lights : register(t0, space0);
+Texture2DArray<float> ShadowMaps : register(t1, space0);
+Texture2D<float> ShadowAtlas : register(t2, space0);
+TextureCube<float4> EnvSpecular : register(t3, space0);             // unread
+Texture2D<float2> DfgLut : register(t5, space0);                    // unread
+Texture2D<float> AmbientOcclusion : register(t6, space0);           // unread
+Texture2D<float> LinearViewDepth : register(t8, space0);            // unread
+Texture2D<float2> SceneNormals : register(t9, space0);              // unread
+StructuredBuffer<InstanceRecord> Instances : register(t10, space0); // the mesh draws' records, unread
+StructuredBuffer<uint> LightClusterMasks : register(t11, space0);
+TextureCubeArray<float> PointShadowMaps : register(t12, space0);
+TextureCubeArray<float> PointShadowMapsHalf : register(t15, space0);
+ConstantBuffer<ProbeConstants> Probes : register(b4, space0);
+StructuredBuffer<float4> IrradianceProbes : register(t13, space0);
+TextureCubeArray<float4> ReflectionProbeCubes : register(t14, space0);
+Texture2D<float> DissolveNoise : register(t16, space0); // unread
+// The view's fog (FogConstants, Shared/FogConstants.h): Enabled 0 in a view without fog.
+ConstantBuffer<FogConstants> Fog : register(b5, space0);
+ConstantBuffer<PlanarReflectionConstants> PlanarReflection : register(b7, space0); // unread
+Texture2D<float4> PlanarReflections0 : register(t17, space0);                      // unread
+Texture2D<float4> PlanarReflections1 : register(t18, space0);                      // unread
+Texture2D<float4> PlanarReflections2 : register(t19, space0);                      // unread
+Texture2D<float4> PlanarReflections3 : register(t20, space0);                      // unread
+StructuredBuffer<InstanceRecord> StaticInstances : register(t21, space0);          // unread
+StructuredBuffer<InstanceIndex> InstanceIndices : register(t22, space0);           // unread
+ConstantBuffer<WeatherConstants> Weather : register(b10, space0);                  // unread
+Texture2D<float> PrecipitationOcclusion : register(t28, space0);                   // unread
+SamplerState LinearClamp : register(s0, space0);
+SamplerComparisonState ShadowCompare : register(s1, space0);
+SamplerState AnisoWrap : register(s2, space0); // unread
+[[vk::push_constant]] ConstantBuffer<ParticleLitConstants> LitParticle;
+
+// Set 1: the particle's texture, its sampler and SceneDepth.
+Texture2D<float4> ParticleTexture : register(t0, space1);
+SamplerState ParticleSampler : register(s0, space1);
+Texture2D<float> ParticleSceneDepth : register(t1, space1);
+
+	#include "Common/Probes.slang"
+	#include "Common/ParticleLighting.slang"
+#else
 ConstantBuffer<ViewConstants> View : register(b0, space0);
 Texture2D<float4> ParticleTexture : register(t0, space0);
 SamplerState ParticleSampler : register(s0, space0);
 Texture2D<float> ParticleSceneDepth : register(t1, space0);
 // The view's fog (FogConstants, Shared/FogConstants.h): Enabled 0 in a view without fog.
 ConstantBuffer<FogConstants> Fog : register(b1, space0);
+#endif
 
 #include "Common/ClipPlane.slang"
 #include "Common/Fog.slang"
@@ -74,6 +148,17 @@ VertexOutput VSMain(VertexInput input)
 	output.CurrentClip = output.Position;
 	output.PreviousClip = mul(View.PreviousViewProjection, float4(input.PreviousPosition, 1.0));
 	output.WorldPosition = input.Position;
+	return output;
+}
+
+// M61 (decision 3C): VSMain with, in the PARTICLE_LIT permutation, the vertex colour times the light at the corner.
+[shader("vertex")]
+VertexOutput VSLit(VertexInput input)
+{
+	VertexOutput output = VSMain(input);
+#if PARTICLE_LIT
+	output.Color.rgb *= ShadeParticleLight(input.Position, output.Position, LitParticle.Anisotropy);
+#endif
 	return output;
 }
 

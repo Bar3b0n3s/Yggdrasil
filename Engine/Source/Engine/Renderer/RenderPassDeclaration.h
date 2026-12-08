@@ -207,7 +207,8 @@ namespace Engine {
 	// TerrainShadow, row TerrainShadows, drawn into the Shadows and PointShadows targets): 99, over M58's 95.
 	// M61 (Docs/Decisions/0082-m61-weather.md decision 3F; ADR 0060's phase 11 ledger) adds PrecipitationOcclusion after
 	// TerrainShadows (no pipeline: the Shadows casters' and TerrainShadow; its row and target) and Precipitation after Particles
-	// (2, program Precipitation, its row): 101 on its branch.
+	// (2, program Precipitation, its row), and gives Particles 5 (ParticlesAlphaLit and ParticlesAdditiveLit, the Particles
+	// program's PARTICLE_LIT permutation): 103 on its branch.
 	inline constexpr std::array ScenePassDeclarations = std::to_array<RenderPassDeclaration>({
 		{ .Name = "Prepare", .Stage = RenderStage::Prepare, .StatsRows = Detail::PrepareRows },
 		// M52 (Docs/Decisions/0071-m52-camera-targets-and-render-layers.md decision 3F; ADR 0060's phase-9 ledger): the view's
@@ -311,7 +312,9 @@ namespace Engine {
 		// three pipelines of ParticlePass, ParticlesAlpha and ParticlesAdditive into SceneColor and ParticlesVelocity into
 		// SceneVelocity in a view with TAA, SceneDepth read as a texture; before M33 it drew with the QuadBatcher's Hdr and
 		// HdrAdditive pipelines and declared none.
-		{ .Name = "Particles", .Stage = RenderStage::Sprites, .PipelineCount = 3, .Programs = Detail::ParticlesPrograms, .StatsRows = Detail::ParticlesRows },
+		// M61 (Docs/Decisions/0082-m61-weather.md decision 3C): and ParticlesAlphaLit and ParticlesAdditiveLit, the lit looks'
+		// runs, on the mesh forward passes' set 0.
+		{ .Name = "Particles", .Stage = RenderStage::Sprites, .PipelineCount = 5, .Programs = Detail::ParticlesPrograms, .StatsRows = Detail::ParticlesRows },
 		// M61 (Docs/Decisions/0082-m61-weather.md decision 3D; ADR 0060's phase 11 ledger: after Particles): the view's rain or
 		// snow round the camera and the rain's splashes, two instanced draws into SceneColor with SceneDepth tested and not
 		// written (PrecipitationColor) and, in a view with TAA, the drops' motion into SceneVelocity (PrecipitationVelocity):

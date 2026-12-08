@@ -21,15 +21,19 @@ namespace Engine {
 	inline constexpr uint32_t PrecipitationOcclusionSize = 1024;
 	// The steepest the fall direction leans from straight down, as the tangent of its angle (45 degrees).
 	inline constexpr double MaxWeatherFallSlant = 1.0;
+	// The occlusion face's half side and half depth in Areas: above sqrt(3), so the drops' box (2 Area a side, centred on the
+	// face) lies inside it at any slant (the W61.2 review's finding 2).
+	inline constexpr double WeatherOcclusionHalfExtent = 1.75;
 
 	// One render's weather geometry (MakeWeatherFrame):
 	//   - FallDirection: unit, straight down slanted by the steady wind (ComputeWeatherFallDirection);
 	//   - BoxCell and BoxMin: the camera's cell on the world grid of Area / 2 and the drops' box's lowest corner, the cell's
 	//     centre less Area on every axis, so the box moves only when the camera crosses a cell;
-	//   - OcclusionCell and OcclusionViewProjection: the camera's cell on the grid of Area / 2 in the fall direction's frame
-	//     (its right, up and back axes), and the orthographic world-to-clip matrix of a box of side 3 x Area about that cell's
-	//     centre looking along FallDirection, depth 1 at its top (toward the sky) and 0 at its bottom, as the shadow cascades'
-	//     reverse depth; OcclusionTexelDepth is one texel's world size as depth.
+	//   - OcclusionCell and OcclusionViewProjection: the drops' box's cell (BoxCell), which the face follows, and the
+	//     orthographic world-to-clip matrix, in the fall direction's frame (its right, up and back axes), of a box of half side
+	//     and half depth WeatherOcclusionHalfExtent x Area about the drops' box's centre looking along FallDirection, depth 1
+	//     at its top (toward the sky) and 0 at its bottom, as the shadow cascades' reverse depth, so every drop of the box
+	//     lies inside it; OcclusionTexelDepth is one texel's world size as depth.
 	struct WeatherFrame
 	{
 		glm::dvec3 FallDirection = glm::dvec3(0.0, -1.0, 0.0);

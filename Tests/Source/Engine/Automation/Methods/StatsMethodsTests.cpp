@@ -81,6 +81,7 @@ namespace Engine {
 			// M61 (Docs/Decisions/0082-m61-weather.md decision 3J): the view's drops and splashes.
 			stats.PrecipitationDrops = 65536;
 			stats.PrecipitationSplashes = 4096;
+			stats.LitParticles = 12;
 			stats.Passes.push_back({ .Name = "Prepare", .CpuMilliseconds = 2.5, .GpuMilliseconds = 7.0, .GpuAvailable = false });
 			stats.Passes.push_back({ .Name = "Opaque",
 				.CpuMilliseconds = 1.5,
@@ -125,6 +126,7 @@ namespace Engine {
 			CHECK(summary.TerrainShadowDraws == 23);
 			CHECK(summary.PrecipitationDrops == 65536);
 			CHECK(summary.PrecipitationSplashes == 4096);
+			CHECK(summary.LitParticles == 12);
 			CHECK(summary.PlanarReflectionEntities == std::vector<std::string>{ UUID(0x2a).ToString(), UUID(0x17).ToString() });
 			CHECK(summary.StaticItems == 20000);
 			CHECK(summary.StaticCells == 64);
@@ -218,6 +220,37 @@ namespace Engine {
 			REQUIRE(stopped);
 			CHECK((*stopped)["scriptAvailable"] == Json(false));
 			CHECK((*stopped)["scriptHeapBytes"] == Json(0));
+		}
+
+		// M61 (Docs/Decisions/0082-m61-weather.md decision 3J): a view's precipitation drops, splashes and lit particles reach
+		// its summary, and the session's last Particles phase's contacts its particleCollisions: an emitter whose ParticleWorld
+		// plane lies above it kills each particle at its first step, so every phase counts contacts, and none once play stops.
+		TEST_CASE("StatsGet: the view summary reports precipitation drops, splashes and lit particles, and the session its particle collisions")
+		{
+			RenderStats stats;
+			stats.Available = true;
+			stats.PrecipitationDrops = 16384;
+			stats.PrecipitationSplashes = 1024;
+			stats.LitParticles = 37;
+			const auto summary = MakeStatsViewSummary("game", stats);
+			CHECK(summary.PrecipitationDrops == 16384);
+			CHECK(summary.PrecipitationSplashes == 1024);
+			CHECK(summary.LitParticles == 37);
+			const auto none = MakeStatsViewSummary("game", RenderStats{ .Available = true });
+			CHECK(none.PrecipitationDrops == 0);
+			CHECK(none.LitParticles == 0);
+
+			Test::AutomationFixture setup("StatsParticleCollisions");
+			REQUIRE(setup.Call("entity.create", Json{ { "name", "Spray" }, { "components", Json{ { "ParticleEmitter", Json{ { "Rate", 200 } } }, { "ParticleWorld", Json{ { "CollidePlane", true }, { "PlaneHeight", 5 }, { "CollideTerrain", false }, { "CollideWater", false } } } } } }));
+			REQUIRE(setup.Call("play.start", Json{ { "lockstep", true } }));
+			REQUIRE(setup.Call("play.step", Json{ { "ticks", 10 } }));
+			const auto playing = setup.Call("stats.get", Json::object());
+			REQUIRE(playing);
+			CHECK((*playing)["particleCollisions"] > Json(0));
+			REQUIRE(setup.Call("play.stop", Json::object()));
+			const auto stopped = setup.Call("stats.get", Json::object());
+			REQUIRE(stopped);
+			CHECK((*stopped)["particleCollisions"] == Json(0));
 		}
 
 		// M21's milestone review: bodies counts both physics worlds of the play session (the soak's no-growth rule reads it).

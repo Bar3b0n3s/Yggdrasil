@@ -141,6 +141,7 @@ namespace Engine {
 		result.TerrainShadowDraws = stats.TerrainShadowDraws;
 		result.PrecipitationDrops = stats.PrecipitationDrops; // M61 (decision 3J)
 		result.PrecipitationSplashes = stats.PrecipitationSplashes;
+		result.LitParticles = stats.LitParticles;
 		for (const RenderPassStats& pass : stats.Passes)
 		{
 			const bool available = stats.GpuAvailable && pass.GpuAvailable;
@@ -306,7 +307,10 @@ namespace Engine {
 				"draws none (mirror and texture views, probe captures, the data views).")
 			.Field("precipitationSplashes", &StatsViewSummary::PrecipitationSplashes,
 				"Splash slots the view's Precipitation row drew: round(Rate x 4,096) of a Rain Weather with Splashes, those over no "
-				"surface of the occlusion map included (they draw nothing); 0 otherwise.");
+				"surface of the occlusion map included (they draw nothing); 0 otherwise.")
+			.Field("litParticles", &StatsViewSummary::LitParticles,
+				"Particles the view's Particles row drew lit: those of emitters whose ParticleLook has Lighting Lit, shaded at their quads' "
+				"corners by the view's lights and ambient; 0 without one.");
 		registry.Struct<StatsGetResult>("StatsGetResult", "A nonblocking copy of host observations; unavailable services are identified explicitly.")
 			.Field("fps", &StatsGetResult::Fps, "Approximate observed host frames per second.")
 			.Field("cpuMilliseconds", &StatsGetResult::CpuMilliseconds, "Approximate observed host CPU frame time in milliseconds.")
