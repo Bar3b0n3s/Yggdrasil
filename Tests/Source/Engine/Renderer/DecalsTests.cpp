@@ -14,7 +14,9 @@
 #include "Engine/Renderer/Private/SceneRendererIntegrationFixture.h"
 #include "Engine/Renderer/ProbeCapture.h"
 #include "Engine/Renderer/RenderSnapshot.h"
+#include "Engine/Renderer/RenderStaticSet.h"
 #include "Engine/Renderer/RenderStats.h"
+#include "Support/BindingSetCreationFails.h"
 #include "Support/DeviceLossTest.h"
 #include "Support/ExpectLog.h"
 #include "Support/HeadlessGpuFixture.h"
@@ -162,6 +164,52 @@ namespace Engine {
 			return differences;
 		}
 
+		// The terrain cases' view: an orthographic camera 16 m across looking down at (16, 0, 16), 4 pixels a metre, +X to the
+		// right and -Z up the image, over a flat 32 m terrain of one green layer (its heightfield published here); the fixture's
+		// quad, at z = -3, is outside it.
+		RenderSnapshot MakeTerrainSnapshot(Test::SceneRendererIntegrationFixture& fixture, RenderDebugView view, uint64_t frame)
+		{
+			fixture.Assets().Publish(HeightfieldHandle, CreateRef<HeightfieldData>(MakeFlatHeightfield(33)));
+			RenderSnapshot snapshot = MakeSnapshot(fixture, view, frame);
+			CameraData& camera = snapshot.Camera;
+			camera.ProjectionKind = RenderProjection::Orthographic;
+			camera.OrthographicSize = 8.0f;
+			camera.NearClip = 0.1f;
+			camera.FarClip = 100.0f;
+			camera.Position = glm::vec3(16.0f, 20.0f, 16.0f);
+			camera.View = glm::lookAt(camera.Position, glm::vec3(16.0f, 0.0f, 16.0f), glm::vec3(0.0f, 0.0f, -1.0f));
+			camera.Projection = ComputeReverseZProjection(RenderProjection::Orthographic, 60.0f, 8.0f, 0.1f, 100.0f, 64, 64);
+			TerrainItem terrain;
+			terrain.Heightfield = HeightfieldHandle;
+			terrain.Size = glm::vec2(32.0f);
+			terrain.HeightScale = 1.0f;
+			terrain.Layers = { TerrainLayerItem{ .Tint = glm::vec3(0.0f, 1.0f, 0.0f), .Tiling = 4.0f, .Roughness = 0.8f } };
+			terrain.Entity = UUID(0x7e44);
+			snapshot.Terrains.push_back(terrain);
+			return snapshot;
+		}
+
+		// The terrain cases' decal box: x from 12 to 20 and z from 14 to 18, its identity rotation projecting down.
+		glm::mat4 TerrainDecalBox()
+		{
+			return glm::translate(glm::mat4(1.0f), glm::vec3(16.0f, 0.0f, 16.0f)) * glm::scale(glm::mat4(1.0f), glm::vec3(8.0f, 2.0f, 4.0f));
+		}
+
+		// SceneRoughness's first word at (x, y) after the last render, a byte a channel: the forward pass's prefiltered-radiance
+		// multiplier (rgb) and the sampled roughness (a).
+		glm::ivec4 ReadSpecularInputs(GraphicsDevice& device, SceneRenderer& renderer, uint32_t x, uint32_t y)
+		{
+			nvrhi::ITexture* texture = renderer.GetSceneRoughnessTexture();
+			REQUIRE(texture != nullptr);
+			Readback readback(device);
+			const Result<Image> image = readback.ReadTexture(*texture);
+			REQUIRE_MESSAGE(image.has_value(), image.error().ToString());
+			uint32_t word = 0;
+			std::memcpy(&word, image->GetRow(y).data() + static_cast<size_t>(x) * 2 * sizeof(uint32_t), sizeof(word));
+			return glm::ivec4(static_cast<int>(word & 0xFFU), static_cast<int>((word >> 8) & 0xFFU), static_cast<int>((word >> 16) & 0xFFU),
+				static_cast<int>(word >> 24));
+		}
+
 		// The octahedral view-space normal SceneNormals holds at (x, y) after the last render.
 		glm::vec2 ReadSceneNormal(GraphicsDevice& device, SceneRenderer& renderer, uint32_t x, uint32_t y)
 		{
@@ -216,33 +264,15 @@ namespace Engine {
 			ENGINE_REQUIRE_GPU(gpu);
 			Test::SceneRendererIntegrationFixture fixture(gpu);
 			PublishAssets(fixture);
-			fixture.Assets().Publish(HeightfieldHandle, CreateRef<HeightfieldData>(MakeFlatHeightfield(33)));
-			// An orthographic camera 16 m across looking down at (16, 0, 16): 4 pixels a metre, +X to the right, -Z up the image.
-			RenderSnapshot snapshot = MakeSnapshot(fixture, RenderDebugView::Albedo, 30);
-			CameraData& camera = snapshot.Camera;
-			camera.ProjectionKind = RenderProjection::Orthographic;
-			camera.OrthographicSize = 8.0f;
-			camera.NearClip = 0.1f;
-			camera.FarClip = 100.0f;
-			camera.Position = glm::vec3(16.0f, 20.0f, 16.0f);
-			camera.View = glm::lookAt(camera.Position, glm::vec3(16.0f, 0.0f, 16.0f), glm::vec3(0.0f, 0.0f, -1.0f));
-			camera.Projection = ComputeReverseZProjection(RenderProjection::Orthographic, 60.0f, 8.0f, 0.1f, 100.0f, 64, 64);
-			TerrainItem terrain;
-			terrain.Heightfield = HeightfieldHandle;
-			terrain.Size = glm::vec2(32.0f);
-			terrain.HeightScale = 1.0f;
-			terrain.Layers = { TerrainLayerItem{ .Tint = glm::vec3(0.0f, 1.0f, 0.0f), .Tiling = 4.0f, .Roughness = 0.8f } };
-			terrain.Entity = UUID(0x7e44);
-			snapshot.Terrains.push_back(terrain);
+			RenderSnapshot snapshot = MakeTerrainSnapshot(fixture, RenderDebugView::Albedo, 30);
 			// The quad lying face up at x = 19 (its 2 m from 18 to 20), 0.25 m above the ground.
 			snapshot.Meshes.front().World = glm::translate(glm::mat4(1.0f), glm::vec3(19.0f, 0.25f, 16.0f))
 				* glm::rotate(glm::mat4(1.0f), glm::radians(-90.0f), glm::vec3(1.0f, 0.0f, 0.0f));
 			const Image plain = fixture.Render(snapshot);
 			const glm::vec2 flatNormal = ReadSceneNormal(gpu.GetDevice(), fixture.Renderer(), 24, Centre);
-			// One decal from x = 12 to 20 (its box's identity rotation projects down), over the ground and the quad.
+			// One decal from x = 12 to 20 (TerrainDecalBox), over the ground and the quad.
 			snapshot.FrameIndex = 31;
-			snapshot.Decals.push_back(MakeDecal(TiltedDecal,
-				glm::translate(glm::mat4(1.0f), glm::vec3(16.0f, 0.0f, 16.0f)) * glm::scale(glm::mat4(1.0f), glm::vec3(8.0f, 2.0f, 4.0f)), 1));
+			snapshot.Decals.push_back(MakeDecal(TiltedDecal, TerrainDecalBox(), 1));
 			const Image drawn = fixture.Render(snapshot);
 			// The green ground at x = 14 (pixel 24) and the white quad at x = 19 (pixel 44) turn red; the ground at x = 22 (pixel
 			// 56) stays green.
@@ -267,6 +297,54 @@ namespace Engine {
 			snapshot.DebugView = RenderDebugView::Normals;
 			const Image normals = fixture.Render(snapshot);
 			CHECK(Pixel(normals, 24, Centre).r > 160);
+
+			// The W59.2 review's finding 4. M54's eight-layer surface (a Triplanar second layer, which weighs nothing without a
+			// splat map) takes the decal as the four-layer one does.
+			TerrainItem& terrain = snapshot.Terrains.front();
+			terrain.Layers.push_back(TerrainLayerItem{ .Tint = glm::vec3(0.0f, 0.0f, 1.0f), .Triplanar = true });
+			snapshot.FrameIndex = 33;
+			snapshot.DebugView = RenderDebugView::Albedo;
+			const Image eight = fixture.Render(snapshot);
+			CHECK(Pixel(eight, 24, Centre).r > 200);
+			CHECK(Pixel(eight, 24, Centre).g < 40);
+			// Its prepass reads the base colour where a decal may cover the pixel (DecalsMayCover, decision 4's twelfth answer):
+			// under a half-opaque metallic decal the F0 takes the green ground's colour, so green's multiplier exceeds red's (a grey
+			// F0 without the ground's colour gives them equal), and its SSR inputs equal the four-layer surface's, which always
+			// reads the base colour.
+			DecalItem metal = MakeDecal(MirrorMaterial, TerrainDecalBox(), 2);
+			metal.Opacity = 0.5f;
+			snapshot.Decals.clear();
+			snapshot.Decals.push_back(metal);
+			snapshot.DebugView = RenderDebugView::Lit;
+			snapshot.FrameIndex = 34;
+			static_cast<void>(fixture.Render(snapshot));
+			const glm::ivec4 eightInputs = ReadSpecularInputs(gpu.GetDevice(), fixture.Renderer(), 24, Centre);
+			terrain.Layers.pop_back();
+			snapshot.FrameIndex = 35;
+			static_cast<void>(fixture.Render(snapshot));
+			const glm::ivec4 fourInputs = ReadSpecularInputs(gpu.GetDevice(), fixture.Renderer(), 24, Centre);
+			CHECK(eightInputs.g > eightInputs.r + 8);
+			for (glm::length_t channel = 0; channel < 4; ++channel)
+			{
+				CAPTURE(channel);
+				CHECK(std::abs(eightInputs[channel] - fourInputs[channel]) <= 1);
+			}
+			// The forward pass adds the decals' emission to the terrain's radiance, and the terrain's Emissive view shows it.
+			snapshot.Decals.clear();
+			snapshot.Decals.push_back(MakeDecal(RedEmissiveDecal, TerrainDecalBox(), 3));
+			uint64_t frame = 35;
+			for (const RenderDebugView view : { RenderDebugView::Emissive, RenderDebugView::Lit })
+			{
+				CAPTURE(static_cast<int>(view));
+				snapshot.DebugView = view;
+				RenderSnapshot undecaled = snapshot;
+				undecaled.Decals.clear();
+				undecaled.FrameIndex = ++frame;
+				const glm::ivec3 before = Pixel(fixture.Render(undecaled), 24, Centre);
+				snapshot.FrameIndex = ++frame;
+				const glm::ivec3 after = Pixel(fixture.Render(snapshot), 24, Centre);
+				CHECK(after.r > before.r + 60);
+			}
 		}
 
 		// Decision 3F, and the W59.1 review's follow-up (a): a surface turned past AngleFadeEnd from the projection, or farther
@@ -347,6 +425,41 @@ namespace Engine {
 				RenderSnapshot glass = MakeSnapshot(fixture, RenderDebugView::Albedo, 0);
 				glass.Meshes.front().Materials = { GlassMaterial };
 				CHECK(render(glass, true).Pixels == render(glass, false).Pixels);
+
+				// The W59.2 review's finding 3: the static and foliage records (GpuResourceCache's AppendStaticRecords) carry the
+				// flag too. The quad as a static item takes the decal, and tagged it takes none.
+				const auto makeStatic = [&fixture](bool receiveDecals, uint64_t version)
+				{
+					RenderSnapshot scenery = MakeSnapshot(fixture, RenderDebugView::Albedo, 0);
+					Ref<RenderStaticCell> cell = CreateRef<RenderStaticCell>();
+					cell->Version = version;
+					cell->Items = { scenery.Meshes.front() };
+					cell->Items.front().PickId = 0;
+					cell->Items.front().ReceiveDecals = receiveDecals;
+					cell->PickTable = { cell->Items.front().Entity };
+					Ref<RenderStaticSet> set = CreateRef<RenderStaticSet>();
+					set->Cells = { cell };
+					set->Version = version + 1;
+					scenery.StaticSet = set;
+					scenery.Meshes.clear();
+					scenery.PickTable.clear();
+					return scenery;
+				};
+				const glm::ivec3 staticDecaled = Pixel(render(makeStatic(true, 1), true), Centre, Centre);
+				CHECK(staticDecaled.r > 200);
+				CHECK(staticDecaled.g < 40);
+				const RenderSnapshot staticTagged = makeStatic(false, 3);
+				CHECK(render(staticTagged, true).Pixels == render(staticTagged, false).Pixels);
+				// A terrain tagged NoDecals (TerrainFlagNoDecals) under a decal takes none of it.
+				RenderSnapshot ground = MakeTerrainSnapshot(fixture, RenderDebugView::Albedo, 0);
+				ground.Terrains.front().ReceiveDecals = false;
+				RenderSnapshot groundDecaled = ground;
+				groundDecaled.Decals.push_back(MakeDecal(RedDecal, TerrainDecalBox(), 3));
+				groundDecaled.FrameIndex = ++frame;
+				const Image groundWith = fixture.Render(groundDecaled);
+				CHECK(Recorded(fixture.Renderer(), "Decals"));
+				ground.FrameIndex = ++frame;
+				CHECK(groundWith.Pixels == fixture.Render(ground).Pixels);
 
 				// A mirror at z = -3 reflects a grey quad behind the camera at z = 1, facing it; a decal on that quad, its box
 				// reaching in front of the camera (z from -2 to 4) so the main view keeps it, shows in no mirror view.
@@ -550,6 +663,13 @@ namespace Engine {
 			const glm::ivec3 emission = Pixel(render(RenderDebugView::Emissive, surface), Centre, Centre);
 			CHECK(emission.g > 200);
 			CHECK(emission.r < 40);
+			// The W59.2 review's finding 2: a material without a normal map of its own blends no normal (ADR 0067 item 7: the
+			// exact normal, not the layer's 0.5 texel), so the surface keeps its own: the Normals view and SceneNormals under the
+			// decal equal the plain quad's.
+			const Image flatNormals = fixture.Render(MakeSnapshot(fixture, RenderDebugView::Normals, ++frame));
+			const glm::vec2 flatNormal = ReadSceneNormal(gpu.GetDevice(), fixture.Renderer(), Centre, Centre);
+			CHECK(render(RenderDebugView::Normals, MaterialData{}).Pixels == flatNormals.Pixels);
+			CHECK(ReadSceneNormal(gpu.GetDevice(), fixture.Renderer(), Centre, Centre) == flatNormal);
 		}
 
 		// Decision 3F (§8.14 item 7): when the decal arrays cannot be created, even after the trim and retry, the view draws
@@ -590,14 +710,43 @@ namespace Engine {
 				CHECK(Pixel(drawn, Centre, Centre).g < 40);
 				CHECK_FALSE(device.IsLost());
 
+				// The W59.2 review's finding 1: a layer fill whose material set the device cannot create fails before the cache's
+				// command list opens, so its recording never ends without Execute: Render reports OutOfMemory after the trim and
+				// retry with the view's decals dropped, and the next render fills the layer and draws the decal.
+				RenderSnapshot green = MakeSnapshot(fixture, RenderDebugView::Albedo, 103);
+				green.Decals.push_back(MakeDecal(GreenDecal, QuadDecalBox(glm::vec3(0.0f, 0.0f, -3.0f), 1.0f), 1));
+				{
+					const nvrhi::IBuffer* greenConstants = fixture.Cache().GetMaterial(GreenDecal).Constants;
+					const Test::BindingSetCreationFails failing(device, [greenConstants](const nvrhi::BindingSetDesc& desc, const nvrhi::IBindingLayout& /*layout*/)
+					{
+						return desc.bindings.size() != 0 && desc.bindings[0].resourceHandle == greenConstants;
+					});
+					const Test::ExpectLog retried(LogLevel::Warn, "the decal layer of material");
+					Result<nvrhi::CommandListHandle> list = device.CreateCommandList();
+					REQUIRE(list.has_value());
+					(*list)->open();
+					const Status rendered = fixture.Renderer().Render(**list, green);
+					(*list)->close();
+					fixture.Renderer().OnSubmitted(green.FrameIndex, device.ExecuteCommandList(**list));
+					REQUIRE_FALSE(rendered.has_value());
+					CHECK(rendered.error().GetCode() == ErrorCode::OutOfMemory);
+					CHECK(failing.GetFailedCount() == 2);
+					CHECK_FALSE(Recorded(fixture.Renderer(), "Decals"));
+					CHECK(fixture.Read().Pixels == plain.Pixels);
+				}
+				green.FrameIndex = 104;
+				const glm::ivec3 greened = Pixel(fixture.Render(green), Centre, Centre);
+				CHECK(greened.g > 200);
+				CHECK(greened.r < 40);
+
 				// The cache's layers (GpuResourceCache::GetDecalLayer): grown to MaxDecalLayers as materials ask, then a material
 				// past them is refused with Unsupported (its decals dropped) while every layer was asked for since the last
 				// collection; after one, the first layer no render asked for is taken again.
 				GpuResourceCache& cache = fixture.Cache();
 				cache.CollectStale();
-				const DecalLayerFill fill = [](nvrhi::ICommandList&, const GpuMaterial&, const DecalLayerArrays&, uint32_t) -> Status
+				const DecalLayerFill fill = [](const GpuMaterial&, const DecalLayerArrays&, uint32_t) -> Result<DecalLayerFillRecorder>
 				{
-					return {};
+					return DecalLayerFillRecorder{};
 				};
 				for (uint32_t index = 0; index < MaxDecalLayers; ++index)
 				{

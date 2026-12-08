@@ -9,6 +9,7 @@
 #include "Engine/Renderer/DecalPass.h"
 #include "Engine/Renderer/DecalPrepare.h"
 #include "Engine/Renderer/GpuResourceCache.h"
+#include "Shared/MaterialConstants.h"
 
 #include <algorithm>
 #include <bit>
@@ -85,10 +86,11 @@ namespace Engine {
 		if (selection.Kept.empty())
 			return {};
 
-		// A failure of a layer or a buffer drops every kept decal of the view for the render.
+		// A failure of a layer or a buffer drops every kept decal of the view for the render: the view's dropped decals are
+		// the selection's and every kept one, each counted once (the W59.2 review's finding 5).
 		const auto dropView = [this, &decals, &selection](Status failure) -> Status
 		{
-			decals.Dropped += static_cast<uint32_t>(selection.Kept.size());
+			decals.Dropped = selection.Dropped + selection.MaterialDropped + static_cast<uint32_t>(selection.Kept.size());
 			decals.Kept = 0;
 			decals.Materials = 0;
 			decals.Constants = {};
@@ -104,9 +106,14 @@ namespace Engine {
 
 		// Each kept material's layer, and the factors its records take.
 		const DecalPass& pass = *Pipelines->Decals;
-		const DecalLayerFill fill = [&pass](nvrhi::ICommandList& commandList, const GpuMaterial& material, const DecalLayerArrays& arrays, uint32_t layer)
+		const DecalLayerFill fill =
+			[&pass](const GpuMaterial& material, const DecalLayerArrays& arrays, uint32_t layer) -> Result<DecalLayerFillRecorder>
 		{
-			return pass.RecordLayerFill(commandList, material, arrays, layer);
+			ENGINE_TRY_ASSIGN(DecalLayerFillObjects objects, pass.PrepareLayerFill(material, arrays, layer));
+			return DecalLayerFillRecorder([&pass, objects](nvrhi::ICommandList& commandList)
+			{
+				pass.RecordLayerFill(commandList, objects);
+			});
 		};
 		std::vector<std::optional<uint32_t>> layers(selection.Materials.size());
 		std::vector<DecalMaterialFactors> factors(selection.Materials.size());
@@ -127,10 +134,14 @@ namespace Engine {
 				return dropView(std::unexpected(std::move(layer).error()));
 			layers[slot] = *layer;
 			++decals.Materials;
+			// The W59.2 review's finding 2: a material without a normal map of its own (ADR 0067 item 7) blends no normal.
+			const AssetHandle mirrored = handle.IsValid() ? handle : BuiltinAssetHandles::DefaultMaterial;
+			const bool hasNormalMap = (Cache->GetMaterial(mirrored).Flags & MaterialFlagNormalMap) != 0;
 			const AssetRef<MaterialData> material = Assets->GetOrPlaceholder<MaterialData>(handle.IsValid() ? handle : BuiltinAssetHandles::DefaultMaterial);
 			factors[slot] = { .EmissiveFactor = material->Emissive * material->EmissiveStrength,
 				.NormalScale = material->NormalScale,
-				.AlphaCutoff = material->AlphaMode == Engine::AlphaMode::Mask ? material->AlphaCutoff : 0.0f };
+				.AlphaCutoff = material->AlphaMode == Engine::AlphaMode::Mask ? material->AlphaCutoff : 0.0f,
+				.HasNormalMap = hasNormalMap };
 		}
 
 		// The records and bounds in blend order, without the decals of a material that took no layer.
@@ -152,9 +163,8 @@ namespace Engine {
 			decals.Materials = 0;
 			return {};
 		}
-		const DecalLayerArrays arrays = Cache->GetDecalLayers();
 		decals.Grid = ComputeLightClusterGrid(camera, Targets.Width, Targets.Height, MaxDecalsPerView);
-		decals.Constants = MakeDecalConstants(decals.Grid, decals.Kept, arrays.Capacity);
+		decals.Constants = MakeDecalConstants(decals.Grid, decals.Kept, Cache->GetDecalLayers().Capacity);
 
 		// The view's buffers, grown aside to this render's needs (the records to a power of two) and kept only once all exist.
 		const uint32_t capacity = std::bit_ceil(decals.Kept);
@@ -191,6 +201,9 @@ namespace Engine {
 		});
 		if (!ensured)
 			return dropView(ensured);
+		// The arrays read after the buffers' RetryAfterTrim, whose trim may release what GetDecalLayers gave before it (the
+		// W59.2 review's finding 6).
+		const DecalLayerArrays arrays = Cache->GetDecalLayers();
 		decals.BaseColorLayers = arrays.BaseColor;
 		decals.SurfaceLayers = arrays.Surface;
 		decals.EmissiveLayers = arrays.Emissive;

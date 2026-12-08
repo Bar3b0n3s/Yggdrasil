@@ -71,6 +71,9 @@ namespace Engine {
 		glm::vec3 EmissiveFactor = glm::vec3(0.0f);
 		float NormalScale = 1.0f;
 		float AlphaCutoff = 0.0f;
+		// Whether the material has a normal map of its own (GpuMaterial's MaterialFlagNormalMap, ADR 0067 item 7): without
+		// one the record blends no normal, so the surface keeps its exact normal rather than the layer's 0.5 texel's.
+		bool HasNormalMap = true;
 	};
 
 	// The record of `decal` drawn from the layer `layer` with its material's `factors` (Shared/DecalConstants.h): its World's

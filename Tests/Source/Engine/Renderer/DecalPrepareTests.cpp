@@ -150,6 +150,10 @@ namespace Engine {
 			CHECK(record.Affect == static_cast<uint32_t>(DecalAffect::Normal));
 			CHECK(record.NormalScale == 0.5f);
 			CHECK(record.AlphaCutoff == 0.25f);
+			// A material without a normal map of its own blends no normal (the W59.2 review's finding 2; ADR 0067 item 7).
+			decal.Affect = static_cast<uint32_t>(DecalAffect::All);
+			const DecalRecord unmapped = MakeDecalRecord(decal, 3, DecalMaterialFactors{ .HasNormalMap = false });
+			CHECK(unmapped.Affect == (static_cast<uint32_t>(DecalAffect::All) & ~static_cast<uint32_t>(DecalAffect::Normal)));
 			// In view space (the camera 10 m along +Z): the centre at z -7, the box 2 m across, its sphere through its corners.
 			const DecalBounds bounds = MakeDecalBounds(decal, glm::translate(glm::mat4(1.0f), glm::vec3(0.0f, 0.0f, -10.0f)));
 			CHECK(bounds.Sphere == glm::vec4(1.0f, 2.0f, -7.0f, std::sqrt(3.0f)));

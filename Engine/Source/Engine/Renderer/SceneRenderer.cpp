@@ -1176,8 +1176,10 @@ namespace Engine {
 				// M26 (stream X-C): a deformed item that continues its view's history (it has a PreviousWorld) moves from its
 				// previous deformation; otherwise its motion is its world matrix's alone (none after a reset).
 				const uint32_t previousPositions = draw.PreviousPositions != nullptr && item.PreviousWorld.has_value() ? DrawFlagPreviousPositions : 0U;
-				InstanceRecord record =
-					MakeMeshInstanceRecord(item, (item.ReceiveShadows ? DrawFlagReceiveShadows : 0U) | previousPositions | (draw.Wind ? DrawFlagWind : 0U) | (item.ReceiveDecals ? 0U : DrawFlagNoDecals)); // M59 (Docs/Decisions/0080-m59-decals-and-trails.md decision 3E)
+				// M59 (Docs/Decisions/0080-m59-decals-and-trails.md decision 3E): DrawFlagNoDecals for an item tagged NoDecals.
+				InstanceRecord record = MakeMeshInstanceRecord(item,
+					(item.ReceiveShadows ? DrawFlagReceiveShadows : 0U) | previousPositions | (draw.Wind ? DrawFlagWind : 0U)
+						| (item.ReceiveDecals ? 0U : DrawFlagNoDecals));
 				// M46 (decisions 3E and 3G): the draw's level fade and its material's wind response.
 				record.LodFade = draw.LodFade;
 				record.WindResponse = draw.WindResponse;

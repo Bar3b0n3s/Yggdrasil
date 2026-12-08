@@ -1842,19 +1842,36 @@ namespace Engine {
 				arrays.Surface = created[1];
 				arrays.Emissive = created[2];
 			}
-			ENGINE_TRY_ASSIGN(const nvrhi::CommandListHandle commandList, state.Device->CreateCommandList(nvrhi::CommandListParameters().setEnableImmediateExecution(false)));
-			CommandListRecording recording(*state.Device, *commandList);
+			// Every fill's objects are created before the command list opens (the W59.2 review's finding 1), so the recording
+			// only records and always ends with Execute, and a failure returns with nothing committed: every layer as it was.
+			std::vector<DecalLayerFillRecorder> recorders;
 			std::vector<uint64_t> refilled;
 			if (grows)
 			{
 				for (size_t layer = 0; layer < state.DecalLayers.size(); ++layer)
 				{
 					const GpuMaterial held = GetMaterial(state.DecalLayers[layer].Material);
-					ENGINE_TRY(fill(*commandList, held, arrays, static_cast<uint32_t>(layer)));
+					Result<DecalLayerFillRecorder> refill = fill(held, arrays, static_cast<uint32_t>(layer));
+					if (!refill)
+						return std::unexpected(std::move(refill).error());
+					recorders.push_back(std::move(*refill));
 					refilled.push_back(held.Generation);
 				}
 			}
-			ENGINE_TRY(fill(*commandList, mirror, arrays, *place));
+			// The fills' results are checked by hand, here and above: the attempt lies within one source line, the ENGINE_TRY
+			// around RetryAfterTrim, so ENGINE_TRY_ASSIGN's locals would share the command list's __LINE__.
+			Result<DecalLayerFillRecorder> newLayer = fill(mirror, arrays, *place);
+			if (!newLayer)
+				return std::unexpected(std::move(newLayer).error());
+			recorders.push_back(std::move(*newLayer));
+			ENGINE_TRY_ASSIGN(const nvrhi::CommandListHandle commandList,
+				state.Device->CreateCommandList(nvrhi::CommandListParameters().setEnableImmediateExecution(false)));
+			CommandListRecording recording(*state.Device, *commandList);
+			for (const DecalLayerFillRecorder& record : recorders)
+			{
+				if (record)
+					record(*commandList);
+			}
 			recording.Execute();
 
 			// Committed: the arrays, the refilled layers' generations and the new layer.

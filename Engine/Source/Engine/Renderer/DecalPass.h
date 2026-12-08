@@ -11,6 +11,7 @@
 
 #include <nvrhi/nvrhi.h>
 
+#include <array>
 #include <cstdint>
 #include <vector>
 
@@ -21,12 +22,13 @@
 //     cluster), one thread per cluster and word, each the only writer of its word, testing its word's kept decals' bounds
 //     (DecalBounds) against its cluster conservatively (Passes/Decals.slang's file comment). The prepass, forward and picking
 //     surface functions read the masks (Common/Decals.slang), so the pass reads no depth and runs before the prepass.
-//   - The layer fill (VSLayer and PSLayer), which GpuResourceCache::GetDecalLayer runs through RecordLayerFill when a
-//     material takes a layer of the decal texture arrays: each mip of the layer drawn from the material's set 1 (the Scene
-//     program's material layout, shared with the mesh pipelines' MeshBindingLayouts::Material) into the three arrays at once.
-// The pass also owns the layers' sampler and the forward set's neutral decal items (GetNeutralItems): DecalConstants with Grid.w 0, one DecalRecord, one mask
-// word and a 1 x 1 x 1 array of each layer format, which a view without decals, a mirror view and the water bind, so their
-// surface functions run no decal code.
+//   - The layer fill (VSLayer and PSLayer), which GpuResourceCache::GetDecalLayer runs through PrepareLayerFill (its
+//     objects, created before the cache's command list opens) and RecordLayerFill when a material takes a layer of the
+//     decal texture arrays: each mip of the layer drawn from the material's set 1 (the Scene program's material layout,
+//     shared with the mesh pipelines' MeshBindingLayouts::Material) into the three arrays at once.
+// The pass also owns the layers' sampler and the forward set's neutral decal items (GetNeutralItems): DecalConstants with
+// Grid.w 0, one DecalRecord, one mask word and a 1 x 1 x 1 array of each layer format, which a view without decals, a
+// mirror view and the water bind, so their surface functions run no decal code.
 //
 // Created by SceneRendererPipelines::CreatePipelines (the placement rule's place 1: the pipelines, their set-0 layouts, the
 // fill's sampler and set, and the neutral items); the view's buffers are each SceneRenderer's (place 2), the arrays the
@@ -45,6 +47,14 @@ namespace Engine {
 		nvrhi::IBuffer* DecalConstants = nullptr; // GetConstantsDesc, written by the scene renderer with the view's constants
 		nvrhi::IBuffer* Bounds = nullptr;         // the kept decals' DecalBounds, in their blend order
 		nvrhi::IBuffer* Masks = nullptr;          // GetMaskBufferDesc of at least the grid's clusters times WordCount
+	};
+
+	// A layer fill's objects (DecalPass::PrepareLayerFill): the material's set 1 and, for each mip, a framebuffer of the three
+	// arrays' (layer, mip).
+	struct DecalLayerFillObjects
+	{
+		nvrhi::BindingSetHandle MaterialSet{};
+		std::array<nvrhi::FramebufferHandle, DecalLayerMipCount> Framebuffers{};
 	};
 
 	// The neutral decal items (see the file comment), alive with the pass; Sampler is the decal texture arrays' (s3 of the mesh
@@ -104,10 +114,15 @@ namespace Engine {
 		// binding set's creation (Gpu). Main thread; the command list is open.
 		[[nodiscard]] Status Record(nvrhi::ICommandList& commandList, RenderRecordingContext& recording, PassBindingCache& bindings,
 			const DecalPassInputs& inputs) const;
-		// Records the fill of layer `layer` of `arrays` from `material` (GpuResourceCache's DecalLayerFill): every mip, the three
-		// arrays at once. Errors, after recording the mips before the failure: InvalidArgument for a layer past the arrays'
-		// capacity or a material without constants; those of the creations of its set and framebuffers (Gpu).
-		[[nodiscard]] Status RecordLayerFill(nvrhi::ICommandList& commandList, const GpuMaterial& material, const DecalLayerArrays& arrays, uint32_t layer) const;
+		// Creates the objects of the fill of layer `layer` of `arrays` from `material` (GpuResourceCache's DecalLayerFill, before
+		// the cache's command list opens): the material's set and each mip's framebuffer of the three arrays. Errors, with none
+		// of them kept: InvalidArgument for a layer past the arrays' capacity, a missing array or a material without constants;
+		// those of the creations (Gpu).
+		[[nodiscard]] Result<DecalLayerFillObjects> PrepareLayerFill(const GpuMaterial& material, const DecalLayerArrays& arrays,
+			uint32_t layer) const;
+		// Records the fill whose objects PrepareLayerFill made: every mip, the three arrays at once. It creates nothing and
+		// cannot fail; the command list is open.
+		void RecordLayerFill(nvrhi::ICommandList& commandList, const DecalLayerFillObjects& fill) const;
 		// The neutral items and the layers' sampler.
 		[[nodiscard]] DecalNeutralItems GetNeutralItems() const;
 	private:

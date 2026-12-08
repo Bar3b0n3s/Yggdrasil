@@ -175,7 +175,7 @@ namespace Engine {
 			static_cast<float>(DetMath::Cos(static_cast<double>(decal.AngleFadeEnd) * DegreesToRadians)), decal.FadeDistanceStart, decal.FadeDistanceEnd);
 		record.EmissiveFactor = factors.EmissiveFactor;
 		record.Layer = layer;
-		record.Affect = decal.Affect;
+		record.Affect = factors.HasNormalMap ? decal.Affect : decal.Affect & ~DecalAffectNormalBit;
 		record.NormalScale = factors.NormalScale;
 		record.AlphaCutoff = factors.AlphaCutoff;
 		return record;

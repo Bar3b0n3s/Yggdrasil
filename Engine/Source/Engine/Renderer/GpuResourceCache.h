@@ -232,9 +232,14 @@ namespace Engine {
 		uint32_t Capacity = 0;
 	};
 
-	// M59: records into `commandList` the fill of layer `layer` of `arrays` from `material`, every mip (DecalPass's
-	// RecordLayerFill, which the scene renderer passes to GetDecalLayer).
-	using DecalLayerFill = std::function<Status(nvrhi::ICommandList& commandList, const GpuMaterial& material, const DecalLayerArrays& arrays, uint32_t layer)>;
+	// M59: records a prepared decal layer fill into the open command list `commandList` (DecalPass::RecordLayerFill): it
+	// creates nothing and cannot fail. An empty one records nothing.
+	using DecalLayerFillRecorder = std::function<void(nvrhi::ICommandList& commandList)>;
+	// M59: prepares the fill of layer `layer` of `arrays` from `material`, every mip: creates every object the fill needs
+	// (DecalPass::PrepareLayerFill) before GetDecalLayer opens its command list, and returns what records it. The scene
+	// renderer passes it to GetDecalLayer.
+	using DecalLayerFill =
+		std::function<Result<DecalLayerFillRecorder>(const GpuMaterial& material, const DecalLayerArrays& arrays, uint32_t layer)>;
 
 	struct GpuResourceCacheStats
 	{
@@ -376,9 +381,10 @@ namespace Engine {
 		// renderer of the cache. A layer is keyed by the material and its mirror's Generation, so a changed material takes a
 		// new layer. A material without one takes, in turn: a layer the arrays have never held; the first held layer no call
 		// asked for since the previous CollectStale; or a layer of arrays grown to the next of DecalLayerCapacities, every held
-		// layer filled again into them. The arrays are created aside and the layers filled through `fill`, recorded into one
-		// command list executed at once (CommandListRecording), the whole through RetryAfterTrim (Graphics/GpuOutOfMemory.h),
-		// so it runs in a render's Prepare stage before the render holds a mirror reference. Errors: Unsupported when every one
+		// layer filled again into them. The arrays are created aside and every fill prepared through `fill` (its objects
+		// created) before one command list opens, into which the fills are recorded and which is executed at once
+		// (CommandListRecording), the whole through RetryAfterTrim (Graphics/GpuOutOfMemory.h), so it runs in a render's
+		// Prepare stage before the render holds a mirror reference. Errors: Unsupported when every one
 		// of the MaxDecalLayers layers holds a material asked for since the previous CollectStale (the caller drops that
 		// material's decals); OutOfMemory after the trim and retry (Gpu on a lost device) and those of `fill`, with every layer
 		// as it was.

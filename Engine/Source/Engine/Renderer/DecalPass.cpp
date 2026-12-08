@@ -31,8 +31,8 @@ namespace Engine {
 			return layout;
 		}
 
-		// A 1 x 1 array of one layer and one mip of `format`, cleared to 0: a neutral decal layer array.
-		[[nodiscard]] static Result<nvrhi::TextureHandle> CreateNeutralDecalLayers(GraphicsDevice& device, nvrhi::ICommandList& commandList, nvrhi::Format format)
+		// A 1 x 1 array of one layer and one mip of `format`, which DecalPass::Create clears to 0: a neutral decal layer array.
+		[[nodiscard]] static Result<nvrhi::TextureHandle> CreateNeutralDecalLayers(GraphicsDevice& device, nvrhi::Format format)
 		{
 			nvrhi::TextureDesc desc;
 			desc.dimension = nvrhi::TextureDimension::Texture2DArray;
@@ -44,9 +44,7 @@ namespace Engine {
 			desc.initialState = nvrhi::ResourceStates::ShaderResource;
 			desc.keepInitialState = true;
 			desc.debugName = "DecalPass.NeutralLayers";
-			ENGINE_TRY_ASSIGN(nvrhi::TextureHandle texture, device.CreateTexture(desc));
-			commandList.clearTextureFloat(texture, nvrhi::AllSubresources, nvrhi::Color(0.0f));
-			return texture;
+			return device.CreateTexture(desc);
 		}
 
 	}
@@ -102,10 +100,14 @@ namespace Engine {
 		set.bindings = { nvrhi::BindingSetItem::Sampler(0, state.MaterialSampler) };
 		ENGINE_TRY_ASSIGN(state.LayerSet, device.CreateBindingSet(set, *state.Layer.BindingLayouts.front()));
 
-		// The neutral items: Grid.w 0, so no surface function reads the others.
+		// The neutral items: Grid.w 0, so no surface function reads the others. Every one is created before the command list
+		// opens (the W59.2 review's finding 1), which then only writes and clears them and always ends with Execute.
 		ENGINE_TRY_ASSIGN(state.NeutralConstants, device.CreateBuffer(GetConstantsDesc()));
 		ENGINE_TRY_ASSIGN(state.NeutralRecords, device.CreateBuffer(GetRecordBufferDesc(1)));
 		ENGINE_TRY_ASSIGN(state.NeutralMasks, device.CreateBuffer(GetMaskBufferDesc(1, 1)));
+		ENGINE_TRY_ASSIGN(state.NeutralBaseColor, Utils::CreateNeutralDecalLayers(device, DecalBaseColorFormat));
+		ENGINE_TRY_ASSIGN(state.NeutralSurface, Utils::CreateNeutralDecalLayers(device, DecalSurfaceFormat));
+		ENGINE_TRY_ASSIGN(state.NeutralEmissive, Utils::CreateNeutralDecalLayers(device, DecalEmissiveFormat));
 		ENGINE_TRY_ASSIGN(const nvrhi::CommandListHandle commandList, device.CreateCommandList(nvrhi::CommandListParameters().setEnableImmediateExecution(false)));
 		CommandListRecording recording(device, *commandList);
 		const DecalConstants constants{};
@@ -114,9 +116,9 @@ namespace Engine {
 		commandList->writeBuffer(state.NeutralRecords, &record, sizeof(record));
 		const uint32_t word = 0;
 		commandList->writeBuffer(state.NeutralMasks, &word, sizeof(word));
-		ENGINE_TRY_ASSIGN(state.NeutralBaseColor, Utils::CreateNeutralDecalLayers(device, *commandList, DecalBaseColorFormat));
-		ENGINE_TRY_ASSIGN(state.NeutralSurface, Utils::CreateNeutralDecalLayers(device, *commandList, DecalSurfaceFormat));
-		ENGINE_TRY_ASSIGN(state.NeutralEmissive, Utils::CreateNeutralDecalLayers(device, *commandList, DecalEmissiveFormat));
+		commandList->clearTextureFloat(state.NeutralBaseColor, nvrhi::AllSubresources, nvrhi::Color(0.0f));
+		commandList->clearTextureFloat(state.NeutralSurface, nvrhi::AllSubresources, nvrhi::Color(0.0f));
+		commandList->clearTextureFloat(state.NeutralEmissive, nvrhi::AllSubresources, nvrhi::Color(0.0f));
 		recording.Execute();
 		return pass;
 	}
@@ -230,7 +232,8 @@ namespace Engine {
 		return {};
 	}
 
-	Status DecalPass::RecordLayerFill(nvrhi::ICommandList& commandList, const GpuMaterial& material, const DecalLayerArrays& arrays, uint32_t layer) const
+	Result<DecalLayerFillObjects> DecalPass::PrepareLayerFill(const GpuMaterial& material, const DecalLayerArrays& arrays,
+		uint32_t layer) const
 	{
 		if (layer >= arrays.Capacity || arrays.BaseColor == nullptr || arrays.Surface == nullptr || arrays.Emissive == nullptr || material.Constants == nullptr)
 		{
@@ -248,24 +251,33 @@ namespace Engine {
 			nvrhi::BindingSetItem::Texture_SRV(3, material.OcclusionMap),
 			nvrhi::BindingSetItem::Texture_SRV(4, material.EmissiveMap),
 		};
-		ENGINE_TRY_ASSIGN(const nvrhi::BindingSetHandle materialSet, device.CreateBindingSet(materialDesc, *state.MaterialLayout));
+		DecalLayerFillObjects fill;
+		ENGINE_TRY_ASSIGN(fill.MaterialSet, device.CreateBindingSet(materialDesc, *state.MaterialLayout));
 		for (uint32_t mip = 0; mip < DecalLayerMipCount; ++mip)
 		{
 			nvrhi::FramebufferDesc framebufferDesc;
 			framebufferDesc.addColorAttachment(nvrhi::FramebufferAttachment().setTexture(arrays.BaseColor).setArraySlice(layer).setMipLevel(mip))
 				.addColorAttachment(nvrhi::FramebufferAttachment().setTexture(arrays.Surface).setArraySlice(layer).setMipLevel(mip))
 				.addColorAttachment(nvrhi::FramebufferAttachment().setTexture(arrays.Emissive).setArraySlice(layer).setMipLevel(mip));
-			ENGINE_TRY_ASSIGN(const nvrhi::FramebufferHandle framebuffer, device.CreateFramebuffer(framebufferDesc));
+			ENGINE_TRY_ASSIGN(fill.Framebuffers[mip], device.CreateFramebuffer(framebufferDesc));
+		}
+		return fill;
+	}
+
+	void DecalPass::RecordLayerFill(nvrhi::ICommandList& commandList, const DecalLayerFillObjects& fill) const
+	{
+		const State& state = *m_State;
+		for (uint32_t mip = 0; mip < DecalLayerMipCount; ++mip)
+		{
 			const float size = static_cast<float>(std::max(DecalLayerSize >> mip, 1U));
 			nvrhi::GraphicsState graphics;
 			graphics.pipeline = state.Layer.Pipeline;
-			graphics.framebuffer = framebuffer;
+			graphics.framebuffer = fill.Framebuffers[mip];
 			graphics.viewport.addViewportAndScissorRect(nvrhi::Viewport(size, size));
-			graphics.bindings = { state.LayerSet, materialSet };
+			graphics.bindings = { state.LayerSet, fill.MaterialSet };
 			commandList.setGraphicsState(graphics);
 			commandList.draw(nvrhi::DrawArguments().setVertexCount(3));
 		}
-		return {};
 	}
 
 	DecalNeutralItems DecalPass::GetNeutralItems() const
