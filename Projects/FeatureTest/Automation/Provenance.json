@@ -9524,7 +9524,7 @@
 		},
 		{
 			"Path": "Assets/Tests/Photos/Photos.test.luau",
-			"XXH64": "bd6d1af95b29ab31",
+			"XXH64": "887493788b8aec47",
 			"Method": "script.write",
 			"RequestId": 4,
 			"Client": "batch",

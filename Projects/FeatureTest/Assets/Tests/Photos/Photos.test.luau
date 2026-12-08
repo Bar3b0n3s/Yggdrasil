@@ -114,6 +114,32 @@ return Test.Suite("Photos", function()
 		Test.Expect(not pcall(Photos.GetStatus, "two words"), "GetStatus refuses a bad name")
 	end)
 
+	Test.Case("Photos.Take never raises for the host's state: five photos in one tick queue four, and the fifth reads Failed", function()
+		local names = { "Queue1", "Queue2", "Queue3", "Queue4", "Queue5" }
+		for _, name in names do
+			Photos.Take(name, { Width = 64, Height = 36 })
+		end
+		local first, reason = Photos.GetStatus("Queue1")
+		if first == "Unavailable" then
+			for _, name in names do
+				Test.ExpectEqual(Photos.GetStatus(name), "Unavailable", `{name} reads Unavailable`)
+			end
+			ExpectUnavailable("Queue1", reason)
+			return
+		end
+		for index = 1, 4 do
+			Test.ExpectEqual(Photos.GetStatus(names[index]), "Pending", `{names[index]} waits for its frame`)
+		end
+		local fifth, refusal = Photos.GetStatus("Queue5")
+		Test.ExpectEqual(fifth, "Failed", "a fifth photo past the four waiting reads Failed")
+		Test.Expect(refusal ~= nil and #refusal > 0, "Failed comes with its reason")
+		for index = 1, 4 do
+			WaitForPhoto(names[index])
+			Test.ExpectEqual(Photos.GetStatus(names[index]), "Saved", `{names[index]} was taken, one a frame`)
+			Test.ExpectEqual(Photos.Delete(names[index]), true)
+		end
+	end, PHOTO_CASE)
+
 	Test.Case("a photo reads Pending, then Saved below the folder, lists, and the journal's page shows it", function()
 		Photos.Take("Suite", { Width = 320, Height = 180 })
 		local status, reason = Photos.GetStatus("Suite")
