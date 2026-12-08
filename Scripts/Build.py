@@ -49,7 +49,7 @@ After a build that builds the Runtime (every project, Runtime itself, or a proje
 on every generator (Docs/Decisions/0024-m15-contract.md decisions 2, 5 and 8):
   - first, the Runtime's build id bin/<OutputDir>/Runtime/BuildId.txt (stage_runtime_build_id; Docs/Decisions/
     0079-phase-11-setup-follow-ups.md, the p11s-tools record): one line, the build id of the Runtime this build made as
-    Core/BuildId.h's FormatBuildId writes it ("0.11.0+3f2a9c1d4e5b.dirty"): the engine's version, EngineVersionString
+    Core/BuildId.h's FormatBuildId writes it ("0.12.0+3f2a9c1d4e5b.dirty"): the engine's version, EngineVersionString
     in Engine/Source/Engine/Core/BuildId.h, and the build stamp this build compiled, both read before the build
     (runtime_build_id), so a header without the version fails the configuration before it builds (exit code 3, naming
     the file). Every export reads it: it refuses a Runtime without the file, or of another engine version than the
@@ -1129,7 +1129,7 @@ def write_if_changed(target: Path, data: bytes) -> bool:
 
 def read_engine_version(repository: Path) -> str:
     """The engine's version, EngineVersionString of Engine/Source/Engine/Core/BuildId.h in the checkout at
-    `repository` ("0.11.0"). Raises ValueError, naming the file, when it declares no such version, and OSError when it
+    `repository` ("0.12.0"). Raises ValueError, naming the file, when it declares no such version, and OSError when it
     cannot be read."""
     header = repository / ENGINE_VERSION_HEADER
     found = ENGINE_VERSION_PATTERN.search(header.read_text(encoding="utf-8"))

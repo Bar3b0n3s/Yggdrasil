@@ -765,5 +765,5 @@ The lead's review of W61.4 (`bin/Reviews/P11/M61-W4-review.md`, of `b3b4e2db`): 
 - [x] W61.3 committed; [x] the lead's review pass taken and every finding fixed.
 - [x] W61.4 committed; [x] the lead's review pass taken and every finding fixed.
 - [ ] The landing: last in phase 11's batch (M62, M63, M60, M59, M61), right after M59, its adaptation over M59's hunks reviewed in the merge review; the last lander's duties done on the merged tree (`EngineVersionString` 0.12.0, FeatureTest regenerated with its three look scenes re-saved, the six editor-UI images rendered and reviewed, the pipeline totals' comments at 108, the references); the merge review's findings fixed, the Debug gpu bound measured, every golden byte-identical against main's build, `CI.py --require-clang-cl` green, main fast-forwarded and pushed.
-- [ ] Architecture, the Roadmap, the skills, the Backlog (§2, §6) and the generated references describe what landed.
+- [x] Architecture, the Roadmap, the skills, the Backlog (§2, §6) and the generated references describe what landed.
 - [ ] S11 part 1's "How the game will check it" met in the cases, suites and metrics above, and reported to the Skerries session through the product owner, with the corrections above.

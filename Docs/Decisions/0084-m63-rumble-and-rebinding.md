@@ -408,7 +408,7 @@ The lead's review of `a3687c9b` (`bin/Reviews/P11/M63-W3-review.md`, 2026-12-07)
 
 - [x] W63.1 committed; [x] the lead's review pass taken and every finding fixed.
 - [x] W63.2 committed; [x] the lead's review pass taken and every finding fixed.
-- [x] W63.3 committed; [ ] the lead's review pass taken and every finding fixed.
+- [x] W63.3 committed; [x] the lead's review pass taken and every finding fixed.
 - [ ] The landing: second in phase 11's batch (M62, M63, M60, M59, M61), after M62 and before M60, the merge review's findings fixed, FeatureTest regenerated, every golden byte-identical, `CI.py --require-clang-cl` green, main fast-forwarded and pushed.
-- [ ] Architecture, the Roadmap, the skills, the Backlog (§1, §2, §3, §6) and the generated references describe what landed.
+- [x] Architecture, the Roadmap, the skills, the Backlog (§1, §2, §3, §6) and the generated references describe what landed.
 - [ ] S15's "How the game will check it" met in the cases and suites above, and reported to the Skerries session through the product owner, with the corrections above.

@@ -757,7 +757,7 @@ finding is fixed in one pass, in one checkpoint commit:
 
 - [x] W62.1 committed; [x] the lead's review pass taken and every finding fixed.
 - [x] W62.2 committed; [x] the lead's review pass taken and every finding fixed.
-- [x] W62.3 committed; [ ] the lead's review pass taken and every finding fixed.
+- [x] W62.3 committed; [x] the lead's review pass taken and every finding fixed.
 - [ ] The landing: first in phase 11's batch (M62, M63, M60, M59, M61), the merge review's findings fixed, FeatureTest regenerated, every golden byte-identical against main's build, `CI.py --require-clang-cl` green, main fast-forwarded and pushed.
-- [ ] Architecture, the Roadmap, the skills, the Backlog (§1, §2, §6) and the generated references describe what landed.
+- [x] Architecture, the Roadmap, the skills, the Backlog (§1, §2, §6) and the generated references describe what landed.
 - [ ] S14 part 2's "How the game will check it" and S13's two findings met in the cases, suites and metrics above, and reported to the Skerries session through the product owner, with the corrections above.

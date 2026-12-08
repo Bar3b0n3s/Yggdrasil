@@ -3252,7 +3252,7 @@ Opens the session: the first request of every connection, with the token from th
 |---|---|---|
 | `protocolVersion` | `String` | The protocol version the server speaks. |
 | `engineVersion` | `String` | The engine's version. |
-| `build` | `String` | The server's build id, semantic-versioning build metadata: the engine's version, then "+\<commit>" (12 lowercase hex digits of the commit it was built from) and ".dirty" when its working tree had uncommitted changes, such as "0.11.0+3f2a9c1d4e5b.dirty"; the version alone for a build without a commit. |
+| `build` | `String` | The server's build id, semantic-versioning build metadata: the engine's version, then "+\<commit>" (12 lowercase hex digits of the commit it was built from) and ".dirty" when its working tree had uncommitted changes, such as "0.12.0+3f2a9c1d4e5b.dirty"; the version alone for a build without a commit. |
 | `clientId` | `UInt32` | This connection's client id, unique for the server's lifetime. |
 | `capabilities` | `Array<String>` | The optional protocol features the server offers: dryRun, ifRevision, batch, pendingOperations, offload, and testHooks. |
 | `project` | `SessionProjectSummary` | The open project. |
@@ -3381,6 +3381,7 @@ Reads host and displayed-view statistics without waiting for the GPU or advancin
 | `subScenesLoaded` | `UInt32` | SubScene anchors of the play scene whose island is Loaded (Application.GetStats' SubScenesLoaded); 0 without a session. |
 | `subSceneEntities` | `UInt32` | Entities the loaded islands' placements created, counted at each placement (Application.GetStats' SubSceneEntities); 0 without a session. |
 | `photos` | `StatsPhotos` | The play session's photos (Photos.Take, UiRawImage:SetPresentationImage); zeros without a session. |
+| `particleCollisions` | `UInt32` | Particles that reached the ground of their emitter's ParticleWorld (a terrain, the water or its plane) in the play session's last Particles phase; 0 without a session. |
 
 Example: Inspect current host and renderer observations.
 

@@ -72,6 +72,7 @@ Every component of the type registry, in canonical component order: the order of
 | `ParticleEmitter` | Particles | Serializable, ScriptVisible, EditorVisible, Removable | Emits camera-facing textured particles from the entity: a presentation-only, seeded simulation that never changes the state hash and has no gameplay collision. |
 | `ParticleLook` | Particles | Serializable, ScriptVisible, EditorVisible, Removable | How the entity's ParticleEmitter's particles look: a flipbook from a sprite sheet, rotation and spin, soft edges against the scene, alignment and HDR intensity. Presentation only, like the emitter. |
 | `Trail` | Particles | Serializable, ScriptVisible, EditorVisible, Removable | Draws a ribbon behind the entity from the positions it recorded, unlit and fogged, after the particles: width and colour over its age or length, a texture along it, facing the camera or lying on a surface. Presentation only, like particles. |
+| `ParticleWorld` | Particles | Serializable, ScriptVisible, EditorVisible, Removable | How the entity's ParticleEmitter's particles meet the world: collision with terrains, water and a plane (never meshes), bounce, sub-emitted particles at each contact and the scene wind. Presentation only, like the emitter. |
 | `IrradianceVolume` | Probes | Serializable, ScriptVisible, EditorVisible, Removable | A box of baked irradiance probes that lights the diffuse surfaces inside it with the light their surroundings bounce; lighting.bake bakes it. |
 | `ReflectionProbe` | Probes | Serializable, ScriptVisible, EditorVisible, Removable | A baked reflection of the probe's surroundings that glossy surfaces inside its box reflect instead of the Environment; lighting.bake bakes it. |
 | `PlanarReflection` | Probes | Serializable, ScriptVisible, EditorVisible, Removable | Makes the flat surface this entity's MeshRenderer draws a true mirror: each view renders the scene again from its camera mirrored in the plane, clipped at the plane, and the surface reflects that image in place of its probe and screen-space reflections, blurred by its roughness. At most 4 mirrors a view render, the largest on screen first; the others, and those out of view or seen from behind, reflect the probes and screen-space reflections as before. On an entity with a Water, the water reflects in its base plane (its Normal and Offset are not read). |
@@ -97,6 +98,7 @@ Every component of the type registry, in canonical component order: the order of
 | `Buoyancy` | Water | Serializable, ScriptVisible, EditorVisible, Removable | Floats the Dynamic body of the entity's RigidBody on water: each solid collider is submerged against the surface under it, with the water's density and drag. |
 | `Decal` | Decals | Serializable, ScriptVisible, EditorVisible, Removable | Projects a Material onto the meshes and terrains inside a box below the entity (along its -Y), fading by angle and distance; receivers tagged NoDecals, and their children, take none. Presentation only. |
 | `DecalSet` | Decals | Serializable, ScriptVisible, EditorVisible, Removable | A ring of decals of one Material that scripts place at run time (DecalSet:Place) for tracks and footprints: past Capacity the oldest is recycled, each fades in and out by its age on the world's clock. Presentation only: the placements are never saved or hashed. |
+| `Weather` | Weather | Serializable, ScriptVisible, EditorVisible, Removable, UniquePerScene | The scene's rain or snow round the camera, which stops at what casts a shadow and at terrains, and its wetness, which darkens and glosses the surfaces open to the sky (one per scene). Presentation only. |
 
 ## ID
 
@@ -2079,18 +2081,22 @@ How the entity's ParticleEmitter's particles look: a flipbook from a sprite shee
 | `VelocityStretch` | `Float` | `0.1` | 0 to 100 | s |  | With Velocity alignment, the quad's length is its size plus its speed across the view times this, in seconds. |
 | `SoftDistance` | `Float` | `0` | 0 to 1000 | m |  | The depth over which a particle fades out as it nears the surface behind it, in metres; 0 cuts it hard where it meets it. |
 | `Intensity` | `Float` | `1` | 0 to 1000 |  |  | Multiplies the particles' colour (not their opacity), so above 1 they are brighter than white and bloom. |
+| `Lighting` | `ParticleLighting` | `"Unlit"` |  |  |  | Whether the particles take the view's lights (Lit: the sun, its shadows, spot and point lights and the ambient light) or draw their colour as it is (Unlit, the default). |
+| `Anisotropy` | `Float` | `0` | -0.9 to 0.9 |  |  | How a Lit particle scatters its lights: above 0 toward the eye (backlit spray glows), below 0 back toward the light, 0 evenly. |
 
 Script members of `ParticleLook`:
 
 | Member | Kind | Signature | Access | Modes | Description |
 |---|---|---|---|---|---|
 | `Alignment` | proxy field | `ParticleAlignment` | read/write | All | How each particle's quad is laid: facing the camera, along its velocity, or flat. |
+| `Anisotropy` | proxy field | `number` | read/write | All | How a Lit particle scatters its lights: above 0 toward the eye (backlit spray glows), below 0 back toward the light, 0 evenly. |
 | `BlendFrames` | proxy field | `boolean` | read/write | All | Whether OverLife cross-fades each frame into the next, so a short range plays smoothly. |
 | `FirstFrame` | proxy field | `number` | read/write | All | The first frame of the flipbook's range, an index into the sheet's frames. |
 | `FrameCount` | proxy field | `number` | read/write | All | The number of frames in the flipbook's range; 0 takes every frame from FirstFrame to the sheet's last. |
 | `FrameCycles` | proxy field | `number` | read/write | All | How many times OverLife plays the frame range over a particle's life. |
 | `FrameMode` | proxy field | `ParticleFrameMode` | read/write | All | Whether the range plays over each particle's life or one frame is picked per particle. |
 | `Intensity` | proxy field | `number` | read/write | All | Multiplies the particles' colour (not their opacity), so above 1 they are brighter than white and bloom. |
+| `Lighting` | proxy field | `ParticleLighting` | read/write | All | Whether the particles take the view's lights (Lit: the sun, its shadows, spot and point lights and the ambient light) or draw their colour as it is (Unlit, the default). |
 | `SoftDistance` | proxy field | `number` | read/write | All | The depth over which a particle fades out as it nears the surface behind it, in metres; 0 cuts it hard where it meets it. |
 | `Spin` | proxy field | `vector` | read/write | All | The range a new particle's spin is drawn from, in degrees per second: (minimum, maximum); positive turns counter-clockwise as seen. |
 | `SpriteSheet` | proxy field | `AssetRef?` | read/write | All | The flipbook's sprite sheet, whose frames replace the emitter's Texture; null draws the emitter's Texture whole. |
@@ -2150,6 +2156,44 @@ Script members of `Trail`:
 | `TileLength` | proxy field | `number` | read/write | All | The length one repeat of the texture covers with Tile, in metres. |
 | `Width` | proxy field | `number` | read/write | All | The ribbon's width in metres, which WidthKeys scale along it. |
 | `WidthKeys` | proxy field | `{{Time: number, Size: number}}` | read/write | All | At most eight factors of Width along the trail, in ascending Time (by CurveAxis), interpolated linearly; empty keeps Width. |
+
+## ParticleWorld
+
+How the entity's ParticleEmitter's particles meet the world: collision with terrains, water and a plane (never meshes), bounce, sub-emitted particles at each contact and the scene wind. Presentation only, like the emitter.
+
+- Category: Particles
+- Version: 1
+- Flags: Serializable, ScriptVisible, EditorVisible, Removable
+- Requires: `ParticleEmitter`
+- Excludes: none
+
+| Field | Type | Default | Range | Unit | Notes | Description |
+|---|---|---|---|---|---|---|
+| `CollideTerrain` | `Bool` | `true` |  |  |  | Whether particles reach the surface of every enabled Terrain (its holes let them through). |
+| `CollideWater` | `Bool` | `true` |  |  |  | Whether particles reach the surface of the water that holds them. |
+| `CollidePlane` | `Bool` | `false` |  |  |  | Whether particles reach the horizontal plane at PlaneHeight. |
+| `PlaneHeight` | `Float` | `0` | -1e+05 to 1e+05 | m |  | The world height of the plane CollidePlane enables, in metres. |
+| `Response` | `ParticleCollisionResponse` | `"Kill"` |  |  |  | Whether a particle that reaches the ground dies or bounces. |
+| `Bounce` | `Float` | `0.3` | 0 to 1 |  |  | The share of a bouncing particle's speed into the ground that it keeps away from it, along the ground's normal. |
+| `Friction` | `Float` | `0.2` | 0 to 1 |  |  | The share of a bouncing particle's speed along the ground that the contact takes away. |
+| `SubEmitter` | `EntityRef` | `null` |  |  |  | An entity with a ParticleEmitter that spawns SubEmitCount particles at each contact, at the tick after it; null: none. |
+| `SubEmitCount` | `UInt32` | `4` | 1 to 64 |  |  | The particles each contact sub-emits. |
+| `WindInfluence` | `Float` | `0` | 0 to 10 | 1/s |  | How quickly the scene Wind carries the particles: the share per second of the difference between their horizontal velocity and the wind's that they take; 0 ignores the wind. |
+
+Script members of `ParticleWorld`:
+
+| Member | Kind | Signature | Access | Modes | Description |
+|---|---|---|---|---|---|
+| `Bounce` | proxy field | `number` | read/write | All | The share of a bouncing particle's speed into the ground that it keeps away from it, along the ground's normal. |
+| `CollidePlane` | proxy field | `boolean` | read/write | All | Whether particles reach the horizontal plane at PlaneHeight. |
+| `CollideTerrain` | proxy field | `boolean` | read/write | All | Whether particles reach the surface of every enabled Terrain (its holes let them through). |
+| `CollideWater` | proxy field | `boolean` | read/write | All | Whether particles reach the surface of the water that holds them. |
+| `Friction` | proxy field | `number` | read/write | All | The share of a bouncing particle's speed along the ground that the contact takes away. |
+| `PlaneHeight` | proxy field | `number` | read/write | All | The world height of the plane CollidePlane enables, in metres. |
+| `Response` | proxy field | `ParticleCollisionResponse` | read/write | All | Whether a particle that reaches the ground dies or bounces. |
+| `SubEmitCount` | proxy field | `number` | read/write | All | The particles each contact sub-emits. |
+| `SubEmitter` | proxy field | `Entity?` | read/write | All | An entity with a ParticleEmitter that spawns SubEmitCount particles at each contact, at the tick after it; null: none. |
+| `WindInfluence` | proxy field | `number` | read/write | All | How quickly the scene Wind carries the particles: the share per second of the difference between their horizontal velocity and the wind's that they take; 0 ignores the wind. |
 
 ## IrradianceVolume
 
@@ -3085,6 +3129,46 @@ Script members of `DecalSet`:
 | `Size` | proxy field | `vector` | read/write | All | The box of a placement that names none, in metres: X and Z across the surface, Y the projection depth. |
 | `SortOrder` | proxy field | `number` | read/write | All | The order overlapping decals blend in: higher blends later (on top); ties by entity, then placement. |
 
+## Weather
+
+The scene's rain or snow round the camera, which stops at what casts a shadow and at terrains, and its wetness, which darkens and glosses the surfaces open to the sky (one per scene). Presentation only.
+
+- Category: Weather
+- Version: 1
+- Flags: Serializable, ScriptVisible, EditorVisible, Removable, UniquePerScene
+- Requires: none
+- Excludes: none
+
+| Field | Type | Default | Range | Unit | Notes | Description |
+|---|---|---|---|---|---|---|
+| `Precipitation` | `WeatherPrecipitation` | `"Rain"` |  |  |  | What falls: nothing, rain or snow. |
+| `Rate` | `Float` | `0.5` | 0 to 1 |  |  | The share of the most drops (65,536) that fall round the camera, from none (0) to all (1). |
+| `Area` | `Float` | `25` | 5 to 100 | m |  | The half side of the box of drops round the camera, in metres. |
+| `FallSpeed` | `Float` | `9` | 0.1 to 50 | m/s |  | How fast the drops fall, in metres per second: rain about 9, snow about 1. |
+| `DropLength` | `Float` | `0.4` | 0 to 2 | m |  | The length of a rain streak, in metres; snow ignores it. |
+| `DropWidth` | `Float` | `0.01` | 0.001 to 0.1 | m |  | The width of a rain streak or the diameter of a snow flake, in metres. |
+| `Color` | `Color4` | `[1,1,1,0.25]` | 0 to 1 |  |  | The linear colour of the drops and splashes, lit by the view's lights, with their opacity in the fourth component. |
+| `Splashes` | `Bool` | `true` |  |  |  | Whether rain splashes on the tops it lands on. |
+| `SplashSize` | `Float` | `0.15` | 0 to 1 | m |  | The width of a splash's crown, in metres. |
+| `Wetness` | `Float` | `0` | 0 to 1 |  |  | How wet the surfaces facing up and open to the sky are, from dry (0) to soaked (1): they darken and gloss. Ramp it with the rain. |
+| `Seed` | `UInt32` | `0` |  |  |  | Seeds where the drops and splashes fall, so a capture at one time is the same in every build. |
+
+Script members of `Weather`:
+
+| Member | Kind | Signature | Access | Modes | Description |
+|---|---|---|---|---|---|
+| `Area` | proxy field | `number` | read/write | All | The half side of the box of drops round the camera, in metres. |
+| `Color` | proxy field | `Color` | read/write | All | The linear colour of the drops and splashes, lit by the view's lights, with their opacity in the fourth component. |
+| `DropLength` | proxy field | `number` | read/write | All | The length of a rain streak, in metres; snow ignores it. |
+| `DropWidth` | proxy field | `number` | read/write | All | The width of a rain streak or the diameter of a snow flake, in metres. |
+| `FallSpeed` | proxy field | `number` | read/write | All | How fast the drops fall, in metres per second: rain about 9, snow about 1. |
+| `Precipitation` | proxy field | `WeatherPrecipitation` | read/write | All | What falls: nothing, rain or snow. |
+| `Rate` | proxy field | `number` | read/write | All | The share of the most drops (65,536) that fall round the camera, from none (0) to all (1). |
+| `Seed` | proxy field | `number` | read/write | All | Seeds where the drops and splashes fall, so a capture at one time is the same in every build. |
+| `SplashSize` | proxy field | `number` | read/write | All | The width of a splash's crown, in metres. |
+| `Splashes` | proxy field | `boolean` | read/write | All | Whether rain splashes on the tops it lands on. |
+| `Wetness` | proxy field | `number` | read/write | All | How wet the surfaces facing up and open to the sky are, from dry (0) to soaked (1): they darken and gloss. Ramp it with the rain. |
+
 ## Structs
 
 The structs component fields hold, in name order.
@@ -3527,6 +3611,15 @@ How a particle's colour reaches the image.
 | `Alpha` | Straight-alpha blending, the emitter's particles drawn back to front. |
 | `Additive` | Added to the image (colour times alpha): glows, sparks and fire, in any order. |
 
+### ParticleCollisionResponse
+
+What a ParticleWorld does to a particle that reaches the ground.
+
+| Value | Description |
+|---|---|
+| `Kill` | The particle dies at once. |
+| `Bounce` | The particle is put on the surface, its velocity reflected about the ground's normal by Bounce and Friction. |
+
 ### ParticleEmitterShape
 
 Where a ParticleEmitter's new particles start and which way they move.
@@ -3546,6 +3639,15 @@ Which frame of a ParticleLook's flipbook range a particle shows.
 |---|---|
 | `OverLife` | The range played over the particle's life, FrameCycles times. |
 | `Random` | One frame of the range picked per particle at its birth and held. |
+
+### ParticleLighting
+
+Whether a ParticleLook's particles take the view's lights.
+
+| Value | Description |
+|---|---|
+| `Unlit` | Drawn in their colour as it is, as bright at night as at noon. |
+| `Lit` | Lit at their corners by the sun, its shadows, spot and point lights and the ambient light, through Anisotropy's phase. |
 
 ### ParticleSimulationSpace
 
@@ -3810,3 +3912,13 @@ What a Water covers.
 |---|---|
 | `Ocean` | An unbounded sea: all of X and Z and everything below its surface; one a scene. |
 | `Rectangle` | A bounded water (a pool, a canal, a cave lake): Size along the entity's local X and Z centred on it, from Depth below its base to Headroom above it. |
+
+### WeatherPrecipitation
+
+What a Weather lets fall round the camera.
+
+| Value | Description |
+|---|---|
+| `None` | Nothing falls; Wetness still wets the surfaces. |
+| `Rain` | Streaks DropLength long that splash where they land. |
+| `Snow` | Soft flakes DropWidth wide that sway as they fall, without splashes. |
