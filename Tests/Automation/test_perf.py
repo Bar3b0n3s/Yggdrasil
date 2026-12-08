@@ -546,7 +546,10 @@ class PerfTests(unittest.TestCase):
         The copy of NavigationCrowd.scene loses its own agents, and 200 scriptless Crab agents in two groups walk toward
         each other along X, no two closer than two Crab radii (0.4 m) at the start."""
         self.assertEqual(perf.BUDGETS[Perf.NAVIGATION_CROWD_METRIC], 3.0)
-        self.assertEqual(list(perf.BUDGETS)[-1], Perf.NAVIGATION_CROWD_METRIC)  # the first of phase 11's budgets
+        # The first of phase 11's budgets: right after phase 10's last (M54's terrain layers), whatever the later landers
+        # append after it (M60's photo and M59's decals budgets at the landing).
+        budgets = list(perf.BUDGETS)
+        self.assertEqual(budgets[budgets.index(Perf.TERRAIN_LAYERS_METRIC) + 1], Perf.NAVIGATION_CROWD_METRIC)
         ops = Perf.navigation_crowd_ops()
         self.assertEqual(ops[0], {"method": "entity.destroy",
                                   "params": {"entities": ["/Crabs", "/Herd", "/Watcher", "/Stray"]}})
