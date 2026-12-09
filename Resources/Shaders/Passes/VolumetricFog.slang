@@ -14,8 +14,9 @@
 //     its slice) and Henyey-Greenstein's phase of Anisotropy normalized over the sphere (1 / 4 pi at g 0), SunIntensity
 //     times the directional lights' and LightIntensity times the others'.
 //   - The slice's transmittance e^(-sigma dz) and its in-scatter integrated over it analytically (Hillaire's energy-conserving
-//     step): the running in-scatter (rgb) and transmittance (a) at the slice's far boundary go to texel (x, y, k) of the
-//     integrated volume (RGBA16_SFLOAT), which Common/Fog.slang samples (FOG_VOLUME).
+//     step): the running in-scatter (rgb, clamped to binary16's largest finite value) and transmittance (a) at the slice's
+//     far boundary go to texel (x, y, k) of the integrated volume (RGBA16_SFLOAT), which Common/Fog.slang samples
+//     (FOG_VOLUME).
 
 #include "Shared/FogConstants.h"
 #include "Shared/LightClusterConstants.h"
@@ -46,6 +47,9 @@ RWTexture3D<float4> IntegratedVolume : register(u0, space0);
 #include "Common/Fog.slang"
 
 static const float VolumetricFogPi = 3.14159265358979;
+// binary16's largest finite value: the stored in-scatter is clamped to it, so a bright light at the top of the multipliers'
+// ranges never stores infinity (the W64.3 review's follow-up; Passes/Sky.slang's SkyMaxHalf).
+static const float VolumetricFogMaxHalf = 65504.0;
 
 // The fixed jitter of froxel (column, slice) in [0, 1): Jimenez's interleaved gradient noise of the column offset by the
 // slice, as the shadows' rotation hashes a pixel (Common/Shadows.slang's ShadowRotation); the same for every render.
@@ -167,6 +171,6 @@ void CSMain(uint3 thread : SV_DispatchThreadID)
 				transmittance *= sliceTransmittance;
 			}
 		}
-		IntegratedVolume[uint3(column, slice)] = float4(inScatter, transmittance);
+		IntegratedVolume[uint3(column, slice)] = float4(min(inScatter, float3(VolumetricFogMaxHalf)), transmittance);
 	}
 }

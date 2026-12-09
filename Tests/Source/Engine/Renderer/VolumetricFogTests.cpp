@@ -217,6 +217,28 @@ namespace Engine {
 			return water;
 		}
 
+		// The renderer's SceneColor (RGBA16_FLOAT, the linear radiance before exposure) per scene pixel, row-major.
+		std::vector<glm::dvec3> ReadSceneRadiance(GraphicsDevice& device, SceneRenderer& renderer)
+		{
+			nvrhi::ITexture* texture = renderer.GetSceneColorTexture();
+			REQUIRE(texture != nullptr);
+			Readback readback(device);
+			const Result<Image> image = readback.ReadTexture(*texture);
+			REQUIRE_MESSAGE(image.has_value(), image.error().ToString());
+			std::vector<glm::dvec3> pixels;
+			for (uint32_t y = 0; y < image->Height; ++y)
+			{
+				const std::span<const std::byte> row = image->GetRow(y);
+				for (uint32_t x = 0; x < image->Width; ++x)
+				{
+					std::array<uint16_t, 4> halves{};
+					std::memcpy(halves.data(), row.data() + static_cast<size_t>(x) * sizeof(halves), sizeof(halves));
+					pixels.emplace_back(Test::HalfToDouble(halves[0]), Test::HalfToDouble(halves[1]), Test::HalfToDouble(halves[2]));
+				}
+			}
+			return pixels;
+		}
+
 		// The pixels at which `a` and `b` differ, as row-major indices.
 		std::vector<size_t> DifferingPixels(const Image& a, const Image& b)
 		{
@@ -387,6 +409,10 @@ namespace Engine {
 		// Decision 3C: with no light, the in-scatter is the Fog's colour times the share of light the medium took, and the
 		// transmittance Beer-Lambert's along the view depth from StartDistance, M32's analytic fog exactly (Common/Fog.slang's
 		// EvaluateFog without its cap): every slice of every column, within the volume's binary16. The view counts its froxels.
+		// Decision 3D (the W64.3 review's finding 1): the fold then draws M32's image, within binary16, at every pixel: a glowing
+		// quad inside the volume (8 m), one beyond its far side (18 m, inside the far clip) and the sky fogged with FogSkybox,
+		// at a MaxOpacity of 1 and of 0.5, which caps the fold as it caps the analytic fog (the volume's transmittance T, the
+		// division by the amount and the cap each change the image).
 		TEST_CASE("VolumetricFog: a homogeneous fog without lights integrates to M32's analytic fog" * doctest::test_suite(Test::GpuSuite))
 		{
 			Test::HeadlessGpuFixture gpu;
@@ -421,6 +447,36 @@ namespace Engine {
 			const Result<Image> flat = readback.ReadVolumeSlice(*fixture.Renderer().GetFinalTexture(), 0);
 			REQUIRE_FALSE(flat.has_value());
 			CHECK(flat.error().GetCode() == ErrorCode::InvalidArgument);
+
+			PublishImageAssets(fixture);
+			RenderSnapshot quads = MakeVolumeSnapshot(fixture, fog, volume);
+			quads.Meshes = { MakeQuad(glm::vec3(-1.5f, 0.0f, -8.0f), 1.0f, WallMaterialHandle, 6420),
+				MakeQuad(glm::vec3(2.5f, 0.0f, -18.0f), 3.0f, WallMaterialHandle, 6421) };
+			for (const float opacity : { 1.0f, 0.5f })
+			{
+				CAPTURE(opacity);
+				quads.Fog.MaxOpacity = opacity;
+				RenderSnapshot analytic = quads;
+				analytic.VolumetricFog.Enabled = false;
+				analytic.FrameIndex = ++quads.FrameIndex;
+				fixture.Submit(analytic);
+				const std::vector<glm::dvec3> expected = ReadSceneRadiance(gpu.GetDevice(), fixture.Renderer());
+				++quads.FrameIndex;
+				fixture.Submit(quads);
+				REQUIRE(fixture.Renderer().GetVolumetricFogTexture() != nullptr);
+				const std::vector<glm::dvec3> actual = ReadSceneRadiance(gpu.GetDevice(), fixture.Renderer());
+				REQUIRE(actual.size() == expected.size());
+				size_t mismatched = 0;
+				double largest = 0.0;
+				for (size_t pixel = 0; pixel < actual.size(); ++pixel)
+				{
+					const double difference = glm::length(actual[pixel] - expected[pixel]);
+					largest = std::max(largest, difference);
+					mismatched += difference < 5e-3 ? 0U : 1U;
+				}
+				INFO("largest difference " << largest);
+				CHECK(mismatched == 0);
+			}
 		}
 
 		// Decision 3C: a shadowed spot shining across the view (from x -5 m along +X at 6 m depth, its cone 25 degrees) behind a
@@ -549,6 +605,40 @@ namespace Engine {
 			const double forward = GetFarInScatter(ReadVolumeSlice(gpu.GetDevice(), fixture.Renderer(), 39), 32, 16, 16);
 			INFO("isotropic " << isotropic << ", forward " << forward);
 			CHECK(forward > 4.0 * isotropic);
+
+			// The W64.3 review's follow-up: a lamp of intensity 1,000 at the top of LightIntensity's range, looked into at an
+			// Anisotropy of 0.9, scatters more than binary16's largest finite value, and the volume stores that value, never
+			// infinity.
+			snapshot.VolumetricFog.Anisotropy = 0.9f;
+			snapshot.VolumetricFog.LightIntensity = 100.0f;
+			snapshot.Lights.front().Intensity = 1000.0f;
+			fixture.Submit(snapshot);
+			double brightest = 0.0;
+			bool finite = true;
+			for (const glm::dvec4& texel : ReadVolumeSlice(gpu.GetDevice(), fixture.Renderer(), 63))
+			{
+				finite = finite && std::isfinite(texel.r) && std::isfinite(texel.g) && std::isfinite(texel.b);
+				brightest = std::max({ brightest, texel.r, texel.g, texel.b });
+			}
+			CHECK(finite);
+			CHECK(brightest == 65504.0);
+			snapshot.Lights.front().Intensity = 50.0f;
+
+			// Decision 3D's FogVolumeMinAmount (the W64.3 review's finding 1): in a fog so thin that the stored transmittance
+			// rounds to 1 (an optical depth of about 1e-4), the bright lamp's in-scatter still adds light to the glowing wall 4 m
+			// behind it at the view's centre.
+			PublishImageAssets(fixture);
+			snapshot.Meshes = { MakeQuad(glm::vec3(0.0f, 0.0f, -10.0f), 4.0f, WallMaterialHandle, 6422) };
+			snapshot.Fog.Density = 1.0e-5f;
+			snapshot.VolumetricFog.Anisotropy = 0.0f;
+			RenderSnapshot plain = snapshot;
+			plain.VolumetricFog.Enabled = false;
+			fixture.Submit(plain);
+			const glm::dvec3 wall = ReadSceneRadiance(gpu.GetDevice(), fixture.Renderer())[static_cast<size_t>(128) * 256 + 128];
+			fixture.Submit(snapshot);
+			const glm::dvec3 lit = ReadSceneRadiance(gpu.GetDevice(), fixture.Renderer())[static_cast<size_t>(128) * 256 + 128];
+			INFO("wall " << wall.r << ", lit " << lit.r);
+			CHECK(lit.r > wall.r + 1e-2);
 		}
 
 		// Decision 3D: a view without a volume binds the neutral one and its FogConstants' VolumeSlices is 0, so every fogged pass

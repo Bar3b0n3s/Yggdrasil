@@ -23,9 +23,9 @@
 // t6 the view's integrated volumetric fog (M64, Docs/Decisions/0086-m64-volumetric-light.md decision 3D: with FogSkybox the
 // sky takes the volume's far slice in front of it, Common/Fog.slang's EvaluateSkyFog; the pipeline set's neutral volume in a
 // view without one), s0 LinearClamp, s1 LinearWrapU (the sky-view LUT wraps in azimuth), and the program's push constants
-// (unread). The pipeline
-// is created for GetSceneColorFramebufferInfo() (SceneTargetFormats.h), once per device at startup, owned by
-// SceneRendererPipelines; binding sets come from the view's PassBindingCache. Main thread only; not copyable or movable.
+// (unread). The pipeline is created for GetSceneColorFramebufferInfo() (SceneTargetFormats.h), once per device at startup,
+// owned by SceneRendererPipelines; binding sets come from the view's PassBindingCache. Main thread only; not copyable or
+// movable.
 
 namespace Engine {
 

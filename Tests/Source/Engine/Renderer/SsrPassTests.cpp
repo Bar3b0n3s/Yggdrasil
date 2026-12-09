@@ -699,6 +699,33 @@ namespace Engine {
 			}
 			CHECK(near > 100);
 
+			// M64 (Docs/Decisions/0086-m64-volumetric-light.md decision 3D; the W64.3 review's finding 2): in a view with a
+			// volumetric fog the composite's fade is what the volume and the analytic fog beyond it leave, through its own binding
+			// of the view's volume (t9). A volume over the whole view (MaxDistance past the far clip) that scatters no light
+			// (Scattering 0) is M32's fog, so with SSR on every wall pixel and every floor pixel reflecting the wall draws what the
+			// analytic fog drew.
+			snapshot.VolumetricFog = RenderVolumetricFog{ .Enabled = true, .MaxDistance = 1000.0f, .Scattering = 0.0f };
+			fixture.Submit(snapshot);
+			CHECK(HasPass(fixture.Renderer(), "VolumetricFog"));
+			CHECK(HasPass(fixture.Renderer(), "SSR"));
+			const Image volumetric = readSceneColor();
+			uint32_t matched = 0;
+			for (uint32_t y = 0; y < ViewSize; ++y)
+			{
+				for (uint32_t x = 0; x < ViewSize; ++x)
+				{
+					const MirrorPixel kind = ClassifyMirrorPixel(snapshot.Camera, x, y);
+					if (kind != MirrorPixel::Wall && kind != MirrorPixel::ReflectsWall)
+						continue;
+					CAPTURE(x);
+					CAPTURE(y);
+					CHECK(glm::length(radiance(volumetric, x, y) - radiance(reflected, x, y)) < 5e-3);
+					++matched;
+				}
+			}
+			CHECK(matched > 100);
+			snapshot.VolumetricFog = {};
+
 			// A fog that hides everything leaves nothing for the reflection to add.
 			snapshot.Fog.MaxOpacity = 1.0f;
 			snapshot.Post.SsrEnabled = false;
