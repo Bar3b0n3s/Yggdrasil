@@ -43,14 +43,26 @@ return Test.Suite("VolumetricFog", function()
 			volume.Scattering = 1.5
 		end), "a Scattering above 1 is refused")
 		Test.Expect(not pcall(function()
+			volume.Scattering = -0.1
+		end), "a negative Scattering is refused")
+		Test.Expect(not pcall(function()
 			volume.Anisotropy = 0.95
 		end), "an Anisotropy above 0.9 is refused")
+		Test.Expect(not pcall(function()
+			volume.Anisotropy = -0.95
+		end), "an Anisotropy below -0.9 is refused")
 		Test.Expect(not pcall(function()
 			volume.SunIntensity = -1
 		end), "a negative SunIntensity is refused")
 		Test.Expect(not pcall(function()
+			volume.SunIntensity = 101
+		end), "a SunIntensity above 100 is refused")
+		Test.Expect(not pcall(function()
 			volume.LightIntensity = 101
 		end), "a LightIntensity above 100 is refused")
+		Test.Expect(not pcall(function()
+			volume.LightIntensity = -1
+		end), "a negative LightIntensity is refused")
 		Test.Expect(not pcall(function()
 			(volume :: any).Quality = "Ultra"
 		end), "a quality VolumetricFogQuality lacks is refused")

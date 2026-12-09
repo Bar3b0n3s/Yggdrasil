@@ -46,7 +46,7 @@ A reference page of the `game-building` skill (`skills/game-building`), for its 
 - **Shafts need shadows.** A light's shafts and stripes come from its shadow map: give the lighthouse's spot `CastShadows` (one of 16 shadowed spots), and the sun its cascades. The volume's lights take one hard tap of their shadows, so shafts have sharp edges, and a shaft narrower than a froxel blurs.
 - **Shafts against the sky** need `FogSkybox` on the Fog: the sky takes the volume only then.
 - **Where it shows.** The scene and game views and photos, on every fogged surface, the water, particles and the rain, and the sky with `FogSkybox`; mirrors, the minimap's texture views, probe bakes and world sprites keep the plain fog.
-- **Cost.** One compute pass a view, about the storm's `volumetric/StormMedium/gpuCostMs` at 1080p (Low about a third of it); a large photo keeps the 1080p cost. `stats_get`'s `volumetricFroxels` counts a view's froxels and its `VolumetricFog` row times the pass; `RENDER_VOLUMETRIC_FOG_EMPTY` flags a volume whose Fog holds no medium within its reach.
+- **Cost.** One compute pass a view, measured about 0.02 ms at Medium and at Low alike at 1080p in the storm on the development machine (0.019 to 0.025 ms and 0.022 to 0.023 ms over two captures of `volumetric/StormMedium/gpuCostMs` and `volumetric/StormLow/gpuCostMs`; budgets 1.5 and 0.6 ms): Low saves memory (4.2 MB a view against Medium's 16.6 MB) more than time; a large photo keeps the 1080p cost. `stats.get`'s `volumetricFroxels` counts a view's froxels and its `VolumetricFog` row times the pass; `RENDER_VOLUMETRIC_FOG_EMPTY` flags a volume whose Fog holds no medium within its reach.
 
 ## Anti-aliasing
 

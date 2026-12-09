@@ -221,7 +221,8 @@ and another --headless-game-view editor at 1920 x 1080 measures, from GPU sample
 Then (M64, Docs/Decisions/0086-m64-volumetric-light.md decision 3J; the "volumetric" part, the last) another
 --headless-game-view editor at 1920 x 1080 generates Assets/Perf/Lighthouse.scene: weather/Storm/gpuMs's harbour at
 night (its sun a dim moon with four cascades, the rain at Rate 1, the camera's dolly), a tower whose shadowed spot
-turns at 0.5 rad/s (Assets/Perf/LighthouseBeam.luau), eight point lamps among the houses, and Mist's Fog of density
+turns at 0.5 rad/s (Assets/Perf/LighthouseBeam.luau), eight point lamps in the street between the middle rows of
+houses, and Mist's Fog of density
 0.01 lit by a Medium VolumetricFog; and in one lockstep session it measures, from GPU samples (below):
   - volumetric/StormMedium/gpuCostMs (budget 1.5 ms): the VolumetricFog row and the fogged passes' rows (ForwardOpaque,
     TerrainForward, Skybox, Sky, Water, SSR, ForwardTransparent, Particles, Precipitation) with a Medium VolumetricFog,
@@ -3456,8 +3457,8 @@ def lit_particles_ops() -> list[dict[str, Any]]:
 def lighthouse_ops() -> list[dict[str, Any]]:
     """edit.batch ops of the volumetric part's lighthouse (module docstring): weather/Storm/gpuMs's harbour (storm_ops)
     at night on VOLUMETRIC_HEIGHTFIELD, its sun a dim moon with four cascades, a tower whose shadowed spot turns
-    (VOLUMETRIC_BEAM_SCRIPT), VOLUMETRIC_LAMPS point lamps among the houses, and VOLUMETRIC_ENTITY's Fog of density 0.01
-    with a Medium VolumetricFog."""
+    (VOLUMETRIC_BEAM_SCRIPT), VOLUMETRIC_LAMPS point lamps in the street between the two middle rows of houses (z 0,
+    4 m between their faces), and VOLUMETRIC_ENTITY's Fog of density 0.01 with a Medium VolumetricFog."""
     ops = storm_ops()
     for op in ops:
         components = op["params"]["components"]
@@ -3485,14 +3486,14 @@ def lighthouse_ops() -> list[dict[str, Any]]:
     for index in range(VOLUMETRIC_LAMPS):
         x = index * spacing - WEATHER_STORM_SPACING * (WEATHER_STORM_HOUSES - 1) / 2
         ops.append({"method": "entity.create", "params": {"name": f"Lamp{index + 1}", "components": {
-            "Transform": {"Translation": [x, 3, WEATHER_STORM_SPACING / 2 * (1 if index % 2 else -1)]},
+            "Transform": {"Translation": [x, 3, 0.0]},
             "PointLight": {"Color": [1, 0.7, 0.4], "Intensity": 15, "Range": 10}}}})
     return ops
 
 
-def terrain_ground_height(heights: bytes, extent: float, height_scale: float) -> float:
-    """The height of the terrain part's heightmap `heights` at the centre of an island `extent` metres a side and
-    `height_scale` high, whose corner sits at (-extent / 2, 0, -extent / 2): the centre sample's height."""
+def terrain_ground_height(heights: bytes, height_scale: float) -> float:
+    """The height of the terrain part's heightmap `heights` at its centre sample, on a terrain `height_scale` high:
+    the ground at an island's centre, whatever its extent."""
     side = TERRAIN_RESOLUTION
     samples = memoryview(heights).cast("H")
     return samples[(side // 2) * side + side // 2] / 65535.0 * height_scale
@@ -3504,7 +3505,7 @@ def shadows_400m_ops(heights: bytes) -> list[dict[str, Any]]:
     ridges, a sun 10 degrees high behind it with four cascades out to 200 m, and the terrain part's heightmap `heights`
     over TERRAIN_SHADOWS_400M_EXTENT metres, casting."""
     half = TERRAIN_SHADOWS_400M_EXTENT / 2
-    eye = terrain_ground_height(heights, TERRAIN_SHADOWS_400M_EXTENT, TERRAIN_SHADOWS_400M_HEIGHT_SCALE)
+    eye = terrain_ground_height(heights, TERRAIN_SHADOWS_400M_HEIGHT_SCALE)
     return [
         {"method": "entity.create", "params": {"name": "Rendering", "components": {
             "Environment": {"Environment": None, "FallbackColor": [0.35, 0.4, 0.48]},

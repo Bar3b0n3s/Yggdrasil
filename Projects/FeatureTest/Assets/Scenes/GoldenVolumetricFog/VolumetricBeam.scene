@@ -246,9 +246,9 @@
 			"Tags": [],
 			"Components": {
 				"Transform": {
-					"Translation": [-4.33, 4, -2.961],
+					"Translation": [-4.411, 4, -2.82],
 					"Rotation": [0, 0, 0, 1],
-					"Scale": [0.09, 1.5, 0.09]
+					"Scale": [0.06, 1.5, 0.06]
 				},
 				"MeshRenderer": {
 					"Mesh": "0000000000000101",
@@ -269,7 +269,7 @@
 				"Transform": {
 					"Translation": [-4.48, 4, -2.7],
 					"Rotation": [0, 0, 0, 1],
-					"Scale": [0.09, 1.5, 0.09]
+					"Scale": [0.06, 1.5, 0.06]
 				},
 				"MeshRenderer": {
 					"Mesh": "0000000000000101",
@@ -288,9 +288,9 @@
 			"Tags": [],
 			"Components": {
 				"Transform": {
-					"Translation": [-4.63, 4, -2.439],
+					"Translation": [-4.549, 4, -2.58],
 					"Rotation": [0, 0, 0, 1],
-					"Scale": [0.09, 1.5, 0.09]
+					"Scale": [0.06, 1.5, 0.06]
 				},
 				"MeshRenderer": {
 					"Mesh": "0000000000000101",

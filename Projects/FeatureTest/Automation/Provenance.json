@@ -5940,7 +5940,7 @@
 		},
 		{
 			"Path": "Assets/Scenes/GoldenVolumetricFog/VolumetricBeam.scene",
-			"XXH64": "bb2209d48da8a655",
+			"XXH64": "027e14afdc3a9fa5",
 			"Method": "scene.save",
 			"RequestId": 7,
 			"Client": "batch",
@@ -6884,7 +6884,7 @@
 		},
 		{
 			"Path": "Assets/Scenes/VolumetricFog.scene",
-			"XXH64": "04cdce6c7aa26a64",
+			"XXH64": "1c5a957eaf529190",
 			"Method": "scene.save",
 			"RequestId": 5,
 			"Client": "batch",
@@ -11652,7 +11652,7 @@
 		},
 		{
 			"Path": "Assets/Tests/VolumetricFog/VolumetricFog.test.luau",
-			"XXH64": "14f032c641b84c79",
+			"XXH64": "7e020b0b403e55e4",
 			"Method": "script.write",
 			"RequestId": 6,
 			"Client": "batch",

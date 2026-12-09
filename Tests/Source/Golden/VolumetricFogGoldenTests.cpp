@@ -35,7 +35,7 @@ namespace Engine {
 		constexpr std::string_view ShaftsGoldenScene = "VolumetricShafts";
 
 		// The scene `name` rendered with its VolumetricFog at `quality` (as authored when empty), or without it.
-		Image CaptureVolumetric(Test::HeadlessGpuFixture& gpu, std::string_view name, bool volume, std::optional<RenderVolumetricFogQuality> quality = {})
+		[[nodiscard]] Image CaptureVolumetric(Test::HeadlessGpuFixture& gpu, std::string_view name, bool volume, std::optional<RenderVolumetricFogQuality> quality = {})
 		{
 			Test::GoldenSceneOptions options{};
 			options.EditSnapshot = [volume, quality](RenderSnapshot& snapshot)

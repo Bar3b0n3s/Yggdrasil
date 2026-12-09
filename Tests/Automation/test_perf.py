@@ -2029,8 +2029,7 @@ class PerfTests(unittest.TestCase):
         sun = components["Sun"]
         self.assertEqual(sun["Transform"]["EulerAngles"], [-10, 0, 0])
         self.assertEqual((sun["DirectionalLight"]["CascadeCount"], sun["DirectionalLight"]["ShadowDistance"]), (4, 200))
-        ground = Perf.terrain_ground_height(heights, Perf.TERRAIN_SHADOWS_400M_EXTENT,
-                                            Perf.TERRAIN_SHADOWS_400M_HEIGHT_SCALE)
+        ground = Perf.terrain_ground_height(heights, Perf.TERRAIN_SHADOWS_400M_HEIGHT_SCALE)
         side = Perf.TERRAIN_RESOLUTION
         centre = memoryview(heights).cast("H")[(side // 2) * side + side // 2]
         self.assertAlmostEqual(ground, centre / 65535.0 * 40.0)
