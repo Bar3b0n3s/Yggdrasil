@@ -646,8 +646,10 @@ namespace Engine {
 	};
 
 	// M65: one composition or ignored mark: the world tick (the last PreStep's; 0 before the first), the cause, and the
-	// entity and component (registry name, "Active" for DisabledTag; empty for a structure change) of the first change in
-	// the order the changes came.
+	// entity and component (registry name, "Active" for a toggle; empty for a move, a destruction or "everything"). A
+	// composition's cause is its first dirty mark in signal order, else its first destroyed gathered collider, else its first
+	// move, else its first toggle (or an owner the destroy flush left without its body), each in the structure change list's
+	// order; an ignored mark's is its own.
 	struct PhysicsCompositionEvent
 	{
 		uint64_t Tick = 0;
@@ -666,7 +668,9 @@ namespace Engine {
 		uint64_t WholeCompositions = 0; // of them, the whole ones
 		uint32_t LastUnits = 0;         // the units of the last composition; 0 when it was whole
 		uint64_t WritesIgnored = 0;     // marks whose entity's composition inputs held their bits
-		uint64_t AssetCompositions = 0; // PreSteps that reshaped bodies for asset versions alone
+		// The PreSteps whose RefreshShapes (reshapes outside a composition) asset versions alone caused, no transform written:
+		// never a composition by units or whole, which Compositions counts.
+		uint64_t AssetCompositions = 0;
 		PhysicsCompositionEvent LastComposition{};
 		PhysicsCompositionEvent LastIgnored{};
 	};

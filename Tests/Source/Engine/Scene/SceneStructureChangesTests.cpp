@@ -1,5 +1,6 @@
 #include "TestsPCH.h"
 
+#include "Engine/Scene/Components/RelationshipComponent.h"
 #include "Engine/Scene/Entity.h"
 #include "Engine/Scene/Scene.h"
 #include "Support/SceneTestFixture.h"
@@ -110,6 +111,12 @@ namespace Engine {
 				std::vector<StructureChange> overflowed;
 				CHECK_FALSE(scene.TakeStructureChanges(list, overflowed));
 				CHECK(overflowed.empty());
+				CHECK(TakeListed(scene, list).empty());
+
+				// A Relationship write the scene cannot attribute to one tree is everything, once.
+				static_cast<void>(TakeListed(scene, list));
+				late.Patch<RelationshipComponent>([](RelationshipComponent&) {});
+				CHECK_FALSE(scene.TakeStructureChanges(list, overflowed));
 				CHECK(TakeListed(scene, list).empty());
 
 				// Clear is everything too.

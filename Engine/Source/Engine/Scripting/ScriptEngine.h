@@ -113,6 +113,13 @@ namespace Engine {
 		bool Truncated = false;                        // a list was cut at MaxScriptInstanceValues
 	};
 
+	// M65 (Docs/Decisions/0087-m65-island-streaming.md decision 3C): ScriptEngine::GetLookupStats.
+	struct ScriptLookupStats
+	{
+		uint64_t Rebuilds = 0; // the index built whole: its first lookup, and after a move or "everything"
+		uint64_t Updates = 0;  // entities whose own entries a creation, destruction, rename or retag updated
+	};
+
 	// One runtime-scene VM and its instances, tasks, require cache and error stream (§11). Main-thread-only, including
 	// creation/destruction. No Lua state escapes; references are checked against this VM's unique generation. The host
 	// consumes quit/scene-load/fatal-stop requests only after protected calls unwind. Simulate creates no ScriptEngine.
@@ -133,13 +140,6 @@ namespace Engine {
 	// behaviour that defines the callback receives it, in slot order; propagation to the next ancestor stops after an
 	// entity where any behaviour's callback returned true, and that entity's other behaviours still receive it.
 	// Non-bubbling callbacks ignore return values, so no slot can keep another from receiving one.
-	// M65 (Docs/Decisions/0087-m65-island-streaming.md decision 3C): ScriptEngine::GetLookupStats.
-	struct ScriptLookupStats
-	{
-		uint64_t Rebuilds = 0; // the index built whole: its first lookup, and after a move or "everything"
-		uint64_t Updates = 0;  // entities whose own entries a creation, destruction, rename or retag updated
-	};
-
 	class ScriptEngine final : public IPhysicsEventListener, public IPhysics2DEventListener, public IAnimationEventListener
 	{
 	public:

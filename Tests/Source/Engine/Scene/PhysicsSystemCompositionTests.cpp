@@ -7,6 +7,7 @@
 #include "Engine/Scene/Components/CharacterControllerComponent.h"
 #include "Engine/Scene/Components/MeshColliderComponent.h"
 #include "Engine/Scene/Components/MeshRendererComponent.h"
+#include "Engine/Scene/Components/RelationshipComponent.h"
 #include "Engine/Scene/Components/RigidBodyComponent.h"
 #include "Engine/Scene/Components/SphereColliderComponent.h"
 #include "Engine/Scene/Components/TransformComponent.h"
@@ -71,6 +72,13 @@ namespace Engine {
 				m_Physics->FlushDestroyed(m_Tick);
 				GetScene().FlushPendingDestroys();
 				++m_Tick;
+			}
+
+			// The destroy flush of the last tick again, as a script's change after the tick's PreStep meets it.
+			void FlushInTick()
+			{
+				m_Physics->FlushDestroyed(m_Tick == 0 ? 0 : m_Tick - 1);
+				GetScene().FlushPendingDestroys();
 			}
 
 			// Destroys `entity` as a script does after a tick's PreStep: its bodies go at the tick's flush.
@@ -162,6 +170,42 @@ namespace Engine {
 			CHECK(rig.GetPhysics().GetStats().BodyCount == 3);
 			CHECK(rig.GetStats().Compositions == compositions + 2);
 			CHECK(rig.GetStats().LastComposition.Cause == PhysicsCompositionCause::Enabled);
+		}
+
+		TEST_CASE("PhysicsSystem: an entity turned off before the destroy flush and on again before the next look keeps its body")
+		{
+			// The W65.1 review's finding 1: off in a callback after the tick's PreStep (OnTriggerEnter), the flush takes the body,
+			// on again in the frame (OnUpdate): the next look's toggles cancel out, and the body comes back all the same.
+			CompositionRig rig;
+			Scene& scene = rig.GetScene();
+			static_cast<void>(Test::AddGround(scene));
+			const Entity crate = Test::AddBoxBody(scene, "Crate", glm::vec3(0.0f, 0.5f, 0.0f), glm::vec3(0.5f), BodyType::Dynamic);
+			const Entity group = scene.CreateEntity("Group");
+			const Entity wall = Test::AddBoxBody(scene, "Wall", glm::vec3(4.0f, 1.0f, 0.0f), glm::vec3(0.5f), std::nullopt, group);
+			Entity walker = scene.CreateEntity("Walker");
+			walker.AddComponent<CharacterControllerComponent>();
+			Entity other = Test::AddBoxBody(scene, "Other", glm::vec3(-4.0f, 0.5f, 0.0f), glm::vec3(0.5f), std::nullopt);
+			rig.Start();
+			rig.Step();
+			for (const Entity entity : { crate, group, walker })
+				entity.SetActive(false);
+			rig.FlushInTick();
+			CHECK_FALSE(rig.GetPhysics().GetBodyInfo(crate.GetUUID()).has_value());
+			for (const Entity entity : { crate, group, walker })
+				entity.SetActive(true);
+			rig.Step();
+			CHECK(rig.GetPhysics().GetBodyInfo(crate.GetUUID()).has_value());
+			CHECK(rig.GetPhysics().GetBodyInfo(wall.GetUUID()).has_value());
+			CHECK(rig.GetPhysics().GetBodyInfo(walker.GetUUID()).has_value());
+			CHECK(rig.GetPhysics().GetStats().CharacterCount == 1);
+			CHECK(rig.GetStats().LastComposition.Cause == PhysicsCompositionCause::Enabled);
+			// A later composition by units elsewhere passes Debug's full-composition check.
+			PatchBox(other, [](BoxColliderComponent& box)
+			{
+				box.HalfExtents = glm::vec3(0.25f);
+			});
+			rig.Step();
+			CHECK(rig.GetStats().LastUnits == 1);
 		}
 
 		TEST_CASE("PhysicsSystem: a physics component written with its own values, or a field the composition never reads, composes nothing and is counted as ignored")
@@ -433,6 +477,73 @@ namespace Engine {
 			compare({ late });
 		}
 
+		TEST_CASE("PhysicsSystem: a look that composes nothing reshapes written bodies in canonical order, as a whole composition does")
+		{
+			// The W65.1 review's watch item: a tick with a structure change and nothing to compose reshapes the bodies whose
+			// shapes were written as a whole pass did, in canonical order (SetShape wakes a body, so the order is the bodies').
+			// The second scene makes the same tick whole ("everything"); the two then step alike.
+			CompositionRig incremental;
+			CompositionRig reference;
+			std::vector<Entity> boxes[2];
+			for (int side = 0; side < 2; ++side)
+			{
+				Scene& scene = (side == 0 ? incremental : reference).GetScene();
+				static_cast<void>(Test::AddGround(scene));
+				for (int index = 0; index < 4; ++index)
+				{
+					boxes[side].push_back(Test::AddBoxBody(scene, "Box", glm::vec3(0.0f, 0.5f + 1.0f * static_cast<float>(index), 0.0f), glm::vec3(0.5f),
+						BodyType::Dynamic));
+				}
+				// Canonical order against UUID order: the boxes' roots sorted by descending id.
+				std::vector<Entity> sorted = boxes[side];
+				std::ranges::sort(sorted, [](const Entity a, const Entity b)
+				{
+					return b.GetUUID() < a.GetUUID();
+				});
+				for (const Entity box : sorted)
+					REQUIRE(scene.SetParent(box, Entity{}).has_value());
+			}
+			incremental.Start();
+			reference.Start();
+			for (int tick = 0; tick < 180; ++tick)
+			{
+				incremental.Step();
+				reference.Step();
+			}
+			for (int side = 0; side < 2; ++side)
+			{
+				CompositionRig& rig = side == 0 ? incremental : reference;
+				for (const Entity box : boxes[side])
+				{
+					box.Patch<TransformComponent>([](TransformComponent& transform)
+					{
+						transform.Scale = glm::vec3(0.98f);
+					});
+				}
+				const Entity marker = rig.GetScene().CreateEntity("Marker");
+				if (side == 1)
+					marker.Patch<RelationshipComponent>([](RelationshipComponent&) {});
+			}
+			const uint64_t compositions = incremental.GetStats().Compositions;
+			for (int tick = 0; tick < 60; ++tick)
+			{
+				incremental.Step();
+				reference.Step();
+			}
+			CHECK(incremental.GetStats().Compositions == compositions);
+			CHECK(reference.GetStats().LastComposition.Cause == PhysicsCompositionCause::Everything);
+			for (size_t index = 0; index < boxes[0].size(); ++index)
+			{
+				CAPTURE(index);
+				const PhysicsBodyReport first = incremental.GetBody(boxes[0][index]);
+				const PhysicsBodyReport second = reference.GetBody(boxes[1][index]);
+				CHECK(first.Handle.GetValue() == second.Handle.GetValue());
+				CHECK(first.Pose.Position == second.Pose.Position);
+				CHECK(first.LinearVelocity == second.LinearVelocity);
+				CHECK(first.IsSleeping == second.IsSleeping);
+			}
+		}
+
 		TEST_CASE("PhysicsSystem: a composition that would reach MaxBodies composes the whole scene, as before")
 		{
 			Test::ExpectLog limit(LogLevel::Error, "PHYSICS_LIMIT_EXCEEDED");
@@ -515,6 +626,23 @@ namespace Engine {
 			CHECK(rig.GetStats().LastComposition.Cause == PhysicsCompositionCause::Destroyed);
 			CHECK(rig.GetStats().LastComposition.Entity == pieceID);
 			CHECK(PhysicsCompositionCauseToString(PhysicsCompositionCause::Destroyed) == "Destroyed");
+
+			// One rule: a destroyed gathered collider and a real write in one look name the write.
+			const Entity second = Test::AddBoxBody(scene, "Second", glm::vec3(0.0f, 1.0f, 0.0f), glm::vec3(0.25f), std::nullopt, crate);
+			rig.Step();
+			rig.DestroyInTick(second);
+			holder.AddComponent<SphereColliderComponent>();
+			rig.Step();
+			CHECK(rig.GetStats().LastComposition.Cause == PhysicsCompositionCause::Added);
+			CHECK(rig.GetStats().LastComposition.Entity == holder.GetUUID());
+
+			// "Everything" (a Relationship write the scene cannot attribute) composes the whole scene.
+			const uint64_t whole = rig.GetStats().WholeCompositions;
+			holder.Patch<RelationshipComponent>([](RelationshipComponent&) {});
+			rig.Step();
+			CHECK(rig.GetStats().LastComposition.Cause == PhysicsCompositionCause::Everything);
+			CHECK(rig.GetStats().WholeCompositions == whole + 1);
+			CHECK(rig.GetStats().LastUnits == 0);
 		}
 
 #if defined(ENGINE_DEBUG)

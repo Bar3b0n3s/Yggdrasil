@@ -1950,7 +1950,9 @@ namespace Engine {
 		const std::vector<PhysicsMark> marks = std::exchange(Marks, {});
 		MarkedEntities.clear();
 		TogglesPending = false;
-		if (listed && changes.empty() && marks.empty())
+		const std::set<UUID> flushed = std::exchange(FlushedOwners, {});
+		LookedAtChanges = !listed || !changes.empty() || !marks.empty() || !flushed.empty();
+		if (!LookedAtChanges)
 			return false;
 		// The joints and vehicles follow the structure whether or not the bodies compose (a wheel or a joint entity disabled,
 		// enabled, moved or made): their plans are composed again at the synchronization that follows, as every structure
@@ -1994,6 +1996,8 @@ namespace Engine {
 		// Destroyed entities first: their recorded inputs go (an id placed again, an island's derived ids, compares as new),
 		// and the owners whose bodies gathered their colliders compose again.
 		UUID firstDestroyed{};
+		// The first destroyed entity whose gathering owner composes again: the cause after the marks (the rule below).
+		UUID destroyedCause{};
 		for (const StructureChange& change : changes)
 		{
 			if (change.Kind != StructureChangeKind::Destroyed)
@@ -2008,7 +2012,8 @@ namespace Engine {
 					if (scene.FindEntityByID(owner).IsValid())
 					{
 						seeds.push_back(owner);
-						noteCause(PhysicsCompositionCause::Destroyed, change.Entity, {});
+						if (!destroyedCause.IsValid())
+							destroyedCause = change.Entity;
 					}
 				}
 			}
@@ -2036,6 +2041,11 @@ namespace Engine {
 			seeds.push_back(mark.Entity);
 			noteCause(mark.Cause, mark.Entity, component);
 		}
+		// A composition's cause, one rule (PhysicsCompositionEvent): its first dirty mark in signal order, else its first
+		// destroyed gathered collider, else its first move, else its first toggle (a flushed owner's included), each in the
+		// change list's order.
+		if (destroyedCause.IsValid())
+			noteCause(PhysicsCompositionCause::Destroyed, destroyedCause, {});
 
 		// The moves (the moved subtree, and the former owners of its colliders: a reparent between two compounds) and the
 		// toggles whose subtree's effective state differs from the last composition's.
@@ -2089,6 +2099,15 @@ namespace Engine {
 				continue;
 			seeds.push_back(id);
 			noteCause(hadTag ? PhysicsCompositionCause::Enabled : PhysicsCompositionCause::Disabled, id, "Active");
+		}
+		// The owners the destroy flush took a body, character or foliage from while they stayed in the scene (disabled), now
+		// present again: their toggles may cancel out, so they compose here (the W65.1 review's finding 1).
+		for (const UUID id : flushed)
+		{
+			if (!IsPresent(id))
+				continue;
+			seeds.push_back(id);
+			noteCause(PhysicsCompositionCause::Enabled, id, "Active");
 		}
 
 		const bool refusalKept = !RefusedPlans.empty() || std::ranges::any_of(Foliage, [](const auto& foliage)
@@ -2222,9 +2241,26 @@ namespace Engine {
 	}
 #endif
 
-	void PhysicsSystem::State::RefreshShapes(const std::set<UUID>& owners, std::set<UUID>& woken)
+	void PhysicsSystem::State::RefreshShapes(const std::set<UUID>& owners, bool canonical, std::set<UUID>& woken)
 	{
-		for (const UUID owner : owners)
+		std::vector<UUID> ordered(owners.begin(), owners.end());
+		if (canonical)
+		{
+			// M65 (the W65.1 review's watch item): a look that saw a change made a whole pass before, which reshaped in
+			// canonical plan order; SetShape activates a body, so the order is kept.
+			const Scene& scene = *Specification.RuntimeScene;
+			std::vector<entt::entity> live;
+			for (const UUID owner : owners)
+			{
+				if (const ConstEntity entity = scene.FindEntityByID(owner); entity.IsValid())
+					live.push_back(entity.GetHandle());
+			}
+			scene.SortCanonical(live);
+			ordered.clear();
+			for (const entt::entity handle : live)
+				ordered.push_back(scene.GetRegistry().get<IDComponent>(handle).ID);
+		}
+		for (const UUID owner : ordered)
 		{
 			for (const PhysicsBodyOrigin origin : Utils::BodyOrigins)
 			{
@@ -2347,7 +2383,7 @@ namespace Engine {
 			bool written = false;
 			if (const std::set<UUID> changed = state.FindWrittenShapeChanges(written); !changed.empty())
 			{
-				state.RefreshShapes(changed, woken);
+				state.RefreshShapes(changed, state.LookedAtChanges, woken);
 				// M65: a reshape an asset version alone caused is counted apart (decision 3A).
 				if (!written)
 					++state.CompositionStats.AssetCompositions;
@@ -2553,7 +2589,7 @@ namespace Engine {
 	{
 		State& state = *m_State;
 		ENGINE_CORE_ASSERT(!state.Dispatching, "PhysicsSystem::SynchronizeBodies was called from a physics listener callback");
-		const bool marked = !state.Marks.empty() || state.TogglesPending;
+		const bool marked = !state.Marks.empty() || state.TogglesPending || !state.FlushedOwners.empty();
 		if (!marked && !state.JointsChanged && !state.VehiclesChanged && !state.FoliageChanged)
 			return;
 		// PreStep's items 1 and 2 when a component or an entity's active state changed: the structure changes seen here are
@@ -3093,6 +3129,11 @@ namespace Engine {
 				// M49: or foliage bodies.
 				if (ownsBody || state.Characters.contains(candidate) || state.PairsByOwner.contains(candidate) || state.Foliage.contains(candidate))
 					gone.push_back(candidate);
+				// M65 (the W65.1 review's finding 1): an owner disabled, not destroyed, whose body, character or foliage goes
+				// here; the next look composes it again if it is present by then (off and on again across this flush).
+				if ((ownsBody || state.Characters.contains(candidate) || state.Foliage.contains(candidate))
+					&& std::as_const(*state.Specification.RuntimeScene).FindEntityByID(candidate).IsValid())
+					state.FlushedOwners.insert(candidate);
 			}
 			if (gone.empty())
 				break;

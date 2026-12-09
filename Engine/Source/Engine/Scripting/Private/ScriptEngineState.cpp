@@ -152,8 +152,21 @@ namespace Engine {
 
 	void ScriptEngine::State::SceneLookup::OnNameOrTagsWritten(entt::registry& registry, entt::entity entity)
 	{
-		if (const IDComponent* id = registry.try_get<IDComponent>(entity); id != nullptr && WrittenSet.insert(id->ID).second)
-			Written.push_back(id->ID);
+		// A whole build pending reads every name and tag anyway. Past the change lists' bound (four entries an entity of the
+		// scene, at least 4,096: the W65.1 review's finding 2) the next lookup builds whole, so a game that spawns without
+		// looking anything up keeps no growing record.
+		if (Whole)
+			return;
+		const IDComponent* id = registry.try_get<IDComponent>(entity);
+		if (id == nullptr || !WrittenSet.insert(id->ID).second)
+			return;
+		Written.push_back(id->ID);
+		if (Written.size() > std::max<size_t>(4096, 4 * Connected->GetEntityCount()))
+		{
+			Whole = true;
+			Written = {};
+			WrittenSet = {};
+		}
 	}
 
 	namespace {

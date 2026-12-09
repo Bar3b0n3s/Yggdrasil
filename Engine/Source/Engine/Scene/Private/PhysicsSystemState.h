@@ -386,7 +386,8 @@ namespace Engine {
 	struct PhysicsCompositionWork
 	{
 		std::vector<UUID> Roots{};
-		std::unordered_set<UUID> Entities{}; // lookups only
+		// Lookups, and iterations whose order never reaches output (the stale bodies are sorted, the shape changes a set).
+		std::unordered_set<UUID> Entities{};
 		std::set<UUID> Dirty{};
 		std::set<UUID> ShapeChanges{};
 		PhysicsCompositionEvent Cause{};
@@ -488,6 +489,10 @@ namespace Engine {
 		std::unordered_set<UUID> MarkedEntities; // the entities Marks holds (lookups only)
 		uint32_t StructureChanges = 0;
 		bool TogglesPending = false;
+		// M65 (the W65.1 review's finding 1): the owners whose body, character or foliage FlushDestroyed removed while they
+		// stayed in the scene (disabled), composed at the next look if present; and whether the last look saw any change.
+		std::set<UUID> FlushedOwners;
+		bool LookedAtChanges = false;
 		std::unordered_map<UUID, std::vector<std::byte>> ComposedInputs; // lookups only
 		std::set<std::pair<UUID, PhysicsBodyOrigin>> RefusedPlans;
 		PhysicsCompositionStats CompositionStats{};
@@ -541,7 +546,9 @@ namespace Engine {
 		// M65 (decision 3B): the Debug full-composition check after an incremental composition (PhysicsSystem.cpp).
 		void VerifyComposition(const std::set<std::pair<UUID, PhysicsBodyOrigin>>& refused) const;
 #endif
-		void RefreshShapes(const std::set<UUID>& owners, std::set<UUID>& woken);
+		// The bodies of `owners` reshaped (ReplaceShape), in canonical order of the owners when `canonical` (a look saw a change,
+		// where a whole pass reshaped in plan order), else in UUID order.
+		void RefreshShapes(const std::set<UUID>& owners, bool canonical, std::set<UUID>& woken);
 		// The owners of the bodies whose shapes changed: of every body (`owners` null), or of the bodies of `owners`. A present
 		// owner's shape inputs are captured again and compared, entities included (a reparent above the owner or between it
 		// and a collider); any other compares the inputs it has.

@@ -2,6 +2,7 @@
 #include "Engine/Scripting/ScriptEngine.h"
 
 #include "Engine/Core/Profiler.h"
+#include "Engine/Scene/Components/RelationshipComponent.h"
 #include "Engine/Scene/Entity.h"
 #include "Engine/Scene/Scene.h"
 #include "Support/ScriptTestFixture.h"
@@ -120,6 +121,19 @@ local moved = Scene.FindAllByName("Item")
 return #moved == 3 and moved[1] == items[2] and moved[2] == items[1] and moved[3] == items[3]
 )") == 1);
 			CHECK(fixture.GetEngine()->GetLookupStats().Rebuilds == before.Rebuilds + 1);
+
+			// "Everything" (a Relationship write the scene cannot attribute) builds it whole once.
+			scene.FindEntityByPath("/Group").Patch<RelationshipComponent>([](RelationshipComponent&) {});
+			CHECK(CountRebuilds(fixture, R"(return #Scene.FindAllByName("Item") == 3 and Scene.FindByName("Group") ~= nil)") == 1);
+			CHECK(fixture.GetEngine()->GetLookupStats().Rebuilds == before.Rebuilds + 2);
+
+			// Entities spawned and destroyed with no lookup, past the record's bound (four entries an entity of the scene, at least
+			// 4,096): the next lookup builds whole once and finds every entity there is (the W65.1 review's finding 2).
+			for (int index = 0; index < 4200; ++index)
+				scene.DestroyEntity(scene.CreateEntity("Spawned"));
+			static_cast<void>(scene.CreateEntity("Spawned"));
+			CHECK(CountRebuilds(fixture, R"(return #Scene.FindAllByName("Spawned") == 1 and #Scene.FindAllByName("Item") == 3)") == 1);
+			CHECK(fixture.GetEngine()->GetLookupStats().Rebuilds == before.Rebuilds + 3);
 			CHECK(fixture.Errors.empty());
 		}
 	}
