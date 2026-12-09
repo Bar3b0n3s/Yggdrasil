@@ -148,8 +148,15 @@ SOAK_SAMPLE_INTERVAL = 250  # ticks between the samples of an editor scene soak
 # positions. A Luau collection cycle can last as little as 100 to 250 ticks (a scene of five scripted instances
 # allocates about 2.8 KB a tick in the engine's dispatch alone), so 250-tick samples alias its sawtooth: driven by a
 # period that divides 250 (FeatureTest's IslandStreaming.scene, its cycler's 125 ticks), their phase drifts so slowly
-# that a quarter of the soak can miss every post-collection floor. One step's allocation (about 70 KB there) must stay
-# well within SOAK_HEAP_TOLERANCE_BYTES, so every cycle leaves a trough near its true floor in both windows.
+# that a quarter of the soak can miss every post-collection floor. The reads resolve a sawtooth whose 25-tick allocation
+# stays within SOAK_HEAP_TOLERANCE_BYTES: every cycle then leaves a read within the tolerance of its floor in both
+# windows (IslandStreaming.scene's rises were at most 115,321 bytes a step in the landing's proof soak, which passed
+# with its lowest trough 846,083 bytes in both windows). A subject that allocates more than about 5.2 KB a tick (the
+# 131,072-byte tolerance over 25 ticks) is not resolved so: in the same soak MultiScript.scene's rising steps were
+# mostly 294,480 or 310,840 bytes and NavigationCrowd.scene's up to 343,560, and such a subject's rule still depends on
+# its collection cycle's phase decorrelating against the reads, as both scenes' short, aperiodic cycles did (their
+# lowest troughs 862,224 bytes in both windows, and 805,637 and 838,357). Docs/Backlog.md §6 accepts that exposure; a
+# subject that fails on it is confirmed with --soak-frames 40000.
 SOAK_HEAP_SAMPLE_TICKS = 25
 # What an inconclusive script heap result suggests: the same subject soaked longer.
 SOAK_LONGER_COMMAND = "Hardening.py --steps soak --soak-only <subject> --soak-frames <n>"

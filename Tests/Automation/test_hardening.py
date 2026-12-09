@@ -1383,7 +1383,7 @@ class SoakDeadlineTests(unittest.TestCase):
                     fake_engine_client(editor), self.directory / "Editor", self.directory / "P.eproj",
                     "Assets/Scenes/Main.scene", self.directory / "UserData", self.console, deadline)
                 # Every step ran either way: the error does not end the soak early, it fails the subject after it.
-                self.assertEqual(len(samples), hardening.SOAK_FRAMES // hardening_script.SOAK_STEP_TICKS + 1)
+                self.assertEqual(len(samples), hardening.SOAK_FRAMES // hardening_script.SOAK_SAMPLE_TICKS + 1)
                 methods = [method for method, _ in client.calls]
                 self.assertLess(methods.index("scene.open"), methods.index("script.errors"))
                 self.assertLess(methods.index("script.errors"), methods.index("play.start"))
@@ -1503,7 +1503,7 @@ class SoakDeadlineTests(unittest.TestCase):
                 clock = FakeClock()
                 client = ScriptErrorClient(clock, raised, offload_directory=Path(tempfile.mkdtemp(dir=self.directory)))
                 samples, errors = self.soak_scene(client, clock)
-                self.assertEqual(len(samples), hardening.SOAK_FRAMES // hardening_script.SOAK_STEP_TICKS + 1)
+                self.assertEqual(len(samples), hardening.SOAK_FRAMES // hardening_script.SOAK_SAMPLE_TICKS + 1)
                 self.assertEqual(client.since, since)
                 self.assertEqual(len(client.offloaded), offloads)
                 self.assertEqual(errors, [expected])
@@ -1569,7 +1569,7 @@ class SoakDeadlineTests(unittest.TestCase):
                 client = DamagedOffloadScriptErrorClient(clock, distinct_errors(200),
                                                          Path(tempfile.mkdtemp(dir=self.directory)), damage)
                 samples, errors = self.soak_scene(client, clock)
-                self.assertEqual(len(samples), hardening.SOAK_FRAMES // hardening_script.SOAK_STEP_TICKS + 1)
+                self.assertEqual(len(samples), hardening.SOAK_FRAMES // hardening_script.SOAK_SAMPLE_TICKS + 1)
                 self.assertEqual(client.since, ["end", "3"])
                 self.assertEqual(len(client.offloaded), 1)
                 self.assertEqual(len(errors), 1, errors)
@@ -1598,7 +1598,7 @@ class SoakDeadlineTests(unittest.TestCase):
                     fake_engine_client(FakeEditorProcess(client)), self.directory / "Editor",
                     self.directory / "P.eproj", "Assets/Scenes/Main.scene", self.directory / "UserData", self.console,
                     deadline)
-                self.assertEqual(len(samples), hardening.SOAK_FRAMES // hardening_script.SOAK_STEP_TICKS + 1)
+                self.assertEqual(len(samples), hardening.SOAK_FRAMES // hardening_script.SOAK_SAMPLE_TICKS + 1)
                 self.assertEqual(client.since, since)
                 self.assertEqual(errors, expected)
 
@@ -1666,7 +1666,7 @@ class SoakDeadlineTests(unittest.TestCase):
                 clock = FakeClock()
                 client = CannedScriptErrorClient(clock, late, answers)
                 samples, errors = self.soak_scene(client, clock)
-                self.assertEqual(len(samples), hardening.SOAK_FRAMES // hardening_script.SOAK_STEP_TICKS + 1)
+                self.assertEqual(len(samples), hardening.SOAK_FRAMES // hardening_script.SOAK_SAMPLE_TICKS + 1)
                 self.assertEqual(client.since, since)
                 self.assertEqual(errors, expected)
 
@@ -1941,6 +1941,75 @@ class SoakFramesTests(unittest.TestCase):
         self.assertEqual(hardening.script_heap_series(samples),
                          [(tick / hardening.SOAK_FRAMES, 500_000 + 7 * tick)
                           for tick in range(0, hardening.SOAK_FRAMES + 1, hardening.SOAK_HEAP_SAMPLE_TICKS)])
+
+    def failing_soak(self, method: str, failing_tick: int) -> tuple[hardening_script.SoakRun, list[str]]:
+        """An editor soak of Assets/Scenes/A.scene whose client's `method` (play.step, or stats.get's heap read, which
+        asks for {views: false}) raises an EngineError when the scene has run `failing_tick` ticks: the soak's run and
+        the stats.get requests it made, "full" or "heap"."""
+
+        class FailingClient(FakeClient):
+            def __init__(self, clock: FakeClock) -> None:
+                super().__init__(clock, step_seconds=0.0)
+                self.tick = 0
+                self.reads: list[str] = []
+
+            def call(self, method_name: str, params: dict[str, Any], timeout: float) -> dict[str, Any]:
+                heap_read = method_name == "stats.get" and (params or {}).get("views") is False
+                if self.tick == failing_tick and (method_name == method == "play.step"
+                                                  or (method == "stats.get" and heap_read)):
+                    raise FakeEngineError(f"{method_name}: the play session stopped (-32000)")
+                result = super().call(method_name, params, timeout)
+                if method_name == "play.step":
+                    self.tick += params["ticks"]
+                if method_name != "stats.get":
+                    return result
+                self.reads.append("heap" if heap_read else "full")
+                return {**result, "scriptAvailable": True, "scriptHeapBytes": 500_000 + 7 * self.tick}
+
+        clock = FakeClock()
+        client = FailingClient(clock)
+        run = hardening_script.soak_editor_scene(
+            fake_engine_client(FakeEditorProcess(client)), self.directory / "Editor", self.directory / "P.eproj",
+            "Assets/Scenes/A.scene", self.directory / "UserData", self.console,
+            hardening_script.SoakDeadline(1000.0, clock))
+        return run, client.reads
+
+    def test_a_script_heap_read_that_fails_between_two_samples_fails_the_subject_naming_it(self) -> None:
+        # Phase 12's landing review (LAND12-soakfix-review.md, finding 1): the 360 heap reads a subject makes between
+        # its samples can fail, and a failed read must fail the subject, naming the call, never be skipped (a soak that
+        # skipped failed reads could fall back to the aliased 250-tick series and pass). The read after tick 275 fails:
+        # the soak ends there with the error, its samples are the start's and tick 250's (which holds the reads after
+        # ticks 25 to 225), and run_soak_subjects fails the subject.
+        (samples, errors), reads = self.failing_soak("stats.get", 275)
+        self.assertEqual(len(errors), 1, errors)
+        self.assertIn("stats.get: the play session stopped", errors[0])
+        self.assertEqual([entry.position for entry in samples], [0.0, 0.025])
+        self.assertEqual(samples[1].script_heap_steps,
+                         tuple((tick / hardening.SOAK_FRAMES, 500_000 + 7 * tick) for tick in range(25, 250, 25)))
+        self.assertEqual(reads, ["full"] + ["heap"] * 9 + ["full"])
+        subject = hardening_script.SoakSubject("FeatureTest:Assets/Scenes/A.scene", "test",
+                                               lambda limit: (samples, errors))
+        outcome = hardening_script.run_soak_subjects([subject], hardening_script.SoakDeadline(1000.0, FakeClock()),
+                                                     self.console, self.directory / "Soak.json",
+                                                     self.directory / "Soak-Release.xml")
+        self.assertFalse(outcome.results[0].passed)
+        self.assertIn("stats.get: the play session stopped", outcome.results[0].failures[0])
+
+    def test_an_error_between_two_samples_ends_the_soak_and_drops_the_heap_reads_since_the_last_sample(self) -> None:
+        # Phase 12's landing review, finding 1: an error that ends the soak between two samples (a play.step that
+        # fails after tick 300, or the heap read after tick 325) leaves the samples up to tick 250 and drops the heap
+        # reads taken since (after ticks 275 and 300), as soak_editor_scene's docstring says: the series holds nothing
+        # past tick 250, and the error names the call that ended the soak.
+        for method, failing_tick, line in (("play.step", 300, "play.step after tick 300 failed: play.step: the play "
+                                                                "session stopped"),
+                                           ("stats.get", 325, "stats.get: the play session stopped")):
+            with self.subTest(method=method):
+                (samples, errors), reads = self.failing_soak(method, failing_tick)
+                self.assertEqual(len(errors), 1, errors)
+                self.assertIn(line, errors[0])
+                self.assertEqual([entry.position for entry in samples], [0.0, 0.025])
+                self.assertEqual(max(position for position, _ in hardening.script_heap_series(samples)), 0.025)
+                self.assertEqual(reads, ["full"] + ["heap"] * 9 + ["full"] + ["heap"] * 2)  # taken after 275 and 300
 
     def test_a_longer_runtime_soak_runs_that_many_frames(self) -> None:
         commands: list[list[str]] = []
