@@ -116,7 +116,7 @@ Phase 11's landing also left three items due before phase 12's hardened gate (`b
   - gets one independent review, with every finding fixed;
   - runs the targeted checks ADR 0051 names;
   - is landed by the lead on main: `p12s-gate` first, then `p12s-prov`.
-- **Phase 12's milestones fork from main after both land.**
+- **Phase 12's milestones fork from main once its plans land** (amended 2026-12-08: the slots own no file the milestones own beyond lines of `Docs/Backlog.md` and `Docs/Architecture.md`, so M64 and M65 fork at `8d61cd0e` and each merges main at its next green checkpoint after both slots land).
 
 ### 3. Tests
 
@@ -313,6 +313,10 @@ Every log is in the scratch folder.
 - **The automation filter** `test_test_script,test_hardening,test_ci_script,test_precommit_runs_the_games_suite_in_debug` (`Test.py --suite automation --require-gpu`, Release editor): 148 of 148 passed, none skipped (35, 87, 25 and 1; `chain3-01-automation.log`, after the review's fixes).
 - **The new cases fail without the change:** `item3-before-fix.log`, `items2-4-before-fix.log`.
 - **The static checks:** `GenerateDocs.py --check --config Debug` (23 verified), `Format.py --check` (2,497 files) and, last, `Lint.py` on the whole tree: 0 findings (`lint.log`).
+- **After the independent review's fixes and the merge of main `bbf59041`** (phase 12's plans):
+  - the automation filter `test_test_script,test_hardening,test_ci_script,test_games_suite`: 213 of 213 passed, none skipped (35, 88, 25 and 65; `chain4-01-automation.log`);
+  - `GenerateDocs.py --check --config Debug`, `Format.py --check` and, last, `Lint.py` on the whole tree (`gendocs-check-2.log`, `format-check-2.log`, `lint-2.log`): 23 references verified, 2,497 files formatted, 0 Lint findings.
+  - The merge corrected main's new citations of this slot's figures: ADR 0060 decision 7's gate length, its phase 12 ledger (the fuzz row, the gate's bounds and length, the hardening subjects) and ADRs 0086 and 0087 (the fuzz targets, the gate's length, the soak's subjects). They now state the derived CI bound, the fuzz step's rule, the soak's 120 s a subject and the 156 subjects of phase 12: 155 scenes and the Runtime.
 
 ### The review
 
