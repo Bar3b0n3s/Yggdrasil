@@ -1,5 +1,5 @@
-"""Running the other developer scripts as steps (used by CI.py and PreCommit.py), the static checks both gates run, and
-the contract mode both gates share.
+"""Running the other developer scripts as steps (used by CI.py and PreCommit.py), the static checks both gates run, the
+contract mode both gates share, and the shards of their Debug unit runs.
 
 Each script runs in a child process with this interpreter, so it behaves exactly as when it is run by hand; its output
 streams through. The scripts print "[FAILED] <step>: <detail>" for each failing step, and the last such line becomes
@@ -8,12 +8,13 @@ part of the step detail here.
 
 from __future__ import annotations
 
+import os
 import re
 import sys
 from collections.abc import Callable
 from pathlib import Path
 
-from . import paths
+from . import hardening, paths
 from .process import child_environment, format_command, run_streamed
 from .report import EXIT_FAILED, EXIT_INIT_FAILED, EXIT_TIMEOUT, EXIT_USAGE, Console, Status, Step
 
@@ -86,6 +87,53 @@ def lint_mode_arguments(contract: bool) -> list[str]:
 def test_mode_arguments(contract: bool) -> list[str]:
     """Test.py arguments for the unit runs of PreCommit.py and CI.py."""
     return ["--allow-skips"] if contract else []
+
+
+# --------------------------------------------------------------------------------------------------------------------
+# The gates' unit runs (CI.py's unit stage, PreCommit.py's unit step; Docs/Decisions/0085-phase-12-setup.md decision 1,
+# item 2), shared so the two gates shard alike.
+# --------------------------------------------------------------------------------------------------------------------
+
+# The configurations whose unit run the gates shard (Test.py --parallel, Lib/shards.py): Debug, whose one Tests process
+# took 3,257 s at phase 11's gate. The Release run stays one process: it took 352 s there.
+SHARDED_UNIT_CONFIGS = ("Debug",)
+# The memory counted for each Tests process of a gate's sharded Debug unit run, as Lib/hardening.py's
+# UNIT_PEAK_PROCESS_BYTES is for the sanitized run's: the largest peak a plain Debug shard process reached, with a
+# margin for the children its cases start (editors, exported Runtimes and Tests children). ADR 0085's p12s-gate record
+# has the measurement.
+DEBUG_UNIT_PEAK_PROCESS_BYTES = 1 << 30
+
+
+def gate_unit_processes(logical_cpus: int, available_bytes: int | None) -> int:
+    """How many Tests processes a gate's sharded Debug unit run runs at a time on a machine of `logical_cpus` logical
+    CPUs with `available_bytes` of available physical memory: hardening.unit_process_count at
+    DEBUG_UNIT_PEAK_PROCESS_BYTES a process, the rule the hardening stage's sanitized run follows (at most one per two
+    logical CPUs and hardening.UNIT_MAX_PROCESSES, as many as the available memory holds, at least 1); 1 when the
+    available memory is unknown (None)."""
+    if available_bytes is None or available_bytes < 1:
+        return 1
+    return hardening.unit_process_count(max(1, logical_cpus), available_bytes, DEBUG_UNIT_PEAK_PROCESS_BYTES)
+
+
+def unit_run_arguments(config: str, report: Callable[[str], None]) -> list[str]:
+    """The Test.py arguments that shard a gate's unit run of `config`: ["--parallel", "<n>"] for a configuration of
+    SHARDED_UNIT_CONFIGS, n being gate_unit_processes of this machine's logical CPUs and available memory read as the
+    run starts; none for the others. `report` receives a line naming n and what set it. Test.py's own bound of the run
+    is unchanged (DEBUG_UNIT_TIMEOUT_SECONDS), shared by the listing and the shards."""
+    if config not in SHARDED_UNIT_CONFIGS:
+        return []
+    logical_cpus = os.cpu_count() or 1
+    try:
+        available: int | None = hardening.available_memory_bytes()
+    except OSError as error:
+        available = None
+        memory = f"the available memory could not be read ({error})"
+    else:
+        memory = f"{available >> 20} MB available"
+    count = gate_unit_processes(logical_cpus, available)
+    report(f"unit {config}: {count} Tests process(es) at a time ({logical_cpus} logical CPUs, {memory}, "
+           f"{DEBUG_UNIT_PEAK_PROCESS_BYTES >> 20} MB counted per process)")
+    return ["--parallel", str(count)]
 
 
 # --------------------------------------------------------------------------------------------------------------------

@@ -7,8 +7,10 @@ lines (Architecture §15.2). The automation suite's run and each gpu run, one pe
 configuration's default unless --timeout is given (Docs/Decisions/0039-script-budget-cpu-time.md decision 5 and its
 amendments): those tests and the ones of a run without a report start no process. A sharded unit run (--parallel,
 Lib/shards.py) runs every case of its selection in exactly one shard, n shards at a time, merges the shards' reports,
-keeps the skip check, names a failed shard and bounds each shard by its expected time: the plan and the run are tested
-on stand-in processes, and the shards' --first and --last on the real Tests binary. No editor.
+keeps the skip check, names a failed shard and bounds each shard by its expected time, and a shard that timed out or
+never started names each case of its range it never reached (Docs/Decisions/0085-phase-12-setup.md decision 1, item 3):
+the plan and the run are tested on stand-in processes, and the shards' --first and --last on the real Tests binary. No
+editor.
 """
 
 from __future__ import annotations
@@ -452,6 +454,15 @@ class ShardPlanTests(unittest.TestCase):
         self.assertEqual(shards.check_shard_cases(plan, ["Json: reads/first", "Paths: a/b joins"]),
                          ["ran outside its range: Paths: a/b joins", "did not run: Json: reads numbers"])
 
+    def test_a_shard_that_did_not_run_to_its_end_never_reached_the_cases_after_its_last_started_one(self) -> None:
+        cases = tuple(selection_names(4))
+        plan = shards.ShardPlan(1, 3, 5, 8, cases, None)
+        self.assertEqual(shards.unreached_cases(plan, cases[1]), list(cases[2:]))
+        self.assertEqual(shards.unreached_cases(plan, cases[3]), [])
+        # A log that names no case, or one outside the range, cannot say how far the shard got: its whole range.
+        self.assertEqual(shards.unreached_cases(plan, None), list(cases))
+        self.assertEqual(shards.unreached_cases(plan, "Other: case"), list(cases))
+
     def test_the_kept_costs_are_read_by_case(self) -> None:
         directory = Path(tempfile.mkdtemp(prefix="ShardCosts-"))
         self.addCleanup(shutil.rmtree, directory, ignore_errors=True)
@@ -574,9 +585,10 @@ class ShardedRunTests(unittest.TestCase):
         order in which the shards start: "fail" (its first case fails), "crash" (it ends with exit code 3 without a
         report), "crash report" (it ends with exit code 4 without a report, leaving a crash report of its own), "no
         report" (it ends with exit code 0 without a report), "sanitizer" (it passes, its output holding an
-        AddressSanitizer report), "hang" (it runs, its log naming its first case, until it is ended), "everything" (it
-        ignores its range) or "unstartable" (it cannot start). A stand-in that ends runs SHARD_SECONDS on the run's
-        clock from its start; its cases take `seconds(name)` each in its report."""
+        AddressSanitizer report), "hang" (it runs, its log naming its first case, until it is ended), "hang unlogged"
+        (it runs, its log naming no case, until it is ended), "everything" (it ignores its range) or "unstartable" (it
+        cannot start). A stand-in that ends runs SHARD_SECONDS on the run's clock from its start; its cases take
+        `seconds(name)` each in its report."""
         directory = directory if directory is not None else self.new_directory()
         results = directory / "TestResults"
         kept = self.kept_path(directory)
@@ -613,6 +625,8 @@ class ShardedRunTests(unittest.TestCase):
                 logs.mkdir(parents=True, exist_ok=True)
                 (logs / "Tests.log").write_text(f"[2026-11-24 10:00:00.000] [77] [Engine] [trace] Test case of process "
                                                 f"{pid}: {ran[0]}\n", encoding="utf-8")
+                return FakeShardProcess(pid, 1, clock, math.inf)
+            if kind == "hang unlogged":
                 return FakeShardProcess(pid, 1, clock, math.inf)
             if kind in ("crash", "crash report", "no report"):
                 if kind == "crash report":
@@ -828,6 +842,50 @@ class ShardedRunTests(unittest.TestCase):
         unmeasured = self.run_sharded(behaviour={0: "hang"})
         self.assertEqual(unmeasured.shard(0)["timeoutSeconds"], test_script.SUITE_TIMEOUT_SECONDS)
 
+    def test_a_timed_out_shard_names_each_case_of_its_range_it_never_reached(self) -> None:
+        # Three shards of three cases (no measurement yet). Shard 0 hangs in its first case, so its other two never
+        # ran; shard 1's log names no case, so none of its range ran as far as anyone can tell; shard 2 passes.
+        sharded = self.run_sharded(("--junit",), behaviour={0: "hang", 1: "hang unlogged"})
+        step = sharded.step
+        self.assertEqual(step.status, Status.TIMEOUT, step.detail)
+        selection = self.selection()
+        self.assertEqual(sharded.shard(0)["notRun"], selection[1:3])
+        self.assertEqual(sharded.shard(0)["lastTestCase"], selection[0])
+        self.assertEqual(sharded.shard(1)["notRun"], selection[3:6])
+        self.assertIsNone(sharded.shard(1)["lastTestCase"])
+        self.assertNotIn("notRun", sharded.shard(2))
+        # The step's data name every one in run order; its detail gives each shard's count and first.
+        self.assertEqual(step.data["notRun"], selection[1:6])
+        self.assertIn(f"2 test case(s) of its range never reached, the first: '{selection[1]}'", step.detail)
+        self.assertIn(f"3 test case(s) of its range never reached, the first: '{selection[3]}'", step.detail)
+        # The merged report holds an error row per case without a result, named as the case in its shard's suite, so a
+        # rerun can pass the names to --filter; the shard's own row names the case it hung in.
+        entries = self.merged_entries(sharded.results / "Unit-Release.xml")
+        for shard, names in (("0/3", selection[1:3]), ("1/3", selection[3:6])):
+            self.assertEqual([name for each, name in entries if each == shard], ["test process", *names])
+        rows = {case.get("name"): case for case in
+                ElementTree.parse(sharded.results / "Unit-Release.xml").getroot().iter("testcase")}
+        for name in selection[1:6]:
+            error = rows[name].find("error")
+            self.assertIsNotNone(error, name)
+            self.assertTrue((error.get("message", "") if error is not None else "").startswith(
+                test_script.NOT_RUN_MESSAGE_PREFIX), name)
+        process_rows = [case for case in ElementTree.parse(sharded.results / "Unit-Release.xml").getroot()
+                        .iter("testcase") if case.get("name") == "test process"]
+        messages = [row.find("error").get("message", "") for row in process_rows if row.find("error") is not None]
+        self.assertEqual(len(messages), 2)
+        self.assertIn(f"in '{selection[0]}'", messages[0])
+        self.assertNotIn(" in '", messages[1])
+        # Shard 2's cases passed and keep their rows; nothing was rerun.
+        self.assertEqual([name for each, name in entries if each == "2/3"], selection[6:9])
+        self.assertEqual(len(sharded.commands), 3)
+        # A shard that hangs in the last case of its range reached every case: none is named.
+        last = self.run_sharded(listing=self.listing()[:1], behaviour={0: "hang"})
+        self.assertEqual(last.step.status, Status.TIMEOUT, last.step.detail)
+        self.assertEqual(last.shard(0)["notRun"], [])
+        self.assertNotIn("notRun", last.step.data)
+        self.assertNotIn("never reached", last.step.detail)
+
     def test_the_shards_run_n_at_a_time_the_dearest_first_within_the_runs_bound(self) -> None:
         # Measured at 300 s, 200 s and 100 s a case in turn: nine shards of one case each, three at a time, which start
         # in the order of their expected times, the next as one ends.
@@ -857,6 +915,17 @@ class ShardedRunTests(unittest.TestCase):
         error = ElementTree.parse(unstarted_report).getroot().find("testsuite/testcase/error")
         self.assertIsNotNone(error)
         self.assertIn("shard 2/9", error.get("message", "") if error is not None else "")
+        # An unstarted shard never reached any case of its range: each is named, in its report and in "notRun".
+        selection = self.selection()
+        self.assertEqual([shard["notRun"] for shard in sorted(unstarted, key=lambda shard: shard["first"])],
+                         [[selection[2]], [selection[5]], [selection[8]]])
+        # The three shards that started second met the bound 5 s in, their logs naming no case, so their ranges are
+        # named too; the step's "notRun" lists them all in run order.
+        self.assertEqual(short.step.data["notRun"], [selection[index] for index in (1, 2, 4, 5, 7, 8)])
+        rows = [(case.get("name"), case.find("error")) for case in
+                ElementTree.parse(unstarted_report).getroot().iter("testcase")]
+        self.assertEqual([name for name, _ in rows], ["test process", selection[2]])
+        self.assertIn(f"1 test case(s) of its range never reached, the first: '{selection[2]}'", short.step.detail)
 
     def test_a_passing_run_keeps_the_costs_of_the_cases_it_ran_and_the_others_keep_theirs(self) -> None:
         directory = self.new_directory()

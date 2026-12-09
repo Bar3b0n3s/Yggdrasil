@@ -28,14 +28,18 @@ Steps, in order:
               test fixtures     Scripts/FetchAssets.py fixture --check (the pinned third-party test fixtures match
                                 their SHA-256 pins and the Tests/Data/LICENSES.md table, offline)
   build     Scripts/Build.py --config Debug (skipped when generate failed)
-  tests     Scripts/Test.py --suite unit,gpu,golden,feature,automation,games --config Debug --require-gpu (skipped when
-            the build failed): T0 + T1, and T2 on this machine's GPU (§15.1: the GPU tests and golden images gate every
-            commit), with validation and synchronization validation, under both API caps; the golden images run in
-            Debug, which must match the Release goldens exactly (§15.8). The feature suite runs FeatureTest in the Debug
-            editor (Editor --headless --project Projects/FeatureTest --run-tests --strict, so an unknown field or
-            component in the committed project is an error, §6) and fails on any failed case, on a per-mode coverage
-            gate that is not evaluated and green, on a skipped case row and on any change to Projects/FeatureTest
-            outside Library/ (Docs/Decisions/0022-m14-contract.md decision 7). The automation suite
+  unit      Scripts/Test.py --suite unit --config Debug --parallel N (skipped when the build failed): T0 + T1 in shards,
+            N Tests processes at a time, one per two logical CPUs and as many as the available memory holds at the
+            plain Debug Tests process's measured peak, as CI.py's unit stage runs it (Lib/scripts.py
+            unit_run_arguments; Docs/Decisions/0085-phase-12-setup.md decision 1, item 2)
+  tests     Scripts/Test.py --suite gpu,golden,feature,automation,games --config Debug --require-gpu (skipped when the
+            build failed; run whatever the unit step did): T2 on this machine's GPU (§15.1: the GPU tests and golden
+            images gate every commit), with validation and synchronization validation, under both API caps; the golden
+            images run in Debug, which must match the Release goldens exactly (§15.8). The feature suite runs
+            FeatureTest in the Debug editor (Editor --headless --project Projects/FeatureTest --run-tests --strict, so
+            an unknown field or component in the committed project is an error, §6) and fails on any failed case, on
+            a per-mode coverage gate that is not evaluated and green, on a skipped case row and on any change to
+            Projects/FeatureTest outside Library/ (Docs/Decisions/0022-m14-contract.md decision 7). The automation suite
             (Tests/Automation and Tools/MCP/tests against the Debug editor, with the method coverage gate) runs in the
             MCP bridge's virtual environment, which Scripts/Setup.py creates; without it the step fails with exit code
             3. The games suite (§15.1 T5; Docs/Decisions/0026-m16-contract.md decision 8) audits the provenance of
@@ -91,15 +95,24 @@ from Lib.report import (
     emit_json,
     overall_exit_code,
 )
-from Lib.scripts import CONTRACT_FLAG_HELP, mode_note, run_script, run_static_checks, test_mode_arguments
+from Lib.scripts import (
+    CONTRACT_FLAG_HELP,
+    mode_note,
+    run_script,
+    run_static_checks,
+    test_mode_arguments,
+    unit_run_arguments,
+)
 
-# Hang bounds only. The Debug tests step runs the unit, gpu (both API caps), golden, feature, automation and games
+# Hang bounds only. The Debug tests step ran the unit, gpu (both API caps), golden, feature, automation and games
 # suites, about 3,600 s on an unloaded machine at phase 3's setup gate (ADR 0039: the automation suite alone took
-# 1,562 s), when, beside four other agents' builds, it took 8,098 s. Its Debug unit, gpu (each API cap) and
-# automation runs are bounded by 5,400 s, 5,400 s and 7,200 s (Test.py); at phase 10's gate the unit suite took
-# 3,170 s and the gpu suite about 5,000 s for its two caps, which phase 11's cases project to about 3,270 s and
-# 6,600 s (ADR 0039 decision 5, amended 2026-12-08), so the bound leaves under twice the step's unloaded time.
-TIMEOUTS = {"generate": 600.0, "build": 7200.0, "references": 180.0, "tests": 21600.0}
+# 1,562 s), when, beside four other agents' builds, it took 8,098 s. Its Debug gpu (each API cap) and automation runs
+# are bounded by 5,400 s and 7,200 s (Test.py); at phase 10's gate the gpu suite took about 5,000 s for its two caps,
+# which phase 11's cases project to about 6,600 s (ADR 0039 decision 5, amended 2026-12-08), so the bound leaves under
+# twice the step's unloaded time. Since phase 12's setup the unit suite is a step of its own, sharded as CI.py's unit
+# stage runs it (Docs/Decisions/0085-phase-12-setup.md decision 1, item 2), bounded as that stage is: above Test.py's
+# 5,400 s bound of the Debug unit run (its listing and shards together) by 300 s for Test.py's setup and report.
+TIMEOUTS = {"generate": 600.0, "build": 7200.0, "references": 180.0, "unit": 5700.0, "tests": 21600.0}
 
 
 def run_step(name: str, script: str, arguments: list[str], console: Console) -> Step:
@@ -147,13 +160,18 @@ def main(argv: list[str] | None = None) -> int:
     else:
         steps.append(run_step("build", "Build.py", ["--config", "Debug"], console))
     if steps[-1].status != Status.PASSED:
+        steps.append(skipped("unit", "the Debug build did not pass", console))
         steps.append(skipped("tests", "the Debug build did not pass", console))
     else:
         steps.append(run_step("references", "GenerateDocs.py", ["--check", "--config", "Debug"], console))
+        mode = test_mode_arguments(arguments.contract)
+        # The unit suite sharded as CI.py's unit stage runs it; the device suites after it either way, so one run
+        # reports every problem.
+        steps.append(run_step("unit", "Test.py", ["--suite", "unit", "--config", "Debug",
+                                                  *unit_run_arguments("Debug", console.print), *mode], console))
         device = [] if arguments.gpu_optional else ["--require-gpu"]
-        steps.append(run_step("tests", "Test.py", ["--suite", "unit,gpu,golden,feature,automation,games", "--config",
-                                                   "Debug", *device, *test_mode_arguments(arguments.contract)],
-                              console))
+        steps.append(run_step("tests", "Test.py", ["--suite", "gpu,golden,feature,automation,games", "--config",
+                                                   "Debug", *device, *mode], console))
 
     exit_code = overall_exit_code(steps)
     if exit_code == EXIT_SUCCESS and any(step.status == Status.NOT_RUN for step in steps):

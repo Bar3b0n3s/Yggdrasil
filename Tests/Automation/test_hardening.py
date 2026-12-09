@@ -2,7 +2,8 @@
 15, stream C): the AddressSanitizer options and runtime, the fuzz target list and the evaluation of the fuzz shards' log
 lines, the soak scenes and the < 1 % growth rule, and the process memory query the soak and the perf capture share; and
 the scripts around them: Hardening.py's step order and fail-fast summary, Test.py's sanitized runs, the debug-heap GPU
-step with Test.py --debug-heap and Lib/debugheap.py (Docs/Decisions/0029-m18-contract.md), Generate.py's --sanitize and
+step with Test.py --debug-heap and Lib/debugheap.py (Docs/Decisions/0029-m18-contract.md), the steps' bounds and CI.py's
+bound on the whole run (Docs/Decisions/0085-phase-12-setup.md decision 1, item 4), Generate.py's --sanitize and
 CheckBuildConfig.py's AddressSanitizer rules. These tests need no editor build.
 """
 
@@ -334,16 +335,55 @@ class FuzzTests(unittest.TestCase):
 
     def test_ci_bounds_the_hardening_run_above_its_steps_timeouts(self) -> None:
         # CI.py bounds the whole Hardening.py run above the sum of its steps' timeouts (ADR 0024 "Integration"), the
-        # sanitized suites' 60 s graces included; the fuzz step's timeout is at most its budget, which grows with the
-        # targets, so the committed targets must fit.
-        self.assertEqual(hardening_script.longest_run_seconds(35),
+        # sanitized suites' and the debug-heap step's 60 s graces included; the fuzz step's timeout is at most its
+        # budget, which grows with the targets, and the soak's deadline grows with its subjects, so the longest run
+        # counts the soak at its deadline, not at its 6,000 s floor (Docs/Decisions/0085-phase-12-setup.md decision 1,
+        # item 4b).
+        others = sum(seconds for step, seconds in hardening_script.TIMEOUTS.items() if step != "soak")
+        per_subject = hardening_script.SOAK_SECONDS_PER_SUBJECT
+        self.assertEqual(hardening_script.longest_run_seconds(35, 10),
                          sum(hardening_script.TIMEOUTS.values()) + 3 * 60.0 + hardening.fuzz_budget_seconds(35))
-        bound = ci_script.TIMEOUTS["hardening"]
-        self.assertGreater(bound, hardening_script.longest_run_seconds(len(hardening.read_fuzz_targets())))
-        # The limit the documents state (ADR 0028 decision 16 and its phase-3 ledger, CI.py's TIMEOUTS): up to 56
-        # targets fit, phase 3's 50 and six more, and 57 do not.
-        self.assertGreater(bound, hardening_script.longest_run_seconds(56))
-        self.assertLessEqual(bound, hardening_script.longest_run_seconds(57))
+        self.assertEqual(hardening_script.longest_run_seconds(35, 145),
+                         others + 145 * per_subject + 3 * 60.0 + hardening.fuzz_budget_seconds(35))
+        # The committed tree: every scene of every project the soak reads and the exported Runtime, and the targets of
+        # Targets.json.
+        scenes = sum(len(hardening.soak_scenes(project))
+                     for project in hardening.soak_projects(hardening_script.paths.REPOSITORY_ROOT))
+        committed = hardening_script.committed_counts()
+        self.assertEqual(committed, (len(hardening.read_fuzz_targets()), scenes + 1))
+        # CI.py's bound follows the tree it runs, so it holds the committed counts and phase 12's expected about 155
+        # subjects and 56 targets alike, leaving Hardening.py its margin.
+        for counts in (committed, (56, 155)):
+            with self.subTest(counts=counts):
+                longest = hardening_script.longest_run_seconds(*counts)
+                self.assertEqual(ci_script.hardening_timeout(*counts), longest + ci_script.HARDENING_MARGIN_SECONDS)
+                self.assertGreater(ci_script.hardening_timeout(*counts), longest)
+        self.assertGreater(hardening_script.longest_run_seconds(56, 155), hardening_script.longest_run_seconds(56, 150))
+        # The 41,300 s that bounded the stage until phase 12's setup no longer exceeds the longest run of this tree.
+        self.assertGreater(hardening_script.longest_run_seconds(*committed), 41300.0)
+
+    def test_the_debug_heap_bound_follows_the_plain_debug_gpu_bound(self) -> None:
+        # Each API cap's run on the debug heap is bounded by DEBUG_HEAP_FACTOR times the plain Debug gpu run's own bound
+        # (Docs/Decisions/0085-phase-12-setup.md decision 1, item 4a): phase 7's gate ran the suite on the debug heap in
+        # 3,925 s for both caps against 2,504 s plain, and the factor leaves a margin above that ratio.
+        self.assertGreater(hardening_script.DEBUG_HEAP_FACTOR, 3925.0 / 2504.0)
+        per_cap = hardening_script.DEBUG_HEAP_FACTOR * test_script.DEBUG_GPU_TIMEOUT_SECONDS
+        self.assertEqual(hardening_script.TIMEOUTS["debug-heap"], per_cap * len(hardening_script.DEBUG_HEAP_CAPS))
+        options = hardening_script.debug_heap_run_options(
+            quiet_parse(hardening_script.parse_arguments, ["--steps", "debug-heap"]))
+        self.assertEqual(float(options[options.index("--timeout") + 1]), per_cap)
+        # Phase 11's plain run took about 3,337 s a cap (its gate's 6,675 s for both), about 5,240 s at phase 7's
+        # ratio: within the bound, which half of the former 7,200 s, 3,600 s a cap, was not.
+        self.assertGreater(per_cap, 6675.0 / 2 * 3925.0 / 2504.0)
+
+    def test_the_perf_step_is_bounded_above_its_measured_capture(self) -> None:
+        # Perf is the hardening's first step and the steps fail fast, so its bound decides whether the stage runs at
+        # all. Phase 12's setup timed a full capture of phase 11's tree at 2,182 s (Docs/Decisions/
+        # 0085-phase-12-setup.md, the p12s-gate record), past the 1,200 s it had: the bound keeps it within 85 %, and
+        # a capture a quarter longer too (phase 12's added scenes and parts, or a busier machine).
+        measured = 2182.4
+        self.assertLessEqual(measured, 0.85 * hardening_script.TIMEOUTS["perf"])
+        self.assertLessEqual(measured * 1.25, 0.85 * hardening_script.TIMEOUTS["perf"])
 
     def test_the_fuzz_step_refuses_to_start_without_the_memory_its_budget_needs(self) -> None:
         # 11 GiB available on a 24-CPU machine gives 11 shards, below the 14 the 5,400 s budget needs without a
