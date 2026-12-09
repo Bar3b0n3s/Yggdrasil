@@ -430,6 +430,6 @@ Decision 1, item 1, built on `setup/p12s-prov` from main `abfef485`.
 
 ## Before phase 12 forks
 
-- [ ] `p12s-gate` built, reviewed, landed on main.
+- [x] `p12s-gate` built, reviewed, landed on main.
 - [x] `p12s-prov` built, reviewed, landed on main.
 - [x] The projected length of phase 12's gate recorded (decision 1, item 4d): about 13.5 h, up to about 14.5 h (the p12s-gate record).
