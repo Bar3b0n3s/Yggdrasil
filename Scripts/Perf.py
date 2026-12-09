@@ -125,7 +125,23 @@ rest of the tick); each M43 row's share of it (decision 3N): the canonical copy 
 (ScriptEngine::RebuildSceneLookup), the physics record and recomposition (PhysicsSystem::ComposeUnits,
 PhysicsSystem::Compose: M65's compositions by units and whole) and the static order check
 (RenderStaticCache::CheckOrder); the preparation's own tick (the ticks that hold a SubScenes::Prepare zone) with the
-preparation's share; and a tick that holds none of the three.
+preparation's share; and a tick that holds none of the three. In the same editor (M65,
+Docs/Decisions/0087-m65-island-streaming.md decision 3J) it then imports the terrain part's 1,025-sample heightmap
+(Perf/Terrain1025.raw, written into the project copy) as Assets/Perf/SubScenesTerrain400m.heightfield and generates
+Assets/Perf/SubScenesTerrainIsland.scene, the Hollows' shape at its worst: a 400 m terrain 40 m high with its collider,
+under a Static root a Foliage of two collider layers (capsule trunks and sphere rocks, about 2,000 instances), 30 static
+non-convex mesh colliders, 10 scripted entities and built-in meshes, 150 entities (M64's 400 m island's parameters,
+TERRAIN_SHADOWS_400M_*: this part generates its own island until the landing merges the two into M64's helper, the
+phase 12 cross-check's finding 30); and Assets/Perf/SubScenesTerrainWorld.scene, the 1,500-entity part's world with an
+anchor for that island (ActivationDelayTicks 30) whose script loads it every 64 ticks and unloads it 48 ticks after. It
+plays that world in real time, the island's preparation on the editor's jobs, and takes a profiler.capture of
+SUB_SCENES_TERRAIN_PROFILE_FRAMES frames:
+  - subScenes/ActivateTerrain/tickMs (budget 8.0 ms): the activation ticks, as subScenes/Activate1500/tickMs's, with
+    the same parts and rows printed;
+  - subScenes/PrepareTerrain/ms (no budget): for each start of a preparation (a SubScenes::Prepare zone), the wall time
+    to the end of the first PhysicsComposition::PrepareShapes zone after it (its last stage, on a worker): the delay a
+    game's ActivationDelayTicks must cover, at the frame rate it ran;
+captured only when the capture holds at least SUB_SCENES_TERRAIN_CYCLES of each.
 Then (M49, Docs/Decisions/0068-m49-scatter.md decision 3K and its W49.3 record; the "foliage" part) another
 --headless-game-view editor at 1920 x 1080 generates Assets/Perf/Landfall26k.scene: a 1 km terrain whose Foliage
 foliage.edit fills with 19,881 grass cones without shadows fading out before 140 m, 2,025 of LodTree.gltf's trees with
@@ -491,6 +507,45 @@ function SubScenesMover.OnFixedUpdate(self: ScriptInstance, _dt: number)
 end
 
 return Script.Define("SubScenesMover", SubScenesMover)
+"""
+# M65 (Docs/Decisions/0087-m65-island-streaming.md decision 3J; phase 12's ledger: two metrics in the subScenes part):
+# the terrain island and its world (module docstring), their cycler, the two metrics and the zone that ends a
+# preparation. The island's extent, height and sample count are M64's 400 m island's (TERRAIN_SHADOWS_400M_EXTENT and
+# _HEIGHT_SCALE on milestone/m64, over this file's terrain_heightmap()), generated here until the landing merges the
+# two.
+SUB_SCENES_TERRAIN_ISLAND = "Assets/Perf/SubScenesTerrainIsland.scene"
+SUB_SCENES_TERRAIN_WORLD = "Assets/Perf/SubScenesTerrainWorld.scene"
+SUB_SCENES_TERRAIN_HEIGHTFIELD = "Assets/Perf/SubScenesTerrain400m.heightfield"
+SUB_SCENES_TERRAIN_CYCLER = "Assets/Perf/SubScenesTerrainCycler.luau"
+SUB_SCENES_TERRAIN_ACTIVATE_METRIC = "subScenes/ActivateTerrain/tickMs"
+SUB_SCENES_TERRAIN_PREPARE_METRIC = "subScenes/PrepareTerrain/ms"
+SUB_SCENES_TERRAIN_EXTENT = 400.0  # metres: the island's side
+SUB_SCENES_TERRAIN_HEIGHT_SCALE = 40.0
+SUB_SCENES_TERRAIN_FOLIAGE_SPACING = 12.5  # metres: about 1,000 instances a layer over the island
+SUB_SCENES_TERRAIN_MESH_COLLIDERS = 30
+SUB_SCENES_TERRAIN_SCRIPTS = 10
+SUB_SCENES_TERRAIN_ENTITIES = 150  # the terrain, the Static root, the colliders, the scripted entities and props
+SUB_SCENES_TERRAIN_ACTIVATION_DELAY_TICKS = 30  # Skerries' delay (S06)
+SUB_SCENES_TERRAIN_CYCLES = 6
+SUB_SCENES_TERRAIN_PROFILE_FRAMES = 600  # about nine 64-tick cycles at one tick a frame
+SUB_SCENES_SHAPES_ZONE = "PhysicsComposition::PrepareShapes"
+SUB_SCENES_TERRAIN_CYCLER_SOURCE = """--!strict
+-- On Scripts/Perf.py's terrain island's anchor: every 64 ticks it loads the anchor's island when it is away, and 48
+-- ticks after it unloads it when it is there (ActivationDelayTicks 30), so the island is placed at tick 30 of each
+-- cycle.
+local SubScenesTerrainCycler = {}
+
+function SubScenesTerrainCycler.OnFixedUpdate(self: ScriptInstance, _dt: number)
+\tlocal anchor = self.Entity.SubScene :: SubScene
+\tlocal phase = Time.GetTick() % 64
+\tif phase == 0 and anchor.State == "Unloaded" then
+\t\tanchor:Load()
+\telseif phase == 48 and anchor.State == "Loaded" then
+\t\tanchor:Unload()
+\tend
+end
+
+return Script.Define("SubScenesTerrainCycler", SubScenesTerrainCycler)
 """
 # M45: the sky's cove (module docstring), its sun's turner, its two metrics and the rows each sums.
 SKY_SCENE = "Assets/Perf/Sky.scene"
@@ -2341,6 +2396,73 @@ class Capture:
             self.console.print(f"  a tick without a preparation, an activation or an unload: median "
                                f"{other.median:.3f} ms over {other.samples} ticks")
 
+    def sub_scenes_terrain(self, client: Any, project: Path) -> None:
+        """subScenes/ActivateTerrain/tickMs and subScenes/PrepareTerrain/ms over the terrain island generated in the
+        project copy at `project` (module docstring); an engine error or a capture with too few activations or
+        preparations makes it a warning."""
+        try:
+            heightmap = project / TERRAIN_HEIGHTMAP
+            heightmap.parent.mkdir(parents=True, exist_ok=True)
+            heightmap.write_bytes(terrain_heightmap())
+            self.call(client, "terrain.importHeightmap",
+                      {"source": TERRAIN_HEIGHTMAP, "path": SUB_SCENES_TERRAIN_HEIGHTFIELD},
+                      timeout=STEP_TIMEOUT_SECONDS)
+            self.call(client, "script.write", {"path": SUB_SCENES_TERRAIN_CYCLER,
+                                               "source": SUB_SCENES_TERRAIN_CYCLER_SOURCE})
+            self.call(client, "project.refreshAssets", {}, timeout=STEP_TIMEOUT_SECONDS)
+            self.call(client, "scene.new",
+                      {"path": SUB_SCENES_TERRAIN_ISLAND, "template": "Empty", "discardChanges": True},
+                      timeout=STEP_TIMEOUT_SECONDS)
+            self.call(client, "edit.batch",
+                      {"label": "Perf: the terrain island", "ops": sub_scenes_terrain_island_ops()},
+                      timeout=STEP_TIMEOUT_SECONDS)
+            for layer in (0, 1):
+                self.call(client, "foliage.edit", {"entity": "/IslandRoot/Terrain", "tool": "Fill", "layer": layer},
+                          timeout=STEP_TIMEOUT_SECONDS)
+            self.call(client, "scene.save", {}, timeout=STEP_TIMEOUT_SECONDS)
+            self.call(client, "project.refreshAssets", {}, timeout=STEP_TIMEOUT_SECONDS)
+            self.call(client, "scene.new",
+                      {"path": SUB_SCENES_TERRAIN_WORLD, "template": "Empty", "discardChanges": True},
+                      timeout=STEP_TIMEOUT_SECONDS)
+            for index, ops in enumerate(batches(sub_scenes_world_ops(SUB_SCENES_TERRAIN_ISLAND,
+                                                                     SUB_SCENES_TERRAIN_ACTIVATION_DELAY_TICKS,
+                                                                     SUB_SCENES_TERRAIN_CYCLER))):
+                self.call(client, "edit.batch", {"label": f"Perf: the terrain world {index + 1}", "ops": ops},
+                          timeout=STEP_TIMEOUT_SECONDS)
+            self.call(client, "scene.save", {}, timeout=STEP_TIMEOUT_SECONDS)
+            self.call(client, "play.start", {"lockstep": False}, timeout=STEP_TIMEOUT_SECONDS)
+            try:
+                trace = self.call(client, "profiler.capture", {"frames": SUB_SCENES_TERRAIN_PROFILE_FRAMES},
+                                  timeout=STEP_TIMEOUT_SECONDS)
+            finally:
+                self.call(client, "play.stop", {})
+            events = read_trace_events(Path(trace["path"]))
+        except (self.engine_client.EngineError, OSError, ValueError) as error:
+            detail = (f"{error.method}: {error.detail}" if isinstance(error, self.engine_client.EngineError)
+                      else str(error))
+            self.warnings.append(f"{SUB_SCENES_TERRAIN_ACTIVATE_METRIC}: {detail}; not captured")
+            return
+        activations = sub_scene_ticks(events, SUB_SCENES_PLACE_ZONE)
+        preparations = preparation_milliseconds(events)
+        if len(activations) < SUB_SCENES_TERRAIN_CYCLES or len(preparations) < SUB_SCENES_TERRAIN_CYCLES:
+            self.warnings.append(f"{SUB_SCENES_TERRAIN_ACTIVATE_METRIC}: the capture held {len(activations)} "
+                                 f"activations and {len(preparations)} completed preparations, fewer than "
+                                 f"{SUB_SCENES_TERRAIN_CYCLES}; not captured")
+            return
+        activate = perf.summarize(SUB_SCENES_TERRAIN_ACTIVATE_METRIC, "ms", [tick["tickMs"] for tick in activations])
+        prepare = perf.summarize(SUB_SCENES_TERRAIN_PREPARE_METRIC, "ms", preparations)
+        self.metrics += [activate, prepare]
+        self.console.print(f"  {SUB_SCENES_TERRAIN_ACTIVATE_METRIC}: median {activate.median:.3f} ms over "
+                           f"{activate.samples} activations (p95 {activate.p95:.3f} ms); "
+                           f"{SUB_SCENES_TERRAIN_PREPARE_METRIC}: median {prepare.median:.3f} ms over "
+                           f"{prepare.samples} preparations (p95 {prepare.p95:.3f} ms)")
+        self.console.print("    its parts, each without the canonical copies nested in it:")
+        for label, zones in (*SUB_SCENES_PARTS, *SUB_SCENES_PHASE_PARTS, *SUB_SCENES_ROWS):
+            summary = perf.summarize(label, "ms", [sum(tick.get(zone, 0.0) for zone in zones) for tick in activations])
+            percent = 100.0 * summary.median / activate.median if activate.median > 0 else 0.0
+            self.console.print(f"      {label}: median {summary.median:.3f} ms of the activation tick "
+                               f"({percent:.1f} %)")
+
     def replay(self, client: Any) -> None:
         """replay/Determinism/tickMs (module docstring). input.replay leaves its play session paused where the replay
         ended, and a later part's play.start (the water part's) is refused while a session is active, so the part ends
@@ -2594,9 +2716,69 @@ def sub_scenes_island_ops() -> list[dict[str, Any]]:
     return ops
 
 
-def sub_scenes_world_ops() -> list[dict[str, Any]]:
-    """entity.create ops of the world (module docstring): the camera, the sun, the mover, the anchor and 6,000 static
-    meshes under the Static root Scenery."""
+def sub_scenes_terrain_island_ops() -> list[dict[str, Any]]:
+    """entity.create ops of the terrain island (module docstring): under the Static root IslandRoot, the 400 m Terrain
+    of SUB_SCENES_TERRAIN_HEIGHTFIELD centred on (0, 0, -40) with its collider and a Foliage of two collider layers,
+    SUB_SCENES_TERRAIN_MESH_COLLIDERS static non-convex sphere mesh colliders, SUB_SCENES_TERRAIN_SCRIPTS scripted
+    entities and built-in props up to SUB_SCENES_TERRAIN_ENTITIES entities."""
+    half = SUB_SCENES_TERRAIN_EXTENT / 2
+    ops: list[dict[str, Any]] = [
+        {"method": "entity.create", "params": {"name": "IslandRoot", "components": {"Static": {}}}},
+        {"method": "entity.create", "params": {"name": "Terrain", "parent": "/IslandRoot", "components": {
+            "Transform": {"Translation": [-half, 0, -half - 40]},
+            "Terrain": {"Heightfield": SUB_SCENES_TERRAIN_HEIGHTFIELD,
+                        "Size": [SUB_SCENES_TERRAIN_EXTENT, SUB_SCENES_TERRAIN_EXTENT],
+                        "HeightScale": SUB_SCENES_TERRAIN_HEIGHT_SCALE, "Layers": terrain_layers()[:1]},
+            "TerrainCollider": {},
+            "Foliage": {"Layers": [
+                {"Mesh": "engine://Meshes/Cone", "Collider": "Capsule", "ColliderRadius": 0.3, "ColliderHeight": 3,
+                 "ColliderOffset": [0, 1.5, 0], "Spacing": SUB_SCENES_TERRAIN_FOLIAGE_SPACING, "Seed": 11},
+                {"Mesh": "engine://Meshes/Sphere", "Collider": "Mesh",
+                 "Spacing": SUB_SCENES_TERRAIN_FOLIAGE_SPACING, "Seed": 3},
+            ]}}}},
+    ]
+    for index in range(SUB_SCENES_TERRAIN_MESH_COLLIDERS):
+        row, column = divmod(index, 6)
+        ops.append({"method": "entity.create", "params": {"name": f"Boulder{index:02}", "parent": "/IslandRoot",
+                                                          "components": {
+            "Transform": {"Translation": [column * 12.0 - 30, 20, row * 12.0 - 64], "Scale": [3, 3, 3]},
+            "MeshRenderer": {"Mesh": "engine://Meshes/Sphere"}, "RigidBody": {"Type": "Static"},
+            "MeshCollider": {"Mesh": "engine://Meshes/Sphere", "Convex": False}}}})
+    for index in range(SUB_SCENES_TERRAIN_SCRIPTS):
+        ops.append({"method": "entity.create", "params": {"name": f"Islander{index:02}", "parent": "/IslandRoot",
+                                                          "components": {
+            "Transform": {"Translation": [index * 3.0 - 15, 22, -30]}, "MeshRenderer": {"Mesh": BUILTIN_CUBE_MESH},
+            "Script": {"Scripts": [{"Script": SUB_SCENES_ISLANDER}]}}}})
+    for index in range(SUB_SCENES_TERRAIN_ENTITIES - len(ops)):
+        row, column = divmod(index, 12)
+        ops.append({"method": "entity.create", "params": {"name": f"Prop{index:03}", "parent": "/IslandRoot",
+                                                          "components": {
+            "Transform": {"Translation": [column * 4.0 - 22, 21, row * 4.0 - 20]},
+            "MeshRenderer": {"Mesh": "engine://Meshes/Sphere" if index % 2 else BUILTIN_CUBE_MESH}}}})
+    return ops
+
+
+def preparation_milliseconds(events: list[dict[str, Any]]) -> list[float]:
+    """For each SUB_SCENES_PREPARE_ZONE zone of a profiler trace's complete events (a preparation's start, on the main
+    thread), in time order, the wall time in ms from its start to the end of the first SUB_SCENES_SHAPES_ZONE zone (its
+    last stage, on any thread) that starts after it and before the next start; a start without one is left out."""
+    starts = sorted(float(event["ts"]) for event in events
+                    if event.get("ph") == "X" and event.get("name") == SUB_SCENES_PREPARE_ZONE)
+    shapes = sorted((float(event["ts"]), float(event["ts"]) + float(event["dur"])) for event in events
+                    if event.get("ph") == "X" and event.get("name") == SUB_SCENES_SHAPES_ZONE)
+    milliseconds: list[float] = []
+    for index, start in enumerate(starts):
+        until = starts[index + 1] if index + 1 < len(starts) else math.inf
+        end = next((finish for begin, finish in shapes if start <= begin < until), None)
+        if end is not None:
+            milliseconds.append((end - start) / 1000.0)
+    return milliseconds
+
+
+def sub_scenes_world_ops(island: str = SUB_SCENES_ISLAND, delay: int = SUB_SCENES_ACTIVATION_DELAY_TICKS,
+                         cycler: str = SUB_SCENES_CYCLER) -> list[dict[str, Any]]:
+    """entity.create ops of the world (module docstring): the camera, the sun, the mover, the anchor of `island` with
+    ActivationDelayTicks `delay` and the script `cycler`, and 6,000 static meshes under the Static root Scenery."""
     ops: list[dict[str, Any]] = [
         {"method": "entity.create", "params": {"name": "Camera", "components": {
             "Transform": {"Translation": [0, 60, 120], "EulerAngles": [-25, 0, 0]},
@@ -2607,8 +2789,8 @@ def sub_scenes_world_ops() -> list[dict[str, Any]]:
             "Transform": {"Translation": [0, 2, 20]}, "MeshRenderer": {"Mesh": BUILTIN_CUBE_MESH},
             "Script": {"Scripts": [{"Script": SUB_SCENES_MOVER}]}}}},
         {"method": "entity.create", "params": {"name": "Island", "components": {
-            "SubScene": {"Scene": SUB_SCENES_ISLAND, "ActivationDelayTicks": SUB_SCENES_ACTIVATION_DELAY_TICKS},
-            "Script": {"Scripts": [{"Script": SUB_SCENES_CYCLER}]}}}},
+            "SubScene": {"Scene": island, "ActivationDelayTicks": delay},
+            "Script": {"Scripts": [{"Script": cycler}]}}}},
         {"method": "entity.create", "params": {"name": "Scenery", "components": {"Static": {}}}},
     ]
     half = (SUB_SCENES_WORLD_COLUMNS - 1) * SUB_SCENES_WORLD_SPACING / 2.0
@@ -3413,6 +3595,7 @@ def capture_perf(config: str, output: Path, gpu_optional: bool, console: Console
                     capture.call(client, "project.setSettings",
                                  {"patch": {"Window": {"Width": LOOK_WIDTH, "Height": LOOK_HEIGHT}}})
                     capture.sub_scenes(client)
+                    capture.sub_scenes_terrain(client, project_file.parent)
 
                 run_editor(capture, editor, project_file, renderer, root / "SubScenesUserData", sub_scenes,
                            ("--headless-game-view",))

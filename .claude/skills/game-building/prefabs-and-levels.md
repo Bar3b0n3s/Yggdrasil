@@ -44,6 +44,9 @@ An archipelago sailed without a loading screen is one world scene with island sc
   per island: an entity at the world's root with the identity transform and a `SubScene` whose `Scene` names the island.
   `Mode` `Distance` with the boat as `Source` (and `Center` the island's middle, `LoadDistance` and `UnloadDistance` a
   hysteresis band) loads and unloads by itself; `Manual` with `LoadOnStart` places the island the player starts on.
+  Its `ActivationDelayTicks` gives the island's preparation on workers its time: at least twice Perf.py's
+  `subScenes/PrepareTerrain/ms` at the tick rate (30 at 60 Hz for a slice island); `stats.get`'s `subSceneStreaming`
+  counts the stalls of a shorter one.
 - **An island** is an ordinary scene authored in world space: its scenery under a `Static` root, its scripts and sounds.
   It may keep its own camera, light and settings for playing and editing it alone: placed in the world, its settings
   are left out and its primary camera and listener demoted (`SUBSCENE_SETTINGS_IGNORED` lists them). An island holds

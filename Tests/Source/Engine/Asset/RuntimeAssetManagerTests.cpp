@@ -303,6 +303,18 @@ namespace Engine {
 			CHECK(manager.GetVersion(TrackMesh) == 1);
 			CHECK(async.Take().has_value());
 
+			// The W65.3 review's finding 2c: a LoadAsync publication still queued when a synchronous Load published the asset
+			// and a release set it back to Unloaded is stale: the release stands.
+			REQUIRE(manager.Release(TrackMesh).has_value());
+			JobHandle<AssetRef<Asset>> stale = manager.LoadAsync(TrackMesh);
+			REQUIRE(stale.IsReady()); // decoded inline, its publication posted and not yet drained
+			REQUIRE(manager.Load(TrackMesh).has_value());
+			REQUIRE(manager.Release(TrackMesh).has_value());
+			environment.Queue.Drain();
+			CHECK(manager.GetState(TrackMesh) == AssetState::Unloaded);
+			CHECK(stale.Take().has_value());
+			CHECK(manager.GetVersion(TrackMesh) == 1);
+
 			const auto refused = [&manager](AssetHandle handle)
 			{
 				const Status status = manager.Release(handle);

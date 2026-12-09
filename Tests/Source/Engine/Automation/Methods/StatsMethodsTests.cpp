@@ -347,8 +347,8 @@ namespace Engine {
 
 		// M65 (Docs/Decisions/0087-m65-island-streaming.md decision 3H): the structure's counters (the setup's composition, a write
 		// of a collider's own value ignored and named, a new value composed and named, the name index built once and then
-		// updated per entity) and the island streaming's (an island Preparing, then Loaded, then unloaded with nothing of its own
-		// to release); zeros without a session.
+		// updated per entity) and the island streaming's (an island Preparing, then Loaded, its stalls reported, nothing
+		// released); zeros without a session.
 		TEST_CASE("StatsGet: stats.get reports the structure's and the streaming's counters")
 		{
 			Test::AutomationFixture setup("StatsStructure");
@@ -415,8 +415,8 @@ namespace Engine {
 			CHECK(composed["structure"]["lookupRebuilds"] == Json(1));
 			CHECK(composed["structure"]["lookupUpdates"] > lookupUpdates);
 
-			// The island: Preparing until its activation, then Loaded; no stall in lockstep with its delay; nothing of its own to
-			// release at its unload (it loaded no asset), so releasedAssets stays 0.
+			// The island: Preparing until its activation, then Loaded; its stalls and longest wait reported as numbers (a stall
+			// is wall time: test_sub_scenes.py steps a window that publishes its loads and finds none); nothing released.
 			eval("Scene.FindByName('Islet').SubScene:Load()");
 			REQUIRE(setup.Call("play.step", Json{ { "ticks", 1 } }));
 			CHECK(read()["subSceneStreaming"]["preparing"] == Json(1));
@@ -426,6 +426,7 @@ namespace Engine {
 			CHECK(loaded["subScenesLoaded"] == Json(1));
 			CHECK(loaded["subSceneStreaming"]["stalls"].is_number_unsigned());
 			CHECK(loaded["subSceneStreaming"]["maxStallMilliseconds"].is_number());
+			CHECK(loaded["subSceneStreaming"]["releasedAssets"] == Json(0));
 			for (const char* member : { "prefetchQueued", "prefetchUploadedBytes", "lateUploads", "releasedMirrors" })
 				CHECK(loaded["subSceneStreaming"].contains(member));
 

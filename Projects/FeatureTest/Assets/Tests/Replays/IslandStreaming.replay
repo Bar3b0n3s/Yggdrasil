@@ -1,0 +1,246 @@
+{
+	"Format": "Replay",
+	"Version": 5,
+	"Scene": {
+		"Handle": "c7cb1b41668de8f0",
+		"Path": "Assets/Scenes/IslandStreaming.scene"
+	},
+	"Parameters": {},
+	"Seed": 1414,
+	"FixedHz": 64,
+	"EngineVersion": "0.12.0",
+	"Config": "Editor",
+	"SaveData": {},
+	"Locale": "fr-CA",
+	"Fingerprint": {
+		"Entities": [
+			{
+				"Id": "0f8225dc67144dbe",
+				"Path": "/Boat",
+				"Hash": "c7901cd0777e62b1",
+				"Components": {
+					"Transform": "47032f94b87fbd24",
+					"MeshRenderer": "f3111dc3c6cae010",
+					"Script": "456cad155688d727"
+				}
+			},
+			{
+				"Id": "200daf206f0d70a1",
+				"Path": "/Skerry",
+				"Hash": "5a230cfb5c0f69a9",
+				"Components": {
+					"Transform": "82125f902860db21",
+					"SubScene": "c8fa8bcbf1625c77",
+					"Script": "41e19ada04aeb1f1"
+				}
+			},
+			{
+				"Id": "3523108891ddb727",
+				"Path": "/Toggler",
+				"Hash": "a03c37606cb661ce",
+				"Components": {
+					"Transform": "82125f902860db21",
+					"Script": "f85dc79041352bc3"
+				}
+			},
+			{
+				"Id": "6c796540db464811",
+				"Path": "/Reef",
+				"Hash": "b1e1e1ce2d1e3a8a",
+				"Components": {
+					"Transform": "0adad70567a34efa",
+					"SubScene": "1dce57d675427fd7",
+					"Script": "41e19ada04aeb1f1"
+				}
+			},
+			{
+				"Id": "840d19339780ef69",
+				"Path": "/Walker",
+				"Hash": "9ddccf9fe1cc2c61",
+				"Components": {
+					"Transform": "5521c88de2517c53",
+					"MeshRenderer": "68e2f227aeb86fce",
+					"CharacterController": "60256b970282b417"
+				}
+			},
+			{
+				"Id": "920adc6f57d2958e",
+				"Path": "/Sun",
+				"Hash": "1af566119a3c212b",
+				"Components": {
+					"Transform": "a410a125b219ba59",
+					"DirectionalLight": "60bab90e2cb40d0e"
+				}
+			},
+			{
+				"Id": "9a09f5c3edd3d4a5",
+				"Path": "/Cycler",
+				"Hash": "4780c22604139831",
+				"Components": {
+					"Transform": "82125f902860db21",
+					"Script": "2731370663436bfa"
+				}
+			},
+			{
+				"Id": "a7087a88acc7348f",
+				"Path": "/Dock",
+				"Hash": "2f48a83f2f6aa5b6",
+				"Components": {
+					"Transform": "99c24e07ba1bc829",
+					"MeshRenderer": "f3111dc3c6cae010",
+					"RigidBody": "cea9cf4aa5bfe949",
+					"BoxCollider": "5c8184944c7a623b"
+				}
+			},
+			{
+				"Id": "bf083ef3da5da73d",
+				"Path": "/Camera",
+				"Hash": "639a57d4d07dd947",
+				"Components": {
+					"Transform": "515f7ec80325d5c7",
+					"Camera": "1dbd331b548ac759"
+				}
+			},
+			{
+				"Id": "cf5eea0d5c07f103",
+				"Path": "/Canvas",
+				"Hash": "9fa7a58700bec9ad",
+				"Components": {
+					"Transform": "82125f902860db21",
+					"UiCanvas": "a5af45cc50283b9c"
+				}
+			},
+			{
+				"Id": "f249f2b074e721b8",
+				"Path": "/Canvas/Hud",
+				"Hash": "2ad1c1a3275105a9",
+				"Components": {
+					"Transform": "82125f902860db21",
+					"UiRect": "c617619cfa270c30",
+					"UiText": "f4e2ffdbca0c92eb"
+				}
+			},
+			{
+				"Id": "fb593902751c3fad",
+				"Path": "/Buoy",
+				"Hash": "ab3ce3f4c6b3db48",
+				"Components": {
+					"Transform": "b974fcf92224c224",
+					"MeshRenderer": "f433c3ab9a1171d2",
+					"RigidBody": "cea9cf4aa5bfe949",
+					"SphereCollider": "9cd09cbe54c4e3b3"
+				}
+			}
+		],
+		"Assets": [
+			{
+				"Handle": "a622064d7a5b4aed",
+				"Path": "Assets/Scripts/IslandStreaming/IslandToggler.luau",
+				"Type": "Script",
+				"Hash": "1a2a65e0377ccabb"
+			},
+			{
+				"Handle": "a79e6feb0ab9e681",
+				"Path": "Assets/Scenes/IslandStreaming/Rocks.scene",
+				"Type": "Scene",
+				"Hash": "bd798ad794b0fddf"
+			},
+			{
+				"Handle": "aaac76570b7ebb50",
+				"Path": "Assets/Scenes/IslandStreaming/TerrainIsland.scene",
+				"Type": "Scene",
+				"Hash": "3af5d60f62f211b5"
+			},
+			{
+				"Handle": "f0634764455393d7",
+				"Path": "Assets/Scripts/IslandStreaming/IslandPilot.luau",
+				"Type": "Script",
+				"Hash": "10b8e759ae4ad612"
+			},
+			{
+				"Handle": "f0f9c73e2bee9731",
+				"Path": "Assets/Scripts/IslandStreaming/IslandCycler.luau",
+				"Type": "Script",
+				"Hash": "a53a8fd10a80511e"
+			},
+			{
+				"Handle": "f81ff8cb206ffc4e",
+				"Path": "Assets/Scripts/IslandStreaming/IslandHarbour.luau",
+				"Type": "Script",
+				"Hash": "6b97f4909e78ea17"
+			}
+		]
+	},
+	"Events": [
+		{
+			"Tick": 9,
+			"Type": "Key",
+			"State": "Down",
+			"Key": "D"
+		},
+		{
+			"Tick": 49,
+			"Type": "Key",
+			"State": "Up",
+			"Key": "D"
+		},
+		{
+			"Tick": 49,
+			"Type": "Key",
+			"State": "Down",
+			"Key": "F"
+		},
+		{
+			"Tick": 50,
+			"Type": "Key",
+			"State": "Up",
+			"Key": "F"
+		},
+		{
+			"Tick": 80,
+			"Type": "Key",
+			"State": "Down",
+			"Key": "A"
+		},
+		{
+			"Tick": 140,
+			"Type": "Key",
+			"State": "Up",
+			"Key": "A"
+		}
+	],
+	"Expect": [
+		{
+			"Tick": 60,
+			"Luau": "local boat = Scene.FindByName(\"Boat\")\nlocal x = boat.Transform.WorldPosition.x\nreturn x > -2 and x < 0 and boat:GetScript().Calls == 1\n\tand Scene.FindByName(\"Reef\").SubScene.State == \"Preparing\"\n\tand Scene.FindByName(\"Skerry\").SubScene.State == \"Preparing\""
+		},
+		{
+			"Tick": 200,
+			"Luau": "local x = Scene.FindByName(\"Boat\").Transform.WorldPosition.x\nlocal harbour = Scene.FindByName(\"Skerry\"):GetScript()\nreturn x < -7 and harbour.Loads == 2 and harbour.Unloads == 1 and harbour.LastHit == \"Shore\"\n\tand Scene.FindByName(\"Reef\"):GetScript().LastHit == \"Ledge\"\n\tand Scene.FindByName(\"Toggler\"):GetScript().Toggles >= 195"
+		},
+		{
+			"Tick": 290,
+			"Luau": "local harbour = Scene.FindByName(\"Skerry\"):GetScript()\nlocal cycler = Scene.FindByName(\"Cycler\"):GetScript()\nreturn Scene.FindByName(\"Skerry\").SubScene.State == \"Loaded\" and harbour.Loads == 3\n\tand harbour.Unloads == 2 and cycler.Releases == 2 and cycler.Requests == 2\n\tand Scene.FindByName(\"Reef\").SubScene.State == \"Loaded\""
+		}
+	],
+	"Checkpoints": [
+		{
+			"Tick": 60,
+			"StateHash": "14cb4d6346b803c4"
+		},
+		{
+			"Tick": 120,
+			"StateHash": "e776b10f8cd48c99"
+		},
+		{
+			"Tick": 180,
+			"StateHash": "8e156dfc69936248"
+		},
+		{
+			"Tick": 240,
+			"StateHash": "845677b055e0026a"
+		}
+	],
+	"FinalTick": 297,
+	"FinalStateHash": "b14e2594d8fb72f4"
+}

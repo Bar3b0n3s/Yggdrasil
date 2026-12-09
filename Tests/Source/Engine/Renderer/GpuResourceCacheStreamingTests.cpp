@@ -18,6 +18,7 @@
 #include "Engine/Scripting/ScriptEngine.h"
 #include "Engine/Session/PlaySession.h"
 #include "Shared/MaterialConstants.h"
+#include "Support/ExpectLog.h"
 #include "Support/HeadlessGpuFixture.h"
 #include "Support/InMemoryAssetManager.h"
 #include "Support/PhysicsTestScene.h"
@@ -148,17 +149,16 @@ namespace Engine {
 	{
 		// Decision 3F: queued textures of 16 KiB each upload while a frame's bytes stay within its budget, at least one a frame
 		// whatever its size; a draw of a queued asset uploads it at once and counts a late upload, which its queued item then
-		// passes by; a material uploads with its textures; a released asset's item is dropped; and a device loss empties the
-		// queue with the mirrors.
+		// passes by; a material uploads with its textures; a released asset's item is dropped, and so is a material whose
+		// texture was released; an item still Loading keeps its place ahead of the rest; a device loss empties the queue with
+		// the mirrors; and an upload the device has no memory for, after the trim and retry, inserts no mirror, warns once,
+		// leaves its item to its first draw and ends the call (the W65.3 review's finding 3).
 		TEST_CASE("GpuResourceCache: a prefetch uploads at most its byte budget a frame, at least one mirror, and a device loss empties its queue"
 			* doctest::test_suite(Test::GpuSuite))
 		{
-			Test::HeadlessGpuFixture gpu;
-			ENGINE_REQUIRE_GPU(gpu);
-			GraphicsDevice& device = gpu.GetDevice();
 			Test::InMemoryAssetManager assets;
 			std::vector<AssetHandle> textures;
-			for (uint64_t index = 0; index < 7; ++index)
+			for (uint64_t index = 0; index < 9; ++index)
 			{
 				textures.push_back(AssetHandle(0x65c1e0010 + index));
 				assets.Publish(textures.back(), MakeTexture(64, static_cast<uint8_t>(20 * index)));
@@ -171,65 +171,114 @@ namespace Engine {
 			material->BaseColorMap.SetHandle(textures[3]);
 			assets.Publish(Material, material);
 			{
-				GpuResourceCache cache(device, assets);
-				// The built-in textures a material's empty slots bind, resident before the counts below.
-				static_cast<void>(cache.GetMaterial(AssetHandle()));
+				Test::HeadlessGpuFixture gpu;
+				ENGINE_REQUIRE_GPU(gpu);
+				GraphicsDevice& device = gpu.GetDevice();
+				{
+					GpuResourceCache cache(device, assets);
+					// The built-in textures a material's empty slots bind, resident before the counts below.
+					static_cast<void>(cache.GetMaterial(AssetHandle()));
+					const size_t baseTextures = cache.GetStats().TextureCount;
+
+					// The island's order: three textures, the mesh, the material and its texture; a scene and an unknown handle are
+					// no item.
+					cache.QueuePrefetch(std::array{ textures[0], textures[1], textures[2], Mesh, Material, textures[3], KelpIsland, AssetHandle(0x65c1e00ff) });
+					CHECK(cache.GetStats().PrefetchQueued == 6);
+					cache.QueuePrefetch(std::array{ textures[0] }); // queued already
+					CHECK(cache.GetStats().PrefetchQueued == 6);
+
+					// 40 KiB: two 16 KiB textures, the third would pass it.
+					CHECK(cache.UploadPrefetched(40 * 1024) == 2 * TextureBytes);
+					CHECK(cache.GetStats().TextureCount == baseTextures + 2);
+					CHECK(cache.GetStats().PrefetchQueued == 4);
+					// 1 byte: still one mirror.
+					CHECK(cache.UploadPrefetched(1) == TextureBytes);
+					CHECK(cache.GetStats().TextureCount == baseTextures + 3);
+					CHECK(cache.GetStats().PrefetchQueued == 3);
+
+					// A draw before its turn: uploaded at once, a late upload.
+					CHECK(cache.GetStats().LateUploads == 0);
+					static_cast<void>(cache.GetTexture(textures[3]));
+					CHECK(cache.GetStats().LateUploads == 1);
+					CHECK(cache.GetStats().PrefetchQueued == 2);
+					// The mesh's bytes and the material's constants (its texture resident), within the default budget.
+					const AssetRef<MeshData> cube = AssetCast<MeshData>(assets.Load(Mesh).value_or(nullptr));
+					REQUIRE(cube != nullptr);
+					const uint64_t meshBytes = std::span(cube->Vertices).size_bytes() + std::span(cube->Indices).size_bytes();
+					CHECK(cache.UploadPrefetched() >= meshBytes + sizeof(MaterialConstants));
+					CHECK(cache.GetStats().PrefetchQueued == 0);
+					CHECK(cache.GetStats().MeshCount >= 1);
+					const size_t materials = cache.GetStats().MaterialCount;
+					static_cast<void>(cache.GetMaterial(Material));
+					CHECK(cache.GetStats().MaterialCount == materials); // resident: the prefetch made it
+					CHECK(cache.GetStats().LateUploads == 1);
+					CHECK(cache.GetStats().PrefetchUploadedBytes >= 3 * TextureBytes + meshBytes);
+
+					// A released asset's item is dropped.
+					cache.QueuePrefetch(std::array{ textures[4] });
+					REQUIRE(assets.Release(textures[4]).has_value());
+					const size_t before = cache.GetStats().TextureCount;
+					CHECK(cache.UploadPrefetched() == 0);
+					CHECK(cache.GetStats().TextureCount == before);
+					CHECK(cache.GetStats().PrefetchQueued == 0);
+
+					// An item still Loading keeps its place ahead of the rest, which upload past it.
+					assets.HoldLoading(textures[5], true);
+					cache.QueuePrefetch(std::array{ textures[5], textures[6] });
+					CHECK(cache.UploadPrefetched() == TextureBytes);
+					CHECK(cache.GetStats().PrefetchQueued == 1);
+					CHECK(cache.UploadPrefetched() == 0);
+					CHECK(cache.GetStats().PrefetchQueued == 1);
+					assets.HoldLoading(textures[5], false);
+					CHECK(cache.UploadPrefetched() == TextureBytes);
+					CHECK(cache.GetStats().PrefetchQueued == 0);
+
+					// A material whose texture was released is dropped.
+					constexpr AssetHandle Released{ 0x65c1e0003 };
+					const Ref<MaterialData> stale = CreateRef<MaterialData>();
+					stale->BaseColorMap.SetHandle(textures[7]);
+					assets.Publish(Released, stale);
+					REQUIRE(assets.Release(textures[7]).has_value());
+					const size_t materialsBefore = cache.GetStats().MaterialCount;
+					cache.QueuePrefetch(std::array{ Released });
+					CHECK(cache.UploadPrefetched() == 0);
+					CHECK(cache.GetStats().PrefetchQueued == 0);
+					CHECK(cache.GetStats().MaterialCount == materialsBefore);
+
+					// A device loss: the queue goes with the mirrors.
+					cache.QueuePrefetch(std::array{ textures[8], textures[6] });
+					CHECK(cache.GetStats().PrefetchQueued == 2);
+					device.GetDiagnostics().SetDeviceLost(true);
+					device.ReportDeviceLost("GpuResourceCacheStreamingTests");
+					const Status recovered = device.Recover(nullptr);
+					REQUIRE_MESSAGE(recovered.has_value(), recovered.error().ToString());
+					CHECK(cache.GetStats().PrefetchQueued == 0);
+					CHECK(cache.GetStats().TextureCount == 0);
+					CHECK(cache.UploadPrefetched() == 0);
+				}
+				device.RunGarbageCollection();
+			}
+
+			// Out of memory: every sampled texture's creation fails (GpuFault::OomTexture), so the queued texture's upload fails
+			// after the trim and retry: no mirror, one warning, the call ends there with the mesh still queued, and the texture
+			// is left to its first draw; the next call uploads the mesh.
+			Test::HeadlessGpuFixture oom({ .InjectFault = GpuFault::OomTexture });
+			ENGINE_REQUIRE_GPU(oom);
+			{
+				GpuResourceCache cache(oom.GetDevice(), assets);
 				const size_t baseTextures = cache.GetStats().TextureCount;
-
-				// The island's order: three textures, the mesh, the material and its texture; a scene and an unknown handle are
-				// no item.
-				cache.QueuePrefetch(std::array{ textures[0], textures[1], textures[2], Mesh, Material, textures[3], KelpIsland, AssetHandle(0x65c1e00ff) });
-				CHECK(cache.GetStats().PrefetchQueued == 6);
-				cache.QueuePrefetch(std::array{ textures[0] }); // queued already
-				CHECK(cache.GetStats().PrefetchQueued == 6);
-
-				// 40 KiB: two 16 KiB textures, the third would pass it.
-				CHECK(cache.UploadPrefetched(40 * 1024) == 2 * TextureBytes);
-				CHECK(cache.GetStats().TextureCount == baseTextures + 2);
-				CHECK(cache.GetStats().PrefetchQueued == 4);
-				// 1 byte: still one mirror.
-				CHECK(cache.UploadPrefetched(1) == TextureBytes);
-				CHECK(cache.GetStats().TextureCount == baseTextures + 3);
-				CHECK(cache.GetStats().PrefetchQueued == 3);
-
-				// A draw before its turn: uploaded at once, a late upload.
-				CHECK(cache.GetStats().LateUploads == 0);
-				static_cast<void>(cache.GetTexture(textures[3]));
-				CHECK(cache.GetStats().LateUploads == 1);
-				CHECK(cache.GetStats().PrefetchQueued == 2);
-				// The mesh's bytes and the material's constants (its texture resident), within the default budget.
-				const AssetRef<MeshData> cube = AssetCast<MeshData>(assets.Load(Mesh).value_or(nullptr));
-				REQUIRE(cube != nullptr);
-				const uint64_t meshBytes = std::span(cube->Vertices).size_bytes() + std::span(cube->Indices).size_bytes();
-				CHECK(cache.UploadPrefetched() >= meshBytes + sizeof(MaterialConstants));
+				cache.QueuePrefetch(std::array{ textures[0], Mesh });
+				{
+					Test::ExpectLog warning(LogLevel::Warn, "The streaming prefetch leaves");
+					CHECK(cache.UploadPrefetched() == 0);
+				}
+				CHECK(cache.GetStats().TextureCount == baseTextures);
+				CHECK(cache.GetStats().PrefetchQueued == 1);
+				CHECK(cache.UploadPrefetched() > 0);
 				CHECK(cache.GetStats().PrefetchQueued == 0);
 				CHECK(cache.GetStats().MeshCount >= 1);
-				const size_t materials = cache.GetStats().MaterialCount;
-				static_cast<void>(cache.GetMaterial(Material));
-				CHECK(cache.GetStats().MaterialCount == materials); // resident: the prefetch made it
-				CHECK(cache.GetStats().LateUploads == 1);
-				CHECK(cache.GetStats().PrefetchUploadedBytes >= 3 * TextureBytes + meshBytes);
-
-				// A released asset's item is dropped.
-				cache.QueuePrefetch(std::array{ textures[4] });
-				REQUIRE(assets.Release(textures[4]).has_value());
-				const size_t before = cache.GetStats().TextureCount;
-				CHECK(cache.UploadPrefetched() == 0);
-				CHECK(cache.GetStats().TextureCount == before);
-				CHECK(cache.GetStats().PrefetchQueued == 0);
-
-				// A device loss: the queue goes with the mirrors.
-				cache.QueuePrefetch(std::array{ textures[5], textures[6] });
-				CHECK(cache.GetStats().PrefetchQueued == 2);
-				device.GetDiagnostics().SetDeviceLost(true);
-				device.ReportDeviceLost("GpuResourceCacheStreamingTests");
-				const Status recovered = device.Recover(nullptr);
-				REQUIRE_MESSAGE(recovered.has_value(), recovered.error().ToString());
-				CHECK(cache.GetStats().PrefetchQueued == 0);
-				CHECK(cache.GetStats().TextureCount == 0);
-				CHECK(cache.UploadPrefetched() == 0);
 			}
-			device.RunGarbageCollection();
+			oom.GetDevice().RunGarbageCollection();
 		}
 
 		// Decision 3G: the kelp island's draw mirrors its mesh, material and texture; its unload releases the three assets at the

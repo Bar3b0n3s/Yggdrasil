@@ -48,6 +48,12 @@ namespace Engine {
 			[[nodiscard]] Status Release(AssetHandle handle) override;
 			// The releases Release made since construction.
 			[[nodiscard]] size_t GetReleaseCount() const { return m_ReleaseCount; }
+			// M65 (the W65.3 review's finding 3b): while held, a published asset reads Loading, as one whose load (or, in the
+			// editor, its source's import) runs, and Release refuses it with InvalidState; Load still returns it.
+			void HoldLoading(AssetHandle handle, bool held);
+			// M65 (the W65.3 review's finding 2b): Release of `handle` fails with `code` (none: accepted again), as the editor's
+			// refuses an asset whose source imports or whose last import failed.
+			void RefuseRelease(AssetHandle handle, std::optional<ErrorCode> code);
 
 			// Makes GetCookedHash of `handle` fail with `code`, as the editor's does for an asset whose import failed. Every
 			// other handle keeps the base's Unsupported: this manager holds no cooked artifacts.
@@ -73,6 +79,8 @@ namespace Engine {
 			std::map<AssetHandle, std::string> m_Paths;
 			std::map<AssetHandle, ErrorCode> m_CookedHashFailures;
 			std::set<AssetHandle> m_Released; // M65: published, released and not loaded since
+			std::set<AssetHandle> m_Held;     // M65: HoldLoading
+			std::map<AssetHandle, ErrorCode> m_RefusedReleases;
 			size_t m_ReleaseCount = 0;
 		};
 

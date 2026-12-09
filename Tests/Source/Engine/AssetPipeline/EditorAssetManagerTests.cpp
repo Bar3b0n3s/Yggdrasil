@@ -1194,7 +1194,8 @@ namespace Engine {
 		// M65 (Docs/Decisions/0087-m65-island-streaming.md decision 3G; the editor's half, RuntimeAssetManagerTests.cpp holds
 		// the Runtime's): a released asset is Unloaded with its version kept, its next load (Load, then LoadAsync) restores
 		// equal cooked bytes at that version without a new one, and cooked bytes that changed meanwhile publish a new version.
-		// A dependency, a built-in, an unknown handle, a running load and a dry run are refused.
+		// A dependency file, a built-in, an unknown handle, a running load, a loaded asset whose source is importing again, a
+		// dry run and an asset whose source's last import failed are refused.
 		TEST_CASE("AssetManager: a released asset is Unloaded, and its next load gives the same data at the same version")
 		{
 			ImportCounts counts;
@@ -1202,6 +1203,9 @@ namespace Engine {
 			RegisterTestImporters(fixture, counts);
 			fixture.WriteProjectText("Assets/A.leaf", MakeLeafText(4));
 			fixture.WriteProjectText("Assets/B.leaf", MakeLeafText(5));
+			fixture.WriteProjectText("Assets/Data.bin", "data");
+			const AssetHandle dependency(0x3000000000000002ull);
+			fixture.WriteProjectText("Assets/Data.bin.meta", SerializeAssetMetadata(MakeDependencyMetadata(dependency, AssetHandle(0x3000000000000001ull))));
 			fixture.OpenProject(false);
 			EditorAssetManager& manager = fixture.GetManager();
 			const AssetHandle leaf = manager.Resolve("Assets/A.leaf").value_or(AssetHandle());
@@ -1254,12 +1258,35 @@ namespace Engine {
 			};
 			CHECK(refused(AssetHandle()) == ErrorCode::InvalidArgument);
 			CHECK(refused(BuiltinAssetHandles::CubeMesh) == ErrorCode::InvalidArgument);
+			CHECK(refused(dependency) == ErrorCode::InvalidArgument);
 			CHECK(refused(AssetHandle(0x0123456789abcdefULL)) == ErrorCode::NotFound);
 			REQUIRE(manager.Load(other).has_value());
 			manager.BeginDryRun();
 			CHECK(refused(other) == ErrorCode::InvalidState);
 			manager.EndDryRun();
 			CHECK(manager.GetState(other) == AssetState::Loaded);
+
+			// The W65.3 review's finding 2b: a loaded asset whose source imports again (a reimport in flight, as a hot reload's
+			// or a sibling artifact's load starts one) is refused for now, InvalidState, and released once the import published.
+			JobHandle<AssetImportOutcome> reimport = manager.ReimportAsync(other);
+			CHECK(manager.GetState(other) == AssetState::Loaded);
+			CHECK(refused(other) == ErrorCode::InvalidState);
+			manager.WaitIdle();
+			CHECK(reimport.Take().has_value());
+			CHECK(manager.Release(other).has_value());
+
+			// Finding 3e: after its source's last import failed, the published artifact is the last good one, which nothing
+			// could load again: kept, InvalidState.
+			REQUIRE(manager.Load(other).has_value());
+			{
+				Test::ExpectLog failure(LogLevel::Error, "Assets/B.leaf");
+				fixture.WriteProjectText("Assets/B.leaf", "not a leaf");
+				REQUIRE(manager.Refresh().has_value());
+				manager.WaitIdle();
+				static_cast<void>(manager.Load(other));
+			}
+			CHECK(manager.GetState(other) == AssetState::Loaded);
+			CHECK(refused(other) == ErrorCode::InvalidState);
 		}
 
 		// ADR 0022 decision 5: a LoadAsync publication is observed when the main thread publishes it; scans and other

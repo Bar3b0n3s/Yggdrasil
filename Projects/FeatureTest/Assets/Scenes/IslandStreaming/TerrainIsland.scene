@@ -1,0 +1,365 @@
+{
+	"Format": "Scene",
+	"Version": 1,
+	"Name": "TerrainIsland",
+	"Seed": 0,
+	"ComponentVersions": {
+		"Transform": 1,
+		"Static": 1,
+		"MeshRenderer": 1,
+		"RigidBody": 1,
+		"MeshCollider": 1,
+		"Script": 2,
+		"Terrain": 2,
+		"TerrainCollider": 1,
+		"Foliage": 1
+	},
+	"Entities": [
+		{
+			"ID": "26ca911147f10ad1",
+			"Name": "Shore",
+			"Parent": null,
+			"Active": true,
+			"Tags": [],
+			"Components": {
+				"Transform": {
+					"Translation": [-24, 0, -24],
+					"Rotation": [0, 0, 0, 1],
+					"Scale": [1, 1, 1]
+				},
+				"Terrain": {
+					"Heightfield": "fc9572533fd0bc4a",
+					"Size": [48, 48],
+					"HeightScale": 6,
+					"Layers": [
+						{
+							"BaseColorMap": null,
+							"NormalMap": null,
+							"Tint": [0.36, 0.5, 0.24],
+							"Tiling": 4,
+							"Roughness": 0.9,
+							"Metallic": 0,
+							"Triplanar": false,
+							"Surface": "",
+							"Friction": 0.5,
+							"Restitution": 0
+						},
+						{
+							"BaseColorMap": null,
+							"NormalMap": null,
+							"Tint": [0.45, 0.42, 0.38],
+							"Tiling": 4,
+							"Roughness": 0.95,
+							"Metallic": 0,
+							"Triplanar": false,
+							"Surface": "",
+							"Friction": 0.5,
+							"Restitution": 0
+						}
+					],
+					"SplatMap": "c85b44e0c0ce597f",
+					"SplatMap2": null,
+					"ReceiveShadows": true,
+					"CastShadows": true,
+					"LodBias": 1,
+					"ShadowLodOffset": 0,
+					"TriplanarSlope": 50
+				},
+				"TerrainCollider": {
+					"Layer": "Default",
+					"Friction": 0.5,
+					"Restitution": 0
+				},
+				"Foliage": {
+					"Instances": "73bfd09bd212745b",
+					"Layers": [
+						{
+							"Mesh": "0000000000000107",
+							"Materials": [],
+							"CastShadows": true,
+							"ReceiveShadows": true,
+							"CullDistance": 0,
+							"LodBias": 1,
+							"ShadowLodOffset": 1,
+							"FadeWidth": 0.1,
+							"Collider": "Capsule",
+							"ColliderRadius": 0.15,
+							"ColliderHeight": 2,
+							"ColliderHalfExtents": [0.5, 0.5, 0.5],
+							"ColliderOffset": [0, 1, 0],
+							"Spacing": 3,
+							"LayerDensities": [1],
+							"MinSlope": 0,
+							"MaxSlope": 90,
+							"MinHeight": 0,
+							"MaxHeight": 1e+05,
+							"MinScale": 0.6,
+							"MaxScale": 0.9,
+							"RandomYaw": true,
+							"AlignToNormal": 0,
+							"SinkDepth": 0,
+							"Seed": 7
+						},
+						{
+							"Mesh": "f56994bd1e0b3fc1",
+							"Materials": ["1aa67c76cf088e40"],
+							"CastShadows": true,
+							"ReceiveShadows": true,
+							"CullDistance": 0,
+							"LodBias": 1,
+							"ShadowLodOffset": 1,
+							"FadeWidth": 0.1,
+							"Collider": "Mesh",
+							"ColliderRadius": 0.25,
+							"ColliderHeight": 2,
+							"ColliderHalfExtents": [0.5, 0.5, 0.5],
+							"ColliderOffset": [0, 1, 0],
+							"Spacing": 6,
+							"LayerDensities": [1],
+							"MinSlope": 0,
+							"MaxSlope": 90,
+							"MinHeight": 0,
+							"MaxHeight": 1e+05,
+							"MinScale": 0.5,
+							"MaxScale": 0.8,
+							"RandomYaw": true,
+							"AlignToNormal": 0,
+							"SinkDepth": 0,
+							"Seed": 3
+						}
+					],
+					"CollisionLayer": "Default",
+					"Friction": 0.5,
+					"Restitution": 0
+				}
+			}
+		},
+		{
+			"ID": "0c3af3373af732a1",
+			"Name": "Cairns",
+			"Parent": null,
+			"Active": true,
+			"Tags": [],
+			"Components": {
+				"Transform": {
+					"Translation": [0, 0, 0],
+					"Rotation": [0, 0, 0, 1],
+					"Scale": [1, 1, 1]
+				},
+				"Static": {
+					"Scope": "Subtree"
+				}
+			}
+		},
+		{
+			"ID": "a3c7c35103dc9d67",
+			"Name": "Cairn0",
+			"Parent": "0c3af3373af732a1",
+			"Active": true,
+			"Tags": [],
+			"Components": {
+				"Transform": {
+					"Translation": [10, 1, 0],
+					"Rotation": [0, 0, 0, 1],
+					"Scale": [1.5, 1.5, 1.5]
+				},
+				"MeshRenderer": {
+					"Mesh": "f56994bd1e0b3fc1",
+					"Materials": ["1aa67c76cf088e40"],
+					"CastShadows": true,
+					"ReceiveShadows": true,
+					"Visible": true
+				},
+				"RigidBody": {
+					"Type": "Static",
+					"Mass": 1,
+					"Friction": 0.5,
+					"Restitution": 0,
+					"LinearDamping": 0.05,
+					"AngularDamping": 0.05,
+					"GravityFactor": 1,
+					"MotionQuality": "Discrete",
+					"AllowSleeping": true,
+					"LockTranslation": [false, false, false],
+					"LockRotation": [false, false, false],
+					"Layer": "Default",
+					"MaxLinearVelocity": 500,
+					"MaxAngularVelocity": 47.12,
+					"EnhancedInternalEdgeRemoval": false,
+					"InitialLinearVelocity": [0, 0, 0],
+					"InitialAngularVelocity": [0, 0, 0]
+				},
+				"MeshCollider": {
+					"Mesh": "f56994bd1e0b3fc1",
+					"Convex": false,
+					"IsTrigger": false
+				}
+			}
+		},
+		{
+			"ID": "3479cd6ed60fab37",
+			"Name": "Cairn1",
+			"Parent": "0c3af3373af732a1",
+			"Active": true,
+			"Tags": [],
+			"Components": {
+				"Transform": {
+					"Translation": [-10, 1, 0],
+					"Rotation": [0, 0, 0, 1],
+					"Scale": [1.5, 1.5, 1.5]
+				},
+				"MeshRenderer": {
+					"Mesh": "f56994bd1e0b3fc1",
+					"Materials": ["1aa67c76cf088e40"],
+					"CastShadows": true,
+					"ReceiveShadows": true,
+					"Visible": true
+				},
+				"RigidBody": {
+					"Type": "Static",
+					"Mass": 1,
+					"Friction": 0.5,
+					"Restitution": 0,
+					"LinearDamping": 0.05,
+					"AngularDamping": 0.05,
+					"GravityFactor": 1,
+					"MotionQuality": "Discrete",
+					"AllowSleeping": true,
+					"LockTranslation": [false, false, false],
+					"LockRotation": [false, false, false],
+					"Layer": "Default",
+					"MaxLinearVelocity": 500,
+					"MaxAngularVelocity": 47.12,
+					"EnhancedInternalEdgeRemoval": false,
+					"InitialLinearVelocity": [0, 0, 0],
+					"InitialAngularVelocity": [0, 0, 0]
+				},
+				"MeshCollider": {
+					"Mesh": "f56994bd1e0b3fc1",
+					"Convex": false,
+					"IsTrigger": false
+				}
+			}
+		},
+		{
+			"ID": "a2f0c930f2325366",
+			"Name": "Cairn2",
+			"Parent": "0c3af3373af732a1",
+			"Active": true,
+			"Tags": [],
+			"Components": {
+				"Transform": {
+					"Translation": [0, 1, 10],
+					"Rotation": [0, 0, 0, 1],
+					"Scale": [1.5, 1.5, 1.5]
+				},
+				"MeshRenderer": {
+					"Mesh": "f56994bd1e0b3fc1",
+					"Materials": ["1aa67c76cf088e40"],
+					"CastShadows": true,
+					"ReceiveShadows": true,
+					"Visible": true
+				},
+				"RigidBody": {
+					"Type": "Static",
+					"Mass": 1,
+					"Friction": 0.5,
+					"Restitution": 0,
+					"LinearDamping": 0.05,
+					"AngularDamping": 0.05,
+					"GravityFactor": 1,
+					"MotionQuality": "Discrete",
+					"AllowSleeping": true,
+					"LockTranslation": [false, false, false],
+					"LockRotation": [false, false, false],
+					"Layer": "Default",
+					"MaxLinearVelocity": 500,
+					"MaxAngularVelocity": 47.12,
+					"EnhancedInternalEdgeRemoval": false,
+					"InitialLinearVelocity": [0, 0, 0],
+					"InitialAngularVelocity": [0, 0, 0]
+				},
+				"MeshCollider": {
+					"Mesh": "f56994bd1e0b3fc1",
+					"Convex": false,
+					"IsTrigger": false
+				}
+			}
+		},
+		{
+			"ID": "e55ac2601c4c8359",
+			"Name": "Cairn3",
+			"Parent": "0c3af3373af732a1",
+			"Active": true,
+			"Tags": [],
+			"Components": {
+				"Transform": {
+					"Translation": [0, 1, -10],
+					"Rotation": [0, 0, 0, 1],
+					"Scale": [1.5, 1.5, 1.5]
+				},
+				"MeshRenderer": {
+					"Mesh": "f56994bd1e0b3fc1",
+					"Materials": ["1aa67c76cf088e40"],
+					"CastShadows": true,
+					"ReceiveShadows": true,
+					"Visible": true
+				},
+				"RigidBody": {
+					"Type": "Static",
+					"Mass": 1,
+					"Friction": 0.5,
+					"Restitution": 0,
+					"LinearDamping": 0.05,
+					"AngularDamping": 0.05,
+					"GravityFactor": 1,
+					"MotionQuality": "Discrete",
+					"AllowSleeping": true,
+					"LockTranslation": [false, false, false],
+					"LockRotation": [false, false, false],
+					"Layer": "Default",
+					"MaxLinearVelocity": 500,
+					"MaxAngularVelocity": 47.12,
+					"EnhancedInternalEdgeRemoval": false,
+					"InitialLinearVelocity": [0, 0, 0],
+					"InitialAngularVelocity": [0, 0, 0]
+				},
+				"MeshCollider": {
+					"Mesh": "f56994bd1e0b3fc1",
+					"Convex": false,
+					"IsTrigger": false
+				}
+			}
+		},
+		{
+			"ID": "74303a8160274735",
+			"Name": "Keeper",
+			"Parent": null,
+			"Active": true,
+			"Tags": [],
+			"Components": {
+				"Transform": {
+					"Translation": [3, 2, 3],
+					"Rotation": [0, 0, 0, 1],
+					"Scale": [0.6, 0.6, 0.6]
+				},
+				"MeshRenderer": {
+					"Mesh": "0000000000000102",
+					"Materials": ["1aa67c76cf088e40"],
+					"CastShadows": true,
+					"ReceiveShadows": true,
+					"Visible": true
+				},
+				"Script": {
+					"Scripts": [
+						{
+							"Script": "98dc780f0c899be0",
+							"Fields": {},
+							"ExecutionOrder": 0
+						}
+					]
+				}
+			}
+		}
+	]
+}

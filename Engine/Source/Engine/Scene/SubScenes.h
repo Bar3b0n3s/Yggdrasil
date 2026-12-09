@@ -276,12 +276,15 @@ namespace Engine {
 		// for the host's GPU prefetch: never read by the simulation.
 		[[nodiscard]] std::vector<AssetHandle> TakePrefetch(const Scene& scene);
 
-		// M65 (decision 3G, the ledger): the streamed assets are those a preparation found Unloaded and loaded. An island's
-		// unload, a cancelled or failed preparation and an anchor gone queue the streamed assets they reference for release;
-		// this releases (AssetManager::Release) each queued asset that no Loaded, Unloading or Preparing island references
-		// and the world's start document (WorldDocument) does not list, in handle order, and drops the others from the queue (an
-		// island that references one releases it at its own unload); an asset still Loading stays queued for the next call.
-		// Returns the assets released. The host calls it through PlaySession::ReleaseStreamedAssets at its safe point, between
+		// M65 (decision 3G, the ledger): the streamed assets are those a preparation found Unloaded or Loading when its round
+		// started and loaded. An island's unload, a cancelled or failed preparation and an anchor gone queue the streamed
+		// assets they reference for release; this releases (AssetManager::Release) each queued asset that no Loaded,
+		// Unloading or Preparing island references (a preparation's once its document is read), that the world's start
+		// document (WorldDocument) does not list and that is no render dependency of a listed asset loaded now (a mesh's
+		// slots' default materials, a material's textures), in handle order, and drops the others from the queue (an island
+		// that references one releases it at its own unload). An asset still Loading, or whose release is refused for now
+		// (InvalidState: its source importing, its last import failed, a dry run), stays queued for the next call. Returns the
+		// assets released. The host calls it through PlaySession::ReleaseStreamedAssets at its safe point, between
 		// frames; it changes the asset manager only (a released asset loads again at its version), never the scene.
 		[[nodiscard]] uint32_t ReleaseAssets(const Scene& scene);
 

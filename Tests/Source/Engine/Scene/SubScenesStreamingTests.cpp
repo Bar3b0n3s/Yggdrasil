@@ -3,14 +3,14 @@
 
 #include "Engine/Asset/AssetLoaderRegistry.h"
 #include "Engine/Asset/BuiltinAssets.h"
-#include "Engine/Asset/DocumentData.h"
 #include "Engine/Asset/BuiltinMeshes.h"
 #include "Engine/Asset/BuiltinTextures.h"
+#include "Engine/Asset/DocumentData.h"
 #include "Engine/Asset/HeightfieldData.h"
 #include "Engine/Asset/MaterialData.h"
 #include "Engine/Asset/MeshData.h"
-#include "Engine/Asset/TextureData.h"
 #include "Engine/Asset/RuntimeAssetManager.h"
+#include "Engine/Asset/TextureData.h"
 #include "Engine/AssetPipeline/PakWriter.h"
 #include "Engine/Core/Jobs/JobSystem.h"
 #include "Engine/Core/Jobs/MainThreadQueue.h"
@@ -898,6 +898,110 @@ namespace Engine {
 			const uint64_t kept = run(nullptr, false);
 			CHECK(run(nullptr, true) == kept);
 			CHECK(run(&workers, true) == kept);
+
+			// The kelp island's mesh, material and texture, published and released (registered, not loaded).
+			const auto publishKelp = [](StreamingWorld& world)
+			{
+				Test::InMemoryAssetManager& assets = world.Fixture.GetAssetManager();
+				const Ref<MaterialData> material = CreateRef<MaterialData>();
+				material->BaseColorMap.SetHandle(KelpTexture);
+				assets.Publish(KelpTexture, CreateRef<TextureData>(GenerateBuiltinTexture(BuiltinTexture::Checker)), "Assets/Textures/Kelp.png");
+				assets.Publish(KelpMaterial, material, "Assets/Materials/Kelp.material");
+				for (const AssetHandle mesh : { KelpMesh, SharedMesh, WorldMesh })
+					assets.Publish(mesh, CreateRef<MeshData>(GenerateBuiltinMesh(BuiltinMesh::Cube)), std::format("Assets/Models/{}.mesh", mesh));
+				PublishIsland(assets, KelpIsland, MakeIslandDocument(world.Fixture.GetTypes(), 0x65b03, [](Scene& island)
+				{
+					AddDrawn(island, "Kelp", KelpMesh, { KelpMaterial });
+				}),
+					"Assets/Scenes/Kelp.scene");
+				PublishIsland(assets, ReefIsland, MakeIslandDocument(world.Fixture.GetTypes(), 0x65b04, [](Scene& island)
+				{
+					AddDrawn(island, "Coral", SharedMesh);
+				}),
+					"Assets/Scenes/Reef.scene");
+				for (const AssetHandle handle : { KelpMesh, KelpMaterial, KelpTexture, SharedMesh, WorldMesh })
+					REQUIRE(assets.Release(handle).has_value());
+			};
+
+			// The W65.3 review's finding 1: what the world draws keeps its render dependencies. The world and a start island draw
+			// the kelp material; the island's preparation loads it and its texture first, at the session's creation, so both are
+			// streamed. At the island's unload the material is the world's, and its texture, a render dependency of the world's
+			// loaded material, stays loaded too: only the island's own mesh is released.
+			{
+				StreamingWorld world;
+				publishKelp(world);
+				Test::InMemoryAssetManager& assets = world.Fixture.GetAssetManager();
+				AddDrawn(world.Fixture.GetScene(), "Banner", WorldMesh, { KelpMaterial });
+				world.AddAnchor("Kelp", KelpIsland, SubSceneComponent{ .LoadOnStart = true });
+				const Scope<PlaySession> session = world.Start(world.MakeSpecification(nullptr));
+				REQUIRE(GetSubScene(*session, "/Kelp").State == SubSceneState::Loaded);
+				REQUIRE(assets.GetState(KelpTexture) == AssetState::Loaded);
+				RequestFromScript(*session, "/Kelp", false);
+				Test::RunTicks(*session, 2);
+				REQUIRE(GetSubScene(*session, "/Kelp").State == SubSceneState::Unloaded);
+				CHECK(session->ReleaseStreamedAssets() == 1);
+				CHECK(assets.GetState(KelpMesh) == AssetState::Unloaded);
+				CHECK(assets.GetState(KelpMaterial) == AssetState::Loaded);
+				CHECK(assets.GetState(KelpTexture) == AssetState::Loaded);
+			}
+
+			// Finding 3a: a preparation cancelled while Preparing (an unload before its activation tick) and an island whose
+			// anchor is destroyed while Loaded queue their streamed assets, which the next ReleaseStreamedAssets releases.
+			{
+				StreamingWorld world;
+				publishKelp(world);
+				Test::InMemoryAssetManager& assets = world.Fixture.GetAssetManager();
+				world.AddAnchor("Kelp", KelpIsland, SubSceneComponent{ .ActivationDelayTicks = 8 });
+				world.AddAnchor("Reef", ReefIsland, SubSceneComponent{ .ActivationDelayTicks = 2 });
+				const Scope<PlaySession> session = world.Start(world.MakeSpecification(nullptr));
+				RequestFromScript(*session, "/Reef", true);
+				Test::RunTicks(*session, 4);
+				REQUIRE(GetSubScene(*session, "/Reef").State == SubSceneState::Loaded);
+				RequestFromScript(*session, "/Kelp", true);
+				Test::RunTicks(*session, 2);
+				REQUIRE(GetSubScene(*session, "/Kelp").State == SubSceneState::Preparing);
+				REQUIRE(assets.GetState(KelpMesh) == AssetState::Loaded); // prepared inline at its start
+				RequestFromScript(*session, "/Kelp", false);
+				const Result<ScriptEvaluation> destroyed = session->GetScripts()->Evaluate("Scene.FindByPath(\"/Reef\"):Destroy()", {});
+				REQUIRE_MESSAGE(destroyed.has_value(), (destroyed ? "" : destroyed.error().ToString()));
+				Test::RunTicks(*session, 2);
+				REQUIRE(GetSubScene(*session, "/Kelp").State == SubSceneState::Unloaded);
+				REQUIRE_FALSE(session->GetScene().FindEntityByPath("/Reef").IsValid());
+				CHECK(session->ReleaseStreamedAssets() == 4);
+				for (const AssetHandle handle : { KelpMesh, KelpMaterial, KelpTexture, SharedMesh })
+					CHECK(assets.GetState(handle) == AssetState::Unloaded);
+			}
+
+			// Findings 2a, 2b and 3b: an asset Loading when its round starts (the editor's sibling artifact of a source importing)
+			// is the island's; one still Loading when the release comes stays queued, and so does one whose release is refused
+			// for now (InvalidState), each released by a later call once it can be.
+			{
+				StreamingWorld world;
+				publishKelp(world);
+				Test::InMemoryAssetManager& assets = world.Fixture.GetAssetManager();
+				REQUIRE(assets.Load(KelpTexture).has_value());
+				assets.HoldLoading(KelpTexture, true);
+				world.AddAnchor("Kelp", KelpIsland, SubSceneComponent{ .ActivationDelayTicks = 2 });
+				const Scope<PlaySession> session = world.Start(world.MakeSpecification(nullptr));
+				RequestFromScript(*session, "/Kelp", true);
+				Test::RunTicks(*session, 4);
+				REQUIRE(GetSubScene(*session, "/Kelp").State == SubSceneState::Loaded);
+				RequestFromScript(*session, "/Kelp", false);
+				Test::RunTicks(*session, 1);
+				REQUIRE(GetSubScene(*session, "/Kelp").State == SubSceneState::Unloaded);
+				assets.RefuseRelease(KelpMesh, ErrorCode::InvalidState);
+				CHECK(session->ReleaseStreamedAssets() == 1); // the material alone
+				CHECK(assets.GetState(KelpMaterial) == AssetState::Unloaded);
+				CHECK(assets.GetState(KelpTexture) == AssetState::Loading);
+				CHECK(assets.GetState(KelpMesh) == AssetState::Loaded);
+				CHECK(session->ReleaseStreamedAssets() == 0); // both still kept, both still queued
+				assets.HoldLoading(KelpTexture, false);
+				assets.RefuseRelease(KelpMesh, std::nullopt);
+				CHECK(session->ReleaseStreamedAssets() == 2);
+				CHECK(assets.GetState(KelpTexture) == AssetState::Unloaded);
+				CHECK(assets.GetState(KelpMesh) == AssetState::Unloaded);
+				CHECK(session->GetReleasedAssetCount() == 3);
+			}
 		}
 	}
 

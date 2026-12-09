@@ -1556,15 +1556,15 @@ namespace Engine {
 			state.BlitFormat = format;
 		}
 
-		// The session's last snapshot (its frame phase extracted it at the view size), rendered at the frame's size. A render
-		// error names a draw it skipped (a non-finite matrix); the rest of the view rendered and is shown.
-		// Render frame identities differ from simulation ticks and completed loop-frame counts, especially while paused
-		// or minimized. Keep the session's snapshot unchanged, and pair this copy with the actual submission below.
 		// M65 (decision 3F): the islands' prefetch, up to its budget, before the render's own uploads (a render's Prepare stage's
 		// place: between recordings, holding no mirror reference).
 		state.GpuCache->QueuePrefetch(session->TakeStreamingPrefetch());
 		static_cast<void>(state.GpuCache->UploadPrefetched());
 
+		// The session's last snapshot (its frame phase extracted it at the view size), rendered at the frame's size. A render
+		// error names a draw it skipped (a non-finite matrix); the rest of the view rendered and is shown.
+		// Render frame identities differ from simulation ticks and completed loop-frame counts, especially while paused
+		// or minimized. Keep the session's snapshot unchanged, and pair this copy with the actual submission below.
 		ENGINE_ASSERT(!state.PendingRenderFrame.has_value(), "the previous game view has not been submitted");
 		RenderSnapshot snapshot = session->GetLastExtraction();
 		snapshot.FrameIndex = context.FrameIndex;

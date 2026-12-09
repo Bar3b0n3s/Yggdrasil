@@ -912,6 +912,16 @@
 			]
 		},
 		{
+			"File": "IslandStreaming.jsonl",
+			"IdSeed": 6201,
+			"Renderer": "none"
+		},
+		{
+			"File": "IslandStreamingReplay.jsonl",
+			"IdSeed": 6202,
+			"Renderer": "none"
+		},
+		{
 			"File": "Suites.jsonl",
 			"IdSeed": 1515,
 			"Renderer": "none"

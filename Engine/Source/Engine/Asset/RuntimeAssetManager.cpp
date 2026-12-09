@@ -249,6 +249,11 @@ namespace Engine {
 					return;
 				State& owner = *manager->m_State;
 				--owner.PendingPublications;
+				// Only into a slot this load still holds: a synchronous Load published it first, and a release (M65) set it
+				// back to Unloaded since, so this stale publication would load it again outside the release's ledger (the W65.3
+				// review's finding 2c).
+				if (const auto slot = owner.Slots.find(handle); slot == owner.Slots.end() || slot->second.State != AssetState::Loading)
+					return;
 				if (Utils::PublishLoad(owner, *manager, handle, published, [manager](AssetHandle bumped)
 				{
 					manager->BumpVersion(bumped);

@@ -42,12 +42,32 @@ namespace Engine {
 				return MakeError(ErrorCode::InvalidArgument, "asset {} is never released", handle);
 			if (!m_Assets.contains(handle))
 				return MakeError(ErrorCode::NotFound, "no asset {}", handle);
+			if (const auto refused = m_RefusedReleases.find(handle); refused != m_RefusedReleases.end())
+				return MakeError(refused->second, "asset {} is refused its release", handle);
+			if (m_Held.contains(handle))
+				return MakeError(ErrorCode::InvalidState, "asset {} is loading: a running load is never released", handle);
 			if (m_Released.insert(handle).second)
 			{
 				++m_ReleaseCount;
 				MarkReleased(handle);
 			}
 			return {};
+		}
+
+		void InMemoryAssetManager::HoldLoading(AssetHandle handle, bool held)
+		{
+			if (held)
+				m_Held.insert(handle);
+			else
+				m_Held.erase(handle);
+		}
+
+		void InMemoryAssetManager::RefuseRelease(AssetHandle handle, std::optional<ErrorCode> code)
+		{
+			if (code.has_value())
+				m_RefusedReleases.insert_or_assign(handle, *code);
+			else
+				m_RefusedReleases.erase(handle);
 		}
 
 		void InMemoryAssetManager::FailCookedHash(AssetHandle handle, ErrorCode code)
@@ -87,7 +107,11 @@ namespace Engine {
 
 		AssetState InMemoryAssetManager::GetState(AssetHandle handle) const
 		{
-			return m_Assets.contains(handle) && !m_Released.contains(handle) ? AssetState::Loaded : AssetState::Unloaded;
+			if (!m_Assets.contains(handle))
+				return AssetState::Unloaded;
+			if (m_Held.contains(handle))
+				return AssetState::Loading;
+			return m_Released.contains(handle) ? AssetState::Unloaded : AssetState::Loaded;
 		}
 
 		const AssetMetadata* InMemoryAssetManager::GetMetadata(AssetHandle /*handle*/) const

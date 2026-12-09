@@ -10,9 +10,11 @@ In play an island's entities are ordinary entities of the session's scene, addre
 
 - `anchor.SubScene:Load()` asks for the island: an `Unloaded` or `Failed` anchor goes `Preparing` with `ActivationTick`
   the world's tick now plus `ActivationDelayTicks` (120 by default), and the `SubScenes` phase of that tick places it. A
-  load while `Unloading` keeps the island; `Preparing` and `Loaded` anchors are unchanged. The island's file is read
-  and checked at the first `SubScenes` phase that sees the request (the next tick's, for a script's `Load`), a hitch
-  of its own until M65's workers prepare it.
+  load while `Unloading` keeps the island; `Preparing` and `Loaded` anchors are unchanged. From the first `SubScenes`
+  phase that sees the request (the next tick's, for a script's `Load`) the island is prepared on the session's workers:
+  its file read and checked, every asset it references loaded with their materials and textures, its terrain and mesh
+  collider shapes built, its meshes and textures uploaded to the GPU a few MiB a frame. The activation tick waits for
+  whatever is not done yet: a stall, never a different outcome. A damaged island file fails at the activation tick.
 - `anchor.SubScene:Unload()` releases it: a `Loaded` anchor goes `Unloading` and the next phase destroys the island; a
   `Preparing` one is cancelled to `Unloaded`.
 - `Mode = "Distance"` does it by itself: the anchor loads when its `Source` (the boat, the player) comes within
@@ -104,15 +106,30 @@ return Script.Define("Harbour", Harbour)
 - **The entity cap.** Validation and the export cannot add a world and its islands against `Simulation.MaxEntities`:
   a load past the cap fails as `Failed` and is logged. Keep the largest crossing's world and loaded islands under the
   cap, or raise it.
-- **A load costs two ticks:** the island's file is read at the first `SubScenes` phase that sees the request (about
-  6 ms in Release for a 1,500-entity island, Perf.py's `subScenes` part), and the whole island is created in its
-  activation tick (about 17 ms beside a 6,000-entity world: its creation, its bodies and the scripts' name index).
-  Keep islands small and their scenery `Static`, their anchors at the world's root, and load them where a hitch is
-  acceptable, until M65.
+- **Give the preparation its time.** Set `ActivationDelayTicks` to at least twice the island's preparation at your
+  tick rate: Perf.py's `subScenes/PrepareTerrain/ms` measures a 400 m terrain island's (about 85 ms in Release at
+  60 Hz), so 30 ticks at 60 Hz covers a slice island with room to spare. A shorter delay stalls the activation tick
+  (`SubSceneStalls`), and the game's own Dist crossing shows the longest wait (`SubSceneStallMilliseconds`).
+- **The activation tick still creates the whole island in one fixed step**: its entities, its bodies in one batch and
+  its scripts' `OnCreate` and `OnStart` (`subScenes/ActivateTerrain/tickMs`: about 4.6 ms in Release for the 400 m
+  terrain island beside a 6,000-entity world; about 13.5 ms for 1,500 entities). Keep islands small and their scenery
+  `Static`, their anchors at the world's root.
+- **Toggles and unchanged writes are free.** Turning an entity off and on again within a tick, or writing a physics
+  component with its own values or a field physics never reads (a material, a character's `GravityFactor`), composes no
+  physics and leaves the name index as it is; a `Name` or `Tags` write updates that entity's entries only. Only a real
+  change composes, and only the subtrees it can alter: `stats.get`'s `structure` names the last cause, entity and
+  component, so a composition every tick is found by name.
+- **An unload frees what the island alone loaded** (its meshes, materials, textures, heightfields), at the host's next
+  safe point, versions kept: the next load gives the same data. Assets the world references, their materials and
+  textures, and assets a script loaded with `Assets.Load` stay. Reference assets several islands share from the world if
+  they must never reload.
 
 ## Counters
 
 `Application.GetStats()` returns `SubScenesLoaded` (the anchors whose island is `Loaded`) and `SubSceneEntities` (the
-entities those islands' placements created, not what scripts made later), in every mode; read them in `OnUpdate`,
+entities those islands' placements created, not what scripts made later), and from M65 `SubScenesPreparing`,
+`PhysicsCompositions` (the physics compositions since the session started), `SubSceneStalls`,
+`SubSceneStallMilliseconds` and `ReleasedAssets` (the last three wall-time or host counters, outside the state hash; wait
+for `ReleasedAssets` frame by frame, never by ticks alone), in every mode; read them in `OnUpdate`,
 `OnLateUpdate` or a test case. `play.state`'s `subScenes` lists every anchor with its path, island, `State` and
 `ActivationTick`, and `stats.get` returns the same two counters.

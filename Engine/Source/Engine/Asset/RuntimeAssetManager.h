@@ -31,9 +31,9 @@ namespace Engine {
 
 	// Serves the cooked-asset entries of its paks by handle. Paks are added once at startup (Engine.pak, then Game.pak) and
 	// never change, so a loaded asset's version stays 1, a release and its reload included: there is no hot reload in an
-	// exported game (§14.4). An entry that
-	// fails its hash check or its loader is reported once as an asset diagnostic (AssetImportFailedCode) and the caller gets
-	// the error (GetOrPlaceholder: the placeholder). Main thread, as AssetManager; loads decode on jobs.
+	// exported game (§14.4). An entry that fails its hash check or its loader is reported once as an asset diagnostic
+	// (AssetImportFailedCode) and the caller gets the error (GetOrPlaceholder: the placeholder). Main thread, as
+	// AssetManager; loads decode on jobs.
 	class RuntimeAssetManager final : public AssetManager
 	{
 	public:

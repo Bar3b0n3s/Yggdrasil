@@ -94,6 +94,14 @@ namespace Engine {
 			return next;
 		}
 
+		// M65 (decision 3G): whether a preparation that finds an asset in `state` when its round starts loads it as the
+		// islands' own: Unloaded, or Loading (the W65.3 review's finding 2a: the editor imports a whole source at once, so a
+		// sibling artifact of one the island's round asked for reads Loading until that import publishes them all).
+		static bool IsStreamable(AssetState state)
+		{
+			return state == AssetState::Unloaded || state == AssetState::Loading;
+		}
+
 		// True when `ancestor` is `entity` or one of its ancestors.
 		static bool IsSelfOrAncestor(ConstEntity ancestor, ConstEntity entity)
 		{
@@ -669,7 +677,7 @@ namespace Engine {
 			{
 				for (const AssetHandle handle : round)
 				{
-					if (m_Specification.Assets->GetState(handle) == AssetState::Unloaded)
+					if (Utils::IsStreamable(m_Specification.Assets->GetState(handle)))
 						preparation.Streamed.push_back(handle);
 					if (Result<AssetRef<Asset>> asset = m_Specification.Assets->Load(handle); asset.has_value() && *asset != nullptr)
 						preparation.Loaded.emplace(handle, std::move(*asset));
@@ -802,7 +810,7 @@ namespace Engine {
 		for (const AssetHandle handle : preparation.Round)
 		{
 			// M65 (decision 3G): an asset nobody had loaded is the islands' to release.
-			if (m_Specification.Assets->GetState(handle) == AssetState::Unloaded)
+			if (Utils::IsStreamable(m_Specification.Assets->GetState(handle)))
 				preparation.Streamed.push_back(handle);
 			preparation.Loads.push_back(m_Specification.Assets->LoadAsync(handle));
 		}
@@ -1231,6 +1239,29 @@ namespace Engine {
 			std::ranges::sort(world);
 			m_WorldAssets = std::move(world);
 		}
+		// What the world draws stays loaded (the W65.3 review's finding 1): its references, and the render dependencies of
+		// those loaded now (a mesh's slots' default materials and a material's textures, then the textures of the materials
+		// found), as a preparation finds them. A lookup of a loaded asset only: an unloaded one is not drawn yet, and its first
+		// draw loads its dependencies.
+		std::set<AssetHandle> world(m_WorldAssets->begin(), m_WorldAssets->end());
+		std::vector<AssetHandle> round = *m_WorldAssets;
+		for (int depth = 0; depth < 2 && !round.empty(); ++depth)
+		{
+			std::vector<AssetHandle> dependencies;
+			for (const AssetHandle handle : round)
+			{
+				if (m_Specification.Assets->GetState(handle) != AssetState::Loaded)
+					continue;
+				if (Result<AssetRef<Asset>> asset = m_Specification.Assets->Load(handle); asset.has_value() && *asset != nullptr)
+					Utils::AppendRenderDependencies(*asset, dependencies);
+			}
+			round.clear();
+			for (const AssetHandle handle : dependencies)
+			{
+				if (world.insert(handle).second)
+					round.push_back(handle);
+			}
+		}
 		std::set<AssetHandle> used;
 		for (const auto& [anchor, references] : m_IslandAssets)
 			used.insert(references.begin(), references.end());
@@ -1249,7 +1280,7 @@ namespace Engine {
 				entry = m_Releases.erase(entry);
 				continue;
 			}
-			if (std::ranges::binary_search(*m_WorldAssets, handle))
+			if (world.contains(handle))
 			{
 				m_Streamed.erase(handle);
 				entry = m_Releases.erase(entry);
@@ -1261,7 +1292,15 @@ namespace Engine {
 				++entry;
 				continue;
 			}
-			if (const Status status = m_Specification.Assets->Release(handle); status.has_value() && state == AssetState::Loaded)
+			const Status status = m_Specification.Assets->Release(handle);
+			// A release refused for now (InvalidState: the editor's source importing or its last import failed, a dry run)
+			// stays queued and streamed, retried at the next call (the W65.3 review's finding 2b).
+			if (!status.has_value() && status.error().GetCode() == ErrorCode::InvalidState)
+			{
+				++entry;
+				continue;
+			}
+			if (status.has_value() && state == AssetState::Loaded)
 				++released;
 			m_Streamed.erase(handle);
 			entry = m_Releases.erase(entry);

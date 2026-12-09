@@ -3,11 +3,17 @@
 entity.update, its engine-written fields refused; play.state's subScenes and stats.get's counters across a lockstep
 crossing; Play of a world with an open island's unsaved edits; the scene view's world context, its item counts and
 viewport.pick through it; the three validation codes; an island validated against the world that names it
-(Docs/Decisions/0079-phase-11-setup-follow-ups.md decision 1 item 2); and a pruned export that packages the island a
-world's anchor names.
+(Docs/Decisions/0079-phase-11-setup-follow-ups.md decision 1 item 2); a pruned export that packages the island a
+world's anchor names; and M65's streaming (Docs/Decisions/0087-m65-island-streaming.md decisions 3A, 3D, 3G, 3H and
+3K): stats.get's structure and subSceneStreaming across a lockstep crossing whose world turns an entity off and on and
+writes a field with its own value every tick, the island's own material released after its unload (asset.info's state
+Unloaded at its version), and an island prepared from its open tab's unsaved document.
 
 The Scene view renders at the editor's frames, so the rendering test waits, bounded by FRAME_WAIT_SECONDS, for the frame
-after a change to reach stats.get; no passing outcome depends on how long that takes.
+after a change to reach stats.get; no passing outcome depends on how long that takes. The editor applies an unloaded
+island's release queue at its safe point, between frames, so the streaming test waits for releasedAssets the same way;
+and it steps an island's activation window one tick at a time, waiting (bounded by FRAME_WAIT_SECONDS) for each load in
+flight to publish before the next tick, so its preparation is complete by the activation tick and no stall is counted.
 """
 
 from __future__ import annotations
@@ -31,20 +37,55 @@ return Script.Define("Lookout", Lookout)
 STRAY_TARGET = "ffffffffffffff01"
 # The codes an island leaves to the worlds that name it (ADR 0079 decision 1 item 2).
 ISLAND_WORLD_CODES = {"ENTITY_DANGLING_REFERENCE", "SCENE_NO_PRIMARY_CAMERA", "AUDIO_NO_LISTENER"}
+# M65 (ADR 0087 decision 3K): the island's own material, which only its preparation loads; the activation delay
+# Skerries streams with; and the world's toggler, Skerries' brief S06's every-tick patterns: every fixed step it turns
+# the Lamp (a static body) off and on again and writes its own MeshRenderer's Mesh with its own value, looking the Lamp
+# up by path.
+ROCK_MATERIAL = "Assets/Materials/Rock.material"
+STREAM_DELAY = 30
+TOGGLER = "Assets/Scripts/Toggler.luau"
+TOGGLER_SOURCE = """--!strict
+local Toggler = {}
+
+function Toggler.OnFixedUpdate(self: ScriptInstance, _dt: number)
+\tlocal lamp = Scene.FindByPath("/Lamp")
+\tif lamp then
+\t\tlamp:SetActive(false)
+\t\tlamp:SetActive(true)
+\tend
+\tlocal renderer = self.Entity.MeshRenderer :: MeshRenderer
+\trenderer.Mesh = renderer.Mesh
+end
+
+return Script.Define("Toggler", Toggler)
+"""
 
 
-def island_ops() -> list[dict[str, Any]]:
-    """The island Landfall, in world space at the origin: a Static Quay over a Ground with a static collider and a Pier,
-    and a dynamic Gull."""
+def island_ops(material: str | None = None) -> list[dict[str, Any]]:
+    """The island Landfall, in world space at the origin: a Static Quay over a Ground with a static collider and a Pier
+    (drawn with `material` when one is given), and a dynamic Gull."""
+    pier: dict[str, Any] = {"Mesh": CUBE, **({"Materials": [material]} if material is not None else {})}
     return [
         {"method": "entity.create", "params": {"name": "Quay", "components": {"Static": {}}}},
         {"method": "entity.create", "params": {"name": "Ground", "parent": "/Quay", "components": {
             "Transform": {"Translation": [0, -0.5, 0], "Scale": [6, 1, 6]}, "MeshRenderer": {"Mesh": CUBE},
             "RigidBody": {"Type": "Static"}, "BoxCollider": {"HalfExtents": [0.5, 0.5, 0.5]}}}},
         {"method": "entity.create", "params": {"name": "Pier", "parent": "/Quay", "components": {
-            "Transform": {"Translation": [2, 0.5, 0]}, "MeshRenderer": {"Mesh": CUBE}}}},
+            "Transform": {"Translation": [2, 0.5, 0]}, "MeshRenderer": pier}}},
         {"method": "entity.create", "params": {"name": "Gull", "components": {
             "Transform": {"Translation": [-2, 2, 0]}, "MeshRenderer": {"Mesh": CUBE}}}},
+    ]
+
+
+def toggler_ops() -> list[dict[str, Any]]:
+    """The world's Lamp, a static body, and its Toggler (TOGGLER_SOURCE), which draws a mesh."""
+    return [
+        {"method": "entity.create", "params": {"name": "Lamp", "components": {
+            "Transform": {"Translation": [0, 1, 12]}, "MeshRenderer": {"Mesh": CUBE}, "RigidBody": {"Type": "Static"},
+            "BoxCollider": {"HalfExtents": [0.5, 0.5, 0.5]}}}},
+        {"method": "entity.create", "params": {"name": "Toggler", "components": {
+            "Transform": {"Translation": [3, 1, 12]}, "MeshRenderer": {"Mesh": CUBE},
+            "Script": {"Scripts": [{"Script": TOGGLER}]}}}},
     ]
 
 
@@ -72,13 +113,18 @@ class SubSceneTests(AutomationTestCase):
     """A project whose Main.scene is a world with the anchor Landfall naming Landfall.scene."""
 
     def make_world(self, renderer: str = "none", anchor: dict[str, Any] | None = None,
-                   keep_island_open: bool = False) -> engine_client.EngineClient:
+                   keep_island_open: bool = False, streaming: bool = False) -> engine_client.EngineClient:
         """An editor with the island saved (left open in a tab with `keep_island_open`) and the world active and saved:
-        a primary camera, the Boat at (-30, 1, 0) and the anchor Landfall (`anchor` its SubScene, naming the island)."""
+        a primary camera, the Boat at (-30, 1, 0) and the anchor Landfall (`anchor` its SubScene, naming the island).
+        With `streaming` (M65), the island's Pier is drawn with ROCK_MATERIAL, its own, and the world holds the Lamp and
+        the Toggler (toggler_ops)."""
         client, _ = self.open_editor_with_scene(renderer=renderer)
         client.call("scene.save")
+        if streaming:
+            client.call("asset.create", {"type": "Material", "path": ROCK_MATERIAL, "values": {"Roughness": 0.8}})
+            client.call("script.write", {"path": TOGGLER, "source": TOGGLER_SOURCE})
         island = client.call("scene.new", {"path": ISLAND, "keepOpen": True})
-        client.call("edit.batch", {"label": "Landfall", "ops": island_ops()})
+        client.call("edit.batch", {"label": "Landfall", "ops": island_ops(ROCK_MATERIAL if streaming else None)})
         client.call("scene.save")
         client.call("project.refreshAssets")
         if not keep_island_open:
@@ -91,9 +137,34 @@ class SubSceneTests(AutomationTestCase):
             {"method": "entity.create", "params": {"name": "Boat", "components": {
                 "Transform": {"Translation": [-30, 1, 0]}, "MeshRenderer": {"Mesh": CUBE}}}},
             {"method": "entity.create", "params": {"name": "Landfall", "components": {"SubScene": sub_scene}}},
+            *(toggler_ops() if streaming else []),
         ]})
         client.call("scene.save")
         return client
+
+    def wait_for_stats(self, client: engine_client.EngineClient, condition: Callable[[dict[str, Any]], bool],
+                       what: str) -> dict[str, Any]:
+        """stats.get's result once `condition` holds, failing after FRAME_WAIT_SECONDS: the editor's frames run between
+        the calls, so its safe points apply what they defer."""
+        deadline = time.monotonic() + FRAME_WAIT_SECONDS
+        while True:
+            stats = client.call("stats.get")
+            if condition(stats):
+                return stats
+            if time.monotonic() > deadline:
+                self.fail(f"stats.get did not report {what} within {FRAME_WAIT_SECONDS:.0f} s: {stats}")
+
+    def step_published(self, client: engine_client.EngineClient, ticks: int, assets: list[str]) -> None:
+        """play.step one tick at a time, `ticks` times; after each tick, while one of `assets` is Loading, the
+        editor's frames run (bounded by FRAME_WAIT_SECONDS) until its load publishes, so a preparation that loads them
+        is complete by its activation tick."""
+        for _ in range(ticks):
+            client.call("play.step", {"ticks": 1, "render": "None"})
+            for asset in assets:
+                deadline = time.monotonic() + FRAME_WAIT_SECONDS
+                while client.call("asset.info", {"asset": asset})["state"] == "Loading":
+                    if time.monotonic() > deadline:
+                        self.fail(f"{asset} still Loading after {FRAME_WAIT_SECONDS:.0f} s")
 
     def test_an_anchor_is_authored_through_entity_update_and_its_engine_fields_are_refused(self) -> None:
         client = self.make_world()
@@ -146,6 +217,95 @@ class SubSceneTests(AutomationTestCase):
         finally:
             client.call("play.stop")
         self.assertEqual(client.call("play.state")["subScenes"], [])
+
+    def test_a_streaming_crossing_composes_only_what_changes_and_releases_the_islands_own_assets(self) -> None:
+        # M65 (ADR 0087 decisions 3A, 3D, 3G, 3H and 3K): the toggler's off and on and its unchanged write compose
+        # nothing, are counted as ignored writes naming its entity and rebuild no name index; the island prepares on the
+        # editor's jobs over ActivationDelayTicks 30 without a stall, its activation composes once, its unload composes
+        # nothing, and the editor's safe point releases the material only it loaded, Unloaded at its old version.
+        client = self.make_world(anchor={"Mode": "Distance", "Source": "/Boat", "LoadDistance": 10,
+                                         "UnloadDistance": 15, "ActivationDelayTicks": STREAM_DELAY}, streaming=True)
+        self.assertEqual(client.call("asset.info", {"asset": ROCK_MATERIAL})["state"], "Unloaded",
+                         "nothing but the island's preparation loads the island's material")
+        client.call("play.start", {"lockstep": True})
+        try:
+            client.call("play.step", {"ticks": 1, "render": "None"})
+            start = client.call("stats.get")["structure"]
+            self.assertGreaterEqual(start["physicsCompositions"], 1, "the session's setup composed its physics")
+            client.call("play.step", {"ticks": 20, "render": "None"})
+            steady = client.call("stats.get")["structure"]
+            for key in ("physicsCompositions", "physicsWholeCompositions", "assetCompositions", "lookupRebuilds"):
+                self.assertEqual(steady[key], start[key], key)
+            self.assertGreaterEqual(steady["physicsWritesIgnored"] - start["physicsWritesIgnored"], 20,
+                                    "an ignored mark a tick at least: the toggler's unchanged write")
+            ignored = steady["lastIgnored"]
+            self.assertEqual((ignored["path"], ignored["component"], ignored["cause"]),
+                             ("/Toggler", "MeshRenderer", "Written"))
+            self.assertGreater(ignored["tick"], start["lastIgnored"]["tick"], "the last ignored mark is this window's")
+            streaming = client.call("stats.get")["subSceneStreaming"]
+            self.assertEqual((streaming["preparing"], streaming["stalls"], streaming["releasedAssets"]), (0, 0, 0))
+
+            # The Boat sails within LoadDistance: the island prepares, then is placed at its activation tick.
+            client.call("entity.update", {"entity": "/Boat", "target": "play",
+                                          "components": {"Transform": {"Translation": [-5, 1, 0]}}})
+            tick = client.call("play.state")["tick"]
+            client.call("play.step", {"ticks": 1, "render": "None"})
+            row = client.call("play.state")["subScenes"][0]
+            self.assertEqual((row["state"], row["activationTick"]), ("Preparing", tick + STREAM_DELAY))
+            self.assertEqual(client.call("stats.get")["subSceneStreaming"]["preparing"], 1)
+            self.step_published(client, STREAM_DELAY, [ROCK_MATERIAL])
+            self.assertEqual(client.call("play.state")["subScenes"][0]["state"], "Loaded")
+            stats = client.call("stats.get")
+            streaming, structure = stats["subSceneStreaming"], stats["structure"]
+            self.assertEqual((streaming["preparing"], streaming["stalls"], streaming["maxStallMilliseconds"]),
+                             (0, 0, 0.0), "the preparation was complete by its activation tick")
+            self.assertEqual(structure["physicsCompositions"], steady["physicsCompositions"] + 1,
+                             "the activation composes once")
+            self.assertGreaterEqual(structure["physicsUnitsComposed"], 1)
+            self.assertEqual(structure["lastCompositionCause"], "Added")
+            self.assertTrue(structure["lastCompositionEntity"]["path"].startswith("/Landfall/"),
+                            structure["lastCompositionEntity"])
+            loaded = client.call("asset.info", {"asset": ROCK_MATERIAL})
+            self.assertEqual(loaded["state"], "Loaded", "the island's preparation loaded its material")
+
+            # Beyond UnloadDistance the island goes, composing nothing; the editor's safe point releases its material.
+            client.call("entity.update", {"entity": "/Boat", "target": "play",
+                                          "components": {"Transform": {"Translation": [-30, 1, 0]}}})
+            client.call("play.step", {"ticks": 1, "render": "None"})
+            self.assertEqual(client.call("play.state")["subScenes"][0]["state"], "Unloaded")
+            self.assertEqual(client.call("stats.get")["structure"]["physicsCompositions"],
+                             structure["physicsCompositions"], "the unload composes nothing")
+            released = self.wait_for_stats(client, lambda result: result["subSceneStreaming"]["releasedAssets"] >= 1,
+                                           "the island's released assets")
+            self.assertGreaterEqual(released["subSceneStreaming"]["releasedAssets"], 1)
+            after = client.call("asset.info", {"asset": ROCK_MATERIAL})
+            self.assertEqual((after["state"], after["version"]), ("Unloaded", loaded["version"]),
+                             "released: Unloaded, its version kept")
+        finally:
+            client.call("play.stop")
+        empty = client.call("stats.get")
+        self.assertEqual(empty["structure"]["physicsCompositions"], 0, "zeros without a session")
+        self.assertEqual(empty["subSceneStreaming"]["releasedAssets"], 0)
+
+    def test_a_streamed_island_is_prepared_from_its_open_tabs_unsaved_document(self) -> None:
+        # M65 (ADR 0087 decision 3D): a request during play prepares the island from its open tab's document, unsaved
+        # edits included, as M50's start island does.
+        client = self.make_world(anchor={"Mode": "Distance", "Source": "/Boat", "LoadDistance": 10,
+                                         "UnloadDistance": 15, "ActivationDelayTicks": STREAM_DELAY},
+                                 keep_island_open=True)
+        client.call("entity.create", {"name": "Unsaved", "scene": open_scene_id(client, ISLAND)})
+        client.call("play.start", {"lockstep": True})
+        try:
+            client.call("entity.update", {"entity": "/Boat", "target": "play",
+                                          "components": {"Transform": {"Translation": [-5, 1, 0]}}})
+            client.call("play.step", {"ticks": 1, "render": "None"})
+            self.assertEqual(client.call("play.state")["subScenes"][0]["state"], "Preparing")
+            client.call("play.step", {"ticks": STREAM_DELAY, "render": "None"})
+            self.assertEqual(client.call("play.state")["subScenes"][0]["state"], "Loaded")
+            client.call("entity.get", {"entity": "/Landfall/Unsaved", "target": "play"})
+            self.assertEqual(client.call("stats.get")["subSceneEntities"], ISLAND_ENTITIES + 1)
+        finally:
+            client.call("play.stop")
 
     def test_play_places_an_open_island_with_its_unsaved_edits_and_a_recording_refuses_it(self) -> None:
         client = self.make_world(anchor={"LoadOnStart": True}, keep_island_open=True)
