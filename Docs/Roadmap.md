@@ -83,6 +83,8 @@ The roadmap goes from an empty repository to a finished engine and editor (M15),
 | M61 Weather (phase 11, lands last, adapting over M59's forward layout, surface functions and particle pass at its landing; 0.12.0) | phase 10 and phase 11's setup | M59, M60, M62, M63 |
 | M62 Wildlife crowds (phase 11, lands first) | phase 10 and phase 11's setup | M59 to M61, M63 |
 | M63 Rumble and rebinding (phase 11, lands second) | phase 10 and phase 11's setup | M59 to M62 |
+| M64 Volumetric light (phase 12, lands first, setting the pipeline totals to 109) | phase 11 and phase 12's setup | M65 |
+| M65 Island streaming (phase 12, lands last, appending after M64's in the shared lists; 0.13.0 and the program's hardened gate) | phase 11 and phase 12's setup | M64 |
 
 Milestones run in phases: the milestones of a phase are developed in parallel, each on its own branch in its own worktree, and their milestone-end `CI.py` runs go one at a time on the one GPU. Phase end: once the phase's last milestone has landed, main is pushed to `origin` as an off-site backup, and the work pauses for the product owner's go-ahead (`Docs/Decisions/0028-backlog-program.md` decision 14). Each phase lands in its merge train (ADR 0028 decision 17): phase 1 M18 and M19 in readiness order, then M20; phase 2 M21 and M22 in readiness order, then M23; phase 3 M24 at any time, M25 before M26, M26 last; phase 5 (M28 to M35, one phase without a hardened gate, `Docs/Decisions/0042-world-tree-engine-program.md` decision 2) M28, M29, M31, M32, M34 and M35 in readiness order, M32 before M33, then M30 and M33 in readiness order, landing in two batch gates (`Docs/Decisions/0051-gates-in-proportion.md`); phase 6 (M36 to M40, `Docs/Decisions/0052-world-tree-phase-6.md`) M36 before M37, and M38, M39 and M40 in readiness order with them, landing in at most two batch gates, the last with the hardening stage (`CI.py --milestone`); phase 7 (`Docs/Decisions/0058-m41-bone-attachments.md`, as amended) M41 then M42, after brief 21's three fixes reach main, in one batch with the hardening stage (`CI.py --milestone`) unless M41 lands ahead of a late M42 with `CI.py --require-clang-cl`. Rolling Ball was M18 until ADR 0028 and M24 in its first version; "M18" in the M16 and M17 sections below and in the ADRs up to 0027 means Rolling Ball, now M27.
 
@@ -2333,3 +2335,130 @@ Its milestone end is phase 11's batch gate: `CI.py --require-clang-cl`.
 - **In a Dist build, rebinding Jump to another key in the options, quitting and relaunching: the new key jumps.** "RuntimeApp: a windowed run applies Input.json, names a stale action and saves a rebinding that the next run applies": a rebinding saved through `Input.SaveBindings`, then a second run whose key press drives `Jump`. Dist runs the same code, and its `RumbleRebinding` suite in the export suite; the Dist relaunch itself is the game's.
 - **A suite sets and reads a binding back and sees a conflict reported.** The `RumbleRebinding` suite in every mode; "InputBindings: GetActions, GetBindings and SetBindings read and replace an action's bindings, and FindBindingConflicts names the others".
 - **A hand check with a pad: the buggy's landing rumbles.** The rules up to the device are cases ("PlaySession: rumble reaches the host in live play…", "GamepadRumble: a newly connected XInput gamepad takes…", "EditorPlayController: ordinary play reaches the pads…"); the motor itself is the game's hand check with an Xbox-compatible pad, since no CI machine has one.
+
+## M64 — Volumetric light
+
+**Scope.** Phase 12, first in its fixed train order (M64, M65), with no adaptation at its merge: it owns the renderer for the phase (the forward layout, `Scene.slang`, `Common/Fog.slang`, `RenderSnapshot.h`, `RenderPassDeclaration.h` and `SceneRenderer.cpp`), sets the pipeline totals to 109 and appends first in the lists it shares with M65; M65, the last lander, sets `EngineVersionString` 0.13.0, regenerates FeatureTest, renders the six editor-UI images, regenerates the references and runs the gate (`Docs/Decisions/0060-skerries-engine-program.md` decisions 2 and 4 and its phase 12 ledger; `Docs/Decisions/0086-m64-volumetric-light.md` decisions 2 to 4). Skerries' S11, part 2: froxel volumetric fog through a `VolumetricFog` component, so a spot light's cone, the sun's shafts and the point lights' halos show in the scene's Fog, with a quality setting; it reopens World Tree's deferral 2a (volumetric light). Also S05's finding, placed here by phase 12's setup (`Docs/Decisions/0085-phase-12-setup.md`): answered by a correction (no terrain shadow chunk is finer than the view's), a case that pins the rule, a record of the chunks by face and level and a perf metric, with no change to the passes. Underwater fog lit by the sun stays out (`Docs/Backlog.md` §2). Delivered in four waves:
+- **W64.1:** `VolumetricFog` and its quality enum, extraction and the snapshot, the grid, slices and constants, `FogConstants`' two volume fields, the validation code; S05's case on the terrain shadow chunks' levels.
+- **W64.2:** the `VolumetricFog` pass and program, one compute pipeline marching each froxel column (the Fog's medium lit by the cascades, the clustered lights and their shadows through one comparison tap, Henyey-Greenstein's phase), the view's volume, device loss and out of memory.
+- **W64.3:** the volume applied through `Common/Fog.slang` by the forward, terrain, water, sky, skybox, SSR, particle and precipitation shading (t29 of the forward set and four other layouts); the views' rules.
+- **W64.4:** FeatureTest's suite and goldens, the Python case, Perf.py's `volumetric` part and terrain metric, the record of a 400 m island's terrain shadow chunks by face and level, and the documents.
+
+Its milestone end is phase 12's batch gate, the program's hardened gate: M65's `CI.py --milestone`.
+
+**Deliverables**
+- **The component.** `VolumetricFog` (unique per scene, requires `Fog`, in the Fog category): `Quality` (Low, Medium, High: froxels of 16, 8 and 8 pixels, 64, 64 and 128 slices), `MaxDistance` (150 m), `Scattering`, `Anisotropy`, `SunIntensity`, `LightIntensity`. A new component: no committed hash moves and no `project.upgrade` runs. The medium is the Fog's; a storm's thickening is the game's ramp of `Fog.Density`.
+- **The volume.** For a Lit main view whose Fog applies, after the sky's lighting: a froxel grid over the scene resolution (capped at the 1080p view's columns, so a large photo keeps the cost), quadratic slices to `MaxDistance`, a fixed per-froxel jitter and never a temporal one; one RGBA16F volume of in-scatter and transmittance a view (16.6 MB at Medium 1080p), placed and recovered by §8.14's rules. One pass declaration, one row and one pipeline: 108 to 109 pipelines, 41 programs.
+- **The application.** M32's fog folds the volume in up to `MaxDistance` and continues analytically beyond it, so callers are unchanged and a view without a volume draws its old bytes; precipitation, particles, trails, transparent surfaces and the water are fogged at their own depth, the sky only with `FogSkybox`. Mirrors, texture views, probe captures and the QuadBatcher's world sprites keep M32's fog.
+- **Terrain shadows (S05).** No pass changes: each terrain shadow chunk keeps the view's level at its place plus `ShadowLodOffset`, now pinned by a case; the five-times ratio is the cascades drawing the near, fine chunks against the view's mostly far ones, which W64.4's record of a 400 m island's chunks by face and level confirms; `ShadowLodOffset` 1 is a game's lever.
+- **Observation.** `stats.get`'s `volumetricFroxels` and a `VolumetricFog` row; no new method, no Stats panel row.
+- **Validation.** `RENDER_VOLUMETRIC_FOG_EMPTY` (Warning): a volume whose Fog holds no medium within its reach.
+- **Perf.** Perf.py's `volumetric` part: `volumetric/StormMedium/gpuCostMs` (1.5 ms) and `volumetric/StormLow/gpuCostMs` (0.6 ms) at 1920 × 1080 with the lighthouse's turning beam in the storm, and the terrain part's `terrain/Shadows400m/gpuMs` (0.5 ms), warning-only.
+- **FeatureTest.** `VolumetricFog.scene` and its suite in every mode (two of its cases end at Low and Medium, so with the scene's High every `VolumetricFogQuality` value is in a recorded scene), and `Golden: VolumetricBeam` and `Golden: VolumetricShafts` (`VolumetricFog.jsonl`, `GoldenVolumetricFog.jsonl`, IdSeeds 6101 and 6102).
+- **Accepted limits** (`Docs/Decisions/0086-m64-volumetric-light.md` decision 1; `Docs/Backlog.md` §2 and §6): the volume ends at `MaxDistance`; a shaft or halo narrower than a froxel blurs and slices may band; the volume's shadows are hard; the medium is the Fog's uniform and height fog, and stays on what lies under a water; depth of field blurs the in-scatter at the surface's depth; the sky takes the volume only with `FogSkybox`; a terrain's shadow chunks cast at its view's levels plus `ShadowLodOffset` in every face.
+
+**Acceptance**
+- "FogRegistration: the VolumetricFog follows the Fog in Fog, requires it and is unique per scene, its ranges enforced"
+- "VolumetricFog: a view's froxel grid is its tiles and slices, capped at the 1080p view's columns"
+- "VolumetricFog: the slices map view depth to the volume and back, finest near the camera"
+- "VolumetricFog: the constants clamp every field to its range"
+- "Fog: a view with a VolumetricFog fogs analytically only beyond MaxDistance, and a view without one as before"
+- "RenderExtraction: a scene's VolumetricFog reaches the snapshot with the Fog that holds it"
+- "RenderContextExtraction: an island's edit view takes the world's VolumetricFog with the world's Fog"
+- "ProjectValidator: RENDER_VOLUMETRIC_FOG_EMPTY reports a volume whose Fog holds no medium within its reach"
+- "RenderPassDeclarations: the VolumetricFog pass follows SkyLighting in the Ambient stage"
+- "StatsGet: the view summary reports the volume's froxels"
+- "SceneSerializer: 10,000 seeded mutations of a scene file never crash" (its seed with a Fog and a VolumetricFog)
+- "TerrainPass: a terrain's shadow chunks take its view's levels plus ShadowLodOffset"
+- "VolumetricFog: a homogeneous fog without lights integrates to M32's analytic fog"
+- "VolumetricFog: a shadowed spot's cone is brighter inside than outside, and dark behind its lamp's mullions"
+- "VolumetricFog: the sun's shafts follow the cascades' shadows through a gap"
+- "VolumetricFog: a point light draws a halo that falls off with distance"
+- "VolumetricFog: without a VolumetricFog, or with its view's Fog off, a view draws the same bytes as before"
+- "VolumetricFog: two captures of one view are byte-identical, and an edit scene draws its volume"
+- "VolumetricFog: transparent surfaces, particles, precipitation, the water and a fogged sky take the volume's light in front of them, and a world sprite keeps M32's fog"
+- "VolumetricFog: mirror views, texture views and probe captures draw M32's fog only"
+- "VolumetricFog: a volume that cannot be created draws M32's fog and fails nothing else"
+- "VolumetricFog: a renderer drawing the volume recovers from a device loss with the same image"
+- `Golden: VolumetricBeam` (also at Low) and `Golden: VolumetricShafts`, with every existing golden byte-identical (75 at the base, the six editor-UI images and every terrain golden included).
+- `test_volumetric_fog.py` passes; the `VolumetricFog` suite passes in the editor, Release and Dist; every committed replay verifies at its kept hash in the determinism suite.
+- Perf.py's `volumetric/StormMedium/gpuCostMs`, `volumetric/StormLow/gpuCostMs` and `terrain/Shadows400m/gpuMs` are within their budgets (warning-only); the `Shadows400m` scene's terrain shadow chunks are recorded by face and level.
+
+**How the game will check it**
+- **Storm screenshots: … the beam visible through the rain.** A spot light with `CastShadows` in a Fog with a `VolumetricFog`: "VolumetricFog: a shadowed spot's cone is brighter inside than outside…", "VolumetricFog: transparent surfaces, particles, precipitation…" and `Golden: VolumetricBeam`; the sun's shafts and the lamps' halos by "…the sun's shafts follow the cascades' shadows…", "…a point light draws a halo…" and `Golden: VolumetricShafts`. The beam reaches `MaxDistance`; beyond it M32's fog continues.
+- **The cost at 1080p of … the volumetric fog, measured.** Perf.py's `volumetric/StormMedium/gpuCostMs` and `volumetric/StormLow/gpuCostMs` at 1920 × 1080.
+- **Replays verify: all of it presentation only.** A new component, its volume a pure function of the snapshot: the determinism suite's replays at their kept hashes and the `VolumetricFog` suite in the Editor, Release and Dist.
+- **S05: terrain shadows draw five times the view's triangles a chunk.** No chunk is finer than the view's at its place (the ratio compares the near chunks each cascade draws with the view's mostly far ones): "TerrainPass: a terrain's shadow chunks take its view's levels plus ShadowLodOffset", the record of the `Shadows400m` scene's chunks by face and level, and `terrain/Shadows400m/gpuMs`; at Kettle Gorge the game's lever is `ShadowLodOffset` 1.
+
+## M65 — Island streaming
+
+**Scope.** Phase 12, last in its fixed train order (M64, M65), the program's last lander: its merge appends after M64's in the shared lists (`stats.get`'s result, Perf's three files, the scaffolds and suites, the documents) and keeps M64's word in `SubScenes.h`; it owns `PlaySession.{h,cpp}`, `Scene`, `SubScenes`, the physics files, the asset managers and `GpuResourceCache` for the phase; as the last lander it sets `EngineVersionString` 0.13.0, regenerates FeatureTest (every replay re-recorded at its kept hash), renders the six editor-UI images, regenerates the references and runs the program's hardened gate, `CI.py --milestone`, from the landing worktree (`Docs/Decisions/0060-skerries-engine-program.md` decisions 2 and 4 and its phase 12 ledger; `Docs/Decisions/0087-m65-island-streaming.md` decisions 1 to 4). Skerries' S06, items 2 and 4, and its every-tick finding (`Docs/Decisions/0085-phase-12-setup.md` decision 1). An island is prepared on workers between its request and its fixed activation tick, waited for at that tick when it is not ready, placed and given its bodies without recomposing the world, uploaded to the GPU over the frames before it shows, and its assets released at its unload. Every replay keeps its hash whatever the disk's speed. Physics recomposes only what a change can alter, and nothing for an entity turned off and on in a tick or a field written with its own value. Per-island navigation, `Distance` to a box with a hold count and references across islands stay out, later, on a game's brief; spread creation stays out unless W65.2's measurement says otherwise. Delivered in four waves:
+- **W65.1:** the structure's change marks and the composition's cause record; incremental physics composition by units (the dirty subtrees, a moved entity's former owner, the shape-change finders' owners, re-created bodies and characters), with a Debug full-composition check and a whole composition at `MaxBodies` and while a refused body or Foliage cell is kept; the scene's structure change list; the name and tag index kept entity by entity.
+- **W65.2:** preparation on jobs (the document, its assets, its terrain and mesh collider shapes), the wait at the activation tick, failures and cancellations; prepared shapes in the session's shape cache; island bodies in one batch; the session's job system; the activation tick's measured split.
+- **W65.3:** GPU prefetch under an 8 MiB a frame budget in both hosts; `AssetManager::Release` and the session's eviction ledger, applied at every host's safe point; the mirrors of released assets; the stats.
+- **W65.4:** FeatureTest's suite and replay, the Python cases, Perf.py's metrics and the documents.
+
+Its milestone end is phase 12's batch gate, the program's hardened gate: `CI.py --milestone`.
+
+**Deliverables**
+- **The every-tick recompose, fixed.** No engine system moves the structure every tick; a script did it through two over-triggers.
+  - A `DisabledTag` change recomposed all physics whatever the entity held, and rebuilt the name index, which lists disabled entities anyway.
+  - Any write to a physics component recomposed all physics, though nothing changed.
+  - Now a marked entity composes only when what the composition reads from it changed: an entity turned off and on within a tick, a write of its own values or of a field physics never reads (a material, an in-place character setting) costs nothing and is counted as ignored. Enabling never touches the index, and a name or tag write updates its entity's entries only.
+- **Incremental composition.** A change composes only the subtrees it can alter, with the whole pass's re-creations and reshapes spliced at their canonical places, so bodies and handles equal a whole composition's. The whole runs at the start, after a `Relationship` reset, at `MaxBodies` and while a refused body or Foliage cell is kept. An island's activation composes its own subtrees and creates its bodies in one batch; its unload composes nothing.
+- **Preparation and the activation tick.** The first `SubScenes` phase after a request starts jobs: the document read, every asset it references through `LoadAsync`, and its terrain height fields and mesh shapes. Nothing touches the scene until the activation tick. There, the session waits for an unfinished preparation (a stall, never a divergence), draining the main-thread queue as `WaitIdle` does with nothing it runs changing the session's state, then places the island as M50 does; a damaged file or a cancelled job fails there, a null `Scene` at once. `PhysicsShape` may be created on a job. Without a job system the preparation is M50's synchronous one.
+- **GPU uploads.** Each frame before rendering, the hosts upload an island's prefetched meshes, textures and materials, up to 8 MiB a frame and at least one mirror, so they are resident when the island first draws. A device loss empties the queue.
+- **Eviction.** At an unload the session releases the assets only that island's preparation loaded, at every host's next safe point, rendering or not, and their mirrors follow where a GPU cache exists. A released asset loads again at its old version, so no body or hash notices. Assets a script loaded stay.
+- **Stats.** `Application.GetStats` gains `PhysicsCompositions`, `SubScenesPreparing`, `SubSceneStalls`, `SubSceneStallMilliseconds` and `ReleasedAssets`. `stats.get` gains `structure` (compositions, ignored writes, the last cause, entity and component, the index's rebuilds and updates) and `subSceneStreaming` (preparations, stalls, the prefetch, late uploads, releases). The new profiler zones are `PhysicsSystem::ComposeUnits` and `SubScenes::Wait`.
+- **Perf.** `subScenes/ActivateTerrain/tickMs` (budget 8.0 ms: a 400 m terrain island of 1,025 samples, built by M64's helper, with scatter colliders and mesh colliders beside a 6,000-entity world) and `subScenes/PrepareTerrain/ms` (no budget), warning-only; `subScenes/Activate1500/tickMs` measured again against its 16 ms.
+- **FeatureTest.** `IslandStreaming.scene` with its terrain island and a second island, a load-and-unload cycler (a soak subject, its period dividing the soak's 250-tick sample interval) and a toggler; its suite in every mode; `IslandStreaming.replay` from `Record.IslandStreaming` (`IslandStreaming.jsonl`, `IslandStreamingReplay.jsonl`, IdSeeds 6201 and 6202).
+- **No new** component, field, validation code, settings section, method, pass, golden, format version, fuzz target or library; no committed hash moves.
+- **Accepted limits** (`Docs/Decisions/0087-m65-island-streaming.md` decision 1; `Docs/Backlog.md` §2 and §6):
+  - a delay shorter than the preparation stalls at the activation tick;
+  - a job-found failure is reported at the activation tick;
+  - eviction releases only what an island first loaded;
+  - the upload budget is a constant;
+  - a composition is whole while a refused body or Foliage cell is kept, and a refusal is retried only at the next composition;
+  - a photo and `viewport.screenshot` wait for an island's loads in flight;
+  - the activation tick's wait drains the whole main-thread queue, a task that would touch the session deferred to after the tick;
+  - the navigation stays the world's one gathered mesh, and its search box is unchanged.
+
+**Acceptance**
+- "PhysicsSystem: an entity turned off and on again within a tick composes nothing" (fails on `abfef485`)
+- "PhysicsSystem: a physics component written with its own values, or a field the composition never reads, composes nothing and is counted as ignored" (fails on `abfef485`)
+- "PhysicsSystem: a CharacterController's GravityFactor, InheritGroundVelocity and RideGround apply in place without a composition"
+- "PhysicsSystem: a change composes only the subtrees it can alter, and its bodies, handles and settings equal a whole composition's"
+- "PhysicsSystem: an island's activation composes only its subtrees and creates its bodies in one batch, and its unload composes nothing"
+- "PhysicsSystem: a composition that would reach MaxBodies composes the whole scene, as before"
+- "PhysicsSystem: the composition stats name the cause, entity and component of the last composition and of the last ignored mark"
+- "PhysicsSystem: Debug builds check every incremental composition against a whole one"
+- "Scene: the structure change list names each created, destroyed, moved, enabled and disabled entity and overflows to everything"
+- "ScriptEngine: turning an entity off and on again leaves the name and tag index as it is" (fails on `abfef485`)
+- "ScriptEngine: the name and tag index follows created, destroyed, renamed and retagged entities in canonical order without a rebuild"
+- "PlaySession: a world whose scripts turn an entity off and on and write unchanged physics fields every tick composes physics and rebuilds the name index only at its start" (fails on `abfef485`)
+- "SubScenes: an island prepared on jobs is placed at its activation tick as a synchronous preparation places it"
+- "SubScenes: an activation whose preparation is not done waits for it, and the state hash equals a ready one's"
+- "SubScenes: the activation tick's wait drains the main-thread queue, and a task that would touch the session runs after the tick"
+- "SubScenes: a damaged island file fails at the activation tick, and a null Scene at the request"
+- "SubScenes: an unload while preparing, a transition and the session's end release the preparation on the main thread"
+- "SubScenes: a paused world holds an activation while its preparation runs on"
+- "PhysicsSystem: prepared terrain and mesh shapes equal those the main thread builds, and a changed scale or version builds again"
+- "PhysicsShape: a shape created on a job is used by a body on the main thread"
+- "PlaySession: a crossing with prepared islands ends at one state hash in every frame grouping and job count"
+- "AssetManager: a released asset is Unloaded, and its next load gives the same data at the same version"
+- "SubScenes: an unload releases the assets only its island loaded and keeps those the world or another island uses"
+- "PhysicsSystem: a body built from a released and reloaded asset keeps its shape and handle"
+- "GpuResourceCache: a prefetch uploads at most its byte budget a frame, at least one mirror, and a device loss empties its queue" (gpu)
+- "GpuResourceCache: the mirrors of released assets go at the next collection, and live counts return to their baseline after an island unloads" (gpu)
+- "GpuResourceCache: an island's prefetched mirrors are resident when its first frame draws them" (gpu)
+- "StatsGet: stats.get reports the structure's and the streaming's counters"
+- "ApplicationBindings: GetStats reports PhysicsCompositions, SubScenesPreparing, SubSceneStalls, SubSceneStallMilliseconds and ReleasedAssets, and raises in a fixed-step callback"
+- M50's "SubScenes: an island loads at its activation tick however the frames group the ticks" and "PlaySession: a crossing that loads and unloads islands ends at one state hash in every frame grouping", kept and passing
+- `test_sub_scenes.py` passes; the `IslandStreaming` suite passes in the editor, Release and Dist; `IslandStreaming.replay` verifies at one hash in Debug, Release and Dist and fails without its input; every committed replay keeps its hash.
+- Perf.py's `subScenes/ActivateTerrain/tickMs` is within 8.0 ms and `subScenes/Activate1500/tickMs` within 16.0 ms, and `subScenes/PrepareTerrain/ms` is recorded (warning-only); every golden stays byte-identical (75 at the base, 77 with M64's at the landing).
+
+**How the game will check it**
+- **Sailing from Landfall to Ridgeback in a Dist build: no frame over 33 ms, `Application.GetStats` logged, memory back after Landfall unloads.** An activation tick within 8 ms on a slice-sized terrain island (`subScenes/ActivateTerrain/tickMs`); `SubSceneStalls` stays 0 when `ActivationDelayTicks` covers `subScenes/PrepareTerrain/ms`; the island's assets and mirrors go at its unload ("SubScenes: an unload releases the assets only its island loaded ...", "GpuResourceCache: the mirrors of released assets go ..."); the `IslandStreaming` suite's heap in Release and Dist. The crossing itself is the game's, logging the five new `GetStats` members.
+- **The crossing's autopilot replay verifies with `strictHash` in Debug, Release and Dist.** "SubScenes: an activation whose preparation is not done waits for it ...", "PlaySession: a crossing with prepared islands ends at one state hash ...", `IslandStreaming.replay` in the determinism suite. No committed hash moves, so the game's replays verify at 0.13.0 without a re-recording unless a refused body or Foliage cell that today's every-tick recomposition retried mattered to them (the session re-verifies).
+- **From Ridgeback's beacon at night, Landfall's lit beacon is visible.** M50's proxies, unchanged.
+- **The physics composed every tick on Landfall.** "PlaySession: a world whose scripts turn an entity off and on and write unchanged physics fields every tick ...", and `stats.get`'s `structure` on the game's Landfall naming any composition left (`lastIgnored` names the script's entity).

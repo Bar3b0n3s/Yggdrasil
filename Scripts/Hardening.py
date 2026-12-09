@@ -69,7 +69,9 @@ Steps, in this order, failing fast (a step after a failed one is reported as not
                  Engine/Source/Engine/Graphics/GpuResourceTracker.h) and the run's reports copied beside it
                  (Gpu-Debug-Vulkan1{4,3}-DebugHeap.xml), with the crash reports its Tests runs wrote below their own
                  user data (Test.py's bin/TestResults/<report stem>/UserData) in Crashes/, which the run's detail names
-                 instead of the originals that the next run deletes. --debug-heap-runs <n> runs
+                 instead of the originals that the next run deletes. Each cap's Tests run is bounded by
+                 DEBUG_HEAP_FACTOR (1.8) times the plain Debug gpu run's bound (Test.py's DEBUG_GPU_TIMEOUT_SECONDS),
+                 which it follows, the step by both caps' bounds. --debug-heap-runs <n> runs
                  it n times (the crash runs of M18's W18.2: 20, overnight), every run whatever the earlier ones did, and
                  fails naming each failed run; a missing Debug build is exit code 3. Windows only: elsewhere the step
                  is skipped, naming why
@@ -153,6 +155,7 @@ from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
+import Test as test_script  # the Debug gpu run's bound the debug heap follows (Scripts/ is this script's directory)
 from Lib import debugheap, exports, hardening, locks, paths
 from Lib import process as process_lib
 from Lib.process import (
@@ -190,11 +193,27 @@ STEP_NAMES = {
     "debug-heap": "gpu Debug (debug heap)",
     "fuzz": "fuzz Release (ASan)",
 }
+# The debug-heap step (Docs/Decisions/0029-m18-contract.md, R-GPUCRASH): the configuration of its gpu suite, whose Tests
+# runs take the API caps below in turn, each bounded by DEBUG_HEAP_FACTOR times the plain Debug gpu run's own bound
+# (Test.py's DEBUG_GPU_TIMEOUT_SECONDS: 5,400 s, so 9,720 s a cap), so a raise of that bound raises this one
+# (Docs/Decisions/0085-phase-12-setup.md decision 1, item 4a): phase 7's gate ran the suite on the debug heap in 3,925 s
+# for both caps against 2,504 s plain, 1.57 times, and 1.8 is that with a margin (until phase 12's setup a cap had half
+# of a fixed 7,200 s, which the about 5,240 s a cap that ratio gives phase 11's plain 3,337 s outgrew); the directory
+# where Test.py writes their JUnit reports, the directory of the step's copies of them and its lifetime logs, and the
+# variable that turns the logs on.
+DEBUG_HEAP_CONFIG = "Debug"
+DEBUG_HEAP_CAPS = ("1.4", "1.3")
+DEBUG_HEAP_FACTOR = 1.8
+DEBUG_HEAP_SUITE_REPORTS = paths.TEST_RESULTS_ROOT
+DEBUG_HEAP_REPORTS = paths.TEST_RESULTS_ROOT / "DebugHeap"
+GPU_LIFETIME_LOG_VARIABLE = "ENGINE_GPU_LIFETIME_LOG"
 # Seconds per step (ADR 0024 decision 19's TIMEOUTS as amended at integration: perf 1200 s, the ASan build 7200 s, every
-# other step 3600 s; M18's debug-heap step 7200 s, Docs/Decisions/0029-m18-contract.md decision 37; the soak at least
-# 6000 s since phase 3's reservation ledger, Docs/Decisions/0028-backlog-program.md, which estimated phase 3's soak at
-# about 82 subjects in about 3,400 s from phase 2's measured 41 s a subject; since phase 6's hardened gate the soak's
-# deadline also grows with its subjects, SOAK_SECONDS_PER_SUBJECT each, Docs/Decisions/0052-world-tree-phase-6.md).
+# other step 3600 s; the soak at least 6000 s since phase 3's reservation ledger,
+# Docs/Decisions/0028-backlog-program.md, which estimated phase 3's soak at about 82 subjects in about 3,400 s from
+# phase 2's measured 41 s a subject; since phase 6's hardened gate the soak's deadline also grows with its subjects,
+# SOAK_SECONDS_PER_SUBJECT each, Docs/Decisions/0052-world-tree-phase-6.md; M18's debug-heap step 7200 s,
+# Docs/Decisions/0029-m18-contract.md decision 37, and since phase 12's setup DEBUG_HEAP_FACTOR times the plain Debug
+# gpu run's bound per API cap, 19,440 s).
 # The fuzz step's timeout follows its measured per-target costs and the shard count that runs
 # (hardening.fuzz_timeout_seconds; ADR 0028 decision 16, T-FUZZMODEL), within its budget of 5,400 s per 35 targets
 # (hardening.fuzz_budget_seconds). The sanitized unit step's 3,600 s bounds its sharded run, the listing and the shards
@@ -203,28 +222,28 @@ STEP_NAMES = {
 # Measured on the 24-thread workstation: perf 3 min, soak 16 min, ASan build 20 min from scratch and 2 min incremental,
 # ASan unit 21 min, ASan feature 1 min, fuzz 52 min (M17: 55 min at 18 shards); at phase 2's hardened gate (M23,
 # 2026-11-11): perf 4 min, soak 44 min (65 subjects), ASan build 6 min, ASan unit 39 min, ASan feature 2 min, debug heap
-# 31 min, fuzz 70 min (46 targets at 18 shards).
-TIMEOUTS = {"perf": 1200.0, "soak": 6000.0, "asan-generate": 3600.0, "asan-build": 7200.0, "asan-unit": 3600.0,
-            "asan-feature": 3600.0, "debug-heap": 7200.0}
-# The soak's seconds per subject at 10,000 frames: phase 6's hardened gate (2026-11-17) soaked 97 subjects in its
-# 6,000 s and timed out with 9 left, about 62 s a subject on the 24-thread workstation, the scenes heavier since phases
-# 5 and 6 (fog, the light caps, the game view's rendering); 90 s keeps about a third spare, as the first bound did.
-SOAK_SECONDS_PER_SUBJECT = 90.0
+# 31 min, fuzz 70 min (46 targets at 18 shards); at phase 7's (2026-11-23): perf 8 min, soak 112 min (109 subjects),
+# ASan build 11 min, ASan unit 54 min (in one process), ASan feature 2 min, debug heap 65 min, fuzz 86 min (53 targets
+# at 19 shards). Docs/Decisions/0085-phase-12-setup.md's p12s-gate record projects each step for phase 12's gate. The
+# perf step's 1,200 s held until phase 12's setup, whose full capture of phase 11's tree took 2,182 s (328 metrics of
+# 145 scenes: about 1,450 s for the scenes, about 10 s each, and 730 s for the other parts); 3,600 s keeps that at 61 %
+# of the bound, and phase 12's added scenes and parts under a quarter more load below 85 %.
+TIMEOUTS = {"perf": 3600.0, "soak": 6000.0, "asan-generate": 3600.0, "asan-build": 7200.0, "asan-unit": 3600.0,
+            "asan-feature": 3600.0,
+            "debug-heap": DEBUG_HEAP_FACTOR * test_script.DEBUG_GPU_TIMEOUT_SECONDS * len(DEBUG_HEAP_CAPS)}
+# The soak's seconds per subject at 10,000 frames. At phase 6's hardened gate (2026-11-17), 97 subjects took the 6,000 s
+# deadline and 9 were left, about 62 s a subject on the 24-thread workstation, and 90 s kept about a third spare. Phase
+# 12's setup raised it to 120 s (Docs/Decisions/0085-phase-12-setup.md, the p12s-gate record): a subject's time follows
+# Perf.py's frame time of its scene, about 1.02 x 10,000 frames at phase 7's gate, and phase 10's four captures of this
+# tree's era give 66 to 78 s a subject for phase 11's 150 subjects (74 to 87 % of 90 s); at 120 s the worst of them is
+# 65 % of the deadline. Like every deadline, it only catches a soak that cannot finish.
+SOAK_SECONDS_PER_SUBJECT = 120.0
 # What the sanitized suites' and the debug-heap step's Test.py runs get beyond their own --timeout, to write their
 # reports after it.
 SUITE_GRACE_SECONDS = 60.0
 SANITIZED_SUITES = ("unit", "feature")
 # The steps whose Test.py runs get SUITE_GRACE_SECONDS: the sanitized suites and the debug-heap step (one run).
 GRACED_STEPS = ("asan-unit", "asan-feature", "debug-heap")
-# The debug-heap step (Docs/Decisions/0029-m18-contract.md, R-GPUCRASH): the configuration of its gpu suite, whose Tests
-# runs take the API caps below in turn (each bounded by its share of TIMEOUTS["debug-heap"], 3,600 s, under the debug
-# heap's slower allocations), the directory where Test.py writes their JUnit reports, the directory of the step's copies
-# of them and its lifetime logs, and the variable that turns the logs on.
-DEBUG_HEAP_CONFIG = "Debug"
-DEBUG_HEAP_CAPS = ("1.4", "1.3")
-DEBUG_HEAP_SUITE_REPORTS = paths.TEST_RESULTS_ROOT
-DEBUG_HEAP_REPORTS = paths.TEST_RESULTS_ROOT / "DebugHeap"
-GPU_LIFETIME_LOG_VARIABLE = "ENGINE_GPU_LIFETIME_LOG"
 CONFIG = "Release"
 PYTHON = sys.executable
 SCRIPTS = paths.REPOSITORY_ROOT / "Scripts"
@@ -1005,7 +1024,8 @@ def debug_heap_suite_crashes() -> list[Path]:
 
 def debug_heap_run_options(arguments: argparse.Namespace) -> list[str]:
     """Test.py's options of one run of the debug-heap step: the Debug gpu suite under both API caps on the debug heap,
-    each Tests run bounded by its share of the step's timeout."""
+    each Tests run bounded by its share of the step's timeout, DEBUG_HEAP_FACTOR times the plain Debug gpu run's
+    bound."""
     per_tests_run = int(TIMEOUTS["debug-heap"] / len(DEBUG_HEAP_CAPS))
     return ["--suite", "gpu", "--config", DEBUG_HEAP_CONFIG, "--junit", "--debug-heap", "--timeout", str(per_tests_run),
             "--json", *([] if arguments.gpu_optional else ["--require-gpu"])]
@@ -1482,13 +1502,33 @@ def take_machine_locks(arguments: argparse.Namespace, console: Console) -> locks
     return None
 
 
-def longest_run_seconds(target_count: int) -> float:
-    """The longest a run of every step can take with `target_count` fuzz targets and one run of the debug-heap step:
-    every step's timeout, the graces of the sanitized suites and the debug-heap step (GRACED_STEPS) and the fuzz step's
-    budget (hardening.fuzz_budget_seconds), which its timeout never exceeds. CI.py's bound on the whole hardening run
-    must exceed it (Tests/Automation/test_hardening.py)."""
-    return (sum(TIMEOUTS.values()) + SUITE_GRACE_SECONDS * len(GRACED_STEPS)
+def soak_subject_count(repository_root: Path = paths.REPOSITORY_ROOT) -> int:
+    """The subjects of a full soak of the checkout at `repository_root`, as step_soak finds them: every scene of every
+    project it soaks (hardening.soak_projects, soak_scenes) and the exported Release FeatureTest in the Runtime."""
+    return sum(len(hardening.soak_scenes(project)) for project in hardening.soak_projects(repository_root)) + 1
+
+
+def longest_run_seconds(target_count: int, soak_subjects: int) -> float:
+    """The longest a run of every step can take with `target_count` fuzz targets, `soak_subjects` soak subjects and one
+    run of the debug-heap step: every other step's timeout, the soak's deadline for its subjects at the default length
+    (soak_timeout, never below TIMEOUTS["soak"]), the graces of the sanitized suites and the debug-heap step
+    (GRACED_STEPS) and the fuzz step's budget (hardening.fuzz_budget_seconds), which its timeout never exceeds. CI.py
+    bounds the whole hardening run above it (CI.py hardening_timeout; Docs/Decisions/0085-phase-12-setup.md decision 1,
+    item 4b)."""
+    others = sum(seconds for step, seconds in TIMEOUTS.items() if step != "soak")
+    return (others + soak_timeout(hardening.SOAK_FRAMES, soak_subjects) + SUITE_GRACE_SECONDS * len(GRACED_STEPS)
             + hardening.fuzz_budget_seconds(target_count))
+
+
+def committed_counts() -> tuple[int, int]:
+    """(fuzz targets, soak subjects) of this checkout, which longest_run_seconds takes: the targets of
+    Tests/Data/Fuzz/Targets.json and soak_subject_count(). A Targets.json that cannot be read counts no target: the
+    fuzz step then fails at once, reading the same file."""
+    try:
+        target_count = len(hardening.read_fuzz_targets())
+    except ValueError:
+        target_count = 0
+    return target_count, soak_subject_count()
 
 
 def run_steps(arguments: argparse.Namespace, console: Console) -> list[Step]:

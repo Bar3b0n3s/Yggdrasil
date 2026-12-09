@@ -3,8 +3,10 @@ decisions 9, 10, 11, 18 and 19; Docs/Decisions/0026-m16-contract.md decision 8):
 stage plus hardening and implies --require-clang-cl, refusing every selection and mode option; a plain run lists
 hardening as not run; the export, determinism and games stages require a device unless --gpu-optional, and every stage
 of §15.8 exists; the Dist build is followed by the map check under its Roadmap name; the portability stage checks the
-Runtime's link settings; the hardening stage reports Hardening.py's steps one by one. Nothing here builds or runs a
-stage: the runner's script calls are recorded. Every script works from any directory (Docs/Architecture.md §2.3): a
+Runtime's link settings; the hardening stage reports Hardening.py's steps one by one; the Debug unit runs of CI.py and
+PreCommit.py are sharded, as many Tests processes at a time as the machine's CPUs and memory allow
+(Docs/Decisions/0085-phase-12-setup.md decision 1, item 2). Nothing here builds or runs a stage: the runner's script
+calls are recorded. Every script works from any directory (Docs/Architecture.md §2.3): a
 relative path on its command line names a path in the caller's directory, the gates, Test.py and every other entry
 script then run in the repository root whatever the caller's directory, and premake's output is resolved against the
 directory premake ran in.
@@ -35,7 +37,7 @@ sys.path.insert(0, str(REPOSITORY_ROOT / "Scripts"))
 import CI  # noqa: E402  (Scripts/ is on sys.path above; CI imports its Lib package from there)
 import PreCommit  # noqa: E402
 import Test as test_script  # noqa: E402
-from Lib import paths, premake, scripts, unittest_runner, workspace  # noqa: E402
+from Lib import hardening, paths, premake, scripts, unittest_runner, workspace  # noqa: E402
 from Lib.process import ProcessResult  # noqa: E402
 from Lib.report import Console, Status, Step  # noqa: E402
 
@@ -73,6 +75,22 @@ class RecordingRunner(CI.Runner):
 
 def parse(*argv: str) -> argparse.Namespace:
     return CI.parse_arguments(list(argv))
+
+
+def record_precommit(*argv: str) -> list[tuple[str, str, list[str]]]:
+    """PreCommit.main(argv)'s steps, (name, script, arguments) each, recorded instead of run (each passes), without its
+    static checks."""
+    calls: list[tuple[str, str, list[str]]] = []
+
+    def run_step(name: str, script: str, arguments: list[str], console: Console) -> Step:
+        calls.append((name, script, list(arguments)))
+        return Step(name, Status.PASSED, "recorded")
+
+    with mock.patch.object(PreCommit, "run_step", run_step), \
+            mock.patch.object(PreCommit, "run_static_checks", return_value=[]), \
+            contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
+        PreCommit.main(list(argv))
+    return calls
 
 
 def called_names(node: ast.AST) -> list[str]:
@@ -180,6 +198,51 @@ class StageTests(unittest.TestCase):
                 own = test_script.tests_timeout(test_script.TestRun("unit", config, ()),
                                                 test_script.parse_arguments(["--suite", "unit", "--config", config]))
                 self.assertGreater(runner.timeouts[f"unit {config}"], own)
+
+    def test_the_gates_run_the_debug_unit_suite_in_shards_and_the_release_one_in_one_process(self) -> None:
+        # Docs/Decisions/0085-phase-12-setup.md decision 1, item 2: CI.py's unit stage and PreCommit.py's unit step
+        # pass --parallel N for Debug, N read from the machine as the run starts; here 24 logical CPUs and memory for
+        # five processes at the counted peak.
+        peak = scripts.DEBUG_UNIT_PEAK_PROCESS_BYTES
+        with mock.patch.object(scripts.os, "cpu_count", return_value=24), \
+                mock.patch.object(scripts.hardening, "available_memory_bytes", return_value=5 * peak + peak // 2):
+            runner = RecordingRunner(parse("--stages", "unit"))
+            CI.run_stage(runner, CI.STAGE_BY_NAME["unit"], runner.arguments.configs)
+            contract = RecordingRunner(parse("--stages", "unit", "--contract", "--configs", "Debug"))
+            CI.run_stage(contract, CI.STAGE_BY_NAME["unit"], contract.arguments.configs)
+            precommit = record_precommit()
+        self.assertEqual(runner.calls, [
+            ("unit Debug", "Test.py", ["--suite", "unit", "--config", "Debug", "--junit", "--parallel", "5"]),
+            ("unit Release", "Test.py", ["--suite", "unit", "--config", "Release", "--junit"])])
+        self.assertEqual(contract.calls, [("unit Debug", "Test.py", ["--suite", "unit", "--config", "Debug", "--junit",
+                                                                     "--parallel", "5", "--allow-skips"])])
+        # PreCommit runs the unit suite as a step of its own, then the device suites in one Test.py run.
+        self.assertEqual([(name, arguments) for name, _, arguments in precommit if name in ("unit", "tests")], [
+            ("unit", ["--suite", "unit", "--config", "Debug", "--parallel", "5"]),
+            ("tests", ["--suite", "gpu,golden,feature,automation,games", "--config", "Debug", "--require-gpu"])])
+        # Every recorded unit command is one Test.py takes.
+        units = [arguments for _, _, arguments in runner.calls + contract.calls]
+        units += [arguments for name, _, arguments in precommit if name == "unit"]
+        for arguments in units:
+            with self.subTest(arguments=arguments), contextlib.redirect_stderr(io.StringIO()):
+                self.assertEqual(test_script.parse_arguments(arguments).suites, ["unit"])
+        # Without a reading of the available memory, one process at a time: still sharded, and the costs still kept.
+        with mock.patch.object(scripts.hardening, "available_memory_bytes", side_effect=OSError("no reading")):
+            lines: list[str] = []
+            self.assertEqual(scripts.unit_run_arguments("Debug", lines.append), ["--parallel", "1"])
+        self.assertIn("could not be read", lines[0])
+        self.assertEqual(scripts.unit_run_arguments("Release", lines.append), [])
+
+    def test_a_gates_debug_unit_processes_follow_the_cpus_and_the_memory(self) -> None:
+        # At most one per two logical CPUs and hardening.UNIT_MAX_PROCESSES, as many as the available memory holds at
+        # the counted peak, as the sanitized run's count; never below 1.
+        peak = scripts.DEBUG_UNIT_PEAK_PROCESS_BYTES
+        self.assertEqual(scripts.gate_unit_processes(24, 64 << 30), 12)
+        self.assertEqual(scripts.gate_unit_processes(24, 3 * peak + peak // 2), 3)
+        self.assertEqual(scripts.gate_unit_processes(128, 1 << 40), hardening.UNIT_MAX_PROCESSES)
+        self.assertEqual(scripts.gate_unit_processes(1, 64 << 30), 1)
+        self.assertEqual(scripts.gate_unit_processes(24, peak // 2), 1)
+        self.assertEqual(scripts.gate_unit_processes(24, None), 1)
 
     def test_each_gpu_step_outlasts_the_bounds_test_py_gives_its_runs(self) -> None:
         # Each gpu step runs one Tests run per API cap, so its bound stays above the sum of theirs (phase 8's gate,
