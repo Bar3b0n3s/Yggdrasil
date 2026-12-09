@@ -115,7 +115,15 @@ namespace Engine {
 		// main-thread work this manager posted), so screenshots and tests see a settled state (§8.13). Main thread.
 		virtual void WaitIdle() = 0;
 
-		// M19 (Docs/Decisions/0030-m19-contract.md decision 2, the replay start fingerprint): the XXH64 (seed 0) of the cooked
+		// M65 (Docs/Decisions/0087-m65-island-streaming.md decision 3D, the activation tick's wait): blocks until none of
+		// `handles` is Loading, draining the main-thread work this manager posts (MainThreadQueue::Drain, which runs every task
+		// posted before it, so other loads' publications that are ready run too), without waiting for loads that are not
+		// ready. A caller that waited for its LoadAsync jobs first finds their publications posted and returns after one
+		// drain. A load whose job the job system cancelled posts nothing and stays Loading: the wait ends when nothing more can
+		// publish. The default is WaitIdle (a manager that publishes at once). Main thread.
+		virtual void WaitFor(std::span<const AssetHandle> handles);
+
+		// M19(Docs/Decisions/0030-m19-contract.md decision 2, the replay start fingerprint): the XXH64 (seed 0) of the cooked
 		// artifact `handle` loads from, equal for equal cooked bytes wherever they live: the editor's Library/Cache entry
 		// (cooking it first when the cache has no valid entry, as Load does) and the Runtime's pak entry (its TOC hash) give
 		// the same value for the same asset. Errors: InvalidArgument for the null handle, a dependency's and a procedural

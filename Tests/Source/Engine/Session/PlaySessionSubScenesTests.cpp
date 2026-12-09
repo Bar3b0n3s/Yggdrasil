@@ -2,6 +2,8 @@
 #include "Engine/Session/PlaySession.h"
 
 #include "Engine/Asset/DocumentData.h"
+#include "Engine/Core/Jobs/JobSystem.h"
+#include "Engine/Core/Jobs/MainThreadQueue.h"
 #include "Engine/Core/UUIDGenerator.h"
 #include "Engine/Native/NativeApi.h"
 #include "Engine/Native/NativeModule.h"
@@ -148,6 +150,72 @@ return Script.Define("Sail", S)
 			}
 			CHECK(std::ranges::find(alone, 1u) != alone.end());
 			CHECK(std::ranges::find(alone, 2u) != alone.end());
+		}
+
+		// M65 (Docs/Decisions/0087-m65-island-streaming.md decisions 3D and 6): the crossing of M50's case with islands prepared on
+		// jobs: inline (no job system), on an inline job system and on four workers, under three frame groupings, one state hash.
+		TEST_CASE("PlaySession: a crossing with prepared islands ends at one state hash in every frame grouping and job count")
+		{
+			const auto sail = [](uint32_t grouping, JobSystem* jobs)
+			{
+				Test::SubSceneSessionWorld world;
+				REQUIRE(world.Fixture.AddScript(Test::SubSceneAnchorScript, "Assets/Scripts/Sail.luau", R"(
+local S = {}
+function S:OnFixedUpdate(dt)
+	self.Entity.Transform.Translation = vector.create(Time.GetTick() * 2, 0, 0)
+end
+return Script.Define("Sail", S)
+)"));
+				world.PublishIsland(Test::SubSceneIsland, "Assets/Scenes/Quay.scene", Test::BuildSubSceneQuay);
+				world.PublishIsland(Test::SubSceneSecondIsland, "Assets/Scenes/Far.scene", [](Scene& island)
+				{
+					static_cast<void>(Test::AddBoxBody(island, "Reef", glm::vec3(0.0f, -1.0f, 0.0f), glm::vec3(3.0f, 0.5f, 3.0f), BodyType::Static));
+					static_cast<void>(Test::AddBoxBody(island, "Buoy", glm::vec3(0.0f, 2.0f, 0.0f), glm::vec3(0.5f), BodyType::Dynamic));
+				});
+				const Entity boat = world.Fixture.GetScene().CreateEntity("Boat");
+				boat.AddComponent<ScriptComponent>(Test::MakeSubSceneScript(Test::SubSceneAnchorScript));
+				world.AddAnchor("Landfall", Test::SubSceneIsland,
+					SubSceneComponent{ .Mode = SubSceneMode::Distance, .Source = boat.GetUUID(), .Center = glm::vec3(100.0f, 0.0f, 0.0f), .LoadDistance = 40.0f, .UnloadDistance = 60.0f, .ActivationDelayTicks = 7 });
+				world.AddAnchor("Ridgeback", Test::SubSceneSecondIsland,
+					SubSceneComponent{ .Mode = SubSceneMode::Distance, .Source = boat.GetUUID(), .Center = glm::vec3(250.0f, 0.0f, 0.0f), .LoadDistance = 40.0f, .UnloadDistance = 60.0f, .ActivationDelayTicks = 3 });
+				PlaySessionSpecification specification = world.MakeSpecification();
+				specification.Jobs = jobs;
+				Result<Scope<PlaySession>> started = PlaySession::CreateFromScene(specification, world.Fixture.GetScene());
+				REQUIRE_MESSAGE(started.has_value(), (started ? "" : started.error().ToString()));
+				PlaySession& session = **started;
+				session.SetExtractionEnabled(false);
+				std::vector<uint32_t> loaded;
+				for (uint32_t frame = 0; frame < 240 / grouping; ++frame)
+				{
+					for (uint32_t step = 0; step < grouping; ++step)
+					{
+						session.FixedStep();
+						loaded.push_back(static_cast<uint32_t>(Test::GetSessionSubScene(session, "/Landfall").State == SubSceneState::Loaded)
+							+ 2 * static_cast<uint32_t>(Test::GetSessionSubScene(session, "/Ridgeback").State == SubSceneState::Loaded));
+					}
+					session.FrameUpdate(FrameTime{ .DeltaTime = 1.0 / 60.0, .UnscaledDeltaTime = 1.0 / 60.0, .Alpha = 1.0, .FrameIndex = frame });
+				}
+				REQUIRE_MESSAGE(session.GetScriptErrors().GetErrors().empty(), Test::DescribeSubSceneErrors(session));
+				return std::tuple(loaded, Test::ReadSubSceneTrace(session.GetScene()), session.ComputeStateHash());
+			};
+			const auto [alone, aloneTrace, aloneHash] = sail(1, nullptr);
+			CHECK(std::ranges::find(alone, 1u) != alone.end());
+			CHECK(std::ranges::find(alone, 2u) != alone.end());
+			MainThreadQueue queue;
+			JobSystem inlineJobs(0, queue);
+			JobSystem workers(4, queue);
+			for (JobSystem* jobs : { static_cast<JobSystem*>(nullptr), &inlineJobs, &workers })
+			{
+				for (const uint32_t grouping : { 1u, 2u, 5u })
+				{
+					CAPTURE(grouping);
+					CAPTURE(jobs != nullptr ? static_cast<int>(jobs->GetWorkerCount()) : -1);
+					const auto [grouped, groupedTrace, groupedHash] = sail(grouping, jobs);
+					CHECK(grouped == alone);
+					CHECK(groupedTrace == aloneTrace);
+					CHECK(groupedHash == aloneHash);
+				}
+			}
 		}
 
 		// Decisions 3C and 4.1: Scene.Reload and Scene.Load replace the world with its islands: the new scene's start islands are

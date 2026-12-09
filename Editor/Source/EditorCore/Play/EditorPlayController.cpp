@@ -543,6 +543,8 @@ namespace Engine {
 		specification.ViewHeight = view.y;
 		// M60 (Docs/Decisions/0081-m60-photo-mode.md decision 3C): the photo album; Start alone plays with its open islands.
 		specification.Photos = m_State->MakePhotoAlbum(openIslands, testHost != nullptr, scratch);
+		// M65 (Docs/Decisions/0087-m65-island-streaming.md decision 3D): islands prepare on the editor's jobs.
+		specification.Jobs = &editor.GetEngine().GetJobSystem();
 		specification.Serial = m_State->NextSerial++;
 		specification.Audio = scratch ? nullptr : editor.GetEngine().GetAudioEngine();
 		specification.OwnsAudioTime = ownsAudio;

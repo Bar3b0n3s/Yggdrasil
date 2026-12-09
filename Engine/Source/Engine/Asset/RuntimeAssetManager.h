@@ -55,6 +55,9 @@ namespace Engine {
 		[[nodiscard]] std::optional<AssetHandle> Resolve(std::string_view reference) const override;
 		[[nodiscard]] std::string GetReferencePath(AssetHandle handle) const override;
 		void WaitIdle() override;
+		// M65: drains the main-thread queue until none of `handles` is Loading; a round that publishes none of them waits for
+		// the job system first, and a load that its cancelled job never publishes ends the wait as WaitIdle's does.
+		void WaitFor(std::span<const AssetHandle> handles) override;
 		// The XXH64 its pak's TOC records for the entry of `handle`, the hash of the cooked artifact the entry holds, which the
 		// editor's cache entry of the same artifact shares (Docs/Decisions/0030-m19-contract.md decision 2); nothing is read.
 		// Errors: InvalidArgument for the null handle and a procedural built-in (no artifact); NotFound for a handle no pak

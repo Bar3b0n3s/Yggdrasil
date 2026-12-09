@@ -335,4 +335,28 @@ namespace Engine {
 		}
 	}
 
+	void RuntimeAssetManager::WaitFor(std::span<const AssetHandle> handles)
+	{
+		State& state = *m_State;
+		const auto isLoading = [this, handles]()
+		{
+			return std::ranges::any_of(handles, [this](AssetHandle handle)
+			{
+				return GetState(handle) == AssetState::Loading;
+			});
+		};
+		// What is posted already first: a caller that waited for its loads' jobs finds every publication there. Then rounds as
+		// WaitIdle's, until a round publishes nothing (a cancelled job posts nothing; WaitIdle settles its count).
+		bool waited = false;
+		while (isLoading() && state.PendingPublications > 0)
+		{
+			if (waited)
+				state.Specification.Jobs->WaitIdle();
+			const uint32_t ran = state.Specification.MainThread->Drain();
+			if (waited && ran == 0)
+				return;
+			waited = true;
+		}
+	}
+
 }

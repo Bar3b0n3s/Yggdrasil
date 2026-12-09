@@ -9,8 +9,11 @@
 #include "Engine/Asset/TerrainLayers.h"
 #include "Engine/Asset/TextureData.h"
 #include "Engine/Core/Assert.h"
+#include "Engine/Core/Json/JsonReader.h"
 #include "Engine/Core/Profiler.h"
+#include "Engine/Reflection/ComponentInfo.h"
 #include "Engine/Reflection/FuzzySuggest.h"
+#include "Engine/Reflection/TypeRegistry.h"
 #include "Engine/Scene/Components/BoxColliderComponent.h"
 #include "Engine/Scene/Components/CapsuleColliderComponent.h"
 #include "Engine/Scene/Components/CharacterControllerComponent.h"
@@ -25,19 +28,24 @@
 #include "Engine/Scene/Components/TerrainComponent.h"
 #include "Engine/Scene/Components/TransformComponent.h"
 #include "Engine/Scene/Entity.h"
+#include "Engine/Scene/Private/EntityDocument.h"
 #include "Engine/Scene/Private/PhysicsBodySettings.h"
 #include "Engine/Scene/Scene.h"
 #include "Engine/Scene/TransformSystem.h"
 
 #include <glm/gtc/matrix_transform.hpp>
 
+#include <nlohmann/json.hpp>
+
 #include <algorithm>
+#include <array>
 #include <bit>
 #include <cmath>
 #include <format>
 #include <iterator>
 #include <map>
 #include <optional>
+#include <set>
 #include <string>
 #include <tuple>
 #include <unordered_map>
@@ -71,19 +79,6 @@ namespace Engine {
 			bool Moving = false;
 		};
 
-		// The cache's key: the scale's bits, so two scales that differ in any bit get separate shapes.
-		struct MeshShapeKey
-		{
-			AssetHandle Mesh{};
-			uint64_t Version = 0;
-			bool Convex = false;
-			uint32_t ScaleX = 0;
-			uint32_t ScaleY = 0;
-			uint32_t ScaleZ = 0;
-
-			auto operator<=>(const MeshShapeKey&) const = default;
-		};
-
 		// The walk's lookups (output order comes from the canonical walk): what each visited entity carries to its children,
 		// each body owner's RigidBody or implicit static plan, and the RigidBody plans to finish once their colliders are known.
 		struct CompositionWalk
@@ -97,7 +92,7 @@ namespace Engine {
 
 	struct PhysicsMeshShapeCache::State
 	{
-		std::map<MeshShapeKey, Ref<const PhysicsShape>> Entries;
+		std::map<PhysicsShapeKey, Ref<const PhysicsShape>> Entries;
 	};
 
 	namespace Utils {
@@ -364,6 +359,14 @@ namespace Engine {
 			return decomposed;
 		}
 
+		// A collider's frame within its entity from its Offset and Rotation.
+		static glm::mat4 MakeColliderLocalMatrix(const glm::vec3& offset, const glm::quat& rotation)
+		{
+			glm::mat4 matrix = glm::mat4_cast(rotation);
+			matrix[3] = glm::vec4(offset, 1.0f);
+			return matrix;
+		}
+
 		// The collider's frame within the entity: its Offset, then its Rotation (spheres have none; meshes and terrains are in
 		// entity space).
 		static glm::mat4 GetColliderLocalMatrix(ConstEntity entity, PhysicsColliderType type)
@@ -393,9 +396,20 @@ namespace Engine {
 				case PhysicsColliderType::Terrain:
 					break;
 			}
-			glm::mat4 matrix = glm::mat4_cast(rotation);
-			matrix[3] = glm::vec4(offset, 1.0f);
-			return matrix;
+			return MakeColliderLocalMatrix(offset, rotation);
+		}
+
+		// The world scale an entity of an island document would have (TransformSystem::GetWorldScale): the lengths of its
+		// world matrix's axes, each negated once per negative local component on its chain (`mirror`, the parity).
+		static glm::vec3 GetMirroredScale(const glm::mat4& world, const glm::bvec3& mirror)
+		{
+			glm::vec3 scale(glm::length(glm::vec3(world[0])), glm::length(glm::vec3(world[1])), glm::length(glm::vec3(world[2])));
+			for (glm::length_t axis = 0; axis < 3; ++axis)
+			{
+				if (mirror[axis])
+					scale[axis] = -scale[axis];
+			}
+			return scale;
 		}
 
 		// The mesh a MeshCollider uses: its own, else the entity's MeshRenderer mesh; null when neither is set.
@@ -427,6 +441,82 @@ namespace Engine {
 			return MeshShapeGeometry{ .Vertices = GetMeshPositions(mesh), .Indices = mesh.Indices };
 		}
 
+		// The splat maps a terrain's cell layers read (M54, decision 3H), in layer-bank order.
+		static std::array<AssetHandle, 2> GetTerrainSplatHandles(const TerrainComponent& terrain)
+		{
+			return { terrain.SplatMap.GetHandle(), terrain.SplatMap2.GetHandle() };
+		}
+
+		// The cell layers a terrain's height field holds: its layer count when a layer names a surface (M54, decision 3H), so a
+		// terrain without one builds the field it always did; 0 otherwise.
+		static uint32_t GetTerrainCellLayerCount(const TerrainComponent& terrain)
+		{
+			return HasNamedTerrainLayer(terrain) ? static_cast<uint32_t>(std::min<size_t>(terrain.Layers.size(), MaxTerrainLayers)) : 0;
+		}
+
+		// The height field of `terrain` over the validated `heightfield` (Asset/TerrainGeometry.h's layout: each sample's local
+		// height, cells of Size / (Resolution - 1), the heightfield's holes) and, when a layer names a surface, the cells'
+		// layers from the splat maps (null: weighs nothing). Pure: M65's preparations build it on jobs (decision 3E).
+		static HeightFieldShapeGeometry BuildTerrainGeometry(const TerrainComponent& terrain, const HeightfieldData& heightfield, const TextureData* splat,
+			const TextureData* splat2)
+		{
+			const TerrainExtent extent{ .Size = terrain.Size, .HeightScale = terrain.HeightScale };
+			const uint32_t resolution = heightfield.Resolution;
+			HeightFieldShapeGeometry field;
+			field.SampleCount = resolution;
+			field.CellSize = terrain.Size / static_cast<float>(resolution - 1);
+			field.Heights.reserve(static_cast<size_t>(resolution) * resolution);
+			for (uint32_t z = 0; z < resolution; ++z)
+			{
+				for (uint32_t x = 0; x < resolution; ++x)
+					field.Heights.push_back(GetTerrainSamplePosition(heightfield, extent, x, z).y);
+			}
+			field.Holes = heightfield.Holes;
+			if (const uint32_t layerCount = GetTerrainCellLayerCount(terrain); layerCount > 0)
+			{
+				TerrainSplatMaps maps;
+				AddTerrainSplatMap(maps, 0, splat);
+				AddTerrainSplatMap(maps, 1, splat2);
+				field.CellLayers = ComputeTerrainCellLayers(maps, layerCount, resolution);
+			}
+			return field;
+		}
+
+		// The cache's key of a mesh collider's shape.
+		static PhysicsShapeKey MakeMeshShapeKey(AssetHandle mesh, uint64_t version, bool convex, const glm::vec3& scale)
+		{
+			return PhysicsShapeKey{ .Type = PhysicsColliderType::Mesh,
+				.Asset = mesh,
+				.Version = version,
+				.Convex = convex,
+				.ScaleBits = { std::bit_cast<uint32_t>(scale.x), std::bit_cast<uint32_t>(scale.y), std::bit_cast<uint32_t>(scale.z) } };
+		}
+
+		// The cache's key of a terrain collider's height field (M65, decision 3E): what BuildTerrainGeometry reads besides the
+		// assets' contents, which their versions stand for.
+		static PhysicsShapeKey MakeTerrainShapeKey(const TerrainComponent& terrain, uint64_t version, uint32_t layerCount, const std::array<AssetHandle, 2>& splats,
+			const std::array<uint64_t, 2>& splatVersions, const glm::vec3& scale)
+		{
+			return PhysicsShapeKey{ .Type = PhysicsColliderType::Terrain,
+				.Asset = terrain.Heightfield.GetHandle(),
+				.Version = version,
+				.Convex = false,
+				.SizeBits = { std::bit_cast<uint32_t>(terrain.Size.x), std::bit_cast<uint32_t>(terrain.Size.y) },
+				.HeightScaleBits = std::bit_cast<uint32_t>(terrain.HeightScale),
+				.LayerCount = layerCount,
+				.SplatMaps = layerCount > 0 ? splats : std::array<AssetHandle, 2>{},
+				.SplatVersions = layerCount > 0 ? splatVersions : std::array<uint64_t, 2>{},
+				.ScaleBits = { std::bit_cast<uint32_t>(scale.x), std::bit_cast<uint32_t>(scale.y), std::bit_cast<uint32_t>(scale.z) } };
+		}
+
+		// The cache's shape of one collider: `geometry` at `scale`, at the body's origin.
+		static Result<Ref<const PhysicsShape>> CreateSingleColliderShape(PhysicsShapeGeometry geometry, const glm::vec3& scale)
+		{
+			BodyShapeDescription description;
+			description.Colliders.push_back(ColliderShapeDescription{ .Geometry = std::move(geometry), .Scale = scale });
+			return PhysicsShape::Create(description);
+		}
+
 		// M26 (Docs/Decisions/0037-m26-contract.md decision 21): the height field of `entity`'s TerrainCollider, from its
 		// Terrain's Heightfield laid out by Asset/TerrainGeometry.h, the rule the drawing and the queries share: each sample's
 		// local height (GetTerrainSamplePosition) and cells of Size / (Resolution - 1). M54 (Docs/Decisions/
@@ -456,39 +546,18 @@ namespace Engine {
 					std::format("the TerrainCollider of {} has no height field: its Terrain's heightfield {} is not a heightfield", DescribeEntity(entity),
 						assets->GetReferencePath(handle)));
 			}
-
-			const TerrainExtent extent{ .Size = terrain.Size, .HeightScale = terrain.HeightScale };
-			const uint32_t resolution = heightfield->Resolution;
-			HeightFieldShapeGeometry field;
-			field.SampleCount = resolution;
-			field.CellSize = terrain.Size / static_cast<float>(resolution - 1);
-			field.Heights.reserve(static_cast<size_t>(resolution) * resolution);
-			for (uint32_t z = 0; z < resolution; ++z)
-			{
-				for (uint32_t x = 0; x < resolution; ++x)
-					field.Heights.push_back(GetTerrainSamplePosition(*heightfield, extent, x, z).y);
-			}
-			field.Holes = heightfield->Holes;
-			// M54 (decision 3H): the cells' terrain layers, only when a layer names a surface, so a terrain without one builds
-			// the field it always did. A splat map that does not load weighs nothing; one that is not raw gives no layers.
+			// M54 (decision 3H): a splat map that does not load weighs nothing; one that is not raw gives no layers.
+			std::array<AssetRef<TextureData>, 2> splats{};
 			if (HasNamedTerrainLayer(terrain))
 			{
-				const auto loadTexture = [assets](AssetHandle texture) -> AssetRef<TextureData>
+				const std::array<AssetHandle, 2> handles = GetTerrainSplatHandles(terrain);
+				for (size_t index = 0; index < handles.size(); ++index)
 				{
-					if (!texture.IsValid())
-						return nullptr;
-					const Result<AssetRef<Asset>> asset = assets->Load(texture);
-					return asset.has_value() ? AssetCast<TextureData>(*asset) : nullptr;
-				};
-				const AssetRef<TextureData> splat = loadTexture(terrain.SplatMap.GetHandle());
-				const AssetRef<TextureData> splat2 = loadTexture(terrain.SplatMap2.GetHandle());
-				TerrainSplatMaps maps;
-				AddTerrainSplatMap(maps, 0, splat.get());
-				AddTerrainSplatMap(maps, 1, splat2.get());
-				const uint32_t layerCount = static_cast<uint32_t>(std::min<size_t>(terrain.Layers.size(), MaxTerrainLayers));
-				field.CellLayers = ComputeTerrainCellLayers(maps, layerCount, resolution);
+					const Result<AssetRef<Asset>> splat = handles[index].IsValid() ? assets->Load(handles[index]) : Result<AssetRef<Asset>>(nullptr);
+					splats[index] = splat.has_value() ? AssetCast<TextureData>(*splat) : nullptr;
+				}
 			}
-			return field;
+			return BuildTerrainGeometry(terrain, *heightfield, splats[0].get(), splats[1].get());
 		}
 
 		// Visits `id` in the canonical walk (ComposePhysicsBodies' rules): its plans appended to `composition`, what it carries
@@ -680,20 +749,191 @@ namespace Engine {
 	{
 		// Loading first: the version is 0 until the first load.
 		const AssetRef<MeshData> data = assets.GetOrPlaceholder<MeshData>(mesh);
-		const MeshShapeKey key{ .Mesh = mesh,
-			.Version = assets.GetVersion(mesh),
-			.Convex = convex,
-			.ScaleX = std::bit_cast<uint32_t>(scale.x),
-			.ScaleY = std::bit_cast<uint32_t>(scale.y),
-			.ScaleZ = std::bit_cast<uint32_t>(scale.z) };
+		const PhysicsShapeKey key = Utils::MakeMeshShapeKey(mesh, assets.GetVersion(mesh), convex, scale);
 		if (const auto found = m_State->Entries.find(key); found != m_State->Entries.end())
 			return found->second;
 
-		BodyShapeDescription description;
-		description.Colliders.push_back(ColliderShapeDescription{ .Geometry = Utils::MakeMeshGeometry(*data, convex), .Scale = scale });
-		ENGINE_TRY_ASSIGN(Ref<const PhysicsShape> shape, PhysicsShape::Create(description));
+		ENGINE_TRY_ASSIGN(Ref<const PhysicsShape> shape, Utils::CreateSingleColliderShape(Utils::MakeMeshGeometry(*data, convex), scale));
 		m_State->Entries.emplace(key, shape);
 		return shape;
+	}
+
+	Result<Ref<const PhysicsShape>> PhysicsMeshShapeCache::GetOrCreateTerrain(AssetManager& assets, ConstEntity entity, const glm::vec3& scale)
+	{
+		const TerrainComponent& terrain = entity.GetComponent<TerrainComponent>();
+		const AssetHandle handle = terrain.Heightfield.GetHandle();
+		// Loading first: the versions are 0 until the first load.
+		const Result<AssetRef<Asset>> loaded = assets.Load(handle);
+		const uint32_t layerCount = Utils::GetTerrainCellLayerCount(terrain);
+		std::array<AssetHandle, 2> splats{};
+		std::array<uint64_t, 2> splatVersions{};
+		if (loaded.has_value() && layerCount > 0)
+		{
+			splats = Utils::GetTerrainSplatHandles(terrain);
+			for (size_t index = 0; index < splats.size(); ++index)
+			{
+				if (splats[index].IsValid())
+				{
+					static_cast<void>(assets.Load(splats[index]));
+					splatVersions[index] = assets.GetVersion(splats[index]);
+				}
+			}
+		}
+		const PhysicsShapeKey key = Utils::MakeTerrainShapeKey(terrain, assets.GetVersion(handle), layerCount, splats, splatVersions, scale);
+		if (loaded.has_value())
+		{
+			if (const auto found = m_State->Entries.find(key); found != m_State->Entries.end())
+				return found->second;
+		}
+		ENGINE_TRY_ASSIGN(HeightFieldShapeGeometry field, Utils::MakeTerrainGeometry(entity, &assets));
+		Result<Ref<const PhysicsShape>> shape = Utils::CreateSingleColliderShape(std::move(field), scale);
+		if (!shape)
+		{
+			return std::unexpected(std::move(shape)
+					.error()
+					.WithLocation(Utils::AtEntity(entity.GetUUID()))
+					.WithContext(std::format("while building the TerrainCollider of {}", Utils::DescribeEntity(entity))));
+		}
+		m_State->Entries.emplace(key, *shape);
+		return shape;
+	}
+
+	size_t PhysicsMeshShapeCache::Insert(AssetManager& assets, std::span<const PreparedPhysicsShape> prepared)
+	{
+		size_t taken = 0;
+		for (const PreparedPhysicsShape& shape : prepared)
+		{
+			if (shape.Shape == nullptr || shape.Sources.empty())
+				continue;
+			// Each source as the job read it: the same loaded object (a source loaded again or reloaded since is another one),
+			// or still failing for a splat map that did not load.
+			const bool current = std::ranges::all_of(shape.Sources, [&assets](const std::pair<AssetHandle, AssetRef<Asset>>& source)
+			{
+				const Result<AssetRef<Asset>> held = assets.Load(source.first);
+				return source.second == nullptr ? !held.has_value() : held.has_value() && held->get() == source.second.get();
+			});
+			if (!current)
+				continue;
+			PhysicsShapeKey key = shape.Key;
+			key.Version = assets.GetVersion(key.Asset);
+			for (size_t index = 0; index < key.SplatMaps.size(); ++index)
+				key.SplatVersions[index] = key.SplatMaps[index].IsValid() ? assets.GetVersion(key.SplatMaps[index]) : 0;
+			if (m_State->Entries.emplace(key, shape.Shape).second)
+				++taken;
+		}
+		return taken;
+	}
+
+	std::vector<PreparedPhysicsShape> PreparePhysicsShapes(const TypeRegistry& registry, const Json& document, const glm::mat4& anchorWorld,
+		const glm::bvec3& anchorMirror, const std::map<AssetHandle, AssetRef<Asset>>& assets)
+	{
+		ENGINE_PROFILE_SCOPE("PhysicsComposition::PrepareShapes");
+		std::vector<PreparedPhysicsShape> prepared;
+		const auto entities = document.find("Entities");
+		const ComponentInfo* transformInfo = registry.FindComponent<TransformComponent>();
+		const ComponentInfo* meshColliderInfo = registry.FindComponent<MeshColliderComponent>();
+		const ComponentInfo* meshRendererInfo = registry.FindComponent<MeshRendererComponent>();
+		const ComponentInfo* terrainInfo = registry.FindComponent<TerrainComponent>();
+		const ComponentInfo* terrainColliderInfo = registry.FindComponent<TerrainColliderComponent>();
+		if (entities == document.end() || !entities->is_array() || transformInfo == nullptr || meshColliderInfo == nullptr || meshRendererInfo == nullptr
+			|| terrainInfo == nullptr || terrainColliderInfo == nullptr)
+			return prepared;
+		const ReadContext context{};
+		// Reads the component `info` names from an entity's "Components" into `component`; false without it or when it does not
+		// read (the placement's strict read is the rule: the main thread builds what this passes by).
+		const auto read = [&context](const ComponentInfo& info, const Json& components, void* component)
+		{
+			const auto found = components.find(info.GetName());
+			return found != components.end() && info.FromJson(component, JsonReader(*found), context).has_value();
+		};
+		const auto find = [&assets](AssetHandle handle) -> AssetRef<Asset>
+		{
+			const auto found = handle.IsValid() ? assets.find(handle) : assets.end();
+			return found != assets.end() ? found->second : nullptr;
+		};
+
+		// Each entity's world matrix and mirror parity, its parent's first (canonical order); lookup only.
+		struct Placed
+		{
+			glm::mat4 World = glm::mat4(1.0f);
+			glm::bvec3 Mirror = glm::bvec3(false);
+		};
+		std::unordered_map<UUID, Placed> placed;
+		std::set<PhysicsShapeKey> seen;
+		for (const Json& entity : *entities)
+		{
+			const auto components = entity.is_object() ? entity.find("Components") : entity.end();
+			const UUID id = entity.is_object() ? Utils::ReadEntityUUID(entity, "ID") : UUID();
+			if (!id.IsValid() || components == entity.end() || !components->is_object())
+				continue;
+			const auto parent = placed.find(Utils::ReadEntityUUID(entity, "Parent"));
+			const Placed& up = parent != placed.end() ? parent->second : Placed{ .World = anchorWorld, .Mirror = anchorMirror };
+			TransformComponent transform;
+			static_cast<void>(read(*transformInfo, *components, &transform));
+			const Placed self{ .World = up.World * TransformSystem::ComputeLocalMatrix(transform),
+				.Mirror = glm::bvec3(up.Mirror.x != (transform.Scale.x < 0.0f), up.Mirror.y != (transform.Scale.y < 0.0f), up.Mirror.z != (transform.Scale.z < 0.0f)) };
+			placed.insert_or_assign(id, self);
+
+			// The scale DescribePhysicsBodyShape bakes for a collider whose entity owns its body: the same products in its order.
+			const glm::mat4 bakedScale = glm::scale(glm::mat4(1.0f), Utils::GetMirroredScale(self.World, self.Mirror));
+			const Result<TransformDecomposition> decomposed =
+				Utils::DecomposePlacement(bakedScale * glm::mat4(1.0f) * Utils::MakeColliderLocalMatrix(glm::vec3(0.0f), glm::quat(1.0f, 0.0f, 0.0f, 0.0f)));
+			if (!decomposed)
+				continue;
+			const glm::vec3 scale = decomposed->Scale;
+
+			const auto add = [&prepared, &seen](PhysicsShapeKey key, std::vector<std::pair<AssetHandle, AssetRef<Asset>>> sources, PhysicsShapeGeometry geometry,
+								 const glm::vec3& at)
+			{
+				if (!seen.insert(key).second)
+					return;
+				Result<Ref<const PhysicsShape>> shape = Utils::CreateSingleColliderShape(std::move(geometry), at);
+				if (shape.has_value())
+					prepared.push_back(PreparedPhysicsShape{ .Key = key, .Sources = std::move(sources), .Shape = std::move(*shape) });
+			};
+			MeshColliderComponent meshCollider;
+			if (read(*meshColliderInfo, *components, &meshCollider))
+			{
+				AssetHandle mesh = meshCollider.Mesh.GetHandle();
+				MeshRendererComponent renderer;
+				if (!mesh.IsValid() && read(*meshRendererInfo, *components, &renderer))
+					mesh = renderer.Mesh.GetHandle();
+				const AssetRef<Asset> source = find(mesh);
+				if (const AssetRef<MeshData> data = AssetCast<MeshData>(source))
+				{
+					add(Utils::MakeMeshShapeKey(mesh, 0, meshCollider.Convex, scale), { { mesh, source } }, Utils::MakeMeshGeometry(*data, meshCollider.Convex),
+						scale);
+				}
+			}
+			TerrainColliderComponent terrainCollider;
+			TerrainComponent terrain;
+			if (read(*terrainColliderInfo, *components, &terrainCollider) && read(*terrainInfo, *components, &terrain))
+			{
+				const AssetHandle handle = terrain.Heightfield.GetHandle();
+				const AssetRef<Asset> source = find(handle);
+				const AssetRef<HeightfieldData> heightfield = AssetCast<HeightfieldData>(source);
+				if (heightfield == nullptr || !ValidateHeightfieldData(*heightfield).has_value())
+					continue;
+				std::vector<std::pair<AssetHandle, AssetRef<Asset>>> sources{ { handle, source } };
+				const uint32_t layerCount = Utils::GetTerrainCellLayerCount(terrain);
+				const std::array<AssetHandle, 2> splats = Utils::GetTerrainSplatHandles(terrain);
+				std::array<AssetRef<TextureData>, 2> splatData{};
+				if (layerCount > 0)
+				{
+					for (size_t index = 0; index < splats.size(); ++index)
+					{
+						if (!splats[index].IsValid())
+							continue;
+						const AssetRef<Asset> splat = find(splats[index]);
+						sources.emplace_back(splats[index], splat);
+						splatData[index] = AssetCast<TextureData>(splat);
+					}
+				}
+				add(Utils::MakeTerrainShapeKey(terrain, 0, layerCount, splats, {}, scale), std::move(sources),
+					Utils::BuildTerrainGeometry(terrain, *heightfield, splatData[0].get(), splatData[1].get()), scale);
+			}
+		}
+		return prepared;
 	}
 
 	void PhysicsMeshShapeCache::Prune()
@@ -891,6 +1131,16 @@ namespace Engine {
 				}
 				case PhysicsColliderType::Terrain:
 				{
+					// M65 (decision 3E): with the session's cache, the height field is built once per key and shared, as a mesh is.
+					if (meshShapes != nullptr && assets != nullptr)
+					{
+						Result<Ref<const PhysicsShape>> cached = meshShapes->GetOrCreateTerrain(*assets, entity, shape.Scale);
+						if (!cached)
+							return std::unexpected(std::move(cached).error());
+						shape.Geometry = SharedShapeGeometry{ .Shape = std::move(*cached) };
+						shape.Scale = glm::vec3(1.0f);
+						break;
+					}
 					Result<HeightFieldShapeGeometry> field = Utils::MakeTerrainGeometry(entity, assets);
 					if (!field)
 						return std::unexpected(std::move(field).error());

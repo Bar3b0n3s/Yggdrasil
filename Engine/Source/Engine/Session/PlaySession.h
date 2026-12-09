@@ -7,6 +7,7 @@
 #include "Engine/Core/Random.h"
 #include "Engine/Core/Result.h"
 #include "Engine/Core/Time.h"
+#include "Engine/Core/UUID.h"
 #include "Engine/Core/UUIDGenerator.h"
 #include "Engine/Platform/DisplayModes.h"
 #include "Engine/Project/ProjectSettings.h"
@@ -57,6 +58,7 @@ namespace Engine {
 	class ScriptEngine;
 	class ScriptFieldSchemaSource;
 	class IScriptTestHost;
+	class JobSystem;
 	class NativeModuleTypes;
 	class NativeWorld;
 	class NavigationWorld;
@@ -298,6 +300,10 @@ namespace Engine {
 		// `tick` is the tick being stepped for fixed-step phases, and the session's GetTick() (the next tick) for
 		// frame-phase phases.
 		virtual void OnPhase(PlaySession& session, PlaySessionPhase phase, uint64_t tick) = 0;
+		// M65 (decision 3D): the SubScenes phase's activation of `anchor` begins to wait for its island's preparation (zone
+		// SubScenes::Wait), which is not complete; on the main thread, before the wait blocks, so a test may let a job it holds go
+		// ("SubScenes: an activation whose preparation is not done waits for it", never by time). The default does nothing.
+		virtual void OnSubSceneWait(PlaySession& /*session*/, UUID /*anchor*/) {}
 	};
 
 	// What play.start asks a host for (§13.5 play.start {mode, lockstep?, seed?, scene?, paused?, timeScale?}); the host turns
@@ -406,6 +412,11 @@ namespace Engine {
 		// and a test run's suites; editor play's <project>/Library/Photos for live play, recordings, lockstep and a test run's
 		// suites), or none with the reason (a replay, no renderer, a plain headless Runtime, a read-only editor).
 		PhotoAlbumSpecification Photos{};
+		// M65 (Docs/Decisions/0087-m65-island-streaming.md decision 3D): the context's job system (EngineContext::GetJobSystem),
+		// outliving the session, on which an island's preparation reads its document and builds its terrain and mesh shapes
+		// between its request and its activation tick (SubSceneSystem); null: each preparation completes inline at its start,
+		// M50's behaviour. Either way the state at every tick is the same: the activation tick waits for the preparation.
+		JobSystem* Jobs = nullptr;
 	};
 
 	// M43 (Docs/Decisions/0061-m43-static-scenery.md decision 3): the work of the last tick, deterministic counters of what a
@@ -850,7 +861,10 @@ namespace Engine {
 		void SetStepping(bool stepping);
 		// §7.5 race rule 4: an asset or script reload during ordinary play marks the session modified (play.state "modified"),
 		// which invalidates a recording in progress (M13); the editor's host does not mark it for a material's reload, which
-		// changes only what is drawn (EditorPlayController::OnAssetReload). Never cleared.
+		// changes only what is drawn (EditorPlayController::OnAssetReload). Never cleared. M65 (Docs/Decisions/
+		// 0087-m65-island-streaming.md decision 3D): a MarkModified during FixedStep or FrameUpdate (a reload's publication that
+		// a sub-scene wait drained from the main-thread queue) takes effect when that call ends, so it touches the session after
+		// the tick.
 		[[nodiscard]] bool IsModified() const;
 		void MarkModified();
 

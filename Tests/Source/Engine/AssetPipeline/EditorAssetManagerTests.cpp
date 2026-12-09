@@ -1164,6 +1164,33 @@ namespace Engine {
 			CHECK(counts.Get("project://Assets/A.leaf") == 1);
 		}
 
+		// M65 (Docs/Decisions/0087-m65-island-streaming.md decision 3D, the activation tick's wait): WaitFor drains the
+		// main-thread queue while a named import is in flight, and asks nothing of it once the named loads are published.
+		TEST_CASE("EditorAssetManager: WaitFor drains the main-thread queue while a named load is Loading")
+		{
+			ImportCounts counts;
+			Test::AssetTestFixture fixture;
+			RegisterTestImporters(fixture, counts);
+			fixture.WriteProjectText("Assets/A.leaf", MakeLeafText(4));
+			fixture.WriteProjectText("Assets/B.leaf", MakeLeafText(5));
+			fixture.OpenProject(false);
+			const AssetHandle first = fixture.GetManager().Resolve("Assets/A.leaf").value_or(AssetHandle());
+			const AssetHandle second = fixture.GetManager().Resolve("Assets/B.leaf").value_or(AssetHandle());
+
+			JobHandle<AssetRef<Asset>> a = fixture.GetManager().LoadAsync(first);
+			REQUIRE(fixture.GetManager().GetState(first) == AssetState::Loading);
+			fixture.GetManager().WaitFor(std::array{ first });
+			CHECK(fixture.GetManager().GetState(first) == AssetState::Loaded);
+			CHECK(fixture.GetManager().GetVersion(first) == 1);
+			JobHandle<AssetRef<Asset>> b = fixture.GetManager().LoadAsync(second);
+			fixture.GetManager().WaitFor(std::array{ first });
+			CHECK(fixture.GetManager().GetState(second) == AssetState::Loading);
+			fixture.GetManager().WaitFor(std::array{ first, second });
+			CHECK(fixture.GetManager().GetState(second) == AssetState::Loaded);
+			CHECK(a.Take().has_value());
+			CHECK(b.Take().has_value());
+		}
+
 		// ADR 0022 decision 5: a LoadAsync publication is observed when the main thread publishes it; scans and other
 		// imports that no LoadAsync requested are not loads and are never observed.
 		TEST_CASE("EditorAssetManager: the load observer sees a LoadAsync publication when the main thread publishes it")

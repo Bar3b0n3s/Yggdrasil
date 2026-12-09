@@ -18,6 +18,7 @@
 #include "Support/ExpectLog.h"
 #include "Support/SceneTestFixture.h"
 
+#include <array>
 #include <vector>
 
 namespace Engine {
@@ -222,6 +223,43 @@ namespace Engine {
 			REQUIRE(second.has_value());
 			CHECK(first->get() == second->get());
 			CHECK(manager.GetVersion(TrackMesh) == 1);
+		}
+
+		// M65 (Docs/Decisions/0087-m65-island-streaming.md decision 3D, the activation tick's wait): WaitFor drains the
+		// main-thread queue while a named load is Loading, waiting for the workers when nothing is posted yet, and asks nothing of
+		// the queue once the named loads are published.
+		TEST_CASE("RuntimeAssetManager: WaitFor drains the main-thread queue while a named load is Loading")
+		{
+			for (const uint32_t workers : { 0u, 3u })
+			{
+				CAPTURE(workers);
+				RuntimeEnvironment environment(workers);
+				RuntimeAssetManager manager(environment.GetSpecification());
+				REQUIRE(manager.AddPak(MakePak("Game.pak", [](PakWriter& writer)
+				{
+					REQUIRE(writer.Add({ .Handle = TrackMesh, .Type = "Mesh", .Path = "Assets/Models/Track.glb#mesh:0:Straight", .Data = CookMesh(GenerateBuiltinMesh(BuiltinMesh::Plane), 1) })
+							.has_value());
+					REQUIRE(writer.Add({ .Handle = TrackTexture, .Type = "Texture", .Path = "Assets/Textures/Track.png", .Data = CookTexture(GenerateBuiltinTexture(BuiltinTexture::Checker), 1) })
+							.has_value());
+				})).has_value());
+				JobHandle<AssetRef<Asset>> mesh = manager.LoadAsync(TrackMesh);
+				manager.WaitFor(std::array{ TrackMesh });
+				CHECK(manager.GetState(TrackMesh) == AssetState::Loaded);
+				CHECK(manager.GetVersion(TrackMesh) == 1);
+				// Loaded: no drain, so a load nobody named stays Loading until it is named.
+				JobHandle<AssetRef<Asset>> texture = manager.LoadAsync(TrackTexture);
+				if (workers == 0)
+				{
+					manager.WaitFor(std::array{ TrackMesh });
+					CHECK(manager.GetState(TrackTexture) == AssetState::Loading);
+					CHECK(environment.Queue.GetPendingCount() == 1);
+				}
+				manager.WaitFor(std::array{ TrackMesh, TrackTexture });
+				CHECK(manager.GetState(TrackTexture) == AssetState::Loaded);
+				CHECK(environment.Queue.GetPendingCount() == 0);
+				CHECK(mesh.Take().has_value());
+				CHECK(texture.Take().has_value());
+			}
 		}
 
 		// ADR 0022 decision 5: a LoadAsync publication is observed on the main thread when it publishes, not when the job

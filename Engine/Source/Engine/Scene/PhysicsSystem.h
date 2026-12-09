@@ -714,6 +714,12 @@ namespace Engine {
 		// component or Active change made after a tick's PreStep is in force at the next tick's OnFixedUpdate. Diagnostics are
 		// heard by the listener as PreStep's are. Not from a listener callback (asserted).
 		void SynchronizeBodies();
+		// M65 (Docs/Decisions/0087-m65-island-streaming.md decision 3E): an island the SubScenes phase placed: the shapes its
+		// preparation built join the session's shape cache (PhysicsMeshShapeCache::Insert), and the next composition creates
+		// the new bodies of `placed` (the entities the placement created) through one PhysicsWorld::CreateBodies per run of
+		// consecutive creations in canonical order, so each handle is the one creating them one at a time gives; a batch the
+		// world refuses is made one at a time. Forgotten at the next PreStep's end.
+		void AddPlacedIsland(std::span<const UUID> placed, std::span<const PreparedPhysicsShape> shapes);
 		// A step error (PHYSICS_LIMIT_EXCEEDED) is recorded as a diagnostic and logged once; the session keeps running.
 		void Step(const SimStep& step);
 		void PostStep(const SimStep& step);

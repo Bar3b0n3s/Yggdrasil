@@ -9,7 +9,6 @@
 #include "Engine/AssetPipeline/AssetHotReloader.h"
 #include "Engine/AssetPipeline/IAssetImporter.h"
 #include "Engine/AssetPipeline/ImporterRegistry.h"
-#include "Engine/AssetPipeline/Private/DocumentAssetReferences.h"
 #include "Engine/Core/Assert.h"
 #include "Engine/Core/EventLog.h"
 #include "Engine/Core/Hash.h"
@@ -22,6 +21,7 @@
 #include "Engine/Core/VirtualFileSystem.h"
 #include "Engine/Reflection/StructInfo.h"
 #include "Engine/Reflection/TypeRegistry.h"
+#include "Engine/Scene/DocumentAssetReferences.h"
 
 #include <nlohmann/json.hpp>
 
@@ -2373,7 +2373,7 @@ namespace Engine {
 		// the script at run time like any other: it is neither reached nor followed, so the answer never depends on which
 		// scenes this session has imported.
 		std::set<AssetHandle> reached;
-		std::vector<AssetHandle> pending = Utils::CollectDocumentAssetReferences(document, *m_State->Specification.Registry, schemas);
+		std::vector<AssetHandle> pending = CollectDocumentAssetReferences(document, *m_State->Specification.Registry, schemas);
 		while (!pending.empty())
 		{
 			const AssetHandle handle = pending.back();
@@ -2401,6 +2401,30 @@ namespace Engine {
 			if (m_State->OutstandingTasks > 0)
 				static_cast<void>(m_State->Specification.MainThread->Drain());
 		} while (m_State->OutstandingTasks > 0);
+	}
+
+	void EditorAssetManager::WaitFor(std::span<const AssetHandle> handles)
+	{
+		ENGINE_CORE_ASSERT(m_State->Specification.MainThread->IsMainThread(), "EditorAssetManager::WaitFor runs on the main thread");
+		const auto isLoading = [this, handles]()
+		{
+			return std::ranges::any_of(handles, [this](AssetHandle handle)
+			{
+				return GetState(handle) == AssetState::Loading;
+			});
+		};
+		// What is posted already first (a caller that waited for its loads' jobs finds their publications there), then rounds
+		// as WaitIdle's, until a round publishes nothing (an import whose job was cancelled posts nothing).
+		bool waited = false;
+		while (isLoading() && m_State->OutstandingTasks > 0)
+		{
+			if (waited)
+				m_State->Specification.Jobs->WaitIdle();
+			const uint32_t ran = m_State->Specification.MainThread->Drain();
+			if (waited && ran == 0)
+				return;
+			waited = true;
+		}
 	}
 
 	Result<AssetRefreshReport> EditorAssetManager::OpenProject(const AssetProjectSpecification& project)

@@ -107,6 +107,19 @@ namespace Engine {
 		bool HasLayerSurfaces = false;
 	};
 
+	// M65 (decision 3E): a body CreateBody's first half prepared (PhysicsSystem::State::PrepareBody): its plan (the
+	// composition's, which outlives it), its shape and description, the settings its entry keeps, the world's description
+	// and the owner's world matrix.
+	struct PendingBody
+	{
+		const PhysicsBodyPlan* Plan = nullptr;
+		Ref<const PhysicsShape> Shape{};
+		BodyShapeDescription ShapeDescription{};
+		BodyDescription Settings{};
+		BodyDescription Body{};
+		glm::mat4 World = glm::mat4(1.0f);
+	};
+
 	// M47: one buoyant owner's runtime state (PhysicsSystem::State::Buoyancy): the planes and settings its body was last
 	// applied with (the wake rule compares both bit for bit) and that application's report.
 	struct PhysicsBuoyancyEntry
@@ -495,6 +508,10 @@ namespace Engine {
 		bool LookedAtChanges = false;
 		std::unordered_map<UUID, std::vector<std::byte>> ComposedInputs; // lookups only
 		std::set<std::pair<UUID, PhysicsBodyOrigin>> RefusedPlans;
+		// M65 (decision 3E): the entities of the islands placed since the last composition (AddPlacedIsland), whose new bodies
+		// that composition creates in one batch per run of consecutive creations (CreateBodyBatch); emptied after it and at
+		// each PreStep's end. Lookups only.
+		std::unordered_set<UUID> BatchOwners;
 		PhysicsCompositionStats CompositionStats{};
 		uint64_t CurrentTick = 0;
 		// Entities that became pending destruction or effectively disabled since the last flush (FlushDestroyed visits them).
@@ -571,6 +588,14 @@ namespace Engine {
 		[[nodiscard]] std::vector<PhysicsShapeInput> CaptureShapeInputs(const PhysicsBodyPlan& plan) const;
 		[[nodiscard]] std::vector<PhysicsAssetInput> CaptureAssetInputs(const PhysicsBodyPlan& plan) const;
 		[[nodiscard]] bool CreateBody(const PhysicsBodyPlan& plan, std::optional<std::pair<glm::vec3, glm::vec3>> velocities);
+		// CreateBody in two halves (M65, decision 3E: an island's bodies in one batch): the shape, the checks and the body's
+		// description, a refusal raised (nullopt); then the entry of the body the world made.
+		[[nodiscard]] std::optional<PendingBody> PrepareBody(const PhysicsBodyPlan& plan, std::optional<std::pair<glm::vec3, glm::vec3>> velocities);
+		void AddCreatedBody(PendingBody pending, BodyHandle handle);
+		// The new bodies of `plans` (consecutive creations of one composition, in canonical order) through one
+		// PhysicsWorld::CreateBodies; when the world refuses the batch, each in turn as CreateBody would. `refused` receives the
+		// plans refused.
+		void CreateBodyBatch(std::span<const PhysicsBodyPlan* const> plans, std::set<std::pair<UUID, PhysicsBodyOrigin>>& refused);
 		void AssignPlan(PhysicsBodyEntry& entry, const PhysicsBodyPlan& plan);
 		void RemoveBody(uint32_t handle, std::set<UUID>& woken);
 		[[nodiscard]] bool ReplaceShape(PhysicsBodyEntry& entry, const PhysicsBodyPlan& plan, std::set<UUID>& woken);

@@ -2,8 +2,8 @@
 #include "Engine/AssetPipeline/Importers/SceneImporter.h"
 
 #include "Engine/Asset/DocumentData.h"
-#include "Engine/AssetPipeline/Private/DocumentAssetReferences.h"
 #include "Engine/Core/UUIDGenerator.h"
+#include "Engine/Scene/DocumentAssetReferences.h"
 #include "Engine/Scene/LoadReport.h"
 #include "Engine/Scene/Scene.h"
 #include "Engine/Scene/SceneSerializer.h"
@@ -47,7 +47,7 @@ namespace Engine {
 
 		ImportResult result;
 		result.Artifacts.push_back(ImportedArtifact{ .Handle = metadata.Handle, .Type = AssetType::Scene, .SubAssetKey = {}, .Cooked = std::move(cooked) });
-		result.Dependencies = Utils::CollectDocumentAssetReferences(document, context.GetRegistry());
+		result.Dependencies = CollectDocumentAssetReferences(document, context.GetRegistry());
 		return result;
 	}
 

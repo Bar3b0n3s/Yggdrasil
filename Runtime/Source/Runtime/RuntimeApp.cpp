@@ -661,6 +661,8 @@ namespace Engine {
 		spec.ViewHeight = view.y;
 		// M60 (Docs/Decisions/0081-m60-photo-mode.md decision 3C): the photo album (MakePhotoAlbum).
 		spec.Photos = MakePhotoAlbum(testHost != nullptr, replay);
+		// M65 (Docs/Decisions/0087-m65-island-streaming.md decision 3D): islands prepare on the context's jobs.
+		spec.Jobs = &App.GetContext().GetJobSystem();
 		spec.Audio = GetAudioEngine();
 		spec.OwnsAudioTime = ownsAudio;
 		spec.Host = this;

@@ -4,6 +4,7 @@
 #include "Engine/Asset/AssetManager.h"
 #include "Engine/Asset/DocumentData.h"
 #include "Engine/Core/Assert.h"
+#include "Engine/Core/Clock.h"
 #include "Engine/Core/Hash.h"
 #include "Engine/Core/Json/JsonReader.h"
 #include "Engine/Core/Log.h"
@@ -13,11 +14,14 @@
 #include "Engine/Scene/Components/PrefabLinkComponent.h"
 #include "Engine/Scene/Components/RuntimeComponents.h"
 #include "Engine/Scene/Components/SubSceneComponent.h"
+#include "Engine/Scene/Components/TransformComponent.h"
+#include "Engine/Scene/DocumentAssetReferences.h"
 #include "Engine/Scene/Entity.h"
 #include "Engine/Scene/Private/EntityDocument.h"
 #include "Engine/Scene/Private/EntityRefRemapper.h"
 #include "Engine/Scene/Scene.h"
 #include "Engine/Scene/SceneSerializer.h"
+#include "Engine/Scene/TransformSystem.h"
 
 #include <nlohmann/json.hpp>
 
@@ -198,6 +202,21 @@ namespace Engine {
 		const size_t count = entities != validated.end() && entities->is_array() ? entities->size() : 0;
 		return CreateRef<const SubSceneDocument>(SubSceneDocument{
 			.Validated = CreateRef<const Json>(std::move(validated)), .SourcePath = std::string(sourcePath), .EntityCount = count });
+	}
+
+	Result<SubSceneRead> ReadSubScenePreparation(const TypeRegistry& registry, const Json& document, const IFieldSchemaSource* schemas, std::string_view sourcePath)
+	{
+		LoadReport report;
+		ENGINE_TRY_ASSIGN(Ref<const SubSceneDocument> read, ReadSubSceneDocument(registry, document, schemas, sourcePath, report));
+		// The references of what a placement keeps: the world's settings are never placed, so never loaded for it.
+		Json placed = *read->Validated;
+		if (const auto entities = placed.find("Entities"); entities != placed.end() && entities->is_array())
+		{
+			for (Json& entity : *entities)
+				Utils::ApplySubSceneSettingRule(registry, entity);
+		}
+		std::vector<AssetHandle> assets = CollectDocumentAssetReferences(placed, registry, schemas);
+		return SubSceneRead{ .Document = std::move(read), .Assets = std::move(assets) };
 	}
 
 	Result<SubScenePlacement> PlaceSubScene(Scene& scene, Entity anchor, const Json& document, const SubScenePlacementOptions& options,
@@ -422,6 +441,30 @@ namespace Engine {
 	{
 	}
 
+	SubSceneSystem::~SubSceneSystem()
+	{
+		// Decision 3D's cancellation: every job a preparation started ends before the system goes, and its result is taken
+		// and released here, on the main thread (a PhysicsShape is released on the main thread).
+		const auto release = [](Preparation& preparation)
+		{
+			if (preparation.DocumentLoad.IsValid())
+				static_cast<void>(preparation.DocumentLoad.Take());
+			if (preparation.Read.IsValid())
+				static_cast<void>(preparation.Read.Take());
+			for (JobHandle<AssetRef<Asset>>& load : preparation.Loads)
+			{
+				if (load.IsValid())
+					static_cast<void>(load.Take());
+			}
+			if (preparation.ShapesJob.IsValid())
+				static_cast<void>(preparation.ShapesJob.Take());
+		};
+		for (auto& [anchor, preparation] : m_Prepared)
+			release(preparation);
+		for (Preparation& preparation : m_Abandoned)
+			release(preparation);
+	}
+
 	Status SubSceneSystem::Request(Scene& scene, UUID anchor, bool load, uint64_t worldTick)
 	{
 		const Entity entity = scene.FindEntityByID(anchor);
@@ -438,7 +481,7 @@ namespace Engine {
 					const uint64_t activation = worldTick + subScene.ActivationDelayTicks;
 					if (activation > std::numeric_limits<uint32_t>::max())
 						return MakeError(ErrorCode::InvalidState, "the activation tick {} is beyond ActivationTick's range", activation);
-					m_Prepared.erase(anchor);
+					Abandon(anchor);
 					entity.Patch<SubSceneComponent>([activation](SubSceneComponent& component)
 					{
 						component.State = SubSceneState::Preparing;
@@ -456,7 +499,7 @@ namespace Engine {
 		{
 			case SubSceneState::Loaded: Utils::SetSubSceneState(entity, SubSceneState::Unloading); return {};
 			case SubSceneState::Preparing:
-				m_Prepared.erase(anchor);
+				Abandon(anchor);
 				Utils::SetSubSceneState(entity, SubSceneState::Unloaded);
 				return {};
 			case SubSceneState::Unloaded:
@@ -466,56 +509,371 @@ namespace Engine {
 		return {};
 	}
 
-	Result<Ref<const SubSceneDocument>> SubSceneSystem::Prepare(const Scene& scene, AssetHandle handle) const
+	Status SubSceneSystem::Start(Entity anchor, AssetHandle handle, bool buildShapes)
 	{
 		ENGINE_PROFILE_SCOPE("SubScenes::Prepare");
 		if (!handle.IsValid())
 			return MakeError(ErrorCode::InvalidArgument, "the SubScene names no scene");
-		const std::string path = m_Specification.Assets != nullptr ? m_Specification.Assets->GetReferencePath(handle) : std::string();
-		LoadReport report;
+		Preparation preparation;
+		preparation.Scene = handle;
+		preparation.SourcePath = m_Specification.Assets != nullptr ? m_Specification.Assets->GetReferencePath(handle) : std::string();
+		// Where the island will stand: its anchor's world matrix and mirror parity now, as TransformSystem::GetWorldScale reads
+		// them (a prepared shape whose scale differs at the activation tick is built again then).
+		preparation.AnchorWorld = TransformSystem::ComputeWorldMatrix(anchor);
+		for (ConstEntity current = anchor; current.IsValid(); current = current.GetParent())
+		{
+			const glm::vec3& scale = current.GetComponent<TransformComponent>().Scale;
+			for (glm::length_t axis = 0; axis < 3; ++axis)
+			{
+				if (scale[axis] < 0.0f)
+					preparation.AnchorMirror[axis] = !preparation.AnchorMirror[axis];
+			}
+		}
+		preparation.BuildShapes = buildShapes;
+
+		Ref<const Json> open;
 		if (m_Specification.Documents != nullptr)
 		{
-			if (const auto open = m_Specification.Documents->find(handle); open != m_Specification.Documents->end() && open->second != nullptr)
-				return ReadSubSceneDocument(scene.GetTypeRegistry(), *open->second, m_Specification.Schemas, path, report);
+			if (const auto found = m_Specification.Documents->find(handle); found != m_Specification.Documents->end())
+				open = found->second;
 		}
-		if (m_Specification.Assets == nullptr)
-			return MakeError(ErrorCode::InvalidState, "loading a sub-scene requires an asset manager");
-		ENGINE_TRY_ASSIGN(const AssetRef<Asset> loaded, m_Specification.Assets->Load(handle));
-		const AssetRef<SceneData> data = AssetCast<SceneData>(loaded);
-		if (data == nullptr || data->Document == nullptr)
-			return MakeError(ErrorCode::Validation, "the SubScene's asset {} is not a Scene", handle);
-		return ReadSubSceneDocument(scene.GetTypeRegistry(), *data->Document, m_Specification.Schemas, path, report);
+		if (open == nullptr)
+		{
+			if (m_Specification.Assets == nullptr)
+				return MakeError(ErrorCode::InvalidState, "loading a sub-scene requires an asset manager");
+			const AssetType type = m_Specification.Assets->GetAssetType(handle);
+			if (type == AssetType::None)
+				return MakeError(ErrorCode::NotFound, "the SubScene's scene {} is no asset of the project", handle);
+			if (type != AssetType::Scene)
+				return MakeError(ErrorCode::Validation, "the SubScene's asset {} is not a Scene", handle);
+		}
+
+		preparation.Registry = &anchor.GetScene()->GetTypeRegistry();
+		if (m_Specification.Jobs == nullptr)
+		{
+			PrepareInline(preparation);
+		}
+		else if (open != nullptr)
+		{
+			const TypeRegistry* registry = preparation.Registry;
+			preparation.Read = m_Specification.Jobs->Submit(
+				[registry, open, schemas = m_Specification.Schemas, path = preparation.SourcePath]() -> Result<SubSceneRead>
+			{
+				return ReadSubScenePreparation(*registry, *open, schemas.get(), path);
+			});
+			preparation.Stage = PreparationStage::Read;
+		}
+		else
+		{
+			preparation.DocumentLoad = m_Specification.Assets->LoadAsync(handle);
+		}
+		// What is done already (a document loaded or read inline) goes on to its next stage at once.
+		if (m_Specification.Jobs != nullptr)
+			static_cast<void>(Advance(preparation));
+		m_Prepared.insert_or_assign(anchor.GetUUID(), std::move(preparation));
+		return {};
+	}
+
+	void SubSceneSystem::PrepareInline(Preparation& preparation) const
+	{
+		// Without jobs every stage runs now, M50's synchronous preparation; a failure still waits for the activation tick.
+		preparation.Stage = PreparationStage::Done;
+		Ref<const Json> document;
+		if (m_Specification.Documents != nullptr)
+		{
+			if (const auto open = m_Specification.Documents->find(preparation.Scene); open != m_Specification.Documents->end())
+				document = open->second;
+		}
+		if (document == nullptr)
+		{
+			Result<AssetRef<Asset>> loaded = m_Specification.Assets->Load(preparation.Scene);
+			if (!loaded)
+			{
+				preparation.Failure = std::move(loaded).error();
+				return;
+			}
+			const AssetRef<SceneData> data = AssetCast<SceneData>(*loaded);
+			if (data == nullptr || data->Document == nullptr)
+			{
+				preparation.Failure = Error(ErrorCode::Validation, std::format("the SubScene's asset {} is not a Scene", preparation.Scene));
+				return;
+			}
+			document = data->Document;
+		}
+		const TypeRegistry* registry = preparation.Registry;
+		Result<SubSceneRead> read = ReadSubScenePreparation(*registry, *document, m_Specification.Schemas.get(), preparation.SourcePath);
+		if (!read)
+		{
+			preparation.Failure = std::move(read).error();
+			return;
+		}
+		preparation.Document = std::move(read->Document);
+		preparation.Assets = std::move(read->Assets);
+		if (m_Specification.Assets != nullptr)
+		{
+			for (const AssetHandle handle : preparation.Assets)
+			{
+				if (Result<AssetRef<Asset>> asset = m_Specification.Assets->Load(handle); asset.has_value() && *asset != nullptr)
+					preparation.Loaded.emplace(handle, std::move(*asset));
+			}
+		}
+		if (preparation.BuildShapes)
+			preparation.Shapes = PreparePhysicsShapes(*registry, *preparation.Document->Validated, preparation.AnchorWorld, preparation.AnchorMirror, preparation.Loaded);
+	}
+
+	bool SubSceneSystem::Advance(Preparation& preparation) const
+	{
+		const TypeRegistry* registry = preparation.Registry;
+		for (;;)
+		{
+			switch (preparation.Stage)
+			{
+				case PreparationStage::Document:
+				{
+					if (!preparation.DocumentLoad.IsReady())
+						return false;
+					Result<AssetRef<Asset>> loaded = std::exchange(preparation.DocumentLoad, {}).Take();
+					const AssetRef<SceneData> data = loaded.has_value() ? AssetCast<SceneData>(*loaded) : nullptr;
+					if (!loaded || data == nullptr || data->Document == nullptr)
+					{
+						preparation.Failure = loaded ? Error(ErrorCode::Validation, std::format("the SubScene's asset {} is not a Scene", preparation.Scene))
+													 : std::move(loaded).error();
+						preparation.Stage = PreparationStage::Done;
+						continue;
+					}
+					preparation.Read = m_Specification.Jobs->Submit(
+						[registry, document = data->Document, schemas = m_Specification.Schemas, path = preparation.SourcePath]() -> Result<SubSceneRead>
+					{
+						return ReadSubScenePreparation(*registry, *document, schemas.get(), path);
+					});
+					preparation.Stage = PreparationStage::Read;
+					continue;
+				}
+				case PreparationStage::Read:
+				{
+					if (!preparation.Read.IsReady())
+						return false;
+					Result<SubSceneRead> read = std::exchange(preparation.Read, {}).Take();
+					if (!read)
+					{
+						preparation.Failure = std::move(read).error();
+						preparation.Stage = PreparationStage::Done;
+						continue;
+					}
+					preparation.Document = std::move(read->Document);
+					preparation.Assets = std::move(read->Assets);
+					if (m_Specification.Assets != nullptr)
+					{
+						preparation.Loads.reserve(preparation.Assets.size());
+						for (const AssetHandle handle : preparation.Assets)
+							preparation.Loads.push_back(m_Specification.Assets->LoadAsync(handle));
+					}
+					preparation.Stage = PreparationStage::Assets;
+					continue;
+				}
+				case PreparationStage::Assets:
+				{
+					const bool loaded = std::ranges::all_of(preparation.Loads, [](const JobHandle<AssetRef<Asset>>& load)
+					{
+						return load.IsReady();
+					});
+					if (!loaded)
+						return false;
+					// A load that failed is no failure of the island: whatever uses the asset reports it, as without a preparation.
+					for (size_t index = 0; index < preparation.Loads.size(); ++index)
+					{
+						Result<AssetRef<Asset>> asset = std::exchange(preparation.Loads[index], {}).Take();
+						if (asset.has_value() && *asset != nullptr)
+							preparation.Loaded.emplace(preparation.Assets[index], std::move(*asset));
+					}
+					preparation.Loads.clear();
+					if (!preparation.BuildShapes)
+					{
+						preparation.Stage = PreparationStage::Done;
+						continue;
+					}
+					preparation.ShapesJob = m_Specification.Jobs->Submit([registry, document = preparation.Document->Validated, world = preparation.AnchorWorld,
+																			 mirror = preparation.AnchorMirror, assets = preparation.Loaded]() -> Result<std::vector<PreparedPhysicsShape>>
+					{
+						return PreparePhysicsShapes(*registry, *document, world, mirror, assets);
+					});
+					preparation.Stage = PreparationStage::Shapes;
+					continue;
+				}
+				case PreparationStage::Shapes:
+				{
+					if (!preparation.ShapesJob.IsReady())
+						return false;
+					Result<std::vector<PreparedPhysicsShape>> shapes = std::exchange(preparation.ShapesJob, {}).Take();
+					if (shapes.has_value())
+						preparation.Shapes = std::move(*shapes);
+					preparation.Stage = PreparationStage::Done;
+					continue;
+				}
+				case PreparationStage::Done: return true;
+			}
+			return true;
+		}
+	}
+
+	void SubSceneSystem::WaitForStage(const Preparation& preparation)
+	{
+		switch (preparation.Stage)
+		{
+			case PreparationStage::Document: static_cast<void>(preparation.DocumentLoad.Wait()); return;
+			case PreparationStage::Read:     static_cast<void>(preparation.Read.Wait()); return;
+			case PreparationStage::Assets:
+				for (const JobHandle<AssetRef<Asset>>& load : preparation.Loads)
+				{
+					if (load.IsValid())
+						static_cast<void>(load.Wait());
+				}
+				return;
+			case PreparationStage::Shapes: static_cast<void>(preparation.ShapesJob.Wait()); return;
+			case PreparationStage::Done:   return;
+		}
+	}
+
+	void SubSceneSystem::Wait(UUID anchor, Preparation& preparation, bool activation)
+	{
+		ENGINE_PROFILE_SCOPE("SubScenes::Wait");
+		const bool ready = Advance(preparation);
+		SystemClock clock;
+		if (!ready)
+		{
+			if (m_Specification.OnWait)
+				m_Specification.OnWait(anchor);
+			static_cast<void>(clock.Delta());
+			// On the preparation's own jobs alone: a job never waits for the main thread, so each ends.
+			while (!Advance(preparation))
+				WaitForStage(preparation);
+		}
+		// Its loads published (AssetManager::WaitFor drains the main-thread queue), so the placement and its bodies find them
+		// loaded at the versions the shapes were keyed for; nothing the drain runs touches the session (decision 3D).
+		if (m_Specification.Assets != nullptr)
+		{
+			std::vector<AssetHandle> handles = preparation.Assets;
+			handles.push_back(preparation.Scene);
+			m_Specification.Assets->WaitFor(handles);
+		}
+		if (!ready && activation)
+		{
+			const double milliseconds = clock.Delta() * 1000.0;
+			++m_Streaming.Stalls;
+			m_Streaming.LastStallMilliseconds = milliseconds;
+			m_Streaming.MaxStallMilliseconds = std::max(m_Streaming.MaxStallMilliseconds, milliseconds);
+		}
+	}
+
+	void SubSceneSystem::Abandon(UUID anchor)
+	{
+		const auto found = m_Prepared.find(anchor);
+		if (found == m_Prepared.end())
+			return;
+		Preparation& preparation = found->second;
+		const bool running = preparation.DocumentLoad.IsValid() || preparation.Read.IsValid() || preparation.ShapesJob.IsValid()
+			|| std::ranges::any_of(preparation.Loads, [](const JobHandle<AssetRef<Asset>>& load)
+		{
+			return load.IsValid();
+		});
+		if (running)
+			m_Abandoned.push_back(std::move(preparation));
+		m_Prepared.erase(found);
+	}
+
+	void SubSceneSystem::Poll()
+	{
+		for (auto& [anchor, preparation] : m_Prepared)
+			static_cast<void>(Advance(preparation));
+		// A cancelled preparation goes once its jobs have ended, their results taken here.
+		std::erase_if(m_Abandoned, [](Preparation& preparation)
+		{
+			const bool ended = (!preparation.DocumentLoad.IsValid() || preparation.DocumentLoad.IsReady()) && (!preparation.Read.IsValid() || preparation.Read.IsReady())
+				&& (!preparation.ShapesJob.IsValid() || preparation.ShapesJob.IsReady())
+				&& std::ranges::all_of(preparation.Loads, [](const JobHandle<AssetRef<Asset>>& load)
+			{
+				return !load.IsValid() || load.IsReady();
+			});
+			if (!ended)
+				return false;
+			if (preparation.DocumentLoad.IsValid())
+				static_cast<void>(preparation.DocumentLoad.Take());
+			if (preparation.Read.IsValid())
+				static_cast<void>(preparation.Read.Take());
+			for (JobHandle<AssetRef<Asset>>& load : preparation.Loads)
+			{
+				if (load.IsValid())
+					static_cast<void>(load.Take());
+			}
+			if (preparation.ShapesJob.IsValid())
+				static_cast<void>(preparation.ShapesJob.Take());
+			return true;
+		});
+	}
+
+	SubSceneStreamingStats SubSceneSystem::GetStreamingStats(const Scene& scene) const
+	{
+		SubSceneStreamingStats stats = m_Streaming;
+		stats.Preparing = 0;
+		stats.Prepared = 0;
+		stats.Releasing = static_cast<uint32_t>(m_Abandoned.size());
+		for (const auto [entity, subScene] : scene.GetRegistry().view<const SubSceneComponent>(entt::exclude<PendingDestroyTag>).each())
+		{
+			if (subScene.State != SubSceneState::Preparing)
+				continue;
+			++stats.Preparing;
+			const ConstEntity anchor(entity, &scene);
+			if (IsPrepared(anchor.GetUUID()))
+				++stats.Prepared;
+		}
+		return stats;
+	}
+
+	bool SubSceneSystem::IsPrepared(UUID anchor) const
+	{
+		const auto found = m_Prepared.find(anchor);
+		return found != m_Prepared.end() && found->second.Stage == PreparationStage::Done;
 	}
 
 	void SubSceneSystem::Fail(const Scene& scene, Entity anchor, const Error& error)
 	{
-		m_Prepared.erase(anchor.GetUUID());
+		Abandon(anchor.GetUUID());
 		Utils::SetSubSceneState(anchor, SubSceneState::Failed);
 		ENGINE_CORE_ERROR("The SubScene anchor '{}' failed to load its island: {}", scene.GetEntityPath(anchor), error);
 	}
 
-	bool SubSceneSystem::Activate(Scene& scene, Entity anchor, const SubSceneDocument& document, SubSceneEvent& event)
+	bool SubSceneSystem::Activate(Scene& scene, Entity anchor, Preparation& preparation, SubSceneEvent& event)
 	{
+		if (preparation.Failure.has_value())
+		{
+			const Error failure = *preparation.Failure;
+			Fail(scene, anchor, failure);
+			return false;
+		}
+		ENGINE_CORE_ASSERT(preparation.Document != nullptr, "A complete preparation without a failure holds its document");
+		const Ref<const SubSceneDocument> document = preparation.Document;
 		LoadReport report;
-		const SubScenePlacementOptions options{ .Schemas = m_Specification.Schemas, .SourcePath = document.SourcePath, .MaxEntities = m_Specification.MaxEntities };
-		Result<SubScenePlacement> placed = PlaceSubScene(scene, anchor, document, options, report);
+		const SubScenePlacementOptions options{ .Schemas = m_Specification.Schemas.get(), .SourcePath = document->SourcePath, .MaxEntities = m_Specification.MaxEntities };
+		Result<SubScenePlacement> placed = PlaceSubScene(scene, anchor, *document, options, report);
 		if (!placed)
 		{
 			Fail(scene, anchor, placed.error());
 			return false;
 		}
+		std::vector<PreparedPhysicsShape> shapes = std::move(preparation.Shapes);
 		m_Prepared.erase(anchor.GetUUID());
 		m_Placed[anchor.GetUUID()] = static_cast<uint32_t>(std::min<size_t>(placed->Entities.size(), std::numeric_limits<uint32_t>::max()));
 		if (placed->ProxyWasActive.has_value())
 			m_ProxyActive[anchor.GetUUID()] = *placed->ProxyWasActive;
 		else
 			m_ProxyActive.erase(anchor.GetUUID());
-		event = SubSceneEvent{ .Anchor = anchor.GetUUID(), .Loaded = true, .Created = std::move(placed->Entities) };
+		event = SubSceneEvent{ .Anchor = anchor.GetUUID(), .Loaded = true, .Created = std::move(placed->Entities), .Shapes = std::move(shapes) };
 		return true;
 	}
 
 	void SubSceneSystem::Step(Scene& scene, uint64_t worldTick, std::vector<SubSceneEvent>& events)
 	{
+		Poll();
 		std::vector<entt::entity> handles;
 		scene.CollectCanonical<SubSceneComponent>(handles);
 		scene.AddEntitiesVisited(handles.size());
@@ -554,7 +912,8 @@ namespace Engine {
 			}
 		}
 
-		// 2. Each request's first preparation.
+		// 2. Each request's start (M65, decision 3D): its preparation starts, or fails now for a null, unknown or non-scene
+		// Scene; a Scene changed while Preparing starts another.
 		for (const Entity anchor : anchors)
 		{
 			const SubSceneComponent& subScene = anchor.GetComponent<SubSceneComponent>();
@@ -563,17 +922,13 @@ namespace Engine {
 			const auto found = m_Prepared.find(anchor.GetUUID());
 			if (found != m_Prepared.end() && found->second.Scene == subScene.Scene.GetHandle())
 				continue;
-			const AssetHandle handle = subScene.Scene.GetHandle();
-			Result<Ref<const SubSceneDocument>> prepared = Prepare(scene, handle);
-			if (!prepared)
-			{
-				Fail(scene, anchor, prepared.error());
-				continue;
-			}
-			m_Prepared[anchor.GetUUID()] = Prepared{ .Scene = handle, .Document = std::move(*prepared) };
+			Abandon(anchor.GetUUID());
+			if (const Status started = Start(anchor, subScene.Scene.GetHandle(), true); !started)
+				Fail(scene, anchor, started.error());
 		}
 
-		// 3. The unloads, then 4. the activations whose tick has come; events in canonical order of their anchors.
+		// 3. The unloads, then 4. the activations whose tick has come, each after its preparation is complete; events in
+		// canonical order of their anchors.
 		std::vector<std::pair<size_t, SubSceneEvent>> ordered;
 		for (size_t index = 0; index < anchors.size(); ++index)
 		{
@@ -584,7 +939,7 @@ namespace Engine {
 			UnloadSubScene(scene, anchor, m_ProxyActive);
 			m_Placed.erase(anchor.GetUUID());
 			m_ProxyActive.erase(anchor.GetUUID());
-			ordered.emplace_back(index, SubSceneEvent{ .Anchor = anchor.GetUUID(), .Loaded = false, .Created = {} });
+			ordered.emplace_back(index, SubSceneEvent{ .Anchor = anchor.GetUUID(), .Loaded = false, .Created = {}, .Shapes = {} });
 		}
 		for (size_t index = 0; index < anchors.size(); ++index)
 		{
@@ -597,9 +952,9 @@ namespace Engine {
 			const auto found = m_Prepared.find(anchor.GetUUID());
 			if (found == m_Prepared.end())
 				continue;
-			const Ref<const SubSceneDocument> document = found->second.Document;
+			Wait(anchor.GetUUID(), found->second, true);
 			SubSceneEvent event;
-			if (Activate(scene, anchor, *document, event))
+			if (Activate(scene, anchor, found->second, event))
 				ordered.emplace_back(index, std::move(event));
 		}
 		std::stable_sort(ordered.begin(), ordered.end(), [](const auto& left, const auto& right)
@@ -610,12 +965,16 @@ namespace Engine {
 			events.push_back(std::move(event));
 
 		// What no longer waits: the preparations of anchors gone or no longer Preparing, the counts of anchors gone.
-		for (auto entry = m_Prepared.begin(); entry != m_Prepared.end();)
+		std::vector<UUID> stale;
+		for (const auto& [id, preparation] : m_Prepared)
 		{
-			const Entity anchor = scene.FindEntityByID(entry->first);
+			const Entity anchor = scene.FindEntityByID(id);
 			const SubSceneComponent* subScene = anchor.IsValid() ? anchor.TryGetComponent<SubSceneComponent>() : nullptr;
-			entry = subScene == nullptr || subScene->State != SubSceneState::Preparing ? m_Prepared.erase(entry) : std::next(entry);
+			if (subScene == nullptr || subScene->State != SubSceneState::Preparing)
+				stale.push_back(id);
 		}
+		for (const UUID id : stale)
+			Abandon(id);
 		// The lead's W50.2 review (finding 3): an island stays placed while its anchor is Loaded or Unloading (a disabled anchor's
 		// unload waits), so its count and its Proxy's saved state go only with the anchor or once it is Unloaded, Preparing or
 		// Failed.
@@ -666,20 +1025,24 @@ namespace Engine {
 			if (start)
 				starts.push_back(anchor);
 		}
+		// Every start island's preparation first, so their jobs run together; then each waited for and placed in turn.
 		for (const Entity anchor : starts)
 		{
-			Result<Ref<const SubSceneDocument>> prepared = Prepare(scene, anchor.GetComponent<SubSceneComponent>().Scene.GetHandle());
-			if (!prepared)
-			{
-				Fail(scene, anchor, prepared.error());
+			if (const Status started = Start(anchor, anchor.GetComponent<SubSceneComponent>().Scene.GetHandle(), false); !started)
+				Fail(scene, anchor, started.error());
+		}
+		for (const Entity anchor : starts)
+		{
+			const auto found = m_Prepared.find(anchor.GetUUID());
+			if (found == m_Prepared.end())
 				continue;
-			}
+			Wait(anchor.GetUUID(), found->second, false);
 			anchor.Patch<SubSceneComponent>([](SubSceneComponent& subScene)
 			{
 				subScene.ActivationTick = 0;
 			});
 			SubSceneEvent event;
-			if (Activate(scene, anchor, **prepared, event))
+			if (Activate(scene, anchor, found->second, event))
 				events.push_back(std::move(event));
 		}
 	}

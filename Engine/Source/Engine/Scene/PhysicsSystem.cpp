@@ -1292,7 +1292,7 @@ namespace Engine {
 		scene.SortCanonical(owners);
 	}
 
-	bool PhysicsSystem::State::CreateBody(const PhysicsBodyPlan& plan, std::optional<std::pair<glm::vec3, glm::vec3>> velocities)
+	std::optional<PendingBody> PhysicsSystem::State::PrepareBody(const PhysicsBodyPlan& plan, std::optional<std::pair<glm::vec3, glm::vec3>> velocities)
 	{
 		const Scene& scene = *Specification.RuntimeScene;
 		const ConstEntity owner = scene.FindEntityByID(plan.Owner);
@@ -1300,13 +1300,13 @@ namespace Engine {
 		if (!description)
 		{
 			RaiseBodyError(plan, description.error());
-			return false;
+			return std::nullopt;
 		}
 		Result<Ref<const PhysicsShape>> shape = PhysicsShape::Create(*description);
 		if (!shape)
 		{
 			RaiseBodyError(plan, shape.error());
-			return false;
+			return std::nullopt;
 		}
 
 		const glm::mat4 world = Utils::GetWorldMatrix(owner);
@@ -1318,7 +1318,7 @@ namespace Engine {
 			if (const Status checked = (*shape)->CheckDynamicBody(body.Mass, body.AllowedDofs, body.MassOverride); !checked)
 			{
 				RaiseDynamicBodyError(plan, **shape, body, checked.error());
-				return false;
+				return std::nullopt;
 			}
 		}
 		body.Shape = *shape;
@@ -1335,25 +1335,30 @@ namespace Engine {
 			body.LinearVelocity = component.InitialLinearVelocity;
 			body.AngularVelocity = component.InitialAngularVelocity;
 		}
-		const Result<BodyHandle> handle = World->CreateBody(body);
-		if (!handle)
-		{
-			RaiseBodyError(plan, handle.error());
-			return false;
-		}
+		return PendingBody{ .Plan = &plan,
+			.Shape = std::move(*shape),
+			.ShapeDescription = std::move(*description),
+			.Settings = settings,
+			.Body = std::move(body),
+			.World = world };
+	}
 
+	void PhysicsSystem::State::AddCreatedBody(PendingBody pending, BodyHandle handle)
+	{
+		const PhysicsBodyPlan& plan = *pending.Plan;
+		const ConstEntity owner = std::as_const(*Specification.RuntimeScene).FindEntityByID(plan.Owner);
 		PhysicsBodyEntry entry;
-		entry.Handle = *handle;
+		entry.Handle = handle;
 		entry.Owner = plan.Owner;
 		entry.Origin = plan.Origin;
-		entry.Shape = std::move(*shape);
+		entry.Shape = std::move(pending.Shape);
 		const TransformComponent& local = owner.GetComponent<TransformComponent>();
 		entry.WrittenTranslation = local.Translation;
 		entry.WrittenRotation = local.Rotation;
-		entry.PlacedMatrix = world;
-		entry.Settings = settings;
-		entry.ShapeDescription = std::move(*description);
-		const uint32_t value = handle->GetValue();
+		entry.PlacedMatrix = pending.World;
+		entry.Settings = pending.Settings;
+		entry.ShapeDescription = std::move(pending.ShapeDescription);
+		const uint32_t value = handle.GetValue();
 		BodiesByOwner[{ plan.Owner, plan.Origin }] = value;
 		PhysicsBodyEntry& created = Bodies.emplace(value, std::move(entry)).first->second;
 		AssignPlan(created, plan);
@@ -1363,7 +1368,66 @@ namespace Engine {
 		JointsChanged = true;
 		VehiclesChanged = true;
 		VehicleBodiesChanged = true;
+	}
+
+	bool PhysicsSystem::State::CreateBody(const PhysicsBodyPlan& plan, std::optional<std::pair<glm::vec3, glm::vec3>> velocities)
+	{
+		std::optional<PendingBody> pending = PrepareBody(plan, velocities);
+		if (!pending.has_value())
+			return false;
+		const Result<BodyHandle> handle = World->CreateBody(pending->Body);
+		if (!handle)
+		{
+			RaiseBodyError(plan, handle.error());
+			return false;
+		}
+		AddCreatedBody(std::move(*pending), *handle);
 		return true;
+	}
+
+	void PhysicsSystem::State::CreateBodyBatch(std::span<const PhysicsBodyPlan* const> plans, std::set<std::pair<UUID, PhysicsBodyOrigin>>& refused)
+	{
+		if (plans.size() == 1)
+		{
+			if (!CreateBody(*plans.front(), std::nullopt))
+				refused.emplace(plans.front()->Owner, plans.front()->Origin);
+			return;
+		}
+		ENGINE_PROFILE_SCOPE("PhysicsSystem::CreateBodies");
+		std::vector<PendingBody> pending;
+		pending.reserve(plans.size());
+		for (const PhysicsBodyPlan* plan : plans)
+		{
+			if (std::optional<PendingBody> prepared = PrepareBody(*plan, std::nullopt))
+				pending.push_back(std::move(*prepared));
+			else
+				refused.emplace(plan->Owner, plan->Origin);
+		}
+		std::vector<BodyDescription> descriptions;
+		descriptions.reserve(pending.size());
+		for (const PendingBody& body : pending)
+			descriptions.push_back(body.Body);
+		// The handles a CreateBody call for each in turn gives (PhysicsWorld::CreateBodies), so the batch changes no handle.
+		Result<std::vector<BodyHandle>> handles = World->CreateBodies(descriptions);
+		if (handles.has_value())
+		{
+			for (size_t index = 0; index < pending.size(); ++index)
+				AddCreatedBody(std::move(pending[index]), (*handles)[index]);
+			return;
+		}
+		// A refused batch made nothing: each in turn, as CreateBody makes it, so each refusal is its own.
+		for (PendingBody& body : pending)
+		{
+			const PhysicsBodyPlan& plan = *body.Plan;
+			const Result<BodyHandle> handle = World->CreateBody(body.Body);
+			if (!handle)
+			{
+				RaiseBodyError(plan, handle.error());
+				refused.emplace(plan.Owner, plan.Origin);
+				continue;
+			}
+			AddCreatedBody(std::move(body), *handle);
+		}
 	}
 
 	std::vector<PhysicsShapeInput> PhysicsSystem::State::CaptureShapeInputs(const PhysicsBodyPlan& plan) const
@@ -1794,10 +1858,25 @@ namespace Engine {
 		};
 		// The plans this composition refused itself (a creation, re-creation or reshape), which the Debug check names.
 		std::set<std::pair<UUID, PhysicsBodyOrigin>> refused;
+		// M65 (decision 3E): a placed island's new bodies, a run of consecutive creations in canonical order, made in one batch
+		// where the next other operation, or the end, finds them; nothing else between them, so every handle is one-at-a-time's.
+		std::vector<const PhysicsBodyPlan*> batch;
+		const auto flushBatch = [this, &batch, &refused]()
+		{
+			if (!batch.empty())
+				CreateBodyBatch(batch, refused);
+			batch.clear();
+		};
 		for (const PhysicsBodyPlan& plan : composition.Bodies)
 		{
 			if (!plan.IsCreatable || (!inWork(plan.Owner) && !shapeChanges.contains(plan.Owner)))
 				continue;
+			if (plan.Origin != PhysicsBodyOrigin::Character && BatchOwners.contains(plan.Owner) && FindOwnedBody(plan.Owner, plan.Origin) == nullptr)
+			{
+				batch.push_back(&plan);
+				continue;
+			}
+			flushBatch();
 			const ConstEntity owner = scene.FindEntityByID(plan.Owner);
 
 			if (plan.Origin == PhysicsBodyOrigin::Character)
@@ -1857,6 +1936,8 @@ namespace Engine {
 			if (touched && !ReplaceShape(*existing, plan, woken))
 				refused.emplace(plan.Owner, plan.Origin);
 		}
+		flushBatch();
+		BatchOwners.clear();
 		MeshShapes.Prune();
 
 		// M65: the refusals kept (decision 3B): every creatable plan without its body after a whole composition; after one by
@@ -2579,9 +2660,10 @@ namespace Engine {
 				state.EligibleDormantContacts.insert(contact);
 		}
 
-		// M65: the transforms this PreStep read are spent.
+		// M65: the transforms this PreStep read are spent, and so are the placed islands' batches (decision 3E).
 		state.ChangedTransforms.clear();
 		state.ChangedTransformsAll = false;
+		state.BatchOwners.clear();
 		state.DeliverPendingDiagnostics();
 	}
 
@@ -2608,6 +2690,14 @@ namespace Engine {
 		state.SynchronizeFoliage(false, false, woken);
 		state.WakeOwners(woken);
 		state.DeliverPendingDiagnostics();
+	}
+
+	void PhysicsSystem::AddPlacedIsland(std::span<const UUID> placed, std::span<const PreparedPhysicsShape> shapes)
+	{
+		State& state = *m_State;
+		state.BatchOwners.insert(placed.begin(), placed.end());
+		if (state.Specification.Assets != nullptr)
+			static_cast<void>(state.MeshShapes.Insert(*state.Specification.Assets, shapes));
 	}
 
 	void PhysicsSystem::Step(const SimStep& step)
