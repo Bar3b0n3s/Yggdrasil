@@ -3382,6 +3382,8 @@ Reads host and displayed-view statistics without waiting for the GPU or advancin
 | `subSceneEntities` | `UInt32` | Entities the loaded islands' placements created, counted at each placement (Application.GetStats' SubSceneEntities); 0 without a session. |
 | `photos` | `StatsPhotos` | The play session's photos (Photos.Take, UiRawImage:SetPresentationImage); zeros without a session. |
 | `particleCollisions` | `UInt32` | Particles that reached the ground of their emitter's ParticleWorld (a terrain, the water or its plane) in the play session's last Particles phase; 0 without a session. |
+| `structure` | `StatsStructure` | The play session's structure counters: its physics compositions with the cause, entity and component of the last one and of the last ignored write, and its scripts' name and tag index builds; zeros without a session. |
+| `subSceneStreaming` | `StatsSubSceneStreaming` | The island streaming's counters: the play session's preparations, stalls and released assets, and the host's GPU prefetch and released mirrors; zeros without a session but for the host's. |
 
 Example: Inspect current host and renderer observations.
 

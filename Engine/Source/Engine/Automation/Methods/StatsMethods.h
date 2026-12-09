@@ -1,5 +1,6 @@
 #pragma once
 
+#include "Engine/Automation/Methods/AutomationTypes.h"
 #include "Engine/Core/Base.h"
 #include "Engine/Core/Result.h"
 
@@ -152,6 +153,52 @@ namespace Engine {
 		float LastCaptureMilliseconds = 0.0f;
 	};
 
+	// M65 (Docs/Decisions/0087-m65-island-streaming.md decision 3H): the last physics mark the play session ignored
+	// (PhysicsCompositionStats::LastIgnored): its world tick, cause, entity (16 hex digits, empty for none), the entity's path
+	// (Scene::GetEntityPath, empty once it is gone) and component.
+	struct StatsIgnoredMark
+	{
+		uint32_t Tick = 0;
+		std::string Cause{};
+		std::string Entity{};
+		std::string Path{};
+		std::string Component{};
+	};
+
+	// M65 (decision 3H; phase 12's ledger: after StatsPhotos): the structure's counters of the play session: its physics
+	// compositions (PhysicsSystem::GetCompositionStats) and its scripts' name and tag index (ScriptEngine::GetLookupStats).
+	struct StatsStructure
+	{
+		uint32_t PhysicsCompositions = 0;
+		uint32_t PhysicsWholeCompositions = 0;
+		uint32_t PhysicsUnitsComposed = 0;
+		uint32_t PhysicsWritesIgnored = 0;
+		uint32_t AssetCompositions = 0;
+		uint32_t LastCompositionTick = 0;
+		std::string LastCompositionCause{};
+		EntitySummary LastCompositionEntity{};
+		std::string LastCompositionComponent{};
+		StatsIgnoredMark LastIgnored{};
+		uint32_t LookupRebuilds = 0;
+		uint32_t LookupUpdates = 0;
+	};
+
+	// M65 (decision 3H; after StatsStructure): the island streaming's counters: the play session's preparations and activation
+	// waits (SubSceneSystem::GetStreamingStats) and released assets (PlaySession::GetReleasedAssetCount), and the host's GPU
+	// prefetch and released mirrors (GpuResourceCacheStats, GpuResourceCache::CollectReleased).
+	struct StatsSubSceneStreaming
+	{
+		uint32_t Preparing = 0;
+		uint32_t Stalls = 0;
+		float LastStallMilliseconds = 0.0f;
+		float MaxStallMilliseconds = 0.0f;
+		uint32_t PrefetchQueued = 0;
+		float PrefetchUploadedBytes = 0.0f;
+		uint32_t LateUploads = 0;
+		uint32_t ReleasedAssets = 0;
+		uint32_t ReleasedMirrors = 0;
+	};
+
 	struct StatsGetResult
 	{
 		float Fps = 0.0f;
@@ -198,6 +245,11 @@ namespace Engine {
 		// M61 (Docs/Decisions/0082-m61-weather.md decision 3J; ADR 0060's phase 11 ledger: after M60's photos): the play
 		// session's ParticleWorld contacts in its last Particles phase (SessionStatistics); 0 without a session.
 		uint32_t ParticleCollisions = 0;
+		// M65 (Docs/Decisions/0087-m65-island-streaming.md decision 3H; phase 12's ledger: after particleCollisions, and so after
+		// M64's view field on the merged tree): the structure's counters and the island streaming's; zeros without a session,
+		// but for the host's prefetch and released mirrors.
+		StatsStructure Structure{};
+		StatsSubSceneStreaming SubSceneStreaming{};
 	};
 
 	// Owned diagnostic copy of one displayed renderer's history, preserving both CPU and delayed GPU identities.

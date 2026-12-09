@@ -9,7 +9,6 @@
 #include "Engine/AssetPipeline/AssetHotReloader.h"
 #include "Engine/AssetPipeline/IAssetImporter.h"
 #include "Engine/AssetPipeline/ImporterRegistry.h"
-#include "Engine/AssetPipeline/Private/DocumentAssetReferences.h"
 #include "Engine/Core/Assert.h"
 #include "Engine/Core/EventLog.h"
 #include "Engine/Core/Hash.h"
@@ -22,6 +21,7 @@
 #include "Engine/Core/VirtualFileSystem.h"
 #include "Engine/Reflection/StructInfo.h"
 #include "Engine/Reflection/TypeRegistry.h"
+#include "Engine/Scene/DocumentAssetReferences.h"
 
 #include <nlohmann/json.hpp>
 
@@ -52,6 +52,9 @@ namespace Engine {
 			uint64_t ContentHash = 0;
 			// M53 (Docs/Decisions/0072-m53-fonts-from-text.md decision 3I): the cooked artifact's size in bytes (GetCookedSize).
 			uint64_t CookedBytes = 0;
+			// M65 (Docs/Decisions/0087-m65-island-streaming.md decision 3G): Value was released (Release); ContentHash and
+			// CookedBytes are the released artifact's, which a publication of equal bytes restores without a new version.
+			bool Released = false;
 		};
 
 		// The last import attempt of one source, the inputs it was based on and what it produced.
@@ -1318,6 +1321,13 @@ namespace Engine {
 				Self->ClearDiagnostics(artifact.Handle, ImportDiagnosticCodes);
 				if (loaded.Value != nullptr && loaded.ContentHash == hash)
 					continue;
+				// M65: the load after a release restores equal bytes at the version they had.
+				if (loaded.Released && loaded.ContentHash == hash)
+				{
+					loaded.Value = output.Decoded[index];
+					loaded.Released = false;
+					continue;
+				}
 				loaded = { .Value = output.Decoded[index], .ContentHash = hash, .CookedBytes = artifact.Cooked.size() };
 				Self->BumpVersion(artifact.Handle);
 				changed = true;
@@ -2373,7 +2383,7 @@ namespace Engine {
 		// the script at run time like any other: it is neither reached nor followed, so the answer never depends on which
 		// scenes this session has imported.
 		std::set<AssetHandle> reached;
-		std::vector<AssetHandle> pending = Utils::CollectDocumentAssetReferences(document, *m_State->Specification.Registry, schemas);
+		std::vector<AssetHandle> pending = CollectDocumentAssetReferences(document, *m_State->Specification.Registry, schemas);
 		while (!pending.empty())
 		{
 			const AssetHandle handle = pending.back();
@@ -2401,6 +2411,68 @@ namespace Engine {
 			if (m_State->OutstandingTasks > 0)
 				static_cast<void>(m_State->Specification.MainThread->Drain());
 		} while (m_State->OutstandingTasks > 0);
+	}
+
+	Status EditorAssetManager::Release(AssetHandle handle)
+	{
+		if (!handle.IsValid())
+			return MakeError(ErrorCode::InvalidArgument, "cannot release the null asset handle");
+		if (IsBuiltinAssetHandle(handle) || m_State->FindBuiltin(handle) != nullptr)
+			return MakeError(ErrorCode::InvalidArgument, "asset {} ('{}') is an engine built-in, which is never released", handle.ToString(), GetReferencePath(handle));
+		const std::optional<AssetRegistry::Location> location = m_State->Registry.Locate(handle);
+		if (!location.has_value())
+		{
+			if (const AssetRecord* record = m_State->Registry.Find(handle))
+			{
+				return MakeError(ErrorCode::InvalidArgument, "{} ('{}') is a dependency file of {}, which is never loaded or released on its own", handle.ToString(),
+					Utils::RelativeText(record->SourcePath), record->Metadata.Owner.ToString());
+			}
+			return MakeError(ErrorCode::NotFound, "no asset has handle {}", handle.ToString());
+		}
+		if (m_State->DryRun.has_value())
+			return MakeError(ErrorCode::InvalidState, "asset {} ('{}') cannot be released during a dry run", handle.ToString(), GetReferencePath(handle));
+		const AssetHandle source = location->Record->Metadata.Handle;
+		if (m_State->InFlight.contains(source))
+			return MakeError(ErrorCode::InvalidState, "asset {} ('{}') is loading: a running load is never released", handle.ToString(), GetReferencePath(handle));
+		const auto loaded = m_State->Loaded.find(handle);
+		if (loaded == m_State->Loaded.end() || loaded->second.Value == nullptr)
+			return {};
+		if (const auto import = m_State->Imports.find(source); import != m_State->Imports.end() && import->second.Failure.has_value())
+		{
+			return MakeError(ErrorCode::InvalidState, "asset {} ('{}') is kept: its source's last import failed, so nothing could load it again",
+				handle.ToString(), GetReferencePath(handle));
+		}
+		loaded->second.Value = nullptr;
+		loaded->second.Released = true;
+		MarkReleased(handle);
+		return {};
+	}
+
+	void EditorAssetManager::WaitFor(std::span<const AssetHandle> handles)
+	{
+		ENGINE_CORE_ASSERT(m_State->Specification.MainThread->IsMainThread(), "EditorAssetManager::WaitFor runs on the main thread");
+		const auto isLoading = [this, handles]()
+		{
+			return std::ranges::any_of(handles, [this](AssetHandle handle)
+			{
+				return GetState(handle) == AssetState::Loading;
+			});
+		};
+		// What is posted already first (a caller that waited for its loads' jobs finds their publications there), then rounds
+		// as WaitIdle's, until a round publishes nothing (an import whose job was cancelled posts nothing).
+		// Unobserved (the W65.2 review's finding 1): a session counts its island's loads at the activation.
+		BeginUnobserved();
+		bool waited = false;
+		while (isLoading() && m_State->OutstandingTasks > 0)
+		{
+			if (waited)
+				m_State->Specification.Jobs->WaitIdle();
+			const uint32_t ran = m_State->Specification.MainThread->Drain();
+			if (waited && ran == 0)
+				break;
+			waited = true;
+		}
+		EndUnobserved();
 	}
 
 	Result<AssetRefreshReport> EditorAssetManager::OpenProject(const AssetProjectSpecification& project)

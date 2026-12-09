@@ -922,6 +922,12 @@ namespace Engine {
 	{
 		return m_State->Vm != nullptr ? Detail::SandboxAccess::GetGeneration(*m_State->Vm) : 0;
 	}
+
+	ScriptLookupStats ScriptEngine::GetLookupStats() const
+	{
+		return ScriptLookupStats{ .Rebuilds = m_State->Lookup.Rebuilds, .Updates = m_State->Lookup.Updates };
+	}
+
 	ScriptMemoryState ScriptEngine::GetMemoryState() const
 	{
 		return m_State->Vm != nullptr ? m_State->Vm->GetMemoryState() : ScriptMemoryState{};

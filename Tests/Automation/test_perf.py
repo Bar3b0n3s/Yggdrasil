@@ -819,6 +819,51 @@ class PerfTests(unittest.TestCase):
         self.assertNotIn(Perf.SUB_SCENES_UNLOAD_METRIC, perf.BUDGETS)
         self.assertEqual(Perf.CAPTURE_PARTS[7], "subScenes")
 
+    def test_the_sub_scenes_part_measures_a_400m_terrain_islands_activation_and_preparation(self) -> None:
+        # M65 (Docs/Decisions/0087-m65-island-streaming.md decision 3J): the terrain island is 150 entities under
+        # its Static root, a 400 m terrain of the 1,025-sample heightmap 40 m high (M64's 400 m island's parameters)
+        # with its collider and a Foliage of two collider layers, 30 static non-convex mesh colliders and 10 scripted
+        # entities; the world's anchor names it with ActivationDelayTicks 30, its cycler loading every 64 ticks and
+        # unloading 48 after; the activation's budget is 8 ms, after the budget before it, and the preparation's metric
+        # has none.
+        island = Perf.sub_scenes_terrain_island_ops()
+        self.assertEqual(len(island), 150)
+        self.assertTrue(all(op["params"].get("parent") == "/IslandRoot" for op in island[1:]))
+        terrain = island[1]["params"]["components"]
+        self.assertEqual(terrain["Terrain"]["Size"], [400.0, 400.0])
+        self.assertEqual(terrain["Terrain"]["HeightScale"], 40.0)
+        self.assertIn("TerrainCollider", terrain)
+        self.assertEqual([layer["Collider"] for layer in terrain["Foliage"]["Layers"]], ["Capsule", "Mesh"])
+        mesh_colliders = [op["params"]["components"].get("MeshCollider") for op in island]
+        self.assertEqual(sum(1 for collider in mesh_colliders if collider and collider.get("Convex") is False), 30)
+        self.assertEqual(sum(1 for op in island if "Script" in op["params"]["components"]), 10)
+        self.assertEqual(Perf.TERRAIN_RESOLUTION, 1025)
+        world = Perf.sub_scenes_world_ops(Perf.SUB_SCENES_TERRAIN_ISLAND, 30, Perf.SUB_SCENES_TERRAIN_CYCLER)
+        anchor = next(op["params"] for op in world if op["params"]["name"] == "Island")
+        self.assertEqual(anchor["components"]["SubScene"], {"Scene": Perf.SUB_SCENES_TERRAIN_ISLAND,
+                                                            "ActivationDelayTicks": 30})
+        self.assertEqual(anchor["components"]["Script"]["Scripts"][0]["Script"], Perf.SUB_SCENES_TERRAIN_CYCLER)
+        self.assertIn("% 64", Perf.SUB_SCENES_TERRAIN_CYCLER_SOURCE)
+        self.assertEqual(perf.BUDGETS[Perf.SUB_SCENES_TERRAIN_ACTIVATE_METRIC], 8.0)
+        self.assertNotIn(Perf.SUB_SCENES_TERRAIN_PREPARE_METRIC, perf.BUDGETS)
+        budgets = list(perf.BUDGETS)
+        self.assertEqual(budgets[budgets.index(Perf.WEATHER_WORLD_METRIC) + 1], Perf.SUB_SCENES_TERRAIN_ACTIVATE_METRIC)
+
+    def test_a_preparation_lasts_from_its_start_to_the_end_of_its_shapes_job(self) -> None:
+        # M65 (decision 3J): subScenes/PrepareTerrain/ms is each SubScenes::Prepare zone's start to the end of the first
+        # PhysicsComposition::PrepareShapes zone after it on any thread (its last stage, on a worker), before the next
+        # start; a start without one counts nothing. Durations in us.
+        def zone(name: str, ts: float, dur: float, tid: int = 1) -> dict[str, Any]:
+            return {"ph": "X", "name": name, "ts": ts, "dur": dur, "tid": tid}
+
+        events = [
+            zone("SubScenes::Prepare", 1000, 50), zone("PhysicsComposition::PrepareShapes", 30000, 4000, tid=7),
+            zone("PhysicsComposition::PrepareShapes", 90000, 1000, tid=8),
+            zone("SubScenes::Prepare", 100000, 50), zone("SubScenes::Prepare", 200000, 40),
+            zone("PhysicsComposition::PrepareShapes", 230000, 2500, tid=9),
+        ]
+        self.assertEqual(Perf.preparation_milliseconds(events), [33.0, 32.5])
+
     def test_a_sub_scene_tick_is_its_fixed_step_and_frame_phase_with_each_rows_own_time(self) -> None:
         # M50: a tick whose fixed step holds a placement is that step plus the frame phase after it on its thread; each
         # part's and row's zones inside either are summed without the canonical copies nested in them (those count as
@@ -851,7 +896,7 @@ class PerfTests(unittest.TestCase):
         self.assertAlmostEqual(tick["ScriptEngine::RebuildSceneLookup"], 0.25)
         self.assertAlmostEqual(tick["PhysicsSystem::Compose"], 0.6)
         self.assertAlmostEqual(tick["RenderStaticCache::CheckOrder"], 0.2)
-        self.assertAlmostEqual(tick["PhysicsSystem::RecordHierarchy"], 0.0)
+        self.assertAlmostEqual(tick["PhysicsSystem::ComposeUnits"], 0.0)
         self.assertAlmostEqual(tick["SubScenes::Place"], 0.9)
         self.assertAlmostEqual(tick["SubScenes::Prepare"], 0.0)
         self.assertAlmostEqual(tick["PlaySession::SubScenes"], 1.0)

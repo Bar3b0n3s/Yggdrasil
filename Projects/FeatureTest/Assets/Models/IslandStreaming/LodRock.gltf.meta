@@ -1,0 +1,49 @@
+{
+	"Format": "AssetMeta",
+	"Version": 1,
+	"Handle": "ae32a2fb1981d3d1",
+	"Type": "Prefab",
+	"Importer": "Gltf",
+	"ImporterVersion": 6,
+	"Settings": {
+		"Scale": 1,
+		"GenerateMissingTangents": true,
+		"ImportMaterials": true,
+		"MergeMeshes": false,
+		"AnimationEvents": [],
+		"Lods": "None",
+		"LodScreenSizes": [0.5, 0.25, 0.125, 0.0625],
+		"LodTriangleRatios": [0.5, 0.25, 0.125, 0.0625],
+		"LodMaxError": 0.05,
+		"Wind": {
+			"Enabled": false,
+			"Bend": 0.1,
+			"Branch": 0.1,
+			"Flutter": 0.02,
+			"Stiffness": 0.5
+		},
+		"CullDistance": 0
+	},
+	"SubAssets": [
+		{
+			"Key": "material:0:Stone",
+			"Handle": "f229728f4c3776e8",
+			"Type": "Material"
+		},
+		{
+			"Key": "mesh:0:Rock0",
+			"Handle": "f56994bd1e0b3fc1",
+			"Type": "Mesh"
+		},
+		{
+			"Key": "mesh:1:Rock1",
+			"Handle": "a75fa605ab476aec",
+			"Type": "Mesh"
+		},
+		{
+			"Key": "mesh:2:Rock2",
+			"Handle": "2ad5a0a28fb562a3",
+			"Type": "Mesh"
+		}
+	]
+}

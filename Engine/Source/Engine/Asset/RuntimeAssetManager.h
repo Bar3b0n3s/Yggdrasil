@@ -30,9 +30,10 @@ namespace Engine {
 	};
 
 	// Serves the cooked-asset entries of its paks by handle. Paks are added once at startup (Engine.pak, then Game.pak) and
-	// never change, so a loaded asset's version stays 1: there is no hot reload in an exported game (§14.4). An entry that
-	// fails its hash check or its loader is reported once as an asset diagnostic (AssetImportFailedCode) and the caller gets
-	// the error (GetOrPlaceholder: the placeholder). Main thread, as AssetManager; loads decode on jobs.
+	// never change, so a loaded asset's version stays 1, a release and its reload included: there is no hot reload in an
+	// exported game (§14.4). An entry that fails its hash check or its loader is reported once as an asset diagnostic
+	// (AssetImportFailedCode) and the caller gets the error (GetOrPlaceholder: the placeholder). Main thread, as
+	// AssetManager; loads decode on jobs.
 	class RuntimeAssetManager final : public AssetManager
 	{
 	public:
@@ -55,6 +56,11 @@ namespace Engine {
 		[[nodiscard]] std::optional<AssetHandle> Resolve(std::string_view reference) const override;
 		[[nodiscard]] std::string GetReferencePath(AssetHandle handle) const override;
 		void WaitIdle() override;
+		// M65: drains the main-thread queue until none of `handles` is Loading; a round that publishes none of them waits for
+		// the job system first, and a load that its cancelled job never publishes ends the wait as WaitIdle's does.
+		void WaitFor(std::span<const AssetHandle> handles) override;
+		// M65: a loaded pak entry's slot returns to Unloaded, its version kept (AssetManager::Release).
+		[[nodiscard]] Status Release(AssetHandle handle) override;
 		// The XXH64 its pak's TOC records for the entry of `handle`, the hash of the cooked artifact the entry holds, which the
 		// editor's cache entry of the same artifact shares (Docs/Decisions/0030-m19-contract.md decision 2); nothing is read.
 		// Errors: InvalidArgument for the null handle and a procedural built-in (no artifact); NotFound for a handle no pak

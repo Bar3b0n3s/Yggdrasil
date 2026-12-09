@@ -1164,6 +1164,131 @@ namespace Engine {
 			CHECK(counts.Get("project://Assets/A.leaf") == 1);
 		}
 
+		// M65 (Docs/Decisions/0087-m65-island-streaming.md decision 3D, the activation tick's wait): WaitFor drains the
+		// main-thread queue while a named import is in flight, and asks nothing of it once the named loads are published.
+		TEST_CASE("EditorAssetManager: WaitFor drains the main-thread queue while a named load is Loading")
+		{
+			ImportCounts counts;
+			Test::AssetTestFixture fixture;
+			RegisterTestImporters(fixture, counts);
+			fixture.WriteProjectText("Assets/A.leaf", MakeLeafText(4));
+			fixture.WriteProjectText("Assets/B.leaf", MakeLeafText(5));
+			fixture.OpenProject(false);
+			const AssetHandle first = fixture.GetManager().Resolve("Assets/A.leaf").value_or(AssetHandle());
+			const AssetHandle second = fixture.GetManager().Resolve("Assets/B.leaf").value_or(AssetHandle());
+
+			JobHandle<AssetRef<Asset>> a = fixture.GetManager().LoadAsync(first);
+			REQUIRE(fixture.GetManager().GetState(first) == AssetState::Loading);
+			fixture.GetManager().WaitFor(std::array{ first });
+			CHECK(fixture.GetManager().GetState(first) == AssetState::Loaded);
+			CHECK(fixture.GetManager().GetVersion(first) == 1);
+			JobHandle<AssetRef<Asset>> b = fixture.GetManager().LoadAsync(second);
+			fixture.GetManager().WaitFor(std::array{ first });
+			CHECK(fixture.GetManager().GetState(second) == AssetState::Loading);
+			fixture.GetManager().WaitFor(std::array{ first, second });
+			CHECK(fixture.GetManager().GetState(second) == AssetState::Loaded);
+			CHECK(a.Take().has_value());
+			CHECK(b.Take().has_value());
+		}
+
+		// M65 (Docs/Decisions/0087-m65-island-streaming.md decision 3G; the editor's half, RuntimeAssetManagerTests.cpp holds
+		// the Runtime's): a released asset is Unloaded with its version kept, its next load (Load, then LoadAsync) restores
+		// equal cooked bytes at that version without a new one, and cooked bytes that changed meanwhile publish a new version.
+		// A dependency file, a built-in, an unknown handle, a running load, a loaded asset whose source is importing again, a
+		// dry run and an asset whose source's last import failed are refused.
+		TEST_CASE("AssetManager: a released asset is Unloaded, and its next load gives the same data at the same version")
+		{
+			ImportCounts counts;
+			Test::AssetTestFixture fixture;
+			RegisterTestImporters(fixture, counts);
+			fixture.WriteProjectText("Assets/A.leaf", MakeLeafText(4));
+			fixture.WriteProjectText("Assets/B.leaf", MakeLeafText(5));
+			fixture.WriteProjectText("Assets/Data.bin", "data");
+			const AssetHandle dependency(0x3000000000000002ull);
+			fixture.WriteProjectText("Assets/Data.bin.meta", SerializeAssetMetadata(MakeDependencyMetadata(dependency, AssetHandle(0x3000000000000001ull))));
+			fixture.OpenProject(false);
+			EditorAssetManager& manager = fixture.GetManager();
+			const AssetHandle leaf = manager.Resolve("Assets/A.leaf").value_or(AssetHandle());
+			const AssetHandle other = manager.Resolve("Assets/B.leaf").value_or(AssetHandle());
+			const Result<AssetRef<Asset>> first = manager.Load(leaf);
+			REQUIRE(first.has_value());
+			REQUIRE(manager.GetVersion(leaf) == 1);
+
+			const uint64_t revision = manager.GetVersionRevision();
+			REQUIRE(manager.Release(leaf).has_value());
+			CHECK(manager.GetState(leaf) == AssetState::Unloaded);
+			CHECK(manager.GetVersion(leaf) == 1);
+			CHECK(manager.GetVersionRevision() > revision);
+			CHECK(manager.FindPublished(leaf) == nullptr);
+			CHECK(ReadLeafValue(*first) == 4);        // a reference handed out before stays valid
+			CHECK(manager.Release(leaf).has_value()); // Unloaded: nothing to do
+
+			const Result<AssetRef<Asset>> again = manager.Load(leaf);
+			REQUIRE(again.has_value());
+			CHECK(manager.GetState(leaf) == AssetState::Loaded);
+			CHECK(manager.GetVersion(leaf) == 1);
+			CHECK(ReadLeafValue(*again) == 4);
+
+			REQUIRE(manager.Release(leaf).has_value());
+			JobHandle<AssetRef<Asset>> async = manager.LoadAsync(leaf);
+			REQUIRE(manager.GetState(leaf) == AssetState::Loading);
+			const Status running = manager.Release(leaf);
+			REQUIRE_FALSE(running.has_value());
+			CHECK(running.error().GetCode() == ErrorCode::InvalidState);
+			manager.WaitFor(std::array{ leaf });
+			const Result<AssetRef<Asset>> published = async.Take();
+			REQUIRE(published.has_value());
+			CHECK(ReadLeafValue(*published) == 4);
+			CHECK(manager.GetVersion(leaf) == 1);
+
+			// Changed bytes after a release are a new version, as a hot reload's.
+			REQUIRE(manager.Release(leaf).has_value());
+			fixture.WriteProjectText("Assets/A.leaf", MakeLeafText(9));
+			REQUIRE(manager.Refresh().has_value());
+			manager.WaitIdle();
+			const Result<AssetRef<Asset>> changed = manager.Load(leaf);
+			REQUIRE(changed.has_value());
+			CHECK(ReadLeafValue(*changed) == 9);
+			CHECK(manager.GetVersion(leaf) == 2);
+
+			const auto refused = [&manager](AssetHandle handle)
+			{
+				const Status status = manager.Release(handle);
+				return status.has_value() ? ErrorCode::Unknown : status.error().GetCode();
+			};
+			CHECK(refused(AssetHandle()) == ErrorCode::InvalidArgument);
+			CHECK(refused(BuiltinAssetHandles::CubeMesh) == ErrorCode::InvalidArgument);
+			CHECK(refused(dependency) == ErrorCode::InvalidArgument);
+			CHECK(refused(AssetHandle(0x0123456789abcdefULL)) == ErrorCode::NotFound);
+			REQUIRE(manager.Load(other).has_value());
+			manager.BeginDryRun();
+			CHECK(refused(other) == ErrorCode::InvalidState);
+			manager.EndDryRun();
+			CHECK(manager.GetState(other) == AssetState::Loaded);
+
+			// The W65.3 review's finding 2b: a loaded asset whose source imports again (a reimport in flight, as a hot reload's
+			// or a sibling artifact's load starts one) is refused for now, InvalidState, and released once the import published.
+			JobHandle<AssetImportOutcome> reimport = manager.ReimportAsync(other);
+			CHECK(manager.GetState(other) == AssetState::Loaded);
+			CHECK(refused(other) == ErrorCode::InvalidState);
+			manager.WaitIdle();
+			CHECK(reimport.Take().has_value());
+			CHECK(manager.Release(other).has_value());
+
+			// Finding 3e: after its source's last import failed, the published artifact is the last good one, which nothing
+			// could load again: kept, InvalidState.
+			REQUIRE(manager.Load(other).has_value());
+			{
+				Test::ExpectLog failure(LogLevel::Error, "Assets/B.leaf");
+				fixture.WriteProjectText("Assets/B.leaf", "not a leaf");
+				REQUIRE(manager.Refresh().has_value());
+				manager.WaitIdle();
+				static_cast<void>(manager.Load(other));
+			}
+			CHECK(manager.GetState(other) == AssetState::Loaded);
+			CHECK(refused(other) == ErrorCode::InvalidState);
+		}
+
 		// ADR 0022 decision 5: a LoadAsync publication is observed when the main thread publishes it; scans and other
 		// imports that no LoadAsync requested are not loads and are never observed.
 		TEST_CASE("EditorAssetManager: the load observer sees a LoadAsync publication when the main thread publishes it")

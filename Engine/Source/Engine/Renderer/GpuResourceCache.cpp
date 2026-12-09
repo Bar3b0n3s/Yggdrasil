@@ -33,11 +33,13 @@
 #include <bit>
 #include <compare>
 #include <cstring>
+#include <deque>
 #include <format>
 #include <limits>
 #include <map>
 #include <optional>
 #include <ranges>
+#include <set>
 #include <span>
 #include <string>
 #include <string_view>
@@ -104,7 +106,19 @@ namespace Engine {
 			DefaultAttributeStream* DefaultAttributes = nullptr;
 			// M46 (decision 3L): the cache's shared default wind stream (MeshVertexWind zeros), grown the same way.
 			DefaultAttributeStream* DefaultWind = nullptr;
+			// M65 (Docs/Decisions/0087-m65-island-streaming.md decision 3F): the assets the prefetch queue holds, and the late
+			// uploads, which a Get's upload of one of them counts (and takes it out of the queue).
+			std::set<AssetHandle>* Prefetching = nullptr;
+			size_t* LateUploads = nullptr;
 		};
+
+		// M65 (decision 3F): a Get's upload of `handle` while it is queued for the prefetch is late: counted, and the queue's
+		// item passes by.
+		void NoteLateUpload(const UploadContext& context, AssetHandle handle)
+		{
+			if (context.Prefetching != nullptr && context.Prefetching->erase(handle) > 0)
+				++*context.LateUploads;
+		}
 
 		// M43 (Docs/Decisions/0061-m43-static-scenery.md decision 3): one held static cell's range of the static record buffer:
 		// the cell, held so its object (the range's key) is never another cell's, its record count, and whether an
@@ -637,6 +651,18 @@ namespace Engine {
 			using Mirror = GpuMesh;
 			static constexpr std::string_view Kind = "mesh";
 
+			// M65 (decision 3F): the bytes of the CPU data an upload copies: every level's vertices, attribute, skin, morph and
+			// wind streams and indices.
+			[[nodiscard]] static uint64_t GetUploadBytes(const MeshData& mesh)
+			{
+				uint64_t bytes = std::span(mesh.Vertices).size_bytes() + std::span(mesh.Attributes).size_bytes() + std::span(mesh.Skin).size_bytes()
+					+ std::span(mesh.Indices).size_bytes() + std::span(mesh.Wind).size_bytes() + std::span(mesh.LodVertices).size_bytes()
+					+ std::span(mesh.LodAttributes).size_bytes() + std::span(mesh.LodWind).size_bytes() + std::span(mesh.LodIndices).size_bytes();
+				for (const MeshMorphTarget& target : mesh.MorphTargets)
+					bytes += std::span(target.Deltas).size_bytes();
+				return bytes;
+			}
+
 			[[nodiscard]] static bool HasGpuObjects(const GpuMesh& mirror)
 			{
 				return mirror.VertexBuffer != nullptr && mirror.AttributeBuffer != nullptr && mirror.IndexBuffer != nullptr && mirror.WindBuffer != nullptr;
@@ -826,6 +852,9 @@ namespace Engine {
 			using Mirror = GpuTexture;
 			static constexpr std::string_view Kind = "texture";
 
+			// M65 (decision 3F): the bytes of every level's texels.
+			[[nodiscard]] static uint64_t GetUploadBytes(const TextureData& texture) { return texture.Pixels.size(); }
+
 			[[nodiscard]] static bool HasGpuObjects(const GpuTexture& mirror) { return mirror.Texture != nullptr; }
 
 			[[nodiscard]] static Result<GpuTexture> Upload(const UploadContext& context, const TextureData& texture, const std::string& name)
@@ -908,12 +937,40 @@ namespace Engine {
 
 			// M18 (C18.4): GpuResourceCache::TrimUnused for this table (IsTrimmable); the use flags of CollectStale's period
 			// stay as they are.
-			void TrimUnused(const AssetManager& assets)
+			size_t TrimUnused(const AssetManager& assets)
 			{
-				std::erase_if(m_Entries, [&assets](const auto& item)
+				return std::erase_if(m_Entries, [&assets](const auto& item)
 				{
 					return IsTrimmable(assets, item.first, item.second.Value.IsPlaceholder);
 				});
+			}
+
+			// M65 (decision 3F): whether the mirror of `handle` at its current version is resident.
+			[[nodiscard]] bool Contains(const AssetManager& assets, AssetHandle handle) const
+			{
+				return m_Entries.contains({ .Handle = handle, .Version = assets.GetVersion(handle) });
+			}
+
+			// M65 (decision 3F): the prefetch's upload of `handle` (Loaded): nothing when its mirror is resident or it is not of
+			// this type; else its upload, inserted only when it succeeded, so a failure leaves the table as it was (RetryAfterTrim
+			// tries again after its trim; the draw that needs it reports a failure as Get does). Returns the bytes it copied.
+			[[nodiscard]] Result<uint64_t> Prefetch(const UploadContext& context, AssetHandle handle)
+			{
+				AssetManager& assets = *context.Assets;
+				const MirrorKey key = { .Handle = handle, .Version = assets.GetVersion(handle) };
+				if (m_Entries.contains(key))
+					return uint64_t{ 0 };
+				const Result<AssetRef<Asset>> loaded = assets.Load(handle);
+				const AssetRef<Data> data = loaded.has_value() ? AssetCast<Data>(*loaded) : nullptr;
+				if (data == nullptr)
+					return uint64_t{ 0 };
+				ENGINE_TRY_ASSIGN(Mirror mirror, Traits::Upload(context, *data, Utils::GetAssetName(assets, handle)));
+				mirror.Version = key.Version;
+				Entry entry;
+				entry.Value = std::move(mirror);
+				entry.IsUsed = true;
+				m_Entries.insert_or_assign(key, std::move(entry));
+				return Traits::GetUploadBytes(*data);
 			}
 
 			void Clear() { m_Entries.clear(); }
@@ -958,6 +1015,8 @@ namespace Engine {
 
 				const AssetHandle placeholder = GetPlaceholderHandle(Data::StaticType);
 				const bool isPlaceholderAsset = handle == placeholder;
+				if (isDirect)
+					NoteLateUpload(context, handle);
 				Entry entry;
 				entry.IsUsed = true;
 				if (!isPlaceholderAsset && data == AssetCast<Data>(assets.GetPlaceholder(Data::StaticType)))
@@ -1181,6 +1240,12 @@ namespace Engine {
 		nvrhi::TextureHandle DecalEmissive{};
 		uint32_t DecalCapacity = 0;
 		std::vector<DecalLayerEntry> DecalLayers{};
+		// M65 (Docs/Decisions/0087-m65-island-streaming.md decision 3F): the prefetch queue in order (an item whose handle left
+		// Prefetching passes by), the handles it still holds, the bytes UploadPrefetched uploaded and the late uploads.
+		std::deque<AssetHandle> Prefetch{};
+		std::set<AssetHandle> Prefetching{};
+		uint64_t PrefetchUploadedBytes = 0;
+		size_t LateUploads = 0;
 
 		[[nodiscard]] UploadContext GetContext()
 		{
@@ -1189,8 +1254,18 @@ namespace Engine {
 				.UploadFailures = &UploadFailures,
 				.BlockPathLogged = &BlockPathLogged,
 				.DefaultAttributes = &DefaultAttributes,
-				.DefaultWind = &DefaultWind };
+				.DefaultWind = &DefaultWind,
+				.Prefetching = &Prefetching,
+				.LateUploads = &LateUploads };
 		}
+		// M65 (decision 3F): what UploadPrefetched does with `handle` now, with the bytes its upload would copy.
+		enum class PrefetchStep : uint8_t
+		{
+			Upload, // its asset (and a material's textures) are Loaded or Failed, and its mirror is not resident
+			Wait,   // its asset or one of a material's textures is Loading: a later frame
+			Drop    // resident, released, failed or gone: nothing to upload
+		};
+		[[nodiscard]] PrefetchStep GetPrefetchStep(AssetHandle handle, uint64_t& bytes);
 		// The texture mirror of `slot`, or of the built-in `fallback` when the slot is empty.
 		[[nodiscard]] const GpuTexture& ResolveSlot(const TypedAssetHandle<AssetType::Texture>& slot, AssetHandle fallback);
 		// Writes `entry`'s constants: MakeMaterialConstants of `material` with `flags`, into a new buffer, recording a failure
@@ -1423,6 +1498,8 @@ namespace Engine {
 			return entry.Value;
 		}
 
+		if (handle.IsValid())
+			NoteLateUpload(state.GetContext(), resolved);
 		MaterialEntry entry;
 		entry.IsUsed = true;
 		assignTextures(entry.Value);
@@ -1577,6 +1654,9 @@ namespace Engine {
 		m_State->ClearStaticRecords(); // M43
 		m_State->DefaultWind = {};
 		m_State->ClearDecalLayers(); // M59
+		// M65: the prefetch queue; the next frames' draws upload what they need.
+		m_State->Prefetch.clear();
+		m_State->Prefetching.clear();
 	}
 
 	void GpuResourceCache::ReleaseGpuObjects()
@@ -1591,40 +1671,14 @@ namespace Engine {
 	{
 		// Only what nothing current needs; the use flags of the host's CollectStale period, the material generation counter
 		// and UploadFailures stay, and the shared default attribute stream while a remaining mesh binds it
-		// (GpuResourceCache.h).
-		const AssetManager& assets = *m_State->Assets;
-		std::erase_if(m_State->Materials, [&assets](const auto& item)
-		{
-			return IsTrimmable(assets, item.first, item.second.Value.IsPlaceholder);
-		});
-		std::erase_if(m_State->Environments, [&assets](const auto& item)
-		{
-			return IsTrimmable(assets, item.first, false);
-		});
-		std::erase_if(m_State->IrradianceVolumes, [&assets](const auto& item)
-		{
-			return IsTrimmable(assets, item.first, false);
-		});
-		std::erase_if(m_State->Luts, [&assets](const auto& item)
-		{
-			return IsTrimmable(assets, item.first, false);
-		});
-		std::erase_if(m_State->Heightfields, [&assets](const auto& item)
-		{
-			return IsTrimmable(assets, item.first, false);
-		});
-		std::erase_if(m_State->Foliage, [&assets](const auto& item)
-		{
-			return IsTrimmable(assets, item.first, false);
-		});
+		// (GpuResourceCache.h): the mirrors of replaced versions and released assets (M65: CollectReleased's rule), then the
+		// rest below.
+		static_cast<void>(CollectReleased());
 		// M60: the presentation textures no draw used since the previous CollectStale; the next draw uploads one again.
 		std::erase_if(m_State->Presentation, [](const auto& item)
 		{
 			return !item.second.IsUsed;
 		});
-		m_State->Meshes.TrimUnused(assets);
-		m_State->Textures.TrimUnused(assets);
-		m_State->ReleaseUnboundDefaultAttributes();
 		// M43: the static records are rebuilt from their cells by the next acquisition, compacted, so the buffer goes with its
 		// free places; a command list recorded with it holds it until it completes.
 		m_State->ClearStaticRecords();
@@ -1632,6 +1686,175 @@ namespace Engine {
 		// creates and fills them again).
 		if (!m_State->IsAnyDecalLayerUsed())
 			m_State->ClearDecalLayers();
+	}
+
+	size_t GpuResourceCache::CollectReleased()
+	{
+		State& state = *m_State;
+		const AssetManager& assets = *state.Assets;
+		const auto trimmable = [&assets](const auto& item)
+		{
+			return IsTrimmable(assets, item.first, false);
+		};
+		size_t released = std::erase_if(state.Materials, [&assets](const auto& item)
+		{
+			return IsTrimmable(assets, item.first, item.second.Value.IsPlaceholder);
+		});
+		released += std::erase_if(state.Environments, trimmable);
+		released += std::erase_if(state.IrradianceVolumes, trimmable);
+		released += std::erase_if(state.Luts, trimmable);
+		released += std::erase_if(state.Heightfields, trimmable);
+		released += std::erase_if(state.Foliage, trimmable);
+		released += state.Meshes.TrimUnused(assets);
+		released += state.Textures.TrimUnused(assets);
+		state.ReleaseUnboundDefaultAttributes();
+		return released;
+	}
+
+	void GpuResourceCache::QueuePrefetch(std::span<const AssetHandle> handles)
+	{
+		State& state = *m_State;
+		for (const AssetHandle handle : handles)
+		{
+			const AssetType type = state.Assets->GetAssetType(handle);
+			if (type != AssetType::Mesh && type != AssetType::Texture && type != AssetType::Material)
+				continue;
+			if (state.Prefetching.insert(handle).second)
+				state.Prefetch.push_back(handle);
+		}
+	}
+
+	GpuResourceCache::State::PrefetchStep GpuResourceCache::State::GetPrefetchStep(AssetHandle handle, uint64_t& bytes)
+	{
+		bytes = 0;
+		const AssetState asset = Assets->GetState(handle);
+		if (asset == AssetState::Loading)
+			return PrefetchStep::Wait;
+		if (asset != AssetState::Loaded)
+			return PrefetchStep::Drop;
+		// Loaded: Load gives what the manager holds, without loading.
+		const AssetRef<Asset> loaded = Assets->Load(handle).value_or(nullptr);
+		if (const AssetRef<MeshData> mesh = AssetCast<MeshData>(loaded))
+		{
+			if (Meshes.Contains(*Assets, handle))
+				return PrefetchStep::Drop;
+			bytes = MeshTraits::GetUploadBytes(*mesh);
+			return PrefetchStep::Upload;
+		}
+		if (const AssetRef<TextureData> texture = AssetCast<TextureData>(loaded))
+		{
+			if (Textures.Contains(*Assets, handle))
+				return PrefetchStep::Drop;
+			bytes = TextureTraits::GetUploadBytes(*texture);
+			return PrefetchStep::Upload;
+		}
+		const AssetRef<MaterialData> material = AssetCast<MaterialData>(loaded);
+		if (material == nullptr || Materials.contains({ .Handle = handle, .Version = Assets->GetVersion(handle) }))
+			return PrefetchStep::Drop;
+		bytes = sizeof(MaterialConstants);
+		for (const TypedAssetHandle<AssetType::Texture>* slot : { &material->BaseColorMap, &material->MetallicRoughnessMap, &material->NormalMap,
+				 &material->OcclusionMap, &material->EmissiveMap })
+		{
+			if (!slot->IsValid())
+				continue;
+			// A texture still loading waits; one nobody loaded is left to the draw (the prefetch never loads).
+			const AssetState slotState = Assets->GetState(slot->GetHandle());
+			if (slotState == AssetState::Loading)
+				return PrefetchStep::Wait;
+			if (slotState == AssetState::Unloaded)
+				return PrefetchStep::Drop;
+			if (slotState != AssetState::Loaded || Textures.Contains(*Assets, slot->GetHandle()))
+				continue;
+			if (const AssetRef<TextureData> texture = AssetCast<TextureData>(Assets->Load(slot->GetHandle()).value_or(nullptr)))
+				bytes += TextureTraits::GetUploadBytes(*texture);
+		}
+		return PrefetchStep::Upload;
+	}
+
+	uint64_t GpuResourceCache::UploadPrefetched(uint64_t budgetBytes)
+	{
+		State& state = *m_State;
+		// One item's upload: a mesh or texture mirror, or a material's textures then its mirror (GetMaterial).
+		const auto prefetch = [this, &state](AssetHandle handle) -> Result<uint64_t>
+		{
+			const UploadContext context = state.GetContext();
+			switch (state.Assets->GetAssetType(handle))
+			{
+				case AssetType::Mesh:    return state.Meshes.Prefetch(context, handle);
+				case AssetType::Texture: return state.Textures.Prefetch(context, handle);
+				case AssetType::Material:
+				{
+					const AssetRef<MaterialData> material = AssetCast<MaterialData>(state.Assets->Load(handle).value_or(nullptr));
+					if (material == nullptr)
+						return uint64_t{ 0 };
+					uint64_t bytes = sizeof(MaterialConstants);
+					for (const TypedAssetHandle<AssetType::Texture>* slot : { &material->BaseColorMap, &material->MetallicRoughnessMap, &material->NormalMap,
+							 &material->OcclusionMap, &material->EmissiveMap })
+					{
+						if (!slot->IsValid())
+							continue;
+						state.Prefetching.erase(slot->GetHandle());
+						ENGINE_TRY_ASSIGN(const uint64_t copied, state.Textures.Prefetch(context, slot->GetHandle()));
+						bytes += copied;
+					}
+					static_cast<void>(GetMaterial(handle));
+					return bytes;
+				}
+				default: return uint64_t{ 0 };
+			}
+		};
+
+		uint64_t uploaded = 0;
+		bool any = false;
+		std::vector<AssetHandle> waiting;
+		while (!state.Prefetch.empty())
+		{
+			const AssetHandle handle = state.Prefetch.front();
+			// Uploaded by a draw meanwhile (a late upload), or dropped.
+			if (!state.Prefetching.contains(handle))
+			{
+				state.Prefetch.pop_front();
+				continue;
+			}
+			uint64_t bytes = 0;
+			const State::PrefetchStep step = state.GetPrefetchStep(handle, bytes);
+			if (step == State::PrefetchStep::Wait)
+			{
+				waiting.push_back(handle);
+				state.Prefetch.pop_front();
+				continue;
+			}
+			if (step == State::PrefetchStep::Drop)
+			{
+				state.Prefetching.erase(handle);
+				state.Prefetch.pop_front();
+				continue;
+			}
+			// At least one mirror a frame, then while the budget holds.
+			if (any && uploaded + bytes > budgetBytes)
+				break;
+			state.Prefetch.pop_front();
+			state.Prefetching.erase(handle);
+			uint64_t copied = 0;
+			const Status status = RetryAfterTrim(*state.Device, "the streaming prefetch", [&prefetch, handle, &copied]() -> Status
+			{
+				ENGINE_TRY_ASSIGN(copied, prefetch(handle));
+				return {};
+			});
+			if (!status)
+			{
+				// Left to the draw that needs it, which uploads it (or reports its failure) as before.
+				if (!state.Device->IsLost())
+					ENGINE_CORE_WARN("The streaming prefetch leaves '{}' to its first draw: {}", Utils::GetAssetName(*state.Assets, handle), status.error());
+				break;
+			}
+			uploaded += copied;
+			any = true;
+		}
+		// The items still loading keep their places, ahead of the rest.
+		state.Prefetch.insert(state.Prefetch.begin(), waiting.begin(), waiting.end());
+		state.PrefetchUploadedBytes += uploaded;
+		return uploaded;
 	}
 
 	GpuResourceCacheStats GpuResourceCache::GetStats() const
@@ -1650,6 +1873,9 @@ namespace Engine {
 			.StaticRecordCapacity = m_State->StaticCapacity,
 			.FoliageCount = m_State->Foliage.size(),
 			.PresentationTextureCount = m_State->Presentation.size(),
+			.PrefetchQueued = m_State->Prefetching.size(),
+			.PrefetchUploadedBytes = m_State->PrefetchUploadedBytes,
+			.LateUploads = m_State->LateUploads,
 		};
 	}
 

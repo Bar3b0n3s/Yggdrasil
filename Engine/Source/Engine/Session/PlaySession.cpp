@@ -61,6 +61,7 @@
 #include <array>
 #include <cmath>
 #include <format>
+#include <functional>
 #include <limits>
 #include <optional>
 #include <string>
@@ -103,6 +104,28 @@ namespace Engine {
 			ScopedFlag& operator=(const ScopedFlag&) = delete;
 		private:
 			bool& m_Flag; // a documented back-reference to the state's flag, which outlives the scope
+		};
+
+		// M65 (Docs/Decisions/0087-m65-island-streaming.md decision 3D): applies, when its scope ends, the MarkModified that the
+		// fixed step deferred (`pending`), after the step's own flags are cleared, on every exit path.
+		class DeferredModification
+		{
+		public:
+			DeferredModification(PlaySession& session, bool& pending)
+				: m_Session(session), m_Pending(pending)
+			{
+			}
+			~DeferredModification()
+			{
+				if (std::exchange(m_Pending, false))
+					m_Session.MarkModified();
+			}
+
+			DeferredModification(const DeferredModification&) = delete;
+			DeferredModification& operator=(const DeferredModification&) = delete;
+		private:
+			PlaySession& m_Session; // documented back-references to the session and its state's flag, which outlive the scope
+			bool& m_Pending;
 		};
 
 	}
@@ -392,6 +415,7 @@ namespace Engine {
 		const TypeRegistry* Registry = nullptr;
 		AssetManager* Assets = nullptr;
 		IPlaySessionObserver* Observer = nullptr;
+		JobSystem* Jobs = nullptr; // M65: the island preparations' jobs (null: inline)
 		PlayMode Mode = PlayMode::Play;
 		uint64_t Seed = 0;
 		uint64_t Serial = 0;
@@ -420,6 +444,10 @@ namespace Engine {
 		Scope<SubSceneSystem> PendingSubScenes{};
 		std::vector<SubSceneEvent> SubSceneEvents{};
 		std::vector<SubSceneEvent> PendingSubSceneEvents{};
+		// M65 (Docs/Decisions/0087-m65-island-streaming.md decision 3G): the assets ReleaseStreamedAssets released, and an island
+		// unloaded since its last call (the shape cache prunes then).
+		uint64_t ReleasedAssets = 0;
+		bool ShapesUnloaded = false;
 		// M60 (Docs/Decisions/0081-m60-photo-mode.md decision 3B): the session's photo album, kept across scene transitions,
 		// and the presentation images it resolved for the last view extracted (the game view's or ExtractView's), which the
 		// extraction request borrows.
@@ -459,6 +487,9 @@ namespace Engine {
 		double TimeScale = 1.0;
 		bool Stepping = false;
 		bool Modified = false;
+		// M65 (decision 3D): a MarkModified during a fixed step or a frame phase (a reload's publication that a sub-scene wait
+		// drained), applied when it ends, so nothing the wait runs touches the session inside its tick.
+		bool ModifiedPending = false;
 		bool Activated = false;
 		// The game view.
 		uint32_t ViewWidth = 1;
@@ -564,8 +595,9 @@ namespace Engine {
 			Startup
 		};
 		TransitionOrigin PendingOrigin = TransitionOrigin::Frame;
-		bool InFixedStep = false; // FixedStep is running
-		bool InStartup = false;   // StartScripts is running (a session's or a scene transition's startup)
+		bool InFixedStep = false;   // FixedStep is running
+		bool InFrameUpdate = false; // M65: FrameUpdate is running (a deferred MarkModified waits for its end)
+		bool InStartup = false;     // StartScripts is running (a session's or a scene transition's startup)
 		// M35 (Docs/Decisions/0050-m35-pause-entity-state.md decisions 1 to 4): the world pause. WorldPaused and
 		// WorldPauseSoundsInForce hold for the current tick: each fixed step applies the pending request (PendingWorldPause,
 		// the latest RequestWorldPause since the last step) before anything of the step runs, so a tick runs wholly paused or
@@ -669,6 +701,17 @@ namespace Engine {
 			// M50 (Docs/Decisions/0069-m50-island-scenes-in-one-world.md decision 3E): the loaded islands.
 			stats.SubScenesLoaded = counters.SubScenesLoaded;
 			stats.SubSceneEntities = counters.SubSceneEntities;
+			// M65 (Docs/Decisions/0087-m65-island-streaming.md decision 3H): the compositions, the preparations, the stalls and
+			// the released assets.
+			const auto clamp = [](uint64_t value)
+			{
+				return static_cast<uint32_t>(std::min<uint64_t>(value, std::numeric_limits<uint32_t>::max()));
+			};
+			stats.PhysicsCompositions = clamp(counters.Structure.Physics.Compositions);
+			stats.SubScenesPreparing = counters.Streaming.SubScenes.Preparing;
+			stats.SubSceneStalls = clamp(counters.Streaming.SubScenes.Stalls);
+			stats.SubSceneStallMilliseconds = counters.Streaming.SubScenes.MaxStallMilliseconds;
+			stats.ReleasedAssets = clamp(counters.Streaming.ReleasedAssets);
 			if (Scripts != nullptr)
 				stats.ScriptHeapBytes = Scripts->GetMemoryState().UsedBytes;
 			// Phase 11's setup (Docs/Decisions/0079-phase-11-setup-follow-ups.md decision 1 item 4): the process heap and the
@@ -829,10 +872,25 @@ namespace Engine {
 		// M60 (decision 3B): the end of a frame phase serves the oldest waiting photo through the host's capture.
 		void ServePhoto(PlaySession& session);
 		// M50: a sub-scene system over the session's assets, schemas and cap.
-		[[nodiscard]] Scope<SubSceneSystem> CreateSubScenes() const
+		// M65 (decision 3D): its preparations on the session's jobs, and the observer told when an activation waits; (decision
+		// 3G) `world`, the document its scene starts from, whose references are never released.
+		[[nodiscard]] Scope<SubSceneSystem> CreateSubScenes(Ref<const Json> world) const
 		{
-			return CreateScope<SubSceneSystem>(SubSceneSystemSpecification{
-				.Assets = Assets, .Schemas = Schemas.get(), .MaxEntities = Project.Simulation.MaxEntities, .Documents = &SubSceneDocuments });
+			std::function<void(UUID)> onWait;
+			if (Observer != nullptr)
+			{
+				onWait = [observer = Observer, session = &Session](UUID anchor)
+				{
+					observer->OnSubSceneWait(*session, anchor);
+				};
+			}
+			return CreateScope<SubSceneSystem>(SubSceneSystemSpecification{ .Assets = Assets,
+				.Schemas = Schemas,
+				.MaxEntities = Project.Simulation.MaxEntities,
+				.Documents = &SubSceneDocuments,
+				.Jobs = Jobs,
+				.OnWait = std::move(onWait),
+				.WorldDocument = std::move(world) });
 		}
 		// M50 (decision 3C): the SubScenes phase's events delivered at the end of a start flush, in their order (canonical order of
 		// the anchors): OnSubSceneLoaded or OnSubSceneUnloaded on the anchor's own behaviours.
@@ -858,11 +916,15 @@ namespace Engine {
 					if (const Entity created = RuntimeScene->FindEntityByID(id))
 						RuntimeScene->GetRegistry().emplace_or_replace<InterpolationResetTag>(created.GetHandle());
 				}
+				// M65 (decision 3E): the island's prepared shapes join the shape cache, and its bodies come in one batch.
+				if (event.Loaded)
+					Physics->AddPlacedIsland(event.Created, event.Shapes);
 				if (play && event.Loaded && Scripts != nullptr && !event.Created.empty())
 				{
 					if (const Status created = Scripts->NotifyCreated(event.Created); !created)
 						ReportSessionError(created.error(), "SubScene:Load");
 				}
+				ShapesUnloaded = ShapesUnloaded || !event.Loaded;
 				if (play)
 					SubSceneEvents.push_back(std::move(event));
 			}
@@ -1074,7 +1136,7 @@ namespace Engine {
 			ENGINE_TRY(Utils::CanonicalizeNativeScene(*candidate, Native->GetTypes()));
 		// M50 (decision 3C): the new scene's start islands, placed into the candidate as a session's start places them; their
 		// OnSubSceneLoaded runs in the new scene's startup flush.
-		Scope<SubSceneSystem> subScenes = CreateSubScenes();
+		Scope<SubSceneSystem> subScenes = CreateSubScenes(document);
 		static_cast<void>(TransformSystem::Update(*candidate));
 		std::vector<SubSceneEvent> subSceneEvents;
 		subScenes->PlaceStartIslands(*candidate, subSceneEvents);
@@ -2084,6 +2146,7 @@ namespace Engine {
 		state.Registry = specification.Registry;
 		state.Assets = specification.Assets;
 		state.Observer = specification.Observer;
+		state.Jobs = specification.Jobs;
 		state.Mode = specification.Mode;
 		state.Seed = specification.Seed;
 		state.Serial = specification.Serial;
@@ -2160,7 +2223,7 @@ namespace Engine {
 		// cap itself, so they are created, bodied and started with the world (ActivationTick 0); their OnSubSceneLoaded runs in
 		// the startup flush.
 		state.SubSceneDocuments = specification.SubSceneDocuments;
-		state.SubScenes = state.CreateSubScenes();
+		state.SubScenes = state.CreateSubScenes(startDocument);
 		// M60 (Docs/Decisions/0081-m60-photo-mode.md decision 3B): the album, for the session's life.
 		state.Photos = CreateScope<PhotoAlbum>(specification.Photos);
 		state.UpdateTransforms();
@@ -2263,6 +2326,8 @@ namespace Engine {
 			return;
 		// M50 (decision 3N): the fixed step's zones, which Scripts/Perf.py's subScenes part reads.
 		ENGINE_PROFILE_SCOPE("PlaySession::FixedStep");
+		// M65 (decision 3D): a MarkModified the step deferred applies when it ends, after the flag below is cleared.
+		const DeferredModification deferred(*this, state.ModifiedPending);
 		const ScopedFlag inFixedStep(state.InFixedStep);
 		const uint64_t tick = state.Tick;
 		const SimStep step = SimStep::FromTick(tick, state.FixedDelta);
@@ -2315,6 +2380,11 @@ namespace Engine {
 			ENGINE_PROFILE_SCOPE("PlaySession::SubScenes");
 			state.EnterPhase(*this, PlaySessionPhase::SubScenes, tick);
 			state.RunSubScenes(play);
+		}
+		else
+		{
+			// M65 (decision 3D): the pause holds the phase's starts and activations; a running preparation runs on.
+			state.SubScenes->Poll();
 		}
 		if (play)
 		{
@@ -2405,6 +2475,9 @@ namespace Engine {
 		ENGINE_CORE_ASSERT(std::isfinite(frame.DeltaTime) && frame.DeltaTime >= 0.0, "PlaySession::FrameUpdate: delta {} is not a duration",
 			frame.DeltaTime);
 		ENGINE_PROFILE_SCOPE("PlaySession::FrameUpdate");
+		// M65 (decision 3D): as in FixedStep, a MarkModified during the frame phase applies when it ends.
+		const DeferredModification deferred(*this, m_State->ModifiedPending);
+		const ScopedFlag inFrameUpdate(m_State->InFrameUpdate);
 		m_State->RunFramePhase(*this, frame);
 		m_State->LastFrameFromTick = false;
 	}
@@ -2610,6 +2683,28 @@ namespace Engine {
 	const PhotoAlbum& PlaySession::GetPhotos() const
 	{
 		return *m_State->Photos;
+	}
+
+	std::vector<AssetHandle> PlaySession::TakeStreamingPrefetch()
+	{
+		State& state = *m_State;
+		return state.SubScenes->TakePrefetch(*state.RuntimeScene);
+	}
+
+	uint32_t PlaySession::ReleaseStreamedAssets()
+	{
+		State& state = *m_State;
+		const uint32_t released = state.SubScenes->ReleaseAssets(*state.RuntimeScene);
+		state.ReleasedAssets += released;
+		// After an island's unload its bodies are gone (the destroy flush), so the shapes only the cache holds go too.
+		if (std::exchange(state.ShapesUnloaded, false))
+			state.Physics->PruneShapeCache();
+		return released;
+	}
+
+	uint64_t PlaySession::GetReleasedAssetCount() const
+	{
+		return m_State->ReleasedAssets;
 	}
 
 	NavigationWorld* PlaySession::GetNavigation()
@@ -2901,6 +2996,11 @@ namespace Engine {
 
 	void PlaySession::MarkModified()
 	{
+		if (m_State->InFixedStep || m_State->InFrameUpdate)
+		{
+			m_State->ModifiedPending = true;
+			return;
+		}
 		m_State->Modified = true;
 		if (m_State->Recorder != nullptr)
 			m_State->Recorder->Invalidate("play scene modified externally");

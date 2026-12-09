@@ -1,7 +1,9 @@
 #pragma once
 
+#include "Engine/Asset/Asset.h"
 #include "Engine/Asset/AssetHandle.h"
 #include "Engine/Core/Base.h"
+#include "Engine/Core/Json/Json.h"
 #include "Engine/Core/Result.h"
 #include "Engine/Core/UUID.h"
 #include "Engine/Physics/PhysicsDiagnostics.h"
@@ -11,9 +13,16 @@
 
 #include <glm/glm.hpp>
 
+#include <array>
+#include <compare>
 #include <cstddef>
 #include <cstdint>
+#include <map>
+#include <optional>
+#include <span>
 #include <string_view>
+#include <unordered_set>
+#include <utility>
 #include <vector>
 
 // The physics composition rules (Architecture §5.3 "Physics composition rules", §9.2): which bodies a scene's components
@@ -68,13 +77,15 @@
 // Frozen by the M11 contract (Docs/Decisions/0014-m11-decisions.md decision 10); M26, which owns PhysicsComposition in
 // phase 3 (ADR 0028's phase-3 ledger), appends the TerrainCollider (stream T-B); M49, which owns it in phase 9 (ADR 0060's
 // phase 9 ledger), appends PhysicsBodyOrigin::Foliage and the foliage colliders (Docs/Decisions/0068-m49-scatter.md
-// decisions 3G and 3H), each reviewed as a change to a frozen interface.
+// decisions 3G and 3H); M65, which owns it in phase 12 (ADR 0060's phase 12 ledger), adds the units form
+// (Docs/Decisions/0087-m65-island-streaming.md decision 3B); each reviewed as a change to a frozen interface.
 
 namespace Engine {
 
 	class AssetManager;
 	class ConstEntity;
 	class Scene;
+	class TypeRegistry;
 	struct FoliageComponent;
 	struct FoliageData;
 
@@ -155,12 +166,72 @@ namespace Engine {
 	[[nodiscard]] PhysicsComposition ComposePhysicsBodies(const Scene& scene, const PhysicsLayerTable& layers,
 		uint32_t maxBodies = PhysicsWorldLimits::DefaultMaxBodies);
 
-	// The shapes of mesh colliders, built once per (mesh handle, asset version, convex, scale) and shared (§9.2: "Mesh
-	// shapes are cached per (mesh handle, version, scale)"): each entry is a PhysicsShape of one collider (the mesh's
-	// vertex positions as a ConvexHullShapeGeometry when convex, its triangles as a MeshShapeGeometry otherwise) at that
-	// scale, which bodies place through SharedShapeGeometry, so rebuilding a compound never rebuilds its meshes' BVHs and a
-	// hot reload (a new version, §7.5) builds new ones. The play session's PhysicsSystem owns one; the validator and the
-	// collider visualization use none. Main thread; not copyable.
+	// M65 (Docs/Decisions/0087-m65-island-streaming.md decision 3B): the units form, which composes only what changed. `kept`
+	// is a composition of `scene` (ComposePhysicsBodies', or this form's) before its latest changes, and `roots` the live
+	// entities whose subtrees those changes can alter: none below another, and none below an entity that holds a RigidBody,
+	// a CharacterController or a solid collider (whose plans gather descendants or carry state to them), so each subtree is
+	// walked from the state the whole walk starts from; the caller widens each changed entity to its topmost such ancestor.
+	// Returns what ComposePhysicsBodies(scene, layers, maxBodies) returns, composing the roots' subtrees alone: their plans and
+	// diagnostics, made as the whole walk makes them, take the place of `kept`'s for every entity of the subtrees, `kept`'s
+	// plans of owners no longer in the scene and its diagnostics of entities no longer in it are dropped, and the rest of
+	// `kept` stays, all in canonical order. nullopt, composing nothing, when the result would refuse a body for `maxBodies` or
+	// `kept` refused one: the limit follows canonical order across the scene, so the caller composes the whole scene.
+	// `unitEntities` receives every entity of the roots' subtrees. Main thread (the scene).
+	[[nodiscard]] std::optional<PhysicsComposition> ComposePhysicsBodies(const Scene& scene, const PhysicsLayerTable& layers, const PhysicsComposition& kept,
+		std::span<const UUID> roots, std::unordered_set<UUID>& unitEntities, uint32_t maxBodies = PhysicsWorldLimits::DefaultMaxBodies);
+
+	// The key of a cached collider shape (§9.2; M65, Docs/Decisions/0087-m65-island-streaming.md decision 3E, adds terrains):
+	// the asset and its AssetManager::GetVersion, what else the shape is built from, and the scale's bits, so two scales that
+	// differ in any bit get separate shapes.
+	struct PhysicsShapeKey
+	{
+		PhysicsColliderType Type = PhysicsColliderType::Mesh; // Mesh or Terrain
+		AssetHandle Asset{};                                  // the mesh, or the Terrain's Heightfield
+		uint64_t Version = 0;
+		bool Convex = false;                // a mesh's MeshCollider.Convex
+		std::array<uint32_t, 2> SizeBits{}; // a terrain's Size
+		uint32_t HeightScaleBits = 0;       // a terrain's HeightScale
+		// A terrain's cell layers (HasNamedTerrainLayer): its layer count (at most MaxTerrainLayers) and its two splat maps
+		// with their versions; 0 and none when no layer names a surface.
+		uint32_t LayerCount = 0;
+		std::array<AssetHandle, 2> SplatMaps{};
+		std::array<uint64_t, 2> SplatVersions{};
+		std::array<uint32_t, 3> ScaleBits{};
+
+		auto operator<=>(const PhysicsShapeKey&) const = default;
+	};
+
+	// M65 (decision 3E): a terrain or mesh collider shape an island's preparation built on a job (PreparePhysicsShapes), which
+	// the session's shape cache takes at the island's activation tick (PhysicsMeshShapeCache::Insert). Key's versions are 0:
+	// Insert completes them from the assets the manager holds then.
+	struct PreparedPhysicsShape
+	{
+		PhysicsShapeKey Key{};
+		// The assets it was built from, in the key's order (the mesh or heightfield, then the splat maps it read), each with the
+		// loaded object it read; null for a splat map that did not load, which weighs nothing (as on the main thread).
+		std::vector<std::pair<AssetHandle, AssetRef<Asset>>> Sources{};
+		Ref<const PhysicsShape> Shape{};
+	};
+
+	// M65 (decision 3E): the terrain and mesh collider shapes of an island's document `document` (ReadSubSceneDocument's: migrated,
+	// "Entities" in canonical order) placed under an anchor whose world matrix is `anchorWorld` (TransformSystem::
+	// ComputeWorldMatrix) and whose own and ancestors' local scales mirror the axes `anchorMirror` (an odd count of negative
+	// components): each MeshCollider's (or its MeshRenderer's) mesh and each TerrainCollider's height field, at the scale
+	// DescribePhysicsBodyShape bakes for a collider whose entity owns its body (the entity's world scale: the same products in
+	// the same order as the main thread's, so the key matches bit for bit; a collider gathered by another owner gets another
+	// scale, which the cache then builds on the main thread), from `assets` (the loaded data of the document's assets by
+	// handle). A collider whose mesh or heightfield is not in `assets`, whose component does not read, or whose shape Jolt
+	// refuses is passed by: the main thread builds and reports it. In canonical order; repeated keys once. Pure: any thread
+	// once the PhysicsEngine is initialized.
+	[[nodiscard]] std::vector<PreparedPhysicsShape> PreparePhysicsShapes(const TypeRegistry& registry, const Json& document, const glm::mat4& anchorWorld,
+		const glm::bvec3& anchorMirror, const std::map<AssetHandle, AssetRef<Asset>>& assets);
+
+	// The shapes of mesh and terrain colliders, built once per key (PhysicsShapeKey) and shared (§9.2: "Mesh shapes are
+	// cached per (mesh handle, version, scale)"): each entry is a PhysicsShape of one collider (the mesh's vertex positions as
+	// a ConvexHullShapeGeometry when convex, its triangles as a MeshShapeGeometry otherwise; M65: a terrain's
+	// HeightFieldShapeGeometry) at that scale, which bodies place through SharedShapeGeometry, so rebuilding a compound never
+	// rebuilds its meshes' BVHs or a terrain's height field and a hot reload (a new version, §7.5) builds new ones. The play
+	// session's PhysicsSystem owns one; the validator and the collider visualization use none. Main thread; not copyable.
 	class PhysicsMeshShapeCache
 	{
 	public:
@@ -175,6 +246,17 @@ namespace Engine {
 		// triangle mesh otherwise, at `scale` (compared bit for bit), built with PhysicsShape::Create on first use. Errors:
 		// PhysicsShape::Create's (Validation "PHYSICS_INVALID_SHAPE: ..."), which are not cached.
 		[[nodiscard]] Result<Ref<const PhysicsShape>> GetOrCreate(AssetManager& assets, AssetHandle mesh, bool convex, const glm::vec3& scale);
+		// M65 (decision 3E): the height field of `entity`'s TerrainCollider (its Terrain's Heightfield at its current version,
+		// laid out as DescribePhysicsBodyShape lays it out, its cell layers from the splat maps when a layer names a surface)
+		// at `scale`, built on first use. Errors: DescribePhysicsBodyShape's for a terrain collider (PHYSICS_INVALID_SHAPE
+		// located at the entity), and PhysicsShape::Create's, which are not cached.
+		[[nodiscard]] Result<Ref<const PhysicsShape>> GetOrCreateTerrain(AssetManager& assets, ConstEntity entity, const glm::vec3& scale);
+		// M65 (decision 3E): takes the shapes an island's preparation built: each whose every source the manager still holds as
+		// the object the job read (Load gives the same object; a null source still fails to load), keyed at those assets'
+		// current versions, unless that key is cached already. A source loaded again or reloaded since passes the shape by,
+		// so the main thread builds it from what the manager holds and a prepared shape never changes what a body is. Returns
+		// the shapes taken.
+		size_t Insert(AssetManager& assets, std::span<const PreparedPhysicsShape> prepared);
 		// Drops every entry that no body holds any more (its shape referenced by the cache alone): the system calls it after
 		// the rebuilds of a PreStep, so replaced versions and scales do not accumulate.
 		void Prune();
@@ -202,7 +284,8 @@ namespace Engine {
 	// so no vertex is copied. M26 (Docs/Decisions/0037-m26-contract.md decision 21): a terrain collider is a
 	// HeightFieldShapeGeometry of its Terrain's Heightfield, loaded through `assets` (AssetManager::Load), its heights the
 	// samples' local heights (Asset/TerrainGeometry.h's GetTerrainSamplePosition at the Terrain's Size and HeightScale) and
-	// its cells Size / (Resolution - 1), placed at its entity's origin like a mesh. Errors: Validation
+	// its cells Size / (Resolution - 1), placed at its entity's origin like a mesh; M65 (decision 3E): with `meshShapes`, a
+	// SharedShapeGeometry of meshShapes->GetOrCreateTerrain(*assets, entity, its baked scale) with a Scale of 1. Errors: Validation
 	// "PHYSICS_INVALID_SHAPE: ..." naming the collider entity for a mesh collider without a mesh (no Mesh and no MeshRenderer
 	// mesh, or no asset manager), for a terrain collider whose heightfield does not load as a heightfield (or without an
 	// asset manager), for a relative transform that cannot be decomposed (TransformSystem::DecomposeMatrix fails) and for a

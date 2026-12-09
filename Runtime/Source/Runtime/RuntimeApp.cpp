@@ -287,6 +287,9 @@ namespace Engine {
 		Scope<GpuResourceCache> GpuCache;
 		Scope<SceneRendererPipelines> Pipelines;
 		Scope<SceneRenderer> Renderer;
+		// M65 (Docs/Decisions/0087-m65-island-streaming.md decision 3H): the mirrors the cache dropped with released assets since
+		// the application started (stats.get's subSceneStreaming.releasedMirrors).
+		size_t ReleasedMirrors = 0;
 		Scope<BlitPass> Blit;
 		nvrhi::Format BlitFormat = nvrhi::Format::UNKNOWN;
 		Scope<ViewportCapture> Capture;
@@ -661,6 +664,8 @@ namespace Engine {
 		spec.ViewHeight = view.y;
 		// M60 (Docs/Decisions/0081-m60-photo-mode.md decision 3C): the photo album (MakePhotoAlbum).
 		spec.Photos = MakePhotoAlbum(testHost != nullptr, replay);
+		// M65 (Docs/Decisions/0087-m65-island-streaming.md decision 3D): islands prepare on the context's jobs.
+		spec.Jobs = &App.GetContext().GetJobSystem();
 		spec.Audio = GetAudioEngine();
 		spec.OwnsAudioTime = ownsAudio;
 		spec.Host = this;
@@ -1170,6 +1175,15 @@ namespace Engine {
 					result.DeviceLosses = device->GetRecoveryCount();
 				}
 				result.Views.push_back(MakeStatsViewSummary("game", m_State->Renderer != nullptr ? m_State->Renderer->GetRenderStats() : RenderStats{}));
+				// M65 (decision 3H): the GPU prefetch and the released assets' mirrors.
+				if (m_State->GpuCache != nullptr)
+				{
+					const GpuResourceCacheStats cache = m_State->GpuCache->GetStats();
+					result.SubSceneStreaming.PrefetchQueued = ToAutomationCounter(cache.PrefetchQueued);
+					result.SubSceneStreaming.PrefetchUploadedBytes = ToStatsTelemetry(static_cast<double>(cache.PrefetchUploadedBytes));
+					result.SubSceneStreaming.LateUploads = ToAutomationCounter(cache.LateUploads);
+				}
+				result.SubSceneStreaming.ReleasedMirrors = ToAutomationCounter(m_State->ReleasedMirrors);
 				return result;
 			};
 			if (state.Capture != nullptr)
@@ -1306,6 +1320,11 @@ namespace Engine {
 	void RuntimeApp::OnSafePoint()
 	{
 		State& state = *m_State;
+		// M65 (Docs/Decisions/0087-m65-island-streaming.md decision 3G): the active session's release queue, rendering or not (a
+		// headless run and a feature test run included), after the previous frame's renders executed and before the mirrors'
+		// collection; then the released assets' mirrors.
+		if (PlaySession* session = state.ActiveSession(); session != nullptr && session->ReleaseStreamedAssets() > 0 && state.GpuCache != nullptr)
+			state.ReleasedMirrors += state.GpuCache->CollectReleased();
 		// M8 stale mirrors (SceneRenderer.h, "Stale mirrors"; Docs/Decisions/0013-m8-decisions.md decision 7): the previous
 		// frame's renders were executed, so the mirrors of replaced asset versions are released; after the first frame the
 		// start scene rendered, also everything that frame did not use (StaleMirrorSchedule).
@@ -1536,6 +1555,11 @@ namespace Engine {
 			state.Blit = std::move(*blit);
 			state.BlitFormat = format;
 		}
+
+		// M65 (decision 3F): the islands' prefetch, up to its budget, before the render's own uploads (a render's Prepare stage's
+		// place: between recordings, holding no mirror reference).
+		state.GpuCache->QueuePrefetch(session->TakeStreamingPrefetch());
+		static_cast<void>(state.GpuCache->UploadPrefetched());
 
 		// The session's last snapshot (its frame phase extracted it at the view size), rendered at the frame's size. A render
 		// error names a draw it skipped (a non-finite matrix); the rest of the view rendered and is shown.

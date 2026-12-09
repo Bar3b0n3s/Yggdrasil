@@ -374,9 +374,9 @@ namespace Engine {
 			RankConstraints();
 	}
 
-	void PhysicsSystem::State::SynchronizeJointsAfterRebuild(const PhysicsComposition& composition)
+	void PhysicsSystem::State::SynchronizeJointsAfterRebuild(PhysicsComposition composition)
 	{
-		Composition = composition;
+		Composition = std::move(composition);
 		JointPlansStale = true;
 		JointsChanged = true;
 		SynchronizeJoints();

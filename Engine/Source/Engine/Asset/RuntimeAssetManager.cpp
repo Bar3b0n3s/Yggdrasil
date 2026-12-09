@@ -83,8 +83,9 @@ namespace Engine {
 
 		// Records the outcome of loading `handle` (§7.2): the first success publishes version 1 (`bumpVersion`), the first
 		// failure is remembered and reported once as an asset diagnostic. An outcome for a handle that is already loaded or
-		// failed (an earlier Load or LoadAsync published first) changes nothing. True when this outcome published a success,
-		// which the caller then reports to the load observer (AssetManager::NotifyLoaded) once the slot is no longer in use.
+		// failed (an earlier Load or LoadAsync published first) changes nothing. M65: a success after a release (Release) keeps
+		// the version, since a pak never changes. True when this outcome published a success, which the caller then reports to
+		// the load observer (AssetManager::NotifyLoaded) once the slot is no longer in use.
 		template<typename ManagerState, typename BumpVersion>
 		static bool PublishLoad(ManagerState& state, AssetManager& manager, AssetHandle handle, const Result<AssetRef<Asset>>& result,
 			BumpVersion&& bumpVersion)
@@ -96,7 +97,8 @@ namespace Engine {
 			{
 				slot.State = AssetState::Loaded;
 				slot.Loaded = *result;
-				bumpVersion(handle);
+				if (manager.GetVersion(handle) == 0)
+					bumpVersion(handle);
 				return true;
 			}
 			slot.State = AssetState::Failed;
@@ -247,6 +249,11 @@ namespace Engine {
 					return;
 				State& owner = *manager->m_State;
 				--owner.PendingPublications;
+				// Only into a slot this load still holds: a synchronous Load published it first, and a release (M65) set it
+				// back to Unloaded since, so this stale publication would load it again outside the release's ledger (the W65.3
+				// review's finding 2c).
+				if (const auto slot = owner.Slots.find(handle); slot == owner.Slots.end() || slot->second.State != AssetState::Loading)
+					return;
 				if (Utils::PublishLoad(owner, *manager, handle, published, [manager](AssetHandle bumped)
 				{
 					manager->BumpVersion(bumped);
@@ -318,6 +325,27 @@ namespace Engine {
 		return served->second.Entry->Hash;
 	}
 
+	Status RuntimeAssetManager::Release(AssetHandle handle)
+	{
+		if (!handle.IsValid())
+			return MakeError(ErrorCode::InvalidArgument, "cannot release the null asset handle");
+		if (IsBuiltinAssetHandle(handle))
+			return MakeError(ErrorCode::InvalidArgument, "asset {} ('{}') is an engine built-in, which is never released", handle, GetReferencePath(handle));
+		State& state = *m_State;
+		const auto served = state.Entries.find(handle);
+		if (served == state.Entries.end())
+			return MakeError(ErrorCode::NotFound, "unknown asset {}: no pak added to the runtime holds it", handle);
+		const auto slot = state.Slots.find(handle);
+		if (slot == state.Slots.end() || slot->second.State == AssetState::Unloaded || slot->second.State == AssetState::Failed)
+			return {};
+		if (slot->second.State == AssetState::Loading)
+			return MakeError(ErrorCode::InvalidState, "asset {} ('{}') is loading: a running load is never released", handle, served->second.Entry->Path);
+		slot->second.State = AssetState::Unloaded;
+		slot->second.Loaded = nullptr;
+		MarkReleased(handle);
+		return {};
+	}
+
 	void RuntimeAssetManager::WaitIdle()
 	{
 		State& state = *m_State;
@@ -333,6 +361,33 @@ namespace Engine {
 				state.PendingPublications = 0;
 			}
 		}
+	}
+
+	void RuntimeAssetManager::WaitFor(std::span<const AssetHandle> handles)
+	{
+		State& state = *m_State;
+		const auto isLoading = [this, handles]()
+		{
+			return std::ranges::any_of(handles, [this](AssetHandle handle)
+			{
+				return GetState(handle) == AssetState::Loading;
+			});
+		};
+		// What is posted already first: a caller that waited for its loads' jobs finds every publication there. Then rounds as
+		// WaitIdle's, until a round publishes nothing (a cancelled job posts nothing; WaitIdle settles its count).
+		// Unobserved (the W65.2 review's finding 1): a session counts its island's loads at the activation.
+		BeginUnobserved();
+		bool waited = false;
+		while (isLoading() && state.PendingPublications > 0)
+		{
+			if (waited)
+				state.Specification.Jobs->WaitIdle();
+			const uint32_t ran = state.Specification.MainThread->Drain();
+			if (waited && ran == 0)
+				break;
+			waited = true;
+		}
+		EndUnobserved();
 	}
 
 }

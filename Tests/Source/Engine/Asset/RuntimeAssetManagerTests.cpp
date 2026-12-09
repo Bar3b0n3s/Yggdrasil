@@ -18,6 +18,7 @@
 #include "Support/ExpectLog.h"
 #include "Support/SceneTestFixture.h"
 
+#include <array>
 #include <vector>
 
 namespace Engine {
@@ -222,6 +223,108 @@ namespace Engine {
 			REQUIRE(second.has_value());
 			CHECK(first->get() == second->get());
 			CHECK(manager.GetVersion(TrackMesh) == 1);
+		}
+
+		// M65 (Docs/Decisions/0087-m65-island-streaming.md decision 3D, the activation tick's wait): WaitFor drains the
+		// main-thread queue while a named load is Loading, waiting for the workers when nothing is posted yet, and asks nothing of
+		// the queue once the named loads are published.
+		TEST_CASE("RuntimeAssetManager: WaitFor drains the main-thread queue while a named load is Loading")
+		{
+			for (const uint32_t workers : { 0u, 3u })
+			{
+				CAPTURE(workers);
+				RuntimeEnvironment environment(workers);
+				RuntimeAssetManager manager(environment.GetSpecification());
+				REQUIRE(manager.AddPak(MakePak("Game.pak", [](PakWriter& writer)
+				{
+					REQUIRE(writer.Add({ .Handle = TrackMesh, .Type = "Mesh", .Path = "Assets/Models/Track.glb#mesh:0:Straight", .Data = CookMesh(GenerateBuiltinMesh(BuiltinMesh::Plane), 1) })
+							.has_value());
+					REQUIRE(writer.Add({ .Handle = TrackTexture, .Type = "Texture", .Path = "Assets/Textures/Track.png", .Data = CookTexture(GenerateBuiltinTexture(BuiltinTexture::Checker), 1) })
+							.has_value());
+				})).has_value());
+				JobHandle<AssetRef<Asset>> mesh = manager.LoadAsync(TrackMesh);
+				manager.WaitFor(std::array{ TrackMesh });
+				CHECK(manager.GetState(TrackMesh) == AssetState::Loaded);
+				CHECK(manager.GetVersion(TrackMesh) == 1);
+				// Loaded: no drain, so a load nobody named stays Loading until it is named.
+				JobHandle<AssetRef<Asset>> texture = manager.LoadAsync(TrackTexture);
+				if (workers == 0)
+				{
+					manager.WaitFor(std::array{ TrackMesh });
+					CHECK(manager.GetState(TrackTexture) == AssetState::Loading);
+					CHECK(environment.Queue.GetPendingCount() == 1);
+				}
+				manager.WaitFor(std::array{ TrackMesh, TrackTexture });
+				CHECK(manager.GetState(TrackTexture) == AssetState::Loaded);
+				CHECK(environment.Queue.GetPendingCount() == 0);
+				CHECK(mesh.Take().has_value());
+				CHECK(texture.Take().has_value());
+			}
+		}
+
+		// M65 (Docs/Decisions/0087-m65-island-streaming.md decision 3G; the Runtime's half, EditorAssetManagerTests.cpp holds the
+		// editor's): a released pak entry is Unloaded with its version kept; its next Load and LoadAsync decode the same entry at
+		// version 1 again. The null handle, a built-in, an unknown handle and a running load are refused.
+		TEST_CASE("AssetManager: a released asset is Unloaded, and its next load gives the same data at the same version")
+		{
+			RuntimeEnvironment environment;
+			RuntimeAssetManager manager(environment.GetSpecification());
+			REQUIRE(manager.AddPak(OpenPak(MakeGamePak(false), "Game.pak")).has_value());
+			const Result<AssetRef<Asset>> first = manager.Load(TrackMesh);
+			REQUIRE(first.has_value());
+			const AssetRef<MeshData> mesh = AssetCast<MeshData>(*first);
+			REQUIRE(mesh != nullptr);
+
+			const uint64_t revision = manager.GetVersionRevision();
+			REQUIRE(manager.Release(TrackMesh).has_value());
+			CHECK(manager.GetState(TrackMesh) == AssetState::Unloaded);
+			CHECK(manager.GetVersion(TrackMesh) == 1);
+			CHECK(manager.GetVersionRevision() > revision);
+			CHECK(manager.Release(TrackMesh).has_value()); // Unloaded: nothing to do
+
+			const Result<AssetRef<Asset>> again = manager.Load(TrackMesh);
+			REQUIRE(again.has_value());
+			const AssetRef<MeshData> reloaded = AssetCast<MeshData>(*again);
+			REQUIRE(reloaded != nullptr);
+			CHECK(reloaded != mesh); // decoded again
+			CHECK(reloaded->Vertices.size() == mesh->Vertices.size());
+			CHECK(reloaded->Indices == mesh->Indices);
+			CHECK(manager.GetState(TrackMesh) == AssetState::Loaded);
+			CHECK(manager.GetVersion(TrackMesh) == 1);
+
+			REQUIRE(manager.Release(TrackMesh).has_value());
+			JobHandle<AssetRef<Asset>> async = manager.LoadAsync(TrackMesh);
+			REQUIRE(manager.GetState(TrackMesh) == AssetState::Loading);
+			const Status running = manager.Release(TrackMesh);
+			REQUIRE_FALSE(running.has_value());
+			CHECK(running.error().GetCode() == ErrorCode::InvalidState);
+			manager.WaitFor(std::array{ TrackMesh });
+			CHECK(manager.GetState(TrackMesh) == AssetState::Loaded);
+			CHECK(manager.GetVersion(TrackMesh) == 1);
+			CHECK(async.Take().has_value());
+
+			// The W65.3 review's finding 2c: a LoadAsync publication still queued when a synchronous Load published the asset
+			// and a release set it back to Unloaded is stale: the release stands.
+			REQUIRE(manager.Release(TrackMesh).has_value());
+			JobHandle<AssetRef<Asset>> stale = manager.LoadAsync(TrackMesh);
+			REQUIRE(stale.IsReady()); // decoded inline, its publication posted and not yet drained
+			REQUIRE(manager.Load(TrackMesh).has_value());
+			REQUIRE(manager.Release(TrackMesh).has_value());
+			environment.Queue.Drain();
+			CHECK(manager.GetState(TrackMesh) == AssetState::Unloaded);
+			CHECK(stale.Take().has_value());
+			CHECK(manager.GetVersion(TrackMesh) == 1);
+
+			const auto refused = [&manager](AssetHandle handle)
+			{
+				const Status status = manager.Release(handle);
+				return status.has_value() ? ErrorCode::Unknown : status.error().GetCode();
+			};
+			CHECK(refused(AssetHandle()) == ErrorCode::InvalidArgument);
+			REQUIRE(manager.Load(BuiltinAssetHandles::CubeMesh).has_value());
+			CHECK(refused(BuiltinAssetHandles::CubeMesh) == ErrorCode::InvalidArgument);
+			CHECK(manager.GetState(BuiltinAssetHandles::CubeMesh) == AssetState::Loaded);
+			CHECK(refused(AssetHandle(0x0123456789abcdefULL)) == ErrorCode::NotFound);
 		}
 
 		// ADR 0022 decision 5: a LoadAsync publication is observed on the main thread when it publishes, not when the job

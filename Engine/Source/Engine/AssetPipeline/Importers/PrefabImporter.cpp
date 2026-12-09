@@ -2,7 +2,7 @@
 #include "Engine/AssetPipeline/Importers/PrefabImporter.h"
 
 #include "Engine/Asset/DocumentData.h"
-#include "Engine/AssetPipeline/Private/DocumentAssetReferences.h"
+#include "Engine/Scene/DocumentAssetReferences.h"
 #include "Engine/Scene/LoadReport.h"
 #include "Engine/Scene/Prefab.h"
 
@@ -34,7 +34,7 @@ namespace Engine {
 
 		ImportResult result;
 		result.Artifacts.push_back(ImportedArtifact{ .Handle = metadata.Handle, .Type = AssetType::Prefab, .SubAssetKey = {}, .Cooked = std::move(cooked) });
-		result.Dependencies = Utils::CollectDocumentAssetReferences(document, context.GetRegistry());
+		result.Dependencies = CollectDocumentAssetReferences(document, context.GetRegistry());
 		return result;
 	}
 

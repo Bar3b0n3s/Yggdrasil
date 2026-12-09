@@ -1,5 +1,5 @@
 #include "EnginePCH.h"
-#include "Engine/AssetPipeline/Private/DocumentAssetReferences.h"
+#include "Engine/Scene/DocumentAssetReferences.h"
 
 #include "Engine/Core/Assert.h"
 #include "Engine/Core/Json/JsonReader.h"
@@ -139,7 +139,7 @@ namespace Engine {
 
 	}
 
-	std::vector<AssetHandle> Utils::CollectDocumentAssetReferences(const Json& document, const TypeRegistry& registry, const IFieldSchemaSource* schemas)
+	std::vector<AssetHandle> CollectDocumentAssetReferences(const Json& document, const TypeRegistry& registry, const IFieldSchemaSource* schemas)
 	{
 		std::vector<AssetHandle> handles;
 		if (!document.is_object())

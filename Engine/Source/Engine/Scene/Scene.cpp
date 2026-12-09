@@ -312,7 +312,11 @@ namespace Engine {
 		std::vector<UUID>& siblings = GetChildList(m_Registry.get<RelationshipComponent>(entity.GetHandle()).Parent);
 		std::erase(siblings, entity.GetUUID());
 		for (const entt::entity handle : subtree)
+		{
 			m_EntityIndex.erase(m_Registry.get<IDComponent>(handle).ID);
+			// M65: each entity of the subtree, with its parent at the destruction.
+			RecordStructureChange(m_Registry.get<IDComponent>(handle).ID, StructureChangeKind::Destroyed, m_Registry.get<RelationshipComponent>(handle).Parent);
+		}
 
 		if (m_Specification.Runtime)
 		{
@@ -375,6 +379,7 @@ namespace Engine {
 		m_TransformWritten.clear();
 		m_SegmentsDirty = false;
 		m_SegmentOrdinalsDirty = false;
+		RecordStructureEverything(); // M65
 		++m_Revision;
 		++m_StructureRevision;
 		m_CanonicalOrderDirty = true;
@@ -577,6 +582,7 @@ namespace Engine {
 			AllocateSegment(child.GetHandle(), false);
 		if (!sameParent)
 			RecordTransformWrite(child.GetHandle());
+		RecordStructureChange(childID, StructureChangeKind::Moved, oldParentID); // M65
 
 		++m_Revision;
 		++m_StructureRevision;
@@ -670,6 +676,43 @@ namespace Engine {
 		return true;
 	}
 
+	uint32_t Scene::OpenStructureChangeList()
+	{
+		AssertMainThread();
+		for (size_t index = 0; index < m_StructureChangeLists.size(); ++index)
+		{
+			if (!m_StructureChangeLists[index].Open)
+			{
+				m_StructureChangeLists[index] = StructureChangeList{ .Open = true };
+				return static_cast<uint32_t>(index);
+			}
+		}
+		m_StructureChangeLists.push_back(StructureChangeList{ .Open = true });
+		return static_cast<uint32_t>(m_StructureChangeLists.size() - 1);
+	}
+
+	void Scene::CloseStructureChangeList(uint32_t list)
+	{
+		AssertMainThread();
+		ENGINE_CORE_ASSERT(list < m_StructureChangeLists.size() && m_StructureChangeLists[list].Open, "Structure change list {} is not open", list);
+		m_StructureChangeLists[list] = StructureChangeList{};
+	}
+
+	bool Scene::TakeStructureChanges(uint32_t list, std::vector<StructureChange>& changes)
+	{
+		AssertMainThread();
+		ENGINE_CORE_ASSERT(list < m_StructureChangeLists.size() && m_StructureChangeLists[list].Open, "Structure change list {} is not open", list);
+		StructureChangeList& taken = m_StructureChangeLists[list];
+		if (taken.Everything)
+		{
+			taken.Everything = false;
+			return false;
+		}
+		changes.insert(changes.end(), taken.Changes.begin(), taken.Changes.end());
+		taken.Changes.clear();
+		return true;
+	}
+
 	Ref<const RenderStaticSet> Scene::RefreshStaticSet(std::span<const std::string> renderLayers) const
 	{
 		AssertMainThread();
@@ -731,11 +774,15 @@ namespace Engine {
 			// here cannot be attributed to one tree, so every segment is made again.
 			m_CanonicalOrderDirty = true;
 			ResetSegments();
+			RecordStructureEverything(); // M65
 			++m_StructureRevision;
 		}
 		if (component == TypeKeyOf<DisabledTag>())
 		{
 			RefreshHierarchyDisabled(entity);
+			// M65: the entity whose own tag changed; its subtree's effective state follows.
+			RecordStructureChange(m_Registry.get<IDComponent>(entity).ID,
+				kind == ComponentChangeKind::Removed ? StructureChangeKind::Enabled : StructureChangeKind::Disabled);
 			++m_StructureRevision;
 		}
 		if (component == TypeKeyOf<StaticComponent>())
@@ -801,6 +848,7 @@ namespace Engine {
 
 		if (m_ChangeTracker.IsTracking())
 			m_ChangeTracker.RecordCreated(id);
+		RecordStructureChange(id, StructureChangeKind::Created); // M65
 		++m_Revision;
 		++m_StructureRevision;
 		m_CanonicalOrderDirty = true;
@@ -1057,6 +1105,34 @@ namespace Engine {
 				continue;
 			}
 			list.Entities.insert(list.Entities.end(), changed.begin(), changed.end());
+		}
+	}
+
+	void Scene::RecordStructureChange(UUID entity, StructureChangeKind kind, UUID formerParent)
+	{
+		const size_t capacity = std::max(Utils::MinWorldChangeEntries, Utils::WorldChangeEntriesPerEntity * m_EntityIndex.size());
+		for (StructureChangeList& list : m_StructureChangeLists)
+		{
+			if (!list.Open || list.Everything)
+				continue;
+			if (list.Changes.size() >= capacity)
+			{
+				list.Everything = true;
+				list.Changes = {};
+				continue;
+			}
+			list.Changes.push_back(StructureChange{ .Entity = entity, .Kind = kind, .FormerParent = formerParent });
+		}
+	}
+
+	void Scene::RecordStructureEverything()
+	{
+		for (StructureChangeList& list : m_StructureChangeLists)
+		{
+			if (!list.Open)
+				continue;
+			list.Everything = true;
+			list.Changes = {};
 		}
 	}
 

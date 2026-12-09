@@ -53,6 +53,26 @@ namespace Engine {
 		[[nodiscard]] auto operator<=>(const CanonicalKey&) const = default;
 	};
 
+	// M65 (Docs/Decisions/0087-m65-island-streaming.md decision 3B): how an entity's place in the structure changed
+	// (Scene::TakeStructureChanges).
+	enum class StructureChangeKind : uint8_t
+	{
+		Created,
+		Destroyed, // each entity of a destroyed subtree
+		Moved,     // SetParent: to another parent, or among its siblings
+		Enabled,   // its DisabledTag removed
+		Disabled   // its DisabledTag added
+	};
+
+	// M65: one structure change: the entity, what happened, and for a destruction or a move the entity's parent before it
+	// (the invalid UUID for a root; the invalid UUID for the other kinds).
+	struct StructureChange
+	{
+		UUID Entity{};
+		StructureChangeKind Kind = StructureChangeKind::Created;
+		UUID FormerParent{};
+	};
+
 	// How a component changed, for the change tracker and the revision counter (Entity's component templates).
 	enum class ComponentChangeKind : uint8_t
 	{
@@ -204,8 +224,9 @@ namespace Engine {
 		[[nodiscard]] uint64_t GetRevision() const { return m_Revision; }
 
 		// M43: increments only with structural changes: creation, destruction, reparenting, sibling order, enabling or
-		// disabling (DisabledTag) and Clear. A data write never moves it, so a system that caches the hierarchy (the physics
-		// hierarchy record, the scripts' lifecycle order, the name and tag index) keys on it instead of GetRevision.
+		// disabling (DisabledTag) and Clear. A data write never moves it, so a system that caches the hierarchy (the 2D physics
+		// hierarchy record, the scripts' lifecycle order) keys on it instead of GetRevision; M65's consumers read what changed
+		// from a structure change list instead (OpenStructureChangeList).
 		[[nodiscard]] uint64_t GetStructureRevision() const { return m_StructureRevision; }
 
 		// --- M43: change-tracked transforms (§5.2; Docs/Decisions/0061-m43-static-scenery.md decision 3) -------------------
@@ -227,6 +248,21 @@ namespace Engine {
 		// appending nothing, when the list overflowed (more than four entries an entity of the scene, at least 4,096, since
 		// its last take): the consumer then treats every entity as changed, as it did before change tracking.
 		[[nodiscard]] bool TakeWorldChanges(uint32_t list, std::vector<entt::entity>& entities);
+
+		// M65 (Docs/Decisions/0087-m65-island-streaming.md decision 3B): a consumer's list of structure changes, beside the
+		// world-change lists, so a system that caches what the structure gives (the physics composition, the name and tag
+		// index) updates the entities a change names instead of reading every entity again. Every entity created, destroyed
+		// (each entity of the subtree, with its parent at the destruction), moved by SetParent (with its parent before the
+		// move) or enabled or disabled is appended to every open list, in the order the changes happen. A list overflows to
+		// "everything" as a world-change list does (more than four entries an entity of the scene, at least 4,096, since its
+		// last take), and so does a Relationship write the scene cannot attribute to one tree (ResetSegments) and Clear. Ids
+		// are reused after CloseStructureChangeList.
+		[[nodiscard]] uint32_t OpenStructureChangeList();
+		void CloseStructureChangeList(uint32_t list);
+		// Appends to `changes` what the open list `list` (asserted) collected since its last take, in order, and empties it.
+		// Returns false instead, appending nothing, when the list holds "everything": the consumer then reads every entity
+		// again.
+		[[nodiscard]] bool TakeStructureChanges(uint32_t list, std::vector<StructureChange>& changes);
 
 		// M43's work counters, monotonic over the scene's life: the world matrices TransformSystem::Update recomputed, and the
 		// entities the per-entity passes of the play session's systems iterated (each pass adds its count).
@@ -351,6 +387,13 @@ namespace Engine {
 			bool Open = false;
 			bool Overflowed = false;
 		};
+		// M65: one consumer's structure changes since its last take, or "everything".
+		struct StructureChangeList
+		{
+			std::vector<StructureChange> Changes{};
+			bool Open = false;
+			bool Everything = false;
+		};
 		// The key slot of `entity`, (re)claimed for it when it held another entity's or none.
 		[[nodiscard]] CanonicalKeySlot& ClaimKeySlot(entt::entity entity) const;
 		// The root of the tree that holds `entity` (the entity itself for a root).
@@ -376,6 +419,10 @@ namespace Engine {
 		void ClearTransformWrites();
 		// TransformSystem::Update's report: `changed` appended to every open world-change list, `recomputed` counted.
 		void PublishWorldChanges(std::span<const entt::entity> changed, size_t recomputed);
+		// M65: appends a change to every open structure change list (a full one overflows to "everything"), and marks every
+		// open list "everything".
+		void RecordStructureChange(UUID entity, StructureChangeKind kind, UUID formerParent = UUID());
+		void RecordStructureEverything();
 	private:
 		entt::registry m_Registry;
 		std::unordered_map<UUID, entt::entity> m_EntityIndex; // lookup only, never iterated to produce output (§5.1)
@@ -396,7 +443,8 @@ namespace Engine {
 		std::vector<entt::entity> m_TransformWrites;
 		std::vector<entt::entity> m_TransformWritten;
 		std::vector<WorldChangeList> m_WorldChangeLists;
-		std::vector<entt::entity> m_LastWorldChanges; // TransformSystem::Update's result, until the next update
+		std::vector<StructureChangeList> m_StructureChangeLists; // M65
+		std::vector<entt::entity> m_LastWorldChanges;            // TransformSystem::Update's result, until the next update
 		uint64_t m_StructureRevision = 0;
 		uint64_t m_TransformsUpdated = 0;
 		uint64_t m_EntitiesVisited = 0;

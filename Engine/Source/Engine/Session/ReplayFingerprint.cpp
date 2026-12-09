@@ -32,7 +32,7 @@ namespace Engine {
 		}
 
 		// Walks a component's JSON by its registered schema, as the importers' asset reference collection does
-		// (AssetPipeline/Private/DocumentAssetReferences.cpp), and collects the valid handles of its AssetRef values. Variant
+		// (Scene/DocumentAssetReferences.cpp), and collects the valid handles of its AssetRef values. Variant
 		// values resolve through the registry and `schemas`, so a Script component's asset fields are typed by the script's
 		// field schema and its entity fields are never taken for assets.
 		class AssetReferenceCollector
