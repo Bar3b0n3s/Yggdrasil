@@ -91,6 +91,7 @@
 #include "Engine/Scene/Components/UiTextInputComponent.h"
 #include "Engine/Scene/Components/UiToggleComponent.h"
 #include "Engine/Scene/Components/VehicleWheelComponent.h"
+#include "Engine/Scene/Components/VolumetricFogComponent.h"
 #include "Engine/Scene/Components/WaterComponent.h"
 #include "Engine/Scene/Components/WeatherComponent.h"
 #include "Engine/Scene/Components/WheeledVehicleComponent.h"
@@ -166,8 +167,9 @@ namespace Engine {
 		// are appended after Terrain in landing order.
 		MaterialParametersComponent,
 		// Fog (Registration/FogRegistration.cpp; M32, Docs/Decisions/0047-m32-fog-ssr.md decision 2). ADR 0042's phase-5 ledger:
-		// M30's Navigation, M31's MaterialParameters and M32's Fog categories go after Terrain, in landing order.
-		FogComponent,
+		// M30's Navigation, M31's MaterialParameters and M32's Fog categories go after Terrain, in landing order. M64's
+		// VolumetricFog follows the Fog in Fog (Docs/Decisions/0086-m64-volumetric-light.md decision 3A; ADR 0060's phase 12 ledger).
+		FogComponent, VolumetricFogComponent,
 		// Navigation (Registration/NavigationRegistration.cpp; M30, Docs/Decisions/0045-m30-navigation.md decision 5). ADR 0042's
 		// phase-5 ledger: phase 5's new categories go after Terrain in landing order (M30's Navigation, M31's
 		// MaterialParameters, M32's Fog); M30 lands last, after batch 1's MaterialParameters and Fog. M51's NavLink

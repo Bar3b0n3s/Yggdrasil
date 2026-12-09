@@ -240,7 +240,9 @@ namespace Engine {
 	//     order (both are unique per scene, §5.3), or their defaults when there is none.
 	//   - Fog (M32, Docs/Decisions/0047-m32-fog-ssr.md decision 4): the first effectively enabled FogComponent in canonical
 	//     order (unique per scene), its fields as they are with Enabled set; the defaults (Enabled false) without one, in
-	//     every view and every scene, edit scenes included.
+	//     every view and every scene, edit scenes included. M64 (Docs/Decisions/0086-m64-volumetric-light.md decision 3B):
+	//     VolumetricFog from that Fog's entity's VolumetricFogComponent, Enabled set; the defaults (Enabled false) without a Fog
+	//     or when that entity holds none, so an earlier Fog without a volume leaves it disabled.
 	//   - Wind (M46, Docs/Decisions/0064-m46-mesh-lods-draw-distance-and-wind.md decision 3G): the effectively enabled
 	//     WindComponent (FindSceneWind, Scene/Wind.h), its fields with Enabled set and Time = request.SimulationTime; the
 	//     defaults (Enabled false) without one, in every view and scene.

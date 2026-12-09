@@ -3948,7 +3948,7 @@ All modes; Runtime|Test; pure/read.
 
 ### Entity.GetComponent
 
-`((self: Entity, name: "Transform") -> Transform?) & ((self: Entity, name: "Static") -> Static?) & ((self: Entity, name: "SubScene") -> SubScene?) & ((self: Entity, name: "MeshRenderer") -> MeshRenderer?) & ((self: Entity, name: "Camera") -> Camera?) & ((self: Entity, name: "CameraTarget") -> CameraTarget?) & ((self: Entity, name: "CameraLayers") -> CameraLayers?) & ((self: Entity, name: "CameraLens") -> CameraLens?) & ((self: Entity, name: "RenderLayer") -> RenderLayer?) & ((self: Entity, name: "DirectionalLight") -> DirectionalLight?) & ((self: Entity, name: "PointLight") -> PointLight?) & ((self: Entity, name: "SpotLight") -> SpotLight?) & ((self: Entity, name: "Environment") -> Environment?) & ((self: Entity, name: "Sky") -> Sky?) & ((self: Entity, name: "PostProcess") -> PostProcess?) & ((self: Entity, name: "Text") -> Text?) & ((self: Entity, name: "RigidBody") -> RigidBody?) & ((self: Entity, name: "BoxCollider") -> BoxCollider?) & ((self: Entity, name: "SphereCollider") -> SphereCollider?) & ((self: Entity, name: "CapsuleCollider") -> CapsuleCollider?) & ((self: Entity, name: "MeshCollider") -> MeshCollider?) & ((self: Entity, name: "CharacterController") -> CharacterController?) & ((self: Entity, name: "ColliderSurface") -> ColliderSurface?) & ((self: Entity, name: "MassProperties") -> MassProperties?) & ((self: Entity, name: "AudioSource") -> AudioSource?) & ((self: Entity, name: "AudioListener") -> AudioListener?) & ((self: Entity, name: "AudioSourceEffects") -> AudioSourceEffects?) & ((self: Entity, name: "AudioReverbZone") -> AudioReverbZone?) & ((self: Entity, name: "Script") -> Script?) & ((self: Entity, name: "SpriteRenderer") -> SpriteRenderer?) & ((self: Entity, name: "SpriteAnimator") -> SpriteAnimator?) & ((self: Entity, name: "PixelPerfectCamera") -> PixelPerfectCamera?) & ((self: Entity, name: "Light2D") -> Light2D?) & ((self: Entity, name: "TilemapRenderer") -> TilemapRenderer?) & ((self: Entity, name: "RigidBody2D") -> RigidBody2D?) & ((self: Entity, name: "BoxCollider2D") -> BoxCollider2D?) & ((self: Entity, name: "CircleCollider2D") -> CircleCollider2D?) & ((self: Entity, name: "PolygonCollider2D") -> PolygonCollider2D?) & ((self: Entity, name: "TilemapCollider") -> TilemapCollider?) & ((self: Entity, name: "UiCanvas") -> UiCanvas?) & ((self: Entity, name: "UiRect") -> UiRect?) & ((self: Entity, name: "UiRotation") -> UiRotation?) & ((self: Entity, name: "UiMask") -> UiMask?) & ((self: Entity, name: "UiImage") -> UiImage?) & ((self: Entity, name: "UiRawImage") -> UiRawImage?) & ((self: Entity, name: "UiText") -> UiText?) & ((self: Entity, name: "UiLayout") -> UiLayout?) & ((self: Entity, name: "UiLayoutElement") -> UiLayoutElement?) & ((self: Entity, name: "UiButton") -> UiButton?) & ((self: Entity, name: "UiToggle") -> UiToggle?) & ((self: Entity, name: "UiSlider") -> UiSlider?) & ((self: Entity, name: "UiScrollView") -> UiScrollView?) & ((self: Entity, name: "UiTextInput") -> UiTextInput?) & ((self: Entity, name: "Animator") -> Animator?) & ((self: Entity, name: "SkinnedMesh") -> SkinnedMesh?) & ((self: Entity, name: "BoneAttachment") -> BoneAttachment?) & ((self: Entity, name: "AnimatorIk") -> AnimatorIk?) & ((self: Entity, name: "ParticleEmitter") -> ParticleEmitter?) & ((self: Entity, name: "ParticleLook") -> ParticleLook?) & ((self: Entity, name: "Trail") -> Trail?) & ((self: Entity, name: "ParticleWorld") -> ParticleWorld?) & ((self: Entity, name: "IrradianceVolume") -> IrradianceVolume?) & ((self: Entity, name: "ReflectionProbe") -> ReflectionProbe?) & ((self: Entity, name: "PlanarReflection") -> PlanarReflection?) & ((self: Entity, name: "Terrain") -> Terrain?) & ((self: Entity, name: "TerrainCollider") -> TerrainCollider?) & ((self: Entity, name: "Foliage") -> Foliage?) & ((self: Entity, name: "MaterialParameters") -> MaterialParameters?) & ((self: Entity, name: "Fog") -> Fog?) & ((self: Entity, name: "NavAgent") -> NavAgent?) & ((self: Entity, name: "NavObstacle") -> NavObstacle?) & ((self: Entity, name: "HingeJoint") -> HingeJoint?) & ((self: Entity, name: "SliderJoint") -> SliderJoint?) & ((self: Entity, name: "DistanceJoint") -> DistanceJoint?) & ((self: Entity, name: "FixedJoint") -> FixedJoint?) & ((self: Entity, name: "WheeledVehicle") -> WheeledVehicle?) & ((self: Entity, name: "VehicleWheel") -> VehicleWheel?) & ((self: Entity, name: "RenderDistance") -> RenderDistance?) & ((self: Entity, name: "Wind") -> Wind?) & ((self: Entity, name: "Water") -> Water?) & ((self: Entity, name: "Buoyancy") -> Buoyancy?) & ((self: Entity, name: "Decal") -> Decal?) & ((self: Entity, name: "DecalSet") -> DecalSet?) & ((self: Entity, name: "Weather") -> Weather?)`
+`((self: Entity, name: "Transform") -> Transform?) & ((self: Entity, name: "Static") -> Static?) & ((self: Entity, name: "SubScene") -> SubScene?) & ((self: Entity, name: "MeshRenderer") -> MeshRenderer?) & ((self: Entity, name: "Camera") -> Camera?) & ((self: Entity, name: "CameraTarget") -> CameraTarget?) & ((self: Entity, name: "CameraLayers") -> CameraLayers?) & ((self: Entity, name: "CameraLens") -> CameraLens?) & ((self: Entity, name: "RenderLayer") -> RenderLayer?) & ((self: Entity, name: "DirectionalLight") -> DirectionalLight?) & ((self: Entity, name: "PointLight") -> PointLight?) & ((self: Entity, name: "SpotLight") -> SpotLight?) & ((self: Entity, name: "Environment") -> Environment?) & ((self: Entity, name: "Sky") -> Sky?) & ((self: Entity, name: "PostProcess") -> PostProcess?) & ((self: Entity, name: "Text") -> Text?) & ((self: Entity, name: "RigidBody") -> RigidBody?) & ((self: Entity, name: "BoxCollider") -> BoxCollider?) & ((self: Entity, name: "SphereCollider") -> SphereCollider?) & ((self: Entity, name: "CapsuleCollider") -> CapsuleCollider?) & ((self: Entity, name: "MeshCollider") -> MeshCollider?) & ((self: Entity, name: "CharacterController") -> CharacterController?) & ((self: Entity, name: "ColliderSurface") -> ColliderSurface?) & ((self: Entity, name: "MassProperties") -> MassProperties?) & ((self: Entity, name: "AudioSource") -> AudioSource?) & ((self: Entity, name: "AudioListener") -> AudioListener?) & ((self: Entity, name: "AudioSourceEffects") -> AudioSourceEffects?) & ((self: Entity, name: "AudioReverbZone") -> AudioReverbZone?) & ((self: Entity, name: "Script") -> Script?) & ((self: Entity, name: "SpriteRenderer") -> SpriteRenderer?) & ((self: Entity, name: "SpriteAnimator") -> SpriteAnimator?) & ((self: Entity, name: "PixelPerfectCamera") -> PixelPerfectCamera?) & ((self: Entity, name: "Light2D") -> Light2D?) & ((self: Entity, name: "TilemapRenderer") -> TilemapRenderer?) & ((self: Entity, name: "RigidBody2D") -> RigidBody2D?) & ((self: Entity, name: "BoxCollider2D") -> BoxCollider2D?) & ((self: Entity, name: "CircleCollider2D") -> CircleCollider2D?) & ((self: Entity, name: "PolygonCollider2D") -> PolygonCollider2D?) & ((self: Entity, name: "TilemapCollider") -> TilemapCollider?) & ((self: Entity, name: "UiCanvas") -> UiCanvas?) & ((self: Entity, name: "UiRect") -> UiRect?) & ((self: Entity, name: "UiRotation") -> UiRotation?) & ((self: Entity, name: "UiMask") -> UiMask?) & ((self: Entity, name: "UiImage") -> UiImage?) & ((self: Entity, name: "UiRawImage") -> UiRawImage?) & ((self: Entity, name: "UiText") -> UiText?) & ((self: Entity, name: "UiLayout") -> UiLayout?) & ((self: Entity, name: "UiLayoutElement") -> UiLayoutElement?) & ((self: Entity, name: "UiButton") -> UiButton?) & ((self: Entity, name: "UiToggle") -> UiToggle?) & ((self: Entity, name: "UiSlider") -> UiSlider?) & ((self: Entity, name: "UiScrollView") -> UiScrollView?) & ((self: Entity, name: "UiTextInput") -> UiTextInput?) & ((self: Entity, name: "Animator") -> Animator?) & ((self: Entity, name: "SkinnedMesh") -> SkinnedMesh?) & ((self: Entity, name: "BoneAttachment") -> BoneAttachment?) & ((self: Entity, name: "AnimatorIk") -> AnimatorIk?) & ((self: Entity, name: "ParticleEmitter") -> ParticleEmitter?) & ((self: Entity, name: "ParticleLook") -> ParticleLook?) & ((self: Entity, name: "Trail") -> Trail?) & ((self: Entity, name: "ParticleWorld") -> ParticleWorld?) & ((self: Entity, name: "IrradianceVolume") -> IrradianceVolume?) & ((self: Entity, name: "ReflectionProbe") -> ReflectionProbe?) & ((self: Entity, name: "PlanarReflection") -> PlanarReflection?) & ((self: Entity, name: "Terrain") -> Terrain?) & ((self: Entity, name: "TerrainCollider") -> TerrainCollider?) & ((self: Entity, name: "Foliage") -> Foliage?) & ((self: Entity, name: "MaterialParameters") -> MaterialParameters?) & ((self: Entity, name: "Fog") -> Fog?) & ((self: Entity, name: "VolumetricFog") -> VolumetricFog?) & ((self: Entity, name: "NavAgent") -> NavAgent?) & ((self: Entity, name: "NavObstacle") -> NavObstacle?) & ((self: Entity, name: "HingeJoint") -> HingeJoint?) & ((self: Entity, name: "SliderJoint") -> SliderJoint?) & ((self: Entity, name: "DistanceJoint") -> DistanceJoint?) & ((self: Entity, name: "FixedJoint") -> FixedJoint?) & ((self: Entity, name: "WheeledVehicle") -> WheeledVehicle?) & ((self: Entity, name: "VehicleWheel") -> VehicleWheel?) & ((self: Entity, name: "RenderDistance") -> RenderDistance?) & ((self: Entity, name: "Wind") -> Wind?) & ((self: Entity, name: "Water") -> Water?) & ((self: Entity, name: "Buoyancy") -> Buoyancy?) & ((self: Entity, name: "Decal") -> Decal?) & ((self: Entity, name: "DecalSet") -> DecalSet?) & ((self: Entity, name: "Weather") -> Weather?)`
 
 Get a component proxy, or nil when absent.
 
@@ -4503,6 +4503,14 @@ All modes; Runtime|Test; pure/read.
 `VehicleWheel?`
 
 The entity's VehicleWheel component, or nil when absent.
+
+All modes; Runtime|Test; pure/read.
+
+### Entity.VolumetricFog
+
+`VolumetricFog?`
+
+The entity's VolumetricFog component, or nil when absent.
 
 All modes; Runtime|Test; pure/read.
 
@@ -9142,6 +9150,58 @@ The wheel's width, in metres (never scaled); a Cylinder cast uses it.
 
 All modes; Runtime|Test; pure/read; setter mutates.
 
+## VolumetricFog
+
+The light the scene's Fog scatters: the sun's shafts, a spot light's cone and a lamp's halo in the fog, in a froxel volume out to MaxDistance, beyond which the Fog goes on without them (one per scene, on the Fog's entity). Presentation only.
+
+### VolumetricFog.Anisotropy
+
+`number`
+
+How much the fog scatters light forward: 0 alike in every direction, toward 0.9 a bright halo looking into a light, negative backward.
+
+All modes; Runtime|Test; pure/read; setter mutates.
+
+### VolumetricFog.LightIntensity
+
+`number`
+
+A multiplier of the point and spot lights' light in the fog: a brighter beam or halo without a thicker fog.
+
+All modes; Runtime|Test; pure/read; setter mutates.
+
+### VolumetricFog.MaxDistance
+
+`number`
+
+The view depth, in metres, the volume reaches (the camera's far clip if nearer); beyond it the Fog is drawn without shafts.
+
+All modes; Runtime|Test; pure/read; setter mutates.
+
+### VolumetricFog.Quality
+
+`VolumetricFogQuality`
+
+The froxels' size and the depth slices: Low is cheapest, High finest in depth. Removing the component turns the volume off.
+
+All modes; Runtime|Test; pure/read; setter mutates.
+
+### VolumetricFog.Scattering
+
+`number`
+
+The share of the Fog's extinction that scatters the lights toward the eye, from none (0) to all (1).
+
+All modes; Runtime|Test; pure/read; setter mutates.
+
+### VolumetricFog.SunIntensity
+
+`number`
+
+A multiplier of the directional lights' light in the fog: brighter shafts without a thicker fog.
+
+All modes; Runtime|Test; pure/read; setter mutates.
+
 ## Water
 
 A body of water at the entity's world height: an unbounded Ocean or a bounded Rectangle, with Gerstner waves of the world's time that scripts, the physics and the renderer sample alike.
@@ -11321,6 +11381,16 @@ Which view viewport.screenshot renders.
 - `Scene`: The target scene through the editor's scene-view camera (the editor only).
 
 - `Game`: The target scene through its primary camera: what the game shows.
+
+## VolumetricFogQuality (enum)
+
+The size of a VolumetricFog's froxels and the number of its depth slices.
+
+- `Low`: 16-pixel froxels and 64 slices: the cheapest, with softer shafts.
+
+- `Medium`: 8-pixel froxels and 64 slices.
+
+- `High`: 8-pixel froxels and 128 slices: the finest in depth.
 
 ## WaterShape (enum)
 

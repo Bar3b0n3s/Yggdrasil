@@ -46,6 +46,7 @@ namespace Engine {
 		constexpr uint32_t SsrOcclusionSlot = 6;
 		constexpr uint32_t SsrOcclusionDepthSlot = 7;
 		constexpr uint32_t SsrEnvironmentSpecularSlot = 8;
+		constexpr uint32_t SsrFogVolumeSlot = 9; // M64: the view's volumetric fog, the composite's
 		constexpr uint32_t SsrReflectionProbeCubesSlot = 14;
 		constexpr uint32_t SsrTilesSlot = 15;
 		constexpr uint32_t SsrSamplerSlot = 0;
@@ -126,6 +127,7 @@ namespace Engine {
 				nvrhi::BindingLayoutItem::Texture_SRV(SsrOcclusionSlot),
 				nvrhi::BindingLayoutItem::Texture_SRV(SsrOcclusionDepthSlot),
 				nvrhi::BindingLayoutItem::Texture_SRV(SsrEnvironmentSpecularSlot),
+				nvrhi::BindingLayoutItem::Texture_SRV(SsrFogVolumeSlot),
 				nvrhi::BindingLayoutItem::Texture_SRV(SsrReflectionProbeCubesSlot),
 				nvrhi::BindingLayoutItem::StructuredBuffer_SRV(SsrTilesSlot),
 				nvrhi::BindingLayoutItem::Sampler(SsrSamplerSlot),
@@ -339,9 +341,9 @@ namespace Engine {
 			|| inputs.SceneDepth == nullptr || inputs.SceneNormals == nullptr || inputs.SceneRoughness == nullptr || inputs.ViewDepth == nullptr
 			|| inputs.SceneColor == nullptr || inputs.Framebuffer == nullptr || inputs.SsrColor == nullptr || inputs.Tiles == nullptr
 			|| inputs.Arguments == nullptr || inputs.AmbientOcclusion == nullptr || inputs.LinearViewDepth == nullptr || inputs.EnvironmentSpecular == nullptr
-			|| inputs.ReflectionProbeCubes == nullptr)
+			|| inputs.ReflectionProbeCubes == nullptr || inputs.FogVolume == nullptr)
 			return MakeError(ErrorCode::InvalidArgument, "the SSR pass needs the view's constants, its prepass targets, the depth pyramid, SceneColor with its "
-														 "framebuffer, SsrColor, the tile list, the arguments and the forward pass's specular inputs");
+														 "framebuffer, SsrColor, the tile list, the arguments, the forward pass's specular inputs and the fog volume");
 		const nvrhi::TextureDesc& image = inputs.SceneColor->getDesc();
 		const nvrhi::FramebufferDesc& framebuffer = inputs.Framebuffer->getDesc();
 		const glm::uvec2 trace = GetTraceSize(image.width, image.height, inputs.HalfResolution);
@@ -393,6 +395,7 @@ namespace Engine {
 			nvrhi::BindingSetItem::Texture_SRV(Utils::SsrOcclusionSlot, inputs.AmbientOcclusion),
 			nvrhi::BindingSetItem::Texture_SRV(Utils::SsrOcclusionDepthSlot, inputs.LinearViewDepth),
 			nvrhi::BindingSetItem::Texture_SRV(Utils::SsrEnvironmentSpecularSlot, inputs.EnvironmentSpecular),
+			nvrhi::BindingSetItem::Texture_SRV(Utils::SsrFogVolumeSlot, inputs.FogVolume),
 			nvrhi::BindingSetItem::Texture_SRV(Utils::SsrReflectionProbeCubesSlot, inputs.ReflectionProbeCubes),
 			nvrhi::BindingSetItem::StructuredBuffer_SRV(Utils::SsrTilesSlot, inputs.Tiles),
 			nvrhi::BindingSetItem::Sampler(Utils::SsrSamplerSlot, state.LinearClamp),

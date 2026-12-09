@@ -3799,6 +3799,9 @@
 							"Fog": {
 								"$ref": "#/$defs/Fog"
 							},
+							"VolumetricFog": {
+								"$ref": "#/$defs/VolumetricFog"
+							},
 							"Navigation": {
 								"$ref": "#/$defs/Navigation"
 							},
@@ -8008,6 +8011,47 @@
 						},
 						"additionalProperties": false
 					},
+					"VolumetricFog": {
+						"description": "The light the scene's Fog scatters: the sun's shafts, a spot light's cone and a lamp's halo in the fog, in a froxel volume out to MaxDistance, beyond which the Fog goes on without them (one per scene, on the Fog's entity). Presentation only.",
+						"type": "object",
+						"properties": {
+							"Quality": {
+								"description": "The froxels' size and the depth slices: Low is cheapest, High finest in depth. Removing the component turns the volume off.",
+								"enum": ["Low", "Medium", "High"]
+							},
+							"MaxDistance": {
+								"description": "The view depth, in metres, the volume reaches (the camera's far clip if nearer); beyond it the Fog is drawn without shafts.",
+								"type": "number",
+								"minimum": 10,
+								"maximum": 1000
+							},
+							"Scattering": {
+								"description": "The share of the Fog's extinction that scatters the lights toward the eye, from none (0) to all (1).",
+								"type": "number",
+								"minimum": 0,
+								"maximum": 1
+							},
+							"Anisotropy": {
+								"description": "How much the fog scatters light forward: 0 alike in every direction, toward 0.9 a bright halo looking into a light, negative backward.",
+								"type": "number",
+								"minimum": -0.9,
+								"maximum": 0.9
+							},
+							"SunIntensity": {
+								"description": "A multiplier of the directional lights' light in the fog: brighter shafts without a thicker fog.",
+								"type": "number",
+								"minimum": 0,
+								"maximum": 100
+							},
+							"LightIntensity": {
+								"description": "A multiplier of the point and spot lights' light in the fog: a brighter beam or halo without a thicker fog.",
+								"type": "number",
+								"minimum": 0,
+								"maximum": 100
+							}
+						},
+						"additionalProperties": false
+					},
 					"Navigation": {
 						"description": "The scene's navigation mesh (one per scene): its agent types and bake settings, and the mesh navigation.bake builds from the scene's static colliders for the Navigation script namespace's queries.",
 						"type": "object",
@@ -11386,6 +11430,9 @@
 							},
 							"Fog": {
 								"$ref": "#/$defs/Fog"
+							},
+							"VolumetricFog": {
+								"$ref": "#/$defs/VolumetricFog"
 							},
 							"Navigation": {
 								"$ref": "#/$defs/Navigation"
@@ -15599,6 +15646,47 @@
 							"FogSkybox": {
 								"description": "Whether the skybox is fogged too, as if it lay infinitely far away.",
 								"type": "boolean"
+							}
+						},
+						"additionalProperties": false
+					},
+					"VolumetricFog": {
+						"description": "The light the scene's Fog scatters: the sun's shafts, a spot light's cone and a lamp's halo in the fog, in a froxel volume out to MaxDistance, beyond which the Fog goes on without them (one per scene, on the Fog's entity). Presentation only.",
+						"type": "object",
+						"properties": {
+							"Quality": {
+								"description": "The froxels' size and the depth slices: Low is cheapest, High finest in depth. Removing the component turns the volume off.",
+								"enum": ["Low", "Medium", "High"]
+							},
+							"MaxDistance": {
+								"description": "The view depth, in metres, the volume reaches (the camera's far clip if nearer); beyond it the Fog is drawn without shafts.",
+								"type": "number",
+								"minimum": 10,
+								"maximum": 1000
+							},
+							"Scattering": {
+								"description": "The share of the Fog's extinction that scatters the lights toward the eye, from none (0) to all (1).",
+								"type": "number",
+								"minimum": 0,
+								"maximum": 1
+							},
+							"Anisotropy": {
+								"description": "How much the fog scatters light forward: 0 alike in every direction, toward 0.9 a bright halo looking into a light, negative backward.",
+								"type": "number",
+								"minimum": -0.9,
+								"maximum": 0.9
+							},
+							"SunIntensity": {
+								"description": "A multiplier of the directional lights' light in the fog: brighter shafts without a thicker fog.",
+								"type": "number",
+								"minimum": 0,
+								"maximum": 100
+							},
+							"LightIntensity": {
+								"description": "A multiplier of the point and spot lights' light in the fog: a brighter beam or halo without a thicker fog.",
+								"type": "number",
+								"minimum": 0,
+								"maximum": 100
 							}
 						},
 						"additionalProperties": false
@@ -26025,6 +26113,9 @@
 							"Fog": {
 								"$ref": "#/$defs/Fog"
 							},
+							"VolumetricFog": {
+								"$ref": "#/$defs/VolumetricFog"
+							},
 							"Navigation": {
 								"$ref": "#/$defs/Navigation"
 							},
@@ -30226,6 +30317,47 @@
 							"FogSkybox": {
 								"description": "Whether the skybox is fogged too, as if it lay infinitely far away.",
 								"type": "boolean"
+							}
+						},
+						"additionalProperties": false
+					},
+					"VolumetricFog": {
+						"description": "The light the scene's Fog scatters: the sun's shafts, a spot light's cone and a lamp's halo in the fog, in a froxel volume out to MaxDistance, beyond which the Fog goes on without them (one per scene, on the Fog's entity). Presentation only.",
+						"type": "object",
+						"properties": {
+							"Quality": {
+								"description": "The froxels' size and the depth slices: Low is cheapest, High finest in depth. Removing the component turns the volume off.",
+								"enum": ["Low", "Medium", "High"]
+							},
+							"MaxDistance": {
+								"description": "The view depth, in metres, the volume reaches (the camera's far clip if nearer); beyond it the Fog is drawn without shafts.",
+								"type": "number",
+								"minimum": 10,
+								"maximum": 1000
+							},
+							"Scattering": {
+								"description": "The share of the Fog's extinction that scatters the lights toward the eye, from none (0) to all (1).",
+								"type": "number",
+								"minimum": 0,
+								"maximum": 1
+							},
+							"Anisotropy": {
+								"description": "How much the fog scatters light forward: 0 alike in every direction, toward 0.9 a bright halo looking into a light, negative backward.",
+								"type": "number",
+								"minimum": -0.9,
+								"maximum": 0.9
+							},
+							"SunIntensity": {
+								"description": "A multiplier of the directional lights' light in the fog: brighter shafts without a thicker fog.",
+								"type": "number",
+								"minimum": 0,
+								"maximum": 100
+							},
+							"LightIntensity": {
+								"description": "A multiplier of the point and spot lights' light in the fog: a brighter beam or halo without a thicker fog.",
+								"type": "number",
+								"minimum": 0,
+								"maximum": 100
 							}
 						},
 						"additionalProperties": false
@@ -39553,6 +39685,12 @@
 							},
 							"litParticles": {
 								"description": "Particles the view's Particles row drew lit: those of emitters whose ParticleLook has Lighting Lit, shaded at their quads' corners by the view's lights and ambient; 0 without one.",
+								"type": "integer",
+								"minimum": 0,
+								"maximum": 4294967295
+							},
+							"volumetricFroxels": {
+								"description": "Froxels of the view's volumetric fog its VolumetricFog row lit and integrated (columns x rows x slices of a VolumetricFog's grid over the view); 0 when the view lights no volume (no VolumetricFog or no Fog, a view other than Lit, a texture view).",
 								"type": "integer",
 								"minimum": 0,
 								"maximum": 4294967295

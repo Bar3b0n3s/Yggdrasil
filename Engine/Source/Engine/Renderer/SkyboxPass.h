@@ -24,8 +24,12 @@
 // M32's milestone review: with FogConstants::SkyIsClearColor the pass draws the fog's ClearColor in the cube's place (the
 // renderer records it so in a fogged view with FogSkybox whose cleared pixels no skybox draws over, binding a black cube).
 //
-// Binding layout (set 0, the registers of §8.4): b0 ViewConstants, b2 EnvironmentConstants, b5 FogConstants (M32), t4
-// EnvSkybox, s0 LinearClamp.
+// M64 (Docs/Decisions/0086-m64-volumetric-light.md decision 3D): in a view with a volumetric fog, a fogged sky takes the
+// volume's far slice in front of it, then the analytic sky fog beyond the volume (Common/Fog.slang's EvaluateSkyFog).
+//
+// Binding layout (set 0, the registers of §8.4): b0 ViewConstants, b2 EnvironmentConstants, b5 FogConstants (M32), t0 the
+// view's integrated volumetric fog (M64: the first texture register the program leaves free; the pipeline set's neutral volume
+// in a view without one), t4 EnvSkybox, s0 LinearClamp.
 // The pipeline is created for GetSceneColorFramebufferInfo() (SceneTargetFormats.h). Created once per device at startup and
 // owned by SceneRendererPipelines; the pass keeps no binding sets: each Record takes them from the view's PassBindingCache.
 // Main thread only; not copyable or movable. Frozen by the M8 contract (Docs/Decisions/0013-m8-decisions.md decision 9).
@@ -45,6 +49,9 @@ namespace Engine {
 		// M42 (Docs/Decisions/0059-m42-planar-reflections.md decision 3): the rectangle rasterization is limited to (a mirror
 		// view's glass rectangle, widened by its blur's footprint); the whole framebuffer when empty.
 		std::optional<nvrhi::Rect> Scissor{};
+		// M64 (ADR 0060's phase 12 ledger: appended): t0, the view's integrated volumetric fog (VolumetricFogPass::VolumeFormat,
+		// 3D), or the pipeline set's neutral 1 x 1 x 1 volume; never null.
+		nvrhi::ITexture* FogVolume = nullptr;
 	};
 
 	class SkyboxPass

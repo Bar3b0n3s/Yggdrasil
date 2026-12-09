@@ -28,6 +28,10 @@
 // (Common/ParticleLighting.slang's ShadeParticleLight with the look's Anisotropy, the push constants' ParticleLitConstants).
 // PSColor and PSAdditive are unchanged, so a lit run differs from an unlit one only in its vertex colour; the unlit
 // permutation (PARTICLE_LIT 0) keeps today's set 0, and its VSLit is VSMain.
+// M64 (Docs/Decisions/0086-m64-volumetric-light.md decisions 3D and 3E): in a view with a volumetric fog the fragments' fog is
+// the volume's in front of them, folded with the analytic fog beyond it (Common/Fog.slang, FOG_VOLUME): the unlit set 0 binds
+// the view's volume at t2 with LinearClamp at s1 (the particle's own sampler keeps s0), the lit permutation the forward set's
+// t29. A view without a volume binds the pipeline set's neutral one, and its fragments run M32's arithmetic exactly.
 
 #if !defined(PARTICLE_LIT)
 	#define PARTICLE_LIT 0
@@ -88,6 +92,9 @@ StructuredBuffer<InstanceRecord> StaticInstances : register(t21, space0);       
 StructuredBuffer<InstanceIndex> InstanceIndices : register(t22, space0);           // unread
 ConstantBuffer<WeatherConstants> Weather : register(b10, space0);                  // unread
 Texture2D<float> PrecipitationOcclusion : register(t28, space0);                   // unread
+// M64 (Docs/Decisions/0086-m64-volumetric-light.md decision 3D): the view's integrated volumetric fog, which Common/Fog.slang
+// samples (FOG_VOLUME) for the fragments: the forward set's t29.
+Texture3D<float4> FogVolume : register(t29, space0);
 SamplerState LinearClamp : register(s0, space0);
 SamplerComparisonState ShadowCompare : register(s1, space0);
 SamplerState AnisoWrap : register(s2, space0); // unread
@@ -111,7 +118,13 @@ SamplerState ParticleSampler : register(s0, space0);
 Texture2D<float> ParticleSceneDepth : register(t1, space0);
 // The view's fog (FogConstants, Shared/FogConstants.h): Enabled 0 in a view without fog.
 ConstantBuffer<FogConstants> Fog : register(b1, space0);
+// M64 (Docs/Decisions/0086-m64-volumetric-light.md decision 3D): the view's integrated volumetric fog, which Common/Fog.slang
+// samples (FOG_VOLUME) with LinearClamp: the pipeline set's neutral volume in a view without one.
+Texture3D<float4> FogVolume : register(t2, space0);
+SamplerState LinearClamp : register(s1, space0);
 #endif
+
+#define FOG_VOLUME 1
 
 #include "Common/ClipPlane.slang"
 #include "Common/Fog.slang"

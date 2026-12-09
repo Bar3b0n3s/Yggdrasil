@@ -43,6 +43,8 @@
 		"ParticleWorld": 1,
 		"Terrain": 2,
 		"Foliage": 1,
+		"Fog": 1,
+		"VolumetricFog": 1,
 		"NavAgent": 1,
 		"NavObstacle": 1,
 		"Water": 1,
@@ -1066,6 +1068,41 @@
 					"SplashSize": 0.25,
 					"Wetness": 0.6,
 					"Seed": 7
+				}
+			}
+		},
+		{
+			"ID": "2b00000000000063",
+			"Name": "Mist",
+			"Parent": null,
+			"Active": true,
+			"Tags": [],
+			"Components": {
+				"Transform": {
+					"Translation": [0, 0, 0],
+					"Rotation": [0, 0, 0, 1],
+					"Scale": [1, 1, 1]
+				},
+				"Fog": {
+					"Color": [0.25, 0.5, 0.75],
+					"AmbientTint": 0.5,
+					"Density": 0.03,
+					"StartDistance": 2,
+					"MaxOpacity": 0.9,
+					"HeightDensity": 0.1,
+					"HeightFalloff": 0.25,
+					"BaseHeight": -1,
+					"SunGlow": 0.5,
+					"SunGlowExponent": 16,
+					"FogSkybox": false
+				},
+				"VolumetricFog": {
+					"Quality": "High",
+					"MaxDistance": 120,
+					"Scattering": 0.75,
+					"Anisotropy": 0.5,
+					"SunIntensity": 2,
+					"LightIntensity": 3
 				}
 			}
 		}

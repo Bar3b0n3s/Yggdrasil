@@ -17,6 +17,7 @@
 #include "Engine/Scene/Components/StaticComponent.h"
 #include "Engine/Scene/Components/SubSceneComponent.h"
 #include "Engine/Scene/Components/TransformComponent.h"
+#include "Engine/Scene/Components/VolumetricFogComponent.h"
 #include "Engine/Scene/Components/WaterComponent.h"
 #include "Engine/Scene/Components/WeatherComponent.h"
 #include "Engine/Scene/Components/WindComponent.h"
@@ -874,6 +875,56 @@ namespace Engine {
 			static_cast<void>(AppendRenderContext(*ridgebackView, *ridgebackIsland, PlanRenderContext(*world, WorldHandle, false, RidgebackHandle, findIsland), request));
 			CHECK(ridgebackView->Weather.Enabled);
 			CHECK(ridgebackView->Weather.Precipitation == RenderPrecipitation::Snow);
+		}
+
+		// M64 (Docs/Decisions/0086-m64-volumetric-light.md decision 3B): one entity drives the Fog and its VolumetricFog, so an
+		// island without a Fog of its own takes the world's volume with the world's Fog; an island with its own Fog keeps its
+		// own, with its own volume or none.
+		TEST_CASE("RenderContextExtraction: an island's edit view takes the world's VolumetricFog with the world's Fog")
+		{
+			const Scope<TypeRegistry> registry = Test::CreateBuiltinRegistry();
+			UUIDGenerator ids = UUIDGenerator::CreateDeterministic(0xc0e2);
+			const auto makeScene = [&registry, &ids](std::string_view name)
+			{
+				return Scene::Create({ .Name = std::string(name), .Seed = 0, .Registry = registry.get(), .IdGenerator = &ids, .Runtime = false });
+			};
+			const Scope<Scene> world = makeScene("World");
+			const VolumetricFogComponent beam{ .Quality = VolumetricFogQuality::High, .MaxDistance = 220.0f, .Anisotropy = 0.6f, .LightIntensity = 4.0f };
+			Entity mist = world->CreateEntity("Mist");
+			mist.AddComponent<FogComponent>(FogComponent{ .Density = 0.01f });
+			mist.AddComponent<VolumetricFogComponent>(beam);
+			static_cast<void>(AddAnchor(*world, "Landfall", LandfallHandle, glm::vec3(0.0f, 10.0f, 0.0f)));
+			static_cast<void>(AddAnchor(*world, "Ridgeback", RidgebackHandle, glm::vec3(40.0f, 0.0f, 0.0f)));
+			const Scope<Scene> landfallIsland = makeScene("Landfall");
+			const Scope<Scene> ridgebackIsland = makeScene("Ridgeback");
+			ridgebackIsland->CreateEntity("OwnFog").AddComponent<FogComponent>(FogComponent{ .Density = 0.2f });
+			for (Scene* scene : { world.get(), landfallIsland.get(), ridgebackIsland.get() })
+				static_cast<void>(TransformSystem::Update(*scene));
+			const auto findIsland = [&](AssetHandle handle) -> const Scene*
+			{
+				return handle == LandfallHandle ? landfallIsland.get() : handle == RidgebackHandle ? ridgebackIsland.get()
+																								   : nullptr;
+			};
+			const RenderExtractionRequest request{ .Camera = RenderCameraSource::Explicit, .Width = 64, .Height = 64 };
+			Result<RenderSnapshot> worldView = ExtractRenderSnapshot(*world, request);
+			REQUIRE(worldView.has_value());
+			REQUIRE(worldView->VolumetricFog.Enabled);
+			CHECK(worldView->VolumetricFog.Quality == RenderVolumetricFogQuality::High);
+
+			Result<RenderSnapshot> islandView = ExtractRenderSnapshot(*landfallIsland, request);
+			REQUIRE(islandView.has_value());
+			CHECK_FALSE(islandView->VolumetricFog.Enabled);
+			static_cast<void>(AppendRenderContext(*islandView, *landfallIsland, PlanRenderContext(*world, WorldHandle, false, LandfallHandle, findIsland), request));
+			CHECK(islandView->Fog.Enabled);
+			CHECK(islandView->VolumetricFog == worldView->VolumetricFog);
+			CHECK(islandView->VolumetricFog.MaxDistance == beam.MaxDistance);
+
+			// Ridgeback holds its own Fog without a volume, which its tab keeps: no volume from the world's.
+			Result<RenderSnapshot> ridgebackView = ExtractRenderSnapshot(*ridgebackIsland, request);
+			REQUIRE(ridgebackView.has_value());
+			static_cast<void>(AppendRenderContext(*ridgebackView, *ridgebackIsland, PlanRenderContext(*world, WorldHandle, false, RidgebackHandle, findIsland), request));
+			CHECK(ridgebackView->Fog.Density == 0.2f);
+			CHECK_FALSE(ridgebackView->VolumetricFog.Enabled);
 		}
 	}
 

@@ -82,6 +82,24 @@ namespace Engine {
 		return ComponentAccess::AddComponent(entity, component.GetName(), nullptr, schemas);
 	}
 
+	// The entity of `scene` already holding a requirement of `component` that is unique per scene (M64's VolumetricFog requires
+	// the Fog), on which the coverage loops add `component`, as the scene may hold only one; an invalid entity otherwise.
+	static Entity FindUniqueRequirementHolder(Scene& scene, const ComponentInfo& component)
+	{
+		for (const ComponentInfo* dependency : component.GetRequires())
+		{
+			if (!dependency->HasFlag(ComponentFlags::UniquePerScene))
+				continue;
+			for (const UUID id : scene.GetCanonicalOrder())
+			{
+				const Entity other = scene.FindEntityByID(id);
+				if (other.IsValid() && dependency->GetHostOps()->Has(other))
+					return other;
+			}
+		}
+		return {};
+	}
+
 	namespace Test {
 
 		// Walk reflection, not script-API metadata. Each operation crosses the real VM/proxy boundary and is checked
@@ -95,7 +113,8 @@ namespace Engine {
 				if (!component->HasFlag(ComponentFlags::ScriptVisible) || component->HasFlag(ComponentFlags::Hidden) || component->HasFlag(ComponentFlags::EntityLevel))
 					continue;
 				CAPTURE(component->GetName());
-				const Entity entity = fixture.GetScene().CreateEntity(component->GetName());
+				const Entity holder = FindUniqueRequirementHolder(fixture.GetScene(), *component);
+				const Entity entity = holder.IsValid() ? holder : fixture.GetScene().CreateEntity(component->GetName());
 				const auto added = AddCoverageComponent(entity, *component, fixture.GetFieldSchemas());
 				if (!added)
 					INFO(added.error().ToString());
@@ -429,7 +448,8 @@ return true
 				if (!component->HasFlag(ComponentFlags::ScriptVisible) || component->HasFlag(ComponentFlags::Hidden) || component->HasFlag(ComponentFlags::EntityLevel))
 					continue;
 				CAPTURE(component->GetName());
-				const Entity holder = scene.CreateEntity(component->GetName(), doomed);
+				const Entity shared = FindUniqueRequirementHolder(scene, *component);
+				const Entity holder = shared.IsValid() ? shared : scene.CreateEntity(component->GetName(), doomed);
 				const auto added = AddCoverageComponent(holder, *component, fixture.GetFieldSchemas());
 				REQUIRE_MESSAGE(added, (added ? "" : added.error().ToString()));
 				prelude += std::format("holders[\"{}\"] = Probe.Find(\"{}\", 1)\n", component->GetName(), holder.GetUUID().ToString());

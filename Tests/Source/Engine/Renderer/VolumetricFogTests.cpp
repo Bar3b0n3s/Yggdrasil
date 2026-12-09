@@ -1,0 +1,1041 @@
+#include "TestsPCH.h"
+
+#include "Engine/Renderer/VolumetricFog.h"
+
+#include "Engine/Asset/MaterialData.h"
+#include "Engine/Asset/TextureData.h"
+#include "Engine/Graphics/GraphicsDevice.h"
+#include "Engine/Graphics/Image.h"
+#include "Engine/Graphics/Readback.h"
+#include "Engine/Graphics/RenderTargetPool.h"
+#include "Engine/Renderer/Private/SceneRendererIntegrationFixture.h"
+#include "Engine/Renderer/ProbeCapture.h"
+#include "Engine/Renderer/RenderSnapshot.h"
+#include "Engine/Renderer/RenderStats.h"
+#include "Engine/Renderer/SceneRenderer.h"
+#include "Engine/Renderer/UiDrawList.h"
+#include "Engine/Renderer/ViewportCapture.h"
+#include "Engine/Scene/Components/CameraComponent.h"
+#include "Engine/Scene/Components/FogComponent.h"
+#include "Engine/Scene/Components/VolumetricFogComponent.h"
+#include "Engine/Scene/Entity.h"
+#include "Engine/Scene/RenderExtraction.h"
+#include "Engine/Scene/Scene.h"
+#include "Engine/Scene/TransformSystem.h"
+#include "Shared/VolumetricFogConstants.h"
+#include "Support/BindingSetCreationFails.h"
+#include "Support/DeviceLossTest.h"
+#include "Support/ExpectLog.h"
+#include "Support/HeadlessGpuFixture.h"
+#include "Support/RenderReference.h"
+#include "Support/SceneTestFixture.h"
+#include "Support/TextureCreationFails.h"
+
+#include <glm/glm.hpp>
+#include <glm/gtc/matrix_transform.hpp>
+
+#include <algorithm>
+#include <array>
+#include <cmath>
+#include <cstddef>
+#include <cstdint>
+#include <cstring>
+#include <limits>
+#include <span>
+#include <string>
+#include <utility>
+#include <vector>
+
+// The volumetric fog (M64, Docs/Decisions/0086-m64-volumetric-light.md decisions 3A to 3E; Renderer/VolumetricFog.h): the
+// view's froxel grid, the slices' mapping of view depth and the program's constants, on the CPU; then the VolumetricFog pass
+// over synthetic snapshots (Test::SceneRendererIntegrationFixture), its integrated volume read back slice by slice
+// (Readback::ReadVolumeSlice: in-scatter in rgb, transmittance in a, from the camera to each slice's far side); then the
+// application (W64.3): the fogged passes' images with and without the volume, and the views that keep M32's fog.
+
+namespace Engine {
+
+	namespace {
+
+		// The texels of slice `slice` of the view's integrated volume, row-major.
+		std::vector<glm::dvec4> ReadVolumeSlice(GraphicsDevice& device, SceneRenderer& renderer, uint32_t slice)
+		{
+			nvrhi::ITexture* volume = renderer.GetVolumetricFogTexture();
+			REQUIRE(volume != nullptr);
+			Readback readback(device);
+			const Result<Image> image = readback.ReadVolumeSlice(*volume, slice);
+			REQUIRE_MESSAGE(image.has_value(), image.error().ToString());
+			std::vector<glm::dvec4> texels;
+			for (uint32_t y = 0; y < image->Height; ++y)
+			{
+				const std::span<const std::byte> row = image->GetRow(y);
+				for (uint32_t x = 0; x < image->Width; ++x)
+				{
+					std::array<uint16_t, 4> halves{};
+					std::memcpy(halves.data(), row.data() + static_cast<size_t>(x) * sizeof(halves), sizeof(halves));
+					texels.emplace_back(Test::HalfToDouble(halves[0]), Test::HalfToDouble(halves[1]), Test::HalfToDouble(halves[2]), Test::HalfToDouble(halves[3]));
+				}
+			}
+			return texels;
+		}
+
+		// The in-scatter's luminance-free sum (r + g + b) of the far slice of column (x, y) of a `columns`-wide volume.
+		double GetFarInScatter(const std::vector<glm::dvec4>& slice, uint32_t columns, uint32_t x, uint32_t y)
+		{
+			const glm::dvec4& texel = slice[static_cast<size_t>(y) * columns + x];
+			return texel.r + texel.g + texel.b;
+		}
+
+		// The fixture's quad (2 x 2 m in local XY, single-sided, facing local +Z) at `position`, turned by `yawDegrees` about Y
+		// and scaled by `scale`, casting shadows: a caster faces its light, as the shadow passes cull back faces.
+		MeshDrawItem MakeCaster(const Test::SceneRendererIntegrationFixture& fixture, const glm::vec3& position, float yawDegrees, const glm::vec3& scale)
+		{
+			MeshDrawItem item = fixture.Snapshot().Meshes.front();
+			item.World = glm::scale(glm::rotate(glm::translate(glm::mat4(1.0f), position), glm::radians(yawDegrees), glm::vec3(0.0f, 1.0f, 0.0f)), scale);
+			item.CastShadows = true;
+			return item;
+		}
+
+		Status RenderVolumeStatus(GraphicsDevice& device, Test::SceneRendererIntegrationFixture& fixture, const RenderSnapshot& snapshot)
+		{
+			auto list = device.CreateCommandList();
+			REQUIRE(list);
+			(*list)->open();
+			const Status rendered = fixture.Renderer().Render(**list, snapshot);
+			(*list)->close();
+			fixture.Renderer().OnSubmitted(snapshot.FrameIndex, device.ExecuteCommandList(**list));
+			return rendered;
+		}
+
+		// The fixture's snapshot without meshes or ambient light, its fog `fog` lit in a volume of `volume`, and no light.
+		RenderSnapshot MakeVolumeSnapshot(Test::SceneRendererIntegrationFixture& fixture, const RenderFog& fog, const RenderVolumetricFog& volume)
+		{
+			RenderSnapshot snapshot = fixture.Snapshot();
+			snapshot.Meshes.clear();
+			snapshot.Environment = RenderEnvironment{ .Environment = {}, .Intensity = 1.0f, .ShowSkybox = false, .FallbackColor = glm::vec3(0.0f) };
+			snapshot.Fog = fog;
+			snapshot.VolumetricFog = volume;
+			return snapshot;
+		}
+
+		// The application's images (W64.3): 128 x 128 views of the fixture's camera (at the origin, looking down -Z), its quad
+		// mesh, a white texture for the particles and the sprite, and the surfaces' materials.
+		constexpr uint32_t ImageSize = 128;
+		constexpr AssetHandle QuadMeshHandle{ 8910 };
+		constexpr AssetHandle WhiteTextureHandle{ 0x6401 };
+		constexpr AssetHandle PaneMaterialHandle{ 0x6402 };
+		constexpr AssetHandle MirrorMaterialHandle{ 0x6403 };
+		constexpr AssetHandle WallMaterialHandle{ 0x6404 };
+		constexpr uint32_t WhiteTexels = 8;
+
+		// A transparent grey pane (Blend, alpha 0.5), a mirror (white, metallic, smooth) and a double-sided wall that glows
+		// white; 8 x 8 opaque white texels.
+		void PublishImageAssets(Test::SceneRendererIntegrationFixture& fixture)
+		{
+			const auto material = [](const glm::vec4& baseColor, float metallic, float roughness, const glm::vec3& emissive, AlphaMode alphaMode, bool doubleSided)
+			{
+				MaterialData data;
+				data.BaseColor = baseColor;
+				data.Metallic = metallic;
+				data.Roughness = roughness;
+				data.Emissive = emissive;
+				data.AlphaMode = alphaMode;
+				data.DoubleSided = doubleSided;
+				return CreateRef<MaterialData>(std::move(data));
+			};
+			fixture.Assets().Publish(PaneMaterialHandle, material(glm::vec4(0.5f, 0.5f, 0.5f, 0.5f), 0.0f, 1.0f, glm::vec3(0.0f), AlphaMode::Blend, false));
+			fixture.Assets().Publish(MirrorMaterialHandle, material(glm::vec4(1.0f), 1.0f, 0.0f, glm::vec3(0.0f), AlphaMode::Opaque, false));
+			fixture.Assets().Publish(WallMaterialHandle, material(glm::vec4(0.0f, 0.0f, 0.0f, 1.0f), 0.0f, 1.0f, glm::vec3(1.0f), AlphaMode::Opaque, true));
+			Ref<TextureData> white = CreateRef<TextureData>();
+			white->Format = TextureFormat::RGBA8Srgb;
+			white->Width = WhiteTexels;
+			white->Height = WhiteTexels;
+			white->Mips = { TextureMip{ .Width = WhiteTexels, .Height = WhiteTexels, .Offset = 0, .Size = WhiteTexels * WhiteTexels * 4 } };
+			for (uint32_t texel = 0; texel < WhiteTexels * WhiteTexels * 4; ++texel)
+				white->Pixels.push_back(std::byte{ 255 });
+			fixture.Assets().Publish(WhiteTextureHandle, white);
+		}
+
+		// The fixture's 128 x 128 view with `fog`, a grey clear colour, no ambient light and no mesh, SSR off.
+		RenderSnapshot MakeImageView(Test::SceneRendererIntegrationFixture& fixture, const RenderFog& fog)
+		{
+			RenderSnapshot snapshot = fixture.Snapshot();
+			snapshot.Meshes.clear();
+			snapshot.PickTable.clear();
+			snapshot.Camera.ClearColor = glm::vec3(0.4f);
+			snapshot.Environment = RenderEnvironment{ .Environment = {}, .Intensity = 1.0f, .ShowSkybox = false, .FallbackColor = glm::vec3(0.0f) };
+			snapshot.Post.SsrEnabled = false;
+			snapshot.Fog = fog;
+			return snapshot;
+		}
+
+		// The fixture's quad at `position`, scaled by `scale` in its plane, facing +Z, with `material`.
+		MeshDrawItem MakeQuad(const glm::vec3& position, float scale, AssetHandle material, uint64_t entity)
+		{
+			return MeshDrawItem{ .World = glm::scale(glm::translate(glm::mat4(1.0f), position), glm::vec3(scale, scale, 1.0f)),
+				.Mesh = QuadMeshHandle,
+				.Materials = { material },
+				.Entity = UUID(entity) };
+		}
+
+		// An emitter of three dark grey half-transparent particles round (0, 0, -6), lit or not (dark, so a lit one is not
+		// saturated by its light).
+		void AddParticles(RenderSnapshot& snapshot, bool lit)
+		{
+			const auto first = static_cast<uint32_t>(snapshot.Particles.size());
+			for (const float x : { -0.8f, 0.0f, 0.8f })
+				snapshot.Particles.push_back(ParticleItem{ .Position = glm::vec3(x, 0.2f * x, -6.0f), .Size = 1.0f, .Color = glm::vec4(0.1f, 0.1f, 0.1f, 0.5f) });
+			snapshot.ParticleEmitters.push_back(ParticleEmitterItem{ .Texture = WhiteTextureHandle, .First = first, .Count = 3, .Entity = UUID(lit ? 6411 : 6410) });
+			snapshot.ParticleEmitters.back().Lit = lit;
+		}
+
+		// White rain round the camera: every drop and splash slot at Rate 1, in a box of 10 m (the Precipitation cases' rain).
+		RenderWeather MakeRain()
+		{
+			return RenderWeather{ .Enabled = true,
+				.Precipitation = RenderPrecipitation::Rain,
+				.Rate = 1.0f,
+				.Area = 5.0f,
+				.FallSpeed = 9.0f,
+				.DropLength = 0.4f,
+				.DropWidth = 0.03f,
+				.Color = glm::vec4(1.0f),
+				.Splashes = true,
+				.SplashSize = 0.3f,
+				.Seed = 7,
+				.Time = 1.25 };
+		}
+
+		// A calm, foamless rectangle of water 20 m square, 1 m below the camera.
+		WaterItem MakeCalmWater()
+		{
+			WaterItem water;
+			water.World = glm::translate(glm::mat4(1.0f), glm::vec3(0.0f, -1.0f, -8.0f));
+			water.Shape = RenderWaterShape::Rectangle;
+			water.FoamAmount = 0.0f;
+			water.RefractionStrength = 0.0f;
+			water.Entity = UUID(6412);
+			return water;
+		}
+
+		// The renderer's SceneColor (RGBA16_FLOAT, the linear radiance before exposure) per scene pixel, row-major.
+		std::vector<glm::dvec3> ReadSceneRadiance(GraphicsDevice& device, SceneRenderer& renderer)
+		{
+			nvrhi::ITexture* texture = renderer.GetSceneColorTexture();
+			REQUIRE(texture != nullptr);
+			Readback readback(device);
+			const Result<Image> image = readback.ReadTexture(*texture);
+			REQUIRE_MESSAGE(image.has_value(), image.error().ToString());
+			std::vector<glm::dvec3> pixels;
+			for (uint32_t y = 0; y < image->Height; ++y)
+			{
+				const std::span<const std::byte> row = image->GetRow(y);
+				for (uint32_t x = 0; x < image->Width; ++x)
+				{
+					std::array<uint16_t, 4> halves{};
+					std::memcpy(halves.data(), row.data() + static_cast<size_t>(x) * sizeof(halves), sizeof(halves));
+					pixels.emplace_back(Test::HalfToDouble(halves[0]), Test::HalfToDouble(halves[1]), Test::HalfToDouble(halves[2]));
+				}
+			}
+			return pixels;
+		}
+
+		// The pixels at which `a` and `b` differ, as row-major indices.
+		std::vector<size_t> DifferingPixels(const Image& a, const Image& b)
+		{
+			std::vector<size_t> pixels;
+			for (size_t pixel = 0; pixel * 4 < a.Pixels.size(); ++pixel)
+			{
+				if (!std::equal(a.Pixels.begin() + static_cast<ptrdiff_t>(pixel * 4), a.Pixels.begin() + static_cast<ptrdiff_t>(pixel * 4 + 4),
+						b.Pixels.begin() + static_cast<ptrdiff_t>(pixel * 4)))
+					pixels.push_back(pixel);
+			}
+			return pixels;
+		}
+
+		// The sum of the RGB channels of `image`, or of its pixels in [x0, x1) x [y0, y1).
+		uint64_t SumRgb(const Image& image, uint32_t x0 = 0, uint32_t x1 = ImageSize, uint32_t y0 = 0, uint32_t y1 = ImageSize)
+		{
+			uint64_t sum = 0;
+			for (uint32_t y = y0; y < y1; ++y)
+				for (uint32_t x = x0; x < x1; ++x)
+					for (size_t channel = 0; channel < 3; ++channel)
+						sum += static_cast<uint64_t>(Test::SceneRendererIntegrationFixture::Channel(image, x, y, channel));
+			return sum;
+		}
+
+		// Whether `a` and `b` hold the same bytes in [x0, x1) x [y0, y1).
+		bool RegionsEqual(const Image& a, const Image& b, uint32_t x0, uint32_t x1, uint32_t y0, uint32_t y1)
+		{
+			for (uint32_t y = y0; y < y1; ++y)
+			{
+				const std::span<const std::byte> first = a.GetRow(y).subspan(static_cast<size_t>(x0) * 4, static_cast<size_t>(x1 - x0) * 4);
+				const std::span<const std::byte> second = b.GetRow(y).subspan(static_cast<size_t>(x0) * 4, static_cast<size_t>(x1 - x0) * 4);
+				if (!std::ranges::equal(first, second))
+					return false;
+			}
+			return true;
+		}
+
+	}
+
+	TEST_SUITE("Renderer")
+	{
+		// Decision 3C: froxels of 16 pixels at Low and 8 at Medium and High over the scene resolution (ceil, stretched), 64, 64
+		// and 128 slices; at most the 1080p view's froxel columns, a larger view's froxels widened past it; the far depth is
+		// MaxDistance or the camera's far clip where nearer.
+		TEST_CASE("VolumetricFog: a view's froxel grid is its tiles and slices, capped at the 1080p view's columns")
+		{
+			const RenderVolumetricFog medium{ .Enabled = true };
+			const VolumetricFogGrid hd = MakeVolumetricFogGrid(medium, 1920, 1080, 1000.0f);
+			CHECK(hd == VolumetricFogGrid{ .Columns = 240, .Rows = 135, .Slices = 64, .TilePixels = 8, .FarDepth = 150.0f });
+			CHECK(hd.GetFroxelCount() == 240ULL * 135 * 64);
+			CHECK_FALSE(hd.IsEmpty());
+			CHECK(GetVolumetricFogMaxColumns(RenderVolumetricFogQuality::Medium) == 32400);
+			CHECK(GetVolumetricFogMaxColumns(RenderVolumetricFogQuality::High) == 32400);
+			CHECK(GetVolumetricFogMaxColumns(RenderVolumetricFogQuality::Low) == 8160);
+
+			const RenderVolumetricFog low{ .Enabled = true, .Quality = RenderVolumetricFogQuality::Low };
+			CHECK(MakeVolumetricFogGrid(low, 1920, 1080, 1000.0f) == VolumetricFogGrid{ .Columns = 120, .Rows = 68, .Slices = 64, .TilePixels = 16, .FarDepth = 150.0f });
+			const RenderVolumetricFog high{ .Enabled = true, .Quality = RenderVolumetricFogQuality::High, .MaxDistance = 400.0f };
+			CHECK(MakeVolumetricFogGrid(high, 1920, 1080, 1000.0f) == VolumetricFogGrid{ .Columns = 240, .Rows = 135, .Slices = 128, .TilePixels = 8, .FarDepth = 400.0f });
+
+			// A view that does not divide: ceil, so the columns cover it, each froxel stretched to 1001 / 126 by 601 / 76 pixels.
+			const VolumetricFogGrid odd = MakeVolumetricFogGrid(medium, 1001, 601, 1000.0f);
+			CHECK(odd.Columns == 126);
+			CHECK(odd.Rows == 76);
+
+			// A 4K photo keeps the 1080p count, its froxels 16 pixels; any larger view stays within the cap, the smallest
+			// integer tile that fits.
+			const VolumetricFogGrid uhd = MakeVolumetricFogGrid(medium, 3840, 2160, 1000.0f);
+			CHECK(uhd == VolumetricFogGrid{ .Columns = 240, .Rows = 135, .Slices = 64, .TilePixels = 16, .FarDepth = 150.0f });
+			for (const uint32_t width : { 1921U, 2560U, 5000U, 7680U })
+			{
+				INFO(width);
+				const VolumetricFogGrid wide = MakeVolumetricFogGrid(medium, width, width * 9 / 16, 1000.0f);
+				CHECK(static_cast<uint64_t>(wide.Columns) * wide.Rows <= 32400);
+				const uint64_t finer = wide.TilePixels - 1;
+				CHECK((width + finer - 1) / finer * ((width * 9 / 16 + finer - 1) / finer) > 32400);
+			}
+			const VolumetricFogGrid lowUhd = MakeVolumetricFogGrid(low, 3840, 2160, 1000.0f);
+			CHECK(static_cast<uint64_t>(lowUhd.Columns) * lowUhd.Rows <= 8160);
+			CHECK(lowUhd.TilePixels == 32);
+
+			// The far depth: the camera's far clip where nearer, MaxDistance otherwise (an unusable clip ignored), clamped.
+			CHECK(MakeVolumetricFogGrid(medium, 64, 64, 80.0f).FarDepth == 80.0f);
+			CHECK(MakeVolumetricFogGrid(medium, 64, 64, std::numeric_limits<float>::infinity()).FarDepth == 150.0f);
+			CHECK(MakeVolumetricFogGrid(medium, 64, 64, -1.0f).FarDepth == 150.0f);
+			CHECK(MakeVolumetricFogGrid(RenderVolumetricFog{ .MaxDistance = 5000.0f }, 64, 64, 10000.0f).FarDepth == 1000.0f);
+			CHECK(MakeVolumetricFogGrid(RenderVolumetricFog{ .MaxDistance = 1.0f }, 64, 64, 10000.0f).FarDepth == 10.0f);
+			CHECK(MakeVolumetricFogGrid(RenderVolumetricFog{ .MaxDistance = std::numeric_limits<float>::quiet_NaN() }, 64, 64, 10000.0f).FarDepth == 150.0f);
+
+			// A view of no pixels has no grid.
+			CHECK(MakeVolumetricFogGrid(medium, 0, 1080, 1000.0f).IsEmpty());
+			CHECK(MakeVolumetricFogGrid(medium, 1920, 0, 1000.0f) == VolumetricFogGrid{});
+		}
+
+		// Decision 3C: slice k spans D (k / N)^2 to D ((k + 1) / N)^2, so the first slice is the thinnest and each is thicker than
+		// the one before; the depth of a slice coordinate and the slice coordinate of a depth are each other's inverse.
+		TEST_CASE("VolumetricFog: the slices map view depth to the volume and back, finest near the camera")
+		{
+			constexpr float Far = 150.0f;
+			constexpr uint32_t Slices = 64;
+			CHECK(GetVolumetricFogSliceDepth(0.0f, Far, Slices) == 0.0f);
+			CHECK(GetVolumetricFogSliceDepth(64.0f, Far, Slices) == Far);
+			CHECK(GetVolumetricFogSliceDepth(32.0f, Far, Slices) == Far / 4.0f);
+			// The first slice 3.7 cm deep at Medium's 150 m, the last 4.6 m.
+			CHECK(GetVolumetricFogSliceDepth(1.0f, Far, Slices) == doctest::Approx(0.0366).epsilon(0.01));
+			CHECK(Far - GetVolumetricFogSliceDepth(63.0f, Far, Slices) == doctest::Approx(4.65).epsilon(0.01));
+			float previous = 0.0f;
+			for (uint32_t slice = 0; slice < Slices; ++slice)
+			{
+				const float thickness = GetVolumetricFogSliceDepth(static_cast<float>(slice + 1), Far, Slices) - GetVolumetricFogSliceDepth(static_cast<float>(slice), Far, Slices);
+				CHECK(thickness > previous);
+				previous = thickness;
+			}
+			for (const float depth : { 0.01f, 0.5f, 3.0f, 37.5f, 99.0f, 149.9f })
+			{
+				INFO(depth);
+				const float slice = GetVolumetricFogDepthSlice(depth, Far, Slices);
+				CHECK(GetVolumetricFogSliceDepth(slice, Far, Slices) == doctest::Approx(depth).epsilon(1.0e-5));
+			}
+			for (const float slice : { 0.25f, 1.0f, 10.5f, 63.0f })
+				CHECK(GetVolumetricFogDepthSlice(GetVolumetricFogSliceDepth(slice, Far, Slices), Far, Slices) == doctest::Approx(slice).epsilon(1.0e-5));
+			// Beyond the volume, clamped to its far side; before the camera, or unusable, 0.
+			CHECK(GetVolumetricFogDepthSlice(500.0f, Far, Slices) == 64.0f);
+			CHECK(GetVolumetricFogSliceDepth(80.0f, Far, Slices) == Far);
+			CHECK(GetVolumetricFogDepthSlice(-1.0f, Far, Slices) == 0.0f);
+			CHECK(GetVolumetricFogDepthSlice(std::numeric_limits<float>::quiet_NaN(), Far, Slices) == 0.0f);
+			CHECK(GetVolumetricFogDepthSlice(10.0f, 0.0f, Slices) == 0.0f);
+			// +infinity, as any input past the far side, maps to the far side.
+			const float infinity = std::numeric_limits<float>::infinity();
+			CHECK(GetVolumetricFogDepthSlice(infinity, Far, Slices) == 64.0f);
+			CHECK(GetVolumetricFogSliceDepth(infinity, Far, Slices) == Far);
+			CHECK(GetVolumetricFogSliceDepth(10.0f, Far, 0) == 0.0f);
+			// High's 128 slices halve each slice coordinate's depth step near the camera.
+			CHECK(GetVolumetricFogSliceDepth(1.0f, Far, 128) == doctest::Approx(GetVolumetricFogSliceDepth(1.0f, Far, Slices) / 4.0f));
+		}
+
+		// Decision 3A: each field clamped to its component range, a non-finite one taking the default; the grid's numbers as
+		// they are, with the far depth, its inverse and the scene pixels per froxel.
+		TEST_CASE("VolumetricFog: the constants clamp every field to its range")
+		{
+			const RenderVolumetricFog fog{ .Enabled = true, .Scattering = 0.5f, .Anisotropy = 0.7f, .SunIntensity = 2.0f, .LightIntensity = 12.0f };
+			const VolumetricFogGrid grid = MakeVolumetricFogGrid(fog, 1001, 601, 1000.0f);
+			const VolumetricFogConstants constants = MakeVolumetricFogConstants(fog, grid, 1001, 601);
+			CHECK(constants.Grid == glm::uvec4(126, 76, 64, 8));
+			CHECK(constants.Slicing.x == 150.0f);
+			CHECK(constants.Slicing.y == 1.0f / 150.0f);
+			CHECK(constants.Slicing.z == 1001.0f / 126.0f);
+			CHECK(constants.Slicing.w == 601.0f / 76.0f);
+			CHECK(constants.Medium == glm::vec4(0.5f, 0.7f, 2.0f, 12.0f));
+
+			const RenderVolumetricFog wild{ .Enabled = true, .Scattering = 3.0f, .Anisotropy = -2.0f, .SunIntensity = -4.0f, .LightIntensity = 1.0e6f };
+			CHECK(MakeVolumetricFogConstants(wild, grid, 1001, 601).Medium == glm::vec4(1.0f, -0.9f, 0.0f, 100.0f));
+			const float nan = std::numeric_limits<float>::quiet_NaN();
+			const float infinity = std::numeric_limits<float>::infinity();
+			const RenderVolumetricFog broken{ .Enabled = true, .Scattering = nan, .Anisotropy = infinity, .SunIntensity = nan, .LightIntensity = -infinity };
+			CHECK(MakeVolumetricFogConstants(broken, grid, 1001, 601).Medium == glm::vec4(1.0f, 0.3f, 1.0f, 1.0f));
+
+			// A 4K Medium view's froxels are widened to 16 pixels past the cap, which Grid.w carries.
+			const VolumetricFogGrid uhd = MakeVolumetricFogGrid(RenderVolumetricFog{ .Enabled = true }, 3840, 2160, 1000.0f);
+			CHECK(MakeVolumetricFogConstants(RenderVolumetricFog{ .Enabled = true }, uhd, 3840, 2160).Grid == glm::uvec4(240, 135, 64, 16));
+
+			// An empty grid: no depth and no froxel scale.
+			const VolumetricFogConstants none = MakeVolumetricFogConstants(fog, VolumetricFogGrid{}, 0, 0);
+			CHECK(none.Grid == glm::uvec4(0));
+			CHECK(none.Slicing == glm::vec4(0.0f));
+		}
+
+		// Decision 3C: with no light, the in-scatter is the Fog's colour times the share of light the medium took, and the
+		// transmittance Beer-Lambert's along the view depth from StartDistance, M32's analytic fog exactly (Common/Fog.slang's
+		// EvaluateFog without its cap): every slice of every column, within the volume's binary16. The view counts its froxels.
+		// Decision 3D (the W64.3 review's finding 1): the fold then draws M32's image, within binary16, at every pixel: a glowing
+		// quad inside the volume (8 m), one beyond its far side (18 m, inside the far clip) and the sky fogged with FogSkybox,
+		// at a MaxOpacity of 1 and of 0.5, which caps the fold as it caps the analytic fog (the volume's transmittance T, the
+		// division by the amount and the cap each change the image).
+		TEST_CASE("VolumetricFog: a homogeneous fog without lights integrates to M32's analytic fog" * doctest::test_suite(Test::GpuSuite))
+		{
+			Test::HeadlessGpuFixture gpu;
+			ENGINE_REQUIRE_GPU(gpu);
+			Test::SceneRendererIntegrationFixture fixture(gpu);
+			const RenderFog fog{ .Enabled = true, .Color = glm::vec3(0.3f, 0.5f, 0.7f), .Density = 0.1f, .StartDistance = 1.0f };
+			const RenderVolumetricFog volume{ .Enabled = true, .MaxDistance = 15.0f };
+			fixture.Submit(MakeVolumeSnapshot(fixture, fog, volume));
+			const VolumetricFogGrid grid = MakeVolumetricFogGrid(volume, 64, 64, 20.0f);
+			REQUIRE(grid.Columns == 8);
+			REQUIRE(grid.Slices == 64);
+			const RenderStats stats = fixture.Renderer().GetRenderStats();
+			CHECK(stats.VolumetricFroxels == 8 * 8 * 64);
+			CHECK(Test::SceneRendererIntegrationFixture::FindPass(stats, "VolumetricFog") != nullptr);
+			for (const uint32_t slice : { 0U, 1U, 5U, 20U, 40U, 63U })
+			{
+				CAPTURE(slice);
+				const double depth = static_cast<double>(GetVolumetricFogSliceDepth(static_cast<float>(slice + 1), grid.FarDepth, grid.Slices));
+				const double transmittance = std::exp(-0.1 * std::max(depth - 1.0, 0.0));
+				const glm::dvec3 inScatter = glm::dvec3(glm::vec3(fog.Color)) * (1.0 - transmittance);
+				for (const glm::dvec4& texel : ReadVolumeSlice(gpu.GetDevice(), fixture.Renderer(), slice))
+				{
+					CHECK(std::abs(texel.a - transmittance) < 2e-3);
+					CHECK(glm::length(glm::dvec3(texel) - inScatter) < 2e-3);
+				}
+			}
+			// Readback::ReadVolumeSlice refuses a slice past the volume's depth and a texture that is not 3D.
+			Readback readback(gpu.GetDevice());
+			const Result<Image> pastDepth = readback.ReadVolumeSlice(*fixture.Renderer().GetVolumetricFogTexture(), grid.Slices);
+			REQUIRE_FALSE(pastDepth.has_value());
+			CHECK(pastDepth.error().GetCode() == ErrorCode::InvalidArgument);
+			const Result<Image> flat = readback.ReadVolumeSlice(*fixture.Renderer().GetFinalTexture(), 0);
+			REQUIRE_FALSE(flat.has_value());
+			CHECK(flat.error().GetCode() == ErrorCode::InvalidArgument);
+
+			PublishImageAssets(fixture);
+			RenderSnapshot quads = MakeVolumeSnapshot(fixture, fog, volume);
+			quads.Meshes = { MakeQuad(glm::vec3(-1.5f, 0.0f, -8.0f), 1.0f, WallMaterialHandle, 6420),
+				MakeQuad(glm::vec3(2.5f, 0.0f, -18.0f), 3.0f, WallMaterialHandle, 6421) };
+			for (const float opacity : { 1.0f, 0.5f })
+			{
+				CAPTURE(opacity);
+				quads.Fog.MaxOpacity = opacity;
+				RenderSnapshot analytic = quads;
+				analytic.VolumetricFog.Enabled = false;
+				analytic.FrameIndex = ++quads.FrameIndex;
+				fixture.Submit(analytic);
+				const std::vector<glm::dvec3> expected = ReadSceneRadiance(gpu.GetDevice(), fixture.Renderer());
+				++quads.FrameIndex;
+				fixture.Submit(quads);
+				REQUIRE(fixture.Renderer().GetVolumetricFogTexture() != nullptr);
+				const std::vector<glm::dvec3> actual = ReadSceneRadiance(gpu.GetDevice(), fixture.Renderer());
+				REQUIRE(actual.size() == expected.size());
+				size_t mismatched = 0;
+				double largest = 0.0;
+				for (size_t pixel = 0; pixel < actual.size(); ++pixel)
+				{
+					const double difference = glm::length(actual[pixel] - expected[pixel]);
+					largest = std::max(largest, difference);
+					mismatched += difference < 5e-3 ? 0U : 1U;
+				}
+				INFO("largest difference " << largest);
+				CHECK(mismatched == 0);
+			}
+		}
+
+		// Decision 3C: a shadowed spot shining across the view (from x -5 m along +X at 6 m depth, its cone 25 degrees) behind a
+		// horizontal bar 2 m from the lamp: in a black fog (no ambient term) the columns through the lit cone gather light, those
+		// through the bar's shadow (a band 1 m either side of the axis where the view looks) and those outside the cone nearly
+		// none. Read at the volume's far slice of the middle column, 32 x 32 froxels over a 256-pixel view.
+		TEST_CASE("VolumetricFog: a shadowed spot's cone is brighter inside than outside, and dark behind its lamp's mullions" * doctest::test_suite(Test::GpuSuite))
+		{
+			Test::HeadlessGpuFixture gpu;
+			ENGINE_REQUIRE_GPU(gpu);
+			Test::SceneRendererIntegrationFixture fixture(gpu, 256, 256);
+			const RenderFog fog{ .Enabled = true, .Color = glm::vec3(0.0f), .Density = 0.05f };
+			RenderSnapshot snapshot = MakeVolumeSnapshot(fixture, fog, RenderVolumetricFog{ .Enabled = true, .MaxDistance = 15.0f, .Anisotropy = 0.0f });
+			snapshot.Lights.push_back(LightData{ .Type = RenderLightType::Spot,
+				.Intensity = 200.0f,
+				.Position = glm::vec3(-5.0f, 0.0f, -6.0f),
+				.Direction = glm::vec3(1.0f, 0.0f, 0.0f),
+				.Range = 20.0f,
+				.InnerConeAngle = 22.0f,
+				.OuterConeAngle = 25.0f,
+				.CastShadows = true });
+			snapshot.Meshes = { MakeCaster(fixture, glm::vec3(-3.0f, 0.0f, -6.0f), -90.0f, glm::vec3(1.5f, 0.4f, 1.0f)) };
+			fixture.Submit(snapshot);
+			const std::vector<glm::dvec4> far = ReadVolumeSlice(gpu.GetDevice(), fixture.Renderer(), 63);
+			const double lit = GetFarInScatter(far, 32, 16, 9);
+			const double shadowed = GetFarInScatter(far, 32, 16, 16);
+			const double outside = GetFarInScatter(far, 32, 16, 1);
+			INFO("lit " << lit << ", shadowed " << shadowed << ", outside " << outside);
+			CHECK(lit > 0.01);
+			CHECK(shadowed < 0.25 * lit);
+			CHECK(outside < 0.05 * lit);
+			// Without its shadows the bar's band is lit too.
+			snapshot.Lights.front().CastShadows = false;
+			fixture.Submit(snapshot);
+			CHECK(GetFarInScatter(ReadVolumeSlice(gpu.GetDevice(), fixture.Renderer(), 63), 32, 16, 16) > 0.5 * lit);
+		}
+
+		// Decision 3C: a sun straight down over a roof of two slabs 4 m up with a 1.5 m gap between them, seen level from below:
+		// in a black fog the columns under the gap gather the sun's light, those under the slabs far less; without the slabs
+		// every column is lit alike, at the light units' scale (Architecture §8.5: the sun's illuminance pi C I times the phase
+		// 1 / 4 pi at g 0, times the share 1 - e^(-0.05 x 15) the fog scatters over the volume's 15 m, in each of the three
+		// channels), proportional to SunIntensity and to Scattering.
+		TEST_CASE("VolumetricFog: the sun's shafts follow the cascades' shadows through a gap" * doctest::test_suite(Test::GpuSuite))
+		{
+			Test::HeadlessGpuFixture gpu;
+			ENGINE_REQUIRE_GPU(gpu);
+			Test::SceneRendererIntegrationFixture fixture(gpu, 256, 256);
+			const RenderFog fog{ .Enabled = true, .Color = glm::vec3(0.0f), .Density = 0.05f };
+			RenderSnapshot snapshot = MakeVolumeSnapshot(fixture, fog, RenderVolumetricFog{ .Enabled = true, .MaxDistance = 15.0f, .Anisotropy = 0.0f });
+			// The sun straight down; two horizontal slabs 4 m up over the view's depth range, facing the sun, a 1.5 m gap between
+			// them at x 0.
+			snapshot.Lights.push_back(LightData{ .Type = RenderLightType::Directional,
+				.Intensity = 10.0f,
+				.Direction = glm::vec3(0.0f, -1.0f, 0.0f),
+				.CastShadows = true,
+				.ShadowDistance = 20.0f,
+				.CascadeCount = 2 });
+			const auto slab = [&fixture](float x)
+			{
+				MeshDrawItem item = fixture.Snapshot().Meshes.front();
+				item.World = glm::scale(glm::rotate(glm::translate(glm::mat4(1.0f), glm::vec3(x, 4.0f, -8.0f)), glm::radians(-90.0f), glm::vec3(1.0f, 0.0f, 0.0f)),
+					glm::vec3(4.0f, 8.0f, 1.0f));
+				item.CastShadows = true;
+				return item;
+			};
+			snapshot.Meshes = { slab(-4.75f), slab(4.75f) };
+			fixture.Submit(snapshot);
+			const std::vector<glm::dvec4> far = ReadVolumeSlice(gpu.GetDevice(), fixture.Renderer(), 63);
+			const double shaft = GetFarInScatter(far, 32, 16, 20);
+			const double shadeLeft = GetFarInScatter(far, 32, 4, 20);
+			const double shadeRight = GetFarInScatter(far, 32, 27, 20);
+			INFO("shaft " << shaft << ", left " << shadeLeft << ", right " << shadeRight);
+			CHECK(shaft > 0.01);
+			CHECK(shadeLeft < 0.5 * shaft);
+			CHECK(shadeRight < 0.5 * shaft);
+			snapshot.Meshes.clear();
+			fixture.Submit(snapshot);
+			const std::vector<glm::dvec4> open = ReadVolumeSlice(gpu.GetDevice(), fixture.Renderer(), 63);
+			const double column = GetFarInScatter(open, 32, 16, 20);
+			CHECK(GetFarInScatter(open, 32, 4, 20) > 0.8 * column);
+			CHECK(column == doctest::Approx(3.0 * 2.5 * (1.0 - std::exp(-0.75))).epsilon(0.01));
+			snapshot.VolumetricFog.SunIntensity = 2.0f;
+			fixture.Submit(snapshot);
+			CHECK(GetFarInScatter(ReadVolumeSlice(gpu.GetDevice(), fixture.Renderer(), 63), 32, 16, 20) == doctest::Approx(2.0 * column).epsilon(0.01));
+			snapshot.VolumetricFog.SunIntensity = 1.0f;
+			snapshot.VolumetricFog.Scattering = 0.5f;
+			fixture.Submit(snapshot);
+			CHECK(GetFarInScatter(ReadVolumeSlice(gpu.GetDevice(), fixture.Renderer(), 63), 32, 16, 20) == doctest::Approx(0.5 * column).epsilon(0.01));
+		}
+
+		// Decision 3C: a point light 6 m in front of the camera draws a halo whose in-scatter falls off from the column through
+		// the lamp outward, in every direction alike; with a stronger LightIntensity the halo brightens in proportion; with an
+		// Anisotropy of 0.6 the fog between the eye and the lamp (slice 39's far side at 5.86 m), whose light travels toward the
+		// eye, scatters far more of it (Henyey-Greenstein's forward peak, about 10 times at g 0.6).
+		TEST_CASE("VolumetricFog: a point light draws a halo that falls off with distance" * doctest::test_suite(Test::GpuSuite))
+		{
+			Test::HeadlessGpuFixture gpu;
+			ENGINE_REQUIRE_GPU(gpu);
+			Test::SceneRendererIntegrationFixture fixture(gpu, 256, 256);
+			const RenderFog fog{ .Enabled = true, .Color = glm::vec3(0.0f), .Density = 0.05f };
+			RenderSnapshot snapshot = MakeVolumeSnapshot(fixture, fog, RenderVolumetricFog{ .Enabled = true, .MaxDistance = 15.0f, .Anisotropy = 0.0f });
+			snapshot.Lights.push_back(LightData{ .Type = RenderLightType::Point, .Intensity = 50.0f, .Position = glm::vec3(0.0f, 0.0f, -6.0f), .Range = 15.0f });
+			fixture.Submit(snapshot);
+			const std::vector<glm::dvec4> far = ReadVolumeSlice(gpu.GetDevice(), fixture.Renderer(), 63);
+			const double centre = GetFarInScatter(far, 32, 16, 16);
+			INFO("centre " << centre);
+			CHECK(centre > 0.01);
+			double previous = centre;
+			for (const uint32_t x : { 19U, 23U, 27U, 31U })
+			{
+				CAPTURE(x);
+				const double ring = GetFarInScatter(far, 32, x, 16);
+				CHECK(ring < previous);
+				previous = ring;
+				// The halo is round: the same distance down as right (the lamp at the view's centre, column and row 16 both half a
+				// froxel past it).
+				CHECK(std::abs(GetFarInScatter(far, 32, 16, x) - ring) <= 0.05 * ring + 1e-4);
+			}
+			const double isotropic = GetFarInScatter(ReadVolumeSlice(gpu.GetDevice(), fixture.Renderer(), 39), 32, 16, 16);
+			snapshot.VolumetricFog.LightIntensity = 2.0f;
+			fixture.Submit(snapshot);
+			CHECK(GetFarInScatter(ReadVolumeSlice(gpu.GetDevice(), fixture.Renderer(), 63), 32, 16, 16) == doctest::Approx(2.0 * centre).epsilon(0.01));
+			snapshot.VolumetricFog.LightIntensity = 1.0f;
+			snapshot.VolumetricFog.Anisotropy = 0.6f;
+			fixture.Submit(snapshot);
+			const double forward = GetFarInScatter(ReadVolumeSlice(gpu.GetDevice(), fixture.Renderer(), 39), 32, 16, 16);
+			INFO("isotropic " << isotropic << ", forward " << forward);
+			CHECK(forward > 4.0 * isotropic);
+
+			// The W64.3 review's follow-up: a lamp of intensity 1,000 at the top of LightIntensity's range, looked into at an
+			// Anisotropy of 0.9, scatters more than binary16's largest finite value, and the volume stores that value, never
+			// infinity.
+			snapshot.VolumetricFog.Anisotropy = 0.9f;
+			snapshot.VolumetricFog.LightIntensity = 100.0f;
+			snapshot.Lights.front().Intensity = 1000.0f;
+			fixture.Submit(snapshot);
+			double brightest = 0.0;
+			bool finite = true;
+			for (const glm::dvec4& texel : ReadVolumeSlice(gpu.GetDevice(), fixture.Renderer(), 63))
+			{
+				finite = finite && std::isfinite(texel.r) && std::isfinite(texel.g) && std::isfinite(texel.b);
+				brightest = std::max({ brightest, texel.r, texel.g, texel.b });
+			}
+			CHECK(finite);
+			CHECK(brightest == 65504.0);
+			snapshot.Lights.front().Intensity = 50.0f;
+
+			// Decision 3D's FogVolumeMinAmount (the W64.3 review's finding 1): in a fog so thin that the stored transmittance
+			// rounds to 1 (an optical depth of about 1e-4), the bright lamp's in-scatter still adds light to the glowing wall 4 m
+			// behind it at the view's centre.
+			PublishImageAssets(fixture);
+			snapshot.Meshes = { MakeQuad(glm::vec3(0.0f, 0.0f, -10.0f), 4.0f, WallMaterialHandle, 6422) };
+			snapshot.Fog.Density = 1.0e-5f;
+			snapshot.VolumetricFog.Anisotropy = 0.0f;
+			RenderSnapshot plain = snapshot;
+			plain.VolumetricFog.Enabled = false;
+			fixture.Submit(plain);
+			const glm::dvec3 wall = ReadSceneRadiance(gpu.GetDevice(), fixture.Renderer())[static_cast<size_t>(128) * 256 + 128];
+			fixture.Submit(snapshot);
+			const glm::dvec3 lit = ReadSceneRadiance(gpu.GetDevice(), fixture.Renderer())[static_cast<size_t>(128) * 256 + 128];
+			INFO("wall " << wall.r << ", lit " << lit.r);
+			CHECK(lit.r > wall.r + 1e-2);
+		}
+
+		// Decision 3D: a view without a volume binds the neutral one and its FogConstants' VolumeSlices is 0, so every fogged pass
+		// runs M32's arithmetic. A fogged scene (an opaque quad, a transparent pane, particles and the clear sky fogged with
+		// FogSkybox, a point lamp among them) draws the same bytes before and after a render that drew its volume (which changed
+		// the image), with no volume recorded and no VolumetricFog row; with its Fog off, a VolumetricFog changes no byte and
+		// records nothing. Every existing golden against the base tree is the run's other half (the W64.3 record).
+		TEST_CASE("VolumetricFog: without a VolumetricFog, or with its view's Fog off, a view draws the same bytes as before" * doctest::test_suite(Test::GpuSuite))
+		{
+			Test::HeadlessGpuFixture gpu;
+			ENGINE_REQUIRE_GPU(gpu);
+			Test::SceneRendererIntegrationFixture fixture(gpu, ImageSize, ImageSize);
+			PublishImageAssets(fixture);
+			RenderSnapshot analytic = MakeImageView(fixture, RenderFog{ .Enabled = true, .Color = glm::vec3(0.3f, 0.35f, 0.4f), .Density = 0.08f });
+			analytic.Meshes = { fixture.Snapshot().Meshes.front(), MakeQuad(glm::vec3(0.6f, 0.0f, -2.0f), 0.5f, PaneMaterialHandle, 6413) };
+			AddParticles(analytic, false);
+			analytic.Lights.push_back(LightData{ .Type = RenderLightType::Point, .Intensity = 30.0f, .Position = glm::vec3(-0.5f, 0.3f, -4.5f), .Range = 10.0f });
+			const auto checkNoVolume = [&fixture]()
+			{
+				CHECK(fixture.Renderer().GetVolumetricFogTexture() == nullptr);
+				CHECK(fixture.Renderer().GetRenderStats().VolumetricFroxels == 0);
+				CHECK(Test::SceneRendererIntegrationFixture::FindPass(fixture.Renderer().GetRenderStats(), "VolumetricFog") == nullptr);
+			};
+			const Image before = fixture.Render(analytic);
+			checkNoVolume();
+
+			RenderSnapshot volumetric = analytic;
+			volumetric.VolumetricFog = RenderVolumetricFog{ .Enabled = true, .MaxDistance = 15.0f };
+			volumetric.FrameIndex += 1;
+			const Image lit = fixture.Render(volumetric);
+			REQUIRE(fixture.Renderer().GetVolumetricFogTexture() != nullptr);
+			CHECK(lit.Pixels != before.Pixels);
+			analytic.FrameIndex += 2;
+			CHECK(fixture.Render(analytic).Pixels == before.Pixels);
+			checkNoVolume();
+
+			// The Fog off: the VolumetricFog lights nothing, and the image is the unfogged scene's.
+			RenderSnapshot clear = analytic;
+			clear.Fog.Enabled = false;
+			clear.FrameIndex += 1;
+			const Image plain = fixture.Render(clear);
+			CHECK(plain.Pixels != before.Pixels);
+			RenderSnapshot clearVolumetric = volumetric;
+			clearVolumetric.Fog.Enabled = false;
+			clearVolumetric.FrameIndex = clear.FrameIndex + 1;
+			CHECK(fixture.Render(clearVolumetric).Pixels == plain.Pixels);
+			checkNoVolume();
+		}
+
+		// Decision 3C: the volume is a pure function of the snapshot (a fixed jitter, no time): two renders of one snapshot write
+		// the same bytes; an edit scene's view (a snapshot of no simulation time) draws its volume as a play view does.
+		TEST_CASE("VolumetricFog: two captures of one view are byte-identical, and an edit scene draws its volume" * doctest::test_suite(Test::GpuSuite))
+		{
+			Test::HeadlessGpuFixture gpu;
+			ENGINE_REQUIRE_GPU(gpu);
+			Test::SceneRendererIntegrationFixture fixture(gpu, 128, 128);
+			const RenderFog fog{ .Enabled = true, .Color = glm::vec3(0.2f, 0.3f, 0.4f), .Density = 0.05f, .HeightDensity = 0.2f, .HeightFalloff = 0.5f };
+			RenderSnapshot snapshot = MakeVolumeSnapshot(fixture, fog, RenderVolumetricFog{ .Enabled = true, .Quality = RenderVolumetricFogQuality::High, .MaxDistance = 15.0f });
+			snapshot.Lights.push_back(LightData{ .Type = RenderLightType::Point, .Intensity = 30.0f, .Position = glm::vec3(1.0f, 0.5f, -5.0f), .Range = 10.0f });
+			snapshot.Lights.push_back(LightData{ .Type = RenderLightType::Directional, .Intensity = 2.0f, .Direction = glm::normalize(glm::vec3(0.3f, -1.0f, -0.2f)) });
+			fixture.Submit(snapshot);
+			std::vector<std::vector<glm::dvec4>> first;
+			for (const uint32_t slice : { 0U, 31U, 64U, 127U })
+				first.push_back(ReadVolumeSlice(gpu.GetDevice(), fixture.Renderer(), slice));
+			snapshot.FrameIndex += 1;
+			fixture.Submit(snapshot);
+			size_t index = 0;
+			for (const uint32_t slice : { 0U, 31U, 64U, 127U })
+			{
+				CAPTURE(slice);
+				CHECK(ReadVolumeSlice(gpu.GetDevice(), fixture.Renderer(), slice) == first[index++]);
+			}
+			CHECK(fixture.Renderer().GetRenderStats().VolumetricFroxels == 16 * 16 * 128);
+
+			// An edit scene (not playing, no simulation time) extracted with its camera, its Fog and its VolumetricFog draws the
+			// volume: the far slice of the middle column holds the Fog's light.
+			Test::SceneTestFixture edit;
+			Scene& scene = edit.GetScene();
+			scene.CreateEntity("Camera").AddComponent<CameraComponent>(CameraComponent{ .Primary = true });
+			Entity mist = scene.CreateEntity("Mist");
+			mist.AddComponent<FogComponent>(FogComponent{ .Density = 0.05f });
+			mist.AddComponent<VolumetricFogComponent>(VolumetricFogComponent{ .MaxDistance = 15.0f });
+			static_cast<void>(TransformSystem::Update(scene));
+			Result<RenderSnapshot> extracted = ExtractRenderSnapshot(scene, { .Width = 128, .Height = 128 });
+			REQUIRE_MESSAGE(extracted.has_value(), extracted.error().ToString());
+			REQUIRE(extracted->VolumetricFog.Enabled);
+			extracted->FrameIndex = snapshot.FrameIndex + 1;
+			fixture.Submit(*extracted);
+			CHECK(fixture.Renderer().GetRenderStats().VolumetricFroxels == 16 * 16 * 64);
+			const std::vector<glm::dvec4> far = ReadVolumeSlice(gpu.GetDevice(), fixture.Renderer(), 63);
+			CHECK(far[static_cast<size_t>(8) * 16 + 8].a < 1.0);
+			CHECK(far[static_cast<size_t>(8) * 16 + 8].r > 0.0);
+		}
+
+		// Decision 3E: in a black fog (no colour of its own) lit by a sun straight down, the empty view (its grey sky not fogged:
+		// FogSkybox off) is the same bytes with and without the volume, and each fogged element alone in it gains the volume's
+		// light in front of it, its image brighter: a transparent pane, unlit and lit particles, the rain, a calm water and,
+		// with FogSkybox, the sky itself. A world sprite (the QuadBatcher's) keeps M32's fog: the same bytes with and without
+		// the volume, and fogged (unlike its unfogged image).
+		TEST_CASE("VolumetricFog: transparent surfaces, particles, precipitation, the water and a fogged sky take the volume's light in front of them, and a "
+				  "world sprite keeps M32's fog"
+			* doctest::test_suite(Test::GpuSuite))
+		{
+			Test::HeadlessGpuFixture gpu;
+			ENGINE_REQUIRE_GPU(gpu);
+			Test::SceneRendererIntegrationFixture fixture(gpu, ImageSize, ImageSize);
+			PublishImageAssets(fixture);
+			RenderSnapshot empty = MakeImageView(fixture, RenderFog{ .Enabled = true, .Color = glm::vec3(0.0f), .Density = 0.1f, .FogSkybox = false });
+			empty.Lights = { LightData{ .Type = RenderLightType::Directional, .Intensity = 6.0f, .Direction = glm::vec3(0.0f, -1.0f, 0.0f) } };
+			const RenderVolumetricFog volume{ .Enabled = true, .MaxDistance = 15.0f, .Anisotropy = 0.0f };
+			uint64_t frame = empty.FrameIndex;
+			const auto render = [&fixture, &frame](RenderSnapshot snapshot)
+			{
+				snapshot.FrameIndex = ++frame;
+				return fixture.Render(snapshot);
+			};
+			const Image nothing = render(empty);
+			RenderSnapshot volumetricEmpty = empty;
+			volumetricEmpty.VolumetricFog = volume;
+			CHECK(render(volumetricEmpty).Pixels == nothing.Pixels);
+			CHECK(fixture.Renderer().GetRenderStats().VolumetricFroxels > 0);
+
+			RenderSnapshot pane = empty;
+			pane.Meshes = { MakeQuad(glm::vec3(0.0f, 0.0f, -6.0f), 1.5f, PaneMaterialHandle, 6413) };
+			RenderSnapshot unlitParticles = empty;
+			AddParticles(unlitParticles, false);
+			RenderSnapshot litParticles = empty;
+			AddParticles(litParticles, true);
+			RenderSnapshot rain = empty;
+			rain.Weather = MakeRain();
+			RenderSnapshot water = empty;
+			water.Waters = { MakeCalmWater() };
+			RenderSnapshot sky = empty;
+			sky.Fog.FogSkybox = true;
+			const std::array<std::pair<std::string, const RenderSnapshot*>, 6> elements = { std::pair{ std::string("pane"), &pane },
+				std::pair{ std::string("unlit particles"), &unlitParticles }, std::pair{ std::string("lit particles"), &litParticles },
+				std::pair{ std::string("rain"), &rain }, std::pair{ std::string("water"), &water }, std::pair{ std::string("sky"), &sky } };
+			for (const auto& [name, snapshot] : elements)
+			{
+				CAPTURE(name);
+				const Image without = render(*snapshot);
+				RenderSnapshot volumetric = *snapshot;
+				volumetric.VolumetricFog = volume;
+				const Image with = render(volumetric);
+				CHECK(fixture.Renderer().GetRenderStats().VolumetricFroxels > 0);
+				const size_t drawn = DifferingPixels(nothing, without).size();
+				const size_t changed = DifferingPixels(without, with).size();
+				INFO("drawn " << drawn << ", changed " << changed << ", sums " << SumRgb(without) << " to " << SumRgb(with));
+				CHECK(drawn > 0);
+				CHECK(changed > 0);
+				CHECK(SumRgb(with) > SumRgb(without) + 3 * 255);
+			}
+
+			// The world sprite: a white square 2 m wide at 6 m.
+			RenderSnapshot sprite = empty;
+			sprite.Sprites = { SpriteItem{ .World = glm::translate(glm::mat4(1.0f), glm::vec3(0.0f, 0.0f, -6.0f)),
+				.Texture = WhiteTextureHandle,
+				.PixelsPerUnit = 4.0f,
+				.Entity = UUID(6414) } };
+			const Image foggedSprite = render(sprite);
+			CHECK_FALSE(DifferingPixels(nothing, foggedSprite).empty());
+			RenderSnapshot volumetricSprite = sprite;
+			volumetricSprite.VolumetricFog = volume;
+			CHECK(render(volumetricSprite).Pixels == foggedSprite.Pixels);
+			CHECK(fixture.Renderer().GetRenderStats().VolumetricFroxels > 0);
+			RenderSnapshot clearSprite = sprite;
+			clearSprite.Fog.Enabled = false;
+			CHECK(render(clearSprite).Pixels != foggedSprite.Pixels);
+		}
+
+		// Decision 3E: the views without a volume keep M32's fog.
+		//   - A mirror: a glass 2 m in front of the camera, with the fog from 4 m on (so nothing fogs the glass in the main view),
+		//     reflects a glowing wall behind the camera through a point lamp's black fog: the glass shows the same bytes with and
+		//     without the VolumetricFog, while the same reflected scene seen directly (the wall and the lamp mirrored in the
+		//     glass's plane) takes the lamp's halo there.
+		//   - A texture view of the lamp's halo, shown over the whole view by a raw image (a photo's capture): the same bytes with
+		//     and without the VolumetricFog, while the view itself changes.
+		//   - A probe capture: the same cube with and without it (a capture clears the fog).
+		TEST_CASE("VolumetricFog: mirror views, texture views and probe captures draw M32's fog only" * doctest::test_suite(Test::GpuSuite))
+		{
+			Test::HeadlessGpuFixture gpu;
+			ENGINE_REQUIRE_GPU(gpu);
+			GraphicsDevice& device = gpu.GetDevice();
+			{
+				Test::SceneRendererIntegrationFixture fixture(gpu, ImageSize, ImageSize);
+				PublishImageAssets(fixture);
+				const RenderVolumetricFog volume{ .Enabled = true, .MaxDistance = 15.0f, .Anisotropy = 0.0f, .LightIntensity = 4.0f };
+				const RenderFog fog{ .Enabled = true, .Color = glm::vec3(0.0f), .Density = 0.1f, .StartDistance = 4.0f, .FogSkybox = false };
+				uint64_t frame = 100;
+				const auto render = [&fixture, &frame](RenderSnapshot snapshot)
+				{
+					snapshot.FrameIndex = ++frame;
+					return fixture.Render(snapshot);
+				};
+				const auto withVolume = [&volume](RenderSnapshot snapshot)
+				{
+					snapshot.VolumetricFog = volume;
+					return snapshot;
+				};
+
+				// The mirror at z = -2, its glass over pixels 9 to 119; the wall at z = 4 and the lamp at z = 1.5 behind the camera.
+				RenderSnapshot mirrored = MakeImageView(fixture, fog);
+				const MeshDrawItem glass = MakeQuad(glm::vec3(0.0f, 0.0f, -2.0f), 1.0f, MirrorMaterialHandle, 6415);
+				mirrored.Meshes = { glass, MakeQuad(glm::vec3(0.0f, 0.0f, 4.0f), 6.0f, WallMaterialHandle, 6416) };
+				mirrored.PlanarReflections = { PlanarReflectionItem{ .World = glass.World, .Normal = glm::vec3(0.0f, 0.0f, 1.0f), .Entity = glass.Entity } };
+				const LightData lamp{ .Type = RenderLightType::Point, .Intensity = 40.0f, .Position = glm::vec3(0.0f, 0.2f, 1.5f), .Range = 12.0f };
+				mirrored.Lights = { lamp };
+				const Image glassWithout = render(mirrored);
+				REQUIRE(fixture.Renderer().GetRenderStats().PlanarReflections == 1);
+				const Image glassWith = render(withVolume(mirrored));
+				CHECK(fixture.Renderer().GetRenderStats().VolumetricFroxels > 0);
+				CHECK(RegionsEqual(glassWithout, glassWith, 16, 112, 16, 112));
+				// The reflected scene seen directly: the wall and the lamp mirrored in the plane z = -2.
+				RenderSnapshot direct = MakeImageView(fixture, fog);
+				direct.Meshes = { MakeQuad(glm::vec3(0.0f, 0.0f, -8.0f), 6.0f, WallMaterialHandle, 6416) };
+				LightData mirroredLamp = lamp;
+				mirroredLamp.Position.z = -4.0f - lamp.Position.z;
+				direct.Lights = { mirroredLamp };
+				const Image directWithout = render(direct);
+				const Image directWith = render(withVolume(direct));
+				INFO("direct " << SumRgb(directWithout, 16, 112, 16, 112) << " to " << SumRgb(directWith, 16, 112, 16, 112));
+				CHECK(SumRgb(directWith, 16, 112, 16, 112) > SumRgb(directWithout, 16, 112, 16, 112) + 3 * 255);
+
+				// The texture view: the view of the lamp's halo (the lamp 6 m ahead, the wall at 10 m), shown whole by a raw image.
+				Result<Scope<ViewportCapture>> capture = ViewportCapture::CreateForScenes(device, fixture.Pipelines(), fixture.Cache(), fixture.Assets());
+				REQUIRE_MESSAGE(capture.has_value(), capture.error().ToString());
+				const auto shoot = [&capture](const RenderSnapshot& snapshot)
+				{
+					const Result<Image> image = (*capture)->Capture({ .Width = ImageSize, .Height = ImageSize }, snapshot);
+					REQUIRE_MESSAGE(image.has_value(), image.error().ToString());
+					return *image;
+				};
+				RenderSnapshot halo = MakeImageView(fixture, fog);
+				halo.Meshes = { MakeQuad(glm::vec3(0.0f, 0.0f, -10.0f), 6.0f, WallMaterialHandle, 6416) };
+				halo.Lights = { LightData{ .Type = RenderLightType::Point, .Intensity = 40.0f, .Position = glm::vec3(0.0f, 0.0f, -6.0f), .Range = 12.0f } };
+				CHECK(shoot(withVolume(halo)).Pixels != shoot(halo).Pixels);
+				CameraData child = halo.Camera;
+				child.Entity = UUID(6417);
+				RenderSnapshot shown = halo;
+				shown.TextureViews = { TextureViewItem{ .Camera = child, .Width = ImageSize, .Height = ImageSize, .UpdateInterval = 1, .Path = RenderTextureViewPath::Full } };
+				shown.Ui.Items = { UiDrawItem{ .Kind = UiDrawKind::RawImage,
+					.Entity = UUID(6418),
+					.Min = glm::vec2(0.0f),
+					.Max = glm::vec2(static_cast<float>(ImageSize)),
+					.Color = glm::vec4(1.0f),
+					.Filter = UiDrawFilter::Point,
+					.TextureView = 0 } };
+				CHECK(shoot(withVolume(shown)).Pixels == shoot(shown).Pixels);
+
+				// The probe capture.
+				Result<Scope<ProbeCapture>> probes = ProbeCapture::Create(device, fixture.Pipelines(), fixture.Cache(), fixture.Assets());
+				REQUIRE_MESSAGE(probes.has_value(), probes.error().ToString());
+				const Result<ProbeCubeCapture> plainCube = (*probes)->Capture(halo, glm::vec3(0.0f, 0.0f, -3.0f), 16);
+				REQUIRE_MESSAGE(plainCube.has_value(), plainCube.error().ToString());
+				const Result<ProbeCubeCapture> volumeCube = (*probes)->Capture(withVolume(halo), glm::vec3(0.0f, 0.0f, -3.0f), 16);
+				REQUIRE_MESSAGE(volumeCube.has_value(), volumeCube.error().ToString());
+				for (size_t face = 0; face < 6; ++face)
+					CHECK(volumeCube->Faces[face] == plainCube->Faces[face]);
+			}
+			device.RunGarbageCollection();
+		}
+
+		// Out of memory (Architecture §8.14 item 7): while the view's volume cannot be created, a render with a VolumetricFog
+		// returns the error and draws the analytic fog's image (no volume recorded, no froxel counted, no VolumetricFog row); the
+		// next render creates the volume and draws it.
+		TEST_CASE("VolumetricFog: a volume that cannot be created draws M32's fog and fails nothing else" * doctest::test_suite(Test::GpuSuite))
+		{
+			Test::HeadlessGpuFixture gpu;
+			ENGINE_REQUIRE_GPU(gpu);
+			GraphicsDevice& device = gpu.GetDevice();
+			{
+				Test::SceneRendererIntegrationFixture fixture(gpu);
+				const RenderFog fog{ .Enabled = true, .Color = glm::vec3(0.3f, 0.5f, 0.7f), .Density = 0.1f };
+				RenderSnapshot analytic = MakeVolumeSnapshot(fixture, fog, RenderVolumetricFog{});
+				analytic.Meshes = fixture.Snapshot().Meshes;
+				const Image without = fixture.Render(analytic);
+				RenderSnapshot volumetric = analytic;
+				volumetric.VolumetricFog = RenderVolumetricFog{ .Enabled = true, .MaxDistance = 15.0f };
+				const auto checkAnalytic = [&fixture, &without]()
+				{
+					CHECK(fixture.Renderer().GetVolumetricFogTexture() == nullptr);
+					CHECK(fixture.Renderer().GetRenderStats().VolumetricFroxels == 0);
+					CHECK(Test::SceneRendererIntegrationFixture::FindPass(fixture.Renderer().GetRenderStats(), "VolumetricFog") == nullptr);
+					CHECK(fixture.Read().Pixels == without.Pixels);
+				};
+				Status failed;
+				{
+					// The creation fails, is retried once after a trim (RetryAfterTrim's warning), and fails again.
+					const Test::TextureCreationFails fails(device, [](const nvrhi::TextureDesc& desc)
+					{
+						return desc.dimension == nvrhi::TextureDimension::Texture3D && desc.width == 8;
+					});
+					const Test::ExpectLog retried(LogLevel::Warn, "a view's volumetric fog");
+					failed = RenderVolumeStatus(device, fixture, volumetric);
+					CHECK(fails.GetFailedCount() == 2);
+				}
+				REQUIRE_FALSE(failed.has_value());
+				CHECK(failed.error().GetCode() == ErrorCode::OutOfMemory);
+				CHECK_FALSE(device.IsLost());
+				checkAnalytic();
+				// The volume exists, but the pass's binding set (the only one holding b11) cannot be created: the row fails, and the
+				// view's FogConstants have their two words cleared, so every pass fogs analytically.
+				{
+					const Test::BindingSetCreationFails failing(device, [](const nvrhi::BindingSetDesc& desc, const nvrhi::IBindingLayout& /*layout*/)
+					{
+						return std::ranges::any_of(desc.bindings, [](const nvrhi::BindingSetItem& item)
+						{
+							return item.type == nvrhi::ResourceType::ConstantBuffer && item.slot == 11;
+						});
+					});
+					volumetric.FrameIndex += 1;
+					const Status unbound = RenderVolumeStatus(device, fixture, volumetric);
+					REQUIRE_FALSE(unbound.has_value());
+					CHECK(unbound.error().GetCode() == ErrorCode::Gpu);
+					CHECK(failing.GetFailedCount() > 0);
+				}
+				CHECK_FALSE(device.IsLost());
+				checkAnalytic();
+				volumetric.FrameIndex += 1;
+				const Status recovered = RenderVolumeStatus(device, fixture, volumetric);
+				REQUIRE_MESSAGE(recovered.has_value(), recovered.error().ToString());
+				CHECK(fixture.Renderer().GetVolumetricFogTexture() != nullptr);
+				CHECK(fixture.Renderer().GetRenderStats().VolumetricFroxels == 8 * 8 * 64);
+				// A resize that cannot be created (High's 128 slices) leaves the view's volume as it was (the attempt creates aside,
+				// Graphics/GpuOutOfMemory.h): back at Medium the view draws it again with no creation.
+				{
+					const Test::TextureCreationFails fails(device, [](const nvrhi::TextureDesc& desc)
+					{
+						return desc.dimension == nvrhi::TextureDimension::Texture3D;
+					});
+					const Test::ExpectLog retried(LogLevel::Warn, "a view's volumetric fog");
+					RenderSnapshot high = volumetric;
+					high.VolumetricFog.Quality = RenderVolumetricFogQuality::High;
+					high.FrameIndex += 1;
+					const Status resized = RenderVolumeStatus(device, fixture, high);
+					REQUIRE_FALSE(resized.has_value());
+					CHECK(resized.error().GetCode() == ErrorCode::OutOfMemory);
+					CHECK(fails.GetFailedCount() == 2);
+					volumetric.FrameIndex = high.FrameIndex + 1;
+					const Status kept = RenderVolumeStatus(device, fixture, volumetric);
+					REQUIRE_MESSAGE(kept.has_value(), kept.error().ToString());
+					CHECK(fails.GetFailedCount() == 2);
+					CHECK(fixture.Renderer().GetRenderStats().VolumetricFroxels == 8 * 8 * 64);
+				}
+			}
+			device.RunGarbageCollection();
+		}
+
+		// Decision 3C (§8.14): the view's volume and its constants are per-view objects (place 2), released with the view's state
+		// by a loss and created again by the next render; the pass's pipeline and the neutral volume are the pipeline set's
+		// (place 1). A renderer drawing the volume reads back the same volume after the recovery.
+		TEST_CASE("VolumetricFog: a renderer drawing the volume recovers from a device loss with the same image" * doctest::test_suite(Test::GpuSuite))
+		{
+			Test::HeadlessGpuFixture gpu;
+			ENGINE_REQUIRE_GPU(gpu);
+			Test::SceneRendererIntegrationFixture fixture(gpu);
+			const RenderFog fog{ .Enabled = true, .Color = glm::vec3(0.3f, 0.5f, 0.7f), .Density = 0.1f };
+			RenderSnapshot snapshot = MakeVolumeSnapshot(fixture, fog, RenderVolumetricFog{ .Enabled = true, .MaxDistance = 15.0f });
+			snapshot.Meshes = fixture.Snapshot().Meshes;
+			snapshot.Lights.push_back(LightData{ .Type = RenderLightType::Point, .Intensity = 20.0f, .Position = glm::vec3(0.5f, 0.0f, -4.0f), .Range = 10.0f });
+			GraphicsDevice& device = gpu.GetDevice();
+			uint64_t frame = 90;
+			Test::DeviceLossTest test;
+			test.Owners = { "GpuResourceCache", "SceneRendererPipelines", "SceneRenderer" };
+			test.Use = [&device, &fixture, &snapshot, &frame]() -> Result<std::vector<std::byte>>
+			{
+				std::vector<std::byte> bytes;
+				for (uint32_t slot = 0; slot < device.GetFramesInFlight(); ++slot)
+				{
+					snapshot.FrameIndex = ++frame;
+					ENGINE_TRY_ASSIGN(nvrhi::CommandListHandle list, device.CreateCommandList());
+					list->open();
+					const Status rendered = fixture.Renderer().Render(*list, snapshot);
+					list->close();
+					fixture.Renderer().OnSubmitted(snapshot.FrameIndex, device.ExecuteCommandList(*list));
+					ENGINE_TRY(rendered);
+					nvrhi::ITexture* image = fixture.Renderer().GetFinalTexture();
+					nvrhi::ITexture* volume = fixture.Renderer().GetVolumetricFogTexture();
+					if (image == nullptr || volume == nullptr)
+						return MakeError(ErrorCode::InvalidState, "the renderer has no final texture or no volume");
+					Readback readback(device);
+					ENGINE_TRY_ASSIGN(Image read, readback.ReadTexture(*image));
+					ENGINE_TRY_ASSIGN(Image far, readback.ReadVolumeSlice(*volume, 63));
+					bytes = std::move(read.Pixels);
+					bytes.insert(bytes.end(), far.Pixels.begin(), far.Pixels.end());
+				}
+				return bytes;
+			};
+			// The view's targets reach their steady state in the pool first, as the other renderer loss cases do.
+			for (uint32_t warmUp = 0; warmUp <= RenderTargetPool::DefaultKeepFrames; ++warmUp)
+			{
+				const Result<std::vector<std::byte>> steady = test.Use();
+				REQUIRE_MESSAGE(steady.has_value(), steady.error().ToString());
+			}
+			const Result<Test::DeviceLossReport> report = Test::RunDeviceLossTest(gpu, test);
+			REQUIRE_MESSAGE(report.has_value(), report.error().ToString());
+		}
+	}
+
+}

@@ -17,6 +17,23 @@
 // infinite depth, takes the limit: MaxOpacity with distance fog, else the height fog's integral to infinity, which converges
 // only for a ray that climbs. The density's exponent is clamped to FogMaxExponent, so no term overflows, and a camera high
 // above a thin layer of height fog still sees it below (a path's density read at its top would underflow to 0).
+//
+// M64 (Docs/Decisions/0086-m64-volumetric-light.md decision 3D; Architecture §8.3 "Volumetric fog"): a program that binds the
+// view's integrated volume defines FOG_VOLUME before including this file and declares it as FogVolume (Texture3D<float4>,
+// RGBA16_SFLOAT: texel (x, y, k) the in-scatter, rgb, and the transmittance, a, from the camera to slice k's far side along
+// column (x, y)'s centre ray; Passes/VolumetricFog.slang), with LinearClamp and View (ViewConstants): the forward set 0's
+// t29 (Scene, Terrain, Water, the Particles program's PARTICLE_LIT permutation and Precipitation), the Skybox's t0, the Sky
+// draw's t6, the SSR composite's t9 and the unlit Particles set's t2 (with LinearClamp at s1). The QuadBatcher's Quad
+// program does not. Where Fog.VolumeSlices is not 0 (a Lit main view whose volume the VolumetricFog row wrote) and the view
+// is not a mirror view (View.ReflectionView 0), EvaluateFog takes the volume's in-scatter S and transmittance T in front of
+// the point, at its screen uv (the column through it, from View's unjittered camera axes, as the program casts them) and at
+// its view depth clamped to VolumeDistance (slice boundary N sqrt(z / D)), and M32's analytic fog only from
+// max(StartDistance, VolumeDistance) on, of colour F and amount a; it folds them into M32's form, the amount
+// 1 - T (1 - a) and the colour (F a T + S) over it, so ApplyFog gives c (1 - a) T + F a T + S, ApplyFogAdditive
+// c (1 - a) T and the SSR composite's fade (1 - a) T with no caller changed. The fold is capped at MaxOpacity, which scales
+// the added light alike. EvaluateSkyFog takes the volume's far slice along the sky's ray, then the analytic sky fog from
+// VolumeDistance (its callers fog the sky only with FogSkybox). Without a volume, or without FOG_VOLUME, every function runs
+// M32's arithmetic exactly (a uniform branch), so an image without a volume is byte-identical to M32's.
 #pragma once
 
 #include "Shared/FogConstants.h"
@@ -97,9 +114,74 @@ float4 EvaluateFogFrom(float3 worldPosition, float startDistance)
 	return float4(GetFogColor(ray), min(1.0 - exp(-opticalDepth), Fog.MaxOpacity));
 }
 
-// The fog of the world point `worldPosition` from the view's StartDistance on: rgb its colour, a its amount.
+#if defined(FOG_VOLUME)
+// The least amount a point with light added in front of it is fogged by: binary16's step below 1 (2^-11), so the in-scatter in
+// front of a point whose stored transmittance rounded to 1 is still added.
+static const float FogVolumeMinAmount = 1.0 / 2048.0;
+
+// The point `offset` metres from the camera (world axes) in view space (the camera looks along -Z), on View's camera axes from
+// its position, as the VolumetricFog program casts its columns' rays.
+float3 GetFogVolumePoint(float3 offset)
+{
+	return float3(dot(offset, View.View[0].xyz), dot(offset, View.View[1].xyz), dot(offset, View.View[2].xyz));
+}
+
+// The screen uv of the view-space point `viewPoint`, unjittered: the column of the volume whose centre ray passes through it.
+float2 GetFogVolumeUv(float3 viewPoint)
+{
+	float2 ndc;
+	if (View.ProjectionKind == ProjectionKindOrthographic)
+		ndc = viewPoint.xy / View.OrthoHalfExtents;
+	else
+		ndc = viewPoint.xy / (max(-viewPoint.z, 1e-6) * float2(View.TanHalfFovY * View.AspectRatio, View.TanHalfFovY));
+	return float2(ndc.x * 0.5 + 0.5, 0.5 - ndc.y * 0.5);
+}
+
+// The volume's in-scatter (rgb) and transmittance (a) from the camera to the view depth `depth` along the column at `uv`: the
+// slice boundary b = N sqrt(min(depth, VolumeDistance) / VolumeDistance) (Renderer/VolumetricFog.h's
+// GetVolumetricFogDepthSlice); texel k holds boundary k + 1, so the texel coordinate (b - 0.5) / N interpolates between
+// boundaries, and before the first one the camera's (0, 1) is interpolated toward texel 0. A depth not in front of the camera
+// takes the camera's.
+float4 SampleFogVolume(float2 uv, float depth)
+{
+	const float slices = float(Fog.VolumeSlices);
+	const float boundary = slices * sqrt(depth > 0.0 ? min(depth / Fog.VolumeDistance, 1.0) : 0.0);
+	const float4 texel = FogVolume.SampleLevel(LinearClamp, float3(uv, (max(boundary, 1.0) - 0.5) / slices), 0.0);
+	return boundary >= 1.0 ? texel : lerp(float4(0.0, 0.0, 0.0, 1.0), texel, boundary);
+}
+
+// The volume's in-scatter S and transmittance T in front of a point (`volume`) and the analytic fog beyond the volume (`far`:
+// colour F, amount a) as one fog of M32's form: the amount 1 - T (1 - a), at least FogVolumeMinAmount where light is added,
+// and the colour (F a T + S) over it, so ApplyFog gives c (1 - a) T + F a T + S and ApplyFogAdditive c (1 - a) T; the amount
+// capped at MaxOpacity, which scales the added light alike.
+float4 FoldFogVolume(float4 volume, float4 far)
+{
+	const float transmittance = saturate(volume.a);
+	const float3 added = far.rgb * (far.a * transmittance) + max(volume.rgb, float3(0.0, 0.0, 0.0));
+	float amount = 1.0 - transmittance * (1.0 - far.a);
+	if (any(added > 0.0))
+		amount = max(amount, FogVolumeMinAmount);
+	return float4(amount > 0.0 ? added / amount : added, min(amount, Fog.MaxOpacity));
+}
+
+// The fog of the world point `worldPosition` in a view with a volume: the volume in front of it, then the analytic fog from
+// max(StartDistance, VolumeDistance) on.
+float4 EvaluateVolumeFog(float3 worldPosition)
+{
+	const float3 viewPoint = GetFogVolumePoint(worldPosition - View.CameraPosition);
+	const float4 volume = SampleFogVolume(GetFogVolumeUv(viewPoint), -viewPoint.z);
+	return FoldFogVolume(volume, EvaluateFogFrom(worldPosition, max(Fog.StartDistance, Fog.VolumeDistance)));
+}
+#endif
+
+// The fog of the world point `worldPosition` from the view's StartDistance on: rgb its colour, a its amount. M64: with
+// FOG_VOLUME, in a view with a volume that is not a mirror view, the volume's fog folded with the analytic fog beyond it.
 float4 EvaluateFog(float3 worldPosition)
 {
+#if defined(FOG_VOLUME)
+	if (Fog.VolumeSlices != 0 && View.ReflectionView == 0)
+		return EvaluateVolumeFog(worldPosition);
+#endif
 	return EvaluateFogFrom(worldPosition, Fog.StartDistance);
 }
 
@@ -146,9 +228,20 @@ float4 EvaluateSkyFogFrom(float3 direction, float3 eye, float startDistance)
 	return float4(GetFogColor(direction), amount);
 }
 
-// The fog of the sky along `direction` from `eye` from the view's StartDistance on.
+// The fog of the sky along `direction` from `eye` from the view's StartDistance on. M64: with FOG_VOLUME, in a view with a volume
+// that is not a mirror view, the volume's far slice along the ray folded with the analytic sky fog from max(StartDistance,
+// VolumeDistance) on.
 float4 EvaluateSkyFog(float3 direction, float3 eye)
 {
+#if defined(FOG_VOLUME)
+	if (Fog.VolumeSlices != 0 && View.ReflectionView == 0)
+	{
+		const float slices = float(Fog.VolumeSlices);
+		const float2 uv = GetFogVolumeUv(GetFogVolumePoint((eye - View.CameraPosition) + direction));
+		const float4 volume = FogVolume.SampleLevel(LinearClamp, float3(uv, (slices - 0.5) / slices), 0.0);
+		return FoldFogVolume(volume, EvaluateSkyFogFrom(direction, eye, max(Fog.StartDistance, Fog.VolumeDistance)));
+	}
+#endif
 	return EvaluateSkyFogFrom(direction, eye, Fog.StartDistance);
 }
 

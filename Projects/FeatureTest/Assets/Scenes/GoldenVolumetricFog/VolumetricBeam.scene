@@ -1,0 +1,473 @@
+{
+	"Format": "Scene",
+	"Version": 1,
+	"Name": "VolumetricBeam",
+	"Seed": 0,
+	"ComponentVersions": {
+		"Transform": 1,
+		"MeshRenderer": 1,
+		"Camera": 1,
+		"DirectionalLight": 1,
+		"PointLight": 2,
+		"SpotLight": 1,
+		"Environment": 1,
+		"PostProcess": 2,
+		"Fog": 1,
+		"VolumetricFog": 1,
+		"Weather": 1
+	},
+	"Entities": [
+		{
+			"ID": "60a7d701c24f7537",
+			"Name": "Rendering",
+			"Parent": null,
+			"Active": true,
+			"Tags": [],
+			"Components": {
+				"Transform": {
+					"Translation": [0, 0, 0],
+					"Rotation": [0, 0, 0, 1],
+					"Scale": [1, 1, 1]
+				},
+				"Environment": {
+					"Environment": null,
+					"Intensity": 1,
+					"Rotation": 0,
+					"ShowSkybox": true,
+					"SkyboxBlur": 0,
+					"FallbackColor": [0.01, 0.012, 0.02]
+				},
+				"PostProcess": {
+					"ExposureEV": 0,
+					"ExposureMode": "Manual",
+					"AutoExposureMinEV": -6,
+					"AutoExposureMaxEV": 12,
+					"AutoExposureSpeedUp": 3,
+					"AutoExposureSpeedDown": 1,
+					"Tonemap": "AgX",
+					"Lut": null,
+					"LutIntensity": 1,
+					"SsaoEnabled": false,
+					"SsaoRadius": 0.5,
+					"SsaoIntensity": 1,
+					"SsaoQuality": "Medium",
+					"SsrEnabled": false,
+					"SsrIntensity": 1,
+					"SsrMaxDistance": 50,
+					"SsrThickness": 0.2,
+					"SsrMaxRoughness": 0.6,
+					"BloomEnabled": false,
+					"BloomIntensity": 0.04,
+					"AntiAliasing": "Fxaa"
+				}
+			}
+		},
+		{
+			"ID": "908016b932cb9375",
+			"Name": "Camera",
+			"Parent": null,
+			"Active": true,
+			"Tags": [],
+			"Components": {
+				"Transform": {
+					"Translation": [1, 3, 10],
+					"Rotation": [-0.087155744, 0, 0, 0.9961947],
+					"Scale": [1, 1, 1]
+				},
+				"Camera": {
+					"Projection": "Perspective",
+					"VerticalFov": 60,
+					"OrthographicSize": 10,
+					"NearClip": 0.1,
+					"FarClip": 1000,
+					"Primary": true,
+					"Clear": "Color",
+					"ClearColor": [0.01, 0.012, 0.02]
+				}
+			}
+		},
+		{
+			"ID": "0f3c83c312669c3b",
+			"Name": "Moon",
+			"Parent": null,
+			"Active": true,
+			"Tags": [],
+			"Components": {
+				"Transform": {
+					"Translation": [0, 0, 0],
+					"Rotation": [-0.4082179, 0.23456971, 0.10938165, 0.8754261],
+					"Scale": [1, 1, 1]
+				},
+				"DirectionalLight": {
+					"Color": [0.6, 0.7, 1],
+					"Intensity": 0.15,
+					"CastShadows": true,
+					"ShadowDistance": 100,
+					"CascadeCount": 4,
+					"CascadeSplitLambda": 0.75,
+					"LightAngle": 1,
+					"DepthBias": 1,
+					"NormalBias": 1
+				}
+			}
+		},
+		{
+			"ID": "42dad46994ee99af",
+			"Name": "Mist",
+			"Parent": null,
+			"Active": true,
+			"Tags": [],
+			"Components": {
+				"Transform": {
+					"Translation": [0, 0, 0],
+					"Rotation": [0, 0, 0, 1],
+					"Scale": [1, 1, 1]
+				},
+				"Fog": {
+					"Color": [0.03, 0.035, 0.04],
+					"AmbientTint": 0,
+					"Density": 0.05,
+					"StartDistance": 0,
+					"MaxOpacity": 1,
+					"HeightDensity": 0,
+					"HeightFalloff": 0.5,
+					"BaseHeight": 0,
+					"SunGlow": 0,
+					"SunGlowExponent": 8,
+					"FogSkybox": true
+				},
+				"VolumetricFog": {
+					"Quality": "Medium",
+					"MaxDistance": 60,
+					"Scattering": 1,
+					"Anisotropy": 0.4,
+					"SunIntensity": 1,
+					"LightIntensity": 2
+				}
+			}
+		},
+		{
+			"ID": "c29290715b7fadc6",
+			"Name": "Storm",
+			"Parent": null,
+			"Active": true,
+			"Tags": [],
+			"Components": {
+				"Transform": {
+					"Translation": [0, 0, 0],
+					"Rotation": [0, 0, 0, 1],
+					"Scale": [1, 1, 1]
+				},
+				"Weather": {
+					"Precipitation": "Rain",
+					"Rate": 0.6,
+					"Area": 16,
+					"FallSpeed": 9,
+					"DropLength": 0.5,
+					"DropWidth": 0.025,
+					"Color": [0.8, 0.85, 0.95, 0.35],
+					"Splashes": true,
+					"SplashSize": 0.25,
+					"Wetness": 0.8,
+					"Seed": 5
+				}
+			}
+		},
+		{
+			"ID": "e2b9d8f7e28c80be",
+			"Name": "Beam",
+			"Parent": null,
+			"Active": true,
+			"Tags": [],
+			"Components": {
+				"Transform": {
+					"Translation": [-5, 4, -3],
+					"Rotation": [-0.06526309, -0.8586164, -0.113039, 0.49572244],
+					"Scale": [1, 1, 1]
+				},
+				"SpotLight": {
+					"Color": [1, 0.85, 0.6],
+					"Intensity": 120,
+					"Range": 30,
+					"InnerConeAngle": 14,
+					"OuterConeAngle": 20,
+					"CastShadows": true,
+					"SourceRadius": 0.05
+				}
+			}
+		},
+		{
+			"ID": "6d73f6684998f409",
+			"Name": "LanternRoof",
+			"Parent": null,
+			"Active": true,
+			"Tags": [],
+			"Components": {
+				"Transform": {
+					"Translation": [-5, 4.75, -3],
+					"Rotation": [0, 0, 0, 1],
+					"Scale": [1.4, 0.12, 1.4]
+				},
+				"MeshRenderer": {
+					"Mesh": "0000000000000101",
+					"Materials": ["e2e0e7fb761c2f9f"],
+					"CastShadows": true,
+					"ReceiveShadows": true,
+					"Visible": true
+				}
+			}
+		},
+		{
+			"ID": "2d748631f3c060e4",
+			"Name": "LanternFloor",
+			"Parent": null,
+			"Active": true,
+			"Tags": [],
+			"Components": {
+				"Transform": {
+					"Translation": [-5, 3.3, -3],
+					"Rotation": [0, 0, 0, 1],
+					"Scale": [1.4, 0.12, 1.4]
+				},
+				"MeshRenderer": {
+					"Mesh": "0000000000000101",
+					"Materials": ["e2e0e7fb761c2f9f"],
+					"CastShadows": true,
+					"ReceiveShadows": true,
+					"Visible": true
+				}
+			}
+		},
+		{
+			"ID": "37fa87e53d8e42dc",
+			"Name": "MullionA",
+			"Parent": null,
+			"Active": true,
+			"Tags": [],
+			"Components": {
+				"Transform": {
+					"Translation": [-4.411, 4, -2.82],
+					"Rotation": [0, 0, 0, 1],
+					"Scale": [0.06, 1.5, 0.06]
+				},
+				"MeshRenderer": {
+					"Mesh": "0000000000000101",
+					"Materials": ["e2e0e7fb761c2f9f"],
+					"CastShadows": true,
+					"ReceiveShadows": true,
+					"Visible": true
+				}
+			}
+		},
+		{
+			"ID": "74a1cc02d40ef5b0",
+			"Name": "MullionB",
+			"Parent": null,
+			"Active": true,
+			"Tags": [],
+			"Components": {
+				"Transform": {
+					"Translation": [-4.48, 4, -2.7],
+					"Rotation": [0, 0, 0, 1],
+					"Scale": [0.06, 1.5, 0.06]
+				},
+				"MeshRenderer": {
+					"Mesh": "0000000000000101",
+					"Materials": ["e2e0e7fb761c2f9f"],
+					"CastShadows": true,
+					"ReceiveShadows": true,
+					"Visible": true
+				}
+			}
+		},
+		{
+			"ID": "72c68591610b80e0",
+			"Name": "MullionC",
+			"Parent": null,
+			"Active": true,
+			"Tags": [],
+			"Components": {
+				"Transform": {
+					"Translation": [-4.549, 4, -2.58],
+					"Rotation": [0, 0, 0, 1],
+					"Scale": [0.06, 1.5, 0.06]
+				},
+				"MeshRenderer": {
+					"Mesh": "0000000000000101",
+					"Materials": ["e2e0e7fb761c2f9f"],
+					"CastShadows": true,
+					"ReceiveShadows": true,
+					"Visible": true
+				}
+			}
+		},
+		{
+			"ID": "97529d69258ead22",
+			"Name": "Tower",
+			"Parent": null,
+			"Active": true,
+			"Tags": [],
+			"Components": {
+				"Transform": {
+					"Translation": [-5, 1.6, -3],
+					"Rotation": [0, 0, 0, 1],
+					"Scale": [1, 3.2, 1]
+				},
+				"MeshRenderer": {
+					"Mesh": "0000000000000101",
+					"Materials": ["bf4209e9c5685afd"],
+					"CastShadows": true,
+					"ReceiveShadows": true,
+					"Visible": true
+				}
+			}
+		},
+		{
+			"ID": "a389cdaea3ad24be",
+			"Name": "Pier",
+			"Parent": null,
+			"Active": true,
+			"Tags": [],
+			"Components": {
+				"Transform": {
+					"Translation": [2, 0, -3],
+					"Rotation": [0, 0, 0, 1],
+					"Scale": [12, 0.4, 3]
+				},
+				"MeshRenderer": {
+					"Mesh": "0000000000000101",
+					"Materials": ["e2e0e7fb761c2f9f"],
+					"CastShadows": true,
+					"ReceiveShadows": true,
+					"Visible": true
+				}
+			}
+		},
+		{
+			"ID": "cc60bb3e6b3a9ad1",
+			"Name": "PostA",
+			"Parent": null,
+			"Active": true,
+			"Tags": [],
+			"Components": {
+				"Transform": {
+					"Translation": [-2, -0.8, -1.7],
+					"Rotation": [0, 0, 0, 1],
+					"Scale": [0.25, 1.6, 0.25]
+				},
+				"MeshRenderer": {
+					"Mesh": "0000000000000101",
+					"Materials": ["e2e0e7fb761c2f9f"],
+					"CastShadows": true,
+					"ReceiveShadows": true,
+					"Visible": true
+				}
+			}
+		},
+		{
+			"ID": "81fc385de83ce0b2",
+			"Name": "PostB",
+			"Parent": null,
+			"Active": true,
+			"Tags": [],
+			"Components": {
+				"Transform": {
+					"Translation": [3, -0.8, -1.7],
+					"Rotation": [0, 0, 0, 1],
+					"Scale": [0.25, 1.6, 0.25]
+				},
+				"MeshRenderer": {
+					"Mesh": "0000000000000101",
+					"Materials": ["e2e0e7fb761c2f9f"],
+					"CastShadows": true,
+					"ReceiveShadows": true,
+					"Visible": true
+				}
+			}
+		},
+		{
+			"ID": "d3cd8b9e03165674",
+			"Name": "PostC",
+			"Parent": null,
+			"Active": true,
+			"Tags": [],
+			"Components": {
+				"Transform": {
+					"Translation": [7, -0.8, -1.7],
+					"Rotation": [0, 0, 0, 1],
+					"Scale": [0.25, 1.6, 0.25]
+				},
+				"MeshRenderer": {
+					"Mesh": "0000000000000101",
+					"Materials": ["e2e0e7fb761c2f9f"],
+					"CastShadows": true,
+					"ReceiveShadows": true,
+					"Visible": true
+				}
+			}
+		},
+		{
+			"ID": "30ddf1dff461b241",
+			"Name": "Shore",
+			"Parent": null,
+			"Active": true,
+			"Tags": [],
+			"Components": {
+				"Transform": {
+					"Translation": [0, -1.6, -10],
+					"Rotation": [0, 0, 0, 1],
+					"Scale": [80, 0.2, 60]
+				},
+				"MeshRenderer": {
+					"Mesh": "0000000000000101",
+					"Materials": ["968810bd19148196"],
+					"CastShadows": true,
+					"ReceiveShadows": true,
+					"Visible": true
+				}
+			}
+		},
+		{
+			"ID": "adb333a6d0125f14",
+			"Name": "LampPost",
+			"Parent": null,
+			"Active": true,
+			"Tags": [],
+			"Components": {
+				"Transform": {
+					"Translation": [4, 1.3, -1.8],
+					"Rotation": [0, 0, 0, 1],
+					"Scale": [0.12, 2.6, 0.12]
+				},
+				"MeshRenderer": {
+					"Mesh": "0000000000000101",
+					"Materials": ["bf4209e9c5685afd"],
+					"CastShadows": true,
+					"ReceiveShadows": true,
+					"Visible": true
+				}
+			}
+		},
+		{
+			"ID": "a62cd9d86ef29963",
+			"Name": "Lamp",
+			"Parent": null,
+			"Active": true,
+			"Tags": [],
+			"Components": {
+				"Transform": {
+					"Translation": [4, 2.75, -1.8],
+					"Rotation": [0, 0, 0, 1],
+					"Scale": [1, 1, 1]
+				},
+				"PointLight": {
+					"Color": [1, 0.7, 0.4],
+					"Intensity": 8,
+					"Range": 8,
+					"CastShadows": false,
+					"SourceRadius": 0.05
+				}
+			}
+		}
+	]
+}

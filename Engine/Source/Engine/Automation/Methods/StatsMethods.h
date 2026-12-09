@@ -137,6 +137,9 @@ namespace Engine {
 		uint32_t PrecipitationDrops = 0;
 		uint32_t PrecipitationSplashes = 0;
 		uint32_t LitParticles = 0; // M61 (decision 3C): RenderStats::LitParticles
+		// M64 (Docs/Decisions/0086-m64-volumetric-light.md decision 3J; ADR 0060's phase 12 ledger: after M61's LitParticles):
+		// RenderStats::VolumetricFroxels.
+		uint32_t VolumetricFroxels = 0;
 	};
 
 	// M60 (Docs/Decisions/0081-m60-photo-mode.md decision 3I): the play session's photo album (PhotoAlbum::GetStats): the

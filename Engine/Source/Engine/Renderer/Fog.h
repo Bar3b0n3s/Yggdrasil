@@ -2,6 +2,7 @@
 
 #include "Engine/Core/Base.h"
 #include "Engine/Renderer/RenderSnapshot.h"
+#include "Engine/Renderer/VolumetricFog.h"
 #include "Shared/EnvironmentConstants.h"
 #include "Shared/FogConstants.h"
 
@@ -18,7 +19,13 @@
 // Common/Fog.slang's: distance is view depth, so an orthographic camera fogs as evenly as a perspective one. A view without
 // fog (no Fog component, a view other than Lit, the wireframe, no camera) has FogConstants::Enabled 0, and every pass then
 // renders exactly as before M32. Particles are fogged by M33's particle program; World-space UI and world text are not
-// fogged (Docs/Backlog.md §6). lighting.bake's probe captures turn the fog off (Renderer/ProbeCapture.h).
+// fogged (Docs/Backlog.md §6). lighting.bake's probe captures turn the fog off (Renderer/ProbeCapture.h). M64
+// (Docs/Decisions/0086-m64-volumetric-light.md decision 3D): a Lit main view with a VolumetricFog lights the fog's medium in a
+// froxel volume (Renderer/VolumetricFog.h) out to its far depth, which the fogged passes sample where FogConstants'
+// VolumeSlices is not 0, the analytic fog taking over beyond it (Common/Fog.slang's EvaluateFog and EvaluateSkyFog): the
+// forward passes, the terrains, the water, the lit and unlit particles and trails, the precipitation, the skybox and the Sky
+// with FogSkybox, and the SSR composite's fade (decision 3E). The QuadBatcher's world quads, the mirror views, the texture
+// views and the probe captures keep the analytic fog; without a volume the arithmetic is M32's exactly.
 
 namespace Engine {
 
@@ -43,9 +50,13 @@ namespace Engine {
 	//     MaxOpacity and AmbientTint [0, 1], HeightFalloff [0.001, 100] per metre, SunGlow [0, 100], SunGlowExponent [1, 1000]),
 	//     BaseHeight any finite value, and each colour channel finite and at least 0;
 	//   - ClearColor: camera.ClearColor made usable the same way; SkyIsClearColor 0, which the renderer sets to 1 for a view
-	//     whose cleared pixels no skybox draws over (M32's milestone review).
+	//     whose cleared pixels no skybox draws over (M32's milestone review);
+	//   - VolumeDistance and VolumeSlices (M64, decision 3D): `volume`'s FarDepth and Slices when the view is fogged (Enabled 1)
+	//     and `volume` is a grid that is not empty (the view's volume exists: SceneRenderer's PrepareVolumetricFog made it), so
+	//     the fog is analytic only beyond FarDepth; 0 and 0 otherwise (no volume: every view but a Lit main view with an
+	//     enabled VolumetricFog, a mirror view's own constants, a volume that could not be created), and the fog is M32's.
 	// Pure, thread-safe.
 	[[nodiscard]] FogConstants MakeFogConstants(const RenderFog& fog, const CameraData& camera, std::span<const LightData> lights,
-		std::optional<size_t> glowLight, const EnvironmentConstants& environment, bool fogged, bool skyLit);
+		std::optional<size_t> glowLight, const EnvironmentConstants& environment, bool fogged, bool skyLit, const VolumetricFogGrid* volume = nullptr);
 
 }

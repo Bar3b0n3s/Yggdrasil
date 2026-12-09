@@ -223,8 +223,10 @@ namespace Engine {
 		// Underwater pass); M60's DepthOfFieldPass (3: the prefilter, the gather and the composite;
 		// Docs/Decisions/0081-m60-photo-mode.md decision 3F), M59's DecalPass (2: the decal cluster masks and the decal layers'
 		// fill; Docs/Decisions/0080-m59-decals-and-trails.md decision 3F) and M61's PrecipitationPass (2: the drops' and splashes'
-		// colour and the drops' motion; Docs/Decisions/0082-m61-weather.md decision 3D): 108, the declarations' sum
-		// (GetDeclaredPipelineCount, RenderPassDeclaration.h), which SceneRenderer.cpp checks against each pass's PipelineCount.
+		// colour and the drops' motion; Docs/Decisions/0082-m61-weather.md decision 3D) and M64's VolumetricFogPass (1: the
+		// volume's lighting and integration; Docs/Decisions/0086-m64-volumetric-light.md decision 3C): 109, the declarations'
+		// sum (GetDeclaredPipelineCount, RenderPassDeclaration.h), which SceneRenderer.cpp checks against each pass's
+		// PipelineCount.
 		static constexpr uint32_t StartupPipelineCount = GetDeclaredPipelineCount();
 
 		// Restricts construction to Create; CreateScope still reaches the constructor.
@@ -460,6 +462,11 @@ namespace Engine {
 		// (SceneDepthFormat, D32, reverse-Z: 0 where nothing was drawn), borrowed as GetSceneColorTexture's; null before the first
 		// Render. A relight capture (ProbeCapture) reads its sky visibility back from it.
 		[[nodiscard]] nvrhi::ITexture* GetSceneDepthTexture() const;
+		// M64 (Docs/Decisions/0086-m64-volumetric-light.md decision 3C): the view's integrated volumetric fog the last Render
+		// recorded (RGBA16_SFLOAT 3D, the grid's columns x rows x slices: the in-scatter and transmittance from the camera to each
+		// slice's far side, Renderer/VolumetricFogPass.h), borrowed as GetSceneColorTexture's; null when the last Render lit no
+		// volume (and before the first).
+		[[nodiscard]] nvrhi::ITexture* GetVolumetricFogTexture() const;
 		// M45: the view's sky radiance totals (SkyViewResources::Totals, Renderer/SkyLighting.h: ten float4, the radiance SH9's
 		// nine sums in xyz, then the solid angle in x, before the Sky's Intensity), what the view's last render with a Sky
 		// regenerated or kept, borrowed until the next Render, a device loss's release or destruction; null before the view's

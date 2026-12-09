@@ -12,6 +12,7 @@
 #include <array>
 #include <cstdint>
 #include <set>
+#include <utility>
 #include <vector>
 
 // The terrains' shadow chunks per face (M54, Docs/Decisions/0074-m54-terrain-for-islands.md decision 3E): every chunk of a
@@ -229,6 +230,39 @@ namespace Engine {
 			CHECK(swaying.Precipitation.Signature == still.Precipitation.Signature);
 			REQUIRE(still.Spots[0].DrawCount == 1);
 			CHECK(swaying.Spots[0].Signature != still.Spots[0].Signature);
+		}
+
+		// M64 (Docs/Decisions/0086-m64-volumetric-light.md correction 6 and decision 3G; S05's finding): no shadow chunk is finer
+		// than the view's. A 257-sample terrain of 1.2 m cells (8 x 8 chunks), seen from low over one corner, takes levels from
+		// 0 near the camera to the coarsest far away; MakeTerrainShadowChunks with those levels gives every chunk once, at its
+		// view level plus the terrain's ShadowLodOffset (0 by default, 1 as a mesh caster's), at most MaxTerrainLod, and never a
+		// finer one. The rule every face then draws (each cascade culls these chunks, never re-levels them).
+		TEST_CASE("TerrainPass: a terrain's shadow chunks take its view's levels plus ShadowLodOffset")
+		{
+			const TerrainLodLayout layout = ComputeTerrainLodLayout(257);
+			REQUIRE(layout.ChunksPerSide == 8);
+			const glm::vec2 cellSize(1.2f);
+			const std::vector<uint32_t> lods = SelectTerrainLods(layout, { .Size = cellSize * 256.0f, .HeightScale = 20.0f }, glm::vec3(4.0f, 2.0f, 4.0f), 1.0f);
+			REQUIRE(lods.size() == 64);
+			const std::set<uint32_t> levels(lods.begin(), lods.end());
+			CHECK(levels.contains(0));
+			CHECK(levels.size() >= 3);
+			for (const uint32_t offset : { 0U, 1U })
+			{
+				INFO("ShadowLodOffset " << offset);
+				const std::vector<TerrainShadowChunk> chunks = MakeTerrainShadowChunks(layout, lods, offset, cellSize, 20.0f, {});
+				REQUIRE(chunks.size() == lods.size());
+				std::set<std::pair<uint32_t, uint32_t>> origins;
+				for (const TerrainShadowChunk& chunk : chunks)
+				{
+					const glm::uvec2 index = chunk.Origin / TerrainChunkCells;
+					origins.emplace(index.x, index.y);
+					const uint32_t view = lods[static_cast<size_t>(index.y) * layout.ChunksPerSide + index.x];
+					CHECK(chunk.Mesh.Lod == std::min(view + offset, MaxTerrainLod));
+					CHECK(chunk.Mesh.Lod >= view);
+				}
+				CHECK(origins.size() == lods.size());
+			}
 		}
 	}
 

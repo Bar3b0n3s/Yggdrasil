@@ -1,0 +1,440 @@
+{
+	"Format": "Scene",
+	"Version": 1,
+	"Name": "VolumetricFog",
+	"Seed": 0,
+	"ComponentVersions": {
+		"Transform": 1,
+		"MeshRenderer": 1,
+		"Camera": 1,
+		"DirectionalLight": 1,
+		"PointLight": 2,
+		"SpotLight": 1,
+		"Fog": 1,
+		"VolumetricFog": 1
+	},
+	"Entities": [
+		{
+			"ID": "3d0d480858274247",
+			"Name": "Camera",
+			"Parent": null,
+			"Active": true,
+			"Tags": [],
+			"Components": {
+				"Transform": {
+					"Translation": [0, 3, 14],
+					"Rotation": [-0.06975647, 0, 0, 0.9975641],
+					"Scale": [1, 1, 1]
+				},
+				"Camera": {
+					"Projection": "Perspective",
+					"VerticalFov": 60,
+					"OrthographicSize": 10,
+					"NearClip": 0.1,
+					"FarClip": 1000,
+					"Primary": true,
+					"Clear": "Color",
+					"ClearColor": [0.05, 0.06, 0.08]
+				}
+			}
+		},
+		{
+			"ID": "85943c72c797a8f1",
+			"Name": "Sun",
+			"Parent": null,
+			"Active": true,
+			"Tags": [],
+			"Components": {
+				"Transform": {
+					"Translation": [0, 0, 0],
+					"Rotation": [-0.015134436, 0.98106027, 0.08583165, 0.17298739],
+					"Scale": [1, 1, 1]
+				},
+				"DirectionalLight": {
+					"Color": [1, 0.8, 0.6],
+					"Intensity": 2,
+					"CastShadows": true,
+					"ShadowDistance": 100,
+					"CascadeCount": 4,
+					"CascadeSplitLambda": 0.75,
+					"LightAngle": 1,
+					"DepthBias": 1,
+					"NormalBias": 1
+				}
+			}
+		},
+		{
+			"ID": "e5ada5432b99ae24",
+			"Name": "Mist",
+			"Parent": null,
+			"Active": true,
+			"Tags": [],
+			"Components": {
+				"Transform": {
+					"Translation": [0, 0, 0],
+					"Rotation": [0, 0, 0, 1],
+					"Scale": [1, 1, 1]
+				},
+				"Fog": {
+					"Color": [0.2, 0.22, 0.25],
+					"AmbientTint": 0,
+					"Density": 0.02,
+					"StartDistance": 0,
+					"MaxOpacity": 1,
+					"HeightDensity": 0.08,
+					"HeightFalloff": 0.4,
+					"BaseHeight": 0,
+					"SunGlow": 0,
+					"SunGlowExponent": 8,
+					"FogSkybox": true
+				},
+				"VolumetricFog": {
+					"Quality": "High",
+					"MaxDistance": 90,
+					"Scattering": 0.8,
+					"Anisotropy": 0.5,
+					"SunIntensity": 1.5,
+					"LightIntensity": 2
+				}
+			}
+		},
+		{
+			"ID": "238563c267b4d026",
+			"Name": "Ground",
+			"Parent": null,
+			"Active": true,
+			"Tags": [],
+			"Components": {
+				"Transform": {
+					"Translation": [0, -0.1, -10],
+					"Rotation": [0, 0, 0, 1],
+					"Scale": [60, 0.2, 60]
+				},
+				"MeshRenderer": {
+					"Mesh": "0000000000000101",
+					"Materials": ["c990a58d8667931e"],
+					"CastShadows": true,
+					"ReceiveShadows": true,
+					"Visible": true
+				}
+			}
+		},
+		{
+			"ID": "aba109fda270c22e",
+			"Name": "Beam",
+			"Parent": null,
+			"Active": true,
+			"Tags": [],
+			"Components": {
+				"Transform": {
+					"Translation": [-6, 4, -4],
+					"Rotation": [-0.09229595, -0.7010574, -0.09229595, 0.7010574],
+					"Scale": [1, 1, 1]
+				},
+				"SpotLight": {
+					"Color": [1, 0.85, 0.6],
+					"Intensity": 80,
+					"Range": 25,
+					"InnerConeAngle": 10,
+					"OuterConeAngle": 15,
+					"CastShadows": true,
+					"SourceRadius": 0.05
+				}
+			}
+		},
+		{
+			"ID": "524e1ed42bcf7a8c",
+			"Name": "LampRoomRoof",
+			"Parent": null,
+			"Active": true,
+			"Tags": [],
+			"Components": {
+				"Transform": {
+					"Translation": [-6, 4.75, -4],
+					"Rotation": [0, 0, 0, 1],
+					"Scale": [1.4, 0.12, 1.4]
+				},
+				"MeshRenderer": {
+					"Mesh": "0000000000000101",
+					"Materials": ["0fd1e51ce90b270a"],
+					"CastShadows": true,
+					"ReceiveShadows": true,
+					"Visible": true
+				}
+			}
+		},
+		{
+			"ID": "8fb68e26e5e5293f",
+			"Name": "LampRoomFloor",
+			"Parent": null,
+			"Active": true,
+			"Tags": [],
+			"Components": {
+				"Transform": {
+					"Translation": [-6, 3.3, -4],
+					"Rotation": [0, 0, 0, 1],
+					"Scale": [1.4, 0.12, 1.4]
+				},
+				"MeshRenderer": {
+					"Mesh": "0000000000000101",
+					"Materials": ["0fd1e51ce90b270a"],
+					"CastShadows": true,
+					"ReceiveShadows": true,
+					"Visible": true
+				}
+			}
+		},
+		{
+			"ID": "ecfdbea5409594e3",
+			"Name": "MullionA",
+			"Parent": null,
+			"Active": true,
+			"Tags": [],
+			"Components": {
+				"Transform": {
+					"Translation": [-5.4, 4, -4.095],
+					"Rotation": [0, 0, 0, 1],
+					"Scale": [0.05, 1.5, 0.05]
+				},
+				"MeshRenderer": {
+					"Mesh": "0000000000000101",
+					"Materials": ["0fd1e51ce90b270a"],
+					"CastShadows": true,
+					"ReceiveShadows": true,
+					"Visible": true
+				}
+			}
+		},
+		{
+			"ID": "69ab81a3ca6c8293",
+			"Name": "MullionB",
+			"Parent": null,
+			"Active": true,
+			"Tags": [],
+			"Components": {
+				"Transform": {
+					"Translation": [-5.4, 4, -4],
+					"Rotation": [0, 0, 0, 1],
+					"Scale": [0.05, 1.5, 0.05]
+				},
+				"MeshRenderer": {
+					"Mesh": "0000000000000101",
+					"Materials": ["0fd1e51ce90b270a"],
+					"CastShadows": true,
+					"ReceiveShadows": true,
+					"Visible": true
+				}
+			}
+		},
+		{
+			"ID": "79a9ad9a1b0acd29",
+			"Name": "MullionC",
+			"Parent": null,
+			"Active": true,
+			"Tags": [],
+			"Components": {
+				"Transform": {
+					"Translation": [-5.4, 4, -3.905],
+					"Rotation": [0, 0, 0, 1],
+					"Scale": [0.05, 1.5, 0.05]
+				},
+				"MeshRenderer": {
+					"Mesh": "0000000000000101",
+					"Materials": ["0fd1e51ce90b270a"],
+					"CastShadows": true,
+					"ReceiveShadows": true,
+					"Visible": true
+				}
+			}
+		},
+		{
+			"ID": "5de6ac5e73d41509",
+			"Name": "Tower",
+			"Parent": null,
+			"Active": true,
+			"Tags": [],
+			"Components": {
+				"Transform": {
+					"Translation": [-6, 1.6, -4],
+					"Rotation": [0, 0, 0, 1],
+					"Scale": [1, 3.2, 1]
+				},
+				"MeshRenderer": {
+					"Mesh": "0000000000000101",
+					"Materials": ["c990a58d8667931e"],
+					"CastShadows": true,
+					"ReceiveShadows": true,
+					"Visible": true
+				}
+			}
+		},
+		{
+			"ID": "f323917e84b13bf5",
+			"Name": "Slat0",
+			"Parent": null,
+			"Active": true,
+			"Tags": [],
+			"Components": {
+				"Transform": {
+					"Translation": [2, 3.5, -12],
+					"Rotation": [0, 0, 0, 1],
+					"Scale": [0.35, 0.12, 5]
+				},
+				"MeshRenderer": {
+					"Mesh": "0000000000000101",
+					"Materials": ["0fd1e51ce90b270a"],
+					"CastShadows": true,
+					"ReceiveShadows": true,
+					"Visible": true
+				}
+			}
+		},
+		{
+			"ID": "5b7edd5f408065bb",
+			"Name": "Slat1",
+			"Parent": null,
+			"Active": true,
+			"Tags": [],
+			"Components": {
+				"Transform": {
+					"Translation": [3, 3.5, -12],
+					"Rotation": [0, 0, 0, 1],
+					"Scale": [0.35, 0.12, 5]
+				},
+				"MeshRenderer": {
+					"Mesh": "0000000000000101",
+					"Materials": ["0fd1e51ce90b270a"],
+					"CastShadows": true,
+					"ReceiveShadows": true,
+					"Visible": true
+				}
+			}
+		},
+		{
+			"ID": "1377604d955fde54",
+			"Name": "Slat2",
+			"Parent": null,
+			"Active": true,
+			"Tags": [],
+			"Components": {
+				"Transform": {
+					"Translation": [4, 3.5, -12],
+					"Rotation": [0, 0, 0, 1],
+					"Scale": [0.35, 0.12, 5]
+				},
+				"MeshRenderer": {
+					"Mesh": "0000000000000101",
+					"Materials": ["0fd1e51ce90b270a"],
+					"CastShadows": true,
+					"ReceiveShadows": true,
+					"Visible": true
+				}
+			}
+		},
+		{
+			"ID": "d9161da9ef8351ba",
+			"Name": "Slat3",
+			"Parent": null,
+			"Active": true,
+			"Tags": [],
+			"Components": {
+				"Transform": {
+					"Translation": [5, 3.5, -12],
+					"Rotation": [0, 0, 0, 1],
+					"Scale": [0.35, 0.12, 5]
+				},
+				"MeshRenderer": {
+					"Mesh": "0000000000000101",
+					"Materials": ["0fd1e51ce90b270a"],
+					"CastShadows": true,
+					"ReceiveShadows": true,
+					"Visible": true
+				}
+			}
+		},
+		{
+			"ID": "c49eb1e34438bea9",
+			"Name": "Slat4",
+			"Parent": null,
+			"Active": true,
+			"Tags": [],
+			"Components": {
+				"Transform": {
+					"Translation": [6, 3.5, -12],
+					"Rotation": [0, 0, 0, 1],
+					"Scale": [0.35, 0.12, 5]
+				},
+				"MeshRenderer": {
+					"Mesh": "0000000000000101",
+					"Materials": ["0fd1e51ce90b270a"],
+					"CastShadows": true,
+					"ReceiveShadows": true,
+					"Visible": true
+				}
+			}
+		},
+		{
+			"ID": "0d27e0240fc2be82",
+			"Name": "Lamp0",
+			"Parent": null,
+			"Active": true,
+			"Tags": [],
+			"Components": {
+				"Transform": {
+					"Translation": [-2, 1.5, 2],
+					"Rotation": [0, 0, 0, 1],
+					"Scale": [1, 1, 1]
+				},
+				"PointLight": {
+					"Color": [1, 0.6, 0.3],
+					"Intensity": 6,
+					"Range": 6,
+					"CastShadows": false,
+					"SourceRadius": 0.05
+				}
+			}
+		},
+		{
+			"ID": "4978fc46c5d76fb6",
+			"Name": "Lamp1",
+			"Parent": null,
+			"Active": true,
+			"Tags": [],
+			"Components": {
+				"Transform": {
+					"Translation": [1, 1.5, 2],
+					"Rotation": [0, 0, 0, 1],
+					"Scale": [1, 1, 1]
+				},
+				"PointLight": {
+					"Color": [0.5, 0.7, 1],
+					"Intensity": 6,
+					"Range": 6,
+					"CastShadows": false,
+					"SourceRadius": 0.05
+				}
+			}
+		},
+		{
+			"ID": "e4bf65da433eb4f3",
+			"Name": "Lamp2",
+			"Parent": null,
+			"Active": true,
+			"Tags": [],
+			"Components": {
+				"Transform": {
+					"Translation": [4, 1.5, 2],
+					"Rotation": [0, 0, 0, 1],
+					"Scale": [1, 1, 1]
+				},
+				"PointLight": {
+					"Color": [0.6, 1, 0.5],
+					"Intensity": 6,
+					"Range": 6,
+					"CastShadows": false,
+					"SourceRadius": 0.05
+				}
+			}
+		}
+	]
+}

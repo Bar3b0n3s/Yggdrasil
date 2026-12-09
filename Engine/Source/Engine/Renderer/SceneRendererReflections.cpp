@@ -486,7 +486,8 @@ namespace Engine {
 
 			// The mirror view's forward passes, then its mip chain.
 			const nvrhi::BindingSetDesc forwardDesc = MakeForwardSetDesc(frame, slot.ViewConstantsBuffer, slot.FogConstantsBuffer, slot.LightBuffer,
-				slot.LightClusterConstantsBuffer, slot.LightClusterBuffer, Pipelines->WhiteAo, Pipelines->FarDepth, scratch.Normals, neutral, noDecals);
+				slot.LightClusterConstantsBuffer, slot.LightClusterBuffer, Pipelines->WhiteAo, Pipelines->FarDepth, scratch.Normals, neutral, noDecals,
+				Pipelines->NeutralFogVolume); // M64: a mirror view fogs analytically (decision 3E)
 			auto forwardSet = ViewBindings.GetOrCreate(*Device, forwardDesc, *Pipelines->Layouts.ForwardView);
 			if (forwardSet)
 			{
@@ -498,7 +499,8 @@ namespace Engine {
 				const bool fogsClearSky = !frame.DrawsSkybox && !frame.DrawsSky && slot.Fog.Enabled != 0 && slot.Fog.FogSkybox != 0;
 				if (frame.DrawsSky)
 				{
-					const Status sky = RecordSky(commandList, *slot.ForwardFramebuffer, *slot.ViewConstantsBuffer, *slot.FogConstantsBuffer, slot.Scissor);
+					const Status sky =
+						RecordSky(commandList, *slot.ForwardFramebuffer, *slot.ViewConstantsBuffer, *slot.FogConstantsBuffer, *Pipelines->NeutralFogVolume, slot.Scissor);
 					if (sky)
 					{
 						++counters.DrawCalls;
@@ -514,7 +516,8 @@ namespace Engine {
 							.EnvironmentConstants = EnvironmentConstantsBuffer,
 							.FogConstants = slot.FogConstantsBuffer,
 							.Skybox = frame.DrawsSkybox ? frame.EnvironmentSkybox.Get() : Pipelines->BlackCube.Get(),
-							.Scissor = slot.Scissor });
+							.Scissor = slot.Scissor,
+							.FogVolume = Pipelines->NeutralFogVolume });
 					if (sky)
 					{
 						++counters.DrawCalls;
@@ -554,7 +557,8 @@ namespace Engine {
 							.Sampler = frame.PixelArt ? QuadSampler::Point : QuadSampler::Linear,
 							.Scissor = slot.Scissor,
 							// M61 (Docs/Decisions/0082-m61-weather.md decision 3C): the mirror's forward set lights its lit runs.
-							.ForwardSet = forwardSet ? *forwardSet : nullptr },
+							.ForwardSet = forwardSet ? *forwardSet : nullptr,
+							.FogVolume = Pipelines->NeutralFogVolume },
 						counters);
 					if (!particles)
 						frame.KeepFirstError(std::unexpected(particles.error()));

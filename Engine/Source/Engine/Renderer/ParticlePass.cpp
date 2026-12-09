@@ -69,6 +69,9 @@ namespace Engine {
 		constexpr uint32_t ParticleSamplerSlot = 0;
 		constexpr uint32_t ParticleSceneDepthSlot = 1;
 		constexpr uint32_t ParticleFogConstantsSlot = 1; // b1: M32's fog at M33's merge (Docs/Decisions/0048-m33-particle-look.md decision 10)
+		// M64 (Docs/Decisions/0086-m64-volumetric-light.md decision 3D): the unlit set's volumetric fog and its LinearClamp sampler.
+		constexpr uint32_t ParticleFogVolumeSlot = 2;
+		constexpr uint32_t ParticleFogSamplerSlot = 1;
 		// The slowest a Velocity particle moves across the view and still stretches, in metres per second.
 		constexpr float MinParticleStretchSpeed = 1e-6f;
 
@@ -270,6 +273,8 @@ namespace Engine {
 				nvrhi::BindingLayoutItem::Texture_SRV(ParticleTextureSlot),
 				nvrhi::BindingLayoutItem::Texture_SRV(ParticleSceneDepthSlot),
 				nvrhi::BindingLayoutItem::Sampler(ParticleSamplerSlot),
+				nvrhi::BindingLayoutItem::Texture_SRV(ParticleFogVolumeSlot),
+				nvrhi::BindingLayoutItem::Sampler(ParticleFogSamplerSlot),
 			};
 			return {
 				.Name = std::move(name),
@@ -613,13 +618,13 @@ namespace Engine {
 		RenderPassCounters& counters)
 	{
 		ENGINE_CORE_ASSERT(inputs.Plan != nullptr && inputs.Resources != nullptr && inputs.ColorFramebuffer != nullptr && inputs.ViewConstants != nullptr
-				&& inputs.Fog != nullptr && inputs.SceneDepth != nullptr,
-			"ParticlePass::Record needs a plan, the GpuResourceCache, a colour framebuffer, the view and fog constants and SceneDepth");
+				&& inputs.Fog != nullptr && inputs.SceneDepth != nullptr && inputs.FogVolume != nullptr,
+			"ParticlePass::Record needs a plan, the GpuResourceCache, a colour framebuffer, the view and fog constants, SceneDepth and the fog volume");
 		if (inputs.Plan == nullptr || inputs.Resources == nullptr || inputs.ColorFramebuffer == nullptr || inputs.ViewConstants == nullptr
-			|| inputs.Fog == nullptr || inputs.SceneDepth == nullptr)
+			|| inputs.Fog == nullptr || inputs.SceneDepth == nullptr || inputs.FogVolume == nullptr)
 		{
 			return MakeError(ErrorCode::InvalidArgument,
-				"the Particles pass needs a plan, the GpuResourceCache, a colour framebuffer, the view and fog constants and SceneDepth");
+				"the Particles pass needs a plan, the GpuResourceCache, a colour framebuffer, the view and fog constants, SceneDepth and the fog volume");
 		}
 		State& state = *m_State;
 		const ParticlePassPlan& plan = *inputs.Plan;
@@ -725,6 +730,9 @@ namespace Engine {
 					nvrhi::BindingSetItem::Texture_SRV(Utils::ParticleTextureSlot, batch.Texture),
 					nvrhi::BindingSetItem::Texture_SRV(Utils::ParticleSceneDepthSlot, inputs.SceneDepth),
 					nvrhi::BindingSetItem::Sampler(Utils::ParticleSamplerSlot, batch.Wrap ? wrapSampler : sampler),
+					// M64: the view's volumetric fog, always filtered.
+					nvrhi::BindingSetItem::Texture_SRV(Utils::ParticleFogVolumeSlot, inputs.FogVolume),
+					nvrhi::BindingSetItem::Sampler(Utils::ParticleFogSamplerSlot, state.Samplers[static_cast<size_t>(QuadSampler::Linear)]),
 				};
 				Result<nvrhi::IBindingSet*> set = WithContext(bindings.GetOrCreate(*state.Device, desc, layout), "while recording the particles");
 				if (!set)

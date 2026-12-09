@@ -21,6 +21,7 @@ namespace Engine {
 		constexpr uint32_t SkyFogConstantsSlot = 5;
 		constexpr uint32_t SkyTransmittanceSlot = 0;
 		constexpr uint32_t SkyViewLutSlot = 2;
+		constexpr uint32_t SkyFogVolumeSlot = 6; // M64: the first texture register the Sky program leaves free
 		constexpr uint32_t SkyLinearClampSlot = 0;
 		constexpr uint32_t SkyLinearWrapUSlot = 1;
 		// The push constants' slot: NVRHI counts it among the constant buffers' registers, so not b0 (ViewConstants).
@@ -39,6 +40,7 @@ namespace Engine {
 				nvrhi::BindingLayoutItem::ConstantBuffer(SkyFogConstantsSlot),
 				nvrhi::BindingLayoutItem::Texture_SRV(SkyTransmittanceSlot),
 				nvrhi::BindingLayoutItem::Texture_SRV(SkyViewLutSlot),
+				nvrhi::BindingLayoutItem::Texture_SRV(SkyFogVolumeSlot),
 				nvrhi::BindingLayoutItem::Sampler(SkyLinearClampSlot),
 				nvrhi::BindingLayoutItem::Sampler(SkyLinearWrapUSlot),
 				// The program's push constants (Passes/Sky.slang's Dispatch), which its reflection lists and the pass does not read.
@@ -115,8 +117,8 @@ namespace Engine {
 	Status SkyPass::Record(nvrhi::ICommandList& commandList, PassBindingCache& bindings, const SkyPassInputs& inputs)
 	{
 		ENGINE_CORE_ASSERT(inputs.Framebuffer != nullptr && inputs.ViewConstants != nullptr && inputs.SkyConstants != nullptr && inputs.FogConstants != nullptr
-				&& inputs.Transmittance != nullptr && inputs.SkyView != nullptr,
-			"SkyPass::Record needs the framebuffer, the three constant buffers and the two LUTs");
+				&& inputs.Transmittance != nullptr && inputs.SkyView != nullptr && inputs.FogVolume != nullptr,
+			"SkyPass::Record needs the framebuffer, the three constant buffers, the two LUTs and the fog volume");
 		State& state = *m_State;
 		nvrhi::BindingSetDesc desc;
 		desc.bindings = {
@@ -125,6 +127,7 @@ namespace Engine {
 			nvrhi::BindingSetItem::ConstantBuffer(Utils::SkyFogConstantsSlot, inputs.FogConstants),
 			nvrhi::BindingSetItem::Texture_SRV(Utils::SkyTransmittanceSlot, inputs.Transmittance),
 			nvrhi::BindingSetItem::Texture_SRV(Utils::SkyViewLutSlot, inputs.SkyView),
+			nvrhi::BindingSetItem::Texture_SRV(Utils::SkyFogVolumeSlot, inputs.FogVolume),
 			nvrhi::BindingSetItem::Sampler(Utils::SkyLinearClampSlot, state.LinearClamp),
 			nvrhi::BindingSetItem::Sampler(Utils::SkyLinearWrapUSlot, state.LinearWrapU),
 			nvrhi::BindingSetItem::PushConstants(Utils::SkyPushConstantsSlot, sizeof(SkyDispatchConstants)),

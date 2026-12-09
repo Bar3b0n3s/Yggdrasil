@@ -884,6 +884,40 @@ namespace Engine {
 		bool FogSkybox = true;
 	};
 
+	// M64 (Docs/Decisions/0086-m64-volumetric-light.md decision 3A): a VolumetricFog's quality (Scene's VolumetricFogQuality):
+	// the froxel's size in view pixels and the volume's slices (Renderer/VolumetricFog.h's grid).
+	enum class RenderVolumetricFogQuality : uint8_t
+	{
+		Low,    // 16-pixel froxels, 64 slices
+		Medium, // 8-pixel froxels, 64 slices
+		High    // 8-pixel froxels, 128 slices
+	};
+
+	// M64 (decision 3A): the bounds of the VolumetricFog component's fields (Scene/Components/VolumetricFogComponent.h), which
+	// its registration enforces and MakeVolumetricFogConstants clamps to (Renderer/VolumetricFog.h).
+	inline constexpr float MinVolumetricFogMaxDistance = 10.0f;   // metres of view depth
+	inline constexpr float MaxVolumetricFogMaxDistance = 1000.0f; // metres of view depth
+	inline constexpr float MaxVolumetricFogAnisotropy = 0.9f;     // |g|
+	inline constexpr float MaxVolumetricFogIntensity = 100.0f;    // SunIntensity and LightIntensity
+
+	// M64 (Docs/Decisions/0086-m64-volumetric-light.md decisions 3B and 3C; ADR 0060's phase 12 ledger: after RenderFog): the
+	// VolumetricFog on the entity whose Fog the view takes (RenderSnapshot::Fog), with Enabled set; Enabled false (the defaults)
+	// without one, or without a Fog, and in probe captures (Renderer/ProbeCapture.h). A Lit main view with a camera outside the
+	// wireframe whose fog is enabled lights the Fog's medium in a froxel volume out to MaxDistance (Renderer/VolumetricFog.h);
+	// mirror views and texture views keep the analytic fog. The members are the component's.
+	struct RenderVolumetricFog
+	{
+		bool Enabled = false;
+		RenderVolumetricFogQuality Quality = RenderVolumetricFogQuality::Medium;
+		float MaxDistance = 150.0f;  // metres of view depth
+		float Scattering = 1.0f;     // [0, 1], the share of the extinction that scatters the lights
+		float Anisotropy = 0.3f;     // Henyey-Greenstein's g toward the eye
+		float SunIntensity = 1.0f;   // the directional lights' in-scatter multiplier
+		float LightIntensity = 1.0f; // the point and spot lights' in-scatter multiplier
+
+		bool operator==(const RenderVolumetricFog&) const = default;
+	};
+
 	// M42 (Docs/Decisions/0059-m42-planar-reflections.md decision 3): the bounds of PlanarReflectionItem::ResolutionScale, the
 	// PlanarReflection component's field (Scene/Components/PlanarReflectionComponent.h), and its default.
 	inline constexpr float MinPlanarReflectionResolutionScale = 0.25f;
@@ -1337,6 +1371,10 @@ namespace Engine {
 		// weather, which a Lit view with a camera outside the wireframe draws (its Precipitation pass and occlusion face) and wets
 		// its surfaces with; probe captures clear it, so a bake is dry.
 		RenderWeather Weather{};
+		// M64 (Docs/Decisions/0086-m64-volumetric-light.md decision 3B; ADR 0060's phase 12 ledger: after M61's Weather): the
+		// VolumetricFog of the entity whose Fog the view takes, which a Lit main view lights in its froxel volume; probe captures
+		// clear it with the Fog, so a bake is unchanged.
+		RenderVolumetricFog VolumetricFog{};
 	};
 
 	// World ray through pixel centre (x + 0.5, y + 0.5), top-left origin, in Camera.ViewportWidth/Height: scene pixels (M18:

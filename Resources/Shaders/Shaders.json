@@ -689,6 +689,16 @@
 			]
 		},
 		{
+			"Name": "VolumetricFog",
+			"File": "Passes/VolumetricFog.slang",
+			"Entries": [
+				{
+					"Name": "CSMain",
+					"Stage": "compute"
+				}
+			]
+		},
+		{
 			"Name": "Water",
 			"File": "Passes/Water.slang",
 			"Entries": [

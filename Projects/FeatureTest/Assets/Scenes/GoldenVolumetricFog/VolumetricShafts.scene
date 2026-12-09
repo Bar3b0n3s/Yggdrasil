@@ -1,0 +1,715 @@
+{
+	"Format": "Scene",
+	"Version": 1,
+	"Name": "VolumetricShafts",
+	"Seed": 0,
+	"ComponentVersions": {
+		"Transform": 1,
+		"MeshRenderer": 1,
+		"Camera": 1,
+		"DirectionalLight": 1,
+		"Sky": 1,
+		"PostProcess": 2,
+		"Fog": 1,
+		"VolumetricFog": 1
+	},
+	"Entities": [
+		{
+			"ID": "148b985f67a224cf",
+			"Name": "Rendering",
+			"Parent": null,
+			"Active": true,
+			"Tags": [],
+			"Components": {
+				"Transform": {
+					"Translation": [0, 0, 0],
+					"Rotation": [0, 0, 0, 1],
+					"Scale": [1, 1, 1]
+				},
+				"PostProcess": {
+					"ExposureEV": 0,
+					"ExposureMode": "Manual",
+					"AutoExposureMinEV": -6,
+					"AutoExposureMaxEV": 12,
+					"AutoExposureSpeedUp": 3,
+					"AutoExposureSpeedDown": 1,
+					"Tonemap": "AgX",
+					"Lut": null,
+					"LutIntensity": 1,
+					"SsaoEnabled": false,
+					"SsaoRadius": 0.5,
+					"SsaoIntensity": 1,
+					"SsaoQuality": "Medium",
+					"SsrEnabled": false,
+					"SsrIntensity": 1,
+					"SsrMaxDistance": 50,
+					"SsrThickness": 0.2,
+					"SsrMaxRoughness": 0.6,
+					"BloomEnabled": false,
+					"BloomIntensity": 0.04,
+					"AntiAliasing": "Fxaa"
+				}
+			}
+		},
+		{
+			"ID": "3617159992684ea0",
+			"Name": "Camera",
+			"Parent": null,
+			"Active": true,
+			"Tags": [],
+			"Components": {
+				"Transform": {
+					"Translation": [0, 1.7, 0],
+					"Rotation": [0.052335955, 0, 0, 0.9986295],
+					"Scale": [1, 1, 1]
+				},
+				"Camera": {
+					"Projection": "Perspective",
+					"VerticalFov": 60,
+					"OrthographicSize": 10,
+					"NearClip": 0.1,
+					"FarClip": 1000,
+					"Primary": true,
+					"Clear": "Skybox",
+					"ClearColor": [0.05, 0.05, 0.06]
+				}
+			}
+		},
+		{
+			"ID": "fb4a368b74e6315a",
+			"Name": "Sun",
+			"Parent": null,
+			"Active": true,
+			"Tags": [],
+			"Components": {
+				"Transform": {
+					"Translation": [0, 0, 0],
+					"Rotation": [-4.2713522e-18, 0.9975641, 0.06975647, 6.108318e-17],
+					"Scale": [1, 1, 1]
+				},
+				"DirectionalLight": {
+					"Color": [1, 1, 1],
+					"Intensity": 3,
+					"CastShadows": true,
+					"ShadowDistance": 100,
+					"CascadeCount": 4,
+					"CascadeSplitLambda": 0.75,
+					"LightAngle": 1,
+					"DepthBias": 1,
+					"NormalBias": 1
+				}
+			}
+		},
+		{
+			"ID": "04264a10218b492d",
+			"Name": "Sky",
+			"Parent": null,
+			"Active": true,
+			"Tags": [],
+			"Components": {
+				"Transform": {
+					"Translation": [0, 0, 0],
+					"Rotation": [0, 0, 0, 1],
+					"Scale": [1, 1, 1]
+				},
+				"Sky": {
+					"Sun": "fb4a368b74e6315a",
+					"Moon": null,
+					"Intensity": 1,
+					"DriveLights": true,
+					"Haze": 1,
+					"Overcast": 0,
+					"GroundAlbedo": [0.3, 0.3, 0.3],
+					"SunDisc": 1,
+					"MoonSize": 0.52,
+					"Stars": 1,
+					"Latitude": 45,
+					"NorthAngle": 0,
+					"Clouds": 0,
+					"CloudSpeed": [5, 0]
+				}
+			}
+		},
+		{
+			"ID": "e238dbe540fe32ad",
+			"Name": "Mist",
+			"Parent": null,
+			"Active": true,
+			"Tags": [],
+			"Components": {
+				"Transform": {
+					"Translation": [0, 0, 0],
+					"Rotation": [0, 0, 0, 1],
+					"Scale": [1, 1, 1]
+				},
+				"Fog": {
+					"Color": [0.6, 0.63, 0.68],
+					"AmbientTint": 1,
+					"Density": 0.015,
+					"StartDistance": 0,
+					"MaxOpacity": 1,
+					"HeightDensity": 0.04,
+					"HeightFalloff": 0.3,
+					"BaseHeight": 0,
+					"SunGlow": 0,
+					"SunGlowExponent": 8,
+					"FogSkybox": true
+				},
+				"VolumetricFog": {
+					"Quality": "Medium",
+					"MaxDistance": 120,
+					"Scattering": 1,
+					"Anisotropy": 0.5,
+					"SunIntensity": 0.6,
+					"LightIntensity": 1
+				}
+			}
+		},
+		{
+			"ID": "38ff50802d84297f",
+			"Name": "Ground",
+			"Parent": null,
+			"Active": true,
+			"Tags": [],
+			"Components": {
+				"Transform": {
+					"Translation": [0, -0.1, -30],
+					"Rotation": [0, 0, 0, 1],
+					"Scale": [120, 0.2, 120]
+				},
+				"MeshRenderer": {
+					"Mesh": "0000000000000101",
+					"Materials": ["968810bd19148196"],
+					"CastShadows": true,
+					"ReceiveShadows": true,
+					"Visible": true
+				}
+			}
+		},
+		{
+			"ID": "47d2174d21e50c80",
+			"Name": "Slat0",
+			"Parent": null,
+			"Active": true,
+			"Tags": [],
+			"Components": {
+				"Transform": {
+					"Translation": [-4.2, 4.5, -8],
+					"Rotation": [0, 0, 0, 1],
+					"Scale": [0.4, 0.15, 6]
+				},
+				"MeshRenderer": {
+					"Mesh": "0000000000000101",
+					"Materials": ["e2e0e7fb761c2f9f"],
+					"CastShadows": true,
+					"ReceiveShadows": true,
+					"Visible": true
+				}
+			}
+		},
+		{
+			"ID": "6d624be4ce18f232",
+			"Name": "Slat1",
+			"Parent": null,
+			"Active": true,
+			"Tags": [],
+			"Components": {
+				"Transform": {
+					"Translation": [-2.8, 4.5, -8],
+					"Rotation": [0, 0, 0, 1],
+					"Scale": [0.4, 0.15, 6]
+				},
+				"MeshRenderer": {
+					"Mesh": "0000000000000101",
+					"Materials": ["e2e0e7fb761c2f9f"],
+					"CastShadows": true,
+					"ReceiveShadows": true,
+					"Visible": true
+				}
+			}
+		},
+		{
+			"ID": "f6a4ff686741f172",
+			"Name": "Slat2",
+			"Parent": null,
+			"Active": true,
+			"Tags": [],
+			"Components": {
+				"Transform": {
+					"Translation": [-1.4, 4.5, -8],
+					"Rotation": [0, 0, 0, 1],
+					"Scale": [0.4, 0.15, 6]
+				},
+				"MeshRenderer": {
+					"Mesh": "0000000000000101",
+					"Materials": ["e2e0e7fb761c2f9f"],
+					"CastShadows": true,
+					"ReceiveShadows": true,
+					"Visible": true
+				}
+			}
+		},
+		{
+			"ID": "3ae6a77c80c78b3d",
+			"Name": "Slat3",
+			"Parent": null,
+			"Active": true,
+			"Tags": [],
+			"Components": {
+				"Transform": {
+					"Translation": [0, 4.5, -8],
+					"Rotation": [0, 0, 0, 1],
+					"Scale": [0.4, 0.15, 6]
+				},
+				"MeshRenderer": {
+					"Mesh": "0000000000000101",
+					"Materials": ["e2e0e7fb761c2f9f"],
+					"CastShadows": true,
+					"ReceiveShadows": true,
+					"Visible": true
+				}
+			}
+		},
+		{
+			"ID": "e97195d953200da7",
+			"Name": "Slat4",
+			"Parent": null,
+			"Active": true,
+			"Tags": [],
+			"Components": {
+				"Transform": {
+					"Translation": [1.4, 4.5, -8],
+					"Rotation": [0, 0, 0, 1],
+					"Scale": [0.4, 0.15, 6]
+				},
+				"MeshRenderer": {
+					"Mesh": "0000000000000101",
+					"Materials": ["e2e0e7fb761c2f9f"],
+					"CastShadows": true,
+					"ReceiveShadows": true,
+					"Visible": true
+				}
+			}
+		},
+		{
+			"ID": "9637f1e0840dea85",
+			"Name": "Slat5",
+			"Parent": null,
+			"Active": true,
+			"Tags": [],
+			"Components": {
+				"Transform": {
+					"Translation": [2.8, 4.5, -8],
+					"Rotation": [0, 0, 0, 1],
+					"Scale": [0.4, 0.15, 6]
+				},
+				"MeshRenderer": {
+					"Mesh": "0000000000000101",
+					"Materials": ["e2e0e7fb761c2f9f"],
+					"CastShadows": true,
+					"ReceiveShadows": true,
+					"Visible": true
+				}
+			}
+		},
+		{
+			"ID": "01f8580833f74f2d",
+			"Name": "Slat6",
+			"Parent": null,
+			"Active": true,
+			"Tags": [],
+			"Components": {
+				"Transform": {
+					"Translation": [4.2, 4.5, -8],
+					"Rotation": [0, 0, 0, 1],
+					"Scale": [0.4, 0.15, 6]
+				},
+				"MeshRenderer": {
+					"Mesh": "0000000000000101",
+					"Materials": ["e2e0e7fb761c2f9f"],
+					"CastShadows": true,
+					"ReceiveShadows": true,
+					"Visible": true
+				}
+			}
+		},
+		{
+			"ID": "0aaf6485b4c7e55c",
+			"Name": "Pillar0",
+			"Parent": null,
+			"Active": true,
+			"Tags": [],
+			"Components": {
+				"Transform": {
+					"Translation": [-4.6, 2.2, -5.5],
+					"Rotation": [0, 0, 0, 1],
+					"Scale": [0.3, 4.6, 0.3]
+				},
+				"MeshRenderer": {
+					"Mesh": "0000000000000101",
+					"Materials": ["e2e0e7fb761c2f9f"],
+					"CastShadows": true,
+					"ReceiveShadows": true,
+					"Visible": true
+				}
+			}
+		},
+		{
+			"ID": "16023bab951f6ed4",
+			"Name": "PillarBack0",
+			"Parent": null,
+			"Active": true,
+			"Tags": [],
+			"Components": {
+				"Transform": {
+					"Translation": [-4.6, 2.2, -10.5],
+					"Rotation": [0, 0, 0, 1],
+					"Scale": [0.3, 4.6, 0.3]
+				},
+				"MeshRenderer": {
+					"Mesh": "0000000000000101",
+					"Materials": ["e2e0e7fb761c2f9f"],
+					"CastShadows": true,
+					"ReceiveShadows": true,
+					"Visible": true
+				}
+			}
+		},
+		{
+			"ID": "e3660119257a0d1e",
+			"Name": "Pillar1",
+			"Parent": null,
+			"Active": true,
+			"Tags": [],
+			"Components": {
+				"Transform": {
+					"Translation": [4.6, 2.2, -5.5],
+					"Rotation": [0, 0, 0, 1],
+					"Scale": [0.3, 4.6, 0.3]
+				},
+				"MeshRenderer": {
+					"Mesh": "0000000000000101",
+					"Materials": ["e2e0e7fb761c2f9f"],
+					"CastShadows": true,
+					"ReceiveShadows": true,
+					"Visible": true
+				}
+			}
+		},
+		{
+			"ID": "0b3e96baf4e67061",
+			"Name": "PillarBack1",
+			"Parent": null,
+			"Active": true,
+			"Tags": [],
+			"Components": {
+				"Transform": {
+					"Translation": [4.6, 2.2, -10.5],
+					"Rotation": [0, 0, 0, 1],
+					"Scale": [0.3, 4.6, 0.3]
+				},
+				"MeshRenderer": {
+					"Mesh": "0000000000000101",
+					"Materials": ["e2e0e7fb761c2f9f"],
+					"CastShadows": true,
+					"ReceiveShadows": true,
+					"Visible": true
+				}
+			}
+		},
+		{
+			"ID": "ecc88b3b6c518883",
+			"Name": "Pine0",
+			"Parent": null,
+			"Active": true,
+			"Tags": [],
+			"Components": {
+				"Transform": {
+					"Translation": [-9, 4.5, -24],
+					"Rotation": [0, 0, 0, 1],
+					"Scale": [2.2, 9, 2.2]
+				},
+				"MeshRenderer": {
+					"Mesh": "0000000000000107",
+					"Materials": ["e760249711aa66ca"],
+					"CastShadows": true,
+					"ReceiveShadows": true,
+					"Visible": true
+				}
+			}
+		},
+		{
+			"ID": "390413acbadae59f",
+			"Name": "Trunk0",
+			"Parent": null,
+			"Active": true,
+			"Tags": [],
+			"Components": {
+				"Transform": {
+					"Translation": [-9, 0.8, -24],
+					"Rotation": [0, 0, 0, 1],
+					"Scale": [0.4, 1.6, 0.4]
+				},
+				"MeshRenderer": {
+					"Mesh": "0000000000000105",
+					"Materials": ["e2e0e7fb761c2f9f"],
+					"CastShadows": true,
+					"ReceiveShadows": true,
+					"Visible": true
+				}
+			}
+		},
+		{
+			"ID": "25f6fca69a01c23e",
+			"Name": "Pine1",
+			"Parent": null,
+			"Active": true,
+			"Tags": [],
+			"Components": {
+				"Transform": {
+					"Translation": [-5.5, 5.5, -27],
+					"Rotation": [0, 0, 0, 1],
+					"Scale": [2.2, 11, 2.2]
+				},
+				"MeshRenderer": {
+					"Mesh": "0000000000000107",
+					"Materials": ["e760249711aa66ca"],
+					"CastShadows": true,
+					"ReceiveShadows": true,
+					"Visible": true
+				}
+			}
+		},
+		{
+			"ID": "22ad84f7b820286a",
+			"Name": "Trunk1",
+			"Parent": null,
+			"Active": true,
+			"Tags": [],
+			"Components": {
+				"Transform": {
+					"Translation": [-5.5, 0.8, -27],
+					"Rotation": [0, 0, 0, 1],
+					"Scale": [0.4, 1.6, 0.4]
+				},
+				"MeshRenderer": {
+					"Mesh": "0000000000000105",
+					"Materials": ["e2e0e7fb761c2f9f"],
+					"CastShadows": true,
+					"ReceiveShadows": true,
+					"Visible": true
+				}
+			}
+		},
+		{
+			"ID": "8b018482c5aba4d1",
+			"Name": "Pine2",
+			"Parent": null,
+			"Active": true,
+			"Tags": [],
+			"Components": {
+				"Transform": {
+					"Translation": [-2, 4, -23],
+					"Rotation": [0, 0, 0, 1],
+					"Scale": [2.2, 8, 2.2]
+				},
+				"MeshRenderer": {
+					"Mesh": "0000000000000107",
+					"Materials": ["e760249711aa66ca"],
+					"CastShadows": true,
+					"ReceiveShadows": true,
+					"Visible": true
+				}
+			}
+		},
+		{
+			"ID": "fb64df4c5e4a47a0",
+			"Name": "Trunk2",
+			"Parent": null,
+			"Active": true,
+			"Tags": [],
+			"Components": {
+				"Transform": {
+					"Translation": [-2, 0.8, -23],
+					"Rotation": [0, 0, 0, 1],
+					"Scale": [0.4, 1.6, 0.4]
+				},
+				"MeshRenderer": {
+					"Mesh": "0000000000000105",
+					"Materials": ["e2e0e7fb761c2f9f"],
+					"CastShadows": true,
+					"ReceiveShadows": true,
+					"Visible": true
+				}
+			}
+		},
+		{
+			"ID": "07fc8a126dc321e4",
+			"Name": "Pine3",
+			"Parent": null,
+			"Active": true,
+			"Tags": [],
+			"Components": {
+				"Transform": {
+					"Translation": [1.5, 6, -26],
+					"Rotation": [0, 0, 0, 1],
+					"Scale": [2.2, 12, 2.2]
+				},
+				"MeshRenderer": {
+					"Mesh": "0000000000000107",
+					"Materials": ["e760249711aa66ca"],
+					"CastShadows": true,
+					"ReceiveShadows": true,
+					"Visible": true
+				}
+			}
+		},
+		{
+			"ID": "5a20c2a42746084a",
+			"Name": "Trunk3",
+			"Parent": null,
+			"Active": true,
+			"Tags": [],
+			"Components": {
+				"Transform": {
+					"Translation": [1.5, 0.8, -26],
+					"Rotation": [0, 0, 0, 1],
+					"Scale": [0.4, 1.6, 0.4]
+				},
+				"MeshRenderer": {
+					"Mesh": "0000000000000105",
+					"Materials": ["e2e0e7fb761c2f9f"],
+					"CastShadows": true,
+					"ReceiveShadows": true,
+					"Visible": true
+				}
+			}
+		},
+		{
+			"ID": "a27b864392377b28",
+			"Name": "Pine4",
+			"Parent": null,
+			"Active": true,
+			"Tags": [],
+			"Components": {
+				"Transform": {
+					"Translation": [5, 4.5, -24],
+					"Rotation": [0, 0, 0, 1],
+					"Scale": [2.2, 9, 2.2]
+				},
+				"MeshRenderer": {
+					"Mesh": "0000000000000107",
+					"Materials": ["e760249711aa66ca"],
+					"CastShadows": true,
+					"ReceiveShadows": true,
+					"Visible": true
+				}
+			}
+		},
+		{
+			"ID": "2e956107695c28c8",
+			"Name": "Trunk4",
+			"Parent": null,
+			"Active": true,
+			"Tags": [],
+			"Components": {
+				"Transform": {
+					"Translation": [5, 0.8, -24],
+					"Rotation": [0, 0, 0, 1],
+					"Scale": [0.4, 1.6, 0.4]
+				},
+				"MeshRenderer": {
+					"Mesh": "0000000000000105",
+					"Materials": ["e2e0e7fb761c2f9f"],
+					"CastShadows": true,
+					"ReceiveShadows": true,
+					"Visible": true
+				}
+			}
+		},
+		{
+			"ID": "9ed838616ada21f2",
+			"Name": "Pine5",
+			"Parent": null,
+			"Active": true,
+			"Tags": [],
+			"Components": {
+				"Transform": {
+					"Translation": [8.5, 5, -28],
+					"Rotation": [0, 0, 0, 1],
+					"Scale": [2.2, 10, 2.2]
+				},
+				"MeshRenderer": {
+					"Mesh": "0000000000000107",
+					"Materials": ["e760249711aa66ca"],
+					"CastShadows": true,
+					"ReceiveShadows": true,
+					"Visible": true
+				}
+			}
+		},
+		{
+			"ID": "209ce046b719a72b",
+			"Name": "Trunk5",
+			"Parent": null,
+			"Active": true,
+			"Tags": [],
+			"Components": {
+				"Transform": {
+					"Translation": [8.5, 0.8, -28],
+					"Rotation": [0, 0, 0, 1],
+					"Scale": [0.4, 1.6, 0.4]
+				},
+				"MeshRenderer": {
+					"Mesh": "0000000000000105",
+					"Materials": ["e2e0e7fb761c2f9f"],
+					"CastShadows": true,
+					"ReceiveShadows": true,
+					"Visible": true
+				}
+			}
+		},
+		{
+			"ID": "1af2e25006044070",
+			"Name": "Pine6",
+			"Parent": null,
+			"Active": true,
+			"Tags": [],
+			"Components": {
+				"Transform": {
+					"Translation": [12, 4, -25],
+					"Rotation": [0, 0, 0, 1],
+					"Scale": [2.2, 8, 2.2]
+				},
+				"MeshRenderer": {
+					"Mesh": "0000000000000107",
+					"Materials": ["e760249711aa66ca"],
+					"CastShadows": true,
+					"ReceiveShadows": true,
+					"Visible": true
+				}
+			}
+		},
+		{
+			"ID": "8868f40e8b763a3a",
+			"Name": "Trunk6",
+			"Parent": null,
+			"Active": true,
+			"Tags": [],
+			"Components": {
+				"Transform": {
+					"Translation": [12, 0.8, -25],
+					"Rotation": [0, 0, 0, 1],
+					"Scale": [0.4, 1.6, 0.4]
+				},
+				"MeshRenderer": {
+					"Mesh": "0000000000000105",
+					"Materials": ["e2e0e7fb761c2f9f"],
+					"CastShadows": true,
+					"ReceiveShadows": true,
+					"Visible": true
+				}
+			}
+		}
+	]
+}

@@ -197,7 +197,7 @@ each round a circle, under a sun with the bloom on for the reference row; in one
     switched between Default and Effects and Default alone before each run), so both are taken in the same GPU state;
 captured only when the game view drew all 1,000 decals and trail segments.
 
-Then (M61, Docs/Decisions/0082-m61-weather.md decision 3J; the "weather" part, the last) the --renderer none editor
+Then (M61, Docs/Decisions/0082-m61-weather.md decision 3J; the "weather" part) the --renderer none editor
 imports the terrain part's generated heightmap again (Assets/Perf/World1025.heightfield) and measures:
   - particles/World4096/stepMs (budget 1.0 ms): Assets/Perf/ParticleWorld4096.scene, one emitter of 4,096 particles
     (Rate 2,048 a second, each living 2 s) thrown down from a flat box 90 m up over the whole 1 km island, its
@@ -217,6 +217,24 @@ and another --headless-game-view editor at 1920 x 1080 measures, from GPU sample
     the same row with them Unlit, fog/Fog/gpuCostMs's cost form; the two sets alternate run by run in the one session
     (the play scene's looks switched before each run), as terrain/Layers8/gpuCostMs's do; captured only when the game
     view drew the lit particles.
+
+Then (M64, Docs/Decisions/0086-m64-volumetric-light.md decision 3J; the "volumetric" part, the last) another
+--headless-game-view editor at 1920 x 1080 generates Assets/Perf/Lighthouse.scene: weather/Storm/gpuMs's harbour at
+night (its sun a dim moon with four cascades, the rain at Rate 1, the camera's dolly), a tower whose shadowed spot
+turns at 0.5 rad/s (Assets/Perf/LighthouseBeam.luau), eight point lamps in the street between the middle rows of
+houses, and Mist's Fog of density
+0.01 lit by a Medium VolumetricFog; and in one lockstep session it measures, from GPU samples (below):
+  - volumetric/StormMedium/gpuCostMs (budget 1.5 ms): the VolumetricFog row and the fogged passes' rows (ForwardOpaque,
+    TerrainForward, Skybox, Sky, Water, SSR, ForwardTransparent, Particles, Precipitation) with a Medium VolumetricFog,
+    less the median of the same rows without it, fog/Fog/gpuCostMs's cost form;
+  - volumetric/StormLow/gpuCostMs (budget 0.6 ms): the same with a Low VolumetricFog;
+the three sets alternating run by run in the one session (Mist's VolumetricFog set Medium, set Low and removed in the
+play scene before each run), so all are taken in the same GPU state; captured only when the game view lit its volume and
+drew the rain. The terrain part also generates Assets/Perf/Shadows400m.scene, the terrain part's heightmap over a 400 m
+island 40 m high, its camera 2 m over the ground at the centre looking level among the ridges, a sun 10 degrees high
+behind it with four cascades out to 200 m, and measures terrain/Shadows400m/gpuMs (budget 0.5 ms): the game view's
+TerrainShadows row (Skerries' brief S05), printing the view's chunks, shadow chunks and shadow draws beside it; captured
+only when the game view drew the island's chunks and shadow chunks.
 
 A GPU sample (Docs/Decisions/0073-phase-10-setup-follow-ups.md decision 1 item 3 and its p10s-perf record) is the game
 view's GPU rows after a play.step of a run of rendered ticks under sustained load, LOOK_SAMPLE_TICKS of them in the look
@@ -240,7 +258,7 @@ budget), and the capture prints the difference with the median of the solving pa
 (AnimatorIkPass::Run) over a profiler capture of the IK scene's running session (a capture that fails is a warning of
 its own).
 --only selects some of the parts (playCopy, scenes, navigation, replay, look, staticScenery, water, subScenes, foliage,
-audio, animation, terrain, photo), a development aid for one measurement.
+audio, animation, terrain, photo, decals, weather, volumetric), a development aid for one measurement.
 
 The numbers are warning-only: an over-budget metric, a scene whose calls failed, or a capture without a Vulkan device
 (--gpu-optional: no frame or GPU times) makes the step a warning. Only a capture that cannot run fails it: a missing
@@ -317,7 +335,7 @@ NAVIGATION_CROWD_GAP = 4.0  # metres between the two groups' fronts along X
 NAVIGATION_CROWD_SPEED = 2.0  # metres per second, each group toward the other
 NAVIGATION_CROWD_CARTOGRAPHER = [0.0, 0.05, -10.0]  # its start: MoveY walks it along +Z through the crossing
 CAPTURE_PARTS = ("playCopy", "scenes", "navigation", "replay", "look", "staticScenery", "water", "subScenes", "foliage",
-                 "audio", "animation", "terrain", "photo", "decals", "weather")
+                 "audio", "animation", "terrain", "photo", "decals", "weather", "volumetric")
 # M57 (Docs/Decisions/0077-m57-ik-and-additive-layers.md decision 3L; phase 10's ledger: the part animation, after the
 # parts before it): 100 walking IkRig instances on a slope, with and without their AnimatorIks, in a --renderer none
 # editor's lockstep ticks.
@@ -627,6 +645,37 @@ WEATHER_WORLD_PARTICLES = 4096
 WEATHER_WORLD_OCEAN_HEIGHT = 30.0  # metres: under the island's ridges, over its valleys
 WEATHER_WORLD_WARM_UP_TICKS = 160  # 2.5 s: the emitter's 2 s lifetimes filled
 WEATHER_WORLD_COUNT_CODE = 'return Scene.FindByName("Spray").ParticleEmitter:GetParticleCount()'
+# M64 (Docs/Decisions/0086-m64-volumetric-light.md decision 3J; phase 12's ledger: the part volumetric, after weather,
+# and terrain/Shadows400m/gpuMs in the terrain part): the lighthouse over M61's storm harbour at night, its two cost
+# metrics, the rows they read and the scripts and entities they name; and the 400 m island under a low sun.
+VOLUMETRIC_SCENE = "Assets/Perf/Lighthouse.scene"
+VOLUMETRIC_HEIGHTFIELD = "Assets/Perf/LighthouseGround.heightfield"
+VOLUMETRIC_MEDIUM_METRIC = "volumetric/StormMedium/gpuCostMs"
+VOLUMETRIC_LOW_METRIC = "volumetric/StormLow/gpuCostMs"
+VOLUMETRIC_PASSES = ("VolumetricFog", "ForwardOpaque", "TerrainForward", "Skybox", "Sky", "Water", "SSR",
+                     "ForwardTransparent", "Particles", "Precipitation")
+VOLUMETRIC_ENTITY = "/Mist"
+VOLUMETRIC_LAMPS = 8
+VOLUMETRIC_BEAM_SCRIPT = "Assets/Perf/LighthouseBeam.luau"
+VOLUMETRIC_BEAM_SOURCE = """--!strict
+-- Turns Scripts/Perf.py's lighthouse beam about the vertical at 0.5 rad/s (volumetric/StormMedium/gpuCostMs): its
+-- spot's cone and shadow sweep the harbour, so the volume's shadowed light moves every frame.
+local LighthouseBeam = {}
+
+function LighthouseBeam.OnFixedUpdate(self: ScriptInstance, dt: number)
+\tlocal angles = self.Entity.Transform.EulerAngles
+\tself.Entity.Transform.EulerAngles = vector.create(angles.x, angles.y + math.deg(0.5 * dt), angles.z)
+end
+
+return Script.Define("LighthouseBeam", LighthouseBeam)
+"""
+TERRAIN_SHADOWS_400M_SCENE = "Assets/Perf/Shadows400m.scene"
+TERRAIN_SHADOWS_400M_HEIGHTFIELD = "Assets/Perf/Shadows400m.heightfield"
+TERRAIN_SHADOWS_400M_METRIC = "terrain/Shadows400m/gpuMs"
+TERRAIN_SHADOWS_400M_PASSES = ("TerrainShadows",)
+TERRAIN_SHADOWS_400M_EXTENT = 400.0  # metres: the island's side
+TERRAIN_SHADOWS_400M_HEIGHT_SCALE = 40.0
+TERRAIN_SHADOWS_400M_EYE = 2.0  # metres over the ground at the island's centre
 BAKE_TIMEOUT_SECONDS = 3600.0
 # M59 (Docs/Decisions/0080-m59-decals-and-trails.md decision 3K; phase 11's ledger: the part decals): the generated
 # dune, its metric, the rows it reads and the render layers its two sets switch.
@@ -2001,6 +2050,119 @@ class Capture:
                                                  detail=f", {lit_particles} lit particles; the row's medians "
                                                         f"{lit_ms:.3f} ms Lit and {unlit_ms:.3f} ms Unlit"))
 
+    def terrain_shadows_400m(self, client: Any, project: Path) -> None:
+        """terrain/Shadows400m/gpuMs (module docstring) over the 400 m island generated in the project copy at
+        `project`; it prints the game view's terrain chunks, shadow chunks and shadow draws (the record of S05's ratio,
+        Docs/Decisions/0086-m64-volumetric-light.md decision 3G). An engine error, or a game view that did not draw the
+        island's chunks and shadow chunks, makes it a warning."""
+        try:
+            heightmap = project / TERRAIN_HEIGHTMAP
+            heightmap.parent.mkdir(parents=True, exist_ok=True)
+            heights = terrain_heightmap()
+            heightmap.write_bytes(heights)
+            self.call(client, "terrain.importHeightmap",
+                      {"source": TERRAIN_HEIGHTMAP, "path": TERRAIN_SHADOWS_400M_HEIGHTFIELD},
+                      timeout=STEP_TIMEOUT_SECONDS)
+            self.call(client, "scene.new",
+                      {"path": TERRAIN_SHADOWS_400M_SCENE, "template": "Empty", "discardChanges": True},
+                      timeout=STEP_TIMEOUT_SECONDS)
+            self.call(client, "edit.batch", {"label": "Perf: a 400 m island under a low sun",
+                                             "ops": shadows_400m_ops(heights)}, timeout=STEP_TIMEOUT_SECONDS)
+            self.call(client, "scene.save", {}, timeout=STEP_TIMEOUT_SECONDS)
+            samples, view = self.play_samples(client, TERRAIN_SHADOWS_400M_PASSES, TERRAIN_SHADOWS_400M_PASSES)
+        except (self.engine_client.EngineError, OSError, ValueError) as error:
+            detail = (f"{error.method}: {error.detail}" if isinstance(error, self.engine_client.EngineError)
+                      else str(error))
+            self.warnings.append(f"{TERRAIN_SHADOWS_400M_METRIC}: {detail}; not captured")
+            return
+        chunks = int(view.get("terrainChunks", 0))
+        shadow_chunks = int(view.get("terrainShadowChunks", 0))
+        if not chunks or not shadow_chunks:
+            self.warnings.append(f"{TERRAIN_SHADOWS_400M_METRIC}: the game view drew {chunks} terrain chunks and "
+                                 f"{shadow_chunks} shadow chunks; not captured")
+            return
+        self.gpu_metric(TERRAIN_SHADOWS_400M_METRIC, samples,
+                        f", {shadow_chunks} shadow chunks in {view.get('terrainShadowDraws', 0)} draws against the "
+                        f"view's {chunks} chunks")
+
+    def volumetric_samples(self, client: Any) -> tuple[
+            list[perf.GpuSample], list[perf.GpuSample], list[perf.GpuSample], dict[str, Any]]:
+        """The volumetric part's GPU samples of one lockstep session of the open scene (module docstring): after
+        LOOK_WARM_UP_TICKS rendered ticks, LOOK_SAMPLES rounds, each three runs of LOOK_SAMPLE_TICKS rendered ticks, the
+        play scene's VOLUMETRIC_ENTITY given a Medium VolumetricFog before the first, a Low one before the second and
+        none before the third (entity.update of the play scene), so the three sets alternate through one GPU state.
+        Returns the Medium, Low and baseline runs' VOLUMETRIC_PASSES samples, and the last Medium run's game view."""
+        medium: list[perf.GpuSample] = []
+        low: list[perf.GpuSample] = []
+        baseline: list[perf.GpuSample] = []
+        view: dict[str, Any] = {}
+        self.call(client, "play.start", {"lockstep": True})
+        try:
+            self.call(client, "play.step", {"ticks": LOOK_WARM_UP_TICKS, "render": "Every"},
+                      timeout=STEP_TIMEOUT_SECONDS)
+            for _ in range(LOOK_SAMPLES):
+                for quality, samples in (("Medium", medium), ("Low", low), (None, baseline)):
+                    update: dict[str, Any] = {"entity": VOLUMETRIC_ENTITY, "target": "play"}
+                    if quality is None:
+                        update["removeComponents"] = ["VolumetricFog"]
+                    else:
+                        update["components"] = {"VolumetricFog": {"Quality": quality}}
+                    self.call(client, "entity.update", update)
+                    self.call(client, "play.step", {"ticks": LOOK_SAMPLE_TICKS, "render": "Every"},
+                              timeout=STEP_TIMEOUT_SECONDS)
+                    run_view = game_view(self.call(client, "stats.get", {}))
+                    sample = gpu_sample(run_view, VOLUMETRIC_PASSES, ("VolumetricFog",) if quality else ())
+                    if sample is not None:
+                        samples.append(sample)
+                    if quality == "Medium":
+                        view = run_view
+        finally:
+            self.call(client, "play.stop", {})
+        return medium, low, baseline, view
+
+    def volumetric_cost(self, client: Any) -> None:
+        """volumetric/StormMedium/gpuCostMs and volumetric/StormLow/gpuCostMs (module docstring) over the lighthouse
+        generated in the project copy; an engine error, or a game view that drew no volume or no rain, makes both a
+        warning."""
+        both = f"{VOLUMETRIC_MEDIUM_METRIC} and {VOLUMETRIC_LOW_METRIC} not captured"
+        try:
+            self.call(client, "script.write", {"path": WEATHER_DOLLY, "source": WEATHER_DOLLY_SOURCE})
+            self.call(client, "script.write", {"path": VOLUMETRIC_BEAM_SCRIPT, "source": VOLUMETRIC_BEAM_SOURCE})
+            self.call(client, "project.refreshAssets", {}, timeout=STEP_TIMEOUT_SECONDS)
+            self.call(client, "asset.create", {"type": "Heightfield", "path": VOLUMETRIC_HEIGHTFIELD})
+            self.call(client, "scene.new", {"path": VOLUMETRIC_SCENE, "template": "Empty", "discardChanges": True},
+                      timeout=STEP_TIMEOUT_SECONDS)
+            self.call(client, "edit.batch", {"label": "Perf: the lighthouse over the storm's harbour",
+                                             "ops": lighthouse_ops()}, timeout=STEP_TIMEOUT_SECONDS)
+            for stroke in storm_ground_strokes():
+                self.call(client, "terrain.edit", stroke, timeout=STEP_TIMEOUT_SECONDS)
+            self.call(client, "scene.save", {}, timeout=STEP_TIMEOUT_SECONDS)
+            medium, low, baseline, view = self.volumetric_samples(client)
+        except (self.engine_client.EngineError, ValueError) as error:
+            detail = (f"{error.method}: {error.detail}" if isinstance(error, self.engine_client.EngineError)
+                      else str(error))
+            self.warnings.append(f"{both}: {detail}")
+            return
+        froxels = int(view.get("volumetricFroxels", 0))
+        drops = int(view.get("precipitationDrops", 0))
+        if not froxels or not drops:
+            self.warnings.append(f"{both}: the game view lit {froxels} froxels and drew {drops} drops")
+            return
+        if not medium or not low or not baseline:
+            self.warnings.append(f"{both}: the game view reported no GPU times")
+            return
+        # The three sets' own medians beside the costs: the rows at Medium, at Low and without the volume.
+        medium_ms = statistics.median(sample.value for sample in medium)
+        low_ms = statistics.median(sample.value for sample in low)
+        baseline_ms = statistics.median(sample.value for sample in baseline)
+        self.gpu_metrics.append(GpuMetricSamples(
+            VOLUMETRIC_MEDIUM_METRIC, medium, baseline=baseline,
+            detail=f", {froxels} froxels and {drops} drops; the rows' medians {medium_ms:.3f} ms at Medium and "
+                   f"{baseline_ms:.3f} ms without the volume"))
+        self.gpu_metrics.append(GpuMetricSamples(
+            VOLUMETRIC_LOW_METRIC, low, baseline=baseline,
+            detail=f"; the rows' medians {low_ms:.3f} ms at Low and {baseline_ms:.3f} ms without the volume"))
+
     def set_glossy_tiles(self, client: Any, glossy: int) -> None:
         """Gives the floor's first `glossy` tiles (in ssr_tile_names' order) the glossy material and the rest the
         rough."""
@@ -3292,6 +3454,77 @@ def lit_particles_ops() -> list[dict[str, Any]]:
     return ops
 
 
+def lighthouse_ops() -> list[dict[str, Any]]:
+    """edit.batch ops of the volumetric part's lighthouse (module docstring): weather/Storm/gpuMs's harbour (storm_ops)
+    at night on VOLUMETRIC_HEIGHTFIELD, its sun a dim moon with four cascades, a tower whose shadowed spot turns
+    (VOLUMETRIC_BEAM_SCRIPT), VOLUMETRIC_LAMPS point lamps in the street between the two middle rows of houses (z 0,
+    4 m between their faces), and VOLUMETRIC_ENTITY's Fog of density 0.01 with a Medium VolumetricFog."""
+    ops = storm_ops()
+    for op in ops:
+        components = op["params"]["components"]
+        if op["params"]["name"] == "Rendering":
+            components["Environment"]["FallbackColor"] = [0.02, 0.025, 0.035]
+        elif op["params"]["name"] == "Sun":
+            op["params"]["name"] = "Moon"
+            components["DirectionalLight"].update({"Color": [0.6, 0.7, 1], "Intensity": 0.2})
+        elif op["params"]["name"] == "Ground":
+            components["Terrain"]["Heightfield"] = VOLUMETRIC_HEIGHTFIELD
+    ops += [
+        {"method": "entity.create", "params": {"name": VOLUMETRIC_ENTITY.removeprefix("/"), "components": {
+            "Fog": {"Color": [0.05, 0.06, 0.07], "Density": 0.01, "FogSkybox": True},
+            "VolumetricFog": {"Quality": "Medium"}}}},
+        {"method": "entity.create", "params": {"name": "Tower", "components": {
+            "Transform": {"Translation": [-55, 8, -20], "Scale": [4, 16, 4]},
+            "MeshRenderer": {"Mesh": "engine://Meshes/Cylinder"}}}},
+        {"method": "entity.create", "params": {"name": "Beam", "components": {
+            "Transform": {"Translation": [-55, 17, -20], "EulerAngles": [-8, -60, 0]},
+            "SpotLight": {"Color": [1, 0.9, 0.7], "Intensity": 400, "Range": 150, "InnerConeAngle": 5,
+                          "OuterConeAngle": 9, "CastShadows": True},
+            "Script": {"Scripts": [{"Script": VOLUMETRIC_BEAM_SCRIPT}]}}}},
+    ]
+    spacing = WEATHER_STORM_SPACING * (WEATHER_STORM_HOUSES - 1) / (VOLUMETRIC_LAMPS - 1)
+    for index in range(VOLUMETRIC_LAMPS):
+        x = index * spacing - WEATHER_STORM_SPACING * (WEATHER_STORM_HOUSES - 1) / 2
+        ops.append({"method": "entity.create", "params": {"name": f"Lamp{index + 1}", "components": {
+            "Transform": {"Translation": [x, 3, 0.0]},
+            "PointLight": {"Color": [1, 0.7, 0.4], "Intensity": 15, "Range": 10}}}})
+    return ops
+
+
+def terrain_ground_height(heights: bytes, height_scale: float) -> float:
+    """The height of the terrain part's heightmap `heights` at its centre sample, on a terrain `height_scale` high:
+    the ground at an island's centre, whatever its extent."""
+    side = TERRAIN_RESOLUTION
+    samples = memoryview(heights).cast("H")
+    return samples[(side // 2) * side + side // 2] / 65535.0 * height_scale
+
+
+def shadows_400m_ops(heights: bytes) -> list[dict[str, Any]]:
+    """edit.batch ops of terrain/Shadows400m/gpuMs's island (module docstring): the bloom for the reference row, a
+    camera TERRAIN_SHADOWS_400M_EYE metres over the ground at the island's centre looking level along -Z among its
+    ridges, a sun 10 degrees high behind it with four cascades out to 200 m, and the terrain part's heightmap `heights`
+    over TERRAIN_SHADOWS_400M_EXTENT metres, casting."""
+    half = TERRAIN_SHADOWS_400M_EXTENT / 2
+    eye = terrain_ground_height(heights, TERRAIN_SHADOWS_400M_HEIGHT_SCALE)
+    return [
+        {"method": "entity.create", "params": {"name": "Rendering", "components": {
+            "Environment": {"Environment": None, "FallbackColor": [0.35, 0.4, 0.48]},
+            "PostProcess": {"BloomEnabled": True}}}},
+        {"method": "entity.create", "params": {"name": "Camera", "components": {
+            "Transform": {"Translation": [0, eye + TERRAIN_SHADOWS_400M_EYE, 0]},
+            "Camera": {"Primary": True, "Projection": "Perspective", "VerticalFov": 60, "FarClip": 1000}}}},
+        {"method": "entity.create", "params": {"name": "Sun", "components": {
+            "Transform": {"EulerAngles": [-10, 0, 0]},
+            "DirectionalLight": {"Intensity": 3, "CastShadows": True, "CascadeCount": 4, "ShadowDistance": 200}}}},
+        {"method": "entity.create", "params": {"name": "Island", "components": {
+            "Transform": {"Translation": [-half, 0, -half]},
+            "Terrain": {"Heightfield": TERRAIN_SHADOWS_400M_HEIGHTFIELD,
+                        "Size": [TERRAIN_SHADOWS_400M_EXTENT, TERRAIN_SHADOWS_400M_EXTENT],
+                        "HeightScale": TERRAIN_SHADOWS_400M_HEIGHT_SCALE, "Layers": terrain_layers()[:1],
+                        "CastShadows": True}}}},
+    ]
+
+
 def run_editor(capture: Capture, editor: Path, project_file: Path, renderer: str, user_data: Path, work: Any,
                extra_arguments: tuple[str, ...] = ()) -> None:
     """Starts a headless editor with `renderer` (and `extra_arguments`) on `project_file`, runs `work(client, pid)`
@@ -3428,6 +3661,7 @@ def capture_perf(config: str, output: Path, gpu_optional: bool, console: Console
                     capture.call(client, "project.setSettings",
                                  {"patch": {"Window": {"Width": LOOK_WIDTH, "Height": LOOK_HEIGHT}}})
                     capture.terrain_cost(client, project_file.parent)
+                    capture.terrain_shadows_400m(client, project_file.parent)
 
                 run_editor(capture, editor, project_file, renderer, root / "TerrainUserData", terrain,
                            ("--headless-game-view",))
@@ -3455,6 +3689,14 @@ def capture_perf(config: str, output: Path, gpu_optional: bool, console: Console
                     capture.lit_particles_cost(client)
 
                 run_editor(capture, editor, project_file, renderer, root / "WeatherUserData", weather,
+                           ("--headless-game-view",))
+            if "volumetric" in parts and renderer == "vulkan":
+                def volumetric(client: Any, _pid: int) -> None:
+                    capture.call(client, "project.setSettings",
+                                 {"patch": {"Window": {"Width": LOOK_WIDTH, "Height": LOOK_HEIGHT}}})
+                    capture.volumetric_cost(client)
+
+                run_editor(capture, editor, project_file, renderer, root / "VolumetricUserData", volumetric,
                            ("--headless-game-view",))
     except CaptureError as error:
         return Step(name, Status.FAILED, f"the capture could not run: {error}", time.perf_counter() - started,

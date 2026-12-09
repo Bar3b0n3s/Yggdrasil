@@ -50,6 +50,8 @@
 #include "Engine/Renderer/TextureViews.h"
 #include "Engine/Renderer/TonemapPass.h"
 #include "Engine/Renderer/UpscalePass.h"
+#include "Engine/Renderer/VolumetricFog.h"
+#include "Engine/Renderer/VolumetricFogPass.h"
 #include "Engine/Renderer/WaterPass.h"
 #include "Engine/Renderer/Weather.h"
 #include "Shared/DecalConstants.h"
@@ -852,6 +854,14 @@ namespace Engine {
 			uint32_t PrecipitationSplashes = 0;
 			// M61 (decision 3C): set by the Sprites stage: the particles its lit runs drew (RenderStats::LitParticles).
 			uint32_t LitParticles = 0;
+			// M64 (Docs/Decisions/0086-m64-volumetric-light.md decision 3C; ADR 0060's phase 12 ledger): set by
+			// PrepareVolumetricFog in the Prepare stage: whether the view lights its volumetric fog this render (its volume
+			// exists), its grid and the pass's constants; VolumetricFroxels the grid's froxels the Ambient stage's VolumetricFog
+			// row integrated (RenderStats::VolumetricFroxels), 0 when the row did not run.
+			bool VolumetricFog = false;
+			VolumetricFogGrid VolumeGrid{};
+			VolumetricFogConstants VolumeConstants{};
+			uint32_t VolumetricFroxels = 0;
 
 			// Keeps `result` when it is the render's first error.
 			void KeepFirstError(Status result)
@@ -864,6 +874,10 @@ namespace Engine {
 	}
 
 	namespace Detail {
+
+		// M29 (Docs/Decisions/0044-m29-light-limits.md decision 2): whether the plan holds a Half-tier light, whose faces need
+		// PointShadowMapsHalf. M64: shared by SceneRendererVolumetricFog.cpp's binding of the point shadow maps.
+		[[nodiscard]] bool HasHalfTierPointShadow(const PointShadowSet& points);
 
 		// M42: SceneRenderer.cpp's helpers that the renderer's other files share (SceneRendererReflections.cpp).
 		// A `width` x `height` attachment of `format` from `pool`, sampled by later passes and kept between command lists in its
@@ -935,6 +949,9 @@ namespace Engine {
 		nvrhi::TextureHandle EmptyReflectionProbeCubes{};
 		nvrhi::TextureHandle WhiteAo{};
 		nvrhi::TextureHandle FarDepth{};
+		// M64 (Docs/Decisions/0086-m64-volumetric-light.md decision 3C): the neutral volumetric fog, a 1 x 1 x 1 RGBA16_SFLOAT 3D
+		// image of in-scatter 0 and transmittance 1, which the views without a volume bind where a fogged layout declares one.
+		nvrhi::TextureHandle NeutralFogVolume{};
 		nvrhi::SamplerHandle ShadowCompare{};
 		Scope<ShadowPass> Shadows{};
 		Scope<DepthPyramidPass> DepthPyramid{};
@@ -989,6 +1006,9 @@ namespace Engine {
 		Scope<DecalPass> Decals{};
 		// M61 (Docs/Decisions/0082-m61-weather.md decision 3D): the Precipitation pass's two pipelines (place 1).
 		Scope<PrecipitationPass> Precipitation{};
+		// M64 (Docs/Decisions/0086-m64-volumetric-light.md decision 3C; ADR 0060's phase 12 ledger): the VolumetricFog pass's
+		// one pipeline (place 1).
+		Scope<VolumetricFogPass> VolumetricFog{};
 		uint32_t PipelineCount = 0;
 		// M18 (C18.1): SceneRendererPipelines::GetGeneration: 0 until Create's CreatePipelines, which makes it 1, and increased
 		// by every later successful CreatePipelines.
@@ -1292,6 +1312,16 @@ namespace Engine {
 		std::optional<double> PreviousWeatherTime{};
 		nvrhi::TextureHandle PrecipitationOcclusionTarget{};
 		nvrhi::FramebufferHandle PrecipitationOcclusionFramebuffer{};
+		// M64 (Docs/Decisions/0086-m64-volumetric-light.md decision 3C; place 2): the view's integrated volumetric fog
+		// (VolumetricFogPass::GetVolumeDesc of FogVolumeGrid), its constant buffer and the pass's binding sets, created by
+		// PrepareVolumetricFog through RetryAfterTrim at the view's first render that lights a volume and again when its grid's
+		// size changes, and dropped with the state by a device loss's release; the volume the last render recorded, null when
+		// it recorded none (GetVolumetricFogTexture).
+		nvrhi::TextureHandle FogVolume{};
+		VolumetricFogGrid FogVolumeGrid{};
+		nvrhi::BufferHandle VolumetricFogConstantsBuffer{};
+		PassBindingCache VolumetricFogBindings{};
+		nvrhi::TextureHandle RecordedFogVolume{};
 
 		// The targets of `width` x `height` with their framebuffers.
 		[[nodiscard]] Result<Detail::SceneRendererTargets> CreateTargets(uint32_t width, uint32_t height) const;
@@ -1449,6 +1479,18 @@ namespace Engine {
 		// through RetryAfterTrim. A map that cannot be created keeps its error and leaves the view without a Weather this render
 		// (nothing drops, nothing wets).
 		void PrepareWeather(Detail::SceneRendererFrame& frame);
+		// M64 (Docs/Decisions/0086-m64-volumetric-light.md decision 3C): in the Prepare stage, after PrepareWeather and before the
+		// fog's constants: a Lit main view with a camera outside the wireframe whose Fog is enabled and whose snapshot's
+		// VolumetricFog is enabled lights a volume (frame.VolumetricFog, VolumeGrid, VolumeConstants): its grid over the scene
+		// resolution, the volume and its constants created or resized through RetryAfterTrim. A volume that cannot be created
+		// keeps its error and leaves the view with the analytic fog this render; a texture view's or a mirror view's render
+		// has none.
+		void PrepareVolumetricFog(Detail::SceneRendererFrame& frame);
+		// M64: the Ambient stage's VolumetricFog row after the sky's lighting, for a view that lights a volume: the pass into
+		// FogVolume. An error is kept as frame's, and the view then fogs analytically (its FogConstants' two fields cleared).
+		void RecordVolumetricFog(Detail::SceneRendererFrame& frame);
+		// M64: the volume a fogged layout binds for `frame`: the view's when it lights one, else the neutral volume.
+		[[nodiscard]] nvrhi::ITexture* GetFogVolumeBinding(const Detail::SceneRendererFrame& frame) const;
 		// M61: the texture t28 binds for `frame`: the occlusion map when the view draws its face, else the pipeline set's empty
 		// atlas (depth 0: nothing occludes).
 		[[nodiscard]] nvrhi::ITexture* GetPrecipitationOcclusionBinding(const Detail::SceneRendererFrame& frame) const;
@@ -1477,13 +1519,14 @@ namespace Engine {
 		void RecordLightClusters(Detail::SceneRendererFrame& frame);
 		// M45 (Docs/Decisions/0063-m45-sky-and-time-of-day.md decision 3; SceneRendererSky.cpp): the Prepare stage's sky inputs
 		// (after the environment's), the Ambient stage's SkyLighting rows (its end) and the Sky pass of a view (the main view's,
-		// or a mirror slot's with its framebuffer, constants and scissor).
+		// or a mirror slot's with its framebuffer, constants and scissor; M64: with the view's volume, GetFogVolumeBinding, or a
+		// mirror slot's neutral one).
 		void PrepareSky(Detail::SceneRendererFrame& frame, const RenderSnapshot& snapshot, const CameraData& camera, bool lit);
 		void RecordSkyLighting(Detail::SceneRendererFrame& frame);
 		// M45's W45.3: the ProbeRelight row (SceneRendererSky.cpp), at the end of RecordSkyLighting.
 		void RecordProbeRelight(Detail::SceneRendererFrame& frame);
 		[[nodiscard]] Status RecordSky(nvrhi::ICommandList& commandList, nvrhi::IFramebuffer& framebuffer, nvrhi::IBuffer& viewConstants, nvrhi::IBuffer& fogConstants,
-			const std::optional<nvrhi::Rect>& scissor);
+			nvrhi::ITexture& fogVolume, const std::optional<nvrhi::Rect>& scissor);
 		// LightClusterConstantsBuffer when it is null, and LightClusterBuffer when it is null or holds fewer than
 		// `clusterCount` clusters of `wordCount` words (LightClusterPass's descs; M29: the grid's WordCount), each replacing
 		// the member only when its creation succeeded. Errors: those of GraphicsDevice::CreateBuffer (Gpu).
@@ -1493,11 +1536,13 @@ namespace Engine {
 		// M42 (Docs/Decisions/0059-m42-planar-reflections.md decision 3): the forward set 0 of a view (Private/ForwardPipelines.h)
 		// with the frame's shadows, environment, probes and dissolve noise, and the view's own `viewConstants`, `fog`, `lights`,
 		// light clusters (`clusterConstants`, `clusterMasks`), occlusion and linear depth, `sceneNormals` and the planar
-		// reflections it samples (the neutral black texture for a slot without one); M59: and its `decals` (GetDecalBindings).
+		// reflections it samples (the neutral black texture for a slot without one); M59: and its `decals` (GetDecalBindings); M64
+		// (Docs/Decisions/0086-m64-volumetric-light.md decision 3D): and its `fogVolume` at t29 (GetFogVolumeBinding, or the
+		// neutral volume for a mirror view).
 		[[nodiscard]] nvrhi::BindingSetDesc MakeForwardSetDesc(const Detail::SceneRendererFrame& frame, nvrhi::IBuffer* viewConstants, nvrhi::IBuffer* fog,
 			nvrhi::IBuffer* lights, nvrhi::IBuffer* clusterConstants, nvrhi::IBuffer* clusterMasks, nvrhi::ITexture* occlusion, nvrhi::ITexture* linearDepth,
 			nvrhi::ITexture* sceneNormals, const std::array<nvrhi::ITexture*, MaxPlanarReflectionsPerView>& planarReflections,
-			const Detail::SceneRendererDecalBindings& decals) const;
+			const Detail::SceneRendererDecalBindings& decals, nvrhi::ITexture* fogVolume) const;
 		// M42 (decision 3; SceneRendererReflections.cpp): the end of the Prepare stage, after the main view's draws, shadow
 		// casters and selection: the snapshot's planar reflections that the view draws, ranked and capped
 		// (RankPlanarReflections; the drops logged once per renderer), each prepared in its slot (PrepareReflectionSlot) or,

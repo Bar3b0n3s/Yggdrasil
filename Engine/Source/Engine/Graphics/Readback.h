@@ -38,9 +38,17 @@ namespace Engine {
 		// (GraphicsDevice::IsLost after the wait), since a lost device copies nothing; the command list it keeps is a GPU
 		// object, so its owner destroys the Readback in the recovery's release (decision 33).
 		[[nodiscard]] Result<Image> ReadTexture(nvrhi::ITexture& texture, uint32_t mipLevel = 0, uint32_t arraySlice = 0);
+
+		// M64 (Docs/Decisions/0086-m64-volumetric-light.md decision 3C): depth slice `depthSlice` of mip 0 of the 3D texture
+		// `texture` (the volumetric fog's integrated volume), copied and read as ReadTexture reads a 2D one. Errors: ReadTexture's
+		// for the format, the copy and the device; InvalidArgument for a texture that is not 3D or a slice at or beyond its depth.
+		[[nodiscard]] Result<Image> ReadVolumeSlice(nvrhi::ITexture& texture, uint32_t depthSlice);
 	private:
+		// The copy of `region` (a 2D region of `width` x `height`) of `texture` into an Image, ReadTexture's steps after its checks.
+		[[nodiscard]] Result<Image> CopyToImage(nvrhi::ITexture& texture, const nvrhi::TextureSlice& region, uint32_t width, uint32_t height);
+
 		GraphicsDevice* m_Device = nullptr;     // documented back-reference
-		nvrhi::CommandListHandle m_CommandList; // created by the first ReadTexture, reused by the next ones
+		nvrhi::CommandListHandle m_CommandList; // created by the first read (CopyToImage), reused by the next ones
 	};
 
 }

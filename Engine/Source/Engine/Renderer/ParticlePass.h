@@ -70,6 +70,11 @@
 // Henyey-Greenstein's phase of the run's Anisotropy, their shadows, and the ambient without a normal), with the view's
 // forward set as set 0 (ParticlePassInputs::ForwardSet) and the texture, sampler and SceneDepth as set 1; its fragments,
 // fog and motion are an unlit run's. An Unlit run keeps today's pipelines and bytes.
+//
+// M64 (Docs/Decisions/0086-m64-volumetric-light.md decisions 3D and 3E): in a view with a volumetric fog, the fragments are
+// fogged by the volume in front of them (Common/Fog.slang's EvaluateFog): an unlit run's set 0 also binds the view's volume at
+// t2 (ParticlePassInputs::FogVolume, the pipeline set's neutral volume in a view without one) with the pass's Linear sampler
+// at s1, a lit run's the forward set's t29. A particle adds no density to the volume and casts no shadow into it.
 // ParticlePass is created once per device at startup and owned by SceneRendererPipelines (place 1 of ADR 0029 decision 27):
 // its five pipelines (the declaration "Particles" in RenderPassDeclaration.h), its four samplers and its vertex and index
 // buffers, so the recreation protocol covers it with the pipeline set; it keeps no binding sets (each Record takes them from
@@ -192,6 +197,10 @@ namespace Engine {
 		// (set 0 of the mesh forward passes, a mirror view's for its reflection), which the lit runs bind as their set 0; null
 		// draws the lit runs unlit.
 		nvrhi::IBindingSet* ForwardSet = nullptr;
+		// M64 (Docs/Decisions/0086-m64-volumetric-light.md decision 3D; ADR 0060's phase 12 ledger: appended): the unlit runs'
+		// t2, the view's integrated volumetric fog (VolumetricFogPass::VolumeFormat, 3D), or the pipeline set's neutral 1 x 1 x 1
+		// volume (a mirror view's); never null.
+		nvrhi::ITexture* FogVolume = nullptr;
 	};
 
 	class ParticlePass

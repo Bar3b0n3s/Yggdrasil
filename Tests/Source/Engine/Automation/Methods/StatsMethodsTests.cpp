@@ -263,6 +263,20 @@ namespace Engine {
 			CHECK((*stopped)["scriptHeapBytes"] == Json(0));
 		}
 
+		// M64 (Docs/Decisions/0086-m64-volumetric-light.md decision 3J): a view's volumetric fog froxels reach its summary, after
+		// the lit particles; a view without a volume reports 0. The renderer's count is the gpu cases' ("VolumetricFog: ...").
+		TEST_CASE("StatsGet: the view summary reports the volume's froxels")
+		{
+			RenderStats stats;
+			stats.Available = true;
+			stats.LitParticles = 3;
+			stats.VolumetricFroxels = 240 * 135 * 64;
+			const auto summary = MakeStatsViewSummary("game", stats);
+			CHECK(summary.VolumetricFroxels == 240U * 135U * 64U);
+			CHECK(summary.LitParticles == 3);
+			CHECK(MakeStatsViewSummary("scene", RenderStats{ .Available = true }).VolumetricFroxels == 0);
+		}
+
 		// M61 (Docs/Decisions/0082-m61-weather.md decision 3J): a view's precipitation drops, splashes and lit particles reach
 		// its summary, and the session's last Particles phase's contacts its particleCollisions: an emitter whose ParticleWorld
 		// plane lies above it kills each particle at its first step, so every phase counts contacts, and none once play stops.

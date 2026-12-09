@@ -912,6 +912,20 @@
 			]
 		},
 		{
+			"File": "VolumetricFog.jsonl",
+			"IdSeed": 6101,
+			"Renderer": "none"
+		},
+		{
+			"File": "GoldenVolumetricFog.jsonl",
+			"IdSeed": 6102,
+			"Renderer": "none",
+			"GoldenDirectories": [
+				"Assets/Materials/GoldenVolumetricFog",
+				"Assets/Scenes/GoldenVolumetricFog"
+			]
+		},
+		{
 			"File": "Suites.jsonl",
 			"IdSeed": 1515,
 			"Renderer": "none"

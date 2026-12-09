@@ -52,6 +52,7 @@
 #include "Shared/TextVertex.h"
 #include "Shared/TonemapConstants.h"
 #include "Shared/ViewConstants.h"
+#include "Shared/VolumetricFogConstants.h"
 #include "Shared/WaterConstants.h"
 #include "Shared/WeatherConstants.h"
 #include "Shared/WindConstants.h"
@@ -537,7 +538,8 @@ namespace Engine {
 				.Entry = "PSForward",
 				.Permutation = { { .Key = "ALPHA_MASK", .Value = "0" } },
 			},
-			// M32 (Docs/Decisions/0047-m32-fog-ssr.md decision 5): b5 of the forward passes, the view's fog.
+			// M32 (Docs/Decisions/0047-m32-fog-ssr.md decision 5): b5 of the forward passes, the view's fog. M64
+			// (Docs/Decisions/0086-m64-volumetric-light.md decision 3D): the two padding words are VolumeDistance and VolumeSlices.
 			{
 				.Name = "FogConstants",
 				.Size = sizeof(FogConstants),
@@ -558,8 +560,8 @@ namespace Engine {
 					ENGINE_TEST_SHARED_FIELD(FogConstants, FogSkybox),
 					ENGINE_TEST_SHARED_FIELD(FogConstants, Orthographic),
 					ENGINE_TEST_SHARED_FIELD(FogConstants, SkyTint),
-					ENGINE_TEST_SHARED_FIELD(FogConstants, Padding1),
-					ENGINE_TEST_SHARED_FIELD(FogConstants, Padding2),
+					ENGINE_TEST_SHARED_FIELD(FogConstants, VolumeDistance),
+					ENGINE_TEST_SHARED_FIELD(FogConstants, VolumeSlices),
 					ENGINE_TEST_SHARED_FIELD(FogConstants, ClearColor),
 					ENGINE_TEST_SHARED_FIELD(FogConstants, SkyIsClearColor),
 					ENGINE_TEST_SHARED_FIELD(FogConstants, Horizon),
@@ -1031,6 +1033,19 @@ namespace Engine {
 				.Program = "Particles",
 				.Entry = "VSLit",
 				.Permutation = { { .Key = "PARTICLE_LIT", .Value = "1" } },
+			},
+			// M64 (Docs/Decisions/0086-m64-volumetric-light.md decision 3F): b11 of the VolumetricFog program, the volume's grid and
+			// medium.
+			{
+				.Name = "VolumetricFogConstants",
+				.Size = sizeof(VolumetricFogConstants),
+				.Fields = {
+					ENGINE_TEST_SHARED_FIELD(VolumetricFogConstants, Grid),
+					ENGINE_TEST_SHARED_FIELD(VolumetricFogConstants, Slicing),
+					ENGINE_TEST_SHARED_FIELD(VolumetricFogConstants, Medium),
+				},
+				.Program = "VolumetricFog",
+				.Entry = "CSMain",
 			},
 		};
 	}

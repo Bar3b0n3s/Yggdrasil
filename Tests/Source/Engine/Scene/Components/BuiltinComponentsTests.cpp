@@ -57,8 +57,9 @@ namespace Engine {
 			// and NavObstacle (Docs/Decisions/0083-m62-wildlife-crowds.md decision 3A) 87, then M60's CameraLens
 			// (Docs/Decisions/0081-m60-photo-mode.md decision 3E) 88, then M59's Trail, Decal and DecalSet
 			// (Docs/Decisions/0080-m59-decals-and-trails.md decision 3A) 91, then M61's ParticleWorld and Weather
-			// (Docs/Decisions/0082-m61-weather.md decision 3A) 93.
-			static_assert(BuiltinComponents::Size == 93);
+			// (Docs/Decisions/0082-m61-weather.md decision 3A) 93; phase 12's: M64's VolumetricFog
+			// (Docs/Decisions/0086-m64-volumetric-light.md decision 3A) 94.
+			static_assert(BuiltinComponents::Size == 94);
 			size_t count = 0;
 			ForEachType(BuiltinComponents{}, [&count]<typename T>()
 			{
@@ -960,6 +961,8 @@ namespace Engine {
 				"MaterialParameters",
 				// M32 (Docs/Decisions/0047-m32-fog-ssr.md decision 2): ADR 0042's phase-5 ledger's Fog category after Terrain.
 				"Fog",
+				// M64 (Docs/Decisions/0086-m64-volumetric-light.md decision 3A): after the Fog in Fog.
+				"VolumetricFog",
 				// M30 (Docs/Decisions/0045-m30-navigation.md decision 5): ADR 0042's phase-5 ledger's categories after Terrain, in
 				// landing order.
 				"Navigation",

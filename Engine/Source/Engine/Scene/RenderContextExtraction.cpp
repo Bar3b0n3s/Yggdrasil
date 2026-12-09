@@ -472,10 +472,13 @@ namespace Engine {
 			}
 			if (!Utils::HasEnabled<PostProcessComponent>(viewScene))
 				view.Post = source.Post;
+			// M64 (Docs/Decisions/0086-m64-volumetric-light.md decision 3B): the world's VolumetricFog with the world's Fog, as one
+			// entity drives both; an island with a Fog of its own keeps its own (and its VolumetricFog, if that Fog's entity holds one).
 			if (!Utils::HasEnabled<FogComponent>(viewScene))
 			{
 				view.Fog = source.Fog;
 				view.Fog.BaseHeight += context.Placement[3].y;
+				view.VolumetricFog = source.VolumetricFog;
 			}
 			if (!Utils::HasEnabled<WindComponent>(viewScene))
 			{

@@ -81,6 +81,7 @@ Every component of the type registry, in canonical component order: the order of
 | `Foliage` | Terrain | Serializable, ScriptVisible, EditorVisible, Removable | A terrain's scatter: instances of a few meshes placed by foliage.edit, drawn instanced and culled by cell without an entity each, with optional static colliders. |
 | `MaterialParameters` | MaterialParameters | Serializable, ScriptVisible, EditorVisible, Removable | Per-entity overrides on top of every material of the entity's MeshRenderer: a tint, an added glow, a texture offset and scroll, a dissolve with a glowing edge, and a dithered fade; they keep instancing and work on skinned meshes. |
 | `Fog` | Fog | Serializable, ScriptVisible, EditorVisible, Removable, UniquePerScene | The scene's distance and height fog, drawn over every surface, terrain, 3D sprite and, optionally, the skybox by view depth (one per scene). |
+| `VolumetricFog` | Fog | Serializable, ScriptVisible, EditorVisible, Removable, UniquePerScene | The light the scene's Fog scatters: the sun's shafts, a spot light's cone and a lamp's halo in the fog, in a froxel volume out to MaxDistance, beyond which the Fog goes on without them (one per scene, on the Fog's entity). Presentation only. |
 | `Navigation` | Navigation | Serializable, EditorVisible, Removable, UniquePerScene | The scene's navigation mesh (one per scene): its agent types and bake settings, and the mesh navigation.bake builds from the scene's static colliders for the Navigation script namespace's queries. |
 | `NavModifier` | Navigation | Serializable, EditorVisible, Removable | A box around the entity that marks the navigation mesh at the next bake: not walkable, walkable at a cost that paths avoid, or cut into height bands that a query's MinY follows. |
 | `NavLink` | Navigation | Serializable, EditorVisible, Removable | An off-mesh link from the entity to End (a jump, a drop) that the next bake joins to the navigation mesh, which paths take and Navigation.FindPath reports so a script plays the leap. |
@@ -2456,6 +2457,36 @@ Script members of `Fog`:
 | `SunGlow` | proxy field | `number` | read/write | All | How strongly the fog glows toward the first directional light, or an enabled Sky's Sun, as a multiple of that light's colour times its intensity; 0 has no glow. |
 | `SunGlowExponent` | proxy field | `number` | read/write | All | How tightly the sun glow gathers around the light's direction: higher is tighter. |
 
+## VolumetricFog
+
+The light the scene's Fog scatters: the sun's shafts, a spot light's cone and a lamp's halo in the fog, in a froxel volume out to MaxDistance, beyond which the Fog goes on without them (one per scene, on the Fog's entity). Presentation only.
+
+- Category: Fog
+- Version: 1
+- Flags: Serializable, ScriptVisible, EditorVisible, Removable, UniquePerScene
+- Requires: `Fog`
+- Excludes: none
+
+| Field | Type | Default | Range | Unit | Notes | Description |
+|---|---|---|---|---|---|---|
+| `Quality` | `VolumetricFogQuality` | `"Medium"` |  |  |  | The froxels' size and the depth slices: Low is cheapest, High finest in depth. Removing the component turns the volume off. |
+| `MaxDistance` | `Float` | `150` | 10 to 1000 | m |  | The view depth, in metres, the volume reaches (the camera's far clip if nearer); beyond it the Fog is drawn without shafts. |
+| `Scattering` | `Float` | `1` | 0 to 1 |  |  | The share of the Fog's extinction that scatters the lights toward the eye, from none (0) to all (1). |
+| `Anisotropy` | `Float` | `0.3` | -0.9 to 0.9 |  |  | How much the fog scatters light forward: 0 alike in every direction, toward 0.9 a bright halo looking into a light, negative backward. |
+| `SunIntensity` | `Float` | `1` | 0 to 100 |  |  | A multiplier of the directional lights' light in the fog: brighter shafts without a thicker fog. |
+| `LightIntensity` | `Float` | `1` | 0 to 100 |  |  | A multiplier of the point and spot lights' light in the fog: a brighter beam or halo without a thicker fog. |
+
+Script members of `VolumetricFog`:
+
+| Member | Kind | Signature | Access | Modes | Description |
+|---|---|---|---|---|---|
+| `Anisotropy` | proxy field | `number` | read/write | All | How much the fog scatters light forward: 0 alike in every direction, toward 0.9 a bright halo looking into a light, negative backward. |
+| `LightIntensity` | proxy field | `number` | read/write | All | A multiplier of the point and spot lights' light in the fog: a brighter beam or halo without a thicker fog. |
+| `MaxDistance` | proxy field | `number` | read/write | All | The view depth, in metres, the volume reaches (the camera's far clip if nearer); beyond it the Fog is drawn without shafts. |
+| `Quality` | proxy field | `VolumetricFogQuality` | read/write | All | The froxels' size and the depth slices: Low is cheapest, High finest in depth. Removing the component turns the volume off. |
+| `Scattering` | proxy field | `number` | read/write | All | The share of the Fog's extinction that scatters the lights toward the eye, from none (0) to all (1). |
+| `SunIntensity` | proxy field | `number` | read/write | All | A multiplier of the directional lights' light in the fog: brighter shafts without a thicker fog. |
+
 ## Navigation
 
 The scene's navigation mesh (one per scene): its agent types and bake settings, and the mesh navigation.bake builds from the scene's static colliders for the Navigation script namespace's queries.
@@ -3903,6 +3934,16 @@ How a WheeledVehicle's wheels find the ground under them.
 | `Ray` | One ray down each suspension: the cheapest, and a wheel drops into a crack narrower than it. |
 | `Sphere` | A sphere of the vehicle's smallest wheel Radius swept down each suspension. |
 | `Cylinder` | Each wheel's own cylinder, its Radius and Width, swept down its suspension: the wide tyre. |
+
+### VolumetricFogQuality
+
+The size of a VolumetricFog's froxels and the number of its depth slices.
+
+| Value | Description |
+|---|---|
+| `Low` | 16-pixel froxels and 64 slices: the cheapest, with softer shafts. |
+| `Medium` | 8-pixel froxels and 64 slices. |
+| `High` | 8-pixel froxels and 128 slices: the finest in depth. |
 
 ### WaterShape
 
