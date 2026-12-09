@@ -461,8 +461,9 @@ namespace Engine {
 					.LinearViewDepth = sceneNormals,
 					.EnvironmentSpecular = sceneNormals,
 					.ReflectionProbeCubes = sceneNormals,
+					.FogVolume = sceneNormals,
 				};
-				std::vector<SsrPassInputs> refused(9, valid);
+				std::vector<SsrPassInputs> refused(10, valid);
 				refused[0] = SsrPassInputs{};
 				refused[1].SceneRoughness = nullptr; // the prepass target X-C adds (decision 14)
 				refused[2].SsrColor = *smallSsrColor;
@@ -472,6 +473,7 @@ namespace Engine {
 				refused[6].Arguments = nullptr;    // M32's classification (decision 10)
 				refused[7].HalfResolution = true;  // SsrColor of the scene's size, not the half trace image's (decision 11)
 				refused[8].Arguments = buffer(16); // smaller than the arguments' layout
+				refused[9].FogVolume = nullptr;    // M64's volumetric fog (Docs/Decisions/0086-m64-volumetric-light.md decision 3D)
 				Result<nvrhi::CommandListHandle> list = device.CreateCommandList();
 				REQUIRE(list.has_value());
 				(*list)->open();

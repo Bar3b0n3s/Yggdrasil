@@ -85,7 +85,7 @@ namespace Engine {
 		[[nodiscard]] static nvrhi::BindingLayoutDesc MakeForwardViewLayout()
 		{
 			// M42: b7 and t17 to t20 (PlanarReflectionSlotCount images) after the M31 items; M43: t21 and t22 after them; M59: b9,
-			// t23 to t27 and s3 after M46's b8; M61: b10 and t28 after M59's.
+			// t23 to t27 and s3 after M46's b8; M61: b10 and t28 after M59's; M64: t29 after M61's.
 			static_assert(PlanarReflectionSlotCount == 4);
 			return MakeSetLayout(0, {
 										nvrhi::BindingLayoutItem::ConstantBuffer(ViewConstantsRegister),
@@ -127,6 +127,7 @@ namespace Engine {
 										nvrhi::BindingLayoutItem::Sampler(DecalSamplerRegister),
 										nvrhi::BindingLayoutItem::ConstantBuffer(WeatherConstantsRegister),
 										nvrhi::BindingLayoutItem::Texture_SRV(PrecipitationOcclusionRegister),
+										nvrhi::BindingLayoutItem::Texture_SRV(FogVolumeRegister), // M64: the view's volumetric fog
 										nvrhi::BindingLayoutItem::Sampler(LinearClampRegister),
 										nvrhi::BindingLayoutItem::Sampler(ShadowCompareRegister),
 										nvrhi::BindingLayoutItem::Sampler(AnisoWrapRegister),

@@ -8,6 +8,8 @@
 #include "Engine/Graphics/Readback.h"
 #include "Engine/Renderer/RenderSnapshot.h"
 #include "Engine/Renderer/SceneTargetFormats.h"
+#include "Engine/Renderer/VolumetricFog.h"
+#include "Engine/Renderer/VolumetricFogPass.h"
 #include "Shared/EnvironmentConstants.h"
 #include "Shared/FogConstants.h"
 #include "Shared/ViewConstants.h"
@@ -130,6 +132,11 @@ namespace Engine {
 				m_ViewBuffer = *viewBuffer;
 				m_EnvironmentBuffer = *environmentBuffer;
 				m_FogBuffer = *fogBuffer;
+				// M64: a neutral volumetric fog (1 x 1 x 1), which the unfogged sky never samples.
+				Result<nvrhi::TextureHandle> fogVolume =
+					m_Device.CreateTexture(VolumetricFogPass::GetVolumeDesc(VolumetricFogGrid{ .Columns = 1, .Rows = 1, .Slices = 1 }));
+				REQUIRE(fogVolume.has_value());
+				m_FogVolume = *fogVolume;
 			}
 
 			[[nodiscard]] SkyboxPass& GetPass() { return *m_Pass; }
@@ -182,6 +189,7 @@ namespace Engine {
 				(*commandList)->writeBuffer(m_EnvironmentBuffer, &environment, sizeof(environment));
 				const FogConstants fog{};
 				(*commandList)->writeBuffer(m_FogBuffer, &fog, sizeof(fog));
+				(*commandList)->clearTextureFloat(m_FogVolume, nvrhi::AllSubresources, nvrhi::Color(0.0f, 0.0f, 0.0f, 1.0f));
 				(*commandList)->clearTextureFloat(m_Color, nvrhi::AllSubresources, nvrhi::Color(clearColor.r, clearColor.g, clearColor.b, clearColor.a));
 				if (depth.empty())
 				{
@@ -194,7 +202,12 @@ namespace Engine {
 				}
 				PassBindingCache bindings;
 				const Status recorded = m_Pass->Record(**commandList, bindings,
-					{ .Framebuffer = m_Framebuffer, .ViewConstants = m_ViewBuffer, .EnvironmentConstants = m_EnvironmentBuffer, .FogConstants = m_FogBuffer, .Skybox = m_Cube });
+					{ .Framebuffer = m_Framebuffer,
+						.ViewConstants = m_ViewBuffer,
+						.EnvironmentConstants = m_EnvironmentBuffer,
+						.FogConstants = m_FogBuffer,
+						.Skybox = m_Cube,
+						.FogVolume = m_FogVolume });
 				(*commandList)->close();
 				REQUIRE_MESSAGE(recorded.has_value(), recorded.error().ToString());
 				m_Device.ExecuteCommandList(**commandList);
@@ -214,6 +227,7 @@ namespace Engine {
 			nvrhi::BufferHandle m_ViewBuffer;
 			nvrhi::BufferHandle m_EnvironmentBuffer;
 			nvrhi::BufferHandle m_FogBuffer;
+			nvrhi::TextureHandle m_FogVolume;
 		};
 
 	}

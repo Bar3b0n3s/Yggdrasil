@@ -2833,7 +2833,7 @@ namespace Engine {
 	nvrhi::BindingSetDesc SceneRenderer::State::MakeForwardSetDesc(const Detail::SceneRendererFrame& frame, nvrhi::IBuffer* viewConstants, nvrhi::IBuffer* fog,
 		nvrhi::IBuffer* lights, nvrhi::IBuffer* clusterConstants, nvrhi::IBuffer* clusterMasks, nvrhi::ITexture* occlusion, nvrhi::ITexture* linearDepth,
 		nvrhi::ITexture* sceneNormals, const std::array<nvrhi::ITexture*, MaxPlanarReflectionsPerView>& planarReflections,
-		const Detail::SceneRendererDecalBindings& decals) const
+		const Detail::SceneRendererDecalBindings& decals, nvrhi::ITexture* fogVolume) const
 	{
 		// M26 (stream Q-B): the probes' resources (Private/ProbeShading.h), or the neutral ones without probes of a kind.
 		const bool hasVolumes = !frame.Probes.Volumes.empty();
@@ -2879,6 +2879,8 @@ namespace Engine {
 		// main view's, so it wets as its main view does.
 		desc.bindings.push_back(nvrhi::BindingSetItem::ConstantBuffer(Utils::WeatherConstantsRegister, WeatherConstantsBuffer));
 		desc.bindings.push_back(nvrhi::BindingSetItem::Texture_SRV(Utils::PrecipitationOcclusionRegister, GetPrecipitationOcclusionBinding(frame)));
+		// M64 (Docs/Decisions/0086-m64-volumetric-light.md decision 3D): the view's volumetric fog, or the neutral volume.
+		desc.bindings.push_back(nvrhi::BindingSetItem::Texture_SRV(Utils::FogVolumeRegister, fogVolume));
 		return desc;
 	}
 
@@ -2899,7 +2901,7 @@ namespace Engine {
 			for (uint32_t slot = 0; slot < MaxPlanarReflectionsPerView; ++slot)
 				planarReflections[slot] = slot < frame.PlanarReflectionCount ? ReflectionSlots[slot].Color.Get() : Pipelines->EmptyPlanarReflection.Get();
 			const nvrhi::BindingSetDesc desc = MakeForwardSetDesc(frame, ViewConstantsBuffer, FogConstantsBuffer, LightBuffer, LightClusterConstantsBuffer,
-				LightClusterBuffer, frame.Occlusion, frame.LinearDepth, Targets.SceneNormals, planarReflections, GetDecalBindings());
+				LightClusterBuffer, frame.Occlusion, frame.LinearDepth, Targets.SceneNormals, planarReflections, GetDecalBindings(), GetFogVolumeBinding(frame));
 			auto forwardSet = ViewBindings.GetOrCreate(*Device, desc, *Pipelines->Layouts.ForwardView);
 			if (!forwardSet)
 				frame.KeepFirstError(std::unexpected(std::move(forwardSet).error()));
@@ -2929,7 +2931,8 @@ namespace Engine {
 				if (frame.DrawsSky)
 				{
 					recording.BeginPass("Sky", &commandList);
-					const Status drawn = RecordSky(commandList, *Targets.ForwardFramebuffer, *ViewConstantsBuffer, *FogConstantsBuffer, std::nullopt);
+					const Status drawn =
+						RecordSky(commandList, *Targets.ForwardFramebuffer, *ViewConstantsBuffer, *FogConstantsBuffer, *GetFogVolumeBinding(frame), std::nullopt);
 					recording.EndPass({ .DrawCalls = drawn ? 1U : 0U, .Triangles = drawn ? 1U : 0U });
 					frame.KeepFirstError(drawn);
 				}
@@ -2941,7 +2944,8 @@ namespace Engine {
 							.ViewConstants = ViewConstantsBuffer,
 							.EnvironmentConstants = EnvironmentConstantsBuffer,
 							.FogConstants = FogConstantsBuffer,
-							.Skybox = frame.DrawsSkybox ? frame.EnvironmentSkybox.Get() : Pipelines->BlackCube.Get() });
+							.Skybox = frame.DrawsSkybox ? frame.EnvironmentSkybox.Get() : Pipelines->BlackCube.Get(),
+							.FogVolume = GetFogVolumeBinding(frame) });
 					recording.EndPass({ .DrawCalls = drawn ? 1U : 0U, .Triangles = drawn ? 1U : 0U });
 					frame.KeepFirstError(drawn);
 				}
@@ -3204,6 +3208,7 @@ namespace Engine {
 			.ReflectionProbeCubes = !frame.Probes.Cubes.empty() ? ProbeResources.Cubes.Get() : Pipelines->EmptyReflectionProbeCubes.Get(),
 			.Post = *frame.Post,
 			.HalfResolution = frame.HalfSsr,
+			.FogVolume = GetFogVolumeBinding(frame), // M64
 		};
 		recording.BeginPass("SSR", &commandList);
 		RenderPassCounters counters;
@@ -3446,7 +3451,8 @@ namespace Engine {
 					.Fog = FogConstantsBuffer,
 					.SceneDepth = Targets.SceneDepth,
 					.Sampler = frame.PixelArt ? QuadSampler::Point : QuadSampler::Linear,
-					.ForwardSet = forwardSet },
+					.ForwardSet = forwardSet,
+					.FogVolume = GetFogVolumeBinding(frame) },
 				counters);
 			frame.Recording->EndPass(counters);
 			if (!drawn)

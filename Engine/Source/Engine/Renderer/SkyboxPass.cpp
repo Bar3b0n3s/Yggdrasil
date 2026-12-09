@@ -21,6 +21,7 @@ namespace Engine {
 		constexpr uint32_t SkyboxEnvironmentConstantsSlot = 2;
 		constexpr uint32_t SkyboxFogConstantsSlot = 5; // M32: the forward view layout's register (Private/ForwardPipelines.h)
 		constexpr uint32_t SkyboxCubeSlot = 4;
+		constexpr uint32_t SkyboxFogVolumeSlot = 0; // M64: the view's volumetric fog
 		constexpr uint32_t SkyboxSamplerSlot = 0;
 
 		[[nodiscard]] static PipelineLayoutDescription MakeSkyboxDescription()
@@ -34,6 +35,7 @@ namespace Engine {
 				nvrhi::BindingLayoutItem::ConstantBuffer(SkyboxEnvironmentConstantsSlot),
 				nvrhi::BindingLayoutItem::ConstantBuffer(SkyboxFogConstantsSlot),
 				nvrhi::BindingLayoutItem::Texture_SRV(SkyboxCubeSlot),
+				nvrhi::BindingLayoutItem::Texture_SRV(SkyboxFogVolumeSlot),
 				nvrhi::BindingLayoutItem::Sampler(SkyboxSamplerSlot),
 			};
 			return {
@@ -106,8 +108,8 @@ namespace Engine {
 	Status SkyboxPass::Record(nvrhi::ICommandList& commandList, PassBindingCache& bindings, const SkyboxPassInputs& inputs)
 	{
 		ENGINE_CORE_ASSERT(inputs.Framebuffer != nullptr && inputs.ViewConstants != nullptr && inputs.EnvironmentConstants != nullptr
-				&& inputs.FogConstants != nullptr && inputs.Skybox != nullptr,
-			"SkyboxPass::Record needs the framebuffer, the three constant buffers and the skybox cube");
+				&& inputs.FogConstants != nullptr && inputs.Skybox != nullptr && inputs.FogVolume != nullptr,
+			"SkyboxPass::Record needs the framebuffer, the three constant buffers, the skybox cube and the fog volume");
 		ENGINE_CORE_ASSERT(inputs.Skybox->getDesc().dimension == nvrhi::TextureDimension::TextureCube, "SkyboxPass::Record needs a cube texture");
 		State& state = *m_State;
 
@@ -117,6 +119,7 @@ namespace Engine {
 			nvrhi::BindingSetItem::ConstantBuffer(Utils::SkyboxEnvironmentConstantsSlot, inputs.EnvironmentConstants),
 			nvrhi::BindingSetItem::ConstantBuffer(Utils::SkyboxFogConstantsSlot, inputs.FogConstants),
 			nvrhi::BindingSetItem::Texture_SRV(Utils::SkyboxCubeSlot, inputs.Skybox),
+			nvrhi::BindingSetItem::Texture_SRV(Utils::SkyboxFogVolumeSlot, inputs.FogVolume),
 			nvrhi::BindingSetItem::Sampler(Utils::SkyboxSamplerSlot, state.LinearClamp),
 		};
 		ENGINE_TRY_ASSIGN(nvrhi::IBindingSet * set, bindings.GetOrCreate(*state.Device, desc, *state.Pipeline.BindingLayouts[0]));

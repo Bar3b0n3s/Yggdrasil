@@ -22,7 +22,10 @@
 // fogged (Docs/Backlog.md §6). lighting.bake's probe captures turn the fog off (Renderer/ProbeCapture.h). M64
 // (Docs/Decisions/0086-m64-volumetric-light.md decision 3D): a Lit main view with a VolumetricFog lights the fog's medium in a
 // froxel volume (Renderer/VolumetricFog.h) out to its far depth, which the fogged passes sample where FogConstants'
-// VolumeSlices is not 0, the analytic fog taking over beyond it; without a volume the arithmetic is M32's exactly.
+// VolumeSlices is not 0, the analytic fog taking over beyond it (Common/Fog.slang's EvaluateFog and EvaluateSkyFog): the
+// forward passes, the terrains, the water, the lit and unlit particles and trails, the precipitation, the skybox and the Sky
+// with FogSkybox, and the SSR composite's fade (decision 3E). The QuadBatcher's world quads, the mirror views, the texture
+// views and the probe captures keep the analytic fog; without a volume the arithmetic is M32's exactly.
 
 namespace Engine {
 

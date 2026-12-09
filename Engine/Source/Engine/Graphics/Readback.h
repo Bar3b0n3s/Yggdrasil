@@ -48,7 +48,7 @@ namespace Engine {
 		[[nodiscard]] Result<Image> CopyToImage(nvrhi::ITexture& texture, const nvrhi::TextureSlice& region, uint32_t width, uint32_t height);
 
 		GraphicsDevice* m_Device = nullptr;     // documented back-reference
-		nvrhi::CommandListHandle m_CommandList; // created by the first ReadTexture, reused by the next ones
+		nvrhi::CommandListHandle m_CommandList; // created by the first read (CopyToImage), reused by the next ones
 	};
 
 }

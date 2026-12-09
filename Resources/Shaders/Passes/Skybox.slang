@@ -4,7 +4,10 @@
 // radiance into SceneColor (exposure and tonemapping follow). M32 (Docs/Decisions/0047-m32-fog-ssr.md decision 5): in a
 // fogged view whose fog has FogSkybox, the sky's fog along the pixel's view ray at infinite depth (Common/Fog.slang); and,
 // M32's milestone review, in such a view whose sky is its clear colour (Fog.SkyIsClearColor: no skybox draws), the pass
-// draws that colour in the cube's place, so the cleared pixels are fogged as the sky too.
+// draws that colour in the cube's place, so the cleared pixels are fogged as the sky too. M64
+// (Docs/Decisions/0086-m64-volumetric-light.md decision 3D): in a view with a volumetric fog that fog is the volume's far slice
+// along the ray, then the analytic sky fog beyond the volume (FogVolume, t0, FOG_VOLUME), so the sun's shafts show against a
+// fogged sky.
 
 #include "Shared/EnvironmentConstants.h"
 #include "Shared/FogConstants.h"
@@ -17,6 +20,10 @@ ConstantBuffer<EnvironmentConstants> SkyEnvironment : register(b2, space0);
 ConstantBuffer<FogConstants> Fog : register(b5, space0);
 TextureCube<float4> EnvSkybox : register(t4, space0);
 SamplerState LinearClamp : register(s0, space0);
+// M64 (Docs/Decisions/0086-m64-volumetric-light.md decision 3D): the view's integrated volumetric fog, which Common/Fog.slang
+// samples (FOG_VOLUME) for a fogged sky: the pipeline set's neutral volume in a view without one.
+Texture3D<float4> FogVolume : register(t0, space0);
+#define FOG_VOLUME 1
 
 #include "Common/Fog.slang"
 

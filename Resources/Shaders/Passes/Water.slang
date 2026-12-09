@@ -84,6 +84,10 @@ ConstantBuffer<WindConstants> Wind : register(b8, space0);
 // M61's weather (Docs/Decisions/0082-m61-weather.md decision 3F): the forward set's, unread (the water stays dry).
 ConstantBuffer<WeatherConstants> Weather : register(b10, space0);
 Texture2D<float> PrecipitationOcclusion : register(t28, space0);
+// M64 (Docs/Decisions/0086-m64-volumetric-light.md decision 3D): the view's integrated volumetric fog, which Common/Fog.slang
+// samples (FOG_VOLUME): the pipeline set's neutral volume in a view without one.
+Texture3D<float4> FogVolume : register(t29, space0);
+#define FOG_VOLUME 1
 SamplerState LinearClamp : register(s0, space0);
 SamplerComparisonState ShadowCompare : register(s1, space0);
 SamplerState AnisoWrap : register(s2, space0);

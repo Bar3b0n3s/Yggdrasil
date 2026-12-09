@@ -18,7 +18,8 @@
 //     below the view's Ocean's base (correction 8: rain on the sea makes no splash). A crown of SplashSize standing on the
 //     point, facing the camera, growing and fading over its slot of WeatherSplashSlotSeconds, offset by its own phase.
 //   - Lit at each corner through Common/ParticleLighting.slang with a fixed anisotropy (Rain 0.6, Snow 0.2), times Color's
-//     RGB, its alpha Color's times the shape's; fogged per fragment as an Alpha particle (Common/Fog.slang).
+//     RGB, its alpha Color's times the shape's; fogged per fragment as an Alpha particle (Common/Fog.slang; M64: by the view's
+//     volumetric fog in front of it where the view has one, the forward set's t29).
 //   - PSVelocity: the drop's motion from its previous position (less PreviousFallDelta, the snow's sway at
 //     PreviousSwayPhase) through PreviousViewProjection, where the shape's own alpha is at least ParticleVelocityAlpha (its
 //     core, whatever Color's opacity: a faint streak still writes its motion, or TAA would ghost it) and Color's alpha is
@@ -75,6 +76,10 @@ StructuredBuffer<InstanceRecord> StaticInstances : register(t21, space0);       
 StructuredBuffer<InstanceIndex> InstanceIndices : register(t22, space0);           // unread
 ConstantBuffer<WeatherConstants> Weather : register(b10, space0);
 Texture2D<float> PrecipitationOcclusion : register(t28, space0);
+// M64 (Docs/Decisions/0086-m64-volumetric-light.md decision 3D): the view's integrated volumetric fog, which Common/Fog.slang
+// samples (FOG_VOLUME): the pipeline set's neutral volume in a view without one.
+Texture3D<float4> FogVolume : register(t29, space0);
+#define FOG_VOLUME 1
 SamplerState LinearClamp : register(s0, space0);
 SamplerComparisonState ShadowCompare : register(s1, space0);
 SamplerState AnisoWrap : register(s2, space0); // unread

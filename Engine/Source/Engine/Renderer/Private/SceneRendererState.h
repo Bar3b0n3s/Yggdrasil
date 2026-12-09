@@ -1519,13 +1519,14 @@ namespace Engine {
 		void RecordLightClusters(Detail::SceneRendererFrame& frame);
 		// M45 (Docs/Decisions/0063-m45-sky-and-time-of-day.md decision 3; SceneRendererSky.cpp): the Prepare stage's sky inputs
 		// (after the environment's), the Ambient stage's SkyLighting rows (its end) and the Sky pass of a view (the main view's,
-		// or a mirror slot's with its framebuffer, constants and scissor).
+		// or a mirror slot's with its framebuffer, constants and scissor; M64: with the view's volume, GetFogVolumeBinding, or a
+		// mirror slot's neutral one).
 		void PrepareSky(Detail::SceneRendererFrame& frame, const RenderSnapshot& snapshot, const CameraData& camera, bool lit);
 		void RecordSkyLighting(Detail::SceneRendererFrame& frame);
 		// M45's W45.3: the ProbeRelight row (SceneRendererSky.cpp), at the end of RecordSkyLighting.
 		void RecordProbeRelight(Detail::SceneRendererFrame& frame);
 		[[nodiscard]] Status RecordSky(nvrhi::ICommandList& commandList, nvrhi::IFramebuffer& framebuffer, nvrhi::IBuffer& viewConstants, nvrhi::IBuffer& fogConstants,
-			const std::optional<nvrhi::Rect>& scissor);
+			nvrhi::ITexture& fogVolume, const std::optional<nvrhi::Rect>& scissor);
 		// LightClusterConstantsBuffer when it is null, and LightClusterBuffer when it is null or holds fewer than
 		// `clusterCount` clusters of `wordCount` words (LightClusterPass's descs; M29: the grid's WordCount), each replacing
 		// the member only when its creation succeeded. Errors: those of GraphicsDevice::CreateBuffer (Gpu).
@@ -1535,11 +1536,13 @@ namespace Engine {
 		// M42 (Docs/Decisions/0059-m42-planar-reflections.md decision 3): the forward set 0 of a view (Private/ForwardPipelines.h)
 		// with the frame's shadows, environment, probes and dissolve noise, and the view's own `viewConstants`, `fog`, `lights`,
 		// light clusters (`clusterConstants`, `clusterMasks`), occlusion and linear depth, `sceneNormals` and the planar
-		// reflections it samples (the neutral black texture for a slot without one); M59: and its `decals` (GetDecalBindings).
+		// reflections it samples (the neutral black texture for a slot without one); M59: and its `decals` (GetDecalBindings); M64
+		// (Docs/Decisions/0086-m64-volumetric-light.md decision 3D): and its `fogVolume` at t29 (GetFogVolumeBinding, or the
+		// neutral volume for a mirror view).
 		[[nodiscard]] nvrhi::BindingSetDesc MakeForwardSetDesc(const Detail::SceneRendererFrame& frame, nvrhi::IBuffer* viewConstants, nvrhi::IBuffer* fog,
 			nvrhi::IBuffer* lights, nvrhi::IBuffer* clusterConstants, nvrhi::IBuffer* clusterMasks, nvrhi::ITexture* occlusion, nvrhi::ITexture* linearDepth,
 			nvrhi::ITexture* sceneNormals, const std::array<nvrhi::ITexture*, MaxPlanarReflectionsPerView>& planarReflections,
-			const Detail::SceneRendererDecalBindings& decals) const;
+			const Detail::SceneRendererDecalBindings& decals, nvrhi::ITexture* fogVolume) const;
 		// M42 (decision 3; SceneRendererReflections.cpp): the end of the Prepare stage, after the main view's draws, shadow
 		// casters and selection: the snapshot's planar reflections that the view draws, ranked and capped
 		// (RankPlanarReflections; the drops logged once per renderer), each prepared in its slot (PrepareReflectionSlot) or,

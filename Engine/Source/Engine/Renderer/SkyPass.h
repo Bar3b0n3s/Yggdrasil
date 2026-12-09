@@ -20,7 +20,10 @@
 // the probe's altitude.
 //
 // Binding layout (set 0): b0 ViewConstants, b1 SkyConstants, b5 FogConstants, t0 the transmittance LUT, t2 the sky-view LUT,
-// s0 LinearClamp, s1 LinearWrapU (the sky-view LUT wraps in azimuth), and the program's push constants (unread). The pipeline
+// t6 the view's integrated volumetric fog (M64, Docs/Decisions/0086-m64-volumetric-light.md decision 3D: with FogSkybox the
+// sky takes the volume's far slice in front of it, Common/Fog.slang's EvaluateSkyFog; the pipeline set's neutral volume in a
+// view without one), s0 LinearClamp, s1 LinearWrapU (the sky-view LUT wraps in azimuth), and the program's push constants
+// (unread). The pipeline
 // is created for GetSceneColorFramebufferInfo() (SceneTargetFormats.h), once per device at startup, owned by
 // SceneRendererPipelines; binding sets come from the view's PassBindingCache. Main thread only; not copyable or movable.
 
@@ -37,6 +40,9 @@ namespace Engine {
 		nvrhi::ITexture* Transmittance = nullptr;   // t0; never null
 		nvrhi::ITexture* SkyView = nullptr;         // t2; never null
 		std::optional<nvrhi::Rect> Scissor{};       // a mirror view's glass rectangle; the whole framebuffer when empty
+		// M64 (ADR 0060's phase 12 ledger: appended): t6, the view's integrated volumetric fog (VolumetricFogPass::VolumeFormat,
+		// 3D), or the pipeline set's neutral 1 x 1 x 1 volume; never null.
+		nvrhi::ITexture* FogVolume = nullptr;
 	};
 
 	class SkyPass

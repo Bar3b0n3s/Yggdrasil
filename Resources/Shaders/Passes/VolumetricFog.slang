@@ -8,9 +8,11 @@
 //     slice, never a temporal term): the Fog's extinction there, per metre of view depth, its Density plus its height fog at
 //     the point's height (Common/Fog.slang's medium); the in-scatter per metre, the extinction times the Fog's colour along
 //     the ray without its sun glow (so the volume equals M32's fog where no light shines) plus Scattering times
-//     the extinction times the lights of the point's cluster (their attenuation, their hard visibility, Common/Shadows.slang's
-//     GetLightVisibilityHard with the point moved toward the light by half its slice, and Henyey-Greenstein's phase of
-//     Anisotropy normalized over the sphere), SunIntensity times the directional lights' and LightIntensity times the others'.
+//     the extinction times the lights of the point's cluster: each light's illuminance, pi times its Radiance times its
+//     attenuation (Architecture §8.5: a light of radiance C I delivers pi C I to a surface facing it, Common/Lighting.slang),
+//     times its hard visibility (Common/Shadows.slang's GetLightVisibilityHard with the point moved toward the light by half
+//     its slice) and Henyey-Greenstein's phase of Anisotropy normalized over the sphere (1 / 4 pi at g 0), SunIntensity
+//     times the directional lights' and LightIntensity times the others'.
 //   - The slice's transmittance e^(-sigma dz) and its in-scatter integrated over it analytically (Hillaire's energy-conserving
 //     step): the running in-scatter (rgb) and transmittance (a) at the slice's far boundary go to texel (x, y, k) of the
 //     integrated volume (RGBA16_SFLOAT), which Common/Fog.slang samples (FOG_VOLUME).
@@ -73,7 +75,8 @@ uint GetVolumetricFogListWord(uint word, uint count)
 }
 
 // The light scattered toward the eye per unit of scattering extinction at `worldPosition` (view depth `viewDepth`, scene
-// pixel `pixel`), the eye along `toEye`, the point moved toward each light by `shadowOffset` metres for its visibility.
+// pixel `pixel`), the eye along `toEye`, the point moved toward each light by `shadowOffset` metres for its visibility: each
+// light's illuminance there (pi its Radiance times its attenuation, as the surfaces take it) times its visibility and phase.
 float3 GetVolumetricFogLights(float3 worldPosition, float viewDepth, uint2 pixel, float3 toEye, float shadowOffset)
 {
 	const bool clustered = Clusters.Mode.x == LightClusterModeClustered;
@@ -104,7 +107,7 @@ float3 GetVolumetricFogLights(float3 worldPosition, float viewDepth, uint2 pixel
 				worldPosition + direction * shadowOffset, viewDepth);
 			if (visibility <= 0.0)
 				continue;
-			radiance += light.Radiance * (attenuation * visibility * GetVolumetricFogPhase(dot(-direction, toEye), Volume.Medium.y));
+			radiance += light.Radiance * (VolumetricFogPi * attenuation * visibility * GetVolumetricFogPhase(dot(-direction, toEye), Volume.Medium.y));
 		}
 	}
 	return radiance;

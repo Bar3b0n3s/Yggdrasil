@@ -51,8 +51,9 @@
 //     reflections' images (M42, Docs/Decisions/0059-m42-planar-reflections.md decision 3), b8 WindConstants (M46), b9
 //     DecalConstants, t23 to t27 and s3 the clustered decals as in the prepass (M59,
 //     Docs/Decisions/0080-m59-decals-and-trails.md decision 3F), b10 WeatherConstants and t28 the precipitation occlusion
-//     map (M61, Docs/Decisions/0082-m61-weather.md decision 3F), s0 LinearClamp, s1 ShadowCompare, s2 AnisoWrap and the push
-//     constants;
+//     map (M61, Docs/Decisions/0082-m61-weather.md decision 3F), t29 the view's integrated volumetric fog (M64,
+//     Docs/Decisions/0086-m64-volumetric-light.md decision 3D: the pipeline set's neutral volume in a view without one, a
+//     mirror view and a texture view), s0 LinearClamp, s1 ShadowCompare, s2 AnisoWrap and the push constants;
 //   - set 1 (every variant): b0 MaterialConstants and t0..t4 the base colour, metallic-roughness, normal, occlusion and
 //     emissive maps.
 // M59's decal items (DecalConstantsRegister and the six after it) are also in the terrain prepass's set 0
@@ -151,7 +152,8 @@ namespace Engine {
 		// integrated volumetric fog (RGBA16_SFLOAT 3D: in-scatter and transmittance by froxel, Renderer/VolumetricFog.h), which
 		// Common/Fog.slang's EvaluateFog samples under FOG_VOLUME where FogConstants::VolumeSlices is not 0; in the forward set
 		// 0 only (Scene, Terrain, Water, PARTICLE_LIT and Precipitation declare it), never the prepass, picking or overdraw
-		// sets. A view without a volume binds the pipeline set's neutral 1 x 1 x 1 volume (in-scatter 0, transmittance 1).
+		// sets. A view without a volume (a mirror view and a texture view among them) binds the pipeline set's neutral 1 x 1 x 1
+		// volume (in-scatter 0, transmittance 1).
 		inline constexpr uint32_t FogVolumeRegister = 29;
 		inline constexpr uint32_t LinearClampRegister = 0;
 		inline constexpr uint32_t ShadowCompareRegister = 1;

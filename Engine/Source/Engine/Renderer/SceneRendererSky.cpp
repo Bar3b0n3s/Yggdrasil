@@ -173,7 +173,7 @@ namespace Engine {
 	}
 
 	Status SceneRenderer::State::RecordSky(nvrhi::ICommandList& commandList, nvrhi::IFramebuffer& framebuffer, nvrhi::IBuffer& viewConstants, nvrhi::IBuffer& fogConstants,
-		const std::optional<nvrhi::Rect>& scissor)
+		nvrhi::ITexture& fogVolume, const std::optional<nvrhi::Rect>& scissor)
 	{
 		return Pipelines->Sky->Record(commandList, SkyBindings,
 			{ .Framebuffer = &framebuffer,
@@ -182,7 +182,8 @@ namespace Engine {
 				.FogConstants = &fogConstants,
 				.Transmittance = SkyResources->Transmittance,
 				.SkyView = SkyResources->SkyView,
-				.Scissor = scissor });
+				.Scissor = scissor,
+				.FogVolume = &fogVolume });
 	}
 
 }

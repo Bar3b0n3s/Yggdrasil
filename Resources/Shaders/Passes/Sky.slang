@@ -10,7 +10,9 @@
 //     irradiance SH9 times Intensity, and the camera's horizon times Intensity for the fog (ADR 0067 item 4), into
 //     SkyResults;
 //   - CSProbeRelight: the relit irradiance volumes and the reflection probes' relit intensities (ProbeRelight);
-//   - VSMain, PSMain: the Sky pass, a fullscreen triangle at depth 0 as the Skybox's.
+//   - VSMain, PSMain: the Sky pass, a fullscreen triangle at depth 0 as the Skybox's; with FogSkybox fogged as the skybox is,
+//     M64 (Docs/Decisions/0086-m64-volumetric-light.md decision 3D): in a view with a volumetric fog by the volume's far
+//     slice, then the analytic sky fog beyond it (FogVolume, t6, FOG_VOLUME).
 // Every value is radiance in §8.5's artist units: the lights' authored Color times Intensity scatter.
 //
 // The test entries CSTestCopyWrite and CSTestCopyRead are the GPU proof of the copy into a view's constant buffers ("SkyLighting:
@@ -35,6 +37,9 @@ Texture2D<float4> SkyViewLut : register(t2, space0);
 StructuredBuffer<float4> RadianceTotals : register(t3, space0); // CSSkyFinalize, CSProbeRelight: CSReduceIrradiance's ten totals
 StructuredBuffer<float4> RelightProbes : register(t4, space0); // CSProbeRelight's volume mode: the volume's relight block
 StructuredBuffer<float4> RelightReflections : register(t5, space0); // CSProbeRelight's reflection mode: the view's entries
+// M64 (Docs/Decisions/0086-m64-volumetric-light.md decision 3D): the view's integrated volumetric fog, which Common/Fog.slang
+// samples (FOG_VOLUME) for PSMain's fogged sky: the pipeline set's neutral volume in a view without one.
+Texture3D<float4> FogVolume : register(t6, space0);
 SamplerState LinearClamp : register(s0, space0);
 SamplerState LinearWrapU : register(s1, space0); // the sky-view LUT: wrapping in azimuth, clamped in elevation
 [vk::image_format("rgba16f")]
@@ -47,6 +52,7 @@ RWStructuredBuffer<float4> TestResults : register(u6, space0);
 RWStructuredBuffer<float4> TestReadback : register(u7, space0);
 
 #include "Common/Atmosphere.slang"
+#define FOG_VOLUME 1
 #include "Common/Fog.slang"
 
 static const float SkyMaxHalf = 65504.0;

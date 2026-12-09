@@ -149,6 +149,10 @@ StructuredBuffer<InstanceIndex> InstanceIndices : register(t22, space0);
 // prepass, picking and forward sets alike.
 ConstantBuffer<WeatherConstants> Weather : register(b10, space0);
 Texture2D<float> PrecipitationOcclusion : register(t28, space0);
+// M64 (Docs/Decisions/0086-m64-volumetric-light.md decision 3D): the view's integrated volumetric fog, which Common/Fog.slang
+// samples (FOG_VOLUME): the pipeline set's neutral volume in a view without one.
+Texture3D<float4> FogVolume : register(t29, space0);
+#define FOG_VOLUME 1
 SamplerState LinearClamp : register(s0, space0);
 SamplerComparisonState ShadowCompare : register(s1, space0);
 SamplerState AnisoWrap : register(s2, space0);

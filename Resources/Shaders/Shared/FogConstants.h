@@ -23,9 +23,12 @@ inline constexpr uint32_t FogHorizonSamples = 192;
 	// constant buffer per view, written by the scene renderer with the other per-view constants from the snapshot's RenderFog
 	// (MakeFogConstants), and read by the forward passes (b5 of the forward view layout), the terrain, the skybox (b5), the SSR
 	// composite (b5), the QuadBatcher's Hdr and HdrLit pipelines (b1) and, from M33's merge, the Particles program (b1;
-	// Docs/Decisions/0048-m33-particle-look.md decision 10). Self-contained: with a world position, the camera's position and
-	// forward axis here give the point's view depth and view ray, so a pass needs no other constants to fog. Without fog (no
-	// Fog component, a view other than Lit, the wireframe) Enabled is 0 and nothing reads the rest.
+	// Docs/Decisions/0048-m33-particle-look.md decision 10); M64 (Docs/Decisions/0086-m64-volumetric-light.md decision 3D): the
+	// programs that also bind the view's volumetric fog (the forward set's t29, the Skybox's t0, the Sky draw's t6, the SSR
+	// composite's t9 and the unlit Particles set's t2) read VolumeDistance and VolumeSlices. Self-contained: with a world
+	// position, the camera's position and forward axis here give the point's view depth and view ray, so a pass needs no other
+	// constants to fog. Without fog (no Fog component, a view other than Lit, the wireframe) Enabled is 0 and nothing reads the
+	// rest.
 	struct FogConstants
 	{
 		// The fog's colour before the sun glow, linear: Fog.Color tinted by the environment's ambient light (lerp(1, ambient,

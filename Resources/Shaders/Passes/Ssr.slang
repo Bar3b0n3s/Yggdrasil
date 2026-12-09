@@ -46,7 +46,9 @@
 //     (none of the tile's trace pixels traced, though a tap of a pixel at its edge may lie in a listed neighbour; the pass
 //     clears SsrColor at half resolution, so no tap reads an earlier frame's trace). M32 (Docs/Decisions/0047-m32-fog-ssr.md
 //     decision 6): in a fogged view the addition is multiplied by 1 - the fog's amount at the pixel (Common/Fog.slang), so
-//     the forward pass's fogged image and the reflection fog as one surface.
+//     the forward pass's fogged image and the reflection fog as one surface; M64 (Docs/Decisions/0086-m64-volumetric-light.md
+//     decision 3D): in a view with a volumetric fog that is (1 - a) T, the volume's transmittance T in front of the pixel and
+//     the analytic fog a beyond it (FogVolume, t9, FOG_VOLUME).
 
 #include "Shared/EnvironmentConstants.h"
 #include "Shared/FogConstants.h"
@@ -79,6 +81,9 @@ StructuredBuffer<float4> IrradianceProbes : register(t13, space0);
 TextureCubeArray<float4> ReflectionProbeCubes : register(t14, space0);
 // M32: the view's fog, which the composite's addition passes through.
 ConstantBuffer<FogConstants> Fog : register(b5, space0);
+// M64 (Docs/Decisions/0086-m64-volumetric-light.md decision 3D): the view's integrated volumetric fog, which Common/Fog.slang
+// samples (FOG_VOLUME) for the composite's fade: the pipeline set's neutral volume in a view without one.
+Texture3D<float4> FogVolume : register(t9, space0);
 SamplerState LinearClamp : register(s0, space0);
 [vk::image_format("rgba16f")]
 RWTexture2D<float4> TracedColor : register(u0, space0);
@@ -86,6 +91,7 @@ RWStructuredBuffer<uint> TileList : register(u1, space0);
 RWByteAddressBuffer Arguments : register(u2, space0);
 
 #include "Common/Probes.slang"
+#define FOG_VOLUME 1
 #include "Common/Fog.slang"
 
 // The most cells one ray steps through.

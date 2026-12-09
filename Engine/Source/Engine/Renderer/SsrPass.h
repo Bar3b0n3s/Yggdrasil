@@ -45,7 +45,9 @@
 //      reconstructed from SsrColor's four bilateral taps around it with GTAO's weights (ViewDepth and SceneNormals), and a
 //      pixel that does not trace adds nothing. M32 (decision 6): in a fogged view the addition is also multiplied by what the
 //      fog in front of the pixel leaves of it (1 - the fog's amount, Common/Fog.slang), so the opaque image and its
-//      reflection fog as one surface.
+//      reflection fog as one surface; M64 (Docs/Decisions/0086-m64-volumetric-light.md decision 3D): in a view with a
+//      volumetric fog, (1 - a) T, what the volume's transmittance T and the analytic fog a beyond it leave, through the
+//      composite's own binding of the view's volume (t9, the first texture register the program leaves free).
 // At full resolution every pixel of a listed tile is traced and composited as the M26 pass traced and composited every pixel,
 // and a pixel of an unlisted tile traced nothing and added 0, so the image is the same: only the tiles without a glossy pixel
 // are no longer dispatched or drawn. Deterministic on a device: each pixel is written once by each step, from a bounded number
@@ -129,6 +131,9 @@ namespace Engine {
 		PostProcessSettings Post{};
 		// M32 (decision 11): RenderQualitySettings::SsrHalfResolution, the trace at half resolution.
 		bool HalfResolution = false;
+		// M64 (ADR 0060's phase 12 ledger: appended): the composite's t9, the view's integrated volumetric fog
+		// (VolumetricFogPass::VolumeFormat, 3D), or the pipeline set's neutral 1 x 1 x 1 volume.
+		nvrhi::ITexture* FogVolume = nullptr;
 	};
 
 	// The push constants of one record of `post` over a `width` x `height` scene image whose depth pyramid has `pyramidLevels`
@@ -177,7 +182,8 @@ namespace Engine {
 		// SceneRoughness, t3 ViewDepth, t4 SceneColor, t15 the tile list and u0 SsrColor; the composite's the push constants, b0
 		// ViewConstants, b2 EnvironmentConstants, b4 ProbeConstants, b5 FogConstants (M32), t0 SceneDepth, t1 SceneNormals, t2
 		// SceneRoughness, t3 ViewDepth (M32: the half-resolution upsample), t5 SsrColor, t6 the occlusion, t7 its depth, t8 the
-		// environment's specular cube, t14 the reflection probe cubes, t15 the tile list and s0 LinearClamp.
+		// environment's specular cube, t9 the view's integrated volumetric fog (M64), t14 the reflection probe cubes, t15 the
+		// tile list and s0 LinearClamp.
 		[[nodiscard]] static std::vector<PipelineLayoutDescription> GetLayoutDescriptions();
 
 		// The trace image's size for a `width` x `height` scene image: the same, or at half resolution (ceil(width / 2),
