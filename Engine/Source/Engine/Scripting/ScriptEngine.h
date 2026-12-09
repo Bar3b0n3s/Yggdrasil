@@ -133,6 +133,13 @@ namespace Engine {
 	// behaviour that defines the callback receives it, in slot order; propagation to the next ancestor stops after an
 	// entity where any behaviour's callback returned true, and that entity's other behaviours still receive it.
 	// Non-bubbling callbacks ignore return values, so no slot can keep another from receiving one.
+	// M65 (Docs/Decisions/0087-m65-island-streaming.md decision 3C): ScriptEngine::GetLookupStats.
+	struct ScriptLookupStats
+	{
+		uint64_t Rebuilds = 0; // the index built whole: its first lookup, and after a move or "everything"
+		uint64_t Updates = 0;  // entities whose own entries a creation, destruction, rename or retag updated
+	};
+
 	class ScriptEngine final : public IPhysicsEventListener, public IPhysics2DEventListener, public IAnimationEventListener
 	{
 	public:
@@ -319,6 +326,9 @@ namespace Engine {
 		[[nodiscard]] bool IsReadOnly() const;
 		[[nodiscard]] bool IsStopped() const;
 		[[nodiscard]] uint64_t GetGeneration() const;
+		// M65 (Docs/Decisions/0087-m65-island-streaming.md decision 3C): the work of the Scene.Find* name and tag index since
+		// the engine started: its whole builds and its per-entity updates.
+		[[nodiscard]] ScriptLookupStats GetLookupStats() const;
 		[[nodiscard]] ScriptMemoryState GetMemoryState() const;
 		[[nodiscard]] std::vector<ScriptInstanceInfo> GetInstances() const;
 		[[nodiscard]] ScriptErrorStream& GetErrors();

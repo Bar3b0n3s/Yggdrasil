@@ -84,6 +84,15 @@ namespace Engine {
 			auto operator<=>(const MeshShapeKey&) const = default;
 		};
 
+		// The walk's lookups (output order comes from the canonical walk): what each visited entity carries to its children,
+		// each body owner's RigidBody or implicit static plan, and the RigidBody plans to finish once their colliders are known.
+		struct CompositionWalk
+		{
+			std::unordered_map<UUID, CompositionEntity> Entities{};
+			std::unordered_map<UUID, size_t> SolidPlans{};
+			std::vector<size_t> RigidBodyPlans{};
+		};
+
 	}
 
 	struct PhysicsMeshShapeCache::State
@@ -482,6 +491,182 @@ namespace Engine {
 			return field;
 		}
 
+		// Visits `id` in the canonical walk (ComposePhysicsBodies' rules): its plans appended to `composition`, what it carries
+		// recorded in `walk`. `unitRoot` (M65): the root of a unit, walked as a root of the scene is.
+		static void ComposeEntity(const Scene& scene, const PhysicsLayerTable& layers, UUID id, bool unitRoot, CompositionWalk& walk,
+			PhysicsComposition& composition)
+		{
+			std::unordered_map<UUID, CompositionEntity>& entities = walk.Entities;
+			const ConstEntity entity = scene.FindEntityByID(id);
+			const ConstEntity parent = entity.GetParent();
+			// M65: a unit's root starts from the walk's first state, as a root of the scene does (no ancestor carries anything).
+			const auto parentInfo = parent.IsValid() && !unitRoot ? entities.find(parent.GetUUID()) : entities.end();
+			// A disabled entity and its subtree make nothing (§5.2); its children find no parent entry and skip too.
+			if (entity.HasComponent<DisabledTag>() || (parent.IsValid() && !unitRoot && parentInfo == entities.end()))
+				return;
+
+			CompositionEntity info;
+			if (parentInfo != entities.end())
+			{
+				info = parentInfo->second;
+				info.MovingAncestor = parentInfo->second.MovingAncestor || parentInfo->second.Moving;
+				info.Moving = false;
+			}
+
+			std::vector<PhysicsColliderPlan> colliders;
+			Utils::AppendOwnColliders(entity, colliders);
+			const bool hasSolid = std::any_of(colliders.begin(), colliders.end(), [](const PhysicsColliderPlan& collider)
+			{
+				return !collider.IsTrigger;
+			});
+			const RigidBodyComponent* rigidBody = entity.TryGetComponent<RigidBodyComponent>();
+			const CharacterControllerComponent* character = rigidBody == nullptr ? entity.TryGetComponent<CharacterControllerComponent>() : nullptr;
+
+			if (rigidBody != nullptr)
+			{
+				info.Carrier = id;
+				info.CarrierIsCharacter = false;
+				info.Moving = rigidBody->Type != BodyType::Static;
+				info.InheritedLayer = Utils::ResolveLayer(layers, entity, "RigidBody", rigidBody->Layer, composition.Diagnostics);
+
+				PhysicsBodyPlan plan;
+				plan.Owner = id;
+				plan.Origin = PhysicsBodyOrigin::RigidBody;
+				plan.MotionType = Utils::ToPhysicsMotionType(rigidBody->Type);
+				plan.Layer = info.InheritedLayer;
+				plan.CollisionGroup = id;
+				plan.Colliders = colliders; // its own colliders, triggers included (they must agree)
+				walk.SolidPlans.emplace(id, composition.Bodies.size());
+				walk.RigidBodyPlans.push_back(composition.Bodies.size());
+				composition.Bodies.push_back(std::move(plan));
+			}
+			else if (character != nullptr)
+			{
+				info.Carrier = id;
+				info.CarrierIsCharacter = true;
+				info.Moving = true;
+
+				PhysicsBodyPlan plan;
+				plan.Owner = id;
+				plan.Origin = PhysicsBodyOrigin::Character;
+				plan.MotionType = PhysicsMotionType::Kinematic;
+				plan.Layer = Utils::ResolveLayer(layers, entity, "CharacterController", character->Layer, composition.Diagnostics);
+				plan.CollisionGroup = id;
+				composition.Bodies.push_back(std::move(plan));
+			}
+
+			// Solid colliders of an entity without its own RigidBody.
+			if (rigidBody == nullptr && hasSolid)
+			{
+				// The plan index of `owner`, which an ancestor (or this entity) registered before its descendants are visited.
+				const auto findPlan = [&walk](UUID owner) -> std::optional<size_t>
+				{
+					const auto found = walk.SolidPlans.find(owner);
+					ENGINE_CORE_VERIFY(found != walk.SolidPlans.end(), "PhysicsComposition: a collider's body owner has no plan");
+					return found != walk.SolidPlans.end() ? std::optional<size_t>(found->second) : std::nullopt;
+				};
+				std::optional<size_t> target;
+				if (info.Carrier.IsValid() && !info.CarrierIsCharacter)
+				{
+					target = findPlan(info.Carrier);
+				}
+				else if (!info.Carrier.IsValid())
+				{
+					if (!info.ImplicitStaticOwner.IsValid())
+					{
+						info.ImplicitStaticOwner = id;
+						PhysicsBodyPlan plan;
+						plan.Owner = id;
+						plan.Origin = PhysicsBodyOrigin::ImplicitStatic;
+						plan.MotionType = PhysicsMotionType::Static;
+						plan.Layer = 0;
+						// M26 (decision 21): the body its own TerrainCollider is in takes that collider's layer.
+						if (Utils::HoldsOwnTerrainCollider(colliders, id))
+						{
+							plan.Layer = Utils::ResolveLayer(layers, entity, "TerrainCollider", entity.GetComponent<TerrainColliderComponent>().Layer,
+								composition.Diagnostics);
+						}
+						walk.SolidPlans.emplace(id, composition.Bodies.size());
+						composition.Bodies.push_back(std::move(plan));
+					}
+					target = findPlan(info.ImplicitStaticOwner);
+				}
+				// Under a CharacterController the capsule is the shape: solid colliders there make nothing.
+				if (target.has_value())
+				{
+					std::vector<PhysicsColliderPlan>& bodyColliders = composition.Bodies[*target].Colliders;
+					std::copy_if(colliders.begin(), colliders.end(), std::back_inserter(bodyColliders), [](const PhysicsColliderPlan& collider)
+					{
+						return !collider.IsTrigger;
+					});
+				}
+			}
+
+			// Trigger colliders of an entity without its own RigidBody: its implicit sensor body.
+			if (rigidBody == nullptr && std::any_of(colliders.begin(), colliders.end(), [](const PhysicsColliderPlan& collider)
+			{
+				return collider.IsTrigger;
+			}))
+			{
+				PhysicsBodyPlan plan;
+				plan.Owner = id;
+				plan.Origin = PhysicsBodyOrigin::ImplicitSensor;
+				plan.MotionType = PhysicsMotionType::Kinematic;
+				plan.IsSensor = true;
+				plan.Layer = info.InheritedLayer;
+				plan.CollisionGroup = info.Carrier;
+				std::copy_if(colliders.begin(), colliders.end(), std::back_inserter(plan.Colliders), [](const PhysicsColliderPlan& collider)
+				{
+					return collider.IsTrigger;
+				});
+				composition.Bodies.push_back(std::move(plan));
+			}
+
+			entities.emplace(id, info);
+		}
+
+		// The end of a walk: each RigidBody plan finished once its colliders are known, and the scale check.
+		static void FinishWalk(const Scene& scene, const CompositionWalk& walk, PhysicsComposition& composition)
+		{
+			for (const size_t index : walk.RigidBodyPlans)
+				FinishRigidBodyPlan(scene, composition.Bodies[index], composition.Diagnostics, walk.Entities);
+			CheckColliderScales(scene, composition.Bodies, composition.Diagnostics);
+		}
+
+		static void SortDiagnostics(std::vector<PhysicsDiagnostic>& diagnostics)
+		{
+			std::sort(diagnostics.begin(), diagnostics.end(), [](const PhysicsDiagnostic& a, const PhysicsDiagnostic& b)
+			{
+				return std::tie(a.Entity, a.Code, a.Subject) < std::tie(b.Entity, b.Code, b.Subject);
+			});
+		}
+
+		// M65: `root`'s subtree in canonical order (depth-first pre-order, children in sibling order).
+		static void CollectSubtree(const Scene& scene, ConstEntity root, std::vector<UUID>& subtree)
+		{
+			std::vector<ConstEntity> pending{ root };
+			while (!pending.empty())
+			{
+				const ConstEntity entity = pending.back();
+				pending.pop_back();
+				subtree.push_back(entity.GetUUID());
+				const std::vector<UUID>& children = entity.GetComponent<RelationshipComponent>().Children;
+				for (auto child = children.rbegin(); child != children.rend(); ++child)
+					pending.push_back(scene.FindEntityByID(*child));
+			}
+		}
+
+		// M65: whether `entity` or one of its ancestors holds DisabledTag.
+		static bool IsEffectivelyDisabled(ConstEntity entity)
+		{
+			for (ConstEntity current = entity; current.IsValid(); current = current.GetParent())
+			{
+				if (current.HasComponent<DisabledTag>())
+					return true;
+			}
+			return false;
+		}
+
 	}
 
 	PhysicsMeshShapeCache::PhysicsMeshShapeCache()
@@ -532,149 +717,89 @@ namespace Engine {
 	PhysicsComposition ComposePhysicsBodies(const Scene& scene, const PhysicsLayerTable& layers, uint32_t maxBodies)
 	{
 		PhysicsComposition composition;
-		// Lookups only (§5.1): output order comes from the canonical walk.
-		std::unordered_map<UUID, CompositionEntity> entities;
-		std::unordered_map<UUID, size_t> solidPlans; // owner -> its RigidBody or implicit static plan
-		std::vector<size_t> rigidBodyPlans;
-
+		CompositionWalk walk;
 		for (const UUID id : scene.GetCanonicalOrder())
-		{
-			const ConstEntity entity = scene.FindEntityByID(id);
-			const ConstEntity parent = entity.GetParent();
-			const auto parentInfo = parent.IsValid() ? entities.find(parent.GetUUID()) : entities.end();
-			// A disabled entity and its subtree make nothing (§5.2); its children find no parent entry and skip too.
-			if (entity.HasComponent<DisabledTag>() || (parent.IsValid() && parentInfo == entities.end()))
-				continue;
-
-			CompositionEntity info;
-			if (parentInfo != entities.end())
-			{
-				info = parentInfo->second;
-				info.MovingAncestor = parentInfo->second.MovingAncestor || parentInfo->second.Moving;
-				info.Moving = false;
-			}
-
-			std::vector<PhysicsColliderPlan> colliders;
-			Utils::AppendOwnColliders(entity, colliders);
-			const bool hasSolid = std::any_of(colliders.begin(), colliders.end(), [](const PhysicsColliderPlan& collider)
-			{
-				return !collider.IsTrigger;
-			});
-			const RigidBodyComponent* rigidBody = entity.TryGetComponent<RigidBodyComponent>();
-			const CharacterControllerComponent* character = rigidBody == nullptr ? entity.TryGetComponent<CharacterControllerComponent>() : nullptr;
-
-			if (rigidBody != nullptr)
-			{
-				info.Carrier = id;
-				info.CarrierIsCharacter = false;
-				info.Moving = rigidBody->Type != BodyType::Static;
-				info.InheritedLayer = Utils::ResolveLayer(layers, entity, "RigidBody", rigidBody->Layer, composition.Diagnostics);
-
-				PhysicsBodyPlan plan;
-				plan.Owner = id;
-				plan.Origin = PhysicsBodyOrigin::RigidBody;
-				plan.MotionType = Utils::ToPhysicsMotionType(rigidBody->Type);
-				plan.Layer = info.InheritedLayer;
-				plan.CollisionGroup = id;
-				plan.Colliders = colliders; // its own colliders, triggers included (they must agree)
-				solidPlans.emplace(id, composition.Bodies.size());
-				rigidBodyPlans.push_back(composition.Bodies.size());
-				composition.Bodies.push_back(std::move(plan));
-			}
-			else if (character != nullptr)
-			{
-				info.Carrier = id;
-				info.CarrierIsCharacter = true;
-				info.Moving = true;
-
-				PhysicsBodyPlan plan;
-				plan.Owner = id;
-				plan.Origin = PhysicsBodyOrigin::Character;
-				plan.MotionType = PhysicsMotionType::Kinematic;
-				plan.Layer = Utils::ResolveLayer(layers, entity, "CharacterController", character->Layer, composition.Diagnostics);
-				plan.CollisionGroup = id;
-				composition.Bodies.push_back(std::move(plan));
-			}
-
-			// Solid colliders of an entity without its own RigidBody.
-			if (rigidBody == nullptr && hasSolid)
-			{
-				// The plan index of `owner`, which an ancestor (or this entity) registered before its descendants are visited.
-				const auto findPlan = [&solidPlans](UUID owner) -> std::optional<size_t>
-				{
-					const auto found = solidPlans.find(owner);
-					ENGINE_CORE_VERIFY(found != solidPlans.end(), "PhysicsComposition: a collider's body owner has no plan");
-					return found != solidPlans.end() ? std::optional<size_t>(found->second) : std::nullopt;
-				};
-				std::optional<size_t> target;
-				if (info.Carrier.IsValid() && !info.CarrierIsCharacter)
-				{
-					target = findPlan(info.Carrier);
-				}
-				else if (!info.Carrier.IsValid())
-				{
-					if (!info.ImplicitStaticOwner.IsValid())
-					{
-						info.ImplicitStaticOwner = id;
-						PhysicsBodyPlan plan;
-						plan.Owner = id;
-						plan.Origin = PhysicsBodyOrigin::ImplicitStatic;
-						plan.MotionType = PhysicsMotionType::Static;
-						plan.Layer = 0;
-						// M26 (decision 21): the body its own TerrainCollider is in takes that collider's layer.
-						if (Utils::HoldsOwnTerrainCollider(colliders, id))
-						{
-							plan.Layer = Utils::ResolveLayer(layers, entity, "TerrainCollider", entity.GetComponent<TerrainColliderComponent>().Layer,
-								composition.Diagnostics);
-						}
-						solidPlans.emplace(id, composition.Bodies.size());
-						composition.Bodies.push_back(std::move(plan));
-					}
-					target = findPlan(info.ImplicitStaticOwner);
-				}
-				// Under a CharacterController the capsule is the shape: solid colliders there make nothing.
-				if (target.has_value())
-				{
-					std::vector<PhysicsColliderPlan>& bodyColliders = composition.Bodies[*target].Colliders;
-					std::copy_if(colliders.begin(), colliders.end(), std::back_inserter(bodyColliders), [](const PhysicsColliderPlan& collider)
-					{
-						return !collider.IsTrigger;
-					});
-				}
-			}
-
-			// Trigger colliders of an entity without its own RigidBody: its implicit sensor body.
-			if (rigidBody == nullptr && std::any_of(colliders.begin(), colliders.end(), [](const PhysicsColliderPlan& collider)
-			{
-				return collider.IsTrigger;
-			}))
-			{
-				PhysicsBodyPlan plan;
-				plan.Owner = id;
-				plan.Origin = PhysicsBodyOrigin::ImplicitSensor;
-				plan.MotionType = PhysicsMotionType::Kinematic;
-				plan.IsSensor = true;
-				plan.Layer = info.InheritedLayer;
-				plan.CollisionGroup = info.Carrier;
-				std::copy_if(colliders.begin(), colliders.end(), std::back_inserter(plan.Colliders), [](const PhysicsColliderPlan& collider)
-				{
-					return collider.IsTrigger;
-				});
-				composition.Bodies.push_back(std::move(plan));
-			}
-
-			entities.emplace(id, info);
-		}
-
-		for (const size_t index : rigidBodyPlans)
-			Utils::FinishRigidBodyPlan(scene, composition.Bodies[index], composition.Diagnostics, entities);
-		Utils::CheckColliderScales(scene, composition.Bodies, composition.Diagnostics);
+			Utils::ComposeEntity(scene, layers, id, false, walk, composition);
+		Utils::FinishWalk(scene, walk, composition);
 		Utils::ApplyBodyLimit(scene, composition.Bodies, maxBodies, composition.Diagnostics);
+		Utils::SortDiagnostics(composition.Diagnostics);
+		return composition;
+	}
 
-		std::sort(composition.Diagnostics.begin(), composition.Diagnostics.end(), [](const PhysicsDiagnostic& a, const PhysicsDiagnostic& b)
+	std::optional<PhysicsComposition> ComposePhysicsBodies(const Scene& scene, const PhysicsLayerTable& layers, const PhysicsComposition& kept,
+		std::span<const UUID> roots, std::unordered_set<UUID>& unitEntities, uint32_t maxBodies)
+	{
+		// The limit refuses by canonical order across the scene: a kept refusal may now fit, so the scene is composed whole.
+		if (std::ranges::any_of(kept.Diagnostics, [](const PhysicsDiagnostic& diagnostic)
 		{
-			return std::tie(a.Entity, a.Code, a.Subject) < std::tie(b.Entity, b.Code, b.Subject);
-		});
+			return diagnostic.Code == PhysicsLimitExceededCode && diagnostic.Subject == "bodies";
+		}))
+			return std::nullopt;
+
+		// The units in canonical order of their roots, each walked from the scene's first state; a unit below a disabled
+		// entity makes nothing, as the whole walk skips it.
+		std::vector<std::pair<CanonicalKey, ConstEntity>> ordered;
+		ordered.reserve(roots.size());
+		for (const UUID root : roots)
+		{
+			const ConstEntity entity = scene.FindEntityByID(root);
+			ENGINE_CORE_VERIFY(entity.IsValid(), "PhysicsComposition: the unit root {} is not a live entity", root);
+			if (entity.IsValid())
+				ordered.emplace_back(scene.GetCanonicalKey(entity), entity);
+		}
+		std::ranges::sort(ordered, {}, &std::pair<CanonicalKey, ConstEntity>::first);
+		PhysicsComposition units;
+		CompositionWalk walk;
+		std::vector<UUID> subtree;
+		for (const auto& [key, root] : ordered)
+		{
+			static_cast<void>(key);
+			subtree.clear();
+			Utils::CollectSubtree(scene, root, subtree);
+			unitEntities.insert(subtree.begin(), subtree.end());
+			const ConstEntity parent = root.GetParent();
+			if (parent.IsValid() && Utils::IsEffectivelyDisabled(parent))
+				continue;
+			for (const UUID id : subtree)
+				Utils::ComposeEntity(scene, layers, id, id == root.GetUUID(), walk, units);
+		}
+		Utils::FinishWalk(scene, walk, units);
+
+		// The splice: kept plans of live owners outside the units, and the units' plans, merged in canonical order of their
+		// owners (an owner's plans all come from one side, so they stay adjacent and in the walk's order).
+		PhysicsComposition composition;
+		composition.Bodies.reserve(kept.Bodies.size() + units.Bodies.size());
+		size_t next = 0;
+		const auto ownerKey = [&scene](const PhysicsBodyPlan& plan)
+		{
+			return scene.GetCanonicalKey(scene.FindEntityByID(plan.Owner));
+		};
+		for (const PhysicsBodyPlan& plan : kept.Bodies)
+		{
+			if (unitEntities.contains(plan.Owner) || !scene.FindEntityByID(plan.Owner).IsValid())
+				continue;
+			const CanonicalKey key = ownerKey(plan);
+			while (next < units.Bodies.size() && ownerKey(units.Bodies[next]) < key)
+				composition.Bodies.push_back(std::move(units.Bodies[next++]));
+			composition.Bodies.push_back(plan);
+		}
+		while (next < units.Bodies.size())
+			composition.Bodies.push_back(std::move(units.Bodies[next++]));
+		const auto creatable = static_cast<size_t>(std::ranges::count_if(composition.Bodies, [](const PhysicsBodyPlan& plan)
+		{
+			return plan.IsCreatable;
+		}));
+		if (creatable > maxBodies)
+			return std::nullopt;
+
+		for (const PhysicsDiagnostic& diagnostic : kept.Diagnostics)
+		{
+			if (!unitEntities.contains(diagnostic.Entity) && scene.FindEntityByID(diagnostic.Entity).IsValid())
+				composition.Diagnostics.push_back(diagnostic);
+		}
+		composition.Diagnostics.insert(composition.Diagnostics.end(), std::make_move_iterator(units.Diagnostics.begin()),
+			std::make_move_iterator(units.Diagnostics.end()));
+		Utils::SortDiagnostics(composition.Diagnostics);
 		return composition;
 	}
 

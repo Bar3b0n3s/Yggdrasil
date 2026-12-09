@@ -18,7 +18,7 @@
 
 // The collider surfaces of the play session (M36, Docs/Decisions/0053-m36-contact-surfaces.md decision 3; Architecture §9.2
 // "Collider surfaces"): a ColliderSurface gives the solid colliders on its entity their own friction, restitution and surface
-// velocity in whatever body gathers them. Its signals mark the entity in DirtySurfaces and never set ComponentsChanged, so a
+// velocity in whatever body gathers them. Its signals mark the entity in DirtySurfaces and never make a composition mark, so a
 // write (a belt's velocity set every tick) never recomposes the scene, rebuilds a shape or changes a body handle; PreStep
 // sends the surfaces of the bodies holding a marked entity's colliders after its rebuilds, CreateBody and ReplaceShape send
 // them for every new or rebuilt shape. The world wakes what lies on a collider only when its values really changed, so an

@@ -34,6 +34,8 @@
 #include <string>
 #include <string_view>
 #include <tuple>
+#include <unordered_map>
+#include <unordered_set>
 #include <utility>
 #include <vector>
 
@@ -353,6 +355,43 @@ namespace Engine {
 		uint32_t RefusedCells = 0;
 	};
 
+	// M65 (Docs/Decisions/0087-m65-island-streaming.md decision 3A): the components whose signals mark an entity, in the
+	// order their registry names are listed (PhysicsSystem.cpp, MarkComponentNames).
+	enum class PhysicsMarkComponent : uint8_t
+	{
+		RigidBody,
+		BoxCollider,
+		SphereCollider,
+		CapsuleCollider,
+		MeshCollider,
+		CharacterController,
+		MeshRenderer,
+		TerrainCollider,
+		Terrain,
+		MassProperties
+	};
+
+	// M65: one mark, in the order the signals came: the entity, the component and how it changed.
+	struct PhysicsMark
+	{
+		UUID Entity{};
+		PhysicsMarkComponent Component = PhysicsMarkComponent::RigidBody;
+		PhysicsCompositionCause Cause = PhysicsCompositionCause::Written;
+	};
+
+	// M65 (decision 3B): what a composition works on: the subtrees it composes (in canonical order of their roots), every
+	// entity of them, the entities whose composition inputs changed (a composed body of theirs is described again, as the
+	// whole pass describes again a body whose owner or collider was signalled), the owners whose shapes the finders name,
+	// and the composition's cause.
+	struct PhysicsCompositionWork
+	{
+		std::vector<UUID> Roots{};
+		std::unordered_set<UUID> Entities{}; // lookups only
+		std::set<UUID> Dirty{};
+		std::set<UUID> ShapeChanges{};
+		PhysicsCompositionEvent Cause{};
+	};
+
 	struct PhysicsPair
 	{
 		// The sub-shape contacts it counts (its reference count is their number); their state is in State::Contacts.
@@ -438,13 +477,21 @@ namespace Engine {
 		std::set<std::tuple<std::string, DiagnosticSeverity, UUID, std::string>> RaisedDiagnostics;
 		std::vector<PhysicsDiagnostic> PendingListenerDiagnostics;
 
-		// What PreStep rebuilds from (EnTT signals and the scene's structure, PhysicsSystem.h): a physics component (or
-		// MeshRenderer, or DisabledTag) changed somewhere, and on which entities; the scene revision and the hierarchy (the
-		// canonical order with each entity's parent) at the last look.
-		bool ComponentsChanged = false;
-		std::set<UUID> ChangedEntities;
-		uint64_t SeenRevision = 0;
-		std::vector<std::pair<UUID, UUID>> SeenHierarchy;
+		// M65 (Docs/Decisions/0087-m65-island-streaming.md decisions 3A and 3B): what PreStep and SynchronizeBodies compose
+		// from. The marks the physics components' signals (and MeshRenderer's) made since the last look, in their order; the
+		// scene's structure change list (Scene::OpenStructureChangeList) and whether a DisabledTag changed since (its signals,
+		// so SynchronizeBodies composes at the round a toggle made, as a signal made it compose before); per entity, the
+		// composition inputs its last composition read from it (CaptureCompositionInputs: none for an entity without them);
+		// the creatable plans whose body or character the world refused (a creation, re-creation or reshape that failed),
+		// which make every composition whole while one is kept; the cause record; the world tick of the last PreStep.
+		std::vector<PhysicsMark> Marks;
+		std::unordered_set<UUID> MarkedEntities; // the entities Marks holds (lookups only)
+		uint32_t StructureChanges = 0;
+		bool TogglesPending = false;
+		std::unordered_map<UUID, std::vector<std::byte>> ComposedInputs; // lookups only
+		std::set<std::pair<UUID, PhysicsBodyOrigin>> RefusedPlans;
+		PhysicsCompositionStats CompositionStats{};
+		uint64_t CurrentTick = 0;
 		// Entities that became pending destruction or effectively disabled since the last flush (FlushDestroyed visits them).
 		std::set<UUID> FlushCandidates;
 		// max(1, ceil(60 / FixedHz)) (§9.3).
@@ -455,21 +502,61 @@ namespace Engine {
 		// Scene/PhysicsSystem.cpp.
 		void ConnectSignals();
 		void DisconnectSignals();
-		void OnComponentChanged(entt::registry& registry, entt::entity entity);
+		// M65: a signal of the physics component `Component` that changed it as `Cause` (a mark).
+		template<PhysicsMarkComponent Component, PhysicsCompositionCause Cause>
+		void OnMark(entt::registry& registry, entt::entity entity);
+		// M65: connects the three signals of `Component` as marks (OnMark).
+		template<typename Component, PhysicsMarkComponent Mark>
+		void ConnectMarkSignals(entt::registry& registry);
+		void OnToggled(entt::registry& registry, entt::entity entity);
 		void OnEntityLeavingPlay(entt::registry& registry, entt::entity entity);
 
 		[[nodiscard]] bool IsPresent(UUID entity) const;
-		[[nodiscard]] bool HasHierarchyChanged();
-		void RecordHierarchy();
-		void Rebuild(bool hierarchyChanged, std::set<UUID>& woken);
+		// M65 (decision 3B): the marks and structure changes since the last look composed: nothing when none changes what the
+		// composition reads (each ignored mark counted, its controller's in-place settings applied), else their units, or the
+		// whole scene after "everything", while a refusal is kept, or when the bodies would reach MaxBodies. Returns whether it
+		// composed.
+		bool ComposeChanges(std::set<UUID>& woken);
+		// The whole scene composed (the setup's and every whole composition): ComposePhysicsBodies, then ApplyComposition with
+		// `work`'s cause and dirty entities.
+		void ComposeWhole(const PhysicsCompositionWork& work, std::set<UUID>& woken);
+		// The units of `work` composed and spliced into the kept composition (the units form of ComposePhysicsBodies), then
+		// ApplyComposition; false, composing nothing, when the splice would refuse a body for MaxBodies.
+		[[nodiscard]] bool ComposeUnits(PhysicsCompositionWork& work, std::set<UUID>& woken);
+		// The bodies and characters brought in step with `composition`, as the whole pass did: the diagnostics raised, the
+		// stale bodies removed (sorted), then, in canonical order, each creatable plan's body or character created,
+		// re-created (settings, description) or reshaped (`work`'s dirty entities' bodies described again); then the joints,
+		// vehicles and foliage. Unless `whole`, only the plans and bodies of `work`'s entities and of its ShapeChanges' owners
+		// (the rest are as the composition wants them).
+		void ApplyComposition(PhysicsComposition composition, const PhysicsCompositionWork& work, bool whole, std::set<UUID>& woken);
+		// M65: the composition inputs of `entity` (decision 3A), as bytes compared bit for bit: empty when it holds none.
+		[[nodiscard]] std::vector<std::byte> CaptureCompositionInputs(ConstEntity entity) const;
+		// M65: a character's in-place settings (GravityFactor, InheritGroundVelocity, RideGround) from its component, which
+		// need no composition.
+		void ApplyCharacterSettings(ConstEntity owner);
+		// M65: whether the subtree of `root` holds a component the composition reads plans from, or an entity whose inputs it
+		// recorded.
+		[[nodiscard]] bool HoldsComposedEntity(ConstEntity root) const;
+#if defined(ENGINE_DEBUG)
+		// M65 (decision 3B): the Debug full-composition check after an incremental composition (PhysicsSystem.cpp).
+		void VerifyComposition(const std::set<std::pair<UUID, PhysicsBodyOrigin>>& refused) const;
+#endif
 		void RefreshShapes(const std::set<UUID>& owners, std::set<UUID>& woken);
-		[[nodiscard]] std::set<UUID> FindShapeChanges(bool hierarchyChanged) const;
+		// The owners of the bodies whose shapes changed: of every body (`owners` null), or of the bodies of `owners`. A present
+		// owner's shape inputs are captured again and compared, entities included (a reparent above the owner or between it
+		// and a collider); any other compares the inputs it has.
+		[[nodiscard]] std::set<UUID> FindShapeChanges(const std::unordered_set<UUID>* owners) const;
+		// Whether the shape inputs of `entry` changed (captured again for a present owner) or an asset input did.
+		[[nodiscard]] bool IsShapeChanged(const PhysicsBodyEntry& entry) const;
 		// Whether an asset input of `entry` (a mesh collider's mesh, a terrain's heightfield) has another version now.
 		[[nodiscard]] bool HasAssetInputChanged(const PhysicsBodyEntry& entry) const;
 		// M43: the owners of the bodies whose shape inputs were written since the last PreStep or whose asset inputs changed
-		// version, as FindShapeChanges(false) finds them over every body; the asset inputs are compared only after the asset
-		// manager's version revision moved (AssetInputsCurrentAt).
-		[[nodiscard]] std::set<UUID> FindWrittenShapeChanges();
+		// version, as FindShapeChanges finds them over every body; the asset inputs are compared only after the asset
+		// manager's version revision moved (AssetInputsCurrentAt). M65: `written` set when a written transform named one.
+		[[nodiscard]] std::set<UUID> FindWrittenShapeChanges(bool& written);
+		// M65: the world-change list's entries since the last take appended to ChangedTransforms (PreStep empties it at its
+		// end), so a composition at a start flush round sees what PreStep will.
+		void TakeWorldChanges();
 		// M43: the owner lists made again when stale or when the structure revision moved since.
 		void RefreshOwnerLists();
 		// M43: `owners` set to the live, distinct handles of `ids`, in canonical order.
@@ -555,7 +642,7 @@ namespace Engine {
 
 		// --- Collider surfaces (M36, Docs/Decisions/0053-m36-contact-surfaces.md decision 3; PhysicsSystemSurfaces.cpp) ----
 		// The entities whose ColliderSurface was added, changed or removed since the last PreStep (the component's signals,
-		// which never set ComponentsChanged, so a surface write never recomposes the scene).
+		// which never make a composition mark, so a surface write never recomposes the scene).
 		std::set<UUID> DirtySurfaces;
 
 		void OnSurfaceChanged(entt::registry& registry, entt::entity entity);
@@ -596,8 +683,8 @@ namespace Engine {
 		// Brings the joints in step with the scene and the bodies (PhysicsSystem.h's M37 paragraph); nothing unless
 		// JointsChanged.
 		void SynchronizeJoints();
-		// Rebuild's hook: keeps `composition` (the pass's bodies) for the joints' plans and synchronizes every joint over it.
-		void SynchronizeJointsAfterRebuild(const PhysicsComposition& composition);
+		// A composition's hook: keeps `composition` (the pass's bodies) for the joints' plans and synchronizes every joint over it.
+		void SynchronizeJointsAfterRebuild(PhysicsComposition composition);
 		// Destroys every live joint of the body `handle` (RemoveBody, before the body) and marks the joints for the next
 		// synchronization.
 		void RemoveBodyJoints(BodyHandle handle);

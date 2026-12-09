@@ -13,7 +13,10 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <optional>
+#include <span>
 #include <string_view>
+#include <unordered_set>
 #include <vector>
 
 // The physics composition rules (Architecture §5.3 "Physics composition rules", §9.2): which bodies a scene's components
@@ -68,7 +71,8 @@
 // Frozen by the M11 contract (Docs/Decisions/0014-m11-decisions.md decision 10); M26, which owns PhysicsComposition in
 // phase 3 (ADR 0028's phase-3 ledger), appends the TerrainCollider (stream T-B); M49, which owns it in phase 9 (ADR 0060's
 // phase 9 ledger), appends PhysicsBodyOrigin::Foliage and the foliage colliders (Docs/Decisions/0068-m49-scatter.md
-// decisions 3G and 3H), each reviewed as a change to a frozen interface.
+// decisions 3G and 3H); M65, which owns it in phase 12 (ADR 0060's phase 12 ledger), adds the units form
+// (Docs/Decisions/0087-m65-island-streaming.md decision 3B); each reviewed as a change to a frozen interface.
 
 namespace Engine {
 
@@ -154,6 +158,20 @@ namespace Engine {
 	// TransformSystem::Update first.
 	[[nodiscard]] PhysicsComposition ComposePhysicsBodies(const Scene& scene, const PhysicsLayerTable& layers,
 		uint32_t maxBodies = PhysicsWorldLimits::DefaultMaxBodies);
+
+	// M65 (Docs/Decisions/0087-m65-island-streaming.md decision 3B): the units form, which composes only what changed. `kept`
+	// is a composition of `scene` (ComposePhysicsBodies', or this form's) before its latest changes, and `roots` the live
+	// entities whose subtrees those changes can alter: none below another, and none below an entity that holds a RigidBody,
+	// a CharacterController or a solid collider (whose plans gather descendants or carry state to them), so each subtree is
+	// walked from the state the whole walk starts from; the caller widens each changed entity to its topmost such ancestor.
+	// Returns what ComposePhysicsBodies(scene, layers, maxBodies) returns, composing the roots' subtrees alone: their plans and
+	// diagnostics, made as the whole walk makes them, take the place of `kept`'s for every entity of the subtrees, `kept`'s
+	// plans of owners no longer in the scene and its diagnostics of entities no longer in it are dropped, and the rest of
+	// `kept` stays, all in canonical order. nullopt, composing nothing, when the result would refuse a body for `maxBodies` or
+	// `kept` refused one: the limit follows canonical order across the scene, so the caller composes the whole scene.
+	// `unitEntities` receives every entity of the roots' subtrees. Main thread (the scene).
+	[[nodiscard]] std::optional<PhysicsComposition> ComposePhysicsBodies(const Scene& scene, const PhysicsLayerTable& layers, const PhysicsComposition& kept,
+		std::span<const UUID> roots, std::unordered_set<UUID>& unitEntities, uint32_t maxBodies = PhysicsWorldLimits::DefaultMaxBodies);
 
 	// The shapes of mesh colliders, built once per (mesh handle, asset version, convex, scale) and shared (§9.2: "Mesh
 	// shapes are cached per (mesh handle, version, scale)"): each entry is a PhysicsShape of one collider (the mesh's

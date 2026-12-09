@@ -851,7 +851,7 @@ class PerfTests(unittest.TestCase):
         self.assertAlmostEqual(tick["ScriptEngine::RebuildSceneLookup"], 0.25)
         self.assertAlmostEqual(tick["PhysicsSystem::Compose"], 0.6)
         self.assertAlmostEqual(tick["RenderStaticCache::CheckOrder"], 0.2)
-        self.assertAlmostEqual(tick["PhysicsSystem::RecordHierarchy"], 0.0)
+        self.assertAlmostEqual(tick["PhysicsSystem::ComposeUnits"], 0.0)
         self.assertAlmostEqual(tick["SubScenes::Place"], 0.9)
         self.assertAlmostEqual(tick["SubScenes::Prepare"], 0.0)
         self.assertAlmostEqual(tick["PlaySession::SubScenes"], 1.0)

@@ -4,6 +4,7 @@
 #include "Engine/Core/Assert.h"
 #include "Engine/Core/Log.h"
 #include "Engine/Core/Profiler.h"
+#include "Engine/Scene/Components/IDComponent.h"
 #include "Engine/Scene/Components/NameComponent.h"
 #include "Engine/Scene/Components/TagsComponent.h"
 #include "Engine/Scene/Entity.h"
@@ -14,6 +15,7 @@
 #include <algorithm>
 #include <format>
 #include <limits>
+#include <unordered_set>
 #include <utility>
 
 namespace Engine {
@@ -33,6 +35,7 @@ namespace Engine {
 			registry.on_update<NameComponent>().disconnect(&Lookup);
 			registry.on_construct<TagsComponent>().disconnect(&Lookup);
 			registry.on_update<TagsComponent>().disconnect(&Lookup);
+			Lookup.Connected->CloseStructureChangeList(Lookup.StructureChanges);
 		}
 		Scheduler.reset();
 		if (Vm == nullptr)
@@ -147,9 +150,43 @@ namespace Engine {
 		return result;
 	}
 
-	void ScriptEngine::State::SceneLookup::OnNameOrTagsWritten(entt::registry& /*registry*/, entt::entity /*entity*/)
+	void ScriptEngine::State::SceneLookup::OnNameOrTagsWritten(entt::registry& registry, entt::entity entity)
 	{
-		Dirty = true;
+		if (const IDComponent* id = registry.try_get<IDComponent>(entity); id != nullptr && WrittenSet.insert(id->ID).second)
+			Written.push_back(id->ID);
+	}
+
+	namespace {
+
+		using LookupIndex = std::map<std::string, std::vector<UUID>, std::less<>>;
+
+		// M65: `id` taken out of the bucket `key` (a bucket left empty goes).
+		void Unlist(LookupIndex& index, std::string_view key, UUID id)
+		{
+			const auto bucket = index.find(key);
+			if (bucket == index.end())
+				return;
+			std::erase(bucket->second, id);
+			if (bucket->second.empty())
+				index.erase(bucket);
+		}
+
+		// M65: `entity` put into the bucket `key` at its canonical position, once.
+		void List(const Scene& scene, LookupIndex& index, std::string_view key, ConstEntity entity)
+		{
+			auto bucket = index.find(key);
+			if (bucket == index.end())
+				bucket = index.emplace(std::string(key), std::vector<UUID>{}).first;
+			std::vector<UUID>& ids = bucket->second;
+			const CanonicalKey position = scene.GetCanonicalKey(entity);
+			const auto at = std::ranges::lower_bound(ids, position, {}, [&scene](UUID id)
+			{
+				return scene.GetCanonicalKey(scene.FindEntityByID(id));
+			});
+			if (at == ids.end() || *at != entity.GetUUID())
+				ids.insert(at, entity.GetUUID());
+		}
+
 	}
 
 	std::span<const UUID> ScriptEngine::State::FindSceneEntities(std::string_view name, bool tags)
@@ -162,15 +199,45 @@ namespace Engine {
 			registry.on_update<NameComponent>().connect<&SceneLookup::OnNameOrTagsWritten>(Lookup);
 			registry.on_construct<TagsComponent>().connect<&SceneLookup::OnNameOrTagsWritten>(Lookup);
 			registry.on_update<TagsComponent>().connect<&SceneLookup::OnNameOrTagsWritten>(Lookup);
+			Lookup.StructureChanges = scene.OpenStructureChangeList();
 			Lookup.Connected = &scene;
-			Lookup.Dirty = true;
+			Lookup.Whole = true;
 		}
 		ENGINE_CORE_ASSERT(Lookup.Connected == &scene, "The script engine's host changed its scene; the VM's scene is fixed");
-		if (Lookup.Dirty || Lookup.StructureRevision != scene.GetStructureRevision())
+		const Scene& entities = scene;
+		// M65 (decision 3C): what changed since the last lookup. A move changes canonical order, so the index is built whole.
+		std::vector<StructureChange> changes;
+		if (!scene.TakeStructureChanges(Lookup.StructureChanges, changes) || std::ranges::any_of(changes, [](const StructureChange& change)
+		{
+			return change.Kind == StructureChangeKind::Moved;
+		}))
+			Lookup.Whole = true;
+		const auto unlist = [this](UUID id)
+		{
+			const auto listed = Lookup.Listed.find(id);
+			if (listed == Lookup.Listed.end())
+				return;
+			Unlist(Lookup.Names, listed->second.first, id);
+			for (const std::string& tag : listed->second.second)
+				Unlist(Lookup.Tags, tag, id);
+			Lookup.Listed.erase(listed);
+		};
+		const auto list = [this, &entities](ConstEntity entity)
+		{
+			std::vector<std::string> listedTags;
+			List(entities, Lookup.Names, entity.GetName(), entity);
+			for (const std::string& tag : entity.GetTags())
+			{
+				List(entities, Lookup.Tags, tag, entity);
+				listedTags.push_back(tag);
+			}
+			Lookup.Listed.insert_or_assign(entity.GetUUID(), std::make_pair(std::string(entity.GetName()), std::move(listedTags)));
+		};
+		if (Lookup.Whole)
 		{
 			ENGINE_PROFILE_SCOPE("ScriptEngine::RebuildSceneLookup");
 			// An entity is listed once under each key it holds, so a bucket's last entry tells whether it is listed already.
-			const auto add = [](std::map<std::string, std::vector<UUID>, std::less<>>& index, std::string_view key, UUID id)
+			const auto add = [](LookupIndex& index, std::string_view key, UUID id)
 			{
 				auto entry = index.find(key);
 				if (entry == index.end())
@@ -180,18 +247,52 @@ namespace Engine {
 			};
 			Lookup.Names.clear();
 			Lookup.Tags.clear();
-			const Scene& entities = scene;
+			Lookup.Listed.clear();
 			for (const UUID id : entities.GetCanonicalOrder())
 			{
 				const ConstEntity entity = entities.FindEntityByID(id);
 				add(Lookup.Names, entity.GetName(), id);
 				for (const std::string& tag : entity.GetTags())
 					add(Lookup.Tags, tag, id);
+				const std::span<const std::string> held = entity.GetTags();
+				Lookup.Listed.emplace(id, std::make_pair(std::string(entity.GetName()), std::vector<std::string>(held.begin(), held.end())));
 			}
-			Lookup.StructureRevision = scene.GetStructureRevision();
-			Lookup.Dirty = false;
+			Lookup.Whole = false;
+			++Lookup.Rebuilds;
 		}
-		const std::map<std::string, std::vector<UUID>, std::less<>>& index = tags ? Lookup.Tags : Lookup.Names;
+		else if (!changes.empty() || !Lookup.Written.empty())
+		{
+			// The destroyed entities' entries first, then those of the created, renamed and retagged ones still in the scene,
+			// each put back at its canonical place (an entity destroyed and created again with its id, as an island placed
+			// again, is listed anew).
+			std::vector<UUID> relisted;
+			for (const StructureChange& change : changes)
+			{
+				if (change.Kind == StructureChangeKind::Destroyed)
+				{
+					unlist(change.Entity);
+					++Lookup.Updates;
+				}
+				else if (change.Kind == StructureChangeKind::Created)
+				{
+					relisted.push_back(change.Entity);
+				}
+			}
+			relisted.insert(relisted.end(), Lookup.Written.begin(), Lookup.Written.end());
+			std::unordered_set<UUID> done;
+			for (const UUID id : relisted)
+			{
+				const ConstEntity entity = entities.FindEntityByID(id);
+				if (!entity.IsValid() || !done.insert(id).second)
+					continue;
+				unlist(id);
+				list(entity);
+				++Lookup.Updates;
+			}
+		}
+		Lookup.Written.clear();
+		Lookup.WrittenSet.clear();
+		const LookupIndex& index = tags ? Lookup.Tags : Lookup.Names;
 		const auto found = index.find(name);
 		if (found == index.end())
 			return {};

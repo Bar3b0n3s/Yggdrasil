@@ -40,8 +40,15 @@
 #include <cmath>
 #include <cstddef>
 #include <format>
+#include <iterator>
+#include <optional>
+#include <set>
 #include <span>
+#include <string>
 #include <tuple>
+#include <type_traits>
+#include <unordered_map>
+#include <unordered_set>
 #include <utility>
 #include <variant>
 
@@ -176,6 +183,36 @@ namespace Engine {
 			registry.on_construct<Component>().disconnect(&instance);
 			registry.on_update<Component>().disconnect(&instance);
 			registry.on_destroy<Component>().disconnect(&instance);
+		}
+
+		// The registry names of the marked components, in PhysicsMarkComponent order.
+		constexpr std::array<std::string_view, 10> MarkComponentNames = { "RigidBody", "BoxCollider", "SphereCollider", "CapsuleCollider",
+			"MeshCollider", "CharacterController", "MeshRenderer", "TerrainCollider", "Terrain", "MassProperties" };
+
+		// M65: the bytes of `value` appended (a float's bits, so inputs compare bit for bit).
+		template<typename T>
+		static void AppendInputBytes(std::vector<std::byte>& bytes, const T& value)
+		{
+			static_assert(std::is_trivially_copyable_v<T>);
+			const auto raw = std::bit_cast<std::array<std::byte, sizeof(T)>>(value);
+			bytes.insert(bytes.end(), raw.begin(), raw.end());
+		}
+
+		static void AppendInputBytes(std::vector<std::byte>& bytes, const std::string& value)
+		{
+			AppendInputBytes(bytes, static_cast<uint64_t>(value.size()));
+			const std::span<const std::byte> raw = std::as_bytes(std::span(value));
+			bytes.insert(bytes.end(), raw.begin(), raw.end());
+		}
+
+		// M65: a section of the inputs: its tag, then `append`'s bytes, when `component` is present.
+		template<typename Component, typename Append>
+		static void AppendInputSection(std::vector<std::byte>& bytes, PhysicsMarkComponent tag, const Component* component, Append&& append)
+		{
+			if (component == nullptr)
+				return;
+			AppendInputBytes(bytes, tag);
+			append(*component);
 		}
 
 		static bool SameBits(float a, float b)
@@ -418,6 +455,32 @@ namespace Engine {
 			});
 		}
 
+#if defined(ENGINE_DEBUG)
+		// M65: whether two plans are one (the Debug full-composition check, decision 3B).
+		static bool SamePlan(const PhysicsBodyPlan& a, const PhysicsBodyPlan& b)
+		{
+			return std::tie(a.Owner, a.Origin, a.MotionType, a.IsSensor, a.Layer, a.CollisionGroup, a.IsCreatable)
+				== std::tie(b.Owner, b.Origin, b.MotionType, b.IsSensor, b.Layer, b.CollisionGroup, b.IsCreatable)
+				&& SameColliders(a.Colliders, b.Colliders);
+		}
+#endif
+
+		// M65: whether `entity` holds a RigidBody, a CharacterController or a solid collider, whose plan gathers descendants
+		// or carries them state (PhysicsComposition.h): a unit widens to its topmost such ancestor (decision 3B).
+		static bool MakesBodies(ConstEntity entity)
+		{
+			if (entity.HasComponent<RigidBodyComponent>() || entity.HasComponent<CharacterControllerComponent>())
+				return true;
+			const BoxColliderComponent* box = entity.TryGetComponent<BoxColliderComponent>();
+			const SphereColliderComponent* sphere = entity.TryGetComponent<SphereColliderComponent>();
+			const CapsuleColliderComponent* capsule = entity.TryGetComponent<CapsuleColliderComponent>();
+			const MeshColliderComponent* mesh = entity.TryGetComponent<MeshColliderComponent>();
+			const TerrainComponent* terrain = entity.TryGetComponent<TerrainComponent>();
+			return (box != nullptr && !box->IsTrigger) || (sphere != nullptr && !sphere->IsTrigger) || (capsule != nullptr && !capsule->IsTrigger)
+				|| (mesh != nullptr && !mesh->IsTrigger)
+				|| (entity.HasComponent<TerrainColliderComponent>() && terrain != nullptr && terrain->Heightfield.IsValid());
+		}
+
 		static bool SameCharacterDescription(const CharacterControllerDescription& a, const CharacterControllerDescription& b)
 		{
 			return std::tie(a.Height, a.Radius, a.MaxSlopeAngle, a.StepHeight, a.Mass, a.Layer, a.UserData, a.CollisionGroup)
@@ -533,24 +596,50 @@ namespace Engine {
 
 	// --- State: signals and structure ---------------------------------------------------------------------------------
 
+	template<PhysicsMarkComponent Component, PhysicsCompositionCause Cause>
+	void PhysicsSystem::State::OnMark(entt::registry& registry, entt::entity entity)
+	{
+		// An entity being destroyed may have lost its IDComponent already; the structure change list names it. Each entity is
+		// marked once until the next look, with its first change.
+		const IDComponent* id = registry.try_get<IDComponent>(entity);
+		if (id != nullptr && MarkedEntities.insert(id->ID).second)
+			Marks.push_back(PhysicsMark{ .Entity = id->ID, .Component = Component, .Cause = Cause });
+	}
+
+	template<typename Component, PhysicsMarkComponent Mark>
+	void PhysicsSystem::State::ConnectMarkSignals(entt::registry& registry)
+	{
+		registry.on_construct<Component>().template connect<&State::OnMark<Mark, PhysicsCompositionCause::Added>>(*this);
+		registry.on_update<Component>().template connect<&State::OnMark<Mark, PhysicsCompositionCause::Written>>(*this);
+		registry.on_destroy<Component>().template connect<&State::OnMark<Mark, PhysicsCompositionCause::Removed>>(*this);
+	}
+
+	void PhysicsSystem::State::OnToggled(entt::registry& /*registry*/, entt::entity /*entity*/)
+	{
+		TogglesPending = true;
+	}
+
 	void PhysicsSystem::State::ConnectSignals()
 	{
 		entt::registry& registry = Specification.RuntimeScene->GetRegistry();
-		Utils::ConnectComponentSignals<RigidBodyComponent, &State::OnComponentChanged>(registry, *this);
-		Utils::ConnectComponentSignals<BoxColliderComponent, &State::OnComponentChanged>(registry, *this);
-		Utils::ConnectComponentSignals<SphereColliderComponent, &State::OnComponentChanged>(registry, *this);
-		Utils::ConnectComponentSignals<CapsuleColliderComponent, &State::OnComponentChanged>(registry, *this);
-		Utils::ConnectComponentSignals<MeshColliderComponent, &State::OnComponentChanged>(registry, *this);
-		Utils::ConnectComponentSignals<CharacterControllerComponent, &State::OnComponentChanged>(registry, *this);
-		Utils::ConnectComponentSignals<MeshRendererComponent, &State::OnComponentChanged>(registry, *this);
-		Utils::ConnectComponentSignals<TerrainColliderComponent, &State::OnComponentChanged>(registry, *this);
-		Utils::ConnectComponentSignals<TerrainComponent, &State::OnComponentChanged>(registry, *this);
+		// M65: the physics components' signals mark their entities (decision 3A).
+		ConnectMarkSignals<RigidBodyComponent, PhysicsMarkComponent::RigidBody>(registry);
+		ConnectMarkSignals<BoxColliderComponent, PhysicsMarkComponent::BoxCollider>(registry);
+		ConnectMarkSignals<SphereColliderComponent, PhysicsMarkComponent::SphereCollider>(registry);
+		ConnectMarkSignals<CapsuleColliderComponent, PhysicsMarkComponent::CapsuleCollider>(registry);
+		ConnectMarkSignals<MeshColliderComponent, PhysicsMarkComponent::MeshCollider>(registry);
+		ConnectMarkSignals<CharacterControllerComponent, PhysicsMarkComponent::CharacterController>(registry);
+		ConnectMarkSignals<MeshRendererComponent, PhysicsMarkComponent::MeshRenderer>(registry);
+		ConnectMarkSignals<TerrainColliderComponent, PhysicsMarkComponent::TerrainCollider>(registry);
+		ConnectMarkSignals<TerrainComponent, PhysicsMarkComponent::Terrain>(registry);
 		// M36: a surface never recomposes the scene (PhysicsSystemSurfaces.cpp).
 		Utils::ConnectComponentSignals<ColliderSurfaceComponent, &State::OnSurfaceChanged>(registry, *this);
 		// M44: a mass override is a body setting, as a RigidBody field is.
-		Utils::ConnectComponentSignals<MassPropertiesComponent, &State::OnComponentChanged>(registry, *this);
-		registry.on_construct<DisabledTag>().connect<&State::OnComponentChanged>(*this);
-		registry.on_destroy<DisabledTag>().connect<&State::OnComponentChanged>(*this);
+		ConnectMarkSignals<MassPropertiesComponent, PhysicsMarkComponent::MassProperties>(registry);
+		// M65: what a toggle changes is read from the structure change list; its signals only say that SynchronizeBodies has
+		// one to read.
+		registry.on_construct<DisabledTag>().connect<&State::OnToggled>(*this);
+		registry.on_destroy<DisabledTag>().connect<&State::OnToggled>(*this);
 		registry.on_construct<PendingDestroyTag>().connect<&State::OnEntityLeavingPlay>(*this);
 		registry.on_construct<HierarchyDisabledTag>().connect<&State::OnEntityLeavingPlay>(*this);
 		// M37: the joint components mark the joints, never the bodies (PhysicsSystemJoints.cpp).
@@ -584,14 +673,6 @@ namespace Engine {
 		DisconnectFoliageSignals(registry);
 	}
 
-	void PhysicsSystem::State::OnComponentChanged(entt::registry& registry, entt::entity entity)
-	{
-		ComponentsChanged = true;
-		// An entity being destroyed may have lost its IDComponent already; the hierarchy change covers it.
-		if (const IDComponent* id = registry.try_get<IDComponent>(entity))
-			ChangedEntities.insert(id->ID);
-	}
-
 	void PhysicsSystem::State::OnEntityLeavingPlay(entt::registry& registry, entt::entity entity)
 	{
 		if (const IDComponent* id = registry.try_get<IDComponent>(entity))
@@ -602,29 +683,6 @@ namespace Engine {
 	{
 		const ConstEntity found = std::as_const(*Specification.RuntimeScene).FindEntityByID(entity);
 		return found.IsValid() && !found.HasComponent<HierarchyDisabledTag>();
-	}
-
-	bool PhysicsSystem::State::HasHierarchyChanged()
-	{
-		const Scene& scene = *Specification.RuntimeScene;
-		// M43: the hierarchy changes only with the structure, so a data write never rescans it.
-		if (scene.GetStructureRevision() == SeenRevision)
-			return false;
-		const std::vector<std::pair<UUID, UUID>> previous = std::move(SeenHierarchy);
-		RecordHierarchy();
-		return SeenHierarchy != previous;
-	}
-
-	void PhysicsSystem::State::RecordHierarchy()
-	{
-		ENGINE_PROFILE_SCOPE("PhysicsSystem::RecordHierarchy");
-		const Scene& scene = *Specification.RuntimeScene;
-		SeenRevision = scene.GetStructureRevision();
-		SeenHierarchy.clear();
-		const std::span<const UUID> order = scene.GetCanonicalOrder();
-		SeenHierarchy.reserve(order.size());
-		for (const UUID id : order)
-			SeenHierarchy.emplace_back(id, scene.FindEntityByID(id).GetComponent<RelationshipComponent>().Parent);
 	}
 
 	// --- State: diagnostics -------------------------------------------------------------------------------------------
@@ -1032,34 +1090,53 @@ namespace Engine {
 
 	}
 
-	std::set<UUID> PhysicsSystem::State::FindShapeChanges(bool hierarchyChanged) const
+	bool PhysicsSystem::State::IsShapeChanged(const PhysicsBodyEntry& entry) const
 	{
 		const entt::registry& registry = Specification.RuntimeScene->GetRegistry();
-		std::set<UUID> owners;
-		for (const auto& [handle, entry] : Bodies)
+		bool changed = false;
+		if (IsPresent(entry.Owner))
 		{
-			bool changed = false;
-			if (hierarchyChanged && IsPresent(entry.Owner))
+			// The entities a shape bakes in may be others now (a reparent above the owner or between it and a collider); with
+			// the same entities, this compares what the inputs compare.
+			const std::vector<PhysicsShapeInput> current = CaptureShapeInputs(entry.Plan);
+			changed = !std::equal(current.begin(), current.end(), entry.ShapeInputs.begin(), entry.ShapeInputs.end(),
+				[](const PhysicsShapeInput& now, const PhysicsShapeInput& then)
 			{
-				// The entities a shape bakes in may be others now (a reparent above the owner or between it and a collider).
-				const std::vector<PhysicsShapeInput> current = CaptureShapeInputs(entry.Plan);
-				changed = !std::equal(current.begin(), current.end(), entry.ShapeInputs.begin(), entry.ShapeInputs.end(),
-					[](const PhysicsShapeInput& now, const PhysicsShapeInput& then)
-				{
-					return now.Entity == then.Entity && now.Parts == then.Parts && Utils::SameShapeInputParts(then, now.Local);
-				});
-			}
-			else
-			{
-				changed = std::any_of(entry.ShapeInputs.begin(), entry.ShapeInputs.end(), [&registry](const PhysicsShapeInput& input)
-				{
-					return Utils::IsShapeInputChanged(registry, input);
-				});
-			}
-			if (changed || HasAssetInputChanged(entry))
-				owners.insert(entry.Owner);
+				return now.Entity == then.Entity && now.Parts == then.Parts && Utils::SameShapeInputParts(then, now.Local);
+			});
 		}
-		return owners;
+		else
+		{
+			changed = std::any_of(entry.ShapeInputs.begin(), entry.ShapeInputs.end(), [&registry](const PhysicsShapeInput& input)
+			{
+				return Utils::IsShapeInputChanged(registry, input);
+			});
+		}
+		return changed || HasAssetInputChanged(entry);
+	}
+
+	std::set<UUID> PhysicsSystem::State::FindShapeChanges(const std::unordered_set<UUID>* owners) const
+	{
+		std::set<UUID> changed;
+		if (owners == nullptr)
+		{
+			for (const auto& [handle, entry] : Bodies)
+			{
+				if (IsShapeChanged(entry))
+					changed.insert(entry.Owner);
+			}
+			return changed;
+		}
+		for (const UUID owner : *owners)
+		{
+			for (const PhysicsBodyOrigin origin : Utils::BodyOrigins)
+			{
+				const PhysicsBodyEntry* entry = FindOwnedBody(owner, origin);
+				if (entry != nullptr && IsShapeChanged(*entry))
+					changed.insert(owner);
+			}
+		}
+		return changed;
 	}
 
 	bool PhysicsSystem::State::HasAssetInputChanged(const PhysicsBodyEntry& entry) const
@@ -1071,12 +1148,38 @@ namespace Engine {
 		});
 	}
 
-	std::set<UUID> PhysicsSystem::State::FindWrittenShapeChanges()
+	void PhysicsSystem::State::TakeWorldChanges()
 	{
+		Scene& scene = *Specification.RuntimeScene;
+		if (!scene.TakeWorldChanges(WorldChanges, ChangedTransforms))
+			ChangedTransformsAll = true;
+		// What a paused world's start flushes take waits for the next PreStep; past the scene's own list bound it is
+		// "everything", as an overflowed list is.
+		if (ChangedTransforms.size() > std::max<size_t>(4096, 4 * scene.GetEntityCount()))
+			ChangedTransformsAll = true;
+		if (ChangedTransformsAll)
+			ChangedTransforms.clear();
+	}
+
+	std::set<UUID> PhysicsSystem::State::FindWrittenShapeChanges(bool& written)
+	{
+		written = false;
 		if (ChangedTransformsAll)
 		{
 			Specification.RuntimeScene->AddEntitiesVisited(Bodies.size());
-			return FindShapeChanges(false);
+			const entt::registry& registry = Specification.RuntimeScene->GetRegistry();
+			std::set<UUID> owners;
+			for (const auto& [handle, entry] : Bodies)
+			{
+				const bool changed = std::ranges::any_of(entry.ShapeInputs, [&registry](const PhysicsShapeInput& input)
+				{
+					return Utils::IsShapeInputChanged(registry, input);
+				});
+				written = written || changed;
+				if (changed || HasAssetInputChanged(entry))
+					owners.insert(entry.Owner);
+			}
+			return owners;
 		}
 		RefreshOwnerLists();
 		const entt::registry& registry = Specification.RuntimeScene->GetRegistry();
@@ -1120,6 +1223,7 @@ namespace Engine {
 			});
 			const bool assetChanged = HasAssetInputChanged(entry);
 			assetsCurrent = assetsCurrent && !assetChanged;
+			written = written || changed;
 			if (changed || assetChanged)
 				owners.insert(entry.Owner);
 		}
@@ -1482,17 +1586,158 @@ namespace Engine {
 		OwnerListsStale = true; // M43
 	}
 
-	void PhysicsSystem::State::Rebuild(bool hierarchyChanged, std::set<UUID>& woken)
+	std::vector<std::byte> PhysicsSystem::State::CaptureCompositionInputs(ConstEntity entity) const
 	{
-		ENGINE_PROFILE_SCOPE("PhysicsSystem::Rebuild");
-		ENGINE_PROFILE_SCOPE("PhysicsSystem::Compose");
+		// Decision 3A's inputs, each component's as a tagged section: what the composition, the body settings, a character's
+		// description and a terrain's shape read. A character's GravityFactor, InheritGroundVelocity and RideGround apply in
+		// place (ApplyCharacterSettings); a MeshRenderer counts only where a MeshCollider without a mesh takes its mesh, and a
+		// Terrain only beside a TerrainCollider.
+		std::vector<std::byte> bytes;
+		Utils::AppendInputSection(bytes, PhysicsMarkComponent::RigidBody, entity.TryGetComponent<RigidBodyComponent>(), [&bytes](const RigidBodyComponent& body)
+		{
+			Utils::AppendInputBytes(bytes, body.Type);
+			Utils::AppendInputBytes(bytes, body.Mass);
+			Utils::AppendInputBytes(bytes, body.Friction);
+			Utils::AppendInputBytes(bytes, body.Restitution);
+			Utils::AppendInputBytes(bytes, body.LinearDamping);
+			Utils::AppendInputBytes(bytes, body.AngularDamping);
+			Utils::AppendInputBytes(bytes, body.GravityFactor);
+			Utils::AppendInputBytes(bytes, body.MotionQuality);
+			Utils::AppendInputBytes(bytes, body.AllowSleeping);
+			Utils::AppendInputBytes(bytes, body.LockTranslation);
+			Utils::AppendInputBytes(bytes, body.LockRotation);
+			Utils::AppendInputBytes(bytes, body.Layer);
+			Utils::AppendInputBytes(bytes, body.MaxLinearVelocity);
+			Utils::AppendInputBytes(bytes, body.MaxAngularVelocity);
+			Utils::AppendInputBytes(bytes, body.EnhancedInternalEdgeRemoval);
+			Utils::AppendInputBytes(bytes, body.InitialLinearVelocity);
+			Utils::AppendInputBytes(bytes, body.InitialAngularVelocity);
+		});
+		Utils::AppendInputSection(bytes, PhysicsMarkComponent::BoxCollider, entity.TryGetComponent<BoxColliderComponent>(), [&bytes](const BoxColliderComponent& box)
+		{
+			Utils::AppendInputBytes(bytes, box.HalfExtents);
+			Utils::AppendInputBytes(bytes, box.Offset);
+			Utils::AppendInputBytes(bytes, box.Rotation);
+			Utils::AppendInputBytes(bytes, box.IsTrigger);
+		});
+		Utils::AppendInputSection(bytes, PhysicsMarkComponent::SphereCollider, entity.TryGetComponent<SphereColliderComponent>(),
+			[&bytes](const SphereColliderComponent& sphere)
+		{
+			Utils::AppendInputBytes(bytes, sphere.Radius);
+			Utils::AppendInputBytes(bytes, sphere.Offset);
+			Utils::AppendInputBytes(bytes, sphere.IsTrigger);
+		});
+		Utils::AppendInputSection(bytes, PhysicsMarkComponent::CapsuleCollider, entity.TryGetComponent<CapsuleColliderComponent>(),
+			[&bytes](const CapsuleColliderComponent& capsule)
+		{
+			Utils::AppendInputBytes(bytes, capsule.Radius);
+			Utils::AppendInputBytes(bytes, capsule.HalfHeight);
+			Utils::AppendInputBytes(bytes, capsule.Offset);
+			Utils::AppendInputBytes(bytes, capsule.Rotation);
+			Utils::AppendInputBytes(bytes, capsule.IsTrigger);
+		});
+		const MeshColliderComponent* meshCollider = entity.TryGetComponent<MeshColliderComponent>();
+		Utils::AppendInputSection(bytes, PhysicsMarkComponent::MeshCollider, meshCollider, [&bytes](const MeshColliderComponent& mesh)
+		{
+			Utils::AppendInputBytes(bytes, mesh.Mesh.GetHandle().GetValue());
+			Utils::AppendInputBytes(bytes, mesh.Convex);
+			Utils::AppendInputBytes(bytes, mesh.IsTrigger);
+		});
+		if (meshCollider != nullptr && !meshCollider->Mesh.IsValid())
+		{
+			Utils::AppendInputSection(bytes, PhysicsMarkComponent::MeshRenderer, entity.TryGetComponent<MeshRendererComponent>(),
+				[&bytes](const MeshRendererComponent& renderer)
+			{
+				Utils::AppendInputBytes(bytes, renderer.Mesh.GetHandle().GetValue());
+			});
+		}
+		Utils::AppendInputSection(bytes, PhysicsMarkComponent::CharacterController, entity.TryGetComponent<CharacterControllerComponent>(),
+			[&bytes](const CharacterControllerComponent& character)
+		{
+			Utils::AppendInputBytes(bytes, character.Height);
+			Utils::AppendInputBytes(bytes, character.Radius);
+			Utils::AppendInputBytes(bytes, character.MaxSlopeAngle);
+			Utils::AppendInputBytes(bytes, character.StepHeight);
+			Utils::AppendInputBytes(bytes, character.Mass);
+			Utils::AppendInputBytes(bytes, character.Layer);
+		});
+		const TerrainColliderComponent* terrainCollider = entity.TryGetComponent<TerrainColliderComponent>();
+		Utils::AppendInputSection(bytes, PhysicsMarkComponent::TerrainCollider, terrainCollider, [&bytes](const TerrainColliderComponent& collider)
+		{
+			Utils::AppendInputBytes(bytes, collider.Layer);
+			Utils::AppendInputBytes(bytes, collider.Friction);
+			Utils::AppendInputBytes(bytes, collider.Restitution);
+		});
+		if (terrainCollider != nullptr)
+		{
+			Utils::AppendInputSection(bytes, PhysicsMarkComponent::Terrain, entity.TryGetComponent<TerrainComponent>(), [&bytes](const TerrainComponent& terrain)
+			{
+				Utils::AppendInputBytes(bytes, terrain.Heightfield.GetHandle().GetValue());
+				Utils::AppendInputBytes(bytes, terrain.Size);
+				Utils::AppendInputBytes(bytes, terrain.HeightScale);
+				Utils::AppendInputBytes(bytes, terrain.SplatMap.GetHandle().GetValue());
+				Utils::AppendInputBytes(bytes, terrain.SplatMap2.GetHandle().GetValue());
+				Utils::AppendInputBytes(bytes, static_cast<uint64_t>(terrain.Layers.size()));
+				for (const TerrainLayer& layer : terrain.Layers)
+					Utils::AppendInputBytes(bytes, layer.Surface);
+			});
+		}
+		Utils::AppendInputSection(bytes, PhysicsMarkComponent::MassProperties, entity.TryGetComponent<MassPropertiesComponent>(),
+			[&bytes](const MassPropertiesComponent& mass)
+		{
+			Utils::AppendInputBytes(bytes, mass.CenterOfMassOffset);
+			Utils::AppendInputBytes(bytes, mass.InertiaScale);
+		});
+		return bytes;
+	}
+
+	void PhysicsSystem::State::ApplyCharacterSettings(ConstEntity owner)
+	{
+		const auto character = Characters.find(owner.GetUUID());
+		const CharacterControllerComponent* component = owner.TryGetComponent<CharacterControllerComponent>();
+		if (character == Characters.end() || component == nullptr)
+			return;
+		character->second.GravityFactor = component->GravityFactor;
+		character->second.Description.InheritGroundVelocity = component->InheritGroundVelocity;
+		character->second.Controller->SetInheritGroundVelocity(component->InheritGroundVelocity);
+		// M55: RideGround switches in place too.
+		character->second.Description.RideGround = component->RideGround;
+		character->second.Controller->SetRideGround(component->RideGround);
+	}
+
+	bool PhysicsSystem::State::HoldsComposedEntity(ConstEntity root) const
+	{
+		const Scene& scene = *Specification.RuntimeScene;
+		std::vector<ConstEntity> pending{ root };
+		while (!pending.empty())
+		{
+			const ConstEntity entity = pending.back();
+			pending.pop_back();
+			if (entity.HasComponent<RigidBodyComponent>() || entity.HasComponent<CharacterControllerComponent>() || entity.HasComponent<BoxColliderComponent>()
+				|| entity.HasComponent<SphereColliderComponent>() || entity.HasComponent<CapsuleColliderComponent>()
+				|| entity.HasComponent<MeshColliderComponent>() || entity.HasComponent<TerrainColliderComponent>() || ComposedInputs.contains(entity.GetUUID()))
+				return true;
+			for (const UUID child : entity.GetComponent<RelationshipComponent>().Children)
+				pending.push_back(scene.FindEntityByID(child));
+		}
+		return false;
+	}
+
+	void PhysicsSystem::State::ApplyComposition(PhysicsComposition composition, const PhysicsCompositionWork& work, bool whole, std::set<UUID>& woken)
+	{
 		Scene& scene = *Specification.RuntimeScene;
-		const PhysicsComposition composition = ComposePhysicsBodies(scene, Layers, Specification.Limits.MaxBodies);
+		// Whole: every plan and body. Units: their entities' (decision 3B), and the owners the shape-change finders name.
+		const auto inWork = [&work, whole](UUID entity)
+		{
+			return whole || work.Entities.contains(entity);
+		};
 		// Each entity refused by the body limit gets its diagnostic (recorded and heard by the listener), but only the first
 		// is logged: a scene far over the limit would log thousands of identical lines.
 		bool loggedBodyLimit = false;
 		for (const PhysicsDiagnostic& diagnostic : composition.Diagnostics)
 		{
+			if (!inWork(diagnostic.Entity))
+				continue;
 			const bool isBodyLimit = diagnostic.Code == PhysicsLimitExceededCode && diagnostic.Subject == "bodies";
 			RaiseDiagnostic(diagnostic, isBodyLimit && loggedBodyLimit);
 			loggedBodyLimit = loggedBodyLimit || isBodyLimit;
@@ -1501,22 +1746,37 @@ namespace Engine {
 		std::set<std::pair<UUID, PhysicsBodyOrigin>> wanted;
 		for (const PhysicsBodyPlan& plan : composition.Bodies)
 		{
-			if (plan.IsCreatable)
+			if (plan.IsCreatable && inWork(plan.Owner))
 				wanted.emplace(plan.Owner, plan.Origin);
 		}
 
 		// Removals first, so their slots are free: bodies and characters no creatable plan wants any more, except those of
 		// entities pending destruction or disabled, which keep theirs until FlushDestroyed (§5.7 step 8).
 		std::vector<std::pair<UUID, PhysicsBodyOrigin>> stale;
-		for (const auto& [key, handle] : BodiesByOwner)
+		const auto collectStale = [this, &wanted, &stale](UUID owner, PhysicsBodyOrigin origin)
 		{
-			if (!wanted.contains(key) && IsPresent(key.first))
-				stale.push_back(key);
+			if (!wanted.contains({ owner, origin }) && IsPresent(owner))
+				stale.emplace_back(owner, origin);
+		};
+		if (whole)
+		{
+			for (const auto& [key, handle] : BodiesByOwner)
+				collectStale(key.first, key.second);
+			for (const auto& [owner, entry] : Characters)
+				collectStale(owner, PhysicsBodyOrigin::Character);
 		}
-		for (const auto& [owner, entry] : Characters)
+		else
 		{
-			if (!wanted.contains({ owner, PhysicsBodyOrigin::Character }) && IsPresent(owner))
-				stale.emplace_back(owner, PhysicsBodyOrigin::Character);
+			for (const UUID entity : work.Entities)
+			{
+				for (const PhysicsBodyOrigin origin : Utils::BodyOrigins)
+				{
+					if (BodiesByOwner.contains({ entity, origin }))
+						collectStale(entity, origin);
+				}
+				if (Characters.contains(entity))
+					collectStale(entity, PhysicsBodyOrigin::Character);
+			}
 		}
 		std::sort(stale.begin(), stale.end());
 		for (const auto& [owner, origin] : stale)
@@ -1527,10 +1787,16 @@ namespace Engine {
 				RemoveBody(entry->Handle.GetValue(), woken);
 		}
 
-		const std::set<UUID> shapeChanges = FindShapeChanges(hierarchyChanged);
+		const std::set<UUID> shapeChanges = whole ? FindShapeChanges(nullptr) : work.ShapeChanges;
+		const auto isDirty = [&work](UUID entity)
+		{
+			return work.Dirty.contains(entity);
+		};
+		// The plans this composition refused itself (a creation, re-creation or reshape), which the Debug check names.
+		std::set<std::pair<UUID, PhysicsBodyOrigin>> refused;
 		for (const PhysicsBodyPlan& plan : composition.Bodies)
 		{
-			if (!plan.IsCreatable)
+			if (!plan.IsCreatable || (!inWork(plan.Owner) && !shapeChanges.contains(plan.Owner)))
 				continue;
 			const ConstEntity owner = scene.FindEntityByID(plan.Owner);
 
@@ -1539,16 +1805,12 @@ namespace Engine {
 				const auto existing = Characters.find(plan.Owner);
 				if (existing == Characters.end())
 				{
-					static_cast<void>(CreateCharacter(plan, std::nullopt));
+					if (!CreateCharacter(plan, std::nullopt))
+						refused.emplace(plan.Owner, plan.Origin);
 					continue;
 				}
+				ApplyCharacterSettings(owner);
 				const CharacterControllerComponent& component = owner.GetComponent<CharacterControllerComponent>();
-				existing->second.GravityFactor = component.GravityFactor;
-				existing->second.Description.InheritGroundVelocity = component.InheritGroundVelocity;
-				existing->second.Controller->SetInheritGroundVelocity(component.InheritGroundVelocity);
-				// M55: RideGround switches in place too.
-				existing->second.Description.RideGround = component.RideGround;
-				existing->second.Controller->SetRideGround(component.RideGround);
 				CharacterControllerDescription wantedDescription = existing->second.Description;
 				wantedDescription.Height = component.Height;
 				wantedDescription.Radius = component.Radius;
@@ -1561,14 +1823,16 @@ namespace Engine {
 					continue;
 				const glm::vec3 velocity = existing->second.Controller->GetVelocity();
 				RemoveCharacter(plan.Owner, woken);
-				static_cast<void>(CreateCharacter(plan, velocity));
+				if (!CreateCharacter(plan, velocity))
+					refused.emplace(plan.Owner, plan.Origin);
 				continue;
 			}
 
 			PhysicsBodyEntry* existing = FindOwnedBody(plan.Owner, plan.Origin);
 			if (existing == nullptr)
 			{
-				static_cast<void>(CreateBody(plan, std::nullopt));
+				if (!CreateBody(plan, std::nullopt))
+					refused.emplace(plan.Owner, plan.Origin);
 				continue;
 			}
 
@@ -1580,26 +1844,383 @@ namespace Engine {
 				const uint32_t handle = existing->Handle.GetValue();
 				const auto velocities = std::make_pair(World->GetLinearVelocity(existing->Handle), World->GetAngularVelocity(existing->Handle));
 				RemoveBody(handle, woken);
-				static_cast<void>(CreateBody(plan, velocities));
+				if (!CreateBody(plan, velocities))
+					refused.emplace(plan.Owner, plan.Origin);
 				continue;
 			}
 
-			const bool touched = shapeChanges.contains(plan.Owner) || ChangedEntities.contains(plan.Owner)
-				|| std::any_of(plan.Colliders.begin(), plan.Colliders.end(), [this](const PhysicsColliderPlan& collider)
+			const bool touched = shapeChanges.contains(plan.Owner) || isDirty(plan.Owner)
+				|| std::any_of(plan.Colliders.begin(), plan.Colliders.end(), [&isDirty](const PhysicsColliderPlan& collider)
 			{
-				return ChangedEntities.contains(collider.Entity);
+				return isDirty(collider.Entity);
 			}) || !Utils::SameColliders(plan.Colliders, existing->Plan.Colliders);
-			if (touched)
-				static_cast<void>(ReplaceShape(*existing, plan, woken));
+			if (touched && !ReplaceShape(*existing, plan, woken))
+				refused.emplace(plan.Owner, plan.Origin);
 		}
 		MeshShapes.Prune();
 
+		// M65: the refusals kept (decision 3B): every creatable plan without its body after a whole composition; after one by
+		// units, which runs only while none was kept, those it refused.
+		if (whole)
+		{
+			RefusedPlans.clear();
+			for (const PhysicsBodyPlan& plan : composition.Bodies)
+			{
+				const bool made = plan.Origin == PhysicsBodyOrigin::Character ? Characters.contains(plan.Owner)
+																			  : BodiesByOwner.contains({ plan.Owner, plan.Origin });
+				if (plan.IsCreatable && !made)
+					RefusedPlans.emplace(plan.Owner, plan.Origin);
+			}
+		}
+		else
+		{
+			RefusedPlans = refused;
+		}
+
+		// The inputs the composition read, recorded for the marks to come (decision 3A).
+		const auto recordInputs = [this, &scene](UUID id)
+		{
+			const ConstEntity entity = std::as_const(scene).FindEntityByID(id);
+			std::vector<std::byte> inputs = entity.IsValid() ? CaptureCompositionInputs(entity) : std::vector<std::byte>{};
+			if (inputs.empty())
+				ComposedInputs.erase(id);
+			else
+				ComposedInputs.insert_or_assign(id, std::move(inputs));
+		};
+		if (whole)
+		{
+			ComposedInputs.clear();
+			for (const UUID id : scene.GetCanonicalOrder())
+				recordInputs(id);
+		}
+		else
+		{
+			for (const UUID id : work.Entities)
+				recordInputs(id);
+		}
+
 		// M37: the joints after every body of the pass, over this composition (PhysicsSystemJoints.cpp); M44: then the vehicles
-		// (PhysicsSystemVehicles.cpp); M49: then every Foliage's bodies, after every composed body (PhysicsSystemFoliage.cpp).
-		SynchronizeJointsAfterRebuild(composition);
+		// (PhysicsSystemVehicles.cpp); M49: then, after a whole composition, every Foliage's bodies, after every composed body
+		// (PhysicsSystemFoliage.cpp; M65: after one by units, the callers' synchronization that follows visits them).
+		SynchronizeJointsAfterRebuild(std::move(composition));
 		SynchronizeVehiclesAfterRebuild();
-		SynchronizeFoliage(true, false, woken);
+		if (whole)
+			SynchronizeFoliage(true, false, woken);
+#if defined(ENGINE_DEBUG)
+		if (!whole)
+			VerifyComposition(refused);
+#endif
 	}
+
+	void PhysicsSystem::State::ComposeWhole(const PhysicsCompositionWork& work, std::set<UUID>& woken)
+	{
+		ENGINE_PROFILE_SCOPE("PhysicsSystem::Compose");
+		PhysicsComposition composition = ComposePhysicsBodies(*Specification.RuntimeScene, Layers, Specification.Limits.MaxBodies);
+		++CompositionStats.Compositions;
+		++CompositionStats.WholeCompositions;
+		CompositionStats.LastUnits = 0;
+		CompositionStats.LastComposition = work.Cause;
+		ApplyComposition(std::move(composition), work, true, woken);
+	}
+
+	bool PhysicsSystem::State::ComposeUnits(PhysicsCompositionWork& work, std::set<UUID>& woken)
+	{
+		ENGINE_PROFILE_SCOPE("PhysicsSystem::ComposeUnits");
+		std::optional<PhysicsComposition> composition = ComposePhysicsBodies(*Specification.RuntimeScene, Layers, Composition, work.Roots, work.Entities,
+			Specification.Limits.MaxBodies);
+		if (!composition.has_value())
+			return false;
+		// The shape-change finders' owners (decision 3B's unit 3): the bodies baking a written transform or a changed asset
+		// version anywhere, as the whole pass finds them, and the units' own bodies, their inputs captured again (a reparent).
+		bool written = false;
+		work.ShapeChanges = FindWrittenShapeChanges(written);
+		work.ShapeChanges.merge(FindShapeChanges(&work.Entities));
+		++CompositionStats.Compositions;
+		CompositionStats.LastUnits = static_cast<uint32_t>(work.Roots.size());
+		CompositionStats.LastComposition = work.Cause;
+		ApplyComposition(std::move(*composition), work, false, woken);
+		return true;
+	}
+
+	bool PhysicsSystem::State::ComposeChanges(std::set<UUID>& woken)
+	{
+		Scene& scene = *Specification.RuntimeScene;
+		std::vector<StructureChange> changes;
+		const bool listed = scene.TakeStructureChanges(StructureChanges, changes);
+		const std::vector<PhysicsMark> marks = std::exchange(Marks, {});
+		MarkedEntities.clear();
+		TogglesPending = false;
+		if (listed && changes.empty() && marks.empty())
+			return false;
+		// The joints and vehicles follow the structure whether or not the bodies compose (a wheel or a joint entity disabled,
+		// enabled, moved or made): their plans are composed again at the synchronization that follows, as every structure
+		// change's whole pass made them before.
+		if (!listed || !changes.empty())
+		{
+			JointPlansStale = true;
+			JointsChanged = true;
+			VehiclePlansStale = true;
+			VehiclesChanged = true;
+		}
+
+		PhysicsCompositionWork work;
+		std::vector<UUID> seeds;
+		const auto noteCause = [this, &work](PhysicsCompositionCause cause, UUID entity, std::string_view component)
+		{
+			if (work.Cause.Cause == PhysicsCompositionCause::None)
+				work.Cause = PhysicsCompositionEvent{ .Tick = CurrentTick, .Cause = cause, .Entity = entity, .Component = std::string(component) };
+		};
+		// The kept plans that gather each entity's colliders into another owner's body (built when a change needs them).
+		std::unordered_map<UUID, std::vector<UUID>> gatheringOwners;
+		bool gatheringIndexed = false;
+		const auto findGatheringOwners = [this, &gatheringOwners, &gatheringIndexed](UUID entity) -> const std::vector<UUID>*
+		{
+			if (!gatheringIndexed)
+			{
+				gatheringIndexed = true;
+				for (const PhysicsBodyPlan& plan : Composition.Bodies)
+				{
+					for (const PhysicsColliderPlan& collider : plan.Colliders)
+					{
+						if (collider.Entity != plan.Owner)
+							gatheringOwners[collider.Entity].push_back(plan.Owner);
+					}
+				}
+			}
+			const auto found = gatheringOwners.find(entity);
+			return found != gatheringOwners.end() ? &found->second : nullptr;
+		};
+
+		// Destroyed entities first: their recorded inputs go (an id placed again, an island's derived ids, compares as new),
+		// and the owners whose bodies gathered their colliders compose again.
+		UUID firstDestroyed{};
+		for (const StructureChange& change : changes)
+		{
+			if (change.Kind != StructureChangeKind::Destroyed)
+				continue;
+			ComposedInputs.erase(change.Entity);
+			if (!firstDestroyed.IsValid())
+				firstDestroyed = change.Entity;
+			if (const std::vector<UUID>* owners = findGatheringOwners(change.Entity))
+			{
+				for (const UUID owner : *owners)
+				{
+					if (scene.FindEntityByID(owner).IsValid())
+					{
+						seeds.push_back(owner);
+						noteCause(PhysicsCompositionCause::Destroyed, change.Entity, {});
+					}
+				}
+			}
+		}
+
+		// The marks, each entity once in the order they came: one whose composition inputs hold their bits is passed by
+		// (decision 3A), its controller's in-place settings applied.
+		for (const PhysicsMark& mark : marks)
+		{
+			const ConstEntity entity = std::as_const(scene).FindEntityByID(mark.Entity);
+			if (!entity.IsValid())
+				continue;
+			const std::string_view component = Utils::MarkComponentNames[std::to_underlying(mark.Component)];
+			const std::vector<std::byte> inputs = CaptureCompositionInputs(entity);
+			const auto recorded = ComposedInputs.find(mark.Entity);
+			if (recorded != ComposedInputs.end() ? recorded->second == inputs : inputs.empty())
+			{
+				++CompositionStats.WritesIgnored;
+				CompositionStats.LastIgnored = PhysicsCompositionEvent{ .Tick = CurrentTick, .Cause = mark.Cause, .Entity = mark.Entity, .Component = std::string(component) };
+				if (IsPresent(mark.Entity))
+					ApplyCharacterSettings(entity);
+				continue;
+			}
+			work.Dirty.insert(mark.Entity);
+			seeds.push_back(mark.Entity);
+			noteCause(mark.Cause, mark.Entity, component);
+		}
+
+		// The moves (the moved subtree, and the former owners of its colliders: a reparent between two compounds) and the
+		// toggles whose subtree's effective state differs from the last composition's.
+		std::vector<std::pair<UUID, bool>> toggles; // the entity, and whether it held DisabledTag at the last look
+		std::unordered_map<UUID, bool> heldTag;
+		for (const StructureChange& change : changes)
+		{
+			if (change.Kind == StructureChangeKind::Enabled || change.Kind == StructureChangeKind::Disabled)
+			{
+				if (heldTag.emplace(change.Entity, change.Kind == StructureChangeKind::Enabled).second)
+					toggles.emplace_back(change.Entity, change.Kind == StructureChangeKind::Enabled);
+				continue;
+			}
+			if (change.Kind != StructureChangeKind::Moved)
+				continue;
+			const ConstEntity moved = std::as_const(scene).FindEntityByID(change.Entity);
+			if (!moved.IsValid() || !HoldsComposedEntity(moved))
+				continue;
+			seeds.push_back(change.Entity);
+			noteCause(PhysicsCompositionCause::Moved, change.Entity, {});
+			std::vector<ConstEntity> pending{ moved };
+			while (!pending.empty())
+			{
+				const ConstEntity entity = pending.back();
+				pending.pop_back();
+				if (const std::vector<UUID>* owners = findGatheringOwners(entity.GetUUID()))
+				{
+					for (const UUID owner : *owners)
+					{
+						if (scene.FindEntityByID(owner).IsValid())
+							seeds.push_back(owner);
+					}
+				}
+				for (const UUID child : entity.GetComponent<RelationshipComponent>().Children)
+					pending.push_back(std::as_const(scene).FindEntityByID(child));
+			}
+		}
+		for (const auto& [id, hadTag] : toggles)
+		{
+			const ConstEntity entity = std::as_const(scene).FindEntityByID(id);
+			if (!entity.IsValid() || entity.HasComponent<DisabledTag>() == hadTag)
+				continue;
+			// Its effective state at the last look: its own tag then, or an ancestor's (an ancestor that toggled too, as it was).
+			bool disabledBefore = hadTag;
+			for (ConstEntity ancestor = entity.GetParent(); !disabledBefore && ancestor.IsValid(); ancestor = ancestor.GetParent())
+			{
+				const auto held = heldTag.find(ancestor.GetUUID());
+				disabledBefore = held != heldTag.end() ? held->second : ancestor.HasComponent<DisabledTag>();
+			}
+			if (disabledBefore == entity.HasComponent<HierarchyDisabledTag>() || !HoldsComposedEntity(entity))
+				continue;
+			seeds.push_back(id);
+			noteCause(hadTag ? PhysicsCompositionCause::Enabled : PhysicsCompositionCause::Disabled, id, "Active");
+		}
+
+		const bool refusalKept = !RefusedPlans.empty() || std::ranges::any_of(Foliage, [](const auto& foliage)
+		{
+			return foliage.second.RefusedCells != 0;
+		});
+		const bool pruned = firstDestroyed.IsValid();
+		if (listed && seeds.empty())
+		{
+			if (!pruned)
+				return false;
+			// Only plans and diagnostics of entities gone from the scene: they are dropped (their bodies went at
+			// FlushDestroyed), and the joints and vehicles follow, as a whole pass would; nothing is composed. A kept refusal,
+			// which may fit now, composes the whole scene.
+			std::unordered_set<UUID> none;
+			if (!refusalKept)
+			{
+				if (std::optional<PhysicsComposition> remaining = ComposePhysicsBodies(scene, Layers, Composition, {}, none, Specification.Limits.MaxBodies))
+				{
+					SynchronizeJointsAfterRebuild(std::move(*remaining));
+					SynchronizeVehiclesAfterRebuild();
+					return false;
+				}
+			}
+			noteCause(PhysicsCompositionCause::Destroyed, firstDestroyed, {});
+		}
+
+		ENGINE_PROFILE_SCOPE("PhysicsSystem::Rebuild");
+		if (!listed)
+			work.Cause = PhysicsCompositionEvent{ .Tick = CurrentTick, .Cause = PhysicsCompositionCause::Everything };
+		if (listed && !refusalKept)
+		{
+			// Each seed widened to its topmost ancestor that holds a RigidBody, a CharacterController or a solid collider (whose
+			// plan gathers descendants or carries them state), none kept below another.
+			std::set<UUID> widened;
+			for (const UUID seed : seeds)
+			{
+				ConstEntity root = std::as_const(scene).FindEntityByID(seed);
+				for (ConstEntity ancestor = root; ancestor.IsValid(); ancestor = ancestor.GetParent())
+				{
+					if (Utils::MakesBodies(ancestor))
+						root = ancestor;
+				}
+				widened.insert(root.GetUUID());
+			}
+			for (const UUID root : widened)
+			{
+				bool below = false;
+				for (ConstEntity ancestor = std::as_const(scene).FindEntityByID(root).GetParent(); !below && ancestor.IsValid(); ancestor = ancestor.GetParent())
+					below = widened.contains(ancestor.GetUUID());
+				if (!below)
+					work.Roots.push_back(root);
+			}
+			if (ComposeUnits(work, woken))
+				return true;
+		}
+		ComposeWhole(work, woken);
+		return true;
+	}
+
+#if defined(ENGINE_DEBUG)
+	void PhysicsSystem::State::VerifyComposition(const std::set<std::pair<UUID, PhysicsBodyOrigin>>& refused) const
+	{
+		// M65's Debug full-composition check (decision 3B), as M43's VerifyWorldMatrices: the spliced plans and diagnostics equal
+		// a whole composition's, and every body and character is what its plan wants. Pure: no asset loads, no shape cache.
+		const Scene& scene = *Specification.RuntimeScene;
+		const PhysicsComposition whole = ComposePhysicsBodies(scene, Layers, Specification.Limits.MaxBodies);
+		const auto mismatch = std::ranges::mismatch(whole.Bodies, Composition.Bodies, Utils::SamePlan);
+		ENGINE_CORE_VERIFY(mismatch.in1 == whole.Bodies.end() && mismatch.in2 == Composition.Bodies.end(),
+			"PhysicsSystem: the incremental composition differs from a whole one at the plan of {} in scene '{}': a component the "
+			"composition reads changed past its marks (write it through Entity::Patch or the registry's patch)",
+			mismatch.in1 != whole.Bodies.end() ? mismatch.in1->Owner : mismatch.in2->Owner, scene.GetName());
+		// The diagnostics as a multiset, without their messages (which name entities, and a rename is no input) and without
+		// PHYSICS_NONUNIFORM_SCALE (a world scale, which a transform write changes without composing: it follows each unit's
+		// composition, the W65.1 record).
+		const auto diagnosticKey = [](const PhysicsDiagnostic& diagnostic)
+		{
+			return std::tie(diagnostic.Entity, diagnostic.Code, diagnostic.Subject, diagnostic.Severity, diagnostic.Component, diagnostic.Field);
+		};
+		const auto compared = [&diagnosticKey](const std::vector<PhysicsDiagnostic>& diagnostics)
+		{
+			std::vector<PhysicsDiagnostic> kept;
+			std::ranges::copy_if(diagnostics, std::back_inserter(kept), [](const PhysicsDiagnostic& diagnostic)
+			{
+				return diagnostic.Code != PhysicsNonuniformScaleCode;
+			});
+			std::ranges::sort(kept, [&diagnosticKey](const PhysicsDiagnostic& a, const PhysicsDiagnostic& b)
+			{
+				return diagnosticKey(a) < diagnosticKey(b);
+			});
+			return kept;
+		};
+		const std::vector<PhysicsDiagnostic> expected = compared(whole.Diagnostics);
+		const std::vector<PhysicsDiagnostic> spliced = compared(Composition.Diagnostics);
+		const auto differs = std::ranges::mismatch(expected, spliced, [&diagnosticKey](const PhysicsDiagnostic& a, const PhysicsDiagnostic& b)
+		{
+			return diagnosticKey(a) == diagnosticKey(b);
+		});
+		ENGINE_CORE_VERIFY(differs.in1 == expected.end() && differs.in2 == spliced.end(),
+			"PhysicsSystem: the incremental composition's diagnostics differ from a whole one's at {} on {} in scene '{}'",
+			differs.in1 != expected.end() ? differs.in1->Code : differs.in2->Code,
+			differs.in1 != expected.end() ? differs.in1->Entity : differs.in2->Entity, scene.GetName());
+
+		std::set<std::pair<UUID, PhysicsBodyOrigin>> wanted;
+		for (const PhysicsBodyPlan& plan : whole.Bodies)
+		{
+			if (!plan.IsCreatable)
+				continue;
+			wanted.emplace(plan.Owner, plan.Origin);
+			if (refused.contains({ plan.Owner, plan.Origin }))
+				continue;
+			if (plan.Origin == PhysicsBodyOrigin::Character)
+			{
+				ENGINE_CORE_VERIFY(Characters.contains(plan.Owner), "PhysicsSystem: the character of {} is missing after an incremental composition", plan.Owner);
+				continue;
+			}
+			const PhysicsBodyEntry* entry = FindOwnedBody(plan.Owner, plan.Origin);
+			ENGINE_CORE_VERIFY(entry != nullptr && Utils::SamePlan(entry->Plan, plan),
+				"PhysicsSystem: the {} body of {} is not its plan's after an incremental composition", PhysicsBodyOriginToString(plan.Origin), plan.Owner);
+		}
+		for (const auto& [key, handle] : BodiesByOwner)
+		{
+			ENGINE_CORE_VERIFY(wanted.contains(key) || !IsPresent(key.first), "PhysicsSystem: the {} body of {} has no plan after an incremental composition",
+				PhysicsBodyOriginToString(key.second), key.first);
+		}
+		for (const auto& [owner, entry] : Characters)
+		{
+			ENGINE_CORE_VERIFY(wanted.contains({ owner, PhysicsBodyOrigin::Character }) || !IsPresent(owner),
+				"PhysicsSystem: the character of {} has no plan after an incremental composition", owner);
+		}
+	}
+#endif
 
 	void PhysicsSystem::State::RefreshShapes(const std::set<UUID>& owners, std::set<UUID>& woken)
 	{
@@ -1611,7 +2232,9 @@ namespace Engine {
 				if (entry == nullptr || !IsPresent(owner))
 					continue;
 				const PhysicsBodyPlan plan = entry->Plan;
-				static_cast<void>(ReplaceShape(*entry, plan, woken));
+				// M65: a refused reshape removes the body, a refusal the next composition retries (whole while it is kept).
+				if (!ReplaceShape(*entry, plan, woken))
+					RefusedPlans.emplace(owner, origin);
 			}
 		}
 		MeshShapes.Prune();
@@ -1631,6 +2254,7 @@ namespace Engine {
 		{
 			state.DisconnectSignals();
 			state.Specification.RuntimeScene->CloseWorldChangeList(state.WorldChanges);
+			state.Specification.RuntimeScene->CloseStructureChangeList(state.StructureChanges);
 		}
 		// Characters first (their inner bodies live in the world), then (M44) the vehicles and (M37) the joints, then (M49) the
 		// foliage bodies and the bodies, then the world; no events.
@@ -1680,15 +2304,22 @@ namespace Engine {
 		// §9.3 in integers: max(1, ceil(60 / FixedHz)).
 		state.CollisionSteps = std::max<uint32_t>(1, (60 + specification.FixedHz - 1) / specification.FixedHz);
 		state.ConnectSignals();
-		// M43: the world matrices changed from here on (the bodies are placed from the current ones below).
+		// M43: the world matrices changed from here on (the bodies are placed from the current ones below). M65: and the
+		// structure changes, which the setup's whole composition covers until now.
 		state.WorldChanges = specification.RuntimeScene->OpenWorldChangeList();
+		state.StructureChanges = specification.RuntimeScene->OpenStructureChangeList();
 
 		// §5.6: every body and character in canonical order, so queries and physics.bodyInfo work at tick 0.
 		std::set<UUID> woken;
-		state.Rebuild(true, woken);
-		state.RecordHierarchy();
-		state.ComponentsChanged = false;
-		state.ChangedEntities.clear();
+		{
+			ENGINE_PROFILE_SCOPE("PhysicsSystem::Rebuild");
+			state.ComposeWhole(PhysicsCompositionWork{ .Cause = PhysicsCompositionEvent{ .Cause = PhysicsCompositionCause::Setup } }, woken);
+		}
+		state.Marks.clear();
+		state.MarkedEntities.clear();
+		state.TogglesPending = false;
+		std::vector<StructureChange> setupChanges;
+		static_cast<void>(specification.RuntimeScene->TakeStructureChanges(state.StructureChanges, setupChanges));
 		state.FlushCandidates.clear();
 		state.DirtySurfaces.clear();              // every created body sent its surfaces
 		state.PendingListenerDiagnostics.clear(); // no listener yet: GetDiagnostics holds them
@@ -1704,18 +2335,24 @@ namespace Engine {
 		const auto deltaTime = static_cast<float>(step.FixedDelta);
 		std::set<UUID> woken;
 
-		// M43: the transforms changed since the last PreStep (the world-change list, Scene::TakeWorldChanges).
-		state.ChangedTransforms.clear();
-		state.ChangedTransformsAll = !scene.TakeWorldChanges(state.WorldChanges, state.ChangedTransforms);
+		state.CurrentTick = step.Tick;
+		// M43: the transforms changed since the last PreStep (the world-change list, Scene::TakeWorldChanges; M65: with what a
+		// start flush's composition took since).
+		state.TakeWorldChanges();
 
-		// 1-2. Rebuilds, and the partners of destroyed bodies woken so the step reports what still touches.
-		const bool hierarchyChanged = state.HasHierarchyChanged();
-		if (state.ComponentsChanged || hierarchyChanged)
-			state.Rebuild(hierarchyChanged, woken);
-		else if (const std::set<UUID> changed = state.FindWrittenShapeChanges(); !changed.empty())
-			state.RefreshShapes(changed, woken);
-		state.ComponentsChanged = false;
-		state.ChangedEntities.clear();
+		// 1-2. Rebuilds (M65: the composition of what changed, decision 3B), and the partners of destroyed bodies woken so the
+		// step reports what still touches.
+		if (!state.ComposeChanges(woken))
+		{
+			bool written = false;
+			if (const std::set<UUID> changed = state.FindWrittenShapeChanges(written); !changed.empty())
+			{
+				state.RefreshShapes(changed, woken);
+				// M65: a reshape an asset version alone caused is counted apart (decision 3A).
+				if (!written)
+					++state.CompositionStats.AssetCompositions;
+			}
+		}
 		// M36: the collider surfaces written since the last PreStep (PhysicsSystemSurfaces.cpp).
 		state.RefreshSurfaces();
 		// M37: the joints, when a joint component changed or a body was created or removed (a rebuild did it already); M44: then
@@ -1906,6 +2543,9 @@ namespace Engine {
 				state.EligibleDormantContacts.insert(contact);
 		}
 
+		// M65: the transforms this PreStep read are spent.
+		state.ChangedTransforms.clear();
+		state.ChangedTransformsAll = false;
 		state.DeliverPendingDiagnostics();
 	}
 
@@ -1913,14 +2553,18 @@ namespace Engine {
 	{
 		State& state = *m_State;
 		ENGINE_CORE_ASSERT(!state.Dispatching, "PhysicsSystem::SynchronizeBodies was called from a physics listener callback");
-		if (!state.ComponentsChanged && !state.JointsChanged && !state.VehiclesChanged && !state.FoliageChanged)
+		const bool marked = !state.Marks.empty() || state.TogglesPending;
+		if (!marked && !state.JointsChanged && !state.VehiclesChanged && !state.FoliageChanged)
 			return;
-		// PreStep's items 1 and 2: a hierarchy change seen here is consumed with the rebuild, as PreStep consumes it.
+		// PreStep's items 1 and 2 when a component or an entity's active state changed: the structure changes seen here are
+		// composed with them, as PreStep composes them, and the transforms written since are read for the shapes, as the
+		// next PreStep reads them again.
 		std::set<UUID> woken;
-		if (state.ComponentsChanged)
-			state.Rebuild(state.HasHierarchyChanged(), woken);
-		state.ComponentsChanged = false;
-		state.ChangedEntities.clear();
+		if (marked)
+		{
+			state.TakeWorldChanges();
+			static_cast<void>(state.ComposeChanges(woken));
+		}
 		// M37: a joint change alone is synchronized here too (a rebuild did it already); M44: and a vehicle change; M49: and a
 		// Foliage change.
 		state.SynchronizeJoints();
@@ -2753,6 +3397,7 @@ namespace Engine {
 
 		PhysicsBodyReport report;
 		report.Owner = entry != nullptr ? entry->Owner : character->Owner;
+		report.Handle = entry != nullptr ? entry->Handle : character->Controller->GetInnerBody();
 		if (entry != nullptr)
 		{
 			report.Origin = entry->Origin;
@@ -2815,6 +3460,11 @@ namespace Engine {
 	std::span<const PhysicsDiagnostic> PhysicsSystem::GetDiagnostics() const
 	{
 		return m_State->Diagnostics;
+	}
+
+	const PhysicsCompositionStats& PhysicsSystem::GetCompositionStats() const
+	{
+		return m_State->CompositionStats;
 	}
 
 	PhysicsSystemStats PhysicsSystem::GetStats() const
@@ -2904,6 +3554,26 @@ namespace Engine {
 			.High = selfIsLow ? event.Other : selfBody,
 			.Type = event.Type,
 			.Collider = event.IsColliderEvent() ? event.Self : UUID() };
+	}
+
+	std::string_view PhysicsCompositionCauseToString(PhysicsCompositionCause cause)
+	{
+		switch (cause)
+		{
+			case PhysicsCompositionCause::None:       return "None";
+			case PhysicsCompositionCause::Setup:      return "Setup";
+			case PhysicsCompositionCause::Written:    return "Written";
+			case PhysicsCompositionCause::Added:      return "Added";
+			case PhysicsCompositionCause::Removed:    return "Removed";
+			case PhysicsCompositionCause::Enabled:    return "Enabled";
+			case PhysicsCompositionCause::Disabled:   return "Disabled";
+			case PhysicsCompositionCause::Moved:      return "Moved";
+			case PhysicsCompositionCause::Destroyed:  return "Destroyed";
+			case PhysicsCompositionCause::Everything: return "Everything";
+		}
+
+		ENGINE_CORE_ASSERT(false, "Unknown PhysicsCompositionCause {}", std::to_underlying(cause));
+		return "Unknown";
 	}
 
 	std::string_view PhysicsEventTypeToString(PhysicsEventType type)

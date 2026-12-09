@@ -32,7 +32,10 @@
 //   - PreStep (step 5, right after TransformSystem::Update, so world matrices hold every Transform write made earlier in
 //     the tick), in canonical order of the owners:
 //       1. Rebuilds (§9.2: EnTT signals and the scene's structure mark owners dirty; bodies are created in canonical order,
-//          so component order never matters). A body or character is created, rebuilt or removed when, since the last
+//          so component order never matters; M65, Docs/Decisions/0087-m65-island-streaming.md decisions 3A and 3B: a mark
+//          whose entity's composition inputs hold their bits, and a toggle whose subtree's effective state is as it was,
+//          compose nothing, and what does compose is composed by units, the subtrees it can alter, unless the whole scene
+//          must be: §9.2 "Marks and units"). A body or character is created, rebuilt or removed when, since the last
 //          PreStep: its owner's RigidBody or CharacterController changed, was added or removed; one of its colliders (its
 //          own or a gathered one) changed, was added or removed; the hierarchy changed above or below a collider (a
 //          reparent moves colliders into or out of a compound); the world scale of the owner or of a gathered collider's
@@ -94,7 +97,7 @@
 //          and (M48, Docs/Decisions/0066-m48-characters-off-the-ground-and-on-light-bodies.md decision 3) that call's
 //          CharacterMoveMode, consumed with it: Walk when the tick made no call.
 //     M36 (Docs/Decisions/0053-m36-contact-surfaces.md decision 3): between items 1-2 and 3, the collider surfaces. A
-//     ColliderSurface's signals mark its entity (never ComponentsChanged, so a surface write never recomposes the scene), and
+//     ColliderSurface's signals mark its entity (never a composition mark, so a surface write never recomposes the scene), and
 //     PreStep sends the surfaces of every body holding a marked collider (PhysicsWorld::SetColliderSurfaces, the velocity
 //     turned into the body's axes); a body created or whose shape is replaced gets its surfaces at once. A write in the fixed
 //     step is in force at that tick's PreStep, one in the frame phase at the next tick's (§9.2).
@@ -591,6 +594,9 @@ namespace Engine {
 	struct PhysicsBodyReport
 	{
 		UUID Owner{};
+		// M65: the body's handle (a character's inner body's), which no method reports: what tests compare between sessions
+		// (Docs/Decisions/0087-m65-island-streaming.md decision 3B's differential case).
+		BodyHandle Handle{};
 		PhysicsBodyOrigin Origin = PhysicsBodyOrigin::RigidBody;
 		PhysicsMotionType MotionType = PhysicsMotionType::Static; // PhysicsBodyPlan::MotionType
 		bool IsSensor = false;
@@ -622,6 +628,51 @@ namespace Engine {
 		uint32_t CharacterCount = 0;
 		uint32_t ContactPairCount = 0; // active body pairs (§9.4)
 	};
+
+	// M65 (Docs/Decisions/0087-m65-island-streaming.md decision 3A): what made the physics composition run, or what a mark
+	// that composed nothing was.
+	enum class PhysicsCompositionCause : uint8_t
+	{
+		None,
+		Setup,     // the session's first composition (PhysicsSystem::Create)
+		Written,   // a physics component's write (EnTT on_update)
+		Added,     // a physics component added (on_construct)
+		Removed,   // a physics component removed (on_destroy)
+		Enabled,   // an entity's DisabledTag removed (Scene's structure change list)
+		Disabled,  // an entity's DisabledTag added
+		Moved,     // an entity reparented or moved among its siblings
+		Destroyed, // an entity destroyed whose colliders a kept body held
+		Everything // the structure change list's "everything" (a Relationship write, its overflow, Clear)
+	};
+
+	// M65: one composition or ignored mark: the world tick (the last PreStep's; 0 before the first), the cause, and the
+	// entity and component (registry name, "Active" for DisabledTag; empty for a structure change) of the first change in
+	// the order the changes came.
+	struct PhysicsCompositionEvent
+	{
+		uint64_t Tick = 0;
+		PhysicsCompositionCause Cause = PhysicsCompositionCause::None;
+		UUID Entity{};
+		std::string Component{};
+	};
+
+	// M65 (decision 3A): the composition's cause record, monotonic over the session (PhysicsSystem::GetCompositionStats).
+	// Every count is deterministic: a composition counts when the scene caused it, and the reshapes that an asset event alone
+	// caused (a load or a hot reload moving an asset version, which differs between a rendering and a headless session) are
+	// counted apart, in AssetCompositions.
+	struct PhysicsCompositionStats
+	{
+		uint64_t Compositions = 0;      // by units and whole, the setup's included
+		uint64_t WholeCompositions = 0; // of them, the whole ones
+		uint32_t LastUnits = 0;         // the units of the last composition; 0 when it was whole
+		uint64_t WritesIgnored = 0;     // marks whose entity's composition inputs held their bits
+		uint64_t AssetCompositions = 0; // PreSteps that reshaped bodies for asset versions alone
+		PhysicsCompositionEvent LastComposition{};
+		PhysicsCompositionEvent LastIgnored{};
+	};
+
+	// "None", "Setup", "Written", "Added", "Removed", "Enabled", "Disabled", "Moved", "Destroyed" or "Everything".
+	[[nodiscard]] std::string_view PhysicsCompositionCauseToString(PhysicsCompositionCause cause);
 
 	class PhysicsSystem
 	{
@@ -781,6 +832,8 @@ namespace Engine {
 		// (IPhysicsEventListener::OnPhysicsDiagnostic).
 		[[nodiscard]] std::span<const PhysicsDiagnostic> GetDiagnostics() const;
 		[[nodiscard]] PhysicsSystemStats GetStats() const;
+		// M65 (decision 3A): the composition's cause record.
+		[[nodiscard]] const PhysicsCompositionStats& GetCompositionStats() const;
 		// Appends the physics state to the session's state hash (§5.1 "+ physics velocities at runtime", PlaySession::
 		// ComputeStateHash): for every created body and character in canonical order of its owner (and origin), the owner's
 		// UUID, the body's position, rotation, linear and angular velocity (as the bit patterns of their floats, little endian)

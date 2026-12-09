@@ -17,6 +17,9 @@
 #include <string>
 #include <string_view>
 #include <thread>
+#include <unordered_map>
+#include <unordered_set>
+#include <utility>
 #include <variant>
 #include <vector>
 
@@ -148,17 +151,29 @@ namespace Engine {
 		// M43 (Docs/Decisions/0061-m43-static-scenery.md decision 3): the index of Scene.FindByName, FindAllByName, FindByTag
 		// and FindAllByTag over the host's scene (fixed for the VM and outliving it, ScriptEngineSpecification::Host): every
 		// live entity (disabled ones included, those pending destruction excluded) under its name and under each of its tags,
-		// in canonical order, as the whole-scene walk those functions made found them. Rebuilt by the first lookup after the
-		// scene's structure revision moved or a Name or Tags component was constructed or written (EnTT's signals, which every
-		// write through Entity::Patch, the reflected setters and the serializer raises; connected by the first lookup and
-		// disconnected by ~State). Lookup structures only: nothing is output by iterating them.
+		// in canonical order, as the whole-scene walk those functions made found them. M65 (Docs/Decisions/0087-m65-island-streaming.md
+		// decision 3C): the first lookup builds it whole; each later one first takes the scene's structure change list
+		// (Scene::OpenStructureChangeList, opened by that first lookup) and the entities whose Name or Tags was constructed or
+		// written since (EnTT's signals, which every write through Entity::Patch, the reflected setters and the serializer
+		// raises). A created, destroyed, renamed or retagged entity updates its own entries, each bucket kept in canonical
+		// order (Scene::GetCanonicalKey); enabling and disabling leave it as it is; a move (a reparent or a sibling move, which
+		// change canonical order) or "everything" builds it whole again. Connected by the first lookup and disconnected (its
+		// list closed) by ~State. Lookup structures only: nothing is output by iterating them.
 		struct SceneLookup
 		{
 			Scene* Connected = nullptr; // the scene whose signals are connected; null before the first lookup
-			uint64_t StructureRevision = 0;
-			bool Dirty = true;
+			uint32_t StructureChanges = 0;
+			bool Whole = true;
 			std::map<std::string, std::vector<UUID>, std::less<>> Names{};
 			std::map<std::string, std::vector<UUID>, std::less<>> Tags{};
+			// Each listed entity's name and tags as it is listed under them, to find its entries when it changes or goes.
+			std::unordered_map<UUID, std::pair<std::string, std::vector<std::string>>> Listed{};
+			// The entities whose Name or Tags was constructed or written since the last lookup, each once, in signal order.
+			std::vector<UUID> Written{};
+			std::unordered_set<UUID> WrittenSet{};
+			// The whole builds and the per-entity updates (ScriptEngine::GetLookupStats).
+			uint64_t Rebuilds = 0;
+			uint64_t Updates = 0;
 
 			// on_construct and on_update of NameComponent and TagsComponent.
 			void OnNameOrTagsWritten(entt::registry& registry, entt::entity entity);

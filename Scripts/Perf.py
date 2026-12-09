@@ -122,9 +122,10 @@ copies nested in it: the activation tick's parts, which add up to it (the SubSce
 the placement SubScenes::Place and the preparation SubScenes::Prepare inside it; the start flush
 PlaySession::StartFlush; physics PlaySession::Physics; the extraction ExtractRenderSnapshot; the canonical copies; the
 rest of the tick); each M43 row's share of it (decision 3N): the canonical copy (Scene::CanonicalOrder), the name index
-(ScriptEngine::RebuildSceneLookup), the physics record and recomposition (PhysicsSystem::RecordHierarchy,
-PhysicsSystem::Compose) and the static order check (RenderStaticCache::CheckOrder); the preparation's own tick (the
-ticks that hold a SubScenes::Prepare zone) with the preparation's share; and a tick that holds none of the three.
+(ScriptEngine::RebuildSceneLookup), the physics record and recomposition (PhysicsSystem::ComposeUnits,
+PhysicsSystem::Compose: M65's compositions by units and whole) and the static order check
+(RenderStaticCache::CheckOrder); the preparation's own tick (the ticks that hold a SubScenes::Prepare zone) with the
+preparation's share; and a tick that holds none of the three.
 Then (M49, Docs/Decisions/0068-m49-scatter.md decision 3K and its W49.3 record; the "foliage" part) another
 --headless-game-view editor at 1920 x 1080 generates Assets/Perf/Landfall26k.scene: a 1 km terrain whose Foliage
 foliage.edit fills with 19,881 grass cones without shadows fading out before 140 m, 2,025 of LodTree.gltf's trees with
@@ -441,7 +442,7 @@ SUB_SCENES_MARKER_ZONES = (SUB_SCENES_PREPARE_ZONE, SUB_SCENES_PLACE_ZONE, SUB_S
 SUB_SCENES_ROWS = (("the canonical copy", (SUB_SCENES_CANONICAL_ZONE,)),
                    ("the name index", ("ScriptEngine::RebuildSceneLookup",)),
                    ("the physics record and recomposition",
-                    ("PhysicsSystem::RecordHierarchy", "PhysicsSystem::Compose")),
+                    ("PhysicsSystem::ComposeUnits", "PhysicsSystem::Compose")),
                    ("the static order check", ("RenderStaticCache::CheckOrder",)))
 # The tick's parts, none inside another: with the canonical copies and the rest of the tick they add up to the tick.
 SUB_SCENES_PARTS = (("the SubScenes phase", (SUB_SCENES_PHASE_ZONE,)),
