@@ -51,8 +51,8 @@ namespace Engine {
 
 	// The view depth of the continuous slice coordinate `slice` in [0, slices] (D (slice / slices)^2: 0 at the camera's plane,
 	// `farDepth` at the volume's far side), and back (slices sqrt(depth / D), the depth clamped to [0, D]). Each is the other's
-	// inverse within float rounding; a non-finite or non-positive input maps to 0, and 0 slices or a non-positive `farDepth`
-	// to 0.
+	// inverse within float rounding. NaN or a non-positive input maps to 0; +infinity, like any slice past `slices` or depth
+	// past D, maps to the far side; 0 slices or a non-finite or non-positive `farDepth` maps to 0.
 	[[nodiscard]] float GetVolumetricFogSliceDepth(float slice, float farDepth, uint32_t slices);
 	[[nodiscard]] float GetVolumetricFogDepthSlice(float depth, float farDepth, uint32_t slices);
 

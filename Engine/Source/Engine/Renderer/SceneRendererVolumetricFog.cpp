@@ -1,0 +1,122 @@
+#include "EnginePCH.h"
+#include "Engine/Renderer/SceneRenderer.h"
+
+#include "Engine/Core/Assert.h"
+#include "Engine/Graphics/GpuOutOfMemory.h"
+#include "Engine/Renderer/Private/SceneRendererState.h"
+#include "Engine/Renderer/VolumetricFog.h"
+#include "Engine/Renderer/VolumetricFogPass.h"
+#include "Shared/FogConstants.h"
+
+#include <algorithm>
+#include <array>
+#include <cstddef>
+#include <cstdint>
+#include <limits>
+
+// The scene renderer's volumetric fog (M64, Docs/Decisions/0086-m64-volumetric-light.md decisions 3C and 3E; Architecture §8.3
+// "Volumetric fog"): the view's volume in the Prepare stage and the VolumetricFog row at the Ambient stage's end. The views
+// (decision 3E): a Lit main view with a camera outside the wireframe whose fog is on (the scene and game views, and the photos
+// a host renders) lights the snapshot's VolumetricFog in a volume of its own; a texture view's render, the mirror views (their
+// own fog constants carry none), the probe captures (whose snapshot has none), the data, material and Overdraw views and the
+// wireframe have none, and fog analytically where they fog at all. A view without a volume keeps FogConstants' VolumeDistance
+// and VolumeSlices 0 and binds the pipeline set's neutral volume, so every pass runs exactly the analytic fog's arithmetic.
+
+namespace Engine {
+
+	void SceneRenderer::State::PrepareVolumetricFog(Detail::SceneRendererFrame& frame)
+	{
+		RecordedFogVolume = nullptr;
+		frame.VolumetricFog = false;
+		frame.VolumeGrid = {};
+		const RenderSnapshot& snapshot = *frame.Snapshot;
+		if (!frame.HasCamera || !frame.IsLit || frame.Wireframe || frame.TextureView != nullptr || !snapshot.Fog.Enabled || !snapshot.VolumetricFog.Enabled)
+			return;
+		const VolumetricFogGrid grid = MakeVolumetricFogGrid(snapshot.VolumetricFog, Targets.Width, Targets.Height, frame.Camera.FarClip);
+		if (grid.IsEmpty())
+			return;
+		// The volume and its constants, before any pass records and before the render takes a mirror reference (their creation
+		// may trim): at the view's first render with a volume, and again when the grid's size changes. A volume that cannot be
+		// created leaves the view with the analytic fog this render, its error kept.
+		const bool resized = FogVolume == nullptr || FogVolumeGrid.Columns != grid.Columns || FogVolumeGrid.Rows != grid.Rows || FogVolumeGrid.Slices != grid.Slices;
+		if (resized || VolumetricFogConstantsBuffer == nullptr)
+		{
+			const Status created = RetryAfterTrim(*Device, "a view's volumetric fog", [this, &grid, resized]() -> Status
+			{
+				if (VolumetricFogConstantsBuffer == nullptr)
+				{
+					ENGINE_TRY_ASSIGN(VolumetricFogConstantsBuffer, Device->CreateBuffer(VolumetricFogPass::GetConstantsDesc()));
+				}
+				if (resized)
+				{
+					FogVolume = nullptr;
+					VolumetricFogBindings.Clear();
+					ENGINE_TRY_ASSIGN(FogVolume, Device->CreateTexture(VolumetricFogPass::GetVolumeDesc(grid)));
+					FogVolumeGrid = grid;
+				}
+				return {};
+			});
+			if (!created.has_value())
+			{
+				frame.KeepFirstError(created);
+				return;
+			}
+		}
+		frame.VolumetricFog = true;
+		frame.VolumeGrid = grid;
+		frame.VolumeConstants = MakeVolumetricFogConstants(snapshot.VolumetricFog, grid, Targets.Width, Targets.Height);
+	}
+
+	void SceneRenderer::State::RecordVolumetricFog(Detail::SceneRendererFrame& frame)
+	{
+		if (!frame.VolumetricFog)
+			return;
+		ENGINE_CORE_ASSERT(Pipelines->VolumetricFog != nullptr, "the pipeline set has no VolumetricFog pass");
+		nvrhi::ICommandList& commandList = *frame.CommandList;
+		Status recorded = MakeError(ErrorCode::InvalidState, "the scene renderer's pipelines have no VolumetricFog pass; the view fogs analytically");
+		if (Pipelines->VolumetricFog != nullptr)
+		{
+			recorded = Pipelines->VolumetricFog->Record(commandList, *frame.Recording, VolumetricFogBindings,
+				{ .Grid = frame.VolumeGrid,
+					.Constants = frame.VolumeConstants,
+					.ViewConstants = ViewConstantsBuffer,
+					.ShadowConstants = ShadowConstantsBuffer,
+					.ClusterConstants = LightClusterConstantsBuffer,
+					.FogConstants = FogConstantsBuffer,
+					.VolumeConstants = VolumetricFogConstantsBuffer,
+					.Lights = LightBuffer,
+					.ShadowCascades = frame.Cascades.Count != 0 ? Targets.Cascades.Get() : Pipelines->EmptyCascades.Get(),
+					.ShadowAtlas = !frame.Spots.Tiles.empty() ? Targets.SpotAtlas.Get() : Pipelines->EmptyAtlas.Get(),
+					.ClusterMasks = LightClusterBuffer,
+					.PointShadows = !frame.Points.Lights.empty() ? Targets.PointShadowMaps.Get() : Pipelines->EmptyPointShadows.Get(),
+					.PointShadowsHalf = Detail::HasHalfTierPointShadow(frame.Points) ? Targets.PointShadowMapsHalf.Get() : Pipelines->EmptyPointShadows.Get(),
+					.ShadowCompare = Pipelines->ShadowCompare,
+					.Volume = FogVolume });
+		}
+		if (recorded)
+		{
+			RecordedFogVolume = FogVolume;
+			frame.VolumetricFroxels = static_cast<uint32_t>(std::min<uint64_t>(frame.VolumeGrid.GetFroxelCount(), std::numeric_limits<uint32_t>::max()));
+			return;
+		}
+		// The view fogs analytically: the two fields the fogged passes read are cleared in the view's constants, written before
+		// the Ambient stage, so no pass samples a volume this row did not write.
+		frame.KeepFirstError(recorded);
+		frame.VolumetricFog = false;
+		frame.Fog.VolumeDistance = 0.0f;
+		frame.Fog.VolumeSlices = 0;
+		const std::array<uint32_t, 2> cleared{};
+		commandList.writeBuffer(FogConstantsBuffer, cleared.data(), sizeof(cleared), offsetof(FogConstants, VolumeDistance));
+	}
+
+	nvrhi::ITexture* SceneRenderer::State::GetFogVolumeBinding(const Detail::SceneRendererFrame& frame) const
+	{
+		return frame.VolumetricFog && FogVolume != nullptr ? FogVolume.Get() : Pipelines->NeutralFogVolume.Get();
+	}
+
+	nvrhi::ITexture* SceneRenderer::GetVolumetricFogTexture() const
+	{
+		return m_State->RecordedFogVolume.Get();
+	}
+
+}

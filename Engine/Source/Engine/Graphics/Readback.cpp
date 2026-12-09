@@ -54,12 +54,37 @@ namespace Engine {
 	{
 		const nvrhi::TextureDesc& desc = texture.getDesc();
 		ENGINE_TRY(Utils::ValidateReadback(desc, mipLevel, arraySlice));
+		const uint32_t width = std::max(desc.width >> mipLevel, 1u);
+		const uint32_t height = std::max(desc.height >> mipLevel, 1u);
+		return CopyToImage(texture, nvrhi::TextureSlice().setMipLevel(mipLevel).setArraySlice(arraySlice), width, height);
+	}
+
+	Result<Image> Readback::ReadVolumeSlice(nvrhi::ITexture& texture, uint32_t depthSlice)
+	{
+		const nvrhi::TextureDesc& desc = texture.getDesc();
+		if (desc.dimension != nvrhi::TextureDimension::Texture3D)
+			return MakeError(ErrorCode::InvalidArgument, "cannot read a depth slice of texture '{}': it is not a 3D texture", desc.debugName);
+		if (depthSlice >= desc.depth)
+		{
+			return MakeError(ErrorCode::InvalidArgument, "cannot read back depth slice {} of texture '{}', which has {} slice(s)", depthSlice,
+				desc.debugName, desc.depth);
+		}
+		nvrhi::TextureDesc flat = desc;
+		flat.dimension = nvrhi::TextureDimension::Texture2D;
+		flat.depth = 1;
+		ENGINE_TRY(Utils::ValidateReadback(flat, 0, 0));
+		nvrhi::TextureSlice region;
+		region.z = depthSlice;
+		region.depth = 1;
+		return CopyToImage(texture, region, desc.width, desc.height);
+	}
+
+	Result<Image> Readback::CopyToImage(nvrhi::ITexture& texture, const nvrhi::TextureSlice& region, uint32_t width, uint32_t height)
+	{
+		const nvrhi::TextureDesc& desc = texture.getDesc();
 		// A lost device copies nothing (decision 28), and its command lists are not to be recorded.
 		if (m_Device->IsLost())
 			return MakeError(ErrorCode::Gpu, "cannot read back texture '{}': the device is lost", desc.debugName);
-
-		const uint32_t width = std::max(desc.width >> mipLevel, 1u);
-		const uint32_t height = std::max(desc.height >> mipLevel, 1u);
 		ENGINE_TRY_ASSIGN(Image image, CreateImage(width, height, desc.format));
 
 		nvrhi::TextureDesc stagingDesc;
@@ -79,7 +104,7 @@ namespace Engine {
 		// NVRHI derives the texture's state in this command list from its keepInitialState or permanent state, as for every
 		// engine render target (OffscreenTarget, RenderTargetPool), and orders the copy after the prior submissions' writes.
 		CommandListRecording recording(*m_Device, *m_CommandList);
-		m_CommandList->copyTexture(staging, nvrhi::TextureSlice(), &texture, nvrhi::TextureSlice().setMipLevel(mipLevel).setArraySlice(arraySlice));
+		m_CommandList->copyTexture(staging, nvrhi::TextureSlice(), &texture, region);
 		const uint64_t submission = recording.Execute();
 		// Bounded (a hang is fatal), so mapping, which waits for the copy without a timeout, never waits. A loss the
 		// submission or the wait meets is reported and leaves nothing to map: the copy never ran, and mapping would wait on a

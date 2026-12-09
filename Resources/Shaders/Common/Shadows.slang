@@ -311,3 +311,61 @@ float GetLightVisibility(Texture2DArray<float> cascades, Texture2D<float> atlas,
 	}
 	return 1.0;
 }
+
+// M64 (Docs/Decisions/0086-m64-volumetric-light.md decision 3C): the shadow visibility of the uploaded light `lightIndex` at
+// a point of the air (no normal), 1 where it casts none, from one comparison tap of its map: the sun's cascade that holds the
+// view depth `viewDistance` (no blend between cascades), a spot's atlas tile or a point light's cube face. The caller moves
+// the point toward the light (the volume by half its slice) in place of a normal offset. The volumetric fog's hard shafts:
+// GetLightVisibility's filters cost more per froxel than the whole volume (Common/Shadows.slang's PCSS taps).
+float GetLightVisibilityHard(Texture2DArray<float> cascades, Texture2D<float> atlas, TextureCubeArray<float> points,
+	TextureCubeArray<float> halfPoints, SamplerComparisonState comparison, ShadowConstants shadows, ShaderLight light, uint lightIndex,
+	float3 worldPosition, float viewDistance)
+{
+	if (light.Type == ShaderLightTypeDirectional && shadows.Counts.x != 0 && lightIndex == shadows.Counts.z)
+	{
+		if (!(viewDistance > 0.0) || viewDistance >= shadows.CascadeSplits[shadows.Counts.x - 1])
+			return 1.0;
+		uint cascade = 0;
+		while (cascade + 1 < shadows.Counts.x && viewDistance > shadows.CascadeSplits[cascade])
+			++cascade;
+		const float4 clip = mul(shadows.CascadeViewProjection[cascade], float4(worldPosition, 1.0));
+		const float2 uv = ShadowUv(clip);
+		const float depth = clip.z / clip.w;
+		if (any(uv < 0.0) || any(uv > 1.0) || depth < 0.0 || depth > 1.0)
+			return 1.0;
+		return 1.0 - cascades.SampleCmpLevelZero(comparison, float3(uv, cascade), depth);
+	}
+	if (light.Type == ShaderLightTypeSpot && light.ShadowSlot < shadows.Counts.y)
+	{
+		const SpotShadowConstants spot = shadows.Spots[light.ShadowSlot];
+		const float4 clip = mul(spot.ViewProjection, float4(worldPosition, 1.0));
+		if (clip.w <= 0.0)
+			return 1.0;
+		const float2 localUv = ShadowUv(clip);
+		const float depth = clip.z / clip.w;
+		if (any(localUv < 0.0) || any(localUv > 1.0) || depth < 0.0 || depth > 1.0)
+			return 1.0;
+		uint width, height;
+		atlas.GetDimensions(width, height);
+		const float2 texel = 1.0 / float2(width, height);
+		const float2 uv = clamp(localUv * spot.UvScaleBias.xy + spot.UvScaleBias.zw, spot.UvScaleBias.zw + 0.5 * texel,
+			spot.UvScaleBias.zw + spot.UvScaleBias.xy - 0.5 * texel);
+		return 1.0 - atlas.SampleCmpLevelZero(comparison, uv, depth);
+	}
+	if (light.Type == ShaderLightTypePoint && light.ShadowSlot < shadows.Counts.w)
+	{
+		const PointShadowConstants shadow = shadows.Points[light.ShadowSlot];
+		const float nearPlane = shadow.DepthSoftness.x;
+		const float farPlane = shadow.DepthSoftness.y;
+		const float3 direction = worldPosition - shadow.PositionRange.xyz;
+		const float axisDistance = max(abs(direction.x), max(abs(direction.y), abs(direction.z)));
+		if (!(axisDistance > nearPlane) || axisDistance >= farPlane)
+			return 1.0;
+		const float depth = nearPlane * farPlane / (farPlane - nearPlane) / axisDistance - nearPlane / (farPlane - nearPlane);
+		const float4 location = float4(direction, float(shadow.Indices.y));
+		if (shadow.Indices.z == PointShadowTierFull)
+			return 1.0 - points.SampleCmpLevelZero(comparison, location, depth);
+		return 1.0 - halfPoints.SampleCmpLevelZero(comparison, location, depth);
+	}
+	return 1.0;
+}

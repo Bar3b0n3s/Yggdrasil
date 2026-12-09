@@ -32,6 +32,7 @@
 #include "Engine/Renderer/TextRenderer.h"
 #include "Engine/Renderer/TonemapPass.h"
 #include "Engine/Renderer/UpscalePass.h"
+#include "Engine/Renderer/VolumetricFogPass.h"
 #include "Engine/Renderer/WaterPass.h"
 #include "Shared/UiMaskConstants.h"
 #include "Support/HeadlessGpuFixture.h"
@@ -135,10 +136,11 @@ namespace Engine {
 			// (Docs/Decisions/0074-m54-terrain-for-islands.md decision 3E): 53. Phase 11's: M60's DepthOfField after TAA
 			// (Docs/Decisions/0081-m60-photo-mode.md decision 3F; ADR 0060's phase 11 ledger): 54, then M59's Decals first in the
 			// DepthNormal stage (Docs/Decisions/0080-m59-decals-and-trails.md decision 3F): 55, then M61's PrecipitationOcclusion
-			// after TerrainShadows and Precipitation after Particles (Docs/Decisions/0082-m61-weather.md decision 3F): 57.
-			constexpr std::array<std::string_view, 57> Expected = { "Prepare", "TextureView0", "TextureView1", "TextureView2", "TextureView3", "Skinning", "DirectionalShadows", "SpotShadows", "PointShadows", "TerrainShadows", "PrecipitationOcclusion",
+			// after TerrainShadows and Precipitation after Particles (Docs/Decisions/0082-m61-weather.md decision 3F): 57, then M64's
+			// VolumetricFog after ProbeRelight (Docs/Decisions/0086-m64-volumetric-light.md decision 3F): 58.
+			constexpr std::array<std::string_view, 58> Expected = { "Prepare", "TextureView0", "TextureView1", "TextureView2", "TextureView3", "Skinning", "DirectionalShadows", "SpotShadows", "PointShadows", "TerrainShadows", "PrecipitationOcclusion",
 				"Decals", "DepthNormal", "TerrainDepthNormal", "DepthPyramid", "GTAO", "GTAODenoiseHorizontal", "GTAODenoiseVertical", "LightClusters", "SkyLuts",
-				"SkyIbl", "ProbeRelight", "PlanarReflection0", "PlanarReflection1", "PlanarReflection2", "PlanarReflection3", "ForwardOpaque",
+				"SkyIbl", "ProbeRelight", "VolumetricFog", "PlanarReflection0", "PlanarReflection1", "PlanarReflection2", "PlanarReflection3", "ForwardOpaque",
 				"TerrainForward", "Skybox", "Sky", "WaterRefraction", "Water", "SSR", "ForwardTransparent", "Overdraw", "Sprites", "Lights2D",
 				"Particles", "Precipitation", "Underwater", "TAA", "DepthOfField", "Bloom",
 				"Exposure", "Tonemap", "FXAA", "Text",
@@ -165,6 +167,8 @@ namespace Engine {
 			CHECK(GetDeclaredPipelineCountOf("Skybox") == SkyboxPass::PipelineCount);
 			// M45 (Docs/Decisions/0063-m45-sky-and-time-of-day.md decision 3).
 			CHECK(GetDeclaredPipelineCountOf("SkyLighting") == SkyLightingPass::PipelineCount);
+			// M64 (Docs/Decisions/0086-m64-volumetric-light.md decision 3F).
+			CHECK(GetDeclaredPipelineCountOf("VolumetricFog") == VolumetricFogPass::PipelineCount);
 			CHECK(GetDeclaredPipelineCountOf("Sky") == SkyPass::PipelineCount);
 			CHECK(GetDeclaredPipelineCountOf("QuadBatcher") == QuadBatcher::PipelineCount);
 			CHECK(GetDeclaredPipelineCountOf("Bloom") == BloomPass::PipelineCount);
@@ -335,6 +339,36 @@ namespace Engine {
 			CHECK(row("Precipitation") == row("Particles") + 1);
 		}
 
+		// M64 (Docs/Decisions/0086-m64-volumetric-light.md decisions 3C and 3F; ADR 0060's phase 12 ledger): the VolumetricFog pass
+		// ends the Ambient stage after SkyLighting, before the planar reflections, with its one pipeline of the program
+		// VolumetricFog, its row after ProbeRelight and its target.
+		TEST_CASE("RenderPassDeclarations: the VolumetricFog pass follows SkyLighting in the Ambient stage")
+		{
+			const auto found = std::find_if(ScenePassDeclarations.begin(), ScenePassDeclarations.end(), [](const RenderPassDeclaration& declaration)
+			{
+				return declaration.Name == "VolumetricFog";
+			});
+			REQUIRE(found != ScenePassDeclarations.end());
+			CHECK(found->Stage == RenderStage::Ambient);
+			CHECK((found - 1)->Name == "SkyLighting");
+			CHECK((found + 1)->Name == "PlanarReflections");
+			CHECK((found + 1)->Stage == RenderStage::Forward);
+			CHECK(found->PipelineCount == VolumetricFogPass::PipelineCount);
+			CHECK(found->PipelineCount == 1);
+			REQUIRE(found->Programs.size() == 1);
+			CHECK(found->Programs[0] == "VolumetricFog");
+			REQUIRE(found->StatsRows.size() == 1);
+			CHECK(found->StatsRows[0] == "VolumetricFog");
+			REQUIRE(found->Targets.size() == 1);
+			CHECK(found->Targets[0] == "VolumetricFog");
+			CHECK(VolumetricFogPass::GetLayoutDescriptions().size() == VolumetricFogPass::PipelineCount);
+			const auto rows = std::span<const std::string_view>(RenderStatsOrder);
+			const auto row = std::ranges::find(rows, std::string_view("VolumetricFog"));
+			REQUIRE(row != rows.end());
+			CHECK(*(row - 1) == "ProbeRelight");
+			CHECK(*(row + 1) == "PlanarReflection0");
+		}
+
 		// M42 (Docs/Decisions/0059-m42-planar-reflections.md decision 3; its ledger): the planar reflections first in the Forward
 		// stage, before ForwardOpaque, with a row per slot and the slots' and the mirror views' targets.
 		TEST_CASE("RenderPassDeclarations: the planar reflections come first in the Forward stage with a row per slot")
@@ -346,9 +380,11 @@ namespace Engine {
 			REQUIRE(found != ScenePassDeclarations.end());
 			CHECK(found->Stage == RenderStage::Forward);
 			CHECK((found - 1)->Stage == RenderStage::Ambient);
-			// M45's SkyLighting ends the Ambient stage after LightClusters (Docs/Decisions/0063-m45-sky-and-time-of-day.md decision 3).
-			CHECK((found - 1)->Name == "SkyLighting");
-			CHECK((found - 2)->Name == "LightClusters");
+			// M45's SkyLighting follows LightClusters in the Ambient stage (Docs/Decisions/0063-m45-sky-and-time-of-day.md decision 3),
+			// and M64's VolumetricFog ends it (Docs/Decisions/0086-m64-volumetric-light.md decision 3F).
+			CHECK((found - 1)->Name == "VolumetricFog");
+			CHECK((found - 2)->Name == "SkyLighting");
+			CHECK((found - 3)->Name == "LightClusters");
 			CHECK((found + 1)->Name == "BrdfLut");
 			CHECK((found + 2)->Name == "ForwardOpaque");
 			REQUIRE(found->StatsRows.size() == 4);
@@ -410,7 +446,7 @@ namespace Engine {
 				CHECK(description.Program == "Decals");
 		}
 
-		TEST_CASE("RenderPassDeclarations: the sky's lighting ends the Ambient stage and the Sky follows the Skybox")
+		TEST_CASE("RenderPassDeclarations: the sky's lighting follows the light clusters in the Ambient stage and the Sky follows the Skybox")
 		{
 			// M45 (Docs/Decisions/0063-m45-sky-and-time-of-day.md decision 3; ADR 0060's phase-8 ledger).
 			const auto find = [](std::string_view name)
@@ -424,7 +460,9 @@ namespace Engine {
 			REQUIRE(lighting != ScenePassDeclarations.end());
 			CHECK(lighting->Stage == RenderStage::Ambient);
 			CHECK((lighting - 1)->Name == "LightClusters");
-			CHECK((lighting + 1)->Stage == RenderStage::Forward);
+			// M64 (Docs/Decisions/0086-m64-volumetric-light.md decision 3F): the volumetric fog follows it and ends the stage.
+			CHECK((lighting + 1)->Name == "VolumetricFog");
+			CHECK((lighting + 2)->Stage == RenderStage::Forward);
 			REQUIRE(lighting->StatsRows.size() == 3);
 			CHECK(lighting->StatsRows[0] == "SkyLuts");
 			CHECK(lighting->StatsRows[1] == "SkyIbl");
@@ -496,8 +534,9 @@ namespace Engine {
 			// 99 with M54's terrain hole variants and shadow casters (Docs/Decisions/0074-m54-terrain-for-islands.md decisions 3D
 			// and 3E); 102 with M60's DepthOfField pass (Docs/Decisions/0081-m60-photo-mode.md decision 3F); 104 with M59's Decals
 			// pass (Docs/Decisions/0080-m59-decals-and-trails.md decision 3F); 108 with M61's Precipitation pass and lit particles
-			// (Docs/Decisions/0082-m61-weather.md decisions 3C and 3F).
-			CHECK(GetDeclaredPipelineCount() == 108);
+			// (Docs/Decisions/0082-m61-weather.md decisions 3C and 3F); 109 with M64's VolumetricFog pass
+			// (Docs/Decisions/0086-m64-volumetric-light.md decision 3F).
+			CHECK(GetDeclaredPipelineCount() == 109);
 		}
 
 		// M21 (C21.2, Docs/Decisions/0032-m21-contract.md decision 22): the Lights2D declaration has its pipeline of the Lights2D
@@ -530,8 +569,8 @@ namespace Engine {
 			// 76 since M33's merge (Docs/Decisions/0048-m33-particle-look.md decisions 4 and 10), 77 with M42's mip chain, 88 with
 			// M45's sky, 91 with M47's Water and Underwater passes, 95 with M58's masked twins, 99 with M54's terrain hole variants
 			// and shadow casters, 102 with M60's DepthOfField pass, 104 with M59's Decals pass, 108 with M61's Precipitation pass and
-			// lit particles.
-			CHECK(GetDeclaredPipelineCount() == 108);
+			// lit particles, 109 with M64's VolumetricFog pass.
+			CHECK(GetDeclaredPipelineCount() == 109);
 			CHECK(GetDeclaredPipelineCountOf("Lights2D") == Lights2DPass::PipelineCount);
 			CHECK(Lights2DPass::GetLayoutDescriptions().size() == Lights2DPass::PipelineCount);
 			CHECK(QuadBatcher::GetLayoutDescriptions().size() == QuadBatcher::PipelineCount);
@@ -611,8 +650,9 @@ namespace Engine {
 			// M54's 4 (the three TERRAIN_HOLES variants and the TerrainShadow pipeline, Docs/Decisions/0074-m54-terrain-for-islands.md
 			// decisions 3D and 3E), M60's 3 (the DepthOfField pass, Docs/Decisions/0081-m60-photo-mode.md decision 3F), M59's 2
 			// (the Decals pass, Docs/Decisions/0080-m59-decals-and-trails.md decision 3F) and M61's 4 (the Precipitation pass's 2 and
-			// the lit particles' 2, Docs/Decisions/0082-m61-weather.md decisions 3C and 3F).
-			static_assert(GetDeclaredPipelineCount() == 108);
+			// the lit particles' 2, Docs/Decisions/0082-m61-weather.md decisions 3C and 3F) and M64's 1 (the VolumetricFog pass,
+			// Docs/Decisions/0086-m64-volumetric-light.md decision 3F).
+			static_assert(GetDeclaredPipelineCount() == 109);
 			Test::HeadlessGpuFixture gpu;
 			ENGINE_REQUIRE_GPU(gpu);
 			Result<Scope<SceneRendererPipelines>> pipelines = SceneRendererPipelines::Create(gpu.GetDevice(), gpu.GetPipelines());

@@ -39688,6 +39688,12 @@
 								"type": "integer",
 								"minimum": 0,
 								"maximum": 4294967295
+							},
+							"volumetricFroxels": {
+								"description": "Froxels of the view's volumetric fog its VolumetricFog row lit and integrated (columns x rows x slices of a VolumetricFog's grid over the view); 0 when the view lights no volume (no VolumetricFog or no Fog, a view other than Lit, a texture view).",
+								"type": "integer",
+								"minimum": 0,
+								"maximum": 4294967295
 							}
 						},
 						"additionalProperties": false

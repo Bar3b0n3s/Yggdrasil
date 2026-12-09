@@ -52,6 +52,7 @@
 #include "Engine/Renderer/TextRenderer.h"
 #include "Engine/Renderer/TonemapPass.h"
 #include "Engine/Renderer/TrailPlan.h"
+#include "Engine/Renderer/VolumetricFogPass.h"
 #include "Engine/Renderer/WaterGeometry.h"
 #include "Shared/DrawConstants.h"
 #include "Shared/EnvironmentConstants.h"
@@ -156,7 +157,7 @@ namespace Engine {
 			+ ExposurePass::PipelineCount + TaaPass::PipelineCount + SsrPass::PipelineCount + TerrainPass::PipelineCount
 			+ ParticlePass::PipelineCount + PlanarReflectionPass::PipelineCount + SkyLightingPass::PipelineCount + SkyPass::PipelineCount
 			+ WaterPass::PipelineCount + DepthOfFieldPass::PipelineCount + DecalPass::PipelineCount
-			+ PrecipitationPass::PipelineCount);
+			+ PrecipitationPass::PipelineCount + VolumetricFogPass::PipelineCount);
 	// M42: the forward set binds one planar reflection per slot (Private/ForwardPipelines.h).
 	static_assert(Utils::PlanarReflectionSlotCount == MaxPlanarReflectionsPerView);
 	static_assert(SceneRendererPipelines::MeshPipelineCount == 2 * Utils::PrepassVariantCount + Utils::ForwardVariantCount + Utils::MeshCullModeCount);
@@ -176,16 +177,6 @@ namespace Engine {
 		// M23 (R-PLS): the largest radius of a point shadow's filter kernel, in face UV units (PointShadowConstants'
 		// DepthSoftness.w; Common/Shadows.slang's SamplePointShadow), about 4.6 degrees from the light.
 		constexpr float PointShadowMaxFilterRadius = 0.04f;
-
-		// M29 (Docs/Decisions/0044-m29-light-limits.md decision 2): whether the plan holds a Half-tier light, whose faces need
-		// PointShadowMapsHalf.
-		[[nodiscard]] static bool HasHalfTierPointShadow(const PointShadowSet& points)
-		{
-			return std::ranges::any_of(points.Lights, [](const PointShadowLight& light)
-			{
-				return light.Tier == PointShadowTier::Half;
-			});
-		}
 
 		static bool IsFinite(const glm::mat4& matrix)
 		{
@@ -443,6 +434,28 @@ namespace Engine {
 			return texture;
 		}
 
+		// M64 (Docs/Decisions/0086-m64-volumetric-light.md decision 3C): the neutral volumetric fog, a 1 x 1 x 1 RGBA16_SFLOAT 3D
+		// image of in-scatter 0 and transmittance 1, bound where a fogged layout declares the volume and the view lights none.
+		static Result<nvrhi::TextureHandle> CreateNeutralFogVolume(GraphicsDevice& device)
+		{
+			nvrhi::TextureDesc desc;
+			desc.width = 1;
+			desc.height = 1;
+			desc.depth = 1;
+			desc.dimension = nvrhi::TextureDimension::Texture3D;
+			desc.format = VolumetricFogPass::VolumeFormat;
+			desc.isUAV = true;
+			desc.initialState = nvrhi::ResourceStates::ShaderResource;
+			desc.keepInitialState = true;
+			desc.debugName = "SceneRenderer.NeutralFogVolume";
+			ENGINE_TRY_ASSIGN(nvrhi::TextureHandle texture, device.CreateTexture(desc));
+			ENGINE_TRY_ASSIGN(const nvrhi::CommandListHandle list, device.CreateCommandList(nvrhi::CommandListParameters().setEnableImmediateExecution(false)));
+			CommandListRecording recording(device, *list);
+			list->clearTextureFloat(texture, nvrhi::AllSubresources, nvrhi::Color(0.0f, 0.0f, 0.0f, 1.0f));
+			recording.Execute();
+			return texture;
+		}
+
 		// M23 (R-PLS): the forward set's neutral point-shadow cube array, one 1 x 1 cube in the shadows' depth format at depth 0
 		// (the far plane, so no comparison finds a blocker), bound at t12 while no point light of the view is planned.
 		static Result<nvrhi::TextureHandle> CreateEmptyPointShadowMaps(GraphicsDevice& device)
@@ -498,6 +511,14 @@ namespace Engine {
 	}
 
 	namespace Detail {
+
+		bool HasHalfTierPointShadow(const PointShadowSet& points)
+		{
+			return std::ranges::any_of(points.Lights, [](const PointShadowLight& light)
+			{
+				return light.Tier == PointShadowTier::Half;
+			});
+		}
 
 		Result<nvrhi::TextureHandle> CreateSceneAttachment(RenderTargetPool& pool, uint32_t width, uint32_t height, nvrhi::Format format, std::string_view name)
 		{
@@ -614,6 +635,9 @@ namespace Engine {
 		ENGINE_TRY_ASSIGN(created.EmptyReflectionProbeCubes, Utils::CreateEmptyReflectionProbeCubes(device));
 		ENGINE_TRY_ASSIGN(created.WhiteAo, Utils::CreateSceneNeutralTexture(device, AmbientOcclusionFormat, false, 1.0f));
 		ENGINE_TRY_ASSIGN(created.FarDepth, Utils::CreateSceneNeutralTexture(device, ViewDepthFormat, false, 65504.0f));
+		// M64 (Docs/Decisions/0086-m64-volumetric-light.md decision 3C): the neutral volumetric fog (in-scatter 0,
+		// transmittance 1) the views without a volume bind.
+		ENGINE_TRY_ASSIGN(created.NeutralFogVolume, Utils::CreateNeutralFogVolume(device));
 		ENGINE_TRY_ASSIGN(created.ShadowCompare, device.CreateSampler(nvrhi::SamplerDesc().setAllFilters(true).setAllAddressModes(nvrhi::SamplerAddressMode::Clamp).setReductionType(nvrhi::SamplerReductionType::Comparison)));
 		ENGINE_TRY_ASSIGN(created.Shadows, ShadowPass::Create(device, pipelines));
 		ENGINE_TRY_ASSIGN(created.DepthPyramid, DepthPyramidPass::Create(device, pipelines));
@@ -656,6 +680,9 @@ namespace Engine {
 		ENGINE_TRY_ASSIGN(created.Decals, DecalPass::Create(device, pipelines, *created.Layouts.Material));
 		// M61 (Docs/Decisions/0082-m61-weather.md decision 3D): the Precipitation pass, whose set 0 is the mesh forward passes'.
 		ENGINE_TRY_ASSIGN(created.Precipitation, PrecipitationPass::Create(device, pipelines, *created.Layouts.ForwardView));
+		// M64 (Docs/Decisions/0086-m64-volumetric-light.md decision 3C; ADR 0060's phase 12 ledger: after M61's Precipitation):
+		// the VolumetricFog pass's one compute pipeline.
+		ENGINE_TRY_ASSIGN(created.VolumetricFog, VolumetricFogPass::Create(device, pipelines));
 		created.PipelineCount = MeshPipelineCount + created.Skybox->GetPipelineCount() + created.Bloom->GetPipelineCount()
 			+ created.Tonemap->GetPipelineCount() + created.Fxaa->GetPipelineCount() + created.Debug->GetPipelineCount()
 			+ created.Text->GetPipelineCount() + created.DfgLut->GetPipelineCount() + ShadowPass::PipelineCount + DepthPyramidPass::PipelineCount
@@ -664,7 +691,8 @@ namespace Engine {
 			+ created.Exposure->GetPipelineCount() + created.Taa->GetPipelineCount() + created.Ssr->GetPipelineCount()
 			+ created.Terrain->GetPipelineCount() + created.Particles->GetPipelineCount() + PlanarReflectionPass::PipelineCount
 			+ created.SkyLighting->GetPipelineCount() + created.Sky->GetPipelineCount() + created.Water->GetPipelineCount()
-			+ created.DepthOfField->GetPipelineCount() + DecalPass::PipelineCount + created.Precipitation->GetPipelineCount();
+			+ created.DepthOfField->GetPipelineCount() + DecalPass::PipelineCount + created.Precipitation->GetPipelineCount()
+			+ VolumetricFogPass::PipelineCount;
 
 		// Every creation succeeded: the new passes replace the current ones, and the set keeps its back-references and its
 		// registration (moving an empty registration over another calls nothing on the registry, so this also runs inside a
@@ -713,6 +741,7 @@ namespace Engine {
 		Utils::AppendDescriptions(descriptions, WaterPass::GetLayoutDescriptions());
 		Utils::AppendDescriptions(descriptions, DecalPass::GetLayoutDescriptions()); // M59
 		Utils::AppendDescriptions(descriptions, PrecipitationPass::GetLayoutDescriptions());
+		Utils::AppendDescriptions(descriptions, VolumetricFogPass::GetLayoutDescriptions()); // M64
 		descriptions.push_back(Utils::GetSceneDataViewLayout());
 		return descriptions;
 	}
@@ -875,6 +904,7 @@ namespace Engine {
 		// M45 (Docs/Decisions/0063-m45-sky-and-time-of-day.md decision 3): the Sky pass's sets (the view's targets and constants).
 		SkyBindings.Clear();
 		WaterResources.Bindings.Clear(); // M47: its sets bind WaterRefraction and the depth pyramid
+		VolumetricFogBindings.Clear();   // M64: its sets bind the shadow maps and the view's volume
 	}
 
 	void SceneRenderer::State::ClearBindings()
@@ -921,6 +951,7 @@ namespace Engine {
 		SkyLightingBindings.ReleaseUnused();
 		SkyBindings.ReleaseUnused();
 		WaterResources.Bindings.ReleaseUnused();
+		VolumetricFogBindings.ReleaseUnused(); // M64
 		UpscaleBindings.ReleaseUnused();
 		UiQuadBindings.ReleaseUnused();
 		ParticleBindings.ReleaseUnused();
@@ -1735,6 +1766,7 @@ namespace Engine {
 		stats.PrecipitationDrops = frame.PrecipitationDrops;
 		stats.PrecipitationSplashes = frame.PrecipitationSplashes;
 		stats.LitParticles = frame.LitParticles;
+		stats.VolumetricFroxels = frame.VolumetricFroxels; // M64
 		for (const RenderPassStats& pass : stats.Passes)
 			if (pass.Name == "DirectionalShadows" || pass.Name == "SpotShadows" || pass.Name == "PointShadows")
 				stats.ShadowDraws += pass.DrawCalls;
@@ -2098,6 +2130,10 @@ namespace Engine {
 		// M61 (Docs/Decisions/0082-m61-weather.md decisions 3D and 3F): the view's weather and its occlusion map, before any pass
 		// records and before the shadow casters (the map's creation may trim).
 		PrepareWeather(frame);
+		// M64 (Docs/Decisions/0086-m64-volumetric-light.md decision 3C): the view's volumetric fog, its volume created before any
+		// pass records and before the render takes a mirror reference (its creation may trim), so the fog's constants below know
+		// whether it exists.
+		PrepareVolumetricFog(frame);
 		// M23 (C23.3): this render's deformations, resolved as the passes look at their items.
 		++DeformRender;
 		ItemDeforms.assign(snapshot.Meshes.size(), Detail::SceneRendererItemDeform{});
@@ -2185,7 +2221,9 @@ namespace Engine {
 		// M32 (Docs/Decisions/0047-m32-fog-ssr.md decision 5): the view's fog, in the views that light with the environment.
 		// M45: the glow follows a Sky's Sun. ADR 0067 item 4: with a Sky, the fog's colour is tinted by the sky's horizon, which
 		// the sky's GPU copy writes (RecordSkyLighting).
-		frame.Fog = MakeFogConstants(snapshot.Fog, camera, snapshot.Lights, GetSkyGlowLight(snapshot), frame.Environment, environmentLit, frame.Sky);
+		// M64 (decision 3D): with the view's volume, VolumeDistance and VolumeSlices, from which the analytic fog takes over.
+		frame.Fog = MakeFogConstants(snapshot.Fog, camera, snapshot.Lights, GetSkyGlowLight(snapshot), frame.Environment, environmentLit, frame.Sky,
+			frame.VolumetricFog ? &frame.VolumeGrid : nullptr);
 		frame.EnvironmentSpecular = frame.Sky ? SkyResources->Specular : (environment != nullptr ? environment->Specular : Pipelines->BlackCube);
 		frame.EnvironmentSkybox = environment != nullptr ? environment->Skybox : nvrhi::TextureHandle();
 		// M32's milestone review: a view whose cleared pixels no skybox draws over has its clear colour for a sky, which the
@@ -2250,7 +2288,7 @@ namespace Engine {
 		recording.EndPass({});
 		ENGINE_TRY(EnsureInstanceBuffer());
 		ENGINE_TRY(EnsureInstanceIndexBuffer(frame));
-		const bool halfPoints = Utils::HasHalfTierPointShadow(frame.Points);
+		const bool halfPoints = Detail::HasHalfTierPointShadow(frame.Points);
 		return EnsureFrameTargets(frame.Picking, frame.Ao, frame.HalfAo, frame.Cascades.Count != 0 ? snapshot.Quality.ShadowMapSize : 0, !frame.Spots.Tiles.empty(),
 			!frame.Points.Lights.empty() ? GetPointShadowFaceSize(snapshot.Quality.ShadowMapSize) : 0,
 			halfPoints ? GetPointShadowHalfFaceSize(snapshot.Quality.ShadowMapSize) : 0, frame.Selection, frame.IsOverdraw);
@@ -2748,6 +2786,9 @@ namespace Engine {
 		RecordLightClusters(frame);
 		// M45 (Docs/Decisions/0063-m45-sky-and-time-of-day.md decision 3): the sky's LUTs, its image-based light and its copies.
 		RecordSkyLighting(frame);
+		// M64 (Docs/Decisions/0086-m64-volumetric-light.md decision 3C): the view's volumetric fog, once the light clusters, the
+		// shadow maps and the fog's horizon are written, before any forward pass reads it.
+		RecordVolumetricFog(frame);
 	}
 
 	Status SceneRenderer::State::EnsureLightClusterBuffers(uint32_t clusterCount, uint32_t wordCount)
@@ -2816,7 +2857,7 @@ namespace Engine {
 			nvrhi::BindingSetItem::StructuredBuffer_SRV(Utils::LightClusterMasksRegister, clusterMasks),
 			nvrhi::BindingSetItem::Texture_SRV(Utils::PointShadowMapsRegister, !frame.Points.Lights.empty() ? Targets.PointShadowMaps : Pipelines->EmptyPointShadows),
 			nvrhi::BindingSetItem::Texture_SRV(Utils::PointShadowMapsHalfRegister,
-				Utils::HasHalfTierPointShadow(frame.Points) ? Targets.PointShadowMapsHalf : Pipelines->EmptyPointShadows),
+				Detail::HasHalfTierPointShadow(frame.Points) ? Targets.PointShadowMapsHalf : Pipelines->EmptyPointShadows),
 			nvrhi::BindingSetItem::ConstantBuffer(Utils::ProbeConstantsRegister, ProbeResources.Constants),
 			nvrhi::BindingSetItem::StructuredBuffer_SRV(Utils::IrradianceProbesRegister, hasVolumes ? ProbeResources.Coefficients : Pipelines->EmptyIrradianceProbes),
 			nvrhi::BindingSetItem::Texture_SRV(Utils::ReflectionProbeCubesRegister, hasReflections ? ProbeResources.Cubes : Pipelines->EmptyReflectionProbeCubes),

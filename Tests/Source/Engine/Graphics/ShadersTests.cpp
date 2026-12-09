@@ -52,6 +52,7 @@
 #include "Shared/TextVertex.h"
 #include "Shared/TonemapConstants.h"
 #include "Shared/ViewConstants.h"
+#include "Shared/VolumetricFogConstants.h"
 #include "Shared/WaterConstants.h"
 #include "Shared/WeatherConstants.h"
 #include "Shared/WindConstants.h"
@@ -1032,6 +1033,19 @@ namespace Engine {
 				.Program = "Particles",
 				.Entry = "VSLit",
 				.Permutation = { { .Key = "PARTICLE_LIT", .Value = "1" } },
+			},
+			// M64 (Docs/Decisions/0086-m64-volumetric-light.md decision 3F): b11 of the VolumetricFog program, the volume's grid and
+			// medium.
+			{
+				.Name = "VolumetricFogConstants",
+				.Size = sizeof(VolumetricFogConstants),
+				.Fields = {
+					ENGINE_TEST_SHARED_FIELD(VolumetricFogConstants, Grid),
+					ENGINE_TEST_SHARED_FIELD(VolumetricFogConstants, Slicing),
+					ENGINE_TEST_SHARED_FIELD(VolumetricFogConstants, Medium),
+				},
+				.Program = "VolumetricFog",
+				.Entry = "CSMain",
 			},
 		};
 	}

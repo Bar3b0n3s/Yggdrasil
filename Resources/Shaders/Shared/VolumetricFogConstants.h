@@ -29,7 +29,9 @@ inline constexpr uint32_t VolumetricFogGroupSize = 8;
 	// FogConstants' VolumeDistance (Slicing.x) and VolumeSlices (Grid.z).
 	struct VolumetricFogConstants
 	{
-		UInt4 Grid;     // froxel columns, rows, slices, the froxel's size in view pixels before any widening
+		// Froxel columns, rows and slices, and the froxel's size in view pixels that the columns and rows were made with (the
+		// quality's, or wider past the 1080p cap; Slicing.zw holds the stretched size).
+		UInt4 Grid;
 		Float4 Slicing; // the volume's far view depth D (metres), 1 / D, scene pixels per froxel in x and in y
 		Float4 Medium;  // Scattering, Anisotropy (Henyey-Greenstein's g), SunIntensity, LightIntensity
 	};

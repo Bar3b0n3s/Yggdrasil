@@ -154,6 +154,7 @@ namespace Engine {
 		result.PrecipitationDrops = stats.PrecipitationDrops; // M61 (decision 3J)
 		result.PrecipitationSplashes = stats.PrecipitationSplashes;
 		result.LitParticles = stats.LitParticles;
+		result.VolumetricFroxels = stats.VolumetricFroxels; // M64 (decision 3J)
 		for (const RenderPassStats& pass : stats.Passes)
 		{
 			const bool available = stats.GpuAvailable && pass.GpuAvailable;
@@ -336,7 +337,10 @@ namespace Engine {
 				"surface of the occlusion map included (they draw nothing); 0 otherwise.")
 			.Field("litParticles", &StatsViewSummary::LitParticles,
 				"Particles the view's Particles row drew lit: those of emitters whose ParticleLook has Lighting Lit, shaded at their quads' "
-				"corners by the view's lights and ambient; 0 without one.");
+				"corners by the view's lights and ambient; 0 without one.")
+			.Field("volumetricFroxels", &StatsViewSummary::VolumetricFroxels,
+				"Froxels of the view's volumetric fog its VolumetricFog row lit and integrated (columns x rows x slices of a VolumetricFog's "
+				"grid over the view); 0 when the view lights no volume (no VolumetricFog or no Fog, a view other than Lit, a texture view).");
 		registry.Struct<StatsPhotos>("StatsPhotos", "The play session's photo album (Photos): its waiting photos, its shown images and its last capture.")
 			.Field("pending", &StatsPhotos::Pending, "Photos waiting to be captured or written.")
 			.Field("shown", &StatsPhotos::Shown, "Photo images the album keeps to show in UI (at most 64).")

@@ -51,7 +51,9 @@
 // M59's Decals first in DepthNormal, before DepthNormal (row Decals: the decal cluster masks the prepass's surface
 // functions read; no target), two pipelines of the program Decals (Docs/Decisions/0080-m59-decals-and-trails.md decision
 // 3F); M61's PrecipitationOcclusion in Shadows after TerrainShadows (no pipeline: its row and target) and Precipitation in
-// Sprites after Particles (Docs/Decisions/0082-m61-weather.md decision 3F).
+// Sprites after Particles (Docs/Decisions/0082-m61-weather.md decision 3F). Phase 12's add no stage: M64's VolumetricFog at
+// the end of Ambient after SkyLighting (row VolumetricFog after ProbeRelight, target VolumetricFog), one compute pipeline of
+// the program VolumetricFog (Docs/Decisions/0086-m64-volumetric-light.md decision 3F).
 
 namespace Engine {
 
@@ -115,6 +117,11 @@ namespace Engine {
 		// the irradiance volumes' relight (Renderer/SkyLighting.h).
 		inline constexpr std::array<std::string_view, 2> SkyLightingPrograms = { "Sky", "EnvironmentBake" };
 		inline constexpr std::array<std::string_view, 3> SkyLightingRows = { "SkyLuts", "SkyIbl", "ProbeRelight" };
+		// M64 (Docs/Decisions/0086-m64-volumetric-light.md decision 3F): the VolumetricFog program (Passes/VolumetricFog.slang,
+		// Renderer/VolumetricFogPass.h), its row and the view's integrated volume.
+		inline constexpr std::array<std::string_view, 1> VolumetricFogPrograms = { "VolumetricFog" };
+		inline constexpr std::array<std::string_view, 1> VolumetricFogRows = { "VolumetricFog" };
+		inline constexpr std::array<std::string_view, 1> VolumetricFogTargets = { "VolumetricFog" };
 		// M42 (Docs/Decisions/0059-m42-planar-reflections.md decision 3; its ledger): one row per reflection slot, in rank order,
 		// each timing that slot's whole mirror view; the slots' reflections and the mirror views' prepass scratch; the program of
 		// the reflections' mip chain (PlanarReflectionPass.h).
@@ -227,6 +234,8 @@ namespace Engine {
 	// TerrainShadows (no pipeline: the Shadows casters' and TerrainShadow; its row and target) and Precipitation after Particles
 	// (2, program Precipitation, its row), and gives Particles 5 (ParticlesAlphaLit and ParticlesAdditiveLit, the Particles
 	// program's PARTICLE_LIT permutation): 108.
+	// M64 (Docs/Decisions/0086-m64-volumetric-light.md decision 3F; ADR 0060's phase 12 ledger) adds VolumetricFog after
+	// SkyLighting (1, program VolumetricFog, row VolumetricFog, target VolumetricFog): 109.
 	inline constexpr std::array ScenePassDeclarations = std::to_array<RenderPassDeclaration>({
 		{ .Name = "Prepare", .Stage = RenderStage::Prepare, .StatsRows = Detail::PrepareRows },
 		// M52 (Docs/Decisions/0071-m52-camera-targets-and-render-layers.md decision 3F; ADR 0060's phase-9 ledger): the view's
@@ -276,6 +285,11 @@ namespace Engine {
 		// relight's) and EnvironmentBake's four (CSDownsampleCube, CSPrefilterSpecular, CSProjectIrradiance, CSReduceIrradiance;
 		// the same SPIR-V as the import bake's).
 		{ .Name = "SkyLighting", .Stage = RenderStage::Ambient, .PipelineCount = 10, .Programs = Detail::SkyLightingPrograms, .StatsRows = Detail::SkyLightingRows },
+		// M64 (Docs/Decisions/0086-m64-volumetric-light.md decision 3F; ADR 0060's phase 12 ledger: after SkyLighting): a Lit main
+		// view's volumetric fog, lit and integrated once the light clusters, the shadow maps and the fog's horizon are written and
+		// before any forward pass reads it: VolumetricFogPass's one compute pipeline of the program VolumetricFog, into the view's
+		// integrated volume.
+		{ .Name = "VolumetricFog", .Stage = RenderStage::Ambient, .PipelineCount = 1, .Programs = Detail::VolumetricFogPrograms, .StatsRows = Detail::VolumetricFogRows, .Targets = Detail::VolumetricFogTargets },
 		// M42 (Docs/Decisions/0059-m42-planar-reflections.md decision 3; its ledger: first in the Forward stage, before
 		// ForwardOpaque): the planar reflections a Lit view draws (Renderer/PlanarReflections.h), each a mirror view of the
 		// scene rendered from the camera mirrored in its plane into its slot's PlanarReflectionColor, whose mips the main view's
