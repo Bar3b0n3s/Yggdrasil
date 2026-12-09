@@ -230,36 +230,37 @@ included, checks block tails, fills freed blocks and validates parameters, while
 crash; the processes it starts run on their own heaps). The step names gain " (debug heap)" and the reports the suffix
 -DebugHeap (Gpu-Debug-Vulkan14-DebugHeap.xml).
 --parallel <n> (the unit suite; the hardening stage's sanitized unit run, Docs/Decisions/0060-skerries-engine-program.md
-decision 3; Scripts/Lib/shards.py) lists the run's selection once, skipped cases included (list_test_cases: also the
-run's skip check, as above), then cuts the cases that are not skipped, in the order the Tests binary runs them, into
-contiguous shards, each run by its own Tests process with doctest's --first=<a> --last=<b> (which count only the
-unskipped cases that pass the filters, in that order), so every case runs in exactly one shard; n processes run at a
-time, and as one ends the next shard starts, the dearest expected first. The shards hold about 120 s of measured work
-each (shards.shard_count; at least n of them, 100 cases each without a measurement): a sanitized process keeps the
-memory its work took, so small shards bound each process's memory. The cuts follow the per-case costs kept in
-<git common directory>/test-costs/<report stem>.xml for every checkout (a case they lack at the measured average;
-without them, equal case counts): a run whose shards all passed replaces the costs of the cases it ran and keeps the
-others' (shards.keep_costs), so a run of part of the suite (--filter, more --exclude-test-suites, a contract run's
-skipped cases) never drops the rest. Each shard has its own JUnit report, output and user-data root
-(bin/TestResults/<report stem>/Shard<k>.xml, Shard<k>.log and Shard<k>/UserData) and its own timeout, set as it starts:
-five times its expected time and at least 1,200 s (shards.shard_timeout), within what is left of the run's bound
-(--timeout or the default above, which the listing and the shards share); a shard past it is ended with its processes,
-one without a measurement gets what is left of the bound, and one the bound leaves unstarted fails as a timeout. A shard
-fails as a plain run does (a failed case, an exit code with its last test case, a crash report of its own, an
-AddressSanitizer line), when it times out (naming the last test case its log started) and when its report holds other
-cases than its range; the step fails naming each failed shard ("shard <k>/<n>: ..."), as its failures are named. A
+decision 3, and the gates' Debug unit runs, CI.py's unit stage and PreCommit.py's unit step, Lib/scripts.py
+unit_run_arguments, Docs/Decisions/0085-phase-12-setup.md decision 1, item 2; Scripts/Lib/shards.py) lists the run's
+selection once, skipped cases included (list_test_cases: also the run's skip check, as above), then cuts the cases that
+are not skipped, in the order the Tests binary runs them, into contiguous shards, each run by its own Tests process with
+doctest's --first=<a> --last=<b> (which count only the unskipped cases that pass the filters, in that order), so every
+case runs in exactly one shard; n processes run at a time, and as one ends the next shard starts, the dearest expected
+first. The shards hold about 120 s of measured work each (shards.shard_count; at least n of them, 100 cases each without
+a measurement): a sanitized process keeps the memory its work took, so small shards bound each process's memory. The
+cuts follow the per-case costs kept in <git common directory>/test-costs/<report stem>.xml for every checkout (a case
+they lack at the measured average; without them, equal case counts): a run whose shards all passed replaces the costs of
+the cases it ran and keeps the others' (shards.keep_costs), so a run of part of the suite (--filter, more
+--exclude-test-suites, a contract run's skipped cases) never drops the rest. Each shard has its own JUnit report, output
+and user-data root (bin/TestResults/<report stem>/Shard<k>.xml, Shard<k>.log and Shard<k>/UserData) and its own timeout,
+set as it starts: five times its expected time and at least 1,200 s (shards.shard_timeout), within what is left of the
+run's bound (--timeout or the default above, which the listing and the shards share); a shard past it is ended with its
+processes, one without a measurement gets what is left of the bound, and one the bound leaves unstarted fails as a
+timeout. A shard fails as a plain run does (a failed case, an exit code with its last test case, a crash report of its
+own, an AddressSanitizer line), when it times out (naming the last test case its log started) and when its report holds
+other cases than its range; the step fails naming each failed shard ("shard <k>/<n>: ..."), as its failures are named. A
 shard that times out, or that the bound leaves unstarted, also names the cases of its range it never reached
 (shards.unreached_cases: those after the last case its log started, or its whole range when the log names none): their
 count and the first in its detail, and each one as an error row of its report, named as the case, and in "notRun", so a
 rerun can pass them to --filter (Docs/Decisions/0085-phase-12-setup.md decision 1, item 3); the run still fails, and
-nothing reruns them. The shards' reports merge into the run's (--junit), one test suite per shard naming it in a
-"shard" property; the run's report is removed before it starts, and a run that fails before the merge (no executable,
-a listing that fails, a shard that cannot start, a merge that fails) writes one naming the failure instead. The step
-counts its selection's test cases ("selectedCases") apart from the passes through their subcases that the reports hold
-("testCases", "passed", "failed"). With --json it holds "shards", each one's range, start, expected and actual
-seconds, timeout, exit code, peak private and resident memory, "status", "outcome" (passed, failed, crashed, timed out
-or not started), "detail" and, for one that did not run to its end, "notRun"; the shards' wall time, the largest peak
-private memory of a shard, the least available memory of the machine seen and every shard's "notRun" in run order.
+nothing reruns them. The shards' reports merge into the run's (--junit), one test suite per shard naming it in a "shard"
+property; the run's report is removed before it starts, and a run that fails before the merge (no executable, a listing
+that fails, a shard that cannot start, a merge that fails) writes one naming the failure instead. The step counts its
+selection's test cases ("selectedCases") apart from the passes through their subcases that the reports hold
+("testCases", "passed", "failed"). With --json it holds "shards", each one's range, start, expected and actual seconds,
+timeout, exit code, peak private and resident memory, "status", "outcome" (passed, failed, crashed, timed out or not
+started), "detail" and, for one that did not run to its end, "notRun"; the shards' wall time, the largest peak private
+memory of a shard, the least available memory of the machine seen and every shard's "notRun" in run order.
 
 Machine-wide locks (Scripts/Lib/locks.py; Docs/Architecture.md §2.3, ADR 0028 decision 16): before its first suite, a
 run that includes a GPU-using suite (gpu, golden, feature, automation, export, determinism or games; --update-golden
@@ -3224,7 +3225,8 @@ def parse_arguments(argv: list[str]) -> argparse.Namespace:
                              f"expected time (x {shards.SHARD_TIMEOUT_FACTOR:g}, at least "
                              f"{shards.SHARD_MINIMUM_TIMEOUT_SECONDS:.0f} s) within --timeout, which bounds the "
                              "listing and the shards together; the shards' reports merge into the run's, and a failure "
-                             "names its shard (the hardening stage's sanitized unit run)")
+                             "names its shard (the hardening stage's sanitized unit run, and the gates' Debug unit "
+                             "runs: CI.py's unit stage and PreCommit.py's unit step)")
     parser.add_argument("--json", action="store_true", help="print a machine-readable result on stdout")
     locks.add_wait_arguments(parser)
     arguments = parser.parse_args(argv)

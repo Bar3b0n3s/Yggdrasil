@@ -385,6 +385,18 @@ class FuzzTests(unittest.TestCase):
         self.assertLessEqual(measured, 0.85 * hardening_script.TIMEOUTS["perf"])
         self.assertLessEqual(measured * 1.25, 0.85 * hardening_script.TIMEOUTS["perf"])
 
+    def test_the_soak_deadline_holds_the_measured_pace_of_its_subjects(self) -> None:
+        # A soak subject takes about 1.02 x 10,000 x its scene's Perf.py frame time (phase 7's gate). Phase 10's four
+        # captures of this tree's era project 9,949 to 11,681 s for phase 11's 150 subjects, 66 to 78 s a subject, which
+        # 90 s a subject held only at 74 to 87 % (Docs/Decisions/0085-phase-12-setup.md, the p12s-gate record): the
+        # deadline keeps the worst within 85 %, for phase 12's expected 155 subjects too.
+        worst = 11681.0 / 150
+        self.assertLessEqual(worst, 0.85 * hardening_script.SOAK_SECONDS_PER_SUBJECT)
+        for subjects in (150, 155):
+            with self.subTest(subjects=subjects):
+                self.assertLessEqual(worst * subjects, 0.85 * hardening_script.soak_timeout(hardening.SOAK_FRAMES,
+                                                                                            subjects))
+
     def test_the_fuzz_step_refuses_to_start_without_the_memory_its_budget_needs(self) -> None:
         # 11 GiB available on a 24-CPU machine gives 11 shards, below the 14 the 5,400 s budget needs without a
         # measurement: exit code 3 naming the memory, before any process starts or the AddressSanitizer runtime is

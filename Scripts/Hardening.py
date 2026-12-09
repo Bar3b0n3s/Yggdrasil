@@ -231,10 +231,13 @@ GPU_LIFETIME_LOG_VARIABLE = "ENGINE_GPU_LIFETIME_LOG"
 TIMEOUTS = {"perf": 3600.0, "soak": 6000.0, "asan-generate": 3600.0, "asan-build": 7200.0, "asan-unit": 3600.0,
             "asan-feature": 3600.0,
             "debug-heap": DEBUG_HEAP_FACTOR * test_script.DEBUG_GPU_TIMEOUT_SECONDS * len(DEBUG_HEAP_CAPS)}
-# The soak's seconds per subject at 10,000 frames: phase 6's hardened gate (2026-11-17) soaked 97 subjects in its
-# 6,000 s and timed out with 9 left, about 62 s a subject on the 24-thread workstation, the scenes heavier since phases
-# 5 and 6 (fog, the light caps, the game view's rendering); 90 s keeps about a third spare, as the first bound did.
-SOAK_SECONDS_PER_SUBJECT = 90.0
+# The soak's seconds per subject at 10,000 frames. At phase 6's hardened gate (2026-11-17), 97 subjects took the 6,000 s
+# deadline and 9 were left, about 62 s a subject on the 24-thread workstation, and 90 s kept about a third spare. Phase
+# 12's setup raised it to 120 s (Docs/Decisions/0085-phase-12-setup.md, the p12s-gate record): a subject's time follows
+# Perf.py's frame time of its scene, about 1.02 x 10,000 frames at phase 7's gate, and phase 10's four captures of this
+# tree's era give 66 to 78 s a subject for phase 11's 150 subjects (74 to 87 % of 90 s); at 120 s the worst of them is
+# 65 % of the deadline. Like every deadline, it only catches a soak that cannot finish.
+SOAK_SECONDS_PER_SUBJECT = 120.0
 # What the sanitized suites' and the debug-heap step's Test.py runs get beyond their own --timeout, to write their
 # reports after it.
 SUITE_GRACE_SECONDS = 60.0

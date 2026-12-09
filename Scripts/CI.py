@@ -543,9 +543,7 @@ class Runner:
         script = paths.SCRIPTS_ROOT / "Hardening.py"
         arguments = ["--steps", ",".join(HARDENING_STEPS), "--json",
                      *(["--gpu-optional"] if self.arguments.gpu_optional else [])]
-        if not script.is_file():
-            return [Step(name, Status.FAILED, f"{paths.display_path(script)} does not exist (Architecture §2.3)",
-                         exit_code=EXIT_INIT_FAILED)]
+        # CI.py imports Hardening.py for the stage's bound, so a checkout without it fails before any stage runs.
         target_count, soak_subjects = hardening_script.committed_counts()
         bound = hardening_timeout(target_count, soak_subjects)
         shown = format_command([Path(sys.executable).name, paths.display_path(script), *arguments])

@@ -162,14 +162,14 @@ Decision 1's items 2 to 4, and the perf step's bound that the lead added from ph
 - **N.**
   - `gate_unit_processes(logical CPUs, available memory)` is `hardening.unit_process_count` at `DEBUG_UNIT_PEAK_PROCESS_BYTES` a process, the sanitized run's rule: max(1, min(CPUs // 2, 16, available // 1 GiB)).
   - When the available memory cannot be read, N is 1.
-  - The machine is read as the run starts. On this machine (24 logical CPUs, 32 GB) N is 12 whenever 12 GiB are available, as they are under a gate, which holds every lock.
+  - The machine is read as the run starts. On this machine (24 logical CPUs, 32 GB) N is 12 when 12 GiB are available. The gate lock frees no memory that processes outside the locks hold: the machine had 10.7, 13.2 and 12.9 GB available as the three runs below started, so N would have been 10, 12 and 12, and a gate may run 10 or 11 at a time.
 - **The measured peak.**
   - `DEBUG_UNIT_PEAK_PROCESS_BYTES` is 1 GiB.
   - The largest peak of a plain Debug shard process in the three runs below was 471 MB of working set (`peakResidentBytes`, the system's own peak) and 452 MB of private memory (sampled every 2 s).
   - 1 GiB is about twice that. The margin is for the editors, exported Runtimes and Tests children the cases start, which a shard's own figures leave out.
 - **The shards and the bound.**
   - The shards are sized from `<git common dir>/test-costs/Unit-Debug.xml`, which every passing sharded Debug run rewrites.
-  - At 12 at a time a case takes about twice its cost at 4 at a time: run 1, sized from phase 11's builders' runs at 4 at a time, expected 3,472 s of work and took 7,036 s. The gates' runs are now sized from costs measured at their own load.
+  - The runs are sized from the costs the last passing sharded Debug run of any checkout kept. Phase 12's builders run `--parallel 4`, so a gate may again be sized from costs measured at 4 at a time. At 12 at a time a case takes about twice that cost: run 1, sized from phase 11's builders' runs at 4 at a time, expected 3,472 s of work and took 7,036 s. That stays well within each shard's timeout, five times its expected time and at least 1,200 s.
   - `DEBUG_UNIT_TIMEOUT_SECONDS` (5,400 s) stays the run's bound, shared by the listing and the shards. `CI.py`'s unit stage keeps 5,700 s.
 - **The runs.** The unfiltered Debug unit suite: `Test.py --suite unit --config Debug --parallel 12 --timeout 14400 --junit --json`, 6,154 cases (6,364 passes through their subcases), the 48 child-process targets skipped.
 
@@ -187,7 +187,7 @@ Decision 1's items 2 to 4, and the perf step's bound that the lead added from ph
 
     Every case with a limit of its own stayed within two thirds of it. The largest share was the validation fixtures' 395 s of 600 s in run 3.
 
-    The gate's own load passed them, but load from outside the locks could push one past its limit, as phase 11's builders saw at 4 at a time beside builds (they ran with `--test-timeout-scale 3`). Nothing is changed here: a case past its limit is named, and its rerun is one `--filter`.
+    The gate's own load passed them, but load from outside the locks could push one past its limit, as phase 11's builders saw at 4 at a time beside builds (they ran with `--test-timeout-scale 3`). That load includes Lint, which takes no lock, the game sessions' editors and, for `PreCommit.py`'s unit step, which holds no lock, other checkouts' builds and test runs. It is an accepted limit, with a `Docs/Backlog.md` §3 row: a case past its limit is named, its rerun is one `--filter`, and a red unit stage reruns alone (ADR 0023).
 - **The CPU-time case** ("TestBindings: a suite registers its cap of long-named cases well within the callback budget").
   - It passed in all three runs, beside 11 other shards. Its Debug budget is 300 ms of CPU time for each of its two callbacks, which each collect 4,096 cases.
   - Nothing reports a callback's own CPU time, so two probes measured it from outside, in Debug Tests processes of its own:
@@ -222,18 +222,18 @@ Decision 1's items 2 to 4, and the perf step's bound that the lead added from ph
   - `longest_run_seconds(fuzz targets, soak subjects)` counts the soak at `soak_timeout` for its subjects, never below its 6,000 s floor, beside every other step's timeout, the three graces and the fuzz budget.
   - `soak_subject_count()` counts what the soak soaks: every scene of every project below `Projects/`, and the exported Release FeatureTest in the Runtime. On this tree that is 149 scenes (FeatureTest 145, RollingBall 3, Tetris 1) and the Runtime: 150 subjects. `committed_counts()` gives (Targets.json's targets, those subjects): (55, 150).
   - **`CI.py`'s bound is derived, not a figure:** `hardening_timeout(targets, subjects)`, the longest run plus `HARDENING_MARGIN_SECONDS` (300 s for `Hardening.py`'s own work beyond its steps' bounds). The stage reads the counts from the tree it runs, and its heading names them. So the bound follows the soak's subjects, the fuzz targets and the debug heap's bound, and no later phase has to raise it by hand. The fixed 41,300 s and the "56 targets fit, 57 do not" check are gone.
-  - On this tree, the longest run is 63,206 s and the bound 63,506 s. With phase 12's expected 155 subjects and 56 targets, they are 63,810 s and 64,110 s.
+  - On this tree, the longest run is 67,706 s and the bound 68,006 s. With phase 12's expected 155 subjects and 56 targets, they are 68,460 s and 68,760 s. These include the soak's 120 s a subject and the perf step's 3,600 s (below).
   - "test_ci_bounds_the_hardening_run_above_its_steps_timeouts" checks:
     - the sum with the soak at its floor (10 subjects) and at its deadline (145);
     - the committed counts against a recount;
     - CI's bound above the longest run for the committed counts and for (56, 155);
     - that the old 41,300 s no longer covers this tree.
-- **(c) The other steps' projections.** Each step's projection is set against its bound. A bound is raised when its projection passes 85 % of it. Only perf's did (below).
+- **(c) The other steps' projections.** Each step's projection is set against its bound. A bound is raised when its projection passes 85 % of it: perf's (below) and the soak's per-subject figure (below the table).
 
   | Step | Bound | Basis | Projection | Share |
   |---|---|---|---|---|
   | perf | 3,600 s (was 1,200 s) | measured here: one full capture of this tree, 2,182 s | 2,182 s; about 2,300 s with phase 12's scenes | 61 %; 64 % |
-  | soak | its deadline: 13,500 s for 150 subjects, 13,950 s for 155 | phase 7's 61.6 s a subject (6,713 s for 109) | 9,238 s; 9,546 s for 155 | 68 % |
+  | soak | its deadline at 120 s a subject (was 90 s): 18,000 s for 150 subjects, 18,600 s for 155 | phase 10's four `Perf.py` captures of this tree's era, each scene's frame time times 10,000 frames and 1.02 (below) | 9,949 to 11,681 s; 10,281 to 12,070 s for 155 | 55 to 65 % |
   | asan generate | 3,600 s | phase 7: 2 s | about 2 s | 0 % |
   | asan build | 7,200 s | phase 7: 672 s; this slot's plain Release build took 978 s at 12 jobs beside another build | 700 to 1,500 s, from scratch in a fresh landing workspace | at most 21 % |
   | asan unit | 3,600 s | `test-costs/Unit-Release-Asan.xml`, kept by phase 8's setup: 5,301 of today's 6,098 cases measured, the rest at their average | 5,051 s of work in 43 shards, 12 at a time: about 466 s (phase 8's setup ran 4,391 s of work in 411 s) | 13 % |
@@ -241,37 +241,44 @@ Decision 1's items 2 to 4, and the perf step's bound that the lead added from ph
   | debug heap | 19,440 s (9,720 s a cap) | phase 7's ratio, 1.567, times phase 11's plain 3,338 s a cap | 5,232 s a cap, 10,464 s; about 11,000 s with phase 12's cases | 54 % |
   | fuzz | its timeout from its costs: 6,484 s at 24 processes (budget 8,486 s for 55 targets) | `fuzz-costs/Fuzz-Release-Asan.xml`, phase 7's run: 53 of 55 targets measured, 98,562 s of work | 5,187 s | 80 % |
 
+  - **The soak's projection, and its 120 s a subject** (the independent review's finding 1; the lead set the figure).
+    - **The method.** A soak subject runs the same `play.step` with render "Every", in a lockstep session, that `Perf.py`'s per-scene part times (`frameMs`). At phase 7's gate a FeatureTest subject took 1.02 times 10,000 times its scene's frame median (the median ratio over its 104 scenes), so the soak is projected as the sum over FeatureTest's scenes of 10,000 × `frameMs` × 1.02, plus phase 7's 273 s for the demos' scenes and the Runtime (`soak_projection.py`).
+    - **Phase 10's four captures** (`bin/Reviews/P10/scratch/p10s-perf/measure-run1..4.log`, 125 scenes, a scene a capture lacks at its mean) give 9,949 to 11,681 s for this tree's 150 subjects, 66 to 78 s a subject. That is 74 to 87 % of the former 90 s a subject's 13,500 s: the worst passes 85 %. Phase 7's 61.6 s a subject, which the first version of this record used, is no longer this tree's pace.
+    - **The bound.** No quiet capture of this tree was possible before landing, since M64's and M65's builders were at work, so `SOAK_SECONDS_PER_SUBJECT` is 120 s: phase 10's worst is 65 % of the deadline, for 150 subjects and for 155. "test_the_soak_deadline_holds_the_measured_pace_of_its_subjects" checks it.
+    - **What the projection cannot rule out.** This slot's own capture (below) gives a mean frame of 17.96 ms and a median of 14.42 ms: 2.25 times phase 10's at the median, many scenes at 13 to 16.4 ms, while their simulation stayed at about 0.5 ms a tick. Projected the same way, that is 26,834 s for 150 subjects, past even the 18,000 s deadline. The capture ran beside other checkouts' work (below), so load or a slower frame on this tree, nothing measured here tells them apart. A quiet `python Scripts/Perf.py --config Release --only scenes` before the gate, or the gate's own soak, settles it. The soak is the hardening's second step, and the steps fail fast.
   - **The fuzz step's 80 % is the model's own share** (`FUZZ_BUDGET_SHARE`), not slack measured on this tree.
     - Phase 7's run came in 23 % over the costs it was sized from, at 98 % of its timeout. A repeat would reach about 6,381 s, 98 % again.
     - The kept costs are that run's own, so its cause, whatever it was, is already in them.
     - The dearest target, Bindings (28 % of the work), grew 13 % between M27's gate and phase 7's with the script API, and phases 8 to 11 added more of it.
     - Not raised here, since the projection is below 85 %. The lever, if the lead wants one, is `FUZZ_BUDGET_SHARE`: a lower share raises the timeout, and also the minimum shard count.
   - **The machine check.** With the kept costs the fuzz step's minimum is 15 shards, so it needs 15 logical CPUs and 15 GiB of available memory when it starts.
-- **(d) The gate's projected length: about 13 h on a quiet machine, up to about 14 h.** Phase 7's gate took 8.5 h.
+- **(d) The gate's projected length: about 13.5 h on a quiet machine, up to about 14.5 h.** Phase 7's gate took 8.5 h.
   - **The stages before the hardening, about 17,400 s (4.8 h).**
     - Phase 11's gate took 19,294 s. The Debug unit run goes from 3,257 s to about 700 s (the runs above).
     - Phase 12's two milestones add about 5 % to the test stages, about 700 s.
-  - **The hardening, about 29,700 s (8.3 h):**
+  - **The hardening, about 30,500 to 32,300 s (8.5 to 9.0 h):**
     - perf, 2,300 s;
-    - soak, 9,550 s (155 subjects);
+    - soak, 10,300 to 12,100 s (155 subjects at phase 10's frames);
     - asan generate and build, about 1,000 s;
     - asan unit, 500 s;
     - asan feature, 190 s;
     - debug heap, 11,000 s;
     - fuzz, 5,190 s.
-  - **The upper end** adds the fuzz running as far over its costs as phase 7's (1,200 s), the soak at 70 s a subject (1,300 s) and a slower perf (500 s).
-  - **The bounds** allow up to 64,110 s (17.8 h) for the hardening alone. They only catch a hang.
+  - **In all,** 13.3 to 13.8 h.
+  - **The upper end** adds the fuzz running as far over its costs as phase 7's (1,200 s) and a slower perf (500 s): about 14.3 h.
+  - **Not counted:** the soak at the slot's loaded frames (above), which would end the gate at its soak.
+  - **The bounds** allow up to 68,760 s (19.1 h) for the hardening alone. They only catch a hang.
 
 ### The perf step's bound (the lead's added item; the cross-check's finding 2)
 
 - **The measurement.** One full `python Scripts/Perf.py --config Release --lock-timeout 43200` in this slot (`chain1-03-perf.log`), under the slot's GPU hold, after the Release build, the engine cache's bake and a Release feature run that imported FeatureTest's `Library/` as a gate's feature stage does. It took **2,182 s**: 328 metrics of 145 scenes.
   - From the log's progress: about 1,450 s for the scenes, about 10 s each, and about 730 s for the other parts (navigation with its bake and crowd, the replay, water, audio, animation, weather, the look, the static scenery, the sub-scenes, foliage, particles, the state hash and the Landfall placement among them).
-  - The machine was otherwise at work (other sessions' editors and agents, no build).
+  - **The machine was not quiet.** Beside the capture ran `p12s-prov`'s sharded Debug unit run (until about 18:19), its 12-job Debug Editor build (18:19 to 18:23) and its two `Lint.py` runs (about 18:19 to 18:30 and 18:34 to 18:43), which take no machine lock, besides other sessions' editors and agents. The first version of this record said no build ran; that was wrong. The bound below is conservative for it.
   - Three metrics warned, as the step allows: `subScenes/Activate1500/tickMs` 36.07 ms of 16, `foliage/Landfall26k/cpuMs` 2.71 ms of 1, and `cameraTarget/Minimap256/gpuMs` 0.71 ms of 0.5.
 - **The finding confirmed.** At 1,200 s the hardened gate's first step would have timed out, and the steps fail fast, so nothing after it would have run. Phase 7's 505 s was for 104 scenes and that phase's parts.
 - **The bound** is `TIMEOUTS["perf"]` = **3,600 s**, the other steps' figure. It keeps the measured capture at 61 %, and a capture a quarter longer at 76 %, below 85 %: phase 12's added scenes and parts, or a busier machine.
   - `longest_run_seconds` sums it, so `CI.py`'s derived bound follows: (b)'s figures include it.
-  - "test_the_perf_step_is_bounded_above_its_measured_capture" checks both shares against the measurement.
+  - "test_the_perf_step_is_bounded_above_its_measured_capture" checks both shares against the measurement. It fails at the former 1,200 s (`perf-soak-before-fix.log`).
 
 ### Tests
 
@@ -283,8 +290,9 @@ Decision 1's items 2 to 4, and the perf step's bound that the lead added from ph
 - **`test_hardening.py`:**
   - the longest run and CI's bound, (b);
   - the debug heap's relation, (a);
-  - the perf bound.
-- Every new case, and the changed `test_precommit_runs_the_games_suite_in_debug`, fails on the tree before this change (`item3-before-fix.log`, `items2-4-before-fix.log`).
+  - the perf bound;
+  - the soak's per-subject figure against phase 10's worst capture, for 150 and 155 subjects.
+- Every new case, and the changed `test_precommit_runs_the_games_suite_in_debug`, fails on the tree before this change (`item3-before-fix.log`, `items2-4-before-fix.log`). The perf and soak cases fail with the base's 1,200 s and 90 s (`perf-soak-before-fix.log`).
 
 ### Documents
 
@@ -314,6 +322,21 @@ One commit-review pass of the diff against `Docs/ReviewChecklist.md` found 2 nit
 
 The automation filter ran again after the fixes.
 
+### The independent review's fixes
+
+The independent review of `ded270fd` (`bin/Reviews/P12/p12s-gate-review.md`) found 1 major, 2 minor and 3 nit findings. All six were fixed in one pass, with the lead's decisions:
+
+1. **(major) The soak's projection** rested on phase 7's 61.6 s a subject, which this tree's era contradicts. It now rests on phase 10's captures, and `SOAK_SECONDS_PER_SUBJECT` is 120 s, the lead's figure while no quiet capture is possible (item 4 (c)).
+   - CI's derived bound follows by itself: (b)'s figures.
+   - The soak row, the gate's length and Backlog §3's hardening row follow.
+   - The perf section no longer says the capture ran with no build.
+   - A test pins the figure against the measured pace.
+2. **(minor) The per-case limits under 12 at a time** are an accepted limit with a `Docs/Backlog.md` §3 row.
+3. **(minor) The perf case's proof:** run alone at the base's 1,200 s, it fails, as does the soak case at 90 s (`perf-soak-before-fix.log`).
+4. **(nit) `Test.py`'s module docstring and `--parallel` help** name the gates' Debug unit runs.
+5. **(nit) Two statements of item 2** are corrected: the memory available at the runs' starts, and the costs that any checkout's passing run rewrites.
+6. **(nit) `CI.py`'s `script.is_file()` guard** in the hardening stage is removed. `CI.py` imports `Hardening.py` for the stage's bound, so a checkout without it fails before any stage runs, and the guard could never be reached. A comment says so.
+
 ### Files phase 12's milestones may also touch
 
 - `Scripts/Hardening.py`'s `TIMEOUTS` and the soak's per-subject figure: a milestone that adds perf parts or heavy scenes moves the perf and soak projections. `CI.py`'s bound follows by itself.
@@ -326,4 +349,4 @@ The automation filter ran again after the fixes.
 
 - [ ] `p12s-gate` built, reviewed, landed on main.
 - [ ] `p12s-prov` built, reviewed, landed on main.
-- [x] The projected length of phase 12's gate recorded (decision 1, item 4d): about 13 h, up to about 14 h (the p12s-gate record).
+- [x] The projected length of phase 12's gate recorded (decision 1, item 4d): about 13.5 h, up to about 14.5 h (the p12s-gate record).
