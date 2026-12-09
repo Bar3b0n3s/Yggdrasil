@@ -3,6 +3,10 @@
 
 #include "Engine/Asset/AudioClipData.h"
 #include "Engine/Asset/BuiltinAssets.h"
+#include "Engine/Asset/BuiltinMeshes.h"
+#include "Engine/Asset/DocumentData.h"
+#include "Engine/Asset/MeshData.h"
+#include "Engine/Core/UUIDGenerator.h"
 #include "Engine/Audio/AudioEngine.h"
 #include "Engine/Core/VirtualFileSystem.h"
 #include "Engine/Platform/ProcessHeap.h"
@@ -14,10 +18,12 @@
 #include "Engine/Scene/Components/RigidBodyComponent.h"
 #include "Engine/Scene/Components/ScriptComponent.h"
 #include "Engine/Scene/Components/StaticComponent.h"
+#include "Engine/Scene/Components/SubSceneComponent.h"
 #include "Engine/Scene/Components/TransformComponent.h"
 #include "Engine/Scene/Entity.h"
 #include "Engine/Scene/RenderExtraction.h"
 #include "Engine/Scene/Scene.h"
+#include "Engine/Scene/SceneSerializer.h"
 #include "Engine/Scripting/ScriptEngine.h"
 #include "Engine/Scripting/ScriptHost.h"
 #include "Engine/Session/PlaySession.h"
@@ -245,6 +251,113 @@ return Script.Define("Readout", Readout)
 			const auto foliage = session->GetScripts()->Evaluate("local s = Application.GetStats() return {s.FoliageInstances, s.FoliageInstancesVisible}", {});
 			REQUIRE(foliage);
 			CHECK(foliage->Value.Get() == Json::array({ 26000, 3120 }));
+		}
+
+		// M65 (Docs/Decisions/0087-m65-island-streaming.md decision 3H): the five island-streaming members of the readout. The
+		// setup's composition, then one more for a collider's new size; an island Preparing for its delay of four ticks; its
+		// activation without a stall (prepared inline at its request); its unload releasing the one asset only it loaded (a
+		// mesh registered but Unloaded before), once the host applies the release queue; and a fixed-step gameplay callback's
+		// read refused.
+		TEST_CASE("ApplicationBindings: GetStats reports PhysicsCompositions, SubScenesPreparing, SubSceneStalls, SubSceneStallMilliseconds and ReleasedAssets, and raises in a fixed-step callback")
+		{
+			Test::ScriptTestFixture fixture;
+			const AssetHandle script(0x7a6501);
+			REQUIRE(fixture.AddScript(script, "Assets/Scripts/Streaming.luau", R"(
+local Streaming = {}
+function Streaming:OnFixedUpdate()
+	if self.FixedDone then return end
+	self.FixedDone = true
+	local ok, message = pcall(Application.GetStats)
+	Scene.CreateEntity("trace:fixed:" .. (if ok then "read" elseif string.find(tostring(message), "fixed-step", 1, true) then "refused" else tostring(message)))
+end
+return Script.Define("Streaming", Streaming)
+)"));
+			constexpr AssetHandle Island{ 0x7a6502 };
+			constexpr AssetHandle Boulder{ 0x7a6503 };
+			Test::InMemoryAssetManager& assets = fixture.GetAssetManager();
+			assets.Publish(Boulder, CreateRef<MeshData>(GenerateBuiltinMesh(BuiltinMesh::Cube)), "Assets/Models/Boulder.mesh");
+			REQUIRE(assets.Release(Boulder).has_value());
+			{
+				UUIDGenerator ids = UUIDGenerator::CreateDeterministic(0x7a65);
+				const Scope<Scene> island = Scene::Create({ .Name = "Island", .Seed = 0, .Registry = &fixture.GetTypes(), .IdGenerator = &ids, .Runtime = false });
+				MeshRendererComponent renderer;
+				renderer.Mesh.SetHandle(Boulder);
+				island->CreateEntity("Boulder").AddComponent<MeshRendererComponent>(renderer);
+				Result<Json> document = SceneSerializer::ToJson(*island);
+				REQUIRE(document.has_value());
+				const Ref<SceneData> data = CreateRef<SceneData>();
+				data->Document = CreateRef<const Json>(std::move(*document));
+				assets.Publish(Island, data, "Assets/Scenes/Island.scene");
+			}
+			Entity probe = fixture.GetScene().CreateEntity("Probe");
+			ScriptSlot slot{};
+			slot.Script.SetHandle(script);
+			probe.AddComponent<ScriptComponent>(ScriptComponent{ { slot } });
+			Entity crate = fixture.GetScene().CreateEntity("Crate");
+			RigidBodyComponent body;
+			body.Type = BodyType::Static;
+			crate.AddComponent<RigidBodyComponent>(body);
+			crate.AddComponent<BoxColliderComponent>();
+			SubSceneComponent anchor{ .ActivationDelayTicks = 4 };
+			anchor.Scene.SetHandle(Island);
+			fixture.GetScene().CreateEntity("Cove").AddComponent<SubSceneComponent>(anchor);
+
+			ReadoutHost host;
+			PlaySessionSpecification specification{};
+			specification.Registry = &fixture.GetTypes();
+			specification.Assets = &assets;
+			specification.ScriptSchemas = fixture.GetSchemaSnapshot();
+			specification.Seed = 5;
+			specification.Serial = 1;
+			specification.Host = &host;
+			auto created = PlaySession::CreateFromScene(specification, fixture.GetScene());
+			REQUIRE(created);
+			auto session = std::move(*created);
+			session->SetExtractionEnabled(false);
+			const auto read = [&session]()
+			{
+				const auto evaluated = session->GetScripts()->Evaluate(
+					"local s = Application.GetStats() return {s.PhysicsCompositions, s.SubScenesPreparing, s.SubSceneStalls, s.SubSceneStallMilliseconds, s.ReleasedAssets}",
+					{});
+				REQUIRE_MESSAGE(evaluated.has_value(), (evaluated ? "" : evaluated.error().ToString()));
+				return evaluated->Value.Get();
+			};
+			const auto tick = [&session](uint32_t count)
+			{
+				for (uint32_t index = 0; index < count; ++index)
+				{
+					session->FixedStep();
+					session->FrameUpdate(FrameTime{ .DeltaTime = session->GetFixedDelta(), .UnscaledDeltaTime = session->GetFixedDelta(), .Alpha = 1.0, .FrameIndex = 0 });
+				}
+			};
+			const auto run = [&session](std::string_view code)
+			{
+				REQUIRE(session->GetScripts()->Evaluate(code, {}).has_value());
+			};
+			CHECK(read() == Json::array({ 1, 0, 0, 0.0, 0 }));
+			tick(1);
+			CHECK(host.Errors.empty());
+			CHECK(TraceNames(session->GetScene()) == std::vector<std::string>{ "fixed:refused" });
+
+			run("Scene.FindByName('Crate').BoxCollider.HalfExtents = vector.create(2, 2, 2)");
+			tick(1);
+			CHECK(read()[0] == Json(2));
+			run("Scene.FindByName('Cove').SubScene:Load()");
+			tick(1);
+			CHECK(read() == Json::array({ 2, 1, 0, 0.0, 0 }));
+			tick(5);
+			const Json loaded = read();
+			CHECK(loaded[1] == Json(0));
+			CHECK(loaded[2] == Json(0)); // prepared inline at its request: no wait
+			CHECK(loaded[3] == Json(0.0));
+			CHECK(session->GetScene().FindEntityByPath("/Cove/Boulder").IsValid());
+
+			run("Scene.FindByName('Cove').SubScene:Unload()");
+			tick(1);
+			CHECK(read()[4] == Json(0)); // released only where the host applies the release queue
+			CHECK(session->ReleaseStreamedAssets() == 1);
+			CHECK(read() == Json::array({ 2, 0, 0, 0.0, 1 }));
+			CHECK(assets.GetState(Boulder) == AssetState::Unloaded);
 		}
 
 		TEST_CASE("PlaySession: the performance readout without a host reports the session's counters with no render")

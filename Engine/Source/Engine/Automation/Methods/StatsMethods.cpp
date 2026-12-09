@@ -6,6 +6,8 @@
 #include "Engine/Platform/ProcessHeap.h"
 #include "Engine/Reflection/TypeRegistry.h"
 #include "Engine/Renderer/RenderStats.h"
+#include "Engine/Scene/Entity.h"
+#include "Engine/Scene/Scene.h"
 #include "Engine/Scripting/ScriptEngine.h"
 #include "Engine/Session/PhotoAlbum.h"
 #include "Engine/Session/PlaySession.h"
@@ -53,6 +55,45 @@ namespace Engine {
 				.LastCaptureMilliseconds = ToStatsTelemetry(photos.LastCaptureMilliseconds) };
 			// M61: the last Particles phase's ParticleWorld contacts.
 			result.ParticleCollisions = counters.ParticleCollisions;
+			// M65: the structure's counters, and the session's part of the island streaming's (the host filled the prefetch's and
+			// the released mirrors).
+			const PhysicsCompositionStats& physics = counters.Structure.Physics;
+			StatsStructure& structure = result.Structure;
+			structure.PhysicsCompositions = ToAutomationCounter(physics.Compositions);
+			structure.PhysicsWholeCompositions = ToAutomationCounter(physics.WholeCompositions);
+			structure.PhysicsUnitsComposed = physics.LastUnits;
+			structure.PhysicsWritesIgnored = ToAutomationCounter(physics.WritesIgnored);
+			structure.AssetCompositions = ToAutomationCounter(physics.AssetCompositions);
+			structure.LastCompositionTick = ToAutomationCounter(physics.LastComposition.Tick);
+			structure.LastCompositionCause = std::string(PhysicsCompositionCauseToString(physics.LastComposition.Cause));
+			structure.LastCompositionComponent = physics.LastComposition.Component;
+			const Scene& scene = session->GetScene();
+			if (physics.LastComposition.Entity.IsValid())
+			{
+				structure.LastCompositionEntity.Id = physics.LastComposition.Entity.ToString();
+				if (const ConstEntity entity = scene.FindEntityByID(physics.LastComposition.Entity); entity.IsValid())
+				{
+					structure.LastCompositionEntity.Name = entity.GetName();
+					structure.LastCompositionEntity.Path = scene.GetEntityPath(entity);
+				}
+			}
+			structure.LastIgnored.Tick = ToAutomationCounter(physics.LastIgnored.Tick);
+			structure.LastIgnored.Cause = std::string(PhysicsCompositionCauseToString(physics.LastIgnored.Cause));
+			structure.LastIgnored.Component = physics.LastIgnored.Component;
+			if (physics.LastIgnored.Entity.IsValid())
+			{
+				structure.LastIgnored.Entity = physics.LastIgnored.Entity.ToString();
+				if (const ConstEntity entity = scene.FindEntityByID(physics.LastIgnored.Entity); entity.IsValid())
+					structure.LastIgnored.Path = scene.GetEntityPath(entity);
+			}
+			structure.LookupRebuilds = ToAutomationCounter(counters.Structure.LookupRebuilds);
+			structure.LookupUpdates = ToAutomationCounter(counters.Structure.LookupUpdates);
+			const SubSceneStreamingStats& streaming = counters.Streaming.SubScenes;
+			result.SubSceneStreaming.Preparing = streaming.Preparing;
+			result.SubSceneStreaming.Stalls = ToAutomationCounter(streaming.Stalls);
+			result.SubSceneStreaming.LastStallMilliseconds = ToStatsTelemetry(streaming.LastStallMilliseconds);
+			result.SubSceneStreaming.MaxStallMilliseconds = ToStatsTelemetry(streaming.MaxStallMilliseconds);
+			result.SubSceneStreaming.ReleasedAssets = ToAutomationCounter(counters.Streaming.ReleasedAssets);
 		}
 		if (const PlaySession* session = context.GetPlaySession(); session != nullptr && session->GetScripts() != nullptr)
 		{
@@ -344,6 +385,62 @@ namespace Engine {
 			.Field("lastCaptureMilliseconds", &StatsPhotos::LastCaptureMilliseconds,
 				"How long the host's last photo capture took in milliseconds (its warm-up renders and read-back), the hitch a player sees; 0 "
 				"before the first.");
+		registry.Struct<StatsIgnoredMark>("StatsIgnoredMark", "The last physics mark the play session ignored: a write that held its composition inputs' bits.")
+			.Field("tick", &StatsIgnoredMark::Tick, "The world tick of the PreStep that read it; 0 before the first.")
+			.Field("cause", &StatsIgnoredMark::Cause, "Written, Added or Removed; None before the first ignored mark.")
+			.Field("entity", &StatsIgnoredMark::Entity, "The entity's id (16 lowercase hex digits); empty before the first.")
+			.Field("path", &StatsIgnoredMark::Path, "The entity's path; empty once the entity is gone.")
+			.Field("component", &StatsIgnoredMark::Component, "The component's registry name.");
+		registry.Struct<StatsStructure>("StatsStructure",
+					"The play session's structure counters: what composed its physics and what kept its scripts' name and tag index.")
+			.Field("physicsCompositions", &StatsStructure::PhysicsCompositions,
+				"Physics compositions since the session started, by units and whole, the setup's included (Application.GetStats' "
+				"PhysicsCompositions); deterministic.")
+			.Field("physicsWholeCompositions", &StatsStructure::PhysicsWholeCompositions,
+				"Of them, the whole ones: the setup, a structure change of everything, a composition that would pass MaxBodies, and every "
+				"composition while a refused body or Foliage cell is kept.")
+			.Field("physicsUnitsComposed", &StatsStructure::PhysicsUnitsComposed, "The subtrees the last composition composed; 0 when it was whole.")
+			.Field("physicsWritesIgnored", &StatsStructure::PhysicsWritesIgnored,
+				"Physics component writes whose entity's composition inputs held their bits (a write of the same values, or of a field "
+				"the composition never reads), passed by without a composition.")
+			.Field("assetCompositions", &StatsStructure::AssetCompositions,
+				"PreSteps whose RefreshShapes asset versions alone caused (a load or hot reload of a mesh or heightfield a body uses), "
+				"no transform written: never a composition, so counted apart.")
+			.Field("lastCompositionTick", &StatsStructure::LastCompositionTick, "The world tick of the last composition (the last PreStep's; 0 for the setup).")
+			.Field("lastCompositionCause", &StatsStructure::LastCompositionCause,
+				"What caused the last composition: Setup, Written, Added, Removed, Enabled, Disabled, Moved, Destroyed or Everything.")
+			.Field("lastCompositionEntity", &StatsStructure::LastCompositionEntity,
+				"The entity that caused it (its id, name and path; the name and path empty once it is gone); all empty for the setup "
+				"and for everything.")
+			.Field("lastCompositionComponent", &StatsStructure::LastCompositionComponent,
+				"The component that caused it (registry name; Active for an enable or disable); empty for a move, a destruction or everything.")
+			.Field("lastIgnored", &StatsStructure::LastIgnored, "The last ignored mark.")
+			.Field("lookupRebuilds", &StatsStructure::LookupRebuilds,
+				"Whole builds of the scripts' name and tag index: its first lookup, and after a reparent, a sibling move or everything.")
+			.Field("lookupUpdates", &StatsStructure::LookupUpdates,
+				"Entities whose own index entries a creation, a destruction, a rename or a retag updated, without a whole build.");
+		registry.Struct<StatsSubSceneStreaming>("StatsSubSceneStreaming",
+					"The island streaming's counters: the play session's preparations, activation waits and released assets, and the host's "
+					"GPU prefetch and released mirrors.")
+			.Field("preparing", &StatsSubSceneStreaming::Preparing, "SubScene anchors Preparing (Application.GetStats' SubScenesPreparing); 0 without a session.")
+			.Field("stalls", &StatsSubSceneStreaming::Stalls,
+				"Activations of the current scene that waited for their preparation (Application.GetStats' SubSceneStalls): 0 when the "
+				"anchors' ActivationDelayTicks cover the preparations.")
+			.Field("lastStallMilliseconds", &StatsSubSceneStreaming::LastStallMilliseconds, "The last such wait's wall time in milliseconds.")
+			.Field("maxStallMilliseconds", &StatsSubSceneStreaming::MaxStallMilliseconds,
+				"The longest such wait in milliseconds (Application.GetStats' SubSceneStallMilliseconds).")
+			.Field("prefetchQueued", &StatsSubSceneStreaming::PrefetchQueued,
+				"Meshes, textures and materials of preparing islands queued for upload over the frames before their activation; 0 with "
+				"renderer none.")
+			.Field("prefetchUploadedBytes", &StatsSubSceneStreaming::PrefetchUploadedBytes,
+				"Bytes the prefetch uploaded since the host started, at most 8 MiB a frame past its first mirror.")
+			.Field("lateUploads", &StatsSubSceneStreaming::LateUploads,
+				"Mirrors a draw uploaded while their asset was still queued for the prefetch (a draw before its turn).")
+			.Field("releasedAssets", &StatsSubSceneStreaming::ReleasedAssets,
+				"Assets the session released since it started (Application.GetStats' ReleasedAssets): those only unloaded islands "
+				"loaded, released at the host's safe point; 0 without a session.")
+			.Field("releasedMirrors", &StatsSubSceneStreaming::ReleasedMirrors,
+				"GPU mirrors the host dropped with released assets since it started; 0 with renderer none.");
 		registry.Struct<StatsGetResult>("StatsGetResult", "A nonblocking copy of host observations; unavailable services are identified explicitly.")
 			.Field("fps", &StatsGetResult::Fps, "Approximate observed host frames per second.")
 			.Field("cpuMilliseconds", &StatsGetResult::CpuMilliseconds, "Approximate observed host CPU frame time in milliseconds.")
@@ -398,7 +495,13 @@ namespace Engine {
 			.Field("photos", &StatsGetResult::Photos, "The play session's photos (Photos.Take, UiRawImage:SetPresentationImage); zeros without a session.")
 			.Field("particleCollisions", &StatsGetResult::ParticleCollisions,
 				"Particles that reached the ground of their emitter's ParticleWorld (a terrain, the water or its plane) in the play session's "
-				"last Particles phase; 0 without a session.");
+				"last Particles phase; 0 without a session.")
+			.Field("structure", &StatsGetResult::Structure,
+				"The play session's structure counters: its physics compositions with the cause, entity and component of the last one and "
+				"of the last ignored write, and its scripts' name and tag index builds; zeros without a session.")
+			.Field("subSceneStreaming", &StatsGetResult::SubSceneStreaming,
+				"The island streaming's counters: the play session's preparations, stalls and released assets, and the host's GPU "
+				"prefetch and released mirrors; zeros without a session but for the host's.");
 	}
 
 	void RegisterStatsMethods(MethodRegistry& methods)

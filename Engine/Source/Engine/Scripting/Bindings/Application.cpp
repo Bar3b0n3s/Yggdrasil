@@ -129,6 +129,11 @@ namespace Engine {
 			field("ProcessHeapAvailable", stats.ProcessHeapAvailable); // phase 11's setup (ADR 0079 decision 1 item 4)
 			field("ProcessHeapBytes", static_cast<double>(stats.ProcessHeapBytes));
 			field("Voices", stats.Voices);
+			field("PhysicsCompositions", stats.PhysicsCompositions); // M65
+			field("SubScenesPreparing", stats.SubScenesPreparing);
+			field("SubSceneStalls", stats.SubSceneStalls);
+			field("SubSceneStallMilliseconds", stats.SubSceneStallMilliseconds);
+			field("ReleasedAssets", stats.ReleasedAssets);
 			return 1;
 		}
 
@@ -284,7 +289,8 @@ namespace Engine {
 				"DroppedPlanarReflections: number, TransformsUpdated: number, EntitiesVisited: number, StaticCellRebuilds: number, "
 				"StaticItems: number, StaticCellsVisible: number, SkyUpdates: number, LodCrossFades: number, DistanceCulledMeshes: number, WaterSurfaces: number, "
 				"SubScenesLoaded: number, SubSceneEntities: number, FoliageInstances: number, FoliageInstancesVisible: number, TextureViews: number, "
-				"DroppedTextureViews: number, ProcessHeapAvailable: boolean, ProcessHeapBytes: number, Voices: number}",
+				"DroppedTextureViews: number, ProcessHeapAvailable: boolean, ProcessHeapBytes: number, Voices: number, PhysicsCompositions: number, "
+				"SubScenesPreparing: number, SubSceneStalls: number, SubSceneStallMilliseconds: number, ReleasedAssets: number}",
 				"The performance readout of Application.GetStats: frame-paced observations, never simulation state."));
 			ENGINE_TRY(api.RegisterAlias("DisplayMode", "{Width: number, Height: number, RefreshRate: number}", "One video mode of the monitor: its size in pixels and refresh rate in Hz."));
 			ENGINE_TRY(api.RegisterAlias("DisplaySettings", "{WindowMode: \"Windowed\" | \"Borderless\" | \"Exclusive\", Width: number, Height: number, RefreshRate: number, VSync: boolean}",
@@ -334,7 +340,13 @@ namespace Engine {
 					"every host: ProcessHeapBytes, the committed bytes of the heap the C runtime allocates from (stats.get's "
 					"processHeapCommittedBytes), ProcessHeapAvailable false and the bytes 0 where the platform has no measure (Linux "
 					"and macOS) or the query fails, and Voices, the audio engine's live voices, playing or paused (stats.get's voices; 0 "
-					"without an audio engine). Frame-paced, "
+					"without an audio engine); and the island streaming's PhysicsCompositions, the physics compositions the session's "
+					"scene caused since it started, the setup's included (an entity turned off and on within a tick, or a physics field "
+					"written with its own value, composes none; deterministic), SubScenesPreparing, the SubScene anchors Preparing "
+					"(deterministic), SubSceneStalls, the activations of the current scene that waited for their preparation (0 when "
+					"ActivationDelayTicks covers it), SubSceneStallMilliseconds, the longest such wait in milliseconds, and "
+					"ReleasedAssets, the assets the session released since it started (those only unloaded islands loaded, released "
+					"between frames: wait for it frame by frame, never by time). Frame-paced, "
 					"like ParticleEmitter:GetParticleCount: a fixed-step "
 					"gameplay callback (OnFixedUpdate, a task, a physics, animation or UI event) raises an error; read it in OnUpdate, "
 					"OnLateUpdate or a test case, and never keep it in hashed state. An edit-scene evaluation, which has no play session, raises.",

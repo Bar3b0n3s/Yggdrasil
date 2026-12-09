@@ -2700,6 +2700,11 @@ namespace Engine {
 			static_cast<void>(state.MeshShapes.Insert(*state.Specification.Assets, shapes));
 	}
 
+	void PhysicsSystem::PruneShapeCache()
+	{
+		m_State->MeshShapes.Prune();
+	}
+
 	void PhysicsSystem::Step(const SimStep& step)
 	{
 		State& state = *m_State;

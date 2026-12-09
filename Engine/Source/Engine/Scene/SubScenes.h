@@ -19,6 +19,8 @@
 #include <functional>
 #include <map>
 #include <optional>
+#include <set>
+#include <span>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -171,9 +173,14 @@ namespace Engine {
 		// M65 (decision 3D): the jobs a preparation reads its document and builds its shapes on (PlaySessionSpecification::Jobs),
 		// outliving the system; null: each preparation completes inline at its start, its loads synchronous (M50's behaviour).
 		JobSystem* Jobs = nullptr;
-		// M65: called on the main thread when an activation tick's wait for `anchor` begins, before it blocks: test
-		// instrumentation (IPlaySessionObserver::OnSubSceneWait), which may let a held job go; empty: none.
+		// M65: called on the main thread when the SubScenes phase's activation of `anchor` begins a wait, before it blocks: test
+		// instrumentation (IPlaySessionObserver::OnSubSceneWait), which may let a held job go; never for a start island's wait
+		// (PlaceStartIslands: at the session's creation or a transition, before the anchor is the session's scene's); empty:
+		// none.
 		std::function<void(UUID anchor)> OnWait{};
+		// M65 (decision 3G): the document the system's scene started from (a session's start document, a transition's), whose
+		// asset references (CollectDocumentAssetReferences, read at the first release) are never released; null: none.
+		Ref<const Json> WorldDocument{};
 	};
 
 	// M65 (decision 3D): the preparations and activation waits of one system (SubSceneSystem::GetStreamingStats). Preparing is
@@ -264,6 +271,20 @@ namespace Engine {
 		// M65: whether `anchor`'s preparation is complete (progress: never read by the simulation).
 		[[nodiscard]] bool IsPrepared(UUID anchor) const;
 
+		// M65 (decision 3F): the assets each preparation loaded once its loads are done (GpuResourceCache::QueuePrefetch's
+		// handles), each taken once: the preparations in canonical order of their anchors, each one's in handle order. Progress,
+		// for the host's GPU prefetch: never read by the simulation.
+		[[nodiscard]] std::vector<AssetHandle> TakePrefetch(const Scene& scene);
+
+		// M65 (decision 3G, the ledger): the streamed assets are those a preparation found Unloaded and loaded. An island's
+		// unload, a cancelled or failed preparation and an anchor gone queue the streamed assets they reference for release;
+		// this releases (AssetManager::Release) each queued asset that no Loaded, Unloading or Preparing island references
+		// and the world's start document (WorldDocument) does not list, in handle order, and drops the others from the queue (an
+		// island that references one releases it at its own unload); an asset still Loading stays queued for the next call.
+		// Returns the assets released. The host calls it through PlaySession::ReleaseStreamedAssets at its safe point, between
+		// frames; it changes the asset manager only (a released asset loads again at its version), never the scene.
+		[[nodiscard]] uint32_t ReleaseAssets(const Scene& scene);
+
 		// The anchors whose State is Loaded and the entities their islands placed (counted at each placement), for the
 		// performance readout (ScriptPerformanceStats' SubScenesLoaded and SubSceneEntities). Deterministic.
 		[[nodiscard]] uint32_t CountLoaded(const Scene& scene) const;
@@ -290,8 +311,13 @@ namespace Engine {
 			PreparationStage Stage = PreparationStage::Document;
 			JobHandle<AssetRef<Asset>> DocumentLoad{};
 			JobHandle<SubSceneRead> Read{};
-			std::vector<AssetHandle> Assets{}; // the referenced assets, in handle order
+			// The referenced assets, in handle order: the document's, then (M65, W65.3) their render dependencies, a mesh's slots'
+			// default materials and a material's textures, loaded in rounds until a round adds none.
+			std::vector<AssetHandle> Assets{};
+			std::vector<AssetHandle> Round{}; // the handles of Loads, the current round's
 			std::vector<JobHandle<AssetRef<Asset>>> Loads{};
+			std::vector<AssetHandle> Streamed{}; // of Assets and Scene, those found Unloaded when this preparation loaded them
+			std::vector<AssetHandle> Prefetch{}; // Assets loaded, until TakePrefetch takes them
 			JobHandle<std::vector<PreparedPhysicsShape>> ShapesJob{};
 			// The results.
 			Ref<const SubSceneDocument> Document{};
@@ -308,6 +334,8 @@ namespace Engine {
 		void PrepareInline(Preparation& preparation) const;
 		// Moves `preparation` on as far as its jobs have come; true once it is Done.
 		bool Advance(Preparation& preparation) const;
+		// M65 (W65.3): starts `preparation`'s round of loads of `handles` (LoadAsync each, in order), noting the streamed ones.
+		void StartLoadRound(Preparation& preparation, std::span<const AssetHandle> handles) const;
 		// Blocks until the job of `preparation`'s current stage has ended.
 		static void WaitForStage(const Preparation& preparation);
 		// Waits until `anchor`'s preparation is complete and its loads are published (zone SubScenes::Wait); `activation`
@@ -319,6 +347,10 @@ namespace Engine {
 		bool Activate(Scene& scene, Entity anchor, Preparation& preparation, SubSceneEvent& event);
 		// A failed load: State Failed, the preparation dropped, the error logged once.
 		void Fail(const Scene& scene, Entity anchor, const Error& error);
+		// M65 (decision 3G): `preparation`'s streamed assets join the session's, and with `release` its references are queued.
+		void NoteStreamed(Preparation& preparation, bool release);
+		// M65: queues the streamed assets of `references` for release (ReleaseAssets).
+		void QueueReleases(std::span<const AssetHandle> references);
 	private:
 		SubSceneSystemSpecification m_Specification{};
 		std::map<UUID, Preparation> m_Prepared{}; // by anchor: the Preparing anchors' preparations (lookup only)
@@ -326,6 +358,12 @@ namespace Engine {
 		std::map<UUID, uint32_t> m_Placed{};      // by anchor: the entities its island's placement created (lookup only)
 		std::map<UUID, bool> m_ProxyActive{};     // by anchor: its Proxy's own active state before the placement (lookup only)
 		SubSceneStreamingStats m_Streaming{};     // the stalls (Preparing and Prepared are counted when asked)
+		// M65 (decision 3G): the streamed assets not released yet, each placed island's references (its preparation's Assets and
+		// Scene) by anchor (lookup only), the release queue, and the world's start document's references (sorted, read once).
+		std::set<AssetHandle> m_Streamed{};
+		std::map<UUID, std::vector<AssetHandle>> m_IslandAssets{};
+		std::set<AssetHandle> m_Releases{};
+		std::optional<std::vector<AssetHandle>> m_WorldAssets{};
 	};
 
 }

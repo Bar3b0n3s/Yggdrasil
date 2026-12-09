@@ -6,6 +6,7 @@
 #include "EditorCore/Play/EditorPlayController.h"
 #include "Engine/Automation/Methods/Private/RenderQueryTestContext.h"
 #include "Engine/Automation/Methods/RaycastMethods.h"
+#include "Engine/Core/VfsPath.h"
 #include "Engine/Graphics/Image.h"
 #include "Engine/Renderer/RenderStats.h"
 #include "Support/AutomationTestClient.h"
@@ -342,6 +343,97 @@ namespace Engine {
 			CHECK(served["lastCaptureMilliseconds"].is_number());
 			REQUIRE(setup.Call("play.stop", Json::object()));
 			CHECK(photos() == zeros);
+		}
+
+		// M65 (Docs/Decisions/0087-m65-island-streaming.md decision 3H): the structure's counters (the setup's composition, a write
+		// of a collider's own value ignored and named, a new value composed and named, the name index built once and then
+		// updated per entity) and the island streaming's (an island Preparing, then Loaded, then unloaded with nothing of its own
+		// to release); zeros without a session.
+		TEST_CASE("StatsGet: stats.get reports the structure's and the streaming's counters")
+		{
+			Test::AutomationFixture setup("StatsStructure");
+			REQUIRE(setup.Call("scene.new", Json{ { "path", "Assets/Scenes/Islet.scene" }, { "keepOpen", true } }));
+			const OpenSceneId islet = setup.GetEditor().GetActiveSceneId();
+			REQUIRE(setup.Call("entity.create", Json{ { "name", "Rock" } }));
+			REQUIRE(setup.Call("scene.save", Json::object()));
+			REQUIRE(setup.Call("project.refreshAssets", Json::object()));
+			const Result<VfsPath> mainPath = VfsPath::Parse("project://Assets/Scenes/Main.scene");
+			REQUIRE(mainPath.has_value());
+			REQUIRE(setup.Call("scene.activate", Json{ { "scene", setup.GetEditor().FindOpenScene(*mainPath) } }));
+			CHECK(islet != setup.GetEditor().GetActiveSceneId());
+			REQUIRE(setup.Call("entity.create", Json{ { "name", "Crate" }, { "components", Json{ { "RigidBody", Json{ { "Type", "Static" } } }, { "BoxCollider", Json::object() } } } }));
+			REQUIRE(setup.Call("entity.create", Json{ { "name", "Islet" }, { "components", Json{ { "SubScene", Json{ { "Scene", "Assets/Scenes/Islet.scene" }, { "ActivationDelayTicks", 3 } } } } } }));
+			REQUIRE(setup.Call("scene.save", Json::object()));
+			const auto read = [&setup]()
+			{
+				const Result<Json> stats = setup.Call("stats.get", Json{ { "views", false } });
+				REQUIRE_MESSAGE(stats.has_value(), stats.error().ToString());
+				return *stats;
+			};
+			const auto eval = [&setup](std::string_view code)
+			{
+				const Result<Json> evaluated = setup.Call("script.eval", Json{ { "context", "play" }, { "code", code } });
+				REQUIRE_MESSAGE(evaluated.has_value(), evaluated.error().ToString());
+			};
+			const Json idle = read();
+			CHECK(idle["structure"]["physicsCompositions"] == Json(0));
+			CHECK(idle["structure"]["lastCompositionCause"] == Json(""));
+			CHECK(idle["subSceneStreaming"]["preparing"] == Json(0));
+			CHECK(idle["subSceneStreaming"]["releasedAssets"] == Json(0));
+
+			REQUIRE(setup.Call("play.start", Json{ { "lockstep", true } }));
+			REQUIRE(setup.Call("play.step", Json{ { "ticks", 1 } }));
+			const Json started = read();
+			CHECK(started["structure"]["physicsCompositions"] == Json(1));
+			CHECK(started["structure"]["physicsWholeCompositions"] == Json(1));
+			CHECK(started["structure"]["lastCompositionCause"] == Json("Setup"));
+			CHECK(started["structure"]["lastIgnored"]["cause"] == Json("None"));
+
+			// A collider written with its own value: ignored, named.
+			eval("local crate = Scene.FindByName('Crate') crate.BoxCollider.HalfExtents = crate.BoxCollider.HalfExtents");
+			REQUIRE(setup.Call("play.step", Json{ { "ticks", 1 } }));
+			const Json ignored = read();
+			CHECK(ignored["structure"]["physicsCompositions"] == Json(1));
+			CHECK(ignored["structure"]["physicsWritesIgnored"] == Json(1));
+			CHECK(ignored["structure"]["lastIgnored"]["cause"] == Json("Written"));
+			CHECK(ignored["structure"]["lastIgnored"]["path"] == Json("/Crate"));
+			CHECK(ignored["structure"]["lastIgnored"]["component"] == Json("BoxCollider"));
+			CHECK(ignored["structure"]["lastIgnored"]["tick"].is_number_unsigned());
+			CHECK(ignored["structure"]["lookupRebuilds"] == Json(1)); // the first lookup builds the index
+			const Json lookupUpdates = ignored["structure"]["lookupUpdates"];
+
+			// A new value: one composition by units, named; a new entity updates the index without a whole build.
+			eval("Scene.FindByName('Crate').BoxCollider.HalfExtents = vector.create(2, 2, 2) Scene.CreateEntity('Gull') local _ = Scene.FindByName('Gull')");
+			REQUIRE(setup.Call("play.step", Json{ { "ticks", 1 } }));
+			const Json composed = read();
+			CHECK(composed["structure"]["physicsCompositions"] == Json(2));
+			CHECK(composed["structure"]["physicsUnitsComposed"] == Json(1));
+			CHECK(composed["structure"]["lastCompositionCause"] == Json("Written"));
+			CHECK(composed["structure"]["lastCompositionEntity"]["path"] == Json("/Crate"));
+			CHECK(composed["structure"]["lastCompositionEntity"]["name"] == Json("Crate"));
+			CHECK(composed["structure"]["lastCompositionComponent"] == Json("BoxCollider"));
+			CHECK(composed["structure"]["lookupRebuilds"] == Json(1));
+			CHECK(composed["structure"]["lookupUpdates"] > lookupUpdates);
+
+			// The island: Preparing until its activation, then Loaded; no stall in lockstep with its delay; nothing of its own to
+			// release at its unload (it loaded no asset), so releasedAssets stays 0.
+			eval("Scene.FindByName('Islet').SubScene:Load()");
+			REQUIRE(setup.Call("play.step", Json{ { "ticks", 1 } }));
+			CHECK(read()["subSceneStreaming"]["preparing"] == Json(1));
+			REQUIRE(setup.Call("play.step", Json{ { "ticks", 4 } }));
+			const Json loaded = read();
+			CHECK(loaded["subSceneStreaming"]["preparing"] == Json(0));
+			CHECK(loaded["subScenesLoaded"] == Json(1));
+			CHECK(loaded["subSceneStreaming"]["stalls"].is_number_unsigned());
+			CHECK(loaded["subSceneStreaming"]["maxStallMilliseconds"].is_number());
+			for (const char* member : { "prefetchQueued", "prefetchUploadedBytes", "lateUploads", "releasedMirrors" })
+				CHECK(loaded["subSceneStreaming"].contains(member));
+
+			REQUIRE(setup.Call("play.stop", Json::object()));
+			const Json stopped = read();
+			CHECK(stopped["structure"]["physicsCompositions"] == Json(0));
+			CHECK(stopped["structure"]["lastIgnored"]["cause"] == Json(""));
+			CHECK(stopped["subSceneStreaming"]["preparing"] == Json(0));
 		}
 
 		TEST_CASE("StatsGet: telemetry conversion stays finite and range safe")

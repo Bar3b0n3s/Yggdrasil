@@ -720,6 +720,11 @@ namespace Engine {
 		// consecutive creations in canonical order, so each handle is the one creating them one at a time gives; a batch the
 		// world refuses is made one at a time. Forgotten at the next PreStep's end.
 		void AddPlacedIsland(std::span<const UUID> placed, std::span<const PreparedPhysicsShape> shapes);
+		// M65 (decision 3G): drops the session shape cache's terrain and mesh shapes that no body or Foliage cell holds any more
+		// (PhysicsMeshShapeCache::Prune, as every composition does): PlaySession::ReleaseStreamedAssets calls it after an
+		// island's unload, whose bodies the destroy flush removed and which composes nothing. A shape built again is built from
+		// the same inputs, so nothing a body is depends on when it runs. Main thread, between ticks.
+		void PruneShapeCache();
 		// A step error (PHYSICS_LIMIT_EXCEEDED) is recorded as a diagnostic and logged once; the session keeps running.
 		void Step(const SimStep& step);
 		void PostStep(const SimStep& step);

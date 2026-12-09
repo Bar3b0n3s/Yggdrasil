@@ -4,7 +4,12 @@
 #include "Engine/Asset/AssetLoaderRegistry.h"
 #include "Engine/Asset/BuiltinAssets.h"
 #include "Engine/Asset/DocumentData.h"
+#include "Engine/Asset/BuiltinMeshes.h"
+#include "Engine/Asset/BuiltinTextures.h"
 #include "Engine/Asset/HeightfieldData.h"
+#include "Engine/Asset/MaterialData.h"
+#include "Engine/Asset/MeshData.h"
+#include "Engine/Asset/TextureData.h"
 #include "Engine/Asset/RuntimeAssetManager.h"
 #include "Engine/AssetPipeline/PakWriter.h"
 #include "Engine/Core/Jobs/JobSystem.h"
@@ -12,6 +17,7 @@
 #include "Engine/Core/Profiler.h"
 #include "Engine/Core/UUIDGenerator.h"
 #include "Engine/Scene/Components/MeshColliderComponent.h"
+#include "Engine/Scene/Components/MeshRendererComponent.h"
 #include "Engine/Scene/Components/SubSceneComponent.h"
 #include "Engine/Scene/Components/TerrainColliderComponent.h"
 #include "Engine/Scene/Components/TerrainComponent.h"
@@ -31,6 +37,7 @@
 #include <doctest/doctest.h>
 
 #include <algorithm>
+#include <array>
 #include <condition_variable>
 #include <cstdint>
 #include <format>
@@ -55,6 +62,15 @@ namespace Engine {
 		constexpr AssetHandle FarIsland{ 0x65b0e0002 };
 		constexpr AssetHandle HillHandle{ 0x65b0e0003 };
 		constexpr AssetHandle DamagedIsland{ 0x65b0e0010 };
+		// W65.3's eviction case: two islands, a mesh only the first draws (with its material and that material's texture), a mesh
+		// both draw and a mesh the world draws too.
+		constexpr AssetHandle KelpIsland{ 0x65b0e0020 };
+		constexpr AssetHandle ReefIsland{ 0x65b0e0021 };
+		constexpr AssetHandle KelpMesh{ 0x65b0e0022 };
+		constexpr AssetHandle KelpMaterial{ 0x65b0e0023 };
+		constexpr AssetHandle KelpTexture{ 0x65b0e0024 };
+		constexpr AssetHandle SharedMesh{ 0x65b0e0025 };
+		constexpr AssetHandle WorldMesh{ 0x65b0e0026 };
 
 		// A gate a test's job waits at until the test opens it (never by time); it opens when it goes, so no job outlives it.
 		class JobGate
@@ -258,6 +274,16 @@ namespace Engine {
 			JobGate* m_Gate = nullptr; // not owned
 		};
 
+		// An entity of `scene` drawing `mesh` with `materials`.
+		void AddDrawn(Scene& scene, std::string_view name, AssetHandle mesh, std::vector<AssetHandle> materials = {})
+		{
+			MeshRendererComponent renderer;
+			renderer.Mesh.SetHandle(mesh);
+			for (const AssetHandle material : materials)
+				renderer.Materials.emplace_back().SetHandle(material);
+			scene.CreateEntity(name).AddComponent<MeshRendererComponent>(renderer);
+		}
+
 		// The profiler zones named `name` among those recorded since `since`.
 		size_t CountZones(uint64_t since, std::string_view name)
 		{
@@ -449,6 +475,92 @@ namespace Engine {
 			CHECK_FALSE(observer.ModifiedInTick.has_value());
 			CHECK(session.IsModified());
 			CHECK(queue.GetPendingCount() == 0);
+		}
+
+		// The W65.2 review's finding 1 (gate 9, §15.6): the load observer counts the run's own loads, which FeatureTestRunner
+		// marks as those inside its Advance calls. An island's scene publication drained in a host frame before the activation
+		// tick, or by the activation's wait inside the tick, is counted the same: once, at the activation; and a host's
+		// LoadAsync publication (a thumbnail's) that the wait drains is never counted.
+		TEST_CASE("SubScenes: an activation counts its island's loads once for the load observer, and its wait's drains count none")
+		{
+			const auto run = [](bool hostFrameDrains)
+			{
+				Test::SceneTestFixture fixture;
+				MainThreadQueue queue;
+				JobSystem managerJobs(0, queue);
+				AssetLoaderRegistry loaders;
+				RegisterBuiltinLoaders(loaders);
+				RuntimeAssetManager manager(
+					RuntimeAssetManagerSpecification{ .Jobs = &managerJobs, .MainThread = &queue, .Registry = &fixture.GetRegistry(), .Loaders = &loaders });
+				{
+					PakWriter writer;
+					for (const auto& [handle, path] : { std::pair(QuayIsland, "Assets/Scenes/Quay.scene"), std::pair(FarIsland, "Assets/Scenes/Far.scene") })
+					{
+						Result<Buffer> cooked = CookDocument(AssetType::Scene, MakeIslandDocument(fixture.GetRegistry(), handle.GetValue(), BuildFar), 1);
+						REQUIRE(cooked.has_value());
+						REQUIRE(writer.Add(PakWriterEntry{ .Handle = handle, .Type = "Scene", .Path = path, .Data = std::move(*cooked) }).has_value());
+					}
+					Result<Ref<const PakReader>> pak = PakReader::OpenMemory(writer.Build(), "Game.pak");
+					REQUIRE(pak.has_value());
+					REQUIRE(manager.AddPak(*pak).has_value());
+				}
+				Scene& world = fixture.GetScene();
+				const Entity boat = world.CreateEntity("Boat");
+				boat.Patch<TransformComponent>([](TransformComponent& transform)
+				{
+					transform.Translation = glm::vec3(100.0f, 0.0f, 0.0f);
+				});
+				SubSceneComponent subScene{ .Mode = SubSceneMode::Distance, .Source = boat.GetUUID(), .LoadDistance = 10.0f, .UnloadDistance = 20.0f, .ActivationDelayTicks = 3 };
+				subScene.Scene.SetHandle(QuayIsland);
+				world.CreateEntity("Landfall").AddComponent<SubSceneComponent>(subScene);
+				MainThreadQueue sessionQueue;
+				JobSystem sessionJobs(0, sessionQueue);
+				PlaySessionSpecification specification = Test::MakePhysicsSessionSpecification(fixture, 31, PlayMode::Simulate);
+				specification.Assets = &manager;
+				specification.Jobs = &sessionJobs;
+				Result<Scope<PlaySession>> started = PlaySession::CreateFromScene(specification, world);
+				REQUIRE_MESSAGE(started.has_value(), (started ? "" : started.error().ToString()));
+				PlaySession& session = **started;
+				session.SetExtractionEnabled(false);
+				// The run's own work, as FeatureTestRunner::Advance marks it: the ticks.
+				bool advancing = false;
+				std::vector<AssetHandle> counted;
+				manager.SetLoadObserver([&advancing, &counted](AssetHandle handle)
+				{
+					if (advancing)
+						counted.push_back(handle);
+				});
+				const auto advance = [&session, &advancing](uint32_t ticks)
+				{
+					advancing = true;
+					Test::RunTicks(session, ticks);
+					advancing = false;
+				};
+
+				advance(1);
+				session.GetScene().FindEntityByPath("/Boat").Patch<TransformComponent>([](TransformComponent& transform)
+				{
+					transform.Translation = glm::vec3(0.0f);
+				});
+				for (int tick = 0; tick < 3 && GetSubScene(session, "/Landfall").State != SubSceneState::Preparing; ++tick)
+					advance(1);
+				REQUIRE(GetSubScene(session, "/Landfall").State == SubSceneState::Preparing);
+				CHECK(manager.GetState(QuayIsland) == AssetState::Loading); // its publication is queued
+				// A thumbnail's load, started by the host between two ticks.
+				JobHandle<AssetRef<Asset>> thumbnail = manager.LoadAsync(FarIsland);
+				if (hostFrameDrains)
+					CHECK(queue.Drain() == 2); // a host frame: outside the run's work
+				const uint32_t activation = GetSubScene(session, "/Landfall").ActivationTick;
+				while (session.GetWorldTick() <= activation)
+					advance(1);
+				CHECK(GetSubScene(session, "/Landfall").State == SubSceneState::Loaded);
+				CHECK(manager.GetState(FarIsland) == AssetState::Loaded);
+				CHECK(thumbnail.Take().has_value());
+				manager.SetLoadObserver({});
+				return counted;
+			};
+			CHECK(run(false) == std::vector<AssetHandle>{ QuayIsland });
+			CHECK(run(true) == std::vector<AssetHandle>{ QuayIsland });
 		}
 
 		// Decision 3D: a null Scene fails at the request; a document the strict read refuses, and a read the job system cancelled
@@ -689,6 +801,103 @@ namespace Engine {
 			CHECK(session->GetPhysics().GetStats().BodyCount == 1);
 			CHECK(session->GetPhysics().GetCompositionStats().Compositions == placed.Compositions);
 			CHECK(CountZones(unloading, "PhysicsSystem::Rebuild") == 0);
+		}
+
+		// Decision 3G (the ledger): the kelp island's preparation loads its mesh, its material and that material's texture (the
+		// material's render dependency, W65.3), the mesh it shares with the reef island and the mesh the world draws too, all
+		// registered but Unloaded before. Its unload releases at the next ReleaseStreamedAssets only what nothing else uses; the
+		// shared mesh goes with the reef island's unload, and the world's never. A released asset loads again at its version,
+		// and a session that releases ends at the state hash of one that never does, inline and on four workers.
+		TEST_CASE("SubScenes: an unload releases the assets only its island loaded and keeps those the world or another island uses")
+		{
+			const auto run = [](JobSystem* jobs, bool release)
+			{
+				StreamingWorld world;
+				Test::InMemoryAssetManager& assets = world.Fixture.GetAssetManager();
+				const Ref<MaterialData> material = CreateRef<MaterialData>();
+				material->BaseColorMap.SetHandle(KelpTexture);
+				assets.Publish(KelpTexture, CreateRef<TextureData>(GenerateBuiltinTexture(BuiltinTexture::Checker)), "Assets/Textures/Kelp.png");
+				assets.Publish(KelpMaterial, material, "Assets/Materials/Kelp.material");
+				for (const AssetHandle mesh : { KelpMesh, SharedMesh, WorldMesh })
+					assets.Publish(mesh, CreateRef<MeshData>(GenerateBuiltinMesh(BuiltinMesh::Cube)), std::format("Assets/Models/{}.mesh", mesh));
+				PublishIsland(assets, KelpIsland, MakeIslandDocument(world.Fixture.GetTypes(), 0x65b03, [](Scene& island)
+				{
+					AddDrawn(island, "Kelp", KelpMesh, { KelpMaterial });
+					AddDrawn(island, "Shared", SharedMesh);
+					AddDrawn(island, "Statue", WorldMesh);
+				}),
+					"Assets/Scenes/Kelp.scene");
+				PublishIsland(assets, ReefIsland, MakeIslandDocument(world.Fixture.GetTypes(), 0x65b04, [](Scene& island)
+				{
+					AddDrawn(island, "Coral", SharedMesh);
+				}),
+					"Assets/Scenes/Reef.scene");
+				const std::array<AssetHandle, 5> streamed = { KelpMesh, KelpMaterial, KelpTexture, SharedMesh, WorldMesh };
+				for (const AssetHandle handle : streamed)
+					REQUIRE(assets.Release(handle).has_value());
+				AddDrawn(world.Fixture.GetScene(), "Statue", WorldMesh);
+				world.AddAnchor("Kelp", KelpIsland, SubSceneComponent{ .ActivationDelayTicks = 2 });
+				world.AddAnchor("Reef", ReefIsland, SubSceneComponent{ .ActivationDelayTicks = 2 });
+				const Scope<PlaySession> session = world.Start(world.MakeSpecification(jobs));
+				const auto state = [&assets](AssetHandle handle)
+				{
+					return assets.GetState(handle);
+				};
+				const auto settle = [&session, release]()
+				{
+					Test::RunTicks(*session, 4);
+					return release ? session->ReleaseStreamedAssets() : 0;
+				};
+
+				RequestFromScript(*session, "/Kelp", true);
+				RequestFromScript(*session, "/Reef", true);
+				CHECK(settle() == 0);
+				REQUIRE(GetSubScene(*session, "/Kelp").State == SubSceneState::Loaded);
+				REQUIRE(GetSubScene(*session, "/Reef").State == SubSceneState::Loaded);
+				for (const AssetHandle handle : streamed)
+					CHECK(state(handle) == AssetState::Loaded);
+
+				RequestFromScript(*session, "/Kelp", false);
+				const uint32_t first = settle();
+				REQUIRE(GetSubScene(*session, "/Kelp").State == SubSceneState::Unloaded);
+				if (release)
+				{
+					CHECK(first == 3);
+					CHECK(state(KelpMesh) == AssetState::Unloaded);
+					CHECK(state(KelpMaterial) == AssetState::Unloaded);
+					CHECK(state(KelpTexture) == AssetState::Unloaded);
+					CHECK(state(SharedMesh) == AssetState::Loaded); // the reef island draws it
+					CHECK(state(WorldMesh) == AssetState::Loaded);  // the world's document lists it
+					CHECK(assets.GetVersion(KelpMesh) == 1);
+				}
+
+				// Loaded again: its released assets load at their versions, and the next unload releases them again.
+				RequestFromScript(*session, "/Kelp", true);
+				CHECK(settle() == 0);
+				REQUIRE(GetSubScene(*session, "/Kelp").State == SubSceneState::Loaded);
+				CHECK(state(KelpTexture) == AssetState::Loaded);
+				CHECK(assets.GetVersion(KelpTexture) == 1);
+				RequestFromScript(*session, "/Reef", false);
+				const uint32_t second = settle();
+				CHECK(state(SharedMesh) == AssetState::Loaded); // the kelp island draws it now
+				RequestFromScript(*session, "/Kelp", false);
+				const uint32_t third = settle();
+				if (release)
+				{
+					CHECK(second == 0);
+					CHECK(third == 4);
+					CHECK(state(SharedMesh) == AssetState::Unloaded);
+					CHECK(state(WorldMesh) == AssetState::Loaded);
+					CHECK(session->GetReleasedAssetCount() == 7);
+				}
+				CHECK(session->GetReleasedAssetCount() == (release ? 7 : 0));
+				return session->ComputeStateHash();
+			};
+			MainThreadQueue queue;
+			JobSystem workers(4, queue);
+			const uint64_t kept = run(nullptr, false);
+			CHECK(run(nullptr, true) == kept);
+			CHECK(run(&workers, true) == kept);
 		}
 	}
 

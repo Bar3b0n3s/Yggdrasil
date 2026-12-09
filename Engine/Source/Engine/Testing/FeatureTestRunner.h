@@ -182,8 +182,10 @@ namespace Engine {
 	// null manager). The observer records only the loads made inside Advance, the run's own work (session setup, ticks,
 	// frames, captures, reloads, scene replacement); loads between two Advance calls, such as an editor viewport rendering
 	// the published session or a thumbnail in a host frame, never count, because their number depends on how many host
-	// frames the wall-clock budget lets run. No session path loads asynchronously (the script API's Assets.Load is
-	// synchronous), so a LoadAsync publication, which happens at the host's main-thread drain, never counts either.
+	// frames the wall-clock budget lets run. A LoadAsync publication never counts, whoever started it (a thumbnail, an
+	// island's preparation, M65): the host's main-thread drain runs between Advance calls, and an island's activation wait
+	// drains inside a tick without the observer (AssetManager::WaitFor). An island's loads count at its activation tick
+	// instead, once each, whenever their jobs ended (SubSceneSystem loads its scene and assets there, each a lookup).
 	// The SceneCoverageRecorder is created at the first recorded scene from its Scene::GetTypeRegistry()
 	// (CoverageGates.h). Every suite and replay session's scene is recorded after setup, after each scene replacement and
 	// before teardown (the recording-verification session is not). The observer is removed whenever the run ends: on

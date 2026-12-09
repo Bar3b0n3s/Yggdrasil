@@ -139,6 +139,9 @@ namespace Engine {
 		float UiScale = 0.0f;
 		std::optional<uint64_t> TimingSession{};
 		double TimingDroppedBase = 0.0;
+		// M65 (Docs/Decisions/0087-m65-island-streaming.md decision 3H): the mirrors the cache dropped with released assets since
+		// the editor started (stats.get's subSceneStreaming.releasedMirrors).
+		size_t ReleasedMirrors = 0;
 		// Recurring failures are logged once per distinct error, never every frame.
 		EditorHostErrorLog HostErrors{};
 		EditorHostErrorLog AutosaveErrors{};
@@ -634,6 +637,15 @@ namespace Engine {
 				// M18 (decision 31): the device losses this editor recovered from; 0 with renderer none.
 				if (const GraphicsDevice* device = app.GetContext().GetGraphicsDevice())
 					result.DeviceLosses = device->GetRecoveryCount();
+				// M65 (decision 3H): the GPU prefetch and the released assets' mirrors; 0 with renderer none.
+				if (app.m_Rendering != nullptr)
+				{
+					const GpuResourceCacheStats cache = app.m_Rendering->Cache->GetStats();
+					result.SubSceneStreaming.PrefetchQueued = ToAutomationCounter(cache.PrefetchQueued);
+					result.SubSceneStreaming.PrefetchUploadedBytes = ToStatsTelemetry(static_cast<double>(cache.PrefetchUploadedBytes));
+					result.SubSceneStreaming.LateUploads = ToAutomationCounter(cache.LateUploads);
+				}
+				result.SubSceneStreaming.ReleasedMirrors = ToAutomationCounter(app.m_State->ReleasedMirrors);
 				return result;
 			};
 			ENGINE_TRY_ASSIGN(state.Server, AutomationServer::Create(*state.Editor, serverSpecification));
@@ -1292,6 +1304,14 @@ namespace Engine {
 		// UI/RPC handlers and pending-operation polls have released all borrowed session/VM pointers.
 		if (state.Editor)
 			state.Editor->GetPlay().OnSafePoint();
+		// M65 (Docs/Decisions/0087-m65-island-streaming.md decision 3G): the play session's (or a test run's) release queue,
+		// rendering or not (--renderer none included), after the previous frame's renders executed and before this frame's
+		// mirror collection (OnRender); then the released assets' mirrors. A dry run keeps the queue for later.
+		if (state.Editor != nullptr && !state.Editor->IsDryRun())
+		{
+			if (PlaySession* session = state.Editor->GetPlay().GetSession(); session != nullptr && session->ReleaseStreamedAssets() > 0 && m_Rendering)
+				state.ReleasedMirrors += m_Rendering->Cache->CollectReleased();
+		}
 
 		const Status services = UpdateHostServices();
 		// A Gpu error of a lost device is the loss, which the frame boundary recovers (decision 28), not a host error. M18
@@ -1426,6 +1446,14 @@ namespace Engine {
 		if (!m_Rendering)
 			return;
 		CollectStaleMirrors();
+		// M65 (decision 3F): the play session's island prefetch, up to its budget, before the views' own uploads (a render's
+		// Prepare stage's place: between recordings, holding no mirror reference).
+		if (m_State->Editor != nullptr)
+		{
+			if (PlaySession* session = m_State->Editor->GetPlay().GetSession())
+				m_Rendering->Cache->QueuePrefetch(session->TakeStreamingPrefetch());
+		}
+		static_cast<void>(m_Rendering->Cache->UploadPrefetched());
 		// The frame's edit scene was published at its safe point; nothing between it and this GPU work commits edits. M26
 		// (Docs/Decisions/0037-m26-contract.md decision 10; the milestone review): the fresh UI frame editor.screenshot asks for
 		// (RequestFreshUiFrame) is a capture of the editor UI, so its views render the capture's warm-up from a reset history.

@@ -3,6 +3,8 @@
 
 #include "Engine/Asset/AssetManager.h"
 #include "Engine/Asset/DocumentData.h"
+#include "Engine/Asset/MaterialData.h"
+#include "Engine/Asset/MeshData.h"
 #include "Engine/Core/Assert.h"
 #include "Engine/Core/Clock.h"
 #include "Engine/Core/Hash.h"
@@ -32,6 +34,7 @@
 #include <iterator>
 #include <limits>
 #include <optional>
+#include <set>
 #include <string>
 #include <string_view>
 #include <utility>
@@ -46,6 +49,50 @@ namespace Engine {
 		constexpr std::string_view WaterComponentName = "Water";
 		constexpr std::string_view CameraComponentName = "Camera";
 		constexpr std::string_view AudioListenerComponentName = "AudioListener";
+
+		// M65 (W65.3): the assets a loaded asset makes the renderer load besides itself, which a preparation loads in its next
+		// round: a mesh's slots' default materials and a material's five textures (the null handle left out).
+		static void AppendRenderDependencies(const AssetRef<Asset>& asset, std::vector<AssetHandle>& handles)
+		{
+			if (const AssetRef<MeshData> mesh = AssetCast<MeshData>(asset))
+			{
+				for (const MeshMaterialSlot& slot : mesh->Slots)
+				{
+					if (slot.DefaultMaterial.IsValid())
+						handles.push_back(slot.DefaultMaterial);
+				}
+			}
+			else if (const AssetRef<MaterialData> material = AssetCast<MaterialData>(asset))
+			{
+				for (const TypedAssetHandle<AssetType::Texture>* texture : { &material->BaseColorMap, &material->MetallicRoughnessMap, &material->NormalMap,
+						 &material->OcclusionMap, &material->EmissiveMap })
+				{
+					if (texture->IsValid())
+						handles.push_back(texture->GetHandle());
+				}
+			}
+		}
+
+		// M65 (W65.3): the next round of a preparation's loads: the render dependencies of this round's loaded assets that
+		// `assets` (sorted) does not hold yet, sorted and unique.
+		static std::vector<AssetHandle> NextLoadRound(std::span<const AssetHandle> round, const std::map<AssetHandle, AssetRef<Asset>>& loaded,
+			std::span<const AssetHandle> assets)
+		{
+			std::vector<AssetHandle> next;
+			for (const AssetHandle handle : round)
+			{
+				if (const auto found = loaded.find(handle); found != loaded.end())
+					AppendRenderDependencies(found->second, next);
+			}
+			std::ranges::sort(next);
+			const auto [first, last] = std::ranges::unique(next);
+			next.erase(first, last);
+			std::erase_if(next, [assets](AssetHandle handle)
+			{
+				return std::ranges::binary_search(assets, handle);
+			});
+			return next;
+		}
 
 		// True when `ancestor` is `entity` or one of its ancestors.
 		static bool IsSelfOrAncestor(ConstEntity ancestor, ConstEntity entity)
@@ -565,6 +612,9 @@ namespace Engine {
 		}
 		else
 		{
+			// M65 (decision 3G): a scene asset nobody had loaded is the island's to release.
+			if (m_Specification.Assets->GetState(handle) == AssetState::Unloaded)
+				preparation.Streamed.push_back(handle);
 			preparation.DocumentLoad = m_Specification.Assets->LoadAsync(handle);
 		}
 		// What is done already (a document loaded or read inline) goes on to its next stage at once.
@@ -586,6 +636,8 @@ namespace Engine {
 		}
 		if (document == nullptr)
 		{
+			if (m_Specification.Assets->GetState(preparation.Scene) == AssetState::Unloaded)
+				preparation.Streamed.push_back(preparation.Scene);
 			Result<AssetRef<Asset>> loaded = m_Specification.Assets->Load(preparation.Scene);
 			if (!loaded)
 			{
@@ -611,10 +663,26 @@ namespace Engine {
 		preparation.Assets = std::move(read->Assets);
 		if (m_Specification.Assets != nullptr)
 		{
+			// The document's references, then their render dependencies in rounds (M65, W65.3), each round in handle order.
+			std::vector<AssetHandle> round = preparation.Assets;
+			while (!round.empty())
+			{
+				for (const AssetHandle handle : round)
+				{
+					if (m_Specification.Assets->GetState(handle) == AssetState::Unloaded)
+						preparation.Streamed.push_back(handle);
+					if (Result<AssetRef<Asset>> asset = m_Specification.Assets->Load(handle); asset.has_value() && *asset != nullptr)
+						preparation.Loaded.emplace(handle, std::move(*asset));
+				}
+				std::vector<AssetHandle> next = Utils::NextLoadRound(round, preparation.Loaded, preparation.Assets);
+				preparation.Assets.insert(preparation.Assets.end(), next.begin(), next.end());
+				std::ranges::sort(preparation.Assets);
+				round = std::move(next);
+			}
 			for (const AssetHandle handle : preparation.Assets)
 			{
-				if (Result<AssetRef<Asset>> asset = m_Specification.Assets->Load(handle); asset.has_value() && *asset != nullptr)
-					preparation.Loaded.emplace(handle, std::move(*asset));
+				if (preparation.Loaded.contains(handle))
+					preparation.Prefetch.push_back(handle);
 			}
 		}
 		if (preparation.BuildShapes)
@@ -663,11 +731,7 @@ namespace Engine {
 					preparation.Document = std::move(read->Document);
 					preparation.Assets = std::move(read->Assets);
 					if (m_Specification.Assets != nullptr)
-					{
-						preparation.Loads.reserve(preparation.Assets.size());
-						for (const AssetHandle handle : preparation.Assets)
-							preparation.Loads.push_back(m_Specification.Assets->LoadAsync(handle));
-					}
+						StartLoadRound(preparation, preparation.Assets);
 					preparation.Stage = PreparationStage::Assets;
 					continue;
 				}
@@ -684,9 +748,24 @@ namespace Engine {
 					{
 						Result<AssetRef<Asset>> asset = std::exchange(preparation.Loads[index], {}).Take();
 						if (asset.has_value() && *asset != nullptr)
-							preparation.Loaded.emplace(preparation.Assets[index], std::move(*asset));
+							preparation.Loaded.emplace(preparation.Round[index], std::move(*asset));
 					}
 					preparation.Loads.clear();
+					// M65 (W65.3): the render dependencies of this round's assets, the next round, until a round adds none.
+					std::vector<AssetHandle> next = Utils::NextLoadRound(preparation.Round, preparation.Loaded, preparation.Assets);
+					preparation.Round.clear();
+					if (!next.empty())
+					{
+						preparation.Assets.insert(preparation.Assets.end(), next.begin(), next.end());
+						std::ranges::sort(preparation.Assets);
+						StartLoadRound(preparation, next);
+						continue;
+					}
+					for (const AssetHandle handle : preparation.Assets)
+					{
+						if (preparation.Loaded.contains(handle))
+							preparation.Prefetch.push_back(handle);
+					}
 					if (!preparation.BuildShapes)
 					{
 						preparation.Stage = PreparationStage::Done;
@@ -716,6 +795,19 @@ namespace Engine {
 		}
 	}
 
+	void SubSceneSystem::StartLoadRound(Preparation& preparation, std::span<const AssetHandle> handles) const
+	{
+		preparation.Round.assign(handles.begin(), handles.end());
+		preparation.Loads.reserve(preparation.Loads.size() + handles.size());
+		for (const AssetHandle handle : preparation.Round)
+		{
+			// M65 (decision 3G): an asset nobody had loaded is the islands' to release.
+			if (m_Specification.Assets->GetState(handle) == AssetState::Unloaded)
+				preparation.Streamed.push_back(handle);
+			preparation.Loads.push_back(m_Specification.Assets->LoadAsync(handle));
+		}
+	}
+
 	void SubSceneSystem::WaitForStage(const Preparation& preparation)
 	{
 		switch (preparation.Stage)
@@ -741,7 +833,9 @@ namespace Engine {
 		SystemClock clock;
 		if (!ready)
 		{
-			if (m_Specification.OnWait)
+			// Only the SubScenes phase's activations (the W65.2 review's finding 5): a start island's wait is the session's
+			// creation's or a transition's, whose anchor is not yet the session's scene's.
+			if (activation && m_Specification.OnWait)
 				m_Specification.OnWait(anchor);
 			static_cast<void>(clock.Delta());
 			// On the preparation's own jobs alone: a job never waits for the main thread, so each ends.
@@ -771,6 +865,8 @@ namespace Engine {
 		if (found == m_Prepared.end())
 			return;
 		Preparation& preparation = found->second;
+		// M65 (decision 3G): what it loaded is released unless an island uses it.
+		NoteStreamed(preparation, true);
 		const bool running = preparation.DocumentLoad.IsValid() || preparation.Read.IsValid() || preparation.ShapesJob.IsValid()
 			|| std::ranges::any_of(preparation.Loads, [](const JobHandle<AssetRef<Asset>>& load)
 		{
@@ -851,6 +947,17 @@ namespace Engine {
 			return false;
 		}
 		ENGINE_CORE_ASSERT(preparation.Document != nullptr, "A complete preparation without a failure holds its document");
+		// The W65.2 review's finding 1 (gate 9): the island's loads are observed here, at its activation, once each, whenever
+		// their publications ran (the wait's drains observe nothing): its scene asset, unless an open tab's document stood in,
+		// and every asset its preparation loaded. Each is loaded already, so this is a lookup.
+		if (m_Specification.Assets != nullptr)
+		{
+			const bool open = m_Specification.Documents != nullptr && m_Specification.Documents->contains(preparation.Scene);
+			if (!open)
+				static_cast<void>(m_Specification.Assets->Load(preparation.Scene));
+			for (const auto& [handle, asset] : preparation.Loaded)
+				static_cast<void>(m_Specification.Assets->Load(handle));
+		}
 		const Ref<const SubSceneDocument> document = preparation.Document;
 		LoadReport report;
 		const SubScenePlacementOptions options{ .Schemas = m_Specification.Schemas.get(), .SourcePath = document->SourcePath, .MaxEntities = m_Specification.MaxEntities };
@@ -861,6 +968,12 @@ namespace Engine {
 			return false;
 		}
 		std::vector<PreparedPhysicsShape> shapes = std::move(preparation.Shapes);
+		// M65 (decision 3G): the island's references stay loaded while it is placed; what its preparation loaded is streamed.
+		NoteStreamed(preparation, false);
+		std::vector<AssetHandle> references = preparation.Assets;
+		references.push_back(preparation.Scene);
+		std::ranges::sort(references);
+		m_IslandAssets[anchor.GetUUID()] = std::move(references);
 		m_Prepared.erase(anchor.GetUUID());
 		m_Placed[anchor.GetUUID()] = static_cast<uint32_t>(std::min<size_t>(placed->Entities.size(), std::numeric_limits<uint32_t>::max()));
 		if (placed->ProxyWasActive.has_value())
@@ -939,6 +1052,12 @@ namespace Engine {
 			UnloadSubScene(scene, anchor, m_ProxyActive);
 			m_Placed.erase(anchor.GetUUID());
 			m_ProxyActive.erase(anchor.GetUUID());
+			// M65 (decision 3G): the streamed assets the island referenced are queued for release.
+			if (const auto island = m_IslandAssets.find(anchor.GetUUID()); island != m_IslandAssets.end())
+			{
+				QueueReleases(island->second);
+				m_IslandAssets.erase(island);
+			}
 			ordered.emplace_back(index, SubSceneEvent{ .Anchor = anchor.GetUUID(), .Loaded = false, .Created = {}, .Shapes = {} });
 		}
 		for (size_t index = 0; index < anchors.size(); ++index)
@@ -987,6 +1106,17 @@ namespace Engine {
 		}
 		for (auto entry = m_ProxyActive.begin(); entry != m_ProxyActive.end();)
 			entry = m_Placed.contains(entry->first) ? std::next(entry) : m_ProxyActive.erase(entry);
+		// M65: an island whose anchor went (or that is no longer placed) queues its streamed assets as an unload does.
+		for (auto entry = m_IslandAssets.begin(); entry != m_IslandAssets.end();)
+		{
+			if (m_Placed.contains(entry->first))
+			{
+				++entry;
+				continue;
+			}
+			QueueReleases(entry->second);
+			entry = m_IslandAssets.erase(entry);
+		}
 	}
 
 	void SubSceneSystem::PlaceStartIslands(Scene& scene, std::vector<SubSceneEvent>& events)
@@ -1045,6 +1175,98 @@ namespace Engine {
 			if (Activate(scene, anchor, found->second, event))
 				events.push_back(std::move(event));
 		}
+	}
+
+	void SubSceneSystem::NoteStreamed(Preparation& preparation, bool release)
+	{
+		m_Streamed.insert(preparation.Streamed.begin(), preparation.Streamed.end());
+		preparation.Streamed.clear();
+		if (!release)
+			return;
+		QueueReleases(preparation.Assets);
+		QueueReleases(std::span<const AssetHandle>(&preparation.Scene, 1));
+	}
+
+	void SubSceneSystem::QueueReleases(std::span<const AssetHandle> references)
+	{
+		for (const AssetHandle handle : references)
+		{
+			if (m_Streamed.contains(handle))
+				m_Releases.insert(handle);
+		}
+	}
+
+	std::vector<AssetHandle> SubSceneSystem::TakePrefetch(const Scene& scene)
+	{
+		std::vector<std::pair<CanonicalKey, UUID>> anchors;
+		for (const auto& [anchor, preparation] : m_Prepared)
+		{
+			if (preparation.Prefetch.empty())
+				continue;
+			const ConstEntity entity = scene.FindEntityByID(anchor);
+			if (entity.IsValid())
+				anchors.emplace_back(scene.GetCanonicalKey(entity), anchor);
+		}
+		std::ranges::sort(anchors);
+		std::vector<AssetHandle> handles;
+		for (const auto& [key, anchor] : anchors)
+		{
+			std::vector<AssetHandle>& prefetch = m_Prepared.find(anchor)->second.Prefetch;
+			handles.insert(handles.end(), prefetch.begin(), prefetch.end());
+			prefetch.clear();
+		}
+		return handles;
+	}
+
+	uint32_t SubSceneSystem::ReleaseAssets(const Scene& scene)
+	{
+		if (m_Releases.empty() || m_Specification.Assets == nullptr)
+			return 0;
+		if (!m_WorldAssets.has_value())
+		{
+			// Read once: the world's own references stay loaded for the system's life.
+			std::vector<AssetHandle> world;
+			if (m_Specification.WorldDocument != nullptr)
+				world = CollectDocumentAssetReferences(*m_Specification.WorldDocument, scene.GetTypeRegistry(), m_Specification.Schemas.get());
+			std::ranges::sort(world);
+			m_WorldAssets = std::move(world);
+		}
+		std::set<AssetHandle> used;
+		for (const auto& [anchor, references] : m_IslandAssets)
+			used.insert(references.begin(), references.end());
+		for (const auto& [anchor, preparation] : m_Prepared)
+		{
+			used.insert(preparation.Assets.begin(), preparation.Assets.end());
+			used.insert(preparation.Scene);
+		}
+		uint32_t released = 0;
+		for (auto entry = m_Releases.begin(); entry != m_Releases.end();)
+		{
+			const AssetHandle handle = *entry;
+			// An island that uses it releases it at its own unload; the world's are never released.
+			if (used.contains(handle) || !m_Streamed.contains(handle))
+			{
+				entry = m_Releases.erase(entry);
+				continue;
+			}
+			if (std::ranges::binary_search(*m_WorldAssets, handle))
+			{
+				m_Streamed.erase(handle);
+				entry = m_Releases.erase(entry);
+				continue;
+			}
+			const AssetState state = m_Specification.Assets->GetState(handle);
+			if (state == AssetState::Loading)
+			{
+				++entry;
+				continue;
+			}
+			if (const Status status = m_Specification.Assets->Release(handle); status.has_value() && state == AssetState::Loaded)
+				++released;
+			m_Streamed.erase(handle);
+			entry = m_Releases.erase(entry);
+		}
+		return released;
 	}
 
 	uint32_t SubSceneSystem::CountLoaded(const Scene& scene) const

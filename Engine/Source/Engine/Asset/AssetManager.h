@@ -117,13 +117,25 @@ namespace Engine {
 
 		// M65 (Docs/Decisions/0087-m65-island-streaming.md decision 3D, the activation tick's wait): blocks until none of
 		// `handles` is Loading, draining the main-thread work this manager posts (MainThreadQueue::Drain, which runs every task
-		// posted before it, so other loads' publications that are ready run too), without waiting for loads that are not
-		// ready. A caller that waited for its LoadAsync jobs first finds their publications posted and returns after one
-		// drain. A load whose job the job system cancelled posts nothing and stays Loading: the wait ends when nothing more can
-		// publish. The default is WaitIdle (a manager that publishes at once). Main thread.
+		// posted before it, so other loads' publications that are ready run too); when a named handle is still Loading after a
+		// drain (a load another caller started, whose job still runs), it waits for the job system (JobSystem::WaitIdle) and
+		// drains again, until none is Loading or a round publishes nothing (a job the system cancelled, which posts nothing and
+		// leaves its load Loading). A caller that waited for its LoadAsync jobs first finds their publications posted and returns
+		// after one drain. The publications the drains make are not observed (SetLoadObserver; the W65.2 review's finding 1):
+		// a session counts its island's loads at the activation instead (SubSceneSystem). The default is WaitIdle (a manager
+		// that publishes at once). Main thread.
 		virtual void WaitFor(std::span<const AssetHandle> handles);
 
-		// M19(Docs/Decisions/0030-m19-contract.md decision 2, the replay start fingerprint): the XXH64 (seed 0) of the cooked
+		// M65 (Docs/Decisions/0087-m65-island-streaming.md decision 3G, eviction): drops the manager's reference to the loaded
+		// asset `handle`: Loaded becomes Unloaded with GetVersion kept, so the next Load or LoadAsync gives the same data at the
+		// same version (no hot reload: the version does not move), and GetVersionRevision moves. References handed out before
+		// stay valid while their holders keep them. An asset that is Unloaded or Failed is left as it is (success). Errors:
+		// InvalidArgument for the null handle, an engine built-in (the procedural built-ins and the placeholders among them) and
+		// a dependency's handle; NotFound for an unknown handle; InvalidState for a running load (Loading). The default is
+		// Unsupported (a manager that releases nothing); the editor's and the Runtime's managers override it. Main thread.
+		[[nodiscard]] virtual Status Release(AssetHandle handle);
+
+		// M19 (Docs/Decisions/0030-m19-contract.md decision 2, the replay start fingerprint): the XXH64 (seed 0) of the cooked
 		// artifact `handle` loads from, equal for equal cooked bytes wherever they live: the editor's Library/Cache entry
 		// (cooking it first when the cache has no valid entry, as Load does) and the Runtime's pak entry (its TOC hash) give
 		// the same value for the same asset. Errors: InvalidArgument for the null handle, a dependency's and a procedural
@@ -173,7 +185,8 @@ namespace Engine {
 		[[nodiscard]] AssetRef<Asset> GetPlaceholder(AssetType type);
 
 		// The version of `handle`: 0 until it first loads, 1 after the first load, +1 for every hot reload that replaces it
-		// (§7.2, §7.5). Procedural built-ins are at 1 from their first use.
+		// (§7.2, §7.5). Procedural built-ins are at 1 from their first use. M65: a release (Release) and the load after it
+		// leave it where it was.
 		[[nodiscard]] uint64_t GetVersion(AssetHandle handle) const;
 
 		// M43 (Docs/Decisions/0061-m43-static-scenery.md, the lead's W43.1 review): a counter that moves whenever GetVersion of
@@ -230,11 +243,21 @@ namespace Engine {
 
 		// Calls the observer SetLoadObserver installed, if any, with `handle`. EditorAssetManager and RuntimeAssetManager call
 		// it after each successful Load return and LoadAsync publication of a registered asset (see SetLoadObserver), with no
-		// internal lock held and outside any iteration over their own tables, so the observer's const queries are safe.
+		// internal lock held and outside any iteration over their own tables, so the observer's const queries are safe. M65:
+		// nothing is observed between BeginUnobserved and EndUnobserved.
 		void NotifyLoaded(AssetHandle handle) const;
+
+		// M65 (the W65.2 review's finding 1): the overrides of WaitFor bracket their drains with these (nesting counted), so the
+		// publications a session's activation wait drains, whoever posted them (the island's own, a host's thumbnail load),
+		// never reach the load observer inside the session's tick: gate 9's counts never depend on when a job ended.
+		void BeginUnobserved();
+		void EndUnobserved();
 
 		// Marks a new version of `handle` published (a hot-reload swap, or its first load).
 		void BumpVersion(AssetHandle handle);
+
+		// M65: marks `handle` released (Release): its version stays, GetVersionRevision moves.
+		void MarkReleased(AssetHandle handle);
 
 		// Removes every diagnostic recorded for `handle` whose code is one of `codes` (a successful reimport clears the asset's
 		// import diagnostics) and allows those problems to be logged again.

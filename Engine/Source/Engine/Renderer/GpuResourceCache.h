@@ -18,6 +18,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <functional>
+#include <span>
 #include <vector>
 
 // The GPU mirrors of mesh, texture, material and environment assets (Architecture §7.2, §8.14 item 1). M6 delivered mesh and
@@ -264,7 +265,17 @@ namespace Engine {
 		// M60 (Docs/Decisions/0081-m60-photo-mode.md decision 3D; phase 11's ledger: after FoliageCount): the live
 		// presentation texture mirrors (GetPresentationTexture), failed uploads included.
 		size_t PresentationTextureCount = 0;
+		// M65 (Docs/Decisions/0087-m65-island-streaming.md decision 3F; phase 12's ledger: after PresentationTextureCount): the
+		// prefetch queue's items now (QueuePrefetch), the bytes UploadPrefetched uploaded since construction, and the mirrors a
+		// Get uploaded while their asset was still queued (late uploads: a draw needed it before its turn).
+		size_t PrefetchQueued = 0;
+		uint64_t PrefetchUploadedBytes = 0;
+		size_t LateUploads = 0;
 	};
+
+	// M65 (Docs/Decisions/0087-m65-island-streaming.md decision 3F, decision 4.4's constant): the bytes
+	// GpuResourceCache::UploadPrefetched uploads at most in a frame past its first mirror, 8 MiB.
+	inline constexpr uint64_t MaxStreamingUploadBytesPerFrame = 8ULL * 1024 * 1024;
 
 	// Owns every asset GPU mirror (§8.14 item 1), keyed by (handle, version): a hot reload bumps the asset's version, the
 	// next Get uploads the new version and the old mirror is released by CollectStale (NVRHI defers the destruction until the
@@ -440,6 +451,28 @@ namespace Engine {
 		// generation counter and GetStats().UploadFailures, as ReleaseGpuObjects does. Like CollectStale it ends the validity
 		// of the references Get handed out, so it runs only between recordings (GraphicsDevice::TrimUnused). Main thread.
 		void TrimUnused();
+
+		// M65 (Docs/Decisions/0087-m65-island-streaming.md decision 3F): queues the meshes, textures and materials among
+		// `handles` (an island preparation's loaded assets, PlaySession::TakeStreamingPrefetch) for UploadPrefetched, in order;
+		// other types and handles queued already are left out. Main thread.
+		void QueuePrefetch(std::span<const AssetHandle> handles);
+		// M65 (decision 3F): uploads the queued mirrors in queue order while the bytes of this call stay within `budgetBytes`,
+		// and at least one: an item whose asset is Loaded (a material's once each texture it names is Loaded or Failed) uploads
+		// as GetMesh, GetTexture or GetMaterial would, its bytes those of the CPU data it copies (a mesh's vertex, attribute,
+		// skin, morph, wind and index data of every level; a texture's texels; a material's textures not resident yet and its
+		// constants); a resident mirror passes for nothing; an item whose asset is Loading stays queued for a later frame; one
+		// whose asset was released, failed or is gone is dropped. Each upload runs inside RetryAfterTrim (Graphics/GpuOutOfMemory.h):
+		// an upload that still fails after the trim and retry is left to the draw that needs it (dropped, with one Warn line
+		// unless the device is lost), and the call ends. The hosts call it once a frame before their renders, at the place a render's
+		// Prepare stage runs (between recordings, holding no mirror reference). A Get of a queued asset uploads it at once, as
+		// before, and counts a late upload. ReleaseGpuObjects and Clear empty the queue. Returns the bytes uploaded.
+		uint64_t UploadPrefetched(uint64_t budgetBytes = MaxStreamingUploadBytesPerFrame);
+		// M65 (decision 3G): releases the mirrors (meshes, textures, materials, environments, irradiance volumes, LUTs,
+		// heightfields, foliage) of the assets the asset manager no longer has loaded (Unloaded: released), placeholders and
+		// built-ins excepted, and those of replaced versions: TrimUnused's rule, without the static records, the decal arrays
+		// and the presentation textures. The hosts call it after PlaySession::ReleaseStreamedAssets at their safe point, after
+		// the frame's renders executed. Returns the mirrors released. Main thread.
+		size_t CollectReleased();
 
 		[[nodiscard]] GpuResourceCacheStats GetStats() const;
 	private:

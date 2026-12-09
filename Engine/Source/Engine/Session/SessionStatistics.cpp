@@ -8,6 +8,7 @@
 #include "Engine/Scene/RenderStaticCache.h"
 #include "Engine/Scene/Scene.h"
 #include "Engine/Scene/SubScenes.h"
+#include "Engine/Scripting/ScriptEngine.h"
 #include "Engine/Scripting/ScriptHost.h"
 #include "Engine/Session/PlaySession.h"
 
@@ -44,6 +45,16 @@ namespace Engine {
 		// M50: the loaded islands.
 		result.SubScenesLoaded = session.GetSubScenes().CountLoaded(session.GetScene());
 		result.SubSceneEntities = session.GetSubScenes().CountPlacedEntities(session.GetScene());
+		// M65: the structure's and the island streaming's counters.
+		result.Structure.Physics = session.GetPhysics().GetCompositionStats();
+		if (const ScriptEngine* scripts = session.GetScripts(); scripts != nullptr)
+		{
+			const ScriptLookupStats lookups = scripts->GetLookupStats();
+			result.Structure.LookupRebuilds = lookups.Rebuilds;
+			result.Structure.LookupUpdates = lookups.Updates;
+		}
+		result.Streaming.SubScenes = session.GetSubScenes().GetStreamingStats(session.GetScene());
+		result.Streaming.ReleasedAssets = session.GetReleasedAssetCount();
 		return result;
 	}
 

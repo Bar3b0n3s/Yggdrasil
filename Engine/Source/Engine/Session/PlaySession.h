@@ -302,7 +302,9 @@ namespace Engine {
 		virtual void OnPhase(PlaySession& session, PlaySessionPhase phase, uint64_t tick) = 0;
 		// M65 (decision 3D): the SubScenes phase's activation of `anchor` begins to wait for its island's preparation (zone
 		// SubScenes::Wait), which is not complete; on the main thread, before the wait blocks, so a test may let a job it holds go
-		// ("SubScenes: an activation whose preparation is not done waits for it", never by time). The default does nothing.
+		// ("SubScenes: an activation whose preparation is not done waits for it", never by time). Never for a start island's
+		// wait (the session's creation, a Scene.Load's or Scene.Reload's new scene), whose anchor is not yet the session's
+		// scene's. The default does nothing.
 		virtual void OnSubSceneWait(PlaySession& /*session*/, UUID /*anchor*/) {}
 	};
 
@@ -772,6 +774,21 @@ namespace Engine {
 		// end, after RenderExtraction, through IPlaySessionHost::CapturePhoto (a session without a host fails it). Nothing of
 		// it reaches the state hash, a recording or a phase of its own. Valid for the session's lifetime.
 		[[nodiscard]] const PhotoAlbum& GetPhotos() const;
+
+		// M65 (Docs/Decisions/0087-m65-island-streaming.md decision 3F): the assets the current scene's island preparations loaded
+		// since the last call (SubSceneSystem::TakePrefetch: canonical anchor order, then handle order), which the host queues for
+		// its GPU prefetch (GpuResourceCache::QueuePrefetch) before its renders. Presentation only. Main thread.
+		[[nodiscard]] std::vector<AssetHandle> TakeStreamingPrefetch();
+		// M65 (decision 3G): the release queue, which every host applies at its safe point, after the previous frame's renders
+		// executed and before its mirrors' collection, rendering or not: releases the streamed assets of the islands unloaded
+		// (SubSceneSystem::ReleaseAssets), counts them (GetReleasedAssetCount), and after an unload drops the physics shapes no
+		// body holds (PhysicsSystem::PruneShapeCache). Returns the assets released; the host then drops their mirrors
+		// (GpuResourceCache::CollectReleased) where it has a cache. Changes the asset manager and the shape cache, never the
+		// simulation (a released asset loads again at its version). Main thread, between frames.
+		uint32_t ReleaseStreamedAssets();
+		// M65 (decision 3H): the assets ReleaseStreamedAssets released since the session started (Application.GetStats'
+		// ReleasedAssets, stats.get's subSceneStreaming.releasedAssets); outside the state hash.
+		[[nodiscard]] uint64_t GetReleasedAssetCount() const;
 
 		// The state hash (§13.7, §5.1): XXH64 (seed 0) over the scene's minified canonical serialization
 		// (SceneSerializer::SaveToString, JsonStyle::Minified), followed by the tick, the Random state and the UUIDGenerator's

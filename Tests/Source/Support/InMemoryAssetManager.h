@@ -11,6 +11,7 @@
 #include <cstdint>
 #include <map>
 #include <optional>
+#include <set>
 #include <string>
 #include <string_view>
 
@@ -40,6 +41,14 @@ namespace Engine {
 			// Removes `handle`: later loads fail with NotFound, as for a deleted asset.
 			void Remove(AssetHandle handle);
 
+			// M65 (Docs/Decisions/0087-m65-island-streaming.md decision 3G): a published asset released (Release) is Unloaded until
+			// its next Load or LoadAsync, which gives the same object at the same version, as the production managers give the
+			// same data: a test publishes and releases an asset to hold one that is registered but not loaded. Built-ins and
+			// unknown handles are refused as by the production managers.
+			[[nodiscard]] Status Release(AssetHandle handle) override;
+			// The releases Release made since construction.
+			[[nodiscard]] size_t GetReleaseCount() const { return m_ReleaseCount; }
+
 			// Makes GetCookedHash of `handle` fail with `code`, as the editor's does for an asset whose import failed. Every
 			// other handle keeps the base's Unsupported: this manager holds no cooked artifacts.
 			void FailCookedHash(AssetHandle handle, ErrorCode code);
@@ -63,6 +72,8 @@ namespace Engine {
 			std::map<AssetHandle, AssetRef<Asset>> m_Assets;
 			std::map<AssetHandle, std::string> m_Paths;
 			std::map<AssetHandle, ErrorCode> m_CookedHashFailures;
+			std::set<AssetHandle> m_Released; // M65: published, released and not loaded since
+			size_t m_ReleaseCount = 0;
 		};
 
 	}

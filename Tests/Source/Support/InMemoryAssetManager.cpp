@@ -22,6 +22,7 @@ namespace Engine {
 		void InMemoryAssetManager::Publish(AssetHandle handle, AssetRef<Asset> asset, std::string path)
 		{
 			m_Assets.insert_or_assign(handle, std::move(asset));
+			m_Released.erase(handle);
 			if (!path.empty())
 				m_Paths.insert_or_assign(handle, std::move(path));
 			BumpVersion(handle);
@@ -31,7 +32,22 @@ namespace Engine {
 		{
 			m_Assets.erase(handle);
 			m_Paths.erase(handle);
+			m_Released.erase(handle);
 			BumpVersion(handle);
+		}
+
+		Status InMemoryAssetManager::Release(AssetHandle handle)
+		{
+			if (!handle.IsValid() || IsBuiltinAssetHandle(handle))
+				return MakeError(ErrorCode::InvalidArgument, "asset {} is never released", handle);
+			if (!m_Assets.contains(handle))
+				return MakeError(ErrorCode::NotFound, "no asset {}", handle);
+			if (m_Released.insert(handle).second)
+			{
+				++m_ReleaseCount;
+				MarkReleased(handle);
+			}
+			return {};
 		}
 
 		void InMemoryAssetManager::FailCookedHash(AssetHandle handle, ErrorCode code)
@@ -53,7 +69,9 @@ namespace Engine {
 			const auto found = m_Assets.find(handle);
 			if (found == m_Assets.end())
 				return MakeError(ErrorCode::NotFound, "no asset {}", handle);
-			// Like both production managers (AssetManager::NotifyLoaded): every successful load of a published asset.
+			// Like both production managers (AssetManager::NotifyLoaded): every successful load of a published asset; a released
+			// one is loaded again at its version.
+			m_Released.erase(handle);
 			AssetRef<Asset> asset = found->second;
 			NotifyLoaded(handle);
 			return asset;
@@ -69,7 +87,7 @@ namespace Engine {
 
 		AssetState InMemoryAssetManager::GetState(AssetHandle handle) const
 		{
-			return m_Assets.contains(handle) ? AssetState::Loaded : AssetState::Unloaded;
+			return m_Assets.contains(handle) && !m_Released.contains(handle) ? AssetState::Loaded : AssetState::Unloaded;
 		}
 
 		const AssetMetadata* InMemoryAssetManager::GetMetadata(AssetHandle /*handle*/) const

@@ -2,7 +2,9 @@
 #include "Engine/Scene/PhysicsComposition.h"
 
 #include "Engine/Asset/BuiltinAssets.h"
+#include "Engine/Asset/BuiltinMeshes.h"
 #include "Engine/Asset/HeightfieldData.h"
+#include "Engine/Asset/MeshData.h"
 #include "Engine/Core/UUIDGenerator.h"
 #include "Engine/Scene/Components/MeshColliderComponent.h"
 #include "Engine/Scene/Components/SubSceneComponent.h"
@@ -15,6 +17,7 @@
 #include "Engine/Scene/SubScenes.h"
 #include "Engine/Scene/TransformSystem.h"
 #include "Support/InMemoryAssetManager.h"
+#include "Support/PhysicsTestScene.h"
 #include "Support/SceneTestFixture.h"
 
 #include <doctest/doctest.h>
@@ -35,6 +38,7 @@ namespace Engine {
 	namespace {
 
 		constexpr AssetHandle HillHandle{ 0x65a0e0001 };
+		constexpr AssetHandle RockMesh{ 0x65a0e0002 };
 
 		// 33 x 33 samples rising along +X.
 		Ref<HeightfieldData> MakeHill(uint16_t step)
@@ -180,6 +184,79 @@ namespace Engine {
 			CHECK(rebuilt.at("Ground").get() != used.at("Ground").get());
 			CHECK(rebuilt.at("Rock").get() == used.at("Rock").get());
 			CHECK(reloaded.GetSize() == 2);
+		}
+
+		// Decision 3G: a release keeps an asset's version, so the bodies built from a released heightfield and a released mesh,
+		// which the next PreSteps compare again (the version revision moved), keep their shapes and handles; the asset loaded
+		// again at its version, and the shape cache pruned meanwhile (PruneShapeCache), change nothing either: a ball rests on
+		// each as on a session's that never released, at the same state hash.
+		TEST_CASE("PhysicsSystem: a body built from a released and reloaded asset keeps its shape and handle")
+		{
+			const auto run = [](bool release)
+			{
+				Test::SceneTestFixture fixture(1, true);
+				Test::InMemoryAssetManager assets;
+				assets.Publish(HillHandle, MakeHill(900), "Assets/Terrain/Hill.heightfield");
+				assets.Publish(RockMesh, CreateRef<MeshData>(GenerateBuiltinMesh(BuiltinMesh::Cube)), "Assets/Models/Rock.mesh");
+				Scene& scene = fixture.GetScene();
+				const Entity ground = scene.CreateEntity("Ground");
+				TerrainComponent terrain;
+				terrain.Heightfield.SetHandle(HillHandle);
+				terrain.Size = glm::vec2(32.0f, 32.0f);
+				terrain.HeightScale = 4.0f;
+				ground.AddComponent<TerrainComponent>(terrain);
+				ground.AddComponent<TerrainColliderComponent>();
+				const Entity rock = scene.CreateEntity("Rock");
+				rock.Patch<TransformComponent>([](TransformComponent& transform)
+				{
+					transform.Translation = glm::vec3(60.0f, 0.0f, 0.0f);
+					transform.Scale = glm::vec3(4.0f);
+				});
+				MeshColliderComponent collider;
+				collider.Mesh.SetHandle(RockMesh);
+				rock.AddComponent<MeshColliderComponent>(collider);
+				static_cast<void>(Test::AddSphereBody(scene, "HillBall", glm::vec3(4.0f, 8.0f, 16.0f), 0.5f, BodyType::Dynamic));
+				static_cast<void>(Test::AddSphereBody(scene, "RockBall", glm::vec3(60.0f, 8.0f, 0.0f), 0.5f, BodyType::Dynamic));
+				PlaySessionSpecification specification = Test::MakePhysicsSessionSpecification(fixture);
+				specification.Assets = &assets;
+				Result<Scope<PlaySession>> started = Test::StartPhysicsSession(fixture, specification);
+				REQUIRE_MESSAGE(started.has_value(), (started ? "" : started.error().ToString()));
+				PlaySession& session = **started;
+				const UUID groundId = Test::GetEntityId(session.GetScene(), "/Ground");
+				const UUID rockId = Test::GetEntityId(session.GetScene(), "/Rock");
+				Test::RunTicks(session, 10);
+				const std::optional<PhysicsBodyReport> groundBefore = session.GetPhysics().GetBodyInfo(groundId);
+				const std::optional<PhysicsBodyReport> rockBefore = session.GetPhysics().GetBodyInfo(rockId);
+				REQUIRE(groundBefore.has_value());
+				REQUIRE(rockBefore.has_value());
+				if (release)
+				{
+					REQUIRE(assets.Release(HillHandle).has_value());
+					REQUIRE(assets.Release(RockMesh).has_value());
+					CHECK(assets.GetState(RockMesh) == AssetState::Unloaded);
+					Test::RunTicks(session, 5);
+					REQUIRE(assets.Load(HillHandle).has_value());
+					REQUIRE(assets.Load(RockMesh).has_value());
+					CHECK(assets.GetVersion(RockMesh) == 1);
+					session.GetPhysics().PruneShapeCache();
+				}
+				Test::RunTicks(session, (release ? 0u : 5u) + 120u);
+				const std::optional<PhysicsBodyReport> groundAfter = session.GetPhysics().GetBodyInfo(groundId);
+				const std::optional<PhysicsBodyReport> rockAfter = session.GetPhysics().GetBodyInfo(rockId);
+				REQUIRE(groundAfter.has_value());
+				REQUIRE(rockAfter.has_value());
+				CHECK(groundAfter->Handle == groundBefore->Handle);
+				CHECK(rockAfter->Handle == rockBefore->Handle);
+				CHECK(groundAfter->Bounds.Min == groundBefore->Bounds.Min);
+				CHECK(groundAfter->Bounds.Max == groundBefore->Bounds.Max);
+				CHECK(rockAfter->Bounds.Min == rockBefore->Bounds.Min);
+				CHECK(rockAfter->Bounds.Max == rockBefore->Bounds.Max);
+				CHECK(session.GetPhysics().GetCompositionStats().AssetCompositions == 0);
+				// Both balls rest on their ground.
+				CHECK(Test::GetWorldPosition(session, "/RockBall").y > 2.0f);
+				return session.ComputeStateHash();
+			};
+			CHECK(run(true) == run(false));
 		}
 	}
 

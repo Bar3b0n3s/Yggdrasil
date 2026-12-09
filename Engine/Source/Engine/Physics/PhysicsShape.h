@@ -155,7 +155,9 @@ namespace Engine {
 	// are cached per (mesh handle, version, scale)"), so it is handed out as Ref<const PhysicsShape> (shared immutable
 	// data, §4.7). Creation needs the process's PhysicsEngine (Jolt's factory and allocator). Thread-safe to share; M65
 	// (Docs/Decisions/0087-m65-island-streaming.md decision 3E): created on any thread once the PhysicsEngine is initialized
-	// (an island's preparation builds its shapes on jobs), released on the main thread.
+	// (an island's preparation builds its shapes on jobs); a shape handed to the main thread is released there (a creation
+	// that fails releases its partial shape on the creating thread, which Jolt's atomic references and default allocator
+	// allow).
 	class PhysicsShape
 	{
 	public:

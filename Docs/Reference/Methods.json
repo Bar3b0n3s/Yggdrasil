@@ -39190,6 +39190,14 @@
 						"minimum": 0,
 						"maximum": 4294967295
 					},
+					"structure": {
+						"description": "The play session's structure counters: its physics compositions with the cause, entity and component of the last one and of the last ignored write, and its scripts' name and tag index builds; zeros without a session.",
+						"$ref": "#/$defs/StatsStructure"
+					},
+					"subSceneStreaming": {
+						"description": "The island streaming's counters: the play session's preparations, stalls and released assets, and the host's GPU prefetch and released mirrors; zeros without a session but for the host's.",
+						"$ref": "#/$defs/StatsSubSceneStreaming"
+					},
 					"_meta": {
 						"description": "The diagnostics delta every response carries: revision, dirty, undoLabel, tick, playState, diagnostics. The editor's revision advances with every change to the open scene or the project settings; asset and script files are outside it, so writing one alone leaves it unchanged. The Runtime's is its play scene's.",
 						"type": "object"
@@ -39587,6 +39595,132 @@
 						},
 						"additionalProperties": false
 					},
+					"StatsStructure": {
+						"description": "The play session's structure counters: what composed its physics and what kept its scripts' name and tag index.",
+						"type": "object",
+						"properties": {
+							"physicsCompositions": {
+								"description": "Physics compositions since the session started, by units and whole, the setup's included (Application.GetStats' PhysicsCompositions); deterministic.",
+								"type": "integer",
+								"minimum": 0,
+								"maximum": 4294967295
+							},
+							"physicsWholeCompositions": {
+								"description": "Of them, the whole ones: the setup, a structure change of everything, a composition that would pass MaxBodies, and every composition while a refused body or Foliage cell is kept.",
+								"type": "integer",
+								"minimum": 0,
+								"maximum": 4294967295
+							},
+							"physicsUnitsComposed": {
+								"description": "The subtrees the last composition composed; 0 when it was whole.",
+								"type": "integer",
+								"minimum": 0,
+								"maximum": 4294967295
+							},
+							"physicsWritesIgnored": {
+								"description": "Physics component writes whose entity's composition inputs held their bits (a write of the same values, or of a field the composition never reads), passed by without a composition.",
+								"type": "integer",
+								"minimum": 0,
+								"maximum": 4294967295
+							},
+							"assetCompositions": {
+								"description": "PreSteps whose RefreshShapes asset versions alone caused (a load or hot reload of a mesh or heightfield a body uses), no transform written: never a composition, so counted apart.",
+								"type": "integer",
+								"minimum": 0,
+								"maximum": 4294967295
+							},
+							"lastCompositionTick": {
+								"description": "The world tick of the last composition (the last PreStep's; 0 for the setup).",
+								"type": "integer",
+								"minimum": 0,
+								"maximum": 4294967295
+							},
+							"lastCompositionCause": {
+								"description": "What caused the last composition: Setup, Written, Added, Removed, Enabled, Disabled, Moved, Destroyed or Everything.",
+								"type": "string"
+							},
+							"lastCompositionEntity": {
+								"description": "The entity that caused it (its id, name and path; the name and path empty once it is gone); all empty for the setup and for everything.",
+								"$ref": "#/$defs/EntitySummary"
+							},
+							"lastCompositionComponent": {
+								"description": "The component that caused it (registry name; Active for an enable or disable); empty for a move, a destruction or everything.",
+								"type": "string"
+							},
+							"lastIgnored": {
+								"description": "The last ignored mark.",
+								"$ref": "#/$defs/StatsIgnoredMark"
+							},
+							"lookupRebuilds": {
+								"description": "Whole builds of the scripts' name and tag index: its first lookup, and after a reparent, a sibling move or everything.",
+								"type": "integer",
+								"minimum": 0,
+								"maximum": 4294967295
+							},
+							"lookupUpdates": {
+								"description": "Entities whose own index entries a creation, a destruction, a rename or a retag updated, without a whole build.",
+								"type": "integer",
+								"minimum": 0,
+								"maximum": 4294967295
+							}
+						},
+						"additionalProperties": false
+					},
+					"StatsSubSceneStreaming": {
+						"description": "The island streaming's counters: the play session's preparations, activation waits and released assets, and the host's GPU prefetch and released mirrors.",
+						"type": "object",
+						"properties": {
+							"preparing": {
+								"description": "SubScene anchors Preparing (Application.GetStats' SubScenesPreparing); 0 without a session.",
+								"type": "integer",
+								"minimum": 0,
+								"maximum": 4294967295
+							},
+							"stalls": {
+								"description": "Activations of the current scene that waited for their preparation (Application.GetStats' SubSceneStalls): 0 when the anchors' ActivationDelayTicks cover the preparations.",
+								"type": "integer",
+								"minimum": 0,
+								"maximum": 4294967295
+							},
+							"lastStallMilliseconds": {
+								"description": "The last such wait's wall time in milliseconds.",
+								"type": "number"
+							},
+							"maxStallMilliseconds": {
+								"description": "The longest such wait in milliseconds (Application.GetStats' SubSceneStallMilliseconds).",
+								"type": "number"
+							},
+							"prefetchQueued": {
+								"description": "Meshes, textures and materials of preparing islands queued for upload over the frames before their activation; 0 with renderer none.",
+								"type": "integer",
+								"minimum": 0,
+								"maximum": 4294967295
+							},
+							"prefetchUploadedBytes": {
+								"description": "Bytes the prefetch uploaded since the host started, at most 8 MiB a frame past its first mirror.",
+								"type": "number"
+							},
+							"lateUploads": {
+								"description": "Mirrors a draw uploaded while their asset was still queued for the prefetch (a draw before its turn).",
+								"type": "integer",
+								"minimum": 0,
+								"maximum": 4294967295
+							},
+							"releasedAssets": {
+								"description": "Assets the session released since it started (Application.GetStats' ReleasedAssets): those only unloaded islands loaded, released at the host's safe point; 0 without a session.",
+								"type": "integer",
+								"minimum": 0,
+								"maximum": 4294967295
+							},
+							"releasedMirrors": {
+								"description": "GPU mirrors the host dropped with released assets since it started; 0 with renderer none.",
+								"type": "integer",
+								"minimum": 0,
+								"maximum": 4294967295
+							}
+						},
+						"additionalProperties": false
+					},
 					"StatsPassSummary": {
 						"description": "One pass of a displayed view; GPU time may belong to its separately identified delayed GPU frame.",
 						"type": "object",
@@ -39631,6 +39765,54 @@
 							},
 							"lastGpuFrame": {
 								"description": "Exact decimal frame of lastGpuMilliseconds: gpuFrame when gpuAvailable, an earlier completed GPU frame otherwise; empty while no completed GPU frame of the view has timed the pass.",
+								"type": "string"
+							}
+						},
+						"additionalProperties": false
+					},
+					"EntitySummary": {
+						"description": "An entity's canonical id with its readable name and path.",
+						"type": "object",
+						"properties": {
+							"id": {
+								"description": "The entity's id: 16 lowercase hex digits.",
+								"type": "string"
+							},
+							"name": {
+								"description": "The entity's name.",
+								"type": "string"
+							},
+							"path": {
+								"description": "The entity's path from the scene root, such as \"/Game/Board\".",
+								"type": "string"
+							}
+						},
+						"additionalProperties": false
+					},
+					"StatsIgnoredMark": {
+						"description": "The last physics mark the play session ignored: a write that held its composition inputs' bits.",
+						"type": "object",
+						"properties": {
+							"tick": {
+								"description": "The world tick of the PreStep that read it; 0 before the first.",
+								"type": "integer",
+								"minimum": 0,
+								"maximum": 4294967295
+							},
+							"cause": {
+								"description": "Written, Added or Removed; None before the first ignored mark.",
+								"type": "string"
+							},
+							"entity": {
+								"description": "The entity's id (16 lowercase hex digits); empty before the first.",
+								"type": "string"
+							},
+							"path": {
+								"description": "The entity's path; empty once the entity is gone.",
+								"type": "string"
+							},
+							"component": {
+								"description": "The component's registry name.",
 								"type": "string"
 							}
 						},

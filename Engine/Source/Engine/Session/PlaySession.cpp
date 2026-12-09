@@ -444,6 +444,10 @@ namespace Engine {
 		Scope<SubSceneSystem> PendingSubScenes{};
 		std::vector<SubSceneEvent> SubSceneEvents{};
 		std::vector<SubSceneEvent> PendingSubSceneEvents{};
+		// M65 (Docs/Decisions/0087-m65-island-streaming.md decision 3G): the assets ReleaseStreamedAssets released, and an island
+		// unloaded since its last call (the shape cache prunes then).
+		uint64_t ReleasedAssets = 0;
+		bool ShapesUnloaded = false;
 		// M60 (Docs/Decisions/0081-m60-photo-mode.md decision 3B): the session's photo album, kept across scene transitions,
 		// and the presentation images it resolved for the last view extracted (the game view's or ExtractView's), which the
 		// extraction request borrows.
@@ -697,6 +701,17 @@ namespace Engine {
 			// M50 (Docs/Decisions/0069-m50-island-scenes-in-one-world.md decision 3E): the loaded islands.
 			stats.SubScenesLoaded = counters.SubScenesLoaded;
 			stats.SubSceneEntities = counters.SubSceneEntities;
+			// M65 (Docs/Decisions/0087-m65-island-streaming.md decision 3H): the compositions, the preparations, the stalls and
+			// the released assets.
+			const auto clamp = [](uint64_t value)
+			{
+				return static_cast<uint32_t>(std::min<uint64_t>(value, std::numeric_limits<uint32_t>::max()));
+			};
+			stats.PhysicsCompositions = clamp(counters.Structure.Physics.Compositions);
+			stats.SubScenesPreparing = counters.Streaming.SubScenes.Preparing;
+			stats.SubSceneStalls = clamp(counters.Streaming.SubScenes.Stalls);
+			stats.SubSceneStallMilliseconds = counters.Streaming.SubScenes.MaxStallMilliseconds;
+			stats.ReleasedAssets = clamp(counters.Streaming.ReleasedAssets);
 			if (Scripts != nullptr)
 				stats.ScriptHeapBytes = Scripts->GetMemoryState().UsedBytes;
 			// Phase 11's setup (Docs/Decisions/0079-phase-11-setup-follow-ups.md decision 1 item 4): the process heap and the
@@ -857,8 +872,9 @@ namespace Engine {
 		// M60 (decision 3B): the end of a frame phase serves the oldest waiting photo through the host's capture.
 		void ServePhoto(PlaySession& session);
 		// M50: a sub-scene system over the session's assets, schemas and cap.
-		// M65 (decision 3D): its preparations on the session's jobs, and the observer told when an activation waits.
-		[[nodiscard]] Scope<SubSceneSystem> CreateSubScenes() const
+		// M65 (decision 3D): its preparations on the session's jobs, and the observer told when an activation waits; (decision
+		// 3G) `world`, the document its scene starts from, whose references are never released.
+		[[nodiscard]] Scope<SubSceneSystem> CreateSubScenes(Ref<const Json> world) const
 		{
 			std::function<void(UUID)> onWait;
 			if (Observer != nullptr)
@@ -873,7 +889,8 @@ namespace Engine {
 				.MaxEntities = Project.Simulation.MaxEntities,
 				.Documents = &SubSceneDocuments,
 				.Jobs = Jobs,
-				.OnWait = std::move(onWait) });
+				.OnWait = std::move(onWait),
+				.WorldDocument = std::move(world) });
 		}
 		// M50 (decision 3C): the SubScenes phase's events delivered at the end of a start flush, in their order (canonical order of
 		// the anchors): OnSubSceneLoaded or OnSubSceneUnloaded on the anchor's own behaviours.
@@ -907,6 +924,7 @@ namespace Engine {
 					if (const Status created = Scripts->NotifyCreated(event.Created); !created)
 						ReportSessionError(created.error(), "SubScene:Load");
 				}
+				ShapesUnloaded = ShapesUnloaded || !event.Loaded;
 				if (play)
 					SubSceneEvents.push_back(std::move(event));
 			}
@@ -1118,7 +1136,7 @@ namespace Engine {
 			ENGINE_TRY(Utils::CanonicalizeNativeScene(*candidate, Native->GetTypes()));
 		// M50 (decision 3C): the new scene's start islands, placed into the candidate as a session's start places them; their
 		// OnSubSceneLoaded runs in the new scene's startup flush.
-		Scope<SubSceneSystem> subScenes = CreateSubScenes();
+		Scope<SubSceneSystem> subScenes = CreateSubScenes(document);
 		static_cast<void>(TransformSystem::Update(*candidate));
 		std::vector<SubSceneEvent> subSceneEvents;
 		subScenes->PlaceStartIslands(*candidate, subSceneEvents);
@@ -2205,7 +2223,7 @@ namespace Engine {
 		// cap itself, so they are created, bodied and started with the world (ActivationTick 0); their OnSubSceneLoaded runs in
 		// the startup flush.
 		state.SubSceneDocuments = specification.SubSceneDocuments;
-		state.SubScenes = state.CreateSubScenes();
+		state.SubScenes = state.CreateSubScenes(startDocument);
 		// M60 (Docs/Decisions/0081-m60-photo-mode.md decision 3B): the album, for the session's life.
 		state.Photos = CreateScope<PhotoAlbum>(specification.Photos);
 		state.UpdateTransforms();
@@ -2665,6 +2683,28 @@ namespace Engine {
 	const PhotoAlbum& PlaySession::GetPhotos() const
 	{
 		return *m_State->Photos;
+	}
+
+	std::vector<AssetHandle> PlaySession::TakeStreamingPrefetch()
+	{
+		State& state = *m_State;
+		return state.SubScenes->TakePrefetch(*state.RuntimeScene);
+	}
+
+	uint32_t PlaySession::ReleaseStreamedAssets()
+	{
+		State& state = *m_State;
+		const uint32_t released = state.SubScenes->ReleaseAssets(*state.RuntimeScene);
+		state.ReleasedAssets += released;
+		// After an island's unload its bodies are gone (the destroy flush), so the shapes only the cache holds go too.
+		if (std::exchange(state.ShapesUnloaded, false))
+			state.Physics->PruneShapeCache();
+		return released;
+	}
+
+	uint64_t PlaySession::GetReleasedAssetCount() const
+	{
+		return m_State->ReleasedAssets;
 	}
 
 	NavigationWorld* PlaySession::GetNavigation()

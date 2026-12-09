@@ -92,6 +92,16 @@ namespace Engine {
 		bool ProcessHeapAvailable = false;
 		uint64_t ProcessHeapBytes = 0;
 		uint32_t Voices = 0;
+		// M65 (Docs/Decisions/0087-m65-island-streaming.md decision 3H; phase 12's ledger: after Voices): the physics compositions
+		// the session's scene caused since it started (PhysicsCompositionStats::Compositions, the setup's included;
+		// deterministic); the SubScene anchors Preparing (deterministic); the activations of the current scene that waited for
+		// their preparation and the longest wait in milliseconds (wall time); and the assets the session released at its host's
+		// safe points (PlaySession::GetReleasedAssetCount). The last three are outside the state hash.
+		uint32_t PhysicsCompositions = 0;
+		uint32_t SubScenesPreparing = 0;
+		uint32_t SubSceneStalls = 0;
+		double SubSceneStallMilliseconds = 0.0;
+		uint32_t ReleasedAssets = 0;
 	};
 
 }

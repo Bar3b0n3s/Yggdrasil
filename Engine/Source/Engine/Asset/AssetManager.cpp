@@ -105,6 +105,8 @@ namespace Engine {
 		std::optional<SharedState> Saved;
 		// SetLoadObserver's observer (empty: none). Not part of a dry run's saved state: the FeatureTestRunner owns it.
 		LoadObserver Observer;
+		// M65: the BeginUnobserved brackets open (NotifyLoaded observes nothing while above 0).
+		uint32_t Unobserved = 0;
 
 		void RebuildMerged()
 		{
@@ -206,6 +208,11 @@ namespace Engine {
 	void AssetManager::WaitFor(std::span<const AssetHandle> /*handles*/)
 	{
 		WaitIdle();
+	}
+
+	Status AssetManager::Release(AssetHandle handle)
+	{
+		return MakeError(ErrorCode::Unsupported, "asset {} cannot be released: this asset manager releases nothing", handle);
 	}
 
 	Result<uint64_t> AssetManager::GetCookedHash(AssetHandle handle)
@@ -329,6 +336,24 @@ namespace Engine {
 		}
 	}
 
+	void AssetManager::BeginUnobserved()
+	{
+		++m_State->Unobserved;
+	}
+
+	void AssetManager::EndUnobserved()
+	{
+		ENGINE_CORE_ASSERT(m_State->Unobserved > 0, "EndUnobserved without BeginUnobserved");
+		--m_State->Unobserved;
+	}
+
+	void AssetManager::MarkReleased(AssetHandle /*handle*/)
+	{
+		// The version stays (the next load is no hot reload); a system that keeps what it built from versions compares them
+		// again, and finds them equal.
+		++m_State->VersionRevision;
+	}
+
 	void AssetManager::ClearDiagnostics(AssetHandle handle, std::span<const std::string_view> codes)
 	{
 		if (m_State->RemoveRecorded([handle, codes](const AssetDiagnostic& diagnostic)
@@ -434,7 +459,7 @@ namespace Engine {
 
 	void AssetManager::NotifyLoaded(AssetHandle handle) const
 	{
-		if (m_State->Observer)
+		if (m_State->Observer && m_State->Unobserved == 0)
 			m_State->Observer(handle);
 	}
 

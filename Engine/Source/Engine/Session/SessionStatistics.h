@@ -1,5 +1,8 @@
 #pragma once
 
+#include "Engine/Scene/PhysicsSystem.h"
+#include "Engine/Scene/SubScenes.h"
+
 #include <cstdint>
 
 // M28 (Docs/Decisions/0043-m28-game-services.md decision 4): the play session's counters that stats.get and the
@@ -11,6 +14,24 @@ namespace Engine {
 	class PlaySession;
 	struct RenderStats;
 	struct ScriptPerformanceStats;
+
+	// M65 (Docs/Decisions/0087-m65-island-streaming.md decision 3H): the structure's counters: the physics composition's cause
+	// record (PhysicsSystem::GetCompositionStats) and the scripts' name and tag index (ScriptEngine::GetLookupStats; zeros
+	// without a script engine).
+	struct SessionStructureStatistics
+	{
+		PhysicsCompositionStats Physics{};
+		uint64_t LookupRebuilds = 0;
+		uint64_t LookupUpdates = 0;
+	};
+
+	// M65 (decision 3H): the island streaming's counters: the current scene's preparations and activation waits
+	// (SubSceneSystem::GetStreamingStats) and the assets the session released (PlaySession::GetReleasedAssetCount).
+	struct SessionStreamingStatistics
+	{
+		SubSceneStreamingStats SubScenes{};
+		uint64_t ReleasedAssets = 0;
+	};
 
 	struct SessionStatistics
 	{
@@ -33,6 +54,9 @@ namespace Engine {
 		// M61 (Docs/Decisions/0082-m61-weather.md decision 3J): the ParticleWorld contacts of the last Particles phase
 		// (ParticleSystemStats::Collisions).
 		uint32_t ParticleCollisions = 0;
+		// M65 (Docs/Decisions/0087-m65-island-streaming.md decision 3H; phase 12's ledger: after ParticleCollisions).
+		SessionStructureStatistics Structure{};
+		SessionStreamingStatistics Streaming{};
 	};
 
 	// The counters of `session` now. Main thread; reads only.
