@@ -12,17 +12,20 @@ Steps, in this order, failing fast (a step after a failed one is reported as not
                  --audio-device none --automation, on a temporary copy of the project with Library/, so the editor
                  renders the scene's game view every frame besides its Scene view): scene.open, script.errors {since:
                  "end"} (the error stream's cursor, taken before play.start runs OnStart), play.start {lockstep: true}
-                 and N / 250 x play.step {ticks: 250, render: "Every"}, N rendered frames (N = --soak-frames, 10,000 by
-                 default), sampling the editor's process memory and stats.get after each step (a sample whose game
-                 view did not render fails the subject, hardening.soak_game_view_errors), then script.errors from
-                 that cursor, each page read from the file the editor offloads it to when it is over the 48 KB
-                 bounded-output limit (Architecture §13.4): any new script error of the play session, OnStart's
-                 included, fails the subject with one line counting them and naming the earliest listed, at its latest
-                 occurrence (script.errors lists each distinct error once; Docs/Decisions/0027-m17-contract.md
-                 decision 4, B4; play.step keeps ticking through a non-fatal script error, so the soak runs all its
-                 ticks either way);
+                 and N / 25 x play.step {ticks: 25, render: "Every"}, N rendered frames (N = --soak-frames, 10,000 by
+                 default), reading the script heap (stats.get {views: false}) after each step and sampling the editor's
+                 process memory and stats.get every 250 ticks (the script heap every 25 ticks resolves a collection
+                 cycle of a few hundred ticks, which 250-tick samples alias; phase 12's landing,
+                 hardening.SOAK_HEAP_SAMPLE_TICKS; a sample whose game view did not render fails the subject,
+                 hardening.soak_game_view_errors), then script.errors from that cursor, each page read from the file the
+                 editor offloads it to when it is over the 48 KB bounded-output limit (Architecture §13.4): any new
+                 script error of the play session, OnStart's included, fails the subject with one line counting them and
+                 naming the earliest listed, at its latest occurrence (script.errors lists each distinct error once;
+                 Docs/Decisions/0027-m17-contract.md decision 4, B4; play.step keeps ticking through a non-fatal script
+                 error, so the soak runs all its ticks either way);
                  then the exported Release FeatureTest that the export stage leaves in bin/Exports/Release/FeatureTest
-                 (--headless --frames N, its memory sampled from outside every 0.5 s). hardening.evaluate_soak applies
+                 (--headless --frames N, its memory sampled from outside every 0.5 s; it has no automation, so its
+                 script heap is not read and the script heap rule does not apply to it). hardening.evaluate_soak applies
                  the rules of decision 15 to each subject, its windows being fractions of the soak whatever N is; the
                  memory rule measures an editor subject's C runtime heap (stats.get's processHeapCommittedBytes), whose
                  growth in bytes must stay below 1 % of its baseline private bytes, so the memory a graphics driver
@@ -255,7 +258,8 @@ OUTPUT_TAIL_LINES = 40
 GPU_PROBE_ARGUMENTS = ("--gpu-validation=sync", "--expect-no-gpu-errors")
 GPU_PROBE_TIMEOUT_SECONDS = 120.0
 NO_DEVICE_TEXT = "GPU test without a device (passes without running): "
-SOAK_STEP_TICKS = hardening.SOAK_SAMPLE_INTERVAL
+SOAK_STEP_TICKS = hardening.SOAK_SAMPLE_INTERVAL  # ticks between an editor soak's samples
+SOAK_HEAP_STEP_TICKS = hardening.SOAK_HEAP_SAMPLE_TICKS  # ticks a play.step call runs, its script heap read after each
 SOAK_CALL_TIMEOUT_SECONDS = 600.0
 SOAK_SHUTDOWN_TIMEOUT_SECONDS = 60.0
 # script.errors' cursor for "the stream's current end" and its largest page (ScriptMethods.cpp: limit 1 to 1000), with
@@ -420,19 +424,28 @@ def probe_rendering_editor(editor: Path) -> str | None:
     return f"a headless editor {result.describe_exit()} creating its device: {(errors or lines or ['no output'])[-1]}"
 
 
-def stats_sample(position: float, pid: int, stats: dict[str, Any]) -> hardening.SoakSample:
+def stats_integer(stats: dict[str, Any], field: str) -> int | None:
+    """stats.get's `field` as an integer, None when it is missing or not a number."""
+    value = stats.get(field)
+    return int(value) if isinstance(value, (int, float)) and not isinstance(value, bool) else None
+
+
+def script_heap_bytes(stats: dict[str, Any]) -> int | None:
+    """stats.get's scriptHeapBytes, None when its scriptAvailable is false (no scripting heap service)."""
+    return stats_integer(stats, "scriptHeapBytes") if stats.get("scriptAvailable", True) else None
+
+
+def stats_sample(position: float, pid: int, stats: dict[str, Any],
+                 script_heap_steps: tuple[tuple[float, int], ...] = ()) -> hardening.SoakSample:
+    """The soak sample at `position` of the editor `pid` from its stats.get result `stats`, with `script_heap_steps`,
+    the script heap read after each SOAK_HEAP_STEP_TICKS step since the previous sample."""
     memory = process_lib.query_process_memory(pid)
-
-    def integer(field: str) -> int | None:
-        value = stats.get(field)
-        return int(value) if isinstance(value, (int, float)) and not isinstance(value, bool) else None
-
-    return hardening.SoakSample(position, memory.private_bytes, memory.resident_bytes, integer("entities"),
-                                integer("bodies"), integer("voices"),
-                                integer("scriptHeapBytes") if stats.get("scriptAvailable", True) else None,
-                                integer("memoryAllocationCount"),
-                                integer("processHeapCommittedBytes") if stats.get("processHeapAvailable") is True
-                                else None)
+    return hardening.SoakSample(position, memory.private_bytes, memory.resident_bytes, stats_integer(stats, "entities"),
+                                stats_integer(stats, "bodies"), stats_integer(stats, "voices"),
+                                script_heap_bytes(stats), stats_integer(stats, "memoryAllocationCount"),
+                                stats_integer(stats, "processHeapCommittedBytes")
+                                if stats.get("processHeapAvailable") is True else None,
+                                script_heap_steps)
 
 
 class SoakDeadlinePassed(Exception):
@@ -559,18 +572,23 @@ def new_script_errors(client: Any, engine_client: Any, cursor: str, deadline: So
 
 def soak_editor_scene(engine_client: Any, editor: Path, project_file: Path, scene: str, user_data: Path,
                       console: Console, deadline: SoakDeadline, frames: int = hardening.SOAK_FRAMES) -> SoakRun:
-    """One scene's editor soak of `frames` ticks (frames / SOAK_STEP_TICKS play.step calls): its samples, each at
-    position tick / frames, and its errors, which fail the subject: those that ended it early (none when it ran all
-    its ticks) and its new script errors (Docs/Decisions/0027-m17-contract.md decision 4, B4). After scene.open it takes
-    script.errors' cursor (script_error_cursor), before play.start, whose activation runs OnStart; after the soak's
-    last step (all its ticks, or where an error ended it) it reads the errors after that cursor (new_script_errors), so
-    any script error of the play session, OnStart's included, adds one line naming how many there were and the earliest
-    listed one. play.step keeps ticking through a non-fatal script error (the editor disables the faulting instance), so
-    the soak runs all its ticks either way. The editor starts with hardening.SOAK_EDITOR_GAME_VIEW_OPTION, so it renders
-    the scene's game view every frame; the first sample after a step whose stats.get reports no rendered game view adds
-    one line (hardening.soak_game_view_errors; Docs/Decisions/0030-m19-contract.md decision 11, R-SOAK), and the soak
-    goes on. Each call waits at most SOAK_CALL_TIMEOUT_SECONDS and never past `deadline`; at the deadline the scene ends
-    with an error naming it, and the editor is killed."""
+    """One scene's editor soak of `frames` ticks (frames / SOAK_HEAP_STEP_TICKS play.step calls): its samples, one every
+    SOAK_STEP_TICKS at position tick / frames from stats.get's full result, and its errors, which fail the subject:
+    those that ended it early (none when it ran all its ticks) and its new script errors
+    (Docs/Decisions/0027-m17-contract.md decision 4, B4). After each step that ends between two samples it reads only
+    the script heap, stats.get {views: false}, which the next sample holds as its script_heap_steps, so the rule reads
+    the heap every SOAK_HEAP_STEP_TICKS ticks and resolves a collection cycle of a few hundred ticks (phase 12's
+    landing, hardening.SOAK_HEAP_SAMPLE_TICKS); the steps after the last sample of a soak an error ended early are
+    dropped with it. After scene.open it takes script.errors' cursor (script_error_cursor), before play.start, whose
+    activation runs OnStart; after the soak's last step (all its ticks, or where an error ended it) it reads the errors
+    after that cursor (new_script_errors), so any script error of the play session, OnStart's included, adds one line
+    naming how many there were and the earliest listed one. play.step keeps ticking through a non-fatal script error
+    (the editor disables the faulting instance), so the soak runs all its ticks either way. The editor starts with
+    hardening.SOAK_EDITOR_GAME_VIEW_OPTION, so it renders the scene's game view every frame; the first sample after a
+    step whose stats.get reports no rendered game view adds one line (hardening.soak_game_view_errors;
+    Docs/Decisions/0030-m19-contract.md decision 11, R-SOAK), and the soak goes on. Each call waits at most
+    SOAK_CALL_TIMEOUT_SECONDS and never past `deadline`; at the deadline the scene ends with an error naming it, and the
+    editor is killed."""
     samples: list[hardening.SoakSample] = []
     errors: list[str] = []
     game_view_failed = False  # only the first sample whose game view did not render adds a line
@@ -596,16 +614,25 @@ def soak_editor_scene(engine_client: Any, editor: Path, project_file: Path, scen
                 client.call("play.start", {"lockstep": True}, timeout=deadline.limit(SOAK_CALL_TIMEOUT_SECONDS))
                 stats = client.call("stats.get", {}, timeout=deadline.limit(SOAK_CALL_TIMEOUT_SECONDS))
                 samples.append(stats_sample(0.0, pid, stats))
+                steps: list[tuple[float, int]] = []  # the script heap after each step since the last sample
                 while tick < frames:
                     try:
-                        client.call("play.step", {"ticks": SOAK_STEP_TICKS, "render": "Every"},
+                        client.call("play.step", {"ticks": SOAK_HEAP_STEP_TICKS, "render": "Every"},
                                     timeout=deadline.limit(SOAK_CALL_TIMEOUT_SECONDS))
                     except engine_client.EngineError as error:
                         errors.append(f"play.step after tick {tick} failed: {error}")
                         break
-                    tick += SOAK_STEP_TICKS
+                    tick += SOAK_HEAP_STEP_TICKS
+                    if tick % SOAK_STEP_TICKS:
+                        stats = client.call("stats.get", {"views": False},
+                                            timeout=deadline.limit(SOAK_CALL_TIMEOUT_SECONDS))
+                        heap = script_heap_bytes(stats)
+                        if heap is not None:
+                            steps.append((tick / frames, heap))
+                        continue
                     stats = client.call("stats.get", {}, timeout=deadline.limit(SOAK_CALL_TIMEOUT_SECONDS))
-                    samples.append(stats_sample(tick / frames, pid, stats))
+                    samples.append(stats_sample(tick / frames, pid, stats, tuple(steps)))
+                    steps = []
                     if not game_view_failed:
                         game_view_errors = hardening.soak_game_view_errors(stats, tick)
                         errors += game_view_errors
@@ -1425,9 +1452,11 @@ def parse_arguments(argv: list[str]) -> argparse.Namespace:
                              "a warning")
     parser.add_argument("--soak-frames", type=int, default=hardening.SOAK_FRAMES, metavar="N",
                         help=f"soak: ticks per editor scene and Runtime frames (default {hardening.SOAK_FRAMES}; at "
-                             f"least that, a multiple of {hardening.SOAK_SAMPLE_INTERVAL}); a longer soak confirms a "
-                             f"script heap result that was inconclusive because a collection cycle is longer than "
-                             f"about a quarter of the soak; the step's deadline grows in proportion")
+                             f"least that, a multiple of {hardening.SOAK_SAMPLE_INTERVAL}, the editor soak's sample "
+                             f"interval; it steps {hardening.SOAK_HEAP_SAMPLE_TICKS} ticks at a time and reads the "
+                             f"script heap after each step); a longer soak confirms a script heap result that was "
+                             f"inconclusive because a collection cycle is longer than about a quarter of the soak; the "
+                             f"step's deadline grows in proportion")
     parser.add_argument("--debug-heap-runs", type=int, default=1, metavar="N",
                         help="debug-heap: run the Debug gpu suite on the debug heap N times (default 1; the crash runs "
                              "of M18's W18.2 take 20), each run's reports and lifetime logs in "

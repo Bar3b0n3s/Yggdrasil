@@ -34,7 +34,8 @@ most that many (fuzz_effective_processes); the limit is raised when the dearest 
 Soak: every scene of every project soak_projects() names (Projects/FeatureTest, the golden scenes included, and each
 demo project once it exists) plays SOAK_FRAMES lockstep ticks (Hardening.py --soak-frames sets a longer soak) with
 rendering in the plain Release editor, sampled every SOAK_SAMPLE_INTERVAL ticks (Lib/process.py query_process_memory and
-stats.get). The editor starts with SOAK_EDITOR_GAME_VIEW_OPTION, so it renders the scene's game view (the game camera's
+stats.get), its script heap every SOAK_HEAP_SAMPLE_TICKS (SoakSample.script_heap_steps, script_heap_series). The editor
+starts with SOAK_EDITOR_GAME_VIEW_OPTION, so it renders the scene's game view (the game camera's
 passes and post-processing) every frame as well as its Scene view, and a subject whose sample after a step reports no
 rendered game view fails (soak_game_view_errors; Docs/Decisions/0030-m19-contract.md decision 11). And the exported
 Release FeatureTest (bin/Exports/Release/FeatureTest, which the export stage leaves) runs
@@ -141,6 +142,15 @@ SOAK_FRAMES = 10_000
 # with, so the headless editor renders the Game view (the game camera and its post-processing) while the scene plays.
 SOAK_EDITOR_GAME_VIEW_OPTION = "--headless-game-view"
 SOAK_SAMPLE_INTERVAL = 250  # ticks between the samples of an editor scene soak
+# Ticks between the script heap's samples of an editor scene soak, which steps the scene this many ticks at a time and
+# reads stats.get {views: false} after each step (phase 12's landing, Docs/Decisions/0085-phase-12-setup.md, the
+# landing's amendment): a divisor of SOAK_SAMPLE_INTERVAL, so the counter and memory samples keep their 250-tick
+# positions. A Luau collection cycle can last as little as 100 to 250 ticks (a scene of five scripted instances
+# allocates about 2.8 KB a tick in the engine's dispatch alone), so 250-tick samples alias its sawtooth: driven by a
+# period that divides 250 (FeatureTest's IslandStreaming.scene, its cycler's 125 ticks), their phase drifts so slowly
+# that a quarter of the soak can miss every post-collection floor. One step's allocation (about 70 KB there) must stay
+# well within SOAK_HEAP_TOLERANCE_BYTES, so every cycle leaves a trough near its true floor in both windows.
+SOAK_HEAP_SAMPLE_TICKS = 25
 # What an inconclusive script heap result suggests: the same subject soaked longer.
 SOAK_LONGER_COMMAND = "Hardening.py --steps soak --soak-only <subject> --soak-frames <n>"
 SOAK_RUNTIME_SAMPLE_SECONDS = 0.5  # seconds between the samples of the Runtime soak
@@ -149,28 +159,29 @@ SOAK_RUNTIME_SAMPLE_SECONDS = 0.5  # seconds between the samples of the Runtime 
 # steady state.
 SOAK_BASELINE_WINDOW = (0.50, 0.55)  # inclusive
 SOAK_FINAL_WINDOW = (0.95, 1.00)  # inclusive
-# The script heap rule compares floors with floors. A Luau heap is a garbage-collected sawtooth (LUAI_GCGOAL 200, so
-# its ceiling sits near twice the live data and rises with a leak too), whose collection cycle can last almost half the
-# soak (Input.scene's once lasted 4,000 to 5,000 ticks; Docs/Decisions/0024-m15-contract.md "Integration"). Only the
-# samples taken just after a collection show the live data: a trough is a sample whose heap is lower than the previous
-# sample's. The reference floor is the lowest trough of the reference window, after the first quarter's warm-up and
-# before the last quarter; the final floor the lowest trough of the last quarter. The windows bound the cycles the rule
-# can judge: a cycle longer than about a quarter of the soak (2,500 to 2,750 ticks of the default 10,000; the trough is
-# the sample after a collection, every 250 ticks) can leave the last quarter without a collection, and one longer than
-# half the soak the reference window, so whether such a scene passes or is inconclusive depends only on its cycle's
-# phase. An inconclusive scene is confirmed with a longer soak (SOAK_LONGER_COMMAND), whose windows hold more ticks; no
-# recorded non-leaking soak comes near it (troughs at most 1,250 ticks apart, Tests/Data/Hardening/).
+# The script heap rule compares floors with floors. A Luau heap is a garbage-collected sawtooth (LUAI_GCGOAL 200, so its
+# ceiling sits near twice the live data and rises with a leak too), whose collection cycle can last almost half the soak
+# (Input.scene's once lasted 4,000 to 5,000 ticks; Docs/Decisions/0024-m15-contract.md "Integration"). Only the samples
+# taken just after a collection show the live data: a trough is a sample whose heap is lower than the previous sample's
+# (every SOAK_HEAP_SAMPLE_TICKS in an editor soak). The reference floor is the lowest trough of the reference window,
+# after the first quarter's warm-up and before the last quarter; the final floor the lowest trough of the last quarter.
+# The windows bound the cycles the rule can judge: a cycle longer than about a quarter of the soak (2,500 to 2,525 ticks
+# of the default 10,000; the trough is the sample after a collection, every 25 ticks) can leave the last quarter without
+# a collection, and one longer than half the soak the reference window, so whether such a scene passes or is
+# inconclusive depends only on its cycle's phase. An inconclusive scene is confirmed with a longer soak
+# (SOAK_LONGER_COMMAND), whose windows hold more ticks; no recorded non-leaking soak comes near it (troughs at most
+# 1,250 ticks apart, Tests/Data/Hardening/).
 SOAK_HEAP_REFERENCE_WINDOW = (0.25, 0.75)  # 0.25 <= position < 0.75
 SOAK_HEAP_FINAL_WINDOW = (0.75, 1.00)  # inclusive
-# How far the final floor may lie above the reference floor: the larger of 128 KiB and 10 % of the reference floor.
-# A trough is a snapshot taken every 250 ticks of an incremental collector, so it holds the floor plus what the sweep
-# had not freed yet and what was allocated since. Over the soaks that do not leak (stream C's eight scripted scenes and
-# the integration run's bounded Callbacks.scene and Input.scene, Tests/Data/Hardening/), the final floor lay at most
-# 32,720 bytes (2.5 %) above the reference floor; stream C's leaking Callbacks.scene lay 2,473,432 bytes (73 %) above
-# it. The tolerance is four times the largest noise seen at today's 0.5 to 2 MB floors and grows with larger heaps;
-# with the two floors about half the soak (5,000 ticks) apart it flags a leak of 26 to 40 bytes per tick at those
-# floors (6 to 9 MB per hour of play at 60 Hz), far below the private memory rule's reach (1 % of a 265 MB editor,
-# about 530 bytes per tick).
+# How far the final floor may lie above the reference floor: the larger of 128 KiB and 10 % of the reference floor. A
+# trough is a snapshot of an incremental collector (every 250 ticks until phase 12's landing, every 25 since), so it
+# holds the floor plus what the sweep had not freed yet and what was allocated since. Over the soaks that do not leak
+# (stream C's eight scripted scenes and the integration run's bounded Callbacks.scene and Input.scene,
+# Tests/Data/Hardening/), the final floor lay at most 32,720 bytes (2.5 %) above the reference floor; stream C's leaking
+# Callbacks.scene lay 2,473,432 bytes (73 %) above it. The tolerance is four times the largest noise seen at today's 0.5
+# to 2 MB floors and grows with larger heaps; with the two floors about half the soak (5,000 ticks) apart it flags a
+# leak of 26 to 40 bytes per tick at those floors (6 to 9 MB per hour of play at 60 Hz), far below the private memory
+# rule's reach (1 % of a 265 MB editor, about 530 bytes per tick).
 SOAK_HEAP_TOLERANCE_BYTES = 128 * 1024
 SOAK_HEAP_TOLERANCE_FRACTION = 0.10
 SOAK_GROWTH_LIMIT = 0.01  # memory growth must stay below 1 %
@@ -220,6 +231,10 @@ class SoakSample:
     # stats.get's processHeapCommittedBytes when its processHeapAvailable is true: the committed bytes of the heap the
     # C runtime allocates from (the process heap on Windows), which the memory rule measures when every sample has it.
     heap_committed_bytes: int | None = None
+    # The script heap after each SOAK_HEAP_SAMPLE_TICKS step since the previous sample, before this one, as (position,
+    # bytes) in order (an editor soak's; empty for the Runtime soak and for the soak's first sample): with each sample's
+    # own script_heap_bytes, the dense series the script heap rule reads (script_heap_series).
+    script_heap_steps: tuple[tuple[float, int], ...] = ()
 
 
 @dataclasses.dataclass(frozen=True)
@@ -787,6 +802,18 @@ def _heap_growth(baseline: list[int], final: list[int], private_baseline: float)
     return grown / private_baseline, line
 
 
+def script_heap_series(samples: list[SoakSample]) -> list[tuple[float, int]]:
+    """The script heap series of `samples`, in order: each sample's script_heap_steps, then its own script_heap_bytes
+    when it has one, as (position, bytes); the samples' own values alone when no sample holds steps (the Runtime soak,
+    a soak recorded before phase 12's landing)."""
+    series: list[tuple[float, int]] = []
+    for sample in samples:
+        series += [(float(position), int(value)) for position, value in sample.script_heap_steps]
+        if sample.script_heap_bytes is not None:
+            series.append((sample.position, sample.script_heap_bytes))
+    return series
+
+
 def evaluate_soak(subject: str, samples: list[SoakSample]) -> SoakResult:
     """The soak rules of decision 15 over `samples`:
       - memory: the baseline is the median of the samples in SOAK_BASELINE_WINDOW, the final value the maximum in
@@ -798,9 +825,10 @@ def evaluate_soak(subject: str, samples: list[SoakSample]) -> SoakResult:
         in any sample (the Runtime soak, an editor without the measure) it measures private_bytes. A subject with the
         heap value in some samples but not all fails, naming how many have it, since its rule would measure two things
         (its private growth is then reported as its growth);
-      - script heap (a garbage-collected sawtooth): floors compared with floors, evaluate_script_heap (the lowest
-        post-collection trough of the last quarter against that of 0.25 to 0.75, within soak_heap_tolerance(); a
-        window without a collection is inconclusive, a failure, unless its samples bound the growth within it);
+      - script heap (a garbage-collected sawtooth): floors compared with floors, evaluate_script_heap over
+        script_heap_series (the lowest post-collection trough of the last quarter against that of 0.25 to 0.75, within
+        soak_heap_tolerance(); a window without a collection is inconclusive, a failure, unless its samples bound the
+        growth within it), every SOAK_HEAP_SAMPLE_TICKS in an editor soak;
       - entities, bodies, voices and the device's memory allocation count (small integers): the final window's maximum
         must not exceed the baseline window's maximum.
     A rule whose field is None in every sample is not applied (the Runtime soak). A window without a sample, or a
@@ -852,9 +880,7 @@ def evaluate_soak(subject: str, samples: list[SoakSample]) -> SoakResult:
             return any(getattr(sample, attribute) is not None for sample in samples)
 
         if applies("script_heap_bytes"):
-            heap = [(sample.position, sample.script_heap_bytes) for sample in samples
-                    if sample.script_heap_bytes is not None]
-            heap_failure = evaluate_script_heap(heap)
+            heap_failure = evaluate_script_heap(script_heap_series(samples))
             if heap_failure is not None:
                 failures.append(heap_failure)
         for label, attribute in SOAK_COUNTER_FIELDS:
@@ -871,16 +897,22 @@ def evaluate_soak(subject: str, samples: list[SoakSample]) -> SoakResult:
 
 def soak_report(results: list[SoakResult], samples: dict[str, list[SoakSample]],
                 frames: int = SOAK_FRAMES) -> dict[str, object]:
-    """bin/TestResults/Soak.json's document ({"Format": "SoakReport", "Version": 2, "Frames": <frames>, "Subjects":
-    [{"Subject", "Samples", "Measure", "Growth", "PrivateGrowth", "Passed", "Failures", "Warnings"}]}), one subject per
-    result in order, with its samples; `frames` is the soak's length (Hardening.py --soak-frames). Version 2 (M25's
-    soak, ADR 0036): each sample's heap_committed_bytes, and each subject's Measure (what its memory rule measured,
-    "heap" or "private"), PrivateGrowth and Warnings; Growth is the measure's growth over the baseline private bytes."""
+    """bin/TestResults/Soak.json's document ({"Format": "SoakReport", "Version": 3, "Frames": <frames>, "Subjects":
+    [{"Subject", "Samples", "HeapSamples", "Measure", "Growth", "PrivateGrowth", "Passed", "Failures", "Warnings"}]}),
+    one subject per result in order, with its samples; `frames` is the soak's length (Hardening.py --soak-frames).
+    Version 2 (M25's soak, ADR 0036): each sample's heap_committed_bytes, and each subject's Measure (what its memory
+    rule measured, "heap" or "private"), PrivateGrowth and Warnings; Growth is the measure's growth over the baseline
+    private bytes. Version 3 (phase 12's landing, Docs/Decisions/0085-phase-12-setup.md): each subject's HeapSamples,
+    the script heap series its rule read (script_heap_series, [position, bytes] every SOAK_HEAP_SAMPLE_TICKS in an
+    editor soak); a sample keeps the fields of version 2, so SoakSample(**sample) reads a sample of either version."""
     subjects = []
     for result in results:
+        subject_samples = samples.get(result.subject, [])
         subjects.append({
             "Subject": result.subject,
-            "Samples": [dataclasses.asdict(sample) for sample in samples.get(result.subject, [])],
+            "Samples": [{key: value for key, value in dataclasses.asdict(sample).items() if key != "script_heap_steps"}
+                        for sample in subject_samples],
+            "HeapSamples": [[position, value] for position, value in script_heap_series(subject_samples)],
             "Measure": result.measure,
             "Growth": result.growth,
             "PrivateGrowth": result.private_growth,
@@ -888,4 +920,4 @@ def soak_report(results: list[SoakResult], samples: dict[str, list[SoakSample]],
             "Failures": list(result.failures),
             "Warnings": list(result.warnings),
         })
-    return {"Format": "SoakReport", "Version": 2, "Frames": frames, "Subjects": subjects}
+    return {"Format": "SoakReport", "Version": 3, "Frames": frames, "Subjects": subjects}

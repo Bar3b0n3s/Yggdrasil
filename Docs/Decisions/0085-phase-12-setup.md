@@ -2,6 +2,7 @@
 
 - **Status:** accepted. This is the lead's setup before phase 12 forks, which follows the product owner's go-ahead for phase 12 (2026-12-08). It holds a defect the Skerries session found and the tooling the program's one hardened gate needs. It holds no feature.
   - **The record:** each slot's builder records what it built in a section of its own ("The <slot> record"), placed before "Before phase 12 forks".
+  - **Amended** 2026-12-09, at phase 12's landing: the soak reads an editor subject's script heap every 25 ticks ("The landing's amendment").
 - **Date:** 2026-12-08.
 - **Decided by:** the lead.
 - **Base:** main `eedf519b`, engine 0.12.0, phase 11's gated tree.
@@ -427,6 +428,30 @@ Decision 1, item 1, built on `setup/p12s-prov` from main `abfef485`.
   - "EditorContext: once a save has failed, the asset manager's background saves make one attempt each until one succeeds".
 
 **Documents.** Architecture §13.4 "Provenance" states the rule. `Docs/Backlog.md` §6 lists the limit of (c). The `game-debugging` skill's `error-codes.md` tells an agent what the `Io` that names `Provenance.json` means: the call changed nothing, an asset command took its moves back with their entries, and the call can be repeated once the other program is done.
+
+## The landing's amendment (2026-12-09): the soak resolves a script heap sawtooth
+
+The lead's filtered soak of phase 12's six new scenes on `landing/phase12` at 10,000 frames (`bin/Reviews/P12/scratch/lead/soak-new.log`, `.json`) failed `FeatureTest:Assets/Scenes/IslandStreaming.scene` on the script heap rule: the last quarter's lowest trough, 1,009,683 bytes, lay 163,600 bytes above the reference window's, 846,083 bytes, over the 131,072-byte tolerance. A 40,000-frame soak of that scene passed (`soak-island-40k.log`, `.json`), its heap returning to exactly 846,083 bytes again and again: no leak. The lead's read-only probe (`bin/Reviews/P12/scratch/lead/heap-probe.md`) explains it.
+- **Why the rule failed.** Every protected entry into Luau leaves 144 bytes of garbage (three C closures: `lua_cpcall`'s and the two `Utils::Bootstrap` stores again, `Scripting/LuaHelpers.cpp:1241-1244`, `:1805`, `:1839`), and every started instance makes three entries a tick, whatever callbacks it defines. The scene's five permanent instances allocate about 2.8 KB a tick, so its collection cycle lasts about 100 to 250 ticks.
+- **The aliasing.** The soak read the heap every 250 ticks, about once a cycle, and the scene's cycler (a 125-tick period, chosen so the counter rules compare like phases, ADR 0060's ledger) locks the cycle to that interval. The samples' phase drifts slowly through the sawtooth, so the last quarter can miss every post-collection floor for thousands of ticks. One 250-tick interval allocates about 700 KB there, against the rule's 128 KiB tolerance: the rule assumed a resolved sawtooth.
+
+**The change** (the lead's decision, heap-probe.md §4; Python only, `Scripts/Hardening.py` and `Scripts/Lib/hardening.py`):
+- **The editor soak** steps `SOAK_HEAP_SAMPLE_TICKS`, 25 ticks, at a time (`play.step {ticks: 25, render: "Every"}`, still N rendered lockstep frames) and reads `stats.get {views: false}`'s `scriptHeapBytes` after each step. Its counter and memory samples stay at their 250-tick positions, from `stats.get`'s full result there, so the island's phase and every other rule are unchanged.
+- **The rule's series.** Each sample holds the heap read after the steps since the one before it (`SoakSample.script_heap_steps`), and the script heap rule, `evaluate_script_heap` unchanged, reads the dense series (`script_heap_series`). One step allocates at most about 70 KB in that scene, well within the tolerance, so every cycle leaves a trough within one step of its floor in both windows; a scene with long cycles only gains resolution.
+- **`Soak.json` version 3:** each subject's `HeapSamples`, the series its heap rule read; its samples keep version 2's fields, so the recorded soaks of `Tests/Data/Hardening/` and any reader that builds `SoakSample(**sample)` read either version.
+- **The Runtime subject** has no automation, so its script heap is not read and the rule does not apply to it; it is unchanged.
+- **The bounds:** each editor subject makes 400 `play.step` calls of 25 ticks and 360 more `stats.get {views: false}` reads than before, and soaked in 91 to 102 s a FeatureTest subject (the six new scenes took 84 to 109 s in the lead's soak with 250-tick steps, 91 to 99 s with 25-tick ones) and 41 s RollingBall's Level3, within `SOAK_SECONDS_PER_SUBJECT`'s 120 s; the step's deadline, `--soak-frames` (still a multiple of 250, at least 10,000) and `CI.py`'s hardening bound are unchanged.
+
+**Tests** (`Tests/Automation/test_hardening.py`, each failing on the scripts before the change: `bin/Reviews/P12/scratch/LAND12/soakfix/tests-before-fix.log`):
+- "a sawtooth of about 125 ticks aliased at 250 passes when its heap is read every 25 ticks": a 126-tick sawtooth over the scene's floor whose 250-tick samples fail the rule by 291,200 bytes, passing when read every 25 ticks;
+- "a rising floor under a fast sawtooth still fails when its heap is read every 25 ticks": the same sawtooth over a floor leaking 60 bytes a tick;
+- "an editor soak reads its script heap every 25 ticks and keeps its 250-tick samples": 400 steps of 25 ticks, 41 full reads and 360 heap reads, the samples equal to a 250-tick soak's, the series every 25 ticks;
+- "the report records an editor subject's script heap series beside its samples" (version 3);
+- amended in place for the 25-tick steps: "every editor call waits at most what is left of the step" (the fake client's step cost per 250 ticks; 21 steps, the last timing out with 40 s left) and "a longer editor soak steps frames over 25 times, samples every 250 and ends at position one" (800 steps, 81 samples, 801 heap reads).
+
+**Runs** (`bin/Reviews/P12/scratch/LAND12/soakfix/`): `Hardening.py --steps soak --soak-only` of the six new subjects, `NavigationCrowd.scene`, `MultiScript.scene`, `SubScenes.scene` and RollingBall's `Level3.scene` at 10,000 frames under one GPU hold (`soakfix-01-soak.log`, `Soak.json`, `Soak-Release.xml`): all ten passed. `IslandStreaming.scene`'s 401 heap reads hold 112 troughs, and its lowest is 846,083 bytes in both the reference window and the last quarter, the floor the lead's 40,000-frame soak returned to (`heap-windows.txt`; this run's 250-tick samples alone would also have held, their lowest troughs 895,163 and 846,083 bytes: the pacing varies from run to run, Backlog §6). The four test modules that touch the hardening (`test_hardening` 92, `test_ci_script` 25, `test_games_suite` 65, `test_locks` 39; `unittest-modules.log`), and `Lint.py`.
+
+**Follow-ups** (`Docs/Backlog.md`): §2's two engine rows (the closures created once per VM, which cuts an entry's garbage to 48 bytes; and no native entry for a per-tick phase a behaviour does not define), §6's wall-time GC pacing (a heap series differs from run to run, never the state hash), and §3's hardening row; Architecture §15.1's T6 row says the heap is read every 25 ticks.
 
 ## Before phase 12 forks
 

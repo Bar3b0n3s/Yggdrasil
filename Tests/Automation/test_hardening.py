@@ -95,6 +95,20 @@ def sample(tick: int, private_bytes: int, entities: int = 10, script_heap: int =
                                 allocations, heap)
 
 
+def dense_soak(heap: Callable[[int], int]) -> list[hardening.SoakSample]:
+    """The samples of an editor soak of SOAK_FRAMES ticks whose script heap after tick t is heap(t): one every
+    SOAK_SAMPLE_INTERVAL ticks, each holding the heap read after every SOAK_HEAP_SAMPLE_TICKS step since the previous
+    one (its script_heap_steps), as soak_editor_scene builds them."""
+    samples = []
+    for tick in range(0, hardening.SOAK_FRAMES + 1, hardening.SOAK_SAMPLE_INTERVAL):
+        steps = range(tick - hardening.SOAK_SAMPLE_INTERVAL + hardening.SOAK_HEAP_SAMPLE_TICKS, tick,
+                      hardening.SOAK_HEAP_SAMPLE_TICKS) if tick else range(0)
+        samples.append(dataclasses.replace(sample(tick, 100_000_000, script_heap=heap(tick)),
+                                           script_heap_steps=tuple((step / hardening.SOAK_FRAMES, heap(step))
+                                                                   for step in steps)))
+    return samples
+
+
 class AsanTests(unittest.TestCase):
     """Hermetic: the runtime lookup is patched to a temporary directory holding placeholder ASAN_RUNTIME_FILES, so these
     tests need neither Windows nor Visual Studio's optional "C++ AddressSanitizer" component, which only the hardening
@@ -688,6 +702,49 @@ class SoakTests(unittest.TestCase):
         result = hardening.evaluate_soak(subject, soak(2 * hardening.SOAK_FRAMES))
         self.assertTrue(result.passed, result.failures)
 
+    def test_a_sawtooth_of_about_125_ticks_aliased_at_250_passes_when_its_heap_is_read_every_25_ticks(self) -> None:
+        # Phase 12's landing (Docs/Decisions/0085-phase-12-setup.md, the landing's amendment; the lead's heap probe):
+        # IslandStreaming.scene's Luau heap collects every 100 to 250 ticks (about 2.8 KB of the engine's dispatch
+        # garbage a tick over an 846,083-byte floor), forced by its cycler's 125-tick period, so samples every 250 ticks
+        # alias its sawtooth and their phase drifts slowly through it. Here a 126-tick cycle's sampled phase drifts back
+        # 2 ticks a sample: just after a collection at tick 7,250 (the reference window's lowest trough is the floor),
+        # then late in the cycle all through the last quarter, whose lowest trough lies 291,200 bytes above the floor,
+        # so the 250-tick series fails the rule on phase alone, as the gate's soak of that scene did. Read every
+        # SOAK_HEAP_SAMPLE_TICKS ticks, every cycle leaves a trough within one step of the floor, and the rule holds.
+        self.assertEqual(hardening.SOAK_SAMPLE_INTERVAL % hardening.SOAK_HEAP_SAMPLE_TICKS, 0)
+        self.assertLess(hardening.SOAK_HEAP_SAMPLE_TICKS * 2_800, hardening.SOAK_HEAP_TOLERANCE_BYTES)
+
+        def heap(tick: int) -> int:
+            return 846_083 + 2_800 * ((tick + 58) % 126)
+
+        dense = dense_soak(heap)
+        coarse = [dataclasses.replace(entry, script_heap_steps=()) for entry in dense]
+        subject = "FeatureTest:Assets/Scenes/IslandStreaming.scene"
+        aliased = hardening.evaluate_soak(subject, coarse)
+        self.assertFalse(aliased.passed)
+        self.assertEqual(len(aliased.failures), 1, aliased.failures)
+        self.assertIn("script heap's floor rose", aliased.failures[0])
+        self.assertIn("by 291200 bytes", aliased.failures[0])
+        resolved = hardening.evaluate_soak(subject, dense)
+        self.assertTrue(resolved.passed, resolved.failures)
+        series = hardening.script_heap_series(dense)
+        self.assertEqual(len(series), hardening.SOAK_FRAMES // hardening.SOAK_HEAP_SAMPLE_TICKS + 1)
+        self.assertEqual(series, [(tick / hardening.SOAK_FRAMES, heap(tick))
+                                  for tick in range(0, hardening.SOAK_FRAMES + 1, hardening.SOAK_HEAP_SAMPLE_TICKS)])
+        self.assertIsNone(hardening.evaluate_script_heap(series))
+
+    def test_a_rising_floor_under_a_fast_sawtooth_still_fails_when_its_heap_is_read_every_25_ticks(self) -> None:
+        # The same 126-tick sawtooth over a floor that leaks 60 bytes a tick: read every SOAK_HEAP_SAMPLE_TICKS ticks,
+        # the last quarter's lowest trough lies about 300 KB above the reference window's, a leak the denser series
+        # still catches.
+        def heap(tick: int) -> int:
+            return 846_083 + 60 * tick + 2_800 * ((tick + 58) % 126)
+
+        result = hardening.evaluate_soak("FeatureTest:Assets/Scenes/IslandStreaming.scene", dense_soak(heap))
+        self.assertFalse(result.passed)
+        self.assertEqual(len(result.failures), 1, result.failures)
+        self.assertIn("script heap's floor rose", result.failures[0])
+
     def test_stream_c_leaking_callbacks_scene_fails_the_heap_rule(self) -> None:
         # Stream C's Callbacks.scene kept every per-tick journal entry: its heap's floor rose from 3.40 MB (lowest
         # trough of 0.25-0.75) to 5.87 MB (lowest trough of the last quarter) while the sawtooth's ceiling rose with it,
@@ -879,7 +936,7 @@ class SoakTests(unittest.TestCase):
                                            for index in range(101)]}
         result = hardening.evaluate_soak("Runtime:FeatureTest", samples["Runtime:FeatureTest"])
         report = hardening.soak_report([result], samples)
-        self.assertEqual((report["Format"], report["Version"], report["Frames"]), ("SoakReport", 2, 10_000))
+        self.assertEqual((report["Format"], report["Version"], report["Frames"]), ("SoakReport", 3, 10_000))
         subject = report["Subjects"][0]
         self.assertEqual((subject["Subject"], subject["Passed"], subject["Failures"], subject["Warnings"]),
                          ("Runtime:FeatureTest", True, [], []))
@@ -887,8 +944,27 @@ class SoakTests(unittest.TestCase):
         self.assertEqual(len(subject["Samples"]), 101)
         self.assertIsNone(subject["Samples"][0]["entities"])
         self.assertIsNone(subject["Samples"][0]["heap_committed_bytes"])
+        self.assertEqual(subject["HeapSamples"], [])  # the Runtime soak reads no script heap
         json.dumps(report)  # the report is plain JSON
         self.assertEqual(hardening.soak_report([result], samples, 20_000)["Frames"], 20_000)
+
+    def test_the_report_records_an_editor_subjects_script_heap_series_beside_its_samples(self) -> None:
+        # Version 3 (phase 12's landing): each subject's HeapSamples, the script heap series its rule read, every
+        # SOAK_HEAP_SAMPLE_TICKS in an editor soak; its samples keep version 2's fields, so a reader that builds
+        # SoakSample(**sample) reads either version, and the recorded soaks of Tests/Data/Hardening (version 2) load.
+        subject_name = "FeatureTest:Assets/Scenes/IslandStreaming.scene"
+        samples = {subject_name: dense_soak(lambda tick: 846_083 + 2_800 * ((tick + 58) % 126))}
+        result = hardening.evaluate_soak(subject_name, samples[subject_name])
+        report = json.loads(json.dumps(hardening.soak_report([result], samples)))
+        subject = report["Subjects"][0]
+        self.assertEqual(subject["HeapSamples"], [[position, value] for position, value
+                                                  in hardening.script_heap_series(samples[subject_name])])
+        self.assertEqual(len(subject["HeapSamples"]), hardening.SOAK_FRAMES // hardening.SOAK_HEAP_SAMPLE_TICKS + 1)
+        self.assertEqual(len(subject["Samples"]), hardening.SOAK_FRAMES // hardening.SOAK_SAMPLE_INTERVAL + 1)
+        self.assertNotIn("script_heap_steps", subject["Samples"][1])
+        read = [hardening.SoakSample(**entry) for entry in subject["Samples"]]
+        self.assertEqual(read, [dataclasses.replace(entry, script_heap_steps=()) for entry in samples[subject_name]])
+        self.assertTrue(recorded_soak("SoakStreamC.json"))
 
 
 def quiet_parse(parse: object, argv: list[str]) -> argparse.Namespace:
@@ -999,8 +1075,9 @@ class FakeEngineError(Exception):
 
 
 class FakeClient:
-    """An engine client whose play.step takes `step_seconds` of the fake clock; a call whose timeout is shorter than its
-    cost uses up the timeout and raises TimeoutError, as engine_client does. Its script.errors reports an empty error
+    """An engine client whose play.step takes `step_seconds` of the fake clock per SOAK_SAMPLE_INTERVAL ticks it runs
+    (the soak steps SOAK_HEAP_SAMPLE_TICKS at a time); a call whose timeout is shorter than its cost uses up the timeout
+    and raises TimeoutError, as engine_client does. Its script.errors reports an empty error
     stream (ScriptErrorClient serves one with errors), which the soak reads before play.start and after its last step
     (Docs/Decisions/0027-m17-contract.md decision 4, B4); its stats.get reports the scene and game views rendered, as
     the soak's --headless-game-view editor does (Docs/Decisions/0030-m19-contract.md decision 11)."""
@@ -1018,7 +1095,8 @@ class FakeClient:
 
     def call(self, method: str, params: dict[str, Any], timeout: float) -> dict[str, Any]:
         self.calls.append((method, timeout))
-        cost = self.step_seconds if method == "play.step" else 0.0
+        ticks = (params or {}).get("ticks", hardening.SOAK_SAMPLE_INTERVAL)
+        cost = self.step_seconds * ticks / hardening.SOAK_SAMPLE_INTERVAL if method == "play.step" else 0.0
         if cost > timeout:
             self.clock.now += timeout
             raise TimeoutError(f"no message from the editor within {timeout:.1f} s")
@@ -1264,16 +1342,18 @@ class SoakDeadlineTests(unittest.TestCase):
         self.addCleanup(patcher.stop)
 
     def test_every_editor_call_waits_at_most_what_is_left_of_the_step(self) -> None:
+        # 480 s per 250 ticks, 48 s a 25-tick step: twenty steps take 960 s, and the 21st, with 40 s left, times out.
         clock = FakeClock()
-        client = FakeClient(clock, step_seconds=400.0)
+        client = FakeClient(clock, step_seconds=480.0)
         editor = FakeEditorProcess(client)
         deadline = hardening_script.SoakDeadline(1000.0, clock)
         samples, errors = hardening_script.soak_editor_scene(fake_engine_client(editor), self.directory / "Editor",
                                                              self.directory / "P.eproj", "Assets/Scenes/A.scene",
                                                              self.directory / "UserData", self.console, deadline)
         steps = [timeout for method, timeout in client.calls if method == "play.step"]
-        self.assertEqual(steps, [600.0, 600.0, 200.0])  # 1,000 s left, then 600, then 200
-        self.assertEqual(len(samples), 3)  # the start and two steps
+        self.assertEqual(steps, [min(600.0, 1000.0 - 48.0 * index) for index in range(21)])  # 600 s, then what is left
+        self.assertEqual(steps[-1], 40.0)
+        self.assertEqual(len(samples), 3)  # the start and two samples, at ticks 250 and 500
         self.assertEqual(len(errors), 1)
         self.assertIn("deadline passed after tick 500", errors[0])
         self.assertTrue(editor.killed)
@@ -1791,7 +1871,7 @@ class SoakFramesTests(unittest.TestCase):
                 quiet_parse(hardening_script.parse_arguments, ["--soak-frames", value])
             self.assertEqual(raised.exception.code, 2)
 
-    def test_a_longer_editor_soak_steps_frames_over_250_times_and_ends_at_position_one(self) -> None:
+    def test_a_longer_editor_soak_steps_frames_over_25_times_samples_every_250_and_ends_at_position_one(self) -> None:
         clock = FakeClock()
         client = FakeClient(clock, step_seconds=1.0)
         editor = FakeEditorProcess(client)
@@ -1801,9 +1881,66 @@ class SoakFramesTests(unittest.TestCase):
                                                              self.directory / "UserData", self.console, deadline,
                                                              20_000)
         self.assertEqual(errors, [])
-        self.assertEqual(len([method for method, _ in client.calls if method == "play.step"]), 80)
+        self.assertEqual(len([method for method, _ in client.calls if method == "play.step"]), 800)
+        self.assertAlmostEqual(clock.now, 80.0)  # 20,000 ticks at 1 s per 250
         self.assertEqual(len(samples), 81)
         self.assertEqual((samples[0].position, samples[40].position, samples[-1].position), (0.0, 0.5, 1.0))
+        self.assertEqual(len(hardening.script_heap_series(samples)), 801)
+
+    def test_an_editor_soak_reads_its_script_heap_every_25_ticks_and_keeps_its_250_tick_samples(self) -> None:
+        # Phase 12's landing: the soak steps SOAK_HEAP_SAMPLE_TICKS ticks at a time and reads the script heap after
+        # each step with stats.get {views: false}; its counter and memory samples stay at their SOAK_SAMPLE_INTERVAL
+        # positions, from stats.get's full result there, exactly as a soak stepping 250 ticks at a time took them, and
+        # each carries the heap read after the steps since the one before it. The frames are the same: 10,000 rendered
+        # lockstep ticks.
+        class TickingClient(FakeClient):
+            def __init__(self, clock: FakeClock) -> None:
+                super().__init__(clock, step_seconds=0.0)
+                self.tick = 0
+                self.requests: list[tuple[str, dict[str, Any]]] = []
+
+            def call(self, method: str, params: dict[str, Any], timeout: float) -> dict[str, Any]:
+                self.requests.append((method, dict(params or {})))
+                result = super().call(method, params, timeout)
+                if method == "play.step":
+                    self.tick += params["ticks"]
+                if method != "stats.get":
+                    return result
+                counters = {"entities": 3 + self.tick // 1000, "bodies": 1 + self.tick // 2500,
+                            "voices": self.tick // 5000, "memoryAllocationCount": 9 + self.tick // 250,
+                            "processHeapAvailable": True, "processHeapCommittedBytes": 4_000_000 + self.tick}
+                heap = {"scriptAvailable": True, "scriptHeapBytes": 500_000 + 7 * self.tick}
+                if params.get("views") is False:
+                    return heap
+                return {**result, **counters, **heap}
+
+        clock = FakeClock()
+        client = TickingClient(clock)
+        samples, errors = hardening_script.soak_editor_scene(
+            fake_engine_client(FakeEditorProcess(client)), self.directory / "Editor", self.directory / "P.eproj",
+            "Assets/Scenes/A.scene", self.directory / "UserData", self.console,
+            hardening_script.SoakDeadline(1000.0, clock))
+        self.assertEqual(errors, [])
+        steps = [params for method, params in client.requests if method == "play.step"]
+        self.assertEqual(steps, [{"ticks": hardening.SOAK_HEAP_SAMPLE_TICKS, "render": "Every"}]
+                         * (hardening.SOAK_FRAMES // hardening.SOAK_HEAP_SAMPLE_TICKS))
+        self.assertEqual(client.tick, hardening.SOAK_FRAMES)
+        reads = [params for method, params in client.requests if method == "stats.get"]
+        self.assertEqual(reads.count({}), hardening.SOAK_FRAMES // hardening.SOAK_SAMPLE_INTERVAL + 1)
+        self.assertEqual(reads.count({"views": False}), hardening.SOAK_FRAMES // hardening.SOAK_HEAP_SAMPLE_TICKS
+                         - hardening.SOAK_FRAMES // hardening.SOAK_SAMPLE_INTERVAL)
+        memory = hardening_script.process_lib.query_process_memory(0)
+        expected = [hardening.SoakSample(tick / hardening.SOAK_FRAMES, memory.private_bytes, memory.resident_bytes,
+                                         3 + tick // 1000, 1 + tick // 2500, tick // 5000, 500_000 + 7 * tick,
+                                         9 + tick // 250, 4_000_000 + tick)
+                    for tick in range(0, hardening.SOAK_FRAMES + 1, hardening.SOAK_SAMPLE_INTERVAL)]
+        self.assertEqual([dataclasses.replace(entry, script_heap_steps=()) for entry in samples], expected)
+        self.assertEqual(samples[0].script_heap_steps, ())
+        self.assertEqual(samples[1].script_heap_steps, tuple((tick / hardening.SOAK_FRAMES, 500_000 + 7 * tick)
+                                                             for tick in range(25, 250, 25)))
+        self.assertEqual(hardening.script_heap_series(samples),
+                         [(tick / hardening.SOAK_FRAMES, 500_000 + 7 * tick)
+                          for tick in range(0, hardening.SOAK_FRAMES + 1, hardening.SOAK_HEAP_SAMPLE_TICKS)])
 
     def test_a_longer_runtime_soak_runs_that_many_frames(self) -> None:
         commands: list[list[str]] = []
