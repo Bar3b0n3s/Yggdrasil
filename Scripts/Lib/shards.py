@@ -221,6 +221,16 @@ def read_case_costs(report: Path, cases: Iterable[str]) -> dict[str, float]:
     return case_seconds(entries, cases)
 
 
+def unreached_cases(plan: ShardPlan, last_started: str | None) -> list[str]:
+    """The cases of `plan` that a shard which did not run to its end (its timeout ended it, or the run's bound left it
+    unstarted) never reached, in run order: those after `last_started`, the last case its log says it started; the
+    whole range when its log names none, or names a case outside the range. The case it started last is not among
+    them: the shard's detail names it."""
+    if last_started is None or last_started not in plan.cases:
+        return list(plan.cases)
+    return list(plan.cases[plan.cases.index(last_started) + 1:])
+
+
 def check_shard_cases(plan: ShardPlan, entries: Sequence[str]) -> list[str]:
     """The problems of a shard whose Tests process ran to its end and reported the <testcase> names `entries`: each case
     of `plan` without an entry ("did not run: <case>"), and each entry of no case of `plan` ("ran outside its range:

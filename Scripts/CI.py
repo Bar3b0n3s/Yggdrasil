@@ -38,7 +38,11 @@ The stages, with the configurations of the §15.8 matrix:
                                      stage fails, unless --gpu-optional is given: the bake then reruns with --renderer
                                      none, the environments are skipped with a warning and the stage ends as a warning
   unit         Debug, Release        Scripts/Test.py --suite unit --junit, which also fails on a skipped test case
-                                     outside the child-process targets
+                                     outside the child-process targets; the Debug run in shards, --parallel N with N
+                                     one per two logical CPUs and as many as the available memory holds at the plain
+                                     Debug Tests process's measured peak (Lib/scripts.py unit_run_arguments, shared
+                                     with PreCommit.py; Docs/Decisions/0085-phase-12-setup.md decision 1, item 2), the
+                                     Release run in one process
   gpu          Debug, Release        Scripts/Test.py --suite gpu --junit --require-gpu: the GPU test cases with
                                      validation and synchronization validation, under API 1.4 and capped at 1.3
                                      (§8.1, §15.3); a machine without a usable Vulkan device fails here unless
@@ -112,9 +116,11 @@ The stages, with the configurations of the §15.8 matrix:
                                      AddressSanitizer workspace (bin-int/Asan) with its unit and feature suites, the
                                      Debug gpu suite on the Windows debug heap with the GPU object lifetimes logged
                                      (ADR 0029, R-GPUCRASH), and the 1,000,000-iteration fuzz of every reader of
-                                     Tests/Data/Fuzz/Targets.json (§15.1 T6; ADR 0024 decisions 12 to 16 and 19). A
-                                     plain CI.py lists it as not run, naming ADR 0028 decision 12's rule
-                                     (MILESTONE_ONLY_NOTE)
+                                     Tests/Data/Fuzz/Targets.json (§15.1 T6; ADR 0024 decisions 12 to 16 and 19). The
+                                     stage is bounded above the longest run its steps' bounds allow for the fuzz
+                                     targets and soak subjects of the tree (hardening_timeout;
+                                     Docs/Decisions/0085-phase-12-setup.md decision 1, item 4b). A plain CI.py lists it
+                                     as not run, naming ADR 0028 decision 12's rule (MILESTONE_ONLY_NOTE)
 
 --milestone (Architecture §15.9; ADR 0024 decision 19) runs every available stage plus hardening, with
 --require-clang-cl. Which milestone end runs it is ADR 0028 decision 12's rule (Roadmap rule 1): within a phase, only
@@ -180,6 +186,7 @@ from pathlib import Path
 from collections.abc import Iterator
 from typing import Any, Callable
 
+import Hardening as hardening_script  # its steps' bounds, which bound the stage (Scripts/ is this script's directory)
 from Lib import locks, paths, portability, premake, toolchain, workspace
 from Lib.process import ToolNotFoundError, child_environment, format_command, run_streamed, terminate_tree
 from Lib.report import (
@@ -195,7 +202,14 @@ from Lib.report import (
     overall_exit_code,
     write_junit,
 )
-from Lib.scripts import CONTRACT_FLAG_HELP, mode_note, run_script, run_static_checks, test_mode_arguments
+from Lib.scripts import (
+    CONTRACT_FLAG_HELP,
+    mode_note,
+    run_script,
+    run_static_checks,
+    test_mode_arguments,
+    unit_run_arguments,
+)
 
 SHADER_MANIFEST = paths.REPOSITORY_ROOT / "Resources" / "Shaders" / "Shaders.json"
 # The Roadmap M0 acceptance name of the shader up-to-date check, used verbatim as its step name (ReviewChecklist §8).
@@ -233,7 +247,8 @@ TIMEOUTS = {
     # SUITE_TIMEOUT_SECONDS, 1,800 s, for the Release run; Docs/Decisions/0039-script-budget-cpu-time.md decision 5
     # and its 2026-12-08 amendment), plus 300 s for Test.py's own setup and report, so the stage never stops a run
     # that Test.py still allows. At 1,800 s it stopped M25's gate (2026-11-13) in the Debug run of 4,723 cases, which
-    # had taken 1,546 s beside the phase's other worktrees and 2,734 s under heavier load.
+    # had taken 1,546 s beside the phase's other worktrees and 2,734 s under heavier load. Since phase 12's setup the
+    # Debug run is sharded (unit), and the 5,400 s bound its listing and shards share is unchanged.
     "unit": 5700.0,
     # Above the sum of the bounds Test.py gives the two Tests runs of each gpu step, one per API cap
     # (DEBUG_GPU_TIMEOUT_SECONDS, 5,400 s each, for the Debug step and SUITE_TIMEOUT_SECONDS, 1,800 s each, for the
@@ -251,16 +266,22 @@ TIMEOUTS = {
     "portability": 600.0,
     "clang-cl": 7200.0,
     "runtime-map": 600.0,
-    # Scripts/Hardening.py bounds each of its steps itself (its TIMEOUTS: perf 1200 s, soak 6000 s (ADR 0028's phase-3
-    # ledger), asan generate 3600 s, asan build 7200 s, asan unit 3600 s, asan feature 3600 s, debug heap 7200 s (ADR
-    # 0029, R-GPUCRASH), 32,400 s in all, plus 60 s of grace for each sanitized suite and for the debug-heap step, and
-    # the fuzz step's timeout, which follows its measured per-target costs within a budget of 5,400 s per 35 targets,
-    # Lib/hardening.py fuzz_budget_seconds: 8,640 s for 56); this bounds the whole run above their sum (Hardening.py
-    # longest_run_seconds), which holds up to 56 fuzz targets: phase 3's 50 and six more, as many as phase 2 added (ADR
-    # 0024 "Integration", budgets and timeouts; ADR 0028 decision 16 and its phase-3 ledger;
-    # Tests/Automation/test_hardening.py checks it for the committed fuzz targets and the 56).
-    "hardening": 41300.0,
 }
+# The hardening stage's bound is not a fixed figure: Scripts/Hardening.py bounds each of its steps itself, some of them
+# by what the tree holds (the soak's deadline by its subjects, the fuzz step's budget by its targets, the debug-heap
+# step by the plain Debug gpu run's bound), so the stage is bounded above the longest run those bounds allow on the
+# tree it runs (hardening_timeout).
+# What the bound leaves Hardening.py beyond its steps' bounds and graces, for its own work: starting, each step's
+# bookkeeping after its bound (reports, the fuzz step's kept costs) and its summary.
+HARDENING_MARGIN_SECONDS = 300.0
+
+
+def hardening_timeout(target_count: int, soak_subjects: int) -> float:
+    """The bound of the hardening stage's Hardening.py run over `target_count` fuzz targets and `soak_subjects` soak
+    subjects: the longest run its steps' bounds allow (Hardening.py longest_run_seconds: every step's timeout, the
+    soak's deadline for its subjects, the graces and the fuzz step's budget for its targets) and
+    HARDENING_MARGIN_SECONDS (Docs/Decisions/0085-phase-12-setup.md decision 1, item 4b; ADR 0024 "Integration")."""
+    return hardening_script.longest_run_seconds(target_count, soak_subjects) + HARDENING_MARGIN_SECONDS
 
 
 @dataclasses.dataclass(frozen=True)
@@ -455,8 +476,13 @@ class Runner:
         return Step(name, Status.PASSED, f"{paths.display_path(ENGINE_CACHE)}: {summary}", result.duration)
 
     def unit(self, configs: list[str]) -> list[Step]:
+        """§15.8 unit: one Test.py run per configuration; the Debug run in shards, as many Tests processes at a time as
+        this machine's logical CPUs and available memory allow (Lib/scripts.py unit_run_arguments, shared with
+        PreCommit.py; Docs/Decisions/0085-phase-12-setup.md decision 1, item 2)."""
         mode = test_mode_arguments(self.arguments.contract)
-        return [self.script(f"unit {config}", "Test.py", ["--suite", "unit", "--config", config, "--junit", *mode],
+        return [self.script(f"unit {config}", "Test.py",
+                            ["--suite", "unit", "--config", config, "--junit",
+                             *unit_run_arguments(config, self.console.print), *mode],
                             TIMEOUTS["unit"]) for config in configs]
 
     def device_suite(self, suite: str, configs: list[str]) -> list[Step]:
@@ -511,16 +537,18 @@ class Runner:
     def hardening(self) -> list[Step]:
         """§15.8 hardening (§15.1 T6; ADR 0024 decision 19): Scripts/Hardening.py with every step, run once with
         --json, so each of its steps becomes one step here under its own name. Hardening.py fails fast and reports the
-        steps after a failed one as not run; it bounds each step itself, TIMEOUTS["hardening"] the whole run."""
+        steps after a failed one as not run; it bounds each step itself, hardening_timeout the whole run, for the fuzz
+        targets and soak subjects this tree holds."""
         name = "hardening"
         script = paths.SCRIPTS_ROOT / "Hardening.py"
         arguments = ["--steps", ",".join(HARDENING_STEPS), "--json",
                      *(["--gpu-optional"] if self.arguments.gpu_optional else [])]
-        if not script.is_file():
-            return [Step(name, Status.FAILED, f"{paths.display_path(script)} does not exist (Architecture §2.3)",
-                         exit_code=EXIT_INIT_FAILED)]
+        # CI.py imports Hardening.py for the stage's bound, so a checkout without it fails before any stage runs.
+        target_count, soak_subjects = hardening_script.committed_counts()
+        bound = hardening_timeout(target_count, soak_subjects)
         shown = format_command([Path(sys.executable).name, paths.display_path(script), *arguments])
-        self.console.heading(f"{name}: {shown}")
+        self.console.heading(f"{name}: {shown} (bounded by {bound:.0f} s: {target_count} fuzz target(s), "
+                             f"{soak_subjects} soak subject(s))")
         started = time.monotonic()
         try:
             # Its progress goes to its standard error (inherited, so it streams); its standard output is the JSON
@@ -532,11 +560,11 @@ class Runner:
             return [Step(name, Status.FAILED, f"cannot start {paths.display_path(script)}: {error}",
                          exit_code=EXIT_INIT_FAILED)]
         try:
-            output, _ = child.communicate(timeout=TIMEOUTS["hardening"])
+            output, _ = child.communicate(timeout=bound)
         except subprocess.TimeoutExpired:
             terminate_tree(child)
             child.communicate()
-            return [Step(name, Status.TIMEOUT, f"Hardening.py ran longer than {TIMEOUTS['hardening']:.0f} s",
+            return [Step(name, Status.TIMEOUT, f"Hardening.py ran longer than {bound:.0f} s",
                          time.monotonic() - started)]
         except BaseException:
             terminate_tree(child)
