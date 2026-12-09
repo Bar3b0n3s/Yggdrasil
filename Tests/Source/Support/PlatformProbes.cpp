@@ -194,6 +194,15 @@ namespace Engine {
 			return HeldFileHandle(handle);
 		}
 
+		Result<HeldFileHandle> OpenForReadingWithoutSharingDeletion(const std::filesystem::path& file)
+		{
+			const HANDLE handle = CreateFileW(file.c_str(), GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE, nullptr, OPEN_EXISTING,
+				FILE_ATTRIBUTE_NORMAL, nullptr);
+			if (handle == INVALID_HANDLE_VALUE)
+				return MakeError(ErrorCode::Io, "cannot open '{}' without sharing deletion: {}", PathToUtf8(file), Utils::DescribeLastError());
+			return HeldFileHandle(handle);
+		}
+
 		Result<std::string> ReadRemaining(const HeldFileHandle& handle)
 		{
 			std::string text;

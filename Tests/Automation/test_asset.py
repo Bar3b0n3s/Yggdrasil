@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import shutil
+import sys
 import unittest
 
 from harness import REPOSITORY_ROOT, AutomationTestCase, engine_client, read_json
@@ -70,6 +71,47 @@ class AssetTests(AutomationTestCase):
         self.assertTrue((root / "Assets" / "Tests" / "Probe").is_dir())
         client.call("edit.redo", {"steps": 1})
         self.assertFalse((root / "Assets" / "Tests" / "Probe").exists())
+
+    def test_asset_delete_while_another_process_reads_the_provenance_changes_nothing(self) -> None:
+        # Docs/Decisions/0085-phase-12-setup.md decision 1 (Skerries' S20). On Windows Python's open() shares reading
+        # and writing but not deletion, so while this process holds the record open the editor's rename cannot replace
+        # it: the editor retries for a moment, then undoes the delete, so the asset, its .meta and the record stay as
+        # they were.
+        client, root = self.open_editor_with_scene()
+        created = client.call("asset.create", {"type": "Material", "path": "Assets/Materials/Red.material"})
+        asset_id = created["asset"]["id"]
+        material = root / "Assets" / "Materials" / "Red.material"
+        meta = root / "Assets" / "Materials" / "Red.material.meta"
+        record = root / "Automation" / "Provenance.json"
+        material_bytes = material.read_bytes()
+        meta_bytes = meta.read_bytes()
+        history = client.call("edit.history")["entries"]
+        with record.open("rb") as reader:
+            record_bytes = reader.read()
+            if sys.platform != "win32":
+                # On Linux and macOS no reader blocks a rename (decision 1 (e)), so the delete goes through at once.
+                client.call("asset.delete", {"asset": asset_id})
+                self.assertFalse(material.exists())
+                return
+            with self.assertRaises(engine_client.EngineError) as refused:
+                client.call("asset.delete", {"asset": asset_id})
+        self.assert_engine_error(refused.exception, engine_client.INTERNAL, "Io")
+        self.assertIn("Provenance.json", str(refused.exception))
+        self.assertEqual(material.read_bytes(), material_bytes)
+        self.assertEqual(meta.read_bytes(), meta_bytes)
+        self.assertFalse((root / "Library" / "Trash").exists())
+        self.assertEqual(record.read_bytes(), record_bytes)
+        self.assertEqual(client.call("edit.history")["entries"], history)
+        self.assertEqual(client.call("asset.getProperties", {"asset": "Assets/Materials/Red.material"})["asset"]["id"],
+                         asset_id)
+
+        # Once the reader lets go, the same delete trashes the asset and records it.
+        deleted = client.call("asset.delete", {"asset": asset_id})
+        self.assertTrue((root / deleted["trashDirectory"] / "Assets" / "Materials" / "Red.material").is_file())
+        self.assertFalse(material.exists())
+        recorded = [entry["Path"] for entry in read_json(record)["Entries"]]
+        self.assertNotIn("Assets/Materials/Red.material", recorded)
+        self.assertNotIn("Assets/Materials/Red.material.meta", recorded)
 
     def test_refresh_assets_after_external_write(self) -> None:
         client, root = self.open_editor_with_scene()

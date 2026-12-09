@@ -622,29 +622,53 @@ namespace Engine {
 		[[nodiscard]] Status CheckTestRunAdmission(std::string_view method, bool dryRun) const;
 
 		// --- Write attribution and provenance (§13.4) ----------------------------------------------------------------------
+		//
+		// A change of WriteProjectFile, MoveProjectFile, MoveProjectFileRestoring or RemoveProjectFile and its provenance are
+		// one step (Docs/Decisions/0085-phase-12-setup.md decision 1): the call saves Automation/Provenance.json once, after
+		// its change, whenever the change altered the record (ProvenanceRecorder::Save retries a write the platform refused
+		// for a moment). When the record still cannot be saved, the call undoes its own change, puts back the entries of the
+		// paths it changed and fails with the save's error (an operating-system access failure converted to Io, as below), so
+		// the project's files and the record, in memory and on disk, are as they were before it. A .meta the asset manager
+		// writes during the call (an import that runs on the main thread, such as a scene's) at another path than the call's
+		// own stays, and so does its entry, which the next save writes, as for the manager's writes outside these calls. When
+		// the undo fails as well, the change stays, with its entries in memory for the next save, and both failures are
+		// returned. Once a save has failed, the saves after the manager's own writes make one attempt each until one succeeds
+		// (ProvenanceRecorder::SaveOnce); these calls and CloseProject keep the retry.
 
 		// Writes `data` to `path` (a project:// path, asserted) atomically and, for the .eproj and Assets/, records provenance
-		// with the current attribution and saves Automation/Provenance.json. During a dry run the bytes go to the overlay and
+		// with the current attribution and saves Automation/Provenance.json. A failed save restores the file's previous bytes,
+		// or removes a new file with the folders its write made (above). During a dry run the bytes go to the overlay and
 		// nothing is recorded. Errors: PermissionDenied only for a read-only project (the protocol reports it as
 		// Unauthorized); the VFS write errors (Validation for a case mismatch, Io), with an operating-system access failure
 		// (PermissionDenied from the file system: EACCES, EPERM, a sharing violation) converted to Io naming the OS error
-		// (JsonRpc.h ToRpcErrorCode); nothing recorded then.
+		// (JsonRpc.h ToRpcErrorCode); nothing recorded then; the save's errors, converted alike, with the file as it was.
 		[[nodiscard]] Status WriteProjectFile(const VfsPath& path, std::span<const std::byte> data);
 
 		// Renames a file or directory under the project (project:// paths, asserted; both in one scheme) through the asset
 		// writer, creating the destination's parent directories. Provenance moves with it (through the write observer): a
 		// recorded path's entry is removed and, when the destination is recorded too (under Assets/), re-recorded with the
-		// file's hash and the current attribution (a move into Library/Trash leaves no entry, §13.12 rule 3). During a dry run
-		// the move happens in the overlay and nothing is recorded. Errors: PermissionDenied for a read-only project; the VFS errors (NotFound,
-		// AlreadyExists, Validation for a case mismatch, Io with OS access failures converted like WriteProjectFile's).
+		// file's hash and the current attribution (a move into Library/Trash leaves no entry, §13.12 rule 3). A failed save
+		// moves it back and removes the folders the move made (above). During a dry run the move happens in the overlay and
+		// nothing is recorded. Errors: PermissionDenied for a read-only project; the VFS errors (NotFound, AlreadyExists,
+		// Validation for a case mismatch, Io with OS access failures converted like WriteProjectFile's); the save's errors, as
+		// WriteProjectFile's.
 		[[nodiscard]] Status MoveProjectFile(const VfsPath& from, const VfsPath& to);
+
+		// MoveProjectFile, but the record's entries at or below `to` become exactly `entries` (each at or below `to`,
+		// asserted), attribution included, instead of what the move carries, in the same step: a rename taken back, which
+		// gives the files the entries they had before the rename it takes back (Utils::ApplyAssetFileMoves's rollback,
+		// RevertAssetFileMoves). A move into Library/Trash/ forgot them (§13.12 rule 3), and a move carries an entry with its
+		// own request's attribution. During a dry run, and without a writable project, `entries` is ignored. Errors: as
+		// MoveProjectFile's.
+		[[nodiscard]] Status MoveProjectFileRestoring(const VfsPath& from, const VfsPath& to, std::span<const ProvenanceEntry> entries);
 
 		// Removes a file or an empty directory under the project through the asset writer, and its provenance entry (undo of a
 		// creation; the user-facing delete moves to the trash instead, AssetDeleteCommand). A directory is removed without
 		// recursion (AssetWriter::RemoveEmptyDirectory), so one that still holds an entry the VFS does not list, a host name no
-		// VfsPath can spell, is refused and nothing is deleted. During a dry run the removal happens in the overlay and nothing
-		// is recorded. Errors: as MoveProjectFile; InvalidState for a non-empty directory, also one whose only entries the VFS
-		// cannot list.
+		// VfsPath can spell, is refused and nothing is deleted. A failed save writes the removed file again with the bytes it
+		// held, which the call reads before it removes the file, or creates the folder again (above). During a dry run the
+		// removal happens in the overlay and nothing is recorded. Errors: as MoveProjectFile; InvalidState for a non-empty
+		// directory, also one whose only entries the VFS cannot list.
 		[[nodiscard]] Status RemoveProjectFile(const VfsPath& path);
 
 		// Creates a directory (and missing parents) under the project through the asset writer (asset.create {type: Folder},
@@ -721,6 +745,9 @@ namespace Engine {
 		// (the class rule above). Errors: InvalidState without a project; Validation for an invalid document; the write
 		// errors; nothing changed then. A successful installation advances the editor revision, including undo and redo.
 		[[nodiscard]] Status ApplyProjectSettings(const Json& document);
+
+		// MoveProjectFile and MoveProjectFileRestoring: `entries` nullopt for the first.
+		[[nodiscard]] Status MoveProjectFileWithEntries(const VfsPath& from, const VfsPath& to, std::optional<std::span<const ProvenanceEntry>> entries);
 
 		// The revision a command about to be recorded started from: the revision before a SceneEdit's mutations while its
 		// Commit executes the command (SceneEditCommand is built applied), else GetRevision. CommandHistory and
@@ -874,10 +901,19 @@ namespace Engine {
 		PrefabRebuildCollector* m_RebuildCollector = nullptr; // M35: the innermost live collector, which registers itself
 		EditorDryRunScope* m_DryRun = nullptr;                // the open dry run, which registers itself
 		std::optional<int> m_ShutdownRequest;
-		// While a write path member that can change provenance (WriteProjectFile, MoveProjectFile, RemoveProjectFile) runs, the
-		// write observer keeps the first provenance save failure here for that member to return; otherwise it logs it.
-		bool m_CollectProvenanceErrors = false;
-		std::optional<Error> m_ProvenanceError;
+		// How the record is saved (EditorContext.cpp's ProvenanceStep; Docs/Decisions/0085-phase-12-setup.md decision 1). While
+		// a write path member that can change provenance (WriteProjectFile, MoveProjectFile, RemoveProjectFile) runs, the write
+		// observer brings the record in step with each write without saving it (Deferring) and notes that it changed it
+		// (Changed): the member saves it once, and undoes its own file change when that save fails. Otherwise the observer saves
+		// at once and logs a failure. Unsaved: the last save failed, so the record in memory may hold entries its file lacks,
+		// which the next save that succeeds writes, CloseProject's included.
+		struct ProvenanceSaveState
+		{
+			bool Deferring = false;
+			bool Changed = false;
+			bool Unsaved = false;
+		};
+		ProvenanceSaveState m_ProvenanceSave{};
 		EditorViewportState m_ViewportState{};
 		EditorUiState m_UiState{};
 		// The undo of each play-scene change a SceneEdit committed inside the open dry run or transaction (M7, §13.4: play-scene

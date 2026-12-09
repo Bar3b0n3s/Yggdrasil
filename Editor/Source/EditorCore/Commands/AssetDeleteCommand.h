@@ -1,5 +1,6 @@
 #pragma once
 
+#include "EditorCore/Automation/ProvenanceRecorder.h"
 #include "EditorCore/Commands/Command.h"
 #include "Engine/Asset/AssetHandle.h"
 #include "Engine/Asset/AssetRegistry.h"
@@ -28,7 +29,9 @@ namespace Engine {
 	// undone. ChangesScene is false.
 	//
 	// The renames go through EditorContext::MoveProjectFile: moving out of Assets/ removes the files' provenance entries
-	// (Library/ is not recorded, §13.12 rule 3) and the registry forgets the asset. Atomic like AssetMoveCommand.
+	// (Library/ is not recorded, §13.12 rule 3) and the registry forgets the asset. Atomic like AssetMoveCommand. Undo, and
+	// the rollback of a failed Execute, give the files back the entries they had before Execute, as they were recorded
+	// (Docs/Decisions/0085-phase-12-setup.md, the p12s-prov record); Redo forgets them again.
 	class AssetDeleteCommand final : public Command
 	{
 	public:
@@ -58,6 +61,8 @@ namespace Engine {
 		std::string m_Label;
 		std::vector<AssetFileMove> m_Moves;
 		std::vector<VfsPath> m_CreatedDirectories; // the folders the last Execute created, deepest first; removed by Undo
+		// The provenance entries of the moved files before the last Execute, as recorded, which Undo puts back.
+		std::vector<ProvenanceEntry> m_Entries;
 	};
 
 }

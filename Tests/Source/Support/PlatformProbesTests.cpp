@@ -13,8 +13,10 @@
 // that leaves the heap locked still exits with code 4", StartProcessInheritingOutput by "Process: Run reports output that
 // a process the child started keeps open, without killing anything", GetThreadStackGuarantee and
 // GetNewThreadStackGuarantee by "CrashHandler: threads started while the handler is installed keep 64 KiB of stack for
-// their own overflow on Windows", and the bytes of AllocateTextEndingInUnreadableBytes that fault by "CrashHandler: a
-// fault inside the crash handler still prints the line and exits with code 4 on Windows".
+// their own overflow on Windows", the bytes of AllocateTextEndingInUnreadableBytes that fault by "CrashHandler: a
+// fault inside the crash handler still prints the line and exits with code 4 on Windows", and
+// OpenForReadingWithoutSharingDeletion by "ProvenanceRecorder: a save refused for a moment by a reader is retried and
+// succeeds".
 
 namespace Engine {
 
