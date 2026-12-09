@@ -2,10 +2,19 @@
 
 #include "EditorCore/Automation/ProvenanceRecorder.h"
 
+#include "Engine/Core/FileSystem.h"
 #include "Engine/Core/Mounts/MemoryMount.h"
+#include "Engine/Core/Mounts/NativeDirectoryMount.h"
 #include "Engine/Core/VirtualFileSystem.h"
+#include "Support/PlatformProbes.h"
+#include "Support/RefusingFileMount.h"
+#include "Support/TempDirectory.h"
 
 #include <nlohmann/json.hpp>
+
+#include <chrono>
+#include <string>
+#include <vector>
 
 namespace Engine {
 
@@ -202,6 +211,142 @@ namespace Engine {
 			REQUIRE(recorder->GetEntries().size() == 1);
 			CHECK(recorder->GetEntries().front().Path == "Assets/B.material");
 		}
+
+		// Docs/Decisions/0085-phase-12-setup.md decision 1 (b): a write path call that undoes its change puts the entries back.
+		TEST_CASE("ProvenanceRecorder: Restore puts an entry back as it was, in path order")
+		{
+			ProvenanceRecorder recorder;
+			recorder.Record("Assets/B.material", 2, MakeAttribution("asset.create", Json(2), "engine-mcp", 2));
+			const ProvenanceEntry kept = { .Path = "Assets/A.material", .Hash = 1, .Method = "scene.save", .RequestId = VariantValue(Json("r-1")), .Client = "engine-mcp", .TranscriptLine = 7 };
+			recorder.Restore(kept);
+			recorder.Restore({ .Path = "Assets/B.material", .Hash = 3, .Method = "ui", .RequestId = {}, .Client = "ui", .TranscriptLine = std::nullopt });
+			REQUIRE(recorder.GetEntries().size() == 2);
+			const ProvenanceEntry& restored = recorder.GetEntries()[0];
+			CHECK(restored.Path == "Assets/A.material");
+			CHECK(restored.Hash == 1);
+			CHECK(restored.Method == "scene.save");
+			CHECK(restored.RequestId.Get() == Json("r-1"));
+			CHECK(restored.TranscriptLine == 7u);
+			const ProvenanceEntry& replaced = recorder.GetEntries()[1];
+			CHECK(replaced.Hash == 3);
+			CHECK(replaced.Method == "ui");
+			CHECK(replaced.RequestId.IsNull());
+		}
+
+		// The review of the p12s-prov slot, finding 1: the entries a rename taken back puts back are those at its path or below.
+		TEST_CASE("ProvenanceRecorder: FindAtOrBelow finds a path and every path below it, never a sibling that shares its prefix")
+		{
+			ProvenanceRecorder recorder;
+			for (const std::string_view path : { "Assets/Red.material", "Assets/Red.material.meta", "Assets/Red/Deep.material", "Assets/Redder.material" })
+				recorder.Record(path, 1, MakeAttribution("asset.create", Json(1), "engine-mcp", 1));
+			const auto paths = [&recorder](std::string_view root)
+			{
+				std::vector<std::string> found;
+				for (const ProvenanceEntry& entry : recorder.FindAtOrBelow(root))
+					found.push_back(entry.Path);
+				return found;
+			};
+			CHECK(paths("Assets/Red.material") == std::vector<std::string>{ "Assets/Red.material" });
+			CHECK(paths("Assets/Red") == std::vector<std::string>{ "Assets/Red/Deep.material" });
+			CHECK(paths("Assets").size() == 4);
+			CHECK(paths("Assets/Blue.material").empty());
+			CHECK(ProvenanceRecorder::IsAtOrBelow("Assets/Red/Deep.material", "Assets/Red"));
+			CHECK_FALSE(ProvenanceRecorder::IsAtOrBelow("Assets/Redder.material", "Assets/Red"));
+		}
+
+		// Docs/Decisions/0085-phase-12-setup.md decision 1 (a). The stand-in mount refuses the record's file while told to, and
+		// the wait Save calls between its attempts is where a refusal ends, so no outcome depends on timing.
+		TEST_CASE("ProvenanceRecorder: a refused save is retried within its bound, and any other failure fails at once")
+		{
+			Scope<VirtualFileSystem> vfs = MakeProvenanceVfs();
+			Test::RefusingFileMount& refusing = Test::InstallRefusingFileMount(*vfs, "project", std::string(ProvenanceRecorder::FilePath), ErrorCode::PermissionDenied);
+			const Result<VfsPath> file = VfsPath::Parse("project://Automation/Provenance.json");
+			REQUIRE(file.has_value());
+			ProvenanceRecorder recorder;
+			recorder.Record("Assets/A.scene", 1, MakeAttribution("scene.save", Json(1), "engine-mcp", 1));
+
+			// Refused twice, then accepted: the first two waits of the bound, and the record is written.
+			std::vector<std::chrono::milliseconds> waits;
+			const Status retried = recorder.Save(*vfs, [&waits, &refusing](std::chrono::milliseconds wait)
+			{
+				waits.push_back(wait);
+				refusing.SetRefusing(waits.size() < 2);
+			});
+			REQUIRE_MESSAGE(retried.has_value(), retried.error().ToString());
+			CHECK(refusing.GetRefusals() == 2);
+			CHECK(waits == std::vector<std::chrono::milliseconds>{ ProvenanceRecorder::SaveRetryWaits[0], ProvenanceRecorder::SaveRetryWaits[1] });
+			CHECK(vfs->ReadText(*file).value_or("") == ProvenanceRecorder::ToText(recorder.GetEntries()));
+
+			// Refused at every attempt: SaveAttempts attempts with every wait between them, then the refusal, with the file as
+			// it was.
+			const std::string saved = ProvenanceRecorder::ToText(recorder.GetEntries());
+			recorder.Record("Assets/B.scene", 2, MakeAttribution("scene.save", Json(2), "engine-mcp", 2));
+			refusing.SetRefusing(true);
+			waits.clear();
+			const Status exhausted = recorder.Save(*vfs, [&waits](std::chrono::milliseconds wait)
+			{
+				waits.push_back(wait);
+			});
+			REQUIRE_FALSE(exhausted.has_value());
+			CHECK(exhausted.error().GetCode() == ErrorCode::PermissionDenied);
+			CHECK_FALSE(exhausted.error().GetHint().empty());
+			CHECK(refusing.GetRefusals() == 2 + ProvenanceRecorder::SaveAttempts);
+			CHECK(waits == std::vector<std::chrono::milliseconds>(ProvenanceRecorder::SaveRetryWaits.begin(), ProvenanceRecorder::SaveRetryWaits.end()));
+			CHECK(vfs->ReadText(*file).value_or("") == saved);
+
+			// SaveOnce makes one attempt only, refused or not (the review of the p12s-prov slot, finding 2).
+			const Status once = recorder.SaveOnce(*vfs);
+			REQUIRE_FALSE(once.has_value());
+			CHECK(once.error().GetCode() == ErrorCode::PermissionDenied);
+			CHECK_FALSE(once.error().GetHint().empty());
+			CHECK(refusing.GetRefusals() == 3 + ProvenanceRecorder::SaveAttempts);
+			refusing.SetRefusing(false);
+			REQUIRE(recorder.SaveOnce(*vfs).has_value());
+			CHECK(vfs->ReadText(*file).value_or("") == ProvenanceRecorder::ToText(recorder.GetEntries()));
+
+			// Any other failure, such as a full disk's, is not retried.
+			Scope<VirtualFileSystem> full = MakeProvenanceVfs();
+			Test::RefusingFileMount& failing = Test::InstallRefusingFileMount(*full, "project", std::string(ProvenanceRecorder::FilePath), ErrorCode::Io);
+			waits.clear();
+			const Status failed = recorder.Save(*full, [&waits](std::chrono::milliseconds wait)
+			{
+				waits.push_back(wait);
+			});
+			REQUIRE_FALSE(failed.has_value());
+			CHECK(failed.error().GetCode() == ErrorCode::Io);
+			CHECK(failing.GetRefusals() == 1);
+			CHECK(waits.empty());
+		}
+
+#if defined(ENGINE_PLATFORM_WINDOWS)
+		// Skerries' S20: another process read Provenance.json for a moment as the editor saved it. A reader that does not share
+		// deletion (Python's open()) makes the rename that replaces the file fail; the wait between the attempts is where this
+		// reader lets go.
+		TEST_CASE("ProvenanceRecorder: a save refused for a moment by a reader is retried and succeeds")
+		{
+			const Test::TempDirectory directory("ProvenanceReader");
+			VirtualFileSystem vfs;
+			Result<Scope<NativeDirectoryMount>> mount = NativeDirectoryMount::Create(directory.GetPath());
+			REQUIRE_MESSAGE(mount.has_value(), mount.error().ToString());
+			REQUIRE(vfs.Mount("project", std::move(*mount)).has_value());
+			ProvenanceRecorder recorder;
+			recorder.Record("Assets/A.scene", 1, MakeAttribution("scene.save", Json(1), "engine-mcp", 1));
+			REQUIRE(recorder.Save(vfs).has_value());
+
+			Result<Test::HeldFileHandle> reader = Test::OpenForReadingWithoutSharingDeletion(directory / ProvenanceRecorder::FilePath);
+			REQUIRE_MESSAGE(reader.has_value(), reader.error().ToString());
+			recorder.Record("Assets/B.scene", 2, MakeAttribution("scene.save", Json(2), "engine-mcp", 2));
+			std::vector<std::chrono::milliseconds> waits;
+			const Status saved = recorder.Save(vfs, [&waits, &reader](std::chrono::milliseconds wait)
+			{
+				waits.push_back(wait);
+				reader->reset();
+			});
+			REQUIRE_MESSAGE(saved.has_value(), saved.error().ToString());
+			CHECK(waits == std::vector<std::chrono::milliseconds>{ ProvenanceRecorder::SaveRetryWaits[0] });
+			CHECK(FileSystem::ReadText(directory / ProvenanceRecorder::FilePath).value_or("") == ProvenanceRecorder::ToText(recorder.GetEntries()));
+		}
+#endif
 	}
 
 }

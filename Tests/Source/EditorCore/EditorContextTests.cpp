@@ -22,6 +22,7 @@
 #include "Support/AutomationTestClient.h"
 #include "Support/EditorTestFixture.h"
 #include "Support/ExpectLog.h"
+#include "Support/RefusingFileMount.h"
 #include "Support/ScriptOverrideProject.h"
 #include "Support/StrictnessEditor.h"
 #include "Support/TempDirectory.h"
@@ -1389,6 +1390,214 @@ namespace Engine {
 			CHECK_FALSE(editor.GetVfs().Exists(to));
 			REQUIRE(editor.CreateProjectDirectory(VfsPath::Create("project", "Assets/Empty").value_or(VfsPath())).has_value());
 			CHECK(editor.GetVfs().Exists(VfsPath::Create("project", "Assets/Empty").value_or(VfsPath())));
+		}
+
+		// Docs/Decisions/0085-phase-12-setup.md decision 1 (Skerries' S20): a file change and its provenance are one step. The
+		// stand-in mount refuses the record's file with Io, which is never retried, so each refused save fails at once.
+		TEST_CASE("EditorContext: a move whose provenance cannot be saved is undone, and the record is unchanged in memory and on disk")
+		{
+			Test::EditorTestFixture fixture("EditorMoveUnsaved");
+			fixture.CreateAndOpenProject();
+			EditorContext& editor = fixture.GetEditor();
+			const VfsPath from = MakeEditorPath("project://Assets/Red.material");
+			const VfsPath to = MakeEditorPath("project://Assets/Moved/Deep/Red.material");
+			const std::string material = R"({"Format": "Material", "Version": 1})";
+			editor.SetWriteAttribution(WriteAttribution{ .Method = "asset.create", .RequestId = VariantValue(Json(3)), .Client = "test", .TranscriptLine = 5 });
+			REQUIRE(editor.WriteProjectFile(from, AsEditorBytes(material)).has_value());
+			// The move back re-records the file with the move's attribution; the entry it had before comes back instead.
+			editor.SetWriteAttribution(WriteAttribution{ .Method = "asset.move", .RequestId = VariantValue(Json(4)), .Client = "test", .TranscriptLine = 6 });
+			const std::filesystem::path recordFile = fixture.GetProjectRoot() / ProvenanceRecorder::FilePath;
+			const std::string recordOnDisk = FileSystem::ReadText(recordFile).value_or("");
+			const std::string recordInMemory = ProvenanceRecorder::ToText(editor.GetProvenance()->GetEntries());
+			REQUIRE(recordOnDisk == recordInMemory);
+
+			Test::RefusingFileMount& mount = Test::InstallRefusingFileMount(editor.GetVfs(), "project", std::string(ProvenanceRecorder::FilePath), ErrorCode::Io);
+			const Status moved = editor.MoveProjectFile(from, to);
+			REQUIRE_FALSE(moved.has_value());
+			CHECK(moved.error().GetCode() == ErrorCode::Io);
+			CHECK(mount.GetRefusals() == 1);
+			// The file is back where it was, and the folders the move made are gone.
+			CHECK(editor.GetVfs().Exists(from));
+			CHECK(FileSystem::ReadText(fixture.GetProjectRoot() / "Assets/Red.material").value_or("") == material);
+			CHECK_FALSE(editor.GetVfs().Exists(MakeEditorPath("project://Assets/Moved")));
+			CHECK(ProvenanceRecorder::ToText(editor.GetProvenance()->GetEntries()) == recordInMemory);
+			CHECK(FileSystem::ReadText(recordFile).value_or("") == recordOnDisk);
+
+			// Once the record can be written again, the same move succeeds and is recorded.
+			mount.SetRefusing(false);
+			REQUIRE(editor.MoveProjectFile(from, to).has_value());
+			editor.SetWriteAttribution(std::nullopt);
+			CHECK(editor.GetProvenance()->Find("Assets/Red.material") == nullptr);
+			const ProvenanceEntry* recorded = editor.GetProvenance()->Find("Assets/Moved/Deep/Red.material");
+			REQUIRE(recorded != nullptr);
+			CHECK(recorded->Method == "asset.move");
+			CHECK(FileSystem::ReadText(recordFile).value_or("") == ProvenanceRecorder::ToText(editor.GetProvenance()->GetEntries()));
+		}
+
+		TEST_CASE("EditorContext: a write whose provenance cannot be saved restores the file's previous bytes")
+		{
+			Test::EditorTestFixture fixture("EditorWriteUnsaved");
+			fixture.CreateAndOpenProject();
+			EditorContext& editor = fixture.GetEditor();
+			const VfsPath path = MakeEditorPath("project://Assets/Red.material");
+			const std::string first = R"({"Format": "Material", "Version": 1})";
+			const std::string second = R"({"Format": "Material", "Version": 1, "Metallic": 1})";
+			REQUIRE(editor.WriteProjectFile(path, AsEditorBytes(first)).has_value());
+			const std::filesystem::path recordFile = fixture.GetProjectRoot() / ProvenanceRecorder::FilePath;
+			const std::string recordOnDisk = FileSystem::ReadText(recordFile).value_or("");
+			const std::string recordInMemory = ProvenanceRecorder::ToText(editor.GetProvenance()->GetEntries());
+
+			Test::RefusingFileMount& mount = Test::InstallRefusingFileMount(editor.GetVfs(), "project", std::string(ProvenanceRecorder::FilePath), ErrorCode::Io);
+			const Status replaced = editor.WriteProjectFile(path, AsEditorBytes(second));
+			REQUIRE_FALSE(replaced.has_value());
+			CHECK(replaced.error().GetCode() == ErrorCode::Io);
+			CHECK(FileSystem::ReadText(fixture.GetProjectRoot() / "Assets/Red.material").value_or("") == first);
+
+			// A new file goes again, with the folders its write made.
+			const Status created = editor.WriteProjectFile(MakeEditorPath("project://Assets/New/Deep/Blue.material"), AsEditorBytes(first));
+			REQUIRE_FALSE(created.has_value());
+			CHECK(created.error().GetCode() == ErrorCode::Io);
+			CHECK_FALSE(editor.GetVfs().Exists(MakeEditorPath("project://Assets/New")));
+			CHECK(mount.GetRefusals() == 2);
+			CHECK(ProvenanceRecorder::ToText(editor.GetProvenance()->GetEntries()) == recordInMemory);
+			CHECK(FileSystem::ReadText(recordFile).value_or("") == recordOnDisk);
+
+			// A write that changes no entry needs no save, so the refusal does not stop it.
+			REQUIRE(editor.WriteProjectFile(MakeEditorPath("project://Library/Notes.txt"), AsEditorBytes(first)).has_value());
+			CHECK(mount.GetRefusals() == 2);
+
+			mount.SetRefusing(false);
+			REQUIRE(editor.WriteProjectFile(path, AsEditorBytes(second)).has_value());
+			const ProvenanceEntry* entry = editor.GetProvenance()->Find("Assets/Red.material");
+			REQUIRE(entry != nullptr);
+			CHECK(entry->Hash == XXH64(second));
+			CHECK(FileSystem::ReadText(recordFile).value_or("") == ProvenanceRecorder::ToText(editor.GetProvenance()->GetEntries()));
+		}
+
+		TEST_CASE("EditorContext: a removal whose provenance cannot be saved restores the file")
+		{
+			Test::EditorTestFixture fixture("EditorRemoveUnsaved");
+			fixture.CreateAndOpenProject();
+			EditorContext& editor = fixture.GetEditor();
+			const VfsPath path = MakeEditorPath("project://Assets/Red.material");
+			const std::string material = R"({"Format": "Material", "Version": 1})";
+			editor.SetWriteAttribution(WriteAttribution{ .Method = "asset.create", .RequestId = VariantValue(Json(3)), .Client = "test", .TranscriptLine = 5 });
+			REQUIRE(editor.WriteProjectFile(path, AsEditorBytes(material)).has_value());
+			editor.SetWriteAttribution(WriteAttribution{ .Method = "edit.undo", .RequestId = VariantValue(Json(4)), .Client = "test", .TranscriptLine = 6 });
+			const std::filesystem::path recordFile = fixture.GetProjectRoot() / ProvenanceRecorder::FilePath;
+			const std::string recordOnDisk = FileSystem::ReadText(recordFile).value_or("");
+			const std::string recordInMemory = ProvenanceRecorder::ToText(editor.GetProvenance()->GetEntries());
+
+			Test::RefusingFileMount& mount = Test::InstallRefusingFileMount(editor.GetVfs(), "project", std::string(ProvenanceRecorder::FilePath), ErrorCode::Io);
+			const Status removed = editor.RemoveProjectFile(path);
+			REQUIRE_FALSE(removed.has_value());
+			CHECK(removed.error().GetCode() == ErrorCode::Io);
+			CHECK(mount.GetRefusals() == 1);
+			CHECK(FileSystem::ReadText(fixture.GetProjectRoot() / "Assets/Red.material").value_or("") == material);
+			// The entry keeps the attribution of the write that made the file, not the failed removal's.
+			CHECK(ProvenanceRecorder::ToText(editor.GetProvenance()->GetEntries()) == recordInMemory);
+			CHECK(FileSystem::ReadText(recordFile).value_or("") == recordOnDisk);
+
+			mount.SetRefusing(false);
+			REQUIRE(editor.RemoveProjectFile(path).has_value());
+			editor.SetWriteAttribution(std::nullopt);
+			CHECK_FALSE(editor.GetVfs().Exists(path));
+			CHECK(editor.GetProvenance()->Find("Assets/Red.material") == nullptr);
+			CHECK(FileSystem::ReadText(recordFile).value_or("") == ProvenanceRecorder::ToText(editor.GetProvenance()->GetEntries()));
+		}
+
+		// Docs/Decisions/0085-phase-12-setup.md decision 1 (d): the asset manager's own writes outside the write path members (a
+		// scan's .meta files here) log a save that fails and keep their entries in memory, which no failed member drops, until
+		// a save succeeds: the next member's, or the one the project's closing makes.
+		TEST_CASE("EditorContext: the asset manager's writes whose provenance could not be saved are saved by the next save, at the latest as the project closes")
+		{
+			Test::EditorTestFixture fixture("ManagerUnsaved");
+			fixture.CreateAndOpenProject();
+			EditorContext& editor = fixture.GetEditor();
+			const std::string material = R"({"Format": "Material", "Version": 1})";
+			const std::filesystem::path recordFile = fixture.GetProjectRoot() / ProvenanceRecorder::FilePath;
+			const auto recordedOnDisk = [&recordFile](std::string_view path)
+			{
+				return FileSystem::ReadText(recordFile).value_or("").contains(std::format("\"Path\": \"{}\"", path));
+			};
+			Test::RefusingFileMount& mount = Test::InstallRefusingFileMount(editor.GetVfs(), "project", std::string(ProvenanceRecorder::FilePath), ErrorCode::Io);
+			mount.SetRefusing(false);
+
+			// Written by another program; the scan writes its .meta through the manager's writer, and that save is refused.
+			REQUIRE(editor.GetVfs().WriteFileAtomic(MakeEditorPath("project://Assets/External.material"), AsEditorBytes(material)).has_value());
+			mount.SetRefusing(true);
+			{
+				const Test::ExpectLog refused(LogLevel::Error, "provenance could not be saved");
+				REQUIRE(editor.GetAssets().Refresh().has_value());
+			}
+			CHECK(editor.GetProvenance()->Find("Assets/External.material.meta") != nullptr);
+			CHECK_FALSE(recordedOnDisk("Assets/External.material.meta"));
+
+			// A write path member that fails and undoes itself keeps that entry; the next one that saves writes it too.
+			REQUIRE_FALSE(editor.WriteProjectFile(MakeEditorPath("project://Assets/Other.material"), AsEditorBytes(material)).has_value());
+			CHECK(editor.GetProvenance()->Find("Assets/External.material.meta") != nullptr);
+			mount.SetRefusing(false);
+			REQUIRE(editor.WriteProjectFile(MakeEditorPath("project://Assets/Other.material"), AsEditorBytes(material)).has_value());
+			CHECK(recordedOnDisk("Assets/External.material.meta"));
+			CHECK(recordedOnDisk("Assets/Other.material"));
+
+			// With no member after it, the project's closing saves it.
+			REQUIRE(editor.GetVfs().WriteFileAtomic(MakeEditorPath("project://Assets/Late.material"), AsEditorBytes(material)).has_value());
+			mount.SetRefusing(true);
+			{
+				const Test::ExpectLog refused(LogLevel::Error, "provenance could not be saved");
+				REQUIRE(editor.GetAssets().Refresh().has_value());
+			}
+			CHECK_FALSE(recordedOnDisk("Assets/Late.material.meta"));
+			mount.SetRefusing(false);
+			REQUIRE(editor.CloseProject().has_value());
+			CHECK(recordedOnDisk("Assets/Late.material.meta"));
+		}
+
+		// The review of ADR 0085's p12s-prov slot, finding 2: once a save has failed, the record waits in memory for the next
+		// save anyway (decision 1 (d)), so the asset manager's next background saves make one attempt each, without the
+		// bounded retry, until one succeeds. The first refusal is Io, which nothing retries; the later ones are
+		// PermissionDenied, which a first save would retry.
+		TEST_CASE("EditorContext: once a save has failed, the asset manager's background saves make one attempt each until one succeeds")
+		{
+			Test::EditorTestFixture fixture("ManagerSaveOnce");
+			fixture.CreateAndOpenProject();
+			EditorContext& editor = fixture.GetEditor();
+			const std::string material = R"({"Format": "Material", "Version": 1})";
+			const std::filesystem::path recordFile = fixture.GetProjectRoot() / ProvenanceRecorder::FilePath;
+			Test::RefusingFileMount& mount = Test::InstallRefusingFileMount(editor.GetVfs(), "project", std::string(ProvenanceRecorder::FilePath), ErrorCode::Io);
+			mount.SetRefusing(false);
+			const auto writeExternally = [&editor, &material](std::string_view path)
+			{
+				REQUIRE(editor.GetVfs().WriteFileAtomic(MakeEditorPath(std::format("project://{}", path)), AsEditorBytes(material)).has_value());
+			};
+
+			writeExternally("Assets/First.material");
+			mount.SetRefusing(true);
+			{
+				const Test::ExpectLog refused(LogLevel::Error, "provenance could not be saved");
+				REQUIRE(editor.GetAssets().Refresh().has_value());
+			}
+			CHECK(mount.GetRefusals() == 1);
+
+			// Two .meta files, two saves: one refused attempt each.
+			mount.SetCode(ErrorCode::PermissionDenied);
+			writeExternally("Assets/Second.material");
+			writeExternally("Assets/Third.material");
+			{
+				const Test::ExpectLog refused(LogLevel::Error, "provenance could not be saved");
+				REQUIRE(editor.GetAssets().Refresh().has_value());
+			}
+			CHECK(mount.GetRefusals() == 3);
+
+			// The next save that succeeds writes every entry that waited.
+			mount.SetRefusing(false);
+			writeExternally("Assets/Fourth.material");
+			REQUIRE(editor.GetAssets().Refresh().has_value());
+			const std::string onDisk = FileSystem::ReadText(recordFile).value_or("");
+			CHECK(onDisk == ProvenanceRecorder::ToText(editor.GetProvenance()->GetEntries()));
+			for (const std::string_view name : { "First", "Second", "Third", "Fourth" })
+				CHECK(onDisk.contains(std::format("\"Path\": \"Assets/{}.material.meta\"", name)));
 		}
 
 		TEST_CASE("EditorContext: moving a folder re-records every file in it and removing a full folder is refused")

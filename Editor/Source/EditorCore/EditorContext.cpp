@@ -18,11 +18,13 @@
 #include "Engine/App/EngineContext.h"
 #include "Engine/Asset/AssetLoaderRegistry.h"
 #include "Engine/Asset/ScriptData.h"
+#include "Engine/AssetPipeline/AssetWriter.h"
 #include "Engine/AssetPipeline/EditorAssetManager.h"
 #include "Engine/AssetPipeline/Graph/GraphNodeLibrary.h"
 #include "Engine/AssetPipeline/ImporterRegistry.h"
 #include "Engine/AssetPipeline/Importers/PrefabImporter.h"
 #include "Engine/Core/Assert.h"
+#include "Engine/Core/Buffer.h"
 #include "Engine/Core/FileSystem.h"
 #include "Engine/Core/Hash.h"
 #include "Engine/Core/Jobs/JobSystem.h"
@@ -53,9 +55,12 @@
 #include <algorithm>
 #include <format>
 #include <functional>
+#include <initializer_list>
 #include <limits>
 #include <map>
+#include <optional>
 #include <set>
+#include <span>
 #include <string>
 #include <string_view>
 #include <utility>
@@ -75,58 +80,143 @@ namespace Engine {
 				ENGINE_WARN("Could not unmount {}://: {}", scheme, removed.error().ToString());
 		}
 
-		// One write path call of EditorContext (WriteProjectFile, MoveProjectFile, RemoveProjectFile): while the outermost
-		// scope is open, the write observer keeps the first provenance save failure for Take instead of logging it. A write
-		// path call nested in another (a write the asset manager makes while it processes one) reports to the outer one.
-		class ProvenanceErrorScope
-		{
-		public:
-			// `collecting` and `error` are documented back-references to EditorContext's members, which outlive the scope.
-			ProvenanceErrorScope(bool& collecting, std::optional<Error>& error)
-				: m_Collecting(&collecting), m_Error(&error), m_IsOutermost(!collecting)
-			{
-				if (!m_IsOutermost)
-					return;
-				m_Error->reset();
-				*m_Collecting = true;
-			}
-
-			~ProvenanceErrorScope()
-			{
-				if (m_IsOutermost)
-					*m_Collecting = false;
-			}
-
-			ProvenanceErrorScope(const ProvenanceErrorScope&) = delete;
-			ProvenanceErrorScope& operator=(const ProvenanceErrorScope&) = delete;
-
-			// The kept failure, taken (outermost scope only); success when there is none.
-			[[nodiscard]] Status Take()
-			{
-				if (!m_IsOutermost || !m_Error->has_value())
-					return {};
-				Error error = std::move(**m_Error);
-				m_Error->reset();
-				return std::unexpected(std::move(error));
-			}
-		private:
-			bool* m_Collecting = nullptr;
-			std::optional<Error>* m_Error = nullptr;
-			bool m_IsOutermost = false;
-		};
-
 		// The project-relative paths of the provenance entries at `path` or below it, in entry order.
 		static std::vector<std::string> FindProvenanceEntries(const ProvenanceRecorder& provenance, std::string_view path)
 		{
 			std::vector<std::string> found;
 			for (const ProvenanceEntry& entry : provenance.GetEntries())
 			{
-				const std::string_view entryPath = entry.Path;
-				if (entryPath == path || (entryPath.size() > path.size() && entryPath.starts_with(path) && entryPath[path.size()] == '/'))
+				if (ProvenanceRecorder::IsAtOrBelow(entry.Path, path))
 					found.push_back(entry.Path);
 			}
 			return found;
 		}
+
+		// The record the write observer keeps for `provenance` (EditorContext::m_Provenance): null without a writable project
+		// and during a dry run, which records nothing.
+		static ProvenanceRecorder* GetRecordingProvenance(std::optional<ProvenanceRecorder>& provenance, bool dryRun)
+		{
+			return dryRun || !provenance.has_value() ? nullptr : &*provenance;
+		}
+
+		// The folders at and above `directory` that do not exist yet, deepest first: what a write into it or a move to it makes.
+		static std::vector<VfsPath> FindMissingFolders(const VirtualFileSystem& vfs, VfsPath directory)
+		{
+			std::vector<VfsPath> missing;
+			for (; !directory.IsRoot() && !vfs.Exists(directory); directory = directory.GetParent())
+				missing.push_back(directory);
+			return missing;
+		}
+
+		// Removes `folders` (deepest first) through `writer`, each only while it is empty: the folders a write path call made,
+		// when it undoes its change. One that cannot be removed stays and is logged at Warn.
+		static void RemoveMadeFolders(AssetWriter& writer, std::span<const VfsPath> folders)
+		{
+			for (const VfsPath& folder : folders)
+			{
+				if (Status removed = writer.RemoveEmptyDirectory(folder); !removed)
+					ENGINE_WARN("The folder '{}' stays after an undone change: {}", folder.ToString(), removed.error().ToString());
+			}
+		}
+
+		// One write path call of EditorContext (WriteProjectFile, MoveProjectFile, RemoveProjectFile) and the provenance of its
+		// writes as one step (Docs/Decisions/0085-phase-12-setup.md decision 1). While the outermost step is open, the write
+		// observer brings the in-memory record in step with every write the asset writer reports, the asset manager's own
+		// included, but saves nothing; Commit saves it once. A call nested in another (none is today) leaves the saving to the
+		// outer one. A step that ends without Commit (its call failed before it changed anything) saves nothing either: what
+		// the observer recorded stays in memory for the next save.
+		class ProvenanceStep
+		{
+		public:
+			// `provenance` (GetRecordingProvenance: null when nothing is recorded), `deferring`, `changed` and `unsaved` are
+			// documented back-references to EditorContext's members (its ProvenanceSaveState), which outlive the step. `paths`
+			// (project-relative) are what the call's own change touches, each a file or a folder with everything below it:
+			// their entries are kept now, so Commit can put them back.
+			ProvenanceStep(ProvenanceRecorder* provenance, bool& deferring, bool& changed, bool& unsaved, std::initializer_list<std::string_view> paths)
+				: m_Deferring(&deferring), m_Changed(&changed), m_Unsaved(&unsaved), m_IsOutermost(!deferring), m_Provenance(provenance)
+			{
+				if (!m_IsOutermost)
+					return;
+				*m_Deferring = true;
+				*m_Changed = false;
+				if (m_Provenance == nullptr)
+					return;
+				for (const std::string_view path : paths)
+				{
+					m_Paths.emplace_back(path);
+					std::vector<ProvenanceEntry> kept = m_Provenance->FindAtOrBelow(path);
+					m_Kept.insert(m_Kept.end(), std::make_move_iterator(kept.begin()), std::make_move_iterator(kept.end()));
+				}
+			}
+
+			~ProvenanceStep()
+			{
+				if (m_IsOutermost)
+					*m_Deferring = false;
+			}
+
+			ProvenanceStep(const ProvenanceStep&) = delete;
+			ProvenanceStep& operator=(const ProvenanceStep&) = delete;
+
+			// Makes the entries at or below `path` exactly `entries` (each at or below it, asserted), as the call's change
+			// leaves them, which Commit saves with the rest (MoveProjectFileRestoring); nothing when nothing is recorded.
+			void Replace(std::string_view path, std::span<const ProvenanceEntry> entries)
+			{
+				if (m_Provenance == nullptr)
+					return;
+				bool changed = false;
+				for (const std::string& entry : FindProvenanceEntries(*m_Provenance, path))
+					changed = m_Provenance->Remove(entry) || changed;
+				for (const ProvenanceEntry& entry : entries)
+				{
+					ENGINE_ASSERT(ProvenanceRecorder::IsAtOrBelow(entry.Path, path), "the entry of '{}' is not at or below '{}'", entry.Path, path);
+					m_Provenance->Restore(entry);
+					changed = true;
+				}
+				if (changed)
+					*m_Changed = true;
+			}
+
+			// Saves the record when a write of the step changed it (outermost step only). When the save fails, `undo` reverses
+			// the call's own change, described by `change` ("moving 'a' to 'b'"); once it has, the entries of the step's paths
+			// are put back as they were and the save's error is returned. The observer recorded the undo's writes too, so the
+			// record names the files as they are, also a .meta the asset manager wrote meanwhile. When `undo` fails as well,
+			// the change and its entries stay, the latter in memory for the next save, and both failures are returned.
+			[[nodiscard]] Status Commit(VirtualFileSystem& vfs, std::string_view change, const std::function<Status()>& undo)
+			{
+				if (!m_IsOutermost || m_Provenance == nullptr || !*m_Changed)
+					return {};
+				Status saved = m_Provenance->Save(vfs);
+				// A failed save leaves the record possibly ahead of its file: a .meta the asset manager wrote during the call.
+				*m_Unsaved = !saved.has_value();
+				if (saved)
+					return {};
+				Error error = ToEditorFileError(std::move(saved).error());
+				if (Status undone = undo(); !undone)
+				{
+					return std::unexpected(std::move(error).WithContext(std::format("the project's provenance could not be saved after {}, which could not be "
+																					"undone either ({}), so it stays, recorded for the next save",
+						change, undone.error().ToString())));
+				}
+				for (const std::string& path : m_Paths)
+				{
+					for (const std::string& entry : FindProvenanceEntries(*m_Provenance, path))
+						m_Provenance->Remove(entry);
+				}
+				for (ProvenanceEntry& entry : m_Kept)
+					m_Provenance->Restore(std::move(entry));
+				m_Kept.clear();
+				return std::unexpected(std::move(error).WithContext(std::format("the project's provenance could not be saved, so {} was undone", change)));
+			}
+		private:
+			bool* m_Deferring = nullptr;
+			bool* m_Changed = nullptr;
+			bool* m_Unsaved = nullptr;
+			bool m_IsOutermost = false;
+			ProvenanceRecorder* m_Provenance = nullptr; // also for a nested step, whose Replace the outer one saves
+			std::vector<std::string> m_Paths{};         // the paths the call's own change touches
+			std::vector<ProvenanceEntry> m_Kept{};      // their entries when the step began
+		};
 
 		// The files at or below `path` (a file is itself, a directory every file below it), sorted; empty when it does not
 		// exist.
@@ -713,17 +803,23 @@ namespace Engine {
 			}
 			if (!Utils::ApplyWriteToProvenance(*m_Provenance, vfs, *attribution, event))
 				return;
-			Status saved = m_Provenance->Save(vfs);
-			if (saved)
-				return;
-			Error error = Utils::ToEditorFileError(std::move(saved).error())
-							  .WithContext(std::format("'{}' changed, but the project's provenance could not be saved", event.Path.ToString()));
-			if (m_CollectProvenanceErrors)
+			// A write path member saves the record itself, once, and undoes its change when it cannot (Utils::ProvenanceStep).
+			if (m_ProvenanceSave.Deferring)
 			{
-				if (!m_ProvenanceError.has_value())
-					m_ProvenanceError = std::move(error);
+				m_ProvenanceSave.Changed = true;
 				return;
 			}
+			// The asset manager's own writes outside those members (an import's publication, a scan's .meta files): the record
+			// keeps the change, so the next save that succeeds writes it, CloseProject's at the latest
+			// (Docs/Decisions/0085-phase-12-setup.md decision 1 (d)). Once a save has failed, these saves make one attempt
+			// each, so a refusal that lasts does not hold up every write of a scan or a poll.
+			Status saved = m_ProvenanceSave.Unsaved ? m_Provenance->SaveOnce(vfs) : m_Provenance->Save(vfs);
+			m_ProvenanceSave.Unsaved = !saved.has_value();
+			if (saved)
+				return;
+			const Error error = Utils::ToEditorFileError(std::move(saved).error())
+									.WithContext(std::format("'{}' changed, but the project's provenance could not be saved; the next save that succeeds records it",
+										event.Path.ToString()));
 			ENGINE_ERROR("{}", error.ToString());
 		});
 
@@ -822,25 +918,62 @@ namespace Engine {
 
 	Status EditorContext::MoveProjectFile(const VfsPath& from, const VfsPath& to)
 	{
+		return MoveProjectFileWithEntries(from, to, std::nullopt);
+	}
+
+	Status EditorContext::MoveProjectFileRestoring(const VfsPath& from, const VfsPath& to, std::span<const ProvenanceEntry> entries)
+	{
+		return MoveProjectFileWithEntries(from, to, entries);
+	}
+
+	Status EditorContext::MoveProjectFileWithEntries(const VfsPath& from, const VfsPath& to, std::optional<std::span<const ProvenanceEntry>> entries)
+	{
 		ENGINE_ASSERT(to.GetScheme() == Utils::ProjectScheme, "EditorContext::MoveProjectFile moves to project:// paths, not '{}'", to.ToString());
 		ENGINE_TRY(CheckProjectWrite(from, "move"));
-		Utils::ProvenanceErrorScope provenance(m_CollectProvenanceErrors, m_ProvenanceError);
-		ENGINE_TRY(Utils::ToEditorFileStatus(m_Assets->GetWriter().Move(from, to)));
-		return provenance.Take();
+		VirtualFileSystem& vfs = GetVfs();
+		AssetWriter& writer = m_Assets->GetWriter();
+		// The destination's missing folders, which the move makes and a failed save of the record removes again.
+		const std::vector<VfsPath> made = Utils::FindMissingFolders(vfs, to.GetParent());
+		Utils::ProvenanceStep step(Utils::GetRecordingProvenance(m_Provenance, IsDryRun()), m_ProvenanceSave.Deferring, m_ProvenanceSave.Changed, m_ProvenanceSave.Unsaved,
+			{ from.GetPath(), to.GetPath() });
+		ENGINE_TRY(Utils::ToEditorFileStatus(writer.Move(from, to)));
+		if (entries.has_value())
+			step.Replace(to.GetPath(), *entries);
+		return step.Commit(vfs, std::format("moving '{}' to '{}'", from.ToString(), to.ToString()), [&writer, &from, &to, &made]() -> Status
+		{
+			ENGINE_TRY(writer.Move(to, from));
+			Utils::RemoveMadeFolders(writer, made);
+			return {};
+		});
 	}
 
 	Status EditorContext::RemoveProjectFile(const VfsPath& path)
 	{
 		ENGINE_TRY(CheckProjectWrite(path, "remove"));
 		VirtualFileSystem& vfs = GetVfs();
+		AssetWriter& writer = m_Assets->GetWriter();
+		ProvenanceRecorder* recording = Utils::GetRecordingProvenance(m_Provenance, IsDryRun());
 		Result<FileInfo> info = vfs.GetInfo(path);
 		if (!info)
 			return std::unexpected(Utils::ToEditorFileError(std::move(info).error()));
 		if (!info->IsDirectory)
 		{
-			Utils::ProvenanceErrorScope provenance(m_CollectProvenanceErrors, m_ProvenanceError);
-			ENGINE_TRY(Utils::ToEditorFileStatus(m_Assets->GetWriter().Remove(path)));
-			return provenance.Take();
+			// The file's bytes, which a failed save of the record writes back: a removal is undone from memory, never from a
+			// copy aside below Library/, so the asset manager sees a removal and a write, as for any other undo of a creation.
+			Buffer removed;
+			if (recording != nullptr)
+			{
+				Result<Buffer> bytes = vfs.ReadFile(path);
+				if (!bytes)
+					return std::unexpected(Utils::ToEditorFileError(std::move(bytes).error()));
+				removed = std::move(*bytes);
+			}
+			Utils::ProvenanceStep step(recording, m_ProvenanceSave.Deferring, m_ProvenanceSave.Changed, m_ProvenanceSave.Unsaved, { path.GetPath() });
+			ENGINE_TRY(Utils::ToEditorFileStatus(writer.Remove(path)));
+			return step.Commit(vfs, std::format("removing '{}'", path.ToString()), [&writer, &path, &removed]()
+			{
+				return writer.Write(path, removed);
+			});
 		}
 
 		// A folder goes only while it is empty, never with anything below it (never a permanent delete): the listing names
@@ -854,8 +987,8 @@ namespace Engine {
 			return std::unexpected(Error(ErrorCode::InvalidState, std::format("cannot remove '{}': the folder is not empty", path.ToString()))
 					.WithHint("delete the assets in it first (asset.delete moves them to the trash)"));
 		}
-		Utils::ProvenanceErrorScope provenance(m_CollectProvenanceErrors, m_ProvenanceError);
-		Status removed = m_Assets->GetWriter().RemoveEmptyDirectory(path);
+		Utils::ProvenanceStep step(recording, m_ProvenanceSave.Deferring, m_ProvenanceSave.Changed, m_ProvenanceSave.Unsaved, { path.GetPath() });
+		Status removed = writer.RemoveEmptyDirectory(path);
 		if (!removed && removed.error().GetCode() == ErrorCode::InvalidState)
 		{
 			return std::unexpected(Error(ErrorCode::InvalidState,
@@ -865,7 +998,10 @@ namespace Engine {
 					.WithHint("remove or rename that entry outside the editor, then delete the folder again"));
 		}
 		ENGINE_TRY(Utils::ToEditorFileStatus(std::move(removed)));
-		return provenance.Take();
+		return step.Commit(vfs, std::format("removing '{}'", path.ToString()), [&writer, &path]()
+		{
+			return writer.CreateDirectories(path);
+		});
 	}
 
 	Status EditorContext::CreateProjectDirectory(const VfsPath& directory)
@@ -1451,6 +1587,7 @@ namespace Engine {
 
 		m_Project = std::move(project);
 		m_Provenance = std::move(provenance);
+		m_ProvenanceSave = {};
 		m_OpenScenes.clear();
 		m_ActiveScene = NoOpenScene;
 		m_AddressedScene = NoOpenScene;
@@ -1709,6 +1846,18 @@ namespace Engine {
 		// closing project, so it is off for the next one.
 		m_ViewportState.ClearWorldContext();
 		VirtualFileSystem& vfs = GetVfs();
+		// A record whose last save failed holds writes its file lacks (the asset manager's own, decision 1 (d) of
+		// Docs/Decisions/0085-phase-12-setup.md): it is saved once more before the project's files go.
+		if (m_Provenance.has_value() && m_ProvenanceSave.Unsaved)
+		{
+			if (Status saved = m_Provenance->Save(vfs); !saved)
+			{
+				ENGINE_ERROR("The project's provenance could not be saved as the project closed, so '{}' may lack writes made since its last successful save: {}",
+					ProvenanceRecorder::FilePath,
+					Utils::ToEditorFileError(std::move(saved).error()).ToString());
+			}
+		}
+		m_ProvenanceSave = {};
 		Utils::UnmountLogged(vfs, Utils::CacheScheme);
 		Utils::UnmountLogged(vfs, Utils::ProjectScheme);
 		const std::string name = m_Project->GetSettings().Name;
@@ -2298,12 +2447,33 @@ namespace Engine {
 
 		// Through the asset manager's writer (§7.5 race rule 1): no echo from hot reload, the registry updated, reimports
 		// scheduled, and provenance recorded by the write observer.
+		VirtualFileSystem& vfs = GetVfs();
 		AssetWriter& writer = m_Assets->GetWriter();
-		Utils::ProvenanceErrorScope provenance(m_CollectProvenanceErrors, m_ProvenanceError);
-		if (const VfsPath parent = path.GetParent(); !parent.IsRoot() && !GetVfs().Exists(parent))
-			ENGINE_TRY(Utils::ToEditorFileStatus(writer.CreateDirectories(parent)));
+		ProvenanceRecorder* recording = Utils::GetRecordingProvenance(m_Provenance, IsDryRun());
+		// The file's previous bytes (none: it is new) and the folders the write makes, which a failed save of the record
+		// puts back and removes again.
+		std::optional<Buffer> previous;
+		if (recording != nullptr)
+		{
+			if (const Result<FileInfo> info = vfs.GetInfo(path); info && !info->IsDirectory)
+			{
+				Result<Buffer> bytes = vfs.ReadFile(path);
+				if (!bytes)
+					return std::unexpected(Utils::ToEditorFileError(std::move(bytes).error()));
+				previous = std::move(*bytes);
+			}
+		}
+		const std::vector<VfsPath> made = Utils::FindMissingFolders(vfs, path.GetParent());
+		Utils::ProvenanceStep step(recording, m_ProvenanceSave.Deferring, m_ProvenanceSave.Changed, m_ProvenanceSave.Unsaved, { path.GetPath() });
+		if (!made.empty())
+			ENGINE_TRY(Utils::ToEditorFileStatus(writer.CreateDirectories(path.GetParent())));
 		ENGINE_TRY(Utils::ToEditorFileStatus(writer.Write(path, data)));
-		return provenance.Take();
+		return step.Commit(vfs, std::format("writing '{}'", path.ToString()), [&writer, &path, &previous, &made]() -> Status
+		{
+			ENGINE_TRY(previous.has_value() ? writer.Write(path, *previous) : writer.Remove(path));
+			Utils::RemoveMadeFolders(writer, made);
+			return {};
+		});
 	}
 
 	Status EditorContext::RefreshProjectAssets()

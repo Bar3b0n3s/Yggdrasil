@@ -375,10 +375,11 @@ def fuzz_process_count(logical_cpus: int, available_bytes: int, peak_bytes_per_p
 
 
 def unit_process_count(logical_cpus: int, available_bytes: int, peak_bytes_per_process: int) -> int:
-    """How many sanitized unit shards run at a time (Scripts/Hardening.py asan-unit, Test.py --parallel):
-    min(logical_cpus // 2, UNIT_MAX_PROCESSES, available_bytes // peak_bytes_per_process), at least 1. The stage passes
-    the machine's logical CPUs, its available physical memory and UNIT_PEAK_PROCESS_BYTES. Raises ValueError for a count
-    or size below 1."""
+    """How many unit shards run at a time (Test.py --parallel): min(logical_cpus // 2, UNIT_MAX_PROCESSES,
+    available_bytes // peak_bytes_per_process), at least 1. The stage's sanitized run (Scripts/Hardening.py asan-unit)
+    passes the machine's logical CPUs, its available physical memory and UNIT_PEAK_PROCESS_BYTES; the gates' Debug
+    run (Lib/scripts.py gate_unit_processes, Docs/Decisions/0085-phase-12-setup.md decision 1, item 2) its own peak.
+    Raises ValueError for a count or size below 1."""
     if logical_cpus < 1 or available_bytes < 1 or peak_bytes_per_process < 1:
         raise ValueError(f"unit_process_count needs positive values, got {logical_cpus} CPUs, {available_bytes} "
                          f"available bytes and {peak_bytes_per_process} bytes per process")
@@ -477,9 +478,9 @@ def fuzz_budget_seconds(target_count: int) -> float:
     """The longest the fuzz step may run for `target_count` targets: FUZZ_REFERENCE_TIMEOUT_SECONDS for the reference's
     FUZZ_REFERENCE_TARGETS, and as much again per target in proportion (about 154 s each), since every target keeps its
     1,000,000 iterations (ADR 0024 decision 14). The step's timeout never exceeds it (fuzz_timeout_seconds), so CI.py's
-    bound on the whole hardening run must exceed the other steps' timeouts and graces plus this budget (Hardening.py
-    longest_run_seconds; Tests/Automation/test_hardening.py checks it for the committed targets and that it holds up to
-    56 targets, phase 3's 50 and six more, Docs/Decisions/0028-backlog-program.md's phase-3 ledger)."""
+    bound on the whole hardening run, which follows the committed targets, counts this budget beside the other steps'
+    timeouts and graces (Hardening.py longest_run_seconds, CI.py hardening_timeout;
+    Docs/Decisions/0085-phase-12-setup.md decision 1, item 4b)."""
     return FUZZ_REFERENCE_TIMEOUT_SECONDS * target_count / FUZZ_REFERENCE_TARGETS
 
 

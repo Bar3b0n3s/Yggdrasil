@@ -1,5 +1,6 @@
 #pragma once
 
+#include "EditorCore/Automation/ProvenanceRecorder.h"
 #include "EditorCore/Commands/Command.h"
 #include "Engine/Asset/AssetHandle.h"
 #include "Engine/Asset/AssetRegistry.h"
@@ -25,8 +26,9 @@ namespace Engine {
 	//
 	// The renames go through EditorContext::MoveProjectFile (provenance follows each file, the AssetWriter keeps the hot
 	// reloader from echoing, the registry is updated). Execute applies them in order, creating destination directories; Undo
-	// moves back in reverse order and removes the directories Execute created while they are empty, so Execute then Undo
-	// leaves the project as it was and Redo (Execute again) as Execute did (§12.3). Both are atomic (Command.h).
+	// moves back in reverse order, giving the files back the provenance entries they had before Execute as they were
+	// recorded, and removes the directories Execute created while they are empty, so Execute then Undo leaves the project as
+	// it was and Redo (Execute again) as Execute did (§12.3). Both are atomic (Command.h).
 	class AssetMoveCommand final : public Command
 	{
 	public:
@@ -53,6 +55,8 @@ namespace Engine {
 		std::string m_Label;
 		std::vector<AssetFileMove> m_Moves;
 		std::vector<VfsPath> m_CreatedDirectories; // the folders the last Execute created, deepest first; removed by Undo
+		// The provenance entries of the moved files before the last Execute, as recorded, which Undo puts back.
+		std::vector<ProvenanceEntry> m_Entries;
 	};
 
 }

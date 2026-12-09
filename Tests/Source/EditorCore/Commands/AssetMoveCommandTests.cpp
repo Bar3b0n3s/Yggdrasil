@@ -2,6 +2,7 @@
 
 #include "EditorCore/Commands/AssetMoveCommand.h"
 
+#include "EditorCore/Automation/ProvenanceRecorder.h"
 #include "EditorCore/EditorContext.h"
 #include "Engine/AssetPipeline/EditorAssetManager.h"
 #include "Engine/Core/FileSystem.h"
@@ -9,7 +10,11 @@
 #include "Support/EditorTestFixture.h"
 #include "Support/TestData.h"
 
+#include <nlohmann/json.hpp>
+
 #include <algorithm>
+#include <filesystem>
+#include <string>
 
 namespace Engine {
 
@@ -112,6 +117,36 @@ namespace Engine {
 			Result<Scope<AssetMoveCommand>> command = AssetMoveCommand::Create(editor, a, MakeProjectPath("Assets/B.material"));
 			REQUIRE_FALSE(command.has_value());
 			CHECK(command.error().GetCode() == ErrorCode::AlreadyExists);
+		}
+
+		// The review of ADR 0085's p12s-prov slot, finding 1: a move carries an entry with the attribution of the request that
+		// moves it, so undoing a move gives the files back their entries as they were recorded, not the undo's.
+		TEST_CASE("AssetMoveCommand: undoing a move gives its files their provenance entries back as recorded")
+		{
+			Test::EditorTestFixture fixture("AssetMoveUndoRecord");
+			fixture.CreateAndOpenProject();
+			EditorContext& editor = fixture.GetEditor();
+			editor.SetWriteAttribution(WriteAttribution{ .Method = "asset.create", .RequestId = VariantValue(Json(3)), .Client = "test", .TranscriptLine = 5 });
+			REQUIRE(editor.WriteProjectFile(MakeProjectPath("Assets/Red.material"), AsBytes(std::string_view(R"({"Format": "Material", "Version": 1})"))).has_value());
+			REQUIRE(editor.GetAssets().Refresh().has_value());
+			const AssetHandle handle = editor.GetAssets().Resolve("Assets/Red.material").value_or(AssetHandle());
+			REQUIRE(handle.IsValid());
+			const std::filesystem::path recordFile = fixture.GetProjectRoot() / ProvenanceRecorder::FilePath;
+			const std::string recordBefore = ProvenanceRecorder::ToText(editor.GetProvenance()->GetEntries());
+
+			editor.SetWriteAttribution(WriteAttribution{ .Method = "asset.move", .RequestId = VariantValue(Json(7)), .Client = "test", .TranscriptLine = 9 });
+			Result<Scope<AssetMoveCommand>> command = AssetMoveCommand::Create(editor, handle, MakeProjectPath("Assets/Moved/Red.material"));
+			REQUIRE_MESSAGE(command.has_value(), command.error().ToString());
+			REQUIRE(editor.Execute(std::move(*command)).has_value());
+			const ProvenanceEntry* moved = editor.GetProvenance()->Find("Assets/Moved/Red.material.meta");
+			REQUIRE(moved != nullptr);
+			CHECK(moved->Method == "asset.move");
+
+			editor.SetWriteAttribution(WriteAttribution{ .Method = "edit.undo", .RequestId = VariantValue(Json(8)), .Client = "test", .TranscriptLine = 10 });
+			REQUIRE(editor.GetHistory().Undo(editor).has_value());
+			editor.SetWriteAttribution(std::nullopt);
+			CHECK(ProvenanceRecorder::ToText(editor.GetProvenance()->GetEntries()) == recordBefore);
+			CHECK(FileSystem::ReadText(recordFile).value_or("") == recordBefore);
 		}
 	}
 

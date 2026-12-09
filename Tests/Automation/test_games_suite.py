@@ -1762,7 +1762,8 @@ class SuiteTests(unittest.TestCase):
                 contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
             self.assertEqual(PreCommit.main(["--json"]), 0)
         tests = next(arguments for name, _, arguments in calls if name == "tests")
-        self.assertEqual(tests[:4], ["--suite", "unit,gpu,golden,feature,automation,games", "--config", "Debug"])
+        # The unit suite is a step of its own, in shards (Docs/Decisions/0085-phase-12-setup.md decision 1, item 2).
+        self.assertEqual(tests[:4], ["--suite", "gpu,golden,feature,automation,games", "--config", "Debug"])
 
 
 class GamesSuiteEndToEndTests(AutomationTestCase):
