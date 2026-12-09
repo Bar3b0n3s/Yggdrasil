@@ -57,6 +57,35 @@ namespace Engine {
 			return !status.has_value() && status.error().GetCode() == ErrorCode::PermissionDenied;
 		}
 
+		// Writes `text` to project://Automation/Provenance.json (creating Automation/) in up to `attempts` attempts (1 to
+		// ProvenanceRecorder::SaveAttempts), calling `wait` with SaveRetryWaits[n - 1] after the n-th refused one.
+		static Status WriteProvenance(VirtualFileSystem& vfs, std::string_view text, uint32_t attempts, const ProvenanceRecorder::SaveWait& wait)
+		{
+			ENGINE_ASSERT(attempts >= 1 && attempts <= ProvenanceRecorder::SaveAttempts, "a provenance save makes 1 to {} attempts, not {}",
+				ProvenanceRecorder::SaveAttempts, attempts);
+			ENGINE_TRY_ASSIGN(const VfsPath directory, VfsPath::Create("project", ProvenanceDirectory));
+			ENGINE_TRY_ASSIGN(const VfsPath path, VfsPath::Create("project", ProvenanceRecorder::FilePath));
+			ENGINE_TRY(vfs.CreateDirectories(directory));
+
+			const std::span<const std::byte> bytes = std::as_bytes(std::span(text.data(), text.size()));
+			Status written = vfs.WriteFileAtomic(path, bytes);
+			std::chrono::milliseconds waited{ 0 };
+			for (uint32_t attempt = 1; attempt < attempts && IsRefusal(written); ++attempt)
+			{
+				const std::chrono::milliseconds next = ProvenanceRecorder::SaveRetryWaits[attempt - 1];
+				wait(next);
+				waited += next;
+				written = vfs.WriteFileAtomic(path, bytes);
+			}
+			if (!IsRefusal(written))
+				return written;
+			return std::unexpected(std::move(written).error().WithHint(std::format("'{}' could not be replaced in {} attempt{} over {} ms: another program "
+																				   "holds it open (a script or tool that reads it, an indexer or a scanner), "
+																				   "or it is read-only; let that program finish, or make the file "
+																				   "writable, then try again",
+				path.ToString(), attempts, attempts == 1 ? "" : "s", waited.count())));
+		}
+
 		static Status RejectUnknownMembers(const JsonReader& object, std::span<const std::string_view> keys)
 		{
 			ENGINE_TRY_ASSIGN(const std::vector<std::string> unknown, object.FindUnknownMembers(keys));
@@ -241,22 +270,16 @@ namespace Engine {
 		const std::string text = ToText(m_Entries);
 		if (text.empty())
 			return MakeError(ErrorCode::Validation, "the provenance document cannot be written");
-		ENGINE_TRY_ASSIGN(const VfsPath directory, VfsPath::Create("project", Utils::ProvenanceDirectory));
-		ENGINE_TRY_ASSIGN(const VfsPath path, VfsPath::Create("project", FilePath));
-		ENGINE_TRY(vfs.CreateDirectories(directory));
+		return Utils::WriteProvenance(vfs, text, SaveAttempts, wait);
+	}
 
-		const std::span<const std::byte> bytes = std::as_bytes(std::span(text.data(), text.size()));
-		Status written = vfs.WriteFileAtomic(path, bytes);
-		for (uint32_t attempt = 1; attempt < SaveAttempts && Utils::IsRefusal(written); ++attempt)
-		{
-			wait(SaveRetryWaits[attempt - 1]);
-			written = vfs.WriteFileAtomic(path, bytes);
-		}
-		if (!Utils::IsRefusal(written))
-			return written;
-		return std::unexpected(std::move(written).error().WithHint(std::format("another program held '{}' open through all {} attempts over {} ms (a "
-																			   "script or tool that reads it, an indexer or a scanner): let it finish, then try again",
-			path.ToString(), SaveAttempts, Utils::SaveRetryTotal.count())));
+	Status ProvenanceRecorder::SaveOnce(VirtualFileSystem& vfs) const
+	{
+		const std::string text = ToText(m_Entries);
+		if (text.empty())
+			return MakeError(ErrorCode::Validation, "the provenance document cannot be written");
+		// One attempt never waits.
+		return Utils::WriteProvenance(vfs, text, 1, [](std::chrono::milliseconds /*wait*/) {});
 	}
 
 	const ProvenanceEntry* ProvenanceRecorder::Find(std::string_view path) const
@@ -266,6 +289,22 @@ namespace Engine {
 			return existing.Path < key;
 		});
 		return position != m_Entries.end() && position->Path == path ? &*position : nullptr;
+	}
+
+	bool ProvenanceRecorder::IsAtOrBelow(std::string_view path, std::string_view root)
+	{
+		return path == root || (path.size() > root.size() && path.starts_with(root) && path[root.size()] == '/');
+	}
+
+	std::vector<ProvenanceEntry> ProvenanceRecorder::FindAtOrBelow(std::string_view root) const
+	{
+		std::vector<ProvenanceEntry> found;
+		for (const ProvenanceEntry& entry : m_Entries)
+		{
+			if (IsAtOrBelow(entry.Path, root))
+				found.push_back(entry);
+		}
+		return found;
 	}
 
 	bool ProvenanceRecorder::Remove(std::string_view path)

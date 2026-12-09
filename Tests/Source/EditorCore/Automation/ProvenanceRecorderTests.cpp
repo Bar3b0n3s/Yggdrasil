@@ -233,6 +233,27 @@ namespace Engine {
 			CHECK(replaced.RequestId.IsNull());
 		}
 
+		// The review of the p12s-prov slot, finding 1: the entries a rename taken back puts back are those at its path or below.
+		TEST_CASE("ProvenanceRecorder: FindAtOrBelow finds a path and every path below it, never a sibling that shares its prefix")
+		{
+			ProvenanceRecorder recorder;
+			for (const std::string_view path : { "Assets/Red.material", "Assets/Red.material.meta", "Assets/Red/Deep.material", "Assets/Redder.material" })
+				recorder.Record(path, 1, MakeAttribution("asset.create", Json(1), "engine-mcp", 1));
+			const auto paths = [&recorder](std::string_view root)
+			{
+				std::vector<std::string> found;
+				for (const ProvenanceEntry& entry : recorder.FindAtOrBelow(root))
+					found.push_back(entry.Path);
+				return found;
+			};
+			CHECK(paths("Assets/Red.material") == std::vector<std::string>{ "Assets/Red.material" });
+			CHECK(paths("Assets/Red") == std::vector<std::string>{ "Assets/Red/Deep.material" });
+			CHECK(paths("Assets").size() == 4);
+			CHECK(paths("Assets/Blue.material").empty());
+			CHECK(ProvenanceRecorder::IsAtOrBelow("Assets/Red/Deep.material", "Assets/Red"));
+			CHECK_FALSE(ProvenanceRecorder::IsAtOrBelow("Assets/Redder.material", "Assets/Red"));
+		}
+
 		// Docs/Decisions/0085-phase-12-setup.md decision 1 (a). The stand-in mount refuses the record's file while told to, and
 		// the wait Save calls between its attempts is where a refusal ends, so no outcome depends on timing.
 		TEST_CASE("ProvenanceRecorder: a refused save is retried within its bound, and any other failure fails at once")
@@ -272,6 +293,16 @@ namespace Engine {
 			CHECK(refusing.GetRefusals() == 2 + ProvenanceRecorder::SaveAttempts);
 			CHECK(waits == std::vector<std::chrono::milliseconds>(ProvenanceRecorder::SaveRetryWaits.begin(), ProvenanceRecorder::SaveRetryWaits.end()));
 			CHECK(vfs->ReadText(*file).value_or("") == saved);
+
+			// SaveOnce makes one attempt only, refused or not (the review of the p12s-prov slot, finding 2).
+			const Status once = recorder.SaveOnce(*vfs);
+			REQUIRE_FALSE(once.has_value());
+			CHECK(once.error().GetCode() == ErrorCode::PermissionDenied);
+			CHECK_FALSE(once.error().GetHint().empty());
+			CHECK(refusing.GetRefusals() == 3 + ProvenanceRecorder::SaveAttempts);
+			refusing.SetRefusing(false);
+			REQUIRE(recorder.SaveOnce(*vfs).has_value());
+			CHECK(vfs->ReadText(*file).value_or("") == ProvenanceRecorder::ToText(recorder.GetEntries()));
 
 			// Any other failure, such as a full disk's, is not retried.
 			Scope<VirtualFileSystem> full = MakeProvenanceVfs();

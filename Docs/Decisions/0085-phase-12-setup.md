@@ -152,8 +152,9 @@ Decision 1, item 1, built on `setup/p12s-prov` from main `abfef485`.
 
 **(a) The retry.** `ProvenanceRecorder::Save` (`Editor/Source/EditorCore/Automation/ProvenanceRecorder.{h,cpp}`):
 - **Attempts and wait.** Up to `SaveAttempts` = 5 attempts. After the n-th refused one it waits `SaveRetryWaits[n - 1]`: 50, 100, 200 and 400 ms. That is 750 ms of waiting in all, which a `static_assert` keeps within one second.
-- **What it retries.** Only a write the VFS refused with `PermissionDenied`, which the C runtime reports for the rename that a reader without `FILE_SHARE_DELETE` blocks. Every other error returns at once.
-- **After the last attempt.** It returns the `PermissionDenied`, with a hint naming the file, the attempts and the 750 ms.
+- **What it retries.** Every write the VFS refused with `PermissionDenied`. Only a reader's refusal ends by itself: the C runtime reports with this code the rename that a reader without `FILE_SHARE_DELETE` blocks, but also a read-only file, and on Linux and macOS, where no reader blocks a rename, every `EACCES` and `EPERM`. Every other error returns at once.
+- **After the last attempt.** It returns the `PermissionDenied`, with a hint naming the file, the attempts, the time waited, a reader and a read-only file.
+- **Background saves after a failure** (the review's finding 2). Once a save has failed, the record waits in memory for the next one anyway ((d) below). So the write observer's saves after the asset manager's own writes make one attempt each (`ProvenanceRecorder::SaveOnce`) until one succeeds, and a lasting refusal no longer holds up every `.meta` of a scan or a poll for 750 ms. The write path calls and `CloseProject` keep the retry.
 - **The wait.** `Save(vfs)` sleeps between attempts (`std::this_thread::sleep_for`). `Save(vfs, wait)` calls `wait` instead: it is the tests' hook, where a refusal ends, so no passing outcome depends on timing.
 
 **(b) One step.** `EditorContext.cpp`'s `Utils::ProvenanceStep` replaces `ProvenanceErrorScope`:
@@ -176,8 +177,19 @@ Decision 1, item 1, built on `setup/p12s-prov` from main `abfef485`.
 - **When the undo fails too**, the change stays and so do its entries, in memory, for the next save; the call returns both failures.
 - **A write's undo and the backup.** Writing the previous bytes back leaves the mount's `<file>.bak` holding the abandoned bytes, as any undo does. The audit leaves `*.bak` out.
 
-**(c) Multi-file commands.** `ApplyAssetFileMoves`, `RevertAssetFileMoves` and `AssetEditCommand` are unchanged: a failed call now changed nothing, so their loops are right. `AssetFileMoves.h` says so. "AssetDeleteCommand: a delete whose provenance cannot be saved leaves the asset and its .meta in place and nothing on the undo stack" proves it.
-- **The limit.** When the record cannot be saved for a later step and also not for the rollback of an earlier one (the reader outlasts both retries), the earlier steps stay applied, each with its record saved, and `ApplyAssetFileMoves` logs it. The record then names the files as they are. `Docs/Backlog.md` §6 lists it.
+**(c) Multi-file commands.** A failed call now changes nothing, so the loops of `ApplyAssetFileMoves`, `RevertAssetFileMoves` and `AssetEditCommand` are right for the step that fails. "AssetDeleteCommand: a delete whose provenance cannot be saved leaves the asset and its .meta in place and nothing on the undo stack" proves it for the first step.
+- **The earlier steps** (the review's finding 1). The rollback moves the earlier steps back, and their entries did not come back with them:
+  - a move into `Library/Trash/` forgets a file's entry, since the trash is not a recorded path, and the move back from the trash carried nothing, so a failed `asset.delete` left its source without an entry (`entry-missing`);
+  - an `asset.move` rolled back re-recorded its files with the failed request's attribution;
+  - undoing an `asset.delete` had the same gap, already at `abfef485` (the review's out-of-scope follow-up).
+- **The fix: a rename taken back puts the entries back.**
+  - `ApplyAssetFileMoves` keeps the entries at or below every move's `From` before the first move, as recorded, attribution included (`AppliedAssetFileMoves::Entries`).
+  - Its rollback, and `RevertAssetFileMoves` for `Undo`, move each file with `EditorContext::MoveProjectFileRestoring`. That is `MoveProjectFile`, but the record's entries at the destination become exactly the kept ones, in the same step: one save, and the same undo when that save fails.
+  - `AssetDeleteCommand` and `AssetMoveCommand` keep the entries for `Undo`. `Redo` takes them again, and its move into the trash forgets them again.
+  - When an `Undo` fails, the renames it already took back are applied again with the entries their files had at `To` before the `Undo`.
+  - `AssetEditCommand` needs nothing: its writes record the bytes they write.
+- **So** a failed `asset.delete` or `asset.move` leaves the files and the record as they were, in memory and on disk, and an undone one leaves the record as it was before the command.
+- **The limit.** When the record cannot be saved for a later step and also not for the rename that takes an earlier step back (the reader outlasts both retries), that rename undoes itself, so the earlier step stays applied, with its record saved, and `ApplyAssetFileMoves` logs it. The record then names the files as they are. `Docs/Backlog.md` §6 lists it.
 
 **(d) The asset manager's own writes. Confirmed, with one gap closed.**
 - **Why they cannot be lost:**
@@ -191,10 +203,10 @@ Decision 1, item 1, built on `setup/p12s-prov` from main `abfef485`.
   - `CloseProject` saves such a record once more before it unmounts `project://`, and logs an error when that save fails too.
   - "EditorContext: the asset manager's writes whose provenance could not be saved are saved by the next save, at the latest as the project closes" covers the whole sequence.
 
-**(e) Other platforms.** The editor tests refuse the record's file with `Io`, which is never retried, so they prove (b) and (c) on every platform. Only the real reader needs Windows: the probe and the Windows-only cases.
+**(e) Other platforms.** No reader blocks a rename on Linux and macOS, so a reader never triggers the retry there. An `EACCES` or `EPERM` does, and it lasts through every attempt. The editor tests refuse the record's file with `Io`, which is never retried, so they prove (b) and (c) on every platform. Only the real reader needs Windows: the probe and the Windows-only cases.
 
 **How a test holds the record open.**
-- **The stand-in.** `Tests/Source/Support/RefusingFileMount.{h,cpp}` wraps a mount and, while told to, fails every write of one file with a chosen code before the wrapped mount sees it, counting the refusals. The editor's `project://` mount is swapped as a dry run swaps it.
+- **The stand-in.** `Tests/Source/Support/RefusingFileMount.{h,cpp}` wraps a mount and, while told to, fails every write of one file with a chosen code before the wrapped mount sees it, counting the refusals. A window lets a chosen number of writes through, refuses the next ones, then lets every later one through: the record's refusal at a delete's second move. The editor's `project://` mount is swapped as a dry run swaps it.
 - **The real reader.** `Test::OpenForReadingWithoutSharingDeletion` (`PlatformProbes.cpp`) opens a file with `FILE_SHARE_READ | FILE_SHARE_WRITE`, the sharing of Python's `open()`. "ProvenanceRecorder: a save refused for a moment by a reader is retried and succeeds" holds the record with it and releases it in the wait hook.
 - **The Python case.** `test_asset.py`'s `test_asset_delete_while_another_process_reads_the_provenance_changes_nothing` holds the record with `open()` for the whole `asset.delete`, so the outcome is a failure whatever the timing. On Linux and macOS, where no reader blocks a rename, the same case checks that the delete goes through (automation tests never skip).
 
@@ -205,8 +217,13 @@ Decision 1, item 1, built on `setup/p12s-prov` from main `abfef485`.
   - "ProvenanceRecorder: Restore puts an entry back as it was, in path order";
   - the (d) case above.
 - Without the fix, the four editor cases failed (14 failed assertions; `bin/Reviews/P12/scratch/p12s-prov/regression-before-fix.log`). The recorder cases need the new API, so they cannot build without it.
+- **The review's fixes.** Four more cases. Each failed when run alone without its fix (`bin/Reviews/P12/scratch/p12s-prov/review-regressions-before-fix.log`):
+  - "AssetDeleteCommand: a delete whose provenance cannot be saved at its second move restores the first file with its entry": the record in memory and on disk, and a check with the audit's rules, against the state before;
+  - "AssetDeleteCommand: undoing a delete gives its files their provenance entries back as recorded", with a redo and a second undo;
+  - "AssetMoveCommand: undoing a move gives its files their provenance entries back as recorded";
+  - "EditorContext: once a save has failed, the asset manager's background saves make one attempt each until one succeeds".
 
-**Documents.** Architecture §13.4 "Provenance" states the rule. `Docs/Backlog.md` §6 lists the limit of (c). The `game-debugging` skill's `error-codes.md` tells an agent what the `Io` that names `Provenance.json` means: nothing was written, so the call can be repeated once the other program is done.
+**Documents.** Architecture §13.4 "Provenance" states the rule. `Docs/Backlog.md` §6 lists the limit of (c). The `game-debugging` skill's `error-codes.md` tells an agent what the `Io` that names `Provenance.json` means: the call changed nothing, an asset command took its moves back with their entries, and the call can be repeated once the other program is done.
 
 ## Before phase 12 forks
 

@@ -50,14 +50,17 @@ namespace Engine {
 
 	Status AssetDeleteCommand::Execute(EditorContext& context)
 	{
-		ENGINE_TRY_ASSIGN(m_CreatedDirectories, Utils::ApplyAssetFileMoves(context, m_Moves, m_Label));
+		ENGINE_TRY_ASSIGN(Utils::AppliedAssetFileMoves applied, Utils::ApplyAssetFileMoves(context, m_Moves, m_Label));
+		m_CreatedDirectories = std::move(applied.CreatedDirectories);
+		m_Entries = std::move(applied.Entries);
 		return {};
 	}
 
 	Status AssetDeleteCommand::Undo(EditorContext& context)
 	{
-		ENGINE_TRY(Utils::RevertAssetFileMoves(context, m_Moves, m_CreatedDirectories, m_Label));
+		ENGINE_TRY(Utils::RevertAssetFileMoves(context, m_Moves, m_CreatedDirectories, m_Entries, m_Label));
 		m_CreatedDirectories.clear();
+		m_Entries.clear();
 		return {};
 	}
 
@@ -68,6 +71,8 @@ namespace Engine {
 			size += sizeof(AssetFileMove) + move.From.ToString().size() + move.To.ToString().size();
 		for (const VfsPath& directory : m_CreatedDirectories)
 			size += sizeof(VfsPath) + directory.ToString().size();
+		for (const ProvenanceEntry& entry : m_Entries)
+			size += sizeof(ProvenanceEntry) + entry.Path.size() + entry.Method.size() + entry.Client.size();
 		return size;
 	}
 

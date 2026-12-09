@@ -5,8 +5,8 @@
 #include "Engine/Core/Result.h"
 #include "Engine/Core/VirtualFileSystem.h"
 
-#include <atomic>
 #include <cstdint>
+#include <mutex>
 #include <span>
 #include <string>
 #include <string_view>
@@ -22,18 +22,24 @@ namespace Engine {
 	namespace Test {
 
 		// A mount around another that, while it refuses, fails every write of one file (WriteFileAtomic and WriteNewFile) with
-		// one error code before the wrapped mount sees it, and counts those refusals. Every other call, and the file's writes
-		// while it does not refuse, go to the wrapped mount unchanged. Thread-safe, like every mount.
+		// one error code before the wrapped mount sees it, and counts those refusals. It can also refuse a window of the
+		// file's writes: let some through, refuse some, then let every later one through (RefuseWindow). Every other call, and
+		// the file's writes while it does not refuse, go to the wrapped mount unchanged. Thread-safe, like every mount.
 		class RefusingFileMount final : public IMount
 		{
 		public:
 			// Wraps `inner` and refuses the writes of `path` (mount-relative, '/' separators) with `code`; it starts refusing.
 			RefusingFileMount(Scope<IMount> inner, std::string path, ErrorCode code);
 
-			// Starts or stops refusing the file's writes.
-			void SetRefusing(bool refusing) { m_Refusing = refusing; }
+			// Starts refusing every write of the file, or stops refusing (ending a window too).
+			void SetRefusing(bool refusing);
+			// Lets the file's next `passes` writes through, refuses the `refusals` writes after them, then lets every later one
+			// through: a refusal that starts at a chosen write and ends by itself.
+			void RefuseWindow(uint32_t passes, uint32_t refusals);
+			// The code of the refusals from now on.
+			void SetCode(ErrorCode code);
 			// The number of the file's writes refused so far.
-			[[nodiscard]] uint32_t GetRefusals() const { return m_Refusals; }
+			[[nodiscard]] uint32_t GetRefusals() const;
 
 			[[nodiscard]] Result<Buffer> ReadFile(const VfsPath& path) const override { return m_Inner->ReadFile(path); }
 			[[nodiscard]] Result<Scope<IFileStream>> Open(const VfsPath& path) const override { return m_Inner->Open(path); }
@@ -52,9 +58,13 @@ namespace Engine {
 		private:
 			Scope<IMount> m_Inner;
 			std::string m_Path;
+			mutable std::mutex m_Mutex; // guards the members below
 			ErrorCode m_Code = ErrorCode::Io;
-			std::atomic<bool> m_Refusing = true;
-			std::atomic<uint32_t> m_Refusals = 0;
+			bool m_Refusing = true;
+			bool m_InWindow = false;     // RefuseWindow's counts apply
+			uint32_t m_PassesLeft = 0;   // the window's writes still let through before it refuses
+			uint32_t m_RefusalsLeft = 0; // the window's refusals still to come
+			uint32_t m_Refusals = 0;
 		};
 
 		// Puts a RefusingFileMount (refusing at once) around the mount of `scheme` in `vfs` and returns it. `vfs` owns it

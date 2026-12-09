@@ -74,8 +74,9 @@ namespace Engine {
 		// decision 1 (a)). On Windows another process that holds the file open without sharing deletion (Python's open(), an
 		// indexer, a scanner) makes the rename that replaces it fail (Engine/Platform/PublishedFile.h); such a reader holds
 		// it for a moment. So Save makes up to SaveAttempts attempts and waits SaveRetryWaits[n - 1] after the n-th refused
-		// one: 750 ms of waiting in all, which bounds a failure only; a save that succeeds never depends on it. Any other
-		// error fails at once. On Linux and macOS no reader blocks a rename, so the retry never triggers there.
+		// one: 750 ms of waiting in all, which bounds a failure only; a save that succeeds never depends on it. Any
+		// PermissionDenied is retried, but only a reader's refusal ends by itself: a read-only file keeps refusing, and so
+		// does an EACCES or EPERM on Linux and macOS, where no reader blocks a rename. Any other error fails at once.
 		static constexpr uint32_t SaveAttempts = 5;
 		static constexpr std::array<std::chrono::milliseconds, SaveAttempts - 1> SaveRetryWaits = { std::chrono::milliseconds(50),
 			std::chrono::milliseconds(100), std::chrono::milliseconds(200), std::chrono::milliseconds(400) };
@@ -103,6 +104,9 @@ namespace Engine {
 		// path's previous entry.
 		void Record(std::string_view path, uint64_t hash, const WriteAttribution& attribution);
 
+		// Whether the project-relative `path` is `root` or a path below it.
+		[[nodiscard]] static bool IsAtOrBelow(std::string_view path, std::string_view root);
+
 		// Forgets the entry of `path` (project-relative), when there is one: the editor moved or removed the file
 		// (EditorContext::MoveProjectFile, RemoveProjectFile), so no entry names a file that no longer exists (§13.12 rule 3).
 		// Returns whether an entry was removed.
@@ -120,10 +124,17 @@ namespace Engine {
 		// Save, calling `wait` (not empty, asserted) between two attempts instead of sleeping.
 		[[nodiscard]] Status Save(VirtualFileSystem& vfs, const SaveWait& wait) const;
 
+		// Save with one attempt and no retry: EditorContext's saves after the asset manager's own writes once a save has
+		// already failed, whose entries wait in memory for the next save anyway, so a refusal that lasts never holds up each
+		// of them (decision 1 (d)). Errors: as Save's.
+		[[nodiscard]] Status SaveOnce(VirtualFileSystem& vfs) const;
+
 		// Every entry, sorted by Path.
 		[[nodiscard]] std::span<const ProvenanceEntry> GetEntries() const { return m_Entries; }
 		// The entry of `path`, or nullptr.
 		[[nodiscard]] const ProvenanceEntry* Find(std::string_view path) const;
+		// The entries at `root` or below it (a file's path, or a folder's), in path order.
+		[[nodiscard]] std::vector<ProvenanceEntry> FindAtOrBelow(std::string_view root) const;
 	private:
 		std::vector<ProvenanceEntry> m_Entries;
 	};

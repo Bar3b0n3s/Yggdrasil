@@ -1554,6 +1554,52 @@ namespace Engine {
 			CHECK(recordedOnDisk("Assets/Late.material.meta"));
 		}
 
+		// The review of ADR 0085's p12s-prov slot, finding 2: once a save has failed, the record waits in memory for the next
+		// save anyway (decision 1 (d)), so the asset manager's next background saves make one attempt each, without the
+		// bounded retry, until one succeeds. The first refusal is Io, which nothing retries; the later ones are
+		// PermissionDenied, which a first save would retry.
+		TEST_CASE("EditorContext: once a save has failed, the asset manager's background saves make one attempt each until one succeeds")
+		{
+			Test::EditorTestFixture fixture("ManagerSaveOnce");
+			fixture.CreateAndOpenProject();
+			EditorContext& editor = fixture.GetEditor();
+			const std::string material = R"({"Format": "Material", "Version": 1})";
+			const std::filesystem::path recordFile = fixture.GetProjectRoot() / ProvenanceRecorder::FilePath;
+			Test::RefusingFileMount& mount = Test::InstallRefusingFileMount(editor.GetVfs(), "project", std::string(ProvenanceRecorder::FilePath), ErrorCode::Io);
+			mount.SetRefusing(false);
+			const auto writeExternally = [&editor, &material](std::string_view path)
+			{
+				REQUIRE(editor.GetVfs().WriteFileAtomic(MakeEditorPath(std::format("project://{}", path)), AsEditorBytes(material)).has_value());
+			};
+
+			writeExternally("Assets/First.material");
+			mount.SetRefusing(true);
+			{
+				const Test::ExpectLog refused(LogLevel::Error, "provenance could not be saved");
+				REQUIRE(editor.GetAssets().Refresh().has_value());
+			}
+			CHECK(mount.GetRefusals() == 1);
+
+			// Two .meta files, two saves: one refused attempt each.
+			mount.SetCode(ErrorCode::PermissionDenied);
+			writeExternally("Assets/Second.material");
+			writeExternally("Assets/Third.material");
+			{
+				const Test::ExpectLog refused(LogLevel::Error, "provenance could not be saved");
+				REQUIRE(editor.GetAssets().Refresh().has_value());
+			}
+			CHECK(mount.GetRefusals() == 3);
+
+			// The next save that succeeds writes every entry that waited.
+			mount.SetRefusing(false);
+			writeExternally("Assets/Fourth.material");
+			REQUIRE(editor.GetAssets().Refresh().has_value());
+			const std::string onDisk = FileSystem::ReadText(recordFile).value_or("");
+			CHECK(onDisk == ProvenanceRecorder::ToText(editor.GetProvenance()->GetEntries()));
+			for (const std::string_view name : { "First", "Second", "Third", "Fourth" })
+				CHECK(onDisk.contains(std::format("\"Path\": \"Assets/{}.material.meta\"", name)));
+		}
+
 		TEST_CASE("EditorContext: moving a folder re-records every file in it and removing a full folder is refused")
 		{
 			Test::EditorTestFixture fixture("EditorMoveFolder");

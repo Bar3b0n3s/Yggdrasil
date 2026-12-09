@@ -6,9 +6,12 @@
 #include "EditorCore/EditorContext.h"
 #include "Engine/AssetPipeline/EditorAssetManager.h"
 #include "Engine/Core/FileSystem.h"
+#include "Engine/Core/Hash.h"
 #include "Engine/Core/VirtualFileSystem.h"
 #include "Support/EditorTestFixture.h"
 #include "Support/RefusingFileMount.h"
+
+#include <nlohmann/json.hpp>
 
 #include <algorithm>
 #include <filesystem>
@@ -43,6 +46,52 @@ namespace Engine {
 			}
 			std::ranges::sort(paths);
 			return paths;
+		}
+
+		// The audit's rules on the record in memory (Scripts/Lib/provenance.py: entry-missing, the hash, entry-dangling) for the
+		// files below Assets/, the mount's .bak copies left out as the audit leaves them out: one line per problem, sorted.
+		std::vector<std::string> AuditAssets(EditorContext& editor)
+		{
+			const ProvenanceRecorder* provenance = editor.GetProvenance();
+			REQUIRE(provenance != nullptr);
+			std::vector<std::string> problems;
+			Result<std::vector<VfsEntry>> files = editor.GetVfs().List(MakeProjectPath("Assets"), true);
+			REQUIRE_MESSAGE(files.has_value(), files.error().ToString());
+			for (const VfsEntry& file : *files)
+			{
+				const std::string path(file.Path.GetPath());
+				if (file.Info.IsDirectory || path.ends_with(".bak"))
+					continue;
+				const ProvenanceEntry* entry = provenance->Find(path);
+				Result<Buffer> bytes = editor.GetVfs().ReadFile(file.Path);
+				REQUIRE(bytes.has_value());
+				if (entry == nullptr)
+					problems.push_back("entry-missing " + path);
+				else if (entry->Hash != XXH64(*bytes))
+					problems.push_back("hash " + path);
+			}
+			for (const ProvenanceEntry& entry : provenance->GetEntries())
+			{
+				if (entry.Path.starts_with("Assets/") && !editor.GetVfs().Exists(MakeProjectPath(entry.Path)))
+					problems.push_back("entry-dangling " + entry.Path);
+			}
+			std::ranges::sort(problems);
+			return problems;
+		}
+
+		// A material written as asset.create writes one (request 3, transcript line 5) and registered with its .meta by a
+		// refresh attributed to project.refreshAssets (request 4, transcript line 6): its handle.
+		AssetHandle WriteRecordedMaterial(EditorContext& editor)
+		{
+			editor.SetWriteAttribution(WriteAttribution{ .Method = "asset.create", .RequestId = VariantValue(Json(3)), .Client = "test", .TranscriptLine = 5 });
+			REQUIRE(editor.WriteProjectFile(MakeProjectPath("Assets/Red.material"), AsBytes(std::string_view(R"({"Format": "Material", "Version": 1})"))).has_value());
+			editor.SetWriteAttribution(WriteAttribution{ .Method = "project.refreshAssets", .RequestId = VariantValue(Json(4)), .Client = "test", .TranscriptLine = 6 });
+			REQUIRE(editor.GetAssets().Refresh().has_value());
+			editor.SetWriteAttribution(std::nullopt);
+			const AssetHandle handle = editor.GetAssets().Resolve("Assets/Red.material").value_or(AssetHandle());
+			REQUIRE(handle.IsValid());
+			REQUIRE(editor.GetProvenance()->Find("Assets/Red.material.meta") != nullptr);
+			return handle;
 		}
 
 	}
@@ -138,6 +187,77 @@ namespace Engine {
 			CHECK(editor.GetProvenance()->Find("Assets/Red.material.meta") == nullptr);
 			CHECK(FileSystem::ReadText(recordFile).value_or("") == ProvenanceRecorder::ToText(editor.GetProvenance()->GetEntries()));
 			CHECK(editor.GetHistory().CanUndo());
+		}
+
+		// The review of ADR 0085's p12s-prov slot, finding 1: the first move (the source) is recorded, the second (its .meta)
+		// cannot be; the rollback brings the source back from the trash, where the record had forgotten it, so its entry must
+		// come back with it, as recorded. The stand-in refuses exactly one save, with Io, which is never retried.
+		TEST_CASE("AssetDeleteCommand: a delete whose provenance cannot be saved at its second move restores the first file with its entry")
+		{
+			Test::EditorTestFixture fixture("AssetDeleteSecondMove");
+			fixture.CreateAndOpenProject();
+			EditorContext& editor = fixture.GetEditor();
+			const AssetHandle handle = WriteRecordedMaterial(editor);
+			const std::vector<std::string> before = ListTrashTree(editor);
+			const std::filesystem::path recordFile = fixture.GetProjectRoot() / ProvenanceRecorder::FilePath;
+			const std::string recordInMemory = ProvenanceRecorder::ToText(editor.GetProvenance()->GetEntries());
+			REQUIRE(FileSystem::ReadText(recordFile).value_or("") == recordInMemory);
+			REQUIRE(AuditAssets(editor).empty());
+
+			Test::RefusingFileMount& mount = Test::InstallRefusingFileMount(editor.GetVfs(), "project", std::string(ProvenanceRecorder::FilePath), ErrorCode::Io);
+			mount.RefuseWindow(1, 1);
+			Result<Scope<AssetDeleteCommand>> command = AssetDeleteCommand::Create(editor, handle);
+			REQUIRE_MESSAGE(command.has_value(), command.error().ToString());
+			REQUIRE((*command)->GetMoves().size() == 2);
+			REQUIRE((*command)->GetMoves()[0].From == MakeProjectPath("Assets/Red.material"));
+			editor.SetWriteAttribution(WriteAttribution{ .Method = "asset.delete", .RequestId = VariantValue(Json(7)), .Client = "test", .TranscriptLine = 9 });
+			const Result<uint64_t> deleted = editor.Execute(std::move(*command));
+			editor.SetWriteAttribution(std::nullopt);
+			REQUIRE_FALSE(deleted.has_value());
+			CHECK(deleted.error().GetCode() == ErrorCode::Io);
+			CHECK(mount.GetRefusals() == 1);
+			CHECK(ListTrashTree(editor) == before);
+			CHECK(editor.GetAssets().Resolve("Assets/Red.material") == handle);
+			CHECK_FALSE(editor.GetHistory().CanUndo());
+			CHECK(ProvenanceRecorder::ToText(editor.GetProvenance()->GetEntries()) == recordInMemory);
+			CHECK(FileSystem::ReadText(recordFile).value_or("") == recordInMemory);
+			CHECK(AuditAssets(editor).empty());
+		}
+
+		// The review of ADR 0085's p12s-prov slot, its out-of-scope follow-up: undoing a delete brings the files back from the
+		// trash, where the record forgot them, so their entries come back as they were recorded (not as the undo's); redo
+		// forgets them again.
+		TEST_CASE("AssetDeleteCommand: undoing a delete gives its files their provenance entries back as recorded")
+		{
+			Test::EditorTestFixture fixture("AssetDeleteUndoRecord");
+			fixture.CreateAndOpenProject();
+			EditorContext& editor = fixture.GetEditor();
+			const AssetHandle handle = WriteRecordedMaterial(editor);
+			const std::filesystem::path recordFile = fixture.GetProjectRoot() / ProvenanceRecorder::FilePath;
+			const std::string recordBefore = ProvenanceRecorder::ToText(editor.GetProvenance()->GetEntries());
+
+			editor.SetWriteAttribution(WriteAttribution{ .Method = "asset.delete", .RequestId = VariantValue(Json(7)), .Client = "test", .TranscriptLine = 9 });
+			Result<Scope<AssetDeleteCommand>> command = AssetDeleteCommand::Create(editor, handle);
+			REQUIRE_MESSAGE(command.has_value(), command.error().ToString());
+			REQUIRE(editor.Execute(std::move(*command)).has_value());
+			const std::string recordDeleted = ProvenanceRecorder::ToText(editor.GetProvenance()->GetEntries());
+			CHECK(editor.GetProvenance()->Find("Assets/Red.material") == nullptr);
+			CHECK(editor.GetProvenance()->Find("Assets/Red.material.meta") == nullptr);
+
+			editor.SetWriteAttribution(WriteAttribution{ .Method = "edit.undo", .RequestId = VariantValue(Json(8)), .Client = "test", .TranscriptLine = 10 });
+			REQUIRE(editor.GetHistory().Undo(editor).has_value());
+			CHECK(ProvenanceRecorder::ToText(editor.GetProvenance()->GetEntries()) == recordBefore);
+			CHECK(FileSystem::ReadText(recordFile).value_or("") == recordBefore);
+			CHECK(AuditAssets(editor).empty());
+
+			editor.SetWriteAttribution(WriteAttribution{ .Method = "edit.redo", .RequestId = VariantValue(Json(9)), .Client = "test", .TranscriptLine = 11 });
+			REQUIRE(editor.GetHistory().Redo(editor).has_value());
+			CHECK(ProvenanceRecorder::ToText(editor.GetProvenance()->GetEntries()) == recordDeleted);
+			CHECK(AuditAssets(editor).empty());
+			REQUIRE(editor.GetHistory().Undo(editor).has_value());
+			editor.SetWriteAttribution(std::nullopt);
+			CHECK(ProvenanceRecorder::ToText(editor.GetProvenance()->GetEntries()) == recordBefore);
+			CHECK(FileSystem::ReadText(recordFile).value_or("") == recordBefore);
 		}
 	}
 

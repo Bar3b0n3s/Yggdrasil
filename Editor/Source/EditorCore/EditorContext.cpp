@@ -80,19 +80,13 @@ namespace Engine {
 				ENGINE_WARN("Could not unmount {}://: {}", scheme, removed.error().ToString());
 		}
 
-		// True when the project-relative `entryPath` is `path` or a path below it.
-		static bool IsAtOrBelow(std::string_view entryPath, std::string_view path)
-		{
-			return entryPath == path || (entryPath.size() > path.size() && entryPath.starts_with(path) && entryPath[path.size()] == '/');
-		}
-
 		// The project-relative paths of the provenance entries at `path` or below it, in entry order.
 		static std::vector<std::string> FindProvenanceEntries(const ProvenanceRecorder& provenance, std::string_view path)
 		{
 			std::vector<std::string> found;
 			for (const ProvenanceEntry& entry : provenance.GetEntries())
 			{
-				if (IsAtOrBelow(entry.Path, path))
+				if (ProvenanceRecorder::IsAtOrBelow(entry.Path, path))
 					found.push_back(entry.Path);
 			}
 			return found;
@@ -139,23 +133,19 @@ namespace Engine {
 			// (project-relative) are what the call's own change touches, each a file or a folder with everything below it:
 			// their entries are kept now, so Commit can put them back.
 			ProvenanceStep(ProvenanceRecorder* provenance, bool& deferring, bool& changed, bool& unsaved, std::initializer_list<std::string_view> paths)
-				: m_Deferring(&deferring), m_Changed(&changed), m_Unsaved(&unsaved), m_IsOutermost(!deferring)
+				: m_Deferring(&deferring), m_Changed(&changed), m_Unsaved(&unsaved), m_IsOutermost(!deferring), m_Provenance(provenance)
 			{
 				if (!m_IsOutermost)
 					return;
 				*m_Deferring = true;
 				*m_Changed = false;
-				m_Provenance = provenance;
 				if (m_Provenance == nullptr)
 					return;
 				for (const std::string_view path : paths)
 				{
 					m_Paths.emplace_back(path);
-					for (const ProvenanceEntry& entry : m_Provenance->GetEntries())
-					{
-						if (IsAtOrBelow(entry.Path, path))
-							m_Kept.push_back(entry);
-					}
+					std::vector<ProvenanceEntry> kept = m_Provenance->FindAtOrBelow(path);
+					m_Kept.insert(m_Kept.end(), std::make_move_iterator(kept.begin()), std::make_move_iterator(kept.end()));
 				}
 			}
 
@@ -167,6 +157,25 @@ namespace Engine {
 
 			ProvenanceStep(const ProvenanceStep&) = delete;
 			ProvenanceStep& operator=(const ProvenanceStep&) = delete;
+
+			// Makes the entries at or below `path` exactly `entries` (each at or below it, asserted), as the call's change
+			// leaves them, which Commit saves with the rest (MoveProjectFileRestoring); nothing when nothing is recorded.
+			void Replace(std::string_view path, std::span<const ProvenanceEntry> entries)
+			{
+				if (m_Provenance == nullptr)
+					return;
+				bool changed = false;
+				for (const std::string& entry : FindProvenanceEntries(*m_Provenance, path))
+					changed = m_Provenance->Remove(entry) || changed;
+				for (const ProvenanceEntry& entry : entries)
+				{
+					ENGINE_ASSERT(ProvenanceRecorder::IsAtOrBelow(entry.Path, path), "the entry of '{}' is not at or below '{}'", entry.Path, path);
+					m_Provenance->Restore(entry);
+					changed = true;
+				}
+				if (changed)
+					*m_Changed = true;
+			}
 
 			// Saves the record when a write of the step changed it (outermost step only). When the save fails, `undo` reverses
 			// the call's own change, described by `change` ("moving 'a' to 'b'"); once it has, the entries of the step's paths
@@ -204,9 +213,9 @@ namespace Engine {
 			bool* m_Changed = nullptr;
 			bool* m_Unsaved = nullptr;
 			bool m_IsOutermost = false;
-			ProvenanceRecorder* m_Provenance = nullptr;
-			std::vector<std::string> m_Paths{};    // the paths the call's own change touches
-			std::vector<ProvenanceEntry> m_Kept{}; // their entries when the step began
+			ProvenanceRecorder* m_Provenance = nullptr; // also for a nested step, whose Replace the outer one saves
+			std::vector<std::string> m_Paths{};         // the paths the call's own change touches
+			std::vector<ProvenanceEntry> m_Kept{};      // their entries when the step began
 		};
 
 		// The files at or below `path` (a file is itself, a directory every file below it), sorted; empty when it does not
@@ -802,8 +811,9 @@ namespace Engine {
 			}
 			// The asset manager's own writes outside those members (an import's publication, a scan's .meta files): the record
 			// keeps the change, so the next save that succeeds writes it, CloseProject's at the latest
-			// (Docs/Decisions/0085-phase-12-setup.md decision 1 (d)).
-			Status saved = m_Provenance->Save(vfs);
+			// (Docs/Decisions/0085-phase-12-setup.md decision 1 (d)). Once a save has failed, these saves make one attempt
+			// each, so a refusal that lasts does not hold up every write of a scan or a poll.
+			Status saved = m_ProvenanceSave.Unsaved ? m_Provenance->SaveOnce(vfs) : m_Provenance->Save(vfs);
 			m_ProvenanceSave.Unsaved = !saved.has_value();
 			if (saved)
 				return;
@@ -908,6 +918,16 @@ namespace Engine {
 
 	Status EditorContext::MoveProjectFile(const VfsPath& from, const VfsPath& to)
 	{
+		return MoveProjectFileWithEntries(from, to, std::nullopt);
+	}
+
+	Status EditorContext::MoveProjectFileRestoring(const VfsPath& from, const VfsPath& to, std::span<const ProvenanceEntry> entries)
+	{
+		return MoveProjectFileWithEntries(from, to, entries);
+	}
+
+	Status EditorContext::MoveProjectFileWithEntries(const VfsPath& from, const VfsPath& to, std::optional<std::span<const ProvenanceEntry>> entries)
+	{
 		ENGINE_ASSERT(to.GetScheme() == Utils::ProjectScheme, "EditorContext::MoveProjectFile moves to project:// paths, not '{}'", to.ToString());
 		ENGINE_TRY(CheckProjectWrite(from, "move"));
 		VirtualFileSystem& vfs = GetVfs();
@@ -917,6 +937,8 @@ namespace Engine {
 		Utils::ProvenanceStep step(Utils::GetRecordingProvenance(m_Provenance, IsDryRun()), m_ProvenanceSave.Deferring, m_ProvenanceSave.Changed, m_ProvenanceSave.Unsaved,
 			{ from.GetPath(), to.GetPath() });
 		ENGINE_TRY(Utils::ToEditorFileStatus(writer.Move(from, to)));
+		if (entries.has_value())
+			step.Replace(to.GetPath(), *entries);
 		return step.Commit(vfs, std::format("moving '{}' to '{}'", from.ToString(), to.ToString()), [&writer, &from, &to, &made]() -> Status
 		{
 			ENGINE_TRY(writer.Move(to, from));
@@ -1830,7 +1852,8 @@ namespace Engine {
 		{
 			if (Status saved = m_Provenance->Save(vfs); !saved)
 			{
-				ENGINE_ERROR("The project's provenance could not be saved as the project closed, so '{}' lacks its latest writes: {}", ProvenanceRecorder::FilePath,
+				ENGINE_ERROR("The project's provenance could not be saved as the project closed, so '{}' may lack writes made since its last successful save: {}",
+					ProvenanceRecorder::FilePath,
 					Utils::ToEditorFileError(std::move(saved).error()).ToString());
 			}
 		}

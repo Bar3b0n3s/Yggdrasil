@@ -24,10 +24,56 @@ namespace Engine {
 			return m_Inner->WriteNewFile(path, data);
 		}
 
+		void RefusingFileMount::SetRefusing(bool refusing)
+		{
+			std::scoped_lock lock(m_Mutex);
+			m_Refusing = refusing;
+			m_InWindow = false;
+		}
+
+		void RefusingFileMount::RefuseWindow(uint32_t passes, uint32_t refusals)
+		{
+			std::scoped_lock lock(m_Mutex);
+			m_Refusing = true;
+			m_InWindow = true;
+			m_PassesLeft = passes;
+			m_RefusalsLeft = refusals;
+		}
+
+		void RefusingFileMount::SetCode(ErrorCode code)
+		{
+			std::scoped_lock lock(m_Mutex);
+			m_Code = code;
+		}
+
+		uint32_t RefusingFileMount::GetRefusals() const
+		{
+			std::scoped_lock lock(m_Mutex);
+			return m_Refusals;
+		}
+
 		Status RefusingFileMount::Refuse(const VfsPath& path)
 		{
-			if (!m_Refusing || path.GetPath() != m_Path)
+			if (path.GetPath() != m_Path)
 				return {};
+			std::scoped_lock lock(m_Mutex);
+			if (!m_Refusing)
+				return {};
+			if (m_InWindow)
+			{
+				if (m_PassesLeft > 0)
+				{
+					--m_PassesLeft;
+					return {};
+				}
+				if (m_RefusalsLeft == 0)
+				{
+					m_Refusing = false;
+					m_InWindow = false;
+					return {};
+				}
+				--m_RefusalsLeft;
+			}
 			++m_Refusals;
 			return MakeError(m_Code, "cannot replace '{}': refused by the test's stand-in for the operating system", path.ToString());
 		}

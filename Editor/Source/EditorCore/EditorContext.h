@@ -623,15 +623,17 @@ namespace Engine {
 
 		// --- Write attribution and provenance (§13.4) ----------------------------------------------------------------------
 		//
-		// A change of WriteProjectFile, MoveProjectFile or RemoveProjectFile and its provenance are one step
-		// (Docs/Decisions/0085-phase-12-setup.md decision 1): the call saves Automation/Provenance.json once, after its change,
-		// whenever the change altered the record (ProvenanceRecorder::Save retries a write the platform refused for a moment).
-		// When the record still cannot be saved, the call undoes its own change, puts back the entries of the paths it changed
-		// and fails with the save's error (an operating-system access failure converted to Io, as below), so the project's
-		// files and the record, in memory and on disk, are as they were before it. A .meta the asset manager writes during the
-		// call (an import that runs on the main thread, such as a scene's) at another path than the call's own stays, and so
-		// does its entry, which the next save writes, as for the manager's writes outside these calls. When the undo fails as well, the change stays, with its
-		// entries in memory for the next save, and both failures are returned.
+		// A change of WriteProjectFile, MoveProjectFile, MoveProjectFileRestoring or RemoveProjectFile and its provenance are
+		// one step (Docs/Decisions/0085-phase-12-setup.md decision 1): the call saves Automation/Provenance.json once, after
+		// its change, whenever the change altered the record (ProvenanceRecorder::Save retries a write the platform refused
+		// for a moment). When the record still cannot be saved, the call undoes its own change, puts back the entries of the
+		// paths it changed and fails with the save's error (an operating-system access failure converted to Io, as below), so
+		// the project's files and the record, in memory and on disk, are as they were before it. A .meta the asset manager
+		// writes during the call (an import that runs on the main thread, such as a scene's) at another path than the call's
+		// own stays, and so does its entry, which the next save writes, as for the manager's writes outside these calls. When
+		// the undo fails as well, the change stays, with its entries in memory for the next save, and both failures are
+		// returned. Once a save has failed, the saves after the manager's own writes make one attempt each until one succeeds
+		// (ProvenanceRecorder::SaveOnce); these calls and CloseProject keep the retry.
 
 		// Writes `data` to `path` (a project:// path, asserted) atomically and, for the .eproj and Assets/, records provenance
 		// with the current attribution and saves Automation/Provenance.json. A failed save restores the file's previous bytes,
@@ -651,6 +653,14 @@ namespace Engine {
 		// Validation for a case mismatch, Io with OS access failures converted like WriteProjectFile's); the save's errors, as
 		// WriteProjectFile's.
 		[[nodiscard]] Status MoveProjectFile(const VfsPath& from, const VfsPath& to);
+
+		// MoveProjectFile, but the record's entries at or below `to` become exactly `entries` (each at or below `to`,
+		// asserted), attribution included, instead of what the move carries, in the same step: a rename taken back, which
+		// gives the files the entries they had before the rename it takes back (Utils::ApplyAssetFileMoves's rollback,
+		// RevertAssetFileMoves). A move into Library/Trash/ forgot them (§13.12 rule 3), and a move carries an entry with its
+		// own request's attribution. During a dry run, and without a writable project, `entries` is ignored. Errors: as
+		// MoveProjectFile's.
+		[[nodiscard]] Status MoveProjectFileRestoring(const VfsPath& from, const VfsPath& to, std::span<const ProvenanceEntry> entries);
 
 		// Removes a file or an empty directory under the project through the asset writer, and its provenance entry (undo of a
 		// creation; the user-facing delete moves to the trash instead, AssetDeleteCommand). A directory is removed without
@@ -735,6 +745,9 @@ namespace Engine {
 		// (the class rule above). Errors: InvalidState without a project; Validation for an invalid document; the write
 		// errors; nothing changed then. A successful installation advances the editor revision, including undo and redo.
 		[[nodiscard]] Status ApplyProjectSettings(const Json& document);
+
+		// MoveProjectFile and MoveProjectFileRestoring: `entries` nullopt for the first.
+		[[nodiscard]] Status MoveProjectFileWithEntries(const VfsPath& from, const VfsPath& to, std::optional<std::span<const ProvenanceEntry>> entries);
 
 		// The revision a command about to be recorded started from: the revision before a SceneEdit's mutations while its
 		// Commit executes the command (SceneEditCommand is built applied), else GetRevision. CommandHistory and
