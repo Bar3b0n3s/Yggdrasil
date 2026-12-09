@@ -500,5 +500,5 @@ The lead's review of W65.4 (`bin/Reviews/P12/M65-W4-review.md`, `51c6afa9`): 1 m
 - [x] W65.3 committed; [x] the lead's review pass taken and every finding fixed.
 - [x] W65.4 committed; [x] the lead's review pass taken and every finding fixed.
 - [ ] The landing: in phase 12's batch, last in the train order after M64, its appends after M64's, the merge review's findings fixed, the Debug gpu bound and the perf capture measured, every golden byte-identical against main's build; the last lander's duties done (`EngineVersionString` 0.13.0, FeatureTest regenerated at 0.13.0 with every replay at its kept hash, the six editor-UI images, the pipeline totals' comments checked, the references); the program's hardened gate `CI.py --milestone` green from the landing worktree; main fast-forwarded and pushed.
-- [ ] Architecture, the Roadmap, the skills, the Backlog (§1, §2, §3, §6) and the generated references describe what landed.
+- [x] Architecture, the Roadmap, the skills, the Backlog (§1, §2, §3, §6) and the generated references describe what landed.
 - [ ] S06's "How the game will check it" and its every-tick finding met in the cases, suites and metrics above, and reported to the Skerries session through the product owner, with the corrections above.

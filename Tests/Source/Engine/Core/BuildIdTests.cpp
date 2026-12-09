@@ -54,14 +54,15 @@ namespace Engine {
 		// ledger's EngineVersionString row), 0.9.0 at phase 8's landing of M43 to M48, M48 last
 		// (Docs/Decisions/0060-skerries-engine-program.md, the ledger's EngineVersionString row), 0.10.0 at phase 9's landing
 		// of M49 to M53, M52 last (ADR 0060's phase 9 ledger, the EngineVersionString row), 0.11.0 at phase 10's landing of M54
-		// to M58, M54 last (ADR 0060's phase 10 ledger, the EngineVersionString row), and 0.12.0 at phase 11's landing of M59 to
-		// M63, M61 last (ADR 0060's phase 11 ledger, the EngineVersionString row). A new recording's replay
+		// to M58, M54 last (ADR 0060's phase 10 ledger, the EngineVersionString row), 0.12.0 at phase 11's landing of M59 to
+		// M63, M61 last (ADR 0060's phase 11 ledger, the EngineVersionString row), and 0.13.0 at phase 12's landing of M64
+		// and M65, M65 last (ADR 0060's phase 12 ledger, the EngineVersionString row). A new recording's replay
 		// header records it too (ADR 0038, friction F10: ReplayMethodsTests), so the bump regenerated FeatureTest's replays,
 		// while a committed demo's replays keep the version they were recorded with.
-		TEST_CASE("BuildId: the engine version is phase 11's")
+		TEST_CASE("BuildId: the engine version is phase 12's")
 		{
-			CHECK(EngineVersionString == "0.12.0");
-			CHECK(GetBuildId().Version == "0.12.0");
+			CHECK(EngineVersionString == "0.13.0");
+			CHECK(GetBuildId().Version == "0.13.0");
 		}
 	}
 

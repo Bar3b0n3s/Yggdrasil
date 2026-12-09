@@ -23,8 +23,8 @@ namespace Engine {
 	// (friction F10) the EngineVersion of a new recording's replay header. It moved here from
 	// Automation/Protocol/JsonRpc.h, which includes this header, with the build id. The backlog program's reservation
 	// ledgers (Docs/Decisions/0028-backlog-program.md) own its value: the last lander of each phase bumps the minor
-	// version (0.2.0 at the end of phase 1, 0.3.0, 0.4.0, 0.5.0, 0.6.0, 0.7.0, 0.8.0, 0.9.0, 0.10.0, 0.11.0 and 0.12.0 after
-	// phases 2, 3, 4, 5, 6, 7, 8, 9, 10 and 11), so parallel milestone branches never take the same value. 0.2.0 since M20, phase 1's last lander
+	// version (0.2.0 at the end of phase 1, 0.3.0, 0.4.0, 0.5.0, 0.6.0, 0.7.0, 0.8.0, 0.9.0, 0.10.0, 0.11.0, 0.12.0 and
+	// 0.13.0 after phases 2, 3, 4, 5, 6, 7, 8, 9, 10, 11 and 12), so parallel milestone branches never take the same value. 0.2.0 since M20, phase 1's last lander
 	// (Docs/Decisions/0031-m20-contract.md decision 10), 0.3.0 since M23, phase 2's (Docs/Decisions/0034-m23-contract.md
 	// decision 17), 0.4.0 since M26, phase 3's (Docs/Decisions/0037-m26-contract.md decision 19), 0.5.0 since M27, phase 4's
 	// (Docs/Decisions/0038-m27-rolling-ball.md decision 13), 0.6.0 since phase 5's second batch landing, whose last
@@ -36,13 +36,14 @@ namespace Engine {
 	// since phase 9's landing of M49 to M53, whose last lander was M52 (ADR 0060's phase 9 ledger, the EngineVersionString
 	// row; Docs/Decisions/0071-m52-camera-targets-and-render-layers.md decision 7), 0.11.0 since phase 10's landing of M54
 	// to M58, whose last lander was M54 (ADR 0060's phase 10 ledger, the EngineVersionString row;
-	// Docs/Decisions/0074-m54-terrain-for-islands.md decision 7), and 0.12.0 since phase 11's landing of M59 to M63, whose
+	// Docs/Decisions/0074-m54-terrain-for-islands.md decision 7), 0.12.0 since phase 11's landing of M59 to M63, whose
 	// last lander was M61 (ADR 0060's phase 11 ledger, the EngineVersionString row; Docs/Decisions/0082-m61-weather.md
-	// decision 7).
+	// decision 7), and 0.13.0 since phase 12's landing of M64 and M65, whose last lander was M65 (ADR 0060's phase 12
+	// ledger, the EngineVersionString row; Docs/Decisions/0087-m65-island-streaming.md decision 7).
 	// Since a new recording records it, a bump changes FeatureTest's scaffold-recorded replays, which Scaffold.py --check
 	// compares byte for byte: the bumping commit regenerates FeatureTest (Scaffold.py, then Scaffold.py --check). The
 	// committed demos' replays keep the version they were recorded with, which no verification and no state hash reads.
-	inline constexpr std::string_view EngineVersionString = "0.12.0";
+	inline constexpr std::string_view EngineVersionString = "0.13.0";
 
 	// The build a binary is, stamped when it was built (decision 13).
 	struct BuildId
@@ -67,7 +68,7 @@ namespace Engine {
 	[[nodiscard]] const BuildId& GetBuildId();
 
 	// The build id as one string, semantic-versioning build metadata: "<Version>" without a commit, "<Version>+<Commit>"
-	// for a clean tree, "<Version>+<Commit>.dirty" for a dirty one ("0.12.0+3f2a9c1d4e5b.dirty"). Asserts a valid id (a
+	// for a clean tree, "<Version>+<Commit>.dirty" for a dirty one ("0.13.0+3f2a9c1d4e5b.dirty"). Asserts a valid id (a
 	// Version of three decimal numbers without leading zeros, a Commit of 12 lowercase hex digits or empty, Dirty only with
 	// a Commit).
 	[[nodiscard]] std::string FormatBuildId(const BuildId& id);
