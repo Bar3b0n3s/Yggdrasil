@@ -98,6 +98,12 @@ namespace Engine {
 		// Errors: Io.
 		[[nodiscard]] Result<HeldFileHandle> OpenForReadingSharingAll(const std::filesystem::path& file);
 
+		// Opens `file` for reading with the sharing of Python's open(), the C runtime's fopen and the standard C++ streams
+		// (FILE_SHARE_READ | FILE_SHARE_WRITE, never FILE_SHARE_DELETE) and keeps it open until the result is destroyed:
+		// another process reading the file, while which no rename can replace it (Engine/Platform/PublishedFile.h).
+		// Errors: Io.
+		[[nodiscard]] Result<HeldFileHandle> OpenForReadingWithoutSharingDeletion(const std::filesystem::path& file);
+
 		// What is left to read through `handle` from its current position. Errors: Io.
 		[[nodiscard]] Result<std::string> ReadRemaining(const HeldFileHandle& handle);
 
