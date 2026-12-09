@@ -537,7 +537,8 @@ namespace Engine {
 				.Entry = "PSForward",
 				.Permutation = { { .Key = "ALPHA_MASK", .Value = "0" } },
 			},
-			// M32 (Docs/Decisions/0047-m32-fog-ssr.md decision 5): b5 of the forward passes, the view's fog.
+			// M32 (Docs/Decisions/0047-m32-fog-ssr.md decision 5): b5 of the forward passes, the view's fog. M64
+			// (Docs/Decisions/0086-m64-volumetric-light.md decision 3D): the two padding words are VolumeDistance and VolumeSlices.
 			{
 				.Name = "FogConstants",
 				.Size = sizeof(FogConstants),
@@ -558,8 +559,8 @@ namespace Engine {
 					ENGINE_TEST_SHARED_FIELD(FogConstants, FogSkybox),
 					ENGINE_TEST_SHARED_FIELD(FogConstants, Orthographic),
 					ENGINE_TEST_SHARED_FIELD(FogConstants, SkyTint),
-					ENGINE_TEST_SHARED_FIELD(FogConstants, Padding1),
-					ENGINE_TEST_SHARED_FIELD(FogConstants, Padding2),
+					ENGINE_TEST_SHARED_FIELD(FogConstants, VolumeDistance),
+					ENGINE_TEST_SHARED_FIELD(FogConstants, VolumeSlices),
 					ENGINE_TEST_SHARED_FIELD(FogConstants, ClearColor),
 					ENGINE_TEST_SHARED_FIELD(FogConstants, SkyIsClearColor),
 					ENGINE_TEST_SHARED_FIELD(FogConstants, Horizon),

@@ -147,6 +147,12 @@ namespace Engine {
 		// Weather binds its zero constants and the pipeline set's empty shadow atlas (depth 0: nothing occludes) at t28.
 		inline constexpr uint32_t WeatherConstantsRegister = 10;
 		inline constexpr uint32_t PrecipitationOcclusionRegister = 28;
+		// M64 (Docs/Decisions/0086-m64-volumetric-light.md decision 3D; ADR 0060's phase 12 ledger: after M61's t28): the view's
+		// integrated volumetric fog (RGBA16_SFLOAT 3D: in-scatter and transmittance by froxel, Renderer/VolumetricFog.h), which
+		// Common/Fog.slang's EvaluateFog samples under FOG_VOLUME where FogConstants::VolumeSlices is not 0; in the forward set
+		// 0 only (Scene, Terrain, Water, PARTICLE_LIT and Precipitation declare it), never the prepass, picking or overdraw
+		// sets. A view without a volume binds the pipeline set's neutral 1 x 1 x 1 volume (in-scatter 0, transmittance 1).
+		inline constexpr uint32_t FogVolumeRegister = 29;
 		inline constexpr uint32_t LinearClampRegister = 0;
 		inline constexpr uint32_t ShadowCompareRegister = 1;
 		inline constexpr uint32_t AnisoWrapRegister = 2;

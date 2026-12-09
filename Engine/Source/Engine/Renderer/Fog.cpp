@@ -50,7 +50,7 @@ namespace Engine {
 	}
 
 	FogConstants MakeFogConstants(const RenderFog& fog, const CameraData& camera, std::span<const LightData> lights, std::optional<size_t> glowLight,
-		const EnvironmentConstants& environment, bool fogged, bool skyLit)
+		const EnvironmentConstants& environment, bool fogged, bool skyLit, const VolumetricFogGrid* volume)
 	{
 		const RenderFog defaults;
 		FogConstants constants;
@@ -95,6 +95,12 @@ namespace Engine {
 		constants.FogSkybox = fog.FogSkybox ? 1U : 0U;
 		constants.Orthographic = camera.ProjectionKind == RenderProjection::Orthographic ? 1U : 0U;
 		constants.ClearColor = Utils::MakeColorUsable(camera.ClearColor);
+		// M64 (Docs/Decisions/0086-m64-volumetric-light.md decision 3D): the view's volume, in a fogged view only.
+		if (constants.Enabled != 0 && volume != nullptr && !volume->IsEmpty() && std::isfinite(volume->FarDepth) && volume->FarDepth > 0.0f)
+		{
+			constants.VolumeDistance = volume->FarDepth;
+			constants.VolumeSlices = volume->Slices;
+		}
 		return constants;
 	}
 

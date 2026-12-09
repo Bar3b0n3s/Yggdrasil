@@ -95,7 +95,7 @@ COMPONENT_ORDER = [
     "UiScrollView", "UiTextInput",
     "Animator", "SkinnedMesh", "BoneAttachment", "AnimatorIk", "ParticleEmitter", "ParticleLook", "Trail",
     "ParticleWorld", "IrradianceVolume", "ReflectionProbe", "PlanarReflection", "Terrain", "TerrainCollider", "Foliage",
-    "MaterialParameters", "Fog",
+    "MaterialParameters", "Fog", "VolumetricFog",
     "Navigation", "NavModifier", "NavLink", "NavAgent", "NavObstacle",
     "HingeJoint", "SliderJoint", "DistanceJoint", "FixedJoint", "WheeledVehicle", "VehicleWheel", "RenderDistance",
     "Wind", "Water", "Buoyancy", "Decal", "DecalSet", "Weather", "ValidatorTarget",
@@ -1298,6 +1298,12 @@ return Script.Define("Jumper", Jumper)
         "Transform": transform(), "ParticleEmitter": {},
         "ParticleWorld": {"SubEmitter": "e000000000000005"}}))
     item.entities.append(entity("e000000000000005", "Rock", {"Transform": transform()}))
+
+    # M64 (Docs/Decisions/0086-m64-volumetric-light.md decision 3H): a VolumetricFog whose Fog has Density and
+    # HeightDensity 0, so the volume's pass runs and draws nothing.
+    item = fixture("RENDER_VOLUMETRIC_FOG_EMPTY")
+    item.entities.append(entity("e000000000000003", "Mist", {
+        "Transform": transform(), "Fog": {"Density": 0, "HeightDensity": 0}, "VolumetricFog": {}}))
 
     return fixtures
 

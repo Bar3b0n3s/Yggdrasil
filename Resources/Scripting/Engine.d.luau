@@ -335,6 +335,9 @@ export type VehicleWheelCast = "Ray" | "Sphere" | "Cylinder"
 -- Which view viewport.screenshot renders.
 export type ViewportView = "Scene" | "Game"
 
+-- The size of a VolumetricFog's froxels and the number of its depth slices.
+export type VolumetricFogQuality = "Low" | "Medium" | "High"
+
 -- What a Water covers.
 export type WaterShape = "Ocean" | "Rectangle"
 
@@ -1103,6 +1106,7 @@ declare extern type Entity with
 	function GetComponent(self, name: "Foliage"): Foliage?
 	function GetComponent(self, name: "MaterialParameters"): MaterialParameters?
 	function GetComponent(self, name: "Fog"): Fog?
+	function GetComponent(self, name: "VolumetricFog"): VolumetricFog?
 	function GetComponent(self, name: "NavAgent"): NavAgent?
 	function GetComponent(self, name: "NavObstacle"): NavObstacle?
 	function GetComponent(self, name: "HingeJoint"): HingeJoint?
@@ -1256,6 +1260,8 @@ declare extern type Entity with
 	UiToggle: UiToggle?
 	-- The entity's VehicleWheel component, or nil when absent. [All modes; Runtime|Test; pure/read]
 	VehicleWheel: VehicleWheel?
+	-- The entity's VolumetricFog component, or nil when absent. [All modes; Runtime|Test; pure/read]
+	VolumetricFog: VolumetricFog?
 	-- The entity's Water component, or nil when absent. [All modes; Runtime|Test; pure/read]
 	Water: Water?
 	-- The entity's Weather component, or nil when absent. [All modes; Runtime|Test; pure/read]
@@ -2606,6 +2612,22 @@ declare extern type VehicleWheel with
 	SuspensionPreload: number
 	-- The wheel's width, in metres (never scaled); a Cylinder cast uses it. [All modes; Runtime|Test; pure/read; setter mutates]
 	Width: number
+end
+
+-- The light the scene's Fog scatters: the sun's shafts, a spot light's cone and a lamp's halo in the fog, in a froxel volume out to MaxDistance, beyond which the Fog goes on without them (one per scene, on the Fog's entity). Presentation only.
+declare extern type VolumetricFog with
+	-- How much the fog scatters light forward: 0 alike in every direction, toward 0.9 a bright halo looking into a light, negative backward. [All modes; Runtime|Test; pure/read; setter mutates]
+	Anisotropy: number
+	-- A multiplier of the point and spot lights' light in the fog: a brighter beam or halo without a thicker fog. [All modes; Runtime|Test; pure/read; setter mutates]
+	LightIntensity: number
+	-- The view depth, in metres, the volume reaches (the camera's far clip if nearer); beyond it the Fog is drawn without shafts. [All modes; Runtime|Test; pure/read; setter mutates]
+	MaxDistance: number
+	-- The froxels' size and the depth slices: Low is cheapest, High finest in depth. Removing the component turns the volume off. [All modes; Runtime|Test; pure/read; setter mutates]
+	Quality: VolumetricFogQuality
+	-- The share of the Fog's extinction that scatters the lights toward the eye, from none (0) to all (1). [All modes; Runtime|Test; pure/read; setter mutates]
+	Scattering: number
+	-- A multiplier of the directional lights' light in the fog: brighter shafts without a thicker fog. [All modes; Runtime|Test; pure/read; setter mutates]
+	SunIntensity: number
 end
 
 -- A body of water at the entity's world height: an unbounded Ocean or a bounded Rectangle, with Gerstner waves of the world's time that scripts, the physics and the renderer sample alike.

@@ -56,8 +56,13 @@ inline constexpr uint32_t FogHorizonSamples = 192;
 		// Color * lerp(1, horizon, SkyTint). Fog.AmbientTint in a view an enabled Sky lights, else 0 (Color then holds the
 		// ambient tint, and Horizon is unread).
 		float SkyTint = 0.0f;
-		uint32_t Padding1 = 0;
-		uint32_t Padding2 = 0;
+		// M64 (Docs/Decisions/0086-m64-volumetric-light.md decision 3D; the two padding words before it): the view's volumetric
+		// fog (Renderer/VolumetricFog.h), which the programs that bind it as FogVolume (FOG_VOLUME) sample in Common/Fog.slang's
+		// EvaluateFog: its far view depth in metres, where the analytic fog takes over (from max(StartDistance, VolumeDistance)),
+		// and its slices, 0 without a volume (every view but a Lit main view whose VolumetricFog is enabled and whose volume
+		// exists), which keeps the analytic fog's arithmetic exactly. A mirror view's constants carry none.
+		float VolumeDistance = 0.0f;
+		uint32_t VolumeSlices = 0;
 		// M32's milestone review: the camera's clear colour (linear, CameraData::ClearColor), and whether it is the view's
 		// sky (1: no skybox draws over the cleared pixels, set by the renderer). With FogSkybox the skybox pass then fogs the
 		// cleared pixels as the sky, so a void below a bridge and the world's edge fade into the fog as a skybox does.
@@ -78,7 +83,8 @@ inline constexpr uint32_t FogHorizonSamples = 192;
 			&& offsetof(FogConstants, ViewForward) == 32 && offsetof(FogConstants, MaxOpacity) == 44 && offsetof(FogConstants, SunDirection) == 48
 			&& offsetof(FogConstants, SunGlowExponent) == 60 && offsetof(FogConstants, SunColor) == 64 && offsetof(FogConstants, HeightDensity) == 76
 			&& offsetof(FogConstants, HeightFalloff) == 80 && offsetof(FogConstants, Enabled) == 88 && offsetof(FogConstants, Orthographic) == 96
-			&& offsetof(FogConstants, SkyTint) == 100 && offsetof(FogConstants, ClearColor) == 112 && offsetof(FogConstants, SkyIsClearColor) == 124
+			&& offsetof(FogConstants, SkyTint) == 100 && offsetof(FogConstants, VolumeDistance) == 104
+			&& offsetof(FogConstants, VolumeSlices) == 108 && offsetof(FogConstants, ClearColor) == 112 && offsetof(FogConstants, SkyIsClearColor) == 124
 			&& offsetof(FogConstants, Horizon) == 128,
 		"FogConstants members must sit where the constant-buffer layout puts them");
 

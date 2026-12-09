@@ -42,6 +42,7 @@
 #include "Engine/Scene/Components/TrailStateComponent.h"
 #include "Engine/Scene/Components/UiRawImageComponent.h"
 #include "Engine/Scene/Components/WaterComponent.h"
+#include "Engine/Scene/Components/VolumetricFogComponent.h"
 #include "Engine/Scene/Components/WeatherComponent.h"
 #include "Engine/Scene/Components/WindComponent.h"
 #include "Engine/Scene/DecalSets.h"
@@ -278,6 +279,27 @@ namespace Engine {
 				}
 			}
 			snapshot.ParticleEmitters.push_back(item);
+		}
+
+		// M64 (Docs/Decisions/0086-m64-volumetric-light.md decision 3B): the snapshot's VolumetricFog from `volume`.
+		static RenderVolumetricFog MakeRenderVolumetricFog(const VolumetricFogComponent& volume)
+		{
+			RenderVolumetricFogQuality quality = RenderVolumetricFogQuality::Medium;
+			switch (volume.Quality)
+			{
+				case VolumetricFogQuality::Low:    quality = RenderVolumetricFogQuality::Low; break;
+				case VolumetricFogQuality::Medium: quality = RenderVolumetricFogQuality::Medium; break;
+				case VolumetricFogQuality::High:   quality = RenderVolumetricFogQuality::High; break;
+			}
+			return RenderVolumetricFog{
+				.Enabled = true,
+				.Quality = quality,
+				.MaxDistance = volume.MaxDistance,
+				.Scattering = volume.Scattering,
+				.Anisotropy = volume.Anisotropy,
+				.SunIntensity = volume.SunIntensity,
+				.LightIntensity = volume.LightIntensity,
+			};
 		}
 
 		// M61 (Docs/Decisions/0082-m61-weather.md decision 3G): the snapshot's Weather from `weather` on `entity` at `time`.
@@ -1194,6 +1216,8 @@ namespace Engine {
 		std::optional<RenderEnvironment> environment;
 		std::optional<PostProcessSettings> post;
 		std::optional<RenderFog> fog;
+		// M64 (Docs/Decisions/0086-m64-volumetric-light.md decision 3B): the VolumetricFog of the Fog's entity, if it holds one.
+		std::optional<RenderVolumetricFog> volumetricFog;
 		// M21 (C21.2, Docs/Decisions/0032-m21-contract.md decision 24): the sprites' places in the one 2D draw order and the
 		// tilemaps' canonical positions, from which the tilemaps are placed among the sprites below.
 		std::vector<Utils::SpriteDrawKey> spriteKeys;
@@ -1214,7 +1238,7 @@ namespace Engine {
 		// M59 (Docs/Decisions/0080-m59-decals-and-trails.md decision 3D): meshes and terrains resolve whether they receive decals
 		// only in a scene that holds a Decal or a DecalSet.
 		const bool decaled = HasDecals(scene);
-		const auto extractEntity = [&snapshot, &environment, &post, &fog, &request, &spriteKeys, &tilemapPositions, &canonicalPosition, staticCache, &ocean,
+		const auto extractEntity = [&snapshot, &environment, &post, &fog, &volumetricFog, &request, &spriteKeys, &tilemapPositions, &canonicalPosition, staticCache, &ocean,
 									   layered, decaled](ConstEntity entity)
 		{
 			if (!Utils::IsEffectivelyEnabled(entity))
@@ -1361,6 +1385,9 @@ namespace Engine {
 					.SunGlowExponent = component->SunGlowExponent,
 					.FogSkybox = component->FogSkybox,
 				};
+				// M64 (decision 3B): one entity drives both, so the volume always lights the Fog the view takes.
+				if (const VolumetricFogComponent* volume = entity.TryGetComponent<VolumetricFogComponent>(); volume != nullptr)
+					volumetricFog = Utils::MakeRenderVolumetricFog(*volume);
 			}
 			// M21 (Docs/Decisions/0032-m21-contract.md decision 4): listed in canonical order, sorted into draw order below.
 			if (const SpriteRendererComponent* sprite = entity.TryGetComponent<SpriteRendererComponent>())
@@ -1467,6 +1494,7 @@ namespace Engine {
 		snapshot.Environment = environment.value_or(RenderEnvironment{});
 		snapshot.Post = post.value_or(PostProcessSettings{});
 		snapshot.Fog = fog.value_or(RenderFog{});
+		snapshot.VolumetricFog = volumetricFog.value_or(RenderVolumetricFog{});
 		// M45 (Docs/Decisions/0063-m45-sky-and-time-of-day.md decision 3): the scene's Sky, its roles resolved against the lights
 		// above and driven (Scene/SkyExtraction.h).
 		ExtractRenderSky(scene, request, snapshot);

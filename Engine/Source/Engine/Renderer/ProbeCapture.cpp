@@ -372,6 +372,8 @@ namespace Engine {
 			// M32 (Docs/Decisions/0047-m32-fog-ssr.md decision 4): a probe bakes the light, which the view's fog then covers
 			// where the probe's light is shaded.
 			snapshot.Fog = {};
+			// M64 (Docs/Decisions/0086-m64-volumetric-light.md decision 3B): the volume goes with its Fog, so a bake is unchanged.
+			snapshot.VolumetricFog = {};
 			snapshot.DebugView = RenderDebugView::Lit;
 			snapshot.Flags = RenderViewFlags::None;
 			snapshot.SelectedEntities.clear();

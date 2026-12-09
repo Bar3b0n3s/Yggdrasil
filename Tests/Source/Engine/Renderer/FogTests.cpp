@@ -12,6 +12,7 @@
 #include "Engine/Renderer/RenderSnapshot.h"
 #include "Engine/Renderer/SceneRenderer.h"
 #include "Engine/Renderer/SkyAtmosphere.h"
+#include "Engine/Renderer/VolumetricFog.h"
 #include "Shared/EnvironmentConstants.h"
 #include "Shared/FogConstants.h"
 #include "Support/DeviceLossTest.h"
@@ -441,6 +442,54 @@ namespace Engine {
 			// A non-finite tint takes the default (0) under a Sky too.
 			fog.AmbientTint = std::numeric_limits<float>::quiet_NaN();
 			CHECK(MakeFogConstants(fog, camera, lights, std::nullopt, environment, true, true).SkyTint == 0.0f);
+		}
+
+		// M64 (Docs/Decisions/0086-m64-volumetric-light.md decision 3D): with the view's volume, MakeFogConstants writes its far
+		// depth (VolumeDistance, from which the shaders' analytic fog takes over) and its slices (VolumeSlices) into the two
+		// padding words, and nothing else changes; without a volume, an empty one, or in a view that is not fogged, both are 0
+		// and the constants are byte for byte M32's.
+		TEST_CASE("Fog: a view with a VolumetricFog fogs analytically only beyond MaxDistance, and a view without one as before")
+		{
+			CameraData camera;
+			camera.Position = glm::vec3(1.0f, 2.0f, 3.0f);
+			camera.View = glm::lookAt(camera.Position, glm::vec3(0.0f), glm::vec3(0.0f, 1.0f, 0.0f));
+			camera.FarClip = 1000.0f;
+			const RenderFog fog = MakeTestFog();
+			const std::array<LightData, 0> lights{};
+			const EnvironmentConstants environment{};
+			const FogConstants without = MakeFogConstants(fog, camera, lights, std::nullopt, environment, true, false);
+			CHECK(without.VolumeDistance == 0.0f);
+			CHECK(without.VolumeSlices == 0);
+
+			const VolumetricFogGrid grid = MakeVolumetricFogGrid(RenderVolumetricFog{ .Enabled = true, .MaxDistance = 220.0f }, 1920, 1080, camera.FarClip);
+			const FogConstants with = MakeFogConstants(fog, camera, lights, std::nullopt, environment, true, false, &grid);
+			CHECK(with.VolumeDistance == 220.0f);
+			CHECK(with.VolumeSlices == 64);
+			FogConstants rest = with;
+			rest.VolumeDistance = 0.0f;
+			rest.VolumeSlices = 0;
+			CHECK(std::memcmp(&rest, &without, sizeof(FogConstants)) == 0);
+			// A camera whose far clip is nearer ends the volume there; High's slices.
+			const VolumetricFogGrid near = MakeVolumetricFogGrid(RenderVolumetricFog{ .Quality = RenderVolumetricFogQuality::High }, 640, 360, 90.0f);
+			const FogConstants clipped = MakeFogConstants(fog, camera, lights, std::nullopt, environment, true, false, &near);
+			CHECK(clipped.VolumeDistance == 90.0f);
+			CHECK(clipped.VolumeSlices == 128);
+
+			// No volume in a view that is not fogged, or for a fog that is off, or for an empty grid.
+			const auto same = [&without](const FogConstants& constants)
+			{
+				return constants.VolumeDistance == 0.0f && constants.VolumeSlices == 0 && std::memcmp(&constants, &without, sizeof(FogConstants)) == 0;
+			};
+			const FogConstants unfogged = MakeFogConstants(fog, camera, lights, std::nullopt, environment, false, false, &grid);
+			CHECK(unfogged.Enabled == 0);
+			CHECK(unfogged.VolumeSlices == 0);
+			CHECK(unfogged.VolumeDistance == 0.0f);
+			RenderFog off = fog;
+			off.Enabled = false;
+			CHECK(MakeFogConstants(off, camera, lights, std::nullopt, environment, true, false, &grid).VolumeSlices == 0);
+			const VolumetricFogGrid empty{};
+			CHECK(same(MakeFogConstants(fog, camera, lights, std::nullopt, environment, true, false, &empty)));
+			CHECK(same(MakeFogConstants(fog, camera, lights, std::nullopt, environment, true, false, nullptr)));
 		}
 
 		TEST_CASE("Fog: a fogged mesh shows the reference fog at its view depth, in both projections" * doctest::test_suite(Test::GpuSuite))

@@ -183,6 +183,9 @@ namespace Engine {
 		uint32_t PrecipitationSplashes = 0;
 		// M61 (decision 3C): the particles the view's Particles row drew lit (their emitters' ParticleLook Lit).
 		uint32_t LitParticles = 0;
+		// M64 (Docs/Decisions/0086-m64-volumetric-light.md decision 3J; ADR 0060's phase 12 ledger: after M61's LitParticles):
+		// the froxels of the view's volumetric fog grid (columns x rows x slices; 0 when the view lights no volume).
+		uint32_t VolumetricFroxels = 0;
 	};
 
 	// M32 (decision 13): the SSR area of one completed frame, which RenderStatsHistory::PublishSsrArea merges into the

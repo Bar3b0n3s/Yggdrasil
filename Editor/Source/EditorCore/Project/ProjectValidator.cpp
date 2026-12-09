@@ -93,6 +93,7 @@
 #include "Engine/Scene/SubSceneValidation.h"
 #include "Engine/Scene/TerrainValidation.h"
 #include "Engine/Scene/UiMaskValidation.h"
+#include "Engine/Scene/VolumetricFogValidation.h"
 #include "Engine/Scene/WaterValidation.h"
 #include "Engine/Scripting/ScriptAssetLoads.h"
 #include "Engine/Session/PlayInput.h"
@@ -318,6 +319,10 @@ namespace Engine {
 			// 0060's phase 11 ledger: after M62's, M60's and M59's codes, the last), an array of its own
 			// (ParticleWorldDiagnosticCodes).
 			ParticleSubemitterInvalidCode,
+			// M64 (Scene/VolumetricFogValidation.h, Docs/Decisions/0086-m64-volumetric-light.md decision 3H), appended in train order
+			// (ADR 0060's phase 12 ledger: after phase 11's last, M61's PARTICLE_SUBEMITTER_INVALID), an array of its own
+			// (VolumetricFogDiagnosticCodes).
+			RenderVolumetricFogEmptyCode,
 		};
 
 		// The documentation of every code, in ValidatorCodes order (M14, ADR 0022 decision 10): Docs/Reference/Validation.md, the
@@ -334,8 +339,8 @@ namespace Engine {
 				"Several cameras of one scene are Primary, but a scene renders through exactly one.",
 				"Clear Primary on all but one camera; the fix keeps the first Primary camera in scene order." },
 			ValidationCodeInfo{ SceneDuplicateUniqueComponentCode, "Error", false,
-				"A scene file holds more than one component that is unique per scene (Environment, PostProcess, Sky, Fog, Navigation, Wind, "
-				"Weather).",
+				"A scene file holds more than one component that is unique per scene (Environment, PostProcess, Sky, Fog, VolumetricFog, "
+				"Navigation, Wind, Weather).",
 				"Open the scene with scene.open {repair: true}, which keeps the first in canonical order, then scene.save." },
 			ValidationCodeInfo{ SceneNonCanonicalOrderCode, "Warning", false,
 				"A scene file lists a child entity before its parent, which is not the canonical order.",
@@ -672,8 +677,8 @@ namespace Engine {
 				"inner anchor out.",
 				"Move the anchor into the world scene, or stop naming that scene from a SubScene." },
 			ValidationCodeInfo{ SubSceneSettingsIgnoredCode, "Warning", false,
-				"A scene a SubScene names holds a scene setting its world keeps (Environment, Sky, PostProcess, Fog, Navigation, Wind, Weather, an "
-				"Ocean Water), which a placement leaves out, or a primary Camera or AudioListener, which it places as non-primary; one finding per "
+				"A scene a SubScene names holds a scene setting its world keeps (Environment, Sky, PostProcess, Fog, VolumetricFog, Navigation, Wind, "
+				"Weather, an Ocean Water), which a placement leaves out, or a primary Camera or AudioListener, which it places as non-primary; one finding per "
 				"component.",
 				"Keep it for playing or editing the island alone, or move the setting into the world scene." },
 			ValidationCodeInfo{ NavLinkInvalidCode, "Warning", false,
@@ -740,6 +745,11 @@ namespace Engine {
 				"A ParticleWorld's SubEmitter names an entity that is not in the scene, holds no ParticleEmitter, or is the ParticleWorld's own "
 				"entity: its contacts sub-emit nothing.",
 				"Set ParticleWorld.SubEmitter to another entity with a ParticleEmitter (the splash), or to null." },
+			ValidationCodeInfo{ RenderVolumetricFogEmptyCode, "Warning", false,
+				"A VolumetricFog's Fog holds no medium within its reach (Density and HeightDensity both 0, or StartDistance at or beyond its "
+				"MaxDistance): the volume's pass runs and draws nothing.",
+				"Give the Fog a Density or HeightDensity above 0 (a storm ramps Fog.Density), or raise MaxDistance past the Fog's StartDistance; "
+				"or remove the VolumetricFog." },
 		};
 
 		// The code documentation lists exactly the codes, in order.
@@ -2280,6 +2290,17 @@ namespace Engine {
 				diagnostics.push_back(MakeDiagnostic(RenderPointShadowBudgetCode, DiagnosticSeverity::Warning,
 					std::format("the scene has {} shadow-casting point lights; each view shadows at most {}", render->ShadowedPointLights, MaxPointShadowLights),
 					site, "disable shadows on less important point lights or keep fewer in view at once", false));
+			// M64 (Scene/VolumetricFogValidation.h, Docs/Decisions/0086-m64-volumetric-light.md decision 3H):
+			// RENDER_VOLUMETRIC_FOG_EMPTY, beside the other rendering findings, so CheckScene gains no call. Not fixable.
+			for (VolumetricFogSceneIssue& issue : FindVolumetricFogIssues(*checked.Target))
+			{
+				DiagnosticSite volumeSite;
+				volumeSite.File = checked.File;
+				volumeSite.Entity = FormatOptionalUUID(issue.Entity);
+				volumeSite.Component = std::move(issue.Component);
+				volumeSite.Field = std::move(issue.Field);
+				diagnostics.push_back(MakeDiagnostic(issue.Code, issue.Severity, std::move(issue.Message), volumeSite, std::move(issue.Hint), false));
+			}
 			return {};
 		}
 
