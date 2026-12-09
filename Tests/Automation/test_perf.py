@@ -825,13 +825,26 @@ class PerfTests(unittest.TestCase):
         # with its collider and a Foliage of two collider layers, 30 static non-convex mesh colliders and 10 scripted
         # entities; the world's anchor names it with ActivationDelayTicks 30, its cycler loading every 64 ticks and
         # unloading 48 after; the activation's budget is 8 ms, after the budget before it, and the preparation's metric
-        # has none.
-        island = Perf.sub_scenes_terrain_island_ops()
+        # has none. The island is M64's 400 m island, one generator for both parts (merged at the landing, the phase 12
+        # cross-check's finding 30): its extent and height, and its entities set over the ground at its centre by
+        # M64's terrain_ground_height.
+        heights = Perf.terrain_heightmap()
+        island = Perf.sub_scenes_terrain_island_ops(heights)
         self.assertEqual(len(island), 150)
         self.assertTrue(all(op["params"].get("parent") == "/IslandRoot" for op in island[1:]))
         terrain = island[1]["params"]["components"]
+        self.assertEqual(terrain["Terrain"]["Size"],
+                         [Perf.TERRAIN_SHADOWS_400M_EXTENT, Perf.TERRAIN_SHADOWS_400M_EXTENT])
+        self.assertEqual(terrain["Terrain"]["HeightScale"], Perf.TERRAIN_SHADOWS_400M_HEIGHT_SCALE)
         self.assertEqual(terrain["Terrain"]["Size"], [400.0, 400.0])
         self.assertEqual(terrain["Terrain"]["HeightScale"], 40.0)
+        ground = Perf.terrain_ground_height(heights, Perf.TERRAIN_SHADOWS_400M_HEIGHT_SCALE)
+        self.assertGreater(ground, 0.0)
+        heights_over_ground = {op["params"]["components"]["Transform"]["Translation"][1] - ground
+                               for op in island[2:]}
+        self.assertEqual({round(height, 6) for height in heights_over_ground}, {2.0, 3.0, 4.0})
+        self.assertFalse(hasattr(Perf, "SUB_SCENES_TERRAIN_EXTENT"))
+        self.assertFalse(hasattr(Perf, "SUB_SCENES_TERRAIN_HEIGHT_SCALE"))
         self.assertIn("TerrainCollider", terrain)
         self.assertEqual([layer["Collider"] for layer in terrain["Foliage"]["Layers"]], ["Capsule", "Mesh"])
         mesh_colliders = [op["params"]["components"].get("MeshCollider") for op in island]
@@ -847,7 +860,8 @@ class PerfTests(unittest.TestCase):
         self.assertEqual(perf.BUDGETS[Perf.SUB_SCENES_TERRAIN_ACTIVATE_METRIC], 8.0)
         self.assertNotIn(Perf.SUB_SCENES_TERRAIN_PREPARE_METRIC, perf.BUDGETS)
         budgets = list(perf.BUDGETS)
-        self.assertEqual(budgets[budgets.index(Perf.WEATHER_WORLD_METRIC) + 1], Perf.SUB_SCENES_TERRAIN_ACTIVATE_METRIC)
+        self.assertEqual(budgets[budgets.index(Perf.TERRAIN_SHADOWS_400M_METRIC) + 1],
+                         Perf.SUB_SCENES_TERRAIN_ACTIVATE_METRIC)
 
     def test_a_preparation_lasts_from_its_start_to_the_end_of_its_shapes_job(self) -> None:
         # M65 (decision 3J): subScenes/PrepareTerrain/ms is each SubScenes::Prepare zone's start to the end of the first

@@ -130,12 +130,12 @@ Docs/Decisions/0087-m65-island-streaming.md decision 3J) it then imports the ter
 (Perf/Terrain1025.raw, written into the project copy) as Assets/Perf/SubScenesTerrain400m.heightfield and generates
 Assets/Perf/SubScenesTerrainIsland.scene, the Hollows' shape at its worst: a 400 m terrain 40 m high with its collider,
 under a Static root a Foliage of two collider layers (capsule trunks and sphere rocks, about 2,000 instances), 30 static
-non-convex mesh colliders, 10 scripted entities and built-in meshes, 150 entities (M64's 400 m island's parameters,
-TERRAIN_SHADOWS_400M_*: this part generates its own island until the landing merges the two into M64's helper, the
-phase 12 cross-check's finding 30); and Assets/Perf/SubScenesTerrainWorld.scene, the 1,500-entity part's world with an
-anchor for that island (ActivationDelayTicks 30) whose script loads it every 64 ticks and unloads it 48 ticks after. It
-plays that world in real time, the island's preparation on the editor's jobs, and takes a profiler.capture of
-SUB_SCENES_TERRAIN_PROFILE_FRAMES frames:
+non-convex mesh colliders, 10 scripted entities and built-in meshes, 150 entities (M64's 400 m island,
+TERRAIN_SHADOWS_400M_*, with the colliders, scripted entities and meshes set over the ground at its centre by M64's
+terrain_ground_height: the phase 12 cross-check's finding 30); and Assets/Perf/SubScenesTerrainWorld.scene, the
+1,500-entity part's world with an anchor for that island (ActivationDelayTicks 30) whose script loads it every 64 ticks
+and unloads it 48 ticks after. It plays that world in real time, the island's preparation on the editor's jobs, and
+takes a profiler.capture of SUB_SCENES_TERRAIN_PROFILE_FRAMES frames:
   - subScenes/ActivateTerrain/tickMs (budget 8.0 ms): the activation ticks, as subScenes/Activate1500/tickMs's, with
     the same parts and rows printed;
   - subScenes/PrepareTerrain/ms (no budget): for each start of a preparation (a SubScenes::Prepare zone), the wall time
@@ -528,17 +528,15 @@ return Script.Define("SubScenesMover", SubScenesMover)
 """
 # M65 (Docs/Decisions/0087-m65-island-streaming.md decision 3J; phase 12's ledger: two metrics in the subScenes part):
 # the terrain island and its world (module docstring), their cycler, the two metrics and the zone that ends a
-# preparation. The island's extent, height and sample count are M64's 400 m island's (TERRAIN_SHADOWS_400M_EXTENT and
-# _HEIGHT_SCALE on milestone/m64, over this file's terrain_heightmap()), generated here until the landing merges the
-# two.
+# preparation. The island is M64's 400 m island (TERRAIN_SHADOWS_400M_EXTENT and _HEIGHT_SCALE over this file's
+# terrain_heightmap()), its colliders, scripted entities and props set over the ground at its centre
+# (terrain_ground_height): one generator for both parts, merged at the landing (the phase 12 cross-check's finding 30).
 SUB_SCENES_TERRAIN_ISLAND = "Assets/Perf/SubScenesTerrainIsland.scene"
 SUB_SCENES_TERRAIN_WORLD = "Assets/Perf/SubScenesTerrainWorld.scene"
 SUB_SCENES_TERRAIN_HEIGHTFIELD = "Assets/Perf/SubScenesTerrain400m.heightfield"
 SUB_SCENES_TERRAIN_CYCLER = "Assets/Perf/SubScenesTerrainCycler.luau"
 SUB_SCENES_TERRAIN_ACTIVATE_METRIC = "subScenes/ActivateTerrain/tickMs"
 SUB_SCENES_TERRAIN_PREPARE_METRIC = "subScenes/PrepareTerrain/ms"
-SUB_SCENES_TERRAIN_EXTENT = 400.0  # metres: the island's side
-SUB_SCENES_TERRAIN_HEIGHT_SCALE = 40.0
 SUB_SCENES_TERRAIN_FOLIAGE_SPACING = 12.5  # metres: about 1,000 instances a layer over the island
 SUB_SCENES_TERRAIN_MESH_COLLIDERS = 30
 SUB_SCENES_TERRAIN_SCRIPTS = 10
@@ -2565,7 +2563,8 @@ class Capture:
         try:
             heightmap = project / TERRAIN_HEIGHTMAP
             heightmap.parent.mkdir(parents=True, exist_ok=True)
-            heightmap.write_bytes(terrain_heightmap())
+            heights = terrain_heightmap()
+            heightmap.write_bytes(heights)
             self.call(client, "terrain.importHeightmap",
                       {"source": TERRAIN_HEIGHTMAP, "path": SUB_SCENES_TERRAIN_HEIGHTFIELD},
                       timeout=STEP_TIMEOUT_SECONDS)
@@ -2576,7 +2575,7 @@ class Capture:
                       {"path": SUB_SCENES_TERRAIN_ISLAND, "template": "Empty", "discardChanges": True},
                       timeout=STEP_TIMEOUT_SECONDS)
             self.call(client, "edit.batch",
-                      {"label": "Perf: the terrain island", "ops": sub_scenes_terrain_island_ops()},
+                      {"label": "Perf: the terrain island", "ops": sub_scenes_terrain_island_ops(heights)},
                       timeout=STEP_TIMEOUT_SECONDS)
             for layer in (0, 1):
                 self.call(client, "foliage.edit", {"entity": "/IslandRoot/Terrain", "tool": "Fill", "layer": layer},
@@ -2878,19 +2877,22 @@ def sub_scenes_island_ops() -> list[dict[str, Any]]:
     return ops
 
 
-def sub_scenes_terrain_island_ops() -> list[dict[str, Any]]:
-    """entity.create ops of the terrain island (module docstring): under the Static root IslandRoot, the 400 m Terrain
-    of SUB_SCENES_TERRAIN_HEIGHTFIELD centred on (0, 0, -40) with its collider and a Foliage of two collider layers,
+def sub_scenes_terrain_island_ops(heights: bytes) -> list[dict[str, Any]]:
+    """entity.create ops of the terrain island (module docstring): under the Static root IslandRoot, M64's 400 m island
+    (TERRAIN_SHADOWS_400M_EXTENT, _HEIGHT_SCALE) as the Terrain of SUB_SCENES_TERRAIN_HEIGHTFIELD, the heightmap
+    `heights`, centred on (0, 0, -40) with its collider and a Foliage of two collider layers;
     SUB_SCENES_TERRAIN_MESH_COLLIDERS static non-convex sphere mesh colliders, SUB_SCENES_TERRAIN_SCRIPTS scripted
-    entities and built-in props up to SUB_SCENES_TERRAIN_ENTITIES entities."""
-    half = SUB_SCENES_TERRAIN_EXTENT / 2
+    entities and built-in props up to SUB_SCENES_TERRAIN_ENTITIES entities, 2, 4 and 3 m over the ground at the
+    island's centre (terrain_ground_height)."""
+    half = TERRAIN_SHADOWS_400M_EXTENT / 2
+    ground = terrain_ground_height(heights, TERRAIN_SHADOWS_400M_HEIGHT_SCALE)
     ops: list[dict[str, Any]] = [
         {"method": "entity.create", "params": {"name": "IslandRoot", "components": {"Static": {}}}},
         {"method": "entity.create", "params": {"name": "Terrain", "parent": "/IslandRoot", "components": {
             "Transform": {"Translation": [-half, 0, -half - 40]},
             "Terrain": {"Heightfield": SUB_SCENES_TERRAIN_HEIGHTFIELD,
-                        "Size": [SUB_SCENES_TERRAIN_EXTENT, SUB_SCENES_TERRAIN_EXTENT],
-                        "HeightScale": SUB_SCENES_TERRAIN_HEIGHT_SCALE, "Layers": terrain_layers()[:1]},
+                        "Size": [TERRAIN_SHADOWS_400M_EXTENT, TERRAIN_SHADOWS_400M_EXTENT],
+                        "HeightScale": TERRAIN_SHADOWS_400M_HEIGHT_SCALE, "Layers": terrain_layers()[:1]},
             "TerrainCollider": {},
             "Foliage": {"Layers": [
                 {"Mesh": "engine://Meshes/Cone", "Collider": "Capsule", "ColliderRadius": 0.3, "ColliderHeight": 3,
@@ -2903,19 +2905,20 @@ def sub_scenes_terrain_island_ops() -> list[dict[str, Any]]:
         row, column = divmod(index, 6)
         ops.append({"method": "entity.create", "params": {"name": f"Boulder{index:02}", "parent": "/IslandRoot",
                                                           "components": {
-            "Transform": {"Translation": [column * 12.0 - 30, 20, row * 12.0 - 64], "Scale": [3, 3, 3]},
+            "Transform": {"Translation": [column * 12.0 - 30, ground + 2, row * 12.0 - 64], "Scale": [3, 3, 3]},
             "MeshRenderer": {"Mesh": "engine://Meshes/Sphere"}, "RigidBody": {"Type": "Static"},
             "MeshCollider": {"Mesh": "engine://Meshes/Sphere", "Convex": False}}}})
     for index in range(SUB_SCENES_TERRAIN_SCRIPTS):
         ops.append({"method": "entity.create", "params": {"name": f"Islander{index:02}", "parent": "/IslandRoot",
                                                           "components": {
-            "Transform": {"Translation": [index * 3.0 - 15, 22, -30]}, "MeshRenderer": {"Mesh": BUILTIN_CUBE_MESH},
+            "Transform": {"Translation": [index * 3.0 - 15, ground + 4, -30]},
+            "MeshRenderer": {"Mesh": BUILTIN_CUBE_MESH},
             "Script": {"Scripts": [{"Script": SUB_SCENES_ISLANDER}]}}}})
     for index in range(SUB_SCENES_TERRAIN_ENTITIES - len(ops)):
         row, column = divmod(index, 12)
         ops.append({"method": "entity.create", "params": {"name": f"Prop{index:03}", "parent": "/IslandRoot",
                                                           "components": {
-            "Transform": {"Translation": [column * 4.0 - 22, 21, row * 4.0 - 20]},
+            "Transform": {"Translation": [column * 4.0 - 22, ground + 3, row * 4.0 - 20]},
             "MeshRenderer": {"Mesh": "engine://Meshes/Sphere" if index % 2 else BUILTIN_CUBE_MESH}}}})
     return ops
 
