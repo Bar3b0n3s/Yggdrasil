@@ -95,7 +95,9 @@ PERF_REPORT_NAME = "Perf.json"
 # Skerries' brief S10, Docs/Decisions/0080-m59-decals-and-trails.md decision 3K; M61's storm's rain over a harbour at
 # 1920 x 1080, the cost of four emitters' 16,384 lit particles over unlit ones and a ParticleWorld's 4,096 particles
 # stepped over a 1 km terrain and an Ocean, Skerries' brief S11's "its cost at 1080p",
-# Docs/Decisions/0082-m61-weather.md decision 3J). Exceeding one is a warning.
+# Docs/Decisions/0082-m61-weather.md decision 3J; M64's volumetric fog in that storm at Medium and at Low with a
+# lighthouse's turning beam, Skerries' brief S11's part 2, and a 400 m island's terrain shadows under a low sun, the
+# brief S05's ask, Docs/Decisions/0086-m64-volumetric-light.md decision 3J). Exceeding one is a warning.
 BUDGETS = {"playCopy/1000Entities": 30.0, "fog/Fog/gpuCostMs": 0.5, "navigation/150Agents/tickMs": 8.0,
            "reflections/Mirrors3/gpuMs": 2.0, "staticScenery/20000Entities/cpuMs": 2.0, "sky/Static/gpuMs": 0.3,
            "sky/Turning/gpuMs": 0.6, "lod/Forest/gpuMs": 3.0, "water/Ocean/gpuMs": 1.0, "water/Underwater/gpuMs": 0.3,
@@ -105,7 +107,9 @@ BUDGETS = {"playCopy/1000Entities": 30.0, "fog/Fog/gpuCostMs": 0.5, "navigation/
            "terrain/Shadows/gpuMs": 0.5, "terrain/Layers8/gpuCostMs": 0.3, "navigation/Crowd200/tickMs": 3.0,
            "photo/DepthOfField1080p/gpuMs": 1.5, "photo/Capture1080p/ms": 150.0,
            "decals/Decals1000Trails4/gpuCostMs": 1.5,
-           "weather/Storm/gpuMs": 1.0, "particles/Lit/gpuCostMs": 0.3, "particles/World4096/stepMs": 1.0}
+           "weather/Storm/gpuMs": 1.0, "particles/Lit/gpuCostMs": 0.3, "particles/World4096/stepMs": 1.0,
+           "volumetric/StormMedium/gpuCostMs": 1.5, "volumetric/StormLow/gpuCostMs": 0.6,
+           "terrain/Shadows400m/gpuMs": 0.5}
 # The GPU's working state (module docstring): the reference row, the percentile of its readings that is its fast value,
 # the ratio above the fast value that marks a slow-state sample, the share of a metric's samples that must be kept for
 # its median to be the working state's, and how close a cost's two sets' kept reference medians must lie (a share of

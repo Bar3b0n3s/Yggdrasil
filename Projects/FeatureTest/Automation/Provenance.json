@@ -3459,6 +3459,70 @@
 			"TranscriptLine": null
 		},
 		{
+			"Path": "Assets/Materials/GoldenVolumetricFog/Ground.material",
+			"XXH64": "7feaab5c0a944d07",
+			"Method": "asset.create",
+			"RequestId": 3,
+			"Client": "batch",
+			"TranscriptLine": null
+		},
+		{
+			"Path": "Assets/Materials/GoldenVolumetricFog/Ground.material.meta",
+			"XXH64": "21b4f4480833d9ca",
+			"Method": "asset.create",
+			"RequestId": 3,
+			"Client": "batch",
+			"TranscriptLine": null
+		},
+		{
+			"Path": "Assets/Materials/GoldenVolumetricFog/Pine.material",
+			"XXH64": "98459fff544902cf",
+			"Method": "asset.create",
+			"RequestId": 4,
+			"Client": "batch",
+			"TranscriptLine": null
+		},
+		{
+			"Path": "Assets/Materials/GoldenVolumetricFog/Pine.material.meta",
+			"XXH64": "fea7287409c59f3e",
+			"Method": "asset.create",
+			"RequestId": 4,
+			"Client": "batch",
+			"TranscriptLine": null
+		},
+		{
+			"Path": "Assets/Materials/GoldenVolumetricFog/Stone.material",
+			"XXH64": "da60fcf70c3665a7",
+			"Method": "asset.create",
+			"RequestId": 1,
+			"Client": "batch",
+			"TranscriptLine": null
+		},
+		{
+			"Path": "Assets/Materials/GoldenVolumetricFog/Stone.material.meta",
+			"XXH64": "0da0a4bf1c9952e2",
+			"Method": "asset.create",
+			"RequestId": 1,
+			"Client": "batch",
+			"TranscriptLine": null
+		},
+		{
+			"Path": "Assets/Materials/GoldenVolumetricFog/Wood.material",
+			"XXH64": "55f17c4a8dca3ce6",
+			"Method": "asset.create",
+			"RequestId": 2,
+			"Client": "batch",
+			"TranscriptLine": null
+		},
+		{
+			"Path": "Assets/Materials/GoldenVolumetricFog/Wood.material.meta",
+			"XXH64": "025fc2d6874235ea",
+			"Method": "asset.create",
+			"RequestId": 2,
+			"Client": "batch",
+			"TranscriptLine": null
+		},
+		{
 			"Path": "Assets/Materials/GoldenWater/Rock.material",
 			"XXH64": "0602fb6150bce351",
 			"Method": "asset.create",
@@ -3823,6 +3887,38 @@
 			"XXH64": "a1c8344a8702aedf",
 			"Method": "asset.create",
 			"RequestId": 2,
+			"Client": "batch",
+			"TranscriptLine": null
+		},
+		{
+			"Path": "Assets/Materials/VolumetricFog/Stone.material",
+			"XXH64": "da60fcf70c3665a7",
+			"Method": "asset.create",
+			"RequestId": 2,
+			"Client": "batch",
+			"TranscriptLine": null
+		},
+		{
+			"Path": "Assets/Materials/VolumetricFog/Stone.material.meta",
+			"XXH64": "d9e2b74a622ea557",
+			"Method": "asset.create",
+			"RequestId": 2,
+			"Client": "batch",
+			"TranscriptLine": null
+		},
+		{
+			"Path": "Assets/Materials/VolumetricFog/Wood.material",
+			"XXH64": "55f17c4a8dca3ce6",
+			"Method": "asset.create",
+			"RequestId": 1,
+			"Client": "batch",
+			"TranscriptLine": null
+		},
+		{
+			"Path": "Assets/Materials/VolumetricFog/Wood.material.meta",
+			"XXH64": "f508c58b844c9449",
+			"Method": "asset.create",
+			"RequestId": 1,
 			"Client": "batch",
 			"TranscriptLine": null
 		},
@@ -5843,6 +5939,38 @@
 			"TranscriptLine": null
 		},
 		{
+			"Path": "Assets/Scenes/GoldenVolumetricFog/VolumetricBeam.scene",
+			"XXH64": "bb2209d48da8a655",
+			"Method": "scene.save",
+			"RequestId": 7,
+			"Client": "batch",
+			"TranscriptLine": null
+		},
+		{
+			"Path": "Assets/Scenes/GoldenVolumetricFog/VolumetricBeam.scene.meta",
+			"XXH64": "f2e3458b76b5e98c",
+			"Method": "edit.batch",
+			"RequestId": 6,
+			"Client": "batch",
+			"TranscriptLine": null
+		},
+		{
+			"Path": "Assets/Scenes/GoldenVolumetricFog/VolumetricShafts.scene",
+			"XXH64": "a355e917b60f9d77",
+			"Method": "scene.save",
+			"RequestId": 10,
+			"Client": "batch",
+			"TranscriptLine": null
+		},
+		{
+			"Path": "Assets/Scenes/GoldenVolumetricFog/VolumetricShafts.scene.meta",
+			"XXH64": "37afdbf022ebd847",
+			"Method": "edit.batch",
+			"RequestId": 9,
+			"Client": "batch",
+			"TranscriptLine": null
+		},
+		{
 			"Path": "Assets/Scenes/GoldenWater/Water.scene",
 			"XXH64": "dc31475c34d8e88f",
 			"Method": "scene.save",
@@ -6749,6 +6877,22 @@
 		{
 			"Path": "Assets/Scenes/Vehicles.scene.meta",
 			"XXH64": "e9b8e45c5ab237ff",
+			"Method": "edit.batch",
+			"RequestId": 4,
+			"Client": "batch",
+			"TranscriptLine": null
+		},
+		{
+			"Path": "Assets/Scenes/VolumetricFog.scene",
+			"XXH64": "04cdce6c7aa26a64",
+			"Method": "scene.save",
+			"RequestId": 5,
+			"Client": "batch",
+			"TranscriptLine": null
+		},
+		{
+			"Path": "Assets/Scenes/VolumetricFog.scene.meta",
+			"XXH64": "3bd8802280491758",
 			"Method": "edit.batch",
 			"RequestId": 4,
 			"Client": "batch",
@@ -11507,6 +11651,22 @@
 			"TranscriptLine": null
 		},
 		{
+			"Path": "Assets/Tests/VolumetricFog/VolumetricFog.test.luau",
+			"XXH64": "14f032c641b84c79",
+			"Method": "script.write",
+			"RequestId": 6,
+			"Client": "batch",
+			"TranscriptLine": null
+		},
+		{
+			"Path": "Assets/Tests/VolumetricFog/VolumetricFog.test.luau.meta",
+			"XXH64": "9477259399605773",
+			"Method": "script.write",
+			"RequestId": 6,
+			"Client": "batch",
+			"TranscriptLine": null
+		},
+		{
 			"Path": "Assets/Tests/Water/Water.test.luau",
 			"XXH64": "e6fee44bb75a056f",
 			"Method": "script.write",
@@ -12164,7 +12324,7 @@
 		},
 		{
 			"Path": "FeatureTest.eproj",
-			"XXH64": "34bcbddb0344763e",
+			"XXH64": "8c1effeeb706e94e",
 			"Method": "project.setSettings",
 			"RequestId": 1,
 			"Client": "batch",

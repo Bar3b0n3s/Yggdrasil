@@ -1664,8 +1664,10 @@ class PerfTests(unittest.TestCase):
     def test_the_decals_part_draws_1000_decals_and_four_trails_over_a_dune_against_its_budget(self) -> None:
         # M59 (Docs/Decisions/0080-m59-decals-and-trails.md decision 3K): decals/Decals1000Trails4/gpuCostMs reads the
         # rows the decals and trails reach, with them less without them (budget 1.5 ms). The decals part is the last of
-        # M59's, after M60's photo part; M61's weather part follows it (the landing, phase 11's train order).
-        self.assertEqual(Perf.CAPTURE_PARTS[-3:], ("photo", "decals", "weather"))
+        # M59's, after M60's photo part; M61's weather part follows it (the landing, phase 11's train order), and M64's
+        # volumetric part follows that (phase 12's).
+        photo = Perf.CAPTURE_PARTS.index("photo")
+        self.assertEqual(Perf.CAPTURE_PARTS[photo:photo + 3], ("photo", "decals", "weather"))
         self.assertEqual(perf.BUDGETS[Perf.DECALS_METRIC], 1.5)
         stats = {"views": [{"name": "game", "gpuAvailable": True, "passes": [
             {"name": "Decals", "gpuAvailable": True, "gpuMilliseconds": 0.125},
@@ -1785,13 +1787,15 @@ class PerfTests(unittest.TestCase):
         # and Precipitation rows of rain at Rate 1 over a harbour of 64 roofed houses, the camera crossing a cell of the
         # drops' grid every two seconds (budget 1.0 ms); particles/Lit/gpuCostMs the Particles row of four clouds of
         # 4,096 particles Lit less Unlit (budget 0.3 ms); particles/World4096/stepMs a tick of 4,096 particles stepped
-        # with a ParticleWorld over the terrain part's island and an Ocean (budget 1.0 ms). The weather part is the
-        # last.
-        self.assertEqual(Perf.CAPTURE_PARTS[-1], "weather")
+        # with a ParticleWorld over the terrain part's island and an Ocean (budget 1.0 ms). The weather part follows
+        # the decals part (M64's volumetric part follows it in phase 12).
+        self.assertEqual(Perf.CAPTURE_PARTS[Perf.CAPTURE_PARTS.index("decals") + 1], "weather")
         self.assertEqual(perf.BUDGETS[Perf.WEATHER_STORM_METRIC], 1.0)
         self.assertEqual(perf.BUDGETS[Perf.WEATHER_LIT_METRIC], 0.3)
         self.assertEqual(perf.BUDGETS[Perf.WEATHER_WORLD_METRIC], 1.0)
-        self.assertEqual(list(perf.BUDGETS)[-3:],
+        budgets = list(perf.BUDGETS)
+        storm = budgets.index(Perf.WEATHER_STORM_METRIC)
+        self.assertEqual(budgets[storm:storm + 3],
                          [Perf.WEATHER_STORM_METRIC, Perf.WEATHER_LIT_METRIC, Perf.WEATHER_WORLD_METRIC])
         view = Perf.game_view(game_stats({"PrecipitationOcclusion": 0.125, "Precipitation": 0.5, "Particles": 0.75,
                                           "Bloom": 0.0625}))
@@ -1967,6 +1971,193 @@ class PerfTests(unittest.TestCase):
             self.assertEqual(short.metrics, [])
             self.assertEqual(len(short.warnings), 1)
             self.assertIn("1000 particles", short.warnings[0])
+
+    def test_the_volumetric_part_measures_the_lighthouse_and_a_400m_island_against_its_budgets(self) -> None:
+        # M64 (Docs/Decisions/0086-m64-volumetric-light.md decision 3J): volumetric/StormMedium/gpuCostMs reads the
+        # VolumetricFog row and the fogged passes' rows of the storm's harbour at night under a lighthouse's turning
+        # beam with a Medium VolumetricFog, less the same rows without it (budget 1.5 ms); volumetric/StormLow/gpuCostMs
+        # the same at Low (budget 0.6 ms); terrain/Shadows400m/gpuMs the TerrainShadows row of a 400 m island under a
+        # sun 10 degrees high (budget 0.5 ms). The volumetric part follows the weather part, and its three budgets
+        # follow the weather part's.
+        self.assertEqual(Perf.CAPTURE_PARTS[Perf.CAPTURE_PARTS.index("weather") + 1], "volumetric")
+        self.assertEqual(perf.BUDGETS[Perf.VOLUMETRIC_MEDIUM_METRIC], 1.5)
+        self.assertEqual(perf.BUDGETS[Perf.VOLUMETRIC_LOW_METRIC], 0.6)
+        self.assertEqual(perf.BUDGETS[Perf.TERRAIN_SHADOWS_400M_METRIC], 0.5)
+        budgets = list(perf.BUDGETS)
+        world = budgets.index(Perf.WEATHER_WORLD_METRIC)
+        self.assertEqual(budgets[world + 1:world + 4], [Perf.VOLUMETRIC_MEDIUM_METRIC, Perf.VOLUMETRIC_LOW_METRIC,
+                                                        Perf.TERRAIN_SHADOWS_400M_METRIC])
+        rows = {name: 0.125 for name in Perf.VOLUMETRIC_PASSES}
+        rows.update({"Bloom": 0.0625, "Tonemap": 1.0})
+        view = Perf.game_view(game_stats(rows))
+        self.assertEqual(Perf.gpu_sample(view, Perf.VOLUMETRIC_PASSES),
+                         perf.GpuSample(0.125 * len(Perf.VOLUMETRIC_PASSES), 0.0625))
+        self.assertIn("VolumetricFog", Perf.VOLUMETRIC_PASSES)
+        self.assertIn("Precipitation", Perf.VOLUMETRIC_PASSES)
+
+        # The lighthouse: the storm's harbour at night (a dim moon with four cascades, the rain at Rate 1, the dolly), a
+        # tower whose shadowed spot turns, eight point lamps and Mist's Fog of density 0.01 with a Medium VolumetricFog.
+        components = {op["params"]["name"]: op["params"]["components"] for op in Perf.lighthouse_ops()}
+        mist = components[Perf.VOLUMETRIC_ENTITY.removeprefix("/")]
+        self.assertEqual(mist["Fog"]["Density"], 0.01)
+        self.assertEqual(mist["VolumetricFog"], {"Quality": "Medium"})
+        self.assertNotIn("Sun", components)
+        self.assertEqual(components["Moon"]["DirectionalLight"]["CascadeCount"], 4)
+        self.assertTrue(components["Moon"]["DirectionalLight"]["CastShadows"])
+        self.assertEqual(components["Storm"]["Weather"]["Rate"], 1)
+        self.assertEqual(components["Ground"]["Terrain"]["Heightfield"], Perf.VOLUMETRIC_HEIGHTFIELD)
+        self.assertEqual(components["Camera"]["Script"]["Scripts"], [{"Script": Perf.WEATHER_DOLLY}])
+        beam = components["Beam"]
+        self.assertTrue(beam["SpotLight"]["CastShadows"])
+        self.assertEqual(beam["Script"]["Scripts"], [{"Script": Perf.VOLUMETRIC_BEAM_SCRIPT}])
+        self.assertIn("0.5 * dt", Perf.VOLUMETRIC_BEAM_SOURCE)
+        self.assertEqual(sum("PointLight" in entity for entity in components.values()), Perf.VOLUMETRIC_LAMPS)
+        self.assertEqual(Perf.VOLUMETRIC_LAMPS, 8)
+        self.assertTrue(components["Rendering"]["PostProcess"]["BloomEnabled"])
+        # The storm's own scene keeps its sun: the lighthouse's ops are its own copy.
+        self.assertIn("Sun", {op["params"]["name"] for op in Perf.storm_ops()})
+
+        # The 400 m island: the terrain part's heightmap, a camera 2 m over its ground at the centre looking level, a
+        # sun 10 degrees high behind it (toward -Z) with four cascades out to 200 m, casting.
+        heights = Perf.terrain_heightmap()
+        components = {op["params"]["name"]: op["params"]["components"] for op in Perf.shadows_400m_ops(heights)}
+        terrain = components["Island"]["Terrain"]
+        self.assertEqual(terrain["Size"], [400.0, 400.0])
+        self.assertEqual(terrain["Heightfield"], Perf.TERRAIN_SHADOWS_400M_HEIGHTFIELD)
+        self.assertTrue(terrain["CastShadows"])
+        self.assertEqual(components["Island"]["Transform"]["Translation"], [-200.0, 0, -200.0])
+        sun = components["Sun"]
+        self.assertEqual(sun["Transform"]["EulerAngles"], [-10, 0, 0])
+        self.assertEqual((sun["DirectionalLight"]["CascadeCount"], sun["DirectionalLight"]["ShadowDistance"]), (4, 200))
+        ground = Perf.terrain_ground_height(heights, Perf.TERRAIN_SHADOWS_400M_EXTENT,
+                                            Perf.TERRAIN_SHADOWS_400M_HEIGHT_SCALE)
+        side = Perf.TERRAIN_RESOLUTION
+        centre = memoryview(heights).cast("H")[(side // 2) * side + side // 2]
+        self.assertAlmostEqual(ground, centre / 65535.0 * 40.0)
+        camera = components["Camera"]
+        self.assertAlmostEqual(camera["Transform"]["Translation"][1], ground + 2.0)
+        self.assertNotIn("EulerAngles", camera["Transform"])
+        self.assertTrue(components["Rendering"]["PostProcess"]["BloomEnabled"])
+
+    def test_the_volumetric_costs_alternate_three_sets_in_one_session_and_need_the_volume_and_the_rain(self) -> None:
+        # The Layers8 fix's form: the Medium, Low and baseline sets alternate run by run in one session, Mist's
+        # VolumetricFog set Medium, set Low and removed in the play scene before each run.
+        class AlternatingEditor:
+            def __init__(self) -> None:
+                self.calls: list[tuple[str, dict[str, Any]]] = []
+                self.quality: str | None = None
+
+            def call(self, method: str, params: dict[str, Any], timeout: float) -> dict[str, Any]:
+                self.calls.append((method, params))
+                if method == "entity.update":
+                    volume = params.get("components", {}).get("VolumetricFog")
+                    self.quality = volume["Quality"] if volume else None
+                if method != "stats.get":
+                    return {}
+                rows = {"ForwardOpaque": 1.0, "Bloom": 0.0625}
+                if self.quality is not None:
+                    rows["VolumetricFog"] = 0.5 if self.quality == "Medium" else 0.25
+                stats = game_stats(rows)
+                stats["views"][0]["volumetricFroxels"] = 552960 if self.quality == "Medium" else 0
+                return stats
+
+        editor = AlternatingEditor()
+        capture = Perf.Capture(Console(json_mode=True), engine_client, "vulkan")
+        medium, low, baseline, view = capture.volumetric_samples(editor)
+        self.assertEqual(medium, samples(*([(1.5, 0.0625)] * Perf.LOOK_SAMPLES)))
+        self.assertEqual(low, samples(*([(1.25, 0.0625)] * Perf.LOOK_SAMPLES)))
+        self.assertEqual(baseline, samples(*([(1.0, 0.0625)] * Perf.LOOK_SAMPLES)))
+        self.assertEqual(view["volumetricFroxels"], 552960)
+        methods = [method for method, _ in editor.calls]
+        self.assertEqual(methods[:2], ["play.start", "play.step"])
+        self.assertEqual(methods[-1], "play.stop")
+        self.assertEqual(methods.count("play.start"), 1)
+        updates = [params for method, params in editor.calls if method == "entity.update"]
+        self.assertTrue(all(update["target"] == "play" and update["entity"] == Perf.VOLUMETRIC_ENTITY
+                            for update in updates))
+        self.assertEqual([update.get("components", {}).get("VolumetricFog") for update in updates],
+                         [{"Quality": "Medium"}, {"Quality": "Low"}, None] * Perf.LOOK_SAMPLES)
+        self.assertEqual([update.get("removeComponents") for update in updates[2::3]],
+                         [["VolumetricFog"]] * Perf.LOOK_SAMPLES)
+        self.assertEqual(methods[2:-1], ["entity.update", "play.step", "stats.get"] * (3 * Perf.LOOK_SAMPLES))
+
+        class FakeEditor:
+            def __init__(self) -> None:
+                self.calls: list[tuple[str, dict[str, Any]]] = []
+
+            def call(self, method: str, params: dict[str, Any], timeout: float) -> dict[str, Any]:
+                self.calls.append((method, params))
+                return {}
+
+        class FixedSamples(Perf.Capture):
+            froxels = 552960
+            drops = 65536
+
+            def volumetric_samples(self, client: Any) -> tuple[
+                    list[perf.GpuSample], list[perf.GpuSample], list[perf.GpuSample], dict[str, Any]]:
+                return (samples((2.0, 0.06), (2.25, 0.06), (2.125, 0.06)),
+                        samples((1.5, 0.06), (1.625, 0.06), (1.5, 0.06)),
+                        samples((1.0, 0.06), (1.125, 0.06), (1.0, 0.06)),
+                        {"volumetricFroxels": self.froxels, "precipitationDrops": self.drops})
+
+        capture = FixedSamples(Console(json_mode=True), engine_client, "vulkan")
+        editor = FakeEditor()
+        capture.volumetric_cost(editor)
+        capture.finish_gpu_metrics()
+        self.assertEqual(capture.warnings, [])
+        self.assertEqual([(metric.name, metric.median) for metric in capture.metrics],
+                         [(Perf.VOLUMETRIC_MEDIUM_METRIC, 1.125), (Perf.VOLUMETRIC_LOW_METRIC, 0.5)])
+        methods = [method for method, _ in editor.calls]
+        self.assertEqual(methods[:4], ["script.write", "script.write", "project.refreshAssets", "asset.create"])
+        self.assertEqual(methods.count("terrain.edit"), len(Perf.storm_ground_strokes()))
+        self.assertEqual(methods.count("scene.save"), 1)
+
+        dark = FixedSamples(Console(json_mode=True), engine_client, "vulkan")
+        dark.froxels = 0
+        dark.volumetric_cost(FakeEditor())
+        self.assertIsNone(dark.finish_gpu_metrics())
+        self.assertEqual(dark.metrics, [])
+        self.assertEqual(len(dark.warnings), 1)
+        self.assertIn("0 froxels", dark.warnings[0])
+
+    def test_the_shadows400m_metric_is_captured_only_when_the_view_drew_the_islands_chunks(self) -> None:
+        class FakeEditor:
+            def __init__(self) -> None:
+                self.calls: list[tuple[str, dict[str, Any]]] = []
+
+            def call(self, method: str, params: dict[str, Any], timeout: float) -> dict[str, Any]:
+                self.calls.append((method, params))
+                return {}
+
+        class FixedSamples(Perf.Capture):
+            shadow_chunks = 2400
+
+            def play_samples(self, client: Any, passes: tuple[str, ...],
+                             required: tuple[str, ...] = ()) -> tuple[list[perf.GpuSample], dict[str, Any]]:
+                self.passes = (passes, required)
+                return (samples((0.25, 0.06), (0.5, 0.06), (0.375, 0.06)),
+                        {"terrainChunks": 480, "terrainShadowChunks": self.shadow_chunks, "terrainShadowDraws": 60})
+
+        with tempfile.TemporaryDirectory() as directory:
+            capture = FixedSamples(Console(json_mode=True), engine_client, "vulkan")
+            editor = FakeEditor()
+            capture.terrain_shadows_400m(editor, Path(directory))
+            capture.finish_gpu_metrics()
+            self.assertEqual(capture.warnings, [])
+            self.assertEqual([(metric.name, metric.median) for metric in capture.metrics],
+                             [(Perf.TERRAIN_SHADOWS_400M_METRIC, 0.375)])
+            self.assertEqual(capture.passes, (Perf.TERRAIN_SHADOWS_400M_PASSES, Perf.TERRAIN_SHADOWS_400M_PASSES))
+            methods = [method for method, _ in editor.calls]
+            self.assertEqual(methods, ["terrain.importHeightmap", "scene.new", "edit.batch", "scene.save"])
+            self.assertEqual(editor.calls[0][1]["path"], Perf.TERRAIN_SHADOWS_400M_HEIGHTFIELD)
+
+            hidden = FixedSamples(Console(json_mode=True), engine_client, "vulkan")
+            hidden.shadow_chunks = 0
+            hidden.terrain_shadows_400m(FakeEditor(), Path(directory))
+            self.assertIsNone(hidden.finish_gpu_metrics())
+            self.assertEqual(hidden.metrics, [])
+            self.assertEqual(len(hidden.warnings), 1)
+            self.assertIn("0 shadow chunks", hidden.warnings[0])
 
     def test_the_capture_reads_scene_names_gpu_passes_and_the_device_line(self) -> None:
         self.assertEqual(Perf.scene_name("Assets/Scenes/Golden/Bloom.scene"), "Golden/Bloom")
