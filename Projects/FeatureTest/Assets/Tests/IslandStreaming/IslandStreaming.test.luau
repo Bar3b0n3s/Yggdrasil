@@ -15,9 +15,15 @@
 -- - the Toggler (IslandToggler.luau), Skerries' brief S06's every-tick patterns: every fixed step it turns the Hud and the
 --   Buoy (a static body) off and on again and writes the Walker's CharacterController and MeshRenderer fields with their
 --   own values.
--- Each case starts the world afresh (Isolation "Case") and lets every island it loaded go before it ends, waiting frame
--- by frame for the host's safe point to release its assets (Application.GetStats().ReleasedAssets): a session that ends
--- with an island placed leaves what the island loaded loaded, and the next case's preparation would find it loaded.
+-- Each case starts the world afresh (Isolation "Case") and lets every island it loaded go before it ends, waiting for
+-- the host's safe point to release its assets (Application.GetStats().ReleasedAssets): a session that ends with an island
+-- placed leaves what the island loaded loaded, and the next case's preparation would find it loaded. The host applies a
+-- release between frames, after as many ticks as its frame ran (an editor's test run runs up to 50 ms of ticks a frame,
+-- the Runtime one), so no case asserts the tick at which a release lands, nor waits for one between two ticks it
+-- asserts. The suite expects its islands' assets unloaded when it starts, as in a fresh editor or Runtime process (every
+-- gate run): a session ends with its islands' assets loaded (Docs/Backlog.md §6), so after this project's recording
+-- suite or replay, which end with islands placed, a later run in the same process finds them loaded and its release
+-- waits fail.
 local Support = require("../Api/Support")
 
 -- Skerry's ActivationDelayTicks, and the entities each island's placement creates.
@@ -28,8 +34,10 @@ local ReefEntities = 4
 local AboveSkerry = vector.create(0, 50, 0)
 local AboveBuoy = vector.create(-4, 10, 34)
 local Down = vector.create(0, -1, 0)
--- A bound on the frames the host takes to apply a release queue: one safe point; the wait only bounds a failure.
-local ReleaseFrames = 240
+-- A bound on the ticks before the host applies a release queue at its next safe point: an editor's test run runs up to
+-- TestRunFrameBudget (50 ms) of ticks between two safe points and the Runtime one, so the bound only has to exceed one
+-- host frame's ticks; the wait only bounds a failure. The suite's CaseTimeoutTicks leaves room for it.
+local ReleaseTicks = 1200
 
 type Harbour = { Loads: number, Unloads: number, LoadedAt: number, LastHit: string }
 
@@ -51,12 +59,12 @@ local function Compositions(): number
 	return Application.GetStats().PhysicsCompositions
 end
 
--- Waits, frame by frame (a test run renders one frame a tick), until the host has applied a release queue that released
--- assets since `released` (never by ticks alone: the host releases at its safe point, between frames).
+-- Waits until the host has applied a release queue that released assets since `released` (at its safe point, between
+-- frames: never a count of ticks).
 local function WaitForRelease(released: number, what: string)
 	Test.WaitUntil(function(): boolean
 		return Application.GetStats().ReleasedAssets > released
-	end, ReleaseFrames)
+	end, ReleaseTicks)
 	Test.Expect(Application.GetStats().ReleasedAssets > released, what)
 end
 
@@ -207,15 +215,13 @@ return Test.Suite("IslandStreaming", function()
 		Test.WaitTicks(Delay)
 		Test.ExpectEqual(anchor.State, "Loaded")
 		Test.ExpectEqual(Harbour("Skerry").LoadedAt, requested + Delay)
-		local released = Application.GetStats().ReleasedAssets
 		Test.WaitUntil(function(): boolean
 			return anchor.State ~= "Loaded"
 		end, 125)
 		Test.ExpectEqual(Time.GetTick(), requested + 100, "the cycler lets it go 100 ticks after the request")
-		WaitForRelease(released, "its assets go at the host's next safe point")
 		Test.WaitUntil(function(): boolean
 			return anchor.State == "Preparing"
-		end, 125)
+		end, 26)
 		Test.ExpectEqual(Time.GetTick(), requested + 125, "and asks for it again a period after the first request")
 		Test.ExpectEqual(cycler.Requests, 2)
 		Test.ExpectEqual(cycler.Releases, 1)
@@ -225,4 +231,4 @@ return Test.Suite("IslandStreaming", function()
 		Test.ExpectEqual(Harbour("Skerry").Loads, 2)
 		LetGo("Skerry")
 	end)
-end)
+end, { CaseTimeoutTicks = 3000 })

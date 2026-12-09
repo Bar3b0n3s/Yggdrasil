@@ -10132,7 +10132,7 @@
 		},
 		{
 			"Path": "Assets/Tests/IslandStreaming/IslandStreaming.test.luau",
-			"XXH64": "a34977dd2c2a1e0b",
+			"XXH64": "628c5996b173c73c",
 			"Method": "script.write",
 			"RequestId": 6,
 			"Client": "batch",

@@ -94,7 +94,8 @@ return Script.Define("Harbour", Harbour)
 - **A nested island goes with its anchor:** an island whose anchor a script added to another island's entity is
   unloaded first. Sub-scenes nest one level in files: a `SubScene` inside an island file is left out
   (`SUBSCENE_NESTED`).
-- **Memory.** An unload frees the island's entities, bodies and voices; its assets stay loaded (eviction is M65's).
+- **Memory.** An unload frees the island's entities, bodies and voices, and at the host's next safe point the assets
+  only islands loaded (below).
 
 ## Pitfalls and their remedies
 
@@ -120,9 +121,10 @@ return Script.Define("Harbour", Harbour)
   change composes, and only the subtrees it can alter: `stats.get`'s `structure` names the last cause, entity and
   component, so a composition every tick is found by name.
 - **An unload frees what the island alone loaded** (its meshes, materials, textures, heightfields), at the host's next
-  safe point, versions kept: the next load gives the same data. Assets the world references, their materials and
-  textures, and assets a script loaded with `Assets.Load` stay. Reference assets several islands share from the world if
-  they must never reload.
+  safe point, versions kept: the next load gives the same data. Assets the world references, with their materials and
+  textures, stay, and so do assets a script loaded with `Assets.Load` before any island's preparation did; one a script
+  loads while an island already holds it is released with that island. Reference assets several islands share from the
+  world if they must never reload.
 
 ## Counters
 
@@ -130,6 +132,7 @@ return Script.Define("Harbour", Harbour)
 entities those islands' placements created, not what scripts made later), and from M65 `SubScenesPreparing`,
 `PhysicsCompositions` (the physics compositions since the session started), `SubSceneStalls`,
 `SubSceneStallMilliseconds` and `ReleasedAssets` (the last three wall-time or host counters, outside the state hash; wait
-for `ReleasedAssets` frame by frame, never by ticks alone), in every mode; read them in `OnUpdate`,
+for `ReleasedAssets` to rise with `Test.WaitUntil` and a generous bound, and assert nothing about the tick at which it
+rose: an editor's test run applies the release after up to 50 ms of ticks), in every mode; read them in `OnUpdate`,
 `OnLateUpdate` or a test case. `play.state`'s `subScenes` lists every anchor with its path, island, `State` and
 `ActivationTick`, and `stats.get` returns the same two counters.

@@ -71,6 +71,10 @@ namespace Engine {
 		constexpr AssetHandle KelpTexture{ 0x65b0e0024 };
 		constexpr AssetHandle SharedMesh{ 0x65b0e0025 };
 		constexpr AssetHandle WorldMesh{ 0x65b0e0026 };
+		// The W65.4 review's finding 5: a mesh whose slot's default material draws a texture of its own.
+		constexpr AssetHandle SlotTexture{ 0x65b0e0027 };
+		constexpr AssetHandle SlotMaterial{ 0x65b0e0028 };
+		constexpr AssetHandle SlotMesh{ 0x65b0e0029 };
 
 		// A gate a test's job waits at until the test opens it (never by time); it opens when it goes, so no job outlives it.
 		class JobGate
@@ -924,18 +928,39 @@ namespace Engine {
 			};
 
 			// The W65.3 review's finding 1: what the world draws keeps its render dependencies. The world and a start island draw
-			// the kelp material; the island's preparation loads it and its texture first, at the session's creation, so both are
-			// streamed. At the island's unload the material is the world's, and its texture, a render dependency of the world's
-			// loaded material, stays loaded too: only the island's own mesh is released.
+			// the kelp material, and the lantern mesh whose slot's default material draws a texture; the island's preparation loads
+			// them and their dependencies first, at the session's creation, so all are streamed. At the island's unload the
+			// material and the mesh are the world's, and their render dependencies stay loaded too: the kelp material's texture
+			// (the walk's first level), the lantern's default material (the first) and that material's texture (the second, the
+			// W65.4 review's finding 5). Only the island's own mesh is released.
 			{
 				StreamingWorld world;
 				publishKelp(world);
 				Test::InMemoryAssetManager& assets = world.Fixture.GetAssetManager();
+				const Ref<MaterialData> slotMaterial = CreateRef<MaterialData>();
+				slotMaterial->BaseColorMap.SetHandle(SlotTexture);
+				const Ref<MeshData> slotMesh = CreateRef<MeshData>(GenerateBuiltinMesh(BuiltinMesh::Cube));
+				if (slotMesh->Slots.empty())
+					slotMesh->Slots.emplace_back();
+				slotMesh->Slots[0].DefaultMaterial = SlotMaterial;
+				assets.Publish(SlotTexture, CreateRef<TextureData>(GenerateBuiltinTexture(BuiltinTexture::Checker)), "Assets/Textures/Lantern.png");
+				assets.Publish(SlotMaterial, slotMaterial, "Assets/Materials/Lantern.material");
+				assets.Publish(SlotMesh, slotMesh, "Assets/Models/Lantern.mesh");
+				for (const AssetHandle handle : { SlotTexture, SlotMaterial, SlotMesh })
+					REQUIRE(assets.Release(handle).has_value());
+				PublishIsland(assets, KelpIsland, MakeIslandDocument(world.Fixture.GetTypes(), 0x65b05, [](Scene& island)
+				{
+					AddDrawn(island, "Kelp", KelpMesh, { KelpMaterial });
+					AddDrawn(island, "Lantern", SlotMesh);
+				}),
+					"Assets/Scenes/Kelp.scene");
 				AddDrawn(world.Fixture.GetScene(), "Banner", WorldMesh, { KelpMaterial });
+				AddDrawn(world.Fixture.GetScene(), "Lantern", SlotMesh);
 				world.AddAnchor("Kelp", KelpIsland, SubSceneComponent{ .LoadOnStart = true });
 				const Scope<PlaySession> session = world.Start(world.MakeSpecification(nullptr));
 				REQUIRE(GetSubScene(*session, "/Kelp").State == SubSceneState::Loaded);
 				REQUIRE(assets.GetState(KelpTexture) == AssetState::Loaded);
+				REQUIRE(assets.GetState(SlotTexture) == AssetState::Loaded);
 				RequestFromScript(*session, "/Kelp", false);
 				Test::RunTicks(*session, 2);
 				REQUIRE(GetSubScene(*session, "/Kelp").State == SubSceneState::Unloaded);
@@ -943,6 +968,9 @@ namespace Engine {
 				CHECK(assets.GetState(KelpMesh) == AssetState::Unloaded);
 				CHECK(assets.GetState(KelpMaterial) == AssetState::Loaded);
 				CHECK(assets.GetState(KelpTexture) == AssetState::Loaded);
+				CHECK(assets.GetState(SlotMesh) == AssetState::Loaded);
+				CHECK(assets.GetState(SlotMaterial) == AssetState::Loaded);
+				CHECK(assets.GetState(SlotTexture) == AssetState::Loaded);
 			}
 
 			// Finding 3a: a preparation cancelled while Preparing (an unload before its activation tick) and an island whose
