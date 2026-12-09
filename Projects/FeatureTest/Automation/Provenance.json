@@ -8516,7 +8516,7 @@
 		},
 		{
 			"Path": "Assets/Scripts/SubScenes/Journal.luau",
-			"XXH64": "e7990e87904f1e26",
+			"XXH64": "1d2ea405f1dc3eaa",
 			"Method": "script.write",
 			"RequestId": 1,
 			"Client": "batch",
