@@ -74,7 +74,7 @@ S06 items 2 and 4 and S06's every-tick finding, as one milestone, M65, in phase 
 - Eviction releases only what an island's preparation first loaded; a released asset a later use needs loads again on the main thread at its old version.
 - The upload budget is a constant 8 MiB a frame, at least one mirror a frame; a mirror the first draw needs before its turn uploads then.
 - A composition at `MaxBodies` composes the whole scene, as before; so does every composition while the session keeps a refused body plan or a refused Foliage cell, and a refusal is retried only at the next composition (no longer every tick a script touched physics).
-- M60's photo and `viewport.screenshot` wait for every load in flight (`WaitIdle`: `RuntimeApp.cpp:574`, `EditorCore/Automation/ViewportMethods.cpp:160`), an island's preparation included: presentation only.
+- M60's photo and `viewport.screenshot` wait for every load in flight (`WaitIdle`: `RuntimeApp.cpp:577`, `Editor/Source/Editor/EditorApp.cpp:1538`), an island's preparation included: presentation only.
 - The activation tick's wait drains the whole main-thread queue, as `WaitIdle` does, between two phases of the fixed step; a drained task that would touch the session is deferred to after the tick (decision 3D).
 
 ### 2. Structure: one milestone, four waves
