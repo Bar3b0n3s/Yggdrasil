@@ -1396,8 +1396,8 @@ def step_fuzz(arguments: argparse.Namespace, console: Console) -> Step:
             keep_problem = f"the measured costs could not be kept in {paths.display_path(kept)}: {error}"
             console.print(f"WARNING: {keep_problem}")
     # A passing run at full iterations that outran the model's expected time is a warning naming the targets whose
-    # cost grew most; it kept its costs above, so the next run is sized from them.
-    drift = (hardening.fuzz_cost_drift(targets, measured_costs, costs, duration, expected)
+    # cost grew most, and saying whether its costs were kept above (so the next run is sized from them) or not.
+    drift = (hardening.fuzz_cost_drift(targets, measured_costs, costs, duration, expected, kept_costs is not None)
              if not failures and iterations == hardening.FUZZ_HARDENING_ITERATIONS else None)
     if drift is not None:
         console.print(f"WARNING: {drift}")

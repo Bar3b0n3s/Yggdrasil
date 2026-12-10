@@ -556,29 +556,40 @@ def fuzz_step_timeout_seconds(budget_seconds: float) -> float:
 
 
 def fuzz_cost_drift(targets: list[FuzzTarget], kept_costs: Mapping[str, float], measured: Mapping[str, float],
-                    wall_seconds: float, model_seconds: float) -> str | None:
+                    wall_seconds: float, model_seconds: float, costs_kept: bool) -> str | None:
     """None when a passing fuzz run's `wall_seconds` stayed within its expected time `model_seconds`
     (fuzz_model_seconds) over FUZZ_BUDGET_SHARE; otherwise the warning that the kept costs fell behind: the run's time
     against the model's, and the FUZZ_DRIFT_TARGETS_NAMED targets whose measured cost per iteration (`measured`, by
-    reader, summed over the shards) exceeds their kept one (`kept_costs`, read_fuzz_costs's, by fuzz_target_case_name)
-    most, each with both figures. A passing run keeps its costs (keep_fuzz_costs), so the next run is sized from
-    them."""
+    reader, summed over the shards) exceeds the price the model gave it most, the largest growth first, each with
+    both figures. A target's price is its kept cost (`kept_costs`, read_fuzz_costs's, by fuzz_target_case_name), or
+    for a target the kept costs lack the measured average fuzz_target_seconds prices it at, named as such; without
+    a kept cost for any of `targets` (step_fuzz then has none at all) the warning says there is none to compare. It
+    ends with what happened to this run's costs: `costs_kept` is whether keep_fuzz_costs kept them, so the next run is
+    sized from them, or not."""
     allowed = model_seconds / FUZZ_BUDGET_SHARE
     if wall_seconds <= allowed:
         return None
+    priced = fuzz_target_seconds(targets, kept_costs)
     grown = []
     for target in targets:
-        kept = kept_costs.get(fuzz_target_case_name(target))
+        price = priced[target.reader] / target.iterations
         cost = measured.get(target.reader)
-        if kept and cost and cost > kept:
-            grown.append((cost / kept, target.reader, cost, kept))
+        if price > 0.0 and cost and cost > price:
+            label = "kept" if fuzz_target_case_name(target) in kept_costs else "priced at the measured average"
+            grown.append((cost / price, target.reader, cost, price, label))
     grown.sort(key=lambda entry: (-entry[0], entry[1]))
-    named = "; ".join(f"{reader} {cost * 1e3:.3f} ms per iteration against {kept * 1e3:.3f} ms kept (x{ratio:.2f})"
-                      for ratio, reader, cost, kept in grown[:FUZZ_DRIFT_TARGETS_NAMED])
+    named = "; ".join(f"{reader} {cost * 1e3:.3f} ms per iteration against {price * 1e3:.3f} ms {label} "
+                      f"(x{ratio:.2f})" for ratio, reader, cost, price, label in grown[:FUZZ_DRIFT_TARGETS_NAMED])
+    if not any(fuzz_target_case_name(target) in kept_costs for target in targets):
+        compared = "no kept cost to compare"  # every price is then the reference run's, not a measurement
+    elif named:
+        compared = f"grown most: {named}"
+    else:
+        compared = "no target exceeded its price"
+    kept = ("this run's costs are kept for the next" if costs_kept
+            else "this run's costs could not be kept, so the next run is sized from the same costs")
     return (f"the run took {wall_seconds:.0f} s, past its expected {model_seconds:.0f} s over "
-            f"{FUZZ_BUDGET_SHARE:.0%} ({allowed:.0f} s): the kept costs fell behind"
-            + (f"; grown most: {named}" if named else "; no kept cost to compare")
-            + "; this run's costs are kept for the next")
+            f"{FUZZ_BUDGET_SHARE:.0%} ({allowed:.0f} s): the kept costs fell behind; {compared}; {kept}")
 
 
 def fuzz_timeout_scale(processes: int, iterations: int = FUZZ_HARDENING_ITERATIONS,
