@@ -259,26 +259,26 @@ class FuzzTests(unittest.TestCase):
         budget = hardening.fuzz_budget_seconds(len(targets))
         minimum = hardening.fuzz_minimum_processes(work, budget)
         self.assertEqual(minimum, 14)  # the resource check stays 14 logical CPUs and 14 GiB with M17's costs
-        # The timeout follows the costs and the shard count that runs, and never exceeds the budget.
-        share = hardening.FUZZ_BUDGET_SHARE
-        self.assertAlmostEqual(hardening.fuzz_timeout_seconds(work, 18, budget), work / 18 / share)
-        # Shards beyond the reference run's 19, or beyond the logical CPUs, shorten nothing: the timeout counts at most
-        # that many, so 24 shards on this 24-CPU machine get the timeout of 19 (3,854 s, where 24 would give 3,051 s
-        # against the 3,083 s the step needs if the five extra shards run no faster).
-        self.assertAlmostEqual(hardening.fuzz_timeout_seconds(work, 24, budget, 24), work / 19 / share)
-        self.assertAlmostEqual(hardening.fuzz_timeout_seconds(work, 32, budget, 24), work / 19 / share)
-        self.assertAlmostEqual(hardening.fuzz_timeout_seconds(work, 18, budget, 16), work / 16 / share)
+        # The expected time follows the costs and the shard count that runs; the timeout is the budget whatever they
+        # say (phase 12's landing: Docs/Decisions/0085-phase-12-setup.md, "The fuzz step's timeout").
+        self.assertAlmostEqual(hardening.fuzz_model_seconds(work, 18), work / 18)
+        # Shards beyond the reference run's 19, or beyond the logical CPUs, shorten nothing: the expected time counts at
+        # most that many, so 24 shards on this 24-CPU machine expect the time of 19 (3,083 s, where 24 would give
+        # 2,441 s if the five extra shards ran no faster).
+        self.assertAlmostEqual(hardening.fuzz_model_seconds(work, 24, 24), work / 19)
+        self.assertAlmostEqual(hardening.fuzz_model_seconds(work, 32, 24), work / 19)
+        self.assertAlmostEqual(hardening.fuzz_model_seconds(work, 18, 16), work / 16)
         for processes in range(minimum, hardening.FUZZ_MAX_PROCESSES + 1):
             with self.subTest(processes=processes):
-                timeout = hardening.fuzz_timeout_seconds(work, processes, budget, 24)
-                self.assertLessEqual(timeout, budget)
-                self.assertGreaterEqual(timeout, work / min(processes, 24) / share)
+                self.assertGreaterEqual(hardening.fuzz_model_seconds(work, processes, 24), work / min(processes, 24))
+                self.assertEqual(hardening.fuzz_step_timeout_seconds(budget), budget)
         # The dearest measured target, Bindings, fits the reference's case limit, so the limit stays the reference's.
         self.assertEqual(hardening.fuzz_timeout_scale(18, dearest_seconds=max(seconds.values())), 22)
 
-    def test_dearer_measured_targets_raise_the_minimum_and_the_timeout(self) -> None:
+    def test_dearer_measured_targets_raise_the_minimum_and_the_expected_time_but_not_the_timeout(self) -> None:
         # Every target twice as dear as in M17's report: the work doubles, so the minimum shard count rises from 14 to
-        # ceil(2 x 58,583.848 / 4,320) = 28, and the timeout at a given count doubles until the budget bounds it.
+        # ceil(2 x 58,583.848 / 4,320) = 28 and the expected time at a given count doubles; the timeout stays the
+        # budget (phase 12's landing).
         targets = recorded_fuzz_targets()
         measured = hardening.read_fuzz_costs(RECORDED_FUZZ)
         work = sum(hardening.fuzz_target_seconds(targets, measured).values())
@@ -286,9 +286,10 @@ class FuzzTests(unittest.TestCase):
                      .values())
         budget = hardening.fuzz_budget_seconds(len(targets))
         self.assertEqual(hardening.fuzz_minimum_processes(dearer, budget), 28)
-        self.assertAlmostEqual(hardening.fuzz_timeout_seconds(1.25 * work, 19, budget),
-                               1.25 * hardening.fuzz_timeout_seconds(work, 19, budget))
-        self.assertEqual(hardening.fuzz_timeout_seconds(dearer, 28, budget), budget)
+        self.assertAlmostEqual(hardening.fuzz_model_seconds(1.25 * work, 19),
+                               1.25 * hardening.fuzz_model_seconds(work, 19))
+        self.assertAlmostEqual(hardening.fuzz_model_seconds(dearer, 19), 2 * hardening.fuzz_model_seconds(work, 19))
+        self.assertEqual(hardening.fuzz_step_timeout_seconds(budget), budget)
 
     def test_a_target_not_yet_measured_costs_the_measured_average(self) -> None:
         targets = [hardening.FuzzTarget("PakReader", "PakReader: fuzz", hardening.FUZZ_HARDENING_ITERATIONS),
@@ -318,9 +319,10 @@ class FuzzTests(unittest.TestCase):
                 budget = hardening.fuzz_budget_seconds(count)
                 self.assertAlmostEqual(budget, 5_400 * count / 35)
                 # Each target brings its share of the budget, so targets of the reference's average cost keep the
-                # minimum at 14 while the timeout grows with them.
+                # minimum at 14 while the expected time and the timeout, the budget, grow with them.
                 self.assertEqual(hardening.fuzz_minimum_processes(work, budget), 14)
-                self.assertAlmostEqual(hardening.fuzz_timeout_seconds(work, 18, budget), reference * count / 18 / 0.8)
+                self.assertAlmostEqual(hardening.fuzz_model_seconds(work, 18), reference * count / 18)
+                self.assertEqual(hardening.fuzz_step_timeout_seconds(budget), budget)
         # A measurement of none of the targets (every one renamed or new) is no measurement either.
         targets = [hardening.FuzzTarget("New", "New: fuzz", hardening.FUZZ_HARDENING_ITERATIONS)]
         self.assertAlmostEqual(hardening.fuzz_target_seconds(targets, {"Old (Old: fuzz)": 1.0})["New"], reference)
@@ -346,6 +348,59 @@ class FuzzTests(unittest.TestCase):
             report.write_text("<testsuites><testsuite", encoding="utf-8")
             with self.assertRaisesRegex(ValueError, "cannot be read"):
                 hardening.read_fuzz_costs(report)
+
+    def test_the_fuzz_step_timeout_is_its_budget_whatever_the_kept_costs_say(self) -> None:
+        # Phase 12's hardened gate (Docs/Decisions/0085-phase-12-setup.md, "The fuzz step's timeout"): the kept costs
+        # were phase 7's gate's, where Bindings took 27,919 s summed over the shards, and the 54 other targets of the
+        # tree's 55 about 3,353 s a shard at 20 shards. By then Bindings needed about 3,150 s a shard, so a shard needed
+        # about 6,500 s, while the former timeout, the expected time over 80 % within the budget, gave about 6,250 s:
+        # the step timed out with Bindings still running in every shard, and a timed-out run keeps no costs, so the
+        # estimate could never correct itself. The timeout is now the budget, 8,486 s for 55 targets, which the real
+        # need fits; the expected time is still the costs'.
+        targets = reference_targets(55)
+        others = 3_353.0 * 20 / 54
+        kept = {hardening.fuzz_target_case_name(target): (27_919.0 if index == 0 else others) / 1e6
+                for index, target in enumerate(targets)}
+        work = sum(hardening.fuzz_target_seconds(targets, kept).values())
+        budget = hardening.fuzz_budget_seconds(len(targets))
+        self.assertAlmostEqual(budget, 8_485.714, places=3)
+        expected = hardening.fuzz_model_seconds(work, 20, 24)
+        self.assertAlmostEqual(expected, work / 19)
+        former = min(budget, expected / hardening.FUZZ_BUDGET_SHARE)
+        need = (3_150.0 * 20 + 54 * others) / 20  # a shard's real time at 20 shards on 24 CPUs
+        self.assertLess(former, need)
+        self.assertEqual(hardening.fuzz_step_timeout_seconds(budget), budget)
+        self.assertGreater(hardening.fuzz_step_timeout_seconds(budget), need)
+
+    def test_a_small_budget_keeps_the_minimum_timeout(self) -> None:
+        # A reduced development run of few targets (a Targets.json of one, the budget about 154 s) still gets
+        # FUZZ_MINIMUM_TIMEOUT_SECONDS: each shard's fixed costs need it whatever its iterations.
+        self.assertLess(hardening.fuzz_budget_seconds(1), hardening.FUZZ_MINIMUM_TIMEOUT_SECONDS)
+        self.assertEqual(hardening.fuzz_step_timeout_seconds(hardening.fuzz_budget_seconds(1)),
+                         hardening.FUZZ_MINIMUM_TIMEOUT_SECONDS)
+        self.assertEqual(hardening.fuzz_step_timeout_seconds(hardening.fuzz_budget_seconds(4)),
+                         hardening.fuzz_budget_seconds(4))
+
+    def test_a_passing_run_that_outran_its_costs_is_a_warning_naming_the_grown_targets(self) -> None:
+        # The drift signal: a passing run longer than its expected time over 80 % names the targets whose measured cost
+        # per iteration exceeds the kept one most, each with both figures, the dearest growth first, at most
+        # FUZZ_DRIFT_TARGETS_NAMED of them; within the margin, or without kept costs, it names nothing.
+        targets = [hardening.FuzzTarget(name, f"{name}: fuzz", hardening.FUZZ_HARDENING_ITERATIONS)
+                   for name in ("Bindings", "PakReader", "Scene", "Texture", "ZipReader")]
+        kept = {hardening.fuzz_target_case_name(target): cost
+                for target, cost in zip(targets, (27.9e-3, 1.0e-3, 2.0e-3, 1.0e-3, 1.0e-3))}
+        measured = {"Bindings": 63.1e-3, "PakReader": 1.5e-3, "Scene": 2.0e-3, "Texture": 3.0e-3, "ZipReader": 0.9e-3}
+        self.assertIsNone(hardening.fuzz_cost_drift(targets, kept, measured, 5_000.0, 4_000.0))  # within 4,000 / 0.8
+        warning = hardening.fuzz_cost_drift(targets, kept, measured, 6_488.0, 5_000.0) or ""
+        self.assertIn("the run took 6488 s, past its expected 5000 s over 80% (6250 s)", warning)
+        self.assertIn("grown most: Texture 3.000 ms per iteration against 1.000 ms kept (x3.00); "
+                      "Bindings 63.100 ms per iteration against 27.900 ms kept (x2.26); "
+                      "PakReader 1.500 ms per iteration against 1.000 ms kept (x1.50)", warning)
+        self.assertNotIn("Scene", warning)
+        self.assertNotIn("ZipReader", warning)
+        self.assertIn("this run's costs are kept for the next", warning)
+        unkept = hardening.fuzz_cost_drift(targets, {}, measured, 6_488.0, 5_000.0) or ""
+        self.assertIn("no kept cost to compare", unkept)
 
     def test_ci_bounds_the_hardening_run_above_its_steps_timeouts(self) -> None:
         # CI.py bounds the whole Hardening.py run above the sum of its steps' timeouts (ADR 0024 "Integration"), the
@@ -375,6 +430,23 @@ class FuzzTests(unittest.TestCase):
         self.assertGreater(hardening_script.longest_run_seconds(56, 155), hardening_script.longest_run_seconds(56, 150))
         # The 41,300 s that bounded the stage until phase 12's setup no longer exceeds the longest run of this tree.
         self.assertGreater(hardening_script.longest_run_seconds(*committed), 41300.0)
+
+    def test_ci_bound_counts_the_fuzz_step_timeout_it_runs_under(self) -> None:
+        # The fuzz step's timeout is its budget, at least FUZZ_MINIMUM_TIMEOUT_SECONDS (phase 12's landing); the
+        # longest run counts exactly that timeout, so CI.py's bound covers the step for the tree's targets, and for a
+        # target list whose budget falls below the minimum too.
+        committed = hardening_script.committed_counts()
+        for targets, subjects, timeout in ((committed[0], committed[1], hardening.fuzz_budget_seconds(committed[0])),
+                                           (1, committed[1], hardening.FUZZ_MINIMUM_TIMEOUT_SECONDS),
+                                           (56, 156, hardening.fuzz_budget_seconds(56))):
+            with self.subTest(targets=targets):
+                self.assertEqual(hardening.fuzz_step_timeout_seconds(hardening.fuzz_budget_seconds(targets)), timeout)
+                steps = (sum(seconds for step, seconds in hardening_script.TIMEOUTS.items() if step != "soak")
+                         + hardening_script.soak_timeout(hardening.SOAK_FRAMES, subjects)
+                         + hardening_script.SUITE_GRACE_SECONDS * len(hardening_script.GRACED_STEPS))
+                self.assertAlmostEqual(hardening_script.longest_run_seconds(targets, subjects), steps + timeout)
+                self.assertAlmostEqual(ci_script.hardening_timeout(targets, subjects),
+                                       steps + timeout + ci_script.HARDENING_MARGIN_SECONDS)
 
     def test_the_debug_heap_bound_follows_the_plain_debug_gpu_bound(self) -> None:
         # Each API cap's run on the debug heap is bounded by DEBUG_HEAP_FACTOR times the plain Debug gpu run's own bound
@@ -515,20 +587,21 @@ class FuzzTests(unittest.TestCase):
 
     def test_the_fuzz_step_is_sized_from_the_previous_runs_report(self) -> None:
         # Without a measurement the reference run sizes the step (52 min x 19 shards for the 35 targets); with the
-        # kept one (M17's here), its measured costs do (58,583.848 s summed over the shards). 24 shards on 24 CPUs get
-        # the timeout of 19, beyond which more shards run no faster.
+        # kept one (M17's here), its measured costs do (58,583.848 s summed over the shards). 24 shards on 24 CPUs
+        # expect the time of 19, beyond which more shards run no faster; the timeout is the budget either way.
         unmeasured, _, _, _ = self.run_fuzz_step()
         self.assertEqual((unmeasured.data["measuredTargets"], unmeasured.data["costs"]), (0, "reference"))
         self.assertAlmostEqual(unmeasured.data["workSeconds"], 52 * 60 * 19)
-        self.assertAlmostEqual(unmeasured.data["timeoutSeconds"], 52 * 60 * 19 / 19 / hardening.FUZZ_BUDGET_SHARE)
+        self.assertAlmostEqual(unmeasured.data["expectedSeconds"], 52 * 60 * 19 / 19)
+        self.assertEqual(unmeasured.data["timeoutSeconds"], unmeasured.data["budgetSeconds"])
         measured, commands, report, kept = self.run_fuzz_step(lambda path: shutil.copyfile(RECORDED_FUZZ, path))
         self.assertEqual(len(commands), 24)
         self.assertEqual((measured.data["measuredTargets"], measured.data["costs"]),
                          (35, test_script.paths.display_path(kept)))
         self.assertAlmostEqual(measured.data["workSeconds"], 58_583.848, places=2)
         self.assertEqual(measured.data["minimumProcesses"], 14)
-        self.assertAlmostEqual(measured.data["timeoutSeconds"], 58_583.848 / 19 / hardening.FUZZ_BUDGET_SHARE,
-                               places=2)
+        self.assertAlmostEqual(measured.data["expectedSeconds"], 58_583.848 / 19, places=2)
+        self.assertEqual(measured.data["timeoutSeconds"], hardening.fuzz_budget_seconds(35))
         # The step wrote its own report with this run, whose shards reported nothing; that failed run measured
         # nothing, so the kept measurement stays M17's for the next run, in this checkout or any other.
         with self.assertRaisesRegex(ValueError, "failed run"):
@@ -557,21 +630,49 @@ class FuzzTests(unittest.TestCase):
         costs = hardening.read_fuzz_costs(kept)
         self.assertEqual(len(costs), 35)
         self.assertTrue(all(abs(cost - 24e-6) < 1e-12 for cost in costs.values()), costs)
-        # A development run of fewer iterations passes as a warning and keeps no measurement, wherever it runs.
+        # A development run of fewer iterations passes as a warning and keeps no measurement, wherever it runs; its
+        # timeout is still the budget.
         development, _, report, kept = self.run_fuzz_step(keep_m17, argv=("--fuzz-iterations", "1000"), passing=True)
         self.assertEqual(development.status, Status.WARNING, development.detail)
+        self.assertEqual(development.data["timeoutSeconds"], hardening.fuzz_budget_seconds(35))
+        self.assertIsNone(development.data["drift"])
         self.assertNotEqual(report.read_bytes(), RECORDED_FUZZ.read_bytes())
         self.assertEqual(kept.read_bytes(), RECORDED_FUZZ.read_bytes())
         self.assertIsNone(development.data["keptCosts"])
 
-    def test_more_shards_than_cpus_get_a_timeout_the_machine_can_meet(self) -> None:
-        # --fuzz-processes 32 on 24 logical CPUs: perfect scaling on 24 cores needs W / 24, so the timeout must be at
-        # least W / 24 over 80 % (it was W / 32 over 80 %, 2,288 s, below the 2,441 s the machine can deliver).
+    def test_more_shards_than_cpus_expect_a_time_the_machine_can_meet(self) -> None:
+        # --fuzz-processes 32 on 24 logical CPUs: perfect scaling on 24 cores needs W / 24, so the expected time counts
+        # at most the reference's 19 shards, W / 19 (W / 32, 1,831 s, would be below the 2,441 s the machine can
+        # deliver); the timeout is the budget.
         step, commands, _, _ = self.run_fuzz_step(lambda path: shutil.copyfile(RECORDED_FUZZ, path),
                                                   argv=("--fuzz-processes", "32"))
         self.assertEqual(len(commands), 32)
-        self.assertGreaterEqual(step.data["timeoutSeconds"], 58_583.848 / 24 / hardening.FUZZ_BUDGET_SHARE)
-        self.assertLessEqual(step.data["timeoutSeconds"], step.data["budgetSeconds"])
+        self.assertAlmostEqual(step.data["expectedSeconds"], 58_583.848 / 19, places=2)
+        self.assertGreaterEqual(step.data["expectedSeconds"], 58_583.848 / 24)
+        self.assertEqual(step.data["timeoutSeconds"], step.data["budgetSeconds"])
+
+    def test_a_passing_step_that_outran_its_kept_costs_warns_and_keeps_its_own(self) -> None:
+        # The drift signal end to end: the kept costs price PakReader at 10 us per iteration and every other target
+        # at 24 us, and the shards measure 24 us for each (1 s per target in each of 24 shards); the model expects
+        # almost no time, so the passing run outran it. The step ends as a WARNING naming PakReader with both figures,
+        # and keeps this run's costs, so the next run is sized from them.
+        targets = recorded_fuzz_targets()
+
+        def previous(path: Path) -> None:
+            write_fuzz_report(path, {target: (10.0 if target.reader == "PakReader" else 24.0) for target in targets})
+
+        with mock.patch.object(hardening, "fuzz_model_seconds", return_value=1e-6):
+            step, _, report, kept = self.run_fuzz_step(previous, passing=True)
+        self.assertEqual(step.status, Status.WARNING, step.detail)
+        self.assertIn("past its expected 0 s over 80%", step.detail)
+        self.assertIn("grown most: PakReader 0.024 ms per iteration against 0.010 ms kept (x2.40)", step.detail)
+        self.assertIn(step.data["drift"], step.detail)
+        self.assertEqual(kept.read_bytes(), report.read_bytes())
+        self.assertEqual(step.data["keptCosts"], test_script.paths.display_path(kept))
+        # Within the margin the same run passes.
+        same, _, _, _ = self.run_fuzz_step(previous, passing=True)
+        self.assertEqual(same.status, Status.PASSED, same.detail)
+        self.assertIsNone(same.data["drift"])
 
     def test_the_fuzz_step_refuses_a_machine_too_small_for_its_measured_costs(self) -> None:
         # Every target twice as dear as M17 measured needs 28 shards, more than this machine's 24 logical CPUs: exit

@@ -93,15 +93,19 @@ Steps, in this order, failing fast (a step after a failed one is reported as not
                  step's budget, 5,400 s per 35 targets: 14 with M17's measured costs and with the reference) the step
                  refuses to start, exit code 3 naming the available memory and logical CPUs it needs: with those costs
                  the stage needs at least 14 logical CPUs and 14 GiB of available memory (14 shards of
-                 FUZZ_PEAK_PROCESS_BYTES, 1 GiB) when the fuzz step starts. The step's timeout is W / min(n, 19, logical
-                 CPUs) over 80 % (hardening.fuzz_timeout_seconds: shards beyond the reference run's 19 or the logical
-                 CPUs run no faster), at least 600 s and at most the budget, so it follows the measured costs and the
-                 shard count that runs. Each shard runs 1/n of every target, so its cases' limit grows with that share
-                 below the reference run's 19 processes: s = hardening.fuzz_timeout_scale(n) = max(20, ceil(20 x 19 /
-                 n)), never below the reference's 20, since shards beyond the physical cores share them, and raised when
-                 the dearest target's share needs more. Every target keeps its 1,000,000 iterations (ADR 0024 decision
-                 14); only the shards and the timeouts follow the costs. The ReportFuzzRun lines are read from each
-                 process's standard error and hardening.evaluate_fuzz_logs checks that every target of
+                 FUZZ_PEAK_PROCESS_BYTES, 1 GiB) when the fuzz step starts. The step's expected time is W / min(n, 19,
+                 logical CPUs) (hardening.fuzz_model_seconds: shards beyond the reference run's 19 or the logical CPUs
+                 run no faster), which the step prints. Its timeout is its budget (hardening.fuzz_step_timeout_seconds,
+                 at least 600 s), whatever the costs: since phase 12's landing, when the gate's fuzz step timed out at
+                 an expected time sized from a stale cost (Docs/Decisions/0085-phase-12-setup.md, the landing's
+                 amendment). A passing run that took longer than the expected time over 80 % ends as a WARNING naming
+                 the targets whose cost per iteration grew most against the kept costs (hardening.fuzz_cost_drift), and
+                 it keeps its own costs for the next run. Each shard runs 1/n of every target, so its cases' limit grows
+                 with that share below the reference run's 19 processes: s = hardening.fuzz_timeout_scale(n) = max(20,
+                 ceil(20 x 19 / n)), never below the reference's 20, since shards beyond the physical cores share them,
+                 and raised when the dearest target's share needs more. Every target keeps its 1,000,000 iterations (ADR
+                 0024 decision 14); only the shards and each case's limit follow the costs. The ReportFuzzRun lines are
+                 read from each process's standard error and hardening.evaluate_fuzz_logs checks that every target of
                  Tests/Data/Fuzz/Targets.json covered [0, 1,000,000) exactly once; any process failure fails the step.
                  bin/TestResults/Fuzz-Release-Asan.xml has one test case per target, whose time is its seconds summed
                  over the shards, and per process; the step reports each target's cost per iteration and the peak memory
@@ -217,11 +221,11 @@ GPU_LIFETIME_LOG_VARIABLE = "ENGINE_GPU_LIFETIME_LOG"
 # SOAK_SECONDS_PER_SUBJECT each, Docs/Decisions/0052-world-tree-phase-6.md; M18's debug-heap step 7200 s,
 # Docs/Decisions/0029-m18-contract.md decision 37, and since phase 12's setup DEBUG_HEAP_FACTOR times the plain Debug
 # gpu run's bound per API cap, 19,440 s).
-# The fuzz step's timeout follows its measured per-target costs and the shard count that runs
-# (hardening.fuzz_timeout_seconds; ADR 0028 decision 16, T-FUZZMODEL), within its budget of 5,400 s per 35 targets
-# (hardening.fuzz_budget_seconds). The sanitized unit step's 3,600 s bounds its sharded run, the listing and the shards
-# together, and each shard's own timeout follows its expected time within it (Test.py --parallel, Lib/shards.py;
-# Docs/Decisions/0060-skerries-engine-program.md decision 3).
+# The fuzz step's timeout is its budget of 5,400 s per 35 targets (hardening.fuzz_budget_seconds,
+# fuzz_step_timeout_seconds; since phase 12's landing, Docs/Decisions/0085-phase-12-setup.md), while its shards follow
+# its measured per-target costs (ADR 0028 decision 16, T-FUZZMODEL). The sanitized unit step's 3,600 s bounds its
+# sharded run, the listing and the shards together, and each shard's own timeout follows its expected time within it
+# (Test.py --parallel, Lib/shards.py; Docs/Decisions/0060-skerries-engine-program.md decision 3).
 # Measured on the 24-thread workstation: perf 3 min, soak 16 min, ASan build 20 min from scratch and 2 min incremental,
 # ASan unit 21 min, ASan feature 1 min, fuzz 52 min (M17: 55 min at 18 shards); at phase 2's hardened gate (M23,
 # 2026-11-11): perf 4 min, soak 44 min (65 subjects), ASan build 6 min, ASan unit 39 min, ASan feature 2 min, debug heap
@@ -1283,7 +1287,8 @@ def step_fuzz(arguments: argparse.Namespace, console: Console) -> Step:
     if problem is not None:
         return Step(name, Status.FAILED, f"{problem} ({sizing})", exit_code=EXIT_INIT_FAILED,
                     data={"processes": count, "availableBytes": available, "logicalCpus": logical_cpus, **model})
-    timeout = hardening.fuzz_timeout_seconds(work, count, budget, logical_cpus)
+    expected = hardening.fuzz_model_seconds(work, count, logical_cpus)
+    timeout = hardening.fuzz_step_timeout_seconds(budget)
     timeout_scale = hardening.fuzz_timeout_scale(count, iterations, max(target_seconds.values()))
     try:
         environment = hardening.asan_environment(child_environment())
@@ -1291,8 +1296,8 @@ def step_fuzz(arguments: argparse.Namespace, console: Console) -> Step:
         return Step(name, Status.FAILED, str(error), exit_code=EXIT_INIT_FAILED)
     console.heading(f"{name}: {len(targets)} target(s) x {iterations} iteration(s) in {count} process(es) "
                     f"({logical_cpus} logical CPUs, {available >> 20} MB available; each case's limit scaled by "
-                    f"{timeout_scale}; about {hardening.fuzz_expected_seconds(work, count) / 60:.0f} min expected, "
-                    f"timeout {timeout:.0f} s; {sizing})")
+                    f"{timeout_scale}; about {expected / 60:.0f} min expected, timeout {timeout:.0f} s, its budget; "
+                    f"{sizing})")
 
     shards: list[FuzzShard] = []
     lines: list[str] = []
@@ -1390,8 +1395,15 @@ def step_fuzz(arguments: argparse.Namespace, console: Console) -> Step:
         except OSError as error:
             keep_problem = f"the measured costs could not be kept in {paths.display_path(kept)}: {error}"
             console.print(f"WARNING: {keep_problem}")
+    # A passing run at full iterations that outran the model's expected time is a warning naming the targets whose
+    # cost grew most; it kept its costs above, so the next run is sized from them.
+    drift = (hardening.fuzz_cost_drift(targets, measured_costs, costs, duration, expected)
+             if not failures and iterations == hardening.FUZZ_HARDENING_ITERATIONS else None)
+    if drift is not None:
+        console.print(f"WARNING: {drift}")
     data = {"junit": paths.display_path(FUZZ_JUNIT), "processes": count, "iterations": iterations,
-            "timeoutScale": timeout_scale, "timeoutSeconds": timeout, "targets": len(targets),
+            "timeoutScale": timeout_scale, "timeoutSeconds": timeout, "expectedSeconds": expected,
+            "drift": drift, "targets": len(targets),
             "secondsPerIteration": costs, "peakProcessPrivateBytes": peak, "counts": counts, "failures": failures,
             "keptCosts": kept_costs, **model}
     if failures:
@@ -1399,12 +1411,14 @@ def step_fuzz(arguments: argparse.Namespace, console: Console) -> Step:
                     f"{len(failures)} failure(s): {failures[0].splitlines()[0]}", duration, data=data)
     detail = (f"{len(targets)} target(s) ran {iterations} iterations each in {count} process(es), clean; the peak "
               f"private memory of a process {peak >> 20} MB")
+    notes = [note for note in (drift, keep_problem) if note]
     if iterations != hardening.FUZZ_HARDENING_ITERATIONS or arguments.fuzz_processes:
-        return Step(name, Status.WARNING, f"{detail}; development run (--fuzz-iterations or --fuzz-processes)",
-                    duration, data=data)
-    if keep_problem:
-        # The next fuzz step would be sized from an older measurement: the run passed, but not as a measurement.
-        return Step(name, Status.WARNING, f"{detail}; {keep_problem}", duration, data=data)
+        return Step(name, Status.WARNING, "; ".join([detail, "development run (--fuzz-iterations or --fuzz-processes)",
+                                                     *notes]), duration, data=data)
+    if notes:
+        # The run passed, but the kept costs had fallen behind it, or the next fuzz step would be sized from an older
+        # measurement than this one.
+        return Step(name, Status.WARNING, "; ".join([detail, *notes]), duration, data=data)
     return Step(name, Status.PASSED, detail, duration, data=data)
 
 
@@ -1541,12 +1555,12 @@ def longest_run_seconds(target_count: int, soak_subjects: int) -> float:
     """The longest a run of every step can take with `target_count` fuzz targets, `soak_subjects` soak subjects and one
     run of the debug-heap step: every other step's timeout, the soak's deadline for its subjects at the default length
     (soak_timeout, never below TIMEOUTS["soak"]), the graces of the sanitized suites and the debug-heap step
-    (GRACED_STEPS) and the fuzz step's budget (hardening.fuzz_budget_seconds), which its timeout never exceeds. CI.py
-    bounds the whole hardening run above it (CI.py hardening_timeout; Docs/Decisions/0085-phase-12-setup.md decision 1,
-    item 4b)."""
+    (GRACED_STEPS) and the fuzz step's timeout, its budget (hardening.fuzz_step_timeout_seconds of
+    fuzz_budget_seconds). CI.py bounds the whole hardening run above it (CI.py hardening_timeout;
+    Docs/Decisions/0085-phase-12-setup.md decision 1, item 4b)."""
     others = sum(seconds for step, seconds in TIMEOUTS.items() if step != "soak")
     return (others + soak_timeout(hardening.SOAK_FRAMES, soak_subjects) + SUITE_GRACE_SECONDS * len(GRACED_STEPS)
-            + hardening.fuzz_budget_seconds(target_count))
+            + hardening.fuzz_step_timeout_seconds(hardening.fuzz_budget_seconds(target_count)))
 
 
 def committed_counts() -> tuple[int, int]:

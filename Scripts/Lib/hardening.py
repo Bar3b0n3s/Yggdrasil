@@ -26,10 +26,15 @@ FUZZ_HARDENING_ITERATIONS, so a development or failed run in any checkout never 
 run, from M17's committed report (FUZZ_COMMITTED_COSTS). fuzz_target_seconds prices every target from them (a target not
 yet measured at the measured targets' average; without any measurement, the reference run scaled by the target count),
 and their sum, the step's work, sets the fewest shards whose expected time fits the step's budget
-(fuzz_minimum_processes, fuzz_budget_seconds, fuzz_capacity_problem), the step's timeout at the shard count that runs
-(fuzz_timeout_seconds) and each case's limit (fuzz_timeout_scale). Each shard runs 1/n of every target, but beyond the
-reference run's 19 shards (or the logical CPUs) more shards run no faster, so the timeout and each case's limit count at
-most that many (fuzz_effective_processes); the limit is raised when the dearest target needs more.
+(fuzz_minimum_processes, fuzz_budget_seconds, fuzz_capacity_problem), the expected time at the shard count that runs
+(fuzz_model_seconds) and each case's limit (fuzz_timeout_scale). Each shard runs 1/n of every target, but beyond the
+reference run's 19 shards (or the logical CPUs) more shards run no faster, so the expected time and each case's limit
+count at most that many (fuzz_effective_processes); the limit is raised when the dearest target needs more. The step's
+timeout is its budget (fuzz_step_timeout_seconds), not the costs: a cost that grew since the last passing run would
+otherwise time the step out with an estimate it could never correct, since only a passing run keeps its costs (phase
+12's landing, Docs/Decisions/0085-phase-12-setup.md, the landing's amendment). A passing run that took longer than the
+expected time over FUZZ_BUDGET_SHARE is a warning naming the targets whose cost grew most (fuzz_cost_drift); its costs
+are kept, so the next run is sized from them.
 
 Soak: every scene of every project soak_projects() names (Projects/FeatureTest, the golden scenes included, and each
 demo project once it exists) plays SOAK_FRAMES lockstep ticks (Hardening.py --soak-frames sets a longer soak) with
@@ -114,13 +119,16 @@ FUZZ_REFERENCE_TIMEOUT_SCALE = 20
 # --test-timeout-scale multiplies: the model computes the scale from it, the smallest limit any fuzz case has, so a
 # case's larger limit of its own (the Bindings case's 300 s, M63) only adds room.
 FUZZ_CASE_LIMIT_SECONDS = 120.0
-# The share of the fuzz step's budget, and of its timeout, the expected run may take; the rest absorbs the run-to-run
-# variance (stream C's run came within 8 minutes of the former 3,600 s timeout; M17's gate ran 3,312 s at 18 shards,
-# 1.7 % above the 3,255 s its measured costs give).
+# The share of the fuzz step's budget the expected run may take, which sets the minimum shard count; the rest absorbs
+# the run-to-run variance (stream C's run came within 8 minutes of the former 3,600 s timeout; M17's gate ran 3,312 s at
+# 18 shards, 1.7 % above the 3,255 s its measured costs give). A passing run longer than its expected time over this
+# share outran the kept costs: a warning (fuzz_cost_drift).
 FUZZ_BUDGET_SHARE = 0.8
-# The shortest timeout the fuzz step gets: per-iteration costs leave out each shard's fixed costs (starting a sanitized
-# process, each case's setup), which dominate a development run of few iterations.
+# The shortest timeout the fuzz step gets, for a target list whose budget is smaller (fewer than four targets): each
+# shard's fixed costs (starting a sanitized process, each case's setup) need it whatever its iterations.
 FUZZ_MINIMUM_TIMEOUT_SECONDS = 600.0
+# How many grown targets a drift warning names (fuzz_cost_drift).
+FUZZ_DRIFT_TARGETS_NAMED = 3
 # Where the last full, passing fuzz step's report is kept for the next one, in every checkout of the repository
 # (machine_fuzz_costs_path), and the committed measurement read before the first such run (M17's gate,
 # Tests/Data/LICENSES.md).
@@ -499,8 +507,8 @@ def fuzz_target_seconds(targets: list[FuzzTarget], costs: Mapping[str, float]) -
 def fuzz_budget_seconds(target_count: int) -> float:
     """The longest the fuzz step may run for `target_count` targets: FUZZ_REFERENCE_TIMEOUT_SECONDS for the reference's
     FUZZ_REFERENCE_TARGETS, and as much again per target in proportion (about 154 s each), since every target keeps its
-    1,000,000 iterations (ADR 0024 decision 14). The step's timeout never exceeds it (fuzz_timeout_seconds), so CI.py's
-    bound on the whole hardening run, which follows the committed targets, counts this budget beside the other steps'
+    1,000,000 iterations (ADR 0024 decision 14). The step's timeout is this budget (fuzz_step_timeout_seconds), so
+    CI.py's bound on the whole hardening run, which follows the committed targets, counts it beside the other steps'
     timeouts and graces (Hardening.py longest_run_seconds, CI.py hardening_timeout;
     Docs/Decisions/0085-phase-12-setup.md decision 1, item 4b)."""
     return FUZZ_REFERENCE_TIMEOUT_SECONDS * target_count / FUZZ_REFERENCE_TARGETS
@@ -528,15 +536,49 @@ def fuzz_minimum_processes(work_seconds: float, budget_seconds: float) -> int:
     return max(1, math.ceil(work_seconds / (budget_seconds * FUZZ_BUDGET_SHARE)))
 
 
-def fuzz_timeout_seconds(work_seconds: float, processes: int, budget_seconds: float,
-                         logical_cpus: int | None = None) -> float:
-    """The fuzz step's timeout in `processes` shards on a machine of `logical_cpus`: the expected wall time at the
-    speed the model trusts (fuzz_expected_seconds of `work_seconds` in fuzz_effective_processes shards, so a count
-    beyond the reference's 19 or the logical CPUs shortens nothing) over FUZZ_BUDGET_SHARE, the margin the budget
-    leaves the minimum shard count; at most the step's budget `budget_seconds` (fuzz_budget_seconds), which CI.py's
-    bound on the whole hardening run covers, and at least FUZZ_MINIMUM_TIMEOUT_SECONDS."""
-    expected = fuzz_expected_seconds(work_seconds, fuzz_effective_processes(processes, logical_cpus))
-    return max(FUZZ_MINIMUM_TIMEOUT_SECONDS, min(budget_seconds, expected / FUZZ_BUDGET_SHARE))
+def fuzz_model_seconds(work_seconds: float, processes: int, logical_cpus: int | None = None) -> float:
+    """The fuzz step's expected wall time in `processes` shards on a machine of `logical_cpus`, as its costs model it:
+    fuzz_expected_seconds of `work_seconds` in fuzz_effective_processes shards, so a count beyond the reference's 19 or
+    the logical CPUs shortens nothing. The step prints it and checks a passing run against it (fuzz_cost_drift); it no
+    longer sets the timeout (fuzz_step_timeout_seconds)."""
+    return fuzz_expected_seconds(work_seconds, fuzz_effective_processes(processes, logical_cpus))
+
+
+def fuzz_step_timeout_seconds(budget_seconds: float) -> float:
+    """The fuzz step's timeout: its budget `budget_seconds` (fuzz_budget_seconds of the tree's targets), whatever the
+    kept costs, the shard count or the iterations, and at least FUZZ_MINIMUM_TIMEOUT_SECONDS. Until phase 12's landing
+    it was the expected time over FUZZ_BUDGET_SHARE, within the budget: phase 12's hardened gate timed out at that
+    6,484 s with its Bindings case still running in every shard, as the case had grown dearer than its kept cost of
+    phase 7's gate, a cost only a passing run could have corrected (Docs/Decisions/0085-phase-12-setup.md, the
+    landing's amendment, "The fuzz step's timeout"). CI.py's bound on the hardening run counts this timeout
+    (Hardening.py longest_run_seconds)."""
+    return max(FUZZ_MINIMUM_TIMEOUT_SECONDS, budget_seconds)
+
+
+def fuzz_cost_drift(targets: list[FuzzTarget], kept_costs: Mapping[str, float], measured: Mapping[str, float],
+                    wall_seconds: float, model_seconds: float) -> str | None:
+    """None when a passing fuzz run's `wall_seconds` stayed within its expected time `model_seconds`
+    (fuzz_model_seconds) over FUZZ_BUDGET_SHARE; otherwise the warning that the kept costs fell behind: the run's time
+    against the model's, and the FUZZ_DRIFT_TARGETS_NAMED targets whose measured cost per iteration (`measured`, by
+    reader, summed over the shards) exceeds their kept one (`kept_costs`, read_fuzz_costs's, by fuzz_target_case_name)
+    most, each with both figures. A passing run keeps its costs (keep_fuzz_costs), so the next run is sized from
+    them."""
+    allowed = model_seconds / FUZZ_BUDGET_SHARE
+    if wall_seconds <= allowed:
+        return None
+    grown = []
+    for target in targets:
+        kept = kept_costs.get(fuzz_target_case_name(target))
+        cost = measured.get(target.reader)
+        if kept and cost and cost > kept:
+            grown.append((cost / kept, target.reader, cost, kept))
+    grown.sort(key=lambda entry: (-entry[0], entry[1]))
+    named = "; ".join(f"{reader} {cost * 1e3:.3f} ms per iteration against {kept * 1e3:.3f} ms kept (x{ratio:.2f})"
+                      for ratio, reader, cost, kept in grown[:FUZZ_DRIFT_TARGETS_NAMED])
+    return (f"the run took {wall_seconds:.0f} s, past its expected {model_seconds:.0f} s over "
+            f"{FUZZ_BUDGET_SHARE:.0%} ({allowed:.0f} s): the kept costs fell behind"
+            + (f"; grown most: {named}" if named else "; no kept cost to compare")
+            + "; this run's costs are kept for the next")
 
 
 def fuzz_timeout_scale(processes: int, iterations: int = FUZZ_HARDENING_ITERATIONS,
@@ -550,7 +592,7 @@ def fuzz_timeout_scale(processes: int, iterations: int = FUZZ_HARDENING_ITERATIO
         each case keeps at least the reference run's limit;
       - raised when the dearest target, `dearest_seconds` summed over the shards at `iterations` (the largest
         fuzz_target_seconds), needs more: its share of a shard, counted as above, must fit in FUZZ_BUDGET_SHARE of
-        the scaled FUZZ_CASE_LIMIT_SECONDS, the margin the step's timeout gives the whole run."""
+        the scaled FUZZ_CASE_LIMIT_SECONDS, the margin the step's budget gives its minimum shard count."""
     shards = min(processes, FUZZ_REFERENCE_PROCESSES)
     reference = -(-FUZZ_REFERENCE_TIMEOUT_SCALE * FUZZ_REFERENCE_PROCESSES * iterations
                   // (shards * FUZZ_HARDENING_ITERATIONS))
