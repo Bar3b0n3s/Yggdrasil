@@ -1,6 +1,6 @@
 # 0087 — M65 Island streaming
 
-- **Status:** accepted, the milestone's plan and record, in phase 12 of the Skerries program (`Docs/Decisions/0060-skerries-engine-program.md`).
+- **Status:** accepted, the milestone's plan and record, in phase 12 of the Skerries program (`Docs/Decisions/0060-skerries-engine-program.md`). Amended 2026-12-10 by `Docs/Decisions/0090-m67-island-frames-and-release.md` decision 3A (phase 13's plan): the rule decision 3G kept, 'A transition and the session's end release nothing' (Architecture §5.5; Backlog §6), is reversed as an ownership hand-off between overlapping sessions: a session's end and a scene transition release what their islands loaded, except what another live session's islands use, which passes to that session's ledger, in every host and path of ADR 0090 decision 3A's table. Effective at M67's landing.
   - **The record.** M65's builder amends this record on `milestone/m65` as each wave lands, in "The W65.1 record" to "The W65.4 record", making decision 3 exact where it leaves a choice to the milestone. The lead's reviews and the landing follow.
   - Lead-owned.
 - **Date:** 2026-12-08.
@@ -501,4 +501,4 @@ The lead's review of W65.4 (`bin/Reviews/P12/M65-W4-review.md`, `51c6afa9`): 1 m
 - [x] W65.4 committed; [x] the lead's review pass taken and every finding fixed.
 - [x] The landing: in phase 12's batch, last in the train order after M64, its appends after M64's, the merge review's findings fixed, the Debug gpu bound and the perf capture measured, every golden byte-identical against main's build; the last lander's duties done (`EngineVersionString` 0.13.0, FeatureTest regenerated at 0.13.0 with every replay at its kept hash, the six editor-UI images, the pipeline totals' comments checked, the references); the program's hardened gate `CI.py --milestone` green from the landing worktree; main fast-forwarded and pushed.
 - [x] Architecture, the Roadmap, the skills, the Backlog (§1, §2, §3, §6) and the generated references describe what landed.
-- [ ] S06's "How the game will check it" and its every-tick finding met in the cases, suites and metrics above, and reported to the Skerries session through the product owner, with the corrections above.
+- [x] S06's "How the game will check it" and its every-tick finding met in the cases, suites and metrics above, and reported to the Skerries session through the product owner, with the corrections above. Reported through the product owner (`bin/Reviews/P12/relay-phase12.md`); the Skerries session adopted 0.13.0 and checked S06 there (`Projects/Skerries/Design/EngineTasks/S06-SeamlessWorld.md:166`), 2026-12-10.

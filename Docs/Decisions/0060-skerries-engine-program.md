@@ -1742,6 +1742,6 @@ The shared integration files (`premake5.lua`, `Dependencies.lua`, `ModuleRules.j
 ## Before program completion
 
 - [x] The setup (decision 3) on main: the ASan sharding, S20, this ADR, the Roadmap's phase 8 sections, the ledger and phase 8's milestone ADRs.
-- [ ] Phases 8 to 11 each landed in one batch, gated, pushed, and their briefs' outcomes reported to the Skerries session through the product owner, with decision 9's corrections.
+- [x] Phases 8 to 11 each landed in one batch, gated, pushed, and their briefs' outcomes reported to the Skerries session through the product owner, with decision 9's corrections. Each phase's relay went through the product owner (`bin/Reviews/P8` to `P11`); phase 12's too (`bin/Reviews/P12/relay-phase12.md`), the Skerries session on 0.13.0 by 2026-12-10.
 - [x] Phase 12 landed (confirmed by the owner, 2026-11-24), and the program's one hardened gate run at its end (decision 7): `CI.py --milestone` on `0783cd15` green but for its fuzz step's timeout, the fuzz step rerun green on `75c1516a` after the timeout's fix (ADR 0085, "The fuzz step's timeout"), main fast-forwarded and pushed 2026-12-10.
 - [x] `Docs/Backlog.md` §2 and §6 hold what each milestone left out or accepted, and the §6 row on one scene a session is closed by M50.
