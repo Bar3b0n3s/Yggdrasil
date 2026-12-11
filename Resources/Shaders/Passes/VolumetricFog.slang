@@ -27,8 +27,9 @@
 //     M64's sample. Where the history is read (Volume.Temporal.w below 1), the froxel's unjittered centre is reprojected
 //     through Volume.PreviousViewProjection into the previous history (two R32_UINT volumes, RGB9E5, Shared/Rgb9e5.h: t3 the
 //     previous, u1 this render's), fetched by a trilinear of eight loads, rejected (the render's sample alone) behind the
-//     previous camera, outside the previous volume or where a value is not finite, clamped in a live frame (Volume.Previous.w)
-//     to the min/max box of the 3 x 3 columns' current L at that slice (shared through groupshared memory), and blended:
+//     previous camera, outside the previous volume or where a value is not finite, clamped (Volume.Previous.w: a live frame
+//     in which the view, a light or the VolumetricFog changed, decision 4.8's keyed clamp) to the min/max box of the 3 x 3
+//     columns' current L at that slice (shared through groupshared memory), and blended:
 //     L = H + w (L_cur - H). L is written packed to u1, then integrated.
 //   - The slice's transmittance e^(-sigma dz) and its in-scatter integrated over it analytically (Hillaire's energy-conserving
 //     step): the running in-scatter (rgb, clamped to binary16's largest finite value) and transmittance (a) at the slice's
@@ -199,10 +200,12 @@ bool ClipVolumetricFogLight(ShaderLight light, float3 eye, float3 step, inout fl
 // The light scattered toward the eye per unit of scattering extinction in the slice [sliceNear, sliceFar] of the ray
 // eye + step t (scene pixel `pixel`, the eye along `toEye`), at the froxel's point of fraction `fraction` of the slice: each
 // light's illuminance (pi its Radiance times its attenuation, as the surfaces take it) times its visibility (the point moved
-// toward the light by half the slice) and phase. M66 (decision 3B): each spot and point light is sampled within the part of
-// the slice its cone and range cover (ClipVolumetricFogLight), at that part's same fraction, and weighted by its share of the
-// slice, so a beam narrower than the slice adds its share rather than all or nothing; a light whose part is empty adds
-// nothing and takes no shadow tap. Directional lights, and the cluster lookup, take the froxel's point.
+// toward the light by half the slice; M66, the W66.2 review's follow-up 8: for a spot or point light by at most half the
+// point's distance to it, so a point near its lamp never passes the apex, where the shadow tap reads no shadow, and the
+// lamp's own occluders shadow the beam's first slice) and phase. M66 (decision 3B): each spot and point light is sampled
+// within the part of the slice its cone and range cover (ClipVolumetricFogLight), at that part's same fraction, and weighted
+// by its share of the slice, so a beam narrower than the slice adds its share rather than all or nothing; a light whose part
+// is empty adds nothing and takes no shadow tap. Directional lights, and the cluster lookup, take the froxel's point.
 float3 GetVolumetricFogLights(float3 eye, float3 step, float sliceNear, float sliceFar, float fraction, uint2 pixel, float3 toEye)
 {
 	const float thickness = sliceFar - sliceNear;
@@ -225,6 +228,7 @@ float3 GetVolumetricFogLights(float3 eye, float3 step, float sliceNear, float sl
 			float share = 1.0;
 			float3 direction = -light.Direction;
 			float attenuation = Volume.Medium.z;
+			float lightOffset = shadowOffset;
 			if (light.Type != ShaderLightTypeDirectional)
 			{
 				float first = sliceNear;
@@ -237,6 +241,7 @@ float3 GetVolumetricFogLights(float3 eye, float3 step, float sliceNear, float sl
 				const float3 toLight = light.Position - worldPosition;
 				const float distanceSquared = dot(toLight, toLight);
 				direction = toLight * rsqrt(max(distanceSquared, 1e-12));
+				lightOffset = min(shadowOffset, 0.5 * sqrt(distanceSquared));
 				attenuation = Volume.Medium.w * WindowedInverseSquare(distanceSquared, light.InverseRangeSquared, light.SourceRadius);
 				if (light.Type == ShaderLightTypeSpot)
 					attenuation *= SpotConeAttenuation(dot(-direction, light.Direction), light.SpotCosOuter, light.SpotCosInner);
@@ -244,7 +249,7 @@ float3 GetVolumetricFogLights(float3 eye, float3 step, float sliceNear, float sl
 			if (attenuation <= 0.0)
 				continue;
 			const float visibility = GetLightVisibilityHard(ShadowMaps, ShadowAtlas, PointShadowMaps, PointShadowMapsHalf, ShadowCompare, Shadows, light, index,
-				worldPosition + direction * shadowOffset, viewDepth);
+				worldPosition + direction * lightOffset, viewDepth);
 			if (visibility <= 0.0)
 				continue;
 			radiance += light.Radiance
@@ -394,8 +399,9 @@ void CSMain(uint3 group : SV_GroupID, uint3 local : SV_GroupThreadID)
 		GroupMemoryBarrierWithGroupSync();
 		if (writes)
 		{
-			// 2 to 5. The history at the froxel's reprojected centre, clamped to the 3 x 3 neighbourhood in a live frame and
-			// blended; the render's sample alone on a reset and where the history is rejected.
+			// 2 to 5. The history at the froxel's reprojected centre, clamped to the 3 x 3 neighbourhood in a live frame in
+			// which the view, a light or the VolumetricFog changed (Volume.Previous.w) and blended; the render's sample alone on
+			// a reset and where the history is rejected.
 			float3 light = current;
 			if (readsHistory)
 			{

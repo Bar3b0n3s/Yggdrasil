@@ -101,7 +101,8 @@ namespace Engine {
 		// Records the VolumetricFog row: writes inputs.Constants into inputs.VolumeConstants, then dispatches every froxel
 		// column of inputs.Grid into inputs.Volume and inputs.HistoryOut. Errors, with nothing recorded: InvalidArgument for a
 		// missing input, an empty grid, a volume or a history smaller than the grid's, or the same history in and out; those of
-		// the binding set's creation (Gpu). Main thread; the command list is open.
+		// the binding sets' creation (Gpu). M66: `bindings` keeps this render's set and the next render's (the histories
+		// exchanged), so a view's ping-pong never creates a set after its first two. Main thread; the command list is open.
 		[[nodiscard]] Status Record(nvrhi::ICommandList& commandList, RenderRecordingContext& recording, PassBindingCache& bindings,
 			const VolumetricFogPassInputs& inputs);
 	private:

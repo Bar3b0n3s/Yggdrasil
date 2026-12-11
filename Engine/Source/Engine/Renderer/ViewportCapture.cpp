@@ -141,8 +141,8 @@ namespace Engine {
 				m_SceneRenderer->ReleaseTargets();
 			ENGINE_TRY(m_SceneRenderer->Resize(request.Width, request.Height));
 			// M26 (C26.1; Docs/Decisions/0037-m26-contract.md decision 10, stream X-C): every capture renders from a reset view
-			// history, and a snapshot with temporal post-processing (NeedsTemporalWarmup: TAA or auto-exposure) renders
-			// CaptureWarmupFrames times with delta time 0, the jitter sequence once, keeping the last image; any other renders
+			// history, and a snapshot with temporal state (NeedsTemporalWarmup: TAA, auto-exposure or M66's volumetric fog)
+			// renders CaptureWarmupFrames times with delta time 0, the jitter sequence once, keeping the last image; any other renders
 			// once. So two captures of one snapshot are byte-identical, whatever the capture rendered before. The warm-up is
 			// RenderWarmup's, which editor.screenshot's views render too (the milestone review); this is its last render.
 			RenderSnapshot captured = snapshot;

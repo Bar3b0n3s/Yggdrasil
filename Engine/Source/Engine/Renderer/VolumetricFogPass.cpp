@@ -145,6 +145,17 @@ namespace Engine {
 			nvrhi::BindingSetItem::Texture_UAV(1, inputs.HistoryOut),
 		};
 		ENGINE_TRY_ASSIGN(nvrhi::IBindingSet * set, bindings.GetOrCreate(*state.Device, desc, *state.Pipeline.BindingLayouts.front()));
+		// M66 (the W66.2 review's finding 2): the next render's set too, the histories exchanged, so the cache keeps both
+		// ping-pong sets (each render uses both, and ReleaseUnused drops neither) and no render creates one again.
+		nvrhi::BindingSetDesc next = desc;
+		for (nvrhi::BindingSetItem& item : next.bindings)
+		{
+			if (item.type == nvrhi::ResourceType::Texture_SRV && item.slot == 3)
+				item.resourceHandle = inputs.HistoryOut;
+			else if (item.type == nvrhi::ResourceType::Texture_UAV && item.slot == 1)
+				item.resourceHandle = inputs.HistoryIn;
+		}
+		ENGINE_TRY(bindings.GetOrCreate(*state.Device, next, *state.Pipeline.BindingLayouts.front()));
 		recording.BeginPass("VolumetricFog", &commandList);
 		RenderPassCounters counters;
 		commandList.writeBuffer(inputs.VolumeConstants, &inputs.Constants, sizeof(inputs.Constants));

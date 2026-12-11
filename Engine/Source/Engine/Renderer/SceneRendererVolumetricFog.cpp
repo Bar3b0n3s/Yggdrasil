@@ -12,7 +12,6 @@
 #include <array>
 #include <cstddef>
 #include <cstdint>
-#include <cstring>
 #include <limits>
 #include <utility>
 
@@ -26,9 +25,11 @@
 //
 // M66 (Docs/Decisions/0089-m66-smooth-volumetric-light.md decisions 3C and 3D): the view's volume history. Two packed volumes
 // of the grid's size, created with the volume in one attempt; the render reads the one the last render wrote and writes the
-// other, and the history continues only while the snapshot continues its own (CameraData::PreviousViewProjection) and the last
-// render recorded the volume and its history on the same grid. Its count n (FogVolumeHistoryFrames) sets the jitter's frame
-// and the blend's weight; a render that does not continue it is a reset render (n 0, weight 1, no history read).
+// other, and the history continues only while the snapshot continues its own (CameraData::PreviousViewProjection), the last
+// render recorded the volume and its history on the same grid and the view keeps its projection kind. The next render
+// reprojects it through what the recording render kept (its matrix, kind, far depth and clip planes). Its count n
+// (FogVolumeHistoryFrames) sets the jitter's frame and the blend's weight; a render that does not continue it is a reset render
+// (n 0, weight 1, no history read).
 
 namespace Engine {
 
@@ -37,7 +38,7 @@ namespace Engine {
 		RecordedFogVolume = nullptr;
 		frame.VolumetricFog = false;
 		frame.VolumeGrid = {};
-		frame.VolumeHistoryFrames = 0;
+		FogVolumeHistoryRead = 0;
 		const RenderSnapshot& snapshot = *frame.Snapshot;
 		if (!frame.HasCamera || !frame.IsLit || frame.Wireframe || frame.TextureView != nullptr || !snapshot.Fog.Enabled || !snapshot.VolumetricFog.Enabled)
 		{
@@ -98,27 +99,31 @@ namespace Engine {
 		}
 		frame.VolumetricFog = true;
 		frame.VolumeGrid = grid;
-		// The history continues while the snapshot continues its own and the last render recorded it (decision 3D). The clamp
-		// applies only in a live frame in which the scene that lights the volume changed: the view moved (its unjittered
-		// Projection * View is not the previous one), the light list (this render's, built before) or the VolumetricFog differ
-		// from the last render's (decision 4.8's keyed clamp).
+		// The history continues while the snapshot continues its own (a cut ends it), the last render recorded it and the view
+		// keeps its projection kind (decision 3D); it is reprojected through the recording render's matrix and depths, never
+		// the snapshot's previous camera, which a render that returned before recording may have moved (the W66.2 review's
+		// finding 1). The clamp applies only in a live frame in which the scene that lights the volume changed since that
+		// render: the view, the light list (this render's, built before) or the VolumetricFog (decision 4.8's keyed clamp).
 		const CameraData& camera = frame.Camera;
-		const bool continues = FogVolumeHistoryValid && camera.PreviousViewProjection.has_value();
-		frame.VolumeHistoryFrames = continues ? FogVolumeHistoryFrames : 0;
-		const bool lightsChanged = Lights.size() != FogVolumeHistoryLights.size()
-			|| (!Lights.empty() && std::memcmp(Lights.data(), FogVolumeHistoryLights.data(), Lights.size() * sizeof(ShaderLight)) != 0);
-		const bool changed = !continues || camera.Projection * camera.View != *camera.PreviousViewProjection || lightsChanged
-			|| !(snapshot.VolumetricFog == FogVolumeHistoryMedium);
+		const glm::mat4 viewProjection = camera.Projection * camera.View;
+		const bool orthographic = camera.ProjectionKind == RenderProjection::Orthographic;
+		const bool continues = FogVolumeHistoryValid && camera.PreviousViewProjection.has_value() && orthographic == FogVolumeHistoryOrthographic;
+		const bool changed = !continues
+			|| IsVolumetricFogLightingChanged(viewProjection, FogVolumeHistoryViewProjection, Lights, FogVolumeHistoryLights, snapshot.VolumetricFog,
+				FogVolumeHistoryMedium);
 		const VolumetricFogHistoryInputs history{ .Valid = continues,
-			.Frames = frame.VolumeHistoryFrames,
-			.PreviousViewProjection = continues ? *camera.PreviousViewProjection : glm::mat4(1.0f),
+			.Frames = continues ? FogVolumeHistoryFrames : 0U,
+			.PreviousViewProjection = FogVolumeHistoryViewProjection,
 			.PreviousFarDepth = FogVolumeHistoryFarDepth,
-			.PreviousOrthographic = camera.ProjectionKind == RenderProjection::Orthographic,
+			.PreviousOrthographic = FogVolumeHistoryOrthographic,
 			.PreviousNearClip = FogVolumeHistoryNearClip,
 			.PreviousFarClip = FogVolumeHistoryFarClip,
 			.Changed = changed,
 			.DeltaTime = camera.DeltaTime };
 		frame.VolumeConstants = MakeVolumetricFogConstants(snapshot.VolumetricFog, grid, Targets.Width, Targets.Height, history);
+		// A history the constants do not read (weight 1: none, or one MakeVolumetricFogConstants refuses) is a reset render,
+		// whose record holds one render.
+		FogVolumeHistoryRead = frame.VolumeConstants.Temporal.w < 1.0f ? history.Frames : 0U;
 	}
 
 	void SceneRenderer::State::RecordVolumetricFog(Detail::SceneRendererFrame& frame)
@@ -152,10 +157,12 @@ namespace Engine {
 		{
 			RecordedFogVolume = FogVolume;
 			frame.VolumetricFroxels = static_cast<uint32_t>(std::min<uint64_t>(frame.VolumeGrid.GetFroxelCount(), std::numeric_limits<uint32_t>::max()));
-			// M66 (decision 3D): the history this render wrote, one render more, and the depths the next reprojects with.
+			// M66 (decision 3D): the history this render wrote, one render more, and the view the next reprojects it from.
 			FogVolumeHistoryIndex = written;
 			FogVolumeHistoryValid = true;
-			FogVolumeHistoryFrames = frame.VolumeHistoryFrames + (frame.VolumeHistoryFrames < std::numeric_limits<uint32_t>::max() ? 1U : 0U);
+			FogVolumeHistoryFrames = FogVolumeHistoryRead + (FogVolumeHistoryRead < std::numeric_limits<uint32_t>::max() ? 1U : 0U);
+			FogVolumeHistoryViewProjection = frame.Camera.Projection * frame.Camera.View;
+			FogVolumeHistoryOrthographic = frame.Camera.ProjectionKind == RenderProjection::Orthographic;
 			FogVolumeHistoryFarDepth = frame.VolumeGrid.FarDepth;
 			FogVolumeHistoryNearClip = frame.Camera.NearClip;
 			FogVolumeHistoryFarClip = frame.Camera.FarClip;

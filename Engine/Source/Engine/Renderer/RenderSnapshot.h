@@ -343,10 +343,12 @@ namespace Engine {
 		// temporal inputs, which its RenderViewHistory (Renderer/TemporalHistory.h) fills before each Render and nothing else
 		// writes. PreviousViewProjection: Projection * View of the view's previous rendered frame, unjittered; empty when the
 		// history was reset (the first frame of a view, a capture's first warm-up frame, a camera cut, a scene change), and the
-		// renderer then starts its temporal state afresh: zero motion, the current image as TAA's history and an exposure that
-		// converges at once. Jitter: the sub-pixel offset, in scene pixels in [-0.5, 0.5], the renderer adds to the projection
-		// for TAA (GetTaaJitter of the history's frame); (0, 0) without TAA, in pixel-art mode, and in every snapshot no history
-		// filled. DeltaTime: seconds since the view's previous rendered frame (0 after a reset), what auto-exposure adapts over.
+		// renderer then starts its temporal state afresh: zero motion, the current image as TAA's history, an exposure that
+		// converges at once and (M66, Docs/Decisions/0089-m66-smooth-volumetric-light.md decision 3D) a volumetric fog's
+		// light read from no history. Jitter: the sub-pixel offset, in scene pixels in [-0.5, 0.5], the renderer adds to the
+		// projection for TAA (GetTaaJitter of the history's frame); (0, 0) without TAA, in pixel-art mode, and in every
+		// snapshot no history filled. DeltaTime: seconds since the view's previous rendered frame (0 after a reset), what
+		// auto-exposure adapts over (M66: a volumetric fog's history is clamped only in a frame of positive delta time).
 		std::optional<glm::mat4> PreviousViewProjection{};
 		glm::vec2 Jitter = glm::vec2(0.0f);
 		float DeltaTime = 0.0f;
@@ -590,7 +592,7 @@ namespace Engine {
 		// M21) reaches the output unchanged. GTAO still follows Post (it shades meshes only). M26 (C26.1; Docs/Decisions/
 		// 0037-m26-contract.md decision 10) keeps the rule for its post-processing: in pixel-art mode TAA acts as None (no
 		// jitter, no resolve), ExposureMode Auto as Manual at exposure 1 (no Exposure pass) and no LUT grades the image, so
-		// a pixel-art capture never needs the temporal warm-up (NeedsTemporalWarmup).
+		// a pixel-art capture needs the temporal warm-up only for a volumetric fog (NeedsTemporalWarmup; M66's accumulation).
 		bool PixelArt = false;
 		// The letterbox around the upscaled scene image: linear RGB, encoded with the sRGB OETF like a clear colour.
 		glm::vec3 LetterboxColor = glm::vec3(0.0f);

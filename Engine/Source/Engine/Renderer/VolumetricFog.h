@@ -2,11 +2,13 @@
 
 #include "Engine/Core/Base.h"
 #include "Engine/Renderer/RenderSnapshot.h"
+#include "Shared/ShaderLight.h"
 #include "Shared/VolumetricFogConstants.h"
 
 #include <glm/glm.hpp>
 
 #include <cstdint>
+#include <span>
 
 // The view's volumetric fog (M64, Docs/Decisions/0086-m64-volumetric-light.md decisions 3A to 3D; Architecture §8.3): the
 // snapshot's RenderVolumetricFog lights the scene's Fog in a froxel volume of a Lit main view (the scene and game views,
@@ -50,17 +52,27 @@ namespace Engine {
 	// point. Pure; exact.
 	[[nodiscard]] glm::vec3 GetVolumetricFogJitter(uint32_t frame);
 
+	// M66 (decision 4.8's keyed clamp, the W66.2 record; the W66.2 review's finding 4): whether the scene that lights a view's
+	// volume changed since the render that wrote its history, which turns the history's clamp on in a live frame: the view
+	// moved (its unjittered `viewProjection` differs from that render's `previousViewProjection` in any element), the light
+	// list differs (its length, or any byte of a light: the lights' ShaderLight has no padding), or the VolumetricFog differs
+	// (any field). Pure.
+	[[nodiscard]] bool IsVolumetricFogLightingChanged(const glm::mat4& viewProjection, const glm::mat4& previousViewProjection,
+		std::span<const ShaderLight> lights, std::span<const ShaderLight> previousLights, const RenderVolumetricFog& medium,
+		const RenderVolumetricFog& previousMedium);
+
 	// M66 (decision 3C): what MakeVolumetricFogConstants needs of the view's history.
 	struct VolumetricFogHistoryInputs
 	{
 		bool Valid = false;                                 // the history holds the previous render's light (decision 3D)
 		uint32_t Frames = 0;                                // n, the renders the history holds since it last started afresh
-		glm::mat4 PreviousViewProjection = glm::mat4(1.0f); // the snapshot's unjittered previous Projection * View
-		float PreviousFarDepth = 0.0f;                      // the previous grid's far depth D'
-		bool PreviousOrthographic = false;                  // the previous view's projection kind
-		float PreviousNearClip = 0.0f;                      // the previous camera's clip planes (an orthographic view's depth)
+		glm::mat4 PreviousViewProjection = glm::mat4(1.0f); // the unjittered Projection * View of the render that wrote it
+		float PreviousFarDepth = 0.0f;                      // that render's grid's far depth D'
+		bool PreviousOrthographic = false;                  // that render's projection kind
+		float PreviousNearClip = 0.0f;                      // that render's camera clip planes (an orthographic view's depth)
 		float PreviousFarClip = 0.0f;
-		// Whether the view, a light or the volume's medium changed since the previous render (decision 4.8's keyed clamp).
+		// Whether the scene that lights the volume changed since that render (IsVolumetricFogLightingChanged; decision 4.8's
+		// keyed clamp).
 		bool Changed = false;
 		float DeltaTime = 0.0f; // the snapshot's CameraData::DeltaTime: positive in a live frame, 0 in a capture
 	};
@@ -99,8 +111,10 @@ namespace Engine {
 	// its PreviousFarDepth finite and positive (and, for an orthographic view, its clip planes finite with the far beyond the
 	// near): then Temporal is frame n's jitter and the weight 1 / min(n + 1, VolumetricFogJitterSequenceLength), Previous the
 	// far depth D', an orthographic view's depth scale -(far - near) and offset far (0 and 0 for a perspective view) and 1
-	// when DeltaTime is finite and positive, and PreviousViewProjection the matrix. Otherwise Temporal is frame 0's jitter
-	// (0) and the weight 1, Previous 0 and PreviousViewProjection the identity: a reset render, which reads no history.
+	// when the history is clamped: a live frame (DeltaTime finite and positive) in which the scene that lights the volume
+	// changed (Changed, IsVolumetricFogLightingChanged), else 0; and PreviousViewProjection the matrix. Otherwise Temporal is
+	// frame 0's jitter (0) and the weight 1, Previous 0 and PreviousViewProjection the identity: a reset render, which reads
+	// no history.
 	[[nodiscard]] VolumetricFogConstants MakeVolumetricFogConstants(const RenderVolumetricFog& volume, const VolumetricFogGrid& grid, uint32_t width,
 		uint32_t height, const VolumetricFogHistoryInputs& history = {});
 

@@ -47,6 +47,7 @@
 #include <limits>
 #include <span>
 #include <string>
+#include <string_view>
 #include <utility>
 #include <vector>
 
@@ -592,6 +593,93 @@ namespace Engine {
 			}
 		}
 
+		// M66 (Docs/Decisions/0089-m66-smooth-volumetric-light.md decision 4.8's keyed clamp; the W66.2 review's finding 4): the
+		// clamp's three keys, each alone: any element of the unjittered view-projection, any byte of a light (its Radiance, its
+		// ShadowSlot), the list's length, and any field of the VolumetricFog change the lighting; equal inputs (copies included)
+		// and two empty lists do not.
+		TEST_CASE("VolumetricFog: the clamp's keys find a moved view, a changed light and a changed VolumetricFog, and nothing else")
+		{
+			const glm::mat4 viewProjection = glm::perspective(glm::radians(60.0f), 16.0f / 9.0f, 0.1f, 100.0f)
+				* glm::lookAt(glm::vec3(1.0f, 2.0f, 3.0f), glm::vec3(0.0f), glm::vec3(0.0f, 1.0f, 0.0f));
+			std::vector<ShaderLight> lights(3);
+			for (size_t index = 0; index < lights.size(); ++index)
+			{
+				lights[index].Position = Float3(static_cast<float>(index), 1.0f, -2.0f);
+				lights[index].Type = ShaderLightTypeSpot;
+				lights[index].Radiance = Float3(1.0f, 0.5f, 0.25f);
+				lights[index].InverseRangeSquared = 0.01f;
+			}
+			const RenderVolumetricFog medium{ .Enabled = true };
+			const std::vector<ShaderLight> copies = lights;
+			const auto changed = [&viewProjection, &lights, &medium](const glm::mat4& otherViewProjection, std::span<const ShaderLight> otherLights, const RenderVolumetricFog& otherMedium)
+			{
+				return IsVolumetricFogLightingChanged(viewProjection, otherViewProjection, lights, otherLights, medium, otherMedium);
+			};
+			CHECK_FALSE(changed(viewProjection, lights, medium));
+			CHECK_FALSE(changed(glm::mat4(viewProjection), copies, RenderVolumetricFog(medium)));
+			CHECK_FALSE(IsVolumetricFogLightingChanged(viewProjection, viewProjection, {}, {}, medium, medium));
+
+			// The view: each element of the matrix alone, by its next float.
+			for (glm::length_t column = 0; column < 4; ++column)
+			{
+				for (glm::length_t row = 0; row < 4; ++row)
+				{
+					CAPTURE(column);
+					CAPTURE(row);
+					glm::mat4 moved = viewProjection;
+					moved[column][row] = std::nextafter(moved[column][row], std::numeric_limits<float>::infinity());
+					CHECK(changed(moved, lights, medium));
+				}
+			}
+
+			// The lights: one light's Radiance, its ShadowSlot, one more or one fewer, none.
+			std::vector<ShaderLight> other = lights;
+			other[1].Radiance.x += 0.5f;
+			CHECK(changed(viewProjection, other, medium));
+			other = lights;
+			other[2].ShadowSlot = 5;
+			CHECK(changed(viewProjection, other, medium));
+			other = lights;
+			other.push_back(lights.front());
+			CHECK(changed(viewProjection, other, medium));
+			other.resize(2);
+			CHECK(changed(viewProjection, other, medium));
+			CHECK(changed(viewProjection, {}, medium));
+
+			// The VolumetricFog: each field alone.
+			const std::array<RenderVolumetricFog, 7> media = { RenderVolumetricFog{ .Enabled = false },
+				RenderVolumetricFog{ .Enabled = true, .Quality = RenderVolumetricFogQuality::Ultra }, RenderVolumetricFog{ .Enabled = true, .MaxDistance = 149.0f },
+				RenderVolumetricFog{ .Enabled = true, .Scattering = 0.5f }, RenderVolumetricFog{ .Enabled = true, .Anisotropy = 0.0f },
+				RenderVolumetricFog{ .Enabled = true, .SunIntensity = 2.0f }, RenderVolumetricFog{ .Enabled = true, .LightIntensity = 0.0f } };
+			for (size_t field = 0; field < media.size(); ++field)
+			{
+				CAPTURE(field);
+				CHECK(changed(viewProjection, lights, media[field]));
+			}
+		}
+
+		// M66 (decision 3C; the W66.2 review's finding 6): a history is an R32_UINT 3D texture of its grid's size (1 x 1 x 1 for an
+		// empty grid), with storage, kept in ShaderResource between command lists, as the volume is.
+		TEST_CASE("VolumetricFog: a history is an R32_UINT volume of its grid's size with storage, kept as a shader resource")
+		{
+			const nvrhi::TextureDesc history = VolumetricFogPass::GetHistoryDesc(VolumetricFogGrid{ .Columns = 240, .Rows = 135, .Slices = 128, .TilePixels = 8, .FarDepth = 150.0f });
+			CHECK(history.dimension == nvrhi::TextureDimension::Texture3D);
+			CHECK(history.format == nvrhi::Format::R32_UINT);
+			CHECK(VolumetricFogPass::HistoryFormat == nvrhi::Format::R32_UINT);
+			CHECK(history.width == 240);
+			CHECK(history.height == 135);
+			CHECK(history.depth == 128);
+			CHECK(history.mipLevels == 1);
+			CHECK(history.isUAV);
+			CHECK_FALSE(history.isRenderTarget);
+			CHECK(history.initialState == nvrhi::ResourceStates::ShaderResource);
+			CHECK(history.keepInitialState);
+			const nvrhi::TextureDesc empty = VolumetricFogPass::GetHistoryDesc(VolumetricFogGrid{});
+			CHECK(empty.width == 1);
+			CHECK(empty.height == 1);
+			CHECK(empty.depth == 1);
+		}
+
 		// M66 (Docs/Decisions/0089-m66-smooth-volumetric-light.md decisions 3C and 4.1; Shared/Rgb9e5.h): the history's RGB9E5,
 		// one source for the CPU and the GPU. Values the format holds round-trip exactly; others round to the nearest step of
 		// their largest channel's power of two (each within half a step); the largest value is 65,408, above which (and for
@@ -743,6 +831,55 @@ namespace Engine {
 			snapshot.Lights.front().CastShadows = false;
 			fixture.Submit(snapshot);
 			CHECK(GetFarInScatter(ReadVolumeSlice(gpu.GetDevice(), fixture.Renderer(), 63), 32, 16, 16) > 0.5 * lit);
+		}
+
+		// M66 (the W66.1 review's follow-up 1, the W66.2 review's follow-up 8): a lamp's own occluder shadows the beam's first
+		// slice. A spot (20 degrees) shines along +X from the view's middle, 13.3 m deep in a slice 1.6 m thick (Ultra's 4-pixel
+		// columns over a volume reaching 200 m), a shadow-casting plate 5 cm in front of it covering its cone. The light's sample
+		// moves toward the light for its shadow tap by half the slice, but by at most half its distance to the lamp: the columns
+		// 0.36 and 0.6 m from the lamp, within half a slice of it, stay as dark as the beam 3 m on (moved half a slice they pass
+		// the apex, where the tap reads no shadow, and light up as if the plate were not there).
+		TEST_CASE("VolumetricFog: a lamp's own occluder shadows the beam's first slice" * doctest::test_suite(Test::GpuSuite))
+		{
+			Test::HeadlessGpuFixture gpu;
+			ENGINE_REQUIRE_GPU(gpu);
+			constexpr uint32_t Size = 256;
+			constexpr uint32_t Columns = 64;
+			constexpr float Depth = 13.29f;
+			Test::SceneRendererIntegrationFixture fixture(gpu, Size, Size);
+			RenderSnapshot snapshot = MakeVolumeSnapshot(fixture, RenderFog{ .Enabled = true, .Color = glm::vec3(0.0f), .Density = 0.05f },
+				RenderVolumetricFog{ .Enabled = true, .Quality = RenderVolumetricFogQuality::Ultra, .MaxDistance = 200.0f, .Anisotropy = 0.0f });
+			snapshot.Camera.FarClip = 200.0f;
+			snapshot.Camera.Projection = ComputeReverseZProjection(RenderProjection::Perspective, 60.0f, 2.0f, 0.1f, 200.0f, Size, Size);
+			// The lamp on the boundary of columns 31 and 32 and on row 32's centre ray; the slice holding it.
+			const float tanHalf = std::tan(glm::radians(30.0f));
+			const glm::vec3 lamp(0.0f, -Depth * tanHalf / 64.0f, -Depth);
+			const auto slice = static_cast<uint32_t>(GetVolumetricFogDepthSlice(Depth, 200.0f, 64));
+			const float thickness = GetVolumetricFogSliceDepth(static_cast<float>(slice + 1), 200.0f, 64) - GetVolumetricFogSliceDepth(static_cast<float>(slice), 200.0f, 64);
+			REQUIRE(thickness > 1.5f);
+			snapshot.Lights.push_back(LightData{ .Type = RenderLightType::Spot,
+				.Intensity = 200.0f,
+				.Position = lamp,
+				.Direction = glm::vec3(1.0f, 0.0f, 0.0f),
+				.Range = 20.0f,
+				.InnerConeAngle = 18.0f,
+				.OuterConeAngle = 20.0f,
+				.CastShadows = true });
+			snapshot.Meshes = { MakeCaster(fixture, lamp + glm::vec3(0.05f, 0.0f, 0.0f), -90.0f, glm::vec3(0.5f, 0.5f, 1.0f)) };
+			fixture.Submit(snapshot);
+			const std::vector<double> shadowed = ReadFarInScatter(gpu.GetDevice(), fixture.Renderer(), 64);
+			snapshot.Lights.front().CastShadows = false;
+			fixture.Submit(snapshot);
+			const std::vector<double> open = ReadFarInScatter(gpu.GetDevice(), fixture.Renderer(), 64);
+			// Columns 33 and 34 (0.36 and 0.6 m from the lamp, within half the slice) and column 44 (3 m on).
+			for (const uint32_t column : { 33U, 34U, 44U })
+			{
+				CAPTURE(column);
+				const size_t index = static_cast<size_t>(32) * Columns + column;
+				INFO("shadowed " << shadowed[index] << ", without the shadow " << open[index]);
+				CHECK(open[index] > 1e-3);
+				CHECK(shadowed[index] < 0.1 * open[index]);
+			}
 		}
 
 		// Decision 3C: a sun straight down over a roof of two slabs 4 m up with a 1.5 m gap between them, seen level from below:
@@ -1091,11 +1228,55 @@ namespace Engine {
 			CHECK(ReadVolumeSlice(gpu.GetDevice(), fixture.Renderer(), 40) == warmMiddle);
 		}
 
+		// M66 (decision 3C; the W66.2 review's finding 2): a view's renders bind the pass's two ping-pong sets, each history read
+		// in one and written in the other, and keep both cached, so after its first render none creates a VolumetricFog set
+		// again (counted through the device's binding-set creations, none failed): eight continuing renders after a warm-up
+		// create none.
+		TEST_CASE("VolumetricFog: a continuing view creates no binding set after its first render" * doctest::test_suite(Test::GpuSuite))
+		{
+			Test::HeadlessGpuFixture gpu;
+			ENGINE_REQUIRE_GPU(gpu);
+			Test::SceneRendererIntegrationFixture fixture(gpu, 256, 256);
+			uint64_t frame = 150;
+			RenderViewHistory history;
+			const RenderSnapshot cone = MakeHardConeSnapshot(fixture);
+			RenderWarmup(fixture, history, cone, frame);
+			uint32_t created = 0;
+			{
+				const Test::BindingSetCreationFails counting(gpu.GetDevice(), [&created](const nvrhi::BindingSetDesc& desc, const nvrhi::IBindingLayout& /*layout*/)
+				{
+					const bool volumetric = std::any_of(desc.bindings.begin(), desc.bindings.end(), [](const nvrhi::BindingSetItem& item)
+					{
+						return item.type == nvrhi::ResourceType::Texture_UAV && item.slot == 1;
+					}) && std::any_of(desc.bindings.begin(), desc.bindings.end(), [](const nvrhi::BindingSetItem& item)
+					{
+						return item.type == nvrhi::ResourceType::ConstantBuffer && item.slot == 11;
+					});
+					created += volumetric ? 1U : 0U;
+					return false;
+				});
+				for (uint32_t render = 0; render < CaptureWarmupFrames; ++render)
+					RenderThrough(fixture, history, cone, 0.0f, frame);
+				CHECK(counting.GetFailedCount() == 0);
+			}
+			CHECK(fixture.Renderer().GetRenderStats().HistoryFrames == 2 * CaptureWarmupFrames - 1);
+			CHECK(created == 0);
+		}
+
 		// M66 (decision 3C steps 2 and 3): eight renders of the hard cone at A warm the history up; the camera then turns 5
 		// degrees about its vertical axis (B) and one render at delta time 0 (no clamp) reads the history reprojected through
 		// the previous view: its volume is a fresh warm-up's at B within a tolerance, over the columns both views see. A
 		// history read where its froxel now lies (no reprojection) misses by the turn's two and a half columns at the cone's
-		// edges.
+		// edges. The W66.2 review's findings 1 and 5:
+		//   - the columns the turn reveals (30 and 31, outside A's view at every depth) reject the history: the same bytes as a
+		//     reset render at B (without the uv test they read the history's clamped edge);
+		//   - a render that Render refuses after the history applied B (an invalid shaded-light cap) records nothing, and the
+		//     next render at B still reprojects through A, the recorded render's matrix (through the snapshot's previous
+		//     camera, B, it would read A's history at B's own texels);
+		//   - a still camera whose MaxDistance falls from 15 to 12 m reprojects through the previous far depth: one render is a
+		//     fresh warm-up's at 12 m within the tolerance;
+		//   - an orthographic view panned two and a half columns sideways reprojects through its depth range: one render is a
+		//     fresh warm-up's at the panned view within the tolerance, over the columns both see.
 		TEST_CASE("VolumetricFog: a turned camera reprojects its history" * doctest::test_suite(Test::GpuSuite))
 		{
 			Test::HeadlessGpuFixture gpu;
@@ -1108,27 +1289,84 @@ namespace Engine {
 			const RenderSnapshot atA = MakeHardConeSnapshot(fixture);
 			RenderSnapshot atB = atA;
 			atB.Camera.View = glm::rotate(glm::mat4(1.0f), glm::radians(5.0f), glm::vec3(0.0f, 1.0f, 0.0f)) * atA.Camera.View;
+			// The summed absolute difference of `actual` from `expected` over columns [first, last] (`part` the part's name) within
+			// 5 % of `expected`'s sum.
+			const auto compare = [](std::string_view part, const std::vector<double>& actual, const std::vector<double>& expected, uint32_t first, uint32_t last)
+			{
+				INFO("the part: " << part);
+				double difference = 0.0;
+				double total = 0.0;
+				for (uint32_t y = 0; y < Columns; ++y)
+				{
+					for (uint32_t x = first; x <= last; ++x)
+					{
+						const size_t index = static_cast<size_t>(y) * Columns + x;
+						difference += std::abs(actual[index] - expected[index]);
+						total += expected[index];
+					}
+				}
+				INFO("difference " << difference << " of " << total);
+				REQUIRE(total > 1.0);
+				CHECK(difference < 0.05 * total);
+			};
 			RenderWarmup(fixture, history, atA, frame);
 			RenderThrough(fixture, history, atB, 0.0f, frame);
 			CHECK(fixture.Renderer().GetRenderStats().HistoryFrames == CaptureWarmupFrames);
 			const std::vector<double> turned = ReadFarInScatter(gpu.GetDevice(), fixture.Renderer(), 64);
+			history.Reset();
+			RenderThrough(fixture, history, atB, 0.0f, frame);
+			const std::vector<double> reset = ReadFarInScatter(gpu.GetDevice(), fixture.Renderer(), 64);
 			RenderWarmup(fixture, history, atB, frame);
 			const std::vector<double> fresh = ReadFarInScatter(gpu.GetDevice(), fixture.Renderer(), 64);
-			// The view turned toward -X (left): the columns at its left edge show what A did not; compare the others.
-			double difference = 0.0;
-			double total = 0.0;
+			// The view turned toward +X (right): the columns at its right edge show what A did not; compare the others.
+			compare("turned", turned, fresh, 0, Columns - 5);
+			double revealed = 0.0;
 			for (uint32_t y = 0; y < Columns; ++y)
 			{
-				for (uint32_t x = 4; x < Columns; ++x)
+				for (uint32_t x = Columns - 2; x < Columns; ++x)
 				{
+					CAPTURE(x);
+					CAPTURE(y);
 					const size_t index = static_cast<size_t>(y) * Columns + x;
-					difference += std::abs(turned[index] - fresh[index]);
-					total += fresh[index];
+					CHECK(turned[index] == reset[index]);
+					revealed += reset[index];
 				}
 			}
-			INFO("difference " << difference << " of " << total);
-			REQUIRE(total > 1.0);
-			CHECK(difference < 0.05 * total);
+			CHECK(revealed > 0.01);
+
+			// A render refused after the history applied B: the next render at B reprojects through A.
+			RenderWarmup(fixture, history, atA, frame);
+			RenderSnapshot refused = atB;
+			refused.Quality.MaxShadedLights = 3;
+			history.Apply(refused, 0.0f);
+			refused.FrameIndex = ++frame;
+			const Status rendered = RenderVolumeStatus(gpu.GetDevice(), fixture, refused);
+			REQUIRE_FALSE(rendered.has_value());
+			CHECK(rendered.error().GetCode() == ErrorCode::InvalidArgument);
+			RenderThrough(fixture, history, atB, 0.0f, frame);
+			compare("refused", ReadFarInScatter(gpu.GetDevice(), fixture.Renderer(), 64), fresh, 0, Columns - 5);
+
+			// The still camera's MaxDistance falls from 15 to 12 m.
+			RenderSnapshot nearer = atA;
+			nearer.VolumetricFog.MaxDistance = 12.0f;
+			RenderWarmup(fixture, history, atA, frame);
+			RenderThrough(fixture, history, nearer, 0.0f, frame);
+			const std::vector<double> shortened = ReadFarInScatter(gpu.GetDevice(), fixture.Renderer(), 64);
+			RenderWarmup(fixture, history, nearer, frame);
+			compare("nearer", shortened, ReadFarInScatter(gpu.GetDevice(), fixture.Renderer(), 64), 0, Columns - 1);
+
+			// An orthographic view (4 m square) panned 2.5 columns (0.3125 m) toward +X: its columns 0 to 28 show what A did.
+			RenderSnapshot orthographicA = atA;
+			orthographicA.Camera = fixture.Snapshot(RenderProjection::Orthographic).Camera;
+			orthographicA.Camera.Entity = UUID(6603);
+			RenderSnapshot orthographicB = orthographicA;
+			orthographicB.Camera.Position = orthographicA.Camera.Position + glm::vec3(0.3125f, 0.0f, 0.0f);
+			orthographicB.Camera.View = glm::translate(glm::mat4(1.0f), glm::vec3(-0.3125f, 0.0f, 0.0f)) * orthographicA.Camera.View;
+			RenderWarmup(fixture, history, orthographicA, frame);
+			RenderThrough(fixture, history, orthographicB, 0.0f, frame);
+			const std::vector<double> panned = ReadFarInScatter(gpu.GetDevice(), fixture.Renderer(), 64);
+			RenderWarmup(fixture, history, orthographicB, frame);
+			compare("orthographic", panned, ReadFarInScatter(gpu.GetDevice(), fixture.Renderer(), 64), 0, 28);
 		}
 
 		// M66 (decisions 3C step 4 and 4.5): a hard spot lights the view in live frames (a positive delta time) until its history
@@ -1181,12 +1419,45 @@ namespace Engine {
 			CHECK(left > 20);
 		}
 
+		// M66 (decision 4.8's keyed clamp; the W66.2 review's finding 4): a settled live hard cone whose VolumetricFog drops its
+		// LightIntensity to 0 (a storm's beam fading by script): one live render later its lit froxels are dark, since a changed
+		// VolumetricFog turns the clamp on (without that key the history keeps 7/8 of their light).
+		TEST_CASE("VolumetricFog: a VolumetricFog changed in a live frame leaves no trail" * doctest::test_suite(Test::GpuSuite))
+		{
+			Test::HeadlessGpuFixture gpu;
+			ENGINE_REQUIRE_GPU(gpu);
+			constexpr float Live = 1.0f / 60.0f;
+			Test::SceneRendererIntegrationFixture fixture(gpu, 256, 256);
+			uint64_t frame = 350;
+			RenderViewHistory history;
+			const RenderSnapshot lit = MakeHardConeSnapshot(fixture);
+			for (uint32_t render = 0; render < 2 * CaptureWarmupFrames; ++render)
+				RenderThrough(fixture, history, lit, Live, frame);
+			const std::vector<double> settled = ReadFarInScatter(gpu.GetDevice(), fixture.Renderer(), 64);
+			RenderSnapshot dimmed = lit;
+			dimmed.VolumetricFog.LightIntensity = 0.0f;
+			RenderThrough(fixture, history, dimmed, Live, frame);
+			const std::vector<double> after = ReadFarInScatter(gpu.GetDevice(), fixture.Renderer(), 64);
+			const double brightest = *std::max_element(settled.begin(), settled.end());
+			size_t litFroxels = 0;
+			for (size_t index = 0; index < settled.size(); ++index)
+			{
+				if (settled[index] < 0.2 * brightest)
+					continue;
+				++litFroxels;
+				CAPTURE(index);
+				CHECK(after[index] < 0.05 * settled[index]);
+			}
+			INFO("brightest " << brightest);
+			CHECK(litFroxels > 20);
+		}
+
 		// M66 (decision 4.8): a spot 0.7 degrees wide shining straight up 4 m below the view's middle row, 8 m deep, a third of a
 		// column wide there, so most of the column's jittered rays miss it; the camera and the light stay still and every render
 		// is live (a positive delta time). After its history settled (two warm-ups' worth), each render of the next eight keeps
 		// the beam's columns within half of a capture's warm-up mean (the history's average of the eight samples), above and
 		// below: it converges rather than flicker to dark in the renders whose rays miss it.
-		TEST_CASE("VolumetricFog: a still live view of a still narrow beam converges with the clamp on" * doctest::test_suite(Test::GpuSuite))
+		TEST_CASE("VolumetricFog: a still live view of a still narrow beam converges in live frames" * doctest::test_suite(Test::GpuSuite))
 		{
 			Test::HeadlessGpuFixture gpu;
 			ENGINE_REQUIRE_GPU(gpu);
@@ -1663,6 +1934,87 @@ namespace Engine {
 					CHECK(fails.GetFailedCount() == 2);
 					CHECK(fixture.Renderer().GetRenderStats().VolumetricFroxels == 8 * 8 * 64);
 				}
+			}
+			device.RunGarbageCollection();
+		}
+
+		// M66 (Docs/Decisions/0089-m66-smooth-volumetric-light.md decision 3F; the lead's answer to the W66.2 report): the pass's
+		// Record refuses a missing history, one smaller than the grid and the same history in and out (InvalidArgument) before it
+		// writes or binds anything: no row, no binding set. The renderer never reaches these (PrepareVolumetricFog creates both
+		// histories with the volume); a direct call does.
+		TEST_CASE("VolumetricFog: the pass refuses a missing history, one smaller than its grid and the same history in and out" * doctest::test_suite(Test::GpuSuite))
+		{
+			Test::HeadlessGpuFixture gpu;
+			ENGINE_REQUIRE_GPU(gpu);
+			GraphicsDevice& device = gpu.GetDevice();
+			{
+				Result<Scope<VolumetricFogPass>> pass = VolumetricFogPass::Create(device, gpu.GetPipelines());
+				REQUIRE_MESSAGE(pass.has_value(), pass.error().ToString());
+				const VolumetricFogGrid grid{ .Columns = 4, .Rows = 4, .Slices = 8, .TilePixels = 8, .FarDepth = 15.0f };
+				const VolumetricFogGrid small{ .Columns = 2, .Rows = 4, .Slices = 8, .TilePixels = 8, .FarDepth = 15.0f };
+				nvrhi::BufferDesc bufferDesc;
+				bufferDesc.byteSize = 256;
+				bufferDesc.isConstantBuffer = true;
+				bufferDesc.initialState = nvrhi::ResourceStates::ConstantBuffer;
+				bufferDesc.keepInitialState = true;
+				bufferDesc.debugName = "VolumetricFogTests.Buffer";
+				Result<nvrhi::BufferHandle> buffer = device.CreateBuffer(bufferDesc);
+				REQUIRE(buffer.has_value());
+				Result<nvrhi::TextureHandle> volume = device.CreateTexture(VolumetricFogPass::GetVolumeDesc(grid));
+				REQUIRE(volume.has_value());
+				Result<nvrhi::TextureHandle> historyA = device.CreateTexture(VolumetricFogPass::GetHistoryDesc(grid));
+				REQUIRE(historyA.has_value());
+				Result<nvrhi::TextureHandle> historyB = device.CreateTexture(VolumetricFogPass::GetHistoryDesc(grid));
+				REQUIRE(historyB.has_value());
+				Result<nvrhi::TextureHandle> smallHistory = device.CreateTexture(VolumetricFogPass::GetHistoryDesc(small));
+				REQUIRE(smallHistory.has_value());
+				CHECK((*historyA)->getDesc().format == nvrhi::Format::R32_UINT);
+				Result<nvrhi::SamplerHandle> sampler = device.CreateSampler(nvrhi::SamplerDesc());
+				REQUIRE(sampler.has_value());
+				// Every other input present (Record checks them before it binds or writes anything).
+				const VolumetricFogPassInputs valid{ .Grid = grid,
+					.ViewConstants = *buffer,
+					.ShadowConstants = *buffer,
+					.ClusterConstants = *buffer,
+					.FogConstants = *buffer,
+					.VolumeConstants = *buffer,
+					.Lights = *buffer,
+					.ShadowCascades = *volume,
+					.ShadowAtlas = *volume,
+					.ClusterMasks = *buffer,
+					.PointShadows = *volume,
+					.PointShadowsHalf = *volume,
+					.ShadowCompare = *sampler,
+					.Volume = *volume,
+					.HistoryIn = *historyA,
+					.HistoryOut = *historyB };
+				std::vector<VolumetricFogPassInputs> refused(5, valid);
+				refused[0].HistoryIn = nullptr;
+				refused[1].HistoryOut = nullptr;
+				refused[2].HistoryIn = *smallHistory;
+				refused[3].HistoryOut = *smallHistory;
+				refused[4].HistoryOut = *historyA;
+				Result<nvrhi::CommandListHandle> list = device.CreateCommandList();
+				REQUIRE(list.has_value());
+				PassBindingCache bindings;
+				RenderStats stats;
+				RenderRecordingContext recording(stats, []()
+				{
+					return 0.0;
+				});
+				(*list)->open();
+				for (size_t index = 0; index < refused.size(); ++index)
+				{
+					CAPTURE(index);
+					const Status recorded = (*pass)->Record(**list, recording, bindings, refused[index]);
+					REQUIRE_FALSE(recorded.has_value());
+					CHECK(recorded.error().GetCode() == ErrorCode::InvalidArgument);
+				}
+				(*list)->close();
+				device.ExecuteCommandList(**list);
+				device.WaitForIdle();
+				CHECK(stats.Passes.empty());
+				CHECK(bindings.GetSize() == 0);
 			}
 			device.RunGarbageCollection();
 		}

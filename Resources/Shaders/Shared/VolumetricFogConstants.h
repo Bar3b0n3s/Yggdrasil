@@ -47,10 +47,11 @@ inline constexpr uint32_t VolumetricFogGroupSize = VolumetricFogTileSize + 2;
 		Float4 Temporal;
 		// M66: the previous volume's far depth D', the previous orthographic view's depth scale and offset (view depth =
 		// y clip.z + z; both 0 for a perspective view, whose view depth is clip.w), and 1 when the history is clamped to the
-		// render's 3 x 3 neighbourhood (a live frame, a positive delta time), else 0.
+		// render's 3 x 3 neighbourhood: a live frame (a finite, positive delta time) in which the view, a light or the
+		// VolumetricFog changed (VolumetricFogHistoryInputs::Changed), else 0.
 		Float4 Previous;
-		// M66: the previous render's unjittered Projection * View (CameraData::PreviousViewProjection); the identity when the
-		// history is not read.
+		// M66: the unjittered Projection * View of the render that wrote the history (SceneRenderer's
+		// FogVolumeHistoryViewProjection); the identity when the history is not read.
 		Float4x4 PreviousViewProjection;
 	};
 

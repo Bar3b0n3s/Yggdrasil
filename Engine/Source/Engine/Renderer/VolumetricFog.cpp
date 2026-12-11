@@ -5,6 +5,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstring>
 
 namespace Engine {
 
@@ -58,6 +59,13 @@ namespace Engine {
 		const uint32_t index = frame % VolumetricFogJitterSequenceLength;
 		return glm::vec3(Utils::GetVolumetricFogJitterOffset(index), Utils::GetVolumetricFogJitterOffset(index * 3U % 8U),
 			static_cast<float>(index * 5U % 8U) / 8.0f);
+	}
+
+	bool IsVolumetricFogLightingChanged(const glm::mat4& viewProjection, const glm::mat4& previousViewProjection, std::span<const ShaderLight> lights,
+		std::span<const ShaderLight> previousLights, const RenderVolumetricFog& medium, const RenderVolumetricFog& previousMedium)
+	{
+		return viewProjection != previousViewProjection || lights.size() != previousLights.size()
+			|| (!lights.empty() && std::memcmp(lights.data(), previousLights.data(), lights.size_bytes()) != 0) || !(medium == previousMedium);
 	}
 
 	uint32_t GetVolumetricFogTilePixels(RenderVolumetricFogQuality quality)
