@@ -359,8 +359,10 @@ namespace Engine {
 			CHECK(found->Programs[0] == "VolumetricFog");
 			REQUIRE(found->StatsRows.size() == 1);
 			CHECK(found->StatsRows[0] == "VolumetricFog");
-			REQUIRE(found->Targets.size() == 1);
+			// M66 (Docs/Decisions/0089-m66-smooth-volumetric-light.md decision 3F): and its history.
+			REQUIRE(found->Targets.size() == 2);
 			CHECK(found->Targets[0] == "VolumetricFog");
+			CHECK(found->Targets[1] == "VolumetricFogHistory");
 			CHECK(VolumetricFogPass::GetLayoutDescriptions().size() == VolumetricFogPass::PipelineCount);
 			const auto rows = std::span<const std::string_view>(RenderStatsOrder);
 			const auto row = std::ranges::find(rows, std::string_view("VolumetricFog"));

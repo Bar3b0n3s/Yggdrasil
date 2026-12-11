@@ -862,6 +862,9 @@ namespace Engine {
 			VolumetricFogGrid VolumeGrid{};
 			VolumetricFogConstants VolumeConstants{};
 			uint32_t VolumetricFroxels = 0;
+			// M66 (Docs/Decisions/0089-m66-smooth-volumetric-light.md decision 3D): the renders the view's volume history holds
+			// that this render reads (0 for a reset render, whose sample starts the history afresh).
+			uint32_t VolumeHistoryFrames = 0;
 
 			// Keeps `result` when it is the render's first error.
 			void KeepFirstError(Status result)
@@ -1322,6 +1325,25 @@ namespace Engine {
 		nvrhi::BufferHandle VolumetricFogConstantsBuffer{};
 		PassBindingCache VolumetricFogBindings{};
 		nvrhi::TextureHandle RecordedFogVolume{};
+		// M66 (Docs/Decisions/0089-m66-smooth-volumetric-light.md decisions 3C and 3D; ADR 0088's ledger: beside FogVolume): the
+		// view's two volume histories (VolumetricFogPass::GetHistoryDesc of FogVolumeGrid, ping-pong), created in the same
+		// RetryAfterTrim attempt as the volume and committed with it, and dropped with the state by a device loss's release;
+		// FogVolumeHistoryIndex the one holding the last render's light, valid only while FogVolumeHistoryValid: true after a
+		// render that recorded the volume and its history, false after a render without the volume (a debug view, the wireframe,
+		// the component removed, a texture view's render never touches it), after a failed record, whenever the volumes are
+		// created again (a new grid) and in the new state a loss's release makes, so the next render starts afresh;
+		// FogVolumeHistoryFrames the renders it holds since it last started afresh (n); the last render's far depth and
+		// camera clip planes, from which the next reprojects; and its light list and VolumetricFog, against which the next
+		// render decides whether the scene that lights the volume changed (decision 4.8's keyed clamp).
+		std::array<nvrhi::TextureHandle, 2> FogVolumeHistory{};
+		uint32_t FogVolumeHistoryIndex = 0;
+		bool FogVolumeHistoryValid = false;
+		uint32_t FogVolumeHistoryFrames = 0;
+		float FogVolumeHistoryFarDepth = 0.0f;
+		float FogVolumeHistoryNearClip = 0.0f;
+		float FogVolumeHistoryFarClip = 0.0f;
+		std::vector<ShaderLight> FogVolumeHistoryLights{};
+		RenderVolumetricFog FogVolumeHistoryMedium{};
 
 		// The targets of `width` x `height` with their framebuffers.
 		[[nodiscard]] Result<Detail::SceneRendererTargets> CreateTargets(uint32_t width, uint32_t height) const;

@@ -4,6 +4,8 @@
 #include "Engine/Renderer/RenderSnapshot.h"
 #include "Shared/VolumetricFogConstants.h"
 
+#include <glm/glm.hpp>
+
 #include <cstdint>
 
 // The view's volumetric fog (M64, Docs/Decisions/0086-m64-volumetric-light.md decisions 3A to 3D; Architecture §8.3): the
@@ -21,6 +23,12 @@
 //     D (k / N)^2 to D ((k + 1) / N)^2, D the volume's far depth), finest near the camera. An orthographic view slices its
 //     view depth from the camera's plane alike.
 //   - The far depth D: MaxDistance clamped to its range, or the camera's far clip where it is nearer (and positive).
+//   - M66 (Docs/Decisions/0089-m66-smooth-volumetric-light.md decision 3C): the temporal accumulation's CPU side, the jitter
+//     sequence (GetVolumetricFogJitter) and the history's words of the constants (VolumetricFogHistoryInputs). The renderer
+//     keeps the history (two packed volumes a view, SceneRenderer::State) and its count n, the renders it holds since it last
+//     started afresh: the render's sample takes the weight 1 / min(n + 1, VolumetricFogJitterSequenceLength) and the jitter
+//     of frame n, so a capture's warm-up (n from 0 to CaptureWarmupFrames - 1, Renderer/TemporalHistory.h) runs the sequence
+//     exactly once and averages its eight samples.
 
 namespace Engine {
 
@@ -31,7 +39,32 @@ namespace Engine {
 	[[nodiscard]] uint32_t GetVolumetricFogSlices(RenderVolumetricFogQuality quality);
 	[[nodiscard]] uint32_t GetVolumetricFogMaxColumns(RenderVolumetricFogQuality quality);
 
-	// A view's froxel grid (the header's rule). Empty (every member 0) for a view of no pixels.
+	// M66 (decision 3C): the jitter sequence's length, equal to the capture warm-up's renders (CaptureWarmupFrames, asserted
+	// in VolumetricFog.cpp), so a warm-up takes every sample once; the blend's least weight is its inverse.
+	inline constexpr uint32_t VolumetricFogJitterSequenceLength = 8;
+
+	// M66 (decision 3C): frame `frame`'s jitter (frame mod VolumetricFogJitterSequenceLength): x the base-2 radical inverse of
+	// the frame shifted half a column, frac(phi2(f) + 1/2) - 1/2 (0, -1/2, 1/4, -1/4, 1/8, -3/8, 3/8, -1/8 of a column), y the
+	// same of 3 f mod 8 (0, -1/4, 3/8, -1/2, 1/8, -1/8, 1/4, -3/8), z (5 f mod 8) / 8 of a slice (0, 5/8, 2/8, 7/8, 4/8, 1/8,
+	// 6/8, 3/8). Each axis takes each eighth once in eight frames; frame 0 is the column's centre and the froxel's fixed
+	// point. Pure; exact.
+	[[nodiscard]] glm::vec3 GetVolumetricFogJitter(uint32_t frame);
+
+	// M66 (decision 3C): what MakeVolumetricFogConstants needs of the view's history.
+	struct VolumetricFogHistoryInputs
+	{
+		bool Valid = false;                                 // the history holds the previous render's light (decision 3D)
+		uint32_t Frames = 0;                                // n, the renders the history holds since it last started afresh
+		glm::mat4 PreviousViewProjection = glm::mat4(1.0f); // the snapshot's unjittered previous Projection * View
+		float PreviousFarDepth = 0.0f;                      // the previous grid's far depth D'
+		bool PreviousOrthographic = false;                  // the previous view's projection kind
+		float PreviousNearClip = 0.0f;                      // the previous camera's clip planes (an orthographic view's depth)
+		float PreviousFarClip = 0.0f;
+		// Whether the view, a light or the volume's medium changed since the previous render (decision 4.8's keyed clamp).
+		bool Changed = false;
+		float DeltaTime = 0.0f; // the snapshot's CameraData::DeltaTime: positive in a live frame, 0 in a capture
+	};
+
 	struct VolumetricFogGrid
 	{
 		uint32_t Columns = 0;
@@ -61,8 +94,14 @@ namespace Engine {
 	// The VolumetricFog program's constants (Shared/VolumetricFogConstants.h) for `volume` on `grid` over a scene of `width` x
 	// `height` pixels: Grid (Columns, Rows, Slices, TilePixels), Slicing (FarDepth, its inverse or 0, the scene pixels per
 	// froxel in x and y, 0 on an empty grid) and Medium: Scattering clamped to [0, 1], Anisotropy to [-0.9, 0.9], SunIntensity
-	// and LightIntensity to [0, 100]; a non-finite value takes RenderVolumetricFog's default first.
+	// and LightIntensity to [0, 100]; a non-finite value takes RenderVolumetricFog's default first. M66: the history's words
+	// from `history`. It is read only when it is Valid, holds at least one render, its PreviousViewProjection is finite and
+	// its PreviousFarDepth finite and positive (and, for an orthographic view, its clip planes finite with the far beyond the
+	// near): then Temporal is frame n's jitter and the weight 1 / min(n + 1, VolumetricFogJitterSequenceLength), Previous the
+	// far depth D', an orthographic view's depth scale -(far - near) and offset far (0 and 0 for a perspective view) and 1
+	// when DeltaTime is finite and positive, and PreviousViewProjection the matrix. Otherwise Temporal is frame 0's jitter
+	// (0) and the weight 1, Previous 0 and PreviousViewProjection the identity: a reset render, which reads no history.
 	[[nodiscard]] VolumetricFogConstants MakeVolumetricFogConstants(const RenderVolumetricFog& volume, const VolumetricFogGrid& grid, uint32_t width,
-		uint32_t height);
+		uint32_t height, const VolumetricFogHistoryInputs& history = {});
 
 }

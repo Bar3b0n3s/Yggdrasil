@@ -45,7 +45,9 @@
 // is temporal (NeedsTemporalWarmup) resets its history and renders the same snapshot CaptureWarmupFrames times with
 // deltaTime 0, keeping only the last image, so TAA has resolved its jitter sequence and auto-exposure converged (at once,
 // after the reset), and two captures of one scene are byte-identical. A snapshot without temporal post-processing renders
-// once, as before M26.
+// once, as before M26. M66 (Docs/Decisions/0089-m66-smooth-volumetric-light.md decision 3C): a snapshot that draws a
+// volumetric fog warms up too: the volume's history then holds the mean of its eight jittered samples
+// (VolumetricFogJitterSequenceLength, Renderer/VolumetricFog.h, equals CaptureWarmupFrames).
 //
 // Frozen by the M26 contract C26.1; stream X-C implements it (and the hosts' calls: ViewportCapture's warm-up, the Runtime's
 // game view, the editor's scene and game views, EditorHostViewports).
@@ -68,7 +70,9 @@ namespace Engine {
 
 	// Whether a capture of `snapshot` renders the warm-up: TAA or auto-exposure, in a Lit view with a camera outside the
 	// wireframe and pixel-art mode (which ignore both, as the renderer's temporal passes do; pixel-art mode is M18's 2D colour
-	// path: RenderOutputSettings::PixelArt). Pure.
+	// path: RenderOutputSettings::PixelArt); M66 (Docs/Decisions/0089-m66-smooth-volumetric-light.md decision 3C): or a
+	// volumetric fog (its Fog and VolumetricFog enabled) in a Lit view with a camera outside the wireframe, pixel-art mode
+	// included, since the volume accumulates wherever it draws. Pure.
 	[[nodiscard]] bool NeedsTemporalWarmup(const RenderSnapshot& snapshot);
 
 	class RenderViewHistory

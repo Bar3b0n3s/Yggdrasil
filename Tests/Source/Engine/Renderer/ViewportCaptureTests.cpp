@@ -432,6 +432,78 @@ namespace Engine {
 			}
 			gpu.GetDevice().RunGarbageCollection();
 		}
+
+		// M66 (Docs/Decisions/0089-m66-smooth-volumetric-light.md decision 3C; ADR 0088's ledger: M66's case after M67's): a
+		// snapshot that draws a volumetric fog needs the warm-up without TAA or auto-exposure, so its capture is the warm-up's
+		// last render, the snapshot through a fresh history CaptureWarmupFrames times at delta time 0 (the volume's history the
+		// mean of its eight jittered samples), never the reset render it starts from; two captures, another scene between them,
+		// give the same bytes.
+		TEST_CASE("ViewportCapture: a view drawing a volumetric fog is captured after the warm-up from a reset history" * doctest::test_suite(Test::GpuSuite))
+		{
+			Test::HeadlessGpuFixture gpu;
+			ENGINE_REQUIRE_GPU(gpu);
+			Test::AssetTestFixture assets;
+			{
+				GpuResourceCache cache(gpu.GetDevice(), assets.GetManager());
+				Result<Scope<SceneRendererPipelines>> pipelines = SceneRendererPipelines::Create(gpu.GetDevice(), gpu.GetPipelines());
+				REQUIRE_MESSAGE(pipelines.has_value(), pipelines.error().ToString());
+				Result<Scope<ViewportCapture>> capture = ViewportCapture::CreateForScenes(gpu.GetDevice(), **pipelines, cache, assets.GetManager());
+				REQUIRE_MESSAGE(capture.has_value(), capture.error().ToString());
+				constexpr uint32_t Width = 96;
+				constexpr uint32_t Height = 64;
+				RenderSnapshot snapshot = MakeCubeSnapshot(Width, Height);
+				snapshot.Camera.ClearToSkybox = false;
+				snapshot.Camera.Entity = UUID(6603);
+				snapshot.Post.AntiAliasing = RenderAntiAliasing::Fxaa;
+				snapshot.Fog = RenderFog{ .Enabled = true, .Color = glm::vec3(0.05f), .Density = 0.08f };
+				snapshot.VolumetricFog = RenderVolumetricFog{ .Enabled = true, .MaxDistance = 20.0f, .LightIntensity = 4.0f };
+				snapshot.Lights.push_back(LightData{ .Type = RenderLightType::Spot,
+					.Intensity = 80.0f,
+					.Position = glm::vec3(-3.0f, 1.0f, 1.0f),
+					.Direction = glm::normalize(glm::vec3(1.0f, -0.2f, -0.3f)),
+					.Range = 15.0f,
+					.InnerConeAngle = 6.0f,
+					.OuterConeAngle = 8.0f });
+				REQUIRE(NeedsTemporalWarmup(snapshot));
+
+				const Result<Image> first = (*capture)->Capture({ .Width = Width, .Height = Height }, snapshot);
+				REQUIRE_MESSAGE(first.has_value(), first.error().ToString());
+				RenderSnapshot other = snapshot;
+				other.Lights.back().Direction = glm::vec3(1.0f, 0.0f, 0.0f);
+				REQUIRE((*capture)->Capture({ .Width = Width, .Height = Height }, other).has_value());
+				const Result<Image> second = (*capture)->Capture({ .Width = Width, .Height = Height }, snapshot);
+				REQUIRE_MESSAGE(second.has_value(), second.error().ToString());
+				CHECK(first->Pixels == second->Pixels);
+
+				// The warm-up's renders through a renderer of their own: the capture is the last, not the first (the reset render).
+				Result<Scope<SceneRenderer>> renderer = SceneRenderer::Create(gpu.GetDevice(), **pipelines, cache, assets.GetManager(), { .Width = Width, .Height = Height });
+				REQUIRE_MESSAGE(renderer.has_value(), renderer.error().ToString());
+				RenderViewHistory history;
+				std::vector<Image> renders;
+				for (uint32_t index = 0; index < CaptureWarmupFrames; ++index)
+				{
+					RenderSnapshot view = snapshot;
+					history.Apply(view, 0.0f);
+					view.FrameIndex = 900 + index;
+					Result<nvrhi::CommandListHandle> list = gpu.GetDevice().CreateCommandList();
+					REQUIRE(list.has_value());
+					(*list)->open();
+					const Status rendered = (*renderer)->Render(**list, view);
+					(*list)->close();
+					(*renderer)->OnSubmitted(view.FrameIndex, gpu.GetDevice().ExecuteCommandList(**list));
+					REQUIRE_MESSAGE(rendered.has_value(), rendered.error().ToString());
+					Readback readback(gpu.GetDevice());
+					Result<Image> image = readback.ReadTexture(*(*renderer)->GetFinalTexture());
+					REQUIRE_MESSAGE(image.has_value(), image.error().ToString());
+					renders.push_back(std::move(*image));
+				}
+				CHECK((*renderer)->GetRenderStats().HistoryFrames == CaptureWarmupFrames - 1);
+				CHECK(first->Pixels == renders.back().Pixels);
+				CHECK(first->Pixels != renders.front().Pixels);
+				gpu.GetDevice().WaitForIdle();
+			}
+			gpu.GetDevice().RunGarbageCollection();
+		}
 	}
 
 }

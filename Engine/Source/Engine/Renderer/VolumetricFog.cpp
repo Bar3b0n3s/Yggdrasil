@@ -1,6 +1,8 @@
 #include "EnginePCH.h"
 #include "Engine/Renderer/VolumetricFog.h"
 
+#include "Engine/Renderer/TemporalHistory.h"
+
 #include <algorithm>
 #include <cmath>
 
@@ -22,6 +24,40 @@ namespace Engine {
 			return std::isfinite(value) ? std::clamp(value, low, high) : fallback;
 		}
 
+		// The base-2 radical inverse of the three bits of `index` (index < 8), in eighths: its bits mirrored.
+		static uint32_t ReverseThreeBits(uint32_t index)
+		{
+			return ((index & 1U) << 2) | (index & 2U) | ((index & 4U) >> 2);
+		}
+
+		// frac(phi2(index) + 1/2) - 1/2 of a column for index < 8, exactly.
+		static float GetVolumetricFogJitterOffset(uint32_t index)
+		{
+			return static_cast<float>((ReverseThreeBits(index) + 4U) % 8U) / 8.0f - 0.5f;
+		}
+
+		static bool IsFinite(const glm::mat4& matrix)
+		{
+			for (int column = 0; column < 4; ++column)
+			{
+				for (int row = 0; row < 4; ++row)
+				{
+					if (!std::isfinite(matrix[column][row]))
+						return false;
+				}
+			}
+			return true;
+		}
+
+	}
+
+	static_assert(VolumetricFogJitterSequenceLength == CaptureWarmupFrames, "a capture's warm-up must run the volume's jitter sequence exactly once");
+
+	glm::vec3 GetVolumetricFogJitter(uint32_t frame)
+	{
+		const uint32_t index = frame % VolumetricFogJitterSequenceLength;
+		return glm::vec3(Utils::GetVolumetricFogJitterOffset(index), Utils::GetVolumetricFogJitterOffset(index * 3U % 8U),
+			static_cast<float>(index * 5U % 8U) / 8.0f);
 	}
 
 	uint32_t GetVolumetricFogTilePixels(RenderVolumetricFogQuality quality)
@@ -88,7 +124,8 @@ namespace Engine {
 		return static_cast<float>(slices) * std::sqrt(std::min(depth, farDepth) / farDepth);
 	}
 
-	VolumetricFogConstants MakeVolumetricFogConstants(const RenderVolumetricFog& volume, const VolumetricFogGrid& grid, uint32_t width, uint32_t height)
+	VolumetricFogConstants MakeVolumetricFogConstants(const RenderVolumetricFog& volume, const VolumetricFogGrid& grid, uint32_t width, uint32_t height,
+		const VolumetricFogHistoryInputs& history)
 	{
 		const RenderVolumetricFog defaults;
 		VolumetricFogConstants constants{};
@@ -100,6 +137,25 @@ namespace Engine {
 			Utils::ClampVolumetricFogValue(volume.Anisotropy, -MaxVolumetricFogAnisotropy, MaxVolumetricFogAnisotropy, defaults.Anisotropy),
 			Utils::ClampVolumetricFogValue(volume.SunIntensity, 0.0f, MaxVolumetricFogIntensity, defaults.SunIntensity),
 			Utils::ClampVolumetricFogValue(volume.LightIntensity, 0.0f, MaxVolumetricFogIntensity, defaults.LightIntensity));
+
+		// M66 (decision 3C): the history, read only when every word it needs is usable; otherwise a reset render.
+		const bool orthographicDepth = !history.PreviousOrthographic
+			|| (std::isfinite(history.PreviousNearClip) && std::isfinite(history.PreviousFarClip) && history.PreviousFarClip > history.PreviousNearClip);
+		const bool reads = history.Valid && history.Frames > 0 && Utils::IsFinite(history.PreviousViewProjection) && std::isfinite(history.PreviousFarDepth)
+			&& history.PreviousFarDepth > 0.0f && orthographicDepth;
+		const uint32_t frames = reads ? history.Frames : 0U;
+		const glm::vec3 jitter = GetVolumetricFogJitter(frames);
+		constants.Temporal = Float4(jitter, 1.0f / static_cast<float>(std::min(frames, VolumetricFogJitterSequenceLength - 1U) + 1U));
+		constants.Previous = Float4(0.0f);
+		constants.PreviousViewProjection = Float4x4(1.0f);
+		if (reads)
+		{
+			const bool live = std::isfinite(history.DeltaTime) && history.DeltaTime > 0.0f && history.Changed;
+			constants.Previous = history.PreviousOrthographic
+				? Float4(history.PreviousFarDepth, history.PreviousNearClip - history.PreviousFarClip, history.PreviousFarClip, live ? 1.0f : 0.0f)
+				: Float4(history.PreviousFarDepth, 0.0f, 0.0f, live ? 1.0f : 0.0f);
+			constants.PreviousViewProjection = history.PreviousViewProjection;
+		}
 		return constants;
 	}
 

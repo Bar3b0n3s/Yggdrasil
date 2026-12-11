@@ -50,18 +50,21 @@ namespace Engine {
 			nvrhi::BindingLayoutItem::StructuredBuffer_SRV(0),
 			nvrhi::BindingLayoutItem::Texture_SRV(1),
 			nvrhi::BindingLayoutItem::Texture_SRV(2),
+			nvrhi::BindingLayoutItem::Texture_SRV(3),
 			nvrhi::BindingLayoutItem::StructuredBuffer_SRV(11),
 			nvrhi::BindingLayoutItem::Texture_SRV(12),
 			nvrhi::BindingLayoutItem::Texture_SRV(15),
 			nvrhi::BindingLayoutItem::Sampler(1),
 			nvrhi::BindingLayoutItem::Texture_UAV(0),
+			nvrhi::BindingLayoutItem::Texture_UAV(1),
 		};
 		return { {
 			.Name = "VolumetricFog",
 			.Program = "VolumetricFog",
 			.Entries = { "CSMain" },
 			.BindingLayouts = { layout },
-			.StorageImages = { { .Set = 0, .Register = 0, .Format = VolumetricFogPass::VolumeFormat } },
+			.StorageImages = { { .Set = 0, .Register = 0, .Format = VolumetricFogPass::VolumeFormat },
+				{ .Set = 0, .Register = 1, .Format = VolumetricFogPass::HistoryFormat } },
 			.ConstantBuffers = {
 				{ .Set = 0, .Register = 0, .ByteSize = sizeof(ViewConstants) },
 				{ .Set = 0, .Register = 1, .ByteSize = sizeof(ShadowConstants) },
@@ -98,16 +101,29 @@ namespace Engine {
 		return desc;
 	}
 
+	nvrhi::TextureDesc VolumetricFogPass::GetHistoryDesc(const VolumetricFogGrid& grid)
+	{
+		nvrhi::TextureDesc desc = GetVolumeDesc(grid);
+		desc.format = HistoryFormat;
+		desc.debugName = "SceneRenderer.VolumetricFogHistory";
+		return desc;
+	}
+
 	Status VolumetricFogPass::Record(nvrhi::ICommandList& commandList, RenderRecordingContext& recording, PassBindingCache& bindings,
 		const VolumetricFogPassInputs& inputs)
 	{
 		const VolumetricFogGrid& grid = inputs.Grid;
+		const auto covers = [&grid](const nvrhi::ITexture* texture)
+		{
+			return texture != nullptr && texture->getDesc().width >= grid.Columns && texture->getDesc().height >= grid.Rows && texture->getDesc().depth >= grid.Slices;
+		};
 		if (inputs.ViewConstants == nullptr || inputs.ShadowConstants == nullptr || inputs.ClusterConstants == nullptr || inputs.FogConstants == nullptr
 			|| inputs.VolumeConstants == nullptr || inputs.Lights == nullptr || inputs.ShadowCascades == nullptr || inputs.ShadowAtlas == nullptr
-			|| inputs.ClusterMasks == nullptr || inputs.PointShadows == nullptr || inputs.PointShadowsHalf == nullptr || inputs.ShadowCompare == nullptr || inputs.Volume == nullptr || grid.IsEmpty()
-			|| inputs.Volume->getDesc().width < grid.Columns || inputs.Volume->getDesc().height < grid.Rows || inputs.Volume->getDesc().depth < grid.Slices)
+			|| inputs.ClusterMasks == nullptr || inputs.PointShadows == nullptr || inputs.PointShadowsHalf == nullptr || inputs.ShadowCompare == nullptr || grid.IsEmpty()
+			|| !covers(inputs.Volume) || !covers(inputs.HistoryIn) || !covers(inputs.HistoryOut) || inputs.HistoryIn == inputs.HistoryOut)
 		{
-			return MakeError(ErrorCode::InvalidArgument, "the VolumetricFog pass needs its buffers and textures, a grid of at least one froxel and a volume of its grid's size");
+			return MakeError(ErrorCode::InvalidArgument,
+				"the VolumetricFog pass needs its buffers and textures, a grid of at least one froxel, and a volume and two distinct histories of its grid's size");
 		}
 		const State& state = *m_State;
 		nvrhi::BindingSetDesc desc;
@@ -120,11 +136,13 @@ namespace Engine {
 			nvrhi::BindingSetItem::StructuredBuffer_SRV(0, inputs.Lights),
 			nvrhi::BindingSetItem::Texture_SRV(1, inputs.ShadowCascades),
 			nvrhi::BindingSetItem::Texture_SRV(2, inputs.ShadowAtlas),
+			nvrhi::BindingSetItem::Texture_SRV(3, inputs.HistoryIn),
 			nvrhi::BindingSetItem::StructuredBuffer_SRV(11, inputs.ClusterMasks),
 			nvrhi::BindingSetItem::Texture_SRV(12, inputs.PointShadows),
 			nvrhi::BindingSetItem::Texture_SRV(15, inputs.PointShadowsHalf),
 			nvrhi::BindingSetItem::Sampler(1, inputs.ShadowCompare),
 			nvrhi::BindingSetItem::Texture_UAV(0, inputs.Volume),
+			nvrhi::BindingSetItem::Texture_UAV(1, inputs.HistoryOut),
 		};
 		ENGINE_TRY_ASSIGN(nvrhi::IBindingSet * set, bindings.GetOrCreate(*state.Device, desc, *state.Pipeline.BindingLayouts.front()));
 		recording.BeginPass("VolumetricFog", &commandList);
@@ -134,7 +152,8 @@ namespace Engine {
 		compute.pipeline = state.Pipeline.Pipeline;
 		compute.bindings = { set };
 		commandList.setComputeState(compute);
-		commandList.dispatch((grid.Columns + VolumetricFogGroupSize - 1) / VolumetricFogGroupSize, (grid.Rows + VolumetricFogGroupSize - 1) / VolumetricFogGroupSize);
+		// M66: one group a tile of VolumetricFogTileSize squared columns (its apron's threads only read).
+		commandList.dispatch((grid.Columns + VolumetricFogTileSize - 1) / VolumetricFogTileSize, (grid.Rows + VolumetricFogTileSize - 1) / VolumetricFogTileSize);
 		++counters.Dispatches;
 		recording.EndPass(counters);
 		return {};

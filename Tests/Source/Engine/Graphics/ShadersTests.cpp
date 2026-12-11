@@ -1035,7 +1035,7 @@ namespace Engine {
 				.Permutation = { { .Key = "PARTICLE_LIT", .Value = "1" } },
 			},
 			// M64 (Docs/Decisions/0086-m64-volumetric-light.md decision 3F): b11 of the VolumetricFog program, the volume's grid and
-			// medium.
+			// medium; M66 (Docs/Decisions/0089-m66-smooth-volumetric-light.md decision 3F): and its history's words.
 			{
 				.Name = "VolumetricFogConstants",
 				.Size = sizeof(VolumetricFogConstants),
@@ -1043,6 +1043,9 @@ namespace Engine {
 					ENGINE_TEST_SHARED_FIELD(VolumetricFogConstants, Grid),
 					ENGINE_TEST_SHARED_FIELD(VolumetricFogConstants, Slicing),
 					ENGINE_TEST_SHARED_FIELD(VolumetricFogConstants, Medium),
+					ENGINE_TEST_SHARED_FIELD(VolumetricFogConstants, Temporal),
+					ENGINE_TEST_SHARED_FIELD(VolumetricFogConstants, Previous),
+					ENGINE_TEST_SHARED_FIELD(VolumetricFogConstants, PreviousViewProjection),
 				},
 				.Program = "VolumetricFog",
 				.Entry = "CSMain",
