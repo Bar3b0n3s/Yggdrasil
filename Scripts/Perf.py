@@ -147,13 +147,16 @@ Assets/Perf/SwapIsland.scene, a 1 km flat terrain with the foliage part's three 
 foliage.edit's Fill), 320 static props (five built-in meshes, each with each of 64 materials of the island's own) and
 60 walking IkRig instances; Assets/Perf/SwapSpire.scene, a 400 m terrain with two scatter layers of its own; and
 Assets/Perf/SwapWorld.scene, a Sky's sun with cascades, a camera over the island, the minimap's 256 x 256 Simple
-CameraTarget at interval 4 shown by a raw image, the Proxy (the island's scatter on a terrain of its own, without
-colliders) and the anchor Landfall (its Proxy, ActivationDelayTicks 30, a cycler loading it every 120 ticks and
+CameraTarget at every render (SWAP_MINIMAP_INTERVAL 1: its child renders with every activation and unload, decision 3H's
+stacked case; the game's renders at 4) shown by a raw image, the Proxy (the island's scatter on a terrain of its own,
+without colliders) and the anchor Landfall (its Proxy, ActivationDelayTicks 30, a cycler loading it every 120 ticks and
 unloading it 80 ticks into the cycle); Assets/Perf/SwapCrossingWorld.scene adds the anchor Spire, placed at the start.
-It plays each world in real time under a profiler.capture of SWAP_PROFILE_FRAMES frames and prints, for its
-activations and its unloads, each window's largest frame (the frame holding the SubScenes::Place or SubScenes::Unload
-zone and the next four, the minimap's interval) with that frame's Prepare and Deform stages and their parts' zones, and
-the windows whose static record buffer grew (no metric yet: W67.3 adds subScenes/SwapFrames/cpuMs and
+It plays each world in real time under a profiler.capture of SWAP_PROFILE_FRAMES frames (a capture whose rings dropped
+zones is not measured, a warning) and prints, for its activations and its unloads, each window's largest frame (the
+frame holding the SubScenes::Place or SubScenes::Unload zone and the next four, the game's minimap interval; a window
+whose first frame holds no texture view render is dropped, a warning) with that frame's Stage:* zones and the Prepare
+and Deform stages' parts, the view's apart from its texture view's child's, and the windows whose static record buffer
+grew or whose key tables started afresh (no metric yet: W67.3 adds subScenes/SwapFrames/cpuMs and
 subScenes/UnloadFrames/cpuMs).
 Then (M49, Docs/Decisions/0068-m49-scatter.md decision 3K and its W49.3 record; the "foliage" part) another
 --headless-game-view editor at 1920 x 1080 generates Assets/Perf/Landfall26k.scene: a 1 km terrain whose Foliage
@@ -580,8 +583,9 @@ return Script.Define("SubScenesTerrainCycler", SubScenesTerrainCycler)
 # (module docstring): an island holding the foliage part's Landfall-like scatter, SWAP_RIGS walking rigs and
 # SWAP_PROP_MATERIALS x SWAP_PROP_MESHES static props of their own (keys a key-table reset finds unused once the
 # island goes), its proxy (the same scatter on another entity, the anchor's SubScene Proxy), and the minimap's
-# 256 x 256 target at interval 4; and its crossing variant, whose second island, the Spire, holds a scatter of its own
-# and stays placed. The zones each window's largest frame is read for.
+# 256 x 256 target at SWAP_MINIMAP_INTERVAL; and its crossing variant, whose second island, the Spire, holds a scatter
+# of its own and stays placed. The parts each window's largest frame is read for, the view's apart from its texture
+# view's child's (the zones inside SWAP_CHILD_ZONE), besides every Stage:* zone of that frame.
 SWAP_HEIGHTFIELD = "Assets/Perf/Swap1000.heightfield"
 SWAP_ISLAND = "Assets/Perf/SwapIsland.scene"
 SWAP_SPIRE = "Assets/Perf/SwapSpire.scene"
@@ -591,7 +595,7 @@ SWAP_CYCLER = "Assets/Perf/SwapCycler.luau"
 SWAP_TERRAIN = "/IslandRoot/Terrain"
 SWAP_RIGS = 60
 SWAP_PROP_MATERIALS = 64
-SWAP_PROP_MESHES = ("0000000000000101", "engine://Meshes/Sphere", "engine://Meshes/Cone", "engine://Meshes/Cylinder",
+SWAP_PROP_MESHES = (BUILTIN_CUBE_MESH, "engine://Meshes/Sphere", "engine://Meshes/Cone", "engine://Meshes/Cylinder",
                     "engine://Meshes/Capsule")
 SWAP_SPIRE_EXTENT = 400.0  # metres: the Spire's side
 SWAP_SPIRE_SPACING = 4.0  # metres: about 10,000 instances a layer over the Spire
@@ -600,12 +604,23 @@ SWAP_CYCLE_TICKS = 120
 SWAP_UNLOAD_PHASE = 80
 SWAP_CYCLES = 4
 SWAP_PROFILE_FRAMES = 600  # profiler.capture's most
-SWAP_WINDOW_FRAMES = 5  # the activation's or unload's frame and the next four: the minimap's interval
-SWAP_ZONES = ("Stage:Prepare", "Stage:Deform", "SceneRenderer::PrepareStaticSet", "GpuResourceCache::GetFoliageCells",
-              "GpuResourceCache::AcquireStaticRecords", "GpuResourceCache::GrowStaticRecords",
+SWAP_WINDOW_FRAMES = 5  # the activation's or unload's frame and the next four: the game's minimap interval
+# The minimap renders at every render (the game's renders at 4), so its child's render lands on every window's frames,
+# the activation's and the unload's among them: decision 3H's stacked case, deterministic in real time (the W67.2
+# review's finding 1).
+SWAP_MINIMAP_INTERVAL = 1
+SWAP_STAGE_PREFIX = "Stage:"
+SWAP_CHILD_ZONE = "SceneRenderer::TextureView"
+SWAP_GROW_ZONE = "GpuResourceCache::GrowStaticRecords"
+SWAP_RESET_ZONE = "SceneRenderer::ResetStaticKeys"
+SWAP_LONGEST_ZONES = 10  # the zones of the largest window's frame printed, longest first
+SWAP_ZONES = ("SceneRenderer::PrepareStaticSet", "SceneRenderer::ResetStaticKeys", "GpuResourceCache::GetFoliageCells",
+              "GpuResourceCache::BuildFoliageCells", "GpuResourceCache::AcquireStaticRecords", SWAP_GROW_ZONE,
               "SceneRenderer::PrepareStaticCells", "SceneRenderer::ReleaseStaticCells", "SceneRenderer::PrepareDraws",
-              "SceneRenderer::AcquireDeformedMeshes", "SceneRenderer::PrepareCasters", "SceneRenderer::TextureView",
-              "SkinningPass::Record", "PlaySession::FixedStep", "ExtractRenderSnapshot")
+              "SceneRenderer::AcquireDeformedMeshes", "SceneRenderer::PrepareCasters", "SceneRenderer::PrepareTerrains",
+              "SceneRenderer::PrepareDecals", "SceneRenderer::PrepareWeather", "SceneRenderer::PrepareVolumetricFog",
+              "SceneRenderer::PrepareSky", SWAP_CHILD_ZONE, "SkinningPass::Record", "PlaySession::FixedStep",
+              "ExtractRenderSnapshot")
 SWAP_CYCLER_SOURCE = f"""--!strict
 -- On Scripts/Perf.py's swap world's anchor: every {SWAP_CYCLE_TICKS} ticks it loads the anchor's island when it is
 -- away, and {SWAP_UNLOAD_PHASE} ticks into the cycle it unloads it when it is there (ActivationDelayTicks
@@ -2727,6 +2742,11 @@ class Capture:
                                       timeout=STEP_TIMEOUT_SECONDS)
                 finally:
                     self.call(client, "play.stop", {})
+                # A ring that wrapped dropped the oldest zones: a window could lose its frame's nested zones.
+                lost = int(trace.get("droppedZones", 0))
+                if lost > 0:
+                    self.warnings.append(f"the {name} world: the capture dropped {lost} zones; not measured")
+                    continue
                 captures[name] = read_trace_events(Path(trace["path"]))
         except (self.engine_client.EngineError, KeyError, ValueError) as error:
             detail = (f"{error.method}: {error.detail}" if isinstance(error, self.engine_client.EngineError)
@@ -2735,21 +2755,34 @@ class Capture:
             return
         for name, events in captures.items():
             for label, marker in (("activation", SUB_SCENES_PLACE_ZONE), ("unload", SUB_SCENES_UNLOAD_ZONE)):
-                windows = swap_windows(events, marker)
+                windows, dropped = swap_windows(events, marker)
+                if dropped > 0:
+                    self.warnings.append(f"the {name} world: {dropped} {label} windows' frame held no texture view "
+                                         f"render ({SWAP_CHILD_ZONE}); dropped")
                 if len(windows) < SWAP_CYCLES:
                     self.warnings.append(f"the {name} world: the capture held {len(windows)} {label} windows, fewer "
                                          f"than {SWAP_CYCLES}; not measured")
                     continue
                 frame = perf.summarize(f"{name} {label}", "ms", [window["frameMs"] for window in windows])
-                grown = sum(1 for window in windows if window["GpuResourceCache::GrowStaticRecords"] > 0.0)
+                grown = sum(1 for window in windows if window["growths"] > 0.0)
+                reset = sum(1 for window in windows if window["resets"] > 0.0)
                 largest = max(window["frameMs"] for window in windows)
                 self.console.print(f"  the {name} world's {label} windows: the largest frame median "
                                    f"{frame.median:.3f} ms, largest {largest:.3f} ms over {len(windows)} windows "
-                                   f"({grown} with a record buffer growth); its zones' medians:")
-                for zone in SWAP_ZONES:
-                    summary = perf.summarize(zone, "ms", [window[zone] for window in windows])
-                    self.console.print(f"      {zone}: {summary.median:.3f} ms (largest "
-                                       f"{max(window[zone] for window in windows):.3f} ms)")
+                                   f"({dropped} dropped; {grown} with a record buffer growth, {reset} with a key-table "
+                                   f"reset; the largest frame's place in its window "
+                                   f"{[int(window['frame']) for window in windows]}); its zones' medians (largest):")
+                stages = sorted({key for window in windows for key in window if key.startswith(SWAP_STAGE_PREFIX)})
+                children = (f"child {zone}" for zone in SWAP_ZONES if zone != SWAP_CHILD_ZONE)
+                for zone in (*stages, *SWAP_ZONES, *children):
+                    values = [window.get(zone, 0.0) for window in windows]
+                    summary = perf.summarize(zone, "ms", values)
+                    self.console.print(f"      {zone}: {summary.median:.3f} ms ({max(values):.3f} ms)")
+                worst = max(windows, key=lambda window: window["frameMs"])
+                longest = sorted(((key.removeprefix("zone "), value) for key, value in worst.items()
+                                  if key.startswith("zone ")), key=lambda item: -item[1])[:SWAP_LONGEST_ZONES]
+                self.console.print(f"    the largest window's frame ({worst['frameMs']:.3f} ms), its longest zones: "
+                                   + ", ".join(f"{name} {value:.3f} ms" for name, value in longest))
 
     def replay(self, client: Any) -> None:
         """replay/Determinism/tickMs (module docstring). input.replay leaves its play session paused where the replay
@@ -3122,8 +3155,8 @@ def swap_spire_ops() -> list[dict[str, Any]]:
 
 def swap_world_ops(instances: str, crossing: bool) -> list[dict[str, Any]]:
     """edit.batch ops of the swap world (module docstring): the Sky's sun with cascades, the camera looking over the
-    island, the minimap camera above it (its CameraTarget MINIMAP_SIZE square at MINIMAP_INTERVAL on the Simple path)
-    shown by the Hud's raw image, the Proxy (swap_foliage_layers(False) over the island's scatter `instances` on a
+    island, the minimap camera above it (its CameraTarget MINIMAP_SIZE square at SWAP_MINIMAP_INTERVAL on the Simple
+    path) shown by the Hud's raw image, the Proxy (swap_foliage_layers(False) over the island's scatter `instances` on a
     terrain of its own where the island's lies), and the anchor Landfall naming SWAP_ISLAND with the Proxy,
     ActivationDelayTicks SWAP_ACTIVATION_DELAY_TICKS and SWAP_CYCLER; with `crossing`, the anchor Spire naming
     SWAP_SPIRE, placed at the session's start (LoadOnStart)."""
@@ -3139,7 +3172,7 @@ def swap_world_ops(instances: str, crossing: bool) -> list[dict[str, Any]]:
             "Transform": {"Translation": [0, 300, 0], "EulerAngles": [-90, 0, 0]},
             "Camera": {"Projection": "Orthographic", "OrthographicSize": 500, "NearClip": 1, "FarClip": 600,
                        "Clear": "Skybox"},
-            "CameraTarget": {"Width": MINIMAP_SIZE, "Height": MINIMAP_SIZE, "UpdateInterval": MINIMAP_INTERVAL}}}},
+            "CameraTarget": {"Width": MINIMAP_SIZE, "Height": MINIMAP_SIZE, "UpdateInterval": SWAP_MINIMAP_INTERVAL}}}},
         {"method": "entity.create", "params": {"name": "Proxy", "components": {
             **swap_terrain(SWAP_HEIGHTFIELD, FOLIAGE_EXTENT, 0.0),
             "Foliage": {"Instances": instances, "Layers": swap_foliage_layers(False)}}}},
@@ -3158,26 +3191,57 @@ def swap_world_ops(instances: str, crossing: bool) -> list[dict[str, Any]]:
     return ops
 
 
-def swap_windows(events: list[dict[str, Any]], marker: str) -> list[dict[str, float]]:
+def swap_windows(events: list[dict[str, Any]], marker: str) -> tuple[list[dict[str, float]], int]:
     """For each SUB_SCENES_FRAME_LOOP_ZONE zone of a profiler trace's complete events that holds a `marker` zone on its
     thread (SUB_SCENES_PLACE_ZONE: an activation; SUB_SCENES_UNLOAD_ZONE: an unload), in time order, its window: that
-    frame and the next SWAP_WINDOW_FRAMES - 1 of the thread. "frameMs" is the window's largest frame's duration and
-    "frame" that frame's place in the window (0 the marker's), and each of SWAP_ZONES the summed duration of its zones
-    inside that frame on its thread, all in ms."""
+    frame and the next SWAP_WINDOW_FRAMES - 1 of the thread; a marker frame without a SWAP_CHILD_ZONE zone (the
+    minimap's child did not render with the change) is dropped and counted. "frameMs" is the window's largest frame's
+    duration and "frame" that frame's place in the window (0 the marker's); each SWAP_STAGE_PREFIX zone's summed
+    duration in that frame; each of SWAP_ZONES's summed duration in that frame outside the SWAP_CHILD_ZONE zones (the
+    view's) and, as "child <zone>", inside them (its texture view's child's: SWAP_CHILD_ZONE itself under its own name),
+    all in ms; every zone of that frame summed by name, as "zone <name>" (nested ones counted in their own and their
+    outer zones' sums); and "growths" and "resets", the SWAP_GROW_ZONE and SWAP_RESET_ZONE zones in the window's frames.
+    Returns the windows and the count dropped."""
     spans = TraceSpans(events)
     frames = spans.named(SUB_SCENES_FRAME_LOOP_ZONE)
     windows: list[dict[str, float]] = []
+    dropped = 0
     for index, frame in enumerate(frames):
-        if not any(event.get("name") == marker for event in spans.inside(frame)):
+        marked = spans.inside(frame)
+        if not any(event.get("name") == marker for event in marked):
+            continue
+        if not any(event.get("name") == SWAP_CHILD_ZONE for event in marked):
+            dropped += 1
             continue
         window = [span for span in frames[index:] if span.get("tid") == frame.get("tid")][:SWAP_WINDOW_FRAMES]
         largest = max(window, key=lambda span: span["dur"])
         inner = spans.inside(largest)
+        children = [event for event in inner if event.get("name") == SWAP_CHILD_ZONE]
+
+        def in_child(event: dict[str, Any]) -> bool:
+            return event.get("name") != SWAP_CHILD_ZONE and any(
+                child["ts"] <= event["ts"] and event["ts"] + event["dur"] <= child["ts"] + child["dur"]
+                for child in children)
+
         entry = {"frameMs": largest["dur"] / 1000.0, "frame": float(window.index(largest))}
+        for event in inner:
+            name = str(event.get("name", ""))
+            if name.startswith(SWAP_STAGE_PREFIX):
+                entry[name] = entry.get(name, 0.0) + event["dur"] / 1000.0
+            entry[f"zone {name}"] = entry.get(f"zone {name}", 0.0) + event["dur"] / 1000.0
         for zone in SWAP_ZONES:
-            entry[zone] = sum(event["dur"] for event in inner if event.get("name") == zone) / 1000.0
+            entry[zone] = 0.0
+            entry[f"child {zone}"] = 0.0
+        for event in inner:
+            name = event.get("name")
+            if name in SWAP_ZONES:
+                key = f"child {name}" if in_child(event) else name
+                entry[key] += event["dur"] / 1000.0
+        whole = [event for span in window for event in spans.inside(span)]
+        entry["growths"] = float(sum(1 for event in whole if event.get("name") == SWAP_GROW_ZONE))
+        entry["resets"] = float(sum(1 for event in whole if event.get("name") == SWAP_RESET_ZONE))
         windows.append(entry)
-    return windows
+    return windows, dropped
 
 
 def preparation_milliseconds(events: list[dict[str, Any]]) -> list[float]:

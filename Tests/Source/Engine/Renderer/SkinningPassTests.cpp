@@ -2,10 +2,13 @@
 
 #include "Engine/Renderer/SkinningPass.h"
 
+#include "Engine/Asset/BuiltinAssets.h"
+#include "Engine/Asset/FoliageData.h"
 #include "Engine/Asset/MeshDeform.h"
 #include "Engine/Core/Profiler.h"
 #include "Engine/Graphics/GraphicsDevice.h"
 #include "Engine/Graphics/RenderTargetPool.h"
+#include "Engine/Renderer/GpuResourceCache.h"
 #include "Engine/Graphics/Image.h"
 #include "Engine/Graphics/Readback.h"
 #include "Engine/Renderer/PassBindingCache.h"
@@ -446,10 +449,12 @@ namespace Engine {
 		}
 
 		// M67 (Docs/Decisions/0090-m67-island-frames-and-release.md decision 3B): each part of the Prepare stage is a CPU zone
-		// inside Stage:Prepare (the static set's preparation with its records' acquisition, its cells' preparation and release,
-		// the draws, the deformations the casters need, the casters, the terrains, decals, weather, volumetric fog and sky), and
-		// the Deform stage holds each texture view's child render (SceneRenderer::TextureView, whose own Prepare parts nest in
-		// it: a child records no stage zones) and the Skinning pass's recording.
+		// inside Stage:Prepare (the static set's preparation with the scatter's cells and their build, its records' acquisition,
+		// its cells' preparation and release, the draws, the deformations the casters need, the casters, the terrains, decals,
+		// weather, volumetric fog and sky), and the Deform stage holds each texture view's child render
+		// (SceneRenderer::TextureView, whose own Prepare parts nest in it: a child records no stage zones) and the Skinning
+		// pass's recording. The record buffer's creation is no growth (GrowStaticRecords, StaticRecordGrowths), and the key
+		// tables' reset, once a released cell left more than 256 unused keys behind, is a zone of its own.
 		TEST_CASE("SceneRenderer: a render's Prepare and Deform stages name their parts in child zones")
 		{
 			Test::HeadlessGpuFixture gpu;
@@ -474,6 +479,16 @@ namespace Engine {
 			statics->Cells.push_back(cell);
 			statics->Version = 2;
 			snapshot.StaticSet = statics;
+			// A scatter of one cube.
+			const AssetHandle scatterHandle(0x5c10000000000010);
+			FoliageData scatter;
+			scatter.Layers.resize(1);
+			scatter.Layers[0].push_back(FoliageInstance{ .Position = glm::vec3(1.5f, -1.0f, -6.0f), .Scale = 0.5f });
+			CanonicalizeFoliageData(scatter);
+			setup.Assets().Publish(scatterHandle, CreateRef<FoliageData>(std::move(scatter)));
+			FoliageItem foliage{ .Entity = UUID(60), .Instances = scatterHandle, .World = glm::mat4(1.0f), .Layers = {} };
+			foliage.Layers.push_back(FoliageLayerItem{ .Mesh = BuiltinAssetHandles::CubeMesh, .Materials = { StripMaterial }, .CastShadows = true, .ReceiveShadows = true, .Distance = {} });
+			snapshot.Foliage.push_back(foliage);
 			// A texture view at every render, through the snapshot's camera.
 			TextureViewItem view{ .Camera = snapshot.Camera, .Width = 64, .Height = 64, .UpdateInterval = 1, .Path = RenderTextureViewPath::Simple };
 			view.Camera.ViewportWidth = 64;
@@ -508,14 +523,26 @@ namespace Engine {
 			const ProfileZone* deform = findStage("Stage:Deform");
 			REQUIRE(prepare != nullptr);
 			REQUIRE(deform != nullptr);
-			for (const std::string_view part : { "SceneRenderer::PrepareStaticSet", "GpuResourceCache::AcquireStaticRecords", "SceneRenderer::PrepareStaticCells",
-					 "SceneRenderer::ReleaseStaticCells", "SceneRenderer::PrepareDraws", "SceneRenderer::AcquireDeformedMeshes", "SceneRenderer::PrepareCasters",
-					 "SceneRenderer::PrepareTerrains", "SceneRenderer::PrepareDecals", "SceneRenderer::PrepareWeather", "SceneRenderer::PrepareVolumetricFog",
-					 "SceneRenderer::PrepareSky" })
+			for (const std::string_view part : { "SceneRenderer::PrepareStaticSet", "GpuResourceCache::GetFoliageCells", "GpuResourceCache::BuildFoliageCells",
+					 "GpuResourceCache::AcquireStaticRecords", "SceneRenderer::PrepareStaticCells", "SceneRenderer::ReleaseStaticCells", "SceneRenderer::PrepareDraws",
+					 "SceneRenderer::AcquireDeformedMeshes", "SceneRenderer::PrepareCasters", "SceneRenderer::PrepareTerrains", "SceneRenderer::PrepareDecals",
+					 "SceneRenderer::PrepareWeather", "SceneRenderer::PrepareVolumetricFog", "SceneRenderer::PrepareSky" })
 			{
 				INFO(part);
 				CHECK(countInside(*prepare, part) == 1);
 			}
+			const auto set = std::ranges::find_if(zones, [prepare](const ProfileZone& zone)
+			{
+				return zone.ThreadIndex == prepare->ThreadIndex && zone.Name == "SceneRenderer::PrepareStaticSet" && zone.BeginNs >= prepare->BeginNs
+					&& zone.EndNs <= prepare->EndNs;
+			});
+			REQUIRE(set != zones.end());
+			CHECK(countInside(*set, "GpuResourceCache::GetFoliageCells") == 1);
+			CHECK(countInside(*set, "GpuResourceCache::BuildFoliageCells") == 1);
+			// The record buffer's first creation is no growth.
+			CHECK(countInside(*prepare, "GpuResourceCache::GrowStaticRecords") == 0);
+			CHECK(setup.Cache().GetStats().StaticRecordGrowths == 0);
+			CHECK(countInside(*prepare, "SceneRenderer::ResetStaticKeys") == 0);
 			// The parent's Skinning pass and the child's, which deforms the strips it draws in its own Deform stage (Backlog §6, M52).
 			CHECK(countInside(*deform, "SkinningPass::Record") == 2);
 			const auto child = std::ranges::find_if(zones, [deform](const ProfileZone& zone)
@@ -530,14 +557,14 @@ namespace Engine {
 			CHECK(countInside(*deform, "Stage:Prepare") == 0); // the child's stages are no zones
 
 			// The counters that name the parts' work without wall time, the child render's included (it runs in the view's Deform
-			// stage): the first render prepares the static cell and its item (the child maps the cell, W67.2's shared preparation),
-			// writes its record (the child's acquisition finds it) and creates both strips' deformation entries, and the child its
-			// own; a steady render does none of it.
+			// stage): the first render prepares the static cell and the scatter's with their items (the child maps the cells,
+			// W67.2's shared preparation), writes their records (the child's acquisition finds them) and creates both strips'
+			// deformation entries, and the child its own; a steady render does none of it.
 			const RenderStats first = setup.Renderer().GetRenderStats();
-			CHECK(first.StaticCellsPrepared == 2);
-			CHECK(first.StaticItemsPrepared == 1);
+			CHECK(first.StaticCellsPrepared == 4);
+			CHECK(first.StaticItemsPrepared == 2);
 			CHECK(first.StaticCellsPending == 0);
-			CHECK(first.StaticRecordsWritten == 1);
+			CHECK(first.StaticRecordsWritten == 2);
 			CHECK(first.DeformEntriesCreated == 4);
 			snapshot.FrameIndex = 301;
 			setup.Submit(snapshot);
@@ -547,6 +574,45 @@ namespace Engine {
 			CHECK(steady.StaticItemsPrepared == 0);
 			CHECK(steady.StaticRecordsWritten == 0);
 			CHECK(steady.DeformEntriesCreated == 0);
+
+			// A cell of 140 items, each of a material of its own (two keys each, unfaded and fading), behind the camera; then the
+			// set without it, whose release leaves its keys unused; the next render starts the key tables afresh, the view's and
+			// the child's.
+			Ref<RenderStaticCell> many = CreateRef<RenderStaticCell>();
+			many->Version = 3;
+			for (uint64_t index = 0; index < 140; ++index)
+			{
+				const AssetHandle material(0x5c10000000001000 + index);
+				setup.Assets().Publish(material, CreateRef<MaterialData>());
+				many->Items.push_back(MeshDrawItem{ .World = glm::translate(glm::mat4(1.0f), glm::vec3(0.0f, 0.0f, 20.0f)), .Mesh = StripHandle, .Materials = { material }, .CastShadows = false, .Entity = UUID(1000 + index) });
+				many->PickTable.push_back(UUID(1000 + index));
+			}
+			Ref<RenderStaticSet> withMany = CreateRef<RenderStaticSet>(*statics);
+			withMany->Cells.push_back(many);
+			withMany->Version = 3;
+			uint64_t frameIndex = 302;
+			const auto renderZones = [&setup, &gpu, &snapshot, &frameIndex](const Ref<RenderStaticSet>& set)
+			{
+				snapshot.StaticSet = set;
+				snapshot.FrameIndex = frameIndex++;
+				const uint64_t start = Profiler::GetTimeNs();
+				setup.Submit(snapshot);
+				gpu.GetDevice().WaitForIdle();
+				return Profiler::CollectZones(start);
+			};
+			const auto countResets = [](const std::vector<ProfileZone>& rendered)
+			{
+				return std::ranges::count_if(rendered, [](const ProfileZone& zone)
+				{
+					return zone.ThreadIndex != Profiler::GpuThreadIndex && zone.Name == "SceneRenderer::ResetStaticKeys";
+				});
+			};
+			CHECK(countResets(renderZones(withMany)) == 0);
+			CHECK(countResets(renderZones(statics)) == 0);                     // the cell's release: its keys stay behind, unused
+			CHECK(countResets(renderZones(statics)) == 2);                     // the view's tables and the child's start afresh
+			CHECK(setup.Renderer().GetRenderStats().StaticCellsPrepared == 4); // each maps its two cells again
+			CHECK(setup.Renderer().GetRenderStats().StaticItemsPrepared == 0); // from the cache's preparations
+			CHECK(countResets(renderZones(statics)) == 0);
 		}
 
 		// The Deform stage deforms each deformed item one of whose draws survived culling once a render, whatever the passes

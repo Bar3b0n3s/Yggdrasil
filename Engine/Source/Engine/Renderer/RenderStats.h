@@ -191,9 +191,9 @@ namespace Engine {
 		// time: the static cells it prepared or mapped from the cache's shared preparations (StaticCellsPrepared, foliage cells
 		// included: cells it met for the first time or again after a mirror moved), the items whose shared preparation ran in
 		// it (StaticItemsPrepared: 0 when another renderer of the cache prepared them), the cells of its set the frame's
-		// preparation budget left unprepared
-		// (StaticCellsPending), the static records its acquisition wrote (StaticRecordsWritten: the new cells'; a grown buffer
-		// copies the held ones on the GPU) and the deformation entries whose buffers it created (DeformEntriesCreated).
+		// preparation budget left unprepared (StaticCellsPending), the static records its acquisition wrote
+		// (StaticRecordsWritten: the new cells'; a grown buffer copies the held ones on the GPU) and the deformation entries
+		// whose buffers it created (DeformEntriesCreated).
 		uint32_t StaticCellsPrepared = 0;
 		uint32_t StaticItemsPrepared = 0;
 		uint32_t StaticCellsPending = 0;

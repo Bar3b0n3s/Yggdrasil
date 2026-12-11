@@ -24,8 +24,10 @@
 #include <array>
 #include <bit>
 #include <cmath>
+#include <compare>
 #include <cstddef>
 #include <cstdint>
+#include <cstring>
 #include <format>
 #include <iterator>
 #include <map>
@@ -33,6 +35,7 @@
 #include <ranges>
 #include <set>
 #include <span>
+#include <tuple>
 #include <utility>
 #include <vector>
 
@@ -126,16 +129,11 @@ namespace Engine {
 		};
 
 		// M67 (decision 3C): what the items of a cell that share their mesh, item materials, mirroring, material parameters and
-		// shadow casting (the memo's key) share: whether the mesh's mirror draws, its levels' switch sizes, level 0 bounds, own
-		// CullDistance and default morphing, its submesh draws with their keys (indices into the cell's keys) and its casters,
-		// resolved once by the first such item. The rest of each item is its world matrix's work.
+		// shadow casting (the memo's key, StaticItemMemoKey) share: whether the mesh's mirror draws, its levels' switch sizes,
+		// level 0 bounds, own CullDistance and default morphing, its submesh draws with their keys (indices into the cell's keys)
+		// and its casters, resolved once by the first such item. The rest of each item is its world matrix's work.
 		struct StaticItemMemo
 		{
-			AssetHandle Mesh{};
-			std::vector<AssetHandle> Materials{};
-			MeshMaterialParameters Parameters{};
-			bool Mirrored = false;
-			bool CastShadows = true;
 			bool Drawable = false;
 			bool MorphsByDefault = false;
 			uint32_t LodCount = 0;
@@ -144,12 +142,37 @@ namespace Engine {
 			float MeshCullDistance = 0.0f;
 			std::vector<Detail::SceneRendererStaticDraw> Draws{};
 			std::vector<StaticItemMemoCaster> Casters{};
+		};
 
-			[[nodiscard]] bool Matches(const MeshDrawItem& item, bool mirrored) const
+		// M67 (decision 3C; the W67.2 review's finding 6): a memo's key, an item's mesh, mirroring, shadow casting, materials and
+		// the bytes of its whole MeshMaterialParameters (the casters' signature tails read the parameters' flag, dissolve, noise
+		// scale and texture-coordinate offset; their bytes, so -0.0 and +0.0 keep the signatures the per-item recipe hashes).
+		// Materials views the item's own, which its cell keeps for the preparation the key lives in (no copy an item).
+		struct StaticItemMemoKey
+		{
+			AssetHandle Mesh{};
+			bool Mirrored = false;
+			bool CastShadows = true;
+			std::array<std::byte, sizeof(MeshMaterialParameters)> Parameters{};
+			std::span<const AssetHandle> Materials{};
+
+			[[nodiscard]] bool operator<(const StaticItemMemoKey& other) const
 			{
-				return Mesh == item.Mesh && Mirrored == mirrored && CastShadows == item.CastShadows && Parameters == item.Parameters && Materials == item.Materials;
+				if (const auto order = std::tie(Mesh, Mirrored, CastShadows, Parameters) <=> std::tie(other.Mesh, other.Mirrored, other.CastShadows, other.Parameters);
+					order != 0)
+					return order < 0;
+				return std::ranges::lexicographical_compare(Materials, other.Materials);
 			}
 		};
+		// MeshMaterialParameters is fifteen floats without padding.
+		static_assert(sizeof(MeshMaterialParameters) == 15 * sizeof(float));
+
+		[[nodiscard]] static StaticItemMemoKey MakeStaticItemMemoKey(const MeshDrawItem& item, bool mirrored)
+		{
+			StaticItemMemoKey key{ .Mesh = item.Mesh, .Mirrored = mirrored, .CastShadows = item.CastShadows, .Parameters = {}, .Materials = item.Materials };
+			std::memcpy(key.Parameters.data(), &item.Parameters, sizeof(MeshMaterialParameters));
+			return key;
+		}
 
 	}
 
@@ -209,7 +232,11 @@ namespace Engine {
 		// The key tables start afresh once they hold more than twice the keys in use and the slack (cells prepared again with
 		// other keys leave theirs behind, unused), every cell mapped again with them (M67: from the cache's preparations).
 		if (StaticKeys.size() + StaticCasterKeys.size() > 2 * StaticKeysInUse + Utils::StaticKeySlack)
+		{
+			// M67 (decision 3B; the W67.2 review's finding 1): a reset, visible in a capture.
+			ENGINE_PROFILE_SCOPE("SceneRenderer::ResetStaticKeys");
 			ClearStaticKeys();
+		}
 
 		// The records first, before any mirror reference is held: their acquisition may trim (RetryAfterTrim).
 		Result<std::vector<uint32_t>> firsts = Cache->AcquireStaticRecords(*set, &frame.StaticRecordsWritten);
@@ -336,8 +363,9 @@ namespace Engine {
 			return found->second;
 		};
 		// M67 (decision 3C): the memo of the cell's items, one entry per distinct mesh, item materials, mirroring, parameters and
-		// shadow casting (a foliage cell holds one layer: one entry).
+		// shadow casting (a foliage cell holds one layer: one entry), in first-use order, found through its key.
 		std::vector<Utils::StaticItemMemo> memos;
+		std::map<Utils::StaticItemMemoKey, size_t> memoIndex;
 		std::vector<StaticCasterDraw> casterDraws;
 		const auto makeMemo = [&cache, &prepared, &meshesSeen, &materialsSeen, &internKey, &internCasterKey, &casterDraws](const MeshDrawItem& item,
 								  bool mirrored, Utils::StaticItemMemo& memo)
@@ -482,17 +510,10 @@ namespace Engine {
 				continue;
 			}
 			const bool mirrored = glm::determinant(glm::mat3(item.World)) < 0.0f;
-			auto memo = std::ranges::find_if(memos, [&item, mirrored](const Utils::StaticItemMemo& candidate)
-			{
-				return candidate.Matches(item, mirrored);
-			});
-			if (memo == memos.end())
-			{
-				Utils::StaticItemMemo made{ .Mesh = item.Mesh, .Materials = item.Materials, .Parameters = item.Parameters, .Mirrored = mirrored, .CastShadows = item.CastShadows };
-				makeMemo(item, mirrored, made);
-				memos.push_back(std::move(made));
-				memo = std::prev(memos.end());
-			}
+			const auto [found, first] = memoIndex.try_emplace(Utils::MakeStaticItemMemoKey(item, mirrored), memos.size());
+			if (first)
+				makeMemo(item, mirrored, memos.emplace_back());
+			const Utils::StaticItemMemo* memo = &memos[found->second];
 			if (!memo->Drawable)
 			{
 				prepared->Items.push_back(entry);

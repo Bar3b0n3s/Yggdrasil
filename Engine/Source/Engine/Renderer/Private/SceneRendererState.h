@@ -1190,9 +1190,9 @@ namespace Engine {
 		// cells that use it (one use per cell), which a cell mapped again refreshes; a key no mapped cell uses lets go of its
 		// mirrors' GPU objects (so a scene unload's collection and a trim release them), and the tables start afresh, every
 		// cell mapped again (M67: from the cache's preparations, prepared again only when the cache let go of them), without a
-		// static set or once they hold more than twice the keys in use (StaticKeysInUse, both tables') and 256 more; the
-		// per-view buckets of visible static records by key and the keys
-		// touched, and the shadow faces' (ShadowPass::PrepareStaticFaces), each empty between uses; the view's InstanceIndices
+		// static set or once they hold more than twice the keys in use (StaticKeysInUse, both tables') and 256 more (zoned
+		// SceneRenderer::ResetStaticKeys); the per-view buckets of visible static records by key and the keys touched, and the
+		// shadow faces' (ShadowPass::PrepareStaticFaces), each empty between uses; the view's InstanceIndices
 		// (written by RecordViewSetup) and its buffer (t22, grown to them, never shrunk; a device loss's release drops it);
 		// the picked image's static cells (AsyncPicker's StaticPickRange); and the entities whose static mesh morphs by its
 		// default weights, which this renderer reported once each (kept across a device loss, as the other once-per-renderer

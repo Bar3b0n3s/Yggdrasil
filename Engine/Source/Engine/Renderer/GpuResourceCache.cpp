@@ -1965,13 +1965,15 @@ namespace Engine {
 			added.emplace_back(index, firsts[index]);
 		}
 
-		// A buffer that cannot hold the mark grows aside and is written whole: the kept ranges at their places, and the new.
+		// A buffer that cannot hold the mark is made aside: the first one (or the first after a trim, a Clear or a loss), or a
+		// growth of the one that holds the kept ranges (M67, the W67.2 review's finding 8: only that is a growth, zoned and
+		// counted in StaticRecordGrowths).
 		nvrhi::BufferHandle buffer = StaticRecords;
 		uint32_t capacity = StaticCapacity;
-		const bool grows = end > StaticCapacity;
-		if (grows)
+		const bool replaces = end > StaticCapacity;
+		const bool grows = replaces && StaticRecords != nullptr;
+		const auto create = [this, end, &buffer, &capacity]() -> Status
 		{
-			ENGINE_PROFILE_SCOPE("GpuResourceCache::GrowStaticRecords");
 			const uint64_t grown = std::max({ uint64_t{ StaticRecordMinimumCapacity }, std::bit_ceil(uint64_t{ end }), uint64_t{ StaticCapacity } * 2 });
 			capacity = static_cast<uint32_t>(std::min<uint64_t>(grown, StaticPickIdBase));
 			nvrhi::BufferDesc desc;
@@ -1981,7 +1983,15 @@ namespace Engine {
 			desc.keepInitialState = true;
 			desc.debugName = "GpuResourceCache.StaticInstances";
 			ENGINE_TRY_ASSIGN(buffer, Device->CreateBuffer(desc));
+			return {};
+		};
+		if (grows)
+		{
+			ENGINE_PROFILE_SCOPE("GpuResourceCache::GrowStaticRecords");
+			ENGINE_TRY(create());
 		}
+		else if (replaces)
+			ENGINE_TRY(create());
 		// M67 (Docs/Decisions/0090-m67-island-frames-and-release.md decision 3G): a grown buffer takes the held ranges from the
 		// old one by a GPU copy of its records below the mark, recorded before the new ranges' writes, instead of their records
 		// written again from the CPU.
@@ -1989,7 +1999,7 @@ namespace Engine {
 		for (const auto& [index, first] : added)
 			written.emplace_back(first, set.Cells[index].get());
 		std::ranges::sort(written);
-		const bool copies = grows && StaticRecords != nullptr && StaticEnd > 0;
+		const bool copies = grows && StaticEnd > 0;
 		if (!written.empty() || copies)
 		{
 			// Each run of adjacent ranges is one write.

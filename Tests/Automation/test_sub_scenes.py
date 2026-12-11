@@ -398,8 +398,7 @@ class SubSceneTests(AutomationTestCase):
         # M67 (ADR 0090 decision 3A; the W67.1 review's finding 2): a rendering editor opened on the start world (built
         # in an editor without a renderer, whose views never drew the island, so its material is unloaded) plays it; its
         # game view draws the start island's static Pier, whose preparation mirrors ROCK_MATERIAL, which the island
-        # streamed.
-        # play.stop's end releases the material, and the same safe point frees its mirror
+        # streamed. play.stop's end releases the material (Unloaded again), and the same safe point frees its mirror
         # (subSceneStreaming.releasedMirrors, the editor's count since it started, rises) though no session is left to
         # release anything. On W67.1's commit without the safe point's TakeSessionEndReleases the count stayed at 0.
         if not self.require_gpu():
@@ -418,6 +417,7 @@ class SubSceneTests(AutomationTestCase):
             mirrors = client.call("stats.get")["subSceneStreaming"]["releasedMirrors"]
         finally:
             client.call("play.stop")
+        self.assertEqual(self.rock_state(client), "Unloaded", "the session's end released it")
         freed = self.wait_for_stats(client, lambda result: result["subSceneStreaming"]["releasedMirrors"] > mirrors,
                                     "the released material's mirror freed")
         self.assertGreater(freed["subSceneStreaming"]["releasedMirrors"], mirrors)

@@ -39,7 +39,7 @@ namespace Engine {
 
 	namespace Detail {
 
-		// M67: a static cell's renderer-independent preparation (Renderer/Private/SceneRendererState.h).
+		// M67: a static cell's renderer-independent preparation (Renderer/SceneRendererStaticCell.h).
 		struct SceneRendererStaticCell;
 
 	}
@@ -280,7 +280,8 @@ namespace Engine {
 		size_t LateUploads = 0;
 		// M67 (Docs/Decisions/0090-m67-island-frames-and-release.md decisions 3B and 3D; ADR 0088's ledger: after LateUploads):
 		// the live shared prepared static cells (the renderer-independent preparation the renderers of this cache share), and
-		// the static record buffer's growths since construction.
+		// the static record buffer's growths since construction (a larger buffer replacing one that held records; its first
+		// creation, and its creation again after a TrimUnused, Clear or device loss, are none).
 		size_t SharedStaticCellCount = 0;
 		size_t StaticRecordGrowths = 0;
 	};
@@ -401,14 +402,15 @@ namespace Engine {
 		// as the mirrors' uploads are) and returns each cell's first record, in the set's order; a range kept from an earlier
 		// call stays where it is. The buffer grows geometrically (at least StaticRecordMinimumCapacity records), a grown one
 		// taking every held range's records at its place from the old one (M67, decision 3G: a GPU copy recorded before the
-		// new ranges' writes, StaticRecordGrowths), and never shrinks but through TrimUnused, Clear and
-		// ReleaseGpuObjects, which drop it with every range (the next call writes the ranges it needs again; a renderer that
-		// recorded with the old buffer holds it until its command list completes). The creation and the writes go through
-		// RetryAfterTrim (Graphics/GpuOutOfMemory.h), whose trim is this cache's TrimUnused among others: called by a render's
-		// Prepare stage, before it holds a mirror reference. Errors: OutOfMemory after the trim and retry (Gpu on a lost
-		// device), with every range as it was; InvalidArgument when the set holds more records than a static pick id can
-		// number (2^31). M67 (Docs/Decisions/0090-m67-island-frames-and-release.md decision 3B): with `written`, the records the
-		// call wrote from the CPU (the new ranges'; a growth copies the held ones on the GPU; 0 for a steady set or a failure).
+		// new ranges' writes; a growth, StaticRecordGrowths, zoned GpuResourceCache::GrowStaticRecords), and never shrinks but
+		// through TrimUnused, Clear and ReleaseGpuObjects, which drop it with every range (the next call writes the ranges it
+		// needs again; a renderer that recorded with the old buffer holds it until its command list completes). The creation
+		// and the writes go through RetryAfterTrim (Graphics/GpuOutOfMemory.h), whose trim is this cache's TrimUnused among
+		// others: called by a render's Prepare stage, before it holds a mirror reference. Errors: OutOfMemory after the trim
+		// and retry (Gpu on a lost device), with every range as it was; InvalidArgument when the set holds more records than a
+		// static pick id can number (2^31). M67 (Docs/Decisions/0090-m67-island-frames-and-release.md decision 3B): with
+		// `written`, the records the call wrote from the CPU (the new ranges'; a growth copies the held ones on the GPU; 0 for
+		// a steady set or a failure).
 		[[nodiscard]] Result<std::vector<uint32_t>> AcquireStaticRecords(const RenderStaticSet& set, uint32_t* written = nullptr);
 		// M43: the static record buffer AcquireStaticRecords' last success left, null before it and after a TrimUnused, Clear
 		// or ReleaseGpuObjects.

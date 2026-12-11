@@ -18,6 +18,7 @@
 #include "Engine/Asset/TextureCompression.h"
 #include "Engine/Asset/TextureData.h"
 #include "Engine/AssetPipeline/EditorAssetManager.h"
+#include "Engine/Core/Profiler.h"
 #include "Engine/Core/RingBufferSink.h"
 #include "Engine/Graphics/GpuResourceTracker.h"
 #include "Engine/Graphics/GraphicsDevice.h"
@@ -57,6 +58,7 @@
 #include <optional>
 #include <span>
 #include <string>
+#include <string_view>
 #include <vector>
 
 namespace Engine {
@@ -2273,7 +2275,8 @@ namespace Engine {
 
 		// M67 (Docs/Decisions/0090-m67-island-frames-and-release.md decision 3G): a grown static record buffer takes every held
 		// range's records from the old one by a GPU copy, each at its place, byte for byte, and the acquisition writes only the
-		// new range's records from the CPU; the growth counts in StaticRecordGrowths.
+		// new range's records from the CPU; the growth counts in StaticRecordGrowths and is zoned GrowStaticRecords inside
+		// AcquireStaticRecords, and the buffer's first creation is neither (the W67.2 review's finding 8).
 		TEST_CASE("GpuResourceCache: a grown static record buffer holds every held range's records" * doctest::test_suite(Test::GpuSuite))
 		{
 			Test::HeadlessGpuFixture gpu;
@@ -2286,12 +2289,28 @@ namespace Engine {
 				RenderStaticSet set;
 				for (uint64_t index = 0; index < 5; ++index)
 					set.Cells.push_back(MakeStaticCubeCell(glm::vec3(40.0f * static_cast<float>(index), 0.0f, 0.0f), 10 * (index + 1), 30, version));
+				// The grow zones inside the AcquireStaticRecords zones of the zones since `since`.
+				const auto countGrowths = [](uint64_t since)
+				{
+					const std::vector<ProfileZone> zones = Profiler::CollectZones(since);
+					return std::ranges::count_if(zones, [&zones](const ProfileZone& zone)
+					{
+						return zone.Name == "GpuResourceCache::GrowStaticRecords" && std::ranges::any_of(zones, [&zone](const ProfileZone& outer)
+						{
+							return outer.Name == "GpuResourceCache::AcquireStaticRecords" && outer.ThreadIndex == zone.ThreadIndex && outer.BeginNs <= zone.BeginNs
+								&& zone.EndNs <= outer.EndNs;
+						});
+					});
+				};
 				uint32_t written = 0;
+				REQUIRE(Profiler::IsInitialized());
+				const uint64_t created = Profiler::GetTimeNs();
 				const Result<std::vector<uint32_t>> firsts = cache.AcquireStaticRecords(set, &written);
 				REQUIRE_MESSAGE(firsts.has_value(), firsts.error().ToString());
 				CHECK(written == 150);
 				CHECK(cache.GetStats().StaticRecordCapacity == GpuResourceCache::StaticRecordMinimumCapacity);
-				const size_t growths = cache.GetStats().StaticRecordGrowths; // the buffer's creation counts as one
+				CHECK(cache.GetStats().StaticRecordGrowths == 0); // a creation, no growth
+				CHECK(countGrowths(created) == 0);
 				const auto read = [&device, &cache](uint32_t records)
 				{
 					nvrhi::IBuffer* buffer = cache.GetStaticRecordBuffer();
@@ -2304,13 +2323,15 @@ namespace Engine {
 
 				// A cell of 200 more records passes the capacity: the buffer grows, the held ranges keep their places.
 				set.Cells.push_back(MakeStaticCubeCell(glm::vec3(0.0f, 0.0f, 40.0f), 900, 200, version));
+				const uint64_t growing = Profiler::GetTimeNs();
 				const Result<std::vector<uint32_t>> grown = cache.AcquireStaticRecords(set, &written);
 				REQUIRE_MESSAGE(grown.has_value(), grown.error().ToString());
 				CHECK(std::vector<uint32_t>(grown->begin(), grown->end() - 1) == *firsts);
 				CHECK(grown->back() == 150);
 				CHECK(written == 200);
 				CHECK(cache.GetStats().StaticRecordCapacity == 2 * GpuResourceCache::StaticRecordMinimumCapacity);
-				CHECK(cache.GetStats().StaticRecordGrowths == growths + 1);
+				CHECK(cache.GetStats().StaticRecordGrowths == 1);
+				CHECK(countGrowths(growing) == 1);
 				const std::vector<std::byte> after = read(350);
 				CHECK(std::memcmp(after.data(), before.data(), before.size()) == 0);
 				// The new range's records are its items', their pick ids their places.
@@ -2326,6 +2347,36 @@ namespace Engine {
 				CHECK(wrong == 0);
 			}
 			device.RunGarbageCollection();
+		}
+
+		// M67 (Docs/Decisions/0090-m67-island-frames-and-release.md decision 3B; the W67.2 review's finding 3): the cache's calls
+		// in a host's frame, outside every render, each name their work in a zone of their own.
+		TEST_CASE("GpuResourceCache: a host's prefetched uploads and collections are zones of their own" * doctest::test_suite(Test::GpuSuite))
+		{
+			Test::HeadlessGpuFixture gpu;
+			ENGINE_REQUIRE_GPU(gpu);
+			REQUIRE(Profiler::IsInitialized());
+			{
+				Test::InMemoryAssetManager assets;
+				GpuResourceCache cache(gpu.GetDevice(), assets);
+				for (const std::string_view name : { "GpuResourceCache::UploadPrefetched", "GpuResourceCache::CollectStale", "GpuResourceCache::CollectReleased" })
+				{
+					INFO(name);
+					const uint64_t since = Profiler::GetTimeNs();
+					if (name == "GpuResourceCache::UploadPrefetched")
+						CHECK(cache.UploadPrefetched() == 0); // nothing queued
+					else if (name == "GpuResourceCache::CollectStale")
+						cache.CollectStale();
+					else
+						CHECK(cache.CollectReleased() == 0);
+					const std::vector<ProfileZone> zones = Profiler::CollectZones(since);
+					CHECK(std::ranges::count_if(zones, [name](const ProfileZone& zone)
+					{
+						return zone.ThreadIndex != Profiler::GpuThreadIndex && zone.Name == name;
+					}) == 1);
+				}
+			}
+			gpu.GetDevice().RunGarbageCollection();
 		}
 
 		// M67 (Docs/Decisions/0090-m67-island-frames-and-release.md decision 3D; §8.14's third place): the cells' shared

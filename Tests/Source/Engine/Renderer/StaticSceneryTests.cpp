@@ -1380,8 +1380,11 @@ namespace Engine {
 		}
 
 		// Checks `cell`'s preparation with its memo against its items' preparations one by one (each a cell of its own): every
-		// item as CheckItemPreparation, the boxes as the union of the items', and the counts, materials and default morphs as their
-		// sums, first uses and concatenation. Returns how many of its items repeat an earlier item's memo key.
+		// item as CheckItemPreparation; the boxes, the level spheres' centres and the largest CullDistance as the union of the
+		// items'; the counts as their sums; the materials, the meshes and material generations it depends on (handles, versions
+		// and buffers), in first use; the default morphs as their concatenation; its entities with their items' indices; and its
+		// first non-finite item. Returns how many of its items repeat an earlier item's memo key (mesh, mirroring, shadow casting,
+		// materials and the parameters' bytes).
 		size_t CheckCellPreparation(GpuResourceCache& cache, const Ref<const RenderStaticCell>& cell)
 		{
 			const Ref<const Detail::SceneRendererStaticCell> whole = Detail::PrepareStaticCell(cache, cell);
@@ -1394,6 +1397,24 @@ namespace Engine {
 			uint32_t submeshes = 0;
 			std::vector<AssetHandle> materials;
 			std::vector<std::pair<UUID, AssetHandle>> morphs;
+			std::vector<Detail::SceneRendererStaticAsset> meshes;
+			std::vector<Detail::SceneRendererStaticAsset> generations;
+			std::vector<std::pair<UUID, uint32_t>> entities;
+			std::optional<UUID> nonFinite;
+			Aabb centres;
+			float maxCullDistance = 0.0f;
+			uint32_t distanceItems = 0;
+			const auto unite = [](std::vector<Detail::SceneRendererStaticAsset>& into, const std::vector<Detail::SceneRendererStaticAsset>& assets)
+			{
+				for (const Detail::SceneRendererStaticAsset& asset : assets)
+				{
+					if (std::ranges::none_of(into, [&asset](const Detail::SceneRendererStaticAsset& known)
+					{
+						return known.Handle == asset.Handle;
+					}))
+						into.push_back(asset);
+				}
+			};
 			size_t repeats = 0;
 			for (uint32_t index = 0; index < cell->Items.size(); ++index)
 			{
@@ -1402,8 +1423,8 @@ namespace Engine {
 				for (uint32_t earlier = 0; earlier < index && item.Mesh.IsValid() && IsFinite(item.World); ++earlier)
 				{
 					const MeshDrawItem& other = cell->Items[earlier];
-					if (other.Mesh == item.Mesh && other.Materials == item.Materials && other.Parameters == item.Parameters && other.CastShadows == item.CastShadows
-						&& (glm::determinant(glm::mat3(other.World)) < 0.0f) == mirrored)
+					if (other.Mesh == item.Mesh && other.Materials == item.Materials && std::memcmp(&other.Parameters, &item.Parameters, sizeof(MeshMaterialParameters)) == 0
+						&& other.CastShadows == item.CastShadows && (glm::determinant(glm::mat3(other.World)) < 0.0f) == mirrored)
 					{
 						++repeats;
 						break;
@@ -1426,7 +1447,17 @@ namespace Engine {
 						materials.push_back(material);
 				}
 				morphs.insert(morphs.end(), single->DefaultMorphs.begin(), single->DefaultMorphs.end());
+				unite(meshes, single->Meshes);
+				unite(generations, single->MaterialGenerations);
+				REQUIRE(single->Entities.size() == 1);
+				entities.emplace_back(single->Entities[0].first, index);
+				if (!nonFinite.has_value())
+					nonFinite = single->NonFinite;
+				centres.Extend(single->Centres);
+				maxCullDistance = std::max(maxCullDistance, single->MaxCullDistance);
+				distanceItems += single->DistanceItems;
 			}
+			std::ranges::sort(entities);
 			CHECK(whole->Box == box);
 			CHECK(whole->CasterBox == casterBox);
 			CHECK(whole->Unbounded == unbounded);
@@ -1435,6 +1466,24 @@ namespace Engine {
 			CHECK(whole->SubmeshCount == submeshes);
 			CHECK(whole->Materials == materials);
 			CHECK(whole->DefaultMorphs == morphs);
+			const auto sameAssets = [](const std::vector<Detail::SceneRendererStaticAsset>& a, const std::vector<Detail::SceneRendererStaticAsset>& b)
+			{
+				REQUIRE(a.size() == b.size());
+				for (size_t index = 0; index < a.size(); ++index)
+				{
+					CAPTURE(index);
+					CHECK(a[index].Handle == b[index].Handle);
+					CHECK(a[index].Version == b[index].Version);
+					CHECK(a[index].Vertices == b[index].Vertices);
+				}
+			};
+			sameAssets(whole->Meshes, meshes);
+			sameAssets(whole->MaterialGenerations, generations);
+			CHECK(whole->Entities == entities);
+			CHECK(whole->NonFinite == nonFinite);
+			CHECK(whole->Centres == centres);
+			CHECK(whole->MaxCullDistance == maxCullDistance);
+			CHECK(whole->DistanceItems == distanceItems);
 			return repeats;
 		}
 
@@ -1446,8 +1495,10 @@ namespace Engine {
 		// materials, mirroring, parameters and shadow casting resolve them once (the per-cell memo), and the cell's preparation
 		// equals its items' preparations one by one: the same keys by content, draws, casters with their boxes and M29
 		// signatures at every level, and boxes. A static cell of mixed meshes and materials, mirrored, dissolving, Mask
-		// parameters, Blend, non-casting, default-morphing, a null mesh and a non-finite item, each but the last two repeated;
-		// and the foliage cells of a scatter of windy level-of-detail quads and cubes.
+		// parameters, Blend, non-casting, default-morphing, a null mesh and a non-finite item, each but the last two repeated,
+		// with twins that differ from an earlier item in one field of the memo's key only (its materials, its mesh, its
+		// parameters, its texture-coordinate offset, its mirroring, its shadow casting), so a key without that field merges
+		// them; and the foliage cells of a scatter of windy level-of-detail quads and cubes.
 		TEST_CASE("StaticScenery: a cell prepared from its per-cell memo equals the per-item preparation" * doctest::test_suite(Test::GpuSuite))
 		{
 			Test::HeadlessGpuFixture gpu;
@@ -1481,12 +1532,19 @@ namespace Engine {
 					add(MakeItem(Place(glm::vec3(x + 3.0f, 0.0f, -10.0f)), PlainMeshHandle, GreyMaterialHandle, entity + 7, false));
 					add(MakeItem(Place(glm::vec3(x + 3.5f, 0.0f, -11.0f)), MorphedMeshHandle, GreenMaterialHandle, entity + 8));
 					add(MakeItem(Place(glm::vec3(x, 1.0f, -4.0f)), LodQuadHandle, WindMaterialHandle, entity + 9));
+					// The twins: of the second (Cube, Red), the materials only, which is also the dissolving one's parameters only;
+					// its mesh only; and the Mask sphere's texture-coordinate offset only.
+					add(MakeItem(Place(glm::vec3(x + 0.5f, 1.0f, -5.0f)), BuiltinAssetHandles::CubeMesh, GreyMaterialHandle, entity + 10));
+					add(MakeItem(Place(glm::vec3(x + 1.0f, 1.0f, -6.0f)), PlainMeshHandle, RedMaterialHandle, entity + 11));
+					MeshDrawItem shifted = MakeItem(Place(glm::vec3(x + 2.0f, 1.0f, -8.0f)), BuiltinAssetHandles::SphereMesh, MaskMaterialHandle, entity + 12);
+					shifted.Parameters.UVOffset = glm::vec2(0.5f, 0.25f);
+					add(shifted);
 				}
 				add(MakeItem(Place(glm::vec3(1.0f, 2.0f, -5.0f)), AssetHandle(), GreyMaterialHandle, 901));
 				glm::mat4 broken = Place(glm::vec3(1.0f, 2.0f, -6.0f));
 				broken[3].x = std::numeric_limits<float>::quiet_NaN();
 				add(MakeItem(broken, PlainMeshHandle, GreyMaterialHandle, 902));
-				CHECK(CheckCellPreparation(fixture.Cache(), mixed) == 9);
+				CHECK(CheckCellPreparation(fixture.Cache(), mixed) == 12);
 
 				const std::vector<Ref<const RenderStaticCell>>* scatter = fixture.Cache().GetFoliageCells(MakeMemoScatter(fixture));
 				REQUIRE(scatter != nullptr);
