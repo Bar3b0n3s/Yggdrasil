@@ -66,11 +66,19 @@ namespace Engine {
 		// (|p(x - 1) - 2 p(x) + p(x + 1)| and the same along y) that falls on the two pixels about each froxel centre, the froxels
 		// `tile` pixels square: about 2 / tile where the volume's light varies smoothly, more where it kinks or steps at the
 		// froxels' centres (0.13.0's one trilinear tap of one sample: 0.40 to 0.43 at 8 pixels, 0.65 to 0.69 at 4, against 0.24 and
-		// 0.50 with the B-spline and the warm-up's mean).
-		[[nodiscard]] double GetFroxelCentreShare(const Image& image, uint32_t bottom, uint32_t tile)
+		// 0.50 with the B-spline and the warm-up's mean); and the count of those edge pixels, so a tile without the edges it
+		// measures (its share 0) is told apart from a smooth one.
+		struct FroxelCentreShare
+		{
+			double Share = 0.0;
+			uint32_t EdgePixels = 0;
+		};
+
+		[[nodiscard]] FroxelCentreShare GetFroxelCentreShare(const Image& image, uint32_t bottom, uint32_t tile)
 		{
 			double centre = 0.0;
 			double total = 0.0;
+			uint32_t edges = 0;
 			for (uint32_t y = 1; y < bottom; ++y)
 			{
 				for (uint32_t x = 1; x + 1 < image.Width; ++x)
@@ -82,6 +90,7 @@ namespace Engine {
 					const int below = GetPixelSum(image, x, y + 1);
 					if (std::abs(right - left) + std::abs(below - above) < 30)
 						continue;
+					++edges;
 					const double across = std::abs(left - 2 * here + right);
 					const double along = std::abs(above - 2 * here + below);
 					total += across + along;
@@ -90,7 +99,7 @@ namespace Engine {
 					centre += (centreColumn ? across : 0.0) + (centreRow ? along : 0.0);
 				}
 			}
-			return total > 0.0 ? centre / total : 0.0;
+			return FroxelCentreShare{ .Share = total > 0.0 ? centre / total : 0.0, .EdgePixels = edges };
 		}
 
 		// The scene `name` rendered with its VolumetricFog at `quality` (as authored when empty), or without it.
@@ -153,8 +162,11 @@ namespace Engine {
 		// M66 (decision 3G): the hard cone and the side-on beam at High and at Ultra; a second capture repeats the first
 		// exactly; above the ground (the rows more than 50 pixels over the narrow lamp's) the froxel centres take less than 0.32
 		// of the hard cone's edges' second differences at High's 8-pixel froxels and less than 0.58 at Ultra's 4-pixel ones
-		// (GetFroxelCentreShare); and the side-on beam's row, from 12 pixels past its lamp for 120 pixels, stays within 15 % (and
-		// 4 levels of each channel) of its own 9-pixel mean (0.13.0's alternating froxels miss it by 1.7 to 5 times that).
+		// (GetFroxelCentreShare), over at least 2,000 edge pixels a tile (about 5,400 with the cone, none without it); and the
+		// side-on beam's row, from 12 pixels past its lamp for 120 pixels, stays within 15 % (and 4 levels of each channel) of
+		// its own 9-pixel mean (0.13.0's alternating froxels miss it by 1.7 to 5 times that), each mean at least 60 levels of
+		// r + g + b (107 to 229 with the beam, 17 to 34 on the dark rows beside it). The W66.3 review's finding 1: so neither
+		// check passes on a tile that lacks what it measures.
 		TEST_CASE("Golden: VolumetricHardCone")
 		{
 			Test::HeadlessGpuFixture gpu;
@@ -215,16 +227,21 @@ namespace Engine {
 					const int here = GetPixelSum(image, x, row);
 					CAPTURE(x);
 					INFO("the beam's row " << row << ": " << here << " against its 9-pixel mean " << mean);
+					CHECK(mean >= 60.0);
 					CHECK(std::abs(here - mean) <= 0.15 * mean + 12.0);
 				}
 			};
 			const auto bottom = static_cast<uint32_t>(std::lround(lamp->y)) - 50;
 			REQUIRE(bottom > 150);
-			const double highShare = GetFroxelCentreShare(high, bottom, 8);
-			const double ultraShare = GetFroxelCentreShare(ultra, bottom, 4);
-			INFO("the froxel centres' share of the edges' second differences: High " << highShare << ", Ultra " << ultraShare);
-			CHECK(highShare < 0.32);
-			CHECK(ultraShare < 0.58);
+			const FroxelCentreShare highShare = GetFroxelCentreShare(high, bottom, 8);
+			const FroxelCentreShare ultraShare = GetFroxelCentreShare(ultra, bottom, 4);
+			INFO("the froxel centres' share of the edges' second differences: High " << highShare.Share << " over " << highShare.EdgePixels
+																					 << " edge pixels, Ultra " << ultraShare.Share << " over "
+																					 << ultraShare.EdgePixels);
+			CHECK(highShare.EdgePixels >= 2000);
+			CHECK(ultraShare.EdgePixels >= 2000);
+			CHECK(highShare.Share < 0.32);
+			CHECK(ultraShare.Share < 0.58);
 			checkBeam(high);
 			checkBeam(ultra);
 			const std::array<Image, 2> tiles = { high, ultra };
