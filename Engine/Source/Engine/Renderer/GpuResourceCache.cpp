@@ -1232,6 +1232,8 @@ namespace Engine {
 		// M67 (Docs/Decisions/0090-m67-island-frames-and-release.md decision 3B): the static record buffer's growths since
 		// construction (GpuResourceCacheStats::StaticRecordGrowths).
 		uint64_t StaticRecordGrowths = 0;
+		// M67 (decision 3E): the frame's static preparation budget (BeginStaticPreparationFrame), empty until a host sets one.
+		std::optional<uint32_t> StaticPreparationBudget{};
 		// M59 (Docs/Decisions/0080-m59-decals-and-trails.md decision 3F): the decal texture arrays (null until the first
 		// GetDecalLayer), their capacity in layers, and each held layer's material, its mirror's Generation and whether a
 		// GetDecalLayer asked for it since the previous CollectStale, by layer.
@@ -1866,6 +1868,22 @@ namespace Engine {
 		state.Prefetch.insert(state.Prefetch.begin(), waiting.begin(), waiting.end());
 		state.PrefetchUploadedBytes += uploaded;
 		return uploaded;
+	}
+
+	void GpuResourceCache::BeginStaticPreparationFrame(uint32_t items)
+	{
+		m_State->StaticPreparationBudget = items;
+	}
+
+	std::optional<uint32_t> GpuResourceCache::GetStaticPreparationBudget() const
+	{
+		return m_State->StaticPreparationBudget;
+	}
+
+	void GpuResourceCache::SpendStaticPreparationBudget(uint32_t items)
+	{
+		if (std::optional<uint32_t>& budget = m_State->StaticPreparationBudget; budget.has_value())
+			*budget -= std::min(*budget, items);
 	}
 
 	GpuResourceCacheStats GpuResourceCache::GetStats() const

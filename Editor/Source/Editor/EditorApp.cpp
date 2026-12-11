@@ -1459,6 +1459,9 @@ namespace Engine {
 				m_Rendering->Cache->QueuePrefetch(session->TakeStreamingPrefetch());
 		}
 		static_cast<void>(m_Rendering->Cache->UploadPrefetched());
+		// M67 (Docs/Decisions/0090-m67-island-frames-and-release.md decision 3E): the frame's static preparation budget, which
+		// the views and their texture views' children share.
+		m_Rendering->Cache->BeginStaticPreparationFrame();
 		// The frame's edit scene was published at its safe point; nothing between it and this GPU work commits edits. M26
 		// (Docs/Decisions/0037-m26-contract.md decision 10; the milestone review): the fresh UI frame editor.screenshot asks for
 		// (RequestFreshUiFrame) is a capture of the editor UI, so its views render the capture's warm-up from a reset history.

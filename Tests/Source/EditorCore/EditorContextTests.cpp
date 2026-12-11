@@ -13,6 +13,7 @@
 #include "Engine/Core/Hash.h"
 #include "Engine/Core/Json/JsonReader.h"
 #include "Engine/Core/Log.h"
+#include "Engine/Core/Profiler.h"
 #include "Engine/Core/VirtualFileSystem.h"
 #include "Engine/Scene/Components/MeshRendererComponent.h"
 #include "Engine/Scene/Entity.h"
@@ -30,6 +31,7 @@
 
 #include <nlohmann/json.hpp>
 
+#include <algorithm>
 #include <filesystem>
 #include <format>
 #include <optional>
@@ -798,6 +800,31 @@ namespace Engine {
 			REQUIRE(dryRun.has_value());
 			CHECK(editor.IsSceneDirty());
 			CHECK_FALSE(editor.GetHistory().CanUndo());
+		}
+
+		// M67 (Docs/Decisions/0090-m67-island-frames-and-release.md, the W67.3 record): the editor's frame update captures the
+		// script configuration (the project's .luaurc files) every 0.5 s on the main thread, a zone of its own, so a capture
+		// names its share of a long frame.
+		TEST_CASE("EditorContext: the frame update's script configuration check is a zone of its own")
+		{
+			REQUIRE(Profiler::IsInitialized());
+			Test::EditorTestFixture fixture("ScriptConfigurationZone");
+			fixture.CreateAndOpenProject();
+			EditorContext& editor = fixture.GetEditor();
+			const uint64_t since = Profiler::GetTimeNs();
+			editor.Update(0.0);
+			const std::vector<ProfileZone> zones = Profiler::CollectZones(since);
+			CHECK(std::ranges::count_if(zones, [](const ProfileZone& zone)
+			{
+				return zone.Name == "EditorContext::RefreshScriptServices";
+			}) == 1);
+			// The next check waits its 0.5 s.
+			const uint64_t later = Profiler::GetTimeNs();
+			editor.Update(0.25);
+			CHECK(std::ranges::none_of(Profiler::CollectZones(later), [](const ProfileZone& zone)
+			{
+				return zone.Name == "EditorContext::RefreshScriptServices";
+			}));
 		}
 
 		TEST_CASE("HotReload: a changed open scene raises SceneChangedOnDisk and is not reloaded")

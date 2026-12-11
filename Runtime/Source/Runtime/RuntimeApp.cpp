@@ -1574,6 +1574,9 @@ namespace Engine {
 		// place: between recordings, holding no mirror reference).
 		state.GpuCache->QueuePrefetch(session->TakeStreamingPrefetch());
 		static_cast<void>(state.GpuCache->UploadPrefetched());
+		// M67 (Docs/Decisions/0090-m67-island-frames-and-release.md decision 3E): the frame's static preparation budget, which
+		// the game view and its texture views' children share.
+		state.GpuCache->BeginStaticPreparationFrame();
 
 		// The session's last snapshot (its frame phase extracted it at the view size), rendered at the frame's size. A render
 		// error names a draw it skipped (a non-finite matrix); the rest of the view rendered and is shown.

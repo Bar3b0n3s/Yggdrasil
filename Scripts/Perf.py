@@ -156,8 +156,11 @@ zones is not measured, a warning) and prints, for its activations and its unload
 frame holding the SubScenes::Place or SubScenes::Unload zone and the next four, the game's minimap interval; a window
 whose first frame holds no texture view render is dropped, a warning) with that frame's Stage:* zones and the Prepare
 and Deform stages' parts, the view's apart from its texture view's child's, and the windows whose static record buffer
-grew or whose key tables started afresh (no metric yet: W67.3 adds subScenes/SwapFrames/cpuMs and
-subScenes/UnloadFrames/cpuMs).
+grew or whose key tables started afresh; and the swap world's two metrics:
+  - subScenes/SwapFrames/cpuMs (budget 33.0 ms, S06's frame goal): its activation windows' largest frame
+    (FrameLoop::RunFrame), the median over the windows;
+  - subScenes/UnloadFrames/cpuMs (budget 33.0 ms): the same over its unload windows;
+captured only when the capture holds at least SWAP_CYCLES windows of each.
 Then (M49, Docs/Decisions/0068-m49-scatter.md decision 3K and its W49.3 record; the "foliage" part) another
 --headless-game-view editor at 1920 x 1080 generates Assets/Perf/Landfall26k.scene: a 1 km terrain whose Foliage
 foliage.edit fills with 19,881 grass cones without shadows fading out before 140 m, 2,025 of LodTree.gltf's trees with
@@ -614,6 +617,9 @@ SWAP_CHILD_ZONE = "SceneRenderer::TextureView"
 SWAP_GROW_ZONE = "GpuResourceCache::GrowStaticRecords"
 SWAP_RESET_ZONE = "SceneRenderer::ResetStaticKeys"
 SWAP_LONGEST_ZONES = 10  # the zones of the largest window's frame printed, longest first
+# M67 (decision 3I): the swap world's activation and unload windows' largest frame, the median over its windows.
+SWAP_FRAMES_METRIC = "subScenes/SwapFrames/cpuMs"
+UNLOAD_FRAMES_METRIC = "subScenes/UnloadFrames/cpuMs"
 SWAP_ZONES = ("SceneRenderer::PrepareStaticSet", "SceneRenderer::ResetStaticKeys", "GpuResourceCache::GetFoliageCells",
               "GpuResourceCache::BuildFoliageCells", "GpuResourceCache::AcquireStaticRecords", SWAP_GROW_ZONE,
               "SceneRenderer::PrepareStaticCells", "SceneRenderer::ReleaseStaticCells", "SceneRenderer::PrepareDraws",
@@ -2763,11 +2769,15 @@ class Capture:
                     self.warnings.append(f"the {name} world: the capture held {len(windows)} {label} windows, fewer "
                                          f"than {SWAP_CYCLES}; not measured")
                     continue
-                frame = perf.summarize(f"{name} {label}", "ms", [window["frameMs"] for window in windows])
+                metric = {("swap", "activation"): SWAP_FRAMES_METRIC, ("swap", "unload"): UNLOAD_FRAMES_METRIC}.get(
+                    (name, label), f"{name} {label}")
+                frame = perf.summarize(metric, "ms", [window["frameMs"] for window in windows])
+                if name == "swap":
+                    self.metrics.append(frame)
                 grown = sum(1 for window in windows if window["growths"] > 0.0)
                 reset = sum(1 for window in windows if window["resets"] > 0.0)
                 largest = max(window["frameMs"] for window in windows)
-                self.console.print(f"  the {name} world's {label} windows: the largest frame median "
+                self.console.print(f"  the {name} world's {label} windows ({metric}): the largest frame median "
                                    f"{frame.median:.3f} ms, largest {largest:.3f} ms over {len(windows)} windows "
                                    f"({dropped} dropped; {grown} with a record buffer growth, {reset} with a key-table "
                                    f"reset; the largest frame's place in its window "

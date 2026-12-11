@@ -81,7 +81,13 @@
 // Rendering is deterministic for a snapshot on a given device (§8.3), which the golden images rely on. M26's temporal effects
 // keep a per-view state (auto-exposure's adapted exposure, TAA's history), which a snapshot whose history was reset
 // (CameraData::PreviousViewProjection empty: every capture's first warm-up render, Docs/Decisions/0037-m26-contract.md
-// decision 10) starts afresh, so a capture's image never depends on the renders before it.
+// decision 10) starts afresh, so a capture's image never depends on the renders before it. M67
+// (Docs/Decisions/0090-m67-island-frames-and-release.md decision 3E): a render that continues its view's history, of a
+// renderer that holds prepared static cells, prepares new static cells only within its host's frame budget
+// (GpuResourceCache::BeginStaticPreparationFrame), the cells its view can draw first, the others waiting
+// (RenderStats::StaticCellsPending); every other render (a reset, the renderer's first, its first after a device loss) and
+// every render of a cache without a host frame prepares every cell at once, so a capture or a golden still depends on its
+// own snapshot only.
 //
 // Pipelines (§8.5, §8.12). SceneRendererPipelines holds every pipeline of the pass list, created once per device at startup
 // and shared by every SceneRenderer of that device (Docs/Decisions/0012-m7-decisions.md decision 7): the scene's own mesh

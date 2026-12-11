@@ -397,8 +397,9 @@ namespace Engine {
 				"resolved, once per cell for the items that share them); 0 when another view of the same cache prepared them, and "
 				"in a steady frame.")
 			.Field("staticCellsPending", &StatsViewSummary::StaticCellsPending,
-				"Static cells of the view's set that the frame's preparation budget left for a later render: neither drawn nor cast "
-				"until prepared; 0 when every cell is prepared.")
+				"Static cells of the view's set that the frame's preparation budget left for a later render: a new one neither drawn "
+				"nor cast until prepared, one whose preparation a reloaded asset made stale drawn as it was; 0 when every cell is "
+				"prepared.")
 			.Field("staticRecordsWritten", &StatsViewSummary::StaticRecordsWritten,
 				"Static instance records this render's acquisition wrote to the shared record buffer: the new cells' (a grown "
 				"buffer copies the held cells' on the GPU); 0 in a steady frame.")

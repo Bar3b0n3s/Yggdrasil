@@ -39716,7 +39716,7 @@
 								"maximum": 4294967295
 							},
 							"staticCellsPending": {
-								"description": "Static cells of the view's set that the frame's preparation budget left for a later render: neither drawn nor cast until prepared; 0 when every cell is prepared.",
+								"description": "Static cells of the view's set that the frame's preparation budget left for a later render: a new one neither drawn nor cast until prepared, one whose preparation a reloaded asset made stale drawn as it was; 0 when every cell is prepared.",
 								"type": "integer",
 								"minimum": 0,
 								"maximum": 4294967295

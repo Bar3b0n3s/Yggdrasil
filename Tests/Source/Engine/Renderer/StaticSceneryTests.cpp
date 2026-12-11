@@ -1634,6 +1634,166 @@ namespace Engine {
 			}
 			device.RunGarbageCollection();
 		}
+
+		// M67 (Docs/Decisions/0090-m67-island-frames-and-release.md decision 3E): a view and its texture view's child that continue
+		// their history under a host's frame budget of one item prepare one new cell a frame between them (the frame's first cell
+		// may take more than the budget), the cells the view can draw first: the far cell, first in set order but outside the
+		// view and every light's reach, comes last. A waiting cell is neither drawn nor cast and counts in StaticCellsPending (the
+		// child's too), and the child maps what its parent prepared. The key tables' reset in the second budgeted frame (the frame
+		// before held a cell of 160 materials of its own) keeps the budget: it fails when a reset counts as a renderer with
+		// nothing prepared. Once every cell is prepared, the view draws the image a renderer of a cache without a budget draws.
+		TEST_CASE("StaticScenery: the renderers of a frame prepare at most the frame's budget between them, visible cells first, and draw a budget-free "
+				  "renderer's image once their cells are prepared"
+			* doctest::test_suite(Test::GpuSuite))
+		{
+			Test::HeadlessGpuFixture gpu;
+			ENGINE_REQUIRE_GPU(gpu);
+			GraphicsDevice& device = gpu.GetDevice();
+			std::vector<Image> reference;
+			std::vector<Image> budgeted;
+			std::vector<RenderStats> stats;
+			for (const bool budget : { false, true })
+			{
+				Test::SceneRendererIntegrationFixture fixture(gpu, Width, Height);
+				PublishAssets(fixture);
+				RenderSnapshot scenery = MakeStaticTwin(MakeScenery(fixture));
+				scenery.Camera.PreviousViewProjection = scenery.Camera.Projection * scenery.Camera.View;
+				TextureViewItem view{ .Camera = scenery.Camera, .Width = 64, .Height = 64, .UpdateInterval = 1, .Path = RenderTextureViewPath::Simple };
+				view.Camera.ViewportWidth = 64;
+				view.Camera.ViewportHeight = 64;
+				view.Camera.Entity = UUID(50);
+				scenery.TextureViews.push_back(view);
+				const std::vector<Ref<const RenderStaticCell>> cells = scenery.StaticSet->Cells;
+				REQUIRE(cells.size() == 3);
+				REQUIRE(cells[0]->Items.size() == 1); // the far cube, first in key order
+				// The frame before: one cell of 160 items behind the camera, each of a material of its own (two keys each), which the
+				// renderers prepare at once; its release in the next frame leaves its keys unused, and the frame after starts the key
+				// tables afresh.
+				RenderSnapshot before = scenery;
+				Ref<RenderStaticCell> many = CreateRef<RenderStaticCell>();
+				many->Key = glm::ivec2(0, 1);
+				many->Version = 100;
+				for (uint64_t index = 0; index < 160; ++index)
+				{
+					const AssetHandle material(0x5943000000001000 + index);
+					fixture.Assets().Publish(material, CreateRef<MaterialData>());
+					many->Items.push_back(MakeItem(Place(glm::vec3(0.0f, 0.0f, 20.0f)), BuiltinAssetHandles::CubeMesh, material, 1000 + index, false));
+					many->PickTable.push_back(UUID(1000 + index));
+				}
+				Ref<RenderStaticSet> held = CreateRef<RenderStaticSet>();
+				held->Cells.push_back(many);
+				held->Version = 100;
+				before.StaticSet = held;
+				std::vector<Image>& images = budget ? budgeted : reference;
+				for (uint64_t frame = 0; frame < 4; ++frame)
+				{
+					if (budget)
+						fixture.Cache().BeginStaticPreparationFrame(1);
+					RenderSnapshot snapshot = frame == 0 ? before : scenery;
+					snapshot.FrameIndex = 10 + frame;
+					const Status rendered = RenderStatus(device, fixture, snapshot);
+					REQUIRE_MESSAGE(rendered.has_value(), rendered.error().ToString());
+					images.push_back(fixture.Read());
+					if (budget)
+						stats.push_back(fixture.Renderer().GetRenderStats());
+					if (budget && frame == 1)
+					{
+						// The first visible cell (5 items), not the far cell nor the second visible one.
+						CHECK(fixture.Cache().FindPreparedStaticCell(*cells[1]) != nullptr);
+						CHECK(fixture.Cache().FindPreparedStaticCell(*cells[2]) == nullptr);
+						CHECK(fixture.Cache().FindPreparedStaticCell(*cells[0]) == nullptr);
+					}
+				}
+				if (budget)
+					CHECK(fixture.Cache().GetStaticPreparationBudget() == std::optional<uint32_t>(0));
+			}
+			REQUIRE(stats.size() == 4);
+			// The frame before prepares its one cell at once (the view's and the child's first renders).
+			CHECK(stats[0].StaticItemsPrepared == 160);
+			CHECK(stats[0].StaticCellsPending == 0);
+			// Then one cell a frame: its items, the child mapping it; each frame's waiting cells, the view's and the child's.
+			CHECK(stats[1].StaticItemsPrepared == 5);
+			CHECK(stats[1].StaticCellsPending == 4);
+			CHECK(stats[2].StaticItemsPrepared == 7);
+			CHECK(stats[2].StaticCellsPending == 2);
+			CHECK(stats[3].StaticItemsPrepared == 1);
+			CHECK(stats[3].StaticCellsPending == 0);
+			// A waiting visible cell is not drawn; once all are prepared, the budget-free image.
+			CHECK(CountDifferences(budgeted[1], reference[1]) > 0);
+			CHECK(CountDifferences(budgeted[3], reference[3]) == 0);
+			device.RunGarbageCollection();
+		}
+
+		// M67 (decision 3E): a renderer with nothing prepared prepares every cell at once, whatever the frame's budget: its first
+		// render, its first after a device loss (whose release empties its state and the cache's preparations; neither host resets
+		// its view's history on a loss) and a render without history (a scene load or transition). The loss case fails when the
+		// first render after the recovery is budgeted: its image lacks the cells that wait.
+		TEST_CASE("StaticScenery: a renderer with nothing prepared prepares every cell at once: its first render, after a device loss, after a scene "
+				  "load or transition"
+			* doctest::test_suite(Test::GpuSuite))
+		{
+			Test::HeadlessGpuFixture gpu;
+			ENGINE_REQUIRE_GPU(gpu);
+			GraphicsDevice& device = gpu.GetDevice();
+			Test::SceneRendererIntegrationFixture fixture(gpu, Width, Height);
+			PublishAssets(fixture);
+			RenderSnapshot snapshot = MakeStaticTwin(MakeScenery(fixture));
+			snapshot.Camera.PreviousViewProjection = snapshot.Camera.Projection * snapshot.Camera.View;
+			REQUIRE(snapshot.StaticSet->Cells.size() == 3);
+
+			// The first render: every cell, though the budget is one item.
+			fixture.Cache().BeginStaticPreparationFrame(1);
+			const Status first = RenderStatus(device, fixture, snapshot);
+			REQUIRE_MESSAGE(first.has_value(), first.error().ToString());
+			CHECK(fixture.Renderer().GetRenderStats().StaticCellsPrepared == 3);
+			CHECK(fixture.Renderer().GetRenderStats().StaticItemsPrepared == 13);
+			CHECK(fixture.Renderer().GetRenderStats().StaticCellsPending == 0);
+
+			// A scene load or transition: a set of new cells (the same items) without history, every cell at once again.
+			RenderSnapshot loaded = MakeStaticTwin(MakeScenery(fixture));
+			fixture.Cache().BeginStaticPreparationFrame(1);
+			const Status reset = RenderStatus(device, fixture, loaded);
+			REQUIRE_MESSAGE(reset.has_value(), reset.error().ToString());
+			CHECK(fixture.Renderer().GetRenderStats().StaticItemsPrepared == 13);
+			CHECK(fixture.Renderer().GetRenderStats().StaticCellsPending == 0);
+
+			// A device loss: the first render after the recovery, its history continuing, draws every cell (Use's image the same
+			// before and after the loss).
+			Test::DeviceLossTest test;
+			test.Owners = { "GpuResourceCache", "SceneRendererPipelines", "SceneRenderer" };
+			test.Use = [&device, &fixture, &snapshot]() -> Result<std::vector<std::byte>>
+			{
+				std::vector<std::byte> pixels;
+				for (uint32_t slot = 0; slot < device.GetFramesInFlight(); ++slot)
+				{
+					fixture.Cache().BeginStaticPreparationFrame(1);
+					snapshot.FrameIndex += 1;
+					ENGINE_TRY_ASSIGN(nvrhi::CommandListHandle list, device.CreateCommandList());
+					list->open();
+					const Status rendered = fixture.Renderer().Render(*list, snapshot);
+					list->close();
+					fixture.Renderer().OnSubmitted(snapshot.FrameIndex, device.ExecuteCommandList(*list));
+					ENGINE_TRY(rendered);
+					if (slot == 0 && fixture.Renderer().GetRenderStats().StaticCellsPending != 0)
+						return MakeError(ErrorCode::InvalidState, "{} static cells waited", fixture.Renderer().GetRenderStats().StaticCellsPending);
+					nvrhi::ITexture* image = fixture.Renderer().GetFinalTexture();
+					if (image == nullptr)
+						return MakeError(ErrorCode::InvalidState, "the renderer has no final texture");
+					Readback readback(device);
+					ENGINE_TRY_ASSIGN(Image read, readback.ReadTexture(*image));
+					if (slot == 0)
+						pixels = std::move(read.Pixels);
+				}
+				return pixels;
+			};
+			for (uint32_t warmUp = 0; warmUp <= RenderTargetPool::DefaultKeepFrames; ++warmUp)
+			{
+				const Result<std::vector<std::byte>> steady = test.Use();
+				REQUIRE_MESSAGE(steady.has_value(), steady.error().ToString());
+			}
+			const Result<Test::DeviceLossReport> report = Test::RunDeviceLossTest(gpu, test);
+			REQUIRE_MESSAGE(report.has_value(), report.error().ToString());
+		}
 	}
 
 }

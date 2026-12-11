@@ -73,6 +73,68 @@ namespace Engine {
 			return Aabb{ .Min = box.Centre - box.HalfExtent, .Max = box.Centre + box.HalfExtent };
 		}
 
+		// M67 (Docs/Decisions/0090-m67-island-frames-and-release.md decision 3E): what orders a cell waiting for its preparation,
+		// without preparing it: its items' positions grown by their meshes' bounds at their largest scale (each mesh's mirror read
+		// once, its bounds and own CullDistance copied) and the items' largest resolved CullDistance (none: unlimited).
+		[[nodiscard]] static Detail::SceneRendererWaitingCell MeasureWaitingStaticCell(GpuResourceCache& cache, const Ref<const RenderStaticCell>& cell)
+		{
+			Detail::SceneRendererWaitingCell measured{ .Cell = cell };
+			float reach = 0.0f;
+			std::map<AssetHandle, std::pair<float, float>> meshes; // radius, own CullDistance
+			for (const MeshDrawItem& item : cell->Items)
+			{
+				if (!item.Mesh.IsValid() || !Detail::IsFiniteMatrix(item.World))
+					continue;
+				auto found = meshes.find(item.Mesh);
+				if (found == meshes.end())
+				{
+					const GpuMesh& mesh = cache.GetMesh(item.Mesh);
+					const float radius = mesh.Bounds.IsEmpty() ? 0.0f : glm::length(glm::max(glm::abs(mesh.Bounds.Min), glm::abs(mesh.Bounds.Max)));
+					found = meshes.emplace(item.Mesh, std::pair(radius, mesh.CullDistance)).first;
+				}
+				measured.Box.Extend(glm::vec3(item.World[3]));
+				const float scale = std::max({ glm::length(glm::vec3(item.World[0])), glm::length(glm::vec3(item.World[1])), glm::length(glm::vec3(item.World[2])) });
+				reach = std::max(reach, scale * found->second.first);
+				const float distance = ResolveMeshDrawDistance(item.Distance, found->second.second).CullDistance;
+				if (distance > 0.0f)
+					measured.CullDistance = std::max(measured.CullDistance, distance);
+				else
+					measured.Unlimited = true;
+			}
+			if (!measured.Box.IsEmpty())
+			{
+				measured.Box.Min -= glm::vec3(reach);
+				measured.Box.Max += glm::vec3(reach);
+			}
+			return measured;
+		}
+
+		// M67 (decision 3E): where a measured waiting cell stands in the frame budget's order for a view: 0 when the view can draw
+		// it (the view's frustum test, ClassifyStaticCell, its FarClip included, and within its largest CullDistance), 1 when a
+		// shadow-casting light reaches it (a directional light within its ShadowDistance of the camera, a point or spot light
+		// within its Range), 2 for the rest. Without a camera, only the lights.
+		[[nodiscard]] static uint32_t ClassifyWaitingStaticCell(const Detail::SceneRendererWaitingCell& cell, const CameraData* camera, std::span<const LightData> lights)
+		{
+			const Aabb& box = cell.Box;
+			if (box.IsEmpty())
+				return 2;
+			const auto distanceTo = [&box](const glm::vec3& point)
+			{
+				return glm::length(glm::max(glm::max(box.Min - point, point - box.Max), glm::vec3(0.0f)));
+			};
+			if (camera != nullptr && ClassifyStaticCell(box, *camera) != StaticCellVisibility::Outside && (cell.Unlimited || distanceTo(camera->Position) <= cell.CullDistance))
+				return 0;
+			for (const LightData& light : lights)
+			{
+				if (!light.CastShadows)
+					continue;
+				if (light.Type == RenderLightType::Directional ? camera != nullptr && distanceTo(camera->Position) <= light.ShadowDistance
+															   : distanceTo(light.Position) <= light.Range)
+					return 1;
+			}
+			return 2;
+		}
+
 		// M46 (W46.4): whether every drawable item of `cell` lies at or beyond its CullDistance from `position` (the view's level
 		// camera's), so SelectViewMeshLod culls each by distance: the distance from `position` to the box of their level spheres'
 		// centres, in double, clears the cell's largest CullDistance by a margin above the per-item test's single-precision
@@ -222,6 +284,7 @@ namespace Engine {
 		{
 			// Nothing static: the cells and the keys go, with every GPU object they hold.
 			ClearStaticKeys();
+			WaitingStaticCells.clear();
 			CombinedStaticSet.Cells.clear();
 			return;
 		}
@@ -229,6 +292,9 @@ namespace Engine {
 		for (size_t index = 0; index < staticCells; ++index)
 			frame.StaticItems += static_cast<uint32_t>(set->Cells[index]->Items.size());
 
+		// M67 (decision 3E): whether this renderer holds prepared cells, read before a key-table reset empties its mapping (a
+		// reset maps the cache's preparations again and leaves the budget's rule as it was).
+		const bool holdsPrepared = !StaticCells.empty();
 		// The key tables start afresh once they hold more than twice the keys in use and the slack (cells prepared again with
 		// other keys leave theirs behind, unused), every cell mapped again with them (M67: from the cache's preparations).
 		if (StaticKeys.size() + StaticCasterKeys.size() > 2 * StaticKeysInUse + Utils::StaticKeySlack)
@@ -237,18 +303,6 @@ namespace Engine {
 			ENGINE_PROFILE_SCOPE("SceneRenderer::ResetStaticKeys");
 			ClearStaticKeys();
 		}
-
-		// The records first, before any mirror reference is held: their acquisition may trim (RetryAfterTrim).
-		Result<std::vector<uint32_t>> firsts = Cache->AcquireStaticRecords(*set, &frame.StaticRecordsWritten);
-		if (!firsts.has_value())
-		{
-			frame.KeepFirstError(std::unexpected(std::move(firsts).error().WithContext(
-				std::format("while writing the {} records of the static set's {} cells and the scatter's {} instances in {} cells; none is drawn this render",
-					frame.StaticItems, frame.StaticCellCount, frame.FoliageInstances, frame.FoliageCellCount))));
-			CombinedStaticSet.Cells.clear();
-			return;
-		}
-		frame.StaticInstances = Cache->GetStaticRecordBuffer();
 
 		// The mirrors the cells depend on, each looked up once per render: a cell prepared from another version of one (an asset
 		// reload, a placeholder replaced by its asset, a material rebuilt) is prepared again, since a reload rebuilds no cell.
@@ -277,6 +331,102 @@ namespace Engine {
 			}
 			return true;
 		};
+		// M67 (decision 3E): a render that continues its view's history, of a renderer that holds prepared cells, while its host
+		// gave the frame a budget (GpuResourceCache::BeginStaticPreparationFrame), prepares the cells no renderer of the cache
+		// has prepared (or whose preparation a mirror's new version made stale) only while the frame's budget lasts, in the order
+		// its view needs them (ClassifyWaitingStaticCell's classes, each in set order); the others wait, counted in
+		// StaticCellsPending: a new one is neither drawn nor cast, a stale one draws as it was prepared. Every other render
+		// prepares every cell at once: a renderer's first, the first after a device loss (its state empty), every reset (a
+		// capture, a cut, a scene load or transition: no history) and every render of a cache whose host set no budget.
+		// The selection reads the mirrors' versions before the records' acquisition, which may trim: the lookups are taken
+		// again after it, and a cell a trim made stale meanwhile is prepared at once (an out-of-memory path).
+		std::vector<bool> waiting(set->Cells.size(), false);
+		bool anyNewWaiting = false;
+		if (const std::optional<uint32_t> budget = Cache->GetStaticPreparationBudget(); budget.has_value() && HistoryFrames > 0 && holdsPrepared)
+		{
+			const CameraData* camera = frame.TextureView != nullptr ? &frame.TextureView->Camera : snapshot.HasCamera ? &snapshot.Camera
+																													  : nullptr;
+			std::vector<std::pair<uint32_t, size_t>> order; // (the cell's class, its index in the set)
+			for (size_t index = 0; index < set->Cells.size(); ++index)
+			{
+				const Ref<const RenderStaticCell>& cell = set->Cells[index];
+				if (const auto found = StaticCells.find(cell.get()); found != StaticCells.end() && isCurrent(*found->second.Prepared))
+					continue;
+				if (const Ref<const Detail::SceneRendererStaticCell> shared = Cache->FindPreparedStaticCell(*cell); shared != nullptr && isCurrent(*shared))
+					continue;
+				// Nothing left of the frame's budget (another renderer of the host spent it): every such cell waits, unclassified.
+				uint32_t place = 0;
+				if (*budget > 0)
+				{
+					auto measured = WaitingStaticCells.find(cell.get());
+					if (measured == WaitingStaticCells.end() || measured->second.Cell != cell)
+						measured = WaitingStaticCells.insert_or_assign(cell.get(), Utils::MeasureWaitingStaticCell(*Cache, cell)).first;
+					place = Utils::ClassifyWaitingStaticCell(measured->second, camera, snapshot.Lights);
+				}
+				order.emplace_back(place, index);
+			}
+			std::ranges::sort(order);
+			uint32_t left = *budget;
+			for (const auto& [place, index] : order)
+			{
+				if (left == 0)
+				{
+					waiting[index] = true;
+					anyNewWaiting = anyNewWaiting || !StaticCells.contains(set->Cells[index].get());
+				}
+				else
+					left -= std::min(left, static_cast<uint32_t>(set->Cells[index]->Items.size()));
+			}
+			Cache->SpendStaticPreparationBudget(*budget - left);
+			// The measured cells that no longer wait (prepared now, or gone from the set) leave the renderer's record of them.
+			if (*budget > 0)
+			{
+				std::set<const RenderStaticCell*> stillWaiting;
+				for (size_t index = 0; index < set->Cells.size(); ++index)
+				{
+					if (waiting[index])
+						stillWaiting.insert(set->Cells[index].get());
+				}
+				std::erase_if(WaitingStaticCells, [&stillWaiting](const auto& entry)
+				{
+					return !stillWaiting.contains(entry.first);
+				});
+			}
+		}
+		// The records of the cells this render draws, before any mirror reference is held: their acquisition may trim
+		// (RetryAfterTrim). M67 (decision 3E, the W67.3 record): a new cell that waits for the budget takes its range when it
+		// is prepared, so a swap's record writes are spread with its preparation.
+		std::vector<uint32_t> firsts(set->Cells.size(), 0);
+		{
+			RenderStaticSet drawn;
+			const RenderStaticSet* acquired = set;
+			if (anyNewWaiting)
+			{
+				drawn.Cells.reserve(set->Cells.size());
+				for (size_t index = 0; index < set->Cells.size(); ++index)
+				{
+					if (!waiting[index] || StaticCells.contains(set->Cells[index].get()))
+						drawn.Cells.push_back(set->Cells[index]);
+				}
+				acquired = &drawn;
+			}
+			Result<std::vector<uint32_t>> acquiredFirsts = Cache->AcquireStaticRecords(*acquired, &frame.StaticRecordsWritten);
+			if (!acquiredFirsts.has_value())
+			{
+				frame.KeepFirstError(std::unexpected(std::move(acquiredFirsts).error().WithContext(std::format("while writing the {} records of the static set's {} cells and the scatter's {} instances in {} cells; none is drawn this render", frame.StaticItems, frame.StaticCellCount, frame.FoliageInstances, frame.FoliageCellCount))));
+				CombinedStaticSet.Cells.clear();
+				return;
+			}
+			for (size_t index = 0, next = 0; index < set->Cells.size(); ++index)
+			{
+				if (acquired == set || !waiting[index] || StaticCells.contains(set->Cells[index].get()))
+					firsts[index] = (*acquiredFirsts)[next++];
+			}
+		}
+		frame.StaticInstances = Cache->GetStaticRecordBuffer();
+		meshes.clear();
+		materials.clear();
+
 		for (Detail::SceneRendererStaticCellKeys& cell : StaticCells | std::views::values)
 			cell.Used = false;
 		frame.StaticCells.reserve(set->Cells.size());
@@ -286,7 +436,13 @@ namespace Engine {
 			{
 				const Ref<const RenderStaticCell>& cell = set->Cells[index];
 				auto found = StaticCells.find(cell.get());
-				if (found == StaticCells.end() || !isCurrent(*found->second.Prepared))
+				if (waiting[index])
+				{
+					++frame.StaticCellsPending;
+					if (found == StaticCells.end())
+						continue; // not drawn this render
+				}
+				else if (found == StaticCells.end() || !isCurrent(*found->second.Prepared))
 				{
 					// M67 (decision 3D): the cache's preparation when it is current (another renderer of the cache prepared it), else
 					// prepared here and left in the cache for the others; mapped before the old mapping's keys are released, so a key
@@ -310,7 +466,7 @@ namespace Engine {
 				}
 				found->second.Used = true;
 				frame.StaticCells.push_back({ .Prepared = found->second.Prepared.get(),
-					.FirstRecord = (*firsts)[index],
+					.FirstRecord = firsts[index],
 					.Foliage = index >= staticCells,
 					.Keys = found->second.Keys,
 					.CasterKeys = found->second.CasterKeys });

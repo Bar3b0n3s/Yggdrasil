@@ -153,6 +153,17 @@ namespace Engine {
 		// batches a static draw with a dynamic one.
 		inline constexpr uint32_t StaticVertexStream = std::numeric_limits<uint32_t>::max();
 
+		// M67 (Docs/Decisions/0090-m67-island-frames-and-release.md decision 3E): a static cell waiting for the frame budget, with
+		// what orders it without its preparation, worked out once while it waits: its items' positions grown by their meshes'
+		// bounds at their largest scale (Box), and their largest resolved CullDistance (Unlimited when one has none).
+		struct SceneRendererWaitingCell
+		{
+			Ref<const RenderStaticCell> Cell{};
+			Aabb Box{};
+			float CullDistance = 0.0f;
+			bool Unlimited = false;
+		};
+
 		// M67 (decision 3D): a prepared cell as a renderer draws it: the shared preparation it holds and its distinct keys' and
 		// caster keys' indices in the renderer's tables (StaticKeys, StaticCasterKeys), each counting one use there.
 		struct SceneRendererStaticCellKeys
@@ -1205,6 +1216,9 @@ namespace Engine {
 		std::map<RenderStaticDrawKey, uint32_t> StaticCasterKeyIndex{};
 		std::vector<uint32_t> StaticCasterKeyUses{};
 		size_t StaticKeysInUse = 0;
+		// M67 (decision 3E): the cells this renderer's last budgeted render left waiting, measured (SceneRendererStatic.cpp's
+		// MeasureWaitingStaticCell), by their object; a cell leaves it once it no longer waits.
+		std::map<const RenderStaticCell*, Detail::SceneRendererWaitingCell> WaitingStaticCells{};
 		std::vector<std::vector<InstanceIndex>> StaticBuckets{}; // M46: each entry with its view's fade (InstanceIndex::Reserved)
 		std::vector<uint32_t> StaticTouched{};
 		StaticShadowBuckets StaticFaceBuckets{};

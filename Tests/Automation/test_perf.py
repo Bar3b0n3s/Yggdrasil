@@ -901,6 +901,15 @@ class PerfTests(unittest.TestCase):
         self.assertIn("% 120", Perf.SWAP_CYCLER_SOURCE)
         self.assertIn("phase == 80", Perf.SWAP_CYCLER_SOURCE)
 
+    def test_the_swap_frames_metrics_follow_the_terrain_activation_with_s06s_frame_goal(self) -> None:
+        # M67 (decision 3I): the swap world's activation and unload windows' largest frame, budgets of S06's 33 ms frame
+        # goal, after M65's terrain activation (M66's two follow them at the landing).
+        self.assertEqual(perf.BUDGETS[Perf.SWAP_FRAMES_METRIC], 33.0)
+        self.assertEqual(perf.BUDGETS[Perf.UNLOAD_FRAMES_METRIC], 33.0)
+        budgets = list(perf.BUDGETS)
+        start = budgets.index(Perf.SUB_SCENES_TERRAIN_ACTIVATE_METRIC) + 1
+        self.assertEqual(budgets[start:start + 2], [Perf.SWAP_FRAMES_METRIC, Perf.UNLOAD_FRAMES_METRIC])
+
     def test_a_swap_window_is_the_marked_frame_and_the_next_four_read_at_its_largest(self) -> None:
         # M67 (decision 3I; the W67.2 review's finding 1): a window starts at each FrameLoop::RunFrame holding the
         # marker and a texture view's child render on its thread (one without the child's render is dropped and counted)

@@ -18,6 +18,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <functional>
+#include <optional>
 #include <span>
 #include <vector>
 
@@ -290,6 +291,11 @@ namespace Engine {
 	// GpuResourceCache::UploadPrefetched uploads at most in a frame past its first mirror, 8 MiB.
 	inline constexpr uint64_t MaxStreamingUploadBytesPerFrame = 8ULL * 1024 * 1024;
 
+	// M67 (Docs/Decisions/0090-m67-island-frames-and-release.md decision 3E and its W67.3 record; ADR 0088's ledger): the
+	// static items a host's renderers prepare at most in a frame between them (GpuResourceCache::BeginStaticPreparationFrame),
+	// past the frame's first cell: about 4 ms of preparation a frame in a rendering Release editor on the gate machine.
+	inline constexpr uint32_t MaxStaticItemsPreparedPerFrame = 2048;
+
 	// Owns every asset GPU mirror (§8.14 item 1), keyed by (handle, version): a hot reload bumps the asset's version, the
 	// next Get uploads the new version and the old mirror is released by CollectStale (NVRHI defers the destruction until the
 	// command lists using it complete, §8.14 item 2). Assets come from AssetManager::GetOrPlaceholder, so a missing or failed
@@ -501,6 +507,19 @@ namespace Engine {
 		// and the presentation textures. The hosts call it after PlaySession::ReleaseStreamedAssets at their safe point, after
 		// the frame's renders executed. Returns the mirrors released. Main thread.
 		size_t CollectReleased();
+		// M67 (Docs/Decisions/0090-m67-island-frames-and-release.md decision 3E): the frame's static preparation budget, one for
+		// the renderers of this cache. A host sets it to `items` once a frame before its renders (beside UploadPrefetched). A
+		// renderer's budgeted render (SceneRenderer.h: one that continues its view's history and holds prepared cells) prepares
+		// the static cells no renderer of the cache has prepared, in the order its view needs them, while the budget is above 0,
+		// each spending its items (SpendStaticPreparationBudget), so the frame's last such cell may take more than was left and
+		// a frame prepares at least one; the others wait for a later frame. Before the first call a cache has no budget
+		// (GetStaticPreparationBudget is empty): its renderers prepare every cell at once, as every reset render does (tests and
+		// tools that drive a renderer without a host). Main thread.
+		void BeginStaticPreparationFrame(uint32_t items = MaxStaticItemsPreparedPerFrame);
+		// M67 (decision 3E): the items the frame's static preparation budget has left; empty before BeginStaticPreparationFrame.
+		[[nodiscard]] std::optional<uint32_t> GetStaticPreparationBudget() const;
+		// M67 (decision 3E): spends `items` of the frame's budget, at most what it has left; nothing without a budget.
+		void SpendStaticPreparationBudget(uint32_t items);
 
 		[[nodiscard]] GpuResourceCacheStats GetStats() const;
 	private:
