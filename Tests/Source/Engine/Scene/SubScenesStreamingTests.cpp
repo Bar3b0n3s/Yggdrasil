@@ -1065,10 +1065,12 @@ namespace Engine {
 		// releases what its islands streamed (a start island's, a Manual island's still preparing), keeping what the world
 		// references, so the next session over the same manager streams its start island's assets again and its unload
 		// releases them; both sessions, as a host's, share one owner record. The released assets reload at their versions, so
-		// the two sessions' state hashes are equal at the same tick.
+		// the two sessions' state hashes are equal at the same tick. The W67.1 review's finding 1: a release refused at the end
+		// (InvalidState: its source importing) leaves that asset loaded in no ledger and uncounted, so the next session finds it
+		// loaded and does not stream it; and an end while a preparation's read waits on the jobs takes the jobs first.
 		TEST_CASE("SubScenes: a session's end releases what its islands streamed, so the next session's start island releases its own")
 		{
-			const auto run = [](JobSystem* jobs)
+			const auto run = [](JobSystem* jobs, bool refuse)
 			{
 				StreamingWorld world;
 				Test::InMemoryAssetManager& assets = world.Fixture.GetAssetManager();
@@ -1115,12 +1117,18 @@ namespace Engine {
 				REQUIRE(GetSubScene(*first, "/Reef").State == SubSceneState::Preparing);
 				for (const AssetHandle handle : { KelpMesh, KelpMaterial, KelpTexture, SharedMesh, WorldMesh })
 					CHECK(assets.GetState(handle) == AssetState::Loaded);
-				CHECK(first->ReleaseAllStreamedAssets() == 4);
-				CHECK(first->GetReleasedAssetCount() == 4);
+				// The kelp mesh's release refused for now: it stays loaded, in no ledger, and is not counted.
+				if (refuse)
+					assets.RefuseRelease(KelpMesh, ErrorCode::InvalidState);
+				const AssetState kelpMesh = refuse ? AssetState::Loaded : AssetState::Unloaded;
+				const uint32_t ended = refuse ? 3 : 4;
+				CHECK(first->ReleaseAllStreamedAssets() == ended);
+				CHECK(first->GetReleasedAssetCount() == ended);
 				CHECK(owners.GetSystemCount() == 0);
-				CHECK(owners.TakeEndReleases() == 4);
-				for (const AssetHandle handle : { KelpMesh, KelpMaterial, KelpTexture, SharedMesh })
+				CHECK(owners.TakeEndReleases() == ended);
+				for (const AssetHandle handle : { KelpMaterial, KelpTexture, SharedMesh })
 					CHECK(assets.GetState(handle) == AssetState::Unloaded);
+				CHECK(assets.GetState(KelpMesh) == kelpMesh);
 				CHECK(assets.GetState(WorldMesh) == AssetState::Loaded); // the world's document lists it
 				CHECK(first->ReleaseAllStreamedAssets() == 0);
 				first.reset();
@@ -1136,9 +1144,10 @@ namespace Engine {
 				RequestFromScript(*second, "/Kelp", false);
 				Test::RunTicks(*second, 1);
 				REQUIRE(GetSubScene(*second, "/Kelp").State == SubSceneState::Unloaded);
-				CHECK(second->ReleaseStreamedAssets() == 3);
-				for (const AssetHandle handle : { KelpMesh, KelpMaterial, KelpTexture })
+				CHECK(second->ReleaseStreamedAssets() == ended - 1);
+				for (const AssetHandle handle : { KelpMaterial, KelpTexture })
 					CHECK(assets.GetState(handle) == AssetState::Unloaded);
+				CHECK(assets.GetState(KelpMesh) == kelpMesh);
 				CHECK(assets.GetState(WorldMesh) == AssetState::Loaded);
 				CHECK(second->ReleaseAllStreamedAssets() == 0);
 
@@ -1147,14 +1156,52 @@ namespace Engine {
 				refused.Project.Scripting.MemoryLimitMB = 0;
 				CHECK_FALSE(PlaySession::CreateFromScene(refused, world.Fixture.GetScene()).has_value());
 				CHECK(owners.GetSystemCount() == 0);
-				CHECK(owners.TakeEndReleases() == 3);
-				for (const AssetHandle handle : { KelpMesh, KelpMaterial, KelpTexture })
+				CHECK(owners.TakeEndReleases() == ended - 1);
+				for (const AssetHandle handle : { KelpMaterial, KelpTexture })
 					CHECK(assets.GetState(handle) == AssetState::Unloaded);
+				CHECK(assets.GetState(KelpMesh) == kelpMesh);
 				return hash;
 			};
 			MainThreadQueue queue;
 			JobSystem workers(4, queue);
-			CHECK(run(nullptr) == run(&workers));
+			const uint64_t hash = run(nullptr, false);
+			CHECK(run(&workers, false) == hash);
+			CHECK(run(nullptr, true) == hash);
+
+			// A session that ends while a Manual island's read waits behind a held job: the end takes the preparation's jobs (the
+			// gate opens on another thread, whatever the order), so nothing is left releasing, and releases the far island's
+			// scene asset, which only that preparation loaded (the anchor names it in the session alone, not in the world).
+			{
+				StreamingWorld world;
+				Test::InMemoryAssetManager& assets = world.Fixture.GetAssetManager();
+				REQUIRE(assets.Release(FarIsland).has_value());
+				world.AddAnchor("Landfall", QuayIsland, SubSceneComponent{ .ActivationDelayTicks = 50 });
+				SubSceneAssetOwners owners;
+				HeldJobs held;
+				PlaySessionSpecification specification = world.MakeSpecification(&held.Jobs);
+				specification.SubSceneOwners = &owners;
+				const Scope<PlaySession> session = world.Start(specification);
+				const OpenOnExit opener{ held.Gate };
+				Test::RunTicks(*session, 1);
+				session->GetScene().FindEntityByPath("/Landfall").Patch<SubSceneComponent>([](SubSceneComponent& subScene)
+				{
+					subScene.Scene.SetHandle(FarIsland);
+				});
+				RequestFromScript(*session, "/Landfall", true);
+				Test::RunTicks(*session, 1);
+				const SubSceneStreamingStats preparing = session->GetSubScenes().GetStreamingStats(session->GetScene());
+				CHECK(preparing.Preparing == 1);
+				CHECK(preparing.Prepared == 0);
+				std::thread opening([&held]()
+				{
+					held.Gate.Open();
+				});
+				CHECK(session->ReleaseAllStreamedAssets() == 1);
+				opening.join();
+				CHECK(session->GetSubScenes().GetStreamingStats(session->GetScene()).Releasing == 0);
+				CHECK(owners.GetSystemCount() == 0);
+				CHECK(assets.GetState(FarIsland) == AssetState::Unloaded);
+			}
 		}
 
 		// M67 (decision 3A): a scene transition's outgoing ledger passes to the incoming scene's, whose next release keeps what

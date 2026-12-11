@@ -4,9 +4,11 @@
 #include "Engine/Asset/BuiltinAssets.h"
 #include "Engine/Asset/DocumentData.h"
 #include "Engine/Asset/IScriptDiagnosticsProvider.h"
+#include "Engine/Asset/MaterialData.h"
 #include "Engine/Asset/PakFormat.h"
 #include "Engine/Asset/ScriptData.h"
 #include "Engine/Asset/TypedAssetHandle.h"
+#include "Engine/AssetPipeline/Importers/MaterialImporter.h"
 #include "Engine/AssetPipeline/Importers/ScriptImporter.h"
 #include "Engine/AssetPipeline/PakWriter.h"
 #include "Engine/Automation/Protocol/JsonRpc.h"
@@ -29,6 +31,7 @@
 
 #include <glm/gtc/quaternion.hpp>
 
+#include <functional>
 #include <span>
 
 namespace Engine {
@@ -47,8 +50,8 @@ namespace Engine {
 			constexpr std::string_view ConfigurationName = "Dist";
 #endif
 
-			// The start scene's canonical document: a primary camera, a sun and the built-in cube.
-			Result<Json> MakeStartScene()
+			// The start scene's canonical document: a primary camera, a sun and the built-in cube, then what `extend` adds.
+			Result<Json> MakeStartScene(const std::function<void(Scene&)>& extend)
 			{
 				SceneTestFixture fixture;
 				Scene& scene = fixture.GetScene();
@@ -67,7 +70,18 @@ namespace Engine {
 				sun.AddComponent<DirectionalLightComponent>();
 				Entity cube = scene.CreateEntity("Cube");
 				cube.AddComponent<MeshRendererComponent>().Mesh = TypedAssetHandle<AssetType::Mesh>(BuiltinAssetHandles::CubeMesh);
+				if (extend)
+					extend(scene);
 				return SceneSerializer::ToJson(scene);
+			}
+
+			// M67: the canonical document of a scene `build` makes from an empty one.
+			Result<Json> MakeScene(const std::function<void(Scene&)>& build)
+			{
+				SceneTestFixture fixture;
+				if (build)
+					build(fixture.GetScene());
+				return SceneSerializer::ToJson(fixture.GetScene());
 			}
 
 			// The XXH64 of a written file.
@@ -116,13 +130,24 @@ namespace Engine {
 			};
 
 			Status WriteGamePak(const std::filesystem::path& path, const ProjectSettings& project, const TypeRegistry& registry,
-				std::span<const TestGameSpecification::Script> scripts)
+				const TestGameSpecification& specification)
 			{
-				ENGINE_TRY_ASSIGN(const Json scene, MakeStartScene());
+				ENGINE_TRY_ASSIGN(const Json scene, MakeStartScene(specification.ExtendStartScene));
 				ENGINE_TRY_ASSIGN(Buffer cooked, CookDocument(AssetType::Scene, scene, 1));
 				PakWriter writer;
 				ENGINE_TRY(writer.Add(PakWriterEntry{ .Handle = TestGameStartScene, .Type = "Scene", .Path = std::string(StartScenePath), .Data = std::move(cooked) }));
-				for (const TestGameSpecification::Script& script : scripts)
+				for (const TestGameSpecification::ExtraScene& extra : specification.Scenes)
+				{
+					ENGINE_TRY_ASSIGN(const Json document, MakeScene(extra.Build));
+					ENGINE_TRY_ASSIGN(Buffer cookedScene, CookDocument(AssetType::Scene, document, 1));
+					ENGINE_TRY(writer.Add(PakWriterEntry{ .Handle = extra.Handle, .Type = "Scene", .Path = extra.Path, .Data = std::move(cookedScene) }));
+				}
+				for (const TestGameSpecification::Material& material : specification.Materials)
+				{
+					ENGINE_TRY_ASSIGN(Buffer cookedMaterial, CookMaterial(MaterialData{}, registry, MaterialImporter::Version));
+					ENGINE_TRY(writer.Add(PakWriterEntry{ .Handle = material.Handle, .Type = "Material", .Path = material.Path, .Data = std::move(cookedMaterial) }));
+				}
+				for (const TestGameSpecification::Script& script : specification.Scripts)
 				{
 					ENGINE_TRY_ASSIGN(const VfsPath modulePath, VfsPath::Create("project", script.Path));
 					NoModules modules;
@@ -164,7 +189,7 @@ namespace Engine {
 			const std::filesystem::path data = directory / "Data";
 			ENGINE_TRY(FileSystem::CreateDirectories(data));
 			ENGINE_TRY(WriteEnginePak(data / "Engine.pak", specification.Shaders));
-			ENGINE_TRY(WriteGamePak(data / "Game.pak", project, *registry, specification.Scripts));
+			ENGINE_TRY(WriteGamePak(data / "Game.pak", project, *registry, specification));
 
 			GameManifest manifest;
 			manifest.Name = specification.Name;

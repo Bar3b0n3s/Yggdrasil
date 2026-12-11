@@ -1283,18 +1283,21 @@ namespace Engine {
 			heir->m_Streamed.insert(m_Streamed.begin(), m_Streamed.end());
 			heir->m_Releases.insert(m_Streamed.begin(), m_Streamed.end());
 		}
-		else if (m_Specification.Assets != nullptr && !m_Streamed.empty())
+		else
 		{
 			// The preparations' jobs and the streamed assets' loads end first, so nothing is Loading when the release comes.
 			for (Preparation& preparation : m_Abandoned)
 				TakeJobs(preparation);
 			m_Abandoned.clear();
-			const std::vector<AssetHandle> streamed(m_Streamed.begin(), m_Streamed.end());
-			m_Specification.Assets->WaitFor(streamed);
-			m_Releases = m_Streamed;
-			released = ApplyReleases(scene, true);
-			if (m_Specification.Owners != nullptr)
-				m_Specification.Owners->m_EndReleases += released;
+			if (m_Specification.Assets != nullptr && !m_Streamed.empty())
+			{
+				const std::vector<AssetHandle> streamed(m_Streamed.begin(), m_Streamed.end());
+				m_Specification.Assets->WaitFor(streamed);
+				m_Releases = m_Streamed;
+				released = ApplyReleases(scene, true);
+				if (m_Specification.Owners != nullptr)
+					m_Specification.Owners->m_EndReleases += released;
+			}
 		}
 		// What is left (a release refused for now) stays loaded: no ledger holds it any more.
 		m_Streamed.clear();

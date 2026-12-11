@@ -9,7 +9,8 @@ world's anchor names; and M65's streaming (Docs/Decisions/0087-m65-island-stream
 writes a field with its own value every tick, the island's own material released after its unload (asset.info's state
 Unloaded at its version), and an island prepared from its open tab's unsaved document; and M67's release at a session's
 end (Docs/Decisions/0090-m67-island-frames-and-release.md decisions 3A and 3K): a start island's unload releases its own
-material in a second Play, in a Play after test.list's discovery placed it, and in a replay started over play.
+material in a second Play, in a Play after test.list's discovery placed it, and in a replay started over play, and a
+rendering editor frees the mirror of what play's end released.
 
 The Scene view renders at the editor's frames, so the rendering test waits, bounded by FRAME_WAIT_SECONDS, for the frame
 after a change to reach stats.get; no passing outcome depends on how long that takes. The editor applies an unloaded
@@ -311,10 +312,11 @@ class SubSceneTests(AutomationTestCase):
         self.assertEqual(empty["structure"]["physicsCompositions"], 0, "zeros without a session")
         self.assertEqual(empty["subSceneStreaming"]["releasedAssets"], 0)
 
-    def make_start_world(self) -> engine_client.EngineClient:
-        """M67 (ADR 0090 decision 3K): make_world's streaming world with Landfall a start island (LoadOnStart), its Pier
-        drawn with ROCK_MATERIAL, its own, and the Ferry on the anchor, which lets the island go at FERRY_TICK."""
-        client = self.make_world(anchor={"LoadOnStart": True}, streaming=True)
+    def make_start_world(self, renderer: str = "none") -> engine_client.EngineClient:
+        """M67 (ADR 0090 decision 3K): make_world's streaming world (with `renderer`) with Landfall a start island
+        (LoadOnStart), its Pier drawn with ROCK_MATERIAL, its own, and the Ferry on the anchor, which lets the island go
+        at FERRY_TICK."""
+        client = self.make_world(renderer=renderer, anchor={"LoadOnStart": True}, streaming=True)
         client.call("script.write", {"path": FERRY, "source": FERRY_SOURCE})
         client.call("entity.update", {"entity": "/Landfall",
                                       "components": {"Script": {"Scripts": [{"Script": FERRY}]}}})
@@ -390,6 +392,26 @@ class SubSceneTests(AutomationTestCase):
             self.assertEqual(self.rock_state(client), "Unloaded")
         finally:
             client.call("play.stop")
+
+    def test_a_sessions_end_frees_the_mirror_of_what_it_released_at_the_editors_next_safe_point(self) -> None:
+        # M67 (ADR 0090 decision 3A; the W67.1 review's finding 2): the game view draws the start island's static Pier,
+        # whose preparation mirrors ROCK_MATERIAL; play.stop's end releases the material, and the editor's next safe
+        # point frees its mirror (subSceneStreaming.releasedMirrors, the editor's count since it started, rises) though
+        # no session is left to release anything.
+        if not self.require_gpu():
+            return
+        client = self.make_start_world(renderer="vulkan")
+        client.call("play.start", {"lockstep": True})
+        try:
+            client.call("play.step", {"ticks": 2, "render": "Every"})
+            self.assertEqual(self.rock_state(client), "Loaded", "the start island streamed its material")
+            mirrors = client.call("stats.get")["subSceneStreaming"]["releasedMirrors"]
+        finally:
+            client.call("play.stop")
+        self.assertEqual(self.rock_state(client), "Unloaded", "the session's end released it")
+        freed = self.wait_for_stats(client, lambda result: result["subSceneStreaming"]["releasedMirrors"] > mirrors,
+                                    "the released material's mirror freed")
+        self.assertGreater(freed["subSceneStreaming"]["releasedMirrors"], mirrors)
 
     def test_a_streamed_island_is_prepared_from_its_open_tabs_unsaved_document(self) -> None:
         # M65 (ADR 0087 decision 3D): a request during play prepares the island from its open tab's document, unsaved

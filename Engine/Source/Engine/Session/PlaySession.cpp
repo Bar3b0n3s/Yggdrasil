@@ -1426,6 +1426,9 @@ namespace Engine {
 		SpriteAnimation.reset();
 		Physics2D.reset();
 		Physics.reset();
+		// M67 (decision 3A): the replaced scene's ledger passes to the new scene's, whose next release keeps what its islands use
+		// and releases the rest; ended while the replaced scene is still the system's.
+		static_cast<void>(SubScenes->ReleaseAll(*RuntimeScene, PendingSubScenes.get()));
 		RuntimeScene = std::move(PendingScene);
 		TrackWorldChanges();
 		Physics = std::move(*physics);
@@ -1433,9 +1436,7 @@ namespace Engine {
 		SpriteAnimation = std::move(*spriteAnimation);
 		Animation = std::move(*animation);
 		Navigation = std::move(navigation);
-		// M50: the new scene's sub-scenes; a request of the replaced scene goes with it. M67 (decision 3A): the replaced
-		// scene's ledger passes to the new scene's, whose next release keeps what its islands use and releases the rest.
-		static_cast<void>(SubScenes->ReleaseAll(*RuntimeScene, PendingSubScenes.get()));
+		// M50: the new scene's sub-scenes; a request of the replaced scene goes with it.
 		SubScenes = std::move(PendingSubScenes);
 		SubSceneEvents = std::move(PendingSubSceneEvents);
 		Parameters = std::move(PendingParameters);

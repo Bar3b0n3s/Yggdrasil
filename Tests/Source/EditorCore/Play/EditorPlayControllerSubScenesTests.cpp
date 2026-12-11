@@ -341,8 +341,6 @@ namespace Engine {
 			CheckPlay(setup, { "Assets/Textures/Broken.png", "Assets/Scenes/Island.scene" });
 		}
 
-		// The W50.2 record: an island whose own scene asset is in error (its file does not import) refuses play of the world
-		// that places it, naming it.
 		// M67 (Docs/Decisions/0090-m67-island-frames-and-release.md decision 3A): input.replay over play replaces the play session
 		// (EditorPlayController::ReplaceSession), preparing the replay's session first. Its start island finds the ledge's
 		// material loaded by the play session, which hands it over at its end, and the reef's material, which only the play
@@ -385,6 +383,8 @@ namespace Engine {
 			CHECK(assets.GetState(ledge) == AssetState::Unloaded);
 		}
 
+		// The W50.2 record: an island whose own scene asset is in error (its file does not import) refuses play of the world
+		// that places it, naming it.
 		TEST_CASE("EditorPlayController: the play gate refuses an island whose scene asset is in error")
 		{
 			Test::AutomationFixture setup("PlayBrokenIsland");

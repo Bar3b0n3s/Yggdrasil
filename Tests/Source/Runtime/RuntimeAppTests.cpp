@@ -3,6 +3,7 @@
 #include "Engine/App/DisplaySettingsFile.h"
 #include "Engine/App/ExitCode.h"
 #include "Engine/App/InputBindingsFile.h"
+#include "Engine/Asset/BuiltinAssets.h"
 #include "Engine/Automation/Protocol/Framing.h"
 #include "Engine/Automation/Protocol/SessionFile.h"
 #include "Engine/Core/FileSystem.h"
@@ -11,6 +12,11 @@
 #include "Engine/Graphics/Image.h"
 #include "Engine/Platform/Process.h"
 #include "Engine/Platform/Socket.h"
+#include "Engine/Scene/Components/MeshRendererComponent.h"
+#include "Engine/Scene/Components/ScriptComponent.h"
+#include "Engine/Scene/Components/SubSceneComponent.h"
+#include "Engine/Scene/Entity.h"
+#include "Engine/Scene/Scene.h"
 #include "Support/ChildOutput.h"
 #include "Support/HeadlessGpuFixture.h"
 #include "Support/PlatformProbes.h"
@@ -202,6 +208,54 @@ namespace Engine {
 			INFO("runtime stderr: ", result->StandardError);
 			CHECK(result->ExitCode == ExitCode::Success);
 			return values;
+		}
+
+		// M67 (Docs/Decisions/0090-m67-island-frames-and-release.md decision 3A): a test game whose start scene's anchor Isle
+		// places the island Isle.scene at the session's start, its Rock drawing Isle.material, which only the island uses, and
+		// whose Ferry lets the island go at FerryTick.
+		constexpr AssetHandle IsleScene{ 0x67e0000000000001ULL };
+		constexpr AssetHandle IsleMaterial{ 0x67e0000000000002ULL };
+		constexpr AssetHandle FerryScript{ 0x67e0000000000003ULL };
+		constexpr uint32_t FerryTick = 10;
+
+		Test::TestGameSpecification MakeIslandGame(std::string name)
+		{
+			Test::TestGameSpecification specification;
+			specification.Name = std::move(name);
+			const std::string ferry = std::format(R"(--!strict
+local Ferry = {{}}
+
+function Ferry.OnFixedUpdate(self: ScriptInstance, _dt: number)
+	if Time.GetTick() == {} then
+		(self.Entity.SubScene :: SubScene):Unload()
+	end
+end
+
+return Script.Define("Ferry", Ferry)
+)",
+				FerryTick);
+			specification.Scripts.push_back({ .Handle = FerryScript, .Path = "Assets/Scripts/Ferry.luau", .Source = ferry });
+			specification.Materials.push_back({ .Handle = IsleMaterial, .Path = "Assets/Materials/Isle.material" });
+			specification.Scenes.push_back({ .Handle = IsleScene,
+				.Path = "Assets/Scenes/Isle.scene",
+				.Build = [](Scene& island)
+			{
+				MeshRendererComponent renderer;
+				renderer.Mesh.SetHandle(BuiltinAssetHandles::CubeMesh);
+				renderer.Materials.emplace_back().SetHandle(IsleMaterial);
+				island.CreateEntity("Rock").AddComponent<MeshRendererComponent>(renderer);
+			} });
+			specification.ExtendStartScene = [](Scene& scene)
+			{
+				SubSceneComponent subScene{ .LoadOnStart = true };
+				subScene.Scene.SetHandle(IsleScene);
+				const Entity anchor = scene.CreateEntity("Isle");
+				anchor.AddComponent<SubSceneComponent>(subScene);
+				ScriptComponent script;
+				script.Scripts.emplace_back().Script.SetHandle(FerryScript);
+				anchor.AddComponent<ScriptComponent>(script);
+			};
+			return specification;
 		}
 #endif
 
@@ -441,6 +495,81 @@ end)
 #else
 			MESSAGE("RuntimeApp locale recording: the Runtime's automation client in this file is implemented on Windows only "
 					"(RuntimeAutomationConnection); the editor's recordings are covered by the ReplayMethods case");
+#endif
+		}
+
+		// M67 (Docs/Decisions/0090-m67-island-frames-and-release.md decision 3A; the W67.1 review's finding 3): the Runtime's
+		// sessions share its owner record, and a replacement (input.record's restart and its stop's verification, input.replay;
+		// RuntimeApp's Restart) ends the replaced session's ledger once the replacement is prepared. A recording, then a replay,
+		// each started over a live session whose start island is placed, finds the island's material loaded, inherits it at
+		// the replaced session's end and releases it at its own unload: the recording's in one run, the replay's over a second
+		// run's first session. Without the shared record the replaced session released it under the new session's island, and
+		// without the replacement's release it stayed loaded in no ledger: either way the new session released nothing.
+		TEST_CASE("RuntimeApp: a replay started over live play keeps the assets its islands use and releases the old session's own")
+		{
+#if defined(ENGINE_PLATFORM_WINDOWS)
+			Test::TempDirectory userData("RuntimeReplayIsland");
+			const Result<std::filesystem::path> manifest = Test::WriteTestGame(userData / "Game", MakeIslandGame("ReplayIslandGame"));
+			REQUIRE_MESSAGE(manifest.has_value(), (manifest ? "" : manifest.error().ToString()));
+			// A paused headless run with automation, `body` given its calls; the run ends with session.shutdown and Success.
+			const auto run = [&userData, &manifest](const auto& body)
+			{
+				Result<std::filesystem::path> runtime = Test::GetBuiltExecutablePath("Runtime");
+				REQUIRE_MESSAGE(runtime.has_value(), runtime.error().ToString());
+				Result<Process> process = Process::Spawn({ .Executable = std::move(*runtime),
+					.Arguments = Test::WithoutAudioDevice({ "--headless", "--renderer", "none", "--automation", "--paused", ManifestArgument(*manifest),
+						"--user-data-dir=" + Test::PathToUtf8(userData.GetPath()) }) });
+				REQUIRE_MESSAGE(process.has_value(), process.error().ToString());
+				const uint32_t pid = process->GetId();
+				const std::filesystem::path sessions = userData / "ReplayIslandGame" / "Automation" / "Sessions";
+				REQUIRE(Test::WaitUntil([&sessions, pid]()
+				{
+					return FileSystem::Exists(SessionFile::GetPath(sessions, pid));
+				}));
+				Result<RuntimeAutomationConnection> connection = RuntimeAutomationConnection::Open(sessions, pid);
+				REQUIRE_MESSAGE(connection.has_value(), connection.error().ToString());
+				const auto call = [&connection](std::string_view method, const Json& params)
+				{
+					Result<Json> result = connection->Call(method, params);
+					REQUIRE_MESSAGE(result.has_value(), (result ? "" : result.error().ToString()));
+					return std::move(*result);
+				};
+				// Whether the active session's subSceneStreaming.releasedAssets reaches 1 (the host's safe points release).
+				const auto released = [&call]()
+				{
+					return Test::WaitUntil([&call]()
+					{
+						const Json stats = call("stats.get", Json::object());
+						const std::optional<JsonReader> streaming = JsonReader(stats).FindMember("subSceneStreaming");
+						REQUIRE(streaming.has_value());
+						return streaming->ReadMember<uint64_t>("releasedAssets").value_or(0) >= 1;
+					});
+				};
+				body(call, released);
+				call("session.shutdown", Json::object());
+				const Result<ProcessResult> result = process->Wait(std::chrono::seconds(120));
+				REQUIRE_MESSAGE(result.has_value(), result.error().ToString());
+				INFO("runtime stderr: ", result->StandardError);
+				CHECK(result->ExitCode == ExitCode::Success);
+			};
+			// The recording, a restart over the run's first session.
+			run([](const auto& call, const auto& released)
+			{
+				call("input.record", Json{ { "action", "Start" }, { "restart", true } });
+				call("play.step", Json{ { "ticks", FerryTick + 4 }, { "render", "none" } });
+				CHECK(released());
+				call("input.record", Json{ { "action", "Stop" }, { "path", "Isle.replay" } });
+			});
+			// The replay, over a second run's first session.
+			run([](const auto& call, const auto& released)
+			{
+				Json replayed = call("input.replay", Json{ { "path", "user://Replays/Isle.replay" }, { "verify", true } });
+				CHECK(replayed["passed"] == Json(true));
+				CHECK(released());
+			});
+#else
+			MESSAGE("RuntimeApp replay over live play: the Runtime's automation client in this file is implemented on Windows only "
+					"(RuntimeAutomationConnection); the editor's replay over play is covered by the EditorPlayController case");
 #endif
 		}
 
