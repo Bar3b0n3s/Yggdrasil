@@ -21,10 +21,13 @@
 #include "Engine/Core/RingBufferSink.h"
 #include "Engine/Graphics/GpuResourceTracker.h"
 #include "Engine/Graphics/GraphicsDevice.h"
+#include "Engine/Graphics/Image.h"
 #include "Engine/Graphics/Readback.h"
+#include "Engine/Graphics/RenderTargetPool.h"
 #include "Engine/Renderer/Private/SceneRendererIntegrationFixture.h"
 #include "Engine/Renderer/RenderSnapshot.h"
 #include "Engine/Renderer/RenderStaticSet.h"
+#include "Engine/Renderer/RenderStats.h"
 #include "Engine/Renderer/SceneRenderer.h"
 #include "Shared/InstanceRecord.h"
 #include "Shared/MaterialConstants.h"
@@ -2266,6 +2269,129 @@ namespace Engine {
 				}));
 			}
 			gpu.GetDevice().RunGarbageCollection();
+		}
+
+		// M67 (Docs/Decisions/0090-m67-island-frames-and-release.md decision 3D; §8.14's third place): the cells' shared
+		// preparations live with their record ranges. A render's new cells leave theirs in the cache; CollectStale lets them go
+		// with the ranges no render used since the previous collection, TrimUnused with every range (the renderer keeps
+		// drawing its own), and a mesh's new version prepares the cells that draw it again. A device loss releases the cache's
+		// and the renderer's, and the first render after the recovery prepares every cell again.
+		TEST_CASE("GpuResourceCache: shared prepared cells go with their cell's range, a trim and a device loss, and a mirror's new version prepares them again"
+			* doctest::test_suite(Test::GpuSuite))
+		{
+			Test::HeadlessGpuFixture gpu;
+			ENGINE_REQUIRE_GPU(gpu);
+			GraphicsDevice& device = gpu.GetDevice();
+			Test::SceneRendererIntegrationFixture fixture(gpu, 48, 32);
+			constexpr AssetHandle Pillar{ 0x6702000000000001ull };
+			fixture.Assets().Publish(Pillar, CreateRef<MeshData>(GenerateBuiltinMesh(BuiltinMesh::Cube)));
+			// Two cells: one of three cubes, one of a pillar of its own mesh and a cube.
+			Ref<RenderStaticSet> statics = CreateRef<RenderStaticSet>();
+			for (int cellIndex = 0; cellIndex < 2; ++cellIndex)
+			{
+				Ref<RenderStaticCell> cell = CreateRef<RenderStaticCell>();
+				cell->Key = glm::ivec2(cellIndex, -1);
+				cell->Version = static_cast<uint64_t>(cellIndex) + 1;
+				for (int item = 0; item < 3 - cellIndex; ++item)
+				{
+					const uint64_t entity = 100 + 10 * static_cast<uint64_t>(cellIndex) + static_cast<uint64_t>(item);
+					const AssetHandle mesh = cellIndex == 1 && item == 0 ? Pillar : BuiltinAssetHandles::CubeMesh;
+					cell->Items.push_back(MeshDrawItem{ .World = glm::translate(glm::mat4(1.0f), glm::vec3(-1.5f + 1.5f * static_cast<float>(cellIndex) + 0.6f * static_cast<float>(item), -0.5f, -4.0f)) * glm::scale(glm::mat4(1.0f), glm::vec3(0.4f)),
+						.Mesh = mesh,
+						.Materials = { UUID(8911) },
+						.Entity = UUID(entity) });
+					cell->PickTable.push_back(UUID(entity));
+				}
+				statics->Cells.push_back(cell);
+			}
+			statics->Version = 3;
+			RenderSnapshot snapshot = fixture.Snapshot();
+			snapshot.StaticSet = statics;
+			RenderSnapshot empty = fixture.Snapshot();
+			const auto render = [&device, &fixture](RenderSnapshot& rendered)
+			{
+				rendered.FrameIndex += 10;
+				Result<nvrhi::CommandListHandle> list = device.CreateCommandList();
+				REQUIRE(list.has_value());
+				(*list)->open();
+				const Status status = fixture.Renderer().Render(**list, rendered);
+				(*list)->close();
+				fixture.Renderer().OnSubmitted(rendered.FrameIndex, device.ExecuteCommandList(**list));
+				REQUIRE_MESSAGE(status.has_value(), status.error().ToString());
+				return fixture.Renderer().GetRenderStats();
+			};
+			const auto shared = [&fixture]()
+			{
+				return fixture.Cache().GetStats().SharedStaticCellCount;
+			};
+
+			CHECK(render(snapshot).StaticItemsPrepared == 5);
+			CHECK(shared() == 2);
+			// With their ranges: a collection keeps those a render used since the previous one, the next lets the unused go.
+			fixture.Cache().CollectStale();
+			CHECK(render(empty).StaticCells == 0);
+			CHECK(shared() == 2);
+			fixture.Cache().CollectStale();
+			CHECK(shared() == 0);
+			CHECK(fixture.Cache().GetStats().StaticCellCount == 0);
+			// Prepared again (the renderer let go of its cells with the empty set), then a trim: the cache's go with every range,
+			// and the renderer draws its own without preparing.
+			CHECK(render(snapshot).StaticItemsPrepared == 5);
+			CHECK(shared() == 2);
+			fixture.Cache().TrimUnused();
+			CHECK(shared() == 0);
+			const RenderStats trimmed = render(snapshot);
+			CHECK(trimmed.StaticCellsPrepared == 0);
+			CHECK(trimmed.StaticRecordsWritten == 5);
+			// A new version of the pillar's mesh prepares its cell again, and only it.
+			fixture.Assets().Publish(Pillar, CreateRef<MeshData>(GenerateBuiltinMesh(BuiltinMesh::Cube)));
+			const RenderStats reloaded = render(snapshot);
+			CHECK(reloaded.StaticCellsPrepared == 1);
+			CHECK(reloaded.StaticItemsPrepared == 2);
+			CHECK(shared() == 1);
+			fixture.Cache().CollectStale(); // the pillar's replaced mirror goes, as a host's frame lets it
+
+			// A device loss: the first render after the recovery prepares every cell, and leaves them in the cache.
+			std::vector<RenderStats> renders;
+			Test::DeviceLossTest test;
+			test.Owners = { "GpuResourceCache", "SceneRendererPipelines", "SceneRenderer" };
+			test.Use = [&device, &fixture, &snapshot, &renders]() -> Result<std::vector<std::byte>>
+			{
+				std::vector<std::byte> pixels;
+				for (uint32_t slot = 0; slot < device.GetFramesInFlight(); ++slot)
+				{
+					snapshot.FrameIndex += 10;
+					ENGINE_TRY_ASSIGN(nvrhi::CommandListHandle list, device.CreateCommandList());
+					list->open();
+					const Status rendered = fixture.Renderer().Render(*list, snapshot);
+					list->close();
+					fixture.Renderer().OnSubmitted(snapshot.FrameIndex, device.ExecuteCommandList(*list));
+					ENGINE_TRY(rendered);
+					renders.push_back(fixture.Renderer().GetRenderStats());
+					nvrhi::ITexture* image = fixture.Renderer().GetFinalTexture();
+					if (image == nullptr)
+						return MakeError(ErrorCode::InvalidState, "the renderer has no final texture");
+					Readback readback(device);
+					ENGINE_TRY_ASSIGN(Image read, readback.ReadTexture(*image));
+					pixels = std::move(read.Pixels);
+				}
+				return pixels;
+			};
+			for (uint32_t warmUp = 0; warmUp <= RenderTargetPool::DefaultKeepFrames; ++warmUp)
+			{
+				const Result<std::vector<std::byte>> steady = test.Use();
+				REQUIRE_MESSAGE(steady.has_value(), steady.error().ToString());
+			}
+			renders.clear();
+			const Result<Test::DeviceLossReport> report = Test::RunDeviceLossTest(gpu, test);
+			REQUIRE_MESSAGE(report.has_value(), report.error().ToString());
+			const size_t perUse = device.GetFramesInFlight();
+			REQUIRE(renders.size() >= 2 * perUse);
+			CHECK(renders.front().StaticItemsPrepared == 0); // before the loss: steady
+			const RenderStats& recovered = renders[renders.size() - perUse];
+			CHECK(recovered.StaticCellsPrepared == 2);
+			CHECK(recovered.StaticItemsPrepared == 5);
+			CHECK(shared() == 2);
 		}
 	}
 

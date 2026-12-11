@@ -25,6 +25,7 @@ import time
 import unittest
 from typing import Any, Callable
 
+import harness
 from harness import AutomationTestCase, automation_config, engine_client
 
 FRAME_WAIT_SECONDS = 30.0
@@ -394,13 +395,22 @@ class SubSceneTests(AutomationTestCase):
             client.call("play.stop")
 
     def test_a_sessions_end_frees_the_mirror_of_what_it_released_at_the_editors_next_safe_point(self) -> None:
-        # M67 (ADR 0090 decision 3A; the W67.1 review's finding 2): the game view draws the start island's static Pier,
-        # whose preparation mirrors ROCK_MATERIAL; play.stop's end releases the material, and the editor's next safe
-        # point frees its mirror (subSceneStreaming.releasedMirrors, the editor's count since it started, rises) though
-        # no session is left to release anything.
+        # M67 (ADR 0090 decision 3A; the W67.1 review's finding 2): a rendering editor opened on the start world (built
+        # in an editor without a renderer, whose views never drew the island, so its material is unloaded) plays it; its
+        # game view draws the start island's static Pier, whose preparation mirrors ROCK_MATERIAL, which the island
+        # streamed.
+        # play.stop's end releases the material, and the same safe point frees its mirror
+        # (subSceneStreaming.releasedMirrors, the editor's count since it started, rises) though no session is left to
+        # release anything. On W67.1's commit without the safe point's TakeSessionEndReleases the count stayed at 0.
         if not self.require_gpu():
             return
-        client = self.make_start_world(renderer="vulkan")
+        builder = self.make_start_world()
+        builder.call("session.shutdown")
+        self.assertEqual(self.editors[-1].wait(), 0)
+        project = self.directory / harness.DEFAULT_PROJECT_NAME
+        client = self.connect(self.start_editor(["--headless-game-view"], project=project, renderer="vulkan"))
+        client.call("scene.open", {"path": WORLD})
+        self.assertEqual(self.rock_state(client), "Unloaded", "nothing but the island loads its material")
         client.call("play.start", {"lockstep": True})
         try:
             client.call("play.step", {"ticks": 2, "render": "Every"})
@@ -408,7 +418,6 @@ class SubSceneTests(AutomationTestCase):
             mirrors = client.call("stats.get")["subSceneStreaming"]["releasedMirrors"]
         finally:
             client.call("play.stop")
-        self.assertEqual(self.rock_state(client), "Unloaded", "the session's end released it")
         freed = self.wait_for_stats(client, lambda result: result["subSceneStreaming"]["releasedMirrors"] > mirrors,
                                     "the released material's mirror freed")
         self.assertGreater(freed["subSceneStreaming"]["releasedMirrors"], mirrors)

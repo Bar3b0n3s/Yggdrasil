@@ -528,14 +528,16 @@ namespace Engine {
 			CHECK(countInside(*child, "SkinningPass::Record") == 1);
 			CHECK(countInside(*deform, "Stage:Prepare") == 0); // the child's stages are no zones
 
-			// The counters that name the parts' work without wall time: the first render prepares the static cell and its item,
-			// writes its record and creates both strips' deformation entries; a steady render does none of it.
+			// The counters that name the parts' work without wall time, the child render's included (it runs in the view's Deform
+			// stage): the first render prepares the static cell and its item (the child maps the cell, W67.2's shared preparation),
+			// writes its record (the child's acquisition finds it) and creates both strips' deformation entries, and the child its
+			// own; a steady render does none of it.
 			const RenderStats first = setup.Renderer().GetRenderStats();
-			CHECK(first.StaticCellsPrepared == 1);
+			CHECK(first.StaticCellsPrepared == 2);
 			CHECK(first.StaticItemsPrepared == 1);
 			CHECK(first.StaticCellsPending == 0);
 			CHECK(first.StaticRecordsWritten == 1);
-			CHECK(first.DeformEntriesCreated == 2);
+			CHECK(first.DeformEntriesCreated == 4);
 			snapshot.FrameIndex = 301;
 			setup.Submit(snapshot);
 			gpu.GetDevice().WaitForIdle();

@@ -123,12 +123,14 @@ namespace Engine {
 
 		// M43 (Docs/Decisions/0061-m43-static-scenery.md decision 3): one held static cell's range of the static record buffer:
 		// the cell, held so its object (the range's key) is never another cell's, its record count, and whether an
-		// AcquireStaticRecords used it since the last CollectStale.
+		// AcquireStaticRecords used it since the last CollectStale. M67 (Docs/Decisions/0090-m67-island-frames-and-release.md
+		// decision 3D): the cell's shared preparation, kept with the range (GpuResourceCache::StorePreparedStaticCell).
 		struct StaticRecordRange
 		{
 			Ref<const RenderStaticCell> Cell{};
 			uint32_t Count = 0;
 			bool Used = false;
+			Ref<const Detail::SceneRendererStaticCell> Prepared{};
 		};
 
 		// M43: the free place [first, first + count) returned to `free`, merged with its free neighbours, or, when it ends at
@@ -1298,6 +1300,8 @@ namespace Engine {
 		void ClearStaticRecords();
 		// M43: the records the held static ranges hold.
 		[[nodiscard]] size_t CountStaticRecords() const;
+		// M67: the ranges that keep a shared preparation (GpuResourceCacheStats::SharedStaticCellCount).
+		[[nodiscard]] size_t CountPreparedStaticCells() const;
 		// M59: drops the decal texture arrays with every layer.
 		void ClearDecalLayers();
 		// M59: whether a GetDecalLayer asked for a held decal layer since the previous CollectStale.
@@ -1883,7 +1887,7 @@ namespace Engine {
 			.PrefetchQueued = m_State->Prefetching.size(),
 			.PrefetchUploadedBytes = m_State->PrefetchUploadedBytes,
 			.LateUploads = m_State->LateUploads,
-			.SharedStaticCellCount = 0,
+			.SharedStaticCellCount = m_State->CountPreparedStaticCells(),
 			.StaticRecordGrowths = static_cast<size_t>(m_State->StaticRecordGrowths),
 		};
 	}
@@ -2197,6 +2201,34 @@ namespace Engine {
 		StaticRanges.clear();
 		StaticFirst.clear();
 		StaticFree.clear();
+	}
+
+	size_t GpuResourceCache::State::CountPreparedStaticCells() const
+	{
+		return static_cast<size_t>(std::ranges::count_if(StaticRanges | std::views::values, [](const StaticRecordRange& range)
+		{
+			return range.Prepared != nullptr;
+		}));
+	}
+
+	Ref<const Detail::SceneRendererStaticCell> GpuResourceCache::FindPreparedStaticCell(const RenderStaticCell& cell) const
+	{
+		const State& state = *m_State;
+		const auto first = state.StaticFirst.find(&cell);
+		if (first == state.StaticFirst.end())
+			return nullptr;
+		const auto range = state.StaticRanges.find(first->second);
+		return range != state.StaticRanges.end() ? range->second.Prepared : nullptr;
+	}
+
+	void GpuResourceCache::StorePreparedStaticCell(const RenderStaticCell& cell, Ref<const Detail::SceneRendererStaticCell> prepared)
+	{
+		State& state = *m_State;
+		const auto first = state.StaticFirst.find(&cell);
+		if (first == state.StaticFirst.end())
+			return;
+		if (const auto range = state.StaticRanges.find(first->second); range != state.StaticRanges.end())
+			range->second.Prepared = std::move(prepared);
 	}
 
 	size_t GpuResourceCache::State::CountStaticRecords() const

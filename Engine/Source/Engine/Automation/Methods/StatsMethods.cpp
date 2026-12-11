@@ -389,11 +389,13 @@ namespace Engine {
 				"Froxels of the view's volumetric fog its VolumetricFog row lit and integrated (columns x rows x slices of a VolumetricFog's "
 				"grid over the view); 0 when the view lights no volume (no VolumetricFog or no Fog, a view other than Lit, a texture view).")
 			.Field("staticCellsPrepared", &StatsViewSummary::StaticCellsPrepared,
-				"Static cells (the static set's and the scatter's) this render prepared for its view: cells it met for the first time, or "
-				"again after a mirror they draw changed; 0 in a steady frame.")
+				"Static cells (the static set's and the scatter's) this render prepared or mapped for its view, its texture views' "
+				"child renders included: cells it met for the first time, or again after a mirror they draw changed; 0 in a steady "
+				"frame.")
 			.Field("staticItemsPrepared", &StatsViewSummary::StaticItemsPrepared,
 				"Items of those cells whose preparation ran in this render (their meshes, materials, draw keys and shadow casters "
-				"resolved); 0 in a steady frame.")
+				"resolved, once per cell for the items that share them); 0 when another view of the same cache prepared them, and "
+				"in a steady frame.")
 			.Field("staticCellsPending", &StatsViewSummary::StaticCellsPending,
 				"Static cells of the view's set that the frame's preparation budget left for a later render: neither drawn nor cast "
 				"until prepared; 0 when every cell is prepared.")

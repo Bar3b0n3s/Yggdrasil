@@ -37,6 +37,13 @@ namespace Engine {
 	struct RenderStaticCell;
 	struct RenderStaticSet;
 
+	namespace Detail {
+
+		// M67: a static cell's renderer-independent preparation (Renderer/Private/SceneRendererState.h).
+		struct SceneRendererStaticCell;
+
+	}
+
 	// One submesh of a GPU mesh (MeshSubmesh without the CPU data). M46 (Docs/Decisions/0064-m46-mesh-lods-draw-distance-and-wind.md
 	// decisions 3E and 3L): Lods holds its range of each further level (MeshData::Lods[k].Submeshes[submesh]) into the one
 	// index buffer, whose level 0 indices come first (so each IndexOffset is MeshData::Indices' size plus the level's
@@ -407,6 +414,18 @@ namespace Engine {
 		[[nodiscard]] nvrhi::IBuffer* GetStaticRecordBuffer() const;
 		// M43: the smallest capacity, in records, of the static record buffer (256 records, 52 KiB).
 		static constexpr uint32_t StaticRecordMinimumCapacity = 256;
+		// M67 (Docs/Decisions/0090-m67-island-frames-and-release.md decision 3D; §8.14's third place): the static cells'
+		// renderer-independent preparations (SceneRenderer's: each item's draws and casters with their keys' contents, which
+		// hold the mirrors' GPU objects), shared by every renderer of the cache, so a texture view's child, an editor's other
+		// views and the captures map what another renderer prepared instead of preparing it again. One per cell that holds a
+		// record range, kept with the range: FindPreparedStaticCell gives the one StorePreparedStaticCell left for `cell` (null
+		// without), which the renderer checks against the current mirrors and prepares again when one moved (a hot reload);
+		// StorePreparedStaticCell keeps `prepared` for `cell` while the cell holds its range, nothing for a cell without one.
+		// They go with their ranges: by CollectStale when no AcquireStaticRecords used the cell since the previous one, and
+		// with every range by TrimUnused, Clear and ReleaseGpuObjects (a device loss); a renderer holds those it draws until it
+		// lets go of their cells. Main thread.
+		[[nodiscard]] Ref<const Detail::SceneRendererStaticCell> FindPreparedStaticCell(const RenderStaticCell& cell) const;
+		void StorePreparedStaticCell(const RenderStaticCell& cell, Ref<const Detail::SceneRendererStaticCell> prepared);
 
 		// M59 (Docs/Decisions/0080-m59-decals-and-trails.md decision 3F; §8.14's third place): the layer of the decal texture
 		// arrays that holds material `material` (GetMaterial's mirror, the Default material for a null handle), shared by every

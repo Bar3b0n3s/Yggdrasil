@@ -275,6 +275,18 @@ namespace Engine {
 			bool recorded = false;
 			const Status rendered = RenderTextureView(frame, index, view, reset, recorded);
 			frame.Recording->EndPass(recorded ? Utils::SumTextureViewCounters(slot.Renderer->GetRenderStats()) : RenderPassCounters{});
+			if (recorded)
+			{
+				// M67 (Docs/Decisions/0090-m67-island-frames-and-release.md decision 3B, the W67.2 record): the child's static
+				// preparation and deformations count in this render, inside whose Deform stage they ran (a minimap's share of an
+				// island's frame).
+				const RenderStats& child = slot.Renderer->GetRenderStats();
+				frame.StaticCellsPrepared += child.StaticCellsPrepared;
+				frame.StaticItemsPrepared += child.StaticItemsPrepared;
+				frame.StaticCellsPending += child.StaticCellsPending;
+				frame.StaticRecordsWritten += child.StaticRecordsWritten;
+				frame.DeformEntriesCreated += child.DeformEntriesCreated;
+			}
 			if (!rendered)
 				frame.KeepFirstError(std::unexpected(Error(rendered.error()).WithContext(std::format("while rendering the texture view of camera {}", slot.Camera))));
 			if (!recorded || !slot.HasImage)

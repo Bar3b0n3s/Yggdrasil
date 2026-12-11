@@ -22,6 +22,7 @@
 #include <nvrhi/nvrhi.h>
 
 #include <array>
+#include <cstddef>
 #include <cstdint>
 #include <limits>
 #include <span>
@@ -146,9 +147,10 @@ namespace Engine {
 		uint64_t Signature = 0;
 	};
 
-	// M43: one static caster of a prepared cell: its key (an index into the renderer's StaticShadowKey table), its item's index
-	// in the cell (its record is the cell's first record plus it), its submesh's local bounds, its world matrix, its box
-	// (ComputeShadowCasterBox) and its M29 signature (PrepareCasters' recipe), all fixed for the cell's version.
+	// M43: one static caster of a prepared cell: its key (M67, decision 3D: an index into its cell's distinct keys, which
+	// StaticShadowCell::Keys maps to the renderer's StaticShadowKey table), its item's index in the cell (its record is the
+	// cell's first record plus it), its submesh's local bounds, its world matrix, its box (ComputeShadowCasterBox) and its M29
+	// signature (PrepareCasters' recipe), all fixed for the cell's version.
 	struct StaticShadowCaster
 	{
 		uint32_t Key = 0;
@@ -173,13 +175,16 @@ namespace Engine {
 	// M43: one static cell as the shadow faces cull it: the box of its casters' boxes (which each face inflates by
 	// InflateStaticCellBox before it classifies it), Unbounded when a caster has empty bounds (which no face culls, so neither
 	// is the cell), its first record in the static record buffer this render (GpuResourceCache::AcquireStaticRecords) and its
-	// casters in item order, borrowed for the render.
+	// casters in item order, borrowed for the render. M67 (Docs/Decisions/0090-m67-island-frames-and-release.md decision 3D):
+	// its casters' keys (StaticShadowCaster::Key and its Levels' keys) index Keys, the cell's own distinct keys, which give each
+	// the renderer's key (the index into the StaticShadowKey table and the buckets), borrowed for the render.
 	struct StaticShadowCell
 	{
 		Aabb Box{};
 		bool Unbounded = false;
 		uint32_t FirstRecord = 0;
 		std::span<const StaticShadowCaster> Casters{};
+		std::span<const uint32_t> Keys{};
 	};
 
 	// M43: one indexed draw of a face: the face's Count visible static casters of key Key, whose records' indices are
@@ -233,14 +238,26 @@ namespace Engine {
 	inline constexpr uint32_t NoStaticCellLevels = std::numeric_limits<uint32_t>::max();
 	inline constexpr uint8_t NoStaticShadowLevel = std::numeric_limits<uint8_t>::max();
 
+	// M67 (Docs/Decisions/0090-m67-island-frames-and-release.md decision 3C): the bytes a caster's M29 signature hashes after
+	// its world matrix (PrepareCasters' recipe up to its wind response; 112 bytes at most), so the casters of items that share
+	// their mesh, materials, mirroring and parameters differ only in the world matrix their signature starts with
+	// (ShadowPass::FinishStaticCasterSignature).
+	struct ShadowSignatureTail
+	{
+		std::array<std::byte, 128> Bytes{};
+		uint32_t Size = 0;
+	};
+
 	// M43: one static caster draw of an item at one level (ShadowPass::AppendStaticItemCasters): its draw, by PrepareCasters'
-	// rule (Instance unset), and its key; M46 (W46.4): whether its material has wind, and its WindResponse.
+	// rule (Instance unset), and its key; M46 (W46.4): whether its material has wind, and its WindResponse. M67 (decision 3C):
+	// its signature's bytes after the world matrix.
 	struct StaticCasterDraw
 	{
 		ShadowCasterDraw Draw{};
 		RenderStaticDrawKey Key{};
 		bool Wind = false;
 		uint32_t WindResponse = 0;
+		ShadowSignatureTail SignatureTail{};
 	};
 
 	// M54 (Docs/Decisions/0074-m54-terrain-for-islands.md decision 3E): a face's terrain draws, Draws[FirstDraw, FirstDraw +
@@ -439,6 +456,10 @@ namespace Engine {
 		// last), each with its material's wind (a static record holds none), whose signature hashes the response but not the
 		// render's wind (its face's does, PrepareStaticFaces). Main thread (the cache's mirrors).
 		static void AppendStaticItemCasters(GpuResourceCache& cache, const MeshDrawItem& item, uint32_t level, std::vector<StaticCasterDraw>& draws);
+		// M67 (decision 3C): the M29 signature of a static caster at world matrix `world` whose signature's bytes after the world
+		// matrix are `tail` (StaticCasterDraw::SignatureTail): the signature AppendStaticItemCasters gives an item at `world`
+		// that shares the caster's mesh, materials, mirroring, parameters and level. Pure.
+		[[nodiscard]] static uint64_t FinishStaticCasterSignature(const glm::mat4& world, const ShadowSignatureTail& tail);
 
 		// M43: the static casters' draws of every face of the plan (`cascades`, `spots`, `points`; null for none), `keyCount` the
 		// size of the renderer's StaticShadowKey table. Each face selects the cells, then their casters, exactly as Record

@@ -2,6 +2,7 @@
 #include "Engine/Renderer/RenderStaticSet.h"
 
 #include "Engine/Asset/BuiltinAssets.h"
+#include "Engine/Asset/FoliageData.h"
 #include "Engine/Asset/MaterialData.h"
 #include "Engine/Asset/MeshData.h"
 #include "Engine/Graphics/GpuOutOfMemory.h"
@@ -14,9 +15,12 @@
 #include "Engine/Renderer/PlanarReflections.h"
 #include "Engine/Renderer/Private/SceneRendererIntegrationFixture.h"
 #include "Engine/Renderer/ProbeCapture.h"
+#include "Engine/Renderer/RenderFoliage.h"
 #include "Engine/Renderer/RenderSnapshot.h"
 #include "Engine/Renderer/RenderStats.h"
 #include "Engine/Renderer/SceneRenderer.h"
+#include "Engine/Renderer/SceneRendererStaticCell.h"
+#include "Engine/Renderer/ShadowPass.h"
 #include "Engine/Renderer/ViewportCapture.h"
 #include "Engine/Scene/Components/CameraComponent.h"
 #include "Engine/Scene/Components/DirectionalLightComponent.h"
@@ -38,13 +42,16 @@
 
 #include <glm/glm.hpp>
 #include <glm/gtc/matrix_transform.hpp>
+#include <glm/gtc/quaternion.hpp>
 
 #include <algorithm>
 #include <array>
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
+#include <cstring>
 #include <format>
+#include <limits>
 #include <map>
 #include <optional>
 #include <span>
@@ -1189,6 +1196,385 @@ namespace Engine {
 			const Result<Test::DeviceLossReport> report = Test::RunDeviceLossTest(gpu, test);
 			REQUIRE_MESSAGE(report.has_value(), report.error().ToString());
 			CHECK(warned.GetMatchCount() == 1);
+		}
+	}
+
+	namespace {
+
+		// M67 (Docs/Decisions/0090-m67-island-frames-and-release.md decisions 3C and 3D): the fixture's quad with one further
+		// level (a triangle below MemoLodSwitchSize), a material whose wind is enabled, and the scatter of the memo's case.
+		constexpr AssetHandle LodQuadHandle{ 0x594300000000000cull };
+		constexpr AssetHandle WindMaterialHandle{ 0x594300000000000dull };
+		constexpr AssetHandle ScatterHandle{ 0x594300000000000eull };
+		constexpr float MemoLodSwitchSize = 0.1f;
+
+		Ref<MeshData> MakeLodQuad()
+		{
+			Ref<MeshData> mesh = CreateRef<MeshData>();
+			for (const glm::vec2 corner : { glm::vec2(-1.0f, -1.0f), glm::vec2(1.0f, -1.0f), glm::vec2(1.0f, 1.0f), glm::vec2(-1.0f, 1.0f) })
+			{
+				const glm::vec3 position(corner, 0.0f);
+				mesh->Vertices.push_back({ .Position = position, .Normal = { 0.0f, 0.0f, 1.0f }, .Tangent = { 1.0f, 0.0f, 0.0f, 1.0f }, .TexCoord = (corner + 1.0f) * 0.5f });
+				mesh->Bounds.Extend(position);
+			}
+			mesh->Indices = { 0, 1, 2, 0, 2, 3 };
+			mesh->Submeshes.push_back({ .IndexOffset = 0, .IndexCount = 6, .MaterialSlot = 0, .Bounds = mesh->Bounds });
+			mesh->Slots.push_back({ .Name = "Default" });
+			mesh->LodIndices = { 0, 1, 2 };
+			mesh->Lods = { { .ScreenSize = MemoLodSwitchSize, .Submeshes = { { .IndexOffset = 0, .IndexCount = 3 } } } };
+			const Status valid = ValidateMeshData(*mesh);
+			REQUIRE_MESSAGE(valid.has_value(), valid.error().ToString());
+			return mesh;
+		}
+
+		// The scatter of the memo's case: layer 0, windy level-of-detail quads casting shadows with a CullDistance; layer 1, red
+		// cubes. Its Foliage's item places them about the view's centre.
+		FoliageItem MakeMemoScatter(Test::SceneRendererIntegrationFixture& fixture)
+		{
+			FoliageData foliage;
+			foliage.Layers.resize(2);
+			for (int index = 0; index < 12; ++index)
+			{
+				const double half = 0.13 * index * 3.141592653589793;
+				FoliageInstance instance;
+				instance.Position = glm::vec3(-3.0f + 0.7f * static_cast<float>(index), 0.0f, -2.0f - 0.9f * static_cast<float>(index % 5));
+				instance.Rotation = EncodeFoliageRotation(glm::dquat(std::cos(half), 0.0, std::sin(half), 0.0));
+				instance.Scale = 0.4f + 0.05f * static_cast<float>(index);
+				foliage.Layers[index % 3 == 0 ? 1 : 0].push_back(instance);
+			}
+			CanonicalizeFoliageData(foliage);
+			fixture.Assets().Publish(ScatterHandle, CreateRef<FoliageData>(foliage));
+			FoliageItem item{ .Entity = UUID(0x6700), .Instances = ScatterHandle, .World = Place(glm::vec3(0.5f, -1.0f, -6.0f)), .Layers = {} };
+			item.Layers.push_back(FoliageLayerItem{ .Mesh = LodQuadHandle,
+				.Materials = { WindMaterialHandle },
+				.CastShadows = true,
+				.ReceiveShadows = true,
+				.Distance = MeshDrawDistance{ .CullDistance = 40.0f, .LodBias = 1.0f, .ShadowLodOffset = 1, .FadeWidth = 0.2f } });
+			item.Layers.push_back(FoliageLayerItem{ .Mesh = BuiltinAssetHandles::CubeMesh, .Materials = { RedMaterialHandle }, .CastShadows = true, .ReceiveShadows = true, .Distance = {} });
+			return item;
+		}
+
+		void PublishMemoAssets(Test::SceneRendererIntegrationFixture& fixture)
+		{
+			PublishAssets(fixture);
+			fixture.Assets().Publish(LodQuadHandle, MakeLodQuad());
+			MaterialData windy;
+			windy.BaseColor = glm::vec4(0.3f, 0.7f, 0.2f, 1.0f);
+			windy.DoubleSided = true;
+			windy.Wind = MaterialWind{ .Enabled = true, .Bend = 0.3f, .Branch = 0.1f, .Flutter = 0.02f, .Stiffness = 0.3f };
+			fixture.Assets().Publish(WindMaterialHandle, CreateRef<MaterialData>(std::move(windy)));
+		}
+
+		void CheckSameKey(const Detail::SceneRendererStaticKey& a, const Detail::SceneRendererStaticKey& b)
+		{
+			CHECK(a.Key == b.Key);
+			CHECK(a.VertexBuffer == b.VertexBuffer);
+			CHECK(a.AttributeBuffer == b.AttributeBuffer);
+			CHECK(a.IndexBuffer == b.IndexBuffer);
+			CHECK(a.IndexOffset == b.IndexOffset);
+			CHECK(a.IndexCount == b.IndexCount);
+			CHECK(a.PrepassVariant == b.PrepassVariant);
+			CHECK(a.Blend == b.Blend);
+			CHECK(a.WindBuffer == b.WindBuffer);
+			CHECK(a.Wind == b.Wind);
+			CHECK(a.WindResponse == b.WindResponse);
+		}
+
+		void CheckSameCasterKey(const StaticShadowKey& a, const StaticShadowKey& b)
+		{
+			CHECK(a.Key == b.Key);
+			CHECK(a.Vertices == b.Vertices);
+			CHECK(a.Attributes == b.Attributes);
+			CHECK(a.Indices == b.Indices);
+			CHECK(a.IndexOffset == b.IndexOffset);
+			CHECK(a.IndexCount == b.IndexCount);
+			CHECK(a.Variant == b.Variant);
+			CHECK(a.ReflectedVariant == b.ReflectedVariant);
+			CHECK(a.MaterialConstants == b.MaterialConstants);
+			CHECK(a.BaseColorMap == b.BaseColorMap);
+			CHECK(a.Wind == b.Wind);
+			CHECK(a.WindCaster == b.WindCaster);
+			CHECK(a.WindResponse == b.WindResponse);
+		}
+
+		// Checks item `index` of `whole` (a cell prepared with its memo) against `single`, the preparation of a cell that holds only
+		// that item: its entry, its draws' bounds and keys by content, and its casters with their keys by content, boxes and
+		// signatures at every level.
+		void CheckItemPreparation(const Detail::SceneRendererStaticCell& whole, uint32_t index, const Detail::SceneRendererStaticCell& single)
+		{
+			CAPTURE(index);
+			REQUIRE(single.Items.size() == 1);
+			const Detail::SceneRendererStaticItem& item = whole.Items[index];
+			const Detail::SceneRendererStaticItem& alone = single.Items[0];
+			CHECK(std::memcmp(&item.World, &alone.World, sizeof(glm::mat4)) == 0); // bytes: a non-finite item's NaN
+			CHECK(item.Finite == alone.Finite);
+			CHECK(item.Drawable == alone.Drawable);
+			CHECK(item.LodCount == alone.LodCount);
+			CHECK(item.LodScreenSizes == alone.LodScreenSizes);
+			CHECK(item.MeshBounds == alone.MeshBounds);
+			CHECK(item.Distance == alone.Distance);
+			REQUIRE(item.DrawCount == alone.DrawCount);
+			const auto sameKey = [&whole, &single](uint32_t a, uint32_t b)
+			{
+				CHECK((a == Detail::NoStaticDrawKey) == (b == Detail::NoStaticDrawKey));
+				if (a != Detail::NoStaticDrawKey && b != Detail::NoStaticDrawKey)
+					CheckSameKey(whole.Keys[a], single.Keys[b]);
+			};
+			for (uint32_t draw = 0; draw < item.DrawCount; ++draw)
+			{
+				const Detail::SceneRendererStaticDraw& mine = whole.Draws[item.FirstDraw + draw];
+				const Detail::SceneRendererStaticDraw& theirs = single.Draws[alone.FirstDraw + draw];
+				CHECK(mine.Levels == theirs.Levels);
+				CHECK(mine.Submesh == theirs.Submesh);
+				CHECK(mine.Bounds == theirs.Bounds);
+				for (uint32_t level = 0; level < MaxMeshLods; ++level)
+				{
+					sameKey(mine.Keys[level], theirs.Keys[level]);
+					sameKey(mine.FadeKeys[level], theirs.FadeKeys[level]);
+				}
+			}
+			std::vector<const StaticShadowCaster*> casters;
+			for (const StaticShadowCaster& caster : whole.Casters)
+			{
+				if (caster.Item == index)
+					casters.push_back(&caster);
+			}
+			REQUIRE(casters.size() == single.Casters.size());
+			for (size_t caster = 0; caster < casters.size(); ++caster)
+			{
+				const StaticShadowCaster& mine = *casters[caster];
+				const StaticShadowCaster& theirs = single.Casters[caster];
+				CheckSameCasterKey(whole.CasterKeys[mine.Key], single.CasterKeys[theirs.Key]);
+				CHECK(mine.Bounds == theirs.Bounds);
+				CHECK(mine.World == theirs.World);
+				CHECK(mine.Box.Centre == theirs.Box.Centre);
+				CHECK(mine.Box.HalfExtent == theirs.Box.HalfExtent);
+				CHECK(mine.Signature == theirs.Signature);
+				CHECK(mine.LodScreenSizes == theirs.LodScreenSizes);
+				CHECK(mine.LodCount == theirs.LodCount);
+				CHECK(mine.MeshBounds == theirs.MeshBounds);
+				CHECK(mine.Distance == theirs.Distance);
+				CHECK(mine.Wind == theirs.Wind);
+				for (size_t level = 0; level < mine.Levels.size(); ++level)
+				{
+					CHECK((mine.Levels[level].Key == NoStaticShadowKey) == (theirs.Levels[level].Key == NoStaticShadowKey));
+					if (mine.Levels[level].Key != NoStaticShadowKey && theirs.Levels[level].Key != NoStaticShadowKey)
+						CheckSameCasterKey(whole.CasterKeys[mine.Levels[level].Key], single.CasterKeys[theirs.Levels[level].Key]);
+					CHECK(mine.Levels[level].Signature == theirs.Levels[level].Signature);
+				}
+			}
+		}
+
+		// Whether every element of `matrix` is finite.
+		bool IsFinite(const glm::mat4& matrix)
+		{
+			for (glm::length_t column = 0; column < 4; ++column)
+			{
+				for (glm::length_t row = 0; row < 4; ++row)
+				{
+					if (!std::isfinite(matrix[column][row]))
+						return false;
+				}
+			}
+			return true;
+		}
+
+		// Checks `cell`'s preparation with its memo against its items' preparations one by one (each a cell of its own): every
+		// item as CheckItemPreparation, the boxes as the union of the items', and the counts, materials and default morphs as their
+		// sums, first uses and concatenation. Returns how many of its items repeat an earlier item's memo key.
+		size_t CheckCellPreparation(GpuResourceCache& cache, const Ref<const RenderStaticCell>& cell)
+		{
+			const Ref<const Detail::SceneRendererStaticCell> whole = Detail::PrepareStaticCell(cache, cell);
+			REQUIRE(whole->Items.size() == cell->Items.size());
+			Aabb box;
+			Aabb casterBox;
+			bool unbounded = false;
+			bool castersUnbounded = false;
+			uint32_t drawable = 0;
+			uint32_t submeshes = 0;
+			std::vector<AssetHandle> materials;
+			std::vector<std::pair<UUID, AssetHandle>> morphs;
+			size_t repeats = 0;
+			for (uint32_t index = 0; index < cell->Items.size(); ++index)
+			{
+				const MeshDrawItem& item = cell->Items[index];
+				const bool mirrored = glm::determinant(glm::mat3(item.World)) < 0.0f;
+				for (uint32_t earlier = 0; earlier < index && item.Mesh.IsValid() && IsFinite(item.World); ++earlier)
+				{
+					const MeshDrawItem& other = cell->Items[earlier];
+					if (other.Mesh == item.Mesh && other.Materials == item.Materials && other.Parameters == item.Parameters && other.CastShadows == item.CastShadows
+						&& (glm::determinant(glm::mat3(other.World)) < 0.0f) == mirrored)
+					{
+						++repeats;
+						break;
+					}
+				}
+				Ref<RenderStaticCell> alone = CreateRef<RenderStaticCell>(*cell);
+				alone->Items = { item };
+				alone->PickTable = { item.Entity };
+				const Ref<const Detail::SceneRendererStaticCell> single = Detail::PrepareStaticCell(cache, alone);
+				CheckItemPreparation(*whole, index, *single);
+				box.Extend(single->Box);
+				casterBox.Extend(single->CasterBox);
+				unbounded = unbounded || single->Unbounded;
+				castersUnbounded = castersUnbounded || single->CastersUnbounded;
+				drawable += single->DrawableItems;
+				submeshes += single->SubmeshCount;
+				for (const AssetHandle material : single->Materials)
+				{
+					if (std::ranges::find(materials, material) == materials.end())
+						materials.push_back(material);
+				}
+				morphs.insert(morphs.end(), single->DefaultMorphs.begin(), single->DefaultMorphs.end());
+			}
+			CHECK(whole->Box == box);
+			CHECK(whole->CasterBox == casterBox);
+			CHECK(whole->Unbounded == unbounded);
+			CHECK(whole->CastersUnbounded == castersUnbounded);
+			CHECK(whole->DrawableItems == drawable);
+			CHECK(whole->SubmeshCount == submeshes);
+			CHECK(whole->Materials == materials);
+			CHECK(whole->DefaultMorphs == morphs);
+			return repeats;
+		}
+
+	}
+
+	TEST_SUITE("Renderer")
+	{
+		// M67 (Docs/Decisions/0090-m67-island-frames-and-release.md decision 3C): a cell's items that share their mesh, item
+		// materials, mirroring, parameters and shadow casting resolve them once (the per-cell memo), and the cell's preparation
+		// equals its items' preparations one by one: the same keys by content, draws, casters with their boxes and M29
+		// signatures at every level, and boxes. A static cell of mixed meshes and materials, mirrored, dissolving, Mask
+		// parameters, Blend, non-casting, default-morphing, a null mesh and a non-finite item, each but the last two repeated;
+		// and the foliage cells of a scatter of windy level-of-detail quads and cubes.
+		TEST_CASE("StaticScenery: a cell prepared from its per-cell memo equals the per-item preparation" * doctest::test_suite(Test::GpuSuite))
+		{
+			Test::HeadlessGpuFixture gpu;
+			ENGINE_REQUIRE_GPU(gpu);
+			GraphicsDevice& device = gpu.GetDevice();
+			{
+				Test::SceneRendererIntegrationFixture fixture(gpu, Width, Height);
+				PublishMemoAssets(fixture);
+				Ref<RenderStaticCell> mixed = CreateRef<RenderStaticCell>();
+				const auto add = [&mixed](MeshDrawItem item)
+				{
+					mixed->PickTable.push_back(item.Entity);
+					mixed->Dissolving = mixed->Dissolving || item.Parameters.DissolveAmount > 0.0f;
+					mixed->Items.push_back(std::move(item));
+				};
+				for (int round = 0; round < 2; ++round)
+				{
+					const float x = 4.0f * static_cast<float>(round);
+					const uint64_t entity = 100 * (static_cast<uint64_t>(round) + 1);
+					add(MakeItem(Place(glm::vec3(x, 0.0f, -4.0f)), PlainMeshHandle, GreyMaterialHandle, entity + 1));
+					add(MakeItem(Place(glm::vec3(x + 0.5f, 0.0f, -5.0f), glm::vec3(1.2f), 30.0f), BuiltinAssetHandles::CubeMesh, RedMaterialHandle, entity + 2));
+					add(MakeItem(Place(glm::vec3(x + 1.0f, 0.0f, -6.0f), glm::vec3(-0.8f, 0.8f, 0.8f), 15.0f), BuiltinAssetHandles::CubeMesh, RedMaterialHandle, entity + 3));
+					MeshDrawItem dissolving = MakeItem(Place(glm::vec3(x + 1.5f, 0.0f, -7.0f)), BuiltinAssetHandles::CubeMesh, GreyMaterialHandle, entity + 4);
+					dissolving.Parameters.DissolveAmount = 0.35f;
+					dissolving.Parameters.DissolveNoiseScale = 3.0f;
+					add(dissolving);
+					MeshDrawItem offset = MakeItem(Place(glm::vec3(x + 2.0f, 0.0f, -8.0f)), BuiltinAssetHandles::SphereMesh, MaskMaterialHandle, entity + 5);
+					offset.Parameters.UVOffset = glm::vec2(0.25f, 0.5f);
+					add(offset);
+					add(MakeItem(Place(glm::vec3(x + 2.5f, 0.0f, -9.0f), glm::vec3(0.6f)), BuiltinAssetHandles::CubeMesh, GlassMaterialHandle, entity + 6, false));
+					add(MakeItem(Place(glm::vec3(x + 3.0f, 0.0f, -10.0f)), PlainMeshHandle, GreyMaterialHandle, entity + 7, false));
+					add(MakeItem(Place(glm::vec3(x + 3.5f, 0.0f, -11.0f)), MorphedMeshHandle, GreenMaterialHandle, entity + 8));
+					add(MakeItem(Place(glm::vec3(x, 1.0f, -4.0f)), LodQuadHandle, WindMaterialHandle, entity + 9));
+				}
+				add(MakeItem(Place(glm::vec3(1.0f, 2.0f, -5.0f)), AssetHandle(), GreyMaterialHandle, 901));
+				glm::mat4 broken = Place(glm::vec3(1.0f, 2.0f, -6.0f));
+				broken[3].x = std::numeric_limits<float>::quiet_NaN();
+				add(MakeItem(broken, PlainMeshHandle, GreyMaterialHandle, 902));
+				CHECK(CheckCellPreparation(fixture.Cache(), mixed) == 9);
+
+				const std::vector<Ref<const RenderStaticCell>>* scatter = fixture.Cache().GetFoliageCells(MakeMemoScatter(fixture));
+				REQUIRE(scatter != nullptr);
+				REQUIRE_FALSE(scatter->empty());
+				size_t repeats = 0;
+				size_t items = 0;
+				for (const Ref<const RenderStaticCell>& cell : *scatter)
+				{
+					repeats += CheckCellPreparation(fixture.Cache(), cell);
+					items += cell->Items.size();
+				}
+				CHECK(items == 12);
+				CHECK(repeats > 0); // a cell of several instances of one layer
+			}
+			device.RunGarbageCollection();
+		}
+
+		// M67 (decision 3D): a renderer's new cell is prepared once for every renderer of its cache: the second renderer maps the
+		// cache's preparation (its staticCellsPrepared counts the cells, its staticItemsPrepared none), and each draws the
+		// image it draws with a cache of its own.
+		TEST_CASE("StaticScenery: two renderers of one cache prepare a new cell once, and each draws the image it draws alone" * doctest::test_suite(Test::GpuSuite))
+		{
+			Test::HeadlessGpuFixture gpu;
+			ENGINE_REQUIRE_GPU(gpu);
+			GraphicsDevice& device = gpu.GetDevice();
+			// The scenery's static twin from the fixture's camera, and from a second camera.
+			const auto views = [](Test::SceneRendererIntegrationFixture& fixture)
+			{
+				RenderSnapshot first = MakeStaticTwin(MakeScenery(fixture));
+				RenderSnapshot second = first;
+				PlaceCamera(second, glm::vec3(4.0f, 2.0f, 1.0f), glm::normalize(glm::vec3(-0.4f, -0.2f, -1.0f)));
+				return std::pair(first, second);
+			};
+			// Renders `snapshot` with `renderer` and reads its image.
+			const auto render = [&device](SceneRenderer& renderer, RenderSnapshot snapshot, uint64_t frame)
+			{
+				snapshot.FrameIndex = frame;
+				Result<nvrhi::CommandListHandle> list = device.CreateCommandList();
+				REQUIRE(list.has_value());
+				(*list)->open();
+				const Status rendered = renderer.Render(**list, snapshot);
+				(*list)->close();
+				renderer.OnSubmitted(snapshot.FrameIndex, device.ExecuteCommandList(**list));
+				REQUIRE_MESSAGE(rendered.has_value(), rendered.error().ToString());
+				REQUIRE(renderer.GetFinalTexture() != nullptr);
+				Readback readback(device);
+				Result<Image> image = readback.ReadTexture(*renderer.GetFinalTexture());
+				REQUIRE_MESSAGE(image.has_value(), image.error().ToString());
+				return std::move(*image);
+			};
+			std::array<Image, 2> alone;
+			for (size_t view = 0; view < alone.size(); ++view)
+			{
+				Test::SceneRendererIntegrationFixture fixture(gpu, Width, Height);
+				PublishAssets(fixture);
+				const auto [first, second] = views(fixture);
+				alone[view] = render(fixture.Renderer(), view == 0 ? first : second, 1);
+				CHECK(fixture.Renderer().GetRenderStats().StaticItemsPrepared > 0);
+			}
+			{
+				Test::SceneRendererIntegrationFixture fixture(gpu, Width, Height);
+				PublishAssets(fixture);
+				const auto [first, second] = views(fixture);
+				const uint32_t cells = static_cast<uint32_t>(first.StaticSet->Cells.size());
+				uint32_t items = 0;
+				for (const Ref<const RenderStaticCell>& cell : first.StaticSet->Cells)
+					items += static_cast<uint32_t>(cell->Items.size());
+				Result<Scope<SceneRenderer>> other = SceneRenderer::Create(device, fixture.Pipelines(), fixture.Cache(), fixture.Assets(), { Width, Height });
+				REQUIRE_MESSAGE(other.has_value(), other.error().ToString());
+				const Image shared = render(fixture.Renderer(), first, 1);
+				const RenderStats& preparing = fixture.Renderer().GetRenderStats();
+				CHECK(preparing.StaticCellsPrepared == cells);
+				CHECK(preparing.StaticItemsPrepared == items);
+				CHECK(fixture.Cache().GetStats().SharedStaticCellCount == cells);
+				const Image mapped = render(**other, second, 1);
+				const RenderStats& mapping = (*other)->GetRenderStats();
+				CHECK(mapping.StaticCellsPrepared == cells);
+				CHECK(mapping.StaticItemsPrepared == 0);
+				CHECK(CountDifferences(shared, alone[0]) == 0);
+				CHECK(CountDifferences(mapped, alone[1]) == 0);
+				// A steady frame of each prepares and maps nothing.
+				static_cast<void>(render(fixture.Renderer(), first, 2));
+				static_cast<void>(render(**other, second, 2));
+				CHECK(fixture.Renderer().GetRenderStats().StaticCellsPrepared == 0);
+				CHECK((*other)->GetRenderStats().StaticCellsPrepared == 0);
+				CHECK((*other)->GetRenderStats().StaticItemsPrepared == 0);
+			}
+			device.RunGarbageCollection();
 		}
 	}
 
