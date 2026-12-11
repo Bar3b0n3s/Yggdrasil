@@ -440,6 +440,11 @@ namespace Engine {
 		// transition's, and the events whose callbacks the next start flush delivers: the start islands' of a session's or a
 		// transition's startup, and the tick's SubScenes phase's.
 		std::map<AssetHandle, Ref<const Json>> SubSceneDocuments{};
+		// M67 (Docs/Decisions/0090-m67-island-frames-and-release.md decision 3A): the island-asset owner record the sub-scene
+		// systems join: the specification's SubSceneOwners (the host's), or OwnSubSceneOwners for a session without one;
+		// declared before the systems, so it outlives them.
+		SubSceneAssetOwners OwnSubSceneOwners{};
+		SubSceneAssetOwners* SubSceneOwners = &OwnSubSceneOwners;
 		Scope<SubSceneSystem> SubScenes{};
 		Scope<SubSceneSystem> PendingSubScenes{};
 		std::vector<SubSceneEvent> SubSceneEvents{};
@@ -890,7 +895,8 @@ namespace Engine {
 				.Documents = &SubSceneDocuments,
 				.Jobs = Jobs,
 				.OnWait = std::move(onWait),
-				.WorldDocument = std::move(world) });
+				.WorldDocument = std::move(world),
+				.Owners = SubSceneOwners });
 		}
 		// M50 (decision 3C): the SubScenes phase's events delivered at the end of a start flush, in their order (canonical order of
 		// the anchors): OnSubSceneLoaded or OnSubSceneUnloaded on the anchor's own behaviours.
@@ -1155,6 +1161,10 @@ namespace Engine {
 
 	void PlaySession::State::ClearPendingTransition()
 	{
+		// M67 (decision 3A): a transition that does not happen hands its start islands' ledger back to the current scene's,
+		// whose next release keeps what its islands use and releases the rest.
+		if (PendingSubScenes != nullptr && PendingScene != nullptr && SubScenes != nullptr)
+			static_cast<void>(PendingSubScenes->ReleaseAll(*PendingScene, SubScenes.get()));
 		PendingScene.reset();
 		PendingSubScenes.reset();
 		PendingSubSceneEvents.clear();
@@ -1423,7 +1433,9 @@ namespace Engine {
 		SpriteAnimation = std::move(*spriteAnimation);
 		Animation = std::move(*animation);
 		Navigation = std::move(navigation);
-		// M50: the new scene's sub-scenes; a request of the replaced scene goes with it.
+		// M50: the new scene's sub-scenes; a request of the replaced scene goes with it. M67 (decision 3A): the replaced
+		// scene's ledger passes to the new scene's, whose next release keeps what its islands use and releases the rest.
+		static_cast<void>(SubScenes->ReleaseAll(*RuntimeScene, PendingSubScenes.get()));
 		SubScenes = std::move(PendingSubScenes);
 		SubSceneEvents = std::move(PendingSubSceneEvents);
 		Parameters = std::move(PendingParameters);
@@ -2147,6 +2159,8 @@ namespace Engine {
 		state.Assets = specification.Assets;
 		state.Observer = specification.Observer;
 		state.Jobs = specification.Jobs;
+		if (specification.SubSceneOwners != nullptr)
+			state.SubSceneOwners = specification.SubSceneOwners;
 		state.Mode = specification.Mode;
 		state.Seed = specification.Seed;
 		state.Serial = specification.Serial;
@@ -2228,6 +2242,18 @@ namespace Engine {
 		state.Photos = CreateScope<PhotoAlbum>(specification.Photos);
 		state.UpdateTransforms();
 		state.SubScenes->PlaceStartIslands(*state.RuntimeScene, state.SubSceneEvents);
+		// M67 (Docs/Decisions/0090-m67-island-frames-and-release.md decision 3A): a start that fails from here on ends its
+		// start islands' ledger before the session goes, so it leaves none of their assets loaded.
+		struct EndIslandsOnFailure
+		{
+			PlaySession* Session = nullptr;
+			~EndIslandsOnFailure()
+			{
+				if (Session != nullptr)
+					static_cast<void>(Session->ReleaseAllStreamedAssets());
+			}
+		};
+		EndIslandsOnFailure failure{ .Session = session.get() };
 		// M20: the start document Scene.Reload restarts from while this scene is current, and the asset it came from.
 		state.CurrentDocument = std::move(startDocument);
 		state.CurrentSceneAsset = specification.SceneAsset;
@@ -2268,6 +2294,7 @@ namespace Engine {
 			state.TestRunAudioTime = specification.OwnsAudioTime;
 		}
 		ENGINE_TRY(state.PrepareScripts());
+		failure.Session = nullptr;
 		return session;
 	}
 
@@ -2698,6 +2725,21 @@ namespace Engine {
 		state.ReleasedAssets += released;
 		// After an island's unload its bodies are gone (the destroy flush), so the shapes only the cache holds go too.
 		if (std::exchange(state.ShapesUnloaded, false))
+			state.Physics->PruneShapeCache();
+		return released;
+	}
+
+	uint32_t PlaySession::ReleaseAllStreamedAssets()
+	{
+		State& state = *m_State;
+		uint32_t released = 0;
+		if (state.SubScenes != nullptr)
+			released += state.SubScenes->ReleaseAll(*state.RuntimeScene);
+		if (state.PendingSubScenes != nullptr && state.PendingScene != nullptr)
+			released += state.PendingSubScenes->ReleaseAll(*state.PendingScene);
+		state.ReleasedAssets += released;
+		state.ShapesUnloaded = false;
+		if (state.Physics != nullptr)
 			state.Physics->PruneShapeCache();
 		return released;
 	}

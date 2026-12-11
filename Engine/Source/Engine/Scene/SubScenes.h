@@ -161,6 +161,39 @@ namespace Engine {
 		std::vector<PreparedPhysicsShape> Shapes{};
 	};
 
+	class SubSceneSystem;
+
+	// M67 (Docs/Decisions/0090-m67-island-frames-and-release.md decision 3A, ADR 0087 decision 3G amended): the owner record of
+	// the island assets one asset manager's live sessions stream: the live SubSceneSystems over that manager (a host's play,
+	// record, replay, test and scratch sessions, and each session's current and pending scenes' systems), each owning its
+	// ledger. A system joins at its construction and leaves at its ReleaseAll or its destruction. Through it a system releases a
+	// streamed asset only when no live system's placed, unloading or preparing island references it and no live system's world
+	// document keeps it (rule 1), and passes an asset another live system's island references to that system's ledger instead
+	// (rule 2: the first such system in the order they joined), so ownership follows use across overlapping sessions: a
+	// replacement prepared before the old session ends inherits what its islands use, and a suspended play session keeps what
+	// it owns while a test run's sessions come and go. A host keeps one beside its AssetManager (EditorPlayController's,
+	// RuntimeApp's) and hands it to every session through PlaySessionSpecification::SubSceneOwners; a session without one keeps
+	// its own. The systems of one record share their type registry. Main thread only; outlives every system that joined it.
+	class SubSceneAssetOwners
+	{
+	public:
+		SubSceneAssetOwners() = default;
+		~SubSceneAssetOwners();
+
+		SubSceneAssetOwners(const SubSceneAssetOwners&) = delete;
+		SubSceneAssetOwners& operator=(const SubSceneAssetOwners&) = delete;
+
+		// The live systems that joined and have not left.
+		[[nodiscard]] size_t GetSystemCount() const { return m_Systems.size(); }
+		// The assets the ledgers ended since the last call released (SubSceneSystem::ReleaseAll without an heir): a host adds
+		// them to its safe point's condition for dropping the released assets' mirrors (GpuResourceCache::CollectReleased).
+		[[nodiscard]] uint32_t TakeEndReleases();
+	private:
+		friend class SubSceneSystem;
+		std::vector<SubSceneSystem*> m_Systems{}; // in the order they joined; not owned
+		uint32_t m_EndReleases = 0;
+	};
+
 	struct SubSceneSystemSpecification
 	{
 		AssetManager* Assets = nullptr; // the session's; null: every load fails
@@ -181,6 +214,10 @@ namespace Engine {
 		// M65 (decision 3G): the document the system's scene started from (a session's start document, a transition's), whose
 		// asset references (CollectDocumentAssetReferences, read at the first release) are never released; null: none.
 		Ref<const Json> WorldDocument{};
+		// M67 (decision 3A): the owner record of the asset manager's live systems (PlaySessionSpecification::SubSceneOwners, or
+		// the session's own), which the system joins at its construction and which outlives it; null: a system alone, whose
+		// releases consider its own islands and world only.
+		SubSceneAssetOwners* Owners = nullptr;
 	};
 
 	// M65 (decision 3D): the preparations and activation waits of one system (SubSceneSystem::GetStreamingStats). Preparing is
@@ -212,7 +249,8 @@ namespace Engine {
 	// The play session's sub-scenes (decision 3C): the requests of SubScene:Load and SubScene:Unload, the SubScenes phase of
 	// each world tick and the start islands, over the session's current scene. Its preparations are outside the scene and so
 	// outside the state hash; what they change (State, ActivationTick, the placed entities) is scene data. A scene transition
-	// makes a new system, so a pending request goes with the old scene.
+	// makes a new system, so a pending request goes with the old scene; M67: the old system's ledger passes to the new one's
+	// (ReleaseAll with an heir).
 	//
 	// M65 (Docs/Decisions/0087-m65-island-streaming.md decision 3D): a preparation runs between its request and its activation
 	// tick in stages, each on the main thread when the one before it is done: its document (an open tab's, or its scene asset's
@@ -224,8 +262,10 @@ namespace Engine {
 	class SubSceneSystem
 	{
 	public:
+		// M67: joins the specification's owner record (Owners).
 		explicit SubSceneSystem(const SubSceneSystemSpecification& specification);
-		// Waits for every preparation's jobs, cancelled ones included, and releases their results.
+		// Waits for every preparation's jobs, cancelled ones included, and releases their results; leaves the owner record. It
+		// releases no asset: a session's end and a scene transition end the ledger first (ReleaseAll).
 		~SubSceneSystem();
 
 		SubSceneSystem(const SubSceneSystem&) = delete;
@@ -286,7 +326,25 @@ namespace Engine {
 		// (InvalidState: its source importing, its last import failed, a dry run), stays queued for the next call. Returns the
 		// assets released. The host calls it through PlaySession::ReleaseStreamedAssets at its safe point, between
 		// frames; it changes the asset manager only (a released asset loads again at its version), never the scene.
+		// M67 (decision 3A): the islands and worlds are those of every live system of the owner record (Owners), read with
+		// `scene`'s type registry: a queued asset another live system's island references passes to that system's ledger
+		// (rule 2), and one another live system's world keeps is dropped as the system's own world's is.
 		[[nodiscard]] uint32_t ReleaseAssets(const Scene& scene);
+		// M67 (Docs/Decisions/0090-m67-island-frames-and-release.md decision 3A, ADR 0087 decision 3G amended): ends the
+		// ledger, at a session's end (PlaySession::ReleaseAllStreamedAssets) and at a scene transition; `scene` is the system's
+		// scene. Every preparation ends (its streamed assets join the ledger, as a cancellation's do) and no island of the
+		// system counts as a user from then on.
+		// - Without an heir: it waits for its preparations' jobs and its streamed assets' loads (AssetManager::WaitFor), then
+		//   each streamed asset another live system's island references passes to that system's ledger (rule 2), one a live
+		//   system's world keeps is dropped, and every other is released now, in handle order; a release refused for now
+		//   (InvalidState: its source importing, a dry run) leaves that asset loaded, in no ledger. Returns the assets released,
+		//   which the owner record also counts for the host (SubSceneAssetOwners::TakeEndReleases).
+		// - With an heir (a scene transition's incoming system, or a cancelled transition's current one): the whole ledger
+		//   passes to the heir's, queued for release at the heir's next ReleaseAssets (the host's next safe point), which keeps
+		//   what the heir's islands use and its world lists and releases the rest; it waits for nothing (the destructor takes the
+		//   running jobs) and returns 0.
+		// Then the system leaves its owner record. Main thread; changes the asset manager only, never the scene.
+		[[nodiscard]] uint32_t ReleaseAll(const Scene& scene, SubSceneSystem* heir = nullptr);
 
 		// The anchors whose State is Loaded and the entities their islands placed (counted at each placement), for the
 		// performance readout (ScriptPerformanceStats' SubScenesLoaded and SubSceneEntities). Deterministic.
@@ -354,6 +412,15 @@ namespace Engine {
 		void NoteStreamed(Preparation& preparation, bool release);
 		// M65: queues the streamed assets of `references` for release (ReleaseAssets).
 		void QueueReleases(std::span<const AssetHandle> references);
+		// M67: blocks until every job `preparation` started has ended, and takes their results.
+		static void TakeJobs(Preparation& preparation);
+		// M67: the world start document's references (sorted, read once with `registry`).
+		const std::vector<AssetHandle>& ReadWorldAssets(const TypeRegistry& registry);
+		// M67 (decision 3A): applies the release queue: rule 1 over the owner record's live systems (this one's islands count
+		// as users unless `ended`), rule 2's hand-offs; returns the assets released.
+		[[nodiscard]] uint32_t ApplyReleases(const Scene& scene, bool ended);
+		// M67: leaves the owner record, if it joined one.
+		void LeaveOwners();
 	private:
 		SubSceneSystemSpecification m_Specification{};
 		std::map<UUID, Preparation> m_Prepared{}; // by anchor: the Preparing anchors' preparations (lookup only)

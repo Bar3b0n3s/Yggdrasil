@@ -491,33 +491,55 @@ namespace Engine {
 		}
 	}
 
+	SubSceneAssetOwners::~SubSceneAssetOwners()
+	{
+		ENGINE_CORE_ASSERT(m_Systems.empty(), "An island-asset owner record went before {} of its sub-scene systems", m_Systems.size());
+	}
+
+	uint32_t SubSceneAssetOwners::TakeEndReleases()
+	{
+		return std::exchange(m_EndReleases, 0);
+	}
+
 	SubSceneSystem::SubSceneSystem(const SubSceneSystemSpecification& specification)
 		: m_Specification(specification)
 	{
+		if (m_Specification.Owners != nullptr)
+			m_Specification.Owners->m_Systems.push_back(this);
 	}
 
 	SubSceneSystem::~SubSceneSystem()
 	{
 		// Decision 3D's cancellation: every job a preparation started ends before the system goes, and its result is taken
 		// and released here, on the main thread (a PhysicsShape is released on the main thread).
-		const auto release = [](Preparation& preparation)
-		{
-			if (preparation.DocumentLoad.IsValid())
-				static_cast<void>(preparation.DocumentLoad.Take());
-			if (preparation.Read.IsValid())
-				static_cast<void>(preparation.Read.Take());
-			for (JobHandle<AssetRef<Asset>>& load : preparation.Loads)
-			{
-				if (load.IsValid())
-					static_cast<void>(load.Take());
-			}
-			if (preparation.ShapesJob.IsValid())
-				static_cast<void>(preparation.ShapesJob.Take());
-		};
 		for (auto& [anchor, preparation] : m_Prepared)
-			release(preparation);
+			TakeJobs(preparation);
 		for (Preparation& preparation : m_Abandoned)
-			release(preparation);
+			TakeJobs(preparation);
+		LeaveOwners();
+	}
+
+	void SubSceneSystem::TakeJobs(Preparation& preparation)
+	{
+		if (preparation.DocumentLoad.IsValid())
+			static_cast<void>(std::exchange(preparation.DocumentLoad, {}).Take());
+		if (preparation.Read.IsValid())
+			static_cast<void>(std::exchange(preparation.Read, {}).Take());
+		for (JobHandle<AssetRef<Asset>>& load : preparation.Loads)
+		{
+			if (load.IsValid())
+				static_cast<void>(std::exchange(load, {}).Take());
+		}
+		if (preparation.ShapesJob.IsValid())
+			static_cast<void>(std::exchange(preparation.ShapesJob, {}).Take());
+	}
+
+	void SubSceneSystem::LeaveOwners()
+	{
+		if (m_Specification.Owners == nullptr)
+			return;
+		std::erase(m_Specification.Owners->m_Systems, this);
+		m_Specification.Owners = nullptr;
 	}
 
 	Status SubSceneSystem::Request(Scene& scene, UUID anchor, bool load, uint64_t worldTick)
@@ -1226,25 +1248,86 @@ namespace Engine {
 		return handles;
 	}
 
-	uint32_t SubSceneSystem::ReleaseAssets(const Scene& scene)
+	const std::vector<AssetHandle>& SubSceneSystem::ReadWorldAssets(const TypeRegistry& registry)
 	{
-		if (m_Releases.empty() || m_Specification.Assets == nullptr)
-			return 0;
 		if (!m_WorldAssets.has_value())
 		{
 			// Read once: the world's own references stay loaded for the system's life.
 			std::vector<AssetHandle> world;
 			if (m_Specification.WorldDocument != nullptr)
-				world = CollectDocumentAssetReferences(*m_Specification.WorldDocument, scene.GetTypeRegistry(), m_Specification.Schemas.get());
+				world = CollectDocumentAssetReferences(*m_Specification.WorldDocument, registry, m_Specification.Schemas.get());
 			std::ranges::sort(world);
 			m_WorldAssets = std::move(world);
 		}
-		// What the world draws stays loaded (the W65.3 review's finding 1): its references, and the render dependencies of
+		return *m_WorldAssets;
+	}
+
+	uint32_t SubSceneSystem::ReleaseAssets(const Scene& scene)
+	{
+		if (m_Releases.empty() || m_Specification.Assets == nullptr)
+			return 0;
+		return ApplyReleases(scene, false);
+	}
+
+	uint32_t SubSceneSystem::ReleaseAll(const Scene& scene, SubSceneSystem* heir)
+	{
+		// Every preparation ends as a cancellation does: its streamed assets join the ledger, and its running jobs are kept
+		// among the cancelled ones. No island of the system is a user from now on.
+		while (!m_Prepared.empty())
+			Abandon(m_Prepared.begin()->first);
+		m_IslandAssets.clear();
+		uint32_t released = 0;
+		if (heir != nullptr && heir != this)
+		{
+			// A transition's hand-off: the heir's next ReleaseAssets keeps what its islands use and releases the rest.
+			heir->m_Streamed.insert(m_Streamed.begin(), m_Streamed.end());
+			heir->m_Releases.insert(m_Streamed.begin(), m_Streamed.end());
+		}
+		else if (m_Specification.Assets != nullptr && !m_Streamed.empty())
+		{
+			// The preparations' jobs and the streamed assets' loads end first, so nothing is Loading when the release comes.
+			for (Preparation& preparation : m_Abandoned)
+				TakeJobs(preparation);
+			m_Abandoned.clear();
+			const std::vector<AssetHandle> streamed(m_Streamed.begin(), m_Streamed.end());
+			m_Specification.Assets->WaitFor(streamed);
+			m_Releases = m_Streamed;
+			released = ApplyReleases(scene, true);
+			if (m_Specification.Owners != nullptr)
+				m_Specification.Owners->m_EndReleases += released;
+		}
+		// What is left (a release refused for now) stays loaded: no ledger holds it any more.
+		m_Streamed.clear();
+		m_Releases.clear();
+		LeaveOwners();
+		return released;
+	}
+
+	uint32_t SubSceneSystem::ApplyReleases(const Scene& scene, bool ended)
+	{
+		const TypeRegistry& registry = scene.GetTypeRegistry();
+		// M67 (decision 3A): the live systems of the owner record, in the order they joined, this one aside.
+		std::vector<SubSceneSystem*> others;
+		if (m_Specification.Owners != nullptr)
+		{
+			for (SubSceneSystem* other : m_Specification.Owners->m_Systems)
+			{
+				if (other != this)
+					others.push_back(other);
+			}
+		}
+		// What the worlds draw stays loaded (the W65.3 review's finding 1): their references, and the render dependencies of
 		// those loaded now (a mesh's slots' default materials and a material's textures, then the textures of the materials
 		// found), as a preparation finds them. A lookup of a loaded asset only: an unloaded one is not drawn yet, and its first
 		// draw loads its dependencies.
-		std::set<AssetHandle> world(m_WorldAssets->begin(), m_WorldAssets->end());
-		std::vector<AssetHandle> round = *m_WorldAssets;
+		const std::vector<AssetHandle>& own = ReadWorldAssets(registry);
+		std::set<AssetHandle> world(own.begin(), own.end());
+		for (SubSceneSystem* other : others)
+		{
+			const std::vector<AssetHandle>& theirs = other->ReadWorldAssets(registry);
+			world.insert(theirs.begin(), theirs.end());
+		}
+		std::vector<AssetHandle> round(world.begin(), world.end());
 		for (int depth = 0; depth < 2 && !round.empty(); ++depth)
 		{
 			std::vector<AssetHandle> dependencies;
@@ -1262,13 +1345,28 @@ namespace Engine {
 					round.push_back(handle);
 			}
 		}
-		std::set<AssetHandle> used;
-		for (const auto& [anchor, references] : m_IslandAssets)
-			used.insert(references.begin(), references.end());
-		for (const auto& [anchor, preparation] : m_Prepared)
+		// The islands that use an asset: this system's (none once its ledger ended), then each other live system's, the first in
+		// the order they joined.
+		const auto collectUsers = [](const SubSceneSystem& system, std::set<AssetHandle>& handles)
 		{
-			used.insert(preparation.Assets.begin(), preparation.Assets.end());
-			used.insert(preparation.Scene);
+			for (const auto& [anchor, references] : system.m_IslandAssets)
+				handles.insert(references.begin(), references.end());
+			for (const auto& [anchor, preparation] : system.m_Prepared)
+			{
+				handles.insert(preparation.Assets.begin(), preparation.Assets.end());
+				handles.insert(preparation.Scene);
+			}
+		};
+		std::set<AssetHandle> used;
+		if (!ended)
+			collectUsers(*this, used);
+		std::map<AssetHandle, SubSceneSystem*> heirs;
+		for (SubSceneSystem* other : others)
+		{
+			std::set<AssetHandle> theirs;
+			collectUsers(*other, theirs);
+			for (const AssetHandle handle : theirs)
+				heirs.try_emplace(handle, other);
 		}
 		uint32_t released = 0;
 		for (auto entry = m_Releases.begin(); entry != m_Releases.end();)
@@ -1277,6 +1375,15 @@ namespace Engine {
 			// An island that uses it releases it at its own unload; the world's are never released.
 			if (used.contains(handle) || !m_Streamed.contains(handle))
 			{
+				entry = m_Releases.erase(entry);
+				continue;
+			}
+			// M67 (rule 2): another live system's island uses it, so it passes to that system's ledger, which releases it at that
+			// island's unload.
+			if (const auto heir = heirs.find(handle); heir != heirs.end())
+			{
+				heir->second->m_Streamed.insert(handle);
+				m_Streamed.erase(handle);
 				entry = m_Releases.erase(entry);
 				continue;
 			}

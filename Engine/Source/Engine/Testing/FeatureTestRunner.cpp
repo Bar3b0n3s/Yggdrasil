@@ -641,6 +641,11 @@ namespace Engine {
 			if (Published)
 				Host->SetActiveTestSession(nullptr);
 			Published = false;
+			// M67 (Docs/Decisions/0090-m67-island-frames-and-release.md decision 3A): the session's end for its islands, at the
+			// host's safe point (Begin and Advance run there): what another live session's islands use passes to it and the
+			// rest is released, so the next session (discovery's next, a case's, a replay's) finds a fresh process's island
+			// residency.
+			static_cast<void>(Session->ReleaseAllStreamedAssets());
 			Session.reset();
 			Scheduler.reset();
 			FrameClock.reset();

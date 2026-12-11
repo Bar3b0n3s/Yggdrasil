@@ -181,6 +181,10 @@ namespace Engine {
 	struct EditorPlayController::State final : IPlaySessionHost
 	{
 		EditorContext* Editor = nullptr; // documented back-reference: owns the controller
+		// M67 (Docs/Decisions/0090-m67-island-frames-and-release.md decision 3A): the editor's island-asset owner record, which
+		// every session PrepareSession makes over the editor's asset manager shares; declared before the session, so it outlives
+		// it (a test run's sessions end before the controller: CloseProject refuses while a run owns the project).
+		SubSceneAssetOwners SubSceneOwners{};
 		Scope<PlaySession> Session;
 		ReplayHeader Header{};
 		std::optional<AudioMix> MixerBaseline{};
@@ -426,6 +430,10 @@ namespace Engine {
 		// A play selection with no played scene to go back to (one made after the played tab closed, which the addressed scene
 		// holds) is dropped; a parked scene's is dropped when it is next addressed (EditorContext::UnparkScene).
 		const bool dropsSelection = !carriesSelection && Editor->GetSelectionTarget() == SceneTarget::Play;
+		// M67 (decision 3A): the session's end for its islands: what another live session's islands use passes to it (none in
+		// ordinary play), the rest is released, so the next Play's start islands stream and release their own.
+		if (Session != nullptr)
+			static_cast<void>(Session->ReleaseAllStreamedAssets());
 		Session.reset();
 		if (CursorBaseline)
 		{
@@ -545,6 +553,9 @@ namespace Engine {
 		specification.Photos = m_State->MakePhotoAlbum(openIslands, testHost != nullptr, scratch);
 		// M65 (Docs/Decisions/0087-m65-island-streaming.md decision 3D): islands prepare on the editor's jobs.
 		specification.Jobs = &editor.GetEngine().GetJobSystem();
+		// M67 (Docs/Decisions/0090-m67-island-frames-and-release.md decision 3A): every session over the editor's asset manager
+		// shares its owner record, so an island asset passes between overlapping sessions.
+		specification.SubSceneOwners = &m_State->SubSceneOwners;
 		specification.Serial = m_State->NextSerial++;
 		specification.Audio = scratch ? nullptr : editor.GetEngine().GetAudioEngine();
 		specification.OwnsAudioTime = ownsAudio;
@@ -747,6 +758,11 @@ namespace Engine {
 	PlaySession* EditorPlayController::GetSession() const
 	{
 		return m_State->TestOwner != nullptr ? m_State->TestSession : m_State->Session.get();
+	}
+
+	uint32_t EditorPlayController::TakeSessionEndReleases()
+	{
+		return m_State->SubSceneOwners.TakeEndReleases();
 	}
 
 	void EditorPlayController::OnFixedStep()
@@ -1292,7 +1308,15 @@ namespace Engine {
 		// Recording and replay sessions are deterministic: they keep the fixed view, lockstep or not.
 		ENGINE_TRY_ASSIGN(PreparedSession prepared, PrepareSession(options, std::move(project), false, nullptr, nullptr, false, false, nullptr, false, true));
 		if (!prepared.Header.Scene.Handle.IsValid())
+		{
+			// M67 (decision 3A): the refused replacement's start islands release their own; the old session keeps its ledger.
+			static_cast<void>(prepared.Session->ReleaseAllStreamedAssets());
 			return MakeError(ErrorCode::InvalidState, "recording and replay require a saved scene asset");
+		}
+		// M67 (Docs/Decisions/0090-m67-island-frames-and-release.md decision 3A): the replaced session ends its islands' ledger
+		// while the replacement lives: the assets the replacement's islands use pass to it, and the rest is released.
+		if (state.Session != nullptr)
+			static_cast<void>(state.Session->ReleaseAllStreamedAssets());
 		state.Session.reset();
 		if (!state.CursorBaseline)
 			state.CursorBaseline = cursor;

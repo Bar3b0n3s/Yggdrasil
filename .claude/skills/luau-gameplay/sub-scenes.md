@@ -125,6 +125,12 @@ return Script.Define("Harbour", Harbour)
   textures, stay, and so do assets a script loaded with `Assets.Load` before any island's preparation did; one a script
   loads while an island already holds it is released with that island. Reference assets several islands share from the
   world if they must never reload.
+- **A session's end and a scene transition free what their islands loaded and no live session uses** (M67): stopping
+  play, each test session (suite discovery's, each `Isolation = "Case"` case's) and a replay's end release their
+  islands' assets, and a transition releases the old scene's island assets the new scene's islands do not use. So every
+  session, test runs included, finds its start islands' assets unloaded and a start island's unload releases them, as
+  in play. A test run started during play leaves the paused play session's island assets loaded: check a start
+  island's release in a test run outside play.
 
 ## Counters
 

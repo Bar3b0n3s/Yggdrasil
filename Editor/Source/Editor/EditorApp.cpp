@@ -1306,10 +1306,15 @@ namespace Engine {
 			state.Editor->GetPlay().OnSafePoint();
 		// M65 (Docs/Decisions/0087-m65-island-streaming.md decision 3G): the play session's (or a test run's) release queue,
 		// rendering or not (--renderer none included), after the previous frame's renders executed and before this frame's
-		// mirror collection (OnRender); then the released assets' mirrors. A dry run keeps the queue for later.
+		// mirror collection (OnRender); then the released assets' mirrors. A dry run keeps the queue for later. M67
+		// (Docs/Decisions/0090-m67-island-frames-and-release.md decision 3A): the mirrors of what the sessions' ends released
+		// since (EditorPlayController::TakeSessionEndReleases) go too.
 		if (state.Editor != nullptr && !state.Editor->IsDryRun())
 		{
-			if (PlaySession* session = state.Editor->GetPlay().GetSession(); session != nullptr && session->ReleaseStreamedAssets() > 0 && m_Rendering)
+			EditorPlayController& play = state.Editor->GetPlay();
+			PlaySession* session = play.GetSession();
+			const uint32_t released = (session != nullptr ? session->ReleaseStreamedAssets() : 0) + play.TakeSessionEndReleases();
+			if (released > 0 && m_Rendering)
 				state.ReleasedMirrors += m_Rendering->Cache->CollectReleased();
 		}
 
