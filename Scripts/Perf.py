@@ -142,6 +142,19 @@ takes a profiler.capture of SUB_SCENES_TERRAIN_PROFILE_FRAMES frames:
     to the end of the first PhysicsComposition::PrepareShapes zone after it (its last stage, on a worker): the delay a
     game's ActivationDelayTicks must cover, at the frame rate it ran;
 captured only when the capture holds at least SUB_SCENES_TERRAIN_CYCLES of each.
+Then (M67, Docs/Decisions/0090-m67-island-frames-and-release.md decisions 3H and 3I) it generates the swap world:
+Assets/Perf/SwapIsland.scene, a 1 km flat terrain with the foliage part's three scatter layers (25,875 instances,
+foliage.edit's Fill), 320 static props (five built-in meshes, each with each of 64 materials of the island's own) and
+60 walking IkRig instances; Assets/Perf/SwapSpire.scene, a 400 m terrain with two scatter layers of its own; and
+Assets/Perf/SwapWorld.scene, a Sky's sun with cascades, a camera over the island, the minimap's 256 x 256 Simple
+CameraTarget at interval 4 shown by a raw image, the Proxy (the island's scatter on a terrain of its own, without
+colliders) and the anchor Landfall (its Proxy, ActivationDelayTicks 30, a cycler loading it every 120 ticks and
+unloading it 80 ticks into the cycle); Assets/Perf/SwapCrossingWorld.scene adds the anchor Spire, placed at the start.
+It plays each world in real time under a profiler.capture of SWAP_PROFILE_FRAMES frames and prints, for its
+activations and its unloads, each window's largest frame (the frame holding the SubScenes::Place or SubScenes::Unload
+zone and the next four, the minimap's interval) with that frame's Prepare and Deform stages and their parts' zones, and
+the windows whose static record buffer grew (no metric yet: W67.3 adds subScenes/SwapFrames/cpuMs and
+subScenes/UnloadFrames/cpuMs).
 Then (M49, Docs/Decisions/0068-m49-scatter.md decision 3K and its W49.3 record; the "foliage" part) another
 --headless-game-view editor at 1920 x 1080 generates Assets/Perf/Landfall26k.scene: a 1 km terrain whose Foliage
 foliage.edit fills with 19,881 grass cones without shadows fading out before 140 m, 2,025 of LodTree.gltf's trees with
@@ -562,6 +575,54 @@ function SubScenesTerrainCycler.OnFixedUpdate(self: ScriptInstance, _dt: number)
 end
 
 return Script.Define("SubScenesTerrainCycler", SubScenesTerrainCycler)
+"""
+# M67 (Docs/Decisions/0090-m67-island-frames-and-release.md decisions 3H and 3I; the subScenes part): the swap world
+# (module docstring): an island holding the foliage part's Landfall-like scatter, SWAP_RIGS walking rigs and
+# SWAP_PROP_MATERIALS x SWAP_PROP_MESHES static props of their own (keys a key-table reset finds unused once the
+# island goes), its proxy (the same scatter on another entity, the anchor's SubScene Proxy), and the minimap's
+# 256 x 256 target at interval 4; and its crossing variant, whose second island, the Spire, holds a scatter of its own
+# and stays placed. The zones each window's largest frame is read for.
+SWAP_HEIGHTFIELD = "Assets/Perf/Swap1000.heightfield"
+SWAP_ISLAND = "Assets/Perf/SwapIsland.scene"
+SWAP_SPIRE = "Assets/Perf/SwapSpire.scene"
+SWAP_WORLD = "Assets/Perf/SwapWorld.scene"
+SWAP_CROSSING_WORLD = "Assets/Perf/SwapCrossingWorld.scene"
+SWAP_CYCLER = "Assets/Perf/SwapCycler.luau"
+SWAP_TERRAIN = "/IslandRoot/Terrain"
+SWAP_RIGS = 60
+SWAP_PROP_MATERIALS = 64
+SWAP_PROP_MESHES = ("0000000000000101", "engine://Meshes/Sphere", "engine://Meshes/Cone", "engine://Meshes/Cylinder",
+                    "engine://Meshes/Capsule")
+SWAP_SPIRE_EXTENT = 400.0  # metres: the Spire's side
+SWAP_SPIRE_SPACING = 4.0  # metres: about 10,000 instances a layer over the Spire
+SWAP_ACTIVATION_DELAY_TICKS = 30
+SWAP_CYCLE_TICKS = 120
+SWAP_UNLOAD_PHASE = 80
+SWAP_CYCLES = 4
+SWAP_PROFILE_FRAMES = 600  # profiler.capture's most
+SWAP_WINDOW_FRAMES = 5  # the activation's or unload's frame and the next four: the minimap's interval
+SWAP_ZONES = ("Stage:Prepare", "Stage:Deform", "SceneRenderer::PrepareStaticSet", "GpuResourceCache::GetFoliageCells",
+              "GpuResourceCache::AcquireStaticRecords", "GpuResourceCache::GrowStaticRecords",
+              "SceneRenderer::PrepareStaticCells", "SceneRenderer::ReleaseStaticCells", "SceneRenderer::PrepareDraws",
+              "SceneRenderer::AcquireDeformedMeshes", "SceneRenderer::PrepareCasters", "SceneRenderer::TextureView",
+              "SkinningPass::Record", "PlaySession::FixedStep", "ExtractRenderSnapshot")
+SWAP_CYCLER_SOURCE = f"""--!strict
+-- On Scripts/Perf.py's swap world's anchor: every {SWAP_CYCLE_TICKS} ticks it loads the anchor's island when it is
+-- away, and {SWAP_UNLOAD_PHASE} ticks into the cycle it unloads it when it is there (ActivationDelayTicks
+-- {SWAP_ACTIVATION_DELAY_TICKS}); the engine turns the anchor's Proxy off while the island is placed.
+local SwapCycler = {{}}
+
+function SwapCycler.OnFixedUpdate(self: ScriptInstance, _dt: number)
+\tlocal anchor = self.Entity.SubScene :: SubScene
+\tlocal phase = Time.GetTick() % {SWAP_CYCLE_TICKS}
+\tif phase == 0 and anchor.State == "Unloaded" then
+\t\tanchor:Load()
+\telseif phase == {SWAP_UNLOAD_PHASE} and anchor.State == "Loaded" then
+\t\tanchor:Unload()
+\tend
+end
+
+return Script.Define("SwapCycler", SwapCycler)
 """
 # M45: the sky's cove (module docstring), its sun's turner, its two metrics and the rows each sums.
 SKY_SCENE = "Assets/Perf/Sky.scene"
@@ -2624,6 +2685,72 @@ class Capture:
             self.console.print(f"      {label}: median {summary.median:.3f} ms of the activation tick "
                                f"({percent:.1f} %)")
 
+    def sub_scenes_swap(self, client: Any) -> None:
+        """The swap world and its crossing variant (module docstring; ADR 0090 decisions 3H and 3I): each played in
+        real time under a profiler.capture of SWAP_PROFILE_FRAMES frames, printing, for its activations and its unloads,
+        the median and the largest of each window's largest frame (swap_windows) with that frame's zones' medians, and
+        the windows whose record buffer grew. An engine error or a capture with fewer than SWAP_CYCLES activations or
+        unloads makes it a warning."""
+        try:
+            self.call(client, "asset.create", {"type": "Heightfield", "path": SWAP_HEIGHTFIELD})
+            for index in range(SWAP_PROP_MATERIALS):
+                self.call(client, "asset.create", {"type": "Material", "path": swap_prop_material(index),
+                                                   "values": {"Roughness": round(0.2 + index / 100.0, 3)}})
+            self.call(client, "script.write", {"path": SWAP_CYCLER, "source": SWAP_CYCLER_SOURCE})
+            self.call(client, "project.refreshAssets", {}, timeout=STEP_TIMEOUT_SECONDS)
+            instances = ""
+            for path, ops, layers in ((SWAP_SPIRE, swap_spire_ops(), 2),
+                                      (SWAP_ISLAND, swap_island_ops(), len(FOLIAGE_GRID))):
+                self.call(client, "scene.new", {"path": path, "template": "Empty", "discardChanges": True},
+                          timeout=STEP_TIMEOUT_SECONDS)
+                for index, batch in enumerate(batches(ops)):
+                    self.call(client, "edit.batch", {"label": f"Perf: {path} {index + 1}", "ops": batch},
+                              timeout=STEP_TIMEOUT_SECONDS)
+                for layer in range(layers):
+                    self.call(client, "foliage.edit", {"entity": SWAP_TERRAIN, "tool": "Fill", "layer": layer},
+                              timeout=STEP_TIMEOUT_SECONDS)
+                self.call(client, "scene.save", {}, timeout=STEP_TIMEOUT_SECONDS)
+                terrain = self.call(client, "entity.get", {"entity": SWAP_TERRAIN})["entity"]["components"]
+                instances = str(terrain["Foliage"]["Instances"])
+            self.call(client, "project.refreshAssets", {}, timeout=STEP_TIMEOUT_SECONDS)
+            captures: dict[str, list[dict[str, Any]]] = {}
+            for name, path, crossing in (("swap", SWAP_WORLD, False), ("crossing", SWAP_CROSSING_WORLD, True)):
+                self.call(client, "scene.new", {"path": path, "template": "Empty", "discardChanges": True},
+                          timeout=STEP_TIMEOUT_SECONDS)
+                self.call(client, "edit.batch", {"label": f"Perf: the {name} world",
+                                                 "ops": swap_world_ops(instances, crossing)},
+                          timeout=STEP_TIMEOUT_SECONDS)
+                self.call(client, "scene.save", {}, timeout=STEP_TIMEOUT_SECONDS)
+                self.call(client, "play.start", {"lockstep": False}, timeout=STEP_TIMEOUT_SECONDS)
+                try:
+                    trace = self.call(client, "profiler.capture", {"frames": SWAP_PROFILE_FRAMES},
+                                      timeout=STEP_TIMEOUT_SECONDS)
+                finally:
+                    self.call(client, "play.stop", {})
+                captures[name] = read_trace_events(Path(trace["path"]))
+        except (self.engine_client.EngineError, KeyError, ValueError) as error:
+            detail = (f"{error.method}: {error.detail}" if isinstance(error, self.engine_client.EngineError)
+                      else str(error))
+            self.warnings.append(f"the swap world: {detail}; not measured")
+            return
+        for name, events in captures.items():
+            for label, marker in (("activation", SUB_SCENES_PLACE_ZONE), ("unload", SUB_SCENES_UNLOAD_ZONE)):
+                windows = swap_windows(events, marker)
+                if len(windows) < SWAP_CYCLES:
+                    self.warnings.append(f"the {name} world: the capture held {len(windows)} {label} windows, fewer "
+                                         f"than {SWAP_CYCLES}; not measured")
+                    continue
+                frame = perf.summarize(f"{name} {label}", "ms", [window["frameMs"] for window in windows])
+                grown = sum(1 for window in windows if window["GpuResourceCache::GrowStaticRecords"] > 0.0)
+                largest = max(window["frameMs"] for window in windows)
+                self.console.print(f"  the {name} world's {label} windows: the largest frame median "
+                                   f"{frame.median:.3f} ms, largest {largest:.3f} ms over {len(windows)} windows "
+                                   f"({grown} with a record buffer growth); its zones' medians:")
+                for zone in SWAP_ZONES:
+                    summary = perf.summarize(zone, "ms", [window[zone] for window in windows])
+                    self.console.print(f"      {zone}: {summary.median:.3f} ms (largest "
+                                       f"{max(window[zone] for window in windows):.3f} ms)")
+
     def replay(self, client: Any) -> None:
         """replay/Determinism/tickMs (module docstring). input.replay leaves its play session paused where the replay
         ended, and a later part's play.start (the water part's) is refused while a session is active, so the part ends
@@ -2921,6 +3048,136 @@ def sub_scenes_terrain_island_ops(heights: bytes) -> list[dict[str, Any]]:
             "Transform": {"Translation": [column * 4.0 - 22, ground + 3, row * 4.0 - 20]},
             "MeshRenderer": {"Mesh": "engine://Meshes/Sphere" if index % 2 else BUILTIN_CUBE_MESH}}}})
     return ops
+
+
+def swap_foliage_layers(colliders: bool) -> list[dict[str, Any]]:
+    """The swap island's scatter layers: landfall_ops' three (FOLIAGE_GRID over FOLIAGE_EXTENT), with their colliders
+    for the island and without for its proxy."""
+    grass, trees, rocks = (FOLIAGE_EXTENT / cells for cells in FOLIAGE_GRID)
+    layers: list[dict[str, Any]] = [
+        {"Mesh": "engine://Meshes/Cone", "CastShadows": False, "CullDistance": FOLIAGE_GRASS_CULL_DISTANCE,
+         "Spacing": grass, "MinScale": 0.4, "MaxScale": 0.7, "Seed": 1},
+        {"Mesh": FOREST_TREE_MESH, "Spacing": trees, "Seed": 2},
+        {"Mesh": FOREST_ROCK_MESH, "Spacing": rocks, "MinScale": 0.4, "MaxScale": 0.8, "Seed": 3},
+    ]
+    if colliders:
+        layers[1].update({"Collider": "Capsule", "ColliderRadius": 0.15, "ColliderHeight": 2})
+        layers[2]["Collider"] = "Mesh"
+    return layers
+
+
+def swap_terrain(heightfield: str, extent: float, z: float) -> dict[str, Any]:
+    """A flat Terrain over `heightfield`, `extent` a side, centred on (0, 0, `z`)."""
+    return {"Transform": {"Translation": [-extent / 2, 0, z - extent / 2]},
+            "Terrain": {"Heightfield": heightfield, "Size": [extent, extent], "HeightScale": 50}}
+
+
+def swap_island_ops() -> list[dict[str, Any]]:
+    """edit.batch ops of the swap island (module docstring): under the Static root IslandRoot, its 1 km terrain at the
+    origin with its collider and swap_foliage_layers(True) (foliage.edit fills them later) and SWAP_PROP_MATERIALS x
+    SWAP_PROP_MESHES props, each mesh with each of the island's own materials; and SWAP_RIGS walking rigs on the ground,
+    their Animators playing the walk."""
+    ops: list[dict[str, Any]] = [
+        {"method": "entity.create", "params": {"name": "IslandRoot", "components": {"Static": {}}}},
+        {"method": "entity.create", "params": {"name": "Terrain", "parent": "/IslandRoot", "components": {
+            **swap_terrain(SWAP_HEIGHTFIELD, FOLIAGE_EXTENT, 0.0), "TerrainCollider": {},
+            "Foliage": {"Layers": swap_foliage_layers(True)}}}},
+    ]
+    for index in range(SWAP_PROP_MATERIALS * len(SWAP_PROP_MESHES)):
+        material, mesh = divmod(index, len(SWAP_PROP_MESHES))
+        ops.append({"method": "entity.create", "params": {"name": f"Prop{index:03}", "parent": "/IslandRoot",
+                                                          "components": {
+            "Transform": {"Translation": [(index % 40) * 3.0 - 60, 1, (index // 40) * 3.0 - 30]},
+            "MeshRenderer": {"Mesh": SWAP_PROP_MESHES[mesh], "Materials": [swap_prop_material(material)]}}}})
+    rigs: list[dict[str, Any]] = []
+    for index in range(SWAP_RIGS):
+        name = f"Rig{index:02}"
+        ops.append({"method": "prefab.instantiate", "params": {
+            "prefab": ANIMATION_RIG, "name": name,
+            "transform": {"Translation": [(index % 10) * 2.0 - 9, 0, (index // 10) * 2.0 + 10]}}})
+        walk = {"Clip": ANIMATION_WALK, "Time": 0, "Speed": 1, "Weight": 1, "Loop": True, "Additive": False}
+        rigs.append({"method": "entity.update", "params": {"entity": f"/{name}/Armature", "components": {
+            "Animator": {"Layers": [walk], "Playing": True}}}})
+    return ops + rigs
+
+
+def swap_prop_material(index: int) -> str:
+    """The path of the swap island's prop material `index`."""
+    return f"Assets/Perf/SwapProp{index:02}.material"
+
+
+def swap_spire_ops() -> list[dict[str, Any]]:
+    """edit.batch ops of the Spire (module docstring): under the Static root IslandRoot, a SWAP_SPIRE_EXTENT terrain
+    centred on (0, 0, -900), beside the swap island, with a Foliage of two layers of cones and spheres
+    SWAP_SPIRE_SPACING apart (foliage.edit fills them later)."""
+    return [
+        {"method": "entity.create", "params": {"name": "IslandRoot", "components": {"Static": {}}}},
+        {"method": "entity.create", "params": {"name": "Terrain", "parent": "/IslandRoot", "components": {
+            **swap_terrain(SWAP_HEIGHTFIELD, SWAP_SPIRE_EXTENT, -900.0),
+            "Foliage": {"Layers": [
+                {"Mesh": "engine://Meshes/Cone", "Spacing": SWAP_SPIRE_SPACING, "Seed": 5},
+                {"Mesh": "engine://Meshes/Sphere", "Spacing": SWAP_SPIRE_SPACING, "MinScale": 0.5, "Seed": 6}]}}}},
+    ]
+
+
+def swap_world_ops(instances: str, crossing: bool) -> list[dict[str, Any]]:
+    """edit.batch ops of the swap world (module docstring): the Sky's sun with cascades, the camera looking over the
+    island, the minimap camera above it (its CameraTarget MINIMAP_SIZE square at MINIMAP_INTERVAL on the Simple path)
+    shown by the Hud's raw image, the Proxy (swap_foliage_layers(False) over the island's scatter `instances` on a
+    terrain of its own where the island's lies), and the anchor Landfall naming SWAP_ISLAND with the Proxy,
+    ActivationDelayTicks SWAP_ACTIVATION_DELAY_TICKS and SWAP_CYCLER; with `crossing`, the anchor Spire naming
+    SWAP_SPIRE, placed at the session's start (LoadOnStart)."""
+    ops: list[dict[str, Any]] = [
+        {"method": "entity.create", "params": {"name": "Rendering", "components": {
+            "Environment": {"Environment": "engine://Environments/Sky", "Intensity": 0.8}}}},
+        {"method": "entity.create", "params": {"name": "Camera", "components": {
+            "Transform": {"Translation": [0, 40, FOLIAGE_EXTENT / 2 + 60], "EulerAngles": [-8, 0, 0]},
+            "Camera": {"Primary": True, "Projection": "Perspective", "VerticalFov": 55, "FarClip": 3000}}}},
+        {"method": "entity.create", "params": {"name": "Sun", "components": {
+            "Transform": {"EulerAngles": [-40, 30, 0]}, "DirectionalLight": {"Intensity": 2.5, "CastShadows": True}}}},
+        {"method": "entity.create", "params": {"name": "MinimapCamera", "components": {
+            "Transform": {"Translation": [0, 300, 0], "EulerAngles": [-90, 0, 0]},
+            "Camera": {"Projection": "Orthographic", "OrthographicSize": 500, "NearClip": 1, "FarClip": 600,
+                       "Clear": "Skybox"},
+            "CameraTarget": {"Width": MINIMAP_SIZE, "Height": MINIMAP_SIZE, "UpdateInterval": MINIMAP_INTERVAL}}}},
+        {"method": "entity.create", "params": {"name": "Proxy", "components": {
+            **swap_terrain(SWAP_HEIGHTFIELD, FOLIAGE_EXTENT, 0.0),
+            "Foliage": {"Instances": instances, "Layers": swap_foliage_layers(False)}}}},
+        {"method": "entity.create", "params": {"name": "Landfall", "components": {
+            "SubScene": {"Scene": SWAP_ISLAND, "ActivationDelayTicks": SWAP_ACTIVATION_DELAY_TICKS, "Proxy": "/Proxy"},
+            "Script": {"Scripts": [{"Script": SWAP_CYCLER}]}}}},
+        {"method": "entity.create", "params": {"name": "Hud", "components": {"UiCanvas": {}}}},
+        {"method": "entity.create", "params": {"name": "Minimap", "parent": "/Hud", "components": {
+            "UiRect": {"AnchorMin": [1, 0], "AnchorMax": [1, 0], "Pivot": [1, 0], "Position": [-24, 24],
+                       "Size": [MINIMAP_SIZE, MINIMAP_SIZE]},
+            "UiRawImage": {"Camera": "/MinimapCamera"}}}},
+    ]
+    if crossing:
+        ops.append({"method": "entity.create", "params": {"name": "Spire", "components": {
+            "SubScene": {"Scene": SWAP_SPIRE, "LoadOnStart": True}}}})
+    return ops
+
+
+def swap_windows(events: list[dict[str, Any]], marker: str) -> list[dict[str, float]]:
+    """For each SUB_SCENES_FRAME_LOOP_ZONE zone of a profiler trace's complete events that holds a `marker` zone on its
+    thread (SUB_SCENES_PLACE_ZONE: an activation; SUB_SCENES_UNLOAD_ZONE: an unload), in time order, its window: that
+    frame and the next SWAP_WINDOW_FRAMES - 1 of the thread. "frameMs" is the window's largest frame's duration and
+    "frame" that frame's place in the window (0 the marker's), and each of SWAP_ZONES the summed duration of its zones
+    inside that frame on its thread, all in ms."""
+    spans = TraceSpans(events)
+    frames = spans.named(SUB_SCENES_FRAME_LOOP_ZONE)
+    windows: list[dict[str, float]] = []
+    for index, frame in enumerate(frames):
+        if not any(event.get("name") == marker for event in spans.inside(frame)):
+            continue
+        window = [span for span in frames[index:] if span.get("tid") == frame.get("tid")][:SWAP_WINDOW_FRAMES]
+        largest = max(window, key=lambda span: span["dur"])
+        inner = spans.inside(largest)
+        entry = {"frameMs": largest["dur"] / 1000.0, "frame": float(window.index(largest))}
+        for zone in SWAP_ZONES:
+            entry[zone] = sum(event["dur"] for event in inner if event.get("name") == zone) / 1000.0
+        windows.append(entry)
+    return windows
 
 
 def preparation_milliseconds(events: list[dict[str, Any]]) -> list[float]:
@@ -3832,6 +4089,7 @@ def capture_perf(config: str, output: Path, gpu_optional: bool, console: Console
                                  {"patch": {"Window": {"Width": LOOK_WIDTH, "Height": LOOK_HEIGHT}}})
                     capture.sub_scenes(client)
                     capture.sub_scenes_terrain(client, project_file.parent)
+                    capture.sub_scenes_swap(client)
 
                 run_editor(capture, editor, project_file, renderer, root / "SubScenesUserData", sub_scenes,
                            ("--headless-game-view",))

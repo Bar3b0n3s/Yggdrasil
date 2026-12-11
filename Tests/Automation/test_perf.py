@@ -863,6 +863,60 @@ class PerfTests(unittest.TestCase):
         self.assertEqual(budgets[budgets.index(Perf.TERRAIN_SHADOWS_400M_METRIC) + 1],
                          Perf.SUB_SCENES_TERRAIN_ACTIVATE_METRIC)
 
+    def test_the_swap_world_is_a_landfall_island_with_rigs_props_a_proxy_and_a_minimap(self) -> None:
+        # M67 (Docs/Decisions/0090-m67-island-frames-and-release.md decisions 3H and 3I): the swap island is its 1 km
+        # terrain with the foliage part's three scatter layers (colliders on the trees and rocks), 64 x 5 props each of
+        # a mesh with one of the island's own materials, and 60 walking rigs; the world holds the proxy (the same layers
+        # over the island's instances, without colliders), the minimap's 256 x 256 target at interval 4 with its raw
+        # image, and the anchor whose Proxy it is and whose cycler loads every 120 ticks and unloads 80 into the cycle;
+        # the crossing variant adds the Spire, placed at the start, a scatter of its own.
+        island = Perf.swap_island_ops()
+        terrain = island[1]["params"]["components"]
+        self.assertEqual(terrain["Terrain"]["Size"], [Perf.FOLIAGE_EXTENT, Perf.FOLIAGE_EXTENT])
+        self.assertIn("TerrainCollider", terrain)
+        self.assertEqual([layer.get("Collider") for layer in terrain["Foliage"]["Layers"]], [None, "Capsule", "Mesh"])
+        props = [op for op in island if op["params"].get("name", "").startswith("Prop")]
+        self.assertEqual(len(props), 320)
+        self.assertEqual(len({(op["params"]["components"]["MeshRenderer"]["Mesh"],
+                               op["params"]["components"]["MeshRenderer"]["Materials"][0]) for op in props}), 320)
+        self.assertEqual(sum(1 for op in island if op["method"] == "prefab.instantiate"), 60)
+        self.assertEqual(sum(1 for op in island if "Animator" in op["params"].get("components", {})), 60)
+        self.assertEqual(sum(Perf.FOLIAGE_GRID[layer] ** 2 for layer in range(3)), 25875)
+        world = Perf.swap_world_ops("Assets/Perf/SwapIsland.foliage", False)
+        by_name = {op["params"]["name"]: op["params"]["components"] for op in world}
+        self.assertEqual(by_name["Landfall"]["SubScene"], {"Scene": Perf.SWAP_ISLAND, "ActivationDelayTicks": 30,
+                                                           "Proxy": "/Proxy"})
+        self.assertEqual(by_name["Landfall"]["Script"]["Scripts"][0]["Script"], Perf.SWAP_CYCLER)
+        self.assertEqual(by_name["Proxy"]["Foliage"]["Instances"], "Assets/Perf/SwapIsland.foliage")
+        self.assertEqual([layer.get("Collider") for layer in by_name["Proxy"]["Foliage"]["Layers"]], [None] * 3)
+        self.assertEqual(by_name["MinimapCamera"]["CameraTarget"], {"Width": 256, "Height": 256, "UpdateInterval": 4})
+        self.assertEqual(by_name["Minimap"]["UiRawImage"], {"Camera": "/MinimapCamera"})
+        self.assertNotIn("Spire", by_name)
+        crossing = {op["params"]["name"]: op["params"]["components"]
+                    for op in Perf.swap_world_ops("Assets/Perf/SwapIsland.foliage", True)}
+        self.assertEqual(crossing["Spire"]["SubScene"], {"Scene": Perf.SWAP_SPIRE, "LoadOnStart": True})
+        self.assertEqual(len(Perf.swap_spire_ops()[1]["params"]["components"]["Foliage"]["Layers"]), 2)
+        self.assertIn("% 120", Perf.SWAP_CYCLER_SOURCE)
+        self.assertIn("phase == 80", Perf.SWAP_CYCLER_SOURCE)
+
+    def test_a_swap_window_is_the_marked_frame_and_the_next_four_read_at_its_largest(self) -> None:
+        # M67 (decision 3I): a window starts at each FrameLoop::RunFrame holding the marker on its thread and takes the
+        # next four of that thread; it reads its largest frame and that frame's zones. Durations in us.
+        def zone(name: str, ts: float, dur: float, tid: int = 1) -> dict[str, Any]:
+            return {"ph": "X", "name": name, "ts": ts, "dur": dur, "tid": tid}
+
+        events = [zone("FrameLoop::RunFrame", 1000 * index, 900 if index != 3 else 950) for index in range(8)]
+        events += [zone("SubScenes::Unload", 1100, 10), zone("FrameLoop::RunFrame", 1500, 5000, tid=2),
+                   zone("Stage:Prepare", 3100, 400), zone("Stage:Prepare", 3600, 100), zone("Stage:Deform", 3700, 50),
+                   zone("SubScenes::Place", 7100, 10)]
+        unloads = Perf.swap_windows(events, "SubScenes::Unload")
+        self.assertEqual(len(unloads), 1)
+        self.assertEqual((unloads[0]["frameMs"], unloads[0]["frame"]), (0.95, 2.0))
+        self.assertEqual((unloads[0]["Stage:Prepare"], unloads[0]["Stage:Deform"]), (0.5, 0.05))
+        activations = Perf.swap_windows(events, "SubScenes::Place")
+        self.assertEqual(len(activations), 1)
+        self.assertEqual(activations[0]["frameMs"], 0.9)  # the window runs out of frames after two
+
     def test_a_preparation_lasts_from_its_start_to_the_end_of_its_shapes_job(self) -> None:
         # M65 (decision 3J): subScenes/PrepareTerrain/ms is each SubScenes::Prepare zone's start to the end of the first
         # PhysicsComposition::PrepareShapes zone after it on any thread (its last stage, on a worker), before the next
