@@ -9,6 +9,7 @@
 #include "Engine/Graphics/Readback.h"
 #include "Engine/Renderer/PassBindingCache.h"
 #include "Engine/Renderer/Private/SceneRendererIntegrationFixture.h"
+#include "Engine/Renderer/RenderStaticSet.h"
 #include "Engine/Renderer/RenderStats.h"
 #include "Support/BufferCreationFails.h"
 #include "Support/BufferReadback.h"
@@ -441,6 +442,108 @@ namespace Engine {
 			const auto deformStages = countGpuZones("Stage:Deform");
 			CHECK(deformStages > 0);
 			CHECK(countGpuZones("Skinning") == deformStages);
+		}
+
+		// M67 (Docs/Decisions/0090-m67-island-frames-and-release.md decision 3B): each part of the Prepare stage is a CPU zone
+		// inside Stage:Prepare (the static set's preparation with its records' acquisition, its cells' preparation and release,
+		// the draws, the deformations the casters need, the casters, the terrains, decals, weather, volumetric fog and sky), and
+		// the Deform stage holds each texture view's child render (SceneRenderer::TextureView, whose own Prepare parts nest in
+		// it: a child records no stage zones) and the Skinning pass's recording.
+		TEST_CASE("SceneRenderer: a render's Prepare and Deform stages name their parts in child zones")
+		{
+			Test::HeadlessGpuFixture gpu;
+			ENGINE_REQUIRE_GPU(gpu);
+			REQUIRE(Profiler::IsInitialized());
+			Test::SceneRendererIntegrationFixture setup(gpu);
+			setup.Assets().Publish(StripHandle, MakeStrip());
+			setup.Assets().Publish(StripMaterial, CreateRef<MaterialData>());
+			RenderSnapshot snapshot = setup.Snapshot();
+			snapshot.Lights = { LightData{ .Type = RenderLightType::Directional, .Intensity = 2.0f, .Direction = glm::normalize(glm::vec3(0.3f, -1.0f, -0.4f)), .CastShadows = true } };
+			for (uint64_t index = 0; index < 2; ++index)
+			{
+				const float x = (static_cast<float>(index) - 0.5f) * 1.25f;
+				snapshot.Meshes.push_back(MeshDrawItem{ .World = glm::translate(glm::mat4(1.0f), glm::vec3(x, 0.0f, -5.0f)), .Mesh = StripHandle, .Materials = { StripMaterial }, .CastShadows = true, .Entity = UUID(index + 1), .JointPalette = MakePalette(0.0f) });
+			}
+			// A static cell of one undeformed strip.
+			Ref<RenderStaticCell> cell = CreateRef<RenderStaticCell>();
+			cell->Version = 1;
+			cell->Items.push_back(MeshDrawItem{ .World = glm::translate(glm::mat4(1.0f), glm::vec3(0.0f, -1.0f, -6.0f)), .Mesh = StripHandle, .Materials = { StripMaterial }, .CastShadows = true, .Entity = UUID(9) });
+			cell->PickTable.push_back(UUID(9));
+			Ref<RenderStaticSet> statics = CreateRef<RenderStaticSet>();
+			statics->Cells.push_back(cell);
+			statics->Version = 2;
+			snapshot.StaticSet = statics;
+			// A texture view at every render, through the snapshot's camera.
+			TextureViewItem view{ .Camera = snapshot.Camera, .Width = 64, .Height = 64, .UpdateInterval = 1, .Path = RenderTextureViewPath::Simple };
+			view.Camera.ViewportWidth = 64;
+			view.Camera.ViewportHeight = 64;
+			view.Camera.Entity = UUID(50);
+			snapshot.TextureViews.push_back(view);
+
+			const uint64_t since = Profiler::GetTimeNs();
+			snapshot.FrameIndex = 300;
+			setup.Submit(snapshot);
+			gpu.GetDevice().WaitForIdle();
+			REQUIRE(Test::SceneRendererIntegrationFixture::FindPass(setup.Renderer().GetRenderStats(), "Skinning") != nullptr);
+			const std::vector<ProfileZone> zones = Profiler::CollectZones(since);
+			// The CPU zone `name` inside the CPU zone `outer` (nested deeper on its thread, within its interval), how many.
+			const auto countInside = [&zones](const ProfileZone& outer, std::string_view name)
+			{
+				return std::ranges::count_if(zones, [&outer, name](const ProfileZone& zone)
+				{
+					return zone.ThreadIndex == outer.ThreadIndex && zone.Name == name && zone.Depth > outer.Depth && zone.BeginNs >= outer.BeginNs
+						&& zone.EndNs <= outer.EndNs;
+				});
+			};
+			const auto findStage = [&zones](std::string_view name) -> const ProfileZone*
+			{
+				const auto found = std::ranges::find_if(zones, [name](const ProfileZone& zone)
+				{
+					return zone.ThreadIndex != Profiler::GpuThreadIndex && zone.Name == name;
+				});
+				return found != zones.end() ? &*found : nullptr;
+			};
+			const ProfileZone* prepare = findStage("Stage:Prepare");
+			const ProfileZone* deform = findStage("Stage:Deform");
+			REQUIRE(prepare != nullptr);
+			REQUIRE(deform != nullptr);
+			for (const std::string_view part : { "SceneRenderer::PrepareStaticSet", "GpuResourceCache::AcquireStaticRecords", "SceneRenderer::PrepareStaticCells",
+					 "SceneRenderer::ReleaseStaticCells", "SceneRenderer::PrepareDraws", "SceneRenderer::AcquireDeformedMeshes", "SceneRenderer::PrepareCasters",
+					 "SceneRenderer::PrepareTerrains", "SceneRenderer::PrepareDecals", "SceneRenderer::PrepareWeather", "SceneRenderer::PrepareVolumetricFog",
+					 "SceneRenderer::PrepareSky" })
+			{
+				INFO(part);
+				CHECK(countInside(*prepare, part) == 1);
+			}
+			// The parent's Skinning pass and the child's, which deforms the strips it draws in its own Deform stage (Backlog §6, M52).
+			CHECK(countInside(*deform, "SkinningPass::Record") == 2);
+			const auto child = std::ranges::find_if(zones, [deform](const ProfileZone& zone)
+			{
+				return zone.ThreadIndex == deform->ThreadIndex && zone.Name == "SceneRenderer::TextureView" && zone.BeginNs >= deform->BeginNs
+					&& zone.EndNs <= deform->EndNs;
+			});
+			REQUIRE(child != zones.end());
+			CHECK(countInside(*child, "SceneRenderer::PrepareStaticSet") == 1);
+			CHECK(countInside(*child, "SceneRenderer::PrepareDraws") == 1);
+			CHECK(countInside(*child, "SkinningPass::Record") == 1);
+			CHECK(countInside(*deform, "Stage:Prepare") == 0); // the child's stages are no zones
+
+			// The counters that name the parts' work without wall time: the first render prepares the static cell and its item,
+			// writes its record and creates both strips' deformation entries; a steady render does none of it.
+			const RenderStats first = setup.Renderer().GetRenderStats();
+			CHECK(first.StaticCellsPrepared == 1);
+			CHECK(first.StaticItemsPrepared == 1);
+			CHECK(first.StaticCellsPending == 0);
+			CHECK(first.StaticRecordsWritten == 1);
+			CHECK(first.DeformEntriesCreated == 2);
+			snapshot.FrameIndex = 301;
+			setup.Submit(snapshot);
+			gpu.GetDevice().WaitForIdle();
+			const RenderStats steady = setup.Renderer().GetRenderStats();
+			CHECK(steady.StaticCellsPrepared == 0);
+			CHECK(steady.StaticItemsPrepared == 0);
+			CHECK(steady.StaticRecordsWritten == 0);
+			CHECK(steady.DeformEntriesCreated == 0);
 		}
 
 		// The Deform stage deforms each deformed item one of whose draws survived culling once a render, whatever the passes

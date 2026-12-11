@@ -3,6 +3,7 @@
 
 #include "Engine/Core/Assert.h"
 #include "Engine/Core/Log.h"
+#include "Engine/Core/Profiler.h"
 #include "Engine/Graphics/GraphicsDevice.h"
 #include "Engine/Graphics/RenderTargetPool.h"
 #include "Engine/Renderer/Private/SceneRendererState.h"
@@ -160,6 +161,9 @@ namespace Engine {
 		child.m_State->TextureViewOverride = &textureView;
 		Status rendered;
 		{
+			// M67 (Docs/Decisions/0090-m67-island-frames-and-release.md decision 3B): the child's render, whose own zones nest
+			// in it under the parent's Stage:Deform (a child records no stage zones).
+			ENGINE_PROFILE_SCOPE("SceneRenderer::TextureView");
 			const OverrideScope scope{ .Child = child.m_State.get() };
 			rendered = child.Render(*frame.CommandList, snapshot);
 		}

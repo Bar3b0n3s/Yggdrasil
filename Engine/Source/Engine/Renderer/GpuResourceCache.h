@@ -271,6 +271,11 @@ namespace Engine {
 		size_t PrefetchQueued = 0;
 		uint64_t PrefetchUploadedBytes = 0;
 		size_t LateUploads = 0;
+		// M67 (Docs/Decisions/0090-m67-island-frames-and-release.md decisions 3B and 3D; ADR 0088's ledger: after LateUploads):
+		// the live shared prepared static cells (the renderer-independent preparation the renderers of this cache share), and
+		// the static record buffer's growths since construction.
+		size_t SharedStaticCellCount = 0;
+		size_t StaticRecordGrowths = 0;
 	};
 
 	// M65 (Docs/Decisions/0087-m65-island-streaming.md decision 3F, decision 4.4's constant): the bytes
@@ -394,8 +399,9 @@ namespace Engine {
 		// RetryAfterTrim (Graphics/GpuOutOfMemory.h), whose trim is this cache's TrimUnused among others: called by a render's
 		// Prepare stage, before it holds a mirror reference. Errors: OutOfMemory after the trim and retry (Gpu on a lost
 		// device), with every range as it was; InvalidArgument when the set holds more records than a static pick id can
-		// number (2^31).
-		[[nodiscard]] Result<std::vector<uint32_t>> AcquireStaticRecords(const RenderStaticSet& set);
+		// number (2^31). M67 (Docs/Decisions/0090-m67-island-frames-and-release.md decision 3B): with `written`, the records the
+		// call wrote (the new ranges', or every held range's when the buffer grew; 0 for a steady set or a failure).
+		[[nodiscard]] Result<std::vector<uint32_t>> AcquireStaticRecords(const RenderStaticSet& set, uint32_t* written = nullptr);
 		// M43: the static record buffer AcquireStaticRecords' last success left, null before it and after a TrimUnused, Clear
 		// or ReleaseGpuObjects.
 		[[nodiscard]] nvrhi::IBuffer* GetStaticRecordBuffer() const;

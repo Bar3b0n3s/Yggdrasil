@@ -278,6 +278,49 @@ namespace Engine {
 			CHECK(MakeStatsViewSummary("scene", RenderStats{ .Available = true }).VolumetricFroxels == 0);
 		}
 
+		// M67 (Docs/Decisions/0090-m67-island-frames-and-release.md decision 3B): a view's static preparation and deformation
+		// counters reach its summary after the volume's froxels, each under its own name; a view without them reports 0. The
+		// renderer's counts are the gpu cases' ("StaticScenery: ...", "TextureViews: ...", "SceneRenderer: ...").
+		TEST_CASE("StatsGet: the view summary reports the static preparation's and the deformations' counters")
+		{
+			RenderStats stats;
+			stats.Available = true;
+			stats.VolumetricFroxels = 7;
+			stats.StaticCellsPrepared = 1200;
+			stats.StaticItemsPrepared = 26760;
+			stats.StaticCellsPending = 300;
+			stats.StaticRecordsWritten = 53520;
+			stats.DeformEntriesCreated = 60;
+			const auto summary = MakeStatsViewSummary("game", stats);
+			CHECK(summary.VolumetricFroxels == 7);
+			CHECK(summary.StaticCellsPrepared == 1200);
+			CHECK(summary.StaticItemsPrepared == 26760);
+			CHECK(summary.StaticCellsPending == 300);
+			CHECK(summary.StaticRecordsWritten == 53520);
+			CHECK(summary.DeformEntriesCreated == 60);
+			const auto none = MakeStatsViewSummary("scene", RenderStats{ .Available = true });
+			CHECK(none.StaticCellsPrepared == 0);
+			CHECK(none.StaticItemsPrepared == 0);
+			CHECK(none.StaticCellsPending == 0);
+			CHECK(none.StaticRecordsWritten == 0);
+			CHECK(none.DeformEntriesCreated == 0);
+
+			// The result's names, through the registry that serializes stats.get.
+			Test::AutomationFixture setup("StatsStaticCounters");
+			const Result<Json> got = setup.Call("stats.get", Json::object());
+			REQUIRE_MESSAGE(got, (got ? "" : got.error().ToString()));
+			REQUIRE((*got)["views"].size() == 2);
+			for (const Json& view : (*got)["views"])
+			{
+				for (const char* name : { "staticCellsPrepared", "staticItemsPrepared", "staticCellsPending", "staticRecordsWritten", "deformEntriesCreated" })
+				{
+					INFO(name);
+					REQUIRE(view.contains(name));
+					CHECK(view[name] == Json(0));
+				}
+			}
+		}
+
 		// M61 (Docs/Decisions/0082-m61-weather.md decision 3J): a view's precipitation drops, splashes and lit particles reach
 		// its summary, and the session's last Particles phase's contacts its particleCollisions: an emitter whose ParticleWorld
 		// plane lies above it kills each particle at its first step, so every phase counts contacts, and none once play stops.

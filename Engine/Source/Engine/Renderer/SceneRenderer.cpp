@@ -12,6 +12,7 @@
 #include "Engine/Asset/TilemapDrawOrder.h"
 #include "Engine/Core/Assert.h"
 #include "Engine/Core/Log.h"
+#include "Engine/Core/Profiler.h"
 #include "Engine/Graphics/CommandListRecording.h"
 #include "Engine/Graphics/GpuOutOfMemory.h"
 #include "Engine/Graphics/GpuProfiler.h"
@@ -990,6 +991,7 @@ namespace Engine {
 
 	Status SceneRenderer::State::PrepareDraws(Detail::SceneRendererFrame& frame, const RenderSnapshot& snapshot, const CameraData& camera)
 	{
+		ENGINE_PROFILE_SCOPE("SceneRenderer::PrepareDraws");
 		return PrepareViewDraws(frame, snapshot, camera, OpaqueDraws, TransparentDraws, nullptr);
 	}
 
@@ -1767,6 +1769,12 @@ namespace Engine {
 		stats.PrecipitationSplashes = frame.PrecipitationSplashes;
 		stats.LitParticles = frame.LitParticles;
 		stats.VolumetricFroxels = frame.VolumetricFroxels; // M64
+		// M67 (Docs/Decisions/0090-m67-island-frames-and-release.md decision 3B; ADR 0088's ledger: after M64's field).
+		stats.StaticCellsPrepared = frame.StaticCellsPrepared;
+		stats.StaticItemsPrepared = frame.StaticItemsPrepared;
+		stats.StaticCellsPending = frame.StaticCellsPending;
+		stats.StaticRecordsWritten = frame.StaticRecordsWritten;
+		stats.DeformEntriesCreated = frame.DeformEntriesCreated;
 		for (const RenderPassStats& pass : stats.Passes)
 			if (pass.Name == "DirectionalShadows" || pass.Name == "SpotShadows" || pass.Name == "PointShadows")
 				stats.ShadowDraws += pass.DrawCalls;
@@ -2126,14 +2134,23 @@ namespace Engine {
 		frame.KeepFirstError(PrepareUiMasks(snapshot));
 		// M59 (Docs/Decisions/0080-m59-decals-and-trails.md decision 3E): the view's decals, their layers and buffers, before the
 		// render takes a mirror reference (their creations may trim).
-		frame.KeepFirstError(PrepareDecals(frame, camera, hasCamera));
+		{
+			ENGINE_PROFILE_SCOPE("SceneRenderer::PrepareDecals");
+			frame.KeepFirstError(PrepareDecals(frame, camera, hasCamera));
+		}
 		// M61 (Docs/Decisions/0082-m61-weather.md decisions 3D and 3F): the view's weather and its occlusion map, before any pass
 		// records and before the shadow casters (the map's creation may trim).
-		PrepareWeather(frame);
+		{
+			ENGINE_PROFILE_SCOPE("SceneRenderer::PrepareWeather");
+			PrepareWeather(frame);
+		}
 		// M64 (Docs/Decisions/0086-m64-volumetric-light.md decision 3C): the view's volumetric fog, its volume created before any
 		// pass records and before the render takes a mirror reference (its creation may trim), so the fog's constants below know
-		// whether it exists.
-		PrepareVolumetricFog(frame);
+		// whether it exists. M67 (Docs/Decisions/0090-m67-island-frames-and-release.md decision 3B): its zone at the call site.
+		{
+			ENGINE_PROFILE_SCOPE("SceneRenderer::PrepareVolumetricFog");
+			PrepareVolumetricFog(frame);
+		}
 		// M23 (C23.3): this render's deformations, resolved as the passes look at their items.
 		++DeformRender;
 		ItemDeforms.assign(snapshot.Meshes.size(), Detail::SceneRendererItemDeform{});
@@ -2177,9 +2194,13 @@ namespace Engine {
 				finiteCasters.push_back(item);
 			}
 			std::vector<DeformedVertexSource> sources(finiteCasters.size());
-			const std::vector<DeformedVertexSource> castingSources = PrepareVertexSources(frame, castingItems);
-			for (size_t position = 0; position < castingItems.size(); ++position)
-				sources[castingPositions[position]] = castingSources[position];
+			{
+				ENGINE_PROFILE_SCOPE("SceneRenderer::AcquireDeformedMeshes");
+				const std::vector<DeformedVertexSource> castingSources = PrepareVertexSources(frame, castingItems);
+				for (size_t position = 0; position < castingItems.size(); ++position)
+					sources[castingPositions[position]] = castingSources[position];
+			}
+			ENGINE_PROFILE_SCOPE("SceneRenderer::PrepareCasters");
 			// M46 (decisions 3E and 3G): each caster draws its level for this view's camera, and a wind caster sways.
 			const ShadowCasterView casterView{ .Camera = hasCamera ? &camera : nullptr, .Wind = frame.HasWind ? &wind : nullptr };
 			Result<ShadowCasterSet> casters = ShadowPass::PrepareCasters(*Cache, finiteCasters, snapshot.Quality.Instancing, Instances, sources, casterView);
@@ -2215,7 +2236,10 @@ namespace Engine {
 		const bool environmentLit = hasCamera && frame.IsLit && !frame.Wireframe;
 		// M45 (Docs/Decisions/0063-m45-sky-and-time-of-day.md decision 3; SceneRendererSky.cpp): an enabled Sky lights the view in
 		// the Environment's place: its constants (the SH9 the sky's GPU copy fills) and its specular cube at t3.
-		PrepareSky(frame, snapshot, camera, environmentLit);
+		{
+			ENGINE_PROFILE_SCOPE("SceneRenderer::PrepareSky");
+			PrepareSky(frame, snapshot, camera, environmentLit);
+		}
 		const GpuEnvironment* environment = environmentLit && !frame.Sky ? Cache->GetEnvironment(snapshot.Environment.Environment) : nullptr;
 		frame.Environment = frame.Sky ? Utils::MakeSkyEnvironmentConstants(snapshot.Sky) : Utils::MakeEnvironmentConstants(snapshot.Environment, environment);
 		// M32 (Docs/Decisions/0047-m32-fog-ssr.md decision 5): the view's fog, in the views that light with the environment.
@@ -2381,11 +2405,14 @@ namespace Engine {
 			entry.MeshVersion = deform.MeshVersion;
 			entry.Deformed = false; // another version of the mesh deforms afresh
 		}
-		// The buffers, created or grown for the mesh; a grown vertex buffer holds no earlier deformation.
-		const auto ensure = [this, &item](nvrhi::BufferHandle& buffer, const nvrhi::BufferDesc& desc) -> Status
+		// The buffers, created or grown for the mesh; a grown vertex buffer holds no earlier deformation. M67 (decision 3B): an
+		// entry any of whose buffers this render created counts in DeformEntriesCreated.
+		bool creates = false;
+		const auto ensure = [this, &item, &creates](nvrhi::BufferHandle& buffer, const nvrhi::BufferDesc& desc) -> Status
 		{
 			if (buffer != nullptr && buffer->getDesc().byteSize >= desc.byteSize)
 				return {};
+			creates = true;
 			Result<nvrhi::BufferHandle> created = Device->CreateBuffer(desc);
 			if (!created.has_value())
 				return std::unexpected(std::move(created).error().WithContext(std::format("while creating the deformation buffers of entity {}", item.Entity)));
@@ -2407,6 +2434,8 @@ namespace Engine {
 			deform.Skipped = true;
 			return std::unexpected(std::move(created).error());
 		}
+		if (creates)
+			++frame.DeformEntriesCreated;
 		const auto entryIndex = static_cast<size_t>(found - DeformedMeshes.begin());
 		entry.LastRender = DeformRender;
 		entry.SnapshotIndex = index;
@@ -2672,6 +2701,7 @@ namespace Engine {
 
 	void SceneRenderer::State::PrepareTerrains(Detail::SceneRendererFrame& frame)
 	{
+		ENGINE_PROFILE_SCOPE("SceneRenderer::PrepareTerrains");
 		const RenderSnapshot& snapshot = *frame.Snapshot;
 		if (!frame.HasCamera || snapshot.Terrains.empty())
 			return;

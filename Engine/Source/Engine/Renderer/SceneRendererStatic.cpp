@@ -3,6 +3,7 @@
 
 #include "Engine/Core/Assert.h"
 #include "Engine/Core/Log.h"
+#include "Engine/Core/Profiler.h"
 #include "Engine/Graphics/GraphicsDevice.h"
 #include "Engine/Renderer/GpuResourceCache.h"
 #include "Engine/Renderer/MeshLod.h"
@@ -137,6 +138,7 @@ namespace Engine {
 
 	void SceneRenderer::State::PrepareStaticSet(Detail::SceneRendererFrame& frame)
 	{
+		ENGINE_PROFILE_SCOPE("SceneRenderer::PrepareStaticSet");
 		frame.StaticCells.clear();
 		frame.StaticInstances = nullptr;
 		const RenderSnapshot& snapshot = *frame.Snapshot;
@@ -170,7 +172,7 @@ namespace Engine {
 			ClearStaticKeys();
 
 		// The records first, before any mirror reference is held: their acquisition may trim (RetryAfterTrim).
-		Result<std::vector<uint32_t>> firsts = Cache->AcquireStaticRecords(*set);
+		Result<std::vector<uint32_t>> firsts = Cache->AcquireStaticRecords(*set, &frame.StaticRecordsWritten);
 		if (!firsts.has_value())
 		{
 			frame.KeepFirstError(std::unexpected(std::move(firsts).error().WithContext(
@@ -211,31 +213,44 @@ namespace Engine {
 		for (Detail::SceneRendererStaticCell& cell : StaticCells | std::views::values)
 			cell.Used = false;
 		frame.StaticCells.reserve(set->Cells.size());
-		for (size_t index = 0; index < set->Cells.size(); ++index)
 		{
-			const Ref<const RenderStaticCell>& cell = set->Cells[index];
-			auto found = StaticCells.find(cell.get());
-			if (found == StaticCells.end())
-				found = StaticCells.emplace(cell.get(), PrepareStaticCell(cell)).first;
-			else if (!isCurrent(found->second))
+			ENGINE_PROFILE_SCOPE("SceneRenderer::PrepareStaticCells");
+			for (size_t index = 0; index < set->Cells.size(); ++index)
 			{
-				// Prepared again before the old preparation's keys are released, so a key both use keeps its objects.
-				Detail::SceneRendererStaticCell prepared = PrepareStaticCell(cell);
-				ReleaseStaticCellKeys(found->second);
-				found->second = std::move(prepared);
+				const Ref<const RenderStaticCell>& cell = set->Cells[index];
+				auto found = StaticCells.find(cell.get());
+				const bool prepares = found == StaticCells.end() || !isCurrent(found->second);
+				if (found == StaticCells.end())
+					found = StaticCells.emplace(cell.get(), PrepareStaticCell(cell)).first;
+				else if (prepares)
+				{
+					// Prepared again before the old preparation's keys are released, so a key both use keeps its objects.
+					Detail::SceneRendererStaticCell prepared = PrepareStaticCell(cell);
+					ReleaseStaticCellKeys(found->second);
+					found->second = std::move(prepared);
+				}
+				if (prepares)
+				{
+					// M67 (decision 3B): the cells and items this render prepared.
+					++frame.StaticCellsPrepared;
+					frame.StaticItemsPrepared += static_cast<uint32_t>(cell->Items.size());
+				}
+				found->second.Used = true;
+				frame.StaticCells.push_back({ .Prepared = &found->second, .FirstRecord = (*firsts)[index], .Foliage = index >= staticCells });
 			}
-			found->second.Used = true;
-			frame.StaticCells.push_back({ .Prepared = &found->second, .FirstRecord = (*firsts)[index], .Foliage = index >= staticCells });
 		}
-		for (auto entry = StaticCells.begin(); entry != StaticCells.end();)
 		{
-			if (entry->second.Used)
+			ENGINE_PROFILE_SCOPE("SceneRenderer::ReleaseStaticCells");
+			for (auto entry = StaticCells.begin(); entry != StaticCells.end();)
 			{
-				++entry;
-				continue;
+				if (entry->second.Used)
+				{
+					++entry;
+					continue;
+				}
+				ReleaseStaticCellKeys(entry->second);
+				entry = StaticCells.erase(entry);
 			}
-			ReleaseStaticCellKeys(entry->second);
-			entry = StaticCells.erase(entry);
 		}
 		if (StaticBuckets.size() < StaticKeys.size())
 			StaticBuckets.resize(StaticKeys.size());

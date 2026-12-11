@@ -862,6 +862,14 @@ namespace Engine {
 			VolumetricFogGrid VolumeGrid{};
 			VolumetricFogConstants VolumeConstants{};
 			uint32_t VolumetricFroxels = 0;
+			// M67 (Docs/Decisions/0090-m67-island-frames-and-release.md decision 3B; ADR 0088's ledger): set by the Prepare stage:
+			// RenderStats' StaticCellsPrepared, StaticItemsPrepared, StaticCellsPending, StaticRecordsWritten and
+			// DeformEntriesCreated.
+			uint32_t StaticCellsPrepared = 0;
+			uint32_t StaticItemsPrepared = 0;
+			uint32_t StaticCellsPending = 0;
+			uint32_t StaticRecordsWritten = 0;
+			uint32_t DeformEntriesCreated = 0;
 
 			// Keeps `result` when it is the render's first error.
 			void KeepFirstError(Status result)

@@ -141,6 +141,14 @@ namespace Engine {
 		// M64 (Docs/Decisions/0086-m64-volumetric-light.md decision 3J; ADR 0060's phase 12 ledger: after M61's LitParticles):
 		// RenderStats::VolumetricFroxels.
 		uint32_t VolumetricFroxels = 0;
+		// M67 (Docs/Decisions/0090-m67-island-frames-and-release.md decision 3B; ADR 0088's ledger: after M64's
+		// VolumetricFroxels): RenderStats' StaticCellsPrepared, StaticItemsPrepared, StaticCellsPending, StaticRecordsWritten
+		// and DeformEntriesCreated.
+		uint32_t StaticCellsPrepared = 0;
+		uint32_t StaticItemsPrepared = 0;
+		uint32_t StaticCellsPending = 0;
+		uint32_t StaticRecordsWritten = 0;
+		uint32_t DeformEntriesCreated = 0;
 	};
 
 	// M60 (Docs/Decisions/0081-m60-photo-mode.md decision 3I): the play session's photo album (PhotoAlbum::GetStats): the
