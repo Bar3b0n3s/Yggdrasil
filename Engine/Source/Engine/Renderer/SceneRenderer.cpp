@@ -1415,6 +1415,7 @@ namespace Engine {
 		hooks.TrimUnused = [owner]()
 		{
 			owner->m_State->TargetPool->TrimUnused();
+			owner->m_State->DeformPool.clear(); // M67 (decision 3F): the pooled deformation buffers
 			owner->m_State->TrimTextureViews(); // M52 (decision 3F): then its texture views' children's pools
 		};
 		state.Recreation = device.GetRecreation().Register(std::move(hooks));
@@ -2390,6 +2391,26 @@ namespace Engine {
 		if (found == DeformedMeshes.end())
 		{
 			Detail::SceneRendererDeformedMesh created;
+			// M67 (decision 3F): the first pooled entry whose buffers fit the item lends them (a first deform, as a new entry's).
+			const auto fits = [&deform](const Detail::SceneRendererDeformedMesh& pooled)
+			{
+				const auto holds = [](const nvrhi::BufferHandle& buffer, const nvrhi::BufferDesc& desc)
+				{
+					return buffer != nullptr && buffer->getDesc().byteSize >= desc.byteSize;
+				};
+				return holds(pooled.Vertices, SkinningPass::GetVerticesDesc(deform.VertexCount))
+					&& holds(pooled.PreviousPositions, SkinningPass::GetPreviousPositionsDesc(deform.VertexCount))
+					&& holds(pooled.Palette, SkinningPass::GetPaletteDesc(deform.SkinJointCount))
+					&& holds(pooled.MorphWeights, SkinningPass::GetMorphWeightsDesc());
+			};
+			if (const auto pooled = std::ranges::find_if(DeformPool, fits); pooled != DeformPool.end())
+			{
+				created.Vertices = std::move(pooled->Vertices);
+				created.PreviousPositions = std::move(pooled->PreviousPositions);
+				created.Palette = std::move(pooled->Palette);
+				created.MorphWeights = std::move(pooled->MorphWeights);
+				DeformPool.erase(pooled);
+			}
 			created.Entity = item.Entity;
 			created.Mesh = item.Mesh;
 			created.MeshVersion = deform.MeshVersion;
@@ -2511,6 +2532,15 @@ namespace Engine {
 
 	void SceneRenderer::State::ReleaseUnusedDeforms()
 	{
+		// M67 (decision 3F): a released entry's buffers join the pool, in entry order.
+		for (Detail::SceneRendererDeformedMesh& entry : DeformedMeshes)
+		{
+			if (entry.LastRender != DeformRender)
+				DeformPool.push_back({ .Vertices = std::move(entry.Vertices),
+					.PreviousPositions = std::move(entry.PreviousPositions),
+					.Palette = std::move(entry.Palette),
+					.MorphWeights = std::move(entry.MorphWeights) });
+		}
 		std::erase_if(DeformedMeshes, [this](const Detail::SceneRendererDeformedMesh& entry)
 		{
 			return entry.LastRender != DeformRender;

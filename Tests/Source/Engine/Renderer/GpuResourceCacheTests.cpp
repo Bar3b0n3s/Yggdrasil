@@ -2271,6 +2271,63 @@ namespace Engine {
 			gpu.GetDevice().RunGarbageCollection();
 		}
 
+		// M67 (Docs/Decisions/0090-m67-island-frames-and-release.md decision 3G): a grown static record buffer takes every held
+		// range's records from the old one by a GPU copy, each at its place, byte for byte, and the acquisition writes only the
+		// new range's records from the CPU; the growth counts in StaticRecordGrowths.
+		TEST_CASE("GpuResourceCache: a grown static record buffer holds every held range's records" * doctest::test_suite(Test::GpuSuite))
+		{
+			Test::HeadlessGpuFixture gpu;
+			ENGINE_REQUIRE_GPU(gpu);
+			GraphicsDevice& device = gpu.GetDevice();
+			{
+				Test::InMemoryAssetManager assets;
+				GpuResourceCache cache(device, assets);
+				uint64_t version = 0;
+				RenderStaticSet set;
+				for (uint64_t index = 0; index < 5; ++index)
+					set.Cells.push_back(MakeStaticCubeCell(glm::vec3(40.0f * static_cast<float>(index), 0.0f, 0.0f), 10 * (index + 1), 30, version));
+				uint32_t written = 0;
+				const Result<std::vector<uint32_t>> firsts = cache.AcquireStaticRecords(set, &written);
+				REQUIRE_MESSAGE(firsts.has_value(), firsts.error().ToString());
+				CHECK(written == 150);
+				CHECK(cache.GetStats().StaticRecordCapacity == GpuResourceCache::StaticRecordMinimumCapacity);
+				const size_t growths = cache.GetStats().StaticRecordGrowths; // the buffer's creation counts as one
+				const auto read = [&device, &cache](uint32_t records)
+				{
+					nvrhi::IBuffer* buffer = cache.GetStaticRecordBuffer();
+					REQUIRE(buffer != nullptr);
+					Result<std::vector<std::byte>> bytes = Test::ReadBufferBytes(device, *buffer, uint64_t{ records } * sizeof(InstanceRecord));
+					REQUIRE_MESSAGE(bytes.has_value(), bytes.error().ToString());
+					return std::move(*bytes);
+				};
+				const std::vector<std::byte> before = read(150);
+
+				// A cell of 200 more records passes the capacity: the buffer grows, the held ranges keep their places.
+				set.Cells.push_back(MakeStaticCubeCell(glm::vec3(0.0f, 0.0f, 40.0f), 900, 200, version));
+				const Result<std::vector<uint32_t>> grown = cache.AcquireStaticRecords(set, &written);
+				REQUIRE_MESSAGE(grown.has_value(), grown.error().ToString());
+				CHECK(std::vector<uint32_t>(grown->begin(), grown->end() - 1) == *firsts);
+				CHECK(grown->back() == 150);
+				CHECK(written == 200);
+				CHECK(cache.GetStats().StaticRecordCapacity == 2 * GpuResourceCache::StaticRecordMinimumCapacity);
+				CHECK(cache.GetStats().StaticRecordGrowths == growths + 1);
+				const std::vector<std::byte> after = read(350);
+				CHECK(std::memcmp(after.data(), before.data(), before.size()) == 0);
+				// The new range's records are its items', their pick ids their places.
+				size_t wrong = 0;
+				for (uint32_t item = 0; item < 200; ++item)
+				{
+					InstanceRecord record;
+					std::memcpy(&record, after.data() + size_t{ 150 + item } * sizeof(InstanceRecord), sizeof(InstanceRecord));
+					if (record.EntityId != StaticPickIdBase + 150 + item
+						|| std::memcmp(&record.World, &set.Cells.back()->Items[item].World, sizeof(glm::mat4)) != 0)
+						++wrong;
+				}
+				CHECK(wrong == 0);
+			}
+			device.RunGarbageCollection();
+		}
+
 		// M67 (Docs/Decisions/0090-m67-island-frames-and-release.md decision 3D; §8.14's third place): the cells' shared
 		// preparations live with their record ranges. A render's new cells leave theirs in the cache; CollectStale lets them go
 		// with the ranges no render used since the previous collection, TrimUnused with every range (the renderer keeps

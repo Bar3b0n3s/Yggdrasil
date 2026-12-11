@@ -400,14 +400,15 @@ namespace Engine {
 		// AcquireStaticRecords gives `set`'s cells their ranges (new ones written through one command list executed at once,
 		// as the mirrors' uploads are) and returns each cell's first record, in the set's order; a range kept from an earlier
 		// call stays where it is. The buffer grows geometrically (at least StaticRecordMinimumCapacity records), a grown one
-		// rewritten whole with every range at its place, and never shrinks but through TrimUnused, Clear and
+		// taking every held range's records at its place from the old one (M67, decision 3G: a GPU copy recorded before the
+		// new ranges' writes, StaticRecordGrowths), and never shrinks but through TrimUnused, Clear and
 		// ReleaseGpuObjects, which drop it with every range (the next call writes the ranges it needs again; a renderer that
 		// recorded with the old buffer holds it until its command list completes). The creation and the writes go through
 		// RetryAfterTrim (Graphics/GpuOutOfMemory.h), whose trim is this cache's TrimUnused among others: called by a render's
 		// Prepare stage, before it holds a mirror reference. Errors: OutOfMemory after the trim and retry (Gpu on a lost
 		// device), with every range as it was; InvalidArgument when the set holds more records than a static pick id can
 		// number (2^31). M67 (Docs/Decisions/0090-m67-island-frames-and-release.md decision 3B): with `written`, the records the
-		// call wrote (the new ranges', or every held range's when the buffer grew; 0 for a steady set or a failure).
+		// call wrote from the CPU (the new ranges'; a growth copies the held ones on the GPU; 0 for a steady set or a failure).
 		[[nodiscard]] Result<std::vector<uint32_t>> AcquireStaticRecords(const RenderStaticSet& set, uint32_t* written = nullptr);
 		// M43: the static record buffer AcquireStaticRecords' last success left, null before it and after a TrimUnused, Clear
 		// or ReleaseGpuObjects.

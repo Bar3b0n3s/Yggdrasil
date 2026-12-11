@@ -324,7 +324,10 @@ namespace Engine {
 		for (Detail::SceneRendererTextureViewSlot& slot : TextureViewSlots)
 		{
 			if (slot.Renderer != nullptr)
+			{
 				slot.Renderer->m_State->TargetPool->TrimUnused();
+				slot.Renderer->m_State->DeformPool.clear(); // M67 (decision 3F)
+			}
 		}
 	}
 

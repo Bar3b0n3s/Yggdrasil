@@ -400,8 +400,8 @@ namespace Engine {
 				"Static cells of the view's set that the frame's preparation budget left for a later render: neither drawn nor cast "
 				"until prepared; 0 when every cell is prepared.")
 			.Field("staticRecordsWritten", &StatsViewSummary::StaticRecordsWritten,
-				"Static instance records this render's acquisition wrote to the shared record buffer: a new cell's, or every held "
-				"cell's when the buffer grew; 0 in a steady frame.")
+				"Static instance records this render's acquisition wrote to the shared record buffer: the new cells' (a grown "
+				"buffer copies the held cells' on the GPU); 0 in a steady frame.")
 			.Field("deformEntriesCreated", &StatsViewSummary::DeformEntriesCreated,
 				"Deformation entries (a skinned or morphed item's buffers) this render created; 0 when every deformed item kept or "
 				"reused its entry.");

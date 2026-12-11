@@ -1982,23 +1982,24 @@ namespace Engine {
 			desc.debugName = "GpuResourceCache.StaticInstances";
 			ENGINE_TRY_ASSIGN(buffer, Device->CreateBuffer(desc));
 		}
+		// M67 (Docs/Decisions/0090-m67-island-frames-and-release.md decision 3G): a grown buffer takes the held ranges from the
+		// old one by a GPU copy of its records below the mark, recorded before the new ranges' writes, instead of their records
+		// written again from the CPU.
 		std::vector<std::pair<uint32_t, const RenderStaticCell*>> written; // (first record, cell), in record order
-		if (grows)
-		{
-			for (const auto& [first, range] : StaticRanges)
-				written.emplace_back(first, range.Cell.get());
-		}
 		for (const auto& [index, first] : added)
 			written.emplace_back(first, set.Cells[index].get());
 		std::ranges::sort(written);
-		if (!written.empty())
+		const bool copies = grows && StaticRecords != nullptr && StaticEnd > 0;
+		if (!written.empty() || copies)
 		{
 			// Each run of adjacent ranges is one write.
 			ENGINE_TRY_ASSIGN(const nvrhi::CommandListHandle commandList,
 				Device->CreateCommandList(nvrhi::CommandListParameters().setEnableImmediateExecution(false)));
 			CommandListRecording recording(*Device, *commandList);
+			if (copies)
+				commandList->copyBuffer(buffer, 0, StaticRecords, 0, uint64_t{ StaticEnd } * sizeof(InstanceRecord));
 			std::vector<InstanceRecord> records;
-			uint32_t runFirst = written.front().first;
+			uint32_t runFirst = written.empty() ? 0 : written.front().first;
 			const auto write = [&commandList, &buffer, &records, &runFirst, &recordsWritten]()
 			{
 				commandList->writeBuffer(buffer, records.data(), records.size() * sizeof(InstanceRecord), uint64_t{ runFirst } * sizeof(InstanceRecord));

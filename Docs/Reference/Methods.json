@@ -39722,7 +39722,7 @@
 								"maximum": 4294967295
 							},
 							"staticRecordsWritten": {
-								"description": "Static instance records this render's acquisition wrote to the shared record buffer: a new cell's, or every held cell's when the buffer grew; 0 in a steady frame.",
+								"description": "Static instance records this render's acquisition wrote to the shared record buffer: the new cells' (a grown buffer copies the held cells' on the GPU); 0 in a steady frame.",
 								"type": "integer",
 								"minimum": 0,
 								"maximum": 4294967295

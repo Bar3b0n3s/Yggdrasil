@@ -1167,6 +1167,11 @@ namespace Engine {
 		// (RenderSkinMismatchCode): ReleaseGpuObjects keeps SkinMismatchLogged with the other once-per-renderer flags
 		// (SceneRendererRecovery.cpp's kept members, stream C), so a recovered renderer does not warn again.
 		std::vector<Detail::SceneRendererDeformedMesh> DeformedMeshes{};
+		// M67 (Docs/Decisions/0090-m67-island-frames-and-release.md decision 3F; ADR 0088's ledger: beside DeformedMeshes):
+		// the buffers of the entries the renders released (an island's departed skinned items), oldest first, which a new
+		// entry takes, the first whose four buffers fit it, before it creates any, so an island's return creates none;
+		// released by the renderer's trim (TrimUnused) and with the state on a device loss.
+		std::vector<Detail::SceneRendererDeformedMesh> DeformPool{};
 		uint32_t NextVertexStream = 1;
 		uint64_t DeformRender = 0;
 		bool SkinMismatchLogged = false;

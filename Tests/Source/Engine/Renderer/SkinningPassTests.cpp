@@ -5,6 +5,7 @@
 #include "Engine/Asset/MeshDeform.h"
 #include "Engine/Core/Profiler.h"
 #include "Engine/Graphics/GraphicsDevice.h"
+#include "Engine/Graphics/RenderTargetPool.h"
 #include "Engine/Graphics/Image.h"
 #include "Engine/Graphics/Readback.h"
 #include "Engine/Renderer/PassBindingCache.h"
@@ -714,6 +715,89 @@ namespace Engine {
 			REQUIRE_MESSAGE(report.has_value(), report.error().ToString());
 			const RenderStats& stats = setup.Renderer().GetRenderStats();
 			CHECK(Test::SceneRendererIntegrationFixture::FindPass(stats, "Skinning") != nullptr);
+		}
+
+		// M67 (Docs/Decisions/0090-m67-island-frames-and-release.md decision 3F): the deformation entries a render releases (an
+		// island's skinned items gone) keep their buffers in the renderer's pool, which the next new entries take before they
+		// create any: an island's return creates none (deformEntriesCreated 0), whatever its entities. The renderer's trim
+		// releases the pool, and so does a device loss (the first render after the recovery creates every entry again).
+		TEST_CASE("SceneRenderer: an island's returning deformed items reuse the released entries' buffers, and a trim or a device loss releases the pool")
+		{
+			Test::HeadlessGpuFixture gpu;
+			ENGINE_REQUIRE_GPU(gpu);
+			Test::SceneRendererIntegrationFixture setup(gpu);
+			setup.Assets().Publish(StripHandle, MakeStrip());
+			setup.Assets().Publish(StripMaterial, CreateRef<MaterialData>());
+			GraphicsDevice& device = gpu.GetDevice();
+			uint64_t frame = 50;
+			// Renders the fixture's view with two skinned strips of entities `first` and `first + 1` (none when `first` is 0)
+			// and returns the render's created deformation entries.
+			const auto render = [&device, &setup, &frame](uint64_t first) -> Result<uint32_t>
+			{
+				RenderSnapshot snapshot = setup.Snapshot();
+				snapshot.FrameIndex = ++frame;
+				snapshot.Meshes.clear();
+				for (uint64_t index = 0; first != 0 && index < 2; ++index)
+				{
+					const float x = (static_cast<float>(index) - 0.5f) * 1.5f;
+					snapshot.Meshes.push_back(MeshDrawItem{ .World = glm::translate(glm::mat4(1.0f), glm::vec3(x, 0.0f, -4.0f)),
+						.Mesh = StripHandle,
+						.Materials = { StripMaterial },
+						.Entity = UUID(first + index),
+						.JointPalette = MakePalette(0.25f * static_cast<float>(index)) });
+				}
+				ENGINE_TRY_ASSIGN(nvrhi::CommandListHandle list, device.CreateCommandList());
+				list->open();
+				const Status rendered = setup.Renderer().Render(*list, snapshot);
+				list->close();
+				setup.Renderer().OnSubmitted(snapshot.FrameIndex, device.ExecuteCommandList(*list));
+				ENGINE_TRY(rendered);
+				return setup.Renderer().GetRenderStats().DeformEntriesCreated;
+			};
+			const auto created = [&render](uint64_t first)
+			{
+				const Result<uint32_t> count = render(first);
+				REQUIRE_MESSAGE(count.has_value(), count.error().ToString());
+				return *count;
+			};
+			CHECK(created(1) == 2);
+			CHECK(created(1) == 0);  // steady
+			CHECK(created(0) == 0);  // the island goes: its entries' buffers join the pool
+			CHECK(created(11) == 0); // it returns, its entities new: the pool's buffers, nothing created
+			CHECK(created(0) == 0);
+			device.TrimUnused();
+			CHECK(created(21) == 2); // the trim released the pool
+			CHECK(created(0) == 0);
+
+			// A device loss: each use places the strips for as many renders as the frames in flight and lets them go for as
+			// many (so every timing slot records both), the pool holding their buffers at its end; the recovered renderer's
+			// first render creates both entries again, and the live objects match the use's before the loss.
+			std::vector<uint32_t> counts;
+			Test::DeviceLossTest test;
+			test.Owners = { "GpuResourceCache", "SceneRendererPipelines", "SceneRenderer" };
+			test.Use = [&render, &counts, &device]() -> Result<std::vector<std::byte>>
+			{
+				for (uint32_t slot = 0; slot < device.GetFramesInFlight(); ++slot)
+				{
+					ENGINE_TRY_ASSIGN(const uint32_t placed, render(31));
+					if (slot == 0)
+						counts.push_back(placed);
+				}
+				for (uint32_t slot = 0; slot < device.GetFramesInFlight(); ++slot)
+					ENGINE_TRY(render(0));
+				return std::vector<std::byte>{};
+			};
+			for (uint32_t warmUp = 0; warmUp <= RenderTargetPool::DefaultKeepFrames; ++warmUp)
+			{
+				const Result<std::vector<std::byte>> steady = test.Use();
+				REQUIRE_MESSAGE(steady.has_value(), steady.error().ToString());
+			}
+			counts.clear();
+			const Result<Test::DeviceLossReport> report = Test::RunDeviceLossTest(gpu, test);
+			REQUIRE_MESSAGE(report.has_value(), report.error().ToString());
+			REQUIRE_FALSE(counts.empty());
+			CHECK(counts.front() == 0); // before the loss: the pool's buffers
+			CHECK(counts.back() == 2);  // after the recovery: created again
 		}
 
 		// One rule for a missing morph weight everywhere (Asset/MeshDeform.h's ResolveMorphWeights): an item whose mesh's
