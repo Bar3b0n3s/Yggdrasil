@@ -26,7 +26,9 @@ namespace Engine {
 
 	uint32_t GetVolumetricFogTilePixels(RenderVolumetricFogQuality quality)
 	{
-		return quality == RenderVolumetricFogQuality::Low ? 16U : 8U;
+		if (quality == RenderVolumetricFogQuality::Low)
+			return 16U;
+		return quality == RenderVolumetricFogQuality::Ultra ? 4U : 8U;
 	}
 
 	uint32_t GetVolumetricFogSlices(RenderVolumetricFogQuality quality)

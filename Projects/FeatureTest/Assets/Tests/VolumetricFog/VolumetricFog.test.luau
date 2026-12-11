@@ -4,8 +4,9 @@
 -- a Fog with height fog that Mist's VolumetricFog (High, every field off its default) lights. The volume is presentation
 -- only: the suite reads and writes every field through the proxy and the Entity.VolumetricFog shortcut, checks the
 -- refusals, and screenshots the scene where the run renders. Each case runs on a fresh load (Isolation "Case"); the cases
--- that end with the Quality at Low and at Medium put, with the scene's High, every VolumetricFogQuality value in a recorded
--- scene (gate 1b: the golden scenes never count).
+-- that end with the Quality at Low, at Medium and at Ultra (M66, Docs/Decisions/0089-m66-smooth-volumetric-light.md
+-- decision 3I) put, with the scene's High, every VolumetricFogQuality value in a recorded scene (gate 1b: the golden scenes
+-- never count).
 local Support = require("../Api/Support")
 
 local function Volume(): VolumetricFog
@@ -64,7 +65,7 @@ return Test.Suite("VolumetricFog", function()
 			volume.LightIntensity = -1
 		end), "a negative LightIntensity is refused")
 		Test.Expect(not pcall(function()
-			(volume :: any).Quality = "Ultra"
+			(volume :: any).Quality = "Extreme"
 		end), "a quality VolumetricFogQuality lacks is refused")
 		Test.ExpectNear(volume.LightIntensity, 0.5, 1e-6, "a refused write leaves the field")
 		Test.ExpectEqual(volume.Quality, "Medium")
@@ -81,6 +82,16 @@ return Test.Suite("VolumetricFog", function()
 		-- The case ends at Low, so a recorded scene holds Low (gate 1b).
 		Test.WaitTicks(2)
 		Screenshot("VolumetricFogLow")
+	end)
+
+	Test.Case("the volume rises to Ultra, the finest columns, and the beam still shows", function()
+		local volume = Volume()
+		Test.ExpectEqual(volume.Quality, "High", "a fresh load holds the scene's High")
+		volume.Quality = "Ultra"
+		Test.ExpectEqual(volume.Quality, "Ultra")
+		-- The case ends at Ultra, so a recorded scene holds Ultra (gate 1b).
+		Test.WaitTicks(2)
+		Screenshot("VolumetricFogUltra")
 	end)
 
 	Test.Case("the scene draws its volume at High", function()

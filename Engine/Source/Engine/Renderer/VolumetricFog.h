@@ -12,19 +12,21 @@
 // but the QuadBatcher's samples through Common/Fog.slang (FogConstants' VolumeDistance and VolumeSlices, Renderer/Fog.h).
 // This header holds the CPU side: the grid of froxels over a view, the mapping of view depth to slices and back, and the
 // program's constants (Shared/VolumetricFogConstants.h). Pure functions, thread-safe.
-//   - The grid: froxels of the quality's pixels (16 at Low, 8 at Medium and High) over the scene resolution, ceil(width /
-//     tile) columns by ceil(height / tile) rows stretched to cover it exactly, so a pixel's froxel column is its screen uv;
-//     at most the 1080p view's froxel columns at the quality's size (GetVolumetricFogMaxColumns: 32,400 at 8 pixels, 8,160
-//     at 16), the froxels widened a pixel at a time past it, so a large photo keeps the 1080p cost and memory. Slices: 64 at
-//     Low and Medium, 128 at High, quadratic in view depth (slice k spans D (k / N)^2 to D ((k + 1) / N)^2, D the volume's
-//     far depth), finest near the camera. An orthographic view slices its view depth from the camera's plane alike.
+//   - The grid: froxels of the quality's pixels (16 at Low, 8 at Medium and High, 4 at Ultra: M66,
+//     Docs/Decisions/0089-m66-smooth-volumetric-light.md decision 3A) over the scene resolution, ceil(width / tile) columns
+//     by ceil(height / tile) rows stretched to cover it exactly, so a pixel's froxel column is its screen uv; at most the
+//     1080p view's froxel columns at the quality's size (GetVolumetricFogMaxColumns: 129,600 at 4 pixels, 32,400 at 8, 8,160
+//     at 16), the froxels widened a pixel at a time past it, so a large photo keeps the 1080p cost and memory (a 4K Ultra
+//     view's froxels are 8 pixels). Slices: 64 at Low, Medium and Ultra, 128 at High, quadratic in view depth (slice k spans
+//     D (k / N)^2 to D ((k + 1) / N)^2, D the volume's far depth), finest near the camera. An orthographic view slices its
+//     view depth from the camera's plane alike.
 //   - The far depth D: MaxDistance clamped to its range, or the camera's far clip where it is nearer (and positive).
 
 namespace Engine {
 
-	// The froxel size in view pixels (16 at Low, 8 at Medium and High), the slices (64, 64, 128) and the most froxel columns
-	// (the 1080p view's at that size: 8,160 at Low, 32,400 at Medium and High) of `quality`; a value outside the enum takes
-	// Medium's.
+	// The froxel size in view pixels (16 at Low, 8 at Medium and High, 4 at Ultra), the slices (64, 64, 128, 64) and the most
+	// froxel columns (the 1080p view's at that size: 8,160 at Low, 32,400 at Medium and High, 129,600 at Ultra) of `quality`;
+	// a value outside the enum takes Medium's.
 	[[nodiscard]] uint32_t GetVolumetricFogTilePixels(RenderVolumetricFogQuality quality);
 	[[nodiscard]] uint32_t GetVolumetricFogSlices(RenderVolumetricFogQuality quality);
 	[[nodiscard]] uint32_t GetVolumetricFogMaxColumns(RenderVolumetricFogQuality quality);

@@ -290,6 +290,7 @@ namespace Engine {
 				case VolumetricFogQuality::Low:    quality = RenderVolumetricFogQuality::Low; break;
 				case VolumetricFogQuality::Medium: quality = RenderVolumetricFogQuality::Medium; break;
 				case VolumetricFogQuality::High:   quality = RenderVolumetricFogQuality::High; break;
+				case VolumetricFogQuality::Ultra:  quality = RenderVolumetricFogQuality::Ultra; break;
 			}
 			return RenderVolumetricFog{
 				.Enabled = true,

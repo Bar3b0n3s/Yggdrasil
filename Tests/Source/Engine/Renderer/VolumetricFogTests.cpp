@@ -282,7 +282,9 @@ namespace Engine {
 	{
 		// Decision 3C: froxels of 16 pixels at Low and 8 at Medium and High over the scene resolution (ceil, stretched), 64, 64
 		// and 128 slices; at most the 1080p view's froxel columns, a larger view's froxels widened past it; the far depth is
-		// MaxDistance or the camera's far clip where nearer.
+		// MaxDistance or the camera's far clip where nearer. M66 (Docs/Decisions/0089-m66-smooth-volumetric-light.md decision
+		// 3A): Ultra's 4-pixel froxels and 64 slices, capped at the 1080p view's 480 x 270 columns, so a 4K Ultra view's froxels
+		// are 8 pixels.
 		TEST_CASE("VolumetricFog: a view's froxel grid is its tiles and slices, capped at the 1080p view's columns")
 		{
 			const RenderVolumetricFog medium{ .Enabled = true };
@@ -293,6 +295,16 @@ namespace Engine {
 			CHECK(GetVolumetricFogMaxColumns(RenderVolumetricFogQuality::Medium) == 32400);
 			CHECK(GetVolumetricFogMaxColumns(RenderVolumetricFogQuality::High) == 32400);
 			CHECK(GetVolumetricFogMaxColumns(RenderVolumetricFogQuality::Low) == 8160);
+			CHECK(GetVolumetricFogMaxColumns(RenderVolumetricFogQuality::Ultra) == 129600);
+			CHECK(GetVolumetricFogTilePixels(RenderVolumetricFogQuality::Ultra) == 4);
+			CHECK(GetVolumetricFogSlices(RenderVolumetricFogQuality::Ultra) == 64);
+
+			// Ultra: 4-pixel froxels and 64 slices at 1080p, 8,294,400 froxels; a 4K Ultra view's froxels widen to 8 pixels.
+			const RenderVolumetricFog ultra{ .Enabled = true, .Quality = RenderVolumetricFogQuality::Ultra, .MaxDistance = 400.0f };
+			const VolumetricFogGrid ultraHd = MakeVolumetricFogGrid(ultra, 1920, 1080, 1000.0f);
+			CHECK(ultraHd == VolumetricFogGrid{ .Columns = 480, .Rows = 270, .Slices = 64, .TilePixels = 4, .FarDepth = 400.0f });
+			CHECK(ultraHd.GetFroxelCount() == 8294400);
+			CHECK(MakeVolumetricFogGrid(ultra, 3840, 2160, 1000.0f) == VolumetricFogGrid{ .Columns = 480, .Rows = 270, .Slices = 64, .TilePixels = 8, .FarDepth = 400.0f });
 
 			const RenderVolumetricFog low{ .Enabled = true, .Quality = RenderVolumetricFogQuality::Low };
 			CHECK(MakeVolumetricFogGrid(low, 1920, 1080, 1000.0f) == VolumetricFogGrid{ .Columns = 120, .Rows = 68, .Slices = 64, .TilePixels = 16, .FarDepth = 150.0f });
@@ -639,6 +651,56 @@ namespace Engine {
 			const glm::dvec3 lit = ReadSceneRadiance(gpu.GetDevice(), fixture.Renderer())[static_cast<size_t>(128) * 256 + 128];
 			INFO("wall " << wall.r << ", lit " << lit.r);
 			CHECK(lit.r > wall.r + 1e-2);
+		}
+
+		// M66 (Docs/Decisions/0089-m66-smooth-volumetric-light.md decision 3B): a hard spot of 10 degrees shining across the view
+		// from x -2 m along +X, 6 m deep on row 16's centre ray, through a black fog whose volume reaches 1,000 m, so its slices
+		// there are 2.2 to 2.7 m deep: the beam (0.9 to 1.9 m wide over the columns read, four to nine rows tall) crosses less
+		// than a slice. Seen side-on in one reset render, every column of row 16 from 2.8 m to 5.1 m from the lamp (columns 19 to
+		// 30) lights its far slice, and its two neighbours' mean differs from it by at most a seventh of it (the light falls off as
+		// 1 / d along the beam). A single point per froxel at its fixed depth falls in or out of the beam, so neighbouring columns
+		// alternate (S22's checkerboard).
+		TEST_CASE("VolumetricFog: a narrow spot seen side-on lights its froxels evenly along its length" * doctest::test_suite(Test::GpuSuite))
+		{
+			Test::HeadlessGpuFixture gpu;
+			ENGINE_REQUIRE_GPU(gpu);
+			constexpr uint32_t Size = 256;
+			constexpr uint32_t Columns = 32;
+			constexpr float Depth = 6.0f;
+			constexpr float FarClip = 1000.0f;
+			Test::SceneRendererIntegrationFixture fixture(gpu, Size, Size);
+			const RenderFog fog{ .Enabled = true, .Color = glm::vec3(0.0f), .Density = 0.05f };
+			RenderSnapshot snapshot = MakeVolumeSnapshot(fixture, fog, RenderVolumetricFog{ .Enabled = true, .MaxDistance = FarClip, .Anisotropy = 0.0f });
+			snapshot.Camera.FarClip = FarClip;
+			snapshot.Camera.Projection = ComputeReverseZProjection(RenderProjection::Perspective, 60.0f, 2.0f, 0.1f, FarClip, Size, Size);
+			// Row 16's centre ray at the beam's depth: ndc y = 1 - 2 (16.5 / 32).
+			const float tanHalfFov = std::tan(glm::radians(30.0f));
+			const float rowHeight = (1.0f - 2.0f * 16.5f / static_cast<float>(Columns)) * tanHalfFov * Depth;
+			snapshot.Lights.push_back(LightData{ .Type = RenderLightType::Spot,
+				.Intensity = 100.0f,
+				.Position = glm::vec3(-2.0f, rowHeight, -Depth),
+				.Direction = glm::vec3(1.0f, 0.0f, 0.0f),
+				.Range = 20.0f,
+				.InnerConeAngle = 10.0f,
+				.OuterConeAngle = 10.0f });
+			fixture.Submit(snapshot);
+			const VolumetricFogGrid grid = MakeVolumetricFogGrid(snapshot.VolumetricFog, Size, Size, FarClip);
+			REQUIRE(grid.Columns == Columns);
+			REQUIRE(grid.FarDepth == FarClip);
+			// The slices about the beam are deeper than it is wide.
+			const float slice = std::floor(GetVolumetricFogDepthSlice(Depth, grid.FarDepth, grid.Slices));
+			REQUIRE(GetVolumetricFogSliceDepth(slice + 1.0f, grid.FarDepth, grid.Slices) - GetVolumetricFogSliceDepth(slice, grid.FarDepth, grid.Slices) > 2.0f);
+			const std::vector<glm::dvec4> far = ReadVolumeSlice(gpu.GetDevice(), fixture.Renderer(), grid.Slices - 1);
+			for (uint32_t x = 19; x <= 30; ++x)
+			{
+				CAPTURE(x);
+				const double left = GetFarInScatter(far, Columns, x - 1, 16);
+				const double here = GetFarInScatter(far, Columns, x, 16);
+				const double right = GetFarInScatter(far, Columns, x + 1, 16);
+				INFO("columns " << left << ", " << here << ", " << right);
+				CHECK(here > 1e-3);
+				CHECK(std::abs(here - 0.5 * (left + right)) <= here / 7.0);
+			}
 		}
 
 		// Decision 3D: a view without a volume binds the neutral one and its FogConstants' VolumeSlices is 0, so every fogged pass

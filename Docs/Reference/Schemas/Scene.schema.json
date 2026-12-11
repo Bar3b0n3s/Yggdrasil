@@ -4122,8 +4122,8 @@
 			"type": "object",
 			"properties": {
 				"Quality": {
-					"description": "The froxels' size and the depth slices: Low is cheapest, High finest in depth. Removing the component turns the volume off.",
-					"enum": ["Low", "Medium", "High"]
+					"description": "The froxels' size and the depth slices: Low is cheapest, High finest in depth, Ultra finest across the view. Removing the component turns the volume off.",
+					"enum": ["Low", "Medium", "High", "Ultra"]
 				},
 				"MaxDistance": {
 					"description": "The view depth, in metres, the volume reaches (the camera's far clip if nearer); beyond it the Fog is drawn without shafts.",

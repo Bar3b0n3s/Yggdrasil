@@ -885,12 +885,14 @@ namespace Engine {
 	};
 
 	// M64 (Docs/Decisions/0086-m64-volumetric-light.md decision 3A): a VolumetricFog's quality (Scene's VolumetricFogQuality):
-	// the froxel's size in view pixels and the volume's slices (Renderer/VolumetricFog.h's grid).
+	// the froxel's size in view pixels and the volume's slices (Renderer/VolumetricFog.h's grid). M66
+	// (Docs/Decisions/0089-m66-smooth-volumetric-light.md decision 3A): Ultra appended.
 	enum class RenderVolumetricFogQuality : uint8_t
 	{
 		Low,    // 16-pixel froxels, 64 slices
 		Medium, // 8-pixel froxels, 64 slices
-		High    // 8-pixel froxels, 128 slices
+		High,   // 8-pixel froxels, 128 slices
+		Ultra   // 4-pixel froxels, 64 slices
 	};
 
 	// M64 (decision 3A): the bounds of the VolumetricFog component's fields (Scene/Components/VolumetricFogComponent.h), which

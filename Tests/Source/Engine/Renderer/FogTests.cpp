@@ -969,6 +969,57 @@ namespace Engine {
 			CHECK(fixture.Render(snapshot).Pixels == fogged.Pixels);
 		}
 
+		// M66 (Docs/Decisions/0089-m66-smooth-volumetric-light.md decision 3E): a hard spot 3 m below the view's middle row,
+		// shining up through a black fog whose sky is fogged (FogSkybox, no surface: each pixel's radiance is the in-scatter of
+		// the volume's far slice at its uv), its cone crossing the middle row in about six of the 32 columns. Along that row the
+		// one trilinear tap is linear between the columns' centres, so its second differences gather at the two pixels about
+		// each centre (phases 3 and 4 of the 8-pixel columns); the B-spline lookup is C2, so they spread over every phase.
+		TEST_CASE("Fog: the volume's lookup is smooth across columns" * doctest::test_suite(Test::GpuSuite))
+		{
+			Test::HeadlessGpuFixture gpu;
+			ENGINE_REQUIRE_GPU(gpu);
+			constexpr uint32_t Size = 256;
+			constexpr uint32_t Tile = 8;
+			Test::SceneRendererIntegrationFixture fixture(gpu, Size, Size);
+			RenderSnapshot snapshot = fixture.Snapshot();
+			snapshot.Meshes.clear();
+			snapshot.PickTable.clear();
+			snapshot.Environment = RenderEnvironment{ .Environment = {}, .Intensity = 1.0f, .ShowSkybox = false, .FallbackColor = glm::vec3(0.0f) };
+			snapshot.Fog = RenderFog{ .Enabled = true, .Color = glm::vec3(0.0f), .Density = 0.1f, .FogSkybox = true };
+			snapshot.VolumetricFog = RenderVolumetricFog{ .Enabled = true, .MaxDistance = 15.0f, .Anisotropy = 0.0f };
+			snapshot.Lights.push_back(LightData{ .Type = RenderLightType::Spot,
+				.Intensity = 100.0f,
+				.Position = glm::vec3(0.0f, -3.0f, -10.0f),
+				.Direction = glm::vec3(0.0f, 1.0f, 0.0f),
+				.Range = 20.0f,
+				.InnerConeAngle = 20.0f,
+				.OuterConeAngle = 20.0f });
+			fixture.Submit(snapshot);
+			REQUIRE(fixture.Renderer().GetRenderStats().VolumetricFroxels == (Size / Tile) * (Size / Tile) * 64);
+			const std::vector<glm::dvec4> texels = ReadSceneColor(gpu.GetDevice(), fixture.Renderer());
+			constexpr size_t Row = static_cast<size_t>(Size / 2) * Size;
+			const auto radiance = [&texels](uint32_t x)
+			{
+				const glm::dvec4& texel = texels[Row + x];
+				return texel.r + texel.g + texel.b;
+			};
+			std::array<double, Tile> byPhase{};
+			double brightest = 0.0;
+			for (uint32_t x = 1; x + 1 < Size; ++x)
+			{
+				byPhase[x % Tile] += std::abs(radiance(x - 1) - 2.0 * radiance(x) + radiance(x + 1));
+				brightest = std::max(brightest, radiance(x));
+			}
+			double total = 0.0;
+			for (const double energy : byPhase)
+				total += energy;
+			const double atCentres = byPhase[Tile / 2 - 1] + byPhase[Tile / 2];
+			INFO("brightest " << brightest << ", second differences " << total << ", at the columns' centres " << atCentres);
+			REQUIRE(brightest > 0.05);
+			REQUIRE(total > 0.1 * brightest);
+			CHECK(atCentres < 0.5 * total);
+		}
+
 		TEST_CASE("Fog: a fogged renderer recovers from a device loss with the same image" * doctest::test_suite(Test::GpuSuite))
 		{
 			// The fog's constants are a per-view buffer of the renderer (place 2), created again with the others by the recovery.

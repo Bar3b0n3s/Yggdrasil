@@ -74,7 +74,8 @@ namespace Engine {
 		registry.Enum<VolumetricFogQuality>("VolumetricFogQuality", "The size of a VolumetricFog's froxels and the number of its depth slices.")
 			.Entry(VolumetricFogQuality::Low, "Low", "16-pixel froxels and 64 slices: the cheapest, with softer shafts.")
 			.Entry(VolumetricFogQuality::Medium, "Medium", "8-pixel froxels and 64 slices.")
-			.Entry(VolumetricFogQuality::High, "High", "8-pixel froxels and 128 slices: the finest in depth.");
+			.Entry(VolumetricFogQuality::High, "High", "8-pixel froxels and 128 slices: the finest in depth.")
+			.Entry(VolumetricFogQuality::Ultra, "Ultra", "4-pixel froxels and 64 slices: the finest columns, at twice High's froxels.");
 
 		RegisterComponent<VolumetricFogComponent>(registry, "VolumetricFog",
 			"The light the scene's Fog scatters: the sun's shafts, a spot light's cone and a lamp's halo in the fog, in a froxel volume out to "
@@ -84,7 +85,8 @@ namespace Engine {
 			.Flags(ComponentFlags::UniquePerScene)
 			.Requires<FogComponent>()
 			.Field("Quality", &VolumetricFogComponent::Quality,
-				"The froxels' size and the depth slices: Low is cheapest, High finest in depth. Removing the component turns the volume off.")
+				"The froxels' size and the depth slices: Low is cheapest, High finest in depth, Ultra finest across the view. Removing the component "
+				"turns the volume off.")
 			.Field("MaxDistance", &VolumetricFogComponent::MaxDistance,
 				"The view depth, in metres, the volume reaches (the camera's far clip if nearer); beyond it the Fog is drawn without shafts.",
 				{ .Min = static_cast<double>(MinVolumetricFogMaxDistance), .Max = static_cast<double>(MaxVolumetricFogMaxDistance), .Unit = "m" })

@@ -74,7 +74,8 @@ namespace Engine {
 			std::vector<std::string> names;
 			for (const EnumEntry& entry : qualities->GetEntries())
 				names.push_back(entry.Name);
-			const std::vector<std::string> expectedNames = { "Low", "Medium", "High" };
+			// In cost order (M66, Docs/Decisions/0089-m66-smooth-volumetric-light.md decision 3A: Ultra appended).
+			const std::vector<std::string> expectedNames = { "Low", "Medium", "High", "Ultra" };
 			CHECK(names == expectedNames);
 			const auto range = [&volume](std::string_view field, double min, double max, std::string_view unit)
 			{
