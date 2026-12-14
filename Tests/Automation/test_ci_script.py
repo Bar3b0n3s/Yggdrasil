@@ -258,6 +258,28 @@ class StageTests(unittest.TestCase):
                 own = sum(test_script.tests_timeout(run, arguments) for run in runs)
                 self.assertGreater(runner.timeouts[f"gpu {config}"], own)
 
+    def test_the_golden_and_automation_steps_outlast_the_bounds_test_py_gives_their_runs(self) -> None:
+        # Each stage runs one Release Test.py run, and its bound stays above the one Test.py gives that run by the
+        # unit and gpu stages' 300 s for Test.py's own setup and report (phase 14's setup, 2026-12-14: both runs' bounds
+        # went to 3,600 s, which neither stage's former bound, 1,800 s and 3,600 s, exceeded).
+        margin = 300.0
+        for suite in ("golden", "automation"):
+            with self.subTest(suite=suite):
+                runner = RecordingRunner(parse("--stages", suite))
+                CI.run_stage(runner, CI.STAGE_BY_NAME[suite], runner.arguments.configs)
+                self.assertEqual(list(runner.timeouts), [f"{suite} Release"])
+                with contextlib.redirect_stderr(io.StringIO()):
+                    arguments = test_script.parse_arguments(["--suite", suite, "--config", "Release"])
+                if suite == "golden":
+                    runs = test_script.plan_runs(suite, "Release", arguments)
+                    self.assertEqual(len(runs), 1)
+                    own = test_script.tests_timeout(runs[0], arguments)
+                    self.assertEqual(own, test_script.GOLDEN_TIMEOUT_SECONDS)
+                else:
+                    own = test_script.automation_timeout("Release", arguments)
+                    self.assertEqual(own, test_script.RELEASE_AUTOMATION_TIMEOUT_SECONDS)
+                self.assertGreaterEqual(runner.timeouts[f"{suite} Release"], own + margin)
+
     def test_contract_mode_allows_skips_in_the_export_stage(self) -> None:
         runner = RecordingRunner(parse("--stages", "export", "--contract", "--configs", "Release"))
         CI.run_stage(runner, CI.STAGE_BY_NAME["export"], runner.arguments.configs)

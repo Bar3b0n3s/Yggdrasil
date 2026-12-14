@@ -37,9 +37,11 @@ all, each suite runs in the requested configurations it takes and reports each o
 in <Config>"), so `--config Debug` runs every suite that has a Debug run.
 A suite that does not exist yet is reported with the distinct status "not-available"; it neither passes nor fails.
 Without --timeout every run is bounded by 1800 s (SUITE_TIMEOUT_SECONDS), except the Debug unit run, by 5400 s, each
-Debug gpu run (one per API cap), by 5400 s, which phase 11's landing on 2026-12-08 put at about 3,300 s, and the
-Debug automation run, by 7200 s, which took 3,210 s at the phase-3 setup gate on 2026-11-11 (DEBUG_UNIT_TIMEOUT_SECONDS,
-DEBUG_GPU_TIMEOUT_SECONDS, DEBUG_AUTOMATION_TIMEOUT_SECONDS; Docs/Decisions/0039-script-budget-cpu-time.md decision 5
+Debug gpu run (one per API cap), by 5400 s, which phase 11's landing on 2026-12-08 put at about 3,300 s, the Debug
+automation run, by 7200 s, which took 3,210 s at the phase-3 setup gate on 2026-11-11, the Release automation run, by
+3600 s, and each golden run (any configuration), by 3600 s, which in Release took 1,471.5 s and 844.3 s at phase 13's
+gate on 2026-12-14 (DEBUG_UNIT_TIMEOUT_SECONDS, DEBUG_GPU_TIMEOUT_SECONDS, DEBUG_AUTOMATION_TIMEOUT_SECONDS,
+RELEASE_AUTOMATION_TIMEOUT_SECONDS, GOLDEN_TIMEOUT_SECONDS; Docs/Decisions/0039-script-budget-cpu-time.md decision 5
 and its amendments); a bound only catches a hang.
 
 GPU and golden runs (Docs/Decisions/0009-m5-decisions.md decision 14): a test case without a usable Vulkan device passes
@@ -93,8 +95,10 @@ decision 16):
   - Without --timeout, the Debug run is bounded by 7200 s (DEBUG_AUTOMATION_TIMEOUT_SECONDS: it took 1,562 s on an
     unloaded machine and 3,210 s at the phase-3 setup gate on 2026-11-11, with the scaffold check's 1,800 s bound
     inside it, so the bound stays above that test's own bound, now 3,600 s, plus the rest of the suite;
-    Docs/Decisions/0039-script-budget-cpu-time.md decision 5) and the Release run, like every other run, by 1800 s
-    (SUITE_TIMEOUT_SECONDS); the bound only catches a hang.
+    Docs/Decisions/0039-script-budget-cpu-time.md decision 5) and the Release run by 3600 s
+    (RELEASE_AUTOMATION_TIMEOUT_SECONDS: it took 1,471.5 s at phase 13's gate on 2026-12-14, 82 % of the 1800 s it had,
+    and the plan projects about 2,150 s at phase 16's gate; the same decision's 2026-12-14 amendment); the bound only
+    catches a hang.
   - Tests that need a rendering editor (the screenshot methods, Docs/Decisions/0009-m5-decisions.md decision 33) probe
     for a Vulkan device first (Tests/Automation/harness.py, require_gpu). Without one they print the GPU suite's
     no-device line and pass without running, which ends the run with the status "warning" like a gpu run; with
@@ -360,6 +364,17 @@ DEBUG_UNIT_TIMEOUT_SECONDS = 5400.0
 # cases project to about 3,300 s per cap, the pipelines' creation on each case's device at a 5.0 s median for 108
 # against 3.8 s for 99. Like every run's bound, it only catches a hang.
 DEBUG_GPU_TIMEOUT_SECONDS = 5400.0
+# The Release automation suite's bound without --timeout (the same decision's 2026-12-14 amendment, before phase 14
+# forks): at phase 13's gate (2026-12-14) that run took 1,471.5 s for its 1,125 tests, 82 % of SUITE_TIMEOUT_SECONDS,
+# which bounded it until then. Nothing timed out: the plan projects it at about 1,620 s at phase 14's gate, 1,850 s at
+# phase 15's and 2,150 s at phase 16's, so the bound is raised before the growing suite reaches it. Like every run's
+# bound, it only catches a hang.
+RELEASE_AUTOMATION_TIMEOUT_SECONDS = 3600.0
+# The bound of each golden run, in any configuration, without --timeout (the same amendment): at phase 13's gate the
+# Release run of its 78 goldens took 844.3 s within SUITE_TIMEOUT_SECONDS, which bounded it until then; phase 14's
+# far-twin renders add about 650 s, and the plan projects the run at about 1,500 s at phase 14's gate, 1,820 s at phase
+# 15's and 2,250 s at phase 16's. Like every run's bound, it only catches a hang.
+GOLDEN_TIMEOUT_SECONDS = 3600.0
 # The bound of the package's --feature-test run inside project.export {featureTest: true} (RunTimeout in
 # Editor/Source/EditorCore/Export/ExportFeatureTest.cpp, Exporter.h step 6a): the games suite's Dist half waits that
 # much longer for such an export than --timeout, which bounds the export's other phases and the smoke test.
@@ -1002,13 +1017,16 @@ def build_hint(config: str, project: str, arguments: argparse.Namespace) -> str:
 
 def tests_timeout(run: TestRun, arguments: argparse.Namespace) -> float:
     """The bound of one Tests run: --timeout when given, otherwise DEBUG_UNIT_TIMEOUT_SECONDS for the Debug unit run,
-    DEBUG_GPU_TIMEOUT_SECONDS for each Debug gpu run (one per API cap) and SUITE_TIMEOUT_SECONDS for every other run."""
+    DEBUG_GPU_TIMEOUT_SECONDS for each Debug gpu run (one per API cap), GOLDEN_TIMEOUT_SECONDS for the golden run in
+    any configuration and SUITE_TIMEOUT_SECONDS for every other run."""
     if arguments.timeout_given:
         return arguments.timeout
     if run.config == "Debug" and run.suite == "unit":
         return DEBUG_UNIT_TIMEOUT_SECONDS
     if run.config == "Debug" and run.suite == "gpu":
         return DEBUG_GPU_TIMEOUT_SECONDS
+    if run.suite == "golden":
+        return GOLDEN_TIMEOUT_SECONDS
     return SUITE_TIMEOUT_SECONDS
 
 
@@ -1614,10 +1632,10 @@ def append_coverage_junit(report: Path, suite_name: str, uncovered: list[str], r
 
 def automation_timeout(config: str, arguments: argparse.Namespace) -> float:
     """The bound of the automation suite's run in `config`: --timeout when given, otherwise
-    DEBUG_AUTOMATION_TIMEOUT_SECONDS in Debug and SUITE_TIMEOUT_SECONDS in Release."""
+    DEBUG_AUTOMATION_TIMEOUT_SECONDS in Debug and RELEASE_AUTOMATION_TIMEOUT_SECONDS in Release."""
     if arguments.timeout_given:
         return arguments.timeout
-    return DEBUG_AUTOMATION_TIMEOUT_SECONDS if config == "Debug" else SUITE_TIMEOUT_SECONDS
+    return DEBUG_AUTOMATION_TIMEOUT_SECONDS if config == "Debug" else RELEASE_AUTOMATION_TIMEOUT_SECONDS
 
 
 def run_automation(config: str, arguments: argparse.Namespace, console: Console) -> Step:
@@ -3183,8 +3201,10 @@ def parse_arguments(argv: list[str]) -> argparse.Namespace:
                              f"Dist exports of a game with Native/ {EXPORT_NATIVE_BUILD_SECONDS:.0f} s more for its "
                              f"native Runtime build (default: {SUITE_TIMEOUT_SECONDS:.0f}, and "
                              f"{DEBUG_AUTOMATION_TIMEOUT_SECONDS:.0f} for the Debug automation run, "
-                             f"{DEBUG_UNIT_TIMEOUT_SECONDS:.0f} for the Debug unit run and "
-                             f"{DEBUG_GPU_TIMEOUT_SECONDS:.0f} for each Debug gpu run, one per API cap)")
+                             f"{RELEASE_AUTOMATION_TIMEOUT_SECONDS:.0f} for the Release automation run, "
+                             f"{DEBUG_UNIT_TIMEOUT_SECONDS:.0f} for the Debug unit run, "
+                             f"{DEBUG_GPU_TIMEOUT_SECONDS:.0f} for each Debug gpu run, one per API cap, and "
+                             f"{GOLDEN_TIMEOUT_SECONDS:.0f} for each golden run)")
     parser.add_argument("--merge-coverage", nargs=3, type=paths.argument_path,
                         metavar=("EDITOR_JSON", "RELEASE_JSON", "DIST_JSON"),
                         help="run only the cross-mode coverage merge of three FeatureTest reports (§15.6) and print "
@@ -3230,8 +3250,8 @@ def parse_arguments(argv: list[str]) -> argparse.Namespace:
     parser.add_argument("--json", action="store_true", help="print a machine-readable result on stdout")
     locks.add_wait_arguments(parser)
     arguments = parser.parse_args(argv)
-    # automation_timeout and tests_timeout tell a given --timeout from the default, which the Debug automation, unit and
-    # gpu runs do not take.
+    # automation_timeout and tests_timeout tell a given --timeout from the default, which the automation runs, the Debug
+    # unit and gpu runs and the golden runs do not take.
     arguments.timeout_given = arguments.timeout is not None
     if not arguments.timeout_given:
         arguments.timeout = SUITE_TIMEOUT_SECONDS

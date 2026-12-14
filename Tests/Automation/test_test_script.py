@@ -3,9 +3,10 @@ the run's own directory, bin/TestResults/<report stem>/UserData, so its log and 
 never reach the user's real user-data folder (AGENTS.md "Tests"; the "Milestone review" of
 Docs/Decisions/0029-m18-contract.md): that test runs the Tests binary of the automation suite's configuration. A run
 that ends with a non-zero exit code and no crash report names the last test case its process started and its last log
-lines (Architecture §15.2). The automation suite's run and each gpu run, one per API cap, are bounded by their
-configuration's default unless --timeout is given (Docs/Decisions/0039-script-budget-cpu-time.md decision 5 and its
-amendments): those tests and the ones of a run without a report start no process. A sharded unit run (--parallel,
+lines (Architecture §15.2). The automation suite's run, each gpu run, one per API cap, and the golden run are
+bounded by their suite's and configuration's default unless --timeout is given
+(Docs/Decisions/0039-script-budget-cpu-time.md decision 5 and its amendments): those tests and the ones of a run
+without a report start no process. A sharded unit run (--parallel,
 Lib/shards.py) runs every case of its selection in exactly one shard, n shards at a time, merges the shards' reports,
 keeps the skip check, names a failed shard and bounds each shard by its expected time, and a shard that timed out or
 never started names each case of its range it never reached (Docs/Decisions/0085-phase-12-setup.md decision 1, item 3):
@@ -252,6 +253,11 @@ class SuiteBoundTests(unittest.TestCase):
     # (2026-12-08) projects its 801 cases at about 3,300 s a cap (the same decision's 2026-11-25 and 2026-12-08
     # amendments).
     MEASURED_DEBUG_GPU_CAP_SECONDS = 3300.0
+    # The Release automation and golden runs the plan projects at the gates of phases 14, 15 and 16: at phase 13's gate
+    # (2026-12-14) the Release automation run took 1,471.5 s, 82 % of the 1,800 s it had, and the golden run 844.3 s,
+    # to which phase 14's far-twin renders add about 650 s (the same decision's 2026-12-14 amendment).
+    PROJECTED_RELEASE_AUTOMATION_SECONDS = (1620.0, 1850.0, 2150.0)
+    PROJECTED_GOLDEN_SECONDS = (1500.0, 1820.0, 2250.0)
 
     def automation_bound(self, config: str, *options: str) -> float:
         """The timeout run_automation gives the suite's runner in `config`, which a stand-in run_streamed records."""
@@ -282,7 +288,6 @@ class SuiteBoundTests(unittest.TestCase):
         self.assertGreaterEqual(test_script.DEBUG_AUTOMATION_TIMEOUT_SECONDS,
                                 2 * self.UNLOADED_DEBUG_AUTOMATION_SECONDS)
         self.assertEqual(self.automation_bound("Debug"), test_script.DEBUG_AUTOMATION_TIMEOUT_SECONDS)
-        self.assertEqual(self.automation_bound("Release"), test_script.SUITE_TIMEOUT_SECONDS)
 
     def run_tests_bound(self, suite: str, config: str, *options: str) -> float:
         """The timeout run_tests gives the Tests process of `suite` in `config`."""
@@ -295,8 +300,27 @@ class SuiteBoundTests(unittest.TestCase):
         self.assertGreater(test_script.DEBUG_UNIT_TIMEOUT_SECONDS, self.MEASURED_DEBUG_UNIT_GATE_SECONDS)
         self.assertEqual(self.run_tests_bound("unit", "Debug"), test_script.DEBUG_UNIT_TIMEOUT_SECONDS)
         self.assertEqual(self.run_tests_bound("unit", "Release"), test_script.SUITE_TIMEOUT_SECONDS)
-        self.assertEqual(self.run_tests_bound("golden", "Debug"), test_script.SUITE_TIMEOUT_SECONDS)
         self.assertEqual(self.run_tests_bound("unit", "Debug", "--timeout", "90"), 90.0)
+
+    def test_the_release_automation_and_golden_runs_are_bounded_above_their_projected_times(self) -> None:
+        # Phase 13's gate (2026-12-14): the Release automation run reached 82 % of the 1,800 s every run but the Debug
+        # automation, unit and gpu runs had. That run and the golden run, in any configuration, get 3,600 s before phase
+        # 14's tests and renders reach their former bound, at least twice the time projected at phase 14's gate and
+        # under 85 % of the bound at phase 16's; every other run keeps 1,800 s.
+        self.assertEqual(test_script.RELEASE_AUTOMATION_TIMEOUT_SECONDS, 3600.0)
+        self.assertEqual(test_script.GOLDEN_TIMEOUT_SECONDS, 3600.0)
+        self.assertEqual(test_script.SUITE_TIMEOUT_SECONDS, 1800.0)
+        for bound, projected in ((test_script.RELEASE_AUTOMATION_TIMEOUT_SECONDS,
+                                  self.PROJECTED_RELEASE_AUTOMATION_SECONDS),
+                                 (test_script.GOLDEN_TIMEOUT_SECONDS, self.PROJECTED_GOLDEN_SECONDS)):
+            with self.subTest(projected=projected):
+                self.assertGreaterEqual(bound, 2 * projected[0])
+                self.assertLessEqual(max(projected), 0.85 * bound)
+        self.assertEqual(self.automation_bound("Release"), test_script.RELEASE_AUTOMATION_TIMEOUT_SECONDS)
+        for config in ("Debug", "Release"):
+            with self.subTest(config=config):
+                self.assertEqual(self.run_tests_bound("golden", config), test_script.GOLDEN_TIMEOUT_SECONDS)
+                self.assertEqual(self.run_tests_bound("golden", config, "--timeout", "90"), 90.0)
 
     def gpu_run_bounds(self, config: str, *options: str) -> dict[str, float]:
         """The timeout run_tests gives the Tests process of each gpu run in `config`, by API cap, which a stand-in

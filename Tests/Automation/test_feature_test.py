@@ -22,8 +22,9 @@ from Lib.report import Console  # noqa: E402
 # The bound of the byte-for-byte check's `Scaffold.py --check` run, which only catches a hang. FeatureTest has 55
 # scaffold files after phase 2, and the Debug check took more than its former 1,800 s at the phase-3 setup gate
 # (2026-11-11), the Debug editor regenerating the project beside four other worktrees' builds
-# (Docs/Decisions/0039-script-budget-cpu-time.md decision 5's amendment). In Release the automation run's own 1,800 s
-# bound (SUITE_TIMEOUT_SECONDS in Scripts/Test.py) stays the nearer one.
+# (Docs/Decisions/0039-script-budget-cpu-time.md decision 5's amendment). In Release the automation run's own bound
+# (RELEASE_AUTOMATION_TIMEOUT_SECONDS in Scripts/Test.py, also 3,600 s since the 2026-12-14 amendment) stays the nearer
+# one, since that run starts before this test.
 SCAFFOLD_CHECK_TIMEOUT_SECONDS = 3600.0
 
 

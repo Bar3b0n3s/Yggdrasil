@@ -257,9 +257,18 @@ TIMEOUTS = {
     # stopped phase 8's gate (2026-11-25) in the Debug step's second cap, after the first had reached Test.py's former
     # 1,800 s bound with 497 of its about 702 cases run.
     "gpu": 11100.0,
-    "golden": 1800.0,
+    # Above the bound Test.py gives the golden run it starts (GOLDEN_TIMEOUT_SECONDS, 3,600 s;
+    # Docs/Decisions/0039-script-budget-cpu-time.md decision 5 and its 2026-12-14 amendment, before phase 14 forks),
+    # plus 300 s for Test.py's own setup and report, as for the unit stage. At phase 13's gate (2026-12-14) the run took
+    # 844.3 s for 78 goldens, and the plan projects it at about 1,500 s at phase 14's gate (its far-twin renders) and
+    # 2,250 s at phase 16's; at its former 1,800 s the stage only equalled the run's former bound.
+    "golden": 3900.0,
     "feature": 3600.0,
-    "automation": 3600.0,
+    # Above the bound Test.py gives the Release automation run it starts (RELEASE_AUTOMATION_TIMEOUT_SECONDS, 3,600 s;
+    # the same amendment), plus 300 s for Test.py's own setup, method coverage gate and report, as for the unit stage.
+    # At phase 13's gate the run took 1,471.5 s, 82 % of its former 1,800 s bound, and the plan projects it at about
+    # 1,620 s at phase 14's gate and 2,150 s at phase 16's.
+    "automation": 3900.0,
     "export": 3600.0,
     "determinism": 3600.0,
     "games": 3600.0,
