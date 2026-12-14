@@ -437,16 +437,19 @@ namespace Engine {
 
 		// M67 (Docs/Decisions/0090-m67-island-frames-and-release.md decision 3E): a capture renders from a reset history, so it
 		// prepares every static cell at once whatever the frame's budget its cache holds: a capture of a set of new cells (its
-		// renderer holding an earlier capture's) is byte-identical to one of a cache without a budget.
+		// renderer holding an earlier capture's) is byte-identical to one of a cache without a budget. A capture that warms up
+		// (TAA's, M26; phase 13's merge review) prepares them on the warm-up's reset render, and its later renders, budgeted
+		// under the spent budget, draw them all, so its image is byte-identical to the budget-free capture's too.
 		TEST_CASE("ViewportCapture: a capture prepares every static cell at once" * doctest::test_suite(Test::GpuSuite))
 		{
 			Test::HeadlessGpuFixture gpu;
 			ENGINE_REQUIRE_GPU(gpu);
 			Test::AssetTestFixture assets;
 			// Three cells of four cubes each across the view, as new cell objects for each capture.
-			const auto withCells = [](uint64_t version)
+			const auto withCells = [](uint64_t version, RenderAntiAliasing antiAliasing)
 			{
 				RenderSnapshot snapshot = MakeCubeSnapshot(96, 48);
+				snapshot.Post.AntiAliasing = antiAliasing;
 				snapshot.Meshes.clear();
 				Ref<RenderStaticSet> set = CreateRef<RenderStaticSet>();
 				for (int cellIndex = 0; cellIndex < 3; ++cellIndex)
@@ -467,23 +470,29 @@ namespace Engine {
 				snapshot.StaticSet = set;
 				return snapshot;
 			};
-			std::array<std::array<Image, 2>, 2> images; // [budget][capture]
-			for (const bool budget : { false, true })
+			for (const RenderAntiAliasing antiAliasing : { RenderAntiAliasing::Fxaa, RenderAntiAliasing::Taa })
 			{
-				CaptureSetup setup(gpu, assets);
-				for (uint64_t capture = 0; capture < 2; ++capture)
+				const bool warmup = antiAliasing == RenderAntiAliasing::Taa;
+				CAPTURE(warmup);
+				CHECK(NeedsTemporalWarmup(withCells(100, antiAliasing)) == warmup);
+				std::array<std::array<Image, 2>, 2> images; // [budget][capture]
+				for (const bool budget : { false, true })
 				{
-					if (budget)
-						setup.GetCache().BeginStaticPreparationFrame(1);
-					Result<Image> image = setup.GetCapture().Capture({ .Width = 96, .Height = 48, .MaxDimension = 0 }, withCells(100 * (capture + 1)));
-					REQUIRE_MESSAGE(image.has_value(), image.error().ToString());
-					images[budget ? 1 : 0][capture] = std::move(*image);
+					CaptureSetup setup(gpu, assets);
+					for (uint64_t capture = 0; capture < 2; ++capture)
+					{
+						if (budget)
+							setup.GetCache().BeginStaticPreparationFrame(1);
+						Result<Image> image = setup.GetCapture().Capture({ .Width = 96, .Height = 48, .MaxDimension = 0 }, withCells(100 * (capture + 1), antiAliasing));
+						REQUIRE_MESSAGE(image.has_value(), image.error().ToString());
+						images[budget ? 1 : 0][capture] = std::move(*image);
+					}
 				}
-			}
-			for (size_t capture = 0; capture < 2; ++capture)
-			{
-				CAPTURE(capture);
-				CHECK(images[1][capture].Pixels == images[0][capture].Pixels);
+				for (size_t capture = 0; capture < 2; ++capture)
+				{
+					CAPTURE(capture);
+					CHECK(images[1][capture].Pixels == images[0][capture].Pixels);
+				}
 			}
 			gpu.GetDevice().RunGarbageCollection();
 		}

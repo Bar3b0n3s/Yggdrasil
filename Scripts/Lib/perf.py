@@ -101,7 +101,8 @@ PERF_REPORT_NAME = "Perf.json"
 # island beside a 6,000-entity world, about half a 60 Hz frame, so the tick and its render stay within 16.7 ms against
 # Skerries' brief S06's 74 ms placement tick, Docs/Decisions/0087-m65-island-streaming.md decision 3J; M67's island
 # swap and unload windows' largest frame within S06's 33 ms frame goal, Docs/Decisions/0090-m67-island-frames-and-
-# release.md decision 3I). Exceeding one is a warning.
+# release.md decision 3I; M66's smooth volumetric fog in M64's storm at High, Skerries' quality, and at Ultra, the
+# brief S22, Docs/Decisions/0089-m66-smooth-volumetric-light.md decision 3H). Exceeding one is a warning.
 BUDGETS = {"playCopy/1000Entities": 30.0, "fog/Fog/gpuCostMs": 0.5, "navigation/150Agents/tickMs": 8.0,
            "reflections/Mirrors3/gpuMs": 2.0, "staticScenery/20000Entities/cpuMs": 2.0, "sky/Static/gpuMs": 0.3,
            "sky/Turning/gpuMs": 0.6, "lod/Forest/gpuMs": 3.0, "water/Ocean/gpuMs": 1.0, "water/Underwater/gpuMs": 0.3,
