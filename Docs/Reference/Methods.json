@@ -39702,6 +39702,36 @@
 								"type": "integer",
 								"minimum": 0,
 								"maximum": 4294967295
+							},
+							"staticCellsPrepared": {
+								"description": "Static cells (the static set's and the scatter's) this render prepared or mapped for its view, its texture views' child renders included: cells it met for the first time, or again after a mirror they draw changed; 0 in a steady frame.",
+								"type": "integer",
+								"minimum": 0,
+								"maximum": 4294967295
+							},
+							"staticItemsPrepared": {
+								"description": "Items of those cells whose preparation ran in this render (their meshes, materials, draw keys and shadow casters resolved, once per cell for the items that share them); 0 when another view of the same cache prepared them, and in a steady frame.",
+								"type": "integer",
+								"minimum": 0,
+								"maximum": 4294967295
+							},
+							"staticCellsPending": {
+								"description": "Static cells of the view's set that the frame's preparation budget left for a later render: a new one neither drawn nor cast until prepared, one whose preparation a reloaded asset made stale drawn as it was; 0 when every cell is prepared.",
+								"type": "integer",
+								"minimum": 0,
+								"maximum": 4294967295
+							},
+							"staticRecordsWritten": {
+								"description": "Static instance records this render's acquisition wrote to the shared record buffer: the new cells' (a grown buffer copies the held cells' on the GPU); 0 in a steady frame.",
+								"type": "integer",
+								"minimum": 0,
+								"maximum": 4294967295
+							},
+							"deformEntriesCreated": {
+								"description": "Deformation entries (a skinned or morphed item's buffers) this render created; 0 when every deformed item kept or reused its entry.",
+								"type": "integer",
+								"minimum": 0,
+								"maximum": 4294967295
 							}
 						},
 						"additionalProperties": false

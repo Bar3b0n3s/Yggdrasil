@@ -208,8 +208,9 @@ namespace Engine {
 			const glm::mat4 world = glm::translate(glm::mat4(1.0f), glm::vec3(10.0f, 1.0f, 10.0f));
 			const std::array<StaticShadowCaster, 1> casters = { StaticShadowCaster{
 				.Key = 0, .Item = 0, .Bounds = bounds, .World = world, .Box = ComputeShadowCasterBox(bounds, world), .Signature = 5, .Wind = true } };
+			const std::array<uint32_t, 1> keys = { 0 };
 			const std::array<StaticShadowCell, 1> cells = { StaticShadowCell{
-				.Box = { .Min = glm::vec3(9.5f, 0.5f, 9.5f), .Max = glm::vec3(10.5f, 1.5f, 10.5f) }, .FirstRecord = 0, .Casters = casters } };
+				.Box = { .Min = glm::vec3(9.5f, 0.5f, 9.5f), .Max = glm::vec3(10.5f, 1.5f, 10.5f) }, .FirstRecord = 0, .Casters = casters, .Keys = keys } };
 			SpotShadowAtlas spots;
 			spots.Tiles.push_back(SpotShadowTile{ .ViewProjection = glm::perspectiveRH_ZO(glm::radians(40.0f), 1.0f, 0.1f, 60.0f)
 					* glm::lookAt(glm::vec3(10.0f, 20.0f, 10.0f), glm::vec3(10.0f, 0.0f, 10.0f), glm::vec3(0.0f, 0.0f, -1.0f)),

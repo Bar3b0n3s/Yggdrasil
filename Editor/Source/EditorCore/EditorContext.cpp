@@ -32,6 +32,7 @@
 #include "Engine/Core/Log.h"
 #include "Engine/Core/Mounts/NativeDirectoryMount.h"
 #include "Engine/Core/Mounts/OverlayMount.h"
+#include "Engine/Core/Profiler.h"
 #include "Engine/Core/VirtualFileSystem.h"
 #include "Engine/Native/NativeComponents.h"
 #include "Engine/Native/NativeModule.h"
@@ -1418,6 +1419,10 @@ namespace Engine {
 
 	Status EditorContext::RefreshScriptServices()
 	{
+		// M67 (Docs/Decisions/0090-m67-island-frames-and-release.md, the W67.3 record): the configuration's capture lists the
+		// project's Assets tree and reads each folder's .luaurc on the main thread, every 0.5 s from Update; a zone of its own
+		// names it in a frame (Docs/Backlog.md §3).
+		ENGINE_PROFILE_SCOPE("EditorContext::RefreshScriptServices");
 		ENGINE_TRY_ASSIGN(ScriptTypeCheckerConfiguration configuration, ScriptTypeChecker::CaptureConfiguration(GetVfs()));
 		// Only present files, as the checker's environment hash: a new directory without a .luaurc keeps the checker, and with
 		// it every script's check (Docs/Decisions/0041-script-check-performance.md decision 2).

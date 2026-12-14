@@ -13,6 +13,7 @@
 #include "Engine/Asset/TextureCompression.h"
 #include "Engine/Asset/TextureData.h"
 #include "Engine/Core/Log.h"
+#include "Engine/Core/Profiler.h"
 #include "Engine/Graphics/CommandListRecording.h"
 #include "Engine/Graphics/GpuOutOfMemory.h"
 #include "Engine/Graphics/GraphicsDevice.h"
@@ -122,12 +123,14 @@ namespace Engine {
 
 		// M43 (Docs/Decisions/0061-m43-static-scenery.md decision 3): one held static cell's range of the static record buffer:
 		// the cell, held so its object (the range's key) is never another cell's, its record count, and whether an
-		// AcquireStaticRecords used it since the last CollectStale.
+		// AcquireStaticRecords used it since the last CollectStale. M67 (Docs/Decisions/0090-m67-island-frames-and-release.md
+		// decision 3D): the cell's shared preparation, kept with the range (GpuResourceCache::StorePreparedStaticCell).
 		struct StaticRecordRange
 		{
 			Ref<const RenderStaticCell> Cell{};
 			uint32_t Count = 0;
 			bool Used = false;
+			Ref<const Detail::SceneRendererStaticCell> Prepared{};
 		};
 
 		// M43: the free place [first, first + count) returned to `free`, merged with its free neighbours, or, when it ends at
@@ -1226,6 +1229,13 @@ namespace Engine {
 		std::map<uint32_t, StaticRecordRange> StaticRanges;
 		std::map<const RenderStaticCell*, uint32_t> StaticFirst;
 		std::map<uint32_t, uint32_t> StaticFree;
+		// M67 (Docs/Decisions/0090-m67-island-frames-and-release.md decision 3B): the static record buffer's growths since
+		// construction (GpuResourceCacheStats::StaticRecordGrowths).
+		uint64_t StaticRecordGrowths = 0;
+		// M67 (decision 3E): the frame's static preparation budget (BeginStaticPreparationFrame), empty until a host sets one.
+		std::optional<uint32_t> StaticPreparationBudget{};
+		// M67 (the W67.3 review's finding 4): the TrimUnused calls since construction (GetTrimCount).
+		uint64_t Trims = 0;
 		// M59 (Docs/Decisions/0080-m59-decals-and-trails.md decision 3F): the decal texture arrays (null until the first
 		// GetDecalLayer), their capacity in layers, and each held layer's material, its mirror's Generation and whether a
 		// GetDecalLayer asked for it since the previous CollectStale, by layer.
@@ -1284,7 +1294,7 @@ namespace Engine {
 		// aside, writes the new ranges' records (a grown buffer's every range) through one command list executed at once, and
 		// only then commits, `firsts` holding each cell's first record. Errors: those of the creations (Gpu), with nothing
 		// changed.
-		[[nodiscard]] Status TryAcquireStaticRecords(const RenderStaticSet& set, std::vector<uint32_t>& firsts);
+		[[nodiscard]] Status TryAcquireStaticRecords(const RenderStaticSet& set, std::vector<uint32_t>& firsts, uint32_t& recordsWritten);
 		// M43: the held ranges' first records of `set`'s cells into `firsts`, and the indices of the cells with an item that
 		// hold none, in the set's order.
 		[[nodiscard]] std::vector<size_t> FindHeldStaticRecords(const RenderStaticSet& set, std::vector<uint32_t>& firsts) const;
@@ -1294,6 +1304,8 @@ namespace Engine {
 		void ClearStaticRecords();
 		// M43: the records the held static ranges hold.
 		[[nodiscard]] size_t CountStaticRecords() const;
+		// M67: the ranges that keep a shared preparation (GpuResourceCacheStats::SharedStaticCellCount).
+		[[nodiscard]] size_t CountPreparedStaticCells() const;
 		// M59: drops the decal texture arrays with every layer.
 		void ClearDecalLayers();
 		// M59: whether a GetDecalLayer asked for a held decal layer since the previous CollectStale.
@@ -1588,6 +1600,7 @@ namespace Engine {
 
 	void GpuResourceCache::CollectStale(bool releaseUnused)
 	{
+		ENGINE_PROFILE_SCOPE("GpuResourceCache::CollectStale");
 		// A mirror whose version differs from the asset's current one is stale; besides older versions, that covers the
 		// versions a dry run published and then rolled back (AssetManager::RestoreSharedState).
 		CollectStaleEntries(m_State->Materials, *m_State->Assets, releaseUnused);
@@ -1669,6 +1682,7 @@ namespace Engine {
 
 	void GpuResourceCache::TrimUnused()
 	{
+		++m_State->Trims;
 		// Only what nothing current needs; the use flags of the host's CollectStale period, the material generation counter
 		// and UploadFailures stay, and the shared default attribute stream while a remaining mesh binds it
 		// (GpuResourceCache.h): the mirrors of replaced versions and released assets (M65: CollectReleased's rule), then the
@@ -1690,6 +1704,7 @@ namespace Engine {
 
 	size_t GpuResourceCache::CollectReleased()
 	{
+		ENGINE_PROFILE_SCOPE("GpuResourceCache::CollectReleased");
 		State& state = *m_State;
 		const AssetManager& assets = *state.Assets;
 		const auto trimmable = [&assets](const auto& item)
@@ -1773,6 +1788,7 @@ namespace Engine {
 
 	uint64_t GpuResourceCache::UploadPrefetched(uint64_t budgetBytes)
 	{
+		ENGINE_PROFILE_SCOPE("GpuResourceCache::UploadPrefetched");
 		State& state = *m_State;
 		// One item's upload: a mesh or texture mirror, or a material's textures then its mirror (GetMaterial).
 		const auto prefetch = [this, &state](AssetHandle handle) -> Result<uint64_t>
@@ -1857,6 +1873,27 @@ namespace Engine {
 		return uploaded;
 	}
 
+	void GpuResourceCache::BeginStaticPreparationFrame(uint32_t items)
+	{
+		m_State->StaticPreparationBudget = items;
+	}
+
+	std::optional<uint32_t> GpuResourceCache::GetStaticPreparationBudget() const
+	{
+		return m_State->StaticPreparationBudget;
+	}
+
+	void GpuResourceCache::SpendStaticPreparationBudget(uint32_t items)
+	{
+		if (std::optional<uint32_t>& budget = m_State->StaticPreparationBudget; budget.has_value())
+			*budget -= std::min(*budget, items);
+	}
+
+	uint64_t GpuResourceCache::GetTrimCount() const
+	{
+		return m_State->Trims;
+	}
+
 	GpuResourceCacheStats GpuResourceCache::GetStats() const
 	{
 		return {
@@ -1876,11 +1913,14 @@ namespace Engine {
 			.PrefetchQueued = m_State->Prefetching.size(),
 			.PrefetchUploadedBytes = m_State->PrefetchUploadedBytes,
 			.LateUploads = m_State->LateUploads,
+			.SharedStaticCellCount = m_State->CountPreparedStaticCells(),
+			.StaticRecordGrowths = static_cast<size_t>(m_State->StaticRecordGrowths),
 		};
 	}
 
-	Result<std::vector<uint32_t>> GpuResourceCache::AcquireStaticRecords(const RenderStaticSet& set)
+	Result<std::vector<uint32_t>> GpuResourceCache::AcquireStaticRecords(const RenderStaticSet& set, uint32_t* written)
 	{
+		ENGINE_PROFILE_SCOPE("GpuResourceCache::AcquireStaticRecords");
 		State& state = *m_State;
 		uint64_t records = 0;
 		for (const Ref<const RenderStaticCell>& cell : set.Cells)
@@ -1889,6 +1929,8 @@ namespace Engine {
 		if (records >= StaticPickIdBase)
 			return MakeError(ErrorCode::InvalidArgument, "a static set of {} instance records exceeds the {} static pick ids", records, StaticPickIdBase);
 		std::vector<uint32_t> firsts(set.Cells.size(), 0);
+		if (written != nullptr)
+			*written = 0;
 		// A steady set, all of whose cells are held, takes no place and writes nothing: it only marks its ranges used, with no
 		// attempt to retry after a trim.
 		if (state.FindHeldStaticRecords(set, firsts).empty())
@@ -1896,10 +1938,13 @@ namespace Engine {
 			state.MarkStaticRecordsUsed(set, firsts);
 			return firsts;
 		}
-		ENGINE_TRY(RetryAfterTrim(*state.Device, std::format("the static set's {} instance records", records), [&state, &set, &firsts]()
+		uint32_t recordsWritten = 0;
+		ENGINE_TRY(RetryAfterTrim(*state.Device, std::format("the static set's {} instance records", records), [&state, &set, &firsts, &recordsWritten]()
 		{
-			return state.TryAcquireStaticRecords(set, firsts);
+			return state.TryAcquireStaticRecords(set, firsts, recordsWritten);
 		}));
+		if (written != nullptr)
+			*written = recordsWritten;
 		return firsts;
 	}
 
@@ -1931,8 +1976,9 @@ namespace Engine {
 		return m_State->StaticRecords.Get();
 	}
 
-	Status GpuResourceCache::State::TryAcquireStaticRecords(const RenderStaticSet& set, std::vector<uint32_t>& firsts)
+	Status GpuResourceCache::State::TryAcquireStaticRecords(const RenderStaticSet& set, std::vector<uint32_t>& firsts, uint32_t& recordsWritten)
 	{
+		recordsWritten = 0;
 		// The held ranges first (a trim before a retry may have dropped them).
 		const std::vector<size_t> missing = FindHeldStaticRecords(set, firsts);
 		// The new ranges, planned on copies of the free places and the mark (first-fit, in the set's order).
@@ -1945,11 +1991,14 @@ namespace Engine {
 			added.emplace_back(index, firsts[index]);
 		}
 
-		// A buffer that cannot hold the mark grows aside and is written whole: the kept ranges at their places, and the new.
+		// A buffer that cannot hold the mark is made aside: the first one (or the first after a trim, a Clear or a loss), or a
+		// growth of the one that holds the kept ranges (M67, the W67.2 review's finding 8: only that is a growth, zoned and
+		// counted in StaticRecordGrowths).
 		nvrhi::BufferHandle buffer = StaticRecords;
 		uint32_t capacity = StaticCapacity;
-		const bool grows = end > StaticCapacity;
-		if (grows)
+		const bool replaces = end > StaticCapacity;
+		const bool grows = replaces && StaticRecords != nullptr;
+		const auto create = [this, end, &buffer, &capacity]() -> Status
 		{
 			const uint64_t grown = std::max({ uint64_t{ StaticRecordMinimumCapacity }, std::bit_ceil(uint64_t{ end }), uint64_t{ StaticCapacity } * 2 });
 			capacity = static_cast<uint32_t>(std::min<uint64_t>(grown, StaticPickIdBase));
@@ -1960,27 +2009,58 @@ namespace Engine {
 			desc.keepInitialState = true;
 			desc.debugName = "GpuResourceCache.StaticInstances";
 			ENGINE_TRY_ASSIGN(buffer, Device->CreateBuffer(desc));
-		}
-		std::vector<std::pair<uint32_t, const RenderStaticCell*>> written; // (first record, cell), in record order
+			return {};
+		};
 		if (grows)
 		{
-			for (const auto& [first, range] : StaticRanges)
-				written.emplace_back(first, range.Cell.get());
+			ENGINE_PROFILE_SCOPE("GpuResourceCache::GrowStaticRecords");
+			ENGINE_TRY(create());
 		}
+		else if (replaces)
+			ENGINE_TRY(create());
+		// M67 (Docs/Decisions/0090-m67-island-frames-and-release.md decision 3G): a grown buffer takes the held ranges from the
+		// old one by a GPU copy, recorded before the new ranges' writes, instead of their records written again from the CPU.
+		// The W67.3 review's finding 1: only the held ranges, each run of adjacent ones one copy at the same place, never a
+		// free place below the mark, which a new range of this acquisition may take: the copies and the writes touch disjoint
+		// records, so the list needs no barrier between them.
+		std::vector<std::pair<uint32_t, const RenderStaticCell*>> written; // (first record, cell), in record order
 		for (const auto& [index, first] : added)
 			written.emplace_back(first, set.Cells[index].get());
 		std::ranges::sort(written);
-		if (!written.empty())
+		const bool copies = grows && !StaticRanges.empty();
+		if (!written.empty() || copies)
 		{
 			// Each run of adjacent ranges is one write.
 			ENGINE_TRY_ASSIGN(const nvrhi::CommandListHandle commandList,
 				Device->CreateCommandList(nvrhi::CommandListParameters().setEnableImmediateExecution(false)));
 			CommandListRecording recording(*Device, *commandList);
+			if (copies)
+			{
+				uint32_t copyFirst = StaticRanges.begin()->first;
+				uint32_t copyCount = 0;
+				const auto copy = [&commandList, &buffer, this, &copyFirst, &copyCount]()
+				{
+					const uint64_t offset = uint64_t{ copyFirst } * sizeof(InstanceRecord);
+					commandList->copyBuffer(buffer, offset, StaticRecords, offset, uint64_t{ copyCount } * sizeof(InstanceRecord));
+				};
+				for (const auto& [first, range] : StaticRanges)
+				{
+					if (first != copyFirst + copyCount)
+					{
+						copy();
+						copyFirst = first;
+						copyCount = 0;
+					}
+					copyCount += range.Count;
+				}
+				copy();
+			}
 			std::vector<InstanceRecord> records;
-			uint32_t runFirst = written.front().first;
-			const auto write = [&commandList, &buffer, &records, &runFirst]()
+			uint32_t runFirst = written.empty() ? 0 : written.front().first;
+			const auto write = [&commandList, &buffer, &records, &runFirst, &recordsWritten]()
 			{
 				commandList->writeBuffer(buffer, records.data(), records.size() * sizeof(InstanceRecord), uint64_t{ runFirst } * sizeof(InstanceRecord));
+				recordsWritten += static_cast<uint32_t>(records.size());
 				records.clear();
 			};
 			for (const auto& [first, cell] : written)
@@ -2001,6 +2081,8 @@ namespace Engine {
 		if (!missing.empty())
 		{
 			StaticRecords = std::move(buffer);
+			if (grows)
+				++StaticRecordGrowths;
 			StaticCapacity = capacity;
 			StaticEnd = end;
 			StaticFree = std::move(free);
@@ -2177,6 +2259,34 @@ namespace Engine {
 		StaticRanges.clear();
 		StaticFirst.clear();
 		StaticFree.clear();
+	}
+
+	size_t GpuResourceCache::State::CountPreparedStaticCells() const
+	{
+		return static_cast<size_t>(std::ranges::count_if(StaticRanges | std::views::values, [](const StaticRecordRange& range)
+		{
+			return range.Prepared != nullptr;
+		}));
+	}
+
+	Ref<const Detail::SceneRendererStaticCell> GpuResourceCache::FindPreparedStaticCell(const RenderStaticCell& cell) const
+	{
+		const State& state = *m_State;
+		const auto first = state.StaticFirst.find(&cell);
+		if (first == state.StaticFirst.end())
+			return nullptr;
+		const auto range = state.StaticRanges.find(first->second);
+		return range != state.StaticRanges.end() ? range->second.Prepared : nullptr;
+	}
+
+	void GpuResourceCache::StorePreparedStaticCell(const RenderStaticCell& cell, Ref<const Detail::SceneRendererStaticCell> prepared)
+	{
+		State& state = *m_State;
+		const auto first = state.StaticFirst.find(&cell);
+		if (first == state.StaticFirst.end())
+			return;
+		if (const auto range = state.StaticRanges.find(first->second); range != state.StaticRanges.end())
+			range->second.Prepared = std::move(prepared);
 	}
 
 	size_t GpuResourceCache::State::CountStaticRecords() const
@@ -2452,6 +2562,7 @@ namespace Engine {
 
 	const std::vector<Ref<const RenderStaticCell>>* GpuResourceCache::GetFoliageCells(const FoliageItem& item)
 	{
+		ENGINE_PROFILE_SCOPE("GpuResourceCache::GetFoliageCells");
 		const GpuFoliage* mirror = GetFoliage(item.Instances);
 		if (mirror == nullptr)
 			return nullptr;
@@ -2476,7 +2587,10 @@ namespace Engine {
 		made.Layers = item.Layers;
 		made.LayerMask = item.LayerMask;
 		made.ReceiveDecals = item.ReceiveDecals; // M59
-		made.Cells = BuildFoliageCells(item, *mirror->Data, mirror->Cells, state.NextFoliageCellVersion);
+		{
+			ENGINE_PROFILE_SCOPE("GpuResourceCache::BuildFoliageCells");
+			made.Cells = BuildFoliageCells(item, *mirror->Data, mirror->Cells, state.NextFoliageCellVersion);
+		}
 		state.NextFoliageCellVersion += made.Cells.size();
 		made.IsUsed = true;
 		return &made.Cells;

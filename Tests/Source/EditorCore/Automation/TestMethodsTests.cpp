@@ -8,6 +8,7 @@
 #include "Engine/Automation/Methods/ScreenshotMethods.h"
 #include "Engine/Core/FileSystem.h"
 #include "Engine/Core/Json/JsonReader.h"
+#include "Engine/Core/VfsPath.h"
 #include "Engine/Core/VirtualFileSystem.h"
 #include "Engine/Graphics/Image.h"
 #include "Engine/Renderer/RenderSnapshot.h"
@@ -34,6 +35,7 @@
 #include <string>
 #include <string_view>
 #include <utility>
+#include <vector>
 
 namespace Engine {
 
@@ -121,6 +123,50 @@ namespace Engine {
 		{
 			CallTestMethod(fixture, "script.write", Json{ { "path", "Assets/Tests/Contract.test.luau" }, { "source", source } });
 			CallTestMethod(fixture, "project.setSettings", Json{ { "patch", Json{ { "Testing", Json{ { "Suites", Json::array({ Json{ { "Script", "Assets/Tests/Contract.test.luau" }, { "Scene", "" }, { "Modes", Json::array({ "Editor" }) } } }) } } } } } });
+		}
+
+		// M67: the open scene of the project path `path` made the active one.
+		void ActivateScene(Test::AutomationFixture& fixture, std::string_view path)
+		{
+			const Result<VfsPath> file = VfsPath::Create("project", path);
+			REQUIRE(file.has_value());
+			const OpenSceneId id = fixture.GetEditor().FindOpenScene(*file);
+			REQUIRE(id != NoOpenScene);
+			CallTestMethod(fixture, "scene.activate", Json{ { "scene", id } });
+		}
+
+		// M67: a saved scene Assets/Scenes/<name>.scene, made in its own tab with the entities `entities` (entity.create's
+		// params each), then closed with Main.scene active again.
+		void MakeScene(Test::AutomationFixture& fixture, std::string_view name, const std::vector<Json>& entities)
+		{
+			CallTestMethod(fixture, "scene.new", Json{ { "path", std::format("Assets/Scenes/{}.scene", name) }, { "keepOpen", true } });
+			for (const Json& entity : entities)
+				CallTestMethod(fixture, "entity.create", entity);
+			CallTestMethod(fixture, "scene.close", Json{ { "save", true } });
+			ActivateScene(fixture, "Assets/Scenes/Main.scene");
+		}
+
+		// M67 (Docs/Decisions/0090-m67-island-frames-and-release.md decision 3A): an island Assets/Scenes/<name>.scene whose Rock
+		// draws the built-in cube with its own material Assets/Materials/<name>.material, which is released (registered, not
+		// loaded), so the first session that places the island streams it. Returns the material.
+		AssetHandle MakeIsland(Test::AutomationFixture& fixture, std::string_view name)
+		{
+			const std::string material = std::format("Assets/Materials/{}.material", name);
+			CallTestMethod(fixture, "asset.create", Json{ { "type", "Material" }, { "path", material } });
+			MakeScene(fixture, name,
+				{ Json{ { "name", "Rock" }, { "components", Json{ { "MeshRenderer", Json{ { "Mesh", "engine://Meshes/Cube" }, { "Materials", Json::array({ material }) } } } } } } });
+			CallTestMethod(fixture, "project.refreshAssets", Json::object());
+			EditorAssetManager& assets = fixture.GetEditor().GetAssets();
+			const AssetHandle handle = assets.Resolve(material).value_or(AssetHandle());
+			REQUIRE(handle.IsValid());
+			REQUIRE(assets.Release(handle).has_value());
+			return handle;
+		}
+
+		// M67: the entity.create params of an anchor `name` whose island `island` loads at the session's start.
+		Json StartAnchor(std::string_view name, std::string_view island)
+		{
+			return Json{ { "name", name }, { "components", Json{ { "SubScene", Json{ { "Scene", std::format("Assets/Scenes/{}.scene", island) }, { "LoadOnStart", true } } } } } };
 		}
 
 	}
@@ -220,6 +266,65 @@ namespace Engine {
 			CHECK(original->GetLockstepOwner() == owner);
 			CHECK(original->GetTick() == 0);
 			CHECK_FALSE(fixture.GetEditor().GetPlay().IsTestRunActive());
+		}
+
+		// M67 (Docs/Decisions/0090-m67-island-frames-and-release.md decision 3A): the replay preflight's scratch session (test.list
+		// and test.run check every replay first) places the replay's start island and ends its islands' ledger before it goes, so
+		// its material is released and the run's own sessions stream it. On engine 0.13.0 the preflight left it loaded.
+		TEST_CASE("TestMethods: a test run's replay preflight leaves no island's assets loaded")
+		{
+			Test::AutomationFixture fixture("PreflightIsland");
+			const AssetHandle ledge = MakeIsland(fixture, "Ledge");
+			CallTestMethod(fixture, "entity.create", StartAnchor("Landfall", "Ledge"));
+			CallTestMethod(fixture, "scene.save", Json::object());
+			CallTestMethod(fixture, "input.record", Json{ { "action", "start" } });
+			CallTestMethod(fixture, "play.step", Json{ { "ticks", 4 }, { "render", "none" } });
+			CallTestMethod(fixture, "input.record", Json{ { "action", "stop" }, { "path", "Assets/Tests/Ledge.replay" } });
+			CallTestMethod(fixture, "play.stop", Json::object());
+			EditorAssetManager& assets = fixture.GetEditor().GetAssets();
+			REQUIRE(assets.Release(ledge).has_value());
+			CallTestMethod(fixture, "project.setSettings", Json{ { "patch", Json{ { "Testing", Json{ { "Suites", Json::array() }, { "Replays", Json::array({ "Assets/Tests/Ledge.replay" }) } } } } } });
+
+			CallTestMethod(fixture, "test.list", Json::object());
+			CHECK(assets.GetState(ledge) == AssetState::Unloaded);
+			const Json run = CallTestMethod(fixture, "test.run", Json::object());
+			CHECK_MESSAGE(run["passed"] == Json(true), run.dump());
+			CHECK(assets.GetState(ledge) == AssetState::Unloaded);
+		}
+
+		// M67 (decision 3A's table): a test run started during play suspends the play session, whose start island keeps its
+		// ledge material loaded; the suite's sessions (discovery's and the case's) place the cove's islands, finding that
+		// material loaded (the play session's, never theirs) and streaming the reef's, which each session's end releases. The
+		// play session resumes with its island's asset, released at its own end. On engine 0.13.0 the reef's material stayed
+		// loaded.
+		TEST_CASE("TestMethods: a test run during play releases its own sessions' island assets and leaves the suspended play session's")
+		{
+			Test::AutomationFixture fixture("TestRunDuringPlay");
+			const AssetHandle ledge = MakeIsland(fixture, "Ledge");
+			const AssetHandle reef = MakeIsland(fixture, "Reef");
+			MakeScene(fixture, "Cove", { StartAnchor("Bay", "Reef"), StartAnchor("Landfall", "Ledge") });
+			CallTestMethod(fixture, "entity.create", StartAnchor("Landfall", "Ledge"));
+			CallTestMethod(fixture, "scene.save", Json::object());
+			CallTestMethod(fixture, "script.write", Json{ { "path", "Assets/Tests/Cove.test.luau" }, { "source", "return Test.Suite('Cove', function()\n"
+																												 "Test.Case('places both islands', function()\n"
+																												 "Test.Expect(Scene.FindByPath('/Bay/Rock') ~= nil)\n"
+																												 "Test.Expect(Scene.FindByPath('/Landfall/Rock') ~= nil)\n"
+																												 "end)\nend)" } });
+			CallTestMethod(fixture, "project.setSettings", Json{ { "patch", Json{ { "Testing", Json{ { "Suites", Json::array({ Json{ { "Script", "Assets/Tests/Cove.test.luau" }, { "Scene", "Assets/Scenes/Cove.scene" }, { "Modes", Json::array({ "Editor" }) } } }) } } } } } });
+			EditorAssetManager& assets = fixture.GetEditor().GetAssets();
+
+			CallTestMethod(fixture, "play.start", Json{ { "paused", true } });
+			PlaySession* original = fixture.GetEditor().GetPlay().GetSession();
+			REQUIRE(original != nullptr);
+			REQUIRE(assets.GetState(ledge) == AssetState::Loaded);
+			REQUIRE(assets.GetState(reef) == AssetState::Unloaded);
+			const Json run = CallTestMethod(fixture, "test.run", Json::object());
+			CHECK_MESSAGE(run["passed"] == Json(true), run.dump());
+			CHECK(fixture.GetEditor().GetPlay().GetSession() == original);
+			CHECK(assets.GetState(reef) == AssetState::Unloaded);
+			CHECK(assets.GetState(ledge) == AssetState::Loaded);
+			CallTestMethod(fixture, "play.stop", Json::object());
+			CHECK(assets.GetState(ledge) == AssetState::Unloaded);
 		}
 
 		TEST_CASE("TestMethods: failed discovery leaves the active session and ownership intact")

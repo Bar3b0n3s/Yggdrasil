@@ -126,6 +126,28 @@ namespace Engine {
 			CHECK(setup.GetEditor().GetPlay().GetSession() == nullptr);
 		}
 
+		// M67 (Docs/Decisions/0090-m67-island-frames-and-release.md decision 3A): an island Assets/Scenes/<name>.scene whose Rock
+		// draws the built-in cube with its own material Assets/Materials/<name>.material, which is released (registered, not
+		// loaded), so the first session that places the island streams it; Main.scene active again. Returns the material.
+		AssetHandle MakeIsland(Test::AutomationFixture& setup, std::string_view name)
+		{
+			const std::string material = std::format("Assets/Materials/{}.material", name);
+			REQUIRE(setup.Call("asset.create", Json{ { "type", "Material" }, { "path", material } }));
+			const Result<Json> created = setup.Call("scene.new", Json{ { "path", std::format("Assets/Scenes/{}.scene", name) }, { "keepOpen", true } });
+			REQUIRE_MESSAGE(created, (created ? "" : created.error().ToString()));
+			const Result<Json> rock = setup.Call("entity.create",
+				Json{ { "name", "Rock" }, { "components", Json{ { "MeshRenderer", Json{ { "Mesh", "engine://Meshes/Cube" }, { "Materials", Json::array({ material }) } } } } } });
+			REQUIRE_MESSAGE(rock, (rock ? "" : rock.error().ToString()));
+			REQUIRE(setup.Call("scene.close", Json{ { "save", true } }));
+			ActivateScene(setup, "Assets/Scenes/Main.scene");
+			REQUIRE(setup.Call("project.refreshAssets", Json::object()));
+			EditorAssetManager& assets = setup.GetEditor().GetAssets();
+			const AssetHandle handle = assets.Resolve(material).value_or(AssetHandle());
+			REQUIRE(handle.IsValid());
+			REQUIRE(assets.Release(handle).has_value());
+			return handle;
+		}
+
 	}
 
 	TEST_SUITE("EditorCore")
@@ -317,6 +339,48 @@ namespace Engine {
 			REQUIRE(setup.Call("project.refreshAssets", Json::object()));
 			ActivateScene(setup, "Assets/Scenes/Main.scene");
 			CheckPlay(setup, { "Assets/Textures/Broken.png", "Assets/Scenes/Island.scene" });
+		}
+
+		// M67 (Docs/Decisions/0090-m67-island-frames-and-release.md decision 3A): input.replay over play replaces the play session
+		// (EditorPlayController::ReplaceSession), preparing the replay's session first. Its start island finds the ledge's
+		// material loaded by the play session, which hands it over at its end, and the reef's material, which only the play
+		// session's Manual island used, is released; the replay's end then releases the material it inherited. On engine
+		// 0.13.0 nothing was released.
+		TEST_CASE("EditorPlayController: a replay started over play keeps the assets its islands use and releases the old session's own")
+		{
+			Test::AutomationFixture setup("ReplayOverPlay");
+			REQUIRE(setup.Call("entity.create", Json{ { "name", "Camera" }, { "components", Json{ { "Camera", Json{ { "Primary", true } } } } } }));
+			const AssetHandle ledge = MakeIsland(setup, "Ledge");
+			const AssetHandle reef = MakeIsland(setup, "Reef");
+			REQUIRE(setup.Call("entity.create",
+				Json{ { "name", "Landfall" }, { "components", Json{ { "SubScene", Json{ { "Scene", "Assets/Scenes/Ledge.scene" }, { "LoadOnStart", true } } } } } }));
+			REQUIRE(setup.Call("entity.create",
+				Json{ { "name", "Reef" }, { "components", Json{ { "SubScene", Json{ { "Scene", "Assets/Scenes/Reef.scene" }, { "ActivationDelayTicks", 2 } } } } } }));
+			REQUIRE(setup.Call("scene.save", Json::object()));
+			EditorAssetManager& assets = setup.GetEditor().GetAssets();
+			REQUIRE(setup.Call("input.record", Json{ { "action", "start" } }));
+			REQUIRE(setup.Call("play.step", Json{ { "ticks", 4 }, { "render", "none" } }));
+			const std::string replay = "Assets/Tests/StartIsland.replay";
+			const Result<Json> recorded = setup.Call("input.record", Json{ { "action", "stop" }, { "path", replay } });
+			REQUIRE_MESSAGE(recorded, (recorded ? "" : recorded.error().ToString()));
+			REQUIRE(setup.Call("play.stop", Json::object()));
+			REQUIRE(assets.Release(ledge).has_value());
+
+			// Play: the start island streams the ledge's material, the reef's island, loaded later, the reef's.
+			REQUIRE(setup.Call("play.start", Json{ { "paused", true } }));
+			REQUIRE(assets.GetState(ledge) == AssetState::Loaded);
+			REQUIRE(assets.GetState(reef) == AssetState::Unloaded);
+			REQUIRE(setup.Call("script.eval", Json{ { "context", "play" }, { "code", "Scene.FindByName('Reef').SubScene:Load()" } }));
+			REQUIRE(setup.Call("play.step", Json{ { "ticks", 4 }, { "render", "none" } }));
+			REQUIRE(assets.GetState(reef) == AssetState::Loaded);
+
+			const Result<Json> replayed = setup.Call("input.replay", Json{ { "path", replay } });
+			REQUIRE_MESSAGE(replayed, (replayed ? "" : replayed.error().ToString()));
+			CHECK(assets.GetState(ledge) == AssetState::Loaded);
+			CHECK(assets.GetState(reef) == AssetState::Unloaded);
+			if (setup.GetEditor().GetPlay().GetSession() != nullptr)
+				REQUIRE(setup.Call("play.stop", Json::object()));
+			CHECK(assets.GetState(ledge) == AssetState::Unloaded);
 		}
 
 		// The W50.2 record: an island whose own scene asset is in error (its file does not import) refuses play of the world

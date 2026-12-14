@@ -1,0 +1,90 @@
+{
+	"Format": "Scene",
+	"Version": 1,
+	"Name": "IslandStreamingStart",
+	"Seed": 0,
+	"ComponentVersions": {
+		"Transform": 1,
+		"SubScene": 1,
+		"Camera": 1,
+		"DirectionalLight": 1
+	},
+	"Entities": [
+		{
+			"ID": "b39c6b8342f2ffae",
+			"Name": "Camera",
+			"Parent": null,
+			"Active": true,
+			"Tags": [],
+			"Components": {
+				"Transform": {
+					"Translation": [0, 18, 30],
+					"Rotation": [-0.25881904, 0, 0, 0.9659258],
+					"Scale": [1, 1, 1]
+				},
+				"Camera": {
+					"Projection": "Perspective",
+					"VerticalFov": 55,
+					"OrthographicSize": 10,
+					"NearClip": 0.1,
+					"FarClip": 200,
+					"Primary": true,
+					"Clear": "Skybox",
+					"ClearColor": [0.05, 0.05, 0.06]
+				}
+			}
+		},
+		{
+			"ID": "b80e1aa03c92b744",
+			"Name": "Sun",
+			"Parent": null,
+			"Active": true,
+			"Tags": [],
+			"Components": {
+				"Transform": {
+					"Translation": [0, 0, 0],
+					"Rotation": [-0.3696438, 0.23911762, 0.09904576, 0.8923991],
+					"Scale": [1, 1, 1]
+				},
+				"DirectionalLight": {
+					"Color": [1, 1, 1],
+					"Intensity": 3,
+					"CastShadows": true,
+					"ShadowDistance": 100,
+					"CascadeCount": 4,
+					"CascadeSplitLambda": 0.75,
+					"LightAngle": 1,
+					"DepthBias": 1,
+					"NormalBias": 1
+				}
+			}
+		},
+		{
+			"ID": "fbe7a81631cb07f6",
+			"Name": "Ledge",
+			"Parent": null,
+			"Active": true,
+			"Tags": [],
+			"Components": {
+				"Transform": {
+					"Translation": [0, 0, 0],
+					"Rotation": [0, 0, 0, 1],
+					"Scale": [1, 1, 1]
+				},
+				"SubScene": {
+					"Scene": "a79e6feb0ab9e681",
+					"Mode": "Manual",
+					"LoadOnStart": true,
+					"Source": null,
+					"Center": [0, 0, 0],
+					"LoadDistance": 500,
+					"UnloadDistance": 600,
+					"ActivationDelayTicks": 120,
+					"Proxy": null,
+					"State": "Unloaded",
+					"ActivationTick": 0
+				}
+			}
+		}
+	]
+}

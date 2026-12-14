@@ -65,7 +65,9 @@ namespace Engine {
 				continue;
 			ENGINE_TRY_ASSIGN(const AssetRef<ReplayData> replay, LoadReplay(path));
 			ENGINE_TRY_ASSIGN(auto scene, CreateReplaySession(replay->Header, TestSuiteSettings::Mode::Editor));
-			static_cast<void>(scene);
+			// M67 (Docs/Decisions/0090-m67-island-frames-and-release.md decision 3A): the scratch session ends its islands' ledger
+			// before it goes, so the run's sessions find their start islands' assets as a fresh editor does.
+			static_cast<void>(scene->ReleaseAllStreamedAssets());
 		}
 		return {};
 	}

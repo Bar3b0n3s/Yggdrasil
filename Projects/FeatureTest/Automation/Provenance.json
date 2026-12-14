@@ -6227,6 +6227,22 @@
 			"TranscriptLine": null
 		},
 		{
+			"Path": "Assets/Scenes/IslandStreamingStart.scene",
+			"XXH64": "7f41e0a5d2cc177d",
+			"Method": "scene.save",
+			"RequestId": 4,
+			"Client": "batch",
+			"TranscriptLine": null
+		},
+		{
+			"Path": "Assets/Scenes/IslandStreamingStart.scene.meta",
+			"XXH64": "35b8f580f8a54351",
+			"Method": "edit.batch",
+			"RequestId": 3,
+			"Client": "batch",
+			"TranscriptLine": null
+		},
+		{
 			"Path": "Assets/Scenes/Joints.scene",
 			"XXH64": "513da15f9a87a965",
 			"Method": "scene.save",
@@ -10276,7 +10292,7 @@
 		},
 		{
 			"Path": "Assets/Tests/IslandStreaming/IslandStreaming.test.luau",
-			"XXH64": "628c5996b173c73c",
+			"XXH64": "b709ccbd1290d774",
 			"Method": "script.write",
 			"RequestId": 6,
 			"Client": "batch",
@@ -10287,6 +10303,22 @@
 			"XXH64": "e15c36ad7b94be0d",
 			"Method": "script.write",
 			"RequestId": 6,
+			"Client": "batch",
+			"TranscriptLine": null
+		},
+		{
+			"Path": "Assets/Tests/IslandStreaming/IslandStreamingStart.test.luau",
+			"XXH64": "194022a5862dd79c",
+			"Method": "script.write",
+			"RequestId": 1,
+			"Client": "batch",
+			"TranscriptLine": null
+		},
+		{
+			"Path": "Assets/Tests/IslandStreaming/IslandStreamingStart.test.luau.meta",
+			"XXH64": "3391f5cdd70fc71a",
+			"Method": "script.write",
+			"RequestId": 1,
 			"Client": "batch",
 			"TranscriptLine": null
 		},
@@ -12596,7 +12628,7 @@
 		},
 		{
 			"Path": "FeatureTest.eproj",
-			"XXH64": "06cb64c3dda51caf",
+			"XXH64": "c9ac3b7daa15d6e4",
 			"Method": "project.setSettings",
 			"RequestId": 1,
 			"Client": "batch",

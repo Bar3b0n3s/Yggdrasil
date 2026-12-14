@@ -1,6 +1,8 @@
 #include "TestsPCH.h"
 #include "Engine/Renderer/TextureViews.h"
 
+#include "Engine/Asset/BuiltinAssets.h"
+#include "Engine/Asset/FoliageData.h"
 #include "Engine/Asset/MaterialData.h"
 #include "Engine/Graphics/GraphicsDevice.h"
 #include "Engine/Graphics/Image.h"
@@ -23,6 +25,7 @@
 
 #include <glm/glm.hpp>
 #include <glm/gtc/matrix_transform.hpp>
+#include <glm/gtc/quaternion.hpp>
 
 #include <algorithm>
 #include <cmath>
@@ -963,6 +966,62 @@ namespace Engine {
 							CHECK(Test::SceneRendererIntegrationFixture::Channel(round, x, y, channel) == Test::SceneRendererIntegrationFixture::Channel(expected, x, y, channel));
 					}
 				}
+			}
+			gpu.GetDevice().RunGarbageCollection();
+		}
+
+		// M67 (Docs/Decisions/0090-m67-island-frames-and-release.md decisions 3B and 3D; Skerries' S06, its Deform spike): a
+		// scatter of 26,760 instances appears in a view whose texture view is due on that render (as a minimap due on an island's
+		// swap). The view prepares the scatter's cells in its Prepare stage, and its child, which renders in the view's Deform
+		// stage over the same cache, maps them and prepares none: the view's counters, its child render's included, count the
+		// scatter's items once and its cells twice; the next render prepares nothing.
+		TEST_CASE("TextureViews: a texture view's child prepares no static cell its parent prepared" * doctest::test_suite(Test::GpuSuite))
+		{
+			Test::HeadlessGpuFixture gpu;
+			ENGINE_REQUIRE_GPU(gpu);
+			{
+				Test::SceneRendererIntegrationFixture fixture(gpu, Size, Size);
+				PublishAssets(fixture);
+				constexpr AssetHandle Scatter{ 0x5952000000000010ull };
+				constexpr uint32_t Columns = 223;
+				constexpr uint32_t Rows = 120; // 26,760 instances
+				FoliageData foliage;
+				foliage.Layers.resize(1);
+				for (uint32_t row = 0; row < Rows; ++row)
+				{
+					for (uint32_t column = 0; column < Columns; ++column)
+					{
+						FoliageInstance instance;
+						instance.Position = glm::vec3(-56.0f + 0.5f * static_cast<float>(column), 0.0f, -3.0f - 0.5f * static_cast<float>(row));
+						instance.Rotation = EncodeFoliageRotation(glm::dquat(1.0, 0.0, 0.0, 0.0));
+						instance.Scale = 0.1f;
+						foliage.Layers[0].push_back(instance);
+					}
+				}
+				CanonicalizeFoliageData(foliage);
+				fixture.Assets().Publish(Scatter, CreateRef<FoliageData>(foliage));
+				FoliageItem scatter{ .Entity = UUID(0x5952), .Instances = Scatter, .World = glm::translate(glm::mat4(1.0f), glm::vec3(0.0f, -1.0f, 0.0f)), .Layers = {} };
+				scatter.Layers.push_back(FoliageLayerItem{ .Mesh = BuiltinAssetHandles::CubeMesh, .Materials = { RedMaterial }, .CastShadows = true, .ReceiveShadows = true, .Distance = {} });
+
+				RenderSnapshot island = MakeIsland(fixture, MakeCamera(glm::vec3(0.0f, 0.3f, 1.5f), glm::vec3(0.0f, -0.5f, -3.5f), Size, Size, 1));
+				island.TextureViews.push_back(MakeTextureView(32, 32, RenderTextureViewPath::Simple, 1));
+				island.Ui.Items.push_back(MakeRawImage(glm::vec2(0.0f), glm::vec2(32.0f), 0));
+				island.FrameIndex = 400;
+				static_cast<void>(fixture.Render(island));
+				RenderSnapshot scattered = island;
+				scattered.Foliage.push_back(scatter);
+				scattered.FrameIndex = 401;
+				static_cast<void>(fixture.Render(scattered));
+				const RenderStats appeared = fixture.Renderer().GetRenderStats();
+				CHECK(appeared.TextureViews == 1);
+				CHECK(appeared.FoliageInstances == Columns * Rows);
+				REQUIRE(appeared.FoliageCells > 0);
+				CHECK(appeared.StaticItemsPrepared == Columns * Rows);
+				CHECK(appeared.StaticCellsPrepared == 2 * appeared.FoliageCells);
+				scattered.FrameIndex = 402;
+				static_cast<void>(fixture.Render(scattered));
+				CHECK(fixture.Renderer().GetRenderStats().StaticCellsPrepared == 0);
+				CHECK(fixture.Renderer().GetRenderStats().StaticItemsPrepared == 0);
 			}
 			gpu.GetDevice().RunGarbageCollection();
 		}

@@ -186,6 +186,19 @@ namespace Engine {
 		// M64 (Docs/Decisions/0086-m64-volumetric-light.md decision 3J; ADR 0060's phase 12 ledger: after M61's LitParticles):
 		// the froxels of the view's volumetric fog grid (columns x rows x slices; 0 when the view lights no volume).
 		uint32_t VolumetricFroxels = 0;
+		// M67 (Docs/Decisions/0090-m67-island-frames-and-release.md decision 3B; ADR 0088's ledger: after M64's
+		// VolumetricFroxels): this render's static preparation and deformations, which name an island's frames without wall
+		// time: the static cells it prepared or mapped from the cache's shared preparations (StaticCellsPrepared, foliage cells
+		// included: cells it met for the first time or again after a mirror moved), the items whose shared preparation ran in
+		// it (StaticItemsPrepared: 0 when another renderer of the cache prepared them), the cells of its set the frame's
+		// preparation budget left unprepared (StaticCellsPending), the static records its acquisition wrote
+		// (StaticRecordsWritten: the new cells'; a grown buffer copies the held ones on the GPU) and the deformation entries
+		// whose buffers it created (DeformEntriesCreated).
+		uint32_t StaticCellsPrepared = 0;
+		uint32_t StaticItemsPrepared = 0;
+		uint32_t StaticCellsPending = 0;
+		uint32_t StaticRecordsWritten = 0;
+		uint32_t DeformEntriesCreated = 0;
 	};
 
 	// M32 (decision 13): the SSR area of one completed frame, which RenderStatsHistory::PublishSsrArea merges into the

@@ -35,6 +35,7 @@
 #include "Engine/Renderer/RenderStaticDraws.h"
 #include "Engine/Renderer/RenderStaticSet.h"
 #include "Engine/Renderer/RenderStats.h"
+#include "Engine/Renderer/SceneRendererStaticCell.h"
 #include "Engine/Renderer/SelectionPass.h"
 #include "Engine/Renderer/ShadowCascades.h"
 #include "Engine/Renderer/ShadowPass.h"
@@ -152,114 +153,41 @@ namespace Engine {
 		// batches a static draw with a dynamic one.
 		inline constexpr uint32_t StaticVertexStream = std::numeric_limits<uint32_t>::max();
 
-		// M43: what the static draws of one key of the camera's passes draw with (RenderStaticDrawKey: the forward variant, the
-		// material, the mesh and the submesh): its mesh's buffers and submesh range, its prepass variant (Opaque and Mask
-		// keys) and whether it is a Blend key, resolved when a cell holding it is prepared (SceneRenderer::State::StaticKeys).
-		struct SceneRendererStaticKey
-		{
-			RenderStaticDrawKey Key{};
-			nvrhi::BufferHandle VertexBuffer{};
-			nvrhi::BufferHandle AttributeBuffer{};
-			nvrhi::BufferHandle IndexBuffer{};
-			uint32_t IndexOffset = 0;
-			uint32_t IndexCount = 0;
-			uint32_t PrepassVariant = 0;
-			bool Blend = false;
-			// M46 (Docs/Decisions/0064-m46-mesh-lods-draw-distance-and-wind.md decision 3E and its W46.4 record): the mesh's wind
-			// stream (GpuMesh::WindBuffer, vertex binding 3), and whether the key's material has wind, with its WindResponse: a
-			// static record serves every submesh of its item, so the key's draws carry the response (DrawConstantsWind) in a
-			// render whose snapshot has a Wind.
-			nvrhi::BufferHandle WindBuffer{};
-			bool Wind = false;
-			uint32_t WindResponse = 0;
-		};
-
-		// M46 (W46.4): a SceneRendererStaticDraw's key at a level where its submesh has no indices (it draws nothing there).
-		inline constexpr uint32_t NoStaticDrawKey = std::numeric_limits<uint32_t>::max();
-
-		// M43: one submesh draw of a prepared static cell's item: its keys (into StaticKeys) and its submesh's local bounds
-		// (GpuSubmesh::Bounds, which cover every level). M46 (W46.4): its key at each level of its mesh, Levels of them (Keys[0]
-		// level 0's), unfaded and while the level fades (FadeKeys: SelectMeshAlphaMode's variants for a fading draw, the Mask
-		// variants for an Opaque material), NoStaticDrawKey where the submesh has no indices at the level.
-		struct SceneRendererStaticDraw
-		{
-			std::array<uint32_t, MaxMeshLods> Keys{};
-			std::array<uint32_t, MaxMeshLods> FadeKeys{};
-			uint32_t Levels = 1;
-			uint32_t Submesh = 0;
-			Aabb Bounds{};
-		};
-
-		// M43: one item of a prepared static cell: its world matrix, whether it is finite (a non-finite one draws nothing and
-		// is the render's error, as a dynamic item's), and its draws (Draws[FirstDraw, FirstDraw + DrawCount)). M46 (W46.4):
-		// whether its mesh's buffers exist (Drawable: what the dynamic path measures, culls by distance and counts), and what
-		// chooses its levels in a view (SelectViewMeshLod: its mesh's switch sizes, LodCount of them, its mesh's level 0 bounds
-		// and its RenderDistance resolved against its mesh's own (M49: ResolveMeshDrawDistance, by PrepareStaticCell)).
-		struct SceneRendererStaticItem
-		{
-			glm::mat4 World = glm::mat4(1.0f);
-			uint32_t FirstDraw = 0;
-			uint32_t DrawCount = 0;
-			bool Finite = true;
-			bool Drawable = false;
-			std::array<float, MaxMeshLods - 1> LodScreenSizes{};
-			uint32_t LodCount = 0;
-			Aabb MeshBounds{};
-			MeshDrawDistance Distance{};
-		};
-
-		// M43: a mirror a prepared cell depends on: a mesh's GpuMesh at its Version with its vertex buffer (held, so the
-		// comparison cannot meet a reused address), or a material's GpuMaterial::Generation.
-		struct SceneRendererStaticAsset
-		{
-			AssetHandle Handle{};
-			uint64_t Version = 0;
-			nvrhi::BufferHandle Vertices{};
-		};
-
-		// M43 (Docs/Decisions/0061-m43-static-scenery.md decision 3): one static cell prepared for this renderer, keyed by the
-		// cell object it holds (RenderStaticSet.h: cell versions are unique only within one scene's set) and the mirrors it
-		// was prepared from: its items' camera draws and shadow casters, its box (the world box of its draws' moved bounds,
-		// inflated by InflateStaticCellBox; Unbounded when a draw's bounds are empty, which no view culls) and its casters'
-		// (CasterBox, CastersUnbounded), its submesh draws (what a view that culls the cell adds to CulledSubmeshes), its
-		// distinct materials (R-MATSET's Keep for a culled cell), its items' entities sorted (the selection's lookup), and
-		// the first item whose world matrix is not finite. Prepared when its cell first reaches the renderer and again when
-		// a mirror it depends on changed; released by the first render whose set does not hold it.
-		struct SceneRendererStaticCell
+		// M67 (Docs/Decisions/0090-m67-island-frames-and-release.md decision 3E): a static cell waiting for the frame budget, with
+		// what orders it without its preparation, worked out once while it waits: its items' positions grown by their meshes'
+		// bounds at their largest scale (Box), and their largest resolved CullDistance (Unlimited when one has none).
+		struct SceneRendererWaitingCell
 		{
 			Ref<const RenderStaticCell> Cell{};
-			std::vector<SceneRendererStaticItem> Items{};
-			// M46 (Docs/Decisions/0064-m46-mesh-lods-draw-distance-and-wind.md decision 3E, W46.4): its drawable items, those of
-			// them with a CullDistance, the largest CullDistance of its drawable items (infinite when one has none) and the box of
-			// their level spheres' centres (MeshLod.h's ComputeMeshLodSphere), so a view whose camera is beyond that distance from
-			// every centre culls the cell's items by distance before it looks at them.
-			uint32_t DrawableItems = 0;
-			uint32_t DistanceItems = 0;
-			float MaxCullDistance = 0.0f;
-			Aabb Centres{};
-			std::vector<SceneRendererStaticDraw> Draws{};
-			std::vector<StaticShadowCaster> Casters{};
 			Aabb Box{};
-			bool Unbounded = false;
-			Aabb CasterBox{};
-			bool CastersUnbounded = false;
-			uint32_t SubmeshCount = 0;
-			std::vector<AssetHandle> Materials{};
-			std::vector<SceneRendererStaticAsset> Meshes{};
-			std::vector<SceneRendererStaticAsset> MaterialGenerations{};
-			std::vector<std::pair<UUID, uint32_t>> Entities{};
-			std::optional<UUID> NonFinite{};
+			float CullDistance = 0.0f;
+			bool Unlimited = false;
+		};
+
+		// M67 (decision 3D): a prepared cell as a renderer draws it: the shared preparation it holds and its distinct keys' and
+		// caster keys' indices in the renderer's tables (StaticKeys, StaticCasterKeys), each counting one use there. Foliage
+		// marks a Foliage item's cell (decision 3E, the W67.3 review's finding 2: its place is its entity and key, a static
+		// set's cell's its key alone).
+		struct SceneRendererStaticCellKeys
+		{
+			Ref<const SceneRendererStaticCell> Prepared{};
+			std::vector<uint32_t> Keys{};
+			std::vector<uint32_t> CasterKeys{};
 			bool Used = false; // the render being prepared holds it
+			bool Foliage = false;
 		};
 
 		// M43: a cell of the render's static set: its preparation and its first record in the static record buffer. M49
 		// (Docs/Decisions/0068-m49-scatter.md decision 3F): Foliage marks a cell of a FoliageItem's (Renderer/RenderFoliage.h),
-		// which the selection never copies and the static counters never count (the foliage counters do).
+		// which the selection never copies and the static counters never count (the foliage counters do). M67 (decision 3D):
+		// the renderer's indices of the cell's keys and caster keys (SceneRendererStaticCellKeys), borrowed for the render.
 		struct SceneRendererStaticCellRef
 		{
 			const SceneRendererStaticCell* Prepared = nullptr;
 			uint32_t FirstRecord = 0;
 			bool Foliage = false;
+			std::span<const uint32_t> Keys{};
+			std::span<const uint32_t> CasterKeys{};
 		};
 
 		// A material of the frame, resolved once per render: its set, or null when its draws are skipped.
@@ -862,6 +790,14 @@ namespace Engine {
 			VolumetricFogGrid VolumeGrid{};
 			VolumetricFogConstants VolumeConstants{};
 			uint32_t VolumetricFroxels = 0;
+			// M67 (Docs/Decisions/0090-m67-island-frames-and-release.md decision 3B; ADR 0088's ledger): set by the Prepare stage:
+			// RenderStats' StaticCellsPrepared, StaticItemsPrepared, StaticCellsPending, StaticRecordsWritten and
+			// DeformEntriesCreated.
+			uint32_t StaticCellsPrepared = 0;
+			uint32_t StaticItemsPrepared = 0;
+			uint32_t StaticCellsPending = 0;
+			uint32_t StaticRecordsWritten = 0;
+			uint32_t DeformEntriesCreated = 0;
 
 			// Keeps `result` when it is the render's first error.
 			void KeepFirstError(Status result)
@@ -1245,6 +1181,11 @@ namespace Engine {
 		// (RenderSkinMismatchCode): ReleaseGpuObjects keeps SkinMismatchLogged with the other once-per-renderer flags
 		// (SceneRendererRecovery.cpp's kept members, stream C), so a recovered renderer does not warn again.
 		std::vector<Detail::SceneRendererDeformedMesh> DeformedMeshes{};
+		// M67 (Docs/Decisions/0090-m67-island-frames-and-release.md decision 3F; ADR 0088's ledger: beside DeformedMeshes):
+		// the buffers of the entries the renders released (an island's departed skinned items), oldest first, which a new
+		// entry takes, the first whose four buffers fit it, before it creates any, so an island's return creates none;
+		// released by the renderer's trim (TrimUnused) and with the state on a device loss.
+		std::vector<Detail::SceneRendererDeformedMesh> DeformPool{};
 		uint32_t NextVertexStream = 1;
 		uint64_t DeformRender = 0;
 		bool SkinMismatchLogged = false;
@@ -1258,17 +1199,19 @@ namespace Engine {
 		RenderDebugView RenderedDebugView = RenderDebugView::Lit;
 		std::array<bool, RenderDebugViewCount> DebugViewFailureLogged{};
 		// M43 (Docs/Decisions/0061-m43-static-scenery.md decision 3): the static path (the placement rule's place 2,
-		// SceneRendererStatic.cpp): the prepared cells by their object; the camera's keys and the casters' keys, each with its
-		// lookup and the prepared draws or casters that use it, which a cell prepared again refreshes; a key no prepared cell
-		// uses lets go of its mirrors' GPU objects (so a scene unload's collection and a trim release them), and the tables
-		// start afresh, every cell prepared again, without a static set or once they hold more than twice the keys in use
-		// (StaticKeysInUse, both tables') and 256 more; the per-view buckets of visible static records by key and the keys
-		// touched, and the shadow faces' (ShadowPass::PrepareStaticFaces), each empty between uses; the view's InstanceIndices
+		// SceneRendererStatic.cpp): the prepared cells by their object (M67, decision 3D: the shared preparations this renderer
+		// maps, with its indices of their keys); the camera's keys and the casters' keys, each with its lookup and the mapped
+		// cells that use it (one use per cell), which a cell mapped again refreshes; a key no mapped cell uses lets go of its
+		// mirrors' GPU objects (so a scene unload's collection and a trim release them), and the tables start afresh, every
+		// cell mapped again (M67: from the cache's preparations, prepared again only when the cache let go of them), without a
+		// static set or once they hold more than twice the keys in use (StaticKeysInUse, both tables') and 256 more (zoned
+		// SceneRenderer::ResetStaticKeys); the per-view buckets of visible static records by key and the keys touched, and the
+		// shadow faces' (ShadowPass::PrepareStaticFaces), each empty between uses; the view's InstanceIndices
 		// (written by RecordViewSetup) and its buffer (t22, grown to them, never shrunk; a device loss's release drops it);
 		// the picked image's static cells (AsyncPicker's StaticPickRange); and the entities whose static mesh morphs by its
 		// default weights, which this renderer reported once each (kept across a device loss, as the other once-per-renderer
 		// reports).
-		std::map<const RenderStaticCell*, Detail::SceneRendererStaticCell> StaticCells{};
+		std::map<const RenderStaticCell*, Detail::SceneRendererStaticCellKeys> StaticCells{};
 		std::vector<Detail::SceneRendererStaticKey> StaticKeys{};
 		std::map<RenderStaticDrawKey, uint32_t> StaticKeyIndex{};
 		std::vector<uint32_t> StaticKeyUses{};
@@ -1276,6 +1219,9 @@ namespace Engine {
 		std::map<RenderStaticDrawKey, uint32_t> StaticCasterKeyIndex{};
 		std::vector<uint32_t> StaticCasterKeyUses{};
 		size_t StaticKeysInUse = 0;
+		// M67 (decision 3E): the cells this renderer's last budgeted render left waiting, measured (SceneRendererStatic.cpp's
+		// MeasureWaitingStaticCell), by their object; a cell leaves it once it no longer waits.
+		std::map<const RenderStaticCell*, Detail::SceneRendererWaitingCell> WaitingStaticCells{};
 		std::vector<std::vector<InstanceIndex>> StaticBuckets{}; // M46: each entry with its view's fade (InstanceIndex::Reserved)
 		std::vector<uint32_t> StaticTouched{};
 		StaticShadowBuckets StaticFaceBuckets{};
@@ -1385,9 +1331,13 @@ namespace Engine {
 		[[nodiscard]] Status EnsureInstanceBuffer();
 		// M43 (Docs/Decisions/0061-m43-static-scenery.md decision 3; SceneRendererStatic.cpp): the start of the Prepare stage:
 		// the snapshot's static set's records acquired (GpuResourceCache::AcquireStaticRecords) and each of its cells
-		// prepared for this renderer when it was not or a mirror it depends on changed (PrepareStaticCell), into
-		// frame.StaticCells; the cells the set no longer holds released. Without a set, or when its records cannot be
-		// acquired (the error kept in frame), nothing static is drawn.
+		// prepared for this renderer when it was not or a mirror it depends on changed, into frame.StaticCells; the cells the
+		// set no longer holds released. Without a set, or when its records cannot be acquired (the error kept in frame),
+		// nothing static is drawn. M67 (decision 3D): a cell this renderer has not mapped, or whose preparation a mirror's new
+		// version outdated, maps the cache's current preparation (GpuResourceCache::FindPreparedStaticCell), or prepares it
+		// (Detail::PrepareStaticCell) and leaves it in the cache for the others (frame.StaticCellsPrepared counts both,
+		// frame.StaticItemsPrepared the items of the second). M67 (decision 3E): a budgeted render prepares within the host's
+		// frame budget, a new cell at a place its last render drew at once (SceneRendererStatic.cpp).
 		// M49 (decision 3F): the snapshot's Foliage items' cells, in snapshot order then cell order, appended after the static set's
 		// cells as one set (the records of both acquired together), each reference marked Foliage.
 		void PrepareStaticSet(Detail::SceneRendererFrame& frame);
@@ -1406,14 +1356,13 @@ namespace Engine {
 		// the first cell of each foliage build taken this frame.
 		RenderStaticSet CombinedStaticSet{};
 		std::vector<const RenderStaticCell*> TakenFoliageBuilds{};
-		// M43: `cell` prepared for this renderer: its items' camera draws (PrepareViewDraws' rule: the submeshes with indices,
-		// each with its material's variants), its shadow casters (ShadowPass::AppendStaticItemCasters), its boxes and the
-		// mirrors it reads, the keys interned into StaticKeys and StaticCasterKeys; an item whose mesh morphs by its default
-		// weights draws undeformed, reported once per entity (StaticMorphLogged).
-		[[nodiscard]] Detail::SceneRendererStaticCell PrepareStaticCell(const Ref<const RenderStaticCell>& cell);
-		// M43: the uses of the keys of `cell` (a prepared cell about to be dropped or replaced) released: a key left unused
-		// lets go of the GPU objects it holds and keeps its place in its table.
-		void ReleaseStaticCellKeys(const Detail::SceneRendererStaticCell& cell);
+		// M67 (decision 3D): `prepared` mapped for this renderer: its keys and caster keys interned into StaticKeys and
+		// StaticCasterKeys, one use each; an item whose mesh morphs by its default weights draws undeformed, reported once per
+		// entity (StaticMorphLogged).
+		[[nodiscard]] Detail::SceneRendererStaticCellKeys MapStaticCell(Ref<const Detail::SceneRendererStaticCell> prepared);
+		// M43: the uses of the keys of `cell` (a mapped cell about to be dropped or replaced) released: a key left unused lets go
+		// of the GPU objects it holds and keeps its place in its table.
+		void ReleaseStaticCellKeys(const Detail::SceneRendererStaticCellKeys& cell);
 		// M43: every prepared cell and both key tables dropped.
 		void ClearStaticKeys();
 		// M43: the static draws of the view of `camera` (with `mirror`, a mirror view's, as PrepareViewDraws) into `opaque` (one

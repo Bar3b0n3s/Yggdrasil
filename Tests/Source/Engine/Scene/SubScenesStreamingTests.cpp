@@ -10,6 +10,7 @@
 #include "Engine/Asset/MaterialData.h"
 #include "Engine/Asset/MeshData.h"
 #include "Engine/Asset/RuntimeAssetManager.h"
+#include "Engine/Asset/ScriptData.h"
 #include "Engine/Asset/TextureData.h"
 #include "Engine/AssetPipeline/PakWriter.h"
 #include "Engine/Core/Jobs/JobSystem.h"
@@ -18,6 +19,7 @@
 #include "Engine/Core/UUIDGenerator.h"
 #include "Engine/Scene/Components/MeshColliderComponent.h"
 #include "Engine/Scene/Components/MeshRendererComponent.h"
+#include "Engine/Scene/Components/ScriptComponent.h"
 #include "Engine/Scene/Components/SubSceneComponent.h"
 #include "Engine/Scene/Components/TerrainColliderComponent.h"
 #include "Engine/Scene/Components/TerrainComponent.h"
@@ -75,6 +77,13 @@ namespace Engine {
 		constexpr AssetHandle SlotTexture{ 0x65b0e0027 };
 		constexpr AssetHandle SlotMaterial{ 0x65b0e0028 };
 		constexpr AssetHandle SlotMesh{ 0x65b0e0029 };
+		// M67 (Docs/Decisions/0090-m67-island-frames-and-release.md decision 3A): the world a scene transition goes to; a world a
+		// transition that does not happen would have gone to, with a start island of a mesh of its own.
+		constexpr AssetHandle CoveScene{ 0x67b0e0001 };
+		constexpr AssetHandle GrottoScene{ 0x67b0e0002 };
+		constexpr AssetHandle CaveIsland{ 0x67b0e0003 };
+		constexpr AssetHandle CaveMesh{ 0x67b0e0004 };
+		constexpr AssetHandle LeaverScript{ 0x67b0e0005 };
 
 		// A gate a test's job waits at until the test opens it (never by time); it opens when it goes, so no job outlives it.
 		class JobGate
@@ -296,6 +305,26 @@ namespace Engine {
 			{
 				return zone.Name == name;
 			}));
+		}
+
+		// M67: publishes the cave's mesh (released: registered, not loaded), its island and the grotto, whose start island it is.
+		void PublishGrotto(StreamingWorld& world)
+		{
+			Test::InMemoryAssetManager& assets = world.Fixture.GetAssetManager();
+			assets.Publish(CaveMesh, CreateRef<MeshData>(GenerateBuiltinMesh(BuiltinMesh::Cube)), "Assets/Models/Cave.mesh");
+			REQUIRE(assets.Release(CaveMesh).has_value());
+			PublishIsland(assets, CaveIsland, MakeIslandDocument(world.Fixture.GetTypes(), 0x67b06, [](Scene& island)
+			{
+				AddDrawn(island, "Stalagmite", CaveMesh);
+			}),
+				"Assets/Scenes/Cave.scene");
+			PublishIsland(assets, GrottoScene, MakeIslandDocument(world.Fixture.GetTypes(), 0x67b07, [](Scene& grotto)
+			{
+				SubSceneComponent subScene{ .LoadOnStart = true };
+				subScene.Scene.SetHandle(CaveIsland);
+				grotto.CreateEntity("Cave").AddComponent<SubSceneComponent>(subScene);
+			}),
+				"Assets/Scenes/Grotto.scene");
 		}
 
 	}
@@ -1030,6 +1059,337 @@ namespace Engine {
 				CHECK(assets.GetState(KelpMesh) == AssetState::Unloaded);
 				CHECK(session->GetReleasedAssetCount() == 3);
 			}
+		}
+
+		// M67 (Docs/Decisions/0090-m67-island-frames-and-release.md decision 3A, ADR 0087 decision 3G amended): a session's end
+		// releases what its islands streamed (a start island's, a Manual island's still preparing), keeping what the world
+		// references, so the next session over the same manager streams its start island's assets again and its unload
+		// releases them; both sessions, as a host's, share one owner record. The released assets reload at their versions, so
+		// the two sessions' state hashes are equal at the same tick. The W67.1 review's finding 1: a release refused at the end
+		// (InvalidState: its source importing) leaves that asset loaded in no ledger and uncounted, so the next session finds it
+		// loaded and does not stream it; and an end while a preparation's read waits on the jobs takes the jobs first.
+		TEST_CASE("SubScenes: a session's end releases what its islands streamed, so the next session's start island releases its own")
+		{
+			const auto run = [](JobSystem* jobs, bool refuse)
+			{
+				StreamingWorld world;
+				Test::InMemoryAssetManager& assets = world.Fixture.GetAssetManager();
+				const Ref<MaterialData> material = CreateRef<MaterialData>();
+				material->BaseColorMap.SetHandle(KelpTexture);
+				assets.Publish(KelpTexture, CreateRef<TextureData>(GenerateBuiltinTexture(BuiltinTexture::Checker)), "Assets/Textures/Kelp.png");
+				assets.Publish(KelpMaterial, material, "Assets/Materials/Kelp.material");
+				for (const AssetHandle mesh : { KelpMesh, SharedMesh, WorldMesh })
+					assets.Publish(mesh, CreateRef<MeshData>(GenerateBuiltinMesh(BuiltinMesh::Cube)), std::format("Assets/Models/{}.mesh", mesh));
+				PublishIsland(assets, KelpIsland, MakeIslandDocument(world.Fixture.GetTypes(), 0x67b01, [](Scene& island)
+				{
+					AddDrawn(island, "Kelp", KelpMesh, { KelpMaterial });
+					AddDrawn(island, "Statue", WorldMesh);
+				}),
+					"Assets/Scenes/Kelp.scene");
+				PublishIsland(assets, ReefIsland, MakeIslandDocument(world.Fixture.GetTypes(), 0x67b02, [](Scene& island)
+				{
+					AddDrawn(island, "Coral", SharedMesh);
+				}),
+					"Assets/Scenes/Reef.scene");
+				for (const AssetHandle handle : { KelpMesh, KelpMaterial, KelpTexture, SharedMesh, WorldMesh })
+					REQUIRE(assets.Release(handle).has_value());
+				AddDrawn(world.Fixture.GetScene(), "Statue", WorldMesh);
+				world.AddAnchor("Kelp", KelpIsland, SubSceneComponent{ .LoadOnStart = true });
+				world.AddAnchor("Reef", ReefIsland, SubSceneComponent{ .ActivationDelayTicks = 1000 });
+				SubSceneAssetOwners owners;
+				PlaySessionSpecification specification = world.MakeSpecification(jobs);
+				specification.SubSceneOwners = &owners;
+
+				// Session A: the start island streams its mesh, material and texture and the world's mesh; the reef's preparation,
+				// complete but before its activation tick, streams the shared mesh.
+				Scope<PlaySession> first = world.Start(specification);
+				CHECK(owners.GetSystemCount() == 1);
+				REQUIRE(GetSubScene(*first, "/Kelp").State == SubSceneState::Loaded);
+				Test::RunTicks(*first, 2);
+				const uint64_t hash = first->ComputeStateHash();
+				RequestFromScript(*first, "/Reef", true);
+				const UUID reef = first->GetScene().FindEntityByPath("/Reef").GetUUID();
+				CHECK(Test::WaitUntil([&first, reef]()
+				{
+					Test::RunTicks(*first, 1);
+					return first->GetSubScenes().IsPrepared(reef);
+				}));
+				REQUIRE(GetSubScene(*first, "/Reef").State == SubSceneState::Preparing);
+				for (const AssetHandle handle : { KelpMesh, KelpMaterial, KelpTexture, SharedMesh, WorldMesh })
+					CHECK(assets.GetState(handle) == AssetState::Loaded);
+				// The kelp mesh's release refused for now: it stays loaded, in no ledger, and is not counted.
+				if (refuse)
+					assets.RefuseRelease(KelpMesh, ErrorCode::InvalidState);
+				const AssetState kelpMesh = refuse ? AssetState::Loaded : AssetState::Unloaded;
+				const uint32_t ended = refuse ? 3 : 4;
+				CHECK(first->ReleaseAllStreamedAssets() == ended);
+				CHECK(first->GetReleasedAssetCount() == ended);
+				CHECK(owners.GetSystemCount() == 0);
+				CHECK(owners.TakeEndReleases() == ended);
+				for (const AssetHandle handle : { KelpMaterial, KelpTexture, SharedMesh })
+					CHECK(assets.GetState(handle) == AssetState::Unloaded);
+				CHECK(assets.GetState(KelpMesh) == kelpMesh);
+				CHECK(assets.GetState(WorldMesh) == AssetState::Loaded); // the world's document lists it
+				CHECK(first->ReleaseAllStreamedAssets() == 0);
+				first.reset();
+
+				// Session B over the same manager: its start island finds its assets unloaded, streams them and releases them at its
+				// unload, at their versions; its state equals A's at the same tick.
+				const Scope<PlaySession> second = world.Start(specification);
+				REQUIRE(GetSubScene(*second, "/Kelp").State == SubSceneState::Loaded);
+				CHECK(assets.GetState(KelpTexture) == AssetState::Loaded);
+				CHECK(assets.GetVersion(KelpTexture) == 1);
+				Test::RunTicks(*second, 2);
+				CHECK(second->ComputeStateHash() == hash);
+				RequestFromScript(*second, "/Kelp", false);
+				Test::RunTicks(*second, 1);
+				REQUIRE(GetSubScene(*second, "/Kelp").State == SubSceneState::Unloaded);
+				CHECK(second->ReleaseStreamedAssets() == ended - 1);
+				for (const AssetHandle handle : { KelpMaterial, KelpTexture })
+					CHECK(assets.GetState(handle) == AssetState::Unloaded);
+				CHECK(assets.GetState(KelpMesh) == kelpMesh);
+				CHECK(assets.GetState(WorldMesh) == AssetState::Loaded);
+				CHECK(second->ReleaseAllStreamedAssets() == 0);
+
+				// A start that fails after its start island was placed (its script VM refused: no memory) ends its ledger.
+				PlaySessionSpecification refused = specification;
+				refused.Project.Scripting.MemoryLimitMB = 0;
+				CHECK_FALSE(PlaySession::CreateFromScene(refused, world.Fixture.GetScene()).has_value());
+				CHECK(owners.GetSystemCount() == 0);
+				CHECK(owners.TakeEndReleases() == ended - 1);
+				for (const AssetHandle handle : { KelpMaterial, KelpTexture })
+					CHECK(assets.GetState(handle) == AssetState::Unloaded);
+				CHECK(assets.GetState(KelpMesh) == kelpMesh);
+				return hash;
+			};
+			MainThreadQueue queue;
+			JobSystem workers(4, queue);
+			const uint64_t hash = run(nullptr, false);
+			CHECK(run(&workers, false) == hash);
+			CHECK(run(nullptr, true) == hash);
+
+			// A session that ends while a Manual island's read waits behind a held job: the end takes the preparation's jobs (the
+			// gate opens on another thread, whatever the order), so nothing is left releasing, and releases the far island's
+			// scene asset, which only that preparation loaded (the anchor names it in the session alone, not in the world).
+			{
+				StreamingWorld world;
+				Test::InMemoryAssetManager& assets = world.Fixture.GetAssetManager();
+				REQUIRE(assets.Release(FarIsland).has_value());
+				world.AddAnchor("Landfall", QuayIsland, SubSceneComponent{ .ActivationDelayTicks = 50 });
+				SubSceneAssetOwners owners;
+				HeldJobs held;
+				PlaySessionSpecification specification = world.MakeSpecification(&held.Jobs);
+				specification.SubSceneOwners = &owners;
+				const Scope<PlaySession> session = world.Start(specification);
+				const OpenOnExit opener{ held.Gate };
+				Test::RunTicks(*session, 1);
+				session->GetScene().FindEntityByPath("/Landfall").Patch<SubSceneComponent>([](SubSceneComponent& subScene)
+				{
+					subScene.Scene.SetHandle(FarIsland);
+				});
+				RequestFromScript(*session, "/Landfall", true);
+				Test::RunTicks(*session, 1);
+				const SubSceneStreamingStats preparing = session->GetSubScenes().GetStreamingStats(session->GetScene());
+				CHECK(preparing.Preparing == 1);
+				CHECK(preparing.Prepared == 0);
+				std::thread opening([&held]()
+				{
+					held.Gate.Open();
+				});
+				CHECK(session->ReleaseAllStreamedAssets() == 1);
+				opening.join();
+				CHECK(session->GetSubScenes().GetStreamingStats(session->GetScene()).Releasing == 0);
+				CHECK(owners.GetSystemCount() == 0);
+				CHECK(assets.GetState(FarIsland) == AssetState::Unloaded);
+			}
+		}
+
+		// M67 (decision 3A): a scene transition's outgoing ledger passes to the incoming scene's, whose next release keeps what
+		// its start islands use (the shared mesh, which the incoming system then releases at its own island's unload) and
+		// releases the rest. On engine 0.13.0 the outgoing ledger went with its system and nothing was released.
+		TEST_CASE("SubScenes: a scene transition hands the old scene's island assets the new scene's islands use to its ledger and releases the rest")
+		{
+			const auto run = [](JobSystem* jobs)
+			{
+				StreamingWorld world;
+				Test::InMemoryAssetManager& assets = world.Fixture.GetAssetManager();
+				const Ref<MaterialData> material = CreateRef<MaterialData>();
+				material->BaseColorMap.SetHandle(KelpTexture);
+				assets.Publish(KelpTexture, CreateRef<TextureData>(GenerateBuiltinTexture(BuiltinTexture::Checker)), "Assets/Textures/Kelp.png");
+				assets.Publish(KelpMaterial, material, "Assets/Materials/Kelp.material");
+				for (const AssetHandle mesh : { KelpMesh, SharedMesh })
+					assets.Publish(mesh, CreateRef<MeshData>(GenerateBuiltinMesh(BuiltinMesh::Cube)), std::format("Assets/Models/{}.mesh", mesh));
+				PublishIsland(assets, KelpIsland, MakeIslandDocument(world.Fixture.GetTypes(), 0x67b03, [](Scene& island)
+				{
+					AddDrawn(island, "Kelp", KelpMesh, { KelpMaterial });
+					AddDrawn(island, "Shared", SharedMesh);
+				}),
+					"Assets/Scenes/Kelp.scene");
+				PublishIsland(assets, ReefIsland, MakeIslandDocument(world.Fixture.GetTypes(), 0x67b04, [](Scene& island)
+				{
+					AddDrawn(island, "Coral", SharedMesh);
+				}),
+					"Assets/Scenes/Reef.scene");
+				// The cove, the scene the transition goes to: a start island that draws the shared mesh.
+				PublishIsland(assets, CoveScene, MakeIslandDocument(world.Fixture.GetTypes(), 0x67b05, [](Scene& cove)
+				{
+					SubSceneComponent subScene{ .LoadOnStart = true };
+					subScene.Scene.SetHandle(ReefIsland);
+					cove.CreateEntity("Reef").AddComponent<SubSceneComponent>(subScene);
+				}),
+					"Assets/Scenes/Cove.scene");
+				for (const AssetHandle handle : { KelpMesh, KelpMaterial, KelpTexture, SharedMesh })
+					REQUIRE(assets.Release(handle).has_value());
+				world.AddAnchor("Kelp", KelpIsland, SubSceneComponent{ .LoadOnStart = true });
+				SubSceneAssetOwners owners;
+				PlaySessionSpecification specification = world.MakeSpecification(jobs);
+				specification.SubSceneOwners = &owners;
+				const Scope<PlaySession> session = world.Start(specification);
+				REQUIRE(GetSubScene(*session, "/Kelp").State == SubSceneState::Loaded);
+				for (const AssetHandle handle : { KelpMesh, KelpMaterial, KelpTexture, SharedMesh })
+					REQUIRE(assets.GetState(handle) == AssetState::Loaded);
+
+				const Result<ScriptEvaluation> loaded = session->GetScripts()->Evaluate("Scene.Load(Assets.Load(\"Assets/Scenes/Cove.scene\"))", {});
+				REQUIRE_MESSAGE(loaded.has_value(), (loaded ? "" : loaded.error().ToString()));
+				Test::RunTicks(*session, 1);
+				REQUIRE(GetSubScene(*session, "/Reef").State == SubSceneState::Loaded);
+				CHECK_FALSE(session->GetScene().FindEntityByPath("/Kelp").IsValid());
+				CHECK(owners.GetSystemCount() == 1);
+				CHECK(owners.TakeEndReleases() == 0); // a hand-off releases nothing itself
+				CHECK(session->ReleaseStreamedAssets() == 3);
+				for (const AssetHandle handle : { KelpMesh, KelpMaterial, KelpTexture })
+					CHECK(assets.GetState(handle) == AssetState::Unloaded);
+				CHECK(assets.GetState(SharedMesh) == AssetState::Loaded); // the cove's island draws it
+
+				// The shared mesh is the new scene's ledger's now: its island's unload releases it.
+				RequestFromScript(*session, "/Reef", false);
+				Test::RunTicks(*session, 1);
+				REQUIRE(GetSubScene(*session, "/Reef").State == SubSceneState::Unloaded);
+				CHECK(session->ReleaseStreamedAssets() == 1);
+				CHECK(assets.GetState(SharedMesh) == AssetState::Unloaded);
+				CHECK(session->GetReleasedAssetCount() == 4);
+
+				// A session that ends with a transition pending (asked for with the session's quit, so no frame consumes it) ends the
+				// pending scene's ledger too: its start island's mesh is released.
+				PublishGrotto(world);
+				const Result<ScriptEvaluation> left =
+					session->GetScripts()->Evaluate("Scene.Load(Assets.Load(\"Assets/Scenes/Grotto.scene\"))\nApplication.Quit(0)", {});
+				REQUIRE_MESSAGE(left.has_value(), (left ? "" : left.error().ToString()));
+				REQUIRE(assets.GetState(CaveMesh) == AssetState::Loaded); // the pending scene's start island placed
+				CHECK(owners.GetSystemCount() == 2);
+				CHECK(session->ReleaseAllStreamedAssets() == 1);
+				CHECK(assets.GetState(CaveMesh) == AssetState::Unloaded);
+				CHECK(owners.GetSystemCount() == 0);
+			};
+			run(nullptr);
+			MainThreadQueue queue;
+			JobSystem workers(4, queue);
+			run(&workers);
+
+			// A transition that does not happen (the fixed step that asks for it also quits, so the frame's end drops it) hands the
+			// pending scene's start island's ledger back to the current scene's, whose next release releases the cave's mesh.
+			StreamingWorld world;
+			Test::InMemoryAssetManager& assets = world.Fixture.GetAssetManager();
+			PublishGrotto(world);
+			const Result<AssetRef<ScriptData>> leaver = world.Fixture.AddScript(LeaverScript, "Assets/Scripts/Leaver.luau", R"(local Leaver = {}
+function Leaver.OnFixedUpdate(self)
+	if Time.GetTick() == 2 then
+		Scene.Load(Assets.Load("Assets/Scenes/Grotto.scene"))
+		Application.Quit(0)
+	end
+end
+return Script.Define("Leaver", Leaver))");
+			REQUIRE_MESSAGE(leaver.has_value(), (leaver ? "" : leaver.error().ToString()));
+			ScriptSlot slot;
+			slot.Script.SetHandle(LeaverScript);
+			world.Fixture.GetScene().CreateEntity("Leaver").AddComponent<ScriptComponent>(ScriptComponent{ { slot } });
+			SubSceneAssetOwners owners;
+			PlaySessionSpecification specification = world.MakeSpecification(nullptr);
+			specification.SubSceneOwners = &owners;
+			const Scope<PlaySession> session = world.Start(specification);
+			Test::RunTicks(*session, 3);
+			REQUIRE(session->GetQuitRequest().has_value());
+			CHECK(owners.GetSystemCount() == 1);
+			CHECK_FALSE(session->GetScene().FindEntityByPath("/Cave").IsValid());
+			CHECK(assets.GetState(CaveMesh) == AssetState::Loaded);
+			CHECK(session->ReleaseStreamedAssets() == 1);
+			CHECK(assets.GetState(CaveMesh) == AssetState::Unloaded);
+		}
+
+		// M67 (decision 3A's rules 1 and 2 between two live sessions of one owner record): the first session's island streams
+		// the kelp's mesh, material and texture, the shared mesh and the world's mesh; the second session's island, placed while
+		// the first is live, finds the shared mesh loaded. The first island's unload releases the kelp's own three, passes the
+		// shared mesh to the second session's ledger and keeps the mesh the second session's world draws; the second island's
+		// unload then releases the shared mesh.
+		TEST_CASE("SubScenes: a release passes an asset another live session's island uses to that session's ledger, and keeps one another live session's world draws")
+		{
+			StreamingWorld world;
+			Test::InMemoryAssetManager& assets = world.Fixture.GetAssetManager();
+			const Ref<MaterialData> material = CreateRef<MaterialData>();
+			material->BaseColorMap.SetHandle(KelpTexture);
+			assets.Publish(KelpTexture, CreateRef<TextureData>(GenerateBuiltinTexture(BuiltinTexture::Checker)), "Assets/Textures/Kelp.png");
+			assets.Publish(KelpMaterial, material, "Assets/Materials/Kelp.material");
+			for (const AssetHandle mesh : { KelpMesh, SharedMesh, WorldMesh })
+				assets.Publish(mesh, CreateRef<MeshData>(GenerateBuiltinMesh(BuiltinMesh::Cube)), std::format("Assets/Models/{}.mesh", mesh));
+			PublishIsland(assets, KelpIsland, MakeIslandDocument(world.Fixture.GetTypes(), 0x67b08, [](Scene& island)
+			{
+				AddDrawn(island, "Kelp", KelpMesh, { KelpMaterial });
+				AddDrawn(island, "Shared", SharedMesh);
+				AddDrawn(island, "Statue", WorldMesh);
+			}),
+				"Assets/Scenes/Kelp.scene");
+			PublishIsland(assets, ReefIsland, MakeIslandDocument(world.Fixture.GetTypes(), 0x67b09, [](Scene& island)
+			{
+				AddDrawn(island, "Coral", SharedMesh);
+			}),
+				"Assets/Scenes/Reef.scene");
+			for (const AssetHandle handle : { KelpMesh, KelpMaterial, KelpTexture, SharedMesh, WorldMesh })
+				REQUIRE(assets.Release(handle).has_value());
+			// The second session's world: the reef's anchor and a statue of the world's mesh.
+			const Json cove = MakeIslandDocument(world.Fixture.GetTypes(), 0x67b0a, [](Scene& scene)
+			{
+				SubSceneComponent subScene{ .ActivationDelayTicks = 2 };
+				subScene.Scene.SetHandle(ReefIsland);
+				scene.CreateEntity("Reef").AddComponent<SubSceneComponent>(subScene);
+				AddDrawn(scene, "Statue", WorldMesh);
+			});
+			world.AddAnchor("Kelp", KelpIsland, SubSceneComponent{ .ActivationDelayTicks = 2 });
+			SubSceneAssetOwners owners;
+			PlaySessionSpecification specification = world.MakeSpecification(nullptr);
+			specification.SubSceneOwners = &owners;
+			const Scope<PlaySession> first = world.Start(specification);
+			Result<Scope<PlaySession>> created = PlaySession::Create(specification, cove);
+			REQUIRE_MESSAGE(created.has_value(), (created ? "" : created.error().ToString()));
+			const Scope<PlaySession> second = std::move(*created);
+			CHECK(owners.GetSystemCount() == 2);
+
+			RequestFromScript(*first, "/Kelp", true);
+			Test::RunTicks(*first, 4);
+			REQUIRE(GetSubScene(*first, "/Kelp").State == SubSceneState::Loaded);
+			RequestFromScript(*second, "/Reef", true);
+			Test::RunTicks(*second, 4);
+			REQUIRE(GetSubScene(*second, "/Reef").State == SubSceneState::Loaded);
+			for (const AssetHandle handle : { KelpMesh, KelpMaterial, KelpTexture, SharedMesh, WorldMesh })
+				REQUIRE(assets.GetState(handle) == AssetState::Loaded);
+
+			RequestFromScript(*first, "/Kelp", false);
+			Test::RunTicks(*first, 1);
+			REQUIRE(GetSubScene(*first, "/Kelp").State == SubSceneState::Unloaded);
+			CHECK(first->ReleaseStreamedAssets() == 3);
+			for (const AssetHandle handle : { KelpMesh, KelpMaterial, KelpTexture })
+				CHECK(assets.GetState(handle) == AssetState::Unloaded);
+			CHECK(assets.GetState(SharedMesh) == AssetState::Loaded); // the reef's island draws it: the second session's now
+			CHECK(assets.GetState(WorldMesh) == AssetState::Loaded);  // the second session's world draws it
+
+			RequestFromScript(*second, "/Reef", false);
+			Test::RunTicks(*second, 1);
+			REQUIRE(GetSubScene(*second, "/Reef").State == SubSceneState::Unloaded);
+			CHECK(second->ReleaseStreamedAssets() == 1);
+			CHECK(assets.GetState(SharedMesh) == AssetState::Unloaded);
+			CHECK(assets.GetState(WorldMesh) == AssetState::Loaded);
+			CHECK(first->ReleaseAllStreamedAssets() == 0);
+			CHECK(second->ReleaseAllStreamedAssets() == 0);
+			CHECK(owners.GetSystemCount() == 0);
 		}
 	}
 

@@ -7,7 +7,10 @@ viewport.pick through it; the three validation codes; an island validated agains
 world's anchor names; and M65's streaming (Docs/Decisions/0087-m65-island-streaming.md decisions 3A, 3D, 3G, 3H and
 3K): stats.get's structure and subSceneStreaming across a lockstep crossing whose world turns an entity off and on and
 writes a field with its own value every tick, the island's own material released after its unload (asset.info's state
-Unloaded at its version), and an island prepared from its open tab's unsaved document.
+Unloaded at its version), and an island prepared from its open tab's unsaved document; and M67's release at a session's
+end (Docs/Decisions/0090-m67-island-frames-and-release.md decisions 3A and 3K): a start island's unload releases its own
+material in a second Play, in a Play after test.list's discovery placed it, and in a replay started over play, and a
+rendering editor frees the mirror of what play's end released.
 
 The Scene view renders at the editor's frames, so the rendering test waits, bounded by FRAME_WAIT_SECONDS, for the frame
 after a change to reach stats.get; no passing outcome depends on how long that takes. The editor applies an unloaded
@@ -22,6 +25,7 @@ import time
 import unittest
 from typing import Any, Callable
 
+import harness
 from harness import AutomationTestCase, automation_config, engine_client
 
 FRAME_WAIT_SECONDS = 30.0
@@ -90,6 +94,28 @@ def toggler_ops() -> list[dict[str, Any]]:
 
 
 ISLAND_ENTITIES = 4
+
+# M67 (ADR 0090 decision 3K): the start island's ferry, on the anchor, lets the island go at FERRY_TICK in every session
+# (play, a recording, a replay), and a suite of the world that test.list collects; the replay recorded past the ferry.
+FERRY = "Assets/Scripts/Ferry.luau"
+FERRY_TICK = 10
+FERRY_SOURCE = f"""--!strict
+local Ferry = {{}}
+
+function Ferry.OnFixedUpdate(self: ScriptInstance, _dt: number)
+\tif Time.GetTick() == {FERRY_TICK} then
+\t\t(self.Entity.SubScene :: SubScene):Unload()
+\tend
+end
+
+return Script.Define("Ferry", Ferry)
+"""
+FERRY_SUITE = "Assets/Tests/Ferry.test.luau"
+FERRY_SUITE_SOURCE = """return Test.Suite("Ferry", function()
+\tTest.Case("crosses", function() Test.WaitTicks(1) end)
+end)
+"""
+FERRY_REPLAY = "Assets/Tests/Ferry.replay"
 
 
 def scene_view(client: engine_client.EngineClient) -> dict[str, Any]:
@@ -286,6 +312,115 @@ class SubSceneTests(AutomationTestCase):
         empty = client.call("stats.get")
         self.assertEqual(empty["structure"]["physicsCompositions"], 0, "zeros without a session")
         self.assertEqual(empty["subSceneStreaming"]["releasedAssets"], 0)
+
+    def make_start_world(self, renderer: str = "none") -> engine_client.EngineClient:
+        """M67 (ADR 0090 decision 3K): make_world's streaming world (with `renderer`) with Landfall a start island
+        (LoadOnStart), its Pier drawn with ROCK_MATERIAL, its own, and the Ferry on the anchor, which lets the island go
+        at FERRY_TICK."""
+        client = self.make_world(renderer=renderer, anchor={"LoadOnStart": True}, streaming=True)
+        client.call("script.write", {"path": FERRY, "source": FERRY_SOURCE})
+        client.call("entity.update", {"entity": "/Landfall",
+                                      "components": {"Script": {"Scripts": [{"Script": FERRY}]}}})
+        client.call("scene.save")
+        return client
+
+    def rock_state(self, client: engine_client.EngineClient) -> str:
+        """asset.info's state of the island's own material."""
+        return client.call("asset.info", {"asset": ROCK_MATERIAL})["state"]
+
+    def assert_ferry_releases(self, client: engine_client.EngineClient, what: str) -> None:
+        """Steps the lockstep session past the tick at which the Ferry lets the start island go (FERRY_TICK, whose fixed
+        step asks for the unload, which the next SubScenes phase applies) and waits for the editor's safe point to
+        release the island's material: subSceneStreaming.releasedAssets rises."""
+        client.call("play.step", {"ticks": FERRY_TICK + 2, "render": "None"})
+        self.assertEqual(client.call("play.state")["subScenes"][0]["state"], "Unloaded")
+        released = self.wait_for_stats(client, lambda result: result["subSceneStreaming"]["releasedAssets"] >= 1, what)
+        self.assertGreaterEqual(released["subSceneStreaming"]["releasedAssets"], 1, what)
+        self.assertEqual(self.rock_state(client), "Unloaded", what)
+
+    def test_play_stop_play_the_start_islands_unload_releases_its_own_assets(self) -> None:
+        # M67 (ADR 0090 decisions 3A and 3K): the first Play ends with its start island placed, and its end releases the
+        # island's material, so the second Play's start island streams it again and its unload releases it. On engine
+        # 0.13.0 the first Play's end released nothing and the second Play's unload released nothing.
+        client = self.make_start_world()
+        client.call("play.start", {"lockstep": True})
+        self.assertEqual(self.rock_state(client), "Loaded", "the start island streamed its material")
+        client.call("play.stop")
+        self.assertEqual(self.rock_state(client), "Unloaded", "the session's end released it")
+        client.call("play.start", {"lockstep": True})
+        try:
+            self.assertEqual(self.rock_state(client), "Loaded")
+            self.assert_ferry_releases(client, "the second Play's start island's release")
+        finally:
+            client.call("play.stop")
+
+    def test_after_test_list_the_start_islands_unload_releases_its_own_assets(self) -> None:
+        # M67 (ADR 0090 decisions 3A and 3K): test.list's discovery places the suite's world, start island included,
+        # in a scratch session, whose end releases what its island streamed, so a Play after it releases as in a fresh
+        # editor.
+        client = self.make_start_world()
+        client.call("script.write", {"path": FERRY_SUITE, "source": FERRY_SUITE_SOURCE})
+        client.call("project.setSettings", {"patch": {"Testing": {"Suites": [
+            {"Script": FERRY_SUITE, "Scene": WORLD, "Modes": ["Editor"]}]}}})
+        listed = client.call("test.list")
+        self.assertEqual([suite["name"] for suite in listed["suites"]], ["Ferry"])
+        self.assertEqual(self.rock_state(client), "Unloaded", "discovery's scratch session released its island's")
+        client.call("play.start", {"lockstep": True})
+        try:
+            self.assert_ferry_releases(client, "the Play's start island's release after test.list")
+        finally:
+            client.call("play.stop")
+
+    def test_a_replay_over_play_the_start_islands_unload_releases_its_own_assets(self) -> None:
+        # M67 (ADR 0090 decisions 3A and 3K; the plan review's finding 1): input.replay over a Play prepares the
+        # replay's session before the play session ends; the replay's start island finds the material the play session
+        # loaded, which passes to it at the play session's end, so the replay's unload at FERRY_TICK releases it. On
+        # engine 0.13.0 the replay's unload released nothing.
+        client = self.make_start_world()
+        client.call("input.record", {"action": "start"})
+        client.call("play.step", {"ticks": FERRY_TICK + 4, "render": "None"})
+        client.call("input.record", {"action": "stop", "path": FERRY_REPLAY})
+        client.call("play.stop")
+        client.call("play.start", {"lockstep": True})
+        try:
+            self.assertEqual(self.rock_state(client), "Loaded", "the play session's start island streamed it")
+            replayed = client.call("input.replay", {"path": FERRY_REPLAY})
+            self.assertTrue(replayed["passed"], replayed)
+            self.assertEqual(client.call("play.state")["subScenes"][0]["state"], "Unloaded")
+            released = self.wait_for_stats(client, lambda result: result["subSceneStreaming"]["releasedAssets"] >= 1,
+                                           "the replay's start island's release")
+            self.assertGreaterEqual(released["subSceneStreaming"]["releasedAssets"], 1)
+            self.assertEqual(self.rock_state(client), "Unloaded")
+        finally:
+            client.call("play.stop")
+
+    def test_a_sessions_end_frees_the_mirror_of_what_it_released_at_the_editors_next_safe_point(self) -> None:
+        # M67 (ADR 0090 decision 3A; the W67.1 review's finding 2): a rendering editor opened on the start world (built
+        # in an editor without a renderer, whose views never drew the island, so its material is unloaded) plays it; its
+        # game view draws the start island's static Pier, whose preparation mirrors ROCK_MATERIAL, which the island
+        # streamed. play.stop's end releases the material (Unloaded again), and the same safe point frees its mirror
+        # (subSceneStreaming.releasedMirrors, the editor's count since it started, rises) though no session is left to
+        # release anything. On W67.1's commit without the safe point's TakeSessionEndReleases the count stayed at 0.
+        if not self.require_gpu():
+            return
+        builder = self.make_start_world()
+        builder.call("session.shutdown")
+        self.assertEqual(self.editors[-1].wait(), 0)
+        project = self.directory / harness.DEFAULT_PROJECT_NAME
+        client = self.connect(self.start_editor(["--headless-game-view"], project=project, renderer="vulkan"))
+        client.call("scene.open", {"path": WORLD})
+        self.assertEqual(self.rock_state(client), "Unloaded", "nothing but the island loads its material")
+        client.call("play.start", {"lockstep": True})
+        try:
+            client.call("play.step", {"ticks": 2, "render": "Every"})
+            self.assertEqual(self.rock_state(client), "Loaded", "the start island streamed its material")
+            mirrors = client.call("stats.get")["subSceneStreaming"]["releasedMirrors"]
+        finally:
+            client.call("play.stop")
+        self.assertEqual(self.rock_state(client), "Unloaded", "the session's end released it")
+        freed = self.wait_for_stats(client, lambda result: result["subSceneStreaming"]["releasedMirrors"] > mirrors,
+                                    "the released material's mirror freed")
+        self.assertGreater(freed["subSceneStreaming"]["releasedMirrors"], mirrors)
 
     def test_a_streamed_island_is_prepared_from_its_open_tabs_unsaved_document(self) -> None:
         # M65 (ADR 0087 decision 3D): a request during play prepares the island from its open tab's document, unsaved

@@ -99,8 +99,9 @@ PERF_REPORT_NAME = "Perf.json"
 # lighthouse's turning beam, Skerries' brief S11's part 2, and a 400 m island's terrain shadows under a low sun, the
 # brief S05's ask, Docs/Decisions/0086-m64-volumetric-light.md decision 3J; M65's activation tick of a 400 m terrain
 # island beside a 6,000-entity world, about half a 60 Hz frame, so the tick and its render stay within 16.7 ms against
-# Skerries' brief S06's 74 ms placement tick, Docs/Decisions/0087-m65-island-streaming.md decision 3J). Exceeding one
-# is a warning.
+# Skerries' brief S06's 74 ms placement tick, Docs/Decisions/0087-m65-island-streaming.md decision 3J; M67's island
+# swap and unload windows' largest frame within S06's 33 ms frame goal, Docs/Decisions/0090-m67-island-frames-and-
+# release.md decision 3I). Exceeding one is a warning.
 BUDGETS = {"playCopy/1000Entities": 30.0, "fog/Fog/gpuCostMs": 0.5, "navigation/150Agents/tickMs": 8.0,
            "reflections/Mirrors3/gpuMs": 2.0, "staticScenery/20000Entities/cpuMs": 2.0, "sky/Static/gpuMs": 0.3,
            "sky/Turning/gpuMs": 0.6, "lod/Forest/gpuMs": 3.0, "water/Ocean/gpuMs": 1.0, "water/Underwater/gpuMs": 0.3,
@@ -112,7 +113,8 @@ BUDGETS = {"playCopy/1000Entities": 30.0, "fog/Fog/gpuCostMs": 0.5, "navigation/
            "decals/Decals1000Trails4/gpuCostMs": 1.5,
            "weather/Storm/gpuMs": 1.0, "particles/Lit/gpuCostMs": 0.3, "particles/World4096/stepMs": 1.0,
            "volumetric/StormMedium/gpuCostMs": 1.5, "volumetric/StormLow/gpuCostMs": 0.6,
-           "terrain/Shadows400m/gpuMs": 0.5, "subScenes/ActivateTerrain/tickMs": 8.0}
+           "terrain/Shadows400m/gpuMs": 0.5, "subScenes/ActivateTerrain/tickMs": 8.0,
+           "subScenes/SwapFrames/cpuMs": 33.0, "subScenes/UnloadFrames/cpuMs": 33.0}
 # The GPU's working state (module docstring): the reference row, the percentile of its readings that is its fast value,
 # the ratio above the fast value that marks a slow-state sample, the share of a metric's samples that must be kept for
 # its median to be the working state's, and how close a cost's two sets' kept reference medians must lie (a share of

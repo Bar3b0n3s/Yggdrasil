@@ -51,6 +51,7 @@
 #include "Engine/Scene/RenderExtraction.h"
 #include "Engine/Scene/Scene.h"
 #include "Engine/Scene/SceneSerializer.h"
+#include "Engine/Scene/SubScenes.h"
 #include "Engine/Scripting/ScriptApiRegistry.h"
 #include "Engine/Scripting/ScriptEngine.h"
 #include "Engine/Session/PhotoAlbum.h"
@@ -255,6 +256,10 @@ namespace Engine {
 		RuntimeOptions Options{};
 		GameManifest Manifest{};
 		Ref<const PakReader> GamePak;
+		// M67 (Docs/Decisions/0090-m67-island-frames-and-release.md decision 3A): the island-asset owner record every session over
+		// the Runtime's asset manager shares (PrepareSession); declared before the sessions' owners (Session, Runner, Player), so
+		// it outlives them.
+		SubSceneAssetOwners SubSceneOwners{};
 		Scope<PlaySession> Session;
 		PlaySession* TestSession = nullptr; // Borrowed from Runner, unpublished before destruction.
 		ProjectSettings Project{};
@@ -666,6 +671,8 @@ namespace Engine {
 		spec.Photos = MakePhotoAlbum(testHost != nullptr, replay);
 		// M65 (Docs/Decisions/0087-m65-island-streaming.md decision 3D): islands prepare on the context's jobs.
 		spec.Jobs = &App.GetContext().GetJobSystem();
+		// M67 (decision 3A): every session over the Runtime's asset manager shares its owner record.
+		spec.SubSceneOwners = &SubSceneOwners;
 		spec.Audio = GetAudioEngine();
 		spec.OwnsAudioTime = ownsAudio;
 		spec.Host = this;
@@ -759,6 +766,10 @@ namespace Engine {
 		project.Simulation.FixedHz = header.FixedHz;
 		// Recording and replay sessions are deterministic: they keep the fixed view, lockstep or not.
 		ENGINE_TRY_ASSIGN(auto prepared, PrepareSession(header.Scene.Handle, std::move(project), options, false, nullptr, nullptr, true, true, replay));
+		// M67 (Docs/Decisions/0090-m67-island-frames-and-release.md decision 3A): the replaced session ends its islands' ledger
+		// while the replacement lives: the assets the replacement's islands use pass to it, and the rest is released.
+		if (Session != nullptr)
+			static_cast<void>(Session->ReleaseAllStreamedAssets());
 		Session.reset();
 		Session = std::move(prepared);
 		SessionViewFixed = true;
@@ -1322,8 +1333,11 @@ namespace Engine {
 		State& state = *m_State;
 		// M65 (Docs/Decisions/0087-m65-island-streaming.md decision 3G): the active session's release queue, rendering or not (a
 		// headless run and a feature test run included), after the previous frame's renders executed and before the mirrors'
-		// collection; then the released assets' mirrors.
-		if (PlaySession* session = state.ActiveSession(); session != nullptr && session->ReleaseStreamedAssets() > 0 && state.GpuCache != nullptr)
+		// collection; then the released assets' mirrors. M67 (Docs/Decisions/0090-m67-island-frames-and-release.md decision
+		// 3A): with those of what the sessions' ends released since (a test run's sessions end in the runner's Advance, below).
+		PlaySession* session = state.ActiveSession();
+		const uint32_t released = (session != nullptr ? session->ReleaseStreamedAssets() : 0) + state.SubSceneOwners.TakeEndReleases();
+		if (released > 0 && state.GpuCache != nullptr)
 			state.ReleasedMirrors += state.GpuCache->CollectReleased();
 		// M8 stale mirrors (SceneRenderer.h, "Stale mirrors"; Docs/Decisions/0013-m8-decisions.md decision 7): the previous
 		// frame's renders were executed, so the mirrors of replaced asset versions are released; after the first frame the
@@ -1560,6 +1574,9 @@ namespace Engine {
 		// place: between recordings, holding no mirror reference).
 		state.GpuCache->QueuePrefetch(session->TakeStreamingPrefetch());
 		static_cast<void>(state.GpuCache->UploadPrefetched());
+		// M67 (Docs/Decisions/0090-m67-island-frames-and-release.md decision 3E): the frame's static preparation budget, which
+		// the game view and its texture views' children share.
+		state.GpuCache->BeginStaticPreparationFrame();
 
 		// The session's last snapshot (its frame phase extracted it at the view size), rendered at the frame's size. A render
 		// error names a draw it skipped (a non-finite matrix); the rest of the view rendered and is shown.

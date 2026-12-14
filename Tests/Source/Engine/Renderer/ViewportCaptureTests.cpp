@@ -10,6 +10,7 @@
 #include "Engine/Graphics/RenderTargetPool.h"
 #include "Engine/Renderer/GpuResourceCache.h"
 #include "Engine/Renderer/RenderSnapshot.h"
+#include "Engine/Renderer/RenderStaticSet.h"
 #include "Engine/Renderer/SceneRenderer.h"
 #include "Engine/Renderer/TemporalHistory.h"
 #include "Support/AssetTestFixture.h"
@@ -68,6 +69,7 @@ namespace Engine {
 			}
 
 			[[nodiscard]] ViewportCapture& GetCapture() { return *m_Capture; }
+			[[nodiscard]] GpuResourceCache& GetCache() { return m_Cache; }
 		private:
 			// Destroyed in reverse: the capture (its renderer), the pipelines, then the cache (§8.14 item 4).
 			GpuResourceCache m_Cache;
@@ -429,6 +431,59 @@ namespace Engine {
 				CHECK(failed.error().GetCode() == ErrorCode::OutOfMemory);
 				const Result<Image> lit = setup.GetCapture().Capture({ .Width = 320, .Height = 200 }, MakeCubeSnapshot(320, 200));
 				REQUIRE_MESSAGE(lit.has_value(), lit.error().ToString());
+			}
+			gpu.GetDevice().RunGarbageCollection();
+		}
+
+		// M67 (Docs/Decisions/0090-m67-island-frames-and-release.md decision 3E): a capture renders from a reset history, so it
+		// prepares every static cell at once whatever the frame's budget its cache holds: a capture of a set of new cells (its
+		// renderer holding an earlier capture's) is byte-identical to one of a cache without a budget.
+		TEST_CASE("ViewportCapture: a capture prepares every static cell at once" * doctest::test_suite(Test::GpuSuite))
+		{
+			Test::HeadlessGpuFixture gpu;
+			ENGINE_REQUIRE_GPU(gpu);
+			Test::AssetTestFixture assets;
+			// Three cells of four cubes each across the view, as new cell objects for each capture.
+			const auto withCells = [](uint64_t version)
+			{
+				RenderSnapshot snapshot = MakeCubeSnapshot(96, 48);
+				snapshot.Meshes.clear();
+				Ref<RenderStaticSet> set = CreateRef<RenderStaticSet>();
+				for (int cellIndex = 0; cellIndex < 3; ++cellIndex)
+				{
+					Ref<RenderStaticCell> cell = CreateRef<RenderStaticCell>();
+					cell->Key = glm::ivec2(cellIndex, 0);
+					cell->Version = version + static_cast<uint64_t>(cellIndex);
+					for (int item = 0; item < 4; ++item)
+					{
+						const glm::vec3 position(-3.0f + 2.0f * static_cast<float>(cellIndex), -1.2f + 0.8f * static_cast<float>(item), -2.0f);
+						const UUID entity(static_cast<uint64_t>(100 + 10 * cellIndex + item));
+						cell->Items.push_back(MeshDrawItem{ .World = glm::scale(glm::translate(glm::mat4(1.0f), position), glm::vec3(0.3f)), .Mesh = BuiltinAssetHandles::CubeMesh, .Entity = entity });
+						cell->PickTable.push_back(entity);
+					}
+					set->Cells.push_back(cell);
+				}
+				set->Version = version + 10;
+				snapshot.StaticSet = set;
+				return snapshot;
+			};
+			std::array<std::array<Image, 2>, 2> images; // [budget][capture]
+			for (const bool budget : { false, true })
+			{
+				CaptureSetup setup(gpu, assets);
+				for (uint64_t capture = 0; capture < 2; ++capture)
+				{
+					if (budget)
+						setup.GetCache().BeginStaticPreparationFrame(1);
+					Result<Image> image = setup.GetCapture().Capture({ .Width = 96, .Height = 48, .MaxDimension = 0 }, withCells(100 * (capture + 1)));
+					REQUIRE_MESSAGE(image.has_value(), image.error().ToString());
+					images[budget ? 1 : 0][capture] = std::move(*image);
+				}
+			}
+			for (size_t capture = 0; capture < 2; ++capture)
+			{
+				CAPTURE(capture);
+				CHECK(images[1][capture].Pixels == images[0][capture].Pixels);
 			}
 			gpu.GetDevice().RunGarbageCollection();
 		}

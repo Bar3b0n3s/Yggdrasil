@@ -2,13 +2,19 @@
 
 #include "Engine/Renderer/SkinningPass.h"
 
+#include "Engine/Asset/BuiltinAssets.h"
+#include "Engine/Asset/FoliageData.h"
 #include "Engine/Asset/MeshDeform.h"
 #include "Engine/Core/Profiler.h"
+#include "Engine/Graphics/GpuResourceTracker.h"
 #include "Engine/Graphics/GraphicsDevice.h"
 #include "Engine/Graphics/Image.h"
 #include "Engine/Graphics/Readback.h"
+#include "Engine/Graphics/RenderTargetPool.h"
+#include "Engine/Renderer/GpuResourceCache.h"
 #include "Engine/Renderer/PassBindingCache.h"
 #include "Engine/Renderer/Private/SceneRendererIntegrationFixture.h"
+#include "Engine/Renderer/RenderStaticSet.h"
 #include "Engine/Renderer/RenderStats.h"
 #include "Support/BufferCreationFails.h"
 #include "Support/BufferReadback.h"
@@ -443,6 +449,173 @@ namespace Engine {
 			CHECK(countGpuZones("Skinning") == deformStages);
 		}
 
+		// M67 (Docs/Decisions/0090-m67-island-frames-and-release.md decision 3B): each part of the Prepare stage is a CPU zone
+		// inside Stage:Prepare (the static set's preparation with the scatter's cells and their build, its records' acquisition,
+		// its cells' preparation and release, the draws, the deformations the casters need, the casters, the terrains, decals,
+		// weather, volumetric fog and sky), and the Deform stage holds each texture view's child render
+		// (SceneRenderer::TextureView, whose own Prepare parts nest in it: a child records no stage zones) and the Skinning
+		// pass's recording. The record buffer's creation is no growth (GrowStaticRecords, StaticRecordGrowths), and the key
+		// tables' reset, once a released cell left more than 256 unused keys behind, is a zone of its own.
+		TEST_CASE("SceneRenderer: a render's Prepare and Deform stages name their parts in child zones")
+		{
+			Test::HeadlessGpuFixture gpu;
+			ENGINE_REQUIRE_GPU(gpu);
+			REQUIRE(Profiler::IsInitialized());
+			Test::SceneRendererIntegrationFixture setup(gpu);
+			setup.Assets().Publish(StripHandle, MakeStrip());
+			setup.Assets().Publish(StripMaterial, CreateRef<MaterialData>());
+			RenderSnapshot snapshot = setup.Snapshot();
+			snapshot.Lights = { LightData{ .Type = RenderLightType::Directional, .Intensity = 2.0f, .Direction = glm::normalize(glm::vec3(0.3f, -1.0f, -0.4f)), .CastShadows = true } };
+			for (uint64_t index = 0; index < 2; ++index)
+			{
+				const float x = (static_cast<float>(index) - 0.5f) * 1.25f;
+				snapshot.Meshes.push_back(MeshDrawItem{ .World = glm::translate(glm::mat4(1.0f), glm::vec3(x, 0.0f, -5.0f)), .Mesh = StripHandle, .Materials = { StripMaterial }, .CastShadows = true, .Entity = UUID(index + 1), .JointPalette = MakePalette(0.0f) });
+			}
+			// A static cell of one undeformed strip.
+			Ref<RenderStaticCell> cell = CreateRef<RenderStaticCell>();
+			cell->Version = 1;
+			cell->Items.push_back(MeshDrawItem{ .World = glm::translate(glm::mat4(1.0f), glm::vec3(0.0f, -1.0f, -6.0f)), .Mesh = StripHandle, .Materials = { StripMaterial }, .CastShadows = true, .Entity = UUID(9) });
+			cell->PickTable.push_back(UUID(9));
+			Ref<RenderStaticSet> statics = CreateRef<RenderStaticSet>();
+			statics->Cells.push_back(cell);
+			statics->Version = 2;
+			snapshot.StaticSet = statics;
+			// A scatter of one cube.
+			const AssetHandle scatterHandle(0x5c10000000000010);
+			FoliageData scatter;
+			scatter.Layers.resize(1);
+			scatter.Layers[0].push_back(FoliageInstance{ .Position = glm::vec3(1.5f, -1.0f, -6.0f), .Scale = 0.5f });
+			CanonicalizeFoliageData(scatter);
+			setup.Assets().Publish(scatterHandle, CreateRef<FoliageData>(std::move(scatter)));
+			FoliageItem foliage{ .Entity = UUID(60), .Instances = scatterHandle, .World = glm::mat4(1.0f), .Layers = {} };
+			foliage.Layers.push_back(FoliageLayerItem{ .Mesh = BuiltinAssetHandles::CubeMesh, .Materials = { StripMaterial }, .CastShadows = true, .ReceiveShadows = true, .Distance = {} });
+			snapshot.Foliage.push_back(foliage);
+			// A texture view at every render, through the snapshot's camera.
+			TextureViewItem view{ .Camera = snapshot.Camera, .Width = 64, .Height = 64, .UpdateInterval = 1, .Path = RenderTextureViewPath::Simple };
+			view.Camera.ViewportWidth = 64;
+			view.Camera.ViewportHeight = 64;
+			view.Camera.Entity = UUID(50);
+			snapshot.TextureViews.push_back(view);
+
+			const uint64_t since = Profiler::GetTimeNs();
+			snapshot.FrameIndex = 300;
+			setup.Submit(snapshot);
+			gpu.GetDevice().WaitForIdle();
+			REQUIRE(Test::SceneRendererIntegrationFixture::FindPass(setup.Renderer().GetRenderStats(), "Skinning") != nullptr);
+			const std::vector<ProfileZone> zones = Profiler::CollectZones(since);
+			// The CPU zone `name` inside the CPU zone `outer` (nested deeper on its thread, within its interval), how many.
+			const auto countInside = [&zones](const ProfileZone& outer, std::string_view name)
+			{
+				return std::ranges::count_if(zones, [&outer, name](const ProfileZone& zone)
+				{
+					return zone.ThreadIndex == outer.ThreadIndex && zone.Name == name && zone.Depth > outer.Depth && zone.BeginNs >= outer.BeginNs
+						&& zone.EndNs <= outer.EndNs;
+				});
+			};
+			const auto findStage = [&zones](std::string_view name) -> const ProfileZone*
+			{
+				const auto found = std::ranges::find_if(zones, [name](const ProfileZone& zone)
+				{
+					return zone.ThreadIndex != Profiler::GpuThreadIndex && zone.Name == name;
+				});
+				return found != zones.end() ? &*found : nullptr;
+			};
+			const ProfileZone* prepare = findStage("Stage:Prepare");
+			const ProfileZone* deform = findStage("Stage:Deform");
+			REQUIRE(prepare != nullptr);
+			REQUIRE(deform != nullptr);
+			for (const std::string_view part : { "SceneRenderer::PrepareStaticSet", "GpuResourceCache::GetFoliageCells", "GpuResourceCache::BuildFoliageCells",
+					 "GpuResourceCache::AcquireStaticRecords", "SceneRenderer::PrepareStaticCells", "SceneRenderer::ReleaseStaticCells", "SceneRenderer::PrepareDraws",
+					 "SceneRenderer::AcquireDeformedMeshes", "SceneRenderer::PrepareCasters", "SceneRenderer::PrepareTerrains", "SceneRenderer::PrepareDecals",
+					 "SceneRenderer::PrepareWeather", "SceneRenderer::PrepareVolumetricFog", "SceneRenderer::PrepareSky" })
+			{
+				INFO(part);
+				CHECK(countInside(*prepare, part) == 1);
+			}
+			const auto set = std::ranges::find_if(zones, [prepare](const ProfileZone& zone)
+			{
+				return zone.ThreadIndex == prepare->ThreadIndex && zone.Name == "SceneRenderer::PrepareStaticSet" && zone.BeginNs >= prepare->BeginNs
+					&& zone.EndNs <= prepare->EndNs;
+			});
+			REQUIRE(set != zones.end());
+			CHECK(countInside(*set, "GpuResourceCache::GetFoliageCells") == 1);
+			CHECK(countInside(*set, "GpuResourceCache::BuildFoliageCells") == 1);
+			// The record buffer's first creation is no growth.
+			CHECK(countInside(*prepare, "GpuResourceCache::GrowStaticRecords") == 0);
+			CHECK(setup.Cache().GetStats().StaticRecordGrowths == 0);
+			CHECK(countInside(*prepare, "SceneRenderer::ResetStaticKeys") == 0);
+			// The parent's Skinning pass and the child's, which deforms the strips it draws in its own Deform stage (Backlog §6, M52).
+			CHECK(countInside(*deform, "SkinningPass::Record") == 2);
+			const auto child = std::ranges::find_if(zones, [deform](const ProfileZone& zone)
+			{
+				return zone.ThreadIndex == deform->ThreadIndex && zone.Name == "SceneRenderer::TextureView" && zone.BeginNs >= deform->BeginNs
+					&& zone.EndNs <= deform->EndNs;
+			});
+			REQUIRE(child != zones.end());
+			CHECK(countInside(*child, "SceneRenderer::PrepareStaticSet") == 1);
+			CHECK(countInside(*child, "SceneRenderer::PrepareDraws") == 1);
+			CHECK(countInside(*child, "SkinningPass::Record") == 1);
+			CHECK(countInside(*deform, "Stage:Prepare") == 0); // the child's stages are no zones
+
+			// The counters that name the parts' work without wall time, the child render's included (it runs in the view's Deform
+			// stage): the first render prepares the static cell and the scatter's with their items (the child maps the cells,
+			// W67.2's shared preparation), writes their records (the child's acquisition finds them) and creates both strips'
+			// deformation entries, and the child its own; a steady render does none of it.
+			const RenderStats first = setup.Renderer().GetRenderStats();
+			CHECK(first.StaticCellsPrepared == 4);
+			CHECK(first.StaticItemsPrepared == 2);
+			CHECK(first.StaticCellsPending == 0);
+			CHECK(first.StaticRecordsWritten == 2);
+			CHECK(first.DeformEntriesCreated == 4);
+			snapshot.FrameIndex = 301;
+			setup.Submit(snapshot);
+			gpu.GetDevice().WaitForIdle();
+			const RenderStats steady = setup.Renderer().GetRenderStats();
+			CHECK(steady.StaticCellsPrepared == 0);
+			CHECK(steady.StaticItemsPrepared == 0);
+			CHECK(steady.StaticRecordsWritten == 0);
+			CHECK(steady.DeformEntriesCreated == 0);
+
+			// A cell of 140 items, each of a material of its own (two keys each, unfaded and fading), behind the camera; then the
+			// set without it, whose release leaves its keys unused; the next render starts the key tables afresh, the view's and
+			// the child's.
+			Ref<RenderStaticCell> many = CreateRef<RenderStaticCell>();
+			many->Version = 3;
+			for (uint64_t index = 0; index < 140; ++index)
+			{
+				const AssetHandle material(0x5c10000000001000 + index);
+				setup.Assets().Publish(material, CreateRef<MaterialData>());
+				many->Items.push_back(MeshDrawItem{ .World = glm::translate(glm::mat4(1.0f), glm::vec3(0.0f, 0.0f, 20.0f)), .Mesh = StripHandle, .Materials = { material }, .CastShadows = false, .Entity = UUID(1000 + index) });
+				many->PickTable.push_back(UUID(1000 + index));
+			}
+			Ref<RenderStaticSet> withMany = CreateRef<RenderStaticSet>(*statics);
+			withMany->Cells.push_back(many);
+			withMany->Version = 3;
+			uint64_t frameIndex = 302;
+			const auto renderZones = [&setup, &gpu, &snapshot, &frameIndex](const Ref<RenderStaticSet>& set)
+			{
+				snapshot.StaticSet = set;
+				snapshot.FrameIndex = frameIndex++;
+				const uint64_t start = Profiler::GetTimeNs();
+				setup.Submit(snapshot);
+				gpu.GetDevice().WaitForIdle();
+				return Profiler::CollectZones(start);
+			};
+			const auto countResets = [](const std::vector<ProfileZone>& rendered)
+			{
+				return std::ranges::count_if(rendered, [](const ProfileZone& zone)
+				{
+					return zone.ThreadIndex != Profiler::GpuThreadIndex && zone.Name == "SceneRenderer::ResetStaticKeys";
+				});
+			};
+			CHECK(countResets(renderZones(withMany)) == 0);
+			CHECK(countResets(renderZones(statics)) == 0);                     // the cell's release: its keys stay behind, unused
+			CHECK(countResets(renderZones(statics)) == 2);                     // the view's tables and the child's start afresh
+			CHECK(setup.Renderer().GetRenderStats().StaticCellsPrepared == 4); // each maps its two cells again
+			CHECK(setup.Renderer().GetRenderStats().StaticItemsPrepared == 0); // from the cache's preparations
+			CHECK(countResets(renderZones(statics)) == 0);
+		}
+
 		// The Deform stage deforms each deformed item one of whose draws survived culling once a render, whatever the passes
 		// that draw it, the shadow casters' included: a skinned shadow caster outside the camera's view is deformed for its
 		// shadow, and a selected skinned item in view once for its forward, shadow and selection-mask draws.
@@ -568,6 +741,46 @@ namespace Engine {
 			const RenderPassStats* skinning = Test::SceneRendererIntegrationFixture::FindPass(drawnStats, "Skinning");
 			REQUIRE(skinning != nullptr);
 			CHECK(skinning->Dispatches == 1);
+
+			// M67 (Docs/Decisions/0090-m67-island-frames-and-release.md decision 3F; the W67.3 review's finding 7): an entry whose
+			// creation fails part-way (a second item's palette, after its vertices and previous positions) lends nothing to the
+			// deformation pool, which no item could take it from: its release destroys the buffers it made, so once the next
+			// render's work completes, the device holds the buffers it held before the failing render.
+			if (GpuResourceTracker::IsEnabled())
+			{
+				const GpuResourceTracker& tracker = device.GetResourceTracker();
+				device.WaitForIdle();
+				device.RunGarbageCollection();
+				const uint64_t buffers = tracker.GetLiveCount(GpuResourceType::GpuBuffer);
+				RenderSnapshot two = snapshot;
+				two.Meshes.push_back(snapshot.Meshes[0]);
+				two.Meshes[1].World = glm::translate(glm::mat4(1.0f), glm::vec3(1.5f, 0.0f, -4.0f));
+				two.Meshes[1].Entity = UUID(2);
+				two.FrameIndex += 1;
+				Status partial;
+				{
+					// The new palette is the render's only storage buffer of two joint matrices without vertex use.
+					const Test::BufferCreationFails fails([](const VkBufferCreateInfo& info)
+					{
+						return (info.usage & VK_BUFFER_USAGE_STORAGE_BUFFER_BIT) != 0 && (info.usage & VK_BUFFER_USAGE_VERTEX_BUFFER_BIT) == 0
+							&& info.size == 2 * sizeof(glm::mat4);
+					});
+					Result<nvrhi::CommandListHandle> list = device.CreateCommandList();
+					REQUIRE(list.has_value());
+					(*list)->open();
+					partial = setup.Renderer().Render(**list, two);
+					(*list)->close();
+					setup.Renderer().OnSubmitted(two.FrameIndex, device.ExecuteCommandList(**list));
+					CHECK(fails.GetFailedCount() == 1);
+				}
+				REQUIRE_FALSE(partial.has_value());
+				CHECK(partial.error().GetCode() == ErrorCode::Gpu);
+				snapshot.FrameIndex = two.FrameIndex + 1;
+				static_cast<void>(setup.Render(snapshot));
+				device.WaitForIdle();
+				device.RunGarbageCollection();
+				CHECK(tracker.GetLiveCount(GpuResourceType::GpuBuffer) == buffers);
+			}
 		}
 
 		// The deformed items' vertices, palettes, morph weights and previous positions are each renderer's (the placement
@@ -609,6 +822,89 @@ namespace Engine {
 			REQUIRE_MESSAGE(report.has_value(), report.error().ToString());
 			const RenderStats& stats = setup.Renderer().GetRenderStats();
 			CHECK(Test::SceneRendererIntegrationFixture::FindPass(stats, "Skinning") != nullptr);
+		}
+
+		// M67 (Docs/Decisions/0090-m67-island-frames-and-release.md decision 3F): the deformation entries a render releases (an
+		// island's skinned items gone) keep their buffers in the renderer's pool, which the next new entries take before they
+		// create any: an island's return creates none (deformEntriesCreated 0), whatever its entities. The renderer's trim
+		// releases the pool, and so does a device loss (the first render after the recovery creates every entry again).
+		TEST_CASE("SceneRenderer: an island's returning deformed items reuse the released entries' buffers, and a trim or a device loss releases the pool")
+		{
+			Test::HeadlessGpuFixture gpu;
+			ENGINE_REQUIRE_GPU(gpu);
+			Test::SceneRendererIntegrationFixture setup(gpu);
+			setup.Assets().Publish(StripHandle, MakeStrip());
+			setup.Assets().Publish(StripMaterial, CreateRef<MaterialData>());
+			GraphicsDevice& device = gpu.GetDevice();
+			uint64_t frame = 50;
+			// Renders the fixture's view with two skinned strips of entities `first` and `first + 1` (none when `first` is 0)
+			// and returns the render's created deformation entries.
+			const auto render = [&device, &setup, &frame](uint64_t first) -> Result<uint32_t>
+			{
+				RenderSnapshot snapshot = setup.Snapshot();
+				snapshot.FrameIndex = ++frame;
+				snapshot.Meshes.clear();
+				for (uint64_t index = 0; first != 0 && index < 2; ++index)
+				{
+					const float x = (static_cast<float>(index) - 0.5f) * 1.5f;
+					snapshot.Meshes.push_back(MeshDrawItem{ .World = glm::translate(glm::mat4(1.0f), glm::vec3(x, 0.0f, -4.0f)),
+						.Mesh = StripHandle,
+						.Materials = { StripMaterial },
+						.Entity = UUID(first + index),
+						.JointPalette = MakePalette(0.25f * static_cast<float>(index)) });
+				}
+				ENGINE_TRY_ASSIGN(nvrhi::CommandListHandle list, device.CreateCommandList());
+				list->open();
+				const Status rendered = setup.Renderer().Render(*list, snapshot);
+				list->close();
+				setup.Renderer().OnSubmitted(snapshot.FrameIndex, device.ExecuteCommandList(*list));
+				ENGINE_TRY(rendered);
+				return setup.Renderer().GetRenderStats().DeformEntriesCreated;
+			};
+			const auto created = [&render](uint64_t first)
+			{
+				const Result<uint32_t> count = render(first);
+				REQUIRE_MESSAGE(count.has_value(), count.error().ToString());
+				return *count;
+			};
+			CHECK(created(1) == 2);
+			CHECK(created(1) == 0);  // steady
+			CHECK(created(0) == 0);  // the island goes: its entries' buffers join the pool
+			CHECK(created(11) == 0); // it returns, its entities new: the pool's buffers, nothing created
+			CHECK(created(0) == 0);
+			device.TrimUnused();
+			CHECK(created(21) == 2); // the trim released the pool
+			CHECK(created(0) == 0);
+
+			// A device loss: each use places the strips for as many renders as the frames in flight and lets them go for as
+			// many (so every timing slot records both), the pool holding their buffers at its end; the recovered renderer's
+			// first render creates both entries again, and the live objects match the use's before the loss.
+			std::vector<uint32_t> counts;
+			Test::DeviceLossTest test;
+			test.Owners = { "GpuResourceCache", "SceneRendererPipelines", "SceneRenderer" };
+			test.Use = [&render, &counts, &device]() -> Result<std::vector<std::byte>>
+			{
+				for (uint32_t slot = 0; slot < device.GetFramesInFlight(); ++slot)
+				{
+					ENGINE_TRY_ASSIGN(const uint32_t placed, render(31));
+					if (slot == 0)
+						counts.push_back(placed);
+				}
+				for (uint32_t slot = 0; slot < device.GetFramesInFlight(); ++slot)
+					ENGINE_TRY(render(0));
+				return std::vector<std::byte>{};
+			};
+			for (uint32_t warmUp = 0; warmUp <= RenderTargetPool::DefaultKeepFrames; ++warmUp)
+			{
+				const Result<std::vector<std::byte>> steady = test.Use();
+				REQUIRE_MESSAGE(steady.has_value(), steady.error().ToString());
+			}
+			counts.clear();
+			const Result<Test::DeviceLossReport> report = Test::RunDeviceLossTest(gpu, test);
+			REQUIRE_MESSAGE(report.has_value(), report.error().ToString());
+			REQUIRE_FALSE(counts.empty());
+			CHECK(counts.front() == 0); // before the loss: the pool's buffers
+			CHECK(counts.back() == 2);  // after the recovery: created again
 		}
 
 		// One rule for a missing morph weight everywhere (Asset/MeshDeform.h's ResolveMorphWeights): an item whose mesh's

@@ -199,7 +199,11 @@ namespace Engine {
 	// cancelled run of such a project reports MakeUnevaluatedCoverageGates and its Passed ignores them. Without
 	// Testing.CoverageGates, Counters holds the script counters only and Gates is empty.
 	//
-	// Shared runner core (§11.10), present in Dist. Owns sessions and clocks; uses ScriptEngine opaque references only.
+	// Shared runner core (§11.10), present in Dist. Owns sessions and clocks; uses ScriptEngine opaque references only. M67
+	// (Docs/Decisions/0090-m67-island-frames-and-release.md decision 3A): every session it ends (Discover's and Begin's scratch
+	// sessions, each suite's and Isolation "Case" case's, each replay's, a recording's verification and input check) ends its
+	// islands' ledger first (PlaySession::ReleaseAllStreamedAssets), so each session finds a fresh process's island residency
+	// and a start island's unload releases its own assets in every case.
 	// The host adapter supplies exclusivity, disconnect handling and file output. No shell, compiler or RPC dependency.
 	// Test capture uses existing AudioEngine capture/PulledFrames, anchored when the suite takes audio time. A capture
 	// beginning in phase 4 of tick K measures only [round(K*48000/Hz), round((K+n)*48000/Hz)), half up with checked integer

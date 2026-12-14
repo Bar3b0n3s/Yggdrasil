@@ -3,6 +3,7 @@
 
 #include "Engine/Core/Assert.h"
 #include "Engine/Core/Log.h"
+#include "Engine/Core/Profiler.h"
 #include "Engine/Graphics/GraphicsDevice.h"
 #include "Engine/Renderer/GpuResourceCache.h"
 #include "Engine/Renderer/MeshLod.h"
@@ -23,8 +24,10 @@
 #include <array>
 #include <bit>
 #include <cmath>
+#include <compare>
 #include <cstddef>
 #include <cstdint>
+#include <cstring>
 #include <format>
 #include <iterator>
 #include <map>
@@ -32,6 +35,7 @@
 #include <ranges>
 #include <set>
 #include <span>
+#include <tuple>
 #include <utility>
 #include <vector>
 
@@ -68,6 +72,97 @@ namespace Engine {
 			const ShadowBox box = ComputeShadowCasterBox(bounds, world);
 			return Aabb{ .Min = box.Centre - box.HalfExtent, .Max = box.Centre + box.HalfExtent };
 		}
+
+		// M67 (Docs/Decisions/0090-m67-island-frames-and-release.md decision 3E): what orders a cell waiting for its preparation,
+		// without preparing it: its items' positions grown by their meshes' bounds at their largest scale (each mesh's mirror read
+		// once, its bounds and own CullDistance copied) and the items' largest resolved CullDistance (none: unlimited).
+		[[nodiscard]] static Detail::SceneRendererWaitingCell MeasureWaitingStaticCell(GpuResourceCache& cache, const Ref<const RenderStaticCell>& cell)
+		{
+			Detail::SceneRendererWaitingCell measured{ .Cell = cell };
+			float reach = 0.0f;
+			std::map<AssetHandle, std::pair<float, float>> meshes; // radius, own CullDistance
+			for (const MeshDrawItem& item : cell->Items)
+			{
+				if (!item.Mesh.IsValid() || !Detail::IsFiniteMatrix(item.World))
+					continue;
+				auto found = meshes.find(item.Mesh);
+				if (found == meshes.end())
+				{
+					const GpuMesh& mesh = cache.GetMesh(item.Mesh);
+					const float radius = mesh.Bounds.IsEmpty() ? 0.0f : glm::length(glm::max(glm::abs(mesh.Bounds.Min), glm::abs(mesh.Bounds.Max)));
+					found = meshes.emplace(item.Mesh, std::pair(radius, mesh.CullDistance)).first;
+				}
+				measured.Box.Extend(glm::vec3(item.World[3]));
+				const float scale = std::max({ glm::length(glm::vec3(item.World[0])), glm::length(glm::vec3(item.World[1])), glm::length(glm::vec3(item.World[2])) });
+				reach = std::max(reach, scale * found->second.first);
+				const float distance = ResolveMeshDrawDistance(item.Distance, found->second.second).CullDistance;
+				if (distance > 0.0f)
+					measured.CullDistance = std::max(measured.CullDistance, distance);
+				else
+					measured.Unlimited = true;
+			}
+			if (!measured.Box.IsEmpty())
+			{
+				measured.Box.Min -= glm::vec3(reach);
+				measured.Box.Max += glm::vec3(reach);
+			}
+			return measured;
+		}
+
+		// M67 (decision 3E): where a measured waiting cell stands in the frame budget's order for a view: 0 when the view can draw
+		// it (the view's frustum test, ClassifyStaticCell, its FarClip included, and within its largest CullDistance), 1 when a
+		// shadow-casting light reaches it (a directional light within its ShadowDistance of the camera, a point or spot light
+		// within its Range), 2 for the rest. Without a camera, only the lights.
+		[[nodiscard]] static uint32_t ClassifyWaitingStaticCell(const Detail::SceneRendererWaitingCell& cell, const CameraData* camera, std::span<const LightData> lights)
+		{
+			const Aabb& box = cell.Box;
+			if (box.IsEmpty())
+				return 2;
+			const auto distanceTo = [&box](const glm::vec3& point)
+			{
+				return glm::length(glm::max(glm::max(box.Min - point, point - box.Max), glm::vec3(0.0f)));
+			};
+			if (camera != nullptr && ClassifyStaticCell(box, *camera) != StaticCellVisibility::Outside && (cell.Unlimited || distanceTo(camera->Position) <= cell.CullDistance))
+				return 0;
+			for (const LightData& light : lights)
+			{
+				if (!light.CastShadows)
+					continue;
+				if (light.Type == RenderLightType::Directional ? camera != nullptr && distanceTo(camera->Position) <= light.ShadowDistance
+															   : distanceTo(light.Position) <= light.Range)
+					return 1;
+			}
+			return 2;
+		}
+
+		// M67 (decision 3E; the W67.3 review's finding 2): where a cell of a render's set stands: a static set's cell at its key
+		// (the set holds one cell a key), a Foliage item's at its entity and key (its layers' cells there share it). A renderer
+		// prepares a new cell object at once, outside the frame's budget, at a place its last render drew.
+		using StaticCellPlace = std::tuple<bool, UUID, int32_t, int32_t>;
+
+		[[nodiscard]] static StaticCellPlace GetStaticCellPlace(const RenderStaticCell& cell, bool foliage)
+		{
+			return { foliage, foliage && !cell.PickTable.empty() ? cell.PickTable.front() : UUID(), cell.Key.x, cell.Key.y };
+		}
+
+		// M67 (decision 3E; the W67.3 review's finding 4): how a render takes a cell of its set, worked out once per cell (and
+		// again after a call that trimmed): drawn from the renderer's current mapping, mapped from the cache's current
+		// preparation (Shared), prepared now, or left waiting for the frame's budget. Mapping is the renderer's mapping of the
+		// cell, null when it has none.
+		enum class StaticCellPlan : uint8_t
+		{
+			Draw,
+			Map,
+			Prepare,
+			Wait
+		};
+
+		struct PlannedStaticCell
+		{
+			StaticCellPlan Plan = StaticCellPlan::Prepare;
+			Detail::SceneRendererStaticCellKeys* Mapping = nullptr;
+			Ref<const Detail::SceneRendererStaticCell> Shared{};
+		};
 
 		// M46 (W46.4): whether every drawable item of `cell` lies at or beyond its CullDistance from `position` (the view's level
 		// camera's), so SelectViewMeshLod culls each by distance: the distance from `position` to the box of their level spheres'
@@ -110,6 +205,66 @@ namespace Engine {
 			});
 		}
 
+		// M67 (Docs/Decisions/0090-m67-island-frames-and-release.md decision 3C): one caster of a StaticItemMemo: its level 0 key
+		// (an index into the cell's caster keys), its submesh and that submesh's local bounds, whether it sways, and its M29
+		// signature's tail; and its key and tail at each further level (NoStaticShadowKey where its submesh has no indices).
+		struct StaticItemMemoCaster
+		{
+			uint32_t Key = 0;
+			uint32_t Submesh = 0;
+			Aabb Bounds{};
+			bool Wind = false;
+			ShadowSignatureTail Tail{};
+			std::array<uint32_t, MaxMeshLods - 1> LevelKeys{};
+			std::array<ShadowSignatureTail, MaxMeshLods - 1> LevelTails{};
+		};
+
+		// M67 (decision 3C): what the items of a cell that share their mesh, item materials, mirroring, material parameters and
+		// shadow casting (the memo's key, StaticItemMemoKey) share: whether the mesh's mirror draws, its levels' switch sizes,
+		// level 0 bounds, own CullDistance and default morphing, its submesh draws with their keys (indices into the cell's keys)
+		// and its casters, resolved once by the first such item. The rest of each item is its world matrix's work.
+		struct StaticItemMemo
+		{
+			bool Drawable = false;
+			bool MorphsByDefault = false;
+			uint32_t LodCount = 0;
+			std::array<float, MaxMeshLods - 1> LodScreenSizes{};
+			Aabb MeshBounds{};
+			float MeshCullDistance = 0.0f;
+			std::vector<Detail::SceneRendererStaticDraw> Draws{};
+			std::vector<StaticItemMemoCaster> Casters{};
+		};
+
+		// M67 (decision 3C; the W67.2 review's finding 6): a memo's key, an item's mesh, mirroring, shadow casting, materials and
+		// the bytes of its whole MeshMaterialParameters (the casters' signature tails read the parameters' flag, dissolve, noise
+		// scale and texture-coordinate offset; their bytes, so -0.0 and +0.0 keep the signatures the per-item recipe hashes).
+		// Materials views the item's own, which its cell keeps for the preparation the key lives in (no copy an item).
+		struct StaticItemMemoKey
+		{
+			AssetHandle Mesh{};
+			bool Mirrored = false;
+			bool CastShadows = true;
+			std::array<std::byte, sizeof(MeshMaterialParameters)> Parameters{};
+			std::span<const AssetHandle> Materials{};
+
+			[[nodiscard]] bool operator<(const StaticItemMemoKey& other) const
+			{
+				if (const auto order = std::tie(Mesh, Mirrored, CastShadows, Parameters) <=> std::tie(other.Mesh, other.Mirrored, other.CastShadows, other.Parameters);
+					order != 0)
+					return order < 0;
+				return std::ranges::lexicographical_compare(Materials, other.Materials);
+			}
+		};
+		// MeshMaterialParameters is fifteen floats without padding.
+		static_assert(sizeof(MeshMaterialParameters) == 15 * sizeof(float));
+
+		[[nodiscard]] static StaticItemMemoKey MakeStaticItemMemoKey(const MeshDrawItem& item, bool mirrored)
+		{
+			StaticItemMemoKey key{ .Mesh = item.Mesh, .Mirrored = mirrored, .CastShadows = item.CastShadows, .Parameters = {}, .Materials = item.Materials };
+			std::memcpy(key.Parameters.data(), &item.Parameters, sizeof(MeshMaterialParameters));
+			return key;
+		}
+
 	}
 
 	void SceneRenderer::State::PrepareFoliageCells(Detail::SceneRendererFrame& frame)
@@ -137,6 +292,7 @@ namespace Engine {
 
 	void SceneRenderer::State::PrepareStaticSet(Detail::SceneRendererFrame& frame)
 	{
+		ENGINE_PROFILE_SCOPE("SceneRenderer::PrepareStaticSet");
 		frame.StaticCells.clear();
 		frame.StaticInstances = nullptr;
 		const RenderSnapshot& snapshot = *frame.Snapshot;
@@ -157,6 +313,7 @@ namespace Engine {
 		{
 			// Nothing static: the cells and the keys go, with every GPU object they hold.
 			ClearStaticKeys();
+			WaitingStaticCells.clear();
 			CombinedStaticSet.Cells.clear();
 			return;
 		}
@@ -164,22 +321,43 @@ namespace Engine {
 		for (size_t index = 0; index < staticCells; ++index)
 			frame.StaticItems += static_cast<uint32_t>(set->Cells[index]->Items.size());
 
-		// The key tables start afresh once they hold more than twice the keys in use and the slack (cells prepared again with
-		// other keys leave theirs behind, unused), every cell prepared again with them.
-		if (StaticKeys.size() + StaticCasterKeys.size() > 2 * StaticKeysInUse + Utils::StaticKeySlack)
-			ClearStaticKeys();
-
-		// The records first, before any mirror reference is held: their acquisition may trim (RetryAfterTrim).
-		Result<std::vector<uint32_t>> firsts = Cache->AcquireStaticRecords(*set);
-		if (!firsts.has_value())
+		// M67 (decision 3E): whether this renderer holds prepared cells, read before a key-table reset empties its mapping (a
+		// reset maps the cache's preparations again and leaves the budget's rule as it was).
+		const bool holdsPrepared = !StaticCells.empty();
+		// M67 (decision 3E): a render that continues its view's history, of a renderer that holds prepared cells, while its host
+		// gave the frame a budget (GpuResourceCache::BeginStaticPreparationFrame), prepares the cells no renderer of the cache
+		// has prepared (or whose preparation a mirror's new version made stale) only while the frame's budget lasts, in the order
+		// its view needs them (ClassifyWaitingStaticCell's classes, each in set order); the others wait, counted in
+		// StaticCellsPending: a new one is neither drawn nor cast, a stale one draws as it was prepared. A new cell object at a
+		// place the renderer's last render drew (a static cell rebuilt by a move, a hide or a new material; a Foliage's cells
+		// built again by an edit) is prepared at once, outside the budget, so nothing on screen blinks out (the W67.3 review's
+		// finding 2): only places the last render did not draw wait. Every other render prepares every cell at once: a
+		// renderer's first, the first after a device loss (its state empty), every reset (a capture, a cut, a scene load or
+		// transition: no history) and every render of a cache whose host set no budget.
+		const std::optional<uint32_t> budget = Cache->GetStaticPreparationBudget();
+		const bool budgeted = budget.has_value() && HistoryFrames > 0 && holdsPrepared;
+		// The places of the cells the last render drew, sorted: its mapping's (StaticCells holds exactly those), taken when the
+		// selection first needs them, or before a key-table reset empties the mapping.
+		std::optional<std::vector<Utils::StaticCellPlace>> drawnPlaces;
+		const auto collectDrawnPlaces = [this, &drawnPlaces]()
 		{
-			frame.KeepFirstError(std::unexpected(std::move(firsts).error().WithContext(
-				std::format("while writing the {} records of the static set's {} cells and the scatter's {} instances in {} cells; none is drawn this render",
-					frame.StaticItems, frame.StaticCellCount, frame.FoliageInstances, frame.FoliageCellCount))));
-			CombinedStaticSet.Cells.clear();
-			return;
+			std::vector<Utils::StaticCellPlace> places;
+			places.reserve(StaticCells.size());
+			for (const Detail::SceneRendererStaticCellKeys& mapped : StaticCells | std::views::values)
+				places.push_back(Utils::GetStaticCellPlace(*mapped.Prepared->Cell, mapped.Foliage));
+			std::ranges::sort(places);
+			drawnPlaces = std::move(places);
+		};
+		// The key tables start afresh once they hold more than twice the keys in use and the slack (cells prepared again with
+		// other keys leave theirs behind, unused), every cell mapped again with them (M67: from the cache's preparations).
+		if (StaticKeys.size() + StaticCasterKeys.size() > 2 * StaticKeysInUse + Utils::StaticKeySlack)
+		{
+			// M67 (decision 3B; the W67.2 review's finding 1): a reset, visible in a capture.
+			ENGINE_PROFILE_SCOPE("SceneRenderer::ResetStaticKeys");
+			if (budgeted)
+				collectDrawnPlaces();
+			ClearStaticKeys();
 		}
-		frame.StaticInstances = Cache->GetStaticRecordBuffer();
 
 		// The mirrors the cells depend on, each looked up once per render: a cell prepared from another version of one (an asset
 		// reload, a placeholder replaced by its asset, a material rebuilt) is prepared again, since a reload rebuilds no cell.
@@ -208,149 +386,274 @@ namespace Engine {
 			}
 			return true;
 		};
-		for (Detail::SceneRendererStaticCell& cell : StaticCells | std::views::values)
+		// M67 (decision 3E; the W67.3 review's finding 4): each cell's plan, worked out once: the renderer's own mapping if its
+		// preparation is current, else the cache's preparation if current, else a preparation. A call that trims
+		// (RetryAfterTrim: the records' acquisition below, a mirror's upload) lets go of mirrors and of the cache's
+		// preparations, so after one the mirrors are looked up again and each cell left that is not waiting is planned again
+		// (a cell a trim made stale is prepared at once, an out-of-memory path).
+		const auto plan = [this, &isCurrent](const RenderStaticCell& cell)
+		{
+			Utils::PlannedStaticCell planned;
+			if (const auto found = StaticCells.find(&cell); found != StaticCells.end())
+			{
+				planned.Mapping = &found->second;
+				if (isCurrent(*found->second.Prepared))
+				{
+					planned.Plan = Utils::StaticCellPlan::Draw;
+					return planned;
+				}
+			}
+			if (Ref<const Detail::SceneRendererStaticCell> shared = Cache->FindPreparedStaticCell(cell); shared != nullptr && isCurrent(*shared))
+			{
+				planned.Plan = Utils::StaticCellPlan::Map;
+				planned.Shared = std::move(shared);
+			}
+			return planned;
+		};
+		uint64_t trims = Cache->GetTrimCount();
+		std::vector<Utils::PlannedStaticCell> plans;
+		plans.reserve(set->Cells.size());
+		for (const Ref<const RenderStaticCell>& cell : set->Cells)
+			plans.push_back(plan(*cell));
+		const auto planAgainAfterTrim = [this, set, &trims, &meshes, &materials, &plans, &plan](size_t from)
+		{
+			if (Cache->GetTrimCount() == trims)
+				return;
+			trims = Cache->GetTrimCount();
+			meshes.clear();
+			materials.clear();
+			for (size_t index = from; index < plans.size(); ++index)
+			{
+				if (plans[index].Plan != Utils::StaticCellPlan::Wait)
+					plans[index] = plan(*set->Cells[index]);
+			}
+		};
+		bool anyNewWaiting = false;
+		if (budgeted)
+		{
+			const CameraData* camera = frame.TextureView != nullptr ? &frame.TextureView->Camera : snapshot.HasCamera ? &snapshot.Camera
+																													  : nullptr;
+			std::vector<std::pair<uint32_t, size_t>> order; // (the cell's class, its index in the set)
+			for (size_t index = 0; index < set->Cells.size(); ++index)
+			{
+				if (plans[index].Plan != Utils::StaticCellPlan::Prepare)
+					continue;
+				const Ref<const RenderStaticCell>& cell = set->Cells[index];
+				// A new cell object at a place the last render drew: prepared at once.
+				if (plans[index].Mapping == nullptr)
+				{
+					if (!drawnPlaces.has_value())
+						collectDrawnPlaces();
+					if (std::ranges::binary_search(*drawnPlaces, Utils::GetStaticCellPlace(*cell, index >= staticCells)))
+						continue;
+				}
+				// Nothing left of the frame's budget (another renderer of the host spent it): every such cell waits, unclassified.
+				uint32_t place = 0;
+				if (*budget > 0)
+				{
+					auto measured = WaitingStaticCells.find(cell.get());
+					if (measured == WaitingStaticCells.end() || measured->second.Cell != cell)
+						measured = WaitingStaticCells.insert_or_assign(cell.get(), Utils::MeasureWaitingStaticCell(*Cache, cell)).first;
+					place = Utils::ClassifyWaitingStaticCell(measured->second, camera, snapshot.Lights);
+				}
+				order.emplace_back(place, index);
+			}
+			std::ranges::sort(order);
+			uint32_t left = *budget;
+			for (const auto& [place, index] : order)
+			{
+				if (left == 0)
+				{
+					plans[index].Plan = Utils::StaticCellPlan::Wait;
+					anyNewWaiting = anyNewWaiting || plans[index].Mapping == nullptr;
+				}
+				else
+					left -= std::min(left, static_cast<uint32_t>(set->Cells[index]->Items.size()));
+			}
+			Cache->SpendStaticPreparationBudget(*budget - left);
+			// The measured cells that no longer wait (prepared now, or gone from the set) leave the renderer's record of them.
+			if (!WaitingStaticCells.empty())
+			{
+				std::set<const RenderStaticCell*> stillWaiting;
+				for (size_t index = 0; index < set->Cells.size(); ++index)
+				{
+					if (plans[index].Plan == Utils::StaticCellPlan::Wait)
+						stillWaiting.insert(set->Cells[index].get());
+				}
+				std::erase_if(WaitingStaticCells, [&stillWaiting](const auto& entry)
+				{
+					return !stillWaiting.contains(entry.first);
+				});
+			}
+		}
+		// The records of the cells this render draws, before any mirror reference is held: their acquisition may trim
+		// (RetryAfterTrim). M67 (decision 3E, the W67.3 record): a new cell that waits for the budget takes its range when it
+		// is prepared, so a swap's record writes are spread with its preparation.
+		const auto draws = [&plans](size_t index)
+		{
+			return plans[index].Plan != Utils::StaticCellPlan::Wait || plans[index].Mapping != nullptr;
+		};
+		std::vector<uint32_t> firsts(set->Cells.size(), 0);
+		{
+			RenderStaticSet drawn;
+			const RenderStaticSet* acquired = set;
+			if (anyNewWaiting)
+			{
+				drawn.Cells.reserve(set->Cells.size());
+				for (size_t index = 0; index < set->Cells.size(); ++index)
+				{
+					if (draws(index))
+						drawn.Cells.push_back(set->Cells[index]);
+				}
+				acquired = &drawn;
+			}
+			Result<std::vector<uint32_t>> acquiredFirsts = Cache->AcquireStaticRecords(*acquired, &frame.StaticRecordsWritten);
+			if (!acquiredFirsts.has_value())
+			{
+				frame.KeepFirstError(std::unexpected(std::move(acquiredFirsts).error().WithContext(std::format("while writing the {} records of the static set's {} cells and the scatter's {} instances in {} cells; none is drawn this render", frame.StaticItems, frame.StaticCellCount, frame.FoliageInstances, frame.FoliageCellCount))));
+				CombinedStaticSet.Cells.clear();
+				return;
+			}
+			for (size_t index = 0, next = 0; index < set->Cells.size(); ++index)
+			{
+				if (acquired == set || draws(index))
+					firsts[index] = (*acquiredFirsts)[next++];
+			}
+		}
+		frame.StaticInstances = Cache->GetStaticRecordBuffer();
+
+		for (Detail::SceneRendererStaticCellKeys& cell : StaticCells | std::views::values)
 			cell.Used = false;
 		frame.StaticCells.reserve(set->Cells.size());
-		for (size_t index = 0; index < set->Cells.size(); ++index)
 		{
-			const Ref<const RenderStaticCell>& cell = set->Cells[index];
-			auto found = StaticCells.find(cell.get());
-			if (found == StaticCells.end())
-				found = StaticCells.emplace(cell.get(), PrepareStaticCell(cell)).first;
-			else if (!isCurrent(found->second))
+			ENGINE_PROFILE_SCOPE("SceneRenderer::PrepareStaticCells");
+			for (size_t index = 0; index < set->Cells.size(); ++index)
 			{
-				// Prepared again before the old preparation's keys are released, so a key both use keeps its objects.
-				Detail::SceneRendererStaticCell prepared = PrepareStaticCell(cell);
-				ReleaseStaticCellKeys(found->second);
-				found->second = std::move(prepared);
+				planAgainAfterTrim(index);
+				const Ref<const RenderStaticCell>& cell = set->Cells[index];
+				Utils::PlannedStaticCell& planned = plans[index];
+				Detail::SceneRendererStaticCellKeys* mapping = planned.Mapping;
+				if (planned.Plan == Utils::StaticCellPlan::Wait)
+				{
+					++frame.StaticCellsPending;
+					if (mapping == nullptr)
+						continue; // not drawn this render
+				}
+				else if (planned.Plan != Utils::StaticCellPlan::Draw)
+				{
+					// M67 (decision 3D): the cache's preparation when it is current (another renderer of the cache prepared it), else
+					// prepared here and left in the cache for the others; mapped before the old mapping's keys are released, so a key
+					// both use keeps its objects.
+					Ref<const Detail::SceneRendererStaticCell> prepared = std::move(planned.Shared);
+					if (planned.Plan == Utils::StaticCellPlan::Prepare)
+					{
+						prepared = Detail::PrepareStaticCell(*Cache, cell);
+						Cache->StorePreparedStaticCell(*cell, prepared);
+						frame.StaticItemsPrepared += static_cast<uint32_t>(cell->Items.size());
+					}
+					Detail::SceneRendererStaticCellKeys mapped = MapStaticCell(std::move(prepared));
+					mapped.Foliage = index >= staticCells;
+					if (mapping == nullptr)
+						mapping = &StaticCells.emplace(cell.get(), std::move(mapped)).first->second;
+					else
+					{
+						ReleaseStaticCellKeys(*mapping);
+						*mapping = std::move(mapped);
+					}
+					++frame.StaticCellsPrepared;
+				}
+				mapping->Used = true;
+				frame.StaticCells.push_back({ .Prepared = mapping->Prepared.get(),
+					.FirstRecord = firsts[index],
+					.Foliage = index >= staticCells,
+					.Keys = mapping->Keys,
+					.CasterKeys = mapping->CasterKeys });
 			}
-			found->second.Used = true;
-			frame.StaticCells.push_back({ .Prepared = &found->second, .FirstRecord = (*firsts)[index], .Foliage = index >= staticCells });
 		}
-		for (auto entry = StaticCells.begin(); entry != StaticCells.end();)
 		{
-			if (entry->second.Used)
+			ENGINE_PROFILE_SCOPE("SceneRenderer::ReleaseStaticCells");
+			for (auto entry = StaticCells.begin(); entry != StaticCells.end();)
 			{
-				++entry;
-				continue;
+				if (entry->second.Used)
+				{
+					++entry;
+					continue;
+				}
+				ReleaseStaticCellKeys(entry->second);
+				entry = StaticCells.erase(entry);
 			}
-			ReleaseStaticCellKeys(entry->second);
-			entry = StaticCells.erase(entry);
 		}
 		if (StaticBuckets.size() < StaticKeys.size())
 			StaticBuckets.resize(StaticKeys.size());
 		CombinedStaticSet.Cells.clear();
 	}
 
-	Detail::SceneRendererStaticCell SceneRenderer::State::PrepareStaticCell(const Ref<const RenderStaticCell>& cell)
+	Ref<const Detail::SceneRendererStaticCell> Detail::PrepareStaticCell(GpuResourceCache& cache, const Ref<const RenderStaticCell>& cell)
 	{
-		Detail::SceneRendererStaticCell prepared;
-		prepared.Cell = cell;
+		const Ref<SceneRendererStaticCell> prepared = CreateRef<SceneRendererStaticCell>();
+		prepared->Cell = cell;
 		std::set<AssetHandle> meshesSeen;
 		std::set<AssetHandle> materialsSeen;
+		// The cell's keys, each once, in the order its items first use them; a key used again takes the latest contents, as a
+		// renderer's table does.
+		std::map<RenderStaticDrawKey, uint32_t> keyIndex;
+		std::map<RenderStaticDrawKey, uint32_t> casterKeyIndex;
+		const auto internKey = [&prepared, &keyIndex](const SceneRendererStaticKey& key)
+		{
+			const auto [found, inserted] = keyIndex.try_emplace(key.Key, static_cast<uint32_t>(prepared->Keys.size()));
+			if (inserted)
+				prepared->Keys.push_back(key);
+			else
+				prepared->Keys[found->second] = key;
+			return found->second;
+		};
+		const auto internCasterKey = [&prepared, &casterKeyIndex](const StaticShadowKey& key)
+		{
+			const auto [found, inserted] = casterKeyIndex.try_emplace(key.Key, static_cast<uint32_t>(prepared->CasterKeys.size()));
+			if (inserted)
+				prepared->CasterKeys.push_back(key);
+			else
+				prepared->CasterKeys[found->second] = key;
+			return found->second;
+		};
+		// M67 (decision 3C): the memo of the cell's items, one entry per distinct mesh, item materials, mirroring, parameters and
+		// shadow casting (a foliage cell holds one layer: one entry), in first-use order, found through its key.
+		std::vector<Utils::StaticItemMemo> memos;
+		std::map<Utils::StaticItemMemoKey, size_t> memoIndex;
 		std::vector<StaticCasterDraw> casterDraws;
-		// A key interned holds the current mirrors' objects, which every cell of the key then shares, and counts one more use.
-		const auto internKey = [this](const Detail::SceneRendererStaticKey& key)
+		const auto makeMemo = [&cache, &prepared, &meshesSeen, &materialsSeen, &internKey, &internCasterKey, &casterDraws](const MeshDrawItem& item,
+								  bool mirrored, Utils::StaticItemMemo& memo)
 		{
-			const auto [found, inserted] = StaticKeyIndex.try_emplace(key.Key, static_cast<uint32_t>(StaticKeys.size()));
-			if (inserted)
-			{
-				StaticKeys.push_back(key);
-				StaticKeyUses.push_back(0);
-			}
-			else
-				StaticKeys[found->second] = key;
-			if (StaticKeyUses[found->second]++ == 0)
-				++StaticKeysInUse;
-			return found->second;
-		};
-		const auto internCasterKey = [this](const StaticShadowKey& key)
-		{
-			const auto [found, inserted] = StaticCasterKeyIndex.try_emplace(key.Key, static_cast<uint32_t>(StaticCasterKeys.size()));
-			if (inserted)
-			{
-				StaticCasterKeys.push_back(key);
-				StaticCasterKeyUses.push_back(0);
-			}
-			else
-				StaticCasterKeys[found->second] = key;
-			if (StaticCasterKeyUses[found->second]++ == 0)
-				++StaticKeysInUse;
-			return found->second;
-		};
-		Aabb box;
-		Aabb casterBox;
-		for (uint32_t itemIndex = 0; itemIndex < cell->Items.size(); ++itemIndex)
-		{
-			const MeshDrawItem& item = cell->Items[itemIndex];
-			prepared.Entities.emplace_back(item.Entity, itemIndex);
-			Detail::SceneRendererStaticItem entry{ .World = item.World, .FirstDraw = static_cast<uint32_t>(prepared.Draws.size()) };
-			if (!Detail::IsFiniteMatrix(item.World))
-			{
-				entry.Finite = false;
-				if (!prepared.NonFinite.has_value())
-					prepared.NonFinite = item.Entity;
-				prepared.Items.push_back(entry);
-				continue;
-			}
-			if (!item.Mesh.IsValid())
-			{
-				prepared.Items.push_back(entry); // a null handle draws nothing, as a dynamic item's
-				continue;
-			}
 			// The mirror is valid until the next upload (resolving materials uploads textures): what is needed is copied now.
-			const GpuMesh& mirror = Cache->GetMesh(item.Mesh);
+			const GpuMesh& mirror = cache.GetMesh(item.Mesh);
 			if (meshesSeen.insert(item.Mesh).second)
-				prepared.Meshes.push_back({ .Handle = item.Mesh, .Version = mirror.Version, .Vertices = mirror.VertexBuffer });
+				prepared->Meshes.push_back({ .Handle = item.Mesh, .Version = mirror.Version, .Vertices = mirror.VertexBuffer });
 			if (mirror.VertexBuffer == nullptr || mirror.AttributeBuffer == nullptr || mirror.IndexBuffer == nullptr || mirror.WindBuffer == nullptr)
-			{
-				prepared.Items.push_back(entry); // not even the placeholder could be created (reported by the cache)
-				continue;
-			}
+				return; // not even the placeholder could be created (reported by the cache)
 			const nvrhi::BufferHandle vertices = mirror.VertexBuffer;
 			const nvrhi::BufferHandle attributes = mirror.AttributeBuffer;
 			const nvrhi::BufferHandle indices = mirror.IndexBuffer;
 			const nvrhi::BufferHandle wind = mirror.WindBuffer;
 			const std::vector<GpuSubmesh> submeshes = mirror.Submeshes;
 			const std::vector<AssetHandle> defaults = mirror.DefaultMaterials;
-			// M46 (W46.4): what chooses the item's levels in a view, and its level sphere's centre for the cell's distance cull.
-			entry.Drawable = true;
-			entry.LodCount = static_cast<uint32_t>(std::min<size_t>(mirror.LodScreenSizes.size(), entry.LodScreenSizes.size()));
-			std::copy_n(mirror.LodScreenSizes.begin(), entry.LodCount, entry.LodScreenSizes.begin());
-			entry.MeshBounds = mirror.Bounds;
-			// M49 (decision 3D): the item's distance resolved against its mesh's own, so the cell's distance cull, the views'
-			// levels and the casters' read the same distance; a reimport changes the mirror's version, which prepares the cell
-			// again.
-			entry.Distance = ResolveMeshDrawDistance(item.Distance, mirror.CullDistance);
-			++prepared.DrawableItems;
-			prepared.Centres.Extend(ComputeMeshLodSphere(entry.MeshBounds, item.World).Center);
-			if (entry.Distance.CullDistance > 0.0f)
-			{
-				++prepared.DistanceItems;
-				prepared.MaxCullDistance = std::max(prepared.MaxCullDistance, entry.Distance.CullDistance);
-			}
-			else
-				prepared.MaxCullDistance = std::numeric_limits<float>::infinity();
-			// Decision 1's limit (the W43.2 record): the static path does not deform, and whether an item morphs depends on its
-			// mesh, which extraction never reads, so an item of a mesh that morphs by its default weights draws undeformed.
-			if (Utils::MorphsByDefault(mirror) && StaticMorphLogged.insert(item.Entity).second)
-			{
-				ENGINE_CORE_WARN("Entity {} is static scenery, but its mesh {} morphs by its default morph weights, which the static path does not apply: it "
-								 "draws undeformed; give the entity Static {{Scope: NotStatic}} so it draws deformed (logged once per entity)",
-					item.Entity, item.Mesh);
-			}
-			const bool mirrored = glm::determinant(glm::mat3(item.World)) < 0.0f;
+			// M46 (W46.4): what chooses an item's levels in a view, and its level sphere for the cell's distance cull.
+			memo.Drawable = true;
+			memo.LodCount = static_cast<uint32_t>(std::min<size_t>(mirror.LodScreenSizes.size(), memo.LodScreenSizes.size()));
+			std::copy_n(mirror.LodScreenSizes.begin(), memo.LodCount, memo.LodScreenSizes.begin());
+			memo.MeshBounds = mirror.Bounds;
+			memo.MeshCullDistance = mirror.CullDistance;
+			memo.MorphsByDefault = Utils::MorphsByDefault(mirror);
 			for (uint32_t submeshIndex = 0; submeshIndex < submeshes.size(); ++submeshIndex)
 			{
 				const GpuSubmesh& submesh = submeshes[submeshIndex];
 				if (submesh.IndexCount == 0)
 					continue;
-				const AssetHandle materialHandle = Detail::SelectSubmeshMaterial(item, defaults, submesh.MaterialSlot);
-				const GpuMaterial& material = Cache->GetMaterial(materialHandle);
+				const AssetHandle materialHandle = SelectSubmeshMaterial(item, defaults, submesh.MaterialSlot);
+				const GpuMaterial& material = cache.GetMaterial(materialHandle);
 				if (materialsSeen.insert(materialHandle).second)
 				{
-					prepared.Materials.push_back(materialHandle);
-					prepared.MaterialGenerations.push_back({ .Handle = materialHandle, .Version = material.Generation });
+					prepared->Materials.push_back(materialHandle);
+					prepared->MaterialGenerations.push_back({ .Handle = materialHandle, .Version = material.Generation });
 				}
 				// PrepareViewDraws' variants: M31's Mask variants for a dissolving or fading Opaque material, the cull mode of the
 				// world matrix's mirroring and the material's sides. M46 (W46.4): one key per level (its index range) and per
@@ -358,9 +661,9 @@ namespace Engine {
 				const Utils::MeshCullMode cullMode = Utils::SelectCullMode(mirrored, material.DoubleSided);
 				const bool windy = material.Wind.Enabled;
 				const uint32_t windResponse = windy ? PackWindResponse(material.Wind) : 0U;
-				Detail::SceneRendererStaticDraw draw{ .Levels = 1 + entry.LodCount, .Submesh = submeshIndex, .Bounds = submesh.Bounds };
-				draw.Keys.fill(Detail::NoStaticDrawKey);
-				draw.FadeKeys.fill(Detail::NoStaticDrawKey);
+				SceneRendererStaticDraw draw{ .Levels = 1 + memo.LodCount, .Submesh = submeshIndex, .Bounds = submesh.Bounds };
+				draw.Keys.fill(NoStaticDrawKey);
+				draw.FadeKeys.fill(NoStaticDrawKey);
 				for (uint32_t level = 0; level < draw.Levels; ++level)
 				{
 					const uint32_t indexOffset = level == 0 ? submesh.IndexOffset : submesh.Lods[level - 1].IndexOffset;
@@ -371,7 +674,7 @@ namespace Engine {
 					{
 						const AlphaMode mode = SelectMeshAlphaMode(material.AlphaMode, item.Parameters, false, fading ? 1.0f : 0.0f);
 						const bool blend = mode == AlphaMode::Blend;
-						const Detail::SceneRendererStaticKey key{
+						const SceneRendererStaticKey key{
 							.Key = { .Pipeline = Utils::GetForwardVariant(mode, cullMode), .Material = materialHandle, .Mesh = item.Mesh, .Submesh = submeshIndex, .Lod = level },
 							.VertexBuffer = vertices,
 							.AttributeBuffer = attributes,
@@ -387,28 +690,20 @@ namespace Engine {
 						(fading ? draw.FadeKeys : draw.Keys)[level] = internKey(key);
 					}
 				}
-				prepared.Draws.push_back(draw);
-				++prepared.SubmeshCount;
-				if (submesh.Bounds.IsEmpty())
-					prepared.Unbounded = true;
-				else
-					box.Extend(Utils::GetStaticWorldBox(submesh.Bounds, item.World));
+				memo.Draws.push_back(draw);
 			}
-			entry.DrawCount = static_cast<uint32_t>(prepared.Draws.size()) - entry.FirstDraw;
-			prepared.Items.push_back(entry);
 
-			// The item's shadow casters, by PrepareCasters' rule (their keys and M29 signatures fixed for the cell's version). M46
+			// The shadow casters, by PrepareCasters' rule (their keys and M29 signatures' tails fixed for the cell's version). M46
 			// (W46.4): level 0's draws make the casters, each further level's draws give their submesh's caster its key and
 			// signature there; a face chooses the level (ShadowPass::PrepareStaticFaces).
-			const size_t firstCaster = prepared.Casters.size();
-			for (uint32_t level = 0; level <= entry.LodCount; ++level)
+			for (uint32_t level = 0; level <= memo.LodCount; ++level)
 			{
 				casterDraws.clear();
-				ShadowPass::AppendStaticItemCasters(*Cache, item, level, casterDraws);
+				ShadowPass::AppendStaticItemCasters(cache, item, level, casterDraws);
 				for (const StaticCasterDraw& caster : casterDraws)
 				{
 					const ShadowCasterDraw& draw = caster.Draw;
-					const StaticShadowKey key{ .Key = caster.Key,
+					const uint32_t key = internCasterKey(StaticShadowKey{ .Key = caster.Key,
 						.Vertices = draw.Vertices,
 						.Attributes = draw.Attributes,
 						.Indices = draw.Indices,
@@ -420,77 +715,192 @@ namespace Engine {
 						.BaseColorMap = draw.BaseColorMap,
 						.Wind = draw.Wind,
 						.WindCaster = caster.Wind,
-						.WindResponse = caster.WindResponse };
+						.WindResponse = caster.WindResponse });
 					if (level != 0)
 					{
 						// The submesh's caster from level 0: a submesh casts at every level or none (its material decides), and has
 						// a level-0 caster wherever it has indices there.
-						const auto owner = std::find_if(prepared.Casters.begin() + static_cast<std::ptrdiff_t>(firstCaster), prepared.Casters.end(),
-							[this, &caster](const StaticShadowCaster& candidate)
+						const auto owner = std::ranges::find_if(memo.Casters, [&caster](const Utils::StaticItemMemoCaster& candidate)
 						{
-							return StaticCasterKeys[candidate.Key].Key.Submesh == caster.Key.Submesh;
+							return candidate.Submesh == caster.Key.Submesh;
 						});
-						ENGINE_CORE_ASSERT(owner != prepared.Casters.end(), "a static caster's further level must have its level 0");
-						if (owner != prepared.Casters.end())
-							owner->Levels[level - 1] = { .Key = internCasterKey(key), .Signature = draw.Signature };
+						ENGINE_CORE_ASSERT(owner != memo.Casters.end(), "a static caster's further level must have its level 0");
+						if (owner != memo.Casters.end())
+						{
+							owner->LevelKeys[level - 1] = key;
+							owner->LevelTails[level - 1] = caster.SignatureTail;
+						}
 						continue;
 					}
-					const ShadowBox casterShadowBox = ComputeShadowCasterBox(draw.Bounds, draw.World);
-					StaticShadowCaster made{ .Key = internCasterKey(key),
-						.Item = itemIndex,
-						.Bounds = draw.Bounds,
-						.World = draw.World,
-						.Box = casterShadowBox,
-						.Signature = draw.Signature,
-						.LodScreenSizes = entry.LodScreenSizes,
-						.LodCount = entry.LodCount,
-						.MeshBounds = entry.MeshBounds,
-						.Distance = entry.Distance,
-						.Wind = caster.Wind };
-					prepared.Casters.push_back(made);
-					if (draw.Bounds.IsEmpty())
-						prepared.CastersUnbounded = true;
-					else
-						casterBox.Extend(Aabb{ .Min = casterShadowBox.Centre - casterShadowBox.HalfExtent, .Max = casterShadowBox.Centre + casterShadowBox.HalfExtent });
+					Utils::StaticItemMemoCaster& made = memo.Casters.emplace_back();
+					made.Key = key;
+					made.Submesh = caster.Key.Submesh;
+					made.Bounds = draw.Bounds;
+					made.Wind = caster.Wind;
+					made.Tail = caster.SignatureTail;
+					made.LevelKeys.fill(NoStaticShadowKey);
 				}
 			}
+		};
+
+		Aabb box;
+		Aabb casterBox;
+		for (uint32_t itemIndex = 0; itemIndex < cell->Items.size(); ++itemIndex)
+		{
+			const MeshDrawItem& item = cell->Items[itemIndex];
+			prepared->Entities.emplace_back(item.Entity, itemIndex);
+			SceneRendererStaticItem entry{ .World = item.World, .FirstDraw = static_cast<uint32_t>(prepared->Draws.size()) };
+			if (!IsFiniteMatrix(item.World))
+			{
+				entry.Finite = false;
+				if (!prepared->NonFinite.has_value())
+					prepared->NonFinite = item.Entity;
+				prepared->Items.push_back(entry);
+				continue;
+			}
+			if (!item.Mesh.IsValid())
+			{
+				prepared->Items.push_back(entry); // a null handle draws nothing, as a dynamic item's
+				continue;
+			}
+			const bool mirrored = glm::determinant(glm::mat3(item.World)) < 0.0f;
+			const auto [found, first] = memoIndex.try_emplace(Utils::MakeStaticItemMemoKey(item, mirrored), memos.size());
+			if (first)
+				makeMemo(item, mirrored, memos.emplace_back());
+			const Utils::StaticItemMemo* memo = &memos[found->second];
+			if (!memo->Drawable)
+			{
+				prepared->Items.push_back(entry);
+				continue;
+			}
+			// M46 (W46.4) and M49 (decision 3D): the item's levels and its distance resolved against its mesh's own, so the cell's
+			// distance cull, the views' levels and the casters' read the same distance; a reimport changes the mirror's version,
+			// which prepares the cell again.
+			entry.Drawable = true;
+			entry.LodCount = memo->LodCount;
+			entry.LodScreenSizes = memo->LodScreenSizes;
+			entry.MeshBounds = memo->MeshBounds;
+			entry.Distance = ResolveMeshDrawDistance(item.Distance, memo->MeshCullDistance);
+			++prepared->DrawableItems;
+			prepared->Centres.Extend(ComputeMeshLodSphere(entry.MeshBounds, item.World).Center);
+			if (entry.Distance.CullDistance > 0.0f)
+			{
+				++prepared->DistanceItems;
+				prepared->MaxCullDistance = std::max(prepared->MaxCullDistance, entry.Distance.CullDistance);
+			}
+			else
+				prepared->MaxCullDistance = std::numeric_limits<float>::infinity();
+			// Decision 1's limit (the W43.2 record): the static path does not deform, and whether an item morphs depends on its
+			// mesh, which extraction never reads, so an item of a mesh that morphs by its default weights draws undeformed.
+			if (memo->MorphsByDefault)
+				prepared->DefaultMorphs.emplace_back(item.Entity, item.Mesh);
+			for (const SceneRendererStaticDraw& draw : memo->Draws)
+			{
+				prepared->Draws.push_back(draw);
+				++prepared->SubmeshCount;
+				if (draw.Bounds.IsEmpty())
+					prepared->Unbounded = true;
+				else
+					box.Extend(Utils::GetStaticWorldBox(draw.Bounds, item.World));
+			}
+			entry.DrawCount = static_cast<uint32_t>(memo->Draws.size());
+			prepared->Items.push_back(entry);
+
+			// The item's shadow casters: the memo's at its world matrix, their signatures finished with it.
+			for (const Utils::StaticItemMemoCaster& caster : memo->Casters)
+			{
+				const ShadowBox casterShadowBox = ComputeShadowCasterBox(caster.Bounds, item.World);
+				StaticShadowCaster made{ .Key = caster.Key,
+					.Item = itemIndex,
+					.Bounds = caster.Bounds,
+					.World = item.World,
+					.Box = casterShadowBox,
+					.Signature = ShadowPass::FinishStaticCasterSignature(item.World, caster.Tail),
+					.LodScreenSizes = entry.LodScreenSizes,
+					.LodCount = entry.LodCount,
+					.MeshBounds = entry.MeshBounds,
+					.Distance = entry.Distance,
+					.Wind = caster.Wind };
+				for (uint32_t level = 1; level <= entry.LodCount; ++level)
+				{
+					if (caster.LevelKeys[level - 1] != NoStaticShadowKey)
+						made.Levels[level - 1] = { .Key = caster.LevelKeys[level - 1], .Signature = ShadowPass::FinishStaticCasterSignature(item.World, caster.LevelTails[level - 1]) };
+				}
+				prepared->Casters.push_back(made);
+				if (caster.Bounds.IsEmpty())
+					prepared->CastersUnbounded = true;
+				else
+					casterBox.Extend(Aabb{ .Min = casterShadowBox.Centre - casterShadowBox.HalfExtent, .Max = casterShadowBox.Centre + casterShadowBox.HalfExtent });
+			}
 		}
-		prepared.Box = box;
-		prepared.CasterBox = casterBox;
-		std::ranges::sort(prepared.Entities);
+		prepared->Box = box;
+		prepared->CasterBox = casterBox;
+		std::ranges::sort(prepared->Entities);
 		return prepared;
 	}
 
-	void SceneRenderer::State::ReleaseStaticCellKeys(const Detail::SceneRendererStaticCell& cell)
+	Detail::SceneRendererStaticCellKeys SceneRenderer::State::MapStaticCell(Ref<const Detail::SceneRendererStaticCell> prepared)
 	{
-		const auto release = [this](uint32_t key)
+		// A key interned holds the current mirrors' objects, which every cell of the key then shares, and counts one more use.
+		Detail::SceneRendererStaticCellKeys mapped;
+		mapped.Keys.reserve(prepared->Keys.size());
+		for (const Detail::SceneRendererStaticKey& key : prepared->Keys)
 		{
-			if (key == Detail::NoStaticDrawKey || --StaticKeyUses[key] != 0)
-				return;
-			--StaticKeysInUse;
-			StaticKeys[key] = { .Key = StaticKeys[key].Key };
-		};
-		const auto releaseCaster = [this](uint32_t key)
-		{
-			if (key == NoStaticShadowKey || --StaticCasterKeyUses[key] != 0)
-				return;
-			--StaticKeysInUse;
-			StaticCasterKeys[key] = { .Key = StaticCasterKeys[key].Key };
-		};
-		for (const Detail::SceneRendererStaticDraw& draw : cell.Draws)
-		{
-			// M46 (W46.4): every level's keys, unfaded and fading.
-			for (uint32_t level = 0; level < draw.Levels; ++level)
+			const auto [found, inserted] = StaticKeyIndex.try_emplace(key.Key, static_cast<uint32_t>(StaticKeys.size()));
+			if (inserted)
 			{
-				release(draw.Keys[level]);
-				release(draw.FadeKeys[level]);
+				StaticKeys.push_back(key);
+				StaticKeyUses.push_back(0);
+			}
+			else
+				StaticKeys[found->second] = key;
+			if (StaticKeyUses[found->second]++ == 0)
+				++StaticKeysInUse;
+			mapped.Keys.push_back(found->second);
+		}
+		mapped.CasterKeys.reserve(prepared->CasterKeys.size());
+		for (const StaticShadowKey& key : prepared->CasterKeys)
+		{
+			const auto [found, inserted] = StaticCasterKeyIndex.try_emplace(key.Key, static_cast<uint32_t>(StaticCasterKeys.size()));
+			if (inserted)
+			{
+				StaticCasterKeys.push_back(key);
+				StaticCasterKeyUses.push_back(0);
+			}
+			else
+				StaticCasterKeys[found->second] = key;
+			if (StaticCasterKeyUses[found->second]++ == 0)
+				++StaticKeysInUse;
+			mapped.CasterKeys.push_back(found->second);
+		}
+		for (const auto& [entity, mesh] : prepared->DefaultMorphs)
+		{
+			if (StaticMorphLogged.insert(entity).second)
+			{
+				ENGINE_CORE_WARN("Entity {} is static scenery, but its mesh {} morphs by its default morph weights, which the static path does not apply: it "
+								 "draws undeformed; give the entity Static {{Scope: NotStatic}} so it draws deformed (logged once per entity)",
+					entity, mesh);
 			}
 		}
-		for (const StaticShadowCaster& caster : cell.Casters)
+		mapped.Prepared = std::move(prepared);
+		return mapped;
+	}
+
+	void SceneRenderer::State::ReleaseStaticCellKeys(const Detail::SceneRendererStaticCellKeys& cell)
+	{
+		for (const uint32_t key : cell.Keys)
 		{
-			releaseCaster(caster.Key);
-			for (const StaticShadowLevel& level : caster.Levels)
-				releaseCaster(level.Key);
+			if (--StaticKeyUses[key] != 0)
+				continue;
+			--StaticKeysInUse;
+			StaticKeys[key] = { .Key = StaticKeys[key].Key };
+		}
+		for (const uint32_t key : cell.CasterKeys)
+		{
+			if (--StaticCasterKeyUses[key] != 0)
+				continue;
+			--StaticKeysInUse;
+			StaticCasterKeys[key] = { .Key = StaticCasterKeys[key].Key };
 		}
 	}
 
@@ -661,7 +1071,7 @@ namespace Engine {
 					{
 						if (main)
 							++Stats.CulledSubmeshes;
-						keep(StaticKeys[draw.Keys[0]].Key.Material);
+						keep(cell.Keys[draw.Keys[0]].Key.Material);
 						continue;
 					}
 					// M46 (decision 3E): one draw per level the view draws, its key that level's (the fading one while it fades),
@@ -669,9 +1079,10 @@ namespace Engine {
 					for (uint32_t lodIndex = 0; lodIndex < lods.DrawCount; ++lodIndex)
 					{
 						const MeshLodDraw& lod = lods.Draws[lodIndex];
-						const uint32_t key = lod.Fade != 0.0f ? draw.FadeKeys[lod.Level] : draw.Keys[lod.Level];
-						if (key == Detail::NoStaticDrawKey)
+						const uint32_t cellKey = lod.Fade != 0.0f ? draw.FadeKeys[lod.Level] : draw.Keys[lod.Level];
+						if (cellKey == Detail::NoStaticDrawKey)
 							continue;
+						const uint32_t key = reference.Keys[cellKey]; // M67: the renderer's key
 						nvrhi::IBindingSet* set = resolveKey(key);
 						if (set == nullptr)
 							break; // its GPU objects are missing (reported); every level shares the material
@@ -761,7 +1172,8 @@ namespace Engine {
 				if (casters.empty())
 					continue;
 			}
-			frame.StaticShadowCells.push_back({ .Box = cell.CasterBox, .Unbounded = cell.CastersUnbounded, .FirstRecord = reference.FirstRecord, .Casters = casters });
+			frame.StaticShadowCells.push_back(
+				{ .Box = cell.CasterBox, .Unbounded = cell.CastersUnbounded, .FirstRecord = reference.FirstRecord, .Casters = casters, .Keys = reference.CasterKeys });
 		}
 		if (frame.StaticShadowCells.empty())
 			return;

@@ -18,6 +18,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <functional>
+#include <optional>
 #include <span>
 #include <vector>
 
@@ -36,6 +37,13 @@ namespace Engine {
 	struct FoliageItem;
 	struct RenderStaticCell;
 	struct RenderStaticSet;
+
+	namespace Detail {
+
+		// M67: a static cell's renderer-independent preparation (Renderer/SceneRendererStaticCell.h).
+		struct SceneRendererStaticCell;
+
+	}
 
 	// One submesh of a GPU mesh (MeshSubmesh without the CPU data). M46 (Docs/Decisions/0064-m46-mesh-lods-draw-distance-and-wind.md
 	// decisions 3E and 3L): Lods holds its range of each further level (MeshData::Lods[k].Submeshes[submesh]) into the one
@@ -271,11 +279,24 @@ namespace Engine {
 		size_t PrefetchQueued = 0;
 		uint64_t PrefetchUploadedBytes = 0;
 		size_t LateUploads = 0;
+		// M67 (Docs/Decisions/0090-m67-island-frames-and-release.md decisions 3B and 3D; ADR 0088's ledger: after LateUploads):
+		// the live shared prepared static cells (the renderer-independent preparation the renderers of this cache share), and
+		// the static record buffer's growths since construction (a larger buffer replacing one that held records; its first
+		// creation, and its creation again after a TrimUnused, Clear or device loss, are none).
+		size_t SharedStaticCellCount = 0;
+		size_t StaticRecordGrowths = 0;
 	};
 
 	// M65 (Docs/Decisions/0087-m65-island-streaming.md decision 3F, decision 4.4's constant): the bytes
 	// GpuResourceCache::UploadPrefetched uploads at most in a frame past its first mirror, 8 MiB.
 	inline constexpr uint64_t MaxStreamingUploadBytesPerFrame = 8ULL * 1024 * 1024;
+
+	// M67 (Docs/Decisions/0090-m67-island-frames-and-release.md decision 3E and its W67.3 record; ADR 0088's ledger): the
+	// static items a host's renderers prepare at most in a frame between them (GpuResourceCache::BeginStaticPreparationFrame;
+	// the last cell a render takes while some of the budget is left may pass it, and a new cell at a place a renderer's last
+	// render drew is prepared at once, outside it). In Perf's swap world in a rendering Release editor on the gate machine,
+	// about 4.5 ms of preparation in the preparing view and 5.6 to 6.0 ms across a frame's views.
+	inline constexpr uint32_t MaxStaticItemsPreparedPerFrame = 2048;
 
 	// Owns every asset GPU mirror (§8.14 item 1), keyed by (handle, version): a hot reload bumps the asset's version, the
 	// next Get uploads the new version and the old mirror is released by CollectStale (NVRHI defers the destruction until the
@@ -388,19 +409,35 @@ namespace Engine {
 		// AcquireStaticRecords gives `set`'s cells their ranges (new ones written through one command list executed at once,
 		// as the mirrors' uploads are) and returns each cell's first record, in the set's order; a range kept from an earlier
 		// call stays where it is. The buffer grows geometrically (at least StaticRecordMinimumCapacity records), a grown one
-		// rewritten whole with every range at its place, and never shrinks but through TrimUnused, Clear and
-		// ReleaseGpuObjects, which drop it with every range (the next call writes the ranges it needs again; a renderer that
-		// recorded with the old buffer holds it until its command list completes). The creation and the writes go through
-		// RetryAfterTrim (Graphics/GpuOutOfMemory.h), whose trim is this cache's TrimUnused among others: called by a render's
-		// Prepare stage, before it holds a mirror reference. Errors: OutOfMemory after the trim and retry (Gpu on a lost
-		// device), with every range as it was; InvalidArgument when the set holds more records than a static pick id can
-		// number (2^31).
-		[[nodiscard]] Result<std::vector<uint32_t>> AcquireStaticRecords(const RenderStaticSet& set);
+		// taking every held range's records at its place from the old one (M67, decision 3G: a GPU copy of each run of
+		// adjacent held ranges, never a free place below the mark, which a new range may take, recorded before the new ranges'
+		// writes; a growth, StaticRecordGrowths, zoned GpuResourceCache::GrowStaticRecords), and never shrinks but
+		// through TrimUnused, Clear and ReleaseGpuObjects, which drop it with every range (the next call writes the ranges it
+		// needs again; a renderer that recorded with the old buffer holds it until its command list completes). The creation
+		// and the writes go through RetryAfterTrim (Graphics/GpuOutOfMemory.h), whose trim is this cache's TrimUnused among
+		// others: called by a render's Prepare stage, before it holds a mirror reference. Errors: OutOfMemory after the trim
+		// and retry (Gpu on a lost device), with every range as it was; InvalidArgument when the set holds more records than a
+		// static pick id can number (2^31). M67 (Docs/Decisions/0090-m67-island-frames-and-release.md decision 3B): with
+		// `written`, the records the call wrote from the CPU (the new ranges'; a growth copies the held ones on the GPU; 0 for
+		// a steady set or a failure).
+		[[nodiscard]] Result<std::vector<uint32_t>> AcquireStaticRecords(const RenderStaticSet& set, uint32_t* written = nullptr);
 		// M43: the static record buffer AcquireStaticRecords' last success left, null before it and after a TrimUnused, Clear
 		// or ReleaseGpuObjects.
 		[[nodiscard]] nvrhi::IBuffer* GetStaticRecordBuffer() const;
 		// M43: the smallest capacity, in records, of the static record buffer (256 records, 52 KiB).
 		static constexpr uint32_t StaticRecordMinimumCapacity = 256;
+		// M67 (Docs/Decisions/0090-m67-island-frames-and-release.md decision 3D; §8.14's third place): the static cells'
+		// renderer-independent preparations (SceneRenderer's: each item's draws and casters with their keys' contents, which
+		// hold the mirrors' GPU objects), shared by every renderer of the cache, so a texture view's child, an editor's other
+		// views and the captures map what another renderer prepared instead of preparing it again. One per cell that holds a
+		// record range, kept with the range: FindPreparedStaticCell gives the one StorePreparedStaticCell left for `cell` (null
+		// without), which the renderer checks against the current mirrors and prepares again when one moved (a hot reload);
+		// StorePreparedStaticCell keeps `prepared` for `cell` while the cell holds its range, nothing for a cell without one.
+		// They go with their ranges: by CollectStale when no AcquireStaticRecords used the cell since the previous one, and
+		// with every range by TrimUnused, Clear and ReleaseGpuObjects (a device loss); a renderer holds those it draws until it
+		// lets go of their cells. Main thread.
+		[[nodiscard]] Ref<const Detail::SceneRendererStaticCell> FindPreparedStaticCell(const RenderStaticCell& cell) const;
+		void StorePreparedStaticCell(const RenderStaticCell& cell, Ref<const Detail::SceneRendererStaticCell> prepared);
 
 		// M59 (Docs/Decisions/0080-m59-decals-and-trails.md decision 3F; §8.14's third place): the layer of the decal texture
 		// arrays that holds material `material` (GetMaterial's mirror, the Default material for a null handle), shared by every
@@ -473,6 +510,24 @@ namespace Engine {
 		// and the presentation textures. The hosts call it after PlaySession::ReleaseStreamedAssets at their safe point, after
 		// the frame's renders executed. Returns the mirrors released. Main thread.
 		size_t CollectReleased();
+		// M67 (Docs/Decisions/0090-m67-island-frames-and-release.md decision 3E): the frame's static preparation budget, one for
+		// the renderers of this cache. A host sets it to `items` once a frame before its renders (beside UploadPrefetched). A
+		// renderer's budgeted render (SceneRenderer.h: one that continues its view's history and holds prepared cells) prepares
+		// the static cells no renderer of the cache has prepared, in the order its view needs them, while the budget is above 0,
+		// each spending its items (SpendStaticPreparationBudget), so the frame's last such cell may take more than was left and
+		// a frame prepares at least one; the others wait for a later frame, but for a new cell at a place the renderer's last
+		// render drew, which it prepares at once, outside the budget (the W67.3 review's finding 2). Before the first call a
+		// cache has no budget (GetStaticPreparationBudget is empty): its renderers prepare every cell at once, as every reset
+		// render does (tests and tools that drive a renderer without a host). Main thread.
+		void BeginStaticPreparationFrame(uint32_t items = MaxStaticItemsPreparedPerFrame);
+		// M67 (decision 3E): the items the frame's static preparation budget has left; empty before BeginStaticPreparationFrame.
+		[[nodiscard]] std::optional<uint32_t> GetStaticPreparationBudget() const;
+		// M67 (decision 3E): spends `items` of the frame's budget, at most what it has left; nothing without a budget.
+		void SpendStaticPreparationBudget(uint32_t items);
+		// M67 (decision 3E; the W67.3 review's finding 4): the TrimUnused calls since the cache was made, so a renderer can tell
+		// whether a call that may trim (AcquireStaticRecords, an upload, through RetryAfterTrim) let go of the mirrors and the
+		// shared preparations it looked up before it.
+		[[nodiscard]] uint64_t GetTrimCount() const;
 
 		[[nodiscard]] GpuResourceCacheStats GetStats() const;
 	private:

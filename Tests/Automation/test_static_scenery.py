@@ -7,7 +7,10 @@ its matrices and rebuilds its one cell at the next tick's frame phase. The scrip
 the static items in every mode; a rendering editor's Scene view reports them, its cells and its dynamic items
 (staticItems, staticCells, staticCellsVisible, dynamicItems), and its pass rows show the static draws following the
 keys: one ForwardOpaque draw and at most one DirectionalShadows draw a cascade (S16's shadow-draws check). The two
-sessions agree on every position; their state hashes differ by the component.
+sessions agree on every position; their state hashes differ by the component. M67
+(Docs/Decisions/0090-m67-island-frames-and-release.md decisions 3B and 3E, K): the Scene view's five preparation
+counters, none in a steady frame, and a scatter switched on prepared under the frame's budget, staticCellsPending
+falling to 0.
 
 The Scene view renders at the editor's frames, so the rendering test waits, bounded by FRAME_WAIT_SECONDS, for the frame
 after a change to reach stats.get; no passing outcome depends on how long that takes.
@@ -27,6 +30,14 @@ SEED = 4300
 # The rocks lie in four static cells of 32 m: x in {-6, -2} or {2, 6} and z in {-4} or {0, 4}.
 CELLS = 4
 MAX_SHADOW_CASCADES = 4  # Renderer/ShadowCascades.h
+# M67: the frame's static preparation budget (Renderer/GpuResourceCache.h's MaxStaticItemsPreparedPerFrame), which the
+# last cell a render takes while some of the budget is left may pass; and the scatter switched on: a cube every metre
+# over 128 m, 16 cells of 32 x 32 instances.
+MAX_STATIC_ITEMS_PREPARED_PER_FRAME = 2048
+SCATTER_SIZE = 128
+SCATTER_CELL_INSTANCES = 32 * 32
+PREPARATION_COUNTERS = ("staticCellsPrepared", "staticItemsPrepared", "staticCellsPending", "staticRecordsWritten",
+                        "deformEntriesCreated")
 
 
 def pass_draws(view: dict[str, Any], name: str) -> int:
@@ -159,6 +170,45 @@ class StaticSceneryTests(AutomationTestCase):
         away = self.wait_for_scene_view(client, lambda view: view["staticCellsVisible"] == 0, "every cell culled")
         self.assertEqual(away["staticCells"], CELLS)
         self.assertEqual(away["staticItems"], PAIRS)
+
+    def test_the_scene_view_prepares_a_scatter_switched_on_under_the_frames_budget(self) -> None:
+        # M67 (decisions 3B and 3E, K): a steady frame of the static scenery prepares, writes and creates nothing; a
+        # scatter switched on (a Foliage filled at once, its cells new to the view) is prepared over renders, each
+        # sampled render's staticItemsPrepared within the frame's budget and the one cell that may pass it, until no
+        # cell waits (staticCellsPending 0) with every instance in the view's set. Which renders the samples catch is
+        # the editor's pace; each holds the rule.
+        if not self.require_gpu():
+            return
+        client, _ = self.open_editor_with_scene(renderer="vulkan")
+        client.call("edit.batch", {"label": "Scenery", "ops": scenery_ops()})
+        client.call("entity.update", {"entity": "/Island", "components": {"Static": {}}})
+        client.call("viewport.camera", {"position": [0, 30, 90], "target": [0, 0, 0]})
+        steady = self.wait_for_scene_view(
+            client, lambda view: view["staticItems"] == PAIRS and all(view[key] == 0 for key in PREPARATION_COUNTERS),
+            "a steady frame")
+        self.assertEqual(steady["staticCells"], CELLS)
+
+        client.call("asset.create", {"type": "Heightfield", "path": "Assets/Terrain/Field.heightfield"})
+        client.call("entity.create", {"name": "Field", "components": {
+            "Transform": {"Translation": [-SCATTER_SIZE / 2, 0, -SCATTER_SIZE / 2]},
+            "Terrain": {"Heightfield": "Assets/Terrain/Field.heightfield", "Size": [SCATTER_SIZE, SCATTER_SIZE]},
+            "Foliage": {"Layers": [{"Mesh": "engine://Meshes/Cube", "Spacing": 1, "MinScale": 0.2, "MaxScale": 0.2}]}}})
+        filled = client.call("foliage.edit", {"entity": "/Field", "tool": "Fill", "layer": 0})
+        instances = int(filled["instances"])
+        self.assertGreater(instances, 2 * MAX_STATIC_ITEMS_PREPARED_PER_FRAME)
+        deadline = time.monotonic() + FRAME_WAIT_SECONDS
+        while True:
+            view = scene_view(client)
+            if view["available"]:
+                self.assertLessEqual(view["staticItemsPrepared"],
+                                     MAX_STATIC_ITEMS_PREPARED_PER_FRAME + SCATTER_CELL_INSTANCES, view)
+                if view["foliageInstances"] == instances and view["staticCellsPending"] == 0:
+                    break
+            if time.monotonic() > deadline:
+                self.fail(f"the Scene view did not prepare the scatter within {FRAME_WAIT_SECONDS:.0f} s: {view}")
+        settled = self.wait_for_scene_view(client, lambda view: view["staticItemsPrepared"] == 0, "a steady frame")
+        self.assertEqual(settled["staticCellsPending"], 0)
+        self.assertEqual(settled["staticItems"], PAIRS)
 
 
 if __name__ == "__main__":

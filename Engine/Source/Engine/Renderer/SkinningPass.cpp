@@ -2,6 +2,7 @@
 #include "Engine/Renderer/SkinningPass.h"
 
 #include "Engine/Asset/MeshData.h"
+#include "Engine/Core/Profiler.h"
 #include "Engine/Graphics/GraphicsDevice.h"
 
 #include <algorithm>
@@ -190,6 +191,7 @@ namespace Engine {
 	std::vector<Status> SkinningPass::Record(nvrhi::ICommandList& commandList, RenderRecordingContext& recording, PassBindingCache& bindings,
 		std::span<const SkinningPassInputs> items)
 	{
+		ENGINE_PROFILE_SCOPE("SkinningPass::Record");
 		State& state = *m_State;
 		std::vector<Status> results(items.size());
 		std::vector<nvrhi::IBindingSet*> sets(items.size(), nullptr);

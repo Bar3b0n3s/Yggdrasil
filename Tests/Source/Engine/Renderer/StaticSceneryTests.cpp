@@ -2,6 +2,7 @@
 #include "Engine/Renderer/RenderStaticSet.h"
 
 #include "Engine/Asset/BuiltinAssets.h"
+#include "Engine/Asset/FoliageData.h"
 #include "Engine/Asset/MaterialData.h"
 #include "Engine/Asset/MeshData.h"
 #include "Engine/Graphics/GpuOutOfMemory.h"
@@ -14,9 +15,12 @@
 #include "Engine/Renderer/PlanarReflections.h"
 #include "Engine/Renderer/Private/SceneRendererIntegrationFixture.h"
 #include "Engine/Renderer/ProbeCapture.h"
+#include "Engine/Renderer/RenderFoliage.h"
 #include "Engine/Renderer/RenderSnapshot.h"
 #include "Engine/Renderer/RenderStats.h"
 #include "Engine/Renderer/SceneRenderer.h"
+#include "Engine/Renderer/SceneRendererStaticCell.h"
+#include "Engine/Renderer/ShadowPass.h"
 #include "Engine/Renderer/ViewportCapture.h"
 #include "Engine/Scene/Components/CameraComponent.h"
 #include "Engine/Scene/Components/DirectionalLightComponent.h"
@@ -38,13 +42,16 @@
 
 #include <glm/glm.hpp>
 #include <glm/gtc/matrix_transform.hpp>
+#include <glm/gtc/quaternion.hpp>
 
 #include <algorithm>
 #include <array>
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
+#include <cstring>
 #include <format>
+#include <limits>
 #include <map>
 #include <optional>
 #include <span>
@@ -1189,6 +1196,731 @@ namespace Engine {
 			const Result<Test::DeviceLossReport> report = Test::RunDeviceLossTest(gpu, test);
 			REQUIRE_MESSAGE(report.has_value(), report.error().ToString());
 			CHECK(warned.GetMatchCount() == 1);
+		}
+	}
+
+	namespace {
+
+		// M67 (Docs/Decisions/0090-m67-island-frames-and-release.md decisions 3C and 3D): the fixture's quad with one further
+		// level (a triangle below MemoLodSwitchSize), a material whose wind is enabled, and the scatter of the memo's case.
+		constexpr AssetHandle LodQuadHandle{ 0x594300000000000cull };
+		constexpr AssetHandle WindMaterialHandle{ 0x594300000000000dull };
+		constexpr AssetHandle ScatterHandle{ 0x594300000000000eull };
+		constexpr float MemoLodSwitchSize = 0.1f;
+
+		Ref<MeshData> MakeLodQuad()
+		{
+			Ref<MeshData> mesh = CreateRef<MeshData>();
+			for (const glm::vec2 corner : { glm::vec2(-1.0f, -1.0f), glm::vec2(1.0f, -1.0f), glm::vec2(1.0f, 1.0f), glm::vec2(-1.0f, 1.0f) })
+			{
+				const glm::vec3 position(corner, 0.0f);
+				mesh->Vertices.push_back({ .Position = position, .Normal = { 0.0f, 0.0f, 1.0f }, .Tangent = { 1.0f, 0.0f, 0.0f, 1.0f }, .TexCoord = (corner + 1.0f) * 0.5f });
+				mesh->Bounds.Extend(position);
+			}
+			mesh->Indices = { 0, 1, 2, 0, 2, 3 };
+			mesh->Submeshes.push_back({ .IndexOffset = 0, .IndexCount = 6, .MaterialSlot = 0, .Bounds = mesh->Bounds });
+			mesh->Slots.push_back({ .Name = "Default" });
+			mesh->LodIndices = { 0, 1, 2 };
+			mesh->Lods = { { .ScreenSize = MemoLodSwitchSize, .Submeshes = { { .IndexOffset = 0, .IndexCount = 3 } } } };
+			const Status valid = ValidateMeshData(*mesh);
+			REQUIRE_MESSAGE(valid.has_value(), valid.error().ToString());
+			return mesh;
+		}
+
+		// The scatter of the memo's case: layer 0, windy level-of-detail quads casting shadows with a CullDistance; layer 1, red
+		// cubes. Its Foliage's item places them about the view's centre.
+		FoliageItem MakeMemoScatter(Test::SceneRendererIntegrationFixture& fixture)
+		{
+			FoliageData foliage;
+			foliage.Layers.resize(2);
+			for (int index = 0; index < 12; ++index)
+			{
+				const double half = 0.13 * index * 3.141592653589793;
+				FoliageInstance instance;
+				instance.Position = glm::vec3(-3.0f + 0.7f * static_cast<float>(index), 0.0f, -2.0f - 0.9f * static_cast<float>(index % 5));
+				instance.Rotation = EncodeFoliageRotation(glm::dquat(std::cos(half), 0.0, std::sin(half), 0.0));
+				instance.Scale = 0.4f + 0.05f * static_cast<float>(index);
+				foliage.Layers[index % 3 == 0 ? 1 : 0].push_back(instance);
+			}
+			CanonicalizeFoliageData(foliage);
+			fixture.Assets().Publish(ScatterHandle, CreateRef<FoliageData>(foliage));
+			FoliageItem item{ .Entity = UUID(0x6700), .Instances = ScatterHandle, .World = Place(glm::vec3(0.5f, -1.0f, -6.0f)), .Layers = {} };
+			item.Layers.push_back(FoliageLayerItem{ .Mesh = LodQuadHandle,
+				.Materials = { WindMaterialHandle },
+				.CastShadows = true,
+				.ReceiveShadows = true,
+				.Distance = MeshDrawDistance{ .CullDistance = 40.0f, .LodBias = 1.0f, .ShadowLodOffset = 1, .FadeWidth = 0.2f } });
+			item.Layers.push_back(FoliageLayerItem{ .Mesh = BuiltinAssetHandles::CubeMesh, .Materials = { RedMaterialHandle }, .CastShadows = true, .ReceiveShadows = true, .Distance = {} });
+			return item;
+		}
+
+		void PublishMemoAssets(Test::SceneRendererIntegrationFixture& fixture)
+		{
+			PublishAssets(fixture);
+			fixture.Assets().Publish(LodQuadHandle, MakeLodQuad());
+			MaterialData windy;
+			windy.BaseColor = glm::vec4(0.3f, 0.7f, 0.2f, 1.0f);
+			windy.DoubleSided = true;
+			windy.Wind = MaterialWind{ .Enabled = true, .Bend = 0.3f, .Branch = 0.1f, .Flutter = 0.02f, .Stiffness = 0.3f };
+			fixture.Assets().Publish(WindMaterialHandle, CreateRef<MaterialData>(std::move(windy)));
+		}
+
+		void CheckSameKey(const Detail::SceneRendererStaticKey& a, const Detail::SceneRendererStaticKey& b)
+		{
+			CHECK(a.Key == b.Key);
+			CHECK(a.VertexBuffer == b.VertexBuffer);
+			CHECK(a.AttributeBuffer == b.AttributeBuffer);
+			CHECK(a.IndexBuffer == b.IndexBuffer);
+			CHECK(a.IndexOffset == b.IndexOffset);
+			CHECK(a.IndexCount == b.IndexCount);
+			CHECK(a.PrepassVariant == b.PrepassVariant);
+			CHECK(a.Blend == b.Blend);
+			CHECK(a.WindBuffer == b.WindBuffer);
+			CHECK(a.Wind == b.Wind);
+			CHECK(a.WindResponse == b.WindResponse);
+		}
+
+		void CheckSameCasterKey(const StaticShadowKey& a, const StaticShadowKey& b)
+		{
+			CHECK(a.Key == b.Key);
+			CHECK(a.Vertices == b.Vertices);
+			CHECK(a.Attributes == b.Attributes);
+			CHECK(a.Indices == b.Indices);
+			CHECK(a.IndexOffset == b.IndexOffset);
+			CHECK(a.IndexCount == b.IndexCount);
+			CHECK(a.Variant == b.Variant);
+			CHECK(a.ReflectedVariant == b.ReflectedVariant);
+			CHECK(a.MaterialConstants == b.MaterialConstants);
+			CHECK(a.BaseColorMap == b.BaseColorMap);
+			CHECK(a.Wind == b.Wind);
+			CHECK(a.WindCaster == b.WindCaster);
+			CHECK(a.WindResponse == b.WindResponse);
+		}
+
+		// Checks item `index` of `whole` (a cell prepared with its memo) against `single`, the preparation of a cell that holds only
+		// that item: its entry, its draws' bounds and keys by content, and its casters with their keys by content, boxes and
+		// signatures at every level.
+		void CheckItemPreparation(const Detail::SceneRendererStaticCell& whole, uint32_t index, const Detail::SceneRendererStaticCell& single)
+		{
+			CAPTURE(index);
+			REQUIRE(single.Items.size() == 1);
+			const Detail::SceneRendererStaticItem& item = whole.Items[index];
+			const Detail::SceneRendererStaticItem& alone = single.Items[0];
+			CHECK(std::memcmp(&item.World, &alone.World, sizeof(glm::mat4)) == 0); // bytes: a non-finite item's NaN
+			CHECK(item.Finite == alone.Finite);
+			CHECK(item.Drawable == alone.Drawable);
+			CHECK(item.LodCount == alone.LodCount);
+			CHECK(item.LodScreenSizes == alone.LodScreenSizes);
+			CHECK(item.MeshBounds == alone.MeshBounds);
+			CHECK(item.Distance == alone.Distance);
+			REQUIRE(item.DrawCount == alone.DrawCount);
+			const auto sameKey = [&whole, &single](uint32_t a, uint32_t b)
+			{
+				CHECK((a == Detail::NoStaticDrawKey) == (b == Detail::NoStaticDrawKey));
+				if (a != Detail::NoStaticDrawKey && b != Detail::NoStaticDrawKey)
+					CheckSameKey(whole.Keys[a], single.Keys[b]);
+			};
+			for (uint32_t draw = 0; draw < item.DrawCount; ++draw)
+			{
+				const Detail::SceneRendererStaticDraw& mine = whole.Draws[item.FirstDraw + draw];
+				const Detail::SceneRendererStaticDraw& theirs = single.Draws[alone.FirstDraw + draw];
+				CHECK(mine.Levels == theirs.Levels);
+				CHECK(mine.Submesh == theirs.Submesh);
+				CHECK(mine.Bounds == theirs.Bounds);
+				for (uint32_t level = 0; level < MaxMeshLods; ++level)
+				{
+					sameKey(mine.Keys[level], theirs.Keys[level]);
+					sameKey(mine.FadeKeys[level], theirs.FadeKeys[level]);
+				}
+			}
+			std::vector<const StaticShadowCaster*> casters;
+			for (const StaticShadowCaster& caster : whole.Casters)
+			{
+				if (caster.Item == index)
+					casters.push_back(&caster);
+			}
+			REQUIRE(casters.size() == single.Casters.size());
+			for (size_t caster = 0; caster < casters.size(); ++caster)
+			{
+				const StaticShadowCaster& mine = *casters[caster];
+				const StaticShadowCaster& theirs = single.Casters[caster];
+				CheckSameCasterKey(whole.CasterKeys[mine.Key], single.CasterKeys[theirs.Key]);
+				CHECK(mine.Bounds == theirs.Bounds);
+				CHECK(mine.World == theirs.World);
+				CHECK(mine.Box.Centre == theirs.Box.Centre);
+				CHECK(mine.Box.HalfExtent == theirs.Box.HalfExtent);
+				CHECK(mine.Signature == theirs.Signature);
+				CHECK(mine.LodScreenSizes == theirs.LodScreenSizes);
+				CHECK(mine.LodCount == theirs.LodCount);
+				CHECK(mine.MeshBounds == theirs.MeshBounds);
+				CHECK(mine.Distance == theirs.Distance);
+				CHECK(mine.Wind == theirs.Wind);
+				for (size_t level = 0; level < mine.Levels.size(); ++level)
+				{
+					CHECK((mine.Levels[level].Key == NoStaticShadowKey) == (theirs.Levels[level].Key == NoStaticShadowKey));
+					if (mine.Levels[level].Key != NoStaticShadowKey && theirs.Levels[level].Key != NoStaticShadowKey)
+						CheckSameCasterKey(whole.CasterKeys[mine.Levels[level].Key], single.CasterKeys[theirs.Levels[level].Key]);
+					CHECK(mine.Levels[level].Signature == theirs.Levels[level].Signature);
+				}
+			}
+		}
+
+		// Whether every element of `matrix` is finite.
+		bool IsFinite(const glm::mat4& matrix)
+		{
+			for (glm::length_t column = 0; column < 4; ++column)
+			{
+				for (glm::length_t row = 0; row < 4; ++row)
+				{
+					if (!std::isfinite(matrix[column][row]))
+						return false;
+				}
+			}
+			return true;
+		}
+
+		// Checks `cell`'s preparation with its memo against its items' preparations one by one (each a cell of its own): every
+		// item as CheckItemPreparation; the boxes, the level spheres' centres and the largest CullDistance as the union of the
+		// items'; the counts as their sums; the materials, the meshes and material generations it depends on (handles, versions
+		// and buffers), in first use; the default morphs as their concatenation; its entities with their items' indices; and its
+		// first non-finite item. Returns how many of its items repeat an earlier item's memo key (mesh, mirroring, shadow casting,
+		// materials and the parameters' bytes).
+		size_t CheckCellPreparation(GpuResourceCache& cache, const Ref<const RenderStaticCell>& cell)
+		{
+			const Ref<const Detail::SceneRendererStaticCell> whole = Detail::PrepareStaticCell(cache, cell);
+			REQUIRE(whole->Items.size() == cell->Items.size());
+			Aabb box;
+			Aabb casterBox;
+			bool unbounded = false;
+			bool castersUnbounded = false;
+			uint32_t drawable = 0;
+			uint32_t submeshes = 0;
+			std::vector<AssetHandle> materials;
+			std::vector<std::pair<UUID, AssetHandle>> morphs;
+			std::vector<Detail::SceneRendererStaticAsset> meshes;
+			std::vector<Detail::SceneRendererStaticAsset> generations;
+			std::vector<std::pair<UUID, uint32_t>> entities;
+			std::optional<UUID> nonFinite;
+			Aabb centres;
+			float maxCullDistance = 0.0f;
+			uint32_t distanceItems = 0;
+			const auto unite = [](std::vector<Detail::SceneRendererStaticAsset>& into, const std::vector<Detail::SceneRendererStaticAsset>& assets)
+			{
+				for (const Detail::SceneRendererStaticAsset& asset : assets)
+				{
+					if (std::ranges::none_of(into, [&asset](const Detail::SceneRendererStaticAsset& known)
+					{
+						return known.Handle == asset.Handle;
+					}))
+						into.push_back(asset);
+				}
+			};
+			size_t repeats = 0;
+			for (uint32_t index = 0; index < cell->Items.size(); ++index)
+			{
+				const MeshDrawItem& item = cell->Items[index];
+				const bool mirrored = glm::determinant(glm::mat3(item.World)) < 0.0f;
+				for (uint32_t earlier = 0; earlier < index && item.Mesh.IsValid() && IsFinite(item.World); ++earlier)
+				{
+					const MeshDrawItem& other = cell->Items[earlier];
+					if (other.Mesh == item.Mesh && other.Materials == item.Materials && std::memcmp(&other.Parameters, &item.Parameters, sizeof(MeshMaterialParameters)) == 0
+						&& other.CastShadows == item.CastShadows && (glm::determinant(glm::mat3(other.World)) < 0.0f) == mirrored)
+					{
+						++repeats;
+						break;
+					}
+				}
+				Ref<RenderStaticCell> alone = CreateRef<RenderStaticCell>(*cell);
+				alone->Items = { item };
+				alone->PickTable = { item.Entity };
+				const Ref<const Detail::SceneRendererStaticCell> single = Detail::PrepareStaticCell(cache, alone);
+				CheckItemPreparation(*whole, index, *single);
+				box.Extend(single->Box);
+				casterBox.Extend(single->CasterBox);
+				unbounded = unbounded || single->Unbounded;
+				castersUnbounded = castersUnbounded || single->CastersUnbounded;
+				drawable += single->DrawableItems;
+				submeshes += single->SubmeshCount;
+				for (const AssetHandle material : single->Materials)
+				{
+					if (std::ranges::find(materials, material) == materials.end())
+						materials.push_back(material);
+				}
+				morphs.insert(morphs.end(), single->DefaultMorphs.begin(), single->DefaultMorphs.end());
+				unite(meshes, single->Meshes);
+				unite(generations, single->MaterialGenerations);
+				REQUIRE(single->Entities.size() == 1);
+				entities.emplace_back(single->Entities[0].first, index);
+				if (!nonFinite.has_value())
+					nonFinite = single->NonFinite;
+				centres.Extend(single->Centres);
+				maxCullDistance = std::max(maxCullDistance, single->MaxCullDistance);
+				distanceItems += single->DistanceItems;
+			}
+			std::ranges::sort(entities);
+			CHECK(whole->Box == box);
+			CHECK(whole->CasterBox == casterBox);
+			CHECK(whole->Unbounded == unbounded);
+			CHECK(whole->CastersUnbounded == castersUnbounded);
+			CHECK(whole->DrawableItems == drawable);
+			CHECK(whole->SubmeshCount == submeshes);
+			CHECK(whole->Materials == materials);
+			CHECK(whole->DefaultMorphs == morphs);
+			const auto sameAssets = [](const std::vector<Detail::SceneRendererStaticAsset>& a, const std::vector<Detail::SceneRendererStaticAsset>& b)
+			{
+				REQUIRE(a.size() == b.size());
+				for (size_t index = 0; index < a.size(); ++index)
+				{
+					CAPTURE(index);
+					CHECK(a[index].Handle == b[index].Handle);
+					CHECK(a[index].Version == b[index].Version);
+					CHECK(a[index].Vertices == b[index].Vertices);
+				}
+			};
+			sameAssets(whole->Meshes, meshes);
+			sameAssets(whole->MaterialGenerations, generations);
+			CHECK(whole->Entities == entities);
+			CHECK(whole->NonFinite == nonFinite);
+			CHECK(whole->Centres == centres);
+			CHECK(whole->MaxCullDistance == maxCullDistance);
+			CHECK(whole->DistanceItems == distanceItems);
+			return repeats;
+		}
+
+	}
+
+	TEST_SUITE("Renderer")
+	{
+		// M67 (Docs/Decisions/0090-m67-island-frames-and-release.md decision 3C): a cell's items that share their mesh, item
+		// materials, mirroring, parameters and shadow casting resolve them once (the per-cell memo), and the cell's preparation
+		// equals its items' preparations one by one: the same keys by content, draws, casters with their boxes and M29
+		// signatures at every level, and boxes. A static cell of mixed meshes and materials, mirrored, dissolving, Mask
+		// parameters, Blend, non-casting, default-morphing, a null mesh and a non-finite item, each but the last two repeated,
+		// with twins that differ from an earlier item in one field of the memo's key only (its materials, its mesh, its
+		// parameters, its texture-coordinate offset, its mirroring, its shadow casting), so a key without that field merges
+		// them; and the foliage cells of a scatter of windy level-of-detail quads and cubes.
+		TEST_CASE("StaticScenery: a cell prepared from its per-cell memo equals the per-item preparation" * doctest::test_suite(Test::GpuSuite))
+		{
+			Test::HeadlessGpuFixture gpu;
+			ENGINE_REQUIRE_GPU(gpu);
+			GraphicsDevice& device = gpu.GetDevice();
+			{
+				Test::SceneRendererIntegrationFixture fixture(gpu, Width, Height);
+				PublishMemoAssets(fixture);
+				Ref<RenderStaticCell> mixed = CreateRef<RenderStaticCell>();
+				const auto add = [&mixed](MeshDrawItem item)
+				{
+					mixed->PickTable.push_back(item.Entity);
+					mixed->Dissolving = mixed->Dissolving || item.Parameters.DissolveAmount > 0.0f;
+					mixed->Items.push_back(std::move(item));
+				};
+				for (int round = 0; round < 2; ++round)
+				{
+					const float x = 4.0f * static_cast<float>(round);
+					const uint64_t entity = 100 * (static_cast<uint64_t>(round) + 1);
+					add(MakeItem(Place(glm::vec3(x, 0.0f, -4.0f)), PlainMeshHandle, GreyMaterialHandle, entity + 1));
+					add(MakeItem(Place(glm::vec3(x + 0.5f, 0.0f, -5.0f), glm::vec3(1.2f), 30.0f), BuiltinAssetHandles::CubeMesh, RedMaterialHandle, entity + 2));
+					add(MakeItem(Place(glm::vec3(x + 1.0f, 0.0f, -6.0f), glm::vec3(-0.8f, 0.8f, 0.8f), 15.0f), BuiltinAssetHandles::CubeMesh, RedMaterialHandle, entity + 3));
+					MeshDrawItem dissolving = MakeItem(Place(glm::vec3(x + 1.5f, 0.0f, -7.0f)), BuiltinAssetHandles::CubeMesh, GreyMaterialHandle, entity + 4);
+					dissolving.Parameters.DissolveAmount = 0.35f;
+					dissolving.Parameters.DissolveNoiseScale = 3.0f;
+					add(dissolving);
+					MeshDrawItem offset = MakeItem(Place(glm::vec3(x + 2.0f, 0.0f, -8.0f)), BuiltinAssetHandles::SphereMesh, MaskMaterialHandle, entity + 5);
+					offset.Parameters.UVOffset = glm::vec2(0.25f, 0.5f);
+					add(offset);
+					add(MakeItem(Place(glm::vec3(x + 2.5f, 0.0f, -9.0f), glm::vec3(0.6f)), BuiltinAssetHandles::CubeMesh, GlassMaterialHandle, entity + 6, false));
+					add(MakeItem(Place(glm::vec3(x + 3.0f, 0.0f, -10.0f)), PlainMeshHandle, GreyMaterialHandle, entity + 7, false));
+					add(MakeItem(Place(glm::vec3(x + 3.5f, 0.0f, -11.0f)), MorphedMeshHandle, GreenMaterialHandle, entity + 8));
+					add(MakeItem(Place(glm::vec3(x, 1.0f, -4.0f)), LodQuadHandle, WindMaterialHandle, entity + 9));
+					// The twins: of the second (Cube, Red), the materials only, which is also the dissolving one's parameters only;
+					// its mesh only; and the Mask sphere's texture-coordinate offset only.
+					add(MakeItem(Place(glm::vec3(x + 0.5f, 1.0f, -5.0f)), BuiltinAssetHandles::CubeMesh, GreyMaterialHandle, entity + 10));
+					add(MakeItem(Place(glm::vec3(x + 1.0f, 1.0f, -6.0f)), PlainMeshHandle, RedMaterialHandle, entity + 11));
+					MeshDrawItem shifted = MakeItem(Place(glm::vec3(x + 2.0f, 1.0f, -8.0f)), BuiltinAssetHandles::SphereMesh, MaskMaterialHandle, entity + 12);
+					shifted.Parameters.UVOffset = glm::vec2(0.5f, 0.25f);
+					add(shifted);
+				}
+				add(MakeItem(Place(glm::vec3(1.0f, 2.0f, -5.0f)), AssetHandle(), GreyMaterialHandle, 901));
+				glm::mat4 broken = Place(glm::vec3(1.0f, 2.0f, -6.0f));
+				broken[3].x = std::numeric_limits<float>::quiet_NaN();
+				add(MakeItem(broken, PlainMeshHandle, GreyMaterialHandle, 902));
+				CHECK(CheckCellPreparation(fixture.Cache(), mixed) == 12);
+
+				const std::vector<Ref<const RenderStaticCell>>* scatter = fixture.Cache().GetFoliageCells(MakeMemoScatter(fixture));
+				REQUIRE(scatter != nullptr);
+				REQUIRE_FALSE(scatter->empty());
+				size_t repeats = 0;
+				size_t items = 0;
+				for (const Ref<const RenderStaticCell>& cell : *scatter)
+				{
+					repeats += CheckCellPreparation(fixture.Cache(), cell);
+					items += cell->Items.size();
+				}
+				CHECK(items == 12);
+				CHECK(repeats > 0); // a cell of several instances of one layer
+			}
+			device.RunGarbageCollection();
+		}
+
+		// M67 (decision 3D): a renderer's new cell is prepared once for every renderer of its cache: the second renderer maps the
+		// cache's preparation (its staticCellsPrepared counts the cells, its staticItemsPrepared none), and each draws the
+		// image it draws with a cache of its own.
+		TEST_CASE("StaticScenery: two renderers of one cache prepare a new cell once, and each draws the image it draws alone" * doctest::test_suite(Test::GpuSuite))
+		{
+			Test::HeadlessGpuFixture gpu;
+			ENGINE_REQUIRE_GPU(gpu);
+			GraphicsDevice& device = gpu.GetDevice();
+			// The scenery's static twin from the fixture's camera, and from a second camera.
+			const auto views = [](Test::SceneRendererIntegrationFixture& fixture)
+			{
+				RenderSnapshot first = MakeStaticTwin(MakeScenery(fixture));
+				RenderSnapshot second = first;
+				PlaceCamera(second, glm::vec3(4.0f, 2.0f, 1.0f), glm::normalize(glm::vec3(-0.4f, -0.2f, -1.0f)));
+				return std::pair(first, second);
+			};
+			// Renders `snapshot` with `renderer` and reads its image.
+			const auto render = [&device](SceneRenderer& renderer, RenderSnapshot snapshot, uint64_t frame)
+			{
+				snapshot.FrameIndex = frame;
+				Result<nvrhi::CommandListHandle> list = device.CreateCommandList();
+				REQUIRE(list.has_value());
+				(*list)->open();
+				const Status rendered = renderer.Render(**list, snapshot);
+				(*list)->close();
+				renderer.OnSubmitted(snapshot.FrameIndex, device.ExecuteCommandList(**list));
+				REQUIRE_MESSAGE(rendered.has_value(), rendered.error().ToString());
+				REQUIRE(renderer.GetFinalTexture() != nullptr);
+				Readback readback(device);
+				Result<Image> image = readback.ReadTexture(*renderer.GetFinalTexture());
+				REQUIRE_MESSAGE(image.has_value(), image.error().ToString());
+				return std::move(*image);
+			};
+			std::array<Image, 2> alone;
+			for (size_t view = 0; view < alone.size(); ++view)
+			{
+				Test::SceneRendererIntegrationFixture fixture(gpu, Width, Height);
+				PublishAssets(fixture);
+				const auto [first, second] = views(fixture);
+				alone[view] = render(fixture.Renderer(), view == 0 ? first : second, 1);
+				CHECK(fixture.Renderer().GetRenderStats().StaticItemsPrepared > 0);
+			}
+			{
+				Test::SceneRendererIntegrationFixture fixture(gpu, Width, Height);
+				PublishAssets(fixture);
+				const auto [first, second] = views(fixture);
+				const uint32_t cells = static_cast<uint32_t>(first.StaticSet->Cells.size());
+				uint32_t items = 0;
+				for (const Ref<const RenderStaticCell>& cell : first.StaticSet->Cells)
+					items += static_cast<uint32_t>(cell->Items.size());
+				Result<Scope<SceneRenderer>> other = SceneRenderer::Create(device, fixture.Pipelines(), fixture.Cache(), fixture.Assets(), { Width, Height });
+				REQUIRE_MESSAGE(other.has_value(), other.error().ToString());
+				const Image shared = render(fixture.Renderer(), first, 1);
+				const RenderStats& preparing = fixture.Renderer().GetRenderStats();
+				CHECK(preparing.StaticCellsPrepared == cells);
+				CHECK(preparing.StaticItemsPrepared == items);
+				CHECK(fixture.Cache().GetStats().SharedStaticCellCount == cells);
+				const Image mapped = render(**other, second, 1);
+				const RenderStats& mapping = (*other)->GetRenderStats();
+				CHECK(mapping.StaticCellsPrepared == cells);
+				CHECK(mapping.StaticItemsPrepared == 0);
+				CHECK(CountDifferences(shared, alone[0]) == 0);
+				CHECK(CountDifferences(mapped, alone[1]) == 0);
+				// A steady frame of each prepares and maps nothing.
+				static_cast<void>(render(fixture.Renderer(), first, 2));
+				static_cast<void>(render(**other, second, 2));
+				CHECK(fixture.Renderer().GetRenderStats().StaticCellsPrepared == 0);
+				CHECK((*other)->GetRenderStats().StaticCellsPrepared == 0);
+				CHECK((*other)->GetRenderStats().StaticItemsPrepared == 0);
+			}
+			device.RunGarbageCollection();
+		}
+
+		// M67 (Docs/Decisions/0090-m67-island-frames-and-release.md decision 3E): a view and its texture view's child that continue
+		// their history under a host's frame budget of one item prepare one new cell a frame between them (the last cell a render
+		// takes while some of the budget is left may pass it), the cells the view can draw first, then those a shadow-casting
+		// light reaches: the far cell, first in set order but outside the view and every light's reach, comes after the cell
+		// behind the camera within the sun's ShadowDistance (the W67.3 review's finding 3). A waiting new cell is neither drawn
+		// nor cast, takes its record range only when it is prepared (each frame writes the records of the cell it prepares, the
+		// W67.3 record's choice 1) and counts in StaticCellsPending (the child's too), and the child maps what its parent
+		// prepared. The key tables' reset in the second budgeted frame (the frame before held a cell of 160 materials of its own)
+		// keeps the budget: it fails when a reset counts as a renderer with nothing prepared. Once every cell is prepared, the
+		// view draws the image a renderer of a cache without a budget draws. Then a prepared visible cell's mesh is published
+		// again while another renderer of the host spent the frame's budget: the stale cell waits, counted, and draws as it was
+		// prepared (the frame's image is the frame before's; the W67.3 record's choice 2), and the next frame's budget prepares
+		// it, its range kept.
+		TEST_CASE("StaticScenery: the renderers of a frame prepare at most the frame's budget between them, visible cells first, and draw a budget-free "
+				  "renderer's image once their cells are prepared"
+			* doctest::test_suite(Test::GpuSuite))
+		{
+			Test::HeadlessGpuFixture gpu;
+			ENGINE_REQUIRE_GPU(gpu);
+			GraphicsDevice& device = gpu.GetDevice();
+			// The frame before which the strip's mesh is published again, under a spent budget, and the frames rendered.
+			constexpr uint64_t Reloaded = 5;
+			constexpr uint64_t Frames = 7;
+			std::vector<Image> reference;
+			std::vector<Image> budgeted;
+			std::vector<RenderStats> stats;
+			for (const bool budget : { false, true })
+			{
+				Test::SceneRendererIntegrationFixture fixture(gpu, Width, Height);
+				PublishAssets(fixture);
+				// The scenery with two more items: an emitting strip of the reloaded mesh in the second visible cell, and a cube
+				// behind the camera within the sun's ShadowDistance, in a cell of its own after the far cell in set order.
+				RenderSnapshot base = MakeScenery(fixture);
+				base.Meshes.push_back(MakeItem(Place(glm::vec3(1.2f, 0.9f, -5.5f)), ReloadedMeshHandle, RedEmitterHandle, 14));
+				base.Meshes.push_back(MakeItem(Place(glm::vec3(0.0f, 0.0f, 10.0f)), BuiltinAssetHandles::CubeMesh, GreenMaterialHandle, 15));
+				RenderSnapshot scenery = MakeStaticTwin(std::move(base));
+				scenery.Camera.PreviousViewProjection = scenery.Camera.Projection * scenery.Camera.View;
+				TextureViewItem view{ .Camera = scenery.Camera, .Width = 64, .Height = 64, .UpdateInterval = 1, .Path = RenderTextureViewPath::Simple };
+				view.Camera.ViewportWidth = 64;
+				view.Camera.ViewportHeight = 64;
+				view.Camera.Entity = UUID(50);
+				scenery.TextureViews.push_back(view);
+				const std::vector<Ref<const RenderStaticCell>> cells = scenery.StaticSet->Cells;
+				REQUIRE(cells.size() == 4);
+				REQUIRE(cells[0]->Items.size() == 1); // the far cube, first in key order
+				REQUIRE(cells[1]->Items.size() == 5);
+				REQUIRE(cells[2]->Items.size() == 8); // with the strip
+				REQUIRE(cells[3]->Items.size() == 1); // the cube behind the camera
+				// The frame before: one cell of 160 items behind the camera, each of a material of its own (two keys each), which the
+				// renderers prepare at once; its release in the next frame leaves its keys unused, and the frame after starts the key
+				// tables afresh.
+				RenderSnapshot before = scenery;
+				Ref<RenderStaticCell> many = CreateRef<RenderStaticCell>();
+				many->Key = glm::ivec2(0, 1);
+				many->Version = 100;
+				for (uint64_t index = 0; index < 160; ++index)
+				{
+					const AssetHandle material(0x5943000000001000 + index);
+					fixture.Assets().Publish(material, CreateRef<MaterialData>());
+					many->Items.push_back(MakeItem(Place(glm::vec3(0.0f, 0.0f, 20.0f)), BuiltinAssetHandles::CubeMesh, material, 1000 + index, false));
+					many->PickTable.push_back(UUID(1000 + index));
+				}
+				Ref<RenderStaticSet> held = CreateRef<RenderStaticSet>();
+				held->Cells.push_back(many);
+				held->Version = 100;
+				before.StaticSet = held;
+				std::vector<Image>& images = budget ? budgeted : reference;
+				for (uint64_t frame = 0; frame < Frames; ++frame)
+				{
+					if (frame == Reloaded)
+						fixture.Assets().Publish(ReloadedMeshHandle, MakeStrip(false, 0.0f, 1.0f));
+					if (budget)
+					{
+						fixture.Cache().BeginStaticPreparationFrame(1);
+						if (frame == Reloaded)
+							fixture.Cache().SpendStaticPreparationBudget(1); // another renderer of the host spent it
+					}
+					RenderSnapshot snapshot = frame == 0 ? before : scenery;
+					snapshot.FrameIndex = 10 + frame;
+					const Status rendered = RenderStatus(device, fixture, snapshot);
+					REQUIRE_MESSAGE(rendered.has_value(), rendered.error().ToString());
+					images.push_back(fixture.Read());
+					if (budget)
+						stats.push_back(fixture.Renderer().GetRenderStats());
+					if (budget && frame == 1)
+					{
+						// The first visible cell (5 items), not the far cell nor the second visible one.
+						CHECK(fixture.Cache().FindPreparedStaticCell(*cells[1]) != nullptr);
+						CHECK(fixture.Cache().FindPreparedStaticCell(*cells[2]) == nullptr);
+						CHECK(fixture.Cache().FindPreparedStaticCell(*cells[0]) == nullptr);
+					}
+					if (budget && frame == 3)
+					{
+						// The cell a shadow-casting light reaches before the far cell, which set order alone puts first.
+						CHECK(fixture.Cache().FindPreparedStaticCell(*cells[3]) != nullptr);
+						CHECK(fixture.Cache().FindPreparedStaticCell(*cells[0]) == nullptr);
+					}
+				}
+				if (budget)
+					CHECK(fixture.Cache().GetStaticPreparationBudget() == std::optional<uint32_t>(0));
+			}
+			REQUIRE(stats.size() == Frames);
+			// The frame before prepares its one cell at once (the view's and the child's first renders).
+			CHECK(stats[0].StaticItemsPrepared == 160);
+			CHECK(stats[0].StaticCellsPending == 0);
+			CHECK(stats[0].StaticRecordsWritten == 160);
+			// Then one cell a frame: its items and its records, the child mapping it; each frame's waiting cells, the view's and
+			// the child's.
+			CHECK(stats[1].StaticItemsPrepared == 5);
+			CHECK(stats[1].StaticCellsPending == 6);
+			CHECK(stats[1].StaticRecordsWritten == 5);
+			CHECK(stats[2].StaticItemsPrepared == 8);
+			CHECK(stats[2].StaticCellsPending == 4);
+			CHECK(stats[2].StaticRecordsWritten == 8);
+			CHECK(stats[3].StaticItemsPrepared == 1);
+			CHECK(stats[3].StaticCellsPending == 2);
+			CHECK(stats[3].StaticRecordsWritten == 1);
+			CHECK(stats[4].StaticItemsPrepared == 1);
+			CHECK(stats[4].StaticCellsPending == 0);
+			CHECK(stats[4].StaticRecordsWritten == 1);
+			// A waiting visible cell is not drawn; once all are prepared, the budget-free image.
+			CHECK(CountDifferences(budgeted[1], reference[1]) > 0);
+			CHECK(CountDifferences(budgeted[4], reference[4]) == 0);
+			// The reloaded strip's cell waits under the spent budget, the view's and the child's, and draws its old strip: the
+			// image is the frame before's, not the budget-free renderer's, which draws the new one.
+			CHECK(stats[Reloaded].StaticItemsPrepared == 0);
+			CHECK(stats[Reloaded].StaticCellsPending == 2);
+			CHECK(stats[Reloaded].StaticRecordsWritten == 0);
+			CHECK(CountDifferences(budgeted[Reloaded], budgeted[Reloaded - 1]) == 0);
+			CHECK(CountDifferences(budgeted[Reloaded], reference[Reloaded]) > 0);
+			// The next frame's budget prepares it (its range kept), and the view draws the budget-free image again.
+			CHECK(stats[Reloaded + 1].StaticItemsPrepared == 8);
+			CHECK(stats[Reloaded + 1].StaticCellsPending == 0);
+			CHECK(stats[Reloaded + 1].StaticRecordsWritten == 0);
+			CHECK(CountDifferences(budgeted[Reloaded + 1], reference[Reloaded + 1]) == 0);
+			device.RunGarbageCollection();
+		}
+
+		// M67 (decision 3E; the W67.3 review's finding 2): a renderer prepares a new cell object at once, outside the frame's
+		// budget, when its last render drew a cell at the cell's place (a static cell's key; a foliage cell's entity and key): a
+		// moved static item's cell (the static set's copy on write) and the cells a Foliage's edited layer builds again draw on the
+		// frame of the change, also while another renderer of the host spent the frame's budget, as an editor's drag or brush
+		// stroke does every frame; a new cell at a place the last render did not draw waits. Each frame's image is a budget-free
+		// renderer's (the waiting cell lies outside the view and every light's reach).
+		TEST_CASE("StaticScenery: a moved static item's cell and an edited foliage layer's cells draw on the frame of the change under a spent budget"
+			* doctest::test_suite(Test::GpuSuite))
+		{
+			Test::HeadlessGpuFixture gpu;
+			ENGINE_REQUIRE_GPU(gpu);
+			GraphicsDevice& device = gpu.GetDevice();
+			constexpr uint64_t Frames = 3;
+			std::vector<Image> reference;
+			std::vector<Image> budgeted;
+			std::vector<RenderStats> stats;
+			for (const bool budget : { false, true })
+			{
+				Test::SceneRendererIntegrationFixture fixture(gpu, Width, Height);
+				PublishMemoAssets(fixture);
+				RenderSnapshot scenery = MakeStaticTwin(MakeScenery(fixture));
+				scenery.Camera.PreviousViewProjection = scenery.Camera.Projection * scenery.Camera.View;
+				scenery.Foliage.push_back(MakeMemoScatter(fixture));
+				REQUIRE(scenery.StaticSet->Cells.size() == 3);
+				const Ref<const RenderStaticCell> moving = scenery.StaticSet->Cells[1]; // the first visible cell: 5 items
+				REQUIRE(moving->Items.size() == 5);
+				// A new cell far off to the right, beyond the view and every light's reach, at a key no render drew.
+				Ref<RenderStaticCell> fresh = CreateRef<RenderStaticCell>();
+				fresh->Key = glm::ivec2(2, -1);
+				fresh->Version = 70;
+				fresh->Items.push_back(MakeItem(Place(glm::vec3(70.0f, 0.0f, -8.0f)), BuiltinAssetHandles::CubeMesh, RedMaterialHandle, 30));
+				fresh->PickTable.push_back(UUID(30));
+				std::vector<Image>& images = budget ? budgeted : reference;
+				for (uint64_t frame = 0; frame < Frames; ++frame)
+				{
+					RenderSnapshot snapshot = scenery;
+					if (frame > 0)
+					{
+						// The change, again each frame: the cell's first item (the red cube on the left) moved within its cell, a new
+						// cell object with the others kept; the scatter's cube layer another material (a new build of the Foliage's
+						// cells); and the new cell.
+						Ref<RenderStaticCell> moved = CreateRef<RenderStaticCell>(*moving);
+						moved->Version = 50 + frame;
+						moved->Items[0].World = Place(glm::vec3(-2.2f + 0.4f * static_cast<float>(frame), -0.9f, -6.0f), glm::vec3(1.0f), 20.0f);
+						Ref<RenderStaticSet> set = CreateRef<RenderStaticSet>(*scenery.StaticSet);
+						set->Cells[1] = moved;
+						set->Cells.push_back(fresh);
+						set->Version = 50 + frame;
+						snapshot.StaticSet = set;
+						snapshot.Foliage[0].Layers[1].Materials = { frame == 1 ? GreenMaterialHandle : GreyMaterialHandle };
+					}
+					if (budget)
+					{
+						fixture.Cache().BeginStaticPreparationFrame(1);
+						if (frame > 0)
+							fixture.Cache().SpendStaticPreparationBudget(1); // another renderer of the host spent it
+					}
+					snapshot.FrameIndex = 10 + frame;
+					const Status rendered = RenderStatus(device, fixture, snapshot);
+					REQUIRE_MESSAGE(rendered.has_value(), rendered.error().ToString());
+					images.push_back(fixture.Read());
+					if (budget)
+						stats.push_back(fixture.Renderer().GetRenderStats());
+				}
+			}
+			REQUIRE(stats.size() == Frames);
+			// Each frame of the change prepares the moved cell's 5 items and the scatter's 12 instances again, at once, and leaves
+			// the new cell waiting; its image is the budget-free renderer's, and the change shows.
+			for (uint64_t frame = 1; frame < Frames; ++frame)
+			{
+				CAPTURE(frame);
+				CHECK(stats[frame].StaticItemsPrepared == 5 + 12);
+				CHECK(stats[frame].StaticCellsPending == 1);
+				CHECK(CountDifferences(budgeted[frame], reference[frame]) == 0);
+				CHECK(CountDifferences(budgeted[frame], budgeted[frame - 1]) > 0);
+			}
+			device.RunGarbageCollection();
+		}
+
+		// M67 (decision 3E): a renderer with nothing prepared prepares every cell at once, whatever the frame's budget: its first
+		// render, its first after a device loss (whose release empties its state and the cache's preparations; neither host resets
+		// its view's history on a loss) and a render without history (a scene load or transition). The loss case fails when the
+		// first render after the recovery is budgeted: its image lacks the cells that wait.
+		TEST_CASE("StaticScenery: a renderer with nothing prepared prepares every cell at once: its first render, after a device loss, after a scene "
+				  "load or transition"
+			* doctest::test_suite(Test::GpuSuite))
+		{
+			Test::HeadlessGpuFixture gpu;
+			ENGINE_REQUIRE_GPU(gpu);
+			GraphicsDevice& device = gpu.GetDevice();
+			Test::SceneRendererIntegrationFixture fixture(gpu, Width, Height);
+			PublishAssets(fixture);
+			RenderSnapshot snapshot = MakeStaticTwin(MakeScenery(fixture));
+			snapshot.Camera.PreviousViewProjection = snapshot.Camera.Projection * snapshot.Camera.View;
+			REQUIRE(snapshot.StaticSet->Cells.size() == 3);
+
+			// The first render: every cell, though the budget is one item.
+			fixture.Cache().BeginStaticPreparationFrame(1);
+			const Status first = RenderStatus(device, fixture, snapshot);
+			REQUIRE_MESSAGE(first.has_value(), first.error().ToString());
+			CHECK(fixture.Renderer().GetRenderStats().StaticCellsPrepared == 3);
+			CHECK(fixture.Renderer().GetRenderStats().StaticItemsPrepared == 13);
+			CHECK(fixture.Renderer().GetRenderStats().StaticCellsPending == 0);
+
+			// A scene load or transition: a set of new cells (the same items) without history, every cell at once again.
+			RenderSnapshot loaded = MakeStaticTwin(MakeScenery(fixture));
+			fixture.Cache().BeginStaticPreparationFrame(1);
+			const Status reset = RenderStatus(device, fixture, loaded);
+			REQUIRE_MESSAGE(reset.has_value(), reset.error().ToString());
+			CHECK(fixture.Renderer().GetRenderStats().StaticItemsPrepared == 13);
+			CHECK(fixture.Renderer().GetRenderStats().StaticCellsPending == 0);
+
+			// A device loss: the first render after the recovery, its history continuing, draws every cell (Use's image the same
+			// before and after the loss).
+			Test::DeviceLossTest test;
+			test.Owners = { "GpuResourceCache", "SceneRendererPipelines", "SceneRenderer" };
+			test.Use = [&device, &fixture, &snapshot]() -> Result<std::vector<std::byte>>
+			{
+				std::vector<std::byte> pixels;
+				for (uint32_t slot = 0; slot < device.GetFramesInFlight(); ++slot)
+				{
+					fixture.Cache().BeginStaticPreparationFrame(1);
+					snapshot.FrameIndex += 1;
+					ENGINE_TRY_ASSIGN(nvrhi::CommandListHandle list, device.CreateCommandList());
+					list->open();
+					const Status rendered = fixture.Renderer().Render(*list, snapshot);
+					list->close();
+					fixture.Renderer().OnSubmitted(snapshot.FrameIndex, device.ExecuteCommandList(*list));
+					ENGINE_TRY(rendered);
+					if (slot == 0 && fixture.Renderer().GetRenderStats().StaticCellsPending != 0)
+						return MakeError(ErrorCode::InvalidState, "{} static cells waited", fixture.Renderer().GetRenderStats().StaticCellsPending);
+					nvrhi::ITexture* image = fixture.Renderer().GetFinalTexture();
+					if (image == nullptr)
+						return MakeError(ErrorCode::InvalidState, "the renderer has no final texture");
+					Readback readback(device);
+					ENGINE_TRY_ASSIGN(Image read, readback.ReadTexture(*image));
+					if (slot == 0)
+						pixels = std::move(read.Pixels);
+				}
+				return pixels;
+			};
+			for (uint32_t warmUp = 0; warmUp <= RenderTargetPool::DefaultKeepFrames; ++warmUp)
+			{
+				const Result<std::vector<std::byte>> steady = test.Use();
+				REQUIRE_MESSAGE(steady.has_value(), steady.error().ToString());
+			}
+			const Result<Test::DeviceLossReport> report = Test::RunDeviceLossTest(gpu, test);
+			REQUIRE_MESSAGE(report.has_value(), report.error().ToString());
 		}
 	}
 

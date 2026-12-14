@@ -16,14 +16,13 @@
 --   Buoy (a static body) off and on again and writes the Walker's CharacterController and MeshRenderer fields with their
 --   own values.
 -- Each case starts the world afresh (Isolation "Case") and lets every island it loaded go before it ends, waiting for
--- the host's safe point to release its assets (Application.GetStats().ReleasedAssets): a session that ends with an island
--- placed leaves what the island loaded loaded, and the next case's preparation would find it loaded. The host applies a
--- release between frames, after as many ticks as its frame ran (an editor's test run runs up to 50 ms of ticks a frame,
--- the Runtime one), so no case asserts the tick at which a release lands, nor waits for one between two ticks it
--- asserts. The suite expects its islands' assets unloaded when it starts, as in a fresh editor or Runtime process (every
--- gate run): a session ends with its islands' assets loaded (Docs/Backlog.md §6), so after this project's recording
--- suite or replay, which end with islands placed, a later run in the same process finds them loaded and its release
--- waits fail.
+-- the host's safe point to release its assets (Application.GetStats().ReleasedAssets). The host applies a release
+-- between frames, after as many ticks as its frame ran (an editor's test run runs up to 50 ms of ticks a frame, the
+-- Runtime one), so no case asserts the tick at which a release lands, nor waits for one between two ticks it asserts.
+-- The suite expects its islands' assets unloaded when it starts: a session's end releases what its islands streamed (M67,
+-- Docs/Decisions/0090-m67-island-frames-and-release.md decision 3A), so a run after this project's recording suite or
+-- replay, which end with islands placed, finds them unloaded in the same process too (IslandStreamingStart.test.luau
+-- checks a start island's release).
 local Support = require("../Api/Support")
 
 -- Skerry's ActivationDelayTicks, and the entities each island's placement creates.

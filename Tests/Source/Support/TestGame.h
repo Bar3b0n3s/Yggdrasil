@@ -8,6 +8,7 @@
 
 #include <cstdint>
 #include <filesystem>
+#include <functional>
 #include <string>
 #include <vector>
 
@@ -16,6 +17,8 @@
 // Data/Game.pak in one directory, the Runtime run on it with --manifest (Runtime/RuntimeApp.h).
 
 namespace Engine {
+
+	class Scene;
 
 	namespace Test {
 
@@ -48,6 +51,24 @@ namespace Engine {
 			std::string Locale{};
 			// M63 (Docs/Decisions/0084-m63-rumble-and-rebinding.md decision 8): the project's Input settings, its actions.
 			InputSettings Input{};
+			// M67 (Docs/Decisions/0090-m67-island-frames-and-release.md decision 3A): further scenes cooked into Game.pak at their
+			// paths with their handles (an island an anchor of the start scene names), each built by its function on an empty
+			// scene; default materials cooked likewise; and a function that adds to the start scene after its camera, sun and
+			// cube (an island's anchor). None by default.
+			struct ExtraScene
+			{
+				AssetHandle Handle{};
+				std::string Path{};
+				std::function<void(Scene&)> Build{};
+			};
+			std::vector<ExtraScene> Scenes{};
+			struct Material
+			{
+				AssetHandle Handle{};
+				std::string Path{};
+			};
+			std::vector<Material> Materials{};
+			std::function<void(Scene&)> ExtendStartScene{};
 		};
 
 		// The start scene of a test game: "Main", a primary perspective camera at (0, 1.5, 5), a directional light and the

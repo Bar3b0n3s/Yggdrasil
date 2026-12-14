@@ -196,6 +196,12 @@ namespace Engine {
 		result.PrecipitationSplashes = stats.PrecipitationSplashes;
 		result.LitParticles = stats.LitParticles;
 		result.VolumetricFroxels = stats.VolumetricFroxels; // M64 (decision 3J)
+		// M67 (Docs/Decisions/0090-m67-island-frames-and-release.md decision 3B).
+		result.StaticCellsPrepared = stats.StaticCellsPrepared;
+		result.StaticItemsPrepared = stats.StaticItemsPrepared;
+		result.StaticCellsPending = stats.StaticCellsPending;
+		result.StaticRecordsWritten = stats.StaticRecordsWritten;
+		result.DeformEntriesCreated = stats.DeformEntriesCreated;
 		for (const RenderPassStats& pass : stats.Passes)
 		{
 			const bool available = stats.GpuAvailable && pass.GpuAvailable;
@@ -381,7 +387,25 @@ namespace Engine {
 				"corners by the view's lights and ambient; 0 without one.")
 			.Field("volumetricFroxels", &StatsViewSummary::VolumetricFroxels,
 				"Froxels of the view's volumetric fog its VolumetricFog row lit and integrated (columns x rows x slices of a VolumetricFog's "
-				"grid over the view); 0 when the view lights no volume (no VolumetricFog or no Fog, a view other than Lit, a texture view).");
+				"grid over the view); 0 when the view lights no volume (no VolumetricFog or no Fog, a view other than Lit, a texture view).")
+			.Field("staticCellsPrepared", &StatsViewSummary::StaticCellsPrepared,
+				"Static cells (the static set's and the scatter's) this render prepared or mapped for its view, its texture views' "
+				"child renders included: cells it met for the first time, or again after a mirror they draw changed; 0 in a steady "
+				"frame.")
+			.Field("staticItemsPrepared", &StatsViewSummary::StaticItemsPrepared,
+				"Items of those cells whose preparation ran in this render (their meshes, materials, draw keys and shadow casters "
+				"resolved, once per cell for the items that share them); 0 when another view of the same cache prepared them, and "
+				"in a steady frame.")
+			.Field("staticCellsPending", &StatsViewSummary::StaticCellsPending,
+				"Static cells of the view's set that the frame's preparation budget left for a later render: a new one neither drawn "
+				"nor cast until prepared, one whose preparation a reloaded asset made stale drawn as it was; 0 when every cell is "
+				"prepared.")
+			.Field("staticRecordsWritten", &StatsViewSummary::StaticRecordsWritten,
+				"Static instance records this render's acquisition wrote to the shared record buffer: the new cells' (a grown "
+				"buffer copies the held cells' on the GPU); 0 in a steady frame.")
+			.Field("deformEntriesCreated", &StatsViewSummary::DeformEntriesCreated,
+				"Deformation entries (a skinned or morphed item's buffers) this render created; 0 when every deformed item kept or "
+				"reused its entry.");
 		registry.Struct<StatsPhotos>("StatsPhotos", "The play session's photo album (Photos): its waiting photos, its shown images and its last capture.")
 			.Field("pending", &StatsPhotos::Pending, "Photos waiting to be captured or written.")
 			.Field("shown", &StatsPhotos::Shown, "Photo images the album keeps to show in UI (at most 64).")

@@ -53,6 +53,7 @@ namespace Engine {
 	class ReplayRecorder;
 	class SaveDataStore;
 	class Scene;
+	class SubSceneAssetOwners;
 	class SubSceneSystem;
 	class ScriptApiRegistry;
 	class ScriptEngine;
@@ -419,6 +420,11 @@ namespace Engine {
 		// between its request and its activation tick (SubSceneSystem); null: each preparation completes inline at its start,
 		// M50's behaviour. Either way the state at every tick is the same: the activation tick waits for the preparation.
 		JobSystem* Jobs = nullptr;
+		// M67 (Docs/Decisions/0090-m67-island-frames-and-release.md decision 3A): the host's island-asset owner record, kept
+		// beside its asset manager (Assets) and outliving the session, which every session the host makes over that manager
+		// shares, so an island asset passes between overlapping sessions (SubSceneAssetOwners); null: the session keeps its
+		// own, for its current and pending scenes' systems. Outside the state hash.
+		SubSceneAssetOwners* SubSceneOwners = nullptr;
 	};
 
 	// M43 (Docs/Decisions/0061-m43-static-scenery.md decision 3): the work of the last tick, deterministic counters of what a
@@ -786,8 +792,19 @@ namespace Engine {
 		// (GpuResourceCache::CollectReleased) where it has a cache. Changes the asset manager and the shape cache, never the
 		// simulation (a released asset loads again at its version). Main thread, between frames.
 		uint32_t ReleaseStreamedAssets();
+		// M67 (Docs/Decisions/0090-m67-island-frames-and-release.md decision 3A, ADR 0087 decision 3G amended): the session's
+		// end for its islands: ends the current scene's ledger and a pending transition's (SubSceneSystem::ReleaseAll), so
+		// each streamed asset another live session's island uses passes to that session and the rest is released now; adds
+		// them to GetReleasedAssetCount, then drops the physics shapes no body holds. Every host calls it at a safe point
+		// before the session goes (editor play's end and a record or replay replacing it, a test runner's sessions, the
+		// editor's replay preflight, the Runtime's replacement); a failed start ends its ledger itself. Returns the assets
+		// released, which the owner record also counts for the host's mirrors (SubSceneAssetOwners::TakeEndReleases). The
+		// session's islands are not stepped after it. Changes the asset manager and the shape cache, never the simulation.
+		// Main thread.
+		uint32_t ReleaseAllStreamedAssets();
 		// M65 (decision 3H): the assets ReleaseStreamedAssets released since the session started (Application.GetStats'
-		// ReleasedAssets, stats.get's subSceneStreaming.releasedAssets); outside the state hash.
+		// ReleasedAssets, stats.get's subSceneStreaming.releasedAssets); outside the state hash. M67: and those
+		// ReleaseAllStreamedAssets released.
 		[[nodiscard]] uint64_t GetReleasedAssetCount() const;
 
 		// The state hash (§13.7, §5.1): XXH64 (seed 0) over the scene's minified canonical serialization

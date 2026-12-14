@@ -301,7 +301,7 @@ namespace Engine {
 					const StaticShadowLevel chosen = level == 0 ? StaticShadowLevel{ .Key = caster.Key, .Signature = caster.Signature } : caster.Levels[level - 1U];
 					if (chosen.Key == NoStaticShadowKey)
 						continue;
-					AddStaticFaceCaster(buckets, chosen.Key, cell.FirstRecord + caster.Item, chosen.Signature);
+					AddStaticFaceCaster(buckets, cell.Keys[chosen.Key], cell.FirstRecord + caster.Item, chosen.Signature);
 					buckets.Wind = buckets.Wind || caster.Wind;
 				}
 			}
@@ -313,8 +313,46 @@ namespace Engine {
 			ShadowCasterDraw Draw{};
 			MeshInstanceKey Key{};
 			InstanceRecord Record{};
-			AssetHandle Material{}; // M46 (the W46.4 review, finding 1): the submesh's material, which a static wind caster keys by
+			AssetHandle Material{};              // M46 (the W46.4 review, finding 1): the submesh's material, which a static wind caster keys by
+			ShadowSignatureTail SignatureTail{}; // M67: its signature's bytes after the world matrix
 		};
+
+		// M67 (Docs/Decisions/0090-m67-island-frames-and-release.md decision 3C): appends a value's bytes to a signature's tail,
+		// as HashShadowValue and XXH64Hasher::UpdateU64 feed them (XXH64 streams: one Update of the tail hashes as the values do).
+		class ShadowSignatureTailWriter
+		{
+		public:
+			explicit ShadowSignatureTailWriter(ShadowSignatureTail& tail)
+				: m_Tail(&tail)
+			{
+			}
+
+			void UpdateU64(uint64_t value)
+			{
+				for (uint32_t index = 0; index < 8; ++index)
+					Append(static_cast<std::byte>(value >> (8 * index)));
+			}
+
+			template<typename T>
+			void HashValue(const T& value)
+			{
+				for (const std::byte byte : std::as_bytes(std::span<const T>(&value, 1)))
+					Append(byte);
+			}
+		private:
+			void Append(std::byte byte)
+			{
+				ENGINE_CORE_VERIFY(m_Tail->Size < m_Tail->Bytes.size(), "a shadow signature's tail must fit its bytes");
+				m_Tail->Bytes[m_Tail->Size++] = byte;
+			}
+
+			ShadowSignatureTail* m_Tail = nullptr; // not owned
+		};
+
+		[[nodiscard]] static std::span<const std::byte> GetTailBytes(const ShadowSignatureTail& tail)
+		{
+			return std::span<const std::byte>(tail.Bytes.data(), tail.Size);
+		}
 
 		// The caster draws of `item` (a caster with a finite world matrix whose mesh `mesh`, the cache's copy, has its vertex,
 		// index, attribute and wind buffers) whose vertices `source` gives, one per submesh that casts, in submesh order, with
@@ -374,18 +412,18 @@ namespace Engine {
 				candidate.Record = MakeMeshInstanceRecord(item, swaying ? DrawFlagWind : 0U);
 				candidate.Record.WindResponse = swaying ? PackWindResponse(material.Wind) : 0U;
 				// M29 (decision 4): what this draw puts into a depth map. An Opaque caster binds no material, so its material does
-				// not count; a deformed caster's vertices are its entity's, posed by its palette and weights.
-				XXH64Hasher signature;
-				Utils::HashShadowValue(signature, item.World);
-				signature.UpdateU64(item.Mesh.GetValue());
-				signature.UpdateU64(mesh.Version);
-				signature.UpdateU64(indexOffset);
-				signature.UpdateU64(indexCount);
-				signature.UpdateU64(level);
-				signature.UpdateU64(candidate.Draw.Variant);
-				signature.UpdateU64(candidate.Draw.ReflectedVariant);
-				signature.UpdateU64(mask ? materialHandle.GetValue() : 0U);
-				signature.UpdateU64(mask ? material.Generation : 0U);
+				// not count; a deformed caster's vertices are its entity's, posed by its palette and weights. M67 (decision 3C): the
+				// world matrix first, then the tail, which items of the same mesh, materials, mirroring and parameters share.
+				ShadowSignatureTailWriter tail(candidate.SignatureTail);
+				tail.UpdateU64(item.Mesh.GetValue());
+				tail.UpdateU64(mesh.Version);
+				tail.UpdateU64(indexOffset);
+				tail.UpdateU64(indexCount);
+				tail.UpdateU64(level);
+				tail.UpdateU64(candidate.Draw.Variant);
+				tail.UpdateU64(candidate.Draw.ReflectedVariant);
+				tail.UpdateU64(mask ? materialHandle.GetValue() : 0U);
+				tail.UpdateU64(mask ? material.Generation : 0U);
 				// M31's parameters (batch 1's landing and its review, finding 2): exactly the instance-record values a Mask
 				// caster's fragment shader (Shadow.slang's PSMain) reads under DrawFlagMaterialParameters. The dissolve's amount
 				// always; its noise scale only while the amount is above 0 and below 1, the only amounts that sample the noise;
@@ -393,21 +431,24 @@ namespace Engine {
 				// dissolve tests no alpha and samples the noise without the offset). A fade and a tint never reach a shadow, and an
 				// Opaque caster reads no record value.
 				const bool parameters = mask && (candidate.Record.Flags & DrawFlagMaterialParameters) != 0;
-				signature.UpdateU64(parameters ? 1U : 0U);
+				tail.UpdateU64(parameters ? 1U : 0U);
 				if (parameters)
 				{
 					const float dissolve = candidate.Record.DissolveAmount;
-					Utils::HashShadowValue(signature, dissolve);
+					tail.HashValue(dissolve);
 					if (dissolve > 0.0f && dissolve < 1.0f)
-						Utils::HashShadowValue(signature, candidate.Record.DissolveNoiseScale);
+						tail.HashValue(candidate.Record.DissolveNoiseScale);
 					if (material.AlphaMode == AlphaMode::Mask)
-						Utils::HashShadowValue(signature, candidate.Record.UVOffset);
+						tail.HashValue(candidate.Record.UVOffset);
 				}
 				// M46 (decision 3E): a wind caster's response and the render's wind, which change its depth every frame. M61
 				// (Docs/Decisions/0082-m61-weather.md decision 3D): the calm signature leaves the render's wind out.
-				signature.UpdateU64(swaying ? 1U : 0U);
+				tail.UpdateU64(swaying ? 1U : 0U);
 				if (swaying)
-					signature.UpdateU64(candidate.Record.WindResponse);
+					tail.UpdateU64(candidate.Record.WindResponse);
+				XXH64Hasher signature;
+				Utils::HashShadowValue(signature, item.World);
+				signature.Update(GetTailBytes(candidate.SignatureTail));
 				XXH64Hasher calm = signature;
 				if (swaying && windFrame != nullptr)
 					Utils::HashShadowValue(signature, *windFrame);
@@ -740,8 +781,19 @@ namespace Engine {
 			draws.push_back({ .Draw = std::move(candidate.Draw),
 				.Key = { .Pipeline = candidate.Key.Pipeline, .Material = keyMaterial, .Mesh = candidate.Key.Mesh, .Submesh = candidate.Key.Submesh, .Lod = level },
 				.Wind = wind,
-				.WindResponse = candidate.Record.WindResponse });
+				.WindResponse = candidate.Record.WindResponse,
+				.SignatureTail = candidate.SignatureTail });
 		}
+	}
+
+	uint64_t ShadowPass::FinishStaticCasterSignature(const glm::mat4& world, const ShadowSignatureTail& tail)
+	{
+		// AppendCasterCandidates' recipe for a static caster: its world matrix, its tail, then no deformation.
+		XXH64Hasher signature;
+		Utils::HashShadowValue(signature, world);
+		signature.Update(Utils::GetTailBytes(tail));
+		signature.UpdateU64(0U);
+		return Utils::FinishShadowSignature(signature);
 	}
 
 	StaticShadowSet ShadowPass::PrepareStaticFaces(std::span<const StaticShadowCell> cells, size_t keyCount, const ShadowCascadeSet* cascades,

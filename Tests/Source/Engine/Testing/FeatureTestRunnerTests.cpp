@@ -2,17 +2,25 @@
 #include "Engine/Testing/FeatureTestRunner.h"
 
 #include "Engine/Asset/AudioClipData.h"
+#include "Engine/Asset/BuiltinMeshes.h"
+#include "Engine/Asset/BuiltinTextures.h"
 #include "Engine/Asset/DocumentData.h"
+#include "Engine/Asset/MaterialData.h"
+#include "Engine/Asset/MeshData.h"
 #include "Engine/Asset/ReplayData.h"
+#include "Engine/Asset/TextureData.h"
 #include "Engine/Core/Jobs/JobSystem.h"
 #include "Engine/Core/Jobs/MainThreadQueue.h"
 #include "Engine/Core/Json/JsonReader.h"
 #include "Engine/Core/Json/JsonWriter.h"
+#include "Engine/Core/UUIDGenerator.h"
 #include "Engine/Core/VirtualFileSystem.h"
 #include "Engine/Reflection/TypeRegistry.h"
 #include "Engine/Scene/Components/AudioSourceComponent.h"
+#include "Engine/Scene/Components/MeshRendererComponent.h"
 #include "Engine/Scene/Components/PointLightComponent.h"
 #include "Engine/Scene/Components/ScriptComponent.h"
+#include "Engine/Scene/Components/SubSceneComponent.h"
 #include "Engine/Scene/Entity.h"
 #include "Engine/Scene/SceneSerializer.h"
 #include "Engine/Scripting/RegisterBindings.h"
@@ -2818,6 +2826,83 @@ end))");
 			const Result<TestRunResult> result = runner.GetResult();
 			REQUIRE(result);
 			CHECK(result->Passed);
+		}
+
+		// M67 (Docs/Decisions/0090-m67-island-frames-and-release.md decision 3A; Skerries' S06, its 0.13.0 finding 2): suite
+		// discovery's scratch session places the start island before the first case, and each case's session (Isolation
+		// "Case") places it again. Each session's end releases what its islands streamed, so every case's session streams the
+		// island's mesh, material and texture and its unload releases them at the host's next safe point (ReleaseStreamedAssets
+		// after each Advance). On engine 0.13.0 discovery left them loaded, so no case's unload released anything; a fix of
+		// discovery alone still fails the second case, through the first case's session.
+		TEST_CASE("FeatureTestRunner: a start island's unload releases its own assets in every case, after discovery placed it")
+		{
+			RunnerHost host;
+			const AssetHandle island(0x67a0e0001);
+			const AssetHandle mesh(0x67a0e0002);
+			const AssetHandle material(0x67a0e0003);
+			const AssetHandle texture(0x67a0e0004);
+			Test::InMemoryAssetManager& assets = host.Compiler.GetAssetManager();
+			const Ref<MaterialData> rock = CreateRef<MaterialData>();
+			rock->BaseColorMap.SetHandle(texture);
+			assets.Publish(texture, CreateRef<TextureData>(GenerateBuiltinTexture(BuiltinTexture::Checker)), "Assets/Textures/Rock.png");
+			assets.Publish(material, rock, "Assets/Materials/Rock.material");
+			assets.Publish(mesh, CreateRef<MeshData>(GenerateBuiltinMesh(BuiltinMesh::Cube)), "Assets/Models/Rock.mesh");
+			{
+				UUIDGenerator ids = UUIDGenerator::CreateDeterministic(0x67a01);
+				const Scope<Scene> ledge = Scene::Create({ .Name = "Ledge", .Seed = 0, .Registry = &host.Compiler.GetTypes(), .IdGenerator = &ids, .Runtime = false });
+				MeshRendererComponent renderer;
+				renderer.Mesh.SetHandle(mesh);
+				renderer.Materials.emplace_back().SetHandle(material);
+				ledge->CreateEntity("Rock").AddComponent<MeshRendererComponent>(renderer);
+				const Result<Json> document = SceneSerializer::ToJson(*ledge);
+				REQUIRE(document.has_value());
+				host.PublishScene("Assets/Scenes/Ledge.scene", island, *document);
+			}
+			// Registered, not loaded: the first session that places the island streams them.
+			for (const AssetHandle handle : { mesh, material, texture })
+				REQUIRE(assets.Release(handle).has_value());
+			SubSceneComponent anchor{ .LoadOnStart = true };
+			anchor.Scene.SetHandle(island);
+			host.Compiler.GetScene().CreateEntity("Ledge").AddComponent<SubSceneComponent>(anchor);
+			host.RefreshScene();
+			host.Suite(R"(return Test.Suite("StartIsland",function()
+	local function unloadReleases()
+		local anchor = Scene.FindByName("Ledge").SubScene
+		Test.ExpectEqual(anchor.State, "Loaded", "the start island is placed")
+		local before = Application.GetStats().ReleasedAssets
+		anchor:Unload()
+		Test.WaitTicks(1)
+		Test.ExpectEqual(anchor.State, "Unloaded")
+		Test.WaitUntil(function() return Application.GetStats().ReleasedAssets > before end, 20)
+		Test.Expect(Application.GetStats().ReleasedAssets > before, "the start island's assets are released")
+	end
+	Test.Case("first", unloadReleases)
+	Test.Case("second", unloadReleases)
+end))")
+				.Isolation = TestSuiteSettings::IsolationMode::Case;
+
+			FeatureTestRunner runner;
+			REQUIRE(runner.Begin(host, {}));
+			for (uint32_t i = 0; i < 1000 && runner.IsRunning(); ++i)
+			{
+				const auto advanced = runner.Advance();
+				REQUIRE_MESSAGE(advanced.has_value(), (advanced ? "" : advanced.error().ToString()));
+				// The host's safe point: the active session's release queue.
+				if (host.Active != nullptr)
+					static_cast<void>(host.Active->ReleaseStreamedAssets());
+			}
+			CHECK_FALSE(runner.IsRunning());
+			const Result<TestRunResult> result = runner.GetResult();
+			REQUIRE(result);
+			REQUIRE(result->Cases.size() == 2);
+			for (const TestCaseResult& row : result->Cases)
+			{
+				INFO(row.Case << ": " << row.Message);
+				CHECK(row.Status == "passed");
+			}
+			CHECK(result->Passed);
+			for (const AssetHandle handle : { mesh, material, texture })
+				CHECK(assets.GetState(handle) == AssetState::Unloaded);
 		}
 	}
 

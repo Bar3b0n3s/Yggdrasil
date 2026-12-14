@@ -137,6 +137,11 @@ namespace Engine {
 		[[nodiscard]] bool IsPlaying() const;
 		// The running session; nullptr in Edit mode. Valid until Stop.
 		[[nodiscard]] PlaySession* GetSession() const;
+		// M67 (Docs/Decisions/0090-m67-island-frames-and-release.md decision 3A): the assets the ends of this controller's
+		// sessions released since the last call (play, record and replay, a test run's and the replay preflight's, which share
+		// the controller's island-asset owner record: SubSceneAssetOwners::TakeEndReleases), which EditorApp's safe point adds
+		// to its condition for dropping the released assets' mirrors.
+		[[nodiscard]] uint32_t TakeSessionEndReleases();
 		// M20 (Docs/Decisions/0031-m20-contract.md decisions 13 and 16): the open scene the running session belongs to, the
 		// played scene: the scene play.start, input.record or input.replay started it from (the addressed scene then, the
 		// active one, whose selection followed into the session; also when play.start {scene} plays a scene file), while that
