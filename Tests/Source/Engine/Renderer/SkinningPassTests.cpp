@@ -878,7 +878,10 @@ namespace Engine {
 
 			// A device loss: each use places the strips for as many renders as the frames in flight and lets them go for as
 			// many (so every timing slot records both), the pool holding their buffers at its end; the recovered renderer's
-			// first render creates both entries again, and the live objects match the use's before the loss.
+			// first render creates both entries again, and the live objects match the use's before the loss. The use ends
+			// waiting for the device, as it reads nothing back: the binding sets its last renders' caches dropped stay alive
+			// in their command lists until those complete, so without the wait the live counts depend on how far the GPU got
+			// (a Release build's faster recording left three of them alive after the recovery, phase 13's gate).
 			std::vector<uint32_t> counts;
 			Test::DeviceLossTest test;
 			test.Owners = { "GpuResourceCache", "SceneRendererPipelines", "SceneRenderer" };
@@ -892,6 +895,7 @@ namespace Engine {
 				}
 				for (uint32_t slot = 0; slot < device.GetFramesInFlight(); ++slot)
 					ENGINE_TRY(render(0));
+				device.WaitForIdle();
 				return std::vector<std::byte>{};
 			};
 			for (uint32_t warmUp = 0; warmUp <= RenderTargetPool::DefaultKeepFrames; ++warmUp)
