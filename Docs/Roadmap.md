@@ -87,8 +87,14 @@ The roadmap goes from an empty repository to a finished engine and editor (M15),
 | M65 Island streaming (phase 12, lands last, appending after M64's in the shared lists; 0.13.0 and the program's hardened gate) | phase 11 and phase 12's setup | M64 |
 | M66 A smooth volumetric light (phase 13, lands last: 0.14.0 and the phase's gate) | phase 12 | M67 |
 | M67 Island frames and the session's release (phase 13, lands first) | phase 12 | M66 |
+| M68 Camera-relative rendering (phase 14, lands fourth, bringing M72's and M73's debug draws into its render space at its landing) | phase 13 | M69 to M73 |
+| M69 Joints II (phase 14, lands fifth, adding its joint part to M71's per-entity appender at its landing) | phase 13 | M68, M70 to M73 |
+| M70 Ropes (phase 14, lands last, drawing its rope in M68's render space, hanging the sling on M69's joints and adding its part to M71's appender at its landing; 0.15.0, the demos' upgrades and the phase's gate) | phase 13 | M68, M69, M71 to M73 |
+| M71 Entity fingerprints and the game's version (phase 14, lands third) | phase 13 | M68 to M70, M72, M73 |
+| M72 Sound through walls and group pitch (phase 14, lands second) | phase 13 | M68 to M71, M73 |
+| M73 Doors that change paths (phase 14, lands first) | phase 13 | M68 to M72 |
 
-Milestones run in phases: the milestones of a phase are developed in parallel, each on its own branch in its own worktree, and their milestone-end `CI.py` runs go one at a time on the one GPU. Phase end: once the phase's last milestone has landed, main is pushed to `origin` as an off-site backup, and the work pauses for the product owner's go-ahead (`Docs/Decisions/0028-backlog-program.md` decision 14). Each phase lands in its merge train (ADR 0028 decision 17): phase 1 M18 and M19 in readiness order, then M20; phase 2 M21 and M22 in readiness order, then M23; phase 3 M24 at any time, M25 before M26, M26 last; phase 5 (M28 to M35, one phase without a hardened gate, `Docs/Decisions/0042-world-tree-engine-program.md` decision 2) M28, M29, M31, M32, M34 and M35 in readiness order, M32 before M33, then M30 and M33 in readiness order, landing in two batch gates (`Docs/Decisions/0051-gates-in-proportion.md`); phase 6 (M36 to M40, `Docs/Decisions/0052-world-tree-phase-6.md`) M36 before M37, and M38, M39 and M40 in readiness order with them, landing in at most two batch gates, the last with the hardening stage (`CI.py --milestone`); phase 7 (`Docs/Decisions/0058-m41-bone-attachments.md`, as amended) M41 then M42, after brief 21's three fixes reach main, in one batch with the hardening stage (`CI.py --milestone`) unless M41 lands ahead of a late M42 with `CI.py --require-clang-cl`. Phase 13 (M66 and M67, `Docs/Decisions/0088-phase-13.md`) lands M67 then M66 in one batch, its gate without the hardening stage (`CI.py --require-clang-cl`, the owner's answer 3). Rolling Ball was M18 until ADR 0028 and M24 in its first version; "M18" in the M16 and M17 sections below and in the ADRs up to 0027 means Rolling Ball, now M27.
+Milestones run in phases: the milestones of a phase are developed in parallel, each on its own branch in its own worktree, and their milestone-end `CI.py` runs go one at a time on the one GPU. Phase end: once the phase's last milestone has landed, main is pushed to `origin` as an off-site backup, and the work pauses for the product owner's go-ahead (`Docs/Decisions/0028-backlog-program.md` decision 14). Each phase lands in its merge train (ADR 0028 decision 17): phase 1 M18 and M19 in readiness order, then M20; phase 2 M21 and M22 in readiness order, then M23; phase 3 M24 at any time, M25 before M26, M26 last; phase 5 (M28 to M35, one phase without a hardened gate, `Docs/Decisions/0042-world-tree-engine-program.md` decision 2) M28, M29, M31, M32, M34 and M35 in readiness order, M32 before M33, then M30 and M33 in readiness order, landing in two batch gates (`Docs/Decisions/0051-gates-in-proportion.md`); phase 6 (M36 to M40, `Docs/Decisions/0052-world-tree-phase-6.md`) M36 before M37, and M38, M39 and M40 in readiness order with them, landing in at most two batch gates, the last with the hardening stage (`CI.py --milestone`); phase 7 (`Docs/Decisions/0058-m41-bone-attachments.md`, as amended) M41 then M42, after brief 21's three fixes reach main, in one batch with the hardening stage (`CI.py --milestone`) unless M41 lands ahead of a late M42 with `CI.py --require-clang-cl`. Phase 13 (M66 and M67, `Docs/Decisions/0088-phase-13.md`) lands M67 then M66 in one batch, its gate without the hardening stage (`CI.py --require-clang-cl`, the owner's answer 3). Phase 14 (M68 to M73, the first phase of the Updraft and Ninth Bell program, `Docs/Decisions/0091-updraft-ninth-bell-engine-program.md`) lands M73, M72, M71, M68, M69 and M70 in one batch, its gate without the hardening stage (`CI.py --require-clang-cl`, the owner's answer 2); the program's phase 15 lands in one batch and gates the same way, and phase 16's last lander, M87, runs the program's one hardened gate (`CI.py --milestone`), each in the train its ledger fixes. Rolling Ball was M18 until ADR 0028 and M24 in its first version; "M18" in the M16 and M17 sections below and in the ADRs up to 0027 means Rolling Ball, now M27.
 
 ---
 
@@ -2572,3 +2578,401 @@ Its milestone end is phase 13's batch gate: M66's `CI.py --require-clang-cl` (no
 **How the game will check it**
 - **Finding 1: the two stages' work spread over frames, or zones that name it; `Streaming: Landfall goes far off` in a Dist testing package, each frame's CPU time from the anchors' log lines.** Both: the zones and counters name every part in an editor or a Release build (Dist keeps no zones); the per-cell preparation and the sharing remove most of the work and the minimap's repeat; the frame's budget spreads the rest. `subScenes/SwapFrames/cpuMs` and `subScenes/UnloadFrames/cpuMs` measure a Landfall-sized swap against the 33 ms goal; "TextureViews: a texture view's child prepares no static cell its parent prepared" and "StaticScenery: the renderers of a frame prepare at most the frame's budget…" pin it. The game's Dist repro is the game's; its proxy may also drop the layers its distance culls (the grass and pebbles).
 - **Finding 2: a test run releasing as play does.** "FeatureTestRunner: a start island's unload releases its own assets in every case…" and the `IslandStreamingStart` suite in every mode; the rule for overlapping sessions is written down (a test run during play leaves the paused play session's island assets; a replay keeps what it uses; a transition hands off). The game's suites, run outside play, can read `ReleasedAssets` rising after Landfall and the Sandbar unload.
+
+## Phases 14 to 16 — the Updraft and Ninth Bell engine program
+
+After phase 13 (`Docs/Decisions/0088-phase-13.md`), the product owner's go-ahead of 2026-12-14 opened the Updraft and Ninth Bell engine program (`Docs/Decisions/0091-updraft-ninth-bell-engine-program.md`): the fifteen engine briefs of the two showcase games in design, Updraft's U01 to U09 and Ninth Bell's N01 to N06 (N06 covers Updraft, U07 covers Ninth Bell), every item delivered in full, optional ones included, with nothing sent to `Docs/Backlog.md` as deferred work or an accepted limit, and the owner's three extras: ragdolls, navmesh carving and the camera post effects. Twenty milestones, M68 to M87, in three phases, about 170 builder sessions; one setup item before phase 14 forks raises the Release automation and golden runs' bounds to 3,600 s (ADR 0039 decision 5, amended 2026-12-14), and there is no setup batch beyond it. Phase 14 (M68 to M73): camera-relative rendering (U09), Joints II (N02 and U01 item 7), ropes (U01), entity fingerprints and the game's version (N01, N06), sound through walls and group pitch (N03), doors that change paths (N04). Phase 15 (M74 to M80): terrain seams (U08), local wind and rotor wash (U04), thermal and night vision (U02), foliage at run time and burned ground with larger saves (U03), sequences (U07's runtime), ragdolls. Phase 16 (M81 to M87): local fog and low cloud (U05), rain on glass and lightning (U06), the Sequencer window (U07's editor), rebinding the UI navigation (N05), navmesh carving, and the camera post effects last. Each milestone runs on its own branch and worktree in waves, with an independent review per wave; each phase lands in one batch in its ledger's train, with one merge review and one gate from the landing worktree: `CI.py --require-clang-cl` for phases 14 and 15, and `CI.py --milestone`, the program's one hardened gate, at phase 16's last lander (the owner's answer 2). Each phase's ledger and milestone ADRs are written before it forks. Phase end: main pushed, the outcomes and corrections relayed to both games' sessions through the product owner, the phase's worktrees and branches removed, a pause for the owner's go-ahead.
+
+Phase 14's merge train is M73, M72, M71, M68, M69, M70 (ADR 0091, "Phase 14 reservation ledger"). M73 owns navigation and lands without adaptation; M72 owns the audio engine and `AudioSystem`; M71 owns `PlaySession`, the state hash and the replay format; M68 owns the renderer core and brings the earlier landers' debug draws into its render space; M69 owns the joint files and adds its part to M71's per-entity appender; M70, the last lander, owns `PhysicsSystem` and `PhysicsWorld`, draws its rope in M68's render space, sets `EngineVersionString` 0.15.0, regenerates FeatureTest (every replay at format 6, `Joints.replay` and `CharacterMoves.replay` at new hashes for M69's fields), records the demos' upgrades (M72's `Audio` section, M71's replay format), renders the six editor-UI images, regenerates the references and runs the phase's gate. The ledger fixes the IdSeed blocks (M68 6500-6599 to M73 7000-7099), the shared lists' order and the contended files. No demo's committed hash moves.
+
+## M68 — Camera-relative rendering
+
+**Scope.** Phase 14, fourth in its fixed train order (M73, M72, M71, M68, M69, M70): its merge appends after M71's hunks in the session, the test runner and the test host and after the earlier landers' entries in the shared lists (Perf's three files, the scaffolds, the suites, `stats.get`), and its one rebase of the debug drawings, where they enter the snapshot, covers M72's and M73's without a hunk in their files; it owns the renderer core for the phase (`RenderSnapshot.h`, `RenderStaticSet.h`, `ViewConstants`, `InstanceRecord`, `SceneRenderer.cpp`, `ShadowPass.cpp`, the shaders' world positions), and M70's rope tube follows its render space at M70's merge (ADR 0091 and its ledger; `Docs/Decisions/0092-m68-camera-relative-rendering.md` decisions 2 to 4). Updraft's U09: near geometry seen from far out jitters and its shadows stripe (a cockpit panel 0.7 m from the eye moves 1.1 px frame to frame 11.2 km out, 0.07 px at home), because positions, interpolation and the view are single precision at world magnitude. Every item of the brief: what is drawn no longer depends on the distance from the origin, presentation only, with the limit stated (100 km, tested). It amends ADR 0012 decision 6 (a snapshot's positions become relative to its origin) and the rendering half of ADR 0069 decision 1's "no origin rebasing" limit, and closes `Docs/Backlog.md` §6's row on the image-based light's clouds taken over the world origin. Delivered in three waves:
+- **W68.1:** a double translation beside every float world matrix, written by `TransformSystem` and read by extraction alone, its changes reaching only the render-side change lists; interpolation, attachments and skinned palettes in double; the snapshot's `Origin` and `AnchorOrigin`, every position relative to the origin (forced to 0 in this wave), every debug drawing rebased once where it enters the snapshot; the editor's explicit camera in double; world-space particles and trail points stepped relative to an anchor; `Test.GetProjectedPosition`; the bit-identity proof.
+- **W68.2:** the origin switched on, snapped to a 256 m grid with hysteresis; cell-anchored static and foliage records (`InstanceRecord` 224 bytes) rebased on the GPU by one function; the origin cell in `ViewConstants`' free words and the shadow and selection constants; culling; cascades fitted in render space and snapped in the world; the static shadow cache, TAA, motion vectors, the volume's history and texture views across origin moves; mirrors, bakes and far texture views with their own snapshot; the panel test (and the grid's decision); `Golden: LargeWorld` and its four twins.
+- **W68.3:** the world-anchored patterns from the anchor (wind gusts, sky altitude and clouds, the image-based light's clouds under the camera, the water's clipmap, detail frame and drift wrap, the weather's box and fold, the pixel-perfect camera, the editor's grids); the editor's gizmos, picking and brushes at distance; `stats.get`'s `renderOrigin`; 24 far-twin goldens; FeatureTest's `LargeWorld` suite and replay; `test_large_world.py`; Perf; the documents.
+
+Its milestone end is phase 14's batch gate: M70's `CI.py --require-clang-cl` (no hardening).
+
+**Deliverables**
+- **Precise translations, presentation only.** `WorldTransformComponent` and `PreviousWorldTransformComponent` gain a double `Translation`; the float matrices, physics' change lists, `InterpolationResetTag` and `Transform.RenderPosition` are bit-identical, so no simulation state, script value or state hash changes.
+- **Render space.** A snapshot's positions are relative to its `Origin`, a double on a 256 m grid kept while the camera stays within 256 m of it (the camera always within about 443 m, a float step of 30 µm); 0 for every scene whose camera lies within 128 m of the world origin, every golden included. World-anchored patterns take their absolute frame from `AnchorOrigin`.
+- **The GPU.** Static and foliage records hold a 32 m cell and an offset, shared by every view and origin; one rebase function in `Common/RenderSpace.slang` for the scene, shadow and selection programs, so their depth bits stay identical and a still item's motion stays exactly zero; no new pass, pipeline, program or binding (109 and 41 stay).
+- **Shadows and temporal state.** Cascades fitted in render space with their texel grid anchored to the world; the static shadow cache, TAA's history, motion vectors, the volume's history and texture views rebased once per origin move; the move frame's shadow redraw counted (never more than a frame with the cache cleared) and its GPU time printed by Perf.
+- **Everything else drawn:** wind, sky and clouds, water (with the detail drift's wrap fixed at the three layers' common period, 34 `DetailScale`), weather, particles and trails (anchored), mirrors, probes and bakes, photos, far texture views (their own snapshot beyond 2,048 m), the editor's camera, gizmos, picking, brushes and grids.
+- **The stated limit.** Rendering holds to at least 100 km from the origin, tested at (7,900, 7,900), (15,000, 15,000), the map's corner (24,576, 24,576) and 100 km; the simulation's float step (1 mm at 8 to 16 km, 2 mm at 16 to 33 km, 4 mm at 33 to 65 km, 8 mm beyond) stays with the release tier's floating origin.
+- **The render-space contract** for later milestones: an exact snapped origin, positions computed once in double, cell-anchored cross-frame data, anchored patterns from `AnchorOrigin`, history rebased, caches keyed with the origin; M70's rope tube and U08's seams (shared edge vertices stay bit-equal) follow it.
+- **No new** component, field, enum value, validation code, settings section, format, method or MCP tool; `stats.get`'s view summary gains `renderOrigin` (68 fields); the `Test` namespace gains `GetProjectedPosition`.
+- **Goldens.** `Golden: LargeWorld` (79), authored on a 1/128 m grid; 28 far twins (the scene translated by grid multiples, the anchor kept), each byte-identical to a reference rendered in the same run: the home scene with every root translation rounded as at the twin's offset (a root moved to 24,576 m rounds to 1/512 m, so no twin can equal its committed home image).
+- **Perf.** `foliage/Landfall26kCorner/gpuMs` (3.0 ms, the home set's budget), warning-only.
+- **FeatureTest.** `LargeWorld.jsonl` (6501), `LargeWorldReplay.jsonl` (6502), `GoldenLargeWorld.jsonl` (6503): the `LargeWorld` suite in every mode and its replay.
+
+**Acceptance**
+- "TransformSystem: a precise translation equals the exact composition of its chain in double"
+- "TransformSystem: precise translations leave the float world matrices, the change lists and RenderPosition bit-identical"
+- "Scene: a change of an entity's precise translation alone reaches the render lists and never the simulation lists"
+- "PlaySession: the interpolation snapshot keeps each entity's previous precise translation"
+- "RenderExtraction: a flying rig's child panel projects as steadily at 11.2, 21.2, 34.75 and 100 km as at home" (fails on `f33b9b52`)
+- "RenderExtraction: a skinned palette and a bone attachment far from the origin are as precise as at home"
+- "RenderSnapshot: SelectRenderOrigin keeps its origin within reach and snaps to the grid beyond it"
+- "RenderExtraction: a scene moved by whole grid steps extracts bit-identical render-space data"
+- "RenderExtraction: an origin of 0 extracts a root's values bit for bit and a child's within one rounding, and every position of a snapshot is relative to its origin"
+- "RenderExtraction: an enabled Foliage reaches the snapshot with its layers at its world matrix" (amended: the cell plus the relative translation in double)
+- "RenderStaticCache: a static cell carries each item's precise translation"
+- "Shadows: a cascade far from the origin is the cascade at home, and its texel grid holds across an origin move"
+- "TemporalHistory: an origin move rebases the previous camera, worlds, particles and waters, and a still item keeps zero motion while the origin stays"
+- "RenderAnchoring: the gusts, the clouds, the water's levels and detail frame, the weather's fold and the sky's altitude are one absolute field at two origins"
+- "WaterGeometry: the detail drift wraps on the layers' common period, so the foam and the second layer never jump" (fails on `f33b9b52`)
+- "WaterGeometry: a water's detail coordinates stay within the lattice's reach at any distance from its frame"
+- "SkyLighting: the image-based light takes its clouds under the camera, stepped"
+- "ParticleSimulation: world-space particles step relative to their anchor, bit-identical at home and as precise far out"
+- "TrailSystem: a trail's points are recorded relative to its anchor, bit-identical at home and as precise far out"
+- "ViewProjection: a render-space pixel ray plus the origin is today's world ray at home"
+- "EditorCamera: navigation 35 km out keeps its double precision"
+- "FeatureTestRunner: GetExtractedPosition adds the snapshot's origin and GetProjectedPosition projects in render space"
+- "StatsGet: the view summary reports the render origin"; "Shaders: SharedStructsMatchReflection" and "Shaders: LayoutsMatchReflection" (amended)
+- "LargeWorld: a cockpit panel's centroid moves under 0.2 px a frame and within 0.05 px of home's at every test place" (gpu)
+- "LargeWorld: the cabin's shadow on the panel is as even far out as at home" (gpu)
+- "SceneRenderer: cell-anchored static and foliage records draw far from the origin as at home" (gpu)
+- "SceneRenderer: the prepass, the forward pass and the selection mask place a far static item at the same depth bits" (gpu)
+- "SceneRenderer: a static cell straddling the frustum's edge at 100 km is drawn" (gpu)
+- "GpuResourceCache: an origin move rebuilds no foliage cell and rewrites no static record" (gpu)
+- "ShadowPass: the static shadow cache hits while the origin stays and redraws once when it moves" (gpu)
+- "ShadowPass: an origin move's frame draws no more shadow work than a frame with the cache cleared, and the next frame hits again" (gpu)
+- "SceneRenderer: a world rendered at two origins a grid step apart draws the same image" (gpu)
+- "VolumetricFog: an origin move reprojects the volume's history" (gpu)
+- "TextureViews: a texture view far from its parent's origin renders its own snapshot as precisely as a near one" (gpu)
+- "SceneRenderer: a renderer drawing far from the origin recovers from a device loss with the same image" (gpu)
+- `Golden: LargeWorld`, its four twins and the 24 far twins each byte-identical to its same-run reference; every other golden passes unchanged (78 at the base).
+- `test_large_world.py` passes; the `LargeWorld` suite passes in the editor, Release and Dist; `LargeWorld.replay` and every committed replay verify at their hashes in Debug, Release and Dist.
+- Perf.py's `foliage/Landfall26kCorner/gpuMs` within 3.0 ms (warning-only), the origin move's frame printed; `foliage/Landfall26k/*`, `lod/Forest/gpuMs` and `staticScenery/20000Entities/cpuMs` re-read.
+
+**How the game will check it**
+- **The red panel 0.7 m before the cockpit eye moves under 0.2 px at (7,900, 7,900) and (15,000, 15,000), as at home.** "RenderExtraction: a flying rig's child panel projects as steadily…", "LargeWorld: a cockpit panel's centroid moves under 0.2 px…", the `LargeWorld` suite in every mode and `Golden: LargeWorld`'s twins at both places. The game's probe holds with its cockpit camera a child entity of the aircraft; a script-placed camera keeps the float step (a correction to the brief).
+- **The cabin's shadow on the panel stays even at both places.** "LargeWorld: the cabin's shadow on the panel is as even far out as at home", the cascades' case and the shadow goldens' far twins.
+- **The World suite's hashes are unchanged by the engine update.** "TransformSystem: precise translations leave the float world matrices… bit-identical", the determinism suite and every committed replay at its kept hash; the game's own World suite on 0.15.0 is the game's. A body simulated apart from the camera keeps the simulation's float step until the floating origin (a correction to the brief).
+
+## M69 — Joints II
+
+**Scope.** Phase 14, fifth in its train order (M73, M72, M71, M68, M69, M70): its merge appends after M68's in the lists the phase shares (`BuiltinComponents.h`, the scaffolds and suites, Perf's three files, the documents), adds its joint state to M71's per-entity fingerprint appender, writes its per-entry joint hash through M71's sink, and appends its hunks of `PhysicsWorld.{h,cpp}` (the destructor's and the placement's one line each), `PhysicsSystem.h`, `PhysicsSystemVehicles.cpp`'s `RankConstraints` and their state headers before M70, which owns `PhysicsSystem.*` and `PhysicsWorld.*` for the phase (ADR 0091 and its ledger; `Docs/Decisions/0093-m69-joints-ii.md` decisions 2 to 4). Ninth Bell's N02 (gear, rack-and-pinion and pulley joints for the clockwork puzzles: torque both ways, no drift over a 35-minute loop) and Updraft's U01 item 7 (point and swing-twist joints for slings and bails), with the rest of `Docs/Backlog.md` §2's "Jolt's other constraints" row (cone, six degrees of freedom, path) and its "Joint tuning" row; both rows close, ragdolls going to their own phase 15 milestone on these joints. Gears and racks are the engine's own couplings, since Jolt's drift fix holds only for whole-number ratios from a common zero. Delivered in three waves:
+- **W69.1:** the world: point, swing-twist, cone, six-DOF, path (with its arc-length table) and pulley on Jolt's constraints; the gear and rack-and-pinion couplings (a Jolt user constraint counting each hinge's whole turns exactly, committed at the velocity setup and recounted in the position step, coupling relative to a moving frame with a body that appears twice merged, re-meshing where a teleport places a body, bilateral, breakable); per-joint solver steps, soft hinge and slider limits, one-way motors; every refusal before Jolt; the readings; the world cases, the drift regression first.
+- **W69.2:** the eight components, three structs and four enums, the four M37 joints' new fields; the exclusion group; composition, the new `PHYSICS_JOINT_INVALID` subjects, synchronization (couplings after plain joints), kept state, priorities, breaking, the hash part as one function of an entry; the session, validator and determinism cases.
+- **W69.3:** the script reads, `physics.jointInfo`, the debug view, FeatureTest's `Mechanisms` scene, suite and replay, `test_physics.py`, Perf's `joints` part, the documents.
+
+Its milestone end is phase 14's batch gate: M70's `CI.py --require-clang-cl` (no hardening).
+
+**Deliverables**
+- **Eight joints** (category Joints, version 1, one joint per entity): `PointJoint`, `SwingTwistJoint` (swing cones, twist limits, swing and twist motors to a target rotation), `ConeJoint`, `SixDofJoint` (each of its six axes Free, Limited or Fixed, with friction, a motor and a direction; spring limits on translation), `PathJoint` (a Hermite path of points, looping or not, six rotation modes, a motor whose target is metres along the path) and `PulleyJoint` (two fixed points, a ratio, minimum and maximum lengths, `MaxLength` -1 the length at formation) on Jolt; `GearJoint` (`Ratio`, negative for gears turning opposite ways) and `RackAndPinionJoint` (`MetresPerTurn`; a drum of radius R is 2πR) as couplings on their own entities naming the `HingeJoint` and `SliderJoint` entities they couple.
+- **No drift.** A coupling counts each hinge's whole turns as integers (unwrapped on the branch its angular velocity predicts, at any speed, at the velocity setup, and recounted from that in the position step, so a hinge crossing ±π inside a step keeps its turn) and corrects the exact phase error, so any ratio stays in phase over any loop; its zero is where its joints are when it forms, is mended or a teleport places one of its bodies; a body made again keeps the train's phase.
+- **Torque both ways.** A wedged gear stops the train and the crank (a wedge is a `FixedJoint` added where the gear stands and removed to free it, so every wedge holds the gear where it is); a crank feels the train's reflected inertia.
+- **Joint tuning** on all twelve joints: `VelocitySteps` and `PositionSteps` (Jolt's per-constraint overrides); `LimitFrequency` and `LimitDamping` (soft limits) on hinges and sliders; `MotorDirection` (Both, Positive, Negative) for one-way motors. No version bump: added fields with defaults.
+- **The session.** Couplings synchronize after the plain joints and solve after them, before the vehicles; kept frames, the path's points and fraction, the pulley's formed length and the couplings' phase are kept across body re-creations and hashed per joint entity, the function M71's fingerprints share.
+- **Reads.** 22 proxy methods (`SwingTwistJoint:GetTwistAngle`, `GetSwingAngles`, `SixDofJoint:GetTranslation`, `GetRotation`, `PathJoint:GetPathPosition`, `GetPathLength`, `PulleyJoint:GetLength`, `GearJoint:GetError`, `RackAndPinionJoint:GetError`, and each type's `GetForce` and `GetTorque`); `physics.jointInfo` with `twist`, `swing`, `translation`, `rotation`, `pathPosition`, `length` and `error`; the collider view draws each type; `OnJointBreak` covers every type.
+- **Validation.** `PHYSICS_JOINT_INVALID` gains the subjects "hinge", "slider", "coupled", "twist", "path" and "pulley"; no new code.
+- **FeatureTest.** `Mechanisms.scene` and its suite in every mode (the sacristy lock, the funicular, the sluice, the four-point sling, the bail, a cone pendulum, a six-DOF drawer, a mine cart on a looping path, every field and method) and `Mechanisms.replay` from its recording suite (`Mechanisms.jsonl` 6601, `MechanismsReplay.jsonl` 6602).
+- **Perf.** `joints/Mechanisms/tickMs` (1.0 ms, warning-only): a 20-gear train with the other mechanisms in lockstep.
+- **Hashes.** FeatureTest's `Joints.replay` and `CharacterMoves.replay` and M37's committed machines hash take new values (their scenes' joints gain default fields; the simulation is unchanged); no demo holds a joint, so no demo moves and no `project.upgrade`.
+- **No new** category, validation code, settings section, script namespace or callback, method, stats field, pass, pipeline, golden, format version, fuzz target or library; every golden byte-identical.
+- **Frozen for the ragdolls milestone** (phase 15): `PhysicsJoint.h`, `PhysicsWorld.h`'s joints section, `SwingTwistJoint`, `ConeJoint`, `PointJoint` and `HingeJoint` version 1, the priority ranks, the hash's per-entry function and `physics.jointInfo`'s result.
+
+**Acceptance**
+- "PhysicsWorld: a point joint pendulum swings with the period of the analytic pendulum"
+- "PhysicsWorld: a swing-twist joint holds its body within its swing cones and twist limits, and its motors drive it to a target rotation"
+- "PhysicsWorld: a cone joint keeps its body's axis within its half angle"
+- "PhysicsWorld: a six-DOF joint frees, limits and fixes each axis by its mode, and its translation limits give by their spring"
+- "PhysicsWorld: a path joint's motor drives its body around a looping path to a position in metres along it"
+- "PhysicsWorld: a pulley holds its first length plus ratio times its second between its minimum and maximum"
+- "PhysicsWorld: a gear pair at ratio -1.5 stays in phase across 5,000 turns" (fails with Jolt's own gear and drift fix)
+- "PhysicsWorld: a six-gear train stays within 1e-3 rad of phase over a 35-minute loop"
+- "PhysicsWorld: a coupling counts its hinges' whole turns at 1,000 rad/s"
+- "PhysicsWorld: a coupling's position step keeps the phase when a hinge crosses ±π inside a step"
+- "PhysicsWorld: a gear pair on a swinging frame couples the gears' turns relative to the frame"
+- "PhysicsWorld: two equal gears on one light swinging plate stay in phase"
+- "PhysicsWorld: a crank driving a gear train accelerates as the train's reflected inertia gives"
+- "PhysicsWorld: a gear welded to the world stops its train and the crank under a constant torque"
+- "PhysicsWorld: a rack travels MetresPerTurn along its slider for each turn of its pinion"
+- "PhysicsWorld: destroying a coupled joint or its body destroys the coupling first, and its handle goes invalid"
+- "PhysicsWorld: soft hinge and slider limits give by their spring, and equal soft limits hold like a spring"
+- "PhysicsWorld: a one-way motor drives its joint one way only and lets it go the other"
+- "PhysicsWorld: per-joint solver steps keep a long chain under a heavy load from stretching"
+- "PhysicsJoints: a coupling formed after its hinges meshes where its gears are and keeps that phase"
+- "PhysicsJoints: a coupled gear's body created again keeps the train's phase and its counted turns"
+- "PhysicsJoints: a coupling whose named joint is not in force is not in force, and returns with it"
+- "PhysicsJoints: a gear coupling slips above its BreakTorque, and mended meshes where its gears then are"
+- "PhysicsJoints: a teleported gear re-meshes where it is placed and the train does not turn back"
+- "PhysicsJoints: a path joint attaches its body at the path point nearest its anchor at every creation"
+- "PhysicsJoints: a pulley whose MaxLength is -1 keeps the length it was formed at"
+- "JointsRegistration: the twelve joints exclude each other, and the four M37 joints' new fields default to today's behaviour"
+- "PhysicsJoints: a sacristy lock, a funicular, a sluice and a sling end in one state with 0, 1 and 8 Jolt threads" and "PhysicsJoints: the mechanisms' state hash equals the committed constant in every configuration"
+- "ProjectValidator: PHYSICS_JOINT_INVALID reports a coupling naming no hinge, a degenerate path and a pulley's crossed lengths"
+- "JointBindings: each new joint type reads its readings, force and torque after the last step"
+- "JointDebugDraw: each new joint type draws its shape in its state's colour"
+- "PhysicsMethods: physics.jointInfo reports a gear's error, a pulley's length and a six-DOF joint's translation and rotation in play"
+- M37's cases extended to the new types: the refusals, the priorities, the reasons, the hash part, the two histories, the removal paths, the random joints under Jolt's asserts; "PhysicsJoints: the machines' state hash equals the committed constant in every configuration" re-committed.
+- `test_physics.py` passes; the `Mechanisms` suite passes in the editor, Release and Dist; `Mechanisms.replay` verifies at one hash in Debug, Release and Dist and fails without its input; `Joints.replay` and `CharacterMoves.replay` re-recorded, every other replay at its kept hash; every golden byte-identical (78).
+- Perf.py's `joints/Mechanisms/tickMs` within 1.0 ms (warning-only), measured and recorded.
+
+**How the game will check it**
+- **The sacristy lock: a crank turned by forces drives five gears to three tumblers; a wedged gear stops the train and the crank.** The `Mechanisms` suite's lock cases (two wedges at different angles) and `Mechanisms.replay`; "PhysicsWorld: a crank driving a gear train accelerates…" and "PhysicsWorld: a gear welded to the world stops its train and the crank…". The game's own lock is the game's.
+- **The funicular: a car on a slider, a counterweight on a pulley, a Velocity motor on the drum; it stops at both stations without drift after 20 round trips.** The suite's funicular case (within 1 mm after 20 trips: the drum's hinge, a `RackAndPinionJoint` of 2πR to the car's slider, a `PulleyJoint` to the counterweight), with the rack and pulley world cases and the 35-minute train case.
+- **A rack-driven sluice gate opened and closed by a hand wheel.** The suite's sluice case and the replay.
+- **Replays of each verify in Debug, Release and Dist.** `Mechanisms.replay` in the determinism suite; the thread and committed-constant cases.
+- **U01 item 7: a stretcher on a four-point sling, the bucket's bail.** The suite's sling (`PointJoint` legs) and bail (`SwingTwistJoint`) cases; M70 adds the sling under a winched `Rope` at its merge.
+
+## M70 — Ropes
+
+**Scope.** Phase 14, last in its train order (M73, M72, M71, M68, M69, M70): it owns `PhysicsSystem.{h,cpp}` and `PhysicsWorld.{h,cpp}` for the phase (M72, M71 and M69 append), appends after the other landers in every shared list, and at its merge writes its rope item in M68's camera-relative render space, adds the stretcher-on-a-four-point-`PointJoint`-sling case over M69's joints and joins M71's per-entity fingerprint appender; as the last lander it sets `EngineVersionString` 0.15.0, regenerates FeatureTest, records the demos' `project.upgrade`s (M72's `Audio` section, M71's replay format 6), renders the six editor-UI images, regenerates the references and runs the phase's gate (ADR 0091 and its phase 14 ledger; `Docs/Decisions/0094-m70-ropes.md` decisions 2 to 4). Updraft's U01, items 1 to 6 (item 7's joints are M69's): a rope or cable between two bodies or a body and a fixed point, with a winch, contact with the world, a drawn tube, script reads and determinism, plus the lead's decisions: rope-on-rope contact, capstan friction at wraps, the in-place mass write, the break at the connected end and a 1.5 px minimum drawn width. The load is carried by an implicit Jolt constraint through the cable's wraps with every body's mass; the cable's shape, drag, contact and winch are a first-party XPBD line beside it; the drawing is a skinned tube on the existing deform path. Nothing goes to `Docs/Backlog.md`. Delivered in four waves:
+- **W70.1:** the rope in the world without contact: `Physics/PhysicsRope.h`, `PhysicsWorld.h`'s Ropes section, the load path (a unilateral soft Jolt user constraint, `User2`, at the cable's axial stiffness), the cable (its points relative to a per-rope double anchor on a 256 m grid, so it steps far from the origin as at home; eight substeps, gravity, drag against per-point air, long-range attachments, bending, end impulses, winch insertion, sleep, catenary start, teleports), breaking at the connected end, `PhysicsWorld::SetBodyMass`.
+- **W70.2:** contact: segment contacts through Jolt queries, wrap runs on static, kinematic, end and third Dynamic bodies, spans with capstan friction (stick and slip at `e^(mu theta)`), rope and self contacts, loads carried across another rope's span, "random ropes never reach a Jolt assert".
+- **W70.3:** the session and tools: `Rope` in a new Ropes category, `PHYSICS_ROPE_INVALID`, synchronization after the foliage bodies, PreStep's winch and air with the air hook phase 15's local wind feeds, PostStep's breaks and `OnRopeBreak`, free ends, the attach rule, in-place mass in the session, the hash part, ropes holding light bodies, the twelve `Rope` methods, `physics.ropeInfo`, the debug view.
+- **W70.4:** drawing and coverage: `engine://Meshes/RopeTube`, `RopeRenderer`, extraction (arc-length interpolation, rendered ends, the minimum width, the edit catenary), the `RopeTube` golden and gpu cases, FeatureTest's `Ropes` scene, suite and replay, Perf's `ropes` part, the documents.
+
+Its milestone end is phase 14's batch gate: M70's `CI.py --require-clang-cl` (no hardening).
+
+**Deliverables**
+- **`Rope`** (category Ropes): `ConnectedBody` (a body, null for a world point), `Anchor`, `ConnectedAnchor`, `Attached`, `Length`, `MinLength`, `MaxLength`, `WinchSpeed`, `WinchAcceleration`, `WinchMaxForce`, `MassPerMetre`, `Stiffness` (EA), `Damping`, `BendStiffness`, `Radius`, `SegmentLength`, `DragCoefficient`, `Collide`, `CollideRopes`, `CollisionLayer`, `Friction`, `CollideConnected`, `BreakForce`, `Broken`, `VelocitySteps`, `PositionSteps`. The load bobs on its physical stretch `T L / EA`, two-way with the aircraft at any mass ratio; up to 256 points a cable.
+- **The winch:** the speed ramps to its target, stops at the drum's limits and stalls above `WinchMaxForce`; the rest length moves continuously, so nothing jumps and no energy is gained.
+- **Contact:** the cable rests on and slides over bodies, terrain and foliage trunks, and carries its load around wraps (a ledge, a skid, a trunk, a body it presses down); capstan friction holds a wrap until its sides' tensions part by `e^(mu theta)`; ropes collide with each other and themselves, and a load hung over another rope reaches that rope's ends.
+- **Breaking:** above `BreakForce` the connected end lets go, `Broken` is written and `OnRopeBreak(self, tension)` is called; the cable hangs from its hoist. A connected entity leaving play frees the end.
+- **In-place mass:** a Dynamic body's `Mass` or `MassProperties` written in play keeps its body, contacts, joints, vehicle and ropes (amending ADR 0014 decision 11 and ADR 0062 decision 3), so a filling bucket stays one body.
+- **The air hook:** the cable's drag reads the air at each point through `IPhysicsAirSource` (`PhysicsSystem::SetAirSource`), the scene's `Wind` until phase 15's local wind sets its field there.
+- **Drawing:** `RopeRenderer` (`Material`, `MinScreenWidth` 1.5 px, shadows) draws a lit, shadowed, skinned tube interpolated between ticks, meeting its rendered ends, at least 1.5 px wide at any distance, in M68's render space; no new pass, pipeline or snapshot member.
+- **Reads:** the `Rope` proxy's `GetTension`, `GetPathLength`, `GetWinchSpeed`, `GetStartPosition`, `GetEndPosition`, `GetStartVelocity`, `GetEndVelocity`, `GetStartForce`, `GetEndForce`, `IsTouching`, `GetContacts` and `GetPoints`; `physics.ropeInfo`; the debug view; `PHYSICS_ROPE_INVALID`.
+- **Determinism:** a rope part in the physics block (nothing without a rope, so no committed hash moves) and in M71's per-entity appender.
+- **Golden:** `RopeTube` (a power line, a hoist cable, a far 5 mm cable kept visible), with its far twin byte-identical to a same-run reference (M68's form).
+- **Perf:** `ropes/Hoist90m/tickMs` (0.3 ms, warning-only).
+- **FeatureTest:** `Ropes.scene` and its suite in every mode, `Ropes.replay`, `RopeSling.scene` (a stretcher on four `PointJoint` straps) and `RopeSling.replay`, the golden scene (IdSeeds 6701 to 6705).
+- **No new** registry enum, settings section, script namespace, MCP tool, pass, pipeline, program, file format, fuzz target or library.
+
+**Acceptance**
+- "PhysicsWorldRopes: a 60 m line under a 2,250 kg body swings a 300 kg load at the pendulum's period" (the free top body's two-body period, `2 pi sqrt(L M / (g (M + m)))`)
+- "PhysicsWorldRopes: a loaded cable stretches by T L / EA"
+- "PhysicsWorldRopes: the winch reels at its speed under load with no step in position" and "PhysicsWorldRopes: winching never adds energy"
+- "PhysicsWorldRopes: a 10 kg hook under a 2,250 kg body holds its length"
+- "PhysicsWorldRopes: a cable laid over a box edge carries its load along the wrapped path and slides as its anchor passes", "…a wrap on an end body folds into its attachment", "…a cable bent over a Dynamic body presses it with T (u_in - u_out)"
+- "PhysicsWorldRopes: a wrap holds until its sides' tensions part by e^(mu theta), then slips" and "…a cable wound twice round a post holds e^(4 pi mu) times its free end's pull"
+- "PhysicsWorldRopes: a cable hung over another rope's span carries its load into that rope's ends" and "…ropes and one rope's own segments never pass through each other"
+- "PhysicsWorldRopes: a rope breaks at its connected end above its BreakForce and holds below it", "…reeling in stalls while the tension exceeds WinchMaxForce", "…a free end hangs from its start", "…a cable at rest sleeps and wakes with an end, the air or a setting", "…the cable's drag pulls each point toward its air"
+- "PhysicsWorldRopes: random ropes and edits never reach a Jolt assert" and "…ropes given the same priorities step identically whatever order they were created in"
+- "PhysicsWorldRopes: a rope between kinematic ends at (24,576, 50, 24,576) swings, sags and slides as at home" and "…a start leaving its grid cell moves the cable anchor by whole steps and the cable steps on unchanged"
+- "PhysicsWorld: SetBodyMass changes a Dynamic body's mass in place, keeping its handle, contacts, joints and ropes"; "PhysicsSystem: a Dynamic body's Mass written every tick keeps its body, joints and ropes"; "PhysicsSystem: a MassProperties moves a Dynamic body's centre of mass, and a write keeps the body and its velocities" (amended in place)
+- "PhysicsRopes: each rope that cannot be made gets one PHYSICS_ROPE_INVALID naming its reason" and "ProjectValidator: PHYSICS_ROPE_INVALID reports a rope without a body, with both ends on one body or with its Length outside its range"
+- "PhysicsRopes: a rope keeps its cable when its body is created again", "…an end entity leaving play frees the end without a break", "…attaching a rope longer than its path never yanks", "…the winch writes Length each tick and stops at MinLength and MaxLength", "…an end teleported re-forms the cable at rest", "…the air source reaches every cable point, and without one the scene's Wind does"
+- "PhysicsSystem: a broken rope writes Broken, its break reaches the listener after the joint breaks, and Broken written false mends it"; "ScriptEngine: OnRopeBreak reaches the rope entity's behaviours after the step's joint breaks"
+- "PhysicsRopes: a hoist, a drift, a ledge and a break end in one state with 0, 1 and 8 Jolt threads", "PhysicsRopes: the ropes' state hash equals the committed constant in every configuration" and "PhysicsRopes: one state reached through two histories steps identically"
+- "CharacterController: a light platform hung by ropes from a static beam is held"
+- "RopeBindings: every Rope method reads the rope after the last physics step, and a rope not in force raises"; "PhysicsMethods: physics.ropeInfo reports a rope in play"; "RuntimeAutomationServer: physics.ropeInfo reports a rope of the Runtime's session"; "RopeDebugDraw: a rope draws its cable, runs and contacts in its state's colour"
+- "BuiltinMeshes: the RopeTube is a unit tube of 256 rings of 8 sides, each ring skinned to its own joint"
+- "RopeExtraction: a rope's rings are its two ticks' cables resampled by arc length and blended at the snapshot's alpha, meeting its rendered ends", "…a winch's inserted point moves no ring by more than its arc-length share", "…an edit scene draws a rope as its catenary", "…a rope keeps MinScreenWidth at any distance and its Radius where that is wider", "…a rope far from the world origin draws in render space as at home"
+- "RopeRenderer: a 5 mm rope 100 m from the camera covers a pixel along its whole span at 1080p" (gpu) and "RopeRenderer: the deform pass places the tube within tolerance of the CPU reference" (gpu)
+- "PhysicsRopes: the rope part reaches its owner's fingerprint and the world hash's bytes are the sink's"
+- `Golden: RopeTube` and its far twin (byte-identical to its same-run reference); every other golden byte-identical (the six editor-UI images included)
+- `test_physics.py` reads `physics.ropeInfo` in play; the `Ropes` and `RopeSling` suites pass in the editor, Release and Dist; `Ropes.replay` and `RopeSling.replay` verify at one hash in Debug, Release and Dist and fail without their input; every committed replay verifies at its kept hash
+- Perf.py's `ropes/Hoist90m/tickMs` within 0.3 ms (warning-only)
+
+**How the game will check it**
+- **Hovers at 20 m and 90 m, the rescuer lowered at 1 m/s and winched back with a 90 kg patient on a stretcher.** The `Ropes` suite's two hovers and the `RopeSling` suite (four `PointJoint` straps), with the winch, energy and light-hook cases.
+- **A 3 m drift at a 60 m length: a pendulum's period, damped by drag.** The pendulum case and the suite's drift case at the two-body period (the aircraft free horizontally swings with its load, 6.1 % faster than a fixed top), the cable-drag case; a rigid load's own air drag is the game's force (the record's correction 7).
+- **A 30 m long line's 600 L bucket filling to about 700 kg and lifting out.** The suite's bucket case, its mass written while it fills with the rope in force throughout, and the 700 kg stretch case.
+- **A cable lying across a ledge as the aircraft passes.** The ledge, wrap and capstan cases, the suite's ledge case and `Ropes.replay`'s ledge checkpoint.
+- **Replays verify in every configuration; the cost of one 90 m cable is measured.** Both replays in the determinism suite's four runs, the thread-count and committed-hash cases, and `ropes/Hoist90m/tickMs`.
+
+## M71 — Entity fingerprints and the game's version
+
+**Scope.** Phase 14, third in its fixed train order (M73, M72, M71, M68, M69, M70): its merge keeps M73's and M72's hunks and appends after theirs in the lists it shares (`PlaySession.{h,cpp}`, `ScriptHost.h`, `RuntimeApp.cpp`, the scaffolds, Perf's three files, the documents); it owns `PlaySession.{h,cpp}`, the state hash and the replay format for the phase, and M69 and M70, landing after it, add their per-owner physics parts through its appender contract (`Docs/Decisions/0095-m71-entity-fingerprints-and-game-version.md` decisions 2 to 4). Ninth Bell's N01 and N06 (N06 covers Updraft): a fingerprint of one entity or a subtree, without the tick, readable by gameplay and by `play.state`, cheap enough for a town each quarter-hour and the lens every tick; a failing replay naming what diverged; the game's own version, label and development flag in scripts, `Game.json`, `session.info`, the log and crash reports, never in the state hash and pinned by replays. Delivered in four waves:
+- **W71.1:** the fingerprint core: per-type hash plans over the serialized fields, `EntityFingerprint` with its filter, subtrees and body modes, the physics blocks rebuilt on per-owner appenders through a typed sink (the world hash byte for byte), the world-level parts, the committed constants at Jolt thread counts 0, 1 and 8.
+- **W71.2:** `Entity:GetFingerprint`, `Scene.GetFingerprints`, `play.state {fingerprints}`, Perf's town and its two tick metrics, FeatureTest's `Fingerprints` suite in every mode.
+- **W71.3:** `Application.GetGameVersion`, one version rule, `Game.json` v3, the per-export label (`project.export`, `Editor --export-label`, `Export.py --label`), `session.info`'s version, the log and crash lines, FeatureTest's `GameVersion` suite in every mode.
+- **W71.4:** replay format 6: a divergence sketch at every checkpoint by default, exact delta tables by choice, the world parts, the `Game` header and its pinning, every report naming the diverged entities; the exact form's size for a 35-minute town loop; FeatureTest's three replays and its regeneration at format 6; the documents.
+
+Its milestone end is phase 14's batch gate: `CI.py --require-clang-cl` (no hardening).
+
+**Deliverables**
+- **Fingerprints.** `Entity:GetFingerprint(options?)` and `Scene.GetFingerprints(entities, options?)` (up to 4,096 in one call): 16 hex digits of XXH64 over the entity's name, parent, flag and tags (`Members`, never its own id), its components in the serializer's order (`Include`, `Exclude`, at most 64 names) and its physics state (`Body`: `Full`, `Pose` positions and rotations only, or `None`), or its subtree's with each member's depth. A pure read in every phase; never the tick, `Random` or any world-level block; never in the world hash. The same value in Debug, Release and Dist at every Jolt thread count.
+- **The physics blocks as per-owner parts.** Bodies, characters, joints, vehicles, placed wheels, foliage and 2D bodies each write their owner's bytes through one sink, which the world hash (unchanged byte for byte) and the fingerprint share; a later lander's new part (M69's couplings, M70's ropes) joins the same way, and a hashed component field needs nothing.
+- **`play.state {fingerprints}`**: named entities' fingerprints by path or id, with the same options, in request order.
+- **Replay format 6.** Each checkpoint and the final tick hold either a 1,217-byte sketch (the default: 4 partitions of 12 cells, naming 8 changed entities completely 99 % of the time) or, with `input.record {divergence: "Exact"}` or `test.run {recordDivergence: "Exact"}`, the entities changed since the previous checkpoint against a per-replay dictionary; both carry the eight world parts (Random, ids, the scene's structure, native, UI, save data, pause, locale), and the table holds every entity the scene document holds, disabled ones included. A failing playback names the first entity that diverged and every one it can (`input.replay`'s `diverged`, the stop reason, `test.run`'s rows): the sketch names about a dozen, the exact form all. Versions 1 to 5 read with no tables.
+- **The game's version.** `Application.GetGameVersion()`: `Version` and its parts, `Label`, `Development` (true in the editor), `EngineVersion`, `Build` (the running binary's). A replay records `{Version, Label, Development, EngineVersion}` and every playback presents them, `Application.GetVersion` included, so a replay that saves the version verifies after a bump and in every mode; `Build` is never pinned.
+- **`Game.json` v3** with `GameVersion` and `Label`; the label per export; `Export.Version` under the exporter's rule everywhere (three parts 0 to 65535, no leading zeros); `session.info`'s `version`, `label`, `development`; the Runtime's log line and crash report name the game's version.
+- **No new** component, field, validation code, settings section, method, MCP tool, callback, pass, golden, fuzz target or library; no committed hash moves.
+- **Perf.** `fingerprint/Town275/tickMs` (0.5 ms), `fingerprint/Lens12/tickMs` (0.05 ms) and `replay/Town35MinExact/MiB` (8.0), warning-only.
+- **FeatureTest.** `Fingerprints.jsonl` (6801), `GameVersion.jsonl` (6802), `FingerprintsReplay.jsonl` (6803) and `GameVersionReplay.jsonl` (6804): two suites in every mode, `Fingerprints.replay` (sketch), `FingerprintsExact.replay` and `GameVersion.replay`; every replay at format 6 at its kept hash. The demos' replays move to format 6 by the last lander's recorded upgrades.
+
+**Acceptance**
+- "StructInfo: a hash plan writes every stored serialized field in declaration order"
+- "EntityFingerprint: equal states at different ticks give equal fingerprints"
+- "EntityFingerprint: moving an isolated body by 1 cm changes only its fingerprint"
+- "EntityFingerprint: an excluded component never changes the fingerprint"
+- "EntityFingerprint: a subtree fingerprint changes with any member and with its shape"
+- "EntityFingerprint: Body Pose ignores velocities, sleep and kept state; None ignores bodies" and "…a kinematic body moved to a pose and one placed there agree with Body None"
+- "EntityFingerprint: the entity's own id is left out, and Members false leaves its name, parent, flag and tags out"
+- "EntityFingerprint: every serialized field reaches the fingerprint" (property case over every registered component)
+- "EntityFingerprint: native and unknown components are fingerprinted by their canonical text"
+- "EntityFingerprint: an unknown component name, a list over 64 names and a non-finite value are refused, located"
+- "EntityFingerprint: a pile's fingerprints match committed constants at Jolt thread counts 0, 1 and 8"
+- "PhysicsSystem: the world hash's physics bytes are the per-owner parts' through the sink"
+- "PhysicsSystem: an entity's state holds its bodies, character, joint, vehicle, wheel and foliage parts, without its id"
+- "Physics2DSystem: an entity's state holds its 2D bodies' parts, without its id"
+- "EntityBindings: GetFingerprint reads the entity's or its subtree's fingerprint with the options"
+- "SceneBindings: GetFingerprints fingerprints many entities in one call, in order"
+- "SceneBindings: fingerprints raise in an edit evaluation, for a destroyed entity and for bad options"
+- "PlayMethods: play.state returns named entities' fingerprints in request order" and "…refuse unknown entities and components at their pointers"
+- "VersionText: a version is three decimal parts of at most 65535 without signs or leading zeros" and "…a build label is empty or 1 to 32 letters, digits, '-' and '.'"
+- "ProjectSettings: Export.Version takes the exporter's rule"
+- "GameManifest: version 3 carries the game's version and label, and versions 1 and 2 read without them" and "…a bad GameVersion or Label is refused at its pointer"
+- "ApplicationBindings: GetGameVersion reads the host's version, label and development flag, the session's version"
+- "Exporter: the label and the game version reach Game.json and the report"; "ExportMethods: project.export refuses a bad label at /label"; "EditorCommandLine: --export-label needs --export and a valid label"
+- "SessionMethods: session.info's project names its version, label and development flag"
+- "CrashHandler: a report's App line names the game's version and label"; "ProcessContext: the log's start line names the app's version"
+- "ReplayDivergence: a sketch names every entity that differs up to its capacity", "…an overloaded sketch says it names part of the difference and never names a wrong entity", "…a sketch is 1,217 bytes with eight world parts and the same on every run", "…delta tables rebuild each checkpoint's table exactly; a returning entity keeps its index, a new one appends its id" and "…the table holds every entity the serializer writes, a disabled one included"
+- "ReplayData: a version 5 replay reads as version 6 with no divergence tables and a null Game", "…version 6 keeps the divergence tables and the Game header through text and cooking" and "…a malformed sketch, table or Game header is refused at its pointer"; the `ReplayData` and `GameManifest` fuzz cases kept with seeds at their new versions
+- "ReplayRecorder: a recording keeps a sketch at every checkpoint by default and delta tables when asked"
+- "ReplayPlayer: a failing checkpoint names the first entity that diverged", "…an exact replay names every entity that differs, past the sketch's capacity", "…a difference only in a world-level part names that part" (each of the eight), "…a playback presents the recorded game and engine versions and refuses a session that presents others" and "…a version 5 replay plays with the host's game version"
+- "FeatureTestRunner: a failed Checkpoint row names the first entity that diverged"; "ReplayMethods: input.replay reports the diverged entities, and input.record refuses divergence on Stop"; "ProjectMethods: project.upgrade rewrites a version 5 replay at version 6 with its hashes kept"
+- The `Fingerprints` and `GameVersion` suites pass in the editor, Release and Dist; `Fingerprints.replay`, `FingerprintsExact.replay` and `GameVersion.replay` verify at one hash in the Debug and Release editors and the exported Release and Dist, each failing without its input; every committed replay verifies at its kept hash.
+- `test_fingerprints.py`, `test_replay.py`, `test_read_replay.py`, `test_export.py`, `test_export_cli.py`, `test_client.py`, `test_runtime.py` and `test_perf.py` pass; Perf.py's three metrics within their budgets (warning-only), measured in their waves' records.
+
+**How the game will check it**
+- **Living 07:00 to 12:00 and skipping it give equal 12:00 fingerprints, citizen by citizen.** "EntityFingerprint: equal states at different ticks…", "…Body Pose ignores velocities…" and the `Fingerprints` suite's skip case in every mode; the game compares one tick after the skip, its rail-driven citizens with `Body = "None"` and its props with `Pose`, excluding `NavAgent` (its solved velocity), the components the lens writes (`MaterialParameters`, `RenderLayer`), `Animator` and `AnimatorIk`.
+- **A prop moved 1 cm changes only its fingerprint; a `MaterialParameters` tint leaves the filtered one unchanged.** "…moving an isolated body by 1 cm…", "…an excluded component never changes…" and the suite's cases.
+- **The Release editor's original-day fingerprints match a Dist testing export's.** The committed constants and `Fingerprints.replay` and `FingerprintsExact.replay` at one hash across the four runs.
+- **The lens's cost at 25 citizens and about 250 props.** `fingerprint/Town275/tickMs` and `fingerprint/Lens12/tickMs`.
+- **A failing replay names what diverged; `play.state` returns named fingerprints.** The `ReplayPlayer` cases, `test_replay.py`, `test_fingerprints.py`; the exact form's size for a 35-minute loop, `replay/Town35MinExact/MiB`.
+- **"Ninth Bell 0.3.0 (demo)" from a Dist export, "0.3.0 (dev)" in editor play; a save records the version; `Game.json` holds it; a replay verifies after a bump.** The `GameVersion` suite in every mode, `GameVersion.replay` across the four runs, "GameManifest: version 3…", "ReplayPlayer: a playback presents the recorded game and engine versions…" and `test_replay.py`'s bump.
+
+## M72 — Sound through walls and group pitch
+
+**Scope.** Phase 14, second in its fixed train order (M73, M72, M71, M68, M69, M70): its merge appends after M73's in the lists the two share (`BuiltinComponents.h`, `ProjectValidator.cpp`, the scaffolds, Perf's three files, the documents); it owns the audio engine, `AudioSystem`, `SessionMusic` and the `Audio` bindings for the phase, appends one occlusion query to M70's physics headers and its audio wiring to M71's `PlaySession`; its new project `Audio` section's recorded `project.upgrade` of the demos is M70's last-lander duty (ADR 0091 and its phase 14 ledger; `Docs/Decisions/0096-m72-sound-through-walls-and-group-pitch.md` decisions 2 to 4). Ninth Bell's N03, both parts: eavesdropping needs sound muffled through walls and doors, heard through open ones, and an audibility the subtitles can read deterministically; the 21:00 stop needs every group's pitch to sink. Authored rooms and portals plus a two-way occlusion cast through the physics world, per-collider, per-layer and default materials, an outdoor floor, every spatial voice occluded (one-shots included) under a project switch with a per-source override; a gameplay query from simulation state; a pitch per group with linear ramps, and one-shot and music options. It closes "pitch", "filters and sends on one-shots" and "occlusion" in `Docs/Backlog.md` §2's Audio row. Delivered in three waves:
+- **W72.1:** group pitch (a multiplier on every voice of the group, linear ramps on the engine's frame clock, kept across scene replacement), one-shot options (pitch, filter, send, occlusion), music pitch, the voice's ramped gain before its send split; the bindings, `audio.stats`' pitch fields and the `AudioPitch` suite in every mode.
+- **W72.2:** the `Audio` settings section; `AudioOccluder`, `AudioRoom`, `AudioPortal`, `AudioOcclusion` and `AudioOccluderMaterial`; the occlusion cast in `PhysicsWorld` and `PhysicsSystem`; `Scene/AudioPropagation` (rooms, a hop-bounded portal path, materials, the `Diffraction` floor, audibility); `Audio.GetPropagation` and `Audio.GetAudibility`; three validation codes.
+- **W72.3:** the voices' occlusion in `AudioSystem` (sources and one-shots), `audio.stats`' and `Test.GetAudioSource`'s occlusion fields, room and portal outlines, the `AudioOcclusion` scene, suite and replay in every mode, the Python cases, Perf's two metrics at the town's scale, the documents; its checks run the feature suite in Release, then the export suite (Release, Dist), then the determinism suite, as the landing does.
+
+Its milestone end is phase 14's batch gate: `CI.py --require-clang-cl` (no hardening).
+
+**Deliverables**
+- **Group pitch.** `Audio.SetGroupPitch(group, pitch, seconds?)` and `GetGroupPitch(group)`: each voice plays at its own pitch times its group's (Doppler on top), between 0.01 and 16, ramped linearly; the session's mix carries the pitches across `Scene.Load` and `Scene.Reload`, and the session's end restores the editor's. A group at 1 mixes bit for bit as before. No automatic link to the time scale: a game ramps it beside `Time.SetTimeScale`.
+- **One-shots and music.** `Audio.PlayOneShot(clip, position?, volume?, group?, options?)` with `OneShotOptions {Pitch, Occluded, LowPass, HighPass, Send}`; `MusicOptions.Pitch` and `MusicState.Pitch`.
+- **The occlusion model.** Rooms are `AudioRoom` boxes (`Priority`, `Outdoor`); openings are `AudioPortal`s with an `Openness` scripts write as a door swings; a direct path counts each collider crossed both ways (a single-sided wall occludes from either side), its material the collider's or its body's `AudioOccluder` (presets Stone, Wood, Glass, Cloth, Metal, or Custom), else its physics layer's entry in the project's `LayerMaterials`, else the project's `Default`; a portal path is the shortest open way within `MaxPortals` hops and `MaxDistance`, heard from the listener's doorway at its length; between outdoor points the direct path is floored by the project's `Diffraction`. The louder path wins.
+- **Every spatial voice.** Sources and one-shots, under the project's `Audio.Occlusion.Enabled` (off by default) and a source's `AudioOcclusion {Occluded}` override either way, a one-shot's `Occluded` option; occluded voices take the path's gain (before the reverb send) and the lower low-pass, and a portal path moves them to the doorway. Non-spatial voices and the session's music are never occluded.
+- **The gameplay query.** `Audio.GetPropagation(from, to?)` and `Audio.GetAudibility(from, source?, listener?)`, from the simulation's transforms and the physics world in the fixed step, with or without an audio engine, equal in every configuration while the listener is simulation state (an `AudioListener` moved only in the fixed step, or the player's position passed as `listener`); whatever the switch, they describe the model.
+- **The `Audio` settings section**: `Occlusion {Enabled, Layers, Default, LayerMaterials, Diffraction, MaxDistance, MaxPortals}`; validation `AUDIO_OCCLUSION_UNKNOWN_LAYER`, `AUDIO_PORTAL_ONE_ROOM`, `AUDIO_OCCLUDER_NO_COLLIDER`. Its canonical key reaches the four demos through M70's recorded `project.upgrade` (each `.eproj` gains the section's defaults; no replay hash moves).
+- **Observability.** `audio.stats`: each group's `pitch`, each voice's `effectivePitch`, `occluded`, `occlusionGain`, `occlusionLowPass`, `occlusionDistance`, `occlusionPortal`; `Test.GetAudioSource`'s pitch and occlusion fields; room and portal outlines with the editor's overlays.
+- **No new** method, MCP tool, callback, namespace, hash block, format version, pass, pipeline, golden, fuzz target or library.
+- **Perf.** `audio/Occlusion40/updateMs` (0.5 ms) and `audio/Audibility25/tickMs` (0.25 ms), warning-only, in a generated town of Ninth Bell's 45 buildings (about 120 rooms and 135 door and window portals, 40 voices); a per-tick cache of the portal graph only if the Release measure is over budget.
+- **FeatureTest.** `AudioOcclusion.jsonl` (6901: the inn, its tunnel, an outdoor corner, subtitles from the query), `AudioOcclusionReplay.jsonl` (6902), `AudioPitch.jsonl` (6903), in every mode.
+
+**Acceptance**
+- "AudioEngine: a group's pitch ramps linearly over the frames its setter names and multiplies every voice of the group"
+- "AudioEngine: a voice plays at its pitch times its group's, between MinAudioPitch and MaxAudioPitch"
+- "AudioEngine: a group at pitch 1 mixes bit for bit as before group pitch, and a group pitch ramp's capture is bit-identical across runs"
+- "AudioEngine: SetMix sets every group's pitch at once and GetMix returns the targets"
+- "AudioEngine: SetGroupPitch refuses an unknown group, a pitch outside MinAudioPitch to MaxAudioPitch and a ramp beyond MaxFadeFrames"
+- "AudioEngine: while the device reads, a group pitch ramp steps at each Update by the frames it read"
+- "AudioEngine: a voice's gain ramps over AudioEffectRampFrames before the send split, and a gain of 1 copies exactly"
+- "AudioSystem: TakeMix and AdoptMix keep the groups' pitches across a scene replacement, and the system's end restores the recorded ones"
+- "AudioSystem: a one-shot plays at its options' pitch, filter and send"
+- "SessionMusic: a request's pitch plays its voice at that pitch, a kept voice takes it at once and a crossfaded voice keeps its own"
+- "AudioBindings: SetGroupPitch and GetGroupPitch drive the session's pitch and read 1 without an audio engine"
+- "AudioBindings: PlayOneShot's options and PlayMusic's Pitch are checked before the mixer, with or without an engine"
+- "AudioMethods: audio.stats reports each group's pitch and each voice's effective pitch"
+- "ProjectSettings: the Audio section defaults to occlusion off and refuses out-of-range values"; "ProjectSettings: every AllSettings.eproj value is observed by its consumer" (amended)
+- "AudioRegistration: the occluder, room, portal and occlusion components register in Audio with their ranges, requirements and descriptions"
+- "PhysicsWorld: an occlusion cast counts each collider's front-face crossings each way and skips sensors, characters and the ignored bodies"
+- "PhysicsSystem: CastOcclusion names each crossed collider entity with its body's layer, sorted by collider UUID"
+- "AudioPropagation: a crossed collider's material is its own AudioOccluder's, else its body entity's, else its layer's entry, else the default"
+- "AudioPropagation: a single-sided wall occludes from either side and a closed mesh counts once"
+- "AudioPropagation: a point's room is the highest-priority room holding it, ties in canonical order"
+- "AudioPropagation: sound reaches another room through open portals over one and two hops, and Openness 0 closes a path"
+- "AudioPropagation: a path takes at most MaxPortals portals and none beyond MaxDistance"
+- "AudioPropagation: a portal path is heard from the listener's doorway at the path's length" (finite with the listener at the doorway's centre)
+- "AudioPropagation: between two outdoor points the direct path is floored by the project's Diffraction, and an outdoor portal carries sound round a corner"
+- "AudioPropagation: the audibility follows the source's distance law as miniaudio's three laws do"
+- "AudioBindings: GetPropagation and GetAudibility read the simulation's transforms, never the interpolated ones, and work without an audio engine"
+- "AudioBindings: GetAudibility's listener argument replaces the listener"
+- "ProjectValidator: AUDIO_OCCLUSION_UNKNOWN_LAYER, AUDIO_PORTAL_ONE_ROOM and AUDIO_OCCLUDER_NO_COLLIDER name their settings and entities"
+- "AudioSystem: an occluded source takes the lower low-pass and the path's gain, and a portal path moves it to the doorway"
+- "AudioSystem: an occluded spatial one-shot is muffled from its first frame and refreshed while it plays"
+- "AudioSystem: AudioOcclusion overrides the project's switch for its source both ways, and with the switch off every voice's settings are as before"
+- "AudioSystem: non-spatial voices and the session's music are never occluded"
+- "AudioSystem: a source behind a closed door captures a lower RMS than through the open door"
+- "AudioMethods: audio.stats reports each voice's occlusion gain, low-pass, distance and portal"
+- "RenderAnnotations: an AudioRoom's box and an AudioPortal's opening are outlined with the editor's overlays"
+- The bindings, scene and project fuzz cases with their amended seeds and families.
+- The `AudioOcclusion` and `AudioPitch` suites pass in the editor, Release and Dist; `AudioOcclusion.replay` verifies in the Debug and Release editors and the exported Release and Dist runs and fails without its input; every other committed replay at its kept hash; every golden byte-identical (78).
+- `test_audio.py` and `test_validate.py` pass; Perf.py's `audio/Occlusion40/updateMs` and `audio/Audibility25/tickMs` within their budgets (warning-only).
+
+**How the game will check it**
+- **The inn: muffled chimes and faded subtitles behind the closed door; clear chimes from the doorway with it open; the same from the water tunnel.** The `AudioOcclusion` suite's closed-door, open-door and tunnel cases (the query, the voices' occlusion fields, the captured levels), "AudioPropagation: a portal path is heard from the listener's doorway at the path's length" and "AudioSystem: an occluded source takes the lower low-pass and the path's gain…". The game authors its inn's rooms, portals (on the frames) and materials.
+- **A replay of that eavesdropping verifies in Debug, Release and Dist.** `AudioOcclusion.replay` (subtitles from `Audio.GetAudibility` in `OnFixedUpdate`) in four runs; the game keeps its listener in the fixed step or passes the player's simulated position as `listener`.
+- **The ninth bell: every group's pitch sinks to about a quarter over three seconds; the bell's last stroke slow and low.** The `AudioPitch` suite's ninth-bell case and "AudioEngine: a group's pitch ramps linearly…"; the game calls `Audio.SetGroupPitch` for each group beside `Time.SetTimeScale`, and the world pause holds what must fall silent (a pitch never reaches 0).
+- **The audio cost in the square at the 19:00 concert, measured.** `audio/Occlusion40/updateMs` and `audio/Audibility25/tickMs`; the game measures its square through `profiler.capture`'s `AudioSystem::UpdateOcclusion` zone.
+
+## M73 — Doors that change paths
+
+**Scope.** Phase 14, first in its fixed train order (M73, M72, M71, M68, M69, M70), with no adaptation at its merge: it owns navigation for the phase (`Asset/NavMeshData`, `Navigation/*`, `Session/NavigationAgents`, the bake, the navigation view and validation) and appends first in the lists it shares (`BuiltinComponents.h`, `ProjectValidator.cpp`, the callback lists, `PlaySession.cpp`'s §5.7 step 4d with M71 appending after, the scaffolds, Perf's three files, the documents) (`Docs/Decisions/0097-m73-doors-that-change-paths.md` decisions 2 to 4). Ninth Bell's N04: a door, gate or bridge marked at the bake that scripts open and close at run time, paths and the crowd following from the next fixed step without a rebake; keys per query and per agent; unreachable goals reported; agents told to re-plan; all of it simulation state, deterministic in every configuration. Item 6's carving round arbitrary obstacles is the owner's separate extra in phase 16, building on this milestone's format, which decision 3J freezes for it; M73 delivers `ClosedByObstacles` for a lane an obstacle blocks. It amends `Docs/Backlog.md` §2's Navigation row and §6's obstacle row; nothing goes to the Backlog. Delivered in three waves:
+- **W73.1:** navmesh format 3 (a passage table with each passage's baked box, a passage index per polygon and per link); the `NavPassage` component; the bake's passage marking (temporary colour areas, so no polygon straddles a doorway) and assignment, in a pure Asset module (the non-carving bake's, which a rebake keeps); `navigation.bake`'s `passages` and `emptyPassages`; `NAV_PASSAGE_EMPTY`; FeatureTest's passage scene in every mode; FeatureTest's three meshes rebaked at version 3, their replays at their kept hashes.
+- **W73.2:** the run time: per-tile passage tables, walking and locating filters, access masks, the passages a path crosses, a two-level reachability graph (per tile, then the edges between tiles) and `Navigation.IsReachable`, `Navigation.IsPassageOpen`; the passage sync and `OnNavPassageChanged` in §5.7 step 4d; `Engine` agents under `NavAccess`; the `NavAccess` component and the query options; `NAV_ACCESS_UNKNOWN_KEY`; the suite's brief checks in every mode.
+- **W73.3:** the navigation view's passages; `NavigationPassages.replay`; the Python cases; Perf's `navigation/Town45/switchTickMs`; the documents; its checks run the feature suite in Release, then the export suite (Release, Dist), then the determinism suite, as the landing does.
+
+Its milestone end is phase 14's batch gate: `CI.py --require-clang-cl` (no hardening).
+
+**Deliverables**
+- **`NavPassage`** (category Navigation after `NavObstacle`): a box the bake marks (`HalfExtents`, `Cost`, hidden from scripts) and its run-time state (`Open`, `Key`, `ClosedByObstacles`). A closed passage is a wall to `FindPath`'s search, `Raycast`, `MoveAlongSurface`, `RandomPoint`'s spread and reachability, never to locating an end, so a goal behind a locked door is unreachable rather than moved; a start in a closing doorway leaves it either way. A `NavLink` on a passage's entity closes with it (a ladder, a drawbridge). `ClosedByObstacles` closes a passage while a `Box` `NavObstacle` covers its baked box (a handcart in a lane).
+- **`NavAccess`** (after `NavPassage`): `Keys` (closed passages these pass), `Avoid` (keys never passed) and `AvoidPassages` (passages never passed); an `Engine` agent's moves follow its entity's, and any query takes it as `Access`.
+- **Query options and results.** `NavigationQueryOptions` gains `Keys`, `Avoid`, `AvoidPassages` and `Access` (`ClosestPoint` refuses them); `FindPath` returns a fifth value, the passages its path crosses (`{Corner, Passage, Key, Open}`); `Navigation.IsReachable` answers without a search (a two-level graph of the mesh's regions, passages and links, per tile and between tiles; `MinY` through a polygon walk); `Navigation.IsPassageOpen` reads the synced state.
+- **The sync and the event.** §5.7 step 4d first evaluates every passage of the mesh (by UUID; an absent, destroyed or disabled one is open), then delivers `OnNavPassageChanged(passage, open)` for each change of state or key to every started behaviour that defines it, in execution order, then runs the crowd. A switch reaches the crowd in its tick and every query after it; the world pause holds it; the hash covers the components, and a write after the tick's sync reaches queries at the next step 4d. A mesh without passages runs exactly as before.
+- **Format 3.** Source and cooked version 3 (1 to 3 read; the `NavMeshData` fuzz target's seeds gain it); the bake input's passages block only when passages exist, so no committed mesh turns stale; the bake writes version 3 for every mesh, identical polygons for a scene without passages.
+- **Frozen for the carving extra:** format 3's passage fields and index semantics, the area-id and Detour-flag allocation (0x1 walkable, 0x2 passage, the rest reserved), the per-tile passage tables, the two-level graph rebuilt a tile at a time, the passages' semantics; the colouring and centroid assignment are frozen as the non-carving bake's (a rebake keeps its indices), carving's tiles carrying per-tile (area, passage) classes instead.
+- **Validation.** `NAV_PASSAGE_EMPTY` (a passage the mesh holds nothing of) and `NAV_ACCESS_UNKNOWN_KEY` (a key or passage no `NavPassage` answers), Warnings with fixtures.
+- **The navigation view** draws each passage's polygons in its state's colour and its box outlined, in edit and play.
+- **Perf.** `navigation/Town45/switchTickMs` (1.5 ms, warning-only): a 45-building town with 55 passages and 25 agents running errands, three passages switching every 30 ticks, the whole switching tick.
+- **FeatureTest.** `NavigationPassages.scene` and its suite in every mode, and `NavigationPassages.replay` (a morning of three doors locked and unlocked by input) (`NavigationPassages.jsonl` and `NavigationPassagesReplay.jsonl`, IdSeeds 7001 and 7002).
+- **No new** method, settings section, stats field, state-hash block, `PlaySessionPhase`, golden, fuzz target or library; no committed hash moves; no `project.upgrade`.
+
+**Acceptance**
+- "NavMeshData: the artifact names its type and format version, and its loader is registered" (amended: version 3)
+- "NavMeshData: a version 3 payload and source round-trip their passages byte for byte"
+- "NavMeshData: version 1 and 2 sources read with no passages and answer as before"
+- "NavMeshData: passage tables, polygon passages and link passages outside the format's rules are refused"
+- "NavMeshPassages: touching passages take different colours in UUID order, counting down from the free area ids"
+- "NavMeshPassages: a coloured polygon goes to the passage whose box holds its centroid, else to the nearest box"
+- "NavigationBakeInput: passages are read in canonical order and hashed in a block of their own, so a scene without them hashes as before"
+- "NavMeshBuilder: a doorway passage's polygons lie inside its box and no polygon straddles its edge"
+- "NavMeshBuilder: two touching passages stay apart, and a passage across a tile border keeps its one index"
+- "NavMeshBuilder: NotWalkable wins over a passage, a passage over a Cost box, and a passage in a HeightBands box keeps its bands"
+- "NavMeshBuilder: a NavLink on a passage's entity carries its index"
+- "NavMeshBuilder: a tile needing more passage colours than its free area ids fails the bake, naming the tile and its passages"
+- "NavMeshBuilder: a scene without passages bakes the polygons, areas, detail and links it baked before"
+- "NavigationBake: the result counts each agent type's passage polygons and names the passages that marked nothing"
+- "NavigationWorld: a closed passage walls FindPath, Raycast, MoveAlongSurface and RandomPoint's spread, and opening it lets them through"
+- "NavigationWorld: a key passes a closed passage, and Avoid and AvoidPassages keep a query out of an open one"
+- "NavigationWorld: a goal behind a closed passage is unreachable, not cut, and its end is not moved"
+- "NavigationWorld: a start inside a closed passage leaves it either way"
+- "NavigationWorld: FindPath lists the passages its corridor crosses in order, with the corner before each"
+- "NavigationWorld: a link on a passage closes with it"
+- "NavigationWorld: IsReachable agrees with FindPath under keys, avoidances, one-way links and MinY"
+- "NavigationWorld: the reachability graph built tile by tile, and one tile's level rebuilt with its top-level edges, equals the graph built whole"
+- "NavigationWorld: a mesh without passages answers every query as before"
+- "NavigationPassages: a passage's state follows Open, and ClosedByObstacles closes it under a Box NavObstacle but not a Cylinder"
+- "NavigationPassages: a passage whose entity is absent, pending destruction or disabled is open"
+- "PlaySession: NavigationAgents syncs the passages before the crowd, without a NavAgent too, and not while the world is paused"
+- "NavigationAgents: OnNavPassageChanged reaches every started behaviour that defines it in execution order, the changes in table order, for an open state or a key"
+- "NavigationAgents: an Engine agent stops at a closed passage and passes it with its NavAccess key"
+- "NavigationAgents: a session's start and a scene replacement sync the passages without an event"
+- "NavigationAgents: a write to Open reaches the crowd in its tick and every query after it"
+- "ScriptNavigation: Keys, Avoid, AvoidPassages and Access reach the walking queries, ClosestPoint refuses them, and FindPath's fifth value lists the passages it crosses"
+- "ScriptNavigation: IsReachable and IsPassageOpen answer from the session's synced passages"
+- "NavigationRegistration: NavPassage and NavAccess follow NavObstacle in Navigation, their ranges and lengths enforced"
+- "ProjectValidator: NAV_PASSAGE_EMPTY reports a passage the scene's mesh holds nothing of, an island's on its anchor"
+- "ProjectValidator: NAV_ACCESS_UNKNOWN_KEY reports a key and a passage no NavPassage of the scene answers"
+- "NavigationDebugDraw: a passage's polygons are drawn in its state's colour and its box outlined"
+- "NavMeshData: 10,000 seeded mutations of a payload never crash" and "Bindings: 10,000 seeded play-session calls reject invalid inputs before physics", kept with their new seeds and family
+- The `NavigationPassages` suite passes in the editor, Release and Dist; `NavigationPassages.replay` verifies in Debug, Release and the exported Release and Dist runs and fails without its input; every committed replay verifies at its kept hash; every golden byte-identical (78).
+- `test_navigation.py` passes (the bake, play, validation and, with a device, view cases).
+- Perf.py's `navigation/Town45/switchTickMs` within 1.5 ms (warning-only), its measured value recorded in ADR 0097.
+
+**How the game will check it**
+- **The inn: the front door locked at 10:00, the innkeeper's 10:15 errand takes the back door and arrives late; both locked, the precondition fails and the authored branch runs.** The suite's inn cases: the back-door route and its later arrival; both doors locked, `IsReachable` false and `FindPath` `Complete` false with `Cut` false, the branch taken. The game's clock and branch are the game's.
+- **The housekeeper passes the locked workshop door; the stationmaster cannot.** The suite's workshop case (`NavAccess {Keys = {"Workshop"}}` against none) and "NavigationAgents: an Engine agent stops at a closed passage and passes it with its NavAccess key".
+- **A replay of a morning with three doors locked and unlocked verifies in Debug, Release and Dist.** `NavigationPassages.replay` in the determinism and export suites.
+- **The cost of switching a passage in a town of about 45 buildings, measured.** `navigation/Town45/switchTickMs`.
