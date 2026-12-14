@@ -6,11 +6,12 @@
 #include "Engine/Asset/FoliageData.h"
 #include "Engine/Asset/MeshDeform.h"
 #include "Engine/Core/Profiler.h"
+#include "Engine/Graphics/GpuResourceTracker.h"
 #include "Engine/Graphics/GraphicsDevice.h"
-#include "Engine/Graphics/RenderTargetPool.h"
-#include "Engine/Renderer/GpuResourceCache.h"
 #include "Engine/Graphics/Image.h"
 #include "Engine/Graphics/Readback.h"
+#include "Engine/Graphics/RenderTargetPool.h"
+#include "Engine/Renderer/GpuResourceCache.h"
 #include "Engine/Renderer/PassBindingCache.h"
 #include "Engine/Renderer/Private/SceneRendererIntegrationFixture.h"
 #include "Engine/Renderer/RenderStaticSet.h"
@@ -740,6 +741,46 @@ namespace Engine {
 			const RenderPassStats* skinning = Test::SceneRendererIntegrationFixture::FindPass(drawnStats, "Skinning");
 			REQUIRE(skinning != nullptr);
 			CHECK(skinning->Dispatches == 1);
+
+			// M67 (Docs/Decisions/0090-m67-island-frames-and-release.md decision 3F; the W67.3 review's finding 7): an entry whose
+			// creation fails part-way (a second item's palette, after its vertices and previous positions) lends nothing to the
+			// deformation pool, which no item could take it from: its release destroys the buffers it made, so once the next
+			// render's work completes, the device holds the buffers it held before the failing render.
+			if (GpuResourceTracker::IsEnabled())
+			{
+				const GpuResourceTracker& tracker = device.GetResourceTracker();
+				device.WaitForIdle();
+				device.RunGarbageCollection();
+				const uint64_t buffers = tracker.GetLiveCount(GpuResourceType::GpuBuffer);
+				RenderSnapshot two = snapshot;
+				two.Meshes.push_back(snapshot.Meshes[0]);
+				two.Meshes[1].World = glm::translate(glm::mat4(1.0f), glm::vec3(1.5f, 0.0f, -4.0f));
+				two.Meshes[1].Entity = UUID(2);
+				two.FrameIndex += 1;
+				Status partial;
+				{
+					// The new palette is the render's only storage buffer of two joint matrices without vertex use.
+					const Test::BufferCreationFails fails([](const VkBufferCreateInfo& info)
+					{
+						return (info.usage & VK_BUFFER_USAGE_STORAGE_BUFFER_BIT) != 0 && (info.usage & VK_BUFFER_USAGE_VERTEX_BUFFER_BIT) == 0
+							&& info.size == 2 * sizeof(glm::mat4);
+					});
+					Result<nvrhi::CommandListHandle> list = device.CreateCommandList();
+					REQUIRE(list.has_value());
+					(*list)->open();
+					partial = setup.Renderer().Render(**list, two);
+					(*list)->close();
+					setup.Renderer().OnSubmitted(two.FrameIndex, device.ExecuteCommandList(**list));
+					CHECK(fails.GetFailedCount() == 1);
+				}
+				REQUIRE_FALSE(partial.has_value());
+				CHECK(partial.error().GetCode() == ErrorCode::Gpu);
+				snapshot.FrameIndex = two.FrameIndex + 1;
+				static_cast<void>(setup.Render(snapshot));
+				device.WaitForIdle();
+				device.RunGarbageCollection();
+				CHECK(tracker.GetLiveCount(GpuResourceType::GpuBuffer) == buffers);
+			}
 		}
 
 		// The deformed items' vertices, palettes, morph weights and previous positions are each renderer's (the placement

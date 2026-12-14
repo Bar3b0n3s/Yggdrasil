@@ -1234,6 +1234,8 @@ namespace Engine {
 		uint64_t StaticRecordGrowths = 0;
 		// M67 (decision 3E): the frame's static preparation budget (BeginStaticPreparationFrame), empty until a host sets one.
 		std::optional<uint32_t> StaticPreparationBudget{};
+		// M67 (the W67.3 review's finding 4): the TrimUnused calls since construction (GetTrimCount).
+		uint64_t Trims = 0;
 		// M59 (Docs/Decisions/0080-m59-decals-and-trails.md decision 3F): the decal texture arrays (null until the first
 		// GetDecalLayer), their capacity in layers, and each held layer's material, its mirror's Generation and whether a
 		// GetDecalLayer asked for it since the previous CollectStale, by layer.
@@ -1680,6 +1682,7 @@ namespace Engine {
 
 	void GpuResourceCache::TrimUnused()
 	{
+		++m_State->Trims;
 		// Only what nothing current needs; the use flags of the host's CollectStale period, the material generation counter
 		// and UploadFailures stay, and the shared default attribute stream while a remaining mesh binds it
 		// (GpuResourceCache.h): the mirrors of replaced versions and released assets (M65: CollectReleased's rule), then the
@@ -1886,6 +1889,11 @@ namespace Engine {
 			*budget -= std::min(*budget, items);
 	}
 
+	uint64_t GpuResourceCache::GetTrimCount() const
+	{
+		return m_State->Trims;
+	}
+
 	GpuResourceCacheStats GpuResourceCache::GetStats() const
 	{
 		return {
@@ -2011,13 +2019,15 @@ namespace Engine {
 		else if (replaces)
 			ENGINE_TRY(create());
 		// M67 (Docs/Decisions/0090-m67-island-frames-and-release.md decision 3G): a grown buffer takes the held ranges from the
-		// old one by a GPU copy of its records below the mark, recorded before the new ranges' writes, instead of their records
-		// written again from the CPU.
+		// old one by a GPU copy, recorded before the new ranges' writes, instead of their records written again from the CPU.
+		// The W67.3 review's finding 1: only the held ranges, each run of adjacent ones one copy at the same place, never a
+		// free place below the mark, which a new range of this acquisition may take: the copies and the writes touch disjoint
+		// records, so the list needs no barrier between them.
 		std::vector<std::pair<uint32_t, const RenderStaticCell*>> written; // (first record, cell), in record order
 		for (const auto& [index, first] : added)
 			written.emplace_back(first, set.Cells[index].get());
 		std::ranges::sort(written);
-		const bool copies = grows && StaticEnd > 0;
+		const bool copies = grows && !StaticRanges.empty();
 		if (!written.empty() || copies)
 		{
 			// Each run of adjacent ranges is one write.
@@ -2025,7 +2035,26 @@ namespace Engine {
 				Device->CreateCommandList(nvrhi::CommandListParameters().setEnableImmediateExecution(false)));
 			CommandListRecording recording(*Device, *commandList);
 			if (copies)
-				commandList->copyBuffer(buffer, 0, StaticRecords, 0, uint64_t{ StaticEnd } * sizeof(InstanceRecord));
+			{
+				uint32_t copyFirst = StaticRanges.begin()->first;
+				uint32_t copyCount = 0;
+				const auto copy = [&commandList, &buffer, this, &copyFirst, &copyCount]()
+				{
+					const uint64_t offset = uint64_t{ copyFirst } * sizeof(InstanceRecord);
+					commandList->copyBuffer(buffer, offset, StaticRecords, offset, uint64_t{ copyCount } * sizeof(InstanceRecord));
+				};
+				for (const auto& [first, range] : StaticRanges)
+				{
+					if (first != copyFirst + copyCount)
+					{
+						copy();
+						copyFirst = first;
+						copyCount = 0;
+					}
+					copyCount += range.Count;
+				}
+				copy();
+			}
 			std::vector<InstanceRecord> records;
 			uint32_t runFirst = written.empty() ? 0 : written.front().first;
 			const auto write = [&commandList, &buffer, &records, &runFirst, &recordsWritten]()

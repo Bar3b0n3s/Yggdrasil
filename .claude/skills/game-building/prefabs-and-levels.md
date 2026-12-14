@@ -64,10 +64,12 @@ An archipelago sailed without a loading screen is one world scene with island sc
 - **An island's frames** (M67): a swap's new static cells (the island's scenery, or the proxy's scatter at an unload:
   cells are per entity) are prepared once for every view, the minimap and the editor's views included, spread over
   frames under a budget of 2,048 items a frame, the cells a view can see first; a cell can show a frame or a few late
-  after a swap. Keep the proxy light: a proxy seen from a distance needs no layer whose `CullDistance` it never reaches
-  (grass, pebbles). `stats.get`'s view fields `staticCellsPrepared`, `staticItemsPrepared`, `staticCellsPending`,
-  `staticRecordsWritten` and `deformEntriesCreated` name a swap's work, and `profiler.capture` names each part in zones
-  inside `Stage:Prepare` and `Stage:Deform` (a Release editor: Dist keeps none).
+  after a swap (a Landfall-sized scatter over about 13 frames). A cell rebuilt where a view drew one (a moved prop, an
+  edited or moved scatter) is prepared at once and never blinks out. Keep the proxy light: a proxy seen from a distance
+  needs no layer whose `CullDistance` it never reaches (grass, pebbles). `stats.get`'s view fields
+  `staticCellsPrepared`, `staticItemsPrepared`, `staticCellsPending`, `staticRecordsWritten` and `deformEntriesCreated`
+  name a swap's work, and `profiler.capture` names each part in zones inside `Stage:Prepare` and `Stage:Deform` (a
+  Release editor: Dist keeps none).
 - **Editing one island among its neighbours:** `viewport.setOptions {worldContext: "Assets/Scenes/World.scene"}` (the
   scene view's Overlays popup, "World context") draws the world's islands around the world's tab, and the world and the
   other islands around an island's tab, read-only, from the open tabs with their unsaved edits or the saved files; a

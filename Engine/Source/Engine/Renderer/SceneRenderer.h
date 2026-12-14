@@ -85,7 +85,8 @@
 // (Docs/Decisions/0090-m67-island-frames-and-release.md decision 3E): a render that continues its view's history, of a
 // renderer that holds prepared static cells, prepares new static cells only within its host's frame budget
 // (GpuResourceCache::BeginStaticPreparationFrame), the cells its view can draw first, the others waiting
-// (RenderStats::StaticCellsPending); every other render (a reset, the renderer's first, its first after a device loss) and
+// (RenderStats::StaticCellsPending), but a new cell at a place its last render drew (a rebuilt static cell, a Foliage's cells
+// built again) at once; every other render (a reset, the renderer's first, its first after a device loss) and
 // every render of a cache without a host frame prepares every cell at once, so a capture or a golden still depends on its
 // own snapshot only.
 //

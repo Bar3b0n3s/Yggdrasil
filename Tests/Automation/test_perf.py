@@ -915,22 +915,26 @@ class PerfTests(unittest.TestCase):
         # marker and a texture view's child render on its thread (one without the child's render is dropped and counted)
         # and takes the next four of that thread; it reads its largest frame: every Stage:* zone, and each part's zones
         # of the view apart from those inside the child's render; and it counts the growths and key-table resets in all
-        # its frames. Durations in us.
+        # its frames. A frame's duration leaves out the editor's script configuration check inside it (the W67.3
+        # review's finding 5): the window's longest frame (4000's, 990 us) holds one of 100 us, so 3000's frame (950 us)
+        # is its largest, and the window counts the check. Durations in us.
         def zone(name: str, ts: float, dur: float, tid: int = 1) -> dict[str, Any]:
             return {"ph": "X", "name": name, "ts": ts, "dur": dur, "tid": tid}
 
-        events = [zone("FrameLoop::RunFrame", 1000 * index, 900 if index != 3 else 950) for index in range(9)]
+        events = [zone("FrameLoop::RunFrame", 1000 * index, {3: 950, 4: 990}.get(index, 900)) for index in range(9)]
         events += [zone("SubScenes::Unload", 1100, 10), zone("SceneRenderer::TextureView", 1200, 10),
                    zone("FrameLoop::RunFrame", 1500, 5000, tid=2), zone("SceneRenderer::ResetStaticKeys", 2100, 1),
                    zone("Stage:Prepare", 3100, 400), zone("SceneRenderer::PrepareStaticCells", 3150, 200),
                    zone("Stage:Prepare", 3600, 100), zone("Stage:Deform", 3700, 200),
                    zone("SceneRenderer::TextureView", 3710, 150), zone("SceneRenderer::PrepareStaticCells", 3720, 30),
                    zone("GpuResourceCache::GrowStaticRecords", 4100, 5), zone("Stage:Sky", 3910, 20),
+                   zone("EditorContext::RefreshScriptServices", 4200, 100),
                    zone("SubScenes::Place", 7100, 10), zone("SubScenes::Place", 8100, 10),
                    zone("SceneRenderer::TextureView", 8200, 10)]
         unloads, dropped = Perf.swap_windows(events, "SubScenes::Unload")
         self.assertEqual((len(unloads), dropped), (1, 0))
         self.assertEqual((unloads[0]["frameMs"], unloads[0]["frame"]), (0.95, 2.0))
+        self.assertEqual(unloads[0]["editorChecks"], 1.0)
         self.assertEqual((unloads[0]["Stage:Prepare"], unloads[0]["Stage:Deform"], unloads[0]["Stage:Sky"]),
                          (0.5, 0.2, 0.02))
         self.assertEqual((unloads[0]["SceneRenderer::PrepareStaticCells"],
@@ -939,7 +943,7 @@ class PerfTests(unittest.TestCase):
         self.assertEqual((unloads[0]["growths"], unloads[0]["resets"]), (1.0, 1.0))
         activations, dropped = Perf.swap_windows(events, "SubScenes::Place")
         self.assertEqual((len(activations), dropped), (1, 1))  # 7100's frame rendered no texture view
-        self.assertEqual(activations[0]["frameMs"], 0.9)  # the window runs out of frames after one
+        self.assertEqual((activations[0]["frameMs"], activations[0]["editorChecks"]), (0.9, 0.0))  # one frame left
 
     def test_a_preparation_lasts_from_its_start_to_the_end_of_its_shapes_job(self) -> None:
         # M65 (decision 3J): subScenes/PrepareTerrain/ms is each SubScenes::Prepare zone's start to the end of the first

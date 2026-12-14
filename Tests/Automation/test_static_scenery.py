@@ -31,8 +31,8 @@ SEED = 4300
 CELLS = 4
 MAX_SHADOW_CASCADES = 4  # Renderer/ShadowCascades.h
 # M67: the frame's static preparation budget (Renderer/GpuResourceCache.h's MaxStaticItemsPreparedPerFrame), which the
-# frame's first cell may pass; and the scatter switched on: a cube every metre over 128 m, 16 cells of 32 x 32
-# instances.
+# last cell a render takes while some of the budget is left may pass; and the scatter switched on: a cube every metre
+# over 128 m, 16 cells of 32 x 32 instances.
 MAX_STATIC_ITEMS_PREPARED_PER_FRAME = 2048
 SCATTER_SIZE = 128
 SCATTER_CELL_INSTANCES = 32 * 32

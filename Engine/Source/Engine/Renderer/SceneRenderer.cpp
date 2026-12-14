@@ -2532,10 +2532,12 @@ namespace Engine {
 
 	void SceneRenderer::State::ReleaseUnusedDeforms()
 	{
-		// M67 (decision 3F): a released entry's buffers join the pool, in entry order.
+		// M67 (decision 3F): a released entry's buffers join the pool, in entry order, when it holds all four; a set whose
+		// creation failed part-way goes (the W67.3 review's finding 7), since no item can take it from the pool.
 		for (Detail::SceneRendererDeformedMesh& entry : DeformedMeshes)
 		{
-			if (entry.LastRender != DeformRender)
+			if (entry.LastRender != DeformRender && entry.Vertices != nullptr && entry.PreviousPositions != nullptr && entry.Palette != nullptr
+				&& entry.MorphWeights != nullptr)
 				DeformPool.push_back({ .Vertices = std::move(entry.Vertices),
 					.PreviousPositions = std::move(entry.PreviousPositions),
 					.Palette = std::move(entry.Palette),

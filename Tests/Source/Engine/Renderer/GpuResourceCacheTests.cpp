@@ -59,6 +59,7 @@
 #include <span>
 #include <string>
 #include <string_view>
+#include <utility>
 #include <vector>
 
 namespace Engine {
@@ -2275,8 +2276,11 @@ namespace Engine {
 
 		// M67 (Docs/Decisions/0090-m67-island-frames-and-release.md decision 3G): a grown static record buffer takes every held
 		// range's records from the old one by a GPU copy, each at its place, byte for byte, and the acquisition writes only the
-		// new range's records from the CPU; the growth counts in StaticRecordGrowths and is zoned GrowStaticRecords inside
-		// AcquireStaticRecords, and the buffer's first creation is neither (the W67.2 review's finding 8).
+		// new ranges' records from the CPU; the growth counts in StaticRecordGrowths and is zoned GrowStaticRecords inside
+		// AcquireStaticRecords, and the buffer's first creation is neither (the W67.2 review's finding 8). The W67.3 review's
+		// finding 1: the growth copies only the held ranges, never a free place below the mark, which a new range of the same
+		// acquisition takes and writes in the same command list: the acquisition that grows the buffer here also fills the hole
+		// a collection left, and synchronization validation (the fixture fails on its report) sees no write-after-write.
 		TEST_CASE("GpuResourceCache: a grown static record buffer holds every held range's records" * doctest::test_suite(Test::GpuSuite))
 		{
 			Test::HeadlessGpuFixture gpu;
@@ -2307,6 +2311,7 @@ namespace Engine {
 				const uint64_t created = Profiler::GetTimeNs();
 				const Result<std::vector<uint32_t>> firsts = cache.AcquireStaticRecords(set, &written);
 				REQUIRE_MESSAGE(firsts.has_value(), firsts.error().ToString());
+				CHECK(*firsts == std::vector<uint32_t>{ 0, 30, 60, 90, 120 });
 				CHECK(written == 150);
 				CHECK(cache.GetStats().StaticRecordCapacity == GpuResourceCache::StaticRecordMinimumCapacity);
 				CHECK(cache.GetStats().StaticRecordGrowths == 0); // a creation, no growth
@@ -2321,30 +2326,51 @@ namespace Engine {
 				};
 				const std::vector<std::byte> before = read(150);
 
-				// A cell of 200 more records passes the capacity: the buffer grows, the held ranges keep their places.
-				set.Cells.push_back(MakeStaticCubeCell(glm::vec3(0.0f, 0.0f, 40.0f), 900, 200, version));
+				// A collection keeps what the acquisition used and clears the marks; an acquisition without the second cell, then
+				// a collection, frees its range: a hole at records 30 to 59, below the mark.
+				cache.CollectStale();
+				RenderStaticSet kept;
+				kept.Cells = { set.Cells[0], set.Cells[2], set.Cells[3], set.Cells[4] };
+				REQUIRE(cache.AcquireStaticRecords(kept, &written).has_value());
+				CHECK(written == 0);
+				cache.CollectStale();
+				CHECK(cache.GetStats().StaticCellCount == 4);
+
+				// One acquisition fills the hole and grows the buffer: a cell of 20 records takes the hole's first place, then a
+				// cell of 200 more passes the capacity. The held ranges keep their places.
+				kept.Cells.push_back(MakeStaticCubeCell(glm::vec3(0.0f, 0.0f, -40.0f), 700, 20, version));
+				kept.Cells.push_back(MakeStaticCubeCell(glm::vec3(0.0f, 0.0f, 40.0f), 900, 200, version));
 				const uint64_t growing = Profiler::GetTimeNs();
-				const Result<std::vector<uint32_t>> grown = cache.AcquireStaticRecords(set, &written);
+				const Result<std::vector<uint32_t>> grown = cache.AcquireStaticRecords(kept, &written);
 				REQUIRE_MESSAGE(grown.has_value(), grown.error().ToString());
-				CHECK(std::vector<uint32_t>(grown->begin(), grown->end() - 1) == *firsts);
-				CHECK(grown->back() == 150);
-				CHECK(written == 200);
+				CHECK(*grown == std::vector<uint32_t>{ 0, 60, 90, 120, 30, 150 });
+				CHECK(written == 220);
 				CHECK(cache.GetStats().StaticRecordCapacity == 2 * GpuResourceCache::StaticRecordMinimumCapacity);
 				CHECK(cache.GetStats().StaticRecordGrowths == 1);
 				CHECK(countGrowths(growing) == 1);
 				const std::vector<std::byte> after = read(350);
-				CHECK(std::memcmp(after.data(), before.data(), before.size()) == 0);
-				// The new range's records are its items', their pick ids their places.
-				size_t wrong = 0;
-				for (uint32_t item = 0; item < 200; ++item)
+				// The held ranges' records, byte for byte.
+				for (const auto& [first, count] : { std::pair<size_t, size_t>(0, 30), std::pair<size_t, size_t>(60, 90) })
 				{
-					InstanceRecord record;
-					std::memcpy(&record, after.data() + size_t{ 150 + item } * sizeof(InstanceRecord), sizeof(InstanceRecord));
-					if (record.EntityId != StaticPickIdBase + 150 + item
-						|| std::memcmp(&record.World, &set.Cells.back()->Items[item].World, sizeof(glm::mat4)) != 0)
-						++wrong;
+					CAPTURE(first);
+					const size_t offset = first * sizeof(InstanceRecord);
+					CHECK(std::memcmp(after.data() + offset, before.data() + offset, count * sizeof(InstanceRecord)) == 0);
 				}
-				CHECK(wrong == 0);
+				// The new ranges' records are their items', their pick ids their places: the hole's after the growth's copy.
+				const auto countWrong = [&after](const RenderStaticCell& cell, uint32_t first)
+				{
+					size_t wrong = 0;
+					for (uint32_t item = 0; item < cell.Items.size(); ++item)
+					{
+						InstanceRecord record;
+						std::memcpy(&record, after.data() + size_t{ first + item } * sizeof(InstanceRecord), sizeof(InstanceRecord));
+						if (record.EntityId != StaticPickIdBase + first + item || std::memcmp(&record.World, &cell.Items[item].World, sizeof(glm::mat4)) != 0)
+							++wrong;
+					}
+					return wrong;
+				};
+				CHECK(countWrong(*kept.Cells[4], 30) == 0);
+				CHECK(countWrong(*kept.Cells[5], 150) == 0);
 			}
 			device.RunGarbageCollection();
 		}
@@ -2446,6 +2472,54 @@ namespace Engine {
 			// and the renderer draws its own without preparing.
 			CHECK(render(snapshot).StaticItemsPrepared == 5);
 			CHECK(shared() == 2);
+			// M67 (the W67.3 review's finding 4): a render plans each cell once, before the records' acquisition, and again after
+			// an acquisition that trimmed (GetTrimCount): another renderer of the cache, which would map both cells from it,
+			// grows the record buffer for a cell of 300 items, whose first creation fails, so the acquisition trims and retries.
+			// The trim let the cache's preparations go, so it prepares both cells again and leaves all three in the cache.
+			{
+				Result<Scope<SceneRenderer>> other = SceneRenderer::Create(device, fixture.Pipelines(), fixture.Cache(), fixture.Assets(), { 48, 32 });
+				REQUIRE_MESSAGE(other.has_value(), other.error().ToString());
+				Ref<RenderStaticCell> large = CreateRef<RenderStaticCell>();
+				large->Key = glm::ivec2(2, -1);
+				large->Version = 4;
+				for (uint64_t item = 0; item < 300; ++item)
+				{
+					large->Items.push_back(MeshDrawItem{ .World = glm::translate(glm::mat4(1.0f), glm::vec3(0.1f * static_cast<float>(item), 0.0f, 10.0f)),
+						.Mesh = BuiltinAssetHandles::CubeMesh,
+						.Materials = { UUID(8911) },
+						.Entity = UUID(200 + item) });
+					large->PickTable.push_back(UUID(200 + item));
+				}
+				Ref<RenderStaticSet> grown = CreateRef<RenderStaticSet>(*statics);
+				grown->Cells.push_back(large);
+				grown->Version = 4;
+				RenderSnapshot growing = snapshot;
+				growing.StaticSet = grown;
+				growing.FrameIndex += 10;
+				const uint64_t trims = fixture.Cache().GetTrimCount();
+				uint32_t creations = 0;
+				Status rendered;
+				{
+					// The grown record buffer's first creation, of twice the smallest capacity, fails; its retry is created.
+					const Test::BufferCreationFails fails([&creations](const VkBufferCreateInfo& info)
+					{
+						return info.size == uint64_t{ 2 * GpuResourceCache::StaticRecordMinimumCapacity } * sizeof(InstanceRecord)
+							&& (info.usage & VK_BUFFER_USAGE_STORAGE_BUFFER_BIT) != 0 && creations++ == 0;
+					});
+					Result<nvrhi::CommandListHandle> list = device.CreateCommandList();
+					REQUIRE(list.has_value());
+					(*list)->open();
+					rendered = (*other)->Render(**list, growing);
+					(*list)->close();
+					(*other)->OnSubmitted(growing.FrameIndex, device.ExecuteCommandList(**list));
+					CHECK(fails.GetFailedCount() == 1);
+				}
+				REQUIRE_MESSAGE(rendered.has_value(), rendered.error().ToString());
+				CHECK(fixture.Cache().GetTrimCount() == trims + 1);
+				CHECK((*other)->GetRenderStats().StaticItemsPrepared == 5 + 300);
+				CHECK(shared() == 3);
+				device.WaitForIdle();
+			}
 			fixture.Cache().TrimUnused();
 			CHECK(shared() == 0);
 			const RenderStats trimmed = render(snapshot);

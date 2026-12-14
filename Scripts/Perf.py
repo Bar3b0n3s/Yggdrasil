@@ -160,7 +160,9 @@ grew or whose key tables started afresh; and the swap world's two metrics:
   - subScenes/SwapFrames/cpuMs (budget 33.0 ms, S06's frame goal): its activation windows' largest frame
     (FrameLoop::RunFrame), the median over the windows;
   - subScenes/UnloadFrames/cpuMs (budget 33.0 ms): the same over its unload windows;
-captured only when the capture holds at least SWAP_CYCLES windows of each.
+captured only when the capture holds at least SWAP_CYCLES windows of each. Both stand for the game's frame, so a frame's
+duration leaves out the editor's script configuration check inside it (SWAP_EDITOR_ZONE, the editor's alone, every
+0.5 s of wall time: the W67.3 review's finding 5), and each window column prints how many windows held one.
 Then (M49, Docs/Decisions/0068-m49-scatter.md decision 3K and its W49.3 record; the "foliage" part) another
 --headless-game-view editor at 1920 x 1080 generates Assets/Perf/Landfall26k.scene: a 1 km terrain whose Foliage
 foliage.edit fills with 19,881 grass cones without shadows fading out before 140 m, 2,025 of LodTree.gltf's trees with
@@ -617,6 +619,9 @@ SWAP_CHILD_ZONE = "SceneRenderer::TextureView"
 SWAP_GROW_ZONE = "GpuResourceCache::GrowStaticRecords"
 SWAP_RESET_ZONE = "SceneRenderer::ResetStaticKeys"
 SWAP_LONGEST_ZONES = 10  # the zones of the largest window's frame printed, longest first
+# M67 (the W67.3 review's finding 5): the editor's script configuration check, which a frame's duration in a window
+# leaves out: the editor's alone (the game's Dist frame has none), and its phase against the swaps is wall-time chance.
+SWAP_EDITOR_ZONE = "EditorContext::RefreshScriptServices"
 # M67 (decision 3I): the swap world's activation and unload windows' largest frame, the median over its windows.
 SWAP_FRAMES_METRIC = "subScenes/SwapFrames/cpuMs"
 UNLOAD_FRAMES_METRIC = "subScenes/UnloadFrames/cpuMs"
@@ -2776,10 +2781,12 @@ class Capture:
                     self.metrics.append(frame)
                 grown = sum(1 for window in windows if window["growths"] > 0.0)
                 reset = sum(1 for window in windows if window["resets"] > 0.0)
+                checked = sum(1 for window in windows if window["editorChecks"] > 0.0)
                 largest = max(window["frameMs"] for window in windows)
                 self.console.print(f"  the {name} world's {label} windows ({metric}): the largest frame median "
                                    f"{frame.median:.3f} ms, largest {largest:.3f} ms over {len(windows)} windows "
-                                   f"({dropped} dropped; {grown} with a record buffer growth, {reset} with a key-table "
+                                   f"({dropped} dropped; {checked} with the editor's script check, left out of its "
+                                   f"frame; {grown} with a record buffer growth, {reset} with a key-table "
                                    f"reset; the largest frame's place in its window "
                                    f"{[int(window['frame']) for window in windows]}); its zones' medians (largest):")
                 stages = sorted({key for window in windows for key in window if key.startswith(SWAP_STAGE_PREFIX)})
@@ -3205,8 +3212,10 @@ def swap_windows(events: list[dict[str, Any]], marker: str) -> tuple[list[dict[s
     """For each SUB_SCENES_FRAME_LOOP_ZONE zone of a profiler trace's complete events that holds a `marker` zone on its
     thread (SUB_SCENES_PLACE_ZONE: an activation; SUB_SCENES_UNLOAD_ZONE: an unload), in time order, its window: that
     frame and the next SWAP_WINDOW_FRAMES - 1 of the thread; a marker frame without a SWAP_CHILD_ZONE zone (the
-    minimap's child did not render with the change) is dropped and counted. "frameMs" is the window's largest frame's
-    duration and "frame" that frame's place in the window (0 the marker's); each SWAP_STAGE_PREFIX zone's summed
+    minimap's child did not render with the change) is dropped and counted. A frame's duration leaves out the
+    SWAP_EDITOR_ZONE zones inside it (the editor's script configuration check, which the game's frame has none of).
+    "frameMs" is the window's largest frame's duration so taken and "frame" that frame's place in the window (0 the
+    marker's); "editorChecks" the SWAP_EDITOR_ZONE zones in the window's frames; each SWAP_STAGE_PREFIX zone's summed
     duration in that frame; each of SWAP_ZONES's summed duration in that frame outside the SWAP_CHILD_ZONE zones (the
     view's) and, as "child <zone>", inside them (its texture view's child's: SWAP_CHILD_ZONE itself under its own name),
     all in ms; every zone of that frame summed by name, as "zone <name>" (nested ones counted in their own and their
@@ -3224,7 +3233,13 @@ def swap_windows(events: list[dict[str, Any]], marker: str) -> tuple[list[dict[s
             dropped += 1
             continue
         window = [span for span in frames[index:] if span.get("tid") == frame.get("tid")][:SWAP_WINDOW_FRAMES]
-        largest = max(window, key=lambda span: span["dur"])
+        checks = {id(span): [event for event in spans.inside(span) if event.get("name") == SWAP_EDITOR_ZONE]
+                  for span in window}
+
+        def duration(span: dict[str, Any]) -> float:
+            return span["dur"] - sum(event["dur"] for event in checks[id(span)])
+
+        largest = max(window, key=duration)
         inner = spans.inside(largest)
         children = [event for event in inner if event.get("name") == SWAP_CHILD_ZONE]
 
@@ -3233,7 +3248,8 @@ def swap_windows(events: list[dict[str, Any]], marker: str) -> tuple[list[dict[s
                 child["ts"] <= event["ts"] and event["ts"] + event["dur"] <= child["ts"] + child["dur"]
                 for child in children)
 
-        entry = {"frameMs": largest["dur"] / 1000.0, "frame": float(window.index(largest))}
+        entry = {"frameMs": duration(largest) / 1000.0, "frame": float(window.index(largest)),
+                 "editorChecks": float(sum(len(found) for found in checks.values()))}
         for event in inner:
             name = str(event.get("name", ""))
             if name.startswith(SWAP_STAGE_PREFIX):

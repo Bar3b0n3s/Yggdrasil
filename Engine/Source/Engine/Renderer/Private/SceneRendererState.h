@@ -165,13 +165,16 @@ namespace Engine {
 		};
 
 		// M67 (decision 3D): a prepared cell as a renderer draws it: the shared preparation it holds and its distinct keys' and
-		// caster keys' indices in the renderer's tables (StaticKeys, StaticCasterKeys), each counting one use there.
+		// caster keys' indices in the renderer's tables (StaticKeys, StaticCasterKeys), each counting one use there. Foliage
+		// marks a Foliage item's cell (decision 3E, the W67.3 review's finding 2: its place is its entity and key, a static
+		// set's cell's its key alone).
 		struct SceneRendererStaticCellKeys
 		{
 			Ref<const SceneRendererStaticCell> Prepared{};
 			std::vector<uint32_t> Keys{};
 			std::vector<uint32_t> CasterKeys{};
 			bool Used = false; // the render being prepared holds it
+			bool Foliage = false;
 		};
 
 		// M43: a cell of the render's static set: its preparation and its first record in the static record buffer. M49
@@ -1333,7 +1336,8 @@ namespace Engine {
 		// nothing static is drawn. M67 (decision 3D): a cell this renderer has not mapped, or whose preparation a mirror's new
 		// version outdated, maps the cache's current preparation (GpuResourceCache::FindPreparedStaticCell), or prepares it
 		// (Detail::PrepareStaticCell) and leaves it in the cache for the others (frame.StaticCellsPrepared counts both,
-		// frame.StaticItemsPrepared the items of the second).
+		// frame.StaticItemsPrepared the items of the second). M67 (decision 3E): a budgeted render prepares within the host's
+		// frame budget, a new cell at a place its last render drew at once (SceneRendererStatic.cpp).
 		// M49 (decision 3F): the snapshot's Foliage items' cells, in snapshot order then cell order, appended after the static set's
 		// cells as one set (the records of both acquired together), each reference marked Foliage.
 		void PrepareStaticSet(Detail::SceneRendererFrame& frame);

@@ -1636,12 +1636,18 @@ namespace Engine {
 		}
 
 		// M67 (Docs/Decisions/0090-m67-island-frames-and-release.md decision 3E): a view and its texture view's child that continue
-		// their history under a host's frame budget of one item prepare one new cell a frame between them (the frame's first cell
-		// may take more than the budget), the cells the view can draw first: the far cell, first in set order but outside the
-		// view and every light's reach, comes last. A waiting cell is neither drawn nor cast and counts in StaticCellsPending (the
-		// child's too), and the child maps what its parent prepared. The key tables' reset in the second budgeted frame (the frame
-		// before held a cell of 160 materials of its own) keeps the budget: it fails when a reset counts as a renderer with
-		// nothing prepared. Once every cell is prepared, the view draws the image a renderer of a cache without a budget draws.
+		// their history under a host's frame budget of one item prepare one new cell a frame between them (the last cell a render
+		// takes while some of the budget is left may pass it), the cells the view can draw first, then those a shadow-casting
+		// light reaches: the far cell, first in set order but outside the view and every light's reach, comes after the cell
+		// behind the camera within the sun's ShadowDistance (the W67.3 review's finding 3). A waiting new cell is neither drawn
+		// nor cast, takes its record range only when it is prepared (each frame writes the records of the cell it prepares, the
+		// W67.3 record's choice 1) and counts in StaticCellsPending (the child's too), and the child maps what its parent
+		// prepared. The key tables' reset in the second budgeted frame (the frame before held a cell of 160 materials of its own)
+		// keeps the budget: it fails when a reset counts as a renderer with nothing prepared. Once every cell is prepared, the
+		// view draws the image a renderer of a cache without a budget draws. Then a prepared visible cell's mesh is published
+		// again while another renderer of the host spent the frame's budget: the stale cell waits, counted, and draws as it was
+		// prepared (the frame's image is the frame before's; the W67.3 record's choice 2), and the next frame's budget prepares
+		// it, its range kept.
 		TEST_CASE("StaticScenery: the renderers of a frame prepare at most the frame's budget between them, visible cells first, and draw a budget-free "
 				  "renderer's image once their cells are prepared"
 			* doctest::test_suite(Test::GpuSuite))
@@ -1649,6 +1655,9 @@ namespace Engine {
 			Test::HeadlessGpuFixture gpu;
 			ENGINE_REQUIRE_GPU(gpu);
 			GraphicsDevice& device = gpu.GetDevice();
+			// The frame before which the strip's mesh is published again, under a spent budget, and the frames rendered.
+			constexpr uint64_t Reloaded = 5;
+			constexpr uint64_t Frames = 7;
 			std::vector<Image> reference;
 			std::vector<Image> budgeted;
 			std::vector<RenderStats> stats;
@@ -1656,7 +1665,12 @@ namespace Engine {
 			{
 				Test::SceneRendererIntegrationFixture fixture(gpu, Width, Height);
 				PublishAssets(fixture);
-				RenderSnapshot scenery = MakeStaticTwin(MakeScenery(fixture));
+				// The scenery with two more items: an emitting strip of the reloaded mesh in the second visible cell, and a cube
+				// behind the camera within the sun's ShadowDistance, in a cell of its own after the far cell in set order.
+				RenderSnapshot base = MakeScenery(fixture);
+				base.Meshes.push_back(MakeItem(Place(glm::vec3(1.2f, 0.9f, -5.5f)), ReloadedMeshHandle, RedEmitterHandle, 14));
+				base.Meshes.push_back(MakeItem(Place(glm::vec3(0.0f, 0.0f, 10.0f)), BuiltinAssetHandles::CubeMesh, GreenMaterialHandle, 15));
+				RenderSnapshot scenery = MakeStaticTwin(std::move(base));
 				scenery.Camera.PreviousViewProjection = scenery.Camera.Projection * scenery.Camera.View;
 				TextureViewItem view{ .Camera = scenery.Camera, .Width = 64, .Height = 64, .UpdateInterval = 1, .Path = RenderTextureViewPath::Simple };
 				view.Camera.ViewportWidth = 64;
@@ -1664,8 +1678,11 @@ namespace Engine {
 				view.Camera.Entity = UUID(50);
 				scenery.TextureViews.push_back(view);
 				const std::vector<Ref<const RenderStaticCell>> cells = scenery.StaticSet->Cells;
-				REQUIRE(cells.size() == 3);
+				REQUIRE(cells.size() == 4);
 				REQUIRE(cells[0]->Items.size() == 1); // the far cube, first in key order
+				REQUIRE(cells[1]->Items.size() == 5);
+				REQUIRE(cells[2]->Items.size() == 8); // with the strip
+				REQUIRE(cells[3]->Items.size() == 1); // the cube behind the camera
 				// The frame before: one cell of 160 items behind the camera, each of a material of its own (two keys each), which the
 				// renderers prepare at once; its release in the next frame leaves its keys unused, and the frame after starts the key
 				// tables afresh.
@@ -1685,10 +1702,16 @@ namespace Engine {
 				held->Version = 100;
 				before.StaticSet = held;
 				std::vector<Image>& images = budget ? budgeted : reference;
-				for (uint64_t frame = 0; frame < 4; ++frame)
+				for (uint64_t frame = 0; frame < Frames; ++frame)
 				{
+					if (frame == Reloaded)
+						fixture.Assets().Publish(ReloadedMeshHandle, MakeStrip(false, 0.0f, 1.0f));
 					if (budget)
+					{
 						fixture.Cache().BeginStaticPreparationFrame(1);
+						if (frame == Reloaded)
+							fixture.Cache().SpendStaticPreparationBudget(1); // another renderer of the host spent it
+					}
 					RenderSnapshot snapshot = frame == 0 ? before : scenery;
 					snapshot.FrameIndex = 10 + frame;
 					const Status rendered = RenderStatus(device, fixture, snapshot);
@@ -1703,24 +1726,129 @@ namespace Engine {
 						CHECK(fixture.Cache().FindPreparedStaticCell(*cells[2]) == nullptr);
 						CHECK(fixture.Cache().FindPreparedStaticCell(*cells[0]) == nullptr);
 					}
+					if (budget && frame == 3)
+					{
+						// The cell a shadow-casting light reaches before the far cell, which set order alone puts first.
+						CHECK(fixture.Cache().FindPreparedStaticCell(*cells[3]) != nullptr);
+						CHECK(fixture.Cache().FindPreparedStaticCell(*cells[0]) == nullptr);
+					}
 				}
 				if (budget)
 					CHECK(fixture.Cache().GetStaticPreparationBudget() == std::optional<uint32_t>(0));
 			}
-			REQUIRE(stats.size() == 4);
+			REQUIRE(stats.size() == Frames);
 			// The frame before prepares its one cell at once (the view's and the child's first renders).
 			CHECK(stats[0].StaticItemsPrepared == 160);
 			CHECK(stats[0].StaticCellsPending == 0);
-			// Then one cell a frame: its items, the child mapping it; each frame's waiting cells, the view's and the child's.
+			CHECK(stats[0].StaticRecordsWritten == 160);
+			// Then one cell a frame: its items and its records, the child mapping it; each frame's waiting cells, the view's and
+			// the child's.
 			CHECK(stats[1].StaticItemsPrepared == 5);
-			CHECK(stats[1].StaticCellsPending == 4);
-			CHECK(stats[2].StaticItemsPrepared == 7);
-			CHECK(stats[2].StaticCellsPending == 2);
+			CHECK(stats[1].StaticCellsPending == 6);
+			CHECK(stats[1].StaticRecordsWritten == 5);
+			CHECK(stats[2].StaticItemsPrepared == 8);
+			CHECK(stats[2].StaticCellsPending == 4);
+			CHECK(stats[2].StaticRecordsWritten == 8);
 			CHECK(stats[3].StaticItemsPrepared == 1);
-			CHECK(stats[3].StaticCellsPending == 0);
+			CHECK(stats[3].StaticCellsPending == 2);
+			CHECK(stats[3].StaticRecordsWritten == 1);
+			CHECK(stats[4].StaticItemsPrepared == 1);
+			CHECK(stats[4].StaticCellsPending == 0);
+			CHECK(stats[4].StaticRecordsWritten == 1);
 			// A waiting visible cell is not drawn; once all are prepared, the budget-free image.
 			CHECK(CountDifferences(budgeted[1], reference[1]) > 0);
-			CHECK(CountDifferences(budgeted[3], reference[3]) == 0);
+			CHECK(CountDifferences(budgeted[4], reference[4]) == 0);
+			// The reloaded strip's cell waits under the spent budget, the view's and the child's, and draws its old strip: the
+			// image is the frame before's, not the budget-free renderer's, which draws the new one.
+			CHECK(stats[Reloaded].StaticItemsPrepared == 0);
+			CHECK(stats[Reloaded].StaticCellsPending == 2);
+			CHECK(stats[Reloaded].StaticRecordsWritten == 0);
+			CHECK(CountDifferences(budgeted[Reloaded], budgeted[Reloaded - 1]) == 0);
+			CHECK(CountDifferences(budgeted[Reloaded], reference[Reloaded]) > 0);
+			// The next frame's budget prepares it (its range kept), and the view draws the budget-free image again.
+			CHECK(stats[Reloaded + 1].StaticItemsPrepared == 8);
+			CHECK(stats[Reloaded + 1].StaticCellsPending == 0);
+			CHECK(stats[Reloaded + 1].StaticRecordsWritten == 0);
+			CHECK(CountDifferences(budgeted[Reloaded + 1], reference[Reloaded + 1]) == 0);
+			device.RunGarbageCollection();
+		}
+
+		// M67 (decision 3E; the W67.3 review's finding 2): a renderer prepares a new cell object at once, outside the frame's
+		// budget, when its last render drew a cell at the cell's place (a static cell's key; a foliage cell's entity and key): a
+		// moved static item's cell (the static set's copy on write) and the cells a Foliage's edited layer builds again draw on the
+		// frame of the change, also while another renderer of the host spent the frame's budget, as an editor's drag or brush
+		// stroke does every frame; a new cell at a place the last render did not draw waits. Each frame's image is a budget-free
+		// renderer's (the waiting cell lies outside the view and every light's reach).
+		TEST_CASE("StaticScenery: a moved static item's cell and an edited foliage layer's cells draw on the frame of the change under a spent budget"
+			* doctest::test_suite(Test::GpuSuite))
+		{
+			Test::HeadlessGpuFixture gpu;
+			ENGINE_REQUIRE_GPU(gpu);
+			GraphicsDevice& device = gpu.GetDevice();
+			constexpr uint64_t Frames = 3;
+			std::vector<Image> reference;
+			std::vector<Image> budgeted;
+			std::vector<RenderStats> stats;
+			for (const bool budget : { false, true })
+			{
+				Test::SceneRendererIntegrationFixture fixture(gpu, Width, Height);
+				PublishMemoAssets(fixture);
+				RenderSnapshot scenery = MakeStaticTwin(MakeScenery(fixture));
+				scenery.Camera.PreviousViewProjection = scenery.Camera.Projection * scenery.Camera.View;
+				scenery.Foliage.push_back(MakeMemoScatter(fixture));
+				REQUIRE(scenery.StaticSet->Cells.size() == 3);
+				const Ref<const RenderStaticCell> moving = scenery.StaticSet->Cells[1]; // the first visible cell: 5 items
+				REQUIRE(moving->Items.size() == 5);
+				// A new cell far off to the right, beyond the view and every light's reach, at a key no render drew.
+				Ref<RenderStaticCell> fresh = CreateRef<RenderStaticCell>();
+				fresh->Key = glm::ivec2(2, -1);
+				fresh->Version = 70;
+				fresh->Items.push_back(MakeItem(Place(glm::vec3(70.0f, 0.0f, -8.0f)), BuiltinAssetHandles::CubeMesh, RedMaterialHandle, 30));
+				fresh->PickTable.push_back(UUID(30));
+				std::vector<Image>& images = budget ? budgeted : reference;
+				for (uint64_t frame = 0; frame < Frames; ++frame)
+				{
+					RenderSnapshot snapshot = scenery;
+					if (frame > 0)
+					{
+						// The change, again each frame: the cell's first item (the red cube on the left) moved within its cell, a new
+						// cell object with the others kept; the scatter's cube layer another material (a new build of the Foliage's
+						// cells); and the new cell.
+						Ref<RenderStaticCell> moved = CreateRef<RenderStaticCell>(*moving);
+						moved->Version = 50 + frame;
+						moved->Items[0].World = Place(glm::vec3(-2.2f + 0.4f * static_cast<float>(frame), -0.9f, -6.0f), glm::vec3(1.0f), 20.0f);
+						Ref<RenderStaticSet> set = CreateRef<RenderStaticSet>(*scenery.StaticSet);
+						set->Cells[1] = moved;
+						set->Cells.push_back(fresh);
+						set->Version = 50 + frame;
+						snapshot.StaticSet = set;
+						snapshot.Foliage[0].Layers[1].Materials = { frame == 1 ? GreenMaterialHandle : GreyMaterialHandle };
+					}
+					if (budget)
+					{
+						fixture.Cache().BeginStaticPreparationFrame(1);
+						if (frame > 0)
+							fixture.Cache().SpendStaticPreparationBudget(1); // another renderer of the host spent it
+					}
+					snapshot.FrameIndex = 10 + frame;
+					const Status rendered = RenderStatus(device, fixture, snapshot);
+					REQUIRE_MESSAGE(rendered.has_value(), rendered.error().ToString());
+					images.push_back(fixture.Read());
+					if (budget)
+						stats.push_back(fixture.Renderer().GetRenderStats());
+				}
+			}
+			REQUIRE(stats.size() == Frames);
+			// Each frame of the change prepares the moved cell's 5 items and the scatter's 12 instances again, at once, and leaves
+			// the new cell waiting; its image is the budget-free renderer's, and the change shows.
+			for (uint64_t frame = 1; frame < Frames; ++frame)
+			{
+				CAPTURE(frame);
+				CHECK(stats[frame].StaticItemsPrepared == 5 + 12);
+				CHECK(stats[frame].StaticCellsPending == 1);
+				CHECK(CountDifferences(budgeted[frame], reference[frame]) == 0);
+				CHECK(CountDifferences(budgeted[frame], budgeted[frame - 1]) > 0);
+			}
 			device.RunGarbageCollection();
 		}
 
