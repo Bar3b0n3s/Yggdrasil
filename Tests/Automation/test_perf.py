@@ -903,7 +903,7 @@ class PerfTests(unittest.TestCase):
 
     def test_the_swap_frames_metrics_follow_the_terrain_activation_with_s06s_frame_goal(self) -> None:
         # M67 (decision 3I): the swap world's activation and unload windows' largest frame, budgets of S06's 33 ms frame
-        # goal, after M65's terrain activation (M66's two follow them at the landing).
+        # goal, after M65's terrain activation (M66's two follow them: phase 13's ledger).
         self.assertEqual(perf.BUDGETS[Perf.SWAP_FRAMES_METRIC], 33.0)
         self.assertEqual(perf.BUDGETS[Perf.UNLOAD_FRAMES_METRIC], 33.0)
         budgets = list(perf.BUDGETS)
@@ -2130,11 +2130,10 @@ class PerfTests(unittest.TestCase):
                                                         Perf.TERRAIN_SHADOWS_400M_METRIC])
         # M66 (Docs/Decisions/0089-m66-smooth-volumetric-light.md decision 3H): volumetric/StormHigh/gpuCostMs (High,
         # Skerries' quality) and volumetric/StormUltra/gpuCostMs, 1.5 ms each, after the entry before them (phase 13's
-        # ledger: after M67's two at the landing), and the part's five sets in order.
+        # ledger: after M67's two, subScenes/UnloadFrames/cpuMs the last), and the part's five sets in order.
         self.assertEqual(perf.BUDGETS[Perf.VOLUMETRIC_HIGH_METRIC], 1.5)
         self.assertEqual(perf.BUDGETS[Perf.VOLUMETRIC_ULTRA_METRIC], 1.5)
-        self.assertEqual(budgets[budgets.index(Perf.SUB_SCENES_TERRAIN_ACTIVATE_METRIC) + 1],
-                         Perf.VOLUMETRIC_HIGH_METRIC)
+        self.assertEqual(budgets[budgets.index(Perf.UNLOAD_FRAMES_METRIC) + 1], Perf.VOLUMETRIC_HIGH_METRIC)
         self.assertEqual(budgets[budgets.index(Perf.VOLUMETRIC_HIGH_METRIC) + 1], Perf.VOLUMETRIC_ULTRA_METRIC)
         self.assertEqual(Perf.VOLUMETRIC_QUALITIES, ("Medium", "Low", "High", "Ultra", None))
         rows = {name: 0.125 for name in Perf.VOLUMETRIC_PASSES}
