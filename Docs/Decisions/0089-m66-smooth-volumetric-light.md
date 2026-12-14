@@ -368,7 +368,7 @@ The lead's W66.3 review (`bin/Reviews/P13/M66-W3-review.md`: 0 blockers, 0 major
 
 - [x] W66.1 committed; [x] the lead's review pass taken and every finding fixed.
 - [x] W66.2 committed, with the measured memory per quality; [x] the lead's review pass taken and every finding fixed.
-- [x] W66.3 committed; [ ] the lead's review pass taken and every finding fixed.
+- [x] W66.3 committed; [x] the lead's review pass taken and every finding fixed.
 - [ ] The landing: phase 13's batch, M66 last after M67 in the ledger's train, reviewed in the merge review; its appends after M67's; the last lander's duties (`EngineVersionString` 0.14.0, FeatureTest regenerated with every replay at its kept hash, the six editor-UI images, the pipeline totals' comments at 109, the references); the merge review's findings fixed, the Debug gpu bound and the Perf metrics measured; `CI.py --require-clang-cl` green from the landing worktree; main fast-forwarded and pushed.
-- [ ] Architecture (the rule's amendment among them), the Roadmap, the skills, the Backlog (§1, §2, §3, §6), ADR 0086's status note and the generated references describe what landed.
+- [x] Architecture (the rule's amendment among them), the Roadmap, the skills, the Backlog (§1, §2, §3, §6), ADR 0086's status note and the generated references describe what landed.
 - [ ] S22's "How the game will check it" met in the cases, goldens and metrics above, and reported to the Skerries session through the product owner, with the corrections above.

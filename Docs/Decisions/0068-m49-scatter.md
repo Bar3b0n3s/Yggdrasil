@@ -1,6 +1,6 @@
 # 0068 — M49 Scatter
 
-- **Status:** accepted, the milestone's plan and record, in phase 9 of the Skerries program (`Docs/Decisions/0060-skerries-engine-program.md`).
+- **Status:** accepted, the milestone's plan and record, in phase 9 of the Skerries program (`Docs/Decisions/0060-skerries-engine-program.md`). Amended 2026-12-14 by `Docs/Decisions/0090-m67-island-frames-and-release.md` decision 3D (phase 13's M67, at its landing): "the preparation per renderer" of its risk "Preparation at load" is lifted: a new static or foliage cell is prepared once in the `GpuResourceCache` for every renderer of a host, each renderer mapping its keys, and what is left is spread under a per-frame item budget the host's renderers share (ADR 0090 decision 3E).
   - **The record.** M49's builder amends this record on `milestone/m49` as each wave lands, in "The W49.1 record" to "The W49.3 record", making decision 3 exact where it leaves a choice to the milestone. The lead's reviews and the landing follow.
   - Lead-owned.
 - **Date:** 2026-11-26.

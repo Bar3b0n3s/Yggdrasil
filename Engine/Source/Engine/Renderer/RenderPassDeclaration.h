@@ -236,7 +236,9 @@ namespace Engine {
 	// (2, program Precipitation, its row), and gives Particles 5 (ParticlesAlphaLit and ParticlesAdditiveLit, the Particles
 	// program's PARTICLE_LIT permutation): 108.
 	// M64 (Docs/Decisions/0086-m64-volumetric-light.md decision 3F; ADR 0060's phase 12 ledger) adds VolumetricFog after
-	// SkyLighting (1, program VolumetricFog, row VolumetricFog, target VolumetricFog): 109.
+	// SkyLighting (1, program VolumetricFog, row VolumetricFog, target VolumetricFog): 109. Phase 13 keeps 109: M66
+	// (Docs/Decisions/0089-m66-smooth-volumetric-light.md decision 3F; Docs/Decisions/0088-phase-13.md's ledger) gives
+	// VolumetricFog the target VolumetricFogHistory and no pipeline, and M67 adds none.
 	inline constexpr std::array ScenePassDeclarations = std::to_array<RenderPassDeclaration>({
 		{ .Name = "Prepare", .Stage = RenderStage::Prepare, .StatsRows = Detail::PrepareRows },
 		// M52 (Docs/Decisions/0071-m52-camera-targets-and-render-layers.md decision 3F; ADR 0060's phase-9 ledger): the view's

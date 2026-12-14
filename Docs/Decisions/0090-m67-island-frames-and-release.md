@@ -68,7 +68,6 @@ S06's two findings on 0.13.0, as one milestone M67 in phase 13, first in phase 1
 - A proxy and its island prepare their cells separately (keyed by entity).
 - A test run's sessions each load their start islands' assets again.
 - A test run started during play leaves the suspended play session's island assets loaded: a test session's unload releases none that the play session's islands own (decision 3A's table).
-- The mirrors of the assets a session's end released stay until the host's next `CollectReleased`, a trim or a scene unload (no new signal; decision 3A).
 - §6's `:370` (the session's end and the same-process `IslandStreaming` rerun note) is rewritten to the new rule, never a second row; `:583` (the scatter's steady per-cell cost) is unchanged.
 
 ### 2. Structure: one milestone, three waves
@@ -443,5 +442,5 @@ W67.3, spreading, pools, growth, Perf and documents, on `milestone/m67` (the bui
 - [x] W67.2 committed, with the measurement of every part and the crossing's finding; [x] the lead's review pass taken and every finding fixed.
 - [x] W67.3 committed, with `MaxStaticItemsPreparedPerFrame`'s final value and its measurement on the gate machine (about 4.5 ms in the preparing view, 5.6 to 6.0 ms across a frame's views, in Perf's swap world) and the two Perf metrics' measured values; [x] the lead's review pass taken and every finding fixed.
 - [ ] The landing: phase 13's batch, M67 first in the ledger's train, reviewed in the merge review: no adaptation; every golden byte-identical against main's build; M66's last-lander duties and its `CI.py --require-clang-cl` green from the landing worktree; main fast-forwarded and pushed.
-- [ ] Architecture, the Roadmap, the skills, the Backlog (§1, §2, §3 if 3H leaves a row, §6), ADR 0087's amendment, ADR 0068's note and the generated references describe what landed.
+- [x] Architecture, the Roadmap, the skills, the Backlog (§1, §2, §3 if 3H leaves a row, §6), ADR 0087's amendment, ADR 0068's note and the generated references describe what landed.
 - [ ] S06's two findings met in the cases, suites, metrics and record above, and reported to the Skerries session through the product owner, with the corrections above.

@@ -1,6 +1,6 @@
 # 0086 — M64 Volumetric light
 
-- **Status:** accepted, the milestone's plan and record, in phase 12 of the Skerries program (`Docs/Decisions/0060-skerries-engine-program.md`).
+- **Status:** accepted, the milestone's plan and record, in phase 12 of the Skerries program (`Docs/Decisions/0060-skerries-engine-program.md`). Amended 2026-12-14 by `Docs/Decisions/0089-m66-smooth-volumetric-light.md` (phase 13's M66, at its landing): decision 1's out row "temporal reprojection of the volume", its accepted limit "never a temporal one" and decision 4.8's "never temporal" are superseded by M66's temporal accumulation (ADR 0089 decisions 1 and 3C; Architecture §8.3's rule amended), and decision 3K's refused `Quality` "Ultra" is renamed "Extreme", `Ultra` being a value since M66 (ADR 0089 decision 3A).
   - **The record.** M64's builder amends this record on `milestone/m64` as each wave lands, in "The W64.1 record" to "The W64.4 record", making decision 3 exact where it leaves a choice to the milestone. The lead's reviews and the landing follow.
   - Lead-owned.
 - **Date:** 2026-12-08.
