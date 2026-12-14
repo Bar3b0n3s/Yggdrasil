@@ -3,7 +3,9 @@
 the component's schema through component.schema, a second VolumetricFog and values outside a field's range refused,
 project.validate's RENDER_VOLUMETRIC_FOG_EMPTY for a volume whose Fog holds no medium within its reach; and, with a
 rendering editor, the game view's volumetricFroxels with a VolumetricFog row and 0 without the component, and a
-game-view screenshot whose region inside a shadowed spot's cone is brighter than the region beside it.
+game-view screenshot whose region inside a shadowed spot's cone is brighter than the region beside it. M66
+(Docs/Decisions/0089-m66-smooth-volumetric-light.md decision 3J): the Quality "Ultra" (4-pixel froxels and 64 slices),
+its froxels in the game view, and two screenshots of a view drawing it with the same pixels.
 
 Every call here is a direct request and its answer; the GPU test waits only for the game view's next frame.
 """
@@ -84,8 +86,10 @@ class VolumetricFogTests(AutomationTestCase):
         schema = client.call("component.schema", {"name": "VolumetricFog"})
         fields = {field["name"]: field for field in schema["fields"]}
         self.assertEqual(list(fields), VOLUMETRIC_FOG_FIELDS, schema)
-        self.assertEqual(fields["Quality"]["enumValues"], ["Low", "Medium", "High"])
+        self.assertEqual(fields["Quality"]["enumValues"], ["Low", "Medium", "High", "Ultra"])
         self.assertEqual(fields["MaxDistance"]["unit"], "m")
+        client.call("entity.update", {"entity": "/Mist", "components": {"VolumetricFog": {"Quality": "Ultra"}}})
+        self.assertEqual(component_of(client, "/Mist", "VolumetricFog")["Quality"], "Ultra")
 
         # A second VolumetricFog (which would need a second Fog, the Fog being unique per scene too), with or without a
         # Fog of its own, and a value outside a field's range are refused; the scene keeps its one.
@@ -96,8 +100,9 @@ class VolumetricFogTests(AutomationTestCase):
         with self.assertRaises(engine_client.EngineError):
             client.call("entity.update", {"entity": "/Mist", "components": {"VolumetricFog": {"MaxDistance": 5}}})
         with self.assertRaises(engine_client.EngineError):
-            client.call("entity.update", {"entity": "/Mist", "components": {"VolumetricFog": {"Quality": "Ultra"}}})
-        self.assertEqual(component_of(client, "/Mist", "VolumetricFog")["MaxDistance"], 80)
+            client.call("entity.update", {"entity": "/Mist", "components": {"VolumetricFog": {"Quality": "Extreme"}}})
+        volume = component_of(client, "/Mist", "VolumetricFog")
+        self.assertEqual((volume["MaxDistance"], volume["Quality"]), (80, "Ultra"))
 
     def test_validate_reports_an_empty_volume(self) -> None:
         # Decision 3H: RENDER_VOLUMETRIC_FOG_EMPTY for a VolumetricFog whose Fog holds no medium within its reach (no
@@ -158,6 +163,39 @@ class VolumetricFogTests(AutomationTestCase):
         self.assertNotIn("VolumetricFog", [entry["name"] for entry in dark["passes"]])
         plain = Path(client.call("viewport.screenshot", SHOT)["path"])
         self.assertGreater(cone, mean_luma(plain, CONE_ROWS, CONE_COLUMNS) + 10, "the volume lights the cone")
+
+    def test_the_game_view_draws_ultra_froxels_and_captures_them_alike(self) -> None:
+        # M66 decisions 3A and 3J: at Ultra the game view's volume is 4-pixel froxels by 64 slices over its scene
+        # (within the 1080p cap), and two screenshots of the view drawing it hold the same pixels.
+        if not self.require_gpu():
+            return
+        client = self.connect(self.start_editor(["--headless-game-view"], renderer="vulkan"))
+        self.create_project(client)
+        client.call("scene.new", {"path": "Assets/Scenes/Main.scene"})
+        client.call("edit.batch", {"label": "A beam in the fog at Ultra", "ops": [
+            {"method": "entity.create", "params": {"name": "Camera", "components": {
+                "Transform": {"Translation": [0, 2, 8]},
+                "Camera": {"Primary": True, "VerticalFov": 60, "Clear": "Color", "ClearColor": [0.01, 0.01, 0.015]}}}},
+            {"method": "entity.create", "params": {"name": "Post", "components": {
+                "PostProcess": {"AntiAliasing": "None", "BloomEnabled": False, "SsaoEnabled": False}}}},
+            {"method": "entity.create", "params": {"name": "Beam", "components": {
+                "Transform": {"Translation": [-8, 2, 0], "EulerAngles": [0, -90, 0]},
+                "SpotLight": {"Intensity": 200, "Range": 30, "InnerConeAngle": 4, "OuterConeAngle": 8}}}},
+            {"method": "entity.create", "params": {"name": "Mist", "components": {
+                "Fog": {"Color": [0, 0, 0], "Density": 0.06, "FogSkybox": True},
+                "VolumetricFog": {"Quality": "Ultra", "MaxDistance": 40, "Anisotropy": 0}}}}]})
+
+        def ultra_grid(view: dict[str, Any]) -> bool:
+            columns = -(-view["width"] // 4)
+            rows = -(-view["height"] // 4)
+            return view["volumetricFroxels"] == columns * rows * 64
+
+        view = self.wait_for_game_view(client, lambda view: view["volumetricFroxels"] > 0, "the volume's froxels")
+        self.assertLessEqual(-(-view["width"] // 4) * -(-view["height"] // 4), 480 * 270, view)
+        self.assertTrue(ultra_grid(view), view)
+        first = png_pixels(Path(client.call("viewport.screenshot", SHOT)["path"]))
+        second = png_pixels(Path(client.call("viewport.screenshot", SHOT)["path"]))
+        self.assertEqual(first, second, "two screenshots of the view drawing an Ultra volume hold the same pixels")
 
 
 if __name__ == "__main__":

@@ -101,7 +101,9 @@ namespace Engine {
 			CHECK(pixelArt.Camera.Jitter == glm::vec2(0.0f));
 		}
 
-		TEST_CASE("TemporalHistory: captures warm up only with TAA or auto-exposure in a Lit view")
+		// M66 (Docs/Decisions/0089-m66-smooth-volumetric-light.md decision 3C): the rule changes, so the case changes in place, its
+		// name with it: a volumetric fog (its Fog and VolumetricFog enabled) warms up too, in pixel-art mode as well.
+		TEST_CASE("TemporalHistory: captures warm up only with TAA, auto-exposure or a volumetric fog in a Lit view")
 		{
 			RenderSnapshot snapshot = MakeSnapshot(0.0f, 0.0f);
 			CHECK(NeedsTemporalWarmup(snapshot));
@@ -127,6 +129,26 @@ namespace Engine {
 			snapshot = MakeSnapshot(0.0f, 0.0f);
 			snapshot.HasCamera = false;
 			CHECK_FALSE(NeedsTemporalWarmup(snapshot));
+
+			// A volumetric fog without TAA or auto-exposure, in pixel-art mode too; not without its Fog, in a debug view, the
+			// wireframe or without a camera.
+			RenderSnapshot volume = MakeSnapshot(0.0f, 0.0f);
+			volume.Post.AntiAliasing = RenderAntiAliasing::Fxaa;
+			volume.Post.ExposureMode = RenderExposureMode::Manual;
+			volume.VolumetricFog.Enabled = true;
+			CHECK_FALSE(NeedsTemporalWarmup(volume));
+			volume.Fog.Enabled = true;
+			CHECK(NeedsTemporalWarmup(volume));
+			volume.Output.PixelArt = true;
+			CHECK(NeedsTemporalWarmup(volume));
+			volume.DebugView = RenderDebugView::Albedo;
+			CHECK_FALSE(NeedsTemporalWarmup(volume));
+			volume.DebugView = RenderDebugView::Lit;
+			volume.Flags = RenderViewFlags::Wireframe;
+			CHECK_FALSE(NeedsTemporalWarmup(volume));
+			volume.Flags = RenderViewFlags::None;
+			volume.HasCamera = false;
+			CHECK_FALSE(NeedsTemporalWarmup(volume));
 		}
 
 		// Stream X-C's rules beside the contract's: items of one entity match in order and an item the previous frame did not

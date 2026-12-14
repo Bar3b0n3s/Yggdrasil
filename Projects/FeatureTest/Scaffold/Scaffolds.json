@@ -941,6 +941,15 @@
 			"Renderer": "none"
 		},
 		{
+			"File": "GoldenVolumetricHardCone.jsonl",
+			"IdSeed": 6301,
+			"Renderer": "none",
+			"GoldenDirectories": [
+				"Assets/Materials/GoldenVolumetricHardCone",
+				"Assets/Scenes/GoldenVolumetricHardCone"
+			]
+		},
+		{
 			"File": "Suites.jsonl",
 			"IdSeed": 1515,
 			"Renderer": "none"

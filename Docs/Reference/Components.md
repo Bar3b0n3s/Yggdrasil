@@ -2469,7 +2469,7 @@ The light the scene's Fog scatters: the sun's shafts, a spot light's cone and a 
 
 | Field | Type | Default | Range | Unit | Notes | Description |
 |---|---|---|---|---|---|---|
-| `Quality` | `VolumetricFogQuality` | `"Medium"` |  |  |  | The froxels' size and the depth slices: Low is cheapest, High finest in depth. Removing the component turns the volume off. |
+| `Quality` | `VolumetricFogQuality` | `"Medium"` |  |  |  | The froxels' size and the depth slices: Low is cheapest, High finest in depth, Ultra finest across the view. Removing the component turns the volume off. |
 | `MaxDistance` | `Float` | `150` | 10 to 1000 | m |  | The view depth, in metres, the volume reaches (the camera's far clip if nearer); beyond it the Fog is drawn without shafts. |
 | `Scattering` | `Float` | `1` | 0 to 1 |  |  | The share of the Fog's extinction that scatters the lights toward the eye, from none (0) to all (1). |
 | `Anisotropy` | `Float` | `0.3` | -0.9 to 0.9 |  |  | How much the fog scatters light forward: 0 alike in every direction, toward 0.9 a bright halo looking into a light, negative backward. |
@@ -2483,7 +2483,7 @@ Script members of `VolumetricFog`:
 | `Anisotropy` | proxy field | `number` | read/write | All | How much the fog scatters light forward: 0 alike in every direction, toward 0.9 a bright halo looking into a light, negative backward. |
 | `LightIntensity` | proxy field | `number` | read/write | All | A multiplier of the point and spot lights' light in the fog: a brighter beam or halo without a thicker fog. |
 | `MaxDistance` | proxy field | `number` | read/write | All | The view depth, in metres, the volume reaches (the camera's far clip if nearer); beyond it the Fog is drawn without shafts. |
-| `Quality` | proxy field | `VolumetricFogQuality` | read/write | All | The froxels' size and the depth slices: Low is cheapest, High finest in depth. Removing the component turns the volume off. |
+| `Quality` | proxy field | `VolumetricFogQuality` | read/write | All | The froxels' size and the depth slices: Low is cheapest, High finest in depth, Ultra finest across the view. Removing the component turns the volume off. |
 | `Scattering` | proxy field | `number` | read/write | All | The share of the Fog's extinction that scatters the lights toward the eye, from none (0) to all (1). |
 | `SunIntensity` | proxy field | `number` | read/write | All | A multiplier of the directional lights' light in the fog: brighter shafts without a thicker fog. |
 
@@ -3944,6 +3944,7 @@ The size of a VolumetricFog's froxels and the number of its depth slices.
 | `Low` | 16-pixel froxels and 64 slices: the cheapest, with softer shafts. |
 | `Medium` | 8-pixel froxels and 64 slices. |
 | `High` | 8-pixel froxels and 128 slices: the finest in depth. |
+| `Ultra` | 4-pixel froxels and 64 slices: the finest columns, at twice High's froxels. |
 
 ### WaterShape
 

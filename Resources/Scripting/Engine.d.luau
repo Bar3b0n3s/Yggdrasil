@@ -336,7 +336,7 @@ export type VehicleWheelCast = "Ray" | "Sphere" | "Cylinder"
 export type ViewportView = "Scene" | "Game"
 
 -- The size of a VolumetricFog's froxels and the number of its depth slices.
-export type VolumetricFogQuality = "Low" | "Medium" | "High"
+export type VolumetricFogQuality = "Low" | "Medium" | "High" | "Ultra"
 
 -- What a Water covers.
 export type WaterShape = "Ocean" | "Rectangle"
@@ -2622,7 +2622,7 @@ declare extern type VolumetricFog with
 	LightIntensity: number
 	-- The view depth, in metres, the volume reaches (the camera's far clip if nearer); beyond it the Fog is drawn without shafts. [All modes; Runtime|Test; pure/read; setter mutates]
 	MaxDistance: number
-	-- The froxels' size and the depth slices: Low is cheapest, High finest in depth. Removing the component turns the volume off. [All modes; Runtime|Test; pure/read; setter mutates]
+	-- The froxels' size and the depth slices: Low is cheapest, High finest in depth, Ultra finest across the view. Removing the component turns the volume off. [All modes; Runtime|Test; pure/read; setter mutates]
 	Quality: VolumetricFogQuality
 	-- The share of the Fog's extinction that scatters the lights toward the eye, from none (0) to all (1). [All modes; Runtime|Test; pure/read; setter mutates]
 	Scattering: number

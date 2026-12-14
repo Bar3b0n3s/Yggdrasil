@@ -266,9 +266,14 @@ houses, and Mist's Fog of density
     TerrainForward, Skybox, Sky, Water, SSR, ForwardTransparent, Particles, Precipitation) with a Medium VolumetricFog,
     less the median of the same rows without it, fog/Fog/gpuCostMs's cost form;
   - volumetric/StormLow/gpuCostMs (budget 0.6 ms): the same with a Low VolumetricFog;
-the three sets alternating run by run in the one session (Mist's VolumetricFog set Medium, set Low and removed in the
-play scene before each run), so all are taken in the same GPU state; captured only when the game view lit its volume and
-drew the rain. The terrain part also generates Assets/Perf/Shadows400m.scene, the terrain part's heightmap over a 400 m
+  - (M66, Docs/Decisions/0089-m66-smooth-volumetric-light.md decision 3H) volumetric/StormHigh/gpuCostMs (budget 1.5
+    ms, High being Skerries' quality) and volumetric/StormUltra/gpuCostMs (budget 1.5 ms): the same at High and at
+    Ultra;
+the five sets alternating run by run in the one session (Mist's VolumetricFog set Medium, Low, High and Ultra and
+removed in the play scene before each run), so all are taken in the same GPU state; each run renders LOOK_SAMPLE_TICKS
+ticks after its switch, which recreates the volume and starts its history afresh, so the sample after them reads the
+history as every live frame does (the steady temporal cost); captured only when the game view lit its volume and drew
+the rain. The terrain part also generates Assets/Perf/Shadows400m.scene, the terrain part's heightmap over a 400 m
 island 40 m high, its camera 2 m over the ground at the centre looking level among the ridges, a sun 10 degrees high
 behind it with four cascades out to 200 m, and measures terrain/Shadows400m/gpuMs (budget 0.5 ms): the game view's
 TerrainShadows row (Skerries' brief S05), printing the view's chunks, shadow chunks and shadow draws beside it; captured
@@ -793,6 +798,11 @@ VOLUMETRIC_SCENE = "Assets/Perf/Lighthouse.scene"
 VOLUMETRIC_HEIGHTFIELD = "Assets/Perf/LighthouseGround.heightfield"
 VOLUMETRIC_MEDIUM_METRIC = "volumetric/StormMedium/gpuCostMs"
 VOLUMETRIC_LOW_METRIC = "volumetric/StormLow/gpuCostMs"
+# M66 (Docs/Decisions/0089-m66-smooth-volumetric-light.md decision 3H): the same cost at High (Skerries' quality) and at
+# Ultra; the qualities of the part's sets in their order, None the baseline without the volume.
+VOLUMETRIC_HIGH_METRIC = "volumetric/StormHigh/gpuCostMs"
+VOLUMETRIC_ULTRA_METRIC = "volumetric/StormUltra/gpuCostMs"
+VOLUMETRIC_QUALITIES = ("Medium", "Low", "High", "Ultra", None)
 VOLUMETRIC_PASSES = ("VolumetricFog", "ForwardOpaque", "TerrainForward", "Skybox", "Sky", "Water", "SSR",
                      "ForwardTransparent", "Particles", "Precipitation")
 VOLUMETRIC_ENTITY = "/Mist"
@@ -2226,23 +2236,21 @@ class Capture:
                         f", {shadow_chunks} shadow chunks in {view.get('terrainShadowDraws', 0)} draws against the "
                         f"view's {chunks} chunks")
 
-    def volumetric_samples(self, client: Any) -> tuple[
-            list[perf.GpuSample], list[perf.GpuSample], list[perf.GpuSample], dict[str, Any]]:
+    def volumetric_samples(self, client: Any) -> tuple[dict[str | None, list[perf.GpuSample]], dict[str, Any]]:
         """The volumetric part's GPU samples of one lockstep session of the open scene (module docstring): after
-        LOOK_WARM_UP_TICKS rendered ticks, LOOK_SAMPLES rounds, each three runs of LOOK_SAMPLE_TICKS rendered ticks, the
-        play scene's VOLUMETRIC_ENTITY given a Medium VolumetricFog before the first, a Low one before the second and
-        none before the third (entity.update of the play scene), so the three sets alternate through one GPU state.
-        Returns the Medium, Low and baseline runs' VOLUMETRIC_PASSES samples, and the last Medium run's game view."""
-        medium: list[perf.GpuSample] = []
-        low: list[perf.GpuSample] = []
-        baseline: list[perf.GpuSample] = []
+        LOOK_WARM_UP_TICKS rendered ticks, LOOK_SAMPLES rounds, each a run of LOOK_SAMPLE_TICKS rendered ticks per
+        VOLUMETRIC_QUALITIES entry, the play scene's VOLUMETRIC_ENTITY given a VolumetricFog of that quality before it
+        (none for None; entity.update of the play scene), so the sets alternate through one GPU state. Returns each
+        quality's VOLUMETRIC_PASSES samples (None the baseline's), and the last Medium run's game view."""
+        sets: dict[str | None, list[perf.GpuSample]] = {quality: [] for quality in VOLUMETRIC_QUALITIES}
         view: dict[str, Any] = {}
         self.call(client, "play.start", {"lockstep": True})
         try:
             self.call(client, "play.step", {"ticks": LOOK_WARM_UP_TICKS, "render": "Every"},
                       timeout=STEP_TIMEOUT_SECONDS)
             for _ in range(LOOK_SAMPLES):
-                for quality, samples in (("Medium", medium), ("Low", low), (None, baseline)):
+                for quality in VOLUMETRIC_QUALITIES:
+                    samples = sets[quality]
                     update: dict[str, Any] = {"entity": VOLUMETRIC_ENTITY, "target": "play"}
                     if quality is None:
                         update["removeComponents"] = ["VolumetricFog"]
@@ -2259,13 +2267,14 @@ class Capture:
                         view = run_view
         finally:
             self.call(client, "play.stop", {})
-        return medium, low, baseline, view
+        return sets, view
 
     def volumetric_cost(self, client: Any) -> None:
-        """volumetric/StormMedium/gpuCostMs and volumetric/StormLow/gpuCostMs (module docstring) over the lighthouse
-        generated in the project copy; an engine error, or a game view that drew no volume or no rain, makes both a
-        warning."""
-        both = f"{VOLUMETRIC_MEDIUM_METRIC} and {VOLUMETRIC_LOW_METRIC} not captured"
+        """volumetric/StormMedium/gpuCostMs, volumetric/StormLow/gpuCostMs, volumetric/StormHigh/gpuCostMs and
+        volumetric/StormUltra/gpuCostMs (module docstring) over the lighthouse generated in the project copy; an engine
+        error, or a game view that drew no volume or no rain, makes all four a warning."""
+        both = (f"{VOLUMETRIC_MEDIUM_METRIC}, {VOLUMETRIC_LOW_METRIC}, {VOLUMETRIC_HIGH_METRIC} and "
+                f"{VOLUMETRIC_ULTRA_METRIC} not captured")
         try:
             self.call(client, "script.write", {"path": WEATHER_DOLLY, "source": WEATHER_DOLLY_SOURCE})
             self.call(client, "script.write", {"path": VOLUMETRIC_BEAM_SCRIPT, "source": VOLUMETRIC_BEAM_SOURCE})
@@ -2278,7 +2287,7 @@ class Capture:
             for stroke in storm_ground_strokes():
                 self.call(client, "terrain.edit", stroke, timeout=STEP_TIMEOUT_SECONDS)
             self.call(client, "scene.save", {}, timeout=STEP_TIMEOUT_SECONDS)
-            medium, low, baseline, view = self.volumetric_samples(client)
+            sets, view = self.volumetric_samples(client)
         except (self.engine_client.EngineError, ValueError) as error:
             detail = (f"{error.method}: {error.detail}" if isinstance(error, self.engine_client.EngineError)
                       else str(error))
@@ -2289,20 +2298,20 @@ class Capture:
         if not froxels or not drops:
             self.warnings.append(f"{both}: the game view lit {froxels} froxels and drew {drops} drops")
             return
-        if not medium or not low or not baseline:
+        if not all(sets.values()):
             self.warnings.append(f"{both}: the game view reported no GPU times")
             return
-        # The three sets' own medians beside the costs: the rows at Medium, at Low and without the volume.
-        medium_ms = statistics.median(sample.value for sample in medium)
-        low_ms = statistics.median(sample.value for sample in low)
+        # The sets' own medians beside the costs: the rows at each quality and without the volume.
+        baseline = sets[None]
         baseline_ms = statistics.median(sample.value for sample in baseline)
-        self.gpu_metrics.append(GpuMetricSamples(
-            VOLUMETRIC_MEDIUM_METRIC, medium, baseline=baseline,
-            detail=f", {froxels} froxels and {drops} drops; the rows' medians {medium_ms:.3f} ms at Medium and "
-                   f"{baseline_ms:.3f} ms without the volume"))
-        self.gpu_metrics.append(GpuMetricSamples(
-            VOLUMETRIC_LOW_METRIC, low, baseline=baseline,
-            detail=f"; the rows' medians {low_ms:.3f} ms at Low and {baseline_ms:.3f} ms without the volume"))
+        for metric, quality in ((VOLUMETRIC_MEDIUM_METRIC, "Medium"), (VOLUMETRIC_LOW_METRIC, "Low"),
+                                (VOLUMETRIC_HIGH_METRIC, "High"), (VOLUMETRIC_ULTRA_METRIC, "Ultra")):
+            quality_ms = statistics.median(sample.value for sample in sets[quality])
+            counts = f", {froxels} froxels at Medium and {drops} drops" if quality == "Medium" else ""
+            self.gpu_metrics.append(GpuMetricSamples(
+                metric, sets[quality], baseline=baseline,
+                detail=f"{counts}; the rows' medians {quality_ms:.3f} ms at {quality} and {baseline_ms:.3f} ms "
+                       f"without the volume"))
 
     def set_glossy_tiles(self, client: Any, glossy: int) -> None:
         """Gives the floor's first `glossy` tiles (in ssr_tile_names' order) the glossy material and the rest the

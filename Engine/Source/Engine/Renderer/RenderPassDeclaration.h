@@ -118,10 +118,11 @@ namespace Engine {
 		inline constexpr std::array<std::string_view, 2> SkyLightingPrograms = { "Sky", "EnvironmentBake" };
 		inline constexpr std::array<std::string_view, 3> SkyLightingRows = { "SkyLuts", "SkyIbl", "ProbeRelight" };
 		// M64 (Docs/Decisions/0086-m64-volumetric-light.md decision 3F): the VolumetricFog program (Passes/VolumetricFog.slang,
-		// Renderer/VolumetricFogPass.h), its row and the view's integrated volume.
+		// Renderer/VolumetricFogPass.h), its row and the view's integrated volume; M66
+		// (Docs/Decisions/0089-m66-smooth-volumetric-light.md decision 3F): and its two histories, as TAA's TaaHistory.
 		inline constexpr std::array<std::string_view, 1> VolumetricFogPrograms = { "VolumetricFog" };
 		inline constexpr std::array<std::string_view, 1> VolumetricFogRows = { "VolumetricFog" };
-		inline constexpr std::array<std::string_view, 1> VolumetricFogTargets = { "VolumetricFog" };
+		inline constexpr std::array<std::string_view, 2> VolumetricFogTargets = { "VolumetricFog", "VolumetricFogHistory" };
 		// M42 (Docs/Decisions/0059-m42-planar-reflections.md decision 3; its ledger): one row per reflection slot, in rank order,
 		// each timing that slot's whole mirror view; the slots' reflections and the mirror views' prepass scratch; the program of
 		// the reflections' mip chain (PlanarReflectionPass.h).
@@ -288,7 +289,7 @@ namespace Engine {
 		// M64 (Docs/Decisions/0086-m64-volumetric-light.md decision 3F; ADR 0060's phase 12 ledger: after SkyLighting): a Lit main
 		// view's volumetric fog, lit and integrated once the light clusters, the shadow maps and the fog's horizon are written and
 		// before any forward pass reads it: VolumetricFogPass's one compute pipeline of the program VolumetricFog, into the view's
-		// integrated volume.
+		// integrated volume and (M66) its history.
 		{ .Name = "VolumetricFog", .Stage = RenderStage::Ambient, .PipelineCount = 1, .Programs = Detail::VolumetricFogPrograms, .StatsRows = Detail::VolumetricFogRows, .Targets = Detail::VolumetricFogTargets },
 		// M42 (Docs/Decisions/0059-m42-planar-reflections.md decision 3; its ledger: first in the Forward stage, before
 		// ForwardOpaque): the planar reflections a Lit view draws (Renderer/PlanarReflections.h), each a mirror view of the

@@ -11,6 +11,9 @@
 #include "Engine/Scene/TransformSystem.h"
 #include "Support/SceneTestFixture.h"
 
+#include <array>
+#include <utility>
+
 // M64's extraction (Docs/Decisions/0086-m64-volumetric-light.md decision 3B): the VolumetricFog of the entity whose Fog the
 // view takes, in the snapshot. Its own file, since RenderExtractionTests.cpp is at MSVC's section limit.
 
@@ -68,13 +71,17 @@ namespace Engine {
 					.SunIntensity = 3.0f,
 					.LightIntensity = 7.5f };
 				CHECK(snapshot->VolumetricFog == expected);
-				for (const VolumetricFogQuality quality : { VolumetricFogQuality::Medium, VolumetricFogQuality::High })
+				const std::array<std::pair<VolumetricFogQuality, RenderVolumetricFogQuality>, 3> others = {
+					std::pair{ VolumetricFogQuality::Medium, RenderVolumetricFogQuality::Medium },
+					std::pair{ VolumetricFogQuality::High, RenderVolumetricFogQuality::High },
+					std::pair{ VolumetricFogQuality::Ultra, RenderVolumetricFogQuality::Ultra } // M66
+				};
+				for (const auto& [quality, expectedQuality] : others)
 				{
 					mist.GetComponent<VolumetricFogComponent>().Quality = quality;
 					const Result<RenderSnapshot> other = ExtractVolumetricFogSnapshot(scene);
 					REQUIRE(other.has_value());
-					CHECK(other->VolumetricFog.Quality
-						== (quality == VolumetricFogQuality::Medium ? RenderVolumetricFogQuality::Medium : RenderVolumetricFogQuality::High));
+					CHECK(other->VolumetricFog.Quality == expectedQuality);
 				}
 			}
 

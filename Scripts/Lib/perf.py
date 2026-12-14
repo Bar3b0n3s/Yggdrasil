@@ -114,7 +114,8 @@ BUDGETS = {"playCopy/1000Entities": 30.0, "fog/Fog/gpuCostMs": 0.5, "navigation/
            "weather/Storm/gpuMs": 1.0, "particles/Lit/gpuCostMs": 0.3, "particles/World4096/stepMs": 1.0,
            "volumetric/StormMedium/gpuCostMs": 1.5, "volumetric/StormLow/gpuCostMs": 0.6,
            "terrain/Shadows400m/gpuMs": 0.5, "subScenes/ActivateTerrain/tickMs": 8.0,
-           "subScenes/SwapFrames/cpuMs": 33.0, "subScenes/UnloadFrames/cpuMs": 33.0}
+           "subScenes/SwapFrames/cpuMs": 33.0, "subScenes/UnloadFrames/cpuMs": 33.0,
+           "volumetric/StormHigh/gpuCostMs": 1.5, "volumetric/StormUltra/gpuCostMs": 1.5}
 # The GPU's working state (module docstring): the reference row, the percentile of its readings that is its fast value,
 # the ratio above the fast value that marks a slow-state sample, the share of a metric's samples that must be kept for
 # its median to be the working state's, and how close a cost's two sets' kept reference medians must lie (a share of

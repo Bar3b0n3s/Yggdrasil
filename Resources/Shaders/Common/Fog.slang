@@ -34,6 +34,13 @@
 // the added light alike. EvaluateSkyFog takes the volume's far slice along the sky's ray, then the analytic sky fog from
 // VolumeDistance (its callers fog the sky only with FogSkybox). Without a volume, or without FOG_VOLUME, every function runs
 // M32's arithmetic exactly (a uniform branch), so an image without a volume is byte-identical to M32's.
+//
+// M66 (Docs/Decisions/0089-m66-smooth-volumetric-light.md decision 3E): every read of the volume, a point's and the sky's far
+// slice alike, is filtered across columns and rows by a cubic B-spline (SampleFogVolumeFiltered: four trilinear taps, the
+// grid's size from FogVolume's dimensions) and linearly in depth, so a column's edge is smooth even in a reset render; the
+// SSR composite's fade and the particles' and the precipitation's fog take the same filter as the surfaces. No depth
+// weighting: each pixel reads the volume at its own depth, so the filter mixes only the in-scatter in front of that depth
+// along neighbouring rays.
 #pragma once
 
 #include "Shared/FogConstants.h"
@@ -137,16 +144,48 @@ float2 GetFogVolumeUv(float3 viewPoint)
 	return float2(ndc.x * 0.5 + 0.5, 0.5 - ndc.y * 0.5);
 }
 
+// M66 (Docs/Decisions/0089-m66-smooth-volumetric-light.md decision 3E): the volume at the screen uv `uv` and the depth
+// texel coordinate `w`, filtered by the cubic B-spline across columns and rows and linearly in depth: Sigg and Hadwiger's
+// fast form, four trilinear taps whose positions and gains fold in the B-spline's weights of each axis's fraction
+// (p = uv size - 0.5). The weights are non-negative, so the result is a convex combination of stored texels (the
+// transmittance stays in [0, 1], the in-scatter non-negative), and C2, so a column's edge is a smooth ramp rather than a
+// step or bilinear's diamond.
+float4 SampleFogVolumeFiltered(float2 uv, float w)
+{
+	uint width;
+	uint height;
+	uint depth;
+	FogVolume.GetDimensions(width, height, depth);
+	const float2 size = float2(float(width), float(height));
+	const float2 position = uv * size - 0.5;
+	const float2 cell = floor(position);
+	const float2 f = position - cell;
+	const float2 f2 = f * f;
+	const float2 f3 = f2 * f;
+	const float2 w0 = (1.0 - 3.0 * f + 3.0 * f2 - f3) / 6.0;
+	const float2 w1 = (4.0 - 6.0 * f2 + 3.0 * f3) / 6.0;
+	const float2 w2 = (1.0 + 3.0 * f + 3.0 * f2 - 3.0 * f3) / 6.0;
+	const float2 w3 = f3 / 6.0;
+	// Each pair of texels (cell - 1, cell) and (cell + 1, cell + 2) as one linear tap at the gains' centre of weight.
+	const float2 g0 = w0 + w1;
+	const float2 g1 = w2 + w3;
+	const float2 uv0 = (cell - 0.5 + w1 / g0) / size;
+	const float2 uv1 = (cell + 1.5 + w3 / g1) / size;
+	const float4 top = g0.x * FogVolume.SampleLevel(LinearClamp, float3(uv0.x, uv0.y, w), 0.0) + g1.x * FogVolume.SampleLevel(LinearClamp, float3(uv1.x, uv0.y, w), 0.0);
+	const float4 bottom = g0.x * FogVolume.SampleLevel(LinearClamp, float3(uv0.x, uv1.y, w), 0.0) + g1.x * FogVolume.SampleLevel(LinearClamp, float3(uv1.x, uv1.y, w), 0.0);
+	return g0.y * top + g1.y * bottom;
+}
+
 // The volume's in-scatter (rgb) and transmittance (a) from the camera to the view depth `depth` along the column at `uv`: the
 // slice boundary b = N sqrt(min(depth, VolumeDistance) / VolumeDistance) (Renderer/VolumetricFog.h's
 // GetVolumetricFogDepthSlice); texel k holds boundary k + 1, so the texel coordinate (b - 0.5) / N interpolates between
 // boundaries, and before the first one the camera's (0, 1) is interpolated toward texel 0. A depth not in front of the camera
-// takes the camera's.
+// takes the camera's. M66: filtered across columns by SampleFogVolumeFiltered's B-spline.
 float4 SampleFogVolume(float2 uv, float depth)
 {
 	const float slices = float(Fog.VolumeSlices);
 	const float boundary = slices * sqrt(depth > 0.0 ? min(depth / Fog.VolumeDistance, 1.0) : 0.0);
-	const float4 texel = FogVolume.SampleLevel(LinearClamp, float3(uv, (max(boundary, 1.0) - 0.5) / slices), 0.0);
+	const float4 texel = SampleFogVolumeFiltered(uv, (max(boundary, 1.0) - 0.5) / slices);
 	return boundary >= 1.0 ? texel : lerp(float4(0.0, 0.0, 0.0, 1.0), texel, boundary);
 }
 
@@ -238,7 +277,7 @@ float4 EvaluateSkyFog(float3 direction, float3 eye)
 	{
 		const float slices = float(Fog.VolumeSlices);
 		const float2 uv = GetFogVolumeUv(GetFogVolumePoint((eye - View.CameraPosition) + direction));
-		const float4 volume = FogVolume.SampleLevel(LinearClamp, float3(uv, (slices - 0.5) / slices), 0.0);
+		const float4 volume = SampleFogVolumeFiltered(uv, (slices - 0.5) / slices);
 		return FoldFogVolume(volume, EvaluateSkyFogFrom(direction, eye, max(Fog.StartDistance, Fog.VolumeDistance)));
 	}
 #endif

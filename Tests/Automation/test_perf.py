@@ -2128,6 +2128,15 @@ class PerfTests(unittest.TestCase):
         world = budgets.index(Perf.WEATHER_WORLD_METRIC)
         self.assertEqual(budgets[world + 1:world + 4], [Perf.VOLUMETRIC_MEDIUM_METRIC, Perf.VOLUMETRIC_LOW_METRIC,
                                                         Perf.TERRAIN_SHADOWS_400M_METRIC])
+        # M66 (Docs/Decisions/0089-m66-smooth-volumetric-light.md decision 3H): volumetric/StormHigh/gpuCostMs (High,
+        # Skerries' quality) and volumetric/StormUltra/gpuCostMs, 1.5 ms each, after the entry before them (phase 13's
+        # ledger: after M67's two at the landing), and the part's five sets in order.
+        self.assertEqual(perf.BUDGETS[Perf.VOLUMETRIC_HIGH_METRIC], 1.5)
+        self.assertEqual(perf.BUDGETS[Perf.VOLUMETRIC_ULTRA_METRIC], 1.5)
+        self.assertEqual(budgets[budgets.index(Perf.SUB_SCENES_TERRAIN_ACTIVATE_METRIC) + 1],
+                         Perf.VOLUMETRIC_HIGH_METRIC)
+        self.assertEqual(budgets[budgets.index(Perf.VOLUMETRIC_HIGH_METRIC) + 1], Perf.VOLUMETRIC_ULTRA_METRIC)
+        self.assertEqual(Perf.VOLUMETRIC_QUALITIES, ("Medium", "Low", "High", "Ultra", None))
         rows = {name: 0.125 for name in Perf.VOLUMETRIC_PASSES}
         rows.update({"Bloom": 0.0625, "Tonemap": 1.0})
         view = Perf.game_view(game_stats(rows))
@@ -2179,9 +2188,10 @@ class PerfTests(unittest.TestCase):
         self.assertNotIn("EulerAngles", camera["Transform"])
         self.assertTrue(components["Rendering"]["PostProcess"]["BloomEnabled"])
 
-    def test_the_volumetric_costs_alternate_three_sets_in_one_session_and_need_the_volume_and_the_rain(self) -> None:
-        # The Layers8 fix's form: the Medium, Low and baseline sets alternate run by run in one session, Mist's
-        # VolumetricFog set Medium, set Low and removed in the play scene before each run.
+    def test_the_volumetric_costs_alternate_five_sets_in_one_session_and_need_the_volume_and_the_rain(self) -> None:
+        # The Layers8 fix's form: the Medium, Low, High, Ultra and baseline sets alternate run by run in one session,
+        # Mist's VolumetricFog set Medium, Low, High and Ultra and removed in the play scene before each run (M66,
+        # Docs/Decisions/0089-m66-smooth-volumetric-light.md decision 3H: High and Ultra added).
         class AlternatingEditor:
             def __init__(self) -> None:
                 self.calls: list[tuple[str, dict[str, Any]]] = []
@@ -2195,18 +2205,22 @@ class PerfTests(unittest.TestCase):
                 if method != "stats.get":
                     return {}
                 rows = {"ForwardOpaque": 1.0, "Bloom": 0.0625}
+                costs = {"Medium": 0.5, "Low": 0.25, "High": 0.75, "Ultra": 1.0}
                 if self.quality is not None:
-                    rows["VolumetricFog"] = 0.5 if self.quality == "Medium" else 0.25
+                    rows["VolumetricFog"] = costs[self.quality]
                 stats = game_stats(rows)
                 stats["views"][0]["volumetricFroxels"] = 552960 if self.quality == "Medium" else 0
                 return stats
 
         editor = AlternatingEditor()
         capture = Perf.Capture(Console(json_mode=True), engine_client, "vulkan")
-        medium, low, baseline, view = capture.volumetric_samples(editor)
-        self.assertEqual(medium, samples(*([(1.5, 0.0625)] * Perf.LOOK_SAMPLES)))
-        self.assertEqual(low, samples(*([(1.25, 0.0625)] * Perf.LOOK_SAMPLES)))
-        self.assertEqual(baseline, samples(*([(1.0, 0.0625)] * Perf.LOOK_SAMPLES)))
+        sets, view = capture.volumetric_samples(editor)
+        self.assertEqual(list(sets), list(Perf.VOLUMETRIC_QUALITIES))
+        self.assertEqual(sets["Medium"], samples(*([(1.5, 0.0625)] * Perf.LOOK_SAMPLES)))
+        self.assertEqual(sets["Low"], samples(*([(1.25, 0.0625)] * Perf.LOOK_SAMPLES)))
+        self.assertEqual(sets["High"], samples(*([(1.75, 0.0625)] * Perf.LOOK_SAMPLES)))
+        self.assertEqual(sets["Ultra"], samples(*([(2.0, 0.0625)] * Perf.LOOK_SAMPLES)))
+        self.assertEqual(sets[None], samples(*([(1.0, 0.0625)] * Perf.LOOK_SAMPLES)))
         self.assertEqual(view["volumetricFroxels"], 552960)
         methods = [method for method, _ in editor.calls]
         self.assertEqual(methods[:2], ["play.start", "play.step"])
@@ -2216,10 +2230,11 @@ class PerfTests(unittest.TestCase):
         self.assertTrue(all(update["target"] == "play" and update["entity"] == Perf.VOLUMETRIC_ENTITY
                             for update in updates))
         self.assertEqual([update.get("components", {}).get("VolumetricFog") for update in updates],
-                         [{"Quality": "Medium"}, {"Quality": "Low"}, None] * Perf.LOOK_SAMPLES)
-        self.assertEqual([update.get("removeComponents") for update in updates[2::3]],
+                         [{"Quality": "Medium"}, {"Quality": "Low"}, {"Quality": "High"}, {"Quality": "Ultra"},
+                          None] * Perf.LOOK_SAMPLES)
+        self.assertEqual([update.get("removeComponents") for update in updates[4::5]],
                          [["VolumetricFog"]] * Perf.LOOK_SAMPLES)
-        self.assertEqual(methods[2:-1], ["entity.update", "play.step", "stats.get"] * (3 * Perf.LOOK_SAMPLES))
+        self.assertEqual(methods[2:-1], ["entity.update", "play.step", "stats.get"] * (5 * Perf.LOOK_SAMPLES))
 
         class FakeEditor:
             def __init__(self) -> None:
@@ -2233,11 +2248,12 @@ class PerfTests(unittest.TestCase):
             froxels = 552960
             drops = 65536
 
-            def volumetric_samples(self, client: Any) -> tuple[
-                    list[perf.GpuSample], list[perf.GpuSample], list[perf.GpuSample], dict[str, Any]]:
-                return (samples((2.0, 0.06), (2.25, 0.06), (2.125, 0.06)),
-                        samples((1.5, 0.06), (1.625, 0.06), (1.5, 0.06)),
-                        samples((1.0, 0.06), (1.125, 0.06), (1.0, 0.06)),
+            def volumetric_samples(self, client: Any) -> tuple[dict[str | None, list[perf.GpuSample]], dict[str, Any]]:
+                return ({"Medium": samples((2.0, 0.06), (2.25, 0.06), (2.125, 0.06)),
+                         "Low": samples((1.5, 0.06), (1.625, 0.06), (1.5, 0.06)),
+                         "High": samples((2.0, 0.06), (2.25, 0.06), (2.125, 0.06)),
+                         "Ultra": samples((2.25, 0.06), (2.5, 0.06), (2.375, 0.06)),
+                         None: samples((1.0, 0.06), (1.125, 0.06), (1.0, 0.06))},
                         {"volumetricFroxels": self.froxels, "precipitationDrops": self.drops})
 
         capture = FixedSamples(Console(json_mode=True), engine_client, "vulkan")
@@ -2246,7 +2262,8 @@ class PerfTests(unittest.TestCase):
         capture.finish_gpu_metrics()
         self.assertEqual(capture.warnings, [])
         self.assertEqual([(metric.name, metric.median) for metric in capture.metrics],
-                         [(Perf.VOLUMETRIC_MEDIUM_METRIC, 1.125), (Perf.VOLUMETRIC_LOW_METRIC, 0.5)])
+                         [(Perf.VOLUMETRIC_MEDIUM_METRIC, 1.125), (Perf.VOLUMETRIC_LOW_METRIC, 0.5),
+                          (Perf.VOLUMETRIC_HIGH_METRIC, 1.125), (Perf.VOLUMETRIC_ULTRA_METRIC, 1.375)])
         methods = [method for method, _ in editor.calls]
         self.assertEqual(methods[:4], ["script.write", "script.write", "project.refreshAssets", "asset.create"])
         self.assertEqual(methods.count("terrain.edit"), len(Perf.storm_ground_strokes()))

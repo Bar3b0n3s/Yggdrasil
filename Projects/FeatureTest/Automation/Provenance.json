@@ -3571,6 +3571,38 @@
 			"TranscriptLine": null
 		},
 		{
+			"Path": "Assets/Materials/GoldenVolumetricHardCone/Ground.material",
+			"XXH64": "c4ee64a8f5ca7a46",
+			"Method": "asset.create",
+			"RequestId": 1,
+			"Client": "batch",
+			"TranscriptLine": null
+		},
+		{
+			"Path": "Assets/Materials/GoldenVolumetricHardCone/Ground.material.meta",
+			"XXH64": "9dd49dffd6a8d963",
+			"Method": "asset.create",
+			"RequestId": 1,
+			"Client": "batch",
+			"TranscriptLine": null
+		},
+		{
+			"Path": "Assets/Materials/GoldenVolumetricHardCone/Lamp.material",
+			"XXH64": "6a09cfc49dd5968d",
+			"Method": "asset.create",
+			"RequestId": 2,
+			"Client": "batch",
+			"TranscriptLine": null
+		},
+		{
+			"Path": "Assets/Materials/GoldenVolumetricHardCone/Lamp.material.meta",
+			"XXH64": "44a3ec8c2456cdab",
+			"Method": "asset.create",
+			"RequestId": 2,
+			"Client": "batch",
+			"TranscriptLine": null
+		},
+		{
 			"Path": "Assets/Materials/GoldenWater/Rock.material",
 			"XXH64": "0602fb6150bce351",
 			"Method": "asset.create",
@@ -6047,6 +6079,22 @@
 			"XXH64": "37afdbf022ebd847",
 			"Method": "edit.batch",
 			"RequestId": 9,
+			"Client": "batch",
+			"TranscriptLine": null
+		},
+		{
+			"Path": "Assets/Scenes/GoldenVolumetricHardCone/VolumetricHardCone.scene",
+			"XXH64": "2fc28762af35682a",
+			"Method": "scene.save",
+			"RequestId": 5,
+			"Client": "batch",
+			"TranscriptLine": null
+		},
+		{
+			"Path": "Assets/Scenes/GoldenVolumetricHardCone/VolumetricHardCone.scene.meta",
+			"XXH64": "c8bdb2b7e22558ab",
+			"Method": "edit.batch",
+			"RequestId": 4,
 			"Client": "batch",
 			"TranscriptLine": null
 		},
@@ -11940,7 +11988,7 @@
 		},
 		{
 			"Path": "Assets/Tests/VolumetricFog/VolumetricFog.test.luau",
-			"XXH64": "7e020b0b403e55e4",
+			"XXH64": "149a7aa57f08a3c3",
 			"Method": "script.write",
 			"RequestId": 6,
 			"Client": "batch",

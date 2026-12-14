@@ -6,13 +6,15 @@
 
 namespace Engine {
 
-	// Registry enum "VolumetricFogQuality" (M64, Docs/Decisions/0086-m64-volumetric-light.md decision 3A): the size of a
-	// VolumetricFog's froxels, in pixels of the view, and its slices in view depth (Renderer/VolumetricFog.h's grid).
+	// Registry enum "VolumetricFogQuality" (M64, Docs/Decisions/0086-m64-volumetric-light.md decision 3A; M66,
+	// Docs/Decisions/0089-m66-smooth-volumetric-light.md decision 3A: Ultra appended): the size of a VolumetricFog's froxels,
+	// in pixels of the view, and its slices in view depth (Renderer/VolumetricFog.h's grid), in cost order.
 	enum class VolumetricFogQuality : uint8_t
 	{
 		Low,    // 16-pixel froxels, 64 slices
 		Medium, // 8-pixel froxels, 64 slices
-		High    // 8-pixel froxels, 128 slices
+		High,   // 8-pixel froxels, 128 slices
+		Ultra   // 4-pixel froxels, 64 slices
 	};
 
 	// Registry name "VolumetricFog" (M64, Docs/Decisions/0086-m64-volumetric-light.md decision 3A; Architecture §5.3, §8.3): the

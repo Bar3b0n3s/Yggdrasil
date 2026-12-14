@@ -96,8 +96,10 @@ namespace Engine {
 		// waits for the copy with WaitForSubmission) and applies MaxDimension. M26 (Docs/Decisions/0037-m26-contract.md decision
 		// 10, the temporal-state section): the snapshot is rendered from a reset view history (Renderer/TemporalHistory.h), its
 		// temporal inputs filled by a RenderViewHistory of the capture's own; one that NeedsTemporalWarmup (TAA or
-		// auto-exposure in a Lit view outside the wireframe and pixel-art mode) renders CaptureWarmupFrames times with delta
-		// time 0, each render submitted, and the last image is read back, so two captures of one snapshot are byte-identical.
+		// auto-exposure in a Lit view outside the wireframe and pixel-art mode, or M66's volumetric fog in a Lit camera view
+		// outside the wireframe, pixel-art mode included) renders CaptureWarmupFrames times with delta time 0, each render
+		// submitted, and the last image is read back, so two captures of one snapshot are byte-identical (with a volume, the
+		// mean of its eight jittered renders: Docs/Decisions/0089-m66-smooth-volumetric-light.md decision 3D).
 		// Blocks until the image is on the CPU, so it serves screenshots and tests, never per-frame work. Errors:
 		// InvalidArgument for a zero
 		// Width or Height or one above MaxViewportScreenshotDimension; those of SceneRenderer::Resize and Render,

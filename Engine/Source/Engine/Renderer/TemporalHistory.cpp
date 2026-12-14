@@ -75,8 +75,14 @@ namespace Engine {
 	bool NeedsTemporalWarmup(const RenderSnapshot& snapshot)
 	{
 		// The renderer's rule for its temporal passes (SceneRenderer.cpp's Taa and Exposure): a Lit view with a camera, outside
-		// the wireframe and pixel-art mode.
-		if (!snapshot.HasCamera || snapshot.DebugView != RenderDebugView::Lit || HasFlag(snapshot.Flags, RenderViewFlags::Wireframe) || snapshot.Output.PixelArt)
+		// the wireframe and pixel-art mode. M66 (Docs/Decisions/0089-m66-smooth-volumetric-light.md decision 3C): the view's
+		// volumetric fog accumulates whenever a volume draws (PrepareVolumetricFog's rule: its Fog and VolumetricFog enabled),
+		// in pixel-art mode too.
+		if (!snapshot.HasCamera || snapshot.DebugView != RenderDebugView::Lit || HasFlag(snapshot.Flags, RenderViewFlags::Wireframe))
+			return false;
+		if (snapshot.Fog.Enabled && snapshot.VolumetricFog.Enabled)
+			return true;
+		if (snapshot.Output.PixelArt)
 			return false;
 		return snapshot.Post.AntiAliasing == RenderAntiAliasing::Taa || snapshot.Post.ExposureMode == RenderExposureMode::Auto;
 	}

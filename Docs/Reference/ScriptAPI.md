@@ -9182,7 +9182,7 @@ All modes; Runtime|Test; pure/read; setter mutates.
 
 `VolumetricFogQuality`
 
-The froxels' size and the depth slices: Low is cheapest, High finest in depth. Removing the component turns the volume off.
+The froxels' size and the depth slices: Low is cheapest, High finest in depth, Ultra finest across the view. Removing the component turns the volume off.
 
 All modes; Runtime|Test; pure/read; setter mutates.
 
@@ -11391,6 +11391,8 @@ The size of a VolumetricFog's froxels and the number of its depth slices.
 - `Medium`: 8-pixel froxels and 64 slices.
 
 - `High`: 8-pixel froxels and 128 slices: the finest in depth.
+
+- `Ultra`: 4-pixel froxels and 64 slices: the finest columns, at twice High's froxels.
 
 ## WaterShape (enum)
 
