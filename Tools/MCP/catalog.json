@@ -2578,6 +2578,10 @@
 						"description": "With testing: run the staged game's --feature-test before it replaces the output directory and report its replays' state hashes in featureTest, the hashes the games suite's Dist half compares with the editors'. A failing run does not fail the export; the report says so.",
 						"type": "boolean"
 					},
+					"label": {
+						"description": "The export's build label, such as \"demo\": 1 to 32 ASCII letters, digits, '-' and '.', written into Game.json's Label and read by the game's Application.GetGameVersion(); none by default.",
+						"type": "string"
+					},
 					"ifRevision": {
 						"description": "Optimistic concurrency: fail with Conflict unless the revision (_meta.revision) of the scene the request addresses (in the editor, the open scene its scene target names, else the active one) still equals this value.",
 						"type": "integer",

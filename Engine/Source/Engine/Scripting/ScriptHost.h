@@ -4,6 +4,7 @@
 #include "Engine/Core/Json/Json.h"
 #include "Engine/Core/Result.h"
 #include "Engine/Core/UUID.h"
+#include "Engine/Core/VersionText.h"
 #include "Engine/Platform/DisplayModes.h"
 #include "Engine/Platform/Input/InputState.h"
 #include "Engine/Platform/Window.h"
@@ -15,6 +16,7 @@
 #include <glm/gtc/quaternion.hpp>
 
 #include <algorithm>
+#include <array>
 #include <cstdint>
 #include <optional>
 #include <span>
@@ -78,6 +80,37 @@ namespace Engine {
 		return frame.Tick - std::min(frame.WorldHeldTicks, frame.Tick);
 	}
 
+	// M71 (Docs/Decisions/0095-m71-entity-fingerprints-and-game-version.md decision 3G): what Application.GetGameVersion
+	// returns. Version is the project's Export.Version (three decimal parts, Core/VersionText.h) and Major, Minor and Patch
+	// its parts; Label the export's build label ("" without one and in the editor); Development true in the editor (play,
+	// Simulate, test runs, edit evaluations), false in every exported Runtime; EngineVersion what Application.GetVersion
+	// returns; Build the running binary's build id (FormatBuildId(GetBuildId())). A play session takes Version from its own
+	// project and EngineVersion from the environment's Version (PlaySession::GetGameVersion).
+	struct ScriptGameVersion
+	{
+		std::string Version{};
+		uint16_t Major = 0;
+		uint16_t Minor = 0;
+		uint16_t Patch = 0;
+		std::string Label{};
+		bool Development = false;
+		std::string EngineVersion{};
+		std::string Build{};
+
+		// Sets Version to `version` and Major, Minor and Patch to its parts (zeros for text the rule refuses, which every
+		// reader of a version has refused before: the project loader, Game.json's reader, PlaySessionSpecification).
+		void SetVersion(std::string_view version)
+		{
+			Version = std::string(version);
+			const std::array<uint16_t, 3> parts = ParseVersionTriple(version).value_or(std::array<uint16_t, 3>{});
+			Major = parts[0];
+			Minor = parts[1];
+			Patch = parts[2];
+		}
+
+		[[nodiscard]] bool operator==(const ScriptGameVersion&) const = default;
+	};
+
 	struct ScriptEnvironment
 	{
 		bool IsEditor = false;
@@ -86,6 +119,9 @@ namespace Engine {
 		std::string Platform{};
 		std::string Version{};
 		glm::vec2 WindowSize{ 0.0f };
+		// M71 (decision 3G; phase 14's ledger: after WindowSize): the game's version. Hosts fill Label, Development and Build,
+		// and Version from their project or manifest; a play session completes it in GetEnvironment.
+		ScriptGameVersion Game{};
 	};
 
 	struct ScriptActionState

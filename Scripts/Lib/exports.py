@@ -26,6 +26,9 @@ from Lib import paths
 
 EXPORTS_ROOT = paths.BIN_ROOT / "Exports"
 FEATURE_TEST_NAME = "FeatureTest"
+# The build label of the export suite's FeatureTest exports (project.export {label}), which FeatureTest's GameVersion
+# suite reads in Release and Dist (Docs/Decisions/0095-m71-entity-fingerprints-and-game-version.md decision 3K).
+FEATURE_TEST_EXPORT_LABEL = "FeatureTest"
 # The four runs of the determinism stage, in reporting order (§15.1 T3d, §15.8).
 DETERMINISM_RUNS = ("Editor Debug", "Editor Release", "Exported Release", "Exported Dist")
 REPLAY_SUITE_PREFIX = "replay:"

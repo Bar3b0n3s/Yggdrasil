@@ -215,6 +215,7 @@ namespace Engine {
 			manifest.Name = "TestProject";
 			manifest.EngineVersion = "0.1.0";
 			manifest.Build = "0.1.0+3f2a9c1d4e5b";
+			manifest.GameVersion = "1.0.0";
 			manifest.StartScene = UUID(0x8a61c0d2e4f31b77ull);
 			manifest.Paks = { GameManifestPak{ .Path = "Data/Engine.pak", .Hash = 1 }, GameManifestPak{ .Path = "Data/Game.pak", .Hash = 2 } };
 			const Result<std::string> text = GameManifestSerializer::SaveToString(manifest);
@@ -1110,6 +1111,43 @@ namespace Engine {
 				CHECK(exports[0][index].Size == exports[1][index].Size);
 				CHECK(exports[0][index].Hash == exports[1][index].Hash);
 			}
+		}
+
+		// M71 (Docs/Decisions/0095-m71-entity-fingerprints-and-game-version.md decision 3H; N06 items 3 and 4): Game.json v3
+		// carries the project's Export.Version and the export's label, which the report repeats; Start refuses a label the
+		// rule refuses, before anything is written.
+		TEST_CASE("Exporter: the label and the game version reach Game.json and the report")
+		{
+			Test::EditorTestFixture fixture;
+			MakeExportableProject(fixture);
+			EditorContext& editor = fixture.GetEditor();
+			ApplySettings(editor, R"({"Export":{"Version":"0.3.0"}})");
+			const Test::TempDirectory binaries("ExportLabelBinaries");
+			ExportSpecification specification = MakeSpecification(MakeRealBinaryRoot(binaries));
+
+			for (const std::string_view label : { "demo build", "demo_1", "abcdefghijklmnopqrstuvwxyz0123456" })
+			{
+				CAPTURE(std::string(label));
+				specification.Label = std::string(label);
+				const Result<Scope<Exporter>> refused = Exporter::Start(editor, specification);
+				REQUIRE_FALSE(refused.has_value());
+				CHECK(refused.error().GetCode() == ErrorCode::InvalidArgument);
+			}
+			CHECK_FALSE(FileSystem::Exists(fixture.GetProjectRoot() / "Build"));
+
+			specification.Label = "demo";
+			Result<Scope<Exporter>> exporter = Exporter::Start(editor, specification);
+			REQUIRE_MESSAGE(exporter.has_value(), exporter.error().ToString());
+			const std::optional<Result<ExportReport>> outcome = RunToEnd(**exporter);
+			REQUIRE(outcome.has_value());
+			REQUIRE_MESSAGE(outcome->has_value(), outcome->error().ToString());
+			const ExportReport& report = **outcome;
+			CHECK(report.GameVersion == "0.3.0");
+			CHECK(report.Label == "demo");
+			const Result<GameManifest> manifest = GameManifestSerializer::LoadFromFile(PackageResources(report.OutputDirectory, "TestProject") / GameManifest::FileName);
+			REQUIRE_MESSAGE(manifest.has_value(), manifest.error().ToString());
+			CHECK(manifest->GameVersion == "0.3.0");
+			CHECK(manifest->Label == "demo");
 		}
 
 		TEST_CASE("Exporter: a failed export removes its staging directory and leaves an earlier export untouched")

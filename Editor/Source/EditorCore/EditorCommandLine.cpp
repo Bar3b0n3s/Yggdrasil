@@ -3,6 +3,7 @@
 
 #include "Engine/Core/FileSystem.h"
 #include "Engine/Core/Utf8.h"
+#include "Engine/Core/VersionText.h"
 
 #include <algorithm>
 #include <array>
@@ -37,6 +38,7 @@ namespace Engine {
 		constexpr std::string_view TestingOption = "--testing";
 		constexpr std::string_view SmokeTestOption = "--smoke-test";
 		constexpr std::string_view ExportReportOption = "--export-report";
+		constexpr std::string_view ExportLabelOption = "--export-label";
 		constexpr std::string_view ExportRootOption = "--export-root";
 		constexpr std::string_view StrictOption = "--strict";
 		constexpr std::string_view HeadlessGameViewOption = "--headless-game-view";
@@ -69,6 +71,7 @@ namespace Engine {
 			CommandLineOption{ .Name = TestingOption, .Value = CommandLineValue::None, .ValueName = {}, .Description = "Make the --export a testing export (FeatureTest suites and replays included)." },
 			CommandLineOption{ .Name = SmokeTestOption, .Value = CommandLineValue::None, .ValueName = {}, .Description = "Run the exported game headless before the --export completes." },
 			CommandLineOption{ .Name = ExportReportOption, .Value = CommandLineValue::Required, .ValueName = "file.json", .Description = "Write the --export result or error to this JSON file, whatever the outcome." },
+			CommandLineOption{ .Name = ExportLabelOption, .Value = CommandLineValue::Required, .ValueName = "label", .Description = "Give the --export this build label (Game.json's Label): 1 to 32 ASCII letters, digits, '-' and '.', such as demo." },
 			CommandLineOption{ .Name = ExportRootOption, .Value = CommandLineValue::Required, .ValueName = "dir", .Description = "Make project.export write below this directory instead of the project's Build/." },
 			CommandLineOption{ .Name = StrictOption, .Value = CommandLineValue::None, .ValueName = {}, .Description = "Treat unknown keys, fields and components in the project's .eproj, scenes and prefabs as errors, and refuse the project when any scene or prefab does not load strictly (CI)." },
 			CommandLineOption{ .Name = HeadlessGameViewOption, .Value = CommandLineValue::None, .ValueName = {}, .Description = "With --headless: render the Game view every frame, at the project's window size, as a displayed Game panel would (the hardening soak)." },
@@ -111,13 +114,20 @@ namespace Engine {
 		{
 			if (!options.ExportDirectory.has_value())
 			{
-				const bool exportOnly = options.ExportConfig.has_value() || options.ExportTesting || options.ExportSmokeTest || options.ExportReportPath.has_value();
+				const bool exportOnly = options.ExportConfig.has_value() || options.ExportTesting || options.ExportSmokeTest || options.ExportReportPath.has_value()
+					|| commandLine.Has(ExportLabelOption);
 				if (exportOnly)
 				{
-					return MakeError(ErrorCode::InvalidArgument, "options '{}', '{}', '{}' and '{}' need '{}'", ConfigOption, TestingOption, SmokeTestOption,
-						ExportReportOption, ExportOption);
+					return MakeError(ErrorCode::InvalidArgument, "options '{}', '{}', '{}', '{}' and '{}' need '{}'", ConfigOption, TestingOption, SmokeTestOption,
+						ExportReportOption, ExportLabelOption, ExportOption);
 				}
 				return {};
+			}
+			// M71 (Docs/Decisions/0095-m71-entity-fingerprints-and-game-version.md decision 3H): the export's build label.
+			if (!IsBuildLabel(options.ExportLabel))
+			{
+				return MakeError(ErrorCode::InvalidArgument, "option '{}' takes 1 to {} ASCII letters, digits, '-' and '.' (got '{}')", ExportLabelOption,
+					MaxBuildLabelBytes, options.ExportLabel);
 			}
 			if (!options.ExportConfig.has_value())
 				return MakeError(ErrorCode::InvalidArgument, "option '{}' needs '{}' (Debug, Release or Dist)", ExportOption, ConfigOption);
@@ -215,6 +225,7 @@ namespace Engine {
 		options.ExportTesting = commandLine.Has(TestingOption);
 		options.ExportSmokeTest = commandLine.Has(SmokeTestOption);
 		ENGINE_TRY_ASSIGN(options.ExportReportPath, Utils::ReadPathOption(commandLine, ExportReportOption));
+		options.ExportLabel = std::string(commandLine.GetValue(ExportLabelOption).value_or(std::string_view()));
 		ENGINE_TRY_ASSIGN(options.ExportRoot, Utils::ReadPathOption(commandLine, ExportRootOption));
 		if (options.ExportRoot.has_value())
 		{

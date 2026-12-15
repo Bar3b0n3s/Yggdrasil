@@ -2458,6 +2458,7 @@ Exports the open project as a standalone game below Build/: the configuration's 
 | `smokeTest` | `Bool` |  | `false` | Run the exported game headless for 300 frames with --expect-no-errors before it replaces the output directory, and require exit code 0. |
 | `testing` | `Bool` |  | `false` | A testing export: Game.json says Testing true, so the exported game runs --feature-test; Assets/Tests/** and every Testing.Suites script and scene and Testing.Replays match are packaged whatever Export.Exclude says; invalid suites (TEST_SUITE_INVALID) and replays that do not import fail validation. Its default output directory is Build/\<Platform>-\<Config>-Testing/\<Name>. |
 | `featureTest` | `Bool` |  | `false` | With testing: run the staged game's --feature-test before it replaces the output directory and report its replays' state hashes in featureTest, the hashes the games suite's Dist half compares with the editors'. A failing run does not fail the export; the report says so. |
+| `label` | `String` |  | `""` | The export's build label, such as "demo": 1 to 32 ASCII letters, digits, '-' and '.', written into Game.json's Label and read by the game's Application.GetGameVersion(); none by default. |
 
 | Result | Type | Description |
 |---|---|---|
@@ -2479,6 +2480,8 @@ Exports the open project as a standalone game below Build/: the configuration's 
 | `featureTest` | `ExportFeatureTestSummary` | The featureTest run of a testing export; ran false without featureTest. |
 | `reachability` | `ExportReachability` | What the paks hold and why: the built-ins Data/Engine.pak kept and left out, the scripts' computed Assets.Load calls, and with Export.PruneUnreferenced the assets Data/Game.pak kept and left out. |
 | `nativeModule` | `Bool` | Whether the executable links the project's native module: true for a game with a Native/ folder, whose Runtime the export built. |
+| `gameVersion` | `String` | The game's version Game.json carries: the project's Export.Version at the export. |
+| `label` | `String` | The build label Game.json carries; empty without one. |
 
 Example: Export a Release build and smoke-test it.
 

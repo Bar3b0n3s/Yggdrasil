@@ -21,7 +21,7 @@ namespace Engine {
 	class PendingOperation;
 	class TypeRegistry;
 
-	// project.export {config, outDir?, smokeTest?, testing?, featureTest?} (§13.5).
+	// project.export {config, outDir?, smokeTest?, testing?, featureTest?, label?} (§13.5).
 	struct ProjectExportParams
 	{
 		ExportConfiguration Config = ExportConfiguration::Release; // required; registry enum "ExportConfiguration"
@@ -41,6 +41,9 @@ namespace Engine {
 		// builder sees the hashes the games suite's Dist half compares. Requires testing: InvalidParams at /featureTest
 		// otherwise.
 		bool FeatureTest = false;
+		// M71 (Docs/Decisions/0095-m71-entity-fingerprints-and-game-version.md decision 3H): the export's build label
+		// (ExportSpecification::Label); empty for none. One that is no build label is InvalidParams at /label.
+		std::string Label{};
 	};
 
 	// One replay of the --feature-test run (ExportFeatureTestReplay).
@@ -107,6 +110,9 @@ namespace Engine {
 		ExportReachability Reachability{};
 		// M19 (decision 33): ExportReport::NativeModule.
 		bool NativeModule = false;
+		// M71 (decision 3H): ExportReport::GameVersion and Label, what Game.json carries.
+		std::string GameVersion{};
+		std::string Label{};
 	};
 
 	// project.export's result for `report` (§14.2 step 8): the same document the method returns, which `Editor --export

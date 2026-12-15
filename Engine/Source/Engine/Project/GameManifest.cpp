@@ -6,6 +6,7 @@
 #include "Engine/Core/FileSystem.h"
 #include "Engine/Core/Json/JsonReader.h"
 #include "Engine/Core/Json/JsonWriter.h"
+#include "Engine/Core/VersionText.h"
 #include "Engine/Core/VfsPath.h"
 #include "Engine/Platform/Paths.h"
 #include "Engine/Reflection/StructInfo.h"
@@ -28,9 +29,12 @@ namespace Engine {
 
 	namespace Utils {
 
-		// The manifest's keys, in the order SaveToString writes them (§14.1): version 2's, and version 1's without Build.
-		constexpr std::array<std::string_view, 10> ManifestKeys = { "Format", "Version", "Name", "EngineVersion", "Build", "StartScene", "Paks", "Window",
-			"Simulation", "Testing" };
+		// The manifest's keys, in the order SaveToString writes them (§14.1): version 3's, version 2's without GameVersion and
+		// Label, and version 1's without Build.
+		constexpr std::array<std::string_view, 12> ManifestKeys = { "Format", "Version", "Name", "EngineVersion", "Build", "GameVersion", "Label",
+			"StartScene", "Paks", "Window", "Simulation", "Testing" };
+		constexpr std::array<std::string_view, 10> ManifestVersion2Keys = { "Format", "Version", "Name", "EngineVersion", "Build", "StartScene", "Paks",
+			"Window", "Simulation", "Testing" };
 		constexpr std::array<std::string_view, 9> ManifestVersion1Keys = { "Format", "Version", "Name", "EngineVersion", "StartScene", "Paks", "Window",
 			"Simulation", "Testing" };
 		constexpr std::array<std::string_view, 2> ManifestPakKeys = { "Path", "XXH64" };
@@ -176,7 +180,10 @@ namespace Engine {
 		{
 			const JsonReader root(document);
 			ENGINE_TRY_ASSIGN(const uint32_t version, root.ReadFormatHeader(GameManifest::FormatName, MinimumManifestVersion, GameManifest::CurrentVersion));
-			ENGINE_TRY(ExpectKnownMembers(root, version >= GameManifestBuildVersion ? std::span<const std::string_view>(ManifestKeys) : std::span<const std::string_view>(ManifestVersion1Keys)));
+			const std::span<const std::string_view> keys = version >= GameManifestGameVersionVersion ? std::span<const std::string_view>(ManifestKeys)
+				: version >= GameManifestBuildVersion                                                ? std::span<const std::string_view>(ManifestVersion2Keys)
+																									 : std::span<const std::string_view>(ManifestVersion1Keys);
+			ENGINE_TRY(ExpectKnownMembers(root, keys));
 
 			GameManifest manifest;
 			ENGINE_TRY_ASSIGN(const JsonReader name, root.GetMember("Name"));
@@ -198,6 +205,25 @@ namespace Engine {
 				ENGINE_TRY_ASSIGN(const JsonReader build, root.GetMember("Build"));
 				ENGINE_TRY_ASSIGN(manifest.Build, build.ReadString());
 				ENGINE_TRY(CheckBuild(manifest.Build, manifest.EngineVersion, build.GetPointer()));
+			}
+			// M71 (decision 3H): version 3's game version and build label.
+			if (version >= GameManifestGameVersionVersion)
+			{
+				ENGINE_TRY_ASSIGN(const JsonReader gameVersion, root.GetMember("GameVersion"));
+				ENGINE_TRY_ASSIGN(manifest.GameVersion, gameVersion.ReadString());
+				if (!ParseVersionTriple(manifest.GameVersion).has_value())
+				{
+					return std::unexpected(MakeManifestError(ErrorCode::Validation, gameVersion.GetPointer(),
+						std::format("'{}' is not a game version: three decimal parts of at most 65535 without signs or leading zeros", manifest.GameVersion),
+						"the exporter writes the project's Export.Version, such as \"1.0.0\""));
+				}
+				ENGINE_TRY_ASSIGN(const JsonReader label, root.GetMember("Label"));
+				ENGINE_TRY_ASSIGN(manifest.Label, label.ReadString());
+				if (!IsBuildLabel(manifest.Label))
+				{
+					return std::unexpected(MakeManifestError(ErrorCode::Validation, label.GetPointer(),
+						std::format("'{}' is not a build label: empty, or 1 to {} letters, digits, '-' and '.'", manifest.Label, MaxBuildLabelBytes)));
+				}
 			}
 
 			ENGINE_TRY_ASSIGN(const JsonReader startScene, root.GetMember("StartScene"));
@@ -238,6 +264,8 @@ namespace Engine {
 			document["Name"] = manifest.Name;
 			document["EngineVersion"] = manifest.EngineVersion;
 			document["Build"] = manifest.Build;
+			document["GameVersion"] = manifest.GameVersion;
+			document["Label"] = manifest.Label;
 			document["StartScene"] = manifest.StartScene.ToString();
 			Json paks = Json::array();
 			for (const GameManifestPak& pak : manifest.Paks)

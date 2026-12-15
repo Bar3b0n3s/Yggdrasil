@@ -10,7 +10,7 @@ Every authored file is UTF-8 JSON with LF line ends and tabs, written by the can
 |---|---|---|---|
 | AssetMeta | `.meta` | 1 | [Schemas/AssetMeta.schema.json](Schemas/AssetMeta.schema.json) |
 | BatchRequest | `.jsonl` | none | [Schemas/BatchRequest.schema.json](Schemas/BatchRequest.schema.json) |
-| GameManifest | `Game.json` | 2 | [Schemas/GameManifest.schema.json](Schemas/GameManifest.schema.json) |
+| GameManifest | `Game.json` | 3 | [Schemas/GameManifest.schema.json](Schemas/GameManifest.schema.json) |
 | Graph | `.graph` | 2 | [Schemas/Graph.schema.json](Schemas/Graph.schema.json) |
 | Material | `.material` | 3 | [Schemas/Material.schema.json](Schemas/Material.schema.json) |
 | Prefab | `.prefab` | 1 | [Schemas/Prefab.schema.json](Schemas/Prefab.schema.json) |
@@ -58,17 +58,19 @@ Schema: [Schemas/BatchRequest.schema.json](Schemas/BatchRequest.schema.json).
 
 ### GameManifest (`Game.json`)
 
-The exported game's manifest next to its executable (§14.1): name, engine version, build id, start scene, paks, window and simulation settings.
+The exported game's manifest next to its executable (§14.1): name, engine version, build id, the game's version and build label, start scene, paks, window and simulation settings.
 
-Header: `"Format": "GameManifest", "Version": 2`. Schema: [Schemas/GameManifest.schema.json](Schemas/GameManifest.schema.json).
+Header: `"Format": "GameManifest", "Version": 3`. Schema: [Schemas/GameManifest.schema.json](Schemas/GameManifest.schema.json).
 
 ```json
 {
 	"Format": "GameManifest",
-	"Version": 2,
+	"Version": 3,
 	"Name": "Tetris",
 	"EngineVersion": "0.1.0",
 	"Build": "0.1.0+3f2a9c1d4e5b",
+	"GameVersion": "1.2.0",
+	"Label": "demo",
 	"StartScene": "8a61c0d2e4f31b77",
 	"Paks": [
 		{

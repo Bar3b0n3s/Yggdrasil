@@ -130,6 +130,10 @@ class RuntimeTests(AutomationTestCase):
         info = client.call("session.info")
         self.assertEqual(info["playState"], "Paused")
         self.assertEqual(info["project"]["name"], TINY_GAME_NAME)
+        # M71 (Docs/Decisions/0095-m71-entity-fingerprints-and-game-version.md decision 3I): the Runtime names what its
+        # Game.json stamped, never a development build.
+        self.assertEqual((info["project"]["version"], info["project"]["label"], info["project"]["development"]),
+                         ("1.0.0", "", False))
         self.assertTrue(info["readOnly"])
         # The game's scene, its only one (Docs/Decisions/0026-m16-contract.md, friction S2-03).
         self.assertFalse(info["scene"]["dirty"])

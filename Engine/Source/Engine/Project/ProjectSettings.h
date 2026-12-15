@@ -110,7 +110,8 @@ namespace Engine {
 	};
 
 	// Registry struct "ExportSettings" (§6.1 "Export", §7.6, §14.2). BuildScenes and Exclude are project-relative paths and
-	// globs; Icon is a project-relative square PNG (>= 256 x 256, checked at export); Version is "major.minor.patch";
+	// globs; Icon is a project-relative square PNG (>= 256 x 256, checked at export); Version is "major.minor.patch"
+	// (M71: Core/VersionText.h's ParseVersionTriple, the exporter's rule, at load and at project.setSettings);
 	// Company is free text under FindExportCompanyProblem's rule. Icon, Version and Company go into the exported
 	// executable's resources (M15); PruneUnreferenced decides what Game.pak holds (M19).
 	struct ExportSettings

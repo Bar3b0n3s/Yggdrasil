@@ -58,6 +58,7 @@ namespace Engine {
 				.VulkanLoader = specification.Renderer == RendererMode::Vulkan ? VulkanLoaderPolicy::Required : VulkanLoaderPolicy::None,
 				.ShowErrorDialogs = windowed,
 				.NavMeshBuildHooks = specification.NavMeshBuildHooks,
+				.AppVersion = specification.AppVersion,
 			});
 			if (!context.has_value())
 			{

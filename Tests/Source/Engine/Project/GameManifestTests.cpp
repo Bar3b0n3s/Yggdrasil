@@ -7,6 +7,7 @@
 #include "Support/TempDirectory.h"
 
 #include <array>
+#include <format>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -23,6 +24,7 @@ namespace Engine {
 			manifest.Name = "Tetris";
 			manifest.EngineVersion = "0.1.0";
 			manifest.Build = "0.1.0+3f2a9c1d4e5b";
+			manifest.GameVersion = "1.2.0";
 			manifest.StartScene = UUID(0x8a61c0d2e4f31b77ULL);
 			manifest.Paks = { GameManifestPak{ .Path = "Data/Engine.pak", .Hash = 0x0123456789abcdefULL },
 				GameManifestPak{ .Path = "Data/Game.pak", .Hash = 0xfedcba9876543210ULL } };
@@ -73,7 +75,7 @@ namespace Engine {
 			const Result<std::string> text = GameManifestSerializer::SaveToString(MakeManifest());
 			REQUIRE(text.has_value());
 			std::string newer = *text;
-			newer.replace(newer.find("\"Version\": 2"), 12, "\"Version\": 9");
+			newer.replace(newer.find("\"Version\": 3"), 12, "\"Version\": 9");
 			const Result<GameManifest> future = GameManifestSerializer::LoadFromString(newer);
 			REQUIRE_FALSE(future.has_value());
 			CHECK(future.error().GetCode() == ErrorCode::UnsupportedVersion);
@@ -91,15 +93,16 @@ namespace Engine {
 
 		// Docs/Decisions/0030-m19-contract.md decision 18 (B-BVER, stream D): version 2 writes the exporting build's id as
 		// "Build" after "EngineVersion"; a Build that ParseBuildId refuses, or whose version is not EngineVersion, is refused
-		// at /Build, writing and reading; a version 1 manifest has no Build and reads with an empty one.
+		// at /Build, writing and reading; a version 1 manifest has no Build and reads with an empty one. Since M71 the writer
+		// writes version 3 (Docs/Decisions/0095-m71-entity-fingerprints-and-game-version.md decision 3H), which keeps Build.
 		TEST_CASE("GameManifest: version 2 carries the build id, and version 1 reads without one")
 		{
-			CHECK(GameManifest::CurrentVersion == GameManifestBuildVersion);
+			CHECK(GameManifest::CurrentVersion > GameManifestBuildVersion);
 			GameManifest manifest = MakeManifest();
 			manifest.Build = "0.1.0+3f2a9c1d4e5b.dirty";
 			const Result<std::string> text = GameManifestSerializer::SaveToString(manifest);
 			REQUIRE_MESSAGE(text.has_value(), text.error().ToString());
-			CHECK(text->contains("\"Version\": 2"));
+			CHECK(text->contains("\"Version\": 3"));
 			CHECK(text->find("\"EngineVersion\"") < text->find("\"Build\": \"0.1.0+3f2a9c1d4e5b.dirty\""));
 			CHECK(text->find("\"Build\"") < text->find("\"StartScene\""));
 			const Result<GameManifest> read = GameManifestSerializer::LoadFromString(*text);
@@ -127,8 +130,22 @@ namespace Engine {
 				CHECK(unread.error().GetCode() == ErrorCode::Validation);
 			}
 
+			// Version 2 as M19 wrote it (without version 3's GameVersion and Label) reads with its Build.
+			std::string version2 = *text;
+			version2.replace(version2.find("\"Version\": 3"), 12, "\"Version\": 2");
+			for (const std::string_view key : { "\t\"GameVersion\"", "\t\"Label\"" })
+			{
+				const size_t line = version2.find(key);
+				REQUIRE(line != std::string::npos);
+				version2.erase(line, version2.find('\n', line) + 1 - line);
+			}
+			const Result<GameManifest> second = GameManifestSerializer::LoadFromString(version2);
+			REQUIRE_MESSAGE(second.has_value(), second.error().ToString());
+			CHECK(second->Build == manifest.Build);
+			CHECK(second->GameVersion.empty());
+
 			// Version 1 knows no Build: one there is an unknown key, and without it the manifest reads with an empty Build.
-			std::string version1 = *text;
+			std::string version1 = version2;
 			version1.replace(version1.find("\"Version\": 2"), 12, "\"Version\": 1");
 			const Result<GameManifest> unknown = GameManifestSerializer::LoadFromString(version1);
 			REQUIRE_FALSE(unknown.has_value());
@@ -140,6 +157,122 @@ namespace Engine {
 			REQUIRE_MESSAGE(old.has_value(), old.error().ToString());
 			CHECK(old->Build.empty());
 			CHECK(old->Name == manifest.Name);
+		}
+
+		// M71 (Docs/Decisions/0095-m71-entity-fingerprints-and-game-version.md decision 3H): version 3 writes the project's
+		// Export.Version as "GameVersion" and the export's build label as "Label" after "Build"; versions 1 and 2 know neither
+		// (one there is an unknown key) and read with empty values.
+		TEST_CASE("GameManifest: version 3 carries the game's version and label, and versions 1 and 2 read without them")
+		{
+			CHECK(GameManifest::CurrentVersion == GameManifestGameVersionVersion);
+			CHECK(GameManifestGameVersionVersion == 3);
+			GameManifest manifest = MakeManifest();
+			manifest.GameVersion = "0.3.0";
+			manifest.Label = "demo";
+			const Result<std::string> text = GameManifestSerializer::SaveToString(manifest);
+			REQUIRE_MESSAGE(text.has_value(), text.error().ToString());
+			CHECK(text->contains("\"Version\": 3"));
+			CHECK(text->find("\"Build\"") < text->find("\"GameVersion\": \"0.3.0\""));
+			CHECK(text->find("\"GameVersion\"") < text->find("\"Label\": \"demo\""));
+			CHECK(text->find("\"Label\"") < text->find("\"StartScene\""));
+			const Result<GameManifest> read = GameManifestSerializer::LoadFromString(*text);
+			REQUIRE_MESSAGE(read.has_value(), read.error().ToString());
+			CHECK(read->GameVersion == "0.3.0");
+			CHECK(read->Label == "demo");
+			const Result<std::string> again = GameManifestSerializer::SaveToString(*read);
+			REQUIRE(again.has_value());
+			CHECK(*again == *text);
+
+			// No label is an empty one, written and read back.
+			manifest.Label.clear();
+			const Result<std::string> unlabelled = GameManifestSerializer::SaveToString(manifest);
+			REQUIRE_MESSAGE(unlabelled.has_value(), unlabelled.error().ToString());
+			CHECK(unlabelled->contains("\"Label\": \"\""));
+			const Result<GameManifest> plain = GameManifestSerializer::LoadFromString(*unlabelled);
+			REQUIRE_MESSAGE(plain.has_value(), plain.error().ToString());
+			CHECK(plain->Label.empty());
+
+			for (const uint32_t older : { 1u, 2u })
+			{
+				CAPTURE(older);
+				std::string olderText = *text;
+				olderText.replace(olderText.find("\"Version\": 3"), 12, std::format("\"Version\": {}", older));
+				// The members a version does not know are unknown keys there.
+				const Result<GameManifest> unknown = GameManifestSerializer::LoadFromString(olderText);
+				REQUIRE_FALSE(unknown.has_value());
+				CHECK(unknown.error().GetCode() == ErrorCode::Validation);
+				const std::vector<std::string_view> removed = older == 1 ? std::vector<std::string_view>{ "\t\"Build\"", "\t\"GameVersion\"", "\t\"Label\"" }
+																		 : std::vector<std::string_view>{ "\t\"GameVersion\"", "\t\"Label\"" };
+				for (const std::string_view key : removed)
+				{
+					const size_t line = olderText.find(key);
+					REQUIRE(line != std::string::npos);
+					olderText.erase(line, olderText.find('\n', line) + 1 - line);
+				}
+				const Result<GameManifest> old = GameManifestSerializer::LoadFromString(olderText);
+				REQUIRE_MESSAGE(old.has_value(), old.error().ToString());
+				CHECK(old->GameVersion.empty());
+				CHECK(old->Label.empty());
+				CHECK(old->Name == manifest.Name);
+			}
+		}
+
+		TEST_CASE("GameManifest: a bad GameVersion or Label is refused at its pointer")
+		{
+			const GameManifest manifest = MakeManifest();
+			const Result<std::string> text = GameManifestSerializer::SaveToString(manifest);
+			REQUIRE_MESSAGE(text.has_value(), text.error().ToString());
+			for (const std::string_view version : { "", "1.2", "01.2.0", "1.2.65536", "1.2.0-demo" })
+			{
+				CAPTURE(std::string(version));
+				GameManifest bad = manifest;
+				bad.GameVersion = std::string(version);
+				const Result<std::string> refused = GameManifestSerializer::SaveToString(bad);
+				REQUIRE_FALSE(refused.has_value());
+				CHECK(refused.error().GetCode() == ErrorCode::Validation);
+				REQUIRE_FALSE(refused.error().GetIssues().empty());
+				CHECK(refused.error().GetIssues().front().JsonPointer == "/GameVersion");
+
+				std::string edited = *text;
+				edited.replace(edited.find("\"GameVersion\": \"1.2.0\""), std::string_view("\"GameVersion\": \"1.2.0\"").size(),
+					std::format("\"GameVersion\": \"{}\"", version));
+				const Result<GameManifest> unread = GameManifestSerializer::LoadFromString(edited);
+				REQUIRE_FALSE(unread.has_value());
+				CHECK(unread.error().GetCode() == ErrorCode::Validation);
+				REQUIRE_FALSE(unread.error().GetIssues().empty());
+				CHECK(unread.error().GetIssues().front().JsonPointer == "/GameVersion");
+			}
+			for (const std::string_view label : { "demo build", "demo_1", "abcdefghijklmnopqrstuvwxyz0123456" })
+			{
+				CAPTURE(std::string(label));
+				GameManifest bad = manifest;
+				bad.Label = std::string(label);
+				const Result<std::string> refused = GameManifestSerializer::SaveToString(bad);
+				REQUIRE_FALSE(refused.has_value());
+				CHECK(refused.error().GetCode() == ErrorCode::Validation);
+				REQUIRE_FALSE(refused.error().GetIssues().empty());
+				CHECK(refused.error().GetIssues().front().JsonPointer == "/Label");
+
+				std::string edited = *text;
+				edited.replace(edited.find("\"Label\": \"\""), std::string_view("\"Label\": \"\"").size(), std::format("\"Label\": \"{}\"", label));
+				const Result<GameManifest> unread = GameManifestSerializer::LoadFromString(edited);
+				REQUIRE_FALSE(unread.has_value());
+				CHECK(unread.error().GetCode() == ErrorCode::Validation);
+				REQUIRE_FALSE(unread.error().GetIssues().empty());
+				CHECK(unread.error().GetIssues().front().JsonPointer == "/Label");
+			}
+			// Version 3 needs both members.
+			for (const std::string_view key : { "\t\"GameVersion\"", "\t\"Label\"" })
+			{
+				CAPTURE(std::string(key));
+				std::string missing = *text;
+				const size_t line = missing.find(key);
+				REQUIRE(line != std::string::npos);
+				missing.erase(line, missing.find('\n', line) + 1 - line);
+				const Result<GameManifest> unread = GameManifestSerializer::LoadFromString(missing);
+				REQUIRE_FALSE(unread.has_value());
+				CHECK(unread.error().GetCode() == ErrorCode::Validation);
+			}
 		}
 
 		TEST_CASE("GameManifest: Paks holds exactly Engine.pak and Game.pak")
@@ -295,6 +428,7 @@ namespace Engine {
 			// and reads again to the same value.
 			GameManifest testing = MakeManifest();
 			testing.Testing = true;
+			testing.Label = "demo";
 			std::vector<std::string> seeds;
 			for (const GameManifest& manifest : { MakeManifest(), testing })
 			{

@@ -666,6 +666,9 @@ namespace Engine {
 			host.Project.Name = m_Editor->GetProject().GetSettings().Name;
 			host.Project.ProjectFile = FileSystem::PathToUtf8(m_Editor->GetProject().GetProjectFile());
 			host.Project.ReadOnly = m_Editor->IsReadOnly();
+			// M71 (decision 3I): the open project's version, a development build without a label.
+			host.Project.Version = m_Editor->GetProject().GetSettings().Export.Version;
+			host.Project.Development = true;
 		}
 		host.Renderer = specification.RendererName;
 		host.ReadOnly = m_Editor->HasProject() && m_Editor->IsReadOnly();

@@ -74,6 +74,10 @@ namespace Engine {
 			std::filesystem::path UserDataDirectory{};
 			// --child-argument=<text>: free text for the body a child mode runs, such as the lock file a child must hold.
 			std::string ChildArgument{};
+			// --app-version=<text>: the process's ProcessContextSpecification::AppVersion (M71, Docs/Decisions/
+			// 0095-m71-entity-fingerprints-and-game-version.md decision 3I), so a child's log start line and crash reports name
+			// an application version as the Runtime's do. Empty: none.
+			std::string AppVersion{};
 			// --test-timeout=<seconds>: the per-test-case limit for cases that set none with SetTestCaseTimeLimit (> 0).
 			double DefaultTimeoutSeconds = 120.0;
 			// --require-gpu: a GPU test whose device cannot be created fails naming the reason, instead of passing with a

@@ -1960,9 +1960,11 @@ def run_export_configuration(client: Any, engine_client: Any, config: str, argum
     name = f"export {config}"
     data: dict[str, object] = {"suite": "export", "config": config}
     started = time.monotonic()
-    console.heading(f"{name}: project.export {{config: {config}, testing: true}}")
+    label = exports.FEATURE_TEST_EXPORT_LABEL
+    console.heading(f"{name}: project.export {{config: {config}, testing: true, label: {label}}}")
     try:
-        result = client.call("project.export", {"config": config, "testing": True}, timeout=arguments.timeout)
+        result = client.call("project.export", {"config": config, "testing": True, "label": label},
+                             timeout=arguments.timeout)
     except engine_client.EngineError as error:
         return ExportedRun(Step(name, Status.FAILED, f"project.export failed: {describe_export_error(error)}",
                                 time.monotonic() - started, data=data))

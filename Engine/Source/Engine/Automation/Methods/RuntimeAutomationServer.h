@@ -55,6 +55,10 @@ namespace Engine {
 		uint16_t Port = 0;
 		// The game's name (GameManifest::Name), reported by session.info and in the session file's projectPath.
 		std::string GameName{};
+		// M71 (Docs/Decisions/0095-m71-entity-fingerprints-and-game-version.md decision 3I): the game's version and build label
+		// (GameManifest::GameVersion, Label), reported by session.hello and session.info as the project's version and label.
+		std::string GameVersion{};
+		std::string GameLabel{};
 		// Reported by session.info and in the session file.
 		bool Headless = false;
 		std::string RendererName = "none"; // "vulkan" or "none"

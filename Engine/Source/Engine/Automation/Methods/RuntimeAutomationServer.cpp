@@ -246,7 +246,13 @@ namespace Engine {
 				SessionHostDescription host;
 				host.Capabilities = { "ifRevision", "pendingOperations", "offload" };
 				// The game stands where the editor reports its project: its name, no project file, and nothing to write.
-				host.Project = SessionProjectSummary{ .Open = true, .Name = specification.GameName, .ProjectFile = {}, .ReadOnly = true };
+				host.Project = SessionProjectSummary{ .Open = true,
+					.Name = specification.GameName,
+					.ProjectFile = {},
+					.ReadOnly = true,
+					.Version = specification.GameVersion,
+					.Label = specification.GameLabel,
+					.Development = false };
 				host.Renderer = specification.RendererName;
 				host.ReadOnly = true;
 				host.Headless = specification.Headless;

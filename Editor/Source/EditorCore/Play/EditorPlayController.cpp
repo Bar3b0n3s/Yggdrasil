@@ -20,6 +20,7 @@
 #include "Engine/Automation/Methods/SharedMethodSupport.h"
 #include "Engine/Automation/Protocol/Watchdog.h"
 #include "Engine/Core/Assert.h"
+#include "Engine/Core/BuildId.h"
 #include "Engine/Core/EventLog.h"
 #include "Engine/Core/Json/JsonReader.h"
 #include "Engine/Core/Log.h"
@@ -231,6 +232,15 @@ namespace Engine {
 			// this with its own view: the Game panel's image for ordinary play (SyncGameView), the fixed deterministic view
 			// otherwise.
 			result.WindowSize = glm::vec2(GetGameViewSize(Editor->HasProject() ? Editor->GetProject().GetSettings().Window : WindowSettings{}));
+			// M71 (Docs/Decisions/0095-m71-entity-fingerprints-and-game-version.md decision 3G): editor play, Simulate, test runs
+			// and edit evaluations are development builds without a label; the version is the open project's (a play session
+			// presents its own copy's), the build this editor's.
+			ScriptGameVersion& game = result.Game;
+			game.Label.clear();
+			game.Development = true;
+			game.EngineVersion = result.Version;
+			game.Build = FormatBuildId(GetBuildId());
+			game.SetVersion(Editor->HasProject() ? std::string_view(Editor->GetProject().GetSettings().Export.Version) : std::string_view());
 			return result;
 		}
 		// The editor's game view: the Game panel's rendered image when it is available, otherwise the project's window

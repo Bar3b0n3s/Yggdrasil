@@ -147,8 +147,17 @@ namespace Engine {
 			fixture.CreateAndOpenProject();
 			EditorContext& editor = fixture.GetEditor();
 			WriteIconPng(editor, "Assets/Small.png", 64, 64);
-			// The settings accept any "digits.digits.digits"; the executable's version resource holds at most 65535 per part.
-			const Result<Json> patch = JsonReader::Parse(R"({"Export":{"Version":"1.0.65536","Icon":"Assets/Small.png"}})");
+			// Since M71 (Docs/Decisions/0095-m71-entity-fingerprints-and-game-version.md decision 3H) the settings take the
+			// exporter's version rule, so a version the executable's resource cannot hold (at most 65535 a part) is refused at the
+			// setting, before any export; ResolveExecutableResources keeps the check for its direct callers (the case above).
+			const Result<Json> badVersion = JsonReader::Parse(R"({"Export":{"Version":"1.0.65536"}})");
+			REQUIRE(badVersion.has_value());
+			const Result<Scope<ProjectSettingsCommand>> refused = ProjectSettingsCommand::CreateFromPatch(editor, *badVersion, "Export version");
+			REQUIRE_FALSE(refused.has_value());
+			CHECK(refused.error().GetCode() == ErrorCode::Validation);
+			CHECK(refused.error().ToString().find("/Export/Version") != std::string::npos);
+
+			const Result<Json> patch = JsonReader::Parse(R"({"Export":{"Icon":"Assets/Small.png"}})");
 			REQUIRE(patch.has_value());
 			Result<Scope<ProjectSettingsCommand>> command = ProjectSettingsCommand::CreateFromPatch(editor, *patch, "Export labels");
 			REQUIRE_MESSAGE(command.has_value(), command.error().ToString());
@@ -171,30 +180,11 @@ namespace Engine {
 			std::vector<std::string> pointers;
 			for (const ErrorIssue& issue : error.GetIssues())
 				pointers.push_back(issue.JsonPointer);
-			// The version is checked before the icon, and a project without a start scene also fails at /StartScene.
-			CHECK(pointers == std::vector<std::string>{ "/Export/Version", "/StartScene" });
+			// A project without a start scene also fails at /StartScene.
+			CHECK(pointers == std::vector<std::string>{ "/Export/Icon", "/StartScene" });
 			CHECK((*exporter)->GetPhase() == ExportPhase::Validate);
 			std::error_code exists;
 			CHECK_FALSE(std::filesystem::exists(fixture.GetProjectRoot() / "Build", exists));
-
-			const Result<Json> version = JsonReader::Parse(R"({"Export":{"Version":"1.0.0"}})");
-			REQUIRE(version.has_value());
-			Result<Scope<ProjectSettingsCommand>> fixVersion = ProjectSettingsCommand::CreateFromPatch(editor, *version, "Export version");
-			REQUIRE(fixVersion.has_value());
-			REQUIRE(editor.Execute(std::move(*fixVersion)).has_value());
-			Result<Scope<Exporter>> again = Exporter::Start(editor, specification);
-			REQUIRE_MESSAGE(again.has_value(), again.error().ToString());
-			outcome.reset();
-			REQUIRE(Test::WaitUntil([&again, &outcome]()
-			{
-				outcome = (*again)->Poll();
-				return outcome.has_value();
-			}));
-			REQUIRE_FALSE(outcome->has_value());
-			std::vector<std::string> iconPointers;
-			for (const ErrorIssue& issue : outcome->error().GetIssues())
-				iconPointers.push_back(issue.JsonPointer);
-			CHECK(iconPointers == std::vector<std::string>{ "/Export/Icon", "/StartScene" });
 		}
 
 		// M15 (Docs/Decisions/0024-m15-contract.md decision 4, stream A): icon images are square, so a non-square Export.Icon

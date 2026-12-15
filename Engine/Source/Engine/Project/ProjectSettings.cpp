@@ -4,6 +4,7 @@
 #include "Engine/Core/FixedStepScheduler.h"
 #include "Engine/Core/Random.h"
 #include "Engine/Core/Utf8.h"
+#include "Engine/Core/VersionText.h"
 #include "Engine/Reflection/TypeRegistry.h"
 
 #include <nlohmann/json.hpp>
@@ -29,31 +30,6 @@ namespace Engine {
 		static constexpr double MinMaxShadedLights = 256.0;
 		static constexpr double MaxMaxShadedLights = 2048.0;
 		static constexpr uint32_t MinCallbackBudgetMs = 10;
-		static constexpr size_t VersionPartCount = 3;
-
-		static bool IsDigits(std::string_view text)
-		{
-			return !text.empty() && std::all_of(text.begin(), text.end(), [](char character)
-			{
-				return character >= '0' && character <= '9';
-			});
-		}
-
-		// "major.minor.patch": three non-empty runs of ASCII digits separated by dots.
-		static bool IsVersionText(std::string_view text)
-		{
-			size_t parts = 0;
-			size_t begin = 0;
-			while (begin <= text.size())
-			{
-				const size_t end = std::min(text.find('.', begin), text.size());
-				if (!IsDigits(text.substr(begin, end - begin)))
-					return false;
-				++parts;
-				begin = end + 1;
-			}
-			return parts == VersionPartCount;
-		}
 
 		static void ValidatePhysics(const PhysicsSettings& physics, ValidationContext& context)
 		{
@@ -152,8 +128,13 @@ namespace Engine {
 
 		static void ValidateExport(const ExportSettings& settings, ValidationContext& context)
 		{
-			if (!IsVersionText(settings.Version))
-				context.Error("Version", std::format("must have the form major.minor.patch (got '{}')", settings.Version));
+			// M71 (Docs/Decisions/0095-m71-entity-fingerprints-and-game-version.md decision 3H, correction 9): the exporter's rule
+			// at load and at project.setSettings (Core/VersionText.h), so every project the editor opens exports.
+			if (!ParseVersionTriple(settings.Version).has_value())
+			{
+				context.Error("Version",
+					std::format("must be major.minor.patch, three decimal parts of at most 65535 without signs or leading zeros (got '{}')", settings.Version));
+			}
 			if (const std::optional<std::string> problem = FindExportCompanyProblem(settings.Company))
 				context.Error("Company", *problem);
 		}
@@ -549,7 +530,7 @@ namespace Engine {
 				"With PruneUnreferenced, Data/Game.pak holds only what StartScene and these scenes reach.")
 			.Field("Exclude", &ExportSettings::Exclude, "Project-relative globs of assets left out of the export.")
 			.Field("Icon", &ExportSettings::Icon, "Project-relative square PNG used as the executable's icon, at least 256 x 256 pixels.")
-			.Field("Version", &ExportSettings::Version, "Version of the exported game, in the form major.minor.patch.")
+			.Field("Version", &ExportSettings::Version, "Version of the exported game, in the form major.minor.patch: three decimal parts of at most 65535 without signs or leading zeros (Game.json's GameVersion, Application.GetGameVersion).")
 			.Field("Company", &ExportSettings::Company,
 				"Company name written into the executable's resources: valid UTF-8 without control characters, U+FFFE or U+FFFF, at most 32000 bytes.")
 			.Field("PruneUnreferenced", &ExportSettings::PruneUnreferenced,

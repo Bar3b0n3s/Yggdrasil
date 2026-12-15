@@ -158,7 +158,7 @@ namespace Engine {
 		constexpr std::string_view ProvenanceExample = R"({"Format": "Provenance", "Version": 1, "Entries": [{"Path": "Assets/Scenes/Main.scene", "XXH64": "0f1e2d3c4b5a6978",
 "Method": "scene.save", "RequestId": 17, "Client": "engine-mcp", "TranscriptLine": 42}]})";
 
-		constexpr std::string_view GameManifestExample = R"({"Format": "GameManifest", "Version": 2, "Name": "Tetris", "EngineVersion": "0.1.0", "Build": "0.1.0+3f2a9c1d4e5b", "StartScene": "8a61c0d2e4f31b77",
+		constexpr std::string_view GameManifestExample = R"({"Format": "GameManifest", "Version": 3, "Name": "Tetris", "EngineVersion": "0.1.0", "Build": "0.1.0+3f2a9c1d4e5b", "GameVersion": "1.2.0", "Label": "demo", "StartScene": "8a61c0d2e4f31b77",
 "Paks": [{"Path": "Data/Engine.pak", "XXH64": "0123456789abcdef"}, {"Path": "Data/Game.pak", "XXH64": "fedcba9876543210"}],
 "Window": {"Title": "Tetris", "Width": 720, "Height": 900, "VSync": true, "Fullscreen": false, "Resizable": true},
 "Simulation": {"FixedHz": 60, "MaxStepsPerFrame": 5, "Seed": 1, "MaxEntities": 65536}, "Testing": false})";
@@ -173,7 +173,7 @@ namespace Engine {
 				"One line of an automation batch file (§6.7): `{\"method\", \"params\"}`; `{\"$ref\": \"<line>.<jsonPath>\"}` inside params references an earlier result. Lines have no Format header.",
 				BatchRequestExample },
 			AuthoredFormat{ "GameManifest", "Game.json", GameManifest::CurrentVersion,
-				"The exported game's manifest next to its executable (§14.1): name, engine version, build id, start scene, paks, window and simulation settings.",
+				"The exported game's manifest next to its executable (§14.1): name, engine version, build id, the game's version and build label, start scene, paks, window and simulation settings.",
 				GameManifestExample },
 			AuthoredFormat{ "Graph", ".graph", GraphFormatVersion,
 				"A visual-scripting graph (§6.11): one behaviour, whose fields, variables, methods, nodes and links GraphImporter transpiles to "
@@ -1203,6 +1203,9 @@ namespace Engine {
 			properties["EngineVersion"] = StringSchema("The exporting engine's version.");
 			properties["Build"] = StringSchema("The exporting build's id, semantic-versioning build metadata whose version is EngineVersion: <version>, then, for a "
 											   "build that knows its commit, +<its 12 lowercase hex digits> and .dirty for a working tree with changes.");
+			// M71 (Docs/Decisions/0095-m71-entity-fingerprints-and-game-version.md decision 3H): version 3's members.
+			properties["GameVersion"] = StringSchema("The project's Export.Version at the export: three decimal parts of 0 to 65535 without signs or leading zeros.");
+			properties["Label"] = StringSchema("The export's build label: empty, or 1 to 32 ASCII letters, digits, '-' and '.'.");
 			properties["StartScene"] = HandleSchema("The Scene asset the game starts with.");
 			properties["Paks"] = Described(
 				Json{ { "type", "array" }, { "items", ObjectSchema("One pak.", std::move(pak), { "Path", "XXH64" }) }, { "minItems", 2 }, { "maxItems", 2 } },
@@ -1211,7 +1214,8 @@ namespace Engine {
 			properties["Simulation"] = Reference(simulation->GetName());
 			properties["Testing"] = Described(Json{ { "type", "boolean" } }, "Whether the export admits --feature-test.");
 			return DocumentSchema(GameManifest::FormatName, "The exported game's manifest, Game.json (§14.1).", std::move(properties),
-				{ "Format", "Version", "Name", "EngineVersion", "Build", "StartScene", "Paks", "Window", "Simulation", "Testing" }, std::move(definitions));
+				{ "Format", "Version", "Name", "EngineVersion", "Build", "GameVersion", "Label", "StartScene", "Paks", "Window", "Simulation", "Testing" },
+				std::move(definitions));
 		}
 
 		static Json BatchRequestSchema(const MethodRegistry& methods)

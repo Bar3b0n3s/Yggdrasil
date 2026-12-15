@@ -10,7 +10,7 @@
 		},
 		"Version": {
 			"description": "The format version this build writes; older versions are migrated when read.",
-			"enum": [2]
+			"enum": [3]
 		},
 		"Name": {
 			"description": "The game's name: the executable's and the user-data folder's name.",
@@ -22,6 +22,14 @@
 		},
 		"Build": {
 			"description": "The exporting build's id, semantic-versioning build metadata whose version is EngineVersion: <version>, then, for a build that knows its commit, +<its 12 lowercase hex digits> and .dirty for a working tree with changes.",
+			"type": "string"
+		},
+		"GameVersion": {
+			"description": "The project's Export.Version at the export: three decimal parts of 0 to 65535 without signs or leading zeros.",
+			"type": "string"
+		},
+		"Label": {
+			"description": "The export's build label: empty, or 1 to 32 ASCII letters, digits, '-' and '.'.",
 			"type": "string"
 		},
 		"StartScene": {
@@ -63,7 +71,7 @@
 			"type": "boolean"
 		}
 	},
-	"required": ["Format", "Version", "Name", "EngineVersion", "Build", "StartScene", "Paks", "Window", "Simulation", "Testing"],
+	"required": ["Format", "Version", "Name", "EngineVersion", "Build", "GameVersion", "Label", "StartScene", "Paks", "Window", "Simulation", "Testing"],
 	"additionalProperties": false,
 	"$defs": {
 		"WindowSettings": {

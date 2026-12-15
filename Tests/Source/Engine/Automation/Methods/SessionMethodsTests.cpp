@@ -53,6 +53,33 @@ namespace Engine {
 			CHECK((*info)["stopError"].is_null());
 		}
 
+		// M71 (Docs/Decisions/0095-m71-entity-fingerprints-and-game-version.md decision 3I): the editor names the open
+		// project's Export.Version as a development build without a label, following project.setSettings; the Runtime's half
+		// (its manifest's version and label, never a development build) is "RuntimeAutomationServer: session.info reports the
+		// game, its play state and its clients".
+		TEST_CASE("SessionMethods: session.info's project names its version, label and development flag")
+		{
+			Test::AutomationFixture setup("SessionInfoVersion");
+			const Result<Json> info = setup.Call("session.info", Json::object());
+			REQUIRE_MESSAGE(info.has_value(), info.error().ToString());
+			CHECK((*info)["project"]["version"] == Json("1.0.0"));
+			CHECK((*info)["project"]["label"] == Json(""));
+			CHECK((*info)["project"]["development"] == Json(true));
+			REQUIRE(setup.Call("project.setSettings", Json{ { "patch", Json{ { "Export", Json{ { "Version", "0.3.0" } } } } } }).has_value());
+			const Result<Json> bumped = setup.Call("session.info", Json::object());
+			REQUIRE_MESSAGE(bumped.has_value(), bumped.error().ToString());
+			CHECK((*bumped)["project"]["version"] == Json("0.3.0"));
+
+			// Without a project (the launcher state), the summary has no version and is no development build.
+			Test::EditorTestFixture launcher("SessionInfoVersionLauncher");
+			Test::AutomationTestClient client(launcher.GetEditor());
+			const Result<Json> empty = client.Call("session.info", Json::object());
+			REQUIRE_MESSAGE(empty.has_value(), empty.error().ToString());
+			CHECK((*empty)["project"]["open"] == Json(false));
+			CHECK((*empty)["project"]["version"] == Json(""));
+			CHECK((*empty)["project"]["development"] == Json(false));
+		}
+
 		// ADR 0038, friction F15: an editor started with --headless-game-view (AutomationServerSpecification::HeadlessGameView)
 		// says so beside headless and renderer, so a launch can be checked without a play session.
 		TEST_CASE("SessionMethods: session.info reports whether the headless editor renders its Game view")

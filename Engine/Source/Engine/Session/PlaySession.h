@@ -841,6 +841,11 @@ namespace Engine {
 		// module's components (ResolveEntityFingerprintFilter), then ComputeEntityFingerprints over the runtime scene and both
 		// physics systems, as ComputeStateHash reads them. Never part of the state hash. Errors: theirs. Pure.
 		[[nodiscard]] Result<std::vector<uint64_t>> ComputeEntityFingerprints(std::span<const UUID> entities, const EntityFingerprintOptions& options) const;
+		// M71 (Docs/Decisions/0095-m71-entity-fingerprints-and-game-version.md decision 3G): the game's version the session
+		// presents to Application.GetGameVersion: the host's script environment's Label, Development and Build, the
+		// session's own project's Export.Version (PlaySessionSpecification::Project, checked at the start) with its three
+		// parts, and the environment's Version as EngineVersion. Pure.
+		[[nodiscard]] ScriptGameVersion GetGameVersion() const;
 
 		// The entity cap (see the class comment).
 		[[nodiscard]] uint32_t GetMaxEntities() const;

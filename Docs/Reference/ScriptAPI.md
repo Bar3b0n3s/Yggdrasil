@@ -22,6 +22,14 @@ Returns the display settings in force: the window mode, the window's size in scr
 
 All modes; Runtime|Test; pure/read.
 
+### Application.GetGameVersion
+
+`() -> GameVersion`
+
+Returns the game's version: the project's Export.Version in the editor (Development true, Label ""), what the export stamped in an exported game (its label, Development false), with the engine version and the running binary's build id. A pure read in every phase. It is never in the state hash; Build changes with every commit, so never keep it in hashed state. Show the version through UiText:SetPresentationText (a UiText's Text is hashed).
+
+All modes; Runtime|Test; pure/read.
+
 ### Application.GetPlatform
 
 `() -> string`
@@ -11503,6 +11511,12 @@ Editor metadata and numeric validation bounds for a field.
 `{Subtree: boolean?, Include: {string}?, Exclude: {string}?, Members: boolean?, Body: FingerprintBody?}`
 
 What a fingerprint covers: Subtree the entity and its descendants (default false: the entity alone); Include only these components and Exclude these, by registry name, at most 64 each (default: every component, unknown preserved ones included); Members its name, parent, active flag and tags (default true); Body its physics state, Full (the default), Pose or None.
+
+## GameVersion
+
+`{Version: string, Major: number, Minor: number, Patch: number, Label: string, Development: boolean, EngineVersion: string, Build: string}`
+
+The game's version (Application.GetGameVersion): the project's Export.Version and its three parts, the export's build label ("" without one and in the editor), Development (true in the editor, false in an exported game), the engine version Application.GetVersion returns and the running binary's build id.
 
 ## GamepadRumble
 

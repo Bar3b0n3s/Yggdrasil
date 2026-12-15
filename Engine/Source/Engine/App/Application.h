@@ -129,6 +129,11 @@ namespace Engine {
 		// (ProcessContextSpecification::NavMeshBuildHooks). The editor sets them; the Runtime, which never links Recast, leaves
 		// them null.
 		ProcessLibraryHooks NavMeshBuildHooks{};
+		// M71 (Docs/Decisions/0095-m71-entity-fingerprints-and-game-version.md decision 3I): the application's version, which
+		// RunApplication hands to the ProcessContext (ProcessContextSpecification::AppVersion): the log's start line and the
+		// crash reports' App line name it after Name. The Runtime sets "<GameVersion>[ (<Label>)]" from its Game.json; empty
+		// elsewhere.
+		std::string AppVersion{};
 	};
 
 	// The audio engine an application gets by default (§10.1): windowed runs play through the system's default device with

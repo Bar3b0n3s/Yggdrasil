@@ -12,6 +12,7 @@
 #include "Engine/Core/Json/JsonReader.h"
 #include "Engine/Core/Log.h"
 #include "Engine/Core/Profiler.h"
+#include "Engine/Core/VersionText.h"
 #include "Engine/Native/NativeComponents.h"
 #include "Engine/Native/NativeModule.h"
 #include "Engine/Navigation/NavigationWorld.h"
@@ -167,6 +168,13 @@ namespace Engine {
 			// M38 (Docs/Decisions/0055-m38-runtime-locale.md decision 3): the locale the session starts in.
 			if (const std::string& locale = specification.Project.Localization.Locale; !locale.empty() && !IsLocaleTag(locale))
 				return MakeSpecificationError("Project.Localization.Locale", std::format("the start locale must be empty or a locale tag (got '{}')", locale));
+			// M71 (Docs/Decisions/0095-m71-entity-fingerprints-and-game-version.md decision 3H): the game's version, which
+			// Application.GetGameVersion reads in its three parts (the project loader's rule, Core/VersionText.h).
+			if (const std::string& version = specification.Project.Export.Version; !ParseVersionTriple(version).has_value())
+			{
+				return MakeSpecificationError("Project.Export.Version",
+					std::format("the game's version must be three decimal parts of at most 65535 without signs or leading zeros (got '{}')", version));
+			}
 			if (specification.ViewWidth < 1 || specification.ViewHeight < 1)
 			{
 				return MakeSpecificationError("ViewWidth, ViewHeight",
@@ -650,6 +658,11 @@ namespace Engine {
 		{
 			ScriptEnvironment environment = Host != nullptr ? Host->GetScriptEnvironment() : Environment;
 			environment.WindowSize = glm::vec2(static_cast<float>(ViewWidth), static_cast<float>(ViewHeight));
+			// M71 (Docs/Decisions/0095-m71-entity-fingerprints-and-game-version.md decision 3G): the session presents its own
+			// project's Export.Version (the start's copy, valid by the specification's check) and the environment's engine
+			// version; the host's Label, Development and Build stay.
+			environment.Game.SetVersion(Project.Export.Version);
+			environment.Game.EngineVersion = environment.Version;
 			return environment;
 		}
 		[[nodiscard]] uint64_t GetSceneGeneration() const override { return SceneGeneration; }
@@ -2986,6 +2999,11 @@ namespace Engine {
 			state.PendingWorldPause = State::WorldPauseRequest{ .Paused = paused, .Sounds = sounds };
 		state.WorldPauseUsed = state.WorldPauseUsed || paused;
 		return {};
+	}
+
+	ScriptGameVersion PlaySession::GetGameVersion() const
+	{
+		return m_State->GetEnvironment().Game;
 	}
 
 	std::string_view PlaySession::GetLocale() const

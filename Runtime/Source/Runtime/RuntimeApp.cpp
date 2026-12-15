@@ -421,6 +421,14 @@ namespace Engine {
 		environment.IsHeadless = App.GetSpecification().Window == WindowMode::Headless;
 		environment.IsFocused = window.IsFocused();
 		environment.Version = Manifest.EngineVersion;
+		// M71 (decision 3G): what the export stamped, never a development build; the build is this Runtime's own. A play
+		// session presents its project's Export.Version (Game.pak's, written from the settings Game.json's came from).
+		ScriptGameVersion& game = environment.Game;
+		game.SetVersion(Manifest.GameVersion);
+		game.Label = Manifest.Label;
+		game.Development = false;
+		game.EngineVersion = Manifest.EngineVersion;
+		game.Build = FormatBuildId(GetBuildId());
 		// The game view (PlaySession.h, view coordinates): the framebuffer the game renders into, which a session also
 		// reports itself; never the window's screen-coordinate size, which differs on scaled (Retina) displays.
 		const auto [viewWidth, viewHeight] = Utils::GetViewSize(window);
@@ -1108,6 +1116,8 @@ namespace Engine {
 			server.Listen = true;
 			server.Port = state.Options.AutomationPort;
 			server.GameName = manifest.Name;
+			server.GameVersion = manifest.GameVersion; // M71 (decision 3I): session.info's project
+			server.GameLabel = manifest.Label;
 			server.Headless = GetSpecification().Window == WindowMode::Headless;
 			server.RendererName = std::string(RendererModeToCommandLine(GetSpecification().Renderer));
 			server.SessionsDirectory = GetProcessContext().GetUserDataPaths().Root / "Automation" / "Sessions";
@@ -1766,6 +1776,10 @@ namespace Engine {
 		}
 
 		ApplyGameSettings(specification, manifest->Name, manifest->Window, manifest->Simulation);
+		// M71 (Docs/Decisions/0095-m71-entity-fingerprints-and-game-version.md decision 3I): the log's start line and crash
+		// reports name the game's version and label, "0.3.0 (demo)"; a manifest from before version 3 has none.
+		if (!manifest->GameVersion.empty())
+			specification.AppVersion = manifest->Label.empty() ? manifest->GameVersion : std::format("{} ({})", manifest->GameVersion, manifest->Label);
 		// M28 (Docs/Decisions/0043-m28-game-services.md decision 3): a live windowed run restores the display settings the game
 		// chose (user://Display.json) before its window first shows; FeatureTest and replay runs keep the project's window.
 		runtime.DisplaySettingsProblem = RestoreStartupDisplaySettings(specification, manifest->Name, runtime.FeatureTest || !runtime.Replay.empty());

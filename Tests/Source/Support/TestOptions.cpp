@@ -25,6 +25,7 @@ namespace Engine {
 			constexpr std::string_view ChildProcessFlag = ChildProcessOption;
 			constexpr std::string_view UserDataOption = "--user-data-dir";
 			constexpr std::string_view ChildArgumentOption = "--child-argument";
+			constexpr std::string_view AppVersionOption = "--app-version";
 			constexpr std::string_view TimeoutOption = "--test-timeout";
 			constexpr std::string_view RequireGpuOption = "--require-gpu";
 			constexpr std::string_view VulkanApiOption = "--vulkan-api";
@@ -177,6 +178,10 @@ namespace Engine {
 				else if (const std::optional<std::string_view> text = Utils::MatchOption(argument, Utils::ChildArgumentOption))
 				{
 					options.ChildArgument = std::string(*text);
+				}
+				else if (const std::optional<std::string_view> appVersion = Utils::MatchOption(argument, Utils::AppVersionOption))
+				{
+					options.AppVersion = std::string(*appVersion);
 				}
 				else if (const std::optional<std::string_view> seconds = Utils::MatchOption(argument, Utils::TimeoutOption))
 				{

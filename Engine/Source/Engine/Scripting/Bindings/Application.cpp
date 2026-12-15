@@ -61,6 +61,30 @@ namespace Engine {
 			return 1;
 		}
 
+		// M71 (Docs/Decisions/0095-m71-entity-fingerprints-and-game-version.md decision 3G): Application.GetGameVersion().
+		static int ApplicationGameVersion(ScriptCall& call)
+		{
+			const ScriptGameVersion game = call.Engine->GetHost().GetEnvironment().Game;
+			lua_createtable(call.State, 0, 8);
+			Lua::PushString(call, game.Version);
+			lua_setfield(call.State, -2, "Version");
+			Lua::Push(call, static_cast<uint32_t>(game.Major));
+			lua_setfield(call.State, -2, "Major");
+			Lua::Push(call, static_cast<uint32_t>(game.Minor));
+			lua_setfield(call.State, -2, "Minor");
+			Lua::Push(call, static_cast<uint32_t>(game.Patch));
+			lua_setfield(call.State, -2, "Patch");
+			Lua::PushString(call, game.Label);
+			lua_setfield(call.State, -2, "Label");
+			Lua::Push(call, game.Development);
+			lua_setfield(call.State, -2, "Development");
+			Lua::PushString(call, game.EngineVersion);
+			lua_setfield(call.State, -2, "EngineVersion");
+			Lua::PushString(call, game.Build);
+			lua_setfield(call.State, -2, "Build");
+			return 1;
+		}
+
 		static int ApplicationWindow(ScriptCall& call)
 		{
 			Lua::Push(call, call.Engine->GetHost().GetEnvironment().WindowSize);
@@ -292,6 +316,11 @@ namespace Engine {
 				"DroppedTextureViews: number, ProcessHeapAvailable: boolean, ProcessHeapBytes: number, Voices: number, PhysicsCompositions: number, "
 				"SubScenesPreparing: number, SubSceneStalls: number, SubSceneStallMilliseconds: number, ReleasedAssets: number}",
 				"The performance readout of Application.GetStats: frame-paced observations, never simulation state."));
+			ENGINE_TRY(api.RegisterAlias("GameVersion",
+				"{Version: string, Major: number, Minor: number, Patch: number, Label: string, Development: boolean, EngineVersion: string, Build: string}",
+				"The game's version (Application.GetGameVersion): the project's Export.Version and its three parts, the export's build label (\"\" "
+				"without one and in the editor), Development (true in the editor, false in an exported game), the engine version "
+				"Application.GetVersion returns and the running binary's build id."));
 			ENGINE_TRY(api.RegisterAlias("DisplayMode", "{Width: number, Height: number, RefreshRate: number}", "One video mode of the monitor: its size in pixels and refresh rate in Hz."));
 			ENGINE_TRY(api.RegisterAlias("DisplaySettings", "{WindowMode: \"Windowed\" | \"Borderless\" | \"Exclusive\", Width: number, Height: number, RefreshRate: number, VSync: boolean}",
 				"A window's display settings: WindowMode Windowed, Borderless or Exclusive; the window's size in screen units (the video mode's in the "
@@ -311,6 +340,12 @@ namespace Engine {
 					read)
 				.Function("GetPlatform", &Utils::ApplicationPlatform, "() -> string", "Returns the host platform name.", read)
 				.Function("GetVersion", &Utils::ApplicationVersion, "() -> string", "Returns the running engine version.", read)
+				.Function("GetGameVersion", &Utils::ApplicationGameVersion, "() -> GameVersion",
+					"Returns the game's version: the project's Export.Version in the editor (Development true, Label \"\"), what the export "
+					"stamped in an exported game (its label, Development false), with the engine version and the running binary's build "
+					"id. A pure read in every phase. It is never in the state hash; Build changes with every commit, so never keep it in "
+					"hashed state. Show the version through UiText:SetPresentationText (a UiText's Text is hashed).",
+					read)
 				.Function("GetWindowSize", &Utils::ApplicationWindow, "() -> vector", "Returns the size of the session's view in view coordinates as vector(width, height, 0): the game view's image in ordinary play, the project's Window.Width x Window.Height in lockstep, recording, replay and test sessions.", read)
 				.Function("GetStats", &Utils::ApplicationStats, "() -> PerformanceStats",
 					"Returns the performance readout, in every configuration, Dist included: the frame loop's Fps and CPU frame time in "

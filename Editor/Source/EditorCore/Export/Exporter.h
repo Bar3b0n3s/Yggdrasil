@@ -202,6 +202,11 @@ namespace Engine {
 		// M19 (Docs/Decisions/0030-m19-contract.md decision 10, A-DISTSELF): run step 6a's --feature-test of the staged package.
 		// Requires Testing: Start refuses it without (InvalidArgument naming the rule).
 		bool FeatureTest = false;
+		// M71 (Docs/Decisions/0095-m71-entity-fingerprints-and-game-version.md decision 3H): the export's build label ("demo"),
+		// which Game.json's Label and Application.GetGameVersion's carry; empty for none. Start refuses one that is no build
+		// label (Core/VersionText.h's IsBuildLabel: 1 to MaxBuildLabelBytes ASCII letters, digits, '-' and '.') with
+		// InvalidArgument naming the rule.
+		std::string Label{};
 	};
 
 	// One replay row of an exported package's --feature-test run (ExportFeatureTestReport::Replays).
@@ -323,6 +328,9 @@ namespace Engine {
 		// M19: what the paks hold and why: Engine.pak's half and ComputedLoads by decision 20 (stream D), Game.pak's half by
 		// decision 21 (stream R).
 		ExportReachability Reachability{};
+		// M71 (decision 3H): the game's version (the project's Export.Version) and the build label Game.json carries.
+		std::string GameVersion{};
+		std::string Label{};
 	};
 
 	class Exporter

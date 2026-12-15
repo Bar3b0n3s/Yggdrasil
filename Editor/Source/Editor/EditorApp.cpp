@@ -703,6 +703,7 @@ namespace Engine {
 		specification.OutputPath = output.lexically_normal();
 		specification.BinaryRoot = repository / "bin";
 		specification.Testing = Options.ExportTesting;
+		specification.Label = Options.ExportLabel; // M71: --export-label
 		specification.SmokeTest = Options.ExportSmokeTest;
 		Result<Scope<Exporter>> exporter = Exporter::Start(*Editor, specification);
 		if (!exporter.has_value())

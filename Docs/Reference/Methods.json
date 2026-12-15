@@ -33758,6 +33758,10 @@
 						"description": "With testing: run the staged game's --feature-test before it replaces the output directory and report its replays' state hashes in featureTest, the hashes the games suite's Dist half compares with the editors'. A failing run does not fail the export; the report says so.",
 						"type": "boolean"
 					},
+					"label": {
+						"description": "The export's build label, such as \"demo\": 1 to 32 ASCII letters, digits, '-' and '.', written into Game.json's Label and read by the game's Application.GetGameVersion(); none by default.",
+						"type": "string"
+					},
 					"ifRevision": {
 						"description": "Optimistic concurrency: fail with Conflict unless the revision (_meta.revision) of the scene the request addresses (in the editor, the open scene its scene target names, else the active one) still equals this value.",
 						"type": "integer",
@@ -33861,6 +33865,14 @@
 					"nativeModule": {
 						"description": "Whether the executable links the project's native module: true for a game with a Native/ folder, whose Runtime the export built.",
 						"type": "boolean"
+					},
+					"gameVersion": {
+						"description": "The game's version Game.json carries: the project's Export.Version at the export.",
+						"type": "string"
+					},
+					"label": {
+						"description": "The build label Game.json carries; empty without one.",
+						"type": "string"
 					},
 					"_meta": {
 						"description": "The diagnostics delta every response carries: revision, dirty, undoLabel, tick, playState, diagnostics. The editor's revision advances with every change to the open scene or the project settings; asset and script files are outside it, so writing one alone leaves it unchanged. The Runtime's is its play scene's.",
@@ -34442,7 +34454,7 @@
 								"type": "string"
 							},
 							"Version": {
-								"description": "Version of the exported game, in the form major.minor.patch.",
+								"description": "Version of the exported game, in the form major.minor.patch: three decimal parts of at most 65535 without signs or leading zeros (Game.json's GameVersion, Application.GetGameVersion).",
 								"type": "string"
 							},
 							"Company": {
@@ -35524,7 +35536,7 @@
 								"type": "string"
 							},
 							"Version": {
-								"description": "Version of the exported game, in the form major.minor.patch.",
+								"description": "Version of the exported game, in the form major.minor.patch: three decimal parts of at most 65535 without signs or leading zeros (Game.json's GameVersion, Application.GetGameVersion).",
 								"type": "string"
 							},
 							"Company": {
@@ -39023,6 +39035,18 @@
 							"readOnly": {
 								"description": "Whether the project was opened read-only (--read-only).",
 								"type": "boolean"
+							},
+							"version": {
+								"description": "The game's version: the open project's Export.Version in the editor, Game.json's GameVersion in an exported game; empty without a project.",
+								"type": "string"
+							},
+							"label": {
+								"description": "The exported game's build label (Game.json's Label); empty in the editor.",
+								"type": "string"
+							},
+							"development": {
+								"description": "Whether this is a development build: true in the editor with a project open, false in an exported game.",
+								"type": "boolean"
 							}
 						},
 						"additionalProperties": false
@@ -39175,6 +39199,18 @@
 							},
 							"readOnly": {
 								"description": "Whether the project was opened read-only (--read-only).",
+								"type": "boolean"
+							},
+							"version": {
+								"description": "The game's version: the open project's Export.Version in the editor, Game.json's GameVersion in an exported game; empty without a project.",
+								"type": "string"
+							},
+							"label": {
+								"description": "The exported game's build label (Game.json's Label); empty in the editor.",
+								"type": "string"
+							},
+							"development": {
+								"description": "Whether this is a development build: true in the editor with a project open, false in an exported game.",
 								"type": "boolean"
 							}
 						},

@@ -149,6 +149,10 @@ class ExportTests(AutomationTestCase):
         self.assertEqual(manifest["StartScene"], client.call("asset.info", {"asset": TINY_SCENE})["asset"]["id"])
         self.assertEqual((manifest["Window"]["Width"], manifest["Window"]["Height"]), (WINDOW_WIDTH, WINDOW_HEIGHT))
         self.assertFalse(manifest["Testing"])
+        # M71 (Docs/Decisions/0095-m71-entity-fingerprints-and-game-version.md decision 3H): Game.json v3 holds the
+        # project's Export.Version and the export's label, which the report repeats; no label is an empty one.
+        self.assertEqual((manifest["Version"], manifest["GameVersion"], manifest["Label"]), (3, "1.0.0", ""))
+        self.assertEqual((report["gameVersion"], report["label"]), ("1.0.0", ""))
         self.assertGreater(report["gameAssetCount"], 0)
         self.assertGreater(report["engineEntryCount"], 0)
         listed = {entry["path"]: entry for entry in report["files"]}
@@ -404,6 +408,26 @@ class ExportTests(AutomationTestCase):
         self.assertTrue(report["smokeTestRan"])
         self.assertEqual(report["smokeTestExitCode"], EXIT_SUCCESS)
 
+    def test_export_label_and_game_version_reach_the_manifest_and_the_report(self) -> None:
+        # M71 (Docs/Decisions/0095-m71-entity-fingerprints-and-game-version.md decision 3H; N06 items 3 and 4): the
+        # label is per export, the version the project's; one version rule at project.setSettings and the exporter.
+        client, _ = self.open_tiny_game()
+        client.call("project.setSettings", {"patch": {"Export": {"Version": "0.3.0"}}})
+        report = client.call("project.export",
+                             {"config": automation_config(), "outDir": "Build/Demo", "label": "demo"})
+        resources = package_resources(Path(report["outputDirectory"]))
+        manifest = json.loads((resources / "Game.json").read_text(encoding="utf-8"))
+        self.assertEqual((manifest["GameVersion"], manifest["Label"]), ("0.3.0", "demo"))
+        self.assertEqual((report["gameVersion"], report["label"]), ("0.3.0", "demo"))
+        for version in ("1.0.65536", "01.0.0", "1.0"):
+            with self.subTest(version=version):
+                with self.assertRaises(engine_client.EngineError) as refused:
+                    client.call("project.setSettings", {"patch": {"Export": {"Version": version}}})
+                self.assert_engine_error(refused.exception, engine_client.VALIDATION_FAILED)
+                self.assertEqual([issue["pointer"] for issue in refused.exception.issues],
+                                 ["/patch/Export/Version"])
+        self.assertEqual(client.call("project.getSettings", {})["settings"]["Export"]["Version"], "0.3.0")
+
     def test_export_validates_the_project_and_its_params(self) -> None:
         client = self.connect(self.start_editor())
         root = self.create_project(client, TINY_GAME_NAME)
@@ -416,7 +440,9 @@ class ExportTests(AutomationTestCase):
         self.assertFalse((root / "Build").exists())
         # The testing param's checks are test_testing_export.py's (stream B, Docs/Decisions/0024-m15-contract.md).
         refusals = (({"config": "Release", "outDir": "Assets/Game"}, engine_client.INVALID_PARAMS, "/outDir"),
-                    ({"config": "Release", "outDir": "Build"}, engine_client.INVALID_PARAMS, "/outDir"))
+                    ({"config": "Release", "outDir": "Build"}, engine_client.INVALID_PARAMS, "/outDir"),
+                    ({"config": "Release", "label": "demo build"}, engine_client.INVALID_PARAMS, "/label"),
+                    ({"config": "Release", "label": "x" * 33}, engine_client.INVALID_PARAMS, "/label"))
         for params, code, pointer in refusals:
             with self.subTest(params=params):
                 with self.assertRaises(engine_client.EngineError) as refused:

@@ -192,6 +192,40 @@ namespace Engine {
 			CHECK(validate(shadow));
 		}
 
+		// M71 (Docs/Decisions/0095-m71-entity-fingerprints-and-game-version.md decision 3H, correction 9): Export.Version takes
+		// the exporter's rule (Core/VersionText.h's ParseVersionTriple) at load and at project.setSettings, so a project the
+		// editor opens always exports and Application.GetGameVersion always reads three parts.
+		TEST_CASE("ProjectSettings: Export.Version takes the exporter's rule")
+		{
+			const Scope<TypeRegistry> registry = Test::CreateBuiltinRegistry();
+			ExportSettings settings;
+			for (const std::string_view version : { "0.0.0", "1.0.0", "0.3.14", "65535.65535.65535" })
+			{
+				CAPTURE(std::string(version));
+				settings.Version = std::string(version);
+				CHECK(ValidationErrorPointers(*registry, settings).empty());
+			}
+			// What the exporter always refused and the project's digit runs accepted before M71.
+			for (const std::string_view version : { "01.0.0", "1.00.0", "1.0.00", "1.0.65536", "99999.0.0", "000.1.2" })
+			{
+				CAPTURE(std::string(version));
+				settings.Version = std::string(version);
+				CHECK(ValidationErrorPointers(*registry, settings) == std::vector<std::string>{ "/Version" });
+			}
+
+			// The .eproj loader refuses it at its pointer.
+			ProjectLoadReport report;
+			const Result<ProjectSettings> rejected = ProjectSerializer::LoadFromString(R"({ "Format": "Project", "Version": 1, "Export": { "Version": "1.0.65536" } })",
+				*registry, ProjectLoadOptions{}, report);
+			REQUIRE_FALSE(rejected.has_value());
+			CHECK(rejected.error().GetCode() == ErrorCode::Validation);
+			CHECK(rejected.error().GetLocation().JsonPointer == "/Export/Version");
+			const Result<ProjectSettings> loaded = ProjectSerializer::LoadFromString(R"({ "Format": "Project", "Version": 1, "Export": { "Version": "0.3.0" } })",
+				*registry, ProjectLoadOptions{}, report);
+			REQUIRE_MESSAGE(loaded.has_value(), loaded.error().ToString());
+			CHECK(loaded->Export.Version == "0.3.0");
+		}
+
 		// The M15 review's M02: one host-independent rule for Export.Company, reported at /Export/Company by the settings
 		// validation (project.setSettings, the .eproj loader) instead of by one OS's resource writer after cooking.
 		TEST_CASE("ProjectSettings: Export.Company is valid UTF-8 without control characters, U+FFFE or U+FFFF and at most MaxCompanyBytes bytes")

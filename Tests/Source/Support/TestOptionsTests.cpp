@@ -121,16 +121,18 @@ namespace Engine {
 			CHECK(windowedOptions->WindowedChild == "Window: a native window opens");
 			CHECK(windowedOptions->UserDataDirectory == root);
 			CHECK(windowedOptions->ChildArgument == "some text=with an equals sign");
+			CHECK(windowedOptions->AppVersion.empty());
 			CHECK_FALSE(windowedOptions->CrashChild);
 			CHECK(windowedOptions->IsChildMode());
 			CHECK(windowedOptions->IsChildProcess()); // a child mode is a child process even without --child-process
 
-			const std::array<const char*, 2> crash = { "Tests", "--crash-child" };
+			const std::array<const char*, 3> crash = { "Tests", "--crash-child", "--app-version=0.3.0 (demo)" };
 			const Result<Test::TestOptions> crashOptions = Test::ParseTestOptions(static_cast<int>(crash.size()), crash.data());
 			REQUIRE(crashOptions.has_value());
 			CHECK(crashOptions->CrashChild);
 			CHECK(crashOptions->WindowedChild.empty());
 			CHECK(crashOptions->IsChildMode());
+			CHECK(crashOptions->AppVersion == "0.3.0 (demo)");
 		}
 
 		TEST_CASE("TestOptions: --child-process marks a child process that runs no child mode")
