@@ -1459,6 +1459,15 @@ namespace Engine {
 			SpanKind Kind = SpanKind::Run;
 			bool Dropped = false;
 		};
+		// A fold holds cable lying along its end's body: at least two links from the attachment to its bend. One link round a
+		// small body is the cable leaving its attachment, not cable lying along the body, and its toggling moved the path by up to
+		// the link (a hook 1 cm off a 4 cm load's face).
+		const auto foldLies = [count](const Span& span)
+		{
+			const size_t from = span.Kind == SpanKind::StartFold ? 0 : span.Entry;
+			const size_t to = span.Kind == SpanKind::StartFold ? span.Exit : count - 1;
+			return to >= from + 2;
+		};
 		std::vector<Span> spans;
 		size_t point = 1;
 		while (point + 1 < count)
@@ -1500,12 +1509,12 @@ namespace Engine {
 			if (body == record.Body && spans.empty())
 			{
 				span.Kind = SpanKind::StartFold;
-				span.Dropped = startInside || !liesAlong(1, span.Entry, 0);
+				span.Dropped = startInside || !liesAlong(1, span.Entry, 0) || !foldLies(span);
 			}
 			else if (body == record.ConnectedBody)
 			{
 				span.Kind = SpanKind::EndFold;
-				span.Dropped = endInside || next >= count || !liesAlong(span.Exit + 1, count - 1, count - 1);
+				span.Dropped = endInside || next >= count || !liesAlong(span.Exit + 1, count - 1, count - 1) || !foldLies(span);
 			}
 			spans.push_back(span);
 			if (span.Kind == SpanKind::EndFold)
@@ -1590,6 +1599,11 @@ namespace Engine {
 						span.Dropped = true;
 					else
 						--span.Exit;
+				}
+				if (!span.Dropped && span.Kind != SpanKind::Run && !foldLies(span))
+				{
+					changed = true;
+					span.Dropped = true;
 				}
 			}
 			if (!changed)

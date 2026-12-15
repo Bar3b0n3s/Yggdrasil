@@ -170,7 +170,7 @@ namespace Engine {
 			float MassPerMetre = 0.0f;
 		};
 
-		WoundPost MakeWoundPost(float ratio, PhysicsDofs pulledDofs, float pulledZ, double corner)
+		WoundPost MakeWoundPost(float ratio, PhysicsDofs pulledDofs, float pulledZ, double corner, float anchorX = 0.0f)
 		{
 			WoundPost post;
 			Result<Scope<PhysicsWorld>> created = PhysicsWorld::Create(PhysicsWorldSpecification{ .Gravity = glm::vec3(0.0f) });
@@ -192,7 +192,9 @@ namespace Engine {
 			// Along the post's +z face, twice round its corners (0.27 off its centre) as a helix, each corner 2.5 cm below the last,
 			// then out along the +z face again: its three passes along that face lie 7.5 cm apart and never cross (its diameter is
 			// 4 cm; turns laid flat put the second turn's start, the face's far corner, on the first pass).
-			description.Points.push_back(glm::dvec3(-4.0, 5.0, static_cast<double>(pulledZ)));
+			// The pulled body's attachment `anchorX` along +x from its centre (0, inside its 4 cm box; 0.03, 1 cm off its face).
+			description.Anchor = glm::vec3(anchorX, 0.0f, 0.0f);
+			description.Points.push_back(glm::dvec3(-4.0 + static_cast<double>(anchorX), 5.0, static_cast<double>(pulledZ)));
 			double y = 5.0;
 			for (uint32_t turn = 0; turn < 2; ++turn)
 			{
@@ -2081,6 +2083,7 @@ namespace Engine {
 				double BodiesExcess = -std::numeric_limits<double>::max();
 				double SystemExcess = -std::numeric_limits<double>::max();
 				double ArrivalExcess = -std::numeric_limits<double>::max();
+				double TickGain = -std::numeric_limits<double>::max();
 			};
 			const auto holds = [](float ratio)
 			{
@@ -2095,6 +2098,7 @@ namespace Engine {
 				double work = 0.0;
 				double arrivalEnergy = 0.0;
 				double arrivalWork = 0.0;
+				double bodiesBefore = 0.0;
 				for (uint32_t tick = 0; tick < 600; ++tick)
 				{
 					if (tick == 300)
@@ -2104,7 +2108,8 @@ namespace Engine {
 					// The pulls' work, the bodies' kinetic energy and the cable's.
 					const float pulledAt = world.GetPose(post.Pulled).Position.x;
 					const float heldAt = world.GetPose(post.Held).Position.x;
-					work += static_cast<double>(-WoundPull * (pulledAt - pulledFrom)) + static_cast<double>(post.Hold * (heldAt - heldFrom));
+					const double tickWork = static_cast<double>(-WoundPull * (pulledAt - pulledFrom)) + static_cast<double>(post.Hold * (heldAt - heldFrom));
+					work += tickWork;
 					pulledFrom = pulledAt;
 					heldFrom = heldAt;
 					const glm::vec3 pulledVelocity = world.GetLinearVelocity(post.Pulled);
@@ -2115,6 +2120,8 @@ namespace Engine {
 					const double cable = GetCableKineticEnergy(cableFrom, cableAt, post.MassPerMetre);
 					cableFrom = cableAt;
 					slide.BodiesExcess = std::max(slide.BodiesExcess, bodies - work);
+					slide.TickGain = std::max(slide.TickGain, bodies - bodiesBefore - tickWork);
+					bodiesBefore = bodies;
 					if (tick >= 30)
 						slide.SystemExcess = std::max(slide.SystemExcess, bodies + cable - work);
 
@@ -2170,54 +2177,53 @@ namespace Engine {
 			{
 				CHECK(slide->BodiesExcess <= 0.01);
 				CHECK(slide->SystemExcess <= 0.01);
+				CHECK(slide->TickGain <= 0.5);
 			}
 			CHECK(slipping.ArrivalExcess <= 0.01);
 		}
 
-		TEST_CASE("PhysicsWorldRopes: a light body dragged to a post by its sliding cable swings round it and unwinds it, never yanked")
+		// The free variant's run through tick 600: the wound post at 1.1 times its hold (MakeWoundPost), its pulled body free and
+		// its attachment `anchorX` along +x from its centre. The pulled body slides toward the post, reaches its corner at about
+		// 1.8 m/s and swings round it following its cable, each corner it passes unwrapping a quarter turn, so the cable comes off
+		// the post (a tetherball's physics). Its layouts flip as the cable lies along the post and the body (runs splitting and
+		// merging), and each keeps its spans' strains.
+		struct FreeWoundRun
 		{
-			// The wound post (MakeWoundPost) at 1.1 times its hold, its pulled body free: it slides toward the post, reaches its
-			// corner at about 1.8 m/s and swings round it following its cable, each corner it passes unwrapping a quarter turn, so
-			// the cable comes off the post (a tetherball's physics). Its layouts flip as the cable lies along the post and the body
-			// (runs splitting and merging) and each keeps its spans' strains (the transients commit: without it, the held body was
-			// pulled at 2 times its 19.3 N and the cable then went slack, and once round the corner the end's 1,789 N threw it at
-			// 32 m/s, 536 J over the pulls' work). The bodies' attachments are inside them, so neither folds. Read through tick 600,
-			// the cable leaving the post (first at tick 433):
-			// - while the pulled body slides toward the corner, the end's force stays within 1.35 times the heavy pull and above half
-			//   the light one;
-			// - the bodies' kinetic energy never passes the pulls' work so far by more than 0.01 J (-0.001 J measured): the cable can
-			//   only give back what they put in. The cable's own counts on slack ticks only, from tick 3 (the tight helix's take-up
-			//   before, as in the case above): a taut cable's kinetic energy is not charged to its ends (decision 3D), and off the
-			//   post, the bodies spinning as a taut tether, it climbs to tens of joules unpaid. This cable never goes slack from tick
-			//   3, so the bodies' bound is the check here; the slack cable's case and the loose wrap's exercise slack;
-			// - the load path's material excess (MaterialExcess) changes by at most 4.5 cm a tick (4.07 cm measured, the chord floor
-			//   lifting a sliding run's arc as its edge hops) and stays within 0.25 m (0.2176 m measured).
-			// The 1.35 and the 0.25 are for now. The 1.35: a run's entry hopping several points while the cable lies a few
-			// centimetres off the face steps its theta and the first segment's direction and pulls the held body at 1.313 times the
-			// heavy pull for one tick, a shuffle of momentum between the bodies rather than a gain of energy; a later commit holds a
-			// run's edges and restores 1.2. The 0.25: the excess's per-span return, in the next commit, holds it under its backstop,
-			// the smaller of one spacing and 1 % of Length (0.10 m here).
-			WoundPost post = MakeWoundPost(1.1f, PhysicsDofs::All, 0.28f, WoundTightCorner);
+			bool Reached = false;
+			std::optional<uint32_t> Unwound{};
+			// The end's force over the heavy pull, largest, and over the light pull, smallest, while the body slides to the corner.
+			float Sliding = 0.0f;
+			float Slackest = std::numeric_limits<float>::max();
+			// The bodies' kinetic energy less the pulls' work so far, largest; with the cable's on slack ticks from tick 3; and the
+			// bodies' gain in one tick less the pulls' work in it, largest.
+			double BodiesExcess = -std::numeric_limits<double>::max();
+			double SlackExcess = -std::numeric_limits<double>::max();
+			double TickGain = -std::numeric_limits<double>::max();
+			// The load path's material excess: its largest size, its largest move in a tick, and the ticks it moved by more than
+			// 4.5 cm (the whip's).
+			float LargestExcess = 0.0f;
+			float LargestChange = 0.0f;
+			uint32_t WhipEvents = 0;
+		};
+
+		FreeWoundRun RunFreeWoundPost(float anchorX)
+		{
+			FreeWoundRun run;
+			WoundPost post = MakeWoundPost(1.1f, PhysicsDofs::All, 0.28f, WoundTightCorner, anchorX);
 			PhysicsWorld& world = *post.World;
 			glm::vec3 pulledFrom = world.GetPose(post.Pulled).Position;
 			glm::vec3 heldFrom = world.GetPose(post.Held).Position;
 			std::vector<glm::vec3> cableFrom = GetRopePointsFrom(world, post.Rope, glm::vec3(0.0f));
 			double work = 0.0;
-			float sliding = 0.0f;
-			float slackest = std::numeric_limits<float>::max();
-			double bodiesExcess = -std::numeric_limits<double>::max();
-			double slackExcess = -std::numeric_limits<double>::max();
-			float largestExcess = 0.0f;
-			float largestChange = 0.0f;
+			double bodiesBefore = 0.0;
 			float materialExcess = 0.0f;
-			bool reached = false;
-			std::optional<uint32_t> unwound;
 			for (uint32_t tick = 0; tick < 600; ++tick)
 			{
 				StepWoundPost(post);
 				const glm::vec3 pulledAt = world.GetPose(post.Pulled).Position;
 				const glm::vec3 heldAt = world.GetPose(post.Held).Position;
-				work += static_cast<double>(-WoundPull * (pulledAt.x - pulledFrom.x)) + static_cast<double>(post.Hold * (heldAt.x - heldFrom.x));
+				const double tickWork = static_cast<double>(-WoundPull * (pulledAt.x - pulledFrom.x)) + static_cast<double>(post.Hold * (heldAt.x - heldFrom.x));
+				work += tickWork;
 				pulledFrom = pulledAt;
 				heldFrom = heldAt;
 				const glm::vec3 pulledVelocity = world.GetLinearVelocity(post.Pulled);
@@ -2228,39 +2234,99 @@ namespace Engine {
 				const double cable = GetCableKineticEnergy(cableFrom, cableAt, post.MassPerMetre);
 				cableFrom = cableAt;
 				const PhysicsRopeState state = world.GetRopeState(post.Rope);
-				bodiesExcess = std::max(bodiesExcess, bodies - work);
+				run.BodiesExcess = std::max(run.BodiesExcess, bodies - work);
+				run.TickGain = std::max(run.TickGain, bodies - bodiesBefore - tickWork);
+				bodiesBefore = bodies;
 				if (tick >= 3 && state.MaxTension <= 1.0e-3f)
-					slackExcess = std::max(slackExcess, bodies + cable - work);
-				largestExcess = std::max(largestExcess, std::abs(state.MaterialExcess));
-				largestChange = std::max(largestChange, std::abs(state.MaterialExcess - materialExcess));
+					run.SlackExcess = std::max(run.SlackExcess, bodies + cable - work);
+				const float change = std::abs(state.MaterialExcess - materialExcess);
+				run.LargestChange = std::max(run.LargestChange, change);
+				run.WhipEvents += change > 0.045f ? 1u : 0u;
 				materialExcess = state.MaterialExcess;
+				run.LargestExcess = std::max(run.LargestExcess, std::abs(state.MaterialExcess));
 				const float force = glm::length(state.End.Force);
 				const bool onPost = std::any_of(state.Contacts.begin(), state.Contacts.end(), [&post](const PhysicsRopeContact& contact)
 				{
 					return contact.Wrap && contact.Body == post.Post;
 				});
-				if (!onPost && !unwound.has_value())
-					unwound = tick;
-				reached = reached || pulledAt.x >= WoundPostHalfWidth;
-				if (tick >= 60 && !reached)
+				if (!onPost && !run.Unwound.has_value())
+					run.Unwound = tick;
+				run.Reached = run.Reached || pulledAt.x >= WoundPostHalfWidth;
+				if (tick >= 60 && !run.Reached)
 				{
-					sliding = std::max(sliding, force / post.Hold);
-					slackest = std::min(slackest, force / WoundPull);
+					run.Sliding = std::max(run.Sliding, force / post.Hold);
+					run.Slackest = std::min(run.Slackest, force / WoundPull);
 				}
 			}
-			CAPTURE(sliding);
-			CAPTURE(bodiesExcess);
-			CAPTURE(slackExcess);
-			CAPTURE(largestExcess);
-			CAPTURE(largestChange);
-			CHECK(reached);
-			CHECK(sliding <= 1.35f);
-			CHECK(slackest >= 0.5f);
-			CHECK(bodiesExcess <= 0.01);
-			CHECK(slackExcess <= 0.1);
-			CHECK(largestChange <= 0.045f);
-			CHECK(largestExcess <= 0.25f);
-			REQUIRE(unwound.has_value());
+			return run;
+		}
+
+		TEST_CASE("PhysicsWorldRopes: a light body dragged to a post by its sliding cable swings round it and unwinds it, never yanked")
+		{
+			// The free variant (RunFreeWoundPost), its attachments at the bodies' centres, so neither folds. Without the layouts'
+			// strain carry the held body was pulled at 2 times its 19.3 N, the cable then went slack, and once round the corner the
+			// end's 1,789 N threw the free body at 32 m/s (the transients commit). Read through tick 600, the cable leaving the post
+			// first at tick 433:
+			// - while the pulled body slides toward the corner, the end's force stays within 1.35 times the heavy pull (1.313
+			//   measured: a run's edges flicker, the runs' edges commit's) and above half the light one;
+			// - the bodies' kinetic energy never passes the pulls' work so far by more than 0.01 J (-0.001 J measured), nor gains
+			//   more than 0.5 J over the pulls' work in any one tick (0.17 J measured). The second is the check for a yank: by the
+			//   time the cable unwinds, the capstan has dissipated 58 to 76 J of the work, which hides a yank from the first (a
+			//   load path whose stretch stepped by a run's lift gained 3.8 J in a tick there and passed it). The cable's own energy
+			//   counts on slack ticks from tick 3 (the tight helix's take-up before); this cable never goes slack from tick 3;
+			// - the load path's material excess, the model's geometric error, moves by at most 4.5 cm a tick (4.07 cm measured, the
+			//   chord floor lifting a sliding run's arc) and stays within 0.25 m (0.2176 m measured: after the whip it sits about
+			//   2 % of Length above the cable's until a slack or sliding phase returns it).
+			const FreeWoundRun run = RunFreeWoundPost(0.0f);
+			CAPTURE(run.Sliding);
+			CAPTURE(run.BodiesExcess);
+			CAPTURE(run.SlackExcess);
+			CAPTURE(run.TickGain);
+			CAPTURE(run.LargestExcess);
+			CAPTURE(run.LargestChange);
+			CAPTURE(run.WhipEvents);
+			CHECK(run.Reached);
+			CHECK(run.Sliding <= 1.35f);
+			CHECK(run.Slackest >= 0.5f);
+			CHECK(run.BodiesExcess <= 0.01);
+			CHECK(run.SlackExcess <= 0.1);
+			CHECK(run.TickGain <= 0.5);
+			CHECK(run.LargestChange <= 0.045f);
+			CHECK(run.WhipEvents == 0u);
+			CHECK(run.LargestExcess <= 0.25f);
+			REQUIRE(run.Unwound.has_value());
+		}
+
+		TEST_CASE("PhysicsWorldRopes: a light body hooked 1 cm off its face and dragged round a post by its cable makes no false fold")
+		{
+			// The free variant (RunFreeWoundPost) with its attachment 1 cm off the pulled 4 cm box's face (a hook on a load's top):
+			// outside its body, so its first link may lie on it. A fold needs two links along its body: the one link round the
+			// box is the cable leaving its hook, and as a fold it toggled on and off, each toggle moving the path by up to the link
+			// (without the rule the bodies and the cable passed the pulls' work by 44.3 J on slack ticks, the bodies gained 7.9 J
+			// in one tick, the excess moved by more than 4.5 cm on 6 ticks and reached 0.302 m). The bounds are the free variant's,
+			// but the excess's moves: in the whip, as the body swings round the post and the cable comes off it, the cable's links
+			// round the post's corners are stretched far past its material (a link at a corner by 20 to 80 % through the free
+			// variant's slide), its geometry and its material part by more than a run's arc can carry, and the excess moves by up
+			// to 0.16 m on at most 2 ticks (0.143 m on 2 measured, ticks 408 and 413; no link strain separates those ticks from
+			// the slide's). It stays within 0.25 m (0.181 m measured); the bodies gain at most 0.38 J in a tick.
+			const FreeWoundRun run = RunFreeWoundPost(0.03f);
+			CAPTURE(run.Sliding);
+			CAPTURE(run.BodiesExcess);
+			CAPTURE(run.SlackExcess);
+			CAPTURE(run.TickGain);
+			CAPTURE(run.LargestExcess);
+			CAPTURE(run.LargestChange);
+			CAPTURE(run.WhipEvents);
+			CHECK(run.Reached);
+			CHECK(run.Sliding <= 1.35f);
+			CHECK(run.Slackest >= 0.5f);
+			CHECK(run.BodiesExcess <= 0.01);
+			CHECK(run.SlackExcess <= 0.1);
+			CHECK(run.TickGain <= 0.5);
+			CHECK(run.LargestChange <= 0.16f);
+			CHECK(run.WhipEvents <= 2u);
+			CHECK(run.LargestExcess <= 0.25f);
+			REQUIRE(run.Unwound.has_value());
 		}
 
 		TEST_CASE("PhysicsWorldRopes: a slack cable between two moving ends gains no energy")
