@@ -511,6 +511,10 @@ class PerfTests(unittest.TestCase):
         # The call itself is timed in the script (the W71.2 review, the lead's approval of decision 3J's method).
         self.assertIn("local started = Time.GetRealTime()", source)
         self.assertIn("self.CallSeconds += Time.GetRealTime() - started", source)
+        # Each chunk's read returns one table (script.eval's value an object), never a table inside an array: the code
+        # is sent as it is, not formatted.
+        read_return = "return { Seconds = lens.CallSeconds, Calls = lens.Calls }"
+        self.assertTrue(Perf.FINGERPRINT_READ_CODE.endswith(read_return), Perf.FINGERPRINT_READ_CODE)
 
         class FakeEditor:
             def __init__(self, missed_call: bool = False) -> None:

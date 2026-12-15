@@ -450,11 +450,12 @@ FINGERPRINT_BUILDING_PARTS = 20
 FINGERPRINT_LENS_CITIZENS = 12
 # The fingerprint town's warm-up: long enough for the props, created touching the ground, to come to rest.
 FINGERPRINT_WARM_UP_TICKS = 240
-# A chunk's start (its mode set, the call's time and count cleared) and its end (the time and count read).
+# A chunk's start (its mode set, the call's time and count cleared; formatted with the mode) and its end (the time
+# and count read, one table; sent as it is).
 FINGERPRINT_MODE_CODE = ('local lens = Scene.FindByName("Lens"):GetScript()\n'
                          'lens.CallSeconds = 0\nlens.Calls = 0\nlens.Mode = "{mode}"')
 FINGERPRINT_READ_CODE = ('local lens = Scene.FindByName("Lens"):GetScript()\n'
-                         'return {{ Seconds = lens.CallSeconds, Calls = lens.Calls }}')
+                         'return { Seconds = lens.CallSeconds, Calls = lens.Calls }')
 FINGERPRINT_CLIP = "Assets/Models/Animation/Skinned.gltf#animation:0:Wave"
 # The modes the town's script reads (FINGERPRINT_SOURCE), in the order each round of chunks runs them.
 FINGERPRINT_MODES = ("None", "Town275", "Lens12")
